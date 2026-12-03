@@ -1,6 +1,6 @@
 # Proposal: WAM → Circuit IR (Handwired-inspired neural/symbolic target)
 
-Status: Draft / discussion
+Status: Draft / discussion (second-round addendum A1–A12 at the end)
 Inspiration: [chenglou/handwired](https://github.com/chenglou/handwired)
 
 ## Motivation
@@ -119,3 +119,506 @@ are natural training backends.
 - Cost of masked writes as heap grows (banking, host-applied writes).
 - Choice of unroll bound K and step budget per query.
 - How much symbolic working memory must stay exact after training.
+
+---
+
+# Addendum: second review round
+
+The sections above are the first draft and are unchanged, apart from the
+status line. This addendum extends them. Where it qualifies a claim above,
+it says so explicitly.
+
+## A1. Two experiments, kept separate
+
+The theory above combines two different research questions. They should be
+tested separately.
+
+- **Experiment 1: learn where to search, keep the WAM exact.** A learned
+  component orders clauses or proposes bindings, and the exact WAM checks
+  every step.
+  - Baseline: the plain WAM with the same step budget, on held-out logic
+    problems.
+  - Metrics: number of verified answers and number of search steps.
+  - Soundness holds by construction. Within a budget, a bad heuristic can
+    miss an answer, but it cannot turn a wrong answer into a valid one.
+- **Experiment 2: learn part of the transition itself.** Compare three
+  starting points for the same circuit:
+  - WAM-initialized weights;
+  - random weights;
+  - the exact-core hybrid from Experiment 1.
+
+  Measure both generalization and loss of WAM behavior, using parity
+  against the existing WAM reference tests.
+
+**Qualification of Theory item 2.** Restoring exact gates at inference
+gives back the WAM only if training kept the parameters near their WAM
+values. A hard comparison applied to drifted weights is a different
+machine. This should be measured, not assumed.
+
+**Precedent.** Differentiable Forth (Bošnjak et al., 2017) is the closest
+prior work. It kept the interpreter fixed and learned the holes ("slots") in
+program sketches. Learning *away* from WAM semantics is the new hypothesis
+to test here.
+
+The first comparison should leave out Qwen, JSON diffs and text masking, so
+that the effect of WAM initialization is measured on its own.
+
+## A2. What is being learned
+
+A WAM step circuit has two separate parts, and "letting it drift" means
+something different for each:
+
+| Learned part | What drift means | Prior work |
+|---|---|---|
+| Interpreter weights (deref, unify, backtrack) | The semantics of logic change for *every* program at once | — |
+| Program tables (bytecode and clauses held as data) | Rules are edited | ∂ILP, Differentiable Forth |
+| Specialized circuit (WAM step partially evaluated against one predicate's bytecode, i.e. the first Futamura projection) | Weights correspond to clause structure, so drift is a program edit | Partial evaluation |
+
+The third option matches how UnifyWeaver already compiles per predicate to
+its other targets. Experiment 2 should use this three-way split as its main
+axis. Program-side learning is the more promising of the two sides: it
+leaves the meaning of unification and backtracking intact.
+
+## A3. Smoothing turns the WAM into an attention machine
+
+Theory item 2 relies on describing functions. Concretely, add Gaussian noise
+with scale σ to the inputs of each discrete operation and take the expected
+output:
+
+- **`boolean` threshold.** The expected output is the Gaussian CDF
+  Φ((x − θ)/σ). Its slope is a surrogate gradient concentrated near the
+  threshold.
+  - A first test on one gate: compare this surrogate with straight-through
+    estimation on a small problem, and score both with the hard circuit at
+    inference.
+- **`index_read(T, i)`.** The expected output is Σ_j p_σ(j | i) · T[j], where
+  p_σ(j | i) = P(⌊i + ε⌋ = j). This is a weighted read across the whole
+  table: soft attention with location-based addressing, as in a Neural
+  Turing Machine.
+- **`table_write`.** The expected update is an NTM-style soft write,
+  T[j] ← T[j] + p_σ(j | i) · e · (v − T[j]), where e is the write-enable
+  signal.
+
+As σ → 0 the exact operations return. So σ is a single temperature dial
+between "soft-attention memory network" and "exact WAM". The Qwen attention
+front end (Theory item 3) and the WAM core then belong to one family, and σ
+can be annealed during training.
+
+## A4. Bounded operations report a status: ok, fail or incomplete
+
+Two problems in the sketch above:
+
+- **Long reference chains.** As sketched, `deref` follows at most K links.
+  A chain longer than K leaves `get_constant` looking at a reference it has
+  not finished following, and it can then report a wrong success.
+- **Out-of-range addresses.** Handwired's `indexRead` can clamp an
+  out-of-range index or return zero (see the "Index reads" section of
+  Handwired's `docs/execution-model.md`). Neither behavior is a WAM fault
+  signal.
+
+**Fix.** Every bounded operation also returns a status: `ok`, `fail` or
+`incomplete`. `incomplete` covers both an exhausted bound and an
+out-of-range address. It is sticky: once set, the step cannot report `ok`.
+
+```prolog
+% One deref step carrying an incomplete flag (0 = fine, 1 = incomplete)
+step_deref(A0-I0, A1-I1, [
+    boolean(InRange, and(ge(A0, 0), lt(A0, heap_size))),
+    index_read(Tag, heap_tag, A0),
+    index_read(Val, heap_val, A0),
+    boolean(IsRef,   eq(Tag, 0)),
+    boolean(NotSelf, neq(Val, A0)),
+    boolean(Follow,  and(IsRef, NotSelf)),
+    select(A1, Follow, Val, A0),
+    boolean(I1, or(I0, not(InRange)))
+]).
+
+% After unrolling K steps, a still-followable reference means incomplete:
+%   boolean(Incomplete, or(I_K, Follow_K))
+```
+
+Section A8 turns `incomplete` from an error into a resumable suspension.
+Parity with the reference WAM on the four-instruction fragment, including
+correct `incomplete` reporting, should be shown before the prototype is
+widened.
+
+## A5. Checked answers and proof traces
+
+- Experiment 1 is sound by construction, because the exact WAM checks every
+  answer.
+- Experiment 2 loses that guarantee unless the network also outputs a
+  **proof trace**: the clauses used and the bindings made. Replaying a trace
+  in the WAM is cheap and exact, even when finding it was heuristic. That
+  gives generate-and-verify soundness even for drifted networks.
+- This gives text/JSON feedback (Theory item 5) a specific job: **text is
+  the certificate**, and vectors are the internal computation.
+
+## A6. Training targets: queries over knowledge bases
+
+**The network outputs a Prolog query, and the WAM runs it exactly against a
+knowledge base.** The learned component writes the program (the program
+side of A2), and every output can be checked by running it.
+
+- **Output form.** Two options, and training on both is reasonable:
+  - Prolog text: easy to inspect, and fits the text-feedback loop.
+  - Compiled WAM query code (`put_*` instructions followed by `call`):
+    stays inside the circuit.
+- **Constrained output.** Outputs must parse. Constants should point into
+  the interned atom table (a copy or pointer mechanism) rather than spell out
+  names. This stops the network from naming things the knowledge base
+  doesn't contain.
+- **Training signal.**
+  1. Supervised training on gold queries first.
+  2. Then execution-based training: run the query and reward correct
+     answers. Many different queries are correct, so exact query match is
+     the wrong target at this stage.
+
+**Curriculum.** Each stage adds one difficulty, so a failure can be traced
+to a specific step.
+
+| Stage | Sources | What it tests |
+|---|---|---|
+| 1 | WordNet's Prolog distribution (`wn_s.pl`, `wn_hyp.pl`, …), ProofWriter, CLUTRR | Text → query → WAM works exactly. Small, logical, with answers (and proofs) to check against |
+| 2 | Cyc-style rule macros and defaults | Higher-order expansion, default reasoning |
+| 3 | Wikidata / YAGO, with KQA Pro and LC-QuAD 2.0 question sets | Scale and retrieval |
+
+**Notes on Cyc.**
+
+- OpenCyc was discontinued in 2017. Its public release was mostly taxonomic
+  (`isa`/`genls`). Most inference rules were in ResearchCyc and commercial
+  Cyc, so check which version is available before building around it.
+- CycL is higher-order and organizes knowledge into microtheories
+  (contexts). A Prolog encoding needs reification such as
+  `holds(Pred, Args, Mt)`.
+- **Rule macro predicates are second-order templates.** For example,
+  `relationAllExists(hasPart, car, engine)` means "every car has some engine
+  as a part". Others include `relationExistsAll`, `relationAllInstance` and
+  `genlPreds`. A compiler can expand them into first-order clauses, with
+  Skolem terms for the existential witnesses. Higher-order logic goes in and
+  first-order clauses come out, so neither the WAM nor the circuit ever sees
+  higher-order logic.
+- Cyc distinguishes monotonic from default assertions, supports exceptions,
+  and weighs pro and con arguments. Section A7 maps these onto circuit
+  weights.
+
+**Knowledge-base size.** A large knowledge base cannot sit in the circuit's
+fixed tables. It stays external, and a retrieval step loads relevant facts
+into the bounded symbolic working memory. This is the latent/symbolic split
+from Theory item 4, and retrieval is a natural place for a learned
+component.
+
+## A7. Quantifiers and truth values
+
+**Starting point.** The author's earlier prototype, PyroLogi, has:
+
+- `forall_kb` and `exists_kb`: domain-restricted quantifiers that enumerate
+  the domain's members;
+- Kleene's strong three-valued logic (K3) via a `maybe` type;
+- Cyc-style defaults via `typically`, `exception` and `presumed`.
+
+This lowers exactly onto the circuit primitives.
+
+**K3 encoding.** Encode false, unknown and true as 0, ½ and 1. Then:
+
+- ∧ is min, ∨ is max, and ¬ is 1 − x;
+- ∀ over a bounded table of N entries is a tree of N − 1 min operations,
+  ⌈log₂ N⌉ layers deep, and ∃ is the same with max;
+- `max(a, b) = a + relu(b − a)` and `min(a, b) = a − relu(a − b)`, so both
+  are affine-plus-ReLU and exact in FP32.
+
+**The existing UnifyWeaver fuzzy DSL** (`docs/proposals/FUZZY_LOGIC_DSL.md`)
+uses the product t-norm and the probabilistic sum. Both also lower exactly:
+
+- For a, b in [0, 1], the product a·b is one `reglu(a, b)`, because
+  relu(a) = a.
+- The probabilistic sum a + b − ab is one `affine` plus one `reglu`.
+
+**Relaxation for training.** Allow any value in [0, 1] and replace min/max
+with softmin and log-sum-exp at temperature τ. As τ → 0, this recovers K3 on
+inputs in {0, ½, 1}. It is the same dial as σ in A3, applied to quantifiers.
+
+**Recommended encoding: two channels (Belnap's four-valued logic).** Give
+each statement two wires, evidence *for* and evidence *against*:
+
+| Value | (for, against) |
+|---|---|
+| true | (1, 0) |
+| false | (0, 1) |
+| unknown | (0, 0) |
+| contradiction | (1, 1) |
+
+The operations:
+
+- ∧: for = min of the fors, against = max of the againsts.
+- ∨: the dual (max of the fors, min of the againsts).
+- ¬: swap the two channels.
+- ∀ over a domain: min of the fors, max of the againsts.
+
+This gives real open-world unknowns, a representation for Cyc's pro/con
+conflicts, and two continuous signals for training to adjust.
+
+**Counting quantifiers.** Enumeration already produces the member list, so
+counting is cheap:
+
+- sum the *for* channel to get a count C;
+- `thereExistAtLeast(N)` is `boolean(ge(C, N))`, and Cyc's `AtMost` and
+  `Exactly` variants are similar;
+- "most" and "few" are thresholds on C / N.
+
+**Defaults.**
+
+- `typically(C) ∧ ¬exception(x)` becomes a gate.
+- A specific fact overriding an inherited one (specificity) becomes a
+  `select`.
+- Default strengths start as fixed weights that training can adjust.
+
+**Bounded vs unbounded domains.** The earlier LogiForge prototype
+classifies domains as bounded or unbounded and as discrete or fuzzy. In
+circuit terms:
+
+- a bounded domain becomes one wide reduction within a single tick;
+- an unbounded domain becomes a running accumulator in `state` cells,
+  carried across ticks;
+- whether the domain is discrete or fuzzy decides between an exact and a
+  soft reduction.
+
+**Generic proofs stay on the exact side.** λProlog's `pi x\ G` proves G for
+a fresh constant instead of enumerating values. These proofs stay in the
+exact WAM loop and are not made learnable, for four reasons:
+
+1. **It is a search, not a calculation.** A bounded reduction has a fixed
+   cost. A proof has an unbounded number of steps.
+2. **It manipulates terms.** Rewriting variable-size terms means writes to
+   computed addresses, which are the expensive part of the circuit.
+3. **There is little gradient.** A proof succeeds or fails at the end of a
+   long chain of discrete choices, so smoothing it gives an almost flat
+   signal.
+4. **A proof is valuable because it is exact.** It is the certificate from
+   A5. Running it inside weights that training can change would stop it
+   being a proof.
+
+A multi-tick WAM in the circuit *can* run such proofs, since λProlog
+compiles to a WAM-like machine (Teyjus). "Exact side" means kept out of
+training, not kept out of the circuit. Learning helps here as search
+guidance (Experiment 1).
+
+**Comparison.**
+
+| Approach | ∀ means | Domain | Unknown / defaults | Circuit fit |
+|---|---|---|---|---|
+| PyroLogi `forall_kb` | min over listed members, K3 | finite, named | `nothing`; `typically`/`exception` | exact min/max trees |
+| Prolog `forall/2` | no counterexample can be found | finite, closed world | none | good, but two-valued |
+| Cyc | typed rules, rule macros, counting quantifiers | open | defaults, exceptions, pro/con arguments | macros compile to clauses |
+| λProlog `pi`/`sigma` | proof for a fresh constant | infinite is fine | none | exact WAM loop only |
+| HiLog | higher-order syntax, first-order semantics | any | none | compiles to ordinary WAM code |
+| Description logic (OWL) | ∀R.C, ∃R.C restrictions | open world | open world, no defaults | medium |
+| Fuzzy (Gödel / product / Łukasiewicz) | min or product over [0, 1] | finite | degrees of truth | exact; existing DSL |
+| Generalized quantifiers / OWA | function of the true proportion | finite | graded | count-based |
+| Logic Tensor Networks | smooth (p-mean) aggregation | sampled | degrees of truth | natively differentiable |
+| ProbLog | ∃ as noisy-or over proofs | finite | probabilities | good |
+
+## A8. Chunked execution: proofs as sequences of partial computations
+
+**The problem.** Looped transformers typically run 3–5 iterations, but a
+proof can need thousands of WAM steps.
+
+**The answer.** The WAM state (registers, heap, stack, trail and choice
+points) is a continuation. If you stop after k steps and resume, the result
+is identical to running straight through. A proof is therefore a sequence of
+fixed-size chunks, and termination is the chunk in which it finishes.
+
+**Two loops.**
+
+- **Inner loop.** One pass of the circuit runs k steps (for example 5) of
+  the transition. It is fixed-depth and differentiable.
+- **Outer loop.** The state is checkpointed between passes and fed back in.
+  The JSON-diff memory stream (Theory item 4) is a natural checkpoint
+  format.
+
+These two loops are the vector/text feedback split of Theory item 5: vector
+feedback inside a chunk, checkpointed state between chunks.
+
+**Consequences.**
+
+- **`incomplete` (A4) becomes `suspended`.** It no longer means an error. It
+  means "not finished; here is the continuation".
+- **K3 is the logic of partial computation.** Kleene introduced strong
+  three-valued logic for partial recursive functions, where "undefined"
+  means "has not terminated".
+  - A suspended proof has the value *unknown*.
+  - Later chunks can only move that value to true or false, never back, so
+    the value is monotone.
+  - Results can be read after any chunk, which gives anytime answers.
+- **Interleaving.** Resumable states let several alternatives share the
+  budget, each getting a chunk in turn. This is breadth over choice points,
+  like SWI-Prolog engines or coroutines.
+- **Short training.** Gradients flow only within a chunk, and the
+  checkpointed state is detached between chunks (truncated backpropagation
+  through time).
+- **Halting.** Start with a fixed chunk budget per query. Learned halting
+  (Adaptive Computation Time, PonderNet) comes later.
+
+## A9. Snap, then teach: the WAM as teacher
+
+**Snapping.** After each chunk, the state is decoded or sampled back to
+discrete tokens: tags, integer addresses, truth values and counters. Within
+a chunk the network may be soft. Across chunks it is forced back onto valid
+WAM states, so the run never drifts away from a real computation. Snapping
+acts as error correction.
+
+**Teacher.** The real WAM can resume from any valid state, so:
+
+- **Per-chunk targets.** Each chunk is trained to match the state the WAM
+  reaches from the same starting state. This is ordinary supervised learning
+  with cross-entropy on the state tokens. The chunk boundary detaches the
+  gradient, so nothing has to flow back through the sampler, and no
+  straight-through or Gumbel tricks are needed there.
+- **DAgger, not only teacher forcing.** If training always starts chunks
+  from the teacher's states, the student never practices recovering from its
+  own errors, and at inference those errors build up chunk after chunk.
+  Instead, roll out the student, snap its state, and ask the WAM what the
+  correct continuation is from *that* state. Aggregate those examples into
+  training. Most teachers can't answer from arbitrary states; a WAM can.
+- **Invalid states.** A snapped state that does not decode to a valid WAM
+  state is penalized and resampled. That is itself a training signal.
+- **Compare up to equivalence.** Many WAM states mean the same thing:
+  renamed variables, a different heap layout, leftover garbage cells.
+  Compare canonical forms of what matters:
+  - the dereferenced bindings of the query variables;
+  - the remaining goals;
+  - the choice points (the alternatives still to try).
+
+  Raw heap contents are the wrong thing to compare.
+
+**Relaxing the anchor.** The teacher holds the student to the WAM's
+*meaning*, not to its exact route. The anchor can be relaxed in stages:
+
+1. match every step;
+2. match only chunk boundaries;
+3. match only every m-th chunk (macro-steps);
+4. match only the final answer, still checked by the WAM.
+
+Each stage gives the network more freedom while keeping a teacher that can
+check it. This is how "drift away from the WAM" (Theory item 1) stays
+measurable.
+
+## A10. Two clocks: effective steps and loop iterations
+
+Once macro-steps exist, there are two notions of iteration:
+
+- **`t_eff`, effective steps:** how many WAM steps the current state is
+  equivalent to. SWI-Prolog already counts something similar, inferences,
+  and limits them with `call_with_inference_limit/3`.
+- **`t_loop`, loop iterations:** how many times the circuit has actually
+  been run.
+
+The speedup achieved by macro-steps is `t_eff / t_loop`, which is the
+quantity to optimize while keeping answers correct.
+
+**Inputs.**
+
+- `t_eff` tells the network where it is in the computation, like the
+  timestep input in diffusion models. It also selects the teacher's target.
+- `t_loop` tells the network how much of the budget is used. Near the end it
+  can favor finishing, or reporting "unknown so far", over exploring.
+- Each clock has a budget: an effective-step budget (the WAM's logical
+  resource limit) and a loop budget (the compute limit). Exhausting either
+  gives the `suspended` / unknown result from A8.
+
+**Output: the claimed advance `Δ_eff`.** Each chunk reports how many WAM
+steps it believes it covered. The teacher checks that
+`WAM(state, Δ_eff) ≡ next_state` (equivalence as in A9). The counter then
+updates as `t_eff ← t_eff + Δ_eff`, and it is snapped along with the rest of
+the state.
+
+**Two training modes.**
+
+- **Requested advance (input):** "advance exactly Δ WAM steps". This trains
+  specific compression levels in a controlled way, starting at Δ = 1 and
+  raising it.
+- **Claimed advance (output):** "advance as far as you reliably can, and say
+  how far". This is the inference mode. Overclaiming is caught by the
+  teacher, and underclaiming wastes loops, so both carry a training signal.
+
+**Changed search order.** With learned search guidance, the student's states
+may not lie on the WAM's particular path, so "equivalent to step t" is
+undefined. In that case `t_eff` counts resolution steps actually performed
+(inferences), not position on the WAM's path.
+
+**Encoding.** Both counters are exact integers on the FP32 integer grid,
+like the other registers. The network also gets a smooth encoding of each
+(sinusoidal features), so it can generalize to counts it has not seen.
+
+**Chunk interface.**
+
+```
+inputs:  state, t_eff, t_loop, budget_eff, budget_loop, [requested Δ]
+outputs: next_state, Δ_eff (claimed), status ∈ {done, failed, suspended}
+check:   WAM(state, Δ_eff) ≡ next_state
+```
+
+## A11. Additional milestones
+
+These slot into the milestone list above; the original milestones stay as
+they are.
+
+- **After 2:** status flags (A4), with parity on the four-instruction
+  fragment including correct `incomplete` reporting and out-of-range
+  addresses.
+- **After 3:** chunked execution with exact state carry (A8). Show parity
+  for several chunk sizes, k ∈ {1, 5, 20}.
+- **Before 4:** the one-gate describing-function test against
+  straight-through (A3).
+- **With 4:** the WAM-teacher harness. It needs a state canonicalizer for
+  equivalence, DAgger rollouts and invalid-state handling (A9).
+- **With 4:** the two-clock interface and the requested-Δ curriculum (A10).
+- **New:** lower K3 and two-channel quantifiers as min/max trees (A7).
+  Check parity against PyroLogi's `forall_kb`/`exists_kb` on small domains.
+- **Before 5:** query generation on WordNet / ProofWriter, run Experiment 1,
+  then Experiment 2 (A1, A6). Qwen, JSON diffs and masking come after that.
+
+## A12. Additional open questions
+
+- **State canonicalization.** What canonical form is cheap enough to compute
+  for every chunk?
+- **Snapping.** How often does snapping correct an error, and how often does
+  it turn a near-miss into a wrong but valid state?
+- **Defining `t_eff`.** What is the right definition when the search order
+  differs from the WAM's?
+- **Chunk size and budgets.** How should k and the budget policy be chosen?
+  Should halting be learned?
+- **Truth values for training.** Which works best: K3, the Belnap two-channel
+  encoding, or the product t-norm?
+- **Skolem witnesses.** How should witnesses from Cyc rule macros be
+  allocated in a fixed-size heap?
+- **Microtheories.** How should Cyc microtheories be represented: as an
+  extra argument, or as separate tables?
+
+## References (addendum)
+
+- chenglou/handwired, `docs/execution-model.md` (index reads).
+- M. Bošnjak et al., "Programming with a Differentiable Forth Interpreter",
+  ICML 2017.
+- R. Evans, E. Grefenstette, "Learning Explanatory Rules from Noisy Data"
+  (∂ILP), JAIR 2018.
+- A. Graves et al., "Neural Turing Machines", 2014.
+- S. Ross, G. Gordon, J. A. Bagnell, "A Reduction of Imitation Learning and
+  Structured Prediction to No-Regret Online Learning" (DAgger), AISTATS 2011.
+- A. Graves, "Adaptive Computation Time for Recurrent Neural Networks", 2016;
+  A. Banino et al., "PonderNet", 2021.
+- S. C. Kleene, *Introduction to Metamathematics*, 1952 (strong three-valued
+  logic).
+- N. Belnap, "A Useful Four-Valued Logic", 1977.
+- S. Badreddine et al., "Logic Tensor Networks", Artificial Intelligence,
+  2022.
+- D. Miller, G. Nadathur, *Programming with Higher-Order Logic*, 2012
+  (λProlog; Teyjus).
+- W. Chen, M. Kifer, D. S. Warren, "HiLog: A Foundation for Higher-Order
+  Logic Programming", 1993.
+- R. Yager, "On Ordered Weighted Averaging Aggregation Operators", 1988;
+  L. Zadeh, "A Computational Approach to Fuzzy Quantifiers in Natural
+  Languages", 1983.
+- Y. Futamura, "Partial Evaluation of Computation Process", 1971.
+- Datasets: ProofWriter (Tafjord et al., 2021), CLUTRR (Sinha et al., 2019),
+  KQA Pro (Cao et al., 2022), LC-QuAD 2.0 (Dubey et al., 2019), WordNet
+  Prolog distribution.
