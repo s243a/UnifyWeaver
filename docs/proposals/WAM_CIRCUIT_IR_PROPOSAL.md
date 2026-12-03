@@ -417,6 +417,58 @@ guidance (Experiment 1).
 | Logic Tensor Networks | smooth (p-mean) aggregation | sampled | degrees of truth | natively differentiable |
 | ProbLog | ∃ as noisy-or over proofs | finite | probabilities | good |
 
+**Choice: PyroLogi's approach as the baseline.** Domain-restricted,
+enumerated quantifiers in K3 are enough for the bounded core and lower
+exactly. The alternatives are not replacements. Each contributes one
+specific thing:
+
+- **Over plain Prolog `forall/2`, PyroLogi already adds:**
+  - three values instead of negation as failure, so "can't prove" is not
+    automatically "false";
+  - quantifiers restricted to a named domain, which is how Cyc rules are
+    usually written;
+  - defaults with exceptions and specificity overrides.
+- **What to borrow from Cyc:**
+  - **Rule macros**, expanded to clauses with Skolem witnesses. Enumeration
+    cannot produce a witness that is not already in the knowledge base.
+  - **Counting quantifiers.** These are cheap on top of PyroLogi's member
+    lists.
+  - **Explicit negation and pro/con arguments.** These map onto the
+    two-channel encoding.
+- **Open-world reasoning: a qualification of PyroLogi.** In PyroLogi, false
+  comes from `\+ call(...)`, which is closed-world. *Unknown* therefore
+  arises mainly from a missing predicate or an error, not from the
+  knowledge base lacking a fact. Genuine open-world unknowns need explicit
+  negative facts, as in Cyc's negated assertions and description logic's
+  open-world reading. The *against* channel is where those facts go.
+- **What to borrow from λProlog: generic proofs.** Use them for statements
+  over unbounded or unseen members, on the exact side as discussed above.
+  PyroLogi can approximate this without enumeration:
+  1. substitute a fresh symbol for the quantified variable;
+  2. evaluate the body symbolically, keeping undecided facts as symbols
+     (its `symbolic_evaluate_kb`);
+  3. simplify the residual; if it becomes `true`, the ∀ holds for every
+     member;
+  4. otherwise, fall back to enumeration.
+
+  This is sound as far as the rewrite rules are sound, but it won't find
+  every proof.
+- **What to borrow from HiLog: a cleaner basis for predicates passed as
+  data.** PyroLogi's `presumed` builds the category-level goal with `=..`.
+  HiLog gives that pattern a principled higher-order syntax that still
+  compiles to ordinary WAM code.
+- **What to borrow from fuzzy logic, generalized quantifiers, OWA, Logic
+  Tensor Networks and ProbLog: the training-time relaxations.**
+  - Smooth min and max, or p-means, for ∀ and ∃.
+  - Proportion-based quantifiers ("most", "few").
+  - Noisy-or over proofs.
+
+  These are used during training. At inference, the exact K3/Belnap
+  versions are restored.
+- **Description logic.** Mainly useful as an interchange format: OpenCyc
+  and YAGO are distributed as OWL/RDF. It is not proposed as the reasoning
+  core.
+
 ## A8. Chunked execution: proofs as sequences of partial computations
 
 **The problem.** Looped transformers typically run 3–5 iterations, but a
