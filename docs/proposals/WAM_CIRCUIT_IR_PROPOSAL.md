@@ -191,35 +191,42 @@ output:
   - A first test on one gate: compare this surrogate with straight-through
     estimation on a small problem, and score both with the hard circuit at
     inference.
-- **`index_read(T, i)`.** The expected output is Σ_j p_σ(j | i) · T[j], where
-  p_σ(j | i) = P(⌊i + ε⌋ = j). This is a weighted read across the whole
-  table: soft attention with location-based addressing, as in a Neural
-  Turing Machine.
+- **`index_read(T, i)`.** Center the bins on the integers so the zero-noise
+  limit recovers the exact read: `p_σ(j | i) = P(round(i + ε) = j) = P(j − 0.5 ≤ i + ε < j + 0.5)`
+  (using `⌊i + ε⌋` would put ~50% of the mass on `i − 1` at any exact interior
+  integer `i`, even for arbitrarily small symmetric noise). The expected output
+  is `Σ_j p_σ(j | i) · T[j]`, which is soft attention with location-based
+  addressing as in a Neural Turing Machine. Out-of-range addresses must still
+  be tested explicitly (A4) rather than relying on clamping or zero-padding.
 - **`table_write`.** The expected update is an NTM-style soft write,
   T[j] ← T[j] + p_σ(j | i) · e · (v − T[j]), where e is the write-enable
   signal.
 
-As σ → 0 the exact operations return. So σ is a single temperature dial
-between "soft-attention memory network" and "exact WAM". The Qwen attention
-front end (Theory item 3) and the WAM core then belong to one family, and σ
-can be annealed during training.
+As σ → 0 (with centered bins and explicit bounds checks) the exact operations
+return. So σ is a single temperature dial between "soft-attention memory
+network" and "exact WAM". The Qwen attention front end (Theory item 3) and the
+WAM core then belong to one family, and σ can be annealed during training.
 
-**Per-step reliability and the overfitting floor.** At a given temperature σ,
-each noisy step has a known per-step reliability `p(σ)` (computable from the
-gate noise distribution or measured directly on the exact WAM-initialized
-circuit before training). Across a k-step chunk (A8–A9), expected exact-match
-reliability decays roughly as `p(σ)^k`, which sets a theoretical teacher–student
-error floor `E_expected(σ, k)` (e.g., `1 − p(σ)^k` for exact match, or the
-corresponding cross-entropy floor):
+**Per-step reliability and the noise baseline.** At a given temperature σ, each
+noisy step has a per-step reliability `p(σ)`. If steps fail independently,
+`k`-step all-match reliability is `p(σ)^k` (e.g., 99% per step gives 95.1%
+over 5 steps). In practice, shared disturbances can correlate steps, and
+interior errors can self-correct before final snapping—so the right reference
+is an **empirical noise baseline** `E_baseline(σ, k)`, measured as whole-chunk
+agreement directly on the frozen WAM at each `(σ, k)`:
 
-- **Overfitting diagnostic:** if training error drops noticeably below
-  `E_expected(σ, k)` at fixed σ, the student is fitting tighter than a faithful
-  noisy WAM can—indicating either training-set memorization or weight-norm
-  inflation that shrinks the effective temperature `σ_eff = σ / ‖w‖`. Tracking
-  `σ_eff` (or normalizing pre-activations) keeps the floor meaningful.
-- **Annealing and chunk-length schedule:** lower σ once the student reaches
-  `E_expected(σ, k)` rather than training past the floor, and keep chunk size k
-  small enough at a given σ that `p(σ)^k` remains informative.
+- **Training vs. held-out interpretation:** beating `E_baseline(σ, k)` only on
+  training data is an overfitting warning (memorization or weight-scale
+  gaming), whereas beating it on held-out problems may be genuine learned
+  robustness.
+- **Where noise enters:** specify whether noise is injected *before* or *after*
+  the weighted sum. Fixed noise added after the weighted sum can be drowned out
+  by scaling weights up (shrinking effective temperature `σ_eff = σ / ‖w‖`),
+  whereas noise added before the weights scales with `w` and cannot be bypassed
+  that way.
+- **Annealing and chunk-length schedule:** lower σ once held-out agreement
+  plateaus near `E_baseline(σ, k)`, and keep chunk size `k` small enough at a
+  given σ that the baseline stays informative.
 
 ## A4. Bounded operations report a status: ok, fail or incomplete
 
@@ -580,8 +587,9 @@ Once macro-steps exist, there are two notions of iteration:
 - **`t_loop`, loop iterations:** how many times the circuit has actually
   been run.
 
-The speedup achieved by macro-steps is `t_eff / t_loop`, which is the
-quantity to optimize while keeping answers correct.
+The **compression** achieved by macro-steps is `t_eff / t_loop`. Measure
+wall-clock **speed** separately, including the overhead of snapping and replay
+verification.
 
 **Inputs.**
 
@@ -608,12 +616,16 @@ the state.
   how far". This is the inference mode. Overclaiming is caught by the
   teacher, and underclaiming wastes loops, so both carry a training signal.
 
-**Changed search order.** With learned search guidance, the student's states
-may not lie on the WAM's particular path, so "equivalent to step t" is
-undefined. In that case `t_eff` counts resolution steps actually performed
-(inferences), not position on the WAM's path, and the teacher check falls back
-to proof-trace replay (A5) to verify that `next_state` is reachable in `Δ_eff`
-valid steps.
+**Changed search order and continuation replay.** Snapping produces a
+syntactically valid WAM state, not a proof: a valid snapped state can still
+invent a binding or drop a pending alternative. With learned search guidance,
+the student's states may not lie on the WAM's default path, so "equivalent to
+step t" is undefined. In that case `t_eff` counts resolution steps actually
+performed (inferences), and the teacher check replays the proposed legal
+choices (trace) from the last verified checkpoint (A5) to verify the full
+resumable **continuation**—bindings, remaining goals, pending choice points,
+and trail entries (what backtracking would undo)—not just a proof of one
+answer.
 
 **Encoding.** Both counters are exact integers on the FP32 integer grid,
 like the other registers. The network also gets a smooth encoding of each
@@ -623,14 +635,20 @@ like the other registers. The network also gets a smooth encoding of each
 
 ```
 inputs:  state, t_eff, t_loop, budget_eff, budget_loop, [requested Δ]
-outputs: next_state, Δ_eff (claimed), status ∈ {done, failed, suspended}
-check:   WAM(state, Δ_eff) ≡ next_state
+outputs: next_state, Δ_eff (claimed), [choice_trace], status ∈ {done, failed, suspended}
+check:   same-path macro-step:  WAM(state, Δ_eff) ≡ next_state
+         changed search order:  replay(last_verified_state, choice_trace) ≡ next_state
+                                (verifying full continuation: bindings, goals, choice points, trail)
 ```
 
 ## A11. Additional milestones
 
 These slot into the milestone list above; the original milestones stay as
-they are.
+they are. Recommended first-experiment order: (1) exact `deref` parity with
+centered-bin `index_read` and invalid-address checks, (2) temperature sweep on
+one gate and a short chunk against the frozen-WAM noise baseline, (3) learned
+search with continuation replay—before mixing in query generation or
+quantifiers.
 
 - **After 2:** status flags (A4), with parity on the four-instruction
   fragment including correct `incomplete` reporting and out-of-range
