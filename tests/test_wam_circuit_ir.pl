@@ -95,7 +95,10 @@ test(expand_select_to_primitives) :-
 test(expand_unroll_deref_steps) :-
     cir_expand_ops([unroll(2, step_deref, a0, a2)], Ops),
     assertion(memberchk(index_read(_, heap_tag, a0), Ops)),
-    assertion(memberchk(boolean(_, eq(_, 0)), Ops)).
+    assertion(memberchk(boolean(_, eq(_, 0)), Ops)),
+    % Recursive expansion must eliminate every select/4.
+    assertion(\+ memberchk(select(_, _, _, _), Ops)),
+    assertion(\+ memberchk(unroll(_, _, _, _), Ops)).
 
 % =====================================================================
 % A3: index_read rounding floor(i + 0.5)
@@ -103,9 +106,10 @@ test(expand_unroll_deref_steps) :-
 
 test(index_read_exact_integer) :-
     mk_machine(4, 4, Decls, S0),
-    cir_set_table(S0, heap_tag, [10, 20, 30, 40], S1),
+    % heap_val grid allows these ints; heap_tag is grid(0,3) only.
+    cir_set_table(S0, heap_val, [10, 20, 30, 40], S1),
     % Read at exact 2.0 → slot 2
-    Ops = [affine(idx, 2.0, []), index_read(out, heap_tag, idx)],
+    Ops = [affine(idx, 2.0, []), index_read(out, heap_val, idx)],
     cir_eval(Decls, Ops, S1, S2),
     cir_lookup_test(S2, out, 30),
     cir_get_status(S2, ok).
@@ -343,7 +347,8 @@ test(get_constant_through_long_chain_incomplete) :-
     set_reg_ref(S3, 0, 0, S4),
     cir_run_get_constant(1, 0, S4, S5, StInc),
     assertion(StInc == incomplete),
-    cir_get_status(S5, incomplete),
+    cir_get_status(S5, St5),
+    assertion(St5 == incomplete),
     ref_wam_get_constant(1, 0, S4, _, RefSt),
     assertion(RefSt == incomplete).
 
@@ -391,12 +396,266 @@ test(e2e_put_get_get_mismatch_fail) :-
     cir_run_get_constant(1, 0, S1, S2, ok),
     cir_run_get_constant(2, 0, S2, _S3, fail).
 
-:- end_tests(wam_circuit_ir).
+% =====================================================================
+% Sticky incomplete: no table / heap_top / struct_ptr mutations
+% =====================================================================
 
-% Local helper: look up SSA/env or wire after eval.
+test(sticky_incomplete_put_variable_noop) :-
+    mk_machine(8, 4, _, S0),
+    cir_set_incomplete_flag(S0, S1),
+    snapshot_state(S1, Snap),
+    cir_run_put_variable(1, 0, S1, S2, Status),
+    assertion(Status == incomplete),
+    assert_state_unchanged(Snap, S2).
+
+test(sticky_incomplete_get_constant_noop) :-
+    mk_machine(8, 4, _, S0),
+    set_unbound(S0, 0, A0),
+    cir_set_wire(A0, heap_top, 1, A1),
+    set_reg_ref(A1, 0, 0, A2),
+    cir_set_incomplete_flag(A2, A3),
+    snapshot_state(A3, Snap),
+    cir_run_get_constant(99, 0, A3, A4, Status),
+    assertion(Status == incomplete),
+    assert_state_unchanged(Snap, A4).
+
+test(sticky_incomplete_unify_value_noop) :-
+    mk_machine(8, 4, _, S0),
+    set_unbound(S0, 0, A0),
+    set_unbound(A0, 1, A1),
+    cir_set_wire(A1, heap_top, 2, A2),
+    set_reg_ref(A2, 0, 0, A3),
+    cir_set_wire(A3, struct_ptr, 1, A4),
+    cir_set_incomplete_flag(A4, A5),
+    snapshot_state(A5, Snap),
+    cir_run_unify_value(0, A5, A6, Status),
+    assertion(Status == incomplete),
+    assert_state_unchanged(Snap, A6).
+
+% =====================================================================
+% Grid enforcement
+% =====================================================================
+
+test(grid_reject_heap_tag_out_of_range) :-
+    mk_machine(4, 4, _, S0),
+    catch(
+        cir_set_table(S0, heap_tag, [0, 1, 2, 9], _),
+        error(domain_error(grid(heap_tag, 0, 3), 9), _),
+        true
+    ).
+
+test(grid_reject_wire_out_of_range) :-
+    mk_machine(4, 4, _, S0),
+    catch(
+        cir_set_wire(S0, fail, 2, _),
+        error(domain_error(grid(fail, 0, 1), 2), _),
+        true
+    ).
+
+% =====================================================================
+% Register operand domain errors at lowering time
+% =====================================================================
+
+test(reg_oor_put_variable_domain_error) :-
+    Config = config{decls: _, deref_k: 8, heap_size: 8, reg_size: 4},
+    catch(
+        cir_lower_put_variable(4, 0, Config, _),
+        error(domain_error(register_index(0, 4), 4), _),
+        true
+    ).
+
+test(reg_oor_get_constant_domain_error) :-
+    Config = config{decls: _, deref_k: 8, heap_size: 8, reg_size: 4},
+    catch(
+        cir_lower_get_constant(1, -1, Config, _),
+        error(domain_error(register_index(0, 4), -1), _),
+        true
+    ).
+
+test(reg_oor_unify_value_domain_error) :-
+    Config = config{decls: _, deref_k: 8, heap_size: 8, reg_size: 4},
+    catch(
+        cir_lower_unify_value(99, Config, _),
+        error(domain_error(register_index(0, 4), 99), _),
+        true
+    ).
+
+% =====================================================================
+% unify_value: both-bound STR/LIS mismatch → incomplete
+% =====================================================================
+
+test(unify_value_str_str_mismatch_incomplete) :-
+    mk_machine(8, 4, _, S0),
+    cir_tag_str(STR),
+    set_heap_cell(S0, 0, STR, 10, A0),
+    set_heap_cell(A0, 1, STR, 11, A1),
+    cir_set_wire(A1, heap_top, 2, A2),
+    set_reg_ref(A2, 0, 0, A3),
+    cir_set_wire(A3, struct_ptr, 1, A4),
+    cir_run_unify_value(0, A4, CirS, CirSt),
+    ref_wam_unify_value(0, A4, RefS, RefSt),
+    assertion(CirSt == incomplete),
+    assertion(RefSt == incomplete),
+    cir_get_wire(CirS, struct_ptr, 1),
+    cir_get_wire(RefS, struct_ptr, 1),
+    % Heap unchanged
+    cir_get_table(CirS, heap_val, HV),
+    cir_get_table(A4, heap_val, HV).
+
+test(unify_value_str_vs_con_fails) :-
+    mk_machine(8, 4, _, S0),
+    cir_tag_str(STR),
+    set_heap_cell(S0, 0, STR, 10, A0),
+    set_con(A0, 1, 5, A1),
+    cir_set_wire(A1, heap_top, 2, A2),
+    set_reg_ref(A2, 0, 0, A3),
+    cir_set_wire(A3, struct_ptr, 1, A4),
+    cir_run_unify_value(0, A4, CirS, CirSt),
+    ref_wam_unify_value(0, A4, _RefS, RefSt),
+    assertion(CirSt == fail),
+    assertion(RefSt == fail),
+    cir_get_wire(CirS, struct_ptr, 2).
+
+% =====================================================================
+% Randomized full-state parity (circuit vs reference)
+% =====================================================================
+
+test(randomized_parity_full_state, [true(NTrials =:= 40)]) :-
+    set_random(seed(4411)),
+    NTrials = 40,
+    forall(between(1, NTrials, _), random_parity_trial).
+
+% ---- helpers (must live inside the plunit unit) ----
+
 cir_lookup_test(State, Name, Expected) :-
     (   get_dict(env, State, Env), get_dict(Name, Env, V)
     ->  true
     ;   cir_get_wire(State, Name, V)
     ),
     assertion(V =:= Expected).
+
+cir_set_incomplete_flag(State0, State) :-
+    cir_set_wire(State0, incomplete, 1, S1),
+    State = S1.put(status, incomplete).
+
+snapshot_state(State, snap{
+    heap_tag: HT, heap_val: HV, reg_tag: RT, reg_val: RV,
+    fail: F, incomplete: I, heap_top: Top, struct_ptr: S, mode_read: M,
+    status: St
+}) :-
+    cir_get_table(State, heap_tag, HT),
+    cir_get_table(State, heap_val, HV),
+    cir_get_table(State, reg_tag, RT),
+    cir_get_table(State, reg_val, RV),
+    cir_get_wire(State, fail, F),
+    cir_get_wire(State, incomplete, I),
+    cir_get_wire(State, heap_top, Top),
+    cir_get_wire(State, struct_ptr, S),
+    cir_get_wire(State, mode_read, M),
+    cir_get_status(State, St).
+
+assert_state_unchanged(Snap, State) :-
+    snapshot_state(State, Snap2),
+    assertion(Snap == Snap2).
+
+states_full_equal(A, B) :-
+    snapshot_state(A, Snap),
+    snapshot_state(B, Snap).
+
+random_parity_trial :-
+    H is 4 + random(5),          % 4..8
+    R is 2 + random(3),          % 2..4
+    mk_machine(H, R, _, S0),
+    random_heap(S0, H, S1),
+    random_regs(S1, R, H, S2),
+    (   random(2) =:= 0
+    ->  cir_set_incomplete_flag(S2, S3)
+    ;   S3 = S2
+    ),
+    OpKind is random(4),
+    run_random_op(OpKind, H, R, S3, CirS, RefS),
+    (   states_full_equal(CirS, RefS)
+    ->  true
+    ;   snapshot_state(CirS, CSnap),
+        snapshot_state(RefS, RSnap),
+        format(user_error, 'parity mismatch op=~w~ncircuit=~p~nref=~p~n',
+               [OpKind, CSnap, RSnap]),
+        fail
+    ).
+
+run_random_op(0, _H, R, S0, CirS, RefS) :- !,
+    Xn is random(R),
+    Ai is random(R),
+    cir_run_put_variable(Xn, Ai, S0, CirS, _),
+    ref_wam_put_variable(Xn, Ai, S0, RefS, _).
+run_random_op(1, _H, R, S0, CirS, RefS) :- !,
+    Ai is random(R),
+    C is random(20),
+    cir_run_get_constant(C, Ai, S0, CirS, _),
+    ref_wam_get_constant(C, Ai, S0, RefS, _).
+run_random_op(2, _H, R, S0, CirS, RefS) :- !,
+    Vn is random(R),
+    cir_run_unify_value(Vn, S0, CirS, _),
+    ref_wam_unify_value(Vn, S0, RefS, _).
+run_random_op(3, H, _R, S0, CirS, RefS) :-
+    K is 1 + random(3),
+    Addr is random(H + 3) - 1,   % -1 .. H+1
+    cir_run_deref(K, S0, Addr, CirS, _),
+    ref_wam_deref(K, S0, Addr, RefS, _).
+
+random_heap(State0, H, State) :-
+    HT is random(H + 1),         % 0..H, may leave stale cells above
+    MaxLive is max(0, HT - 1),
+    cir_get_table(State0, heap_tag, Tags0),
+    cir_get_table(State0, heap_val, Vals0),
+    random_fill_heap(0, H, HT, MaxLive, Tags0, Vals0, Tags, Vals),
+    cir_set_table(State0, heap_tag, Tags, S1),
+    cir_set_table(S1, heap_val, Vals, S2),
+    cir_set_wire(S2, heap_top, HT, S3),
+    SPMax is min(H, 3),
+    SP is random(SPMax),
+    cir_set_wire(S3, struct_ptr, SP, State).
+
+random_fill_heap(I, H, _, _, Tags, Vals, Tags, Vals) :-
+    I >= H, !.
+random_fill_heap(I, H, HT, MaxLive, Tags0, Vals0, Tags, Vals) :-
+    Kind is random(5),
+    random_cell(Kind, I, HT, MaxLive, Tag, Val),
+    cir_list_replace(Tags0, I, Tag, Tags1),
+    cir_list_replace(Vals0, I, Val, Vals1),
+    I1 is I + 1,
+    random_fill_heap(I1, H, HT, MaxLive, Tags1, Vals1, Tags, Vals).
+
+random_cell(0, I, _HT, _MaxLive, 0, I) :- !.          % unbound REF
+random_cell(1, I, HT, MaxLive, 0, T) :- !,            % REF chain hop
+    (   HT > 0
+    ->  T is random(MaxLive + 1)
+    ;   T = I
+    ).
+random_cell(2, _I, _HT, _MaxLive, 1, C) :- !,         % CON
+    C is random(20).
+random_cell(3, _I, _HT, _MaxLive, 2, C) :- !,         % STR
+    C is random(20).
+random_cell(_, _I, _HT, _MaxLive, 3, C) :-            % LIS
+    C is random(20).
+
+random_regs(State0, R, H, State) :-
+    cir_get_table(State0, reg_tag, Tags0),
+    cir_get_table(State0, reg_val, Vals0),
+    random_fill_regs(0, R, H, Tags0, Vals0, Tags, Vals),
+    cir_set_table(State0, reg_tag, Tags, S1),
+    cir_set_table(S1, reg_val, Vals, State).
+
+random_fill_regs(I, R, _, Tags, Vals, Tags, Vals) :-
+    I >= R, !.
+random_fill_regs(I, R, H, Tags0, Vals0, Tags, Vals) :-
+    (   random(5) =:= 0
+    ->  Addr is H + random(3)     % OOR
+    ;   Addr is random(H)
+    ),
+    cir_list_replace(Tags0, I, 0, Tags1),
+    cir_list_replace(Vals0, I, Addr, Vals1),
+    I1 is I + 1,
+    random_fill_regs(I1, R, H, Tags1, Vals1, Tags, Vals).
+
+:- end_tests(wam_circuit_ir).
