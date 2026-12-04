@@ -42,6 +42,7 @@
     cir_get_table/3,              % +State, +Name, -Values
     cir_get_wire/3,               % +State, +Name, -Value
     cir_get_status/2,             % +State, -Status
+    cir_state_decls/2,            % +State, -Decls  (recover decls from live state)
     cir_eval/3,                   % +Decls, +Ops, +State0, -State  (via cir_eval/4)
     cir_eval/4,                   % +Decls, +Ops, +State0, -State
     cir_round_index/2,            % +FloatIndex, -IntIndex  (floor(i+0.5))
@@ -290,12 +291,22 @@ cir_round_index(I, Idx) :-
 % ---------------------------------------------------------------------------
 
 %% cir_eval(+Decls, +Ops, +State0, -State) is det.
+%  SSA env is per-evaluation only: a prior cir_eval's affine/boolean
+%  temps (including shadows of state wires like incomplete/fail) must
+%  not override the declared wires on entry.
 cir_eval(Decls, Ops, State0, State) :-
+    cir_reset_env(State0, StateClean),
     cir_expand_ops(Ops, Expanded0),
     % Materialize table_write markers against concrete sizes.
     cir_materialize_writes(Decls, Expanded0, Expanded),
-    cir_eval_ops(Decls, Expanded, State0, State1),
+    cir_eval_ops(Decls, Expanded, StateClean, State1),
     cir_finalize_status(State1, State).
+
+cir_reset_env(State0, State) :-
+    (   del_dict(env, State0, _, State)
+    ->  true
+    ;   State = State0
+    ).
 
 %% Convenience: cir_eval/3 uses empty decls lookup from state grids only.
 cir_eval(Ops, State0, State) :-
@@ -661,6 +672,10 @@ cir_lower_get_constant(ConstId, Ai, Config, Ops) :-
 %% unify_value(Vn): unify register Vn's heap cell with heap[struct_ptr],
 %% then advance struct_ptr on non-halted non-incomplete outcomes.
 %% Both-bound STR/STR or LIS/LIS mismatches → incomplete (compound NYI).
+%%
+%% LiveIn is captured at Prefix entry (before derefs / fail updates) so a
+%% failure detected by this instruction still advances struct_ptr, while
+%% fail=1 on entry leaves struct_ptr unchanged (absorbing halt).
 cir_lower_unify_value(Vn, Config, Ops) :-
     cir_check_reg(Vn, Config),
     K = Config.deref_k,
@@ -680,6 +695,7 @@ cir_lower_unify_value(Vn, Config, Ops) :-
     atom_concat(Pref, '_both_unb', BothUnb),
     atom_concat(Pref, '_bind1', Bind1),
     atom_concat(Pref, '_bind2', Bind2),
+    atom_concat(Pref, '_live_in', LiveIn),
     atom_concat(Pref, '_live', Live),
     atom_concat(Pref, '_do1', Do1),
     atom_concat(Pref, '_do2', Do2),
@@ -692,6 +708,7 @@ cir_lower_unify_value(Vn, Config, Ops) :-
     cir_lower_deref(K, AReg, D1, incomplete, Deref1),
     cir_lower_deref(K, AHeap, D2, incomplete, Deref2),
     Prefix = [
+        boolean(LiveIn, and(not(fail), not(incomplete))),
         affine(S0, 0, [1 * struct_ptr]),
         index_read(AReg, reg_val, Vn),
         affine(AHeap, 0, [1 * S0])
@@ -728,9 +745,8 @@ cir_lower_unify_value(Vn, Config, Ops) :-
         boolean(Ok, or(Same, or(U1, U2))),
         boolean(Fail2, or(fail, and(not(Ok), and(not(fail), not(incomplete))))),
         affine(fail, 0, [1 * Fail2]),
-        % Advance S when incomplete is clear (newly failed still advances).
-        % Absorbing fail-on-entry is handled by runners/ref short-circuit.
-        boolean(DoAdv, not(incomplete)),
+        % Entry-live + not incomplete: new fail advances S; entry-fail does not.
+        boolean(DoAdv, and(LiveIn, not(incomplete))),
         affine(struct_ptr, 0, [1 * S0, 1 * DoAdv])
     ],
     append(Prefix, Deref1, M1),

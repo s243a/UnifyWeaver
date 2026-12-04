@@ -462,6 +462,92 @@ test(absorbing_fail_deref_oor_stays_fail) :-
     assert_state_unchanged(Snap, RefS).
 
 % =====================================================================
+% Direct cir_eval absorbing halt (bypass runner short-circuit)
+% =====================================================================
+
+test(direct_eval_put_variable_fail_absorbing) :-
+    mk_machine(8, 4, _, S0),
+    cir_set_fail_flag(S0, S1),
+    direct_eval_put_variable(1, 0, S1, CirS),
+    ref_wam_put_variable(1, 0, S1, RefS, _),
+    assertion(states_full_equal(CirS, RefS)),
+    cir_get_status(CirS, StF), assertion(StF == fail),
+    cir_get_wire(CirS, heap_top, Top0), assertion(Top0 =:= 0).
+
+test(direct_eval_put_variable_incomplete_absorbing) :-
+    mk_machine(8, 4, _, S0),
+    cir_set_incomplete_flag(S0, S1),
+    direct_eval_put_variable(1, 0, S1, CirS),
+    ref_wam_put_variable(1, 0, S1, RefS, _),
+    assertion(states_full_equal(CirS, RefS)),
+    cir_get_status(CirS, StI), assertion(StI == incomplete),
+    cir_get_wire(CirS, heap_top, Top0), assertion(Top0 =:= 0).
+
+test(direct_eval_get_constant_fail_absorbing) :-
+    mk_machine(8, 4, _, S0),
+    cir_run_put_variable(1, 0, S0, S1, ok),
+    cir_set_fail_flag(S1, S2),
+    snapshot_state(S2, Snap),
+    direct_eval_get_constant(99, 0, S2, CirS),
+    ref_wam_get_constant(99, 0, S2, RefS, _),
+    assertion(states_full_equal(CirS, RefS)),
+    assert_state_unchanged(Snap, CirS).
+
+test(direct_eval_get_constant_incomplete_absorbing) :-
+    mk_machine(8, 4, _, S0),
+    cir_run_put_variable(1, 0, S0, S1, ok),
+    cir_set_incomplete_flag(S1, S2),
+    snapshot_state(S2, Snap),
+    direct_eval_get_constant(99, 0, S2, CirS),
+    ref_wam_get_constant(99, 0, S2, RefS, _),
+    assertion(states_full_equal(CirS, RefS)),
+    assert_state_unchanged(Snap, CirS).
+
+test(direct_eval_unify_value_fail_absorbing) :-
+    mk_machine(8, 4, _, S0),
+    set_unbound(S0, 0, A0),
+    set_unbound(A0, 1, A1),
+    cir_set_wire(A1, heap_top, 2, A2),
+    set_reg_ref(A2, 0, 0, A3),
+    cir_set_wire(A3, struct_ptr, 1, A4),
+    cir_set_fail_flag(A4, A5),
+    snapshot_state(A5, Snap),
+    direct_eval_unify_value(0, A5, CirS),
+    ref_wam_unify_value(0, A5, RefS, _),
+    assertion(states_full_equal(CirS, RefS)),
+    assert_state_unchanged(Snap, CirS),
+    cir_get_wire(CirS, struct_ptr, SP1), assertion(SP1 =:= 1).
+
+test(direct_eval_unify_value_incomplete_absorbing) :-
+    mk_machine(8, 4, _, S0),
+    set_unbound(S0, 0, A0),
+    set_unbound(A0, 1, A1),
+    cir_set_wire(A1, heap_top, 2, A2),
+    set_reg_ref(A2, 0, 0, A3),
+    cir_set_wire(A3, struct_ptr, 1, A4),
+    cir_set_incomplete_flag(A4, A5),
+    snapshot_state(A5, Snap),
+    direct_eval_unify_value(0, A5, CirS),
+    ref_wam_unify_value(0, A5, RefS, _),
+    assertion(states_full_equal(CirS, RefS)),
+    assert_state_unchanged(Snap, CirS),
+    cir_get_wire(CirS, struct_ptr, SP1), assertion(SP1 =:= 1).
+
+% New fail during unify_value still advances struct_ptr (LiveIn was true).
+test(direct_eval_unify_value_new_fail_advances_s) :-
+    mk_machine(8, 4, _, S0),
+    set_con(S0, 0, 3, A0),
+    set_con(A0, 1, 4, A1),
+    cir_set_wire(A1, heap_top, 2, A2),
+    set_reg_ref(A2, 0, 0, A3),
+    cir_set_wire(A3, struct_ptr, 1, A4),
+    direct_eval_unify_value(0, A4, CirS),
+    ref_wam_unify_value(0, A4, RefS, _),
+    assertion(states_full_equal(CirS, RefS)),
+    cir_get_status(CirS, StF), assertion(StF == fail),
+    cir_get_wire(CirS, struct_ptr, SP2), assertion(SP2 =:= 2).
+
+% =====================================================================
 % struct_ptr grid(0, H): unify on last heap cell advances S to H
 % =====================================================================
 
@@ -590,6 +676,28 @@ cir_set_incomplete_flag(State0, State) :-
 cir_set_fail_flag(State0, State) :-
     cir_set_wire(State0, fail, 1, S1),
     State = S1.put(status, fail).
+
+%% Direct lower+eval helpers (no runner absorbing short-circuit).
+direct_eval_config(State0, Decls, Config) :-
+    cir_state_decls(State0, Decls),
+    cir_decl_table(Decls, heap_tag, H, _),
+    cir_decl_table(Decls, reg_tag, R, _),
+    Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R}.
+
+direct_eval_put_variable(Xn, Ai, State0, State) :-
+    direct_eval_config(State0, Decls, Config),
+    cir_lower_put_variable(Xn, Ai, Config, Ops),
+    cir_eval(Decls, Ops, State0, State).
+
+direct_eval_get_constant(ConstId, Ai, State0, State) :-
+    direct_eval_config(State0, Decls, Config),
+    cir_lower_get_constant(ConstId, Ai, Config, Ops),
+    cir_eval(Decls, Ops, State0, State).
+
+direct_eval_unify_value(Vn, State0, State) :-
+    direct_eval_config(State0, Decls, Config),
+    cir_lower_unify_value(Vn, Config, Ops),
+    cir_eval(Decls, Ops, State0, State).
 
 fill_unbound_prefix(State, I, H, State) :-
     I >= H, !.
