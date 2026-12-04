@@ -684,29 +684,22 @@ quantifiers.
 
 ## References (addendum)
 
-- chenglou/handwired, `docs/execution-model.md` (index reads).
-- M. Bošnjak et al., "Programming with a Differentiable Forth Interpreter",
-  ICML 2017.
-- R. Evans, E. Grefenstette, "Learning Explanatory Rules from Noisy Data"
-  (∂ILP), JAIR 2018.
-- A. Graves et al., "Neural Turing Machines", 2014.
-- S. Ross, G. Gordon, J. A. Bagnell, "A Reduction of Imitation Learning and
-  Structured Prediction to No-Regret Online Learning" (DAgger), AISTATS 2011.
-- A. Graves, "Adaptive Computation Time for Recurrent Neural Networks", 2016;
-  A. Banino et al., "PonderNet", 2021.
-- S. C. Kleene, *Introduction to Metamathematics*, 1952 (strong three-valued
-  logic).
-- N. Belnap, "A Useful Four-Valued Logic", 1977.
-- S. Badreddine et al., "Logic Tensor Networks", Artificial Intelligence,
-  2022.
-- D. Miller, G. Nadathur, *Programming with Higher-Order Logic*, 2012
-  (λProlog; Teyjus).
-- W. Chen, M. Kifer, D. S. Warren, "HiLog: A Foundation for Higher-Order
-  Logic Programming", 1993.
-- R. Yager, "On Ordered Weighted Averaging Aggregation Operators", 1988;
-  L. Zadeh, "A Computational Approach to Fuzzy Quantifiers in Natural
-  Languages", 1983.
-- Y. Futamura, "Partial Evaluation of Computation Process", 1971.
-- Datasets: ProofWriter (Tafjord et al., 2021), CLUTRR (Sinha et al., 2019),
-  KQA Pro (Cao et al., 2022), LC-QuAD 2.0 (Dubey et al., 2019), WordNet
-  Prolog distribution.
+- chenglou/handwired, [`docs/execution-model.md`](https://github.com/chenglou/handwired/blob/main/docs/execution-model.md) (index reads).
+- M. Bošnjak, T. Rocktäschel, J. Naradowsky, S. Riedel, "Programming with a Differentiable Forth Interpreter", ICML 2017, PMLR 70:547–556 ([PMLR](https://proceedings.mlr.press/v70/bosnjak17a.html)).
+- R. Evans, E. Grefenstette, "Learning Explanatory Rules from Noisy Data" (∂ILP), *Journal of Artificial Intelligence Research* 61:1–64, 2018 ([JAIR](https://jair.org/index.php/jair/article/view/11172)).
+- A. Graves, G. Wayne, I. Danihelka, "Neural Turing Machines", arXiv:1410.5401, 2014 ([arXiv](https://arxiv.org/abs/1410.5401)).
+- S. Ross, G. J. Gordon, J. A. Bagnell, "A Reduction of Imitation Learning and Structured Prediction to No-Regret Online Learning" (DAgger), AISTATS 2011, PMLR 15:627–635 ([PMLR](https://proceedings.mlr.press/v15/ross11a.html)).
+- A. Graves, "Adaptive Computation Time for Recurrent Neural Networks", arXiv:1603.08983, 2016 ([arXiv](https://arxiv.org/abs/1603.08983)); A. Banino, J. Balaguer, C. Blundell, "PonderNet: Learning to Ponder", ICML 2021 AutoML Workshop / arXiv:2107.05407 ([arXiv](https://arxiv.org/abs/2107.05407)).
+- S. C. Kleene, *Introduction to Metamathematics*, North-Holland, 1952 (§64, strong three-valued logic).
+- N. D. Belnap, "A Useful Four-Valued Logic", in J. M. Dunn & G. Epstein (eds.), *Modern Uses of Multiple-Valued Logic*, D. Reidel, 1977, pp. 8–37 ([Springer](https://link.springer.com/chapter/10.1007/978-94-010-1161-7_2)).
+- S. Badreddine, A. d'Avila Garcez, L. Serafini, M. Spranger, "Logic Tensor Networks", *Artificial Intelligence* 303:103649, 2022 ([ACM/DOI](https://dl.acm.org/doi/abs/10.1016/j.artint.2021.103649)).
+- D. Miller, G. Nadathur, *Programming with Higher-Order Logic*, Cambridge University Press, 2012 (λProlog; Teyjus) ([CUP](https://www.cambridge.org/core/books/programming-with-higher-order-logic/90460BBDEF7ADE2B2B738DD05A39ECC5)).
+- W. Chen, M. Kifer, D. S. Warren, "HiLog: A Foundation for Higher-Order Logic Programming", *Journal of Logic Programming* 15(3):187–230, 1993 ([DBLP](https://dblp.org/rec/journals/jlp/ChenKW93.html)).
+- R. R. Yager, "On Ordered Weighted Averaging Aggregation Operators in Multicriteria Decisionmaking", *IEEE Transactions on Systems, Man, and Cybernetics* 18(1):183–190, 1988 ([IEEE](https://ieeexplore.ieee.org/document/87068/)); L. A. Zadeh, "A Computational Approach to Fuzzy Quantifiers in Natural Languages", *Computers & Mathematics with Applications* 9(1):149–184, 1983 ([OpenAlex](https://openalex.org/works/W1980080444)).
+- Y. Futamura, "Partial Evaluation of Computation Process—An Approach to a Compiler-Compiler", *Systems, Computers, Controls* 2(5):45–50, 1971 (reprinted in *Higher-Order and Symbolic Computation* 12:381–391, 1999).
+- Datasets:
+  - ProofWriter: O. Tafjord, B. Dalvi, P. Clark, Findings of ACL-IJCNLP 2021, pp. 3621–3634 ([ACL Anthology](https://aclanthology.org/2021.findings-acl.317/)).
+  - CLUTRR: K. Sinha, S. Sodhani, J. Dong, J. Pineau, W. L. Hamilton, EMNLP-IJCNLP 2019, pp. 4505–4514 ([DBLP](https://dblp.org/rec/conf/emnlp/SinhaSDPH19.html)).
+  - KQA Pro: S. Cao et al., ACL 2022, pp. 6101–6119 ([ACL Anthology](https://aclanthology.org/2022.acl-long.422/)).
+  - LC-QuAD 2.0: M. Dubey, D. Banerjee, A. Abdelkawi, J. Lehmann, ISWC 2019, LNCS 11779, pp. 69–78 ([Springer](https://link.springer.com/chapter/10.1007/978-3-030-30796-7_5)).
+  - WordNet Prolog distribution: Princeton WordNet `prologdb(5WN)` ([Princeton](https://wordnet.princeton.edu/documentation/prologdb5wn)).
