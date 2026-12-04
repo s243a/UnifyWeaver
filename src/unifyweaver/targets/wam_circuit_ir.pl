@@ -92,10 +92,11 @@ cir_status_incomplete(incomplete).
 %% cir_default_decls(+HeapSize, +RegSize, -Decls) is det.
 %  Standard WAM working-memory layout from the proposal IR sketch, plus
 %  heap_top / struct_ptr (S) / incomplete sticky flag for A4.
+%  struct_ptr shares grid(0, H) with heap_top so advancing S past the
+%  last live cell (to H) is in-bounds.
 cir_default_decls(H, R, decls(Tables, Wires)) :-
     must_be(positive_integer, H),
     must_be(positive_integer, R),
-    MaxId is max(H, R) - 1,
     MaxAtom is 1_000_000,
     Tables = [
         state_table(heap_tag, size(H), grid(0, 3)),
@@ -107,7 +108,7 @@ cir_default_decls(H, R, decls(Tables, Wires)) :-
         state_wire(fail,       grid(0, 1)),
         state_wire(incomplete, grid(0, 1)),
         state_wire(heap_top,   grid(0, H)),
-        state_wire(struct_ptr, grid(0, MaxId)),
+        state_wire(struct_ptr, grid(0, H)),
         state_wire(mode_read,  grid(0, 1))   % 1 = read, 0 = write
     ].
 
@@ -198,8 +199,8 @@ cir_unroll_deref_steps(K, I0, Pref0, AddrIn, AddrOut, Ops) :-
         % Do not follow when out of range (A4); stay put and raise incomplete.
         boolean(Follow, and(InRange, and(IsRef, NotSelf))),
         select(AddrNext, Follow, Val, AddrIn),
-        boolean(IncNext, or(incomplete, not(InRange))),
-        % Update sticky incomplete wire for subsequent steps.
+        % Absorbing halt: do not raise incomplete when fail is already set.
+        boolean(IncNext, or(incomplete, and(not(fail), not(InRange)))),
         affine(incomplete, 0, [1 * IncNext])
     ],
     cir_unroll_deref_steps(K1, I1, Pref0, AddrNext, AddrOut, Rest),
@@ -402,12 +403,14 @@ cir_eval_one(_Decls, index_read(Out, Table, Index), State0, State) :- !,
     cir_round_index(IRaw, Idx),
     cir_get_table(State0, Table, Values),
     length(Values, N),
+    cir_get_wire(State0, fail, Fail0),
     (   Idx >= 0, Idx < N
     ->  nth0(Idx, Values, Val),
         Incomplete = 0
     ;   % A4: out-of-range is incomplete, not clamp/zero.
+        % Absorbing halt: do not raise incomplete when already failed.
         Val = 0,
-        Incomplete = 1
+        (   Fail0 =:= 1 -> Incomplete = 0 ; Incomplete = 1 )
     ),
     cir_bind(State0, Out, Val, State1),
     (   Incomplete =:= 1
@@ -453,12 +456,21 @@ cir_finalize_status(State0, State) :-
     cir_get_wire(State0, fail, Fail),
     cir_get_wire(State0, incomplete, Inc),
     Status0 = State0.status,
-    (   Inc =:= 1
-    ->  Status = incomplete
-    ;   Status0 == incomplete
+    % Absorbing halt: fail and incomplete do not override each other.
+    % Prefer the status already latched on entry when both wires are set
+    % (should not happen under well-formed lowerings).
+    (   Status0 == fail, Fail =:= 1
+    ->  Status = fail
+    ;   Status0 == incomplete, Inc =:= 1
     ->  Status = incomplete
     ;   Fail =:= 1
     ->  Status = fail
+    ;   Inc =:= 1
+    ->  Status = incomplete
+    ;   Status0 == fail
+    ->  Status = fail
+    ;   Status0 == incomplete
+    ->  Status = incomplete
     ;   Status = ok
     ),
     State = State0.put(status, Status).
@@ -549,7 +561,7 @@ cir_check_reg(Reg, Config) :-
 %% cir_lower_deref(+K, +AddrIn, +AddrOut, +_IncIn, -Ops)
 %  Unrolled K-step deref with A4 incomplete sticky flag.
 %  After K steps, a still-followable REF or an out-of-range AddrOut
-%  (not in [0, heap_top)) means incomplete.
+%  (not in [0, heap_top)) means incomplete — unless fail already holds.
 cir_lower_deref(K, AddrIn, AddrOut, _IncIn, Ops) :-
     K >= 1,
     atomic_list_concat([AddrOut, '_fin'], Pref),
@@ -570,13 +582,13 @@ cir_lower_deref(K, AddrIn, AddrOut, _IncIn, Ops) :-
         boolean(NotSelf, neq(FinalVal, AddrOut)),
         boolean(Followable, and(InRangeFinal, and(StillRef, NotSelf))),
         boolean(BadFinal, or(not(InRangeFinal), Followable)),
-        boolean(IncFinal, or(incomplete, BadFinal)),
+        boolean(IncFinal, or(incomplete, and(not(fail), BadFinal))),
         affine(incomplete, 0, [1 * IncFinal])
     ].
 
 %% put_variable(Xn, Ai): allocate unbound REF cell at heap_top, point both
 %% registers at it, advance heap_top. Out-of-capacity → incomplete.
-%% Sticky incomplete: no table / heap_top updates when incomplete is set.
+%% Absorbing halt: no mutations / status flips when fail or incomplete set.
 cir_lower_put_variable(Xn, Ai, Config, Ops) :-
     cir_check_reg(Xn, Config),
     cir_check_reg(Ai, Config),
@@ -586,14 +598,15 @@ cir_lower_put_variable(Xn, Ai, Config, Ops) :-
     atom_concat(P1, Ai, Pref),
     atom_concat(Pref, '_ht', HT),
     atom_concat(Pref, '_cap', CapOk),
+    atom_concat(Pref, '_live', Live),
     atom_concat(Pref, '_do', Do),
     atom_concat(Pref, '_inc', Inc),
     Ops = [
         affine(HT, 0, [1 * heap_top]),
         boolean(CapOk, lt(HT, H)),
-        % Gate mutations on not(incomplete) at decision time (sticky A4).
-        boolean(Do, and(CapOk, not(incomplete))),
-        boolean(Inc, or(incomplete, not(CapOk))),
+        boolean(Live, and(not(fail), not(incomplete))),
+        boolean(Do, and(CapOk, Live)),
+        boolean(Inc, or(incomplete, and(Live, not(CapOk)))),
         affine(incomplete, 0, [1 * Inc]),
         table_write(heap_tag, HT, 0, Do),
         table_write(heap_val, HT, HT, Do),
@@ -601,13 +614,12 @@ cir_lower_put_variable(Xn, Ai, Config, Ops) :-
         table_write(reg_val, Xn, HT, Do),
         table_write(reg_tag, Ai, 0, Do),
         table_write(reg_val, Ai, HT, Do),
-        % heap_top' = HT + Do  (unchanged when incomplete / no capacity)
         affine(heap_top, 0, [1 * HT, 1 * Do])
     ].
 
 %% get_constant(C, Ai): deref register address, bind if unbound REF,
 %% match if CON, else fail. Incomplete if deref incomplete / OOR.
-%% Sticky incomplete gates table_write enables.
+%% Absorbing halt gates writes and new fail/incomplete transitions.
 cir_lower_get_constant(ConstId, Ai, Config, Ops) :-
     cir_check_reg(Ai, Config),
     K = Config.deref_k,
@@ -619,6 +631,7 @@ cir_lower_get_constant(ConstId, Ai, Config, Ops) :-
     atom_concat(Pref, '_isunb', IsUnbound),
     atom_concat(Pref, '_iscon', IsCon),
     atom_concat(Pref, '_match', Match),
+    atom_concat(Pref, '_live', Live),
     atom_concat(Pref, '_do', DoWrite),
     atom_concat(Pref, '_ok', Ok),
     atom_concat(Pref, '_notok', NotOk),
@@ -633,19 +646,20 @@ cir_lower_get_constant(ConstId, Ai, Config, Ops) :-
         boolean(IsUnbound, and(eq(Tag, 0), eq(Val, Addr))),
         boolean(IsCon, eq(Tag, 1)),
         boolean(Match, eq(Val, ConstId)),
-        boolean(DoWrite, and(IsUnbound, not(incomplete))),
+        boolean(Live, and(not(fail), not(incomplete))),
+        boolean(DoWrite, and(IsUnbound, Live)),
         table_write(heap_tag, Addr, 1, DoWrite),
         table_write(heap_val, Addr, ConstId, DoWrite),
         boolean(Ok, or(IsUnbound, and(IsCon, Match))),
         boolean(NotOk, not(Ok)),
-        boolean(Fail2, or(fail, and(NotOk, not(incomplete)))),
+        boolean(Fail2, or(fail, and(NotOk, Live))),
         affine(fail, 0, [1 * Fail2])
     ],
     append(Prefix, DerefOps, Mid),
     append(Mid, Suffix, Ops).
 
 %% unify_value(Vn): unify register Vn's heap cell with heap[struct_ptr],
-%% then advance struct_ptr on non-incomplete outcomes.
+%% then advance struct_ptr on non-halted non-incomplete outcomes.
 %% Both-bound STR/STR or LIS/LIS mismatches → incomplete (compound NYI).
 cir_lower_unify_value(Vn, Config, Ops) :-
     cir_check_reg(Vn, Config),
@@ -666,6 +680,7 @@ cir_lower_unify_value(Vn, Config, Ops) :-
     atom_concat(Pref, '_both_unb', BothUnb),
     atom_concat(Pref, '_bind1', Bind1),
     atom_concat(Pref, '_bind2', Bind2),
+    atom_concat(Pref, '_live', Live),
     atom_concat(Pref, '_do1', Do1),
     atom_concat(Pref, '_do2', Do2),
     atom_concat(Pref, '_do_alias', DoAlias),
@@ -692,18 +707,18 @@ cir_lower_unify_value(Vn, Config, Ops) :-
         boolean(BothUnb, and(U1, U2)),
         boolean(Bind1, and(U1, not(U2))),
         boolean(Bind2, and(U2, not(U1))),
-        % Both bound, same STR or LIS tag, not identical → incomplete (NYI).
         boolean(NeedCompound,
                 and(not(U1),
                     and(not(U2),
                         and(eq(T1, T2),
                             and(or(eq(T1, 2), eq(T1, 3)),
                                 not(Same)))))),
-        boolean(Inc2, or(incomplete, NeedCompound)),
+        boolean(Live, and(not(fail), not(incomplete))),
+        boolean(Inc2, or(incomplete, and(Live, NeedCompound))),
         affine(incomplete, 0, [1 * Inc2]),
-        boolean(Do1, and(Bind1, not(incomplete))),
-        boolean(Do2, and(Bind2, not(incomplete))),
-        boolean(DoAlias, and(BothUnb, not(incomplete))),
+        boolean(Do1, and(Bind1, and(not(fail), not(incomplete)))),
+        boolean(Do2, and(Bind2, and(not(fail), not(incomplete)))),
+        boolean(DoAlias, and(BothUnb, and(not(fail), not(incomplete)))),
         table_write(heap_tag, D1, T2, Do1),
         table_write(heap_val, D1, V2, Do1),
         table_write(heap_tag, D1, 0, DoAlias),
@@ -711,9 +726,10 @@ cir_lower_unify_value(Vn, Config, Ops) :-
         table_write(heap_tag, D2, T1, Do2),
         table_write(heap_val, D2, V1, Do2),
         boolean(Ok, or(Same, or(U1, U2))),
-        boolean(Fail2, or(fail, and(not(Ok), not(incomplete)))),
+        boolean(Fail2, or(fail, and(not(Ok), and(not(fail), not(incomplete))))),
         affine(fail, 0, [1 * Fail2]),
-        % Advance S only when not incomplete (fail still advances).
+        % Advance S when incomplete is clear (newly failed still advances).
+        % Absorbing fail-on-entry is handled by runners/ref short-circuit.
         boolean(DoAdv, not(incomplete)),
         affine(struct_ptr, 0, [1 * S0, 1 * DoAdv])
     ],
@@ -732,15 +748,25 @@ cir_machine(H, R, Decls, State, Config) :-
     cir_set_wire(State0, mode_read, 1, State),
     Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R}.
 
+%% cir_absorbing_halt(+State0, -State, -Status) is semidet.
+%  Succeeds when fail or incomplete is already set; State is unchanged
+%  aside from latching status to match the existing halt wire.
+cir_absorbing_halt(State0, State, Status) :-
+    cir_get_wire(State0, fail, Fail),
+    cir_get_wire(State0, incomplete, Inc),
+    (   Fail =:= 1
+    ->  Status = fail,
+        State = State0.put(status, fail)
+    ;   Inc =:= 1
+    ->  Status = incomplete,
+        State = State0.put(status, incomplete)
+    ).
+
 cir_run_deref(K, State0, Addr, State, Result) :-
-    cir_get_wire(State0, incomplete, Inc0),
-    (   Inc0 =:= 1
-    ->  State = State0.put(status, incomplete),
-        Result = result{addr: Addr, status: incomplete}
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  Result = result{addr: Addr, status: Status}
     ;   cir_lower_deref(K, start_addr, end_addr, incomplete, Ops0),
-        % Bind start_addr as a local, seed from Addr.
         Ops = [affine(start_addr, Addr, []) | Ops0],
-        % Rebuild decls from state table sizes for materialize.
         cir_state_decls(State0, Decls2),
         cir_eval(Decls2, Ops, State0, State1),
         cir_lookup(State1, end_addr, EndAddr),
@@ -766,31 +792,40 @@ cir_pair_wire_decl(State, Name-_, state_wire(Name, Grid)) :-
     (   get_dict(Name, State.grids, Grid) -> true ; Grid = grid(0, 1_000_000) ).
 
 cir_run_put_variable(Xn, Ai, State0, State, Status) :-
-    cir_state_decls(State0, Decls),
-    cir_decl_table(Decls, heap_tag, H, _),
-    cir_decl_table(Decls, reg_tag, R, _),
-    Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R},
-    cir_lower_put_variable(Xn, Ai, Config, Ops),
-    cir_eval(Decls, Ops, State0, State),
-    cir_get_status(State, Status).
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  true
+    ;   cir_state_decls(State0, Decls),
+        cir_decl_table(Decls, heap_tag, H, _),
+        cir_decl_table(Decls, reg_tag, R, _),
+        Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R},
+        cir_lower_put_variable(Xn, Ai, Config, Ops),
+        cir_eval(Decls, Ops, State0, State),
+        cir_get_status(State, Status)
+    ).
 
 cir_run_get_constant(ConstId, Ai, State0, State, Status) :-
-    cir_state_decls(State0, Decls),
-    cir_decl_table(Decls, heap_tag, H, _),
-    cir_decl_table(Decls, reg_tag, R, _),
-    Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R},
-    cir_lower_get_constant(ConstId, Ai, Config, Ops),
-    cir_eval(Decls, Ops, State0, State),
-    cir_get_status(State, Status).
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  true
+    ;   cir_state_decls(State0, Decls),
+        cir_decl_table(Decls, heap_tag, H, _),
+        cir_decl_table(Decls, reg_tag, R, _),
+        Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R},
+        cir_lower_get_constant(ConstId, Ai, Config, Ops),
+        cir_eval(Decls, Ops, State0, State),
+        cir_get_status(State, Status)
+    ).
 
 cir_run_unify_value(Vn, State0, State, Status) :-
-    cir_state_decls(State0, Decls),
-    cir_decl_table(Decls, heap_tag, H, _),
-    cir_decl_table(Decls, reg_tag, R, _),
-    Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R},
-    cir_lower_unify_value(Vn, Config, Ops),
-    cir_eval(Decls, Ops, State0, State),
-    cir_get_status(State, Status).
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  true
+    ;   cir_state_decls(State0, Decls),
+        cir_decl_table(Decls, heap_tag, H, _),
+        cir_decl_table(Decls, reg_tag, R, _),
+        Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R},
+        cir_lower_unify_value(Vn, Config, Ops),
+        cir_eval(Decls, Ops, State0, State),
+        cir_get_status(State, Status)
+    ).
 
 % ---------------------------------------------------------------------------
 % Reference WAM (exact, same encoding) — source of truth for parity
@@ -828,14 +863,12 @@ ref_wam_set_reg(State0, Reg, Tag, Val, State) :-
     cir_set_table(S1, reg_val, Vals, State).
 
 %% ref_wam_deref(+K, +State0, +Addr, -State, -Result)
-%  Result = result{addr:A, status:ok|incomplete}
-%  Sticky incomplete on entry: state unchanged, status incomplete.
+%  Result = result{addr:A, status:ok|fail|incomplete}
+%  Absorbing halt on entry: state unchanged, prior status preserved.
 %  On newly detected incomplete, only the incomplete/status wires change.
 ref_wam_deref(K, State0, Addr, State, Result) :-
-    cir_get_wire(State0, incomplete, Inc0),
-    (   Inc0 =:= 1
-    ->  State = State0.put(status, incomplete),
-        Result = result{addr: Addr, status: incomplete}
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  Result = result{addr: Addr, status: Status}
     ;   cir_get_wire(State0, heap_top, HT),
         cir_get_table(State0, heap_tag, Tags),
         length(Tags, Cap),
@@ -870,10 +903,8 @@ ref_deref_loop(K, State, Addr, HT, Cap, Final, Status) :-
     ).
 
 ref_wam_put_variable(Xn, Ai, State0, State, Status) :-
-    cir_get_wire(State0, incomplete, Inc0),
-    (   Inc0 =:= 1
-    ->  State = State0.put(status, incomplete),
-        Status = incomplete
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  true
     ;   cir_get_wire(State0, heap_top, HT),
         cir_get_table(State0, heap_tag, Tags),
         length(Tags, Cap),
@@ -891,10 +922,8 @@ ref_wam_put_variable(Xn, Ai, State0, State, Status) :-
     ).
 
 ref_wam_get_constant(ConstId, Ai, State0, State, Status) :-
-    cir_get_wire(State0, incomplete, Inc0),
-    (   Inc0 =:= 1
-    ->  State = State0.put(status, incomplete),
-        Status = incomplete
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  true
     ;   ref_wam_reg(State0, Ai, _RTag, Start),
         ref_wam_deref(8, State0, Start, _DerefState, result{addr: Addr, status: DStatus}),
         (   DStatus == incomplete
@@ -917,10 +946,8 @@ ref_wam_get_constant(ConstId, Ai, State0, State, Status) :-
     ).
 
 ref_wam_unify_value(Vn, State0, State, Status) :-
-    cir_get_wire(State0, incomplete, Inc0),
-    (   Inc0 =:= 1
-    ->  State = State0.put(status, incomplete),
-        Status = incomplete
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  true
     ;   cir_get_wire(State0, struct_ptr, S),
         ref_wam_reg(State0, Vn, _RT, AReg),
         ref_wam_deref(8, State0, AReg, _DS1, result{addr: D1, status: St1}),

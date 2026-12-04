@@ -84,7 +84,8 @@ test(default_decls_shape) :-
     cir_decl_table(Decls, reg_tag, 8, grid(0, 3)),
     cir_decl_wire(Decls, fail, grid(0, 1)),
     cir_decl_wire(Decls, incomplete, grid(0, 1)),
-    cir_decl_wire(Decls, heap_top, _).
+    cir_decl_wire(Decls, heap_top, grid(0, 16)),
+    cir_decl_wire(Decls, struct_ptr, grid(0, 16)).
 
 test(expand_select_to_primitives) :-
     cir_expand_op(select(out, c, t, e), Ops),
@@ -433,6 +434,54 @@ test(sticky_incomplete_unify_value_noop) :-
     assert_state_unchanged(Snap, A6).
 
 % =====================================================================
+% Absorbing halt: fail stays fail (no incomplete flip / no mutations)
+% =====================================================================
+
+test(absorbing_fail_get_constant_noop) :-
+    mk_machine(8, 4, _, S0),
+    cir_run_put_variable(1, 0, S0, S1, ok),
+    cir_set_fail_flag(S1, S2),
+    snapshot_state(S2, Snap),
+    cir_run_get_constant(99, 0, S2, S3, Status),
+    assertion(Status == fail),
+    assert_state_unchanged(Snap, S3),
+    ref_wam_get_constant(99, 0, S2, RefS, RefSt),
+    assertion(RefSt == fail),
+    assert_state_unchanged(Snap, RefS).
+
+test(absorbing_fail_deref_oor_stays_fail) :-
+    mk_machine(4, 4, _, S0),
+    cir_set_wire(S0, heap_top, 2, S1),
+    cir_set_fail_flag(S1, S2),
+    snapshot_state(S2, Snap),
+    cir_run_deref(4, S2, 99, S3, Result),
+    assertion(Result.status == fail),
+    assert_state_unchanged(Snap, S3),
+    ref_wam_deref(4, S2, 99, RefS, RefR),
+    assertion(RefR.status == fail),
+    assert_state_unchanged(Snap, RefS).
+
+% =====================================================================
+% struct_ptr grid(0, H): unify on last heap cell advances S to H
+% =====================================================================
+
+test(unify_value_last_heap_cell_advances_s_to_h) :-
+    H = 4,
+    mk_machine(H, 4, _, S0),
+    % Fill heap [0..H): unbound cells; unify Vn=H-1 with S=H-1.
+    Last is H - 1,
+    fill_unbound_prefix(S0, 0, H, S1),
+    cir_set_wire(S1, heap_top, H, S2),
+    set_reg_ref(S2, 0, Last, S3),
+    cir_set_wire(S3, struct_ptr, Last, S4),
+    cir_run_unify_value(0, S4, CirS, CirSt),
+    ref_wam_unify_value(0, S4, RefS, RefSt),
+    assertion(CirSt == ok),
+    assertion(RefSt == ok),
+    cir_get_wire(CirS, struct_ptr, H),
+    cir_get_wire(RefS, struct_ptr, H).
+
+% =====================================================================
 % Grid enforcement
 % =====================================================================
 
@@ -520,9 +569,9 @@ test(unify_value_str_vs_con_fails) :-
 % Randomized full-state parity (circuit vs reference)
 % =====================================================================
 
-test(randomized_parity_full_state, [true(NTrials =:= 40)]) :-
+test(randomized_parity_full_state, [true(NTrials =:= 300)]) :-
     set_random(seed(4411)),
-    NTrials = 40,
+    NTrials = 300,
     forall(between(1, NTrials, _), random_parity_trial).
 
 % ---- helpers (must live inside the plunit unit) ----
@@ -537,6 +586,17 @@ cir_lookup_test(State, Name, Expected) :-
 cir_set_incomplete_flag(State0, State) :-
     cir_set_wire(State0, incomplete, 1, S1),
     State = S1.put(status, incomplete).
+
+cir_set_fail_flag(State0, State) :-
+    cir_set_wire(State0, fail, 1, S1),
+    State = S1.put(status, fail).
+
+fill_unbound_prefix(State, I, H, State) :-
+    I >= H, !.
+fill_unbound_prefix(State0, I, H, State) :-
+    set_unbound(State0, I, S1),
+    I1 is I + 1,
+    fill_unbound_prefix(S1, I1, H, State).
 
 snapshot_state(State, snap{
     heap_tag: HT, heap_val: HV, reg_tag: RT, reg_val: RV,
@@ -562,18 +622,38 @@ states_full_equal(A, B) :-
     snapshot_state(A, Snap),
     snapshot_state(B, Snap).
 
+%% Default deref_k used by runners / ref_wam_* for get/unify.
+random_deref_k(8).
+
 random_parity_trial :-
-    H is 4 + random(5),          % 4..8
-    R is 2 + random(3),          % 2..4
+    random_deref_k(K),
+    % 0 = exact K-hop chain, 1 = exact (K+1)-hop chain, 2 = generic small heap.
+    ChainMode is random(3),
+    (   ChainMode =:= 0
+    ->  MinH is K + 2                 % cells 0..K
+    ;   ChainMode =:= 1
+    ->  MinH is K + 3                 % cells 0..(K+1)
+    ;   MinH = 4
+    ),
+    H is MinH + random(4),
+    R is 2 + random(3),
     mk_machine(H, R, _, S0),
-    random_heap(S0, H, S1),
+    random_heap(S0, H, K, ChainMode, S1),
     random_regs(S1, R, H, S2),
-    (   random(2) =:= 0
-    ->  cir_set_incomplete_flag(S2, S3)
-    ;   S3 = S2
+    % Prefer pointing a register at the chain head when one was installed.
+    (   ChainMode =< 1
+    ->  set_reg_ref(S2, 0, 0, S2b)
+    ;   S2b = S2
+    ),
+    HaltKind is random(3),
+    (   HaltKind =:= 0
+    ->  cir_set_incomplete_flag(S2b, S3)
+    ;   HaltKind =:= 1
+    ->  cir_set_fail_flag(S2b, S3)
+    ;   S3 = S2b
     ),
     OpKind is random(4),
-    run_random_op(OpKind, H, R, S3, CirS, RefS),
+    run_random_op(OpKind, H, R, K, S3, CirS, RefS),
     (   states_full_equal(CirS, RefS)
     ->  true
     ;   snapshot_state(CirS, CSnap),
@@ -583,27 +663,52 @@ random_parity_trial :-
         fail
     ).
 
-run_random_op(0, _H, R, S0, CirS, RefS) :- !,
+run_random_op(0, _H, R, _K, S0, CirS, RefS) :- !,
     Xn is random(R),
     Ai is random(R),
     cir_run_put_variable(Xn, Ai, S0, CirS, _),
     ref_wam_put_variable(Xn, Ai, S0, RefS, _).
-run_random_op(1, _H, R, S0, CirS, RefS) :- !,
+run_random_op(1, _H, R, _K, S0, CirS, RefS) :- !,
     Ai is random(R),
     C is random(20),
     cir_run_get_constant(C, Ai, S0, CirS, _),
     ref_wam_get_constant(C, Ai, S0, RefS, _).
-run_random_op(2, _H, R, S0, CirS, RefS) :- !,
+run_random_op(2, _H, R, _K, S0, CirS, RefS) :- !,
     Vn is random(R),
     cir_run_unify_value(Vn, S0, CirS, _),
     ref_wam_unify_value(Vn, S0, RefS, _).
-run_random_op(3, H, _R, S0, CirS, RefS) :-
-    K is 1 + random(3),
-    Addr is random(H + 3) - 1,   % -1 .. H+1
-    cir_run_deref(K, S0, Addr, CirS, _),
-    ref_wam_deref(K, S0, Addr, RefS, _).
+run_random_op(3, H, _R, K, S0, CirS, RefS) :-
+    % Prefer exact-K deref when a chain was installed; also probe OOR.
+    (   random(2) =:= 0
+    ->  DK = K,
+        Addr = 0
+    ;   DK is 1 + random(K),
+        Addr is random(H + 3) - 1
+    ),
+    cir_run_deref(DK, S0, Addr, CirS, _),
+    ref_wam_deref(DK, S0, Addr, RefS, _).
 
-random_heap(State0, H, State) :-
+%% random_heap(+State0, +H, +DerefK, +ChainMode, -State)
+random_heap(State0, H, K, ChainMode, State) :-
+    (   ChainMode =:= 0
+    ->  install_exact_ref_chain(State0, K, S1)
+    ;   ChainMode =:= 1
+    ->  install_exact_ref_chain(State0, K + 1, S1)
+    ;   random_heap_generic(State0, H, S1)
+    ),
+    SPMax is min(H, 3),
+    (   SPMax =< 0 -> SP = 0 ; SP is random(SPMax) ),
+    cir_set_wire(S1, struct_ptr, SP, State).
+
+%% install_exact_ref_chain(+State0, +Hops, -State)
+%  Build addresses [0,1,...,Hops] with Hops links ending in unbound at Hops.
+install_exact_ref_chain(State0, Hops, State) :-
+    Hops >= 1,
+    Last is Hops,
+    numlist(0, Last, Addrs),
+    install_ref_chain(State0, Addrs, State).
+
+random_heap_generic(State0, H, State) :-
     HT is random(H + 1),         % 0..H, may leave stale cells above
     MaxLive is max(0, HT - 1),
     cir_get_table(State0, heap_tag, Tags0),
@@ -611,10 +716,7 @@ random_heap(State0, H, State) :-
     random_fill_heap(0, H, HT, MaxLive, Tags0, Vals0, Tags, Vals),
     cir_set_table(State0, heap_tag, Tags, S1),
     cir_set_table(S1, heap_val, Vals, S2),
-    cir_set_wire(S2, heap_top, HT, S3),
-    SPMax is min(H, 3),
-    SP is random(SPMax),
-    cir_set_wire(S3, struct_ptr, SP, State).
+    cir_set_wire(S2, heap_top, HT, State).
 
 random_fill_heap(I, H, _, _, Tags, Vals, Tags, Vals) :-
     I >= H, !.
