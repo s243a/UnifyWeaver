@@ -204,6 +204,23 @@ between "soft-attention memory network" and "exact WAM". The Qwen attention
 front end (Theory item 3) and the WAM core then belong to one family, and σ
 can be annealed during training.
 
+**Per-step reliability and the overfitting floor.** At a given temperature σ,
+each noisy step has a known per-step reliability `p(σ)` (computable from the
+gate noise distribution or measured directly on the exact WAM-initialized
+circuit before training). Across a k-step chunk (A8–A9), expected exact-match
+reliability decays roughly as `p(σ)^k`, which sets a theoretical teacher–student
+error floor `E_expected(σ, k)` (e.g., `1 − p(σ)^k` for exact match, or the
+corresponding cross-entropy floor):
+
+- **Overfitting diagnostic:** if training error drops noticeably below
+  `E_expected(σ, k)` at fixed σ, the student is fitting tighter than a faithful
+  noisy WAM can—indicating either training-set memorization or weight-norm
+  inflation that shrinks the effective temperature `σ_eff = σ / ‖w‖`. Tracking
+  `σ_eff` (or normalizing pre-activations) keeps the floor meaningful.
+- **Annealing and chunk-length schedule:** lower σ once the student reaches
+  `E_expected(σ, k)` rather than training past the floor, and keep chunk size k
+  small enough at a given σ that `p(σ)^k` remains informative.
+
 ## A4. Bounded operations report a status: ok, fail or incomplete
 
 Two problems in the sketch above:
@@ -372,9 +389,8 @@ counting is cheap:
   `select`.
 - Default strengths start as fixed weights that training can adjust.
 
-**Bounded vs unbounded domains.** The earlier LogiForge prototype
-classifies domains as bounded or unbounded and as discrete or fuzzy. In
-circuit terms:
+**Bounded vs unbounded domains.** Domains can be classified as bounded or
+unbounded and as discrete or fuzzy. In circuit terms:
 
 - a bounded domain becomes one wide reduction within a single tick;
 - an unbounded domain becomes a running accumulator in `state` cells,
@@ -595,7 +611,9 @@ the state.
 **Changed search order.** With learned search guidance, the student's states
 may not lie on the WAM's particular path, so "equivalent to step t" is
 undefined. In that case `t_eff` counts resolution steps actually performed
-(inferences), not position on the WAM's path.
+(inferences), not position on the WAM's path, and the teacher check falls back
+to proof-trace replay (A5) to verify that `next_state` is reachable in `Δ_eff`
+valid steps.
 
 **Encoding.** Both counters are exact integers on the FP32 integer grid,
 like the other registers. The network also gets a smooth encoding of each
