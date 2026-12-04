@@ -194,18 +194,23 @@ output:
 - **`index_read(T, i)`.** Center the bins on the integers so the zero-noise
   limit recovers the exact read: `p_σ(j | i) = P(round(i + ε) = j) = P(j − 0.5 ≤ i + ε < j + 0.5)`
   (using `⌊i + ε⌋` would put ~50% of the mass on `i − 1` at any exact interior
-  integer `i`, even for arbitrarily small symmetric noise). The expected output
-  is `Σ_j p_σ(j | i) · T[j]`, which is soft attention with location-based
-  addressing as in a Neural Turing Machine. Out-of-range addresses must still
-  be tested explicitly (A4) rather than relying on clamping or zero-padding.
+  integer `i`, even for arbitrarily small symmetric noise). Because Handwired's
+  `indexRead` evaluates `candidates[floor(index)]`, the exact circuit should
+  read at `floor(i + 0.5)` (one extra affine bias `+0.5`) so `σ → 0` agrees
+  with the hard read at every address (e.g., `3.7 → 4`), not only at exact
+  integers. The expected output is `Σ_j p_σ(j | i) · T[j]`, which is soft
+  attention with location-based addressing as in a Neural Turing Machine.
+  Out-of-range addresses must still be tested explicitly (A4) rather than
+  relying on clamping or zero-padding.
 - **`table_write`.** The expected update is an NTM-style soft write,
   T[j] ← T[j] + p_σ(j | i) · e · (v − T[j]), where e is the write-enable
   signal.
 
-As σ → 0 (with centered bins and explicit bounds checks) the exact operations
-return. So σ is a single temperature dial between "soft-attention memory
-network" and "exact WAM". The Qwen attention front end (Theory item 3) and the
-WAM core then belong to one family, and σ can be annealed during training.
+As σ → 0 (with centered bins, `floor(i + 0.5)` in the exact read, and explicit
+bounds checks) the exact operations return. So σ is a single temperature dial
+between "soft-attention memory network" and "exact WAM". The Qwen attention
+front end (Theory item 3) and the WAM core then belong to one family, and σ
+can be annealed during training.
 
 **Per-step reliability and the noise baseline.** At a given temperature σ, each
 noisy step has a per-step reliability `p(σ)`. If steps fail independently,
@@ -216,14 +221,17 @@ is an **empirical noise baseline** `E_baseline(σ, k)`, measured as whole-chunk
 agreement directly on the frozen WAM at each `(σ, k)`:
 
 - **Training vs. held-out interpretation:** beating `E_baseline(σ, k)` only on
-  training data is an overfitting warning (memorization or weight-scale
-  gaming), whereas beating it on held-out problems may be genuine learned
-  robustness.
+  training data is an overfitting warning (memorization). Beating it on
+  held-out problems counts as genuine learned robustness only when weight-scale
+  gaming is ruled out (see next bullet)—because scaling weights up reduces
+  fixed post-sum noise on held-out inputs just as it does on training inputs.
 - **Where noise enters:** specify whether noise is injected *before* or *after*
   the weighted sum. Fixed noise added after the weighted sum can be drowned out
-  by scaling weights up (shrinking effective temperature `σ_eff = σ / ‖w‖`),
-  whereas noise added before the weights scales with `w` and cannot be bypassed
-  that way.
+  by scaling weights up (shrinking effective temperature `σ_eff = σ / ‖w‖`) on
+  both training and held-out inputs. A held-out win therefore indicates true
+  robustness only if one of three conditions holds: (1) noise is added before
+  the weights so it scales with them, (2) weight norms are fixed or normalized,
+  or (3) the comparison is made at equal effective noise `σ / ‖w‖`.
 - **Annealing and chunk-length schedule:** lower σ once held-out agreement
   plateaus near `E_baseline(σ, k)`, and keep chunk size `k` small enough at a
   given σ that the baseline stays informative.
@@ -273,7 +281,9 @@ widened.
 - Experiment 2 loses that guarantee unless the network also outputs a
   **proof trace**: the clauses used and the bindings made. Replaying a trace
   in the WAM is cheap and exact, even when finding it was heuristic. That
-  gives generate-and-verify soundness even for drifted networks.
+  gives generate-and-verify soundness for a single completed answer even for
+  drifted networks; it does *not* by itself certify a resumable intermediate
+  continuation (for which see A10's continuation replay check).
 - This gives text/JSON feedback (Theory item 5) a specific job: **text is
   the certificate**, and vectors are the internal computation.
 
@@ -561,7 +571,9 @@ acts as error correction.
   Compare canonical forms of what matters:
   - the dereferenced bindings of the query variables;
   - the remaining goals;
-  - the choice points (the alternatives still to try).
+  - the choice points (the alternatives still to try);
+  - the trail (the bindings that backtracking must undo, matching A10's
+    continuation check).
 
   Raw heap contents are the wrong thing to compare.
 
