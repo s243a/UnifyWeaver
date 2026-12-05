@@ -17,9 +17,10 @@
 % Semantics follow docs/proposals/WAM_CIRCUIT_IR_PROPOSAL.md (IR sketch,
 % A3 centered-bin index_read via floor(i+0.5), A4 ok/fail/incomplete).
 %
-% Non-goals for this module: Handwired/JS emitter, PyTorch/JAX backends,
+% Non-goals for this module: Handwired/JS emitter, JAX backends,
 % Gaussian smoothing, embeddings, JSON-diff memory, quantifiers, learned
 % search, call/execute/allocate, choice points, compound terms.
+% NumPy parity lives in wam_circuit_json.pl + wam_circuit_py/.
 
 :- module(wam_circuit_ir, [
     % Tag / status constants
@@ -379,7 +380,11 @@ cir_eval(Decls, Ops, State0, State) :-
     cir_eval_compiled(Decls, Compiled, State0, State).
 
 %% cir_compile_ops(+Decls, +Ops, -Compiled) is det.
-%  Expand macros and materialize table_write once. Reuse across steps.
+%  Fully expand macros (select/unroll) and materialize table_write markers
+%  into per-slot primitives (boolean/reglu/affine/index_read/slot_assign).
+%  Used by the step runner (reuse across ticks) and by JSON export so NumPy
+%  (and later JAX) see the same flat op list the Prolog evaluator runs.
+%  Formerly also exported as cir_prepare_ops/3 (#4414); unified here.
 cir_compile_ops(Decls, Ops, Compiled) :-
     cir_expand_ops(Ops, Expanded0),
     cir_materialize_writes(Decls, Expanded0, Compiled).
@@ -1062,63 +1067,64 @@ cir_pair_table_decl(State, Name-Vals, state_table(Name, size(N), Grid)) :-
 cir_pair_wire_decl(State, Name-_, state_wire(Name, Grid)) :-
     (   get_dict(Name, State.grids, Grid) -> true ; Grid = grid(0, 1_000_000) ).
 
+%% cir_state_deref_k(+State, -K) is det.
+%  Read the state's deref bound (default 8). Step/runner Config and the
+%  reference WAM must share this value for parity.
+cir_state_deref_k(State, K) :-
+    (   get_dict(deref_k, State, K0), integer(K0), K0 >= 1
+    ->  K = K0
+    ;   K = 8
+    ).
+
+cir_state_config(State0, Config) :-
+    cir_state_decls(State0, Decls),
+    cir_decl_table(Decls, heap_tag, H, _),
+    cir_decl_table(Decls, reg_tag, R, _),
+    cir_state_deref_k(State0, K),
+    Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: R}.
+
 cir_run_put_variable(Xn, Ai, State0, State, Status) :-
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
-    ;   cir_state_decls(State0, Decls),
-        cir_decl_table(Decls, heap_tag, H, _),
-        cir_decl_table(Decls, reg_tag, R, _),
-        Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R},
+    ;   cir_state_config(State0, Config),
         cir_lower_put_variable(Xn, Ai, Config, Ops),
-        cir_eval(Decls, Ops, State0, State),
+        cir_eval(Config.decls, Ops, State0, State),
         cir_get_status(State, Status)
     ).
 
 cir_run_get_constant(ConstId, Ai, State0, State, Status) :-
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
-    ;   cir_state_decls(State0, Decls),
-        cir_decl_table(Decls, heap_tag, H, _),
-        cir_decl_table(Decls, reg_tag, R, _),
-        Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R},
+    ;   cir_state_config(State0, Config),
         cir_lower_get_constant(ConstId, Ai, Config, Ops),
-        cir_eval(Decls, Ops, State0, State),
+        cir_eval(Config.decls, Ops, State0, State),
         cir_get_status(State, Status)
     ).
 
 cir_run_unify_value(Vn, State0, State, Status) :-
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
-    ;   cir_state_decls(State0, Decls),
-        cir_decl_table(Decls, heap_tag, H, _),
-        cir_decl_table(Decls, reg_tag, R, _),
-        Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R},
+    ;   cir_state_config(State0, Config),
         cir_lower_unify_value(Vn, Config, Ops),
-        cir_eval(Decls, Ops, State0, State),
+        cir_eval(Config.decls, Ops, State0, State),
         cir_get_status(State, Status)
     ).
 
 cir_run_get_variable(Xn, Ai, State0, State, Status) :-
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
-    ;   cir_state_decls(State0, Decls),
-        cir_decl_table(Decls, heap_tag, H, _),
-        cir_decl_table(Decls, reg_tag, R, _),
-        Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R},
+    ;   cir_state_config(State0, Config),
         cir_lower_get_variable(Xn, Ai, Config, Ops),
-        cir_eval(Decls, Ops, State0, State),
+        cir_eval(Config.decls, Ops, State0, State),
         cir_get_status(State, Status)
     ).
 
 cir_run_get_value(Xn, Ai, State0, State, Status) :-
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
-    ;   cir_state_decls(State0, Decls),
-        cir_decl_table(Decls, heap_tag, H, _),
-        cir_decl_table(Decls, reg_tag, R, _),
-        Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R},
+    ;   cir_state_config(State0, Config),
         cir_lower_get_value(Xn, Ai, Config, Ops),
-        cir_eval(Decls, Ops, State0, State),
+        cir_eval(Config.decls, Ops, State0, State),
         cir_get_status(State, Status)
     ).
 
@@ -1209,7 +1215,7 @@ cir_run_step(State0, State, Status) :-
         cir_decl_table(Decls, heap_tag, H, _),
         cir_decl_table(Decls, reg_tag, R, _),
         cir_decl_table(Decls, code_op, CodeLen, _),
-        (   get_dict(deref_k, State0, K) -> true ; K = 8 ),
+        cir_state_deref_k(State0, K),
         Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: R},
         cir_lower_step(Config, CodeLen, Ops),
         cir_eval(Decls, Ops, State0, State),
@@ -1250,7 +1256,8 @@ cir_run_steps(State0, MaxSteps, State, Status) :-
     cir_decl_table(Decls, heap_tag, H, _),
     cir_decl_table(Decls, reg_tag, R, _),
     cir_decl_table(Decls, code_op, CodeLen, _),
-    Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R},
+    cir_state_deref_k(State0, K),
+    Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: R},
     cir_lower_step(Config, CodeLen, Ops),
     cir_compile_ops(Decls, Ops, Compiled),
     cir_run_steps_ops(Decls, Compiled, State0, MaxSteps, State),
@@ -1378,7 +1385,8 @@ ref_wam_get_constant(ConstId, Ai, State0, State, Status) :-
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
     ;   ref_wam_reg(State0, Ai, _RTag, Start),
-        ref_wam_deref(8, State0, Start, _DerefState, result{addr: Addr, status: DStatus}),
+        cir_state_deref_k(State0, K),
+        ref_wam_deref(K, State0, Start, _DerefState, result{addr: Addr, status: DStatus}),
         (   DStatus == incomplete
         ->  cir_set_incomplete(State0, State),
             Status = incomplete
@@ -1433,8 +1441,9 @@ ref_wam_proceed(State0, State, Status) :-
 
 %% Shared unify of two heap addresses (after deref). Adv = no_s | advance_s(S0).
 ref_wam_unify_addrs(State0, Addr1, Addr2, Adv, State, Status) :-
-    ref_wam_deref(8, State0, Addr1, _DS1, result{addr: D1, status: St1}),
-    ref_wam_deref(8, State0, Addr2, _DS2, result{addr: D2, status: St2}),
+    cir_state_deref_k(State0, K),
+    ref_wam_deref(K, State0, Addr1, _DS1, result{addr: D1, status: St1}),
+    ref_wam_deref(K, State0, Addr2, _DS2, result{addr: D2, status: St2}),
     (   (St1 == incomplete ; St2 == incomplete)
     ->  cir_set_incomplete(State0, State),
         Status = incomplete

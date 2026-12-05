@@ -39,11 +39,15 @@ user:wcs_numatom('42').
 % =====================================================================
 
 mk_step_machine(H, R, CodeLen, MaxImm, Decls, State) :-
+    mk_step_machine(H, R, CodeLen, MaxImm, 8, Decls, State).
+
+mk_step_machine(H, R, CodeLen, MaxImm, K, Decls, State) :-
     cir_step_decls(H, R, CodeLen, MaxImm, Decls),
     cir_init_state(Decls, S0),
     cir_set_wire(S0, mode_read, 1, S1),
     cir_set_wire(S1, p, 0, S2),
-    cir_set_wire(S2, done, 0, State).
+    cir_set_wire(S2, done, 0, S3),
+    State = S3.put(deref_k, K).
 
 install_code_tables(State0, Op, A1, A2, State) :-
     cir_set_table(State0, code_op, Op, S1),
@@ -118,21 +122,41 @@ cir_set_incomplete_flag(State0, State) :-
     cir_set_wire(State0, incomplete, 1, S1),
     State = S1.put(status, incomplete).
 
-:- dynamic cached_step_ops/4. % H-R-CodeLen - CompiledOps
+:- dynamic cached_step_ops/5. % H-R-CodeLen-K - CompiledOps
 
 direct_eval_step(State0, State) :-
     cir_state_decls(State0, Decls),
     cir_decl_table(Decls, heap_tag, H, _),
     cir_decl_table(Decls, reg_tag, R, _),
     cir_decl_table(Decls, code_op, CodeLen, _),
-    (   cached_step_ops(H, R, CodeLen, Compiled)
+    (   get_dict(deref_k, State0, K0) -> K = K0 ; K = 8 ),
+    (   cached_step_ops(H, R, CodeLen, K, Compiled)
     ->  true
-    ;   Config = config{decls: Decls, deref_k: 4, heap_size: H, reg_size: R},
+    ;   Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: R},
         cir_lower_step(Config, CodeLen, Ops),
         cir_compile_ops(Decls, Ops, Compiled),
-        assertz(cached_step_ops(H, R, CodeLen, Compiled))
+        assertz(cached_step_ops(H, R, CodeLen, K, Compiled))
     ),
     cir_eval_compiled(Decls, Compiled, State0, State).
+
+%% Build addresses [0,1,...,Hops] with Hops links ending unbound at Hops.
+install_exact_ref_chain(State0, Hops, State) :-
+    Hops >= 1,
+    numlist(0, Hops, Addrs),
+    install_ref_chain(State0, Addrs, State).
+
+install_ref_chain(State0, Addrs, State) :-
+    install_links(State0, Addrs, S1),
+    last(Addrs, Last),
+    set_unbound(S1, Last, S2),
+    HT is Last + 1,
+    cir_set_wire(S2, heap_top, HT, State).
+
+install_links(State, [_], State) :- !.
+install_links(State0, [A, B | Rest], State) :-
+    cir_tag_ref(REF),
+    set_heap_cell(State0, A, REF, B, S1),
+    install_links(S1, [B | Rest], State).
 
 % =====================================================================
 % same(X, X) via the target
@@ -289,6 +313,55 @@ test(absorbing_halt_done_no_state_change) :-
     assertion(states_step_equal(CirS, RefS)),
     assert_unchanged(Snap, CirS).
 
+%% done=1 with P=CodeLen: fetch must stay masked (SafeP→0); no OOR incomplete.
+test(absorbing_halt_done_with_p_at_codelen) :-
+    CodeLen = 2,
+    seed_get_constant_prog(8, 4, S0),
+    cir_set_wire(S0, done, 1, S1),
+    cir_set_wire(S1, p, CodeLen, S2),
+    S3 = S2.put(status, ok),
+    snapshot_step(S3, Snap),
+    direct_eval_step(S3, CirS),
+    ref_wam_step(S3, RefS, _),
+    assertion(states_step_equal(CirS, RefS)),
+    assert_unchanged(Snap, CirS),
+    cir_get_wire(CirS, incomplete, 0),
+    cir_get_status(CirS, ok).
+
+% =====================================================================
+% deref_k shared by circuit and reference WAM
+% =====================================================================
+
+%% 5-link REF chain with deref_k=4 → incomplete in both, matching full state.
+test(deref_k_four_five_link_chain_incomplete) :-
+    K = 4,
+    Hops = 5,   % K+1 links
+    H is Hops + 2,
+    R = 4,
+    cir_default_decls(H, R, Decls),
+    cir_init_state(Decls, S0),
+    cir_set_wire(S0, mode_read, 1, S1),
+    S2 = S1.put(deref_k, K),
+    install_exact_ref_chain(S2, Hops, S3),
+    set_reg_ref(S3, 0, 0, S4),
+    Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: R},
+    cir_lower_get_constant(7, 0, Config, Ops),
+    cir_eval(Decls, Ops, S4, CirS),
+    ref_wam_get_constant(7, 0, S4, RefS, RefSt),
+    cir_get_status(CirS, CirSt),
+    assertion(CirSt == incomplete),
+    assertion(RefSt == incomplete),
+    % Full working-memory snapshot (no code/P/done on M1 decls).
+    cir_get_table(CirS, heap_tag, HT), cir_get_table(RefS, heap_tag, HT),
+    cir_get_table(CirS, heap_val, HV), cir_get_table(RefS, heap_val, HV),
+    cir_get_table(CirS, reg_tag, RT), cir_get_table(RefS, reg_tag, RT),
+    cir_get_table(CirS, reg_val, RV), cir_get_table(RefS, reg_val, RV),
+    cir_get_wire(CirS, fail, F), cir_get_wire(RefS, fail, F),
+    cir_get_wire(CirS, incomplete, I), cir_get_wire(RefS, incomplete, I),
+    cir_get_wire(CirS, heap_top, Top), cir_get_wire(RefS, heap_top, Top),
+    cir_get_wire(CirS, struct_ptr, SP), cir_get_wire(RefS, struct_ptr, SP),
+    assertion(CirS.status == RefS.status).
+
 % =====================================================================
 % Inactive-branch isolation
 %
@@ -366,30 +439,41 @@ test(inactive_get_constant_masks_when_get_variable_runs) :-
 % Randomized full-state step parity (circuit vs reference WAM)
 % =====================================================================
 
-test(randomized_step_parity, [true(NTrials =:= 120)]) :-
-    retractall(cached_step_ops(_, _, _, _)),
+test(randomized_step_parity, [true(NTrials =:= 160)]) :-
+    retractall(cached_step_ops(_, _, _, _, _)),
     set_random(seed(7026)),
-    NTrials = 120,
+    NTrials = 160,
     forall(between(1, NTrials, _), random_step_trial).
 
 random_step_trial :-
-    H is 4 + random(4),
+    (   random(2) =:= 0 -> K = 4 ; K = 8 ),
     R is 2 + random(3),
     CodeLen is 1 + random(4),
     MaxImm is max(20, R),
-    mk_step_machine(H, R, CodeLen, MaxImm, _D, S0),
+    ChainMode is random(3),   % 0 = exact K links, 1 = K+1, 2 = generic
+    (   ChainMode =:= 0
+    ->  MinH is K + 2
+    ;   ChainMode =:= 1
+    ->  MinH is K + 3
+    ;   MinH = 4
+    ),
+    H is MinH + random(3),
+    mk_step_machine(H, R, CodeLen, MaxImm, K, _D, S0),
     random_code(CodeLen, R, MaxImm, Op, A1, A2),
     install_code_tables(S0, Op, A1, A2, S1),
-    random_heap_regs(S1, H, R, S2),
+    random_heap_regs_or_chain(S1, H, R, K, ChainMode, S2),
     HaltKind is random(4),
-    (   HaltKind =:= 0 -> cir_set_fail_flag(S2, S3)
-    ;   HaltKind =:= 1 -> cir_set_incomplete_flag(S2, S3)
-    ;   HaltKind =:= 2 -> (cir_set_wire(S2, done, 1, T), S3 = T.put(status, ok))
-    ;   S3 = S2
-    ),
-    (   HaltKind >= 3
-    ->  P is random(CodeLen + 1)  % may be OOR (==CodeLen)
-    ;   P = 0
+    (   HaltKind =:= 0
+    ->  cir_set_fail_flag(S2, S3), P = 0
+    ;   HaltKind =:= 1
+    ->  cir_set_incomplete_flag(S2, S3), P = 0
+    ;   HaltKind =:= 2
+    ->  cir_set_wire(S2, done, 1, T0),
+        % Often P=CodeLen under done so fetch stays masked (SafeP→0).
+        (   random(2) =:= 0 -> P = CodeLen ; P = 0 ),
+        S3 = T0.put(status, ok)
+    ;   S3 = S2,
+        P is random(CodeLen + 1)  % may be OOR (==CodeLen)
     ),
     cir_set_wire(S3, p, P, S4),
     direct_eval_step(S4, CirS),
@@ -398,9 +482,26 @@ random_step_trial :-
     ->  true
     ;   snapshot_step(CirS, CSnap),
         snapshot_step(RefS, RSnap),
-        format(user_error, 'step parity mismatch~ncircuit=~p~nref=~p~n',
-               [CSnap, RSnap]),
+        format(user_error, 'step parity mismatch K=~w chain=~w~ncircuit=~p~nref=~p~n',
+               [K, ChainMode, CSnap, RSnap]),
         fail
+    ).
+
+random_heap_regs_or_chain(State0, H, R, K, ChainMode, State) :-
+    (   ChainMode =:= 0
+    ->  install_exact_ref_chain(State0, K, S1),
+        set_reg_ref(S1, 0, 0, S1b)
+    ;   ChainMode =:= 1
+    ->  Hops is K + 1,
+        install_exact_ref_chain(State0, Hops, S1),
+        set_reg_ref(S1, 0, 0, S1b)
+    ;   random_heap_regs(State0, H, R, S1b)
+    ),
+    (   ChainMode =< 1
+    ->  SPMax is min(H, 3),
+        ( SPMax =< 0 -> SP = 0 ; SP is random(SPMax) ),
+        cir_set_wire(S1b, struct_ptr, SP, State)
+    ;   State = S1b
     ).
 
 random_code(CodeLen, R, MaxImm, Op, A1, A2) :-

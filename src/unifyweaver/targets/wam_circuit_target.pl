@@ -389,8 +389,10 @@ wam_circuit_run(Circuit, Args, Status, Answer) :-
     ),
     copy_term(Args, Answer0),
     load_args(Answer0, 0, 0, [], Circuit.constants, Consts, S1, S2, Cells),
+    K = Circuit.config.deref_k,
+    S2k = S2.put(deref_k, K),
     (   Circuit.mode == step
-    ->  install_code(Circuit, S2, S3),
+    ->  install_code(Circuit, S2k, S3),
         MaxSteps = Circuit.max_steps,
         (   get_dict(compiled_ops, Circuit, Compiled)
         ->  true
@@ -398,7 +400,7 @@ wam_circuit_run(Circuit, Args, Status, Answer) :-
         ),
         cir_run_steps_ops(Decls, Compiled, S3, MaxSteps, S4),
         cir_get_status(S4, Status)
-    ;   cir_eval(Decls, Circuit.ops, S2, S4),
+    ;   cir_eval(Decls, Circuit.ops, S2k, S4),
         cir_get_status(S4, Status)
     ),
     (   Status == ok
