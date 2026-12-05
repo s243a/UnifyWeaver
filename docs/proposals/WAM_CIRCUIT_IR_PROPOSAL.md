@@ -1,6 +1,6 @@
 # Proposal: WAM → Circuit IR (Handwired-inspired neural/symbolic target)
 
-Status: Draft / discussion (second-round addendum A1–A13 at the end)
+Status: Draft / discussion (second-round addendum A1–A14 at the end)
 Inspiration: [chenglou/handwired](https://github.com/chenglou/handwired)
 
 ## Motivation
@@ -799,6 +799,24 @@ because of `vmap` and `grad` and its smaller API.
   TensorFlow-only system (for example TensorFlow Lite on a device), or a
   TensorFlow-based library the experiments must use.
 
+## A14. Number representation
+
+Exact mode keeps every number as one FP32 scalar on the integer grid. For
+smoothed, learned and low-precision modes, numbers can instead be encoded
+as **digit phases**: one or more cos/sin pairs per digit, with periods
+that are powers of the base (base 16 for internal values such as
+addresses, base 10 for arithmetic values from text), read like the hands
+of an analog clock. An
+optional half-turn component carries order. Increment is a rotation (one
+`affine`), with no carry logic. The number of components per digit is a
+compiler option (`number_encoding/1`), from the current scalar through a
+minimal phase code to redundant, quantization-resistant codes. Cleanup
+happens at two levels: a one-hidden-layer MLP soft snap inside the vector
+loop, and the hard snap with the WAM teacher at chunk boundaries.
+
+Details, alternatives considered, and the evaluation plan:
+[WAM_CIRCUIT_NUMBERS_PROPOSAL.md](WAM_CIRCUIT_NUMBERS_PROPOSAL.md).
+
 ## References (addendum)
 
 - chenglou/handwired, [`docs/execution-model.md`](https://github.com/chenglou/handwired/blob/main/docs/execution-model.md) (index reads).
@@ -856,6 +874,9 @@ because of `vmap` and `grad` and its smaller API.
   compound terms (replacing the current `incomplete` for structure
   comparison), the trail and choice points. Then join the cross-target
   conformance harness (`tests/test_wam_cross_target_conformance.pl`).
+- **Number representation.** Proposed, not implemented: digit-phase codes
+  with a compiler-selected number of components per digit (A14,
+  [WAM_CIRCUIT_NUMBERS_PROPOSAL.md](WAM_CIRCUIT_NUMBERS_PROPOSAL.md)).
 - **Encoder.** The text encoder (Theory item 3) runs inside the loop, once
   per outer iteration, so its embeddings cannot be cached at run time. The
   plan is ModernBERT-base with added layers distilled from

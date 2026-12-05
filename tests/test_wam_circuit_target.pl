@@ -216,7 +216,7 @@ test(bare_uppercase_atom_is_an_atom) :-
 %% variables v1 and v2. A token used in several positions is the same
 %% variable, so patterns like [X, X] and [X, Y] are both covered.
 test(parity_with_prolog) :-
-    Pool = [a, b, red, blue, 42, '42', '"hi"', "hi", '[]', [], 'A', v1, v2],
+    Pool = [a, b, red, blue, 42, '42', '"hi"', "hi", '[]', [], 'A', '(red)', v1, v2],
     forall(member(PI, [wct_color/1, wct_pair/2, wct_num/1, wct_same_value/2,
                        wct_qatom/1, wct_qstr/1, wct_nilatom/1, wct_nil/1,
                        wct_upper/1, wct_numatom/1]),
@@ -246,5 +246,41 @@ parity_case(Name, C, Args) :-
     ;   wam_circuit_run(C, Args, Status, _),
         assertion(Status == fail)
     ).
+
+% ---------------------------------------------------------------------
+% Atoms whose bare text would parse as another term (dot's review of
+% #4413): the decoder must take bare tokens verbatim, not parse them.
+% ---------------------------------------------------------------------
+
+tricky_atoms(['(red)', 'foo(x)', '-', 'a+b', 'it''s', '\\', 'x,y',
+              '1e5', 'inf', '0x1F', '[a]', '{}', '"', 'A b', '']).
+
+%% One single-clause fact per atom, compiled by the real WAM compiler.
+tricky_fact(I, Atom, Name) :-
+    tricky_atoms(Atoms),
+    nth1(I, Atoms, Atom),
+    format(atom(Name), 'wct_tricky_~w', [I]),
+    Head =.. [Name, Atom],
+    retractall(user:Head),
+    functor(Head, Name, 1),
+    dynamic(user:Name/1),
+    assertz(user:Head).
+
+test(tricky_atoms_match_mismatch_and_bind) :-
+    forall(tricky_fact(_, Atom, Name),
+           ( compile_predicate_to_circuit(Name/1, [], C),
+             assertion(wam_circuit_run(C, [Atom], ok, _)),
+             assertion(wam_circuit_run(C, [red], fail, _)),
+             wam_circuit_run(C, [_], St, [B]),
+             assertion(St == ok),
+             assertion(B == Atom)
+           )).
+
+test(tricky_atoms_parity_with_prolog) :-
+    tricky_atoms(Atoms),
+    append(Atoms, [red, "hi", 42, [], v1], Pool),
+    forall(tricky_fact(_, _, Name),
+           ( compile_predicate_to_circuit(Name/1, [], C),
+             forall(arg_pattern(1, Pool, Args), parity_case(Name, C, Args)) )).
 
 :- end_tests(wam_circuit_target).

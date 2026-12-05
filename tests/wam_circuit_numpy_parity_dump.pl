@@ -169,6 +169,13 @@ m1_fixture(affine_reglu_param, Decls, S0, Ops) :-
         affine(heap_top, 0, [1 * y])
     ].
 
+m1_fixture(stale_incomplete_blocks_put_variable, Decls, S1, Ops) :-
+    mk_machine(4, 2, _, S0),
+    cir_set_wire(S0, heap_top, 1, S1),
+    ops_put_variable(0, 0, S1, Decls, PV),
+    Ops = [affine(incomplete, 0, []), affine(bad, 99, []),
+           index_read(t, heap_tag, bad) | PV].
+
 m1_fixture(put_variable_allocates_unbound, Decls, S0, Ops) :-
     mk_machine(8, 4, _, S0),
     ops_put_variable(1, 0, S0, Decls, Ops).
