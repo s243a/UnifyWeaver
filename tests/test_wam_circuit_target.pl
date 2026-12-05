@@ -84,9 +84,15 @@ test(options_set_sizes) :-
 % Unsupported instructions are rejected, not partially compiled
 % ---------------------------------------------------------------------
 
-test(rejects_get_variable,
+test(same_compiles_in_step_mode) :-
+    compile_predicate_to_circuit(wct_same/2, [], C),
+    C.mode == step,
+    assertion(memberchk(get_variable(_, _), C.instructions)),
+    assertion(memberchk(get_value(_, _), C.instructions)).
+
+test(straight_line_rejects_get_variable,
      [throws(error(wam_circuit_unsupported(get_variable(_, _), wct_same/2), _))]) :-
-    compile_predicate_to_circuit(wct_same/2, [], _).
+    compile_predicate_to_circuit(wct_same/2, [circuit_mode(straight_line)], _).
 
 test(rejects_choice_points,
      [throws(error(wam_circuit_unsupported(switch_on_constant(_), wct_colors/1), _))]) :-

@@ -805,18 +805,20 @@ because of `vmap` and `grad` and its smaller API.
   instructions through the Circuit IR; `wam_circuit_run/4` runs the result
   on a query with the exact evaluator (a variable repeated in the query
   shares one heap cell). `compile_to_target(wam_circuit, ...)` loads the
-  target module itself. Supported today: `get_constant/2`,
-  `put_variable/2`, `unify_value/1` and a final `proceed`, with A/X
-  registers. In practice that is single-clause facts with constant
-  arguments; everything else raises `wam_circuit_unsupported/2`. Tests,
-  including answer parity with Prolog itself:
+  target module itself. Tests, including answer parity with Prolog itself:
   `tests/test_wam_circuit_target.pl`.
-- **Next: milestone 2.** A step circuit that fetches the instruction at `P`
-  and selects the matching lowering, plus control flow, the remaining
-  get/put instructions, compound terms (replacing the current `incomplete`
-  for structure comparison), the trail and choice points. Then join the
-  cross-target conformance harness
-  (`tests/test_wam_cross_target_conformance.pl`).
+- **Milestone 2a (done):** step circuit with code tables (`code_op` /
+  `code_a1` / `code_a2`), `P` and `done` wires, and Active-gated opcode
+  branches for `get_constant`, `get_variable`, `get_value`, `put_variable`,
+  `unify_value`, and `proceed`. Inactive branches mask every read address
+  with `select(Active_k, Index, 0)` so `index_read`'s OOR→incomplete
+  cannot fire on a foreign operand. The target defaults to step mode
+  (option `circuit_mode(straight_line)` keeps M1); answer read-back
+  preserves heap aliasing (`X == Y`). Tests: `tests/test_wam_circuit_step.pl`.
+- **Next: milestone 2b+.** Control flow (`call`/`execute`/`allocate`),
+  compound terms (replacing the current `incomplete` for structure
+  comparison), the trail and choice points. Then join the cross-target
+  conformance harness (`tests/test_wam_cross_target_conformance.pl`).
 - **Encoder.** The text encoder (Theory item 3) runs inside the loop, once
   per outer iteration, so its embeddings cannot be cached at run time. The
   plan is ModernBERT-base with added layers distilled from

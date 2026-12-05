@@ -80,6 +80,7 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_ir.pl
           swipl -q -g run_tests -t halt tests/test_wam_circuit_target.pl
           swipl -q -g run_tests -t halt tests/test_wam_circuit_registry_dispatch.pl
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_step.pl
 
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on
