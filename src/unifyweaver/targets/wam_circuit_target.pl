@@ -334,26 +334,45 @@ check_reg_in_range(Reg, R) :-
     ).
 
 %% constant_term(+Text, -Constant) is det.
-%  WAM items carry constants as text, written by
-%  wam_target:quote_wam_constant/2 so that each type has its own spelling:
-%    42, 1.5             numbers
-%    "hi"                the string "hi"
-%    '"hi"', '[]', '42'  quoted atoms (the atom '"hi"', the atom '[]', ...)
-%    []                  the empty list
-%    red, A, _           bare atoms (bare text that would read as a
-%                        variable, such as A or _, is still an atom)
-%  Reading the text as a Prolog term recovers the exact constant. Strings
-%  are read as strings regardless of the module's double_quotes flag.
+%  WAM items carry constants as text written by
+%  wam_target:quote_wam_constant/2. This is its exact inverse; nothing is
+%  parsed as a Prolog term, so bare text such as (red) or foo(x) stays the
+%  atom it names:
+%    'text'   a single-quoted atom; \\ and \' are unescaped
+%    "text"   a string; \\ and \" are unescaped
+%    []       the empty list (the atom '[]' is always quoted)
+%    number   text that reads as a number (an atom with such text is
+%             always quoted, by the same number_string/2 test)
+%    other    the atom with exactly that text (red, A, _, (red), ...)
+constant_term(Text, Const) :-
+    number(Text), !,
+    Const = Text.
 constant_term(Text, Const) :-
     (   string(Text) -> S = Text
-    ;   atom(Text)   -> atom_string(Text, S)
-    ;   number(Text) -> number_string(Text, S)
+    ;   atom_string(Text, S)
     ),
-    (   catch(term_string(T, S, [double_quotes(string)]), _, fail),
-        atomic(T)
-    ->  Const = T
+    string_chars(S, Chars),
+    (   Chars = ['\''|Rest], append(Inner, ['\''], Rest)
+    ->  unescape_wam_chars(Inner, Plain),
+        atom_chars(Const, Plain)
+    ;   Chars = ['"'|Rest], append(Inner, ['"'], Rest)
+    ->  unescape_wam_chars(Inner, Plain),
+        string_chars(Const, Plain)
+    ;   S == "[]"
+    ->  Const = []
+    ;   catch(number_string(N, S), _, fail)
+    ->  Const = N
     ;   atom_string(Const, S)
     ).
+
+%% unescape_wam_chars(+Escaped, -Plain)
+%  Inverse of wam_target's escape_for_wam_quoting/2 and
+%  escape_for_wam_dquoting/2: a backslash escapes the next character.
+unescape_wam_chars([], []).
+unescape_wam_chars(['\\', C|Cs], [C|Ps]) :- !,
+    unescape_wam_chars(Cs, Ps).
+unescape_wam_chars([C|Cs], [C|Ps]) :-
+    unescape_wam_chars(Cs, Ps).
 
 %% intern_constant(+Const, +Table0, -Id, -Table) is det.
 %  Ids start at 1. Atoms and numbers are distinct keys (a \== '1' \== 1).

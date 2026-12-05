@@ -401,7 +401,10 @@ cir_get_status(State, Status) :-
 % ---------------------------------------------------------------------------
 
 cir_round_index(I, Idx) :-
-    Idx is floor(I + 0.5).
+    (   number(I), I =:= floor(I)
+    ->  Idx is integer(I)          % exact mode: an integer index is used as is
+    ;   Idx is floor(I + 0.5)      % smoothed mode (A3)
+    ).
 
 % ---------------------------------------------------------------------------
 % Exact evaluator
@@ -507,11 +510,15 @@ cir_bind(State0, Name, Value, State) :-
     put_dict(Name, S1.env, Value, Env),
     State = S1.put(env, Env).
 
+%% Declared state wires are authoritative within an evaluation: they are
+%% read before the SSA env, so a wire updated outside cir_bind (for
+%% example incomplete, set by an out-of-range index_read) is never shadowed
+%% by a stale temporary of the same name.
 cir_lookup(State, Name, Value) :-
     atom(Name),
-    (   get_dict(env, State, Env), get_dict(Name, Env, Value)
+    (   get_dict(Name, State.wires, Value)
     ->  true
-    ;   get_dict(Name, State.wires, Value)
+    ;   get_dict(env, State, Env), get_dict(Name, Env, Value)
     ->  true
     ;   existence_error(circuit_name, Name)
     ), !.

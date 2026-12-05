@@ -206,6 +206,43 @@ class TestWamCircuitNumpyParity(unittest.TestCase):
         self.assertIn("fp32_exact_int", str(ctx.exception))
         self.assertIn("16777217", str(ctx.exception))
 
+    def test_eq_round_large_integer_is_exact(self):
+        # float32(8388609) + 0.5 rounds to 8388610; exact mode compares the
+        # validated integers directly.
+        self.assertEqual(
+            int(np.floor(np.float32(8388609) + np.float32(0.5))), 8388610
+        )
+        case = _minimal_case(
+            [{"op": "boolean", "out": "out",
+              "expr": {"op": "eq_round", "args": [8388609, 8388609]}}]
+        )
+        state = evaluate_circuit(case, backend=self.backend)
+        self.assertEqual(float(state.env["out"]), 1.0)
+
+    def test_param_literal_validated_before_cast(self):
+        self.assertEqual(int(np.float32(16777217)), 16777216)
+        case = _minimal_case(
+            [{"op": "param", "out": "out", "init": 16777217, "frozen": True}]
+        )
+        with self.assertRaises(ValueError) as ctx:
+            evaluate_circuit(case, backend=self.backend)
+        self.assertIn("16777217", str(ctx.exception))
+
+    def test_state_values_validated_before_cast(self):
+        case = _minimal_case([])
+        case["state0"]["tables"]["heap_val"] = [16777217, 0, 0, 0]
+        with self.assertRaises(ValueError) as ctx:
+            evaluate_circuit(case, backend=self.backend)
+        self.assertIn("16777217", str(ctx.exception))
+
+    def test_literal_operand_validated_before_cast(self):
+        case = _minimal_case(
+            [{"op": "affine", "out": "out", "bias": 0,
+              "terms": [{"w": 1, "x": 16777217}]}]
+        )
+        with self.assertRaises(ValueError):
+            evaluate_circuit(case, backend=self.backend)
+
     def test_exact_int_helper_bounds(self):
         self.assertEqual(check_exact_int(0, "t"), 0)
         self.assertEqual(check_exact_int(FP32_EXACT_INT_MAX, "t"), FP32_EXACT_INT_MAX)

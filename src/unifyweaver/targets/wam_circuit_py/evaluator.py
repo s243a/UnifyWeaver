@@ -57,11 +57,17 @@ def evaluate_circuit(
     for w in decls["wires"]:
         grids[w["name"]] = (float(w["grid"][0]), float(w["grid"][1]))
 
+    # Validate raw state values before casting to float32, so a value such
+    # as 2^24 + 1 is rejected instead of being rounded to 2^24.
     tables = {
-        name: backend.copy_vector(values) for name, values in state0["tables"].items()
+        name: backend.copy_vector(
+            [check_exact_int(v, f"state0_table({name})") for v in values]
+        )
+        for name, values in state0["tables"].items()
     }
     wires = {
-        name: backend.scalar(value) for name, value in state0["wires"].items()
+        name: backend.scalar(check_exact_int(value, f"state0_wire({name})"))
+        for name, value in state0["wires"].items()
     }
     status = str(state0["status"])
     state = CircuitState(tables=tables, wires=wires, status=status, grids=grids)
@@ -119,10 +125,11 @@ def _eval_one(backend: CircuitBackend, state: CircuitState, op: Mapping[str, Any
         i_raw = _lookup(backend, state, op["index"])
         # Exact mode rejects non-integer indices (Case A). floor(i+0.5)
         # with fractional i is smoothed mode (A3), not claimed for parity.
-        check_exact_int(
+        # Use the validated integer directly: adding 0.5 in float32 would
+        # round large integers up (8388609 + 0.5 -> 8388610).
+        idx = check_exact_int(
             backend.as_python_float(i_raw), f"index_read({op['index']})"
         )
-        idx = backend.floor_add_half(i_raw)
         table = state.tables[op["table"]]
         val, in_bounds = backend.index_read(table, idx)
         fail0 = backend.as_python_float(state.wires["fail"])
@@ -141,8 +148,9 @@ def _eval_one(backend: CircuitBackend, state: CircuitState, op: Mapping[str, Any
         if incomplete == 1:
             _set_incomplete(backend, state)
     elif kind == "param":
-        init = backend.scalar(op["init"])
-        check_exact_int(backend.as_python_float(init), f"param({op['out']})")
+        # Validate the raw literal before casting (16777217 must not be
+        # accepted as 16777216).
+        init = backend.scalar(check_exact_int(op["init"], f"param({op['out']})"))
         _bind(backend, state, op["out"], init)
     elif kind == "slot_assign":
         new_val = _lookup(backend, state, op["value"])
@@ -167,11 +175,15 @@ def _bind(backend: CircuitBackend, state: CircuitState, name: str, value: Any) -
 
 def _lookup(backend: CircuitBackend, state: CircuitState, name: NameOrNumber) -> Any:
     if isinstance(name, (int, float)):
-        return backend.scalar(name)
-    if name in state.env:
-        return state.env[name]
+        # Literal: validate before casting to float32.
+        return backend.scalar(check_exact_int(name, f"literal({name})"))
+    # Declared wires are authoritative (read before the SSA env), so a wire
+    # updated outside _bind (e.g. incomplete) is never shadowed by a stale
+    # temporary of the same name.
     if name in state.wires:
         return state.wires[name]
+    if name in state.env:
+        return state.env[name]
     raise KeyError(f"circuit_name: {name}")
 
 
@@ -185,7 +197,7 @@ def _bool_operand(
 
 def _eval_bool(backend: CircuitBackend, state: CircuitState, expr: Any) -> bool:
     if isinstance(expr, (int, float)):
-        check_exact_int(float(expr), "boolean_literal")
+        check_exact_int(expr, "boolean_literal")
         return float(expr) != 0.0
     if isinstance(expr, str):
         return _bool_operand(backend, state, expr) != 0.0
@@ -199,10 +211,11 @@ def _eval_bool(backend: CircuitBackend, state: CircuitState, expr: Any) -> bool:
         return a == b
     if op == "eq_round":
         # Exact mode: index must already be an exact integer.
+        # Operands are validated exact integers, so round(a) == a: compare
+        # directly (float32 a + 0.5 would round 8388609 up to 8388610).
         a = _bool_operand(backend, state, args[0])
-        ar = float(backend.floor_add_half(backend.scalar(a)))
         b = _bool_operand(backend, state, args[1])
-        return ar == b
+        return a == b
     if op == "neq":
         a = _bool_operand(backend, state, args[0])
         b = _bool_operand(backend, state, args[1])

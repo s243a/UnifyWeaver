@@ -928,4 +928,29 @@ random_fill_regs(I, R, H, Tags0, Vals0, Tags, Vals) :-
     I1 is I + 1,
     random_fill_regs(I1, R, H, Tags1, Vals1, Tags, Vals).
 
+%% dot's review of #4413: a wire set outside cir_bind (incomplete, by an
+%% out-of-range read) must not be shadowed by an earlier temporary of the
+%% same name, or a later instruction would still write.
+test(stale_incomplete_temp_does_not_unblock_writes) :-
+    mk_machine(4, 2, Decls, S0),
+    cir_set_wire(S0, heap_top, 1, S1),
+    cir_get_table(S1, heap_tag, Tags0),
+    cir_get_table(S1, heap_val, Vals0),
+    Config = config{decls: Decls, deref_k: 8, heap_size: 4, reg_size: 2},
+    cir_lower_put_variable(0, 0, Config, PV),
+    Ops = [affine(incomplete, 0, []),
+           affine(bad, 99, []),
+           index_read(t, heap_tag, bad) | PV],
+    cir_eval(Decls, Ops, S1, S),
+    cir_get_status(S, incomplete),
+    cir_get_wire(S, heap_top, 1),
+    cir_get_table(S, heap_tag, Tags0),
+    cir_get_table(S, heap_val, Vals0).
+
+%% An integer index is used as is (no + 0.5), at any size the contract allows.
+test(round_index_integer_is_exact) :-
+    cir_round_index(8388609, 8388609),
+    cir_round_index(16777216, 16777216),
+    cir_round_index(3.0, 3).
+
 :- end_tests(wam_circuit_ir).
