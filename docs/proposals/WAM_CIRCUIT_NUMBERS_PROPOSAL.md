@@ -144,7 +144,20 @@ carry-free inside phase space. The base matters for only two things:
   not see binary digits; the alignment helps mainly at conversions.
 
 **Base 10.** Matches numbers in text and how the encoder's tokenizers
-split them, and is easy to inspect.
+split them, and is easy to inspect. Above all, it is **directly readable
+by lookup**: each decoded digit maps to its character with one table read
+(`index_read`), so the circuit, or a learned decoder, can write a number
+out as decimal text itself.
+
+**The asymmetry between reading in and reading out.**
+- *In:* converting decimal text into phases is cheap in any base (a sum
+  of per-digit rotations, above).
+- *Out:* writing decimal text from base-10 digits is one lookup per digit.
+  From base-16 digits it needs a real base conversion (repeated division
+  by 10), either on the host or as extra circuitry.
+
+So base 10 is the better choice for any value that is read out as text,
+not only for values that arrive as text.
 
 **Translation layer.** Mixing bases needs translation only at the text
 boundary: numbers arriving from the encoder, and numbers leaving as text
@@ -157,7 +170,7 @@ there is cheap. Inside the circuit nothing is translated.
 | Value class | Base | Why |
 |---|---|---|
 | Addresses, heap_top, struct_ptr, P, counters, constant IDs | 16 | internal only; sized in powers of two; need +1, equality, bounds |
-| Arithmetic values (`is/2`, later) | 10 | come from and go back to text |
+| Arithmetic values (`is/2`, later), and any value read out as text | 10 | come from and go back to text; readable by one lookup per digit |
 
 WAM addresses and user arithmetic rarely combine, so values of different
 bases seldom need to meet. Where they do, convert through the exact
