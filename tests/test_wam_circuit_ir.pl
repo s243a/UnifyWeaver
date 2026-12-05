@@ -115,28 +115,88 @@ test(index_read_exact_integer) :-
     cir_lookup_test(S2, out, 30),
     cir_get_status(S2, ok).
 
-test(index_read_rounds_half_up_via_floor_plus) :-
-    % floor(1.5+0.5)=floor(2.0)=2; floor(2.4+0.5)=floor(2.9)=2;
-    % floor(2.5+0.5)=floor(3.0)=3; floor(3.7+0.5)=floor(4.2)=4 → OOR
+test(index_read_integer_slots) :-
+    % Exact mode: only integer indices. floor(i+0.5) is a no-op on ints.
     mk_machine(4, 4, Decls, S0),
     cir_set_table(S0, heap_val, [100, 101, 102, 103], S1),
-    Ops1 = [affine(i1, 1.5, []), index_read(o1, heap_val, i1)],
+    Ops1 = [affine(i1, 2, []), index_read(o1, heap_val, i1)],
     cir_eval(Decls, Ops1, S1, S2),
     cir_lookup_test(S2, o1, 102),
-    Ops2 = [affine(i2, 2.4, []), index_read(o2, heap_val, i2)],
+    Ops2 = [affine(i2, 3, []), index_read(o2, heap_val, i2)],
     cir_eval(Decls, Ops2, S1, S3),
-    cir_lookup_test(S3, o2, 102),
-    Ops3 = [affine(i3, 2.5, []), index_read(o3, heap_val, i3)],
-    cir_eval(Decls, Ops3, S1, S4),
-    cir_lookup_test(S4, o3, 103).
+    cir_lookup_test(S3, o2, 103).
 
-test(index_read_round_helper) :-
+test(index_read_round_helper_a3_smoothed_math) :-
+    % Documents A3 floor(i+0.5) math for smoothed mode. Exact mode
+    % rejects non-integer indices before calling this helper.
     cir_round_index(3.0, 3),
     cir_round_index(3.4, 3),
     cir_round_index(3.5, 4),
     cir_round_index(3.7, 4),
     cir_round_index(-0.4, 0),
     cir_round_index(-0.6, -1).
+
+% =====================================================================
+% Exact-mode FP32 integer contract (A4/A13) — Cases A and B
+% =====================================================================
+
+%% Case A: index just below 0.5. FP32 floor(x+0.5)=1; Prolog FP64=0.
+%% Exact mode rejects the non-integer index instead of reading.
+test(exact_mode_rejects_case_a_nextafter_half_index) :-
+    mk_machine(4, 4, Decls, S0),
+    cir_set_table(S0, heap_val, [10, 20, 30, 40], S1),
+    % np.nextafter(float32(0.5), float32(0.0)) == 0.4999999701976776
+    Idx = 0.4999999701976776,
+    Ops = [index_read(out, heap_val, Idx)],
+    catch((cir_eval(Decls, Ops, S1, _), throw(expected_domain_error)),
+          error(domain_error(fp32_exact_int(_), Idx), _),
+          true).
+
+test(exact_mode_rejects_fractional_index_read) :-
+    mk_machine(4, 4, Decls, S0),
+    Ops = [index_read(out, heap_tag, 1.5)],
+    catch((cir_eval(Decls, Ops, S0, _), throw(expected_domain_error)),
+          error(domain_error(fp32_exact_int(_), 1.5), _),
+          true).
+
+%% Case B: affine [2^24, 1, -2^24] on [1,1,1]. LTR partial 2^24+1 is
+%% outside ±2^24 (FP32 would round it back to 2^24 and finish at 0).
+test(exact_mode_rejects_case_b_affine_overflow) :-
+    mk_machine(4, 4, Decls, S0),
+    % Use numeric literals so weights are numbers (not -(Max) compounds).
+    Ops = [affine(out, 0, [16777216 * 1, 1 * 1, -16777216 * 1])],
+    catch((cir_eval(Decls, Ops, S0, _), throw(expected_domain_error)),
+          error(domain_error(fp32_exact_int(_), 16777217), _),
+          true).
+
+test(exact_mode_accepts_boundary_int) :-
+    mk_machine(4, 4, Decls, S0),
+    Ops = [affine(out, 0, [16777216 * 1, -16777216 * 1])],
+    cir_eval(Decls, Ops, S0, S1),
+    cir_lookup_test(S1, out, 0).
+
+test(exact_mode_check_helper) :-
+    cir_fp32_exact_int_max(16777216),
+    cir_check_exact_int(0, t),
+    cir_check_exact_int(16777216, t),
+    cir_check_exact_int(-16777216, t),
+    catch((cir_check_exact_int(0.5, t), throw(expected_domain_error)),
+          error(domain_error(fp32_exact_int(t), 0.5), _),
+          true),
+    catch((cir_check_exact_int(16777217, t), throw(expected_domain_error)),
+          error(domain_error(fp32_exact_int(t), 16777217), _),
+          true).
+
+test(deref_k_mismatch_guard) :-
+    mk_machine(4, 4, Decls, S0),
+    State = S0.put(deref_k, 4),
+    Config = config{decls: Decls, deref_k: 8, heap_size: 4, reg_size: 4},
+    catch((cir_require_matching_deref_k(Config, State),
+           throw(expected_domain_error)),
+          error(domain_error(deref_k_mismatch(config=8, state=4), _), _),
+          true),
+    Config4 = config{decls: Decls, deref_k: 4, heap_size: 4, reg_size: 4},
+    cir_require_matching_deref_k(Config4, State).
 
 % =====================================================================
 % A4: out-of-range → incomplete (not clamp / not silent zero-as-ok)

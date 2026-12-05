@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Union
 
-from .backend import CircuitBackend
+from .backend import CircuitBackend, check_exact_int
 from .numpy_backend import NumpyBackend
 
 
@@ -76,26 +76,52 @@ def evaluate_circuit(
 def _eval_one(backend: CircuitBackend, state: CircuitState, op: Mapping[str, Any]) -> None:
     kind = op["op"]
     if kind == "affine":
-        total = backend.scalar(op["bias"])
+        # Exact integer LTR accumulation, then cast to float32. Checking
+        # after float32 add would miss Case B (2^24+1 rounds back to 2^24).
+        out = op["out"]
+        total_i = check_exact_int(op["bias"], f"affine_bias({out})")
         for term in op["terms"]:
             xv = _lookup(backend, state, term["x"])
-            total = backend.add(total, backend.mul(backend.scalar(term["w"]), xv))
-        _bind(backend, state, op["out"], total)
+            w_i = check_exact_int(term["w"], f"affine_weight({out},{term['x']})")
+            x_i = check_exact_int(
+                backend.as_python_float(xv), f"affine_input({out},{term['x']})"
+            )
+            prod_i = w_i * x_i
+            check_exact_int(
+                prod_i, f"affine_product({out},{term['w']},{term['x']})"
+            )
+            total_i = total_i + prod_i
+            check_exact_int(total_i, f"affine_partial({out})")
+        _bind(backend, state, out, backend.scalar(total_i))
     elif kind == "reglu":
+        out = op["out"]
         g = _lookup(backend, state, op["gate"])
         v = _lookup(backend, state, op["val"])
+        g_i = check_exact_int(
+            backend.as_python_float(g), f"reglu_gate({out})"
+        )
+        v_i = check_exact_int(
+            backend.as_python_float(v), f"reglu_val({out})"
+        )
         # Prolog: (G > 0 -> R is G * V ; R = 0)
-        if backend.as_python_float(backend.greater(g, backend.scalar(0.0))) > 0.0:
-            r = backend.mul(g, v)
+        if g_i > 0:
+            r_i = g_i * v_i
+            check_exact_int(r_i, f"reglu_product({out})")
+            r = backend.scalar(r_i)
         else:
             r = backend.scalar(0.0)
-        _bind(backend, state, op["out"], r)
+        _bind(backend, state, out, r)
     elif kind == "boolean":
         b = _eval_bool(backend, state, op["expr"])
         bit = backend.scalar(1.0 if b else 0.0)
         _bind(backend, state, op["out"], bit)
     elif kind == "index_read":
         i_raw = _lookup(backend, state, op["index"])
+        # Exact mode rejects non-integer indices (Case A). floor(i+0.5)
+        # with fractional i is smoothed mode (A3), not claimed for parity.
+        check_exact_int(
+            backend.as_python_float(i_raw), f"index_read({op['index']})"
+        )
         idx = backend.floor_add_half(i_raw)
         table = state.tables[op["table"]]
         val, in_bounds = backend.index_read(table, idx)
@@ -106,11 +132,17 @@ def _eval_one(backend: CircuitBackend, state: CircuitState, op: Mapping[str, Any
             val = backend.scalar(0.0)
             if fail0 != 1.0:
                 incomplete = 1
+        else:
+            check_exact_int(
+                backend.as_python_float(val),
+                f"index_read_value({op['table']})",
+            )
         _bind(backend, state, op["out"], val)
         if incomplete == 1:
             _set_incomplete(backend, state)
     elif kind == "param":
         init = backend.scalar(op["init"])
+        check_exact_int(backend.as_python_float(init), f"param({op['out']})")
         _bind(backend, state, op["out"], init)
     elif kind == "slot_assign":
         new_val = _lookup(backend, state, op["value"])
@@ -143,44 +175,53 @@ def _lookup(backend: CircuitBackend, state: CircuitState, name: NameOrNumber) ->
     raise KeyError(f"circuit_name: {name}")
 
 
+def _bool_operand(
+    backend: CircuitBackend, state: CircuitState, spec: NameOrNumber
+) -> float:
+    v = backend.as_python_float(_lookup(backend, state, spec))
+    check_exact_int(v, f"boolean_operand({spec})")
+    return v
+
+
 def _eval_bool(backend: CircuitBackend, state: CircuitState, expr: Any) -> bool:
     if isinstance(expr, (int, float)):
+        check_exact_int(float(expr), "boolean_literal")
         return float(expr) != 0.0
     if isinstance(expr, str):
-        v = backend.as_python_float(_lookup(backend, state, expr))
-        return v != 0.0
+        return _bool_operand(backend, state, expr) != 0.0
     if not isinstance(expr, Mapping):
         raise TypeError(f"bad boolean expr: {expr!r}")
     op = expr["op"]
     args = expr["args"]
     if op == "eq":
-        a = backend.as_python_float(_lookup(backend, state, args[0]))
-        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        a = _bool_operand(backend, state, args[0])
+        b = _bool_operand(backend, state, args[1])
         return a == b
     if op == "eq_round":
-        a = _lookup(backend, state, args[0])
-        ar = float(backend.floor_add_half(a))
-        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        # Exact mode: index must already be an exact integer.
+        a = _bool_operand(backend, state, args[0])
+        ar = float(backend.floor_add_half(backend.scalar(a)))
+        b = _bool_operand(backend, state, args[1])
         return ar == b
     if op == "neq":
-        a = backend.as_python_float(_lookup(backend, state, args[0]))
-        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        a = _bool_operand(backend, state, args[0])
+        b = _bool_operand(backend, state, args[1])
         return a != b
     if op == "ge":
-        a = backend.as_python_float(_lookup(backend, state, args[0]))
-        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        a = _bool_operand(backend, state, args[0])
+        b = _bool_operand(backend, state, args[1])
         return a >= b
     if op == "gt":
-        a = backend.as_python_float(_lookup(backend, state, args[0]))
-        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        a = _bool_operand(backend, state, args[0])
+        b = _bool_operand(backend, state, args[1])
         return a > b
     if op == "le":
-        a = backend.as_python_float(_lookup(backend, state, args[0]))
-        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        a = _bool_operand(backend, state, args[0])
+        b = _bool_operand(backend, state, args[1])
         return a <= b
     if op == "lt":
-        a = backend.as_python_float(_lookup(backend, state, args[0]))
-        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        a = _bool_operand(backend, state, args[0])
+        b = _bool_operand(backend, state, args[1])
         return a < b
     if op == "not":
         return not _eval_bool(backend, state, args[0])
