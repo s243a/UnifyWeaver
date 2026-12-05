@@ -1,4 +1,4 @@
-# Proposal: Number representation in the WAM circuit (digit phases)
+# Proposal: Number representation in the WAM circuit (residue and digit phases)
 
 Status: Draft / discussion
 Parent: [WAM_CIRCUIT_IR_PROPOSAL.md](WAM_CIRCUIT_IR_PROPOSAL.md) (A3, A4, A8, A9, A13; section A14 points here)
@@ -17,18 +17,26 @@ right representation for exact mode. It is fragile everywhere else:
   fp16 and up to 256 in bf16. int8 is coarser still. A phone-class target
   would break scalar addresses quickly.
 
-This proposal adds a second, **noise- and quantization-resistant number
-representation, selected per value by the compiler**: each number becomes a
-set of **digit phases**, one or more cos/sin pairs per decimal digit, read
-like the hands of an analog clock. The number of components per digit is a
-compiler option, so the same program can use:
+This proposal adds **noise- and quantization-resistant number
+representations, selected per value class by the compiler**. Each number
+becomes a set of cos/sin pairs (phases). Two layouts are proposed:
 
-- the current single-scalar representation (exact mode, the default);
-- a minimal phase code, one component per digit;
-- a redundant phase code, several components per digit, for more noise
-  and quantization resistance.
+- **Coprime residue phases:** one pair per pairwise-coprime modulus, each
+  showing x mod mₖ. Every pair can be cleaned up independently. Proposed
+  as the first default to test for internal values (addresses, `P`,
+  counters).
+- **Digit phases:** one or more pairs per digit, read like the hands of an
+  analog clock. Digits can be read out as text with one lookup each.
+  Proposed for text-facing values, with the slower hands' cleanup
+  conditioned on the decoded lower digits.
 
-The working hypothesis is that the redundant phase code is the better
+The exact single-scalar representation stays the default and the
+reference. Phase layouts are options to be tested against it, not
+replacements for the exact WAM. Layout, cleanup coupling, check
+components and sizes are independent compiler settings (see "Layout
+settings and defaults").
+
+The working hypothesis is that redundant phase codes are the better
 representation for training beyond the WAM (letting the network depart
 from exact WAM semantics, A1 Experiment 2). That is to be tested, not
 assumed.
@@ -89,34 +97,108 @@ Two kinds are worth comparing:
 
 Which kind works better is an experiment (see Evaluation).
 
+These replicas are the digit layout's redundancy option. Coprime periods
+are developed into a layout of their own below.
+
+## Layout settings and defaults
+
+Four settings are **independent compiler choices**. They are not
+corrections applied to the same encoding: conditioning, for example, only
+exists in the digit layout.
+
+| Setting | Choices | Applies to |
+|---|---|---|
+| **Layout** | coprime residue phases, or positional digit phases | every phase-coded value |
+| **Cleanup coupling** | conditioned on the decoded lower digits, or independent | digit layout only; residue components have no slow or fast hands and are always independent |
+| **Check components** | 0, 1, 2 extra moduli (residue layout); replicas per digit (digit layout) | both |
+| **Overflow** | trap (report `incomplete`), or wrap at a declared modulus | both; wrap only for explicitly modular counters |
+
 **Compiler option.**
 
 ```prolog
-number_encoding(scalar)                      % default: current exact mode
-number_encoding(phase([ base(B),                 % recommended: 10 or 16; default suggested per value class
-                        components_per_digit(C),   % 1 = minimal phase code
-                        order(Bool),               % half-turn order component
-                        redundancy(replicas | coprime) ]))
+number_encoding(scalar)                % default: exact mode, the reference
+number_encoding(phase(Options))
+%   layout(residue | digit)            default: per value class (table below)
+%   moduli(auto | [M1, M2, ...])       residue layout; auto = sized by the rule below
+%   check_moduli(N)                    residue layout; default 1 (detect one bad residue)
+%   base(B)                            digit layout; any integer >= 2, 10 or 16 recommended
+%   cleanup(conditioned | independent) digit layout; default conditioned
+%   components_per_digit(C)            digit layout; C - 1 offset replicas per digit
+%   order_hint(Bool)                   optional half-turn order hint (a hint only)
+%   overflow(trap | wrap(Modulus))     default trap
 ```
 
-The option can be given per program and overridden per value class.
-The compiler derives each value's layout from information the IR already
-has:
+The option can be given per program and overridden per value class. The
+compiler derives sizes from the value's declared range, `grid(Lo, Hi)`.
 
-- **Number of digit levels** from the value's declared range,
-  `grid(Lo, Hi)`: about log_base(Hi − Lo + 1).
-- **Order component** only for value classes that are compared for order.
-  Values only ever compared for equality (constant IDs) skip it.
+**Suggested defaults per value class.**
 
-Suggested starting classes:
+| Value class | Needs | Layout | Cleanup | Checks | Overflow |
+|---|---|---|---|---|---|
+| Addresses, heap_top, struct_ptr, P | equality, +1, bounds | coprime residues | independent | 1 check modulus + range check | trap |
+| Counters (t_eff, t_loop, A10) | +1, comparison with budgets | coprime residues | independent | 1 check modulus + range check | trap (wrap only if declared modular) |
+| Constant IDs (interned atoms) | equality only | coprime residues; or embeddings (see Alternatives) | independent | 1 check modulus | trap |
+| Arithmetic values (`is/2`, later), anything read out as text | +, ×, comparison, readable text | base-10 digit phases | conditioned | optional replicas | trap, or a declared arithmetic policy |
+| Tags, flags (small fixed sets) | equality | one-hot (see Alternatives) | — | — | — |
 
-| Value class | Needs | Suggested layout |
-|---|---|---|
-| Addresses, heap_top, struct_ptr, P | equality, +1, bounds (<) | base-16 digits + order component |
-| Counters (t_eff, t_loop, A10) | +1, comparison with budgets | base-16 digits + order component |
-| Constant IDs (interned atoms) | equality only | base-16 digits, no order component; or embeddings (see Alternatives) |
-| Arithmetic values (`is/2`, later milestone) | +, ×, comparison | base-10 digits + order component, more redundancy |
-| Tags, flags (small fixed sets) | equality | one-hot (see Alternatives) |
+**Why conditioning is the default for digit phases (precision).** A
+component's angle is ω·x, so the fastest hand always shows the least
+significant digit; the slow hands are the sensitive ones. Read directly,
+an angle error δ on the period-1,000 hand is a numeric error of about
+δ × 1,000 / 360. Conditioning removes that: once the lower digits are
+subtracted, the slow hand only has to land in the right sector, with the
+same ±180°/b margin as every other digit. The cost is depth: digits are
+decoded one after another, fine to coarse, while independent residue
+cleanup runs in parallel. **If the lower digits are ambiguous, defer to
+exact state rather than snapping a slower hand on a guess.**
+
+**Residues fail abruptly, so check components matter.** Digit phases
+degrade gracefully: a small error in the fast hand is a small numeric
+error. With residues, a single wrong residue makes Chinese Remainder
+Theorem reconstruction return an unrelated value. The default therefore
+includes a check modulus, and the moduli must be chosen so that the check
+gives a guarantee:
+
+- **Detection rule.** Choose the moduli so that, after dropping any one
+  of them, the product of the rest still covers the declared range. Then
+  two different in-range values differ in at least two residues, so any
+  single wrong residue is detected.
+- **Example for 0–999:** primary moduli 7, 11, 13 (product 1,001) plus
+  check modulus 17. Dropping any one leaves a product of 2,431, 1,547,
+  1,309 or 1,001, all at least 1,000. An exhaustive check over every pair
+  of values in 0–999 confirms that all differ in at least two of the four
+  residues.
+- **Detection is not correction.** One check modulus tells you a residue
+  is wrong, not which one. On detection, fall back to exact state.
+  Correcting one wrong residue needs two check moduli (Chinese
+  remaindering with errors; see Goldreich, Ron and Sudan, 1999).
+- Note that 9 × 10 × 11 = 990 does not cover 0–999: the product must
+  cover the range.
+
+## Sizing: the compiler rule
+
+Separate two questions: how many values a state must represent (the
+declared range), and how tightly values can be packed into one phase pair
+and still be told apart. Combining components extends the range; a larger
+base or modulus saves wires but puts neighbouring values closer together.
+
+Both layouts are sized from one measured quantity, **L**: the number of
+levels a single phase pair reliably distinguishes over one chunk at the
+target precision (fp32, fp16, bf16, int8), including repeated rotations.
+The rotating-counter benchmark (Evaluation 3) measures it.
+
+- **Digit layout:** base b ≤ L (with a safety factor), components
+  ⌈log_b(range)⌉. Among bases with the same number of components, prefer
+  the smaller base, which has more margin. Example: 0–999 needs three
+  pairs in base 10 and in base 16, so base 10 is preferred; 0–4,095 needs
+  four pairs in base 10 but three in base 16, so base 16 saves a pair if L
+  supports 16 levels.
+- **Residue layout:** pairwise-coprime moduli, each ≤ L, whose product
+  covers the range, plus check moduli chosen by the detection rule above.
+  Count the check moduli, and the cost of decoding and exact fallback, in
+  the budget.
+- **Choice:** the layout with the fewest wires that meets the reliability
+  target over a chunk; on a tie, the one with more margin.
 
 The base is discussed under "Choice of base" below.
 
@@ -177,12 +259,18 @@ more components but tolerates more noise per digit. When an override puts a
 value that is read out as text in base 16, the compiler notes that
 writing it as decimal will need a base conversion on the host.
 
-**Suggested defaults.**
+**Suggested bases, where the digit layout is used.** Internal values
+default to the residue layout (see "Layout settings and defaults"), which
+has no base. When a value class uses the digit layout, the suggested base
+is:
 
 | Value class | Base | Why |
 |---|---|---|
-| Addresses, heap_top, struct_ptr, P, counters, constant IDs | 16 | internal only; sized in powers of two; need +1, equality, bounds |
 | Arithmetic values (`is/2`, later), and any value read out as text | 10 | come from and go back to text; readable by one lookup per digit |
+| Internal values, if overridden to the digit layout | 16, or as the sizing rule picks | internal only; sized in powers of two; need +1, equality, bounds |
+
+The sizing rule ("Sizing: the compiler rule") makes the final choice from
+the declared range and the measured L.
 
 WAM addresses and user arithmetic rarely combine, so values of different
 bases seldom need to meet. Where they do, convert through the exact
@@ -342,7 +430,8 @@ It is tested by the experiments below, alongside the A1 experiments.
    reference WAM at every snap point.
 2. **Noise sweep (with the A3 noise baseline).** Inject noise at
    temperature σ, and compare chunk agreement with the WAM teacher for:
-   scalar; phase with C = 1; phase with C = 2, 3 (replicas, and coprime).
+   scalar; residue phases with 0, 1 and 2 check moduli; digit phases with
+   C = 1, 2, 3 (replicas).
    Specify where noise enters, before or after the weights (A3).
 3. **Quantization sweep.** Run the same programs with state stored in
    fp16, bf16 and int8; measure agreement and the largest safe chunk
@@ -352,6 +441,10 @@ It is tested by the experiments below, alongside the A1 experiments.
    99 → 100), 999 + 1 under both wrap and trap policies, and int8 cases
    81 < 82, 82 < 81, and 81 < 81. Assert the branch taken before the
    next snap as well as the decoded state at the boundary.
+   Compare the residue and digit layouts on the same bounded counter, at
+   the same precision and the same wire budget, before adding any MLP.
+   Count wrong decisions and exact fallbacks, not only wrong decodes.
+   This run also measures L for the sizing rule.
 4. **Learning.** In A1 Experiment 2 settings, compare scalar and phase
    representations on held-out generalization and on loss of WAM
    behaviour.
@@ -372,8 +465,9 @@ It is tested by the experiments below, alongside the A1 experiments.
 
 ## Open questions
 
-- Replicas or coprime periods for redundancy, and how large C needs to be
-  for each precision.
+- Whether coprime residues hold up as the default for internal values,
+  against conditioned digit phases at the same wire budget.
+- The measured L for each precision, and the safety factor applied to it.
 - Whether the suggested per-class bases (16 internal, 10 for arithmetic)
   hold up, or a single base is simpler in practice.
 - Which value classes get the order component, and its resolution.

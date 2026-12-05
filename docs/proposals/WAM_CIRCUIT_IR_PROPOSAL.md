@@ -801,18 +801,22 @@ because of `vmap` and `grad` and its smaller API.
 
 ## A14. Number representation
 
-Exact mode keeps every number as one FP32 scalar on the integer grid. For
-smoothed, learned and low-precision modes, numbers can instead be encoded
-as **digit phases**: one or more cos/sin pairs per digit, with periods
-that are powers of the base (base 16 for internal values such as
-addresses, base 10 for arithmetic values from text), read like the hands
-of an analog clock. An
-optional half-turn component carries order. Increment is a rotation (one
-`affine`), with no carry logic. The number of components per digit is a
-compiler option (`number_encoding/1`), from the current scalar through a
-minimal phase code to redundant, quantization-resistant codes. Cleanup
-happens at two levels: a one-hidden-layer MLP soft snap inside the vector
-loop, and the hard snap with the WAM teacher at chunk boundaries.
+Exact mode keeps every number as one FP32 scalar on the integer grid; that
+stays the default and the reference. For smoothed, learned and
+low-precision modes, numbers can instead be encoded as phases (cos/sin
+pairs), in one of two layouts chosen per value class by the compiler:
+
+- **coprime residue phases** (x mod each modulus; every pair cleaned up
+  independently; a check modulus detects one bad residue): proposed as the
+  first default to test for internal values such as addresses and `P`;
+- **digit phases** (periods that are powers of the base, read like clock
+  hands, slower hands' cleanup conditioned on the decoded lower digits):
+  proposed for text-facing values, readable as text with one lookup per
+  digit.
+
+Increment is a rotation (one `affine`) in both layouts. Bounded values
+trap on overflow rather than wrap. Sizes come from the declared range and
+a measured number of levels L that one phase pair can distinguish.
 
 Details, alternatives considered, and the evaluation plan:
 [WAM_CIRCUIT_NUMBERS_PROPOSAL.md](WAM_CIRCUIT_NUMBERS_PROPOSAL.md).
