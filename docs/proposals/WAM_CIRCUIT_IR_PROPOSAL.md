@@ -768,8 +768,10 @@ because of `vmap` and `grad` and its smaller API.
 
 Exact mode keeps every number as one FP32 scalar on the integer grid. For
 smoothed, learned and low-precision modes, numbers can instead be encoded
-as **digit phases**: one or more cos/sin pairs per decimal digit, with
-periods 10, 100, 1,000, ..., read like the hands of an analog clock. An
+as **digit phases**: one or more cos/sin pairs per digit, with periods
+that are powers of the base (base 16 for internal values such as
+addresses, base 10 for arithmetic values from text), read like the hands
+of an analog clock. An
 optional half-turn component carries order. Increment is a rotation (one
 `affine`), with no carry logic. The number of components per digit is a
 compiler option (`number_encoding/1`), from the current scalar through a

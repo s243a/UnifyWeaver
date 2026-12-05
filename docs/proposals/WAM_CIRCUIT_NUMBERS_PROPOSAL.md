@@ -93,7 +93,7 @@ Which kind works better is an experiment (see Evaluation).
 
 ```prolog
 number_encoding(scalar)                      % default: current exact mode
-number_encoding(phase([ base(10),
+number_encoding(phase([ base(B),                 % 16 or 10, per value class
                         components_per_digit(C),   % 1 = minimal phase code
                         order(Bool),               % half-turn order component
                         redundancy(replicas | coprime) ]))
@@ -112,11 +112,56 @@ Suggested starting classes:
 
 | Value class | Needs | Suggested layout |
 |---|---|---|
-| Addresses, heap_top, struct_ptr, P | equality, +1, bounds (<) | digits + order component |
-| Counters (t_eff, t_loop, A10) | +1, comparison with budgets | digits + order component |
-| Constant IDs (interned atoms) | equality only | digits, no order component; or embeddings (see Alternatives) |
-| Arithmetic values (`is/2`, later milestone) | +, ×, comparison | digits + order component, more redundancy |
+| Addresses, heap_top, struct_ptr, P | equality, +1, bounds (<) | base-16 digits + order component |
+| Counters (t_eff, t_loop, A10) | +1, comparison with budgets | base-16 digits + order component |
+| Constant IDs (interned atoms) | equality only | base-16 digits, no order component; or embeddings (see Alternatives) |
+| Arithmetic values (`is/2`, later milestone) | +, ×, comparison | base-10 digits + order component, more redundancy |
 | Tags, flags (small fixed sets) | equality | one-hot (see Alternatives) |
+
+The base is discussed under "Choice of base" below.
+
+## Choice of base
+
+The base is part of the compiler option, chosen per value class.
+
+**Phases do not depend on the base a number was written in.** A component's
+angle is ωₖ·x. A number written in decimal, x = Σ dᵢ·10ⁱ, gives
+angleₖ = Σ dᵢ·(ωₖ·10ⁱ): each decimal digit adds a fixed rotation to every
+component, whatever its period. So converting between bases is cheap and
+carry-free inside phase space. The base matters for only two things:
+
+- **Digit-by-digit decoding.** The periods must be powers of the base for
+  the fine-to-coarse subtraction to land on sector centres.
+- **Readability**, for people and for matching numbers in text.
+
+**Base 16.**
+- For: table sizes and grids are powers of two; conversion to and from
+  machine integers is bit slicing; digits match int4 chunks.
+- Against: the noise margin per digit drops from ±18° (base 10) to
+  ±11.25°. That is still far above int8 error (about 0.45°), and the
+  components-per-digit option can make up the difference.
+- The code's values are cos/sin floats in either base, so hardware does
+  not see binary digits; the alignment helps mainly at conversions.
+
+**Base 10.** Matches numbers in text and how the encoder's tokenizers
+split them, and is easy to inspect.
+
+**Translation layer.** Mixing bases needs translation only at the text
+boundary: numbers arriving from the encoder, and numbers leaving as text
+feedback. That boundary is the outer loop, which runs on the host and is
+not differentiable (Theory item 5), so converting through exact integers
+there is cheap. Inside the circuit nothing is translated.
+
+**Suggested default.**
+
+| Value class | Base | Why |
+|---|---|---|
+| Addresses, heap_top, struct_ptr, P, counters, constant IDs | 16 | internal only; sized in powers of two; need +1, equality, bounds |
+| Arithmetic values (`is/2`, later) | 10 | come from and go back to text |
+
+WAM addresses and user arithmetic rarely combine, so values of different
+bases seldom need to meet. Where they do, convert through the exact
+integer at a snap point, or by summing per-digit rotations as above.
 
 ## Operations
 
@@ -263,8 +308,8 @@ It is tested by the experiments below, alongside the A1 experiments.
 
 - Replicas or coprime periods for redundancy, and how large C needs to be
   for each precision.
-- Base: 10 (matches text and tokenizers, easy to inspect) or a power of 2
-  for some value classes.
+- Whether the suggested per-class bases (16 internal, 10 for arithmetic)
+  hold up, or a single base is simpler in practice.
 - Which value classes get the order component, and its resolution.
 - Whether pointers should use phases at all in learned modes, or stay
   exact scalars inside a snapped core with phases only at the learned
