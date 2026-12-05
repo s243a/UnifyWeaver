@@ -237,7 +237,11 @@ register_builtin_targets :-
     register_target(wat, lowlevel, [browser, sandboxed, portable, structured_control_flow, native_lowering]),
 
     % Database
-    register_target(sql, database, [queries, transactions, relational]).
+    register_target(sql, database, [queries, transactions, relational]),
+
+    % Circuit family - WAM lowered to a fixed-size FP32 circuit (Circuit IR).
+    % See docs/proposals/WAM_CIRCUIT_IR_PROPOSAL.md.
+    register_target(wam_circuit, circuit, [wam, circuit, fixed_size_state, exact_reference_evaluator]).
 
 :- register_builtin_targets.
 
@@ -286,6 +290,7 @@ target_module(wam_fsharp, wam_fsharp_target).
 target_module(llvm, llvm_target).
 target_module(wat, wat_target).
 target_module(sql, sql_target).
+target_module(wam_circuit, wam_circuit_target).
 
 %% compile_to_target(+Target, +Pred/Arity, +Options, -Code)
 %  Unified dispatch to target modules.

@@ -75,9 +75,10 @@ jobs:
         run: |
           swipl -q -g run_tests -t halt tests/core/test_root_metric.pl
 
-      - name: Run WAM Circuit IR milestone-1 tests
+      - name: Run WAM circuit target tests (Circuit IR + wam_circuit target)
         run: |
           swipl -q -g run_tests -t halt tests/test_wam_circuit_ir.pl
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_target.pl
 
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on

@@ -715,3 +715,36 @@ quantifiers.
   - KQA Pro: S. Cao et al., ACL 2022, pp. 6101–6119 ([ACL Anthology](https://aclanthology.org/2022.acl-long.422/)).
   - LC-QuAD 2.0: M. Dubey, D. Banerjee, A. Abdelkawi, J. Lehmann, ISWC 2019, LNCS 11779, pp. 69–78 ([Springer](https://link.springer.com/chapter/10.1007/978-3-030-30796-7_5)).
   - WordNet Prolog distribution: Princeton WordNet `prologdb(5WN)` ([Princeton](https://wordnet.princeton.edu/documentation/prologdb5wn)).
+
+---
+
+# Implementation status
+
+- **Target name:** `wam_circuit` (registry family `circuit`), following the
+  `wam_<output>` convention of the other WAM targets. "Circuit IR" remains
+  the name of the IR; its predicates keep the `cir_` prefix. "CIR" is not
+  used as a target name because LLVM's ClangIR already uses it.
+- **Milestone 1 (done):** `src/unifyweaver/targets/wam_circuit_ir.pl`.
+  Circuit IR declarations, macro expansion, exact reference evaluator with
+  centered-bin reads (A3) and sticky `ok`/`fail`/`incomplete` status (A4),
+  lowerings for `deref`, `put_variable`, `get_constant` and
+  `unify_value`, and a reference WAM for parity. Tests:
+  `tests/test_wam_circuit_ir.pl`.
+- **Registration (done):** `src/unifyweaver/targets/wam_circuit_target.pl`.
+  Takes the WAM compiler's items for a predicate and lowers the supported
+  instructions through the Circuit IR; `wam_circuit_run/4` runs the result
+  on a query with the exact evaluator. Supported today: `get_constant/2`,
+  `put_variable/2`, `unify_value/1` and a final `proceed`, with A/X
+  registers. In practice that is single-clause facts with constant
+  arguments; everything else raises `wam_circuit_unsupported/2`. Tests,
+  including answer parity with Prolog itself:
+  `tests/test_wam_circuit_target.pl`.
+- **Next: milestone 2.** A step circuit that fetches the instruction at `P`
+  and selects the matching lowering, plus control flow, the remaining
+  get/put instructions, compound terms (replacing the current `incomplete`
+  for structure comparison), the trail and choice points. Then join the
+  cross-target conformance harness
+  (`tests/test_wam_cross_target_conformance.pl`).
+- **In parallel: numeric backends.** Emitters from the same Circuit IR for
+  array libraries (NumPy, PyTorch, JAX, TensorFlow) and Handwired, starting
+  with the temperature sweep on one gate and one short chunk (A3, A11).
