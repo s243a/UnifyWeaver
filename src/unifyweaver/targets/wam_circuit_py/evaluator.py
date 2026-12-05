@@ -47,9 +47,18 @@ def evaluate_circuit(
     ``case["expected"]`` for exact Prolog parity.
     """
     backend = backend or NumpyBackend()
+    state = load_circuit_state(case, backend=backend)
+    return evaluate_ops(case["ops"], state, backend=backend)
+
+
+def load_circuit_state(
+    case: Mapping[str, Any],
+    backend: Optional[CircuitBackend] = None,
+) -> CircuitState:
+    """Build a CircuitState from a JSON export case's decls + state0."""
+    backend = backend or NumpyBackend()
     decls = case["decls"]
     state0 = case["state0"]
-    ops = case["ops"]
 
     grids: Dict[str, tuple] = {}
     for t in decls["tables"]:
@@ -70,13 +79,81 @@ def evaluate_circuit(
         for name, value in state0["wires"].items()
     }
     status = str(state0["status"])
-    state = CircuitState(tables=tables, wires=wires, status=status, grids=grids)
+    return CircuitState(tables=tables, wires=wires, status=status, grids=grids)
 
+
+def evaluate_ops(
+    ops: List[Mapping[str, Any]],
+    state: CircuitState,
+    backend: Optional[CircuitBackend] = None,
+) -> CircuitState:
+    """Run prepared ops once against ``state`` (clears the SSA env)."""
+    backend = backend or NumpyBackend()
+    # Per-evaluation SSA env: prior step temps must not shadow wires.
+    next_state = CircuitState(
+        tables={name: backend.copy_vector(backend.as_python_list(vec))
+                for name, vec in state.tables.items()},
+        wires={name: backend.scalar(backend.as_python_float(val))
+               for name, val in state.wires.items()},
+        status=str(state.status),
+        grids=dict(state.grids),
+        env={},
+    )
     for op in ops:
-        _eval_one(backend, state, op)
+        _eval_one(backend, next_state, op)
+    _finalize_status(backend, next_state)
+    return next_state
 
-    _finalize_status(backend, state)
-    return state
+
+def step_halted(backend: CircuitBackend, state: CircuitState) -> bool:
+    """True when fail, incomplete, or done is set (step absorbing halt)."""
+    fail = backend.as_python_float(state.wires["fail"])
+    inc = backend.as_python_float(state.wires["incomplete"])
+    done = backend.as_python_float(state.wires.get("done", 0.0))
+    return fail == 1.0 or inc == 1.0 or done == 1.0
+
+
+def evaluate_steps(
+    case: Mapping[str, Any],
+    backend: Optional[CircuitBackend] = None,
+) -> tuple:
+    """Run a step-mode export case like Prolog ``cir_run_steps_ops/5``.
+
+    Returns ``(trace, final)`` where ``trace`` is a list of CircuitState
+    snapshots after each ``cir_run_step_ops``-equivalent evaluation, and
+    ``final`` matches the Prolog runner (including MaxSteps exhaustion →
+    incomplete when still live).
+    """
+    backend = backend or NumpyBackend()
+    ops = case["ops"]
+    max_steps = int(case.get("max_steps", 1))
+    state = load_circuit_state(case, backend=backend)
+    trace: List[CircuitState] = []
+    left = max_steps
+    while True:
+        if step_halted(backend, state):
+            _latch_halt_status(backend, state)
+            break
+        if left <= 0:
+            _set_incomplete(backend, state)
+            break
+        state = evaluate_ops(ops, state, backend=backend)
+        trace.append(state)
+        left -= 1
+    return trace, state
+
+
+def _latch_halt_status(backend: CircuitBackend, state: CircuitState) -> None:
+    """Match ``cir_run_steps_loop_ops`` status latch on entry halt."""
+    fail = backend.as_python_float(state.wires["fail"])
+    inc = backend.as_python_float(state.wires["incomplete"])
+    if fail == 1.0:
+        state.status = "fail"
+    elif inc == 1.0:
+        state.status = "incomplete"
+    else:
+        # done=1 keeps ok
+        state.status = "ok"
 
 
 def _eval_one(backend: CircuitBackend, state: CircuitState, op: Mapping[str, Any]) -> None:
