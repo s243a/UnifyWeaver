@@ -1,0 +1,242 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 John William Creighton (@s243a)
+"""Exact Circuit IR evaluator over a CircuitBackend (NumPy today, JAX later)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Mapping, Optional, Union
+
+from .backend import CircuitBackend
+from .numpy_backend import NumpyBackend
+
+
+JsonNumber = Union[int, float]
+NameOrNumber = Union[str, JsonNumber]
+
+
+@dataclass
+class CircuitState:
+    """Public circuit state: tables, declared wires, sticky status."""
+
+    tables: Dict[str, Any]
+    wires: Dict[str, Any]
+    status: str
+    grids: Dict[str, tuple]
+    env: Dict[str, Any] = field(default_factory=dict)
+
+    def snapshot(self, backend: CircuitBackend) -> dict:
+        return {
+            "tables": {
+                name: backend.as_python_list(vec) for name, vec in self.tables.items()
+            },
+            "wires": {
+                name: backend.as_python_float(val) for name, val in self.wires.items()
+            },
+            "status": self.status,
+        }
+
+
+def evaluate_circuit(
+    case: Mapping[str, Any],
+    backend: Optional[CircuitBackend] = None,
+) -> CircuitState:
+    """Evaluate a JSON export case (decls + state0 + prepared ops).
+
+    Returns the final CircuitState. Compare ``state.snapshot(backend)`` to
+    ``case["expected"]`` for exact Prolog parity.
+    """
+    backend = backend or NumpyBackend()
+    decls = case["decls"]
+    state0 = case["state0"]
+    ops = case["ops"]
+
+    grids: Dict[str, tuple] = {}
+    for t in decls["tables"]:
+        grids[t["name"]] = (float(t["grid"][0]), float(t["grid"][1]))
+    for w in decls["wires"]:
+        grids[w["name"]] = (float(w["grid"][0]), float(w["grid"][1]))
+
+    tables = {
+        name: backend.copy_vector(values) for name, values in state0["tables"].items()
+    }
+    wires = {
+        name: backend.scalar(value) for name, value in state0["wires"].items()
+    }
+    status = str(state0["status"])
+    state = CircuitState(tables=tables, wires=wires, status=status, grids=grids)
+
+    for op in ops:
+        _eval_one(backend, state, op)
+
+    _finalize_status(backend, state)
+    return state
+
+
+def _eval_one(backend: CircuitBackend, state: CircuitState, op: Mapping[str, Any]) -> None:
+    kind = op["op"]
+    if kind == "affine":
+        total = backend.scalar(op["bias"])
+        for term in op["terms"]:
+            xv = _lookup(backend, state, term["x"])
+            total = backend.add(total, backend.mul(backend.scalar(term["w"]), xv))
+        _bind(backend, state, op["out"], total)
+    elif kind == "reglu":
+        g = _lookup(backend, state, op["gate"])
+        v = _lookup(backend, state, op["val"])
+        # Prolog: (G > 0 -> R is G * V ; R = 0)
+        if backend.as_python_float(backend.greater(g, backend.scalar(0.0))) > 0.0:
+            r = backend.mul(g, v)
+        else:
+            r = backend.scalar(0.0)
+        _bind(backend, state, op["out"], r)
+    elif kind == "boolean":
+        b = _eval_bool(backend, state, op["expr"])
+        bit = backend.scalar(1.0 if b else 0.0)
+        _bind(backend, state, op["out"], bit)
+    elif kind == "index_read":
+        i_raw = _lookup(backend, state, op["index"])
+        idx = backend.floor_add_half(i_raw)
+        table = state.tables[op["table"]]
+        val, in_bounds = backend.index_read(table, idx)
+        fail0 = backend.as_python_float(state.wires["fail"])
+        incomplete = 0
+        if not in_bounds:
+            # A4: OOR → incomplete, unless fail already set (absorbing halt).
+            val = backend.scalar(0.0)
+            if fail0 != 1.0:
+                incomplete = 1
+        _bind(backend, state, op["out"], val)
+        if incomplete == 1:
+            _set_incomplete(backend, state)
+    elif kind == "param":
+        init = backend.scalar(op["init"])
+        _bind(backend, state, op["out"], init)
+    elif kind == "slot_assign":
+        new_val = _lookup(backend, state, op["value"])
+        table_name = op["table"]
+        lo, hi = state.grids[table_name]
+        backend.check_grid(new_val, lo, hi, table_name)
+        idx = int(op["index"])
+        state.tables[table_name] = backend.slot_assign(
+            state.tables[table_name], idx, new_val
+        )
+    else:
+        raise ValueError(f"unsupported circuit op: {kind!r}")
+
+
+def _bind(backend: CircuitBackend, state: CircuitState, name: str, value: Any) -> None:
+    state.env[name] = value
+    if name in state.wires:
+        lo, hi = state.grids[name]
+        backend.check_grid(value, lo, hi, name)
+        state.wires[name] = value
+
+
+def _lookup(backend: CircuitBackend, state: CircuitState, name: NameOrNumber) -> Any:
+    if isinstance(name, (int, float)):
+        return backend.scalar(name)
+    if name in state.env:
+        return state.env[name]
+    if name in state.wires:
+        return state.wires[name]
+    raise KeyError(f"circuit_name: {name}")
+
+
+def _eval_bool(backend: CircuitBackend, state: CircuitState, expr: Any) -> bool:
+    if isinstance(expr, (int, float)):
+        return float(expr) != 0.0
+    if isinstance(expr, str):
+        v = backend.as_python_float(_lookup(backend, state, expr))
+        return v != 0.0
+    if not isinstance(expr, Mapping):
+        raise TypeError(f"bad boolean expr: {expr!r}")
+    op = expr["op"]
+    args = expr["args"]
+    if op == "eq":
+        a = backend.as_python_float(_lookup(backend, state, args[0]))
+        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        return a == b
+    if op == "eq_round":
+        a = _lookup(backend, state, args[0])
+        ar = float(backend.floor_add_half(a))
+        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        return ar == b
+    if op == "neq":
+        a = backend.as_python_float(_lookup(backend, state, args[0]))
+        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        return a != b
+    if op == "ge":
+        a = backend.as_python_float(_lookup(backend, state, args[0]))
+        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        return a >= b
+    if op == "gt":
+        a = backend.as_python_float(_lookup(backend, state, args[0]))
+        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        return a > b
+    if op == "le":
+        a = backend.as_python_float(_lookup(backend, state, args[0]))
+        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        return a <= b
+    if op == "lt":
+        a = backend.as_python_float(_lookup(backend, state, args[0]))
+        b = backend.as_python_float(_lookup(backend, state, args[1]))
+        return a < b
+    if op == "not":
+        return not _eval_bool(backend, state, args[0])
+    if op == "and":
+        return _eval_bool(backend, state, args[0]) and _eval_bool(
+            backend, state, args[1]
+        )
+    if op == "or":
+        return _eval_bool(backend, state, args[0]) or _eval_bool(
+            backend, state, args[1]
+        )
+    raise ValueError(f"unsupported boolean op: {op!r}")
+
+
+def _set_incomplete(backend: CircuitBackend, state: CircuitState) -> None:
+    state.wires["incomplete"] = backend.scalar(1.0)
+    state.status = "incomplete"
+
+
+def _finalize_status(backend: CircuitBackend, state: CircuitState) -> None:
+    fail = backend.as_python_float(state.wires["fail"])
+    inc = backend.as_python_float(state.wires["incomplete"])
+    status0 = state.status
+    if status0 == "fail" and fail == 1.0:
+        status = "fail"
+    elif status0 == "incomplete" and inc == 1.0:
+        status = "incomplete"
+    elif fail == 1.0:
+        status = "fail"
+    elif inc == 1.0:
+        status = "incomplete"
+    elif status0 == "fail":
+        status = "fail"
+    elif status0 == "incomplete":
+        status = "incomplete"
+    else:
+        status = "ok"
+    state.status = status
+
+
+def states_equal(actual: Mapping[str, Any], expected: Mapping[str, Any]) -> bool:
+    """Exact equality of public final state (tables, wires, status)."""
+    if actual["status"] != expected["status"]:
+        return False
+    if set(actual["tables"]) != set(expected["tables"]):
+        return False
+    if set(actual["wires"]) != set(expected["wires"]):
+        return False
+    for name, vals in expected["tables"].items():
+        got = actual["tables"][name]
+        if len(got) != len(vals):
+            return False
+        for a, b in zip(got, vals):
+            if float(a) != float(b):
+                return False
+    for name, val in expected["wires"].items():
+        if float(actual["wires"][name]) != float(val):
+            return False
+    return True

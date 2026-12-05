@@ -12,9 +12,9 @@
 % Semantics follow docs/proposals/WAM_CIRCUIT_IR_PROPOSAL.md (IR sketch,
 % A3 centered-bin index_read via floor(i+0.5), A4 ok/fail/incomplete).
 %
-% Non-goals for this module: Handwired/JS emitter, PyTorch/JAX backends,
+% Non-goals for this module: Handwired/JS emitter, JAX backends,
 % Gaussian smoothing, embeddings, JSON-diff memory, quantifiers, learned
-% search.
+% search. NumPy parity lives in wam_circuit_json.pl + wam_circuit_py/.
 
 :- module(wam_circuit_ir, [
     % Tag / status constants
@@ -46,6 +46,7 @@
     cir_eval/3,                   % +Decls, +Ops, +State0, -State  (via cir_eval/4)
     cir_eval/4,                   % +Decls, +Ops, +State0, -State
     cir_round_index/2,            % +FloatIndex, -IntIndex  (floor(i+0.5))
+    cir_prepare_ops/3,            % +Decls, +Ops, -PreparedOps (expand + materialize)
 
     % Lowerings (produce IR op lists; status is sticky incomplete/fail)
     cir_lower_deref/5,            % +K, +AddrIn, +AddrOut, +IncIn, -Ops
@@ -296,9 +297,7 @@ cir_round_index(I, Idx) :-
 %  not override the declared wires on entry.
 cir_eval(Decls, Ops, State0, State) :-
     cir_reset_env(State0, StateClean),
-    cir_expand_ops(Ops, Expanded0),
-    % Materialize table_write markers against concrete sizes.
-    cir_materialize_writes(Decls, Expanded0, Expanded),
+    cir_prepare_ops(Decls, Ops, Expanded),
     cir_eval_ops(Decls, Expanded, StateClean, State1),
     cir_finalize_status(State1, State).
 
@@ -311,6 +310,15 @@ cir_reset_env(State0, State) :-
 %% Convenience: cir_eval/3 uses empty decls lookup from state grids only.
 cir_eval(Ops, State0, State) :-
     cir_eval(decls([], []), Ops, State0, State).
+
+%% cir_prepare_ops(+Decls, +Ops, -Prepared) is det.
+%  Fully expand macros (select/unroll) and materialize table_write markers
+%  into per-slot primitives (boolean/reglu/affine/index_read/slot_assign).
+%  Used by JSON export so NumPy (and later JAX) see the same flat op list
+%  the Prolog evaluator runs.
+cir_prepare_ops(Decls, Ops, Prepared) :-
+    cir_expand_ops(Ops, Expanded0),
+    cir_materialize_writes(Decls, Expanded0, Prepared).
 
 cir_materialize_writes(Decls, Ops0, Ops) :-
     maplist(cir_materialize_op(Decls), Ops0, Nested),
