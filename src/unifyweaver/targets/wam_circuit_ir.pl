@@ -15,7 +15,17 @@
 % branches never raise fail/incomplete (e.g. from OOR index_read).
 %
 % Semantics follow docs/proposals/WAM_CIRCUIT_IR_PROPOSAL.md (IR sketch,
-% A3 centered-bin index_read via floor(i+0.5), A4 ok/fail/incomplete).
+% A3 centered-bin index_read via floor(i+0.5), A4 ok/fail/incomplete,
+% A4/A13 exact-mode FP32 integer contract ±2^24).
+%
+% Exact mode (this evaluator): every wire value, every index, every
+% affine term product, every ReGLU product, and every left-to-right
+% affine partial sum (bias included) must be an integer in
+% [-16777216, 16777216]. Violations raise domain_error rather than
+% computing a value FP32 cannot represent exactly — so Prolog and
+% NumPy float32 agree by construction regardless of summation order.
+% Fractional index_read (floor(i+0.5) with non-integer i) belongs to
+% smoothed mode (A3), not exact mode.
 %
 % Non-goals for this module: Handwired/JS emitter, JAX backends,
 % Gaussian smoothing, embeddings, JSON-diff memory, quantifiers, learned
@@ -62,7 +72,10 @@
     cir_eval/4,                   % +Decls, +Ops, +State0, -State
     cir_compile_ops/3,            % +Decls, +Ops, -CompiledOps (expand+materialize once)
     cir_eval_compiled/4,          % +Decls, +CompiledOps, +State0, -State
-    cir_round_index/2,            % +FloatIndex, -IntIndex  (floor(i+0.5))
+    cir_round_index/2,            % +FloatIndex, -IntIndex  (floor(i+0.5); A3)
+    cir_fp32_exact_int_max/1,     % -Max  (16777216 = 2^24)
+    cir_check_exact_int/2,        % +Value, +Context  (exact-mode contract)
+    cir_require_matching_deref_k/2, % +Config, +State (Config/State deref_k)
 
     % Lowerings (produce IR op lists; status is sticky incomplete/fail)
     cir_lower_deref/5,            % +K, +AddrIn, +AddrOut, +Active, -Ops
@@ -345,10 +358,31 @@ cir_set_wire(State0, Name, Value, State) :-
 
 %% cir_check_grid_value(+Name, +grid(Lo,Hi), +Value) is det.
 %  Throws domain_error when Value is outside the declared integer grid.
+%  Also enforces the exact-mode FP32 integer contract (A4/A13).
 cir_check_grid_value(Name, grid(Lo, Hi), Value) :-
+    cir_check_exact_int(Value, grid(Name)),
     (   number(Value), Value >= Lo, Value =< Hi
     ->  true
     ;   domain_error(grid(Name, Lo, Hi), Value)
+    ).
+
+%% cir_fp32_exact_int_max(-Max) is det.
+%  Largest magnitude integer exactly representable in IEEE float32 (2^24).
+cir_fp32_exact_int_max(16777216).
+
+%% cir_check_exact_int(+Value, +Context) is det.
+%  Exact-mode arithmetic contract (A4/A13): Value must be an integer in
+%  [-2^24, 2^24]. Raises domain_error(fp32_exact_int(Context), Value)
+%  otherwise — including non-integers (Case A) and intermediates that
+%  FP32 cannot represent exactly (Case B).
+cir_check_exact_int(Value, Context) :-
+    cir_fp32_exact_int_max(Max),
+    (   number(Value),
+        Value =:= floor(Value),
+        Value >= -Max,
+        Value =< Max
+    ->  true
+    ;   domain_error(fp32_exact_int(Context), Value)
     ).
 
 cir_get_table(State, Name, Values) :-
@@ -361,7 +395,9 @@ cir_get_status(State, Status) :-
     Status = State.status.
 
 % ---------------------------------------------------------------------------
-% Index rounding (A3): exact read at floor(i + 0.5)
+% Index rounding (A3): smoothed / centered-bin read at floor(i + 0.5)
+% Exact mode requires integer indices (cir_check_exact_int); this helper
+% remains for A3 documentation and smoothed-mode backends.
 % ---------------------------------------------------------------------------
 
 cir_round_index(I, Idx) :-
@@ -485,15 +521,19 @@ cir_lookup(_, Name, _) :-
     existence_error(circuit_name, Name).
 
 cir_eval_one(_Decls, affine(Out, Bias, Terms), State0, State) :- !,
-    cir_eval_affine_terms(Terms, State0, Sum),
-    Val is Bias + Sum,
+    % Left-to-right from bias: check bias, each product, each partial sum.
+    cir_check_exact_int(Bias, affine_bias(Out)),
+    cir_eval_affine_ltr(Terms, State0, Out, Bias, Val),
     cir_bind(State0, Out, Val, State1),
     cir_maybe_store_wire(Out, Val, State1, State).
 cir_eval_one(_, reglu(Out, Gate, Val), State0, State) :- !,
     cir_lookup(State0, Gate, G),
     cir_lookup(State0, Val, V),
+    cir_check_exact_int(G, reglu_gate(Out)),
+    cir_check_exact_int(V, reglu_val(Out)),
     (   G > 0
-    ->  R is G * V
+    ->  R is G * V,
+        cir_check_exact_int(R, reglu_product(Out))
     ;   R = 0
     ),
     cir_bind(State0, Out, R, State1),
@@ -505,12 +545,17 @@ cir_eval_one(_, boolean(Out, Expr), State0, State) :- !,
     cir_maybe_store_wire(Out, B, State2, State).
 cir_eval_one(_Decls, index_read(Out, Table, Index), State0, State) :- !,
     cir_lookup(State0, Index, IRaw),
+    % Exact mode: non-integer indices are a contract violation (Case A).
+    % floor(i+0.5) with fractional i is smoothed mode (A3), not exact.
+    cir_check_exact_int(IRaw, index_read(Index)),
     cir_round_index(IRaw, Idx),
     cir_get_table(State0, Table, Values),
     length(Values, N),
     cir_get_wire(State0, fail, Fail0),
     (   Idx >= 0, Idx < N
-    ->  nth0(Idx, Values, Val),
+    ->  nth0(Idx, Values, Val0),
+        cir_check_exact_int(Val0, index_read_value(Table)),
+        Val = Val0,
         Incomplete = 0
     ;   % A4: out-of-range is incomplete, not clamp/zero.
         % Absorbing halt: do not raise incomplete when already failed.
@@ -524,6 +569,7 @@ cir_eval_one(_Decls, index_read(Out, Table, Index), State0, State) :- !,
     ),
     cir_maybe_store_wire(Out, Val, State2, State).
 cir_eval_one(_, param(Out, Init, _Frozen), State0, State) :- !,
+    cir_check_exact_int(Init, param(Out)),
     cir_bind(State0, Out, Init, State1),
     cir_maybe_store_wire(Out, Init, State1, State).
 cir_eval_one(_, slot_assign(Table, I, NewName), State0, State) :- !,
@@ -534,17 +580,23 @@ cir_eval_one(_, slot_assign(Table, I, NewName), State0, State) :- !,
     cir_list_set(Values0, I, NewVal, Values),
     cir_set_table(State0, Table, Values, State).
 cir_eval_one(Decls, select(Out, Cond, Then, Else), State0, State) :- !,
-    % Defensive: expand if a select slipped through.
+    % Defensive: expand if a select slipped through (select → reglu/affine).
     cir_expand_ops([select(Out, Cond, Then, Else)], Ops),
     cir_eval_ops(Decls, Ops, State0, State).
 cir_eval_one(_, Op, _, _) :-
     domain_error(circuit_op, Op).
 
-cir_eval_affine_terms([], _, 0) :- !.
-cir_eval_affine_terms([W * X | Rest], State, Sum) :-
+%% Left-to-right affine accumulation with exact-int checks at every step.
+cir_eval_affine_ltr([], _State, _Out, Acc, Acc) :- !.
+cir_eval_affine_ltr([W * X | Rest], State, Out, Acc0, Acc) :-
+    cir_check_exact_int(W, affine_weight(Out, X)),
     cir_lookup(State, X, XV),
-    cir_eval_affine_terms(Rest, State, RestSum),
-    Sum is W * XV + RestSum.
+    cir_check_exact_int(XV, affine_input(Out, X)),
+    Prod is W * XV,
+    cir_check_exact_int(Prod, affine_product(Out, W, X)),
+    Acc1 is Acc0 + Prod,
+    cir_check_exact_int(Acc1, affine_partial(Out)),
+    cir_eval_affine_ltr(Rest, State, Out, Acc1, Acc).
 
 %% Store into declared state wires when the SSA name matches a wire.
 cir_maybe_store_wire(Name, Val, State0, State) :-
@@ -581,35 +633,38 @@ cir_finalize_status(State0, State) :-
     State = State0.put(status, Status).
 
 % Boolean expression evaluator (exact {0,1}).
+% Operand values must satisfy the exact-mode integer contract so Prolog
+% and NumPy float32 comparisons cannot diverge.
 cir_eval_bool(eq(A, B), State, R, S0, S0) :- !,
-    cir_lookup(State, A, AV),
-    cir_num_or_lookup(State, B, BV),
+    cir_bool_operand(State, A, AV),
+    cir_bool_operand(State, B, BV),
     (   AV =:= BV -> R = 1 ; R = 0 ).
 cir_eval_bool(eq_round(A, B), State, R, S0, S0) :- !,
-    % A3: compare floor(A+0.5) against B (centered-bin index match).
-    cir_lookup(State, A, AV),
+    % Exact mode: A must already be an exact integer (same as index_read).
+    % floor(A+0.5) is then a no-op for valid integers; kept for A3 shape.
+    cir_bool_operand(State, A, AV),
     cir_round_index(AV, AR),
-    cir_num_or_lookup(State, B, BV),
+    cir_bool_operand(State, B, BV),
     (   AR =:= BV -> R = 1 ; R = 0 ).
 cir_eval_bool(neq(A, B), State, R, S0, S0) :- !,
-    cir_lookup(State, A, AV),
-    cir_num_or_lookup(State, B, BV),
+    cir_bool_operand(State, A, AV),
+    cir_bool_operand(State, B, BV),
     (   AV =\= BV -> R = 1 ; R = 0 ).
 cir_eval_bool(ge(A, B), State, R, S0, S0) :- !,
-    cir_lookup(State, A, AV),
-    cir_num_or_lookup(State, B, BV),
+    cir_bool_operand(State, A, AV),
+    cir_bool_operand(State, B, BV),
     (   AV >= BV -> R = 1 ; R = 0 ).
 cir_eval_bool(gt(A, B), State, R, S0, S0) :- !,
-    cir_lookup(State, A, AV),
-    cir_num_or_lookup(State, B, BV),
+    cir_bool_operand(State, A, AV),
+    cir_bool_operand(State, B, BV),
     (   AV > BV -> R = 1 ; R = 0 ).
 cir_eval_bool(le(A, B), State, R, S0, S0) :- !,
-    cir_lookup(State, A, AV),
-    cir_num_or_lookup(State, B, BV),
+    cir_bool_operand(State, A, AV),
+    cir_bool_operand(State, B, BV),
     (   AV =< BV -> R = 1 ; R = 0 ).
 cir_eval_bool(lt(A, B), State, R, S0, S0) :- !,
-    cir_lookup(State, A, AV),
-    cir_num_or_lookup(State, B, BV),
+    cir_bool_operand(State, A, AV),
+    cir_bool_operand(State, B, BV),
     (   AV < BV -> R = 1 ; R = 0 ).
 cir_eval_bool(not(E), State, R, S0, S0) :- !,
     cir_eval_bool(E, State, R0, S0, S0),
@@ -628,11 +683,17 @@ cir_eval_bool(or(E1, E2), State, R, S0, S0) :- !,
     ).
 cir_eval_bool(Wire, State, R, S0, S0) :-
     atom(Wire), !,
-    cir_lookup(State, Wire, V),
+    cir_bool_operand(State, Wire, V),
     (   V =:= 0 -> R = 0 ; R = 1 ).
 cir_eval_bool(N, _, R, S0, S0) :-
     number(N), !,
+    cir_check_exact_int(N, boolean_literal),
     (   N =:= 0 -> R = 0 ; R = 1 ).
+
+cir_bool_operand(State, Spec, V) :-
+    cir_num_or_lookup(State, Spec, V0),
+    cir_check_exact_int(V0, boolean_operand(Spec)),
+    V = V0.
 
 cir_num_or_lookup(_, N, N) :- number(N), !.
 cir_num_or_lookup(State, Name, V) :- cir_lookup(State, Name, V).
@@ -1076,6 +1137,24 @@ cir_state_deref_k(State, K) :-
     ;   K = 8
     ).
 
+%% cir_require_matching_deref_k(+Config, +State) is det.
+%  Guard against silent Config/State deref_k drift (M2a / #4415).
+%  Raises domain_error(deref_k_mismatch(...), ...) when they disagree.
+cir_require_matching_deref_k(Config, State) :-
+    get_dict(deref_k, Config, KC),
+    (   get_dict(deref_k, State, KS)
+    ->  (   integer(KS), KS >= 1, KC =:= KS
+        ->  true
+        ;   domain_error(deref_k_mismatch(config=KC, state=KS),
+                         cir_require_matching_deref_k/2)
+        )
+    ;   (   KC =:= 8
+        ->  true
+        ;   domain_error(deref_k_mismatch(config=KC, state=default(8)),
+                         cir_require_matching_deref_k/2)
+        )
+    ).
+
 cir_state_config(State0, Config) :-
     cir_state_decls(State0, Decls),
     cir_decl_table(Decls, heap_tag, H, _),
@@ -1382,10 +1461,16 @@ ref_wam_put_variable(Xn, Ai, State0, State, Status) :-
     ).
 
 ref_wam_get_constant(ConstId, Ai, State0, State, Status) :-
+    cir_state_config(State0, Config),
+    ref_wam_get_constant(ConstId, Ai, Config, State0, State, Status).
+
+%% Config-taking form: uses Config.deref_k and rejects Config/State drift.
+ref_wam_get_constant(ConstId, Ai, Config, State0, State, Status) :-
+    cir_require_matching_deref_k(Config, State0),
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
     ;   ref_wam_reg(State0, Ai, _RTag, Start),
-        cir_state_deref_k(State0, K),
+        K = Config.deref_k,
         ref_wam_deref(K, State0, Start, _DerefState, result{addr: Addr, status: DStatus}),
         (   DStatus == incomplete
         ->  cir_set_incomplete(State0, State),
@@ -1407,11 +1492,16 @@ ref_wam_get_constant(ConstId, Ai, State0, State, Status) :-
     ).
 
 ref_wam_unify_value(Vn, State0, State, Status) :-
+    cir_state_config(State0, Config),
+    ref_wam_unify_value(Vn, Config, State0, State, Status).
+
+ref_wam_unify_value(Vn, Config, State0, State, Status) :-
+    cir_require_matching_deref_k(Config, State0),
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
     ;   cir_get_wire(State0, struct_ptr, S),
         ref_wam_reg(State0, Vn, _RT, AReg),
-        ref_wam_unify_addrs(State0, AReg, S, advance_s(S), State, Status)
+        ref_wam_unify_addrs(Config, State0, AReg, S, advance_s(S), State, Status)
     ).
 
 %% get_variable(Xn, Ai): copy register Ai into Xn.
@@ -1425,11 +1515,16 @@ ref_wam_get_variable(Xn, Ai, State0, State, Status) :-
 
 %% get_value(Xn, Ai): unify heap cells of reg Xn and reg Ai (no S advance).
 ref_wam_get_value(Xn, Ai, State0, State, Status) :-
+    cir_state_config(State0, Config),
+    ref_wam_get_value(Xn, Ai, Config, State0, State, Status).
+
+ref_wam_get_value(Xn, Ai, Config, State0, State, Status) :-
+    cir_require_matching_deref_k(Config, State0),
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
     ;   ref_wam_reg(State0, Xn, _T1, A1),
         ref_wam_reg(State0, Ai, _T2, A2),
-        ref_wam_unify_addrs(State0, A1, A2, no_s, State, Status)
+        ref_wam_unify_addrs(Config, State0, A1, A2, no_s, State, Status)
     ).
 
 ref_wam_proceed(State0, State, Status) :-
@@ -1440,8 +1535,9 @@ ref_wam_proceed(State0, State, Status) :-
     ).
 
 %% Shared unify of two heap addresses (after deref). Adv = no_s | advance_s(S0).
-ref_wam_unify_addrs(State0, Addr1, Addr2, Adv, State, Status) :-
-    cir_state_deref_k(State0, K),
+%% Uses Config.deref_k (Config/State already checked by caller).
+ref_wam_unify_addrs(Config, State0, Addr1, Addr2, Adv, State, Status) :-
+    K = Config.deref_k,
     ref_wam_deref(K, State0, Addr1, _DS1, result{addr: D1, status: St1}),
     ref_wam_deref(K, State0, Addr2, _DS2, result{addr: D2, status: St2}),
     (   (St1 == incomplete ; St2 == incomplete)

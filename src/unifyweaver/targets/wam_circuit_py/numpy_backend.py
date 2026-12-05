@@ -8,7 +8,7 @@ from typing import Any, Sequence, Tuple
 
 import numpy as np
 
-from .backend import FP32_EXACT_INT_MAX
+from .backend import FP32_EXACT_INT_MAX, check_exact_int
 
 
 class NumpyBackend:
@@ -42,7 +42,8 @@ class NumpyBackend:
         return np.float32(1.0 if np.float32(a) > np.float32(b) else 0.0)
 
     def floor_add_half(self, index: Any) -> int:
-        # Match Prolog: Idx is floor(I + 0.5), with float32 arithmetic.
+        # A3 smoothed-mode helper. Exact mode rejects non-integers first.
+        # Uses float32 arithmetic (diverges from FP64 near .5 — Case A).
         i = np.float32(index)
         return int(np.floor(i + np.float32(0.5)))
 
@@ -55,6 +56,7 @@ class NumpyBackend:
 
     def check_grid(self, value: Any, lo: float, hi: float, name: str) -> None:
         v = self.as_python_float(value)
+        check_exact_int(v, f"grid({name})")
         if not (lo <= v <= hi):
             raise ValueError(
                 f"grid({name}, {lo}, {hi}) violated by {v} "
