@@ -125,20 +125,19 @@ m1_fixture(index_read_exact_integer, Decls, S1, Ops) :-
     cir_set_table(S0, heap_val, [10, 20, 30, 40], S1),
     Ops = [affine(idx, 2.0, []), index_read(out, heap_val, idx)].
 
-m1_fixture(index_read_rounds_1_5, Decls, S1, Ops) :-
+% Former index_read_rounds_{1_5,2_4,2_5} used fractional indices to probe
+% A3 floor(i+0.5). Exact mode (A4/A13) rejects non-integer indices, so
+% those fixtures were removed rather than loosening the contract. Integer
+% slot reads remain below; Case A rejection lives in the native suites.
+m1_fixture(index_read_integer_slot_2, Decls, S1, Ops) :-
     mk_machine(4, 4, Decls, S0),
     cir_set_table(S0, heap_val, [100, 101, 102, 103], S1),
-    Ops = [affine(i1, 1.5, []), index_read(o1, heap_val, i1)].
+    Ops = [affine(i1, 2, []), index_read(o1, heap_val, i1)].
 
-m1_fixture(index_read_rounds_2_4, Decls, S1, Ops) :-
+m1_fixture(index_read_integer_slot_3, Decls, S1, Ops) :-
     mk_machine(4, 4, Decls, S0),
     cir_set_table(S0, heap_val, [100, 101, 102, 103], S1),
-    Ops = [affine(i2, 2.4, []), index_read(o2, heap_val, i2)].
-
-m1_fixture(index_read_rounds_2_5, Decls, S1, Ops) :-
-    mk_machine(4, 4, Decls, S0),
-    cir_set_table(S0, heap_val, [100, 101, 102, 103], S1),
-    Ops = [affine(i3, 2.5, []), index_read(o3, heap_val, i3)].
+    Ops = [affine(i2, 3, []), index_read(o2, heap_val, i2)].
 
 m1_fixture(index_read_oor_incomplete, Decls, S0, Ops) :-
     mk_machine(4, 4, Decls, S0),

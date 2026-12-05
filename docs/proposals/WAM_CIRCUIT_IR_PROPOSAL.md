@@ -252,6 +252,31 @@ Two problems in the sketch above:
 `incomplete`. `incomplete` covers both an exhausted bound and an
 out-of-range address. It is sticky: once set, the step cannot report `ok`.
 
+**Exact-mode arithmetic contract.** In exact mode every wire value, every
+index, every affine term product, every ReGLU product, and every
+left-to-right affine partial sum (bias included) must be an integer in
+`[-16777216, 16777216]` (±2^24, the IEEE float32 exact-integer range).
+Both the Prolog reference evaluator and the NumPy backend check this and
+raise (`domain_error` / `ValueError`) instead of computing a value FP32
+cannot represent exactly. Under this rule FP32 and exact arithmetic agree
+by construction, whatever the summation order. The check applies
+everywhere a product or running sum is computed, including ReGLU and
+anything `select` expands into.
+
+Two known FP32-vs-Prolog divergences are closed by this contract rather
+than by matching float32 rounding in Prolog:
+
+- **Case A (`index_read` near 0.5).** For
+  `index = nextafter(float32(0.5), 0)` (= `0.4999999701976776`), FP32
+  `floor(index + 0.5)` is `1` while Prolog FP64 yields `0`. Exact mode
+  rejects a non-integer index. `floor(i + 0.5)` with fractional `i`
+  belongs to smoothed mode (A3), defined as FP32 arithmetic, where
+  bit-exact parity with Prolog is not claimed.
+- **Case B (affine intermediate past 2^24).** Affines such as
+  `bias=0, weights=[2^24, 1, -2^24], inputs=[1,1,1]` have LTR partial
+  sum `2^24 + 1`, which FP32 rounds back to `2^24` (final sum `0`) while
+  Prolog yields `1`. Exact mode rejects the out-of-range partial.
+
 ```prolog
 % One deref step carrying an incomplete flag (0 = fine, 1 = incomplete)
 step_deref(A0-I0, A1-I1, [
@@ -713,6 +738,15 @@ circuit is delicate:
   raise. A4 requires an explicit `incomplete` instead, so bounds checks
   must be operations of the lowering, not left to the library.
 
+**Exact-mode contract (shared with A4).** Exact NumPy (and the Prolog
+reference) enforce the ±2^24 integer contract on every wire, index, term
+product, ReGLU product, and LTR affine partial. Checks run in exact
+integer arithmetic before float32 rounding, so Case B (`2^24 + 1`) is
+rejected rather than silently rounded. Fractional `index_read` is out of
+scope for exact parity (smoothed mode / A3). Boolean comparisons and grid
+checks also require exact-int operands so Prolog and NumPy cannot diverge
+on relational ops.
+
 **Gradients.** Automatic differentiation (`jax.grad`, PyTorch autograd)
 does not make a hard comparison or an integer table read differentiable on
 its own: the gradient is zero or undefined there. The smoothed operations
@@ -720,7 +754,8 @@ of A3 supply the gradients; the backend only differentiates them.
 
 **Order.**
 
-1. **NumPy:** exact parity with the Prolog reference evaluator.
+1. **NumPy:** exact parity with the Prolog reference evaluator under the
+   exact-mode contract above.
 2. **JAX:** one smoothed gate and the temperature sweep (A3, A11).
    `jax.vmap` runs a sweep over σ values and problems in one call, and
    `jax.jit` compiles it.
@@ -814,9 +849,11 @@ Details, alternatives considered, and the evaluation plan:
   used as a target name because LLVM's ClangIR already uses it.
 - **Milestone 1 (done):** `src/unifyweaver/targets/wam_circuit_ir.pl`.
   Circuit IR declarations, macro expansion, exact reference evaluator with
-  centered-bin reads (A3) and sticky `ok`/`fail`/`incomplete` status (A4),
-  lowerings for `deref`, `put_variable`, `get_constant` and
-  `unify_value`, and a reference WAM for parity. Tests:
+  sticky `ok`/`fail`/`incomplete` status (A4), the ±2^24 exact-mode
+  integer contract (A4/A13; non-integer `index_read` and out-of-range
+  affine partials raise), lowerings for `deref`, `put_variable`,
+  `get_constant` and `unify_value`, and a reference WAM for parity.
+  A3 `floor(i+0.5)` remains as the smoothed-mode index helper. Tests:
   `tests/test_wam_circuit_ir.pl`.
 - **Registration (done):** `src/unifyweaver/targets/wam_circuit_target.pl`.
   Takes the WAM compiler's items for a predicate and lowers the supported
@@ -845,13 +882,16 @@ Details, alternatives considered, and the evaluation plan:
   plan is ModernBERT-base with added layers distilled from
   Qwen2.5-Coder-0.5B, in JAX: see
   [WAM_CIRCUIT_ENCODER_PROPOSAL.md](WAM_CIRCUIT_ENCODER_PROPOSAL.md).
-- **In parallel: numeric backends.** NumPy first (exact parity), then
-  JAX (one smoothed gate and the temperature sweep); PyTorch, ONNX and
-  Handwired later. Decisions about TensorFlow, including not forking
-  onnx-tf and not promising a direct TensorFlow emitter, are in A13.
+- **In parallel: numeric backends.** NumPy first (exact parity under the
+  A4/A13 contract), then JAX (one smoothed gate and the temperature
+  sweep); PyTorch, ONNX and Handwired later. Decisions about TensorFlow,
+  including not forking onnx-tf and not promising a direct TensorFlow
+  emitter, are in A13.
   - **NumPy slice (exact parity):** JSON export of decls/state/prepared
     ops via `wam_circuit_json.pl` / `cir_compile_ops/3`; Python package
     `src/unifyweaver/targets/wam_circuit_py/` with a shared backend
-    interface and float32 NumPy evaluator; M1 + seed-4411 randomized
-    parity in `tests/test_wam_circuit_numpy_parity.py` (wired into the
-    Circuit IR CI step). Out of scope here: JAX, smoothing, training.
+    interface and float32 NumPy evaluator that enforces the exact-mode
+    contract in integer arithmetic before float32 casts; M1 + seed-4411
+    randomized parity plus native Case A/B contract tests in
+    `tests/test_wam_circuit_numpy_parity.py` (wired into the Circuit IR
+    CI step). Out of scope here: JAX, smoothing, training.
