@@ -165,17 +165,46 @@ Teacher features for this fixed corpus can be computed once and stored.
 
 ## Compute
 
-ModernBERT-base plus a few layers, distilled on a modest corpus, fits on
-one GPU or TPU. Options:
+**Start on free notebook services (Kaggle, Google Colab).** They are much
+cheaper than renting hardware, and the early phases fit comfortably:
 
-- Kaggle and Google Colab notebooks, which offer TPUs and suit JAX;
-- Google's TPU Research Cloud, which grants TPU time to researchers who
-  apply;
+| Phase | What runs | Fits a free tier? |
+|---|---|---|
+| 0. Probe baseline | the two frozen models (Qwen 0.5B, ModernBERT-base) over a dataset, plus a tiny probe | yes: one free GPU (typically a T4 with 16 GB) |
+| 1. Distill added layers | frozen ModernBERT-base, one or two new layers training | yes: one free GPU, or a Kaggle TPU (suits JAX) |
+| 2. Fine-tune backbone | top ModernBERT layers unfrozen | possibly; free limits may start to pinch |
+| 3. Train with the circuit | encoder plus circuit, longer runs | likely needs more |
+
+Phase 0 decides whether the later phases are worth paying for.
+
+**Working within free-tier limits.**
+
+- **Session limits.** Sessions time out or disconnect, and Kaggle has
+  weekly GPU/TPU quotas; check the current numbers, since they change.
+  Save checkpoints often, so a cut-off run resumes instead of restarting.
+- **Precompute the teacher.** Compute Qwen's features for the fixed
+  training corpus once and save them as a Kaggle dataset or to Google
+  Drive. This is allowed for a fixed training set (see "Why the encoder
+  runs inside the loop"). Later runs then do not load Qwen at all, which
+  saves time and memory.
+- **Code lives in the repository, not the notebook.** The notebook only
+  installs the code from GitHub and calls it. Runs are reproducible, and
+  the same code runs on any machine.
+- **Reproducibility.** Fix random seeds, and log the model checkpoints
+  and library versions used, so results from different sessions can be
+  compared.
+
+**If the free tiers run out:**
+
+- Google's TPU Research Cloud grants TPU time to researchers who apply;
 - rented GPUs from a cloud GPU provider.
 
 Managed "upload a dataset and fine-tune" services generally run fixed
 recipes for supervised fine-tuning of language models. They do not fit a
 custom distillation loss over aligned segments, or a JAX training loop.
+Model-monitoring platforms (for example Fiddler AI) watch deployed models
+for drift and performance; they do not train models, though one could
+matter much later, once a model is deployed.
 
 ## Evaluation
 
