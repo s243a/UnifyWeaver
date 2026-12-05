@@ -94,6 +94,21 @@ the same characters.
 4. Average each model's vectors over the segment's tokens, giving one
    teacher vector and one student vector per segment.
 
+**Which teacher vector stands for a segment (Phase 1 ablation).** Because
+Qwen reads left to right, the vectors of a segment's early tokens have not
+seen the rest of the segment, while the vector of its last token has seen
+all of it. Averaging the teacher over the segment therefore mixes in
+partial views. Compare two teacher summaries, keeping the student side as
+the average of ModernBERT's vectors over the segment:
+
+- the teacher's **mean over the segment**;
+- the teacher's **last-token vector** of the segment.
+
+The comparison is cheap, since both come from the same forward pass. One
+caution: a decoder's last-token state also carries its prediction of the
+*next* token, so it is not a pure summary of the segment either. Measure
+rather than assume which works better.
+
 Segments can also be coarsened to units the circuit cares about, such as
 one JSON key or value, one Prolog term, or one identifier, by merging
 aligned segments within each unit.
@@ -273,6 +288,8 @@ matter much later, once a model is deployed.
   λ_mlm, and the schedule for relaxing λ_anchor (N₀), judged against the
   held-out general set.
 - Segment granularity: raw aligned segments, or circuit-level units.
+- Teacher summary per segment: mean over the segment, or the last
+  token's vector (Phase 1 ablation).
 - Whether a newer small Qwen model makes a better teacher than
   Qwen2.5-Coder-0.5B.
 - How the circuit's interned atoms (integer IDs) relate to the encoder's
