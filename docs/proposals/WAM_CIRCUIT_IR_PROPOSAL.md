@@ -1,6 +1,6 @@
 # Proposal: WAM → Circuit IR (Handwired-inspired neural/symbolic target)
 
-Status: Draft / discussion (second-round addendum A1–A12 at the end)
+Status: Draft / discussion (second-round addendum A1–A13 at the end)
 Inspiration: [chenglou/handwired](https://github.com/chenglou/handwired)
 
 ## Motivation
@@ -694,6 +694,76 @@ quantifiers.
 - **Microtheories.** How should Cyc microtheories be represented: as an
   extra argument, or as separate tables?
 
+## A13. Numeric backends
+
+The Circuit IR is meant to be emitted to several array libraries. This
+section records which ones, in what order, and the decisions made about
+TensorFlow.
+
+**One shared lowering.** All backends start from one shared lowering of
+the Circuit IR to array code. That lowering has explicit operations for
+table updates and bounds checks, instead of assuming the libraries are
+interchangeable behind a common array API. They differ exactly where the
+circuit is delicate:
+
+- **Table updates.** NumPy and PyTorch update arrays in place. JAX updates
+  them functionally (`x.at[i].set(v)` returns a new array). TensorFlow uses
+  `tf.tensor_scatter_nd_update`.
+- **Out-of-range indices.** Libraries clamp, wrap, return a fill value or
+  raise. A4 requires an explicit `incomplete` instead, so bounds checks
+  must be operations of the lowering, not left to the library.
+
+**Gradients.** Automatic differentiation (`jax.grad`, PyTorch autograd)
+does not make a hard comparison or an integer table read differentiable on
+its own: the gradient is zero or undefined there. The smoothed operations
+of A3 supply the gradients; the backend only differentiates them.
+
+**Order.**
+
+1. **NumPy:** exact parity with the Prolog reference evaluator.
+2. **JAX:** one smoothed gate and the temperature sweep (A3, A11).
+   `jax.vmap` runs a sweep over σ values and problems in one call, and
+   `jax.jit` compiles it.
+3. **Later:** PyTorch, ONNX, and the Handwired (JavaScript) emitter.
+
+**Why TensorFlow was considered.** Of these backends, the Circuit IR is
+structurally closest to TensorFlow's static graphs (see "Relation to
+TensorFlow/XLA" above):
+
+| Circuit IR | TensorFlow |
+|---|---|
+| `affine` | `tf.add` / `tf.multiply` (or `tf.tensordot`) |
+| `reglu` | `tf.nn.relu(g) * v` |
+| `boolean` | comparison + `tf.where` / `tf.cast` |
+| `index_read` | `tf.gather` |
+| `table_write` | `tf.tensor_scatter_nd_update` |
+| `param(..., frozen \| learnable)` | `tf.Variable(..., trainable=False \| True)` |
+
+JAX shares most of that closeness. JAX traces a function into a static
+graph (a jaxpr) and compiles it with XLA, the same compiler TensorFlow
+uses, and its `.at[].set` is the same scatter update. So the resemblance
+points to the XLA family as a whole. Within that family, JAX goes first
+because of `vmap` and `grad` and its smaller API.
+
+**Decisions on TensorFlow.**
+
+- **No TensorFlow via ONNX.** The usual ONNX-to-TensorFlow converter,
+  onnx-tf, is unmaintained.
+- **Do not fork onnx-tf.** Maintaining a converter for another project
+  would cost far more than this project would use it for.
+- **No promise of a direct TensorFlow emitter.** If one is needed, there
+  are two routes, both smaller than a fork:
+  1. **A direct emitter from the shared lowering.** This is mostly the
+     operation mapping in the table above, similar in size to the NumPy or
+     JAX emitter.
+  2. **Conversion from the JAX emitter** with JAX's own export to
+     TensorFlow (`jax2tf`). Check its maintenance status at the time,
+     before relying on it.
+
+  Revisit only when there is a concrete need, such as deployment to a
+  TensorFlow-only system (for example TensorFlow Lite on a device), or a
+  TensorFlow-based library the experiments must use.
+
 ## References (addendum)
 
 - chenglou/handwired, [`docs/execution-model.md`](https://github.com/chenglou/handwired/blob/main/docs/execution-model.md) (index reads).
@@ -747,14 +817,7 @@ quantifiers.
   for structure comparison), the trail and choice points. Then join the
   cross-target conformance harness
   (`tests/test_wam_cross_target_conformance.pl`).
-- **In parallel: numeric backends.** One shared lowering from the Circuit
-  IR to array code, with explicit operations for table updates and bounds
-  checks rather than assuming the array libraries are interchangeable
-  (JAX, for example, updates arrays functionally). Order:
-  1. NumPy, for exact parity with the Prolog reference evaluator.
-  2. JAX, for one smoothed gate and the temperature sweep (A3, A11).
-     `jax.grad` does not make a hard comparison or an integer table read
-     differentiable by itself; the smoothed operations of A3 supply that.
-  3. Later: PyTorch, ONNX, and the Handwired (JavaScript) emitter.
-     TensorFlow is not promised: the usual ONNX-to-TensorFlow converter
-     (onnx-tf) is unmaintained.
+- **In parallel: numeric backends.** NumPy first (exact parity), then
+  JAX (one smoothed gate and the temperature sweep); PyTorch, ONNX and
+  Handwired later. Decisions about TensorFlow, including not forking
+  onnx-tf and not promising a direct TensorFlow emitter, are in A13.
