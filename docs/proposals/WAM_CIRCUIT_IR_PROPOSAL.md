@@ -1,6 +1,6 @@
 # Proposal: WAM → Circuit IR (Handwired-inspired neural/symbolic target)
 
-Status: Draft / discussion (second-round addendum A1–A12 at the end)
+Status: Draft / discussion (second-round addendum A1–A13 at the end)
 Inspiration: [chenglou/handwired](https://github.com/chenglou/handwired)
 
 ## Motivation
@@ -694,6 +694,76 @@ quantifiers.
 - **Microtheories.** How should Cyc microtheories be represented: as an
   extra argument, or as separate tables?
 
+## A13. Numeric backends
+
+The Circuit IR is meant to be emitted to several array libraries. This
+section records which ones, in what order, and the decisions made about
+TensorFlow.
+
+**One shared lowering.** All backends start from one shared lowering of
+the Circuit IR to array code. That lowering has explicit operations for
+table updates and bounds checks, instead of assuming the libraries are
+interchangeable behind a common array API. They differ exactly where the
+circuit is delicate:
+
+- **Table updates.** NumPy and PyTorch update arrays in place. JAX updates
+  them functionally (`x.at[i].set(v)` returns a new array). TensorFlow uses
+  `tf.tensor_scatter_nd_update`.
+- **Out-of-range indices.** Libraries clamp, wrap, return a fill value or
+  raise. A4 requires an explicit `incomplete` instead, so bounds checks
+  must be operations of the lowering, not left to the library.
+
+**Gradients.** Automatic differentiation (`jax.grad`, PyTorch autograd)
+does not make a hard comparison or an integer table read differentiable on
+its own: the gradient is zero or undefined there. The smoothed operations
+of A3 supply the gradients; the backend only differentiates them.
+
+**Order.**
+
+1. **NumPy:** exact parity with the Prolog reference evaluator.
+2. **JAX:** one smoothed gate and the temperature sweep (A3, A11).
+   `jax.vmap` runs a sweep over σ values and problems in one call, and
+   `jax.jit` compiles it.
+3. **Later:** PyTorch, ONNX, and the Handwired (JavaScript) emitter.
+
+**Why TensorFlow was considered.** Of these backends, the Circuit IR is
+structurally closest to TensorFlow's static graphs (see "Relation to
+TensorFlow/XLA" above):
+
+| Circuit IR | TensorFlow |
+|---|---|
+| `affine` | `tf.add` / `tf.multiply` (or `tf.tensordot`) |
+| `reglu` | `tf.nn.relu(g) * v` |
+| `boolean` | comparison + `tf.where` / `tf.cast` |
+| `index_read` | `tf.gather` |
+| `table_write` | `tf.tensor_scatter_nd_update` |
+| `param(..., frozen \| learnable)` | `tf.Variable(..., trainable=False \| True)` |
+
+JAX shares most of that closeness. JAX traces a function into a static
+graph (a jaxpr) and compiles it with XLA, the same compiler TensorFlow
+uses, and its `.at[].set` is the same scatter update. So the resemblance
+points to the XLA family as a whole. Within that family, JAX goes first
+because of `vmap` and `grad` and its smaller API.
+
+**Decisions on TensorFlow.**
+
+- **No TensorFlow via ONNX.** The usual ONNX-to-TensorFlow converter,
+  onnx-tf, is unmaintained.
+- **Do not fork onnx-tf.** Maintaining a converter for another project
+  would cost far more than this project would use it for.
+- **No promise of a direct TensorFlow emitter.** If one is needed, there
+  are two routes, both smaller than a fork:
+  1. **A direct emitter from the shared lowering.** This is mostly the
+     operation mapping in the table above, similar in size to the NumPy or
+     JAX emitter.
+  2. **Conversion from the JAX emitter** with JAX's own export to
+     TensorFlow (`jax2tf`). Check its maintenance status at the time,
+     before relying on it.
+
+  Revisit only when there is a concrete need, such as deployment to a
+  TensorFlow-only system (for example TensorFlow Lite on a device), or a
+  TensorFlow-based library the experiments must use.
+
 ## References (addendum)
 
 - chenglou/handwired, [`docs/execution-model.md`](https://github.com/chenglou/handwired/blob/main/docs/execution-model.md) (index reads).
@@ -715,3 +785,44 @@ quantifiers.
   - KQA Pro: S. Cao et al., ACL 2022, pp. 6101–6119 ([ACL Anthology](https://aclanthology.org/2022.acl-long.422/)).
   - LC-QuAD 2.0: M. Dubey, D. Banerjee, A. Abdelkawi, J. Lehmann, ISWC 2019, LNCS 11779, pp. 69–78 ([Springer](https://link.springer.com/chapter/10.1007/978-3-030-30796-7_5)).
   - WordNet Prolog distribution: Princeton WordNet `prologdb(5WN)` ([Princeton](https://wordnet.princeton.edu/documentation/prologdb5wn)).
+
+---
+
+# Implementation status
+
+- **Target name:** `wam_circuit` (registry family `circuit`), following the
+  `wam_<output>` convention of the other WAM targets. "Circuit IR" remains
+  the name of the IR; its predicates keep the `cir_` prefix. "CIR" is not
+  used as a target name because LLVM's ClangIR already uses it.
+- **Milestone 1 (done):** `src/unifyweaver/targets/wam_circuit_ir.pl`.
+  Circuit IR declarations, macro expansion, exact reference evaluator with
+  centered-bin reads (A3) and sticky `ok`/`fail`/`incomplete` status (A4),
+  lowerings for `deref`, `put_variable`, `get_constant` and
+  `unify_value`, and a reference WAM for parity. Tests:
+  `tests/test_wam_circuit_ir.pl`.
+- **Registration (done):** `src/unifyweaver/targets/wam_circuit_target.pl`.
+  Takes the WAM compiler's items for a predicate and lowers the supported
+  instructions through the Circuit IR; `wam_circuit_run/4` runs the result
+  on a query with the exact evaluator (a variable repeated in the query
+  shares one heap cell). `compile_to_target(wam_circuit, ...)` loads the
+  target module itself. Supported today: `get_constant/2`,
+  `put_variable/2`, `unify_value/1` and a final `proceed`, with A/X
+  registers. In practice that is single-clause facts with constant
+  arguments; everything else raises `wam_circuit_unsupported/2`. Tests,
+  including answer parity with Prolog itself:
+  `tests/test_wam_circuit_target.pl`.
+- **Next: milestone 2.** A step circuit that fetches the instruction at `P`
+  and selects the matching lowering, plus control flow, the remaining
+  get/put instructions, compound terms (replacing the current `incomplete`
+  for structure comparison), the trail and choice points. Then join the
+  cross-target conformance harness
+  (`tests/test_wam_cross_target_conformance.pl`).
+- **Encoder.** The text encoder (Theory item 3) runs inside the loop, once
+  per outer iteration, so its embeddings cannot be cached at run time. The
+  plan is ModernBERT-base with added layers distilled from
+  Qwen2.5-Coder-0.5B, in JAX: see
+  [WAM_CIRCUIT_ENCODER_PROPOSAL.md](WAM_CIRCUIT_ENCODER_PROPOSAL.md).
+- **In parallel: numeric backends.** NumPy first (exact parity), then
+  JAX (one smoothed gate and the temperature sweep); PyTorch, ONNX and
+  Handwired later. Decisions about TensorFlow, including not forking
+  onnx-tf and not promising a direct TensorFlow emitter, are in A13.
