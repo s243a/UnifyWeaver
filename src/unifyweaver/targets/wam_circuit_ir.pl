@@ -422,6 +422,10 @@ cir_init_table(state_table(Name, size(N), Grid), Name-Zeros, Name-Grid) :-
     length(Zeros, N),
     maplist(=(0), Zeros).
 
+%% Control sentinels: cp defaults to CodeLen (top-level return), E defaults
+%% to MaxEnv (null environment). Other wires start at 0.
+cir_init_wire(state_wire(cp, grid(Lo, Hi)), cp-Hi, cp-grid(Lo, Hi)) :- !.
+cir_init_wire(state_wire(e, grid(Lo, Hi)), e-Hi, e-grid(Lo, Hi)) :- !.
 cir_init_wire(state_wire(Name, Grid), Name-0, Name-Grid).
 
 cir_set_table(State0, Name, Values, State) :-
