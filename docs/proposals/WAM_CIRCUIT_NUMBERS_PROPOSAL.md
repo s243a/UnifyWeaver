@@ -93,7 +93,7 @@ Which kind works better is an experiment (see Evaluation).
 
 ```prolog
 number_encoding(scalar)                      % default: current exact mode
-number_encoding(phase([ base(B),                 % 16 or 10, per value class
+number_encoding(phase([ base(B),                 % recommended: 10 or 16; default suggested per value class
                         components_per_digit(C),   % 1 = minimal phase code
                         order(Bool),               % half-turn order component
                         redundancy(replicas | coprime) ]))
@@ -165,7 +165,16 @@ feedback. That boundary is the outer loop, which runs on the host and is
 not differentiable (Theory item 5), so converting through exact integers
 there is cheap. Inside the circuit nothing is translated.
 
-**Suggested default.**
+**The base is a compiler setting, with 10 and 16 as the recommended
+choices.** The compiler suggests a base for each value class (table
+below), and the user can override it per program or per value class with
+`base(B)`. Other bases (for example 2 or 8) are accepted, but 10 and 16
+are the recommended ones, since they cover the two cases that matter:
+text-facing values and machine-facing values. When an override puts a
+value that is read out as text in base 16, the compiler notes that
+writing it as decimal will need a base conversion on the host.
+
+**Suggested defaults.**
 
 | Value class | Base | Why |
 |---|---|---|
