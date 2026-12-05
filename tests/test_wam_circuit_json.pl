@@ -14,17 +14,17 @@
 
 :- begin_tests(wam_circuit_json).
 
-test(prepare_ops_expands_select_and_materializes_write) :-
+test(compile_ops_expands_select_and_materializes_write) :-
     cir_default_decls(4, 2, Decls),
     Ops0 = [
         select(out, c, t, e),
         table_write(heap_val, idx, v, en)
     ],
-    cir_prepare_ops(Decls, Ops0, Prepared),
-    assertion(\+ memberchk(select(_, _, _, _), Prepared)),
-    assertion(\+ memberchk(table_write(_, _, _, _), Prepared)),
-    assertion(memberchk(slot_assign(heap_val, 0, _), Prepared)),
-    assertion(memberchk(reglu(_, _, _), Prepared)).
+    cir_compile_ops(Decls, Ops0, Compiled),
+    assertion(\+ memberchk(select(_, _, _, _), Compiled)),
+    assertion(\+ memberchk(table_write(_, _, _, _), Compiled)),
+    assertion(memberchk(slot_assign(heap_val, 0, _), Compiled)),
+    assertion(memberchk(reglu(_, _, _), Compiled)).
 
 test(export_eval_case_roundtrips_atoms_and_numbers) :-
     cir_default_decls(4, 2, Decls),

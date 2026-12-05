@@ -171,11 +171,11 @@ cir_atom_string(Atom, String) :-
 %  Ops may still contain macros; they are prepared (expand+materialize)
 %  before serialization and before computing the expected Prolog result.
 cir_export_eval_case(Name, Decls, State0, Ops, Case) :-
-    cir_prepare_ops(Decls, Ops, Prepared),
-    cir_eval(Decls, Prepared, State0, State1),
+    cir_compile_ops(Decls, Ops, Compiled),
+    cir_eval_compiled(Decls, Compiled, State0, State1),
     cir_decls_to_json(Decls, DeclsJson),
     cir_state_to_json(State0, State0Json),
-    cir_ops_to_json(Prepared, OpsJson),
+    cir_ops_to_json(Compiled, OpsJson),
     cir_state_to_json(State1, ExpectedJson),
     cir_atom_string(Name, NameS),
     Case = _{

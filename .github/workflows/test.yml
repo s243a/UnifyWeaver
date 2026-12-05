@@ -81,6 +81,7 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_target.pl
           swipl -q -g run_tests -t halt tests/test_wam_circuit_registry_dispatch.pl
           swipl -q -g run_tests -t halt tests/test_wam_circuit_json.pl
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_step.pl
           # NumPy exact-parity backend (A13). Install numpy here so CI always
           # runs the suite; local runs skip cleanly when numpy is missing.
           python3 -m pip install --user "numpy>=1.24"
