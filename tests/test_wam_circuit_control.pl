@@ -24,7 +24,8 @@
            user:wcc_edge1/2, user:wcc_edge2/2, user:wcc_chain/2,
            user:wcc_both/2, user:wcc_loop/0, user:wcc_d/0,
            user:wcc_leaf/1, user:wcc_mid/1, user:wcc_deep/2,
-           user:wcc_pair/2, user:wcc_same/2.
+           user:wcc_pair/2, user:wcc_same/2,
+           user:wcc_wide_leaf/4, user:wcc_wide_mid/1, user:wcc_wide_root/1.
 
 user:wcc_color(red).
 user:wcc_alias(X) :- wcc_color(X).
@@ -40,6 +41,10 @@ user:wcc_mid(X) :- wcc_leaf(X).
 user:wcc_deep(_X, Z) :- wcc_mid(Y), wcc_edge2(Y, Z).
 user:wcc_pair(a, b).
 user:wcc_same(X, X).
+% Callee needs A1..A4; root arity is 1 — A-bank must size from the program.
+user:wcc_wide_leaf(a, b, c, d).
+user:wcc_wide_mid(X) :- wcc_wide_leaf(X, b, c, d).
+user:wcc_wide_root(X) :- wcc_wide_mid(X).
 
 :- begin_tests(wam_circuit_control).
 
@@ -105,6 +110,53 @@ test(nested_non_tail_preserves_y_and_cp) :-
     wam_circuit_run(C, [_, c], ok, [_, c]),
     wam_circuit_run(C, [ignored, c], ok, [ignored, c]),
     wam_circuit_run(C, [_, b], fail, _).
+
+test(a_register_bank_sized_from_reachable_program) :-
+    % Without reg_size override: root/1 → mid/1 → leaf/4 must allocate
+    % A0..A3 from the callee, matching SWI (X = a).
+    ctrl_opts(Opts),
+    compile_predicate_to_circuit(wcc_wide_root/1, Opts, C),
+    assertion(C.config.reg_size >= 4),
+    wam_circuit_run(C, [_], ok, [X]),
+    assertion(X == a),
+    wam_circuit_run(C, [a], ok, [a]),
+    wam_circuit_run(C, [z], fail, _).
+
+test(init_state_cp_is_top_level_return_sentinel) :-
+    % Hand-built step state that never sets cp: cir_init_state must leave
+    % cp = CodeLen so proceed finishes done/ok (cp=0 would loop at addr 0).
+    H = 8, R = 4, CodeLen = 2, MaxImm = 20, K = 4,
+    cir_step_decls(H, R, CodeLen, MaxImm, Decls),
+    cir_init_state(Decls, S0),
+    cir_get_wire(S0, cp, CP0),
+    assertion(CP0 =:= CodeLen),
+    cir_get_wire(S0, e, E0),
+    cir_decl_table(Decls, env_ce, MaxEnv, _),
+    assertion(E0 =:= MaxEnv),
+    cir_set_wire(S0, mode_read, 1, S1),
+    cir_set_wire(S1, p, 0, S2),
+    cir_set_wire(S2, done, 0, S3),
+    cir_op_get_constant(OGC),
+    cir_op_proceed(OPR),
+    cir_set_table(S3, code_op, [OGC, OPR], S4),
+    cir_set_table(S4, code_a1, [5, 0], S5),
+    cir_set_table(S5, code_a2, [0, 0], S6),
+    cir_tag_ref(REF),
+    cir_set_table(S6, heap_tag, [REF,0,0,0,0,0,0,0], S7),
+    cir_set_table(S7, heap_val, [0,0,0,0,0,0,0,0], S8),
+    cir_set_wire(S8, heap_top, 1, S9),
+    cir_set_table(S9, reg_tag, [REF,0,0,0], S10),
+    cir_set_table(S10, reg_val, [0,0,0,0], S11),
+    S12 = S11.put(deref_k, K),
+    % Deliberately do not touch cp / e / env_top after init.
+    cir_run_steps(S12, 4, Final, St),
+    cir_get_wire(Final, done, Done),
+    cir_get_wire(Final, incomplete, Inc),
+    cir_get_wire(Final, p, P),
+    assertion(St == ok),
+    assertion(Done =:= 1),
+    assertion(Inc =:= 0),
+    assertion(P =:= CodeLen).
 
 % =====================================================================
 % Parity with SWI-Prolog (constants + shared variables)

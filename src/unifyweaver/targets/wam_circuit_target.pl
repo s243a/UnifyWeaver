@@ -44,7 +44,9 @@
 %
 % Options:
 %   heap_size(H)              heap cells (default 32)
-%   reg_size(R)               registers (default: max(arity, highest used))
+%   reg_size(R)               A-register file size (default: max over the
+%                             reachable program of arity and A registers used;
+%                             option value is a floor)
 %   deref_k(K)                deref unroll bound (default 8)
 %   circuit_mode(step|straight_line)  default step
 %   max_steps(N)              step runner budget (default CodeLen+8)
@@ -322,12 +324,12 @@ lower_item_straight(PI, _Config, Item, _, _) :-
 % Step-circuit compilation (program code table)
 % ---------------------------------------------------------------------------
 
-compile_step_circuit(PA, Items, H, RegSize, MaxX0, K, MaxEnv, MaxY0,
+compile_step_circuit(PA, Items, H, RegSize0, MaxX0, K, MaxEnv, MaxY0,
                      Options, Circuit) :-
     option(module(Mod), Options, user),
-    build_program_table(PA, Items, Mod, RegSize, MaxX0, MaxY0,
+    build_program_table(PA, Items, Mod, RegSize0, MaxX0, MaxY0,
                         CodeOp, CodeA1, CodeA2, Consts, Entries,
-                        MaxX, MaxY, MaxImm),
+                        RegSize, MaxX, MaxY, MaxImm),
     length(CodeOp, CodeLen0),
     CodeLen is max(1, CodeLen0),
     (   CodeLen0 =:= 0
@@ -366,19 +368,32 @@ compile_step_circuit(PA, Items, H, RegSize, MaxX0, K, MaxEnv, MaxY0,
         compiled_ops: CompiledOps
     }.
 
-%% build_program_table(+RootPA, +RootItems, +Mod, +RegSize, +MaxX0, +MaxY0,
-%%                     -Op, -A1, -A2, -Consts, -Entries, -MaxX, -MaxY, -MaxImm)
-build_program_table(RootPA, RootItems, Mod, RegSize, MaxX0, MaxY0,
-                    Ops, A1s, A2s, Consts, Entries, MaxX, MaxY, MaxImm) :-
+%% build_program_table(+RootPA, +RootItems, +Mod, +RegSize0, +MaxX0, +MaxY0,
+%%                     -Op, -A1, -A2, -Consts, -Entries,
+%%                     -RegSize, -MaxX, -MaxY, -MaxImm)
+%  RegSize / MaxX / MaxY are taken over the whole reachable program
+%  (root + transitive callees), then floored by the caller's RegSize0 /
+%  MaxX0 / MaxY0 (which already include the root and any option overrides).
+build_program_table(RootPA, RootItems, Mod, RegSize0, MaxX0, MaxY0,
+                    Ops, A1s, A2s, Consts, Entries,
+                    RegSize, MaxX, MaxY, MaxImm) :-
     collect_program_preds(RootPA, RootItems, Mod, PredItems),
+    foldl(max_a_of_pred, PredItems, RegSize0, RegSize1),
     foldl(max_x_of_pred, PredItems, MaxX0, MaxX1),
     foldl(max_y_of_pred, PredItems, MaxY0, MaxY1),
+    RegSize is max(1, RegSize1),
     MaxX is max(1, MaxX1),
     MaxY is max(1, MaxY1),
     assign_entries(PredItems, 0, Entries, Chunks),
     append(Chunks, FlatItems),
     encode_code_table(FlatItems, RegSize, MaxX, MaxY, Entries,
                       Ops, A1s, A2s, Consts, MaxImm).
+
+%% Highest A-bank size needed by one linked predicate: max(arity, A regs used).
+max_a_of_pred(NameArity-Items, Max0, Max) :-
+    (   NameArity = _/Arity -> true ; Arity = 0 ),
+    max_register_used(Items, MA),
+    Max is max(Max0, max(Arity, MA)).
 
 max_x_of_pred(_PA-Items, Max0, Max) :-
     max_x_used(Items, MX),
