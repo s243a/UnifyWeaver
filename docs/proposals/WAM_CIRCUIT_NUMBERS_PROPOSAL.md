@@ -61,10 +61,10 @@ pointing *between* its digits by an amount set by the lower digits.
 
 **Order component (optional).** Phases wrap, so on their own they cannot
 compare values for order. For values that need `<` (addresses in bounds
-checks, arithmetic values), the slowest component gets period 2N for a
-range of N values, so it spans only a half-turn: it never wraps, and its
-angle increases with *x*. It costs half the noise margin of a full-turn
-component and needs only coarse resolution.
+checks, arithmetic values), an optional extra component uses period 2N
+for a range of N values. Its angle increases across the configured range
+without crossing a wrap boundary. This is a coarse order hint, not a
+replacement for the slowest digit component or an exact comparator.
 
 **Example: x = 47, range 0–99, base 10, with the order component.**
 
@@ -208,7 +208,12 @@ The IR has no sine or cosine primitive, and none is needed:
   positive part only.
 - **Equality:** decode both and compare digits, or threshold the dot
   product of the two codes.
-- **Comparison (<):** from the order component, refined by the digits.
+- **Comparison (<):** use the half-turn hint only when the two certified
+  angle intervals are disjoint and ordered within the same unwrapped
+  range. If the intervals overlap, the codes tie, or no reliable bound is
+  available, compare the decoded integers (or use exact state if decoding
+  is itself ambiguous). Resolve the comparison before it selects a branch
+  or an address. A later snap cannot undo a wrong branch.
 
 **Decoding (fine to coarse).** Read the fastest component first, then
 subtract what it contributes from the slower ones:
@@ -229,38 +234,69 @@ exact in FP32: rotations accumulate rounding error. Phase mode therefore
 does not satisfy the exact-mode arithmetic contract. Its correctness
 contract is instead: **after snapping, the decoded integer equals the
 exact WAM value.** Parity with the reference WAM is checked on decoded
-values at snap points.
+values at snap points and on decisions that consume a decoded value
+before a snap.
+
+**Overflow is a compiler policy, not a property of the phases.** With
+D base-b digit phases the code repeats after b^D; with coprime periods
+it repeats after their product. For three decimal digits, 999 + 1 has
+the same digit phases as 0. Only explicitly modular counters may wrap,
+at their declared modulus. For bounded WAM values such as `P`,
+addresses, and `heap_top`, check the exact or reliably decoded arithmetic
+result against the declared range *before* wrap can affect a read,
+write, or branch. Preserve any declared sentinel within that range.
+An out-of-range result must stop the step (for example, report
+`incomplete` under the WAM boundary contract), not alias a valid zero.
+If the result cannot be resolved, defer to exact state. Arithmetic terms
+need their own policy (for example, widen or fall back to exact host
+arithmetic), not implicit wrap.
 
 ## Noise and quantization margins
 
-- A digit level with b values on a full turn tolerates an angle error of
-  ±180°/b (±18° for base 10). The order component spans only a half-turn,
-  so at the same resolution it has half that margin.
-- cos/sin values lie in [−1, 1]. Stored in int8 the error is about 1/128,
-  roughly 0.45° of angle; in bf16 about the same; in fp16 much less. All
-  are far inside ±18°.
-- Redundancy: replicas reduce independent noise by about 1/√C; coprime
-  components add error detection.
-- Errors that do accumulate are removed by the two levels of cleanup
-  below, so margins only need to hold between cleanups, not over a whole
-  run.
+- Once the lower digits are known and their offset removed, a base-b
+  digit has angular margin ±180°/b (±18° for base 10). This does not
+  mean the stored slower hand only has b possible angles.
+- The full-range order hint separates adjacent values by 180°/N, giving
+  a nearest-code margin of only 90°/N. At N = 1,000, angles are 0.18°
+  apart. With symmetric int8 storage `round(127 × component)`, 81 and
+  82 both encode as (123, 32). This is a collision even with no injected
+  noise; the digit decoder's larger margin does not protect this hint.
+- Replicas only reduce noise to the extent that their errors are
+  independent. Repeating the same deterministically quantized pair does
+  not repair a collision. Extra residue components can support validation
+  against a restricted range or redundant check moduli.
+- Measure drift between cleanups, including repeated quantized
+  rotations. A single quantization at encoding is not the same test.
 
 ## Two levels of cleanup
 
-1. **Inside a chunk: a one-hidden-layer MLP as the feedback network** of
-   the inner vector loop. It performs a soft snap: return each component
-   to the unit circle at the nearest of its b angles. Small per-level
-   ranges keep it small (on the order of 2b hidden units per component).
-   Disagreements between levels, and between replicas, give it a signal
-   for repairing a level that has drifted. Its weights start as a
-   hand-built exact cleanup (the WAM-as-initialization idea) and can then
-   be trained.
+1. **Inside a chunk: optional learned cleanup.** Keep the proposed
+   one-hidden-layer MLP as a hypothesis, with a hand-designed cleanup
+   reference. Compare two layouts:
+   - **Coupled digit phases.** Period 10 has 10 angles, but period 100
+     has 100: at 47 the slower hand includes a 7 × 3.6° offset. Snapping
+     that hand independently to one of 10 angles erases the offset and
+     changes the next carry. Either snap only the fastest hand angularly
+     and limit slower cleanup to radius (which does not fix angular
+     drift), or condition the slower snap on the decoded lower digits:
+     remove their offset, snap to b bins, and add the offset back.
+   - **Coprime residue phases.** With pairwise coprime periods such as
+     9, 10, and 11, each pair occupies its own modulus's discrete angles.
+     It can be snapped independently to its nearest residue, and adding
+     a constant still rotates each pair. Reconstruct the integer with
+     the Chinese Remainder Theorem at the boundary: these three moduli
+     distinguish 990 values modulo 990, not 1,000. Choose enough capacity
+     for the declared range. CRT does not supply numeric order or
+     overflow on its own. Nor do the minimal moduli detect every wrong
+     residue: each residue tuple decodes to a value modulo the product.
+     Use a range check or genuinely redundant moduli if detection is a
+     goal.
 2. **At chunk boundaries: the hard snap with the WAM teacher (A8, A9).**
    The state is decoded to exact integers, checked, and re-encoded.
 
-The multi-component code is what makes the first level affordable: a
-single scalar address would need a cleanup with thousands of hidden units
-per value.
+Small digit or residue alphabets make local cleanup worth testing.
+The cost and accuracy of conditioning, decoding, and the learned
+cleanup should be compared rather than assumed.
 
 ## Alternatives considered
 
@@ -275,7 +311,7 @@ per value.
 | **Learned embeddings** (a vector per value, nearest-neighbour decoding) | nearest neighbour | no arithmetic structure | none | robust if codes are spread | learned | right for symbols (atoms), not for numbers that need arithmetic |
 | **Random Fourier features** (random frequencies) | nearest codeword | rotation | no | good | smooth | less interpretable than base-10 periods, and decoding is not digit by digit |
 | **Logarithmic / floating-style codes** | approximate | awkward | direct | relative precision only | smooth | wrong fit: addresses and counters need exact integers |
-| **Digit phases** (this proposal) | decode or dot product | rotation (`affine`), no carries | via order component | ±180°/b per level, int8-safe; redundancy by option | smooth, bounded | proposed for smoothed, learned and low-precision modes |
+| **Digit phases** (this proposal) | decode or dot product | rotation (`affine`), no carries | coarse hint + decoded or exact fallback | ±180°/b after conditioning; measure int8 drift | smooth, bounded | proposed for smoothed, learned and low-precision modes |
 
 Two hybrids are part of the design rather than alternatives to it:
 
@@ -310,7 +346,12 @@ It is tested by the experiments below, alongside the A1 experiments.
    Specify where noise enters, before or after the weights (A3).
 3. **Quantization sweep.** Run the same programs with state stored in
    fp16, bf16 and int8; measure agreement and the largest safe chunk
-   length k for each representation.
+   length k for each representation. Start with one bounded counter and
+   repeated rotations, without the MLP, then compare coupled and residue
+   cleanup against that baseline. Include ordinary carries (9 → 10,
+   99 → 100), 999 + 1 under both wrap and trap policies, and int8 cases
+   81 < 82, 82 < 81, and 81 < 81. Assert the branch taken before the
+   next snap as well as the decoded state at the boundary.
 4. **Learning.** In A1 Experiment 2 settings, compare scalar and phase
    representations on held-out generalization and on loss of WAM
    behaviour.
