@@ -168,9 +168,12 @@ there is cheap. Inside the circuit nothing is translated.
 **The base is a compiler setting, with 10 and 16 as the recommended
 choices.** The compiler suggests a base for each value class (table
 below), and the user can override it per program or per value class with
-`base(B)`. Other bases (for example 2 or 8) are accepted, but 10 and 16
-are the recommended ones, since they cover the two cases that matter:
-text-facing values and machine-facing values. When an override puts a
+`base(B)`. **Any integer base B ≥ 2 is allowed**; 10 and 16 are the
+recommended ones, since they cover the two cases that matter: text-facing
+values and machine-facing values. The general trade-off when choosing
+another base: a larger base needs fewer components (about log_B of the
+range) but has a smaller margin per digit (±180°/B); a smaller base needs
+more components but tolerates more noise per digit. When an override puts a
 value that is read out as text in base 16, the compiler notes that
 writing it as decimal will need a base conversion on the host.
 
