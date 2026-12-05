@@ -1,12 +1,17 @@
 name: UnifyWeaver Tests
 
-# Run on every push and pull request
+# Run on pull requests to any branch, and on pushes to main.
+# Pushes to other branches are not run automatically: a branch with an open
+# PR is already covered by the pull_request event, so running on push too
+# duplicated every job. To test a branch without a PR, add it to the push
+# list below or start the workflow manually (Actions -> Run workflow).
 # Does NOT block pushes - just provides feedback
 on:
   push:
-    branches: ['**']  # All branches
+    branches: [main]
   pull_request:
     branches: ['**']
+  workflow_dispatch:
 
 jobs:
   test:
@@ -257,7 +262,7 @@ jobs:
 
   wam_conformance_smoke:
     name: WAM Conformance Smoke (${{ matrix.target }})
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -312,7 +317,7 @@ jobs:
 
   wam_r_conformance:
     name: WAM R Conformance (interpreter + functions)
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -370,7 +375,7 @@ jobs:
 
   csharp_query_runtime_smoke:
     name: C# Query Runtime Smoke
-    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
