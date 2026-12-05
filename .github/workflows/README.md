@@ -4,7 +4,7 @@
 
 **File:** `test.yml`
 
-**Purpose:** Runs the complete UnifyWeaver test suite on every push and pull request.
+**Purpose:** Runs the complete UnifyWeaver test suite on pull requests, pushes to `main`, and manual runs.
 
 ### What it tests:
 - ✅ Constraint analyzer (6 tests)
@@ -18,7 +18,7 @@
 
 ### Behavior:
 - **Non-blocking:** Pushes always succeed, tests run in background
-- **Runs on:** Every push to any branch
+- **Runs on:** Pull requests to any branch, pushes to `main`, and manual runs (Actions → Run workflow). Pushes to other branches without a PR are not tested automatically; add the branch to `on.push.branches` in `test.yml` if it needs that.
 - **Duration:** ~3-5 minutes
 - **Notifications:** Email on failure (can be disabled in GitHub settings)
 
