@@ -232,7 +232,7 @@ wam_circuit_run(Circuit, Args, Status, Answer) :-
     ;   true
     ),
     copy_term(Args, Answer0),
-    load_args(Answer0, 0, Circuit.constants, Consts, S1, S2, Cells),
+    load_args(Answer0, 0, 0, [], Circuit.constants, Consts, S1, S2, Cells),
     cir_eval(Decls, Circuit.ops, S2, S3),
     cir_get_status(S3, Status),
     (   Status == ok
@@ -240,20 +240,29 @@ wam_circuit_run(Circuit, Args, Status, Answer) :-
     ;   Answer = Answer0
     ).
 
-%% Each argument i gets heap cell i; register i points to it.
-load_args([], _, Consts, Consts, S, S, []).
-load_args([A|As], I, Consts0, Consts, S0, S, [I|Cells]) :-
-    (   var(A)
-    ->  cir_tag_ref(Tag), Val = I, Consts1 = Consts0
-    ;   atomic(A)
-    ->  cir_tag_con(Tag), intern_constant(A, Consts0, Val, Consts1)
-    ;   domain_error(atomic_or_unbound_argument, A)
+%% load_args(+Args, +Reg, +HeapTop, +VarMap, +Consts0, -Consts, +S0, -S, -Cells)
+%  Register i points to the heap cell for argument i. A variable that
+%  occurs more than once in the query shares one cell (VarMap tracks
+%  Var-Addr), so pair(X, X) is not treated like pair(X, Y). Constants and
+%  first occurrences of variables get a new cell at HeapTop.
+load_args([], _, _, _, Consts, Consts, S, S, []).
+load_args([A|As], Reg, HT0, Map0, Consts0, Consts, S0, S, [Addr|Cells]) :-
+    (   var(A), member(V-Addr0, Map0), V == A
+    ->  Addr = Addr0, HT1 = HT0, Map1 = Map0, Consts1 = Consts0, S2 = S0
+    ;   Addr = HT0,
+        (   var(A)
+        ->  cir_tag_ref(Tag), Val = Addr, Consts1 = Consts0, Map1 = [A-Addr|Map0]
+        ;   atomic(A)
+        ->  cir_tag_con(Tag), intern_constant(A, Consts0, Val, Consts1), Map1 = Map0
+        ;   domain_error(atomic_or_unbound_argument, A)
+        ),
+        set_cell(S0, Addr, Tag, Val, S1),
+        HT1 is HT0 + 1,
+        cir_set_wire(S1, heap_top, HT1, S2)
     ),
-    set_cell(S0, I, Tag, Val, S1),
-    set_reg_addr(S1, I, I, S2),
-    I1 is I + 1,
-    cir_set_wire(S2, heap_top, I1, S3),
-    load_args(As, I1, Consts1, Consts, S3, S, Cells).
+    set_reg_addr(S2, Reg, Addr, S3),
+    Reg1 is Reg + 1,
+    load_args(As, Reg1, HT1, Map1, Consts1, Consts, S3, S, Cells).
 
 set_cell(S0, Addr, Tag, Val, S) :-
     cir_get_table(S0, heap_tag, Ts0),

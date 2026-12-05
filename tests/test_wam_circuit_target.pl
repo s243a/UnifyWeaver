@@ -16,9 +16,11 @@
 
 % Fixture predicates (module user, the WAM compiler's default).
 :- dynamic user:wct_color/1, user:wct_pair/2, user:wct_num/1,
-           user:wct_same/2, user:wct_colors/1, user:wct_mk/1, user:wct_q/2.
+           user:wct_same_value/2, user:wct_same/2, user:wct_colors/1,
+           user:wct_mk/1, user:wct_q/2.
 user:wct_color(red).
 user:wct_pair(a, b).
+user:wct_same_value(a, a).
 user:wct_num(42).
 user:wct_same(X, X).
 user:wct_colors(red).
@@ -130,11 +132,35 @@ test(run_heap_smaller_than_arity,
     compile_predicate_to_circuit(wct_pair/2, [heap_size(1)], C),
     wam_circuit_run(C, [a, b], _, _).
 
-%% Parity with Prolog over every argument pattern drawn from a small
-%% constant pool plus unbound variables.
+% ---------------------------------------------------------------------
+% A variable repeated in the query shares one heap cell
+% ---------------------------------------------------------------------
+
+test(repeated_variable_must_fail_on_distinct_constants) :-
+    compile_predicate_to_circuit(wct_pair/2, [], C),
+    wam_circuit_run(C, [X, X], fail, _),
+    var(X).
+
+test(repeated_variable_binds_when_constants_agree) :-
+    compile_predicate_to_circuit(wct_same_value/2, [], C),
+    wam_circuit_run(C, [X, X], ok, [A, B]),
+    A == a, B == a.
+
+test(distinct_variables_control) :-
+    compile_predicate_to_circuit(wct_pair/2, [], C),
+    wam_circuit_run(C, [_, _], ok, [A, B]),
+    A == a, B == b.
+
+% ---------------------------------------------------------------------
+% Parity with Prolog
+% ---------------------------------------------------------------------
+
+%% Every argument pattern drawn from a small constant pool plus two
+%% variables v1 and v2. A token used in several positions is the same
+%% variable, so patterns like [X, X] and [X, Y] are both covered.
 test(parity_with_prolog) :-
-    Pool = [a, b, red, blue, 42, v],
-    forall(member(PI, [wct_color/1, wct_pair/2, wct_num/1]),
+    Pool = [a, b, red, blue, 42, v1, v2],
+    forall(member(PI, [wct_color/1, wct_pair/2, wct_num/1, wct_same_value/2]),
            parity_for(PI, Pool)).
 
 parity_for(Name/Arity, Pool) :-
@@ -142,12 +168,14 @@ parity_for(Name/Arity, Pool) :-
     forall(arg_pattern(Arity, Pool, Args),
            parity_case(Name, C, Args)).
 
-arg_pattern(0, _, []) :- !.
-arg_pattern(N, Pool, [A|As]) :-
-    N1 is N - 1,
-    member(A0, Pool),
-    ( A0 == v -> A = _ ; A = A0 ),
-    arg_pattern(N1, Pool, As).
+arg_pattern(N, Pool, Args) :-
+    length(Tokens, N),
+    maplist([T]>>member(T, Pool), Tokens),
+    maplist(token_arg(_V1, _V2), Tokens, Args).
+
+token_arg(V1, _, v1, V1) :- !.
+token_arg(_, V2, v2, V2) :- !.
+token_arg(_, _, C, C).
 
 parity_case(Name, C, Args) :-
     Goal =.. [Name|Args],

@@ -733,7 +733,9 @@ quantifiers.
 - **Registration (done):** `src/unifyweaver/targets/wam_circuit_target.pl`.
   Takes the WAM compiler's items for a predicate and lowers the supported
   instructions through the Circuit IR; `wam_circuit_run/4` runs the result
-  on a query with the exact evaluator. Supported today: `get_constant/2`,
+  on a query with the exact evaluator (a variable repeated in the query
+  shares one heap cell). `compile_to_target(wam_circuit, ...)` loads the
+  target module itself. Supported today: `get_constant/2`,
   `put_variable/2`, `unify_value/1` and a final `proceed`, with A/X
   registers. In practice that is single-clause facts with constant
   arguments; everything else raises `wam_circuit_unsupported/2`. Tests,
@@ -745,6 +747,14 @@ quantifiers.
   for structure comparison), the trail and choice points. Then join the
   cross-target conformance harness
   (`tests/test_wam_cross_target_conformance.pl`).
-- **In parallel: numeric backends.** Emitters from the same Circuit IR for
-  array libraries (NumPy, PyTorch, JAX, TensorFlow) and Handwired, starting
-  with the temperature sweep on one gate and one short chunk (A3, A11).
+- **In parallel: numeric backends.** One shared lowering from the Circuit
+  IR to array code, with explicit operations for table updates and bounds
+  checks rather than assuming the array libraries are interchangeable
+  (JAX, for example, updates arrays functionally). Order:
+  1. NumPy, for exact parity with the Prolog reference evaluator.
+  2. JAX, for one smoothed gate and the temperature sweep (A3, A11).
+     `jax.grad` does not make a hard comparison or an integer table read
+     differentiable by itself; the smoothed operations of A3 supply that.
+  3. Later: PyTorch, ONNX, and the Handwired (JavaScript) emitter.
+     TensorFlow is not promised: the usual ONNX-to-TensorFlow converter
+     (onnx-tf) is unmaintained.

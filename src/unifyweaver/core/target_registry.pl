@@ -292,12 +292,38 @@ target_module(wat, wat_target).
 target_module(sql, sql_target).
 target_module(wam_circuit, wam_circuit_target).
 
+%% Directory of this file, recorded at load time, so target modules can be
+%% found next to it in ../targets/.
+:- dynamic registry_source_dir/1.
+:- prolog_load_context(directory, Dir),
+   retractall(registry_source_dir(_)),
+   assertz(registry_source_dir(Dir)).
+
+%% ensure_target_module_loaded(+Module)
+%  Load a target module from src/unifyweaver/targets/ if it is not loaded
+%  yet, so compile_to_target/4 works without the caller importing the
+%  target first. Modules already loaded from a file, or that have no source
+%  file there, are left alone (the call below then behaves as before).
+%  module_property(_, file(_)) is used rather than current_module/1,
+%  because a module-qualified goal elsewhere can create an empty module of
+%  that name without loading anything.
+ensure_target_module_loaded(Module) :-
+    (   module_property(Module, file(_))
+    ->  true
+    ;   registry_source_dir(Dir),
+        atomic_list_concat([Dir, '/../targets/', Module], Base),
+        exists_source(Base)
+    ->  use_module(Base)
+    ;   true
+    ).
+
 %% compile_to_target(+Target, +Pred/Arity, +Options, -Code)
 %  Unified dispatch to target modules.
 %
 compile_to_target(Target, PredArity, Options, Code) :-
     (   target_module(Target, Module)
-    ->  Module:compile_predicate(PredArity, Options, Code)
+    ->  ensure_target_module_loaded(Module),
+        Module:compile_predicate(PredArity, Options, Code)
     ;   format('Error: No module registered for target ~w~n', [Target]),
         fail
     ).
