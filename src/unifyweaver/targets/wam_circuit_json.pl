@@ -204,6 +204,11 @@ cir_export_eval_case_json(Name, Decls, State0, Ops, JsonAtom) :-
 %  after every cir_run_step_ops/4 until halt or MaxSteps evaluations.
 %  expected is the final state of cir_run_steps_ops/5 (including MaxSteps
 %  exhaustion → incomplete when still live).
+%
+%  When State0 is already halted (fail/incomplete/done), also set
+%  expected_direct: the full public state from cir_eval_compiled/4 on the
+%  compiled step ops (runner bypass). The compiled circuit has no early
+%  return; NumPy evaluate_ops must match this direct-eval state.
 cir_export_step_case(Name, Decls, State0, Ops, MaxSteps, Case) :-
     must_be(nonneg, MaxSteps),
     cir_compile_ops(Decls, Ops, Compiled),
@@ -215,7 +220,7 @@ cir_export_step_case(Name, Decls, State0, Ops, MaxSteps, Case) :-
     cir_ops_to_json(Compiled, OpsJson),
     cir_state_to_json(Final, FinalJson),
     cir_atom_string(Name, NameS),
-    Case = _{
+    Base = _{
         name: NameS,
         mode: "step",
         decls: DeclsJson,
@@ -224,7 +229,13 @@ cir_export_step_case(Name, Decls, State0, Ops, MaxSteps, Case) :-
         max_steps: MaxSteps,
         expected_trace: TraceJson,
         expected: FinalJson
-    }.
+    },
+    (   cir_step_trace_halted(State0)
+    ->  cir_eval_compiled(Decls, Compiled, State0, Direct),
+        cir_state_to_json(Direct, DirectJson),
+        Case = Base.put(expected_direct, DirectJson)
+    ;   Case = Base
+    ).
 
 %% cir_export_step_case_json(+Name, +Decls, +State0, +Ops, +MaxSteps, -JsonAtom)
 cir_export_step_case_json(Name, Decls, State0, Ops, MaxSteps, JsonAtom) :-

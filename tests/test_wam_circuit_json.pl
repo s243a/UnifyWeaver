@@ -97,6 +97,39 @@ test(export_step_case_includes_code_tables_p_done_and_trace) :-
     assertion(get_dict(code_op, Case.expected.tables, _)),
     LastTrace = Case.expected_trace,
     last(LastTrace, Last),
-    assertion(Last.status == Case.expected.status).
+    assertion(Last.status == Case.expected.status),
+    assertion(\+ get_dict(expected_direct, Case, _)).
+
+test(export_step_case_halted_includes_expected_direct) :-
+    cir_step_decls(8, 4, 2, 20, Decls),
+    cir_init_state(Decls, S0),
+    cir_set_wire(S0, mode_read, 1, S1),
+    cir_set_wire(S1, p, 0, S2),
+    cir_set_wire(S2, done, 0, S3),
+    cir_op_get_constant(OGC),
+    cir_op_proceed(OPR),
+    cir_set_table(S3, code_op, [OGC, OPR], S4),
+    cir_set_table(S4, code_a1, [5, 0], S5),
+    cir_set_table(S5, code_a2, [0, 0], S6),
+    cir_set_wire(S6, fail, 1, S7),
+    put_dict(status, S7, fail, S8),
+    put_dict(deref_k, S8, 4, S9),
+    Config = config{decls: Decls, deref_k: 4, heap_size: 8, reg_size: 4},
+    cir_require_matching_deref_k(Config, S9),
+    cir_lower_step(Config, 2, Ops),
+    cir_export_step_case(step_halt_fail, Decls, S9, Ops, 1, Case),
+    assertion(Case.mode == "step"),
+    get_dict(expected_trace, Case, Trace),
+    assertion(Trace == []),
+    get_dict(expected_direct, Case, Direct),
+    get_dict(status, Direct, DirectStatus),
+    assertion(DirectStatus == "fail"),
+    get_dict(wires, Direct, Wires),
+    get_dict(fail, Wires, FailW),
+    get_dict(p, Wires, PW),
+    get_dict(done, Wires, DoneW),
+    assertion(FailW =:= 1),
+    assertion(PW =:= 0),
+    assertion(DoneW =:= 0).
 
 :- end_tests(wam_circuit_json).

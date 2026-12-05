@@ -10,10 +10,12 @@
 % Each line is one cir_export_step_case/6 dict: name, mode=step, decls
 % (including code tables + p/done grids), state0, compiled step ops,
 % max_steps, expected_trace (after every Prolog cir_run_step_ops), and
-% expected (cir_run_steps_ops final).
+% expected (cir_run_steps_ops final). Halted-on-entry cases also carry
+% expected_direct from cir_eval_compiled (runner bypass).
 %
 % Generators reuse the M2a step suite's helpers (exact K / K+1 REF chains
 % at deref_k 4 and 8, absorbing halt, same/2 + M1 facts, seeded random).
+% Random trials are live ~3/4 of the time (halted on entry 1 in 4).
 
 :- use_module('../src/unifyweaver/targets/wam_circuit_ir').
 :- use_module('../src/unifyweaver/targets/wam_circuit_json').
@@ -345,15 +347,18 @@ random_step_fixture(K, I, Name, Decls, State0, Ops, MaxSteps) :-
     random_code(CodeLen, R, MaxImm, Op, A1, A2),
     install_code_tables(S0, Op, A1, A2, S1),
     random_heap_regs_or_chain(S1, H, R, K, ChainMode, S2),
-    HaltKind is random(4),
-    (   HaltKind =:= 0
-    ->  cir_set_fail_flag(S2, S3), P = 0
-    ;   HaltKind =:= 1
-    ->  cir_set_incomplete_flag(S2, S3), P = 0
-    ;   HaltKind =:= 2
-    ->  cir_set_wire(S2, done, 1, T0),
-        (   random(2) =:= 0 -> P = CodeLen ; P = 0 ),
-        S3 = T0.put(status, ok)
+    % Halted on entry ~1/4 of trials; the other ~3/4 stay live and step.
+    HaltRoll is random(4),
+    (   HaltRoll =:= 0
+    ->  HaltKind is random(3),
+        (   HaltKind =:= 0
+        ->  cir_set_fail_flag(S2, S3), P = 0
+        ;   HaltKind =:= 1
+        ->  cir_set_incomplete_flag(S2, S3), P = 0
+        ;   cir_set_wire(S2, done, 1, T0),
+            (   random(2) =:= 0 -> P = CodeLen ; P = 0 ),
+            S3 = T0.put(status, ok)
+        )
     ;   S3 = S2,
         P is random(CodeLen + 1)
     ),
