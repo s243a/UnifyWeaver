@@ -306,14 +306,17 @@ target_module(wam_circuit, wam_circuit_target).
 %  file there, are left alone (the call below then behaves as before).
 %  module_property(_, file(_)) is used rather than current_module/1,
 %  because a module-qualified goal elsewhere can create an empty module of
-%  that name without loading anything.
+%  that name without loading anything. The module is loaded with an empty
+%  import list: compile_to_target/4 always calls Module:compile_predicate/3,
+%  and several targets export compile_predicate/3, so importing them into
+%  this module would collide.
 ensure_target_module_loaded(Module) :-
     (   module_property(Module, file(_))
     ->  true
     ;   registry_source_dir(Dir),
         atomic_list_concat([Dir, '/../targets/', Module], Base),
         exists_source(Base)
-    ->  use_module(Base)
+    ->  use_module(Base, [])
     ;   true
     ).
 
