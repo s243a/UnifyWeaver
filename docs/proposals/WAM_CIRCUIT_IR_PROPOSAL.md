@@ -826,3 +826,9 @@ because of `vmap` and `grad` and its smaller API.
   JAX (one smoothed gate and the temperature sweep); PyTorch, ONNX and
   Handwired later. Decisions about TensorFlow, including not forking
   onnx-tf and not promising a direct TensorFlow emitter, are in A13.
+  - **NumPy slice (exact parity):** JSON export of decls/state/prepared
+    ops via `wam_circuit_json.pl` / `cir_prepare_ops/3`; Python package
+    `src/unifyweaver/targets/wam_circuit_py/` with a shared backend
+    interface and float32 NumPy evaluator; M1 + seed-4411 randomized
+    parity in `tests/test_wam_circuit_numpy_parity.py` (wired into the
+    Circuit IR CI step). Out of scope here: JAX, smoothing, training.
