@@ -1235,7 +1235,10 @@ format_index_entries(Entries, Str) :-
 %  classification helper.
 %
 %  Prolog *strings* (SWI `string/1`, not atoms) are spelled with
-%  outer double quotes (`"hi"`), escaping `\\` and `"`. The shared
+%  outer double quotes (`"hi"`), escaping `\\` and `"`. An *atom* whose
+%  bare text would read as another type is single-quoted instead (see
+%  atom_text_collides/2): '"hi"' (the atom) and "hi" (the string), and
+%  '[]' (the atom) and [] (the empty list), get distinct tokens. The shared
 %  classifier still returns `atom(Name)` for those tokens so every
 %  existing consumer stays byte-for-byte the same; string-aware
 %  runtimes (JS) consult
@@ -1249,12 +1252,27 @@ quote_wam_constant(Value, Quoted) :-
     ;   ( atom(Value) -> atom_string(Value, Str) ; Str = Value ),
         (   ( atom_looks_like_number(Str)
             ; constant_needs_quoting(Str)
+            ; atom_text_collides(Value, Str)
             )
         ->  escape_for_wam_quoting(Str, Escaped),
             format(string(Quoted), "'~w'", [Escaped])
         ;   Quoted = Str
         )
     ).
+
+%% atom_text_collides(+Value, +Str) is semidet.
+%  True iff the bare text of atom Value would read back as a different
+%  type, so the atom must be single-quoted for the token to round-trip:
+%    - text containing a double quote, e.g. the atom '"hi"', whose bare
+%      spelling is the Prolog string "hi";
+%    - the atom '[]', whose bare spelling is the empty list [] (a
+%      distinct constant in SWI-Prolog 7+). The real [] stays bare.
+atom_text_collides(_, Str) :-
+    string(Str),
+    sub_string(Str, _, _, _, "\""), !.
+atom_text_collides(Value, _) :-
+    atom(Value),
+    Value == '[]'.
 
 %% atom_looks_like_number(+Str) is semidet.
 %  True iff Str (which is the textual form of an atom) would re-parse

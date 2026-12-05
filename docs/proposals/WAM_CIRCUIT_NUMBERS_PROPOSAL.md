@@ -1,0 +1,345 @@
+# Proposal: Number representation in the WAM circuit (digit phases)
+
+Status: Draft / discussion
+Parent: [WAM_CIRCUIT_IR_PROPOSAL.md](WAM_CIRCUIT_IR_PROPOSAL.md) (A3, A4, A8, A9, A13; section A14 points here)
+
+## Summary
+
+Today every number in the circuit (heap values, addresses, `P`, counters,
+interned constant IDs) is a single FP32 scalar, exact because every value
+stays on the integer grid (the exact-mode arithmetic contract). That is the
+right representation for exact mode. It is fragile everywhere else:
+
+- **Smoothed and learned modes (A3, A1 Experiment 2).** A single scalar
+  has a margin of ±0.5: an error of half a unit turns one value into its
+  neighbour, and errors accumulate around the inner (vector) loop.
+- **Low-precision deployment.** Integers are exact only up to 2,048 in
+  fp16 and up to 256 in bf16. int8 is coarser still. A phone-class target
+  would break scalar addresses quickly.
+
+This proposal adds a second, **noise- and quantization-resistant number
+representation, selected per value by the compiler**: each number becomes a
+set of **digit phases**, one or more cos/sin pairs per decimal digit, read
+like the hands of an analog clock. The number of components per digit is a
+compiler option, so the same program can use:
+
+- the current single-scalar representation (exact mode, the default);
+- a minimal phase code, one component per digit;
+- a redundant phase code, several components per digit, for more noise
+  and quantization resistance.
+
+The working hypothesis is that the redundant phase code is the better
+representation for training beyond the WAM (letting the network depart
+from exact WAM semantics, A1 Experiment 2). That is to be tested, not
+assumed.
+
+## The digit-phase code
+
+**Components.** Component *k* has a fixed period pₖ = baseᵏ (default base
+10: periods 10, 100, 1,000, ...) and so a fixed frequency
+ωₖ = 360° / pₖ per unit of *x*. A value *x* sets each component's angle:
+
+  angleₖ = ωₖ · x (+ an optional fixed offset)
+
+Each component is stored as a pair (cos angleₖ, sin angleₖ), not as a raw
+angle, so it has no jump at 360° → 0°.
+
+**The frequencies are part of the layout; the number lives in the phases.**
+Think of each component as an oscillator with *x* as time: all start at
+their starting phase when *x* = 0, and each unit of *x* advances component
+*k* by ωₖ.
+
+| Component period | Turns per unit of x | Shows |
+|---|---|---|
+| 10 | 36° | the ones digit |
+| 100 | 3.6° | the tens digit, plus a fraction from the ones |
+| 1,000 | 0.36° | the hundreds digit, plus a fraction from tens and ones |
+
+**The clock picture.** The period-10 component is the minute hand: it
+shows its digit exactly. Each slower component is like an hour hand,
+pointing *between* its digits by an amount set by the lower digits.
+
+**Order component (optional).** Phases wrap, so on their own they cannot
+compare values for order. For values that need `<` (addresses in bounds
+checks, arithmetic values), the slowest component gets period 2N for a
+range of N values, so it spans only a half-turn: it never wraps, and its
+angle increases with *x*. It costs half the noise margin of a full-turn
+component and needs only coarse resolution.
+
+**Example: x = 47, range 0–99, base 10, with the order component.**
+
+| Component | Angle |
+|---|---|
+| period 10 | 47 × 36° = 1,692° ≡ 252° |
+| period 100 | 47 × 3.6° = 169.2° |
+| order (period 200) | 47 × 1.8° = 84.6° |
+
+## Components per digit (the compiler option)
+
+With **C components per digit**, digit level *k* is represented by C
+cos/sin pairs instead of one. The extra C − 1 components add redundancy.
+Two kinds are worth comparing:
+
+- **Replicas with distinct fixed offsets** (same period, angles shifted by
+  360°/C·j): averaging the decoded angles reduces independent noise by
+  about 1/√C, and a disagreeing replica flags an error.
+- **Neighbouring coprime periods** (for example 10 and 9 at the ones
+  level): residue-style independent views of the same value, which allow
+  error detection, and with enough of them correction.
+
+Which kind works better is an experiment (see Evaluation).
+
+**Compiler option.**
+
+```prolog
+number_encoding(scalar)                      % default: current exact mode
+number_encoding(phase([ base(B),                 % recommended: 10 or 16; default suggested per value class
+                        components_per_digit(C),   % 1 = minimal phase code
+                        order(Bool),               % half-turn order component
+                        redundancy(replicas | coprime) ]))
+```
+
+The option can be given per program and overridden per value class.
+The compiler derives each value's layout from information the IR already
+has:
+
+- **Number of digit levels** from the value's declared range,
+  `grid(Lo, Hi)`: about log_base(Hi − Lo + 1).
+- **Order component** only for value classes that are compared for order.
+  Values only ever compared for equality (constant IDs) skip it.
+
+Suggested starting classes:
+
+| Value class | Needs | Suggested layout |
+|---|---|---|
+| Addresses, heap_top, struct_ptr, P | equality, +1, bounds (<) | base-16 digits + order component |
+| Counters (t_eff, t_loop, A10) | +1, comparison with budgets | base-16 digits + order component |
+| Constant IDs (interned atoms) | equality only | base-16 digits, no order component; or embeddings (see Alternatives) |
+| Arithmetic values (`is/2`, later milestone) | +, ×, comparison | base-10 digits + order component, more redundancy |
+| Tags, flags (small fixed sets) | equality | one-hot (see Alternatives) |
+
+The base is discussed under "Choice of base" below.
+
+## Choice of base
+
+The base is part of the compiler option, chosen per value class.
+
+**Phases do not depend on the base a number was written in.** A component's
+angle is ωₖ·x. A number written in decimal, x = Σ dᵢ·10ⁱ, gives
+angleₖ = Σ dᵢ·(ωₖ·10ⁱ): each decimal digit adds a fixed rotation to every
+component, whatever its period. So converting between bases is cheap and
+carry-free inside phase space. The base matters for only two things:
+
+- **Digit-by-digit decoding.** The periods must be powers of the base for
+  the fine-to-coarse subtraction to land on sector centres.
+- **Readability**, for people and for matching numbers in text.
+
+**Base 16.**
+- For: table sizes and grids are powers of two; conversion to and from
+  machine integers is bit slicing; digits match int4 chunks.
+- Against: the noise margin per digit drops from ±18° (base 10) to
+  ±11.25°. That is still far above int8 error (about 0.45°), and the
+  components-per-digit option can make up the difference.
+- The code's values are cos/sin floats in either base, so hardware does
+  not see binary digits; the alignment helps mainly at conversions.
+
+**Base 10.** Matches numbers in text and how the encoder's tokenizers
+split them, and is easy to inspect. Above all, it is **directly readable
+by lookup**: each decoded digit maps to its character with one table read
+(`index_read`), so the circuit, or a learned decoder, can write a number
+out as decimal text itself.
+
+**The asymmetry between reading in and reading out.**
+- *In:* converting decimal text into phases is cheap in any base (a sum
+  of per-digit rotations, above).
+- *Out:* writing decimal text from base-10 digits is one lookup per digit.
+  From base-16 digits it needs a real base conversion (repeated division
+  by 10), either on the host or as extra circuitry.
+
+So base 10 is the better choice for any value that is read out as text,
+not only for values that arrive as text.
+
+**Translation layer.** Mixing bases needs translation only at the text
+boundary: numbers arriving from the encoder, and numbers leaving as text
+feedback. That boundary is the outer loop, which runs on the host and is
+not differentiable (Theory item 5), so converting through exact integers
+there is cheap. Inside the circuit nothing is translated.
+
+**The base is a compiler setting, with 10 and 16 as the recommended
+choices.** The compiler suggests a base for each value class (table
+below), and the user can override it per program or per value class with
+`base(B)`. **Any integer base B ≥ 2 is allowed**; 10 and 16 are the
+recommended ones, since they cover the two cases that matter: text-facing
+values and machine-facing values. The general trade-off when choosing
+another base: a larger base needs fewer components (about log_B of the
+range) but has a smaller margin per digit (±180°/B); a smaller base needs
+more components but tolerates more noise per digit. When an override puts a
+value that is read out as text in base 16, the compiler notes that
+writing it as decimal will need a base conversion on the host.
+
+**Suggested defaults.**
+
+| Value class | Base | Why |
+|---|---|---|
+| Addresses, heap_top, struct_ptr, P, counters, constant IDs | 16 | internal only; sized in powers of two; need +1, equality, bounds |
+| Arithmetic values (`is/2`, later), and any value read out as text | 10 | come from and go back to text; readable by one lookup per digit |
+
+WAM addresses and user arithmetic rarely combine, so values of different
+bases seldom need to meet. Where they do, convert through the exact
+integer at a snap point, or by summing per-digit rotations as above.
+
+## Operations
+
+The IR has no sine or cosine primitive, and none is needed:
+
+- **Encode a known integer:** an `index_read` from a precomputed constant
+  table holding the cos/sin values for each digit position. Encoding from
+  text (the encoder) maps number tokens digit by digit onto the same
+  components.
+- **Increment / add a constant:** each component rotates by a fixed angle.
+  A rotation is a 2×2 linear map, so this is one `affine` per component.
+  **No carry logic:** adding 1 to 9 turns the period-10 component from
+  324° to 360° = 0°, while the period-100 component has been advancing by
+  3.6° all along. The carry is already in the slower component, as with an
+  hour hand.
+- **Add two encoded numbers:** angles add, so each component multiplies as
+  a complex number: four wire products plus an `affine`. A signed product
+  needs two `reglu` (relu(g)·v − relu(−g)·v), because `reglu` gates on the
+  positive part only.
+- **Equality:** decode both and compare digits, or threshold the dot
+  product of the two codes.
+- **Comparison (<):** from the order component, refined by the digits.
+
+**Decoding (fine to coarse).** Read the fastest component first, then
+subtract what it contributes from the slower ones:
+
+1. Period 10: snap the angle to the nearest multiple of 36°, giving the
+   ones digit d₀. For x = 47: 252° = 7 × 36°, so d₀ = 7.
+2. Period 100: subtract d₀ × 3.6° (25.2°) from 169.2°, leaving 144° =
+   4 × 36°, so d₁ = 4.
+
+Every level is then read at a full 36° per digit. Reading a slow component
+directly, without the subtraction, would put its digit on a sector edge
+whenever the lower digits are high (an hour hand at 2:59). Snapping a
+level is `affine` (dot products with the b codewords) plus comparisons,
+all existing primitives.
+
+**Exactness.** cos/sin values are not integers, so phase arithmetic is not
+exact in FP32: rotations accumulate rounding error. Phase mode therefore
+does not satisfy the exact-mode arithmetic contract. Its correctness
+contract is instead: **after snapping, the decoded integer equals the
+exact WAM value.** Parity with the reference WAM is checked on decoded
+values at snap points.
+
+## Noise and quantization margins
+
+- A digit level with b values on a full turn tolerates an angle error of
+  ±180°/b (±18° for base 10). The order component spans only a half-turn,
+  so at the same resolution it has half that margin.
+- cos/sin values lie in [−1, 1]. Stored in int8 the error is about 1/128,
+  roughly 0.45° of angle; in bf16 about the same; in fp16 much less. All
+  are far inside ±18°.
+- Redundancy: replicas reduce independent noise by about 1/√C; coprime
+  components add error detection.
+- Errors that do accumulate are removed by the two levels of cleanup
+  below, so margins only need to hold between cleanups, not over a whole
+  run.
+
+## Two levels of cleanup
+
+1. **Inside a chunk: a one-hidden-layer MLP as the feedback network** of
+   the inner vector loop. It performs a soft snap: return each component
+   to the unit circle at the nearest of its b angles. Small per-level
+   ranges keep it small (on the order of 2b hidden units per component).
+   Disagreements between levels, and between replicas, give it a signal
+   for repairing a level that has drifted. Its weights start as a
+   hand-built exact cleanup (the WAM-as-initialization idea) and can then
+   be trained.
+2. **At chunk boundaries: the hard snap with the WAM teacher (A8, A9).**
+   The state is decoded to exact integers, checked, and re-encoded.
+
+The multi-component code is what makes the first level affordable: a
+single scalar address would need a cleanup with thousands of hidden units
+per value.
+
+## Alternatives considered
+
+| Representation | Equality | +1 | < | Noise / quantization | Learning | Verdict |
+|---|---|---|---|---|---|---|
+| **Single FP32 scalar** (current) | direct | `affine` | direct | ±0.5 margin; breaks in fp16 above 2,048, bf16 above 256 | gradients fine, but no margin to absorb drift | keep for exact mode (default) |
+| **Binary / positional bits** (one component per bit) | per bit | needs a carry chain (depth grows with width) | bit by bit | good margin per bit | carries are discrete and hard to smooth | possible for small fixed-width values; the carry chain is the drawback |
+| **Gray code** | per bit | carry-like logic | awkward | one bit changes per +1, which limits damage | still discrete | no clear gain over phases |
+| **Residue number system** (x mod coprime moduli) | per component | per component, no carries | hard (needs full decoding) | redundant moduli give error correction | discrete residues | its carry-free property is kept: coprime redundancy is one of the two phase-redundancy options |
+| **One-hot** | direct | a shift | direct | very robust | well studied | only for small sets (tags, flags); size grows with the range |
+| **Thermometer code** | direct | a shift | direct | robust, monotone | smooth | small ranges only; size grows with the range |
+| **Learned embeddings** (a vector per value, nearest-neighbour decoding) | nearest neighbour | no arithmetic structure | none | robust if codes are spread | learned | right for symbols (atoms), not for numbers that need arithmetic |
+| **Random Fourier features** (random frequencies) | nearest codeword | rotation | no | good | smooth | less interpretable than base-10 periods, and decoding is not digit by digit |
+| **Logarithmic / floating-style codes** | approximate | awkward | direct | relative precision only | smooth | wrong fit: addresses and counters need exact integers |
+| **Digit phases** (this proposal) | decode or dot product | rotation (`affine`), no carries | via order component | ±180°/b per level, int8-safe; redundancy by option | smooth, bounded | proposed for smoothed, learned and low-precision modes |
+
+Two hybrids are part of the design rather than alternatives to it:
+
+- **Phases for numbers, embeddings for symbols.** Interned atom IDs have
+  no meaningful order or arithmetic, so in learned modes they can be
+  embedding vectors decoded by nearest neighbour, linking to the text
+  encoder ([WAM_CIRCUIT_ENCODER_PROPOSAL.md](WAM_CIRCUIT_ENCODER_PROPOSAL.md)).
+- **One-hot for tags and flags.** The four cell tags and the status flags
+  are small fixed sets.
+
+## Relation to training beyond the WAM
+
+The hypothesis is that a redundant phase code (C > 1) suits learning
+better than a scalar:
+
+- components are bounded and smooth, so gradients behave;
+- redundancy gives the network room to drift slightly without changing
+  the decoded value;
+- the cleanup MLP and the consistency between levels and replicas give
+  training a repair signal.
+
+It is tested by the experiments below, alongside the A1 experiments.
+
+## Evaluation
+
+1. **Exact parity after decoding.** For every program the scalar mode
+   supports, phase mode with each C gives the same decoded state as the
+   reference WAM at every snap point.
+2. **Noise sweep (with the A3 noise baseline).** Inject noise at
+   temperature σ, and compare chunk agreement with the WAM teacher for:
+   scalar; phase with C = 1; phase with C = 2, 3 (replicas, and coprime).
+   Specify where noise enters, before or after the weights (A3).
+3. **Quantization sweep.** Run the same programs with state stored in
+   fp16, bf16 and int8; measure agreement and the largest safe chunk
+   length k for each representation.
+4. **Learning.** In A1 Experiment 2 settings, compare scalar and phase
+   representations on held-out generalization and on loss of WAM
+   behaviour.
+5. **Cost.** Wires, ops and wall-clock time per step for each
+   representation, since C multiplies the state size.
+
+## Implementation plan
+
+1. **Spec and compiler option.** `number_encoding/1`, per-value layouts
+   derived from grids, encode tables, decode procedure, in the Prolog
+   reference evaluator. Parity after decoding (Evaluation 1).
+2. **NumPy backend support**, sharing the evaluator interface (A13).
+3. **Noise and quantization sweeps** (Evaluation 2–3).
+4. **Cleanup MLP** for the inner vector loop: hand-built initialization,
+   then trainable.
+5. **Later:** arithmetic values for `is/2`, with the milestone that adds
+   arithmetic.
+
+## Open questions
+
+- Replicas or coprime periods for redundancy, and how large C needs to be
+  for each precision.
+- Whether the suggested per-class bases (16 internal, 10 for arithmetic)
+  hold up, or a single base is simpler in practice.
+- Which value classes get the order component, and its resolution.
+- Whether pointers should use phases at all in learned modes, or stay
+  exact scalars inside a snapped core with phases only at the learned
+  interface.
+- How decoding interacts with the smoothed `index_read` (A3): reading a
+  table at a phase-coded address needs a decode first, or a phase-aware
+  read.
+- Cost of C on state size and step time, and where it pays off.
