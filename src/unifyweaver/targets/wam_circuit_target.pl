@@ -189,13 +189,22 @@ lower_item(PI, _Config, Item, _, _) :-
     throw_unsupported(Item, PI).
 
 %% constant_term(+Text, -Constant) is det.
-%  WAM items carry constants as text ("red", "42", "'hello world'").
+%  WAM items carry constants as text, written by
+%  wam_target:quote_wam_constant/2 so that each type has its own spelling:
+%    42, 1.5             numbers
+%    "hi"                the string "hi"
+%    '"hi"', '[]', '42'  quoted atoms (the atom '"hi"', the atom '[]', ...)
+%    []                  the empty list
+%    red, A, _           bare atoms (bare text that would read as a
+%                        variable, such as A or _, is still an atom)
+%  Reading the text as a Prolog term recovers the exact constant. Strings
+%  are read as strings regardless of the module's double_quotes flag.
 constant_term(Text, Const) :-
     (   string(Text) -> S = Text
     ;   atom(Text)   -> atom_string(Text, S)
     ;   number(Text) -> number_string(Text, S)
     ),
-    (   catch(term_string(T, S), _, fail),
+    (   catch(term_string(T, S, [double_quotes(string)]), _, fail),
         atomic(T)
     ->  Const = T
     ;   atom_string(Const, S)

@@ -17,7 +17,18 @@
 % Fixture predicates (module user, the WAM compiler's default).
 :- dynamic user:wct_color/1, user:wct_pair/2, user:wct_num/1,
            user:wct_same_value/2, user:wct_same/2, user:wct_colors/1,
-           user:wct_mk/1, user:wct_q/2.
+           user:wct_mk/1, user:wct_q/2,
+           user:wct_qatom/1, user:wct_qstr/1, user:wct_nilatom/1,
+           user:wct_nil/1, user:wct_upper/1, user:wct_numatom/1.
+% Constants whose types the WAM text must keep apart (see
+% wam_target:quote_wam_constant/2): the atom '"hi"' vs the string "hi",
+% the atom '[]' vs the empty list [], the atom 'A', the atom '42' vs 42.
+user:wct_qatom('"hi"').
+user:wct_qstr("hi").
+user:wct_nilatom('[]').
+user:wct_nil([]).
+user:wct_upper('A').
+user:wct_numatom('42').
 user:wct_color(red).
 user:wct_pair(a, b).
 user:wct_same_value(a, a).
@@ -152,6 +163,46 @@ test(distinct_variables_control) :-
     A == a, B == b.
 
 % ---------------------------------------------------------------------
+% Constant types survive the compiler handoff
+% ---------------------------------------------------------------------
+
+test(compiler_tokens_distinguish_types) :-
+    compile_predicate_to_circuit(wct_qatom/1, [], CA),
+    compile_predicate_to_circuit(wct_qstr/1, [], CS),
+    compile_predicate_to_circuit(wct_nilatom/1, [], CNA),
+    compile_predicate_to_circuit(wct_nil/1, [], CN),
+    CA.instructions  == [get_constant("'\"hi\"'", "A1"), proceed],
+    CS.instructions  == [get_constant("\"hi\"", "A1"), proceed],
+    CNA.instructions == [get_constant("'[]'", "A1"), proceed],
+    CN.instructions  == [get_constant("[]", "A1"), proceed].
+
+test(atom_with_quotes_vs_string) :-
+    compile_predicate_to_circuit(wct_qatom/1, [], CA),
+    compile_predicate_to_circuit(wct_qstr/1, [], CS),
+    % exact constant matches, the other type fails
+    wam_circuit_run(CA, ['"hi"'], ok, _),
+    wam_circuit_run(CA, ["hi"], fail, _),
+    wam_circuit_run(CS, ["hi"], ok, _),
+    wam_circuit_run(CS, ['"hi"'], fail, _),
+    % a variable query returns the original type
+    wam_circuit_run(CA, [_], ok, [A]), atom(A), A == '"hi"',
+    wam_circuit_run(CS, [_], ok, [S]), string(S), S == "hi".
+
+test(nil_atom_vs_empty_list) :-
+    compile_predicate_to_circuit(wct_nilatom/1, [], CNA),
+    compile_predicate_to_circuit(wct_nil/1, [], CN),
+    wam_circuit_run(CNA, ['[]'], ok, _),
+    wam_circuit_run(CNA, [[]], fail, _),
+    wam_circuit_run(CN, [[]], ok, _),
+    wam_circuit_run(CN, ['[]'], fail, _),
+    wam_circuit_run(CNA, [_], ok, [A]), A == '[]',
+    wam_circuit_run(CN, [_], ok, [L]), L == [].
+
+test(bare_uppercase_atom_is_an_atom) :-
+    compile_predicate_to_circuit(wct_upper/1, [], C),
+    wam_circuit_run(C, [_], ok, [A]), A == 'A'.
+
+% ---------------------------------------------------------------------
 % Parity with Prolog
 % ---------------------------------------------------------------------
 
@@ -159,8 +210,10 @@ test(distinct_variables_control) :-
 %% variables v1 and v2. A token used in several positions is the same
 %% variable, so patterns like [X, X] and [X, Y] are both covered.
 test(parity_with_prolog) :-
-    Pool = [a, b, red, blue, 42, v1, v2],
-    forall(member(PI, [wct_color/1, wct_pair/2, wct_num/1, wct_same_value/2]),
+    Pool = [a, b, red, blue, 42, '42', '"hi"', "hi", '[]', [], 'A', v1, v2],
+    forall(member(PI, [wct_color/1, wct_pair/2, wct_num/1, wct_same_value/2,
+                       wct_qatom/1, wct_qstr/1, wct_nilatom/1, wct_nil/1,
+                       wct_upper/1, wct_numatom/1]),
            parity_for(PI, Pool)).
 
 parity_for(Name/Arity, Pool) :-
