@@ -133,10 +133,48 @@ layers are often the most useful as features; Phase 0 probes several.
 1. **Distill the added layers.** Backbone frozen; train only the added
    layers and the projection on the losses above.
 2. **Fine-tune (optional).** Unfreeze the top ModernBERT layers with a
-   low learning rate, keeping the distillation loss.
+   low learning rate, keeping the distillation loss and the soft
+   constraints described below.
 3. **Train with the circuit.** Use the circuit's own objectives: the WAM
    teacher with DAgger (A9), and query generation and execution (A6). The
    distillation loss stays as a regularizer.
+
+**Keeping ModernBERT's knowledge when its layers are unfrozen (Phases 2
+and 3).** Training the backbone on a small new dataset risks catastrophic
+forgetting, or collapsing its representations. Keep a frozen copy of the
+original ModernBERT and add two soft constraints:
+
+1. **Representation anchoring.** For chosen backbone layers, penalize the
+   distance (cosine or mean squared error) between the fine-tuned layer's
+   output and the original model's output at the same layer, on the same
+   input. Lower layers can be anchored more strongly than upper ones.
+2. **The original training objective.** Keep computing ModernBERT's own
+   masked-language-modeling loss, through its original prediction head on
+   the backbone's top layer (the layer the added layers sit on), applied
+   to the new data. The backbone then stays a good language model of the
+   new domain, not only a feature source for the circuit.
+
+**Relaxing the constraints as data grows.** Weight both terms by λ and
+lower λ as the amount of new training data grows, for example
+λ = λ₀ / (1 + N / N₀) for N new examples. This matches a Bayesian
+reading: the constraints act as a prior toward the original model, and
+with a loss averaged over N examples a fixed prior's weight falls like
+1 / N, so the data dominates once there is enough of it.
+
+**Related methods**, for comparison when evaluating:
+- L2-SP, which penalizes weight drift from the pretrained weights;
+- Learning without Forgetting, which distills the original model's
+  outputs;
+- elastic weight consolidation, which weights the drift penalty by each
+  weight's importance.
+
+Representation anchoring constrains behavior rather than weights, which
+leaves the weights free to move wherever the outputs are unaffected.
+
+**Cost.** Anchoring needs the original model's layer outputs. For a fixed
+training corpus they can be computed once and stored, like the teacher's
+features, for the few anchored layers. Otherwise it costs one extra
+forward pass of the frozen copy.
 
 **Data.**
 
@@ -219,6 +257,8 @@ matter much later, once a model is deployed.
 
 - Which teacher layer, or combination of layers, to match.
 - How many added layers (K), and whether to fine-tune the backbone.
+- Which backbone layers to anchor, how strongly, and the schedule for
+  relaxing λ (N₀).
 - Segment granularity: raw aligned segments, or circuit-level units.
 - Whether a newer small Qwen model makes a better teacher than
   Qwen2.5-Coder-0.5B.
