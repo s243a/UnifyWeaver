@@ -817,6 +817,11 @@ because of `vmap` and `grad` and its smaller API.
   for structure comparison), the trail and choice points. Then join the
   cross-target conformance harness
   (`tests/test_wam_cross_target_conformance.pl`).
+- **Encoder.** The text encoder (Theory item 3) runs inside the loop, once
+  per outer iteration, so its embeddings cannot be cached at run time. The
+  plan is ModernBERT-base with added layers distilled from
+  Qwen2.5-Coder-0.5B, in JAX: see
+  [WAM_CIRCUIT_ENCODER_PROPOSAL.md](WAM_CIRCUIT_ENCODER_PROPOSAL.md).
 - **In parallel: numeric backends.** NumPy first (exact parity), then
   JAX (one smoothed gate and the temperature sweep); PyTorch, ONNX and
   Handwired later. Decisions about TensorFlow, including not forking
