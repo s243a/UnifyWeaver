@@ -2,17 +2,23 @@
 % SPDX-License-Identifier: MIT OR Apache-2.0
 % Copyright (c) 2026 John William Creighton (@s243a)
 %
-% WAM Circuit IR — Milestone 1 + Milestone 2a (step circuit, first slice).
+% WAM Circuit IR — Milestone 1 + 2a (step) + 2b (deterministic control flow).
 %
 % Defines a minimal Circuit IR for lowering WAM steps into a fixed FP32
 % DAG over tagged heap/register tables, plus a reference exact evaluator
 % and lowerings for:
-%   deref (bounded K), put_variable, get_constant, get_variable,
-%   get_value, unify_value, proceed.
+%   deref (bounded K), put_variable, put_value, put_constant,
+%   get_constant, get_variable, get_value, unify_value, proceed,
+%   call, execute, allocate, deallocate.
 %
 % Milestone 2a adds a step circuit that fetches the instruction at P from
 % fixed code tables and runs Active-gated opcode branches, so inactive
 % branches never raise fail/incomplete (e.g. from OOR index_read).
+%
+% Milestone 2b adds a program code table (transitive callees), cp / E /
+% environment stack, and deterministic call/execute/allocate/deallocate
+% with Y registers encoded in the existing get/put operand immediates
+% (no separate *_y opcodes). Choice points remain unsupported (M2d).
 %
 % Semantics follow docs/proposals/WAM_CIRCUIT_IR_PROPOSAL.md (IR sketch,
 % A3 centered-bin index_read via floor(i+0.5), A4 ok/fail/incomplete,
@@ -29,7 +35,7 @@
 %
 % Non-goals for this module: Handwired/JS emitter, JAX backends,
 % Gaussian smoothing, embeddings, JSON-diff memory, quantifiers, learned
-% search, call/execute/allocate, choice points, compound terms.
+% search, choice points, compound terms / structure comparison.
 % NumPy parity lives in wam_circuit_json.pl + wam_circuit_py/.
 
 :- module(wam_circuit_ir, [
@@ -49,12 +55,27 @@
     cir_op_put_variable/1,
     cir_op_unify_value/1,
     cir_op_proceed/1,
+    cir_op_put_constant/1,
+    cir_op_put_value/1,
+    cir_op_call/1,
+    cir_op_execute/1,
+    cir_op_allocate/1,
+    cir_op_deallocate/1,
+
+    % Register encoding (A plain; X = XBase+i; Y = YBase+i)
+    cir_reg_x_base/1,             % -XBase (128)
+    cir_reg_y_base/1,             % -YBase (256)
+    cir_encode_reg/3,             % +Class(a|x|y), +Index0, -Enc
+    cir_decode_reg/3,             % +Enc, -Class, -Index0
 
     % Declarations & default machine layout
     cir_default_decls/3,          % +HeapSize, +RegSize, -Decls
     cir_step_decls/5,             % +HeapSize, +RegSize, +CodeLen, +MaxImm, -Decls
+    cir_step_decls/7,             % +H, +R, +CodeLen, +MaxImm, +MaxEnv, +MaxY, -Decls
+    cir_step_decls/8,             % +H, +RA, +RX, +CodeLen, +MaxImm, +MaxEnv, +MaxY, -Decls
     cir_decl_table/4,             % +Decls, ?Name, ?Size, ?Grid
     cir_decl_wire/3,              % +Decls, ?Name, ?Grid
+    cir_config_with_control/2,    % +Config0, -Config (fill max_env/max_y/code_len/xreg_size)
 
     % Macro expansion
     cir_expand_ops/2,             % +Ops, -ExpandedOps
@@ -88,11 +109,17 @@
 
     % Wire-operand / Active-gated lowerings (step circuit branches)
     cir_lower_put_variable_w/5,   % +XnW, +AiW, +Active, +Config, -Ops
+    cir_lower_put_value_w/5,      % +SrcW, +DstW, +Active, +Config, -Ops
+    cir_lower_put_constant_w/5,   % +ConstW, +AiW, +Active, +Config, -Ops
     cir_lower_get_constant_w/5,   % +ConstW, +AiW, +Active, +Config, -Ops
     cir_lower_get_variable_w/5,   % +XnW, +AiW, +Active, +Config, -Ops
     cir_lower_get_value_w/5,      % +XnW, +AiW, +Active, +Config, -Ops
     cir_lower_unify_value_w/4,    % +VnW, +Active, +Config, -Ops
-    cir_lower_proceed_w/2,        % +Active, -Ops
+    cir_lower_proceed_w/3,        % +Active, +Config, -Ops
+    cir_lower_call_w/4,           % +EntryW, +Active, +Config, -Ops
+    cir_lower_execute_w/4,        % +EntryW, +Active, +Config, -Ops
+    cir_lower_allocate_w/3,       % +Active, +Config, -Ops
+    cir_lower_deallocate_w/3,     % +Active, +Config, -Ops
 
     % Step circuit (fetch at P + gated opcode branches)
     cir_lower_step/3,             % +Config, +CodeLen, -Ops
@@ -144,6 +171,48 @@ cir_op_get_value(3).
 cir_op_put_variable(4).
 cir_op_unify_value(5).
 cir_op_proceed(6).
+cir_op_put_constant(7).
+cir_op_put_value(8).
+cir_op_call(9).
+cir_op_execute(10).
+cir_op_allocate(11).
+cir_op_deallocate(12).
+
+%% Register class encoding in code_a1/a2 immediates (UnifyWeaver WAM):
+%%   A: plain 0-based index in [0, XBase)
+%%   X: Enc = XBase + Index
+%%   Y: Enc = YBase + Index
+%% Matches the separate A/X banks used by the WAM compiler / runtimes
+%% (A and X are NOT the same register file).
+cir_reg_x_base(128).
+cir_reg_y_base(256).
+
+cir_encode_reg(a, Index, Index) :-
+    must_be(nonneg, Index).
+cir_encode_reg(x, Index, Enc) :-
+    must_be(nonneg, Index),
+    cir_reg_x_base(XBase),
+    Enc is XBase + Index.
+cir_encode_reg(y, Index, Enc) :-
+    must_be(nonneg, Index),
+    cir_reg_y_base(YBase),
+    Enc is YBase + Index.
+
+cir_decode_reg(Enc, y, Index) :-
+    integer(Enc),
+    cir_reg_y_base(YBase),
+    Enc >= YBase, !,
+    Index is Enc - YBase.
+cir_decode_reg(Enc, x, Index) :-
+    integer(Enc),
+    cir_reg_x_base(XBase),
+    Enc >= XBase, !,
+    Index is Enc - XBase.
+cir_decode_reg(Enc, a, Enc) :-
+    integer(Enc),
+    Enc >= 0,
+    cir_reg_x_base(XBase),
+    Enc < XBase.
 
 % ---------------------------------------------------------------------------
 % Declarations
@@ -177,25 +246,45 @@ cir_default_decls(H, R, decls(Tables, Wires)) :-
     ].
 
 %% cir_step_decls(+HeapSize, +RegSize, +CodeLen, +MaxImm, -Decls) is det.
-%  Milestone 2a layout: default working memory plus code tables and the
-%  P / done control wires. MaxImm bounds operand immediates (register
-%  indices and interned constant ids).
-cir_step_decls(H, R, CodeLen, MaxImm, decls(Tables, Wires)) :-
+%  Milestone 2a/2b layout with default environment and X-register file.
+cir_step_decls(H, R, CodeLen, MaxImm, Decls) :-
+    cir_step_decls(H, R, R, CodeLen, MaxImm, 8, 4, Decls).
+
+%% cir_step_decls(+H, +R, +CodeLen, +MaxImm, +MaxEnv, +MaxY, -Decls) is det.
+%  Convenience: X-register file sized like the A-register file.
+cir_step_decls(H, R, CodeLen, MaxImm, MaxEnv, MaxY, Decls) :-
+    cir_step_decls(H, R, R, CodeLen, MaxImm, MaxEnv, MaxY, Decls).
+
+%% cir_step_decls(+H, +RA, +RX, +CodeLen, +MaxImm, +MaxEnv, +MaxY, -Decls)
+%  Working memory + separate A/X register files + code tables + P/done/cp
+%  + environment stack. E = MaxEnv is the null-environment sentinel.
+%  CodeLen is the top-level return sentinel for cp / proceed.
+cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, decls(Tables, Wires)) :-
     must_be(positive_integer, H),
-    must_be(positive_integer, R),
+    must_be(positive_integer, RA),
+    must_be(positive_integer, RX),
     must_be(positive_integer, CodeLen),
     must_be(nonneg, MaxImm),
+    must_be(positive_integer, MaxEnv),
+    must_be(positive_integer, MaxY),
     MaxAtom is 1_000_000,
     ImmHi is max(MaxImm, MaxAtom),
-    cir_op_proceed(MaxOp),
+    cir_op_deallocate(MaxOp),
+    EnvYSize is MaxEnv * MaxY,
     Tables = [
         state_table(heap_tag, size(H), grid(0, 3)),
         state_table(heap_val, size(H), grid(0, MaxAtom)),
-        state_table(reg_tag,  size(R), grid(0, 3)),
-        state_table(reg_val,  size(R), grid(0, MaxAtom)),
+        state_table(reg_tag,  size(RA), grid(0, 3)),
+        state_table(reg_val,  size(RA), grid(0, MaxAtom)),
+        state_table(xreg_tag, size(RX), grid(0, 3)),
+        state_table(xreg_val, size(RX), grid(0, MaxAtom)),
         state_table(code_op,  size(CodeLen), grid(0, MaxOp)),
         state_table(code_a1,  size(CodeLen), grid(0, ImmHi)),
-        state_table(code_a2,  size(CodeLen), grid(0, ImmHi))
+        state_table(code_a2,  size(CodeLen), grid(0, ImmHi)),
+        state_table(env_ce,   size(MaxEnv), grid(0, MaxEnv)),
+        state_table(env_cp,   size(MaxEnv), grid(0, CodeLen)),
+        state_table(env_y_tag, size(EnvYSize), grid(0, 3)),
+        state_table(env_y_val, size(EnvYSize), grid(0, MaxAtom))
     ],
     Wires = [
         state_wire(fail,       grid(0, 1)),
@@ -204,7 +293,10 @@ cir_step_decls(H, R, CodeLen, MaxImm, decls(Tables, Wires)) :-
         state_wire(struct_ptr, grid(0, H)),
         state_wire(mode_read,  grid(0, 1)),
         state_wire(p,          grid(0, CodeLen)),
-        state_wire(done,       grid(0, 1))
+        state_wire(done,       grid(0, 1)),
+        state_wire(cp,         grid(0, CodeLen)),
+        state_wire(e,          grid(0, MaxEnv)),
+        state_wire(env_top,    grid(0, MaxEnv))
     ].
 
 cir_decl_table(decls(Tables, _), Name, Size, Grid) :-
@@ -715,15 +807,42 @@ cir_list_set([H|T], I, V, [H|T2]) :-
 % Lowerings
 % ---------------------------------------------------------------------------
 
-%% Config shared by put/get/unify lowerings.
-%% config{decls:Decls, deref_k:K}
+%% Config shared by put/get/unify/control lowerings.
+%% config{decls, deref_k, heap_size, reg_size, max_env, max_y, code_len}
 
 cir_default_config(H, R, Config) :-
     cir_default_decls(H, R, Decls),
-    Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R}.
+    Config = config{decls: Decls, deref_k: 8, heap_size: H, reg_size: R,
+                    xreg_size: R, max_env: 1, max_y: 1, code_len: 1}.
+
+%% Fill control-flow fields from decls when missing (step machines).
+cir_config_with_control(Config0, Config) :-
+    Decls = Config0.decls,
+    (   get_dict(max_env, Config0, MaxEnv0)
+    ->  MaxEnv = MaxEnv0
+    ;   ( cir_decl_table(Decls, env_ce, MaxEnv, _) -> true ; MaxEnv = 1 )
+    ),
+    (   get_dict(max_y, Config0, MaxY0)
+    ->  MaxY = MaxY0
+    ;   (   cir_decl_table(Decls, env_y_tag, EnvYSize, _),
+            MaxY is max(1, EnvYSize // max(1, MaxEnv))
+        ->  true
+        ;   MaxY = 1
+        )
+    ),
+    (   get_dict(xreg_size, Config0, RX0)
+    ->  RX = RX0
+    ;   ( cir_decl_table(Decls, xreg_tag, RX, _) -> true ; RX = Config0.reg_size )
+    ),
+    (   get_dict(code_len, Config0, CodeLen0)
+    ->  CodeLen = CodeLen0
+    ;   ( cir_decl_table(Decls, code_op, CodeLen, _) -> true ; CodeLen = 1 )
+    ),
+    Config = Config0.put(_{max_env: MaxEnv, max_y: MaxY, xreg_size: RX,
+                           code_len: CodeLen}).
 
 %% cir_check_reg(+Reg, +Config) is det.
-%  Static register operands must lie in [0, reg_size).
+%  Static X/A register operands must lie in [0, reg_size).
 cir_check_reg(Reg, Config) :-
     R = Config.reg_size,
     (   integer(Reg), Reg >= 0, Reg < R
@@ -825,6 +944,164 @@ cir_lower_deref_unroll_gated(K, AddrIn, AddrOut, Active, Pref0, Ops) :-
     cir_lower_deref_unroll_gated(K1, AddrNext, AddrOut, Active, Pref0, Rest),
     append(Step, Rest, Ops).
 
+%% ------------------------------------------------------------------
+%% Register read/write with X/A vs Y class encoded in the operand.
+%% YBase.. : Y registers; below YBase : X/A. Y access with no frame
+%% (e >= env_top) raises incomplete with no state change when Live.
+%% ------------------------------------------------------------------
+
+cir_lower_reg_read_w(EncW, Active, Config0, TagOut, ValOut, Ops) :-
+    cir_config_with_control(Config0, Config),
+    (   cir_decl_table(Config.decls, xreg_tag, _, _)
+    ->  cir_lower_reg_read_axy(EncW, Active, Config, TagOut, ValOut, Ops)
+    ;   cir_lower_reg_read_a_only(EncW, Active, TagOut, ValOut, Ops)
+    ).
+
+cir_lower_reg_read_a_only(EncW, Active, TagOut, ValOut, Ops) :-
+    cir_fresh_prefix(rra_, Pref),
+    atom_concat(Pref, '_se', SafeEnc),
+    Ops = [
+        select(SafeEnc, Active, EncW, 0),
+        index_read(TagOut, reg_tag, SafeEnc),
+        index_read(ValOut, reg_val, SafeEnc)
+    ].
+
+cir_lower_reg_read_axy(EncW, Active, Config, TagOut, ValOut, Ops) :-
+    cir_reg_x_base(XBase),
+    cir_reg_y_base(YBase),
+    MaxY = Config.max_y,
+    MaxEnv = Config.max_env,
+    cir_fresh_prefix(rr_, Pref),
+    atom_concat(Pref, '_se', SafeEnc),
+    atom_concat(Pref, '_isy', IsY),
+    atom_concat(Pref, '_isx0', IsX0),
+    atom_concat(Pref, '_isx', IsX),
+    atom_concat(Pref, '_isa', IsA),
+    atom_concat(Pref, '_xi', Xi),
+    atom_concat(Pref, '_yi', Yi),
+    atom_concat(Pref, '_sxi', SafeXi),
+    atom_concat(Pref, '_syi', SafeYi),
+    atom_concat(Pref, '_sai', SafeAi),
+    atom_concat(Pref, '_has', HasFrame),
+    atom_concat(Pref, '_doy', DoY),
+    atom_concat(Pref, '_dox', DoX),
+    atom_concat(Pref, '_doa', DoA),
+    atom_concat(Pref, '_live', Live),
+    atom_concat(Pref, '_inc', Inc),
+    atom_concat(Pref, '_se_e', SafeE),
+    atom_concat(Pref, '_yidx', YIdx),
+    atom_concat(Pref, '_syi2', SafeYIdx),
+    atom_concat(Pref, '_at', AT),
+    atom_concat(Pref, '_av', AV),
+    atom_concat(Pref, '_xt', XT),
+    atom_concat(Pref, '_xv', XV),
+    atom_concat(Pref, '_yt', YT),
+    atom_concat(Pref, '_yv', YV),
+    atom_concat(Pref, '_t_ax', TAX),
+    atom_concat(Pref, '_v_ax', VAX),
+    Ops = [
+        select(SafeEnc, Active, EncW, 0),
+        boolean(IsY, ge(SafeEnc, YBase)),
+        boolean(IsX0, ge(SafeEnc, XBase)),
+        boolean(IsX, and(IsX0, not(IsY))),
+        boolean(IsA, not(IsX0)),
+        affine(Xi, 0, [1 * SafeEnc, -1 * XBase]),
+        affine(Yi, 0, [1 * SafeEnc, -1 * YBase]),
+        select(SafeXi, IsX, Xi, 0),
+        select(SafeYi, IsY, Yi, 0),
+        select(SafeAi, IsA, SafeEnc, 0),
+        boolean(HasFrame, and(IsY, and(lt(e, env_top), lt(e, MaxEnv)))),
+        boolean(Live, and(Active, and(not(fail), not(incomplete)))),
+        boolean(DoY, and(Live, HasFrame)),
+        boolean(DoX, and(Active, IsX)),
+        boolean(DoA, and(Active, IsA)),
+        boolean(Inc, or(incomplete, and(Live, and(IsY, not(HasFrame))))),
+        affine(incomplete, 0, [1 * Inc]),
+        select(SafeE, DoY, e, 0),
+        affine(YIdx, 0, [MaxY * SafeE, 1 * SafeYi]),
+        select(SafeYIdx, DoY, YIdx, 0),
+        index_read(AT, reg_tag, SafeAi),
+        index_read(AV, reg_val, SafeAi),
+        index_read(XT, xreg_tag, SafeXi),
+        index_read(XV, xreg_val, SafeXi),
+        index_read(YT, env_y_tag, SafeYIdx),
+        index_read(YV, env_y_val, SafeYIdx),
+        select(TAX, IsX, XT, AT),
+        select(VAX, IsX, XV, AV),
+        select(TagOut, IsY, YT, TAX),
+        select(ValOut, IsY, YV, VAX)
+    ].
+
+%% Write TagW/ValW to register EncW when Enable is true. Enable should
+%% already include Active/Live. Y with no frame → incomplete, no write.
+cir_lower_reg_write_w(EncW, TagW, ValW, Enable, Config0, Ops) :-
+    cir_config_with_control(Config0, Config),
+    (   cir_decl_table(Config.decls, xreg_tag, _, _)
+    ->  cir_lower_reg_write_axy(EncW, TagW, ValW, Enable, Config, Ops)
+    ;   cir_lower_reg_write_a_only(EncW, TagW, ValW, Enable, Ops)
+    ).
+
+cir_lower_reg_write_a_only(EncW, TagW, ValW, Enable, Ops) :-
+    cir_fresh_prefix(rwa_, Pref),
+    atom_concat(Pref, '_se', SafeEnc),
+    Ops = [
+        select(SafeEnc, Enable, EncW, 0),
+        table_write(reg_tag, SafeEnc, TagW, Enable),
+        table_write(reg_val, SafeEnc, ValW, Enable)
+    ].
+
+cir_lower_reg_write_axy(EncW, TagW, ValW, Enable, Config, Ops) :-
+    cir_reg_x_base(XBase),
+    cir_reg_y_base(YBase),
+    MaxY = Config.max_y,
+    MaxEnv = Config.max_env,
+    cir_fresh_prefix(rw_, Pref),
+    atom_concat(Pref, '_se', SafeEnc),
+    atom_concat(Pref, '_isy', IsY),
+    atom_concat(Pref, '_isx0', IsX0),
+    atom_concat(Pref, '_isx', IsX),
+    atom_concat(Pref, '_isa', IsA),
+    atom_concat(Pref, '_xi', Xi),
+    atom_concat(Pref, '_yi', Yi),
+    atom_concat(Pref, '_sxi', SafeXi),
+    atom_concat(Pref, '_syi', SafeYi),
+    atom_concat(Pref, '_sai', SafeAi),
+    atom_concat(Pref, '_has', HasFrame),
+    atom_concat(Pref, '_doy', DoY),
+    atom_concat(Pref, '_dox', DoX),
+    atom_concat(Pref, '_doa', DoA),
+    atom_concat(Pref, '_inc', Inc),
+    atom_concat(Pref, '_se_e', SafeE),
+    atom_concat(Pref, '_yidx', YIdx),
+    atom_concat(Pref, '_syi2', SafeYIdx),
+    Ops = [
+        select(SafeEnc, Enable, EncW, 0),
+        boolean(IsY, ge(SafeEnc, YBase)),
+        boolean(IsX0, ge(SafeEnc, XBase)),
+        boolean(IsX, and(IsX0, not(IsY))),
+        boolean(IsA, not(IsX0)),
+        affine(Xi, 0, [1 * SafeEnc, -1 * XBase]),
+        affine(Yi, 0, [1 * SafeEnc, -1 * YBase]),
+        select(SafeXi, IsX, Xi, 0),
+        select(SafeYi, IsY, Yi, 0),
+        select(SafeAi, IsA, SafeEnc, 0),
+        boolean(HasFrame, and(IsY, and(lt(e, env_top), lt(e, MaxEnv)))),
+        boolean(DoY, and(Enable, HasFrame)),
+        boolean(DoX, and(Enable, IsX)),
+        boolean(DoA, and(Enable, IsA)),
+        boolean(Inc, or(incomplete, and(Enable, and(IsY, not(HasFrame))))),
+        affine(incomplete, 0, [1 * Inc]),
+        select(SafeE, DoY, e, 0),
+        affine(YIdx, 0, [MaxY * SafeE, 1 * SafeYi]),
+        select(SafeYIdx, DoY, YIdx, 0),
+        table_write(reg_tag, SafeAi, TagW, DoA),
+        table_write(reg_val, SafeAi, ValW, DoA),
+        table_write(xreg_tag, SafeXi, TagW, DoX),
+        table_write(xreg_val, SafeXi, ValW, DoX),
+        table_write(env_y_tag, SafeYIdx, TagW, DoY),
+        table_write(env_y_val, SafeYIdx, ValW, DoY)
+    ].
+
 %% put_variable(Xn, Ai): allocate unbound REF cell at heap_top, point both
 %% registers at it, advance heap_top. Out-of-capacity → incomplete.
 %% Absorbing halt: no mutations / status flips when fail or incomplete set.
@@ -833,7 +1110,8 @@ cir_lower_put_variable(Xn, Ai, Config, Ops) :-
     cir_check_reg(Ai, Config),
     cir_lower_put_variable_w(Xn, Ai, 1, Config, Ops).
 
-cir_lower_put_variable_w(XnW, AiW, Active, Config, Ops) :-
+cir_lower_put_variable_w(XnW, AiW, Active, Config0, Ops) :-
+    cir_config_with_control(Config0, Config),
     H = Config.heap_size,
     cir_fresh_prefix(pv_, Pref),
     atom_concat(Pref, '_ht', HT),
@@ -841,25 +1119,100 @@ cir_lower_put_variable_w(XnW, AiW, Active, Config, Ops) :-
     atom_concat(Pref, '_live', Live),
     atom_concat(Pref, '_do', Do),
     atom_concat(Pref, '_inc', Inc),
-    atom_concat(Pref, '_sx', SafeXn),
-    atom_concat(Pref, '_sa', SafeAi),
-    Ops = [
-        select(SafeXn, Active, XnW, 0),
-        select(SafeAi, Active, AiW, 0),
-        affine(HT, 0, [1 * heap_top]),
-        boolean(CapOk, lt(HT, H)),
-        boolean(Live, and(Active, and(not(fail), not(incomplete)))),
-        boolean(Do, and(CapOk, Live)),
-        boolean(Inc, or(incomplete, and(Live, not(CapOk)))),
-        affine(incomplete, 0, [1 * Inc]),
-        table_write(heap_tag, HT, 0, Do),
-        table_write(heap_val, HT, HT, Do),
-        table_write(reg_tag, SafeXn, 0, Do),
-        table_write(reg_val, SafeXn, HT, Do),
-        table_write(reg_tag, SafeAi, 0, Do),
-        table_write(reg_val, SafeAi, HT, Do),
-        affine(heap_top, 0, [1 * HT, 1 * Do])
-    ].
+    (   cir_decl_table(Config.decls, env_y_tag, _, _)
+    ->  MaxEnv = Config.max_env,
+        cir_reg_y_base(YBase),
+        atom_concat(Pref, '_isy1', IsY1),
+        atom_concat(Pref, '_isy2', IsY2),
+        atom_concat(Pref, '_need', NeedF),
+        atom_concat(Pref, '_has', HasF),
+        atom_concat(Pref, '_fok', FrameOk),
+        Head = [
+            affine(HT, 0, [1 * heap_top]),
+            boolean(CapOk, lt(HT, H)),
+            boolean(Live, and(Active, and(not(fail), not(incomplete)))),
+            boolean(IsY1, ge(XnW, YBase)),
+            boolean(IsY2, ge(AiW, YBase)),
+            boolean(NeedF, or(IsY1, IsY2)),
+            boolean(HasF, and(lt(e, env_top), lt(e, MaxEnv))),
+            boolean(FrameOk, or(not(NeedF), HasF)),
+            boolean(Do, and(CapOk, and(Live, FrameOk))),
+            boolean(Inc, or(incomplete, and(Live, not(and(CapOk, FrameOk))))),
+            affine(incomplete, 0, [1 * Inc]),
+            table_write(heap_tag, HT, 0, Do),
+            table_write(heap_val, HT, HT, Do)
+        ]
+    ;   Head = [
+            affine(HT, 0, [1 * heap_top]),
+            boolean(CapOk, lt(HT, H)),
+            boolean(Live, and(Active, and(not(fail), not(incomplete)))),
+            boolean(Do, and(CapOk, Live)),
+            boolean(Inc, or(incomplete, and(Live, not(CapOk)))),
+            affine(incomplete, 0, [1 * Inc]),
+            table_write(heap_tag, HT, 0, Do),
+            table_write(heap_val, HT, HT, Do)
+        ]
+    ),
+    cir_lower_reg_write_w(XnW, 0, HT, Do, Config, OpsX),
+    cir_lower_reg_write_w(AiW, 0, HT, Do, Config, OpsA),
+    Tail = [affine(heap_top, 0, [1 * HT, 1 * Do])],
+    append([Head, OpsX, OpsA, Tail], Ops).
+
+%% put_value(Src, Dst): copy register Src into Dst (put_unsafe_value ≡ this).
+cir_lower_put_value_w(SrcW, DstW, Active, Config0, Ops) :-
+    cir_config_with_control(Config0, Config),
+    cir_fresh_prefix(pu_, Pref),
+    atom_concat(Pref, '_live', Live),
+    atom_concat(Pref, '_tag', Tag),
+    atom_concat(Pref, '_val', Val),
+    LiveOp = [boolean(Live, and(Active, and(not(fail), not(incomplete))))],
+    cir_lower_reg_read_w(SrcW, Active, Config, Tag, Val, OpsR),
+    cir_lower_reg_write_w(DstW, Tag, Val, Live, Config, OpsW),
+    append([LiveOp, OpsR, OpsW], Ops).
+
+%% put_constant(C, Ai): allocate CON cell on the heap, point Ai at it.
+cir_lower_put_constant_w(ConstW, AiW, Active, Config0, Ops) :-
+    cir_config_with_control(Config0, Config),
+    H = Config.heap_size,
+    cir_fresh_prefix(pc_, Pref),
+    atom_concat(Pref, '_ht', HT),
+    atom_concat(Pref, '_cap', CapOk),
+    atom_concat(Pref, '_live', Live),
+    atom_concat(Pref, '_do', Do),
+    atom_concat(Pref, '_inc', Inc),
+    (   cir_decl_table(Config.decls, env_y_tag, _, _)
+    ->  MaxEnv = Config.max_env,
+        cir_reg_y_base(YBase),
+        atom_concat(Pref, '_isy', IsY),
+        atom_concat(Pref, '_has', HasF),
+        atom_concat(Pref, '_fok', FrameOk),
+        Head = [
+            affine(HT, 0, [1 * heap_top]),
+            boolean(CapOk, lt(HT, H)),
+            boolean(Live, and(Active, and(not(fail), not(incomplete)))),
+            boolean(IsY, ge(AiW, YBase)),
+            boolean(HasF, and(lt(e, env_top), lt(e, MaxEnv))),
+            boolean(FrameOk, or(not(IsY), HasF)),
+            boolean(Do, and(CapOk, and(Live, FrameOk))),
+            boolean(Inc, or(incomplete, and(Live, not(and(CapOk, FrameOk))))),
+            affine(incomplete, 0, [1 * Inc]),
+            table_write(heap_tag, HT, 1, Do),
+            table_write(heap_val, HT, ConstW, Do)
+        ]
+    ;   Head = [
+            affine(HT, 0, [1 * heap_top]),
+            boolean(CapOk, lt(HT, H)),
+            boolean(Live, and(Active, and(not(fail), not(incomplete)))),
+            boolean(Do, and(CapOk, Live)),
+            boolean(Inc, or(incomplete, and(Live, not(CapOk)))),
+            affine(incomplete, 0, [1 * Inc]),
+            table_write(heap_tag, HT, 1, Do),
+            table_write(heap_val, HT, ConstW, Do)
+        ]
+    ),
+    cir_lower_reg_write_w(AiW, 0, HT, Do, Config, OpsR),
+    Tail = [affine(heap_top, 0, [1 * HT, 1 * Do])],
+    append([Head, OpsR, Tail], Ops).
 
 %% get_constant(C, Ai): deref register address, bind if unbound REF,
 %% match if CON, else fail. Incomplete if deref incomplete / OOR.
@@ -868,13 +1221,15 @@ cir_lower_get_constant(ConstId, Ai, Config, Ops) :-
     cir_check_reg(Ai, Config),
     cir_lower_get_constant_w(ConstId, Ai, 1, Config, Ops).
 
-cir_lower_get_constant_w(ConstW, AiW, Active, Config, Ops) :-
+cir_lower_get_constant_w(ConstW, AiW, Active, Config0, Ops) :-
+    cir_config_with_control(Config0, Config),
     K = Config.deref_k,
     cir_fresh_prefix(gc_, Pref),
     atom_concat(Pref, '_start', Start),
     atom_concat(Pref, '_addr', Addr),
     atom_concat(Pref, '_tag', Tag),
     atom_concat(Pref, '_val', Val),
+    atom_concat(Pref, '_rt', RTag),
     atom_concat(Pref, '_isunb', IsUnbound),
     atom_concat(Pref, '_iscon', IsCon),
     atom_concat(Pref, '_match', Match),
@@ -883,13 +1238,9 @@ cir_lower_get_constant_w(ConstW, AiW, Active, Config, Ops) :-
     atom_concat(Pref, '_ok', Ok),
     atom_concat(Pref, '_notok', NotOk),
     atom_concat(Pref, '_fail2', Fail2),
-    atom_concat(Pref, '_sa', SafeAi),
     atom_concat(Pref, '_safe_addr', SafeAddr),
+    cir_lower_reg_read_w(AiW, Active, Config, RTag, Start, OpsR),
     cir_lower_deref(K, Start, Addr, Active, DerefOps),
-    Prefix = [
-        select(SafeAi, Active, AiW, 0),
-        index_read(Start, reg_val, SafeAi)
-    ],
     Suffix = [
         select(SafeAddr, Active, Addr, 0),
         index_read(Tag, heap_tag, SafeAddr),
@@ -906,32 +1257,24 @@ cir_lower_get_constant_w(ConstW, AiW, Active, Config, Ops) :-
         boolean(Fail2, or(fail, and(NotOk, Live))),
         affine(fail, 0, [1 * Fail2])
     ],
-    append(Prefix, DerefOps, Mid),
-    append(Mid, Suffix, Ops).
+    append([OpsR, DerefOps, Suffix], Ops).
 
-%% get_variable(Xn, Ai): copy (reg_tag[Ai], reg_val[Ai]) into Xn.
+%% get_variable(Xn, Ai): copy register Ai into Xn (X or Y encodings).
 cir_lower_get_variable(Xn, Ai, Config, Ops) :-
     cir_check_reg(Xn, Config),
     cir_check_reg(Ai, Config),
     cir_lower_get_variable_w(Xn, Ai, 1, Config, Ops).
 
-cir_lower_get_variable_w(XnW, AiW, Active, Config, Ops) :-
-    _ = Config, % size used only for validation at encode time
+cir_lower_get_variable_w(XnW, AiW, Active, Config0, Ops) :-
+    cir_config_with_control(Config0, Config),
     cir_fresh_prefix(gv_, Pref),
-    atom_concat(Pref, '_sx', SafeXn),
-    atom_concat(Pref, '_sa', SafeAi),
     atom_concat(Pref, '_tag', Tag),
     atom_concat(Pref, '_val', Val),
     atom_concat(Pref, '_live', Live),
-    Ops = [
-        select(SafeXn, Active, XnW, 0),
-        select(SafeAi, Active, AiW, 0),
-        boolean(Live, and(Active, and(not(fail), not(incomplete)))),
-        index_read(Tag, reg_tag, SafeAi),
-        index_read(Val, reg_val, SafeAi),
-        table_write(reg_tag, SafeXn, Tag, Live),
-        table_write(reg_val, SafeXn, Val, Live)
-    ].
+    cir_lower_reg_read_w(AiW, Active, Config, Tag, Val, OpsR),
+    LiveOp = [boolean(Live, and(Active, and(not(fail), not(incomplete))))],
+    cir_lower_reg_write_w(XnW, Tag, Val, Live, Config, OpsW),
+    append([OpsR, LiveOp, OpsW], Ops).
 
 %% get_value(Xn, Ai): unify heap cells pointed to by reg_val[Xn] and
 %% reg_val[Ai] (same deref/bind/alias/compare rules as unify_value,
@@ -942,27 +1285,22 @@ cir_lower_get_value(Xn, Ai, Config, Ops) :-
     cir_check_reg(Ai, Config),
     cir_lower_get_value_w(Xn, Ai, 1, Config, Ops).
 
-cir_lower_get_value_w(XnW, AiW, Active, Config, Ops) :-
+cir_lower_get_value_w(XnW, AiW, Active, Config0, Ops) :-
+    cir_config_with_control(Config0, Config),
     K = Config.deref_k,
     cir_fresh_prefix(gue_, Pref),
-    atom_concat(Pref, '_sx', SafeXn),
-    atom_concat(Pref, '_sa', SafeAi),
+    atom_concat(Pref, '_t1', T1u),
+    atom_concat(Pref, '_t2', T2u),
     atom_concat(Pref, '_a1', A1),
     atom_concat(Pref, '_a2', A2),
     atom_concat(Pref, '_d1', D1),
     atom_concat(Pref, '_d2', D2),
+    cir_lower_reg_read_w(XnW, Active, Config, T1u, A1, OpsR1),
+    cir_lower_reg_read_w(AiW, Active, Config, T2u, A2, OpsR2),
     cir_lower_deref(K, A1, D1, Active, Deref1),
     cir_lower_deref(K, A2, D2, Active, Deref2),
     cir_lower_unify_cells(Pref, D1, D2, Active, _LiveInUnused, no_struct_adv, UnifyOps),
-    Prefix = [
-        select(SafeXn, Active, XnW, 0),
-        select(SafeAi, Active, AiW, 0),
-        index_read(A1, reg_val, SafeXn),
-        index_read(A2, reg_val, SafeAi)
-    ],
-    append(Prefix, Deref1, M1),
-    append(M1, Deref2, M2),
-    append(M2, UnifyOps, Ops).
+    append([OpsR1, OpsR2, Deref1, Deref2, UnifyOps], Ops).
 
 %% unify_value(Vn): unify register Vn's heap cell with heap[struct_ptr],
 %% then advance struct_ptr on non-halted non-incomplete outcomes.
@@ -975,30 +1313,28 @@ cir_lower_unify_value(Vn, Config, Ops) :-
     cir_check_reg(Vn, Config),
     cir_lower_unify_value_w(Vn, 1, Config, Ops).
 
-cir_lower_unify_value_w(VnW, Active, Config, Ops) :-
+cir_lower_unify_value_w(VnW, Active, Config0, Ops) :-
+    cir_config_with_control(Config0, Config),
     K = Config.deref_k,
     cir_fresh_prefix(uv_, Pref),
     atom_concat(Pref, '_s', S0),
-    atom_concat(Pref, '_sv', SafeVn),
+    atom_concat(Pref, '_rt', RTag),
     atom_concat(Pref, '_a_reg', AReg),
     atom_concat(Pref, '_a_heap', AHeap),
     atom_concat(Pref, '_d1', D1),
     atom_concat(Pref, '_d2', D2),
     atom_concat(Pref, '_live_in', LiveIn),
+    cir_lower_reg_read_w(VnW, Active, Config, RTag, AReg, OpsR),
     cir_lower_deref(K, AReg, D1, Active, Deref1),
     cir_lower_deref(K, AHeap, D2, Active, Deref2),
     cir_lower_unify_cells(Pref, D1, D2, Active, LiveIn, struct_adv(S0), UnifyOps),
     Prefix = [
         boolean(LiveIn, and(Active, and(not(fail), not(incomplete)))),
-        select(SafeVn, Active, VnW, 0),
         affine(S0, 0, [1 * struct_ptr]),
-        index_read(AReg, reg_val, SafeVn),
         % Sanitize struct_ptr for inactive branches (S may equal H).
         select(AHeap, Active, S0, 0)
     ],
-    append(Prefix, Deref1, M1),
-    append(M1, Deref2, M2),
-    append(M2, UnifyOps, Ops).
+    append([OpsR, Prefix, Deref1, Deref2, UnifyOps], Ops).
 
 %% Shared unify of two already-dereferenced heap addresses D1 and D2.
 %% AdvMode = no_struct_adv | struct_adv(S0Wire).
@@ -1069,16 +1405,131 @@ cir_lower_unify_cells(Pref, D1, D2, Active, LiveIn, AdvMode, Ops) :-
     ;   Ops = Core
     ).
 
-%% proceed: set done = 1 (absorbing). Status remains ok unless already halted.
+%% proceed: P := cp; if cp is the CodeLen sentinel, set done = 1.
+%% Legacy M1 machines without a cp wire still treat Active as done := 1.
 cir_lower_proceed(Ops) :-
-    cir_lower_proceed_w(1, Ops).
+    cir_lower_proceed_w(1, config{code_len: 0}, Ops).
 
-cir_lower_proceed_w(Active, Ops) :-
+cir_lower_proceed_w(Active, Config0, Ops) :-
     cir_fresh_prefix(pr_, Pref),
     atom_concat(Pref, '_d', Done2),
+    atom_concat(Pref, '_at', AtSent),
+    atom_concat(Pref, '_dod', DoDone),
+    (   get_dict(decls, Config0, Decls),
+        cir_decl_wire(Decls, cp, _)
+    ->  cir_config_with_control(Config0, Config),
+        CodeLen = Config.code_len,
+        Ops = [
+            boolean(AtSent, eq(cp, CodeLen)),
+            boolean(DoDone, and(Active, AtSent)),
+            boolean(Done2, or(done, DoDone)),
+            affine(done, 0, [1 * Done2]),
+            select(p, Active, cp, p)
+        ]
+    ;   % M1 / no-cp layout: Active latch of done (legacy proceed).
+        Ops = [
+            boolean(Done2, or(done, Active)),
+            affine(done, 0, [1 * Done2])
+        ]
+    ).
+
+%% call(Entry): cp := P+1, P := Entry (arity operand ignored).
+cir_lower_call_w(EntryW, Active, Config0, Ops) :-
+    cir_config_with_control(Config0, Config),
+    CodeLen = Config.code_len,
+    cir_fresh_prefix(cl_, Pref),
+    atom_concat(Pref, '_live', Live),
+    atom_concat(Pref, '_ret', Ret),
+    atom_concat(Pref, '_ok', RetOk),
+    atom_concat(Pref, '_entok', EntOk),
+    atom_concat(Pref, '_do', Do),
+    atom_concat(Pref, '_inc', Inc),
+    atom_concat(Pref, '_se', SafeE),
     Ops = [
-        boolean(Done2, or(done, Active)),
-        affine(done, 0, [1 * Done2])
+        boolean(Live, and(Active, and(not(fail), not(incomplete)))),
+        affine(Ret, 1, [1 * p]),
+        boolean(RetOk, le(Ret, CodeLen)),
+        boolean(EntOk, and(ge(EntryW, 0), lt(EntryW, CodeLen))),
+        boolean(Do, and(Live, and(RetOk, EntOk))),
+        boolean(Inc, or(incomplete, and(Live, not(and(RetOk, EntOk))))),
+        affine(incomplete, 0, [1 * Inc]),
+        select(SafeE, Do, EntryW, p),
+        select(cp, Do, Ret, cp),
+        select(p, Do, SafeE, p)
+    ].
+
+%% execute(Entry): P := Entry, cp unchanged (tail call).
+cir_lower_execute_w(EntryW, Active, Config0, Ops) :-
+    cir_config_with_control(Config0, Config),
+    CodeLen = Config.code_len,
+    cir_fresh_prefix(ex_, Pref),
+    atom_concat(Pref, '_live', Live),
+    atom_concat(Pref, '_entok', EntOk),
+    atom_concat(Pref, '_do', Do),
+    atom_concat(Pref, '_inc', Inc),
+    Ops = [
+        boolean(Live, and(Active, and(not(fail), not(incomplete)))),
+        boolean(EntOk, and(ge(EntryW, 0), lt(EntryW, CodeLen))),
+        boolean(Do, and(Live, EntOk)),
+        boolean(Inc, or(incomplete, and(Live, not(EntOk)))),
+        affine(incomplete, 0, [1 * Inc]),
+        select(p, Do, EntryW, p)
+    ].
+
+%% allocate: push frame CE:=E, CP:=cp; E:=frame; env_top++. Overflow → incomplete.
+cir_lower_allocate_w(Active, Config0, Ops) :-
+    cir_config_with_control(Config0, Config),
+    MaxEnv = Config.max_env,
+    cir_fresh_prefix(al_, Pref),
+    atom_concat(Pref, '_live', Live),
+    atom_concat(Pref, '_cap', CapOk),
+    atom_concat(Pref, '_do', Do),
+    atom_concat(Pref, '_inc', Inc),
+    atom_concat(Pref, '_top', Top),
+    atom_concat(Pref, '_stop', SafeTop),
+    Ops = [
+        boolean(Live, and(Active, and(not(fail), not(incomplete)))),
+        affine(Top, 0, [1 * env_top]),
+        boolean(CapOk, lt(Top, MaxEnv)),
+        boolean(Do, and(Live, CapOk)),
+        boolean(Inc, or(incomplete, and(Live, not(CapOk)))),
+        affine(incomplete, 0, [1 * Inc]),
+        select(SafeTop, Do, Top, 0),
+        table_write(env_ce, SafeTop, e, Do),
+        table_write(env_cp, SafeTop, cp, Do),
+        select(e, Do, Top, e),
+        affine(env_top, 0, [1 * Top, 1 * Do])
+    ].
+
+%% deallocate: cp:=saved CP, E:=CE; trim env_top. No frame → incomplete.
+%% Inactive branches mask E so a bad E never index_reads the stack.
+cir_lower_deallocate_w(Active, Config0, Ops) :-
+    cir_config_with_control(Config0, Config),
+    MaxEnv = Config.max_env,
+    cir_fresh_prefix(dl_, Pref),
+    atom_concat(Pref, '_live', Live),
+    atom_concat(Pref, '_has', HasFrame),
+    atom_concat(Pref, '_do', Do),
+    atom_concat(Pref, '_inc', Inc),
+    atom_concat(Pref, '_olde', OldE),
+    atom_concat(Pref, '_mask', MaskE),
+    atom_concat(Pref, '_se', SafeE),
+    atom_concat(Pref, '_ce', CE),
+    atom_concat(Pref, '_scp', SCP),
+    Ops = [
+        boolean(Live, and(Active, and(not(fail), not(incomplete)))),
+        affine(OldE, 0, [1 * e]),
+        boolean(HasFrame, and(lt(OldE, env_top), lt(OldE, MaxEnv))),
+        boolean(Do, and(Live, HasFrame)),
+        boolean(Inc, or(incomplete, and(Live, not(HasFrame)))),
+        affine(incomplete, 0, [1 * Inc]),
+        boolean(MaskE, and(Active, HasFrame)),
+        select(SafeE, MaskE, OldE, 0),
+        index_read(CE, env_ce, SafeE),
+        index_read(SCP, env_cp, SafeE),
+        select(cp, Do, SCP, cp),
+        select(e, Do, CE, e),
+        select(env_top, Do, OldE, env_top)
     ].
 
 % ---------------------------------------------------------------------------
@@ -1167,7 +1618,8 @@ cir_state_config(State0, Config) :-
     cir_decl_table(Decls, heap_tag, H, _),
     cir_decl_table(Decls, reg_tag, R, _),
     cir_state_deref_k(State0, K),
-    Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: R}.
+    Config0 = config{decls: Decls, deref_k: K, heap_size: H, reg_size: R},
+    cir_config_with_control(Config0, Config).
 
 cir_run_put_variable(Xn, Ai, State0, State, Status) :-
     (   cir_absorbing_halt(State0, State, Status)
@@ -1217,9 +1669,9 @@ cir_run_get_value(Xn, Ai, State0, State, Status) :-
 cir_run_proceed(State0, State, Status) :-
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
-    ;   cir_state_decls(State0, Decls),
-        cir_lower_proceed(Ops),
-        cir_eval(Decls, Ops, State0, State),
+    ;   cir_state_config(State0, Config),
+        cir_lower_proceed_w(1, Config, Ops),
+        cir_eval(Config.decls, Ops, State0, State),
         cir_get_status(State, Status)
     ).
 
@@ -1229,10 +1681,13 @@ cir_run_proceed(State0, State, Status) :-
 
 %% cir_lower_step(+Config, +CodeLen, -Ops) is det.
 %  One WAM step: LiveIn → check P → fetch opcode/operands → Active-gated
-%  instruction branches → advance P when the step stayed live and did not
-%  become incomplete or done (fail still advances P).
-cir_lower_step(Config, CodeLen, Ops) :-
+%  instruction branches → advance P when the step stayed live, did not
+%  become incomplete/done, and did not transfer control (call/execute/
+%  proceed). Fail still advances P for non-transfer instructions.
+cir_lower_step(Config0, CodeLen, Ops) :-
     must_be(positive_integer, CodeLen),
+    Config1 = Config0.put(code_len, CodeLen),
+    cir_config_with_control(Config1, Config),
     cir_fresh_prefix(st_, Pref),
     atom_concat(Pref, '_live', LiveIn),
     atom_concat(Pref, '_pin', PInRange),
@@ -1249,15 +1704,31 @@ cir_lower_step(Config, CodeLen, Ops) :-
     atom_concat(Pref, '_apv', ActPV),
     atom_concat(Pref, '_auv', ActUV),
     atom_concat(Pref, '_apr', ActPR),
+    atom_concat(Pref, '_apc', ActPC),
+    atom_concat(Pref, '_apu', ActPU),
+    atom_concat(Pref, '_acl', ActCL),
+    atom_concat(Pref, '_aex', ActEX),
+    atom_concat(Pref, '_aal', ActAL),
+    atom_concat(Pref, '_adl', ActDL),
+    atom_concat(Pref, '_jump', Jumped),
     atom_concat(Pref, '_doadv', DoAdv),
-    atom_concat(Pref, '_p0', P0),
+    atom_concat(Pref, '_pentry', PEntry),
+    atom_concat(Pref, '_padv', PAdv),
+    atom_concat(Pref, '_pnext', PNext),
     cir_op_get_constant(OGC),
     cir_op_get_variable(OGV),
     cir_op_get_value(OGUE),
     cir_op_put_variable(OPV),
     cir_op_unify_value(OUV),
     cir_op_proceed(OPR),
+    cir_op_put_constant(OPC),
+    cir_op_put_value(OPU),
+    cir_op_call(OCL),
+    cir_op_execute(OEX),
+    cir_op_allocate(OAL),
+    cir_op_deallocate(ODL),
     Head = [
+        affine(PEntry, 0, [1 * p]),
         boolean(LiveIn, and(not(fail), and(not(incomplete), not(done)))),
         boolean(PInRange, and(ge(p, 0), lt(p, CodeLen))),
         boolean(DoFetch, and(LiveIn, PInRange)),
@@ -1273,22 +1744,35 @@ cir_lower_step(Config, CodeLen, Ops) :-
         boolean(ActGUE, and(DoFetch, eq(Op, OGUE))),
         boolean(ActPV, and(DoFetch, eq(Op, OPV))),
         boolean(ActUV, and(DoFetch, eq(Op, OUV))),
-        boolean(ActPR, and(DoFetch, eq(Op, OPR)))
+        boolean(ActPR, and(DoFetch, eq(Op, OPR))),
+        boolean(ActPC, and(DoFetch, eq(Op, OPC))),
+        boolean(ActPU, and(DoFetch, eq(Op, OPU))),
+        boolean(ActCL, and(DoFetch, eq(Op, OCL))),
+        boolean(ActEX, and(DoFetch, eq(Op, OEX))),
+        boolean(ActAL, and(DoFetch, eq(Op, OAL))),
+        boolean(ActDL, and(DoFetch, eq(Op, ODL)))
     ],
     cir_lower_get_constant_w(A1, A2, ActGC, Config, OpsGC),
     cir_lower_get_variable_w(A1, A2, ActGV, Config, OpsGV),
     cir_lower_get_value_w(A1, A2, ActGUE, Config, OpsGUE),
     cir_lower_put_variable_w(A1, A2, ActPV, Config, OpsPV),
     cir_lower_unify_value_w(A1, ActUV, Config, OpsUV),
-    cir_lower_proceed_w(ActPR, OpsPR),
+    cir_lower_proceed_w(ActPR, Config, OpsPR),
+    cir_lower_put_constant_w(A1, A2, ActPC, Config, OpsPC),
+    cir_lower_put_value_w(A1, A2, ActPU, Config, OpsPU),
+    cir_lower_call_w(A1, ActCL, Config, OpsCL),
+    cir_lower_execute_w(A1, ActEX, Config, OpsEX),
+    cir_lower_allocate_w(ActAL, Config, OpsAL),
+    cir_lower_deallocate_w(ActDL, Config, OpsDL),
     Tail = [
-        % Advance P when entry-live and the step did not become incomplete
-        % or done. New fail still advances (instruction completed).
-        affine(P0, 0, [1 * p]),
-        boolean(DoAdv, and(LiveIn, and(not(incomplete), not(done)))),
-        affine(p, 0, [1 * P0, 1 * DoAdv])
+        boolean(Jumped, or(ActCL, or(ActEX, ActPR))),
+        boolean(DoAdv, and(LiveIn, and(not(incomplete), and(not(done), not(Jumped))))),
+        affine(PAdv, 1, [1 * PEntry]),
+        select(PNext, DoAdv, PAdv, p),
+        affine(p, 0, [1 * PNext])
     ],
-    append([Head, OpsGC, OpsGV, OpsGUE, OpsPV, OpsUV, OpsPR, Tail], Ops).
+    append([Head, OpsGC, OpsGV, OpsGUE, OpsPV, OpsUV, OpsPR,
+            OpsPC, OpsPU, OpsCL, OpsEX, OpsAL, OpsDL, Tail], Ops).
 
 %% cir_run_step(+State0, -State, -Status) is det.
 %  Evaluate one step circuit against a state that already holds code_*
@@ -1459,11 +1943,47 @@ ref_wam_put_variable(Xn, Ai, State0, State, Status) :-
             Status = incomplete
         ;   cir_tag_ref(REF),
             ref_wam_set_cell(State0, heap, HT, REF, HT, S1),
-            ref_wam_set_reg(S1, Xn, REF, HT, S2),
-            ref_wam_set_reg(S2, Ai, REF, HT, S3),
-            HT1 is HT + 1,
-            cir_set_wire(S3, heap_top, HT1, State),
-            Status = ok
+            (   ref_wam_set_reg_enc(S1, Xn, REF, HT, S2),
+                ref_wam_set_reg_enc(S2, Ai, REF, HT, S3)
+            ->  HT1 is HT + 1,
+                cir_set_wire(S3, heap_top, HT1, State),
+                Status = ok
+            ;   cir_set_incomplete(State0, State),
+                Status = incomplete
+            )
+        )
+    ).
+
+ref_wam_put_value(Src, Dst, State0, State, Status) :-
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  true
+    ;   (   ref_wam_get_reg(State0, Src, Tag, Val, _),
+            ref_wam_set_reg_enc(State0, Dst, Tag, Val, State)
+        ->  Status = ok
+        ;   cir_set_incomplete(State0, State),
+            Status = incomplete
+        )
+    ).
+
+ref_wam_put_constant(ConstId, Ai, State0, State, Status) :-
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  true
+    ;   cir_get_wire(State0, heap_top, HT),
+        cir_get_table(State0, heap_tag, Tags),
+        length(Tags, Cap),
+        (   HT >= Cap
+        ->  cir_set_incomplete(State0, State),
+            Status = incomplete
+        ;   cir_tag_ref(REF),
+            cir_tag_con(CON),
+            ref_wam_set_cell(State0, heap, HT, CON, ConstId, S1),
+            (   ref_wam_set_reg_enc(S1, Ai, REF, HT, S2)
+            ->  HT1 is HT + 1,
+                cir_set_wire(S2, heap_top, HT1, State),
+                Status = ok
+            ;   cir_set_incomplete(State0, State),
+                Status = incomplete
+            )
         )
     ).
 
@@ -1476,25 +1996,28 @@ ref_wam_get_constant(ConstId, Ai, Config, State0, State, Status) :-
     cir_require_matching_deref_k(Config, State0),
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
-    ;   ref_wam_reg(State0, Ai, _RTag, Start),
-        K = Config.deref_k,
-        ref_wam_deref(K, State0, Start, _DerefState, result{addr: Addr, status: DStatus}),
-        (   DStatus == incomplete
-        ->  cir_set_incomplete(State0, State),
-            Status = incomplete
-        ;   ref_wam_cell(State0, heap, Addr, Tag, Val),
-            cir_tag_ref(REF),
-            cir_tag_con(CON),
-            (   Tag =:= REF, Val =:= Addr
-            ->  ref_wam_set_cell(State0, heap, Addr, CON, ConstId, State),
-                Status = ok
-            ;   Tag =:= CON, Val =:= ConstId
-            ->  State = State0,
-                Status = ok
-            ;   cir_set_wire(State0, fail, 1, S1),
-                State = S1.put(status, fail),
-                Status = fail
+    ;   (   ref_wam_get_reg(State0, Ai, _RTag, Start, _)
+        ->  K = Config.deref_k,
+            ref_wam_deref(K, State0, Start, _DerefState, result{addr: Addr, status: DStatus}),
+            (   DStatus == incomplete
+            ->  cir_set_incomplete(State0, State),
+                Status = incomplete
+            ;   ref_wam_cell(State0, heap, Addr, Tag, Val),
+                cir_tag_ref(REF),
+                cir_tag_con(CON),
+                (   Tag =:= REF, Val =:= Addr
+                ->  ref_wam_set_cell(State0, heap, Addr, CON, ConstId, State),
+                    Status = ok
+                ;   Tag =:= CON, Val =:= ConstId
+                ->  State = State0,
+                    Status = ok
+                ;   cir_set_wire(State0, fail, 1, S1),
+                    State = S1.put(status, fail),
+                    Status = fail
+                )
             )
+        ;   cir_set_incomplete(State0, State),
+            Status = incomplete
         )
     ).
 
@@ -1507,17 +2030,100 @@ ref_wam_unify_value(Vn, Config, State0, State, Status) :-
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
     ;   cir_get_wire(State0, struct_ptr, S),
-        ref_wam_reg(State0, Vn, _RT, AReg),
-        ref_wam_unify_addrs(Config, State0, AReg, S, advance_s(S), State, Status)
+        (   ref_wam_get_reg(State0, Vn, _RT, AReg, _)
+        ->  ref_wam_unify_addrs(Config, State0, AReg, S, advance_s(S), State, Status)
+        ;   cir_set_incomplete(State0, State),
+            Status = incomplete
+        )
     ).
 
-%% get_variable(Xn, Ai): copy register Ai into Xn.
+ref_wam_call(Entry, State0, State, Status) :-
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  true
+    ;   cir_state_config(State0, Config),
+        CodeLen = Config.code_len,
+        cir_get_wire(State0, p, P),
+        Ret is P + 1,
+        (   Ret =< CodeLen, Entry >= 0, Entry < CodeLen
+        ->  cir_set_wire(State0, cp, Ret, S1),
+            cir_set_wire(S1, p, Entry, State),
+            Status = ok
+        ;   cir_set_incomplete(State0, State),
+            Status = incomplete
+        )
+    ).
+
+ref_wam_execute(Entry, State0, State, Status) :-
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  true
+    ;   cir_state_config(State0, Config),
+        CodeLen = Config.code_len,
+        (   Entry >= 0, Entry < CodeLen
+        ->  cir_set_wire(State0, p, Entry, State),
+            Status = ok
+        ;   cir_set_incomplete(State0, State),
+            Status = incomplete
+        )
+    ).
+
+ref_wam_allocate(State0, State, Status) :-
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  true
+    ;   cir_state_config(State0, Config),
+        MaxEnv = Config.max_env,
+        cir_get_wire(State0, env_top, Top),
+        (   Top >= MaxEnv
+        ->  cir_set_incomplete(State0, State),
+            Status = incomplete
+        ;   cir_get_wire(State0, e, E),
+            cir_get_wire(State0, cp, CP),
+            cir_get_table(State0, env_ce, CEs0),
+            cir_get_table(State0, env_cp, CPs0),
+            cir_list_set(CEs0, Top, E, CEs),
+            cir_list_set(CPs0, Top, CP, CPs),
+            cir_set_table(State0, env_ce, CEs, S1),
+            cir_set_table(S1, env_cp, CPs, S2),
+            cir_set_wire(S2, e, Top, S3),
+            Top1 is Top + 1,
+            cir_set_wire(S3, env_top, Top1, State),
+            Status = ok
+        )
+    ).
+
+ref_wam_deallocate(State0, State, Status) :-
+    (   cir_absorbing_halt(State0, State, Status)
+    ->  true
+    ;   cir_state_config(State0, Config),
+        MaxEnv = Config.max_env,
+        cir_get_wire(State0, e, E),
+        cir_get_wire(State0, env_top, Top),
+        (   E < Top, E < MaxEnv
+        ->  cir_get_table(State0, env_ce, CEs),
+            cir_get_table(State0, env_cp, CPs),
+            nth0(E, CEs, CE),
+            nth0(E, CPs, SCP),
+            cir_set_wire(State0, cp, SCP, S1),
+            cir_set_wire(S1, e, CE, S2),
+            cir_set_wire(S2, env_top, E, State),
+            Status = ok
+        ;   cir_set_incomplete(State0, State),
+            Status = incomplete
+        )
+    ).
+
+%% get_variable(Xn, Ai): copy register Ai into Xn (X or Y encodings).
 ref_wam_get_variable(Xn, Ai, State0, State, Status) :-
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
-    ;   ref_wam_reg(State0, Ai, Tag, Val),
-        ref_wam_set_reg(State0, Xn, Tag, Val, State),
-        Status = ok
+    ;   (   ref_wam_get_reg(State0, Ai, Tag, Val, S1)
+        ->  (   ref_wam_set_reg_enc(S1, Xn, Tag, Val, State)
+            ->  Status = ok
+            ;   cir_set_incomplete(State0, State),
+                Status = incomplete
+            )
+        ;   cir_set_incomplete(State0, State),
+            Status = incomplete
+        )
     ).
 
 %% get_value(Xn, Ai): unify heap cells of reg Xn and reg Ai (no S advance).
@@ -1529,17 +2135,87 @@ ref_wam_get_value(Xn, Ai, Config, State0, State, Status) :-
     cir_require_matching_deref_k(Config, State0),
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
-    ;   ref_wam_reg(State0, Xn, _T1, A1),
-        ref_wam_reg(State0, Ai, _T2, A2),
-        ref_wam_unify_addrs(Config, State0, A1, A2, no_s, State, Status)
+    ;   (   ref_wam_get_reg(State0, Xn, _T1, A1, _),
+            ref_wam_get_reg(State0, Ai, _T2, A2, _)
+        ->  ref_wam_unify_addrs(Config, State0, A1, A2, no_s, State, Status)
+        ;   cir_set_incomplete(State0, State),
+            Status = incomplete
+        )
     ).
 
 ref_wam_proceed(State0, State, Status) :-
     (   cir_absorbing_halt(State0, State, Status)
     ->  true
-    ;   cir_set_wire(State0, done, 1, State),
-        Status = ok
+    ;   cir_state_decls(State0, Decls),
+        (   cir_decl_wire(Decls, cp, _)
+        ->  cir_get_wire(State0, cp, CP),
+            cir_decl_table(Decls, code_op, CodeLen, _),
+            cir_set_wire(State0, p, CP, S1),
+            (   CP =:= CodeLen
+            ->  cir_set_wire(S1, done, 1, State)
+            ;   State = S1
+            ),
+            Status = ok
+        ;   cir_set_wire(State0, done, 1, State),
+            Status = ok
+        )
     ).
+
+%% Register access with A/X/Y encoding. Fails if Y has no frame.
+ref_wam_get_reg(State, Enc, Tag, Val, State) :-
+    cir_decode_reg(Enc, a, Idx), !,
+    ref_wam_reg(State, Idx, Tag, Val).
+ref_wam_get_reg(State, Enc, Tag, Val, State) :-
+    cir_decode_reg(Enc, x, Idx), !,
+    (   cir_get_table(State, xreg_tag, Tags)
+    ->  cir_get_table(State, xreg_val, Vals),
+        nth0(Idx, Tags, Tag),
+        nth0(Idx, Vals, Val)
+    ;   % M1 layout without xreg: treat X like A (legacy shared file).
+        ref_wam_reg(State, Idx, Tag, Val)
+    ).
+ref_wam_get_reg(State, Enc, Tag, Val, State) :-
+    cir_decode_reg(Enc, y, Yi),
+    cir_state_config(State, Config),
+    MaxY = Config.max_y,
+    MaxEnv = Config.max_env,
+    cir_get_wire(State, e, E),
+    cir_get_wire(State, env_top, Top),
+    E < Top, E < MaxEnv, Yi >= 0, Yi < MaxY, !,
+    Idx is E * MaxY + Yi,
+    cir_get_table(State, env_y_tag, Tags),
+    cir_get_table(State, env_y_val, Vals),
+    nth0(Idx, Tags, Tag),
+    nth0(Idx, Vals, Val).
+
+ref_wam_set_reg_enc(State0, Enc, Tag, Val, State) :-
+    cir_decode_reg(Enc, a, Idx), !,
+    ref_wam_set_reg(State0, Idx, Tag, Val, State).
+ref_wam_set_reg_enc(State0, Enc, Tag, Val, State) :-
+    cir_decode_reg(Enc, x, Idx), !,
+    (   cir_get_table(State0, xreg_tag, Tags0)
+    ->  cir_get_table(State0, xreg_val, Vals0),
+        cir_list_set(Tags0, Idx, Tag, Tags),
+        cir_list_set(Vals0, Idx, Val, Vals),
+        cir_set_table(State0, xreg_tag, Tags, S1),
+        cir_set_table(S1, xreg_val, Vals, State)
+    ;   ref_wam_set_reg(State0, Idx, Tag, Val, State)
+    ).
+ref_wam_set_reg_enc(State0, Enc, Tag, Val, State) :-
+    cir_decode_reg(Enc, y, Yi),
+    cir_state_config(State0, Config),
+    MaxY = Config.max_y,
+    MaxEnv = Config.max_env,
+    cir_get_wire(State0, e, E),
+    cir_get_wire(State0, env_top, Top),
+    E < Top, E < MaxEnv, Yi >= 0, Yi < MaxY, !,
+    Idx is E * MaxY + Yi,
+    cir_get_table(State0, env_y_tag, Tags0),
+    cir_get_table(State0, env_y_val, Vals0),
+    cir_list_set(Tags0, Idx, Tag, Tags),
+    cir_list_set(Vals0, Idx, Val, Vals),
+    cir_set_table(State0, env_y_tag, Tags, S1),
+    cir_set_table(S1, env_y_val, Vals, State).
 
 %% Shared unify of two heap addresses (after deref). Adv = no_s | advance_s(S0).
 %% Uses Config.deref_k (Config/State already checked by caller).
@@ -1604,8 +2280,8 @@ ref_wam_step(State0, State, Status) :-
             cir_get_table(State0, code_a2, CodeA2),
             nth0(P, CodeA1, A1),
             nth0(P, CodeA2, A2),
-            ref_wam_dispatch(Op, A1, A2, State0, S1, St1),
-            ref_wam_advance_p(State0, S1, St1, State, Status)
+            ref_wam_dispatch(Op, A1, A2, State0, S1, _St1),
+            ref_wam_advance_p(State0, S1, Op, State, Status)
         ;   cir_set_incomplete(State0, State),
             Status = incomplete
         )
@@ -1629,12 +2305,31 @@ ref_wam_dispatch(Op, A1, _A2, S0, S, St) :-
 ref_wam_dispatch(Op, _A1, _A2, S0, S, St) :-
     cir_op_proceed(Op), !,
     ref_wam_proceed(S0, S, St).
+ref_wam_dispatch(Op, A1, A2, S0, S, St) :-
+    cir_op_put_constant(Op), !,
+    ref_wam_put_constant(A1, A2, S0, S, St).
+ref_wam_dispatch(Op, A1, A2, S0, S, St) :-
+    cir_op_put_value(Op), !,
+    ref_wam_put_value(A1, A2, S0, S, St).
+ref_wam_dispatch(Op, A1, _A2, S0, S, St) :-
+    cir_op_call(Op), !,
+    ref_wam_call(A1, S0, S, St).
+ref_wam_dispatch(Op, A1, _A2, S0, S, St) :-
+    cir_op_execute(Op), !,
+    ref_wam_execute(A1, S0, S, St).
+ref_wam_dispatch(Op, _A1, _A2, S0, S, St) :-
+    cir_op_allocate(Op), !,
+    ref_wam_allocate(S0, S, St).
+ref_wam_dispatch(Op, _A1, _A2, S0, S, St) :-
+    cir_op_deallocate(Op), !,
+    ref_wam_deallocate(S0, S, St).
 ref_wam_dispatch(_Op, _A1, _A2, S0, S, incomplete) :-
     cir_set_incomplete(S0, S).
 
-%% Advance P when entry was live and the step did not become incomplete
-%% or done. Fail still advances.
-ref_wam_advance_p(StateIn, State1, _St1, State, Status) :-
+%% Advance P when entry was live, the step did not become incomplete/done,
+%% and the opcode was not a control transfer (call/execute/proceed).
+%% Fail still advances for non-transfer instructions.
+ref_wam_advance_p(StateIn, State1, Op, State, Status) :-
     cir_get_wire(StateIn, fail, Fail0),
     cir_get_wire(StateIn, incomplete, Inc0),
     cir_get_wire(StateIn, done, Done0),
@@ -1642,15 +2337,17 @@ ref_wam_advance_p(StateIn, State1, _St1, State, Status) :-
     ->  LiveIn = true
     ;   LiveIn = false
     ),
+    cir_op_call(OCL), cir_op_execute(OEX), cir_op_proceed(OPR),
+    (   (Op =:= OCL ; Op =:= OEX ; Op =:= OPR)
+    ->  Jumped = true
+    ;   Jumped = false
+    ),
     cir_get_wire(State1, incomplete, Inc1),
     cir_get_wire(State1, done, Done1),
     cir_get_status(State1, Status0),
-    (   LiveIn == true, Inc1 =:= 0, Done1 =:= 0
-    ->  cir_get_wire(State1, p, P0),
-        P1 is P0 + 1,
-        % p grid is (0, CodeLen); Hi=CodeLen is a valid wire value so a
-        % just-finished last instruction may leave P=CodeLen, and the next
-        % step reports incomplete via the P-in-range check.
+    (   LiveIn == true, Inc1 =:= 0, Done1 =:= 0, Jumped == false
+    ->  cir_get_wire(StateIn, p, PEntry),
+        P1 is PEntry + 1,
         cir_get_table(State1, code_op, CodeOp),
         length(CodeOp, CodeLen),
         (   P1 =< CodeLen
