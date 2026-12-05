@@ -9,7 +9,15 @@ integer contract (A3 floor(i+0.5) is smoothed-mode only).
 """
 
 from .backend import FP32_EXACT_INT_MAX, check_exact_int
-from .evaluator import CircuitState, evaluate_circuit
+from .evaluator import (
+    CircuitState,
+    evaluate_circuit,
+    evaluate_ops,
+    evaluate_steps,
+    load_circuit_state,
+    states_equal,
+    step_halted,
+)
 from .numpy_backend import NumpyBackend
 
 __all__ = [
@@ -18,4 +26,9 @@ __all__ = [
     "NumpyBackend",
     "check_exact_int",
     "evaluate_circuit",
+    "evaluate_ops",
+    "evaluate_steps",
+    "load_circuit_state",
+    "states_equal",
+    "step_halted",
 ]
