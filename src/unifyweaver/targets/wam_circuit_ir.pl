@@ -331,12 +331,12 @@ cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, MaxFunctors, MaxPdl,
     must_be(positive_integer, MaxEnv),
     must_be(positive_integer, MaxY),
     must_be(positive_integer, MaxFunctors),
-    must_be(positive_integer, MaxPdl),
+    must_be(nonneg, MaxPdl),
     MaxAtom is 1_000_000,
     ImmHi is max(MaxImm, MaxAtom),
     cir_op_set_constant(MaxOp),
     EnvYSize is MaxEnv * MaxY,
-    Tables = [
+    Tables0 = [
         state_table(heap_tag, size(H), grid(0, 4)),
         state_table(heap_val, size(H), grid(0, MaxAtom)),
         state_table(reg_tag,  size(RA), grid(0, 4)),
@@ -350,12 +350,9 @@ cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, MaxFunctors, MaxPdl,
         state_table(env_cp,   size(MaxEnv), grid(0, CodeLen)),
         state_table(env_y_tag, size(EnvYSize), grid(0, 4)),
         state_table(env_y_val, size(EnvYSize), grid(0, MaxAtom)),
-        state_table(functor_arity, size(MaxFunctors), grid(0, MaxAtom)),
-        state_table(pdl_a1, size(MaxPdl), grid(0, H)),
-        state_table(pdl_a2, size(MaxPdl), grid(0, H)),
-        state_table(pdl_rem, size(MaxPdl), grid(0, MaxAtom))
+        state_table(functor_arity, size(MaxFunctors), grid(0, MaxAtom))
     ],
-    Wires = [
+    Wires0 = [
         state_wire(fail,       grid(0, 1)),
         state_wire(incomplete, grid(0, 1)),
         state_wire(heap_top,   grid(0, H)),
@@ -365,9 +362,18 @@ cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, MaxFunctors, MaxPdl,
         state_wire(done,       grid(0, 1)),
         state_wire(cp,         grid(0, CodeLen)),
         state_wire(e,          grid(0, MaxEnv)),
-        state_wire(env_top,    grid(0, MaxEnv)),
-        state_wire(pdl_top,    grid(0, MaxPdl))
-    ].
+        state_wire(env_top,    grid(0, MaxEnv))
+    ],
+    (   MaxPdl > 0
+    ->  append(Tables0,
+               [state_table(pdl_a1, size(MaxPdl), grid(0, H)),
+                state_table(pdl_a2, size(MaxPdl), grid(0, H)),
+                state_table(pdl_rem, size(MaxPdl), grid(0, MaxAtom))],
+               Tables),
+        append(Wires0, [state_wire(pdl_top, grid(0, MaxPdl))], Wires)
+    ;   Tables = Tables0,
+        Wires = Wires0
+    ).
 
 cir_decl_table(decls(Tables, _), Name, Size, Grid) :-
     memberchk(state_table(Name, size(Size), Grid), Tables).
@@ -1581,7 +1587,9 @@ cir_lower_unify_cells_compound(Pref, T1, V1, T2, V2, U1, U2, Same,
         boolean(Ar0, eq(Arity, 0)),
         boolean(NeedPushStr, and(BothStr, and(SameFid, not(Ar0)))),
         boolean(NeedPushLis, BothLis),
-        boolean(NeedPush, or(NeedPushStr, NeedPushLis)),
+        % Identical deref results succeed without pushing (match ref_wam /
+        % classic WAM). Same cells are often both LIS/STR, so exclude Same.
+        boolean(NeedPush, and(not(Same), or(NeedPushStr, NeedPushLis))),
         affine(F1p1, 1, [1 * V1]),
         affine(F2p1, 1, [1 * V2]),
         select(PA1, NeedPushStr, F1p1, V1),
@@ -3314,7 +3322,8 @@ ref_wam_get_structure(Fid, Reg, State0, State, Status) :-
                     cir_set_wire(State0, struct_ptr, S1, S2),
                     cir_set_wire(S2, mode_read, 1, State),
                     Status = ok
-                ;   cir_set_wire(State0, fail, 1, State),
+                ;   cir_set_wire(State0, fail, 1, SFail),
+                    State = SFail.put(status, fail),
                     Status = fail
                 )
             )
@@ -3363,7 +3372,8 @@ ref_wam_get_list(Reg, State0, State, Status) :-
                 ->  cir_set_wire(State0, struct_ptr, Val, S1),
                     cir_set_wire(S1, mode_read, 1, State),
                     Status = ok
-                ;   cir_set_wire(State0, fail, 1, State),
+                ;   cir_set_wire(State0, fail, 1, SFail),
+                    State = SFail.put(status, fail),
                     Status = fail
                 )
             )

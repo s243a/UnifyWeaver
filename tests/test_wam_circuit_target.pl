@@ -140,10 +140,11 @@ test(run_number_constant) :-
     wam_circuit_run(C, [42], ok, _),
     wam_circuit_run(C, ['42'], fail, _).
 
-test(run_rejects_compound_argument,
-     [throws(error(domain_error(atomic_or_unbound_argument, f(a)), _))]) :-
+% M2c: compound query args are supported. A structure does not match a
+% constant fact, so the run fails (rather than rejecting at load time).
+test(run_compound_argument_mismatch_fails) :-
     compile_predicate_to_circuit(wct_color/1, [], C),
-    wam_circuit_run(C, [f(a)], _, _).
+    wam_circuit_run(C, [f(a)], fail, _).
 
 test(run_minimal_heap) :-
     % heap_size 1 holds the argument cell only; a fact needs no more.

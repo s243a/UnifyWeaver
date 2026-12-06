@@ -418,7 +418,20 @@ compile_step_circuit(RootKey, Items, H, RegSize0, MaxX0, K, MaxEnv, MaxY0,
     length(Functors, NFun),
     % Headroom for query-only functors interned at run time.
     MaxFunctors is max(MaxFun0, max(1, NFun + 8)),
-    MaxPdl = MaxPdl0,
+    % Only wire compound opcode branches when the program uses them.
+    % Drop PDL entirely for programs that cannot push general unify
+    % (no get_value / unify_value / compound ops) so M1-style fact
+    % parity loops stay fast.
+    (   code_uses_compound_opcodes(CodeOp1)
+    ->  Compounds = 1
+    ;   Compounds = 0
+    ),
+    (   Compounds =:= 1
+    ->  MaxPdl = MaxPdl0
+    ;   code_needs_pdl(CodeOp1)
+    ->  MaxPdl = MaxPdl0
+    ;   MaxPdl = 0
+    ),
     build_functor_arity_table(Functors, MaxFunctors, FunctorArity),
     cir_reg_y_base(YBase),
     ImmHi0 is max(MaxImm, YBase + MaxY),
@@ -429,7 +442,7 @@ compile_step_circuit(RootKey, Items, H, RegSize0, MaxX0, K, MaxEnv, MaxY0,
     Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: RegSize,
                     xreg_size: MaxX, max_env: MaxEnv, max_y: MaxY,
                     code_len: CodeLen, max_pdl: MaxPdl,
-                    max_functors: MaxFunctors, compounds: 1},
+                    max_functors: MaxFunctors, compounds: Compounds},
     cir_lower_step(Config, CodeLen, Ops),
     cir_compile_ops(Decls, Ops, CompiledOps),
     option(max_steps(MaxSteps), Options, 0),
@@ -457,6 +470,31 @@ compile_step_circuit(RootKey, Items, H, RegSize0, MaxX0, K, MaxEnv, MaxY0,
         ops: Ops,
         compiled_ops: CompiledOps
     }.
+
+%% code_uses_compound_opcodes(+CodeOp) is semidet.
+code_uses_compound_opcodes(CodeOp) :-
+    cir_op_get_structure(OGS),
+    cir_op_get_list(OGL),
+    cir_op_unify_variable(OUVar),
+    cir_op_unify_constant(OUCon),
+    cir_op_put_structure(OPS),
+    cir_op_put_list(OPL),
+    cir_op_set_variable(OSVar),
+    cir_op_set_value(OSVal),
+    cir_op_set_constant(OSCon),
+    member(Op, CodeOp),
+    memberchk(Op, [OGS, OGL, OUVar, OUCon, OPS, OPL, OSVar, OSVal, OSCon]),
+    !.
+
+%% code_needs_pdl(+CodeOp) is semidet.
+%  get_value / unify_value may push STR/LIS pairs when query args are
+%  compounds (e.g. same/2).
+code_needs_pdl(CodeOp) :-
+    cir_op_get_value(OGUE),
+    cir_op_unify_value(OUV),
+    member(Op, CodeOp),
+    memberchk(Op, [OGUE, OUV]),
+    !.
 
 %% build_functor_arity_table(+Functors, +Size, -ArityList) is det.
 %  Functors = [Name/Arity-Id, ...]. ArityList[Id] = Arity; slot 0 is 0.
@@ -1076,13 +1114,13 @@ install_code(Circuit, Functors, S0, S) :-
     cir_set_table(S0, code_op, Circuit.code_op, S1),
     cir_set_table(S1, code_a1, Circuit.code_a1, S2),
     cir_set_table(S2, code_a2, Circuit.code_a2, S3),
-    (   get_dict(functor_arity, Circuit, FA0)
-    ->  FA = FA0
-    ;   cir_decl_table(Circuit.decls, functor_arity, MaxF, _),
-        build_functor_arity_table(Functors, MaxF, FA)
-    ),
-    (   cir_decl_table(Circuit.decls, functor_arity, _, _)
-    ->  cir_set_table(S3, functor_arity, FA, S3b)
+    % Always rebuild functor_arity from the post-load Functors table so
+    % query-only functors (e.g. same/2 unifying f/2 args) get non-zero
+    % arity slots. Stale Circuit.functor_arity is all-zero when the
+    % compiled code itself mentions no structures.
+    (   cir_decl_table(Circuit.decls, functor_arity, MaxF, _)
+    ->  build_functor_arity_table(Functors, MaxF, FA),
+        cir_set_table(S3, functor_arity, FA, S3b)
     ;   S3b = S3
     ),
     cir_set_wire(S3b, p, 0, S4),
@@ -1232,18 +1270,17 @@ replace_nth0(List0, I, X, List) :-
     nth0(I, List0, _, Rest),
     nth0(I, List, X, Rest).
 
-%% Read back variable arguments by dereferencing their heap cell.
+%% Read back each argument by dereferencing its heap cell.
+%% Always reconstruct from the heap so bindings made by general unify
+%% (including nested vars inside compound/list args) appear in Answer.
 %% Unbound cells that alias share one Prolog variable (Addr -> Var map).
-%% Compounds/lists are reconstructed; cycles fail (caller → incomplete).
+%% Cycles fail (caller → incomplete).
 read_back(Args, Cells, Consts, Functors, S, Answer) :-
     read_back_(Args, Cells, Consts, Functors, S, [], Answer).
 
 read_back_([], [], _, _, _, _, []).
-read_back_([A|As], [Cell|Cells], Consts, Functors, S, Map0, [B|Bs]) :-
-    (   var(A)
-    ->  read_heap_term(S, Cell, Consts, Functors, [], Map0, Map1, B)
-    ;   B = A, Map1 = Map0
-    ),
+read_back_([_A|As], [Cell|Cells], Consts, Functors, S, Map0, [B|Bs]) :-
+    read_heap_term(S, Cell, Consts, Functors, [], Map0, Map1, B),
     read_back_(As, Cells, Consts, Functors, S, Map1, Bs).
 
 %% read_heap_term(+S, +Addr, +Consts, +Functors, +Seen, +Map0, -Map, -Term)

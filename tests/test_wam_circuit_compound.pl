@@ -206,9 +206,9 @@ test(mid_arg_and_deep3_swi_parity) :-
 test(same_structure_unify_and_fail) :-
     cmp_opts(Opts),
     compile_predicate_to_circuit(wcc2_same/2, Opts, C),
-    wam_circuit_run(C, [f(A, b), f(a, B)], ok, Ans),
+    % wam_circuit_run copy_terms Args into Answer; bindings show in Ans.
+    wam_circuit_run(C, [f(_, b), f(a, _)], ok, Ans),
     assertion(Ans = [f(a, b), f(a, b)]),
-    assertion(A == a), assertion(B == b),
     wam_circuit_run(C, [f(a), g(a)], fail, _),
     wam_circuit_run(C, [f(a), f(a, b)], fail, _).
 
@@ -241,10 +241,10 @@ test(deep2_y_slot_after_call_mid2) :-
     cmp_opts(Opts),
     compile_predicate_to_circuit(wcc_deep2/1, Opts, C),
     cir_op_call(OCall),
-    nth0(CallP, C.code_op, OCall),
+    once(nth0(CallP, C.code_op, OCall)),
     AfterCall is CallP + 1,
     setup_deep2_state(C, S0),
-    step_until_p(C, S0, AfterCall, 96, SDone),
+    once(step_until_p(C, S0, AfterCall, 96, SDone)),
     cir_get_wire(SDone, p, AfterCall),
     cir_get_wire(SDone, fail, 0),
     cir_get_wire(SDone, incomplete, 0),
@@ -259,7 +259,7 @@ test(deep2_y_slot_after_call_mid2) :-
     nth0(Idx, YT, Tag),
     nth0(Idx, YV, Val),
     assertion(cir_tag_ref(Tag)),
-    deref_to_const(SDone, Val, C.constants, b).
+    once(deref_to_const(SDone, Val, C.constants, b)).
 
 setup_deep2_state(C, State) :-
     cir_init_state(C.decls, S0),
@@ -307,7 +307,8 @@ step_until_p(C, S0, TargetP, Left, S) :-
     ;   cir_run_step_ops(C.decls, C.compiled_ops, S0, S1),
         Left1 is Left - 1,
         step_until_p(C, S1, TargetP, Left1, S)
-    ).
+    ),
+    !.
 
 deref_to_const(S, Addr, Consts, Atom) :-
     cir_get_table(S, heap_tag, Ts),
@@ -375,11 +376,17 @@ random_fill_compound_heap(S0, H, S) :-
     cir_set_wire(S2, heap_top, HT, S3),
     SP is random(HT),
     cir_set_wire(S3, struct_ptr, SP, S4),
-    % maybe seed a PDL entry
+    % Maybe seed one PDL entry. cir_set_table requires full-width lists.
     (   random(3) =:= 0, HT >= 2
-    ->  cir_set_table(S4, pdl_a1, [0], S5),
-        cir_set_table(S5, pdl_a2, [1], S6),
-        cir_set_table(S6, pdl_rem, [1], S7),
+    ->  cir_get_table(S4, pdl_a1, A1s0),
+        cir_get_table(S4, pdl_a2, A2s0),
+        cir_get_table(S4, pdl_rem, Rems0),
+        cir_list_replace(A1s0, 0, 0, A1s),
+        cir_list_replace(A2s0, 0, 1, A2s),
+        cir_list_replace(Rems0, 0, 1, Rems),
+        cir_set_table(S4, pdl_a1, A1s, S5),
+        cir_set_table(S5, pdl_a2, A2s, S6),
+        cir_set_table(S6, pdl_rem, Rems, S7),
         cir_set_wire(S7, pdl_top, 1, S)
     ;   S = S4
     ).
