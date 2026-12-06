@@ -82,6 +82,41 @@ def load_circuit_state(
     return CircuitState(tables=tables, wires=wires, status=status, grids=grids)
 
 
+def copy_circuit_state(
+    state: CircuitState,
+    backend: Optional[CircuitBackend] = None,
+    *,
+    clear_env: bool = False,
+) -> CircuitState:
+    """Copy tables/wires/status/env so no container is shared with ``state``.
+
+    Used by the step runner so a later incomplete latch (or halt status
+    rewrite) cannot mutate earlier trace entries. ``grids`` are immutable
+    bounds tuples; only the dict is copied.
+    """
+    backend = backend or NumpyBackend()
+    if clear_env:
+        env: Dict[str, Any] = {}
+    else:
+        env = {
+            name: backend.scalar(backend.as_python_float(val))
+            for name, val in state.env.items()
+        }
+    return CircuitState(
+        tables={
+            name: backend.copy_vector(backend.as_python_list(vec))
+            for name, vec in state.tables.items()
+        },
+        wires={
+            name: backend.scalar(backend.as_python_float(val))
+            for name, val in state.wires.items()
+        },
+        status=str(state.status),
+        grids=dict(state.grids),
+        env=env,
+    )
+
+
 def evaluate_ops(
     ops: List[Mapping[str, Any]],
     state: CircuitState,
@@ -90,15 +125,7 @@ def evaluate_ops(
     """Run prepared ops once against ``state`` (clears the SSA env)."""
     backend = backend or NumpyBackend()
     # Per-evaluation SSA env: prior step temps must not shadow wires.
-    next_state = CircuitState(
-        tables={name: backend.copy_vector(backend.as_python_list(vec))
-                for name, vec in state.tables.items()},
-        wires={name: backend.scalar(backend.as_python_float(val))
-               for name, val in state.wires.items()},
-        status=str(state.status),
-        grids=dict(state.grids),
-        env={},
-    )
+    next_state = copy_circuit_state(state, backend, clear_env=True)
     for op in ops:
         _eval_one(backend, next_state, op)
     _finalize_status(backend, next_state)
@@ -138,7 +165,10 @@ def evaluate_steps(
             _set_incomplete(backend, state)
             break
         state = evaluate_ops(ops, state, backend=backend)
-        trace.append(state)
+        # Copy before the next iteration: MaxSteps exhaustion calls
+        # _set_incomplete on the live state, and halt latching rewrites
+        # status — neither must mutate a recorded trace entry.
+        trace.append(copy_circuit_state(state, backend))
         left -= 1
     return trace, state
 
