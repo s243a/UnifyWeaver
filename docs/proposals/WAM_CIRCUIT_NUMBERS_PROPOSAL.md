@@ -182,10 +182,16 @@ declared range), and how tightly values can be packed into one phase pair
 and still be told apart. Combining components extends the range; a larger
 base or modulus saves wires but puts neighbouring values closer together.
 
-Both layouts are sized from one measured quantity, **L**: the number of
-levels a single phase pair reliably distinguishes over one chunk at the
-target precision (fp32, fp16, bf16, int8), including repeated rotations.
-The rotating-counter benchmark (Evaluation 3) measures it.
+Both layouts are sized from one measured quantity, **L**, for a given
+precision and chunk length: the top of the **contiguous** passing range
+of alphabet sizes that starts at 1, from an exhaustive one-pair
+rotate+cleanup sweep (Evaluation 3 / the rotating-counter first slice).
+Pass/fail is not monotone in size (int8: 380 fails while 381 passes), so
+L is not “the largest passing size”. Isolated passes above the first
+failure are observations only and are not used for sizing. Apply the
+safety factor inside that contiguous range. If the contiguous range runs
+to the sweep cap with no failure, the reported figure is where the sweep
+stopped, not a measured limit.
 
 - **Digit layout:** base b ≤ L (with a safety factor), components
   ⌈log_b(range)⌉. Among bases with the same number of components, prefer
@@ -513,9 +519,12 @@ before the next snap, not only the decoded value.
 **Measurements.**
 - wrong decodes, wrong decisions, and exact fallbacks (detected errors
   handed to exact state) per layout, precision, k and cleanup setting;
-- **L for each precision:** the largest number of levels per pair for
-  which one pair, rotated k times with cleanup, gives zero wrong decodes
-  over the full sweep. Report it for k = 64 and k = 512;
+- **L for each precision and chunk length k:** from an exhaustive
+  one-pair rotate+cleanup sweep, the top of the contiguous passing range
+  that starts at 1 (safety factor applied inside that range). Report the
+  passing-size set as ranges for k = 64 and k = 512; report the largest
+  observed pass only as an observation, not as L. Isolated passes above
+  the first failure are not used for sizing;
 - the reliability target for the sizing rule, for this slice: zero wrong
   decodes and zero wrong decisions over the full sweep, with exact
   fallbacks counted and reported separately.
@@ -528,11 +537,14 @@ section appended to this proposal. Fixed seeds for any randomness.
 Standalone NumPy run in `prototypes/wam_circuit_numbers/` (seed
 `20261206`). No Circuit IR changes.
 
-Size measurement uses an **exhaustive** sweep of every alphabet size
-up to a per-precision cap. Pass/fail is **not monotone** in size (for
-int8, 380 fails while 381 passes), so binary search is invalid. Passing
-sizes are reported as ranges. The **largest passing size is a tested
-capacity, not a guarantee that every smaller size works**.
+Size measurement uses an **exhaustive** sweep of every alphabet size up
+to a per-precision cap. Pass/fail is **not monotone** in size (int8: 380
+fails while 381 passes), so binary search is invalid. **L** is the top of
+the contiguous passing range starting at 1 (for the tested int8 setup,
+**L = 379** before the safety factor); **432** is the largest observed
+pass, reported as an observation only. Isolated passes above the first
+failure are not used for sizing. The fp32/fp16 value **1024** is where
+the sweep stopped, not a measured limit.
 
 ### Passing sizes per pair (cleanup every step)
 
@@ -592,9 +604,13 @@ Cell format: `wrong_decodes/wrong_decisions; fallbacks_in_range+fallbacks_bound;
 | digit base-10 | bf16 | 0/64; 0+0; 0+64 | 0/64; 0+0; 0+64 | 0/512; 0+0; 0+512 | 0/512; 0+0; 0+512 |
 | digit base-10 | int8 | 0/64; 0+0; 0+64 | 0/64; 0+0; 0+64 | 456/480; 32+32; 0+480 | 0/512; 0+0; 0+512 |
 
-At k = 512 for residue `7,11,13+17`, all **511** exact fallbacks are
-bound-crossing (0 in-range). The remaining overflow (`start+k = 1000`) is
-a phase trap via CRT out-of-range (`traps_phase = 1`).
+At k = 512 for residue `7,11,13+17`, one bound crossing was trapped
+directly (CRT value out of range, `traps_phase = 1`) and the other **511**
+went to exact fallback through check disagreement (0 in-range fallbacks).
+A check disagreement prevents a wrong answer but does not say whether the
+cause was overflow or a corrupted residue, so the exact bounds check
+stays. Checked residues remain the default to test, not a replacement for
+the bounds check.
 
 ### Decision and overflow cases
 
@@ -604,13 +620,17 @@ trap and wrap; int8 order `81<82`, `82<81`, `81<81`. Trap sources on
 
 ### Takeaways for the sizing rule
 
-- Do not treat largest-passing as a monotone L threshold; use the passing
-  set (and a safety factor inside the densest reliable range, e.g. int8
-  `1–379` before the first hole).
+- **L** is the top of the contiguous passing range from 1 (int8: **379**),
+  with the safety factor applied inside that range. **432** is the largest
+  observed pass, not a sizing threshold; isolated passes above the first
+  failure are unused. fp32/fp16 **1024** is the sweep cap, not a measured
+  limit.
 - Compiler alphabets 7, 10, 11, 13, 17 all pass the one-pair trial at every
   precision tested here.
-- Residue `7,11,13+17` bound-crossing events become exact fallbacks (check
-  disagreement) or a phase trap at 1000; they are not in-range int8 failures.
+- Checked residues: at k = 512 one crossing was a direct CRT out-of-range
+  trap and 511 were check-disagreement fallbacks. Check disagreement is not
+  a substitute for the exact bounds check; checked residues stay the default
+  to test alongside that check.
 - Pure digit layouts need a host-side range check for trap; digit+order can
   phase-trap at fp32.
 
