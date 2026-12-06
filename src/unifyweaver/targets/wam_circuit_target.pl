@@ -12,19 +12,22 @@
 %
 % Design: docs/proposals/WAM_CIRCUIT_IR_PROPOSAL.md
 %
-% Scope (Milestone 2a step + Milestone 2b deterministic control flow):
+% Scope (M2a step + M2b control + M2c compound terms / general unify):
 %   Supported instructions: get_constant/2, get_variable/2, get_value/2,
 %   put_variable/2, put_value/2, put_constant/2, put_unsafe_value/2
 %   (as put_value), unify_value/1, proceed/0, call/2, execute/1,
-%   allocate/0, deallocate/0.
-%   Registers A/X share one file (index n-1). Y registers use the same
-%   get/put opcodes with class encoded in the operand (YBase+index).
+%   allocate/0, deallocate/0, plus compound-term ops:
+%   get_structure/2, get_list/1, put_structure/2, put_list/1,
+%   unify_variable/1, unify_constant/1, set_variable/1, set_value/1,
+%   set_constant/1. get/put_structure with '[|]'/2, '.'/2 or './2' are
+%   rewritten to get/put_list when building the code table.
+%   Registers A/X/Y use M2b encoding (A plain, X at 128+, Y at 256+).
 %   Default compilation builds a program code table for the queried
 %   predicate and every predicate it calls transitively, resolving
 %   call/execute to entry addresses. Predicates with more than one
 %   clause (choice points) still raise wam_circuit_unsupported/2.
 %   Option circuit_mode(straight_line) keeps the M1 concatenated
-%   lowering for the M1 instruction subset (no control flow).
+%   lowering for the M1 instruction subset (no control flow / compounds).
 %   Anything else raises
 %       error(wam_circuit_unsupported(Instr, PredIndicator), _)
 %
@@ -35,6 +38,8 @@
 %       config:       config{decls, deref_k, heap_size, reg_size, ...},
 %       decls:        Decls (see wam_circuit_ir),
 %       constants:    list of Constant-Id (interned atomic constants),
+%       functors:     list of Name/Arity-Id (step mode),
+%       functor_arity: list of arity by functor id (step mode; id 0 unused),
 %       instructions: the accepted WAM items (queried pred, in order),
 %       entries:      list of Pred/Arity-Addr (step mode),
 %       code_len:     integer (step mode),
@@ -49,8 +54,10 @@
 %                             option value is a floor)
 %   deref_k(K)                deref unroll bound (default 8)
 %   circuit_mode(step|straight_line)  default step
-%   max_steps(N)              step runner budget (default CodeLen+8)
+%   max_steps(N)              step runner budget (default CodeLen+MaxPdl+8)
 %   max_env(N)                environment stack frames (default 8)
+%   max_pdl(N)                unification PDL capacity (default 16)
+%   max_functors(N)           functor_arity table size floor (default 16)
 %   module(M)                 module holding the predicate (default user)
 
 :- module(wam_circuit_target, [
@@ -58,7 +65,8 @@
     compile_predicate_to_circuit/3,       % +Pred/Arity, +Options, -Circuit
     compile_wam_items_to_circuit/4,       % +Pred/Arity, +Items, +Options, -Circuit
     wam_circuit_supported_instruction/1,  % ?Name/Arity
-    wam_circuit_run/4                     % +Circuit, +Args, -Status, -Answer
+    wam_circuit_run/4,                    % +Circuit, +Args, -Status, -Answer
+    flatten_wam_items/2                   % +Items, -Flat (nested → flat WAM order)
 ]).
 
 :- use_module(library(lists)).
@@ -96,6 +104,15 @@ wam_circuit_supported_instruction(call/2).
 wam_circuit_supported_instruction(execute/1).
 wam_circuit_supported_instruction(allocate/0).
 wam_circuit_supported_instruction(deallocate/0).
+wam_circuit_supported_instruction(get_structure/2).
+wam_circuit_supported_instruction(get_list/1).
+wam_circuit_supported_instruction(put_structure/2).
+wam_circuit_supported_instruction(put_list/1).
+wam_circuit_supported_instruction(unify_variable/1).
+wam_circuit_supported_instruction(unify_constant/1).
+wam_circuit_supported_instruction(set_variable/1).
+wam_circuit_supported_instruction(set_value/1).
+wam_circuit_supported_instruction(set_constant/1).
 
 % ---------------------------------------------------------------------------
 % Items -> circuit
@@ -115,10 +132,14 @@ compile_wam_items_to_circuit(PredIndicator, Items0, Options, Circuit) :-
     option(heap_size(H), Options, 32),
     option(deref_k(K), Options, 8),
     option(max_env(MaxEnv0), Options, 8),
+    option(max_pdl(MaxPdl0), Options, 16),
+    option(max_functors(MaxFun0), Options, 16),
     option(circuit_mode(Mode0), Options, step),
     must_be(positive_integer, H),
     must_be(positive_integer, K),
     must_be(positive_integer, MaxEnv0),
+    must_be(positive_integer, MaxPdl0),
+    must_be(positive_integer, MaxFun0),
     RegSize1 is max(1, RegSize),
     MaxX is max(1, MaxX0),
     MaxY is max(1, MaxY0),
@@ -127,7 +148,7 @@ compile_wam_items_to_circuit(PredIndicator, Items0, Options, Circuit) :-
         compile_straight_line(PA, Items, H, RegSize1, K, Circuit)
     ;   Mode0 == step
     ->  compile_step_circuit(RootKey, Items, H, RegSize1, MaxX, K, MaxEnv0, MaxY,
-                             Options, Circuit)
+                             MaxPdl0, MaxFun0, Options, Circuit)
     ;   domain_error(circuit_mode, Mode0)
     ).
 
@@ -222,6 +243,15 @@ supported_item(unify_value(X))        :- register_enc(X, _).
 supported_item(call(Pred, _))         :- pred_token(Pred, _).
 supported_item(execute(Pred))         :- pred_token(Pred, _).
 supported_item(label(_)).
+supported_item(get_structure(_, Reg)) :- register_enc(Reg, _).
+supported_item(get_list(Reg))         :- register_enc(Reg, _).
+supported_item(put_structure(_, Reg)) :- register_enc(Reg, _).
+supported_item(put_list(Reg))         :- register_enc(Reg, _).
+supported_item(unify_variable(X))     :- register_enc(X, _).
+supported_item(unify_constant(_)).
+supported_item(set_variable(X))       :- register_enc(X, _).
+supported_item(set_value(X))          :- register_enc(X, _).
+supported_item(set_constant(_)).
 
 %% M1 straight-line mode rejects get_variable/get_value/control (needs step).
 check_straight_line_items([], _).
@@ -242,7 +272,7 @@ straight_line_item(unify_value(X)) :- register_index(X, _).
 throw_unsupported(Item, PI) :-
     throw(error(wam_circuit_unsupported(Item, PI),
                 context(wam_circuit_target:compile_predicate/3,
-                        'supported: get/put/unify slice + call/execute/allocate/deallocate; single-clause predicates; A/X/Y registers'))).
+                        'supported: get/put/unify/set/structure/list + call/execute/allocate/deallocate; single-clause predicates; A/X/Y registers'))).
 
 %% register_index(+RegText, -Index) is semidet.
 %  "A1"/"X1" (string or atom) -> 0. Y registers are not accepted here
@@ -322,6 +352,13 @@ item_register(put_unsafe_value(X, _), X).
 item_register(put_unsafe_value(_, A), A).
 item_register(put_constant(_, R), R).
 item_register(unify_value(X), X).
+item_register(get_structure(_, R), R).
+item_register(get_list(R), R).
+item_register(put_structure(_, R), R).
+item_register(put_list(R), R).
+item_register(unify_variable(X), X).
+item_register(set_variable(X), X).
+item_register(set_value(X), X).
 
 % ---------------------------------------------------------------------------
 % Straight-line (M1) compilation
@@ -368,28 +405,36 @@ lower_item_straight(PI, _Config, Item, _, _) :-
 % ---------------------------------------------------------------------------
 
 compile_step_circuit(RootKey, Items, H, RegSize0, MaxX0, K, MaxEnv, MaxY0,
-                     Options, Circuit) :-
+                     MaxPdl0, MaxFun0, Options, Circuit) :-
     build_program_table(RootKey, Items, RegSize0, MaxX0, MaxY0,
-                        CodeOp, CodeA1, CodeA2, Consts, Entries,
-                        RegSize, MaxX, MaxY, MaxImm),
+                        CodeOp, CodeA1, CodeA2, Consts, Functors, Entries,
+                        RegSize, MaxX, MaxY, MaxImm, FlatRootItems),
     length(CodeOp, CodeLen0),
     CodeLen is max(1, CodeLen0),
     (   CodeLen0 =:= 0
     ->  CodeOp1 = [0], CodeA11 = [0], CodeA21 = [0]
     ;   CodeOp1 = CodeOp, CodeA11 = CodeA1, CodeA21 = CodeA2
     ),
+    length(Functors, NFun),
+    % Headroom for query-only functors interned at run time.
+    MaxFunctors is max(MaxFun0, max(1, NFun + 8)),
+    MaxPdl = MaxPdl0,
+    build_functor_arity_table(Functors, MaxFunctors, FunctorArity),
     cir_reg_y_base(YBase),
     ImmHi0 is max(MaxImm, YBase + MaxY),
     ImmHi1 is max(ImmHi0, CodeLen),
-    cir_step_decls(H, RegSize, MaxX, CodeLen, ImmHi1, MaxEnv, MaxY, Decls),
+    ImmHi2 is max(ImmHi1, MaxFunctors),
+    cir_step_decls(H, RegSize, MaxX, CodeLen, ImmHi2, MaxEnv, MaxY,
+                   MaxFunctors, MaxPdl, Decls),
     Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: RegSize,
                     xreg_size: MaxX, max_env: MaxEnv, max_y: MaxY,
-                    code_len: CodeLen},
+                    code_len: CodeLen, max_pdl: MaxPdl,
+                    max_functors: MaxFunctors, compounds: 1},
     cir_lower_step(Config, CodeLen, Ops),
     cir_compile_ops(Decls, Ops, CompiledOps),
     option(max_steps(MaxSteps), Options, 0),
     (   MaxSteps =:= 0
-    ->  MaxSteps1 is CodeLen + 8
+    ->  MaxSteps1 is CodeLen + MaxPdl + 8
     ;   MaxSteps1 = MaxSteps
     ),
     circuit_pred_arity(RootKey, Pred, Arity),
@@ -399,7 +444,9 @@ compile_step_circuit(RootKey, Items, H, RegSize0, MaxX0, K, MaxEnv, MaxY0,
         config: Config,
         decls: Decls,
         constants: Consts,
-        instructions: Items,
+        functors: Functors,
+        functor_arity: FunctorArity,
+        instructions: FlatRootItems,
         entries: Entries,
         code_len: CodeLen,
         code_op: CodeOp1,
@@ -411,16 +458,32 @@ compile_step_circuit(RootKey, Items, H, RegSize0, MaxX0, K, MaxEnv, MaxY0,
         compiled_ops: CompiledOps
     }.
 
+%% build_functor_arity_table(+Functors, +Size, -ArityList) is det.
+%  Functors = [Name/Arity-Id, ...]. ArityList[Id] = Arity; slot 0 is 0.
+build_functor_arity_table(Functors, Size, ArityList) :-
+    length(ArityList0, Size),
+    maplist(=(0), ArityList0),
+    foldl(install_functor_arity, Functors, ArityList0, ArityList).
+
+install_functor_arity((_Name/Arity)-Id, List0, List) :-
+    length(List0, Size),
+    (   integer(Id), Id >= 0, Id < Size
+    ->  replace_nth0(List0, Id, Arity, List)
+    ;   List = List0
+    ).
+
 %% build_program_table(+RootKey, +RootItems, +RegSize0, +MaxX0, +MaxY0,
-%%                     -Op, -A1, -A2, -Consts, -Entries,
+%%                     -Op, -A1, -A2, -Consts, -Functors, -Entries,
 %%                     -RegSize, -MaxX, -MaxY, -MaxImm)
 %  RootKey is Module:Pred/Arity. Entries are keyed the same way so two
 %  modules' identical Pred/Arity never collide. RegSize / MaxX / MaxY
 %  cover the whole reachable program.
 build_program_table(RootKey, RootItems, RegSize0, MaxX0, MaxY0,
-                    Ops, A1s, A2s, Consts, Entries,
-                    RegSize, MaxX, MaxY, MaxImm) :-
-    collect_program_preds(RootKey, RootItems, PredItems),
+                    Ops, A1s, A2s, Consts, Functors, Entries,
+                    RegSize, MaxX, MaxY, MaxImm, FlatRootItems) :-
+    collect_program_preds(RootKey, RootItems, PredItems0),
+    maplist(flatten_pred_items, PredItems0, PredItems),
+    PredItems = [RootKey-FlatRootItems|_],
     foldl(max_a_of_pred, PredItems, RegSize0, RegSize1),
     foldl(max_x_of_pred, PredItems, MaxX0, MaxX1),
     foldl(max_y_of_pred, PredItems, MaxY0, MaxY1),
@@ -429,7 +492,182 @@ build_program_table(RootKey, RootItems, RegSize0, MaxX0, MaxY0,
     MaxY is max(1, MaxY1),
     assign_entries(PredItems, 0, Entries, _Chunks),
     encode_program(PredItems, RegSize, MaxX, MaxY, Entries,
-                   Ops, A1s, A2s, Consts, MaxImm).
+                   Ops, A1s, A2s, Consts, Functors, MaxImm).
+
+flatten_pred_items(Key-Items0, Key-Items) :-
+    flatten_wam_items(Items0, Items).
+
+%% flatten_wam_items(+Items, -Flat) is det.
+%  Rewrite nested get/put_structure|list into classic flat WAM order:
+%  all of a structure's argument unify_*/set_* first, then each nested
+%  block on the X register from unify_variable/set_variable, in order,
+%  recursively. Renames X registers when a moved outer write would
+%  clobber a register a pending nest still reads.
+flatten_wam_items(Items, Flat) :-
+    max_x_used(Items, MaxX0),
+    flatten_wam_items_(Items, MaxX0, _MaxX, Flat).
+
+flatten_wam_items_([], MaxX, MaxX, []).
+flatten_wam_items_([Item0|Rest], MaxX0, MaxX, Flat) :-
+    canonicalize_list_head(Item0, Item),
+    (   structure_head_arity(Item, Arity)
+    ->  take_structure_args(Arity, Rest, Args, Nests, After),
+        flatten_args_rename(Args, Nests, [], MaxX0, MaxX1, FlatArgs, NestsRenamed),
+        maplist(flatten_wam_items, NestsRenamed, FlatNestLists),
+        append(FlatNestLists, FlatNests),
+        append(FlatArgs, FlatNests, Body),
+        flatten_wam_items_(After, MaxX1, MaxX, FlatRest),
+        append([Item|Body], FlatRest, Flat)
+    ;   flatten_wam_items_(Rest, MaxX0, MaxX, FlatRest),
+        Flat = [Item|FlatRest]
+    ).
+
+%% canonicalize_list_head(+Item0, -Item)
+%  Same '[|]'/2 / '.'/2 / './2' → get_list/put_list rule as encode.
+canonicalize_list_head(get_structure(F, R), get_list(R)) :-
+    functor_term(F, Name/Arity),
+    is_list_functor(Name, Arity), !.
+canonicalize_list_head(put_structure(F, R), put_list(R)) :-
+    functor_term(F, Name/Arity),
+    is_list_functor(Name, Arity), !.
+canonicalize_list_head(Item, Item).
+
+%% structure_head_arity(+Item, -Arity) is semidet.
+structure_head_arity(get_structure(FText, _), Arity) :-
+    functor_term(FText, _/Arity).
+structure_head_arity(put_structure(FText, _), Arity) :-
+    functor_term(FText, _/Arity).
+structure_head_arity(get_list(_), 2).
+structure_head_arity(put_list(_), 2).
+
+%% take_structure_args(+Arity, +Items, -Args, -Nests, -Rest)
+%  Each nest is the nested head+body still in compiler (nested) order,
+%  suitable for a recursive flatten_wam_items/2.
+take_structure_args(0, Rest, [], [], Rest) :- !.
+take_structure_args(N, [Instr|Rest0], [Instr|Args], [Nest|Nests], Rest) :-
+    N > 0,
+    N1 is N - 1,
+    (   arg_introduces_nest(Instr, Reg),
+        Rest0 = [NestHead|NestBody0],
+        nest_head_for_reg(NestHead, Reg)
+    ->  structure_head_arity(NestHead, NestArity),
+        take_structure_args(NestArity, NestBody0, NestArgs, NestNests, AfterNest),
+        rebuild_nested_items(NestHead, NestArgs, NestNests, Nest),
+        take_structure_args(N1, AfterNest, Args, Nests, Rest)
+    ;   is_structure_arg_instr(Instr)
+    ->  Nest = [],
+        take_structure_args(N1, Rest0, Args, Nests, Rest)
+    ;   throw_unsupported(structure_arg_expected(Instr), unknown)
+    ).
+
+%% rebuild_nested_items(+Head, +Args, +Nests, -Items)
+%  Restore compiler nested order: each arg followed by its nest block.
+rebuild_nested_items(Head, Args, Nests, [Head|Items]) :-
+    rebuild_arg_seq(Args, Nests, Items).
+
+rebuild_arg_seq([], [], []).
+rebuild_arg_seq([A|Args], [Nest|Nests], Items) :-
+    append([A|Nest], Rest, Items),
+    rebuild_arg_seq(Args, Nests, Rest).
+
+is_structure_arg_instr(unify_variable(_)).
+is_structure_arg_instr(unify_value(_)).
+is_structure_arg_instr(unify_constant(_)).
+is_structure_arg_instr(set_variable(_)).
+is_structure_arg_instr(set_value(_)).
+is_structure_arg_instr(set_constant(_)).
+
+arg_introduces_nest(unify_variable(Reg), Reg).
+arg_introduces_nest(set_variable(Reg), Reg).
+
+nest_head_for_reg(Item0, Reg) :-
+    canonicalize_list_head(Item0, Item),
+    nest_head_reg(Item, NestReg),
+    same_reg_text(NestReg, Reg).
+
+nest_head_reg(get_structure(_, Reg), Reg).
+nest_head_reg(put_structure(_, Reg), Reg).
+nest_head_reg(get_list(Reg), Reg).
+nest_head_reg(put_list(Reg), Reg).
+
+%% flatten_args_rename(+Args, +Nests, +SeenHeads, +MaxX0, -MaxX, -FlatArgs, -NestsOut)
+%  Emit args with renames; NestsOut parallel to Args (empty or full nest lists).
+flatten_args_rename([], [], _SeenHeads, MaxX, MaxX, [], []) :- !.
+flatten_args_rename([Instr|Args], [Nest|Nests], Seen0, MaxX0, MaxX,
+                    [Instr2|FlatArgs], [Nest2|NestsOut]) :-
+    (   arg_introduces_nest(Instr, Reg),
+        memberchk_reg(Reg, Seen0)
+    ->  MaxX1 is MaxX0 + 1,
+        fresh_x_reg(MaxX1, NewReg),
+        rename_reg_in_instr(Instr, Reg, NewReg, Instr2),
+        rename_reg_in_items(Nest, Reg, NewReg, Nest2),
+        HeadReg = NewReg
+    ;   Instr2 = Instr,
+        Nest2 = Nest,
+        MaxX1 = MaxX0,
+        (   arg_introduces_nest(Instr2, HeadReg) -> true ; HeadReg = none )
+    ),
+    (   Nest2 \== [], HeadReg \== none
+    ->  Seen1 = [HeadReg|Seen0]
+    ;   Seen1 = Seen0
+    ),
+    flatten_args_rename(Args, Nests, Seen1, MaxX1, MaxX, FlatArgs, NestsOut).
+
+memberchk_reg(Reg, [R|_]) :- same_reg_text(Reg, R), !.
+memberchk_reg(Reg, [_|Rs]) :- memberchk_reg(Reg, Rs).
+
+same_reg_text(A, B) :-
+    (   string(A) -> atom_string(AA, A) ; AA = A ),
+    (   string(B) -> atom_string(BB, B) ; BB = B ),
+    AA == BB.
+
+fresh_x_reg(Index1Based, Reg) :-
+    format(string(Reg), 'X~w', [Index1Based]).
+
+rename_reg_in_items([], _, _, []).
+rename_reg_in_items([I|Is], Old, New, [J|Js]) :-
+    rename_reg_in_instr(I, Old, New, J),
+    rename_reg_in_items(Is, Old, New, Js).
+
+rename_reg_in_instr(get_structure(F, R), Old, New, get_structure(F, R2)) :- !,
+    rename_one_reg(R, Old, New, R2).
+rename_reg_in_instr(put_structure(F, R), Old, New, put_structure(F, R2)) :- !,
+    rename_one_reg(R, Old, New, R2).
+rename_reg_in_instr(get_list(R), Old, New, get_list(R2)) :- !,
+    rename_one_reg(R, Old, New, R2).
+rename_reg_in_instr(put_list(R), Old, New, put_list(R2)) :- !,
+    rename_one_reg(R, Old, New, R2).
+rename_reg_in_instr(unify_variable(R), Old, New, unify_variable(R2)) :- !,
+    rename_one_reg(R, Old, New, R2).
+rename_reg_in_instr(unify_value(R), Old, New, unify_value(R2)) :- !,
+    rename_one_reg(R, Old, New, R2).
+rename_reg_in_instr(set_variable(R), Old, New, set_variable(R2)) :- !,
+    rename_one_reg(R, Old, New, R2).
+rename_reg_in_instr(set_value(R), Old, New, set_value(R2)) :- !,
+    rename_one_reg(R, Old, New, R2).
+rename_reg_in_instr(get_variable(X, A), Old, New, get_variable(X2, A2)) :- !,
+    rename_one_reg(X, Old, New, X2),
+    rename_one_reg(A, Old, New, A2).
+rename_reg_in_instr(get_value(X, A), Old, New, get_value(X2, A2)) :- !,
+    rename_one_reg(X, Old, New, X2),
+    rename_one_reg(A, Old, New, A2).
+rename_reg_in_instr(put_variable(X, A), Old, New, put_variable(X2, A2)) :- !,
+    rename_one_reg(X, Old, New, X2),
+    rename_one_reg(A, Old, New, A2).
+rename_reg_in_instr(put_value(X, A), Old, New, put_value(X2, A2)) :- !,
+    rename_one_reg(X, Old, New, X2),
+    rename_one_reg(A, Old, New, A2).
+rename_reg_in_instr(put_unsafe_value(X, A), Old, New, put_unsafe_value(X2, A2)) :- !,
+    rename_one_reg(X, Old, New, X2),
+    rename_one_reg(A, Old, New, A2).
+rename_reg_in_instr(get_constant(C, R), Old, New, get_constant(C, R2)) :- !,
+    rename_one_reg(R, Old, New, R2).
+rename_reg_in_instr(put_constant(C, R), Old, New, put_constant(C, R2)) :- !,
+    rename_one_reg(R, Old, New, R2).
+rename_reg_in_instr(I, _, _, I).
+
+rename_one_reg(R, Old, New, New) :- same_reg_text(R, Old), !.
+rename_one_reg(R, _, _, R).
 
 %% Highest A-bank size needed by one linked predicate: max(arity, A regs used).
 max_a_of_pred(Key-Items, Max0, Max) :-
@@ -503,47 +741,50 @@ is_code_item(label(_)) :- !, fail.
 is_code_item(_).
 
 %% encode_program(+PredItems, +RegSize, +MaxX, +MaxY, +Entries,
-%%                -Op, -A1, -A2, -Consts, -MaxImm)
+%%                -Op, -A1, -A2, -Consts, -Functors, -MaxImm)
 %  Encode each predicate chunk in discovery order; call/execute targets
 %  are resolved from that chunk's module.
 encode_program(PredItems, RegSize, MaxX, MaxY, Entries,
-               Ops, A1s, A2s, Consts, MaxImm) :-
+               Ops, A1s, A2s, Consts, Functors, MaxImm) :-
     encode_program_chunks(PredItems, RegSize, MaxX, MaxY, Entries,
-                          [], [], [], [], Ops, A1s, A2s, Consts),
+                          [], [], [], [], [],
+                          Ops, A1s, A2s, Consts, Functors),
     flatten_imms(Ops, A1s, A2s, Imms),
     (   Imms == [] -> MaxImm = 0 ; max_list(Imms, MaxImm) ).
 
-encode_program_chunks([], _, _, _, _, Op, A1, A2, C, Op, A1, A2, C).
+encode_program_chunks([], _, _, _, _, Op, A1, A2, C, F, Op, A1, A2, C, F).
 encode_program_chunks([Key-Items|Rest], R, MX, MY, E,
-                      Op0, A10, A20, C0, Op, A1, A2, C) :-
+                      Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :-
     key_module(Key, CallerMod),
     encode_items(Items, CallerMod, R, MX, MY, E,
-                 [], [], [], C0, OpChunk, A1Chunk, A2Chunk, C1),
+                 [], [], [], C0, F0, OpChunk, A1Chunk, A2Chunk, C1, F1),
     append(Op0, OpChunk, Op1),
     append(A10, A1Chunk, A11),
     append(A20, A2Chunk, A21),
     encode_program_chunks(Rest, R, MX, MY, E,
-                          Op1, A11, A21, C1, Op, A1, A2, C).
+                          Op1, A11, A21, C1, F1, Op, A1, A2, C, F).
 
 flatten_imms(Ops, A1s, A2s, Imms) :-
     append(Ops, A1s, T0),
     append(T0, A2s, Imms).
 
 %% encode_items(+Items, +CallerMod, +RegSize, +MaxX, +MaxY, +Entries, ...)
-encode_items([], _CallerMod, _, _, _, _, Op, A1, A2, C, OpR, A1R, A2R, C) :-
+%  Threads Consts (C) and Functors (F). List-functor get/put_structure
+%  are rewritten to get/put_list.
+encode_items([], _CallerMod, _, _, _, _, Op, A1, A2, C, F, OpR, A1R, A2R, C, F) :-
     reverse(Op, OpR), reverse(A1, A1R), reverse(A2, A2R).
-encode_items([label(_)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
-    encode_items(Rest, CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C).
-encode_items([proceed|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+encode_items([label(_)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F).
+encode_items([proceed|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
     cir_op_proceed(O),
-    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, Op, A1, A2, C).
-encode_items([allocate|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([allocate|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
     cir_op_allocate(O),
-    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, Op, A1, A2, C).
-encode_items([deallocate|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([deallocate|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
     cir_op_deallocate(O),
-    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, Op, A1, A2, C).
-encode_items([call(Tok, ArityTok)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([call(Tok, ArityTok)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
     pred_token(Tok, PA),
     resolve_callee_key(CM, PA, Key),
     entry_addr(E, Key, Addr),
@@ -552,64 +793,153 @@ encode_items([call(Tok, ArityTok)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op
     ;   N = 0
     ),
     cir_op_call(O),
-    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Addr|A10], [N|A20], C0, Op, A1, A2, C).
-encode_items([execute(Tok)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Addr|A10], [N|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([execute(Tok)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
     pred_token(Tok, PA),
     resolve_callee_key(CM, PA, Key),
     entry_addr(E, Key, Addr),
     cir_op_execute(O),
-    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Addr|A10], [0|A20], C0, Op, A1, A2, C).
-encode_items([get_constant(CText, Reg)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Addr|A10], [0|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([get_constant(CText, Reg)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
     register_enc(Reg, Ai),
     check_reg_enc(Ai, R, MX, MY),
     constant_term(CText, Const),
     intern_constant(Const, C0, Id, C1),
     cir_op_get_constant(O),
-    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Id|A10], [Ai|A20], C1, Op, A1, A2, C).
-encode_items([get_variable(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Id|A10], [Ai|A20], C1, F0, Op, A1, A2, C, F).
+encode_items([get_variable(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
     register_enc(XText, Xn),
     register_enc(AText, Ai),
     check_reg_enc(Xn, R, MX, MY),
     check_reg_enc(Ai, R, MX, MY),
     cir_op_get_variable(O),
-    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
-encode_items([get_value(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([get_value(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
     register_enc(XText, Xn),
     register_enc(AText, Ai),
     check_reg_enc(Xn, R, MX, MY),
     check_reg_enc(Ai, R, MX, MY),
     cir_op_get_value(O),
-    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
-encode_items([put_variable(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([put_variable(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
     register_enc(XText, Xn),
     register_enc(AText, Ai),
     check_reg_enc(Xn, R, MX, MY),
     check_reg_enc(Ai, R, MX, MY),
     cir_op_put_variable(O),
-    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
-encode_items([put_value(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([put_value(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
     register_enc(XText, Xn),
     register_enc(AText, Ai),
     check_reg_enc(Xn, R, MX, MY),
     check_reg_enc(Ai, R, MX, MY),
     cir_op_put_value(O),
-    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
-encode_items([put_unsafe_value(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
-    encode_items([put_value(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C).
-encode_items([put_constant(CText, Reg)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([put_unsafe_value(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
+    encode_items([put_value(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F).
+encode_items([put_constant(CText, Reg)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
     register_enc(Reg, Ai),
     check_reg_enc(Ai, R, MX, MY),
     constant_term(CText, Const),
     intern_constant(Const, C0, Id, C1),
     cir_op_put_constant(O),
-    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Id|A10], [Ai|A20], C1, Op, A1, A2, C).
-encode_items([unify_value(XText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Id|A10], [Ai|A20], C1, F0, Op, A1, A2, C, F).
+encode_items([unify_value(XText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
     register_enc(XText, Vn),
     check_reg_enc(Vn, R, MX, MY),
     cir_op_unify_value(O),
-    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Vn|A10], [0|A20], C0, Op, A1, A2, C).
-encode_items([Item|_], _, _, _, _, _, _, _, _, _, _, _, _, _) :-
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Vn|A10], [0|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([get_structure(FText, Reg)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
+    (   functor_term(FText, Name/Arity),
+        is_list_functor(Name, Arity)
+    ->  encode_items([get_list(Reg)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F)
+    ;   register_enc(Reg, Ai),
+        check_reg_enc(Ai, R, MX, MY),
+        functor_term(FText, FA),
+        intern_functor(FA, F0, Fid, F1),
+        cir_op_get_structure(O),
+        encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Fid|A10], [Ai|A20], C0, F1, Op, A1, A2, C, F)
+    ).
+encode_items([put_structure(FText, Reg)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
+    (   functor_term(FText, Name/Arity),
+        is_list_functor(Name, Arity)
+    ->  encode_items([put_list(Reg)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F)
+    ;   register_enc(Reg, Ai),
+        check_reg_enc(Ai, R, MX, MY),
+        functor_term(FText, FA),
+        intern_functor(FA, F0, Fid, F1),
+        cir_op_put_structure(O),
+        encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Fid|A10], [Ai|A20], C0, F1, Op, A1, A2, C, F)
+    ).
+encode_items([get_list(Reg)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
+    register_enc(Reg, Ai),
+    check_reg_enc(Ai, R, MX, MY),
+    cir_op_get_list(O),
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Ai|A10], [0|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([put_list(Reg)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
+    register_enc(Reg, Ai),
+    check_reg_enc(Ai, R, MX, MY),
+    cir_op_put_list(O),
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Ai|A10], [0|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([unify_variable(XText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
+    register_enc(XText, Vn),
+    check_reg_enc(Vn, R, MX, MY),
+    cir_op_unify_variable(O),
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Vn|A10], [0|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([unify_constant(CText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
+    constant_term(CText, Const),
+    intern_constant(Const, C0, Id, C1),
+    cir_op_unify_constant(O),
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Id|A10], [0|A20], C1, F0, Op, A1, A2, C, F).
+encode_items([set_variable(XText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
+    register_enc(XText, Vn),
+    check_reg_enc(Vn, R, MX, MY),
+    cir_op_set_variable(O),
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Vn|A10], [0|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([set_value(XText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
+    register_enc(XText, Vn),
+    check_reg_enc(Vn, R, MX, MY),
+    cir_op_set_value(O),
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Vn|A10], [0|A20], C0, F0, Op, A1, A2, C, F).
+encode_items([set_constant(CText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :- !,
+    constant_term(CText, Const),
+    intern_constant(Const, C0, Id, C1),
+    cir_op_set_constant(O),
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Id|A10], [0|A20], C1, F0, Op, A1, A2, C, F).
+encode_items([Item|_], _, _, _, _, _, _, _, _, _, _, _, _, _, _, _) :-
     throw_unsupported(Item, unknown).
+
+%% functor_term(+Text, -Name/Arity) is det.
+%  Accepts Name/Arity terms, or WAM text like "f/1" / '[|]'/2.
+functor_term(Name/Arity, Name/Arity) :-
+    atom(Name), integer(Arity), Arity >= 0, !.
+functor_term(Text, Name/Arity) :-
+    (   string(Text) -> atom_string(A, Text)
+    ;   atom(Text) -> A = Text
+    ),
+    atomic_list_concat(Parts, '/', A),
+    Parts = [NamePart, ArityPart],
+    atom_number(ArityPart, Arity),
+    integer(Arity), Arity >= 0,
+    Name = NamePart.
+
+%% is_list_functor(+Name, +Arity) is semidet.
+%  Canonical list constructors treated as get_list/put_list.
+is_list_functor(Name, 2) :-
+    (   Name == '[|]'
+    ;   Name == '.'
+    ;   Name == './2'
+    ).
+
+%% intern_functor(+Name/Arity, +Table0, -Id, -Table) is det.
+%  Ids start at 1 (slot 0 unused in functor_arity).
+intern_functor(FA, Table0, Id, Table0) :-
+    member(F-Id, Table0),
+    F == FA, !.
+intern_functor(FA, Table0, Id, Table) :-
+    length(Table0, N),
+    Id is N + 1,
+    append(Table0, [FA-Id], Table).
 
 entry_addr(Entries, PA, Addr) :-
     (   memberchk(PA-Addr, Entries)
@@ -693,11 +1023,11 @@ intern_constant(Const, Table0, Id, Table) :-
 %% wam_circuit_run(+Circuit, +Args, -Status, -Answer) is det.
 %  Builds the argument registers from Args, evaluates the circuit (step
 %  loop or straight-line ops), and reports Status (ok | fail | incomplete).
-%  Answer is a copy of Args with variables bound to the constants the
-%  circuit bound them to. Query variables that alias the same unbound
-%  heap cell are read back as the same Prolog variable (X == Y).
-%  Arguments must be atomic or unbound; compound arguments raise a
-%  domain_error until a later milestone.
+%  Answer is a copy of Args with variables bound to the values the
+%  circuit bound them to (atoms, compounds, lists). Query variables that
+%  alias the same unbound heap cell are read back as the same Prolog
+%  variable (X == Y). Compound and list arguments are built on the heap.
+%  Cyclic results yield incomplete (never an infinite loop).
 wam_circuit_run(Circuit, Args, Status, Answer) :-
     _/Arity = Circuit.pred,
     length(Args, Arity),
@@ -709,31 +1039,53 @@ wam_circuit_run(Circuit, Args, Status, Answer) :-
     ;   true
     ),
     copy_term(Args, Answer0),
-    load_args(Answer0, 0, 0, [], Circuit.constants, Consts, S1, S2, Cells),
+    circuit_functors(Circuit, Functors0),
+    load_args(Answer0, 0, 0, [], Circuit.constants, Consts0, Functors0, Functors,
+              Circuit.config.heap_size, S1, S2, Cells),
     K = Circuit.config.deref_k,
     S2k = S2.put(deref_k, K),
     (   Circuit.mode == step
-    ->  install_code(Circuit, S2k, S3),
+    ->  install_code(Circuit, Functors, S2k, S3),
         MaxSteps = Circuit.max_steps,
         (   get_dict(compiled_ops, Circuit, Compiled)
         ->  true
         ;   cir_compile_ops(Decls, Circuit.ops, Compiled)
         ),
         cir_run_steps_ops(Decls, Compiled, S3, MaxSteps, S4),
-        cir_get_status(S4, Status)
+        cir_get_status(S4, Status0)
     ;   cir_eval(Decls, Circuit.ops, S2k, S4),
-        cir_get_status(S4, Status)
+        cir_get_status(S4, Status0)
     ),
-    (   Status == ok
-    ->  read_back(Answer0, Cells, Consts, S4, Answer)
-    ;   Answer = Answer0
+    (   Status0 == ok
+    ->  (   read_back(Answer0, Cells, Consts0, Functors, S4, Answer)
+        ->  Status = ok
+        ;   Status = incomplete,
+            Answer = Answer0
+        )
+    ;   Status = Status0,
+        Answer = Answer0
     ).
 
-install_code(Circuit, S0, S) :-
+circuit_functors(Circuit, Functors) :-
+    (   get_dict(functors, Circuit, Functors0)
+    ->  Functors = Functors0
+    ;   Functors = []
+    ).
+
+install_code(Circuit, Functors, S0, S) :-
     cir_set_table(S0, code_op, Circuit.code_op, S1),
     cir_set_table(S1, code_a1, Circuit.code_a1, S2),
     cir_set_table(S2, code_a2, Circuit.code_a2, S3),
-    cir_set_wire(S3, p, 0, S4),
+    (   get_dict(functor_arity, Circuit, FA0)
+    ->  FA = FA0
+    ;   cir_decl_table(Circuit.decls, functor_arity, MaxF, _),
+        build_functor_arity_table(Functors, MaxF, FA)
+    ),
+    (   cir_decl_table(Circuit.decls, functor_arity, _, _)
+    ->  cir_set_table(S3, functor_arity, FA, S3b)
+    ;   S3b = S3
+    ),
+    cir_set_wire(S3b, p, 0, S4),
     cir_set_wire(S4, done, 0, S5),
     CodeLen = Circuit.code_len,
     MaxEnv = Circuit.config.max_env,
@@ -741,29 +1093,123 @@ install_code(Circuit, S0, S) :-
     cir_set_wire(S6, e, MaxEnv, S7),
     cir_set_wire(S7, env_top, 0, S).
 
-%% load_args(+Args, +Reg, +HeapTop, +VarMap, +Consts0, -Consts, +S0, -S, -Cells)
-%  Register i points to the heap cell for argument i. A variable that
-%  occurs more than once in the query shares one cell (VarMap tracks
-%  Var-Addr), so pair(X, X) is not treated like pair(X, Y). Constants and
-%  first occurrences of variables get a new cell at HeapTop.
-load_args([], _, _, _, Consts, Consts, S, S, []).
-load_args([A|As], Reg, HT0, Map0, Consts0, Consts, S0, S, [Addr|Cells]) :-
-    (   var(A), member(V-Addr0, Map0), V == A
-    ->  Addr = Addr0, HT1 = HT0, Map1 = Map0, Consts1 = Consts0, S2 = S0
-    ;   Addr = HT0,
-        (   var(A)
-        ->  cir_tag_ref(Tag), Val = Addr, Consts1 = Consts0, Map1 = [A-Addr|Map0]
-        ;   atomic(A)
-        ->  cir_tag_con(Tag), intern_constant(A, Consts0, Val, Consts1), Map1 = Map0
-        ;   domain_error(atomic_or_unbound_argument, A)
-        ),
-        set_cell(S0, Addr, Tag, Val, S1),
-        HT1 is HT0 + 1,
-        cir_set_wire(S1, heap_top, HT1, S2)
-    ),
-    set_reg_addr(S2, Reg, Addr, S3),
+%% load_args(+Args, +Reg, +HeapTop, +VarMap, +Consts0, -Consts,
+%%           +Functors0, -Functors, +HeapCap, +S0, -S, -Cells)
+%  Register i points to the heap cell for argument i. Shared variables
+%  share one cell. Compounds and lists are allocated on the heap.
+load_args([], _, _, _, Consts, Consts, Functors, Functors, _, S, S, []).
+load_args([A|As], Reg, HT0, Map0, Consts0, Consts, Functors0, Functors,
+          Cap, S0, S, [Addr|Cells]) :-
+    load_term(A, HT0, Map0, Consts0, Functors0, Cap, S0,
+              Addr, HT1, Map1, Consts1, Functors1, S1),
+    set_reg_addr(S1, Reg, Addr, S2),
     Reg1 is Reg + 1,
-    load_args(As, Reg1, HT1, Map1, Consts1, Consts, S3, S, Cells).
+    load_args(As, Reg1, HT1, Map1, Consts1, Consts, Functors1, Functors,
+              Cap, S2, S, Cells).
+
+%% load_term(+Term, +HT0, +Map0, +Consts0, +Functors0, +Cap, +S0,
+%%           -Addr, -HT, -Map, -Consts, -Functors, -S)
+%  Allocates a new root cell at HT0 and returns its address. List layout
+%  is LIS at L, head cell at L+1, tail cell at L+2; nested payloads grow
+%  from L+3 via store_term_cell/13.
+load_term(A, HT0, Map0, Consts0, Functors0, _Cap, S0,
+          Addr, HT0, Map0, Consts0, Functors0, S0) :-
+    var(A),
+    member(V-Addr0, Map0),
+    V == A, !,
+    Addr = Addr0.
+load_term(A, HT0, Map0, Consts0, Functors0, Cap, S0,
+          Addr, HT, Map, Consts, Functors, S) :-
+    require_heap(HT0, 1, Cap),
+    Addr = HT0,
+    HT1 is HT0 + 1,
+    cir_set_wire(S0, heap_top, HT1, S1),
+    store_term_cell(A, Addr, HT1, Map0, Consts0, Functors0, Cap, S1,
+                    HT, Map, Consts, Functors, S).
+
+%% store_term_cell(+Term, +CellAddr, +HT0, ...)
+%  Write Term into the existing heap cell CellAddr. New payload cells are
+%  allocated at/after HT0. Shared vars reuse Map entries (REF to prior addr).
+store_term_cell(A, CellAddr, HT0, Map0, Consts0, Functors0, _Cap, S0,
+                HT0, Map0, Consts0, Functors0, S) :-
+    var(A),
+    member(V-Addr0, Map0),
+    V == A, !,
+    cir_tag_ref(REF),
+    set_cell(S0, CellAddr, REF, Addr0, S).
+store_term_cell(A, CellAddr, HT0, Map0, Consts0, Functors0, _Cap, S0,
+                HT0, Map, Consts0, Functors0, S) :-
+    var(A), !,
+    cir_tag_ref(REF),
+    set_cell(S0, CellAddr, REF, CellAddr, S),
+    Map = [A-CellAddr|Map0].
+store_term_cell(A, CellAddr, HT0, Map0, Consts0, Functors0, _Cap, S0,
+                HT0, Map0, Consts, Functors0, S) :-
+    atomic(A), !,
+    cir_tag_con(CON),
+    intern_constant(A, Consts0, Val, Consts),
+    set_cell(S0, CellAddr, CON, Val, S).
+store_term_cell(A, CellAddr, HT0, Map0, Consts0, Functors0, Cap, S0,
+                HT, Map, Consts, Functors, S) :-
+    is_list_pair(A, Head, Tail), !,
+    require_heap(HT0, 2, Cap),
+    HeadAddr = HT0,
+    TailAddr is HT0 + 1,
+    HT1 is HT0 + 2,
+    cir_tag_lis(LIS),
+    set_cell(S0, CellAddr, LIS, HeadAddr, S1),
+    cir_set_wire(S1, heap_top, HT1, S2),
+    store_term_cell(Head, HeadAddr, HT1, Map0, Consts0, Functors0, Cap, S2,
+                    HT2, Map1, Consts1, Functors1, S3),
+    store_term_cell(Tail, TailAddr, HT2, Map1, Consts1, Functors1, Cap, S3,
+                    HT, Map, Consts, Functors, S4),
+    cir_set_wire(S4, heap_top, HT, S).
+store_term_cell(A, CellAddr, HT0, Map0, Consts0, Functors0, Cap, S0,
+                HT, Map, Consts, Functors, S) :-
+    compound(A), !,
+    functor(A, Name, Arity),
+    require_heap(HT0, 1 + Arity, Cap),
+    FunAddr = HT0,
+    cir_tag_str(STR),
+    cir_tag_fun(FUN),
+    intern_functor(Name/Arity, Functors0, Fid, Functors1),
+    set_cell(S0, CellAddr, STR, FunAddr, S1),
+    set_cell(S1, FunAddr, FUN, Fid, S2),
+    HT1 is HT0 + 1 + Arity,
+    cir_set_wire(S2, heap_top, HT1, S3),
+    store_compound_args(1, Arity, A, FunAddr, HT1, Map0, Consts0, Functors1, Cap, S3,
+                        HT, Map, Consts, Functors, S).
+store_term_cell(A, _, _, _, _, _, _, _, _, _, _, _, _) :-
+    domain_error(supported_query_argument, A).
+
+is_list_pair(Term, H, T) :-
+    \+ var(Term),
+    (   Term = [H|T]
+    ->  true
+    ;   compound(Term),
+        functor(Term, F, 2),
+        ( F == '.' ; F == '[|]' ),
+        arg(1, Term, H),
+        arg(2, Term, T)
+    ).
+
+store_compound_args(I, Arity, _, _, HT, Map, Consts, Functors, _, S,
+                    HT, Map, Consts, Functors, S) :-
+    I > Arity, !.
+store_compound_args(I, Arity, Term, FunAddr, HT0, Map0, Consts0, Functors0, Cap, S0,
+                    HT, Map, Consts, Functors, S) :-
+    ArgAddr is FunAddr + I,
+    arg(I, Term, Arg),
+    store_term_cell(Arg, ArgAddr, HT0, Map0, Consts0, Functors0, Cap, S0,
+                    HT1, Map1, Consts1, Functors1, S1),
+    I1 is I + 1,
+    store_compound_args(I1, Arity, Term, FunAddr, HT1, Map1, Consts1, Functors1, Cap, S1,
+                        HT, Map, Consts, Functors, S).
+
+require_heap(HT, Need, Cap) :-
+    HT + Need =< Cap, !.
+require_heap(HT, Need, Cap) :-
+    domain_error(heap_size_at_least(HT + Need), Cap).
 
 set_cell(S0, Addr, Tag, Val, S) :-
     cir_get_table(S0, heap_tag, Ts0),
@@ -788,24 +1234,62 @@ replace_nth0(List0, I, X, List) :-
 
 %% Read back variable arguments by dereferencing their heap cell.
 %% Unbound cells that alias share one Prolog variable (Addr -> Var map).
-read_back(Args, Cells, Consts, S, Answer) :-
-    read_back_(Args, Cells, Consts, S, [], Answer).
+%% Compounds/lists are reconstructed; cycles fail (caller → incomplete).
+read_back(Args, Cells, Consts, Functors, S, Answer) :-
+    read_back_(Args, Cells, Consts, Functors, S, [], Answer).
 
-read_back_([], [], _, _, _, []).
-read_back_([A|As], [Cell|Cells], Consts, S, Map0, [B|Bs]) :-
+read_back_([], [], _, _, _, _, []).
+read_back_([A|As], [Cell|Cells], Consts, Functors, S, Map0, [B|Bs]) :-
     (   var(A)
-    ->  deref_cell(S, Cell, FinalAddr, Tag, Val),
-        (   cir_tag_con(Tag)
-        ->  member(B0-Val, Consts), !,
-            B = B0, Map1 = Map0
-        ;   (   member(FinalAddr-Existing, Map0)
-            ->  B = Existing, Map1 = Map0
-            ;   B = A, Map1 = [FinalAddr-A|Map0]
-            )
-        )
+    ->  read_heap_term(S, Cell, Consts, Functors, [], Map0, Map1, B)
     ;   B = A, Map1 = Map0
     ),
-    read_back_(As, Cells, Consts, S, Map1, Bs).
+    read_back_(As, Cells, Consts, Functors, S, Map1, Bs).
+
+%% read_heap_term(+S, +Addr, +Consts, +Functors, +Seen, +Map0, -Map, -Term)
+%  Fails on cyclic heap structure (Seen contains Addr).
+read_heap_term(S, Addr0, Consts, Functors, Seen0, Map0, Map, Term) :-
+    deref_cell(S, Addr0, Addr, Tag, Val),
+    (   memberchk(Addr, Seen0)
+    ->  fail
+    ;   cir_tag_ref(Tag), Val =:= Addr
+    ->  (   member(Addr-Existing, Map0)
+        ->  Term = Existing, Map = Map0
+        ;   Map = [Addr-Term|Map0]
+        )
+    ;   cir_tag_con(Tag)
+    ->  member(Term0-Val, Consts), !,
+        Term = Term0, Map = Map0
+    ;   cir_tag_str(Tag)
+    ->  FunAddr = Val,
+        Seen1 = [Addr|Seen0],
+        cir_get_table(S, heap_tag, Ts),
+        cir_get_table(S, heap_val, Vs),
+        nth0(FunAddr, Ts, FunTag),
+        nth0(FunAddr, Vs, Fid),
+        cir_tag_fun(FunTag),
+        member(Name/Arity-Fid, Functors), !,
+        functor(Term, Name, Arity),
+        read_structure_args(1, Arity, FunAddr, S, Consts, Functors, Seen1,
+                            Map0, Map, Term)
+    ;   cir_tag_lis(Tag)
+    ->  HeadAddr = Val,
+        Seen1 = [Addr|Seen0],
+        read_heap_term(S, HeadAddr, Consts, Functors, Seen1, Map0, Map1, H),
+        TailAddr is HeadAddr + 1,
+        read_heap_term(S, TailAddr, Consts, Functors, Seen1, Map1, Map, T),
+        Term = [H|T]
+    ;   fail
+    ).
+
+read_structure_args(I, Arity, _, _, _, _, _, Map, Map, _) :-
+    I > Arity, !.
+read_structure_args(I, Arity, FunAddr, S, Consts, Functors, Seen, Map0, Map, Term) :-
+    ArgAddr is FunAddr + I,
+    read_heap_term(S, ArgAddr, Consts, Functors, Seen, Map0, Map1, Arg),
+    arg(I, Term, Arg),
+    I1 is I + 1,
+    read_structure_args(I1, Arity, FunAddr, S, Consts, Functors, Seen, Map1, Map, Term).
 
 deref_cell(S, Addr, FinalAddr, Tag, Val) :-
     cir_get_table(S, heap_tag, Ts),
