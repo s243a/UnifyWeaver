@@ -103,13 +103,14 @@ wam_circuit_supported_instruction(deallocate/0).
 
 %% compile_wam_items_to_circuit(+PredIndicator, +Items, +Options, -Circuit)
 compile_wam_items_to_circuit(PredIndicator, Items0, Options, Circuit) :-
-    pred_arity(PredIndicator, PA),
+    resolve_circuit_root(PredIndicator, Options, RootMod, Pred, Arity),
+    PA = Pred/Arity,
+    RootKey = RootMod:Pred/Arity,
     strip_entry_label(Items0, Items),
     check_items(Items, PredIndicator),
     max_register_used(Items, MaxReg),
     max_x_used(Items, MaxX0),
     max_y_used(Items, MaxY0),
-    PA = _/Arity,
     option(reg_size(R), Options, 0),
     RegSize is max(R, max(Arity, MaxReg)),
     option(heap_size(H), Options, 32),
@@ -126,15 +127,45 @@ compile_wam_items_to_circuit(PredIndicator, Items0, Options, Circuit) :-
     ->  check_straight_line_items(Items, PredIndicator),
         compile_straight_line(PA, Items, H, RegSize1, K, Circuit)
     ;   Mode0 == step
-    ->  compile_step_circuit(PA, Items, H, RegSize1, MaxX, K, MaxEnv0, MaxY,
+    ->  compile_step_circuit(RootKey, Items, H, RegSize1, MaxX, K, MaxEnv0, MaxY,
                              Options, Circuit)
     ;   domain_error(circuit_mode, Mode0)
     ).
+
+%% resolve_circuit_root(+PredIndicator, +Options, -Module, -Pred, -Arity)
+%  Same rule as wam_target:resolve_wam_predicate_indicator/5: an explicit
+%  Module:Pred/Arity wins; otherwise module(...) defaults to user.
+resolve_circuit_root(Module:Pred/Arity, _Options, Module, Pred, Arity) :- !.
+resolve_circuit_root(Pred/Arity, Options, Module, Pred, Arity) :- !,
+    option(module(Module), Options, user).
+resolve_circuit_root(PI, _, _, _, _) :-
+    domain_error(predicate_indicator, PI).
 
 pred_arity(_:P/A, P/A) :- !.
 pred_arity(P/A, P/A) :- !.
 pred_arity(PI, _) :-
     domain_error(predicate_indicator, PI).
+
+circuit_pred_arity(_:P/A, P, A) :- !.
+circuit_pred_arity(P/A, P, A) :- !.
+circuit_pred_arity(PI, _, _) :-
+    domain_error(predicate_indicator, PI).
+
+%% key_module(+Key, -Module) is det.
+key_module(Module:_/_, Module) :- !.
+key_module(Key, _) :-
+    domain_error(module_qualified_indicator, Key).
+
+%% resolve_callee_key(+CallerMod, +Name/Arity, -IM:Name/Arity) is det.
+%  Resolve a call/execute target the way SWI-Prolog would from CallerMod
+%  (local definition, import, or inheritance from user).
+resolve_callee_key(CallerMod, Name/Arity, IM:Name/Arity) :-
+    functor(Head, Name, Arity),
+    (   predicate_property(CallerMod:Head, implementation_module(IM0))
+    ->  IM = IM0
+    ;   throw_unsupported(unresolved_callee(CallerMod:Name/Arity),
+                          CallerMod:Name/Arity)
+    ).
 
 strip_entry_label([label(_)|Items], Items) :- !.
 strip_entry_label(Items, Items).
@@ -324,10 +355,9 @@ lower_item_straight(PI, _Config, Item, _, _) :-
 % Step-circuit compilation (program code table)
 % ---------------------------------------------------------------------------
 
-compile_step_circuit(PA, Items, H, RegSize0, MaxX0, K, MaxEnv, MaxY0,
+compile_step_circuit(RootKey, Items, H, RegSize0, MaxX0, K, MaxEnv, MaxY0,
                      Options, Circuit) :-
-    option(module(Mod), Options, user),
-    build_program_table(PA, Items, Mod, RegSize0, MaxX0, MaxY0,
+    build_program_table(RootKey, Items, RegSize0, MaxX0, MaxY0,
                         CodeOp, CodeA1, CodeA2, Consts, Entries,
                         RegSize, MaxX, MaxY, MaxImm),
     length(CodeOp, CodeLen0),
@@ -350,8 +380,9 @@ compile_step_circuit(PA, Items, H, RegSize0, MaxX0, K, MaxEnv, MaxY0,
     ->  MaxSteps1 is CodeLen + 8
     ;   MaxSteps1 = MaxSteps
     ),
+    circuit_pred_arity(RootKey, Pred, Arity),
     Circuit = wam_circuit{
-        pred: PA,
+        pred: Pred/Arity,
         mode: step,
         config: Config,
         decls: Decls,
@@ -368,72 +399,76 @@ compile_step_circuit(PA, Items, H, RegSize0, MaxX0, K, MaxEnv, MaxY0,
         compiled_ops: CompiledOps
     }.
 
-%% build_program_table(+RootPA, +RootItems, +Mod, +RegSize0, +MaxX0, +MaxY0,
+%% build_program_table(+RootKey, +RootItems, +RegSize0, +MaxX0, +MaxY0,
 %%                     -Op, -A1, -A2, -Consts, -Entries,
 %%                     -RegSize, -MaxX, -MaxY, -MaxImm)
-%  RegSize / MaxX / MaxY are taken over the whole reachable program
-%  (root + transitive callees), then floored by the caller's RegSize0 /
-%  MaxX0 / MaxY0 (which already include the root and any option overrides).
-build_program_table(RootPA, RootItems, Mod, RegSize0, MaxX0, MaxY0,
+%  RootKey is Module:Pred/Arity. Entries are keyed the same way so two
+%  modules' identical Pred/Arity never collide. RegSize / MaxX / MaxY
+%  cover the whole reachable program.
+build_program_table(RootKey, RootItems, RegSize0, MaxX0, MaxY0,
                     Ops, A1s, A2s, Consts, Entries,
                     RegSize, MaxX, MaxY, MaxImm) :-
-    collect_program_preds(RootPA, RootItems, Mod, PredItems),
+    collect_program_preds(RootKey, RootItems, PredItems),
     foldl(max_a_of_pred, PredItems, RegSize0, RegSize1),
     foldl(max_x_of_pred, PredItems, MaxX0, MaxX1),
     foldl(max_y_of_pred, PredItems, MaxY0, MaxY1),
     RegSize is max(1, RegSize1),
     MaxX is max(1, MaxX1),
     MaxY is max(1, MaxY1),
-    assign_entries(PredItems, 0, Entries, Chunks),
-    append(Chunks, FlatItems),
-    encode_code_table(FlatItems, RegSize, MaxX, MaxY, Entries,
-                      Ops, A1s, A2s, Consts, MaxImm).
+    assign_entries(PredItems, 0, Entries, _Chunks),
+    encode_program(PredItems, RegSize, MaxX, MaxY, Entries,
+                   Ops, A1s, A2s, Consts, MaxImm).
 
 %% Highest A-bank size needed by one linked predicate: max(arity, A regs used).
-max_a_of_pred(NameArity-Items, Max0, Max) :-
-    (   NameArity = _/Arity -> true ; Arity = 0 ),
+max_a_of_pred(Key-Items, Max0, Max) :-
+    circuit_pred_arity(Key, _, Arity),
     max_register_used(Items, MA),
     Max is max(Max0, max(Arity, MA)).
 
-max_x_of_pred(_PA-Items, Max0, Max) :-
+max_x_of_pred(_Key-Items, Max0, Max) :-
     max_x_used(Items, MX),
     Max is max(Max0, MX).
 
-max_y_of_pred(_PA-Items, Max0, Max) :-
+max_y_of_pred(_Key-Items, Max0, Max) :-
     max_y_used(Items, MY),
     Max is max(Max0, MY).
 
-%% collect_program_preds(+Root, +RootItems, +Mod, -PredItems)
-%  PredItems = [PA-Items, ...] in discovery order (root first).
-collect_program_preds(RootPA, RootItems, Mod, PredItems) :-
-    collect_preds_bfs([RootPA], [RootPA-RootItems], Mod, [], PredItems).
+%% collect_program_preds(+RootKey, +RootItems, -PredItems)
+%  PredItems = [Module:Pred/Arity-Items, ...] in discovery order (root first).
+%  Each callee is resolved from the calling predicate's module via
+%  predicate_property/2 implementation_module/1, then compiled as IM:P/A
+%  (further callees resolve from IM).
+collect_program_preds(RootKey, RootItems, PredItems) :-
+    collect_preds_bfs([RootKey], [RootKey-RootItems], [], PredItems).
 
-collect_preds_bfs([], Acc, _, _, PredItems) :-
+collect_preds_bfs([], Acc, _, PredItems) :-
     reverse(Acc, PredItems).
-collect_preds_bfs([PA|Queue], Acc, Mod, Seen0, PredItems) :-
-    memberchk(PA-Items, Acc),
-    findall(Callee,
-            ( item_callee(Items, Callee),
-              \+ memberchk(Callee, Seen0),
-              \+ memberchk(Callee, [PA|Queue]),
-              \+ memberchk(Callee-_, Acc)
+collect_preds_bfs([Key|Queue], Acc, Seen0, PredItems) :-
+    memberchk(Key-Items, Acc),
+    key_module(Key, CallerMod),
+    findall(CalleeKey,
+            ( item_callee(Items, PA),
+              resolve_callee_key(CallerMod, PA, CalleeKey),
+              \+ memberchk(CalleeKey, Seen0),
+              \+ memberchk(CalleeKey, [Key|Queue]),
+              \+ memberchk(CalleeKey-_, Acc)
             ),
             New0),
     list_to_set(New0, New),
-    maplist(compile_callee_items(Mod), New, NewPairs),
+    maplist(compile_callee_items, New, NewPairs),
     append(New, Queue, Queue1),
     append(NewPairs, Acc, Acc1),
-    collect_preds_bfs(Queue1, Acc1, Mod, [PA|Seen0], PredItems).
+    collect_preds_bfs(Queue1, Acc1, [Key|Seen0], PredItems).
 
-compile_callee_items(Mod, Name/Arity, (Name/Arity)-Items) :-
-    PI = Mod:Name/Arity,
+compile_callee_items(IM:Name/Arity, (IM:Name/Arity)-Items) :-
+    PI = IM:Name/Arity,
     compile_predicate_to_wam_items(PI, [], Items0),
     strip_entry_label(Items0, Items),
     (   choice_point_item(Item), member(Item, Items)
-    ->  throw_unsupported(Item, Name/Arity)
+    ->  throw_unsupported(Item, PI)
     ;   true
     ),
-    check_items(Items, Name/Arity).
+    check_items(Items, PI).
 
 item_callee(Items, Callee) :-
     member(Item, Items),
@@ -443,7 +478,7 @@ item_callee(Items, Callee) :-
     pred_token(Tok, Callee).
 
 assign_entries([], _, [], []).
-assign_entries([PA-Items|Rest], Addr0, [PA-Addr0|Entries], [Items|Chunks]) :-
+assign_entries([Key-Items|Rest], Addr0, [Key-Addr0|Entries], [Items|Chunks]) :-
     count_code_items(Items, N),
     Addr1 is Addr0 + N,
     assign_entries(Rest, Addr1, Entries, Chunks).
@@ -455,96 +490,113 @@ count_code_items(Items, N) :-
 is_code_item(label(_)) :- !, fail.
 is_code_item(_).
 
-%% encode_code_table(+Items, +RegSize, +MaxX, +MaxY, +Entries,
-%%                   -Op, -A1, -A2, -Consts, -MaxImm)
-encode_code_table(Items, RegSize, MaxX, MaxY, Entries,
-                  Ops, A1s, A2s, Consts, MaxImm) :-
-    encode_items(Items, RegSize, MaxX, MaxY, Entries,
-                 [], [], [], [], Ops, A1s, A2s, Consts),
+%% encode_program(+PredItems, +RegSize, +MaxX, +MaxY, +Entries,
+%%                -Op, -A1, -A2, -Consts, -MaxImm)
+%  Encode each predicate chunk in discovery order; call/execute targets
+%  are resolved from that chunk's module.
+encode_program(PredItems, RegSize, MaxX, MaxY, Entries,
+               Ops, A1s, A2s, Consts, MaxImm) :-
+    encode_program_chunks(PredItems, RegSize, MaxX, MaxY, Entries,
+                          [], [], [], [], Ops, A1s, A2s, Consts),
     flatten_imms(Ops, A1s, A2s, Imms),
     (   Imms == [] -> MaxImm = 0 ; max_list(Imms, MaxImm) ).
+
+encode_program_chunks([], _, _, _, _, Op, A1, A2, C, Op, A1, A2, C).
+encode_program_chunks([Key-Items|Rest], R, MX, MY, E,
+                      Op0, A10, A20, C0, Op, A1, A2, C) :-
+    key_module(Key, CallerMod),
+    encode_items(Items, CallerMod, R, MX, MY, E,
+                 [], [], [], C0, OpChunk, A1Chunk, A2Chunk, C1),
+    append(Op0, OpChunk, Op1),
+    append(A10, A1Chunk, A11),
+    append(A20, A2Chunk, A21),
+    encode_program_chunks(Rest, R, MX, MY, E,
+                          Op1, A11, A21, C1, Op, A1, A2, C).
 
 flatten_imms(Ops, A1s, A2s, Imms) :-
     append(Ops, A1s, T0),
     append(T0, A2s, Imms).
 
-encode_items([], _, _, _, _, Op, A1, A2, C, OpR, A1R, A2R, C) :-
+%% encode_items(+Items, +CallerMod, +RegSize, +MaxX, +MaxY, +Entries, ...)
+encode_items([], _CallerMod, _, _, _, _, Op, A1, A2, C, OpR, A1R, A2R, C) :-
     reverse(Op, OpR), reverse(A1, A1R), reverse(A2, A2R).
-encode_items([label(_)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
-    encode_items(Rest, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C).
-encode_items([proceed|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+encode_items([label(_)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C).
+encode_items([proceed|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
     cir_op_proceed(O),
-    encode_items(Rest, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, Op, A1, A2, C).
-encode_items([allocate|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, Op, A1, A2, C).
+encode_items([allocate|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
     cir_op_allocate(O),
-    encode_items(Rest, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, Op, A1, A2, C).
-encode_items([deallocate|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, Op, A1, A2, C).
+encode_items([deallocate|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
     cir_op_deallocate(O),
-    encode_items(Rest, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, Op, A1, A2, C).
-encode_items([call(Tok, ArityTok)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, Op, A1, A2, C).
+encode_items([call(Tok, ArityTok)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
     pred_token(Tok, PA),
-    entry_addr(E, PA, Addr),
+    resolve_callee_key(CM, PA, Key),
+    entry_addr(E, Key, Addr),
     (   atom_number(ArityTok, N) -> true
     ;   ( string(ArityTok), number_string(N, ArityTok) ) -> true
     ;   N = 0
     ),
     cir_op_call(O),
-    encode_items(Rest, R, MX, MY, E, [O|Op0], [Addr|A10], [N|A20], C0, Op, A1, A2, C).
-encode_items([execute(Tok)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Addr|A10], [N|A20], C0, Op, A1, A2, C).
+encode_items([execute(Tok)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
     pred_token(Tok, PA),
-    entry_addr(E, PA, Addr),
+    resolve_callee_key(CM, PA, Key),
+    entry_addr(E, Key, Addr),
     cir_op_execute(O),
-    encode_items(Rest, R, MX, MY, E, [O|Op0], [Addr|A10], [0|A20], C0, Op, A1, A2, C).
-encode_items([get_constant(CText, Reg)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Addr|A10], [0|A20], C0, Op, A1, A2, C).
+encode_items([get_constant(CText, Reg)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
     register_enc(Reg, Ai),
     check_reg_enc(Ai, R, MX, MY),
     constant_term(CText, Const),
     intern_constant(Const, C0, Id, C1),
     cir_op_get_constant(O),
-    encode_items(Rest, R, MX, MY, E, [O|Op0], [Id|A10], [Ai|A20], C1, Op, A1, A2, C).
-encode_items([get_variable(XText, AText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Id|A10], [Ai|A20], C1, Op, A1, A2, C).
+encode_items([get_variable(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
     register_enc(XText, Xn),
     register_enc(AText, Ai),
     check_reg_enc(Xn, R, MX, MY),
     check_reg_enc(Ai, R, MX, MY),
     cir_op_get_variable(O),
-    encode_items(Rest, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
-encode_items([get_value(XText, AText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
+encode_items([get_value(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
     register_enc(XText, Xn),
     register_enc(AText, Ai),
     check_reg_enc(Xn, R, MX, MY),
     check_reg_enc(Ai, R, MX, MY),
     cir_op_get_value(O),
-    encode_items(Rest, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
-encode_items([put_variable(XText, AText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
+encode_items([put_variable(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
     register_enc(XText, Xn),
     register_enc(AText, Ai),
     check_reg_enc(Xn, R, MX, MY),
     check_reg_enc(Ai, R, MX, MY),
     cir_op_put_variable(O),
-    encode_items(Rest, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
-encode_items([put_value(XText, AText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
+encode_items([put_value(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
     register_enc(XText, Xn),
     register_enc(AText, Ai),
     check_reg_enc(Xn, R, MX, MY),
     check_reg_enc(Ai, R, MX, MY),
     cir_op_put_value(O),
-    encode_items(Rest, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
-encode_items([put_unsafe_value(XText, AText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
-    encode_items([put_value(XText, AText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C).
-encode_items([put_constant(CText, Reg)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
+encode_items([put_unsafe_value(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items([put_value(XText, AText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C).
+encode_items([put_constant(CText, Reg)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
     register_enc(Reg, Ai),
     check_reg_enc(Ai, R, MX, MY),
     constant_term(CText, Const),
     intern_constant(Const, C0, Id, C1),
     cir_op_put_constant(O),
-    encode_items(Rest, R, MX, MY, E, [O|Op0], [Id|A10], [Ai|A20], C1, Op, A1, A2, C).
-encode_items([unify_value(XText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Id|A10], [Ai|A20], C1, Op, A1, A2, C).
+encode_items([unify_value(XText)|Rest], CM, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
     register_enc(XText, Vn),
     check_reg_enc(Vn, R, MX, MY),
     cir_op_unify_value(O),
-    encode_items(Rest, R, MX, MY, E, [O|Op0], [Vn|A10], [0|A20], C0, Op, A1, A2, C).
-encode_items([Item|_], _, _, _, _, _, _, _, _, _, _, _, _) :-
+    encode_items(Rest, CM, R, MX, MY, E, [O|Op0], [Vn|A10], [0|A20], C0, Op, A1, A2, C).
+encode_items([Item|_], _, _, _, _, _, _, _, _, _, _, _, _, _) :-
     throw_unsupported(Item, unknown).
 
 entry_addr(Entries, PA, Addr) :-

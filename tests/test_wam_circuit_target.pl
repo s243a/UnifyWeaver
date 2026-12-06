@@ -102,7 +102,7 @@ test(rejects_choice_points,
 test(control_flow_compiles_allocate) :-
     compile_predicate_to_circuit(wct_mk/1, [], C),
     assertion(memberchk(allocate, C.instructions)),
-    assertion(memberchk(wct_q/2-_, C.entries)).
+    assertion(memberchk((user:wct_q/2)-_, C.entries)).
 
 test(y_registers_encode_in_operands) :-
     compile_wam_items_to_circuit(p/1,

@@ -61,7 +61,7 @@ test(alias_allocate_deallocate_execute) :-
     assertion(memberchk(allocate, C.instructions)),
     assertion(memberchk(deallocate, C.instructions)),
     assertion(once((member(I, C.instructions), I = execute(_)))),
-    assertion(memberchk(wcc_color/1-_, C.entries)),
+    assertion(memberchk((user:wcc_color/1)-_, C.entries)),
     wam_circuit_run(C, [red], ok, [red]),
     wam_circuit_run(C, [_], ok, [X]),
     assertion(X == red),
@@ -104,9 +104,9 @@ test(nested_non_tail_preserves_y_and_cp) :-
     % so edge2(Y,Z) can succeed after return.
     ctrl_opts(Opts),
     compile_predicate_to_circuit(wcc_deep/2, Opts, C),
-    assertion(memberchk(wcc_mid/1-_, C.entries)),
-    assertion(memberchk(wcc_leaf/1-_, C.entries)),
-    assertion(memberchk(wcc_edge2/2-_, C.entries)),
+    assertion(memberchk((user:wcc_mid/1)-_, C.entries)),
+    assertion(memberchk((user:wcc_leaf/1)-_, C.entries)),
+    assertion(memberchk((user:wcc_edge2/2)-_, C.entries)),
     wam_circuit_run(C, [_, c], ok, [_, c]),
     wam_circuit_run(C, [ignored, c], ok, [ignored, c]),
     wam_circuit_run(C, [_, b], fail, _).
@@ -157,6 +157,83 @@ test(init_state_cp_is_top_level_return_sentinel) :-
     assertion(Done =:= 1),
     assertion(Inc =:= 0),
     assertion(P =:= CodeLen).
+
+% =====================================================================
+% Module resolution (qualified root, imports, inheritance, dual leaves)
+% =====================================================================
+
+ensure_module_fixtures :-
+    % Load without importing into the plunit module (avoids export clashes).
+    % current_module/1 can be true for an empty auto-created module after the
+    % test source mentions Mod:Goal, so key off a real exported predicate.
+    (   current_predicate(wcc_mod_shadow:shadow_entry/1)
+    ->  true
+    ;   use_module('tests/fixtures/wcc_mod_shadow', [])
+    ),
+    (   current_predicate(wcc_mod_import:import_entry/1)
+    ->  true
+    ;   use_module('tests/fixtures/wcc_mod_import', [])
+    ),
+    (   current_predicate(wcc_mod_inherit:inherit_entry/1)
+    ->  true
+    ;   use_module('tests/fixtures/wcc_mod_inherit', [])
+    ),
+    (   current_predicate(wcc_mod_a:dual_entry/2)
+    ->  true
+    ;   use_module('tests/fixtures/wcc_mod_a', [])
+    ),
+    (   current_predicate(user:leaf/1)
+    ->  true
+    ;   assertz(user:leaf(blue))
+    ),
+    (   current_predicate(user:wcc_inherit_leaf/1)
+    ->  true
+    ;   assertz(user:wcc_inherit_leaf(yellow))
+    ).
+
+test(module_shadowed_local_leaf) :-
+    ensure_module_fixtures,
+    % Empty options: Module:Pred/Arity wins over module(...).
+    compile_predicate_to_circuit(wcc_mod_shadow:shadow_entry/1, [], C),
+    assertion(memberchk((wcc_mod_shadow:leaf/1)-_, C.entries)),
+    assertion(\+ memberchk((user:leaf/1)-_, C.entries)),
+    wam_circuit_run(C, [_], ok, [X]),
+    assertion(X == red),
+    wam_circuit_run(C, [red], ok, [red]),
+    wam_circuit_run(C, [blue], fail, _),
+    % SWI agrees.
+    wcc_mod_shadow:shadow_entry(SX),
+    assertion(SX == red).
+
+test(module_imported_callee) :-
+    ensure_module_fixtures,
+    compile_predicate_to_circuit(wcc_mod_import:import_entry/1, [], C),
+    assertion(memberchk((wcc_mod_provider:provided/1)-_, C.entries)),
+    wam_circuit_run(C, [_], ok, [X]),
+    assertion(X == green),
+    wam_circuit_run(C, [green], ok, [green]),
+    wam_circuit_run(C, [red], fail, _).
+
+test(module_inherited_from_user) :-
+    ensure_module_fixtures,
+    compile_predicate_to_circuit(wcc_mod_inherit:inherit_entry/1, [], C),
+    assertion(memberchk((user:wcc_inherit_leaf/1)-_, C.entries)),
+    wam_circuit_run(C, [_], ok, [X]),
+    assertion(X == yellow),
+    wam_circuit_run(C, [yellow], ok, [yellow]),
+    wam_circuit_run(C, [red], fail, _).
+
+test(module_dual_same_callee_name) :-
+    ensure_module_fixtures,
+    compile_predicate_to_circuit(wcc_mod_a:dual_entry/2, [], C),
+    assertion(memberchk((wcc_mod_a:leaf/1)-_, C.entries)),
+    assertion(memberchk((wcc_mod_b:leaf/1)-_, C.entries)),
+    assertion(memberchk((wcc_mod_b:get_leaf/1)-_, C.entries)),
+    wam_circuit_run(C, [_, _], ok, [X, Y]),
+    assertion(X == from_a),
+    assertion(Y == from_b),
+    wam_circuit_run(C, [from_a, from_b], ok, [from_a, from_b]),
+    wam_circuit_run(C, [from_b, from_a], fail, _).
 
 % =====================================================================
 % Parity with SWI-Prolog (constants + shared variables)
