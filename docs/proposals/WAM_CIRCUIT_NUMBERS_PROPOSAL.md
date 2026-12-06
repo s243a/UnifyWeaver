@@ -523,6 +523,70 @@ before the next snap, not only the decoded value.
 **Output.** A results table in the PR description and a short results
 section appended to this proposal. Fixed seeds for any randomness.
 
+## First-slice results (rotating-counter benchmark)
+
+Standalone NumPy run in `prototypes/wam_circuit_numbers/` (seed
+`20261206`). No Circuit IR changes.
+
+### L (levels per pair; cleanup every step)
+
+| Precision | k = 64 | k = 512 | Notes |
+|---|---:|---:|---|
+| fp32 | 65536 | 65536 | search cap (no failure found) |
+| fp16 | 5632 | 5632 |  |
+| bf16 | 704 | 704 |  |
+| int8 | 406 | 406 |  |
+
+### Sweep summary (wrong decodes / wrong decisions / exact fallbacks)
+
+Each cell is `decodes / decisions / fallbacks` over starts 0–999.
+Out-of-range `(start+k) ≥ 1000` under trap counts as a wrong decision when
+the layout aliases into range without reporting overflow; check-modulus
+disagreement counts as an exact fallback.
+
+| Layout | Prec | k=64 end-only | k=64 every-step | k=512 end-only | k=512 every-step |
+|---|---|---|---|---|---|
+| res 7,11,13+17 | fp32 | 0/0/63 | 0/0/63 | 0/0/511 | 0/0/511 |
+| res 7,11,13+17 | fp16 | 0/0/63 | 0/0/63 | 0/0/511 | 0/0/511 |
+| res 7,11,13+17 | bf16 | 0/0/63 | 0/0/63 | 0/0/511 | 0/0/511 |
+| res 7,11,13+17 | int8 | 0/0/63 | 0/0/63 | 0/0/511 | 0/0/511 |
+| digit+ones replica | fp32 | 0/64/0 | 0/64/0 | 0/512/0 | 0/512/0 |
+| digit+ones replica | fp16 | 0/64/0 | 0/64/0 | 0/512/0 | 0/512/0 |
+| digit+ones replica | bf16 | 0/64/0 | 0/64/0 | 0/512/0 | 0/512/0 |
+| digit+ones replica | int8 | 0/64/0 | 0/64/0 | 456/480/64 | 0/512/0 |
+| digit+order hint | fp32 | 0/0/0 | 0/0/0 | 0/0/0 | 0/0/0 |
+| digit+order hint | fp16 | 0/0/0 | 0/0/0 | 0/3/0 | 0/0/0 |
+| digit+order hint | bf16 | 0/3/0 | 0/0/0 | 0/46/0 | 0/394/0 |
+| digit+order hint | int8 | 0/63/0 | 0/63/0 | 456/479/64 | 0/511/0 |
+| res 7,11,13 | fp32 | 0/63/0 | 0/63/0 | 0/511/0 | 0/511/0 |
+| res 7,11,13 | fp16 | 0/63/0 | 0/63/0 | 0/511/0 | 0/511/0 |
+| res 7,11,13 | bf16 | 0/63/0 | 0/63/0 | 0/511/0 | 0/511/0 |
+| res 7,11,13 | int8 | 0/63/0 | 0/63/0 | 0/511/0 | 0/511/0 |
+| digit base-10 | fp32 | 0/64/0 | 0/64/0 | 0/512/0 | 0/512/0 |
+| digit base-10 | fp16 | 0/64/0 | 0/64/0 | 0/512/0 | 0/512/0 |
+| digit base-10 | bf16 | 0/64/0 | 0/64/0 | 0/512/0 | 0/512/0 |
+| digit base-10 | int8 | 0/64/0 | 0/64/0 | 456/480/64 | 0/512/0 |
+
+### Decision and overflow cases
+
+All 55 checked cases passed: carries `9→10` and `99→100` (fp32, int8);
+`999+1` under trap (overflow, never alias 0) and wrap modulus `1000`; int8
+order `81<82`, `82<81`, `81<81` for every layout (decode comparison, or exact
+fallback when half-turn hint intervals overlap).
+
+### Takeaways for the sizing rule
+
+- Measured L drops sharply with precision (fp16 thousands, bf16 hundreds,
+  int8 ≈ 400), so moduli and bases must stay ≤ L with a safety factor.
+- Residue `7,11,13+17` turns out-of-range results into exact fallbacks via
+  the check modulus; without the check, CRT aliases into range (wrong
+  decisions ≈ number of overflows).
+- Digit+order at fp32 meets zero wrong decodes and zero wrong decisions
+  including overflow detection; int8 still needs cleanup to keep decodes
+  clean, and the half-turn hint alone is not enough for overflow there.
+- Pure digit layouts alias `1000 → 0`; trap requires a host-side range
+  check on the arithmetic result (as in the overflow cases).
+
 ## Open questions
 
 - Whether coprime residues hold up as the default for internal values,
