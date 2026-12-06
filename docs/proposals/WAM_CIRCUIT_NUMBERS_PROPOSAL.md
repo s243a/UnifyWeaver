@@ -453,21 +453,82 @@ It is tested by the experiments below, alongside the A1 experiments.
 
 ## Implementation plan
 
-1. **Spec and compiler option.** `number_encoding/1`, per-value layouts
-   derived from grids, encode tables, decode procedure, in the Prolog
-   reference evaluator. Parity after decoding (Evaluation 1).
-2. **NumPy backend support**, sharing the evaluator interface (A13).
-3. **Noise and quantization sweeps** (Evaluation 2–3).
-4. **Cleanup MLP** for the inner vector loop: hand-built initialization,
+1. **Standalone counter benchmark first** (see "First slice" below). It
+   runs in plain NumPy, outside the Circuit IR evaluators, and measures L.
+2. **Phase mode in the evaluators.** Both evaluators enforce the exact
+   integer contract on every value, and cos/sin weights are not integers,
+   so a phase circuit cannot run there today. Add an explicit evaluator
+   mode in which the declared phase wires and their weights are float32,
+   while every other wire (addresses after decoding, flags, code tables)
+   keeps the exact-integer checks. The mode is chosen per circuit, never
+   inferred, and parity is checked on decoded values at snap points
+   (Evaluation 1).
+3. **Spec and compiler option.** `number_encoding/1`, per-value layouts
+   from grids and the sizing rule, encode tables, decoding, in the Prolog
+   reference evaluator, then the NumPy backend (A13).
+4. **Noise sweep** (Evaluation 2) and the full quantization sweep
+   (Evaluation 3) on real step circuits.
+5. **Cleanup MLP** for the inner vector loop: hand-built initialization,
    then trainable.
-5. **Later:** arithmetic values for `is/2`, with the milestone that adds
+6. **Later:** arithmetic values for `is/2`, with the milestone that adds
    arithmetic.
+
+## First slice: rotating-counter benchmark
+
+A self-contained NumPy experiment (for example
+`prototypes/wam_circuit_numbers/`, with a test under `tests/`). No Circuit
+IR changes.
+
+**Layouts, at an equal wire budget of 4 phase pairs for the range
+0–999:**
+
+| Layout | Pairs |
+|---|---|
+| residue phases, moduli 7, 11, 13 + check modulus 17 | 4 |
+| base-10 digit phases, conditioned cleanup, plus one replica of the ones digit | 4 |
+| base-10 digit phases, conditioned cleanup, plus the half-turn order hint | 4 |
+
+Also run residues 7, 11, 13 without the check modulus (3 pairs) and base-10
+digits without extras (3 pairs) as minimal baselines.
+
+**Storage precisions.** After every rotation, store each component at
+the chosen precision:
+- fp32 and fp16: cast with NumPy;
+- bf16: emulate by rounding the float32 bit pattern to its upper 16 bits
+  (round to nearest, ties to even);
+- int8: symmetric, `round(127 × component)`, clipped to [−127, 127].
+
+**Procedure.** Start at a value, apply the +1 rotation k times (k in 1, 8,
+64, 512), decode, and compare with the exact count. Sweep every start
+value in the range. Do it twice: decoding only at the end of each chunk,
+and with the hand-written cleanup (independent snap for residues,
+conditioned snap for digits) after every step. No MLP.
+
+**Decisions and overflow cases.** Ordinary carries (9 → 10, 99 → 100);
+999 + 1 under the trap policy (must report overflow, never alias 0) and
+under a declared wrap modulus; and the int8 order cases 81 < 82, 82 < 81,
+81 < 81 using each layout's comparison rule. Check the decision taken
+before the next snap, not only the decoded value.
+
+**Measurements.**
+- wrong decodes, wrong decisions, and exact fallbacks (detected errors
+  handed to exact state) per layout, precision, k and cleanup setting;
+- **L for each precision:** the largest number of levels per pair for
+  which one pair, rotated k times with cleanup, gives zero wrong decodes
+  over the full sweep. Report it for k = 64 and k = 512;
+- the reliability target for the sizing rule, for this slice: zero wrong
+  decodes and zero wrong decisions over the full sweep, with exact
+  fallbacks counted and reported separately.
+
+**Output.** A results table in the PR description and a short results
+section appended to this proposal. Fixed seeds for any randomness.
 
 ## Open questions
 
 - Whether coprime residues hold up as the default for internal values,
   against conditioned digit phases at the same wire budget.
-- The measured L for each precision, and the safety factor applied to it.
+- The measured L for each precision (from the first slice), and the
+  safety factor applied to it.
 - Whether the suggested per-class bases (16 internal, 10 for arithmetic)
   hold up, or a single base is simpler in practice.
 - Which value classes get the order component, and its resolution.
