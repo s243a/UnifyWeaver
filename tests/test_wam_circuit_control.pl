@@ -235,6 +235,42 @@ test(module_dual_same_callee_name) :-
     wam_circuit_run(C, [from_a, from_b], ok, [from_a, from_b]),
     wam_circuit_run(C, [from_b, from_a], fail, _).
 
+% Imported entry point: lookup module is wcc_mod_a, but clauses live in
+% wcc_mod_b — root calls must resolve from the implementation module.
+test(module_imported_entry_qualified) :-
+    ensure_module_fixtures,
+    compile_predicate_to_circuit(wcc_mod_a:get_leaf/1, [], C),
+    assertion(memberchk((wcc_mod_b:get_leaf/1)-_, C.entries)),
+    assertion(memberchk((wcc_mod_b:leaf/1)-_, C.entries)),
+    assertion(\+ memberchk((wcc_mod_a:leaf/1)-_, C.entries)),
+    wam_circuit_run(C, [_], ok, [X]),
+    assertion(X == from_b),
+    wam_circuit_run(C, [from_b], ok, [from_b]),
+    wam_circuit_run(C, [from_a], fail, _),
+    wcc_mod_a:get_leaf(SX),
+    assertion(SX == from_b).
+
+test(module_imported_entry_via_option) :-
+    ensure_module_fixtures,
+    compile_predicate_to_circuit(get_leaf/1, [module(wcc_mod_a)], C),
+    assertion(memberchk((wcc_mod_b:get_leaf/1)-_, C.entries)),
+    assertion(memberchk((wcc_mod_b:leaf/1)-_, C.entries)),
+    wam_circuit_run(C, [_], ok, [X]),
+    assertion(X == from_b),
+    wam_circuit_run(C, [from_b], ok, [from_b]),
+    wam_circuit_run(C, [from_a], fail, _).
+
+% Hand-built WAM items with no source predicate still compile (no
+% implementation_module to resolve; lookup module is kept as the key).
+test(hand_built_items_still_compile) :-
+    compile_wam_items_to_circuit(wcc_hand/1,
+        [label("wcc_hand/1"), get_constant("ok", "A1"), proceed],
+        [], C),
+    assertion(C.pred == wcc_hand/1),
+    assertion(memberchk((user:wcc_hand/1)-_, C.entries)),
+    wam_circuit_run(C, [ok], ok, [ok]),
+    wam_circuit_run(C, [no], fail, _).
+
 % =====================================================================
 % Parity with SWI-Prolog (constants + shared variables)
 % =====================================================================

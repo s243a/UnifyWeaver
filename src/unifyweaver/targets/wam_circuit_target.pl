@@ -103,9 +103,8 @@ wam_circuit_supported_instruction(deallocate/0).
 
 %% compile_wam_items_to_circuit(+PredIndicator, +Items, +Options, -Circuit)
 compile_wam_items_to_circuit(PredIndicator, Items0, Options, Circuit) :-
-    resolve_circuit_root(PredIndicator, Options, RootMod, Pred, Arity),
+    resolve_circuit_root_key(PredIndicator, Options, RootKey, Pred, Arity),
     PA = Pred/Arity,
-    RootKey = RootMod:Pred/Arity,
     strip_entry_label(Items0, Items),
     check_items(Items, PredIndicator),
     max_register_used(Items, MaxReg),
@@ -132,7 +131,7 @@ compile_wam_items_to_circuit(PredIndicator, Items0, Options, Circuit) :-
     ;   domain_error(circuit_mode, Mode0)
     ).
 
-%% resolve_circuit_root(+PredIndicator, +Options, -Module, -Pred, -Arity)
+%% resolve_circuit_root(+PredIndicator, +Options, -LookupMod, -Pred, -Arity)
 %  Same rule as wam_target:resolve_wam_predicate_indicator/5: an explicit
 %  Module:Pred/Arity wins; otherwise module(...) defaults to user.
 resolve_circuit_root(Module:Pred/Arity, _Options, Module, Pred, Arity) :- !.
@@ -140,6 +139,19 @@ resolve_circuit_root(Pred/Arity, Options, Module, Pred, Arity) :- !,
     option(module(Module), Options, user).
 resolve_circuit_root(PI, _, _, _, _) :-
     domain_error(predicate_indicator, PI).
+
+%% resolve_circuit_root_key(+PredIndicator, +Options, -RootKey, -Pred, -Arity)
+%  Lookup module comes from Module:Pred/Arity or module(...). The root
+%  entry is then keyed by the implementation module (import / inheritance),
+%  so calls inside an imported entry resolve from the defining module.
+%  Hand-built items with no source predicate keep the lookup module.
+resolve_circuit_root_key(PredIndicator, Options, RootKey, Pred, Arity) :-
+    resolve_circuit_root(PredIndicator, Options, LookupMod, Pred, Arity),
+    functor(Head, Pred, Arity),
+    (   predicate_property(LookupMod:Head, implementation_module(IM))
+    ->  RootKey = IM:Pred/Arity
+    ;   RootKey = LookupMod:Pred/Arity
+    ).
 
 pred_arity(_:P/A, P/A) :- !.
 pred_arity(P/A, P/A) :- !.
