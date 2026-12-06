@@ -16,6 +16,17 @@
 :- use_module(library(lists)).
 :- use_module(library(random)).
 
+% Resolve fixture modules from this file's directory so the suite runs
+% from any working directory (not only the repo root).
+:- dynamic wcc_test_file_dir/1.
+:- prolog_load_context(directory, Dir),
+   asserta(wcc_test_file_dir(Dir)).
+
+wcc_fixture_path(BaseName, Path) :-
+    wcc_test_file_dir(Dir),
+    directory_file_path(Dir, fixtures, FixDir),
+    directory_file_path(FixDir, BaseName, Path).
+
 % ---------------------------------------------------------------------------
 % Fixtures (single-clause; multi-clause preds remain unsupported)
 % ---------------------------------------------------------------------------
@@ -24,6 +35,8 @@
            user:wcc_edge1/2, user:wcc_edge2/2, user:wcc_chain/2,
            user:wcc_both/2, user:wcc_loop/0, user:wcc_d/0,
            user:wcc_leaf/1, user:wcc_mid/1, user:wcc_deep/2,
+           user:wcc_deep2/1, user:wcc_mid2/1, user:wcc_inner/1,
+           user:wcc_pick/2, user:wcc_use/2,
            user:wcc_pair/2, user:wcc_same/2,
            user:wcc_wide_leaf/4, user:wcc_wide_mid/1, user:wcc_wide_root/1.
 
@@ -39,6 +52,15 @@ user:wcc_leaf(b).
 user:wcc_mid(X) :- wcc_leaf(X).
 % X is unused after the head (singleton); Y is permanent across mid/1.
 user:wcc_deep(_X, Z) :- wcc_mid(Y), wcc_edge2(Y, Z).
+% Nested non-tail: caller and callee each keep a distinct Y across a call.
+% deep2's Y must stay b (from mid2) for use/2; mid2's Q must stay a for pick/2.
+% Mixing frames yields a wrong answer (unlike deep/2, whose second goal can
+% still succeed if the caller's Y were replaced by a fresh variable).
+user:wcc_deep2(Z) :- wcc_mid2(Y), wcc_use(Y, Z).
+user:wcc_mid2(X) :- wcc_inner(Q), wcc_pick(Q, X).
+user:wcc_inner(a).
+user:wcc_pick(a, b).
+user:wcc_use(b, c).
 user:wcc_pair(a, b).
 user:wcc_same(X, X).
 % Callee needs A1..A4; root arity is 1 — A-bank must size from the program.
@@ -111,6 +133,27 @@ test(nested_non_tail_preserves_y_and_cp) :-
     wam_circuit_run(C, [ignored, c], ok, [ignored, c]),
     wam_circuit_run(C, [_, b], fail, _).
 
+test(nested_caller_and_callee_y_across_call) :-
+    % deep2(Z) :- mid2(Y), use(Y, Z).
+    % mid2(X)  :- inner(Q), pick(Q, X).
+    % Caller Y (b) and callee Y (a) must both survive; a frame mix-up
+    % feeds use/2 the wrong value and fails or binds the wrong Z.
+    ctrl_opts(Opts),
+    compile_predicate_to_circuit(wcc_deep2/1, Opts, C),
+    assertion(memberchk((user:wcc_mid2/1)-_, C.entries)),
+    assertion(memberchk((user:wcc_inner/1)-_, C.entries)),
+    assertion(memberchk((user:wcc_pick/2)-_, C.entries)),
+    assertion(memberchk((user:wcc_use/2)-_, C.entries)),
+    wam_circuit_run(C, [_], ok, [Z]),
+    assertion(Z == c),
+    wam_circuit_run(C, [c], ok, [c]),
+    wam_circuit_run(C, [b], fail, _),
+    % SWI-Prolog agrees.
+    wcc_deep2(SZ),
+    assertion(SZ == c),
+    assertion(user:wcc_deep2(c)),
+    assertion(\+ user:wcc_deep2(b)).
+
 test(a_register_bank_sized_from_reachable_program) :-
     % Without reg_size override: root/1 → mid/1 → leaf/4 must allocate
     % A0..A3 from the callee, matching SWI (X = a).
@@ -166,21 +209,26 @@ ensure_module_fixtures :-
     % Load without importing into the plunit module (avoids export clashes).
     % current_module/1 can be true for an empty auto-created module after the
     % test source mentions Mod:Goal, so key off a real exported predicate.
+    % Paths are absolute under this test file's directory (cwd-independent).
     (   current_predicate(wcc_mod_shadow:shadow_entry/1)
     ->  true
-    ;   use_module('tests/fixtures/wcc_mod_shadow', [])
+    ;   wcc_fixture_path(wcc_mod_shadow, PathShadow),
+        use_module(PathShadow, [])
     ),
     (   current_predicate(wcc_mod_import:import_entry/1)
     ->  true
-    ;   use_module('tests/fixtures/wcc_mod_import', [])
+    ;   wcc_fixture_path(wcc_mod_import, PathImport),
+        use_module(PathImport, [])
     ),
     (   current_predicate(wcc_mod_inherit:inherit_entry/1)
     ->  true
-    ;   use_module('tests/fixtures/wcc_mod_inherit', [])
+    ;   wcc_fixture_path(wcc_mod_inherit, PathInherit),
+        use_module(PathInherit, [])
     ),
     (   current_predicate(wcc_mod_a:dual_entry/2)
     ->  true
-    ;   use_module('tests/fixtures/wcc_mod_a', [])
+    ;   wcc_fixture_path(wcc_mod_a, PathA),
+        use_module(PathA, [])
     ),
     (   current_predicate(user:leaf/1)
     ->  true
@@ -278,7 +326,8 @@ test(hand_built_items_still_compile) :-
 test(parity_with_prolog_control) :-
     Pool = [a, b, c, red, blue, v1, v2],
     forall(member(PI, [wcc_alias/1, wcc_chain/2, wcc_both/2,
-                       wcc_deep/2, wcc_color/1, wcc_pair/2, wcc_same/2]),
+                       wcc_deep/2, wcc_deep2/1, wcc_color/1,
+                       wcc_pair/2, wcc_same/2]),
            parity_for(PI, Pool)).
 
 parity_for(Name/Arity, Pool) :-
