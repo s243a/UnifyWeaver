@@ -12,28 +12,31 @@
 %
 % Design: docs/proposals/WAM_CIRCUIT_IR_PROPOSAL.md
 %
-% Scope (Milestone 2a — step circuit, first slice):
+% Scope (Milestone 2a step + Milestone 2b deterministic control flow):
 %   Supported instructions: get_constant/2, get_variable/2, get_value/2,
-%   put_variable/2, unify_value/1, and proceed/0 as the final instruction.
-%   Registers A<n> and X<n> share one register file (A<n> = X<n>, index n-1).
-%   Default compilation builds a step circuit (code tables + P/done + one
-%   fetch/execute step). Option circuit_mode(straight_line) keeps the M1
-%   concatenated lowering for the M1 instruction subset.
-%   Anything else, including Y registers, labels other than the entry
-%   label, control flow (call/execute/allocate), choice points
-%   (try_me_else, switch_on_*) and the other get/put/unify instructions,
-%   raises
+%   put_variable/2, put_value/2, put_constant/2, put_unsafe_value/2
+%   (as put_value), unify_value/1, proceed/0, call/2, execute/1,
+%   allocate/0, deallocate/0.
+%   Registers A/X share one file (index n-1). Y registers use the same
+%   get/put opcodes with class encoded in the operand (YBase+index).
+%   Default compilation builds a program code table for the queried
+%   predicate and every predicate it calls transitively, resolving
+%   call/execute to entry addresses. Predicates with more than one
+%   clause (choice points) still raise wam_circuit_unsupported/2.
+%   Option circuit_mode(straight_line) keeps the M1 concatenated
+%   lowering for the M1 instruction subset (no control flow).
+%   Anything else raises
 %       error(wam_circuit_unsupported(Instr, PredIndicator), _)
-%   rather than producing a partial circuit.
 %
 % Circuit term:
 %   wam_circuit{
 %       pred:         Pred/Arity,
 %       mode:         step | straight_line,
-%       config:       config{decls, deref_k, heap_size, reg_size},
+%       config:       config{decls, deref_k, heap_size, reg_size, ...},
 %       decls:        Decls (see wam_circuit_ir),
 %       constants:    list of Constant-Id (interned atomic constants),
-%       instructions: the accepted WAM items, in order,
+%       instructions: the accepted WAM items (queried pred, in order),
+%       entries:      list of Pred/Arity-Addr (step mode),
 %       code_len:     integer (step mode),
 %       code_op/a1/a2: integer lists (step mode),
 %       ops:          Circuit IR ops (one step, or concatenated M1 ops)
@@ -41,10 +44,13 @@
 %
 % Options:
 %   heap_size(H)              heap cells (default 32)
-%   reg_size(R)               registers (default: max(arity, highest used))
+%   reg_size(R)               A-register file size (default: max over the
+%                             reachable program of arity and A registers used;
+%                             option value is a floor)
 %   deref_k(K)                deref unroll bound (default 8)
 %   circuit_mode(step|straight_line)  default step
 %   max_steps(N)              step runner budget (default CodeLen+8)
+%   max_env(N)                environment stack frames (default 8)
 %   module(M)                 module holding the predicate (default user)
 
 :- module(wam_circuit_target, [
@@ -81,8 +87,15 @@ wam_circuit_supported_instruction(get_constant/2).
 wam_circuit_supported_instruction(get_variable/2).
 wam_circuit_supported_instruction(get_value/2).
 wam_circuit_supported_instruction(put_variable/2).
+wam_circuit_supported_instruction(put_value/2).
+wam_circuit_supported_instruction(put_constant/2).
+wam_circuit_supported_instruction(put_unsafe_value/2).
 wam_circuit_supported_instruction(unify_value/1).
 wam_circuit_supported_instruction(proceed/0).
+wam_circuit_supported_instruction(call/2).
+wam_circuit_supported_instruction(execute/1).
+wam_circuit_supported_instruction(allocate/0).
+wam_circuit_supported_instruction(deallocate/0).
 
 % ---------------------------------------------------------------------------
 % Items -> circuit
@@ -94,20 +107,27 @@ compile_wam_items_to_circuit(PredIndicator, Items0, Options, Circuit) :-
     strip_entry_label(Items0, Items),
     check_items(Items, PredIndicator),
     max_register_used(Items, MaxReg),
+    max_x_used(Items, MaxX0),
+    max_y_used(Items, MaxY0),
     PA = _/Arity,
     option(reg_size(R), Options, 0),
     RegSize is max(R, max(Arity, MaxReg)),
     option(heap_size(H), Options, 32),
     option(deref_k(K), Options, 8),
+    option(max_env(MaxEnv0), Options, 8),
     option(circuit_mode(Mode0), Options, step),
     must_be(positive_integer, H),
     must_be(positive_integer, K),
+    must_be(positive_integer, MaxEnv0),
     RegSize1 is max(1, RegSize),
+    MaxX is max(1, MaxX0),
+    MaxY is max(1, MaxY0),
     (   Mode0 == straight_line
     ->  check_straight_line_items(Items, PredIndicator),
         compile_straight_line(PA, Items, H, RegSize1, K, Circuit)
     ;   Mode0 == step
-    ->  compile_step_circuit(PA, Items, H, RegSize1, K, Options, Circuit)
+    ->  compile_step_circuit(PA, Items, H, RegSize1, MaxX, K, MaxEnv0, MaxY,
+                             Options, Circuit)
     ;   domain_error(circuit_mode, Mode0)
     ).
 
@@ -119,30 +139,52 @@ pred_arity(PI, _) :-
 strip_entry_label([label(_)|Items], Items) :- !.
 strip_entry_label(Items, Items).
 
-%% Every item must be supported, and proceed (if present) must be last.
+%% Every item must be supported. proceed may appear mid-program in a
+%% multi-predicate code table; single-predicate lists still reject a
+%% non-final proceed via encode. Choice-point ops are unsupported.
 check_items(Items, PI) :-
     check_items_(Items, PI).
 
 check_items_([], _).
-check_items_([proceed], _) :- !.
-check_items_([proceed|_], PI) :- !,
-    throw_unsupported(proceed_not_last, PI).
 check_items_([Item|Rest], PI) :-
-    (   supported_item(Item)
+    (   choice_point_item(Item)
+    ->  throw_unsupported(Item, PI)
+    ;   supported_item(Item)
     ->  true
     ;   throw_unsupported(Item, PI)
     ),
     check_items_(Rest, PI).
 
-supported_item(get_constant(_, Reg))  :- register_index(Reg, _).
-supported_item(get_variable(X, A))    :- register_index(X, _), register_index(A, _).
-supported_item(get_value(X, A))       :- register_index(X, _), register_index(A, _).
-supported_item(put_variable(X, A))    :- register_index(X, _), register_index(A, _).
-supported_item(unify_value(X))        :- register_index(X, _).
+choice_point_item(try_me_else(_)).
+choice_point_item(retry_me_else(_)).
+choice_point_item(trust_me).
+choice_point_item(switch_on_constant(_)).
+choice_point_item(switch_on_constant_fallthrough(_)).
+choice_point_item(switch_on_constant_a2(_)).
+choice_point_item(switch_on_constant_a2_fallthrough(_)).
+choice_point_item(switch_on_structure(_)).
+choice_point_item(switch_on_term(_,_,_,_)).
 
-%% M1 straight-line mode rejects get_variable/get_value (needs step mode).
+supported_item(proceed).
+supported_item(allocate).
+supported_item(deallocate).
+supported_item(get_constant(_, Reg))  :- register_enc(Reg, _).
+supported_item(get_variable(X, A))    :- register_enc(X, _), register_enc(A, _).
+supported_item(get_value(X, A))       :- register_enc(X, _), register_enc(A, _).
+supported_item(put_variable(X, A))    :- register_enc(X, _), register_enc(A, _).
+supported_item(put_value(X, A))       :- register_enc(X, _), register_enc(A, _).
+supported_item(put_unsafe_value(X, A)):- register_enc(X, _), register_enc(A, _).
+supported_item(put_constant(_, Reg))  :- register_enc(Reg, _).
+supported_item(unify_value(X))        :- register_enc(X, _).
+supported_item(call(Pred, _))         :- pred_token(Pred, _).
+supported_item(execute(Pred))         :- pred_token(Pred, _).
+supported_item(label(_)).
+
+%% M1 straight-line mode rejects get_variable/get_value/control (needs step).
 check_straight_line_items([], _).
 check_straight_line_items([proceed], _) :- !.
+check_straight_line_items([proceed|_], PI) :- !,
+    throw_unsupported(proceed_not_last, PI).
 check_straight_line_items([Item|Rest], PI) :-
     (   straight_line_item(Item)
     ->  true
@@ -157,27 +199,68 @@ straight_line_item(unify_value(X)) :- register_index(X, _).
 throw_unsupported(Item, PI) :-
     throw(error(wam_circuit_unsupported(Item, PI),
                 context(wam_circuit_target:compile_predicate/3,
-                        'supported: get_constant/2, get_variable/2, get_value/2, put_variable/2, unify_value/1, proceed/0 (last); A/X registers only'))).
+                        'supported: get/put/unify slice + call/execute/allocate/deallocate; single-clause predicates; A/X/Y registers'))).
 
 %% register_index(+RegText, -Index) is semidet.
-%  "A1"/"X1" (string or atom) -> 0. Y registers are not accepted.
+%  "A1"/"X1" (string or atom) -> 0. Y registers are not accepted here
+%  (straight-line / X-only helpers).
 register_index(Reg, Index) :-
+    register_bank_index(Reg, Bank, Index),
+    memberchk(Bank, [a, x]).
+
+%% register_enc(+RegText, -Enc) is semidet.
+%  A → plain index; X → XBase+index; Y → YBase+index.
+register_enc(Reg, Enc) :-
+    register_bank_index(Reg, Bank, Index),
+    cir_encode_reg(Bank, Index, Enc).
+
+register_bank_index(Reg, Bank, Index) :-
     (   string(Reg) -> string_chars(Reg, Chars)
     ;   atom(Reg)   -> atom_chars(Reg, Chars)
     ),
-    Chars = [Bank|Digits],
-    memberchk(Bank, ['A', 'X']),
+    Chars = [BankChar|Digits],
     Digits \== [],
     number_chars(N, Digits),
     integer(N),
     N >= 1,
-    Index is N - 1.
+    Index is N - 1,
+    char_type(BankChar, upper),
+    downcase_atom(BankChar, Bank),
+    memberchk(Bank, [a, x, y]).
+
+pred_token(Tok, Name/Arity) :-
+    (   string(Tok) -> atom_string(A, Tok)
+    ;   atom(Tok)   -> A = Tok
+    ),
+    atomic_list_concat([NameAtom, ArityAtom], '/', A),
+    atom_number(ArityAtom, Arity),
+    Name = NameAtom.
 
 max_register_used(Items, Max) :-
     findall(N,
             ( member(Item, Items),
               item_register(Item, Reg),
-              register_index(Reg, I),
+              register_bank_index(Reg, a, I),
+              N is I + 1
+            ),
+            Ns),
+    max_list([0|Ns], Max).
+
+max_x_used(Items, Max) :-
+    findall(N,
+            ( member(Item, Items),
+              item_register(Item, Reg),
+              register_bank_index(Reg, x, I),
+              N is I + 1
+            ),
+            Ns),
+    max_list([0|Ns], Max).
+
+max_y_used(Items, Max) :-
+    findall(N,
+            ( member(Item, Items),
+              item_register(Item, Reg),
+              register_bank_index(Reg, y, I),
               N is I + 1
             ),
             Ns),
@@ -190,6 +273,11 @@ item_register(get_value(X, _), X).
 item_register(get_value(_, A), A).
 item_register(put_variable(X, _), X).
 item_register(put_variable(_, A), A).
+item_register(put_value(X, _), X).
+item_register(put_value(_, A), A).
+item_register(put_unsafe_value(X, _), X).
+item_register(put_unsafe_value(_, A), A).
+item_register(put_constant(_, R), R).
 item_register(unify_value(X), X).
 
 % ---------------------------------------------------------------------------
@@ -233,22 +321,29 @@ lower_item_straight(PI, _Config, Item, _, _) :-
     throw_unsupported(Item, PI).
 
 % ---------------------------------------------------------------------------
-% Step-circuit compilation
+% Step-circuit compilation (program code table)
 % ---------------------------------------------------------------------------
 
-compile_step_circuit(PA, Items, H, RegSize, K, Options, Circuit) :-
-    encode_code_table(Items, RegSize, CodeOp, CodeA1, CodeA2, Consts, MaxImm),
+compile_step_circuit(PA, Items, H, RegSize0, MaxX0, K, MaxEnv, MaxY0,
+                     Options, Circuit) :-
+    option(module(Mod), Options, user),
+    build_program_table(PA, Items, Mod, RegSize0, MaxX0, MaxY0,
+                        CodeOp, CodeA1, CodeA2, Consts, Entries,
+                        RegSize, MaxX, MaxY, MaxImm),
     length(CodeOp, CodeLen0),
     CodeLen is max(1, CodeLen0),
-    % Ensure tables are length CodeLen even for empty item lists.
     (   CodeLen0 =:= 0
     ->  CodeOp1 = [0], CodeA11 = [0], CodeA21 = [0]
     ;   CodeOp1 = CodeOp, CodeA11 = CodeA1, CodeA21 = CodeA2
     ),
-    cir_step_decls(H, RegSize, CodeLen, MaxImm, Decls),
-    Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: RegSize},
+    cir_reg_y_base(YBase),
+    ImmHi0 is max(MaxImm, YBase + MaxY),
+    ImmHi1 is max(ImmHi0, CodeLen),
+    cir_step_decls(H, RegSize, MaxX, CodeLen, ImmHi1, MaxEnv, MaxY, Decls),
+    Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: RegSize,
+                    xreg_size: MaxX, max_env: MaxEnv, max_y: MaxY,
+                    code_len: CodeLen},
     cir_lower_step(Config, CodeLen, Ops),
-    % Expand/materialize once; the runner reuses compiled_ops each step.
     cir_compile_ops(Decls, Ops, CompiledOps),
     option(max_steps(MaxSteps), Options, 0),
     (   MaxSteps =:= 0
@@ -262,19 +357,110 @@ compile_step_circuit(PA, Items, H, RegSize, K, Options, Circuit) :-
         decls: Decls,
         constants: Consts,
         instructions: Items,
+        entries: Entries,
         code_len: CodeLen,
         code_op: CodeOp1,
         code_a1: CodeA11,
         code_a2: CodeA21,
         max_steps: MaxSteps1,
+        max_env: MaxEnv,
         ops: Ops,
         compiled_ops: CompiledOps
     }.
 
-%% encode_code_table(+Items, +RegSize, -Op, -A1, -A2, -Consts, -MaxImm)
-%  Validate register operands and intern constants while building tables.
-encode_code_table(Items, RegSize, Ops, A1s, A2s, Consts, MaxImm) :-
-    encode_items(Items, RegSize, [], [], [], [], Ops, A1s, A2s, Consts),
+%% build_program_table(+RootPA, +RootItems, +Mod, +RegSize0, +MaxX0, +MaxY0,
+%%                     -Op, -A1, -A2, -Consts, -Entries,
+%%                     -RegSize, -MaxX, -MaxY, -MaxImm)
+%  RegSize / MaxX / MaxY are taken over the whole reachable program
+%  (root + transitive callees), then floored by the caller's RegSize0 /
+%  MaxX0 / MaxY0 (which already include the root and any option overrides).
+build_program_table(RootPA, RootItems, Mod, RegSize0, MaxX0, MaxY0,
+                    Ops, A1s, A2s, Consts, Entries,
+                    RegSize, MaxX, MaxY, MaxImm) :-
+    collect_program_preds(RootPA, RootItems, Mod, PredItems),
+    foldl(max_a_of_pred, PredItems, RegSize0, RegSize1),
+    foldl(max_x_of_pred, PredItems, MaxX0, MaxX1),
+    foldl(max_y_of_pred, PredItems, MaxY0, MaxY1),
+    RegSize is max(1, RegSize1),
+    MaxX is max(1, MaxX1),
+    MaxY is max(1, MaxY1),
+    assign_entries(PredItems, 0, Entries, Chunks),
+    append(Chunks, FlatItems),
+    encode_code_table(FlatItems, RegSize, MaxX, MaxY, Entries,
+                      Ops, A1s, A2s, Consts, MaxImm).
+
+%% Highest A-bank size needed by one linked predicate: max(arity, A regs used).
+max_a_of_pred(NameArity-Items, Max0, Max) :-
+    (   NameArity = _/Arity -> true ; Arity = 0 ),
+    max_register_used(Items, MA),
+    Max is max(Max0, max(Arity, MA)).
+
+max_x_of_pred(_PA-Items, Max0, Max) :-
+    max_x_used(Items, MX),
+    Max is max(Max0, MX).
+
+max_y_of_pred(_PA-Items, Max0, Max) :-
+    max_y_used(Items, MY),
+    Max is max(Max0, MY).
+
+%% collect_program_preds(+Root, +RootItems, +Mod, -PredItems)
+%  PredItems = [PA-Items, ...] in discovery order (root first).
+collect_program_preds(RootPA, RootItems, Mod, PredItems) :-
+    collect_preds_bfs([RootPA], [RootPA-RootItems], Mod, [], PredItems).
+
+collect_preds_bfs([], Acc, _, _, PredItems) :-
+    reverse(Acc, PredItems).
+collect_preds_bfs([PA|Queue], Acc, Mod, Seen0, PredItems) :-
+    memberchk(PA-Items, Acc),
+    findall(Callee,
+            ( item_callee(Items, Callee),
+              \+ memberchk(Callee, Seen0),
+              \+ memberchk(Callee, [PA|Queue]),
+              \+ memberchk(Callee-_, Acc)
+            ),
+            New0),
+    list_to_set(New0, New),
+    maplist(compile_callee_items(Mod), New, NewPairs),
+    append(New, Queue, Queue1),
+    append(NewPairs, Acc, Acc1),
+    collect_preds_bfs(Queue1, Acc1, Mod, [PA|Seen0], PredItems).
+
+compile_callee_items(Mod, Name/Arity, (Name/Arity)-Items) :-
+    PI = Mod:Name/Arity,
+    compile_predicate_to_wam_items(PI, [], Items0),
+    strip_entry_label(Items0, Items),
+    (   choice_point_item(Item), member(Item, Items)
+    ->  throw_unsupported(Item, Name/Arity)
+    ;   true
+    ),
+    check_items(Items, Name/Arity).
+
+item_callee(Items, Callee) :-
+    member(Item, Items),
+    (   Item = call(Tok, _)
+    ;   Item = execute(Tok)
+    ),
+    pred_token(Tok, Callee).
+
+assign_entries([], _, [], []).
+assign_entries([PA-Items|Rest], Addr0, [PA-Addr0|Entries], [Items|Chunks]) :-
+    count_code_items(Items, N),
+    Addr1 is Addr0 + N,
+    assign_entries(Rest, Addr1, Entries, Chunks).
+
+count_code_items(Items, N) :-
+    include(is_code_item, Items, CodeItems),
+    length(CodeItems, N).
+
+is_code_item(label(_)) :- !, fail.
+is_code_item(_).
+
+%% encode_code_table(+Items, +RegSize, +MaxX, +MaxY, +Entries,
+%%                   -Op, -A1, -A2, -Consts, -MaxImm)
+encode_code_table(Items, RegSize, MaxX, MaxY, Entries,
+                  Ops, A1s, A2s, Consts, MaxImm) :-
+    encode_items(Items, RegSize, MaxX, MaxY, Entries,
+                 [], [], [], [], Ops, A1s, A2s, Consts),
     flatten_imms(Ops, A1s, A2s, Imms),
     (   Imms == [] -> MaxImm = 0 ; max_list(Imms, MaxImm) ).
 
@@ -282,55 +468,107 @@ flatten_imms(Ops, A1s, A2s, Imms) :-
     append(Ops, A1s, T0),
     append(T0, A2s, Imms).
 
-encode_items([], _, Op, A1, A2, C, OpR, A1R, A2R, C) :-
+encode_items([], _, _, _, _, Op, A1, A2, C, OpR, A1R, A2R, C) :-
     reverse(Op, OpR), reverse(A1, A1R), reverse(A2, A2R).
-encode_items([proceed|Rest], R, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
-    (   Rest == []
-    ->  true
-    ;   throw_unsupported(proceed_not_last, proceed)
-    ),
+encode_items([label(_)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items(Rest, R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C).
+encode_items([proceed|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
     cir_op_proceed(O),
-    encode_items([], R, [O|Op0], [0|A10], [0|A20], C0, Op, A1, A2, C).
-encode_items([get_constant(CText, Reg)|Rest], R, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
-    register_index(Reg, Ai),
-    check_reg_in_range(Ai, R),
+    encode_items(Rest, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, Op, A1, A2, C).
+encode_items([allocate|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    cir_op_allocate(O),
+    encode_items(Rest, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, Op, A1, A2, C).
+encode_items([deallocate|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    cir_op_deallocate(O),
+    encode_items(Rest, R, MX, MY, E, [O|Op0], [0|A10], [0|A20], C0, Op, A1, A2, C).
+encode_items([call(Tok, ArityTok)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    pred_token(Tok, PA),
+    entry_addr(E, PA, Addr),
+    (   atom_number(ArityTok, N) -> true
+    ;   ( string(ArityTok), number_string(N, ArityTok) ) -> true
+    ;   N = 0
+    ),
+    cir_op_call(O),
+    encode_items(Rest, R, MX, MY, E, [O|Op0], [Addr|A10], [N|A20], C0, Op, A1, A2, C).
+encode_items([execute(Tok)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    pred_token(Tok, PA),
+    entry_addr(E, PA, Addr),
+    cir_op_execute(O),
+    encode_items(Rest, R, MX, MY, E, [O|Op0], [Addr|A10], [0|A20], C0, Op, A1, A2, C).
+encode_items([get_constant(CText, Reg)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    register_enc(Reg, Ai),
+    check_reg_enc(Ai, R, MX, MY),
     constant_term(CText, Const),
     intern_constant(Const, C0, Id, C1),
     cir_op_get_constant(O),
-    encode_items(Rest, R, [O|Op0], [Id|A10], [Ai|A20], C1, Op, A1, A2, C).
-encode_items([get_variable(XText, AText)|Rest], R, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
-    register_index(XText, Xn),
-    register_index(AText, Ai),
-    check_reg_in_range(Xn, R),
-    check_reg_in_range(Ai, R),
+    encode_items(Rest, R, MX, MY, E, [O|Op0], [Id|A10], [Ai|A20], C1, Op, A1, A2, C).
+encode_items([get_variable(XText, AText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    register_enc(XText, Xn),
+    register_enc(AText, Ai),
+    check_reg_enc(Xn, R, MX, MY),
+    check_reg_enc(Ai, R, MX, MY),
     cir_op_get_variable(O),
-    encode_items(Rest, R, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
-encode_items([get_value(XText, AText)|Rest], R, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
-    register_index(XText, Xn),
-    register_index(AText, Ai),
-    check_reg_in_range(Xn, R),
-    check_reg_in_range(Ai, R),
+    encode_items(Rest, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
+encode_items([get_value(XText, AText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    register_enc(XText, Xn),
+    register_enc(AText, Ai),
+    check_reg_enc(Xn, R, MX, MY),
+    check_reg_enc(Ai, R, MX, MY),
     cir_op_get_value(O),
-    encode_items(Rest, R, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
-encode_items([put_variable(XText, AText)|Rest], R, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
-    register_index(XText, Xn),
-    register_index(AText, Ai),
-    check_reg_in_range(Xn, R),
-    check_reg_in_range(Ai, R),
+    encode_items(Rest, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
+encode_items([put_variable(XText, AText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    register_enc(XText, Xn),
+    register_enc(AText, Ai),
+    check_reg_enc(Xn, R, MX, MY),
+    check_reg_enc(Ai, R, MX, MY),
     cir_op_put_variable(O),
-    encode_items(Rest, R, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
-encode_items([unify_value(XText)|Rest], R, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
-    register_index(XText, Vn),
-    check_reg_in_range(Vn, R),
+    encode_items(Rest, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
+encode_items([put_value(XText, AText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    register_enc(XText, Xn),
+    register_enc(AText, Ai),
+    check_reg_enc(Xn, R, MX, MY),
+    check_reg_enc(Ai, R, MX, MY),
+    cir_op_put_value(O),
+    encode_items(Rest, R, MX, MY, E, [O|Op0], [Xn|A10], [Ai|A20], C0, Op, A1, A2, C).
+encode_items([put_unsafe_value(XText, AText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    encode_items([put_value(XText, AText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C).
+encode_items([put_constant(CText, Reg)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    register_enc(Reg, Ai),
+    check_reg_enc(Ai, R, MX, MY),
+    constant_term(CText, Const),
+    intern_constant(Const, C0, Id, C1),
+    cir_op_put_constant(O),
+    encode_items(Rest, R, MX, MY, E, [O|Op0], [Id|A10], [Ai|A20], C1, Op, A1, A2, C).
+encode_items([unify_value(XText)|Rest], R, MX, MY, E, Op0, A10, A20, C0, Op, A1, A2, C) :- !,
+    register_enc(XText, Vn),
+    check_reg_enc(Vn, R, MX, MY),
     cir_op_unify_value(O),
-    encode_items(Rest, R, [O|Op0], [Vn|A10], [0|A20], C0, Op, A1, A2, C).
-encode_items([Item|_], _, _, _, _, _, _, _, _, _) :-
+    encode_items(Rest, R, MX, MY, E, [O|Op0], [Vn|A10], [0|A20], C0, Op, A1, A2, C).
+encode_items([Item|_], _, _, _, _, _, _, _, _, _, _, _, _) :-
     throw_unsupported(Item, unknown).
 
-check_reg_in_range(Reg, R) :-
-    (   integer(Reg), Reg >= 0, Reg < R
+entry_addr(Entries, PA, Addr) :-
+    (   memberchk(PA-Addr, Entries)
     ->  true
-    ;   domain_error(register_index(0, R), Reg)
+    ;   throw_unsupported(unresolved_entry(PA), PA)
+    ).
+
+check_reg_enc(Enc, RA, RX, MaxY) :-
+    cir_decode_reg(Enc, Class, Idx),
+    (   Class == a
+    ->  ( integer(Idx), Idx >= 0, Idx < RA
+        -> true
+        ;  domain_error(a_register_index(0, RA), Idx)
+        )
+    ;   Class == x
+    ->  ( integer(Idx), Idx >= 0, Idx < RX
+        -> true
+        ;  domain_error(x_register_index(0, RX), Idx)
+        )
+    ;   ( integer(Idx), Idx >= 0, Idx < MaxY
+        -> true
+        ;  domain_error(y_register_index(0, MaxY), Idx)
+        )
     ).
 
 %% constant_term(+Text, -Constant) is det.
@@ -432,7 +670,12 @@ install_code(Circuit, S0, S) :-
     cir_set_table(S1, code_a1, Circuit.code_a1, S2),
     cir_set_table(S2, code_a2, Circuit.code_a2, S3),
     cir_set_wire(S3, p, 0, S4),
-    cir_set_wire(S4, done, 0, S).
+    cir_set_wire(S4, done, 0, S5),
+    CodeLen = Circuit.code_len,
+    MaxEnv = Circuit.config.max_env,
+    cir_set_wire(S5, cp, CodeLen, S6),
+    cir_set_wire(S6, e, MaxEnv, S7),
+    cir_set_wire(S7, env_top, 0, S).
 
 %% load_args(+Args, +Reg, +HeapTop, +VarMap, +Consts0, -Consts, +S0, -S, -Cells)
 %  Register i points to the heap cell for argument i. A variable that
