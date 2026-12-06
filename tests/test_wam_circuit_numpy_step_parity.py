@@ -13,7 +13,8 @@ no early return.
 
 Coverage: successful steps, failure, incomplete (state sticky / unchanged
 writes), absorbing halt on entry, same/2 + M1 facts in step mode, seeded
-random programs including exact K and K+1 REF chains at deref_k 4 and 8.
+random programs including exact K and K+1 REF chains at deref_k 4 and 8,
+plus MaxSteps 0/1/2 budget-trace aliasing regression against Prolog.
 
 Locally skips cleanly when numpy is unavailable. CI installs numpy in the
 Circuit IR step so the suite always runs there.
@@ -24,6 +25,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -51,6 +53,21 @@ if HAVE_NUMPY:
     from wam_circuit_py.numpy_backend import NumpyBackend
 
 
+def _parse_jsonl(stdout: str, *, label: str) -> list:
+    cases = []
+    for line_no, line in enumerate(stdout.splitlines(), 1):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            cases.append(json.loads(line))
+        except json.JSONDecodeError as exc:
+            raise RuntimeError(
+                f"bad JSON on {label} line {line_no}: {exc}\n{line[:200]}"
+            ) from exc
+    return cases
+
+
 def _dump_fixtures() -> list:
     cmd = [
         "swipl",
@@ -73,19 +90,99 @@ def _dump_fixtures() -> list:
             "step fixture dump failed\n"
             f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
         )
-    cases = []
-    for line_no, line in enumerate(proc.stdout.splitlines(), 1):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            cases.append(json.loads(line))
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(
-                f"bad JSON on dump line {line_no}: {exc}\n{line[:200]}"
-            ) from exc
+    cases = _parse_jsonl(proc.stdout, label="step fixture dump")
     if not cases:
         raise RuntimeError("step fixture dump produced no cases")
+    return cases
+
+
+def _dump_budget_regression_cases(budgets=(0, 1, 2)) -> list:
+    """Export get_constant_proceed + one live random fixture at each budget.
+
+    Prolog is the source of expected_trace / expected at MaxSteps 0/1/2.
+    The random pick must stay live after one step so budget exhaustion
+    latches incomplete without that latch belonging in the trace.
+
+    The exporter is a temp .pl file (not ``-g``) so dict field dots are
+    safe; ``get_dict/3`` is used for the same reason.
+    """
+    budget_list = ", ".join(str(b) for b in budgets)
+    dump_path = DUMP_PL.as_posix().replace("\\", "/")
+    pl_source = f"""
+:- encoding(utf8).
+:- use_module('src/unifyweaver/targets/wam_circuit_ir').
+:- use_module('src/unifyweaver/targets/wam_circuit_json').
+:- use_module('src/unifyweaver/targets/wam_circuit_target').
+:- consult('{dump_path}').
+
+go :-
+    deterministic_fixture(step_success_get_constant_proceed, Decls, State0, Ops, _),
+    forall(member(B, [{budget_list}]), (
+        format(atom(Name), 'step_success_get_constant_proceed_budget_~w', [B]),
+        cir_export_step_case(Name, Decls, State0, Ops, B, Case),
+        cir_write_json_line(current_output, Case)
+    )),
+    set_random(seed(7026)),
+    between(1, 80, I),
+    random_step_fixture(4, I, RandName, DeclsR, State0R, OpsR, _),
+    cir_export_step_case(tmp, DeclsR, State0R, OpsR, 1, Case1),
+    get_dict(expected_trace, Case1, Trace1),
+    get_dict(expected, Case1, Final1),
+    length(Trace1, 1),
+    nth0(0, Trace1, T0),
+    get_dict(status, T0, TStatus0),
+    atom_string(ok, TStatus0),
+    get_dict(wires, T0, TWires),
+    get_dict(incomplete, TWires, TInc),
+    TInc =:= 0,
+    get_dict(status, Final1, FStatus0),
+    atom_string(incomplete, FStatus0),
+    get_dict(wires, Final1, FWires),
+    get_dict(incomplete, FWires, FInc),
+    FInc =:= 1,
+    forall(member(B, [{budget_list}]), (
+        format(atom(Name), '~w_budget_~w', [RandName, B]),
+        cir_export_step_case(Name, DeclsR, State0R, OpsR, B, Case),
+        cir_write_json_line(current_output, Case)
+    )),
+    !.
+"""
+    with tempfile.NamedTemporaryFile(
+        mode="w",
+        suffix="_budget_regression.pl",
+        encoding="utf-8",
+        delete=False,
+    ) as tmp:
+        tmp.write(pl_source)
+        tmp_path = tmp.name
+    try:
+        proc = subprocess.run(
+            [
+                "swipl",
+                "-q",
+                "-g",
+                f"consult('{Path(tmp_path).as_posix()}'), go, halt.",
+                "-t",
+                "halt",
+            ],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+    finally:
+        Path(tmp_path).unlink(missing_ok=True)
+    if proc.returncode != 0:
+        raise RuntimeError(
+            "budget regression dump failed\n"
+            f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+        )
+    cases = _parse_jsonl(proc.stdout, label="budget regression dump")
+    expected = 2 * len(budgets)
+    if len(cases) != expected:
+        raise RuntimeError(
+            f"budget regression dump expected {expected} cases, got {len(cases)}"
+        )
     return cases
 
 
@@ -320,6 +417,77 @@ class TestWamCircuitNumpyStepParity(unittest.TestCase):
                 self.assertEqual(float(first["wires"]["incomplete"]), 1.0)
                 # Unbound chain head must not become CON (no bind on incomplete).
                 self.assertEqual(float(first["tables"]["heap_tag"][0]), 0.0)
+
+    def test_step_budget_trace_not_aliased_by_incomplete_latch(self):
+        """Regression: MaxSteps exhaustion must not mutate recorded steps.
+
+        At budget 1, get_constant_proceed (and a live random fixture) record
+        an ok step, then the runner latches incomplete on the live state.
+        Trace entries must stay independent copies of that post-step state.
+        """
+        budgets = (0, 1, 2)
+        cases = _dump_budget_regression_cases(budgets)
+        names = [c["name"] for c in cases]
+        self.assertTrue(
+            any(n.startswith("step_success_get_constant_proceed_budget_") for n in names)
+        )
+        self.assertTrue(any(n.startswith("step_random_k4_") for n in names))
+
+        saw_budget1_ok_then_incomplete = False
+        for case in cases:
+            name = case["name"]
+            budget = int(case["max_steps"])
+            with self.subTest(name=name, budget=budget):
+                self.assertIn(budget, budgets)
+                trace, final = evaluate_steps(case, backend=self.backend)
+                expected_trace = case["expected_trace"]
+                self.assertEqual(len(trace), len(expected_trace))
+                for i, (got_state, exp) in enumerate(zip(trace, expected_trace)):
+                    got = got_state.snapshot(self.backend)
+                    if not states_equal(got, exp):
+                        self.fail(
+                            f"budget-trace mismatch for {name} after step {i + 1}\n"
+                            f"actual={json.dumps(got, sort_keys=True)}\n"
+                            f"expected={json.dumps(exp, sort_keys=True)}"
+                        )
+                    # Explicit control surface for the aliasing bug.
+                    for key in ("p", "done", "fail", "incomplete"):
+                        self.assertEqual(
+                            _wire(got, key),
+                            _wire(exp, key),
+                            f"{name} step {i + 1} wire {key}",
+                        )
+                    self.assertEqual(got["status"], exp["status"])
+
+                final_snap = final.snapshot(self.backend)
+                if not states_equal(final_snap, case["expected"]):
+                    self.fail(
+                        f"budget-final mismatch for {name}\n"
+                        f"actual={json.dumps(final_snap, sort_keys=True)}\n"
+                        f"expected={json.dumps(case['expected'], sort_keys=True)}"
+                    )
+
+                if (
+                    budget == 1
+                    and expected_trace
+                    and expected_trace[0]["status"] == "ok"
+                    and float(expected_trace[0]["wires"]["incomplete"]) == 0.0
+                    and case["expected"]["status"] == "incomplete"
+                ):
+                    saw_budget1_ok_then_incomplete = True
+                    # Live final may be incomplete while the recorded step is ok.
+                    self.assertEqual(trace[0].snapshot(self.backend)["status"], "ok")
+                    self.assertEqual(
+                        float(trace[0].snapshot(self.backend)["wires"]["incomplete"]),
+                        0.0,
+                    )
+                    self.assertEqual(final_snap["status"], "incomplete")
+                    self.assertIsNot(trace[0], final)
+
+        self.assertTrue(
+            saw_budget1_ok_then_incomplete,
+            "expected at least one budget=1 case with ok trace then incomplete final",
+        )
 
     def test_fixture_counts_reported(self):
         # Anchors the report numbers: 80 trials per deref_k.
