@@ -91,10 +91,9 @@
     cir_step_decls/7,             % +H, +R, +CodeLen, +MaxImm, +MaxEnv, +MaxY, -Decls
     cir_step_decls/8,             % +H, +RA, +RX, +CodeLen, +MaxImm, +MaxEnv, +MaxY, -Decls
     cir_step_decls/10,            % +H,+RA,+RX,+CodeLen,+MaxImm,+MaxEnv,+MaxY,+MaxFunctors,+MaxPdl,-Decls
-    cir_step_decls/11,            % ... +MaxNest, -Decls
     cir_decl_table/4,             % +Decls, ?Name, ?Size, ?Grid
     cir_decl_wire/3,              % +Decls, ?Name, ?Grid
-    cir_config_with_control/2,    % +Config0, -Config (fill max_env/max_y/code_len/xreg_size/max_pdl/max_functors/max_nest)
+    cir_config_with_control/2,    % +Config0, -Config (fill max_env/max_y/code_len/xreg_size/max_pdl/max_functors)
 
     % Macro expansion
     cir_expand_ops/2,             % +Ops, -ExpandedOps
@@ -303,33 +302,26 @@ cir_default_decls(H, R, decls(Tables, Wires)) :-
     ].
 
 %% cir_step_decls(+HeapSize, +RegSize, +CodeLen, +MaxImm, -Decls) is det.
-%  Milestone 2a/2b/2c layout with default environment, X-regs, functors, PDL,
-%  and structure-context nest stack (MaxNest=8).
+%  Milestone 2a/2b/2c layout with default environment, X-regs, functors, PDL.
 cir_step_decls(H, R, CodeLen, MaxImm, Decls) :-
-    cir_step_decls(H, R, R, CodeLen, MaxImm, 8, 4, 16, 16, 8, Decls).
+    cir_step_decls(H, R, R, CodeLen, MaxImm, 8, 4, 16, 16, Decls).
 
 %% cir_step_decls(+H, +R, +CodeLen, +MaxImm, +MaxEnv, +MaxY, -Decls) is det.
 %  Convenience: X-register file sized like the A-register file.
 cir_step_decls(H, R, CodeLen, MaxImm, MaxEnv, MaxY, Decls) :-
-    cir_step_decls(H, R, R, CodeLen, MaxImm, MaxEnv, MaxY, 16, 16, 8, Decls).
+    cir_step_decls(H, R, R, CodeLen, MaxImm, MaxEnv, MaxY, 16, 16, Decls).
 
 %% cir_step_decls(+H, +RA, +RX, +CodeLen, +MaxImm, +MaxEnv, +MaxY, -Decls)
-%  Backward-compatible wrapper: MaxFunctors=16, MaxPdl=16, MaxNest=8.
+%  Backward-compatible wrapper: MaxFunctors=16, MaxPdl=16.
 cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, Decls) :-
-    cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, 16, 16, 8, Decls).
+    cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, 16, 16, Decls).
 
 %% cir_step_decls(+H,+RA,+RX,+CodeLen,+MaxImm,+MaxEnv,+MaxY,+MaxFunctors,+MaxPdl,-Decls)
-%  Backward-compatible wrapper: MaxNest=8.
-cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, MaxFunctors, MaxPdl, Decls) :-
-    cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, MaxFunctors, MaxPdl, 8, Decls).
-
-%% cir_step_decls(+H,+RA,+RX,+CodeLen,+MaxImm,+MaxEnv,+MaxY,+MaxFunctors,+MaxPdl,+MaxNest,-Decls)
 %  Working memory + separate A/X register files + code tables + P/done/cp
-%  + environment stack + read-only functor_arity + PDL + structure nest stack.
-%  E = MaxEnv is the null-environment sentinel. CodeLen is the top-level
-%  return sentinel for cp / proceed. MaxOp includes compound opcodes through
-%  set_constant. MaxNest bounds nested get/put_structure|list contexts.
-cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, MaxFunctors, MaxPdl, MaxNest,
+%  + environment stack + read-only functor_arity + PDL. E = MaxEnv is the
+%  null-environment sentinel. CodeLen is the top-level return sentinel
+%  for cp / proceed. MaxOp includes compound opcodes through set_constant.
+cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, MaxFunctors, MaxPdl,
                decls(Tables, Wires)) :-
     must_be(positive_integer, H),
     must_be(positive_integer, RA),
@@ -340,7 +332,6 @@ cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, MaxFunctors, MaxPdl, Ma
     must_be(positive_integer, MaxY),
     must_be(positive_integer, MaxFunctors),
     must_be(positive_integer, MaxPdl),
-    must_be(positive_integer, MaxNest),
     MaxAtom is 1_000_000,
     ImmHi is max(MaxImm, MaxAtom),
     cir_op_set_constant(MaxOp),
@@ -362,9 +353,7 @@ cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, MaxFunctors, MaxPdl, Ma
         state_table(functor_arity, size(MaxFunctors), grid(0, MaxAtom)),
         state_table(pdl_a1, size(MaxPdl), grid(0, H)),
         state_table(pdl_a2, size(MaxPdl), grid(0, H)),
-        state_table(pdl_rem, size(MaxPdl), grid(0, MaxAtom)),
-        state_table(struct_s_stack, size(MaxNest), grid(0, H)),
-        state_table(struct_rem_stack, size(MaxNest), grid(0, MaxAtom))
+        state_table(pdl_rem, size(MaxPdl), grid(0, MaxAtom))
     ],
     Wires = [
         state_wire(fail,       grid(0, 1)),
@@ -377,9 +366,7 @@ cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, MaxFunctors, MaxPdl, Ma
         state_wire(cp,         grid(0, CodeLen)),
         state_wire(e,          grid(0, MaxEnv)),
         state_wire(env_top,    grid(0, MaxEnv)),
-        state_wire(pdl_top,    grid(0, MaxPdl)),
-        state_wire(struct_rem, grid(0, MaxAtom)),
-        state_wire(struct_sp,  grid(0, MaxNest))
+        state_wire(pdl_top,    grid(0, MaxPdl))
     ].
 
 cir_decl_table(decls(Tables, _), Name, Size, Grid) :-
@@ -937,14 +924,9 @@ cir_config_with_control(Config0, Config) :-
     ->  Compounds = Compounds0
     ;   Compounds = 0
     ),
-    (   get_dict(max_nest, Config0, MaxNest0)
-    ->  MaxNest = MaxNest0
-    ;   ( cir_decl_table(Decls, struct_s_stack, MaxNest, _) -> true ; MaxNest = 0 )
-    ),
     Config = Config0.put(_{max_env: MaxEnv, max_y: MaxY, xreg_size: RX,
                            code_len: CodeLen, max_functors: MaxFun,
-                           max_pdl: MaxPdl, max_nest: MaxNest,
-                           compounds: Compounds}).
+                           max_pdl: MaxPdl, compounds: Compounds}).
 
 %% cir_config_compounds(+Config) is semidet.
 %  True when Config.compounds =:= 1 (or == true). Controls whether
@@ -1537,12 +1519,10 @@ cir_lower_unify_cells(Pref, D1, D2, Active, LiveIn, AdvMode, Config, PushMode, O
     ],
     (   AdvMode = struct_adv(S0)
     ->  atom_concat(Pref, '_adv', DoAdv),
-        AdvCore = [
+        AdvOps = [
             boolean(DoAdv, and(LiveIn, not(incomplete))),
             affine(struct_ptr, 0, [1 * S0, 1 * DoAdv])
-        ],
-        cir_lower_struct_ctx_arg_done(Pref, DoAdv, Config, OpsDone),
-        append(AdvCore, OpsDone, AdvOps)
+        ]
     ;   AdvOps = []
     ),
     append([Head, CompoundOps, FailOps, AdvOps], Ops).
@@ -1770,117 +1750,19 @@ cir_lower_deallocate_w(Active, Config0, Ops) :-
     ].
 
 % ---------------------------------------------------------------------------
-% Milestone 2c: compound terms + unify/set family + PDL step + nest stack
+% Milestone 2c: compound terms + unify/set family + PDL step
 % ---------------------------------------------------------------------------
 
-%% True when step decls declare the structure-context nest stack.
-cir_has_struct_nest(Config) :-
-    cir_decl_wire(Config.decls, struct_sp, _).
-
-%% Nest capacity gate: if struct_rem>0 need a free stack slot.
-cir_lower_struct_ctx_nest_ok(Pref, NestOk, Ops) :-
-    atom_concat(Pref, '_nest_ok', NestOk),
-    Ops = [boolean(NestOk, 1)].
-
-cir_lower_struct_ctx_nest_ok(Pref, Config, NestOk, Ops) :-
-    (   cir_has_struct_nest(Config)
-    ->  MaxNest = Config.max_nest,
-        atom_concat(Pref, '_need_push', NeedPush),
-        atom_concat(Pref, '_has_room', HasRoom),
-        atom_concat(Pref, '_nest_ok', NestOk),
-        Ops = [
-            boolean(NeedPush, gt(struct_rem, 0)),
-            boolean(HasRoom, lt(struct_sp, MaxNest)),
-            boolean(NestOk, or(not(NeedPush), HasRoom))
-        ]
-    ;   cir_lower_struct_ctx_nest_ok(Pref, NestOk, Ops)
-    ).
-
-%% Enter a new structure/list arg window at NewS with NewRem args.
-cir_lower_struct_ctx_enter(Pref, Active, Do, NewS, NewRem, Config, Ops) :-
-    (   cir_has_struct_nest(Config)
-    ->  atom_concat(Pref, '_en_need', NeedPush),
-        atom_concat(Pref, '_en_dopush', DoPush),
-        atom_concat(Pref, '_en_safesp', SafeSp),
-        atom_concat(Pref, '_en_sp1', Sp1),
-        Push = [
-            boolean(NeedPush, gt(struct_rem, 0)),
-            boolean(DoPush, and(Do, NeedPush)),
-            select(SafeSp, Active, struct_sp, 0),
-            table_write(struct_s_stack, SafeSp, struct_ptr, DoPush),
-            table_write(struct_rem_stack, SafeSp, struct_rem, DoPush),
-            affine(Sp1, 1, [1 * struct_sp]),
-            select(struct_sp, DoPush, Sp1, struct_sp),
-            select(struct_ptr, Do, NewS, struct_ptr),
-            select(struct_rem, Do, NewRem, struct_rem)
-        ],
-        cir_lower_struct_ctx_pop_while(Pref, Do, Config, OpsPop),
-        append(Push, OpsPop, Ops)
-    ;   Ops = [select(struct_ptr, Do, NewS, struct_ptr)]
-    ).
-
-%% After an arg consume that advanced S: rem = max(0, rem-1), then pop while.
-cir_lower_struct_ctx_arg_done(Pref, DoAdv, Config, Ops) :-
-    (   cir_has_struct_nest(Config)
-    ->  atom_concat(Pref, '_rem1', Rem1),
-        atom_concat(Pref, '_hasrem', HasRem),
-        atom_concat(Pref, '_remnew', RemNew),
-        Dec = [
-            affine(Rem1, -1, [1 * struct_rem]),
-            boolean(HasRem, gt(struct_rem, 0)),
-            select(RemNew, HasRem, Rem1, 0),
-            select(struct_rem, DoAdv, RemNew, struct_rem)
-        ],
-        cir_lower_struct_ctx_pop_while(Pref, DoAdv, Config, OpsPop),
-        append(Dec, OpsPop, Ops)
-    ;   Ops = []
-    ).
-
-%% Unroll MaxNest pops: while rem==0 && sp>0 restore S/rem and sp--.
-cir_lower_struct_ctx_pop_while(Pref, Gate, Config, Ops) :-
-    MaxNest = Config.max_nest,
-    findall(OpsI,
-            (   between(1, MaxNest, I),
-                atomic_list_concat([Pref, '_pop', I], PrefI),
-                cir_lower_struct_ctx_pop_one(PrefI, Gate, OpsI)
-            ),
-            Nested),
-    append(Nested, Ops).
-
-cir_lower_struct_ctx_pop_one(Pref, Gate, Ops) :-
-    atom_concat(Pref, '_dopop', DoPop),
-    atom_concat(Pref, '_sp1', Sp1),
-    atom_concat(Pref, '_sidx', SafeIdx),
-    atom_concat(Pref, '_ss', SavedS),
-    atom_concat(Pref, '_sr', SavedRem),
-    Ops = [
-        boolean(DoPop, and(Gate, and(eq(struct_rem, 0), gt(struct_sp, 0)))),
-        affine(Sp1, -1, [1 * struct_sp]),
-        select(SafeIdx, DoPop, Sp1, 0),
-        index_read(SavedS, struct_s_stack, SafeIdx),
-        index_read(SavedRem, struct_rem_stack, SafeIdx),
-        select(struct_sp, DoPop, Sp1, struct_sp),
-        select(struct_ptr, DoPop, SavedS, struct_ptr),
-        select(struct_rem, DoPop, SavedRem, struct_rem)
-    ].
-
-%% Advance struct_ptr and grow heap_top when writing at S0, then nest arg_done.
-cir_lower_s_write_advance(Pref, S0, Do, Config, Ops) :-
+%% Advance struct_ptr and grow heap_top when writing at S0 (set_*/unify write).
+cir_lower_s_write_advance(Pref, S0, Do, Ops) :-
     atom_concat(Pref, '_s1', S1),
     atom_concat(Pref, '_grow', Grow),
-    Adv = [
+    Ops = [
         affine(S1, 1, [1 * S0]),
         select(struct_ptr, Do, S1, struct_ptr),
         boolean(Grow, and(Do, gt(S1, heap_top))),
         select(heap_top, Grow, S1, heap_top)
-    ],
-    cir_lower_struct_ctx_arg_done(Pref, Do, Config, OpsDone),
-    append(Adv, OpsDone, Ops).
-
-%% Backward-compatible 4-arg form (no nest rem tracking).
-cir_lower_s_write_advance(Pref, S0, Do, Ops) :-
-    cir_lower_s_write_advance(Pref, S0, Do, config{decls: decls([], []), max_nest: 0}, Ops).
-
+    ].
 
 %% put_structure / put_list bind-through: X/Y unbound deref → bind cell to REF→HT.
 %% A registers: register overwrite only (no heap bind).
@@ -1964,21 +1846,15 @@ cir_lower_get_structure_w(FidW, RegW, Active, Config0, Ops) :-
     atom_concat(Pref, '_ft', FT),
     atom_concat(Pref, '_fv', FV),
     atom_concat(Pref, '_match', Match),
-    atom_concat(Pref, '_awrite0', ActWrite0),
-    atom_concat(Pref, '_aread0', ActRead0),
+    atom_concat(Pref, '_awrite', ActWrite),
+    atom_concat(Pref, '_aread', ActRead),
     atom_concat(Pref, '_fail2', Fail2),
     atom_concat(Pref, '_s1', S1),
-    atom_concat(Pref, '_sfid', SafeFid),
-    atom_concat(Pref, '_arity', Arity),
-    atom_concat(Pref, '_aread', ActRead),
-    atom_concat(Pref, '_inc_rd', IncRd),
     Gate = [
         boolean(Live, and(Active, and(not(fail), not(incomplete))))
     ],
     cir_lower_reg_read_w(RegW, Active, Config, RT, RV, OpsR),
     cir_lower_deref(K, RV, D, Active, OpsD),
-    atom_concat(Pref, '_rd', PrefRd),
-    cir_lower_struct_ctx_nest_ok(PrefRd, Config, NestOk, OpsNest),
     Classify = [
         select(SD, Active, D, 0),
         index_read(DT, heap_tag, SD),
@@ -1990,21 +1866,16 @@ cir_lower_get_structure_w(FidW, RegW, Active, Config0, Ops) :-
         index_read(FT, heap_tag, SafeFun),
         index_read(FV, heap_val, SafeFun),
         boolean(Match, and(IsStr, and(eq(FT, FUN), eq(FV, FidW)))),
-        boolean(ActWrite0, and(Live, Unb)),
-        boolean(ActRead0, and(Live, Match)),
+        boolean(ActWrite, and(Live, Unb)),
+        boolean(ActRead, and(Live, Match)),
         boolean(Fail2, or(fail, and(Live, and(not(Unb), not(Match))))),
         affine(fail, 0, [1 * Fail2]),
         affine(S1, 1, [1 * DV]),
-        select(SafeFid, ActRead0, FidW, 0),
-        index_read(Arity, functor_arity, SafeFid),
-        boolean(ActRead, and(ActRead0, NestOk)),
-        boolean(IncRd, or(incomplete, and(ActRead0, not(NestOk)))),
-        affine(incomplete, 0, [1 * IncRd]),
+        select(struct_ptr, ActRead, S1, struct_ptr),
         select(mode_read, ActRead, 1, mode_read)
     ],
-    cir_lower_struct_ctx_enter(PrefRd, Active, ActRead, S1, Arity, Config, OpsEnter),
-    cir_lower_structure_write(Pref, FidW, RegW, ActWrite0, Config, get_bind, OpsW),
-    append([Gate, OpsR, OpsD, OpsNest, Classify, OpsEnter, OpsW], Ops).
+    cir_lower_structure_write(Pref, FidW, RegW, ActWrite, Config, get_bind, OpsW),
+    append([Gate, OpsR, OpsD, Classify, OpsW], Ops).
 
 cir_lower_structure_write(Pref, FidW, RegW, Active, Config, BindMode, Ops) :-
     H = Config.heap_size,
@@ -2014,17 +1885,14 @@ cir_lower_structure_write(Pref, FidW, RegW, Active, Config, BindMode, Ops) :-
     atom_concat(Pref, '_ht', HT),
     atom_concat(Pref, '_ht1', HT1),
     atom_concat(Pref, '_ht2', HT2),
-    atom_concat(Pref, '_htend', HTEnd),
     atom_concat(Pref, '_sfid', SafeFid),
     atom_concat(Pref, '_arity', Arity),
     atom_concat(Pref, '_need', Need),
     atom_concat(Pref, '_cap', CapOk),
     atom_concat(Pref, '_fidok', FidOk),
     atom_concat(Pref, '_live', Live),
-    atom_concat(Pref, '_do0', Do0),
     atom_concat(Pref, '_do', Do),
     atom_concat(Pref, '_inc', Inc),
-    cir_lower_struct_ctx_nest_ok(Pref, Config, NestOk, OpsNest),
     Head = [
         boolean(Live, and(Active, and(not(fail), not(incomplete)))),
         affine(HT, 0, [1 * heap_top]),
@@ -2033,28 +1901,25 @@ cir_lower_structure_write(Pref, FidW, RegW, Active, Config, BindMode, Ops) :-
         index_read(Arity, functor_arity, SafeFid),
         affine(Need, 2, [1 * HT, 1 * Arity]),
         boolean(CapOk, and(FidOk, le(Need, H))),
-        boolean(Do0, and(Live, CapOk)),
-        boolean(Do, and(Do0, NestOk)),
-        boolean(Inc, or(incomplete, and(Live, not(and(CapOk, NestOk))))),
+        boolean(Do, and(Live, CapOk)),
+        boolean(Inc, or(incomplete, and(Live, not(CapOk)))),
         affine(incomplete, 0, [1 * Inc]),
         affine(HT1, 1, [1 * HT]),
         affine(HT2, 2, [1 * HT]),
-        % Pre-reserve N arg slots so nested write alloc cannot collide with outer S.
-        affine(HTEnd, 0, [1 * HT2, 1 * Arity]),
         table_write(heap_tag, HT, STR, Do),
         table_write(heap_val, HT, HT1, Do),
         table_write(heap_tag, HT1, FUN, Do),
         table_write(heap_val, HT1, FidW, Do),
-        select(heap_top, Do, HTEnd, heap_top),
+        select(heap_top, Do, HT2, heap_top),
+        select(struct_ptr, Do, HT2, struct_ptr),
         select(mode_read, Do, 0, mode_read)
     ],
-    cir_lower_struct_ctx_enter(Pref, Active, Do, HT2, Arity, Config, OpsEnter),
     (   BindMode = put_bind
     ->  cir_lower_put_bind_through(Pref, RegW, HT, Do, Active, Config, OpsBind)
     ;   cir_lower_get_bind_unbound(Pref, RegW, HT, Do, Active, Config, OpsBind)
     ),
     cir_lower_reg_write_w(RegW, 0, HT, Do, Config, OpsReg),
-    append([OpsNest, Head, OpsEnter, OpsBind, OpsReg], Ops).
+    append([Head, OpsBind, OpsReg], Ops).
 
 cir_lower_put_list_w(RegW, Active, Config0, Ops) :-
     cir_config_with_control(Config0, Config),
@@ -2076,78 +1941,61 @@ cir_lower_get_list_w(RegW, Active, Config0, Ops) :-
     atom_concat(Pref, '_dv', DV),
     atom_concat(Pref, '_unb', Unb),
     atom_concat(Pref, '_islis', IsLis),
-    atom_concat(Pref, '_awrite0', ActWrite0),
-    atom_concat(Pref, '_aread0', ActRead0),
+    atom_concat(Pref, '_awrite', ActWrite),
     atom_concat(Pref, '_aread', ActRead),
     atom_concat(Pref, '_fail2', Fail2),
-    atom_concat(Pref, '_inc_rd', IncRd),
-    atom_concat(Pref, '_lisrem', LisRem),
     Gate = [
         boolean(Live, and(Active, and(not(fail), not(incomplete))))
     ],
     cir_lower_reg_read_w(RegW, Active, Config, RT, RV, OpsR),
     cir_lower_deref(K, RV, D, Active, OpsD),
-    atom_concat(Pref, '_rd', PrefRd),
-    cir_lower_struct_ctx_nest_ok(PrefRd, Config, NestOk, OpsNest),
     Classify = [
         select(SD, Active, D, 0),
         index_read(DT, heap_tag, SD),
         index_read(DV, heap_val, SD),
         boolean(Unb, and(eq(DT, REF), eq(DV, SD))),
         boolean(IsLis, eq(DT, LIS)),
-        boolean(ActWrite0, and(Live, Unb)),
-        boolean(ActRead0, and(Live, IsLis)),
+        boolean(ActWrite, and(Live, Unb)),
+        boolean(ActRead, and(Live, IsLis)),
         boolean(Fail2, or(fail, and(Live, and(not(Unb), not(IsLis))))),
         affine(fail, 0, [1 * Fail2]),
-        boolean(ActRead, and(ActRead0, NestOk)),
-        boolean(IncRd, or(incomplete, and(ActRead0, not(NestOk)))),
-        affine(incomplete, 0, [1 * IncRd]),
-        affine(LisRem, 2, []),
+        select(struct_ptr, ActRead, DV, struct_ptr),
         select(mode_read, ActRead, 1, mode_read)
     ],
-    cir_lower_struct_ctx_enter(PrefRd, Active, ActRead, DV, LisRem, Config, OpsEnter),
-    cir_lower_list_write(Pref, RegW, ActWrite0, Config, get_bind, OpsW),
-    append([Gate, OpsR, OpsD, OpsNest, Classify, OpsEnter, OpsW], Ops).
+    cir_lower_list_write(Pref, RegW, ActWrite, Config, get_bind, OpsW),
+    append([Gate, OpsR, OpsD, Classify, OpsW], Ops).
 
 cir_lower_list_write(Pref, RegW, Active, Config, BindMode, Ops) :-
     H = Config.heap_size,
     cir_tag_lis(LIS),
     atom_concat(Pref, '_ht', HT),
     atom_concat(Pref, '_ht1', HT1),
-    atom_concat(Pref, '_htend', HTEnd),
     atom_concat(Pref, '_need', Need),
     atom_concat(Pref, '_cap', CapOk),
     atom_concat(Pref, '_live', Live),
-    atom_concat(Pref, '_do0', Do0),
     atom_concat(Pref, '_do', Do),
     atom_concat(Pref, '_inc', Inc),
-    atom_concat(Pref, '_lisrem', LisRem),
-    cir_lower_struct_ctx_nest_ok(Pref, Config, NestOk, OpsNest),
     Head = [
         boolean(Live, and(Active, and(not(fail), not(incomplete)))),
         affine(HT, 0, [1 * heap_top]),
         affine(Need, 3, [1 * HT]),
         boolean(CapOk, le(Need, H)),
-        boolean(Do0, and(Live, CapOk)),
-        boolean(Do, and(Do0, NestOk)),
-        boolean(Inc, or(incomplete, and(Live, not(and(CapOk, NestOk))))),
+        boolean(Do, and(Live, CapOk)),
+        boolean(Inc, or(incomplete, and(Live, not(CapOk)))),
         affine(incomplete, 0, [1 * Inc]),
         affine(HT1, 1, [1 * HT]),
-        affine(HTEnd, 3, [1 * HT]),
-        affine(LisRem, 2, []),
         table_write(heap_tag, HT, LIS, Do),
         table_write(heap_val, HT, HT1, Do),
-        % Pre-reserve head+tail so nested write alloc stays past this list.
-        select(heap_top, Do, HTEnd, heap_top),
+        select(heap_top, Do, HT1, heap_top),
+        select(struct_ptr, Do, HT1, struct_ptr),
         select(mode_read, Do, 0, mode_read)
     ],
-    cir_lower_struct_ctx_enter(Pref, Active, Do, HT1, LisRem, Config, OpsEnter),
     (   BindMode = put_bind
     ->  cir_lower_put_bind_through(Pref, RegW, HT, Do, Active, Config, OpsBind)
     ;   cir_lower_get_bind_unbound(Pref, RegW, HT, Do, Active, Config, OpsBind)
     ),
     cir_lower_reg_write_w(RegW, 0, HT, Do, Config, OpsReg),
-    append([OpsNest, Head, OpsEnter, OpsBind, OpsReg], Ops).
+    append([Head, OpsBind, OpsReg], Ops).
 
 %% set_variable: unbound at S, reg→S, S++, heap_top=max (ignore mode_read).
 cir_lower_set_variable_w(RegW, Active, Config0, Ops) :-
@@ -2172,7 +2020,7 @@ cir_lower_set_variable_w(RegW, Active, Config0, Ops) :-
         table_write(heap_val, SS, SS, Do)
     ],
     cir_lower_reg_write_w(RegW, 0, S0, Do, Config, OpsR),
-    cir_lower_s_write_advance(Pref, S0, Do, Config, OpsA),
+    cir_lower_s_write_advance(Pref, S0, Do, OpsA),
     append([Head, OpsR, OpsA], Ops).
 
 %% set_value: REF→reg_addr at S (sharing); ignore mode_read.
@@ -2202,7 +2050,7 @@ cir_lower_set_value_w(RegW, Active, Config0, Ops) :-
         table_write(heap_tag, SS, 0, Do),
         table_write(heap_val, SS, RV, Do)
     ],
-    cir_lower_s_write_advance(Pref, S0, Do, Config, OpsA),
+    cir_lower_s_write_advance(Pref, S0, Do, OpsA),
     append([Head, OpsR, Write, OpsA], Ops).
 
 %% set_constant: CON at S; ignore mode_read.
@@ -2228,7 +2076,7 @@ cir_lower_set_constant_w(ConstW, Active, Config0, Ops) :-
         table_write(heap_tag, SS, CON, Do),
         table_write(heap_val, SS, ConstW, Do)
     ],
-    cir_lower_s_write_advance(Pref, S0, Do, Config, OpsA),
+    cir_lower_s_write_advance(Pref, S0, Do, OpsA),
     append([Head, OpsA], Ops).
 
 %% unify_variable: read → reg:=REF→S, S++; write → set_variable.
@@ -2267,8 +2115,7 @@ cir_lower_unify_variable_read_w(RegW, Active, Pref0, Config, Ops) :-
         select(struct_ptr, Do, S1, struct_ptr)
     ],
     cir_lower_reg_write_w(RegW, 0, S0, Do, Config, OpsR),
-    cir_lower_struct_ctx_arg_done(Pref, Do, Config, OpsDone),
-    append([Head, OpsR, OpsDone], Ops).
+    append([Head, OpsR], Ops).
 
 %% unify_constant: read → unify CON with heap[S], S++; write → set_constant.
 cir_lower_unify_constant_w(ConstW, Active, Config0, Ops) :-
@@ -2332,8 +2179,7 @@ cir_lower_unify_constant_read_w(ConstW, Active, Pref0, Config, Ops) :-
         boolean(DoAdv, and(LiveIn, not(incomplete))),
         affine(struct_ptr, 0, [1 * S0, 1 * DoAdv])
     ],
-    cir_lower_struct_ctx_arg_done(Pref, DoAdv, Config, OpsDone),
-    append([Head, OpsD, Suffix, OpsDone], Ops).
+    append([Head, OpsD, Suffix], Ops).
 
 %% One PDL step: unify top pair; on success rem replace/pop then deferred push.
 %% PDL overflow → incomplete with no rem/push mutation.
@@ -3349,98 +3195,19 @@ ref_wam_after_unify(State0, no_s, fail, State, fail) :- !,
     State = State0.put(status, fail).
 ref_wam_after_unify(State0, advance_s(S0), ok, State, ok) :- !,
     S1 is S0 + 1,
-    cir_set_wire(State0, struct_ptr, S1, S2),
-    ref_wam_struct_ctx_arg_done(S2, State).
+    cir_set_wire(State0, struct_ptr, S1, State).
 ref_wam_after_unify(State0, advance_s(S0), fail, State, fail) :- !,
     S1 is S0 + 1,
     cir_set_wire(State0, struct_ptr, S1, S2),
-    ref_wam_struct_ctx_arg_done(S2, S3),
-    State = S3.put(status, fail).
+    State = S2.put(status, fail).
 
 ref_wam_s_write_advance(State0, S0, State) :-
     S1 is S0 + 1,
     cir_set_wire(State0, struct_ptr, S1, S2),
     cir_get_wire(S2, heap_top, HT),
     (   S1 > HT
-    ->  cir_set_wire(S2, heap_top, S1, S3)
-    ;   S3 = S2
-    ),
-    ref_wam_struct_ctx_arg_done(S3, State).
-
-
-%% Structure-context nest stack (step machines with struct_sp).
-ref_wam_has_struct_nest(State) :-
-    cir_state_decls(State, Decls),
-    cir_decl_wire(Decls, struct_sp, _).
-
-ref_wam_struct_ctx_nest_ok(State) :-
-    (   ref_wam_has_struct_nest(State)
-    ->  cir_get_wire(State, struct_rem, Rem),
-        (   Rem > 0
-        ->  cir_state_config(State, Config),
-            MaxNest = Config.max_nest,
-            cir_get_wire(State, struct_sp, Sp),
-            Sp < MaxNest
-        ;   true
-        )
-    ;   true
-    ).
-
-ref_wam_struct_ctx_enter(State0, NewS, NewRem, ModeRead, State, Status) :-
-    (   \+ ref_wam_struct_ctx_nest_ok(State0)
-    ->  cir_set_incomplete(State0, State),
-        Status = incomplete
-    ;   (   ref_wam_has_struct_nest(State0)
-        ->  cir_get_wire(State0, struct_rem, Rem),
-            (   Rem > 0
-            ->  cir_get_wire(State0, struct_sp, Sp),
-                cir_get_wire(State0, struct_ptr, CurS),
-                cir_get_table(State0, struct_s_stack, Ss0),
-                cir_get_table(State0, struct_rem_stack, Rs0),
-                cir_list_set(Ss0, Sp, CurS, Ss1),
-                cir_list_set(Rs0, Sp, Rem, Rs1),
-                cir_set_table(State0, struct_s_stack, Ss1, T1),
-                cir_set_table(T1, struct_rem_stack, Rs1, T2),
-                Sp1 is Sp + 1,
-                cir_set_wire(T2, struct_sp, Sp1, T3)
-            ;   T3 = State0
-            ),
-            cir_set_wire(T3, struct_ptr, NewS, T4),
-            cir_set_wire(T4, struct_rem, NewRem, T5),
-            cir_set_wire(T5, mode_read, ModeRead, T6),
-            ref_wam_struct_ctx_pop_while(T6, State),
-            Status = ok
-        ;   cir_set_wire(State0, struct_ptr, NewS, T1),
-            cir_set_wire(T1, mode_read, ModeRead, State),
-            Status = ok
-        )
-    ).
-
-ref_wam_struct_ctx_arg_done(State0, State) :-
-    (   ref_wam_has_struct_nest(State0)
-    ->  cir_get_wire(State0, struct_rem, Rem0),
-        Rem1 is max(0, Rem0 - 1),
-        cir_set_wire(State0, struct_rem, Rem1, S1),
-        ref_wam_struct_ctx_pop_while(S1, State)
-    ;   State = State0
-    ).
-
-ref_wam_struct_ctx_pop_while(State0, State) :-
-    (   ref_wam_has_struct_nest(State0),
-        cir_get_wire(State0, struct_rem, Rem),
-        Rem =:= 0,
-        cir_get_wire(State0, struct_sp, Sp),
-        Sp > 0
-    ->  Sp1 is Sp - 1,
-        cir_get_table(State0, struct_s_stack, Ss),
-        cir_get_table(State0, struct_rem_stack, Rs),
-        nth0(Sp1, Ss, SavedS),
-        nth0(Sp1, Rs, SavedRem),
-        cir_set_wire(State0, struct_sp, Sp1, T1),
-        cir_set_wire(T1, struct_ptr, SavedS, T2),
-        cir_set_wire(T2, struct_rem, SavedRem, T3),
-        ref_wam_struct_ctx_pop_while(T3, State)
-    ;   State = State0
+    ->  cir_set_wire(S2, heap_top, S1, State)
+    ;   State = S2
     ).
 
 ref_wam_put_bind_through(Reg, HT, State0, State) :-
@@ -3485,13 +3252,15 @@ ref_wam_put_structure(Fid, Reg, State0, State, Status) :-
             Need is HT + 2 + Arity,
             Need =< H
         ->  cir_tag_ref(REF), cir_tag_str(STR), cir_tag_fun(FUN),
-            HT1 is HT + 1, HT2 is HT + 2, HTEnd is HT2 + Arity,
+            HT1 is HT + 1, HT2 is HT + 2,
             ref_wam_set_cell(State0, heap, HT, STR, HT1, S1),
             ref_wam_set_cell(S1, heap, HT1, FUN, Fid, S2),
             ref_wam_put_bind_through(Reg, HT, S2, S3),
             (   ref_wam_set_reg_enc(S3, Reg, REF, HT, S4)
-            ->  cir_set_wire(S4, heap_top, HTEnd, S5),
-                ref_wam_struct_ctx_enter(S5, HT2, Arity, 0, State, Status)
+            ->  cir_set_wire(S4, heap_top, HT2, S5),
+                cir_set_wire(S5, struct_ptr, HT2, S6),
+                cir_set_wire(S6, mode_read, 0, State),
+                Status = ok
             ;   cir_set_incomplete(State0, State),
                 Status = incomplete
             )
@@ -3509,12 +3278,14 @@ ref_wam_put_list(Reg, State0, State, Status) :-
         Need is HT + 3,
         (   Need =< H
         ->  cir_tag_ref(REF), cir_tag_lis(LIS),
-            HT1 is HT + 1, HTEnd is HT + 3,
+            HT1 is HT + 1,
             ref_wam_set_cell(State0, heap, HT, LIS, HT1, S1),
             ref_wam_put_bind_through(Reg, HT, S1, S2),
             (   ref_wam_set_reg_enc(S2, Reg, REF, HT, S3)
-            ->  cir_set_wire(S3, heap_top, HTEnd, S4),
-                ref_wam_struct_ctx_enter(S4, HT1, 2, 0, State, Status)
+            ->  cir_set_wire(S3, heap_top, HT1, S4),
+                cir_set_wire(S4, struct_ptr, HT1, S5),
+                cir_set_wire(S5, mode_read, 0, State),
+                Status = ok
             ;   cir_set_incomplete(State0, State),
                 Status = incomplete
             )
@@ -3540,11 +3311,9 @@ ref_wam_get_structure(Fid, Reg, State0, State, Status) :-
                     ref_wam_cell(State0, heap, Val, FT, FV),
                     FT =:= FUN, FV =:= Fid
                 ->  S1 is Val + 1,
-                    ref_wam_functor_arity(State0, Fid, Arity),
-                    (   ref_wam_struct_ctx_nest_ok(State0)
-                    ->  ref_wam_struct_ctx_enter(State0, S1, Arity, 1, State, Status)
-                    ;   cir_set_incomplete(State0, State), Status = incomplete
-                    )
+                    cir_set_wire(State0, struct_ptr, S1, S2),
+                    cir_set_wire(S2, mode_read, 1, State),
+                    Status = ok
                 ;   cir_set_wire(State0, fail, 1, State),
                     Status = fail
                 )
@@ -3568,9 +3337,10 @@ ref_wam_get_structure_write(Fid, Reg, State0, State, Status) :-
         ref_wam_set_cell(S1, heap, HT1, FUN, Fid, S2),
         ref_wam_get_bind_unbound(Reg, HT, S2, S3),
         (   ref_wam_set_reg_enc(S3, Reg, REF, HT, S4)
-        ->  HTEnd is HT2 + Arity,
-            cir_set_wire(S4, heap_top, HTEnd, S5),
-            ref_wam_struct_ctx_enter(S5, HT2, Arity, 0, State, Status)
+        ->  cir_set_wire(S4, heap_top, HT2, S5),
+            cir_set_wire(S5, struct_ptr, HT2, S6),
+            cir_set_wire(S6, mode_read, 0, State),
+            Status = ok
         ;   cir_set_incomplete(State0, State), Status = incomplete
         )
     ;   cir_set_incomplete(State0, State), Status = incomplete
@@ -3590,10 +3360,9 @@ ref_wam_get_list(Reg, State0, State, Status) :-
                 (   Tag =:= REF, Val =:= D
                 ->  ref_wam_get_list_write(Reg, State0, State, Status)
                 ;   Tag =:= LIS
-                ->  (   ref_wam_struct_ctx_nest_ok(State0)
-                    ->  ref_wam_struct_ctx_enter(State0, Val, 2, 1, State, Status)
-                    ;   cir_set_incomplete(State0, State), Status = incomplete
-                    )
+                ->  cir_set_wire(State0, struct_ptr, Val, S1),
+                    cir_set_wire(S1, mode_read, 1, State),
+                    Status = ok
                 ;   cir_set_wire(State0, fail, 1, State),
                     Status = fail
                 )
@@ -3613,9 +3382,10 @@ ref_wam_get_list_write(Reg, State0, State, Status) :-
         ref_wam_set_cell(State0, heap, HT, LIS, HT1, S1),
         ref_wam_get_bind_unbound(Reg, HT, S1, S2),
         (   ref_wam_set_reg_enc(S2, Reg, REF, HT, S3)
-        ->  HTEnd is HT + 3,
-            cir_set_wire(S3, heap_top, HTEnd, S4),
-            ref_wam_struct_ctx_enter(S4, HT1, 2, 0, State, Status)
+        ->  cir_set_wire(S3, heap_top, HT1, S4),
+            cir_set_wire(S4, struct_ptr, HT1, S5),
+            cir_set_wire(S5, mode_read, 0, State),
+            Status = ok
         ;   cir_set_incomplete(State0, State), Status = incomplete
         )
     ;   cir_set_incomplete(State0, State), Status = incomplete
@@ -3683,8 +3453,7 @@ ref_wam_unify_variable(Reg, State0, State, Status) :-
             ->  cir_tag_ref(REF),
                 (   ref_wam_set_reg_enc(State0, Reg, REF, S0, S1)
                 ->  S2 is S0 + 1,
-                    cir_set_wire(S1, struct_ptr, S2, S3),
-                    ref_wam_struct_ctx_arg_done(S3, State),
+                    cir_set_wire(S1, struct_ptr, S2, State),
                     Status = ok
                 ;   cir_set_incomplete(State0, State), Status = incomplete
                 )
