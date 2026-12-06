@@ -10,6 +10,7 @@
 %   swipl -q -g run_tests -t halt tests/test_wam_circuit_target.pl
 
 :- use_module('../src/unifyweaver/targets/wam_circuit_target').
+:- use_module('../src/unifyweaver/targets/wam_circuit_ir').
 :- use_module('../src/unifyweaver/core/target_registry').
 :- use_module(library(plunit)).
 :- use_module(library(lists)).
@@ -98,19 +99,24 @@ test(rejects_choice_points,
      [throws(error(wam_circuit_unsupported(switch_on_constant(_), wct_colors/1), _))]) :-
     compile_predicate_to_circuit(wct_colors/1, [], _).
 
-test(rejects_control_flow,
-     [throws(error(wam_circuit_unsupported(allocate, wct_mk/1), _))]) :-
-    compile_predicate_to_circuit(wct_mk/1, [], _).
+test(control_flow_compiles_allocate) :-
+    compile_predicate_to_circuit(wct_mk/1, [], C),
+    assertion(memberchk(allocate, C.instructions)),
+    assertion(memberchk((user:wct_q/2)-_, C.entries)).
 
-test(rejects_y_registers,
-     [throws(error(wam_circuit_unsupported(get_constant("a", "Y1"), p/1), _))]) :-
+test(y_registers_encode_in_operands) :-
     compile_wam_items_to_circuit(p/1,
-        [label("p/1"), get_constant("a", "Y1"), proceed], [], _).
+        [label("p/1"), allocate, get_constant("a", "Y1"), deallocate, proceed],
+        [max_env(2)], C),
+    cir_reg_y_base(YBase),
+    nth0(1, C.code_a2, Enc),
+    Enc =:= YBase + 0.
 
-test(rejects_proceed_before_end,
+test(rejects_proceed_before_end_straight_line,
      [throws(error(wam_circuit_unsupported(proceed_not_last, p/1), _))]) :-
     compile_wam_items_to_circuit(p/1,
-        [get_constant("a", "A1"), proceed, get_constant("b", "A1")], [], _).
+        [get_constant("a", "A1"), proceed, get_constant("b", "A1")],
+        [circuit_mode(straight_line)], _).
 
 % ---------------------------------------------------------------------
 % Running: answers match Prolog

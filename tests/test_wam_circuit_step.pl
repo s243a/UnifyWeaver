@@ -47,7 +47,11 @@ mk_step_machine(H, R, CodeLen, MaxImm, K, Decls, State) :-
     cir_set_wire(S0, mode_read, 1, S1),
     cir_set_wire(S1, p, 0, S2),
     cir_set_wire(S2, done, 0, S3),
-    State = S3.put(deref_k, K).
+    cir_set_wire(S3, cp, CodeLen, S4),
+    cir_decl_table(Decls, env_ce, MaxEnv, _),
+    cir_set_wire(S4, e, MaxEnv, S5),
+    cir_set_wire(S5, env_top, 0, S6),
+    State = S6.put(deref_k, K).
 
 install_code_tables(State0, Op, A1, A2, State) :-
     cir_set_table(State0, code_op, Op, S1),
@@ -86,14 +90,17 @@ set_reg_ref(State0, Reg, Addr, State) :-
 
 snapshot_step(State, snap{
     heap_tag: HT, heap_val: HV, reg_tag: RT, reg_val: RV,
+    xreg_tag: XT, xreg_val: XV,
     code_op: CO, code_a1: CA1, code_a2: CA2,
     fail: F, incomplete: I, heap_top: Top, struct_ptr: S,
-    mode_read: M, p: P, done: D, status: St
+    mode_read: M, p: P, done: D, cp: CP, e: E, env_top: ET, status: St
 }) :-
     cir_get_table(State, heap_tag, HT),
     cir_get_table(State, heap_val, HV),
     cir_get_table(State, reg_tag, RT),
     cir_get_table(State, reg_val, RV),
+    cir_get_table(State, xreg_tag, XT),
+    cir_get_table(State, xreg_val, XV),
     cir_get_table(State, code_op, CO),
     cir_get_table(State, code_a1, CA1),
     cir_get_table(State, code_a2, CA2),
@@ -104,6 +111,9 @@ snapshot_step(State, snap{
     cir_get_wire(State, mode_read, M),
     cir_get_wire(State, p, P),
     cir_get_wire(State, done, D),
+    cir_get_wire(State, cp, CP),
+    cir_get_wire(State, e, E),
+    cir_get_wire(State, env_top, ET),
     cir_get_status(State, St).
 
 states_step_equal(A, B) :-
@@ -449,7 +459,8 @@ random_step_trial :-
     (   random(2) =:= 0 -> K = 4 ; K = 8 ),
     R is 2 + random(3),
     CodeLen is 1 + random(4),
-    MaxImm is max(20, R),
+    cir_reg_x_base(XBase),
+    MaxImm is max(20, XBase + R),
     ChainMode is random(3),   % 0 = exact K links, 1 = K+1, 2 = generic
     (   ChainMode =:= 0
     ->  MinH is K + 2
@@ -521,16 +532,25 @@ random_code(CodeLen, R, MaxImm, Op, A1, A2) :-
 
 random_instr(R, MaxImm, Op, A1, A2) :-
     Kind is random(6),
+    cir_reg_x_base(XBase),
     (   Kind =:= 0
     ->  cir_op_get_constant(Op), A1 is 1 + random(MaxImm), A2 is random(R)
     ;   Kind =:= 1
-    ->  cir_op_get_variable(Op), A1 is random(R), A2 is random(R)
+    ->  cir_op_get_variable(Op),
+        ( random(2) =:= 0 -> A1 is XBase + random(R) ; A1 is random(R) ),
+        A2 is random(R)
     ;   Kind =:= 2
-    ->  cir_op_get_value(Op), A1 is random(R), A2 is random(R)
+    ->  cir_op_get_value(Op),
+        ( random(2) =:= 0 -> A1 is XBase + random(R) ; A1 is random(R) ),
+        A2 is random(R)
     ;   Kind =:= 3
-    ->  cir_op_put_variable(Op), A1 is random(R), A2 is random(R)
+    ->  cir_op_put_variable(Op),
+        ( random(2) =:= 0 -> A1 is XBase + random(R) ; A1 is random(R) ),
+        A2 is random(R)
     ;   Kind =:= 4
-    ->  cir_op_unify_value(Op), A1 is random(R), A2 = 0
+    ->  cir_op_unify_value(Op),
+        ( random(2) =:= 0 -> A1 is XBase + random(R) ; A1 is random(R) ),
+        A2 = 0
     ;   cir_op_proceed(Op), A1 = 0, A2 = 0
     ).
 
