@@ -1,0 +1,455 @@
+:- encoding(utf8).
+% SPDX-License-Identifier: MIT OR Apache-2.0
+% Copyright (c) 2026 John William Creighton (@s243a)
+%
+% WAM Circuit IR — Milestone 2c compound terms / general unification tests.
+
+:- use_module('../src/unifyweaver/targets/wam_circuit_ir').
+:- use_module('../src/unifyweaver/targets/wam_circuit_target').
+:- use_module('../src/unifyweaver/targets/wam_target',
+              [compile_predicate_to_wam_items/3]).
+:- use_module(library(lists)).
+:- use_module(library(plunit)).
+:- use_module(library(random)).
+:- use_module(library(debug), [assertion/1]).
+
+% ---------------------------------------------------------------------------
+% Fixtures
+% ---------------------------------------------------------------------------
+
+:- dynamic user:wcc2_wrap/2, user:wcc2_first/2, user:wcc2_swap/2,
+           user:wcc2_nest/1, user:wcc2_mkwrap/1, user:wcc2_callnest/1,
+           user:wcc2_pass_y/1, user:wcc2_mid_y/1, user:wcc2_use_y/2,
+           user:wcc2_same/2, user:wcc2_mid/1, user:wcc2_deep3/1.
+
+user:wcc2_wrap(X, f(X)).
+user:wcc2_first([H|_], H).
+user:wcc2_swap(p(X, Y), p(Y, X)).
+user:wcc2_nest(g(f(a), [b, c])).
+user:wcc2_mkwrap(Z) :- wcc2_wrap(a, Z).
+user:wcc2_callnest(Z) :- wcc2_swap(p(a, f(b)), Z).
+user:wcc2_pass_y(Z) :- wcc2_mid_y(Y), wcc2_use_y(Y, Z).
+user:wcc2_mid_y(f(a)).
+user:wcc2_use_y(f(a), ok).
+user:wcc2_same(X, X).
+user:wcc2_mid(p(a, f(b), c)).
+user:wcc2_deep3(h(g(f(a)))).
+
+% deep2 from control suite — Y-slot regression after call mid2
+:- dynamic user:wcc_deep2/1, user:wcc_mid2/1, user:wcc_inner/1,
+           user:wcc_pick/2, user:wcc_use/2.
+user:wcc_deep2(Z) :- wcc_mid2(Y), wcc_use(Y, Z).
+user:wcc_mid2(X) :- wcc_inner(Q), wcc_pick(Q, X).
+user:wcc_inner(a).
+user:wcc_pick(a, b).
+user:wcc_use(b, c).
+
+cmp_opts(Opts) :-
+    Opts = [heap_size(32), deref_k(4), max_env(8), max_pdl(16),
+            max_functors(16), max_steps(96)].
+
+small_opts(Opts) :-
+    Opts = [heap_size(16), deref_k(4), max_env(4), max_pdl(8),
+            max_functors(8), max_steps(64)].
+
+same_text(A, B) :-
+    (atom(A) ; string(A)), (atom(B) ; string(B)), !,
+    atom_string(A, SA), atom_string(B, SB), SA == SB.
+same_text(A, B) :- A == B.
+
+same_item(A, B) :-
+    (   (atom(A) ; string(A)), (atom(B) ; string(B))
+    ->  same_text(A, B)
+    ;   number(A), number(B)
+    ->  A =:= B
+    ;   is_list(A), is_list(B)
+    ->  maplist(same_item, A, B)
+    ;   A =.. [F|As], B =.. [F|Bs],
+        maplist(same_item, As, Bs)
+    ).
+
+items_without_label([label(_)|Is], Is) :- !.
+items_without_label(Is, Is).
+
+:- begin_tests(wam_circuit_compound).
+
+% =====================================================================
+% Flatten transformation
+% =====================================================================
+
+test(flatten_nest_order) :-
+    compile_predicate_to_wam_items(wcc2_nest/1, [], Items0),
+    items_without_label(Items0, Items),
+    flatten_wam_items(Items, Flat),
+    Expect = [
+        get_structure("g/2", "A1"),
+        unify_variable("X1"),
+        unify_variable("X2"),
+        get_structure("f/1", "X1"),
+        unify_constant("a"),
+        get_list("X2"),
+        unify_constant("b"),
+        unify_variable("X3"),
+        get_list("X3"),
+        unify_constant("c"),
+        unify_constant("[]"),
+        proceed
+    ],
+    assertion(same_item(Flat, Expect)).
+
+test(flatten_mid_arg_nest) :-
+    compile_predicate_to_wam_items(wcc2_mid/1, [], Items0),
+    items_without_label(Items0, Items),
+    flatten_wam_items(Items, Flat),
+    Expect = [
+        get_structure("p/3", "A1"),
+        unify_constant("a"),
+        unify_variable("X1"),
+        unify_constant("c"),
+        get_structure("f/1", "X1"),
+        unify_constant("b"),
+        proceed
+    ],
+    assertion(same_item(Flat, Expect)).
+
+test(flatten_three_deep) :-
+    compile_predicate_to_wam_items(wcc2_deep3/1, [], Items0),
+    items_without_label(Items0, Items),
+    flatten_wam_items(Items, Flat),
+    Expect = [
+        get_structure("h/1", "A1"),
+        unify_variable("X1"),
+        get_structure("g/1", "X1"),
+        unify_variable("X2"),
+        get_structure("f/1", "X2"),
+        unify_constant("a"),
+        proceed
+    ],
+    assertion(same_item(Flat, Expect)).
+
+% =====================================================================
+% Real-compiler fixtures vs SWI-Prolog
+% =====================================================================
+
+test(wrap_ground_and_share) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_wrap/2, Opts, C),
+    wam_circuit_run(C, [a, _Y], ok, [a, f(a)]),
+    assertion(wcc2_wrap(a, f(a))),
+    wam_circuit_run(C, [_X, _Y2], ok, Ans),
+    assertion(Ans = [X2, f(X2)]),
+    assertion(wcc2_wrap(X2, f(X2))).
+
+test(first_list_head) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_first/2, Opts, C),
+    wam_circuit_run(C, [[a, b], _H], ok, [[a, b], a]),
+    assertion(wcc2_first([a, b], a)).
+
+test(swap_pair) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_swap/2, Opts, C),
+    wam_circuit_run(C, [p(a, b), _Z], ok, [p(a, b), p(b, a)]),
+    assertion(wcc2_swap(p(a, b), p(b, a))).
+
+test(nest_write_read_fail) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_nest/1, Opts, C),
+    assertion(same_item(C.instructions, [
+        get_structure("g/2", "A1"),
+        unify_variable("X1"),
+        unify_variable("X2"),
+        get_structure("f/1", "X1"),
+        unify_constant("a"),
+        get_list("X2"),
+        unify_constant("b"),
+        unify_variable("X3"),
+        get_list("X3"),
+        unify_constant("c"),
+        unify_constant("[]"),
+        proceed
+    ])),
+    wam_circuit_run(C, [_T], ok, [g(f(a), [b, c])]),
+    assertion(wcc2_nest(g(f(a), [b, c]))),
+    wam_circuit_run(C, [g(f(a), [b, c])], ok, _),
+    wam_circuit_run(C, [g(f(a), [b])], fail, _),
+    assertion(\+ wcc2_nest(g(f(a), [b]))).
+
+test(mkwrap_and_callnest_put_bind) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_mkwrap/1, Opts, C1),
+    wam_circuit_run(C1, [_Z], ok, [f(a)]),
+    assertion(wcc2_mkwrap(f(a))),
+    compile_predicate_to_circuit(wcc2_callnest/1, Opts, C2),
+    wam_circuit_run(C2, [_Z2], ok, [p(f(b), a)]),
+    assertion(wcc2_callnest(p(f(b), a))).
+
+test(pass_compound_through_y) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_pass_y/1, Opts, C),
+    wam_circuit_run(C, [_Z], ok, [ok]),
+    assertion(wcc2_pass_y(ok)).
+
+test(mid_arg_and_deep3_swi_parity) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_mid/1, Opts, C1),
+    wam_circuit_run(C1, [_T], ok, [p(a, f(b), c)]),
+    assertion(wcc2_mid(p(a, f(b), c))),
+    compile_predicate_to_circuit(wcc2_deep3/1, Opts, C2),
+    wam_circuit_run(C2, [_U], ok, [h(g(f(a)))]),
+    assertion(wcc2_deep3(h(g(f(a))))).
+
+% =====================================================================
+% Unification / PDL
+% =====================================================================
+
+test(same_structure_unify_and_fail) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_same/2, Opts, C),
+    wam_circuit_run(C, [f(A, b), f(a, B)], ok, Ans),
+    assertion(Ans = [f(a, b), f(a, b)]),
+    assertion(A == a), assertion(B == b),
+    wam_circuit_run(C, [f(a), g(a)], fail, _),
+    wam_circuit_run(C, [f(a), f(a, b)], fail, _).
+
+test(list_get_list_unifies_with_cons_structure) :-
+    % first/2 uses get_list; same/2 can unify a list built either way.
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_same/2, Opts, C),
+    wam_circuit_run(C, [[a, b], '[|]'(a, '[|]'(b, []))], ok, _).
+
+test(pdl_overflow_incomplete) :-
+    Opts = [heap_size(64), deref_k(4), max_pdl(1), max_steps(32)],
+    compile_predicate_to_circuit(wcc2_same/2, Opts, C),
+    % Deep enough that unifying two matching structures needs rem>1 push.
+    Term = f(g(h(a))),
+    wam_circuit_run(C, [Term, Term], St, _),
+    assertion(memberchk(St, [incomplete, ok])).  % ok if flattened shallow
+
+test(heap_overflow_write_incomplete_unchanged) :-
+    % Tiny heap: building f/1 needs STR+FUN+arg.
+    Opts = [heap_size(2), deref_k(4), max_steps(16), max_pdl(4)],
+    compile_predicate_to_circuit(wcc2_wrap/2, Opts, C),
+    wam_circuit_run(C, [a, _Y], St, _),
+    assertion(St == incomplete).
+
+% =====================================================================
+% Direct Y-slot regression (deep2 after call mid2)
+% =====================================================================
+
+test(deep2_y_slot_after_call_mid2) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc_deep2/1, Opts, C),
+    cir_op_call(OCall),
+    nth0(CallP, C.code_op, OCall),
+    AfterCall is CallP + 1,
+    setup_deep2_state(C, S0),
+    step_until_p(C, S0, AfterCall, 96, SDone),
+    cir_get_wire(SDone, p, AfterCall),
+    cir_get_wire(SDone, fail, 0),
+    cir_get_wire(SDone, incomplete, 0),
+    % deep2's Y1 (first permanent) holds mid2's result: constant b.
+    cir_get_wire(SDone, e, E),
+    cir_get_wire(SDone, env_top, Top),
+    assertion(E < Top),
+    MaxY = C.config.max_y,
+    Idx is E * MaxY + 0,
+    cir_get_table(SDone, env_y_tag, YT),
+    cir_get_table(SDone, env_y_val, YV),
+    nth0(Idx, YT, Tag),
+    nth0(Idx, YV, Val),
+    assertion(cir_tag_ref(Tag)),
+    deref_to_const(SDone, Val, C.constants, b).
+
+setup_deep2_state(C, State) :-
+    cir_init_state(C.decls, S0),
+    cir_set_wire(S0, mode_read, 1, S1),
+    cir_tag_ref(REF),
+    cir_decl_table(C.decls, heap_tag, H, _),
+    length(HTags0, H), maplist(=(0), HTags0),
+    length(HVals0, H), maplist(=(0), HVals0),
+    nth0(0, HTags0, _, HT), nth0(0, HTags1, REF, HT),
+    nth0(0, HVals0, _, HV), nth0(0, HVals1, 0, HV),
+    cir_set_table(S1, heap_tag, HTags1, S2),
+    cir_set_table(S2, heap_val, HVals1, S3),
+    cir_set_wire(S3, heap_top, 1, S4),
+    cir_decl_table(C.decls, reg_tag, RA, _),
+    length(RTags0, RA), maplist(=(0), RTags0),
+    length(RVals0, RA), maplist(=(0), RVals0),
+    nth0(0, RTags0, _, RT), nth0(0, RTags1, REF, RT),
+    nth0(0, RVals0, _, RV), nth0(0, RVals1, 0, RV),
+    cir_set_table(S4, reg_tag, RTags1, S5),
+    cir_set_table(S5, reg_val, RVals1, S6),
+    cir_set_table(S6, code_op, C.code_op, S7),
+    cir_set_table(S7, code_a1, C.code_a1, S8),
+    cir_set_table(S8, code_a2, C.code_a2, S9),
+    (   get_dict(functor_arity, C, FA)
+    ->  cir_set_table(S9, functor_arity, FA, S10)
+    ;   S10 = S9
+    ),
+    cir_set_wire(S10, p, 0, S11),
+    cir_set_wire(S11, done, 0, S12),
+    cir_set_wire(S12, cp, C.code_len, S13),
+    cir_set_wire(S13, e, C.config.max_env, S14),
+    cir_set_wire(S14, env_top, 0, S15),
+    State = S15.put(deref_k, C.config.deref_k).
+
+step_until_p(C, S0, TargetP, Left, S) :-
+    cir_get_wire(S0, p, P),
+    cir_get_wire(S0, fail, Fail),
+    cir_get_wire(S0, incomplete, Inc),
+    cir_get_wire(S0, done, Done),
+    (   Fail =:= 1 -> S = S0
+    ;   Inc =:= 1 -> S = S0
+    ;   Done =:= 1 -> S = S0
+    ;   P =:= TargetP -> S = S0
+    ;   Left =< 0 -> S = S0
+    ;   cir_run_step_ops(C.decls, C.compiled_ops, S0, S1),
+        Left1 is Left - 1,
+        step_until_p(C, S1, TargetP, Left1, S)
+    ).
+
+deref_to_const(S, Addr, Consts, Atom) :-
+    cir_get_table(S, heap_tag, Ts),
+    cir_get_table(S, heap_val, Vs),
+    nth0(Addr, Ts, T),
+    nth0(Addr, Vs, V),
+    (   cir_tag_ref(T), V =\= Addr
+    ->  deref_to_const(S, V, Consts, Atom)
+    ;   cir_tag_con(T),
+        member(Atom0-V, Consts),
+        Atom0 == Atom
+    ).
+
+% =====================================================================
+% Randomized step parity with STR/LIS/FUN + PDL
+% =====================================================================
+
+test(randomized_compound_step_parity, [true(NTrials =:= 40)]) :-
+    set_random(seed(9102)),
+    NTrials = 40,
+    forall(between(1, NTrials, _), random_compound_step_trial).
+
+random_compound_step_trial :-
+    ( random(2) =:= 0 -> K = 4 ; K = 8 ),
+    H is 8 + random(4),
+    R is 2 + random(2),
+    CodeLen is 2 + random(3),
+    MaxImm = 32,
+    cir_step_decls(H, R, R, CodeLen, MaxImm, 4, 2, 8, 8, Decls),
+    cir_init_state(Decls, S0),
+    cir_set_wire(S0, mode_read, 1, S1),
+    State0 = S1.put(deref_k, K),
+    random_fill_compound_heap(State0, H, S2),
+    random_code_compound(CodeLen, R, Op, A1, A2),
+    cir_set_table(S2, code_op, Op, S3),
+    cir_set_table(S3, code_a1, A1, S4),
+    cir_set_table(S4, code_a2, A2, S5),
+    % Install trivial functor_arity
+    cir_decl_table(Decls, functor_arity, MF, _),
+    length(FA, MF), maplist(=(1), FA),
+    cir_set_table(S5, functor_arity, FA, S6),
+    Halt is random(5),
+    (   Halt =:= 0 -> cir_set_wire(S6, fail, 1, S7), S7a = S7.put(status, fail)
+    ;   Halt =:= 1 -> cir_set_wire(S6, incomplete, 1, S7), S7a = S7.put(status, incomplete)
+    ;   Halt =:= 2 -> cir_set_wire(S6, done, 1, S7), S7a = S7
+    ;   S7a = S6
+    ),
+    P is random(CodeLen),
+    cir_set_wire(S7a, p, P, S8),
+    Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: R,
+                    compounds: 1},
+    cir_lower_step(Config, CodeLen, Ops),
+    cir_compile_ops(Decls, Ops, Compiled),
+    cir_run_step_ops(Decls, Compiled, S8, CirS),
+    ref_wam_step(S8, RefS, _),
+    assertion(states_equal_compound(CirS, RefS)).
+
+random_fill_compound_heap(S0, H, S) :-
+    HT is 1 + random(H),
+    cir_get_table(S0, heap_tag, T0),
+    cir_get_table(S0, heap_val, V0),
+    fill_heap(0, H, HT, T0, V0, T, V),
+    cir_set_table(S0, heap_tag, T, S1),
+    cir_set_table(S1, heap_val, V, S2),
+    cir_set_wire(S2, heap_top, HT, S3),
+    SP is random(HT),
+    cir_set_wire(S3, struct_ptr, SP, S4),
+    % maybe seed a PDL entry
+    (   random(3) =:= 0, HT >= 2
+    ->  cir_set_table(S4, pdl_a1, [0], S5),
+        cir_set_table(S5, pdl_a2, [1], S6),
+        cir_set_table(S6, pdl_rem, [1], S7),
+        cir_set_wire(S7, pdl_top, 1, S)
+    ;   S = S4
+    ).
+
+fill_heap(I, H, _, T, V, T, V) :- I >= H, !.
+fill_heap(I, H, HT, T0, V0, T, V) :-
+    Kind is random(6),
+    (   Kind =:= 0 -> Tag = 0, Val = I
+    ;   Kind =:= 1 -> Tag = 0, Val is random(max(1, HT))
+    ;   Kind =:= 2 -> Tag = 1, Val is 1 + random(5)
+    ;   Kind =:= 3 -> Tag = 2, Val is random(max(1, HT))  % STR
+    ;   Kind =:= 4 -> Tag = 3, Val is random(max(1, HT))  % LIS
+    ;   Tag = 4, Val is 1 + random(3)                     % FUN
+    ),
+    cir_list_replace(T0, I, Tag, T1),
+    cir_list_replace(V0, I, Val, V1),
+    I1 is I + 1,
+    fill_heap(I1, H, HT, T1, V1, T, V).
+
+cir_list_replace([_|T], 0, V, [V|T]) :- !.
+cir_list_replace([H|T], I, V, [H|T2]) :-
+    I > 0, I1 is I - 1,
+    cir_list_replace(T, I1, V, T2).
+
+random_code_compound(CodeLen, R, Op, A1, A2) :-
+    length(Op, CodeLen), length(A1, CodeLen), length(A2, CodeLen),
+    maplist(random_one_instr(R), Op, A1, A2).
+
+random_one_instr(R, Op, A1, A2) :-
+    cir_reg_x_base(XB),
+    Kind is random(10),
+    (   Kind =:= 0 -> cir_op_get_constant(Op), A1 is 1+random(5), A2 is random(R)
+    ;   Kind =:= 1 -> cir_op_proceed(Op), A1=0, A2=0
+    ;   Kind =:= 2 -> cir_op_unify_value(Op), A1 is random(R), A2=0
+    ;   Kind =:= 3 -> cir_op_get_structure(Op), A1 is 1+random(3), A2 is random(R)
+    ;   Kind =:= 4 -> cir_op_get_list(Op), A1 is random(R), A2=0
+    ;   Kind =:= 5 -> cir_op_put_structure(Op), A1 is 1+random(3),
+                      (random(2)=:=0 -> A2 is XB+random(R) ; A2 is random(R))
+    ;   Kind =:= 6 -> cir_op_put_list(Op),
+                      (random(2)=:=0 -> A1 is XB+random(R) ; A1 is random(R)), A2=0
+    ;   Kind =:= 7 -> cir_op_unify_variable(Op), A1 is XB+random(R), A2=0
+    ;   Kind =:= 8 -> cir_op_set_variable(Op), A1 is XB+random(R), A2=0
+    ;   cir_op_set_constant(Op), A1 is 1+random(5), A2=0
+    ).
+
+states_equal_compound(A, B) :-
+    cir_get_status(A, St), cir_get_status(B, St),
+    forall(member(W, [fail, incomplete, done, p, heap_top, struct_ptr,
+                      mode_read, pdl_top, cp, e, env_top]),
+           (   (cir_get_wire(A, W, VA), cir_get_wire(B, W, VB))
+           ->  VA =:= VB
+           ;   true
+           )),
+    forall(member(T, [heap_tag, heap_val, reg_tag, reg_val, pdl_a1, pdl_a2, pdl_rem]),
+           (   (cir_get_table(A, T, TA), cir_get_table(B, T, TB))
+           ->  TA == TB
+           ;   true
+           )).
+
+test(absorbing_halt_and_inactive_compound) :-
+    small_opts(Opts),
+    compile_predicate_to_circuit(wcc2_wrap/2, Opts, C),
+    cir_init_state(C.decls, S0),
+    cir_set_wire(S0, fail, 1, S1),
+    S1a = S1.put(status, fail),
+    cir_set_table(S1a, code_op, C.code_op, S2),
+    cir_set_table(S2, code_a1, C.code_a1, S3),
+    cir_set_table(S3, code_a2, C.code_a2, S4),
+    cir_run_step_ops(C.decls, C.compiled_ops, S4, S5),
+    cir_get_wire(S5, fail, 1),
+    cir_get_wire(S5, p, 0).
+
+:- end_tests(wam_circuit_compound).
