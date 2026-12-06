@@ -25,12 +25,17 @@ except ImportError:  # pragma: no cover
 
 if HAVE_NUMPY:
     from prototypes.wam_circuit_numbers.benchmark import (
+        COMPILER_LEVELS,
         SEED,
-        measure_L,
+        format_ranges,
+        measure_passing_sizes,
         run_benchmark,
         run_carry_case,
         run_decision_cases,
         run_sweep,
+        sizes_to_ranges,
+        trial_one_pair,
+        validate_compiler_levels,
     )
     from prototypes.wam_circuit_numbers.layouts import LAYOUTS, RANGE_N, decide_overflow_step
     from prototypes.wam_circuit_numbers.precision import PRECISIONS, store
@@ -45,14 +50,10 @@ class TestPrecisionStorage(unittest.TestCase):
             stored = store(pairs, precision)
             self.assertEqual(stored.dtype, np.float32)
             self.assertEqual(stored.shape, pairs.shape)
-            # int8 is coarse but must stay in [-1, 1]
             self.assertTrue(np.all(stored <= 1.0 + 1e-5))
             self.assertTrue(np.all(stored >= -1.0 - 1e-5))
 
     def test_bf16_ties_to_even(self):
-        # Construct a float32 whose lower 16 bits are exactly 0x8000 (tie).
-        # bits = (upper_16 << 16) | 0x8000
-        # When bit 16 of the original is 0, tie stays (even); when 1, round up.
         even_keep = np.array([np.uint32(0x3F800000 | 0x8000)], dtype=np.uint32).view(
             np.float32
         )
@@ -63,14 +64,12 @@ class TestPrecisionStorage(unittest.TestCase):
         o = store(odd_keep, "bf16").view(np.uint32)[0]
         self.assertEqual(e & np.uint32(0xFFFF), np.uint32(0))
         self.assertEqual(o & np.uint32(0xFFFF), np.uint32(0))
-        # even mantissa LSB kept → no round-up; odd → round-up
         self.assertEqual(e, np.uint32(0x3F800000))
         self.assertEqual(o, np.uint32(0x3F820000))
 
     def test_int8_symmetric_clip(self):
         x = np.array([1.0, -1.0, 0.5, 2.0, -2.0], dtype=np.float32)
         q = store(x, "int8")
-        # clip to ±127/127
         self.assertTrue(np.allclose(q[0], 1.0))
         self.assertTrue(np.allclose(q[1], -1.0))
         self.assertTrue(np.allclose(q[3], 1.0))
@@ -113,6 +112,17 @@ class TestOverflowAndOrder(unittest.TestCase):
             d = decide_overflow_step(layout, 999, "fp32", "trap", store)
             self.assertTrue(d.overflow, msg=name)
             self.assertNotEqual(d.value, 0, msg=name)
+            self.assertIn(d.trap_source, ("phase", "host"), msg=name)
+
+    def test_trap_source_labels(self):
+        # Residue+check can surface 1000 as CRT out-of-range (phase).
+        res = decide_overflow_step(
+            LAYOUTS["residue_7_11_13_17"], 999, "fp32", "trap", store
+        )
+        self.assertEqual(res.trap_source, "phase")
+        # Pure digits alias 1000→0; host range check traps.
+        dig = decide_overflow_step(LAYOUTS["digit_base10"], 999, "fp32", "trap", store)
+        self.assertEqual(dig.trap_source, "host")
 
     def test_wrap_modulus_range(self):
         for name, layout in LAYOUTS.items():
@@ -134,6 +144,58 @@ class TestOverflowAndOrder(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_NUMPY, "numpy not installed")
+class TestSizeSweep(unittest.TestCase):
+    def test_sizes_to_ranges(self):
+        self.assertEqual(sizes_to_ranges([1, 2, 3, 5, 7, 8]), [(1, 3), (5, 5), (7, 8)])
+        self.assertEqual(format_ranges([(1, 3), (5, 5)]), "1–3, 5")
+
+    def test_int8_nonmonotonic_and_largest_432(self):
+        # Reviewer: 380 fails, 381 passes, largest passing is 432 (both k).
+        self.assertFalse(trial_one_pair("int8", 64, 380))
+        self.assertTrue(trial_one_pair("int8", 64, 381))
+        self.assertTrue(trial_one_pair("int8", 64, 432))
+        self.assertFalse(trial_one_pair("int8", 64, 433))
+        for k in (64, 512):
+            result = measure_passing_sizes("int8", k, max_L=512)
+            self.assertEqual(result.largest_passing, 432)
+            self.assertNotIn(380, result.passing_sizes)
+            self.assertIn(381, result.passing_sizes)
+            self.assertIn(432, result.passing_sizes)
+            self.assertFalse(result.all_pass_to_cap)
+            self.assertIn("not a guarantee", result.note)
+
+    def test_compiler_levels_validated(self):
+        rows = validate_compiler_levels(precisions=("fp32", "int8"), ks=(64,))
+        levels = {r.level for r in rows}
+        self.assertEqual(levels, set(COMPILER_LEVELS))
+        # fp32 must pass every compiler alphabet at k=64.
+        for r in rows:
+            if r.precision == "fp32":
+                self.assertTrue(r.passed, msg=r)
+
+
+@unittest.skipUnless(HAVE_NUMPY, "numpy not installed")
+class TestFallbackSplit(unittest.TestCase):
+    def test_residue_check_fallbacks_are_bound_crossing(self):
+        layout = LAYOUTS["residue_7_11_13_17"]
+        m = run_sweep(layout, "int8", k=512, cleanup_every_step=True)
+        self.assertEqual(m.exact_fallbacks, 511)
+        self.assertEqual(m.exact_fallbacks_in_range, 0)
+        self.assertEqual(m.exact_fallbacks_bound_crossing, 511)
+        # expected=1000 (start=488) is CRT out-of-range → phase trap.
+        self.assertEqual(m.traps_phase, 1)
+        self.assertEqual(m.traps_host, 0)
+
+    def test_digit_alias_counts_host_trap(self):
+        layout = LAYOUTS["digit_base10"]
+        m = run_sweep(layout, "fp32", k=1, cleanup_every_step=True)
+        # Only start=999 crosses; phases alias to 0 → host trap label + wrong decision.
+        self.assertEqual(m.traps_host, 1)
+        self.assertEqual(m.traps_phase, 0)
+        self.assertEqual(m.wrong_decisions, 1)
+
+
+@unittest.skipUnless(HAVE_NUMPY, "numpy not installed")
 class TestBenchmarkSmoke(unittest.TestCase):
     def test_seed_constant(self):
         self.assertEqual(SEED, 20261206)
@@ -144,13 +206,7 @@ class TestBenchmarkSmoke(unittest.TestCase):
         self.assertEqual(metrics.wrong_decodes, 0)
         self.assertEqual(metrics.wrong_decisions, 0)
 
-    def test_measure_L_fp32_k1_at_least_base10(self):
-        # Sanity: with cleanup, fp32 should sustain at least 10 levels at k=1.
-        L = measure_L("fp32", k=1, max_L=64)
-        self.assertGreaterEqual(L, 10)
-
     def test_full_benchmark_keys_and_counts(self):
-        # Full first-slice run (sweeps × layouts × precisions × k × cleanup + L).
         results = run_benchmark()
         self.assertEqual(results["seed"], SEED)
         n_layouts = len(LAYOUTS)
@@ -158,8 +214,18 @@ class TestBenchmarkSmoke(unittest.TestCase):
         n_k = 4
         n_cleanup = 2
         self.assertEqual(len(results["sweeps"]), n_layouts * n_prec * n_k * n_cleanup)
-        self.assertEqual(len(results["L"]), n_prec * 2)  # k=64 and k=512
+        self.assertEqual(len(results["L"]), n_prec * 2)
+        self.assertEqual(len(results["compiler_levels"]), n_prec * 2 * len(COMPILER_LEVELS))
         self.assertTrue(results["decisions"])
+        # Sweep rows expose the split fallback / trap fields.
+        sample = results["sweeps"][0]
+        for key in (
+            "exact_fallbacks_in_range",
+            "exact_fallbacks_bound_crossing",
+            "traps_phase",
+            "traps_host",
+        ):
+            self.assertIn(key, sample)
 
 
 if __name__ == "__main__":

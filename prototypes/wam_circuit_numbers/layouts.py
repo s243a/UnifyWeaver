@@ -58,6 +58,9 @@ class DecodeResult:
     overflow: bool = False
     fallback: bool = False
     ambiguous: bool = False
+    # "phase" = overflow/trap detected from the phase code; "host" = exact
+    # host-side range check enforced the trap (phases alone would alias).
+    trap_source: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -232,8 +235,9 @@ class Layout:
             # 0..RANGE_N-1. Value == product is impossible after % product.
             if not fallback and v >= RANGE_N:
                 if overflow_policy == "trap":
-                    overflow = True
-                    results.append(DecodeResult(value=None, overflow=True))
+                    results.append(
+                        DecodeResult(value=None, overflow=True, trap_source="phase")
+                    )
                     continue
                 # wrap at declared modulus RANGE_N
                 v = v % RANGE_N
@@ -312,7 +316,9 @@ class Layout:
                         overflow = True
             if overflow:
                 if overflow_policy == "trap":
-                    results.append(DecodeResult(value=None, overflow=True))
+                    results.append(
+                        DecodeResult(value=None, overflow=True, trap_source="phase")
+                    )
                     continue
                 v = v % RANGE_N
             if overflow_policy == "wrap":
@@ -320,7 +326,12 @@ class Layout:
             # Under trap, a pure digit code that has wrapped aliases into range.
             # Overflow is not visible from digits alone; callers handling 999+1
             # must supply previous context (see decide_overflow_step).
-            results.append(DecodeResult(value=v % (base ** len(self.digit_periods)), overflow=False))
+            results.append(
+                DecodeResult(
+                    value=v % (base ** len(self.digit_periods)),
+                    overflow=False,
+                )
+            )
         return results
 
     def compare_lt(self, pairs_a: np.ndarray, pairs_b: np.ndarray) -> tuple[str, bool]:
@@ -449,9 +460,16 @@ def decide_overflow_step(
     # trap
     if next_exact >= RANGE_N:
         if decoded.overflow:
-            return decoded
-        if layout.kind == "residue" and decoded.value is not None and decoded.value >= RANGE_N:
-            return DecodeResult(value=None, overflow=True)
-        # Digit codes (and any aliased residue) must not report 0 here.
-        return DecodeResult(value=None, overflow=True)
+            # Prefer an explicit phase tag when decode already trapped.
+            src = decoded.trap_source or "phase"
+            return DecodeResult(value=None, overflow=True, trap_source=src)
+        if (
+            layout.kind == "residue"
+            and decoded.value is not None
+            and decoded.value >= RANGE_N
+        ):
+            return DecodeResult(value=None, overflow=True, trap_source="phase")
+        # Digit codes (and aliased residues) are indistinguishable from an
+        # in-range wrap in phase space; the exact host range check traps.
+        return DecodeResult(value=None, overflow=True, trap_source="host")
     return decoded

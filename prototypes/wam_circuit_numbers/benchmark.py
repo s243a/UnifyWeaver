@@ -23,6 +23,14 @@ SEED = 20261206
 K_VALUES = (1, 8, 64, 512)
 CLEANUP_SETTINGS = (False, True)  # False = decode only at chunk end
 
+# Compiler-chosen alphabets used by this slice's layouts (validate each).
+COMPILER_LEVELS = (7, 10, 11, 13, 17)
+
+# Exhaustive size sweep caps. Pass/fail is not monotone in size (int8: 380
+# fails, 381 passes), so binary search is invalid; every size in 1..cap is
+# tested. Caps keep CI bounded.
+SIZE_SWEEP_CAPS = {"fp32": 1024, "fp16": 1024, "bf16": 1024, "int8": 512}
+
 
 @dataclass
 class SweepMetrics:
@@ -33,6 +41,10 @@ class SweepMetrics:
     wrong_decodes: int
     wrong_decisions: int
     exact_fallbacks: int
+    exact_fallbacks_in_range: int
+    exact_fallbacks_bound_crossing: int
+    traps_phase: int
+    traps_host: int
     starts: int
     in_range_starts: int
 
@@ -46,13 +58,53 @@ class DecisionCaseResult:
     detail: str
     wrong_decision: bool = False
     exact_fallback: bool = False
+    trap_source: str | None = None
 
 
 @dataclass
-class LResult:
+class SizeSweepResult:
     precision: str
     k: int
-    L: int
+    max_tested: int
+    passing_sizes: list[int]
+    passing_ranges: list[tuple[int, int]]
+    largest_passing: int | None
+    # True when every size in 1..max_tested passed (capacity is the cap, not
+    # a failure threshold).
+    all_pass_to_cap: bool
+    note: str = ""
+
+
+@dataclass
+class LevelValidation:
+    precision: str
+    k: int
+    level: int
+    passed: bool
+
+
+def sizes_to_ranges(sizes: Iterable[int]) -> list[tuple[int, int]]:
+    """Compress a sorted unique size list into inclusive (lo, hi) ranges."""
+    xs = sorted({int(s) for s in sizes})
+    if not xs:
+        return []
+    ranges: list[tuple[int, int]] = []
+    lo = hi = xs[0]
+    for x in xs[1:]:
+        if x == hi + 1:
+            hi = x
+        else:
+            ranges.append((lo, hi))
+            lo = hi = x
+    ranges.append((lo, hi))
+    return ranges
+
+
+def format_ranges(ranges: list[tuple[int, int]]) -> str:
+    parts = []
+    for lo, hi in ranges:
+        parts.append(str(lo) if lo == hi else f"{lo}–{hi}")
+    return ", ".join(parts) if parts else "(none)"
 
 
 def _run_chunk(
@@ -88,29 +140,44 @@ def run_sweep(
     wrong_decodes = 0
     wrong_decisions = 0
     exact_fallbacks = 0
+    fallbacks_in_range = 0
+    fallbacks_bound = 0
+    traps_phase = 0
+    traps_host = 0
     in_range = 0
 
     for start in range(RANGE_N):
         expected = int(start + k)
+        bound_crossing = expected >= RANGE_N
         d = decoded[start]
         if d.fallback:
             exact_fallbacks += 1
+            if bound_crossing:
+                fallbacks_bound += 1
+            else:
+                fallbacks_in_range += 1
             continue
-        if expected < RANGE_N:
+        if not bound_crossing:
             in_range += 1
             if d.overflow:
                 wrong_decisions += 1
             elif d.value is None or int(d.value) != expected:
                 wrong_decodes += 1
+            continue
+
+        # Bound-crossing under trap: phase overflow, host trap on alias, or error.
+        if d.overflow and (d.trap_source or "phase") == "phase":
+            traps_phase += 1
+            continue
+        if d.overflow and d.trap_source == "host":
+            traps_host += 1
+            continue
+        if d.value is not None and 0 <= int(d.value) < RANGE_N:
+            # Phase code aliased into range; exact host check would trap.
+            traps_host += 1
+            wrong_decisions += 1
         else:
-            # Out of declared range under default trap: must report overflow,
-            # never silently alias an in-range value.
-            if d.overflow:
-                continue
-            if d.value is not None and 0 <= int(d.value) < RANGE_N:
-                wrong_decisions += 1
-            else:
-                wrong_decodes += 1
+            wrong_decodes += 1
 
     return SweepMetrics(
         layout=layout.name,
@@ -120,6 +187,10 @@ def run_sweep(
         wrong_decodes=wrong_decodes,
         wrong_decisions=wrong_decisions,
         exact_fallbacks=exact_fallbacks,
+        exact_fallbacks_in_range=fallbacks_in_range,
+        exact_fallbacks_bound_crossing=fallbacks_bound,
+        traps_phase=traps_phase,
+        traps_host=traps_host,
         starts=RANGE_N,
         in_range_starts=in_range,
     )
@@ -177,8 +248,12 @@ def run_decision_cases(precisions: Iterable[str] = ("int8",)) -> list[DecisionCa
                     layout=layout.name,
                     precision=precision,
                     ok=trap_ok,
-                    detail=f"overflow={trap.overflow} value={trap.value}",
+                    detail=(
+                        f"overflow={trap.overflow} value={trap.value} "
+                        f"trap_source={trap.trap_source}"
+                    ),
                     wrong_decision=not trap_ok,
+                    trap_source=trap.trap_source,
                 )
             )
             wrap = decide_overflow_step(layout, 999, precision, "wrap", store)
@@ -240,70 +315,117 @@ def run_decision_cases(precisions: Iterable[str] = ("int8",)) -> list[DecisionCa
     return results
 
 
-def measure_L(precision: str, k: int, max_L: int = 4096) -> int:
-    """Largest levels-per-pair with zero wrong decodes over a full sweep.
-
-    One phase pair with ``L`` discrete angles; start at every value in
-    ``0..L-1``; rotate +1 ``k`` times with independent snap cleanup after
-    every step; decode must equal ``(start + k) mod L``.
-    """
+def trial_one_pair(precision: str, k: int, levels: int) -> bool:
+    """One phase pair with ``levels`` angles; full start sweep; cleanup every step."""
+    if levels < 1:
+        return False
     twopi = 2.0 * np.pi
-
-    def trial(levels: int) -> bool:
-        if levels < 1:
-            return False
-        starts = np.arange(levels, dtype=np.int64)
-        angles = twopi * starts.astype(np.float64) / levels
-        pairs = np.stack([np.cos(angles), np.sin(angles)], axis=-1).astype(np.float32)
-        pairs = pairs[:, None, :]
-        delta = twopi / levels
-        c = np.float32(np.cos(delta))
-        s = np.float32(np.sin(delta))
-        for _ in range(k):
-            x = pairs[..., 0]
-            y = pairs[..., 1]
-            pairs = np.stack([x * c - y * s, x * s + y * c], axis=-1).astype(np.float32)
-            pairs = store(pairs, precision)
-            ang = np.arctan2(pairs[..., 1], pairs[..., 0])
-            step = twopi / levels
-            idx = np.rint(ang / step) % levels
-            snapped = idx * step
-            pairs = np.stack([np.cos(snapped), np.sin(snapped)], axis=-1).astype(np.float32)
-            pairs = store(pairs, precision)
-        ang = np.arctan2(pairs[..., 1], pairs[..., 0])[..., 0]
+    starts = np.arange(levels, dtype=np.int64)
+    angles = twopi * starts.astype(np.float64) / levels
+    pairs = np.stack([np.cos(angles), np.sin(angles)], axis=-1).astype(np.float32)
+    pairs = pairs[:, None, :]
+    delta = twopi / levels
+    c = np.float32(np.cos(delta))
+    s = np.float32(np.sin(delta))
+    for _ in range(k):
+        x = pairs[..., 0]
+        y = pairs[..., 1]
+        pairs = np.stack([x * c - y * s, x * s + y * c], axis=-1).astype(np.float32)
+        pairs = store(pairs, precision)
+        ang = np.arctan2(pairs[..., 1], pairs[..., 0])
         step = twopi / levels
-        got = (np.rint(ang / step) % levels).astype(np.int64)
-        expected = (starts + k) % levels
-        return bool(np.all(got == expected))
+        idx = np.rint(ang / step) % levels
+        snapped = idx * step
+        pairs = np.stack([np.cos(snapped), np.sin(snapped)], axis=-1).astype(np.float32)
+        pairs = store(pairs, precision)
+    ang = np.arctan2(pairs[..., 1], pairs[..., 0])[..., 0]
+    step = twopi / levels
+    got = (np.rint(ang / step) % levels).astype(np.int64)
+    expected = (starts + k) % levels
+    return bool(np.all(got == expected))
 
-    lo, hi = 1, max_L
-    best = 1
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        if trial(mid):
-            best = mid
-            lo = mid + 1
-        else:
-            hi = mid - 1
-    while best < max_L and trial(best + 1):
-        best += 1
-    return best
+
+def measure_passing_sizes(
+    precision: str,
+    k: int,
+    max_L: int | None = None,
+) -> SizeSweepResult:
+    """Exhaustive size sweep: pass/fail is not monotone, so no binary search.
+
+    Returns every passing size in ``1..max_L`` compressed to ranges. The
+    largest passing size is a tested capacity, not a guarantee that every
+    smaller size works.
+    """
+    cap = int(max_L if max_L is not None else SIZE_SWEEP_CAPS.get(precision, 512))
+    passing: list[int] = []
+    for levels in range(1, cap + 1):
+        if trial_one_pair(precision, k, levels):
+            passing.append(levels)
+    ranges = sizes_to_ranges(passing)
+    largest = max(passing) if passing else None
+    all_pass = len(passing) == cap
+    note = (
+        "largest passing size is a tested capacity, not a guarantee that "
+        "every smaller size works (pass/fail is not monotone in size)"
+    )
+    if all_pass:
+        note = (
+            f"all sizes 1–{cap} passed within the exhaustive cap; "
+            + note
+        )
+    return SizeSweepResult(
+        precision=precision,
+        k=k,
+        max_tested=cap,
+        passing_sizes=passing,
+        passing_ranges=ranges,
+        largest_passing=largest,
+        all_pass_to_cap=all_pass,
+        note=note,
+    )
+
+
+def validate_compiler_levels(
+    precisions: Iterable[str] = PRECISIONS,
+    ks: Iterable[int] = (64, 512),
+    levels: Iterable[int] = COMPILER_LEVELS,
+) -> list[LevelValidation]:
+    """Pass/fail for the bases/moduli this slice's layouts actually use."""
+    out: list[LevelValidation] = []
+    for precision in precisions:
+        for k in ks:
+            for level in levels:
+                out.append(
+                    LevelValidation(
+                        precision=precision,
+                        k=k,
+                        level=int(level),
+                        passed=trial_one_pair(precision, k, int(level)),
+                    )
+                )
+    return out
 
 
 def run_l_measurement(
     precisions: Iterable[str] = PRECISIONS,
     ks: Iterable[int] = (64, 512),
-) -> list[LResult]:
-    """Measure L per precision. fp32 may hit the search cap (reported as that cap)."""
-    out: list[LResult] = []
-    # Caps keep CI bounded. fp32 with per-step cleanup stays exact far past
-    # practical digit/residue alphabets; report the cap when no failure is found.
-    caps = {"fp32": 65536, "fp16": 8192, "bf16": 2048, "int8": 512}
+) -> list[SizeSweepResult]:
+    """Exhaustive passing-size sweeps per precision at k = 64 and 512."""
+    out: list[SizeSweepResult] = []
     for precision in precisions:
         for k in ks:
-            L = measure_L(precision, k, max_L=caps.get(precision, 1024))
-            out.append(LResult(precision=precision, k=k, L=L))
+            out.append(measure_passing_sizes(precision, k))
     return out
+
+
+def _size_result_dict(r: SizeSweepResult) -> dict:
+    d = asdict(r)
+    # Keep JSON lean: ranges + largest are enough; full size lists are long.
+    d["passing_ranges_str"] = format_ranges(r.passing_ranges)
+    d["n_passing"] = len(r.passing_sizes)
+    # Drop the raw list from the default payload (still recoverable from ranges).
+    d.pop("passing_sizes", None)
+    return d
 
 
 def run_benchmark(
@@ -326,41 +448,75 @@ def run_benchmark(
 
     decisions = run_decision_cases() if include_decisions else []
     L_rows = run_l_measurement(precisions=precisions) if include_L else []
+    level_rows = validate_compiler_levels(precisions=precisions) if include_L else []
 
     return {
         "seed": SEED,
         "range": [0, RANGE_N - 1],
         "sweeps": [asdict(s) for s in sweeps],
         "decisions": [asdict(d) for d in decisions],
-        "L": [asdict(r) for r in L_rows],
+        "L": [_size_result_dict(r) for r in L_rows],
+        "compiler_levels": [asdict(v) for v in level_rows],
     }
 
 
 def results_as_tables(results: dict) -> str:
     """Render markdown tables for PR / proposal results section."""
     lines: list[str] = []
-    lines.append("### Sweep (wrong decodes / wrong decisions / exact fallbacks)")
+    lines.append(
+        "### Sweep (wrong decodes / wrong decisions / fallbacks in-range|bound / "
+        "traps phase|host)"
+    )
     lines.append("")
     lines.append(
-        "| Layout | Precision | k | Cleanup | Wrong decodes | "
-        "Wrong decisions | Exact fallbacks | In-range starts |"
+        "| Layout | Precision | k | Cleanup | Wrong decodes | Wrong decisions | "
+        "Fallbacks (in-range / bound) | Traps (phase / host) |"
     )
     lines.append("|---|---|---:|---|---:|---:|---:|---:|")
     for s in results["sweeps"]:
         cleanup = "every step" if s["cleanup_every_step"] else "end only"
+        fb = (
+            f"{s['exact_fallbacks_in_range']}/{s['exact_fallbacks_bound_crossing']}"
+        )
+        traps = f"{s['traps_phase']}/{s['traps_host']}"
         lines.append(
             f"| {s['layout']} | {s['precision']} | {s['k']} | {cleanup} | "
-            f"{s['wrong_decodes']} | {s['wrong_decisions']} | "
-            f"{s['exact_fallbacks']} | {s['in_range_starts']} |"
+            f"{s['wrong_decodes']} | {s['wrong_decisions']} | {fb} | {traps} |"
         )
 
     lines.append("")
-    lines.append("### L (levels per pair, cleanup every step)")
+    lines.append(
+        "### Passing sizes per pair (exhaustive sweep; cleanup every step)"
+    )
     lines.append("")
-    lines.append("| Precision | k | L |")
-    lines.append("|---|---:|---:|")
+    lines.append(
+        "Pass/fail is not monotone in size, so sizes are listed as ranges. "
+        "The largest passing size is a tested capacity, not a guarantee that "
+        "every smaller size works."
+    )
+    lines.append("")
+    lines.append(
+        "| Precision | k | Max tested | Passing ranges | Largest passing |"
+    )
+    lines.append("|---|---:|---:|---|---:|")
     for r in results["L"]:
-        lines.append(f"| {r['precision']} | {r['k']} | {r['L']} |")
+        lines.append(
+            f"| {r['precision']} | {r['k']} | {r['max_tested']} | "
+            f"{r['passing_ranges_str']} | {r['largest_passing']} |"
+        )
+
+    lines.append("")
+    lines.append(
+        "### Compiler bases/moduli validation (7, 10, 11, 13, 17)"
+    )
+    lines.append("")
+    lines.append("| Precision | k | Level | Pass |")
+    lines.append("|---|---:|---:|---|")
+    for v in results["compiler_levels"]:
+        lines.append(
+            f"| {v['precision']} | {v['k']} | {v['level']} | "
+            f"{'yes' if v['passed'] else 'no'} |"
+        )
 
     lines.append("")
     lines.append("### Decision / overflow cases")
@@ -382,6 +538,13 @@ def main() -> None:
     print("JSON_SUMMARY_BEGIN")
     print(json.dumps(results, indent=2, sort_keys=True))
     print("JSON_SUMMARY_END")
+
+
+# Back-compat alias used by older call sites / tests that want "largest only".
+def measure_L(precision: str, k: int, max_L: int = 4096) -> int:
+    """Largest passing size in an exhaustive sweep up to ``max_L`` (or 0)."""
+    result = measure_passing_sizes(precision, k, max_L=max_L)
+    return int(result.largest_passing or 0)
 
 
 if __name__ == "__main__":

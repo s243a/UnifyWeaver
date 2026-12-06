@@ -528,64 +528,91 @@ section appended to this proposal. Fixed seeds for any randomness.
 Standalone NumPy run in `prototypes/wam_circuit_numbers/` (seed
 `20261206`). No Circuit IR changes.
 
-### L (levels per pair; cleanup every step)
+Size measurement uses an **exhaustive** sweep of every alphabet size
+up to a per-precision cap. Pass/fail is **not monotone** in size (for
+int8, 380 fails while 381 passes), so binary search is invalid. Passing
+sizes are reported as ranges. The **largest passing size is a tested
+capacity, not a guarantee that every smaller size works**.
 
-| Precision | k = 64 | k = 512 | Notes |
-|---|---:|---:|---|
-| fp32 | 65536 | 65536 | search cap (no failure found) |
-| fp16 | 5632 | 5632 |  |
-| bf16 | 704 | 704 |  |
-| int8 | 406 | 406 |  |
+### Passing sizes per pair (cleanup every step)
 
-### Sweep summary (wrong decodes / wrong decisions / exact fallbacks)
+| Precision | k | Max tested | Passing ranges | Largest passing |
+|---|---:|---:|---|---:|
+| fp32 | 64 | 1024 | 1–1024 | 1024 |
+| fp32 | 512 | 1024 | 1–1024 | 1024 |
+| fp16 | 64 | 1024 | 1–1024 | 1024 |
+| fp16 | 512 | 1024 | 1–1024 | 1024 |
+| bf16 | 64 | 1024 | 1–683, 685–691, 693–694, 696, 698, 704, 752, 756, 758–760, 1008, 1016 | 1016 |
+| bf16 | 512 | 1024 | 1–683, 685–691, 693–694, 696, 698, 704, 752, 756, 758–760, 1008, 1016 | 1016 |
+| int8 | 64 | 512 | 1–379, 381–384, 386, 389–395, 397–400, 402, 404, 406, 413, 420, 424, 428, 432 | 432 |
+| int8 | 512 | 512 | 1–379, 381–384, 386, 389–395, 397–400, 402, 404, 406, 413, 420, 424, 428, 432 | 432 |
 
-Each cell is `decodes / decisions / fallbacks` over starts 0–999.
-Out-of-range `(start+k) ≥ 1000` under trap counts as a wrong decision when
-the layout aliases into range without reporting overflow; check-modulus
-disagreement counts as an exact fallback.
+### Compiler bases/moduli validation (7, 10, 11, 13, 17)
+
+One-pair rotate+cleanup trials for the alphabets used by this slice's
+layouts (residues 7, 11, 13, check 17; base-10 digits). All pass at every
+precision for k = 64 and k = 512:
+
+| Level | fp32 | fp16 | bf16 | int8 |
+|---:|---|---|---|---|
+| 7 | pass | pass | pass | pass |
+| 10 | pass | pass | pass | pass |
+| 11 | pass | pass | pass | pass |
+| 13 | pass | pass | pass | pass |
+| 17 | pass | pass | pass | pass |
+
+### Sweep summary
+
+Cell format: `wrong_decodes/wrong_decisions; fallbacks_in_range+fallbacks_bound; traps_phase+traps_host`.
+
+- **Fallbacks** split in-range vs bound-crossing (`start+k ≥ 1000`).
+- **Phase traps** are detected from the phase code (CRT out-of-range, order hint).
+- **Host traps** are bound-crossing aliases that only an exact host range check can catch (also counted as wrong decisions until that check runs).
 
 | Layout | Prec | k=64 end-only | k=64 every-step | k=512 end-only | k=512 every-step |
 |---|---|---|---|---|---|
-| res 7,11,13+17 | fp32 | 0/0/63 | 0/0/63 | 0/0/511 | 0/0/511 |
-| res 7,11,13+17 | fp16 | 0/0/63 | 0/0/63 | 0/0/511 | 0/0/511 |
-| res 7,11,13+17 | bf16 | 0/0/63 | 0/0/63 | 0/0/511 | 0/0/511 |
-| res 7,11,13+17 | int8 | 0/0/63 | 0/0/63 | 0/0/511 | 0/0/511 |
-| digit+ones replica | fp32 | 0/64/0 | 0/64/0 | 0/512/0 | 0/512/0 |
-| digit+ones replica | fp16 | 0/64/0 | 0/64/0 | 0/512/0 | 0/512/0 |
-| digit+ones replica | bf16 | 0/64/0 | 0/64/0 | 0/512/0 | 0/512/0 |
-| digit+ones replica | int8 | 0/64/0 | 0/64/0 | 456/480/64 | 0/512/0 |
-| digit+order hint | fp32 | 0/0/0 | 0/0/0 | 0/0/0 | 0/0/0 |
-| digit+order hint | fp16 | 0/0/0 | 0/0/0 | 0/3/0 | 0/0/0 |
-| digit+order hint | bf16 | 0/3/0 | 0/0/0 | 0/46/0 | 0/394/0 |
-| digit+order hint | int8 | 0/63/0 | 0/63/0 | 456/479/64 | 0/511/0 |
-| res 7,11,13 | fp32 | 0/63/0 | 0/63/0 | 0/511/0 | 0/511/0 |
-| res 7,11,13 | fp16 | 0/63/0 | 0/63/0 | 0/511/0 | 0/511/0 |
-| res 7,11,13 | bf16 | 0/63/0 | 0/63/0 | 0/511/0 | 0/511/0 |
-| res 7,11,13 | int8 | 0/63/0 | 0/63/0 | 0/511/0 | 0/511/0 |
-| digit base-10 | fp32 | 0/64/0 | 0/64/0 | 0/512/0 | 0/512/0 |
-| digit base-10 | fp16 | 0/64/0 | 0/64/0 | 0/512/0 | 0/512/0 |
-| digit base-10 | bf16 | 0/64/0 | 0/64/0 | 0/512/0 | 0/512/0 |
-| digit base-10 | int8 | 0/64/0 | 0/64/0 | 456/480/64 | 0/512/0 |
+| res 7,11,13+17 | fp32 | 0/0; 0+63; 1+0 | 0/0; 0+63; 1+0 | 0/0; 0+511; 1+0 | 0/0; 0+511; 1+0 |
+| res 7,11,13+17 | fp16 | 0/0; 0+63; 1+0 | 0/0; 0+63; 1+0 | 0/0; 0+511; 1+0 | 0/0; 0+511; 1+0 |
+| res 7,11,13+17 | bf16 | 0/0; 0+63; 1+0 | 0/0; 0+63; 1+0 | 0/0; 0+511; 1+0 | 0/0; 0+511; 1+0 |
+| res 7,11,13+17 | int8 | 0/0; 0+63; 1+0 | 0/0; 0+63; 1+0 | 0/0; 0+511; 1+0 | 0/0; 0+511; 1+0 |
+| digit+ones replica | fp32 | 0/64; 0+0; 0+64 | 0/64; 0+0; 0+64 | 0/512; 0+0; 0+512 | 0/512; 0+0; 0+512 |
+| digit+ones replica | fp16 | 0/64; 0+0; 0+64 | 0/64; 0+0; 0+64 | 0/512; 0+0; 0+512 | 0/512; 0+0; 0+512 |
+| digit+ones replica | bf16 | 0/64; 0+0; 0+64 | 0/64; 0+0; 0+64 | 0/512; 0+0; 0+512 | 0/512; 0+0; 0+512 |
+| digit+ones replica | int8 | 0/64; 0+0; 0+64 | 0/64; 0+0; 0+64 | 456/480; 32+32; 0+480 | 0/512; 0+0; 0+512 |
+| digit+order hint | fp32 | 0/0; 0+0; 64+0 | 0/0; 0+0; 64+0 | 0/0; 0+0; 512+0 | 0/0; 0+0; 512+0 |
+| digit+order hint | fp16 | 0/0; 0+0; 64+0 | 0/0; 0+0; 64+0 | 0/3; 0+0; 509+3 | 0/0; 0+0; 512+0 |
+| digit+order hint | bf16 | 0/3; 0+0; 61+3 | 0/0; 0+0; 64+0 | 0/46; 0+0; 512+0 | 0/394; 0+0; 118+394 |
+| digit+order hint | int8 | 0/63; 0+0; 1+63 | 0/63; 0+0; 1+63 | 456/479; 32+32; 1+479 | 0/511; 0+0; 1+511 |
+| res 7,11,13 | fp32 | 0/63; 0+0; 1+63 | 0/63; 0+0; 1+63 | 0/511; 0+0; 1+511 | 0/511; 0+0; 1+511 |
+| res 7,11,13 | fp16 | 0/63; 0+0; 1+63 | 0/63; 0+0; 1+63 | 0/511; 0+0; 1+511 | 0/511; 0+0; 1+511 |
+| res 7,11,13 | bf16 | 0/63; 0+0; 1+63 | 0/63; 0+0; 1+63 | 0/511; 0+0; 1+511 | 0/511; 0+0; 1+511 |
+| res 7,11,13 | int8 | 0/63; 0+0; 1+63 | 0/63; 0+0; 1+63 | 0/511; 0+0; 1+511 | 0/511; 0+0; 1+511 |
+| digit base-10 | fp32 | 0/64; 0+0; 0+64 | 0/64; 0+0; 0+64 | 0/512; 0+0; 0+512 | 0/512; 0+0; 0+512 |
+| digit base-10 | fp16 | 0/64; 0+0; 0+64 | 0/64; 0+0; 0+64 | 0/512; 0+0; 0+512 | 0/512; 0+0; 0+512 |
+| digit base-10 | bf16 | 0/64; 0+0; 0+64 | 0/64; 0+0; 0+64 | 0/512; 0+0; 0+512 | 0/512; 0+0; 0+512 |
+| digit base-10 | int8 | 0/64; 0+0; 0+64 | 0/64; 0+0; 0+64 | 456/480; 32+32; 0+480 | 0/512; 0+0; 0+512 |
+
+At k = 512 for residue `7,11,13+17`, all **511** exact fallbacks are
+bound-crossing (0 in-range). The remaining overflow (`start+k = 1000`) is
+a phase trap via CRT out-of-range (`traps_phase = 1`).
 
 ### Decision and overflow cases
 
-All 55 checked cases passed: carries `9→10` and `99→100` (fp32, int8);
-`999+1` under trap (overflow, never alias 0) and wrap modulus `1000`; int8
-order `81<82`, `82<81`, `81<81` for every layout (decode comparison, or exact
-fallback when half-turn hint intervals overlap).
+All 55 checked cases passed: carries `9→10` and `99→100`; `999+1` under
+trap and wrap; int8 order `81<82`, `82<81`, `81<81`. Trap sources on
+`999+1`: residue layouts → `phase`; pure digit layouts → `host`.
 
 ### Takeaways for the sizing rule
 
-- Measured L drops sharply with precision (fp16 thousands, bf16 hundreds,
-  int8 ≈ 400), so moduli and bases must stay ≤ L with a safety factor.
-- Residue `7,11,13+17` turns out-of-range results into exact fallbacks via
-  the check modulus; without the check, CRT aliases into range (wrong
-  decisions ≈ number of overflows).
-- Digit+order at fp32 meets zero wrong decodes and zero wrong decisions
-  including overflow detection; int8 still needs cleanup to keep decodes
-  clean, and the half-turn hint alone is not enough for overflow there.
-- Pure digit layouts alias `1000 → 0`; trap requires a host-side range
-  check on the arithmetic result (as in the overflow cases).
+- Do not treat largest-passing as a monotone L threshold; use the passing
+  set (and a safety factor inside the densest reliable range, e.g. int8
+  `1–379` before the first hole).
+- Compiler alphabets 7, 10, 11, 13, 17 all pass the one-pair trial at every
+  precision tested here.
+- Residue `7,11,13+17` bound-crossing events become exact fallbacks (check
+  disagreement) or a phase trap at 1000; they are not in-range int8 failures.
+- Pure digit layouts need a host-side range check for trap; digit+order can
+  phase-trap at fp32.
 
 ## Open questions
 
