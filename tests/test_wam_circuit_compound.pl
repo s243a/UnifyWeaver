@@ -27,7 +27,8 @@
            user:wcc2_s/1, user:wcc2_ycall/1, user:wcc2_mid_s/1,
            user:wcc2_inner_s/1, user:wcc2_ytwo/1,
            user:wcc2_rnd_fact/1, user:wcc2_rnd_goal/1, user:wcc2_rnd_hb/2,
-           user:wcc2_probe/2, user:wcc2_probe_deep/2.
+           user:wcc2_probe/2, user:wcc2_probe_deep/2,
+           user:wcc2_probe_dealloc/2.
 
 user:wcc2_wrap(X, f(X)).
 user:wcc2_first([H|_], H).
@@ -55,6 +56,9 @@ user:wcc2_pf(p(f(g(a), h(b)), c)).
 user:wcc2_probe(p(X, f(X), Y), Y).
 % Same reuse, read two levels inside the deferred block.
 user:wcc2_probe_deep(p(X, f(g(X)), Y), Y).
+% X2 is the inner f-argument and then the outer Y. The read is after
+% deallocate. SWI keeps the outer Y.
+user:wcc2_probe_dealloc(p(f(_), Y), Y).
 % Head variable threaded into a body structure (sharing across the call).
 user:wcc2_box(T, T).
 user:wcc2_entry(X, Z) :- wcc2_box(pair(X, X), Z).
@@ -387,6 +391,36 @@ test(probe_deferred_read_keeps_x) :-
         assertion(\+ wcc2_probe(Bad, c)),
         wam_circuit_run(C, [p(_, f(_), _), _], ok, AnsO),
         assertion((wcc2_probe(P, Y), AnsO =@= [P, Y]))
+    )).
+
+% Same deferred read as probe_deferred_read_keeps_x, but the second X2
+% write and the final read are spelled X02. That is the same register
+% as X2 once the encoder's parser canonicalizes it.
+probe_x02_items(Items) :-
+    Items = [
+        get_structure("p/3", "A1"),
+        unify_variable("X2"),
+        unify_variable("X3"),
+        get_structure("f/1", "X3"),
+        unify_value("X2"),
+        unify_variable("X02"),
+        get_value("X02", "A2"),
+        proceed
+    ].
+
+test(probe_x02_spelling_same_register) :-
+    probe_x02_items(Items),
+    Good = p(a, f(a), c),
+    Bad = p(a, f(c), c),
+    sized_terms_opts([Good, Bad], 1, Opts0),
+    open_write_opts(p(_, f(_), _), Opts0, Opts),
+    case_wall(probe_x02_spelling, Opts, (
+        compile_wam_items_to_circuit(wcc2_probe_x02/2, Items, Opts, C),
+        wam_circuit_run(C, [Good, c], ok, AnsOk),
+        assertion(AnsOk == [Good, c]),
+        assertion(wcc2_probe(Good, c)),
+        wam_circuit_run(C, [Bad, c], fail, _),
+        assertion(\+ wcc2_probe(Bad, c))
     )).
 
 test(probe_deep_deferred_read_keeps_x) :-
@@ -851,6 +885,33 @@ test(ycall_y_after_call_and_two_call_nest) :-
         wam_circuit_run(C2, [_Z2], ok, Ans2),
         assertion(Ans2 == [g(f(a))]),
         assertion(wcc2_ytwo(g(f(a))))
+    )).
+
+% X written inside the clause is still that X after deallocate.
+% SWI accepts [p(f(a),c), c] and rejects [p(f(a),c), a].
+test(probe_x_survives_deallocate) :-
+    Items = [
+        allocate,
+        get_structure("p/2", "A1"),
+        unify_variable("X1"),
+        get_structure("f/1", "X1"),
+        unify_variable("X2"),
+        unify_variable("X2"),
+        deallocate,
+        get_value("X2", "A2"),
+        proceed
+    ],
+    Good = p(f(a), c),
+    Bad = p(f(a), c),
+    sized_terms_opts([Good, Bad], 1, Opts0),
+    open_write_opts(p(f(_), _), Opts0, Opts),
+    case_wall(probe_x_survives_deallocate, Opts, (
+        compile_wam_items_to_circuit(wcc2_probe_dealloc/2, Items, Opts, C),
+        wam_circuit_run(C, [Good, c], ok, AnsOk),
+        assertion(AnsOk == [Good, c]),
+        assertion(wcc2_probe_dealloc(Good, c)),
+        wam_circuit_run(C, [Bad, a], fail, _),
+        assertion(\+ wcc2_probe_dealloc(Bad, a))
     )).
 
 % Dot's probe with every X2 turned into Y1, inside allocate/deallocate.

@@ -535,7 +535,8 @@ build_program_table(RootKey, RootItems, RegSize0, MaxX0, MaxY0, MaxYCap,
                     Ops, A1s, A2s, Consts, Functors, Entries,
                     RegSize, MaxX, MaxY, MaxImm, FlatRootItems) :-
     collect_program_preds(RootKey, RootItems, PredItems0),
-    maplist(flatten_pred_items, PredItems0, PredItems),
+    maplist(canonicalize_pred_items, PredItems0, PredItems1),
+    maplist(flatten_pred_items, PredItems1, PredItems),
     PredItems = [RootKey-FlatRootItems|_],
     foldl(max_a_of_pred, PredItems, RegSize0, RegSize1),
     foldl(max_x_of_pred, PredItems, MaxX0, MaxX1),
@@ -553,23 +554,32 @@ build_program_table(RootKey, RootItems, RegSize0, MaxX0, MaxY0, MaxYCap,
 flatten_pred_items(Key-Items0, Key-Items) :-
     flatten_wam_items(Items0, Items).
 
+canonicalize_pred_items(Key-Items0, Key-Items) :-
+    canonicalize_items(Items0, Items).
+
 %% flatten_wam_items(+Items, -Flat) is det.
-%  Rewrite nested get/put_structure|list into classic flat WAM order:
-%  all of a structure's argument unify_*/set_* first, then each nested
-%  block, recursively. No register is renamed during that reorder.
+%  Register operands are canonicalized first, with the same parser the
+%  encoder uses (X02 and X2 are one register). Every later step —
+%  logical-variable repair, renaming, the reaching check, and the bank
+%  guard — sees only that form.
+%
+%  Nested get/put_structure|list are rewritten to classic flat WAM
+%  order: all of a structure's argument unify_*/set_* first, then each
+%  nested block, recursively. No register is renamed during that reorder.
 %
 %  Logical-variable identity is tagged on the original order, scoped to
 %  each head or body-goal group. After flattening, repair adjusts only
 %  unify_/set_ forms so each lvar's first flat occurrence is *_variable.
 %
-%  Then one check walks the original order and the repaired flat order,
-%  per straight-line segment. Segments are bounded by label, call,
-%  execute, proceed, allocate and deallocate (choice points are rejected
-%  before flattening). A non-lvar read must see the same write
-%  instruction in both orders. An lvar read must still reach that same
-%  logical variable after the reorder. Where an X read does not, that
-%  lifetime moves to the lowest X register whose live range does not
-%  overlap it. An A or Y read that does not is rejected with
+%  Then one check walks the original order and the repaired flat order
+%  as a single straight-line pass. X, A and Y definitions persist across
+%  allocate and deallocate. call and execute are an opaque write of every
+%  X and A register, applied the same way in both orders. Nothing else
+%  resets the map. A non-lvar read must see the same write instruction
+%  in both orders. An lvar read must still reach that same logical
+%  variable after the reorder. Where an X read does not, that lifetime
+%  moves to the lowest X register whose live range does not overlap it.
+%  An A or Y read that does not is rejected with
 %  wam_circuit_unsupported/2. Flat code that is not reordered keeps its
 %  registers. If no X register is free, that is a compile-time error;
 %  the 128-register X bank is not widened.
@@ -583,7 +593,8 @@ flatten_wam_items(Items, Flat) :-
 %  Fixed is that order flattened, lvar-repaired, and reaching-aligned.
 %  segment_conflicts(Orig, Fixed, Conflicts) is the reaching-definition
 %  check: every register read in Fixed sees the same write as in Orig.
-flatten_aligned(Items, Orig, Fixed) :-
+flatten_aligned(Items0, Orig, Fixed) :-
+    canonicalize_items(Items0, Items),
     stamp_item_ids(Items, Stamped),
     maplist(iid_core, Stamped, Ids, Cores),
     tag_logical_vars(Cores, Tagged),
@@ -910,9 +921,62 @@ nest_head_reg(get_list(Reg), Reg).
 nest_head_reg(put_list(Reg), Reg).
 
 same_reg_text(A, B) :-
-    (   string(A) -> atom_string(AA, A) ; AA = A ),
-    (   string(B) -> atom_string(BB, B) ; BB = B ),
-    AA == BB.
+    (   register_bank_index(A, Bank, Index),
+        register_bank_index(B, Bank, Index)
+    ->  true
+    ;   (   string(A) -> atom_string(AA, A) ; AA = A ),
+        (   string(B) -> atom_string(BB, B) ; BB = B ),
+        AA == BB
+    ).
+
+%% canonicalize_items(+Items, -Canon) is det.
+%  Every register operand becomes BankLetter + 1-based index, using
+%  register_bank_index/3 (the encoder's parser). "X02" and "X2" both
+%  become "X2". Constants are not rewritten.
+canonicalize_items([], []).
+canonicalize_items([Item|Items], [Canon|Rest]) :-
+    canonicalize_item(Item, Canon),
+    canonicalize_items(Items, Rest).
+
+canonicalize_item(get_constant(C, R), get_constant(C, R1)) :- !,
+    canonicalize_reg(R, R1).
+canonicalize_item(put_constant(C, R), put_constant(C, R1)) :- !,
+    canonicalize_reg(R, R1).
+canonicalize_item(get_variable(X, A), get_variable(X1, A1)) :- !,
+    canonicalize_reg(X, X1), canonicalize_reg(A, A1).
+canonicalize_item(get_value(X, A), get_value(X1, A1)) :- !,
+    canonicalize_reg(X, X1), canonicalize_reg(A, A1).
+canonicalize_item(put_variable(X, A), put_variable(X1, A1)) :- !,
+    canonicalize_reg(X, X1), canonicalize_reg(A, A1).
+canonicalize_item(put_value(X, A), put_value(X1, A1)) :- !,
+    canonicalize_reg(X, X1), canonicalize_reg(A, A1).
+canonicalize_item(put_unsafe_value(X, A), put_unsafe_value(X1, A1)) :- !,
+    canonicalize_reg(X, X1), canonicalize_reg(A, A1).
+canonicalize_item(unify_variable(R), unify_variable(R1)) :- !,
+    canonicalize_reg(R, R1).
+canonicalize_item(unify_value(R), unify_value(R1)) :- !,
+    canonicalize_reg(R, R1).
+canonicalize_item(set_variable(R), set_variable(R1)) :- !,
+    canonicalize_reg(R, R1).
+canonicalize_item(set_value(R), set_value(R1)) :- !,
+    canonicalize_reg(R, R1).
+canonicalize_item(get_structure(F, R), get_structure(F, R1)) :- !,
+    canonicalize_reg(R, R1).
+canonicalize_item(put_structure(F, R), put_structure(F, R1)) :- !,
+    canonicalize_reg(R, R1).
+canonicalize_item(get_list(R), get_list(R1)) :- !,
+    canonicalize_reg(R, R1).
+canonicalize_item(put_list(R), put_list(R1)) :- !,
+    canonicalize_reg(R, R1).
+canonicalize_item(Item, Item).
+
+canonicalize_reg(Reg, Canon) :-
+    (   register_bank_index(Reg, Bank, Index)
+    ->  upcase_atom(Bank, Letter),
+        N is Index + 1,
+        format(string(Canon), '~w~d', [Letter, N])
+    ;   Canon = Reg
+    ).
 
 fresh_x_reg(Index1Based, Reg) :-
     format(string(Reg), 'X~w', [Index1Based]).
@@ -923,8 +987,8 @@ fresh_x_reg(Index1Based, Reg) :-
 %  must see the same write instruction in both. An lvar read in the flat
 %  order must reach that same logical variable (the tag records the
 %  original-order identity; repair may swap which instruction writes it).
-%  Segments stop at label/call/execute/proceed/allocate/deallocate, so a
-%  read is not required to see a write from another segment.
+%  The walk is the whole clause. allocate and deallocate do not reset
+%  X, A or Y. call and execute opaque-write every X and A.
 align_reaching(Orig, Flat0, Flat) :-
     length(Flat0, N),
     Cap is N + 2,
@@ -953,13 +1017,11 @@ first_ay([ay(Instr, Reg)|_], Instr, Reg) :- !.
 first_ay([_|Cs], Instr, Reg) :-
     first_ay(Cs, Instr, Reg).
 
-segment_boundary(label(_)).
-segment_boundary(call(_, _)).
-segment_boundary(call(_)).
-segment_boundary(execute(_)).
-segment_boundary(proceed).
-segment_boundary(allocate).
-segment_boundary(deallocate).
+%% No control instruction ends the reaching walk. allocate, deallocate,
+%% label and proceed leave X, A and Y definitions in place. call and
+%% execute are handled inside the walk as an opaque write of every X
+%% and A register (see opaque_xa/3), not as a map reset.
+segment_boundary(_) :- !, fail.
 
 item_id(iid(Id, _), Id) :- !.
 item_id(_, 0).
@@ -1024,8 +1086,34 @@ seg_reads([Item|Rest], Map, Reads) :-
     operand_slots(Body, Slots),
     slot_reads(Slots, Id, Body, Map, These),
     apply_writes(Slots, Id, Body, Map, Map1),
-    seg_reads(Rest, Map1, More),
+    after_control_writes(Body, Id, Map1, Map2),
+    seg_reads(Rest, Map2, More),
     append(These, More, Reads).
+
+%% call/execute clobber every X and A. The write id is the call
+%% instruction, so both orders record the same write. Y is left alone.
+opaque_xa_instr(call(_, _)).
+opaque_xa_instr(call(_)).
+opaque_xa_instr(execute(_)).
+
+after_control_writes(Body, Id, Map0, Map) :-
+    (   opaque_xa_instr(Body)
+    ->  opaque_xa(Map0, Id, Map)
+    ;   Map = Map0
+    ).
+
+opaque_xa(Map0, Id, [xa_opaque(Id)|Kept]) :-
+    drop_xa(Map0, Kept).
+
+drop_xa([], []).
+drop_xa([xa_opaque(_)|Map], Out) :- !,
+    drop_xa(Map, Out).
+drop_xa([R-_|Map], Out) :-
+    register_bank_index(R, Bank, _),
+    (Bank == x ; Bank == a), !,
+    drop_xa(Map, Out).
+drop_xa([E|Map], [E|Out]) :-
+    drop_xa(Map, Out).
 
 slot_reads([], _, _, _, []).
 slot_reads([op(Pos, read, Reg)|Slots], Id, Body, Map, [rd(Id, Pos, Reg, WId, WLvar, Kind)|Rs]) :- !,
@@ -1054,6 +1142,11 @@ read_kind(lv(_, value, _, sticky(_)), sticky) :- !.
 read_kind(lv(_, value, _, L), lvar(L)) :- !.
 read_kind(_, plain).
 
+reach_get([xa_opaque(Id)|_], R, write(Id, none)) :-
+    register_bank_index(R, Bank, _),
+    (Bank == x ; Bank == a), !.
+reach_get([xa_opaque(_)|Map], R, Ver) :- !,
+    reach_get(Map, R, Ver).
 reach_get([R0-Ver|_], R, Ver) :- same_reg_text(R0, R), !.
 reach_get([_|Map], R, Ver) :- reach_get(Map, R, Ver).
 
@@ -1261,8 +1354,9 @@ seg_intervals([Item|Rest], P, Map, Acc0, Ivs) :-
     operand_slots(Body, Slots),
     extend_reads(Slots, P, Map, Acc0, Acc1),
     write_ivs(Slots, Id, P, Body, Map, Acc1, Map1, Acc2),
+    after_control_writes(Body, Id, Map1, Map2),
     P1 is P + 1,
-    seg_intervals(Rest, P1, Map1, Acc2, Ivs).
+    seg_intervals(Rest, P1, Map2, Acc2, Ivs).
 
 extend_reads([], _, _, Acc, Acc).
 extend_reads([op(_, read, Reg)|Slots], P, Map, Acc0, Acc) :- !,
