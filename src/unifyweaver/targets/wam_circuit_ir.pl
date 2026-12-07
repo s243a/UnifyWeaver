@@ -304,17 +304,19 @@ cir_default_decls(H, R, decls(Tables, Wires)) :-
 %% cir_step_decls(+HeapSize, +RegSize, +CodeLen, +MaxImm, -Decls) is det.
 %  Milestone 2a/2b/2c layout with default environment, X-regs, functors, PDL.
 cir_step_decls(H, R, CodeLen, MaxImm, Decls) :-
-    cir_step_decls(H, R, R, CodeLen, MaxImm, 8, 4, 16, 16, Decls).
+    % MaxPdl=0 keeps M2a/M2b hand-built step machines free of PDL drain
+    % overhead (matches pre-M2c decls). Callers that need PDL use /10.
+    cir_step_decls(H, R, R, CodeLen, MaxImm, 8, 4, 16, 0, Decls).
 
 %% cir_step_decls(+H, +R, +CodeLen, +MaxImm, +MaxEnv, +MaxY, -Decls) is det.
 %  Convenience: X-register file sized like the A-register file.
 cir_step_decls(H, R, CodeLen, MaxImm, MaxEnv, MaxY, Decls) :-
-    cir_step_decls(H, R, R, CodeLen, MaxImm, MaxEnv, MaxY, 16, 16, Decls).
+    cir_step_decls(H, R, R, CodeLen, MaxImm, MaxEnv, MaxY, 16, 0, Decls).
 
 %% cir_step_decls(+H, +RA, +RX, +CodeLen, +MaxImm, +MaxEnv, +MaxY, -Decls)
-%  Backward-compatible wrapper: MaxFunctors=16, MaxPdl=16.
+%  Backward-compatible wrapper: MaxFunctors=16, MaxPdl=0 (no PDL tables).
 cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, Decls) :-
-    cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, 16, 16, Decls).
+    cir_step_decls(H, RA, RX, CodeLen, MaxImm, MaxEnv, MaxY, 16, 0, Decls).
 
 %% cir_step_decls(+H,+RA,+RX,+CodeLen,+MaxImm,+MaxEnv,+MaxY,+MaxFunctors,+MaxPdl,-Decls)
 %  Working memory + separate A/X register files + code tables + P/done/cp

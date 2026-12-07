@@ -20,7 +20,9 @@
 :- dynamic user:wcc2_wrap/2, user:wcc2_first/2, user:wcc2_swap/2,
            user:wcc2_nest/1, user:wcc2_mkwrap/1, user:wcc2_callnest/1,
            user:wcc2_pass_y/1, user:wcc2_mid_y/1, user:wcc2_use_y/2,
-           user:wcc2_same/2, user:wcc2_mid/1, user:wcc2_deep3/1.
+           user:wcc2_same/2, user:wcc2_mid/1, user:wcc2_deep3/1,
+           user:wcc2_sib/1, user:wcc2_id/2, user:wcc2_mk/1,
+           user:wcc2_deepfx/1, user:wcc2_dot/1.
 
 user:wcc2_wrap(X, f(X)).
 user:wcc2_first([H|_], H).
@@ -34,6 +36,17 @@ user:wcc2_use_y(f(a), ok).
 user:wcc2_same(X, X).
 user:wcc2_mid(p(a, f(b), c)).
 user:wcc2_deep3(h(g(f(a)))).
+% Shared var first seen nested then reused at outer level (flatten repair).
+user:wcc2_sib(p(f(X), X)).
+% Body-order quirk from shared wam_target: set_value before set_variable.
+user:wcc2_id(X, X).
+user:wcc2_mk(Z) :- wcc2_id(p(f(W), W), Z).
+% Variable first seen two levels deep, reused at the top level.
+user:wcc2_deepfx(p(g(f(X)), X)).
+% Literal '.'/2 compound — must stay distinct from list '[|]'/2.
+% Do not write wcc2_dot('.'(a,[])) as a source fact: SWI reads that as
+% dict function notation ('.'/3). Assert the '.'/2 term explicitly.
+:- Dot =.. ['.', a, []], retractall(user:wcc2_dot(_)), assertz(user:wcc2_dot(Dot)).
 
 % deep2 from control suite — Y-slot regression after call mid2
 :- dynamic user:wcc_deep2/1, user:wcc_mid2/1, user:wcc_inner/1,
@@ -45,11 +58,12 @@ user:wcc_pick(a, b).
 user:wcc_use(b, c).
 
 cmp_opts(Opts) :-
-    Opts = [heap_size(32), deref_k(4), max_env(8), max_pdl(16),
+    % Keep max_pdl modest: PDL capacity is covered by a dedicated test.
+    Opts = [heap_size(32), deref_k(4), max_env(8), max_pdl(4),
             max_functors(16), max_steps(96)].
 
 small_opts(Opts) :-
-    Opts = [heap_size(16), deref_k(4), max_env(4), max_pdl(8),
+    Opts = [heap_size(16), deref_k(4), max_env(4), max_pdl(4),
             max_functors(8), max_steps(64)].
 
 same_text(A, B) :-
@@ -134,22 +148,25 @@ test(flatten_three_deep) :-
 test(wrap_ground_and_share) :-
     cmp_opts(Opts),
     compile_predicate_to_circuit(wcc2_wrap/2, Opts, C),
-    wam_circuit_run(C, [a, _Y], ok, [a, f(a)]),
+    wam_circuit_run(C, [a, _Y], ok, AnsG),
+    assertion(AnsG == [a, f(a)]),
     assertion(wcc2_wrap(a, f(a))),
     wam_circuit_run(C, [_X, _Y2], ok, Ans),
-    assertion(Ans = [X2, f(X2)]),
+    assertion(Ans =@= [X2, f(X2)]),
     assertion(wcc2_wrap(X2, f(X2))).
 
 test(first_list_head) :-
     cmp_opts(Opts),
     compile_predicate_to_circuit(wcc2_first/2, Opts, C),
-    wam_circuit_run(C, [[a, b], _H], ok, [[a, b], a]),
+    wam_circuit_run(C, [[a, b], _H], ok, Ans),
+    assertion(Ans == [[a, b], a]),
     assertion(wcc2_first([a, b], a)).
 
 test(swap_pair) :-
     cmp_opts(Opts),
     compile_predicate_to_circuit(wcc2_swap/2, Opts, C),
-    wam_circuit_run(C, [p(a, b), _Z], ok, [p(a, b), p(b, a)]),
+    wam_circuit_run(C, [p(a, b), _Z], ok, Ans),
+    assertion(Ans == [p(a, b), p(b, a)]),
     assertion(wcc2_swap(p(a, b), p(b, a))).
 
 test(nest_write_read_fail) :-
@@ -169,7 +186,8 @@ test(nest_write_read_fail) :-
         unify_constant("[]"),
         proceed
     ])),
-    wam_circuit_run(C, [_T], ok, [g(f(a), [b, c])]),
+    wam_circuit_run(C, [_T], ok, AnsW),
+    assertion(AnsW == [g(f(a), [b, c])]),
     assertion(wcc2_nest(g(f(a), [b, c]))),
     wam_circuit_run(C, [g(f(a), [b, c])], ok, _),
     wam_circuit_run(C, [g(f(a), [b])], fail, _),
@@ -178,26 +196,95 @@ test(nest_write_read_fail) :-
 test(mkwrap_and_callnest_put_bind) :-
     cmp_opts(Opts),
     compile_predicate_to_circuit(wcc2_mkwrap/1, Opts, C1),
-    wam_circuit_run(C1, [_Z], ok, [f(a)]),
+    wam_circuit_run(C1, [_Z], ok, Ans1),
+    assertion(Ans1 == [f(a)]),
     assertion(wcc2_mkwrap(f(a))),
     compile_predicate_to_circuit(wcc2_callnest/1, Opts, C2),
-    wam_circuit_run(C2, [_Z2], ok, [p(f(b), a)]),
+    wam_circuit_run(C2, [_Z2], ok, Ans2),
+    assertion(Ans2 == [p(f(b), a)]),
     assertion(wcc2_callnest(p(f(b), a))).
 
 test(pass_compound_through_y) :-
     cmp_opts(Opts),
     compile_predicate_to_circuit(wcc2_pass_y/1, Opts, C),
-    wam_circuit_run(C, [_Z], ok, [ok]),
+    wam_circuit_run(C, [_Z], ok, Ans),
+    assertion(Ans == [ok]),
     assertion(wcc2_pass_y(ok)).
 
 test(mid_arg_and_deep3_swi_parity) :-
     cmp_opts(Opts),
     compile_predicate_to_circuit(wcc2_mid/1, Opts, C1),
-    wam_circuit_run(C1, [_T], ok, [p(a, f(b), c)]),
+    wam_circuit_run(C1, [_T], ok, Ans1),
+    assertion(Ans1 == [p(a, f(b), c)]),
     assertion(wcc2_mid(p(a, f(b), c))),
     compile_predicate_to_circuit(wcc2_deep3/1, Opts, C2),
-    wam_circuit_run(C2, [_U], ok, [h(g(f(a)))]),
+    wam_circuit_run(C2, [_U], ok, Ans2),
+    assertion(Ans2 == [h(g(f(a)))]),
     assertion(wcc2_deep3(h(g(f(a))))).
+
+% =====================================================================
+% Flatten first-occurrence repair (sib / mk / deepfx)
+% =====================================================================
+
+test(flatten_sib_variable_value_forms) :-
+    compile_predicate_to_wam_items(wcc2_sib/1, [], Items0),
+    items_without_label(Items0, Items),
+    flatten_wam_items(Items, Flat),
+    % After flatten+repair: outer unify_variable X2, then nest's unify_value X2.
+    Expect = [
+        get_structure("p/2", "A1"),
+        unify_variable("X1"),
+        unify_variable("X2"),
+        get_structure("f/1", "X1"),
+        unify_value("X2"),
+        proceed
+    ],
+    assertion(same_item(Flat, Expect)).
+
+test(sib_swi_parity_share) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_sib/1, Opts, C),
+    wam_circuit_run(C, [p(f(a), a)], ok, AnsOk),
+    assertion(AnsOk == [p(f(a), a)]),
+    assertion(wcc2_sib(p(f(a), a))),
+    wam_circuit_run(C, [p(f(a), b)], fail, _),
+    assertion(\+ wcc2_sib(p(f(a), b))),
+    wam_circuit_run(C, [p(f(_Y), c)], ok, AnsY),
+    assertion(AnsY == [p(f(c), c)]),
+    assertion((wcc2_sib(p(f(Y2), c)), Y2 == c)),
+    wam_circuit_run(C, [_T], ok, AnsT),
+    assertion(AnsT =@= [p(f(X), X)]),
+    assertion((wcc2_sib(T), T =@= p(f(W), W))).
+
+test(mk_body_share_swi_parity) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_mk/1, Opts, C),
+    wam_circuit_run(C, [_Z], ok, Ans),
+    assertion(Ans =@= [p(f(W), W)]),
+    assertion((wcc2_mk(Z), Z =@= p(f(W2), W2))).
+
+test(deepfx_two_level_share) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_deepfx/1, Opts, C),
+    wam_circuit_run(C, [p(g(f(a)), a)], ok, AnsOk),
+    assertion(AnsOk == [p(g(f(a)), a)]),
+    assertion(wcc2_deepfx(p(g(f(a)), a))),
+    wam_circuit_run(C, [p(g(f(a)), b)], fail, _),
+    wam_circuit_run(C, [_T], ok, AnsT),
+    assertion(AnsT =@= [p(g(f(X)), X)]).
+
+test(dot_compound_distinct_from_list) :-
+    cmp_opts(Opts),
+    Dot =.. ['.', a, []],
+    compile_predicate_to_circuit(wcc2_same/2, Opts, CSame),
+    % Query load + unify: list [a] must not match literal '.'/2 compound.
+    wam_circuit_run(CSame, [[a], Dot], fail, _),
+    assertion(\+ ([a] = Dot)),
+    compile_predicate_to_circuit(wcc2_dot/1, Opts, CDot),
+    wam_circuit_run(CDot, [_D], ok, Ans),
+    assertion(Ans == [Dot]),
+    assertion(Ans \== [[a]]),
+    assertion((wcc2_dot(D), D == Dot, D \== [a])).
 
 % =====================================================================
 % Unification / PDL
@@ -206,9 +293,8 @@ test(mid_arg_and_deep3_swi_parity) :-
 test(same_structure_unify_and_fail) :-
     cmp_opts(Opts),
     compile_predicate_to_circuit(wcc2_same/2, Opts, C),
-    % wam_circuit_run copy_terms Args into Answer; bindings show in Ans.
     wam_circuit_run(C, [f(_, b), f(a, _)], ok, Ans),
-    assertion(Ans = [f(a, b), f(a, b)]),
+    assertion(Ans == [f(a, b), f(a, b)]),
     wam_circuit_run(C, [f(a), g(a)], fail, _),
     wam_circuit_run(C, [f(a), f(a, b)], fail, _).
 
@@ -218,13 +304,21 @@ test(list_get_list_unifies_with_cons_structure) :-
     compile_predicate_to_circuit(wcc2_same/2, Opts, C),
     wam_circuit_run(C, [[a, b], '[|]'(a, '[|]'(b, []))], ok, _).
 
-test(pdl_overflow_incomplete) :-
-    Opts = [heap_size(64), deref_k(4), max_pdl(1), max_steps(32)],
-    compile_predicate_to_circuit(wcc2_same/2, Opts, C),
-    % Deep enough that unifying two matching structures needs rem>1 push.
-    Term = f(g(h(a))),
-    wam_circuit_run(C, [Term, Term], St, _),
-    assertion(memberchk(St, [incomplete, ok])).  % ok if flattened shallow
+test(pdl_capacity_one_incomplete_two_ok) :-
+    % Unify two separately built copies of f(g(a),b): needs rem>1 push
+    % so max_pdl(1) overflows; max_pdl(2) succeeds.
+    Term = f(g(a), b),
+    Opts1 = [heap_size(64), deref_k(4), max_pdl(1), max_steps(64)],
+    compile_predicate_to_circuit(wcc2_same/2, Opts1, C1),
+    copy_term(Term, TermA), copy_term(Term, TermB),
+    wam_circuit_run(C1, [TermA, TermB], St1, _),
+    assertion(St1 == incomplete),
+    Opts2 = [heap_size(64), deref_k(4), max_pdl(2), max_steps(64)],
+    compile_predicate_to_circuit(wcc2_same/2, Opts2, C2),
+    copy_term(Term, TermC), copy_term(Term, TermD),
+    wam_circuit_run(C2, [TermC, TermD], St2, Ans2),
+    assertion(St2 == ok),
+    assertion(Ans2 == [Term, Term]).
 
 test(heap_overflow_write_incomplete_unchanged) :-
     % Tiny heap: building f/1 needs STR+FUN+arg.

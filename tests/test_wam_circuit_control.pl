@@ -71,7 +71,9 @@ user:wcc_wide_root(X) :- wcc_wide_mid(X).
 :- begin_tests(wam_circuit_control).
 
 ctrl_opts(Opts) :-
-    Opts = [heap_size(32), deref_k(4), max_env(8)].
+    % max_pdl(4) covers same/2 constant queries without the huge
+    % step-circuit cost of the historical default of 16.
+    Opts = [heap_size(32), deref_k(4), max_env(8), max_pdl(4)].
 
 % =====================================================================
 % Real compiler fixtures

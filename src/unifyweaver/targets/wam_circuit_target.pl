@@ -19,8 +19,9 @@
 %   allocate/0, deallocate/0, plus compound-term ops:
 %   get_structure/2, get_list/1, put_structure/2, put_list/1,
 %   unify_variable/1, unify_constant/1, set_variable/1, set_value/1,
-%   set_constant/1. get/put_structure with '[|]'/2, '.'/2 or './2' are
-%   rewritten to get/put_list when building the code table.
+%   set_constant/1. get/put_structure with '[|]'/2 only are rewritten to
+%   get/put_list when building the code table (modern SWI list functor;
+%   literal '.'/2 compounds stay structures).
 %   Registers A/X/Y use M2b encoding (A plain, X at 128+, Y at 256+).
 %   Default compilation builds a program code table for the queried
 %   predicate and every predicate it calls transitively, resolving
@@ -56,7 +57,10 @@
 %   circuit_mode(step|straight_line)  default step
 %   max_steps(N)              step runner budget (default CodeLen+MaxPdl+8)
 %   max_env(N)                environment stack frames (default 8)
-%   max_pdl(N)                unification PDL capacity (default 16)
+%   max_pdl(N)                unification PDL capacity (default 4;
+%                             raised automatically only when the option
+%                             is given; MaxPdl=0 when the program cannot
+%                             push general unify)
 %   max_functors(N)           functor_arity table size floor (default 16)
 %   module(M)                 module holding the predicate (default user)
 
@@ -132,7 +136,7 @@ compile_wam_items_to_circuit(PredIndicator, Items0, Options, Circuit) :-
     option(heap_size(H), Options, 32),
     option(deref_k(K), Options, 8),
     option(max_env(MaxEnv0), Options, 8),
-    option(max_pdl(MaxPdl0), Options, 16),
+    option(max_pdl(MaxPdl0), Options, 4),
     option(max_functors(MaxFun0), Options, 16),
     option(circuit_mode(Mode0), Options, step),
     must_be(positive_integer, H),
@@ -359,6 +363,7 @@ item_register(put_list(R), R).
 item_register(unify_variable(X), X).
 item_register(set_variable(X), X).
 item_register(set_value(X), X).
+item_register(lv(_, _, R, _), R).
 
 % ---------------------------------------------------------------------------
 % Straight-line (M1) compilation
@@ -541,9 +546,211 @@ flatten_pred_items(Key-Items0, Key-Items) :-
 %  block on the X register from unify_variable/set_variable, in order,
 %  recursively. Renames X registers when a moved outer write would
 %  clobber a register a pending nest still reads.
+%
+%  Logical-variable identity is tagged in *original* order before
+%  reordering, scoped to each head or body-goal group (not whole-clause
+%  register tracking). After flattening, repair adjusts only unify_/set_
+%  forms so each lvar's first flat occurrence is *_variable and later
+%  ones *_value.
 flatten_wam_items(Items, Flat) :-
+    tag_logical_vars(Items, Tagged0),
     max_x_used(Items, MaxX0),
-    flatten_wam_items_(Items, MaxX0, _MaxX, Flat).
+    flatten_wam_items_(Tagged0, MaxX0, _MaxX, TaggedFlat0),
+    repair_logical_var_forms(TaggedFlat0, TaggedFlat),
+    untag_logical_vars(TaggedFlat, Flat).
+
+%% tag_logical_vars(+Items, -Tagged) is det.
+%  Walk compiler order *within each head or body-goal group*. A group is
+%  the instructions for one head unification or one goal's argument
+%  setup. Boundaries: label/allocate (start head), the first put_*/set_*
+%  after head (start body), and deallocate/call/execute (next goal).
+%  Register→lvar maps (and VF) reset at each boundary so X/Y reuse across
+%  groups does not merge distinct logical variables. InitRegs tracks
+%  registers already written (get/put_variable, unify/set_variable, and
+%  structure targets) across head→body so a body set_value of a head
+%  register stays *_value (not flipped to *_variable). X InitRegs clear
+%  at call/execute. Tags are lv(Kind, Form, Reg, LVar).
+tag_logical_vars(Items, Tagged) :-
+    tag_logical_vars_(Items, head, [], [], [], 0,
+                      _Mode, _Map, _VF, _Init, _Next, Tagged).
+
+%% Map = [Reg-LVar, ...]. VF = lvars first seen as *_value inside this
+%% group (shared-compiler body-order quirk: set_value before set_variable).
+%% Init = registers known written. sticky(R) marks a value of an already
+%% initialized register (repair must not convert it to *_variable).
+tag_logical_vars_([], Mode, Map, VF, Init, Next,
+                   Mode, Map, VF, Init, Next, []).
+tag_logical_vars_([Instr|Rest], Mode0, Map0, VF0, Init0, Next0,
+                   Mode, Map, VF, Init, Next, [Tagged|TaggedRest]) :-
+    lvar_group_reset(Instr, Mode0, Mode1, Map0, VF0, Init0, Map1, VF1, Init1),
+    tag_one_instr(Instr, Map1, VF1, Init1, Next0, Map2, VF2, Init2, Next1, Tagged),
+    tag_logical_vars_(Rest, Mode1, Map2, VF2, Init2, Next1,
+                      Mode, Map, VF, Init, Next, TaggedRest).
+
+%% Explicit control boundaries and head↔body transitions.
+%% Map/VF always clear at boundaries; Init persists across head→body,
+%% but X registers are dropped at call/execute (temps reused).
+lvar_group_reset(label(_), _, head, _, _, Init, [], [], Init) :- !.
+lvar_group_reset(allocate, _, head, _, _, Init, [], [], Init) :- !.
+lvar_group_reset(deallocate, _, body, _, _, Init, [], [], Init) :- !.
+lvar_group_reset(call(_, _), _, body, _, _, Init0, [], [], Init) :- !,
+    clear_x_init_regs(Init0, Init).
+lvar_group_reset(call(_), _, body, _, _, Init0, [], [], Init) :- !,
+    clear_x_init_regs(Init0, Init).
+lvar_group_reset(execute(_), _, body, _, _, Init0, [], [], Init) :- !,
+    clear_x_init_regs(Init0, Init).
+lvar_group_reset(Instr, head, body, _, _, Init, [], [], Init) :-
+    body_group_instr(Instr), !.
+lvar_group_reset(Instr, body, head, _, _, Init, [], [], Init) :-
+    head_group_instr(Instr), !.
+lvar_group_reset(_, Mode, Mode, Map, VF, Init, Map, VF, Init).
+
+body_group_instr(put_structure(_, _)).
+body_group_instr(put_list(_)).
+body_group_instr(put_variable(_, _)).
+body_group_instr(put_value(_, _)).
+body_group_instr(put_constant(_, _)).
+body_group_instr(put_unsafe_value(_, _)).
+body_group_instr(set_variable(_)).
+body_group_instr(set_value(_)).
+body_group_instr(set_constant(_)).
+
+head_group_instr(get_structure(_, _)).
+head_group_instr(get_list(_)).
+head_group_instr(get_variable(_, _)).
+head_group_instr(get_value(_, _)).
+head_group_instr(get_constant(_, _)).
+head_group_instr(unify_variable(_)).
+head_group_instr(unify_value(_)).
+head_group_instr(unify_constant(_)).
+
+tag_one_instr(unify_variable(R), Map0, VF0, Init0, Next0, Map, VF, Init, Next,
+              lv(unify, variable, R, L)) :- !,
+    tag_variable_occ(R, Map0, VF0, Init0, Next0, Map, VF, Init, Next, L).
+tag_one_instr(set_variable(R), Map0, VF0, Init0, Next0, Map, VF, Init, Next,
+              lv(set, variable, R, L)) :- !,
+    tag_variable_occ(R, Map0, VF0, Init0, Next0, Map, VF, Init, Next, L).
+tag_one_instr(unify_value(R), Map0, VF0, Init0, Next0, Map, VF, Init, Next,
+              lv(unify, value, R, L)) :- !,
+    tag_value_occ(R, Map0, VF0, Init0, Next0, Map, VF, Init, Next, L).
+tag_one_instr(set_value(R), Map0, VF0, Init0, Next0, Map, VF, Init, Next,
+              lv(set, value, R, L)) :- !,
+    tag_value_occ(R, Map0, VF0, Init0, Next0, Map, VF, Init, Next, L).
+tag_one_instr(get_variable(R, A), Map, VF, Init0, Next, Map, VF, Init, Next,
+              get_variable(R, A)) :- !,
+    mark_reg_init(Init0, R, Init1),
+    mark_reg_init(Init1, A, Init).
+tag_one_instr(put_variable(R, A), Map, VF, Init0, Next, Map, VF, Init, Next,
+              put_variable(R, A)) :- !,
+    mark_reg_init(Init0, R, Init1),
+    mark_reg_init(Init1, A, Init).
+tag_one_instr(get_structure(F, R), Map, VF, Init0, Next, Map, VF, Init, Next,
+              get_structure(F, R)) :- !,
+    mark_reg_init(Init0, R, Init).
+tag_one_instr(put_structure(F, R), Map, VF, Init0, Next, Map, VF, Init, Next,
+              put_structure(F, R)) :- !,
+    mark_reg_init(Init0, R, Init).
+tag_one_instr(get_list(R), Map, VF, Init0, Next, Map, VF, Init, Next,
+              get_list(R)) :- !,
+    mark_reg_init(Init0, R, Init).
+tag_one_instr(put_list(R), Map, VF, Init0, Next, Map, VF, Init, Next,
+              put_list(R)) :- !,
+    mark_reg_init(Init0, R, Init).
+tag_one_instr(Instr, Map, VF, Init, Next, Map, VF, Init, Next, Instr).
+
+tag_variable_occ(R, Map0, VF0, Init0, Next0, Map, VF, Init, Next, L) :-
+    (   reg_map_get(Map0, R, L0),
+        select(L0, VF0, VF1)
+    ->  % Prior orphan value for R: same logical variable.
+        L = L0, Map = Map0, VF = VF1, Next = Next0,
+        mark_reg_init(Init0, R, Init)
+    ;   L = Next0, Next is Next0 + 1,
+        reg_map_put(Map0, R, L, Map),
+        VF = VF0,
+        mark_reg_init(Init0, R, Init)
+    ).
+
+tag_value_occ(R, Map0, VF0, Init0, Next0, Map, VF, Init, Next, L) :-
+    (   reg_map_get(Map0, R, L)
+    ->  Map = Map0, VF = VF0, Init = Init0, Next = Next0
+    ;   reg_is_init(Init0, R)
+    ->  % Already written in an earlier group/instr (e.g. wrap/2 head→body).
+        L = sticky(R), Map = Map0, VF = VF0, Init = Init0, Next = Next0
+    ;   % Value before any variable for R (e.g. mk/1 body from wam_target).
+        L = Next0, Next is Next0 + 1,
+        reg_map_put(Map0, R, L, Map),
+        VF = [L|VF0],
+        Init = Init0
+    ).
+
+reg_map_get([R0-L|_], R, L) :- same_reg_text(R0, R), !.
+reg_map_get([_|Map], R, L) :- reg_map_get(Map, R, L).
+
+reg_map_put(Map0, R, L, [R-L|Map1]) :-
+    exclude_reg(Map0, R, Map1).
+
+exclude_reg([], _, []).
+exclude_reg([R0-_|Map], R, Map1) :-
+    same_reg_text(R0, R), !,
+    exclude_reg(Map, R, Map1).
+exclude_reg([E|Map], R, [E|Map1]) :-
+    exclude_reg(Map, R, Map1).
+
+mark_reg_init(Init0, R, Init) :-
+    (   reg_is_init(Init0, R)
+    ->  Init = Init0
+    ;   Init = [R|Init0]
+    ).
+
+reg_is_init([R0|_], R) :- same_reg_text(R0, R), !.
+reg_is_init([_|Init], R) :- reg_is_init(Init, R).
+
+clear_x_init_regs([], []).
+clear_x_init_regs([R|Rs], Out) :-
+    (   is_x_reg_name(R)
+    ->  clear_x_init_regs(Rs, Out)
+    ;   clear_x_init_regs(Rs, Out1),
+        Out = [R|Out1]
+    ).
+
+is_x_reg_name(R) :-
+    (atom(R) ; string(R)),
+    atom_string(R, S),
+    string_chars(S, ['X'|_]), !.
+
+%% repair_logical_var_forms(+Tagged, -TaggedOut) is det.
+%  Per logical variable id: first occurrence in flat order → Form=variable;
+%  later occurrences → Form=value. sticky(R) values stay *_value (register
+%  was initialized outside the unify/set pair). Kind and Reg unchanged.
+repair_logical_var_forms(Tagged, Out) :-
+    repair_logical_var_forms_(Tagged, [], Out).
+
+repair_logical_var_forms_([], _, []).
+repair_logical_var_forms_([lv(Kind, _Form, R, sticky(S))|Rest], Seen,
+                          [lv(Kind, value, R, sticky(S))|Out]) :- !,
+    repair_logical_var_forms_(Rest, Seen, Out).
+repair_logical_var_forms_([lv(Kind, _Form, R, L)|Rest], Seen0, [lv(Kind, Form, R, L)|Out]) :- !,
+    (   memberchk(L, Seen0)
+    ->  Form = value,
+        Seen1 = Seen0
+    ;   Form = variable,
+        Seen1 = [L|Seen0]
+    ),
+    repair_logical_var_forms_(Rest, Seen1, Out).
+repair_logical_var_forms_([Instr|Rest], Seen, [Instr|Out]) :-
+    repair_logical_var_forms_(Rest, Seen, Out).
+
+untag_logical_vars([], []).
+untag_logical_vars([lv(unify, variable, R, _)|Rest], [unify_variable(R)|Out]) :- !,
+    untag_logical_vars(Rest, Out).
+untag_logical_vars([lv(unify, value, R, _)|Rest], [unify_value(R)|Out]) :- !,
+    untag_logical_vars(Rest, Out).
+untag_logical_vars([lv(set, variable, R, _)|Rest], [set_variable(R)|Out]) :- !,
+    untag_logical_vars(Rest, Out).
+untag_logical_vars([lv(set, value, R, _)|Rest], [set_value(R)|Out]) :- !,
+    untag_logical_vars(Rest, Out).
+untag_logical_vars([Instr|Rest], [Instr|Out]) :-
+    untag_logical_vars(Rest, Out).
 
 flatten_wam_items_([], MaxX, MaxX, []).
 flatten_wam_items_([Item0|Rest], MaxX0, MaxX, Flat) :-
@@ -551,7 +758,7 @@ flatten_wam_items_([Item0|Rest], MaxX0, MaxX, Flat) :-
     (   structure_head_arity(Item, Arity)
     ->  take_structure_args(Arity, Rest, Args, Nests, After),
         flatten_args_rename(Args, Nests, [], MaxX0, MaxX1, FlatArgs, NestsRenamed),
-        maplist(flatten_wam_items, NestsRenamed, FlatNestLists),
+        maplist(flatten_nest_no_repair, NestsRenamed, FlatNestLists),
         append(FlatNestLists, FlatNests),
         append(FlatArgs, FlatNests, Body),
         flatten_wam_items_(After, MaxX1, MaxX, FlatRest),
@@ -560,8 +767,15 @@ flatten_wam_items_([Item0|Rest], MaxX0, MaxX, Flat) :-
         Flat = [Item|FlatRest]
     ).
 
+%% Nested blocks: flatten structure order only; lvar repair runs once
+%% on the top-level tagged flat list.
+flatten_nest_no_repair(Nest, Flat) :-
+    max_x_used(Nest, MaxX0),
+    flatten_wam_items_(Nest, MaxX0, _MaxX, Flat).
+
 %% canonicalize_list_head(+Item0, -Item)
-%  Same '[|]'/2 / '.'/2 / './2' → get_list/put_list rule as encode.
+%  Only '[|]'/2 → get_list/put_list (modern SWI). Literal '.'/2 stays
+%  get/put_structure.
 canonicalize_list_head(get_structure(F, R), get_list(R)) :-
     functor_term(F, Name/Arity),
     is_list_functor(Name, Arity), !.
@@ -608,6 +822,8 @@ rebuild_arg_seq([A|Args], [Nest|Nests], Items) :-
     append([A|Nest], Rest, Items),
     rebuild_arg_seq(Args, Nests, Rest).
 
+is_structure_arg_instr(lv(unify, _, _, _)).
+is_structure_arg_instr(lv(set, _, _, _)).
 is_structure_arg_instr(unify_variable(_)).
 is_structure_arg_instr(unify_value(_)).
 is_structure_arg_instr(unify_constant(_)).
@@ -615,6 +831,8 @@ is_structure_arg_instr(set_variable(_)).
 is_structure_arg_instr(set_value(_)).
 is_structure_arg_instr(set_constant(_)).
 
+arg_introduces_nest(lv(unify, variable, Reg, _), Reg).
+arg_introduces_nest(lv(set, variable, Reg, _), Reg).
 arg_introduces_nest(unify_variable(Reg), Reg).
 arg_introduces_nest(set_variable(Reg), Reg).
 
@@ -667,6 +885,8 @@ rename_reg_in_items([I|Is], Old, New, [J|Js]) :-
     rename_reg_in_instr(I, Old, New, J),
     rename_reg_in_items(Is, Old, New, Js).
 
+rename_reg_in_instr(lv(Kind, Form, R, L), Old, New, lv(Kind, Form, R2, L)) :- !,
+    rename_one_reg(R, Old, New, R2).
 rename_reg_in_instr(get_structure(F, R), Old, New, get_structure(F, R2)) :- !,
     rename_one_reg(R, Old, New, R2).
 rename_reg_in_instr(put_structure(F, R), Old, New, put_structure(F, R2)) :- !,
@@ -962,12 +1182,8 @@ functor_term(Text, Name/Arity) :-
     Name = NamePart.
 
 %% is_list_functor(+Name, +Arity) is semidet.
-%  Canonical list constructors treated as get_list/put_list.
-is_list_functor(Name, 2) :-
-    (   Name == '[|]'
-    ;   Name == '.'
-    ;   Name == './2'
-    ).
+%  Modern SWI list constructor only. Literal '.'/2 is a normal structure.
+is_list_functor('[|]', 2).
 
 %% intern_functor(+Name/Arity, +Table0, -Id, -Table) is det.
 %  Ids start at 1 (slot 0 unused in functor_arity).
@@ -1220,13 +1436,14 @@ store_term_cell(A, CellAddr, HT0, Map0, Consts0, Functors0, Cap, S0,
 store_term_cell(A, _, _, _, _, _, _, _, _, _, _, _, _) :-
     domain_error(supported_query_argument, A).
 
+%% is_list_pair(+Term, -H, -T) is semidet.
+%  Prolog lists (`[H|T]` / `'[|]'(H,T)`) only — not literal '.'/2.
 is_list_pair(Term, H, T) :-
     \+ var(Term),
     (   Term = [H|T]
     ->  true
     ;   compound(Term),
-        functor(Term, F, 2),
-        ( F == '.' ; F == '[|]' ),
+        functor(Term, '[|]', 2),
         arg(1, Term, H),
         arg(2, Term, T)
     ).
