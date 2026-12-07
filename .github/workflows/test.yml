@@ -75,6 +75,10 @@ jobs:
         run: |
           swipl -q -g run_tests -t halt tests/core/test_root_metric.pl
 
+      - name: Run WAM target tests
+        run: |
+          swipl -q -g run_tests -t halt tests/test_wam_target.pl
+
       - name: Run WAM circuit target tests (Circuit IR + wam_circuit target)
         run: |
           swipl -q -g run_tests -t halt tests/test_wam_circuit_ir.pl
@@ -285,7 +289,10 @@ jobs:
         target: [scala, elixir, wat, haskell, python, go, rust, c, cpp]
     env:
       CONFORMANCE_TARGETS: ${{ matrix.target }}
-      CONFORMANCE_PROGRAMS: member,builtins
+      # Every conformance_program/2. Sampled (CONFORMANCE_SAMPLE) but not
+      # subsetted: the program filter used to ignore this variable, so
+      # this job already ran the full set.
+      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
@@ -336,7 +343,7 @@ jobs:
     timeout-minutes: 30
     env:
       CONFORMANCE_TARGETS: r,r_functions
-      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins
+      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
 
     steps:

@@ -1511,7 +1511,12 @@ WamRuntime$step <- function(program, state, instr) {
         trail_len     = length(state$trail),
         var_counter   = state$var_counter,
         call_barrier  = state$pending_call_barrier,
-        stack_len     = length(state$stack)
+        stack_len     = length(state$stack),
+        # The frame list itself, not just its length. Deallocate
+        # pops a frame while this CP is still live (a callee left
+        # a choice point, then the caller returned). Backtrack has
+        # to put that frame back; the length alone cannot.
+        env_stack     = state$stack
       )
       state$cps <- c(state$cps, list(cp))
       state$pc <- state$pc + 1L; TRUE
@@ -1530,7 +1535,8 @@ WamRuntime$step <- function(program, state, instr) {
         trail_len     = length(state$trail),
         var_counter   = state$var_counter,
         call_barrier  = state$pending_call_barrier,
-        stack_len     = length(state$stack)
+        stack_len     = length(state$stack),
+        env_stack     = state$stack
       )
       state$cps <- c(state$cps, list(cp))
       state$pc <- state$pc + 1L; TRUE
@@ -7798,7 +7804,9 @@ WamRuntime$backtrack <- function(state, min_cps = 0L) {
     state$build_stack <- cp$build_stack
     if (!is.null(cp$read_stack)) state$read_stack <- cp$read_stack
     if (!is.null(cp$call_barrier)) state$pending_call_barrier <- cp$call_barrier
-    if (!is.null(cp$stack_len) &&
+    if (!is.null(cp$env_stack)) {
+      state$stack <- cp$env_stack
+    } else if (!is.null(cp$stack_len) &&
         length(state$stack) > cp$stack_len) {
       if (cp$stack_len == 0L) state$stack <- list()
       else state$stack <- state$stack[seq_len(cp$stack_len)]
@@ -7870,7 +7878,12 @@ WamRuntime$backtrack <- function(state, min_cps = 0L) {
   # bodies attempted before it via earlier RetryMeElse hops). Without
   # this, an outer Deallocate later pops a stale frame and restores
   # the wrong cp, silently re-running post-call code.
-  if (!is.null(cp$stack_len) &&
+  # Restore the frame list captured at this CP. Truncating to
+  # stack_len only drops frames pushed later; it cannot recover a
+  # frame Deallocate already popped while the CP was still open.
+  if (!is.null(cp$env_stack)) {
+    state$stack <- cp$env_stack
+  } else if (!is.null(cp$stack_len) &&
       length(state$stack) > cp$stack_len) {
     state$stack <- state$stack[seq_len(cp$stack_len)]
   }
