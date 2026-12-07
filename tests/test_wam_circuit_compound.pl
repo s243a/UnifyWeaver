@@ -25,7 +25,8 @@
            user:wcc2_deepfx/1, user:wcc2_dot/1,
            user:wcc2_pf/1, user:wcc2_box/2, user:wcc2_entry/2,
            user:wcc2_s/1, user:wcc2_ycall/1, user:wcc2_mid_s/1,
-           user:wcc2_inner_s/1, user:wcc2_ytwo/1.
+           user:wcc2_inner_s/1, user:wcc2_ytwo/1,
+           user:wcc2_rnd_fact/1, user:wcc2_rnd_goal/1, user:wcc2_rnd_hb/2.
 
 user:wcc2_wrap(X, f(X)).
 user:wcc2_first([H|_], H).
@@ -646,6 +647,228 @@ test(ycall_y_after_call_and_two_call_nest) :-
     wam_circuit_run(C2, [_Z2], ok, Ans2),
     assertion(Ans2 == [g(f(a))]),
     assertion(wcc2_ytwo(g(f(a)))).
+
+% Nested-term parity vs SWI-Prolog.
+% CI compiles four small programs: a sibling-shared fact, a depth-4
+% nested fact, a nested term passed through a calling rule, and a
+% head/body goal that reuses one variable in both sibling subtrees.
+% CI checks the term itself on every program. Open-variable read-back
+% (=@=) runs on the sibling-shared fact. A mutated functor must fail
+% on the two facts, where get_structure rejects it on the first
+% instruction. The calling-rule cases do not repeat that circuit
+% failure: the rule builds the body before unifying, so a mismatch
+% costs the same as a success (~10s). SWI still rejects those mutants.
+% WAM_CIRCUIT_RANDOM_TERMS=1 runs the open query and the circuit
+% failure on the generated terms too. The CI step does not set it.
+%
+% Heap stays 16 and max_pdl 2. A ground query at heap 32 / code length
+% 33 was ~101s. WAM_CIRCUIT_RANDOM_TERMS=1 swaps in the seeded
+% generator and checks open on every term. The CI step does not set it.
+test(randomized_nested_term_parity) :-
+    statistics(walltime, [T0|_]),
+    (   getenv('WAM_CIRCUIT_RANDOM_TERMS', '1')
+    ->  Mode = generated, NTerms = 5,
+        generated_nested_cases(Sib, Nested, Extra, GoalTerm),
+        check_rnd_fact(Sib, yes, M1),
+        check_rnd_fact(Nested, yes, M2),
+        check_rnd_fact(Extra, yes, M3),
+        check_rnd_goal_term(GoalTerm, yes, yes, GoalM),
+        HbFail = yes,
+        Ms = [M1, M2, M3, GoalM]
+    ;   Mode = fixed, NTerms = 4,
+        fixed_nested_cases(Sib, Nested, GoalTerm),
+        check_rnd_fact(Sib, yes, M1),
+        check_rnd_fact(Nested, no, M2),
+        check_rnd_goal_term(GoalTerm, no, no, GoalM),
+        HbFail = no,
+        Ms = [M1, M2, GoalM]
+    ),
+    check_rnd_hb(HbFail, HbM),
+    sum_list([HbM|Ms], Mismatches),
+    statistics(walltime, [T1|_]),
+    Wall is T1 - T0,
+    format(user_error,
+           'randomized_nested_term_parity mode=~w terms=~w mismatches=~w wall_ms=~w~n',
+           [Mode, NTerms, Mismatches, Wall]),
+    assertion(Mismatches =:= 0).
+
+% Sibling variable, a depth-4 nested fact, and a smaller nested term
+% for the calling rule (two heap copies of the depth-4 term would
+% widen the step net).
+fixed_nested_cases(Sib, Nested, Goal) :-
+    Sib = p(f(g(Sx), h(Sx)), c),
+    Nested = p(f(g(h(a)), b), c),
+    Goal = f(g(a), b).
+
+% Seeded generator: sibling fact, two random nested facts, and the
+% first random term again as a goal argument. Not used by CI.
+generated_nested_cases(Sib, R1, R2, R1) :-
+    set_random(seed(424242)),
+    Sib = p(f(g(Sx), h(Sx)), c),
+    gen_term(4, [], 4, _, R1),
+    gen_term(4, [], 4, _, R2).
+
+check_rnd_fact(Term, Open, M) :-
+    retractall(user:wcc2_rnd_fact(_)),
+    assertz(user:wcc2_rnd_fact(Term)),
+    rnd_case_opts(Term, 1, Opts),
+    compile_predicate_to_circuit(wcc2_rnd_fact/1, Opts, C),
+    copy_term(Term, Q),
+    (   wam_circuit_run(C, [Q], ok, Ans),
+        Ans =@= [Term],
+        copy_term(Term, SWI),
+        call(user:wcc2_rnd_fact(SWI)),
+        Ans =@= [SWI],
+        (   Open == yes
+        ->  wam_circuit_run(C, [_Open], ok, AnsO),
+            AnsO =@= [Term]
+        ;   true
+        ),
+        copy_term(Term, Mut0),
+        mutate_root(Mut0, Mut),
+        wam_circuit_run(C, [Mut], fail, _),
+        \+ call(user:wcc2_rnd_fact(Mut))
+    ->  M = 0
+    ;   format(user_error, 'mismatch fact ~q~n', [Term]),
+        M = 1
+    ).
+
+% Goal argument is the nested term inside id/2. One circuit: the query
+% copy and the body structure share the heap, so Copies=2.
+check_rnd_goal_term(Term, Open, Fail, M) :-
+    retractall(user:wcc2_rnd_goal(_)),
+    assertz((user:wcc2_rnd_goal(Z) :- user:wcc2_id(Term, Z))),
+    rnd_case_opts(Term, 2, Opts),
+    compile_predicate_to_circuit(wcc2_rnd_goal/1, Opts, C),
+    copy_term(Term, Q),
+    (   wam_circuit_run(C, [Q], ok, Ans),
+        Ans =@= [Term],
+        copy_term(Term, SWI),
+        call(user:wcc2_rnd_goal(SWI)),
+        Ans =@= [SWI],
+        (   Open == yes
+        ->  wam_circuit_run(C, [_Open], ok, AnsO),
+            AnsO =@= [Term]
+        ;   true
+        ),
+        copy_term(Term, Mut0),
+        mutate_root(Mut0, Mut),
+        (   Fail == yes
+        ->  wam_circuit_run(C, [Mut], fail, _)
+        ;   true
+        ),
+        \+ call(user:wcc2_rnd_goal(Mut))
+    ->  M = 0
+    ;   format(user_error, 'mismatch goal ~q~n', [Term]),
+        M = 1
+    ).
+
+% Same variable in both sibling subtrees, and across the head/body call.
+% The failing query is a different functor, not a second full copy of
+% the structure: two copies of this term push the heap into the slow
+% circuit size this test is avoiding.
+check_rnd_hb(Fail, M) :-
+    retractall(user:wcc2_rnd_hb(_, _)),
+    assertz((user:wcc2_rnd_hb(X, Z) :-
+                 user:wcc2_id(f(g(X), h(X)), Z))),
+    Body = f(g(_), h(_)),
+    rnd_case_opts(Body, 1, Opts),
+    compile_predicate_to_circuit(wcc2_rnd_hb/2, Opts, C),
+    (           wam_circuit_run(C, [a, _Z], ok, AnsG),
+        AnsG == [a, f(g(a), h(a))],
+        wcc2_rnd_hb(a, f(g(a), h(a))),
+        (wcc2_rnd_hb(X2, Z2), Z2 =@= f(g(X2), h(X2))),
+        (   Fail == yes
+        ->  wam_circuit_run(C, [a, c], fail, _)
+        ;   true
+        ),
+        \+ wcc2_rnd_hb(a, c)
+    ->  M = 0
+    ;   format(user_error, 'mismatch head/body~n', []),
+        M = 1
+    ).
+
+% Floor at 16 cells / PDL 2. Wider heaps make every instruction re-walk
+% a larger unrolled step net (see the ~101s / 33-instruction query).
+rnd_case_opts(Term, Copies, Opts) :-
+    rnd_write_cells(Term, 0, Cells0),
+    Need is (Cells0 + 1) * Copies + 4,
+    H is max(16, Need),
+    Opts = [heap_size(H), deref_k(4), max_env(4), max_pdl(2),
+            max_functors(8), max_steps(64)].
+
+rnd_write_cells(A, N0, N) :- var(A), !, N is N0 + 1.
+rnd_write_cells(A, N, N) :- atomic(A), !.
+rnd_write_cells([H|T], N0, N) :- !,
+    N1 is N0 + 2,
+    rnd_write_cells(H, N1, N2),
+    rnd_write_cells(T, N2, N).
+rnd_write_cells(A, N0, N) :-
+    compound(A), !,
+    functor(A, _, Arity),
+    N1 is N0 + 1 + Arity,
+    rnd_write_args(1, Arity, A, N1, N).
+
+rnd_write_args(I, Arity, _, N, N) :- I > Arity, !.
+rnd_write_args(I, Arity, T, N0, N) :-
+    arg(I, T, A),
+    rnd_write_cells(A, N0, N1),
+    I1 is I + 1,
+    rnd_write_args(I1, Arity, T, N1, N).
+
+rnd_fun(F) :-
+    N is random(4),
+    nth0(N, [f, g, h, p], F).
+
+rnd_leaf(Vars, Term) :-
+    (   Vars \== [], random(3) =:= 0
+    ->  length(Vars, L), I is random(L), nth0(I, Vars, Term)
+    ;   N is random(4), nth0(N, [a, b, c, d], Term)
+    ).
+
+gen_term(D, Vars, B0, B, Term) :-
+    (   (D =< 0 ; B0 =< 0)
+    ->  rnd_leaf(Vars, Term), B = B0
+    ;   random(5) =:= 0
+    ->  rnd_leaf(Vars, Term), B = B0
+    ;   Arity is random(4),
+        rnd_fun(F),
+        B1 is B0 - 1, D1 is D - 1,
+        gen_args(Arity, D1, Vars, B1, B, Args),
+        plant_sibling_var(Args, Args1),
+        Term =.. [F|Args1]
+    ).
+
+gen_args(0, _, _, B, B, []) :- !.
+gen_args(N, D, Vars, B0, B, [A|As]) :-
+    N > 0,
+    gen_term(D, Vars, B0, B1, A),
+    N1 is N - 1,
+    gen_args(N1, D, Vars, B1, B, As).
+
+plant_sibling_var([A, B|Rest], [A2, B2|Rest]) :-
+    random(2) =:= 0, !,
+    plant_one_var(A, A2, V),
+    plant_one_var(B, B2, V).
+plant_sibling_var(Args, Args).
+
+plant_one_var(T, V, V) :- (var(T) ; atomic(T)), !.
+plant_one_var(T, T2, V) :-
+    T =.. [F, A|As],
+    (   As == []
+    ->  plant_one_var(A, A2, V), T2 =.. [F, A2]
+    ;   random(2) =:= 0
+    ->  plant_one_var(A, A2, V), T2 =.. [F, A2|As]
+    ;   As = [B|More],
+        plant_one_var(B, B2, V), T2 =.. [F, A, B2|More]
+    ).
+
+mutate_root(Term, Mut) :-
+    compound(Term), !,
+    Term =.. [F|Args],
+    (F == zzmut -> F2 = zznxt ; F2 = zzmut),
+    Mut =.. [F2|Args].
+mutate_root(Term, zzmut(Term)).
 
 test(absorbing_halt_and_inactive_compound) :-
     small_opts(Opts),
