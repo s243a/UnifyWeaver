@@ -83,6 +83,77 @@ small_opts(Opts) :-
     Opts = [heap_size(16), deref_k(4), max_env(4), max_pdl(4),
             max_functors(8), max_steps(64)].
 
+% Heap, PDL and step budget from the term, not the suite defaults.
+% Copies=2 is the query structure plus the one the clause builds
+% (heap = 2 * term cells + margin). A fact matches the query in place,
+% so Copies=1. PDL is term depth + 1.
+sized_term_opts(Term, Copies, Opts) :-
+    sized_terms_opts([Term], Copies, Opts).
+
+sized_terms_opts(Terms, Copies, Opts) :-
+    maplist(term_cells, Terms, CellsL),
+    maplist(term_depth, Terms, DepthL),
+    max_list(CellsL, Cells),
+    max_list(DepthL, Depth),
+    Heap is Cells * Copies + 4,
+    Pdl is Depth + 1,
+    Steps is Cells * 4 + 32,
+    Opts = [heap_size(Heap), deref_k(4), max_env(4), max_pdl(Pdl),
+            max_functors(8), max_steps(Steps)].
+
+term_cells(Term, Cells) :-
+    write_cells(Term, 0, Extra),
+    Cells is Extra + 1.
+
+% A variable or atom is written into a cell the caller already counted.
+write_cells(A, N, N) :- (var(A) ; atomic(A)), !.
+write_cells([H|T], N0, N) :- !,
+    N1 is N0 + 2,
+    write_cells(H, N1, N2),
+    write_cells(T, N2, N).
+write_cells(A, N0, N) :-
+    compound(A), !,
+    functor(A, _, Arity),
+    N1 is N0 + 1 + Arity,
+    write_args(1, Arity, A, N1, N).
+
+write_args(I, Arity, _, N, N) :- I > Arity, !.
+write_args(I, Arity, T, N0, N) :-
+    arg(I, T, A),
+    write_cells(A, N0, N1),
+    I1 is I + 1,
+    write_args(I1, Arity, T, N1, N).
+
+term_depth(T, 0) :- (var(T) ; atomic(T)), !.
+term_depth([H|T], D) :- !,
+    term_depth(H, DH),
+    term_depth(T, DT),
+    D is max(DH, DT) + 1.
+term_depth(T, D) :-
+    compound(T), !,
+    functor(T, _, N),
+    depth_args(1, N, T, 0, M),
+    D is M + 1.
+
+depth_args(I, N, _, M, M) :- I > N, !.
+depth_args(I, N, T, M0, M) :-
+    arg(I, T, A),
+    term_depth(A, DA),
+    M1 is max(M0, DA),
+    I1 is I + 1,
+    depth_args(I1, N, T, M1, M).
+
+case_wall(Label, Opts, Goal) :-
+    statistics(walltime, [T0|_]),
+    call(Goal),
+    statistics(walltime, [T1|_]),
+    Ms is T1 - T0,
+    memberchk(heap_size(H), Opts),
+    memberchk(max_pdl(P), Opts),
+    memberchk(max_steps(S), Opts),
+    format(user_error, 'case ~w wall_ms=~w heap=~w pdl=~w steps=~w~n',
+           [Label, Ms, H, P, S]).
+
 same_text(A, B) :-
     (atom(A) ; string(A)), (atom(B) ; string(B)), !,
     atom_string(A, SA), atom_string(B, SB), SA == SB.
@@ -610,43 +681,52 @@ states_equal_compound(A, B) :-
            )).
 
 test(pf_nested_sibling_accept_c_reject_h) :-
-    cmp_opts(Opts),
-    compile_predicate_to_circuit(wcc2_pf/1, Opts, C),
     Good = p(f(g(a), h(b)), c),
     Bad = p(f(g(a), h(b)), h(b)),
-    wam_circuit_run(C, [Good], ok, AnsG),
-    assertion(AnsG == [Good]),
-    assertion(wcc2_pf(Good)),
-    wam_circuit_run(C, [Bad], fail, _),
-    assertion(\+ wcc2_pf(Bad)),
-    wam_circuit_run(C, [_T], ok, AnsO),
-    assertion(AnsO =@= [Good]),
-    assertion((wcc2_pf(T), T =@= Good)).
+    sized_terms_opts([Good, Bad], 1, Opts),
+    case_wall(pf_nested_sibling, Opts, (
+        compile_predicate_to_circuit(wcc2_pf/1, Opts, C),
+        wam_circuit_run(C, [Good], ok, AnsG),
+        assertion(AnsG == [Good]),
+        assertion(wcc2_pf(Good)),
+        wam_circuit_run(C, [Bad], fail, _),
+        assertion(\+ wcc2_pf(Bad)),
+        wam_circuit_run(C, [_T], ok, AnsO),
+        assertion(AnsO =@= [Good]),
+        assertion((wcc2_pf(T), T =@= Good))
+    )).
 
 test(entry_head_body_share) :-
-    cmp_opts(Opts),
-    compile_predicate_to_circuit(wcc2_entry/2, Opts, C),
-    wam_circuit_run(C, [a, _Z], ok, AnsG),
-    assertion(AnsG == [a, pair(a, a)]),
-    assertion(wcc2_entry(a, pair(a, a))),
-    wam_circuit_run(C, [_X, _Z2], ok, AnsO),
-    assertion(AnsO =@= [X, pair(X, X)]),
-    assertion((wcc2_entry(X2, Z2), Z2 =@= pair(X2, X2))),
-    wam_circuit_run(C, [a, pair(a, b)], fail, _),
-    assertion(\+ wcc2_entry(a, pair(a, b))),
-    wam_circuit_run(C, [a, pair(b, b)], fail, _),
-    assertion(\+ wcc2_entry(a, pair(b, b))).
+    sized_terms_opts([pair(a, a), pair(a, b), pair(b, b)], 2, Opts),
+    case_wall(entry_head_body, Opts, (
+        compile_predicate_to_circuit(wcc2_entry/2, Opts, C),
+        wam_circuit_run(C, [a, _Z], ok, AnsG),
+        assertion(AnsG == [a, pair(a, a)]),
+        assertion(wcc2_entry(a, pair(a, a))),
+        wam_circuit_run(C, [_X, _Z2], ok, AnsO),
+        assertion(AnsO =@= [X, pair(X, X)]),
+        assertion((wcc2_entry(X2, Z2), Z2 =@= pair(X2, X2))),
+        wam_circuit_run(C, [a, pair(a, b)], fail, _),
+        assertion(\+ wcc2_entry(a, pair(a, b))),
+        wam_circuit_run(C, [a, pair(b, b)], fail, _),
+        assertion(\+ wcc2_entry(a, pair(b, b)))
+    )).
 
 test(ycall_y_after_call_and_two_call_nest) :-
-    cmp_opts(Opts),
-    compile_predicate_to_circuit(wcc2_ycall/1, Opts, C1),
-    wam_circuit_run(C1, [_Z], ok, Ans1),
-    assertion(Ans1 == [f(a)]),
-    assertion(wcc2_ycall(f(a))),
-    compile_predicate_to_circuit(wcc2_ytwo/1, Opts, C2),
-    wam_circuit_run(C2, [_Z2], ok, Ans2),
-    assertion(Ans2 == [g(f(a))]),
-    assertion(wcc2_ytwo(g(f(a)))).
+    sized_term_opts(f(a), 2, Opts1),
+    case_wall(ycall, Opts1, (
+        compile_predicate_to_circuit(wcc2_ycall/1, Opts1, C1),
+        wam_circuit_run(C1, [_Z], ok, Ans1),
+        assertion(Ans1 == [f(a)]),
+        assertion(wcc2_ycall(f(a)))
+    )),
+    sized_term_opts(g(f(a)), 2, Opts2),
+    case_wall(ytwo, Opts2, (
+        compile_predicate_to_circuit(wcc2_ytwo/1, Opts2, C2),
+        wam_circuit_run(C2, [_Z2], ok, Ans2),
+        assertion(Ans2 == [g(f(a))]),
+        assertion(wcc2_ytwo(g(f(a))))
+    )).
 
 % Nested-term parity vs SWI-Prolog.
 % CI compiles four small programs: a sibling-shared fact, a depth-4
@@ -661,9 +741,6 @@ test(ycall_y_after_call_and_two_call_nest) :-
 % WAM_CIRCUIT_RANDOM_TERMS=1 runs the open query and the circuit
 % failure on the generated terms too. The CI step does not set it.
 %
-% Heap stays 16 and max_pdl 2. A ground query at heap 32 / code length
-% 33 was ~101s. WAM_CIRCUIT_RANDOM_TERMS=1 swaps in the seeded
-% generator and checks open on every term. The CI step does not set it.
 test(randomized_nested_term_parity) :-
     statistics(walltime, [T0|_]),
     (   getenv('WAM_CIRCUIT_RANDOM_TERMS', '1')
@@ -709,9 +786,10 @@ generated_nested_cases(Sib, R1, R2, R1) :-
     gen_term(4, [], 4, _, R2).
 
 check_rnd_fact(Term, Open, M) :-
+    statistics(walltime, [T0|_]),
     retractall(user:wcc2_rnd_fact(_)),
     assertz(user:wcc2_rnd_fact(Term)),
-    rnd_case_opts(Term, 1, Opts),
+    sized_term_opts(Term, 1, Opts),
     compile_predicate_to_circuit(wcc2_rnd_fact/1, Opts, C),
     copy_term(Term, Q),
     (   wam_circuit_run(C, [Q], ok, Ans),
@@ -731,14 +809,21 @@ check_rnd_fact(Term, Open, M) :-
     ->  M = 0
     ;   format(user_error, 'mismatch fact ~q~n', [Term]),
         M = 1
-    ).
+    ),
+    statistics(walltime, [T1|_]),
+    Ms is T1 - T0,
+    memberchk(heap_size(H), Opts),
+    memberchk(max_pdl(P), Opts),
+    format(user_error, 'case rnd_fact wall_ms=~w heap=~w pdl=~w ~q~n',
+           [Ms, H, P, Term]).
 
 % Goal argument is the nested term inside id/2. One circuit: the query
 % copy and the body structure share the heap, so Copies=2.
 check_rnd_goal_term(Term, Open, Fail, M) :-
+    statistics(walltime, [T0|_]),
     retractall(user:wcc2_rnd_goal(_)),
     assertz((user:wcc2_rnd_goal(Z) :- user:wcc2_id(Term, Z))),
-    rnd_case_opts(Term, 2, Opts),
+    sized_term_opts(Term, 2, Opts),
     compile_predicate_to_circuit(wcc2_rnd_goal/1, Opts, C),
     copy_term(Term, Q),
     (   wam_circuit_run(C, [Q], ok, Ans),
@@ -761,20 +846,27 @@ check_rnd_goal_term(Term, Open, Fail, M) :-
     ->  M = 0
     ;   format(user_error, 'mismatch goal ~q~n', [Term]),
         M = 1
-    ).
+    ),
+    statistics(walltime, [T1|_]),
+    Ms is T1 - T0,
+    memberchk(heap_size(H), Opts),
+    memberchk(max_pdl(P), Opts),
+    format(user_error, 'case rnd_goal wall_ms=~w heap=~w pdl=~w ~q~n',
+           [Ms, H, P, Term]).
 
 % Same variable in both sibling subtrees, and across the head/body call.
 % The failing query is a different functor, not a second full copy of
 % the structure: two copies of this term push the heap into the slow
 % circuit size this test is avoiding.
 check_rnd_hb(Fail, M) :-
+    statistics(walltime, [T0|_]),
     retractall(user:wcc2_rnd_hb(_, _)),
     assertz((user:wcc2_rnd_hb(X, Z) :-
                  user:wcc2_id(f(g(X), h(X)), Z))),
     Body = f(g(_), h(_)),
-    rnd_case_opts(Body, 1, Opts),
+    sized_term_opts(Body, 2, Opts),
     compile_predicate_to_circuit(wcc2_rnd_hb/2, Opts, C),
-    (           wam_circuit_run(C, [a, _Z], ok, AnsG),
+    (   wam_circuit_run(C, [a, _Z], ok, AnsG),
         AnsG == [a, f(g(a), h(a))],
         wcc2_rnd_hb(a, f(g(a), h(a))),
         (wcc2_rnd_hb(X2, Z2), Z2 =@= f(g(X2), h(X2))),
@@ -786,35 +878,13 @@ check_rnd_hb(Fail, M) :-
     ->  M = 0
     ;   format(user_error, 'mismatch head/body~n', []),
         M = 1
-    ).
-
-% Floor at 16 cells / PDL 2. Wider heaps make every instruction re-walk
-% a larger unrolled step net (see the ~101s / 33-instruction query).
-rnd_case_opts(Term, Copies, Opts) :-
-    rnd_write_cells(Term, 0, Cells0),
-    Need is (Cells0 + 1) * Copies + 4,
-    H is max(16, Need),
-    Opts = [heap_size(H), deref_k(4), max_env(4), max_pdl(2),
-            max_functors(8), max_steps(64)].
-
-rnd_write_cells(A, N0, N) :- var(A), !, N is N0 + 1.
-rnd_write_cells(A, N, N) :- atomic(A), !.
-rnd_write_cells([H|T], N0, N) :- !,
-    N1 is N0 + 2,
-    rnd_write_cells(H, N1, N2),
-    rnd_write_cells(T, N2, N).
-rnd_write_cells(A, N0, N) :-
-    compound(A), !,
-    functor(A, _, Arity),
-    N1 is N0 + 1 + Arity,
-    rnd_write_args(1, Arity, A, N1, N).
-
-rnd_write_args(I, Arity, _, N, N) :- I > Arity, !.
-rnd_write_args(I, Arity, T, N0, N) :-
-    arg(I, T, A),
-    rnd_write_cells(A, N0, N1),
-    I1 is I + 1,
-    rnd_write_args(I1, Arity, T, N1, N).
+    ),
+    statistics(walltime, [T1|_]),
+    Ms is T1 - T0,
+    memberchk(heap_size(H), Opts),
+    memberchk(max_pdl(P), Opts),
+    format(user_error, 'case rnd_head_body wall_ms=~w heap=~w pdl=~w~n',
+           [Ms, H, P]).
 
 rnd_fun(F) :-
     N is random(4),
