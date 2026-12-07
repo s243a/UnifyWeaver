@@ -192,6 +192,42 @@ user:crepeat(X) :- T = p(_, _), user:csame(T, X), T == p(X, X).
 user:cnil_tail([_|T], T).
 user:cone(X, [X|[]]).
 
+% --- redo_frame — restore a callee frame on backtrack after Deallocate.
+%     rb_c / rb_a / rb_b call rb_pick/1, which pushes a choice point,
+%     then return and Deallocate their own frame before the caller
+%     rejects the first solution. Retrying rb_pick must put that frame
+%     back: the continuation still belongs to the callee. Recording
+%     only the stack length at TryMeElse cannot. Deallocate already
+%     popped the frame, the stack is shorter than that length, and
+%     truncation is a no-op, so the continuation runs against the
+%     caller's frame.
+%
+%     Three shapes, each succeeds only on the second solution of
+%     rb_pick/1:
+%       rb_c — plain continuation (rb_id/2) after the choice point
+%       rb_a — if-then-else whose branches bind Z directly
+%       rb_b — the same if-then-else, but each branch calls rb_id/2
+%     rb_id/2 is local to this program. A later shared-compiler change
+%     adds branch_id/2; this fixture does not use that name.
+:- dynamic user:rb_pick/1.
+:- dynamic user:rb_id/2.
+:- dynamic user:rb_c/1.
+:- dynamic user:rb_c_ok/1.
+:- dynamic user:rb_a/1.
+:- dynamic user:rb_a_ok/1.
+:- dynamic user:rb_b/1.
+:- dynamic user:rb_b_ok/1.
+user:rb_pick(then).
+user:rb_pick(else).
+user:rb_id(X, X).
+user:rb_c(Z) :- user:rb_pick(A), user:rb_id(A, Z).
+user:rb_c_ok(_) :- user:rb_c(Z), Z = else.
+user:rb_a(Z) :- user:rb_pick(A), (A = then -> Z = p ; Z = q).
+user:rb_a_ok(_) :- user:rb_a(Z), Z = q.
+user:rb_b(Z) :- user:rb_pick(A),
+                (A = then -> user:rb_id(p, Z) ; user:rb_id(q, Z)).
+user:rb_b_ok(_) :- user:rb_b(Z), Z = q.
+
 % ============================================================
 % Fixture registry
 % ============================================================
@@ -207,6 +243,11 @@ conformance_program(nested,    [user:cnest/2, user:ctail/3, user:ckind/2]).
 conformance_program(buildnest, [user:cbuild_one/2, user:cbuild_chk/1]).
 conformance_program(repeatvar, [user:csame/2, user:crepeat/1]).
 conformance_program(emptylist, [user:cnil_tail/2, user:cone/2]).
+conformance_program(redo_frame,
+                    [ user:rb_pick/1, user:rb_id/2,
+                      user:rb_c/1, user:rb_c_ok/1,
+                      user:rb_a/1, user:rb_a_ok/1,
+                      user:rb_b/1, user:rb_b_ok/1 ]).
 
 % member/2 — the regression that motivated the harness; the preferred
 % cheap everyday case (set operation, first-arg indexing, backtracking).
@@ -287,3 +328,9 @@ conformance_query(emptylist, 'cnil_tail/2', [[a,b], [b]], true).
 conformance_query(emptylist, 'cnil_tail/2', [[a],   [b]], false).
 conformance_query(emptylist, 'cone/2',      [a, [a]],     true).
 conformance_query(emptylist, 'cone/2',      [a, [a,b]],   false).
+
+% redo_frame — second solution of rb_pick/1, after rb_c / rb_a / rb_b
+% has deallocated. Each query is true only when that frame is restored.
+conformance_query(redo_frame, 'rb_c_ok/1', [x], true).
+conformance_query(redo_frame, 'rb_a_ok/1', [x], true).
+conformance_query(redo_frame, 'rb_b_ok/1', [x], true).

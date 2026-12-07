@@ -336,7 +336,7 @@ jobs:
     timeout-minutes: 30
     env:
       CONFORMANCE_TARGETS: r,r_functions
-      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins
+      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,redo_frame
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
 
     steps:
