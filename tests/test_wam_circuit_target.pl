@@ -290,4 +290,62 @@ test(tricky_atoms_parity_with_prolog) :-
            ( compile_predicate_to_circuit(Name/1, [], C),
              forall(arg_pattern(1, Pool, Args), parity_case(Name, C, Args)) )).
 
+% Every supported instruction has one instr_effects/2 entry. Adding a
+% supported instruction without that entry fails this test.
+def_use_sample(get_constant/2, get_constant("a", "A1")).
+def_use_sample(get_variable/2, get_variable("X1", "A1")).
+def_use_sample(get_value/2, get_value("X1", "A1")).
+def_use_sample(put_variable/2, put_variable("X1", "A1")).
+def_use_sample(put_value/2, put_value("X1", "A1")).
+def_use_sample(put_constant/2, put_constant("a", "A1")).
+def_use_sample(put_unsafe_value/2, put_unsafe_value("Y1", "A1")).
+def_use_sample(unify_value/1, unify_value("X1")).
+def_use_sample(proceed/0, proceed).
+def_use_sample(call/2, call("p/2", "2")).
+def_use_sample(execute/1, execute("p/1")).
+def_use_sample(allocate/0, allocate).
+def_use_sample(deallocate/0, deallocate).
+def_use_sample(get_structure/2, get_structure("f/1", "A1")).
+def_use_sample(get_list/1, get_list("A1")).
+def_use_sample(put_structure/2, put_structure("f/1", "X1")).
+def_use_sample(put_list/1, put_list("X1")).
+def_use_sample(unify_variable/1, unify_variable("X1")).
+def_use_sample(unify_constant/1, unify_constant("a")).
+def_use_sample(set_variable/1, set_variable("X1")).
+def_use_sample(set_value/1, set_value("X1")).
+def_use_sample(set_constant/1, set_constant("a")).
+def_use_sample(label/1, label("p/1")).
+
+test(def_use_covers_supported_instructions) :-
+    findall(N/A, wam_circuit_supported_instruction(N/A), Sup0),
+    sort(Sup0, Sup),
+    findall(N/A, (def_use_sample(N/A, _), N/A \== label/1), Listed0),
+    sort(Listed0, Listed),
+    assertion(Sup == Listed),
+    forall(def_use_sample(_, Instr),
+           ( wam_circuit_target:instr_effects(Instr, Eff),
+             assertion(is_list(Eff)) )),
+    forall(clause(wam_circuit_target:supported_item(Head), _),
+           ( functor(Head, F, A),
+             (   F/A == label/1
+             ->  true
+             ;   assertion(memberchk(F/A, Sup))
+             ) )),
+    assertion(wam_circuit_target:instr_effects(
+                  put_structure("f/1", "X1"),
+                  [read(1, "X1"), write(1, "X1")])),
+    assertion(wam_circuit_target:instr_effects(
+                  put_list("A2"), [write(1, "A2")])),
+    assertion(wam_circuit_target:instr_effects(
+                  get_structure("f/1", "A1"), [read(1, "A1")])),
+    assertion(wam_circuit_target:instr_effects(
+                  get_list("X1"), [read(1, "X1")])),
+    assertion(wam_circuit_target:instr_effects(
+                  call("p/2", "2"), [read_call_args(2), clobber_xa])),
+    assertion(wam_circuit_target:instr_effects(
+                  execute("p/2"), [read_call_args(2), clobber_xa])),
+    assertion(wam_circuit_target:instr_effects(allocate, [frame(1)])),
+    assertion(wam_circuit_target:instr_effects(deallocate, [frame(-1)])),
+    assertion(wam_circuit_target:instr_effects(proceed, [])).
+
 :- end_tests(wam_circuit_target).

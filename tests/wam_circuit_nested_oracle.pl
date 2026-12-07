@@ -15,7 +15,8 @@
 % not clear X or A. A Y operand is valid only while a frame is live
 % (after allocate, before deallocate); otherwise oracle_run/4 raises.
 % X02 and X2 are one register, via the encoder's register_bank_index/3.
-% call of wcc2_ofuzz_any/1 leaves the caller's registers unchanged.
+% call and execute of a defined user predicate read A1..AN and unify
+% them with that predicate. execute does not return to the caller.
 
 :- module(wam_circuit_nested_oracle, [
     oracle_run/4   % +Items, +Query, -Status, -Answer
@@ -55,6 +56,9 @@ read_args(I, N, S, [A|As]) :-
 
 run_items([], S, S) :- !.
 run_items([proceed|_], S, S) :- !.
+run_items([execute(Tok)|_], S0, S) :- !,
+    require_y_live(execute(Tok), S0),
+    run_callee(Tok, S0, S).
 run_items([Instr|Rest], S0, S) :-
     require_y_live(Instr, S0),
     step(Instr, S0, S1),
@@ -150,13 +154,8 @@ step(get_constant(Text, Reg), S0, S) :- !,
 step(put_constant(Text, Reg), S0, S) :- !,
     wam_circuit_target:constant_term(Text, Const),
     reg_put(S0, Reg, Const, S).
-step(call(Tok, _), S, S) :- !,
-    (   any_call(Tok)
-    ->  true
-    ;   throw(error(oracle_unsupported(call(Tok)),
-                    context(wam_circuit_nested_oracle:step/3,
-                            'only wcc2_ofuzz_any/1 is interpreted')))
-    ).
+step(call(Tok, _), S0, S) :- !,
+    run_callee(Tok, S0, S).
 step(Instr, _, _) :-
     throw(error(oracle_unsupported(Instr),
                 context(wam_circuit_nested_oracle:step/3,
@@ -245,11 +244,23 @@ y_operand(Instr, Reg) :-
     wam_circuit_target:register_bank_index(Reg, y, _),
     !.
 
-any_call(Tok) :-
-    (   string(Tok) -> atom_string(A, Tok)
-    ;   atom(Tok) -> A = Tok
-    ),
-    A == 'wcc2_ofuzz_any/1'.
+%% run_callee(+Tok, +S0, -S) is det.
+%  Read A1..AN and unify them with the user predicate named by Tok.
+%  The argument terms are the register cells, so a successful fact
+%  binds those cells in place. A failing fact is oracle_fail.
+run_callee(Tok, S0, S) :-
+    wam_circuit_target:pred_token(Tok, Name/Arity),
+    (   current_predicate(user:Name/Arity)
+    ->  read_args(0, Arity, S0, Args),
+        Goal =.. [Name|Args],
+        (   catch(call(user:Goal), _, fail)
+        ->  S = S0
+        ;   throw(oracle_fail)
+        )
+    ;   throw(error(oracle_unsupported(call(Tok)),
+                    context(wam_circuit_nested_oracle:run_callee/3,
+                            'callee is not a defined user predicate')))
+    ).
 
 reg_put(s(M, W, R, Regs, D), Key0, Val, s(M, W, R, Regs1, D)) :-
     reg_key(Key0, Key),

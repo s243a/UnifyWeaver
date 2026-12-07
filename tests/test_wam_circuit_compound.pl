@@ -30,11 +30,19 @@
            user:wcc2_rnd_fact/1, user:wcc2_rnd_goal/1, user:wcc2_rnd_hb/2,
            user:wcc2_probe/2, user:wcc2_probe_deep/2,
            user:wcc2_probe_dealloc/2,
+           user:wcc2_needc/2, user:wcc2_argcall/1, user:wcc2_argexec/1,
            user:wcc2_ofuzz_any/1.
 
 % Callee for hand-written Y-across-call fuzz clauses. One clause, so the
-% circuit accepts it. The body does not touch the caller's Y frame.
-user:wcc2_ofuzz_any(_).
+% circuit accepts it. The argument is required to be c: a callee that
+% ignores its argument would not catch a flatten that swapped registers.
+user:wcc2_ofuzz_any(c).
+
+% Second argument must be c. Argument-register probes pass the inner
+% f-argument in A1 and the outer p-argument in A2.
+user:wcc2_needc(_, c).
+user:wcc2_argcall(p(f(X), Y)) :- user:wcc2_needc(X, Y).
+user:wcc2_argexec(p(f(X), Y)) :- user:wcc2_needc(X, Y).
 
 user:wcc2_wrap(X, f(X)).
 user:wcc2_first([H|_], H).
@@ -920,6 +928,97 @@ test(probe_x_survives_deallocate) :-
         assertion(\+ wcc2_probe_dealloc(Bad, a))
     )).
 
+% Dot's argument-register probes. The callee requires c in its second
+% argument. Original order puts the inner f-argument in A1 and the outer
+% p-argument in A2, then calls. SWI accepts p(f(a), c) and rejects
+% p(f(c), a). The execute list is the tail-call form of the same setup.
+arg_call_items(Items) :-
+    Items = [
+        allocate,
+        get_structure("p/2", "A1"),
+        unify_variable("X1"),
+        get_structure("f/1", "X1"),
+        unify_variable("X2"),
+        unify_variable("X3"),
+        put_value("X2", "A1"),
+        put_value("X3", "A2"),
+        call("wcc2_needc/2", "2"),
+        deallocate,
+        proceed
+    ].
+
+arg_exec_items(Items) :-
+    Items = [
+        allocate,
+        get_structure("p/2", "A1"),
+        unify_variable("X1"),
+        get_structure("f/1", "X1"),
+        unify_variable("X2"),
+        unify_variable("X3"),
+        put_value("X2", "A1"),
+        put_value("X3", "A2"),
+        deallocate,
+        execute("wcc2_needc/2")
+    ].
+
+arg_probe_opts(Opts) :-
+    Good = p(f(a), c),
+    Bad = p(f(c), a),
+    sized_terms_opts([Good, Bad], 1, Opts0),
+    open_write_opts(p(f(_), _), Opts0, Opts1),
+    memberchk(max_steps(S0), Opts1),
+    S is max(S0, 1024),
+    selectchk(max_steps(S0), Opts1, max_steps(S), Opts).
+
+test(probe_call_reads_arguments) :-
+    arg_call_items(Items),
+    arg_probe_opts(Opts),
+    Good = p(f(a), c),
+    Bad = p(f(c), a),
+    case_wall(probe_call_reads_arguments, Opts, (
+        compile_wam_items_to_circuit(wcc2_argcall/1, Items, Opts, C),
+        wam_circuit_run(C, [Good], ok, AnsOk),
+        assertion(AnsOk == [Good]),
+        assertion(wcc2_argcall(Good)),
+        wam_circuit_run(C, [Bad], fail, _),
+        assertion(\+ wcc2_argcall(Bad)),
+        wam_circuit_run(C, [p(f(_), _)], ok, AnsO),
+        assertion(AnsO =@= [p(f(_), c)])
+    )).
+
+test(probe_execute_reads_arguments) :-
+    arg_exec_items(Items),
+    arg_probe_opts(Opts),
+    Good = p(f(a), c),
+    Bad = p(f(c), a),
+    case_wall(probe_execute_reads_arguments, Opts, (
+        compile_wam_items_to_circuit(wcc2_argexec/1, Items, Opts, C),
+        wam_circuit_run(C, [Good], ok, AnsOk),
+        assertion(AnsOk == [Good]),
+        assertion(wcc2_argexec(Good)),
+        wam_circuit_run(C, [Bad], fail, _),
+        assertion(\+ wcc2_argexec(Bad)),
+        wam_circuit_run(C, [p(f(_), _)], ok, AnsO),
+        assertion(AnsO =@= [p(f(_), c)])
+    )).
+
+% Flatten moves the nested put_structure(f/1, A2) past the later
+% set_variable(A2), so the call's read of A2 sees a different write.
+% Argument registers are not renamed.
+test(call_arg_writer_reorder_rejected,
+     [throws(error(wam_circuit_unsupported(
+                       execute("wcc2_needc/2"), "A2"), _))]) :-
+    compile_wam_items_to_circuit(wcc2_arg_reorder/1,
+        [put_structure("p/2", "X1"),
+         set_variable("A2"),
+         put_structure("f/1", "A2"),
+         set_constant("a"),
+         set_variable("A2"),
+         put_value("X1", "A1"),
+         execute("wcc2_needc/2")],
+        [heap_size(8), deref_k(2), max_env(2), max_pdl(2), max_steps(32)],
+        _).
+
 % Dot's probe with every X2 turned into Y1, inside allocate/deallocate.
 % Y is a clause slot, not an X temporary: flattening must not rename it.
 % The deferred unify_value(Y1) would see the later write of Y1, so this
@@ -1395,7 +1494,7 @@ ofuzz_compile_error(Err, compile_error(Err)).
 % completed answer.
 ofuzz_step_floor(Opts0, Opts) :-
     memberchk(max_steps(S0), Opts0),
-    S is max(S0, 256),
+    S is max(S0, 1024),
     (   S =:= S0
     ->  Opts = Opts0
     ;   selectchk(max_steps(S0), Opts0, max_steps(S), Opts)
@@ -1574,7 +1673,7 @@ fuzz_items(list, Items, 1) :-
         proceed
     ].
 fuzz_items(gen(N), Items, Arity) :-
-    Shape is N mod 12,
+    Shape is N mod 14,
     gen_shape(Shape, Items, Arity).
 
 gen_shape(0, Items, Arity) :- fuzz_items(nest, Items, Arity).
@@ -1589,6 +1688,8 @@ gen_shape(8, Items, Arity) :- y_inside_frame(Items, Arity).
 gen_shape(9, Items, Arity) :- fuzz_items(ypair, Items, Arity).
 gen_shape(10, Items, Arity) :- y_before_allocate(Items, Arity).
 gen_shape(11, Items, Arity) :- y_around_call(Items, Arity).
+gen_shape(12, Items, Arity) :- put_nest_call(Items, Arity).
+gen_shape(13, Items, Arity) :- put_nest_exec(Items, Arity).
 
 % p(f(g(...(c)))) in original order, one X reused at every level.
 deep_nest(Depth, Items, 1) :-
@@ -1632,7 +1733,95 @@ y_before_allocate(Items, 2) :-
         proceed
     ].
 
+% Nested put_structure builds both callee arguments. Slots a1 and a2
+% nest into an X register (bind-through) and put the outer structure in
+% an A register. Slot an nests into an A register: the inner
+% put_structure writes A2, and that write is the one the call reads.
+% Every fact pins a constant or a ground structure in each argument.
+% The query variable is placed in the argument the fact unifies with
+% Outer, so an open query succeeds and a wrong constant fails.
+put_nest_call(Items, 1) :-
+    put_nest_goal(call, Items).
+
+put_nest_exec(Items, 1) :-
+    put_nest_goal(execute, Items).
+
+put_nest_goal(Kind, Items) :-
+    random_member(Outer, [a, b, c, d]),
+    random_member(Inner, [a, b, c, d]),
+    random_member(F, [f, g, h]),
+    random_member(G, [p, q, r]),
+    random_member(Slot, [a1, a2, an]),
+    atom_string(Inner, InnerS),
+    format(string(FS), '~w/1', [F]),
+    format(string(GS), '~w/1', [G]),
+    format(atom(Callee), 'wcc2_ofuzz_n_~w_~w_~w_~w_~w',
+           [G, F, Inner, Outer, Slot]),
+    InnerTerm =.. [F, Inner],
+    Struct =.. [G, InnerTerm],
+    (   Slot == a1
+    ->  % Both arguments are the built structure. The query is copied
+        % into the second, so feeding the open answer back succeeds
+        % and a mutated structure fails.
+        assert_fuzz_fact(Callee, [Struct, Struct])
+    ;   Slot == a2
+    ->  assert_fuzz_fact(Callee, [Outer, Struct])
+    ;   assert_fuzz_fact(Callee, [Outer, InnerTerm])
+    ),
+    format(string(Tok), '~w/2', [Callee]),
+    put_nest_items(Slot, GS, FS, InnerS, Tok, Kind, Items).
+
+put_nest_items(a1, GS, FS, InnerS, Tok, Kind, Items) :-
+    Head = [
+        get_variable("X1", "A1"),
+        put_structure(GS, "A1"),
+        set_variable("X2"),
+        put_structure(FS, "X2"),
+        set_constant(InnerS),
+        put_value("X1", "A2")
+    ],
+    put_nest_tail(Kind, Tok, Head, Items).
+put_nest_items(a2, GS, FS, InnerS, Tok, Kind, Items) :-
+    Head = [
+        get_variable("X1", "A1"),
+        put_value("X1", "A1"),
+        put_structure(GS, "A2"),
+        set_variable("X2"),
+        put_structure(FS, "X2"),
+        set_constant(InnerS)
+    ],
+    put_nest_tail(Kind, Tok, Head, Items).
+put_nest_items(an, GS, FS, InnerS, Tok, Kind, Items) :-
+    Head = [
+        get_variable("X1", "A1"),
+        put_structure(GS, "X2"),
+        set_variable("A2"),
+        put_structure(FS, "A2"),
+        set_constant(InnerS),
+        put_value("X1", "A1")
+    ],
+    put_nest_tail(Kind, Tok, Head, Items).
+
+% call saves CP and returns. Without a frame, the caller's proceed
+% sees that saved CP and never reaches the sentinel, so the run stops
+% on the step budget after the callee has already bound the query.
+% allocate/deallocate around the call restores the query's CP first.
+put_nest_tail(call, Tok, Head, Items) :-
+    append([allocate|Head], [call(Tok, "2"), deallocate, proceed], Items).
+put_nest_tail(execute, Tok, Head, Items) :-
+    append(Head, [execute(Tok)], Items).
+
+assert_fuzz_fact(Name, Args) :-
+    length(Args, Arity),
+    Head =.. [Name|Args],
+    (   current_predicate(user:Name/Arity)
+    ->  true
+    ;   dynamic(user:Name/Arity),
+        assertz(user:Head)
+    ).
+
 % Y is written before the call and read after it, still inside the frame.
+% The callee requires c, so the query's first argument is that constant.
 y_around_call(Items, 2) :-
     random_member(YN, [1, 2, 3]),
     format(string(Y), 'Y~d', [YN]),

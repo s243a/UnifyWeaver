@@ -577,14 +577,18 @@ canonicalize_pred_items(Key-Items0, Key-Items) :-
 %  naming that instruction and register.
 %
 %  Then one check walks the original order and the repaired flat order
-%  as a single straight-line pass. X, A and Y definitions persist across
-%  allocate and deallocate. call and execute are an opaque write of every
-%  X and A register, applied the same way in both orders. Nothing else
-%  resets the map. A non-lvar read must see the same write instruction
-%  in both orders. An lvar read must still reach that same logical
-%  variable after the reorder. Where an X read does not, that lifetime
-%  moves to the lowest X register whose live range does not overlap it.
-%  An A or Y read that does not is rejected with
+%  as a single straight-line pass. It consults instr_effects/2 for every
+%  instruction. X, A and Y definitions persist across allocate and
+%  deallocate. call(P/N) and execute(P/N) first read A1..AN, then
+%  opaque-write every X and A register, the same way in both orders.
+%  Argument registers are fixed by the calling convention: if flatten
+%  changes which write supplies one of those reads, that is
+%  wam_circuit_unsupported/2 naming the call and the register, not a
+%  rename. Nothing else resets the map. A non-lvar read must see the
+%  same write instruction in both orders. An lvar read must still reach
+%  that same logical variable after the reorder. Where an X read does
+%  not, that lifetime moves to the lowest X register whose live range
+%  does not overlap it. An A or Y read that does not is rejected with
 %  wam_circuit_unsupported/2. Flat code that is not reordered keeps its
 %  registers. If no X register is free, that is a compile-time error;
 %  the 128-register X bank is not widened.
@@ -994,7 +998,8 @@ fresh_x_reg(Index1Based, Reg) :-
 %  order must reach that same logical variable (the tag records the
 %  original-order identity; repair may swap which instruction writes it).
 %  The walk is the whole clause. allocate and deallocate do not reset
-%  X, A or Y. call and execute opaque-write every X and A.
+%  X, A or Y. call and execute read A1..AN and then opaque-write every
+%  X and A. The reads and writes come from instr_effects/2.
 align_reaching(Orig, Flat0, Flat) :-
     length(Flat0, N),
     Cap is N + 2,
@@ -1025,8 +1030,8 @@ first_ay([_|Cs], Instr, Reg) :-
 
 %% No control instruction ends the reaching walk. allocate, deallocate,
 %% label and proceed leave X, A and Y definitions in place. call and
-%% execute are handled inside the walk as an opaque write of every X
-%% and A register (see opaque_xa/3), not as a map reset.
+%% execute read A1..AN first (instr_effects/2), then opaque-write every
+%% X and A register (see opaque_xa/3). That is not a map reset.
 segment_boundary(_) :- !, fail.
 
 item_id(iid(Id, _), Id) :- !.
@@ -1096,14 +1101,12 @@ seg_reads([Item|Rest], Map, Reads) :-
     seg_reads(Rest, Map2, More),
     append(These, More, Reads).
 
-%% call/execute clobber every X and A. The write id is the call
-%% instruction, so both orders record the same write. Y is left alone.
-opaque_xa_instr(call(_, _)).
-opaque_xa_instr(call(_)).
-opaque_xa_instr(execute(_)).
-
+%% call/execute clobber every X and A after their argument reads. The
+%% write id is the call instruction, so both orders record the same
+%% write. Y is left alone.
 after_control_writes(Body, Id, Map0, Map) :-
-    (   opaque_xa_instr(Body)
+    (   instr_effects(Body, Effects),
+        memberchk(clobber_xa, Effects)
     ->  opaque_xa(Map0, Id, Map)
     ;   Map = Map0
     ).
@@ -1411,24 +1414,101 @@ rename_one_slot(Old, New, op(Pos, _, Reg), Body0, Body) :-
     ;   Body = Body0
     ).
 
-operand_slots(lv(_, variable, R, _), [op(1, write, R)]) :- !.
-operand_slots(lv(_, value, R, _), [op(1, read, R)]) :- !.
-operand_slots(unify_variable(R), [op(1, write, R)]) :- !.
-operand_slots(unify_value(R), [op(1, read, R)]) :- !.
-operand_slots(set_variable(R), [op(1, write, R)]) :- !.
-operand_slots(set_value(R), [op(1, read, R)]) :- !.
-operand_slots(get_variable(X, A), [op(1, write, X), op(2, read, A)]) :- !.
-operand_slots(put_variable(X, A), [op(1, write, X), op(2, write, A)]) :- !.
-operand_slots(put_value(X, A), [op(1, read, X), op(2, write, A)]) :- !.
-operand_slots(put_unsafe_value(X, A), [op(1, read, X), op(2, write, A)]) :- !.
-operand_slots(get_value(X, A), [op(1, read, X), op(2, read, A)]) :- !.
-operand_slots(get_constant(_, R), [op(1, read, R)]) :- !.
-operand_slots(put_constant(_, R), [op(1, write, R)]) :- !.
-operand_slots(get_structure(_, R), [op(1, read, R)]) :- !.
-operand_slots(put_structure(_, R), [op(1, read, R)]) :- !.
-operand_slots(get_list(R), [op(1, read, R)]) :- !.
-operand_slots(put_list(R), [op(1, read, R)]) :- !.
-operand_slots(_, []).
+%% operand_slots(+Instr, -Slots) is det.
+%  Explicit register operands, in instr_effects/2 order. Implicit
+%  effects (call arguments, the X/A clobber, frame depth) are applied
+%  by the reaching walk and the frame check, not here.
+operand_slots(Instr, Slots) :-
+    instr_effects(Instr, Effects), !,
+    effects_to_slots(Effects, Slots).
+operand_slots(Instr, _) :-
+    throw(error(wam_circuit_unsupported(no_def_use(Instr), Instr),
+                context(wam_circuit_target:instr_effects/2,
+                        'supported instruction has no def/use entry'))).
+
+%% instr_effects(+Instr, -Effects) is det.
+%  One def/use table for every supported instruction. Effects are
+%  applied in order: register reads, then register writes, then
+%  clobber_xa. frame(Delta) is the environment-depth change (allocate
+%  +1, deallocate -1); a Y operand is legal only while that depth is
+%  positive. put_structure/put_list into an X or Y register read the
+%  old cell (bind-through) and write the new structure. Into an A
+%  register they only write. call(P/N) and execute(P/N) read A1..AN
+%  and then clobber every X and A register.
+instr_effects(proceed, []).
+instr_effects(allocate, [frame(1)]).
+instr_effects(deallocate, [frame(-1)]).
+instr_effects(label(_), []).
+instr_effects(get_constant(_, R), [read(1, R)]).
+instr_effects(put_constant(_, R), [write(1, R)]).
+instr_effects(get_variable(X, A), [read(2, A), write(1, X)]).
+instr_effects(get_value(X, A), [read(1, X), read(2, A)]).
+instr_effects(put_variable(X, A), [write(1, X), write(2, A)]).
+instr_effects(put_value(X, A), [read(1, X), write(2, A)]).
+instr_effects(put_unsafe_value(X, A), [read(1, X), write(2, A)]).
+instr_effects(unify_variable(R), [write(1, R)]).
+instr_effects(unify_value(R), [read(1, R)]).
+instr_effects(unify_constant(_), []).
+instr_effects(set_variable(R), [write(1, R)]).
+instr_effects(set_value(R), [read(1, R)]).
+instr_effects(set_constant(_), []).
+instr_effects(get_structure(_, R), [read(1, R)]).
+instr_effects(get_list(R), [read(1, R)]).
+instr_effects(put_structure(_, R), Effects) :-
+    put_slot_effects(R, Effects).
+instr_effects(put_list(R), Effects) :-
+    put_slot_effects(R, Effects).
+instr_effects(call(Tok, ArityTok), [read_call_args(N), clobber_xa]) :-
+    call_effect_arity(call(Tok, ArityTok), N).
+instr_effects(call(Tok), [read_call_args(N), clobber_xa]) :-
+    call_effect_arity(call(Tok), N).
+instr_effects(execute(Tok), [read_call_args(N), clobber_xa]) :-
+    call_effect_arity(execute(Tok), N).
+instr_effects(lv(_, variable, R, _), [write(1, R)]).
+instr_effects(lv(_, value, R, _), [read(1, R)]).
+
+%% X and Y: bind-through reads the old cell, then the register is written.
+%% A: the previous argument cell is not read.
+put_slot_effects(R, [read(1, R), write(1, R)]) :-
+    register_bank_index(R, Bank, _),
+    (Bank == x ; Bank == y), !.
+put_slot_effects(R, [write(1, R)]).
+
+call_effect_arity(call(Tok, ArityTok), N) :-
+    (   effect_arity_token(ArityTok, N)
+    ->  true
+    ;   pred_token(Tok, _/N)
+    ), !.
+call_effect_arity(call(Tok), N) :-
+    pred_token(Tok, _/N), !.
+call_effect_arity(execute(Tok), N) :-
+    pred_token(Tok, _/N), !.
+
+effect_arity_token(N, N) :-
+    integer(N), N >= 0, !.
+effect_arity_token(Tok, N) :-
+    (   string(Tok) -> number_string(N, Tok)
+    ;   atom(Tok), atom_number(Tok, N)
+    ),
+    integer(N), N >= 0, !.
+
+effects_to_slots([], []).
+effects_to_slots([read(Pos, R)|Es], [op(Pos, read, R)|Ss]) :- !,
+    effects_to_slots(Es, Ss).
+effects_to_slots([write(Pos, R)|Es], [op(Pos, write, R)|Ss]) :- !,
+    effects_to_slots(Es, Ss).
+effects_to_slots([read_call_args(N)|Es], Slots) :- !,
+    call_arg_ops(1, N, ArgOps),
+    effects_to_slots(Es, Rest),
+    append(ArgOps, Rest, Slots).
+effects_to_slots([_|Es], Ss) :-
+    effects_to_slots(Es, Ss).
+
+call_arg_ops(I, N, []) :- I > N, !.
+call_arg_ops(I, N, [op(I, read, Reg)|Rest]) :-
+    format(string(Reg), 'A~d', [I]),
+    I1 is I + 1,
+    call_arg_ops(I1, N, Rest).
 
 set_operand(lv(K, F, _, L), 1, New, lv(K, F, New, L)) :- !.
 set_operand(unify_variable(_), 1, New, unify_variable(New)) :- !.
@@ -1732,30 +1812,35 @@ entry_addr(Entries, PA, Addr) :-
     ).
 
 %% require_y_frame(+Items) is det.
-%  Depth starts at 0. allocate opens a frame, deallocate closes one.
-%  Every Y operand must sit at depth > 0.
+%  Depth starts at 0. instr_effects/2 says allocate opens a frame and
+%  deallocate closes one. Every Y read or write must sit at depth > 0.
 require_y_frame(Items) :-
     require_y_frame(Items, 0).
 
 require_y_frame([], _) :- !.
-require_y_frame([allocate|Rest], Depth) :- !,
-    Depth1 is Depth + 1,
-    require_y_frame(Rest, Depth1).
-require_y_frame([deallocate|Rest], Depth) :- !,
-    Depth1 is Depth - 1,
-    require_y_frame(Rest, Depth1).
 require_y_frame([Item|Rest], Depth) :-
+    instr_effects(Item, Effects),
     (   Depth =< 0,
-        y_reg_operand(Item, Reg)
+        effect_y_reg(Effects, Reg)
     ->  throw(error(wam_circuit_unsupported(Item, Reg),
                     context(wam_circuit_target:require_y_frame/2,
                             'Y register used with no live frame')))
     ;   true
     ),
-    require_y_frame(Rest, Depth).
+    frame_delta(Effects, Depth, Depth1),
+    require_y_frame(Rest, Depth1).
 
-y_reg_operand(Item, Reg) :-
-    item_register(Item, Reg),
+frame_delta(Effects, Depth0, Depth) :-
+    (   memberchk(frame(Delta), Effects)
+    ->  Depth is Depth0 + Delta
+    ;   Depth = Depth0
+    ).
+
+effect_y_reg(Effects, Reg) :-
+    member(Effect, Effects),
+    (   Effect = read(_, Reg)
+    ;   Effect = write(_, Reg)
+    ),
     register_bank_index(Reg, y, _),
     !.
 
