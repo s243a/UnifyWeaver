@@ -289,7 +289,10 @@ jobs:
         target: [scala, elixir, wat, haskell, python, go, rust, c, cpp]
     env:
       CONFORMANCE_TARGETS: ${{ matrix.target }}
-      CONFORMANCE_PROGRAMS: member,builtins,sharevar
+      # Every conformance_program/2. Sampled (CONFORMANCE_SAMPLE) but not
+      # subsetted: the program filter used to ignore this variable, so
+      # this job already ran the full set.
+      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke

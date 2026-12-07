@@ -118,6 +118,14 @@ ct_default_target(elixir).
 :- dynamic ct_xfail/2.
 :- dynamic ct_skip/2.
 
+% C++ sharevar. ==/2 ignores alias groups since M143: unify_cells records
+% an alias_pairs entry for two unbound cells and leaves their names
+% distinct, and ==/2 compares those names. X == Y is therefore false
+% after Z = p(f(X), Y) even though the structure shares one variable.
+% A follow-up PR fixes the C++ runtime. The program still runs; only
+% the mismatch is tolerated until that lands.
+ct_xfail(cpp, sharevar).
+
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.
 %  Mismatches are tolerated (logged, not failed); an unexpected full
