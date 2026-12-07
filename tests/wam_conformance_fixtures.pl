@@ -350,6 +350,33 @@ user:branch_join_ok(else_ok) :-
 user:branch_join_ok(else_no) :-
     user:branch_join(no, Z, A), Z = q(a), A == b.
 
+% redo_frame — the second answer of rb_pick/1, after the caller has
+% returned. Each query is true in SWI-Prolog. Reuses branch_id/2.
+:- dynamic user:rb_pick/1.
+:- dynamic user:rb_a/1.
+:- dynamic user:rb_a_ok/1.
+:- dynamic user:rb_b/1.
+:- dynamic user:rb_b_ok/1.
+:- dynamic user:rb_c/1.
+:- dynamic user:rb_c_ok/1.
+user:rb_pick(then).
+user:rb_pick(else).
+user:rb_a(Z) :-
+    user:rb_pick(A),
+    ( A = then -> Z = p ; Z = q ).
+user:rb_a_ok(x) :-
+    user:rb_a(Z), Z = q.
+user:rb_b(Z) :-
+    user:rb_pick(A),
+    ( A = then -> user:branch_id(p, Z) ; user:branch_id(q, Z) ).
+user:rb_b_ok(x) :-
+    user:rb_b(Z), Z = q.
+user:rb_c(Z) :-
+    user:rb_pick(A),
+    user:branch_id(A, Z).
+user:rb_c_ok(x) :-
+    user:rb_c(Z), Z = else.
+
 % ============================================================
 % Fixture registry
 % ============================================================
@@ -400,6 +427,14 @@ conformance_program(branch_mk, [
     user:branch_or/1, user:branch_or_ok/1,
     user:branch_both/2, user:branch_both_ok/1,
     user:branch_join/3, user:branch_join_ok/1
+]).
+% redo_frame — second answers after the caller returns. Reuses
+% branch_id/2. Each query is true in SWI-Prolog.
+conformance_program(redo_frame, [
+    user:branch_id/2, user:rb_pick/1,
+    user:rb_a/1, user:rb_a_ok/1,
+    user:rb_b/1, user:rb_b_ok/1,
+    user:rb_c/1, user:rb_c_ok/1
 ]).
 
 % member/2 — the regression that motivated the harness; the preferred
@@ -521,3 +556,8 @@ conformance_query(branch_mk, 'branch_both_ok/1',  [else_no],  false).
 conformance_query(branch_mk, 'branch_join_ok/1',  [then_no],  false).
 conformance_query(branch_mk, 'branch_join_ok/1',  [else_ok],  true).
 conformance_query(branch_mk, 'branch_join_ok/1',  [else_no],  false).
+
+% redo_frame — each query is the second answer of rb_pick/1.
+conformance_query(redo_frame, 'rb_a_ok/1', [x], true).
+conformance_query(redo_frame, 'rb_b_ok/1', [x], true).
+conformance_query(redo_frame, 'rb_c_ok/1', [x], true).
