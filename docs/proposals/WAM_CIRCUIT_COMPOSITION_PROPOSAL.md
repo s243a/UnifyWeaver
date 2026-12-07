@@ -78,11 +78,12 @@ Rather than building two separate multi-step WAM engines (one for static program
 
 ### Case 2.2a: Learned Block / Schedule Proposal (Exact-Guarded, First Learned Step)
 
-Before asking a neural model to predict the entire next WAM state, let the model **propose which exact block or bundle to run** (for example, "try this 4-step exact block" or selecting a clause/bundle candidate):
+Before asking a neural model to predict the entire next WAM state, let the model **propose which exact block or bundle to run on the current reference path** (for example, "try this 4-step exact block" starting at `P`):
 
 - Exact guards verify whether the proposed block is legal for the current state `S_t`.
 - If the guard passes, the exact circuit executes the block; if it fails, execution falls back to 1 exact step.
-- This lets the neural layer learn scheduling and branch/block selection **without ever being able to silently corrupt a variable binding**.
+- This lets the neural layer learn scheduling along the current reference path **without ever being able to silently corrupt a variable binding**.
+- **Scope boundary (no clause reordering here):** Learning which exact block to run on the current reference path is distinct from learning which clause to try. Changing clause order belongs in the separate A10 experiment, because a legal continuation does not by itself guarantee the same first answer or that no alternatives were lost.
 
 ### Case 2.2b: Shortcut-Modulated Full-State Jumps (`Delta_t`, Later Experiment)
 
@@ -122,15 +123,16 @@ Mirroring the per-value-class compiler selection in A14 (`number_encoding/1`), b
 
 Answer one question: **can a guarded `k = 2` bundle preserve exact reference-machine state and run faster?**
 
-1. **Two concrete `k = 2` bundle cases with provably independent effects:**
-   - **Case A (independent reads/checks):** Two `get_constant` instructions on distinct `A` registers with an explicit non-aliasing / read-only guard.
-   - **Case B (independent constant writes):** Two `put_constant` writes to distinct `A` registers, deriving their heap addresses as `H_0` and `H_0 + 1` from the entry `heap_top` with an explicit guard that both allocations fit (`heap_top + 2 <= H`).
-2. **Exact fallback:** Until prefix handling is implemented, whenever any guard fails (capacity, aliasing, `pdl_top > 0`, absorbing halt, control transfer, or non-bundleable opcode), execute **1 exact reference step** before committing anything.
+1. **Two concrete `k = 2` bundle cases (build Case A first):**
+   - **Case A — Guarded `put_constant` pair (build first):** Two `put_constant` writes to distinct `A` registers, deriving their heap addresses as `H_0` and `H_0 + 1` from the entry `heap_top` with an explicit guard that both allocations fit (`heap_top + 2 <= H`) and that the caller has at least 2 reference ticks remaining.
+   - **Case B — Read-only `get_constant` pair (only when write-free):** Non-aliasing alone does **not** make two `get_constant` instructions safe to bundle: if slot 0 has a distinct ground argument that fails its check and slot 1 has a distinct unbound variable it would bind, the exact machine fails at slot 0 and leaves slot 1's variable untouched. Until prefix commit exists, only bundle two `get_constant` instructions when both checks are proved to succeed without writes (otherwise take 1 exact step).
+2. **Exact fallback:** Until prefix handling is implemented, whenever any guard fails (capacity, remaining tick budget `< 2`, aliasing or potential write-after-fail, `pdl_top > 0`, absorbing halt, control transfer, or non-bundleable opcode), execute **1 exact reference step** before committing anything.
 3. **Required correctness tests (compare every wire and table against 1 or 2 `ref_wam_step/3` ticks):**
    - Happy-path 2-tick parity for Case A and Case B.
    - **One-slot-left capacity test** (`heap_top = H - 1` on `put_constant(a, A1); put_constant(b, A2)`): must commit `a` and `A1` on pass 1 (`P -> P + 1`) and report `incomplete` on pass 2 (`P` unchanged).
+   - **One-tick-left budget test:** When the caller has only 1 reference tick left in its step budget, a two-slot bundle must execute only 1 tick (not 2).
    - **Terminal / absorbing halt states** (`done = 1`, `fail = 1`, `incomplete = 1`) and **pending PDL tick** (`pdl_top > 0`).
-   - **Aliased-input negative test** (distinct `A` registers pointing to the same heap cell) verifying the guard refuses bundling and falls back to exact single-step execution.
+   - **Aliased-input and fail-before-bind negative tests:** Distinct `A` registers pointing to the same heap cell, and a distinct failing ground `A1` paired with an unbound `A2` on `get_constant`, verifying the guard refuses bundling and falls back to exact single-step execution.
 4. **Required 3-way benchmark:**
    - Compare (1) repeated single-step, (2) two-step serial unrolling inside one circuit, and (3) actual parallel `k = 2` bundling.
    - Report **wall time**, **circuit depth and size**, and **reference steps committed per pass**. (Fewer circuit invocations alone does not prove a speedup if one invocation hides two serial layers.)
@@ -145,7 +147,7 @@ Answer one question: **can a guarded `k = 2` bundle preserve exact reference-mac
 
 ## Open Questions
 
-- **Aliasing guard cost for `get_constant`:** For two `get_constant` instructions on `A1` and `A2`, is a dynamic `D1 != D2` guard cheap enough to bundle `pair(X, Y)` while rejecting `pair(X, X)`, or should `get_constant` bundling wait for static non-aliasing proofs?
+- **Guard cost for `get_constant`:** Until prefix commit exists, bundling two `get_constant` instructions requires both checks to succeed without writes (not just `D1 != D2`). Once prefix commit is available, is a dynamic `D1 != D2` guard plus prefix masking cheap enough to bundle general `get_constant` pairs, or should it wait for static proofs?
 - **Exact prefix commit vs. 1-step fallback:** How much throughput is lost by falling back to 1 exact step when slot 1's guard fails (e.g., at the last heap slot), versus adding full prefix-masking hardware?
 - **Interaction with Phase Numbers (A14 approximate lane):** Composing `k` increments on a rotating phase counter into a single rotation by `k * omega` may reduce rounding, but it does **not** in general reproduce `k` separate quantized rotations, and drift reduction is not guaranteed to be `k`x. Keep any `k * omega` shortcut strictly in A14's approximate lane, separate from exact parity.
 
