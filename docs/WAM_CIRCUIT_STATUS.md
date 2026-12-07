@@ -1,0 +1,159 @@
+# WAM Circuit IR Implementation Status & Checklist
+
+Last verified against `main` at commit `7fa513a` (after PR #4424).
+
+This document is the single source of truth for what has been implemented, tested, and verified for the `wam_circuit` target and its companion research tracks. Update the checkboxes and matrices here in any PR that changes Circuit IR capabilities.
+
+Design and theory live in the three proposal documents:
+- Core IR, WAM lowering, chunking, and backends: [docs/proposals/WAM_CIRCUIT_IR_PROPOSAL.md](proposals/WAM_CIRCUIT_IR_PROPOSAL.md)
+- Quantization-resistant phase number layouts: [docs/proposals/WAM_CIRCUIT_NUMBERS_PROPOSAL.md](proposals/WAM_CIRCUIT_NUMBERS_PROPOSAL.md)
+- Hybrid text/JSON encoder (ModernBERT / Qwen): [docs/proposals/WAM_CIRCUIT_ENCODER_PROPOSAL.md](proposals/WAM_CIRCUIT_ENCODER_PROPOSAL.md)
+
+---
+
+## Progress Flow Diagram
+
+```mermaid
+flowchart LR
+    classDef done fill:#d1fae5,stroke:#059669,color:#064e3b
+    classDef wip fill:#fef3c7,stroke:#d97706,color:#78350f
+    classDef next fill:#e0e7ff,stroke:#4f46e5,color:#1e1b4b
+    classDef research fill:#f3f4f6,stroke:#6b7280,color:#1f2937
+
+    subgraph Core["Core WAM Circuit Track"]
+        M1["M1: IR + Exact Evaluator (#4411, #4416)"]:::done
+        REG["Target Registration (#4412, #4417)"]:::done
+        M2A["M2a: Step Circuit (#4415)"]:::done
+        M2B["M2b: Control Flow + Env/Y (#4420, #4423)"]:::done
+        M2C["M2c: Compound Terms + PDL (#4424)"]:::done
+        FIX["Upstream set_value + Conflict Fuzz (#4425, #4426)"]:::wip
+        CI["CI: Parallel Circuit IR Job"]:::next
+        M2D["M2d: Trail + Choice Points + Indexing"]:::next
+        M2E["M2e: Cross-Target Conformance Harness"]:::next
+
+        M1 --> REG --> M2A --> M2B --> M2C
+        M2C --> FIX
+        M2C --> CI
+        M2C --> M2D --> M2E
+    end
+
+    subgraph Numeric["Numeric Backends Track"]
+        NP1["NumPy Exact Parity: M1 (#4414, #4416)"]:::done
+        NP2A["NumPy Per-Step Parity: M2a (#4419, #4421)"]:::done
+        NP2C["NumPy Parity: M2b + M2c"]:::next
+        JAX["JAX Backend: Smoothed Gate + Temp Sweep"]:::research
+        HW["Handwired / ONNX / PyTorch Emitters"]:::research
+
+        M1 --> NP1 --> NP2A --> NP2C --> JAX --> HW
+        M2A --> NP2A
+        M2C --> NP2C
+    end
+
+    subgraph Numbers["Phase Numbers Track (A14)"]
+        NUM0["Numbers Proposal + Sizing Rule (#4417, #4418)"]:::done
+        NUM1["Rotating-Counter Benchmark (#4422)"]:::done
+        NUM2["Phase Mode in Evaluators + Noise Sweep"]:::research
+        NUM3["1-Layer MLP Soft Cleanup"]:::research
+
+        NUM0 --> NUM1 --> NUM2 --> NUM3
+    end
+
+    subgraph Encoder["Encoder Track (Hybrid Loop)"]
+        ENC0["Encoder Proposal (#4412)"]:::done
+        ENC1["Phase 0: Qwen vs. ModernBERT Probe"]:::research
+        ENC2["Phase 1: Span-Aligned Distillation"]:::research
+        ENC3["Phase 2-3: Anchored Unfreezing + Circuit Loop"]:::research
+
+        ENC0 --> ENC1 --> ENC2 --> ENC3
+    end
+```
+
+Legend: green = merged on `main`, amber = open draft PR, indigo = next up, gray = planned research track.
+
+---
+
+## Milestone Checklist
+
+### Core WAM Circuit (`wam_circuit`, registry family `circuit`)
+- [x] **M1 — IR primitives, macros, exact evaluator, and reference WAM** (`#4411`, `#4413`, `#4416`)
+- [x] **Target registration & real compiler handoff** (`#4412`, `#4417`): `compile_to_target(wam_circuit, ...)`, lazy `use_module(Base, [])` registry loading, round-trip constant quoting/decoding, repeated query variables
+- [x] **M2a — Step circuit** (`#4415`): code tables (`code_op`/`code_a1`/`code_a2`), `P` and `done` wires, masked inactive-branch reads, alias-preserving read-back
+- [x] **M2b — Deterministic control flow** (`#4420`, `#4423`): transitive callee linking, `cp`, `E`/`CE` environment stack, operand-encoded `Y` registers, nested non-tail calls
+- [x] **M2c — Compound terms & general unification** (`#4424`): `FUN` tag + `functor_arity` table, fixed-depth PDL unification, compile-time nested-structure flattening with lifetime-safe X renaming, `'.'/2` kept distinct from `'[|]'/2`
+- [ ] **Open follow-ups** (`#4425` upstream WAM `set_value` before `set_variable` fix; `#4426` `call`/`execute` argument-conflict fuzz shapes)
+- [ ] **CI split** — move the 10 Circuit IR suites into their own parallel job in `.github/workflows/test.yml`
+- [ ] **M2d — Trail, choice points, and indexing** (`try_me_else`, `retry_me_else`, `trust_me`, `switch_on_*`, multi-clause predicates)
+- [ ] **M2e — Cross-target conformance harness** (`tests/test_wam_cross_target_conformance.pl`)
+- [ ] **M3+ — Cut, built-ins, and Prolog arithmetic (`is/2`)**
+
+### Numeric Backends (A13)
+- [x] **JSON IR exporter** (`src/unifyweaver/targets/wam_circuit_json.pl`) for M1 and M2a step circuits
+- [x] **NumPy backend — M1 exact parity** (`#4414`, `#4416`, `#4417`): float32 evaluator behind shared backend interface, pre-cast exact-integer validation
+- [x] **NumPy backend — M2a per-step parity** (`#4419`, `#4421`): per-step state/trace comparison, `MaxSteps` exhaustion fix
+- [ ] **NumPy backend — M2b + M2c parity** (export `cp`, env stack, `FUN`/`functor_arity`, PDL, and new opcodes)
+- [ ] **JAX backend — smoothed mode & temperature sweep** (A3/A11: single gate + short chunk vs. unmodified-WAM noise baseline)
+- [ ] **PyTorch / ONNX / Handwired emitters**
+
+### Phase Number Representation (A14)
+- [x] **Design & sizing rules** (`#4417`, `#4418`): half-turn order hint, wrap vs. trap per value class, coprime residues vs. conditioned digit phases, check-modulus guarantee (`7, 11, 13 + 17`), `L`-driven sizing
+- [x] **First slice — standalone rotating-counter benchmark** (`#4422`, `prototypes/wam_circuit_numbers/`, `tests/test_wam_circuit_numbers_rotating_counter.py`)
+- [ ] **Phase mode in Prolog & NumPy evaluators** + noise/quantization sweep on step circuits
+- [ ] **1-layer MLP soft cleanup** inside the vector loop
+
+### Hybrid Text/JSON Encoder
+- [x] **Encoder proposal** (`docs/proposals/WAM_CIRCUIT_ENCODER_PROPOSAL.md`): ModernBERT-base + distilled layers from Qwen2.5-Coder-0.5B, aligned-span matching, `lambda_anchor` vs. `lambda_mlm`
+- [ ] **Phase 0 — frozen Qwen vs. frozen ModernBERT probe** (Kaggle/Colab free tier)
+- [ ] **Phase 1 — span-aligned distillation** (including Qwen last-token vs. mean pooling ablation)
+- [ ] **Phases 2–3 — anchored unfreezing & outer-loop integration**
+
+---
+
+## WAM Instruction Coverage Matrix
+
+| Instruction | Milestone | Prolog IR | Ref WAM | `wam_circuit_target` | NumPy Parity | Notes |
+|---|---|---|---|---|---|---|
+| `deref` (internal helper) | M1 | Yes | Yes | Yes | Yes | Bounded `deref_k` with config/state guard |
+| `get_constant` | M1 / M2a | Yes | Yes | Yes | Yes | Round-trip constant types (`'(red)'`, `'[]'`, `'"hi"'`) |
+| `put_variable` | M1 / M2a | Yes | Yes | Yes | Yes | Supports `X` and `Y` registers |
+| `unify_value` | M1 / M2a / M2c | Yes | Yes | Yes | M2a only | General PDL unify added in M2c |
+| `get_variable` | M2a / M2b | Yes | Yes | Yes | Yes | Supports `X` and `Y` registers |
+| `get_value` | M2a / M2b / M2c | Yes | Yes | Yes | M2a only | General PDL unify added in M2c |
+| `proceed` | M2a / M2b | Yes | Yes | Yes | M2a only | Returns via `cp`; `CodeLen` sentinel sets `done` |
+| `put_constant` | M2b | Yes | Yes | Yes | No | Pending NumPy M2b+M2c PR |
+| `put_value` / `put_unsafe_value` | M2b | Yes | Yes | Yes | No | Supports `X` and `Y` registers |
+| `call` | M2b | Yes | Yes | Yes | No | Callee arity read from callee table |
+| `execute` | M2b | Yes | Yes | Yes | No | Tail call; `cp` unchanged |
+| `allocate` / `deallocate` | M2b | Yes | Yes | Yes | No | Fixed-size `E`/`CE`/`cp` + `Y` frame stack |
+| `get_structure` / `get_list` | M2c | Yes | Yes | Yes | No | `'[|]'/2` canonicalized to `LIS`; `'.'/2` stays `STR` |
+| `put_structure` / `put_list` | M2c | Yes | Yes | Yes | No | Binds unbound `X` registers; overwrites `A` registers |
+| `unify_variable` / `unify_constant` | M2c | Yes | Yes | Yes | No | Read and write modes; `X` and `Y` registers |
+| `set_variable` / `set_value` / `set_constant` | M2c | Yes | Yes | Yes | No | Write-mode structure building; `X` and `Y` registers |
+| `try_me_else` / `retry_me_else` / `trust_me` | M2d | No | No | Rejected | No | Raises `wam_circuit_unsupported/2` |
+| `switch_on_constant` / `switch_on_structure` / `switch_on_term` | M2d | No | No | Rejected | No | Raises `wam_circuit_unsupported/2` |
+| Cut / `is/2` / built-ins | M3+ | No | No | Rejected | No | Raises `wam_circuit_unsupported/2` |
+
+---
+
+## Contracts & Invariants Checklist
+
+- [x] **Sticky A4 status (`ok` / `fail` / `incomplete`)** — absorbing halt verified via direct `cir_eval` (bypassing runner short-circuit)
+- [x] **Exact-mode `±2^24` integer contract** — checked on every affine bias, weight, input, product, running partial sum, `reglu`, `index_read`, `param`, and grid write; pre-cast integer validation in Python
+- [x] **Inactive-branch isolation** — every `index_read` address in inactive opcode branches masked with `select(Active_k, Addr, 0)`
+- [x] **Declared wires authoritative over temporaries** — prevents stale temporary bindings from shadowing `fail`/`incomplete`
+- [x] **Single `deref_k` source of truth** — `cir_require_matching_deref_k/2` guard prevents circuit/reference drift
+- [x] **Compile-time structure flattening** — lifetime-safe X renaming, per-group logical-variable repair, `Y` preserved across calls
+- [x] **Answer read-back aliasing & cycle guard** — shared unbound cells return as identical variables (`=@=`); cyclic terms report `incomplete`/error without looping
+
+---
+
+## Codebase & Test Suite Inventory
+
+| Component | Path |
+|---|---|
+| Circuit IR, lowerings, exact evaluator, reference WAM | `src/unifyweaver/targets/wam_circuit_ir.pl` |
+| `wam_circuit` compiler target & flattener | `src/unifyweaver/targets/wam_circuit_target.pl` |
+| JSON circuit exporter | `src/unifyweaver/targets/wam_circuit_json.pl` |
+| Python backend interface & NumPy evaluator | `src/unifyweaver/targets/wam_circuit_py/` |
+| Rotating-counter phase-number prototype | `prototypes/wam_circuit_numbers/` |
+| Prolog test suites (7) | `tests/test_wam_circuit_ir.pl`, `tests/test_wam_circuit_target.pl`, `tests/test_wam_circuit_registry_dispatch.pl`, `tests/test_wam_circuit_json.pl`, `tests/test_wam_circuit_step.pl`, `tests/test_wam_circuit_control.pl`, `tests/test_wam_circuit_compound.pl` |
+| Python test suites (3) | `tests/test_wam_circuit_numpy_parity.py`, `tests/test_wam_circuit_numpy_step_parity.py`, `tests/test_wam_circuit_numbers_rotating_counter.py` |

@@ -1,6 +1,7 @@
 # Proposal: Number representation in the WAM circuit (residue and digit phases)
 
 Status: Draft / discussion
+Implementation checklist: [docs/WAM_CIRCUIT_STATUS.md](../WAM_CIRCUIT_STATUS.md)
 Parent: [WAM_CIRCUIT_IR_PROPOSAL.md](WAM_CIRCUIT_IR_PROPOSAL.md) (A3, A4, A8, A9, A13; section A14 points here)
 
 ## Summary

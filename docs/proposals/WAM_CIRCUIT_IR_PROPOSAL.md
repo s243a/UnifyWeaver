@@ -1,6 +1,7 @@
 # Proposal: WAM → Circuit IR (Handwired-inspired neural/symbolic target)
 
 Status: Draft / discussion (second-round addendum A1–A14 at the end)
+Implementation checklist: [docs/WAM_CIRCUIT_STATUS.md](../WAM_CIRCUIT_STATUS.md)
 Inspiration: [chenglou/handwired](https://github.com/chenglou/handwired)
 
 ## Motivation
@@ -846,6 +847,8 @@ Details, alternatives considered, and the evaluation plan:
 ---
 
 # Implementation status
+
+> **Current status and feature checklist:** see [docs/WAM_CIRCUIT_STATUS.md](../WAM_CIRCUIT_STATUS.md), which tracks all merged milestones (including M2b, M2c, NumPy step parity, and the rotating-counter benchmark), WAM instruction coverage, and the progress flow diagram. The notes below record the initial M1–M2a snapshot.
 
 - **Target name:** `wam_circuit` (registry family `circuit`), following the
   `wam_<output>` convention of the other WAM targets. "Circuit IR" remains
