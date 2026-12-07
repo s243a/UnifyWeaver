@@ -1504,6 +1504,14 @@ WamRuntime$step <- function(program, state, instr) {
       #     after the predicate is supposed to have committed. Save
       #     it now; backtrack truncates state$stack back to this
       #     depth before jumping to the next clause.
+      #   - also snapshot the stack list itself. A caller that
+      #     Deallocates before backtracking into this CP has already
+      #     popped its frame, and truncating to stack_len cannot put
+      #     that frame back (the stack is shorter, not longer), so
+      #     the continuation would run against the outer frame.
+      #     R copies a list only when it changes, so keeping the
+      #     list on the CP is cheap. Choice points created elsewhere
+      #     omit `stack` and still fall back to stack_len.
       cp <- list(
         next_pc       = program$labels[[instr$label]],
         regs          = state$regs2,
@@ -1511,7 +1519,8 @@ WamRuntime$step <- function(program, state, instr) {
         trail_len     = length(state$trail),
         var_counter   = state$var_counter,
         call_barrier  = state$pending_call_barrier,
-        stack_len     = length(state$stack)
+        stack_len     = length(state$stack),
+        stack         = state$stack
       )
       state$cps <- c(state$cps, list(cp))
       state$pc <- state$pc + 1L; TRUE
@@ -1530,7 +1539,8 @@ WamRuntime$step <- function(program, state, instr) {
         trail_len     = length(state$trail),
         var_counter   = state$var_counter,
         call_barrier  = state$pending_call_barrier,
-        stack_len     = length(state$stack)
+        stack_len     = length(state$stack),
+        stack         = state$stack
       )
       state$cps <- c(state$cps, list(cp))
       state$pc <- state$pc + 1L; TRUE
@@ -7798,7 +7808,12 @@ WamRuntime$backtrack <- function(state, min_cps = 0L) {
     state$build_stack <- cp$build_stack
     if (!is.null(cp$read_stack)) state$read_stack <- cp$read_stack
     if (!is.null(cp$call_barrier)) state$pending_call_barrier <- cp$call_barrier
-    if (!is.null(cp$stack_len) &&
+    # Prefer the saved env stack (TryMeElse / TryMeElseIte). Truncation
+    # only drops frames pushed after the CP; it cannot restore a frame
+    # the callee Deallocated. Choice points made elsewhere omit `stack`
+    # and keep the length fallback.
+    if (!is.null(cp$stack)) state$stack <- cp$stack
+    else if (!is.null(cp$stack_len) &&
         length(state$stack) > cp$stack_len) {
       if (cp$stack_len == 0L) state$stack <- list()
       else state$stack <- state$stack[seq_len(cp$stack_len)]
@@ -7865,12 +7880,14 @@ WamRuntime$backtrack <- function(state, min_cps = 0L) {
   if (!is.null(cp$call_barrier)) {
     state$pending_call_barrier <- cp$call_barrier
   }
-  # Truncate state$stack to the depth recorded at the CP's TryMeElse.
-  # Drops env frames pushed by the failed clause body (and any clause
-  # bodies attempted before it via earlier RetryMeElse hops). Without
-  # this, an outer Deallocate later pops a stale frame and restores
-  # the wrong cp, silently re-running post-call code.
-  if (!is.null(cp$stack_len) &&
+  # Restore the env stack snapshotted by TryMeElse / TryMeElseIte.
+  # Truncation drops frames pushed by a failed clause body, but a
+  # callee that Deallocated before this backtrack has a shorter stack
+  # than stack_len, so truncation leaves the frame gone and the
+  # continuation runs against the caller's frame. Choice points made
+  # elsewhere omit `stack` and keep the length fallback.
+  if (!is.null(cp$stack)) state$stack <- cp$stack
+  else if (!is.null(cp$stack_len) &&
       length(state$stack) > cp$stack_len) {
     state$stack <- state$stack[seq_len(cp$stack_len)]
   }
