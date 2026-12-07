@@ -321,3 +321,66 @@ bool WamState::unify(const Value& a, const Value& b) {
     if (a.is_unbound() || b.is_unbound()) return true;
     return a == b;
 }
+
+// alias_pairs is an undirected graph of var-var unifications. Two
+// unbound cells are the same variable when a path connects them, so
+// X = Y, Y = Z makes X == Z. Bound cells may sit on the path; the
+// edge stays until backtracking pops it.
+bool WamState::same_alias_group(const CellPtr& a, const CellPtr& b) const {
+    if (!a || !b) return false;
+    if (a.get() == b.get()) return true;
+    if (alias_pairs.empty()) return false;
+    std::vector<const Value*> visited;
+    std::vector<CellPtr> frontier;
+    visited.push_back(a.get());
+    frontier.push_back(a);
+    while (!frontier.empty()) {
+        CellPtr cur = frontier.back();
+        frontier.pop_back();
+        for (const auto& pr : alias_pairs) {
+            CellPtr other;
+            if (pr.first.get() == cur.get()) other = pr.second;
+            else if (pr.second.get() == cur.get()) other = pr.first;
+            else continue;
+            if (!other) continue;
+            if (other.get() == b.get()) return true;
+            bool seen = false;
+            for (const Value* p : visited) {
+                if (p == other.get()) { seen = true; break; }
+            }
+            if (seen) continue;
+            visited.push_back(other.get());
+            frontier.push_back(other);
+        }
+    }
+    return false;
+}
+
+// ==/2 identity. Variables: same cell or same alias group. Everything
+// else follows Value::operator==, except compound arguments, which
+// recurse here so a variable nested under a functor sees alias groups
+// too. Same-cell is not enough for a non-variable: NaN \== NaN.
+bool WamState::cells_identical(const CellPtr& a, const CellPtr& b) const {
+    if (static_cast<bool>(a) != static_cast<bool>(b)) return false;
+    if (!a) return true;
+    const Value& va = *a;
+    const Value& vb = *b;
+    if (va.is_unbound() && vb.is_unbound()) {
+        return a.get() == b.get() || same_alias_group(a, b);
+    }
+    if (va.tag != vb.tag) return false;
+    switch (va.tag) {
+        case Value::Tag::Atom:    return va.s == vb.s;
+        case Value::Tag::Integer: return va.i == vb.i;
+        case Value::Tag::Float:   return va.f == vb.f;
+        case Value::Tag::Compound: {
+            if (va.s != vb.s) return false;
+            if (va.args.size() != vb.args.size()) return false;
+            for (std::size_t k = 0; k < va.args.size(); ++k) {
+                if (!cells_identical(va.args[k], vb.args[k])) return false;
+            }
+            return true;
+        }
+        default: return true;
+    }
+}
