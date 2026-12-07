@@ -189,6 +189,44 @@ class TestMLPNeverDegradesCleanFloat32(unittest.TestCase):
 
 
 @unittest.skipUnless(HAVE_NUMPY, "numpy not installed")
+class TestDecisionSplit(unittest.TestCase):
+    def test_bf16_order_hint_splits_false_overflow_vs_host_alias(self):
+        """Verified split for digit_order_hint bf16 k=512.
+
+        none: 46 in-range false overflows, 0 host-bound aliases (phase traps
+        the crossings). hard snap / MLP: 0 false overflows, 394 host-bound
+        aliases (exact host check mandatory). MLP matches hard snap.
+        """
+        from prototypes.wam_circuit_numbers.benchmark import make_cleanup_fn, run_sweep
+
+        layout = LAYOUTS["digit_order_hint"]
+        none = run_sweep(
+            layout,
+            "bf16",
+            k=512,
+            cleanup_every_step=False,
+            cleanup_fn=make_cleanup_fn(layout, "none"),
+        )
+        self.assertEqual(none.false_overflows, 46)
+        self.assertEqual(none.host_bound_aliases, 0)
+        self.assertEqual(none.wrong_decodes, 0)
+        self.assertEqual(none.traps_phase, 512)
+
+        for mode in ("baseline", "mlp_hand", "mlp_ft"):
+            m = run_sweep(
+                layout,
+                "bf16",
+                k=512,
+                cleanup_every_step=True,
+                cleanup_fn=make_cleanup_fn(layout, mode),
+            )
+            self.assertEqual(m.false_overflows, 0, msg=mode)
+            self.assertEqual(m.host_bound_aliases, 394, msg=mode)
+            self.assertEqual(m.wrong_decodes, 0, msg=mode)
+            self.assertEqual(m.traps_host, 394, msg=mode)
+
+
+@unittest.skipUnless(HAVE_NUMPY, "numpy not installed")
 class TestLayoutBundle(unittest.TestCase):
     def test_residue_independent_pair_count(self):
         layout = LAYOUTS["residue_7_11_13_17"]

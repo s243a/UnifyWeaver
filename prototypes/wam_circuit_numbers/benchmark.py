@@ -60,6 +60,13 @@ class SweepMetrics:
     k: int
     cleanup_every_step: bool
     wrong_decodes: int
+    # Split of the former mixed wrong_decisions total:
+    # (a) in-range starts where decode falsely reports overflow;
+    # (b) real bound crossings whose phase code aliases into range and need
+    #     the mandatory exact host check (also counted in traps_host).
+    false_overflows: int
+    host_bound_aliases: int
+    # Compat total: false_overflows + host_bound_aliases.
     wrong_decisions: int
     exact_fallbacks: int
     exact_fallbacks_in_range: int
@@ -111,9 +118,10 @@ class MLPCompareRow:
     layout: str
     precision: str
     k: int
-    mode: str  # baseline | mlp_hand | mlp_ft
+    mode: str  # none | baseline | mlp_hand | mlp_ft
     wrong_decodes: int
-    wrong_decisions: int
+    false_overflows: int  # (a) in-range false overflow decisions
+    host_bound_aliases: int  # (b) bound-crossing aliases needing host check
     exact_fallbacks: int
     exact_fallbacks_in_range: int
     traps_phase: int
@@ -187,7 +195,8 @@ def run_sweep(
     )
 
     wrong_decodes = 0
-    wrong_decisions = 0
+    false_overflows = 0
+    host_bound_aliases = 0
     exact_fallbacks = 0
     fallbacks_in_range = 0
     fallbacks_bound = 0
@@ -209,7 +218,8 @@ def run_sweep(
         if not bound_crossing:
             in_range += 1
             if d.overflow:
-                wrong_decisions += 1
+                # (a) in-range false overflow decision
+                false_overflows += 1
             elif d.value is None or int(d.value) != expected:
                 wrong_decodes += 1
             continue
@@ -222,18 +232,21 @@ def run_sweep(
             traps_host += 1
             continue
         if d.value is not None and 0 <= int(d.value) < RANGE_N:
-            # Phase code aliased into range; exact host check would trap.
+            # (b) Phase code aliased into range; exact host check must trap.
             traps_host += 1
-            wrong_decisions += 1
+            host_bound_aliases += 1
         else:
             wrong_decodes += 1
 
+    wrong_decisions = false_overflows + host_bound_aliases
     return SweepMetrics(
         layout=layout.name,
         precision=precision,
         k=k,
         cleanup_every_step=cleanup_every_step,
         wrong_decodes=wrong_decodes,
+        false_overflows=false_overflows,
+        host_bound_aliases=host_bound_aliases,
         wrong_decisions=wrong_decisions,
         exact_fallbacks=exact_fallbacks,
         exact_fallbacks_in_range=fallbacks_in_range,
@@ -582,7 +595,8 @@ def run_mlp_compare_row(
         k=k,
         mode=mode,
         wrong_decodes=sweep.wrong_decodes,
-        wrong_decisions=sweep.wrong_decisions,
+        false_overflows=sweep.false_overflows,
+        host_bound_aliases=sweep.host_bound_aliases,
         exact_fallbacks=sweep.exact_fallbacks,
         exact_fallbacks_in_range=sweep.exact_fallbacks_in_range,
         traps_phase=sweep.traps_phase,
@@ -628,17 +642,32 @@ def run_mlp_comparison(
 
 
 def mlp_comparison_as_table(rows: Iterable[MLPCompareRow]) -> str:
-    """Concise markdown table for baseline vs MLP (per precision)."""
+    """Concise markdown table for baseline vs MLP (per precision).
+
+    Decision columns are split on purpose:
+    - Wrong decodes: in-range value mismatches (not overflow flags).
+    - False overflow (in-range): decode reported overflow while still in range.
+    - Host-bound aliases: real bound crossings whose phase code aliased into
+      range; the mandatory exact host check must catch these.
+    """
     lines: list[str] = []
     lines.append(
         "### MLP cleanup comparison (baseline = hard snap, no MLP)"
     )
     lines.append("")
     lines.append(
-        "| Layout | Prec | k | Mode | Wrong dec | Wrong decs | "
+        "False overflow = in-range false overflow decisions. "
+        "Host-bound aliases = missed real bound crossings aliased in phase "
+        "space (exact host check mandatory). MLP matches hard snap here; it "
+        "does not improve on it."
+    )
+    lines.append("")
+    lines.append(
+        "| Layout | Prec | k | Mode | Wrong decodes | "
+        "False overflow (in-range) | Host-bound aliases | "
         "Fallbacks (in-range) | Survived min/med | Trap/Wrap | Order wrong/fb |"
     )
-    lines.append("|---|---|---:|---|---:|---:|---:|---|---|---|")
+    lines.append("|---|---|---:|---|---:|---:|---:|---:|---|---|---|")
     for r in rows:
         surv = f"{r.steps_survived_min}/{r.steps_survived_median:g}"
         ow = (
@@ -648,7 +677,7 @@ def mlp_comparison_as_table(rows: Iterable[MLPCompareRow]) -> str:
         order = f"{r.order_wrong_decisions}/{r.order_exact_fallbacks}"
         lines.append(
             f"| {r.layout} | {r.precision} | {r.k} | {r.mode} | "
-            f"{r.wrong_decodes} | {r.wrong_decisions} | "
+            f"{r.wrong_decodes} | {r.false_overflows} | {r.host_bound_aliases} | "
             f"{r.exact_fallbacks_in_range} | {surv} | {ow} | {order} |"
         )
     return "\n".join(lines)
@@ -700,15 +729,16 @@ def results_as_tables(results: dict) -> str:
     """Render markdown tables for PR / proposal results section."""
     lines: list[str] = []
     lines.append(
-        "### Sweep (wrong decodes / wrong decisions / fallbacks in-range|bound / "
-        "traps phase|host)"
+        "### Sweep (wrong decodes / false overflow / host-bound aliases / "
+        "fallbacks in-range|bound / traps phase|host)"
     )
     lines.append("")
     lines.append(
-        "| Layout | Precision | k | Cleanup | Wrong decodes | Wrong decisions | "
+        "| Layout | Precision | k | Cleanup | Wrong decodes | "
+        "False overflow (in-range) | Host-bound aliases | "
         "Fallbacks (in-range / bound) | Traps (phase / host) |"
     )
-    lines.append("|---|---|---:|---|---:|---:|---:|---:|")
+    lines.append("|---|---|---:|---|---:|---:|---:|---:|---:|")
     for s in results["sweeps"]:
         cleanup = "every step" if s["cleanup_every_step"] else "end only"
         fb = (
@@ -717,7 +747,8 @@ def results_as_tables(results: dict) -> str:
         traps = f"{s['traps_phase']}/{s['traps_host']}"
         lines.append(
             f"| {s['layout']} | {s['precision']} | {s['k']} | {cleanup} | "
-            f"{s['wrong_decodes']} | {s['wrong_decisions']} | {fb} | {traps} |"
+            f"{s['wrong_decodes']} | {s['false_overflows']} | "
+            f"{s['host_bound_aliases']} | {fb} | {traps} |"
         )
 
     lines.append("")
