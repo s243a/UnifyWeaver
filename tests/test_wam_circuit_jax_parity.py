@@ -148,6 +148,7 @@ class TestWamCircuitJaxParity(unittest.TestCase):
     m2a_jit_states = 0
     m2a_eager_finals = 0
     m2a_jit_finals = 0
+    boundary_checks = 0
 
     @classmethod
     def setUpClass(cls):
@@ -383,6 +384,109 @@ class TestWamCircuitJaxParity(unittest.TestCase):
         with self.assertRaises(ValueError):
             check_exact_int(FP32_EXACT_INT_MAX + 1, "t")
 
+    def test_slot_assign_oob_rejected_like_numpy(self):
+        """Shared evaluator rejects OOB writes before backend dispatch.
+
+        JAX's ``.at[idx].set`` would otherwise silently leave the table
+        unchanged; NumPy would raise IndexError (or wrap on negatives).
+        """
+        checks = 0
+        for idx in (9, -1, 4):
+            case = _minimal_case(
+                [
+                    {
+                        "op": "param",
+                        "out": "v",
+                        "init": 2,
+                        "frozen": True,
+                    },
+                    {
+                        "op": "slot_assign",
+                        "table": "heap_tag",
+                        "index": idx,
+                        "value": "v",
+                    },
+                ]
+            )
+            for mode, backend in (
+                ("numpy", self.numpy_backend),
+                ("eager", self.eager),
+                ("jit", self.jitted),
+            ):
+                with self.subTest(idx=idx, mode=mode):
+                    with self.assertRaises(ValueError) as ctx:
+                        evaluate_circuit(case, backend=backend)
+                    msg = str(ctx.exception)
+                    self.assertIn("slot_assign", msg)
+                    self.assertIn("out of range", msg)
+                    checks += 1
+        # In-range write still works and matches NumPy.
+        ok_case = _minimal_case(
+            [
+                {"op": "param", "out": "v", "init": 2, "frozen": True},
+                {
+                    "op": "slot_assign",
+                    "table": "heap_tag",
+                    "index": 1,
+                    "value": "v",
+                },
+            ]
+        )
+        np_snap = evaluate_circuit(
+            ok_case, backend=self.numpy_backend
+        ).snapshot(self.numpy_backend)
+        for mode, backend in (("eager", self.eager), ("jit", self.jitted)):
+            with self.subTest(mode=mode, path="in_range"):
+                got = evaluate_circuit(ok_case, backend=backend).snapshot(backend)
+                self.assertTrue(states_equal(got, np_snap))
+                self.assertEqual(got["tables"]["heap_tag"][1], 2.0)
+                checks += 1
+        type(self).boundary_checks += checks
+
+    def test_empty_table_index_read_matches_numpy(self):
+        """Empty-table ``index_read`` → (0, incomplete), eager + jit = NumPy."""
+        checks = 0
+        case = _minimal_case(
+            [
+                {
+                    "op": "index_read",
+                    "out": "out",
+                    "table": "empty_tab",
+                    "index": 0,
+                }
+            ],
+            tables={
+                "heap_tag": [0, 0, 0, 0],
+                "heap_val": [10, 20, 30, 40],
+            },
+        )
+        # Inject a length-0 table into decls/state0.
+        case["decls"]["tables"].append(
+            {"name": "empty_tab", "size": 0, "grid": [0, 3]}
+        )
+        case["state0"]["tables"]["empty_tab"] = []
+
+        np_state = evaluate_circuit(case, backend=self.numpy_backend)
+        np_snap = np_state.snapshot(self.numpy_backend)
+        self.assertEqual(np_snap["status"], "incomplete")
+        self.assertEqual(float(np_snap["wires"]["incomplete"]), 1.0)
+        self.assertEqual(float(np_state.env["out"]), 0.0)
+        checks += 1
+
+        for mode, backend in (("eager", self.eager), ("jit", self.jitted)):
+            with self.subTest(mode=mode):
+                state = evaluate_circuit(case, backend=backend)
+                snap = state.snapshot(backend)
+                self.assertTrue(states_equal(snap, np_snap), mode)
+                self.assertEqual(float(state.env["out"]), 0.0)
+                # Direct traceable helper also returns (0, False).
+                empty = backend.zeros(0)
+                val, ok = backend.index_read(empty, 0)
+                self.assertEqual(float(val), 0.0)
+                self.assertFalse(ok)
+                checks += 1
+        type(self).boundary_checks += checks
+
 
 if __name__ == "__main__":
     if not HAVE_JAX:
@@ -396,6 +500,7 @@ if __name__ == "__main__":
         "JAX_PARITY_COUNTS "
         f"m1_eager={cls.m1_eager_checked} m1_jit={cls.m1_jit_checked} "
         f"m2a_eager_states={cls.m2a_eager_states} m2a_jit_states={cls.m2a_jit_states} "
-        f"m2a_eager_finals={cls.m2a_eager_finals} m2a_jit_finals={cls.m2a_jit_finals}"
+        f"m2a_eager_finals={cls.m2a_eager_finals} m2a_jit_finals={cls.m2a_jit_finals} "
+        f"boundary_checks={cls.boundary_checks}"
     )
     sys.exit(0 if result.wasSuccessful() else 1)

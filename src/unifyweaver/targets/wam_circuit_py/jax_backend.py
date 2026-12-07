@@ -43,14 +43,19 @@ def index_read_traceable(table: Any, idx: Any) -> Tuple[Any, Any]:
 
     Out-of-range does not clamp the *value*: returns ``(0, False)``.
     The gather index is clipped only to keep the gather defined under XLA.
+    Empty tables (``n == 0``) are handled explicitly: always
+    ``(0.0, False)``, matching NumPy (no gather on a length-0 array).
     """
     _require_jax()
     arr = jnp.asarray(table, dtype=jnp.float32)
-    n = arr.shape[0]
+    n = int(arr.shape[0])  # static under jit; safe for the empty check
     idx_i = jnp.asarray(idx, dtype=jnp.int32)
+    if n == 0:
+        # Match NumpyBackend.index_read on zeros(0): value 0, in_bounds False.
+        # Do not gather — XLA/JAX raise on indexing a length-0 axis.
+        return jnp.float32(0.0), jnp.bool_(False)
     in_bounds = (idx_i >= jnp.int32(0)) & (idx_i < jnp.int32(n))
-    # Avoid empty-table edge: clip high bound to >= 0.
-    last = jnp.maximum(jnp.int32(n) - jnp.int32(1), jnp.int32(0))
+    last = jnp.int32(n) - jnp.int32(1)
     safe_idx = jnp.clip(idx_i, jnp.int32(0), last)
     gathered = arr[safe_idx]
     zero = jnp.float32(0.0)

@@ -8,14 +8,18 @@ centered-bin soft ``index_read``, plus a ``jax.vmap`` sweep that scores
 accuracy and gradient signal against the unmodified-WAM noise baseline.
 
 Noise is injected *before* the discrete op (A3), so weight scaling cannot
-drown a fixed post-sum disturbance. The baseline is empirical whole-op /
-whole-chunk agreement of the frozen hard WAM under the same input noise.
+drown a fixed post-sum disturbance. For the single comparison gate the
+Gaussian describing function is already the expected noisy-hard score, so
+the gate baseline is that analytic quantity (not a Monte Carlo). The chunk
+baseline remains an empirical whole-chunk agreement under address noise.
+Chunk probe addresses use a dense grid that maps the decision boundary;
+they are not a reliability estimate on their own.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 try:
     import jax
@@ -89,6 +93,17 @@ def hard_eq(x: Any, y: Any) -> Any:
     )
 
 
+def address_bin_probs(index: Any, n: int, sigma: Any) -> Any:
+    """Centered-bin address probabilities ``p_σ(j|i)`` for ``j = 0..n-1``."""
+    _require_jax()
+    i = jnp.asarray(index, dtype=jnp.float32)
+    s = jnp.maximum(jnp.asarray(sigma, dtype=jnp.float32), jnp.float32(1e-8))
+    js = jnp.arange(int(n), dtype=jnp.float32)
+    return _phi((js + jnp.float32(0.5) - i) / s) - _phi(
+        (js - jnp.float32(0.5) - i) / s
+    )
+
+
 def soft_index_read(table: Any, index: Any, sigma: Any) -> Tuple[Any, Any]:
     """Centered-bin soft ``index_read`` (A3).
 
@@ -98,11 +113,10 @@ def soft_index_read(table: Any, index: Any, sigma: Any) -> Tuple[Any, Any]:
     """
     _require_jax()
     arr = jnp.asarray(table, dtype=jnp.float32)
-    i = jnp.asarray(index, dtype=jnp.float32)
-    s = jnp.maximum(jnp.asarray(sigma, dtype=jnp.float32), jnp.float32(1e-8))
-    n = arr.shape[0]
-    js = jnp.arange(n, dtype=jnp.float32)
-    p = _phi((js + jnp.float32(0.5) - i) / s) - _phi((js - jnp.float32(0.5) - i) / s)
+    n = int(arr.shape[0])
+    if n == 0:
+        return jnp.float32(0.0), jnp.float32(0.0)
+    p = address_bin_probs(index, n, sigma)
     value = jnp.sum(p * arr)
     in_range = jnp.sum(p)
     return value, in_range
@@ -112,11 +126,13 @@ def hard_index_read_centered(table: Any, index: Any) -> Tuple[Any, Any]:
     """Exact centered-bin read: ``floor(i + 0.5)`` gather + in-range flag."""
     _require_jax()
     arr = jnp.asarray(table, dtype=jnp.float32)
+    n = int(arr.shape[0])
     i = jnp.asarray(index, dtype=jnp.float32)
     idx = jnp.floor(i + jnp.float32(0.5)).astype(jnp.int32)
-    n = arr.shape[0]
+    if n == 0:
+        return jnp.float32(0.0), jnp.float32(0.0)
     in_bounds = (idx >= jnp.int32(0)) & (idx < jnp.int32(n))
-    last = jnp.maximum(jnp.int32(n) - jnp.int32(1), jnp.int32(0))
+    last = jnp.int32(n) - jnp.int32(1)
     safe = jnp.clip(idx, jnp.int32(0), last)
     gathered = arr[safe]
     value = jnp.where(in_bounds, gathered, jnp.float32(0.0))
@@ -128,6 +144,12 @@ def hard_index_read_centered(table: Any, index: Any) -> Tuple[Any, Any]:
 # ---------------------------------------------------------------------------
 
 DEFAULT_SIGMAS: Tuple[float, ...] = (0.01, 0.05, 0.1, 0.25, 0.5, 1.0, 2.0)
+
+# Dense address grid for the short-chunk sweep. Maps the centered-bin
+# decision boundary (and one OOR side); not a reliability estimate alone.
+CHUNK_PROBE_ADDR_START = -1.5
+CHUNK_PROBE_ADDR_STOP = 2.5
+CHUNK_PROBE_ADDR_COUNT = 41
 
 
 @dataclass
@@ -154,6 +176,28 @@ class SweepRow:
         }
 
 
+@dataclass
+class SharedAddressComparison:
+    """Separate tag/val mixing vs paired ``Σ p_k match_k`` at a bin edge."""
+
+    addr: float
+    sigma: float
+    separate_mix: float
+    paired_match: float
+    hard_match_slot0: float
+    hard_match_slot1: float
+
+    def as_dict(self) -> Dict[str, float]:
+        return {
+            "addr": self.addr,
+            "sigma": self.sigma,
+            "separate_mix": self.separate_mix,
+            "paired_match": self.paired_match,
+            "hard_match_slot0": self.hard_match_slot0,
+            "hard_match_slot1": self.hard_match_slot1,
+        }
+
+
 def _gate_probe_points() -> Any:
     """Inputs around the decision boundary for a single comparison gate."""
     # x relative to threshold 0: deep negative, near, boundary, near, deep positive
@@ -164,7 +208,11 @@ def _gate_probe_points() -> Any:
 
 
 def gate_soft_accuracy(sigma: Any, xs: Any) -> Any:
-    """Mean |soft − hard| complement on clean probes (1 = perfect match)."""
+    """Mean |soft − hard| complement on clean probes (1 = perfect match).
+
+    For a hard threshold under Gaussian input noise this equals the
+    expected noisy-hard agreement (analytic gate baseline).
+    """
     soft = smooth_gt(xs, jnp.float32(0.0), sigma)
     hard = hard_gt(xs, jnp.float32(0.0))
     return jnp.float32(1.0) - jnp.mean(jnp.abs(soft - hard))
@@ -180,24 +228,19 @@ def gate_grad_signal(sigma: Any) -> Any:
     return jnp.abs(g)
 
 
-def gate_noise_baseline(sigma: Any, xs: Any, key: Any, n_samples: int = 64) -> Any:
-    """Unmodified hard gate under pre-op Gaussian noise (empirical agreement)."""
-    keys = jax.random.split(key, n_samples)
+def gate_noise_baseline(sigma: Any, xs: Any) -> Any:
+    """Analytic Gaussian baseline for the unmodified hard gate.
 
-    def one(k):
-        eps = jax.random.normal(k, shape=xs.shape, dtype=jnp.float32) * jnp.asarray(
-            sigma, dtype=jnp.float32
-        )
-        noisy = hard_gt(xs + eps, jnp.float32(0.0))
-        clean = hard_gt(xs, jnp.float32(0.0))
-        return jnp.mean((noisy == clean).astype(jnp.float32))
-
-    return jnp.mean(jax.vmap(one)(keys))
+    ``E[hard(x+ε) == hard(x)]`` with ε~N(0,σ²) equals
+    ``1 - |Φ((x-θ)/σ) - hard(x)|`` pointwise, i.e. the same quantity as
+    ``gate_soft_accuracy``. No Monte Carlo.
+    """
+    return gate_soft_accuracy(sigma, xs)
 
 
 def _chunk_tables() -> Tuple[Any, Any]:
     """Tiny heap for a get_constant-like chunk: CON(7) at cell 0."""
-    # tag: 1=CON, val: 7
+    # tag: 1=CON, val: 7 — slot 1 is REF(0), so a bin-edge mix can erase match
     heap_tag = jnp.asarray([1.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
     heap_val = jnp.asarray([7.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
     return heap_tag, heap_val
@@ -217,8 +260,15 @@ def chunk_hard(addr: Any, const_id: Any, heap_tag: Any, heap_val: Any) -> Any:
     return in_range * is_con * match
 
 
-def chunk_soft(addr: Any, const_id: Any, heap_tag: Any, heap_val: Any, sigma: Any) -> Any:
-    """Smoothed short chunk: soft index_read + soft eq, temperature σ."""
+def chunk_soft_separate_mix(
+    addr: Any, const_id: Any, heap_tag: Any, heap_val: Any, sigma: Any
+) -> Any:
+    """Soft chunk with *independent* tag/val soft reads (can break pairing).
+
+    Soft-mixing tag and value separately lets mass from different slots
+    recombine (e.g. CON from slot 0 with val from slot 1), which can erase
+    a valid match near a bin edge.
+    """
     tag, mass_t = soft_index_read(heap_tag, addr, sigma)
     val, mass_v = soft_index_read(heap_val, addr, sigma)
     in_range = mass_t * mass_v
@@ -227,9 +277,76 @@ def chunk_soft(addr: Any, const_id: Any, heap_tag: Any, heap_val: Any, sigma: An
     return in_range * is_con * match
 
 
+# Back-compat alias used by the temperature-sweep accuracy metric.
+chunk_soft = chunk_soft_separate_mix
+
+
+def chunk_soft_paired(
+    addr: Any, const_id: Any, heap_tag: Any, heap_val: Any, sigma: Any
+) -> Any:
+    """Soft chunk that preserves ``(tag, val)`` pairing per slot.
+
+    ``Σ_k p_σ(k|addr) · match_k`` with
+    ``match_k = 1{tag[k]=CON} · 1{val[k]=const}``. Shared address
+    probabilities keep each slot's tag/value together.
+    """
+    heap_tag = jnp.asarray(heap_tag, dtype=jnp.float32)
+    heap_val = jnp.asarray(heap_val, dtype=jnp.float32)
+    n = int(heap_tag.shape[0])
+    p = address_bin_probs(addr, n, sigma)
+    match_k = hard_eq(heap_tag, jnp.float32(1.0)) * hard_eq(
+        heap_val, jnp.asarray(const_id, dtype=jnp.float32)
+    )
+    return jnp.sum(p * match_k)
+
+
+def compare_shared_address_at_bin_edge(
+    *,
+    addr: float = 0.5,
+    sigma: float = 0.25,
+) -> SharedAddressComparison:
+    """Compare separate mixing vs paired match at a centered-bin edge.
+
+    At ``addr=0.5`` between slot 0 (CON,7 — match) and slot 1 (REF,0 —
+    miss), separate soft reads can erase the match while
+    ``Σ p_k match_k`` keeps the paired mass ≈ p_0.
+    """
+    _require_jax()
+    heap_tag, heap_val = _chunk_tables()
+    const_id = jnp.float32(7.0)
+    a = jnp.float32(addr)
+    s = jnp.float32(sigma)
+    separate = chunk_soft_separate_mix(a, const_id, heap_tag, heap_val, s)
+    paired = chunk_soft_paired(a, const_id, heap_tag, heap_val, s)
+    match0 = float(
+        (hard_eq(heap_tag[0], jnp.float32(1.0)) * hard_eq(heap_val[0], const_id)).item()
+    )
+    match1 = float(
+        (hard_eq(heap_tag[1], jnp.float32(1.0)) * hard_eq(heap_val[1], const_id)).item()
+    )
+    return SharedAddressComparison(
+        addr=float(addr),
+        sigma=float(sigma),
+        separate_mix=float(separate),
+        paired_match=float(paired),
+        hard_match_slot0=match0,
+        hard_match_slot1=match1,
+    )
+
+
 def _chunk_probe_addrs() -> Any:
-    # Exact cell 0, near-bin edges, and one OOR address.
-    return jnp.asarray([0.0, 0.4, 0.6, 1.0, -1.0], dtype=jnp.float32)
+    """Dense address grid mapping the centered-bin decision boundary.
+
+    Spans an OOR region through the matching cell and neighbouring bins.
+    This maps where soft/hard decisions flip; it is not by itself a
+    multi-step reliability estimate (see A3 ``E_baseline(σ, k)``).
+    """
+    return jnp.linspace(
+        jnp.float32(CHUNK_PROBE_ADDR_START),
+        jnp.float32(CHUNK_PROBE_ADDR_STOP),
+        int(CHUNK_PROBE_ADDR_COUNT),
+        dtype=jnp.float32,
+    )
 
 
 def chunk_soft_accuracy(sigma: Any) -> Any:
@@ -288,13 +405,13 @@ def chunk_noise_baseline(sigma: Any, key: Any, n_samples: int = 64) -> Any:
     return jnp.mean(jax.vmap(one)(keys))
 
 
-def _metrics_for_sigma(sigma: Any, xs: Any, key_gate: Any, key_chunk: Any) -> Any:
+def _metrics_for_sigma(sigma: Any, xs: Any, key_chunk: Any) -> Any:
     return jnp.stack(
         [
             jnp.asarray(sigma, dtype=jnp.float32),
             gate_soft_accuracy(sigma, xs),
             gate_grad_signal(sigma),
-            gate_noise_baseline(sigma, xs, key_gate),
+            gate_noise_baseline(sigma, xs),
             chunk_soft_accuracy(sigma),
             chunk_grad_signal(sigma),
             chunk_noise_baseline(sigma, key_chunk),
@@ -310,28 +427,26 @@ def run_temperature_sweep(
 ) -> List[SweepRow]:
     """``jax.vmap`` over σ: one gate + short chunk vs noise baseline (A3/A11).
 
-    Returns a list of ``SweepRow`` suitable for the summary table. The
-    inner metric kernel is ``jax.jit``-compiled; the σ axis is vmapped.
+    Gate baseline is analytic (equals soft accuracy). Chunk probes use a
+    dense boundary-mapping grid (not a standalone reliability study).
+    Returns ``SweepRow`` list for the summary table; inner kernel is
+    ``jax.jit``-compiled with the σ axis vmapped.
     """
     _require_jax()
-    del n_baseline_samples  # baked into the jitted helpers' default; kept for API
+    del n_baseline_samples  # baked into the jitted chunk baseline; kept for API
     sigma_arr = jnp.asarray(
         list(sigmas if sigmas is not None else DEFAULT_SIGMAS),
         dtype=jnp.float32,
     )
     xs = _gate_probe_points()
     key = jax.random.PRNGKey(int(seed))
-    key_gate, key_chunk = jax.random.split(key)
-    keys_gate = jax.random.split(key_gate, sigma_arr.shape[0])
-    keys_chunk = jax.random.split(key_chunk, sigma_arr.shape[0])
+    keys_chunk = jax.random.split(key, sigma_arr.shape[0])
 
     @jax.jit
-    def sweep(sig_vec, kg, kc):
-        return jax.vmap(
-            lambda s, g, c: _metrics_for_sigma(s, xs, g, c)
-        )(sig_vec, kg, kc)
+    def sweep(sig_vec, kc):
+        return jax.vmap(lambda s, c: _metrics_for_sigma(s, xs, c))(sig_vec, kc)
 
-    mat = sweep(sigma_arr, keys_gate, keys_chunk)
+    mat = sweep(sigma_arr, keys_chunk)
     rows: List[SweepRow] = []
     for row in mat.tolist():
         rows.append(
@@ -358,7 +473,18 @@ def format_sweep_table(rows: Sequence[SweepRow]) -> str:
         "|------:|---------:|----------:|--------------:|"
         "---------:|-----------:|---------------:|"
     )
-    lines = [header, sep]
+    lines = [
+        (
+            "_Chunk probes: dense address grid "
+            f"[{CHUNK_PROBE_ADDR_START}, {CHUNK_PROBE_ADDR_STOP}] "
+            f"× {CHUNK_PROBE_ADDR_COUNT} mapping the decision boundary "
+            "(not a reliability estimate on its own). "
+            "Gate baseline is analytic (= gate_acc)._"
+        ),
+        "",
+        header,
+        sep,
+    ]
     for r in rows:
         lines.append(
             f"| {r.sigma:.4g} | {r.gate_soft_accuracy:.4f} | "

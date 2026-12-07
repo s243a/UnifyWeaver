@@ -265,9 +265,17 @@ def _eval_one(backend: CircuitBackend, state: CircuitState, op: Mapping[str, Any
         lo, hi = state.grids[table_name]
         backend.check_grid(new_val, lo, hi, table_name)
         idx = int(op["index"])
-        state.tables[table_name] = backend.slot_assign(
-            state.tables[table_name], idx, new_val
-        )
+        table = state.tables[table_name]
+        # Validate before backend dispatch so NumPy (IndexError / negative
+        # wrap) and JAX (silent no-op on OOB .at[].set) agree: reject any
+        # write with idx outside [0, len(table)).
+        n = int(table.shape[0])
+        if not (0 <= idx < n):
+            raise ValueError(
+                f"slot_assign index {idx} out of range for table "
+                f"{table_name!r} of length {n}"
+            )
+        state.tables[table_name] = backend.slot_assign(table, idx, new_val)
     else:
         raise ValueError(f"unsupported circuit op: {kind!r}")
 
