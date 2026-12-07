@@ -822,26 +822,28 @@ a measured number of levels L that one phase pair can distinguish.
 Details, alternatives considered, and the evaluation plan:
 [WAM_CIRCUIT_NUMBERS_PROPOSAL.md](WAM_CIRCUIT_NUMBERS_PROPOSAL.md).
 
-## A15. Composable multi-step execution (fusion, superscalar windows, and learned shortcuts)
+## A15. Composable multi-step execution (guarded bundles, fusion, and learned shortcuts)
 
 Single-step execution (`S_t -> S_{t+1}`) limits both compiled circuits and
-looped neural models to one WAM instruction per pass. Because exact WAM
+looped neural models to one WAM reference tick per pass. Because exact WAM
 transitions are data-dependent through `index_read`, multi-step composition
 splits into two stages:
 
-- **Stage 1 (Compiler stage, exact):** static basic-block fusion for
-  constrained programs (commuting checks, disjoint writes, affine closure)
-  plus a fixed-width superscalar / VLIW `k`-instruction issue window for
-  general programs (committing the longest hazard-free prefix of `1..k`
-  instructions in one pass, with optional precomputed `code_bundle[P]`).
-- **Stage 2 (Trainer stage, learned):** shortcut-modulated looped models
-  (`f_theta(S, Delta_t)`) trained against exact WAM multi-step trajectories
-  to jump across data-dependent hazards, plus parallel-in-step Newton / DEER
-  associative scans (`O(log L)` depth) to accelerate training on long
-  trajectories.
+- **Stage 1 (Compiler stage, exact):** start with one fixed-width guarded
+  `k`-slot window (`k = 2` first) shared by static and dynamic code, using
+  static upper bounds `bundle_len[P]` where available, opcode-specific guards,
+  reference-machine tick budgets (including pending PDL ticks and exact `P`
+  rules), and clean 1-step exact fallback before committing. Deeper static
+  basic-block fusion is benchmark-gated on Slice 1 results.
+- **Stage 2 (Trainer stage, learned):** start with exact-guarded learned
+  block/schedule proposals before full-state shortcut jumps
+  (`f_theta(S, Delta_t)`, with verification/fallback latency measured and A10
+  continuation replay when search order changes); test Parallel Newton / DEER
+  (`O(log L)` scan per refinement) last on small smoothed states with
+  structured Jacobians.
 
 Both the compiler and trainer select the strategy explicitly per program or
-training phase, preserving exact full-state parity with single-step mode on
+training phase, preserving exact full-state parity with `ref_wam_step/3` on
 all Stage 1 bundles. Details and references:
 [WAM_CIRCUIT_COMPOSITION_PROPOSAL.md](WAM_CIRCUIT_COMPOSITION_PROPOSAL.md).
 
