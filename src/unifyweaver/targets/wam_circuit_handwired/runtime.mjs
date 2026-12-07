@@ -22,50 +22,39 @@ export function f32(x) {
 }
 
 /**
- * Raise unless value is an integer in [-2^24, 2^24].
- * Returns the value as a JS number that is an exact integer.
+ * Raise unless value is an actual JS integer number in [-2^24, 2^24].
+ *
+ * Requires `typeof value === 'number' && Number.isInteger(value)`.
+ * Rejects arrays (`[1]`), numeric strings (`"1"`), `null`, `""`, booleans,
+ * bigints, and other coercible junk — those must not silently become ints.
+ * Returns the value unchanged (still a JS number).
  */
 export function checkExactInt(value, context) {
-  if (typeof value === 'boolean') {
+  if (typeof value !== 'number' || !Number.isInteger(value)) {
+    throw new Error(
+      `fp32_exact_int(${context}) violated by ${formatBad(value)} ` +
+        `(exact mode requires a JS integer number in ` +
+        `[-${FP32_EXACT_INT_MAX}, ${FP32_EXACT_INT_MAX}])`,
+    );
+  }
+  if (Math.abs(value) > FP32_EXACT_INT_MAX) {
     throw new Error(
       `fp32_exact_int(${context}) violated by ${value} ` +
-        `(exact mode requires integer in [-${FP32_EXACT_INT_MAX}, ${FP32_EXACT_INT_MAX}])`,
+        `(exact mode requires a JS integer number in ` +
+        `[-${FP32_EXACT_INT_MAX}, ${FP32_EXACT_INT_MAX}])`,
     );
   }
-  let iv;
-  if (typeof value === 'bigint') {
-    if (value > BigInt(FP32_EXACT_INT_MAX) || value < BigInt(-FP32_EXACT_INT_MAX)) {
-      throw new Error(
-        `fp32_exact_int(${context}) violated by ${value} ` +
-          `(exact mode requires integer in [-${FP32_EXACT_INT_MAX}, ${FP32_EXACT_INT_MAX}])`,
-      );
-    }
-    iv = Number(value);
-  } else if (typeof value === 'number') {
-    if (!Number.isFinite(value) || Math.trunc(value) !== value) {
-      throw new Error(
-        `fp32_exact_int(${context}) violated by ${value} ` +
-          `(exact mode requires integer in [-${FP32_EXACT_INT_MAX}, ${FP32_EXACT_INT_MAX}])`,
-      );
-    }
-    iv = value;
-  } else {
-    const v = Number(value);
-    if (!Number.isFinite(v) || Math.trunc(v) !== v) {
-      throw new Error(
-        `fp32_exact_int(${context}) violated by ${value} ` +
-          `(exact mode requires integer in [-${FP32_EXACT_INT_MAX}, ${FP32_EXACT_INT_MAX}])`,
-      );
-    }
-    iv = v;
+  return value;
+}
+
+function formatBad(value) {
+  if (typeof value === 'string') return JSON.stringify(value);
+  if (typeof value === 'bigint') return `${value}n`;
+  try {
+    return JSON.stringify(value);
+  } catch {
+    return String(value);
   }
-  if (Math.abs(iv) > FP32_EXACT_INT_MAX) {
-    throw new Error(
-      `fp32_exact_int(${context}) violated by ${iv} ` +
-        `(exact mode requires integer in [-${FP32_EXACT_INT_MAX}, ${FP32_EXACT_INT_MAX}])`,
-    );
-  }
-  return iv;
 }
 
 /**
@@ -318,8 +307,22 @@ function evalOne(state, op) {
     const newVal = lookup(state, op.value);
     const tableName = op.table;
     checkGrid(state, tableName, newVal);
-    const idx = Number(op.index) | 0;
-    const next = state.tables[tableName].slice();
+    // Validate the raw index as an exact JS integer *before* any
+    // numeric/bitwise conversion. `| 0` would wrap 2^32 → 0 and silently
+    // overwrite slot 0; plain assignment would grow the array past length.
+    // Match Prolog (cir_list_set fails) / NumPy (IndexError) on OOB.
+    const idx = checkExactInt(
+      op.index,
+      `slot_assign_index(${tableName})`,
+    );
+    const table = state.tables[tableName];
+    if (!(idx >= 0 && idx < table.length)) {
+      throw new Error(
+        `slot_assign(${tableName}) index ${idx} out of bounds ` +
+          `for size ${table.length}`,
+      );
+    }
+    const next = table.slice();
     next[idx] = f32(Number(newVal));
     state.tables[tableName] = next;
   } else {

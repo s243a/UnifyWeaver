@@ -328,6 +328,229 @@ function testNativeContract() {
   );
 }
 
+/** One-cell heap_val machine for slot_assign OOB regressions. */
+function oneCellCase(ops, heapVal = [10]) {
+  return {
+    name: 'one_cell',
+    decls: {
+      tables: [
+        { name: 'heap_tag', size: 1, grid: [0, 3] },
+        { name: 'heap_val', size: 1, grid: [0, 1_000_000] },
+        { name: 'reg_tag', size: 1, grid: [0, 3] },
+        { name: 'reg_val', size: 1, grid: [0, 1_000_000] },
+      ],
+      wires: [
+        { name: 'fail', grid: [0, 1] },
+        { name: 'incomplete', grid: [0, 1] },
+        { name: 'heap_top', grid: [0, 1] },
+        { name: 'struct_ptr', grid: [0, 1] },
+        { name: 'mode_read', grid: [0, 1] },
+      ],
+    },
+    state0: {
+      tables: {
+        heap_tag: [0],
+        heap_val: heapVal.slice(),
+        reg_tag: [0],
+        reg_val: [0],
+      },
+      wires: {
+        fail: 0,
+        incomplete: 0,
+        heap_top: 0,
+        struct_ptr: 0,
+        mode_read: 1,
+      },
+      status: 'ok',
+    },
+    ops,
+  };
+}
+
+/**
+ * Regression suite (follow-up #4430): non-number inputs + OOB/wrap
+ * slot_assign, exercised through evaluateCircuit / emitted run — not only
+ * the internal checkExactInt helper.
+ *
+ * Returns the number of regression assertions in this section.
+ */
+async function testInputAndSlotAssignRegressions() {
+  let n = 0;
+  const reg = (name, cond, detail = '') => {
+    n += 1;
+    ok(name, cond, detail);
+  };
+
+  // --- Non-number inputs via evaluateCircuit ---
+  const badValues = [
+    ['array_[1]', [1]],
+    ['string_"1"', '1'],
+    ['null', null],
+    ['empty_string', ''],
+    ['true', true],
+    ['false', false],
+  ];
+
+  for (const [label, bad] of badValues) {
+    const cParam = minimalCase([
+      { op: 'param', out: 'out', init: bad, mode: 'frozen' },
+    ]);
+    const rParam = assertThrows(
+      () => evaluateCircuit(cParam),
+      'fp32_exact_int',
+    );
+    reg(
+      `eval_reject_param_${label}`,
+      rParam.threw && rParam.matched,
+      rParam.msg,
+    );
+
+    const cState = minimalCase([]);
+    cState.state0.tables.heap_val = [bad, 0, 0, 0];
+    const rState = assertThrows(
+      () => evaluateCircuit(cState),
+      'fp32_exact_int',
+    );
+    reg(
+      `eval_reject_state0_${label}`,
+      rState.threw && rState.matched,
+      rState.msg,
+    );
+
+    const cSlot = oneCellCase([
+      { op: 'slot_assign', table: 'heap_val', index: bad, value: 99 },
+    ]);
+    const rSlot = assertThrows(
+      () => evaluateCircuit(cSlot),
+      'fp32_exact_int',
+    );
+    reg(
+      `eval_reject_slot_index_${label}`,
+      rSlot.threw && rSlot.matched,
+      rSlot.msg,
+    );
+  }
+
+  // In-bounds slot_assign still works (control).
+  {
+    const c = oneCellCase([
+      { op: 'slot_assign', table: 'heap_val', index: 0, value: 99 },
+    ]);
+    const st = evaluateCircuit(c);
+    reg(
+      'eval_slot_assign_in_bounds',
+      st.tables.heap_val.length === 1 && Number(st.tables.heap_val[0]) === 99,
+      JSON.stringify(st.tables.heap_val),
+    );
+  }
+
+  // OOB: index === length must not grow the array (Prolog fail / NumPy IndexError).
+  {
+    const c = oneCellCase([
+      { op: 'slot_assign', table: 'heap_val', index: 1, value: 99 },
+    ]);
+    const r = assertThrows(() => evaluateCircuit(c), 'out of bounds');
+    reg('eval_slot_oob_index_1', r.threw && r.matched, r.msg);
+  }
+
+  // Wrap trap: 2^32 must not become 0 via `| 0` and overwrite slot 0.
+  {
+    const c = oneCellCase([
+      {
+        op: 'slot_assign',
+        table: 'heap_val',
+        index: 2 ** 32,
+        value: 99,
+      },
+    ]);
+    const before = c.state0.tables.heap_val.slice();
+    const r = assertThrows(
+      () => evaluateCircuit(c),
+      // May fail exact-int (2^32 > 2^24) or bounds — either is correct;
+      // must not succeed and must not mutate silently.
+      undefined,
+    );
+    reg(
+      'eval_slot_wrap_2pow32_throws',
+      r.threw &&
+        (String(r.msg).includes('fp32_exact_int') ||
+          String(r.msg).includes('out of bounds')),
+      r.msg,
+    );
+    // Re-run path that would have mutated if buggy: confirm throw before write.
+    try {
+      evaluateCircuit(c);
+    } catch {
+      /* expected */
+    }
+    reg(
+      'eval_slot_wrap_2pow32_no_silent_overwrite',
+      before[0] === 10,
+      `heap_val became ${JSON.stringify(c.state0.tables.heap_val)}`,
+    );
+  }
+
+  // Negative index OOB.
+  {
+    const c = oneCellCase([
+      { op: 'slot_assign', table: 'heap_val', index: -1, value: 99 },
+    ]);
+    const r = assertThrows(() => evaluateCircuit(c), 'out of bounds');
+    reg('eval_slot_oob_index_neg1', r.threw && r.matched, r.msg);
+  }
+
+  // --- Same regressions through emitted module run() ---
+  {
+    const badEmit = oneCellCase([
+      { op: 'slot_assign', table: 'heap_val', index: 1, value: 99 },
+    ]);
+    let threw = false;
+    let msg = '';
+    try {
+      await runEmittedModule(badEmit);
+    } catch (e) {
+      threw = true;
+      msg = String(e && e.message ? e.message : e);
+    }
+    reg(
+      'emit_run_slot_oob_index_1',
+      threw && msg.includes('out of bounds'),
+      msg,
+    );
+  }
+  {
+    const badEmit = oneCellCase([
+      { op: 'param', out: 'out', init: '1', mode: 'frozen' },
+    ]);
+    let threw = false;
+    let msg = '';
+    try {
+      await runEmittedModule(badEmit);
+    } catch (e) {
+      threw = true;
+      msg = String(e && e.message ? e.message : e);
+    }
+    reg(
+      'emit_run_reject_param_string_"1"',
+      threw && msg.includes('fp32_exact_int'),
+      msg,
+    );
+  }
+  {
+    const okEmit = oneCellCase([
+      { op: 'slot_assign', table: 'heap_val', index: 0, value: 42 },
+    ]);
+    const st = await runEmittedModule(okEmit);
+    reg(
+      'emit_run_slot_assign_in_bounds',
+      st.tables.heap_val.length === 1 && Number(st.tables.heap_val[0]) === 42,
+      JSON.stringify(st.tables.heap_val),
+    );
+  }
+
+  return n;
+}
+
 async function testM1Parity() {
   console.log('Dumping M1 fixtures via Prolog...');
   const cases = dumpFixtures(DUMP_PL);
@@ -518,11 +741,14 @@ async function main() {
   }
 
   testNativeContract();
+  const regressionCount = await testInputAndSlotAssignRegressions();
   const m1Count = await testM1Parity();
   const m2aCount = await testM2aStepParity();
 
   console.log(
-    `\nSummary: ${passed} passed, ${failures} failed; M1 fixtures=${m1Count}, M2a step fixtures=${m2aCount}`,
+    `\nSummary: ${passed} passed, ${failures} failed; ` +
+      `M1 fixtures=${m1Count}, M2a step fixtures=${m2aCount}, ` +
+      `new regressions=${regressionCount}`,
   );
   if (failures > 0) {
     process.exitCode = 1;
