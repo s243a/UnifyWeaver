@@ -1382,13 +1382,12 @@ ofuzz_rejecting(Items, Good, Bad) :-
     oracle_run(Items, Bad, fail, _), !.
 
 ofuzz_reject_at(Items, Good, I, Bad) :-
-    I < 24,
+    I < 24, !,
     ofuzz_replace_atomic(Good, I, zz, Cand),
-    Cand \=@= Good, !,
-    (   oracle_run(Items, Cand, fail, _)
+    I1 is I + 1,
+    (   is_list(Cand), Cand \=@= Good, oracle_run(Items, Cand, fail, _)
     ->  Bad = Cand
-    ;   I1 is I + 1,
-        ofuzz_reject_at(Items, Good, I1, Bad)
+    ;   ofuzz_reject_at(Items, Good, I1, Bad)
     ).
 
 ofuzz_replace_atomic(Term, Index, Const, Out) :-
@@ -1403,7 +1402,11 @@ ofuzz_rebuild(Term, Index, Seen0, Const, Out, Seen) :-
     ( Seen0 =:= Index -> Out = Const ; Out = Term ).
 ofuzz_rebuild([H|T], Index, Seen0, Const, [H2|T2], Seen) :- !,
     ofuzz_rebuild(H, Index, Seen0, Const, H2, Seen1),
-    ofuzz_rebuild(T, Index, Seen1, Const, T2, Seen).
+    (   T == []
+    ->  T2 = [],
+        Seen = Seen1
+    ;   ofuzz_rebuild(T, Index, Seen1, Const, T2, Seen)
+    ).
 ofuzz_rebuild(Term, Index, Seen0, Const, Out, Seen) :-
     compound(Term), !,
     Term =.. [F|Args],
