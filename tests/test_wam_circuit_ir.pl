@@ -79,9 +79,9 @@ install_links(State0, [A, B | Rest], State) :-
 
 test(default_decls_shape) :-
     cir_default_decls(16, 8, Decls),
-    cir_decl_table(Decls, heap_tag, 16, grid(0, 3)),
+    cir_decl_table(Decls, heap_tag, 16, grid(0, 4)),
     cir_decl_table(Decls, heap_val, 16, _),
-    cir_decl_table(Decls, reg_tag, 8, grid(0, 3)),
+    cir_decl_table(Decls, reg_tag, 8, grid(0, 4)),
     cir_decl_wire(Decls, fail, grid(0, 1)),
     cir_decl_wire(Decls, incomplete, grid(0, 1)),
     cir_decl_wire(Decls, heap_top, grid(0, 16)),
@@ -107,7 +107,7 @@ test(expand_unroll_deref_steps) :-
 
 test(index_read_exact_integer) :-
     mk_machine(4, 4, Decls, S0),
-    % heap_val grid allows these ints; heap_tag is grid(0,3) only.
+    % heap_val grid allows these ints; heap_tag is grid(0,4).
     cir_set_table(S0, heap_val, [10, 20, 30, 40], S1),
     % Read at exact 2.0 → slot 2
     Ops = [affine(idx, 2.0, []), index_read(out, heap_val, idx)],
@@ -635,7 +635,7 @@ test(grid_reject_heap_tag_out_of_range) :-
     mk_machine(4, 4, _, S0),
     catch(
         cir_set_table(S0, heap_tag, [0, 1, 2, 9], _),
-        error(domain_error(grid(heap_tag, 0, 3), 9), _),
+        error(domain_error(grid(heap_tag, 0, 4), 9), _),
         true
     ).
 
