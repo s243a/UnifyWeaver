@@ -307,6 +307,37 @@ jobs:
       - name: Create smoke temp root
         run: mkdir -p "$UW_SMOKE_TMPDIR"
 
+      # ubuntu-latest ships ghc and cabal with an empty Hackage index.
+      # The generated project depends on `parallel` (and `async`); without
+      # `cabal update` the build stops at "unknown package: parallel" and
+      # the arm never runs. The index lives in ~/.cabal/packages and
+      # compiled deps in ~/.cabal/store. The key tracks the GHC version
+      # and the emitter that writes build-depends; restore-keys reuse an
+      # older index when that file changes.
+      - name: Resolve GHC version for the Cabal cache
+        if: matrix.target == 'haskell'
+        id: ghc
+        run: |
+          echo "version=$(ghc --numeric-version)" >> "$GITHUB_OUTPUT"
+          ghc --version
+          cabal --version
+
+      - name: Cache Cabal package index and store
+        if: matrix.target == 'haskell'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cabal/packages
+            ~/.cabal/store
+          key: cabal-${{ runner.os }}-ghc-${{ steps.ghc.outputs.version }}-${{ hashFiles('src/unifyweaver/targets/wam_haskell_target.pl') }}
+          restore-keys: |
+            cabal-${{ runner.os }}-ghc-${{ steps.ghc.outputs.version }}-
+            cabal-${{ runner.os }}-
+
+      - name: Update the Hackage package index
+        if: matrix.target == 'haskell'
+        run: cabal update
+
       - name: Run sampled WAM conformance
         run: |
           swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "seed_sampler,run_tests" -t halt
