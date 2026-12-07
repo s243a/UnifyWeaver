@@ -3226,52 +3226,231 @@ compile_facts_to_wam(PredIndicator, Arity, Code) :-
 %  argument, is therefore written as set_value before the set_variable
 %  that allocates its register (mk(Z) :- id(p(f(W), W), Z)).
 %
-%  Reclassify by emission order, per clause: the first set_* (resp.
-%  unify_*) for a register is *_variable and a later one is *_value.
-%  Instructions are not moved and registers are not renumbered, so the
-%  nested put_structure still targets the X register its set_variable
-%  allocated. Head unify_* is emitted inline, in source order, so this
-%  is a no-op there unless a *_value was actually emitted first.
-%  A *_value with no *_variable for that register was initialized by
-%  get_variable/put_variable/unify_variable and is left alone.
+%  Reclassify by emission order inside one straight-line region: the
+%  first set_* (resp. unify_*) for a register is *_variable and the
+%  later partner is *_value. Instructions are not moved and registers
+%  are not renumbered, so the nested put_structure still targets the X
+%  register its set_variable allocated. Head unify_* is emitted inline,
+%  in source order, so this is a no-op there unless a *_value was
+%  actually emitted first. A *_value with no *_variable later in the
+%  same region was initialized by get_variable/put_variable/unify_variable
+%  and is left alone.
+%
+%  Disjunction and if-then-else are separate regions. try_me_else forks
+%  both arms from the state before the fork, so a set_variable in one
+%  arm does not initialize the register for the other arm. jump does not
+%  fall through. At a label with several predecessors the register is
+%  initialized only when every incoming arm wrote it; a *_value after
+%  that join is paired only with a *_variable that is also after the
+%  join, never with a set_variable that belongs to one arm.
 %
 %  X registers are not reused within a clause: next_x_reg/3 only
 %  increments the varmap counter, and empty_varmap/1 runs only at
 %  clause entry. The swap still refuses a pair when some other
-%  instruction stores into that register between the earliest *_value
-%  and the later *_variable (put_structure/put_list/put_variable/
-%  get_variable/get_value/put_value and the other family's
-%  *_variable). set_value and unify_value read the register, so a
-%  repeated outer use such as p(f(W), W, W) still swaps.
+%  instruction stores into that register between the *_value and the
+%  later *_variable (put_structure/put_list/put_variable/get_variable/
+%  get_value/put_value and the other family's *_variable). set_value
+%  and unify_value read the register, so a repeated outer use such as
+%  p(f(W), W, W) still swaps.
 fix_emitted_var_value_order(Code, Fixed) :-
     split_string(Code, "\n", "", Lines),
-    collect_line_var_occs(Lines, 0, Occs),
-    early_value_swaps(Lines, Occs, Swaps),
+    path_value_swaps(Lines, Swaps),
     apply_line_swaps(Swaps, Lines, FixedLines),
     atomics_to_string(FixedLines, "\n", Fixed).
 
 fix_emitted_var_value_items(Items, Fixed) :-
-    collect_item_var_occs(Items, 0, Occs),
-    early_value_swaps(Items, Occs, Swaps),
+    path_value_swaps(Items, Swaps),
     apply_item_swaps(Swaps, Items, Fixed).
 
-collect_line_var_occs([], _, []).
-collect_line_var_occs([Line|Rest], I, Occs) :-
-    I1 is I + 1,
-    (   line_set_unify(Line, Fam, Kind, Reg)
-    ->  Occs = [occ(I, Fam, Kind, Reg)|More]
-    ;   Occs = More
-    ),
-    collect_line_var_occs(Rest, I1, More).
+%% path_value_swaps(+Instrs, -Swaps)
+%  Swaps is swap(ValueIndex, VariableIndex, Family) for each *_value
+%  whose register is not yet initialized on this path and whose partner
+%  *_variable sits later in the same basic block.
+path_value_swaps(Instrs, Swaps) :-
+    length(Instrs, N),
+    (   N =:= 0
+    ->  Swaps = []
+    ;   instruction_blocks(Instrs, N, Blocks),
+        block_outs(Blocks, Blocks, Instrs, N, [], _Outs, [], SwapsRev),
+        reverse(SwapsRev, Swaps)
+    ).
 
-collect_item_var_occs([], _, []).
-collect_item_var_occs([Item|Rest], I, Occs) :-
+instruction_blocks(Instrs, N, Blocks) :-
+    N1 is N - 1,
+    findall(I, (between(1, N1, I), block_leader(Instrs, I)), Leaders0),
+    sort([0|Leaders0], Leaders),
+    leaders_to_blocks(Leaders, N, Blocks).
+
+block_leader(Instrs, I) :-
+    nth0(I, Instrs, Instr),
+    is_label_instr(Instr), !.
+block_leader(Instrs, I) :-
+    I1 is I - 1,
+    nth0(I1, Instrs, Prev),
+    is_terminator_instr(Prev).
+
+leaders_to_blocks([Start], N, [block(Start, N)]) :- !.
+leaders_to_blocks([Start, Next|Rest], N, [block(Start, Next)|Blocks]) :-
+    leaders_to_blocks([Next|Rest], N, Blocks).
+
+block_outs([], _, _, _, Outs, Outs, Swaps, Swaps).
+block_outs([block(S, E)|Rest], All, Instrs, N, Outs0, Outs, Sw0, Sw) :-
+    block_incoming(S, All, Instrs, N, Outs0, Init),
+    scan_block(Instrs, S, E, Init, Out, Sw0, Sw1),
+    block_outs(Rest, All, Instrs, N, [out(S, Out)|Outs0], Outs, Sw1, Sw).
+
+block_incoming(0, _, _, _, _, []) :- !.
+block_incoming(Start, All, Instrs, N, Outs, Init) :-
+    findall(Set,
+            ( member(block(S, E), All),
+              block_reaches(Instrs, N, S, E, Start),
+              memberchk(out(S, Set), Outs)
+            ),
+            Sets),
+    intersect_inits(Sets, Init).
+
+intersect_inits([], []).
+intersect_inits([Set], Set) :- !.
+intersect_inits([A, B|Rest], Init) :-
+    ord_intersect(A, B, AB),
+    intersect_inits([AB|Rest], Init).
+
+ord_intersect([], _, []) :- !.
+ord_intersect(_, [], []) :- !.
+ord_intersect([A|As], [B|Bs], Out) :-
+    compare(C, A, B),
+    (   C = (=)
+    ->  Out = [A|Rest],
+        ord_intersect(As, Bs, Rest)
+    ;   C = (<)
+    ->  ord_intersect(As, [B|Bs], Out)
+    ;   ord_intersect([A|As], Bs, Out)
+    ).
+
+block_reaches(Instrs, N, S, E, Start) :-
+    Last is E - 1,
+    Last >= S,
+    nth0(Last, Instrs, Instr),
+    instr_ctrl(Instr, Ctrl),
+    ctrl_reaches(Ctrl, E, N, Instrs, Start).
+
+ctrl_reaches(fork(L), E, N, Instrs, Start) :-
+    (   E < N, Start =:= E
+    ;   label_pos(Instrs, L, Start)
+    ).
+ctrl_reaches(goto(L), _, _, Instrs, Start) :-
+    label_pos(Instrs, L, Start).
+ctrl_reaches(stop, _, _, _, _) :- !, fail.
+ctrl_reaches(label(_), E, N, _, Start) :- !, E < N, Start =:= E.
+ctrl_reaches(next, E, N, _, Start) :- E < N, Start =:= E.
+
+label_pos(Instrs, L, I) :-
+    nth0(I, Instrs, Instr),
+    instr_ctrl(Instr, label(Name)),
+    same_label(Name, L), !.
+
+same_label(A, B) :- A == B, !.
+same_label(A, B) :- atom(A), string(B), atom_string(A, B), !.
+same_label(A, B) :- string(A), atom(B), atom_string(B, A).
+
+scan_block(_, E, E, Init, Init, Sw, Sw) :- !.
+scan_block(Instrs, I, E, Init0, Init, Sw0, Sw) :-
+    nth0(I, Instrs, Instr),
+    step_var_init(Instr, I, E, Instrs, Init0, Init1, Extra),
+    append(Extra, Sw0, Sw1),
     I1 is I + 1,
-    (   item_set_unify(Item, Fam, Kind, Reg)
-    ->  Occs = [occ(I, Fam, Kind, Reg)|More]
-    ;   Occs = More
-    ),
-    collect_item_var_occs(Rest, I1, More).
+    scan_block(Instrs, I1, E, Init1, Init, Sw1, Sw).
+
+step_var_init(Instr, I, E, Instrs, Init0, Init, Extra) :-
+    set_unify_instr(Instr, Fam, Kind, Reg),
+    !,
+    Key = Fam-Reg,
+    (   Kind == variable
+    ->  (   memberchk(Key, Init0)
+        ->  Init = Init0
+        ;   add_init_key(Key, Init0, Init)
+        ),
+        Extra = []
+    ;   memberchk(Key, Init0)
+    ->  Init = Init0, Extra = []
+    ;   partner_in_block(Instrs, I, E, Fam, Reg, VarI)
+    ->  add_init_key(Key, Init0, Init),
+        Extra = [swap(I, VarI, Fam)]
+    ;   Init = Init0, Extra = []
+    ).
+step_var_init(_, _, _, _, Init, Init, []).
+
+add_init_key(Key, Init, Out) :-
+    sort([Key|Init], Out).
+
+%% partner_in_block(+Instrs, +ValueIndex, +BlockEnd, +Fam, +Reg, -VarIndex)
+%  The partner is the next *_variable of this family and register
+%  before the block ends. A store into the register in between
+%  (anything other than set_value/unify_value) refuses the swap.
+%  The block ends at a label or at the instruction after a fork, jump,
+%  or fail, so the partner cannot sit in another alternative or past
+%  a join.
+partner_in_block(Instrs, I, End, Fam, Reg, VarI) :-
+    I1 is I + 1,
+    partner_from(Instrs, I1, End, Fam, Reg, VarI).
+
+partner_from(Instrs, J, End, Fam, Reg, VarI) :-
+    J < End,
+    nth0(J, Instrs, Instr),
+    (   set_unify_instr(Instr, Fam, variable, Reg)
+    ->  VarI = J
+    ;   instr_writes_reg(Instr, Reg)
+    ->  fail
+    ;   J1 is J + 1,
+        partner_from(Instrs, J1, End, Fam, Reg, VarI)
+    ).
+
+set_unify_instr(Instr, Fam, Kind, Reg) :-
+    string(Instr), !,
+    line_set_unify(Instr, Fam, Kind, Reg).
+set_unify_instr(Instr, Fam, Kind, Reg) :-
+    item_set_unify(Instr, Fam, Kind, Reg).
+
+is_label_instr(Instr) :-
+    instr_ctrl(Instr, label(_)).
+
+is_terminator_instr(Instr) :-
+    instr_ctrl(Instr, Ctrl),
+    ( Ctrl = fork(_) ; Ctrl = goto(_) ; Ctrl = stop ).
+
+instr_ctrl(Line, Ctrl) :-
+    string(Line), !,
+    line_ctrl(Line, Ctrl).
+instr_ctrl(Item, Ctrl) :-
+    item_ctrl(Item, Ctrl).
+
+line_ctrl(Line, label(Name)) :-
+    split_string(Line, " \t", " \t", [Tok]),
+    string_concat(Name, ":", Tok),
+    Name \== "",
+    !.
+line_ctrl(Line, Ctrl) :-
+    split_string(Line, " \t,", " \t,", Parts),
+    parts_ctrl(Parts, Ctrl).
+
+parts_ctrl(["try_me_else", L], fork(L)) :- !.
+parts_ctrl(["retry_me_else", L], fork(L)) :- !.
+parts_ctrl(["try", L], fork(L)) :- !.
+parts_ctrl(["retry", L], fork(L)) :- !.
+parts_ctrl(["trust", L], goto(L)) :- !.
+parts_ctrl(["jump", L], goto(L)) :- !.
+parts_ctrl(["fail"], stop) :- !.
+parts_ctrl(_, next).
+
+item_ctrl(label(L), label(L)) :- !.
+item_ctrl(try_me_else(L), fork(L)) :- !.
+item_ctrl(retry_me_else(L), fork(L)) :- !.
+item_ctrl(try(L), fork(L)) :- !.
+item_ctrl(retry(L), fork(L)) :- !.
+item_ctrl(trust(L), goto(L)) :- !.
+item_ctrl(jump(L), goto(L)) :- !.
+item_ctrl(fail, stop) :- !.
+item_ctrl(_, next).
 
 line_set_unify(Line, Fam, Kind, Reg) :-
     split_string(Line, " \t", " \t", [Op, Reg]),
@@ -3286,37 +3465,6 @@ item_set_unify(set_variable(Reg), set, variable, Reg).
 item_set_unify(set_value(Reg), set, value, Reg).
 item_set_unify(unify_variable(Reg), unify, variable, Reg).
 item_set_unify(unify_value(Reg), unify, value, Reg).
-
-%% early_value_swaps(+Instrs, +Occs, -Swaps)
-%  Swaps is a list of swap(ValueIndex, VariableIndex, Family) for each
-%  register whose earliest set_*/unify_* in this clause is *_value
-%  while a *_variable for that same register exists later, and no
-%  other instruction stores into that register in between.
-early_value_swaps(Instrs, Occs, Swaps) :-
-    findall(Fam-Reg, member(occ(_, Fam, _, Reg), Occs), Keys0),
-    sort(Keys0, Keys),
-    findall(swap(FirstI, VarI, Fam),
-            ( member(Fam-Reg, Keys),
-              findall(occ(I, Kind),
-                      member(occ(I, Fam, Kind, Reg), Occs),
-                      Matches),
-              once(( member(occ(_, variable), Matches),
-                     Matches = [occ(FirstI, value)|_],
-                     member(occ(VarI, variable), Matches),
-                     \+ reg_written_between(Instrs, Reg, FirstI, VarI) ))
-            ),
-            Swaps).
-
-%% reg_written_between(+Instrs, +Reg, +Lo, +Hi)
-%  True when an instruction strictly between Lo and Hi stores into Reg.
-%  set_value/unify_value are reads and do not count.
-reg_written_between(Instrs, Reg, Lo, Hi) :-
-    between(Lo, Hi, I),
-    I > Lo,
-    I < Hi,
-    nth0(I, Instrs, Instr),
-    instr_writes_reg(Instr, Reg),
-    !.
 
 instr_writes_reg(Line, Reg) :-
     string(Line), !,
