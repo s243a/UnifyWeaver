@@ -118,20 +118,6 @@ ct_default_target(elixir).
 :- dynamic ct_xfail/2.
 :- dynamic ct_skip/2.
 
-% C++ ==/2 ignores alias groups since M143: unify_cells records an
-% alias_pairs entry for two unbound cells and leaves their names
-% distinct, and ==/2 compares those names. X == Y is therefore false
-% after Z = p(f(X), Y) even though the structure shares one variable.
-% A follow-up PR fixes the C++ runtime.
-%
-% share_eq is the four sharevar identity queries. branch_eq is the
-% branch_mk queries that compare two still-unbound aliases. The other
-% two programs (sharevar's `no` and head-read queries, and branch_mk's
-% ground and atom checks) are not listed here: they build and have to
-% pass. There is no whole-fixture entry.
-ct_xfail(cpp, share_eq).
-ct_xfail(cpp, branch_eq).
-
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.
 %  Mismatches are tolerated (logged, not failed); an unexpected full
