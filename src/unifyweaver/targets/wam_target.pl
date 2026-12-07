@@ -266,7 +266,7 @@ compile_clause_body_items_native(Head-Body, Options, Items) :-
     empty_varmap(V0),
     (   Goals == []
     ->  compile_head_arguments_items(Args, 1, V0, _V1, HeadItems),
-        append(HeadItems, [proceed], Items)
+        append(HeadItems, [proceed], Items0)
     ;   Goals = [_|_],
         native_simple_goal_sequence(Goals, Options),
         expand_aggregate_goals_for_perm_vars(Goals, ExpandedGoals),
@@ -274,12 +274,13 @@ compile_clause_body_items_native(Head-Body, Options, Items) :-
         ->  pre_assign_permanent_vars(ExpandedGoals, V0, V0a),
             compile_head_arguments_items(Args, 1, V0a, V1, HeadItems),
             compile_goals_items_simple(Goals, V1, yes, _Vf, GoalItems),
-            append([allocate|HeadItems], GoalItems, Items)
+            append([allocate|HeadItems], GoalItems, Items0)
         ;   compile_head_arguments_items(Args, 1, V0, V1, HeadItems),
             compile_goals_items_simple(Goals, V1, no, _Vf, GoalItems),
-            append(HeadItems, GoalItems, Items)
+            append(HeadItems, GoalItems, Items0)
         )
-    ).
+    ),
+    fix_emitted_var_value_items(Items0, Items).
 
 native_clauses_would_index(Pred, Arity, Clauses) :-
     (   build_first_arg_index(Pred, Arity, Clauses, _IndexHeader, _DispatchChains)
@@ -1341,14 +1342,18 @@ compile_single_clause_wam(Head-Body, Options, Code) :-
         pre_assign_permanent_vars(ExpandedGoals, V0, V0a),
         compile_head_arguments(Args, 1, V0a, V1, HeadCode),
         compile_goals(Goals, V1, yes, _, GoalsCode),
-        format(string(Code), "    allocate~n~w~n~w", [HeadCode, GoalsCode])
+        format(string(Code0), "    allocate~n~w~n~w", [HeadCode, GoalsCode])
     ;   compile_head_arguments(Args, 1, V0, V1, HeadCode),
         (   Goals == []
         ->  BodyCode = "    proceed"
         ;   compile_body_goals(Goals, V1, Options, BodyCode)
         ),
-        format(string(Code), "~w~n~w", [HeadCode, BodyCode])
-    ).
+        format(string(Code0), "~w~n~w", [HeadCode, BodyCode])
+    ),
+    % Source-order classification plus args-first deferral can emit
+    % set_value/unify_value before the register is written. Fix that
+    % inside this clause, without moving instructions.
+    fix_emitted_var_value_order(Code0, Code).
 
 %% goals_contain_call_or_aggregate(+Goals)
 %  True if any goal in the list is a Call to a user predicate or an
@@ -1574,16 +1579,20 @@ compile_clauses_fragments([Head-Body|Rest], I, N, Pred, Arity, Options,
         ; goals_contain_hard_cut_negation(Goals)
         )
     ->  pre_assign_permanent_vars(ExpandedGoals, V0, V0a),
-        compile_head_arguments(Args, 1, V0a, V1, HeadCode0),
+        compile_head_arguments(Args, 1, V0a, V1, HeadRaw),
         compile_goals(Goals, V1, yes, _, GoalsCode),
-        format(string(HeadCode), "    allocate~n~w", [HeadCode0]),
-        BodyCode = GoalsCode
-    ;   compile_head_arguments(Args, 1, V0, V1, HeadCode),
+        format(string(HeadCode0), "    allocate~n~w", [HeadRaw]),
+        BodyCode0 = GoalsCode
+    ;   compile_head_arguments(Args, 1, V0, V1, HeadCode0),
         (   Goals == []
-        ->  BodyCode = "    proceed"
-        ;   compile_body_goals(Goals, V1, Options, BodyCode)
+        ->  BodyCode0 = "    proceed"
+        ;   compile_body_goals(Goals, V1, Options, BodyCode0)
         )
     ),
+    % Head unify_* and body set_* are reclassified separately; each
+    % side's first emitted occurrence of a register must be *_variable.
+    fix_emitted_var_value_order(HeadCode0, HeadCode),
+    fix_emitted_var_value_order(BodyCode0, BodyCode),
     NextI is I + 1,
     compile_clauses_fragments(Rest, NextI, N, Pred, Arity, Options, RestFragments).
 
@@ -3209,6 +3218,113 @@ compile_facts_to_wam(PredIndicator, Arity, Code) :-
         fail
     ;   compile_clauses_to_wam(Pred, Arity, Clauses, [], Code)
     ).
+
+%% fix_emitted_var_value_order(+Code, -Fixed)
+%  Args-first emission classifies a Prolog variable while walking the
+%  term, then defers nested put_structure. A variable whose first source
+%  occurrence is inside that nest, and which is reused in an outer
+%  argument, is therefore written as set_value before the set_variable
+%  that allocates its register (mk(Z) :- id(p(f(W), W), Z)).
+%
+%  Reclassify by emission order, per clause: the first set_* (resp.
+%  unify_*) for a register is *_variable and a later one is *_value.
+%  Instructions are not moved and registers are not renumbered, so the
+%  nested put_structure still targets the X register its set_variable
+%  allocated. Head unify_* is emitted inline, in source order, so this
+%  is a no-op there unless a *_value was actually emitted first.
+%  A *_value with no *_variable for that register was initialized by
+%  get_variable/put_variable/unify_variable and is left alone.
+fix_emitted_var_value_order(Code, Fixed) :-
+    split_string(Code, "\n", "", Lines),
+    collect_line_var_occs(Lines, 0, Occs),
+    early_value_swaps(Occs, Swaps),
+    apply_line_swaps(Swaps, Lines, FixedLines),
+    atomics_to_string(FixedLines, "\n", Fixed).
+
+fix_emitted_var_value_items(Items, Fixed) :-
+    collect_item_var_occs(Items, 0, Occs),
+    early_value_swaps(Occs, Swaps),
+    apply_item_swaps(Swaps, Items, Fixed).
+
+collect_line_var_occs([], _, []).
+collect_line_var_occs([Line|Rest], I, Occs) :-
+    I1 is I + 1,
+    (   line_set_unify(Line, Fam, Kind, Reg)
+    ->  Occs = [occ(I, Fam, Kind, Reg)|More]
+    ;   Occs = More
+    ),
+    collect_line_var_occs(Rest, I1, More).
+
+collect_item_var_occs([], _, []).
+collect_item_var_occs([Item|Rest], I, Occs) :-
+    I1 is I + 1,
+    (   item_set_unify(Item, Fam, Kind, Reg)
+    ->  Occs = [occ(I, Fam, Kind, Reg)|More]
+    ;   Occs = More
+    ),
+    collect_item_var_occs(Rest, I1, More).
+
+line_set_unify(Line, Fam, Kind, Reg) :-
+    split_string(Line, " \t", " \t", [Op, Reg]),
+    set_unify_opcode(Op, Fam, Kind).
+
+set_unify_opcode("set_variable", set, variable).
+set_unify_opcode("set_value", set, value).
+set_unify_opcode("unify_variable", unify, variable).
+set_unify_opcode("unify_value", unify, value).
+
+item_set_unify(set_variable(Reg), set, variable, Reg).
+item_set_unify(set_value(Reg), set, value, Reg).
+item_set_unify(unify_variable(Reg), unify, variable, Reg).
+item_set_unify(unify_value(Reg), unify, value, Reg).
+
+%% early_value_swaps(+Occs, -Swaps)
+%  Swaps is a list of swap(ValueIndex, VariableIndex, Family) for each
+%  register whose earliest set_*/unify_* in this clause is *_value
+%  while a *_variable for that same register exists later.
+early_value_swaps(Occs, Swaps) :-
+    findall(Fam-Reg, member(occ(_, Fam, _, Reg), Occs), Keys0),
+    sort(Keys0, Keys),
+    findall(swap(FirstI, VarI, Fam),
+            ( member(Fam-Reg, Keys),
+              findall(occ(I, Kind),
+                      member(occ(I, Fam, Kind, Reg), Occs),
+                      Matches),
+              once(( member(occ(_, variable), Matches),
+                     Matches = [occ(FirstI, value)|_],
+                     member(occ(VarI, variable), Matches) ))
+            ),
+            Swaps).
+
+apply_line_swaps([], Lines, Lines).
+apply_line_swaps([swap(ValueI, VarI, Fam)|Rest], Lines0, Lines) :-
+    rewrite_line_kind(Lines0, ValueI, Fam, variable, Lines1),
+    rewrite_line_kind(Lines1, VarI, Fam, value, Lines2),
+    apply_line_swaps(Rest, Lines2, Lines).
+
+apply_item_swaps([], Items, Items).
+apply_item_swaps([swap(ValueI, VarI, Fam)|Rest], Items0, Items) :-
+    rewrite_item_kind(Items0, ValueI, Fam, variable, Items1),
+    rewrite_item_kind(Items1, VarI, Fam, value, Items2),
+    apply_item_swaps(Rest, Items2, Items).
+
+rewrite_line_kind(Lines, I, Fam, NewKind, Out) :-
+    nth0(I, Lines, Old, Tail),
+    line_set_unify(Old, Fam, OldKind, _Reg),
+    set_unify_opcode(OldOp, Fam, OldKind),
+    set_unify_opcode(NewOp, Fam, NewKind),
+    sub_string(Old, Before, _, After, OldOp),
+    sub_string(Old, 0, Before, _, Prefix),
+    sub_string(Old, _, After, 0, Suffix),
+    string_concat(Prefix, NewOp, Mid),
+    string_concat(Mid, Suffix, New),
+    nth0(I, Out, New, Tail).
+
+rewrite_item_kind(Items, I, Fam, NewKind, Out) :-
+    nth0(I, Items, Old, Tail),
+    item_set_unify(Old, Fam, _, Reg),
+    item_set_unify(New, Fam, NewKind, Reg),
+    nth0(I, Out, New, Tail).
 
 %% =====================================================
 %% Peephole Optimization

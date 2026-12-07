@@ -94,6 +94,24 @@ test_nested_check(box(inner(_, _))).
 :- dynamic test_nested_wrap/1.
 test_nested_wrap(X) :- test_nested_check(box(inner(X, done))).
 
+%% Variable first seen inside a nested structure, then reused where the
+%% args-first emitter writes the outer set_* before the nested one.
+%% test_share_mk/1 is p(f(W), W); deep is two levels; sib is two sibling
+%% nests; twice reuses W twice at the outer level; the hd* facts are the
+%% same shapes in a head (get_*/unify_*).
+:- dynamic test_share_id/2, test_share_mk/1, test_share_deep/1,
+           test_share_sib/1, test_share_twice/1, test_share_hd/1,
+           test_share_hd_deep/1, test_share_multi/2.
+test_share_id(X, X).
+test_share_mk(Z) :- test_share_id(p(f(W), W), Z).
+test_share_deep(Z) :- test_share_id(p(f(g(W)), W), Z).
+test_share_sib(Z) :- test_share_id(p(f(W), g(W)), Z).
+test_share_twice(Z) :- test_share_id(p(f(W), W, W), Z).
+test_share_hd(p(f(W), W)).
+test_share_hd_deep(p(f(g(W)), W)).
+test_share_multi(A, B) :- test_share_id(p(A, B), A).
+test_share_multi(Z, _) :- test_share_id(p(f(W), W), Z).
+
 :- dynamic test_failed/0.
 
 :- dynamic test_sole_negation/0.
@@ -825,6 +843,83 @@ test_wam_bare_negation_emits_allocate :-
         fail_test(Test, 'negation clause emitted without an environment frame')
     ).
 
+%% The first emitted set_*/unify_* for a register is *_variable. A
+%% *_value with no *_variable (the register was initialized by
+%% get_variable/put_variable) is fine.
+test_wam_shared_var_emission_order :-
+    Test = 'WAM: first emitted set/unify for a register is *_variable',
+    Shapes = [
+        user:test_share_mk/1-set,
+        user:test_share_deep/1-set,
+        user:test_share_sib/1-set,
+        user:test_share_twice/1-set,
+        user:test_share_hd/1-unify,
+        user:test_share_hd_deep/1-unify
+    ],
+    (   forall(member(PI-Fam, Shapes), share_shape_items_ok(PI, Fam, [])),
+        share_shape_items_ok(user:test_share_mk/1, set, [args_first_emission(false)]),
+        wam_target:compile_predicate_to_wam_items(user:test_share_multi/2, [], Multi),
+        \+ reg_value_precedes_variable(Multi),
+        multi_preserves_initialized_set_value(Multi)
+    ->  pass(Test)
+    ;   fail_test(Test, 'a *_value precedes *_variable for the same register')
+    ).
+
+share_shape_items_ok(PI, Fam, Options) :-
+    (   wam_target:compile_predicate_to_wam_items(PI, Options, Items),
+        wam_target:compile_predicate_to_wam_text(PI, Options, Text),
+        wam_text_to_items(Text, TextItems),
+        Items == TextItems,
+        \+ reg_value_precedes_variable(Items),
+        has_ordered_var_value_pair(Items, Fam)
+    ->  true
+    ;   format(user_error, 'DEBUG shared-var order ~w ~w~n', [PI, Options]),
+        (   wam_target:compile_predicate_to_wam(PI, Options, Code)
+        ->  format(user_error, '~w~n', [Code])
+        ;   true
+        ),
+        fail
+    ).
+
+reg_value_precedes_variable(Items) :-
+    setof(Fam-Reg,
+          I^Kind^Item^( nth0(I, Items, Item),
+                        set_unify_occ(Item, Fam, Kind, Reg) ),
+          Keys),
+    member(Fam-Reg, Keys),
+    findall(I-Kind,
+            ( nth0(I, Items, Item),
+              set_unify_occ(Item, Fam, Kind, Reg) ),
+            Occs),
+    Occs = [_-value|_],
+    member(_-variable, Occs),
+    !.
+
+has_ordered_var_value_pair(Items, Fam) :-
+    nth0(I, Items, Item),
+    set_unify_occ(Item, Fam, variable, Reg),
+    nth0(J, Items, Later),
+    J > I,
+    set_unify_occ(Later, Fam, value, Reg),
+    !.
+
+set_unify_occ(set_variable(Reg), set, variable, Reg).
+set_unify_occ(set_value(Reg), set, value, Reg).
+set_unify_occ(unify_variable(Reg), unify, variable, Reg).
+set_unify_occ(unify_value(Reg), unify, value, Reg).
+
+%% Clause 1 initializes A1 with get_variable and copies it with
+%% set_value. That set_value must not be rewritten just because a later
+%% clause set_variables the same register number.
+multi_preserves_initialized_set_value(Items) :-
+    member(get_variable(Reg, A1), Items),
+    arg1_register(A1),
+    member(set_value(Reg), Items),
+    \+ member(set_variable(Reg), Items).
+
+arg1_register("A1") :- !.
+arg1_register('A1').
+
 test_wam_nested_negation_emits_allocate :-
     Test = 'WAM: \\+ nested in a conjunction still gets an env frame',
     (   wam_target:compile_predicate_to_wam(user:test_neg_nested/0, [], Code),
@@ -867,6 +962,7 @@ run_tests :-
     test_wam_multi_clause_findall_emits_allocate,
     test_wam_bare_negation_emits_allocate,
     test_wam_nested_negation_emits_allocate,
+    test_wam_shared_var_emission_order,
     test_wam_sole_negation_frame_gate,
     test_wam_a2_indexing,
     test_wam_mixed_mode_a1_indexing,

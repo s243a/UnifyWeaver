@@ -192,6 +192,59 @@ user:crepeat(X) :- T = p(_, _), user:csame(T, X), T == p(X, X).
 user:cnil_tail([_|T], T).
 user:cone(X, [X|[]]).
 
+% --- shared variable first written inside a nested structure ---
+%
+% Args-first body emission classifies a variable while walking the
+% term, then defers the nested put_structure. For
+%
+%     share_mk(Z) :- share_id(p(f(W), W), Z).
+%
+% that used to emit set_value for the outer W before the set_variable
+% that allocates it, so a valid query failed. share_deep/1 is the same
+% shape two functors down (p(f(g(W)), W)). share_sib/1 reuses W in two
+% sibling nests (p(f(W), g(W))). share_hd/1 is p(f(W), W) in a head,
+% both as a write-mode build (share_hd_ok) and as a ground read
+% (share_hd_read).
+%
+% Sharing is X == Y after peeling the functors. A structural
+% `Z == p(f(V), V)` does not work: V is a different variable from the
+% one inside Z, and ==/2 does not rename. The ground `no` queries force
+% the shared cell to `a` and then require it to be `b`, which is false
+% when the two positions are the same variable.
+:- dynamic user:share_id/2.
+:- dynamic user:share_mk/1.
+:- dynamic user:share_mk_ok/1.
+:- dynamic user:share_deep/1.
+:- dynamic user:share_deep_ok/1.
+:- dynamic user:share_sib/1.
+:- dynamic user:share_sib_ok/1.
+:- dynamic user:share_hd/1.
+:- dynamic user:share_hd_ok/1.
+:- dynamic user:share_hd_read/1.
+user:share_id(X, X).
+user:share_mk(Z) :- user:share_id(p(f(W), W), Z).
+user:share_mk_ok(ok) :-
+    user:share_mk(Z), Z = p(f(X), Y), X == Y.
+user:share_mk_ok(no) :-
+    user:share_mk(Z), Z = p(f(X), Y), X = a, Y == b.
+user:share_deep(Z) :- user:share_id(p(f(g(W)), W), Z).
+user:share_deep_ok(ok) :-
+    user:share_deep(Z), Z = p(f(g(X)), Y), X == Y.
+user:share_deep_ok(no) :-
+    user:share_deep(Z), Z = p(f(g(X)), Y), X = a, Y == b.
+user:share_sib(Z) :- user:share_id(p(f(W), g(W)), Z).
+user:share_sib_ok(ok) :-
+    user:share_sib(Z), Z = p(f(X), g(Y)), X == Y.
+user:share_sib_ok(no) :-
+    user:share_sib(Z), Z = p(f(X), g(Y)), X = a, Y == b.
+user:share_hd(p(f(W), W)).
+user:share_hd_ok(ok) :-
+    user:share_hd(Z), Z = p(f(X), Y), X == Y.
+user:share_hd_ok(no) :-
+    user:share_hd(Z), Z = p(f(X), Y), X = a, Y == b.
+user:share_hd_read(yes) :- user:share_hd(p(f(a), a)).
+user:share_hd_read(no) :- user:share_hd(p(f(a), b)).
+
 % ============================================================
 % Fixture registry
 % ============================================================
@@ -207,6 +260,13 @@ conformance_program(nested,    [user:cnest/2, user:ctail/3, user:ckind/2]).
 conformance_program(buildnest, [user:cbuild_one/2, user:cbuild_chk/1]).
 conformance_program(repeatvar, [user:csame/2, user:crepeat/1]).
 conformance_program(emptylist, [user:cnil_tail/2, user:cone/2]).
+conformance_program(sharevar, [
+    user:share_id/2,
+    user:share_mk/1, user:share_mk_ok/1,
+    user:share_deep/1, user:share_deep_ok/1,
+    user:share_sib/1, user:share_sib_ok/1,
+    user:share_hd/1, user:share_hd_ok/1, user:share_hd_read/1
+]).
 
 % member/2 — the regression that motivated the harness; the preferred
 % cheap everyday case (set operation, first-arg indexing, backtracking).
@@ -287,3 +347,18 @@ conformance_query(emptylist, 'cnil_tail/2', [[a,b], [b]], true).
 conformance_query(emptylist, 'cnil_tail/2', [[a],   [b]], false).
 conformance_query(emptylist, 'cone/2',      [a, [a]],     true).
 conformance_query(emptylist, 'cone/2',      [a, [a,b]],   false).
+
+% sharevar — nested write (and the head read) of a repeated variable.
+% SWI-Prolog: the `ok`/`yes` queries succeed because the two occurrences
+% are one variable; the `no` queries fail (Y is `a`, not `b`, or the
+% ground head does not unify).
+conformance_query(sharevar, 'share_mk_ok/1',   [ok],  true).
+conformance_query(sharevar, 'share_mk_ok/1',   [no],  false).
+conformance_query(sharevar, 'share_deep_ok/1', [ok],  true).
+conformance_query(sharevar, 'share_deep_ok/1', [no],  false).
+conformance_query(sharevar, 'share_sib_ok/1',  [ok],  true).
+conformance_query(sharevar, 'share_sib_ok/1',  [no],  false).
+conformance_query(sharevar, 'share_hd_ok/1',   [ok],  true).
+conformance_query(sharevar, 'share_hd_ok/1',   [no],  false).
+conformance_query(sharevar, 'share_hd_read/1', [yes], true).
+conformance_query(sharevar, 'share_hd_read/1', [no],  false).

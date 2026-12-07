@@ -510,6 +510,7 @@ exe_on_path(Exe) :-
 test(scala,  [condition(ct_available(scala))])  :- run_target_conformance(scala).
 test(elixir, [condition(ct_available(elixir))]) :- run_target_conformance(elixir).
 test(wat,    [condition(ct_available(wat))])    :- run_target_conformance(wat).
+test(haskell, [condition(ct_available(haskell))]) :- run_target_conformance(haskell).
 test(python, [condition(ct_available(python))]) :- run_target_conformance(python).
 test(javascript, [condition(ct_available(javascript))]) :- run_target_conformance(javascript).
 test(go,     [condition(ct_available(go))])     :- run_target_conformance(go).
