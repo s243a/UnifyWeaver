@@ -26,7 +26,8 @@
            user:wcc2_pf/1, user:wcc2_box/2, user:wcc2_entry/2,
            user:wcc2_s/1, user:wcc2_ycall/1, user:wcc2_mid_s/1,
            user:wcc2_inner_s/1, user:wcc2_ytwo/1,
-           user:wcc2_rnd_fact/1, user:wcc2_rnd_goal/1, user:wcc2_rnd_hb/2.
+           user:wcc2_rnd_fact/1, user:wcc2_rnd_goal/1, user:wcc2_rnd_hb/2,
+           user:wcc2_probe/2, user:wcc2_probe_deep/2.
 
 user:wcc2_wrap(X, f(X)).
 user:wcc2_first([H|_], H).
@@ -49,6 +50,11 @@ user:wcc2_mk(Z) :- wcc2_id(p(f(W), W), Z).
 user:wcc2_deepfx(p(g(f(X)), X)).
 % Nested sibling fresh-X collision: p(f(g(a), h(b)), c).
 user:wcc2_pf(p(f(g(a), h(b)), c)).
+% Deferred nest reads an X register that a later argument reuses.
+% probe(p(X, f(X), Y), Y). The inner unify_value must keep X, not Y.
+user:wcc2_probe(p(X, f(X), Y), Y).
+% Same reuse, read two levels inside the deferred block.
+user:wcc2_probe_deep(p(X, f(g(X)), Y), Y).
 % Head variable threaded into a body structure (sharing across the call).
 user:wcc2_box(T, T).
 user:wcc2_entry(X, Z) :- wcc2_box(pair(X, X), Z).
@@ -262,10 +268,10 @@ test(flatten_three_deep) :-
     ],
     assertion(same_item(Flat, Expect)).
 
-% Two sibling nests each reuse a nest-head register. A per-subtree fresh-X
-% counter names both renames X3, which is also the parent's second argument.
-% The predicate-wide counter must keep those fresh registers distinct and
-% above every register the original clause already uses.
+% Two sibling nests each reuse a nest-head register. Lifetime rename gives
+% every later write of X2 its own register from the predicate-wide counter
+% (X4, then X5, then X6), so flatten cannot move a write onto a live read.
+% Those names stay above every register the original clause already uses.
 test(flatten_sibling_fresh_x_no_collision) :-
     Items = [
         get_structure("p/2", "A1"),
@@ -300,11 +306,11 @@ test(flatten_sibling_fresh_x_no_collision) :-
         get_structure("h/1", "X4"),
         unify_constant("b"),
         get_structure("f/2", "X3"),
-        unify_variable("X2"),
         unify_variable("X5"),
-        get_structure("g/1", "X2"),
+        unify_variable("X6"),
+        get_structure("g/1", "X5"),
         unify_constant("c"),
-        get_structure("h/1", "X5"),
+        get_structure("h/1", "X6"),
         unify_constant("d"),
         proceed
     ],
@@ -321,13 +327,75 @@ test(flatten_sibling_fresh_x_no_collision) :-
         compile_wam_items_to_circuit(wcc2_flatx/1, Items, Opts, C),
         get_dict(config, C, Cfg),
         get_dict(xreg_size, Cfg, XR),
-        assertion(XR >= 5),
+        assertion(XR >= 6),
         wam_circuit_run(C, [Head], ok, AnsOk),
         assertion(AnsOk == [Head]),
         wam_circuit_run(C, [WrongInner], fail, _),
         wam_circuit_run(C, [Swapped], fail, _),
         wam_circuit_run(C, [p(_X, _Y)], ok, AnsO),
         assertion(AnsO =@= [Head])
+    )).
+
+% Hand-written probe(p(X, f(X), Y), Y) reuses X2 for Y. Flatten used to
+% move that write ahead of the f/1 block, so unify_value X2 read Y.
+probe_items(Items) :-
+    Items = [
+        get_structure("p/3", "A1"),
+        unify_variable("X2"),
+        unify_variable("X3"),
+        get_structure("f/1", "X3"),
+        unify_value("X2"),
+        unify_variable("X2"),
+        get_value("X2", "A2"),
+        proceed
+    ].
+
+probe_deep_items(Items) :-
+    Items = [
+        get_structure("p/3", "A1"),
+        unify_variable("X2"),
+        unify_variable("X3"),
+        get_structure("f/1", "X3"),
+        unify_variable("X4"),
+        get_structure("g/1", "X4"),
+        unify_value("X2"),
+        unify_variable("X2"),
+        get_value("X2", "A2"),
+        proceed
+    ].
+
+test(probe_deferred_read_keeps_x) :-
+    probe_items(Items),
+    Good = p(a, f(a), c),
+    Bad = p(a, f(c), c),
+    sized_terms_opts([Good, Bad], 1, Opts0),
+    open_write_opts(p(_, f(_), _), Opts0, Opts),
+    case_wall(probe_deferred_read, Opts, (
+        compile_wam_items_to_circuit(wcc2_probe/2, Items, Opts, C),
+        wam_circuit_run(C, [Good, c], ok, AnsOk),
+        assertion(AnsOk == [Good, c]),
+        assertion(wcc2_probe(Good, c)),
+        wam_circuit_run(C, [Bad, c], fail, _),
+        assertion(\+ wcc2_probe(Bad, c)),
+        wam_circuit_run(C, [p(_, f(_), _), _], ok, AnsO),
+        assertion((wcc2_probe(P, Y), AnsO =@= [P, Y]))
+    )).
+
+test(probe_deep_deferred_read_keeps_x) :-
+    probe_deep_items(Items),
+    Good = p(a, f(g(a)), c),
+    Bad = p(a, f(g(c)), c),
+    sized_terms_opts([Good, Bad], 1, Opts0),
+    open_write_opts(p(_, f(g(_)), _), Opts0, Opts),
+    case_wall(probe_deep_deferred_read, Opts, (
+        compile_wam_items_to_circuit(wcc2_probe_deep/2, Items, Opts, C),
+        wam_circuit_run(C, [Good, c], ok, AnsOk),
+        assertion(AnsOk == [Good, c]),
+        assertion(wcc2_probe_deep(Good, c)),
+        wam_circuit_run(C, [Bad, c], fail, _),
+        assertion(\+ wcc2_probe_deep(Bad, c)),
+        wam_circuit_run(C, [p(_, f(g(_)), _), _], ok, AnsO),
+        assertion((wcc2_probe_deep(P, Y), AnsO =@= [P, Y]))
     )).
 
 % =====================================================================

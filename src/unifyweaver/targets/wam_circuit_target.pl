@@ -544,22 +544,120 @@ flatten_pred_items(Key-Items0, Key-Items) :-
 %  Rewrite nested get/put_structure|list into classic flat WAM order:
 %  all of a structure's argument unify_*/set_* first, then each nested
 %  block on the X register from unify_variable/set_variable, in order,
-%  recursively. Renames X registers when a moved outer write would
-%  clobber a register a pending nest still reads.
+%  recursively.
 %
-%  Logical-variable identity is tagged in *original* order before
-%  reordering, scoped to each head or body-goal group (not whole-clause
-%  register tracking). After flattening, repair adjusts only unify_/set_
-%  forms so each lvar's first flat occurrence is *_variable and later
-%  ones *_value. Fresh X registers allocated while flattening come from
-%  one counter for the whole predicate; the X bank is sized from the
-%  flattened items, so those registers are in range.
+%  Before that reorder, X registers are renamed by lifetime so a write
+%  that flatten moves forward cannot overwrite a value a deferred block
+%  still reads. The first write of an X register keeps its name, including
+%  when a set_value/unify_value of that register was emitted before the
+%  set_variable/unify_variable (the shared-compiler body quirk). A later
+%  write takes the next name from the predicate-wide fresh-X counter.
+%  Reads after a write use that name until the next write. A and Y
+%  registers are not renamed. get/put_structure and get/put_list stay on
+%  the current name so a nest head still matches the variable that
+%  introduced it.
+%
+%  Logical-variable identity is tagged on the renamed code, scoped to
+%  each head or body-goal group (not whole-clause register tracking).
+%  After flattening, repair adjusts only unify_/set_ forms so each
+%  lvar's first flat occurrence is *_variable and later ones *_value.
+%  Flatten continues the same fresh-X counter. The X bank is sized from
+%  the flattened items, so the new registers are in range.
 flatten_wam_items(Items, Flat) :-
-    tag_logical_vars(Items, Tagged0),
     max_x_used(Items, MaxX0),
-    flatten_wam_items_(Tagged0, MaxX0, _MaxX, TaggedFlat0),
+    rename_x_lifetimes(Items, MaxX0, MaxX1, Renamed),
+    tag_logical_vars(Renamed, Tagged0),
+    flatten_wam_items_(Tagged0, MaxX1, _MaxX, TaggedFlat0),
     repair_logical_var_forms(TaggedFlat0, TaggedFlat),
     untag_logical_vars(TaggedFlat, Flat).
+
+%% rename_x_lifetimes(+Items, +MaxX0, -MaxX, -ItemsOut) is det.
+%  Walk original instruction order. Map values are cur(Name) after a write.
+rename_x_lifetimes(Items, MaxX0, MaxX, Out) :-
+    rename_x_lifetimes_(Items, [], MaxX0, MaxX, Out).
+
+rename_x_lifetimes_([], _, MaxX, MaxX, []).
+rename_x_lifetimes_([Instr|Rest], Map0, MaxX0, MaxX, [Out|OutRest]) :-
+    rename_x_instr(Instr, Map0, MaxX0, Map1, MaxX1, Out),
+    rename_x_lifetimes_(Rest, Map1, MaxX1, MaxX, OutRest).
+
+rename_x_instr(unify_variable(R), Map0, MaxX0, Map, MaxX, unify_variable(R2)) :- !,
+    define_x(R, Map0, MaxX0, Map, MaxX, R2).
+rename_x_instr(set_variable(R), Map0, MaxX0, Map, MaxX, set_variable(R2)) :- !,
+    define_x(R, Map0, MaxX0, Map, MaxX, R2).
+rename_x_instr(unify_value(R), Map0, MaxX, Map, MaxX, unify_value(R2)) :- !,
+    use_x(R, Map0, Map, R2).
+rename_x_instr(set_value(R), Map0, MaxX, Map, MaxX, set_value(R2)) :- !,
+    use_x(R, Map0, Map, R2).
+rename_x_instr(get_variable(X, A), Map0, MaxX0, Map, MaxX, get_variable(X2, A2)) :- !,
+    use_x(A, Map0, Map1, A2),
+    define_x(X, Map1, MaxX0, Map, MaxX, X2).
+rename_x_instr(get_value(X, A), Map0, MaxX, Map, MaxX, get_value(X2, A2)) :- !,
+    use_x(X, Map0, Map1, X2),
+    use_x(A, Map1, Map, A2).
+rename_x_instr(put_variable(X, A), Map0, MaxX0, Map, MaxX, put_variable(X2, A2)) :- !,
+    define_x(X, Map0, MaxX0, Map1, MaxX1, X2),
+    define_x(A, Map1, MaxX1, Map, MaxX, A2).
+rename_x_instr(put_value(X, A), Map0, MaxX0, Map, MaxX, put_value(X2, A2)) :- !,
+    use_x(X, Map0, Map1, X2),
+    define_x(A, Map1, MaxX0, Map, MaxX, A2).
+rename_x_instr(put_unsafe_value(X, A), Map0, MaxX0, Map, MaxX,
+               put_unsafe_value(X2, A2)) :- !,
+    use_x(X, Map0, Map1, X2),
+    define_x(A, Map1, MaxX0, Map, MaxX, A2).
+rename_x_instr(put_constant(C, R), Map0, MaxX0, Map, MaxX, put_constant(C, R2)) :- !,
+    define_x(R, Map0, MaxX0, Map, MaxX, R2).
+rename_x_instr(get_constant(C, R), Map0, MaxX, Map, MaxX, get_constant(C, R2)) :- !,
+    use_x(R, Map0, Map, R2).
+rename_x_instr(get_structure(F, R), Map0, MaxX, Map, MaxX, get_structure(F, R2)) :- !,
+    use_x(R, Map0, Map, R2).
+rename_x_instr(put_structure(F, R), Map0, MaxX, Map, MaxX, put_structure(F, R2)) :- !,
+    use_x(R, Map0, Map, R2).
+rename_x_instr(get_list(R), Map0, MaxX, Map, MaxX, get_list(R2)) :- !,
+    use_x(R, Map0, Map, R2).
+rename_x_instr(put_list(R), Map0, MaxX, Map, MaxX, put_list(R2)) :- !,
+    use_x(R, Map0, Map, R2).
+rename_x_instr(Instr, Map, MaxX, Map, MaxX, Instr).
+
+%% A read uses the name of the latest write. A read before any write
+%% keeps the source name; the first write keeps it too, so an early
+%% set_value and its later set_variable stay one variable.
+use_x(R, Map0, Map0, R2) :-
+    (   is_x_reg_name(R),
+        x_version(Map0, R, cur(Cur))
+    ->  R2 = Cur
+    ;   R2 = R
+    ).
+
+%% The first write of an X register keeps its name. Each later write
+%% takes a fresh register from the predicate-wide counter.
+define_x(R, Map0, MaxX0, Map, MaxX, R2) :-
+    (   is_x_reg_name(R),
+        x_version(Map0, R, cur(_))
+    ->  MaxX is MaxX0 + 1,
+        fresh_x_reg(MaxX, R2),
+        x_version_put(Map0, R, cur(R2), Map)
+    ;   is_x_reg_name(R)
+    ->  R2 = R,
+        MaxX = MaxX0,
+        x_version_put(Map0, R, cur(R), Map)
+    ;   R2 = R,
+        Map = Map0,
+        MaxX = MaxX0
+    ).
+
+x_version([R0-Ver|_], R, Ver) :- same_reg_text(R0, R), !.
+x_version([_|Map], R, Ver) :- x_version(Map, R, Ver).
+
+x_version_put(Map0, R, Ver, [R-Ver|Map1]) :-
+    x_version_drop(Map0, R, Map1).
+
+x_version_drop([], _, []).
+x_version_drop([R0-_|Map], R, Map1) :-
+    same_reg_text(R0, R), !,
+    x_version_drop(Map, R, Map1).
+x_version_drop([E|Map], R, [E|Map1]) :-
+    x_version_drop(Map, R, Map1).
 
 %% tag_logical_vars(+Items, -Tagged) is det.
 %  Walk compiler order *within each head or body-goal group*. A group is
