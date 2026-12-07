@@ -551,7 +551,9 @@ flatten_pred_items(Key-Items0, Key-Items) :-
 %  reordering, scoped to each head or body-goal group (not whole-clause
 %  register tracking). After flattening, repair adjusts only unify_/set_
 %  forms so each lvar's first flat occurrence is *_variable and later
-%  ones *_value.
+%  ones *_value. Fresh X registers allocated while flattening come from
+%  one counter for the whole predicate; the X bank is sized from the
+%  flattened items, so those registers are in range.
 flatten_wam_items(Items, Flat) :-
     tag_logical_vars(Items, Tagged0),
     max_x_used(Items, MaxX0),
@@ -758,20 +760,28 @@ flatten_wam_items_([Item0|Rest], MaxX0, MaxX, Flat) :-
     (   structure_head_arity(Item, Arity)
     ->  take_structure_args(Arity, Rest, Args, Nests, After),
         flatten_args_rename(Args, Nests, [], MaxX0, MaxX1, FlatArgs, NestsRenamed),
-        maplist(flatten_nest_no_repair, NestsRenamed, FlatNestLists),
+        % One predicate-wide fresh-X counter: sibling and nested blocks
+        % continue from MaxX1, they do not recompute a local maximum.
+        flatten_nests_no_repair(NestsRenamed, MaxX1, MaxX2, FlatNestLists),
         append(FlatNestLists, FlatNests),
         append(FlatArgs, FlatNests, Body),
-        flatten_wam_items_(After, MaxX1, MaxX, FlatRest),
+        flatten_wam_items_(After, MaxX2, MaxX, FlatRest),
         append([Item|Body], FlatRest, Flat)
     ;   flatten_wam_items_(Rest, MaxX0, MaxX, FlatRest),
         Flat = [Item|FlatRest]
     ).
 
 %% Nested blocks: flatten structure order only; lvar repair runs once
-%% on the top-level tagged flat list.
-flatten_nest_no_repair(Nest, Flat) :-
-    max_x_used(Nest, MaxX0),
-    flatten_wam_items_(Nest, MaxX0, _MaxX, Flat).
+%% on the top-level tagged flat list. The fresh-X counter is the same
+%% predicate-wide counter the parent is using — a per-subtree
+%% max_x_used/2 would hand sibling nests the same fresh register.
+flatten_nests_no_repair([], MaxX, MaxX, []).
+flatten_nests_no_repair([Nest|Nests], MaxX0, MaxX, [Flat|Flats]) :-
+    flatten_nest_no_repair(Nest, MaxX0, MaxX1, Flat),
+    flatten_nests_no_repair(Nests, MaxX1, MaxX, Flats).
+
+flatten_nest_no_repair(Nest, MaxX0, MaxX, Flat) :-
+    flatten_wam_items_(Nest, MaxX0, MaxX, Flat).
 
 %% canonicalize_list_head(+Item0, -Item)
 %  Only '[|]'/2 → get_list/put_list (modern SWI). Literal '.'/2 stays

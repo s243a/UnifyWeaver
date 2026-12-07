@@ -22,7 +22,10 @@
            user:wcc2_pass_y/1, user:wcc2_mid_y/1, user:wcc2_use_y/2,
            user:wcc2_same/2, user:wcc2_mid/1, user:wcc2_deep3/1,
            user:wcc2_sib/1, user:wcc2_id/2, user:wcc2_mk/1,
-           user:wcc2_deepfx/1, user:wcc2_dot/1.
+           user:wcc2_deepfx/1, user:wcc2_dot/1,
+           user:wcc2_pf/1, user:wcc2_box/2, user:wcc2_entry/2,
+           user:wcc2_s/1, user:wcc2_ycall/1, user:wcc2_mid_s/1,
+           user:wcc2_inner_s/1, user:wcc2_ytwo/1.
 
 user:wcc2_wrap(X, f(X)).
 user:wcc2_first([H|_], H).
@@ -43,6 +46,19 @@ user:wcc2_id(X, X).
 user:wcc2_mk(Z) :- wcc2_id(p(f(W), W), Z).
 % Variable first seen two levels deep, reused at the top level.
 user:wcc2_deepfx(p(g(f(X)), X)).
+% Nested sibling fresh-X collision: p(f(g(a), h(b)), c).
+user:wcc2_pf(p(f(g(a), h(b)), c)).
+% Head variable threaded into a body structure (sharing across the call).
+user:wcc2_box(T, T).
+user:wcc2_entry(X, Z) :- wcc2_box(pair(X, X), Z).
+% Y survives a call, then is placed inside a structure.
+user:wcc2_inner_s(a).
+user:wcc2_s(Y) :- wcc2_inner_s(Y).
+user:wcc2_ycall(Z) :- wcc2_s(Y), wcc2_box(f(Y), Z).
+% Two calls, and the caller's Y is nested again on the second.
+user:wcc2_mid_s(Y) :- wcc2_inner_s(Y).
+user:wcc2_ytwo(Z) :- wcc2_mid_s(Y), wcc2_box(f(Y), W), wcc2_box(g(W), Z).
+
 % Literal '.'/2 compound — must stay distinct from list '[|]'/2.
 % Do not write wcc2_dot('.'(a,[])) as a source fact: SWI reads that as
 % dict function notation ('.'/3). Assert the '.'/2 term explicitly.
@@ -140,6 +156,58 @@ test(flatten_three_deep) :-
         proceed
     ],
     assertion(same_item(Flat, Expect)).
+
+% Two sibling nests each reuse a nest-head register. A per-subtree fresh-X
+% counter names both renames X3, which is also the parent's second argument.
+% The predicate-wide counter must keep those fresh registers distinct and
+% above every register the original clause already uses.
+test(flatten_sibling_fresh_x_no_collision) :-
+    Items = [
+        get_structure("p/2", "A1"),
+        unify_variable("X1"),
+        get_structure("f/2", "X1"),
+        unify_variable("X2"),
+        get_structure("g/1", "X2"),
+        unify_constant("a"),
+        unify_variable("X2"),
+        get_structure("h/1", "X2"),
+        unify_constant("b"),
+        unify_variable("X3"),
+        get_structure("f/2", "X3"),
+        unify_variable("X2"),
+        get_structure("g/1", "X2"),
+        unify_constant("c"),
+        unify_variable("X2"),
+        get_structure("h/1", "X2"),
+        unify_constant("d"),
+        proceed
+    ],
+    flatten_wam_items(Items, Flat),
+    Expect = [
+        get_structure("p/2", "A1"),
+        unify_variable("X1"),
+        unify_variable("X3"),
+        get_structure("f/2", "X1"),
+        unify_variable("X2"),
+        unify_variable("X4"),
+        get_structure("g/1", "X2"),
+        unify_constant("a"),
+        get_structure("h/1", "X4"),
+        unify_constant("b"),
+        get_structure("f/2", "X3"),
+        unify_variable("X2"),
+        unify_variable("X5"),
+        get_structure("g/1", "X2"),
+        unify_constant("c"),
+        get_structure("h/1", "X5"),
+        unify_constant("d"),
+        proceed
+    ],
+    assertion(same_item(Flat, Expect)),
+    compile_wam_items_to_circuit(wcc2_flatx/1, Items, [heap_size(16), deref_k(4),
+                                                      max_pdl(2), max_functors(8)], C),
+    get_dict(xreg_size, C.config, XR),
+    assertion(XR >= 5).
 
 % =====================================================================
 % Real-compiler fixtures vs SWI-Prolog
@@ -539,6 +607,45 @@ states_equal_compound(A, B) :-
            ->  TA == TB
            ;   true
            )).
+
+test(pf_nested_sibling_accept_c_reject_h) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_pf/1, Opts, C),
+    Good = p(f(g(a), h(b)), c),
+    Bad = p(f(g(a), h(b)), h(b)),
+    wam_circuit_run(C, [Good], ok, AnsG),
+    assertion(AnsG == [Good]),
+    assertion(wcc2_pf(Good)),
+    wam_circuit_run(C, [Bad], fail, _),
+    assertion(\+ wcc2_pf(Bad)),
+    wam_circuit_run(C, [_T], ok, AnsO),
+    assertion(AnsO =@= [Good]),
+    assertion((wcc2_pf(T), T =@= Good)).
+
+test(entry_head_body_share) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_entry/2, Opts, C),
+    wam_circuit_run(C, [a, _Z], ok, AnsG),
+    assertion(AnsG == [a, pair(a, a)]),
+    assertion(wcc2_entry(a, pair(a, a))),
+    wam_circuit_run(C, [_X, _Z2], ok, AnsO),
+    assertion(AnsO =@= [X, pair(X, X)]),
+    assertion((wcc2_entry(X2, Z2), Z2 =@= pair(X2, X2))),
+    wam_circuit_run(C, [a, pair(a, b)], fail, _),
+    assertion(\+ wcc2_entry(a, pair(a, b))),
+    wam_circuit_run(C, [a, pair(b, b)], fail, _),
+    assertion(\+ wcc2_entry(a, pair(b, b))).
+
+test(ycall_y_after_call_and_two_call_nest) :-
+    cmp_opts(Opts),
+    compile_predicate_to_circuit(wcc2_ycall/1, Opts, C1),
+    wam_circuit_run(C1, [_Z], ok, Ans1),
+    assertion(Ans1 == [f(a)]),
+    assertion(wcc2_ycall(f(a))),
+    compile_predicate_to_circuit(wcc2_ytwo/1, Opts, C2),
+    wam_circuit_run(C2, [_Z2], ok, Ans2),
+    assertion(Ans2 == [g(f(a))]),
+    assertion(wcc2_ytwo(g(f(a)))).
 
 test(absorbing_halt_and_inactive_compound) :-
     small_opts(Opts),
