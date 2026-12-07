@@ -3234,16 +3234,25 @@ compile_facts_to_wam(PredIndicator, Arity, Code) :-
 %  is a no-op there unless a *_value was actually emitted first.
 %  A *_value with no *_variable for that register was initialized by
 %  get_variable/put_variable/unify_variable and is left alone.
+%
+%  X registers are not reused within a clause: next_x_reg/3 only
+%  increments the varmap counter, and empty_varmap/1 runs only at
+%  clause entry. The swap still refuses a pair when some other
+%  instruction stores into that register between the earliest *_value
+%  and the later *_variable (put_structure/put_list/put_variable/
+%  get_variable/get_value/put_value and the other family's
+%  *_variable). set_value and unify_value read the register, so a
+%  repeated outer use such as p(f(W), W, W) still swaps.
 fix_emitted_var_value_order(Code, Fixed) :-
     split_string(Code, "\n", "", Lines),
     collect_line_var_occs(Lines, 0, Occs),
-    early_value_swaps(Occs, Swaps),
+    early_value_swaps(Lines, Occs, Swaps),
     apply_line_swaps(Swaps, Lines, FixedLines),
     atomics_to_string(FixedLines, "\n", Fixed).
 
 fix_emitted_var_value_items(Items, Fixed) :-
     collect_item_var_occs(Items, 0, Occs),
-    early_value_swaps(Occs, Swaps),
+    early_value_swaps(Items, Occs, Swaps),
     apply_item_swaps(Swaps, Items, Fixed).
 
 collect_line_var_occs([], _, []).
@@ -3278,11 +3287,12 @@ item_set_unify(set_value(Reg), set, value, Reg).
 item_set_unify(unify_variable(Reg), unify, variable, Reg).
 item_set_unify(unify_value(Reg), unify, value, Reg).
 
-%% early_value_swaps(+Occs, -Swaps)
+%% early_value_swaps(+Instrs, +Occs, -Swaps)
 %  Swaps is a list of swap(ValueIndex, VariableIndex, Family) for each
 %  register whose earliest set_*/unify_* in this clause is *_value
-%  while a *_variable for that same register exists later.
-early_value_swaps(Occs, Swaps) :-
+%  while a *_variable for that same register exists later, and no
+%  other instruction stores into that register in between.
+early_value_swaps(Instrs, Occs, Swaps) :-
     findall(Fam-Reg, member(occ(_, Fam, _, Reg), Occs), Keys0),
     sort(Keys0, Keys),
     findall(swap(FirstI, VarI, Fam),
@@ -3292,9 +3302,59 @@ early_value_swaps(Occs, Swaps) :-
                       Matches),
               once(( member(occ(_, variable), Matches),
                      Matches = [occ(FirstI, value)|_],
-                     member(occ(VarI, variable), Matches) ))
+                     member(occ(VarI, variable), Matches),
+                     \+ reg_written_between(Instrs, Reg, FirstI, VarI) ))
             ),
             Swaps).
+
+%% reg_written_between(+Instrs, +Reg, +Lo, +Hi)
+%  True when an instruction strictly between Lo and Hi stores into Reg.
+%  set_value/unify_value are reads and do not count.
+reg_written_between(Instrs, Reg, Lo, Hi) :-
+    between(Lo, Hi, I),
+    I > Lo,
+    I < Hi,
+    nth0(I, Instrs, Instr),
+    instr_writes_reg(Instr, Reg),
+    !.
+
+instr_writes_reg(Line, Reg) :-
+    string(Line), !,
+    line_writes_reg(Line, Reg).
+instr_writes_reg(Item, Reg) :-
+    item_writes_reg(Item, Reg).
+
+line_writes_reg(Line, Reg) :-
+    split_string(Line, " \t,", " \t,", Parts),
+    parts_write_reg(Parts, Reg).
+
+parts_write_reg(["get_variable", Reg, _], Reg).
+parts_write_reg(["put_variable", A, B], Reg) :- (Reg = A ; Reg = B).
+parts_write_reg(["put_value", _, Reg], Reg).
+parts_write_reg(["put_unsafe_value", _, Reg], Reg).
+parts_write_reg(["put_constant", _, Reg], Reg).
+parts_write_reg(["put_nil", Reg], Reg).
+parts_write_reg(["put_integer", _, Reg], Reg).
+parts_write_reg(["put_float", _, Reg], Reg).
+parts_write_reg(["put_structure", _, Reg], Reg).
+parts_write_reg(["put_list", Reg], Reg).
+parts_write_reg(["get_value", A, B], Reg) :- (Reg = A ; Reg = B).
+parts_write_reg(["set_variable", Reg], Reg).
+parts_write_reg(["unify_variable", Reg], Reg).
+
+item_writes_reg(get_variable(Reg, _), Reg).
+item_writes_reg(put_variable(A, B), Reg) :- (Reg == A ; Reg == B).
+item_writes_reg(put_value(_, Reg), Reg).
+item_writes_reg(put_unsafe_value(_, Reg), Reg).
+item_writes_reg(put_constant(_, Reg), Reg).
+item_writes_reg(put_nil(Reg), Reg).
+item_writes_reg(put_integer(_, Reg), Reg).
+item_writes_reg(put_float(_, Reg), Reg).
+item_writes_reg(put_structure(_, Reg), Reg).
+item_writes_reg(put_list(Reg), Reg).
+item_writes_reg(get_value(A, B), Reg) :- (Reg == A ; Reg == B).
+item_writes_reg(set_variable(Reg), Reg).
+item_writes_reg(unify_variable(Reg), Reg).
 
 apply_line_swaps([], Lines, Lines).
 apply_line_swaps([swap(ValueI, VarI, Fam)|Rest], Lines0, Lines) :-

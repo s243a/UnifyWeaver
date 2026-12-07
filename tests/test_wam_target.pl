@@ -920,6 +920,87 @@ multi_preserves_initialized_set_value(Items) :-
 arg1_register("A1") :- !.
 arg1_register('A1').
 
+%% An intervening store into the same register blocks the opcode swap.
+%% A put_structure of a different register does not: that is the mk/1
+%% shape. set_value reads, so two early set_values still swap.
+test_wam_swap_skips_intervening_write :-
+    Test = 'WAM: var/value swap skips a register rewritten between the pair',
+    SwapText = "    set_value X4\n    put_structure f/1, X3\n    set_variable X4\n",
+    BlockText = "    set_value X4\n    put_structure g/1, X4\n    set_variable X4\n",
+    TwiceText = "    set_value X4\n    set_value X4\n    put_structure f/1, X3\n    set_variable X4\n",
+    BlockGet = "    set_value X1\n    get_variable X1, A1\n    set_variable X1\n",
+    (   wam_target:fix_emitted_var_value_order(SwapText, SwapOut),
+        split_string(SwapOut, "\n", "", [Swap1|_]),
+        sub_string(Swap1, _, _, _, "set_variable X4"),
+        wam_target:fix_emitted_var_value_order(BlockText, BlockText),
+        wam_target:fix_emitted_var_value_order(BlockGet, BlockGet),
+        wam_target:fix_emitted_var_value_order(TwiceText, TwiceOut),
+        split_string(TwiceOut, "\n", "", [Twice1, Twice2|_]),
+        sub_string(Twice1, _, _, _, "set_variable X4"),
+        sub_string(Twice2, _, _, _, "set_value X4"),
+        wam_target:fix_emitted_var_value_items(
+            [set_value("X4"), put_structure("g/1", "X4"), set_variable("X4")],
+            [set_value("X4"), put_structure("g/1", "X4"), set_variable("X4")]),
+        wam_target:fix_emitted_var_value_items(
+            [set_value("X4"), put_structure("f/1", "X3"), set_variable("X4")],
+            [set_variable("X4"), put_structure("f/1", "X3"), set_value("X4")])
+    ->  pass(Test)
+    ;   fail_test(Test, 'intervening register write did not control the swap')
+    ).
+
+%% next_x_reg/3 only increments, and a fresh varmap starts each clause,
+%% so one clause never allocates the same X register twice. The swap
+%% pass relies on that.
+test_wam_xreg_not_reused_within_clause :-
+    Test = 'WAM: an X register is allocated at most once per clause',
+    Preds = [
+        user:test_share_mk/1, user:test_share_deep/1, user:test_share_sib/1,
+        user:test_share_twice/1, user:test_share_hd/1, user:test_share_hd_deep/1,
+        user:test_share_multi/2, user:test_ancestor/2, user:test_grandparent/2,
+        user:test_wrap/1, user:test_list_wrap/1, user:test_color/2,
+        user:test_multi_findall/1
+    ],
+    (   forall(member(PI, Preds), xregs_allocated_once_per_clause(PI))
+    ->  pass(Test)
+    ;   fail_test(Test, 'an X register was allocated twice inside one clause')
+    ).
+
+xregs_allocated_once_per_clause(PI) :-
+    wam_target:compile_predicate_to_wam_text(PI, [], Text),
+    split_string(Text, "\n", "", Lines),
+    clause_chunks(Lines, [], Chunks),
+    forall(member(Chunk, Chunks), chunk_xregs_unique(Chunk)).
+
+clause_chunks([], Acc, [Acc]).
+clause_chunks([Line|Rest], Acc, Chunks) :-
+    (   clause_boundary(Line)
+    ->  Chunks = [Acc|More],
+        clause_chunks(Rest, [], More)
+    ;   append(Acc, [Line], Acc1),
+        clause_chunks(Rest, Acc1, Chunks)
+    ).
+
+clause_boundary(Line) :-
+    split_string(Line, " \t", " \t", [Op|_]),
+    member(Op, ["try_me_else", "retry_me_else", "trust_me"]).
+
+chunk_xregs_unique(Chunk) :-
+    findall(Reg, (member(Line, Chunk), allocating_xreg(Line, Reg)), Regs),
+    sort(Regs, Unique),
+    length(Regs, N),
+    length(Unique, N).
+
+allocating_xreg(Line, Reg) :-
+    split_string(Line, " \t,", " \t,", Parts),
+    (   Parts = ["get_variable", Reg, _]
+    ;   Parts = ["put_variable", Reg, _]
+    ;   Parts = ["set_variable", Reg]
+    ;   Parts = ["unify_variable", Reg]
+    ),
+    string_codes(Reg, [0'X|Digits]),
+    Digits \== [],
+    number_codes(_, Digits).
+
 test_wam_nested_negation_emits_allocate :-
     Test = 'WAM: \\+ nested in a conjunction still gets an env frame',
     (   wam_target:compile_predicate_to_wam(user:test_neg_nested/0, [], Code),
@@ -963,6 +1044,8 @@ run_tests :-
     test_wam_bare_negation_emits_allocate,
     test_wam_nested_negation_emits_allocate,
     test_wam_shared_var_emission_order,
+    test_wam_swap_skips_intervening_write,
+    test_wam_xreg_not_reused_within_clause,
     test_wam_sole_negation_frame_gate,
     test_wam_a2_indexing,
     test_wam_mixed_mode_a1_indexing,

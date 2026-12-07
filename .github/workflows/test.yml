@@ -75,6 +75,10 @@ jobs:
         run: |
           swipl -q -g run_tests -t halt tests/core/test_root_metric.pl
 
+      - name: Run WAM target tests
+        run: |
+          swipl -q -g run_tests -t halt tests/test_wam_target.pl
+
       - name: Run WAM circuit target tests (Circuit IR + wam_circuit target)
         run: |
           swipl -q -g run_tests -t halt tests/test_wam_circuit_ir.pl
@@ -285,7 +289,7 @@ jobs:
         target: [scala, elixir, wat, haskell, python, go, rust, c, cpp]
     env:
       CONFORMANCE_TARGETS: ${{ matrix.target }}
-      CONFORMANCE_PROGRAMS: member,builtins
+      CONFORMANCE_PROGRAMS: member,builtins,sharevar
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
@@ -336,7 +340,7 @@ jobs:
     timeout-minutes: 30
     env:
       CONFORMANCE_TARGETS: r,r_functions
-      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins
+      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
 
     steps:
@@ -467,66 +471,3 @@ jobs:
             "- JSON summary artifact: `"$($env:CSHARP_QUERY_SMOKE_JSON_ARTIFACT_NAME)`"` (uploaded on every run)",
             "- Full smoke output artifact: `"$($env:CSHARP_QUERY_SMOKE_FAILURE_ARTIFACT_NAME)`"` (uploaded on failure only)"
           ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
-
-  wam_sharevar_compiler:
-    name: WAM shared-variable emission order
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      - name: Install SWI-Prolog
-        run: bash scripts/ci/install_swi_prolog.sh
-      - name: Run WAM target tests
-        run: |
-          mkdir -p output/advanced
-          swipl -q -g run_tests -t halt tests/test_wam_target.pl
-
-  wam_sharevar_conformance:
-    name: WAM sharevar conformance (${{ matrix.target }})
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [scala, elixir, wat, haskell, python, go, rust, c, cpp]
-    env:
-      CONFORMANCE_TARGETS: ${{ matrix.target }}
-      CONFORMANCE_PROGRAMS: sharevar
-      UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      - name: Install SWI-Prolog
-        run: bash scripts/ci/install_swi_prolog.sh
-      - name: Create smoke temp root
-        run: mkdir -p "$UW_SMOKE_TMPDIR"
-      - name: Run sharevar conformance
-        run: |
-          swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt
-
-  wam_sharevar_r_conformance:
-    name: WAM sharevar conformance (R)
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    env:
-      CONFORMANCE_TARGETS: r,r_functions
-      CONFORMANCE_PROGRAMS: sharevar
-      UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-      - name: Install SWI-Prolog
-        run: bash scripts/ci/install_swi_prolog.sh
-      - name: Install R
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends r-base-core
-      - name: Create smoke temp root
-        run: mkdir -p "$UW_SMOKE_TMPDIR"
-      - name: Run sharevar conformance
-        run: |
-          swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt
