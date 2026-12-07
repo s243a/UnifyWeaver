@@ -192,6 +192,191 @@ user:crepeat(X) :- T = p(_, _), user:csame(T, X), T == p(X, X).
 user:cnil_tail([_|T], T).
 user:cone(X, [X|[]]).
 
+% --- shared variable first written inside a nested structure ---
+%
+% Args-first body emission classifies a variable while walking the
+% term, then defers the nested put_structure. For
+%
+%     share_mk(Z) :- share_id(p(f(W), W), Z).
+%
+% that used to emit set_value for the outer W before the set_variable
+% that allocates it, so a valid query failed. share_deep/1 is the same
+% shape two functors down (p(f(g(W)), W)). share_sib/1 reuses W in two
+% sibling nests (p(f(W), g(W))). share_hd/1 is p(f(W), W) in a head,
+% both as a write-mode build (share_hd_ok) and as a ground read
+% (share_hd_read).
+%
+% Sharing is X == Y after peeling the functors. A structural
+% `Z == p(f(V), V)` does not work: V is a different variable from the
+% one inside Z, and ==/2 does not rename. The ground `no` queries force
+% the shared cell to `a` and then require it to be `b`, which is false
+% when the two positions are the same variable.
+:- dynamic user:share_id/2.
+:- dynamic user:share_mk/1.
+:- dynamic user:share_mk_ok/1.
+:- dynamic user:share_deep/1.
+:- dynamic user:share_deep_ok/1.
+:- dynamic user:share_sib/1.
+:- dynamic user:share_sib_ok/1.
+:- dynamic user:share_hd/1.
+:- dynamic user:share_hd_ok/1.
+:- dynamic user:share_hd_read/1.
+user:share_id(X, X).
+user:share_mk(Z) :- user:share_id(p(f(W), W), Z).
+user:share_mk_ok(ok) :-
+    user:share_mk(Z), Z = p(f(X), Y), X == Y.
+user:share_mk_ok(no) :-
+    user:share_mk(Z), Z = p(f(X), Y), X = a, Y == b.
+user:share_deep(Z) :- user:share_id(p(f(g(W)), W), Z).
+user:share_deep_ok(ok) :-
+    user:share_deep(Z), Z = p(f(g(X)), Y), X == Y.
+user:share_deep_ok(no) :-
+    user:share_deep(Z), Z = p(f(g(X)), Y), X = a, Y == b.
+user:share_sib(Z) :- user:share_id(p(f(W), g(W)), Z).
+user:share_sib_ok(ok) :-
+    user:share_sib(Z), Z = p(f(X), g(Y)), X == Y.
+user:share_sib_ok(no) :-
+    user:share_sib(Z), Z = p(f(X), g(Y)), X = a, Y == b.
+user:share_hd(p(f(W), W)).
+user:share_hd_ok(ok) :-
+    user:share_hd(Z), Z = p(f(X), Y), X == Y.
+user:share_hd_ok(no) :-
+    user:share_hd(Z), Z = p(f(X), Y), X = a, Y == b.
+user:share_hd_read(yes) :- user:share_hd(p(f(a), a)).
+user:share_hd_read(no) :- user:share_hd(p(f(a), b)).
+
+% --- branch_mk: the same nested write, inside one arm of a fork ---
+%
+% These are the clauses used for the path-aware repair. dot's branch_mk/1
+% source was not in the PR comments, so this is the shape named in the
+% review plus the variants that expose a write in the other arm.
+%
+% branch_mk/1 — if-then-else, nested structure in the THEN arm (the
+% reviewer's sketch). branch_pick/1 has both arms, so each query can
+% reach either one. W is first set inside p(f(W), W) on the then arm
+% and read as q(W) on the else arm.
+%
+%     branch_pick(then).
+%     branch_pick(else).
+%     branch_id(X, X).
+%     branch_mk(Z) :-
+%         branch_pick(Arm),
+%         ( Arm = then
+%         -> branch_id(p(f(W), W), Z)
+%         ;  branch_id(q(W), Z) ).
+%
+% branch_or/1 — disjunction with the nested structure on the RIGHT, so
+% the left arm's set_variable is emitted first. A whole-clause repair
+% treats that write as initializing the right arm.
+%
+%     branch_or(Z) :-
+%         ( branch_id(q(W), Z)
+%         ; branch_id(p(f(W), W), Z) ).
+%
+% branch_both/2 — both arms have the nested first-seen pattern.
+%
+%     branch_both(Flag, Z) :-
+%         ( Flag = yes
+%         -> branch_id(p(f(W), W), Z)
+%         ;  branch_id(p(g(W), W), Z) ).
+%
+% branch_join/3 — both arms write W, and the continuation reads it.
+%
+%     branch_join(Flag, Z, A) :-
+%         ( Flag = yes
+%         -> branch_id(p(f(W), W), Z)
+%         ;  branch_id(q(W), Z) ),
+%         branch_id(A, W).
+:- dynamic user:branch_id/2.
+:- dynamic user:branch_pick/1.
+:- dynamic user:branch_mk/1.
+:- dynamic user:branch_mk_ok/1.
+:- dynamic user:branch_or/1.
+:- dynamic user:branch_or_ok/1.
+:- dynamic user:branch_both/2.
+:- dynamic user:branch_both_ok/1.
+:- dynamic user:branch_join/3.
+:- dynamic user:branch_join_ok/1.
+user:branch_id(X, X).
+user:branch_pick(then).
+user:branch_pick(else).
+user:branch_mk(Z) :-
+    user:branch_pick(Arm),
+    ( Arm = then
+    -> user:branch_id(p(f(W), W), Z)
+    ;  user:branch_id(q(W), Z)
+    ).
+user:branch_mk_ok(then_ok) :-
+    user:branch_mk(Z), Z = p(f(X), Y), X == Y.
+user:branch_mk_ok(then_no) :-
+    user:branch_mk(Z), Z = p(f(a), b).
+user:branch_mk_ok(else_ok) :-
+    user:branch_mk(Z), Z = q(a).
+user:branch_or(Z) :-
+    ( user:branch_id(q(W), Z)
+    ; user:branch_id(p(f(W), W), Z)
+    ).
+user:branch_or_ok(left) :-
+    user:branch_or(Z), Z = q(a).
+user:branch_or_ok(right_ok) :-
+    user:branch_or(Z), Z = p(f(X), Y), X == Y.
+user:branch_or_ok(right_no) :-
+    user:branch_or(Z), Z = p(f(a), b).
+user:branch_both(Flag, Z) :-
+    ( Flag = yes
+    -> user:branch_id(p(f(W), W), Z)
+    ;  user:branch_id(p(g(W), W), Z)
+    ).
+user:branch_both_ok(then_ok) :-
+    user:branch_both(yes, Z), Z = p(f(X), Y), X == Y.
+user:branch_both_ok(then_no) :-
+    user:branch_both(yes, Z), Z = p(f(a), b).
+user:branch_both_ok(else_ok) :-
+    user:branch_both(no, Z), Z = p(g(X), Y), X == Y.
+user:branch_both_ok(else_no) :-
+    user:branch_both(no, Z), Z = p(g(a), b).
+user:branch_join(Flag, Z, A) :-
+    ( Flag = yes
+    -> user:branch_id(p(f(W), W), Z)
+    ;  user:branch_id(q(W), Z)
+    ),
+    user:branch_id(A, W).
+user:branch_join_ok(then_ok) :-
+    user:branch_join(yes, Z, A), Z = p(f(X), Y), X == Y, A == X.
+user:branch_join_ok(then_no) :-
+    user:branch_join(yes, Z, _A), Z = p(f(a), b).
+user:branch_join_ok(else_ok) :-
+    user:branch_join(no, Z, A), Z = q(a), A == a.
+user:branch_join_ok(else_no) :-
+    user:branch_join(no, Z, A), Z = q(a), A == b.
+
+% redo_frame — the second answer of rb_pick/1, after the caller has
+% returned. Each query is true in SWI-Prolog. Reuses branch_id/2.
+:- dynamic user:rb_pick/1.
+:- dynamic user:rb_a/1.
+:- dynamic user:rb_a_ok/1.
+:- dynamic user:rb_b/1.
+:- dynamic user:rb_b_ok/1.
+:- dynamic user:rb_c/1.
+:- dynamic user:rb_c_ok/1.
+user:rb_pick(then).
+user:rb_pick(else).
+user:rb_a(Z) :-
+    user:rb_pick(A),
+    ( A = then -> Z = p ; Z = q ).
+user:rb_a_ok(x) :-
+    user:rb_a(Z), Z = q.
+user:rb_b(Z) :-
+    user:rb_pick(A),
+    ( A = then -> user:branch_id(p, Z) ; user:branch_id(q, Z) ).
+user:rb_b_ok(x) :-
+    user:rb_b(Z), Z = q.
+user:rb_c(Z) :-
+    user:rb_pick(A),
+    user:branch_id(A, Z).
+user:rb_c_ok(x) :-
+    user:rb_c(Z), Z = else.
+
 % ============================================================
 % Fixture registry
 % ============================================================
@@ -207,6 +392,50 @@ conformance_program(nested,    [user:cnest/2, user:ctail/3, user:ckind/2]).
 conformance_program(buildnest, [user:cbuild_one/2, user:cbuild_chk/1]).
 conformance_program(repeatvar, [user:csame/2, user:crepeat/1]).
 conformance_program(emptylist, [user:cnil_tail/2, user:cone/2]).
+% share_eq is only the four ==/2 identity checks (the *_ok `ok` queries).
+% sharevar is the ground `no` queries and the head-read queries. C++
+% ==/2 still ignores alias groups, so only share_eq is a ct_xfail; the
+% rest has to build and pass.
+conformance_program(share_eq, [
+    user:share_id/2,
+    user:share_mk/1, user:share_mk_ok/1,
+    user:share_deep/1, user:share_deep_ok/1,
+    user:share_sib/1, user:share_sib_ok/1,
+    user:share_hd/1, user:share_hd_ok/1
+]).
+conformance_program(sharevar, [
+    user:share_id/2,
+    user:share_mk/1, user:share_mk_ok/1,
+    user:share_deep/1, user:share_deep_ok/1,
+    user:share_sib/1, user:share_sib_ok/1,
+    user:share_hd/1, user:share_hd_ok/1, user:share_hd_read/1
+]).
+% branch_eq is the unbound ==/2 checks (two fresh variables must be the
+% same cell). branch_mk is everything else: ground clashes, the flat
+% q(W) arm, and A == a after that cell is bound to an atom. C++ ==/2
+% fails only the unbound checks, so only branch_eq is a ct_xfail.
+conformance_program(branch_eq, [
+    user:branch_id/2, user:branch_pick/1,
+    user:branch_mk/1, user:branch_mk_ok/1,
+    user:branch_or/1, user:branch_or_ok/1,
+    user:branch_both/2, user:branch_both_ok/1,
+    user:branch_join/3, user:branch_join_ok/1
+]).
+conformance_program(branch_mk, [
+    user:branch_id/2, user:branch_pick/1,
+    user:branch_mk/1, user:branch_mk_ok/1,
+    user:branch_or/1, user:branch_or_ok/1,
+    user:branch_both/2, user:branch_both_ok/1,
+    user:branch_join/3, user:branch_join_ok/1
+]).
+% redo_frame — second answers after the caller returns. Reuses
+% branch_id/2. Each query is true in SWI-Prolog.
+conformance_program(redo_frame, [
+    user:branch_id/2, user:rb_pick/1,
+    user:rb_a/1, user:rb_a_ok/1,
+    user:rb_b/1, user:rb_b_ok/1,
+    user:rb_c/1, user:rb_c_ok/1
+]).
 
 % member/2 — the regression that motivated the harness; the preferred
 % cheap everyday case (set operation, first-arg indexing, backtracking).
@@ -287,3 +516,48 @@ conformance_query(emptylist, 'cnil_tail/2', [[a,b], [b]], true).
 conformance_query(emptylist, 'cnil_tail/2', [[a],   [b]], false).
 conformance_query(emptylist, 'cone/2',      [a, [a]],     true).
 conformance_query(emptylist, 'cone/2',      [a, [a,b]],   false).
+
+% share_eq — the four ==/2 identity checks. SWI-Prolog succeeds because
+% the two occurrences are one variable. C++ ==/2 does not (see ct_xfail).
+conformance_query(share_eq, 'share_mk_ok/1',   [ok],  true).
+conformance_query(share_eq, 'share_deep_ok/1', [ok],  true).
+conformance_query(share_eq, 'share_sib_ok/1',  [ok],  true).
+conformance_query(share_eq, 'share_hd_ok/1',   [ok],  true).
+
+% sharevar — the ground negative queries and the head read. `no` is
+% false because the shared cell is `a`, not `b` (or the ground head
+% does not unify). These do not call the broken C++ ==/2 identity.
+conformance_query(sharevar, 'share_mk_ok/1',   [no],  false).
+conformance_query(sharevar, 'share_deep_ok/1', [no],  false).
+conformance_query(sharevar, 'share_sib_ok/1',  [no],  false).
+conformance_query(sharevar, 'share_hd_ok/1',   [no],  false).
+conformance_query(sharevar, 'share_hd_read/1', [yes], true).
+conformance_query(sharevar, 'share_hd_read/1', [no],  false).
+
+% branch_eq — unbound ==/2. SWI-Prolog succeeds because the nested
+% occurrences are one variable (and, after the join, the same variable
+% as A). C++ ==/2 does not (see ct_xfail).
+conformance_query(branch_eq, 'branch_mk_ok/1',    [then_ok],  true).
+conformance_query(branch_eq, 'branch_or_ok/1',    [right_ok], true).
+conformance_query(branch_eq, 'branch_both_ok/1',  [then_ok],  true).
+conformance_query(branch_eq, 'branch_both_ok/1',  [else_ok],  true).
+conformance_query(branch_eq, 'branch_join_ok/1',  [then_ok],  true).
+
+% branch_mk — the other queries. then_no / right_no / else_no fail
+% because the shared positions cannot be both `a` and `b`. else_ok and
+% left succeed on the flat q(W) arm. join else_ok binds that cell to
+% `a` and then compares it to the atom.
+conformance_query(branch_mk, 'branch_mk_ok/1',    [then_no],  false).
+conformance_query(branch_mk, 'branch_mk_ok/1',    [else_ok],  true).
+conformance_query(branch_mk, 'branch_or_ok/1',    [left],     true).
+conformance_query(branch_mk, 'branch_or_ok/1',    [right_no], false).
+conformance_query(branch_mk, 'branch_both_ok/1',  [then_no],  false).
+conformance_query(branch_mk, 'branch_both_ok/1',  [else_no],  false).
+conformance_query(branch_mk, 'branch_join_ok/1',  [then_no],  false).
+conformance_query(branch_mk, 'branch_join_ok/1',  [else_ok],  true).
+conformance_query(branch_mk, 'branch_join_ok/1',  [else_no],  false).
+
+% redo_frame — each query is the second answer of rb_pick/1.
+conformance_query(redo_frame, 'rb_a_ok/1', [x], true).
+conformance_query(redo_frame, 'rb_b_ok/1', [x], true).
+conformance_query(redo_frame, 'rb_c_ok/1', [x], true).
