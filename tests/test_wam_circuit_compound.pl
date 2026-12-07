@@ -212,6 +212,30 @@ same_item(A, B) :-
 items_without_label([label(_)|Is], Is) :- !.
 items_without_label(Is, Is).
 
+%% Both inner nests of one f/2 (g/1 and h/1) are live together once
+%% flatten has written both heads and before either nest reads them.
+%% Those two head registers must differ. Names and the X-bank size
+%% are not part of the check.
+inner_nest_heads_differ(Flat) :-
+    findall(live(G, H), f2_inner_live(Flat, G, H), Lives),
+    assertion(Lives = [live(G1, H1), live(G2, H2)]),
+    assertion(\+ same_text(G1, H1)),
+    assertion(\+ same_text(G2, H2)).
+
+f2_inner_live(Flat, G, H) :-
+    append(_, [get_structure(F, _),
+               unify_variable(G),
+               unify_variable(H),
+               get_structure(GFun, GR),
+               unify_constant(_),
+               get_structure(HFun, HR)
+              |_], Flat),
+    same_text(F, "f/2"),
+    same_text(GFun, "g/1"),
+    same_text(HFun, "h/1"),
+    same_text(G, GR),
+    same_text(H, HR).
+
 :- begin_tests(wam_circuit_compound).
 
 % =====================================================================
@@ -268,10 +292,11 @@ test(flatten_three_deep) :-
     ],
     assertion(same_item(Flat, Expect)).
 
-% Two sibling nests each reuse a nest-head register. Lifetime rename gives
-% every later write of X2 its own register from the predicate-wide counter
-% (X4, then X5, then X6), so flatten cannot move a write onto a live read.
-% Those names stay above every register the original clause already uses.
+% Two sibling f/2 nests each reuse nest-head X2. Flatten makes both
+% inner heads live at once. Lowest-free X renaming may reuse any
+% non-overlapping X, so this test does not pin register names or the
+% X-bank size. It calls the reaching-definition check, requires the
+% two live inner-nest heads to differ, and runs the four queries.
 test(flatten_sibling_fresh_x_no_collision) :-
     Items = [
         get_structure("p/2", "A1"),
@@ -293,28 +318,14 @@ test(flatten_sibling_fresh_x_no_collision) :-
         unify_constant("d"),
         proceed
     ],
-    flatten_wam_items(Items, Flat),
-    Expect = [
-        get_structure("p/2", "A1"),
-        unify_variable("X1"),
-        unify_variable("X3"),
-        get_structure("f/2", "X1"),
-        unify_variable("X2"),
-        unify_variable("X4"),
-        get_structure("g/1", "X2"),
-        unify_constant("a"),
-        get_structure("h/1", "X4"),
-        unify_constant("b"),
-        get_structure("f/2", "X3"),
-        unify_variable("X5"),
-        unify_variable("X6"),
-        get_structure("g/1", "X5"),
-        unify_constant("c"),
-        get_structure("h/1", "X6"),
-        unify_constant("d"),
-        proceed
-    ],
-    assertion(same_item(Flat, Expect)),
+    wam_circuit_target:flatten_aligned(Items, Orig, Fixed),
+    wam_circuit_target:segment_conflicts(Orig, Fixed, Conflicts),
+    assertion(Conflicts == []),
+    maplist(wam_circuit_target:iid_core, Fixed, _, Cores),
+    wam_circuit_target:untag_logical_vars(Cores, Flat),
+    flatten_wam_items(Items, FlatPub),
+    assertion(same_item(Flat, FlatPub)),
+    inner_nest_heads_differ(Flat),
     % The hand-written items are the collision: each sibling f/2 reuses
     % nest-head X2. Run that program, not the wcc2_pf fact, which never
     % reuses a nest-head register.
@@ -325,9 +336,6 @@ test(flatten_sibling_fresh_x_no_collision) :-
     open_write_opts(Head, Opts0, Opts),
     case_wall(flatten_sibling_fresh_x, Opts, (
         compile_wam_items_to_circuit(wcc2_flatx/1, Items, Opts, C),
-        get_dict(config, C, Cfg),
-        get_dict(xreg_size, Cfg, XR),
-        assertion(XR >= 6),
         wam_circuit_run(C, [Head], ok, AnsOk),
         assertion(AnsOk == [Head]),
         wam_circuit_run(C, [WrongInner], fail, _),

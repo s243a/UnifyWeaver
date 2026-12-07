@@ -574,6 +574,16 @@ flatten_pred_items(Key-Items0, Key-Items) :-
 %  registers. If no X register is free, that is a compile-time error;
 %  the 128-register X bank is not widened.
 flatten_wam_items(Items, Flat) :-
+    flatten_aligned(Items, _Orig, Fixed),
+    maplist(iid_core, Fixed, _, FixedCores),
+    untag_logical_vars(FixedCores, Flat).
+
+%% flatten_aligned(+Items, -Orig, -Fixed) is det.
+%  Orig is compiler order with instruction ids and logical-variable tags.
+%  Fixed is that order flattened, lvar-repaired, and reaching-aligned.
+%  segment_conflicts(Orig, Fixed, Conflicts) is the reaching-definition
+%  check: every register read in Fixed sees the same write as in Orig.
+flatten_aligned(Items, Orig, Fixed) :-
     stamp_item_ids(Items, Stamped),
     maplist(iid_core, Stamped, Ids, Cores),
     tag_logical_vars(Cores, Tagged),
@@ -583,9 +593,7 @@ flatten_wam_items(Items, Flat) :-
     maplist(iid_core, Flat0, FlatIds, FlatCores),
     repair_logical_var_forms(FlatCores, RepairedCores),
     maplist(zip_iid, FlatIds, RepairedCores, Repaired),
-    align_reaching(Orig, Repaired, Fixed),
-    maplist(iid_core, Fixed, _, FixedCores),
-    untag_logical_vars(FixedCores, Flat).
+    align_reaching(Orig, Repaired, Fixed).
 
 stamp_item_ids(Items, Out) :-
     stamp_item_ids(Items, 1, Out).
@@ -1059,7 +1067,7 @@ reach_drop([R0-_|Map], R, Map1) :-
 reach_drop([E|Map], R, [E|Map1]) :-
     reach_drop(Map, R, Map1).
 
-plain_conflicts(_, _, [], _, Tail, Tail).
+plain_conflicts(_, _, [], _, Tail, Tail) :- !.
 plain_conflicts(SO, SF, [rd(Id, Pos, Reg, WOrig, _, Kind)|RO], RF, Cs, Tail) :-
     (   Kind == plain ; Kind == sticky ), !,
     (   rd_lookup(RF, Id, Pos, WFlat)
@@ -1074,7 +1082,7 @@ plain_conflicts(SO, SF, [rd(Id, Pos, Reg, WOrig, _, Kind)|RO], RF, Cs, Tail) :-
 plain_conflicts(SO, SF, [_|RO], RF, Cs, Tail) :-
     plain_conflicts(SO, SF, RO, RF, Cs, Tail).
 
-flat_only_plain(_, _, [], _, Tail, Tail).
+flat_only_plain(_, _, [], _, Tail, Tail) :- !.
 flat_only_plain(SO, SF, [rd(Id, Pos, Reg, WFlat, _, Kind)|RF], RO, Cs, Tail) :-
     (   Kind == plain ; Kind == sticky ), !,
     (   rd_lookup(RO, Id, Pos, _)
@@ -1085,7 +1093,7 @@ flat_only_plain(SO, SF, [rd(Id, Pos, Reg, WFlat, _, Kind)|RF], RO, Cs, Tail) :-
 flat_only_plain(SO, SF, [_|RF], RO, Cs, Tail) :-
     flat_only_plain(SO, SF, RF, RO, Cs, Tail).
 
-lvar_conflicts(_, [], Tail, Tail).
+lvar_conflicts(_, [], Tail, Tail) :- !.
 lvar_conflicts(SF, [rd(Id, _, Reg, _, WLvar, lvar(L))|RF], Cs, Tail) :- !,
     (   WLvar == L
     ->  lvar_conflicts(SF, RF, Cs, Tail)
