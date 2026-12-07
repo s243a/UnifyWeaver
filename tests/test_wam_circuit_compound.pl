@@ -101,6 +101,39 @@ sized_terms_opts(Terms, Copies, Opts) :-
     Opts = [heap_size(Heap), deref_k(4), max_env(4), max_pdl(Pdl),
             max_functors(8), max_steps(Steps)].
 
+% Write-mode get_structure allocates a STR cell in front of the FUN
+% cell. term_cells/2 already counts the FUN and the arguments, so an
+% open query needs one extra cell per nested compound. The in-place
+% margin of 4 covers four nests; this head has six.
+open_write_opts(Term, Opts0, Opts) :-
+    term_cells(Term, Cells),
+    compound_nodes(Term, 0, Nodes),
+    Need is Cells + max(0, Nodes - 1),
+    memberchk(heap_size(Heap0), Opts0),
+    Heap is max(Heap0, Need),
+    (   Heap =:= Heap0
+    ->  Opts = Opts0
+    ;   selectchk(heap_size(Heap0), Opts0, heap_size(Heap), Opts)
+    ).
+
+compound_nodes(A, N, N) :- (var(A) ; atomic(A)), !.
+compound_nodes([H|T], N0, N) :- !,
+    N1 is N0 + 1,
+    compound_nodes(H, N1, N2),
+    compound_nodes(T, N2, N).
+compound_nodes(A, N0, N) :-
+    compound(A), !,
+    functor(A, _, Arity),
+    N1 is N0 + 1,
+    compound_node_args(1, Arity, A, N1, N).
+
+compound_node_args(I, Arity, _, N, N) :- I > Arity, !.
+compound_node_args(I, Arity, T, N0, N) :-
+    arg(I, T, A),
+    compound_nodes(A, N0, N1),
+    I1 is I + 1,
+    compound_node_args(I1, Arity, T, N1, N).
+
 term_cells(Term, Cells) :-
     write_cells(Term, 0, Extra),
     Cells is Extra + 1.
@@ -276,10 +309,26 @@ test(flatten_sibling_fresh_x_no_collision) :-
         proceed
     ],
     assertion(same_item(Flat, Expect)),
-    compile_wam_items_to_circuit(wcc2_flatx/1, Items, [heap_size(16), deref_k(4),
-                                                      max_pdl(2), max_functors(8)], C),
-    get_dict(xreg_size, C.config, XR),
-    assertion(XR >= 5).
+    % The hand-written items are the collision: each sibling f/2 reuses
+    % nest-head X2. Run that program, not the wcc2_pf fact, which never
+    % reuses a nest-head register.
+    Head = p(f(g(a), h(b)), f(g(c), h(d))),
+    WrongInner = p(f(g(a), h(b)), f(g(c), h(b))),
+    Swapped = p(f(g(a), h(d)), f(g(c), h(b))),
+    sized_terms_opts([Head, WrongInner, Swapped], 1, Opts0),
+    open_write_opts(Head, Opts0, Opts),
+    case_wall(flatten_sibling_fresh_x, Opts, (
+        compile_wam_items_to_circuit(wcc2_flatx/1, Items, Opts, C),
+        get_dict(config, C, Cfg),
+        get_dict(xreg_size, Cfg, XR),
+        assertion(XR >= 5),
+        wam_circuit_run(C, [Head], ok, AnsOk),
+        assertion(AnsOk == [Head]),
+        wam_circuit_run(C, [WrongInner], fail, _),
+        wam_circuit_run(C, [Swapped], fail, _),
+        wam_circuit_run(C, [p(_X, _Y)], ok, AnsO),
+        assertion(AnsO =@= [Head])
+    )).
 
 % =====================================================================
 % Real-compiler fixtures vs SWI-Prolog
