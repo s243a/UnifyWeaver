@@ -579,8 +579,11 @@ canonicalize_pred_items(Key-Items0, Key-Items) :-
 %  Then one check walks the original order and the repaired flat order
 %  as a single straight-line pass. It consults instr_effects/2 for every
 %  instruction. X, A and Y definitions persist across allocate and
-%  deallocate. call(P/N) and execute(P/N) first read A1..AN, then
-%  opaque-write every X and A register, the same way in both orders.
+%  deallocate. call(P/N) and execute(P/N) first read A1..AN, where N is
+%  the arity declared by that P/N, then opaque-write every X and A
+%  register, the same way in both orders. call's second operand must be
+%  that same N; a different count is wam_circuit_unsupported/2 naming
+%  the call and both counts, and the read check does not use it.
 %  Argument registers are fixed by the calling convention: if flatten
 %  changes which write supplies one of those reads, that is
 %  wam_circuit_unsupported/2 naming the call and the register, not a
@@ -1433,8 +1436,9 @@ operand_slots(Instr, _) :-
 %  +1, deallocate -1); a Y operand is legal only while that depth is
 %  positive. put_structure/put_list into an X or Y register read the
 %  old cell (bind-through) and write the new structure. Into an A
-%  register they only write. call(P/N) and execute(P/N) read A1..AN
-%  and then clobber every X and A register.
+%  register they only write. call(P/N) and execute(P/N) read A1..AN,
+%  N taken from that P/N, and then clobber every X and A register.
+%  call's second operand is checked against N and is not the read count.
 instr_effects(proceed, []).
 instr_effects(allocate, [frame(1)]).
 instr_effects(deallocate, [frame(-1)]).
@@ -1474,15 +1478,27 @@ put_slot_effects(R, [read(1, R), write(1, R)]) :-
     (Bank == x ; Bank == y), !.
 put_slot_effects(R, [write(1, R)]).
 
+%% N is the arity in the P/N operand. That is how many argument
+%% registers the call reads. call/2's second operand must be the same
+%% count; the read check does not follow it when the two differ.
 call_effect_arity(call(Tok, ArityTok), N) :-
-    (   effect_arity_token(ArityTok, N)
-    ->  true
-    ;   pred_token(Tok, _/N)
+    pred_token(Tok, _/N),
+    (   effect_arity_token(ArityTok, M)
+    ->  (   M =:= N
+        ->  true
+        ;   call_arity_mismatch(call(Tok, ArityTok), N, M)
+        )
+    ;   call_arity_mismatch(call(Tok, ArityTok), N, ArityTok)
     ), !.
 call_effect_arity(call(Tok), N) :-
     pred_token(Tok, _/N), !.
 call_effect_arity(execute(Tok), N) :-
     pred_token(Tok, _/N), !.
+
+call_arity_mismatch(Call, Declared, Operand) :-
+    throw(error(wam_circuit_unsupported(Call, arity(Declared, Operand)),
+                context(wam_circuit_target:call_effect_arity/2,
+                        'call arity operand differs from the callee'))).
 
 effect_arity_token(N, N) :-
     integer(N), N >= 0, !.

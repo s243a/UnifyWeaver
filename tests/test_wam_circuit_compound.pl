@@ -1053,6 +1053,26 @@ test(dot_probe_call_rejects_a2,
          proceed],
         Opts, _).
 
+% Same ordinary-call list with the arity operand changed from "2" to
+% "1". The callee is still wcc_probe_tail/2. The read check uses that
+% declared arity. The mismatched operand is rejected on its own, naming
+% the call and both counts, and is not used as the read count.
+test(dot_probe_call_arity_operand_rejected,
+     [throws(error(wam_circuit_unsupported(
+                       call("wcc_probe_tail/2", "1"), arity(2, 1)), _))]) :-
+    dot_probe_opts(Opts),
+    compile_wam_items_to_circuit(wcc_dot_probe/1,
+        [allocate,
+         get_structure("p/2", "A1"),
+         unify_variable("X1"),
+         get_structure("f/1", "X1"),
+         unify_variable("A2"),
+         unify_variable("A2"),
+         call("wcc_probe_tail/2", "1"),
+         deallocate,
+         proceed],
+        Opts, _).
+
 % Flatten moves the nested put_structure(f/1, A2) past the later
 % set_variable(A2), so the call's read of A2 sees a different write.
 % Argument registers are not renamed.
