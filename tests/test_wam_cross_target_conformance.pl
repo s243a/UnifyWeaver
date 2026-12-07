@@ -564,7 +564,7 @@ selected_programs(Programs) :-
     list_to_set(All0, All),
     (   getenv('CONFORMANCE_PROGRAMS', Spec), Spec \== ''
     ->  split_string(Spec, ",", " ", Parts),
-        include([P]>>( atom_string(P, PS), memberchk(PS, Parts) ), All, Programs)
+        include({Parts}/[P]>>( atom_string(P, PS), memberchk(PS, Parts) ), All, Programs)
     ;   Programs = All ).
 
 run_program(Target, Program, In, Out) :-
