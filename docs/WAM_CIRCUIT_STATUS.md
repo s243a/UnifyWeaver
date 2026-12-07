@@ -4,32 +4,33 @@ Last verified against `main` at commit `7fa513a` (after PR #4424).
 
 This document is the single source of truth for what has been implemented, tested, and verified for the `wam_circuit` target and its companion research tracks. Update the checkboxes and matrices here in any PR that changes Circuit IR capabilities.
 
-Design and theory live in the three proposal documents:
+Design and theory live in the four proposal documents:
 - Core IR, WAM lowering, chunking, and backends: [docs/proposals/WAM_CIRCUIT_IR_PROPOSAL.md](proposals/WAM_CIRCUIT_IR_PROPOSAL.md)
 - Quantization-resistant phase number layouts: [docs/proposals/WAM_CIRCUIT_NUMBERS_PROPOSAL.md](proposals/WAM_CIRCUIT_NUMBERS_PROPOSAL.md)
 - Hybrid text/JSON encoder (ModernBERT / Qwen): [docs/proposals/WAM_CIRCUIT_ENCODER_PROPOSAL.md](proposals/WAM_CIRCUIT_ENCODER_PROPOSAL.md)
+- Composable multi-step execution (fusion, superscalar, shortcuts): [docs/proposals/WAM_CIRCUIT_COMPOSITION_PROPOSAL.md](proposals/WAM_CIRCUIT_COMPOSITION_PROPOSAL.md)
 
 ---
 
 ## Progress Flow Diagram
 
 ```mermaid
-flowchart LR
+flowchart TB
     classDef done fill:#d1fae5,stroke:#059669,color:#064e3b
     classDef wip fill:#fef3c7,stroke:#d97706,color:#78350f
     classDef next fill:#e0e7ff,stroke:#4f46e5,color:#1e1b4b
     classDef research fill:#f3f4f6,stroke:#6b7280,color:#1f2937
 
-    subgraph Core["Core WAM Circuit Track"]
-        M1["M1: IR + Exact Evaluator (#4411, #4416)"]:::done
-        REG["Target Registration (#4412, #4417)"]:::done
+    subgraph Core["Core WAM Circuit"]
+        M1["M1: IR + Exact Eval (#4411,#4416)"]:::done
+        REG["Target Reg (#4412,#4417)"]:::done
         M2A["M2a: Step Circuit (#4415)"]:::done
-        M2B["M2b: Control Flow + Env/Y (#4420, #4423)"]:::done
-        M2C["M2c: Compound Terms + PDL (#4424)"]:::done
-        FIX["Upstream set_value + Conflict Fuzz (#4425, #4426)"]:::wip
-        CI["CI: Parallel Circuit IR Job"]:::next
-        M2D["M2d: Trail + Choice Points + Indexing"]:::next
-        M2E["M2e: Cross-Target Conformance Harness"]:::next
+        M2B["M2b: Control + Env/Y (#4420,#4423)"]:::done
+        M2C["M2c: Compounds + PDL (#4424)"]:::done
+        FIX["set_value + Fuzz (#4425,#4426)"]:::wip
+        CI["Parallel CI Job"]:::next
+        M2D["M2d: Trail + Choice Points"]:::next
+        M2E["M2e: Conformance Harness"]:::next
 
         M1 --> REG --> M2A --> M2B --> M2C
         M2C --> FIX
@@ -37,32 +38,41 @@ flowchart LR
         M2C --> M2D --> M2E
     end
 
-    subgraph Numeric["Numeric Backends Track"]
-        NP1["NumPy Exact Parity: M1 (#4414, #4416)"]:::done
-        NP2A["NumPy Per-Step Parity: M2a (#4419, #4421)"]:::done
-        NP2C["NumPy Parity: M2b + M2c"]:::next
-        JAX["JAX Backend: Smoothed Gate + Temp Sweep"]:::research
-        HW["Handwired / ONNX / PyTorch Emitters"]:::research
+    subgraph Numeric["Numeric & JS Backends"]
+        NP1["NumPy M1 (#4414,#4416)"]:::done
+        NP2A["NumPy M2a Step (#4419,#4421)"]:::done
+        NP2C["NumPy M2b+M2c"]:::next
+        JAX["JAX + Temp Sweep"]:::next
+        HW["Handwired JS Emitter"]:::next
 
-        M1 --> NP1 --> NP2A --> NP2C --> JAX --> HW
-        M2A --> NP2A
-        M2C --> NP2C
+        M1 --> NP1 --> NP2A --> NP2C
+        NP2A --> JAX
+        NP1 --> HW
     end
 
-    subgraph Numbers["Phase Numbers Track (A14)"]
-        NUM0["Numbers Proposal + Sizing Rule (#4417, #4418)"]:::done
-        NUM1["Rotating-Counter Benchmark (#4422)"]:::done
-        NUM2["Phase Mode in Evaluators + Noise Sweep"]:::research
-        NUM3["1-Layer MLP Soft Cleanup"]:::research
+    subgraph Numbers["Phase Numbers (A14)"]
+        NUM0["Numbers Proposal (#4417,#4418)"]:::done
+        NUM1["Rotating Counter (#4422)"]:::done
+        NUM2["1-Layer MLP Cleanup"]:::next
+        NUM3["Phase Mode + Noise Sweep"]:::research
 
         NUM0 --> NUM1 --> NUM2 --> NUM3
     end
 
-    subgraph Encoder["Encoder Track (Hybrid Loop)"]
+    subgraph Comp["Multi-Step Composition (A15)"]
+        CMP0["Composition Proposal (A15)"]:::done
+        CMP1["VLIW / Superscalar k-Window"]:::next
+        CMP2["Static Basic-Block Fusion"]:::research
+        CMP3["Shortcut Looped + DEER"]:::research
+
+        CMP0 --> CMP1 --> CMP2 --> CMP3
+    end
+
+    subgraph Encoder["Hybrid Encoder"]
         ENC0["Encoder Proposal (#4412)"]:::done
-        ENC1["Phase 0: Qwen vs. ModernBERT Probe"]:::research
-        ENC2["Phase 1: Span-Aligned Distillation"]:::research
-        ENC3["Phase 2-3: Anchored Unfreezing + Circuit Loop"]:::research
+        ENC1["Phase 0: Qwen vs ModernBERT"]:::research
+        ENC2["Phase 1: Span Distillation"]:::research
+        ENC3["Phase 2-3: Anchored Loop"]:::research
 
         ENC0 --> ENC1 --> ENC2 --> ENC3
     end
@@ -99,6 +109,13 @@ Legend: green = merged on `main`, amber = open draft PR, indigo = next up, gray 
 - [x] **First slice — standalone rotating-counter benchmark** (`#4422`, `prototypes/wam_circuit_numbers/`, `tests/test_wam_circuit_numbers_rotating_counter.py`)
 - [ ] **Phase mode in Prolog & NumPy evaluators** + noise/quantization sweep on step circuits
 - [ ] **1-layer MLP soft cleanup** inside the vector loop
+
+### Multi-Step Composition (A15)
+- [x] **Composition proposal** (`docs/proposals/WAM_CIRCUIT_COMPOSITION_PROPOSAL.md`): Stage 1 exact compiler composition (VLIW/superscalar `k`-window + static basic-block fusion) and Stage 2 learned composition (shortcut-modulated loops + DEER parallel scans)
+- [ ] **Slice 1 — VLIW `k`-window (`code_bundle[P]`, `k = 2, 4`)** with exact single-step parity
+- [ ] **Slice 2 — Dynamic superscalar `k`-window** (in-circuit hazard prefix mask)
+- [ ] **Slice 3 — Static basic-block fusion** (commuting checks, disjoint `set_*` writes, affine closure)
+- [ ] **Slice 4 — Shortcut-modulated looped model (`Delta_t`) & DEER scan training** (JAX)
 
 ### Hybrid Text/JSON Encoder
 - [x] **Encoder proposal** (`docs/proposals/WAM_CIRCUIT_ENCODER_PROPOSAL.md`): ModernBERT-base + distilled layers from Qwen2.5-Coder-0.5B, aligned-span matching, `lambda_anchor` vs. `lambda_mlm`

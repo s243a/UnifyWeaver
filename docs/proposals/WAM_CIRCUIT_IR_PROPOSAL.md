@@ -1,6 +1,6 @@
 # Proposal: WAM → Circuit IR (Handwired-inspired neural/symbolic target)
 
-Status: Draft / discussion (second-round addendum A1–A14 at the end)
+Status: Draft / discussion (second-round addendum A1–A15 at the end)
 Implementation checklist: [docs/WAM_CIRCUIT_STATUS.md](../WAM_CIRCUIT_STATUS.md)
 Inspiration: [chenglou/handwired](https://github.com/chenglou/handwired)
 
@@ -821,6 +821,29 @@ a measured number of levels L that one phase pair can distinguish.
 
 Details, alternatives considered, and the evaluation plan:
 [WAM_CIRCUIT_NUMBERS_PROPOSAL.md](WAM_CIRCUIT_NUMBERS_PROPOSAL.md).
+
+## A15. Composable multi-step execution (fusion, superscalar windows, and learned shortcuts)
+
+Single-step execution (`S_t -> S_{t+1}`) limits both compiled circuits and
+looped neural models to one WAM instruction per pass. Because exact WAM
+transitions are data-dependent through `index_read`, multi-step composition
+splits into two stages:
+
+- **Stage 1 (Compiler stage, exact):** static basic-block fusion for
+  constrained programs (commuting checks, disjoint writes, affine closure)
+  plus a fixed-width superscalar / VLIW `k`-instruction issue window for
+  general programs (committing the longest hazard-free prefix of `1..k`
+  instructions in one pass, with optional precomputed `code_bundle[P]`).
+- **Stage 2 (Trainer stage, learned):** shortcut-modulated looped models
+  (`f_theta(S, Delta_t)`) trained against exact WAM multi-step trajectories
+  to jump across data-dependent hazards, plus parallel-in-step Newton / DEER
+  associative scans (`O(log L)` depth) to accelerate training on long
+  trajectories.
+
+Both the compiler and trainer select the strategy explicitly per program or
+training phase, preserving exact full-state parity with single-step mode on
+all Stage 1 bundles. Details and references:
+[WAM_CIRCUIT_COMPOSITION_PROPOSAL.md](WAM_CIRCUIT_COMPOSITION_PROPOSAL.md).
 
 ## References (addendum)
 
