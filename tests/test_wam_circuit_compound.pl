@@ -845,6 +845,93 @@ test(ycall_y_after_call_and_two_call_nest) :-
         assertion(wcc2_ytwo(g(f(a))))
     )).
 
+% Dot's probe with every X2 turned into Y1, inside allocate/deallocate.
+% Y is a clause slot, not an X temporary: flattening must not rename it.
+% The deferred unify_value(Y1) would see the later write of Y1, so this
+% is rejected at compile time and produces no answer.
+test(probe_y1_reorder_rejected,
+     [throws(error(wam_circuit_unsupported(unify_value("Y1"), "Y1"), _))]) :-
+    Items = [
+        allocate,
+        get_structure("p/3", "A1"),
+        unify_variable("Y1"),
+        unify_variable("X3"),
+        get_structure("f/1", "X3"),
+        unify_value("Y1"),
+        unify_variable("Y1"),
+        get_value("Y1", "A2"),
+        deallocate,
+        proceed
+    ],
+    compile_wam_items_to_circuit(wcc2_probe_y/2, Items,
+        [heap_size(8), deref_k(2), max_env(4), max_pdl(2),
+         max_functors(4), max_steps(16)], _).
+
+% Register banks: A1..A128 encode as 0..127, X1..X128 as 128..255,
+% Y as 256+index. Crossing the bank is a compile-time error.
+test(x128_flat_keeps_register) :-
+    Items = [
+        allocate,
+        put_constant("a", "X128"),
+        put_constant("b", "X1"),
+        get_variable("Y1", "A2"),
+        put_constant("c", "X1"),
+        get_value("X1", "A1"),
+        get_constant("d", "Y1"),
+        deallocate,
+        proceed
+    ],
+    Opts = [heap_size(8), deref_k(4), max_env(4), max_pdl(4),
+            max_functors(4), max_steps(64)],
+    case_wall(x128_flat_keeps_register, Opts, (
+        compile_wam_items_to_circuit(wcc2_x128/2, Items, Opts, C),
+        get_dict(instructions, C, Ins),
+        assertion(memberchk(put_constant("c", "X1"), Ins)),
+        assertion(memberchk(put_constant("a", "X128"), Ins)),
+        assertion(memberchk(get_constant("d", "Y1"), Ins)),
+        wam_circuit_run(C, [c, d], ok, Ans),
+        assertion(Ans == [c, d])
+    )).
+
+test(x129_exceeds_x_bank,
+     [throws(error(wam_circuit_unsupported(
+                       bank_limit(put_constant("a", "X129"), "X129", 128),
+                       "X129"), _))]) :-
+    compile_wam_items_to_circuit(wcc2_x129/0,
+        [put_constant("a", "X129"), proceed],
+        [heap_size(4), deref_k(2), max_pdl(1), max_steps(8)], _).
+
+test(a128_in_bank) :-
+    Items = [
+        get_constant("a", "A1"),
+        put_constant("b", "A128"),
+        get_constant("b", "A128"),
+        proceed
+    ],
+    Opts = [heap_size(4), deref_k(2), max_env(2), max_pdl(1),
+            max_functors(4), max_steps(16)],
+    case_wall(a128_in_bank, Opts, (
+        compile_wam_items_to_circuit(wcc2_a128/1, Items, Opts, C),
+        wam_circuit_run(C, [a], ok, Ans),
+        assertion(Ans == [a])
+    )).
+
+test(a129_exceeds_a_bank,
+     [throws(error(wam_circuit_unsupported(
+                       bank_limit(put_constant("a", "A129"), "A129", 128),
+                       "A129"), _))]) :-
+    compile_wam_items_to_circuit(wcc2_a129/0,
+        [put_constant("a", "A129"), proceed],
+        [heap_size(4), deref_k(2), max_pdl(1), max_steps(8)], _).
+
+test(y_beyond_max_y_rejected,
+     [throws(error(wam_circuit_unsupported(
+                       bank_limit(get_variable("Y2", "A1"), "Y2", 1),
+                       "Y2"), _))]) :-
+    compile_wam_items_to_circuit(wcc2_ycap/1,
+        [allocate, get_variable("Y2", "A1"), deallocate, proceed],
+        [heap_size(4), max_y(1), deref_k(2), max_pdl(1), max_steps(8)], _).
+
 % Nested-term parity vs SWI-Prolog.
 % CI compiles four small programs: a sibling-shared fact, a depth-4
 % nested fact, a nested term passed through a calling rule, and a

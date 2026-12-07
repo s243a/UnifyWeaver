@@ -22,7 +22,9 @@
 %   set_constant/1. get/put_structure with '[|]'/2 only are rewritten to
 %   get/put_list when building the code table (modern SWI list functor;
 %   literal '.'/2 compounds stay structures).
-%   Registers A/X/Y use M2b encoding (A plain, X at 128+, Y at 256+).
+%   Registers A/X/Y use M2b encoding (A = index 0..127, X = 128+index,
+%   Y = 256+index). An operand that would leave its bank is a
+%   compile-time error, not a silent change of register class.
 %   Default compilation builds a program code table for the queried
 %   predicate and every predicate it calls transitively, resolving
 %   call/execute to entry addresses. Predicates with more than one
@@ -62,6 +64,8 @@
 %                             is given; MaxPdl=0 when the program cannot
 %                             push general unify)
 %   max_functors(N)           functor_arity table size floor (default 16)
+%   max_y(N)                  Y-register bank size (default: max Y used).
+%                             A Y operand with index >= N is rejected.
 %   module(M)                 module holding the predicate (default user)
 
 :- module(wam_circuit_target, [
@@ -411,7 +415,12 @@ lower_item_straight(PI, _Config, Item, _, _) :-
 
 compile_step_circuit(RootKey, Items, H, RegSize0, MaxX0, K, MaxEnv, MaxY0,
                      MaxPdl0, MaxFun0, Options, Circuit) :-
-    build_program_table(RootKey, Items, RegSize0, MaxX0, MaxY0,
+    option(max_y(MaxYCap), Options, 0),
+    (   MaxYCap == 0
+    ->  true
+    ;   must_be(positive_integer, MaxYCap)
+    ),
+    build_program_table(RootKey, Items, RegSize0, MaxX0, MaxY0, MaxYCap,
                         CodeOp, CodeA1, CodeA2, Consts, Functors, Entries,
                         RegSize, MaxX, MaxY, MaxImm, FlatRootItems),
     length(CodeOp, CodeLen0),
@@ -516,12 +525,13 @@ install_functor_arity((_Name/Arity)-Id, List0, List) :-
     ).
 
 %% build_program_table(+RootKey, +RootItems, +RegSize0, +MaxX0, +MaxY0,
-%%                     -Op, -A1, -A2, -Consts, -Functors, -Entries,
+%%                     +MaxYCap, -Op, -A1, -A2, -Consts, -Functors, -Entries,
 %%                     -RegSize, -MaxX, -MaxY, -MaxImm)
 %  RootKey is Module:Pred/Arity. Entries are keyed the same way so two
 %  modules' identical Pred/Arity never collide. RegSize / MaxX / MaxY
-%  cover the whole reachable program.
-build_program_table(RootKey, RootItems, RegSize0, MaxX0, MaxY0,
+%  cover the whole reachable program. MaxYCap > 0 is a hard Y-bank size
+%  (a Y operand at or past it is rejected); 0 sizes MaxY from the code.
+build_program_table(RootKey, RootItems, RegSize0, MaxX0, MaxY0, MaxYCap,
                     Ops, A1s, A2s, Consts, Functors, Entries,
                     RegSize, MaxX, MaxY, MaxImm, FlatRootItems) :-
     collect_program_preds(RootKey, RootItems, PredItems0),
@@ -532,7 +542,10 @@ build_program_table(RootKey, RootItems, RegSize0, MaxX0, MaxY0,
     foldl(max_y_of_pred, PredItems, MaxY0, MaxY1),
     RegSize is max(1, RegSize1),
     MaxX is max(1, MaxX1),
-    MaxY is max(1, MaxY1),
+    (   integer(MaxYCap), MaxYCap > 0
+    ->  MaxY = MaxYCap
+    ;   MaxY is max(1, MaxY1)
+    ),
     assign_entries(PredItems, 0, Entries, _Chunks),
     encode_program(PredItems, RegSize, MaxX, MaxY, Entries,
                    Ops, A1s, A2s, Consts, Functors, MaxImm).
@@ -543,121 +556,54 @@ flatten_pred_items(Key-Items0, Key-Items) :-
 %% flatten_wam_items(+Items, -Flat) is det.
 %  Rewrite nested get/put_structure|list into classic flat WAM order:
 %  all of a structure's argument unify_*/set_* first, then each nested
-%  block on the X register from unify_variable/set_variable, in order,
-%  recursively.
+%  block, recursively. No register is renamed during that reorder.
 %
-%  Before that reorder, X registers are renamed by lifetime so a write
-%  that flatten moves forward cannot overwrite a value a deferred block
-%  still reads. The first write of an X register keeps its name, including
-%  when a set_value/unify_value of that register was emitted before the
-%  set_variable/unify_variable (the shared-compiler body quirk). A later
-%  write takes the next name from the predicate-wide fresh-X counter.
-%  Reads after a write use that name until the next write. A and Y
-%  registers are not renamed. get/put_structure and get/put_list stay on
-%  the current name so a nest head still matches the variable that
-%  introduced it.
+%  Logical-variable identity is tagged on the original order, scoped to
+%  each head or body-goal group. After flattening, repair adjusts only
+%  unify_/set_ forms so each lvar's first flat occurrence is *_variable.
 %
-%  Logical-variable identity is tagged on the renamed code, scoped to
-%  each head or body-goal group (not whole-clause register tracking).
-%  After flattening, repair adjusts only unify_/set_ forms so each
-%  lvar's first flat occurrence is *_variable and later ones *_value.
-%  Flatten continues the same fresh-X counter. The X bank is sized from
-%  the flattened items, so the new registers are in range.
+%  Then one check walks the original order and the repaired flat order,
+%  per straight-line segment. Segments are bounded by label, call,
+%  execute, proceed, allocate and deallocate (choice points are rejected
+%  before flattening). A non-lvar read must see the same write
+%  instruction in both orders. An lvar read must still reach that same
+%  logical variable after the reorder. Where an X read does not, that
+%  lifetime moves to the lowest X register whose live range does not
+%  overlap it. An A or Y read that does not is rejected with
+%  wam_circuit_unsupported/2. Flat code that is not reordered keeps its
+%  registers. If no X register is free, that is a compile-time error;
+%  the 128-register X bank is not widened.
 flatten_wam_items(Items, Flat) :-
+    stamp_item_ids(Items, Stamped),
+    maplist(iid_core, Stamped, Ids, Cores),
+    tag_logical_vars(Cores, Tagged),
+    maplist(zip_iid, Ids, Tagged, Orig),
     max_x_used(Items, MaxX0),
-    rename_x_lifetimes(Items, MaxX0, MaxX1, Renamed),
-    tag_logical_vars(Renamed, Tagged0),
-    flatten_wam_items_(Tagged0, MaxX1, _MaxX, TaggedFlat0),
-    repair_logical_var_forms(TaggedFlat0, TaggedFlat),
-    untag_logical_vars(TaggedFlat, Flat).
+    flatten_wam_items_(Orig, MaxX0, _MaxX, Flat0),
+    maplist(iid_core, Flat0, FlatIds, FlatCores),
+    repair_logical_var_forms(FlatCores, RepairedCores),
+    maplist(zip_iid, FlatIds, RepairedCores, Repaired),
+    align_reaching(Orig, Repaired, Fixed),
+    maplist(iid_core, Fixed, _, FixedCores),
+    untag_logical_vars(FixedCores, Flat).
 
-%% rename_x_lifetimes(+Items, +MaxX0, -MaxX, -ItemsOut) is det.
-%  Walk original instruction order. Map values are cur(Name) after a write.
-rename_x_lifetimes(Items, MaxX0, MaxX, Out) :-
-    rename_x_lifetimes_(Items, [], MaxX0, MaxX, Out).
+stamp_item_ids(Items, Out) :-
+    stamp_item_ids(Items, 1, Out).
 
-rename_x_lifetimes_([], _, MaxX, MaxX, []).
-rename_x_lifetimes_([Instr|Rest], Map0, MaxX0, MaxX, [Out|OutRest]) :-
-    rename_x_instr(Instr, Map0, MaxX0, Map1, MaxX1, Out),
-    rename_x_lifetimes_(Rest, Map1, MaxX1, MaxX, OutRest).
+stamp_item_ids([], _, []).
+stamp_item_ids([Item|Items], N, [iid(N, Item)|Out]) :-
+    N1 is N + 1,
+    stamp_item_ids(Items, N1, Out).
 
-rename_x_instr(unify_variable(R), Map0, MaxX0, Map, MaxX, unify_variable(R2)) :- !,
-    define_x(R, Map0, MaxX0, Map, MaxX, R2).
-rename_x_instr(set_variable(R), Map0, MaxX0, Map, MaxX, set_variable(R2)) :- !,
-    define_x(R, Map0, MaxX0, Map, MaxX, R2).
-rename_x_instr(unify_value(R), Map0, MaxX, Map, MaxX, unify_value(R2)) :- !,
-    use_x(R, Map0, Map, R2).
-rename_x_instr(set_value(R), Map0, MaxX, Map, MaxX, set_value(R2)) :- !,
-    use_x(R, Map0, Map, R2).
-rename_x_instr(get_variable(X, A), Map0, MaxX0, Map, MaxX, get_variable(X2, A2)) :- !,
-    use_x(A, Map0, Map1, A2),
-    define_x(X, Map1, MaxX0, Map, MaxX, X2).
-rename_x_instr(get_value(X, A), Map0, MaxX, Map, MaxX, get_value(X2, A2)) :- !,
-    use_x(X, Map0, Map1, X2),
-    use_x(A, Map1, Map, A2).
-rename_x_instr(put_variable(X, A), Map0, MaxX0, Map, MaxX, put_variable(X2, A2)) :- !,
-    define_x(X, Map0, MaxX0, Map1, MaxX1, X2),
-    define_x(A, Map1, MaxX1, Map, MaxX, A2).
-rename_x_instr(put_value(X, A), Map0, MaxX0, Map, MaxX, put_value(X2, A2)) :- !,
-    use_x(X, Map0, Map1, X2),
-    define_x(A, Map1, MaxX0, Map, MaxX, A2).
-rename_x_instr(put_unsafe_value(X, A), Map0, MaxX0, Map, MaxX,
-               put_unsafe_value(X2, A2)) :- !,
-    use_x(X, Map0, Map1, X2),
-    define_x(A, Map1, MaxX0, Map, MaxX, A2).
-rename_x_instr(put_constant(C, R), Map0, MaxX0, Map, MaxX, put_constant(C, R2)) :- !,
-    define_x(R, Map0, MaxX0, Map, MaxX, R2).
-rename_x_instr(get_constant(C, R), Map0, MaxX, Map, MaxX, get_constant(C, R2)) :- !,
-    use_x(R, Map0, Map, R2).
-rename_x_instr(get_structure(F, R), Map0, MaxX, Map, MaxX, get_structure(F, R2)) :- !,
-    use_x(R, Map0, Map, R2).
-rename_x_instr(put_structure(F, R), Map0, MaxX, Map, MaxX, put_structure(F, R2)) :- !,
-    use_x(R, Map0, Map, R2).
-rename_x_instr(get_list(R), Map0, MaxX, Map, MaxX, get_list(R2)) :- !,
-    use_x(R, Map0, Map, R2).
-rename_x_instr(put_list(R), Map0, MaxX, Map, MaxX, put_list(R2)) :- !,
-    use_x(R, Map0, Map, R2).
-rename_x_instr(Instr, Map, MaxX, Map, MaxX, Instr).
+iid_core(iid(Id, Core), Id, Core).
 
-%% A read uses the name of the latest write. A read before any write
-%% keeps the source name; the first write keeps it too, so an early
-%% set_value and its later set_variable stay one variable.
-use_x(R, Map0, Map0, R2) :-
-    (   is_x_reg_name(R),
-        x_version(Map0, R, cur(Cur))
-    ->  R2 = Cur
-    ;   R2 = R
-    ).
+zip_iid(Id, Core, iid(Id, Core)).
 
-%% The first write of an X register keeps its name. Each later write
-%% takes a fresh register from the predicate-wide counter.
-define_x(R, Map0, MaxX0, Map, MaxX, R2) :-
-    (   is_x_reg_name(R),
-        x_version(Map0, R, cur(_))
-    ->  MaxX is MaxX0 + 1,
-        fresh_x_reg(MaxX, R2),
-        x_version_put(Map0, R, cur(R2), Map)
-    ;   is_x_reg_name(R)
-    ->  R2 = R,
-        MaxX = MaxX0,
-        x_version_put(Map0, R, cur(R), Map)
-    ;   R2 = R,
-        Map = Map0,
-        MaxX = MaxX0
-    ).
+item_core(iid(_, Core), Core) :- !.
+item_core(Core, Core).
 
-x_version([R0-Ver|_], R, Ver) :- same_reg_text(R0, R), !.
-x_version([_|Map], R, Ver) :- x_version(Map, R, Ver).
-
-x_version_put(Map0, R, Ver, [R-Ver|Map1]) :-
-    x_version_drop(Map0, R, Map1).
-
-x_version_drop([], _, []).
-x_version_drop([R0-_|Map], R, Map1) :-
-    same_reg_text(R0, R), !,
-    x_version_drop(Map, R, Map1).
-x_version_drop([E|Map], R, [E|Map1]) :-
-    x_version_drop(Map, R, Map1).
+rewrap_core(iid(Id, _), Core, iid(Id, Core)) :- !.
+rewrap_core(_, Core, Core).
 
 %% tag_logical_vars(+Items, -Tagged) is det.
 %  Walk compiler order *within each head or body-goal group*. A group is
@@ -853,20 +799,19 @@ untag_logical_vars([Instr|Rest], [Instr|Out]) :-
     untag_logical_vars(Rest, Out).
 
 flatten_wam_items_([], MaxX, MaxX, []).
-flatten_wam_items_([Item0|Rest], MaxX0, MaxX, Flat) :-
+flatten_wam_items_([Wrapped0|Rest], MaxX0, MaxX, Flat) :-
+    item_core(Wrapped0, Item0),
     canonicalize_list_head(Item0, Item),
+    rewrap_core(Wrapped0, Item, Wrapped),
     (   structure_head_arity(Item, Arity)
     ->  take_structure_args(Arity, Rest, Args, Nests, After),
-        flatten_args_rename(Args, Nests, [], MaxX0, MaxX1, FlatArgs, NestsRenamed),
-        % One predicate-wide fresh-X counter: sibling and nested blocks
-        % continue from MaxX1, they do not recompute a local maximum.
-        flatten_nests_no_repair(NestsRenamed, MaxX1, MaxX2, FlatNestLists),
+        flatten_nests_no_repair(Nests, MaxX0, MaxX2, FlatNestLists),
         append(FlatNestLists, FlatNests),
-        append(FlatArgs, FlatNests, Body),
+        append(Args, FlatNests, Body),
         flatten_wam_items_(After, MaxX2, MaxX, FlatRest),
-        append([Item|Body], FlatRest, Flat)
+        append([Wrapped|Body], FlatRest, Flat)
     ;   flatten_wam_items_(Rest, MaxX0, MaxX, FlatRest),
-        Flat = [Item|FlatRest]
+        Flat = [Wrapped|FlatRest]
     ).
 
 %% Nested blocks: flatten structure order only; lvar repair runs once
@@ -904,15 +849,17 @@ structure_head_arity(put_list(_), 2).
 %  Each nest is the nested head+body still in compiler (nested) order,
 %  suitable for a recursive flatten_wam_items/2.
 take_structure_args(0, Rest, [], [], Rest) :- !.
-take_structure_args(N, [Instr|Rest0], [Instr|Args], [Nest|Nests], Rest) :-
+take_structure_args(N, [Wrapped|Rest0], [Wrapped|Args], [Nest|Nests], Rest) :-
     N > 0,
     N1 is N - 1,
+    item_core(Wrapped, Instr),
     (   arg_introduces_nest(Instr, Reg),
-        Rest0 = [NestHead|NestBody0],
+        Rest0 = [NestHeadW|NestBody0],
+        item_core(NestHeadW, NestHead),
         nest_head_for_reg(NestHead, Reg)
     ->  structure_head_arity(NestHead, NestArity),
         take_structure_args(NestArity, NestBody0, NestArgs, NestNests, AfterNest),
-        rebuild_nested_items(NestHead, NestArgs, NestNests, Nest),
+        rebuild_nested_items(NestHeadW, NestArgs, NestNests, Nest),
         take_structure_args(N1, AfterNest, Args, Nests, Rest)
     ;   is_structure_arg_instr(Instr)
     ->  Nest = [],
@@ -954,32 +901,6 @@ nest_head_reg(put_structure(_, Reg), Reg).
 nest_head_reg(get_list(Reg), Reg).
 nest_head_reg(put_list(Reg), Reg).
 
-%% flatten_args_rename(+Args, +Nests, +SeenHeads, +MaxX0, -MaxX, -FlatArgs, -NestsOut)
-%  Emit args with renames; NestsOut parallel to Args (empty or full nest lists).
-flatten_args_rename([], [], _SeenHeads, MaxX, MaxX, [], []) :- !.
-flatten_args_rename([Instr|Args], [Nest|Nests], Seen0, MaxX0, MaxX,
-                    [Instr2|FlatArgs], [Nest2|NestsOut]) :-
-    (   arg_introduces_nest(Instr, Reg),
-        memberchk_reg(Reg, Seen0)
-    ->  MaxX1 is MaxX0 + 1,
-        fresh_x_reg(MaxX1, NewReg),
-        rename_reg_in_instr(Instr, Reg, NewReg, Instr2),
-        rename_reg_in_items(Nest, Reg, NewReg, Nest2),
-        HeadReg = NewReg
-    ;   Instr2 = Instr,
-        Nest2 = Nest,
-        MaxX1 = MaxX0,
-        (   arg_introduces_nest(Instr2, HeadReg) -> true ; HeadReg = none )
-    ),
-    (   Nest2 \== [], HeadReg \== none
-    ->  Seen1 = [HeadReg|Seen0]
-    ;   Seen1 = Seen0
-    ),
-    flatten_args_rename(Args, Nests, Seen1, MaxX1, MaxX, FlatArgs, NestsOut).
-
-memberchk_reg(Reg, [R|_]) :- same_reg_text(Reg, R), !.
-memberchk_reg(Reg, [_|Rs]) :- memberchk_reg(Reg, Rs).
-
 same_reg_text(A, B) :-
     (   string(A) -> atom_string(AA, A) ; AA = A ),
     (   string(B) -> atom_string(BB, B) ; BB = B ),
@@ -988,52 +909,444 @@ same_reg_text(A, B) :-
 fresh_x_reg(Index1Based, Reg) :-
     format(string(Reg), 'X~w', [Index1Based]).
 
-rename_reg_in_items([], _, _, []).
-rename_reg_in_items([I|Is], Old, New, [J|Js]) :-
-    rename_reg_in_instr(I, Old, New, J),
-    rename_reg_in_items(Is, Old, New, Js).
+%% align_reaching(+Orig, +Flat0, -Flat) is det.
+%  Orig and Flat0 are iid(Id, Instr) lists. Orig is tagged compiler
+%  order. Flat0 is flattened and lvar-repaired. A plain or sticky read
+%  must see the same write instruction in both. An lvar read in the flat
+%  order must reach that same logical variable (the tag records the
+%  original-order identity; repair may swap which instruction writes it).
+%  Segments stop at label/call/execute/proceed/allocate/deallocate, so a
+%  read is not required to see a write from another segment.
+align_reaching(Orig, Flat0, Flat) :-
+    length(Flat0, N),
+    Cap is N + 2,
+    align_reaching(Orig, Flat0, 0, Cap, Flat).
 
-rename_reg_in_instr(lv(Kind, Form, R, L), Old, New, lv(Kind, Form, R2, L)) :- !,
-    rename_one_reg(R, Old, New, R2).
-rename_reg_in_instr(get_structure(F, R), Old, New, get_structure(F, R2)) :- !,
-    rename_one_reg(R, Old, New, R2).
-rename_reg_in_instr(put_structure(F, R), Old, New, put_structure(F, R2)) :- !,
-    rename_one_reg(R, Old, New, R2).
-rename_reg_in_instr(get_list(R), Old, New, get_list(R2)) :- !,
-    rename_one_reg(R, Old, New, R2).
-rename_reg_in_instr(put_list(R), Old, New, put_list(R2)) :- !,
-    rename_one_reg(R, Old, New, R2).
-rename_reg_in_instr(unify_variable(R), Old, New, unify_variable(R2)) :- !,
-    rename_one_reg(R, Old, New, R2).
-rename_reg_in_instr(unify_value(R), Old, New, unify_value(R2)) :- !,
-    rename_one_reg(R, Old, New, R2).
-rename_reg_in_instr(set_variable(R), Old, New, set_variable(R2)) :- !,
-    rename_one_reg(R, Old, New, R2).
-rename_reg_in_instr(set_value(R), Old, New, set_value(R2)) :- !,
-    rename_one_reg(R, Old, New, R2).
-rename_reg_in_instr(get_variable(X, A), Old, New, get_variable(X2, A2)) :- !,
-    rename_one_reg(X, Old, New, X2),
-    rename_one_reg(A, Old, New, A2).
-rename_reg_in_instr(get_value(X, A), Old, New, get_value(X2, A2)) :- !,
-    rename_one_reg(X, Old, New, X2),
-    rename_one_reg(A, Old, New, A2).
-rename_reg_in_instr(put_variable(X, A), Old, New, put_variable(X2, A2)) :- !,
-    rename_one_reg(X, Old, New, X2),
-    rename_one_reg(A, Old, New, A2).
-rename_reg_in_instr(put_value(X, A), Old, New, put_value(X2, A2)) :- !,
-    rename_one_reg(X, Old, New, X2),
-    rename_one_reg(A, Old, New, A2).
-rename_reg_in_instr(put_unsafe_value(X, A), Old, New, put_unsafe_value(X2, A2)) :- !,
-    rename_one_reg(X, Old, New, X2),
-    rename_one_reg(A, Old, New, A2).
-rename_reg_in_instr(get_constant(C, R), Old, New, get_constant(C, R2)) :- !,
-    rename_one_reg(R, Old, New, R2).
-rename_reg_in_instr(put_constant(C, R), Old, New, put_constant(C, R2)) :- !,
-    rename_one_reg(R, Old, New, R2).
-rename_reg_in_instr(I, _, _, I).
+align_reaching(_, _, N, Cap, _) :-
+    N >= Cap, !,
+    throw(error(wam_circuit_unsupported(reaching_unresolved, flat),
+                context(wam_circuit_target:flatten_wam_items/2,
+                        'reaching-definition repair did not settle'))).
+align_reaching(Orig, Flat0, N, Cap, Flat) :-
+    segment_conflicts(Orig, Flat0, Conflicts),
+    (   Conflicts == []
+    ->  Flat = Flat0
+    ;   first_ay(Conflicts, Instr, Reg)
+    ->  throw(error(wam_circuit_unsupported(Instr, Reg),
+                    context(wam_circuit_target:flatten_wam_items/2,
+                            'flatten reordered a read of an A or Y register')))
+    ;   Conflicts = [x(Kind, Reg, ReadId, Surface)|_],
+        rename_conflict(Orig, Flat0, Kind, Reg, ReadId, Surface, Flat1),
+        N1 is N + 1,
+        align_reaching(Orig, Flat1, N1, Cap, Flat)
+    ).
 
-rename_one_reg(R, Old, New, New) :- same_reg_text(R, Old), !.
-rename_one_reg(R, _, _, R).
+first_ay([ay(Instr, Reg)|_], Instr, Reg) :- !.
+first_ay([_|Cs], Instr, Reg) :-
+    first_ay(Cs, Instr, Reg).
+
+segment_boundary(label(_)).
+segment_boundary(call(_, _)).
+segment_boundary(call(_)).
+segment_boundary(execute(_)).
+segment_boundary(proceed).
+segment_boundary(allocate).
+segment_boundary(deallocate).
+
+item_id(iid(Id, _), Id) :- !.
+item_id(_, 0).
+
+segment_conflicts(Orig, Flat, Conflicts) :-
+    segment_conflicts(Orig, Flat, Conflicts, []).
+
+segment_conflicts([], [], Tail, Tail) :- !.
+segment_conflicts([], _, _, _) :- !,
+    throw(error(wam_circuit_unsupported(segment_mismatch(empty, remaining), empty),
+                context(wam_circuit_target:flatten_wam_items/2,
+                        'straight-line segments diverged'))).
+segment_conflicts(_, [], _, _) :- !,
+    throw(error(wam_circuit_unsupported(segment_mismatch(remaining, empty), remaining),
+                context(wam_circuit_target:flatten_wam_items/2,
+                        'straight-line segments diverged'))).
+segment_conflicts(Orig, Flat, Conflicts, Tail) :-
+    take_piece(Orig, PieceO, Orig1),
+    take_piece(Flat, PieceF, Flat1),
+    piece_conflicts(PieceO, PieceF, Conflicts, Mid),
+    segment_conflicts(Orig1, Flat1, Mid, Tail).
+
+take_piece([Item|Rest], boundary(Item), Rest) :-
+    item_core(Item, Body),
+    segment_boundary(Body), !.
+take_piece(Items, segment(Seg), Rest) :-
+    take_until_boundary(Items, Seg, Rest).
+
+take_until_boundary([Item|Rest], [Item|Seg], RestOut) :-
+    item_core(Item, Body),
+    \+ segment_boundary(Body), !,
+    take_until_boundary(Rest, Seg, RestOut).
+take_until_boundary(Rest, [], Rest).
+
+piece_conflicts(boundary(A), boundary(B), Tail, Tail) :- !,
+    item_core(A, CA),
+    item_core(B, CB),
+    (   CA == CB
+    ->  true
+    ;   throw(error(wam_circuit_unsupported(segment_mismatch(CA, CB), CA),
+                    context(wam_circuit_target:flatten_wam_items/2,
+                            'straight-line segments diverged')))
+    ).
+piece_conflicts(segment(SO), segment(SF), Conflicts, Tail) :- !,
+    seg_reads(SO, RO),
+    seg_reads(SF, RF),
+    plain_conflicts(SO, SF, RO, RF, Conflicts, Mid1),
+    flat_only_plain(SO, SF, RF, RO, Mid1, Mid2),
+    lvar_conflicts(SF, RF, Mid2, Tail).
+piece_conflicts(A, B, _, _) :-
+    throw(error(wam_circuit_unsupported(segment_mismatch(A, B), A),
+                context(wam_circuit_target:flatten_wam_items/2,
+                        'straight-line segments diverged'))).
+
+seg_reads(Seg, Reads) :-
+    seg_reads(Seg, [], Reads).
+
+seg_reads([], _, []).
+seg_reads([Item|Rest], Map, Reads) :-
+    item_core(Item, Body),
+    item_id(Item, Id),
+    operand_slots(Body, Slots),
+    slot_reads(Slots, Id, Body, Map, These),
+    apply_writes(Slots, Id, Body, Map, Map1),
+    seg_reads(Rest, Map1, More),
+    append(These, More, Reads).
+
+slot_reads([], _, _, _, []).
+slot_reads([op(Pos, read, Reg)|Slots], Id, Body, Map, [rd(Id, Pos, Reg, WId, WLvar, Kind)|Rs]) :- !,
+    (   reach_get(Map, Reg, write(WId, WLvar))
+    ->  true
+    ;   WId = none,
+        WLvar = none
+    ),
+    read_kind(Body, Kind),
+    slot_reads(Slots, Id, Body, Map, Rs).
+slot_reads([_|Slots], Id, Body, Map, Rs) :-
+    slot_reads(Slots, Id, Body, Map, Rs).
+
+apply_writes([], _, _, Map, Map).
+apply_writes([op(_, write, Reg)|Slots], Id, Body, Map0, Map) :- !,
+    write_lvar(Body, LVar),
+    reach_put(Map0, Reg, write(Id, LVar), Map1),
+    apply_writes(Slots, Id, Body, Map1, Map).
+apply_writes([_|Slots], Id, Body, Map0, Map) :-
+    apply_writes(Slots, Id, Body, Map0, Map).
+
+write_lvar(lv(_, variable, _, L), L) :- !.
+write_lvar(_, none).
+
+read_kind(lv(_, value, _, sticky(_)), sticky) :- !.
+read_kind(lv(_, value, _, L), lvar(L)) :- !.
+read_kind(_, plain).
+
+reach_get([R0-Ver|_], R, Ver) :- same_reg_text(R0, R), !.
+reach_get([_|Map], R, Ver) :- reach_get(Map, R, Ver).
+
+reach_put(Map0, R, Ver, [R-Ver|Map1]) :-
+    reach_drop(Map0, R, Map1).
+
+reach_drop([], _, []).
+reach_drop([R0-_|Map], R, Map1) :-
+    same_reg_text(R0, R), !,
+    reach_drop(Map, R, Map1).
+reach_drop([E|Map], R, [E|Map1]) :-
+    reach_drop(Map, R, Map1).
+
+plain_conflicts(_, _, [], _, Tail, Tail).
+plain_conflicts(SO, SF, [rd(Id, Pos, Reg, WOrig, _, Kind)|RO], RF, Cs, Tail) :-
+    (   Kind == plain ; Kind == sticky ), !,
+    (   rd_lookup(RF, Id, Pos, WFlat)
+    ->  (   WOrig == WFlat
+        ->  plain_conflicts(SO, SF, RO, RF, Cs, Tail)
+        ;   class_conf(SO, SF, Id, by_id(WOrig, WFlat), Reg, Cs, Mid),
+            plain_conflicts(SO, SF, RO, RF, Mid, Tail)
+        )
+    ;   class_conf(SO, SF, Id, by_id(WOrig, unproven), Reg, Cs, Mid),
+        plain_conflicts(SO, SF, RO, RF, Mid, Tail)
+    ).
+plain_conflicts(SO, SF, [_|RO], RF, Cs, Tail) :-
+    plain_conflicts(SO, SF, RO, RF, Cs, Tail).
+
+flat_only_plain(_, _, [], _, Tail, Tail).
+flat_only_plain(SO, SF, [rd(Id, Pos, Reg, WFlat, _, Kind)|RF], RO, Cs, Tail) :-
+    (   Kind == plain ; Kind == sticky ), !,
+    (   rd_lookup(RO, Id, Pos, _)
+    ->  flat_only_plain(SO, SF, RF, RO, Cs, Tail)
+    ;   class_conf(SO, SF, Id, by_id(unproven, WFlat), Reg, Cs, Mid),
+        flat_only_plain(SO, SF, RF, RO, Mid, Tail)
+    ).
+flat_only_plain(SO, SF, [_|RF], RO, Cs, Tail) :-
+    flat_only_plain(SO, SF, RF, RO, Cs, Tail).
+
+lvar_conflicts(_, [], Tail, Tail).
+lvar_conflicts(SF, [rd(Id, _, Reg, _, WLvar, lvar(L))|RF], Cs, Tail) :- !,
+    (   WLvar == L
+    ->  lvar_conflicts(SF, RF, Cs, Tail)
+    ;   class_conf([], SF, Id, by_lvar(L), Reg, Cs, Mid),
+        lvar_conflicts(SF, RF, Mid, Tail)
+    ).
+lvar_conflicts(SF, [_|RF], Cs, Tail) :-
+    lvar_conflicts(SF, RF, Cs, Tail).
+
+rd_lookup([rd(Id, Pos, _, WId, _, _)|_], Id, Pos, WId) :- !.
+rd_lookup([_|Rs], Id, Pos, WId) :-
+    rd_lookup(Rs, Id, Pos, WId).
+
+class_conf(SO, SF, Id, Kind, Reg, [Conf|Tail], Tail) :-
+    surface_at(SO, SF, Id, Surface),
+    (   register_bank_index(Reg, x, _)
+    ->  Conf = x(Kind, Reg, Id, Surface)
+    ;   register_bank_index(Reg, Bank, _),
+        (Bank == a ; Bank == y)
+    ->  Conf = ay(Surface, Reg)
+    ;   throw(error(wam_circuit_unsupported(Surface, Reg),
+                    context(wam_circuit_target:flatten_wam_items/2,
+                            'register read has no A/X/Y bank')))
+    ).
+
+surface_at(SO, SF, Id, Surface) :-
+    (   find_core(SF, Id, Body)
+    ->  true
+    ;   find_core(SO, Id, Body)
+    ), !,
+    surface_instr(Body, Surface).
+
+find_core([Item|_], Id, Body) :-
+    item_id(Item, Id), !,
+    item_core(Item, Body).
+find_core([_|Items], Id, Body) :-
+    find_core(Items, Id, Body).
+
+surface_instr(lv(unify, variable, R, _), unify_variable(R)) :- !.
+surface_instr(lv(unify, value, R, _), unify_value(R)) :- !.
+surface_instr(lv(set, variable, R, _), set_variable(R)) :- !.
+surface_instr(lv(set, value, R, _), set_value(R)) :- !.
+surface_instr(Instr, Instr).
+
+rename_conflict(Orig, Flat, Kind, Reg, ReadId, Surface, FlatOut) :-
+    segment_containing(Flat, ReadId, Seg),
+    seg_intervals(Seg, Ivs),
+    lifetime_ids(Kind, Orig, Flat, Reg, Ids),
+    (   lifetime_span(Seg, Ids, Lo, Hi)
+    ->  true
+    ;   throw(error(wam_circuit_unsupported(Surface, Reg),
+                    context(wam_circuit_target:flatten_wam_items/2,
+                            'reaching conflict has no lifetime to rename')))
+    ),
+    (   lowest_x(Ivs, Lo, Hi, Reg, New)
+    ->  rename_lifetime(Flat, Ids, Reg, New, FlatOut)
+    ;   x_bank_limit(Limit),
+        throw(error(wam_circuit_unsupported(bank_limit(Surface, Reg, Limit), Reg),
+                    context(wam_circuit_target:flatten_wam_items/2,
+                            'no free X register in the bank')))
+    ).
+
+segment_containing([], _, _) :- !, fail.
+segment_containing(Items, Id, Seg) :-
+    take_piece(Items, Piece, Rest), !,
+    (   Piece = segment(Cand),
+        seg_has_id(Cand, Id)
+    ->  Seg = Cand
+    ;   segment_containing(Rest, Id, Seg)
+    ).
+
+seg_has_id([Item|_], Id) :-
+    item_id(Item, Id), !.
+seg_has_id([_|Items], Id) :-
+    seg_has_id(Items, Id).
+
+lifetime_ids(by_lvar(L), _Orig, Flat, _Reg, Ids) :- !,
+    findall(Id,
+            ( member(Item, Flat),
+              item_id(Item, Id),
+              item_core(Item, Body),
+              body_lvar(Body, L)
+            ),
+            Ids).
+lifetime_ids(by_id(WOrig, WFlat), Orig, _Flat, Reg, Ids) :-
+    (   WOrig \== none, WOrig \== unproven
+    ->  WriteId = WOrig
+    ;   WFlat \== none, WFlat \== unproven
+    ->  WriteId = WFlat
+    ;   WriteId = none
+    ),
+    (   WriteId == none
+    ->  Ids = []
+    ;   orig_read_ids(Orig, WriteId, Reg, ReadIds),
+        Ids = [WriteId|ReadIds]
+    ).
+
+body_lvar(lv(_, _, _, L0), L) :- L0 == L.
+
+orig_read_ids(Orig, WriteId, Reg, Ids) :-
+    all_reads(Orig, Reads),
+    findall(Id,
+            ( member(rd(Id, _, R, W, _, _), Reads),
+              W == WriteId,
+              same_reg_text(R, Reg)
+            ),
+            Ids).
+
+all_reads(Items, Reads) :-
+    all_reads_(Items, Reads, []).
+
+all_reads_([], Tail, Tail) :- !.
+all_reads_(Items, Reads, Tail) :-
+    take_piece(Items, Piece, Rest), !,
+    (   Piece = segment(Seg)
+    ->  seg_reads(Seg, SegReads),
+        append(SegReads, Mid, Reads)
+    ;   Mid = Reads
+    ),
+    all_reads_(Rest, Mid, Tail).
+
+lifetime_span(Seg, Ids, Lo, Hi) :-
+    findall(P,
+            ( nth1(P, Seg, Item),
+              item_id(Item, Id),
+              memberchk_id(Id, Ids)
+            ),
+            Ps),
+    Ps \== [],
+    min_list(Ps, Lo),
+    max_list(Ps, Hi).
+
+memberchk_id(Id, [Id|_]) :- !.
+memberchk_id(Id, [_|Ids]) :-
+    memberchk_id(Id, Ids).
+
+x_bank_limit(Limit) :-
+    cir_reg_x_base(XBase),
+    cir_reg_y_base(YBase),
+    Limit is YBase - XBase.
+
+lowest_x(Ivs, Lo, Hi, Old, New) :-
+    x_bank_limit(Limit),
+    between(1, Limit, N),
+    fresh_x_reg(N, Cand),
+    \+ same_reg_text(Cand, Old),
+    \+ iv_hit(Ivs, Cand, Lo, Hi),
+    !,
+    New = Cand.
+
+iv_hit([iv(R, _, Lo2, Hi2)|_], Reg, Lo, Hi) :-
+    same_reg_text(R, Reg),
+    Lo =< Hi2,
+    Lo2 =< Hi, !.
+iv_hit([_|Ivs], Reg, Lo, Hi) :-
+    iv_hit(Ivs, Reg, Lo, Hi).
+
+seg_intervals(Seg, Ivs) :-
+    seg_intervals(Seg, 1, [], [], Ivs).
+
+seg_intervals([], _, _, Acc, Acc).
+seg_intervals([Item|Rest], P, Map, Acc0, Ivs) :-
+    item_core(Item, Body),
+    item_id(Item, Id),
+    operand_slots(Body, Slots),
+    extend_reads(Slots, P, Map, Acc0, Acc1),
+    write_ivs(Slots, Id, P, Body, Map, Acc1, Map1, Acc2),
+    P1 is P + 1,
+    seg_intervals(Rest, P1, Map1, Acc2, Ivs).
+
+extend_reads([], _, _, Acc, Acc).
+extend_reads([op(_, read, Reg)|Slots], P, Map, Acc0, Acc) :- !,
+    (   reach_get(Map, Reg, write(WId, _))
+    ->  bump_iv(Acc0, Reg, WId, P, Acc1)
+    ;   Acc1 = Acc0
+    ),
+    extend_reads(Slots, P, Map, Acc1, Acc).
+extend_reads([_|Slots], P, Map, Acc0, Acc) :-
+    extend_reads(Slots, P, Map, Acc0, Acc).
+
+write_ivs([], _, _, _, Map, Acc, Map, Acc).
+write_ivs([op(_, write, Reg)|Slots], Id, P, Body, Map0, Acc0, Map, Acc) :- !,
+    write_lvar(Body, LVar),
+    reach_put(Map0, Reg, write(Id, LVar), Map1),
+    write_ivs(Slots, Id, P, Body, Map1, [iv(Reg, Id, P, P)|Acc0], Map, Acc).
+write_ivs([_|Slots], Id, P, Body, Map0, Acc0, Map, Acc) :-
+    write_ivs(Slots, Id, P, Body, Map0, Acc0, Map, Acc).
+
+bump_iv([iv(R, W, Lo, Hi)|Rest], Reg, WId, P, [iv(R, W, Lo, Hi2)|Rest]) :-
+    W == WId,
+    same_reg_text(R, Reg), !,
+    Hi2 is max(Hi, P).
+bump_iv([Iv|Rest], Reg, WId, P, [Iv|Out]) :-
+    bump_iv(Rest, Reg, WId, P, Out).
+bump_iv([], _, _, _, []).
+
+rename_lifetime([], _, _, _, []).
+rename_lifetime([Item|Items], Ids, Old, New, [Out|Outs]) :-
+    item_id(Item, Id),
+    (   memberchk_id(Id, Ids)
+    ->  item_core(Item, Body),
+        rename_reg_slots(Body, Old, New, Body2),
+        rewrap_core(Item, Body2, Out)
+    ;   Out = Item
+    ),
+    rename_lifetime(Items, Ids, Old, New, Outs).
+
+rename_reg_slots(Body, Old, New, Body2) :-
+    operand_slots(Body, Slots),
+    foldl(rename_one_slot(Old, New), Slots, Body, Body2).
+
+rename_one_slot(Old, New, op(Pos, _, Reg), Body0, Body) :-
+    (   same_reg_text(Reg, Old)
+    ->  set_operand(Body0, Pos, New, Body)
+    ;   Body = Body0
+    ).
+
+operand_slots(lv(_, variable, R, _), [op(1, write, R)]) :- !.
+operand_slots(lv(_, value, R, _), [op(1, read, R)]) :- !.
+operand_slots(unify_variable(R), [op(1, write, R)]) :- !.
+operand_slots(unify_value(R), [op(1, read, R)]) :- !.
+operand_slots(set_variable(R), [op(1, write, R)]) :- !.
+operand_slots(set_value(R), [op(1, read, R)]) :- !.
+operand_slots(get_variable(X, A), [op(1, write, X), op(2, read, A)]) :- !.
+operand_slots(put_variable(X, A), [op(1, write, X), op(2, write, A)]) :- !.
+operand_slots(put_value(X, A), [op(1, read, X), op(2, write, A)]) :- !.
+operand_slots(put_unsafe_value(X, A), [op(1, read, X), op(2, write, A)]) :- !.
+operand_slots(get_value(X, A), [op(1, read, X), op(2, read, A)]) :- !.
+operand_slots(get_constant(_, R), [op(1, read, R)]) :- !.
+operand_slots(put_constant(_, R), [op(1, write, R)]) :- !.
+operand_slots(get_structure(_, R), [op(1, read, R)]) :- !.
+operand_slots(put_structure(_, R), [op(1, read, R)]) :- !.
+operand_slots(get_list(R), [op(1, read, R)]) :- !.
+operand_slots(put_list(R), [op(1, read, R)]) :- !.
+operand_slots(_, []).
+
+set_operand(lv(K, F, _, L), 1, New, lv(K, F, New, L)) :- !.
+set_operand(unify_variable(_), 1, New, unify_variable(New)) :- !.
+set_operand(unify_value(_), 1, New, unify_value(New)) :- !.
+set_operand(set_variable(_), 1, New, set_variable(New)) :- !.
+set_operand(set_value(_), 1, New, set_value(New)) :- !.
+set_operand(get_constant(C, _), 1, New, get_constant(C, New)) :- !.
+set_operand(put_constant(C, _), 1, New, put_constant(C, New)) :- !.
+set_operand(get_structure(F, _), 1, New, get_structure(F, New)) :- !.
+set_operand(put_structure(F, _), 1, New, put_structure(F, New)) :- !.
+set_operand(get_list(_), 1, New, get_list(New)) :- !.
+set_operand(put_list(_), 1, New, put_list(New)) :- !.
+set_operand(get_variable(_, A), 1, New, get_variable(New, A)) :- !.
+set_operand(get_variable(X, _), 2, New, get_variable(X, New)) :- !.
+set_operand(get_value(_, A), 1, New, get_value(New, A)) :- !.
+set_operand(get_value(X, _), 2, New, get_value(X, New)) :- !.
+set_operand(put_variable(_, A), 1, New, put_variable(New, A)) :- !.
+set_operand(put_variable(X, _), 2, New, put_variable(X, New)) :- !.
+set_operand(put_value(_, A), 1, New, put_value(New, A)) :- !.
+set_operand(put_value(X, _), 2, New, put_value(X, New)) :- !.
+set_operand(put_unsafe_value(_, A), 1, New, put_unsafe_value(New, A)) :- !.
+set_operand(put_unsafe_value(X, _), 2, New, put_unsafe_value(X, New)) :- !.
+set_operand(Instr, Pos, _, _) :-
+    throw(error(wam_circuit_unsupported(set_operand(Instr, Pos), Instr),
+                context(wam_circuit_target:flatten_wam_items/2,
+                        'no operand slot'))).
 
 %% Highest A-bank size needed by one linked predicate: max(arity, A regs used).
 max_a_of_pred(Key-Items, Max0, Max) :-
@@ -1121,6 +1434,7 @@ encode_program(PredItems, RegSize, MaxX, MaxY, Entries,
 encode_program_chunks([], _, _, _, _, Op, A1, A2, C, F, Op, A1, A2, C, F).
 encode_program_chunks([Key-Items|Rest], R, MX, MY, E,
                       Op0, A10, A20, C0, F0, Op, A1, A2, C, F) :-
+    maplist(guard_item_banks(MY), Items),
     key_module(Key, CallerMod),
     encode_items(Items, CallerMod, R, MX, MY, E,
                  [], [], [], C0, F0, OpChunk, A1Chunk, A2Chunk, C1, F1),
@@ -1308,6 +1622,31 @@ entry_addr(Entries, PA, Addr) :-
     ->  true
     ;   throw_unsupported(unresolved_entry(PA), PA)
     ).
+
+%% guard_item_banks(+MaxY, +Item) is det.
+%  Source bank, before encoding. A1..A128 are indexes 0..127. X1..X128
+%  encode as 128..255. A Y index must be < MaxY. Crossing a limit is a
+%  compile-time error; encode would otherwise alias A129 to X1 and X129 to Y1.
+guard_item_banks(MaxY, Item) :-
+    forall(item_register(Item, Reg), guard_operand(Item, Reg, MaxY)).
+
+guard_operand(Item, Reg, MaxY) :-
+    (   register_bank_index(Reg, Bank, Index)
+    ->  bank_limit(Bank, MaxY, Limit),
+        (   Index >= Limit
+        ->  throw(error(wam_circuit_unsupported(bank_limit(Item, Reg, Limit), Reg),
+                        context(wam_circuit_target:compile_wam_items_to_circuit/4,
+                                'register operand exceeds its bank')))
+        ;   true
+        )
+    ;   true
+    ).
+
+bank_limit(a, _, Limit) :-
+    cir_reg_x_base(Limit).
+bank_limit(x, _, Limit) :-
+    x_bank_limit(Limit).
+bank_limit(y, MaxY, MaxY).
 
 check_reg_enc(Enc, RA, RX, MaxY) :-
     cir_decode_reg(Enc, Class, Idx),
