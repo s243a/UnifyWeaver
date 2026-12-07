@@ -12,6 +12,7 @@
 :- use_module(library(plunit)).
 :- use_module(library(random)).
 :- use_module(library(debug), [assertion/1]).
+:- use_module('wam_circuit_nested_oracle.pl', [oracle_run/4]).
 
 % ---------------------------------------------------------------------------
 % Fixtures
@@ -1225,5 +1226,285 @@ test(absorbing_halt_and_inactive_compound) :-
     cir_run_step_ops(C.decls, C.compiled_ops, S4, S5),
     cir_get_wire(S5, fail, 1),
     cir_get_wire(S5, p, 0).
+
+% Original-order interpreter, no circuit. The two dot fixtures, an open
+% deallocate query, a put_structure, a Y slot across deallocate, and a list.
+test(nested_oracle_original_order) :-
+    Dealloc = [
+        allocate,
+        get_structure("p/2", "A1"),
+        unify_variable("X1"),
+        get_structure("f/1", "X1"),
+        unify_variable("X2"),
+        unify_variable("X2"),
+        deallocate,
+        get_value("X2", "A2"),
+        proceed
+    ],
+    oracle_run(Dealloc, [p(f(a), c), c], ok, [p(f(a), c), c]),
+    oracle_run(Dealloc, [p(f(a), c), a], fail, []),
+    oracle_run(Dealloc, [_, _], ok, OpenD),
+    assertion(OpenD =@= [p(f(_), Y), Y]),
+    probe_x02_items(X02),
+    oracle_run(X02, [p(a, f(a), c), c], ok, [p(a, f(a), c), c]),
+    oracle_run(X02, [p(a, f(c), c), c], fail, []),
+    oracle_run(X02, [_, _], ok, OpenX),
+    assertion(OpenX =@= [p(A, f(A), Z), Z]),
+    oracle_run([put_structure("f/1", "A1"), set_constant("a"), proceed],
+               [_], ok, [f(a)]),
+    oracle_run([allocate, get_variable("Y1", "A1"), deallocate,
+                get_value("Y1", "A2"), proceed],
+               [a, a], ok, [a, a]),
+    oracle_run([allocate, get_variable("Y1", "A1"), deallocate,
+                get_value("Y1", "A2"), proceed],
+               [a, b], fail, []),
+    oracle_run([get_list("A1"), unify_constant("a"), unify_constant("[]"),
+                proceed],
+               [_], ok, [[a]]).
+
+% Seeded clauses compiled once, then checked against the original-order
+% oracle. WAM_CIRCUIT_ORACLE_FUZZ=1 adds the larger set. A mismatch is a
+% test failure; the program, query, and both answers are printed.
+test(nested_oracle_fuzz) :-
+    set_random(seed(20261207)),
+    statistics(walltime, [T0|_]),
+    ofuzz_plan(ci, CiKinds),
+    ofuzz_run_kinds(CiKinds, 0, 0, 0, 0, CClauses, CQueries, CRej, CMis),
+    statistics(walltime, [T1|_]),
+    CMs is T1 - T0,
+    format(user_error,
+           'case oracle_fuzz mode=ci clauses=~w queries=~w rejections=~w mismatches=~w wall_ms=~w~n',
+           [CClauses, CQueries, CRej, CMis, CMs]),
+    (   getenv('WAM_CIRCUIT_ORACLE_FUZZ', Flag), Flag \== '', Flag \== '0'
+    ->  ofuzz_plan(extra, ExtraKinds),
+        ofuzz_run_kinds(ExtraKinds, CClauses, CQueries, CRej, CMis,
+                        LClauses, LQueries, LRej, LMis),
+        statistics(walltime, [E1|_]),
+        LMs is E1 - T0,
+        format(user_error,
+               'case oracle_fuzz mode=large clauses=~w queries=~w rejections=~w mismatches=~w wall_ms=~w~n',
+               [LClauses, LQueries, LRej, LMis, LMs])
+    ;   LMis = 0
+    ),
+    CMis =:= 0,
+    LMis =:= 0.
+
+ofuzz_plan(ci, [nest, sib, dealloc, spell]).
+ofuzz_plan(extra, [put, ypair, list, nest, sib, dealloc, spell, put]).
+
+ofuzz_run_kinds([], C, Q, R, M, C, Q, R, M) :- !.
+ofuzz_run_kinds([Kind|Kinds], C0, Q0, R0, M0, C, Q, R, M) :-
+    ofuzz_one(Kind, C0, Q0, R0, M0, C1, Q1, R1, M1),
+    ofuzz_run_kinds(Kinds, C1, Q1, R1, M1, C, Q, R, M).
+
+ofuzz_one(Kind, C0, Q0, R0, M0, C, Q, R, M) :-
+    statistics(walltime, [T0|_]),
+    fuzz_items(Kind, Items, Arity),
+    C is C0 + 1,
+    length(Template, Arity),
+    oracle_run(Items, Template, ok, Open),
+    ofuzz_ground(Open, Good),
+    (   ofuzz_rejecting(Items, Good, Bad) -> true ; Bad = none ),
+    (   Bad == none -> Queries = [Good] ; Queries = [Good, Bad] ),
+    sized_terms_opts(Queries, 1, Opts0),
+    open_write_opts(Good, Opts0, Opts),
+    format(atom(Name), 'wcc2_ofuzz_~w_~d', [Kind, C0]),
+    PI = Name/Arity,
+    catch(compile_wam_items_to_circuit(PI, Items, Opts, Circuit),
+          Err,
+          Circuit = compile_error(Err)),
+    (   Circuit = compile_error(error(wam_circuit_unsupported(Why, What), _))
+    ->  R is R0 + 1,
+        Q = Q0,
+        M = M0,
+        format(user_error, 'oracle_fuzz reject kind=~w why=~q what=~q~nprogram=~q~n',
+               [Kind, Why, What, Items])
+    ;   Circuit = compile_error(Err)
+    ->  R = R0,
+        Q = Q0,
+        M is M0 + 1,
+        format(user_error,
+               'oracle_fuzz MISMATCH kind=~w~nprogram=~q~nquery=~q~noracle_status=ok~noracle_answer=~q~ncircuit_status=compile_error~ncircuit_answer=~q~n',
+               [Kind, Items, Good, Good, Err])
+    ;   ofuzz_queries(Circuit, Items, Kind, Queries, Q0, Q, M0, M),
+        R = R0
+    ),
+    statistics(walltime, [T1|_]),
+    Ms is T1 - T0,
+    memberchk(heap_size(H), Opts),
+    memberchk(max_pdl(P), Opts),
+    memberchk(max_steps(S), Opts),
+    format(user_error, 'case oracle_fuzz_~w wall_ms=~w heap=~w pdl=~w steps=~w~n',
+           [Kind, Ms, H, P, S]).
+
+ofuzz_queries(_, _, _, [], Q, Q, M, M) :- !.
+ofuzz_queries(Circuit, Items, Kind, [Query|Rest], Q0, Q, M0, M) :-
+    copy_term(Query, QOracle),
+    copy_term(Query, QCircuit),
+    oracle_run(Items, QOracle, OS, OA),
+    catch(wam_circuit_run(Circuit, QCircuit, CS, CA),
+          RunErr,
+          (CS = error, CA = RunErr)),
+    Q1 is Q0 + 1,
+    (   ofuzz_agree(OS, OA, CS, CA)
+    ->  M1 = M0
+    ;   M1 is M0 + 1,
+        format(user_error,
+               'oracle_fuzz MISMATCH kind=~w~nprogram=~q~nquery=~q~noracle_status=~q~noracle_answer=~q~ncircuit_status=~q~ncircuit_answer=~q~n',
+               [Kind, Items, Query, OS, OA, CS, CA])
+    ),
+    ofuzz_queries(Circuit, Items, Kind, Rest, Q1, Q, M1, M).
+
+ofuzz_agree(ok, OA, ok, CA) :- !, OA =@= CA.
+ofuzz_agree(fail, _, fail, _) :- !.
+
+ofuzz_ground(Open, Ground) :-
+    copy_term(Open, Ground),
+    term_variables(Ground, Vs),
+    ofuzz_bind_vars(Vs, 0).
+
+ofuzz_bind_vars([], _) :- !.
+ofuzz_bind_vars([V|Vs], I) :-
+    (   nth0(I, [a, b, c, d, e, f, g, h], V)
+    ->  true
+    ;   format(atom(V), 'v~d', [I])
+    ),
+    I1 is I + 1,
+    ofuzz_bind_vars(Vs, I1).
+
+ofuzz_rejecting(Items, Good, Bad) :-
+    ofuzz_reject_at(Items, Good, 0, Bad), !.
+ofuzz_rejecting(Items, Good, Bad) :-
+    Good = [_, _|_],
+    append(Front, [Last], Good),
+    Last \== zz,
+    append(Front, [zz], Bad),
+    oracle_run(Items, Bad, fail, _), !.
+
+ofuzz_reject_at(Items, Good, I, Bad) :-
+    I < 24,
+    ofuzz_replace_atomic(Good, I, zz, Cand),
+    Cand \=@= Good, !,
+    (   oracle_run(Items, Cand, fail, _)
+    ->  Bad = Cand
+    ;   I1 is I + 1,
+        ofuzz_reject_at(Items, Good, I1, Bad)
+    ).
+
+ofuzz_replace_atomic(Term, Index, Const, Out) :-
+    copy_term(Term, Copy),
+    ofuzz_rebuild(Copy, Index, 0, Const, Out, _).
+
+ofuzz_rebuild(Term, _, Seen, _, Term, Seen) :-
+    var(Term), !.
+ofuzz_rebuild(Term, Index, Seen0, Const, Out, Seen) :-
+    atomic(Term), !,
+    Seen is Seen0 + 1,
+    ( Seen0 =:= Index -> Out = Const ; Out = Term ).
+ofuzz_rebuild([H|T], Index, Seen0, Const, [H2|T2], Seen) :- !,
+    ofuzz_rebuild(H, Index, Seen0, Const, H2, Seen1),
+    ofuzz_rebuild(T, Index, Seen1, Const, T2, Seen).
+ofuzz_rebuild(Term, Index, Seen0, Const, Out, Seen) :-
+    compound(Term), !,
+    Term =.. [F|Args],
+    ofuzz_rebuild_args(Args, Index, Seen0, Const, Args2, Seen),
+    Out =.. [F|Args2].
+
+ofuzz_rebuild_args([], _, Seen, _, [], Seen) :- !.
+ofuzz_rebuild_args([A|As], Index, Seen0, Const, [B|Bs], Seen) :-
+    ofuzz_rebuild(A, Index, Seen0, Const, B, Seen1),
+    ofuzz_rebuild_args(As, Index, Seen1, Const, Bs, Seen).
+
+fuzz_items(nest, Items, 1) :-
+    random_member(F, [f, g, h]),
+    random_member(C, [a, b, c, d]),
+    random_member(XN, [1, 2, 3]),
+    format(string(X), 'X~d', [XN]),
+    format(string(FS), '~w/1', [F]),
+    atom_string(C, CS),
+    Items = [
+        get_structure("p/1", "A1"),
+        unify_variable(X),
+        get_structure(FS, X),
+        unify_constant(CS),
+        proceed
+    ].
+fuzz_items(sib, Items, 1) :-
+    random_member(F, [f, g, h]),
+    random_member(G, [f, g, h]),
+    random_member(C1, [a, b, c, d]),
+    random_member(C2, [a, b, c, d]),
+    random_member(XN, [1, 2, 3]),
+    format(string(X), 'X~d', [XN]),
+    format(string(FS), '~w/1', [F]),
+    format(string(GS), '~w/1', [G]),
+    atom_string(C1, A1),
+    atom_string(C2, A2),
+    Items = [
+        get_structure("p/2", "A1"),
+        unify_variable(X),
+        get_structure(FS, X),
+        unify_constant(A1),
+        unify_variable(X),
+        get_structure(GS, X),
+        unify_constant(A2),
+        proceed
+    ].
+fuzz_items(dealloc, Items, 2) :-
+    random_member(F, [f, g, h]),
+    format(string(FS), '~w/1', [F]),
+    Items = [
+        allocate,
+        get_structure("p/2", "A1"),
+        unify_variable("X1"),
+        get_structure(FS, "X1"),
+        unify_variable("X2"),
+        unify_variable("X2"),
+        deallocate,
+        get_value("X2", "A2"),
+        proceed
+    ].
+fuzz_items(spell, Items, 2) :-
+    random_member(F, [f, g, h]),
+    format(string(FS), '~w/1', [F]),
+    Items = [
+        get_structure("p/3", "A1"),
+        unify_variable("X2"),
+        unify_variable("X3"),
+        get_structure(FS, "X3"),
+        unify_value("X2"),
+        unify_variable("X02"),
+        get_value("X02", "A2"),
+        proceed
+    ].
+fuzz_items(put, Items, 1) :-
+    random_member(F, [f, g, h]),
+    random_member(C, [a, b, c, d]),
+    format(string(FS), '~w/1', [F]),
+    atom_string(C, CS),
+    Items = [
+        put_structure(FS, "A1"),
+        set_constant(CS),
+        proceed
+    ].
+fuzz_items(ypair, Items, 2) :-
+    random_member(YN, [1, 2]),
+    format(string(Y), 'Y~d', [YN]),
+    Items = [
+        allocate,
+        get_variable(Y, "A1"),
+        deallocate,
+        get_value(Y, "A2"),
+        proceed
+    ].
+fuzz_items(list, Items, 1) :-
+    random_member(C, [a, b, c, d]),
+    atom_string(C, CS),
+    Items = [
+        get_list("A1"),
+        unify_constant(CS),
+        unify_constant("[]"),
+        proceed
+    ].
 
 :- end_tests(wam_circuit_compound).
