@@ -92,6 +92,12 @@ jobs:
           python3 -m unittest tests.test_wam_circuit_numpy_step_parity -v
           # Number-representation first slice: rotating-counter benchmark (standalone NumPy).
           python3 -m unittest tests.test_wam_circuit_numbers_rotating_counter -v
+          # JAX backend (A13): exact M1+M2a parity (eager + jit) and the first
+          # A3/A11 temperature sweep. CPU-only wheel; suites skip cleanly when
+          # jax is missing locally. Keep install lightweight for CI runtime.
+          python3 -m pip install --user "jax[cpu]>=0.4.30"
+          python3 -m unittest tests.test_wam_circuit_jax_parity -v
+          python3 -m unittest tests.test_wam_circuit_jax_temp_sweep -v
 
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on
