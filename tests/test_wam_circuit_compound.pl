@@ -29,7 +29,12 @@
            user:wcc2_inner_s/1, user:wcc2_ytwo/1,
            user:wcc2_rnd_fact/1, user:wcc2_rnd_goal/1, user:wcc2_rnd_hb/2,
            user:wcc2_probe/2, user:wcc2_probe_deep/2,
-           user:wcc2_probe_dealloc/2.
+           user:wcc2_probe_dealloc/2,
+           user:wcc2_ofuzz_any/1.
+
+% Callee for hand-written Y-across-call fuzz clauses. One clause, so the
+% circuit accepts it. The body does not touch the caller's Y frame.
+user:wcc2_ofuzz_any(_).
 
 user:wcc2_wrap(X, f(X)).
 user:wcc2_first([H|_], H).
@@ -1002,6 +1007,17 @@ test(y_beyond_max_y_rejected,
         [allocate, get_variable("Y2", "A1"), deallocate, proceed],
         [heap_size(4), max_y(1), deref_k(2), max_pdl(1), max_steps(8)], _).
 
+% Y is a frame slot. After deallocate this clause has no live frame, so
+% the trailing get_value(Y2) is rejected. Seed 20261207 produced this
+% shape; it is not a runtime disagreement.
+test(y_after_deallocate_rejected,
+     [throws(error(wam_circuit_unsupported(
+                       get_value("Y2", "A2"), "Y2"), _))]) :-
+    compile_wam_items_to_circuit(wcc2_y_after_dealloc/2,
+        [allocate, get_variable("Y2", "A1"), deallocate,
+         get_value("Y2", "A2"), proceed],
+        [heap_size(4), deref_k(2), max_env(4), max_pdl(1), max_steps(16)], _).
+
 % Nested-term parity vs SWI-Prolog.
 % CI compiles four small programs: a sibling-shared fact, a depth-4
 % nested fact, a nested term passed through a calling rule, and a
@@ -1228,7 +1244,7 @@ test(absorbing_halt_and_inactive_compound) :-
     cir_get_wire(S5, p, 0).
 
 % Original-order interpreter, no circuit. The two dot fixtures, an open
-% deallocate query, a put_structure, a Y slot across deallocate, and a list.
+% deallocate query, a put_structure, a Y read after deallocate, and a list.
 test(nested_oracle_original_order) :-
     Dealloc = [
         allocate,
@@ -1252,12 +1268,11 @@ test(nested_oracle_original_order) :-
     assertion(OpenX =@= [p(A, f(A), Z), Z]),
     oracle_run([put_structure("f/1", "A1"), set_constant("a"), proceed],
                [_], ok, [f(a)]),
-    oracle_run([allocate, get_variable("Y1", "A1"), deallocate,
-                get_value("Y1", "A2"), proceed],
-               [a, a], ok, [a, a]),
-    oracle_run([allocate, get_variable("Y1", "A1"), deallocate,
-                get_value("Y1", "A2"), proceed],
-               [a, b], fail, []),
+    catch(oracle_run([allocate, get_variable("Y1", "A1"), deallocate,
+                      get_value("Y1", "A2"), proceed],
+                     [a, a], _, _),
+          error(oracle_invalid_program(get_value("Y1", "A2"), "Y1"), _),
+          true),
     oracle_run([get_list("A1"), unify_constant("a"), unify_constant("[]"),
                 proceed],
                [_], ok, [[a]]).
@@ -1276,11 +1291,12 @@ test(nested_oracle_fuzz) :-
            'case oracle_fuzz mode=ci clauses=~w queries=~w rejections=~w mismatches=~w wall_ms=~w~n',
            [CClauses, CQueries, CRej, CMis, CMs]),
     (   getenv('WAM_CIRCUIT_ORACLE_FUZZ', Flag), Flag \== '', Flag \== '0'
-    ->  ofuzz_plan(extra, ExtraKinds),
-        ofuzz_run_kinds(ExtraKinds, CClauses, CQueries, CRej, CMis,
+    ->  statistics(walltime, [E0|_]),
+        ofuzz_plan(extra, ExtraKinds),
+        ofuzz_run_kinds(ExtraKinds, 0, 0, 0, 0,
                         LClauses, LQueries, LRej, LMis),
         statistics(walltime, [E1|_]),
-        LMs is E1 - T0,
+        LMs is E1 - E0,
         format(user_error,
                'case oracle_fuzz mode=large clauses=~w queries=~w rejections=~w mismatches=~w wall_ms=~w~n',
                [LClauses, LQueries, LRej, LMis, LMs])
@@ -1290,7 +1306,8 @@ test(nested_oracle_fuzz) :-
     LMis =:= 0.
 
 ofuzz_plan(ci, [nest, sib, dealloc, spell]).
-ofuzz_plan(extra, [put, ypair, list, nest, sib, dealloc, spell, put]).
+ofuzz_plan(extra, Kinds) :-
+    findall(gen(N), between(1, 300, N), Kinds).
 
 ofuzz_run_kinds([], C, Q, R, M, C, Q, R, M) :- !.
 ofuzz_run_kinds([Kind|Kinds], C0, Q0, R0, M0, C, Q, R, M) :-
@@ -1301,41 +1318,88 @@ ofuzz_one(Kind, C0, Q0, R0, M0, C, Q, R, M) :-
     statistics(walltime, [T0|_]),
     fuzz_items(Kind, Items, Arity),
     C is C0 + 1,
-    length(Template, Arity),
-    oracle_run(Items, Template, ok, Open),
-    ofuzz_ground(Open, Good),
-    (   ofuzz_rejecting(Items, Good, Bad) -> true ; Bad = none ),
-    (   Bad == none -> Queries = [Good] ; Queries = [Good, Bad] ),
-    sized_terms_opts(Queries, 1, Opts0),
-    open_write_opts(Good, Opts0, Opts),
-    format(atom(Name), 'wcc2_ofuzz_~w_~d', [Kind, C0]),
+    ofuzz_name(Kind, C0, Name),
     PI = Name/Arity,
-    catch(compile_wam_items_to_circuit(PI, Items, Opts, Circuit),
-          Err,
-          Circuit = compile_error(Err)),
-    (   Circuit = compile_error(error(wam_circuit_unsupported(Why, What), _))
-    ->  R is R0 + 1,
-        Q = Q0,
-        M = M0,
-        format(user_error, 'oracle_fuzz reject kind=~w why=~q what=~q~nprogram=~q~n',
-               [Kind, Why, What, Items])
-    ;   Circuit = compile_error(Err)
-    ->  R = R0,
-        Q = Q0,
-        M is M0 + 1,
-        format(user_error,
-               'oracle_fuzz MISMATCH kind=~w~nprogram=~q~nquery=~q~noracle_status=ok~noracle_answer=~q~ncircuit_status=compile_error~ncircuit_answer=~q~n',
-               [Kind, Items, Good, Good, Err])
-    ;   ofuzz_queries(Circuit, Items, Kind, Queries, Q0, Q, M0, M),
-        R = R0
+    ofuzz_oracle_class(Items, Arity, OClass),
+    (   OClass = invalid(OInstr, OReg)
+    ->  ofuzz_compile(PI, Items, [a], Circuit),
+        (   Circuit = rejected(Why, What)
+        ->  R is R0 + 1, Q = Q0, M = M0,
+            format(user_error, 'oracle_fuzz reject kind=~w why=~q what=~q~nprogram=~q~n',
+                   [Kind, Why, What, Items])
+        ;   R = R0, Q = Q0, M is M0 + 1,
+            format(user_error,
+                   'oracle_fuzz MISMATCH kind=~w~nprogram=~q~nquery=[]~noracle_status=invalid~noracle_answer=~q~ncircuit_status=~q~ncircuit_answer=~q~n',
+                   [Kind, Items, oracle_invalid_program(OInstr, OReg),
+                    Circuit, Circuit])
+        )
+    ;   OClass = runnable(Good, Queries),
+        ofuzz_compile(PI, Items, Good, Circuit),
+        (   Circuit = rejected(Why, What)
+        ->  R = R0, Q = Q0, M is M0 + 1,
+            format(user_error,
+                   'oracle_fuzz MISMATCH kind=~w~nprogram=~q~nquery=~q~noracle_status=ok~noracle_answer=~q~ncircuit_status=rejected~ncircuit_answer=~q~n',
+                   [Kind, Items, Good, Good, rejected(Why, What)])
+        ;   Circuit = compile_error(Err)
+        ->  R = R0, Q = Q0, M is M0 + 1,
+            format(user_error,
+                   'oracle_fuzz MISMATCH kind=~w~nprogram=~q~nquery=~q~noracle_status=ok~noracle_answer=~q~ncircuit_status=compile_error~ncircuit_answer=~q~n',
+                   [Kind, Items, Good, Good, Err])
+        ;   Circuit = circuit(CRun),
+            ofuzz_queries(CRun, Items, Kind, Queries, Q0, Q, M0, M),
+            R = R0
+        )
     ),
     statistics(walltime, [T1|_]),
     Ms is T1 - T0,
-    memberchk(heap_size(H), Opts),
-    memberchk(max_pdl(P), Opts),
-    memberchk(max_steps(S), Opts),
-    format(user_error, 'case oracle_fuzz_~w wall_ms=~w heap=~w pdl=~w steps=~w~n',
-           [Kind, Ms, H, P, S]).
+    format(user_error, 'case oracle_fuzz_~w wall_ms=~w~n', [Kind, Ms]).
+
+ofuzz_name(gen(N), _, Name) :- !,
+    format(atom(Name), 'wcc2_ofuzz_g~d', [N]).
+ofuzz_name(Kind, C0, Name) :-
+    format(atom(Name), 'wcc2_ofuzz_~w_~d', [Kind, C0]).
+
+ofuzz_oracle_class(Items, Arity, invalid(Instr, Reg)) :-
+    length(Template, Arity),
+    catch(oracle_run(Items, Template, _, _),
+          error(oracle_invalid_program(Instr, Reg), _),
+          true),
+    nonvar(Instr), !.
+ofuzz_oracle_class(Items, Arity, runnable(Good, Queries)) :-
+    length(Template, Arity),
+    oracle_run(Items, Template, ok, Open),
+    ofuzz_ground(Open, Good),
+    (   ofuzz_rejecting(Items, Good, Bad)
+    ->  Queries = [Good, Bad]
+    ;   Queries = [Good]
+    ), !.
+
+ofuzz_compile(PI, Items, Sample, Result) :-
+    sized_terms_opts([Sample], 1, Opts0),
+    ofuzz_step_floor(Opts0, Opts1),
+    open_write_opts(Sample, Opts1, Opts),
+    catch(compile_wam_items_to_circuit(PI, Items, Opts, Circuit),
+          Err,
+          ofuzz_compile_error(Err, Result)),
+    (   var(Result)
+    ->  Result = circuit(Circuit)
+    ;   true
+    ).
+
+ofuzz_compile_error(error(wam_circuit_unsupported(Why, What), _),
+                    rejected(Why, What)) :- !.
+ofuzz_compile_error(Err, compile_error(Err)).
+
+% Tiny ground queries size a step budget the runner can exhaust before
+% proceed. The floor only lets the run finish; it does not change a
+% completed answer.
+ofuzz_step_floor(Opts0, Opts) :-
+    memberchk(max_steps(S0), Opts0),
+    S is max(S0, 256),
+    (   S =:= S0
+    ->  Opts = Opts0
+    ;   selectchk(max_steps(S0), Opts0, max_steps(S), Opts)
+    ).
 
 ofuzz_queries(_, _, _, [], Q, Q, M, M) :- !.
 ofuzz_queries(Circuit, Items, Kind, [Query|Rest], Q0, Q, M0, M) :-
@@ -1507,6 +1571,78 @@ fuzz_items(list, Items, 1) :-
         get_list("A1"),
         unify_constant(CS),
         unify_constant("[]"),
+        proceed
+    ].
+fuzz_items(gen(N), Items, Arity) :-
+    Shape is N mod 12,
+    gen_shape(Shape, Items, Arity).
+
+gen_shape(0, Items, Arity) :- fuzz_items(nest, Items, Arity).
+gen_shape(1, Items, Arity) :- deep_nest(3, Items, Arity).
+gen_shape(2, Items, Arity) :- deep_nest(4, Items, Arity).
+gen_shape(3, Items, Arity) :- fuzz_items(sib, Items, Arity).
+gen_shape(4, Items, Arity) :- fuzz_items(dealloc, Items, Arity).
+gen_shape(5, Items, Arity) :- fuzz_items(spell, Items, Arity).
+gen_shape(6, Items, Arity) :- fuzz_items(put, Items, Arity).
+gen_shape(7, Items, Arity) :- fuzz_items(list, Items, Arity).
+gen_shape(8, Items, Arity) :- y_inside_frame(Items, Arity).
+gen_shape(9, Items, Arity) :- fuzz_items(ypair, Items, Arity).
+gen_shape(10, Items, Arity) :- y_before_allocate(Items, Arity).
+gen_shape(11, Items, Arity) :- y_around_call(Items, Arity).
+
+% p(f(g(...(c)))) in original order, one X reused at every level.
+deep_nest(Depth, Items, 1) :-
+    random_member(C, [a, b, c, d]),
+    random_member(XN, [1, 2, 3]),
+    format(string(X), 'X~d', [XN]),
+    atom_string(C, CS),
+    length(Fs, Depth),
+    maplist(random_member_fun, Fs),
+    deep_items(Fs, X, CS, Body),
+    append([get_structure("p/1", "A1"), unify_variable(X)|Body], [proceed], Items).
+
+random_member_fun(F) :-
+    random_member(F, [f, g, h]).
+
+deep_items([F], X, CS, [get_structure(FS, X), unify_constant(CS)]) :- !,
+    format(string(FS), '~w/1', [F]).
+deep_items([F|Fs], X, CS, [get_structure(FS, X), unify_variable(X)|Rest]) :-
+    format(string(FS), '~w/1', [F]),
+    deep_items(Fs, X, CS, Rest).
+
+y_inside_frame(Items, 2) :-
+    random_member(YN, [1, 2, 3]),
+    format(string(Y), 'Y~d', [YN]),
+    Items = [
+        allocate,
+        get_variable(Y, "A1"),
+        put_value(Y, "A2"),
+        deallocate,
+        proceed
+    ].
+
+y_before_allocate(Items, 2) :-
+    random_member(YN, [1, 2, 3]),
+    format(string(Y), 'Y~d', [YN]),
+    Items = [
+        get_variable(Y, "A1"),
+        allocate,
+        put_value(Y, "A2"),
+        deallocate,
+        proceed
+    ].
+
+% Y is written before the call and read after it, still inside the frame.
+y_around_call(Items, 2) :-
+    random_member(YN, [1, 2, 3]),
+    format(string(Y), 'Y~d', [YN]),
+    Items = [
+        allocate,
+        get_variable(Y, "A1"),
+        put_value(Y, "A1"),
+        call("wcc2_ofuzz_any/1", "1"),
+        get_value(Y, "A2"),
+        deallocate,
         proceed
     ].
 

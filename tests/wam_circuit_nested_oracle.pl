@@ -12,8 +12,10 @@
 % the current frame is pushed only when already in that mode, a finished
 % frame is popped, and finishing a nested write does not resume a
 % suspended read frame (mode stays write). allocate and deallocate do
-% not clear X, A or Y. X02 and X2 are one register, via the encoder's
-% register_bank_index/3.
+% not clear X or A. A Y operand is valid only while a frame is live
+% (after allocate, before deallocate); otherwise oracle_run/4 raises.
+% X02 and X2 are one register, via the encoder's register_bank_index/3.
+% call of wcc2_ofuzz_any/1 leaves the caller's registers unchanged.
 
 :- module(wam_circuit_nested_oracle, [
     oracle_run/4   % +Items, +Query, -Status, -Answer
@@ -37,7 +39,7 @@ oracle_run(Items, Query, Status, Answer) :-
         Answer = []
     ).
 
-empty_state(s(write, [], [], [])).
+empty_state(s(write, [], [], [], 0)).
 
 load_args([], _, S, S).
 load_args([A|As], I, S0, S) :-
@@ -54,11 +56,14 @@ read_args(I, N, S, [A|As]) :-
 run_items([], S, S) :- !.
 run_items([proceed|_], S, S) :- !.
 run_items([Instr|Rest], S0, S) :-
+    require_y_live(Instr, S0),
     step(Instr, S0, S1),
     run_items(Rest, S1, S).
 
-step(allocate, S, S) :- !.
-step(deallocate, S, S) :- !.
+step(allocate, s(M, W, R, Regs, D), s(M, W, R, Regs, D1)) :- !,
+    D1 is D + 1.
+step(deallocate, s(M, W, R, Regs, D), s(M, W, R, Regs, D1)) :- !,
+    D1 is D - 1.
 step(label(_), S, S) :- !.
 step(get_structure(FS, Reg), S0, S) :- !,
     structure_spec(FS, Name, Arity),
@@ -145,6 +150,13 @@ step(get_constant(Text, Reg), S0, S) :- !,
 step(put_constant(Text, Reg), S0, S) :- !,
     wam_circuit_target:constant_term(Text, Const),
     reg_put(S0, Reg, Const, S).
+step(call(Tok, _), S, S) :- !,
+    (   any_call(Tok)
+    ->  true
+    ;   throw(error(oracle_unsupported(call(Tok)),
+                    context(wam_circuit_nested_oracle:step/3,
+                            'only wcc2_ofuzz_any/1 is interpreted')))
+    ).
 step(Instr, _, _) :-
     throw(error(oracle_unsupported(Instr),
                 context(wam_circuit_nested_oracle:step/3,
@@ -165,7 +177,7 @@ build_open(Name, Arity, Term) :-
 %% begin_frame(+Mode, +S0, +Term, -S)
 %  Push the current frame only when already in Mode; otherwise replace
 %  it. Matches _begin_write_ctx / _begin_read_ctx.
-begin_frame(Mode, s(Cur, W, R, Regs), Term, s(Mode, W1, R1, Regs)) :-
+begin_frame(Mode, s(Cur, W, R, Regs, D), Term, s(Mode, W1, R1, Regs, D)) :-
     (   Mode == write
     ->  push_ctx(Cur, write, W, Term, W1),
         R1 = R
@@ -181,48 +193,69 @@ push_ctx(_, _, [], Term, [ctx(Term, 1)]).
 %% bind it. An A register is overwritten and the old value is left alone.
 bind_x_slot(Reg, S, Term) :-
     (   wam_circuit_target:register_bank_index(Reg, x, Index),
-        S = s(_, _, _, Regs),
+        S = s(_, _, _, Regs, _),
         reg_lookup(Regs, x-Index, Old),
         var(Old)
     ->  Old = Term
     ;   true
     ).
 
-force_write(s(write, W, R, Regs), s(write, W, R, Regs)) :- !.
-force_write(s(_, W, R, Regs), s(write, W, R, Regs)).
+force_write(s(write, W, R, Regs, D), s(write, W, R, Regs, D)) :- !.
+force_write(s(_, W, R, Regs, D), s(write, W, R, Regs, D)).
 
-take_arg(s(Mode, W, R, Regs), Arg, S) :-
+take_arg(s(Mode, W, R, Regs, D), Arg, S) :-
     (   Mode == read
     ->  R = [ctx(Term, I)|RRest],
         arg(I, Term, Arg),
         I1 is I + 1,
-        normalize(s(read, W, [ctx(Term, I1)|RRest], Regs), S)
+        normalize(s(read, W, [ctx(Term, I1)|RRest], Regs, D), S)
     ;   Mode == write,
         W = [ctx(Term, I)|WRest],
         arg(I, Term, Arg),
         I1 is I + 1,
-        normalize(s(write, [ctx(Term, I1)|WRest], R, Regs), S)
+        normalize(s(write, [ctx(Term, I1)|WRest], R, Regs, D), S)
     ), !.
 take_arg(_, _, _) :-
     throw(oracle_fail).
 
 %% Pop frames whose next index is past the end. Mode is left as it is,
 %% including when the active stack becomes empty.
-normalize(s(write, [ctx(Term, I)|W], R, Regs), S) :-
+normalize(s(write, [ctx(Term, I)|W], R, Regs, D), S) :-
     functor(Term, _, Arity),
     I > Arity, !,
-    normalize(s(write, W, R, Regs), S).
-normalize(s(read, W, [ctx(Term, I)|R], Regs), S) :-
+    normalize(s(write, W, R, Regs, D), S).
+normalize(s(read, W, [ctx(Term, I)|R], Regs, D), S) :-
     functor(Term, _, Arity),
     I > Arity, !,
-    normalize(s(read, W, R, Regs), S).
+    normalize(s(read, W, R, Regs, D), S).
 normalize(S, S).
 
-reg_put(s(M, W, R, Regs), Key0, Val, s(M, W, R, Regs1)) :-
+require_y_live(Instr, s(_, _, _, _, Depth)) :-
+    (   Depth > 0
+    ->  true
+    ;   y_operand(Instr, Reg)
+    ->  throw(error(oracle_invalid_program(Instr, Reg),
+                    context(wam_circuit_nested_oracle:require_y_live/2,
+                            'Y register used with no live frame')))
+    ;   true
+    ).
+
+y_operand(Instr, Reg) :-
+    wam_circuit_target:item_register(Instr, Reg),
+    wam_circuit_target:register_bank_index(Reg, y, _),
+    !.
+
+any_call(Tok) :-
+    (   string(Tok) -> atom_string(A, Tok)
+    ;   atom(Tok) -> A = Tok
+    ),
+    A == 'wcc2_ofuzz_any/1'.
+
+reg_put(s(M, W, R, Regs, D), Key0, Val, s(M, W, R, Regs1, D)) :-
     reg_key(Key0, Key),
     reg_store(Regs, Key, Val, Regs1).
 
-reg_get(s(_, _, _, Regs), Key0, Val) :-
+reg_get(s(_, _, _, Regs, _), Key0, Val) :-
     reg_key(Key0, Key),
     (   reg_lookup(Regs, Key, Val)
     ->  true

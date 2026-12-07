@@ -571,6 +571,11 @@ canonicalize_pred_items(Key-Items0, Key-Items) :-
 %  each head or body-goal group. After flattening, repair adjusts only
 %  unify_/set_ forms so each lvar's first flat occurrence is *_variable.
 %
+%  A Y operand is legal only while a frame is live: after allocate and
+%  before the matching deallocate, in this instruction order. A Y use
+%  before allocate or after deallocate is wam_circuit_unsupported/2
+%  naming that instruction and register.
+%
 %  Then one check walks the original order and the repaired flat order
 %  as a single straight-line pass. X, A and Y definitions persist across
 %  allocate and deallocate. call and execute are an opaque write of every
@@ -595,6 +600,7 @@ flatten_wam_items(Items, Flat) :-
 %  check: every register read in Fixed sees the same write as in Orig.
 flatten_aligned(Items0, Orig, Fixed) :-
     canonicalize_items(Items0, Items),
+    require_y_frame(Items),
     stamp_item_ids(Items, Stamped),
     maplist(iid_core, Stamped, Ids, Cores),
     tag_logical_vars(Cores, Tagged),
@@ -1724,6 +1730,34 @@ entry_addr(Entries, PA, Addr) :-
     ->  true
     ;   throw_unsupported(unresolved_entry(PA), PA)
     ).
+
+%% require_y_frame(+Items) is det.
+%  Depth starts at 0. allocate opens a frame, deallocate closes one.
+%  Every Y operand must sit at depth > 0.
+require_y_frame(Items) :-
+    require_y_frame(Items, 0).
+
+require_y_frame([], _) :- !.
+require_y_frame([allocate|Rest], Depth) :- !,
+    Depth1 is Depth + 1,
+    require_y_frame(Rest, Depth1).
+require_y_frame([deallocate|Rest], Depth) :- !,
+    Depth1 is Depth - 1,
+    require_y_frame(Rest, Depth1).
+require_y_frame([Item|Rest], Depth) :-
+    (   Depth =< 0,
+        y_reg_operand(Item, Reg)
+    ->  throw(error(wam_circuit_unsupported(Item, Reg),
+                    context(wam_circuit_target:require_y_frame/2,
+                            'Y register used with no live frame')))
+    ;   true
+    ),
+    require_y_frame(Rest, Depth).
+
+y_reg_operand(Item, Reg) :-
+    item_register(Item, Reg),
+    register_bank_index(Reg, y, _),
+    !.
 
 %% guard_item_banks(+MaxY, +Item) is det.
 %  Source bank, before encoding. A1..A128 are indexes 0..127. X1..X128
