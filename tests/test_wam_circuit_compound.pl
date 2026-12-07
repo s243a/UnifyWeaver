@@ -31,7 +31,8 @@
            user:wcc2_probe/2, user:wcc2_probe_deep/2,
            user:wcc2_probe_dealloc/2,
            user:wcc2_needc/2, user:wcc2_argcall/1, user:wcc2_argexec/1,
-           user:wcc2_ofuzz_any/1.
+           user:wcc2_ofuzz_any/1,
+           user:wcc_probe_tail/2, user:wcc_dot_oracle/1.
 
 % Callee for hand-written Y-across-call fuzz clauses. One clause, so the
 % circuit accepts it. The argument is required to be c: a callee that
@@ -43,6 +44,12 @@ user:wcc2_ofuzz_any(c).
 user:wcc2_needc(_, c).
 user:wcc2_argcall(p(f(X), Y)) :- user:wcc2_needc(X, Y).
 user:wcc2_argexec(p(f(X), Y)) :- user:wcc2_needc(X, Y).
+
+% Dot's callee. Second argument must be c. The reference is
+% oracle(p(f(_), Y)) :- wcc_probe_tail(_, Y): p(f(a), c) succeeds
+% and p(f(c), a) fails.
+user:wcc_probe_tail(_, c).
+user:wcc_dot_oracle(p(f(_), Y)) :- user:wcc_probe_tail(_, Y).
 
 user:wcc2_wrap(X, f(X)).
 user:wcc2_first([H|_], H).
@@ -1001,6 +1008,50 @@ test(probe_execute_reads_arguments) :-
         wam_circuit_run(C, [p(f(_), _)], ok, AnsO),
         assertion(AnsO =@= [p(f(_), c)])
     )).
+
+% Dot's exact probes. Both argument writes are unify_variable(A2): the
+% inner one is f's argument, the outer one is Y. Flatten moves f's write
+% after Y's write, so the call would read f's argument. Argument
+% registers are not renamed, so compilation is rejected. The error names
+% the execute or the call, and A2. SWI still accepts p(f(a), c) and
+% rejects p(f(c), a). The lists above (put_value of distinct X registers)
+% are a different program and stay as the acceptance cases.
+dot_probe_opts(Opts) :-
+    Opts = [heap_size(12), deref_k(4), max_env(2), max_pdl(2),
+            max_functors(4), max_steps(30)].
+
+test(dot_probe_execute_rejects_a2,
+     [throws(error(wam_circuit_unsupported(
+                       execute("wcc_probe_tail/2"), "A2"), _))]) :-
+    assertion(user:wcc_dot_oracle(p(f(a), c))),
+    assertion(\+ user:wcc_dot_oracle(p(f(c), a))),
+    dot_probe_opts(Opts),
+    compile_wam_items_to_circuit(wcc_dot_probe/1,
+        [get_structure("p/2", "A1"),
+         unify_variable("X1"),
+         get_structure("f/1", "X1"),
+         unify_variable("A2"),
+         unify_variable("A2"),
+         execute("wcc_probe_tail/2")],
+        Opts, _).
+
+test(dot_probe_call_rejects_a2,
+     [throws(error(wam_circuit_unsupported(
+                       call("wcc_probe_tail/2", "2"), "A2"), _))]) :-
+    assertion(user:wcc_dot_oracle(p(f(a), c))),
+    assertion(\+ user:wcc_dot_oracle(p(f(c), a))),
+    dot_probe_opts(Opts),
+    compile_wam_items_to_circuit(wcc_dot_probe/1,
+        [allocate,
+         get_structure("p/2", "A1"),
+         unify_variable("X1"),
+         get_structure("f/1", "X1"),
+         unify_variable("A2"),
+         unify_variable("A2"),
+         call("wcc_probe_tail/2", "2"),
+         deallocate,
+         proceed],
+        Opts, _).
 
 % Flatten moves the nested put_structure(f/1, A2) past the later
 % set_variable(A2), so the call's read of A2 sees a different write.
