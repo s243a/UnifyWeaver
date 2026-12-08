@@ -31,6 +31,8 @@ if HAVE_JAX:
     from wam_circuit_py.smoothed import (
         CHUNK_PROBE_ADDR_COUNT,
         DEFAULT_SIGMAS,
+        address_bin_probs,
+        chunk_all_zero_baseline,
         chunk_hard,
         chunk_soft,
         chunk_soft_paired,
@@ -47,6 +49,7 @@ if HAVE_JAX:
         smooth_eq,
         smooth_gt,
         _chunk_probe_addrs,
+        _chunk_tables,
         _gate_probe_points,
     )
 
@@ -151,35 +154,28 @@ class TestWamCircuitJaxTempSweep(unittest.TestCase):
         print(
             "\nSHARED_ADDRESS_COMPARISON "
             f"addr={cmp.addr} sigma={cmp.sigma} "
-            f"separate_mix={cmp.separate_mix:.4f} "
-            f"paired_match={cmp.paired_match:.4f} "
+            f"separate_mix={cmp.separate_mix:.6f} "
+            f"paired_match={cmp.paired_match:.6f} "
             f"slot0={cmp.hard_match_slot0} slot1={cmp.hard_match_slot1}"
         )
         self.assertEqual(cmp.hard_match_slot0, 1.0)
         self.assertEqual(cmp.hard_match_slot1, 0.0)
-        # Paired mass ≈ half at the bin edge (p_0 ≈ p_1 ≈ 0.5).
-        self.assertGreater(cmp.paired_match, 0.35)
-        self.assertLess(cmp.paired_match, 0.65)
-        # Independent soft reads recombine tag/val across slots and erase
-        # the valid CON(7) match that paired addressing would keep.
+        # Verified figure: paired ≈ 0.499968 at (0.5, σ=0.25); separate → 0.
+        self.assertAlmostEqual(cmp.paired_match, 0.499968, places=5)
+        self.assertAlmostEqual(cmp.separate_mix, 0.0, places=5)
         self.assertLess(cmp.separate_mix, cmp.paired_match)
-        self.assertLess(cmp.separate_mix, 0.35)
 
-        # Direct API check (same numbers).
-        heap_tag = jnp.asarray([1.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
-        heap_val = jnp.asarray([7.0, 0.0, 0.0, 0.0], dtype=jnp.float32)
-        sep = float(
-            chunk_soft_separate_mix(
-                jnp.float32(0.5), jnp.float32(7.0), heap_tag, heap_val, jnp.float32(0.25)
-            )
-        )
-        paired = float(
+        # At σ=1 a centered address keeps only ~38.3% mass on the match bin.
+        p0 = float(address_bin_probs(jnp.float32(0.0), 4, jnp.float32(1.0))[0])
+        self.assertAlmostEqual(p0, 0.3829, places=3)
+        heap_tag, heap_val = _chunk_tables()
+        paired_center = float(
             chunk_soft_paired(
-                jnp.float32(0.5), jnp.float32(7.0), heap_tag, heap_val, jnp.float32(0.25)
+                jnp.float32(0.0), jnp.float32(7.0), heap_tag, heap_val, jnp.float32(1.0)
             )
         )
-        self.assertAlmostEqual(sep, cmp.separate_mix, places=5)
-        self.assertAlmostEqual(paired, cmp.paired_match, places=5)
+        self.assertAlmostEqual(paired_center, p0, places=5)
+        self.assertLess(paired_center, 0.5)
 
     def test_temperature_sweep_runs_and_is_monotonic_enough(self):
         rows = run_temperature_sweep(DEFAULT_SIGMAS, seed=20260307)
@@ -194,10 +190,23 @@ class TestWamCircuitJaxTempSweep(unittest.TestCase):
         self.assertGreater(low.gate_soft_accuracy, 0.85)
         self.assertGreater(low.gate_grad_signal, 1.0)
         # Analytic gate baseline == soft accuracy at every σ.
+        all_zero = float(chunk_all_zero_baseline())
+        self.assertAlmostEqual(all_zero, 31.0 / 41.0, places=5)
         for r in rows:
             self.assertAlmostEqual(
                 r.gate_soft_accuracy, r.gate_noise_baseline, places=6
             )
+            self.assertAlmostEqual(r.chunk_all_zero_baseline, all_zero, places=5)
+            # Back-compat aliases track the renamed columns.
+            self.assertAlmostEqual(r.chunk_soft_accuracy, r.chunk_separate_acc, places=6)
+            self.assertAlmostEqual(
+                r.chunk_noise_baseline, r.chunk_noisy_hard_agreement, places=6
+            )
+        # At σ=1 thresholded paired collapses to all-zero (mass < 0.5).
+        row_s1 = next(r for r in rows if abs(r.sigma - 1.0) < 1e-6)
+        self.assertAlmostEqual(
+            row_s1.chunk_paired_acc, row_s1.chunk_all_zero_baseline, places=4
+        )
         # Large σ: describing-function slope shrinks (~1/(σ√(2π))).
         high = rows[-1]
         self.assertGreater(high.sigma, 1.0)
@@ -206,18 +215,17 @@ class TestWamCircuitJaxTempSweep(unittest.TestCase):
         self.assertAlmostEqual(
             high.gate_grad_signal, expected_high_grad, places=3
         )
-        # Chunk baseline is a probability in [0, 1]; soft acc too.
         for r in rows:
-            self.assertGreaterEqual(r.chunk_noise_baseline, 0.0)
-            self.assertLessEqual(r.chunk_noise_baseline, 1.0)
-            self.assertGreaterEqual(r.gate_soft_accuracy, 0.0)
-            self.assertLessEqual(r.gate_soft_accuracy, 1.0)
-            self.assertGreaterEqual(r.chunk_soft_accuracy, 0.0)
-            self.assertLessEqual(r.chunk_soft_accuracy, 1.0)
+            self.assertGreaterEqual(r.chunk_noisy_hard_agreement, 0.0)
+            self.assertLessEqual(r.chunk_noisy_hard_agreement, 1.0)
+            self.assertGreaterEqual(r.chunk_separate_acc, 0.0)
+            self.assertLessEqual(r.chunk_separate_acc, 1.0)
+            self.assertGreaterEqual(r.chunk_paired_acc, 0.0)
+            self.assertLessEqual(r.chunk_paired_acc, 1.0)
 
-        # At the smallest σ the soft chunk should still mostly track hard
-        # on the dense boundary-mapping probe grid.
-        self.assertGreaterEqual(low.chunk_soft_accuracy, 0.6)
+        # At the smallest σ both soft chunk predictors still track hard.
+        self.assertGreaterEqual(low.chunk_separate_acc, 0.6)
+        self.assertGreaterEqual(low.chunk_paired_acc, 0.6)
 
 
 if __name__ == "__main__":

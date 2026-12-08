@@ -160,9 +160,14 @@ class SweepRow:
     gate_soft_accuracy: float
     gate_grad_signal: float
     gate_noise_baseline: float
-    chunk_soft_accuracy: float
+    chunk_separate_acc: float
+    chunk_paired_acc: float
+    chunk_all_zero_baseline: float
+    chunk_noisy_hard_agreement: float
     chunk_grad_signal: float
-    chunk_noise_baseline: float
+    # Back-compat aliases used by older tests / call sites.
+    chunk_soft_accuracy: float = 0.0
+    chunk_noise_baseline: float = 0.0
 
     def as_dict(self) -> Dict[str, float]:
         return {
@@ -170,8 +175,12 @@ class SweepRow:
             "gate_soft_accuracy": self.gate_soft_accuracy,
             "gate_grad_signal": self.gate_grad_signal,
             "gate_noise_baseline": self.gate_noise_baseline,
-            "chunk_soft_accuracy": self.chunk_soft_accuracy,
+            "chunk_separate_acc": self.chunk_separate_acc,
+            "chunk_paired_acc": self.chunk_paired_acc,
+            "chunk_all_zero_baseline": self.chunk_all_zero_baseline,
+            "chunk_noisy_hard_agreement": self.chunk_noisy_hard_agreement,
             "chunk_grad_signal": self.chunk_grad_signal,
+            "chunk_soft_accuracy": self.chunk_soft_accuracy,
             "chunk_noise_baseline": self.chunk_noise_baseline,
         }
 
@@ -349,19 +358,60 @@ def _chunk_probe_addrs() -> Any:
     )
 
 
-def chunk_soft_accuracy(sigma: Any) -> Any:
+def _chunk_thresholded_accuracy(soft_fn, sigma: Any) -> Any:
+    """Share of probe addrs where ``(soft >= 0.5)`` matches hard lookup."""
     heap_tag, heap_val = _chunk_tables()
     addrs = _chunk_probe_addrs()
     const_id = jnp.float32(7.0)
 
     def one(addr):
-        soft = chunk_soft(addr, const_id, heap_tag, heap_val, sigma)
+        soft = soft_fn(addr, const_id, heap_tag, heap_val, sigma)
         hard = chunk_hard(addr, const_id, heap_tag, heap_val)
-        # Snap soft to {0,1} via 0.5 threshold for accuracy vs hard.
-        soft_bit = jnp.where(soft >= jnp.float32(0.5), jnp.float32(1.0), jnp.float32(0.0))
+        soft_bit = jnp.where(
+            soft >= jnp.float32(0.5), jnp.float32(1.0), jnp.float32(0.0)
+        )
         return (soft_bit == hard).astype(jnp.float32)
 
     return jnp.mean(jax.vmap(one)(addrs))
+
+
+def chunk_separate_accuracy(sigma: Any) -> Any:
+    """Thresholded accuracy of ``chunk_soft_separate_mix`` vs hard."""
+    return _chunk_thresholded_accuracy(chunk_soft_separate_mix, sigma)
+
+
+def chunk_paired_accuracy(sigma: Any) -> Any:
+    """Thresholded accuracy of ``chunk_soft_paired`` vs hard.
+
+    For this toy lookup the paired score is the probability that a noisy
+    hard read still lands on a matching slot (``Σ p_k match_k``). At high
+    σ even a centered address puts well under half its mass on the match
+    bin (~38.3% at σ=1), so the 0.5-thresholded paired predictor collapses
+    to all-zeros — matching the all-zero baseline, not beating the noisy
+    hard agreement. The win is preserving the right probability (e.g.
+    ~0.499968 at the bin edge vs 0.0 for separate mixing), not high-σ
+    thresholded accuracy.
+    """
+    return _chunk_thresholded_accuracy(chunk_soft_paired, sigma)
+
+
+# Back-compat name: separate-mix thresholded accuracy.
+chunk_soft_accuracy = chunk_separate_accuracy
+
+
+def chunk_all_zero_baseline(_sigma: Any = None) -> Any:
+    """Agreement of an all-zero predictor with hard on the probe grid.
+
+    On the default 41-point boundary map, hard matches on 10 addresses, so
+    all-zero scores ``31/41 ≈ 0.7561`` (independent of σ).
+    """
+    heap_tag, heap_val = _chunk_tables()
+    addrs = _chunk_probe_addrs()
+    const_id = jnp.float32(7.0)
+    hard = jax.vmap(
+        lambda a: chunk_hard(a, const_id, heap_tag, heap_val)
+    )(addrs)
+    return jnp.mean((hard == jnp.float32(0.0)).astype(jnp.float32))
 
 
 def chunk_grad_signal(sigma: Any) -> Any:
@@ -382,8 +432,15 @@ def chunk_grad_signal(sigma: Any) -> Any:
     return jnp.abs(jax.grad(f)(jnp.float32(0.5)))
 
 
-def chunk_noise_baseline(sigma: Any, key: Any, n_samples: int = 64) -> Any:
-    """Frozen hard chunk under pre-op address noise (whole-chunk agreement)."""
+def chunk_noisy_hard_agreement(
+    sigma: Any, key: Any, n_samples: int = 64
+) -> Any:
+    """Gaussian noisy-hard agreement on the chunk (pre-op address noise).
+
+    Empirical ``E[hard(addr+ε) == hard(addr)]`` over the probe grid — the
+    unmodified-WAM noise baseline for the short chunk. Labelled separately
+    from the all-zero and thresholded soft columns.
+    """
     heap_tag, heap_val = _chunk_tables()
     addrs = _chunk_probe_addrs()
     const_id = jnp.float32(7.0)
@@ -405,16 +462,26 @@ def chunk_noise_baseline(sigma: Any, key: Any, n_samples: int = 64) -> Any:
     return jnp.mean(jax.vmap(one)(keys))
 
 
+# Back-compat alias.
+chunk_noise_baseline = chunk_noisy_hard_agreement
+
+
 def _metrics_for_sigma(sigma: Any, xs: Any, key_chunk: Any) -> Any:
+    separate = chunk_separate_accuracy(sigma)
+    paired = chunk_paired_accuracy(sigma)
+    all_zero = chunk_all_zero_baseline(sigma)
+    noisy_hard = chunk_noisy_hard_agreement(sigma, key_chunk)
     return jnp.stack(
         [
             jnp.asarray(sigma, dtype=jnp.float32),
             gate_soft_accuracy(sigma, xs),
             gate_grad_signal(sigma),
             gate_noise_baseline(sigma, xs),
-            chunk_soft_accuracy(sigma),
+            separate,
+            paired,
+            all_zero,
+            noisy_hard,
             chunk_grad_signal(sigma),
-            chunk_noise_baseline(sigma, key_chunk),
         ]
     )
 
@@ -427,10 +494,20 @@ def run_temperature_sweep(
 ) -> List[SweepRow]:
     """``jax.vmap`` over σ: one gate + short chunk vs noise baseline (A3/A11).
 
-    Gate baseline is analytic (equals soft accuracy). Chunk probes use a
-    dense boundary-mapping grid (not a standalone reliability study).
-    Returns ``SweepRow`` list for the summary table; inner kernel is
-    ``jax.jit``-compiled with the σ axis vmapped.
+    Gate baseline is analytic (equals soft accuracy). The main table reports
+    thresholded ``chunk_soft_separate_mix`` and ``chunk_soft_paired`` side by
+    side at the 0.5 threshold, the all-zero baseline (31/41 ≈ 0.7561 on the
+    default probe grid), and Gaussian noisy-hard agreement as its own column.
+
+    For this toy lookup the paired score is the probability that a noisy
+    hard read matches; at σ=1 even a centered address puts ~38.3% mass in
+    the matching bin, so thresholded paired lookup also predicts 0
+    everywhere. The win is preserving the right probability (e.g. ~0.499968
+    at the bin edge vs 0.0 for separate mixing), not beating the noisy
+    baseline at high σ.
+
+    Chunk probes use a dense boundary-mapping grid (not a standalone
+    reliability study). Inner kernel is ``jax.jit``-compiled; σ is vmapped.
     """
     _require_jax()
     del n_baseline_samples  # baked into the jitted chunk baseline; kept for API
@@ -449,15 +526,21 @@ def run_temperature_sweep(
     mat = sweep(sigma_arr, keys_chunk)
     rows: List[SweepRow] = []
     for row in mat.tolist():
+        separate = float(row[4])
+        noisy = float(row[7])
         rows.append(
             SweepRow(
                 sigma=float(row[0]),
                 gate_soft_accuracy=float(row[1]),
                 gate_grad_signal=float(row[2]),
                 gate_noise_baseline=float(row[3]),
-                chunk_soft_accuracy=float(row[4]),
-                chunk_grad_signal=float(row[5]),
-                chunk_noise_baseline=float(row[6]),
+                chunk_separate_acc=separate,
+                chunk_paired_acc=float(row[5]),
+                chunk_all_zero_baseline=float(row[6]),
+                chunk_noisy_hard_agreement=noisy,
+                chunk_grad_signal=float(row[8]),
+                chunk_soft_accuracy=separate,
+                chunk_noise_baseline=noisy,
             )
         )
     return rows
@@ -467,11 +550,11 @@ def format_sweep_table(rows: Sequence[SweepRow]) -> str:
     """Markdown table for the temperature-sweep summary."""
     header = (
         "| sigma | gate_acc | gate_grad | gate_baseline | "
-        "chunk_acc | chunk_grad | chunk_baseline |"
+        "sep_acc | paired_acc | all_zero | noisy_hard | chunk_grad |"
     )
     sep = (
         "|------:|---------:|----------:|--------------:|"
-        "---------:|-----------:|---------------:|"
+        "-------:|-----------:|---------:|-----------:|-----------:|"
     )
     lines = [
         (
@@ -479,7 +562,16 @@ def format_sweep_table(rows: Sequence[SweepRow]) -> str:
             f"[{CHUNK_PROBE_ADDR_START}, {CHUNK_PROBE_ADDR_STOP}] "
             f"× {CHUNK_PROBE_ADDR_COUNT} mapping the decision boundary "
             "(not a reliability estimate on its own). "
-            "Gate baseline is analytic (= gate_acc)._"
+            "Gate baseline is analytic (= gate_acc). "
+            "`sep_acc` / `paired_acc` are 0.5-thresholded "
+            "`chunk_soft_separate_mix` / `chunk_soft_paired` vs hard; "
+            "`all_zero` is 31/41≈0.7561 on this grid; "
+            "`noisy_hard` is Gaussian noisy-hard agreement. "
+            "Paired score = P(noisy hard read matches); at σ=1 a centered "
+            "address keeps only ~38.3% mass on the match bin, so "
+            "thresholded paired also predicts 0 everywhere — the win is "
+            "preserving probability (~0.499968 at the bin edge vs 0.0 "
+            "separate), not beating noisy_hard at high σ._"
         ),
         "",
         header,
@@ -489,8 +581,10 @@ def format_sweep_table(rows: Sequence[SweepRow]) -> str:
         lines.append(
             f"| {r.sigma:.4g} | {r.gate_soft_accuracy:.4f} | "
             f"{r.gate_grad_signal:.4f} | {r.gate_noise_baseline:.4f} | "
-            f"{r.chunk_soft_accuracy:.4f} | {r.chunk_grad_signal:.4f} | "
-            f"{r.chunk_noise_baseline:.4f} |"
+            f"{r.chunk_separate_acc:.4f} | {r.chunk_paired_acc:.4f} | "
+            f"{r.chunk_all_zero_baseline:.4f} | "
+            f"{r.chunk_noisy_hard_agreement:.4f} | "
+            f"{r.chunk_grad_signal:.4f} |"
         )
     return "\n".join(lines)
 

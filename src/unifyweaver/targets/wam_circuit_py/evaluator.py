@@ -7,7 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Optional, Union
 
-from .backend import CircuitBackend, check_exact_int
+from .backend import FP32_EXACT_INT_MAX, CircuitBackend, check_exact_int
 from .numpy_backend import NumpyBackend
 
 
@@ -264,11 +264,20 @@ def _eval_one(backend: CircuitBackend, state: CircuitState, op: Mapping[str, Any
         table_name = op["table"]
         lo, hi = state.grids[table_name]
         backend.check_grid(new_val, lo, hi, table_name)
-        idx = int(op["index"])
         table = state.tables[table_name]
-        # Validate before backend dispatch so NumPy (IndexError / negative
-        # wrap) and JAX (silent no-op on OOB .at[].set) agree: reject any
-        # write with idx outside [0, len(table)).
+        # Exact integer first: ``int(0.4)`` / ``int(-0.4)`` would truncate
+        # to slot 0, and ``int(True)`` would write slot 1. Require a real
+        # int/float JSON number (not bool/str — ``bool`` subclasses ``int``,
+        # and ``check_exact_int`` would accept numeric strings via float()),
+        # then enforce the ±2^24 integer contract before bounds / dispatch.
+        raw_idx = op["index"]
+        if type(raw_idx) not in (int, float):
+            raise ValueError(
+                f"fp32_exact_int(slot_assign_index({table_name})) "
+                f"violated by {raw_idx!r} (exact mode requires integer in "
+                f"[-{FP32_EXACT_INT_MAX}, {FP32_EXACT_INT_MAX}])"
+            )
+        idx = check_exact_int(raw_idx, f"slot_assign_index({table_name})")
         n = int(table.shape[0])
         if not (0 <= idx < n):
             raise ValueError(

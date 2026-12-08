@@ -443,6 +443,61 @@ class TestWamCircuitJaxParity(unittest.TestCase):
                 checks += 1
         type(self).boundary_checks += checks
 
+    def test_slot_assign_fractional_index_rejected(self):
+        """Fractional indices must not truncate via ``int()`` into a write.
+
+        Historically ``int(0.4)`` / ``int(-0.4)`` wrote slot 0 on both
+        NumPy and JAX; exact mode rejects them via ``check_exact_int``.
+        """
+        checks = 0
+        for idx in (0.4, -0.4):
+            case = _minimal_case(
+                [
+                    {"op": "param", "out": "v", "init": 2, "frozen": True},
+                    {
+                        "op": "slot_assign",
+                        "table": "heap_tag",
+                        "index": idx,
+                        "value": "v",
+                    },
+                ]
+            )
+            for mode, backend in (
+                ("numpy", self.numpy_backend),
+                ("eager", self.eager),
+                ("jit", self.jitted),
+            ):
+                with self.subTest(idx=idx, mode=mode):
+                    with self.assertRaises(ValueError) as ctx:
+                        evaluate_circuit(case, backend=backend)
+                    self.assertIn("fp32_exact_int", str(ctx.exception))
+                    self.assertIn("slot_assign_index", str(ctx.exception))
+                    checks += 1
+        # Non-numeric / bool indices are also rejected (not coerced).
+        for idx in (True, "0"):
+            case = _minimal_case(
+                [
+                    {"op": "param", "out": "v", "init": 2, "frozen": True},
+                    {
+                        "op": "slot_assign",
+                        "table": "heap_tag",
+                        "index": idx,
+                        "value": "v",
+                    },
+                ]
+            )
+            for mode, backend in (
+                ("numpy", self.numpy_backend),
+                ("eager", self.eager),
+                ("jit", self.jitted),
+            ):
+                with self.subTest(idx=repr(idx), mode=mode):
+                    with self.assertRaises(ValueError) as ctx:
+                        evaluate_circuit(case, backend=backend)
+                    self.assertIn("fp32_exact_int", str(ctx.exception))
+                    checks += 1
+        type(self).boundary_checks += checks
+
     def test_empty_table_index_read_matches_numpy(self):
         """Empty-table ``index_read`` → (0, incomplete), eager + jit = NumPy."""
         checks = 0
