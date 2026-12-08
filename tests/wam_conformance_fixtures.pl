@@ -377,6 +377,28 @@ user:rb_c(Z) :-
 user:rb_c_ok(x) :-
     user:rb_c(Z), Z = else.
 
+% --- findall/3 must keep variable identity inside one copied template ---
+%
+% SWI-Prolog answers true for
+%
+%     findall(V-V, eqx_pass(V, _), [A-B]), A == B.
+%
+% eqx_pass/2 succeeds once and does not bind its arguments, so the
+% template variable stays free. The two occurrences of V are one
+% variable; the copy must be one fresh variable in both sides of the
+% pair, and A == B follows.
+%
+% The list pattern is unified in the next goal. That is the same query:
+% the shared compiler only emits the result unification when the third
+% argument of findall/3 is a variable.
+:- dynamic user:eqx_pass/2.
+:- dynamic user:findall_share_ok/1.
+user:eqx_pass(_, _).
+user:findall_share_ok(ok) :-
+    findall(V-V, user:eqx_pass(V, _), L),
+    L = [A-B],
+    A == B.
+
 % ============================================================
 % Fixture registry
 % ============================================================
@@ -436,6 +458,10 @@ conformance_program(redo_frame, [
     user:rb_a/1, user:rb_a_ok/1,
     user:rb_b/1, user:rb_b_ok/1,
     user:rb_c/1, user:rb_c_ok/1
+]).
+conformance_program(findall_share, [
+    user:eqx_pass/2,
+    user:findall_share_ok/1
 ]).
 
 % member/2 — the regression that motivated the harness; the preferred
@@ -566,3 +592,7 @@ conformance_query(branch_mk, 'branch_join_ok/1',  [else_no],  false).
 conformance_query(redo_frame, 'rb_a_ok/1', [x], true).
 conformance_query(redo_frame, 'rb_b_ok/1', [x], true).
 conformance_query(redo_frame, 'rb_c_ok/1', [x], true).
+
+% findall_share — one copied pair, both sides the same fresh variable.
+% SWI-Prolog succeeds. See findall_share_ok/1 above.
+conformance_query(findall_share, 'findall_share_ok/1', [ok], true).
