@@ -139,9 +139,64 @@ Answer one question: **can a guarded `k = 2` bundle preserve exact reference-mac
 
 ### Later Slices (Gated on Slice 1 Results)
 
-- **Slice 2:** Exact prefix commit (so a guard failure on slot 1 can commit slot 0 in the same pass with exact stopping `P`) and wider windows (`k = 4`) / dynamic runtime hazard checks if Slice 1 benchmarks justify them.
+- **Slice 1 measured baseline (merged in PR #4434):** On straight-line `put_constant` in Prolog, specialization dropped full single-step from 8,744 ops / depth 382 (3,291 ms) to 459 ops / depth 9 (280 ms), while the guarded `k = 2` parallel bundle ran at 915 ops / depth 9 (295 ms, 9 passes for 17 ticks). Parallel `k = 2` cut lowered wire depth per tick in half (9 for 2 ticks vs. ~18 for 2 serial specialized ticks) without beating specialized single-step on sequential Prolog CPU. Next hardware test: compare specialized single-step vs. guarded `k = 2` on JAX CPU and GPU (single query and batched, compiling the whole window and separating warm execution from compilation and transfers).
+- **Slice 2:** Exact prefix commit (so a guard failure on slot 1 can commit slot 0 in the same pass with exact stopping `P`) and wider windows (`k = 4`) / dynamic runtime hazard checks if JAX CPU/GPU benchmarks justify them.
 - **Slice 3:** Static basic-block fusion (Case 1) if benchmarks show further depth/wall-time gains over guarded bundles.
 - **Slice 4 (after JAX smoothed mode):** Stage 2.2a exact-guarded learned block proposal, then Stage 2.2b full-state shortcuts (measuring verification/fallback overhead and A10 replay), and finally Stage 2.3 DEER on a small smoothed state with structured Jacobians.
+
+---
+
+## What Fits in One Forward Pass?
+
+A practical question for neural-style execution is how much WAM work fits inside one forward pass of a fixed-depth network, and what kinds of workloads benefit most from combining steps.
+
+### Reference Model Depth Scale
+
+Dense transformer models provide a concrete depth reference (each layer has one feed-forward MLP block):
+
+| Reference Model | MLP Blocks per Forward Pass |
+|---|---:|
+| [Qwen2.5-0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B#introduction) | 24 |
+| [Qwen2.5-7B](https://huggingface.co/Qwen/Qwen2.5-7B#introduction) | 28 |
+| [Qwen2.5-32B](https://huggingface.co/Qwen/Qwen2.5-32B#introduction) | 64 |
+| [Qwen2.5-72B](https://huggingface.co/Qwen/Qwen2.5-72B#introduction) | 80 |
+
+There is **no 1:1 conversion** from a Circuit IR operation to one transformer MLP block: table reads, writes, guards, and state routing all contribute to actual lowered cost, and `#4434`'s reported depth of 9 counts wire dependencies rather than table-write bandwidth.
+
+### Separating Code Size, Executed Ticks, and Peak State Size
+
+Capacity measurements should always report three axes separately rather than conflating them:
+
+1. **Code size** (number of instructions / predicate table entries): a large predicate table can still execute a very short path.
+2. **Executed ticks** (number of `ref_wam_step/3` ticks before halting): a tiny recursive program can consume hundreds of ticks.
+3. **Peak state size** (heap, register, environment, and PDL table footprint): controls circuit width and memory pressure.
+
+### Multi-Tick Capacity Test Sketch (Existing Backends)
+
+Before adding any new backend, measure capacity on the backends already on `main` (Prolog, NumPy, Handwired JS, JAX) by comparing **1, 2, 4, and 8 ticks** in one compiled call against exact reference stepping across three workload shapes:
+
+- straight-line writes (`put_constant` / `set_*`),
+- nested calls (`call` / `allocate` / `deallocate`), and
+- compound unification (including `pdl_top > 0` ticks).
+
+For each `(ticks, workload)` cell, record lowered depth, op count, peak state memory, warm execution time, and **completion rate** (how often a query finishes inside that single compiled call versus returning a continuation or falling back).
+
+### First 24-Stage Application Benchmark: Filing-Graph Routing (Feature Geometry to Logical Rules)
+
+General symbolic simplification tends to be deeply serial (each rewrite depends on the term produced by the previous rewrite). By contrast, **graph routing**—such as bookmark filing over a folder hierarchy—can exploit shallow parallel composition:
+
+- **Relation squaring:** Predetermined relations can be composed ahead of time, and Boolean/fuzzy relation squaring (with self-links) reaches up to 2, 4, then 8 hops in 3 composition rounds (trading extra width/memory for logarithmic rounds; see [Stanford CME 305 Lecture 9](https://web.stanford.edu/class/cme305/Files/l9.pdf#page=4)). Start with exact Boolean reachability as the reference; for a fuzzy baseline, use weakest-edge path strength and strongest-path aggregation (`min` along edges, `max` over paths) as a routing score rather than a calibrated probability.
+- **Turning feature-space geometry into logical predicates:**
+  - Use a **filing-aware projection** (directions that preserve distinctions S1 uses between folders and ancestors, rather than raw embedding variance) and offline **kernel-weighted local PCA** / local slopes so the 24-stage forward budget is spent on routing rather than recomputing geometry.
+  - Keep **position** (branch fit: S1 mass over descendant folders or filing-aware projection score) and **directional derivative** (how branch evidence changes under a small move along a principal axis, plus alignment `|v . w|` or subspace alignment across nearby patches) as separate predicate inputs.
+  - Example shallow Prolog rule: *explore child `C` if parent `P` is plausible (position), a small move along a filing-relevant axis favors `C` over its siblings (derivative), and the local principal direction stays aligned across the move.* A strong derivative alone suggests where to look next without claiming membership.
+  - Keep separate dot products until the final gate (`max(s_1, s_2)` for OR, `min(s_1, s_2)` for AND, and selected cross-products for conjunctions) rather than collapsing distinct evidence scores into one sum.
+- **Normalized-vector derivatives as rotations (Givens / wedge products):**
+  - When feature vectors are normalized onto the unit hypersphere \(S^{d-1}\), an infinitesimal move is tangent to the sphere and can be expressed as a **rotation** (a skew-symmetric bivector / wedge product \(u \wedge v\) in the span of principal singular vectors, exponentiated to a 2D **Givens rotation**—structurally the same 2x2 orthogonal `affine` op used by Phase Numbers in A14).
+  - **Two distortion caveats to account for:** (1) **Non-commutativity / curvature (holonomy):** rotations in \(\mathrm{SO}(d)\) for \(d \ge 3\) do not commute, so composing multiple Givens rotations depends on order and deviates from flat tangent addition by \(O(\theta^2)\) for large angles (keep moves local / small-angle); (2) **Subspace truncation:** restricting rotations to the top-\(r\) principal singular vectors drops components orthogonal to that subspace and can distort angles when the local tangent plane twists between patches.
+- **Planned evaluation (held-out bookmarks, same shortlist size):**
+  - Compare **S1 alone** vs. **hierarchy-only routing** vs. **hierarchy + learned geometric edges** (isolating distance-only vs. distance + rotation/alignment, and position-only vs. position + directional slopes).
+  - Report recall at the same shortlist size and how many useful routing hops fit under a 24-stage lowered budget.
 
 ---
 
@@ -164,3 +219,5 @@ Answer one question: **can a guarded `k = 2` bundle preserve exact reference-mac
 - "Unifying Optimization and Dynamics to Parallelize Sequential Computation: A Guide to Parallel Newton Methods for Breaking Sequential Bottlenecks" (DEER), arXiv:2603.16850 ([arXiv](https://arxiv.org/pdf/2603.16850v1)).
 - "SNLP: Layer-Parallel Inference via Structured Newton", arXiv:2605.17842 ([Hugging Face Papers](https://huggingface.co/papers/2605.17842)).
 - Y. Futamura, "Partial Evaluation of Computation Process—An Approach to a Compiler-Compiler", *Systems, Computers, Controls* 2(5):45–50, 1971.
+- Qwen Team, Qwen2.5 Dense Model Cards: [0.5B](https://huggingface.co/Qwen/Qwen2.5-0.5B#introduction) (24 layers), [7B](https://huggingface.co/Qwen/Qwen2.5-7B#introduction) (28 layers), [32B](https://huggingface.co/Qwen/Qwen2.5-32B#introduction) (64 layers), [72B](https://huggingface.co/Qwen/Qwen2.5-72B#introduction) (80 layers).
+- Stanford CME 305, Lecture 9: Boolean matrix multiplication and graph reachability ([Stanford](https://web.stanford.edu/class/cme305/Files/l9.pdf#page=4)).

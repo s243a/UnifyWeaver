@@ -1,6 +1,6 @@
 # WAM Circuit IR Implementation Status & Checklist
 
-Last verified against `main` at commit `7fa513a` (after PR #4424).
+Last verified against `main` at commit `c535e7f` (after PRs #4429, #4430, #4431, #4434, #4439).
 
 This document is the single source of truth for what has been implemented, tested, and verified for the `wam_circuit` target and its companion research tracks. Update the checkboxes and matrices here in any PR that changes Circuit IR capabilities.
 
@@ -41,31 +41,34 @@ flowchart TB
     subgraph Numeric["Numeric & JS Backends"]
         NP1["NumPy M1 (#4414,#4416)"]:::done
         NP2A["NumPy M2a Step (#4419,#4421)"]:::done
-        NP2C["NumPy M2b+M2c"]:::next
-        JAX["JAX + Temp Sweep"]:::next
-        HW["Handwired JS Emitter"]:::next
+        HW["Handwired JS Emitter (#4430)"]:::done
+        JAX["JAX + Temp Sweep (#4431)"]:::done
+        NP2C["All Backends M2b+M2c (#4439)"]:::done
+        JAX2["JAX Multi-Step Sweep (#4438)"]:::wip
 
         M1 --> NP1 --> NP2A --> NP2C
-        NP2A --> JAX
-        NP1 --> HW
+        NP2A --> JAX --> NP2C
+        JAX --> JAX2
+        NP1 --> HW --> NP2C
     end
 
     subgraph Numbers["Phase Numbers (A14)"]
         NUM0["Numbers Proposal (#4417,#4418)"]:::done
         NUM1["Rotating Counter (#4422)"]:::done
-        NUM2["1-Layer MLP Cleanup"]:::next
+        NUM2["1-Layer MLP Cleanup (#4429)"]:::done
         NUM3["Phase Mode + Noise Sweep"]:::research
 
         NUM0 --> NUM1 --> NUM2 --> NUM3
     end
 
     subgraph Comp["Multi-Step Composition (A15)"]
-        CMP0["Composition Proposal (A15)"]:::done
-        CMP1["VLIW / Superscalar k-Window"]:::next
-        CMP2["Static Basic-Block Fusion"]:::research
-        CMP3["Shortcut Looped + DEER"]:::research
+        CMP0["Composition Proposal (#4432)"]:::wip
+        CMP1["Guarded k=2 Bundle (#4434)"]:::done
+        CMP2["JAX CPU/GPU + 1-8 Tick Capacity"]:::next
+        CMP3["Filing-Graph 24-Stage Benchmark"]:::research
+        CMP4["Learned Scheduling + Shortcuts"]:::research
 
-        CMP0 --> CMP1 --> CMP2 --> CMP3
+        CMP0 --> CMP1 --> CMP2 --> CMP3 --> CMP4
     end
 
     subgraph Encoder["Hybrid Encoder"]
@@ -96,26 +99,29 @@ Legend: green = merged on `main`, amber = open draft PR, indigo = next up, gray 
 - [ ] **M2e — Cross-target conformance harness** (`tests/test_wam_cross_target_conformance.pl`)
 - [ ] **M3+ — Cut, built-ins, and Prolog arithmetic (`is/2`)**
 
-### Numeric Backends (A13)
-- [x] **JSON IR exporter** (`src/unifyweaver/targets/wam_circuit_json.pl`) for M1 and M2a step circuits
+### Numeric & JS Backends (A13)
+- [x] **JSON IR exporter** (`src/unifyweaver/targets/wam_circuit_json.pl`) for M1, M2a, M2b, and M2c circuits
 - [x] **NumPy backend — M1 exact parity** (`#4414`, `#4416`, `#4417`): float32 evaluator behind shared backend interface, pre-cast exact-integer validation
 - [x] **NumPy backend — M2a per-step parity** (`#4419`, `#4421`): per-step state/trace comparison, `MaxSteps` exhaustion fix
-- [ ] **NumPy backend — M2b + M2c parity** (export `cp`, env stack, `FUN`/`functor_arity`, PDL, and new opcodes)
-- [ ] **JAX backend — smoothed mode & temperature sweep** (A3/A11: single gate + short chunk vs. unmodified-WAM noise baseline)
-- [ ] **PyTorch / ONNX / Handwired emitters**
+- [x] **Handwired-compatible JS backend** (`#4430`, `src/unifyweaver/targets/wam_circuit_handwired/`): zero-dep ESM emitter and exact evaluator with strict integer and bounds validation
+- [x] **JAX backend — exact parity & temperature sweep** (`#4431`): eager + primitive-JIT parity, paired vs. separate lookup sweep against analytic Gaussian gate baseline and noisy-hard chunk baseline
+- [x] **M2b + M2c parity across NumPy, Handwired JS, and JAX + shared CI fixture cache** (`#4439`): 333 M1 + 183 M2a + 63 M2b/M2c fixtures (including 12 `pdl_top > 0` cases) and `unittest discover` for JAX suites
+- [ ] **JAX multi-step smoothed sweep** (open draft `#4438`: fixed-trace independent-noise calibration for `color`/`pair`, paired vs. separate Brier/L1 and grid-mean gradients)
+- [ ] **Additional backends (PyTorch / ONNX)** — paused until core WAM and forward-pass capacity benchmarks mature
 
 ### Phase Number Representation (A14)
 - [x] **Design & sizing rules** (`#4417`, `#4418`): half-turn order hint, wrap vs. trap per value class, coprime residues vs. conditioned digit phases, check-modulus guarantee (`7, 11, 13 + 17`), `L`-driven sizing
 - [x] **First slice — standalone rotating-counter benchmark** (`#4422`, `prototypes/wam_circuit_numbers/`, `tests/test_wam_circuit_numbers_rotating_counter.py`)
+- [x] **Second slice — 1-layer ReLU MLP soft cleanup** (`#4429`): matches hard-snap baseline across fp16/bf16/int8 (does not improve on it); checked residues `7, 11, 13 + 17` stay clean without cleanup; exact host check remains mandatory for bound crossings
 - [ ] **Phase mode in Prolog & NumPy evaluators** + noise/quantization sweep on step circuits
-- [ ] **1-layer MLP soft cleanup** inside the vector loop
 
 ### Multi-Step Composition (A15)
-- [x] **Composition proposal** (`docs/proposals/WAM_CIRCUIT_COMPOSITION_PROPOSAL.md`): Stage 1 exact compiler composition (VLIW/superscalar `k`-window + static basic-block fusion) and Stage 2 learned composition (shortcut-modulated loops + DEER parallel scans)
-- [ ] **Slice 1 — VLIW `k`-window (`code_bundle[P]`, `k = 2, 4`)** with exact single-step parity
-- [ ] **Slice 2 — Dynamic superscalar `k`-window** (in-circuit hazard prefix mask)
-- [ ] **Slice 3 — Static basic-block fusion** (commuting checks, disjoint `set_*` writes, affine closure)
-- [ ] **Slice 4 — Shortcut-modulated looped model (`Delta_t`) & DEER scan training** (JAX)
+- [x] **Composition proposal** (`docs/proposals/WAM_CIRCUIT_COMPOSITION_PROPOSAL.md`, draft `#4432`): exact reference-tick execution contract, unified guarded `k`-slot window, "What fits in one forward pass?" capacity plan, filing-graph / rotation-geometry 24-stage benchmark, and Stage 2 learned scheduling / shortcuts / DEER
+- [x] **Slice 1 — Guarded `k = 2` `put_constant` bundle** (`#4434`, `src/unifyweaver/targets/wam_circuit_bundle.pl`): 18/18 parity tests including PDL-layout cache key; cuts lowered wire depth per tick in half (9 for 2 ticks vs. ~18 serial) while showing specialization drives the ~12x sequential Prolog CPU speedup
+- [ ] **Slice 1b — JAX CPU/GPU single-query vs. batched benchmark + 1/2/4/8-tick capacity test**
+- [ ] **Slice 2 — Exact prefix commit & wider windows (`k = 4`)** (gated on JAX CPU/GPU benchmarks)
+- [ ] **Slice 3 — Filing-graph 24-stage routing benchmark** (S1 alone vs. hierarchy-only vs. hierarchy + learned geometric edges)
+- [ ] **Slice 4 — Exact-guarded learned scheduling (2.2a), full-state shortcuts (2.2b), and DEER (2.3)**
 
 ### Hybrid Text/JSON Encoder
 - [x] **Encoder proposal** (`docs/proposals/WAM_CIRCUIT_ENCODER_PROPOSAL.md`): ModernBERT-base + distilled layers from Qwen2.5-Coder-0.5B, aligned-span matching, `lambda_anchor` vs. `lambda_mlm`
