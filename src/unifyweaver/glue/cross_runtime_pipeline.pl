@@ -45,6 +45,7 @@
 ]).
 
 :- use_module(library(lists)).
+:- use_module('../core/python_finder').
 :- use_module(library(option)).
 
 %% ============================================
@@ -827,6 +828,8 @@ generate_orchestrator(StageInfo, PipelineName, OutputFormat, Script) :-
     % Generate cleanup commands
     generate_cleanup_commands(StageInfo, CleanupCommands),
 
+    python_setup_for_command(PipelineCommand, PythonSetup),
+
     format(string(Script),
 '#!/bin/bash
 # ~w - Cross-Runtime Pipeline Orchestrator
@@ -846,11 +849,11 @@ cd "$SCRIPT_DIR"
 ~w
 
 # Run pipeline
-~w
+~w~w
 
 # Cleanup (optional, uncomment to remove binaries after run)
 # ~w
-', [PipelineNameStr, PipelineNameStr, BuildCommands, PipelineCommand, CleanupCommands]).
+', [PipelineNameStr, PipelineNameStr, BuildCommands, PythonSetup, PipelineCommand, CleanupCommands]).
 
 %% generate_build_commands(+StageInfo, -Commands)
 %  Generate commands to build Go and Rust FFI stages.
@@ -927,7 +930,7 @@ runtime_to_command(rust_ffi_go, FileName, Cmd) :-
 runtime_to_command(rust_ffi_node, FileName, Cmd) :-
     format(string(Cmd), 'LD_LIBRARY_PATH="$SCRIPT_DIR:$LD_LIBRARY_PATH" node "$SCRIPT_DIR/~w"', [FileName]).
 runtime_to_command(python, FileName, Cmd) :-
-    format(string(Cmd), 'python3 "$SCRIPT_DIR/~w"', [FileName]).
+    format(string(Cmd), '"$_uw_py" "$SCRIPT_DIR/~w"', [FileName]).
 
 %% generate_cleanup_commands(+StageInfo, -Commands)
 %  Generate cleanup commands for Go and Rust FFI binaries.

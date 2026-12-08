@@ -10,6 +10,7 @@
 :- use_module(library(lists)).
 :- use_module('../core/template_system').
 :- use_module('../core/dynamic_source_compiler').
+:- use_module('../core/python_finder').
 
 %% Register this plugin on load
 :- initialization(
@@ -76,7 +77,8 @@ compile_source(Pred/Arity, Config, Options, BashCode) :-
     build_pipeline(Stages, Input, Output, PipelineCode),
     
     % Wrap in bash script
-    format(atom(BashCode), '#!/bin/bash~n~w~n', [PipelineCode]).
+    python_setup_for_command(PipelineCode, PythonSetup),
+    format(atom(BashCode), '#!/bin/bash~n~w~w~n', [PythonSetup, PipelineCode]).
 
 %% ============================================
 %% PIPELINE BUILDER
@@ -104,7 +106,7 @@ stage_command(stage(awk, Script, Args), Input, Command) :-
 
 stage_command(stage(python, Script, Args), _Input, Command) :-
     build_args(Args, python, ArgString),
-    format(atom(Command), 'python3 scripts/utils/~w ~w', [Script, ArgString]).
+    format(atom(Command), '"$_uw_py" scripts/utils/~w ~w', [Script, ArgString]).
 
 stage_command(stage(bash, Script, Args), Input, Command) :-
     build_args(Args, bash, ArgString),

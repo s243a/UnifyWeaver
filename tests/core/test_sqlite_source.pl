@@ -22,7 +22,7 @@ test(basic_query) :-
         % Write script
         Script = 'run_sqlite.sh',
         setup_call_cleanup(
-            open(Script, write, S),
+            open(Script, write, S, [newline(posix)]),
             write(S, BashCode),
             close(S)
         ),
@@ -61,7 +61,7 @@ test(parameter_query) :-
         
         Script = 'run_sqlite_params.sh',
         setup_call_cleanup(
-            open(Script, write, S),
+            open(Script, write, S, [newline(posix)]),
             write(S, BashCode),
             close(S)
         ),

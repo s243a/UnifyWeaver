@@ -10,6 +10,7 @@
 :- use_module(library(lists)).
 :- use_module('../core/template_system').
 :- use_module('../core/dynamic_source_compiler').
+:- use_module('../core/python_finder').
 
 %% Register this plugin on load
 :- initialization(
@@ -66,8 +67,9 @@ compile_source(Pred/Arity, Config, Options, BashCode) :-
     (   member(parameters(Params), AllOptions), Params \= []
     ->  % Use Python engine for safe binding
         generate_sqlite_python_code(DbFile, Query, Params, Format, PythonCode),
+        python_setup_bash(function, PythonSetup),
         render_named_template(sqlite_python_source,
-            [pred=PredStr, python_code=PythonCode],
+            [pred=PredStr, python_setup=PythonSetup, python_code=PythonCode],
             [source_order([file, generated])],
             BashCode)
     ;   % Use CLI engine (fast, no params)
@@ -167,7 +169,8 @@ template_system:template(sqlite_python_source, '#!/bin/bash
 # {{pred}} - SQLite source (Python wrapper)
 
 {{pred}}() {
-    python3 - "$@" <<''PYTHON''
+{{python_setup}}
+    "$_uw_py" - "$@" <<''PYTHON''
 {{python_code}}
 PYTHON
 }

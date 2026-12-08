@@ -27,6 +27,7 @@
 :- use_module(library(lists)).
 :- use_module('../core/template_system').
 :- use_module('../core/dynamic_source_compiler').
+:- use_module('../core/python_finder').
 
 % Allow non-contiguous clauses (generators are organized by target)
 :- discontiguous generate_wrapper_for_target_and_backend/11.
@@ -304,8 +305,10 @@ generate_wrapper_for_target_and_backend(
     ),
 
     % Render bash template
+    python_setup_bash(function, PythonSetup),
     render_named_template(semantic_bash_python_onnx, [
         pred=Pred,
+        python_setup=PythonSetup,
         python_code=PythonCode
     ], BashCode).
 
@@ -406,8 +409,10 @@ generate_wrapper_for_target_and_backend(
     ),
 
     % Wrap in PowerShell with embedded Python
+    python_setup_powershell(PythonSetup),
     render_named_template(semantic_powershell_python_onnx, [
         pred=Pred,
+        python_setup=PythonSetup,
         python_code=PythonCodeInner,
         vector_store=StorePath,
         threshold=Threshold,
@@ -795,7 +800,8 @@ template_system:template(semantic_bash_python_onnx,
         return 1
     fi
 
-    python3 - "$query" <<\'PYTHON_EOF\'
+{{python_setup}}
+    "$_uw_py" - "$query" <<\'PYTHON_EOF\'
 {{python_code}}
 PYTHON_EOF
 }
@@ -891,8 +897,9 @@ function {{pred}} {
 {{python_code}}
 "@
 
+{{python_setup}}
     # Run Python code with query argument
-    $pythonCode | python3 - $Query
+    $pythonCode | & $uwPy - $Query
 }
 
 function {{pred}}-Stream {

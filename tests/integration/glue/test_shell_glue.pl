@@ -162,7 +162,7 @@ test_pipeline_generation :-
     ),
     assert_contains(Pipeline1, '#!/bin/bash', 'Pipeline is bash script'),
     assert_contains(Pipeline1, 'awk -f "filter.awk"', 'Pipeline includes AWK'),
-    assert_contains(Pipeline1, 'python3 "analyze.py"', 'Pipeline includes Python'),
+    assert_contains(Pipeline1, '"$_uw_py" "analyze.py"', 'Pipeline includes Python'),
     assert_contains(Pipeline1, '|', 'Pipeline uses pipes'),
 
     % With input/output files
@@ -187,7 +187,7 @@ test_pipeline_generation :-
         Pipeline3
     ),
     assert_contains(Pipeline3, 'bash "extract.sh"', 'Pipeline includes Bash'),
-    assert_contains(Pipeline3, 'python3 "transform.py"', 'Pipeline step 2'),
+    assert_contains(Pipeline3, '"$_uw_py" "transform.py"', 'Pipeline step 2'),
     assert_contains(Pipeline3, 'awk -f "load.awk"', 'Pipeline step 3'),
 
     format('~n').

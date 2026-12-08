@@ -26,6 +26,7 @@
 ]).
 
 :- use_module(library(lists)).
+:- use_module('../core/python_finder').
 
 %% ============================================
 %% Writer Generation (Producer Side)
@@ -242,15 +243,16 @@ generate_pipeline_script(Steps, Options, Script) :-
     ;   OutputRedir = ''
     ),
     join_commands(Commands, PipelineCmd),
+    python_setup_for_command(PipelineCmd, PythonSetup),
     format(atom(Script),
 '#!/bin/bash
 # Generated UnifyWeaver Pipeline
 set -euo pipefail
 
-~w \\
+~w~w \\
     | ~w~w
 ',
-        [InputCmd, PipelineCmd, OutputRedir]).
+        [PythonSetup, InputCmd, PipelineCmd, OutputRedir]).
 
 %% steps_to_commands(+Steps, -Commands)
 %  Convert pipeline steps to shell commands.
@@ -266,7 +268,7 @@ steps_to_commands([step(_, Target, ScriptPath)|Rest], [Cmd|RestCmds]) :-
 target_to_command(awk, ScriptPath, Cmd) :-
     format(atom(Cmd), 'awk -f "~w"', [ScriptPath]).
 target_to_command(python, ScriptPath, Cmd) :-
-    format(atom(Cmd), 'python3 "~w"', [ScriptPath]).
+    format(atom(Cmd), '"$_uw_py" "~w"', [ScriptPath]).
 target_to_command(bash, ScriptPath, Cmd) :-
     format(atom(Cmd), 'bash "~w"', [ScriptPath]).
 target_to_command(go, ScriptPath, Cmd) :-
