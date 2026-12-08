@@ -387,22 +387,29 @@ test(cache_does_not_alias_pdl_layouts) :-
     mk_bundle_machine(8, 4, 3, 16, Decls0, S0),
     mk_bundle_machine_pdl(8, 4, 3, 16, 4, Decls1, Sp0),
     assertion(\+ cir_decl_wire(Decls0, pdl_top, _)),
-    assertion((cir_decl_wire(Decls1, pdl_top, _), true)),
+    assertion(cir_decl_wire(Decls1, pdl_top, _)),
     put_pair_code(11, 0, 22, 1, Op, A1, A2),
     install_code(S0, Op, A1, A2, S1),
     install_code(Sp0, Op, A1, A2, Sp1),
-    bundle_compile_cached(single, S1, Decls0, Comp0),
-    bundle_compile_cached(single, Sp1, Decls1, Comp1),
+    % cir_state_decls rebuilds decls from dict pairs (order may differ from
+    % the original Decls0/Decls1 terms), so leave the out-arg free.
+    bundle_compile_cached(single, S1, _, Comp0),
+    bundle_compile_cached(single, Sp1, _, Comp1),
     assertion(Comp0 \== Comp1),
     length(Comp0, L0),
     length(Comp1, L1),
     assertion(L1 > L0),   % PDL drain adds ops to the full step circuit
     % Re-lookup must stay layout-faithful (no cross-alias).
-    bundle_compile_cached(single, S1, Decls0, Comp0b),
-    bundle_compile_cached(single, Sp1, Decls1, Comp1b),
+    bundle_compile_cached(single, S1, _, Comp0b),
+    bundle_compile_cached(single, Sp1, _, Comp1b),
     assertion(Comp0 == Comp0b),
     assertion(Comp1 == Comp1b),
-    assertion(Comp0b \== Comp1b).
+    assertion(Comp0b \== Comp1b),
+    % Cache holds two distinct (Decls,Config) entries for Kind=single.
+    findall(D, wam_circuit_bundle:bundle_ops_cache(single, D, _, _), Ds),
+    sort(Ds, Unique),
+    length(Unique, NLayouts),
+    assertion(NLayouts =:= 2).
 
 % =====================================================================
 % Multi-pass driver integrity on a long straight-line program
