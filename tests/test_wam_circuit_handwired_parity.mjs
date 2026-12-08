@@ -41,7 +41,14 @@
  */
 
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, writeFileSync, readFileSync, rmSync } from 'node:fs';
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  writeFileSync,
+  readFileSync,
+  rmSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, dirname } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -55,6 +62,22 @@ const STEP_DUMP_PL = join(
   'tests',
   'wam_circuit_numpy_step_parity_dump.pl',
 );
+const M2BC_DUMP_PL = join(
+  REPO_ROOT,
+  'tests',
+  'wam_circuit_m2bc_parity_dump.pl',
+);
+const CACHE_ENV = 'WAM_CIRCUIT_FIXTURE_CACHE_DIR';
+const CACHE_FILES = {
+  m1: 'm1.jsonl',
+  m2a: 'm2a.jsonl',
+  m2bc: 'm2bc.jsonl',
+};
+const DUMP_SCRIPTS = {
+  m1: DUMP_PL,
+  m2a: STEP_DUMP_PL,
+  m2bc: M2BC_DUMP_PL,
+};
 const HANDWIRED = join(
   REPO_ROOT,
   'src',
@@ -92,9 +115,45 @@ function ok(name, cond, detail = '') {
   }
 }
 
-function dumpFixtures(dumpPl) {
+function parseJsonl(stdout, label) {
+  const cases = [];
+  for (const [lineNo, line] of stdout.split(/\r?\n/).entries()) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    try {
+      cases.push(JSON.parse(trimmed));
+    } catch (exc) {
+      throw new Error(
+        `bad JSON on ${label} line ${lineNo + 1}: ${exc}\n${trimmed.slice(0, 200)}`,
+      );
+    }
+  }
+  return cases;
+}
+
+function dumpFixtures(kindOrPath) {
+  // Prefer $WAM_CIRCUIT_FIXTURE_CACHE_DIR/<kind>.jsonl when present.
   // Write to a temp file — step circuits are multi-MB and exceed
   // spawnSync maxBuffer when captured as an in-memory string.
+  let kind = null;
+  let dumpPl = kindOrPath;
+  if (Object.prototype.hasOwnProperty.call(DUMP_SCRIPTS, kindOrPath)) {
+    kind = kindOrPath;
+    dumpPl = DUMP_SCRIPTS[kind];
+  }
+  const cacheRoot = (process.env[CACHE_ENV] || '').trim();
+  if (kind && cacheRoot) {
+    const cached = join(cacheRoot, CACHE_FILES[kind]);
+    if (existsSync(cached)) {
+      const stdout = readFileSync(cached, 'utf8');
+      const cases = parseJsonl(stdout, `cache:${cached}`);
+      if (cases.length === 0) {
+        throw new Error(`cached fixture file empty: ${cached}`);
+      }
+      return cases;
+    }
+  }
+
   const dir = mkdtempSync(join(tmpdir(), 'uw-cir-dump-'));
   const outPath = join(dir, 'fixtures.jsonl');
   try {
@@ -117,20 +176,13 @@ function dumpFixtures(dumpPl) {
       );
     }
     const stdout = readFileSync(outPath, 'utf8');
-    const cases = [];
-    for (const [lineNo, line] of stdout.split(/\r?\n/).entries()) {
-      const trimmed = line.trim();
-      if (!trimmed) continue;
-      try {
-        cases.push(JSON.parse(trimmed));
-      } catch (exc) {
-        throw new Error(
-          `bad JSON on dump line ${lineNo + 1}: ${exc}\n${trimmed.slice(0, 200)}`,
-        );
-      }
-    }
+    const cases = parseJsonl(stdout, `dump:${dumpPl}`);
     if (cases.length === 0) {
       throw new Error(`fixture dump produced no cases: ${dumpPl}`);
+    }
+    if (kind && cacheRoot) {
+      mkdirSync(cacheRoot, { recursive: true });
+      writeFileSync(join(cacheRoot, CACHE_FILES[kind]), stdout);
     }
     return cases;
   } finally {
@@ -552,8 +604,8 @@ async function testInputAndSlotAssignRegressions() {
 }
 
 async function testM1Parity() {
-  console.log('Dumping M1 fixtures via Prolog...');
-  const cases = dumpFixtures(DUMP_PL);
+  console.log('Loading M1 fixtures (cache or Prolog dump)...');
+  const cases = dumpFixtures('m1');
   ok('m1_fixture_count_ge_300', cases.length >= 300, `got ${cases.length}`);
   const names = cases.map((c) => c.name);
   ok(
@@ -642,10 +694,10 @@ async function testM1Parity() {
 }
 
 async function testM2aStepParity() {
-  console.log('Dumping M2a step fixtures via Prolog...');
+  console.log('Loading M2a step fixtures (cache or Prolog dump)...');
   let cases;
   try {
-    cases = dumpFixtures(STEP_DUMP_PL);
+    cases = dumpFixtures('m2a');
   } catch (e) {
     console.warn(`SKIP M2a step fixtures: ${e.message || e}`);
     return 0;
@@ -727,6 +779,137 @@ async function testM2aStepParity() {
   return cases.length;
 }
 
+async function testM2bcStepParity() {
+  console.log('Loading M2b/M2c step fixtures (cache or Prolog dump)...');
+  let cases;
+  try {
+    cases = dumpFixtures('m2bc');
+  } catch (e) {
+    console.warn(`SKIP M2b/M2c step fixtures: ${e.message || e}`);
+    return 0;
+  }
+  ok('m2bc_fixture_count_ge_40', cases.length >= 40, `got ${cases.length}`);
+  const names = cases.map((c) => c.name);
+  ok(
+    'm2bc_has_control',
+    names.some((n) => n.startsWith('ctrl_')),
+  );
+  ok(
+    'm2bc_has_compound',
+    names.some((n) => n.startsWith('cmp_')),
+  );
+  ok(
+    'm2bc_has_programs',
+    names.some((n) => n.startsWith('m2bc_prog_')),
+  );
+  ok(
+    'm2bc_has_pdl_top',
+    cases.some((c) => Number(c.state0?.wires?.pdl_top || 0) > 0),
+  );
+
+  // Spot-check evaluateCircuit + emit for a few deterministic fixtures.
+  const spot = [
+    'ctrl_allocate_then_proceed',
+    'cmp_pdl_tick_pdl_top_gt_0',
+    'm2bc_prog_wcc_alias',
+  ];
+  for (const name of spot) {
+    const c = cases.find((x) => x.name === name);
+    if (!c) {
+      ok(`m2bc_spot_${name}`, false, 'fixture missing');
+      continue;
+    }
+    const { final } = evaluateSteps(c);
+    ok(
+      `m2bc_eval_${name}`,
+      statesEqual(final, c.expected),
+      statesEqual(final, c.expected)
+        ? ''
+        : `actual=${JSON.stringify(final)} expected=${JSON.stringify(c.expected)}`,
+    );
+    const emitted = await runEmittedModule({
+      ...c,
+      // Emitter evaluates ops once; use expected_direct for halted, else
+      // final expected after max_steps via evaluateSteps above.
+    });
+    // Emitted module runs ops once (not the step loop). Compare against
+    // a single evaluateCircuit-style run of the compiled step ops.
+    const once = evaluateOpsFromState(c, c.state0);
+    ok(
+      `m2bc_emit_${name}`,
+      statesEqual(emitted, once),
+      statesEqual(emitted, once)
+        ? ''
+        : `emitted=${JSON.stringify(emitted)} once=${JSON.stringify(once)}`,
+    );
+  }
+
+  let mismatch = 0;
+  for (const c of cases) {
+    const { trace, final } = evaluateSteps(c);
+    const expTrace = c.expected_trace ?? [];
+    if (trace.length !== expTrace.length) {
+      mismatch += 1;
+      if (mismatch <= 3) {
+        ok(
+          `m2bc_trace_len_${c.name}`,
+          false,
+          `got ${trace.length} expected ${expTrace.length}`,
+        );
+      }
+      continue;
+    }
+    let bad = false;
+    for (let i = 0; i < trace.length; i++) {
+      if (!statesEqual(trace[i], expTrace[i])) {
+        bad = true;
+        if (mismatch < 3) {
+          ok(
+            `m2bc_trace_${c.name}[${i}]`,
+            false,
+            `actual=${JSON.stringify(trace[i])}\nexpected=${JSON.stringify(expTrace[i])}`,
+          );
+        }
+        break;
+      }
+    }
+    if (!statesEqual(final, c.expected)) {
+      bad = true;
+      if (mismatch < 3) {
+        ok(
+          `m2bc_final_${c.name}`,
+          false,
+          `actual=${JSON.stringify(final)}\nexpected=${JSON.stringify(c.expected)}`,
+        );
+      }
+    }
+    if (c.expected_direct) {
+      const direct = evaluateOpsFromState(c, c.state0);
+      if (!statesEqual(direct, c.expected_direct)) {
+        bad = true;
+        if (mismatch < 3) {
+          ok(
+            `m2bc_direct_${c.name}`,
+            false,
+            `actual=${JSON.stringify(direct)}\nexpected=${JSON.stringify(c.expected_direct)}`,
+          );
+        }
+      }
+    }
+    if (bad) mismatch += 1;
+  }
+  if (mismatch === 0) {
+    ok(`m2bc_all_step_fixtures_exact_parity (${cases.length})`, true);
+  } else if (mismatch > 3) {
+    ok(
+      'm2bc_all_step_fixtures_exact_parity',
+      false,
+      `${mismatch} mismatches (first few reported)`,
+    );
+  }
+  return cases.length;
+}
+
 async function main() {
   // Soft skip if node somehow missing (we're already in node).
   const require = createRequire(import.meta.url);
@@ -744,11 +927,12 @@ async function main() {
   const regressionCount = await testInputAndSlotAssignRegressions();
   const m1Count = await testM1Parity();
   const m2aCount = await testM2aStepParity();
+  const m2bcCount = await testM2bcStepParity();
 
   console.log(
     `\nSummary: ${passed} passed, ${failures} failed; ` +
       `M1 fixtures=${m1Count}, M2a step fixtures=${m2aCount}, ` +
-      `new regressions=${regressionCount}`,
+      `M2b/M2c fixtures=${m2bcCount}, new regressions=${regressionCount}`,
   );
   if (failures > 0) {
     process.exitCode = 1;
