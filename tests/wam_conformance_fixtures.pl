@@ -394,8 +394,8 @@ conformance_program(repeatvar, [user:csame/2, user:crepeat/1]).
 conformance_program(emptylist, [user:cnil_tail/2, user:cone/2]).
 % share_eq is only the four ==/2 identity checks (the *_ok `ok` queries).
 % sharevar is the ground `no` queries and the head-read queries. C++
-% ==/2 still ignores alias groups, so only share_eq is a ct_xfail; the
-% rest has to build and pass.
+% ==/2 now respects alias groups, and share_eq and branch_eq have no
+% expected failure on any backend.
 conformance_program(share_eq, [
     user:share_id/2,
     user:share_mk/1, user:share_mk_ok/1,
@@ -413,7 +413,8 @@ conformance_program(sharevar, [
 % branch_eq is the unbound ==/2 checks (two fresh variables must be the
 % same cell). branch_mk is everything else: ground clashes, the flat
 % q(W) arm, and A == a after that cell is bound to an atom. C++ ==/2
-% fails only the unbound checks, so only branch_eq is a ct_xfail.
+% now respects alias groups, and share_eq and branch_eq have no
+% expected failure on any backend.
 conformance_program(branch_eq, [
     user:branch_id/2, user:branch_pick/1,
     user:branch_mk/1, user:branch_mk_ok/1,
@@ -518,7 +519,9 @@ conformance_query(emptylist, 'cone/2',      [a, [a]],     true).
 conformance_query(emptylist, 'cone/2',      [a, [a,b]],   false).
 
 % share_eq — the four ==/2 identity checks. SWI-Prolog succeeds because
-% the two occurrences are one variable. C++ ==/2 does not (see ct_xfail).
+% the two occurrences are one variable. C++ ==/2 now respects alias
+% groups, and share_eq and branch_eq have no expected failure on any
+% backend.
 conformance_query(share_eq, 'share_mk_ok/1',   [ok],  true).
 conformance_query(share_eq, 'share_deep_ok/1', [ok],  true).
 conformance_query(share_eq, 'share_sib_ok/1',  [ok],  true).
@@ -526,7 +529,8 @@ conformance_query(share_eq, 'share_hd_ok/1',   [ok],  true).
 
 % sharevar — the ground negative queries and the head read. `no` is
 % false because the shared cell is `a`, not `b` (or the ground head
-% does not unify). These do not call the broken C++ ==/2 identity.
+% does not unify). C++ ==/2 now respects alias groups, and share_eq
+% and branch_eq have no expected failure on any backend.
 conformance_query(sharevar, 'share_mk_ok/1',   [no],  false).
 conformance_query(sharevar, 'share_deep_ok/1', [no],  false).
 conformance_query(sharevar, 'share_sib_ok/1',  [no],  false).
@@ -536,7 +540,8 @@ conformance_query(sharevar, 'share_hd_read/1', [no],  false).
 
 % branch_eq — unbound ==/2. SWI-Prolog succeeds because the nested
 % occurrences are one variable (and, after the join, the same variable
-% as A). C++ ==/2 does not (see ct_xfail).
+% as A). C++ ==/2 now respects alias groups, and share_eq and
+% branch_eq have no expected failure on any backend.
 conformance_query(branch_eq, 'branch_mk_ok/1',    [then_ok],  true).
 conformance_query(branch_eq, 'branch_or_ok/1',    [right_ok], true).
 conformance_query(branch_eq, 'branch_both_ok/1',  [then_ok],  true).
