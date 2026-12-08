@@ -41,6 +41,7 @@
 ]).
 
 :- use_module(library(lists)).
+:- use_module('../core/python_finder').
 
 :- discontiguous generate_cross_compile/4.
 
@@ -663,13 +664,14 @@ generate_native_pipeline(Steps, Options, Script) :-
         steps_to_pipeline_cmd(Steps, PipelineCmd)
     ),
 
+    python_setup_for_command(PipelineCmd, PythonSetup),
     format(atom(Script), '#!/bin/bash
 # Generated Native Pipeline
 set -euo pipefail
 
-~w \\
+~w~w \\
     | ~w~w
-', [InputCmd, PipelineCmd, OutputRedir]).
+', [PythonSetup, InputCmd, PipelineCmd, OutputRedir]).
 
 steps_to_pipeline_cmd([Step], Cmd) :-
     !,
@@ -687,7 +689,7 @@ step_to_cmd(step(_Name, rust, BinaryPath, _Opts), Cmd) :-
 step_to_cmd(step(_Name, awk, ScriptPath, _Opts), Cmd) :-
     format(atom(Cmd), 'awk -f "~w"', [ScriptPath]).
 step_to_cmd(step(_Name, python, ScriptPath, _Opts), Cmd) :-
-    format(atom(Cmd), 'python3 "~w"', [ScriptPath]).
+    format(atom(Cmd), '"$_uw_py" "~w"', [ScriptPath]).
 step_to_cmd(step(_Name, bash, ScriptPath, _Opts), Cmd) :-
     format(atom(Cmd), 'bash "~w"', [ScriptPath]).
 
@@ -698,7 +700,13 @@ generate_parallel_pipeline(Steps, Cmd) :-
 
 step_to_parallel_cmd(step(_Name, Target, Path, Opts), Cmd) :-
     option_or_default(workers(N), Opts, 4),
-    step_to_cmd(step(_, Target, Path, []), BaseCmd),
+    step_to_cmd(step(_, Target, Path, []), BaseCmd0),
+    % GNU parallel re-parses its command, so quote Python commands to keep
+    % "$_uw_py" unexpanded until then; it may be a path with backslashes.
+    (   Target == python
+    ->  format(atom(BaseCmd), '\'~w\'', [BaseCmd0])
+    ;   BaseCmd = BaseCmd0
+    ),
     format(atom(Cmd), 'parallel --pipe -k -j~w ~w', [N, BaseCmd]).
 
 %% ============================================
