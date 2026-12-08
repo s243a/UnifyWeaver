@@ -88,6 +88,8 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_step.pl
           swipl -q -g run_tests -t halt tests/test_wam_circuit_control.pl
           swipl -q -g run_tests -t halt tests/test_wam_circuit_compound.pl
+          # A15 Slice 1: guarded k=2 put_constant bundle (standalone module).
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_bundle.pl
           # Dump M1 / M2a / M2b+M2c JSONL fixtures once so NumPy, Handwired JS,
           # and JAX do not each re-spawn swipl for the same dumps.
           export WAM_CIRCUIT_FIXTURE_CACHE_DIR="${RUNNER_TEMP:-/tmp}/wam_circuit_fixtures"
