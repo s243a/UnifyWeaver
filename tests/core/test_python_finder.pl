@@ -127,7 +127,39 @@ test(function_survives_export, Out-St == "a/python3"-exit(0)) :-
                      'export -f f', '"$BASH" -c f'], Parts),
     run_bash(Parts, Out, St).
 
-test(path_spaces_are_kept, Path == 'C:\\Two  Spaces\\python.exe') :-
+windows_powershell(Exe) :-
+    current_prolog_flag(windows, true),
+    member(Name, [powershell, pwsh]),
+    absolute_file_name(path(Name), Exe,
+                       [extensions([exe]), access(exist), file_errors(fail)]).
+
+% Printing 3 is not enough: the probe must also exit 0.
+test(powershell_checks_exit_code,
+     [forall(windows_powershell(Exe)), Out-St == "python.cmd"-exit(0)]) :-
+    python_setup_powershell(Setup),
+    atomic_list_concat(
+        [ '$d = Join-Path ([IO.Path]::GetTempPath()) ([guid]::NewGuid())',
+          '$null = New-Item -ItemType Directory $d',
+          'try {',
+          'Set-Content "$d/python3.cmd" "@echo 3", "@exit /b 9"',
+          'Set-Content "$d/python.cmd" "@echo 3", "@exit /b 0"',
+          '$env:PATH = $d',
+          Setup,
+          'Split-Path -Leaf $uwPy',
+          '} finally { Remove-Item -Recurse -Force $d }',
+          'exit 0' ], '\n', Script),
+    tmp_file_stream(utf8, File, Stream),
+    format(Stream, '~w~n', [Script]),
+    close(Stream),
+    format(atom(Command), 'Get-Content -Raw -LiteralPath ''~w'' | Invoke-Expression', [File]),
+    process_create(Exe, ['-NoProfile', '-Command', Command],
+                   [stdin(null), stdout(pipe(Pipe)), stderr(null), process(Pid)]),
+    read_string(Pipe, _, Raw),
+    close(Pipe),
+    process_wait(Pid, St),
+    split_string(Raw, "", "\r\n", [Out]).
+
+test(path_spaces_are_kept,Path == 'C:\\Two  Spaces\\python.exe') :-
     python_finder:strip_line_ending("C:\\Two  Spaces\\python.exe\r\n", Path).
 
 test(find_python3_returns_existing_file, [condition(find_python3(_))]) :-

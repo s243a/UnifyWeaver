@@ -99,7 +99,7 @@ python_setup_powershell('    $uwPy = $null
         $candArgs = @(if ($cand.Name -in "py", "py.exe") { "-3" })
         try {
             $major = & $cand.Source @candArgs -c "import sys; print(sys.version_info[0])" 2>$null | Select-Object -Last 1
-            if ("$major" -eq "3") { $uwPy = $cand.Source; $uwPyArgs = $candArgs; break }
+            if ($LASTEXITCODE -eq 0 -and "$major" -eq "3") { $uwPy = $cand.Source; $uwPyArgs = $candArgs; break }
         } catch { }
     }
     if (-not $uwPy) { throw "No working Python 3 found (tried python3, python, py -3)" }
