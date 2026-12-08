@@ -700,12 +700,12 @@ generate_parallel_pipeline(Steps, Cmd) :-
 
 step_to_parallel_cmd(step(_Name, Target, Path, Opts), Cmd) :-
     option_or_default(workers(N), Opts, 4),
-    step_to_cmd(step(_, Target, Path, []), BaseCmd0),
-    % GNU parallel re-parses its command, so quote Python commands to keep
-    % "$_uw_py" unexpanded until then; it may be a path with backslashes.
+    % GNU parallel evaluates its arguments again in a second shell.  For
+    % Python, leave "$_uw_py" for that shell to expand, and expand the script
+    % path in this one (as in a plain pipeline) with %q protecting the result.
     (   Target == python
-    ->  format(atom(BaseCmd), '\'~w\'', [BaseCmd0])
-    ;   BaseCmd = BaseCmd0
+    ->  format(atom(BaseCmd), '\'"$_uw_py"\' "$(printf %q "~w")"', [Path])
+    ;   step_to_cmd(step(_, Target, Path, []), BaseCmd)
     ),
     format(atom(Cmd), 'parallel --pipe -k -j~w ~w', [N, BaseCmd]).
 

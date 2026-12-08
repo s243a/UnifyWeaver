@@ -156,7 +156,12 @@ detect_available_engine(Engine) :-
     ).
     
 %% check_lxml_available
-%  Check if lxml is available.
+%  Check if lxml is available.  The first clause searches the same way as the
+%  generated script; the rest covers Pythons outside this process's PATH.
+check_lxml_available :-
+    lxml_check(Check),
+    find_python3(Check, _),
+    !.
 check_lxml_available :-
     python_lxml_candidates(Candidates),
     member(Exec-Args, Candidates),
@@ -166,17 +171,19 @@ check_lxml_available :-
     format('lxml check failed using all configured interpreters.~n', []),
     fail.
 
+%% lxml_check(-Statement)
+%  What a Python must be able to run to execute the iterparse engine's code.
+lxml_check('from lxml import etree').
+
 python_lxml_candidates([
-    path(python3)-['-c', 'import lxml'],
-    path(python)-['-c', 'import lxml'],
-    path(py)-['-3', '-c', 'import lxml'],
-    '/usr/bin/python3'-['-c', 'import lxml'],
-    '/bin/python3'-['-c', 'import lxml'],
-    path(wsl)-['python3', '-c', 'import lxml'],
-    'C:\\Windows\\System32\\wsl.exe'-['python3', '-c', 'import lxml'],
-    '/mnt/c/Windows/System32/wsl.exe'-['python3', '-c', 'import lxml'],
-    '/c/Windows/System32/wsl.exe'-['python3', '-c', 'import lxml']
-]).
+    '/usr/bin/python3'-['-c', Check],
+    '/bin/python3'-['-c', Check],
+    path(wsl)-['python3', '-c', Check],
+    'C:\\Windows\\System32\\wsl.exe'-['python3', '-c', Check],
+    '/mnt/c/Windows/System32/wsl.exe'-['python3', '-c', Check],
+    '/c/Windows/System32/wsl.exe'-['python3', '-c', Check]
+]) :-
+    lxml_check(Check).
 
 python_lxml_check(Exec, Args) :-
     catch(
@@ -761,7 +768,8 @@ compile_element_extraction(Pred/Arity, File, Tags, AllOptions, BashCode) :-
         Engine == iterparse
     ->  generate_lxml_python_code(File, Tags, AllOptions, PythonCode),
         atom_string(Pred, PredStr),
-        python_setup_bash(function, PythonSetup),
+        lxml_check(LxmlCheck),
+        python_setup_bash(function, LxmlCheck, PythonSetup),
         render_named_template(xml_iterparse_source,
             [pred=PredStr, python_setup=PythonSetup, python_code=PythonCode],
             [source_order([file, generated])],

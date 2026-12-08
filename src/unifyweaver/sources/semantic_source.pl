@@ -899,7 +899,7 @@ function {{pred}} {
 
 {{python_setup}}
     # Run Python code with query argument
-    $pythonCode | & $uwPy - $Query
+    $pythonCode | & $uwPy @uwPyArgs - $Query
 }
 
 function {{pred}}-Stream {
