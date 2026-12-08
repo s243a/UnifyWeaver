@@ -16,9 +16,12 @@
     bundle_k2_put_constant_guard/2,   % +State0, +Budget
     bundle_run_pass/5,                % +State0, +Budget, -State, -Status, -Info
     cir_lower_bundle_k2_put_constant/3, % +Config, +CodeLen, -Ops
+    cir_lower_specialized_put_constant/3, % +Config, +CodeLen, -Ops
     cir_lower_serial_two_step/3,      % +Config, +CodeLen, -Ops
     bundle_eval_parallel/3,           % +State0, -State, -Status
+    bundle_eval_spec_single/3,        % +State0, -State, -Status
     bundle_eval_serial_two/3,         % +State0, -State, -Status
+    specialized_put_constant_guard/1, % +State0
     bundle_circuit_metrics/4,         % +Decls, +Ops, -OpCount, -Depth
     bundle_compile_cached/4           % +Kind, +State0, -Decls, -Compiled
 ]).
@@ -47,6 +50,7 @@ bundle_k2_put_constant_guard(State0, Budget) :-
     ;   true
     ),
     cir_get_wire(State0, p, P),
+    P >= 0,
     cir_get_table(State0, code_op, CodeOp),
     length(CodeOp, CodeLen),
     P1 is P + 1,
@@ -60,12 +64,46 @@ bundle_k2_put_constant_guard(State0, Budget) :-
     nth0(P, CodeA2, Ai0),
     nth0(P1, CodeA2, Ai1),
     Ai0 =\= Ai1,
+    cir_decl_table(Decls, reg_tag, ACount, _),
     cir_reg_x_base(XBase),
-    Ai0 >= 0, Ai0 < XBase,
-    Ai1 >= 0, Ai1 < XBase,
+    % A-bank only, and in-range for the declared A-register file size
+    % (ACount may be < XBase, so XBase alone is not enough).
+    Ai0 >= 0, Ai0 < ACount, Ai0 < XBase,
+    Ai1 >= 0, Ai1 < ACount, Ai1 < XBase,
     cir_get_wire(State0, heap_top, HT),
+    HT >= 0,
     cir_decl_table(Decls, heap_tag, H, _),
     HT + 2 =< H.
+
+%% specialized_put_constant_guard(+State0) is semidet.
+%  One current put_constant to an in-range A register with heap capacity.
+specialized_put_constant_guard(State0) :-
+    cir_get_wire(State0, fail, Fail), Fail =:= 0,
+    cir_get_wire(State0, incomplete, Inc), Inc =:= 0,
+    cir_get_wire(State0, done, Done), Done =:= 0,
+    cir_state_decls(State0, Decls),
+    (   cir_decl_wire(Decls, pdl_top, _)
+    ->  cir_get_wire(State0, pdl_top, PdlTop),
+        PdlTop =:= 0
+    ;   true
+    ),
+    cir_get_wire(State0, p, P),
+    P >= 0,
+    cir_get_table(State0, code_op, CodeOp),
+    length(CodeOp, CodeLen),
+    P < CodeLen,
+    nth0(P, CodeOp, Op),
+    cir_op_put_constant(OPC),
+    Op =:= OPC,
+    cir_get_table(State0, code_a2, CodeA2),
+    nth0(P, CodeA2, Ai),
+    cir_decl_table(Decls, reg_tag, ACount, _),
+    cir_reg_x_base(XBase),
+    Ai >= 0, Ai < ACount, Ai < XBase,
+    cir_get_wire(State0, heap_top, HT),
+    HT >= 0,
+    cir_decl_table(Decls, heap_tag, H, _),
+    HT + 1 =< H.
 
 % ---------------------------------------------------------------------------
 % Pass driver
@@ -139,6 +177,37 @@ cir_lower_bundle_k2_put_constant(Config0, CodeLen, Ops) :-
         affine(p, 0, [1 * PNext])
     ].
 
+%% cir_lower_specialized_put_constant(+Config, +CodeLen, -Ops) is det.
+%  One put_constant at P: heap[HT]=CON(C), A=REF(HT), HT+=1, P+=1.
+%  Isolates specialization savings from k=2 bundling in benchmarks.
+cir_lower_specialized_put_constant(Config0, CodeLen, Ops) :-
+    must_be(positive_integer, CodeLen),
+    put_dict(code_len, Config0, CodeLen, Config1),
+    cir_config_with_control(Config1, _Config),
+    gensym(spc_, Pref),
+    atom_concat(Pref, '_ht', HT),
+    atom_concat(Pref, '_p0', P0),
+    atom_concat(Pref, '_c', C),
+    atom_concat(Pref, '_ai', Ai),
+    atom_concat(Pref, '_sai', SAi),
+    atom_concat(Pref, '_pnext', PNext),
+    cir_tag_ref(REF),
+    cir_tag_con(CON),
+    Ops = [
+        affine(HT, 0, [1 * heap_top]),
+        affine(P0, 0, [1 * p]),
+        index_read(C, code_a1, P0),
+        index_read(Ai, code_a2, P0),
+        table_write(heap_tag, HT, CON, 1),
+        table_write(heap_val, HT, C, 1),
+        select(SAi, 1, Ai, 0),
+        table_write(reg_tag, SAi, REF, 1),
+        table_write(reg_val, SAi, HT, 1),
+        affine(heap_top, 1, [1 * HT]),
+        affine(PNext, 1, [1 * P0]),
+        affine(p, 0, [1 * PNext])
+    ].
+
 %% cir_lower_serial_two_step(+Config, +CodeLen, -Ops) is det.
 %  Two single-step lowerings concatenated (true serial depth inside one pass).
 cir_lower_serial_two_step(Config, CodeLen, Ops) :-
@@ -152,6 +221,11 @@ cir_lower_serial_two_step(Config, CodeLen, Ops) :-
 
 bundle_eval_parallel(State0, State, Status) :-
     bundle_compile_cached(parallel, State0, Decls, Compiled),
+    cir_eval_compiled(Decls, Compiled, State0, State),
+    cir_get_status(State, Status).
+
+bundle_eval_spec_single(State0, State, Status) :-
+    bundle_compile_cached(spec_single, State0, Decls, Compiled),
     cir_eval_compiled(Decls, Compiled, State0, State),
     cir_get_status(State, Status).
 
@@ -173,6 +247,8 @@ bundle_compile_cached(Kind, State0, Decls, Compiled) :-
     ;   Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: R},
         (   Kind == parallel
         ->  cir_lower_bundle_k2_put_constant(Config, CodeLen, Ops)
+        ;   Kind == spec_single
+        ->  cir_lower_specialized_put_constant(Config, CodeLen, Ops)
         ;   Kind == serial2
         ->  cir_lower_serial_two_step(Config, CodeLen, Ops)
         ;   Kind == single

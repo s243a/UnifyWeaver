@@ -135,6 +135,12 @@ expect_fallback_parity(State0, Budget) :-
     assertion(BundSt == RefSt),
     assertion(states_equal_all(BundS, RefS)).
 
+%% Bypass cir_set_wire grid checks so tests can inject negative P/HT.
+force_wire(State0, Name, Value, State) :-
+    Wires0 = State0.wires,
+    put_dict(Name, Wires0, Value, Wires),
+    State = State0.put(wires, Wires).
+
 :- begin_tests(wam_circuit_bundle).
 
 % =====================================================================
@@ -330,6 +336,48 @@ test(negative_mixed_opcodes) :-
     expect_fallback_parity(S1, 8).
 
 % =====================================================================
+% Guard lower-bound / ACount regressions
+% =====================================================================
+
+test(guard_rejects_negative_p) :-
+    mk_bundle_machine(8, 4, 3, 16, _D, S0),
+    put_pair_code(11, 0, 22, 1, Op, A1, A2),
+    install_code(S0, Op, A1, A2, S1),
+    force_wire(S1, p, -1, S2),
+    assertion(\+ bundle_k2_put_constant_guard(S2, 8)),
+    % Fallback must not raise; OOR P path stays exact vs ref.
+    expect_fallback_parity(S2, 8).
+
+test(guard_rejects_negative_heap_top) :-
+    mk_bundle_machine(8, 4, 3, 16, _D, S0),
+    put_pair_code(11, 0, 22, 1, Op, A1, A2),
+    install_code(S0, Op, A1, A2, S1),
+    force_wire(S1, heap_top, -1, S2),
+    % Without HT>=0, HT+2=<H would spuriously pass for HT=-1.
+    % ref_wam_step itself fails on negative HT (not incomplete), so we only
+    % require the guard to refuse bundling — never commit a parallel write.
+    assertion(\+ bundle_k2_put_constant_guard(S2, 8)).
+
+test(guard_rejects_a_index_ge_acount) :-
+    % ACount=4 < XBase=128: Ai=5 is an A-encoding that is still OOR for reg_tag.
+    mk_bundle_machine(8, 4, 3, 16, Decls, S0),
+    cir_decl_table(Decls, reg_tag, ACount, _),
+    assertion(ACount =:= 4),
+    cir_reg_x_base(XBase),
+    assertion(5 < XBase),
+    put_pair_code(11, 0, 22, 5, Op, A1, A2),
+    install_code(S0, Op, A1, A2, S1),
+    assertion(\+ bundle_k2_put_constant_guard(S1, 8)),
+    expect_fallback_parity(S1, 8).
+
+test(guard_rejects_both_a_indices_ge_acount) :-
+    mk_bundle_machine(8, 4, 3, 16, _D, S0),
+    put_pair_code(11, 5, 22, 6, Op, A1, A2),
+    install_code(S0, Op, A1, A2, S1),
+    assertion(\+ bundle_k2_put_constant_guard(S1, 8)),
+    expect_fallback_parity(S1, 8).
+
+% =====================================================================
 % Multi-pass driver integrity on a long straight-line program
 % =====================================================================
 
@@ -392,21 +440,25 @@ run_ref_until_halt(State0, Budget, State) :-
 :- end_tests(wam_circuit_bundle).
 
 % =====================================================================
-% 3-way benchmark (single-step vs serial-2 vs parallel k=2)
+% Fair benchmark: full single vs specialized single vs parallel k=2
+% (+ serial2 for completeness). Reports effective ops/depth including
+% fallbacks (important for mixed programs).
 % =====================================================================
 
 :- multifile user:file_search_path/2.
 
 run_bundle_benchmark :-
-    format('~n=== A15 Slice 1: 3-way bundle benchmark ===~n', []),
+    format('~n=== A15 Slice 1: fair bundle benchmark ===~n', []),
     bench_program(straight, Straight),
     bench_program(mixed, Mixed),
-    format('~n| Program | Mode | Wall ms | Op count | SSA depth | Avg steps/pass | Passes |~n', []),
-    format('|---|---|---:|---:|---:|---:|---:|~n', []),
+    format('~n| Program | Mode | Wall ms | Static ops | Static depth | Eff ops/pass | Eff depth/pass | Avg steps/pass | Passes |~n', []),
+    format('|---|---|---:|---:|---:|---:|---:|---:|---:|~n', []),
     maplist(bench_one_program, [Straight, Mixed]),
-    format('~nNotes: Op count/SSA depth are for one circuit pass lowering (specialized~n', []),
-    format('parallel put_constant pair vs full step mux / 2x serial step).~n', []),
-    format('Avg steps/pass is measured reference ticks committed per circuit invocation.~n', []).
+    format('~nNotes:~n', []),
+    format('- Static ops/depth: the preferred circuit for that mode.~n', []),
+    format('- Eff ops/depth: average over circuits actually executed (includes~n', []),
+    format('  full-step fallbacks). Separates specialization (~~450 ops) from~n', []),
+    format('  parallel k=2 bundling (~~900 ops, ~~2 steps/pass).~n', []).
 
 bench_program(straight, prog{name:straight_put_constant, state:S, code_len:CodeLen, n_instr:N}) :-
     % Sized for interactive wall-time measurement of the Prolog IR evaluator.
@@ -455,7 +507,7 @@ bench_program(mixed, prog{name:mixed_put_get, state:S, code_len:CodeLen, n_instr
     install_code(S0, Op, A1, A2, S).
 
 bench_one_program(Prog) :-
-    MemberModes = [single, serial2, parallel],
+    MemberModes = [single, spec_single, parallel, serial2],
     maplist(bench_mode(Prog), MemberModes).
 
 bench_mode(Prog, Mode) :-
@@ -467,80 +519,106 @@ bench_mode(Prog, Mode) :-
     CodeLen = Prog.code_len,
     (   get_dict(deref_k, State0, K0) -> K = K0 ; K = 8 ),
     Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: R},
-    (   Mode == single
-    ->  cir_lower_step(Config, CodeLen, Ops),
-        Runner = run_single_loop
-    ;   Mode == serial2
-    ->  cir_lower_serial_two_step(Config, CodeLen, Ops),
-        Runner = run_serial_loop
-    ;   Mode == parallel
-    ->  cir_lower_bundle_k2_put_constant(Config, CodeLen, Ops),
-        Runner = run_parallel_loop
-    ),
+    lower_for_mode(Mode, Config, CodeLen, Ops),
+    bundle_circuit_metrics(Decls, Ops, StaticOps, StaticDepth),
+    % Precompute metrics for every circuit a runner may invoke.
+    cir_lower_step(Config, CodeLen, OpsFull),
+    cir_lower_specialized_put_constant(Config, CodeLen, OpsSpec),
+    cir_lower_bundle_k2_put_constant(Config, CodeLen, OpsPar),
+    cir_lower_serial_two_step(Config, CodeLen, OpsSer),
+    bundle_circuit_metrics(Decls, OpsFull, OpFull, DFull),
+    bundle_circuit_metrics(Decls, OpsSpec, OpSpec, DSpec),
+    bundle_circuit_metrics(Decls, OpsPar, OpPar, DPar),
+    bundle_circuit_metrics(Decls, OpsSer, OpSer, DSer),
+    Metrics = metrics{
+        single: ops_depth(OpFull, DFull),
+        spec_single: ops_depth(OpSpec, DSpec),
+        parallel: ops_depth(OpPar, DPar),
+        serial2: ops_depth(OpSer, DSer)
+    },
     format(user_error, '  measuring ~w / ~w ...~n', [Name, Mode]),
-    bundle_circuit_metrics(Decls, Ops, OpCount, Depth),
-    % Warmup compile/cache
     Budget is CodeLen + 4,
-    call(Runner, State0, Budget, _, _, _),
+    Runner = run_mode_loop(Mode, Metrics),
+    call(Runner, State0, Budget, _, _, _, _, _),
     NIters = 10,
     get_time(T0),
-    aggregate_wall(NIters, Runner, State0, Budget, Passes, Steps),
+    aggregate_wall(NIters, Runner, State0, Budget, Passes, Steps, EffOpsSum, EffDepthSum),
     get_time(T1),
     WallMs is (T1 - T0) * 1000.0 / NIters,
-    (   Passes =:= 0 -> AvgSteps = 0
-    ;   AvgSteps is Steps / Passes
+    (   Passes =:= 0
+    ->  AvgSteps = 0, EffOps = 0, EffDepth = 0
+    ;   AvgSteps is Steps / Passes,
+        EffOps is EffOpsSum / Passes,
+        EffDepth is EffDepthSum / Passes
     ),
-    format('| ~w | ~w | ~2f | ~d | ~d | ~2f | ~d |~n',
-           [Name, Mode, WallMs, OpCount, Depth, AvgSteps, Passes]).
+    format('| ~w | ~w | ~2f | ~d | ~d | ~2f | ~2f | ~2f | ~d |~n',
+           [Name, Mode, WallMs, StaticOps, StaticDepth, EffOps, EffDepth, AvgSteps, Passes]).
 
-aggregate_wall(0, _, _, _, 0, 0) :- !.
-aggregate_wall(N, Runner, State0, Budget, Passes, Steps) :-
-    call(Runner, State0, Budget, _Final, PassesThis, StepsThis),
+lower_for_mode(single, Config, CodeLen, Ops) :-
+    cir_lower_step(Config, CodeLen, Ops).
+lower_for_mode(spec_single, Config, CodeLen, Ops) :-
+    cir_lower_specialized_put_constant(Config, CodeLen, Ops).
+lower_for_mode(parallel, Config, CodeLen, Ops) :-
+    cir_lower_bundle_k2_put_constant(Config, CodeLen, Ops).
+lower_for_mode(serial2, Config, CodeLen, Ops) :-
+    cir_lower_serial_two_step(Config, CodeLen, Ops).
+
+aggregate_wall(0, _, _, _, 0, 0, 0, 0) :- !.
+aggregate_wall(N, Runner, State0, Budget, Passes, Steps, EffOps, EffDepth) :-
+    call(Runner, State0, Budget, _Final, PassesThis, StepsThis, EffOpsThis, EffDepthThis),
     N1 is N - 1,
-    aggregate_wall(N1, Runner, State0, Budget, _PassesRest, _StepsRest),
+    aggregate_wall(N1, Runner, State0, Budget, _, _, _, _),
     Passes = PassesThis,
-    Steps = StepsThis.
+    Steps = StepsThis,
+    EffOps = EffOpsThis,
+    EffDepth = EffDepthThis.
 
-%% Repeated single-step circuit until halt/budget.
-%% Runner(-State0, +Budget, -State, -Passes, -StepsCommitted).
-run_single_loop(State0, Budget, State, Passes, Steps) :-
-    bundle_compile_cached(single, State0, Decls, Compiled),
-    run_compiled_loop(Decls, Compiled, State0, Budget, 1, State, 0, Passes, 0, Steps).
+%% Runner API:
+%%   run_mode_loop(Mode, Metrics, State0, Budget, State, Passes, Steps, EffOps, EffDepth)
+run_mode_loop(Mode, Metrics, State0, Budget, State, Passes, Steps, EffOps, EffDepth) :-
+    run_budgeted(State0, Budget, Mode, Metrics, State, 0, Passes, 0, Steps, 0, EffOps, 0, EffDepth).
 
-run_serial_loop(State0, Budget, State, Passes, Steps) :-
-    run_budgeted(State0, Budget, serial2, State, 0, Passes, 0, Steps).
+run_budgeted(State0, Budget, _Mode, _Metrics, State, P0, P0, S0, S0, O0, O0, D0, D0) :-
+    (Budget =< 0 ; halted(State0)), !,
+    State = State0.
+run_budgeted(State0, Budget, Mode, Metrics, State, P0, Passes, S0, Steps, O0, EffOps, D0, EffDepth) :-
+    choose_circuit(Mode, State0, Budget, UsedKind, Spent),
+    eval_kind(UsedKind, State0, State1),
+    Metrics.get(UsedKind) = ops_depth(OpC, Dep),
+    Left is Budget - Spent,
+    P1 is P0 + 1,
+    S1 is S0 + Spent,
+    O1 is O0 + OpC,
+    D1 is D0 + Dep,
+    run_budgeted(State1, Left, Mode, Metrics, State, P1, Passes, S1, Steps, O1, EffOps, D1, EffDepth).
 
-run_parallel_loop(State0, Budget, State, Passes, Steps) :-
-    run_budgeted(State0, Budget, parallel, State, 0, Passes, 0, Steps).
-
-run_budgeted(State0, Budget, Kind, State, Passes0, Passes, Steps0, Steps) :-
-    (   Budget =< 0
-    ->  State = State0, Passes = Passes0, Steps = Steps0
-    ;   cir_get_wire(State0, done, Done),
-        cir_get_wire(State0, fail, Fail),
-        cir_get_wire(State0, incomplete, Inc),
-        (   (Done =:= 1 ; Fail =:= 1 ; Inc =:= 1)
-        ->  State = State0, Passes = Passes0, Steps = Steps0
-        ;   (   Kind == parallel,
-                bundle_k2_put_constant_guard(State0, Budget)
-            ->  bundle_eval_parallel(State0, State1, _),
-                Spent = 2
-            ;   Kind == serial2,
-                Budget >= 2,
-                % Serial unroll only when live and not PDL; else 1-step.
-                serial_two_safe(State0)
-            ->  bundle_eval_serial_two(State0, State1, _),
-                Spent = 2
-            ;   bundle_compile_cached(single, State0, Decls, Compiled),
-                cir_eval_compiled(Decls, Compiled, State0, State1),
-                Spent = 1
-            ),
-            Left is Budget - Spent,
-            Passes1 is Passes0 + 1,
-            Steps1 is Steps0 + Spent,
-            run_budgeted(State1, Left, Kind, State, Passes1, Passes, Steps1, Steps)
-        )
+choose_circuit(single, _State0, _Budget, single, 1) :- !.
+choose_circuit(parallel, State0, Budget, Kind, Spent) :- !,
+    (   bundle_k2_put_constant_guard(State0, Budget)
+    ->  Kind = parallel, Spent = 2
+    ;   Kind = single, Spent = 1
     ).
+choose_circuit(spec_single, State0, _Budget, Kind, 1) :- !,
+    (   specialized_put_constant_guard(State0)
+    ->  Kind = spec_single
+    ;   Kind = single
+    ).
+choose_circuit(serial2, State0, Budget, Kind, Spent) :- !,
+    (   Budget >= 2,
+        serial_two_safe(State0)
+    ->  Kind = serial2, Spent = 2
+    ;   Kind = single, Spent = 1
+    ).
+
+eval_kind(single, State0, State) :-
+    bundle_compile_cached(single, State0, Decls, Compiled),
+    cir_eval_compiled(Decls, Compiled, State0, State).
+eval_kind(spec_single, State0, State) :-
+    bundle_eval_spec_single(State0, State, _).
+eval_kind(parallel, State0, State) :-
+    bundle_eval_parallel(State0, State, _).
+eval_kind(serial2, State0, State) :-
+    bundle_eval_serial_two(State0, State, _).
 
 serial_two_safe(State0) :-
     cir_get_wire(State0, fail, 0),
@@ -552,20 +630,11 @@ serial_two_safe(State0) :-
     ;   true
     ),
     cir_get_wire(State0, p, P),
+    P >= 0,
     cir_get_table(State0, code_op, CodeOp),
     length(CodeOp, CodeLen),
     P1 is P + 1,
     P1 < CodeLen.
-
-run_compiled_loop(_Decls, _Compiled, State0, Budget, _StepCost, State, P0, P0, S0, S0) :-
-    (Budget =< 0 ; halted(State0)), !,
-    State = State0.
-run_compiled_loop(Decls, Compiled, State0, Budget, StepCost, State, P0, Passes, S0, Steps) :-
-    cir_eval_compiled(Decls, Compiled, State0, State1),
-    Left is Budget - StepCost,
-    P1 is P0 + 1,
-    S1 is S0 + StepCost,
-    run_compiled_loop(Decls, Compiled, State1, Left, StepCost, State, P1, Passes, S1, Steps).
 
 halted(State) :-
     cir_get_wire(State, done, Done),
