@@ -377,6 +377,14 @@ user:rb_c(Z) :-
 user:rb_c_ok(x) :-
     user:rb_c(Z), Z = else.
 
+% --- NaN identity under ==/2 ---
+% SWI-Prolog with the flags init.pl leaves in place (iso=false,
+% float_undefined=error) accepts `X is nan` and answers true for
+% `X == X`. ==/2 is standard-order identity: compareStandard with eq
+% compares float words by equalIndirect, so a NaN matches its own bits.
+:- dynamic user:cnan_ident/1.
+user:cnan_ident(ok) :- X is nan, X == X.
+
 % ============================================================
 % Fixture registry
 % ============================================================
@@ -437,6 +445,7 @@ conformance_program(redo_frame, [
     user:rb_b/1, user:rb_b_ok/1,
     user:rb_c/1, user:rb_c_ok/1
 ]).
+conformance_program(nan_ident, [user:cnan_ident/1]).
 
 % member/2 — the regression that motivated the harness; the preferred
 % cheap everyday case (set operation, first-arg indexing, backtracking).
@@ -566,3 +575,6 @@ conformance_query(branch_mk, 'branch_join_ok/1',  [else_no],  false).
 conformance_query(redo_frame, 'rb_a_ok/1', [x], true).
 conformance_query(redo_frame, 'rb_b_ok/1', [x], true).
 conformance_query(redo_frame, 'rb_c_ok/1', [x], true).
+
+% nan_ident — `X is nan, X == X` is true in SWI-Prolog.
+conformance_query(nan_ident, 'cnan_ident/1', [ok], true).

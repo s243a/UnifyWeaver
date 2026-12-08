@@ -356,10 +356,11 @@ bool WamState::same_alias_group(const CellPtr& a, const CellPtr& b) const {
     return false;
 }
 
-// ==/2 identity. Variables: same cell or same alias group. Everything
-// else follows Value::operator==, except compound arguments, which
-// recurse here so a variable nested under a functor sees alias groups
-// too. Same-cell is not enough for a non-variable: NaN \== NaN.
+// ==/2 identity. Variables: same cell or same alias group. Floats
+// follow SWI compareStandard with eq=true: equalIndirect on the IEEE
+// bit pattern, so a NaN is identical to that same pattern, including
+// itself. Compound arguments recurse so a nested variable sees alias
+// groups.
 bool WamState::cells_identical(const CellPtr& a, const CellPtr& b) const {
     if (static_cast<bool>(a) != static_cast<bool>(b)) return false;
     if (!a) return true;
@@ -372,7 +373,8 @@ bool WamState::cells_identical(const CellPtr& a, const CellPtr& b) const {
     switch (va.tag) {
         case Value::Tag::Atom:    return va.s == vb.s;
         case Value::Tag::Integer: return va.i == vb.i;
-        case Value::Tag::Float:   return va.f == vb.f;
+        case Value::Tag::Float:
+            return std::memcmp(&va.f, &vb.f, sizeof(va.f)) == 0;
         case Value::Tag::Compound: {
             if (va.s != vb.s) return false;
             if (va.args.size() != vb.args.size()) return false;
