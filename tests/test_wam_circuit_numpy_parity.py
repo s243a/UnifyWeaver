@@ -17,16 +17,16 @@ Circuit IR step so the suite always runs there.
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGETS = REPO_ROOT / "src" / "unifyweaver" / "targets"
-DUMP_PL = REPO_ROOT / "tests" / "wam_circuit_numpy_parity_dump.pl"
+TESTS = REPO_ROOT / "tests"
 
 sys.path.insert(0, str(TARGETS))
+sys.path.insert(0, str(TESTS))
 
 try:
     import numpy as np
@@ -35,6 +35,8 @@ try:
 except ImportError:
     HAVE_NUMPY = False
 
+from wam_circuit_fixture_cache import load_fixtures  # noqa: E402
+
 if HAVE_NUMPY:
     from wam_circuit_py.backend import FP32_EXACT_INT_MAX, check_exact_int
     from wam_circuit_py.evaluator import evaluate_circuit, states_equal
@@ -42,42 +44,8 @@ if HAVE_NUMPY:
 
 
 def _dump_fixtures() -> list:
-    """Run the Prolog dumper and return parsed JSON objects."""
-    cmd = [
-        "swipl",
-        "-q",
-        "-g",
-        "main",
-        "-t",
-        "halt",
-        str(DUMP_PL),
-    ]
-    proc = subprocess.run(
-        cmd,
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(
-            "fixture dump failed\n"
-            f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
-        )
-    cases = []
-    for line_no, line in enumerate(proc.stdout.splitlines(), 1):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            cases.append(json.loads(line))
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(
-                f"bad JSON on dump line {line_no}: {exc}\n{line[:200]}"
-            ) from exc
-    if not cases:
-        raise RuntimeError("fixture dump produced no cases")
-    return cases
+    """Load M1 fixtures from cache or Prolog dump."""
+    return load_fixtures("m1", label="M1")
 
 
 def _minimal_case(ops, tables=None):

@@ -31,9 +31,11 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGETS = REPO_ROOT / "src" / "unifyweaver" / "targets"
+TESTS = REPO_ROOT / "tests"
 DUMP_PL = REPO_ROOT / "tests" / "wam_circuit_numpy_step_parity_dump.pl"
 
 sys.path.insert(0, str(TARGETS))
+sys.path.insert(0, str(TESTS))
 
 try:
     import numpy as np  # noqa: F401
@@ -41,6 +43,8 @@ try:
     HAVE_NUMPY = True
 except ImportError:
     HAVE_NUMPY = False
+
+from wam_circuit_fixture_cache import load_fixtures, parse_jsonl  # noqa: E402
 
 if HAVE_NUMPY:
     from wam_circuit_py.evaluator import (
@@ -54,46 +58,15 @@ if HAVE_NUMPY:
 
 
 def _parse_jsonl(stdout: str, *, label: str) -> list:
-    cases = []
-    for line_no, line in enumerate(stdout.splitlines(), 1):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            cases.append(json.loads(line))
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(
-                f"bad JSON on {label} line {line_no}: {exc}\n{line[:200]}"
-            ) from exc
-    return cases
+    return parse_jsonl(stdout, label=label)
 
 
 def _dump_fixtures() -> list:
-    cmd = [
-        "swipl",
-        "-q",
-        "-g",
-        "main",
-        "-t",
-        "halt",
-        str(DUMP_PL),
-    ]
-    proc = subprocess.run(
-        cmd,
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(
-            "step fixture dump failed\n"
-            f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
-        )
-    cases = _parse_jsonl(proc.stdout, label="step fixture dump")
-    if not cases:
-        raise RuntimeError("step fixture dump produced no cases")
-    return cases
+    return load_fixtures("m2a", label="M2a step")
+
+
+def _dump_m2bc_fixtures() -> list:
+    return load_fixtures("m2bc", label="M2b/M2c step")
 
 
 def _dump_budget_regression_cases(budgets=(0, 1, 2)) -> list:
@@ -203,20 +176,56 @@ def _state0_halted(case: dict) -> bool:
     HAVE_NUMPY, "numpy not installed; skipping Circuit IR NumPy step parity"
 )
 class TestWamCircuitNumpyStepParity(unittest.TestCase):
-    """Per-step exact parity: NumPy trace == Prolog expected_trace."""
+    """Per-step exact parity: NumPy trace == Prolog expected_trace.
+
+    Covers M2a (existing) plus M2b/M2c fixtures from
+    ``wam_circuit_m2bc_parity_dump.pl`` (control + compound/PDL).
+    """
 
     cases = None
+    m2bc_cases = None
     backend = None
     per_step_comparisons = 0
     direct_eval_halted_comparisons = 0
     random_stepped_k4 = 0
     random_stepped_k8 = 0
+    m2bc_per_step_comparisons = 0
+    m2bc_m2b_count = 0
+    m2bc_m2c_count = 0
+    m2bc_prog_count = 0
 
     @classmethod
     def setUpClass(cls):
         cls.cases = _dump_fixtures()
+        cls.m2bc_cases = _dump_m2bc_fixtures()
         cls.backend = NumpyBackend()
         names = [c["name"] for c in cls.cases]
+        m2bc_names = [c["name"] for c in cls.m2bc_cases]
+        if not any(n.startswith("ctrl_") for n in m2bc_names):
+            raise AssertionError("missing M2b control fixtures")
+        if not any(n.startswith("cmp_") for n in m2bc_names):
+            raise AssertionError("missing M2c compound fixtures")
+        if not any(n.startswith("m2bc_prog_") for n in m2bc_names):
+            raise AssertionError("missing M2b/M2c program fixtures")
+        if not any(n.startswith("m2b_random_") for n in m2bc_names):
+            raise AssertionError("missing M2b random fixtures")
+        if not any(n.startswith("m2c_random_") for n in m2bc_names):
+            raise AssertionError("missing M2c random fixtures")
+        if not any(
+            float(c["state0"]["wires"].get("pdl_top", 0)) > 0 for c in cls.m2bc_cases
+        ):
+            raise AssertionError("expected at least one fixture with pdl_top > 0")
+        cls.m2bc_m2b_count = sum(
+            1
+            for n in m2bc_names
+            if n.startswith("ctrl_") or n.startswith("m2b_random_")
+        )
+        cls.m2bc_m2c_count = sum(
+            1
+            for n in m2bc_names
+            if n.startswith("cmp_") or n.startswith("m2c_random_")
+        )
+        cls.m2bc_prog_count = sum(1 for n in m2bc_names if n.startswith("m2bc_prog_"))
         if not any(n.startswith("step_success_") for n in names):
             raise AssertionError("missing successful step fixtures")
         if not any(n.startswith("step_fail_") for n in names):
@@ -502,10 +511,100 @@ class TestWamCircuitNumpyStepParity(unittest.TestCase):
         n_prog = sum(1 for c in self.cases if c["name"].startswith("step_prog_"))
         self.assertGreaterEqual(n_det, 10)
         self.assertEqual(n_prog, 11)
+        self.assertGreaterEqual(len(self.m2bc_cases), 40)
+        self.assertGreaterEqual(self.m2bc_m2b_count, 20)
+        self.assertGreaterEqual(self.m2bc_m2c_count, 15)
+        self.assertEqual(self.m2bc_prog_count, 9)
+
+    def test_m2bc_step_fixtures_full_state_parity(self):
+        """Exact full-state parity for M2b control + M2c compound/PDL."""
+        comparisons = 0
+        control_wires = (
+            "p",
+            "cp",
+            "e",
+            "env_top",
+            "pdl_top",
+            "fail",
+            "incomplete",
+            "done",
+        )
+        control_tables = (
+            "env_ce",
+            "env_cp",
+            "env_y_tag",
+            "env_y_val",
+            "functor_arity",
+            "pdl_a1",
+            "pdl_a2",
+            "pdl_rem",
+        )
+        for case in self.m2bc_cases:
+            name = case["name"]
+            with self.subTest(name=name):
+                self.assertEqual(case.get("mode"), "step")
+                trace, final = evaluate_steps(case, backend=self.backend)
+                expected_trace = case["expected_trace"]
+                self.assertEqual(len(trace), len(expected_trace), name)
+                for i, (got_state, exp) in enumerate(zip(trace, expected_trace)):
+                    got = got_state.snapshot(self.backend)
+                    comparisons += 1
+                    if not states_equal(got, exp):
+                        self.fail(
+                            f"M2bc parity mismatch for {name} after step {i + 1}\n"
+                            f"actual={json.dumps(got, sort_keys=True)}\n"
+                            f"expected={json.dumps(exp, sort_keys=True)}"
+                        )
+                    for key in control_wires:
+                        if key in exp["wires"] or key in got["wires"]:
+                            self.assertEqual(
+                                float(got["wires"].get(key, 0)),
+                                float(exp["wires"].get(key, 0)),
+                                f"{name} step {i + 1} wire {key}",
+                            )
+                    for table in control_tables:
+                        if table in exp["tables"] or table in got["tables"]:
+                            self.assertEqual(
+                                got["tables"].get(table),
+                                exp["tables"].get(table),
+                                f"{name} step {i + 1} table {table}",
+                            )
+                final_snap = final.snapshot(self.backend)
+                if not states_equal(final_snap, case["expected"]):
+                    self.fail(
+                        f"M2bc final parity mismatch for {name}\n"
+                        f"actual={json.dumps(final_snap, sort_keys=True)}\n"
+                        f"expected={json.dumps(case['expected'], sort_keys=True)}"
+                    )
+                if _state0_halted(case):
+                    self.assertIn("expected_direct", case, name)
+                    state0 = load_circuit_state(case, backend=self.backend)
+                    self.assertTrue(step_halted(self.backend, state0), name)
+                    direct = evaluate_ops(
+                        case["ops"], state0, backend=self.backend
+                    ).snapshot(self.backend)
+                    self.assertTrue(
+                        states_equal(direct, case["expected_direct"]), name
+                    )
+        type(self).m2bc_per_step_comparisons = comparisons
+        self.assertGreaterEqual(comparisons, 20)
 
 
 if __name__ == "__main__":
     if not HAVE_NUMPY:
         print("SKIP: numpy not installed", file=sys.stderr)
         sys.exit(0)
-    unittest.main(verbosity=2)
+    suite = unittest.defaultTestLoader.loadTestsFromTestCase(
+        TestWamCircuitNumpyStepParity
+    )
+    result = unittest.TextTestRunner(verbosity=2).run(suite)
+    cls = TestWamCircuitNumpyStepParity
+    print(
+        "NUMPY_STEP_PARITY_COUNTS "
+        f"m2a={len(cls.cases) if cls.cases else 0} "
+        f"m2bc={len(cls.m2bc_cases) if cls.m2bc_cases else 0} "
+        f"m2bc_m2b={cls.m2bc_m2b_count} m2bc_m2c={cls.m2bc_m2c_count} "
+        f"m2bc_prog={cls.m2bc_prog_count} "
+        f"m2bc_steps={cls.m2bc_per_step_comparisons}"
+    )
+    sys.exit(0 if result.wasSuccessful() else 1)
