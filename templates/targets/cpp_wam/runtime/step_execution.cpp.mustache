@@ -797,6 +797,30 @@ bool WamState::step(const Instruction& instr) {
             pc += 1; return true;
         }
 
+        // ---- arg N, Src, Dest --------------------------------------
+        // The shared compiler lowers `arg(N, T, A)` with a literal N
+        // to this one instruction. Omitting it (the previous C++
+        // emitter had no clause, so findall dropped the slot) left
+        // Dest a fresh variable, so `X = f(Y), arg(1, X, A), A == Y`
+        // was false, and every later label PC was short by one. That
+        // shortfall lands a following predicate on the wrong
+        // instruction; a choice-point op there does not terminate.
+        // Unify Dest with the argument cell so an unbound argument
+        // and an unbound Dest are one variable (alias group), which
+        // ==/2 already treats as identical.
+        case Instruction::Op::Arg: {
+            CellPtr term_cell = get_cell(instr.a);
+            const Value& tv = *term_cell;
+            if (tv.tag != Value::Tag::Compound) return false;
+            std::int64_t idx = instr.n;
+            if (idx < 1 || (std::size_t)idx > tv.args.size()) return false;
+            CellPtr selected = tv.args[static_cast<std::size_t>(idx - 1)];
+            if (!selected) return false;
+            if (!unify_cells(get_cell(instr.b), selected)) return false;
+            pc += 1;
+            return true;
+        }
+
         // ---- Builtins ----------------------------------------------
         case Instruction::Op::BuiltinCall: {
             // If the op has a registered label (e.g. an auto-injected
