@@ -94,6 +94,57 @@ test_nested_check(box(inner(_, _))).
 :- dynamic test_nested_wrap/1.
 test_nested_wrap(X) :- test_nested_check(box(inner(X, done))).
 
+%% Variable first seen inside a nested structure, then reused where the
+%% args-first emitter writes the outer set_* before the nested one.
+%% test_share_mk/1 is p(f(W), W); deep is two levels; sib is two sibling
+%% nests; twice reuses W twice at the outer level; the hd* facts are the
+%% same shapes in a head (get_*/unify_*).
+:- dynamic test_share_id/2, test_share_mk/1, test_share_deep/1,
+           test_share_sib/1, test_share_twice/1, test_share_hd/1,
+           test_share_hd_deep/1, test_share_multi/2.
+test_share_id(X, X).
+test_share_mk(Z) :- test_share_id(p(f(W), W), Z).
+test_share_deep(Z) :- test_share_id(p(f(g(W)), W), Z).
+test_share_sib(Z) :- test_share_id(p(f(W), g(W)), Z).
+test_share_twice(Z) :- test_share_id(p(f(W), W, W), Z).
+test_share_hd(p(f(W), W)).
+test_share_hd_deep(p(f(g(W)), W)).
+test_share_multi(A, B) :- test_share_id(p(A, B), A).
+test_share_multi(Z, _) :- test_share_id(p(f(W), W), Z).
+
+%% Path-local repair. test_branch_mk/1 is the reviewer's shape (the nested
+%% structure is in the then arm). test_branch_or/1 puts that structure in
+%% the right arm, so the left arm's set_variable is emitted first and must
+%% not count as the right arm's write. test_branch_both/2 has the nested
+%% pattern in both arms. test_branch_join/3 reads the variable again after
+%% the join; both arms write it.
+:- dynamic test_branch_id/2, test_branch_pick/1, test_branch_mk/1,
+           test_branch_or/1, test_branch_both/2, test_branch_join/3.
+test_branch_id(X, X).
+test_branch_pick(then).
+test_branch_pick(else).
+test_branch_mk(Z) :-
+    test_branch_pick(Arm),
+    ( Arm = then
+    -> test_branch_id(p(f(W), W), Z)
+    ;  test_branch_id(q(W), Z)
+    ).
+test_branch_or(Z) :-
+    ( test_branch_id(q(W), Z)
+    ; test_branch_id(p(f(W), W), Z)
+    ).
+test_branch_both(Flag, Z) :-
+    ( Flag = yes
+    -> test_branch_id(p(f(W), W), Z)
+    ;  test_branch_id(p(g(W), W), Z)
+    ).
+test_branch_join(Flag, Z, A) :-
+    ( Flag = yes
+    -> test_branch_id(p(f(W), W), Z)
+    ;  test_branch_id(q(W), Z)
+    ),
+    test_branch_id(A, W).
+
 :- dynamic test_failed/0.
 
 :- dynamic test_sole_negation/0.
@@ -825,6 +876,275 @@ test_wam_bare_negation_emits_allocate :-
         fail_test(Test, 'negation clause emitted without an environment frame')
     ).
 
+%% The first emitted set_*/unify_* for a register is *_variable. A
+%% *_value with no *_variable (the register was initialized by
+%% get_variable/put_variable) is fine.
+test_wam_shared_var_emission_order :-
+    Test = 'WAM: first emitted set/unify for a register is *_variable',
+    Shapes = [
+        user:test_share_mk/1-set,
+        user:test_share_deep/1-set,
+        user:test_share_sib/1-set,
+        user:test_share_twice/1-set,
+        user:test_share_hd/1-unify,
+        user:test_share_hd_deep/1-unify
+    ],
+    (   forall(member(PI-Fam, Shapes), share_shape_items_ok(PI, Fam, [])),
+        share_shape_items_ok(user:test_share_mk/1, set, [args_first_emission(false)]),
+        wam_target:compile_predicate_to_wam_items(user:test_share_multi/2, [], Multi),
+        \+ reg_value_precedes_variable(Multi),
+        multi_preserves_initialized_set_value(Multi)
+    ->  pass(Test)
+    ;   fail_test(Test, 'a *_value precedes *_variable for the same register')
+    ).
+
+share_shape_items_ok(PI, Fam, Options) :-
+    (   wam_target:compile_predicate_to_wam_items(PI, Options, Items),
+        wam_target:compile_predicate_to_wam_text(PI, Options, Text),
+        wam_text_to_items(Text, TextItems),
+        Items == TextItems,
+        \+ reg_value_precedes_variable(Items),
+        has_ordered_var_value_pair(Items, Fam)
+    ->  true
+    ;   format(user_error, 'DEBUG shared-var order ~w ~w~n', [PI, Options]),
+        (   wam_target:compile_predicate_to_wam(PI, Options, Code)
+        ->  format(user_error, '~w~n', [Code])
+        ;   true
+        ),
+        fail
+    ).
+
+reg_value_precedes_variable(Items) :-
+    setof(Fam-Reg,
+          I^Kind^Item^( nth0(I, Items, Item),
+                        set_unify_occ(Item, Fam, Kind, Reg) ),
+          Keys),
+    member(Fam-Reg, Keys),
+    findall(I-Kind,
+            ( nth0(I, Items, Item),
+              set_unify_occ(Item, Fam, Kind, Reg) ),
+            Occs),
+    Occs = [_-value|_],
+    member(_-variable, Occs),
+    !.
+
+has_ordered_var_value_pair(Items, Fam) :-
+    nth0(I, Items, Item),
+    set_unify_occ(Item, Fam, variable, Reg),
+    nth0(J, Items, Later),
+    J > I,
+    set_unify_occ(Later, Fam, value, Reg),
+    !.
+
+set_unify_occ(set_variable(Reg), set, variable, Reg).
+set_unify_occ(set_value(Reg), set, value, Reg).
+set_unify_occ(unify_variable(Reg), unify, variable, Reg).
+set_unify_occ(unify_value(Reg), unify, value, Reg).
+
+%% Clause 1 initializes A1 with get_variable and copies it with
+%% set_value. That set_value must not be rewritten just because a later
+%% clause set_variables the same register number.
+multi_preserves_initialized_set_value(Items) :-
+    member(get_variable(Reg, A1), Items),
+    arg1_register(A1),
+    member(set_value(Reg), Items),
+    \+ member(set_variable(Reg), Items).
+
+arg1_register("A1") :- !.
+arg1_register('A1').
+
+%% An intervening store into the same register blocks the opcode swap.
+%% A put_structure of a different register does not: that is the mk/1
+%% shape. set_value reads, so two early set_values still swap.
+test_wam_swap_skips_intervening_write :-
+    Test = 'WAM: var/value swap skips a register rewritten between the pair',
+    SwapText = "    set_value X4\n    put_structure f/1, X3\n    set_variable X4\n",
+    BlockText = "    set_value X4\n    put_structure g/1, X4\n    set_variable X4\n",
+    TwiceText = "    set_value X4\n    set_value X4\n    put_structure f/1, X3\n    set_variable X4\n",
+    BlockGet = "    set_value X1\n    get_variable X1, A1\n    set_variable X1\n",
+    (   wam_target:fix_emitted_var_value_order(SwapText, SwapOut),
+        split_string(SwapOut, "\n", "", [Swap1|_]),
+        sub_string(Swap1, _, _, _, "set_variable X4"),
+        wam_target:fix_emitted_var_value_order(BlockText, BlockText),
+        wam_target:fix_emitted_var_value_order(BlockGet, BlockGet),
+        wam_target:fix_emitted_var_value_order(TwiceText, TwiceOut),
+        split_string(TwiceOut, "\n", "", [Twice1, Twice2|_]),
+        sub_string(Twice1, _, _, _, "set_variable X4"),
+        sub_string(Twice2, _, _, _, "set_value X4"),
+        wam_target:fix_emitted_var_value_items(
+            [set_value("X4"), put_structure("g/1", "X4"), set_variable("X4")],
+            [set_value("X4"), put_structure("g/1", "X4"), set_variable("X4")]),
+        wam_target:fix_emitted_var_value_items(
+            [set_value("X4"), put_structure("f/1", "X3"), set_variable("X4")],
+            [set_variable("X4"), put_structure("f/1", "X3"), set_value("X4")])
+    ->  pass(Test)
+    ;   fail_test(Test, 'intervening register write did not control the swap')
+    ).
+
+%% A set_variable in one arm of a disjunction or if-then-else must not
+%% satisfy the other arm. At the join, a register is initialized only
+%% when every incoming arm wrote it, and a post-join *_value is not
+%% paired with an in-arm *_variable. An intervening store still blocks
+%% a swap inside the arm that has the pair.
+test_wam_branch_var_value_is_path_local :-
+    Test = 'WAM: var/value repair is per alternative, not per clause',
+    Opts = [ite_use_y_level(true), inline_bagof_setof(true)],
+    Mask = [
+        try_me_else("Le"),
+        set_variable("Y1"),
+        jump("Lc"),
+        label("Le"),
+        trust_me,
+        set_value("Y1"),
+        put_structure("f/1", "X4"),
+        set_variable("Y1"),
+        label("Lc")
+    ],
+    MaskFixed = [
+        try_me_else("Le"),
+        set_variable("Y1"),
+        jump("Lc"),
+        label("Le"),
+        trust_me,
+        set_variable("Y1"),
+        put_structure("f/1", "X4"),
+        set_value("Y1"),
+        label("Lc")
+    ],
+    Blocked = [
+        try_me_else("Le"),
+        set_variable("Y1"),
+        jump("Lc"),
+        label("Le"),
+        trust_me,
+        set_value("X4"),
+        put_structure("g/1", "X4"),
+        set_variable("X4"),
+        label("Lc")
+    ],
+    OneArm = [
+        try_me_else("Le"),
+        set_variable("Y1"),
+        jump("Lc"),
+        label("Le"),
+        trust_me,
+        put_constant("a", "A1"),
+        label("Lc"),
+        set_value("Y1")
+    ],
+    (   wam_target:fix_emitted_var_value_items(Mask, MaskFixed),
+        wam_target:fix_emitted_var_value_items(Blocked, Blocked),
+        wam_target:fix_emitted_var_value_items(OneArm, OneArm),
+        branch_text_arms_ordered(user:test_branch_mk/1, Opts),
+        branch_text_arms_ordered(user:test_branch_or/1, Opts),
+        branch_text_arms_ordered(user:test_branch_both/2, Opts),
+        branch_text_arms_ordered(user:test_branch_join/3, Opts)
+    ->  pass(Test)
+    ;   fail_test(Test, 'one alternative initialized a register for another')
+    ).
+
+branch_text_arms_ordered(PI, Opts) :-
+    wam_target:compile_predicate_to_wam(PI, Opts, Text),
+    \+ arm_has_value_before_variable(Text).
+
+arm_has_value_before_variable(Text) :-
+    split_string(Text, "\n", "", Lines),
+    ctrl_chunks(Lines, [], Chunks),
+    member(Chunk, Chunks),
+    chunk_value_before_variable(Chunk).
+
+ctrl_chunks([], Acc, [Acc]).
+ctrl_chunks([Line|Rest], Acc, Chunks) :-
+    (   ctrl_boundary(Line)
+    ->  Chunks = [Acc|More],
+        ctrl_chunks(Rest, [Line], More)
+    ;   append(Acc, [Line], Acc1),
+        ctrl_chunks(Rest, Acc1, Chunks)
+    ).
+
+ctrl_boundary(Line) :-
+    split_string(Line, " \t", " \t", [Op|_]),
+    (   member(Op, ["try_me_else", "retry_me_else", "trust_me", "jump", "fail"])
+    ;   string_concat(_, ":", Op)
+    ).
+
+chunk_value_before_variable(Chunk) :-
+    setof(Fam-Reg,
+          I^Kind^Line^( nth0(I, Chunk, Line),
+                        line_kind(Line, Fam, Kind, Reg) ),
+          Keys),
+    member(Fam-Reg, Keys),
+    findall(Kind,
+            ( member(Line, Chunk),
+              line_kind(Line, Fam, Kind, Reg) ),
+            Occs),
+    Occs = [value|_],
+    member(variable, Occs),
+    !.
+
+line_kind(Line, Fam, Kind, Reg) :-
+    split_string(Line, " \t", " \t", [Op, Reg]),
+    (   Op = "set_variable", Fam = set, Kind = variable
+    ;   Op = "set_value", Fam = set, Kind = value
+    ;   Op = "unify_variable", Fam = unify, Kind = variable
+    ;   Op = "unify_value", Fam = unify, Kind = value
+    ).
+
+%% next_x_reg/3 only increments, and a fresh varmap starts each clause,
+%% so one clause never allocates the same X register twice. The swap
+%% pass relies on that.
+test_wam_xreg_not_reused_within_clause :-
+    Test = 'WAM: an X register is allocated at most once per clause',
+    Preds = [
+        user:test_share_mk/1, user:test_share_deep/1, user:test_share_sib/1,
+        user:test_share_twice/1, user:test_share_hd/1, user:test_share_hd_deep/1,
+        user:test_share_multi/2, user:test_ancestor/2, user:test_grandparent/2,
+        user:test_wrap/1, user:test_list_wrap/1, user:test_color/2,
+        user:test_multi_findall/1,
+        user:test_branch_mk/1, user:test_branch_or/1,
+        user:test_branch_both/2, user:test_branch_join/3
+    ],
+    (   forall(member(PI, Preds), xregs_allocated_once_per_clause(PI))
+    ->  pass(Test)
+    ;   fail_test(Test, 'an X register was allocated twice inside one clause')
+    ).
+
+xregs_allocated_once_per_clause(PI) :-
+    wam_target:compile_predicate_to_wam_text(PI, [], Text),
+    split_string(Text, "\n", "", Lines),
+    clause_chunks(Lines, [], Chunks),
+    forall(member(Chunk, Chunks), chunk_xregs_unique(Chunk)).
+
+clause_chunks([], Acc, [Acc]).
+clause_chunks([Line|Rest], Acc, Chunks) :-
+    (   clause_boundary(Line)
+    ->  Chunks = [Acc|More],
+        clause_chunks(Rest, [], More)
+    ;   append(Acc, [Line], Acc1),
+        clause_chunks(Rest, Acc1, Chunks)
+    ).
+
+clause_boundary(Line) :-
+    split_string(Line, " \t", " \t", [Op|_]),
+    member(Op, ["try_me_else", "retry_me_else", "trust_me"]).
+
+chunk_xregs_unique(Chunk) :-
+    findall(Reg, (member(Line, Chunk), allocating_xreg(Line, Reg)), Regs),
+    sort(Regs, Unique),
+    length(Regs, N),
+    length(Unique, N).
+
+allocating_xreg(Line, Reg) :-
+    split_string(Line, " \t,", " \t,", Parts),
+    (   Parts = ["get_variable", Reg, _]
+    ;   Parts = ["put_variable", Reg, _]
+    ;   Parts = ["set_variable", Reg]
+    ;   Parts = ["unify_variable", Reg]
+    ),
+    string_codes(Reg, [0'X|Digits]),
+    Digits \== [],
+    number_codes(_, Digits).
+
 test_wam_nested_negation_emits_allocate :-
     Test = 'WAM: \\+ nested in a conjunction still gets an env frame',
     (   wam_target:compile_predicate_to_wam(user:test_neg_nested/0, [], Code),
@@ -867,6 +1187,10 @@ run_tests :-
     test_wam_multi_clause_findall_emits_allocate,
     test_wam_bare_negation_emits_allocate,
     test_wam_nested_negation_emits_allocate,
+    test_wam_shared_var_emission_order,
+    test_wam_swap_skips_intervening_write,
+    test_wam_branch_var_value_is_path_local,
+    test_wam_xreg_not_reused_within_clause,
     test_wam_sole_negation_frame_gate,
     test_wam_a2_indexing,
     test_wam_mixed_mode_a1_indexing,

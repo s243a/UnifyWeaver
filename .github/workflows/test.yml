@@ -75,6 +75,10 @@ jobs:
         run: |
           swipl -q -g run_tests -t halt tests/core/test_root_metric.pl
 
+      - name: Run WAM target tests
+        run: |
+          swipl -q -g run_tests -t halt tests/test_wam_target.pl
+
       - name: Run WAM circuit target tests (Circuit IR + wam_circuit target)
         run: |
           swipl -q -g run_tests -t halt tests/test_wam_circuit_ir.pl
@@ -92,6 +96,8 @@ jobs:
           python3 -m unittest tests.test_wam_circuit_numpy_step_parity -v
           # Number-representation first slice: rotating-counter benchmark (standalone NumPy).
           python3 -m unittest tests.test_wam_circuit_numbers_rotating_counter -v
+          # Number-representation slice 2: 1-layer ReLU MLP soft cleanup.
+          python3 -m unittest tests.test_wam_circuit_numbers_mlp_cleanup -v
           # Handwired JS exact-parity backend (M1 + M2a step). Node is on
           # ubuntu-latest; local runs skip cleanly when node/swipl missing.
           if command -v node >/dev/null 2>&1; then
@@ -292,7 +298,10 @@ jobs:
         target: [scala, elixir, wat, haskell, python, go, rust, c, cpp]
     env:
       CONFORMANCE_TARGETS: ${{ matrix.target }}
-      CONFORMANCE_PROGRAMS: member,builtins
+      # Every conformance_program/2. Sampled (CONFORMANCE_SAMPLE) but not
+      # subsetted: the program filter used to ignore this variable, so
+      # this job already ran the full set.
+      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
@@ -343,7 +352,7 @@ jobs:
     timeout-minutes: 30
     env:
       CONFORMANCE_TARGETS: r,r_functions
-      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins
+      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
 
     steps:

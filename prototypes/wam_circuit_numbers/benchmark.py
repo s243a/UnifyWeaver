@@ -1,12 +1,12 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""Rotating-counter benchmark runner (first slice)."""
+"""Rotating-counter benchmark runner (first slice + MLP cleanup slice 2)."""
 
 from __future__ import annotations
 
 import json
 from dataclasses import asdict, dataclass
-from typing import Iterable
+from typing import Callable, Iterable, Optional
 
 import numpy as np
 
@@ -17,11 +17,30 @@ from .layouts import (
     Layout,
     decide_overflow_step,
 )
+from .mlp_cleanup import (
+    LayoutMLPCleanup,
+    build_layout_mlp,
+    fine_tune_layout_mlp,
+)
 from .precision import PRECISIONS, store
 
 SEED = 20261206
 K_VALUES = (1, 8, 64, 512)
 CLEANUP_SETTINGS = (False, True)  # False = decode only at chunk end
+
+# Slice-2 cleanup modes compared under the same seed / wire budget / precisions.
+# none = no per-step cleanup; baseline = hand-written hard snap (no MLP);
+# mlp_hand = WAM-init ReLU; mlp_ft = optional light fine-tune of those weights.
+MLP_CLEANUP_MODES = ("none", "baseline", "mlp_hand", "mlp_ft")
+MLP_COMPARE_LAYOUTS = (
+    "residue_7_11_13_17",
+    "digit_ones_replica",
+    "digit_order_hint",
+    "residue_7_11_13",
+    "digit_base10",
+)
+MLP_COMPARE_KS = (64, 512)
+MLP_SURVIVAL_STARTS = (0, 9, 99, 500)
 
 # Compiler-chosen alphabets used by this slice's layouts (validate each).
 COMPILER_LEVELS = (7, 10, 11, 13, 17)
@@ -31,6 +50,8 @@ COMPILER_LEVELS = (7, 10, 11, 13, 17)
 # tested. Caps keep CI bounded.
 SIZE_SWEEP_CAPS = {"fp32": 1024, "fp16": 1024, "bf16": 1024, "int8": 512}
 
+CleanupFn = Callable[[np.ndarray], np.ndarray]
+
 
 @dataclass
 class SweepMetrics:
@@ -39,6 +60,13 @@ class SweepMetrics:
     k: int
     cleanup_every_step: bool
     wrong_decodes: int
+    # Split of the former mixed wrong_decisions total:
+    # (a) in-range starts where decode falsely reports overflow;
+    # (b) real bound crossings whose phase code aliases into range and need
+    #     the mandatory exact host check (also counted in traps_host).
+    false_overflows: int
+    host_bound_aliases: int
+    # Compat total: false_overflows + host_bound_aliases.
     wrong_decisions: int
     exact_fallbacks: int
     exact_fallbacks_in_range: int
@@ -83,6 +111,30 @@ class LevelValidation:
     passed: bool
 
 
+@dataclass
+class MLPCompareRow:
+    """One cell of the baseline vs MLP comparison table."""
+
+    layout: str
+    precision: str
+    k: int
+    mode: str  # none | baseline | mlp_hand | mlp_ft
+    wrong_decodes: int
+    false_overflows: int  # (a) in-range false overflow decisions
+    host_bound_aliases: int  # (b) bound-crossing aliases needing host check
+    exact_fallbacks: int
+    exact_fallbacks_in_range: int
+    traps_phase: int
+    traps_host: int
+    # Min / median steps survived before first wrong decode across starts.
+    steps_survived_min: int
+    steps_survived_median: float
+    overflow_trap_ok: bool
+    overflow_wrap_ok: bool
+    order_wrong_decisions: int
+    order_exact_fallbacks: int
+
+
 def sizes_to_ranges(sizes: Iterable[int]) -> list[tuple[int, int]]:
     """Compress a sorted unique size list into inclusive (lo, hi) ranges."""
     xs = sorted({int(s) for s in sizes})
@@ -113,15 +165,17 @@ def _run_chunk(
     k: int,
     precision: str,
     cleanup_every_step: bool,
+    cleanup_fn: Optional[CleanupFn] = None,
 ) -> tuple[list[DecodeResult], np.ndarray]:
     """Encode starts, rotate +1 k times with storage; optional per-step cleanup."""
     pairs = layout.encode(starts)
     pairs = store(pairs, precision)
+    apply = cleanup_fn if cleanup_fn is not None else layout.cleanup
     for _ in range(k):
         pairs = layout.rotate_plus_one(pairs)
         pairs = store(pairs, precision)
         if cleanup_every_step:
-            pairs = layout.cleanup(pairs)
+            pairs = apply(pairs)
             pairs = store(pairs, precision)
     decoded = layout.decode(pairs, overflow_policy="trap")
     return decoded, pairs
@@ -132,13 +186,17 @@ def run_sweep(
     precision: str,
     k: int,
     cleanup_every_step: bool,
+    cleanup_fn: Optional[CleanupFn] = None,
 ) -> SweepMetrics:
     """Sweep every start in 0..RANGE_N-1 for one layout/precision/k/cleanup."""
     starts = np.arange(RANGE_N, dtype=np.int64)
-    decoded, _ = _run_chunk(layout, starts, k, precision, cleanup_every_step)
+    decoded, _ = _run_chunk(
+        layout, starts, k, precision, cleanup_every_step, cleanup_fn=cleanup_fn
+    )
 
     wrong_decodes = 0
-    wrong_decisions = 0
+    false_overflows = 0
+    host_bound_aliases = 0
     exact_fallbacks = 0
     fallbacks_in_range = 0
     fallbacks_bound = 0
@@ -160,7 +218,8 @@ def run_sweep(
         if not bound_crossing:
             in_range += 1
             if d.overflow:
-                wrong_decisions += 1
+                # (a) in-range false overflow decision
+                false_overflows += 1
             elif d.value is None or int(d.value) != expected:
                 wrong_decodes += 1
             continue
@@ -173,18 +232,21 @@ def run_sweep(
             traps_host += 1
             continue
         if d.value is not None and 0 <= int(d.value) < RANGE_N:
-            # Phase code aliased into range; exact host check would trap.
+            # (b) Phase code aliased into range; exact host check must trap.
             traps_host += 1
-            wrong_decisions += 1
+            host_bound_aliases += 1
         else:
             wrong_decodes += 1
 
+    wrong_decisions = false_overflows + host_bound_aliases
     return SweepMetrics(
         layout=layout.name,
         precision=precision,
         k=k,
         cleanup_every_step=cleanup_every_step,
         wrong_decodes=wrong_decodes,
+        false_overflows=false_overflows,
+        host_bound_aliases=host_bound_aliases,
         wrong_decisions=wrong_decisions,
         exact_fallbacks=exact_fallbacks,
         exact_fallbacks_in_range=fallbacks_in_range,
@@ -201,10 +263,13 @@ def run_carry_case(
     precision: str,
     start: int,
     cleanup_every_step: bool = True,
+    cleanup_fn: Optional[CleanupFn] = None,
 ) -> tuple[bool, str]:
     """Ordinary carry: start → start+1 must decode exactly (in-range)."""
     starts = np.asarray([start], dtype=np.int64)
-    decoded, _ = _run_chunk(layout, starts, 1, precision, cleanup_every_step)
+    decoded, _ = _run_chunk(
+        layout, starts, 1, precision, cleanup_every_step, cleanup_fn=cleanup_fn
+    )
     d = decoded[0]
     if d.fallback:
         return False, f"fallback on {start}+1"
@@ -418,6 +483,206 @@ def run_l_measurement(
     return out
 
 
+def make_cleanup_fn(layout: Layout, mode: str) -> CleanupFn:
+    """Return a per-step cleanup callable for ``mode``.
+
+    Modes:
+    - ``baseline`` / ``hard``: existing hand-written hard snap (no MLP).
+    - ``mlp_hand``: hand-initialized 1-hidden-layer ReLU soft snap.
+    - ``mlp_ft``: same architecture after a short NumPy fine-tune.
+    - ``none``: identity (no cleanup).
+    """
+    if mode in ("baseline", "hard"):
+        return layout.cleanup
+    if mode == "none":
+        return lambda pairs: pairs
+    if mode == "mlp_hand":
+        bundle = build_layout_mlp(layout, name="hand_init")
+        return bundle.cleanup
+    if mode == "mlp_ft":
+        hand = build_layout_mlp(layout, name="hand_init")
+        tuned = fine_tune_layout_mlp(hand)
+        return tuned.cleanup
+    raise ValueError(f"unknown cleanup mode: {mode!r}")
+
+
+def steps_survived(
+    layout: Layout,
+    precision: str,
+    cleanup_fn: CleanupFn,
+    start: int = 0,
+    max_steps: int | None = None,
+) -> int:
+    """Count +1 steps from ``start`` until first wrong in-range decode.
+
+    Stops at the declared range bound (does not count overflow as survival
+    failure). Returns the number of successful steps.
+    """
+    cap = RANGE_N - start if max_steps is None else int(max_steps)
+    pairs = layout.encode(np.asarray([start], dtype=np.int64))
+    pairs = store(pairs, precision)
+    survived = 0
+    for step in range(1, cap + 1):
+        pairs = layout.rotate_plus_one(pairs)
+        pairs = store(pairs, precision)
+        pairs = cleanup_fn(pairs)
+        pairs = store(pairs, precision)
+        expected = start + step
+        if expected >= RANGE_N:
+            break
+        d = layout.decode_one(pairs[0], overflow_policy="trap")
+        if d.fallback or d.overflow or d.value is None or int(d.value) != expected:
+            break
+        survived = step
+    return survived
+
+
+def _order_case_stats(
+    layout: Layout,
+    precision: str,
+) -> tuple[int, int]:
+    """Return (wrong_decisions, exact_fallbacks) for the three int8-style order cases."""
+    cases = (
+        (81, 82, True),
+        (82, 81, False),
+        (81, 81, False),
+    )
+    wrong = 0
+    fallbacks = 0
+    for a, b, expect_lt in cases:
+        pa = store(layout.encode(np.asarray([a])), precision)
+        pb = store(layout.encode(np.asarray([b])), precision)
+        decision, _ = layout.compare_lt(pa[0], pb[0])
+        if decision == "fallback":
+            fallbacks += 1
+            got_lt = a < b
+        else:
+            got_lt = decision == "lt"
+        if got_lt != expect_lt:
+            wrong += 1
+    return wrong, fallbacks
+
+
+def run_mlp_compare_row(
+    layout: Layout,
+    precision: str,
+    k: int,
+    mode: str,
+    cleanup_fn: Optional[CleanupFn] = None,
+) -> MLPCompareRow:
+    """One layout/precision/k/mode comparison under the slice-2 metrics."""
+    if cleanup_fn is None:
+        cleanup_fn = make_cleanup_fn(layout, mode)
+    every_step = mode != "none"
+    sweep = run_sweep(
+        layout, precision, k, cleanup_every_step=every_step, cleanup_fn=cleanup_fn
+    )
+
+    survived = [
+        steps_survived(layout, precision, cleanup_fn, start=s)
+        for s in MLP_SURVIVAL_STARTS
+    ]
+    # Overflow trap/wrap still use the host helper (decode path unchanged).
+    trap = decide_overflow_step(layout, 999, precision, "trap", store)
+    wrap = decide_overflow_step(layout, 999, precision, "wrap", store)
+    trap_ok = bool(trap.overflow) and trap.value != 0
+    wrap_ok = (not wrap.overflow) and wrap.value == 0 and not wrap.fallback
+    order_wrong, order_fb = _order_case_stats(layout, precision)
+
+    return MLPCompareRow(
+        layout=layout.name,
+        precision=precision,
+        k=k,
+        mode=mode,
+        wrong_decodes=sweep.wrong_decodes,
+        false_overflows=sweep.false_overflows,
+        host_bound_aliases=sweep.host_bound_aliases,
+        exact_fallbacks=sweep.exact_fallbacks,
+        exact_fallbacks_in_range=sweep.exact_fallbacks_in_range,
+        traps_phase=sweep.traps_phase,
+        traps_host=sweep.traps_host,
+        steps_survived_min=int(min(survived)),
+        steps_survived_median=float(np.median(np.asarray(survived, dtype=np.float64))),
+        overflow_trap_ok=trap_ok,
+        overflow_wrap_ok=wrap_ok,
+        order_wrong_decisions=order_wrong,
+        order_exact_fallbacks=order_fb,
+    )
+
+
+def run_mlp_comparison(
+    layouts: Iterable[str] | None = None,
+    precisions: Iterable[str] = ("fp16", "bf16", "int8"),
+    ks: Iterable[int] = MLP_COMPARE_KS,
+    modes: Iterable[str] = MLP_CLEANUP_MODES,
+) -> list[MLPCompareRow]:
+    """Baseline vs hand-init MLP vs fine-tuned MLP, same seed/wire/precisions."""
+    np.random.seed(SEED)
+    names = list(layouts) if layouts is not None else list(MLP_COMPARE_LAYOUTS)
+    # Build cleanup callables once per (layout, mode); fine-tune is the costly bit.
+    cleanup_cache: dict[tuple[str, str], CleanupFn] = {}
+    rows: list[MLPCompareRow] = []
+    for name in names:
+        layout = LAYOUTS[name]
+        for mode in modes:
+            cleanup_cache[(name, mode)] = make_cleanup_fn(layout, mode)
+        for precision in precisions:
+            for k in ks:
+                for mode in modes:
+                    rows.append(
+                        run_mlp_compare_row(
+                            layout,
+                            precision,
+                            k,
+                            mode,
+                            cleanup_fn=cleanup_cache[(name, mode)],
+                        )
+                    )
+    return rows
+
+
+def mlp_comparison_as_table(rows: Iterable[MLPCompareRow]) -> str:
+    """Concise markdown table for baseline vs MLP (per precision).
+
+    Decision columns are split on purpose:
+    - Wrong decodes: in-range value mismatches (not overflow flags).
+    - False overflow (in-range): decode reported overflow while still in range.
+    - Host-bound aliases: real bound crossings whose phase code aliased into
+      range; the mandatory exact host check must catch these.
+    """
+    lines: list[str] = []
+    lines.append(
+        "### MLP cleanup comparison (baseline = hard snap, no MLP)"
+    )
+    lines.append("")
+    lines.append(
+        "False overflow = in-range false overflow decisions. "
+        "Host-bound aliases = missed real bound crossings aliased in phase "
+        "space (exact host check mandatory). MLP matches hard snap here; it "
+        "does not improve on it."
+    )
+    lines.append("")
+    lines.append(
+        "| Layout | Prec | k | Mode | Wrong decodes | "
+        "False overflow (in-range) | Host-bound aliases | "
+        "Fallbacks (in-range) | Survived min/med | Trap/Wrap | Order wrong/fb |"
+    )
+    lines.append("|---|---|---:|---|---:|---:|---:|---:|---|---|---|")
+    for r in rows:
+        surv = f"{r.steps_survived_min}/{r.steps_survived_median:g}"
+        ow = (
+            f"{'ok' if r.overflow_trap_ok else 'FAIL'}/"
+            f"{'ok' if r.overflow_wrap_ok else 'FAIL'}"
+        )
+        order = f"{r.order_wrong_decisions}/{r.order_exact_fallbacks}"
+        lines.append(
+            f"| {r.layout} | {r.precision} | {r.k} | {r.mode} | "
+            f"{r.wrong_decodes} | {r.false_overflows} | {r.host_bound_aliases} | "
+            f"{r.exact_fallbacks_in_range} | {surv} | {ow} | {order} |"
+        )
+    return "\n".join(lines)
+
+
 def _size_result_dict(r: SizeSweepResult) -> dict:
     d = asdict(r)
     # Keep JSON lean: ranges + largest are enough; full size lists are long.
@@ -464,15 +729,16 @@ def results_as_tables(results: dict) -> str:
     """Render markdown tables for PR / proposal results section."""
     lines: list[str] = []
     lines.append(
-        "### Sweep (wrong decodes / wrong decisions / fallbacks in-range|bound / "
-        "traps phase|host)"
+        "### Sweep (wrong decodes / false overflow / host-bound aliases / "
+        "fallbacks in-range|bound / traps phase|host)"
     )
     lines.append("")
     lines.append(
-        "| Layout | Precision | k | Cleanup | Wrong decodes | Wrong decisions | "
+        "| Layout | Precision | k | Cleanup | Wrong decodes | "
+        "False overflow (in-range) | Host-bound aliases | "
         "Fallbacks (in-range / bound) | Traps (phase / host) |"
     )
-    lines.append("|---|---|---:|---|---:|---:|---:|---:|")
+    lines.append("|---|---|---:|---|---:|---:|---:|---:|---:|")
     for s in results["sweeps"]:
         cleanup = "every step" if s["cleanup_every_step"] else "end only"
         fb = (
@@ -481,7 +747,8 @@ def results_as_tables(results: dict) -> str:
         traps = f"{s['traps_phase']}/{s['traps_host']}"
         lines.append(
             f"| {s['layout']} | {s['precision']} | {s['k']} | {cleanup} | "
-            f"{s['wrong_decodes']} | {s['wrong_decisions']} | {fb} | {traps} |"
+            f"{s['wrong_decodes']} | {s['false_overflows']} | "
+            f"{s['host_bound_aliases']} | {fb} | {traps} |"
         )
 
     lines.append("")
@@ -531,13 +798,45 @@ def results_as_tables(results: dict) -> str:
     return "\n".join(lines)
 
 
-def main() -> None:
-    results = run_benchmark()
-    print(results_as_tables(results))
-    print()
-    print("JSON_SUMMARY_BEGIN")
-    print(json.dumps(results, indent=2, sort_keys=True))
-    print("JSON_SUMMARY_END")
+def main(argv: list[str] | None = None) -> None:
+    import argparse
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--mlp-compare",
+        action="store_true",
+        help="Run slice-2 baseline vs MLP cleanup comparison and print the table.",
+    )
+    parser.add_argument(
+        "--mlp-only",
+        action="store_true",
+        help="Skip the first-slice full benchmark; only run --mlp-compare.",
+    )
+    parser.add_argument(
+        "--precisions",
+        nargs="+",
+        default=None,
+        help="Precision list for MLP compare (default: fp16 bf16 int8).",
+    )
+    args = parser.parse_args(argv)
+
+    if not args.mlp_only:
+        results = run_benchmark()
+        print(results_as_tables(results))
+        print()
+        print("JSON_SUMMARY_BEGIN")
+        print(json.dumps(results, indent=2, sort_keys=True))
+        print("JSON_SUMMARY_END")
+
+    if args.mlp_compare or args.mlp_only:
+        prec = tuple(args.precisions) if args.precisions else ("fp16", "bf16", "int8")
+        rows = run_mlp_comparison(precisions=prec)
+        print()
+        print(mlp_comparison_as_table(rows))
+        print()
+        print("MLP_JSON_SUMMARY_BEGIN")
+        print(json.dumps([asdict(r) for r in rows], indent=2, sort_keys=True))
+        print("MLP_JSON_SUMMARY_END")
 
 
 # Back-compat alias used by older call sites / tests that want "largest only".
