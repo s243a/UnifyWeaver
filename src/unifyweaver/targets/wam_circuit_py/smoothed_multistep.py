@@ -1,14 +1,25 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""Multi-step smoothed WAM rollouts on top of ``smoothed`` + ``jax_backend``.
+"""Fixed-trace multi-step smoothed WAM *calibration* benchmark.
 
-Extends the single-chunk ``chunk_soft_paired`` finding (A3/A11 temperature
-sweep) to short ``get_constant`` / ``proceed`` chains in the style of
-``color(red)`` (3 steps) and ``pair(a, b)`` (4 steps).
+Extends the single-chunk ``chunk_soft_paired`` finding (A3/A11) to short
+``get_constant`` / ``proceed``-style chains (``color(red)``, ``pair(a, b)``).
+
+This is a **fixed-trace, independent-noise calibration** experiment — not a
+robustness study on a stateful WAM. Each get_* step draws a fresh ε~N(0,σ²)
+on its own address; there is no carried heap pointer or shared base noise
+across steps. Under that noise model the paired product
+``∏_steps Σ_k p_σ(k|addr_step) match_k`` is identically the analytic
+noisy-hard success probability, so the Monte Carlo Brier/L1 comparison
+confirms the implementation rather than measuring a new estimator.
+
+At the ``pair(a,b)`` bin edge (base=0.5, mid σ), three independent noisy
+reads give mass ≈ (1/2)³ = 1/8; one *shared* noisy base across the three
+aligned offsets would give ≈ 1/2. That shared-base control is a good
+follow-up; this module does not build a stateful rollout.
 
 Imports ``smoothed.py`` and ``jax_backend.py`` read-only. Exact Circuit IR
-evaluation stays in ``evaluator.py``; this module only composes soft
-primitives into a multi-step reliability / calibration experiment.
+evaluation stays in ``evaluator.py``.
 """
 
 from __future__ import annotations
@@ -237,13 +248,16 @@ def rollout_soft_paired(
 def analytic_noisy_hard_success_prob(
     base: Any, trace: TraceSpec, heap_tag: Any, heap_val: Any, sigma: Any
 ) -> Any:
-    """P(noisy-hard chain succeeds) under independent per-step address noise.
+    """Analytic P(success) under *independent* per-step address noise.
 
-    For each get_* step, pre-op ε~N(0,σ²) on the address makes the hard
-    centered-bin landing distribution equal to ``address_bin_probs``, so the
-    per-step success probability is exactly the paired score. Independent
-    noise across steps ⇒ the joint success probability is the product —
-    identical to ``rollout_soft_paired``. Proceed contributes factor 1.
+    Fresh ε~N(0,σ²) per get_* step makes each hard centered-bin landing
+    distribution equal to ``address_bin_probs``, so the per-step success
+    probability is the paired score and the joint probability is exactly
+    ``rollout_soft_paired`` (product across steps). Proceed contributes 1.
+
+    This identity is specific to the fixed-trace independent-noise
+    benchmark; a shared noisy base across aligned offsets would differ
+    (≈1/2 at the pair bin edge vs ≈1/8 for three independent reads).
     """
     return rollout_soft_paired(base, trace, heap_tag, heap_val, sigma)
 
@@ -269,7 +283,7 @@ def rollout_noisy_hard_sample(
 
 @dataclass
 class MultiStepSweepRow:
-    """One σ row for a multi-step temperature sweep."""
+    """One σ row for the fixed-trace independent-noise calibration sweep."""
 
     sigma: float
     separate_acc: float
@@ -283,8 +297,12 @@ class MultiStepSweepRow:
     separate_l1: float
     paired_l1: float
     all_zero_l1: float
+    # |∂score/∂base| at the centered-bin edge (base=0.5).
     separate_grad: float
     paired_grad: float
+    # Mean |∂score/∂base| over the full probe grid (41 addresses).
+    separate_grad_mean: float
+    paired_grad_mean: float
     n_steps: int
     trace_name: str
 
@@ -304,6 +322,8 @@ class MultiStepSweepRow:
             "all_zero_l1": self.all_zero_l1,
             "separate_grad": self.separate_grad,
             "paired_grad": self.paired_grad,
+            "separate_grad_mean": self.separate_grad_mean,
+            "paired_grad_mean": self.paired_grad_mean,
             "n_steps": float(self.n_steps),
         }
 
@@ -312,11 +332,22 @@ def _threshold_bit(p: Any) -> Any:
     return jnp.where(p >= jnp.float32(0.5), jnp.float32(1.0), jnp.float32(0.0))
 
 
-def _grad_at_bin_edge(soft_fn, sigma: Any, edge: float = 0.5) -> Any:
+def _grad_at_bin_edge(soft_fn, edge: float = 0.5) -> Any:
+    """|∂score/∂base| at one centered-bin edge (default base=0.5)."""
+
     def f(base):
         return soft_fn(base)
 
     return jnp.abs(jax.grad(f)(jnp.float32(edge)))
+
+
+def _grad_grid_mean(soft_fn, addrs: Any) -> Any:
+    """Mean |∂score/∂base| over every probe address on the grid."""
+
+    def abs_grad(base):
+        return jnp.abs(jax.grad(soft_fn)(base))
+
+    return jnp.mean(jax.vmap(abs_grad)(addrs))
 
 
 def _noisy_hard_success_grid(
@@ -398,8 +429,10 @@ def _metrics_for_sigma(
     pair_l1 = jnp.mean(jnp.abs(pair_p - y))
     zero_l1 = jnp.mean(jnp.abs(jnp.float32(0.0) - y))
 
-    sep_grad = _grad_at_bin_edge(soft_sep, sigma)
-    pair_grad = _grad_at_bin_edge(soft_pair, sigma)
+    sep_grad = _grad_at_bin_edge(soft_sep, edge=0.5)
+    pair_grad = _grad_at_bin_edge(soft_pair, edge=0.5)
+    sep_grad_mean = _grad_grid_mean(soft_sep, addrs)
+    pair_grad_mean = _grad_grid_mean(soft_pair, addrs)
 
     return jnp.stack(
         [
@@ -417,6 +450,8 @@ def _metrics_for_sigma(
             zero_l1,
             sep_grad,
             pair_grad,
+            sep_grad_mean,
+            pair_grad_mean,
         ]
     )
 
@@ -428,11 +463,13 @@ def run_multistep_sweep(
     seed: int = 20261208,
     n_samples: int = DEFAULT_NOISE_SAMPLES,
 ) -> List[MultiStepSweepRow]:
-    """Temperature sweep for a multi-step smoothed WAM rollout.
+    """Fixed-trace independent-noise calibration sweep over σ.
 
-    Reports thresholded accuracy vs clean hard, Brier/L1 vs MC
-    noisy-hard success probability, unmodified-WAM noisy-hard agreement,
-    all-zero / majority baselines, and |∂score/∂base| at the bin edge.
+    Reports thresholded accuracy vs clean hard, Brier/L1 vs MC noisy-hard
+    success probability (which equals the paired product under this noise
+    model — MC confirms the implementation), unmodified-WAM noisy-hard
+    agreement, all-zero / majority baselines, bin-edge |∂score/∂base| at
+    base=0.5, and grid-mean |∂score/∂base| over all probe addresses.
     """
     _require_jax()
     tr = trace if trace is not None else pair_ab_trace()
@@ -482,6 +519,8 @@ def run_multistep_sweep(
                 all_zero_l1=float(row[11]),
                 separate_grad=float(row[12]),
                 paired_grad=float(row[13]),
+                separate_grad_mean=float(row[14]),
+                paired_grad_mean=float(row[15]),
                 n_steps=tr.n_steps,
                 trace_name=tr.name,
             )
@@ -495,7 +534,13 @@ def compare_bin_edge_multistep(
     base: float = 0.5,
     sigma: float = 0.25,
 ) -> Dict[str, float]:
-    """Separate vs paired multi-step scores at a centered-bin edge."""
+    """Separate vs paired scores at a centered-bin edge (fixed-trace).
+
+    For ``pair_ab`` at base=0.5 each of the three get_* addresses sits on a
+    bin edge, so independent noisy reads give paired mass ≈ (1/2)³ = 1/8.
+    A shared noisy base across the three aligned offsets would give ≈ 1/2
+    (future control; not implemented here).
+    """
     _require_jax()
     tr = trace if trace is not None else pair_ab_trace()
     heap_tag, heap_val = _heap_arrays(tr)
@@ -517,37 +562,37 @@ def compare_bin_edge_multistep(
 
 
 def format_multistep_table(rows: Sequence[MultiStepSweepRow]) -> str:
-    """Markdown summary table for the multi-step temperature sweep."""
+    """Markdown summary table for the fixed-trace calibration sweep."""
     if not rows:
         return "_empty multi-step sweep_"
     tr_name = rows[0].trace_name
     n_steps = rows[0].n_steps
     note = (
-        f"_Multi-step smoothed WAM rollout (`{tr_name}`, {n_steps} steps: "
-        f"get_* chain + proceed). Probe base addresses "
-        f"[{PROBE_ADDR_START}, {PROBE_ADDR_STOP}] × {PROBE_ADDR_COUNT}. "
-        "`sep_*` = independent tag/val soft reads; `paired_*` = "
-        "`Σ p_k match_k` per step (product across steps). "
-        "`noisy_hard` = unmodified-WAM pre-op Gaussian agreement vs clean hard. "
+        f"_Fixed-trace independent-noise calibration (`{tr_name}`, "
+        f"{n_steps} steps: get_* chain + proceed) — not a stateful-WAM "
+        f"robustness study. Probe bases [{PROBE_ADDR_START}, {PROBE_ADDR_STOP}] "
+        f"× {PROBE_ADDR_COUNT}. `sep_*` = independent tag/val soft reads; "
+        "`paired_*` = `Σ p_k match_k` per step (product across steps). "
+        "Fresh ε per step ⇒ paired product ≡ analytic noisy-hard success "
+        "probability; MC Brier/L1 confirms that identity. "
+        "`noisy_hard` = unmodified-WAM agreement vs clean hard; "
         "`all_zero` / `majority` = constant predictors. "
-        "Brier/L1 vs MC noisy-hard success probability "
-        "(independent pre-op ε per step×address). "
-        "Grads are `|∂score/∂base|` at base=0.5. "
-        "Paired ≈ analytic P(success) so Brier stays low; separate-mix "
-        "collapses at bin edges and that error compounds across steps. "
-        "At high σ thresholded paired can fall to the all-zero baseline "
-        "(product of bin masses < 0.5) — calibration, not thresholded "
-        "accuracy, is the paired win._"
+        "`sep_grad` / `paired_grad` = `|∂score/∂base|` at base=0.5; "
+        "`sep_grad_mean` / `paired_grad_mean` = mean over the full grid. "
+        "At the pair bin edge, three independent reads ≈ 1/8; a shared "
+        "noisy base across aligned offsets would ≈ 1/2 (future control). "
+        "At high σ thresholded paired can fall to all-zero — calibration, "
+        "not thresholded accuracy, is the paired win._"
     )
     header = (
         "| sigma | sep_acc | paired_acc | noisy_hard | all_zero | majority | "
         "sep_brier | paired_brier | zero_brier | sep_l1 | paired_l1 | "
-        "sep_grad | paired_grad |"
+        "sep_grad | paired_grad | sep_grad_mean | paired_grad_mean |"
     )
     sep = (
         "|------:|--------:|-----------:|-----------:|---------:|---------:|"
         "---------:|-------------:|----------:|------:|----------:|"
-        "---------:|------------:|"
+        "---------:|------------:|--------------:|----------------:|"
     )
     lines = [note, "", header, sep]
     for r in rows:
@@ -557,7 +602,8 @@ def format_multistep_table(rows: Sequence[MultiStepSweepRow]) -> str:
             f"{r.majority_acc:.4f} | {r.separate_brier:.4f} | "
             f"{r.paired_brier:.4f} | {r.all_zero_brier:.4f} | "
             f"{r.separate_l1:.4f} | {r.paired_l1:.4f} | "
-            f"{r.separate_grad:.4f} | {r.paired_grad:.4f} |"
+            f"{r.separate_grad:.4f} | {r.paired_grad:.4f} | "
+            f"{r.separate_grad_mean:.4f} | {r.paired_grad_mean:.4f} |"
         )
     return "\n".join(lines)
 
@@ -566,10 +612,10 @@ def format_combined_tables(
     pair_rows: Sequence[MultiStepSweepRow],
     color_rows: Sequence[MultiStepSweepRow],
 ) -> str:
-    """Markdown for both ``pair(a,b)`` and ``color(red)`` sweeps."""
+    """Markdown for both ``pair(a,b)`` and ``color(red)`` calibration sweeps."""
     return (
-        "### pair(a, b) — 4-step chain\n\n"
+        "### pair(a, b) — 4-step fixed trace\n\n"
         + format_multistep_table(pair_rows)
-        + "\n\n### color(red) — 3-step chain\n\n"
+        + "\n\n### color(red) — 3-step fixed trace\n\n"
         + format_multistep_table(color_rows)
     )

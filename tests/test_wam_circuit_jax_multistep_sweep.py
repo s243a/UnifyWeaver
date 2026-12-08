@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""Multi-step smoothed WAM rollout temperature sweep (extends A3/A11).
+"""Fixed-trace independent-noise multi-step calibration sweep (extends A3/A11).
 
-Compares separate tag/val soft reads vs paired ``Σ p_k match_k`` across a
-short ``get_constant`` + ``proceed`` chain, against the unmodified-WAM
-noise baseline. Skips cleanly when jax is missing.
+Compares separate tag/val soft reads vs paired ``Σ p_k match_k`` on short
+fixed ``get_constant`` + ``proceed``-style chains with fresh address noise
+per step — a calibration benchmark, not stateful-WAM robustness. Skips
+cleanly when jax is missing.
 """
 
 from __future__ import annotations
@@ -93,7 +94,7 @@ class TestWamCircuitJaxMultistepSweep(unittest.TestCase):
                 )
 
     def test_paired_probability_vs_separate_mix_collapse_at_bin_edge(self):
-        """Multi-step separate mix collapses at the edge; paired keeps mass."""
+        """Independent-noise edge ≈1/8; separate collapses; shared-base ≈1/2 later."""
         cmp = compare_bin_edge_multistep(
             pair_ab_trace(), base=0.5, sigma=0.25
         )
@@ -103,19 +104,14 @@ class TestWamCircuitJaxMultistepSweep(unittest.TestCase):
             f"separate={cmp['separate']:.6f} paired={cmp['paired']:.6f} "
             f"hard={cmp['hard']} n_steps={cmp['n_steps']}"
         )
-        # At base=0.5 the first step straddles STR(pair) and CON(a): hard
-        # centered-bin lands on cell 1 → miss (hard=0). Separate soft reads
-        # recombine across slots and drive the product ≈ 0; paired keeps
-        # Σ p_k match_k for step 0 ≈ p_0 ≈ 0.5, but later steps also sit
-        # near edges so the *product* is smaller — still >> separate.
+        # Three independent bin-edge reads ⇒ paired ≈ (1/2)^3 = 1/8.
+        # Separate soft reads recombine across slots → product ≈ 0.
         self.assertEqual(cmp["hard"], 0.0)
         self.assertLess(cmp["separate"], 1e-3)
+        self.assertAlmostEqual(cmp["paired"], 0.125, places=2)
         self.assertGreater(cmp["paired"], cmp["separate"])
-        # Paired first-step mass alone is ~0.5; full 3-match product is lower
-        # but must remain a real probability signal (not fully collapsed).
-        self.assertGreater(cmp["paired"], 1e-4)
 
-        # Centered match: paired ≈ analytic noisy-hard success probability.
+        # Centered match: paired ≡ analytic noisy-hard success probability.
         heap_tag, heap_val = _heap_arrays(pair_ab_trace())
         base = jnp.float32(0.0)
         sigma = jnp.float32(0.25)
@@ -133,7 +129,7 @@ class TestWamCircuitJaxMultistepSweep(unittest.TestCase):
         self.assertGreater(paired, 0.5)
 
     def test_intermediate_sigma_gradients_finite_nonzero(self):
-        """|∂score/∂base| at the bin edge is finite and non-zero mid-σ."""
+        """Bin-edge and grid-mean |grad| are finite; paired carries signal."""
         rows = run_multistep_sweep(
             pair_ab_trace(),
             sigmas=(0.1, 0.25, 0.5),
@@ -142,17 +138,25 @@ class TestWamCircuitJaxMultistepSweep(unittest.TestCase):
         )
         for r in rows:
             self.assertTrue(
-                abs(r.separate_grad) < 1e6, msg=f"sep grad {r.sigma}"
+                abs(r.separate_grad) < 1e6, msg=f"sep edge grad {r.sigma}"
             )
             self.assertTrue(
-                abs(r.paired_grad) < 1e6, msg=f"paired grad {r.sigma}"
+                abs(r.paired_grad) < 1e6, msg=f"paired edge grad {r.sigma}"
             )
-            # At least one method should carry a usable mid-band signal.
             self.assertTrue(
-                r.separate_grad > 1e-6 or r.paired_grad > 1e-6,
-                msg=f"both grads vanished at sigma={r.sigma}",
+                abs(r.separate_grad_mean) < 1e6,
+                msg=f"sep mean grad {r.sigma}",
             )
+            self.assertTrue(
+                abs(r.paired_grad_mean) < 1e6,
+                msg=f"paired mean grad {r.sigma}",
+            )
+            # Paired edge + mean carry usable mid-band signal.
             self.assertGreater(r.paired_grad, 0.0)
+            self.assertGreater(r.paired_grad_mean, 0.0)
+            # Separate soft path has no stop_gradient/argmax/int cast; when
+            # the multi-step product collapses to ~0 the grads vanish too.
+            self.assertGreaterEqual(r.separate_grad_mean, 0.0)
 
     def test_multistep_sweep_runs_and_prints_markdown_table(self):
         pair_rows = run_multistep_sweep(
@@ -190,6 +194,9 @@ class TestWamCircuitJaxMultistepSweep(unittest.TestCase):
         mid = next(r for r in pair_rows if abs(r.sigma - 0.25) < 1e-6)
         self.assertLessEqual(mid.paired_brier, mid.separate_brier + 1e-6)
         self.assertLessEqual(mid.paired_l1, mid.separate_l1 + 1e-6)
+        # Grid-mean separate is tiny (score collapse), not a cut gradient path.
+        self.assertLess(mid.separate_grad_mean, 1e-3)
+        self.assertGreater(mid.paired_grad_mean, mid.separate_grad_mean)
 
         # High σ: thresholded paired may collapse toward all-zero — report
         # honestly; calibration (Brier) is where pairing still helps.
@@ -200,6 +207,8 @@ class TestWamCircuitJaxMultistepSweep(unittest.TestCase):
             self.assertLessEqual(r.noisy_hard_agreement, 1.0)
             self.assertGreaterEqual(r.separate_grad, 0.0)
             self.assertGreaterEqual(r.paired_grad, 0.0)
+            self.assertGreaterEqual(r.separate_grad_mean, 0.0)
+            self.assertGreaterEqual(r.paired_grad_mean, 0.0)
 
         # Also emit the pair-only table (handy for PR snippets).
         print("\nPAIR_AB_TABLE\n" + format_multistep_table(pair_rows))
