@@ -11,17 +11,16 @@ installed; CI installs a CPU-only jax wheel.
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 import unittest
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGETS = REPO_ROOT / "src" / "unifyweaver" / "targets"
-DUMP_M1 = REPO_ROOT / "tests" / "wam_circuit_numpy_parity_dump.pl"
-DUMP_M2A = REPO_ROOT / "tests" / "wam_circuit_numpy_step_parity_dump.pl"
+TESTS = REPO_ROOT / "tests"
 
 sys.path.insert(0, str(TARGETS))
+sys.path.insert(0, str(TESTS))
 
 try:
     import jax  # noqa: F401
@@ -31,6 +30,8 @@ try:
     HAVE_JAX = True
 except ImportError:
     HAVE_JAX = False
+
+from wam_circuit_fixture_cache import load_fixtures  # noqa: E402
 
 if HAVE_JAX:
     from wam_circuit_py.backend import FP32_EXACT_INT_MAX, check_exact_int
@@ -50,38 +51,8 @@ if HAVE_JAX:
     from wam_circuit_py.numpy_backend import NumpyBackend
 
 
-def _parse_jsonl(stdout: str, *, label: str) -> list:
-    cases = []
-    for line_no, line in enumerate(stdout.splitlines(), 1):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            cases.append(json.loads(line))
-        except json.JSONDecodeError as exc:
-            raise RuntimeError(
-                f"bad JSON on {label} line {line_no}: {exc}\n{line[:200]}"
-            ) from exc
-    return cases
-
-
-def _dump(dump_pl: Path, *, label: str) -> list:
-    proc = subprocess.run(
-        ["swipl", "-q", "-g", "main", "-t", "halt", str(dump_pl)],
-        cwd=str(REPO_ROOT),
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if proc.returncode != 0:
-        raise RuntimeError(
-            f"{label} fixture dump failed\n"
-            f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
-        )
-    cases = _parse_jsonl(proc.stdout, label=label)
-    if not cases:
-        raise RuntimeError(f"{label} fixture dump produced no cases")
-    return cases
+def _dump(kind: str, *, label: str) -> list:
+    return load_fixtures(kind, label=label)
 
 
 def _minimal_case(ops, tables=None):
@@ -137,6 +108,7 @@ class TestWamCircuitJaxParity(unittest.TestCase):
 
     m1_cases = None
     m2a_cases = None
+    m2bc_cases = None
     eager = None
     jitted = None
     numpy_backend = None
@@ -148,12 +120,17 @@ class TestWamCircuitJaxParity(unittest.TestCase):
     m2a_jit_states = 0
     m2a_eager_finals = 0
     m2a_jit_finals = 0
+    m2bc_eager_states = 0
+    m2bc_jit_states = 0
+    m2bc_eager_finals = 0
+    m2bc_jit_finals = 0
     boundary_checks = 0
 
     @classmethod
     def setUpClass(cls):
-        cls.m1_cases = _dump(DUMP_M1, label="M1")
-        cls.m2a_cases = _dump(DUMP_M2A, label="M2a")
+        cls.m1_cases = _dump("m1", label="M1")
+        cls.m2a_cases = _dump("m2a", label="M2a")
+        cls.m2bc_cases = _dump("m2bc", label="M2b/M2c")
         cls.eager = JaxBackend(jit_primitives=False)
         cls.jitted = JaxBackend(jit_primitives=True)
         cls.numpy_backend = NumpyBackend()
@@ -165,6 +142,19 @@ class TestWamCircuitJaxParity(unittest.TestCase):
             raise AssertionError(
                 f"expected >=80 M2a fixtures, got {len(cls.m2a_cases)}"
             )
+        if len(cls.m2bc_cases) < 40:
+            raise AssertionError(
+                f"expected >=40 M2b/M2c fixtures, got {len(cls.m2bc_cases)}"
+            )
+        names = [c["name"] for c in cls.m2bc_cases]
+        if not any(n.startswith("ctrl_") for n in names):
+            raise AssertionError("missing M2b control fixtures")
+        if not any(n.startswith("cmp_") for n in names):
+            raise AssertionError("missing M2c compound fixtures")
+        if not any(
+            float(c["state0"]["wires"].get("pdl_top", 0)) > 0 for c in cls.m2bc_cases
+        ):
+            raise AssertionError("expected at least one fixture with pdl_top > 0")
 
     def test_m1_fixtures_eager_and_jit_parity(self):
         eager_n = 0
@@ -271,6 +261,60 @@ class TestWamCircuitJaxParity(unittest.TestCase):
                     self.assertTrue(
                         states_equal(got, case["expected_direct"]), name
                     )
+
+    def test_m2bc_step_fixtures_eager_and_jit_parity(self):
+        """Exact full-state M2b/M2c parity (control + compound/PDL)."""
+        eager_states = 0
+        jit_states = 0
+        eager_finals = 0
+        jit_finals = 0
+        for case in self.m2bc_cases:
+            name = case["name"]
+            expected_trace = case["expected_trace"]
+            expected_final = case["expected"]
+            for mode, backend in (("eager", self.eager), ("jit", self.jitted)):
+                with self.subTest(name=name, mode=mode):
+                    trace, final = evaluate_steps(case, backend=backend)
+                    self.assertEqual(len(trace), len(expected_trace), name)
+                    for i, (got_state, exp) in enumerate(
+                        zip(trace, expected_trace)
+                    ):
+                        got = got_state.snapshot(backend)
+                        if not states_equal(got, exp):
+                            self.fail(
+                                f"JAX {mode} M2bc step parity mismatch for "
+                                f"{name} after step {i + 1}"
+                            )
+                        if mode == "eager":
+                            eager_states += 1
+                        else:
+                            jit_states += 1
+                    final_snap = final.snapshot(backend)
+                    if not states_equal(final_snap, expected_final):
+                        self.fail(
+                            f"JAX {mode} M2bc final parity mismatch for {name}"
+                        )
+                    if mode == "eager":
+                        eager_finals += 1
+                    else:
+                        jit_finals += 1
+                    if _state0_halted(case):
+                        state0 = load_circuit_state(case, backend=backend)
+                        self.assertTrue(step_halted(backend, state0), name)
+                        got = evaluate_ops(
+                            case["ops"], state0, backend=backend
+                        ).snapshot(backend)
+                        self.assertTrue(
+                            states_equal(got, case["expected_direct"]), name
+                        )
+        type(self).m2bc_eager_states = eager_states
+        type(self).m2bc_jit_states = jit_states
+        type(self).m2bc_eager_finals = eager_finals
+        type(self).m2bc_jit_finals = jit_finals
+        self.assertEqual(eager_finals, len(self.m2bc_cases))
+        self.assertEqual(jit_finals, len(self.m2bc_cases))
+        self.assertGreaterEqual(eager_states, 20)
+        self.assertGreaterEqual(jit_states, 20)
 
     def test_round_index_helper_matches_a3(self):
         for backend in (self.eager, self.jitted):
@@ -556,6 +600,9 @@ if __name__ == "__main__":
         f"m1_eager={cls.m1_eager_checked} m1_jit={cls.m1_jit_checked} "
         f"m2a_eager_states={cls.m2a_eager_states} m2a_jit_states={cls.m2a_jit_states} "
         f"m2a_eager_finals={cls.m2a_eager_finals} m2a_jit_finals={cls.m2a_jit_finals} "
+        f"m2bc={len(cls.m2bc_cases) if cls.m2bc_cases else 0} "
+        f"m2bc_eager_states={cls.m2bc_eager_states} m2bc_jit_states={cls.m2bc_jit_states} "
+        f"m2bc_eager_finals={cls.m2bc_eager_finals} m2bc_jit_finals={cls.m2bc_jit_finals} "
         f"boundary_checks={cls.boundary_checks}"
     )
     sys.exit(0 if result.wasSuccessful() else 1)
