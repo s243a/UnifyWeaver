@@ -454,6 +454,14 @@ ct_default_target(elixir).
 %  complete try/retry/trust chain retains every backtracking alternative.
 %  No new runtime/indexing machinery.
 
+% nan_ident: SWI answers true for `X is nan, X == X`. These backends
+% answer false (nan is not an arithmetic constant, or float == is numeric).
+ct_xfail(python, nan_ident).
+ct_xfail(javascript, nan_ident).
+ct_xfail(go, nan_ident).
+ct_xfail(rust, nan_ident).
+ct_xfail(c, nan_ident).
+
 % ============================================================
 % Toolchain probes
 % ============================================================
