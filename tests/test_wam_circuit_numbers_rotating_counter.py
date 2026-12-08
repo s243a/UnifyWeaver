@@ -189,9 +189,11 @@ class TestFallbackSplit(unittest.TestCase):
     def test_digit_alias_counts_host_trap(self):
         layout = LAYOUTS["digit_base10"]
         m = run_sweep(layout, "fp32", k=1, cleanup_every_step=True)
-        # Only start=999 crosses; phases alias to 0 → host trap label + wrong decision.
+        # Only start=999 crosses; phases alias to 0 → host trap label + host-bound alias.
         self.assertEqual(m.traps_host, 1)
         self.assertEqual(m.traps_phase, 0)
+        self.assertEqual(m.host_bound_aliases, 1)
+        self.assertEqual(m.false_overflows, 0)
         self.assertEqual(m.wrong_decisions, 1)
 
 
@@ -217,15 +219,21 @@ class TestBenchmarkSmoke(unittest.TestCase):
         self.assertEqual(len(results["L"]), n_prec * 2)
         self.assertEqual(len(results["compiler_levels"]), n_prec * 2 * len(COMPILER_LEVELS))
         self.assertTrue(results["decisions"])
-        # Sweep rows expose the split fallback / trap fields.
+        # Sweep rows expose the split fallback / trap / decision fields.
         sample = results["sweeps"][0]
         for key in (
             "exact_fallbacks_in_range",
             "exact_fallbacks_bound_crossing",
             "traps_phase",
             "traps_host",
+            "false_overflows",
+            "host_bound_aliases",
         ):
             self.assertIn(key, sample)
+        self.assertEqual(
+            sample["wrong_decisions"],
+            sample["false_overflows"] + sample["host_bound_aliases"],
+        )
 
 
 if __name__ == "__main__":

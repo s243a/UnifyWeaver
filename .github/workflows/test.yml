@@ -96,6 +96,8 @@ jobs:
           python3 -m unittest tests.test_wam_circuit_numpy_step_parity -v
           # Number-representation first slice: rotating-counter benchmark (standalone NumPy).
           python3 -m unittest tests.test_wam_circuit_numbers_rotating_counter -v
+          # Number-representation slice 2: 1-layer ReLU MLP soft cleanup.
+          python3 -m unittest tests.test_wam_circuit_numbers_mlp_cleanup -v
 
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on
