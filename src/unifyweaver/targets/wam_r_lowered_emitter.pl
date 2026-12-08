@@ -652,6 +652,7 @@ emit_multi_clause_function(PredName, FuncName, Clauses,
   snap_build_     <- state$build_stack
   snap_read_      <- state$read_stack
   snap_stack_len_ <- length(state$stack)
+  snap_stack_     <- state$stack
   snap_barrier_   <- state$pending_call_barrier
   resume_pc_      <- state$pc + 1L
   restore_clause_entry_ <- function() {
@@ -663,10 +664,10 @@ emit_multi_clause_function(PredName, FuncName, Clauses,
     state$build_stack <- snap_build_
     state$read_stack <- snap_read_
     state$pending_call_barrier <- snap_barrier_
-    if (length(state$stack) > snap_stack_len_) {
-      if (snap_stack_len_ == 0L) state$stack <- list()
-      else state$stack <- state$stack[seq_len(snap_stack_len_)]
-    }
+    # The saved list, not just its length. A caller can Deallocate
+    # (pop its frame) while this choice point is still open; the
+    # length check only drops frames pushed later.
+    state$stack <- snap_stack_
     state$shadow_frame <- NULL
   }
   try_clause_ <- function(idx_) {
@@ -684,6 +685,7 @@ emit_multi_clause_function(PredName, FuncName, Clauses,
       read_stack  = snap_read_,
       call_barrier = snap_barrier_,
       stack_len   = snap_stack_len_,
+      env_stack   = snap_stack_,
       resume_pc   = resume_pc_,
       retry       = function(state) {
         for (idx_ in seq.int(next_idx_, ~wL)) {
@@ -739,6 +741,7 @@ emit_clause_chain_function(PredName, FuncName, Discriminators, Clauses,
   snap_build_     <- state$build_stack
   snap_read_      <- state$read_stack
   snap_stack_len_ <- length(state$stack)
+  snap_stack_     <- state$stack
   snap_barrier_   <- state$pending_call_barrier
   resume_pc_      <- state$pc + 1L
   restore_clause_entry_ <- function() {
@@ -750,10 +753,10 @@ emit_clause_chain_function(PredName, FuncName, Discriminators, Clauses,
     state$build_stack <- snap_build_
     state$read_stack <- snap_read_
     state$pending_call_barrier <- snap_barrier_
-    if (length(state$stack) > snap_stack_len_) {
-      if (snap_stack_len_ == 0L) state$stack <- list()
-      else state$stack <- state$stack[seq_len(snap_stack_len_)]
-    }
+    # The saved list, not just its length. A caller can Deallocate
+    # (pop its frame) while this choice point is still open; the
+    # length check only drops frames pushed later.
+    state$stack <- snap_stack_
     state$shadow_frame <- NULL
   }
   try_clause_ <- function(idx_) {
@@ -771,6 +774,7 @@ emit_clause_chain_function(PredName, FuncName, Discriminators, Clauses,
       read_stack  = snap_read_,
       call_barrier = snap_barrier_,
       stack_len   = snap_stack_len_,
+      env_stack   = snap_stack_,
       resume_pc   = resume_pc_,
       retry       = function(state) {
         for (idx_ in seq.int(next_idx_, ~wL)) {
