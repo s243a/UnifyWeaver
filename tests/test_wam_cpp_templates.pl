@@ -82,10 +82,14 @@ user:shell_nestedite(X,Y) :- ( X > 0 -> ( X > 10 -> Y = big ; Y = small ) ; Y = 
 % corrupt index; well-formed stores unchanged (503 differential + 51 corpus: 0
 % divergences). The +343 chars are gate-independent, so BOTH variants grew by the
 % SAME delta.
-old_header_digest(plain, 100151,
-    'fff20e7a4533ee4b1c7422f3648e3e73e714e96e3946e33445b7686d351c6f6d').
-old_header_digest(lmdb, 100392,
-    'e3fedc576ce7d81b3a6a14583179c106c90fa4da9cd35eb8287f3c0c3defff4d').
+%
+% Re-baselined AGAIN (==/2 alias-group fix): plain 100151->100559 and
+% LMDB 100392->100800, both +408 because the change doesn't depend on the
+% LMDB option; runtime 325284->328394.
+old_header_digest(plain, 100559,
+    '32226d667b6d4abcbf0c06fc2f5c65931927c5f248e466561be91d56c22943f7').
+old_header_digest(lmdb, 100800,
+    '238de55818f651c807ee13cdc47524531bbacbb2d893be81f388aba0460fe153').
 
 assert_old_header_bytes(Mode, Header) :-
     old_header_digest(Mode, Length, Digest),
@@ -125,7 +129,7 @@ test(main_shim_exact_bytes) :-
 test(runtime_source_exact_bytes, [forall(member(Options,
      [[], [cpp_fact_sources([source(edge/2, lmdb('/tmp/phase3b_lmdb'))])]]))]) :-
     wam_cpp_target:compile_wam_runtime_to_cpp(Options, Runtime),
-    string_length(Runtime, 325284),
+    string_length(Runtime, 328394),
     crypto_data_hash(Runtime, Digest, [algorithm(sha256), encoding(utf8)]),
     % Re-baselined after the D43 CallForeign seek dispatch (dispatch_foreign_call
     % / foreign_try_next + the ForeignNextClause case) was re-applied to the
@@ -138,7 +142,11 @@ test(runtime_source_exact_bytes, [forall(member(Options,
     % source-side fixes (P2 is header-only). Still option-invariant.
     % The cycle-safe is_list/1 builtin adds 1826 characters to the shared
     % dispatch template; both runtime option variants still render identically.
-    assertion(Digest == '3e1cdbd62fa84cde45b592eaef76e2612c8dcd97c98eb37edabe2ad954573c9d').
+    %
+    % Re-baselined AGAIN (==/2 alias-group fix): plain 100151->100559 and
+    % LMDB 100392->100800, both +408 because the change doesn't depend on the
+    % LMDB option; runtime 325284->328394. Still option-invariant.
+    assertion(Digest == '5102b8afcd3a32d75fba96aee97de321939e41627bd51131c316062f48403e72').
 
 test(program_shell_does_not_rescan_fragments) :-
     cpp_render_template_at_root('templates/targets/cpp_wam', generated_program,

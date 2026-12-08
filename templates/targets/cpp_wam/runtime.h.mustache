@@ -1687,6 +1687,12 @@ struct WamState {
     // Convenience for the lowered emitter (no real binding — equality
     // / unbound-as-success check only).
     bool    unify(const Value& a, const Value& b);
+    // Structural identity for ==/2 and \==/2. Two unbound cells are the
+    // same variable when they are the same cell or in one alias_pairs
+    // component (M143 leaves aliased cells under different names).
+    // Compound arguments are compared the same way.
+    bool    cells_identical(const CellPtr& a, const CellPtr& b) const;
+    bool    same_alias_group(const CellPtr& a, const CellPtr& b) const;
 
     // ITE soft-cut barrier (M17). record_ite_level implements `get_level Yn`
     // WITHOUT writing register Yn (that write lands in the caller's frame for
