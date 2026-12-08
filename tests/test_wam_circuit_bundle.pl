@@ -378,6 +378,33 @@ test(guard_rejects_both_a_indices_ge_acount) :-
     expect_fallback_parity(S1, 8).
 
 % =====================================================================
+% Compile-cache identity (Decls + Config; no size-only aliasing)
+% =====================================================================
+
+test(cache_does_not_alias_pdl_layouts) :-
+    % Same H/R/CodeLen/K, different PDL layout must not share a cached circuit.
+    retractall(wam_circuit_bundle:bundle_ops_cache(_, _, _, _)),
+    mk_bundle_machine(8, 4, 3, 16, Decls0, S0),
+    mk_bundle_machine_pdl(8, 4, 3, 16, 4, Decls1, Sp0),
+    assertion(\+ cir_decl_wire(Decls0, pdl_top, _)),
+    assertion((cir_decl_wire(Decls1, pdl_top, _), true)),
+    put_pair_code(11, 0, 22, 1, Op, A1, A2),
+    install_code(S0, Op, A1, A2, S1),
+    install_code(Sp0, Op, A1, A2, Sp1),
+    bundle_compile_cached(single, S1, Decls0, Comp0),
+    bundle_compile_cached(single, Sp1, Decls1, Comp1),
+    assertion(Comp0 \== Comp1),
+    length(Comp0, L0),
+    length(Comp1, L1),
+    assertion(L1 > L0),   % PDL drain adds ops to the full step circuit
+    % Re-lookup must stay layout-faithful (no cross-alias).
+    bundle_compile_cached(single, S1, Decls0, Comp0b),
+    bundle_compile_cached(single, Sp1, Decls1, Comp1b),
+    assertion(Comp0 == Comp0b),
+    assertion(Comp1 == Comp1b),
+    assertion(Comp0b \== Comp1b).
+
+% =====================================================================
 % Multi-pass driver integrity on a long straight-line program
 % =====================================================================
 

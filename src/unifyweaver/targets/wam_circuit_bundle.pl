@@ -234,18 +234,22 @@ bundle_eval_serial_two(State0, State, Status) :-
     cir_eval_compiled(Decls, Compiled, State0, State),
     cir_get_status(State, Status).
 
-:- dynamic bundle_ops_cache/6. % Kind,H,R,CodeLen,K,Compiled
+:- dynamic bundle_ops_cache/4. % Kind, Decls, Config, Compiled
 
+%% bundle_compile_cached(+Kind, +State0, -Decls, -Compiled) is det.
+%  Cache key is the full declarations and lowering Config (not just
+%  H/R/CodeLen/K sizes), so PDL vs non-PDL layouts of the same size
+%  never alias.
 bundle_compile_cached(Kind, State0, Decls, Compiled) :-
     cir_state_decls(State0, Decls),
     cir_decl_table(Decls, heap_tag, H, _),
     cir_decl_table(Decls, reg_tag, R, _),
     cir_decl_table(Decls, code_op, CodeLen, _),
     (   get_dict(deref_k, State0, K0) -> K = K0 ; K = 8 ),
-    (   bundle_ops_cache(Kind, H, R, CodeLen, K, Compiled)
+    Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: R},
+    (   bundle_ops_cache(Kind, Decls, Config, Compiled)
     ->  true
-    ;   Config = config{decls: Decls, deref_k: K, heap_size: H, reg_size: R},
-        (   Kind == parallel
+    ;   (   Kind == parallel
         ->  cir_lower_bundle_k2_put_constant(Config, CodeLen, Ops)
         ;   Kind == spec_single
         ->  cir_lower_specialized_put_constant(Config, CodeLen, Ops)
@@ -256,7 +260,7 @@ bundle_compile_cached(Kind, State0, Decls, Compiled) :-
         ;   domain_error(bundle_kind, Kind)
         ),
         cir_compile_ops(Decls, Ops, Compiled),
-        assertz(bundle_ops_cache(Kind, H, R, CodeLen, K, Compiled))
+        assertz(bundle_ops_cache(Kind, Decls, Config, Compiled))
     ).
 
 % ---------------------------------------------------------------------------
