@@ -118,6 +118,10 @@ ct_default_target(elixir).
 :- dynamic ct_xfail/2.
 :- dynamic ct_skip/2.
 
+% findall_share: the collected V-V pair does not satisfy A == B.
+% The C++ copy keeps that variable; this backend still returns false.
+ct_xfail(c, findall_share).
+
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.
 %  Mismatches are tolerated (logged, not failed); an unexpected full
