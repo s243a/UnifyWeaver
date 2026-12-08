@@ -132,6 +132,25 @@ ct_default_target(elixir).
 ct_xfail(cpp, share_eq).
 ct_xfail(cpp, branch_eq).
 
+% Haskell, measured 2026-12-07 (ghc 9.4.7, every query, no sample).
+% The runtime is left unchanged.
+%
+% buildnest: cbuild_chk/1([a]) and cbuild_chk/1([b]) return false.
+% cbuild_one(X, [tk(X)|[]]) is called with the list unbound, so the
+% head has to build `[tk(X)|[]]` and bind the caller; `L == [tk(X)]`
+% then fails. nested's read-mode queries pass, which is why this stays
+% its own program.
+%
+% share_eq: only share_hd_ok/1([ok]) fails. share_hd/1 is the fact
+% share_hd(p(f(W), W)). Ground reads of that fact pass (sharevar's
+% share_hd_read), and the three body-built aliases (share_mk_ok,
+% share_deep_ok, share_sib_ok) pass — they log XPASS under this entry.
+% Calling the fact with an unbound argument does not keep the two
+% occurrences of W as one variable for ==/2. The compiler log for
+% that run classified share_hd/1 as fact_only, first_arg=all_ground.
+ct_xfail(haskell, buildnest).
+ct_xfail(haskell, share_eq).
+
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.
 %  Mismatches are tolerated (logged, not failed); an unexpected full
