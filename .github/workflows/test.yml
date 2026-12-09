@@ -79,49 +79,8 @@ jobs:
         run: |
           swipl -q -g run_tests -t halt tests/test_wam_target.pl
 
-      - name: Run WAM circuit target tests (Circuit IR + wam_circuit target)
-        run: |
-          swipl -q -g run_tests -t halt tests/test_wam_circuit_ir.pl
-          swipl -q -g run_tests -t halt tests/test_wam_circuit_target.pl
-          swipl -q -g run_tests -t halt tests/test_wam_circuit_registry_dispatch.pl
-          swipl -q -g run_tests -t halt tests/test_wam_circuit_json.pl
-          swipl -q -g run_tests -t halt tests/test_wam_circuit_step.pl
-          swipl -q -g run_tests -t halt tests/test_wam_circuit_control.pl
-          swipl -q -g run_tests -t halt tests/test_wam_circuit_compound.pl
-          # A15 Slice 1: guarded k=2 put_constant bundle (standalone module).
-          swipl -q -g run_tests -t halt tests/test_wam_circuit_bundle.pl
-          # Dump M1 / M2a / M2b+M2c JSONL fixtures once so NumPy, Handwired JS,
-          # and JAX do not each re-spawn swipl for the same dumps.
-          export WAM_CIRCUIT_FIXTURE_CACHE_DIR="${RUNNER_TEMP:-/tmp}/wam_circuit_fixtures"
-          mkdir -p "$WAM_CIRCUIT_FIXTURE_CACHE_DIR"
-          swipl -q -g main -t halt tests/wam_circuit_numpy_parity_dump.pl \
-            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m1.jsonl"
-          swipl -q -g main -t halt tests/wam_circuit_numpy_step_parity_dump.pl \
-            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m2a.jsonl"
-          swipl -q -g main -t halt tests/wam_circuit_m2bc_parity_dump.pl \
-            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m2bc.jsonl"
-          # NumPy exact-parity backend (A13). Install numpy here so CI always
-          # runs the suite; local runs skip cleanly when numpy is missing.
-          python3 -m pip install --user "numpy>=1.24"
-          python3 -m unittest tests.test_wam_circuit_numpy_parity -v
-          # M2a + M2b/M2c step-circuit NumPy per-step / full-state parity.
-          python3 -m unittest tests.test_wam_circuit_numpy_step_parity -v
-          # Number-representation first slice: rotating-counter benchmark (standalone NumPy).
-          python3 -m unittest tests.test_wam_circuit_numbers_rotating_counter -v
-          # Number-representation slice 2: 1-layer ReLU MLP soft cleanup.
-          python3 -m unittest tests.test_wam_circuit_numbers_mlp_cleanup -v
-          # Handwired JS exact-parity backend (M1 + M2a + M2b/M2c). Node is on
-          # ubuntu-latest; local runs skip cleanly when node/swipl missing.
-          if command -v node >/dev/null 2>&1; then
-            node tests/test_wam_circuit_handwired_parity.mjs
-          else
-            echo "SKIP: node not available for Handwired JS parity"
-          fi
-          # JAX backend (A13): exact M1+M2a+M2b/M2c parity (eager + jit) and
-          # temperature / multistep sweep suites via discover. CPU-only wheel;
-          # suites skip cleanly when jax is missing locally.
-          python3 -m pip install --user "jax[cpu]>=0.4.30"
-          python3 -m unittest discover -s tests -p "test_wam_circuit_jax_*.py" -v
+      # WAM Circuit IR / backend suites live in dedicated parallel jobs:
+      # wam_circuit_ir_native and wam_circuit_backends (no needs: on this job).
 
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on
@@ -284,6 +243,107 @@ jobs:
           echo "✓ Generated bash script validation"
           echo "✓ Visualization glue tests (478 tests)"
           echo "=========================================="
+
+  # Parallel Circuit IR jobs: independent of each other and of `test`
+  # (no needs: among them). Previously a single step inside `test`.
+  wam_circuit_ir_native:
+    name: WAM Circuit IR (native SWI)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install SWI-Prolog
+        run: bash scripts/ci/install_swi_prolog.sh
+
+      - name: Verify SWI-Prolog installation
+        run: swipl --version
+
+      - name: Run native Circuit IR / wam_circuit Prolog suites
+        run: |
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_ir.pl
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_target.pl
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_registry_dispatch.pl
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_json.pl
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_step.pl
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_control.pl
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_compound.pl
+          # A15 Slice 1: guarded k=2 put_constant bundle (standalone module).
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_bundle.pl
+
+  wam_circuit_backends:
+    name: WAM Circuit backends (NumPy / Handwired / JAX)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install SWI-Prolog
+        run: bash scripts/ci/install_swi_prolog.sh
+
+      - name: Verify SWI-Prolog installation
+        run: swipl --version
+
+      - name: Dump shared Circuit IR fixtures (m1 / m2a / m2bc)
+        run: |
+          # Dump M1 / M2a / M2b+M2c JSONL fixtures once so NumPy, Handwired JS,
+          # and JAX do not each re-spawn swipl for the same dumps.
+          export WAM_CIRCUIT_FIXTURE_CACHE_DIR="${RUNNER_TEMP:-/tmp}/wam_circuit_fixtures"
+          mkdir -p "$WAM_CIRCUIT_FIXTURE_CACHE_DIR"
+          swipl -q -g main -t halt tests/wam_circuit_numpy_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m1.jsonl"
+          swipl -q -g main -t halt tests/wam_circuit_numpy_step_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m2a.jsonl"
+          swipl -q -g main -t halt tests/wam_circuit_m2bc_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m2bc.jsonl"
+          # Persist for later steps in this job.
+          echo "WAM_CIRCUIT_FIXTURE_CACHE_DIR=$WAM_CIRCUIT_FIXTURE_CACHE_DIR" >> "$GITHUB_ENV"
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          root = Path(os.environ["WAM_CIRCUIT_FIXTURE_CACHE_DIR"])
+          for name in ("m1.jsonl", "m2a.jsonl", "m2bc.jsonl"):
+              path = root / name
+              n = sum(1 for line in path.read_text(encoding="utf-8").splitlines() if line.strip())
+              print(f"{name}: {n} fixtures")
+          PY
+
+      - name: Install NumPy
+        run: python3 -m pip install --user "numpy>=1.24"
+
+      - name: Run NumPy Circuit IR parity suites
+        run: |
+          python3 -m unittest tests.test_wam_circuit_numpy_parity -v
+          # M2a + M2b/M2c step-circuit NumPy per-step / full-state parity.
+          python3 -m unittest tests.test_wam_circuit_numpy_step_parity -v
+
+      - name: Run Phase Numbers NumPy suites
+        run: |
+          # Number-representation first slice: rotating-counter benchmark (standalone NumPy).
+          python3 -m unittest tests.test_wam_circuit_numbers_rotating_counter -v
+          # Number-representation slice 2: 1-layer ReLU MLP soft cleanup.
+          python3 -m unittest tests.test_wam_circuit_numbers_mlp_cleanup -v
+
+      - name: Run Handwired JS Circuit IR parity
+        run: |
+          # Handwired JS exact-parity backend (M1 + M2a + M2b/M2c). Node is on
+          # ubuntu-latest; local runs skip cleanly when node/swipl missing.
+          if command -v node >/dev/null 2>&1; then
+            node tests/test_wam_circuit_handwired_parity.mjs
+          else
+            echo "SKIP: node not available for Handwired JS parity"
+            exit 1
+          fi
+
+      - name: Install JAX (CPU)
+        run: python3 -m pip install --user "jax[cpu]>=0.4.30"
+
+      - name: Run JAX Circuit IR suites (discover)
+        run: |
+          # JAX backend (A13): exact M1+M2a+M2b/M2c parity (eager + jit) and
+          # temperature / multistep sweep suites via discover. CPU-only wheel;
+          # suites skip cleanly when jax is missing locally.
+          python3 -m unittest discover -s tests -p "test_wam_circuit_jax_*.py" -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions
@@ -500,3 +560,45 @@ jobs:
             "- JSON summary artifact: `"$($env:CSHARP_QUERY_SMOKE_JSON_ARTIFACT_NAME)`"` (uploaded on every run)",
             "- Full smoke output artifact: `"$($env:CSHARP_QUERY_SMOKE_FAILURE_ARTIFACT_NAME)`"` (uploaded on failure only)"
           ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Encoding utf8 -Append
+
+  # Aggregate merge gate. No prior workflow-level gate existed; this job is the
+  # single required-check aggregator and explicitly lists both new Circuit jobs
+  # alongside the ordinary test job and the other suite jobs.
+  ci_gate:
+    name: All required checks
+    if: always()
+    needs:
+      - test
+      - wam_circuit_ir_native
+      - wam_circuit_backends
+      - wam_c_fact_table
+      - wam_conformance_smoke
+      - wam_r_conformance
+      - csharp_query_runtime_smoke
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify all required jobs succeeded or were skipped
+        run: |
+          set -euo pipefail
+          declare -A RESULTS=(
+            [test]="${{ needs.test.result }}"
+            [wam_circuit_ir_native]="${{ needs.wam_circuit_ir_native.result }}"
+            [wam_circuit_backends]="${{ needs.wam_circuit_backends.result }}"
+            [wam_c_fact_table]="${{ needs.wam_c_fact_table.result }}"
+            [wam_conformance_smoke]="${{ needs.wam_conformance_smoke.result }}"
+            [wam_r_conformance]="${{ needs.wam_r_conformance.result }}"
+            [csharp_query_runtime_smoke]="${{ needs.csharp_query_runtime_smoke.result }}"
+          )
+          failed=0
+          for job in "${!RESULTS[@]}"; do
+            result="${RESULTS[$job]}"
+            echo "$job -> $result"
+            case "$result" in
+              success|skipped) ;;
+              *)
+                echo "::error::required job '$job' ended with '$result'"
+                failed=1
+                ;;
+            esac
+          done
+          exit "$failed"
