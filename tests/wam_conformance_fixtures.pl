@@ -399,20 +399,22 @@ user:findall_share_ok(ok) :-
     L = [A-B],
     A == B.
 % review_link aliases two distinct cells. findall must copy that alias
-% group as one fresh variable. review_two yields two answers; the fresh
-% variable from the first answer must not be the fresh variable from
-% the second.
+% group as one fresh variable.
 :- dynamic user:review_link/2.
-:- dynamic user:review_two/2.
 :- dynamic user:findall_share_alias/1.
-:- dynamic user:findall_share_distinct/1.
 user:review_link(A, B) :- A = B.
-user:review_two(A, B) :- user:review_link(A, B).
-user:review_two(A, B) :- user:review_link(A, B).
 user:findall_share_alias(ok) :-
     findall(X-Y, user:review_link(X, Y), L),
     L = [P-Q],
     P == Q.
+% review_two yields two answers. The fresh variable from the first
+% answer must not be the fresh variable from the second. This is
+% findall_fresh, separate from the within-answer checks above.
+% review_link/2 is compiled with it because both clauses call it.
+:- dynamic user:review_two/2.
+:- dynamic user:findall_share_distinct/1.
+user:review_two(A, B) :- user:review_link(A, B).
+user:review_two(A, B) :- user:review_link(A, B).
 user:findall_share_distinct(ok) :-
     findall(X-Y, user:review_two(X, Y), L),
     L = [P-Q, R-S],
@@ -492,8 +494,11 @@ conformance_program(findall_share, [
     user:eqx_pass/2,
     user:findall_share_ok/1,
     user:review_link/2,
+    user:findall_share_alias/1
+]).
+conformance_program(findall_fresh, [
+    user:review_link/2,
     user:review_two/2,
-    user:findall_share_alias/1,
     user:findall_share_distinct/1
 ]).
 conformance_program(nan_ident, [user:cnan_ident/1]).
@@ -631,9 +636,10 @@ conformance_query(redo_frame, 'rb_c_ok/1', [x], true).
 % SWI-Prolog succeeds. See findall_share_ok/1 above.
 conformance_query(findall_share, 'findall_share_ok/1', [ok], true).
 % Alias group: X = Y leaves two cells, and the copy must keep them one
-% variable. A second answer gets a different fresh variable.
+% variable.
 conformance_query(findall_share, 'findall_share_alias/1', [ok], true).
-conformance_query(findall_share, 'findall_share_distinct/1', [ok], true).
+% findall_fresh — two answers must not share one fresh variable.
+conformance_query(findall_fresh, 'findall_share_distinct/1', [ok], true).
 
 % nan_ident — `X is nan, X == X` is true in SWI-Prolog.
 conformance_query(nan_ident, 'cnan_ident/1', [ok], true).

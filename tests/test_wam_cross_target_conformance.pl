@@ -118,17 +118,19 @@ ct_default_target(elixir).
 :- dynamic ct_xfail/2.
 :- dynamic ct_skip/2.
 
-% findall_share: the collected V-V pair does not satisfy A == B.
-% The alias query and the two-answer distinct query fail too.
-% The C++ copy keeps that variable; this backend still returns false.
+% findall_share: the collected V-V pair does not satisfy A == B,
+% and the alias-group pair does not either.
 ct_xfail(c, findall_share).
-% findall_share_distinct (P \== R across two answers) is false. The
-% within-answer queries (findall_share_ok, findall_share_alias) pass, so
-% they log as xpass: the harness xfail covers the whole program.
-ct_xfail(python, findall_share).
-ct_xfail(javascript, findall_share).
-ct_xfail(go, findall_share).
-ct_xfail(rust, findall_share).
+% python: two different findall answers come back as the same variable.
+ct_xfail(python, findall_fresh).
+% javascript: two different findall answers come back as the same variable.
+ct_xfail(javascript, findall_fresh).
+% go: two different findall answers come back as the same variable.
+ct_xfail(go, findall_fresh).
+% rust: two different findall answers come back as the same variable.
+ct_xfail(rust, findall_fresh).
+% c: two different findall answers come back as the same variable.
+ct_xfail(c, findall_fresh).
 
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.
