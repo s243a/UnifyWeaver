@@ -324,9 +324,9 @@ bool WamState::builtin(const std::string& op, std::int64_t /*arity*/) {
     // compares compound args with *args[k] == *o.args[k], so X == Y is
     // false when both are aliased to the same variable. cells_identical
     // treats the same cell, or two unbounds in one alias group, as
-    // identical, and walks compound arguments the same way. A same-cell
-    // short-circuit applies only to variables: a NaN float is not
-    // identical to itself (ISO), including when both args are one cell.
+    // identical, and walks compound arguments the same way. Floats use
+    // the SWI ==/2 path (compareStandard with eq, equalIndirect on the
+    // IEEE bits), so a NaN is identical to itself.
     if (op == "==/2" || op == "\\==/2") {
         bool eq = cells_identical(get_cell("A1"), get_cell("A2"));
         if (op == "==/2"  && !eq) return false;
