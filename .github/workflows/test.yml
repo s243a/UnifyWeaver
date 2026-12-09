@@ -364,7 +364,7 @@ jobs:
       # Every conformance_program/2. Sampled (CONFORMANCE_SAMPLE) but not
       # subsetted: the program filter used to ignore this variable, so
       # this job already ran the full set.
-      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident
+      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke

@@ -129,7 +129,7 @@ test(main_shim_exact_bytes) :-
 test(runtime_source_exact_bytes, [forall(member(Options,
      [[], [cpp_fact_sources([source(edge/2, lmdb('/tmp/phase3b_lmdb'))])]]))]) :-
     wam_cpp_target:compile_wam_runtime_to_cpp(Options, Runtime),
-    string_length(Runtime, 328432),
+    string_length(Runtime, 329792),
     crypto_data_hash(Runtime, Digest, [algorithm(sha256), encoding(utf8)]),
     % Re-baselined after the D43 CallForeign seek dispatch (dispatch_foreign_call
     % / foreign_try_next + the ForeignNextClause case) was re-applied to the
@@ -150,7 +150,12 @@ test(runtime_source_exact_bytes, [forall(member(Options,
     % Re-baselined AGAIN (NaN/float bit-identity in cells_identical, PR #4435):
     % runtime 328394->328432. The float compare does not depend on the LMDB
     % option, so both runtime variants still share this digest.
-    assertion(Digest == 'b3b9c558d36587be258c474e7dcf49b70303a4712c6425e1f8679a199ee07c5e').
+    %
+    % Re-baselined AGAIN (PR #4436, findall alias-group sharing): runtime
+    % 328432->329792. One findall snapshot maps every unbound cell in an
+    % alias group to the same fresh cell. The copy does not depend on the
+    % LMDB option, so both runtime variants still share this digest.
+    assertion(Digest == 'f69205e3e1354f1d7efc2e3bc15dbd9bbb426aa99d696fddc4673b847f5dbb29').
 
 test(program_shell_does_not_rescan_fragments) :-
     cpp_render_template_at_root('templates/targets/cpp_wam', generated_program,
