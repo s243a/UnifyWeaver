@@ -398,6 +398,27 @@ user:findall_share_ok(ok) :-
     findall(V-V, user:eqx_pass(V, _), L),
     L = [A-B],
     A == B.
+% review_link aliases two distinct cells. findall must copy that alias
+% group as one fresh variable. review_two yields two answers; the fresh
+% variable from the first answer must not be the fresh variable from
+% the second.
+:- dynamic user:review_link/2.
+:- dynamic user:review_two/2.
+:- dynamic user:findall_share_alias/1.
+:- dynamic user:findall_share_distinct/1.
+user:review_link(A, B) :- A = B.
+user:review_two(A, B) :- user:review_link(A, B).
+user:review_two(A, B) :- user:review_link(A, B).
+user:findall_share_alias(ok) :-
+    findall(X-Y, user:review_link(X, Y), L),
+    L = [P-Q],
+    P == Q.
+user:findall_share_distinct(ok) :-
+    findall(X-Y, user:review_two(X, Y), L),
+    L = [P-Q, R-S],
+    P == Q,
+    R == S,
+    P \== R.
 
 % ============================================================
 % Fixture registry
@@ -461,7 +482,11 @@ conformance_program(redo_frame, [
 ]).
 conformance_program(findall_share, [
     user:eqx_pass/2,
-    user:findall_share_ok/1
+    user:findall_share_ok/1,
+    user:review_link/2,
+    user:review_two/2,
+    user:findall_share_alias/1,
+    user:findall_share_distinct/1
 ]).
 
 % member/2 — the regression that motivated the harness; the preferred
@@ -596,3 +621,7 @@ conformance_query(redo_frame, 'rb_c_ok/1', [x], true).
 % findall_share — one copied pair, both sides the same fresh variable.
 % SWI-Prolog succeeds. See findall_share_ok/1 above.
 conformance_query(findall_share, 'findall_share_ok/1', [ok], true).
+% Alias group: X = Y leaves two cells, and the copy must keep them one
+% variable. A second answer gets a different fresh variable.
+conformance_query(findall_share, 'findall_share_alias/1', [ok], true).
+conformance_query(findall_share, 'findall_share_distinct/1', [ok], true).

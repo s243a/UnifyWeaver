@@ -129,47 +129,47 @@ void auto_pop_modes(std::vector<ModeFrame>& stack) {
 // cells so later mutations of the source tree do not leak into a
 // collected snapshot (EndAggregate / FindallCollect).
 //
-// Unbound cells are one variable per source cell. Every occurrence of
-// that cell inside a single copy must be the same fresh cell:
-// findall(V-V, ...) builds the pair with two pointers at one unbound
-// cell (set_value of the same register), and copying each pointer into
-// its own cell made the two sides distinct, so A == B was false.
-// The map lives for one top-level copy only; the next solution starts
-// a new map and therefore a new fresh variable.
-Value deep_copy_rec(const Value& v,
-                    std::unordered_map<const Value*, CellPtr>& shared_vars);
-CellPtr copy_cell_sharing(
-    const CellPtr& c,
-    std::unordered_map<const Value*, CellPtr>& shared_vars);
+// One variable is one cell, or several cells in one alias group
+// (var-var unification records alias_pairs and leaves the cells
+// distinct). Every unbound cell of that variable inside a single copy
+// must be the same fresh cell. findall(V-V, ...) shares one cell;
+// findall(X-Y, (X = Y), ...) shares an alias group. Copying each cell
+// on its own made the two sides distinct, so P == Q was false.
+// The table lives for one top-level copy only. The next solution starts
+// a new table and therefore a new fresh variable.
+using ShareTable = std::vector<std::pair<CellPtr, CellPtr>>;
 
-Value deep_copy(const Value& v) {
-    std::unordered_map<const Value*, CellPtr> shared_vars;
-    return deep_copy_rec(v, shared_vars);
+Value deep_copy_rec(const WamState& vm, const Value& v, ShareTable& shared);
+CellPtr copy_cell_sharing(const WamState& vm, const CellPtr& c,
+                          ShareTable& shared);
+
+Value deep_copy(const WamState& vm, const Value& v) {
+    ShareTable shared;
+    return deep_copy_rec(vm, v, shared);
 }
 
-Value deep_copy_rec(const Value& v,
-                    std::unordered_map<const Value*, CellPtr>& shared_vars) {
+Value deep_copy_rec(const WamState& vm, const Value& v, ShareTable& shared) {
     if (v.tag != Value::Tag::Compound) return v;
     Value out = v;
     out.args.clear();
     out.args.reserve(v.args.size());
     for (const auto& c : v.args)
-        out.args.push_back(copy_cell_sharing(c, shared_vars));
+        out.args.push_back(copy_cell_sharing(vm, c, shared));
     return out;
 }
 
-CellPtr copy_cell_sharing(
-    const CellPtr& c,
-    std::unordered_map<const Value*, CellPtr>& shared_vars) {
+CellPtr copy_cell_sharing(const WamState& vm, const CellPtr& c,
+                          ShareTable& shared) {
     if (!c) return c;
     if (c->is_unbound()) {
-        auto it = shared_vars.find(c.get());
-        if (it != shared_vars.end()) return it->second;
+        for (const auto& e : shared) {
+            if (vm.same_alias_group(e.first, c)) return e.second;
+        }
         CellPtr fresh = std::make_shared<Cell>(*c);
-        shared_vars.emplace(c.get(), fresh);
+        shared.emplace_back(c, fresh);
         return fresh;
     }
-    return std::make_shared<Cell>(deep_copy_rec(*c, shared_vars));
+    return std::make_shared<Cell>(deep_copy_rec(vm, *c, shared));
 }
 
 } // anonymous
