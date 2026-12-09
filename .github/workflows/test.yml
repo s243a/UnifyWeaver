@@ -88,23 +88,40 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_step.pl
           swipl -q -g run_tests -t halt tests/test_wam_circuit_control.pl
           swipl -q -g run_tests -t halt tests/test_wam_circuit_compound.pl
+          # A15 Slice 1: guarded k=2 put_constant bundle (standalone module).
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_bundle.pl
+          # Dump M1 / M2a / M2b+M2c JSONL fixtures once so NumPy, Handwired JS,
+          # and JAX do not each re-spawn swipl for the same dumps.
+          export WAM_CIRCUIT_FIXTURE_CACHE_DIR="${RUNNER_TEMP:-/tmp}/wam_circuit_fixtures"
+          mkdir -p "$WAM_CIRCUIT_FIXTURE_CACHE_DIR"
+          swipl -q -g main -t halt tests/wam_circuit_numpy_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m1.jsonl"
+          swipl -q -g main -t halt tests/wam_circuit_numpy_step_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m2a.jsonl"
+          swipl -q -g main -t halt tests/wam_circuit_m2bc_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m2bc.jsonl"
           # NumPy exact-parity backend (A13). Install numpy here so CI always
           # runs the suite; local runs skip cleanly when numpy is missing.
           python3 -m pip install --user "numpy>=1.24"
           python3 -m unittest tests.test_wam_circuit_numpy_parity -v
-          # M2a step-circuit NumPy per-step parity (appended for parallel M2b merge).
+          # M2a + M2b/M2c step-circuit NumPy per-step / full-state parity.
           python3 -m unittest tests.test_wam_circuit_numpy_step_parity -v
           # Number-representation first slice: rotating-counter benchmark (standalone NumPy).
           python3 -m unittest tests.test_wam_circuit_numbers_rotating_counter -v
           # Number-representation slice 2: 1-layer ReLU MLP soft cleanup.
           python3 -m unittest tests.test_wam_circuit_numbers_mlp_cleanup -v
-          # Handwired JS exact-parity backend (M1 + M2a step). Node is on
+          # Handwired JS exact-parity backend (M1 + M2a + M2b/M2c). Node is on
           # ubuntu-latest; local runs skip cleanly when node/swipl missing.
           if command -v node >/dev/null 2>&1; then
             node tests/test_wam_circuit_handwired_parity.mjs
           else
             echo "SKIP: node not available for Handwired JS parity"
           fi
+          # JAX backend (A13): exact M1+M2a+M2b/M2c parity (eager + jit) and
+          # temperature / multistep sweep suites via discover. CPU-only wheel;
+          # suites skip cleanly when jax is missing locally.
+          python3 -m pip install --user "jax[cpu]>=0.4.30"
+          python3 -m unittest discover -s tests -p "test_wam_circuit_jax_*.py" -v
 
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on
@@ -301,7 +318,7 @@ jobs:
       # Every conformance_program/2. Sampled (CONFORMANCE_SAMPLE) but not
       # subsetted: the program filter used to ignore this variable, so
       # this job already ran the full set.
-      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame
+      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
