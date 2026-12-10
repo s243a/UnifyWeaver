@@ -126,6 +126,19 @@ ct_xfail(python, arg_share).
 ct_xfail(c, arg_share).
 % Rust reports unmodelled_instruction and the query is false.
 ct_xfail(rust, arg_share).
+% findall_share: the collected V-V pair does not satisfy A == B,
+% and the alias-group pair does not either.
+ct_xfail(c, findall_share).
+% python: two different findall answers come back as the same variable.
+ct_xfail(python, findall_fresh).
+% javascript: two different findall answers come back as the same variable.
+ct_xfail(javascript, findall_fresh).
+% go: two different findall answers come back as the same variable.
+ct_xfail(go, findall_fresh).
+% rust: two different findall answers come back as the same variable.
+ct_xfail(rust, findall_fresh).
+% c: two different findall answers come back as the same variable.
+ct_xfail(c, findall_fresh).
 
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.
@@ -462,6 +475,14 @@ ct_xfail(rust, arg_share).
 %  and switch_on_term_a2 map to the existing SwitchOnTerm() no-op so the
 %  complete try/retry/trust chain retains every backtracking alternative.
 %  No new runtime/indexing machinery.
+
+% nan_ident: SWI answers true for `X is nan, X == X`. These backends
+% answer false (nan is not an arithmetic constant, or float == is numeric).
+ct_xfail(python, nan_ident).
+ct_xfail(javascript, nan_ident).
+ct_xfail(go, nan_ident).
+ct_xfail(rust, nan_ident).
+ct_xfail(c, nan_ident).
 
 % ============================================================
 % Toolchain probes

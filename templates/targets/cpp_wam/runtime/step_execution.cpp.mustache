@@ -428,7 +428,7 @@ bool WamState::step(const Instruction& instr) {
                 ? f.value_cell
                 : get_cell(f.value_reg);
             if (!value_cell) return false;
-            f.acc.push_back(deep_copy(*value_cell));
+            f.acc.push_back(deep_copy(*this, *value_cell));
             // For bagof/setof: also snapshot the current witness
             // values (parallel to acc) so finalise can group by
             // witness binding.
@@ -436,7 +436,7 @@ bool WamState::step(const Instruction& instr) {
                 std::vector<Value> witness_snap;
                 witness_snap.reserve(f.witness_cells.size());
                 for (auto& wc : f.witness_cells) {
-                    witness_snap.push_back(deep_copy(*wc));
+                    witness_snap.push_back(deep_copy(*this, *wc));
                 }
                 f.acc_witnesses.push_back(std::move(witness_snap));
             }
@@ -907,7 +907,7 @@ bool WamState::step(const Instruction& instr) {
             // Snapshot the current value of value_reg (deep copy so later
             // trail-driven mutations don't alter what we collected).
             CellPtr v = get_cell(instr.a);
-            f.acc.push_back(deep_copy(*v));
+            f.acc.push_back(deep_copy(*this, *v));
             // For bagof/setof on the inlined path: resolve witness regs
             // lazily on the first iteration (they get allocated inside
             // the aggregate body, after BeginAggregate fired). The env
@@ -926,7 +926,7 @@ bool WamState::step(const Instruction& instr) {
                 std::vector<Value> witness_snap;
                 witness_snap.reserve(f.witness_cells.size());
                 for (auto& wc : f.witness_cells) {
-                    witness_snap.push_back(deep_copy(*wc));
+                    witness_snap.push_back(deep_copy(*this, *wc));
                 }
                 f.acc_witnesses.push_back(std::move(witness_snap));
             }
