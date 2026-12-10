@@ -327,8 +327,21 @@ jobs:
           fi
           # JAX backend (A13): exact M1+M2a+M2b/M2c parity (eager + jit) and
           # temperature / multistep sweep suites via discover. CPU-only wheel;
-          # suites skip cleanly when jax is missing locally.
-          python3 -m pip install --user "jax[cpu]>=0.4.30"
+          # suites skip cleanly when jax is missing locally. Retry pip: large
+          # jaxlib wheels occasionally hit ConnectionReset on ubuntu-latest.
+          jax_ok=0
+          for attempt in 1 2 3; do
+            if python3 -m pip install --user "jax[cpu]>=0.4.30"; then
+              jax_ok=1
+              break
+            fi
+            echo "WARN: jax pip install failed (attempt ${attempt}/3); retrying..."
+            sleep $((attempt * 8))
+          done
+          if [ "$jax_ok" -ne 1 ]; then
+            echo "ERROR: failed to install jax[cpu] after 3 attempts"
+            exit 1
+          fi
           python3 -m unittest discover -s tests -p "test_wam_circuit_jax_*.py" -v
 
   wam_c_fact_table:
