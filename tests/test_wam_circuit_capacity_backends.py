@@ -1,0 +1,166 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 John William Creighton (@s243a)
+"""Backend full-state parity for 1/2/4/8-tick serial capacity cases.
+
+Loads JSONL from tests/wam_circuit_capacity_dump.pl and checks NumPy,
+JAX (when installed), and Handwired JS (when node is available) against
+the Prolog oracle embedded as ``expected``.
+
+Optional / local — not added as a new required CI step. Skips cleanly
+when a backend dependency is missing.
+
+Usage (from repo root):
+  python3 -m unittest tests.test_wam_circuit_capacity_backends -v
+"""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+TARGETS = REPO_ROOT / "src" / "unifyweaver" / "targets"
+DUMP_PL = REPO_ROOT / "tests" / "wam_circuit_capacity_dump.pl"
+
+sys.path.insert(0, str(TARGETS))
+
+try:
+    import numpy as np  # noqa: F401
+
+    HAVE_NUMPY = True
+except ImportError:
+    HAVE_NUMPY = False
+
+try:
+    import jax  # noqa: F401
+
+    HAVE_JAX = True
+except ImportError:
+    HAVE_JAX = False
+
+HAVE_NODE = shutil.which("node") is not None
+HAVE_SWIPL = shutil.which("swipl") is not None
+
+if HAVE_NUMPY:
+    from wam_circuit_py.evaluator import evaluate_circuit, states_equal
+    from wam_circuit_py.numpy_backend import NumpyBackend
+
+if HAVE_JAX:
+    from wam_circuit_py.evaluator import evaluate_circuit as jax_evaluate_circuit
+    from wam_circuit_py.evaluator import states_equal as jax_states_equal
+    from wam_circuit_py.jax_backend import JaxBackend
+
+
+def _dump_cases() -> list:
+    if not HAVE_SWIPL:
+        raise unittest.SkipTest("swipl not available")
+    proc = subprocess.run(
+        ["swipl", "-q", "-g", "main", "-t", "halt", str(DUMP_PL)],
+        cwd=str(REPO_ROOT),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(
+            f"capacity dump failed ({proc.returncode}):\n{proc.stderr[-4000:]}"
+        )
+    cases = []
+    for line in proc.stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        cases.append(json.loads(line))
+    if not cases:
+        raise RuntimeError("capacity dump produced no cases")
+    return cases
+
+
+def _handwired_eval(case: dict) -> dict:
+    """Evaluate one export case via Handwired JS ExactBuilder."""
+    eval_mjs = REPO_ROOT / "scripts" / "wam_circuit_capacity_handwired_eval.mjs"
+    with tempfile.TemporaryDirectory() as td:
+        case_path = Path(td) / "case.json"
+        case_path.write_text(json.dumps(case), encoding="utf-8")
+        proc = subprocess.run(
+            ["node", str(eval_mjs), str(case_path)],
+            cwd=str(REPO_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"handwired eval failed for {case.get('name')}:\n{proc.stderr[-2000:]}"
+            )
+        return json.loads(proc.stdout)
+
+
+@unittest.skipUnless(HAVE_NUMPY and HAVE_SWIPL, "numpy+swipl required")
+class TestCapacitySerialNumpy(unittest.TestCase):
+    cases = None
+    backend = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = _dump_cases()
+        cls.backend = NumpyBackend()
+
+    def test_numpy_full_state_parity(self):
+        for case in self.cases:
+            with self.subTest(name=case["name"]):
+                got = evaluate_circuit(case, backend=self.backend)
+                self.assertTrue(
+                    states_equal(got.snapshot(self.backend), case["expected"]),
+                    msg=case["name"],
+                )
+                self.assertEqual(case.get("bundling"), "unsupported")
+                self.assertIn(int(case["budget"]), (1, 2, 4, 8))
+
+
+@unittest.skipUnless(HAVE_JAX and HAVE_SWIPL, "jax+swipl required")
+class TestCapacitySerialJax(unittest.TestCase):
+    cases = None
+    backend = None
+
+    @classmethod
+    def setUpClass(cls):
+        # Reuse dump when NumPy class already ran in the same process.
+        cls.cases = _dump_cases()
+        cls.backend = JaxBackend()
+
+    def test_jax_full_state_parity(self):
+        for case in self.cases:
+            with self.subTest(name=case["name"]):
+                got = jax_evaluate_circuit(case, backend=self.backend)
+                self.assertTrue(
+                    jax_states_equal(got.snapshot(self.backend), case["expected"]),
+                    msg=case["name"],
+                )
+
+
+@unittest.skipUnless(HAVE_NODE and HAVE_SWIPL, "node+swipl required")
+class TestCapacitySerialHandwired(unittest.TestCase):
+    cases = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = _dump_cases()
+
+    def test_handwired_full_state_parity(self):
+        # Handwired compile of large serial-8 circuits is slow; still required
+        # for parity coverage of every dumped budget.
+        for case in self.cases:
+            with self.subTest(name=case["name"]):
+                result = _handwired_eval(case)
+                self.assertTrue(result["ok"], msg=case["name"])
+
+
+if __name__ == "__main__":
+    unittest.main()

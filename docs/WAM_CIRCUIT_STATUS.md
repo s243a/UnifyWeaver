@@ -118,7 +118,7 @@ Legend: green = merged on `main`, amber = open draft PR, indigo = next up, gray 
 ### Multi-Step Composition (A15)
 - [x] **Composition proposal** (`docs/proposals/WAM_CIRCUIT_COMPOSITION_PROPOSAL.md`, draft `#4432`): exact reference-tick execution contract, unified guarded `k`-slot window, "What fits in one forward pass?" capacity plan, filing-graph / rotation-geometry 24-stage benchmark, and Stage 2 learned scheduling / shortcuts / DEER
 - [x] **Slice 1 — Guarded `k = 2` `put_constant` bundle** (`#4434`, `src/unifyweaver/targets/wam_circuit_bundle.pl`): 18/18 parity tests including PDL-layout cache key; cuts lowered wire depth per tick in half (9 for 2 ticks vs. ~18 serial) while showing specialization drives the ~12x sequential Prolog CPU speedup
-- [ ] **Slice 1b — JAX CPU/GPU single-query vs. batched benchmark + 1/2/4/8-tick capacity test**
+- [ ] **Slice 1b — JAX CPU/GPU single-query vs. batched benchmark + 1/2/4/8-tick capacity test** (capacity half: `benchmarks/wam_circuit_capacity_1_2_4_8.md`, `wam_circuit_capacity.pl`; JAX batched GPU still open)
 - [ ] **Slice 2 — Exact prefix commit & wider windows (`k = 4`)** (gated on JAX CPU/GPU benchmarks)
 - [ ] **Slice 3 — Filing-graph 24-stage routing benchmark** (S1 alone vs. hierarchy-only vs. hierarchy + learned geometric edges)
 - [ ] **Slice 4 — Exact-guarded learned scheduling (2.2a), full-state shortcuts (2.2b), and DEER (2.3)**
