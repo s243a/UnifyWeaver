@@ -42,6 +42,23 @@ them ever sees the true folder.
 - The key encoder's teacher is the same exact `dist`, applied to folder
   pairs. It learns geometry, not which folder a query belongs to.
 
+**What each student learns.** The roles say what is available at
+inference; the learning problem is declared separately:
+
+- **Main student:**
+  - *input:* a query embedding;
+  - *output:* scores over candidate folders;
+  - *label:* the true folder `g`, from the training data;
+  - *cost of each possible mistake:* the exact kernel's `dist(j, g)` for
+    every candidate `j`.
+
+  The true folder is used only in the loss. It is never an input to the
+  student.
+- **Key encoder:**
+  - *input:* a folder's title embedding (optionally plus its parent's key);
+  - *output:* a key;
+  - *target:* the exact `dist(a, b)` on sampled pairs of known folders.
+
 ## 1. The estimate
 
 ### Setup
@@ -100,7 +117,9 @@ candidates restricted to leaves and with internal nodes allowed.
 
 Calibration needs held-out queries where the true folder `g` is known.
 The teacher supplies the realized `dist(ĉ, g)`. Training (below) and
-calibration are the only places the truth is used.
+calibration are the only places the truth is used. Fit `T` and `τ` on a
+validation split, and check calibration on a separate held-out split that
+nothing was fitted on.
 
 - **Check:** compare the predicted `E(ĉ)` with the realized
   `dist(ĉ, g)`. Report:
@@ -116,13 +135,21 @@ calibration are the only places the truth is used.
   target hop risk on answered queries.
 - **Escalate:** in the gated shortlist from the #4446 follow-up sketch, a
   large `E` from the narrow 32- or 64-dimension gate triggers rescoring at
-  full width. `E` is a better trigger than the top-two margin. A small
-  margin between two siblings is a cheap mistake (2 hops). The same margin
-  between two branches can be expensive.
+  full width. The hypothesis is that `E` is a better trigger than the
+  top-two margin: a small margin between two siblings is a cheap mistake
+  (2 hops), while the same margin between two branches can be expensive.
+  Test it rather than assume it: at the same escalation rate, compare the
+  hop error and accuracy after escalation when triggered by `E` vs. by the
+  margin.
 - **Shortlist truncation:** the softmax covers only the K candidates
-  scored. If the true folder is outside the shortlist, `E` underestimates
-  the error. Report shortlist recall next to calibration. If it matters,
-  add a "rest of the tree" term with its own fitted mass and mean distance.
+  scored, so `E` is computed over a renormalized subset. The direction of
+  the bias depends on what was omitted. It often underestimates, when the
+  shortlist drops distant branches that hold real mass. It can also
+  overestimate, when it drops near folders (for example, siblings of the
+  pick) and keeps far ones. Report shortlist recall next to calibration,
+  and the realized hop error separately for queries whose true folder is
+  inside and outside the shortlist. If it matters, add a "rest of the
+  tree" term with its own fitted mass and mean distance.
 
 ### Training signal
 
@@ -148,6 +175,17 @@ guaranteed gain.
 Use it alone or mixed with cross-entropy: `λ·CE + (1 − λ)·L`. The loss
 alone does little to sharpen the distribution once nearby candidates hold
 the mass.
+
+**Training for cheaper mistakes is not calibration.** The expected-distance
+loss rewards putting mass on folders near the truth. It does not, by itself,
+make the scores reliable probabilities: minimizing expected cost is not a
+proper scoring rule, so it can pull mass towards a low-cost compromise
+rather than towards the true frequencies. Cross-entropy is proper. So:
+
+- keep the cross-entropy-only arm as the baseline;
+- treat calibration as a separate check, for every arm: compare predicted
+  hops `E(ĉ)` with realized hops `dist(ĉ, g)` on held-out queries that were
+  untouched by training and by fitting `T`, `λ` and `τ`.
 
 ## 2. Computing dist with exact tables
 
@@ -514,11 +552,36 @@ title-derived distance geometry, used as keys or as their initialization.
 Synthetic or public data only; no private bookmarks. It uses #4446's
 forest generator and kernels unchanged.
 
+### Order of work
+
+This is a plan only; none of it is implemented.
+
+1. **First: the exact count-to-dot example.** The next compiler milestone
+   is narrow: lower the §5 count over two ancestor relations (`anc(A, X),
+   anc(B, X)`) into an indicator dot product, *without* a dense all-pairs
+   table or a dense `V × V` ancestor matrix. One way is to read the
+   depth-`k` ancestor of `a` and of `b` from the chain table, for
+   `k = 0 … D` (NONE when `k` exceeds a node's depth, which needs a
+   guard), and count the equal, non-NONE pairs. In a tree, two chains
+   agree from the root down to the LCA and never again, so the count is
+   `C = depth(LCA) + 1`: the dot product `M[a] · M[b]` without storing
+   `M`. That is `D + 1` independent read pairs and a sum. Check it against
+   the Prolog spec on every pair, including NONE, roots and different
+   trees. This alone shows the logic compiles; no training is needed.
+2. **Second: the expected-distance experiment** below, with the main
+   student trained against the teacher.
+3. **Third, optional: the title-to-key student** (the key encoder, §5).
+   It is a useful second experiment, but it is not needed to show that the
+   logic compiles.
+
+### The expected-distance experiment
+
 1. **Specification:** `tree_dist/3` in Prolog over a seeded synthetic
    forest, plus its LCA helper. It is the oracle.
-2. **Compile:** materialize the all-pairs distance table from the oracle.
-   Lower `dist(a, b)` as one `index_read` at `a·(N+1) + b`, using existing
-   ops. Check parity on every pair, including NONE and roots. Optionally,
+2. **Compile:** use the count-to-dot lowering from step 1 of the order
+   of work. For small forests, an all-pairs table is a simpler alternative:
+   materialize it from the oracle and lower `dist(a, b)` as one
+   `index_read` at `a·(N+1) + b`, using existing ops. Check parity on every pair, including NONE and roots. Optionally,
    also lower LCA by lifting plus intervals, and compare depth and size,
    like the #4446 arms. This table is the pluggable `C` (§3). A later run
    can swap in another graph distance without changing the other steps.
@@ -531,7 +594,10 @@ forest generator and kernels unchanged.
    - Each query is a fixed hidden rotation of its node's key, plus noise.
    - Split by query into train, validation and held-out sets. The key
      table holds every node.
-4. **Train the main student, three arms, same data:**
+4. **Train the main student, three arms, same data.** Each arm maps a
+   query embedding to folder scores. The label is the true folder, and in
+   arm (iii) the teacher's `dist(j, g)` gives the cost of each mistake. The
+   true folder is never an input.
    - (i) Procrustes only (closed form);
    - (ii) Procrustes init + fine-tune with cross-entropy;
    - (iii) Procrustes init + fine-tune with `λ·CE + (1 − λ)·L`, with the
@@ -587,9 +653,13 @@ forest generator and kernels unchanged.
 6. **Report on held-out queries:**
    - top-1 accuracy;
    - mean and 90th-percentile hop error;
-   - calibration of `E(ĉ)` against realized hops;
+   - calibration of `E(ĉ)` against realized hops, for every arm including
+     the cross-entropy baseline, on queries untouched by any fitting;
    - risk–coverage curves for abstention;
-   - shortlist recall when K < N;
+   - shortlist recall when K < N, and hop error split by whether the true
+     folder was in the shortlist;
+   - escalation triggered by `E` vs. by the top-two margin, at the same
+     escalation rate;
    - costs: table build, distance reads per pair, and fit and fine-tune
      time, kept separate.
 
