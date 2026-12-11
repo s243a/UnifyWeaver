@@ -190,6 +190,7 @@ Link by link:
 | **Training:** expected-tree-distance loss | Missing; plausible | "Training signal" in §1. The gradient is closed form; the tree side is a constant table. |
 | **Compiled initial state:** ancestor-sum keys (§5) | Missing; plausible as a structured init | The key matrix is built from the tree spec through the chain tables, then fine-tuned. The base vectors still need a source outside the logic. |
 | **Spec → keys by a general rule:** counting spec (§5) | Spec written and checked on a small forest; the compile rule is missing but mechanical | `dist/3` stated as counts over a reflexive `anc/2`. Count-over-conjunction → matrix product turns it into row sums and one dot product over the 0/1 ancestor matrix, whose rows are the unit-weight keys. No compiler applies the rule today; it would be a hand lowering checked against the spec. |
+| **Compressed keys from titles:** distilled key encoder (§5) | Missing; plausible | A small network maps title embeddings (optionally plus the parent's key) to 32–64-d keys, trained against exact tree distance. Fit is limited by Euclidean distortion; a hyperbolic student is the fallback arm. |
 
 **Verdict:**
 
@@ -415,6 +416,72 @@ Limits:
   weighted sum and the scoring are real-valued, so they run in JAX or on
   the host, next to the circuit.
 
+### Generating keys from titles: a distilled key encoder
+
+The keys above are a table with one row per folder. An alternative is to
+store a small network that *generates* a folder's key from its title, so
+per-folder keys never need storing and a new folder gets a key from its
+title alone. This is student–teacher distillation, with the compiled keys as
+the teacher.
+
+- **Teacher:** the exact unit-weight geometry above. The target for a pair
+  is `dist(a, b)`, read from the exact kernels (§2: lifting plus intervals,
+  or a distance table for small forests). The full V-dimensional key table
+  is never materialized; only sampled pairs are.
+- **Student:** a small network `g` from a folder's title embedding (for
+  example 384-d) to a 32- or 64-d key. It is trained so squared key
+  distances reproduce exact tree distance on sampled folder pairs:
+
+      loss = mean over pairs of ( |g(a) − g(b)|² − dist(a, b) )² / (dist(a, b) + 1)
+
+  The `+ 1` keeps same-folder pairs from dominating. Any relative error
+  works; this is only an example. One hidden layer, 384 → 256 → 64, has
+  about 115,000 weights.
+- **Cost:** training on sampled pairs should take seconds to minutes on one
+  GPU even for about 100,000 folders. Lookup costs one forward pass per
+  folder, done once when the folder is added. Report fit time, per-folder
+  encode time and stored bytes (weights only vs. a key table) separately.
+
+**Titles don't fix a position.** Two folders called "Misc" in different
+branches get the same title embedding, so a title-only encoder must give
+them the same key, whatever their tree distance. The fix is to feed in the
+parent's key too:
+
+    key(v) = g(title(v), key(parent(v)))
+
+The keys are then computed top-down, one step per folder (batched by depth
+level, so the sequential steps equal the forest's depth). A residual form,
+`key(v) = key(parent(v)) + h(title(v), key(parent(v)))`, mirrors the
+compiled construction itself (`key(v) = key(parent) + b(v)`), with a learned
+base vector in place of `b(v)`. The cost is that encoding errors accumulate
+down the chain, so report fidelity by depth.
+
+**Fit, not speed, is the limit.** The exact unit-weight keys need one
+dimension per folder. In a fixed low Euclidean dimension, the number of
+points that fit at roughly uniform spacing grows polynomially with radius,
+while a tree's node count grows exponentially with depth. So a large, bushy
+tree cannot be embedded in 32 or 64 Euclidean dimensions without
+distortion, whatever the training. The random-basis table above (64-d:
+correlation 0.84, median relative error 12%) is the untrained baseline the
+student has to beat.
+
+**Hyperbolic arm.** Hyperbolic space has the exponential volume growth that
+trees need. Poincaré embeddings (Nickel & Kiela, *Poincaré Embeddings for
+Learning Hierarchical Representations*, NeurIPS 2017) embed hierarchies in
+few dimensions better than Euclidean embeddings. Sala, De Sa, Gu & Ré
+(*Representation Tradeoffs for Hyperbolic Embeddings*, ICML 2018) give a
+combinatorial construction that embeds a tree with arbitrarily low
+distortion, even in two dimensions, at the price of numerical precision
+that grows with the tree. Their bounds make that precision–dimension
+tradeoff explicit, and it matters for FP32. If the 64-d Euclidean student
+stalls short of the tree distance, a hyperbolic student is the natural next
+arm. Note the target changes: hyperbolic distance itself, not its square,
+approximates `dist`.
+
+This does not replace the exact tables. Ancestry and node identity still
+come from #4446's kernels. The encoder supplies only a compact,
+title-derived distance geometry, used as keys or as their initialization.
+
 ## 6. Smallest experiment
 
 Synthetic or public data only; no private bookmarks. It uses #4446's
@@ -469,6 +536,23 @@ forest generator and kernels unchanged.
    generate the data with a different, hidden decay than the compiled
    keys use, and report results across the mismatch. Then also run it on a
    public hierarchy whose embeddings were not generated from the tree.
+
+   **Optional arm: key encoder from titles (§5).** Use a public hierarchy
+   whose folders have titles, since synthetic keys have no titles. Hold out
+   a set of folders entirely, not just pairs. Compare four ways of getting
+   32- and 64-d keys:
+   - random compressed keys (the random-basis baseline in §5);
+   - an encoder from the title alone;
+   - an encoder from the title plus the parent's key;
+   - a hyperbolic student, with the same inputs as the better of the two.
+
+   Report distance fidelity (correlation, and median and 90th-percentile
+   relative error) separately on held-out pairs of training folders and on
+   pairs involving held-out folders. Also report fidelity by depth, the
+   count of same-title folder pairs and their error, and the downstream hop
+   error when the generated keys replace the key table in arm (iii). Report
+   fit, encode and storage costs separately.
+
 5. **Decide:** argmax vs. `argmin E`, with leaf-only and internal picks
    reported separately. Add abstention at threshold `τ`.
 6. **Report on held-out queries:**
@@ -510,6 +594,12 @@ room to spare. Figures for about 100,000 folders, 4-byte entries:
     and two moment buffers. Frozen keys add nothing. Fine-tuning all keys
     at 384 dimensions (§5) comes to about 0.6 GB. Fine-tuning only the
     factors (`γ`, `w_i`) adds almost nothing.
+
+- **Key encoder (§5), if used instead of a key table:** about 115,000
+  weights, under 0.5 MB, and about 2 MB with Adam state. The teacher side
+  is the same lifting and interval tables, read for sampled pairs. Both fit
+  on one GPU with room to spare, and the stored key table (26 MB at 64
+  dimensions) is no longer needed.
 
 So the total is tens of MB when the keys are frozen or reduced, and well
 under 1 GB when full-width keys are trained. The teacher's per-step cost is
