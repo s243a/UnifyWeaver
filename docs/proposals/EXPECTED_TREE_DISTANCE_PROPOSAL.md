@@ -264,6 +264,55 @@ LCA's depth.
 - With real, non-orthogonal base vectors, this holds only approximately,
   with cross terms between the base vectors.
 
+**The exact unit-weight case (γ = 1, one-hot base vectors).** Let
+`b(x) = e_x`, so `key(a)` is the 0/1 indicator of `a`'s ancestor chain,
+`a` included. Then:
+
+    key(a) · key(b)    = number of shared ancestors = depth(LCA) + 1
+    |key(a) − key(b)|² = depth(a) + depth(b) − 2 · depth(LCA) = dist(a, b)
+
+The second line follows from the first, since `|key(v)|² = depth(v) + 1`.
+It is also the γ → 1 limit of the formula above. `key(a) − key(b)` is
+nonzero exactly on the symmetric difference of the two chains, which is the
+path between `a` and `b` with the LCA removed. So the squared key distance
+*is* the hop count.
+
+Edge cases, all checked numerically, on every pair of a two-tree forest
+with NONE included:
+- **Roots:** depth 0, so `|key(root)|² = 1`.
+- **NONE:** its key is the zero vector. Treat it as a virtual super-root
+  at depth −1: `|key(a)|² = depth(a) + 1` is then the hop count from `a`
+  up to that super-root.
+- **Different trees of the forest:** no shared ancestor, so the dot
+  product is 0 and `|key(a) − key(b)|² = depth(a) + depth(b) + 2`. That is
+  the path through the virtual super-root: the same formula with
+  `depth(LCA) = −1`. If cross-tree pairs should count as infinitely far
+  instead, test `key(a) · key(b) = 0` explicitly.
+
+Limits:
+- **Depth, not identity.** The dot product gives the LCA's depth, not
+  which folder it is. Finding the ancestor itself still needs the lookup
+  tables (lifting plus intervals, or Euler tour + RMQ).
+- **Dimension.** One-hot keys need V dimensions, one per folder. With
+  random unit base vectors in d dimensions, the identity holds only
+  approximately, in the Johnson–Lindenstrauss sense. The error grows as d
+  shrinks, and it scales with the length of the path rather than the depth,
+  because only the path's vectors enter the difference.
+
+  A quick check, not the experiment: a 2,000-node random forest, 3,000
+  random pairs, mean distance 13.8 hops. Squared key distance against true
+  hops:
+
+  | d | correlation | median relative error | 90th-percentile relative error |
+  |---:|---:|---:|---:|
+  | 384 | 0.975 | 4.4% | 11% |
+  | 64 | 0.84 | 12% | 28% |
+  | 32 | 0.79 | 16% | 38% |
+
+- **Weights.** γ < 1 favours deeper ancestors, so the key geometry then
+  encodes the weighted form above (γ^dist with an LCA-depth factor), not
+  plain hop count.
+
 ### What it doesn't give
 
 - **The base vectors still need a source.** There are three choices:
@@ -330,6 +379,12 @@ forest generator and kernels unchanged.
      validation curve.
 
    Run both fine-tuning variants: `K` directly, and the factors only.
+
+   Also report how well squared key distances track exact tree distance at
+   each dimension tested (for example 384, 64 and 32), before and after
+   training. Use correlation and median and 90th-percentile relative error
+   over held-out pairs. This shows whether training keeps or erodes the
+   compiled geometry.
 
    Caveat: the synthetic keys in step 3 are themselves generated along the
    tree, so ancestor sums have a built-in advantage. To keep the arm fair,
