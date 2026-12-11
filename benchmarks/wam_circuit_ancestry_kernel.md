@@ -416,6 +416,112 @@ python3 benchmarks/wam_circuit_ancestry_numpy.py /tmp/ancestry_cases.jsonl
 - **Not covered:** multi-parent graphs, cycles, visited sets, hop sums and
   `category_ancestor/4`, which stays the general kernel.
 
+## Count-to-dot: shared ancestors and tree distance
+
+This is step 1 of the order of work in
+`docs/proposals/EXPECTED_TREE_DISTANCE_PROPOSAL.md` (§6, merged in #4448):
+lower a declarative counting spec into an indicator dot product, with no
+dense all-pairs table and no dense `V × V` ancestor matrix. No training is
+involved.
+
+**The spec** (`anc_spec_shared/4`, `anc_spec_depth/3`, `anc_spec_dist/4`),
+with `anc/2` reflexive:
+
+    shared(A, B) = #{X : anc(A, X), anc(B, X)}
+    depth(A)     = #{X : anc(A, X)} − 1            (NONE: −1)
+    dist(A, B)   = depth(A) + depth(B) − 2 (shared(A, B) − 1)
+
+Count over a conjunction is a 0/1 dot product. With `M` the reflexive
+ancestor matrix (its rows are the chain table), `shared = M[A] · M[B]`,
+`#anc = M[A] · 1` and `dist = |M[A] − M[B]|²`. NONE has an empty row, so
+it acts as a virtual super-root at depth −1: `dist(NONE, x) = depth(x) + 1`,
+and nodes in different trees are `depth(A) + depth(B) + 2` apart.
+
+**The lowering** (`anc_lower/4`, strategies `count_dot(Cnt)` and
+`tree_dist(Cnt)`; inputs `q_node = A`, `q_anc = B`):
+
+1. `#anc(x)` for each side: one read of a per-node `anc_count` column
+   (`Cnt = table`), or the chain row sum `M[x] · 1` computed in the circuit
+   from D+1 independent reads (`Cnt = rowsum`, no extra table).
+2. For k = 0 … D, read the depth-k ancestor of each side from the chain
+   table. #4446 stores chains nearest-first, so that is entry
+   `#anc(x) − 1 − k`. For k ≥ #anc(x) the index is masked to 0 and the
+   value to NONE (two `reglu` guards).
+3. Count the equal, non-NONE pairs. In a tree, two depth-aligned chains
+   agree from the root down to the LCA and never again, so the count is
+   `depth(LCA) + 1 = M[A] · M[B]`.
+4. `tree_dist` adds one affine: `#anc(A) + #anc(B) − 2 · shared`.
+
+All reads in step 2 are independent, so the circuit has **2 dependent
+reads and a constant SSA depth (9 with the count table, 12 with the row
+sum), whatever D is**. The cost of depth is width: 2(D+1) reads at one
+level.
+
+**Parity.** `tests/test_wam_circuit_ancestry.pl` (34 tests; 9 new):
+- the spec against the LCA formula and against BFS over the parent edges
+  (NONE as the super-root), on every ordered pair of nodes 0..N of all
+  eight test forests, including roots, NONE, different trees, the
+  depth-zero forest and the single node;
+- `shared = depth(LCA) + 1` on the same pairs;
+- all four lowerings against the spec on every unordered pair of every
+  test forest (both orders on `hand`), plus the host version;
+- `anc_count` equals the chain row sum;
+- only the chain table (plus `anc_count` for the table variant) is
+  declared;
+- reads = 2 + 2(D+1) (table) or 4(D+1) (row sum), dependent reads = 2,
+  and SSA depth is the same for D = 0 … 8.
+
+Two deliberate breaks fail the suite: dropping the value guard (9 failing
+assertions) and reading entry `k` instead of `#anc(x) − 1 − k`, i.e.
+comparing nearest-first chains as if they shared a prefix (55).
+
+**Lowered circuits on the benchmark forests** (N = 2000):
+
+| Forest | D | Strategy | Reads | Dependent reads | Ops | SSA depth | Width | Table entries | All-pairs (N+1)² |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| wide | 12 | count_dot(table) | 28 | 2 | 173 | 9 | 52 | 28,014 | 4,004,001 |
+| wide | 12 | count_dot(rowsum) | 52 | 2 | 251 | 12 | 52 | 26,013 | 4,004,001 |
+| deep | 48 | count_dot(table) | 100 | 2 | 641 | 9 | 196 | 100,050 | 4,004,001 |
+| deep | 48 | count_dot(rowsum) | 196 | 2 | 935 | 12 | 196 | 98,049 | 4,004,001 |
+| flat | 0 | count_dot(table) | 4 | 2 | 17 | 9 | 4 | 4,002 | 4,004,001 |
+| flat | 0 | count_dot(rowsum) | 4 | 2 | 23 | 12 | 4 | 2,001 | 4,004,001 |
+
+`tree_dist` has the same reads, ops, depth and width as `count_dot` (its
+final affine replaces the copy to `out`). `broom` and `nearmax` (D = 48)
+match `deep`. The chain table is (N+1)(D+1) entries, 2.5% of the
+all-pairs table on `deep`. It still grows with D; a CSR-backed variant
+(offsets give `#anc` for free) is a possible follow-up, not built here.
+
+**Timings** (300 random node pairs per forest, NONE included; 0
+mismatches everywhere):
+
+| Forest | Host count-to-dot (shared) | Host LCA walk (dist) | NumPy eval, `count_dot(table)` | NumPy eval, `count_dot(rowsum)` |
+|---|---:|---:|---:|---:|
+| wide | 1.4 µs | 6.2 µs | 407 µs | 605 µs |
+| deep | 5.5 µs | 19.8 µs | 1,528 µs | 2,273 µs |
+| flat | 1.2 µs | 1.4 µs | 38 µs | 51 µs |
+| broom | 1.2 µs | 2.2 µs | 1,482 µs | 2,209 µs |
+| nearmax | 30.0 µs | 32.7 µs | 1,554 µs | 2,346 µs |
+
+- The host version stops at the first mismatch, so it costs about
+  depth(LCA) + 2 comparisons. The circuit always does all D + 1, because
+  it has no early exit.
+- The NumPy evaluator runs one op at a time, about 2.4 µs per op, so eval
+  time tracks the op count, not the SSA depth. These are reference
+  interpreter numbers: they show the circuit is exact and how wide it is.
+  They say nothing about a batched or GPU lowering, where the 2(D+1)
+  independent reads at one level are the point.
+- The Prolog reference evaluator is not timed for count-to-dot. Its
+  list-based `index_read` costs scale with the table length, so with
+  2(D+1) reads into a 98k-entry chain table it would measure list walking.
+
+**What this shows.** The counting spec compiles mechanically into a
+fixed-depth exact circuit: count over a conjunction became an indicator
+dot product over depth-aligned chain reads, checked against the spec on
+every pair. The rule is applied by hand here: no compiler takes
+`anc_spec_shared/4` in and produces these ops. Fuzzy combinations, the
+expected-distance experiment and title-to-key training remain follow-ups.
+
 ## Follow-up (sketch only: not implemented, not run)
 
 **Learned resolver in front of the exact kernel.** The proposal's

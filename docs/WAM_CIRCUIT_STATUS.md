@@ -123,6 +123,7 @@ Legend: green = merged on `main`, amber = open draft PR, indigo = next up, gray 
 - [ ] **Exact ancestry kernel** (proposal section "Worked Example: Ancestry as an Exact Graph Kernel"): parent walk, chain table, binary lifting and interval labels over a pinned principal-parent snapshot, with known IDs and a Prolog oracle; learned key resolution only afterwards, measured separately
   - [x] Exact kernels, parity and benchmark on synthetic forests: `src/unifyweaver/targets/wam_circuit_ancestry.pl`, `tests/test_wam_circuit_ancestry.pl`, [benchmarks/wam_circuit_ancestry_kernel.md](../benchmarks/wam_circuit_ancestry_kernel.md)
   - [ ] Pinned snapshot with a stored hash (the benchmark uses seeded synthetic forests); `in_any_branch`
+  - [x] Count-to-dot: the declarative counting spec for shared ancestors and tree distance, lowered to depth-aligned chain reads (`count_dot`, `tree_dist`), exact against the spec on every test pair, 2 dependent reads and constant SSA depth; see the benchmark note
   - [ ] Learned resolver (sketched in the benchmark note; not implemented)
 - [ ] **Slice 3 — Filing-graph 24-stage routing benchmark** (S1 alone vs. hierarchy-only vs. hierarchy + learned geometric edges)
 - [ ] **Slice 4 — Exact-guarded learned scheduling (2.2a), full-state shortcuts (2.2b), and DEER (2.3)**

@@ -8,6 +8,11 @@
 % zero hops, roots, NONE, a depth-zero forest and hops past the jump
 % table's range. category_ancestor/4 is not used or changed.
 %
+% Count-to-dot: the declarative counting spec (anc_spec_*) is checked
+% against the LCA formula and BFS over the parent edges, and the
+% count_dot/tree_dist lowerings are checked against the spec on every pair
+% of nodes 0..N (NONE included) of every test forest.
+%
 % Usage:
 %   swipl -q -g run_tests -t halt tests/test_wam_circuit_ancestry.pl
 %   swipl -q -g "consult('tests/test_wam_circuit_ancestry.pl'), \
@@ -341,6 +346,226 @@ test(fixed_hop_13_is_three_reads) :-
 
 :- end_tests(ancestry_metrics).
 
+
+% =====================================================================
+% Count-to-dot
+% =====================================================================
+
+%% ref_depth(+F, +V, -Depth): walk to the root; NONE is -1.
+ref_depth(_, 0, -1) :- !.
+ref_depth(F, V, Dp) :- anc_parent(F, V, P), ref_depth(F, P, DP), Dp is DP + 1.
+
+%% ref_chain(+F, +V, -Chain): nearest-first [V, parent(V), ..., root].
+ref_chain(_, 0, []) :- !.
+ref_chain(F, V, [V | Cs]) :- anc_parent(F, V, P), ref_chain(F, P, Cs).
+
+%% ref_lca_dist(+F, +A, +B, -Dist): depth(A) + depth(B) - 2 depth(LCA),
+%  with no common ancestor (different trees, or NONE) giving the virtual
+%  super-root at depth -1.
+ref_lca_dist(F, A, B, Dist) :-
+    ref_chain(F, A, CA), ref_chain(F, B, CB),
+    (   member(L, CA), memberchk(L, CB) -> ref_depth(F, L, DL) ; DL = -1 ),
+    ref_depth(F, A, DA), ref_depth(F, B, DB),
+    Dist is DA + DB - 2 * DL.
+
+%% bfs_dists(+F, +Src, -Assoc): hop distances over the undirected edges
+%  V - parent(V), where a root's parent is NONE (0): NONE is the virtual
+%  super-root.
+bfs_dists(F, Src, Dists) :-
+    anc_forest_info(F, N, _, _),
+    findall(V-P, (between(1, N, V), anc_parent(F, V, P)), Es),
+    findall(X-Y, (member(X-Y, Es) ; member(Y-X, Es)), Dir),
+    msort(Dir, Sorted),
+    group_pairs_by_key(Sorted, Adj0),
+    list_to_assoc(Adj0, Adj),
+    list_to_assoc([Src-0], D0),
+    bfs([Src], Adj, D0, Dists).
+
+bfs([], _, D, D).
+bfs([V | Q], Adj, D0, D) :-
+    get_assoc(V, D0, DV),
+    ( get_assoc(V, Adj, Ns) -> true ; Ns = [] ),
+    DN is DV + 1,
+    foldl(bfs_visit(DN), Ns, D0-[], D1-New),
+    reverse(New, NewR),
+    append(Q, NewR, Q1),
+    bfs(Q1, Adj, D1, D).
+
+bfs_visit(DN, W, D0-New0, D-New) :-
+    (   get_assoc(W, D0, _) -> D = D0, New = New0
+    ;   put_assoc(W, D0, DN, D), New = [W | New0]
+    ).
+
+%% spec_rows(+Name, -Rows): spec_pairs/2 for a named test forest, computed
+%  once per run (the spec enumerates every X for every pair).
+:- table spec_rows/2.
+spec_rows(Name, Rows) :- test_forest(Name, F), spec_pairs(F, Rows).
+
+%% spec_pairs(+F, -Rows): A-B-Shared-Dist from the counting spec, all pairs.
+spec_pairs(F, Rows) :-
+    anc_forest_info(F, N, _, _),
+    findall(A-B-C-Dist,
+            (   between(0, N, A), between(0, N, B),
+                anc_spec_shared(F, A, B, C),
+                anc_spec_dist(F, A, B, Dist)
+            ),
+            Rows).
+
+count_mismatches(Strategy, F, Rows, Bad) :-
+    circuit(Strategy, F, Ctx),
+    findall(A-B-Out-Exp-Status,
+            (   member(A-B-C-Dist, Rows),
+                run_circuit(Ctx, A, 0, B, Out, Status),
+                ( Strategy = count_dot(_) -> Exp = C ; Exp = Dist ),
+                ( Out =\= Exp ; Status \== ok )
+            ),
+            Bad).
+
+:- begin_tests(ancestry_count_spec).
+
+test(hand_forest_values) :-
+    test_forest(hand, F),            % 1 <- 2 <- 4 <- 7, 1 <- 3, 5 <- 6
+    anc_spec_shared(F, 7, 3, C73), assertion(C73 =:= 1),
+    anc_spec_shared(F, 7, 4, C74), assertion(C74 =:= 3),
+    anc_spec_shared(F, 7, 6, C76), assertion(C76 =:= 0),
+    anc_spec_depth(F, 7, D7), assertion(D7 =:= 3),
+    anc_spec_depth(F, 0, DN), assertion(DN =:= -1),
+    anc_spec_dist(F, 7, 3, X73), assertion(X73 =:= 4),
+    anc_spec_dist(F, 7, 7, X77), assertion(X77 =:= 0),
+    anc_spec_dist(F, 7, 6, X76), assertion(X76 =:= 6),   % 3 + 1 + 2
+    anc_spec_dist(F, 0, 7, X07), assertion(X07 =:= 4),   % up to the super-root
+    anc_spec_dist(F, 0, 0, X00), assertion(X00 =:= 0).
+
+test(spec_matches_lca_formula_and_bfs) :-
+    forall(( test_forest_names(Ns), member(Name, Ns) ),
+           (   test_forest(Name, F),
+               anc_forest_info(F, N, _, _),
+               spec_rows(Name, Rows),
+               findall(A-B, ( member(A-B-_-Dist, Rows),
+                              ref_lca_dist(F, A, B, R), R =\= Dist ), BadL),
+               assertion(Name-BadL == Name-[]),
+               findall(A-B, ( between(0, N, A), bfs_dists(F, A, DM),
+                              between(0, N, B), get_assoc(B, DM, R),
+                              memberchk(A-B-_-Dist, Rows), R =\= Dist ), BadB),
+               assertion(Name-BadB == Name-[])
+           )).
+
+test(shared_is_lca_depth_plus_one) :-
+    forall(( test_forest_names(Ns), member(Name, Ns) ),
+           (   test_forest(Name, F),
+               spec_rows(Name, Rows),
+               forall(member(A-B-C-_, Rows),
+                      (   ref_chain(F, A, CA), ref_chain(F, B, CB),
+                          ( member(L, CA), memberchk(L, CB)
+                          -> ref_depth(F, L, DL) ; DL = -1 ),
+                          E is DL + 1,
+                          assertion(Name-A-B-C == Name-A-B-E)
+                      ))
+           )).
+
+:- end_tests(ancestry_count_spec).
+
+:- begin_tests(ancestry_count_to_dot).
+
+%% Shared count and distance are symmetric, so each unordered pair is
+%  checked once (A =< B); the hand forest is checked in both orders.
+test(circuit_matches_spec_all_pairs) :-
+    forall(( test_forest_names(Ns), member(Name, Ns) ),
+           (   test_forest(Name, F),
+               spec_rows(Name, Rows0),
+               (   Name == hand -> Rows = Rows0
+               ;   include([A-B-_-_]>>(A =< B), Rows0, Rows)
+               ),
+               forall(member(S, [count_dot(table), count_dot(rowsum),
+                                 tree_dist(table), tree_dist(rowsum)]),
+                      (   count_mismatches(S, F, Rows, Bad),
+                          assertion(Name-S-Bad == Name-S-[])
+                      ))
+           )).
+
+test(host_shared_matches_spec) :-
+    forall(( test_forest_names(Ns), member(Name, Ns) ),
+           (   test_forest(Name, F),
+               anc_build_tables(F, T, _),
+               anc_host_tables(F, T, H),
+               spec_rows(Name, Rows),
+               forall(member(A-B-C-_, Rows),
+                      (   anc_host_shared(H, A, B, X),
+                          assertion(Name-A-B-X == Name-A-B-C)
+                      ))
+           )).
+
+%% anc_count is the row sum of the chain table: #anc(x) = M[x] . 1.
+test(anc_count_is_chain_row_sum) :-
+    forall(( test_forest_names(Ns), member(Name, Ns) ),
+           (   test_forest(Name, F),
+               anc_forest_info(F, N, D, _),
+               anc_build_tables(F, T, _),
+               W is D + 1,
+               forall(between(0, N, V),
+                      (   nth0(V, T.anc_count, K),
+                          Lo is V * W, Hi is Lo + D,
+                          aggregate_all(count,
+                                        ( between(Lo, Hi, I), nth0(I, T.chain, X), X > 0 ),
+                                        RS),
+                          anc_spec_depth(F, V, Dp),
+                          assertion(Name-V-K-RS == Name-V-RS-RS),
+                          assertion(K =:= Dp + 1)
+                      ))
+           )).
+
+%% No all-pairs table and no dense V x V matrix: only the chain table
+%  (and the per-node anc_count column for the table variant) is declared.
+test(no_dense_pair_table) :-
+    forall(( test_forest_names(Ns), member(Name, Ns) ),
+           (   test_forest(Name, F),
+               anc_forest_info(F, N, D, _),
+               forall(member(S-Want, [count_dot(table)-[anc_count, chain],
+                                      count_dot(rowsum)-[chain],
+                                      tree_dist(table)-[anc_count, chain],
+                                      tree_dist(rowsum)-[chain]]),
+                      (   anc_lower(S, F, decls(TDs, _), _),
+                          findall(Nm-Sz, member(state_table(Nm, size(Sz), _), TDs), NS),
+                          pairs_keys(NS, Names), msort(Names, Sorted),
+                          assertion(Name-S-Sorted == Name-S-Want),
+                          ChainSz is (N + 1) * (D + 1),
+                          assertion(memberchk(chain-ChainSz, NS))
+                      ))
+           )).
+
+%% Without the k > depth(x) guard, the masked index 0 would read x itself
+%  and count it as a shared ancestor at every unused depth.
+test(guard_needed_for_shallow_nodes) :-
+    test_forest(hand, F),
+    circuit(count_dot(table), F, Ctx),
+    run_circuit(Ctx, 1, 0, 1, C11, ok), assertion(C11 =:= 1),
+    run_circuit(Ctx, 7, 0, 1, C71, ok), assertion(C71 =:= 1),
+    run_circuit(Ctx, 3, 0, 4, C34, ok), assertion(C34 =:= 1),
+    run_circuit(Ctx, 0, 0, 7, C07, ok), assertion(C07 =:= 0).
+
+%% Two dependent reads (count, then chain) whatever the depth; the
+%  per-depth reads all sit at the same SSA level, so SSA depth does not
+%  grow with D.
+test(metrics_do_not_grow_with_depth) :-
+    forall(member(Cnt, [table, rowsum]),
+           (   findall(Dp, ( member(Name, [flat, hand, rand6, seven, pow8]),
+                             test_forest(Name, F),
+                             anc_forest_info(F, _, D, _),
+                             metrics(count_dot(Cnt), F, M),
+                             get_dict(dependent_reads, M, DR),
+                             get_dict(reads, M, R),
+                             get_dict(depth, M, Dp),
+                             assertion(Name-DR == Name-2),
+                             ( Cnt == (table) -> ER is 2 + 2 * (D + 1)
+                             ; ER is 4 * (D + 1) ),
+                             assertion(Name-R == Name-ER) ), Depths),
+               sort(Depths, U),
+               length(U, LU),
+               assertion(Cnt-LU == Cnt-1)
+           )).
+
+:- end_tests(ancestry_count_to_dot).
+
 % =====================================================================
 % Benchmark
 % =====================================================================
@@ -437,8 +662,30 @@ host_q(lift, _, H, V-I) :- anc_host_lift(H, V, I, _).
 host_q(csr, _, H, V-I) :- anc_host_csr(H, V, I, _).
 host_q(walk_is_ancestor, F, _, A-V) :- anc_walk_is_ancestor(F, A, V).
 host_q(interval, _, H, A-V) :- anc_host_interval(H, A, V).
+host_q(count_dot, _, H, A-B) :- anc_host_shared(H, A, B, _).
+host_q(lca_walk, F, _, A-B) :- ref_lca_dist(F, A, B, _).
+
+%% ref_shared(+F, +A, +B, -C): depth(LCA) + 1 by walking (0 if none).
+ref_shared(F, A, B, C) :-
+    ref_chain(F, A, CA), ref_chain(F, B, CB),
+    (   member(L, CA), memberchk(L, CB) -> ref_depth(F, L, DL) ; DL = -1 ),
+    C is DL + 1.
+
+%% bench_node_pairs(+F, +Q, +Seed, -Pairs): A-B uniform over 0..N.
+bench_node_pairs(F, Q, Seed, Qs) :-
+    anc_forest_info(F, N, _, _),
+    numlist(1, Q, Ks),
+    foldl([_, A-B, S0, S]>>(
+              lcg2(S0, S1), lcg2(S1, S),
+              A is S1 mod (N + 1), B is S mod (N + 1)
+          ), Ks, Qs, Seed, _).
+
+count_to_dot_strategies([count_dot(table)-shared, count_dot(rowsum)-shared,
+                         tree_dist(table)-dist, tree_dist(rowsum)-dist]).
 
 expected(F, hop, V-I, E) :- anc_walk(F, V, I, E).
+expected(F, shared, A-B, E) :- ref_shared(F, A, B, E).
+expected(F, dist, A-B, E) :- ref_lca_dist(F, A, B, E).
 expected(F, pair, A-V, E) :- ( anc_walk_is_ancestor(F, A, V) -> E = 1 ; E = 0 ).
 
 run_ancestry_benchmark :-
@@ -485,6 +732,40 @@ run_ancestry_benchmark :-
                                   M.depth, M.width])
                       ))
            )),
+    format("~n## Count-to-dot: shared ancestors and tree distance~n~n"),
+    format("| Forest | N | D | Strategy | Reads | Dependent reads | Ops | SSA depth | Width | Table entries | All-pairs (N+1)^2 |~n"),
+    format("|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---:|~n"),
+    forall(bench_config(Name, F),
+           (   anc_forest_info(F, N, D, _),
+               AllPairs is (N + 1) * (N + 1),
+               count_to_dot_strategies(Ss),
+               forall(member(S-_, Ss),
+                      (   anc_lower(S, F, Decls, Ops),
+                          Decls = decls(TDs, _),
+                          aggregate_all(sum(Sz), member(state_table(_, size(Sz), _), TDs), Ent),
+                          anc_circuit_metrics(Decls, Ops, M),
+                          format("| ~w | ~d | ~d | ~w | ~d | ~d | ~d | ~d | ~d | ~d | ~d |~n",
+                                 [Name, N, D, S, M.reads, M.dependent_reads, M.ops,
+                                  M.depth, M.width, Ent, AllPairs])
+                      ))
+           )),
+    format("~nHost lookups, ~d random node pairs (NONE included):~n~n", [Q]),
+    format("| Forest | Method | Lookup us | Batch q/s |~n"),
+    format("|---|---|---:|---:|~n"),
+    forall(bench_config(Name, F),
+           (   anc_build_tables(F, T, _),
+               anc_host_tables(F, T, H),
+               bench_node_pairs(F, Q, 13, NQs),
+               forall(member(Label-Method, ['host count-to-dot (shared)'-count_dot,
+                                            'host LCA walk (dist)'-lca_walk]),
+                      (   host_latency(host_q(Method, F, H), NQs, Med, Tput),
+                          micros(Med, Us),
+                          format("| ~w | ~w | ~2f | ~0f |~n", [Name, Label, Us, Tput])
+                      ))
+           )),
+    format("~nCircuit timings for count-to-dot come from the NumPy replay~n"),
+    format("(dump_ancestry_numpy/1): the Prolog reference evaluator reads tables~n"),
+    format("as lists, so its cost here would track table size, not the circuit.~n"),
     format("~n## Warm latency and batch throughput (~d queries)~n~n", [Q]),
     format("Host = pure Prolog lookup on host tables. Circuit = Prolog reference evaluator:~n"),
     format("prep is writing the query wires, eval is cir_eval_compiled only.~n~n"),
@@ -542,9 +823,11 @@ dump_ancestry_numpy(File) :-
     setup_call_cleanup(
         open(File, write, Out),
         forall(( bench_config(Name, F),
-                 member(S-Kind, [walk_runtime-hop, chain_runtime-hop,
-                                 csr_runtime-hop, lift_runtime-hop, walk_is_ancestor-pair,
-                                 interval-pair]) ),
+                 count_to_dot_strategies(CS),
+                 append([walk_runtime-hop, chain_runtime-hop,
+                         csr_runtime-hop, lift_runtime-hop, walk_is_ancestor-pair,
+                         interval-pair], CS, All),
+                 member(S-Kind, All) ),
                dump_case(Out, Name, F, S, Kind, Q)),
         close(Out)).
 
@@ -557,8 +840,11 @@ dump_case(Out, Name, F, S, Kind, Q) :-
     (   Kind == hop
     ->  bench_hop_queries(F, Q, 7, Qs),
         findall([V, I, 0, E], (member(V-I, Qs), expected(F, hop, V-I, E)), Rows)
-    ;   bench_pair_queries(F, Q, 9, Qs),
+    ;   Kind == pair
+    ->  bench_pair_queries(F, Q, 9, Qs),
         findall([V, 0, A, E], (member(A-V, Qs), expected(F, pair, A-V, E)), Rows)
+    ;   bench_node_pairs(F, Q, 13, Qs),
+        findall([A, 0, B, E], (member(A-B, Qs), expected(F, Kind, A-B, E)), Rows)
     ),
     cir_decls_to_json(Decls, DJ),
     cir_state_to_json(S0, SJ),

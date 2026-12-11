@@ -35,6 +35,26 @@
 %   interval           DFS interval labels for is_ancestor
 %   walk_is_ancestor   parent walk + OR of equality hits, for comparison
 %
+% Count-to-dot (docs/proposals/EXPECTED_TREE_DISTANCE_PROPOSAL.md, §5 and
+% §6 "Order of work", step 1). The declarative spec, as Prolog clauses
+% (anc_spec_*): with anc/2 reflexive,
+%   shared(A, B) = #{X : anc(A, X), anc(B, X)}
+%   depth(A)     = #{X : anc(A, X)} - 1          (NONE: -1)
+%   dist(A, B)   = depth(A) + depth(B) - 2 (shared(A, B) - 1)
+% Count over a conjunction is a 0/1 dot product: shared = M[A] . M[B],
+% #anc = M[A] . 1, dist = |M[A] - M[B]|^2, where M is the reflexive
+% ancestor matrix (rows = the chain table). The lowering never builds M or
+% an all-pairs table: it reads the depth-k ancestor of each node for
+% k = 0..D from the nearest-first chain table (entry depth(x) - k, guarded
+% for k > depth(x)) and counts equal, non-NONE pairs. In a tree two chains
+% agree from the root down to the LCA and never again, so the count is
+% depth(LCA) + 1. Inputs: q_node = A, q_anc = B.
+%   count_dot(Cnt)     out = shared(A, B)
+%   tree_dist(Cnt)     out = dist(A, B), NONE as a virtual super-root
+%   Cnt = table        #anc(x) = depth(x) + 1 read from table anc_count
+%   Cnt = rowsum       #anc(x) computed in the circuit as the row sum
+%                      M[x] . 1 (count of non-NONE chain entries)
+%
 % All lowerings use existing Circuit IR ops only (affine, boolean, select,
 % reglu, index_read). A guard whose else-branch is NONE is one
 % reglu(Out, Ok, X), since Ok*X = select(Ok, X, 0) for Ok in {0,1}.
@@ -55,6 +75,10 @@
     anc_host_csr/4,            % +Host, +Node, +Hops, -Ancestor
     anc_host_lift/4,           % +Host, +Node, +Hops, -Ancestor
     anc_host_interval/3,       % +Host, +A, +Node               (semidet)
+    anc_host_shared/4,         % +Host, +A, +B, -SharedCount
+    anc_spec_shared/4,         % +Forest, +A, +B, -SharedCount  (counting spec)
+    anc_spec_depth/3,          % +Forest, +A, -Depth            (counting spec)
+    anc_spec_dist/4,           % +Forest, +A, +B, -Dist         (counting spec)
     anc_lower/4,               % +Strategy, +Forest, -Decls, -Ops
     anc_init_state/3,          % +Decls, +Tables, -State
     anc_set_query/5,           % +State0, +Node, +Hops, +A, -State
@@ -68,6 +92,7 @@
 :- use_module(library(apply)).
 :- use_module(library(assoc)).
 :- use_module(library(pairs)).
+:- use_module(library(aggregate)).
 :- use_module(wam_circuit_ir).
 :- use_module(wam_circuit_bundle, [bundle_circuit_metrics/4]).
 
@@ -223,6 +248,34 @@ walk_up_hit(F, A, V) :-
 %                     jumps:[J0..J(L-1)], tin:, tout:}
 % (lists, index 0 = NONE). BuildInfo = [table(Name, Entries, Seconds), ...].
 
+% ---------------------------------------------------------------------------
+% Declarative counting spec (the source the count-to-dot lowering compiles)
+% ---------------------------------------------------------------------------
+%
+% spec_anc(F, A, X): X is an ancestor of A or A itself (reflexive). NONE
+% has no ancestors and is nobody's ancestor.
+
+spec_anc(F, A, X) :-
+    anc_forest_info(F, N, _, _),
+    between(1, N, X),
+    anc_walk_is_ancestor(F, X, A).
+
+%% anc_spec_shared(+Forest, +A, +B, -C): C = #{X : anc(A, X), anc(B, X)}.
+anc_spec_shared(F, A, B, C) :-
+    aggregate_all(count, ( spec_anc(F, A, X), spec_anc(F, B, X) ), C).
+
+%% anc_spec_depth(+Forest, +A, -Depth): #{X : anc(A, X)} - 1; NONE is -1.
+anc_spec_depth(F, A, Dp) :-
+    aggregate_all(count, spec_anc(F, A, _), K),
+    Dp is K - 1.
+
+%% anc_spec_dist(+Forest, +A, +B, -Dist): depth(A) + depth(B) - 2(C - 1).
+anc_spec_dist(F, A, B, Dist) :-
+    anc_spec_depth(F, A, DA),
+    anc_spec_depth(F, B, DB),
+    anc_spec_shared(F, A, B, C),
+    Dist is DA + DB - 2 * (C - 1).
+
 %% anc_build_tables(+Forest, -Tables, -BuildInfo) is det.
 anc_build_tables(F, Tables, Info) :-
     F = anc_forest(N, D, L, PT, _),
@@ -231,9 +284,11 @@ anc_build_tables(F, Tables, Info) :-
     timed(build_csr(F, CsrOff, CsrChain), TS),
     timed(build_jumps(PT, N, L, Jumps), TJ),
     timed(build_intervals(F, Tin, Tout), TI),
+    timed(build_anc_count(F, AncCount), TA),
     Tables = anc_tables{parent: ParentList, chain: Chain,
                         csr_off: CsrOff, csr_chain: CsrChain,
-                        jumps: Jumps, tin: Tin, tout: Tout},
+                        jumps: Jumps, tin: Tin, tout: Tout,
+                        anc_count: AncCount},
     length(ParentList, NP),
     length(Chain, NC),
     NJ is L * (N + 1),
@@ -247,7 +302,8 @@ anc_build_tables(F, Tables, Info) :-
              table(chain, NC, TC),
              table(csr, NS, TS),
              table(jumps, NJ, TJ),
-             table(intervals, NI, TI) ],
+             table(intervals, NI, TI),
+             table(anc_count, NP, TA) ],
     assertion(NC =:= (N + 1) * (D + 1)).
 
 timed(Goal, Seconds) :-
@@ -255,6 +311,11 @@ timed(Goal, Seconds) :-
     call(Goal),
     get_time(T1),
     Seconds is T1 - T0.
+
+%% anc_count[V] = #{X : anc(V, X)} = depth(V) + 1; NONE has 0.
+build_anc_count(anc_forest(_, _, _, _, DT), [0 | Counts]) :-
+    DT =.. [d, _ | Depths],
+    maplist([Dp, K]>>(K is Dp + 1), Depths, Counts).
 
 %% chain[V*(D+1) + I] = ancestor_at(V, I) for 0 =< I =< D.
 %  Row(V) = [V | first D entries of Row(parent(V))]; Row(0) = zeros.
@@ -349,7 +410,8 @@ dfs(Children, TinT, ToutT, V, C0, C) :-
 
 %% anc_host_tables(+Forest, +Tables, -Host) is det.
 anc_host_tables(anc_forest(_, D, L, _, _), Tables,
-                anc_host(D, L, CT, JTs, TinT, ToutT, OffT, PackT)) :-
+                anc_host(D, L, CT, JTs, TinT, ToutT, OffT, PackT, CntT)) :-
+    CntT =.. [n | Tables.anc_count],
     CT =.. [c | Tables.chain],
     OffT =.. [o | Tables.csr_off],
     PackT =.. [k | Tables.csr_chain],
@@ -357,14 +419,14 @@ anc_host_tables(anc_forest(_, D, L, _, _), Tables,
     TinT =.. [t | Tables.tin],
     ToutT =.. [u | Tables.tout].
 
-anc_host_chain(anc_host(D, _, CT, _, _, _, _, _), V, I, A) :-
+anc_host_chain(anc_host(D, _, CT, _, _, _, _, _, _), V, I, A) :-
     (   I > D
     ->  A = 0
     ;   Arg is V * (D + 1) + I + 1,
         arg(Arg, CT, A)
     ).
 
-anc_host_lift(anc_host(_, L, _, JTs, _, _, _, _), V, I, A) :-
+anc_host_lift(anc_host(_, L, _, JTs, _, _, _, _, _), V, I, A) :-
     (   I >= 1 << L
     ->  A = 0
     ;   lift_host(JTs, 0, I, V, A)
@@ -379,7 +441,7 @@ lift_host([JT | JTs], K, I, V, A) :-
     K1 is K + 1,
     lift_host(JTs, K1, I, V1, A).
 
-anc_host_csr(anc_host(_, _, _, _, _, _, OffT, PackT), V, I, A) :-
+anc_host_csr(anc_host(_, _, _, _, _, _, OffT, PackT, _), V, I, A) :-
     argi(V, OffT, Start),
     V1 is V + 1,
     argi(V1, OffT, End),
@@ -389,11 +451,31 @@ anc_host_csr(anc_host(_, _, _, _, _, _, OffT, PackT), V, I, A) :-
     ;   A = 0
     ).
 
-anc_host_interval(anc_host(_, _, _, _, TinT, ToutT, _, _), A, V) :-
+anc_host_interval(anc_host(_, _, _, _, TinT, ToutT, _, _, _), A, V) :-
     argi(A, TinT, TA),
     argi(A, ToutT, UA),
     argi(V, TinT, TV),
     TA =< TV, TV < UA.
+
+%% anc_host_shared(+Host, +A, +B, -C): the count-to-dot algorithm on host
+%  tables, for timing: compare depth-aligned chain entries for k = 0..D.
+anc_host_shared(anc_host(D, _, CT, _, _, _, _, _, CntT), A, B, C) :-
+    argi(A, CntT, CA),
+    argi(B, CntT, CB),
+    W is D + 1,
+    K is min(CA, CB) - 1,
+    host_shared(0, K, A, B, CA, CB, W, CT, 0, C).
+
+host_shared(Kd, K, _, _, _, _, _, _, C, C) :- Kd > K, !.
+host_shared(Kd, K, A, B, CA, CB, W, CT, C0, C) :-
+    IA is A * W + CA - 1 - Kd + 1, arg(IA, CT, XA),
+    IB is B * W + CB - 1 - Kd + 1, arg(IB, CT, XB),
+    (   XA =:= XB
+    ->  C1 is C0 + 1,
+        Kd1 is Kd + 1,
+        host_shared(Kd1, K, A, B, CA, CB, W, CT, C1, C)
+    ;   C = C0      % chains never agree again below the first split
+    ).
 
 % ---------------------------------------------------------------------------
 % Circuit lowerings
@@ -407,7 +489,7 @@ anc_lower(Strategy, F, Decls, Ops) :-
     strategy_tables(Strategy, L, TableNames),
     maplist(table_decl(F), TableNames, TDecls),
     anc_hop_grid_max(HopMax),
-    OutMax is max(1, N),
+    out_max(Strategy, N, D, OutMax),
     Wires = [ state_wire(q_node, grid(0, N)),
               state_wire(q_hop, grid(0, HopMax)),
               state_wire(q_anc, grid(0, N)),
@@ -416,6 +498,9 @@ anc_lower(Strategy, F, Decls, Ops) :-
               state_wire(incomplete, grid(0, 1)) ],
     Decls = decls(TDecls, Wires),
     lower(Strategy, N, D, L, Ops).
+
+out_max(tree_dist(_), N, D, Max) :- !, Max is max(1, max(N, 2 * D + 2)).
+out_max(_, N, _, Max) :- Max is max(1, N).
 
 strategy_tables(walk(_), _, [parent]).
 strategy_tables(walk_runtime, _, [parent]).
@@ -427,6 +512,10 @@ strategy_tables(csr_runtime, _, [csr_off, csr_chain]).
 strategy_tables(lift(_), L, Js) :- jump_names(L, Js).
 strategy_tables(lift_runtime, L, Js) :- jump_names(L, Js).
 strategy_tables(interval, _, [tin, tout]).
+strategy_tables(count_dot(table), _, [chain, anc_count]).
+strategy_tables(count_dot(rowsum), _, [chain]).
+strategy_tables(tree_dist(table), _, [chain, anc_count]).
+strategy_tables(tree_dist(rowsum), _, [chain]).
 
 jump_names(L, Names) :-
     Lm is L - 1,
@@ -448,6 +537,8 @@ table_decl(csr_off, F, N, _, state_table(csr_off, size(S), grid(0, Total))) :- !
     exact_size(csr_chain, Total).
 table_decl(csr_chain, F, N, _, state_table(csr_chain, size(Total), grid(0, N))) :- !,
     anc_csr_size(F, Total).
+table_decl(anc_count, _, N, D, state_table(anc_count, size(S), grid(0, Hi))) :- !,
+    S is N + 1, Hi is D + 1.
 table_decl(tin, _, N, _, state_table(tin, size(S), grid(0, Hi))) :- !, S is N + 1, Hi is N + 1.
 table_decl(tout, _, N, _, state_table(tout, size(S), grid(0, Hi))) :- !, S is N + 1, Hi is N + 1.
 table_decl(Name, _, N, _, state_table(Name, size(S), grid(0, N))) :-
@@ -559,8 +650,70 @@ lower(interval, _, _, _, Ops) :- !,
             index_read(iv_tout_a, tout, q_anc),
             index_read(iv_tin_v, tin, q_node),
             boolean(out, and(le(iv_tin_a, iv_tin_v), lt(iv_tin_v, iv_tout_a))) ].
+% --- count-to-dot: shared(A, B) = M[A] . M[B] without materializing M.
+% For each side, #anc(x) comes from the anc_count table (one read) or the
+% chain row sum (D+1 independent reads). Then, for k = 0..D, the depth-k
+% ancestor is chain entry #anc(x) - 1 - k (nearest-first storage), masked
+% to index 0 and to NONE when k >= #anc(x). Equal non-NONE pairs count.
+lower(count_dot(Cnt), _, D, _, Ops) :- !,
+    count_dot_ops(Cnt, D, _, _, C, Ops0),
+    append(Ops0, [affine(out, 0, [1 * C])], Ops).
+% --- tree distance: dist = #anc(A) + #anc(B) - 2 shared(A, B)
+% = |M[A] - M[B]|^2, which is depth(A) + depth(B) - 2 (shared - 1).
+lower(tree_dist(Cnt), _, D, _, Ops) :- !,
+    count_dot_ops(Cnt, D, CA, CB, C, Ops0),
+    append(Ops0, [affine(out, 0, [1 * CA, 1 * CB, -2 * C])], Ops).
 lower(Strategy, _, _, _, _) :-
     domain_error(ancestry_strategy, Strategy).
+
+count_dot_ops(Cnt, D, CA, CB, cd_shared, Ops) :-
+    must_be(oneof([table, rowsum]), Cnt),
+    side_count(Cnt, a, q_node, D, CA, OpsA),
+    side_count(Cnt, b, q_anc, D, CB, OpsB),
+    numlist(0, D, Ks),
+    W is D + 1,
+    foldl(aligned_read(a, q_node, CA, W), Ks, OpsAl, []),
+    foldl(aligned_read(b, q_anc, CB, W), Ks, OpsBl, []),
+    maplist(hit_op, Ks, Hits, HitOps),
+    findall(1 * H, member(H, Hits), Terms),
+    append([OpsA, OpsB, OpsAl, OpsBl, HitOps,
+            [affine(cd_shared, 0, Terms)]], Ops).
+
+cd_name(Side, Tag, K, Name) :- format(atom(Name), 'cd_~w_~w_~d', [Side, Tag, K]).
+
+side_count(table, Side, In, _, Cnt, [index_read(Cnt, anc_count, In)]) :-
+    format(atom(Cnt), 'cd_~w_cnt', [Side]).
+side_count(rowsum, Side, In, D, Cnt, Ops) :-
+    format(atom(Cnt), 'cd_~w_cnt', [Side]),
+    W is D + 1,
+    numlist(0, D, Is),
+    foldl(row_entry(Side, In, W), Is, Ops0, []),
+    findall(1 * Nz, (member(I, Is), cd_name(Side, nz, I, Nz)), Terms),
+    append(Ops0, [affine(Cnt, 0, Terms)], Ops).
+
+row_entry(Side, In, W, I) -->
+    { cd_name(Side, ra, I, Addr), cd_name(Side, rv, I, Val),
+      cd_name(Side, nz, I, Nz) },
+    [ affine(Addr, I, [W * In]),
+      index_read(Val, chain, Addr),
+      boolean(Nz, gt(Val, 0)) ].
+
+aligned_read(Side, In, Cnt, W, K) -->
+    { cd_name(Side, ok, K, Ok), cd_name(Side, raw, K, Raw),
+      cd_name(Side, idx, K, Idx), cd_name(Side, addr, K, Addr),
+      cd_name(Side, val, K, Val), cd_name(Side, anc, K, Anc),
+      Bias is -1 - K },
+    [ boolean(Ok, gt(Cnt, K)),                 % k =< depth(x)
+      affine(Raw, Bias, [1 * Cnt]),            % depth(x) - k, maybe < 0
+      reglu(Idx, Ok, Raw),                     % masked to 0 when out
+      affine(Addr, 0, [W * In, 1 * Idx]),
+      index_read(Val, chain, Addr),
+      reglu(Anc, Ok, Val) ].                   % NONE when out
+
+hit_op(K, Hit, boolean(Hit, and(gt(A, 0), eq(A, B)))) :-
+    cd_name(a, anc, K, A),
+    cd_name(b, anc, K, B),
+    cd_name(hit, k, K, Hit).
 
 read_chain(R, Table, Prefix, In, Ops) :-
     read_chain_(1, R, Table, Prefix, In, Ops).
@@ -631,6 +784,7 @@ table_values(csr_off, T, T.csr_off) :- !.
 table_values(csr_chain, T, T.csr_chain) :- !.
 table_values(tin, T, T.tin) :- !.
 table_values(tout, T, T.tout) :- !.
+table_values(anc_count, T, T.anc_count) :- !.
 table_values(Name, T, Values) :-
     atom_concat(jump, KA, Name),
     atom_number(KA, K),
