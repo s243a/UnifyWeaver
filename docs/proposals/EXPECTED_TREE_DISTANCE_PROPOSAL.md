@@ -189,6 +189,7 @@ Link by link:
 | **Training:** structured initialization, then fine-tuning | Precedent exists, in another domain | `prototypes/wam_circuit_numbers/mlp_cleanup.py` hand-builds MLP weights whose sharp limit is the exact snap ("WAM-as-initialization"), then fine-tunes them with SGD. The weights are hand-built from the exact behaviour, not compiled from a Prolog spec. |
 | **Training:** expected-tree-distance loss | Missing; plausible | "Training signal" in §1. The gradient is closed form; the tree side is a constant table. |
 | **Compiled initial state:** ancestor-sum keys (§5) | Missing; plausible as a structured init | The key matrix is built from the tree spec through the chain tables, then fine-tuned. The base vectors still need a source outside the logic. |
+| **Spec → keys by a general rule:** counting spec (§5) | Spec written and checked on a small forest; the compile rule is missing but mechanical | `dist/3` stated as counts over a reflexive `anc/2`. Count-over-conjunction → matrix product turns it into row sums and one dot product over the 0/1 ancestor matrix, whose rows are the unit-weight keys. No compiler applies the rule today; it would be a hand lowering checked against the spec. |
 
 **Verdict:**
 
@@ -207,13 +208,19 @@ Link by link:
   than compiled.
 
   Section 5 gives a route to (A): the resolver's initial keys are compiled
-  from the tree specification and then fine-tuned. It is a structured
-  initialization rather than weights compiled entirely from logic, because
-  the base vectors come from outside the specification.
+  from the tree specification and then fine-tuned.
+  - **Unit-weight keys:** the counting specification is generated into the
+    0/1 ancestor matrix by one general rule (count over a conjunction →
+    matrix product), with no hand derivation.
+  - **Useful keys:** with γ and embedding base vectors, these are a
+    structured initialization rather than weights compiled entirely from
+    logic, because the base vectors come from outside the specification.
 
 So this is a good practical example of (B), and an honest one only if the
-write-up says the compile step is by hand. With §5, it becomes a partial
-example of (A) as well.
+write-up says the compile step is by hand. With §5 it is also an example of
+(A). The specification is readable Prolog, and the step to the unit-weight
+keys is a general, mechanical rule, though no compiler applies it today.
+The insight lies in choosing to write the counting form at all.
 
 ## 5. A route to reading (A): compiled initial keys
 
@@ -236,10 +243,81 @@ within the row is `i`. So the exact kernel supplies the structure of a
 linear layer, and `γ` supplies its initial values. Building `K` is one
 sparse–dense product, which suits a GPU.
 
+### Declarative specification the keys are generated from
+
+"Minimum path length" says what is wanted, but it does not compile into
+this model. One level lower, the same distance can be written as counts. In
+plain Prolog, with `anc/2` reflexive (a node is its own ancestor):
+
+```prolog
+anc(A, A) :- node(A).
+anc(A, X) :- parent(A, P), anc(P, X).
+
+depth(A, D) :-                       % number of ancestors, minus one
+    aggregate_all(count, anc(A, _), N),
+    D is N - 1.
+shared(A, B, C) :-                   % number of common ancestors
+    aggregate_all(count, (anc(A, X), anc(B, X)), C).
+dist(A, B, D) :-
+    depth(A, DA), depth(B, DB), shared(A, B, C),
+    D is DA + DB - 2 * (C - 1).
+```
+
+**Checks**, run on a two-tree forest with 10 nodes and NONE:
+- `dist/3` matches the LCA formula on every ordered pair, NONE included.
+- The LCA formula matches breadth-first shortest paths on every pair in the
+  same tree.
+- **NONE** has no ancestors, so its depth is −1 (the virtual super-root of
+  the unit-weight case under "What it gives" below).
+- **Different trees:** `C = 0`, so `dist = depth(A) + depth(B) + 2`, the
+  path through that super-root.
+
+**The mechanical step.** A count over a conjunction of two relations is a
+product of their 0/1 matrices: joins become matrix products and counts
+become sums. This is the idea behind TensorLog (Cohen, 2016) and tensorized
+Datalog. Let `M` be the 0/1 ancestor matrix, `M[v, x] = 1` iff `anc(v, x)`.
+Then:
+
+    depth = M·1 − 1          shared(A, B) = (M Mᵀ)[A, B]
+    dist(A, B) = depth(A) + depth(B) − 2·(M Mᵀ[A, B] − 1) = |M[A] − M[B]|²
+
+So the whole specification reduces to row sums and one dot product over a
+single 0/1 matrix.
+
+- The rows of `M` are exactly the unit-weight keys (γ = 1, one-hot
+  bases) under "What it gives" below: one general rule
+  generates them from the specification, with no hand derivation.
+- `M`'s sparsity pattern is the chain table (dense or CSR).
+- `anc/2` itself is the reflexive–transitive closure of `parent/2`. For a
+  forest that is `(I − P)⁻¹ = Σ_k P^k`, because `P` is nilpotent. That is
+  also mechanical, and #4446 already builds it offline as the chain table.
+- Every value is an integer, so the result fits exact-mode Circuit IR.
+
+**What is not mechanical, today and in principle:**
+- **No compiler applies the rule today.** `wam_circuit_target.pl` has no
+  aggregates or arithmetic built-ins. The rule would be a hand lowering
+  checked against this specification, as in #4446.
+- **Choosing the counting form is the insight.** In a forest, the shortest
+  path goes through the LCA, and the LCA's depth is the shared-ancestor
+  count minus one. That is a theorem supplied by the user or a library. It
+  is not derived from the minimum form, which does not compile this way.
+- **DAGs break it.** With several common ancestors, the count no longer
+  equals the shortest distance.
+
+  Example: `d` has parents `b` and `c`, both children of `a`, and `e` is
+  another child of `b`. The shortest path `d–b–e` is 2 hops, but the counts
+  give 3 + 2 − 2·(2 − 1) = 3.
+
+  A DAG needs a min-plus (tropical) product, which is not a dot product.
+  For reachability-based counts, it also needs Boolean rather than counting
+  closure, since `Σ P^k` counts paths.
+
 ### Specification and check
 
-- **Specification:** a Prolog rule defining the key from the chain, for
-  example `compiled_key(V, Gamma, Key)`. It collects `ancestor_at(V, I)`
+- **Specification (weighted keys):** for the unit-weight keys, the counting
+  specification above is the specification. For γ < 1 and embedding bases,
+  use a Prolog rule defining the key from the chain, for example
+  `compiled_key(V, Gamma, Key)`. It collects `ancestor_at(V, I)`
   for `I = 0..depth(V)` and sums `Gamma^I · base(A)`. It is real-valued, so
   it is a float oracle, not exact-mode Circuit IR.
 - **Check:**
