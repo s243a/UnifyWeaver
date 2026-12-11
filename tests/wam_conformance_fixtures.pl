@@ -350,6 +350,16 @@ user:branch_join_ok(else_ok) :-
 user:branch_join_ok(else_no) :-
     user:branch_join(no, Z, A), Z = q(a), A == b.
 
+% arg_share — arg/3 on a body-built compound must return that
+% argument cell. SWI-Prolog answers true: after X = f(Y), arg(1, X, A)
+% makes A and Y the same variable, so A == Y holds. A backend that
+% drops the specialised `arg` instruction leaves A fresh and the
+% comparison fails (or, if the dropped slot shifts a later entry
+% onto a choice point, does not terminate).
+:- dynamic user:arg_share_ok/1.
+user:arg_share_ok(ok) :-
+    X = f(Y), arg(1, X, A), A == Y.
+
 % redo_frame — the second answer of rb_pick/1, after the caller has
 % returned. Each query is true in SWI-Prolog. Reuses branch_id/2.
 :- dynamic user:rb_pick/1.
@@ -481,6 +491,11 @@ conformance_program(branch_mk, [
     user:branch_or/1, user:branch_or_ok/1,
     user:branch_both/2, user:branch_both_ok/1,
     user:branch_join/3, user:branch_join_ok/1
+]).
+% arg_share — the query above. One program so a backend that fails
+% it can be xfailed on its own.
+conformance_program(arg_share, [
+    user:arg_share_ok/1
 ]).
 % redo_frame — second answers after the caller returns. Reuses
 % branch_id/2. Each query is true in SWI-Prolog.
@@ -626,6 +641,9 @@ conformance_query(branch_mk, 'branch_both_ok/1',  [else_no],  false).
 conformance_query(branch_mk, 'branch_join_ok/1',  [then_no],  false).
 conformance_query(branch_mk, 'branch_join_ok/1',  [else_ok],  true).
 conformance_query(branch_mk, 'branch_join_ok/1',  [else_no],  false).
+
+% arg_share — SWI-Prolog succeeds. A and Y are one variable.
+conformance_query(arg_share, 'arg_share_ok/1', [ok], true).
 
 % redo_frame — each query is the second answer of rb_pick/1.
 conformance_query(redo_frame, 'rb_a_ok/1', [x], true).

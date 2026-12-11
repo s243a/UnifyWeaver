@@ -86,10 +86,14 @@ user:shell_nestedite(X,Y) :- ( X > 0 -> ( X > 10 -> Y = big ; Y = small ) ; Y = 
 % Re-baselined AGAIN (==/2 alias-group fix): plain 100151->100559 and
 % LMDB 100392->100800, both +408 because the change doesn't depend on the
 % LMDB option; runtime 325284->328394.
-old_header_digest(plain, 100559,
-    '32226d667b6d4abcbf0c06fc2f5c65931927c5f248e466561be91d56c22943f7').
-old_header_digest(lmdb, 100800,
-    '238de55818f651c807ee13cdc47524531bbacbb2d893be81f388aba0460fe153').
+%
+% Re-baselined AGAIN (PR #4437, arg/3 instruction): plain 100559->101129 and
+% LMDB 100800->101370, both +570 because Instruction::Arg does not depend on
+% the LMDB option.
+old_header_digest(plain, 101129,
+    '2048a221c8e0b7256222710aa0642882ecca9a51e4502276b06410c40d8c6e5d').
+old_header_digest(lmdb, 101370,
+    'd74210caf5051adb650e2e2e5e805482963ad7a536732421cf4a411e30eefccc').
 
 assert_old_header_bytes(Mode, Header) :-
     old_header_digest(Mode, Length, Digest),
@@ -129,7 +133,7 @@ test(main_shim_exact_bytes) :-
 test(runtime_source_exact_bytes, [forall(member(Options,
      [[], [cpp_fact_sources([source(edge/2, lmdb('/tmp/phase3b_lmdb'))])]]))]) :-
     wam_cpp_target:compile_wam_runtime_to_cpp(Options, Runtime),
-    string_length(Runtime, 329792),
+    string_length(Runtime, 331074),
     crypto_data_hash(Runtime, Digest, [algorithm(sha256), encoding(utf8)]),
     % Re-baselined after the D43 CallForeign seek dispatch (dispatch_foreign_call
     % / foreign_try_next + the ForeignNextClause case) was re-applied to the
@@ -155,7 +159,11 @@ test(runtime_source_exact_bytes, [forall(member(Options,
     % 328432->329792. One findall snapshot maps every unbound cell in an
     % alias group to the same fresh cell. The copy does not depend on the
     % LMDB option, so both runtime variants still share this digest.
-    assertion(Digest == 'f69205e3e1354f1d7efc2e3bc15dbd9bbb426aa99d696fddc4673b847f5dbb29').
+    %
+    % Re-baselined AGAIN (PR #4437, arg/3 instruction): runtime
+    % 329792->331074. The Arg opcode handler does not depend on the LMDB
+    % option, so both runtime variants still share this digest.
+    assertion(Digest == '091519e40c2df85c531c775653e3c341ee0efa4b13d2b0e41387117961bb3355').
 
 test(program_shell_does_not_rescan_fragments) :-
     cpp_render_template_at_root('templates/targets/cpp_wam', generated_program,
