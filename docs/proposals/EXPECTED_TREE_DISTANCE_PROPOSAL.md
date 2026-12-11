@@ -568,9 +568,23 @@ This is a plan only; none of it is implemented.
    `M`. That is `D + 1` independent read pairs and a sum. Check it against
    the Prolog spec on every pair, including NONE, roots and different
    trees. This alone shows the logic compiles; no training is needed.
-2. **Second: the expected-distance experiment** below, with the main
+2. **Second: the readable rule with fixed scores (§8).** No training. Keep
+   the experts' scores fixed (for example S1's probabilities and the
+   embedding similarities), and compare three decision rules at the same
+   coverage:
+   - S1 argmax;
+   - least expected tree cost, `argmin E`;
+   - the readable rule (allowed branch, rank by fit, tree cost breaks
+     near-ties, abstain below `θ`).
+
+   Report exact hits and realized hop error separately, on held-out
+   queries, with `δ`, `θ` and the abstention threshold fitted on
+   validation. Match coverage by tuning each rule's abstention threshold,
+   so no rule wins just by answering fewer queries. This shows what the
+   logic buys before training tunes anything.
+3. **Third: the expected-distance experiment** below, with the main
    student trained against the teacher.
-3. **Third, optional: the title-to-key student** (the key encoder, §5).
+4. **Fourth, optional: the title-to-key student** (the key encoder, §5).
    It is a useful second experiment, but it is not needed to show that the
    logic compiles.
 
@@ -746,6 +760,56 @@ for a query `Q` in `[0, 1]`:
   tree distance), `likely` is learned, and the rule stays declarative and
   readable.
 
+**A readable rule to start with.** The first rule should be readable
+without knowing any of the models, and testable before any weights are
+learned:
+
+1. Only consider folders under an allowed branch.
+2. Rank those by filing evidence.
+3. If the top two are close, prefer the one with the lower expected tree
+   cost.
+4. If neither has enough evidence, abstain.
+
+As a sketch in Prolog (the thresholds `δ` and `θ` are fitted on
+validation):
+
+    pick(Q, C) :-
+        allowed_branch(Q, B),
+        best_two_under(Q, B, C1, C2),          % ranked by fit(Q, ·)
+        (   fit(Q, C1) < θ                     -> C = none
+        ;   fit(Q, C1) - fit(Q, C2) < δ,
+            exp_cost(Q, C2) < exp_cost(Q, C1)  -> C = C2
+        ;   C = C1
+        ).
+
+Each part has its own job:
+- **The branch check is exact.** It comes from the teacher's tables (see
+  below), not from a score.
+- **Embedding similarity and S1 are evidence about fit.** They answer
+  "does this folder match the query?".
+- **Expected tree cost answers a different question:** "if we're wrong,
+  how bad is this pick?" It breaks near-ties and does not rank on its own.
+
+**The branch check uses the same exact machinery as the distance.**
+"`C` is under `B`" is the descendant test, with three exact forms:
+- **Unit-weight ancestor keys (§5):** `key(C) · key(B) = depth(B) + 1`.
+  The dot product is `depth(LCA(C, B)) + 1`, and `LCA(C, B)` can be no
+  deeper than `B`, so equality holds exactly when `B` is an ancestor of
+  `C`. This is the same dot product as the distance, compared with a
+  number.
+- **Chain table:** read `C`'s ancestor `depth(C) − depth(B)` hops up and
+  compare it with `B`. That is one read, guarded by
+  `depth(C) ≥ depth(B)`.
+- **DFS interval labels:** `tin[B] ≤ tin[C] < tout[B]`. That is two
+  comparisons.
+
+All three are reflexive: `B` counts as under itself. Whether "under an
+allowed branch" should include the branch folder itself is a product
+choice. For the strict form, add `C ≠ B` (for intervals,
+`tin[B] < tin[C]`). With the virtual super-root convention, NONE has
+`depth = −1` and a zero key, so the key test puts every folder under it;
+treat a NONE branch as "no restriction" or reject it explicitly.
+
 **Related work in the repo:**
 - `docs/proposals/FUZZY_LOGIC_DSL.md` and `src/unifyweaver/fuzzy/` already
   define `f_and` (product) and `f_or` (noisy-or) over weighted terms.
@@ -755,8 +819,9 @@ for a query `Q` in `[0, 1]`:
   them. A product of experts written as a logic program, in other words.
 
 **Caveats:**
-- **Scale and calibration come first.** The product only means something
-  if each expert's `[0, 1]` score is on a comparable footing. Raw cosines,
+- **Scale and calibration come first.** A fuzzy score in `[0, 1]` is not
+  automatically a probability, and the product only means something if each
+  expert's score is on a comparable footing. Raw cosines,
   softmax probabilities over a shortlist, and `exp(−E)` are not. Fit each
   mapping (`κ`, the logistic) on a validation split before combining, and
   check the combined score's calibration separately, as in §1.
@@ -765,10 +830,16 @@ for a query `Q` in `[0, 1]`:
   a constant factor, so it doesn't change which candidate ranks first. An
   exponent (`t^w`) does. A learned clause confidence should be the
   exponent form.
-- **Experts are not independent.** `near_embed` and `likely` may read the
-  same embedding, and `near_tree` is computed from the same `p_j` as
-  `likely`. A plain product double-counts shared evidence. Learned weights
-  can partly correct this; noisy-or assumes independence outright.
+- **Experts are not independent.** S1 already uses embedding similarities
+  as features, so multiplying `near_embed` by `likely` counts some evidence
+  twice. Expected tree cost computed from S1's probabilities is not an
+  independent vote at all. It is a different decision rule over the same
+  evidence, which is why the readable rule above uses it only to break
+  near-ties. Learned weights can partly correct double counting; noisy-or
+  assumes independence outright.
+- **Products are sums of logs, not of raw scores.** A conjunction with
+  weights is `Σ_i w_i · log s_i`. Adding the raw scores is a different
+  (and weaker) combination.
 - **Zeros and gradients:** a zero score makes a product vanish (`log 0`),
   so clip at a small `ε`. `max` passes gradient only to the winner; noisy-or
   or a soft maximum is smoother for training.
