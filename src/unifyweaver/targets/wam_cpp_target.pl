@@ -290,6 +290,12 @@ wam_instruction_to_cpp_literal_det(call_foreign(P, Ar), _, Code) :-
     to_string(P, PS), to_string(Ar, ArS),
     escape_cpp_string(PS, EP),
     format(atom(Code), 'Instruction::CallForeign("~w", ~w)', [EP, ArS]).
+% `arg N, Src, Dest` — the arg/3 lowering. Must occupy exactly one
+% instruction slot (the walker already counted it). N is a positive
+% integer literal; Src and Dest are register names.
+wam_instruction_to_cpp_literal_det(arg(N, Src, Dest), _, Code) :-
+    to_string(N, NS), to_string(Src, SrcS), to_string(Dest, DestS),
+    format(atom(Code), 'Instruction::Arg(~w, "~w", "~w")', [NS, SrcS, DestS]).
 wam_instruction_to_cpp_literal_det(try_me_else(L), LabelMap, Code) :-
     label_index(L, LabelMap, Idx),
     format(atom(Code), 'Instruction::TryMeElse(~w)', [Idx]).

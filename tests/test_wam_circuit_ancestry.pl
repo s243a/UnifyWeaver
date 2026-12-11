@@ -167,6 +167,15 @@ test(is_ancestor_or_self_never_none) :-
 test(non_topological_ids_rejected, [throws(error(domain_error(topological_parent(2), 3), _))]) :-
     anc_forest_from_parents([0, 3, 0], _).
 
+%% An empty forest would leave the packed CSR array with no entries while
+%  the CSR lookup for NONE still reads packed index 0, so it is rejected
+%  rather than allowed to raise incomplete.
+test(empty_forest_rejected, [throws(error(domain_error(nonempty_forest, []), _))]) :-
+    anc_forest_from_parents([], _).
+
+test(empty_generated_forest_rejected, [throws(error(domain_error(nonempty_forest, []), _))]) :-
+    anc_gen_forest(0, 1, 3, 1, _).
+
 :- end_tests(ancestry_oracle).
 
 :- begin_tests(ancestry_tables).

@@ -11,8 +11,9 @@
 % forests with known node IDs only.
 %
 % Encoding
-%   Node IDs 1..N. NONE = 0 with parent(0) = 0: an absorbing row, so every
-%   lookup stays in range (index_read never raises incomplete, A4).
+%   Node IDs 1..N, N >= 1 (an empty forest is rejected). NONE = 0 with
+%   parent(0) = 0: an absorbing row, so every lookup stays in range
+%   (index_read never raises incomplete, A4).
 %   IDs are topologically ordered (parent ID < child ID); the generator and
 %   anc_forest_from_parents/2 enforce it so tables build in one pass.
 %   D = maximum depth (roots have depth 0). L = bit length of D (0 if D = 0).
@@ -169,10 +170,14 @@ lcg(S0, S) :- S is (1103515245 * S0 + 12345) mod 2147483648.
 
 %% anc_forest_from_parents(+Parents, -Forest) is det.
 %  Parents lists parent(V) for V = 1..N in order; 0 marks a root.
-%  Requires 0 =< parent(V) < V (topological IDs).
+%  Requires 0 =< parent(V) < V (topological IDs) and N >= 1. An empty
+%  forest is rejected: its packed CSR chain array would have no entries,
+%  yet the CSR lookup for NONE still reads packed index 0 (masked
+%  afterwards), which would raise incomplete.
 anc_forest_from_parents(Parents, anc_forest(N, D, L, PT, DT)) :-
     must_be(list(nonneg), Parents),
     length(Parents, N),
+    (   N >= 1 -> true ; domain_error(nonempty_forest, Parents) ),
     check_topological(Parents, 1),
     PT =.. [p, 0 | Parents],
     Arity is N + 1,

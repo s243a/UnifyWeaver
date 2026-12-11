@@ -118,6 +118,14 @@ ct_default_target(elixir).
 :- dynamic ct_xfail/2.
 :- dynamic ct_skip/2.
 
+% arg_share — literal arg/3 lowers to `arg N, Src, Dest`. These
+% backends do not implement that instruction. Out of scope here.
+% Python runs it and A == Y is false (A stays a fresh variable).
+ct_xfail(python, arg_share).
+% C rejects the tokens at codegen (unsupported_instruction_tokens).
+ct_xfail(c, arg_share).
+% Rust reports unmodelled_instruction and the query is false.
+ct_xfail(rust, arg_share).
 % findall_share: the collected V-V pair does not satisfy A == B,
 % and the alias-group pair does not either.
 ct_xfail(c, findall_share).

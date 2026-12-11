@@ -146,6 +146,9 @@ struct Instruction {
         IfThenCommit, IfThenElse, AggregateNextGroup, DynamicNextClause,
         SubAtomNext, BodyNext, RetractNext, OutputCaptureReturn,
         CurrentPredNext, ForeignNextClause,
+        // `arg N, Src, Dest` from the shared arg/3 lowering. One slot,
+        // so label PCs stay aligned with the WAM text.
+        Arg,
         Nop
     };
     // Sentinel pc values for switch-table entries that should not jump.
@@ -331,6 +334,12 @@ public:
         { Instruction i; i.op = Op::CurrentPredNext; return i; }
     static Instruction ForeignNextClause()
         { Instruction i; i.op = Op::ForeignNextClause; return i; }
+    // arg N, Src, Dest. N is the 1-based argument index (a literal;
+    // the lowering only emits this form for a ground positive
+    // integer). Src and Dest are register names. The step handler
+    // unifies Dest with that argument cell.
+    static Instruction Arg(std::int64_t n, std::string src, std::string dest)
+        { Instruction i; i.op = Op::Arg; i.n = n; i.a = std::move(src); i.b = std::move(dest); return i; }
     static Instruction Nop()
         { Instruction i; i.op = Op::Nop; return i; }
 };
