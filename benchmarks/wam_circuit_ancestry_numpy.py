@@ -19,8 +19,10 @@ Usage:
                  dump_ancestry_numpy('/tmp/ancestry_cases.jsonl'), halt." -t halt
     python3 benchmarks/wam_circuit_ancestry_numpy.py /tmp/ancestry_cases.jsonl
 
-Exits non-zero on any mismatch against the Prolog parent-walk oracle or
-any query that does not finish with status ok.
+Exits non-zero on any mismatch against the Prolog reference (the parent
+walk, or for count_dot/tree_dist the LCA walk) or any query that does not
+finish with status ok. For count_dot/tree_dist rows, node is A and anc
+is B.
 """
 
 from __future__ import annotations
