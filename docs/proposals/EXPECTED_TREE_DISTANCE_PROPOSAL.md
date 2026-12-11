@@ -86,8 +86,11 @@ For any pick `c`:
 
 `E(c)` needs only the scores and the tree. **The true folder never
 appears.** It estimates the number of hops by which the pick misses the
-true folder, under the resolver's own beliefs. If those beliefs are
-calibrated (§1.4), it is an unbiased estimate of the hop error.
+true folder, under the model's distribution. The distances are exact, but
+the weights `p_j` are learned, so `E(c)` is an estimate, not an exact
+quantity. It matches the realized hop error only if the model is
+calibrated, and that has to be tested for the pick actually made, `ĉ`
+(below), not assumed.
 
 ### Pick by least expected distance, not by highest score
 
@@ -198,7 +201,7 @@ depth.
 |---|---|---|---|
 | All-pairs distance table | N² entries | 1 | N = 2000 is 4M entries, inside 2^24; N = 5000 is not. Simplest, but grows quickly with N. |
 | Depth + LCA by lifting + interval test | depth, L jump tables, tin/tout | O(L), dependent | Lift `a` while `¬is_ancestor(x, b)`, largest jump first. Every piece exists in #4446 except the depth table and the loop. |
-| Depth + chain table (padded or CSR) | depth, chain | O(log D) by binary search on the common prefix of the two chains | The two chains share a suffix above the LCA. |
+| Depth + chain table (padded or CSR) | depth, chain | O(log D) by binary search, after aligning the two chains by absolute depth | #4446 stores chains nearest-first (entry `i` is the `i`-th ancestor), so two chains share a suffix, not a prefix. Align them by absolute depth (the depth-`k` ancestor of `x` is entry `depth(x) − k`), then binary-search for the deepest `k` where they agree. |
 | Euler tour + sparse-table RMQ | 2N Euler tour, first occurrence, ~2N log₂(2N) RMQ | constant (about 4) | The standard constant-depth LCA. It is not in #4446 yet. |
 
 For the first experiment, use the all-pairs table, computed offline from
@@ -561,7 +564,9 @@ This is a plan only; none of it is implemented.
    anc(B, X)`) into an indicator dot product, *without* a dense all-pairs
    table or a dense `V × V` ancestor matrix. One way is to read the
    depth-`k` ancestor of `a` and of `b` from the chain table, for
-   `k = 0 … D` (NONE when `k` exceeds a node's depth, which needs a
+   `k = 0 … D`. #4446 stores chains nearest-first, so the chains must be
+   aligned by absolute depth: the depth-`k` ancestor of `x` is entry
+   `depth(x) − k` (NONE when `k` exceeds a node's depth, which needs a
    guard), and count the equal, non-NONE pairs. In a tree, two chains
    agree from the root down to the LCA and never again, so the count is
    `C = depth(LCA) + 1`: the dot product `M[a] · M[b]` without storing
@@ -741,8 +746,9 @@ a small logic program.
 for a query `Q` in `[0, 1]`:
 
 - `near_tree(Q, C)` from the expected tree distance `E(C)` (§1), for
-  example `exp(−E(C) / κ)`. Its distances are exact, from the teacher's
-  tables.
+  example `exp(−E(C) / κ)`. The distances between candidate folders are
+  exact, from the teacher's tables. But they are weighted by learned
+  probabilities, so the score itself is an estimate, not exact.
 - `near_embed(Q, C)` from embedding similarity, for example a fitted
   logistic of the cosine.
 - `likely(Q, C)` from the softmax or a per-folder logistic model, such as
@@ -763,9 +769,10 @@ for a query `Q` in `[0, 1]`:
 - **Weights as clause confidences:** give each expert a learned exponent,
   `Π_i s_i^(w_i)`, which is `Σ_i w_i · log s_i` in log space. Training then
   tunes the rule's strengths without changing its shape.
-- **Exact and learned experts mix freely.** `near_tree` is exact (compiled
-  tree distance), `likely` is learned, and the rule stays declarative and
-  readable.
+- **Exact and learned parts mix freely.** `near_tree` is built on exact
+  compiled tree distances (though, as noted above, its score is an
+  estimate), `likely` is learned, and the rule stays declarative and
+  readable. The branch check below is the only fully exact part.
 
 **A readable rule to start with.** The first rule should be readable
 without knowing any of the models, and testable before any weights are
