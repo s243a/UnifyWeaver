@@ -1,0 +1,603 @@
+:- encoding(utf8).
+% SPDX-License-Identifier: MIT OR Apache-2.0
+% Copyright (c) 2026 John William Creighton (@s243a)
+%
+% wam_circuit_ancestry.pl - exact ancestry kernels for the A15 benchmark.
+%
+% Executable form of "Worked Example: Ancestry as an Exact Graph Kernel" in
+% docs/proposals/WAM_CIRCUIT_COMPOSITION_PROPOSAL.md. Standalone: it does
+% not touch category_ancestor/4 (examples/benchmark/effective_distance.pl),
+% the WAM lowering or any learned component. Synthetic principal-parent
+% forests with known node IDs only.
+%
+% Encoding
+%   Node IDs 1..N. NONE = 0 with parent(0) = 0: an absorbing row, so every
+%   lookup stays in range (index_read never raises incomplete, A4).
+%   IDs are topologically ordered (parent ID < child ID); the generator and
+%   anc_forest_from_parents/2 enforce it so tables build in one pass.
+%   D = maximum depth (roots have depth 0). L = bit length of D (0 if D = 0).
+%
+% Questions
+%   ancestor_at(Node, I) -> Ancestor or NONE    (anc_walk/4 is the oracle)
+%   is_ancestor(A, Node) -> yes/no, ancestor-or-self, A and Node not NONE
+%                                               (anc_walk_is_ancestor/3)
+%
+% Strategies (anc_lower/4)
+%   walk(I)            unrolled parent walk, I fixed at compile time
+%   walk_runtime       parent walk, I read from wire q_hop
+%   chain(I)           precomputed chain table, one read
+%   chain_runtime
+%   lift(I)            binary lifting, popcount(I) reads
+%   lift_runtime       binary lifting, L rounds, explicit I >= 2^L guard
+%   interval           DFS interval labels for is_ancestor
+%   walk_is_ancestor   parent walk + OR of equality hits, for comparison
+%
+% All lowerings use existing Circuit IR ops only (affine, boolean, select,
+% reglu, index_read). A guard whose else-branch is NONE is one
+% reglu(Out, Ok, X), since Ok*X = select(Ok, X, 0) for Ok in {0,1}.
+% Inputs: wires q_node, q_hop, q_anc. Output: wire out.
+
+:- module(wam_circuit_ancestry, [
+    anc_gen_forest/5,          % +N, +Roots, +MaxDepth, +Seed, -Forest
+    anc_forest_from_parents/2, % +ParentsOf1toN, -Forest
+    anc_forest_info/4,         % +Forest, -N, -D, -L
+    anc_parent/3,              % +Forest, +Node, -Parent
+    anc_walk/4,                % +Forest, +Node, +Hops, -Ancestor
+    anc_walk_is_ancestor/3,    % +Forest, +A, +Node            (semidet)
+    anc_build_tables/3,        % +Forest, -Tables, -BuildInfo
+    anc_host_tables/3,         % +Forest, +Tables, -Host
+    anc_host_chain/4,          % +Host, +Node, +Hops, -Ancestor
+    anc_host_lift/4,           % +Host, +Node, +Hops, -Ancestor
+    anc_host_interval/3,       % +Host, +A, +Node               (semidet)
+    anc_lower/4,               % +Strategy, +Forest, -Decls, -Ops
+    anc_init_state/3,          % +Decls, +Tables, -State
+    anc_set_query/5,           % +State0, +Node, +Hops, +A, -State
+    anc_eval/4,                % +Decls, +Compiled, +State0, -State
+    anc_out/2,                 % +State, -Out
+    anc_circuit_metrics/3,     % +Decls, +Ops, -Metrics
+    anc_hop_grid_max/1         % -Max
+]).
+
+:- use_module(library(lists)).
+:- use_module(library(apply)).
+:- use_module(library(assoc)).
+:- use_module(library(pairs)).
+:- use_module(wam_circuit_ir).
+:- use_module(wam_circuit_bundle, [bundle_circuit_metrics/4]).
+
+% ---------------------------------------------------------------------------
+% Forests
+% ---------------------------------------------------------------------------
+%
+% Forest = anc_forest(N, D, L, Parents, Depths)
+%   Parents = p(P0, P1, ..., PN) with P0 = 0 (arg(V+1, Parents, P)).
+%   Depths  = d(0, D1, ..., DN)  (NONE reported as depth 0; never queried).
+
+%% anc_gen_forest(+N, +Roots, +MaxDepth, +Seed, -Forest) is det.
+%  Deterministic synthetic forest. Nodes 1..Roots are roots. When
+%  MaxDepth > 0 the next MaxDepth nodes form a spine under node 1, so the
+%  forest reaches depth MaxDepth when N >= Roots + MaxDepth. Every later
+%  node picks a pseudo-random earlier node as parent (its parent instead
+%  if that node is already at MaxDepth). MaxDepth = 0 gives a depth-zero
+%  forest: every node is a root.
+anc_gen_forest(N, Roots, MaxDepth, Seed, Forest) :-
+    must_be(nonneg, N),
+    must_be(positive_integer, Roots),
+    must_be(nonneg, MaxDepth),
+    must_be(integer, Seed),
+    empty_assoc(P0),
+    put_assoc(0, P0, 0, P1),
+    put_assoc(0, P1, 0, D1),          % NONE depth placeholder
+    gen_nodes(1, N, Roots, MaxDepth, Seed, P1, D1, PFinal),
+    findall(P, (between(1, N, V), get_assoc(V, PFinal, P)), Parents),
+    anc_forest_from_parents(Parents, Forest).
+
+gen_nodes(V, N, _, _, _, P, _, P) :- V > N, !.
+gen_nodes(V, N, Roots, MaxDepth, S0, P0, D0, P) :-
+    lcg(S0, S1),
+    (   ( V =< Roots ; MaxDepth =:= 0 )
+    ->  Par = 0, Dep = 0
+    ;   V =< Roots + MaxDepth
+    ->  ( V =:= Roots + 1 -> Par = 1 ; Par is V - 1 ),
+        get_assoc(Par, D0, DP), Dep is DP + 1
+    ;   U is 1 + S1 mod (V - 1),
+        get_assoc(U, D0, DU),
+        (   DU < MaxDepth
+        ->  Par = U
+        ;   get_assoc(U, P0, Par)
+        ),
+        get_assoc(Par, D0, DP), Dep is DP + 1
+    ),
+    put_assoc(V, P0, Par, P1),
+    put_assoc(V, D0, Dep, D1),
+    V1 is V + 1,
+    gen_nodes(V1, N, Roots, MaxDepth, S1, P1, D1, P).
+
+lcg(S0, S) :- S is (1103515245 * S0 + 12345) mod 2147483648.
+
+%% anc_forest_from_parents(+Parents, -Forest) is det.
+%  Parents lists parent(V) for V = 1..N in order; 0 marks a root.
+%  Requires 0 =< parent(V) < V (topological IDs).
+anc_forest_from_parents(Parents, anc_forest(N, D, L, PT, DT)) :-
+    must_be(list(nonneg), Parents),
+    length(Parents, N),
+    check_topological(Parents, 1),
+    PT =.. [p, 0 | Parents],
+    Arity is N + 1,
+    functor(DT, d, Arity),
+    nb_setarg(1, DT, 0),
+    fill_depths(Parents, 2, PT, DT),
+    DT =.. [d | DepthList],
+    max_list([0 | DepthList], D),
+    bit_length(D, L).
+
+check_topological([], _).
+check_topological([P | Ps], V) :-
+    (   P < V
+    ->  true
+    ;   domain_error(topological_parent(V), P)
+    ),
+    V1 is V + 1,
+    check_topological(Ps, V1).
+
+fill_depths([], _, _, _).
+fill_depths([P | Ps], Arg, PT, DT) :-
+    (   P =:= 0
+    ->  Dep = 0
+    ;   argi(P, DT, DP), Dep is DP + 1
+    ),
+    nb_setarg(Arg, DT, Dep),
+    Arg1 is Arg + 1,
+    fill_depths(Ps, Arg1, PT, DT).
+
+argi(I, T, X) :- A is I + 1, arg(A, T, X).
+setargi(I, T, X) :- A is I + 1, nb_setarg(A, T, X).
+
+bit_length(0, 0) :- !.
+bit_length(X, L) :- L is msb(X) + 1.
+
+anc_forest_info(anc_forest(N, D, L, _, _), N, D, L).
+
+anc_parent(anc_forest(_, _, _, PT, _), V, P) :-
+    Arg is V + 1,
+    arg(Arg, PT, P).
+
+% ---------------------------------------------------------------------------
+% Oracle: plain Prolog parent walk
+% ---------------------------------------------------------------------------
+
+%% anc_walk(+Forest, +Node, +Hops, -Ancestor) is det.
+%  ancestor_at(Node, Hops). Zero hops is the node itself; walking past a
+%  root, or starting at NONE, gives NONE (0).
+anc_walk(_, V, I, A) :- I =:= 0, !, A = V.
+anc_walk(_, V, _, A) :- V =:= 0, !, A = 0.
+anc_walk(F, V, I, A) :-
+    anc_parent(F, V, P),
+    I1 is I - 1,
+    anc_walk(F, P, I1, A).
+
+%% anc_walk_is_ancestor(+Forest, +A, +Node) is semidet.
+%  Ancestor-or-self. False when A or Node is NONE.
+anc_walk_is_ancestor(F, A, V) :-
+    A =\= 0,
+    walk_up_hit(F, A, V).
+
+walk_up_hit(_, _, V) :- V =:= 0, !, fail.
+walk_up_hit(_, A, V) :- V =:= A, !.
+walk_up_hit(F, A, V) :-
+    anc_parent(F, V, P),
+    walk_up_hit(F, A, P).
+
+% ---------------------------------------------------------------------------
+% Host-built tables
+% ---------------------------------------------------------------------------
+%
+% Tables = anc_tables{parent:, chain:, jumps:[J0..J(L-1)], tin:, tout:}
+% (lists, index 0 = NONE). BuildInfo = [table(Name, Entries, Seconds), ...].
+
+%% anc_build_tables(+Forest, -Tables, -BuildInfo) is det.
+anc_build_tables(F, Tables, Info) :-
+    F = anc_forest(N, D, L, PT, _),
+    timed(( PT =.. [_ | ParentList] ), TP),
+    timed(build_chain(F, Chain), TC),
+    timed(build_jumps(PT, N, L, Jumps), TJ),
+    timed(build_intervals(F, Tin, Tout), TI),
+    Tables = anc_tables{parent: ParentList, chain: Chain, jumps: Jumps,
+                        tin: Tin, tout: Tout},
+    length(ParentList, NP),
+    length(Chain, NC),
+    NJ is L * (N + 1),
+    NI is 2 * (N + 1),
+    Info = [ table(parent, NP, TP),
+             table(chain, NC, TC),
+             table(jumps, NJ, TJ),
+             table(intervals, NI, TI) ],
+    assertion(NC =:= (N + 1) * (D + 1)).
+
+timed(Goal, Seconds) :-
+    get_time(T0),
+    call(Goal),
+    get_time(T1),
+    Seconds is T1 - T0.
+
+%% chain[V*(D+1) + I] = ancestor_at(V, I) for 0 =< I =< D.
+%  Row(V) = [V | first D entries of Row(parent(V))]; Row(0) = zeros.
+build_chain(anc_forest(N, D, _, PT, _), Chain) :-
+    W is D + 1,
+    length(Zero, W), maplist(=(0), Zero),
+    Arity is N + 1,
+    functor(Rows, rows, Arity),
+    nb_setarg(1, Rows, Zero),
+    forall(between(1, N, V),
+           (   argi(V, PT, P),
+               argi(P, Rows, PRow),
+               take(D, PRow, Prefix),
+               setargi(V, Rows, [V | Prefix])
+           )),
+    Rows =.. [_ | RowList],
+    append(RowList, Chain).
+
+take(0, _, []) :- !.
+take(K, [X | Xs], [X | Ys]) :- K1 is K - 1, take(K1, Xs, Ys).
+
+%% J0 = parent, J(k+1)[V] = Jk[Jk[V]].
+build_jumps(_, _, 0, []) :- !.
+build_jumps(PT, N, L, [J0 | Rest]) :-
+    PT =.. [_ | J0],
+    build_jumps_from(PT, N, 1, L, Rest).
+
+build_jumps_from(_, _, K, L, []) :- K >= L, !.
+build_jumps_from(JT, N, K, L, [JNext | Rest]) :-
+    findall(X, (between(0, N, V),
+                argi(V, JT, Y),
+                argi(Y, JT, X)),
+            JNext),
+    JNextT =.. [j | JNext],
+    K1 is K + 1,
+    build_jumps_from(JNextT, N, K1, L, Rest).
+
+%% DFS interval labels. tin numbered from 1; tout = tin + subtree size;
+%  tin[0] = tout[0] = 0 so NONE is never inside any interval and no
+%  interval is inside NONE's.
+build_intervals(anc_forest(N, _, _, PT, _), Tin, Tout) :-
+    findall(P-V, (between(1, N, V), argi(V, PT, P)), Pairs0),
+    keysort(Pairs0, Pairs),
+    group_pairs_by_key(Pairs, Groups),
+    list_to_assoc(Groups, Children),
+    Arity is N + 1,
+    functor(TinT, tin, Arity),
+    functor(ToutT, tout, Arity),
+    nb_setarg(1, TinT, 0),
+    nb_setarg(1, ToutT, 0),
+    kids(Children, 0, Roots),
+    foldl(dfs(Children, TinT, ToutT), Roots, 1, _),
+    TinT =.. [_ | Tin],
+    ToutT =.. [_ | Tout].
+
+kids(Children, V, Ks) :-
+    (   get_assoc(V, Children, Ks0) -> Ks = Ks0 ; Ks = [] ).
+
+dfs(Children, TinT, ToutT, V, C0, C) :-
+    setargi(V, TinT, C0),
+    C1 is C0 + 1,
+    kids(Children, V, Ks),
+    foldl(dfs(Children, TinT, ToutT), Ks, C1, C),
+    setargi(V, ToutT, C).
+
+% ---------------------------------------------------------------------------
+% Host lookups (pure Prolog, for the host-side comparison)
+% ---------------------------------------------------------------------------
+
+%% anc_host_tables(+Forest, +Tables, -Host) is det.
+anc_host_tables(anc_forest(_, D, L, _, _), Tables, anc_host(D, L, CT, JTs, TinT, ToutT)) :-
+    CT =.. [c | Tables.chain],
+    maplist([J, JT]>>(JT =.. [j | J]), Tables.jumps, JTs),
+    TinT =.. [t | Tables.tin],
+    ToutT =.. [u | Tables.tout].
+
+anc_host_chain(anc_host(D, _, CT, _, _, _), V, I, A) :-
+    (   I > D
+    ->  A = 0
+    ;   Arg is V * (D + 1) + I + 1,
+        arg(Arg, CT, A)
+    ).
+
+anc_host_lift(anc_host(_, L, _, JTs, _, _), V, I, A) :-
+    (   I >= 1 << L
+    ->  A = 0
+    ;   lift_host(JTs, 0, I, V, A)
+    ).
+
+lift_host([], _, _, A, A).
+lift_host([JT | JTs], K, I, V, A) :-
+    (   I /\ (1 << K) =\= 0
+    ->  argi(V, JT, V1)
+    ;   V1 = V
+    ),
+    K1 is K + 1,
+    lift_host(JTs, K1, I, V1, A).
+
+anc_host_interval(anc_host(_, _, _, _, TinT, ToutT), A, V) :-
+    argi(A, TinT, TA),
+    argi(A, ToutT, UA),
+    argi(V, TinT, TV),
+    TA =< TV, TV < UA.
+
+% ---------------------------------------------------------------------------
+% Circuit lowerings
+% ---------------------------------------------------------------------------
+
+anc_hop_grid_max(Max) :- cir_fp32_exact_int_max(Max).
+
+%% anc_lower(+Strategy, +Forest, -Decls, -Ops) is det.
+anc_lower(Strategy, F, Decls, Ops) :-
+    F = anc_forest(N, D, L, _, _),
+    strategy_tables(Strategy, L, TableNames),
+    maplist(table_decl(N, D), TableNames, TDecls),
+    anc_hop_grid_max(HopMax),
+    OutMax is max(1, N),
+    Wires = [ state_wire(q_node, grid(0, N)),
+              state_wire(q_hop, grid(0, HopMax)),
+              state_wire(q_anc, grid(0, N)),
+              state_wire(out, grid(0, OutMax)),
+              state_wire(fail, grid(0, 1)),
+              state_wire(incomplete, grid(0, 1)) ],
+    Decls = decls(TDecls, Wires),
+    lower(Strategy, N, D, L, Ops).
+
+strategy_tables(walk(_), _, [parent]).
+strategy_tables(walk_runtime, _, [parent]).
+strategy_tables(walk_is_ancestor, _, [parent]).
+strategy_tables(chain(_), _, [chain]).
+strategy_tables(chain_runtime, _, [chain]).
+strategy_tables(lift(_), L, Js) :- jump_names(L, Js).
+strategy_tables(lift_runtime, L, Js) :- jump_names(L, Js).
+strategy_tables(interval, _, [tin, tout]).
+
+jump_names(L, Names) :-
+    Lm is L - 1,
+    findall(Name, (between(0, Lm, K), jump_name(K, Name)), Names).
+
+jump_name(K, Name) :- format(atom(Name), 'jump~d', [K]).
+
+table_decl(N, _, parent, state_table(parent, size(S), grid(0, N))) :- !, S is N + 1.
+table_decl(N, D, chain, state_table(chain, size(S), grid(0, N))) :- !,
+    S is (N + 1) * (D + 1),
+    cir_fp32_exact_int_max(Max),
+    (   S =< Max -> true ; domain_error(fp32_exact_address(chain), S) ).
+table_decl(N, _, tin, state_table(tin, size(S), grid(0, Hi))) :- !, S is N + 1, Hi is N + 1.
+table_decl(N, _, tout, state_table(tout, size(S), grid(0, Hi))) :- !, S is N + 1, Hi is N + 1.
+table_decl(N, _, Name, state_table(Name, size(S), grid(0, N))) :-
+    atom_concat(jump, _, Name), S is N + 1.
+
+w(Prefix, K, Name) :- format(atom(Name), '~w_~d', [Prefix, K]).
+
+const_out(V, [affine(out, V, [])]).
+copy_node([affine(out, 0, [1 * q_node])]).
+
+% --- parent walk, fixed I: min(I, D+1) dependent reads (after D+1 reads
+% every start has reached NONE, so more reads cannot change the answer).
+lower(walk(I), _, D, _, Ops) :- !,
+    must_be(nonneg, I),
+    (   I =:= 0
+    ->  copy_node(Ops)
+    ;   R is min(I, D + 1),
+        read_chain(R, parent, walk, q_node, Ops)
+    ).
+% --- parent walk, runtime I: D masked rounds, then the I > D guard.
+lower(walk_runtime, _, D, _, Ops) :- !,
+    walk_rounds(0, D, q_node, Last, Rounds),
+    append(Rounds,
+           [ boolean(wr_ok, le(q_hop, D)),
+             reglu(out, wr_ok, Last) ],
+           Ops).
+% --- parent walk + OR of hits, for is_ancestor (D reads).
+lower(walk_is_ancestor, _, D, _, Ops) :- !,
+    walk_path(1, D, q_node, PathOps, Names),
+    AllNames = [q_node | Names],
+    or_hits(AllNames, Expr),
+    append(PathOps, [boolean(out, and(gt(q_anc, 0), Expr))], Ops).
+% --- chain table, fixed I.
+lower(chain(I), _, D, _, Ops) :- !,
+    must_be(nonneg, I),
+    (   I > D
+    ->  const_out(0, Ops)
+    ;   W is D + 1,
+        Ops = [ affine(ch_addr, I, [W * q_node]),
+                index_read(out, chain, ch_addr) ]
+    ).
+% --- chain table, runtime I: mask the hop before the address so the
+% affine never leaves the exact range (a hop up to 2^24 would otherwise
+% overflow it), read once, then apply the guard.
+lower(chain_runtime, _, D, _, Ops) :- !,
+    W is D + 1,
+    Ops = [ boolean(ch_in, le(q_hop, D)),
+            reglu(ch_hop, ch_in, q_hop),
+            affine(ch_addr, 0, [W * q_node, 1 * ch_hop]),
+            index_read(ch_val, chain, ch_addr),
+            reglu(out, ch_in, ch_val) ].
+% --- binary lifting, fixed I: one read per set bit; I >= 2^L is NONE.
+lower(lift(I), _, _, L, Ops) :- !,
+    must_be(nonneg, I),
+    (   I >= 1 << L
+    ->  const_out(0, Ops)
+    ;   I =:= 0
+    ->  copy_node(Ops)
+    ;   Lm is L - 1,
+        findall(K, (between(0, Lm, K0), K is Lm - K0, I /\ (1 << K) =\= 0), Bits),
+        lift_fixed(Bits, q_node, Ops)
+    ).
+% --- binary lifting, runtime I: L rounds, largest jump first
+% (compare, read, select, subtract), then the explicit I >= 2^L guard.
+lower(lift_runtime, _, _, L, Ops) :- !,
+    Top is L - 1,
+    lift_rounds(Top, q_node, q_hop, Last, Rounds),
+    Range is 1 << L,
+    append(Rounds,
+           [ boolean(lr_ok, lt(q_hop, Range)),
+             reglu(out, lr_ok, Last) ],
+           Ops).
+% --- DFS interval labels: three independent reads, two compares.
+lower(interval, _, _, _, Ops) :- !,
+    Ops = [ index_read(iv_tin_a, tin, q_anc),
+            index_read(iv_tout_a, tout, q_anc),
+            index_read(iv_tin_v, tin, q_node),
+            boolean(out, and(le(iv_tin_a, iv_tin_v), lt(iv_tin_v, iv_tout_a))) ].
+lower(Strategy, _, _, _, _) :-
+    domain_error(ancestry_strategy, Strategy).
+
+read_chain(R, Table, Prefix, In, Ops) :-
+    read_chain_(1, R, Table, Prefix, In, Ops).
+
+read_chain_(K, R, Table, _, In, [index_read(out, Table, In)]) :- K =:= R, !.
+read_chain_(K, R, Table, Prefix, In, [index_read(Name, Table, In) | Ops]) :-
+    w(Prefix, K, Name),
+    K1 is K + 1,
+    read_chain_(K1, R, Table, Prefix, Name, Ops).
+
+walk_rounds(K, D, A, A, []) :- K >= D, !.
+walk_rounds(K, D, A, Last, Ops) :-
+    w(wr_p, K, P), w(wr_c, K, C), w(wr_a, K, A1),
+    Ops = [ index_read(P, parent, A),
+            boolean(C, gt(q_hop, K)),
+            select(A1, C, P, A)
+          | Rest ],
+    K1 is K + 1,
+    walk_rounds(K1, D, A1, Last, Rest).
+
+walk_path(K, D, _, [], []) :- K > D, !.
+walk_path(K, D, Prev, [index_read(Name, parent, Prev) | Ops], [Name | Names]) :-
+    w(wi_a, K, Name),
+    K1 is K + 1,
+    walk_path(K1, D, Name, Ops, Names).
+
+or_hits([X], eq(X, q_anc)) :- !.
+or_hits([X | Xs], or(eq(X, q_anc), E)) :- or_hits(Xs, E).
+
+lift_fixed([K], In, [index_read(out, T, In)]) :- !, jump_name(K, T).
+lift_fixed([K | Ks], In, [index_read(Name, T, In) | Ops]) :-
+    jump_name(K, T),
+    w(lf_a, K, Name),
+    lift_fixed(Ks, Name, Ops).
+
+lift_rounds(K, A, _R, A, []) :- K < 0, !.
+lift_rounds(K, A, R, Last, Ops) :-
+    jump_name(K, T),
+    Step is 1 << K,
+    Neg is -Step,
+    w(lr_t, K, Take), w(lr_j, K, J), w(lr_a, K, A1), w(lr_r, K, R1),
+    Ops = [ boolean(Take, ge(R, Step)),
+            index_read(J, T, A),
+            select(A1, Take, J, A),
+            affine(R1, 0, [1 * R, Neg * Take])
+          | Rest ],
+    K1 is K - 1,
+    lift_rounds(K1, A1, R1, Last, Rest).
+
+% ---------------------------------------------------------------------------
+% Evaluation helpers (host prep vs circuit evaluation kept separate)
+% ---------------------------------------------------------------------------
+
+%% anc_init_state(+Decls, +Tables, -State) is det.
+%  Host work: load only the tables this lowering declares.
+anc_init_state(Decls, Tables, State) :-
+    Decls = decls(TDecls, _),
+    cir_init_state(Decls, S0),
+    foldl(load_table(Tables), TDecls, S0, State).
+
+load_table(Tables, state_table(Name, _, _), S0, S) :-
+    table_values(Name, Tables, Values),
+    cir_set_table(S0, Name, Values, S).
+
+table_values(parent, T, T.parent) :- !.
+table_values(chain, T, T.chain) :- !.
+table_values(tin, T, T.tin) :- !.
+table_values(tout, T, T.tout) :- !.
+table_values(Name, T, Values) :-
+    atom_concat(jump, KA, Name),
+    atom_number(KA, K),
+    nth0(K, T.jumps, Values).
+
+%% anc_set_query(+State0, +Node, +Hops, +A, -State) is det.
+%  Host work: write the query wires and clear the halt wires.
+anc_set_query(S0, Node, Hops, A, S) :-
+    cir_set_wire(S0, q_node, Node, S1),
+    cir_set_wire(S1, q_hop, Hops, S2),
+    cir_set_wire(S2, q_anc, A, S3),
+    cir_set_wire(S3, fail, 0, S4),
+    cir_set_wire(S4, incomplete, 0, S5),
+    S = S5.put(status, ok).
+
+%% anc_eval(+Decls, +Compiled, +State0, -State) is det.
+%  Circuit work only.
+anc_eval(Decls, Compiled, S0, S) :-
+    cir_eval_compiled(Decls, Compiled, S0, S).
+
+anc_out(State, Out) :-
+    cir_get_wire(State, out, Out0),
+    Out is integer(Out0).
+
+% ---------------------------------------------------------------------------
+% Metrics
+% ---------------------------------------------------------------------------
+
+%% anc_circuit_metrics(+Decls, +Ops, -Metrics) is det.
+%  Metrics = metrics{ops:, depth:, reads:, dependent_reads:} where ops and
+%  depth are the compiled (macro-expanded) op count and SSA critical path
+%  from bundle_circuit_metrics/4, reads counts index_read ops and
+%  dependent_reads is the largest number of index_reads on one dependency
+%  path. width is the largest number of ops at one SSA level.
+anc_circuit_metrics(Decls, Ops, metrics{ops: OpCount, depth: Depth,
+                                        width: Width, reads: Reads,
+                                        dependent_reads: DepReads}) :-
+    bundle_circuit_metrics(Decls, Ops, OpCount, Depth),
+    cir_compile_ops(Decls, Ops, Compiled),
+    include([Op]>>(Op = index_read(_, _, _)), Compiled, ReadOps),
+    length(ReadOps, Reads),
+    empty_assoc(E),
+    foldl(read_depth_op, Compiled, E-0, _-DepReads),
+    foldl(level_op, Compiled, E-[], _-Levels),
+    msort(Levels, Sorted),
+    clumped_counts(Sorted, Counts),
+    max_list([0 | Counts], Width),
+    assertion(max_list([0 | Levels], Depth)).
+
+%% SSA level of each op (1 + deepest input), the rule bundle_circuit_metrics/4
+%  uses for depth. Width = most ops sharing one level.
+level_op(Op, M0-Ls0, M-[Lvl | Ls0]) :-
+    op_out_deps(Op, Out, Deps),
+    maplist(dep_read_depth(M0), Deps, Ds),
+    max_list([0 | Ds], DIn),
+    Lvl is DIn + 1,
+    put_assoc(Out, M0, Lvl, M).
+
+clumped_counts(Sorted, Counts) :-
+    clumped(Sorted, Pairs),
+    pairs_values(Pairs, Counts).
+
+read_depth_op(Op, M0-Max0, M-Max) :-
+    (   op_out_deps(Op, Out, Deps)
+    ->  maplist(dep_read_depth(M0), Deps, Ds),
+        max_list([0 | Ds], DIn),
+        ( Op = index_read(_, _, _) -> DOut is DIn + 1 ; DOut = DIn ),
+        put_assoc(Out, M0, DOut, M),
+        Max is max(Max0, DOut)
+    ;   M = M0, Max = Max0
+    ).
+
+dep_read_depth(M, W, D) :- ( get_assoc(W, M, D0) -> D = D0 ; D = 0 ).
+
+op_out_deps(affine(O, _, Ts), O, Ds) :- !,
+    findall(W, (member(_ * W, Ts), atom(W)), Ds).
+op_out_deps(reglu(O, A, B), O, Ds) :- !, include(atom, [A, B], Ds).
+op_out_deps(index_read(O, _, I), O, Ds) :- !, include(atom, [I], Ds).
+op_out_deps(boolean(O, E), O, Ds) :- !, expr_atoms(E, Ds).
+
+expr_atoms(E, Ds) :-
+    (   atom(E) -> Ds = [E]
+    ;   compound(E)
+    ->  E =.. [_ | Args],
+        maplist(expr_atoms, Args, Dss),
+        append(Dss, Ds)
+    ;   Ds = []
+    ).
