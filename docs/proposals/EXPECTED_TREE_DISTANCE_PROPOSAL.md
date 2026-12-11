@@ -142,38 +142,27 @@ For the first experiment, use the all-pairs table, computed offline from
 the Prolog specification. It is a single read, and parity is trivial to
 check. Euler + RMQ is the depth-constant option for larger trees.
 
-## 3. Other UnifyWeaver distances
+## 3. The distance is pluggable
 
-Any cost `C(c, j)` works in `E(c) = Σ_j p_j C(c, j)`. The decision rule does
-not need a metric, but calibration and the "2 hops for siblings" intuition
-do.
+Nothing above depends on the choice of distance. The estimate, the pick
+rule, calibration, abstention and the loss all take a cost table `C(c, j)`
+between candidates:
 
-- **Tree hops (above):** defined only for a principal-parent tree, where
-  the LCA is unique. Multi-parent folders need a policy: the principal
-  parent only, or the minimum over parents.
-- **Effective distance** (`examples/benchmark/effective_distance.pl`):
-  `d_eff = (Σ_paths hops^(−N))^(−1/N)` with N = 5. It is defined from an
-  article up to a root category, over every upward path in a cyclic,
-  multi-parent graph, through `category_ancestor/4` (visited set,
-  `max_depth(10)`).
-  - Using it between two candidates needs a new definition, for example
-    over paths that go up from both to a shared ancestor.
-  - It also needs that general kernel, or offline enumeration. The tree
-    tables cannot compute it.
-  - It is a soft minimum (`d_eff ≤` the shortest path), so it rewards
-    multiple routes, and it may not satisfy the triangle inequality.
+    E(c) = Σ_j p_j · C(c, j)        L(s) = Σ_j p_j · C(j, g)
 
-  The practical route is to compute it offline for the candidate folder
-  set and store it as a table. `category_ancestor/4` stays unchanged.
-- **Other distances in the repo:**
-  - `SMALL_WORLD_ROUTING.md` covers routing over the Q-A topology.
-  - `custom_distance_blending.md` mixes embedding distances with other
-    metrics to *build* trees in the density explorer. Its "tree distance"
-    is the metric used to construct a tree, not hops within an existing
-    folder tree.
+The proposal treats `C` as an interface, not a decision. **Tree hops come
+first**, because they have an exact Prolog specification and exact
+constant-depth tables (§2). Other UnifyWeaver graph distances, such as
+effective distance, are later candidates that can be compared on the same
+experiment by swapping the table.
 
-  Any of these can be dropped in as `C` if it can be evaluated between two
-  candidate folders. That is the one requirement.
+The interface asks only two things of a candidate metric:
+- it can be evaluated between any two candidate folders, so it can be
+  stored as a table offline if no kernel computes it;
+- it has a Prolog specification to check that table against.
+
+Being a true metric is not required for the decision rule or the loss.
+Choosing between metrics is left to the experiment.
 
 ## 4. Does this give a full specification → compiled model → training chain?
 
@@ -234,7 +223,8 @@ forest generator and kernels unchanged.
    Lower `dist(a, b)` as one `index_read` at `a·(N+1) + b`, using existing
    ops. Check parity on every pair, including NONE and roots. Optionally,
    also lower LCA by lifting plus intervals, and compare depth and size,
-   like the #4446 arms.
+   like the #4446 arms. This table is the pluggable `C` (§3). A later run
+   can swap in another graph distance without changing the other steps.
 3. **Data:**
    - Give each node a key embedding that inherits from its parent's, so
      the geometry follows the tree:
@@ -280,4 +270,4 @@ compared with the same training without it?
 - Changes to s243a/auto-search-grammar#51.
 - Private bookmark data.
 - New CI jobs.
-- Multi-parent distance policies beyond naming them (§3).
+- Choosing between distance metrics; the distance is pluggable (§3).
