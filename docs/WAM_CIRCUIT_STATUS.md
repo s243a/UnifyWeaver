@@ -121,6 +121,9 @@ Legend: green = merged on `main`, amber = open draft PR, indigo = next up, gray 
 - [ ] **Slice 1b — JAX CPU/GPU single-query vs. batched benchmark + 1/2/4/8-tick capacity test**
 - [ ] **Slice 2 — Exact prefix commit & wider windows (`k = 4`)** (gated on JAX CPU/GPU benchmarks)
 - [ ] **Exact ancestry kernel** (proposal section "Worked Example: Ancestry as an Exact Graph Kernel"): parent walk, chain table, binary lifting and interval labels over a pinned principal-parent snapshot, with known IDs and a Prolog oracle; learned key resolution only afterwards, measured separately
+  - [x] Exact kernels, parity and benchmark on synthetic forests: `src/unifyweaver/targets/wam_circuit_ancestry.pl`, `tests/test_wam_circuit_ancestry.pl`, [benchmarks/wam_circuit_ancestry_kernel.md](../benchmarks/wam_circuit_ancestry_kernel.md)
+  - [ ] Pinned snapshot with a stored hash (the benchmark uses seeded synthetic forests); `in_any_branch`
+  - [ ] Learned resolver (sketched in the benchmark note; not implemented)
 - [ ] **Slice 3 — Filing-graph 24-stage routing benchmark** (S1 alone vs. hierarchy-only vs. hierarchy + learned geometric edges)
 - [ ] **Slice 4 — Exact-guarded learned scheduling (2.2a), full-state shortcuts (2.2b), and DEER (2.3)**
 

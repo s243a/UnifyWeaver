@@ -274,6 +274,8 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_compound.pl
           # A15 Slice 1: guarded k=2 put_constant bundle (standalone module).
           swipl -q -g run_tests -t halt tests/test_wam_circuit_bundle.pl
+          # A15 ancestry kernel: exact parity vs the parent walk (standalone).
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_ancestry.pl
 
   wam_circuit_backend_parity:
     name: WAM Circuit backend parity
