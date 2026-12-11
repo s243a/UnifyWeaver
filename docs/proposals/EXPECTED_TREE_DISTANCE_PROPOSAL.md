@@ -579,10 +579,14 @@ This is a plan only; none of it is implemented.
 
    Report exact hits and realized hop error separately, on held-out
    queries, with `δ`, `θ` and the abstention threshold fitted on
-   validation. Also report **gate recall**: how often the true folder
-   falls outside the gated branch, which the hard gate can never recover.
-   Where it matters, compare the hard gate with the soft-gate and
-   widen-on-failure options from §8. Match coverage by tuning each rule's abstention threshold,
+   validation. Also report **gate recall**, measured *before* ranking: how
+   often the recorded home folder survives the gate. That is what the
+   hierarchy ruled out before the scorer had a chance, and the hard gate
+   can never recover it. Report it separately for stated and inferred
+   gates. Where it matters, compare the hard gate with the boost plus
+   out-of-branch shortlist slots, the soft gate and widen-on-failure (§8).
+   If secondary-parent links are available, add reachability through any
+   parent as a separate arm, with its own gate recall and memory cost. Match coverage by tuning each rule's abstention threshold,
    so no rule wins just by answering fewer queries. This shows what the
    logic buys before training tunes anything.
 3. **Third: the expected-distance experiment** below, with the main
@@ -823,14 +827,31 @@ distance. For "immediate child of `B`" rather than "anywhere under `B`", use
 the rule physics context. But with only principal parents, a folder that
 belongs in physics whose principal parent is elsewhere is excluded
 outright, and no amount of fit evidence can bring it back. The rule is
-right on perfect data and can still fail on real data. Options, to be
-compared rather than assumed:
+right on perfect data and can still fail on real data.
+
+The distinction is between a fact and a judgment. "Under Physics in this
+tree" is an exact fact. "Relevant to physics" is a judgment. A
+principal-parent tree can answer the first perfectly and still miss a good
+folder for the second.
+
+**Who asks for the gate decides how hard it is:**
+- **Stated:** the user explicitly says "only search Physics". Use the hard
+  gate. The exclusion is what was asked for.
+- **Inferred:** the model guesses Physics from the bookmark. Use the branch
+  as a boost, not a gate, and keep a few of the best out-of-branch
+  candidates in the shortlist, so a wrong guess can still be overruled.
+
+Options for the inferred case and for weak trees, to be compared rather
+than assumed:
 - **Soft gate:** treat "under the branch" as a strong penalty instead of an
   exclusion, so very strong fit evidence can still win. This trades the
   gate's exactness for recall, and the penalty needs fitting.
 - **Widen on failure:** if nothing under the branch clears the abstention
   threshold, retry over the whole tree before abstaining. The gate stays
-  exact, and the fallback is explicit.
+  exact, and the fallback is explicit. But it fires only when the in-branch
+  results look weak. It cannot catch the worst case, where the gated
+  branch is wrong and the correct folder in another branch is a very
+  convincing match. Out-of-branch shortlist slots do catch that case.
 - **Gate over the full parent graph:** "under physics" through *any*
   parent, not just the principal one. Interval labels only work on trees,
   so this needs a reachability set (a bitset per folder) or several
