@@ -461,7 +461,7 @@ reads and a constant SSA depth (9 with the count table, 12 with the row
 sum), whatever D is**. The cost of depth is width: 2(D+1) reads at one
 level.
 
-**Parity.** `tests/test_wam_circuit_ancestry.pl` (34 tests; 9 new):
+**Parity.** `tests/test_wam_circuit_ancestry.pl` (36 tests; 9 new):
 - the spec against the LCA formula and against BFS over the parent edges
   (NONE as the super-root), on every ordered pair of nodes 0..N of all
   eight test forests, including roots, NONE, different trees, the
