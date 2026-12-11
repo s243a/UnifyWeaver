@@ -850,8 +850,8 @@ than assumed:
   threshold, retry over the whole tree before abstaining. The gate stays
   exact, and the fallback is explicit. But it fires only when the in-branch
   results look weak. It cannot catch the worst case, where the gated
-  branch is wrong and the correct folder in another branch is a very
-  convincing match. Out-of-branch shortlist slots do catch that case.
+  branch is wrong but holds a very convincing match, so widening never
+  fires. Out-of-branch shortlist slots do catch that case.
 - **Gate over the full parent graph:** "under physics" through *any*
   parent, not just the principal one. Interval labels only work on trees,
   so this needs a reachability set (a bitset per folder) or several
