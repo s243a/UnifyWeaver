@@ -124,6 +124,10 @@ Each forest is checked over every node 0..N with hops 0..D+2, `2^L − 1`,
   pins this, and weakening the guard to `≤` fails it.
 - **Past a node's own depth (CSR):** NONE, not the next node's chain. A
   test pins this, and weakening the CSR check to `≤` fails 17 assertions.
+- **Empty forest (zero nodes):** rejected with a domain error, by both the
+  constructor and the generator. Its packed CSR array would have no
+  entries, yet the CSR lookup for NONE still reads packed index 0 before
+  masking, which raised `incomplete`. Tests pin the rejection.
 
 Fixed-hop variants are compiled once per hop. `interval` and
 `walk_is_ancestor` are checked on every pair (A, V) in 0..N, including
