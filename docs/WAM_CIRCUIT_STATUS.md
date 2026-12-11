@@ -120,6 +120,7 @@ Legend: green = merged on `main`, amber = open draft PR, indigo = next up, gray 
 - [x] **Slice 1 — Guarded `k = 2` `put_constant` bundle** (`#4434`, `src/unifyweaver/targets/wam_circuit_bundle.pl`): 18/18 parity tests including PDL-layout cache key; cuts lowered wire depth per tick in half (9 for 2 ticks vs. ~18 serial) while showing specialization drives the ~12x sequential Prolog CPU speedup
 - [ ] **Slice 1b — JAX CPU/GPU single-query vs. batched benchmark + 1/2/4/8-tick capacity test**
 - [ ] **Slice 2 — Exact prefix commit & wider windows (`k = 4`)** (gated on JAX CPU/GPU benchmarks)
+- [ ] **Exact ancestry kernel** (proposal section "Worked Example: Ancestry as an Exact Graph Kernel"): parent walk, chain table, binary lifting and interval labels over a pinned principal-parent snapshot, with known IDs and a Prolog oracle; learned key resolution only afterwards, measured separately
 - [ ] **Slice 3 — Filing-graph 24-stage routing benchmark** (S1 alone vs. hierarchy-only vs. hierarchy + learned geometric edges)
 - [ ] **Slice 4 — Exact-guarded learned scheduling (2.2a), full-state shortcuts (2.2b), and DEER (2.3)**
 

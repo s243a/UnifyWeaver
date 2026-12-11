@@ -201,12 +201,97 @@ General symbolic simplification tends to be deeply serial (each rewrite depends 
   - Compare **S1 alone** vs. **hierarchy-only routing** vs. **hierarchy + learned geometric edges** (isolating distance-only vs. distance + rotation/alignment, and position-only vs. position + directional slopes).
   - Report recall at the same shortlist size and how many useful routing hops fit under a 24-stage lowered budget.
 
+### Worked Example: Ancestry as an Exact Graph Kernel
+
+UnifyWeaver already uses a [native WAM-C ancestor kernel](../../WAM_C_TARGET_NEXT_STEPS.md) to move graph work out of instruction-by-instruction dispatch. The same idea can guide Circuit IR lowering: answer ancestry questions from small precomputed tables instead of stepping the WAM once per hop. This section is the contract an implementation must meet. Nothing in it has been built or measured yet.
+
+#### Three stages, three different guarantees
+
+1. **Resolve:** turn the input into an integer node ID. Use an exact lookup when the input is already an ID or a canonical key. Use a learned resolver only when the input is an embedding, and let it abstain.
+2. **Exact kernel:** turn the ID into an ancestor answer, using tables built from one pinned graph snapshot.
+3. **Combine:** if several branches or candidates are checked, reduce their answers with the operator the consumer's aggregate actually needs.
+
+Only stage 2 claims exactness, and only for the resolved node and that snapshot. Stage 1 is measured, not proved. Stage 3 must match the aggregate's semantics. "Resolve → fetch → select" names logical stages, not measured neural layers.
+
+#### Graph model and exact-mode encoding
+
+- **Principal-parent forest.** Each node has at most one declared parent, and the parent relation is acyclic. These tables answer principal-parent questions only; see "Multi-parent graphs" below.
+- **Node IDs `1..N`, with `0` reserved as an absorbing `NONE` row.** Set `parent[0] = 0` and point every root at `0`. Every table then maps `0` to `0`, so "no ancestor" is an ordinary in-range value. Do not use `-1`: an out-of-range `index_read` raises `incomplete` in exact mode (A4), which would make a past-the-root query look like an incomplete machine.
+- **Exact integers.** IDs, depths, interval labels and every flattened table address must stay within the A4/A13 range of ±2^24. For example, a flattened chain table needs `(N + 1)(D + 1) <= 2^24`, where `D` is the maximum depth.
+- **Snapshots.** Tables belong to one graph snapshot. Store the snapshot's hash with them and rebuild when the graph changes.
+
+#### Query modes
+
+| Mode | Meaning | Kernel |
+| --- | --- | --- |
+| `ancestor_at(+V, +I, -A)` | `A` is the `I`-th ancestor of `V` (`I = 0` gives `V`); `NONE` past the root | Binary lifting or chain table |
+| `ancestor_chain(+V, -Chain)` | All ancestors of `V`, nearest first | Chain table |
+| `is_ancestor(+A, +V)` | `A` is `V` or one of its ancestors | Interval labels |
+| `in_any_branch(+V, +Bs)` | `V` lies under at least one branch in `Bs` | Interval labels, then OR |
+| `category_ancestor/4` | Every ancestor reachable through multiple parents, once per path, with its hop count, a visited set and `max_depth/1` | The general kernel (WAM-C), **not** these tables |
+
+#### Strategies and their cost in Circuit IR terms
+
+Costs are counted in **dependent `index_read`s**: reads whose address depends on an earlier read's result. Independent reads can share a stage. The number of transformer layers per read is unknown (see "Reference Model Depth Scale"), so do not convert these counts into MLP blocks.
+
+| Strategy | Tables (entries) | Dependent reads per query | Notes |
+| --- | --- | --- | --- |
+| Parent walk | `parent`: `N + 1` | `I` for a fixed `I`; `D`, unrolled and masked, for a runtime `I` | Same shape as the unrolled pointer chase in `cir_lower_deref`. This is the exactness reference. |
+| Chain table | `(N + 1)(D + 1)`, flattened | 1 (address `V·(D + 1) + I`, one `affine`) | Largest table. A full chain is `D + 1` independent reads. Fetching it once lets several rules reuse it. |
+| Binary lifting, fixed `I` | `(N + 1)·L`, where `L` is the bit length of `D` | `popcount(I)`: 3 for `I = 13 = 8 + 4 + 1` | Jumps along one chain commute, so their order is free. Each read's address still depends on the previous result. |
+| Binary lifting, runtime `I` | Same | `L` rounds: compare `I >= 2^k`, `select` the jump, subtract `2^k` | Largest jump first. Guard `I >= 2^L` explicitly and return `NONE`, because no table level covers that bit. |
+| Interval labels | `tin` and `tout`: `2(N + 1)` | 1 stage of 3 independent reads, plus 2 comparisons | `A` is an ancestor-or-self of `V` iff `tin[A] <= tin[V] < tout[A]` (DFS entry time `tin`; `tout[A] = tin[A] + ` the size of `A`'s subtree). Constant depth. It tests ancestry but does not return the chain, and it is exact only for a tree. Number real nodes' `tin` from 1 and set `tin[0] = tout[0] = 0`, so `NONE` is never an ancestor and has none. `depth[V] - depth[A]` gives the hop count with two more independent reads. |
+
+**Building the jump tables.** Set `jump[0] = parent` and `jump[k+1][v] = jump[k][jump[k][v]]`. That takes `L - 1` rounds, and each round is one gather over all `N + 1` nodes in parallel. Build offline on the host by default; if a build is ever done in-circuit, report its depth separately from query depth.
+
+This is the relation squaring from the 24-stage benchmark above, specialized to a function. Because each node has one parent, composing a jump with itself still gives one pointer per node. General Boolean relation squaring grows towards an `N × N` table instead.
+
+**Over-depth queries.** With the absorbing `NONE` row, any `I` with `D < I < 2^L` lands on `NONE` without special handling. `I >= 2^L` needs the explicit guard above. An offline check found exactly this case: without the guard, a fixed-`I` lookup indexed past the last table level. With the guard, fixed and runtime lifting and the interval test all matched a parent walk on 200 random trees.
+
+#### Combining branches
+
+Choose the reduction from the consumer's aggregate, not from convenience:
+
+- **Existence** (any branch, `\+ \+`): OR. In exact integers, `OR(b_1..b_m)` is `sum(b_i) >= 1`: one `affine` and one comparison. OR keeps only the yes/no answer, so it cannot replace `once/1`, which also keeps the first solution's bindings: `once(member(X, [a, b]))` binds `X = a`.
+- **Best route or fuzzy score:** `max` over paths, or `min` along a path and `max` over paths, as in the 24-stage benchmark.
+- **Counts and sums over paths:** SUM, where multiplicity matters. `examples/benchmark/effective_distance.pl` sums `Hops ** -5` over every path that `category_ancestor/4` returns, so collapsing paths with OR would change its answer.
+- **Ordered answers, cuts and side effects:** no reduction. Keep sequential WAM semantics, and use A10 if the order changes.
+
+**Multi-parent graphs.** Principal-parent tables say nothing about secondary parents. Matrix powers count walks, while `category_ancestor/4`'s visited set counts simple paths. They agree only on an acyclic graph with the same depth bound. Certify acyclicity, or keep the general kernel.
+
+**Query-specific edge gates.** A gate that depends on the current query must hold on every edge a jump skips, not just at its endpoint. Static tables cannot certify that, so use gated composition or an exact walk.
+
+#### Learned key resolution (stage 1)
+
+- **Exact first.** If the input is an ID or a canonical key, a hash or table lookup is exact and cheapest. Use it.
+- **Learned resolver.** For an embedding `q`, apply a fitted map `R`: Orthogonal Procrustes, or a centroid rotation plus a bounded residual. Score candidate node keys `k_j` with `s_j = (R q) · k_j`. Return the top ID only if its margin over the runner-up is at least `tau`; otherwise abstain. Choose `tau` on training folds.
+- **What "zero-shot if-then" means here.** The fitted map encodes the rule "if an input looks like these training examples, it means this node", and applies it to new inputs without refitting. It does not certify identity.
+- **Cost.** One map application (`O(d r)`, or `O(r^2)` in a reduced basis), plus one scoring pass over the candidates (`O(N r)`, or an approximate-nearest-neighbour index). That uses no WAM ticks, which makes it a reasonable baseline resolver. It is not `O(1)`, and whether it is the fastest option depends on the number of candidate keys and how they are indexed; the benchmark below decides.
+- **Where it lives.** Outside `wam_circuit_ir.pl`, whose header lists embeddings and learned search as non-goals. The resolver hands an integer ID to the exact kernel.
+- **Error propagation.** A wrong ID yields a perfectly correct chain for the wrong node: there is no partial credit. End-to-end accuracy among non-abstained queries is at least the resolver's top-1 accuracy, and can be higher: a wrong node can still give the right answer, for example a sibling of the true node under the same branch. Report both. Never average chain values under soft scores; a weighted mix of chains is not a chain.
+
+#### Implementation checklist
+
+1. **Oracle:** a small Prolog `ancestor_at/3` that walks a principal-parent fact table, with the `NONE` conventions above.
+2. **Tables:** build `depth`, the jump levels, and `tin`/`tout` offline from a pinned snapshot. Store its hash and check the ±2^24 bounds.
+3. **Lowering:** lower each strategy to existing ops (`index_read`, `select`, `affine`, `boolean`). Mask addresses in inactive branches with `cir_mask_index`, as the existing deref lowering does.
+4. **Parity tests against the oracle:**
+   - every `(V, I)` for `I` from 0 to `D + 2`, plus `I = 2^L - 1` and `I = 2^L`;
+   - roots, `NONE` as input, and a single-node graph;
+   - every `(A, V)` pair for `is_ancestor`;
+   - `in_any_branch` with overlapping and nested branches.
+5. **Benchmark:** compare parent walk, chain table, binary lifting and interval labels with known IDs on the same snapshot. Report table build time, table size, warm latency and batch throughput, lowered depth and width, and host work separately, keeping host work out of the in-circuit depth claim.
+6. **Resolver, last:** add the learned resolver and report node-ID accuracy, abstain rate and end-to-end answer agreement separately.
+
+**Out of scope for the first build:** replacing `category_ancestor/4`, cyclic graphs, multi-parent tables, and anything learned inside the exact kernel.
+
 ---
 
 ## Open Questions
 
 - **Guard cost for `get_constant`:** Until prefix commit exists, bundling two `get_constant` instructions requires both checks to succeed without writes (not just `D1 != D2`). Once prefix commit is available, is a dynamic `D1 != D2` guard plus prefix masking cheap enough to bundle general `get_constant` pairs, or should it wait for static proofs?
 - **Exact prefix commit vs. 1-step fallback:** How much throughput is lost by falling back to 1 exact step when slot 1's guard fails (e.g., at the last heap slot), versus adding full prefix-masking hardware?
+- **Does filing need secondary parents?** The ancestry kernels above are exact for principal parents only. If filing rules must follow secondary parents, decide between a multi-parent reachability kernel and a multi-interval labelling of the DAG before lowering anything.
 - **Interaction with Phase Numbers (A14 approximate lane):** Composing `k` increments on a rotating phase counter into a single rotation by `k * omega` may reduce rounding, but it does **not** in general reproduce `k` separate quantized rotations, and drift reduction is not guaranteed to be `k`x. Keep any `k * omega` shortcut strictly in A14's approximate lane, separate from exact parity.
 
 ---
