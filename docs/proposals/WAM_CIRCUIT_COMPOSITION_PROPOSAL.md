@@ -201,6 +201,24 @@ General symbolic simplification tends to be deeply serial (each rewrite depends 
   - Compare **S1 alone** vs. **hierarchy-only routing** vs. **hierarchy + learned geometric edges** (isolating distance-only vs. distance + rotation/alignment, and position-only vs. position + directional slopes).
   - Report recall at the same shortlist size and how many useful routing hops fit under a 24-stage lowered budget.
 
+### Worked Example: Ancestry as an Exact Graph Kernel
+
+UnifyWeaver already uses a [native WAM-C ancestor kernel](../../WAM_C_TARGET_NEXT_STEPS.md) to move graph work out of instruction-by-instruction dispatch. The same idea can guide Circuit IR lowering. Start with a fixed, acyclic hierarchy with one declared parent per node. Define `ancestor_at(node, 0) = node`, `ancestor_at(node, 1) = parent(node)`, and return an explicit no-ancestor result past the root. This is a specific query mode, not a replacement for the general `category_ancestor/4` predicate, which can enumerate multiple paths and use a visited set.
+
+**Choose the traversal strategy for the workload:**
+
+| Strategy | Best fit and tradeoff |
+| --- | --- |
+| Parent walk or exact host kernel | One pointer per node and one dependent read per hop. Use as the reference; the host kernel moves dispatch out of the WAM but does not make the walk itself parallel. |
+| Precomputed ancestor chain | Resolve the node, fetch its chain, then select index `i`. An indexed `(node, i)` table fuses the last two stages if only one ancestor is needed. Storing every full chain costs up to `O(N D)` entries for `N` nodes and maximum depth `D`, but fetching a chain once lets several rules reuse it. |
+| Binary lifting | Store 1-, 2-, 4-, and 8-hop pointers and continue up to the depth bound. Read the 8-, 4-, then 1-hop pointer to get the 13th ancestor. General indexed queries use at most `O(log(D + 1))` dependent reads with `O(N log(D + 1))` entries. A monotone test along a chain also allows a largest-jump-first search for its boundary; a nonmonotone test can miss a parent that was skipped. |
+
+Build the jump table by doubling: every node's next row is `jump[k+1][v] = jump[k][jump[k][v]]`, propagating a missing-node sentinel. All nodes can be processed in parallel within a round; the rounds and the selected jumps for one query still depend on earlier results. In a graph with multiple parents, keep the principal-parent policy explicit or use a general reachability kernel instead. Independent branch checks can run in parallel for existence (OR) or max-score aggregation. Do not substitute that reduction for ordered Prolog answers, cuts, or effectful goals. A query-specific edge gate must be checked along the entire jump, not just at its endpoint. Use gated composition or exact traversal if the static table cannot certify it.
+
+**Keep learned key resolution separate.** If the input is an embedding rather than a node ID, a Procrustes fit can align it to the node-key space, followed by a single-query dot-product lookup over candidate keys. That is a learned mapping tested on unseen inputs, not a proof of node identity. Resolve to a discrete ID before applying the exact kernel; a soft weighted average of chain values is not an ancestor chain. Abstain or use an exact resolver when one is available and the match is uncertain. An exact kernel guarantees ancestry only for the selected node and graph snapshot. Neither lookup nor binary lifting is presumed faster end to end: scoring all embedding keys, storing chains, decoding a selected key, and crossing a host boundary have different costs.
+
+**First benchmark.** Compare a parent walk, chain lookup and binary lifting with known IDs on the same graph. Check the full chain or indexed answer as appropriate, including zero hops, the root, over-depth queries, and explicit no-match behavior. Pin the graph snapshot and report table build time, table size, warm latency and batch throughput, lowered depth and width, and host work separately. Then add the learned resolver and measure node-ID accuracy and end-to-end answer agreement separately. “Resolve → fetch → select” describes three logical stages, not three measured neural layers; count the actual lowered operations and keep any host work outside the in-circuit depth claim.
+
 ---
 
 ## Open Questions
