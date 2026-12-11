@@ -579,7 +579,10 @@ This is a plan only; none of it is implemented.
 
    Report exact hits and realized hop error separately, on held-out
    queries, with `δ`, `θ` and the abstention threshold fitted on
-   validation. Match coverage by tuning each rule's abstention threshold,
+   validation. Also report **gate recall**: how often the true folder
+   falls outside the gated branch, which the hard gate can never recover.
+   Where it matters, compare the hard gate with the soft-gate and
+   widen-on-failure options from §8. Match coverage by tuning each rule's abstention threshold,
    so no rule wins just by answering fewer queries. This shows what the
    logic buys before training tunes anything.
 3. **Third: the expected-distance experiment** below, with the main
@@ -809,6 +812,30 @@ choice. For the strict form, add `C ≠ B` (for intervals,
 `tin[B] < tin[C]`). With the virtual super-root convention, NONE has
 `depth = −1` and a zero key, so the key test puts every folder under it;
 treat a NONE branch as "no restriction" or reject it explicitly.
+
+**Which form to use.** For the filing rule's gate, use the interval test.
+It is an exact Boolean gate, so the fuzzy scores never have to enforce the
+hierarchy. The key test is useful when the keys are already at hand for the
+distance. For "immediate child of `B`" rather than "anywhere under `B`", use
+`parent(C) = B`.
+
+**The gate is only as good as the tree it reads.** "Under physics" gives
+the rule physics context. But with only principal parents, a folder that
+belongs in physics whose principal parent is elsewhere is excluded
+outright, and no amount of fit evidence can bring it back. The rule is
+right on perfect data and can still fail on real data. Options, to be
+compared rather than assumed:
+- **Soft gate:** treat "under the branch" as a strong penalty instead of an
+  exclusion, so very strong fit evidence can still win. This trades the
+  gate's exactness for recall, and the penalty needs fitting.
+- **Widen on failure:** if nothing under the branch clears the abstention
+  threshold, retry over the whole tree before abstaining. The gate stays
+  exact, and the fallback is explicit.
+- **Gate over the full parent graph:** "under physics" through *any*
+  parent, not just the principal one. Interval labels only work on trees,
+  so this needs a reachability set (a bitset per folder) or several
+  intervals per folder, at more memory. The test is still exact, but over
+  a DAG.
 
 **Related work in the repo:**
 - `docs/proposals/FUZZY_LOGIC_DSL.md` and `src/unifyweaver/fuzzy/` already
