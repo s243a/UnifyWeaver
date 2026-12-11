@@ -16,7 +16,7 @@
     capacity_workload_names/1,          % -Names
     capacity_config_for/2,              % +State0, -Config
     capacity_lower_serial/4,            % +State0, +Budget, -Ops, -Metrics
-    capacity_peak_state_size/2,         % +Decls, -Cells
+    capacity_peak_state_size/2,         % +Decls, -StaticCells
     capacity_oracle_ticks/4,            % +State0, +Budget, -State, -TicksDone
     capacity_run_serial_call/5,         % +State0, +Budget, -State, -Status, -Split
     capacity_run_bundle_window/5,       % +State0, +Budget, -State, -Status, -Split
@@ -24,7 +24,10 @@
     capacity_snapshot/2,                % +State, -Snap
     capacity_export_serial_case/4,      % +Name, +State0, +Budget, -Case
     capacity_bundle_supported/1,        % +WorkloadName is semidet
-    capacity_tick_split/3               % +Split, -Inside, -ContFallbackDict
+    capacity_tick_split/3,              % +Split, -PerInv, -RestDict
+    capacity_nested_expected_pcs/1,     % -PCList (hard-coded oracle)
+    capacity_nested_trace_pcs/3,        % +State0, +MaxTicks, -PCList
+    capacity_assert_nested_oracle/1     % +State0 is det (throws via assertion fail)
 ]).
 
 :- use_module(library(lists)).
@@ -75,9 +78,14 @@ capacity_workload(straight_writes, Decls, State) :-
     install_code(State0, Op, A1, A2, State).
 
 capacity_workload(nested_calls, Decls, State) :-
-    % call → allocate → call → allocate → proceed → proceed → proceed
-    % Nested frames + returns; no compounds.
-    CodeLen = 7,
+    % Nested call/return with frames that restore CP on deallocate.
+    % CodeLen = 9, initial CP = 9:
+    %   0-3: allocate; call 4; deallocate; proceed
+    %   4-7: allocate; call 8; deallocate; proceed
+    %   8:   proceed
+    % Exact reference PC trace (hard-coded oracle, not derived from
+    % ref_wam_step expectations): 0,1,4,5,8,6,7,2,3 — then done at P=9.
+    CodeLen = 9,
     H = 8, R = 4, MaxEnv = 4, MaxY = 2, K = 4,
     cir_step_decls(H, R, CodeLen, 20, MaxEnv, MaxY, Decls),
     cir_init_state(Decls, S0),
@@ -90,11 +98,11 @@ capacity_workload(nested_calls, Decls, State) :-
     State0 = S6.put(deref_k, K),
     cir_op_call(OCall),
     cir_op_allocate(OAL),
+    cir_op_deallocate(ODL),
     cir_op_proceed(OPR),
-    % 0: call 1; 1: allocate; 2: call 3; 3: allocate; 4..6: proceed
-    Op = [OCall, OAL, OCall, OAL, OPR, OPR, OPR],
-    A1 = [1, 0, 3, 0, 0, 0, 0],
-    A2 = [0, 0, 0, 0, 0, 0, 0],
+    Op = [OAL, OCall, ODL, OPR, OAL, OCall, ODL, OPR, OPR],
+    A1 = [0, 4, 0, 0, 0, 8, 0, 0, 0],
+    A2 = [0, 0, 0, 0, 0, 0, 0, 0, 0],
     install_code(State0, Op, A1, A2, State).
 
 capacity_workload(compound_pdl, Decls, State) :-
@@ -168,6 +176,35 @@ capacity_workload(straight_writes_guard_reject, Decls, State) :-
     cir_op_proceed(PR),
     install_code(State0, [PC, PC, PR], [1, 2, 0], [0, 1, 0], State).
 
+%% Hard-coded expected executed PCs for nested_calls (independent oracle).
+capacity_nested_expected_pcs([0, 1, 4, 5, 8, 6, 7, 2, 3]).
+
+%% Collect P before each live ref_wam_step (trace of executed PCs).
+capacity_nested_trace_pcs(State0, MaxTicks, PCs) :-
+    capacity_nested_trace_pcs_(State0, MaxTicks, [], PCsRev),
+    reverse(PCsRev, PCs).
+
+capacity_nested_trace_pcs_(State0, Left, Acc, Acc) :-
+    (Left =< 0 ; capacity_halted(State0)), !.
+capacity_nested_trace_pcs_(State0, Left, Acc, PCs) :-
+    Left > 0,
+    \+ capacity_halted(State0),
+    cir_get_wire(State0, p, P),
+    ref_wam_step(State0, State1, _),
+    Left1 is Left - 1,
+    capacity_nested_trace_pcs_(State1, Left1, [P|Acc], PCs).
+
+%% Assert hard-coded PC trace + final done/P/env_top after 9 ticks.
+capacity_assert_nested_oracle(State0) :-
+    capacity_nested_expected_pcs(Expected),
+    capacity_nested_trace_pcs(State0, 9, GotPCs),
+    GotPCs == Expected,
+    capacity_oracle_ticks(State0, 9, Final, Ticks),
+    Ticks =:= 9,
+    cir_get_wire(Final, done, 1),
+    cir_get_wire(Final, p, 9),
+    cir_get_wire(Final, env_top, 0).
+
 % =====================================================================
 % Lowering / metrics
 % =====================================================================
@@ -199,20 +236,29 @@ capacity_lower_serial(State0, Budget, Ops, Metrics) :-
         )
     ;   cir_decl_table(Decls, code_op, CodeLen, _),
         capacity_config_for(State0, Config),
-        get_time(T0),
+        get_time(Tl0),
         cir_lower_serial_n_step(Config, CodeLen, Budget, Ops),
+        get_time(Tl1),
+        LowerMs is (Tl1 - Tl0) * 1000.0,
+        get_time(Tc0),
         bundle_circuit_metrics(Decls, Ops, OpCount, Depth),
         cir_compile_ops(Decls, Ops, Compiled),
-        get_time(T1),
-        CompileMs is (T1 - T0) * 1000.0,
+        get_time(Tc1),
+        BackendCompileMs is (Tc1 - Tc0) * 1000.0,
+        CombinedMs is LowerMs + BackendCompileMs,
         capacity_peak_state_size(Decls, PeakCells),
         Metrics = metrics{
             mode: serial_unroll,
             budget: Budget,
             op_count: OpCount,
             lowered_depth: Depth,
+            peak_state_cells_static: PeakCells,
+            % Legacy alias kept for dump consumers.
             peak_state_cells: PeakCells,
-            compile_ms: CompileMs,
+            lower_ms: LowerMs,
+            backend_compile_ms: BackendCompileMs,
+            % Legacy combined field (lower + Prolog compile).
+            compile_ms: CombinedMs,
             compiled: Compiled,
             decls: Decls,
             ops: Ops
@@ -252,6 +298,11 @@ capacity_oracle_loop(State0, Left, Done0, State, Done) :-
     ).
 
 %% One compiled serial-unroll call of Budget ticks.
+%% Tick columns:
+%%   ticks_per_invocation — reference ticks completed in this one forward pass
+%%   invocations — always 1 for a single serial call
+%%   total_compiled_ticks — same as ticks_per_invocation here
+%%   ticks_via_continuation / ticks_via_fallback — host-side remainders
 capacity_run_serial_call(State0, Budget, State, Status, Split) :-
     capacity_lower_serial(State0, Budget, _Ops, Metrics),
     Compiled = Metrics.compiled,
@@ -264,35 +315,45 @@ capacity_run_serial_call(State0, Budget, State, Status, Split) :-
     capacity_oracle_ticks(State0, Budget, _Oracle, Inside),
     (   capacity_halted(State1)
     ->  Cont = 0
-    ;   % Still live after the window: remaining work needs another call.
-        capacity_ticks_to_halt(State1, Cont)
+    ;   capacity_ticks_to_halt(State1, Cont)
     ),
     Split = split{
-        ticks_inside_call: Inside,
+        ticks_per_invocation: Inside,
+        invocations: 1,
+        total_compiled_ticks: Inside,
         ticks_via_continuation: Cont,
         ticks_via_fallback: 0,
+        % Legacy alias used by older dump/bench consumers.
+        ticks_inside_call: Inside,
         warm_ms: WarmMs,
         metrics: Metrics
     },
     State = State1.
 
 %% Guarded k=2 multipass within Budget (Prolog A15 only).
-%% Each pass either commits 2 parallel ticks or 1 exact fallback step.
-%% Note: A15 only ships a compiled k=2 window — budgets 4/8 are multipass
-%% over that window, not a single compiled 4/8-tick bundle.
+%% Each *compiled* parallel pass commits up to 2 ticks (ticks_per_invocation).
+%% Fallback steps are host exact steps and go in ticks_via_fallback only —
+%% they must not be counted as compiled-invocation ticks.
+%% Example: three successful k=2 passes ⇒ per_inv=2, invocations=3,
+%% total_compiled_ticks=6 (not "6 ticks in one forward pass").
 capacity_run_bundle_window(State0, Budget, State, Status, Split) :-
     cir_state_decls(State0, Decls),
     cir_decl_table(Decls, code_op, CodeLen, _),
     capacity_config_for(State0, Config),
-    get_time(Tc0),
+    get_time(Tl0),
     cir_lower_bundle_k2_put_constant(Config, CodeLen, OpsPar),
+    get_time(Tl1),
+    LowerMs is (Tl1 - Tl0) * 1000.0,
+    get_time(Tc0),
     bundle_circuit_metrics(Decls, OpsPar, OpCount, Depth),
     get_time(Tc1),
-    CompileMs is (Tc1 - Tc0) * 1000.0,
+    BackendCompileMs is (Tc1 - Tc0) * 1000.0,
+    CombinedMs is LowerMs + BackendCompileMs,
     capacity_peak_state_size(Decls, PeakCells),
     get_time(Tw0),
-    capacity_bundle_loop(State0, Budget, 0, 0, 0, State1,
-                         Inside, Fallback, ContAfter),
+    capacity_bundle_loop(State0, Budget,
+                         0, 0, 0, 0, 0,
+                         State1, PerInv, Invocs, TotalComp, Fallback, ContAfter),
     get_time(Tw1),
     WarmMs is (Tw1 - Tw0) * 1000.0,
     cir_get_status(State1, Status),
@@ -301,38 +362,57 @@ capacity_run_bundle_window(State0, Budget, State, Status, Split) :-
         budget: Budget,
         op_count: OpCount,
         lowered_depth: Depth,
+        peak_state_cells_static: PeakCells,
         peak_state_cells: PeakCells,
-        compile_ms: CompileMs
+        lower_ms: LowerMs,
+        backend_compile_ms: BackendCompileMs,
+        compile_ms: CombinedMs
     },
     Split = split{
-        ticks_inside_call: Inside,
+        ticks_per_invocation: PerInv,
+        invocations: Invocs,
+        total_compiled_ticks: TotalComp,
         ticks_via_continuation: ContAfter,
         ticks_via_fallback: Fallback,
+        ticks_inside_call: TotalComp,
         warm_ms: WarmMs,
         metrics: Metrics
     },
     State = State1.
 
-capacity_bundle_loop(State0, Budget, In0, Fb0, _C0, State, In, Fb, Cont) :-
+%% Accumulators: PerInvAcc (max parallel steps/pass), Invocs, TotalComp, Fallback.
+capacity_bundle_loop(State0, Budget,
+                     Per0, Inv0, Tot0, Fb0, _C0,
+                     State, PerInv, Invocs, TotalComp, Fb, Cont) :-
     (   Budget =< 0
-    ->  State = State0, In = In0, Fb = Fb0,
+    ->  State = State0, PerInv = Per0, Invocs = Inv0, TotalComp = Tot0, Fb = Fb0,
         ( capacity_halted(State0) -> Cont = 0
         ; capacity_ticks_to_halt(State0, Cont) )
     ;   capacity_halted(State0)
-    ->  State = State0, In = In0, Fb = Fb0, Cont = 0
+    ->  State = State0, PerInv = Per0, Invocs = Inv0, TotalComp = Tot0, Fb = Fb0,
+        Cont = 0
     ;   bundle_run_pass(State0, Budget, State1, _Status, Info),
         Steps = Info.steps,
         Mode = Info.mode,
         (   Steps =:= 0
-        ->  State = State1, In = In0, Fb = Fb0,
+        ->  State = State1, PerInv = Per0, Invocs = Inv0, TotalComp = Tot0, Fb = Fb0,
             ( capacity_halted(State1) -> Cont = 0
             ; capacity_ticks_to_halt(State1, Cont) )
         ;   Left is Budget - Steps,
             (   Mode == parallel
-            ->  In1 is In0 + Steps, Fb1 = Fb0
-            ;   In1 = In0, Fb1 is Fb0 + Steps
+            ->  Per1 is max(Per0, Steps),
+                Inv1 is Inv0 + 1,
+                Tot1 is Tot0 + Steps,
+                Fb1 = Fb0
+            ;   % Host fallback: exact 1-step, not a compiled invocation.
+                Per1 = Per0,
+                Inv1 = Inv0,
+                Tot1 = Tot0,
+                Fb1 is Fb0 + Steps
             ),
-            capacity_bundle_loop(State1, Left, In1, Fb1, 0, State, In, Fb, Cont)
+            capacity_bundle_loop(State1, Left,
+                                 Per1, Inv1, Tot1, Fb1, 0,
+                                 State, PerInv, Invocs, TotalComp, Fb, Cont)
         )
     ).
 
@@ -355,9 +435,11 @@ capacity_halted(State) :-
     cir_get_wire(State, incomplete, Inc),
     (Done =:= 1 ; Fail =:= 1 ; Inc =:= 1).
 
-capacity_tick_split(Split, Inside, Rest) :-
-    Inside = Split.ticks_inside_call,
-    Rest = _{continuation: Split.ticks_via_continuation,
+capacity_tick_split(Split, PerInv, Rest) :-
+    PerInv = Split.ticks_per_invocation,
+    Rest = _{invocations: Split.invocations,
+             total_compiled_ticks: Split.total_compiled_ticks,
+             continuation: Split.ticks_via_continuation,
              fallback: Split.ticks_via_fallback}.
 
 % =====================================================================
@@ -401,19 +483,25 @@ capacity_export_serial_case(Name, State0, Budget, Case) :-
     cir_ops_to_json(Compiled, OpsJson),
     cir_state_to_json(ExpectedState, ExpectedJson),
     atom_string(Name, NameS),
-    Peak = Metrics.peak_state_cells,
+    Peak = Metrics.peak_state_cells_static,
     Case = _{
         name: NameS,
         mode: "serial_unroll",
         budget: Budget,
+        ticks_per_invocation_oracle: Inside,
         ticks_inside_call_oracle: Inside,
+        invocations: 1,
+        total_compiled_ticks_oracle: Inside,
         decls: DeclsJson,
         state0: State0Json,
         ops: OpsJson,
         expected: ExpectedJson,
         op_count: Metrics.op_count,
         lowered_depth: Metrics.lowered_depth,
+        peak_state_cells_static: Peak,
         peak_state_cells: Peak,
+        lower_ms: Metrics.lower_ms,
+        backend_compile_ms: Metrics.backend_compile_ms,
         compile_ms: Metrics.compile_ms,
         bundling: "unsupported"
     }.

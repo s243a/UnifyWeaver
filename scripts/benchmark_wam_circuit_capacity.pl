@@ -27,7 +27,6 @@ main :-
 
 emit_serial_row(Name, B) :-
     capacity_workload(Name, _D, S0),
-    % Compile once (cached); warm with 1 dry run then time N evals.
     capacity_lower_serial(S0, B, _Ops, Metrics),
     Compiled = Metrics.compiled,
     Decls = Metrics.decls,
@@ -47,7 +46,6 @@ emit_bundle_row(Name, B) :-
     capacity_workload(Name, _D, S0),
     capacity_run_bundle_window(S0, B, _Got, _St, Split),
     Metrics = Split.metrics,
-    % Warm multipass loop.
     capacity_run_bundle_window(S0, B, _, _, _),
     NIters = 3,
     get_time(T0),
@@ -60,7 +58,6 @@ emit_bundle_row(Name, B) :-
     emit_json_line(Row).
 
 emit_json_line(Row) :-
-    % Force a single physical line (http/json may pretty-print by default).
     with_output_to(string(S0),
                    json_write_dict(current_output, Row, [width(0)])),
     split_string(S0, "\n", " \t", Parts),
@@ -72,6 +69,8 @@ row_dict(Workload, Mode, Backend, Budget, Metrics, Split, WarmMs, BundleNote, Ro
     atom_string(Mode, MS),
     atom_string(Backend, BS),
     atom_string(BundleNote, BundleS),
+    (   get_dict(lower_ms, Metrics, LowerMs0) -> LowerMs = LowerMs0 ; LowerMs = 0 ),
+    (   get_dict(backend_compile_ms, Metrics, BComp0) -> BComp = BComp0 ; BComp = 0 ),
     Row = _{
         workload: WS,
         mode: MS,
@@ -79,10 +78,13 @@ row_dict(Workload, Mode, Backend, Budget, Metrics, Split, WarmMs, BundleNote, Ro
         budget: Budget,
         lowered_depth: Metrics.lowered_depth,
         op_count: Metrics.op_count,
-        peak_state_cells: Metrics.peak_state_cells,
-        compile_ms: Metrics.compile_ms,
+        peak_state_cells_static: Metrics.peak_state_cells,
+        lower_ms: LowerMs,
+        backend_compile_ms: BComp,
         warm_ms: WarmMs,
-        ticks_inside_call: Split.ticks_inside_call,
+        ticks_per_invocation: Split.ticks_per_invocation,
+        invocations: Split.invocations,
+        total_compiled_ticks: Split.total_compiled_ticks,
         ticks_via_continuation: Split.ticks_via_continuation,
         ticks_via_fallback: Split.ticks_via_fallback,
         bundling: BundleS,

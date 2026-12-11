@@ -6,6 +6,10 @@
 Runs Prolog A15 serial + guarded k=2 rows, then times NumPy / JAX /
 Handwired JS on the dumped serial-unroll cases. Writes a markdown report.
 
+JAX primary rows use jax.jit on array primitives (JaxBackend jit_primitives)
+with first-call JIT compile time vs warm jitted run time (block_until_ready).
+Eager JAX is emitted as a separate backend label ``jax_eager``.
+
 Optional / manual — does not modify required CI jobs.
 
 Usage (from repo root):
@@ -17,7 +21,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import platform
 import shutil
 import subprocess
@@ -25,12 +28,12 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TARGETS = REPO_ROOT / "src" / "unifyweaver" / "targets"
 DUMP_PL = REPO_ROOT / "tests" / "wam_circuit_capacity_dump.pl"
 PROLOG_BENCH = REPO_ROOT / "scripts" / "benchmark_wam_circuit_capacity.pl"
-HANDWIRED = TARGETS / "wam_circuit_handwired"
 DEFAULT_OUT = REPO_ROOT / "benchmarks" / "wam_circuit_capacity_1_2_4_8.md"
 
 sys.path.insert(0, str(TARGETS))
@@ -66,114 +69,152 @@ def _prolog_rows() -> list[dict]:
     )
 
 
-def _time_eval(eval_fn, case: dict, warmup: int = 1, iters: int = 3) -> float:
-    for _ in range(warmup):
-        eval_fn(case)
-    t0 = time.perf_counter()
-    for _ in range(iters):
-        eval_fn(case)
-    t1 = time.perf_counter()
-    return (t1 - t0) * 1000.0 / iters
+def _primary_cases(cases: list[dict]) -> list[dict]:
+    out = []
+    for case in cases:
+        if case["name"].startswith(("early_halt", "guard_reject")):
+            continue
+        if "_serial_" not in case["name"]:
+            continue
+        out.append(case)
+    return out
+
+
+def _fill_ticks_from_prolog(rows: list[dict], prolog_rows: list[dict]) -> None:
+    idx = {
+        (r["workload"], r["budget"]): r
+        for r in prolog_rows
+        if r["mode"] == "serial_unroll"
+    }
+    for r in rows:
+        key = (r["workload"], r["budget"])
+        if key in idx:
+            p = idx[key]
+            r["ticks_per_invocation"] = p["ticks_per_invocation"]
+            r["invocations"] = p["invocations"]
+            r["total_compiled_ticks"] = p["total_compiled_ticks"]
+            r["ticks_via_continuation"] = p["ticks_via_continuation"]
+            r["ticks_via_fallback"] = p["ticks_via_fallback"]
+
+
+def _base_row(case: dict, backend: str) -> dict:
+    workload = case["name"].rsplit("_serial_", 1)[0]
+    return {
+        "workload": workload,
+        "mode": "serial_unroll",
+        "backend": backend,
+        "budget": int(case["budget"]),
+        "lowered_depth": int(case["lowered_depth"]),
+        "op_count": int(case["op_count"]),
+        "peak_state_cells_static": int(
+            case.get("peak_state_cells_static", case.get("peak_state_cells", 0))
+        ),
+        "lower_ms": float(case.get("lower_ms", case.get("compile_ms", 0.0))),
+        "backend_compile_ms": float(case.get("backend_compile_ms", 0.0)),
+        "jit_compile_ms": None,
+        "warm_ms": 0.0,
+        "ticks_per_invocation": int(
+            case.get(
+                "ticks_per_invocation_oracle",
+                case.get("ticks_inside_call_oracle", 0),
+            )
+        ),
+        "invocations": int(case.get("invocations", 1)),
+        "total_compiled_ticks": int(
+            case.get(
+                "total_compiled_ticks_oracle",
+                case.get("ticks_inside_call_oracle", 0),
+            )
+        ),
+        "ticks_via_continuation": 0,
+        "ticks_via_fallback": 0,
+        "bundling": "unsupported",
+    }
 
 
 def _numpy_rows(cases: list[dict]) -> list[dict]:
     try:
-        from wam_circuit_py.evaluator import evaluate_circuit
+        from wam_circuit_py.evaluator import evaluate_circuit, states_equal
         from wam_circuit_py.numpy_backend import NumpyBackend
     except ImportError:
         return []
     backend = NumpyBackend()
     rows = []
     for case in cases:
-        if not str(case["name"]).endswith(
-            tuple(f"_serial_{b}" for b in (1, 2, 4, 8))
-        ) and "serial_" not in case["name"]:
-            continue
-        # Only primary workloads (skip early_halt / guard_reject seeds).
-        if case["name"].startswith(("early_halt", "guard_reject")):
-            continue
-        warm = _time_eval(lambda c: evaluate_circuit(c, backend=backend), case)
+        # backend_compile_ms: NumPy state load / setup cost (not Prolog lower).
+        t0 = time.perf_counter()
+        from wam_circuit_py.evaluator import load_circuit_state
 
-        def once(c=case):
+        _ = load_circuit_state(case, backend=backend)
+        t1 = time.perf_counter()
+        setup_ms = (t1 - t0) * 1000.0
+
+        def run(c=case):
             return evaluate_circuit(c, backend=backend)
 
-        # compile_ms already measured in Prolog dump; backends consume prepared ops.
-        compile_ms = float(case.get("compile_ms", 0.0))
-        workload = case["name"].rsplit("_serial_", 1)[0]
-        rows.append(
-            {
-                "workload": workload,
-                "mode": "serial_unroll",
-                "backend": "numpy",
-                "budget": int(case["budget"]),
-                "lowered_depth": int(case["lowered_depth"]),
-                "op_count": int(case["op_count"]),
-                "peak_state_cells": int(case["peak_state_cells"]),
-                "compile_ms": compile_ms,
-                "warm_ms": warm,
-                "ticks_inside_call": int(case["ticks_inside_call_oracle"]),
-                "ticks_via_continuation": 0,  # filled below from live check
-                "ticks_via_fallback": 0,
-                "bundling": "unsupported",
-            }
-        )
-        got = once()
-        wires = got.snapshot(backend)["wires"]
-        halted = (
-            wires.get("done", 0) == 1
-            or wires.get("fail", 0) == 1
-            or wires.get("incomplete", 0) == 1
-        )
-        if not halted:
-            # Remaining ticks estimated as oracle continuation from dump name budget.
-            # Host would re-invoke; mark as needing continuation (>0 unknown exact).
-            rows[-1]["ticks_via_continuation"] = -1  # unknown without host loop
-        # Fix continuation using dump oracle vs halted: recompute via Prolog split
-        # already present for primary cases — keep 0 when halted else leave marker.
-        if halted:
-            rows[-1]["ticks_via_continuation"] = 0
+        run()  # warm
+        tw0 = time.perf_counter()
+        for _ in range(3):
+            got = run()
+        tw1 = time.perf_counter()
+        warm = (tw1 - tw0) * 1000.0 / 3.0
+        assert states_equal(got.snapshot(backend), case["expected"]), case["name"]
+        row = _base_row(case, "numpy")
+        row["backend_compile_ms"] = setup_ms
+        row["warm_ms"] = warm
+        rows.append(row)
     return rows
 
 
-def _jax_rows(cases: list[dict]) -> list[dict]:
+def _block_ready(state, backend) -> None:
+    import jax
+
+    # Force device completion for tables/wires used in the snapshot.
+    for vec in state.tables.values():
+        jax.block_until_ready(vec)
+    for val in state.wires.values():
+        jax.block_until_ready(val)
+
+
+def _jax_rows(cases: list[dict], *, jit_primitives: bool, label: str) -> list[dict]:
     try:
-        from wam_circuit_py.evaluator import evaluate_circuit
+        import jax
+        from wam_circuit_py.evaluator import evaluate_circuit, states_equal
         from wam_circuit_py.jax_backend import JaxBackend
     except ImportError:
         return []
-    backend = JaxBackend()
+    backend = JaxBackend(jit_primitives=jit_primitives)
     rows = []
     for case in cases:
-        if case["name"].startswith(("early_halt", "guard_reject")):
-            continue
-        if "_serial_" not in case["name"]:
-            continue
-        warm = _time_eval(lambda c: evaluate_circuit(c, backend=backend), case)
-        got = evaluate_circuit(case, backend=backend)
-        wires = got.snapshot(backend)["wires"]
-        halted = (
-            wires.get("done", 0) == 1
-            or wires.get("fail", 0) == 1
-            or wires.get("incomplete", 0) == 1
-        )
-        workload = case["name"].rsplit("_serial_", 1)[0]
-        rows.append(
-            {
-                "workload": workload,
-                "mode": "serial_unroll",
-                "backend": "jax",
-                "budget": int(case["budget"]),
-                "lowered_depth": int(case["lowered_depth"]),
-                "op_count": int(case["op_count"]),
-                "peak_state_cells": int(case["peak_state_cells"]),
-                "compile_ms": float(case.get("compile_ms", 0.0)),
-                "warm_ms": warm,
-                "ticks_inside_call": int(case["ticks_inside_call_oracle"]),
-                "ticks_via_continuation": 0 if halted else -1,
-                "ticks_via_fallback": 0,
-                "bundling": "unsupported",
-            }
-        )
+        # First call: includes JAX trace/compile of jitted primitives (when enabled).
+        t0 = time.perf_counter()
+        got0 = evaluate_circuit(case, backend=backend)
+        _block_ready(got0, backend)
+        t1 = time.perf_counter()
+        first_ms = (t1 - t0) * 1000.0
+
+        # Warm jitted (or eager) runs.
+        times = []
+        got = got0
+        for _ in range(3):
+            tw0 = time.perf_counter()
+            got = evaluate_circuit(case, backend=backend)
+            _block_ready(got, backend)
+            tw1 = time.perf_counter()
+            times.append((tw1 - tw0) * 1000.0)
+        warm = sum(times) / len(times)
+        assert states_equal(got.snapshot(backend), case["expected"]), case["name"]
+
+        row = _base_row(case, label)
+        # Prolog lower stays in lower_ms; JAX's own compile is jit_compile_ms.
+        if jit_primitives:
+            row["jit_compile_ms"] = first_ms
+            row["backend_compile_ms"] = first_ms
+        else:
+            row["jit_compile_ms"] = None
+            row["backend_compile_ms"] = first_ms  # eager first-touch / setup
+        row["warm_ms"] = warm
+        rows.append(row)
     return rows
 
 
@@ -199,59 +240,25 @@ def _handwired_rows(cases: list[dict]) -> list[dict]:
         return []
     rows = []
     for case in cases:
-        if case["name"].startswith(("early_halt", "guard_reject")):
-            continue
-        if "_serial_" not in case["name"]:
-            continue
-        # warmup
-        _handwired_eval(case)
+        first = _handwired_eval(case)
+        assert first["ok"], case["name"]
         times = []
-        last = None
         for _ in range(3):
-            last = _handwired_eval(case)
-            times.append(last["ms"])
+            r = _handwired_eval(case)
+            assert r["ok"], case["name"]
+            times.append(r["ms"])
         warm = sum(times) / len(times)
-        wires = last["wires"]
-        halted = (
-            wires.get("done", 0) == 1
-            or wires.get("fail", 0) == 1
-            or wires.get("incomplete", 0) == 1
-        )
-        workload = case["name"].rsplit("_serial_", 1)[0]
-        rows.append(
-            {
-                "workload": workload,
-                "mode": "serial_unroll",
-                "backend": "handwired_js",
-                "budget": int(case["budget"]),
-                "lowered_depth": int(case["lowered_depth"]),
-                "op_count": int(case["op_count"]),
-                "peak_state_cells": int(case["peak_state_cells"]),
-                "compile_ms": float(case.get("compile_ms", 0.0)),
-                "warm_ms": warm,
-                "ticks_inside_call": int(case["ticks_inside_call_oracle"]),
-                "ticks_via_continuation": 0 if halted else -1,
-                "ticks_via_fallback": 0,
-                "bundling": "unsupported",
-            }
-        )
+        row = _base_row(case, "handwired_js")
+        # First Node load/eval is the backend compile/load cost.
+        row["backend_compile_ms"] = float(first["ms"])
+        row["warm_ms"] = warm
+        rows.append(row)
     return rows
 
 
-def _fill_continuation_from_prolog(rows: list[dict], prolog_rows: list[dict]) -> None:
-    idx = {
-        (r["workload"], r["mode"], r["budget"]): r
-        for r in prolog_rows
-        if r["mode"] == "serial_unroll"
-    }
-    for r in rows:
-        key = (r["workload"], "serial_unroll", r["budget"])
-        if key in idx:
-            r["ticks_via_continuation"] = idx[key]["ticks_via_continuation"]
-            r["ticks_inside_call"] = idx[key]["ticks_inside_call"]
-
-
-def _fmt(v) -> str:
+def _fmt(v: Any) -> str:
+    if v is None:
+        return "—"
     if isinstance(v, float):
         return f"{v:.2f}"
     return str(v)
@@ -273,14 +280,26 @@ def _markdown(rows: list[dict], machine: str) -> str:
         "- Bundling: **unsupported** on NumPy / JAX / Handwired JS.",
         "- 24 transformer MLP blocks are a **reference budget only** — this report",
         "  does **not** convert IR dependency depth into layer-equivalence.",
-        "- Warm method: 1 dry run then mean of 3 timed evals (Prolog / NumPy / JAX);",
-        "  Handwired JS uses 1 dry run + mean of 3 Node evals.",
+        "- Tick columns:",
+        "  - `Ticks/inv` = reference ticks completed in **one** compiled invocation",
+        "  - `Invocs` / `Compiled ticks` = number of compiled invocations and their",
+        "    total reference ticks (e.g. three k=2 passes ⇒ 2 / 3 / 6)",
+        "  - `Cont` = continuation ticks still needed after the measured window",
+        "  - `Fallback` = host exact-step ticks (never counted as compiled ticks)",
+        "- Timing columns:",
+        "  - `lower_ms` = shared Prolog IR lowering time",
+        "  - `backend_compile_ms` = backend-local compile/load/setup",
+        "  - `jit_compile_ms` = JAX first-call trace+compile (`block_until_ready`);",
+        "    only set for `jax_jit` rows",
+        "  - `warm_ms` = mean of 3 post-compile runs",
+        "- `Peak cells (static)` = sum of declared table sizes (static footprint).",
+        "- `jax_jit` uses `JaxBackend(jit_primitives=True)`; `jax_eager` is separate.",
         "- Timing noise: single-host wall times; treat as order-of-magnitude.",
         "",
         "## Results",
         "",
-        "| Workload | Budget | Mode | Backend | Depth | Ops | Peak cells | Compile ms | Warm ms | Ticks in call | Cont | Fallback | Bundling |",
-        "|---|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---|",
+        "| Workload | Budget | Mode | Backend | Depth | Ops | Peak cells (static) | lower_ms | backend_compile_ms | jit_compile_ms | warm_ms | Ticks/inv | Invocs | Compiled ticks | Cont | Fallback | Bundling |",
+        "|---|---:|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|",
     ]
     order = sorted(
         rows,
@@ -293,17 +312,21 @@ def _markdown(rows: list[dict], machine: str) -> str:
     )
     for r in order:
         lines.append(
-            "| {workload} | {budget} | {mode} | {backend} | {depth} | {ops} | {peak} | {c_ms} | {w_ms} | {tin} | {cont} | {fb} | {bundle} |".format(
+            "| {workload} | {budget} | {mode} | {backend} | {depth} | {ops} | {peak} | {lo} | {bc} | {jc} | {wm} | {tpi} | {inv} | {tot} | {cont} | {fb} | {bundle} |".format(
                 workload=r["workload"],
                 budget=r["budget"],
                 mode=r["mode"],
                 backend=r["backend"],
                 depth=r["lowered_depth"],
                 ops=r["op_count"],
-                peak=r["peak_state_cells"],
-                c_ms=_fmt(float(r["compile_ms"])),
-                w_ms=_fmt(float(r["warm_ms"])),
-                tin=r["ticks_inside_call"],
+                peak=r["peak_state_cells_static"],
+                lo=_fmt(float(r.get("lower_ms") or 0.0)),
+                bc=_fmt(float(r.get("backend_compile_ms") or 0.0)),
+                jc=_fmt(r.get("jit_compile_ms")),
+                wm=_fmt(float(r["warm_ms"])),
+                tpi=r["ticks_per_invocation"],
+                inv=r["invocations"],
+                tot=r["total_compiled_ticks"],
                 cont=r["ticks_via_continuation"],
                 fb=r["ticks_via_fallback"],
                 bundle=r.get("bundling", ""),
@@ -314,13 +337,13 @@ def _markdown(rows: list[dict], machine: str) -> str:
             "",
             "## Caveats",
             "",
-            "- `compile_ms` for NumPy/JAX/Handwired is the Prolog lower+compile time of the",
-            "  exported op list (backends consume prepared primitives).",
+            "- `lower_ms` is shared Prolog lowering; backends reuse the exported op list.",
             "- `guarded_bundle_k2` at budgets 4/8 is multipass over a compiled k=2 window,",
-            "  not a single compiled 4/8-tick parallel bundle.",
+            "  not a single compiled 4/8-tick parallel bundle. Report ticks/inv = 2 with",
+            "  Invocs = N, not N×2 as one forward pass.",
             "- Full `cir_lower_step` mux dominates op count/depth; specialization is a",
             "  separate A15 Slice 1 result (`benchmarks/wam_circuit_bundle_k2_slice1.md`).",
-            "- Peak state cells = sum of declared table sizes (static footprint).",
+            "- Peak cells (static) is declared table footprint, not measured live occupancy.",
             "",
             "## Re-run",
             "",
@@ -340,12 +363,8 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--skip-handwired", action="store_true")
     ap.add_argument("--skip-jax", action="store_true")
-    ap.add_argument(
-        "--prolog-rows",
-        type=Path,
-        default=None,
-        help="Reuse an existing Prolog JSONL row file instead of re-running SWI",
-    )
+    ap.add_argument("--skip-eager-jax", action="store_true")
+    ap.add_argument("--prolog-rows", type=Path, default=None)
     args = ap.parse_args()
 
     if args.prolog_rows:
@@ -361,36 +380,43 @@ def main() -> None:
     print(f"  {len(prolog_rows)} Prolog rows", flush=True)
 
     print("Dumping serial-unroll JSONL cases...", flush=True)
-    cases = _dump_cases()
-    print(f"  {len(cases)} cases", flush=True)
+    cases = _primary_cases(_dump_cases())
+    print(f"  {len(cases)} primary cases", flush=True)
 
     print("Timing NumPy...", flush=True)
     numpy_rows = _numpy_rows(cases)
-    _fill_continuation_from_prolog(numpy_rows, prolog_rows)
+    _fill_ticks_from_prolog(numpy_rows, prolog_rows)
     print(f"  {len(numpy_rows)} NumPy rows", flush=True)
 
     jax_rows: list[dict] = []
+    eager_rows: list[dict] = []
     if not args.skip_jax:
-        print("Timing JAX...", flush=True)
-        jax_rows = _jax_rows(cases)
-        _fill_continuation_from_prolog(jax_rows, prolog_rows)
-        print(f"  {len(jax_rows)} JAX rows", flush=True)
+        print("Timing JAX jit_primitives (jax_jit)...", flush=True)
+        jax_rows = _jax_rows(cases, jit_primitives=True, label="jax_jit")
+        _fill_ticks_from_prolog(jax_rows, prolog_rows)
+        print(f"  {len(jax_rows)} jax_jit rows", flush=True)
+        if not args.skip_eager_jax:
+            print("Timing JAX eager (jax_eager)...", flush=True)
+            eager_rows = _jax_rows(cases, jit_primitives=False, label="jax_eager")
+            _fill_ticks_from_prolog(eager_rows, prolog_rows)
+            print(f"  {len(eager_rows)} jax_eager rows", flush=True)
 
     hw_rows: list[dict] = []
     if not args.skip_handwired:
         print("Timing Handwired JS...", flush=True)
         hw_rows = _handwired_rows(cases)
-        _fill_continuation_from_prolog(hw_rows, prolog_rows)
+        _fill_ticks_from_prolog(hw_rows, prolog_rows)
         print(f"  {len(hw_rows)} Handwired rows", flush=True)
 
-    rows = prolog_rows + numpy_rows + jax_rows + hw_rows
-    machine = f"{platform.node()} / {platform.platform()} / Python {platform.python_version()}"
+    rows = prolog_rows + numpy_rows + jax_rows + eager_rows + hw_rows
+    machine = (
+        f"{platform.node()} / {platform.platform()} / Python {platform.python_version()}"
+    )
     md = _markdown(rows, machine)
     args.out.parent.mkdir(parents=True, exist_ok=True)
     args.out.write_text(md, encoding="utf-8")
     print(f"Wrote {args.out}", flush=True)
 
-    # Also stash a copy under artifacts for the PR walkthrough.
     art = Path("/opt/cursor/artifacts")
     if art.is_dir():
         (art / "wam_circuit_capacity_1_2_4_8.md").write_text(md, encoding="utf-8")
