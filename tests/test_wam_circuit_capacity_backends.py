@@ -55,6 +55,7 @@ if HAVE_JAX:
     from wam_circuit_py.evaluator import evaluate_circuit as jax_evaluate_circuit
     from wam_circuit_py.evaluator import states_equal as jax_states_equal
     from wam_circuit_py.jax_backend import JaxBackend
+    from wam_circuit_py.jax_circuit_jit import parity_whole_circuit
 
 
 def _dump_cases() -> list:
@@ -142,6 +143,36 @@ class TestCapacitySerialJax(unittest.TestCase):
                 self.assertTrue(
                     jax_states_equal(got.snapshot(self.backend), case["expected"]),
                     msg=case["name"],
+                )
+
+    def test_jax_whole_circuit_jit_full_state_parity(self):
+        """Whole-circuit jax.jit parity at budgets 1/2/4/8 (primary cases).
+
+        Opt-in: set ``WAM_CIRCUIT_WHOLE_JIT_PARITY=1``. Compile is expensive
+        (tens of minutes for budget-8); the capacity benchmark script also
+        asserts this parity when regenerating
+        ``benchmarks/wam_circuit_capacity_1_2_4_8.md``.
+        """
+        import os
+
+        if os.environ.get("WAM_CIRCUIT_WHOLE_JIT_PARITY") != "1":
+            self.skipTest(
+                "set WAM_CIRCUIT_WHOLE_JIT_PARITY=1 to run whole-circuit "
+                "JIT parity (slow; also covered by capacity benchmark)"
+            )
+        primary = [
+            c
+            for c in self.cases
+            if "_serial_" in c["name"]
+            and not c["name"].startswith(("early_halt", "guard_reject"))
+            and int(c["budget"]) in (1, 2, 4, 8)
+        ]
+        self.assertEqual(len(primary), 12, msg="expected 3 workloads × 4 budgets")
+        for case in primary:
+            with self.subTest(name=case["name"]):
+                self.assertTrue(
+                    parity_whole_circuit(case),
+                    msg=f"whole-circuit JIT mismatch: {case['name']}",
                 )
 
 

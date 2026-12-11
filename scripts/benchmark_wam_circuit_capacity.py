@@ -6,9 +6,11 @@
 Runs Prolog A15 serial + guarded k=2 rows, then times NumPy / JAX /
 Handwired JS on the dumped serial-unroll cases. Writes a markdown report.
 
-JAX primary rows use jax.jit on array primitives (JaxBackend jit_primitives)
-with first-call JIT compile time vs warm jitted run time (block_until_ready).
-Eager JAX is emitted as a separate backend label ``jax_eager``.
+JAX primary rows (``jax_jit``) wrap each circuit's pure array state→state
+evaluation in one whole-circuit ``jax.jit``, with compile timed via
+``.lower(...).compile()`` as ``jit_compile_ms`` / ``backend_compile_ms``
+and warm runs timed with ``jax.block_until_ready``. Comparison rows keep
+per-primitive JIT as ``jax_jit_primitives`` and eager as ``jax_eager``.
 
 Optional / manual — does not modify required CI jobs.
 
@@ -176,9 +178,39 @@ def _block_ready(state, backend) -> None:
         jax.block_until_ready(val)
 
 
-def _jax_rows(cases: list[dict], *, jit_primitives: bool, label: str) -> list[dict]:
+def _jax_whole_circuit_rows(cases: list[dict]) -> list[dict]:
+    """Primary ``jax_jit`` rows: one whole-circuit ``jax.jit`` per case."""
     try:
-        import jax
+        from wam_circuit_py.evaluator import states_equal
+        from wam_circuit_py.jax_circuit_jit import (
+            compile_whole_circuit,
+            time_whole_circuit_warm,
+        )
+    except ImportError:
+        return []
+    rows = []
+    for case in cases:
+        print(f"  jax_jit compile {case['name']} ({case['op_count']} ops)...", flush=True)
+        eng = compile_whole_circuit(case)
+        warm = time_whole_circuit_warm(eng, iters=3)
+        snap = eng.run()
+        assert states_equal(snap, case["expected"]), case["name"]
+        row = _base_row(case, "jax_jit")
+        # Compile-only (.lower().compile()); distinct from Prolog lower_ms / warm_ms.
+        row["jit_compile_ms"] = float(eng.jit_compile_ms)
+        row["backend_compile_ms"] = float(eng.jit_compile_ms)
+        row["warm_ms"] = warm
+        rows.append(row)
+        print(
+            f"    jit_compile_ms={eng.jit_compile_ms:.2f} warm_ms={warm:.4f}",
+            flush=True,
+        )
+    return rows
+
+
+def _jax_loop_rows(cases: list[dict], *, jit_primitives: bool, label: str) -> list[dict]:
+    """Comparison rows: Python op-loop with optional per-primitive JIT."""
+    try:
         from wam_circuit_py.evaluator import evaluate_circuit, states_equal
         from wam_circuit_py.jax_backend import JaxBackend
     except ImportError:
@@ -193,7 +225,6 @@ def _jax_rows(cases: list[dict], *, jit_primitives: bool, label: str) -> list[di
         t1 = time.perf_counter()
         first_ms = (t1 - t0) * 1000.0
 
-        # Warm jitted (or eager) runs.
         times = []
         got = got0
         for _ in range(3):
@@ -206,8 +237,8 @@ def _jax_rows(cases: list[dict], *, jit_primitives: bool, label: str) -> list[di
         assert states_equal(got.snapshot(backend), case["expected"]), case["name"]
 
         row = _base_row(case, label)
-        # Prolog lower stays in lower_ms; JAX's own compile is jit_compile_ms.
         if jit_primitives:
+            # Per-op JIT: first-call compile+run is the closest compile proxy.
             row["jit_compile_ms"] = first_ms
             row["backend_compile_ms"] = first_ms
         else:
@@ -289,11 +320,14 @@ def _markdown(rows: list[dict], machine: str) -> str:
         "- Timing columns:",
         "  - `lower_ms` = shared Prolog IR lowering time",
         "  - `backend_compile_ms` = backend-local compile/load/setup",
-        "  - `jit_compile_ms` = JAX first-call trace+compile (`block_until_ready`);",
-        "    only set for `jax_jit` rows",
-        "  - `warm_ms` = mean of 3 post-compile runs",
+        "  - `jit_compile_ms` = JAX compile only (whole-circuit: `.lower(...).compile()`;",
+        "    per-primitive: first-call proxy); set for `jax_jit` / `jax_jit_primitives`",
+        "  - `warm_ms` = mean of 3 post-compile runs (`block_until_ready` for JAX)",
         "- `Peak cells (static)` = sum of declared table sizes (static footprint).",
-        "- `jax_jit` uses `JaxBackend(jit_primitives=True)`; `jax_eager` is separate.",
+        "- JAX labels:",
+        "  - `jax_jit` = whole-circuit `jax.jit` of pure array state→state eval",
+        "  - `jax_jit_primitives` = Python op-loop with per-primitive `jax.jit`",
+        "  - `jax_eager` = Python op-loop, no JIT",
         "- Timing noise: single-host wall times; treat as order-of-magnitude.",
         "",
         "## Results",
@@ -363,6 +397,7 @@ def main() -> None:
     ap.add_argument("--out", type=Path, default=DEFAULT_OUT)
     ap.add_argument("--skip-handwired", action="store_true")
     ap.add_argument("--skip-jax", action="store_true")
+    ap.add_argument("--skip-jax-primitives", action="store_true")
     ap.add_argument("--skip-eager-jax", action="store_true")
     ap.add_argument("--prolog-rows", type=Path, default=None)
     args = ap.parse_args()
@@ -389,15 +424,23 @@ def main() -> None:
     print(f"  {len(numpy_rows)} NumPy rows", flush=True)
 
     jax_rows: list[dict] = []
+    prim_rows: list[dict] = []
     eager_rows: list[dict] = []
     if not args.skip_jax:
-        print("Timing JAX jit_primitives (jax_jit)...", flush=True)
-        jax_rows = _jax_rows(cases, jit_primitives=True, label="jax_jit")
+        print("Timing whole-circuit JAX JIT (jax_jit)...", flush=True)
+        jax_rows = _jax_whole_circuit_rows(cases)
         _fill_ticks_from_prolog(jax_rows, prolog_rows)
         print(f"  {len(jax_rows)} jax_jit rows", flush=True)
+        if not args.skip_jax_primitives:
+            print("Timing JAX per-primitive JIT (jax_jit_primitives)...", flush=True)
+            prim_rows = _jax_loop_rows(
+                cases, jit_primitives=True, label="jax_jit_primitives"
+            )
+            _fill_ticks_from_prolog(prim_rows, prolog_rows)
+            print(f"  {len(prim_rows)} jax_jit_primitives rows", flush=True)
         if not args.skip_eager_jax:
             print("Timing JAX eager (jax_eager)...", flush=True)
-            eager_rows = _jax_rows(cases, jit_primitives=False, label="jax_eager")
+            eager_rows = _jax_loop_rows(cases, jit_primitives=False, label="jax_eager")
             _fill_ticks_from_prolog(eager_rows, prolog_rows)
             print(f"  {len(eager_rows)} jax_eager rows", flush=True)
 
@@ -408,7 +451,7 @@ def main() -> None:
         _fill_ticks_from_prolog(hw_rows, prolog_rows)
         print(f"  {len(hw_rows)} Handwired rows", flush=True)
 
-    rows = prolog_rows + numpy_rows + jax_rows + eager_rows + hw_rows
+    rows = prolog_rows + numpy_rows + jax_rows + prim_rows + eager_rows + hw_rows
     machine = (
         f"{platform.node()} / {platform.platform()} / Python {platform.python_version()}"
     )

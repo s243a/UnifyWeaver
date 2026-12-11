@@ -27,17 +27,34 @@ except ImportError:  # pragma: no cover
     HAVE_JAX = False
     JaxBackend = None  # type: ignore
 
+try:
+    from .jax_circuit_jit import (
+        WholeCircuitJit,
+        compile_whole_circuit,
+        evaluate_circuit_whole_jit,
+        parity_whole_circuit,
+    )
+except ImportError:  # pragma: no cover
+    WholeCircuitJit = None  # type: ignore
+    compile_whole_circuit = None  # type: ignore
+    evaluate_circuit_whole_jit = None  # type: ignore
+    parity_whole_circuit = None  # type: ignore
+
 __all__ = [
     "CircuitState",
     "FP32_EXACT_INT_MAX",
     "HAVE_JAX",
     "JaxBackend",
     "NumpyBackend",
+    "WholeCircuitJit",
     "check_exact_int",
+    "compile_whole_circuit",
     "evaluate_circuit",
+    "evaluate_circuit_whole_jit",
     "evaluate_ops",
     "evaluate_steps",
     "load_circuit_state",
+    "parity_whole_circuit",
     "states_equal",
     "step_halted",
 ]
