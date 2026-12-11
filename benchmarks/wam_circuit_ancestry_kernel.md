@@ -311,24 +311,55 @@ node-resolution task shared by every arm.
   are tuned on a validation split, and results are reported on held-out
   queries that no fit or threshold saw.
 - **Data:** synthetic or public only. No private bookmarks.
-- **Arms:** each ends with nearest-key lookup by cosine.
-  - *Full-dimensional orthogonal Procrustes:* fit query → key in the full
-    embedding dimension.
-  - *Procrustes at 64 and at 32 dimensions:* project queries and keys onto
-    a rank-r basis fitted on training data, then fit an r × r rotation.
-    Compare at least two bases: PCA of the keys, and a basis fitted to
+- **First comparison: full-width keys vs. 64 and 32 dimensions.** Each
+  arm ends with nearest-key lookup by cosine.
+  - *Full width, rotated once offline:* fit query → key Procrustes in the
+    full embedding dimension d, then apply the rotation to the key table
+    once, offline. A query then needs no projection: it is scored directly
+    against the stored keys, at d multiply-adds per key.
+  - *64 and 32 dimensions:* project the key table onto a rank-r basis
+    fitted on training data, fit an r × r rotation and fold it into the
+    reduced keys (all offline). Each query is projected at d × r
+    multiply-adds and scored at r per key. Compare at least two bases: PCA of the keys, and a basis fitted to
     preserve query–key dot products.
-  - *#51's basis, as one more candidate*, only if its pilot turns out
-    promising (s243a/auto-search-grammar#51: rank 64 on 384-dimensional
-    MiniLM, fitted on bookmark–folder pairs). It was fitted for a different
-    pair distribution, so it has to earn its place on this task. Do not
-    assume it transfers. It only applies when the resolver uses the same
-    embedding model.
+
+  The narrow basis is not assumed to win. Scanning k keys costs k·d at full
+  width and d·r + k·r when the query has to be projected first, so full
+  width uses less arithmetic whenever k < d·r / (d − r). For d = 384 that
+  is about 77 keys at r = 64 and about 35 at r = 32. In a small branch,
+  scanning a few full-width keys is cheaper than projecting the query
+  again; the reduced basis pays off only on large candidate sets, or when
+  one projection is shared across several lookups.
+- **Gated variant, measured as a tradeoff:** a cheap narrow gate (r = 32 or
+  64) shortlists a few plausible branches. Only when the choice is close,
+  i.e. the top-two margin is below a threshold set on validation, are more
+  dimensions spent: the shortlist is rescored at a wider rank or at full
+  width. Deeper in the tree fewer candidates remain, so a narrower basis
+  may be enough there. Siblings can also differ along a subtle direction
+  the coarse basis dropped, though, so the dimension is not required to
+  shrink at every layer. Compare per-level schedules (fixed, shrinking,
+  widened on close calls), and report shortlist recall (gold branch kept),
+  the fraction of queries escalated, and arithmetic per query alongside
+  accuracy.
+- **#51's basis: one candidate only.** s243a/auto-search-grammar#51 fits
+  rank 64 on 384-dimensional MiniLM, on bookmark–folder pairs. As of
+  `fe343ff` its runner excludes missing URLs and URL aliases from the
+  fitting view and verifies the ordered cache shards against a manifest.
+  Its fold 0 has not run: it waits for the #49 replay operator's trusted
+  October manifest and for the replay checks to pass. Even if it then
+  preserves S1's top-folder choices, that does not show it keeps the
+  directions needed to match queries to node keys. So include it only as
+  one more basis in the comparison above, only if its pilot turns out
+  promising and the resolver uses the same embedding model, and let this
+  task decide.
 - **Costs, reported separately:**
-  - *Projection:* d × r per query, plus projecting the key table once.
+  - *Projection:* d × r per query (none for the full-width arm), plus
+    projecting or rotating the key table once, offline.
   - *Fit:* the SVD of a d × d cross-covariance vs. an r × r one, plus any
     basis fit.
-  - *Lookup:* N × d vs. N × r dot products, or whatever index is used.
+  - *Lookup:* k × d vs. k × r dot products over the k keys scanned, or
+    whatever index is used; for the gated variant, the gate plus any
+    rescoring.
 - **Accuracy:**
   - *Node-ID accuracy:* top-1 equals the gold node.
   - *Abstention rate:* below a margin threshold set on validation, the
