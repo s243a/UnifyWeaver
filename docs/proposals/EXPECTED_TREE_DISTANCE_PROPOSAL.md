@@ -20,17 +20,40 @@ A second question is whether this example covers the whole chain **logical
 specification → compiled model → training**. The assessment below goes link
 by link and does not assume the chain holds.
 
+## Who knows what
+
+Three roles appear below. Keeping them apart matters, because only one of
+them ever sees the true folder.
+
+| Role | What it is | What it sees | What it gives |
+|---|---|---|---|
+| **Teacher** | The exact kernels: #4446's tables (lifting, intervals, chain tables) and the §5 counting spec they are checked against | Any two known folders, including a pick `c` and the true folder `g` of a training or held-out query | Exact `dist(c, g)`, and exact `dist(a, b)` for any folder pair |
+| **Main student** | The resolver plus its expected-distance estimate (§1) | The query's embedding only. It never sees the true folder. | Scores `p_j` over candidates, and `E(c) = Σ_j p_j · dist(c, j)`: its own estimate of how far its pick is from a truth it cannot see |
+| **Key encoder** (optional, §5) | A helper network that generates folder keys from titles | Folder pairs where both folders are known, never query–truth pairs | Keys whose distances approximate `dist(a, b)`, so candidate-to-candidate distances are cheap without stored tables |
+
+- **Exact distance to the truth exists only on the teacher's side, and
+  only when the truth is known:** as the target of the expected-distance
+  loss during training, and as the realized hop error for calibration and
+  evaluation on held-out queries (§1, §6).
+- **At query time the main student has only its estimate `E(c)`.** The
+  `dist(c, j)` inside `E` is between *candidates*, not to the truth. It
+  comes from the teacher's exact tables, or from the key encoder if tables
+  are not stored.
+- The key encoder's teacher is the same exact `dist`, applied to folder
+  pairs. It learns geometry, not which folder a query belongs to.
+
 ## 1. The estimate
 
 ### Setup
 
-A resolver scores K candidate folders `j` for a query (for example, cosine
-after a Procrustes rotation, or S1's logits). Turn the scores into
+The main student, a resolver, scores K candidate folders `j` for a query
+(for example, cosine after a Procrustes rotation, or S1's logits). Turn the scores into
 probabilities with a temperature `T`:
 
     p_j = exp(s_j / T) / Σ_k exp(s_k / T)
 
-Distances come from the principal-parent folder tree. For two nodes `a`
+Distances come from the principal-parent folder tree, through the
+teacher's exact tables (or the key encoder, §5). For two nodes `a`
 and `b`:
 
     dist(a, b) = depth(a) + depth(b) − 2 · depth(LCA(a, b))
@@ -75,8 +98,9 @@ candidates restricted to leaves and with internal nodes allowed.
 
 ### Calibration, abstention and escalation
 
-Calibration needs held-out queries where the true folder `g` is known. It
-is the only place the truth is used.
+Calibration needs held-out queries where the true folder `g` is known.
+The teacher supplies the realized `dist(ĉ, g)`. Training (below) and
+calibration are the only places the truth is used.
 
 - **Check:** compare the predicted `E(ĉ)` with the realized
   `dist(ĉ, g)`. Report:
@@ -102,8 +126,9 @@ is the only place the truth is used.
 
 ### Training signal
 
-When `g` is known (training data), the expected distance to the truth is
-a loss:
+When `g` is known (training data), the teacher supplies the exact
+`dist(j, g)`, and the expected distance to the truth is a loss for the
+main student:
 
     L(s) = Σ_j p_j · dist(j, g)
 
@@ -190,7 +215,7 @@ Link by link:
 | **Training:** expected-tree-distance loss | Missing; plausible | "Training signal" in §1. The gradient is closed form; the tree side is a constant table. |
 | **Compiled initial state:** ancestor-sum keys (§5) | Missing; plausible as a structured init | The key matrix is built from the tree spec through the chain tables, then fine-tuned. The base vectors still need a source outside the logic. |
 | **Spec → keys by a general rule:** counting spec (§5) | Spec written and checked on a small forest; the compile rule is missing but mechanical | `dist/3` stated as counts over a reflexive `anc/2`. Count-over-conjunction → matrix product turns it into row sums and one dot product over the 0/1 ancestor matrix, whose rows are the unit-weight keys. No compiler applies the rule today; it would be a hand lowering checked against the spec. |
-| **Compressed keys from titles:** distilled key encoder (§5) | Missing; plausible | A small network maps title embeddings (optionally plus the parent's key) to 32–64-d keys, trained against exact tree distance. Fit is limited by Euclidean distortion; a hyperbolic student is the fallback arm. |
+| **Compressed keys from titles:** distilled key encoder (§5) | Missing; plausible | A small network maps title embeddings (optionally plus the parent's key) to 32–64-d keys, trained against exact tree distance. Fit is limited by Euclidean distortion; a hyperbolic key encoder is the fallback arm. |
 
 **Verdict:**
 
@@ -421,18 +446,20 @@ Limits:
 The keys above are a table with one row per folder. An alternative is to
 store a small network that *generates* a folder's key from its title, so
 per-folder keys never need storing and a new folder gets a key from its
-title alone. This is student–teacher distillation, with the compiled keys as
-the teacher.
+title alone. This is distillation: the key encoder is a second student,
+with the teacher's exact distances as its target (see "Who knows what").
+It is separate from the main student, the resolver.
 
-- **Teacher:** the exact unit-weight geometry above. The target for a pair
+- **Teacher:** the exact kernels, whose unit-weight geometry is above. The
+  target for a pair
   is `dist(a, b)`, read from the exact kernels (§2: lifting plus intervals,
   or a distance table for small forests). The full V-dimensional key table
   is never materialized; only sampled pairs are.
-- **Student:** a small network `g` from a folder's title embedding (for
+- **Key encoder:** a small network `enc` from a folder's title embedding (for
   example 384-d) to a 32- or 64-d key. It is trained so squared key
   distances reproduce exact tree distance on sampled folder pairs:
 
-      loss = mean over pairs of ( |g(a) − g(b)|² − dist(a, b) )² / (dist(a, b) + 1)
+      loss = mean over pairs of ( |enc(a) − enc(b)|² − dist(a, b) )² / (dist(a, b) + 1)
 
   The `+ 1` keeps same-folder pairs from dominating. Any relative error
   works; this is only an example. One hidden layer, 384 → 256 → 64, has
@@ -447,7 +474,7 @@ branches get the same title embedding, so a title-only encoder must give
 them the same key, whatever their tree distance. The fix is to feed in the
 parent's key too:
 
-    key(v) = g(title(v), key(parent(v)))
+    key(v) = enc(title(v), key(parent(v)))
 
 The keys are then computed top-down, one step per folder (batched by depth
 level, so the sequential steps equal the forest's depth). A residual form,
@@ -463,7 +490,7 @@ while a tree's node count grows exponentially with depth. So a large, bushy
 tree cannot be embedded in 32 or 64 Euclidean dimensions without
 distortion, whatever the training. The random-basis table above (64-d:
 correlation 0.84, median relative error 12%) is the untrained baseline the
-student has to beat.
+key encoder has to beat.
 
 **Hyperbolic arm.** Hyperbolic space has the exponential volume growth that
 trees need. Poincaré embeddings (Nickel & Kiela, *Poincaré Embeddings for
@@ -473,9 +500,9 @@ few dimensions better than Euclidean embeddings. Sala, De Sa, Gu & Ré
 combinatorial construction that embeds a tree with arbitrarily low
 distortion, even in two dimensions, at the price of numerical precision
 that grows with the tree. Their bounds make that precision–dimension
-tradeoff explicit, and it matters for FP32. If the 64-d Euclidean student
-stalls short of the tree distance, a hyperbolic student is the natural next
-arm. Note the target changes: hyperbolic distance itself, not its square,
+tradeoff explicit, and it matters for FP32. If the 64-d Euclidean key
+encoder stalls short of the tree distance, a hyperbolic key encoder is the
+natural next arm. Note the target changes: hyperbolic distance itself, not its square,
 approximates `dist`.
 
 This does not replace the exact tables. Ancestry and node identity still
@@ -504,11 +531,11 @@ forest generator and kernels unchanged.
    - Each query is a fixed hidden rotation of its node's key, plus noise.
    - Split by query into train, validation and held-out sets. The key
      table holds every node.
-4. **Train, three arms, same data:**
+4. **Train the main student, three arms, same data:**
    - (i) Procrustes only (closed form);
    - (ii) Procrustes init + fine-tune with cross-entropy;
-   - (iii) Procrustes init + fine-tune with `λ·CE + (1 − λ)·L`, using the
-     compiled distance table.
+   - (iii) Procrustes init + fine-tune with `λ·CE + (1 − λ)·L`, with the
+     teacher's exact `dist(j, g)` as the target.
 
    Keep the map orthogonal during fine-tuning (for example, polar or Cayley
    retraction), so the result stays a rotation. Fit `T` on validation.
@@ -544,13 +571,15 @@ forest generator and kernels unchanged.
    - random compressed keys (the random-basis baseline in §5);
    - an encoder from the title alone;
    - an encoder from the title plus the parent's key;
-   - a hyperbolic student, with the same inputs as the better of the two.
+   - a hyperbolic key encoder, with the same inputs as the better of the two.
 
    Report distance fidelity (correlation, and median and 90th-percentile
    relative error) separately on held-out pairs of training folders and on
    pairs involving held-out folders. Also report fidelity by depth, the
    count of same-title folder pairs and their error, and the downstream hop
-   error when the generated keys replace the key table in arm (iii). Report
+   error when the generated keys replace the key table in arm (iii). The
+   key encoder is trained on folder pairs only; held-out queries and their
+   true folders are used only for the main student's evaluation. Report
    fit, encode and storage costs separately.
 
 5. **Decide:** argmax vs. `argmin E`, with leaf-only and internal picks
@@ -575,9 +604,10 @@ compared with the same training without it?
   checks that gains come from the real tree. For the optional arm, the
   same shuffle applies to the ancestor sums.
 
-## 7. Memory: teacher and student on one GPU
+## 7. Memory: teacher and students on one GPU
 
-The frozen teacher and the trained student fit together on one GPU with
+The frozen teacher, the main student and, optionally, the key encoder fit
+together on one GPU with
 room to spare. Figures for about 100,000 folders, 4-byte entries:
 
 - **Teacher (frozen, no gradients or optimizer state):**
@@ -587,27 +617,26 @@ room to spare. Figures for about 100,000 folders, 4-byte entries:
     about 8 MB at int16. For large forests, compute distances on the fly
     for each query's m candidates: `B·m²` gathers per batch, or LCA by
     lifting plus intervals.
-- **Student:**
+- **Main student:**
   - a 384 × 384 rotation: about 0.6 MB;
   - keys: about 26 MB at 64 dimensions, or 154 MB at 384.
   - Adam roughly quadruples whatever is trained: parameters, gradients,
     and two moment buffers. Frozen keys add nothing. Fine-tuning all keys
     at 384 dimensions (§5) comes to about 0.6 GB. Fine-tuning only the
     factors (`γ`, `w_i`) adds almost nothing.
-
 - **Key encoder (§5), if used instead of a key table:** about 115,000
   weights, under 0.5 MB, and about 2 MB with Adam state. The teacher side
-  is the same lifting and interval tables, read for sampled pairs. Both fit
-  on one GPU with room to spare, and the stored key table (26 MB at 64
-  dimensions) is no longer needed.
+  is the same lifting and interval tables, read for sampled pairs. With the
+  encoder, the stored key table (26 MB at 64 dimensions) is no longer
+  needed.
 
 So the total is tens of MB when the keys are frozen or reduced, and well
 under 1 GB when full-width keys are trained. The teacher's per-step cost is
 a handful of table reads inside the loss.
 
 If the exact kernels get GPU lowerings, the teacher can run on the device
-next to the student. Student–teacher training then avoids a host round trip
-for every batch.
+next to the students. Training then avoids a host round trip for every
+batch.
 
 ## Out of scope
 
