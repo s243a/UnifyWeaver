@@ -252,7 +252,7 @@ This is the relation squaring from the 24-stage benchmark above, specialized to 
 
 Choose the reduction from the consumer's aggregate, not from convenience:
 
-- **Existence** (any branch, `once/1`, `\+ \+`): OR. In exact integers, `OR(b_1..b_m)` is `sum(b_i) >= 1`: one `affine` and one comparison.
+- **Existence** (any branch, `\+ \+`): OR. In exact integers, `OR(b_1..b_m)` is `sum(b_i) >= 1`: one `affine` and one comparison. OR keeps only the yes/no answer, so it cannot replace `once/1`, which also keeps the first solution's bindings: `once(member(X, [a, b]))` binds `X = a`.
 - **Best route or fuzzy score:** `max` over paths, or `min` along a path and `max` over paths, as in the 24-stage benchmark.
 - **Counts and sums over paths:** SUM, where multiplicity matters. `examples/benchmark/effective_distance.pl` sums `Hops ** -5` over every path that `category_ancestor/4` returns, so collapsing paths with OR would change its answer.
 - **Ordered answers, cuts and side effects:** no reduction. Keep sequential WAM semantics, and use A10 if the order changes.
@@ -266,7 +266,7 @@ Choose the reduction from the consumer's aggregate, not from convenience:
 - **Exact first.** If the input is an ID or a canonical key, a hash or table lookup is exact and cheapest. Use it.
 - **Learned resolver.** For an embedding `q`, apply a fitted map `R`: Orthogonal Procrustes, or a centroid rotation plus a bounded residual. Score candidate node keys `k_j` with `s_j = (R q) · k_j`. Return the top ID only if its margin over the runner-up is at least `tau`; otherwise abstain. Choose `tau` on training folds.
 - **What "zero-shot if-then" means here.** The fitted map encodes the rule "if an input looks like these training examples, it means this node", and applies it to new inputs without refitting. It does not certify identity.
-- **Cost.** One map application (`O(d r)`, or `O(r^2)` in a reduced basis), plus one scoring pass over the candidates (`O(N r)`, or an approximate-nearest-neighbour index). That uses no WAM ticks, which is why it is the cheap *learned* resolver. It is not `O(1)`.
+- **Cost.** One map application (`O(d r)`, or `O(r^2)` in a reduced basis), plus one scoring pass over the candidates (`O(N r)`, or an approximate-nearest-neighbour index). That uses no WAM ticks, which makes it a reasonable baseline resolver. It is not `O(1)`, and whether it is the fastest option depends on the number of candidate keys and how they are indexed; the benchmark below decides.
 - **Where it lives.** Outside `wam_circuit_ir.pl`, whose header lists embeddings and learned search as non-goals. The resolver hands an integer ID to the exact kernel.
 - **Error propagation.** A wrong ID yields a perfectly correct chain for the wrong node: there is no partial credit. End-to-end accuracy among non-abstained queries is at least the resolver's top-1 accuracy, and can be higher: a wrong node can still give the right answer, for example a sibling of the true node under the same branch. Report both. Never average chain values under soft scores; a weighted mix of chains is not a chain.
 
