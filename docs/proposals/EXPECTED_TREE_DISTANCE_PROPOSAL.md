@@ -166,8 +166,8 @@ Choosing between metrics is left to the experiment.
 
 ## 4. Does this give a full specification → compiled model → training chain?
 
-There are two different readings of the chain. This proposal gives the
-second, not the first.
+There are two different readings of the chain. The expected-distance part
+of this proposal gives the second. Section 5 sketches a route to the first.
 
 - **(A) Compiled weights are the starting point of training.** A model
   compiled from a logical specification is fine-tuned by gradient descent.
@@ -187,7 +187,8 @@ Link by link:
 | **Compiled scoring:** embeddings and softmax in Circuit IR | **Missing** | Exact-mode Circuit IR accepts only integers in ±2^24. Real-valued dot products and softmax are not representable. The smoothed JAX ops (`wam_circuit_py/smoothed.py`) cover soft gates and soft index reads, not real-valued matrix products. Scoring would run on the host or in JAX, next to the circuit. |
 | **Training:** Procrustes initial state | Exists | `scripts/cluster_qa_federated.py` fits one Procrustes map per cluster (SVD). |
 | **Training:** structured initialization, then fine-tuning | Precedent exists, in another domain | `prototypes/wam_circuit_numbers/mlp_cleanup.py` hand-builds MLP weights whose sharp limit is the exact snap ("WAM-as-initialization"), then fine-tunes them with SGD. The weights are hand-built from the exact behaviour, not compiled from a Prolog spec. |
-| **Training:** expected-tree-distance loss | Missing; plausible | Section 1.5. The gradient is closed form; the tree side is a constant table. |
+| **Training:** expected-tree-distance loss | Missing; plausible | "Training signal" in §1. The gradient is closed form; the tree side is a constant table. |
+| **Compiled initial state:** ancestor-sum keys (§5) | Missing; plausible as a structured init | The key matrix is built from the tree spec through the chain tables, then fine-tuned. The base vectors still need a source outside the logic. |
 
 **Verdict:**
 
@@ -200,19 +201,94 @@ Link by link:
   parity, or table materialization. No compiler takes the Prolog rules in
   and produces the circuit.
 - **Reading (A)**, where compiled weights are fine-tuned, does not hold
-  here. The part that is trained (the resolver) is not the part compiled
-  from the specification (the tree kernel). The closest precedent,
-  `mlp_cleanup.py`, is hand-built rather than compiled.
+  for the expected-distance part on its own. The part that is trained (the
+  resolver) is not the part compiled from the specification (the tree
+  kernel). The closest precedent, `mlp_cleanup.py`, is hand-built rather
+  than compiled.
 
-  A version of (A) would need the specification to produce initial
-  resolver weights. One example: a scorer whose initial logits encode
-  `−dist(j, prior folder)` from Prolog rules, then fine-tuned. That is a
-  separate idea, and nothing here tests it.
+  Section 5 gives a route to (A): the resolver's initial keys are compiled
+  from the tree specification and then fine-tuned. It is a structured
+  initialization rather than weights compiled entirely from logic, because
+  the base vectors come from outside the specification.
 
 So this is a good practical example of (B), and an honest one only if the
-write-up says the compile step is by hand.
+write-up says the compile step is by hand. With §5, it becomes a partial
+example of (A) as well.
 
-## 5. Smallest experiment that exercises the whole (B) chain
+## 5. A route to reading (A): compiled initial keys
+
+The idea: make the resolver's starting keys a function of the tree, read
+through the same exact chain tables, and let training fine-tune them.
+
+### Construction
+
+Each folder `c` has a base vector `b(c)`. A node's key is a decaying sum
+over its ancestor chain, the node itself included:
+
+    key(v) = Σ_{i=0..depth(v)} γ^i · b(ancestor_at(v, i)),    0 < γ < 1
+
+(Optionally normalize it.) Written as matrices, `K = A · B`. Row `v` of the
+sparse matrix `A` has the value `γ^i` at column `ancestor_at(v, i)`.
+
+The sparsity pattern of `A` is exactly #4446's CSR chain table: the
+`csr_chain` entries of row `v` are its column indices, and the offset
+within the row is `i`. So the exact kernel supplies the structure of a
+linear layer, and `γ` supplies its initial values. Building `K` is one
+sparse–dense product, which suits a GPU.
+
+### Specification and check
+
+- **Specification:** a Prolog rule defining the key from the chain, for
+  example `compiled_key(V, Gamma, Key)`. It collects `ancestor_at(V, I)`
+  for `I = 0..depth(V)` and sums `Gamma^I · base(A)`. It is real-valued, so
+  it is a float oracle, not exact-mode Circuit IR.
+- **Check:**
+  - the sparsity pattern of `A` must equal the chain table exactly, as
+    integers;
+  - every row of `K` must match `compiled_key/3` to a float tolerance (for
+    example 1e-6 relative).
+
+### What it gives
+
+If the base vectors are orthonormal, the compiled keys reproduce tree
+distance exactly:
+
+    key(a) · key(b) = γ^dist(a,b) · (1 − γ^(2(depth(LCA)+1))) / (1 − γ²)
+
+This was checked numerically on a small tree. Similarity therefore decays
+geometrically with tree distance, with a factor that depends only on the
+LCA's depth.
+
+- **Siblings start close**, and the initial geometry already matches the
+  distance used in the loss and pick rule (§1).
+- With real, non-orthogonal base vectors, this holds only approximately,
+  with cross terms between the base vectors.
+
+### What it doesn't give
+
+- **The base vectors still need a source.** There are three choices:
+  - *random orthonormal vectors:* fully compiled from the specification
+    plus a seed, but carrying no meaning, so queries have nothing to align
+    to except through training;
+  - *folder title embeddings:* the structure is compiled and the meaning
+    comes from the embedding model, much like S1's path feature;
+  - *the folder-vector basis* from the dot-product-preserving fit.
+
+  Only the first is weights compiled entirely from logic. The useful
+  versions are a structured initialization: the logic supplies the shape,
+  and the embeddings supply the content.
+- **What gets fine-tuned decides whether the structure survives.**
+  - Fine-tuning `K` directly lets it drift away from the tree.
+  - Fine-tuning the factors (`γ`, or per-depth weights `w_i`, and/or
+    `B`) keeps `A`'s sparsity, and so keeps the tree structure. That is the
+    closer match to reading (A): compiled weights, fine-tuned.
+
+  Report both.
+- **It is not exact-mode Circuit IR.** The chain lookup is exact. The
+  weighted sum and the scoring are real-valued, so they run in JAX or on
+  the host, next to the circuit.
+
+## 6. Smallest experiment
 
 Synthetic or public data only; no private bookmarks. It uses #4446's
 forest generator and kernels unchanged.
@@ -242,6 +318,24 @@ forest generator and kernels unchanged.
 
    Keep the map orthogonal during fine-tuning (for example, polar or Cayley
    retraction), so the result stays a rotation. Fit `T` on validation.
+
+   **Optional arm for reading (A):** repeat arm (iii) with compiled
+   ancestor-sum keys (§5) against free keys (each node's own base vector,
+   i.e. `γ = 0`). Everything else is the same: the same base vectors and the
+   same training, Procrustes plus cross-entropy plus expected distance.
+   Fit `γ` on the training split. Report:
+   - top-1 accuracy;
+   - expected distance and realized hop error;
+   - convergence speed: steps to reach a fixed validation loss, and the
+     validation curve.
+
+   Run both fine-tuning variants: `K` directly, and the factors only.
+
+   Caveat: the synthetic keys in step 3 are themselves generated along the
+   tree, so ancestor sums have a built-in advantage. To keep the arm fair,
+   generate the data with a different, hidden decay than the compiled
+   keys use, and report results across the mismatch. Then also run it on a
+   public hierarchy whose embeddings were not generated from the tree.
 5. **Decide:** argmax vs. `argmin E`, with leaf-only and internal picks
    reported separately. Add abstention at threshold `τ`.
 6. **Report on held-out queries:**
@@ -261,7 +355,36 @@ compared with the same training without it?
 - arm (ii) vs. arm (iii) isolates the loss;
 - argmax vs. `argmin E` on the same scores isolates the decision rule;
 - a shuffled-tree control (the same distance values on permuted node IDs)
-  checks that gains come from the real tree.
+  checks that gains come from the real tree. For the optional arm, the
+  same shuffle applies to the ancestor sums.
+
+## 7. Memory: teacher and student on one GPU
+
+The frozen teacher and the trained student fit together on one GPU with
+room to spare. Figures for about 100,000 folders, 4-byte entries:
+
+- **Teacher (frozen, no gradients or optimizer state):**
+  - binary lifting at L = 5: about 2 MB;
+  - interval labels: about 0.8 MB.
+  - An all-pairs distance table only suits small forests: 2,000 nodes is
+    about 8 MB at int16. For large forests, compute distances on the fly
+    for each query's m candidates: `B·m²` gathers per batch, or LCA by
+    lifting plus intervals.
+- **Student:**
+  - a 384 × 384 rotation: about 0.6 MB;
+  - keys: about 26 MB at 64 dimensions, or 154 MB at 384.
+  - Adam roughly quadruples whatever is trained: parameters, gradients,
+    and two moment buffers. Frozen keys add nothing. Fine-tuning all keys
+    at 384 dimensions (§5) comes to about 0.6 GB. Fine-tuning only the
+    factors (`γ`, `w_i`) adds almost nothing.
+
+So the total is tens of MB when the keys are frozen or reduced, and well
+under 1 GB when full-width keys are trained. The teacher's per-step cost is
+a handful of table reads inside the loss.
+
+If the exact kernels get GPU lowerings, the teacher can run on the device
+next to the student. Student–teacher training then avoids a host round trip
+for every batch.
 
 ## Out of scope
 
