@@ -708,6 +708,75 @@ If the exact kernels get GPU lowerings, the teacher can run on the device
 next to the students. Training then avoids a host round trip for every
 batch.
 
+## 8. Combining experts with fuzzy logic (idea, not a specification)
+
+This section gives examples, not a design. It shows how logic comes back
+into the inference model. Circuit IR started from logic, and the resolver
+above is a set of numeric scorers. One way back is to treat each scorer as
+an *expert* that answers a fuzzy predicate, and to combine the experts with
+a small logic program.
+
+**Experts as fuzzy predicates.** Each one scores a candidate folder `C`
+for a query `Q` in `[0, 1]`:
+
+- `near_tree(Q, C)` from the expected tree distance `E(C)` (§1), for
+  example `exp(−E(C) / κ)`. Its distances are exact, from the teacher's
+  tables.
+- `near_embed(Q, C)` from embedding similarity, for example a fitted
+  logistic of the cosine.
+- `likely(Q, C)` from the softmax or a per-folder logistic model, such as
+  S1.
+
+**The combining rule is logic again:**
+
+    good(Q, C)     :- near_tree(Q, C), likely(Q, C).
+    plausible(Q, C) :- near_embed(Q, C).
+    plausible(Q, C) :- likely(Q, C).
+
+- **AND as a product (t-norm):** `good = near_tree · likely`. Taking logs
+  turns it into a sum of log-scores, so a conjunction compiles to a
+  weighted sum. That is what a gate or logistic layer already computes.
+- **OR as max or noisy-or:** two clauses for `plausible` combine as
+  `max(s₁, s₂)` or `1 − (1 − s₁)(1 − s₂)`. Both are cheap reductions on a
+  GPU.
+- **Weights as clause confidences:** give each expert a learned exponent,
+  `Π_i s_i^(w_i)`, which is `Σ_i w_i · log s_i` in log space. Training then
+  tunes the rule's strengths without changing its shape.
+- **Exact and learned experts mix freely.** `near_tree` is exact (compiled
+  tree distance), `likely` is learned, and the rule stays declarative and
+  readable.
+
+**Related work in the repo:**
+- `docs/proposals/FUZZY_LOGIC_DSL.md` and `src/unifyweaver/fuzzy/` already
+  define `f_and` (product) and `f_or` (noisy-or) over weighted terms.
+- The mixture-of-experts reading in
+  `docs/proposals/MULTI_HEAD_PROJECTION_THEORY.md` is the routing form of
+  the same idea: there, a gate picks among experts. Here, a rule combines
+  them. A product of experts written as a logic program, in other words.
+
+**Caveats:**
+- **Scale and calibration come first.** The product only means something
+  if each expert's `[0, 1]` score is on a comparable footing. Raw cosines,
+  softmax probabilities over a shortlist, and `exp(−E)` are not. Fit each
+  mapping (`κ`, the logistic) on a validation split before combining, and
+  check the combined score's calibration separately, as in §1.
+- **Weights as factors vs. exponents.** `FUZZY_LOGIC_DSL.md`'s `f_and`
+  multiplies each score by its weight (`w · t`). Inside a product, that is
+  a constant factor, so it doesn't change which candidate ranks first. An
+  exponent (`t^w`) does. A learned clause confidence should be the
+  exponent form.
+- **Experts are not independent.** `near_embed` and `likely` may read the
+  same embedding, and `near_tree` is computed from the same `p_j` as
+  `likely`. A plain product double-counts shared evidence. Learned weights
+  can partly correct this; noisy-or assumes independence outright.
+- **Zeros and gradients:** a zero score makes a product vanish (`log 0`),
+  so clip at a small `ε`. `max` passes gradient only to the winner; noisy-or
+  or a soft maximum is smoother for training.
+- **Not exact mode.** The rule's shape is what Circuit IR's affine and gate
+  ops express. But the scores are real-valued, so the rule runs in the
+  smoothed JAX path or on the host, next to the circuit (§4), not in
+  exact-mode Circuit IR.
+
 ## Out of scope
 
 - Implementing or running any of the above.
