@@ -35,14 +35,18 @@
 %  flat:  depth-zero forest (every node a root, L=0, no jump tables)
 %  hand:  1 <- 2 <- 4 <- 7, 1 <- 3, 5 <- 6   (D=3, L=2)
 %  single: a single-node graph (N=1, D=0)
+%  broom6: uneven depths (almost every node at depth 1, one spine to 6)
+%  near6:  almost every node within 3 of the maximum depth 6
 test_forest(rand6, F) :- anc_gen_forest(60, 3, 6, 11, F).
 test_forest(seven, F) :- anc_gen_forest(40, 2, 7, 3, F).
 test_forest(pow8, F)  :- anc_gen_forest(50, 2, 8, 5, F).
 test_forest(flat, F)  :- anc_gen_forest(8, 1, 0, 1, F).
 test_forest(hand, F)  :- anc_forest_from_parents([0, 1, 1, 2, 0, 5, 4], F).
 test_forest(single, F) :- anc_forest_from_parents([0], F).
+test_forest(broom6, F) :- anc_gen_forest(40, 3, 6, 5, broom, F).
+test_forest(near6, F)  :- anc_gen_forest(40, 2, 6, 9, nearmax, F).
 
-test_forest_names([rand6, seven, pow8, flat, hand, single]).
+test_forest_names([rand6, seven, pow8, flat, hand, single, broom6, near6]).
 
 %% test_hops(+Forest, -Hops): 0..D+2 plus the jump-range edges and two
 %  far requests (2^24 is the largest exact-mode hop).
@@ -170,6 +174,11 @@ test(table_sizes) :-
                length(T.chain, NC),
                length(T.jumps, NJ),
                assertion(NC =:= (N + 1) * (D + 1)),
+               length(T.csr_off, NO), length(T.csr_chain, NK),
+               anc_csr_size(F, NK0),
+               assertion(NO =:= N + 2),
+               assertion(NK =:= NK0),
+               last(T.csr_off, LastOff), assertion(LastOff =:= NK),
                assertion(NJ =:= L),
                T.tin = [Tin0 | _], T.tout = [Tout0 | _],
                assertion(Tin0-Tout0 == 0-0)
@@ -195,7 +204,8 @@ test(host_lookups_match_walk) :-
                       (   anc_walk(F, V, I, E),
                           anc_host_chain(H, V, I, C),
                           anc_host_lift(H, V, I, J),
-                          assertion(C-J == E-E)
+                          anc_host_csr(H, V, I, K),
+                          assertion(C-J-K == E-E-E)
                       )),
                forall(( between(0, N, A), between(0, N, V) ),
                       (   ( anc_walk_is_ancestor(F, A, V) -> E = y ; E = n ),
@@ -222,6 +232,27 @@ test(lift_runtime) :-
     forall(( test_forest_names(Ns), member(Name, Ns) ),
            ( test_forest(Name, F), hop_mismatches(lift_runtime, F, Bad),
              assertion(Name-Bad == Name-[]) )).
+
+test(csr_runtime) :-
+    forall(( test_forest_names(Ns), member(Name, Ns) ),
+           ( test_forest(Name, F), hop_mismatches(csr_runtime, F, Bad),
+             assertion(Name-Bad == Name-[]) )).
+
+test(csr_fixed) :-
+    forall(( test_forest_names(Ns), member(Name, Ns) ),
+           ( test_forest(Name, F), fixed_mismatches(csr, F, Bad),
+             assertion(Name-Bad == Name-[]) )).
+
+%% CSR has no NONE padding: past a node's own depth the explicit check
+%  must return NONE even though the packed array continues with the next
+%  node's chain.
+test(csr_past_node_depth_is_none) :-
+    test_forest(hand, F),            % node 3 has depth 1; node 4 follows it
+    circuit(csr_runtime, F, Ctx),
+    run_circuit(Ctx, 3, 1, 0, A1, ok), assertion(A1 =:= 1),
+    run_circuit(Ctx, 3, 2, 0, A2, ok), assertion(A2 =:= 0),
+    run_circuit(Ctx, 7, 3, 0, A3, ok), assertion(A3 =:= 1),
+    run_circuit(Ctx, 7, 4, 0, A4, ok), assertion(A4 =:= 0).
 
 test(walk_fixed) :-
     forall(( test_forest_names(Ns), member(Name, Ns) ),
@@ -255,7 +286,7 @@ test(lift_guard_at_jump_range) :-
 test(depth_zero_forest_all_strategies) :-
     test_forest(flat, F),
     anc_forest_info(F, N, _, _),
-    forall(member(S, [walk_runtime, chain_runtime, lift_runtime]),
+    forall(member(S, [walk_runtime, chain_runtime, csr_runtime, lift_runtime]),
            (   circuit(S, F, Ctx),
                forall(between(0, N, V),
                       (   run_circuit(Ctx, V, 0, 0, O0, ok),
@@ -289,6 +320,9 @@ test(dependent_reads_match_cost_table) :-
                assertion(I-ML.dependent_reads == I-PC)
            )),
     metrics(chain(5), F, MC), assertion(MC.dependent_reads == 1),
+    metrics(csr(5), F, MS), assertion(MS.reads-MS.dependent_reads == 3-2),
+    metrics(csr(9), F, MS9), assertion(MS9.reads == 0),
+    metrics(csr_runtime, F, MSR), assertion(MSR.dependent_reads == 2),
     metrics(chain(9), F, MC9), assertion(MC9.reads == 0),
     metrics(lift(16), F, ML16), assertion(ML16.reads == 0),
     metrics(walk_runtime, F, MWR), assertion(MWR.dependent_reads == 8),
@@ -314,6 +348,8 @@ test(fixed_hop_13_is_three_reads) :-
 bench_config(wide, F) :- anc_gen_forest(2000, 16, 12, 42, F).
 bench_config(deep, F) :- anc_gen_forest(2000, 4, 48, 43, F).
 bench_config(flat, F) :- anc_gen_forest(2000, 1, 0, 44, F).
+bench_config(broom, F) :- anc_gen_forest(2000, 4, 48, 45, broom, F).
+bench_config(nearmax, F) :- anc_gen_forest(2000, 4, 48, 46, nearmax, F).
 
 bench_queries(300).
 
@@ -398,6 +434,7 @@ circuit_once(Decls, C, S0, Kind, Q, Prep, Eval, Out) :-
 host_q(walk, F, _, V-I) :- anc_walk(F, V, I, _).
 host_q(chain, _, H, V-I) :- anc_host_chain(H, V, I, _).
 host_q(lift, _, H, V-I) :- anc_host_lift(H, V, I, _).
+host_q(csr, _, H, V-I) :- anc_host_csr(H, V, I, _).
 host_q(walk_is_ancestor, F, _, A-V) :- anc_walk_is_ancestor(F, A, V).
 host_q(interval, _, H, A-V) :- anc_host_interval(H, A, V).
 
@@ -418,14 +455,28 @@ run_ancestry_benchmark :-
                                  [Name, N, D, L, T, E, KiB, Ms])
                       ))
            )),
+    format("~n## Chain storage: padded vs. CSR~n~n"),
+    format("| Forest | N | D | Mean depth | Padded (N+1)(D+1) | CSR offsets | CSR packed | CSR total | CSR / padded |~n"),
+    format("|---|---:|---:|---:|---:|---:|---:|---:|---:|~n"),
+    forall(bench_config(Name, F),
+           (   anc_forest_info(F, N, D, _),
+               anc_csr_size(F, Packed),
+               Padded is (N + 1) * (D + 1),
+               Off is N + 2,
+               Tot is Off + Packed,
+               Mean is (Packed - N) / max(1, N),
+               Ratio is Tot / Padded,
+               format("| ~w | ~d | ~d | ~2f | ~d | ~d | ~d | ~d | ~3f |~n",
+                      [Name, N, D, Mean, Padded, Off, Packed, Tot, Ratio])
+           )),
     format("~n## Lowered circuits (compiled ops, SSA depth, index reads)~n~n"),
     format("| Forest | Strategy | Reads | Dependent reads | Ops | SSA depth | Width |~n"),
     format("|---|---|---:|---:|---:|---:|---:|~n"),
     forall(bench_config(Name, F),
            (   anc_forest_info(F, _, D, _),
                I is min(13, D),
-               forall(member(S, [walk(I), chain(I), lift(I), walk_runtime,
-                                 chain_runtime, lift_runtime,
+               forall(member(S, [walk(I), chain(I), csr(I), lift(I), walk_runtime,
+                                 chain_runtime, csr_runtime, lift_runtime,
                                  walk_is_ancestor, interval]),
                       (   anc_lower(S, F, Decls, Ops),
                           anc_circuit_metrics(Decls, Ops, M),
@@ -447,13 +498,13 @@ bench_latency(Name, F, Q) :-
     bench_hop_queries(F, Q, 7, HQs),
     bench_pair_queries(F, Q, 9, PQs),
     forall(member(Label-Method, ['host walk'-walk, 'host chain'-chain,
-                                 'host lift'-lift]),
+                                 'host csr'-csr, 'host lift'-lift]),
            (   host_latency(host_q(Method, F, H), HQs, Med, Tput),
                micros(Med, Us),
                format("| ~w | ancestor_at | ~w | - | ~2f | ~0f | - |~n",
                       [Name, Label, Us, Tput])
            )),
-    forall(member(S, [walk_runtime, chain_runtime, lift_runtime]),
+    forall(member(S, [walk_runtime, chain_runtime, csr_runtime, lift_runtime]),
            (   anc_lower(S, F, Decls, Ops),
                cir_compile_ops(Decls, Ops, C),
                anc_init_state(Decls, T, S0),
@@ -492,7 +543,7 @@ dump_ancestry_numpy(File) :-
         open(File, write, Out),
         forall(( bench_config(Name, F),
                  member(S-Kind, [walk_runtime-hop, chain_runtime-hop,
-                                 lift_runtime-hop, walk_is_ancestor-pair,
+                                 csr_runtime-hop, lift_runtime-hop, walk_is_ancestor-pair,
                                  interval-pair]) ),
                dump_case(Out, Name, F, S, Kind, Q)),
         close(Out)).

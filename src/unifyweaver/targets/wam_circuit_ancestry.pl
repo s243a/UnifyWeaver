@@ -25,8 +25,11 @@
 % Strategies (anc_lower/4)
 %   walk(I)            unrolled parent walk, I fixed at compile time
 %   walk_runtime       parent walk, I read from wire q_hop
-%   chain(I)           precomputed chain table, one read
+%   chain(I)           precomputed chain table, padded to (N+1)(D+1), one read
 %   chain_runtime
+%   csr(I)             the same chains stored as CSR: offsets (N+2) plus
+%   csr_runtime        packed chains (depth+1 per node); offset reads, then
+%                      one chain read, with an explicit I > depth check
 %   lift(I)            binary lifting, popcount(I) reads
 %   lift_runtime       binary lifting, L rounds, explicit I >= 2^L guard
 %   interval           DFS interval labels for is_ancestor
@@ -39,6 +42,8 @@
 
 :- module(wam_circuit_ancestry, [
     anc_gen_forest/5,          % +N, +Roots, +MaxDepth, +Seed, -Forest
+    anc_gen_forest/6,          % +N, +Roots, +MaxDepth, +Seed, +Shape, -Forest
+    anc_csr_size/2,            % +Forest, -PackedEntries
     anc_forest_from_parents/2, % +ParentsOf1toN, -Forest
     anc_forest_info/4,         % +Forest, -N, -D, -L
     anc_parent/3,              % +Forest, +Node, -Parent
@@ -47,6 +52,7 @@
     anc_build_tables/3,        % +Forest, -Tables, -BuildInfo
     anc_host_tables/3,         % +Forest, +Tables, -Host
     anc_host_chain/4,          % +Host, +Node, +Hops, -Ancestor
+    anc_host_csr/4,            % +Host, +Node, +Hops, -Ancestor
     anc_host_lift/4,           % +Host, +Node, +Hops, -Ancestor
     anc_host_interval/3,       % +Host, +A, +Node               (semidet)
     anc_lower/4,               % +Strategy, +Forest, -Decls, -Ops
@@ -81,6 +87,17 @@
 %  if that node is already at MaxDepth). MaxDepth = 0 gives a depth-zero
 %  forest: every node is a root.
 anc_gen_forest(N, Roots, MaxDepth, Seed, Forest) :-
+    anc_gen_forest(N, Roots, MaxDepth, Seed, uniform, Forest).
+
+%% anc_gen_forest(+N, +Roots, +MaxDepth, +Seed, +Shape, -Forest) is det.
+%  Shape decides where the nodes after the spine attach:
+%    uniform  a pseudo-random earlier node (as anc_gen_forest/5)
+%    broom    a pseudo-random root, so almost every node has depth 1:
+%             very uneven depths, one deep spine
+%    nearmax  a spine node at depth MaxDepth-4 .. MaxDepth-1, so almost
+%             every node sits within 3 of the maximum depth
+anc_gen_forest(N, Roots, MaxDepth, Seed, Shape, Forest) :-
+    must_be(oneof([uniform, broom, nearmax]), Shape),
     must_be(nonneg, N),
     must_be(positive_integer, Roots),
     must_be(nonneg, MaxDepth),
@@ -88,30 +105,40 @@ anc_gen_forest(N, Roots, MaxDepth, Seed, Forest) :-
     empty_assoc(P0),
     put_assoc(0, P0, 0, P1),
     put_assoc(0, P1, 0, D1),          % NONE depth placeholder
-    gen_nodes(1, N, Roots, MaxDepth, Seed, P1, D1, PFinal),
+    gen_nodes(1, N, Shape, Roots, MaxDepth, Seed, P1, D1, PFinal),
     findall(P, (between(1, N, V), get_assoc(V, PFinal, P)), Parents),
     anc_forest_from_parents(Parents, Forest).
 
-gen_nodes(V, N, _, _, _, P, _, P) :- V > N, !.
-gen_nodes(V, N, Roots, MaxDepth, S0, P0, D0, P) :-
+gen_nodes(V, N, _, _, _, _, P, _, P) :- V > N, !.
+gen_nodes(V, N, Shape, Roots, MaxDepth, S0, P0, D0, P) :-
     lcg(S0, S1),
     (   ( V =< Roots ; MaxDepth =:= 0 )
     ->  Par = 0, Dep = 0
     ;   V =< Roots + MaxDepth
     ->  ( V =:= Roots + 1 -> Par = 1 ; Par is V - 1 ),
         get_assoc(Par, D0, DP), Dep is DP + 1
-    ;   U is 1 + S1 mod (V - 1),
-        get_assoc(U, D0, DU),
-        (   DU < MaxDepth
-        ->  Par = U
-        ;   get_assoc(U, P0, Par)
-        ),
+    ;   attach(Shape, V, Roots, MaxDepth, S1, P0, D0, Par),
         get_assoc(Par, D0, DP), Dep is DP + 1
     ),
     put_assoc(V, P0, Par, P1),
     put_assoc(V, D0, Dep, D1),
     V1 is V + 1,
-    gen_nodes(V1, N, Roots, MaxDepth, S1, P1, D1, P).
+    gen_nodes(V1, N, Shape, Roots, MaxDepth, S1, P1, D1, P).
+
+attach(uniform, V, _, MaxDepth, S, P0, D0, Par) :-
+    U is 1 + S mod (V - 1),
+    get_assoc(U, D0, DU),
+    (   DU < MaxDepth
+    ->  Par = U
+    ;   get_assoc(U, P0, Par)
+    ).
+attach(broom, _, Roots, _, S, _, _, Par) :-
+    Par is 1 + S mod Roots.
+attach(nearmax, _, Roots, MaxDepth, S, _, _, Par) :-
+    % spine node Roots+K has depth K; K = 0 means root 1
+    J is 1 + S mod min(4, MaxDepth),
+    K is MaxDepth - J,
+    (   K =:= 0 -> Par = 1 ; Par is Roots + K ).
 
 lcg(S0, S) :- S is (1103515245 * S0 + 12345) mod 2147483648.
 
@@ -192,7 +219,8 @@ walk_up_hit(F, A, V) :-
 % Host-built tables
 % ---------------------------------------------------------------------------
 %
-% Tables = anc_tables{parent:, chain:, jumps:[J0..J(L-1)], tin:, tout:}
+% Tables = anc_tables{parent:, chain:, csr_off:, csr_chain:,
+%                     jumps:[J0..J(L-1)], tin:, tout:}
 % (lists, index 0 = NONE). BuildInfo = [table(Name, Entries, Seconds), ...].
 
 %% anc_build_tables(+Forest, -Tables, -BuildInfo) is det.
@@ -200,16 +228,24 @@ anc_build_tables(F, Tables, Info) :-
     F = anc_forest(N, D, L, PT, _),
     timed(( PT =.. [_ | ParentList] ), TP),
     timed(build_chain(F, Chain), TC),
+    timed(build_csr(F, CsrOff, CsrChain), TS),
     timed(build_jumps(PT, N, L, Jumps), TJ),
     timed(build_intervals(F, Tin, Tout), TI),
-    Tables = anc_tables{parent: ParentList, chain: Chain, jumps: Jumps,
-                        tin: Tin, tout: Tout},
+    Tables = anc_tables{parent: ParentList, chain: Chain,
+                        csr_off: CsrOff, csr_chain: CsrChain,
+                        jumps: Jumps, tin: Tin, tout: Tout},
     length(ParentList, NP),
     length(Chain, NC),
     NJ is L * (N + 1),
     NI is 2 * (N + 1),
+    length(CsrOff, NO), length(CsrChain, NK),
+    NS is NO + NK,
+    anc_csr_size(F, NK0),
+    assertion(NO =:= N + 2),
+    assertion(NK =:= NK0),
     Info = [ table(parent, NP, TP),
              table(chain, NC, TC),
+             table(csr, NS, TS),
              table(jumps, NJ, TJ),
              table(intervals, NI, TI) ],
     assertion(NC =:= (N + 1) * (D + 1)).
@@ -239,6 +275,29 @@ build_chain(anc_forest(N, D, _, PT, _), Chain) :-
 
 take(0, _, []) :- !.
 take(K, [X | Xs], [X | Ys]) :- K1 is K - 1, take(K1, Xs, Ys).
+
+%% CSR chains. Row(V) = [V | Row(parent(V))] unpadded (depth(V)+1
+%  entries), Row(NONE) = []. csr_off has N+2 entries: csr_off[V] is where
+%  Row(V) starts in csr_chain and csr_off[V+1] where it ends.
+build_csr(anc_forest(N, _, _, PT, _), Offsets, Packed) :-
+    Arity is N + 1,
+    functor(Rows, rows, Arity),
+    nb_setarg(1, Rows, []),
+    forall(between(1, N, V),
+           (   argi(V, PT, P),
+               argi(P, Rows, PRow),
+               setargi(V, Rows, [V | PRow])
+           )),
+    Rows =.. [_ | RowList],
+    foldl([Row, O0-[O0 | T], O-T]>>(length(Row, Len), O is O0 + Len),
+          RowList, 0-Offsets, Total-[Total]),
+    append(RowList, Packed).
+
+%% anc_csr_size(+Forest, -Entries): packed chain entries = N + sum of depths.
+anc_csr_size(anc_forest(N, _, _, _, DT), Entries) :-
+    DT =.. [_ | Depths],
+    sum_list(Depths, S),
+    Entries is N + S.
 
 %% J0 = parent, J(k+1)[V] = Jk[Jk[V]].
 build_jumps(_, _, 0, []) :- !.
@@ -289,20 +348,23 @@ dfs(Children, TinT, ToutT, V, C0, C) :-
 % ---------------------------------------------------------------------------
 
 %% anc_host_tables(+Forest, +Tables, -Host) is det.
-anc_host_tables(anc_forest(_, D, L, _, _), Tables, anc_host(D, L, CT, JTs, TinT, ToutT)) :-
+anc_host_tables(anc_forest(_, D, L, _, _), Tables,
+                anc_host(D, L, CT, JTs, TinT, ToutT, OffT, PackT)) :-
     CT =.. [c | Tables.chain],
+    OffT =.. [o | Tables.csr_off],
+    PackT =.. [k | Tables.csr_chain],
     maplist([J, JT]>>(JT =.. [j | J]), Tables.jumps, JTs),
     TinT =.. [t | Tables.tin],
     ToutT =.. [u | Tables.tout].
 
-anc_host_chain(anc_host(D, _, CT, _, _, _), V, I, A) :-
+anc_host_chain(anc_host(D, _, CT, _, _, _, _, _), V, I, A) :-
     (   I > D
     ->  A = 0
     ;   Arg is V * (D + 1) + I + 1,
         arg(Arg, CT, A)
     ).
 
-anc_host_lift(anc_host(_, L, _, JTs, _, _), V, I, A) :-
+anc_host_lift(anc_host(_, L, _, JTs, _, _, _, _), V, I, A) :-
     (   I >= 1 << L
     ->  A = 0
     ;   lift_host(JTs, 0, I, V, A)
@@ -317,7 +379,17 @@ lift_host([JT | JTs], K, I, V, A) :-
     K1 is K + 1,
     lift_host(JTs, K1, I, V1, A).
 
-anc_host_interval(anc_host(_, _, _, _, TinT, ToutT), A, V) :-
+anc_host_csr(anc_host(_, _, _, _, _, _, OffT, PackT), V, I, A) :-
+    argi(V, OffT, Start),
+    V1 is V + 1,
+    argi(V1, OffT, End),
+    (   I < End - Start
+    ->  Addr is Start + I,
+        argi(Addr, PackT, A)
+    ;   A = 0
+    ).
+
+anc_host_interval(anc_host(_, _, _, _, TinT, ToutT, _, _), A, V) :-
     argi(A, TinT, TA),
     argi(A, ToutT, UA),
     argi(V, TinT, TV),
@@ -333,7 +405,7 @@ anc_hop_grid_max(Max) :- cir_fp32_exact_int_max(Max).
 anc_lower(Strategy, F, Decls, Ops) :-
     F = anc_forest(N, D, L, _, _),
     strategy_tables(Strategy, L, TableNames),
-    maplist(table_decl(N, D), TableNames, TDecls),
+    maplist(table_decl(F), TableNames, TDecls),
     anc_hop_grid_max(HopMax),
     OutMax is max(1, N),
     Wires = [ state_wire(q_node, grid(0, N)),
@@ -350,6 +422,8 @@ strategy_tables(walk_runtime, _, [parent]).
 strategy_tables(walk_is_ancestor, _, [parent]).
 strategy_tables(chain(_), _, [chain]).
 strategy_tables(chain_runtime, _, [chain]).
+strategy_tables(csr(_), _, [csr_off, csr_chain]).
+strategy_tables(csr_runtime, _, [csr_off, csr_chain]).
 strategy_tables(lift(_), L, Js) :- jump_names(L, Js).
 strategy_tables(lift_runtime, L, Js) :- jump_names(L, Js).
 strategy_tables(interval, _, [tin, tout]).
@@ -360,15 +434,28 @@ jump_names(L, Names) :-
 
 jump_name(K, Name) :- format(atom(Name), 'jump~d', [K]).
 
-table_decl(N, _, parent, state_table(parent, size(S), grid(0, N))) :- !, S is N + 1.
-table_decl(N, D, chain, state_table(chain, size(S), grid(0, N))) :- !,
+table_decl(F, Name, Decl) :-
+    F = anc_forest(N, D, _, _, _),
+    table_decl(Name, F, N, D, Decl).
+
+table_decl(parent, _, N, _, state_table(parent, size(S), grid(0, N))) :- !, S is N + 1.
+table_decl(chain, _, N, D, state_table(chain, size(S), grid(0, N))) :- !,
     S is (N + 1) * (D + 1),
-    cir_fp32_exact_int_max(Max),
-    (   S =< Max -> true ; domain_error(fp32_exact_address(chain), S) ).
-table_decl(N, _, tin, state_table(tin, size(S), grid(0, Hi))) :- !, S is N + 1, Hi is N + 1.
-table_decl(N, _, tout, state_table(tout, size(S), grid(0, Hi))) :- !, S is N + 1, Hi is N + 1.
-table_decl(N, _, Name, state_table(Name, size(S), grid(0, N))) :-
+    exact_size(chain, S).
+table_decl(csr_off, F, N, _, state_table(csr_off, size(S), grid(0, Total))) :- !,
+    S is N + 2,
+    anc_csr_size(F, Total),
+    exact_size(csr_chain, Total).
+table_decl(csr_chain, F, N, _, state_table(csr_chain, size(Total), grid(0, N))) :- !,
+    anc_csr_size(F, Total).
+table_decl(tin, _, N, _, state_table(tin, size(S), grid(0, Hi))) :- !, S is N + 1, Hi is N + 1.
+table_decl(tout, _, N, _, state_table(tout, size(S), grid(0, Hi))) :- !, S is N + 1, Hi is N + 1.
+table_decl(Name, _, N, _, state_table(Name, size(S), grid(0, N))) :-
     atom_concat(jump, _, Name), S is N + 1.
+
+exact_size(Name, S) :-
+    cir_fp32_exact_int_max(Max),
+    (   S =< Max -> true ; domain_error(fp32_exact_address(Name), S) ).
 
 w(Prefix, K, Name) :- format(atom(Name), '~w_~d', [Prefix, K]).
 
@@ -416,6 +503,35 @@ lower(chain_runtime, _, D, _, Ops) :- !,
             affine(ch_addr, 0, [W * q_node, 1 * ch_hop]),
             index_read(ch_val, chain, ch_addr),
             reglu(out, ch_in, ch_val) ].
+% --- CSR chains, runtime I: the two offsets are independent reads; their
+% difference is depth+1, so I < depth+1 is the in-range check that replaces
+% the dense table's NONE padding. The hop is masked before the address,
+% so an out-of-range read never happens and the affine stays exact.
+lower(csr_runtime, _, _, _, Ops) :- !,
+    Ops = [ affine(cs_v1, 1, [1 * q_node]),
+            index_read(cs_start, csr_off, q_node),
+            index_read(cs_end, csr_off, cs_v1),
+            affine(cs_len, 0, [1 * cs_end, -1 * cs_start]),
+            boolean(cs_in, lt(q_hop, cs_len)),
+            reglu(cs_hop, cs_in, q_hop),
+            affine(cs_addr, 0, [1 * cs_start, 1 * cs_hop]),
+            index_read(cs_val, csr_chain, cs_addr),
+            reglu(out, cs_in, cs_val) ].
+% --- CSR chains, fixed I: I > D is NONE at compile time; otherwise the
+% same offset reads and per-node check, with I folded into the address.
+lower(csr(I), _, D, _, Ops) :- !,
+    must_be(nonneg, I),
+    (   I > D
+    ->  const_out(0, Ops)
+    ;   Ops = [ affine(cs_v1, 1, [1 * q_node]),
+                index_read(cs_start, csr_off, q_node),
+                index_read(cs_end, csr_off, cs_v1),
+                affine(cs_len, 0, [1 * cs_end, -1 * cs_start]),
+                boolean(cs_in, gt(cs_len, I)),
+                affine(cs_addr, 0, [1 * cs_start, I * cs_in]),
+                index_read(cs_val, csr_chain, cs_addr),
+                reglu(out, cs_in, cs_val) ]
+    ).
 % --- binary lifting, fixed I: one read per set bit; I >= 2^L is NONE.
 lower(lift(I), _, _, L, Ops) :- !,
     must_be(nonneg, I),
@@ -511,6 +627,8 @@ load_table(Tables, state_table(Name, _, _), S0, S) :-
 
 table_values(parent, T, T.parent) :- !.
 table_values(chain, T, T.chain) :- !.
+table_values(csr_off, T, T.csr_off) :- !.
+table_values(csr_chain, T, T.csr_chain) :- !.
 table_values(tin, T, T.tin) :- !.
 table_values(tout, T, T.tout) :- !.
 table_values(Name, T, Values) :-
