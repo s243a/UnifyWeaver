@@ -16,6 +16,7 @@
 
 :- use_module(library(apply)).
 :- use_module(library(lists)).
+:- use_module(library(yall)).   % lambdas name their free variables: {X}/[..]>>..
 :- use_module('../../src/unifyweaver/targets/wam_circuit_ancestry').
 
 :- dynamic
@@ -92,7 +93,7 @@ gauss(Scale, S0, G, S) :-
 
 gauss_vec(K, Scale, S0, Xs, S) :-
     numlist(1, K, Is),
-    foldl([_, Acc0-T0, [G | Acc0]-T]>>gauss(Scale, T0, G, T), Is, []-S0, Rev-S),
+    foldl({Scale}/[_, Acc0-T0, [G | Acc0]-T]>>gauss(Scale, T0, G, T), Is, []-S0, Rev-S),
     reverse(Rev, Xs).
 
 %% tree_dist(+A, +B, -D): exact, by the counting spec of #4449.

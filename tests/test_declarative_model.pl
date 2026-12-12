@@ -8,6 +8,9 @@
 % (tests/test_declarative_model_torch_demo.py wraps them).
 
 :- use_module(library(plunit)).
+% Load yall before the modules, so lambdas are expanded at compile time:
+% a lambda that uses an outer variable without {X}/ then fails here.
+:- use_module(library(yall)).
 :- use_module(library(lists)).
 :- use_module(library(apply)).
 :- use_module('../src/unifyweaver/targets/declarative_model_spec').
@@ -32,7 +35,7 @@ base_module(M) :-
 
 % Replace the clauses matching Pattern by New (all of them).
 swap(Pattern, New, Cs0, Cs) :-
-    exclude([C]>>subsumes_term(Pattern, C), Cs0, Cs1),
+    exclude({Pattern}/[C]>>subsumes_term(Pattern, C), Cs0, Cs1),
     append(Cs1, New, Cs).
 
 module_with(Pattern, New, M) :-

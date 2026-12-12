@@ -35,6 +35,7 @@
 
 :- use_module(library(apply)).
 :- use_module(library(lists)).
+:- use_module(library(yall)).   % lambdas name their free variables: {X}/[..]>>..
 :- use_module(library(error)).
 
 %% dm_spec_hash(+Clauses, -Hash) is det.

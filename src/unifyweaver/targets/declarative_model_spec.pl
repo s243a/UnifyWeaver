@@ -43,6 +43,7 @@
 
 :- use_module(library(apply)).
 :- use_module(library(lists)).
+:- use_module(library(yall)).   % lambdas name their free variables: {X}/[..]>>..
 :- use_module(library(error)).
 :- use_module(library(pairs)).
 :- use_module(declarative_model_builtins).
@@ -248,9 +249,9 @@ dm_objective(M, Tau, Lambda, Names) :-
            )).
 
 log_softmax(Ss, Tau, LPs) :-
-    maplist([S, X]>>(X is S / Tau), Ss, Xs),
+    maplist({Tau}/[S, X]>>(X is S / Tau), Ss, Xs),
     logsumexp(Xs, Z),
-    maplist([X, LP]>>(LP is X - Z), Xs, LPs).
+    maplist({Z}/[X, LP]>>(LP is X - Z), Xs, LPs).
 
 %% dm_query_kl(+M, +Ps, +Q, +Tau, -KL) is det.
 %  KL(teacher || student) for one query, summed over its candidates.
@@ -274,11 +275,11 @@ dm_train_queries(M, Qs) :-
 dm_loss(M, Ps, L) :-
     dm_objective(M, Tau, Lambda, Names),
     dm_train_queries(M, Qs),
-    maplist([Q, K]>>dm_query_kl(M, Ps, Q, Tau, K), Qs, Ks),
+    maplist({M, Ps, Tau}/[Q, K]>>dm_query_kl(M, Ps, Q, Tau, K), Qs, Ks),
     length(Ks, NQ),
     sum_list(Ks, Sum),
     Data is Sum / NQ,
-    foldl([N, A0, A]>>( memberchk(N-V, Ps), A is A0 + V * V ),
+    foldl({Ps}/[N, A0, A]>>( memberchk(N-V, Ps), A is A0 + V * V ),
           Names, 0.0, Penalty),
     L is Data + Lambda * Penalty.
 
@@ -294,7 +295,7 @@ dm_fd_grad(M, Ps, H, Grads) :-
             Grads).
 
 set_value(Ps0, N, V, Ps) :-
-    maplist([K-V0, K-V1]>>( K == N -> V1 = V ; V1 = V0 ), Ps0, Ps).
+    maplist({N, V}/[K-V0, K-V1]>>( K == N -> V1 = V ; V1 = V0 ), Ps0, Ps).
 
 positive_number(_, X) :- number(X), X > 0, !.
 positive_number(What, X) :- domain_error(positive_number(What), X).
