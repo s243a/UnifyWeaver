@@ -4,6 +4,8 @@ Last verified against `main` at commit `1d69799` (after PRs #4425, #4426, #4429,
 
 This document is the single source of truth for what has been implemented, tested, and verified for the `wam_circuit` target and its companion research tracks. Update the checkboxes and matrices here in any PR that changes Circuit IR capabilities.
 
+For the Prolog model specification, generated training demos, and how they connect to these kernels, see [Declarative Model Status](DECLARATIVE_MODEL_STATUS.md).
+
 Design and theory live in the four proposal documents:
 - Core IR, WAM lowering, chunking, and backends: [docs/proposals/WAM_CIRCUIT_IR_PROPOSAL.md](proposals/WAM_CIRCUIT_IR_PROPOSAL.md)
 - Quantization-resistant phase number layouts: [docs/proposals/WAM_CIRCUIT_NUMBERS_PROPOSAL.md](proposals/WAM_CIRCUIT_NUMBERS_PROPOSAL.md)
