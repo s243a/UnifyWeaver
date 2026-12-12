@@ -41,12 +41,64 @@
 :- dynamic user:eneg/1.
 :- dynamic user:eseqite/3.
 :- dynamic user:enestite/2.
+:- dynamic user:eframe_pick/1.
+:- dynamic user:eframe_id/2.
+:- dynamic user:eframe_a/1.
+:- dynamic user:eframe_a_ok/1.
+:- dynamic user:eframe_b/1.
+:- dynamic user:eframe_b_ok/1.
+:- dynamic user:eframe_or/1.
+:- dynamic user:eframe_or_ok/1.
+:- dynamic user:eframe_join/3.
+:- dynamic user:eframe_join_else/1.
+:- dynamic user:eframe_join_then/1.
 
 user:eite(X, Y)       :- ( X > 0 -> Y = pos ; Y = nonpos ).
 user:eneg(X)          :- \+ X > 0.
 user:eseqite(X, Y, Z) :- ( X > 0 -> Y = pos ; Y = nonpos ),
                          ( X > 5 -> Z = big ; Z = small ).
 user:enestite(X, Y)   :- ( X > 0 -> ( X > 10 -> Y = big ; Y = small ) ; Y = neg ).
+
+% Second answer of a callee after the caller has returned and
+% deallocated. eframe_a_ok asks for Z = q, so the first answer (p)
+% fails in the caller and backtracking must restore eframe_a's frame
+% and re-enter the if-then-else. eframe_b_ok is the same shape with a
+% call in each arm. eframe_or_ok fails the left arm in the caller and
+% takes the right arm, whose call has to fall through to the
+% continuation instead of returning nil.
+user:eframe_pick(then).
+user:eframe_pick(else).
+user:eframe_id(X, X).
+user:eframe_a(Z) :-
+    user:eframe_pick(A),
+    ( A = then -> Z = p ; Z = q ).
+user:eframe_a_ok(x) :-
+    user:eframe_a(Z), Z = q.
+user:eframe_b(Z) :-
+    user:eframe_pick(A),
+    ( A = then -> user:eframe_id(p, Z) ; user:eframe_id(q, Z) ).
+user:eframe_b_ok(x) :-
+    user:eframe_b(Z), Z = q.
+user:eframe_or(Z) :-
+    ( user:eframe_id(q, Z)
+    ; user:eframe_id(p, Z)
+    ).
+user:eframe_or_ok(x) :-
+    user:eframe_or(Z), Z = p.
+% Both arms write W and the continuation reads it. The caller then
+% builds a structure into an A-register that still holds W. That
+% put_structure must not bind W (else q(W) = q(a) fails, and the
+% then-arm's shared W becomes a cycle that ==/2 walks forever).
+user:eframe_join(Flag, Z, A) :-
+    ( Flag = yes
+    -> user:eframe_id(p(f(W), W), Z)
+    ;  user:eframe_id(q(W), Z)
+    ),
+    user:eframe_id(A, W).
+user:eframe_join_else(x) :-
+    user:eframe_join(no, Z, A), Z = q(a), A == a.
+user:eframe_join_then(x) :-
+    user:eframe_join(yes, Z, A), Z = p(f(X), Y), X == Y, A == X.
 
 elixir_available :-
     catch(( process_create(path(elixir), ['--version'],
@@ -101,6 +153,46 @@ test(ite_exec_parity) :-
                   "~n[elixir ite] ~w(~w): got ~w want ~w~n",
                   [PredKey, Args, Got, Want]),
                 throw(elixir_ite_mismatch(PredKey, Args, Want, Got))
+             ) )),
+    ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ).
+
+% Backtracking into a callee after it has returned. The caller has
+% deallocated, so the callee's choice point must restore that frame
+% and resume the code after the call (the if-then-else, or the right
+% arm of the disjunction).
+test(frame_restore_after_return) :-
+    Dir = 'output/test_wam_elixir_frame_restore',
+    ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ),
+    Preds = [eframe_pick/1, eframe_id/2, eframe_a/1, eframe_a_ok/1,
+             eframe_b/1, eframe_b_ok/1, eframe_or/1, eframe_or_ok/1,
+             eframe_join/3, eframe_join_else/1, eframe_join_then/1],
+    findall(N/A-W,
+            ( member(N/A, Preds),
+              wam_target:compile_predicate_to_wam(N/A, [], W) ),
+            Pairs),
+    write_wam_elixir_project(Pairs,
+        [module_name('wam_elixir_ite'), emit_mode(lowered),
+         source_module(user)], Dir),
+    classic_driver_path(DriverSrc),
+    atomic_list_concat([Dir, '/run_classic.exs'], DriverDst),
+    copy_file(DriverSrc, DriverDst),
+    Cases = [ "true"-(eframe_a/1)-[p],
+              "true"-(eframe_a_ok/1)-[x],
+              "true"-(eframe_b/1)-[p],
+              "true"-(eframe_b_ok/1)-[x],
+              "true"-(eframe_or/1)-[q],
+              "true"-(eframe_or_ok/1)-[x],
+              "true"-(eframe_join_else/1)-[x],
+              "true"-(eframe_join_then/1)-[x] ],
+    forall(member(Want-(Pred/Arity)-Args, Cases),
+           ( format(atom(PredKey), '~w/~w', [Pred, Arity]),
+             run_elixir_ite(Dir, PredKey, Args, Got),
+             ( Got == Want
+             -> true
+             ;  format(user_error,
+                  "~n[elixir frame] ~w(~w): got ~w want ~w~n",
+                  [PredKey, Args, Got, Want]),
+                throw(elixir_frame_mismatch(PredKey, Args, Want, Got))
              ) )),
     ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ).
 

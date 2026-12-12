@@ -168,12 +168,6 @@ ct_xfail(rust, arg_share).
 ct_xfail(c, findall_share).
 % elixir: findall_share_ok(ok) and findall_share_alias(ok) are both false.
 ct_xfail(elixir, findall_share).
-% elixir: rb_a_ok(x) and rb_b_ok(x) are false (rb_c_ok(x) still matches).
-ct_xfail(elixir, redo_frame).
-% elixir: temporary skip, removed by the Elixir frame-restore follow-up. branch_mk crashes at runtime with error: nil (run/1 returned nil).
-ct_skip(elixir, branch_mk).
-% elixir: temporary skip, removed by the Elixir frame-restore follow-up. branch_eq crashes with error: nil, and branch_join_ok(then_ok) hits the 30s timeout.
-ct_skip(elixir, branch_eq).
 % wat: findall_share_ok(ok) and findall_share_alias(ok) are both false.
 ct_xfail(wat, findall_share).
 % python: two different findall answers come back as the same variable.
