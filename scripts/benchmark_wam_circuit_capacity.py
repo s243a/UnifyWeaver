@@ -178,31 +178,71 @@ def _block_ready(state, backend) -> None:
         jax.block_until_ready(val)
 
 
+def _jax_whole_circuit_one(case: dict) -> dict:
+    """Compile+time+parity one case in-process (used by subprocess worker)."""
+    from wam_circuit_py.evaluator import states_equal
+    from wam_circuit_py.jax_circuit_jit import (
+        compile_whole_circuit,
+        time_whole_circuit_warm,
+    )
+
+    eng = compile_whole_circuit(case)
+    warm = time_whole_circuit_warm(eng, iters=3)
+    snap = eng.run()
+    assert states_equal(snap, case["expected"]), case["name"]
+    row = _base_row(case, "jax_jit")
+    # Compile-only (.lower().compile()); distinct from Prolog lower_ms / warm_ms.
+    row["jit_compile_ms"] = float(eng.jit_compile_ms)
+    row["backend_compile_ms"] = float(eng.jit_compile_ms)
+    row["warm_ms"] = warm
+    return row
+
+
 def _jax_whole_circuit_rows(cases: list[dict]) -> list[dict]:
-    """Primary ``jax_jit`` rows: one whole-circuit ``jax.jit`` per case."""
+    """Primary ``jax_jit`` rows: one whole-circuit ``jax.jit`` per case.
+
+    Each case runs in a fresh subprocess so XLA peak memory is released
+    between budgets (budget-8 circuits otherwise OOM a 16GB host).
+    """
     try:
-        from wam_circuit_py.evaluator import states_equal
-        from wam_circuit_py.jax_circuit_jit import (
-            compile_whole_circuit,
-            time_whole_circuit_warm,
-        )
+        import jax  # noqa: F401
     except ImportError:
         return []
+
     rows = []
+    worker = REPO_ROOT / "scripts" / "_bench_jax_whole_circuit_worker.py"
     for case in cases:
-        print(f"  jax_jit compile {case['name']} ({case['op_count']} ops)...", flush=True)
-        eng = compile_whole_circuit(case)
-        warm = time_whole_circuit_warm(eng, iters=3)
-        snap = eng.run()
-        assert states_equal(snap, case["expected"]), case["name"]
-        row = _base_row(case, "jax_jit")
-        # Compile-only (.lower().compile()); distinct from Prolog lower_ms / warm_ms.
-        row["jit_compile_ms"] = float(eng.jit_compile_ms)
-        row["backend_compile_ms"] = float(eng.jit_compile_ms)
-        row["warm_ms"] = warm
+        print(
+            f"  jax_jit compile {case['name']} ({case['op_count']} ops)...",
+            flush=True,
+        )
+        with tempfile.TemporaryDirectory() as td:
+            case_path = Path(td) / "case.json"
+            out_path = Path(td) / "row.json"
+            case_path.write_text(json.dumps(case), encoding="utf-8")
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(worker),
+                    str(case_path),
+                    str(out_path),
+                ],
+                cwd=str(REPO_ROOT),
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            if proc.returncode != 0:
+                raise RuntimeError(
+                    f"jax_jit worker failed for {case['name']} "
+                    f"(exit {proc.returncode}):\n{proc.stderr[-4000:]}\n"
+                    f"{proc.stdout[-2000:]}"
+                )
+            row = json.loads(out_path.read_text(encoding="utf-8"))
         rows.append(row)
         print(
-            f"    jit_compile_ms={eng.jit_compile_ms:.2f} warm_ms={warm:.4f}",
+            f"    jit_compile_ms={row['jit_compile_ms']:.2f} "
+            f"warm_ms={row['warm_ms']:.4f}",
             flush=True,
         )
     return rows
