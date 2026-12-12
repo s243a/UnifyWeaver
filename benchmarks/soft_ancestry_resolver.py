@@ -579,9 +579,29 @@ def fit_tau(q, W, K, g, grid):
     return best[0]
 
 
+def sign_check(qt, gt, qv, gv, qs, gs, K, M, dist, det_teacher):
+    """A control for the determinant: fit Procrustes once under each sign
+    (det W = +1 and det W = -1; the unconstrained fit is one of them), fit
+    tau on validation for each, and keep the sign with the lower validation
+    NLL. The fine-tuner cannot change the sign it starts from, since
+    det expm(A - A^T) = +1."""
+    out = {"teacher_det": det_teacher, "signs": {}}
+    for sign in (1.0, -1.0):
+        W = procrustes_det(qt, K[gt], sign)
+        tau = fit_tau(qv, W, K, gv, TAU_GRID)
+        nll = float(loss_value("ce", probs(qv, W, K, tau), gv, None))
+        r = evaluate(W, tau, qs, gs, K, M, dist)
+        out["signs"]["%+d" % sign] = {"val_nll": nll, "tau": tau, "test": r, "W": W}
+    best = min(out["signs"], key=lambda s: out["signs"][s]["val_nll"])
+    out["selected"] = best
+    out["selected_matches_teacher"] = (int(best) == round(det_teacher))
+    return out
+
+
 def train(name, learn_tau, W0, tau0, data, K, dist, steps, lr):
     """Fine-tune W = W0 expm(A - A^T) (exactly orthogonal) on the declared
-    loss; keep the step with the best validation value of the same loss."""
+    loss; keep the step with the best validation value of the same loss.
+    det W stays det W0: this cannot flip the sign (see sign_check)."""
     (qt, gt), (qv, gv) = data["train"], data["val"]
     dim = W0.shape[0]
     A = torch.zeros(dim, dim, requires_grad=True)
@@ -747,6 +767,20 @@ def run_seed(seed, a, train_size, work):
     arms["procrustes"] = evaluate(W_proc, tau_proc, qs, gs, K, M, dist)
     arms["procrustes"]["fit_seconds"] = proc_secs
 
+    # Determinant control: both signs, chosen on validation.
+    sc = sign_check(qt, gt, qv, gv, qs, gs, K, M, dist, float(torch.linalg.det(R)))
+    sel = sc["signs"][sc["selected"]]
+    arms["procrustes_sign_selected"] = dict(sel["test"], selected=sc["selected"])
+    sign_summary = {
+        "teacher_det": sc["teacher_det"],
+        "unconstrained_det": float(torch.linalg.det(W_proc)),
+        "selected": sc["selected"],
+        "selected_matches_teacher": sc["selected_matches_teacher"],
+        "signs": {s: {"val_nll": v["val_nll"], "tau": v["tau"],
+                      "test_hits_top": v["test"]["hits_top"],
+                      "test_hop_top_mean": v["test"]["hop_top_mean"]}
+                  for s, v in sc["signs"].items()}}
+
     # Regularized Procrustes: parameter chosen on validation NLL.
     with torch.no_grad():
         svals = torch.linalg.svdvals(qt.T @ K[gt])
@@ -831,6 +865,7 @@ def run_seed(seed, a, train_size, work):
         "det_procrustes": det_proc,
         "smoothing_timing": sm_timing,
         "routing_comparison": routing,
+        "sign_check": sign_summary,
         "singular_value_share_top": {
             str(r): float(svals[:r].sum() / svals.sum()) for r in (4, 8, 16, 32, 64)},
     }
@@ -955,6 +990,19 @@ def main():
         print("    fit + validation selection, s mean: " + "; ".join(
             "%s %.2f" % (n.replace("procrustes_", ""), statistics.mean(v))
             for n, v in sel.items() if v))
+    print()
+    print("determinant control (Procrustes under each sign; validation NLL picks one):")
+    print("  %-7s %4s %8s %8s %10s %10s %10s %10s %9s" % (
+        "train", "seed", "teacher", "fit", "val NLL +1", "val NLL -1",
+        "hits +1", "hits -1", "picked"))
+    for size, runs in results.items():
+        for r in runs:
+            s = r["sign_check"]
+            print("  %-7d %4d %+8d %+8d %10.3f %10.3f %10.3f %10.3f %9s" % (
+                size, r["seed"], round(s["teacher_det"]), round(s["unconstrained_det"]),
+                s["signs"]["+1"]["val_nll"], s["signs"]["-1"]["val_nll"],
+                s["signs"]["+1"]["test_hits_top"], s["signs"]["-1"]["test_hits_top"],
+                s["selected"] + (" (teacher)" if s["selected_matches_teacher"] else "")))
     if a.routing:
         print()
         print("routing comparison (log_base cluster maps as selected; test queries; mean over seeds):")

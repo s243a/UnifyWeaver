@@ -340,8 +340,17 @@ The tables give the mean ± standard deviation over 3 seeds.
   | 20,000 | 1.04 | 1.21 |
 
   The gap shrinks as the data grows. So at 400 queries the rotation is
-  **under-determined by the training queries**: many rotations fit them
+  **weakly constrained** by the training queries: many rotations fit them
   about equally well, and the one chosen generalizes poorly.
+- **What this doesn't show:**
+  - It doesn't show that the fit is mathematically under-determined. 400
+    queries in 128-d can span every direction; some are only pinned
+    down weakly.
+  - It doesn't show how the requirement scales with the width. Only 128-d
+    was run.
+  - What constrains a rotation is which directions the queries cover, not
+    how many there are. In 4-D, repeats of the same two directions say
+    nothing about the rotation in the remaining plane.
 - **Why so many queries are needed:**
   - The keys are generated along the tree, so they sit close to the three
     root directions.
@@ -353,6 +362,41 @@ The tables give the mean ± standard deviation over 3 seeds.
     1 of 3 at 3,000, and none at 20,000.
   - The sign rests on the weakest singular direction, which is the
     least supported.
+  - The fine-tuned arms can't change the sign, since
+    `det(W₀ · expm(A − Aᵀ)) = det W₀`.
+- **Determinant control** (`procrustes_sign_selected`, run with
+  `--skip-finetune`; the data are identical):
+  - Procrustes is fitted once under each sign (flipping the weakest
+    singular direction), and validation NLL picks one.
+  - The signs are barely distinguishable, and the choice barely matters.
+
+  | training queries | seed | teacher | unconstrained fit | val NLL +1 / −1 | test hits@1 +1 / −1 | validation picks |
+  |---|---|---|---|---|---|---|
+  | 400 | 1 | −1 | +1 | 3.317 / 3.321 | 0.197 / 0.194 | +1 |
+  | 400 | 2 | +1 | +1 | 3.631 / 3.632 | 0.163 / 0.164 | +1 (teacher) |
+  | 400 | 3 | +1 | −1 | 2.731 / 2.738 | 0.275 / 0.281 | +1 (teacher) |
+  | 3,000 | 1 | −1 | −1 | 1.651 / 1.655 | 0.557 / 0.552 | +1 |
+  | 3,000 | 2 | +1 | +1 | 1.935 / 1.942 | 0.508 / 0.505 | +1 (teacher) |
+  | 3,000 | 3 | +1 | −1 | 1.118 / 1.121 | 0.667 / 0.666 | +1 (teacher) |
+  | 20,000 | 1 | −1 | −1 | 1.410 / 1.404 | 0.643 / 0.643 | −1 (teacher) |
+  | 20,000 | 2 | +1 | +1 | 1.333 / 1.347 | 0.648 / 0.642 | +1 (teacher) |
+  | 20,000 | 3 | +1 | +1 | 0.884 / 0.893 | 0.733 / 0.731 | +1 (teacher) |
+
+  - **How far apart the signs are:** within a seed they differ by at most
+    0.014 in validation NLL and 0.006 in test hits@1.
+  - **How often validation picks the teacher's sign:** in 6 of 9 fits,
+    and only 2 of 3 at both 400 and 3,000 queries.
+  - **What the selected sign does to mean hits@1:**
+
+    | training queries | plain Procrustes | sign selected |
+    |---|---|---|
+    | 400 | 0.214 | 0.212 |
+    | 3,000 | 0.575 | 0.578 |
+    | 20,000 | 0.675 | 0.675 |
+
+  - **Reading:** a wrong sign flips one weakly supported direction out of
+    128. It is a symptom of the weak constraint, not the cause of the
+    gap to the oracle (0.698).
 
 **2. None of the regularizers gives a gain beyond seed noise.**
 - **Ridge toward the identity and partial-identity:** validation selects
@@ -588,3 +632,6 @@ The full run takes about 25 minutes on CPU, almost all of it in the
 ```bash
 python3 benchmarks/soft_ancestry_resolver.py --skip-finetune --routing --json routing.json
 ```
+
+The determinant control is in every run. `--skip-finetune` gives it, with
+the other closed-form arms, in a few minutes.
