@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 from .backend import FP32_EXACT_INT_MAX, check_exact_int
 from .evaluator import CircuitState, load_circuit_state, states_equal
@@ -844,12 +844,14 @@ class WholeCircuitJit:
     def wire_names(self) -> List[str]:
         return self.enc.wire_names
 
-    def run(self, state: Optional[CircuitState] = None) -> dict:
+    def run(self) -> dict:
+        """Evaluate the compiled fixture from its validated ``state0`` only."""
         _require_jax()
-        if state is None:
-            from .jax_backend import JaxBackend
+        from .jax_backend import JaxBackend
 
-            state = load_circuit_state(self.case, backend=JaxBackend())
+        # Always reload the case fixture — no alternate-state override, so the
+        # timed path stays tied to host-validated exact-integer state0.
+        state = load_circuit_state(self.case, backend=JaxBackend())
         tables_t, slots = _pack_state(state, self.enc)
         out_tables, out_slots = _call_compiled(self.compiled, tables_t, slots)
         return _unpack_state(self.enc, out_tables, out_slots, self.status0)
