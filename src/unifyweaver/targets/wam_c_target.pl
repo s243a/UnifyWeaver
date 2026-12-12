@@ -3208,14 +3208,16 @@ compile_step_wam_to_c(_Options, CCode) :-
                    arg(N, Term, Arg) with a literal N to this one slot.
                    Unify Dest with the selected argument cell so an
                    unbound argument and a fresh Dest are one variable:
-                   after X = f(Y), arg(1, X, A), A == Y holds. A
-                   register this clause has not written is all-zero
-                   (VAL_ATOM, null name) because put_variable is not
-                   emitted for that Dest. Trail it and treat it as
-                   unbound. Copying the unbound cell by value would
-                   make Dest a different variable, and ==/2 would fail.
-                   A Dest that already holds a term is unified, so a
-                   pre-bound argument must match. */
+                   after X = f(Y), arg(1, X, A), A == Y holds. The
+                   shared compiler emits put_variable for a fresh Dest
+                   before this instruction, so a stale register from an
+                   earlier call is never read as a value. A register
+                   that was never written at all is all-zero (VAL_ATOM,
+                   null name); it is still treated as unbound, as a
+                   guard for hand-written WAM. Copying the unbound cell
+                   by value would make Dest a different variable, and
+                   ==/2 would fail. A Dest that already holds a term is
+                   unified, so a pre-bound argument must match. */
                 WamValue *src = resolve_reg(state, instr->as.arg.src, instr->as.arg.src_is_y);
                 WamValue *dest = resolve_reg(state, instr->as.arg.dest, instr->as.arg.dest_is_y);
                 WamValue *selected = NULL;

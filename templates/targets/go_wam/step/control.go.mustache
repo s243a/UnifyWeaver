@@ -120,8 +120,12 @@ by the {{match}} engine.
         default:
             return false
         }
-        vm.trailBinding(i.Dest)
-        vm.putReg(i.Dest, selected)
+        // Unify, never overwrite: a Dest that already holds a value
+        // must match (arg(1, f(b), c) fails). The shared compiler
+        // initialises a fresh Dest with put_variable first.
+        if !vm.Unify(vm.getReg(i.Dest), selected) {
+            return false
+        }
         vm.PC++
         return true
 {{case CallForeign}}
