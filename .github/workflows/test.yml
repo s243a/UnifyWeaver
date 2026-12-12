@@ -360,9 +360,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # scala, elixir, and wat never ran in CI (no toolchain installed).
-        # They come back with their toolchain PRs.
-        target: [haskell, python, go, rust, c, cpp]
+        # #4450 dropped scala, elixir, and wat: this job did not install
+        # their toolchains, so those legs never ran. scala is back on its
+        # own leg (Scala 3.3.1, installed below). elixir and wat return
+        # with the PRs that install their toolchains.
+        target: [haskell, python, go, rust, c, cpp, scala]
     env:
       CONFORMANCE_TARGETS: ${{ matrix.target }}
       # Every conformance_program/2. Sampled (CONFORMANCE_SAMPLE) but not
@@ -379,6 +381,27 @@ jobs:
 
       - name: Install SWI-Prolog
         run: bash scripts/ci/install_swi_prolog.sh
+
+      - name: Install Scala
+        if: matrix.target == 'scala'
+        run: |
+          # ct_toolchain_ready(scala) needs scalac plus a runtime: either
+          # `scala` on PATH, or java together with the scala-library,
+          # scala3-library_3, and tasty-core_3 jars (SCALA_MAVEN_ROOT or
+          # $PREFIX/opt/scala/maven2/org/scala-lang). This distribution
+          # supplies scalac and scala, so ct_run uses
+          # `scala -classpath <classes> ...GeneratedProgram`.
+          # 3.3.1 matches templates/targets/scala_wam/build.sbt.mustache.
+          if ! command -v java >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends openjdk-21-jre-headless
+          fi
+          curl -fsSL -o /tmp/scala3-3.3.1.tar.gz \
+            https://github.com/scala/scala3/releases/download/3.3.1/scala3-3.3.1.tar.gz
+          sudo tar --warning=no-unknown-keyword -xzf /tmp/scala3-3.3.1.tar.gz -C /opt
+          echo "/opt/scala3-3.3.1/bin" >> "$GITHUB_PATH"
+          /opt/scala3-3.3.1/bin/scalac --version
+          /opt/scala3-3.3.1/bin/scala --version
 
       - name: Create smoke temp root
         run: mkdir -p "$UW_SMOKE_TMPDIR"
