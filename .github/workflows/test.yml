@@ -373,9 +373,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # haskell, python, go, rust, c, cpp, wat, and scala run here.
-        # elixir is still waiting for the PR that installs its toolchain.
-        target: [haskell, python, go, rust, c, cpp, wat, scala]
+        # haskell, python, go, rust, c, cpp, wat, scala, and elixir.
+        # wat installs wabt (wat2wasm); node is the runtime.
+        # scala installs Scala 3.3.1 (scalac and scala).
+        # elixir installs Elixir and Erlang/OTP. ct_toolchain(elixir, [elixir])
+        # probes `elixir`; ct_run/5 runs `elixir run_classic.exs ...`, which execs `erl`.
+        target: [haskell, python, go, rust, c, cpp, wat, scala, elixir]
     env:
       CONFORMANCE_TARGETS: ${{ matrix.target }}
       # Every conformance_program/2. Sampled (CONFORMANCE_SAMPLE) but not
@@ -392,6 +395,25 @@ jobs:
 
       - name: Install SWI-Prolog
         run: bash scripts/ci/install_swi_prolog.sh
+
+      - name: Install Elixir and Erlang/OTP
+        if: matrix.target == 'elixir'
+        run: |
+          # Scoped to this leg so the other smoke targets are not slowed
+          # down. The apt elixir package depends on these OTP libraries;
+          # name them so the BEAM runtime (`erl`) is present even if a
+          # later elixir package drops a dependency.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            elixir \
+            erlang-base \
+            erlang-crypto \
+            erlang-inets \
+            erlang-parsetools \
+            erlang-public-key \
+            erlang-tools
+          elixir --version
+          erl -noshell -eval 'io:format("OTP ~s~n",[erlang:system_info(otp_release)]),halt().'
 
       - name: Install WAT toolchain
         if: matrix.target == 'wat'
