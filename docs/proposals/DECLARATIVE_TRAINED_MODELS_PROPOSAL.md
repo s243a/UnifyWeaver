@@ -1,9 +1,11 @@
 # Proposal: Declarative Trained Models in Prolog
 
-**Status:** proposal only. Nothing here is implemented. The Prolog below
-was checked by hand on a three-folder toy example (see "Check of the
-example"). The PyTorch code is an illustration of what generated code
-could look like, not an implementation.
+**Status:** the first demo of §8 is implemented in
+`examples/declarative_model_demo/` (see its README for results). The rest
+of this document is still a proposal. The Prolog below was checked by
+hand on a three-folder toy example (see "Check of the example"). The
+PyTorch code in §5 is an illustration; the demo's generated code has the
+same shape.
 
 **Builds on:**
 - `docs/proposals/EXPECTED_TREE_DISTANCE_PROPOSAL.md` (#4448): who knows
@@ -491,7 +493,7 @@ The caveats of §8 in the expected-distance proposal apply unchanged:
   `rotation_transformer.py` are the kind of code this would eventually
   generate from a spec.
 
-## 8. First demo (proposed, not started)
+## 8. First demo (implemented: `examples/declarative_model_demo/`)
 
 The demo proves the part that matters before anything larger: that a
 declared spec compiles to a model whose numbers, gradient and trained
