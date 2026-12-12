@@ -2187,8 +2187,23 @@ wam_elixir_lower_instr(end_aggregate(ValueReg), _PC, _Labels, _FuncName, _Suffix
 '    state = WamRuntime.aggregate_collect(state, ~w)
     throw({:fail, state})', [ValReg]).
 
-wam_elixir_lower_instr(raw(Combined), _PC, _Labels, _FuncName, _Suffix, Code) :-
-    format(string(Code), '    # raw: ~w\n    raise "TODO: ~w"', [Combined, Combined]).
+%% Untranslated WAM is a build error, not a runtime `raise "TODO: …"`.
+%% `raw(Combined)` is the space-joined token list from instr_from_parts/2.
+%% The first token is the opcode. The harness accepts
+%% error(unsupported_instruction_tokens([Op|_]), _) as
+%% build_error(unsupported_instruction(Op)).
+wam_elixir_lower_instr(raw(Combined), _PC, _Labels, _FuncName, _Suffix, _Code) :-
+    elixir_raw_instruction_tokens(Combined, Parts),
+    throw(error(unsupported_instruction_tokens(Parts),
+                wam_elixir_lower_instr/6)).
+
+elixir_raw_instruction_tokens(Combined, Parts) :-
+    (   atom(Combined) -> atom_string(Combined, Text)
+    ;   string(Combined) -> Text = Combined
+    ;   term_string(Combined, Text)
+    ),
+    split_string(Text, " ", " ", Parts),
+    Parts \== [].
 
 %% witness_str_to_reg_ids(+WitnessStr, -RegIdList)
 %  Converts the WAM witness string (e.g. "'Y2;Y3'") to an Elixir list

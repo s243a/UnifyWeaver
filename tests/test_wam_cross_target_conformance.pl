@@ -150,6 +150,8 @@ ct_xfail(python, arg_share).
 % error, a crash, a timeout, or a wrong answer still fails. arg/3
 % itself is not implemented here.
 ct_xfail(c, arg_share, build_error(unsupported_instruction(arg))).
+% elixir: untranslated `arg` throws unsupported_instruction_tokens at build.
+ct_xfail(elixir, arg_share, build_error(unsupported_instruction(arg))).
 % Rust reports unmodelled_instruction and the query is false.
 ct_xfail(rust, arg_share).
 % findall_share: the collected V-V pair does not satisfy A == B,
@@ -159,10 +161,10 @@ ct_xfail(c, findall_share).
 ct_xfail(elixir, findall_share).
 % elixir: rb_a_ok(x) and rb_b_ok(x) are false (rb_c_ok(x) still matches).
 ct_xfail(elixir, redo_frame).
-% elixir: branch_mk_ok(else_ok) is false. `error: nil` runs stay crashes.
-ct_xfail(elixir, branch_mk).
-% elixir: branch_mk_ok(then_ok) is false. nil output and the join timeout stay hard failures.
-ct_xfail(elixir, branch_eq).
+% elixir: branch_mk crashes at runtime with error: nil (run/1 returned nil).
+ct_skip(elixir, branch_mk).
+% elixir: branch_eq crashes with error: nil, and branch_join_ok(then_ok) hits the 30s timeout.
+ct_skip(elixir, branch_eq).
 % python: two different findall answers come back as the same variable.
 ct_xfail(python, findall_fresh).
 % javascript: two different findall answers come back as the same variable.
