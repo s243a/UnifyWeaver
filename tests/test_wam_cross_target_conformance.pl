@@ -152,8 +152,10 @@ ct_xfail(python, arg_share).
 ct_xfail(c, arg_share, build_error(unsupported_instruction(arg))).
 % Rust reports unmodelled_instruction and the query is false.
 ct_xfail(rust, arg_share).
-% wat: unrecognized `arg` still builds, and arg_share_ok(ok) is false.
-ct_xfail(wat, arg_share).
+% wat: literal `arg N, Src, Dest` has no parser clause. The build
+% throws unsupported_instruction_tokens([arg|_]). Only that opcode
+% is an expected failure.
+ct_xfail(wat, arg_share, build_error(unsupported_instruction(arg))).
 % findall_share: the collected V-V pair does not satisfy A == B,
 % and the alias-group pair does not either.
 ct_xfail(c, findall_share).
