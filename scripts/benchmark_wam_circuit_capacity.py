@@ -191,9 +191,9 @@ def _jax_whole_circuit_one(case: dict) -> dict:
     snap = eng.run()
     assert states_equal(snap, case["expected"]), case["name"]
     row = _base_row(case, "jax_jit")
-    # Compile-only (.lower().compile()); distinct from Prolog lower_ms / warm_ms.
+    # Compile counted once in jit_compile_ms (not duplicated into backend_compile_ms).
     row["jit_compile_ms"] = float(eng.jit_compile_ms)
-    row["backend_compile_ms"] = float(eng.jit_compile_ms)
+    row["backend_compile_ms"] = None
     row["warm_ms"] = warm
     return row
 
@@ -277,13 +277,10 @@ def _jax_loop_rows(cases: list[dict], *, jit_primitives: bool, label: str) -> li
         assert states_equal(got.snapshot(backend), case["expected"]), case["name"]
 
         row = _base_row(case, label)
-        if jit_primitives:
-            # Per-op JIT: first-call compile+run is the closest compile proxy.
-            row["jit_compile_ms"] = first_ms
-            row["backend_compile_ms"] = first_ms
-        else:
-            row["jit_compile_ms"] = None
-            row["backend_compile_ms"] = first_ms  # eager first-touch / setup
+        # Not a separate XLA compile of the whole circuit — first evaluation time.
+        row["jit_compile_ms"] = None
+        row["backend_compile_ms"] = first_ms  # first-call (primitives) / first-touch (eager)
+        row["first_call_ms"] = first_ms if jit_primitives else None
         row["warm_ms"] = warm
         rows.append(row)
     return rows
@@ -311,18 +308,22 @@ def _handwired_rows(cases: list[dict]) -> list[dict]:
         return []
     rows = []
     for case in cases:
-        first = _handwired_eval(case)
-        assert first["ok"], case["name"]
         times = []
+        last = None
         for _ in range(3):
             r = _handwired_eval(case)
             assert r["ok"], case["name"]
             times.append(r["ms"])
-        warm = sum(times) / len(times)
+            last = r
+        # Each sample is a fresh Node process; ``ms`` is evaluateCircuit only
+        # (process startup excluded). Not a warm in-process reuse.
+        fresh = sum(times) / len(times)
         row = _base_row(case, "handwired_js")
-        # First Node load/eval is the backend compile/load cost.
-        row["backend_compile_ms"] = float(first["ms"])
-        row["warm_ms"] = warm
+        row["backend_compile_ms"] = None
+        row["jit_compile_ms"] = None
+        row["warm_ms"] = fresh
+        row["timing_note"] = "fresh_process_startup_excluded"
+        assert last is not None
         rows.append(row)
     return rows
 
@@ -335,6 +336,19 @@ def _fmt(v: Any) -> str:
     return str(v)
 
 
+def _jax_device_lines() -> list[str]:
+    try:
+        import jax
+    except ImportError:
+        return ["- JAX: not installed"]
+    backend = jax.default_backend()
+    devices = ", ".join(str(d) for d in jax.devices())
+    return [
+        f"- JAX default_backend: `{backend}`",
+        f"- JAX devices: `{devices}`",
+    ]
+
+
 def _markdown(rows: list[dict], machine: str) -> str:
     lines = [
         "# WAM Circuit Multi-Tick Capacity (1/2/4/8)",
@@ -345,6 +359,7 @@ def _markdown(rows: list[dict], machine: str) -> str:
         "## Setup",
         "",
         f"- Machine: `{machine}`",
+        *_jax_device_lines(),
         "- Oracle: serial exact `ref_wam_step/3` reference ticks (not instructions).",
         "- Modes: `serial_unroll` (N concatenated full step lowerings in one call);",
         "  `guarded_bundle_k2` (Prolog A15 only; multipass k=2 window within budget).",
@@ -359,10 +374,14 @@ def _markdown(rows: list[dict], machine: str) -> str:
         "  - `Fallback` = host exact-step ticks (never counted as compiled ticks)",
         "- Timing columns:",
         "  - `lower_ms` = shared Prolog IR lowering time",
-        "  - `backend_compile_ms` = backend-local compile/load/setup",
-        "  - `jit_compile_ms` = JAX compile only (whole-circuit: `.lower(...).compile()`;",
-        "    per-primitive: first-call proxy); set for `jax_jit` / `jax_jit_primitives`",
-        "  - `warm_ms` = mean of 3 post-compile runs (`block_until_ready` for JAX)",
+        "  - `backend_compile_ms` = backend-local setup / first-call time:",
+        "    - `jax_jit`: — (whole-circuit compile counted only in `jit_compile_ms`)",
+        "    - `jax_jit_primitives` / `jax_eager`: first-call / first-touch wall time",
+        "    - `handwired_js`: — (no separate compile; see `warm_ms`)",
+        "  - `jit_compile_ms` = whole-circuit `.lower(...).compile()` only (`jax_jit`)",
+        "  - `warm_ms` = mean of 3 timed runs:",
+        "    - JAX/NumPy/Prolog: post-compile warm runs (`block_until_ready` for JAX)",
+        "    - `handwired_js`: fresh-process evals (Node startup excluded; timed inside process)",
         "- `Peak cells (static)` = sum of declared table sizes (static footprint).",
         "- JAX labels:",
         "  - `jax_jit` = whole-circuit `jax.jit` of pure array state→state eval",
@@ -396,7 +415,7 @@ def _markdown(rows: list[dict], machine: str) -> str:
                 ops=r["op_count"],
                 peak=r["peak_state_cells_static"],
                 lo=_fmt(float(r.get("lower_ms") or 0.0)),
-                bc=_fmt(float(r.get("backend_compile_ms") or 0.0)),
+                bc=_fmt(r.get("backend_compile_ms")),
                 jc=_fmt(r.get("jit_compile_ms")),
                 wm=_fmt(float(r["warm_ms"])),
                 tpi=r["ticks_per_invocation"],

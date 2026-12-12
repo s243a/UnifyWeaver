@@ -9,9 +9,11 @@ interpreter). Compile cost stays O(interpreter body), not O(#ops), so
 1/2/4/8-tick capacity exports fit in memory; warm runs still use
 ``jax.block_until_ready``.
 
-Exact-mode host checks (``check_exact_int`` / grid bounds) run once on
-``state0`` before compile; the jitted body assumes float32 values already
-satisfy the ±2^24 contract (capacity fixtures and M1/M2 exports do).
+Exact ±2^24 contract (A4/A13): ``state0`` is validated on the host before
+compile; affine / ReGLU intermediates accumulate in ``int64`` inside the
+scan and refuse values outside the exact-integer grid (so ``2^24 + 1``
+raises instead of rounding back to ``2^24`` in float32). Enables
+``jax_enable_x64`` so those int64 partials are not truncated to int32.
 """
 
 from __future__ import annotations
@@ -20,7 +22,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from .backend import check_exact_int
+from .backend import FP32_EXACT_INT_MAX, check_exact_int
 from .evaluator import CircuitState, load_circuit_state, states_equal
 
 try:
@@ -28,6 +30,8 @@ try:
     import jax.numpy as jnp
     from jax import lax
 
+    # int64 accumulation for ±2^24 exact checks (products can exceed int32).
+    jax.config.update("jax_enable_x64", True)
     HAVE_JAX = True
 except ImportError:  # pragma: no cover
     HAVE_JAX = False
@@ -71,6 +75,48 @@ def _require_jax() -> None:
 
 def _as_bit(cond: Any) -> Any:
     return jnp.where(cond, jnp.float32(1.0), jnp.float32(0.0))
+
+
+def _exact_ok_i64(val_i64: Any) -> Any:
+    """True iff ``val_i64`` is in ±2^24."""
+    return jnp.abs(val_i64) <= jnp.int64(FP32_EXACT_INT_MAX)
+
+
+def _float_is_exact_int(val_f32: Any) -> Tuple[Any, Any]:
+    """Return ``(as_int64, is_exact_integer_float32)``."""
+    as_i = jnp.asarray(val_f32, dtype=jnp.int64)
+    # Exact ints in ±2^24 survive float32↔int64 round-trip.
+    round_trip = jnp.asarray(as_i, dtype=jnp.float32)
+    return as_i, round_trip == jnp.asarray(val_f32, dtype=jnp.float32)
+
+
+def _raise_exact_violation(ok: Any, bad_val: Any) -> None:
+    """Host-side refusal mirroring ``check_exact_int`` messaging."""
+    if bool(ok):
+        return
+    iv = int(bad_val)
+    raise ValueError(
+        f"fp32_exact_int(affine_or_reglu) violated by {iv} "
+        f"(exact mode requires integer in "
+        f"[-{FP32_EXACT_INT_MAX}, {FP32_EXACT_INT_MAX}])"
+    )
+
+
+def _call_compiled(compiled: Any, *args: Any) -> Any:
+    """Invoke a lowered executable; re-raise exact-int refusals as ValueError."""
+    try:
+        return compiled(*args)
+    except Exception as exc:  # noqa: BLE001 — unwrap jax.debug.callback errors
+        msg = str(exc)
+        if "fp32_exact_int" in msg:
+            # Prefer the original ValueError when JAX wrapped the callback.
+            cause = exc
+            while cause is not None:
+                if isinstance(cause, ValueError) and "fp32_exact_int" in str(cause):
+                    raise cause from exc
+                cause = cause.__cause__ or getattr(cause, "__context__", None)
+            raise ValueError(msg) from exc
+        raise
 
 
 def _index_read(table: Any, idx: Any) -> Tuple[Any, Any]:
@@ -540,29 +586,85 @@ def _build_scan_apply(enc: _EncodedCircuit, n_tables: int, n_slots: int):
         lengths_a = jnp.asarray(lengths, dtype=jnp.int32)
 
         def body(carry, i):
-            tables, slots = carry
+            tables, slots, exact_ok, bad_val = carry
             k = kind[i]
 
-            def do_affine(tables, slots):
-                total = bias[i]
-                total = total + w0[i] * read_slot(slots, x0[i])
-                total = total + w1[i] * read_slot(slots, x1[i])
-                slots = slots.at[out_slot[i]].set(total)
-                return tables, slots
+            def note(ok_flag, candidate, cur_ok, cur_bad):
+                # Keep the first violating value for the host-side message.
+                first_bad = jnp.where(cur_ok & jnp.logical_not(ok_flag), candidate, cur_bad)
+                return cur_ok & ok_flag, first_bad
 
-            def do_reglu(tables, slots):
-                g = slots[gate_slot[i]]
-                v = slots[val_slot[i]]
-                out = jnp.where(g > jnp.float32(0.0), g * v, jnp.float32(0.0))
-                slots = slots.at[out_slot[i]].set(out)
-                return tables, slots
+            def do_affine(tables, slots, exact_ok, bad_val):
+                # LTR exact accumulation in int64 (matches shared evaluator;
+                # avoids float32 rounding of 2^24+1 without needing x64 floats).
+                total = jnp.asarray(bias[i], dtype=jnp.int64)
+                exact_ok, bad_val = note(
+                    _exact_ok_i64(total), total, exact_ok, bad_val
+                )
 
-            def do_boolean(tables, slots):
+                def add_term(total, w, x_idx, exact_ok, bad_val):
+                    # Unused term slots use x_idx < 0 with w == 0.
+                    active = x_idx >= 0
+                    xf = read_slot(slots, x_idx)
+                    xi, x_ok = _float_is_exact_int(xf)
+                    wi = jnp.asarray(w, dtype=jnp.int64)
+                    exact_ok, bad_val = note(
+                        jnp.where(active, x_ok & _exact_ok_i64(xi), True),
+                        xi,
+                        exact_ok,
+                        bad_val,
+                    )
+                    prod = wi * xi
+                    exact_ok, bad_val = note(
+                        jnp.where(active, _exact_ok_i64(prod), True),
+                        prod,
+                        exact_ok,
+                        bad_val,
+                    )
+                    total2 = total + jnp.where(active, prod, jnp.int64(0))
+                    exact_ok, bad_val = note(
+                        jnp.where(active, _exact_ok_i64(total2), True),
+                        total2,
+                        exact_ok,
+                        bad_val,
+                    )
+                    return total2, exact_ok, bad_val
+
+                total, exact_ok, bad_val = add_term(
+                    total, w0[i], x0[i], exact_ok, bad_val
+                )
+                total, exact_ok, bad_val = add_term(
+                    total, w1[i], x1[i], exact_ok, bad_val
+                )
+                slots = slots.at[out_slot[i]].set(jnp.asarray(total, dtype=jnp.float32))
+                return tables, slots, exact_ok, bad_val
+
+            def do_reglu(tables, slots, exact_ok, bad_val):
+                gf = slots[gate_slot[i]]
+                vf = slots[val_slot[i]]
+                gi, g_ok = _float_is_exact_int(gf)
+                vi, v_ok = _float_is_exact_int(vf)
+                exact_ok, bad_val = note(g_ok & _exact_ok_i64(gi), gi, exact_ok, bad_val)
+                exact_ok, bad_val = note(v_ok & _exact_ok_i64(vi), vi, exact_ok, bad_val)
+                prod = gi * vi
+                # Prolog: (G > 0 -> R is G * V ; R = 0)
+                use_prod = gi > jnp.int64(0)
+                exact_ok, bad_val = note(
+                    jnp.where(use_prod, _exact_ok_i64(prod), True),
+                    prod,
+                    exact_ok,
+                    bad_val,
+                )
+                out_i = jnp.where(use_prod, prod, jnp.int64(0))
+                slots = slots.at[out_slot[i]].set(jnp.asarray(out_i, dtype=jnp.float32))
+                return tables, slots, exact_ok, bad_val
+
+            def do_boolean(tables, slots, exact_ok, bad_val):
                 bit = _eval_bool_bytecode(bool_code[i], bool_consts[i], slots)
                 slots = slots.at[out_slot[i]].set(bit)
-                return tables, slots
+                return tables, slots, exact_ok, bad_val
 
-            def do_index_read(tables, slots):
+            def do_index_read(tables, slots, exact_ok, bad_val):
                 tid = table_id[i]
                 idx = slots[index_slot[i]]
                 row = tables[tid]
@@ -583,22 +685,23 @@ def _build_scan_apply(enc: _EncodedCircuit, n_tables: int, n_slots: int):
                     )
                 )
                 slots = slots.at[out_slot[i]].set(val)
-                return tables, slots
+                return tables, slots, exact_ok, bad_val
 
-            def do_param(tables, slots):
+            def do_param(tables, slots, exact_ok, bad_val):
+                # ``init`` was host-validated at encode/load time.
                 slots = slots.at[out_slot[i]].set(bias[i])
-                return tables, slots
+                return tables, slots, exact_ok, bad_val
 
-            def do_slot_assign(tables, slots):
+            def do_slot_assign(tables, slots, exact_ok, bad_val):
                 tid = table_id[i]
                 idx = static_index[i]
                 new_val = slots[value_slot[i]]
                 row = tables[tid]
                 row = row.at[idx].set(new_val)
                 tables = tables.at[tid].set(row)
-                return tables, slots
+                return tables, slots, exact_ok, bad_val
 
-            tables, slots = lax.switch(
+            tables, slots, exact_ok, bad_val = lax.switch(
                 k,
                 [
                     do_affine,
@@ -610,12 +713,20 @@ def _build_scan_apply(enc: _EncodedCircuit, n_tables: int, n_slots: int):
                 ],
                 tables,
                 slots,
+                exact_ok,
+                bad_val,
             )
-            return (tables, slots), None
+            return (tables, slots, exact_ok, bad_val), None
 
-        (tables, slots), _ = lax.scan(
-            body, (tables, slots0), jnp.arange(n_ops, dtype=jnp.int32)
+        init_ok = jnp.bool_(True)
+        init_bad = jnp.int64(0)
+        (tables, slots, exact_ok, bad_val), _ = lax.scan(
+            body,
+            (tables, slots0, init_ok, init_bad),
+            jnp.arange(n_ops, dtype=jnp.int32),
         )
+        # One host callback per evaluation (not per op) — keeps warm runs fast.
+        jax.debug.callback(_raise_exact_violation, exact_ok, bad_val)
         # Unstack tables back to the original per-table lengths.
         out_tables = tuple(tables[i, : lengths[i]] for i in range(n_tables))
         return out_tables, slots
@@ -703,7 +814,7 @@ class WholeCircuitJit:
 
             state = load_circuit_state(self.case, backend=JaxBackend())
         tables_t, slots = _pack_state(state, self.enc)
-        out_tables, out_slots = self.compiled(tables_t, slots)
+        out_tables, out_slots = _call_compiled(self.compiled, tables_t, slots)
         return _unpack_state(self.enc, out_tables, out_slots, self.status0)
 
 
@@ -741,7 +852,7 @@ def evaluate_circuit_whole_jit(case: Mapping[str, Any]) -> dict:
 
     state0 = load_circuit_state(case, backend=JaxBackend())
     tables_t, slots = _pack_state(state0, eng.enc)
-    out_tables, out_slots = eng.compiled(tables_t, slots)
+    out_tables, out_slots = _call_compiled(eng.compiled, tables_t, slots)
     jax.block_until_ready((out_tables, out_slots))
     return _unpack_state(eng.enc, out_tables, out_slots, eng.status0)
 
@@ -756,7 +867,7 @@ def time_whole_circuit_warm(eng: WholeCircuitJit, *, iters: int = 3) -> float:
     times = []
     for _ in range(iters):
         t0 = time.perf_counter()
-        out = eng.compiled(*args)
+        out = _call_compiled(eng.compiled, *args)
         jax.block_until_ready(out)
         t1 = time.perf_counter()
         times.append((t1 - t0) * 1000.0)
