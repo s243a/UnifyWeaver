@@ -138,6 +138,8 @@ ct_default_target(elixir).
 %% Set by the xfail-policy regression tests. Empty unless those tests
 %% are running; the harness hooks below only match ct_harness_probe.
 :- dynamic ct_probe_mode/1.
+%% Directories created by the real-adapter exit-status tests.
+:- dynamic ct_contract_dir/1.
 
 % arg_share — literal arg/3 lowers to `arg N, Src, Dest`. These
 % backends do not implement that instruction. Out of scope here.
@@ -737,6 +739,124 @@ test(default_run_skips_missing_toolchain, [cleanup(ct_clear_missing_probe_defaul
 
 :- end_tests(wam_cross_target_xfail_policy).
 
+% ============================================================
+% Real-adapter exit status. Each case launches python3, node, go, or
+% cargo through ct_run/5. A child that exits nonzero and prints nothing
+% must be a runner crash even when the expected answer is true and the
+% pair is an xfail. Contract true/false children must still pass.
+% ============================================================
+
+:- begin_tests(wam_cross_target_run_contract).
+
+test(python_silent_nonzero_is_crash, [condition(exe_on_path(python3)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(python, crash, true).
+test(python_true_control, [condition(exe_on_path(python3)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(python, true, true).
+test(python_false_control, [condition(exe_on_path(python3)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(python, false, false).
+
+test(javascript_silent_nonzero_is_crash, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(javascript, crash, true).
+test(javascript_trap_is_crash, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(javascript, trap, false).
+test(javascript_true_control, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(javascript, true, true).
+test(javascript_false_control, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(javascript, false, false).
+
+test(go_silent_nonzero_is_crash, [condition(exe_on_path(go)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(go, crash, true).
+test(go_true_control, [condition(exe_on_path(go)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(go, true, true).
+test(go_false_control, [condition(exe_on_path(go)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(go, false, false).
+
+test(rust_silent_nonzero_is_crash, [condition(exe_on_path(cargo)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(rust, crash, true).
+test(rust_true_control, [condition(exe_on_path(cargo)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(rust, true, true).
+test(rust_false_control, [condition(exe_on_path(cargo)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(rust, false, false).
+
+:- end_tests(wam_cross_target_run_contract).
+
+ct_contract_crash(Target, Mode, Expected) :-
+    ct_contract_prepare(Target, Mode, Ctx),
+    assertz(ct_xfail(Target, ct_run_contract)),
+    run_query(Target, Ctx, ct_run_contract,
+              q('cmem/2', [a, [a, b, c]], Expected), [], Failures),
+    Failures \== [],
+    forall(member(F, Failures),
+           ( sub_atom(F, _, _, _, 'runner crash'),
+             sub_atom(F, _, _, _, 'is not an expected failure') )).
+
+ct_contract_passes(Target, Mode, Expected) :-
+    ct_contract_prepare(Target, Mode, Ctx),
+    run_query(Target, Ctx, ct_run_contract,
+              q('cmem/2', [a, [a, b, c]], Expected), [], Failures),
+    Failures == [].
+
+ct_contract_prepare(Target, Mode, Ctx) :-
+    ct_contract_layout(Target, Mode, Dir, Ctx),
+    assertz(ct_contract_dir(Dir)).
+
+ct_contract_map([('cmem/2'-[a, [a, b, c]])-ctw_contract]).
+
+ct_contract_layout(python, Mode, Dir, python_ctx(Dir, Map)) :-
+    ct_tmp_dir('tmp_ct_contract_py', Dir),
+    ct_contract_map(Map),
+    directory_file_path(Dir, 'main.py', Path),
+    ct_contract_source(python, Mode, Src),
+    ct_write_text(Path, Src).
+ct_contract_layout(javascript, Mode, Dir, javascript_ctx(Dir, Map)) :-
+    ct_tmp_dir('tmp_ct_contract_js', Dir),
+    ct_contract_map(Map),
+    directory_file_path(Dir, js, JsDir),
+    make_directory_path(JsDir),
+    directory_file_path(JsDir, 'generated_program.js', Path),
+    ct_contract_source(javascript, Mode, Src),
+    ct_write_text(Path, Src).
+ct_contract_layout(go, Mode, Dir, go_ctx(Dir, Map)) :-
+    ct_tmp_dir('tmp_ct_contract_go', Dir),
+    ct_contract_map(Map),
+    directory_file_path(Dir, 'main.go', Main),
+    directory_file_path(Dir, 'go.mod', Mod),
+    ct_contract_source(go, Mode, Src),
+    ct_write_text(Main, Src),
+    ct_write_text(Mod, "module uw_go_ct\n\ngo 1.18\n").
+ct_contract_layout(rust, Mode, Dir, rust_ctx(Dir, Map)) :-
+    ct_tmp_dir('tmp_ct_contract_rust', Dir),
+    ct_contract_map(Map),
+    directory_file_path(Dir, src, SrcDir),
+    make_directory_path(SrcDir),
+    directory_file_path(SrcDir, 'main.rs', Main),
+    directory_file_path(Dir, 'Cargo.toml', Cargo),
+    ct_contract_source(rust, Mode, Src),
+    ct_write_text(Main, Src),
+    ct_write_text(Cargo, "[package]\nname = \"uw_contract\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[[bin]]\nname = \"bench\"\npath = \"src/main.rs\"\n").
+
+ct_contract_source(python, crash, "import sys\nsys.exit(1)\n").
+ct_contract_source(python, true, "print(\"A1 = a\")\n").
+ct_contract_source(python, false, "print(\"false.\")\n").
+ct_contract_source(javascript, crash, "process.exit(1);\n").
+ct_contract_source(javascript, trap, "process.stdout.write(\"TRAP\\n\");\nprocess.exit(2);\n").
+ct_contract_source(javascript, true, "process.stdout.write(\"true\\n\");\nprocess.exit(0);\n").
+ct_contract_source(javascript, false, "process.stdout.write(\"false\\n\");\nprocess.exit(1);\n").
+ct_contract_source(go, crash, "package main\nimport \"os\"\nfunc main() { os.Exit(1) }\n").
+ct_contract_source(go, true, "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"true\") }\n").
+ct_contract_source(go, false, "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"false\") }\n").
+ct_contract_source(rust, crash, "fn main() { std::process::exit(1); }\n").
+ct_contract_source(rust, true, "fn main() { println!(\"true\"); }\n").
+ct_contract_source(rust, false, "fn main() { println!(\"false\"); }\n").
+
+ct_write_text(Path, Text) :-
+    setup_call_cleanup(open(Path, write, S, [encoding(utf8)]),
+                       write(S, Text), close(S)).
+
+ct_contract_cleanup :-
+    forall(retract(ct_contract_dir(Dir)), cleanup_dir(Dir)),
+    retractall(ct_xfail(_, ct_run_contract)).
+
 ct_explicit_missing_fails :-
     ct_selection_outcome(ct_missing_probe, fail(Missing)),
     memberchk('__no_such_uw_ct_exe__', Missing),
@@ -1062,6 +1182,36 @@ render_arg(Term, Atom) :- format(atom(Atom), '~w', [Term]).
 bool_of_string(S, B) :-
     string_to_atom(S, A),
     ( A == true -> B = true ; A == false -> B = false ; B = A ).
+
+%% ct_output_lines(+Text, -Lines) is det.
+%  Non-empty trimmed lines. Empty stdout is the empty list.
+ct_output_lines(Text, Lines) :-
+    split_string(Text, "\n", "\r", Raw),
+    convlist(ct_nonempty_line, Raw, Lines).
+
+ct_nonempty_line(Raw, Line) :-
+    normalize_space(string(Line), Raw),
+    Line \== "".
+
+%% Register dump shared by the Python and JavaScript CLIs: `A<n> = <value>`.
+ct_reg_dump_line(Line) :-
+    string_concat("A", Rest, Line),
+    split_string(Rest, " ", "", [Num, "="|_]),
+    number_string(N, Num),
+    integer(N),
+    N >= 1.
+
+%% Go and Rust drivers: exit 0 and exactly `true` or `false`.
+%% Anything else, including empty stdout and a nonzero status, is a crash.
+ct_plain_bool_answer(_Target, _Key, Exit, OutStr, Bool) :-
+    normalize_space(string(Out), OutStr),
+    Exit =:= 0,
+    ( Out == "true" -> Bool = true ; Out == "false" -> Bool = false ), !.
+ct_plain_bool_answer(go, Key, Exit, OutStr, _) :-
+    !,
+    throw(go_run_failed(Key, OutStr, Exit)).
+ct_plain_bool_answer(rust, Key, Exit, OutStr, _) :-
+    throw(rust_run_failed(Key, OutStr, Exit)).
 
 ct_tmp_dir(Prefix, Dir) :-
     get_time(T), Stamp is floor(T * 1000000),
@@ -1434,10 +1584,10 @@ ct_teardown(haskell, haskell_ctx(Dir, Map)) :-
 % 0-arity wrapper per query, generate the project, and run each wrapper.
 % Python is interpreted, so there is NO build step — generation in
 % ct_build is the whole cost, and ct_run is a fast `python3 main.py` per
-% query. The generated main.py prints `A_i = ...` register dumps on
-% success and the literal `false.` on failure (a 0-arity wrapper has no
-% meaningful output registers, so success is detected by the ABSENCE of
-% `false.`). Opt-in via CONFORMANCE_TARGETS=python.
+% query. Contract of the generated main.py: exit 0 and stdout `false.`
+% is failure; exit 0 and one or more `A<n> = ...` register lines (and
+% nothing else) is success. Any other exit status or output, including
+% empty stdout, is a runner crash. Opt-in via CONFORMANCE_TARGETS=python.
 % ============================================================
 
 ct_build(python, Preds, Queries, python_ctx(Dir, Map)) :-
@@ -1451,13 +1601,21 @@ ct_build(python, Preds, Queries, python_ctx(Dir, Map)) :-
 ct_run(python, python_ctx(Dir, Map), K, A, Bool) :-
     memberchk((K-A)-WName, Map),
     format(atom(KeyAtom), '~w/0', [WName]), atom_string(KeyAtom, KeyStr),
-    run_proc_out(python3, ['main.py', KeyStr], Dir, _Exit, OutStr),
-    (   sub_string(OutStr, _, _, _, "false.")
-    ->  Bool = false
-    ;   sub_string(OutStr, _, _, _, "Unknown predicate")
-    ->  Bool = error(unknown_predicate)
-    ;   Bool = true
-    ).
+    run_proc_out(python3, ['main.py', KeyStr], Dir, Exit, OutStr),
+    ct_python_answer(KeyAtom, Exit, OutStr, Bool).
+
+%% Python CLI: both answers exit 0. Failure is exactly `false.`.
+%% Success is only `A<n> = <value>` lines. Empty output is not success.
+ct_python_answer(_Key, Exit, OutStr, Bool) :-
+    ct_output_lines(OutStr, Lines),
+    ct_python_contract(Exit, Lines, Bool), !.
+ct_python_answer(Key, Exit, OutStr, _) :-
+    throw(python_run_failed(Key, OutStr, Exit)).
+
+ct_python_contract(0, ["false."], false) :- !.
+ct_python_contract(0, Lines, true) :-
+    Lines \== [],
+    maplist(ct_reg_dump_line, Lines), !.
 
 ct_teardown(python, python_ctx(Dir, Map)) :-
     cleanup_dir(Dir), abolish_wrappers(Map).
@@ -1469,7 +1627,10 @@ ct_teardown(python, python_ctx(Dir, Map)) :-
 % write_wam_javascript_project/3 emits js/wam_runtime.js + js/generated_program.js.
 % Node is interpreted, so there is NO build step — ct_build is pure generation,
 % ct_run is a fast `node generated_program.js <wrapper>/0` per query. The CLI
-% shim prints true/false and exits 0/1. Opt-in via CONFORMANCE_TARGETS=javascript.
+% shim prints optional `A<n> = ...` lines and then `true` (exit 0) or
+% exactly `false` (exit 1). Any other status or text, including empty
+% stdout, `TRAP`, or exit 2, is a runner crash.
+% Opt-in via CONFORMANCE_TARGETS=javascript.
 % ============================================================
 
 ct_build(javascript, Preds, Queries, javascript_ctx(Dir, Map)) :-
@@ -1485,14 +1646,21 @@ ct_run(javascript, javascript_ctx(Dir, Map), K, A, Bool) :-
     memberchk((K-A)-WName, Map),
     format(atom(KeyAtom), '~w/0', [WName]), atom_string(KeyAtom, KeyStr),
     directory_file_path(Dir, 'js', JsDir),
-    run_proc_out(node, ['generated_program.js', KeyStr], JsDir, _Exit, OutStr),
-    (   sub_string(OutStr, _, _, _, "unknown predicate")
-    ->  Bool = error(unknown_predicate)
-    ;   split_string(OutStr, "\n", " \t\r", Lines0),
-        exclude([L]>>(L == ""), Lines0, Lines),
-        last(Lines, Last),
-        (   Last == "true" ->  Bool = true ;   Bool = false )
-    ).
+    run_proc_out(node, ['generated_program.js', KeyStr], JsDir, Exit, OutStr),
+    ct_javascript_answer(KeyAtom, Exit, OutStr, Bool).
+
+%% JavaScript CLI: `true` is exit 0; `false` is exit 1. Register dumps
+%% may precede `true`. Exit 1 is not a crash when the line is `false`.
+ct_javascript_answer(_Key, Exit, OutStr, Bool) :-
+    ct_output_lines(OutStr, Lines),
+    ct_javascript_contract(Exit, Lines, Bool), !.
+ct_javascript_answer(Key, Exit, OutStr, _) :-
+    throw(javascript_run_failed(Key, OutStr, Exit)).
+
+ct_javascript_contract(0, Lines, true) :-
+    append(Regs, ["true"], Lines),
+    maplist(ct_reg_dump_line, Regs), !.
+ct_javascript_contract(1, ["false"], false) :- !.
 
 ct_teardown(javascript, javascript_ctx(Dir, Map)) :-
     cleanup_dir(Dir), abolish_wrappers(Map).
@@ -1510,8 +1678,10 @@ ct_teardown(javascript, javascript_ctx(Dir, Map)) :-
 % wrapper label in SharedWamLabels, sets vm.PC, and runs vm.Run() — which
 % returns true only when the machine halts (Proceed with CP<=0), false on
 % backtrack exhaustion. Go compiles fast to a single binary, so ct_build
-% does the `go build` and ct_run is a cheap exec per query. Opt-in via
-% CONFORMANCE_TARGETS=go.
+% does the `go build` and ct_run is a cheap exec per query. The driver
+% prints exactly `true` or `false` and exits 0 for both. Any other
+% status or stdout (panic text, empty output, exit 1/2/3) is a runner
+% crash. Opt-in via CONFORMANCE_TARGETS=go.
 % ============================================================
 
 go_runner_driver('package main
@@ -1565,8 +1735,8 @@ ct_run(go, go_ctx(Dir, Map), K, A, Bool) :-
     % process_create(path(AbsPath)) fails to launch a binary under some
     % $TMPDIR layouts, whereas `go` is resolved on PATH and runs the program
     % from its own (warm) build cache. ct_build already gated compilation.
-    run_proc_out(go, ['run', '.', KeyStr], Dir, _Exit, OutStr),
-    normalize_space(string(Out), OutStr), bool_of_string(Out, Bool).
+    run_proc_out(go, ['run', '.', KeyStr], Dir, Exit, OutStr),
+    ct_plain_bool_answer(go, KeyAtom, Exit, OutStr, Bool).
 
 ct_teardown(go, go_ctx(Dir, Map)) :-
     cleanup_dir(Dir), abolish_wrappers(Map).
@@ -1583,7 +1753,9 @@ ct_teardown(go, go_ctx(Dir, Map)) :-
 % `cargo build`, and run each query with `cargo run` (cargo execs the
 % binary from its own target dir, sidestepping the $TMPDIR exec issue the
 % Go adapter hit). The generated crate has no external deps, so --offline
-% needs no network. Opt-in via CONFORMANCE_TARGETS=rust.
+% needs no network. The driver prints exactly `true` or `false` and
+% exits 0 for both (compiler warnings stay on stderr). Any other status
+% or stdout is a runner crash. Opt-in via CONFORMANCE_TARGETS=rust.
 % ============================================================
 
 rust_runner_driver('use std::env;
@@ -1631,8 +1803,8 @@ ct_run(rust, rust_ctx(Dir, Map), K, A, Bool) :-
     memberchk((K-A)-WName, Map),
     format(atom(KeyAtom), '~w/0', [WName]), atom_string(KeyAtom, KeyStr),
     run_proc_out(cargo, ['run', '--offline', '-q', '--bin', bench, '--', KeyStr],
-                 Dir, _Exit, OutStr),
-    normalize_space(string(Out), OutStr), bool_of_string(Out, Bool).
+                 Dir, Exit, OutStr),
+    ct_plain_bool_answer(rust, KeyAtom, Exit, OutStr, Bool).
 
 ct_teardown(rust, rust_ctx(Dir, Map)) :-
     cleanup_dir(Dir), abolish_wrappers(Map).
