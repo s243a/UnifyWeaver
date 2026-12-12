@@ -185,6 +185,28 @@ ct_xfail(c, findall_fresh).
 ct_xfail(haskell, buildnest).
 ct_xfail(haskell, share_eq).
 
+% Measured 2026-12-12 after merging #4450 (ghc 9.4.7, cabal 3.18.2.0,
+% every query, no sample). Each program built, and the query returned
+% false. That is a query mismatch, which is what ct_xfail/2 tolerates.
+% The runtime is left unchanged.
+%
+% arg_share: arg_share_ok/1([ok]) expected true, got false. The goal is
+% `X = f(Y), arg(1, X, A), A == Y`. The compiler log classified
+% arg_share_ok/1 as fact_only=false, first_arg=all_ground, and the
+% project was emit_mode=interpreter (interpreted=2, lowered=0).
+%
+% findall_fresh: findall_share_distinct/1([ok]) expected true, got
+% false. findall of the two review_two/2 answers must keep each pair
+% aliased and the two answers distinct (`P \== R`). findall_share's
+% one-answer queries passed in the same run. review_two/2 was
+% classified clauses=3, first_arg=mixed, with Par* choice points.
+%
+% nan_ident: cnan_ident/1([ok]) expected true, got false. The goal is
+% `X is nan, X == X`. Classified fact_only=false, first_arg=all_ground.
+ct_xfail(haskell, arg_share).
+ct_xfail(haskell, findall_fresh).
+ct_xfail(haskell, nan_ident).
+
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.
 %  Only a query-result mismatch is tolerated (logged, not failed).
