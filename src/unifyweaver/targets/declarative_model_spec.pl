@@ -166,8 +166,7 @@ source_values(_, Mode, _, _) :-
     domain_error(param_mode, Mode).
 
 check_value(Constraint, N, V) :-
-    (   number(V),
-        \+ ( float(V), float_class(V, C), memberchk(C, [nan, infinite]) )
+    (   finite_number(V)
     ->  true
     ;   domain_error(finite_value(N), V)
     ),
@@ -217,8 +216,10 @@ dm_scores(M, Logit, Q, Cs, Ss) :-
 
 one_score(M, Logit, Q, C, S) :-
     findall(S0, call(M:Logit, Q, C, S0), All),
-    (   All = [S], number(S) -> true
+    (   All = [S], finite_number(S) -> true
     ;   All = []  -> domain_error(score_for(Logit, Q), C)
+    ;   All = [S0], number(S0)
+    ->  domain_error(finite_score(Logit, Q, C), S0)
     ;   All = [_] -> domain_error(numeric_score(Logit, Q, C), All)
     ;   domain_error(one_score_per_candidate(Logit, Q, C), All)
     ).
@@ -297,3 +298,9 @@ set_value(Ps0, N, V, Ps) :-
 
 positive_number(_, X) :- number(X), X > 0, !.
 positive_number(What, X) :- domain_error(positive_number(What), X).
+
+%% finite_number(+X) is semidet.
+%  X is a number and not NaN or infinite.
+finite_number(X) :-
+    number(X),
+    \+ ( float(X), float_class(X, C), memberchk(C, [nan, infinite]) ).

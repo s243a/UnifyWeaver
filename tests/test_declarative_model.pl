@@ -100,6 +100,23 @@ test(two_student_scores,
     bare([student_logit(_, _, 1, 0.5), student_logit(_, _, 1, 0.7)], M),
     dm_scores(M, student_logit([w-1.0]), q, [1], _).
 
+test(infinite_teacher_score,
+     [throws(error(domain_error(finite_score(teacher_logit, q, 2), _), _))]) :-
+    X is inf,
+    bare([teacher_logit(_, 1, 0.0), teacher_logit(_, 2, X)], M),
+    dm_scores(M, teacher_logit, q, [1, 2], _).
+
+test(nan_student_score,
+     [throws(error(domain_error(finite_score(student_logit([w-1.0]), q, 1), _), _))]) :-
+    X is nan,
+    bare([student_logit(_, _, 1, X)], M),
+    dm_scores(M, student_logit([w-1.0]), q, [1], _).
+
+test(non_number_score,
+     [throws(error(domain_error(numeric_score(teacher_logit, q, 1), [high]), _))]) :-
+    bare([teacher_logit(_, 1, high)], M),
+    dm_scores(M, teacher_logit, q, [1], _).
+
 % One candidate: both softmaxes are 1, so the KL term and its gradient are
 % 0. The objective is given no L2 term, so the whole loss is 0.
 test(one_candidate_query) :-
@@ -282,6 +299,46 @@ test(student_rule_reaches_generated_code) :-
     dm_torch_compile(Cs, Src),
     has(Src,
         "out = (((self.w_title * log_title) - (torch.log(self.w_content) / 2.0)) + torch.exp((-log_content)))").
+
+% Variable-free scalar math is folded with SWI arithmetic, so the
+% generated code never applies torch.exp/torch.log to a Python float.
+test(scalar_math_folded) :-
+    base_clauses(Cs0),
+    dm_apply_variant(Cs0,
+        [student_rule((student_logit(Ps, Q, C, S) :-
+                          log_title(Q, C, La), log_content(Q, C, Lb),
+                          memberchk(w_title-W1, Ps), memberchk(w_content-W2, Ps),
+                          S is W1 * La + W2 * Lb * exp(1.0) / 2 - log(2.0) + -(1)))],
+        Cs),
+    dm_torch_compile(Cs, Src),
+    \+ has(Src, "torch.exp(1.0"),
+    \+ has(Src, "torch.log(2.0"),
+    E is exp(1.0), L is log(2.0),
+    format(string(Want),
+           "out = ((((self.w_title * log_title) + (((self.w_content * log_content) * ~w) / 2.0)) - ~w) + -1.0)",
+           [E, L]),
+    has(Src, Want).
+
+test(scalar_log_zero_rejected,
+     [throws(error(domain_error(finite_constant, log(0.0)), _))]) :-
+    compile_with((student_logit(_, _, _, _) :- _),
+                 [(student_logit(Ps, Q, C, S) :-
+                      log_title(Q, C, La), memberchk(w_title-W, Ps),
+                      S is W * La + log(0.0))], _).
+
+test(scalar_division_by_zero_rejected,
+     [throws(error(domain_error(finite_constant, 1.0 / 0.0), _))]) :-
+    compile_with((student_logit(_, _, _, _) :- _),
+                 [(student_logit(Ps, Q, C, S) :-
+                      log_title(Q, C, La), memberchk(w_title-W, Ps),
+                      S is W * La * (1.0 / 0.0))], _).
+
+test(scalar_unsupported_op_rejected,
+     [throws(error(domain_error(supported_student_expression, max(1.0, 2.0)), _))]) :-
+    compile_with((student_logit(_, _, _, _) :- _),
+                 [(student_logit(Ps, Q, C, S) :-
+                      log_title(Q, C, La), memberchk(w_title-W, Ps),
+                      S is W * La + max(1.0, 2.0))], _).
 
 test(unsupported_student_goal,
      [throws(error(domain_error(supported_student_goal, other(_, _, _)), _))]) :-

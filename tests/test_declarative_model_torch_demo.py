@@ -38,7 +38,7 @@ class DeclarativeModelTorchDemo(unittest.TestCase):
             summary = demo.run(seed, work)
         failed = [c for c in summary["checks"] if not c["ok"]]
         self.assertEqual(failed, [], "failed checks: %r" % failed)
-        self.assertEqual(len(summary["checks"]), 14)
+        self.assertEqual(len(summary["checks"]), 15)
 
     def test_seed_7(self):
         self.run_seed(7)

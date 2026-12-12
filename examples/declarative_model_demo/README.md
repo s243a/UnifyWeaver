@@ -43,7 +43,7 @@ At seed 7 there are 24 queries, each with 15 candidate folders, so 360 pairs.
 | Check | Result |
 |---|---|
 | The generated module and the exported data carry the same spec hash | pass |
-| Student logits vs. SWI, all 360 pairs | max abs error 0 |
+| Student logits vs. SWI, all 360 pairs (the reference rejects any score that isn't a finite number) | max abs error 0 |
 | Teacher tensor vs. tree distance recomputed in Python from the parent array | exact |
 | Loss vs. SWI at the starting values | 0.6969361286732926 on both sides |
 | Autograd vs. SWI central difference (h = 1e-6) | errors 9.9e-11 and 6.5e-12 |
@@ -53,8 +53,9 @@ At seed 7 there are 24 queries, each with 15 candidate folders, so 360 pairs.
 | Run with one fitted fact deleted | load fails: `w_content` does not exist |
 | Only the declared temperature changed to 0.5, then regenerated | loss 0.6969 → 1.4860; matches SWI |
 | Only the student rule changed (`… + W2 * exp(Lb)`), then regenerated | 360 of 360 logits change; they match SWI to 5.6e-17 |
+| Student rule with variable-free scalar math (`exp(1.0)`, `log(2.0)`) | folded to constants, no `torch.exp(1.0)` in the code; matches SWI exactly |
 
-Seeds 1 and 42 also pass all 14 checks.
+Seeds 1 and 42 also pass all 15 checks.
 
 **Mutation check.** I made the generator hard-code the temperature, and
 separately hard-code the student formula. In each case exactly one check
@@ -62,11 +63,12 @@ failed: the temperature check, then the student-rule check. Everything
 else still passed. That is what tells a generator that reads the spec
 apart from one that copies the base equation.
 
-`tests/test_declarative_model.pl` has 40 Prolog tests:
+`tests/test_declarative_model.pl` has 47 Prolog tests:
 - **The candidate contract:**
   - no candidate list, and two candidate lists;
   - an empty list, and a duplicate ID;
   - a missing score, and two scores, for both the student and the teacher;
+  - a score that is infinite, NaN or not a number;
   - a one-candidate query, whose loss and finite-difference gradient are both 0.
 - **Parameter loading:**
   - a deleted fitted fact, and two values for one parameter;
@@ -81,7 +83,8 @@ apart from one that copies the base equation.
   - two student clauses;
   - an unsupported objective;
   - a missing init, and a negative init;
-  - a parameter name that isn't a valid identifier.
+  - a parameter name that isn't a valid identifier;
+  - variable-free scalar math that can't be folded to a finite constant (`log(0.0)`, `1.0 / 0.0`) or uses an unsupported operation.
 
 ## What the generator accepts
 
@@ -89,7 +92,7 @@ This is the first slice only:
 - **Student rule:** exactly one `student_logit(Ps, Q, C, S)` clause. Its body may contain only:
   - calls to declared `frozen_expert/1` predicates;
   - `memberchk(Name-W, Ps)` for declared parameters;
-  - a final `S is Expr`, where `Expr` uses `+ - * /`, unary minus, `exp`, `log`, numbers, and variables bound earlier in the body.
+  - a final `S is Expr`, where `Expr` uses `+ - * /`, unary minus, `exp`, `log`, numbers, and variables bound earlier in the body. Parts with no variables are folded to constants with SWI arithmetic, so they're evaluated exactly as the reference evaluates them.
 - **Objective:** only `kl(teacher_logit, student_logit, temperature(T), reduction(mean_over_queries)) + l2(Lambda, Names)`.
 - **Candidates:** each query has the same number of them (a fixed K).
 

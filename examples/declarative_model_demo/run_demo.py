@@ -21,7 +21,9 @@ tensor exported by SWI-Prolog, and checks it against the SWI reference:
   * changing only the declared temperature changes the generated loss,
     which still matches SWI;
   * changing the student rule changes the generated logits, which still
-    match SWI.
+    match SWI;
+  * variable-free scalar math in the student rule (exp(1.0), log(2.0))
+    is folded to constants, and the generated code still matches SWI.
 
 Usage: python3 run_demo.py [--seed N] [--workdir DIR] [--json OUT]
 Needs swipl and torch. Exit status 1 if any check fails.
@@ -217,6 +219,19 @@ def run(seed=7, workdir=None):
             changed == B * K and e <= TOL
             and abs(loss_s - d_s["reference"]["loss"]) <= TOL,
             changed=changed, of=B * K, max_abs_err=e)
+
+    # --- variable-free scalar math in the student rule ---------------------
+    m_c, d_c = generate("student_const", seed, work / "student_const")
+    src = (work / "student_const" / "model.py").read_text()
+    f_c, t_c = tensors(torch, m_c, d_c)
+    s_c = m_c.Student().double()
+    l_c = s_c(**f_c).detach()
+    e = max_err(torch, l_c, d_c["reference"]["student_logits"])
+    loss_c = float(m_c.loss_fn(s_c, l_c, t_c).detach())
+    rep.add("scalar math folded to constants: runs and matches SWI",
+            "torch.exp(1.0" not in src and "torch.log(2.0" not in src
+            and e <= TOL and abs(loss_c - d_c["reference"]["loss"]) <= TOL,
+            max_abs_err=e)
 
     summary = {"seed": seed, "queries": B, "candidates": K,
                "workdir": str(work), "ok": rep.ok, "checks": rep.checks}

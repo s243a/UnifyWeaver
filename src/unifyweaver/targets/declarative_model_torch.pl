@@ -24,7 +24,9 @@
 %       Expert(Q, C, X), ...          Expert declared frozen_expert/1
 %       memberchk(Name-W, Ps), ...    Name declared param/2
 %       S is Expr.                    + - * / unary -, exp/1, log/1,
-%                                     numbers and the variables above
+%                                     numbers and the variables above;
+%                                     variable-free parts are folded to
+%                                     constants
 
 :- module(declarative_model_torch, [
     dm_torch_compile/2,   % +Clauses, -PythonSource (string)
@@ -159,6 +161,22 @@ translate(E, Env, Py) :-
     ->  Py = P
     ;   domain_error(student_expression_variable_bound_by_goal, E)
     ).
+% A subexpression with no variables is folded to a constant here, with
+% SWI arithmetic (the reference evaluates the same subexpression the same
+% way). So exp(1.0) is emitted as 2.718281828459045, never as
+% torch.exp(1.0), which needs a tensor. A constant that is not finite, or
+% can't be evaluated (log(0.0)), is rejected.
+translate(E, _, Py) :-
+    compound(E), ground(E), !,
+    (   constant_expr(E) -> true
+    ;   domain_error(supported_student_expression, E)
+    ),
+    (   catch(V is E, _, fail), finite_number(V)
+    ->  true
+    ;   domain_error(finite_constant, E)
+    ),
+    F is float(V),
+    format(atom(Py), '~w', [F]).
 translate(E, _, Py) :-
     number(E), !,
     (   finite_number(E) -> true
@@ -178,6 +196,15 @@ translate(log(A), Env, Py) :- !,
     translate(A, Env, PA), format(atom(Py), 'torch.log(~w)', [PA]).
 translate(E, _, _) :-
     domain_error(supported_student_expression, E).
+
+constant_expr(E) :- number(E), !.
+constant_expr(A + B) :- !, constant_expr(A), constant_expr(B).
+constant_expr(A - B) :- !, constant_expr(A), constant_expr(B).
+constant_expr(A * B) :- !, constant_expr(A), constant_expr(B).
+constant_expr(A / B) :- !, constant_expr(A), constant_expr(B).
+constant_expr(-A) :- !, constant_expr(A).
+constant_expr(exp(A)) :- !, constant_expr(A).
+constant_expr(log(A)) :- constant_expr(A).
 
 bin(A, Op, B, Env, Py) :-
     translate(A, Env, PA),

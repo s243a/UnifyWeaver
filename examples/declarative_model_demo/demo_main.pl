@@ -11,8 +11,9 @@
 %       fitted/3 facts are in the file FITTED; "-" for none) and writes
 %       the SWI student logits and loss for those values.
 %
-% VARIANT is base, tau_half (temperature(0.5)) or student_alt (a changed
-% student rule). Any error exits with status 1.
+% VARIANT is base, tau_half (temperature(0.5)), student_alt (a changed
+% student rule) or student_const (a student rule with variable-free scalar
+% math). Any error exits with status 1.
 
 :- use_module(library(main)).
 :- use_module(library(http/json)).
@@ -37,6 +38,15 @@ variant(student_alt,
                            memberchk(w_title-W1, Ps),
                            memberchk(w_content-W2, Ps),
                            S is W1 * La + W2 * exp(Lb))) ]).
+% Variable-free scalar math in the student rule: the generator folds it to
+% constants (it must not emit torch.exp(1.0), which needs a tensor).
+variant(student_const,
+        [ student_rule((student_logit(Ps, Q, C, S) :-
+                           log_title(Q, C, La),
+                           log_content(Q, C, Lb),
+                           memberchk(w_title-W1, Ps),
+                           memberchk(w_content-W2, Ps),
+                           S is W1 * La + W2 * Lb * exp(1.0) / 2 - log(2.0))) ]).
 
 :- prolog_load_context(directory, Dir), assertz(demo_dir(Dir)).
 
