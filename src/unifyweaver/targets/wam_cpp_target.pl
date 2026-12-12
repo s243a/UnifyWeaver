@@ -488,9 +488,17 @@ emit_setup_function(Predicates, Options, SetupCpp) :-
                '    vm.labels["~w"] = ~w;', [NameStr, PC])
     ), LabelLines),
     atomic_list_concat(LabelLines, '\n', LabelBody),
+    % Every flat instruction must become one push_back. A failed
+    % translation used to be dropped by findall, which shifted every
+    % later label PC (the arg/3 hang). Throw instead, naming the
+    % instruction.
     findall(InstrLine, (
         member(I, FlatInstrs),
-        instr_to_setup_line(I, Labels, InstrLine)
+        (   instr_to_setup_line(I, Labels, InstrLine)
+        ->  true
+        ;   throw(error(cpp_wam_untranslated_instruction(I),
+                        emit_setup_function/3))
+        )
     ), InstrLines),
     atomic_list_concat(InstrLines, '\n', InstrBody),
     % cpp_fact_sources LMDB load calls -- one per source, appended
@@ -2344,6 +2352,10 @@ flatten_blocks([Items|Rest], All) :-
 %% instr_to_setup_line(+Instr, +Labels, -Line)
 %  Emit a single `vm.instrs.push_back(Instruction::...);` line. Label
 %  references inside try_me_else / retry_me_else / jump are looked up.
+%  An instruction with no clause here and no
+%  wam_instruction_to_cpp_literal_det/3 clause throws
+%  cpp_wam_untranslated_instruction(Instr) rather than failing. Failure
+%  would let emit_setup_function/3's findall skip the slot.
 instr_to_setup_line(try_me_else(L), Labels, Line) :- !,
     label_resolve(L, Labels, PC),
     format(atom(Line),
@@ -2459,8 +2471,11 @@ instr_to_setup_line(current_pred_next, _Labels, Line) :- !,
 instr_to_setup_line(foreign_next_clause, _Labels, Line) :- !,
     Line = '    vm.instrs.push_back(Instruction::ForeignNextClause());'.
 instr_to_setup_line(Instr, _Labels, Line) :-
-    wam_instruction_to_cpp_literal(Instr, Lit),
-    format(atom(Line), '    vm.instrs.push_back(~w);', [Lit]).
+    (   wam_instruction_to_cpp_literal(Instr, Lit)
+    ->  format(atom(Line), '    vm.instrs.push_back(~w);', [Lit])
+    ;   throw(error(cpp_wam_untranslated_instruction(Instr),
+                    instr_to_setup_line/3))
+    ).
 
 label_resolve(L, Labels, PC) :-
     to_string(L, LS),
