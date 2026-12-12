@@ -468,6 +468,13 @@ The cost reasoning and open ideas also live in the Notion page
   - Most directions are pinned down only by small variations.
   - Procrustes even picked the wrong determinant (a reflection) in 2 of 3
     seeds at 400 queries, 1 of 3 at 3,000, and none at 20,000.
+  - A control fitted each sign and compared them on validation. The two
+    signs differ by at most 0.006 hits@1, and validation picks the
+    teacher's sign in only 6 of 9 fits.
+  - So the sign is a symptom of the weak constraint, not the cause of the
+    gap.
+  - A fine-tuner of the form `W₀ · expm(A − Aᵀ)` can never change the
+    sign it starts from.
 - **How this fits "Effective Dimensionality" above:**
   - Directions the data doesn't support are not identified.
   - But there they carried real signal, so dropping them (rank 96 of 128)
