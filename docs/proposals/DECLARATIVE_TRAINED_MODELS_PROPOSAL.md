@@ -35,8 +35,7 @@ teacher.
 
 - Training only changes parameter values. It never changes the shape of a
   rule. A trained model is therefore still a readable Prolog program: the
-  same rules, with fitted values (§4, "Starting values and fitted
-  values").
+  same rules, with fitted values (§4, "Loading parameter values").
 - The teacher can use the known true folder, and that never leaks into
   inference. This is the "who knows what" split from the expected-distance
   proposal: only the teacher side ever sees the true folder.
@@ -51,17 +50,32 @@ that for free:
   disappears.
 
 So the first version does not compile arbitrary `findall`. It compiles
-**one score per candidate**, under this contract:
+**one candidate list per query and one score per candidate**, under this
+contract:
 
-1. `candidates(Q, Cs)` gives, for each query, a **nonempty, ordered list
-   of unique candidate IDs**. The order fixes the tensor columns.
-2. For every `C` in `Cs`, `student_logit(Q, C, S)` and
-   `teacher_logit(Q, C, T)` each succeed **exactly once**.
-3. Anything else is rejected with an error, not repaired: an empty list,
-   a duplicate ID, a missing score, or more than one score for a
-   candidate.
+1. `candidates(Q, Cs)` has **exactly one answer** for each query. A second
+   answer would be a second set of columns, and no answer would drop the
+   query from the batch.
+2. That answer is a **nonempty, ordered list of unique candidate IDs**. The
+   order fixes the tensor columns.
+3. For every `C` in `Cs`, `student_logit(Ps, Q, C, S)` and
+   `teacher_logit(Q, C, T)` each succeed **exactly once**. `Ps` holds the
+   loaded parameter values (§4).
+4. Anything else is rejected with an error, not repaired: no candidate
+   list, two candidate lists, an empty list, a duplicate ID, a missing
+   score, or more than one score for a candidate.
 
 ```prolog
+% candidate_list(Q, Cs): candidates/2 has exactly one answer for Q, and
+% that answer passes check_candidates/2.
+candidate_list(Q, Cs) :-
+    findall(Cs0, candidates(Q, Cs0), All),
+    (   All = [Cs] -> true
+    ;   All = []   -> existence_error(candidate_list, Q)
+    ;   domain_error(one_candidate_list(Q), All)
+    ),
+    check_candidates(Q, Cs).
+
 % check_candidates(Q, Cs): Cs is nonempty and has no duplicate IDs.
 check_candidates(Q, Cs) :-
     (   Cs == [] -> domain_error(nonempty_candidates, Q) ; true ),
@@ -85,6 +99,8 @@ one_score(Logit, Q, C, S) :-
 ```
 
 **Tests the first implementation must include:**
+- a query with no candidate list is rejected;
+- a query with two candidate lists is rejected;
 - a duplicate candidate ID is rejected;
 - an empty candidate list is rejected;
 - a candidate with no student score is rejected, and likewise for the
@@ -124,8 +140,9 @@ init(w_title,   1.0).
 init(w_content, 1.0).
 
 % --- Candidates -------------------------------------------------------
-% Every folder, in ID order: a nonempty, ordered list of unique IDs.
-candidates(_Q, Cs) :- findall(C, folder(C), Cs).
+% One answer per query (query/1 lists every query): all folders, in ID
+% order.
+candidates(Q, Cs) :- query(Q), findall(C, folder(C), Cs).
 
 % --- Expert 1: query vs. the folder's title embedding -----------------
 % Cosine mapped into (0, 1] and logged, so a product of experts becomes
@@ -146,11 +163,12 @@ log_content(Q, C, L) :-
 % --- The student's score: a weighted AND of the two experts -----------
 % A weighted AND is a product of experts, a^w1 · b^w2.
 % In log space that is  S = w1 · log a + w2 · log b.
-student_logit(Q, C, S) :-
+% Ps is the list of loaded parameter values, Name-Value (§4).
+student_logit(Ps, Q, C, S) :-
     log_title(Q, C, La),
     log_content(Q, C, Lb),
-    value(w_title, W1),        % current value of each strength
-    value(w_content, W2),
+    memberchk(w_title-W1, Ps),
+    memberchk(w_content-W2, Ps),
     S is W1 * La + W2 * Lb.
 ```
 
@@ -215,8 +233,9 @@ objective(
 
 ### Explicit form, the reference
 
-It uses the same temperature convention, reduction and regularizer as the
-short form, and the candidate contract of §2.
+It reads the temperature, reduction and regularizer **from the declared
+`objective/1` term** rather than restating them, so the two forms can't
+drift apart. It uses the candidate contract of §2.
 
 ```prolog
 % log_softmax(Ss, Tau, LogPs): log p over one query's candidates, with
@@ -226,27 +245,30 @@ log_softmax(Ss, Tau, LogPs) :-
     logsumexp(Xs, Z),                         % log Σ exp(X)
     maplist([X, LP]>>(LP is X - Z), Xs, LogPs).
 
-% query_kl(Q, Tau, KL): KL(teacher || student) for one query, summed over
-% its candidates:  Σ_C p_T(C) · (log p_T(C) − log p_S(C)).
-query_kl(Q, Tau, KL) :-
-    candidates(Q, Cs),
-    check_candidates(Q, Cs),                  % the §2 contract
+% query_kl(Ps, Q, Tau, KL): KL(teacher || student) for one query, summed
+% over its candidates:  Σ_C p_T(C) · (log p_T(C) − log p_S(C)).
+query_kl(Ps, Q, Tau, KL) :-
+    candidate_list(Q, Cs),                    % the §2 contract
     scores(teacher_logit, Q, Cs, Ts),
-    scores(student_logit, Q, Cs, Ss),
+    scores(student_logit(Ps), Q, Cs, Ss),
     log_softmax(Ts, Tau, LT),
     log_softmax(Ss, Tau, LS),
     foldl([A, B, K0, K]>>(K is K0 + exp(A) * (A - B)), LT, LS, 0, KL).
 
-% loss(L): the per-query KL averaged over the training queries, plus
-% lambda times the sum of squared strengths.
-loss(L) :-
-    Tau = 1.0, Lambda = 0.01,
-    findall(K, ( train_query(Q), query_kl(Q, Tau, K) ), Ks),
+% loss(Ps, L): the per-query KL averaged over the training queries, plus
+% lambda times the sum of squared strengths. Tau, Lambda and the
+% penalised names all come from the declared objective.
+loss(Ps, L) :-
+    objective( kl(teacher_logit, student_logit,
+                  temperature(Tau),
+                  reduction(mean_over_queries))
+             + l2(Lambda, Names) ),
+    findall(K, ( train_query(Q), query_kl(Ps, Q, Tau, K) ), Ks),
     length(Ks, NQ),
     sum_list(Ks, Sum),
     Data is Sum / NQ,
-    foldl([P, A0, A]>>( value(P, V), A is A0 + V * V ),
-          [w_title, w_content], 0, Penalty),
+    foldl([N, A0, A]>>( memberchk(N-V, Ps), A is A0 + V * V ),
+          Names, 0, Penalty),
     L is Data + Lambda * Penalty.
 ```
 
@@ -284,7 +306,7 @@ They are different objectives, not two forms of one. The spec should say
 which one it means. Squared error between logits and ranking losses are
 further alternatives, with the same interface.
 
-### Starting values and fitted values
+### Loading parameter values
 
 `init/2` holds the starting values and is never overwritten. Training
 writes **fitted values** as separate facts, tagged with the run that
@@ -294,16 +316,64 @@ produced them:
 % fitted(Name, Value, Run): the value training produced in run Run.
 fitted(w_title,   1.37, run(demo_001)).
 fitted(w_content, 0.62, run(demo_001)).
-
-% value(Name, V): the fitted value for the active run, else the starting
-% value. Changing the active run never edits init/2, so the original run
-% can always be reproduced from the same file.
-value(Name, V) :-
-    active_run(Run),
-    (   fitted(Name, V0, Run) -> V = V0 ; init(Name, V) ).
 ```
 
-(The numbers above are placeholders, not results.)
+(The numbers are placeholders, not results.)
+
+Which values a model uses is an **explicit mode**, never a fallback:
+- `init` loads the starting values;
+- `run(R)` loads the values fitted in run `R`.
+
+A named run must supply **exactly one finite, constraint-valid value for
+every declared parameter**, or the load fails. It never fills a gap from
+`init/2`: a model with a fitted title weight and a starting contents
+weight would be one that no training run produced.
+
+```prolog
+% load_params(Mode, Ps): Ps is Name-Value for every declared parameter,
+% all from the one source Mode names. There is no default mode.
+load_params(Mode, Ps) :-
+    findall(N, param(N, _), Names),
+    maplist(load_param(Mode), Names, Ps).
+
+load_param(Mode, N, N-V) :-
+    param(N, Constraint),
+    source_values(Mode, N, Vs),
+    (   Vs = [V] -> true
+    ;   Vs = []  -> existence_error(param_value(Mode), N)
+    ;   domain_error(one_value_per_param(Mode, N), Vs)
+    ),
+    check_value(Constraint, N, V).
+
+source_values(init,   N, Vs) :- !, findall(V, init(N, V), Vs).
+source_values(run(R), N, Vs) :- !, findall(V, fitted(N, V, run(R)), Vs).
+source_values(Mode,   _, _)  :- domain_error(param_mode, Mode).
+
+% check_value(Constraint, N, V): V is a finite number that meets the
+% declared constraint.
+check_value(Constraint, N, V) :-
+    (   number(V),
+        \+ ( float(V), float_class(V, C), memberchk(C, [nan, infinite]) )
+    ->  true
+    ;   domain_error(finite_value(N), V)
+    ),
+    (   Constraint == nonneg, V < 0
+    ->  domain_error(nonneg(N), V)
+    ;   true
+    ).
+```
+
+The loaded list `Ps` is passed explicitly to `student_logit/4` and
+`loss/2`, so no global state decides which values are in use.
+
+**Tests the first implementation must include:**
+- deleting one fitted fact of a run makes loading that run fail;
+- two fitted values for one parameter in one run make loading fail;
+- a non-finite fitted value (NaN or infinity) makes loading fail;
+- a negative fitted value for a `nonneg` parameter makes loading fail;
+- an unknown run, or a mode other than `init` and `run(R)`, makes loading
+  fail;
+- loading `init` gives the same values whatever fitted facts exist.
 
 ## 5. Mapping to PyTorch
 
@@ -312,18 +382,22 @@ value(Name, V) :-
 | `param(N, nonneg)` with `init(N, V)` | an `nn.Parameter` initialised from `V`, clamped to `≥ 0` after each optimizer step (or a softplus reparameterization; open question 1) |
 | `param(N, signed)` | an unconstrained `nn.Parameter` |
 | frozen experts (`log_title/3`, `log_content/3`) | precomputed input tensors `[B, K]` |
-| student rules (`student_logit/3`) | `forward()`, returning logits `[B, K]` |
-| `candidates(Q, Cs)` under the §2 contract | the candidate dimension `K`, with column order taken from `Cs` |
+| student rules (`student_logit/4`) | `forward()`, returning logits `[B, K]` |
+| `candidate_list(Q, Cs)` under the §2 contract | the candidate dimension `K`, with column order taken from `Cs` |
 | `train_query(Q)` with the mean over queries | the batch dimension `B`, then `.mean()` |
 | `logsumexp/2` | `torch.logsumexp(…, dim=-1)` |
 | `teacher_logit/3` | a target tensor `[B, K]`, computed before training and never inside `forward()` |
 | `allowed(Q, C)` (later) | a Boolean mask `[B, K]` applied before the softmax, with masked terms dropped from the loss |
-| `objective(…)` | the loss function and the training loop |
+| `objective(…)` | the loss function and the training loop, generated from the term: `temperature(τ)` and `l2(λ, Names)` become the generated constants |
 | `l2(λ, Ps)` | `λ · Σ p²`, added explicitly so it matches the reference exactly |
-| `fitted/3` | written back after training, tagged with the run |
+| `load_params(init, Ps)` | the starting values of the `nn.Parameter`s |
+| `fitted/3` | written back after training, tagged with the run, then loaded with `load_params(run(R), Ps)` |
 
 An illustration of the code the example could compile to (not
-implemented):
+implemented). In the demo this code is **generated from the declared
+spec**, not written by hand: the constants `0.01` and `1.0` below come from
+the `objective/1` term, and the parameters and their starting values from
+`param/2` and `init/2`.
 
 ```python
 class Student(nn.Module):
@@ -335,7 +409,8 @@ class Student(nn.Module):
     def forward(self, log_title, log_content):     # each [B, K], frozen
         return self.w_title * log_title + self.w_content * log_content
 
-def loss_fn(student_logits, teacher_logits, params, lam=0.01, tau=1.0):
+def loss_fn(student_logits, teacher_logits, params):
+    tau, lam = 1.0, 0.01          # from temperature(1.0), l2(0.01, …)
     log_ps = F.log_softmax(student_logits / tau, dim=-1)
     log_pt = F.log_softmax(teacher_logits / tau, dim=-1)  # finite in slice 1
     kl = (log_pt.exp() * (log_pt - log_ps)).sum(-1)       # Σ over candidates
@@ -388,7 +463,7 @@ The caveats of §8 in the expected-distance proposal apply unchanged:
     tensor is built by that kind of lowering and is checked against the
     Prolog teacher on every (query, candidate) pair.
   - The compiled student is checked the same way at fixed parameter
-    values: every logit of `forward()` against Prolog's `student_logit/3`,
+    values: every logit of `forward()` against Prolog's `student_logit/4`,
     both before and after training.
 - **Where the existing follow-ups fit:**
   - *Fuzzy experts* (expected-distance proposal, §8): they are the student
@@ -422,6 +497,12 @@ The demo proves the part that matters before anything larger: that a
 declared spec compiles to a model whose numbers, gradient and trained
 values agree with Prolog.
 
+The PyTorch side must be **lowered from the declared Prolog spec**: the
+student rules, the `param/2` and `init/2` facts, and the `objective/1`
+term. A hand-written PyTorch version of the same equation would agree
+with SWI just as well, and would prove nothing about the compiler. The
+temperature check in step 3 is there to tell the two apart.
+
 1. **Data:** a seeded synthetic forest (#4446's generator). Each folder
    gets two distinct, frozen feature vectors: a "title" view and a
    "contents" view, from the same latent position plus independent noise.
@@ -435,13 +516,22 @@ values agree with Prolog.
    - the scalar loss, compiled vs. SWI;
    - one gradient component, autograd vs. a central finite difference of
      the SWI loss;
-   - the §2 contract tests.
+   - **temperature:** change `temperature(1.0)` to `temperature(0.5)` in
+     the declared objective and regenerate. The generated loss must change,
+     and must still match SWI at the new temperature. Nothing outside the
+     spec is edited;
+   - the §2 contract tests and the §4 loading tests, including deleting
+     one fitted fact and confirming that loading that run fails.
 4. **One training step** that lowers the declared loss, as computed by
    SWI.
-5. **Round trip:** write the fitted strengths as `fitted/3` facts, reload
-   them into SWI under the new run, and recheck logit and loss parity. The
-   `init/2` facts stay unchanged, and rerunning with the original run
-   reproduces the starting loss.
+5. **Round trip:** write the fitted strengths as `fitted/3` facts, load
+   them in SWI with `load_params(run(R), Ps)`, and recheck logit and loss
+   parity. The `init/2` facts stay unchanged, and `load_params(init, Ps)`
+   still reproduces the starting loss.
+
+The demo stays this small: two frozen experts, two trainable strengths,
+one optimizer step, and the round trip. No learned projection, new CI job
+or private data.
 
 Only after that: a learned projection, masks and padding, one-hot
 targets, private data, or a second backend. No new CI jobs, and no change
@@ -449,15 +539,19 @@ to `category_ancestor/4`.
 
 ## Check of the example
 
-The §2–4 clauses were run in SWI-Prolog with small helper definitions
+The §2–4 clauses were run in SWI-Prolog 9 with small helper definitions
 (`cosine/3`, `clip_log/2`, `logsumexp/2`, and `tree_dist/3` written as the
 counting spec). The toy data had three folders (a root and two children),
 each with distinct 2-d title and contents vectors, and two training
 queries.
 
-- The contract rejected a duplicate ID, an empty list, a missing score and
-  a double score.
-- The loss at the starting values was 0.130.
+- The contract rejected a duplicate ID, an empty list, a missing score,
+  a double score, a query with no candidate list and a query with two.
+- Loading rejected a run with one fitted fact deleted, a doubled value, a
+  NaN, a negative `nonneg` value, an unknown run and an unknown mode.
+  Loading `init` still worked.
+- The loss at the starting values was 0.130 at `temperature(1.0)`.
+  Changing only the declared term to `temperature(0.5)` gave 0.286.
 - The central-difference derivative with respect to `w_title` was −0.041.
   One small step against it lowered the loss to 0.129.
 
