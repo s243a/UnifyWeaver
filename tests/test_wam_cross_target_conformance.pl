@@ -152,9 +152,15 @@ ct_xfail(python, arg_share).
 ct_xfail(c, arg_share, build_error(unsupported_instruction(arg))).
 % Rust reports unmodelled_instruction and the query is false.
 ct_xfail(rust, arg_share).
+% wat: literal `arg N, Src, Dest` has no parser clause. The build
+% throws unsupported_instruction_tokens([arg|_]). Only that opcode
+% is an expected failure.
+ct_xfail(wat, arg_share, build_error(unsupported_instruction(arg))).
 % findall_share: the collected V-V pair does not satisfy A == B,
 % and the alias-group pair does not either.
 ct_xfail(c, findall_share).
+% wat: findall_share_ok(ok) and findall_share_alias(ok) are both false.
+ct_xfail(wat, findall_share).
 % python: two different findall answers come back as the same variable.
 ct_xfail(python, findall_fresh).
 % javascript: two different findall answers come back as the same variable.
@@ -165,6 +171,16 @@ ct_xfail(go, findall_fresh).
 ct_xfail(rust, findall_fresh).
 % c: two different findall answers come back as the same variable.
 ct_xfail(c, findall_fresh).
+% wat: findall_share_distinct(ok) is false.
+ct_xfail(wat, findall_fresh).
+% wat: ctail([tk(a)], a, []) is false. The other nested queries match.
+ct_xfail(wat, nested).
+% wat: both cbuild_chk queries are false.
+ct_xfail(wat, buildnest).
+% wat: crepeat(a) is false. csame/2 still matches.
+ct_xfail(wat, repeatvar).
+% wat: share_hd_read(yes) is false. The ground `no` queries still match.
+ct_xfail(wat, sharevar).
 
 % Haskell, measured 2026-12-07 (ghc 9.4.7, every query, no sample).
 % The runtime is left unchanged.
@@ -554,6 +570,8 @@ ct_xfail(javascript, nan_ident).
 ct_xfail(go, nan_ident).
 ct_xfail(rust, nan_ident).
 ct_xfail(c, nan_ident).
+% wat: cnan_ident(ok) is false (`X is nan, X == X`).
+ct_xfail(wat, nan_ident).
 
 % ============================================================
 % Toolchain probes
@@ -784,10 +802,12 @@ test(default_run_skips_missing_toolchain, [cleanup(ct_clear_missing_probe_defaul
 :- end_tests(wam_cross_target_xfail_policy).
 
 % ============================================================
-% Real-adapter exit status. Each case launches python3, node, go, or
-% cargo through ct_run/5. A child that exits nonzero and prints nothing
-% must be a runner crash even when the expected answer is true and the
-% pair is an xfail. Contract true/false children must still pass.
+% Real-adapter exit status. Each case launches python3, node, go,
+% cargo, or the WAT node harness through ct_run/5. A child that exits
+% nonzero and prints nothing must be a runner crash even when the
+% expected answer is true and the pair is an xfail. WAT `TRAP` / `ERR`
+% text is a crash too, not a true/false answer. Contract true/false
+% children must still pass.
 % ============================================================
 
 :- begin_tests(wam_cross_target_run_contract).
@@ -821,6 +841,15 @@ test(rust_true_control, [condition(exe_on_path(cargo)), cleanup(ct_contract_clea
     ct_contract_passes(rust, true, true).
 test(rust_false_control, [condition(exe_on_path(cargo)), cleanup(ct_contract_cleanup)]) :-
     ct_contract_passes(rust, false, false).
+
+test(wat_silent_nonzero_is_crash, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(wat, crash, true).
+test(wat_trap_is_crash, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(wat, trap, false).
+test(wat_true_control, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(wat, true, true).
+test(wat_false_control, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(wat, false, false).
 
 :- end_tests(wam_cross_target_run_contract).
 
@@ -878,6 +907,14 @@ ct_contract_layout(rust, Mode, Dir, rust_ctx(Dir, Map)) :-
     ct_contract_source(rust, Mode, Src),
     ct_write_text(Main, Src),
     ct_write_text(Cargo, "[package]\nname = \"uw_contract\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[[bin]]\nname = \"bench\"\npath = \"src/main.rs\"\n").
+ct_contract_layout(wat, Mode, Dir, wat_ctx(Dir, HarnessJs, WasmFile, Map)) :-
+    ct_tmp_dir('tmp_ct_contract_wat', Dir),
+    ct_contract_map(Map),
+    directory_file_path(Dir, 'harness.js', HarnessJs),
+    directory_file_path(Dir, 'prog.wasm', WasmFile),
+    ct_contract_source(wat, Mode, Src),
+    ct_write_text(HarnessJs, Src),
+    ct_write_text(WasmFile, "").
 
 ct_contract_source(python, crash, "import sys\nsys.exit(1)\n").
 ct_contract_source(python, true, "print(\"A1 = a\")\n").
@@ -892,6 +929,10 @@ ct_contract_source(go, false, "package main\nimport \"fmt\"\nfunc main() { fmt.P
 ct_contract_source(rust, crash, "fn main() { std::process::exit(1); }\n").
 ct_contract_source(rust, true, "fn main() { println!(\"true\"); }\n").
 ct_contract_source(rust, false, "fn main() { println!(\"false\"); }\n").
+ct_contract_source(wat, crash, "process.exit(1);\n").
+ct_contract_source(wat, trap, "process.stdout.write(\"TRAP\\n\");\nprocess.exit(2);\n").
+ct_contract_source(wat, true, "process.stdout.write(\"1\\n\");\nprocess.exit(0);\n").
+ct_contract_source(wat, false, "process.stdout.write(\"0\\n\");\nprocess.exit(0);\n").
 
 ct_write_text(Path, Text) :-
     setup_call_cleanup(open(Path, write, S, [encoding(utf8)]),
@@ -1543,6 +1584,12 @@ classic_elixir_driver(P) :- classic_elixir_driver_fact(P).
 
 % ============================================================
 % Adapter: WAT  (0-arity wrapper -> wasm export <wname>_0 -> 1/0)
+%
+% The node harness prints `1` or `0` and exits 0 for both answers.
+% `ERR` (missing export, exit 1), `TRAP` (instantiate or trap, exit 2),
+% empty stdout, and any other status are runner crashes. Exit status
+% is part of the answer: stdout `1` on a nonzero status is still a crash,
+% so a crash cannot be recorded as a query mismatch.
 % ============================================================
 
 ct_build(wat, Preds, Queries, wat_ctx(Dir, HarnessJs, WasmFile, Map)) :-
@@ -1560,9 +1607,21 @@ ct_build(wat, Preds, Queries, wat_ctx(Dir, HarnessJs, WasmFile, Map)) :-
 ct_run(wat, wat_ctx(_Dir, HarnessJs, WasmFile, Map), K, A, Bool) :-
     memberchk((K-A)-WName, Map),
     format(atom(Export), '~w_0', [WName]), atom_string(Export, ExportStr),
-    run_proc_out(node, [HarnessJs, WasmFile, ExportStr], '.', _Exit, OutStr),
+    run_proc_out(node, [HarnessJs, WasmFile, ExportStr], '.', Exit, OutStr),
+    ct_wat_answer(Export, Exit, OutStr, Bool).
+
+%% Node harness contract. Only exit 0 with stdout `1` or `0` is an
+%% answer. Anything else throws wat_run_failed/3, which the harness
+%% classifies as a runner crash (or timeout / missing toolchain when
+%% the status is 124 / 127).
+ct_wat_answer(_Key, Exit, OutStr, Bool) :-
     normalize_space(string(Out), OutStr),
-    ( Out == "1" -> Bool = true ; Out == "0" -> Bool = false ; atom_string(Bool, Out) ).
+    ct_wat_contract(Exit, Out, Bool), !.
+ct_wat_answer(Key, Exit, OutStr, _) :-
+    throw(wat_run_failed(Key, OutStr, Exit)).
+
+ct_wat_contract(0, "1", true) :- !.
+ct_wat_contract(0, "0", false) :- !.
 
 ct_teardown(wat, wat_ctx(Dir, _, _, Map)) :-
     cleanup_dir(Dir), abolish_wrappers(Map).
