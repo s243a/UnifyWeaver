@@ -360,7 +360,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [scala, elixir, wat, haskell, python, go, rust, c, cpp]
+        # scala, elixir, and wat never ran in CI (no toolchain installed).
+        # They come back with their toolchain PRs.
+        target: [haskell, python, go, rust, c, cpp]
     env:
       CONFORMANCE_TARGETS: ${{ matrix.target }}
       # Every conformance_program/2. Sampled (CONFORMANCE_SAMPLE) but not
