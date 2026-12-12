@@ -14,6 +14,8 @@ Design and theory live in the four proposal documents:
 
 ## Progress Flow Diagram
 
+**Already on `main`:** the Prolog reference evaluator plus NumPy, Handwired JS, and JAX backends. NumPy, Handwired JS, and JAX have exact parity on the tested fixtures through M2b/M2c (#4439). The whole-circuit CPU JAX benchmark is also complete (#4443); parallel JAX scheduling and GPU measurements are separate work.
+
 ```mermaid
 flowchart TB
     classDef done fill:#d1fae5,stroke:#059669,color:#064e3b
@@ -38,12 +40,12 @@ flowchart TB
         M2C --> M2D --> M2E
     end
 
-    subgraph Numeric["Numeric & JS Backends"]
+    subgraph Numeric["Implemented Backends (A13)"]
         NP1["NumPy M1 (#4414,#4416)"]:::done
         NP2A["NumPy M2a Step (#4419,#4421)"]:::done
-        HW["Handwired JS Emitter (#4430)"]:::done
-        JAX["JAX + Temp Sweep (#4431)"]:::done
-        NP2C["All Backends M2b+M2c (#4439)"]:::done
+        HW["Handwired JS Backend: Emitter + Exact Evaluator (#4430)"]:::done
+        JAX["JAX Backend: Eager + Primitive JIT (#4431)"]:::done
+        NP2C["NumPy / Handwired JS / JAX: Exact M2b/M2c Parity (#4439)"]:::done
         JAX2["JAX Multi-Step Sweep (#4438)"]:::done
 
         M1 --> NP1 --> NP2A --> NP2C
@@ -64,12 +66,23 @@ flowchart TB
     subgraph Comp["Multi-Step Composition (A15)"]
         CMP0["Composition Proposal (#4432)"]:::done
         CMP1["Guarded k=2 Bundle (#4434)"]:::done
-        CMP2["1/2/4/8-Tick Capacity (#4443)"]:::done
-        CMP2B["Dependency-Layered JAX + GPU"]:::next
+        CMP2["1/2/4/8-Tick Capacity + Serial Whole-Circuit JAX on CPU (#4443)"]:::done
+        CMP2B["Parallel JAX Schedule + GPU Benchmark"]:::next
         CMP3["Filing-Graph 24-Stage Benchmark"]:::research
         CMP4["Learned Scheduling + Shortcuts"]:::research
 
         CMP0 --> CMP1 --> CMP2 --> CMP2B --> CMP3 --> CMP4
+    end
+
+    subgraph Ancestry["Ancestry Kernels (A15)"]
+        ANC0["Exact Ancestry: Known IDs, Synthetic Forests (#4445,#4446)"]:::done
+        ANC1["Exact Count-to-Dot + Tree Distance (#4449)"]:::done
+        ANC2["Pinned Real Snapshot + Any-Parent Reachability"]:::next
+        ANC3["Learned Key Resolution: Separate Evaluation"]:::research
+
+        CMP0 --> ANC0 --> ANC1
+        ANC0 --> ANC2
+        ANC0 --> ANC3
     end
 
     subgraph Encoder["Hybrid Encoder"]
@@ -122,11 +135,10 @@ Legend: green = merged on `main`, amber = open draft PR, indigo = next up, gray 
 - [x] **Slice 1b (capacity half) — 1/2/4/8-tick capacity benchmark on existing backends** (`#4443`, `benchmarks/wam_circuit_capacity_1_2_4_8.md`): nested-call oracle PC trace, per-invocation vs. total compiled tick columns, and whole-circuit `jax_jit` (`lax.scan` with exact ±2^24 encode + int64 in-scan checks, CPU device logged) vs. `jax_jit_primitives` / `jax_eager`
 - [ ] **Slice 1b (parallel / GPU half) — Dependency-layered JAX schedule & GPU batched benchmark** (compare levelized JAX on `#4434`'s guarded `k = 2` pair against `lax.scan`, plus GPU single-query vs. batched)
 - [ ] **Slice 2 — Exact prefix commit & wider windows (`k = 4`)** (gated on JAX CPU/GPU benchmarks)
-- [ ] **Exact ancestry kernel** (proposal section "Worked Example: Ancestry as an Exact Graph Kernel"): parent walk, chain table, binary lifting and interval labels over a pinned principal-parent snapshot, with known IDs and a Prolog oracle; learned key resolution only afterwards, measured separately
-  - [x] Exact kernels, parity and benchmark on synthetic forests: `src/unifyweaver/targets/wam_circuit_ancestry.pl`, `tests/test_wam_circuit_ancestry.pl`, [benchmarks/wam_circuit_ancestry_kernel.md](../benchmarks/wam_circuit_ancestry_kernel.md)
-  - [ ] Pinned snapshot with a stored hash (the benchmark uses seeded synthetic forests); `in_any_branch`
-  - [x] Count-to-dot: the declarative counting spec for shared ancestors and tree distance, lowered to depth-aligned chain reads (`count_dot`, `tree_dist`), exact against the spec on every test pair, 2 dependent reads and constant SSA depth; see the benchmark note
-  - [ ] Learned resolver (sketched in the benchmark note; not implemented)
+- [x] **Exact ancestry kernels on synthetic forests** (#4445, #4446): known node IDs, parent walk, chain table, binary lifting, and interval labels, checked against a Prolog oracle. See [`wam_circuit_ancestry.pl`](../src/unifyweaver/targets/wam_circuit_ancestry.pl), [`test_wam_circuit_ancestry.pl`](../tests/test_wam_circuit_ancestry.pl), and the [benchmark](../benchmarks/wam_circuit_ancestry_kernel.md).
+- [x] **Count-to-dot** (#4449): shared ancestors and tree distance lowered from the declarative counting spec to depth-aligned chain reads (`count_dot`, `tree_dist`). Exact against the spec on every test pair, with 2 dependent read stages and constant SSA depth.
+- [ ] **Ancestry validation on a pinned real snapshot** with a stored hash; any-parent reachability (`in_any_branch`).
+- [ ] **Learned key resolution integrated with the ancestry kernel**, evaluated separately from known-ID lookup.
 - [ ] **Slice 3 — Filing-graph 24-stage routing benchmark** (S1 alone vs. hierarchy-only vs. hierarchy + learned geometric edges)
 - [ ] **Slice 4 — Exact-guarded learned scheduling (2.2a), full-state shortcuts (2.2b), and DEER (2.3)**
 
