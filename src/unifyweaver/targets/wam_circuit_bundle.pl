@@ -18,6 +18,7 @@
     cir_lower_bundle_k2_put_constant/3, % +Config, +CodeLen, -Ops
     cir_lower_specialized_put_constant/3, % +Config, +CodeLen, -Ops
     cir_lower_serial_two_step/3,      % +Config, +CodeLen, -Ops
+    cir_lower_serial_n_step/4,        % +Config, +CodeLen, +N, -Ops
     bundle_eval_parallel/3,           % +State0, -State, -Status
     bundle_eval_spec_single/3,        % +State0, -State, -Status
     bundle_eval_serial_two/3,         % +State0, -State, -Status
@@ -211,9 +212,23 @@ cir_lower_specialized_put_constant(Config0, CodeLen, Ops) :-
 %% cir_lower_serial_two_step(+Config, +CodeLen, -Ops) is det.
 %  Two single-step lowerings concatenated (true serial depth inside one pass).
 cir_lower_serial_two_step(Config, CodeLen, Ops) :-
-    cir_lower_step(Config, CodeLen, Ops1),
-    cir_lower_step(Config, CodeLen, Ops2),
-    append(Ops1, Ops2, Ops).
+    cir_lower_serial_n_step(Config, CodeLen, 2, Ops).
+
+%% cir_lower_serial_n_step(+Config, +CodeLen, +N, -Ops) is det.
+%  Concatenate N single-step lowerings into one compiled call (serial
+%  dependency depth). N is a positive integer (capacity budgets use 1/2/4/8).
+%  Each step gets a fresh gensym prefix, so concatenated wires do not alias.
+cir_lower_serial_n_step(Config, CodeLen, N, Ops) :-
+    must_be(positive_integer, N),
+    cir_lower_serial_n_acc(Config, CodeLen, N, [], Ops).
+
+cir_lower_serial_n_acc(_Config, _CodeLen, 0, Acc, Acc) :- !.
+cir_lower_serial_n_acc(Config, CodeLen, N, Acc, Ops) :-
+    N > 0,
+    cir_lower_step(Config, CodeLen, StepOps),
+    append(Acc, StepOps, Acc1),
+    N1 is N - 1,
+    cir_lower_serial_n_acc(Config, CodeLen, N1, Acc1, Ops).
 
 % ---------------------------------------------------------------------------
 % Evaluators
