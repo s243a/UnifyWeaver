@@ -370,9 +370,13 @@ test(escaped_quoted_atom_tokenizes_as_constant) :-
     assertion(sub_string(Literal, _, _, _, 'GetConstant(Atom(')),
     assertion(\+ sub_string(Literal, _, _, _, 'Raw(')).
 
-test(raw_fallback_escapes_scala_string) :-
-    wam_scala_target:wam_parts_to_scala(["unsupported", "People\\", "s"], Literal),
-    assertion(sub_string(Literal, _, _, _, 'Raw("unsupported People\\\\ s")')).
+test(untranslated_instruction_throws) :-
+    catch(
+        ( wam_scala_target:wam_parts_to_scala(
+              ["arg", "1", "Y1", "X5"], _),
+          fail ),
+        error(unsupported_instruction_tokens(["arg", "1", "Y1", "X5"]), _),
+        true).
 
 test(switch_on_constant_preserves_comma_atoms) :-
     wam_scala_target:wam_line_to_scala_literal(

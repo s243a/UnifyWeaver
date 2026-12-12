@@ -152,6 +152,11 @@ ct_xfail(python, arg_share).
 ct_xfail(c, arg_share, build_error(unsupported_instruction(arg))).
 % Rust reports unmodelled_instruction and the query is false.
 ct_xfail(rust, arg_share).
+% Scala: literal `arg 1, Y1, X5` has no parser clause. It used to
+% become Raw("arg 1 Y1 X5"), which the runtime fails. The build now
+% throws unsupported_instruction_tokens([arg|_]). Only that opcode
+% is an expected failure.
+ct_xfail(scala, arg_share, build_error(unsupported_instruction(arg))).
 % wat: literal `arg N, Src, Dest` has no parser clause. The build
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode
 % is an expected failure.
@@ -171,6 +176,8 @@ ct_xfail(go, findall_fresh).
 ct_xfail(rust, findall_fresh).
 % c: two different findall answers come back as the same variable.
 ct_xfail(c, findall_fresh).
+% scala: findall_share_distinct/1 answers false (expected true).
+ct_xfail(scala, findall_fresh).
 % wat: findall_share_distinct(ok) is false.
 ct_xfail(wat, findall_fresh).
 % wat: ctail([tk(a)], a, []) is false. The other nested queries match.
@@ -570,6 +577,8 @@ ct_xfail(javascript, nan_ident).
 ct_xfail(go, nan_ident).
 ct_xfail(rust, nan_ident).
 ct_xfail(c, nan_ident).
+% scala: cnan_ident/1 answers false (`X is nan, X == X` expected true).
+ct_xfail(scala, nan_ident).
 % wat: cnan_ident(ok) is false (`X is nan, X == X`).
 ct_xfail(wat, nan_ident).
 
@@ -803,14 +812,24 @@ test(default_run_skips_missing_toolchain, [cleanup(ct_clear_missing_probe_defaul
 
 % ============================================================
 % Real-adapter exit status. Each case launches python3, node, go,
-% cargo, or the WAT node harness through ct_run/5. A child that exits
-% nonzero and prints nothing must be a runner crash even when the
-% expected answer is true and the pair is an xfail. WAT `TRAP` / `ERR`
-% text is a crash too, not a true/false answer. Contract true/false
-% children must still pass.
+% cargo, scala, or the WAT node harness through ct_run/5. A child that
+% exits nonzero and prints nothing must be a runner crash even when the
+% expected answer is true and the pair is an xfail. Scala treats exit 0
+% with anything other than exactly `true` or `false` as a crash. WAT
+% `TRAP` / `ERR` text is a crash too. Contract true/false children must
+% still pass.
 % ============================================================
 
 :- begin_tests(wam_cross_target_run_contract).
+
+test(scala_silent_nonzero_is_crash, [condition(ct_toolchain_ready(scala)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(scala, crash, true).
+test(scala_nonbool_is_crash, [condition(ct_toolchain_ready(scala)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(scala, garbage, false).
+test(scala_true_control, [condition(ct_toolchain_ready(scala)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(scala, true, true).
+test(scala_false_control, [condition(ct_toolchain_ready(scala)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(scala, false, false).
 
 test(python_silent_nonzero_is_crash, [condition(exe_on_path(python3)), cleanup(ct_contract_cleanup)]) :-
     ct_contract_crash(python, crash, true).
@@ -875,6 +894,16 @@ ct_contract_prepare(Target, Mode, Ctx) :-
 
 ct_contract_map([('cmem/2'-[a, [a, b, c]])-ctw_contract]).
 
+ct_contract_layout(scala, Mode, Dir, scala_ctx(Dir)) :-
+    ct_tmp_dir('tmp_ct_contract_scala', Dir),
+    absolute_file_name(Dir, Abs),
+    directory_file_path(Abs, 'classes', ClassDir),
+    make_directory_path(ClassDir),
+    directory_file_path(Abs, 'GeneratedProgram.scala', SrcPath),
+    ct_contract_source(scala, Mode, Src),
+    ct_write_text(SrcPath, Src),
+    run_proc(scalac, ['-d', ClassDir, SrcPath], Abs, Exit, Err),
+    ( Exit =:= 0 -> true ; throw(scala_compile_failed(Exit, Err)) ).
 ct_contract_layout(python, Mode, Dir, python_ctx(Dir, Map)) :-
     ct_tmp_dir('tmp_ct_contract_py', Dir),
     ct_contract_map(Map),
@@ -916,6 +945,14 @@ ct_contract_layout(wat, Mode, Dir, wat_ctx(Dir, HarnessJs, WasmFile, Map)) :-
     ct_write_text(HarnessJs, Src),
     ct_write_text(WasmFile, "").
 
+ct_contract_source(scala, crash,
+    "package generated.wam_ct.core\nobject GeneratedProgram {\n  def main(args: Array[String]): Unit = sys.exit(1)\n}\n").
+ct_contract_source(scala, garbage,
+    "package generated.wam_ct.core\nobject GeneratedProgram {\n  def main(args: Array[String]): Unit = println(\"oops\")\n}\n").
+ct_contract_source(scala, true,
+    "package generated.wam_ct.core\nobject GeneratedProgram {\n  def main(args: Array[String]): Unit = println(\"true\")\n}\n").
+ct_contract_source(scala, false,
+    "package generated.wam_ct.core\nobject GeneratedProgram {\n  def main(args: Array[String]): Unit = println(\"false\")\n}\n").
 ct_contract_source(python, crash, "import sys\nsys.exit(1)\n").
 ct_contract_source(python, true, "print(\"A1 = a\")\n").
 ct_contract_source(python, false, "print(\"false.\")\n").
@@ -1493,8 +1530,13 @@ ct_run(scala, scala_ctx(Dir), PredKey, Args, Bool) :-
     scala_run_command(ClassDir, 'generated.wam_ct.core.GeneratedProgram', PredStr,
                       ArgStrs, Exe, ProcArgs),
     run_proc_out_err(Exe, ProcArgs, Abs, Exit, OutStr, ErrStr),
-    (   Exit =:= 0
-    ->  normalize_space(string(Out), OutStr), bool_of_string(Out, Bool)
+    % Exit 0 and exactly `true` or `false`. Empty stdout, any other
+    % text, and a nonzero status are runner crashes, so ct_xfail/2
+    % cannot treat them as a query answer.
+    (   normalize_space(string(Out), OutStr),
+        Exit =:= 0,
+        ( Out == "true" -> Bool = true ; Out == "false" -> Bool = false )
+    ->  true
     ;   throw(scala_run_failed(Exit, PredKey, Args, ErrStr))
     ).
 
