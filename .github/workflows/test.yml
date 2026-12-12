@@ -360,9 +360,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # scala, elixir, and wat never ran in CI (no toolchain installed).
+        # scala and elixir never ran in CI (no toolchain installed).
         # They come back with their toolchain PRs.
-        target: [haskell, python, go, rust, c, cpp]
+        # wat is back (#4450 dropped it with scala and elixir). This leg
+        # installs wabt so wat2wasm is on PATH; node is the runtime.
+        target: [haskell, python, go, rust, c, cpp, wat]
     env:
       CONFORMANCE_TARGETS: ${{ matrix.target }}
       # Every conformance_program/2. Sampled (CONFORMANCE_SAMPLE) but not
@@ -379,6 +381,19 @@ jobs:
 
       - name: Install SWI-Prolog
         run: bash scripts/ci/install_swi_prolog.sh
+
+      - name: Install WAT toolchain
+        if: matrix.target == 'wat'
+        run: |
+          # ct_toolchain(wat, [wat2wasm, node]). wat2wasm is the wabt
+          # assembler; the adapter instantiates the module with node
+          # (WebAssembly.instantiate), not wasmtime.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wabt
+          command -v wat2wasm
+          command -v node
+          wat2wasm --version
+          node --version
 
       - name: Create smoke temp root
         run: mkdir -p "$UW_SMOKE_TMPDIR"
