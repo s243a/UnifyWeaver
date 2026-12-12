@@ -3,6 +3,7 @@
 **Status:** Proposed
 **Date:** 2025-12-24
 **Related:** [LDA_PHILOSOPHY.md](LDA_PHILOSOPHY.md)
+**Updated:** 2026-12-12: [Sizing, smoothing and reduced bases](#sizing-smoothing-and-reduced-bases-2026-12-update)
 
 ## Motivation
 
@@ -406,6 +407,244 @@ def svd_reduced_procrustes(Q, A, k=None):
 ```
 
 This preserves within-cluster variation while regularizing.
+
+## Sizing, smoothing and reduced bases (2026-12 update)
+
+This section records what later experiments showed about the ideas above:
+- how much data a rotation needs;
+- how to size it;
+- how to blend rotations without leaving the rotation group;
+- how to choose a narrower basis.
+
+It draws on two sources:
+- **Synthetic:** the soft-ancestry resolver in
+  [`benchmarks/soft_ancestry_resolver.md`](../../benchmarks/soft_ancestry_resolver.md)
+  (UnifyWeaver #4458). It uses 128-d synthetic keys, one hidden random
+  rotation, and 3 seeds.
+- **Real data:** Track G's low-rank cosine pilot (auto-search-grammar #51,
+  addendum 2 at `ce65bb3`), using aggregate counts and metrics only.
+
+The cost reasoning and open ideas also live in the Notion page
+[Scaling costs: Procrustes resolver, lookup and exact ancestry](https://app.notion.com/p/43344cf400918142937adf03a9ea84af).
+
+### How much data a rotation needs
+
+- **The size of the problem:**
+  - A d-dimensional rotation has d(d − 1)/2 angles: 8,128 at d = 128 and
+    294,528 at d = 768.
+  - One query–target pair pins down at most about d numbers.
+  - Counting alone suggests the queries needed grow roughly linearly
+    with d. That is a lower bound, not a requirement.
+- **Sample count is not coverage.**
+  - What constrains a rotation is which directions the queries span, not
+    how many queries there are.
+  - In 4-D, 20,000 repeats of the same two independent directions tell you
+    nothing about the rotation in the remaining plane.
+  - So a fit can be weakly constrained in some directions with any number
+    of queries. Adding queries helps only if they cover new directions,
+    or pin down weak ones more precisely through less noise.
+- **In the synthetic resolver**, hits@1 on held-out queries:
+
+  | training queries | Procrustes | true rotation | train / validation NLL |
+  |---|---|---|---|
+  | 400 | 0.214 | 0.698 | 0.29 / 3.23 |
+  | 3,000 | 0.575 | 0.701 | 0.75 / 1.57 |
+  | 20,000 | 0.675 | 0.689 | 1.04 / 1.21 |
+
+  At 400 queries the rotation is **weakly constrained** by the training
+  queries: many rotations fit them about equally well. The gap closes as
+  more queries arrive.
+- **What #4458 does not show:**
+  - It does not show that the 400-query fit was mathematically
+    under-determined. 400 queries in 128-d can span every direction, so
+    the issue is how weakly some are pinned down, not that they are
+    missing.
+  - It does not show how the requirement scales with d. It ran only at
+    128-d, so it doesn't show, for example, that 64-d needs half as many
+    queries.
+- **The weak directions matter.**
+  - The keys there sit close to a few directions: the top 4 singular
+    values of the cross-covariance carry 87–91% of it.
+  - Most directions are pinned down only by small variations.
+  - Procrustes even picked the wrong determinant (a reflection) in 2 of 3
+    seeds at 400 queries, 1 of 3 at 3,000, and none at 20,000.
+  - A control fitted each sign and compared them on validation. The two
+    signs differ by at most 0.006 hits@1, and validation picks the
+    teacher's sign in only 6 of 9 fits.
+  - So the sign is a symptom of the weak constraint, not the cause of the
+    gap.
+  - A fine-tuner of the form `W₀ · expm(A − Aᵀ)` can never change the
+    sign it starts from.
+- **How this fits "Effective Dimensionality" above:**
+  - Directions the data doesn't support are not identified.
+  - But there they carried real signal, so dropping them (rank 96 of 128)
+    didn't help. Only more queries did.
+
+### Sizing d to the data and to the question
+
+- **From the data:**
+  - Rotate only the directions whose singular values clear the noise floor
+    for the sample size at hand, and leave the rest unrotated or drop
+    them.
+  - Ridge toward the identity, and shrinking the rotation angles in log
+    space, are soft versions of the same idea.
+- **From the question:**
+  - A coarse question, such as which top-level branch, needs few
+    dimensions.
+  - Separating siblings needs more, but usually has fewer examples.
+  - Fit small there, and back off to the parent's rotation (hierarchical
+    shrinkage).
+- **A caution from the synthetic sweep:**
+  - Every prior that pulls toward the identity was selected back to plain
+    Procrustes on validation: ridge, partial-identity rotation, log-space
+    angle shrinkage, and the mean-squared-angle penalty of
+    `scripts/test_rotation_distillation.py`.
+  - When the true map is a large rotation (mean squared angle about
+    3.3 rad² there), the identity is the wrong prior.
+  - Shrinking toward a related fit, such as the parent's rotation, is the
+    data-driven version. It is untested.
+- **Status:** these are design rules, not measured gains. The one measured
+  regularizer gain was within seed noise (truncation at 400 queries:
+  0.219 against 0.214 hits@1).
+
+### Stay in rotation space
+
+[Option 2](#option-2-interpolated-rotations) above interpolates two
+rotations along a geodesic. The general rule: blend, smooth or route
+rotations by averaging their **generators** (matrix logs), then
+exponentiating. Never average matrices or rotated outputs.
+
+- **Take the logs at a base point.**
+  - Use `S_j = log(W_j W_baseᵀ)`, where `W_base` is a global or parent
+    fit. Then `W = expm(Σ_j a_j S_j) · W_base`, with weights summing to
+    1. Option 2's formula is the two-rotation case.
+  - Logs taken at the identity hit the branch cut: a large rotation has
+    angles near π, where the principal log jumps.
+  - In the synthetic run, smoothing at the identity was the weakest
+    variant at 400 and 3,000 queries.
+- **Averaging matrix entries leaves the rotation group.**
+  `minimal_transform.py`'s FFT and kernel smoothing average raw entries.
+  The results had `max |WᵀW − I|` up to 0.66, against 3e-14 for the
+  log-space version.
+- **Averaging rotated outputs shrinks them.** Blending `q W_i` across
+  clusters shortened unit vectors to as little as 0.77. An equal blend of
+  +90° and −90° sends a vector in that plane to zero.
+- **What stays undistorted:**
+  - A **fixed** rotation preserves every distance and angle, including
+    the distances between nearby queries.
+  - Routing by averaging generators gives every query a genuine rotation,
+    so each output keeps its length.
+  - Distances between nearby queries are preserved only where the
+    rotation is held fixed. A router that changes the rotation with the
+    query does not preserve them: two nearby queries that get different
+    rotations can end up farther apart.
+  - A boundary test measured this: step a query ±1e-4 across a routing
+    boundary.
+    - Hard routing jumped by up to 1.41 between unit vectors.
+    - Soft generator routing, at the low router temperatures validation
+      picked, stretched the step by up to about 45×.
+  - This qualifies "Where smoothing should happen" above. The routing
+    layer is still the right place, but interpolating between clusters
+    is not distance-preserving across their boundary.
+- **Smoothing doesn't beat a well-estimated global rotation.** With one
+  true rotation everywhere, smoothing per-cluster fits copes with noisy
+  local estimates. The global fit stays the control:
+
+  | training queries | global fit | log-space smoothing | matrix-space smoothing |
+  |---|---|---|---|
+  | 400 | 0.214 | 0.153 | 0.116 |
+  | 3,000 | 0.575 | 0.470 | 0.362 |
+  | 20,000 | 0.675 | 0.591 | 0.568 |
+
+- **What the result does and doesn't show:**
+  - The global fit won on a teacher with one global map.
+  - That doesn't rule out routing, or smoothing, when the right map
+    really differs by branch. That case hasn't been tested.
+- **Costs at 128-d:**
+  - `logm` by eigendecomposition: about 8.5 ms;
+  - `scipy.linalg.logm`: 73 ms at 128 and 16 ms at 64 (Track G);
+  - `expm`: about 0.5 ms.
+
+  Logs are taken once per fit. Generator routing needs one `expm` per
+  query.
+
+### Reduced bases: Matryoshka, PCA or a fitted basis
+
+There are four ways to get a narrower vector before fitting a rotation:
+
+| basis | nested? | what it preserves | cost |
+|---|---|---|---|
+| **Matryoshka truncation** (e.g. Nomic): keep the first k coordinates | yes: one embedding serves every width | a prefix trained for retrieval in general | free; nothing stored. The truncated dot product is a partial sum of the full one, and renormalizing after the cut changes the cosines |
+| **PCA on our data** | yes: components are ordered | our data's dot products on average, not the task's scores | about 0.02–0.06 s per fold (Track G), with no labels needed; works on models that aren't Matryoshka |
+| **Dot-product fit**: preserve the task's scores (S1's cosines) | no: each width is a separate fit | the most faithful at a given width | 101–157 s per fold at rank 64, 248–276 s at rank 128 (three starts, Track G) |
+| **Hybrid**: truncate, then fit a small rotation or correction inside the prefix | mostly | between the first and third | cheap at 128-d |
+
+- **Nested embeddings don't give nested rotations.**
+  - One ordered basis lets a model choose 32, 64 or 128 coordinates at
+    run time.
+  - But the top-left 64 × 64 block of a 128-d rotation is generally not a
+    64-d rotation. The map can send part of the first 64 coordinates into
+    the discarded ones.
+  - So fit a small rotation offline for each supported width, and choose
+    among them at run time.
+- **A middle option (not yet tried):**
+  - Fit one ordered basis offline, with a loss that rewards preserving
+    the task's dot products at every supported prefix (32, 64, 128).
+  - That gives task-specific coordinates and cheap run-time width
+    selection.
+- **When the cost is paid:**
+  - All of these fits happen at compile time, so even the dot-product
+    fit's cost is acceptable.
+  - Nesting matters at run time: a model can grow or shrink its width per
+    question as its data changes, without refitting or storing a
+    projection per width. That is what makes sizing d per question
+    practical.
+- **What Track G measured** (MiniLM, 916 held-out bookmarks, 5 folds,
+  aggregates only):
+  - **Top-folder agreement with full S1:** 58–63% at rank 64 and 74–81%
+    at rank 128.
+  - **Home folder first:** 28.6–30.8% at rank 128, against 32.1% for full
+    S1. With refitted weights, reference PCA is within noise
+    (−1.3 points, 95% CI [−3.0, +0.2]).
+  - **A rank-128 shortlist of 10, reranked by full S1:**
+    - it nearly reproduces S1. Full S1's top folder survives for 908–913
+      of 916 bookmarks;
+    - with refitted reference PCA it keeps 913 of 916 winners, and puts a
+      home first for 294 bookmarks;
+    - full S1's count is also 294, but that is the same total, not the
+      same set of picks.
+  - **More unlabelled data** (addendum 3, `b7cf301`): fitting bookmark
+    PCA on all ~10,800 unlabelled fitting-view bookmarks, not just the
+    ~730 labelled ones:
+    - It improved first picks. At rank 128, agreement rose to
+      83.6–83.8%, +8.0 to +9.5 points over cohort bookmark PCA.
+    - It didn't improve on the best top-10 shortlist. At rank 128 its
+      shortlist keeps 910–911 of 916 winners, against 913 for refitted
+      reference PCA.
+- **Fidelity and speed are separate questions.**
+  - The shortlist counts above measure **fidelity**: how much of full S1's
+    decision survives.
+  - The timings below measure **speed**, and stop at the reduced scorer.
+    They don't include the exact rerank of the shortlist by full S1.
+  - **Per-query cost of the reduced scorer:**
+    - 2.4–2.7 ms for full S1;
+    - 1.6–1.8 ms at rank 64;
+    - 1.9–2.2 ms at rank 128.
+
+    Building S1's features costs about as much as the dot products, so
+    reducing saves little per query, before the rerank is added.
+- **Proposed measurement:**
+  - On Nomic, compare plain truncation, truncation plus a fitted prefix
+    rotation, PCA and the dot-product fit.
+  - Use the same widths (64 and 128) and Track G's agreement and
+    home-first metrics.
+
+### Synthetic queries that read like real ones
+
+Synthetic queries could be made more realistic by wording them close to
+real titles. Only paraphrase public or made-up titles. A paraphrase of a
+private bookmark is derived from private data, and needs the same handling
+as the original.
 
 ## References
 
