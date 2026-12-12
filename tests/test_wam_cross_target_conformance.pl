@@ -34,10 +34,18 @@
 %   CONFORMANCE_SEED     = N              seed the sampler (reproducible)
 %
 % Adding a target = implement ct_toolchain/2 + ct_build/4 + ct_run/5
-% (+ ct_teardown/2) and register it in conformance_target/1. Missing
-% toolchains skip rather than fail. Known-divergent (target, program)
-% pairs are tracked in ct_xfail/2 so the suite stays green while the
-% underlying gap is tracked separately.
+% (+ ct_teardown/2) and register it in conformance_target/1. A target
+% whose toolchain is absent is skipped (ct_available/1). Known-divergent
+% (target, program) pairs are tracked in ct_xfail/2 or
+% ct_xfail/3 so a wrong answer can stay green while the gap is tracked.
+%
+% ct_xfail does NOT swallow infrastructure failures:
+%   - ct_xfail/2 tolerates only a genuine query-result mismatch
+%     (and logs XPASS when the answer unexpectedly matches).
+%   - ct_xfail(Target, Program, timeout) tolerates only a timeout.
+%   - a build failure (codegen or compilation), a missing toolchain,
+%     a runner crash, or a timeout that the entry did not declare
+%     is a hard failure.
 
 :- use_module(library(plunit)).
 :- use_module(library(filesex)).
@@ -112,11 +120,17 @@ ct_default_target(elixir).
 :- discontiguous ct_build/4.
 :- discontiguous ct_run/5.
 :- discontiguous ct_teardown/2.
-%% ct_xfail/2 and ct_skip/2 may legitimately have zero clauses (every
-%% target/program is now conformant). Declare them dynamic so calls fail
-%% cleanly instead of raising existence_error when no entries remain.
+%% ct_xfail/2, ct_xfail/3 and ct_skip/2 may legitimately have zero
+%% clauses. Declare them dynamic so calls fail cleanly instead of
+%% raising existence_error when no entries remain.
+%% ct_xfail(Target, Program) — tolerate a query-result mismatch only.
+%% ct_xfail(Target, Program, timeout) — tolerate a timeout only.
 :- dynamic ct_xfail/2.
+:- dynamic ct_xfail/3.
 :- dynamic ct_skip/2.
+%% Set by the xfail-policy regression tests. Empty unless those tests
+%% are running; the harness hooks below only match ct_harness_probe.
+:- dynamic ct_probe_mode/1.
 
 % arg_share — literal arg/3 lowers to `arg N, Src, Dest`. These
 % backends do not implement that instruction. Out of scope here.
@@ -142,9 +156,11 @@ ct_xfail(c, findall_fresh).
 
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.
-%  Mismatches are tolerated (logged, not failed); an unexpected full
-%  match (xpass) is logged so the entry can be retired once the gap is
-%  fixed.
+%  Only a query-result mismatch is tolerated (logged, not failed).
+%  An unexpected full match (xpass) is logged so the entry can be
+%  retired once the gap is fixed. Build failures, missing toolchains,
+%  runner crashes, and timeouts are hard failures on this form.
+%  ct_xfail(Target, Program, timeout) is the form that expects a timeout.
 %
 %  WAT member/builtins USED to be xfail. Both are fixed in
 %  wam_wat_target.pl (and templates/targets/wat_wam/state.wat.mustache):
@@ -559,6 +575,57 @@ test(r_functions, [condition(ct_available(r_functions))]) :-
 :- end_tests(wam_cross_target_conformance).
 
 % ============================================================
+% xfail policy — infrastructure failures are not expected failures
+% ============================================================
+%
+% These drive run_program_/4 with target ct_harness_probe. The probe
+% build/run hooks (first clauses of ct_build/4, ct_run/5, ct_teardown/2)
+% fire only for that target, so registered backends are unchanged.
+% A deliberately broken build is the codegen throw below: the same
+% shape as C's unsupported_instruction_tokens error.
+
+:- begin_tests(wam_cross_target_xfail_policy).
+
+test(xfail_build_failure_is_hard, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(codegen, expect_mismatch),
+    ct_probe_failures(Codegen),
+    ct_probe_failure_kind(Codegen, 'build failure'),
+    ct_probe_begin(compile, expect_mismatch),
+    ct_probe_failures(Compile),
+    ct_probe_failure_kind(Compile, 'build failure').
+
+test(xfail_missing_toolchain_is_hard, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(missing_toolchain, expect_mismatch),
+    ct_probe_failures(Failures),
+    ct_probe_failure_kind(Failures, 'missing toolchain').
+
+test(xfail_runner_crash_is_hard, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(runner_crash, expect_mismatch),
+    ct_probe_failures(Failures),
+    ct_probe_ran,
+    ct_probe_failure_kind(Failures, 'runner crash').
+
+test(xfail_timeout_without_declaration_is_hard, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(timeout, expect_mismatch),
+    ct_probe_failures(Failures),
+    ct_probe_ran,
+    ct_probe_failure_kind(Failures, timeout).
+
+test(xfail_declared_timeout_is_tolerated, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(timeout, expect_timeout),
+    ct_probe_failures(Failures),
+    ct_probe_ran,
+    Failures == [].
+
+test(xfail_query_mismatch_is_tolerated, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(mismatch, expect_mismatch),
+    ct_probe_failures(Failures),
+    ct_probe_ran,
+    Failures == [].
+
+:- end_tests(wam_cross_target_xfail_policy).
+
+% ============================================================
 % Driver
 % ============================================================
 
@@ -620,11 +687,8 @@ run_program_(Target, Program, In, Out) :-
     ).
 
 build_error(Target, Program, Err, In, Out) :-
-    (   ct_xfail(Target, Program)
-    ->  log_line(Target, Program, "XFAIL (build/run error, tolerated): ~w", [Err]),
-        Out = In
-    ;   format(atom(F), '~w/~w: build/run error: ~w', [Target, Program, Err]),
-        Out = [F|In] ).
+    ct_classify_phase(build, Err, Class),
+    ct_record_class(Target, Program, Class, Err, In, Out).
 
 run_queries(Target, Ctx, Program, Queries, In, Out) :-
     foldl(run_query(Target, Ctx, Program), Queries, In, Out).
@@ -633,18 +697,153 @@ run_query(Target, Ctx, Program, q(K, A, Expected), In, Out) :-
     (   catch(ct_run(Target, Ctx, K, A, Got), E, ( Got = error(E), true ))
     ->  true ; Got = error(run_failed) ),
     (   Got == Expected
-    ->  (   ct_xfail(Target, Program)
-        ->  log_line(Target, Program, "XPASS ~w(~w) matched under xfail", [K, A]),
+    ->  (   ct_is_xfail(Target, Program)
+        ->  log_line(Target, Program, "XPASS ~w(~w) matched under xfail", [K, A])
+        ;   true ),
+        Out = In
+    ;   ct_query_failure_class(Got, Class),
+        (   ct_class_tolerated(Target, Program, Class)
+        ->  ct_log_tolerated_query(Target, Program, K, A, Expected, Got, Class),
             Out = In
-        ;   Out = In )
-    ;   (   ct_xfail(Target, Program)
-        ->  log_line(Target, Program,
-                     "xfail ~w(~w): expected ~w got ~w (tolerated)",
-                     [K, A, Expected, Got]),
-            Out = In
-        ;   format(atom(F), '~w/~w: ~w(~w) expected ~w got ~w',
-                   [Target, Program, K, A, Expected, Got]),
-            Out = [F|In] ) ).
+        ;   ct_format_query_failure(Target, Program, K, A, Expected, Got, Class, F),
+            Out = [F|In] )
+    ).
+
+%% ct_is_xfail(+Target, +Program) is semidet.
+%  True when either xfail form names this pair.
+ct_is_xfail(Target, Program) :-
+    ct_xfail(Target, Program), !.
+ct_is_xfail(Target, Program) :-
+    ct_xfail(Target, Program, _).
+
+%% ct_class_tolerated(+Target, +Program, +Class) is semidet.
+%  Class is mismatch | timeout | build_failure | missing_toolchain |
+%  runner_crash. Only a query mismatch (ct_xfail/2) or a timeout
+%  declared with ct_xfail/3 is tolerated.
+ct_class_tolerated(Target, Program, mismatch) :-
+    ct_xfail(Target, Program), !.
+ct_class_tolerated(Target, Program, timeout) :-
+    ct_xfail(Target, Program, timeout), !.
+
+ct_record_class(Target, Program, Class, Detail, In, Out) :-
+    ct_class_tolerated(Target, Program, Class),
+    !,
+    ct_class_label(Class, Label),
+    log_line(Target, Program, "xfail ~w (tolerated): ~w", [Label, Detail]),
+    Out = In.
+ct_record_class(Target, Program, Class, Detail, In, Out) :-
+    ct_class_label(Class, Label),
+    (   ct_is_xfail(Target, Program)
+    ->  format(atom(F), '~w/~w: ~w is not an expected failure: ~w',
+               [Target, Program, Label, Detail]),
+        log_line(Target, Program, "~w is not an expected failure: ~w",
+                 [Label, Detail])
+    ;   format(atom(F), '~w/~w: build/run error: ~w',
+               [Target, Program, Detail])
+    ),
+    Out = [F|In].
+
+ct_query_failure_class(Got, mismatch) :-
+    \+ ct_error_result(Got), !.
+ct_query_failure_class(Got, Class) :-
+    ct_unwrap_result_error(Got, Err),
+    ct_classify_phase(run, Err, Class).
+
+ct_error_result(error(_, _)).
+ct_error_result(error(_)).
+
+% run_query wraps the caught exception as error/1. Peel that once so an
+% ISO error/2 is classified by its formal term, not as a nested error.
+ct_unwrap_result_error(error(error(Formal, Ctx)), error(Formal, Ctx)) :- !.
+ct_unwrap_result_error(error(E), E) :- !.
+ct_unwrap_result_error(E, E).
+
+%% ct_classify_phase(+Phase, +Err, -Class) is det.
+%  Phase is `build` (anything unrecognized is a build failure) or `run`
+%  (anything unrecognized is a runner crash). Timeouts, missing
+%  toolchains, and known crash/build terms are recognized in either phase.
+ct_classify_phase(_Phase, Err, Class) :-
+    ct_classify_known(Err, Class), !.
+ct_classify_phase(build, _, build_failure) :- !.
+ct_classify_phase(run, _, runner_crash).
+
+ct_classify_known(error(Formal, _), Class) :-
+    !,
+    ct_classify_known(Formal, Class).
+ct_classify_known(error(E), Class) :-
+    !,
+    ct_classify_known(E, Class).
+ct_classify_known(timeout, timeout) :- !.
+ct_classify_known(time_limit_exceeded, timeout) :- !.
+ct_classify_known(time_limit_exceeded(_), timeout) :- !.
+ct_classify_known(process_error(_, exit(S)), Class) :-
+    integer(S), !,
+    ct_status_class(S, Class).
+ct_classify_known(Term, Class) :-
+    ct_run_failed_status(Term, S), !,
+    ct_status_class(S, Class).
+ct_classify_known(missing_toolchain, missing_toolchain) :- !.
+ct_classify_known(missing_toolchain(_), missing_toolchain) :- !.
+ct_classify_known(existence_error(source_sink, path(_)), missing_toolchain) :- !.
+ct_classify_known(existence_error(source_sink, Exe), missing_toolchain) :-
+    atom(Exe),
+    \+ sub_atom(Exe, _, _, _, '/'), !.
+ct_classify_known(run_failed, runner_crash) :- !.
+ct_classify_known(runner_crash, runner_crash) :- !.
+ct_classify_known(runner_crash(_), runner_crash) :- !.
+ct_classify_known(Term, runner_crash) :-
+    ct_functor_suffix(Term, '_run_failed'), !.
+ct_classify_known(Term, runner_crash) :-
+    ct_functor_suffix(Term, '_crashed'), !.
+ct_classify_known(build_failed, build_failure) :- !.
+ct_classify_known(Term, build_failure) :-
+    ct_functor_suffix(Term, '_build_failed'), !.
+ct_classify_known(Term, build_failure) :-
+    ct_functor_suffix(Term, '_compile_failed'), !.
+
+% GNU timeout(1) exits 124. 127 is the shell "command not found" status.
+ct_status_class(124, timeout) :- !.
+ct_status_class(127, missing_toolchain) :- !.
+ct_status_class(_, runner_crash).
+
+ct_run_failed_status(Term, Status) :-
+    compound(Term),
+    functor(Term, Name, Arity),
+    Arity >= 1,
+    sub_atom(Name, _, _, 0, '_run_failed'),
+    arg(Arity, Term, Status),
+    integer(Status).
+
+ct_functor_suffix(Term, Suffix) :-
+    compound(Term),
+    functor(Term, Name, _),
+    atom(Name),
+    sub_atom(Name, _, _, 0, Suffix).
+
+ct_class_label(build_failure, 'build failure').
+ct_class_label(missing_toolchain, 'missing toolchain').
+ct_class_label(runner_crash, 'runner crash').
+ct_class_label(timeout, timeout).
+ct_class_label(mismatch, 'query mismatch').
+
+ct_log_tolerated_query(Target, Program, K, A, Expected, Got, mismatch) :-
+    !,
+    log_line(Target, Program,
+             "xfail ~w(~w): expected ~w got ~w (tolerated)",
+             [K, A, Expected, Got]).
+ct_log_tolerated_query(Target, Program, K, A, _Expected, _Got, timeout) :-
+    log_line(Target, Program, "xfail ~w(~w): timeout (tolerated)", [K, A]).
+
+ct_format_query_failure(Target, Program, K, A, Expected, Got, mismatch, F) :-
+    !,
+    format(atom(F), '~w/~w: ~w(~w) expected ~w got ~w',
+           [Target, Program, K, A, Expected, Got]).
+ct_format_query_failure(Target, Program, K, A, _Expected, Got, Class, F) :-
+    ct_class_label(Class, Label),
+    format(atom(F), '~w/~w: ~w(~w) ~w is not an expected failure: ~w',
+           [Target, Program, K, A, Label, Got]),
+    log_line(Target, Program, "~w(~w) ~w is not an expected failure: ~w",
+             [K, A, Label, Got]).
 
 log_line(Target, Program, Fmt, Args) :-
     format(string(Body), Fmt, Args),
@@ -730,6 +929,107 @@ abolish_wrappers([(_K-_A)-WName|Rest]) :-
 
 pred_name_of_key(Key, Name) :-
     atomic_list_concat([NameA|_], '/', Key), atom_string(Name, NameA).
+
+% ============================================================
+% Probe hooks for the xfail-policy regression
+% ============================================================
+%
+% First clauses. clause/2 fails for every registered target, so those
+% adapters are unchanged. ct_harness_probe is not a conformance_target.
+
+ct_build(Target, Preds, Queries, Ctx) :-
+    clause(ct_harness_build(Target, _, _, _), _),
+    !,
+    ct_harness_build(Target, Preds, Queries, Ctx).
+
+ct_run(Target, Ctx, K, A, Bool) :-
+    clause(ct_harness_run(Target, _, _, _, _), _),
+    !,
+    ct_harness_run(Target, Ctx, K, A, Bool).
+
+ct_teardown(Target, Ctx) :-
+    clause(ct_harness_teardown(Target, _), _),
+    !,
+    ct_harness_teardown(Target, Ctx).
+
+ct_harness_build(ct_harness_probe, _Preds, _Queries, Ctx) :-
+    ct_probe_mode(Mode),
+    ct_probe_build(Mode, Ctx).
+
+ct_probe_build(codegen, _) :-
+    !,
+    throw(error(wam_c_target_error(unsupported_instruction_tokens([arg])), probe)).
+ct_probe_build(compile, _) :-
+    !,
+    throw(c_build_failed(1, 'deliberately broken')).
+ct_probe_build(missing_toolchain, _) :-
+    !,
+    throw(error(existence_error(source_sink, path(gcc)), probe)).
+ct_probe_build(Mode, probe_ctx) :-
+    ct_probe_runs(Mode).
+
+ct_probe_runs(mismatch).
+ct_probe_runs(timeout).
+ct_probe_runs(runner_crash).
+
+ct_harness_run(ct_harness_probe, _Ctx, _K, _A, Bool) :-
+    ct_probe_mode(Mode),
+    ct_probe_note_hit,
+    ct_probe_run_result(Mode, Bool).
+
+ct_probe_run_result(mismatch, false).
+ct_probe_run_result(timeout, _) :-
+    throw(c_run_failed(probe_key, 124)).
+ct_probe_run_result(runner_crash, _) :-
+    throw(c_run_failed(probe_key, 139)).
+
+ct_harness_teardown(ct_harness_probe, _).
+
+ct_probe_begin(Mode, Expect) :-
+    ct_probe_clear,
+    ct_probe_expect(Expect),
+    assertz(ct_probe_mode(Mode)),
+    nb_setval(ct_probe_hits, 0).
+
+ct_probe_expect(expect_timeout) :-
+    !,
+    assertz(ct_xfail(ct_harness_probe, member, timeout)).
+ct_probe_expect(expect_mismatch) :-
+    assertz(ct_xfail(ct_harness_probe, member)).
+
+ct_probe_clear :-
+    retractall(ct_probe_mode(_)),
+    retractall(ct_xfail(ct_harness_probe, _)),
+    retractall(ct_xfail(ct_harness_probe, _, _)).
+
+ct_probe_note_hit :-
+    (   nb_current(ct_probe_hits, N), integer(N) -> true ; N = 0 ),
+    N1 is N + 1,
+    nb_setval(ct_probe_hits, N1).
+
+ct_probe_ran :-
+    findall(q(K, A, E), conformance_query(member, K, A, E), Qs),
+    length(Qs, N),
+    N > 0,
+    nb_getval(ct_probe_hits, N).
+
+ct_probe_failures(Failures) :-
+    (   getenv('CONFORMANCE_SAMPLE', Old) -> Had = yes(Old) ; Had = no ),
+    unsetenv('CONFORMANCE_SAMPLE'),
+    setup_call_cleanup(
+        true,
+        run_program_(ct_harness_probe, member, [], Failures),
+        ct_probe_restore_sample(Had)).
+
+ct_probe_restore_sample(no) :- !.
+ct_probe_restore_sample(yes(Old)) :- setenv('CONFORMANCE_SAMPLE', Old).
+
+ct_probe_failure_kind(Failures, Label) :-
+    Failures \== [],
+    forall(member(F, Failures),
+           (   sub_atom(F, _, _, _, Label),
+               sub_atom(F, _, _, _, 'is not an expected failure')
+           )).
 
 % ============================================================
 % Adapter: Scala  (direct args: GeneratedProgram <predkey> <args>)

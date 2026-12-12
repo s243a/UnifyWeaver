@@ -324,13 +324,16 @@ fixed.
 
 (C++ is opt-in — `CONFORMANCE_TARGETS=cpp` — and was **conformant on first onboarding**: the only WAM-runtime gaps the conventions warn about were already handled in `wam_cpp_target.pl`, so no backend fix was needed. `write_wam_cpp_project/3` with `emit_main(true)` generates the CLI driver itself (`cpp/main.cpp` runs `vm.query(key, args)` and exits 0/1), so the adapter just builds the three `.cpp` files with `g++` and reads the exit status.)
 
-`ct_xfail/2` = build and run, tolerate a wrong answer (and log `XPASS` if
-it unexpectedly matches). `ct_skip/2` = do not even build, because
-*generation itself* is unusable. Both registries are **empty today** — no
-backend is xfailed or skipped. (WAT `append`/`reverse` were the last
-`ct_skip` entries; once WAT's `switch_on_term` generation and cons-aware
-unification were fixed they build and pass like everything else, and the
-skips were removed.)
+`ct_xfail/2` = build and run, tolerate only a genuine query-result
+mismatch (and log `XPASS` if it unexpectedly matches). A build failure
+(codegen or compilation), a missing toolchain, a runner crash, or a
+timeout is a hard failure under that entry. `ct_xfail(Target, Program,
+timeout)` is the only form that accepts a timeout as the expected
+failure. `ct_skip/2` = do not even build, because *generation itself*
+is unusable. (WAT `append`/`reverse` were the last `ct_skip` entries;
+once WAT's `switch_on_term` generation and cons-aware unification were
+fixed they build and pass like everything else, and the skips were
+removed.)
 
 ### Other backend issue surfaced
 
