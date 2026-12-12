@@ -10882,6 +10882,79 @@ test(lowered_unsupported_instruction_fails_loudly,
      [throws(error(wam_cpp_lowered_emitter_error(unsupported_instruction(bogus_lowered_op(a1))), _))]) :-
     wam_cpp_lowered_emitter:emit_one(bogus_lowered_op(a1), "").
 
+% get_float has no C++ translator. The setup emitter must throw
+% cpp_wam_untranslated_instruction and must not succeed with a
+% vm.instrs array that simply omitted the slot (that shift is what
+% lost arg/3). The flat list is the parsed form of this WAM text,
+% fed through emit_setup_function/3 — the same predicate
+% write_wam_cpp_project/3 uses.
+test(setup_untranslated_get_float_throws_not_truncates,
+     [throws(error(cpp_wam_untranslated_instruction(_), _))]) :-
+    Wam = "wam_cpp_untranslated_probe/0:\n    get_float 1.5 A1\n    proceed\n",
+    wam_cpp_target:parse_pred_blocks(Wam, Items),
+    assertion(member(get_float("1.5", "A1"), Items)),
+    setup_call_cleanup(
+        prolog_wrap:wrap_predicate(
+            wam_cpp_target:cpp_predicate_wam_text(CallPI, _, Text),
+            cpp_untranslated_probe,
+            Closure,
+            (   CallPI == user:wam_cpp_untranslated_probe/0
+            ->  Text = "wam_cpp_untranslated_probe/0:\n    get_float 1.5 A1\n    proceed\n"
+            ;   call(Closure)
+            )),
+        ( catch(wam_cpp_target:emit_setup_function(
+                    [user:wam_cpp_untranslated_probe/0], [], Setup),
+                E,
+                true),
+          (   nonvar(E),
+              E = error(cpp_wam_untranslated_instruction(Instr), _)
+          ->  assertion(Instr == get_float("1.5", "A1")),
+              % A bound Setup would be a returned instruction array.
+              % The throw must happen before that array is produced.
+              assertion(var(Setup)),
+              throw(E)
+          ;   % Success is the old findall drop: fewer push_backs
+              % than flat instructions.
+              cpp_setup_push_back_count(Setup, Got),
+              cpp_expected_setup_instr_count(Wam, Expected),
+              assertion(Got =:= Expected),
+              assertion(nonvar(E)),
+              assertion(E = error(cpp_wam_untranslated_instruction(_), _))
+          )
+        ),
+        prolog_wrap:unwrap_predicate(
+            wam_cpp_target:cpp_predicate_wam_text/3,
+            cpp_untranslated_probe)).
+
+cpp_setup_push_back_count(Setup, Count) :-
+    split_string(Setup, "\n", "", Lines),
+    cpp_count_push_backs(Lines, 0, Count).
+
+cpp_count_push_backs([], N, N).
+cpp_count_push_backs([Line|Lines], N0, N) :-
+    (   sub_string(Line, _, _, _, "vm.instrs.push_back")
+    ->  N1 is N0 + 1
+    ;   N1 = N0
+    ),
+    cpp_count_push_backs(Lines, N1, N).
+
+% Flat instructions emit_setup_function/3 will push: helper items,
+% the probe predicate, and the 15 trailing synthetic returns appended
+% in that predicate (catch_return through foreign_next_clause).
+cpp_expected_setup_instr_count(Wam, Expected) :-
+    wam_cpp_target:helper_predicate_items(Helpers),
+    wam_cpp_target:parse_pred_blocks(Wam, UserItems),
+    append(Helpers, UserItems, All),
+    cpp_count_non_labels(All, 0, N0),
+    Expected is N0 + 15.
+
+cpp_count_non_labels([], N, N).
+cpp_count_non_labels([label(_)|Rest], N0, N) :- !,
+    cpp_count_non_labels(Rest, N0, N).
+cpp_count_non_labels([_|Rest], N0, N) :-
+    N1 is N0 + 1,
+    cpp_count_non_labels(Rest, N1, N).
+
 % Guards against drift between the lowered emitter's cpp_supported/1 allow-list
 % and its emit_one clauses: every supported opcode must have an emit_one clause,
 % except the four switch_on_* indexing opcodes, which are stripped before
