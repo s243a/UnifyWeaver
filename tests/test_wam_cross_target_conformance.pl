@@ -145,11 +145,6 @@ ct_default_target(elixir).
 % backends do not implement that instruction. Out of scope here.
 % Python runs it and A == Y is false (A stays a fresh variable).
 ct_xfail(python, arg_share).
-% C rejects `arg` at codegen (unsupported_instruction_tokens). Only a
-% build error whose opcode is `arg` is expected. A different build
-% error, a crash, a timeout, or a wrong answer still fails. arg/3
-% itself is not implemented here.
-ct_xfail(c, arg_share, build_error(unsupported_instruction(arg))).
 % elixir: untranslated `arg` throws unsupported_instruction_tokens at build.
 ct_xfail(elixir, arg_share, build_error(unsupported_instruction(arg))).
 % Scala: literal `arg 1, Y1, X5` has no parser clause. It used to
