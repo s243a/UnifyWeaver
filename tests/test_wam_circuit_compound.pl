@@ -1906,4 +1906,517 @@ y_around_call(Items, 2) :-
         proceed
     ].
 
+% Call/execute argument conflicts. The shapes above never reuse a
+% register across a deferred nest, so this path was only dot's exact
+% probes. Three generators cover it. Seed 20261207.
+%
+%   a_reuse    An A register is written inside a nested block and again
+%              by the next argument of the same structure (dot's
+%              pattern). Flatten moves the inner write past the later
+%              one, then call or execute reads that register. Which A
+%              register, the nesting depth, call versus execute, and a
+%              callee that pins that argument all vary.
+%              role=conflict is that read. role=control is the same
+%              form where the call does not read across the moved
+%              block: the A register is overwritten before the call,
+%              or nothing is reordered. Controls must compile and
+%              match the oracle. Their counts are a separate line.
+%   x_put      The same reuse on an X register, then put_value into an
+%              argument the callee reads. The query root stays in A1.
+%              Renaming is what keeps the later write; a rejection is
+%              still agreement, and a different answer is not. CI runs
+%              one program. The rest, including the other pinned
+%              program, are opt-in.
+%   call_arity call's second count is not the arity in P/N.
+%
+% Agreement for conflicts is unchanged. The circuit matches the
+% nested-order oracle, or compile raises wam_circuit_unsupported/2.
+% The oracle still treats an invalid program as invalid. A control
+% that is rejected does not get that allowance. A different answer is
+% printed in full and the test stops. The CI set is the small grid;
+% WAM_CIRCUIT_ORACLE_FUZZ=1 adds the larger random set.
+test(nested_oracle_conflict_fuzz) :-
+    set_random(seed(20261207)),
+    format(user_error, 'case conflict_fuzz seed=20261207~n', []),
+    conflict_modes(Modes),
+    conflict_run_modes(Modes).
+
+conflict_modes(Modes) :-
+    (   getenv('WAM_CIRCUIT_ORACLE_FUZZ', Flag), Flag \== '', Flag \== '0'
+    ->  Modes = [ci, extra]
+    ;   Modes = [ci]
+    ).
+
+% Rejects are cheap. x_put and a_reuse controls run the circuit, so CI
+% keeps one x_put program and two controls (one overwrite, one flat).
+% The opt-in set is the rest.
+conflict_plan(ci, [shape(a_reuse, 8), shape(a_reuse_control, 2),
+                   shape(x_put, 1), shape(call_arity, 4)]).
+conflict_plan(extra, [shape(a_reuse, 36), shape(a_reuse_control, 8),
+                      shape(x_put, 9), shape(call_arity, 16)]).
+
+conflict_run_modes([]) :- !.
+conflict_run_modes([Mode|Modes]) :-
+    conflict_plan(Mode, Plan),
+    conflict_run_plan(Mode, Plan),
+    conflict_run_modes(Modes).
+
+conflict_run_plan(_, []) :- !.
+conflict_run_plan(Mode, [shape(Shape, N)|Rest]) :-
+    statistics(walltime, [T0|_]),
+    cf_new(St0),
+    catch(conflict_run_n(Mode, Shape, 1, N, St0, St),
+          conflict_stop(StMid),
+          conflict_stopped(Mode, Shape, T0, StMid)),
+    (   var(St)
+    ->  true
+    ;   statistics(walltime, [T1|_]),
+        Ms is T1 - T0,
+        conflict_print(Mode, Shape, St, Ms)
+    ),
+    conflict_run_plan(Mode, Rest).
+
+conflict_stopped(Mode, Shape, T0, St) :-
+    statistics(walltime, [T1|_]),
+    Ms is T1 - T0,
+    conflict_print(Mode, Shape, St, Ms),
+    fail.
+
+conflict_run_n(_, _, I, N, St, St) :- I > N, !.
+conflict_run_n(Mode, Shape, I, N, St0, St) :-
+    conflict_case(Mode, Shape, I, Items, Queries, Depth),
+    conflict_one(Mode, Shape, I, Items, Queries, Depth, St0, St1),
+    I1 is I + 1,
+    conflict_run_n(Mode, Shape, I1, N, St1, St).
+
+% cf(Programs, Queries, Mismatches, CallArg, Arity, YFrame, Other, Samples)
+cf_new(cf(0, 0, 0, 0, 0, 0, 0, [])).
+
+conflict_print(Mode, Shape, cf(P, Q, M, CA, AR, YF, OT, Samples), Ms) :-
+    Rej is CA + AR + YF + OT,
+    conflict_label(Shape, Label, Role),
+    (   Role == na
+    ->  format(user_error,
+               'case conflict_fuzz mode=~w shape=~w programs=~w queries=~w mismatches=~w rejections=~w call_execute_argument=~w arity_mismatch=~w y_frame=~w other=~w wall_ms=~w~n',
+               [Mode, Label, P, Q, M, Rej, CA, AR, YF, OT, Ms])
+    ;   format(user_error,
+               'case conflict_fuzz mode=~w shape=~w role=~w programs=~w queries=~w mismatches=~w rejections=~w call_execute_argument=~w arity_mismatch=~w y_frame=~w other=~w wall_ms=~w~n',
+               [Mode, Label, Role, P, Q, M, Rej, CA, AR, YF, OT, Ms])
+    ),
+    conflict_print_samples(Samples).
+
+conflict_label(a_reuse, a_reuse, conflict) :- !.
+conflict_label(a_reuse_control, a_reuse, control) :- !.
+conflict_label(Shape, Shape, na).
+
+conflict_print_samples([]) :- !.
+conflict_print_samples([other(Why, What)|Rest]) :-
+    format(user_error,
+           'case conflict_fuzz other_reason why=~q what=~q~n',
+           [Why, What]),
+    conflict_print_samples(Rest).
+
+conflict_one(Mode, Shape, I, Items, Queries, Depth, St0, St) :-
+    conflict_pi(Mode, Shape, I, PI),
+    Queries = [Sample|_],
+    conflict_oracle_class(Items, Sample, Class),
+    conflict_compile(PI, Items, Sample, Depth, Result),
+    conflict_account(Shape, Items, Queries, Class, Result, St0, St).
+
+conflict_pi(Mode, Shape, I, PI) :-
+    format(atom(Name), 'wcc2_cfq_~w_~w_~d', [Mode, Shape, I]),
+    PI = Name/1.
+
+conflict_oracle_class(Items, Sample, Class) :-
+    catch(oracle_run(Items, Sample, Status, Answer),
+          error(oracle_invalid_program(Instr, Reg), _),
+          Class = invalid(Instr, Reg)),
+    (   var(Class)
+    ->  Class = runnable(Status, Answer)
+    ;   true
+    ).
+
+conflict_compile(PI, Items, Sample, Depth, Result) :-
+    conflict_opts(Sample, Depth, Opts),
+    catch(compile_wam_items_to_circuit(PI, Items, Opts, Circuit),
+          Err,
+          conflict_compile_error(Err, Result)),
+    (   var(Result)
+    ->  Result = circuit(Circuit)
+    ;   true
+    ).
+
+conflict_compile_error(error(wam_circuit_unsupported(Why, What), Ctx),
+                       rejected(Why, What, Ctx)) :- !.
+conflict_compile_error(Err, compile_error(Err)).
+
+conflict_opts(Sample, Depth, Opts) :-
+    sized_terms_opts([Sample], 1, Opts0),
+    ofuzz_step_floor(Opts0, Opts1),
+    open_write_opts(Sample, Opts1, Opts2),
+    K is max(4, Depth + 3),
+    (   selectchk(deref_k(_), Opts2, deref_k(K), Opts)
+    ->  true
+    ;   Opts = [deref_k(K)|Opts2]
+    ).
+
+% A program the oracle rejects is agreement only when compile rejects
+% too. A program the oracle can run is agreement on the same answer or
+% on wam_circuit_unsupported/2. Anything else is a mismatch.
+% A control must compile and match. Rejection is not an allowed answer
+% for it: the call does not read across a moved block.
+control_class_view(invalid(Instr, Reg), invalid, oracle_invalid_program(Instr, Reg)).
+control_class_view(runnable(OS, OA), OS, OA).
+
+conflict_account(a_reuse_control, Items, Queries, Class,
+                 rejected(Why, What, Ctx), St0, St) :- !,
+    cf_count_program(St0, St1),
+    cf_count_mismatch(St1, St),
+    control_class_view(Class, OS, OA),
+    conflict_mismatch(a_reuse_control, Items, Queries, OS, OA,
+                      rejected, rejected(Why, What, Ctx), St).
+conflict_account(a_reuse_control, Items, Queries, invalid(Instr, Reg),
+                 Result, St0, St) :- !,
+    cf_count_program(St0, St1),
+    cf_count_mismatch(St1, St),
+    conflict_mismatch(a_reuse_control, Items, Queries,
+                      invalid, oracle_invalid_program(Instr, Reg),
+                      Result, Result, St).
+
+conflict_account(_Shape, _Items, _Queries, invalid(_Instr, _Reg),
+                 rejected(Why, What, Ctx), St0, St) :- !,
+    cf_count_program(St0, St1),
+    cf_count_reject(Why, What, Ctx, St1, St).
+conflict_account(Shape, Items, Queries, invalid(Instr, Reg), Result, St0, St) :- !,
+    cf_count_program(St0, St1),
+    cf_count_mismatch(St1, St),
+    conflict_mismatch(Shape, Items, Queries,
+                      invalid, oracle_invalid_program(Instr, Reg),
+                      Result, Result, St).
+conflict_account(_Shape, _Items, _Queries, runnable(_, _),
+                 rejected(Why, What, Ctx), St0, St) :- !,
+    cf_count_program(St0, St1),
+    cf_count_reject(Why, What, Ctx, St1, St).
+conflict_account(Shape, Items, Queries, runnable(_, _), circuit(C), St0, St) :- !,
+    cf_count_program(St0, St1),
+    conflict_queries(Shape, Items, C, Queries, St1, St).
+conflict_account(Shape, Items, Queries, runnable(OS, OA),
+                 compile_error(Err), St0, St) :-
+    cf_count_program(St0, St1),
+    cf_count_mismatch(St1, St),
+    conflict_mismatch(Shape, Items, Queries, OS, OA, compile_error, Err, St).
+
+conflict_queries(_, _, _, [], St, St) :- !.
+conflict_queries(Shape, Items, Circuit, [Query|Rest], St0, St) :-
+    copy_term(Query, QOracle),
+    copy_term(Query, QCircuit),
+    oracle_run(Items, QOracle, OS, OA),
+    catch(wam_circuit_run(Circuit, QCircuit, CS, CA),
+          RunErr,
+          (CS = error, CA = RunErr)),
+    cf_count_query(St0, St1),
+    (   ofuzz_agree(OS, OA, CS, CA)
+    ->  conflict_queries(Shape, Items, Circuit, Rest, St1, St)
+    ;   cf_count_mismatch(St1, St),
+        conflict_mismatch(Shape, Items, Query, OS, OA, CS, CA, St)
+    ).
+
+conflict_mismatch(Shape, Items, Query, OS, OA, CS, CA, St) :-
+    conflict_label(Shape, Label, Role),
+    (   Role == na
+    ->  RoleTxt = ''
+    ;   format(atom(RoleTxt), ' role=~w', [Role])
+    ),
+    format(user_error,
+           'conflict_fuzz MISMATCH shape=~w~w~nprogram=~q~nquery=~q~noracle_status=~q~noracle_answer=~q~ncircuit_status=~q~ncircuit_answer=~q~n',
+           [Label, RoleTxt, Items, Query, OS, OA, CS, CA]),
+    throw(conflict_stop(St)).
+
+cf_count_program(cf(P, Q, M, CA, AR, YF, OT, S),
+                 cf(P1, Q, M, CA, AR, YF, OT, S)) :-
+    P1 is P + 1.
+cf_count_query(cf(P, Q, M, CA, AR, YF, OT, S),
+               cf(P, Q1, M, CA, AR, YF, OT, S)) :-
+    Q1 is Q + 1.
+cf_count_mismatch(cf(P, Q, M, CA, AR, YF, OT, S),
+                  cf(P, Q, M1, CA, AR, YF, OT, S)) :-
+    M1 is M + 1.
+
+cf_count_reject(Why, What, Ctx,
+                cf(P, Q, M, CA, AR, YF, OT, S0),
+                cf(P, Q, M, CA1, AR1, YF1, OT1, S)) :-
+    conflict_reason(Why, What, Ctx, Reason),
+    cf_bucket(Reason, Why, What, CA, AR, YF, OT, S0, CA1, AR1, YF1, OT1, S).
+
+conflict_reason(_Why, arity(_, _), _Ctx, arity_mismatch) :- !.
+conflict_reason(_Why, _What, context(_, Msg), y_frame) :-
+    Msg == 'Y register used with no live frame', !.
+conflict_reason(call(_, _), Reg, _Ctx, call_execute_argument) :-
+    conflict_reg_letter(Reg, 'A'), !.
+conflict_reason(execute(_), Reg, _Ctx, call_execute_argument) :-
+    conflict_reg_letter(Reg, 'A'), !.
+conflict_reason(_, _, _, other).
+
+conflict_reg_letter(Reg, Letter) :-
+    (   string(Reg)
+    ->  string_chars(Reg, Chars)
+    ;   atom(Reg),
+        atom_chars(Reg, Chars)
+    ),
+    Chars = [C|Digits],
+    Digits \== [],
+    number_chars(N, Digits),
+    integer(N),
+    N >= 1,
+    atom_chars(Letter, [C]).
+
+cf_bucket(call_execute_argument, _, _, CA, AR, YF, OT, S,
+          CA1, AR, YF, OT, S) :- !,
+    CA1 is CA + 1.
+cf_bucket(arity_mismatch, _, _, CA, AR, YF, OT, S,
+          CA, AR1, YF, OT, S) :- !,
+    AR1 is AR + 1.
+cf_bucket(y_frame, _, _, CA, AR, YF, OT, S,
+          CA, AR, YF1, OT, S) :- !,
+    YF1 is YF + 1.
+cf_bucket(other, Why, What, CA, AR, YF, OT, S0,
+          CA, AR, YF, OT1, S) :-
+    OT1 is OT + 1,
+    cf_note_other(Why, What, S0, S).
+
+cf_note_other(Why, What, Samples, Samples) :-
+    memberchk(other(Why, What), Samples), !.
+cf_note_other(_, _, Samples, Samples) :-
+    length(Samples, N), N >= 8, !.
+cf_note_other(Why, What, Samples, [other(Why, What)|Samples]).
+
+% --- generators -------------------------------------------------------
+
+conflict_case(Mode, a_reuse, I, Items, Queries, Depth) :-
+    !,
+    a_reuse_axes(Mode, I, AIndex, Depth, Kind),
+    conflict_pair(Outer, Inner),
+    random_member(OuterFun, [p, q, r]),
+    length(Funs, Depth),
+    maplist(random_member_fun, Funs),
+    pinned_args(AIndex, AIndex, Outer, Args),
+    conflict_callee(Mode, a_reuse, I, Args, Tok),
+    format(string(AReg), 'A~d', [AIndex]),
+    reuse_head(OuterFun, Funs, AReg, Body),
+    conflict_finish(Kind, Body, Tok, AIndex, AIndex, Items),
+    reuse_queries(OuterFun, Funs, Inner, Outer, Queries).
+
+% Same instructions as a conflict, except the call's read of A is not
+% one that flatten moves. overwrite writes the pinned constant into
+% that A register after the structure. flat has no nest, so the two
+% writes stay in source order. beside nests a constant and writes A
+% once, as the following argument.
+conflict_case(Mode, a_reuse_control, I, Items, Queries, Depth) :-
+    !,
+    control_axes(Mode, I, Form, AIndex, Depth, Kind),
+    conflict_pair(Outer, Inner),
+    random_member(OuterFun, [p, q, r]),
+    format(string(AReg), 'A~d', [AIndex]),
+    pinned_args(AIndex, AIndex, Outer, Args),
+    conflict_callee(Mode, a_reuse_control, I, Args, Tok),
+    control_program(Form, OuterFun, AReg, AIndex, Kind, Tok,
+                    Outer, Inner, Depth, Items, Queries).
+
+conflict_case(Mode, x_put, I, Items, Queries, Depth) :-
+    !,
+    x_put_axes(Mode, I, Dest, Depth, Kind),
+    conflict_pair(Outer, Inner),
+    random_member(OuterFun, [p, q, r]),
+    length(Funs, Depth),
+    maplist(random_member_fun, Funs),
+    random_member(Off, [1, 2, 3, 4]),
+    XN is Depth + Off,
+    format(string(XReg), 'X~d', [XN]),
+    format(string(AReg), 'A~d', [Dest]),
+    pinned_args(Dest, Dest, Outer, Args),
+    conflict_callee(Mode, x_put, I, Args, Tok),
+    reuse_head(OuterFun, Funs, XReg, Body0),
+    append(Body0, [put_value(XReg, AReg)], Body),
+    conflict_finish(Kind, Body, Tok, Dest, Dest, Items),
+    reuse_queries(OuterFun, Funs, Inner, Outer, Queries).
+
+conflict_case(Mode, call_arity, I, Items, Queries, 1) :-
+    !,
+    arity_axes(Mode, I, Declared, Operand),
+    random_member(Const, [a, b, c, d]),
+    length(FactArgs, Declared),
+    maplist(=(Const), FactArgs),
+    conflict_callee(Mode, call_arity, I, FactArgs, Tok),
+    arity_body(Declared, Const, Body),
+    conflict_finish(call, Body, Tok, Declared, Operand, Items),
+    Queries = [[Const], [zz]].
+
+% CI pins the axes the conflict depends on. Functors and the pinned
+% constant still come from the seed. The opt-in draw is unpinned.
+a_reuse_axes(ci, 1, 1, 1, execute) :- !.
+a_reuse_axes(ci, 2, 2, 1, call) :- !.
+a_reuse_axes(ci, 3, 3, 2, execute) :- !.
+a_reuse_axes(ci, 4, 4, 2, call) :- !.
+a_reuse_axes(ci, 5, 2, 3, execute) :- !.
+a_reuse_axes(ci, 6, 1, 2, call) :- !.
+a_reuse_axes(ci, 7, 3, 1, call) :- !.
+a_reuse_axes(ci, 8, 4, 3, execute) :- !.
+a_reuse_axes(extra, _, A, Depth, Kind) :-
+    random_member(A, [1, 2, 3, 4]),
+    random_member(Depth, [1, 2, 3]),
+    random_member(Kind, [call, execute]).
+
+x_put_axes(ci, 1, 2, 1, call) :- !.
+% The execute program used to be in the CI pair. It runs under the
+% opt-in set so CI keeps a single x_put execution.
+x_put_axes(extra, 1, 3, 2, execute) :- !.
+x_put_axes(extra, _, Dest, Depth, Kind) :-
+    random_member(Dest, [2, 3, 4]),
+    random_member(Depth, [1, 2, 3]),
+    random_member(Kind, [call, execute]).
+
+control_axes(ci, 1, overwrite, 2, 1, call) :- !.
+control_axes(ci, 2, flat, 2, 1, execute) :- !.
+control_axes(extra, _, Form, A, Depth, Kind) :-
+    random_member(Form, [overwrite, flat, beside]),
+    random_member(A, [2, 3, 4]),
+    random_member(Depth, [1, 2, 3]),
+    random_member(Kind, [call, execute]).
+
+control_program(overwrite, OuterFun, AReg, AIndex, Kind, Tok,
+                Outer, Inner, Depth, Items, Queries) :-
+    !,
+    length(Funs, Depth),
+    maplist(random_member_fun, Funs),
+    reuse_head(OuterFun, Funs, AReg, Body0),
+    atom_string(Outer, CS),
+    append(Body0, [put_constant(CS, AReg)], Body),
+    conflict_finish(Kind, Body, Tok, AIndex, AIndex, Items),
+    nest_term(Funs, Inner, InnerTerm),
+    Good =.. [OuterFun, InnerTerm, Inner],
+    Queries = [[Good], [zz]].
+control_program(flat, OuterFun, AReg, AIndex, Kind, Tok,
+                Outer, Inner, _Depth, Items, Queries) :-
+    !,
+    format(string(OS), '~w/2', [OuterFun]),
+    Body = [
+        get_structure(OS, "A1"),
+        unify_variable(AReg),
+        unify_variable(AReg)
+    ],
+    conflict_finish(Kind, Body, Tok, AIndex, AIndex, Items),
+    Good =.. [OuterFun, Inner, Outer],
+    Bad =.. [OuterFun, Outer, Inner],
+    Queries = [[Good], [Bad]].
+control_program(beside, OuterFun, AReg, AIndex, Kind, Tok,
+                Outer, Inner, Depth, Items, Queries) :-
+    length(Funs, Depth),
+    maplist(random_member_fun, Funs),
+    atom_string(Inner, InnerS),
+    beside_head(OuterFun, Funs, AReg, InnerS, Body),
+    conflict_finish(Kind, Body, Tok, AIndex, AIndex, Items),
+    nest_term(Funs, Inner, InnerTerm),
+    Good =.. [OuterFun, InnerTerm, Outer],
+    Bad =.. [OuterFun, InnerTerm, Inner],
+    Queries = [[Good], [Bad]].
+
+beside_head(OuterFun, Funs, AReg, InnerS, Body) :-
+    format(string(OS), '~w/2', [OuterFun]),
+    beside_nest(1, Funs, InnerS, Nest),
+    append(Nest, [unify_variable(AReg)], After),
+    Body = [get_structure(OS, "A1"), unify_variable("X1")|After].
+
+beside_nest(Level, [F], InnerS, [get_structure(FS, X), unify_constant(InnerS)]) :- !,
+    conflict_x(Level, X),
+    format(string(FS), '~w/1', [F]).
+beside_nest(Level, [F|Fs], InnerS, [get_structure(FS, X), unify_variable(XN)|Rest]) :-
+    conflict_x(Level, X),
+    Level1 is Level + 1,
+    conflict_x(Level1, XN),
+    format(string(FS), '~w/1', [F]),
+    beside_nest(Level1, Fs, InnerS, Rest).
+
+arity_axes(ci, 1, 1, 0) :- !.
+arity_axes(ci, 2, 1, 2) :- !.
+arity_axes(ci, 3, 2, 1) :- !.
+arity_axes(ci, 4, 3, 0) :- !.
+arity_axes(extra, _, Declared, Operand) :-
+    random_member(Declared, [1, 2, 3]),
+    numlist(0, 6, Ms0),
+    selectchk(Declared, Ms0, Ms),
+    random_member(Operand, Ms).
+
+conflict_pair(Outer, Inner) :-
+    random_member(Outer, [a, b, c, d]),
+    selectchk(Outer, [a, b, c, d], Rest),
+    random_member(Inner, Rest).
+
+pinned_args(Arity, Pos, Const, Args) :-
+    length(Args, Arity),
+    nth1(Pos, Args, Const).
+
+conflict_callee(Mode, Shape, I, Args, Tok) :-
+    length(Args, Arity),
+    format(atom(Name), 'wcc2_cf_~w_~w_~d', [Mode, Shape, I]),
+    assert_fuzz_fact(Name, Args),
+    format(string(Tok), '~w/~d', [Name, Arity]).
+
+% p(f(g(...)), Later). The nested block writes Conflict; the following
+% argument writes it again. Flatten emits the second write first.
+reuse_head(OuterFun, Funs, Conflict, Body) :-
+    format(string(OS), '~w/2', [OuterFun]),
+    nest_block(1, Funs, Conflict, Nest),
+    append(Nest, [unify_variable(Conflict)], After),
+    Body = [get_structure(OS, "A1"), unify_variable("X1")|After].
+
+nest_block(Level, [F], Conflict, [get_structure(FS, X), unify_variable(Conflict)]) :- !,
+    conflict_x(Level, X),
+    format(string(FS), '~w/1', [F]).
+nest_block(Level, [F|Fs], Conflict,
+           [get_structure(FS, X), unify_variable(XN)|Rest]) :-
+    conflict_x(Level, X),
+    Level1 is Level + 1,
+    conflict_x(Level1, XN),
+    format(string(FS), '~w/1', [F]),
+    nest_block(Level1, Fs, Conflict, Rest).
+
+nest_term([F], Arg, Term) :- !,
+    Term =.. [F, Arg].
+nest_term([F|Fs], Arg, Term) :-
+    nest_term(Fs, Arg, Inner),
+    Term =.. [F, Inner].
+
+reuse_queries(OuterFun, Funs, Inner, Outer, [[Good], [Bad]]) :-
+    nest_term(Funs, Inner, InnerTerm),
+    nest_term(Funs, Outer, SwappedInner),
+    Good =.. [OuterFun, InnerTerm, Outer],
+    Bad =.. [OuterFun, SwappedInner, Inner].
+
+conflict_x(N, Reg) :-
+    format(string(Reg), 'X~d', [N]).
+
+conflict_finish(execute, Body, Tok, _Declared, _Operand, Items) :- !,
+    append(Body, [execute(Tok)], Items).
+conflict_finish(call, Body, Tok, _Declared, Operand, Items) :-
+    format(string(Count), '~d', [Operand]),
+    append([allocate|Body], [call(Tok, Count), deallocate, proceed], Items).
+
+% Pass A1 through and, for arity > 1, pin the other arguments to Const
+% so the callee's declared arity is what the oracle actually calls.
+arity_body(1, _Const, [
+    get_variable("X1", "A1"),
+    put_value("X1", "A1")
+]) :- !.
+arity_body(N, Const, Body) :-
+    N > 1,
+    atom_string(Const, CS),
+    arity_puts(2, N, CS, Puts),
+    append([get_variable("X1", "A1"), put_value("X1", "A1")], Puts, Body).
+
+arity_puts(I, N, _, []) :- I > N, !.
+arity_puts(I, N, CS, [put_constant(CS, Reg)|Rest]) :-
+    format(string(Reg), 'A~d', [I]),
+    I1 is I + 1,
+    arity_puts(I1, N, CS, Rest).
+
 :- end_tests(wam_circuit_compound).

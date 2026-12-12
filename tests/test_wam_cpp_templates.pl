@@ -82,10 +82,18 @@ user:shell_nestedite(X,Y) :- ( X > 0 -> ( X > 10 -> Y = big ; Y = small ) ; Y = 
 % corrupt index; well-formed stores unchanged (503 differential + 51 corpus: 0
 % divergences). The +343 chars are gate-independent, so BOTH variants grew by the
 % SAME delta.
-old_header_digest(plain, 100151,
-    'fff20e7a4533ee4b1c7422f3648e3e73e714e96e3946e33445b7686d351c6f6d').
-old_header_digest(lmdb, 100392,
-    'e3fedc576ce7d81b3a6a14583179c106c90fa4da9cd35eb8287f3c0c3defff4d').
+%
+% Re-baselined AGAIN (==/2 alias-group fix): plain 100151->100559 and
+% LMDB 100392->100800, both +408 because the change doesn't depend on the
+% LMDB option; runtime 325284->328394.
+%
+% Re-baselined AGAIN (PR #4437, arg/3 instruction): plain 100559->101129 and
+% LMDB 100800->101370, both +570 because Instruction::Arg does not depend on
+% the LMDB option.
+old_header_digest(plain, 101129,
+    '2048a221c8e0b7256222710aa0642882ecca9a51e4502276b06410c40d8c6e5d').
+old_header_digest(lmdb, 101370,
+    'd74210caf5051adb650e2e2e5e805482963ad7a536732421cf4a411e30eefccc').
 
 assert_old_header_bytes(Mode, Header) :-
     old_header_digest(Mode, Length, Digest),
@@ -125,7 +133,7 @@ test(main_shim_exact_bytes) :-
 test(runtime_source_exact_bytes, [forall(member(Options,
      [[], [cpp_fact_sources([source(edge/2, lmdb('/tmp/phase3b_lmdb'))])]]))]) :-
     wam_cpp_target:compile_wam_runtime_to_cpp(Options, Runtime),
-    string_length(Runtime, 325284),
+    string_length(Runtime, 331074),
     crypto_data_hash(Runtime, Digest, [algorithm(sha256), encoding(utf8)]),
     % Re-baselined after the D43 CallForeign seek dispatch (dispatch_foreign_call
     % / foreign_try_next + the ForeignNextClause case) was re-applied to the
@@ -138,7 +146,24 @@ test(runtime_source_exact_bytes, [forall(member(Options,
     % source-side fixes (P2 is header-only). Still option-invariant.
     % The cycle-safe is_list/1 builtin adds 1826 characters to the shared
     % dispatch template; both runtime option variants still render identically.
-    assertion(Digest == '3e1cdbd62fa84cde45b592eaef76e2612c8dcd97c98eb37edabe2ad954573c9d').
+    %
+    % Re-baselined AGAIN (==/2 alias-group fix): plain 100151->100559 and
+    % LMDB 100392->100800, both +408 because the change doesn't depend on the
+    % LMDB option; runtime 325284->328394. Still option-invariant.
+    %
+    % Re-baselined AGAIN (NaN/float bit-identity in cells_identical, PR #4435):
+    % runtime 328394->328432. The float compare does not depend on the LMDB
+    % option, so both runtime variants still share this digest.
+    %
+    % Re-baselined AGAIN (PR #4436, findall alias-group sharing): runtime
+    % 328432->329792. One findall snapshot maps every unbound cell in an
+    % alias group to the same fresh cell. The copy does not depend on the
+    % LMDB option, so both runtime variants still share this digest.
+    %
+    % Re-baselined AGAIN (PR #4437, arg/3 instruction): runtime
+    % 329792->331074. The Arg opcode handler does not depend on the LMDB
+    % option, so both runtime variants still share this digest.
+    assertion(Digest == '091519e40c2df85c531c775653e3c341ee0efa4b13d2b0e41387117961bb3355').
 
 test(program_shell_does_not_rescan_fragments) :-
     cpp_render_template_at_root('templates/targets/cpp_wam', generated_program,

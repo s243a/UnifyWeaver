@@ -428,7 +428,7 @@ bool WamState::step(const Instruction& instr) {
                 ? f.value_cell
                 : get_cell(f.value_reg);
             if (!value_cell) return false;
-            f.acc.push_back(deep_copy(*value_cell));
+            f.acc.push_back(deep_copy(*this, *value_cell));
             // For bagof/setof: also snapshot the current witness
             // values (parallel to acc) so finalise can group by
             // witness binding.
@@ -436,7 +436,7 @@ bool WamState::step(const Instruction& instr) {
                 std::vector<Value> witness_snap;
                 witness_snap.reserve(f.witness_cells.size());
                 for (auto& wc : f.witness_cells) {
-                    witness_snap.push_back(deep_copy(*wc));
+                    witness_snap.push_back(deep_copy(*this, *wc));
                 }
                 f.acc_witnesses.push_back(std::move(witness_snap));
             }
@@ -797,6 +797,30 @@ bool WamState::step(const Instruction& instr) {
             pc += 1; return true;
         }
 
+        // ---- arg N, Src, Dest --------------------------------------
+        // The shared compiler lowers `arg(N, T, A)` with a literal N
+        // to this one instruction. Omitting it (the previous C++
+        // emitter had no clause, so findall dropped the slot) left
+        // Dest a fresh variable, so `X = f(Y), arg(1, X, A), A == Y`
+        // was false, and every later label PC was short by one. That
+        // shortfall lands a following predicate on the wrong
+        // instruction; a choice-point op there does not terminate.
+        // Unify Dest with the argument cell so an unbound argument
+        // and an unbound Dest are one variable (alias group), which
+        // ==/2 already treats as identical.
+        case Instruction::Op::Arg: {
+            CellPtr term_cell = get_cell(instr.a);
+            const Value& tv = *term_cell;
+            if (tv.tag != Value::Tag::Compound) return false;
+            std::int64_t idx = instr.n;
+            if (idx < 1 || (std::size_t)idx > tv.args.size()) return false;
+            CellPtr selected = tv.args[static_cast<std::size_t>(idx - 1)];
+            if (!selected) return false;
+            if (!unify_cells(get_cell(instr.b), selected)) return false;
+            pc += 1;
+            return true;
+        }
+
         // ---- Builtins ----------------------------------------------
         case Instruction::Op::BuiltinCall: {
             // If the op has a registered label (e.g. an auto-injected
@@ -883,7 +907,7 @@ bool WamState::step(const Instruction& instr) {
             // Snapshot the current value of value_reg (deep copy so later
             // trail-driven mutations don't alter what we collected).
             CellPtr v = get_cell(instr.a);
-            f.acc.push_back(deep_copy(*v));
+            f.acc.push_back(deep_copy(*this, *v));
             // For bagof/setof on the inlined path: resolve witness regs
             // lazily on the first iteration (they get allocated inside
             // the aggregate body, after BeginAggregate fired). The env
@@ -902,7 +926,7 @@ bool WamState::step(const Instruction& instr) {
                 std::vector<Value> witness_snap;
                 witness_snap.reserve(f.witness_cells.size());
                 for (auto& wc : f.witness_cells) {
-                    witness_snap.push_back(deep_copy(*wc));
+                    witness_snap.push_back(deep_copy(*this, *wc));
                 }
                 f.acc_witnesses.push_back(std::move(witness_snap));
             }

@@ -1,6 +1,7 @@
 # Proposal: Text encoder for the WAM circuit (ModernBERT distilled from a Qwen coder model)
 
 Status: Draft / discussion
+Implementation checklist: [docs/WAM_CIRCUIT_STATUS.md](../WAM_CIRCUIT_STATUS.md)
 Parent: [WAM_CIRCUIT_IR_PROPOSAL.md](WAM_CIRCUIT_IR_PROPOSAL.md) (Theory item 3, A6, A8, A13)
 
 ## Summary

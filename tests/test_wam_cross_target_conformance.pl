@@ -34,10 +34,19 @@
 %   CONFORMANCE_SEED     = N              seed the sampler (reproducible)
 %
 % Adding a target = implement ct_toolchain/2 + ct_build/4 + ct_run/5
-% (+ ct_teardown/2) and register it in conformance_target/1. Missing
-% toolchains skip rather than fail. Known-divergent (target, program)
-% pairs are tracked in ct_xfail/2 so the suite stays green while the
-% underlying gap is tracked separately.
+% (+ ct_teardown/2) and register it in conformance_target/1. With no
+% CONFORMANCE_TARGETS set, a missing toolchain skips that target.
+% CONFORMANCE_TARGETS that names a backend whose executable is not on
+% PATH fails the test and names the missing executable.
+%
+% ct_xfail does NOT swallow infrastructure failures:
+%   - ct_xfail/2 tolerates only a genuine query-result mismatch
+%     (and logs XPASS when the answer unexpectedly matches).
+%   - ct_xfail(Target, Program, timeout) tolerates only a timeout.
+%   - ct_xfail(Target, Program, build_error(unsupported_instruction(Op)))
+%     tolerates only a build error whose opcode is Op.
+%   - any other build failure, missing toolchain, runner crash, timeout,
+%     or wrong answer is a hard failure.
 
 :- use_module(library(plunit)).
 :- use_module(library(filesex)).
@@ -105,6 +114,9 @@ conformance_target(r_functions).
 %  fsharp, fsharp_functions, r, r_functions) is opt-in via
 %  CONFORMANCE_TARGETS because it builds a per-program project with an
 %  external toolchain. Kotlin/F#/R stay opt-in (slow toolchains / Rscript).
+%  Dynamic so the missing-toolchain self-test can add a probe default
+%  and retract it.
+:- dynamic ct_default_target/1.
 ct_default_target(scala).
 ct_default_target(elixir).
 
@@ -112,25 +124,47 @@ ct_default_target(elixir).
 :- discontiguous ct_build/4.
 :- discontiguous ct_run/5.
 :- discontiguous ct_teardown/2.
-%% ct_xfail/2 and ct_skip/2 may legitimately have zero clauses (every
-%% target/program is now conformant). Declare them dynamic so calls fail
-%% cleanly instead of raising existence_error when no entries remain.
+%% ct_xfail/2, ct_xfail/3 and ct_skip/2 may legitimately have zero
+%% clauses. Declare them dynamic so calls fail cleanly instead of
+%% raising existence_error when no entries remain.
+%% ct_xfail(Target, Program) — tolerate a query-result mismatch only.
+%% ct_xfail(Target, Program, timeout) — tolerate a timeout only.
+%% ct_xfail(Target, Program, build_error(unsupported_instruction(Op)))
+%%   — tolerate only a build error whose opcode is Op.
 :- dynamic ct_xfail/2.
+:- dynamic ct_xfail/3.
 :- dynamic ct_skip/2.
+:- discontiguous ct_xfail/2.
+%% Set by the xfail-policy regression tests. Empty unless those tests
+%% are running; the harness hooks below only match ct_harness_probe.
+:- dynamic ct_probe_mode/1.
+%% Directories created by the real-adapter exit-status tests.
+:- dynamic ct_contract_dir/1.
 
-% C++ ==/2 ignores alias groups since M143: unify_cells records an
-% alias_pairs entry for two unbound cells and leaves their names
-% distinct, and ==/2 compares those names. X == Y is therefore false
-% after Z = p(f(X), Y) even though the structure shares one variable.
-% A follow-up PR fixes the C++ runtime.
-%
-% share_eq is the four sharevar identity queries. branch_eq is the
-% branch_mk queries that compare two still-unbound aliases. The other
-% two programs (sharevar's `no` and head-read queries, and branch_mk's
-% ground and atom checks) are not listed here: they build and have to
-% pass. There is no whole-fixture entry.
-ct_xfail(cpp, share_eq).
-ct_xfail(cpp, branch_eq).
+% arg_share — literal arg/3 lowers to `arg N, Src, Dest`. These
+% backends do not implement that instruction. Out of scope here.
+% Python runs it and A == Y is false (A stays a fresh variable).
+ct_xfail(python, arg_share).
+% C rejects `arg` at codegen (unsupported_instruction_tokens). Only a
+% build error whose opcode is `arg` is expected. A different build
+% error, a crash, a timeout, or a wrong answer still fails. arg/3
+% itself is not implemented here.
+ct_xfail(c, arg_share, build_error(unsupported_instruction(arg))).
+% Rust reports unmodelled_instruction and the query is false.
+ct_xfail(rust, arg_share).
+% findall_share: the collected V-V pair does not satisfy A == B,
+% and the alias-group pair does not either.
+ct_xfail(c, findall_share).
+% python: two different findall answers come back as the same variable.
+ct_xfail(python, findall_fresh).
+% javascript: two different findall answers come back as the same variable.
+ct_xfail(javascript, findall_fresh).
+% go: two different findall answers come back as the same variable.
+ct_xfail(go, findall_fresh).
+% rust: two different findall answers come back as the same variable.
+ct_xfail(rust, findall_fresh).
+% c: two different findall answers come back as the same variable.
+ct_xfail(c, findall_fresh).
 
 % Haskell, measured 2026-12-07 (ghc 9.4.7, every query, no sample).
 % The runtime is left unchanged.
@@ -153,9 +187,13 @@ ct_xfail(haskell, share_eq).
 
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.
-%  Mismatches are tolerated (logged, not failed); an unexpected full
-%  match (xpass) is logged so the entry can be retired once the gap is
-%  fixed.
+%  Only a query-result mismatch is tolerated (logged, not failed).
+%  An unexpected full match (xpass) is logged so the entry can be
+%  retired once the gap is fixed. Build failures, missing toolchains,
+%  runner crashes, and timeouts are hard failures on this form.
+%  ct_xfail(Target, Program, timeout) expects a timeout.
+%  ct_xfail(Target, Program, build_error(unsupported_instruction(Op)))
+%  expects a build error whose opcode is Op and nothing else.
 %
 %  WAT member/builtins USED to be xfail. Both are fixed in
 %  wam_wat_target.pl (and templates/targets/wat_wam/state.wat.mustache):
@@ -487,6 +525,14 @@ ct_xfail(haskell, share_eq).
 %  complete try/retry/trust chain retains every backtracking alternative.
 %  No new runtime/indexing machinery.
 
+% nan_ident: SWI answers true for `X is nan, X == X`. These backends
+% answer false (nan is not an arithmetic constant, or float == is numeric).
+ct_xfail(python, nan_ident).
+ct_xfail(javascript, nan_ident).
+ct_xfail(go, nan_ident).
+ct_xfail(rust, nan_ident).
+ct_xfail(c, nan_ident).
+
 % ============================================================
 % Toolchain probes
 % ============================================================
@@ -507,19 +553,85 @@ ct_toolchain(fsharp, [dotnet]).
 ct_toolchain(fsharp_functions, [dotnet]).
 ct_toolchain(r, ['Rscript']).
 ct_toolchain(r_functions, ['Rscript']).
+% Not a conformance_target. The selection self-tests use an executable
+% that is never on PATH.
+ct_toolchain(ct_missing_probe, ['__no_such_uw_ct_exe__']).
 
-ct_available(scala) :-
-    ct_enabled(scala),
-    exe_on_path(scalac),
-    (   exe_on_path(java), scala_runtime_jars(_)
-    ;   exe_on_path(scala)
-    ),
-    !.
 ct_available(Target) :-
-    Target \= scala,
     ct_enabled(Target),
+    ct_toolchain_ready(Target).
+
+ct_toolchain_ready(scala) :-
+    !,
+    exe_on_path(scalac),
+    ct_scala_runtime_ready.
+ct_toolchain_ready(Target) :-
     ct_toolchain(Target, Exes),
     forall(member(E, Exes), exe_on_path(E)).
+
+ct_scala_runtime_ready :-
+    exe_on_path(java),
+    scala_runtime_jars(_), !.
+ct_scala_runtime_ready :-
+    exe_on_path(scala).
+
+%% ct_selection_outcome(+Target, -Outcome) is det.
+%  Outcome is `run`, `skip`, or `fail(MissingExes)`.
+%  A target that is not selected is skipped. A selected target with its
+%  toolchain on PATH runs. A backend named in CONFORMANCE_TARGETS whose
+%  toolchain is missing fails and names the missing executables. A
+%  default target (no CONFORMANCE_TARGETS) with a missing toolchain is
+%  skipped.
+ct_selection_outcome(Target, skip) :-
+    \+ ct_enabled(Target), !.
+ct_selection_outcome(Target, run) :-
+    ct_toolchain_ready(Target), !.
+ct_selection_outcome(Target, fail(Missing)) :-
+    ct_explicitly_requested(Target), !,
+    ct_missing_exes(Target, Missing),
+    Missing \== [].
+ct_selection_outcome(_, skip).
+
+ct_conformance_active(Target) :-
+    ct_selection_outcome(Target, Outcome),
+    Outcome \== skip.
+
+ct_run_selected(Target) :-
+    ct_selection_outcome(Target, run), !,
+    run_target_conformance(Target).
+ct_run_selected(Target) :-
+    ct_selection_outcome(Target, fail(Missing)), !,
+    atomic_list_concat(Missing, ', ', Names),
+    format(atom(F), 'missing toolchain for ~w: ~w', [Target, Names]),
+    throw(error(conformance_failures(Target, [F]), _)).
+
+ct_explicitly_requested(Target) :-
+    getenv('CONFORMANCE_TARGETS', Spec),
+    Spec \== '',
+    split_string(Spec, ",", " ", Parts),
+    atom_string(Target, TS),
+    memberchk(TS, Parts).
+
+ct_missing_exes(scala, Missing) :-
+    !,
+    (   exe_on_path(scalac) -> Scalac = [] ; Scalac = [scalac] ),
+    (   ct_scala_runtime_ready -> Runtime = [] ; ct_scala_runtime_missing(Runtime) ),
+    append(Scalac, Runtime, Missing),
+    Missing \== [].
+ct_missing_exes(Target, Missing) :-
+    ct_toolchain(Target, Exes),
+    exclude(exe_on_path, Exes, Missing).
+
+ct_scala_runtime_missing([scala]) :-
+    \+ exe_on_path(java),
+    \+ exe_on_path(scala), !.
+ct_scala_runtime_missing([java]) :-
+    \+ exe_on_path(java), !.
+ct_scala_runtime_missing([scala_runtime_jars]) :-
+    exe_on_path(java),
+    \+ scala_runtime_jars(_),
+    \+ exe_on_path(scala), !.
+ct_scala_runtime_missing([scala]).
 
 ct_enabled(Target) :-
     (   getenv('CONFORMANCE_TARGETS', Spec), Spec \== ''
@@ -540,29 +652,266 @@ exe_on_path(Exe) :-
 
 :- begin_tests(wam_cross_target_conformance).
 
-test(scala,  [condition(ct_available(scala))])  :- run_target_conformance(scala).
-test(elixir, [condition(ct_available(elixir))]) :- run_target_conformance(elixir).
-test(wat,    [condition(ct_available(wat))])    :- run_target_conformance(wat).
+test(scala,  [condition(ct_conformance_active(scala))])  :- ct_run_selected(scala).
+test(elixir, [condition(ct_conformance_active(elixir))]) :- ct_run_selected(elixir).
+test(wat,    [condition(ct_conformance_active(wat))])    :- ct_run_selected(wat).
 % Without this clause, CONFORMANCE_TARGETS=haskell makes every other
 % arm's condition fail and plunit exits 0 without building anything.
-test(haskell, [condition(ct_available(haskell))]) :- run_target_conformance(haskell).
-test(python, [condition(ct_available(python))]) :- run_target_conformance(python).
-test(javascript, [condition(ct_available(javascript))]) :- run_target_conformance(javascript).
-test(go,     [condition(ct_available(go))])     :- run_target_conformance(go).
-test(rust,   [condition(ct_available(rust))])   :- run_target_conformance(rust).
-test(c,      [condition(ct_available(c))])      :- run_target_conformance(c).
-test(cpp,    [condition(ct_available(cpp))])    :- run_target_conformance(cpp).
-test(kotlin, [condition(ct_available(kotlin))]) :- run_target_conformance(kotlin).
-test(kotlin_functions, [condition(ct_available(kotlin_functions))]) :-
-    run_target_conformance(kotlin_functions).
-test(fsharp, [condition(ct_available(fsharp))]) :- run_target_conformance(fsharp).
-test(fsharp_functions, [condition(ct_available(fsharp_functions))]) :-
-    run_target_conformance(fsharp_functions).
-test(r, [condition(ct_available(r))]) :- run_target_conformance(r).
-test(r_functions, [condition(ct_available(r_functions))]) :-
-    run_target_conformance(r_functions).
+test(haskell, [condition(ct_conformance_active(haskell))]) :- ct_run_selected(haskell).
+test(python, [condition(ct_conformance_active(python))]) :- ct_run_selected(python).
+test(javascript, [condition(ct_conformance_active(javascript))]) :- ct_run_selected(javascript).
+test(go,     [condition(ct_conformance_active(go))])     :- ct_run_selected(go).
+test(rust,   [condition(ct_conformance_active(rust))])   :- ct_run_selected(rust).
+test(c,      [condition(ct_conformance_active(c))])      :- ct_run_selected(c).
+test(cpp,    [condition(ct_conformance_active(cpp))])    :- ct_run_selected(cpp).
+test(kotlin, [condition(ct_conformance_active(kotlin))]) :- ct_run_selected(kotlin).
+test(kotlin_functions, [condition(ct_conformance_active(kotlin_functions))]) :-
+    ct_run_selected(kotlin_functions).
+test(fsharp, [condition(ct_conformance_active(fsharp))]) :- ct_run_selected(fsharp).
+test(fsharp_functions, [condition(ct_conformance_active(fsharp_functions))]) :-
+    ct_run_selected(fsharp_functions).
+test(r, [condition(ct_conformance_active(r))]) :- ct_run_selected(r).
+test(r_functions, [condition(ct_conformance_active(r_functions))]) :-
+    ct_run_selected(r_functions).
 
 :- end_tests(wam_cross_target_conformance).
+
+% ============================================================
+% xfail policy — infrastructure failures are not expected failures
+% ============================================================
+%
+% These drive run_program_/4 with target ct_harness_probe. The probe
+% build/run hooks (first clauses of ct_build/4, ct_run/5, ct_teardown/2)
+% fire only for that target, so registered backends are unchanged.
+% A deliberately broken build is the codegen throw below: the same
+% shape as C's unsupported_instruction_tokens error.
+
+:- begin_tests(wam_cross_target_xfail_policy).
+
+test(xfail_build_failure_is_hard, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(codegen, expect_mismatch),
+    ct_probe_failures(Codegen),
+    ct_probe_failure_kind(Codegen, 'build failure'),
+    ct_probe_begin(compile, expect_mismatch),
+    ct_probe_failures(Compile),
+    ct_probe_failure_kind(Compile, 'build failure').
+
+test(xfail_missing_toolchain_is_hard, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(missing_toolchain, expect_mismatch),
+    ct_probe_failures(Failures),
+    ct_probe_failure_kind(Failures, 'missing toolchain').
+
+test(xfail_runner_crash_is_hard, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(runner_crash, expect_mismatch),
+    ct_probe_failures(Failures),
+    ct_probe_ran,
+    ct_probe_failure_kind(Failures, 'runner crash').
+
+test(xfail_timeout_without_declaration_is_hard, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(timeout, expect_mismatch),
+    ct_probe_failures(Failures),
+    ct_probe_ran,
+    ct_probe_failure_kind(Failures, timeout).
+
+test(xfail_declared_timeout_is_tolerated, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(timeout, expect_timeout),
+    ct_probe_failures(Failures),
+    ct_probe_ran,
+    Failures == [].
+
+test(xfail_query_mismatch_is_tolerated, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(mismatch, expect_mismatch),
+    ct_probe_failures(Failures),
+    ct_probe_ran,
+    Failures == [].
+
+test(xfail_arg_build_error_is_tolerated, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(arg_build, expect_arg_build),
+    ct_probe_failures(Failures),
+    Failures == [].
+
+test(xfail_other_build_error_is_hard, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(other_instr, expect_arg_build),
+    ct_probe_failures(OtherInstr),
+    ct_probe_failure_kind(OtherInstr, 'build failure'),
+    ct_probe_begin(compile, expect_arg_build),
+    ct_probe_failures(Compile),
+    ct_probe_failure_kind(Compile, 'build failure').
+
+test(xfail_build_error_entry_rejects_other_outcomes, [cleanup(ct_probe_clear)]) :-
+    ct_probe_begin(runner_crash, expect_arg_build),
+    ct_probe_failures(Crash),
+    ct_probe_ran,
+    ct_probe_failure_kind(Crash, 'runner crash'),
+    ct_probe_begin(timeout, expect_arg_build),
+    ct_probe_failures(TimedOut),
+    ct_probe_ran,
+    ct_probe_failure_kind(TimedOut, timeout),
+    ct_probe_begin(mismatch, expect_arg_build),
+    ct_probe_failures(Mismatch),
+    ct_probe_ran,
+    Mismatch \== [],
+    forall(member(F, Mismatch), sub_atom(F, _, _, _, expected)).
+
+test(explicit_target_missing_toolchain_fails) :-
+    ct_with_targets('ct_missing_probe', ct_explicit_missing_fails).
+
+test(default_run_skips_missing_toolchain, [cleanup(ct_clear_missing_probe_default)]) :-
+    ct_with_targets(unset, ct_default_missing_skips).
+
+:- end_tests(wam_cross_target_xfail_policy).
+
+% ============================================================
+% Real-adapter exit status. Each case launches python3, node, go, or
+% cargo through ct_run/5. A child that exits nonzero and prints nothing
+% must be a runner crash even when the expected answer is true and the
+% pair is an xfail. Contract true/false children must still pass.
+% ============================================================
+
+:- begin_tests(wam_cross_target_run_contract).
+
+test(python_silent_nonzero_is_crash, [condition(exe_on_path(python3)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(python, crash, true).
+test(python_true_control, [condition(exe_on_path(python3)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(python, true, true).
+test(python_false_control, [condition(exe_on_path(python3)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(python, false, false).
+
+test(javascript_silent_nonzero_is_crash, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(javascript, crash, true).
+test(javascript_trap_is_crash, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(javascript, trap, false).
+test(javascript_true_control, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(javascript, true, true).
+test(javascript_false_control, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(javascript, false, false).
+
+test(go_silent_nonzero_is_crash, [condition(exe_on_path(go)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(go, crash, true).
+test(go_true_control, [condition(exe_on_path(go)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(go, true, true).
+test(go_false_control, [condition(exe_on_path(go)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(go, false, false).
+
+test(rust_silent_nonzero_is_crash, [condition(exe_on_path(cargo)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(rust, crash, true).
+test(rust_true_control, [condition(exe_on_path(cargo)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(rust, true, true).
+test(rust_false_control, [condition(exe_on_path(cargo)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(rust, false, false).
+
+:- end_tests(wam_cross_target_run_contract).
+
+ct_contract_crash(Target, Mode, Expected) :-
+    ct_contract_prepare(Target, Mode, Ctx),
+    assertz(ct_xfail(Target, ct_run_contract)),
+    run_query(Target, Ctx, ct_run_contract,
+              q('cmem/2', [a, [a, b, c]], Expected), [], Failures),
+    Failures \== [],
+    forall(member(F, Failures),
+           ( sub_atom(F, _, _, _, 'runner crash'),
+             sub_atom(F, _, _, _, 'is not an expected failure') )).
+
+ct_contract_passes(Target, Mode, Expected) :-
+    ct_contract_prepare(Target, Mode, Ctx),
+    run_query(Target, Ctx, ct_run_contract,
+              q('cmem/2', [a, [a, b, c]], Expected), [], Failures),
+    Failures == [].
+
+ct_contract_prepare(Target, Mode, Ctx) :-
+    ct_contract_layout(Target, Mode, Dir, Ctx),
+    assertz(ct_contract_dir(Dir)).
+
+ct_contract_map([('cmem/2'-[a, [a, b, c]])-ctw_contract]).
+
+ct_contract_layout(python, Mode, Dir, python_ctx(Dir, Map)) :-
+    ct_tmp_dir('tmp_ct_contract_py', Dir),
+    ct_contract_map(Map),
+    directory_file_path(Dir, 'main.py', Path),
+    ct_contract_source(python, Mode, Src),
+    ct_write_text(Path, Src).
+ct_contract_layout(javascript, Mode, Dir, javascript_ctx(Dir, Map)) :-
+    ct_tmp_dir('tmp_ct_contract_js', Dir),
+    ct_contract_map(Map),
+    directory_file_path(Dir, js, JsDir),
+    make_directory_path(JsDir),
+    directory_file_path(JsDir, 'generated_program.js', Path),
+    ct_contract_source(javascript, Mode, Src),
+    ct_write_text(Path, Src).
+ct_contract_layout(go, Mode, Dir, go_ctx(Dir, Map)) :-
+    ct_tmp_dir('tmp_ct_contract_go', Dir),
+    ct_contract_map(Map),
+    directory_file_path(Dir, 'main.go', Main),
+    directory_file_path(Dir, 'go.mod', Mod),
+    ct_contract_source(go, Mode, Src),
+    ct_write_text(Main, Src),
+    ct_write_text(Mod, "module uw_go_ct\n\ngo 1.18\n").
+ct_contract_layout(rust, Mode, Dir, rust_ctx(Dir, Map)) :-
+    ct_tmp_dir('tmp_ct_contract_rust', Dir),
+    ct_contract_map(Map),
+    directory_file_path(Dir, src, SrcDir),
+    make_directory_path(SrcDir),
+    directory_file_path(SrcDir, 'main.rs', Main),
+    directory_file_path(Dir, 'Cargo.toml', Cargo),
+    ct_contract_source(rust, Mode, Src),
+    ct_write_text(Main, Src),
+    ct_write_text(Cargo, "[package]\nname = \"uw_contract\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[[bin]]\nname = \"bench\"\npath = \"src/main.rs\"\n").
+
+ct_contract_source(python, crash, "import sys\nsys.exit(1)\n").
+ct_contract_source(python, true, "print(\"A1 = a\")\n").
+ct_contract_source(python, false, "print(\"false.\")\n").
+ct_contract_source(javascript, crash, "process.exit(1);\n").
+ct_contract_source(javascript, trap, "process.stdout.write(\"TRAP\\n\");\nprocess.exit(2);\n").
+ct_contract_source(javascript, true, "process.stdout.write(\"true\\n\");\nprocess.exit(0);\n").
+ct_contract_source(javascript, false, "process.stdout.write(\"false\\n\");\nprocess.exit(1);\n").
+ct_contract_source(go, crash, "package main\nimport \"os\"\nfunc main() { os.Exit(1) }\n").
+ct_contract_source(go, true, "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"true\") }\n").
+ct_contract_source(go, false, "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"false\") }\n").
+ct_contract_source(rust, crash, "fn main() { std::process::exit(1); }\n").
+ct_contract_source(rust, true, "fn main() { println!(\"true\"); }\n").
+ct_contract_source(rust, false, "fn main() { println!(\"false\"); }\n").
+
+ct_write_text(Path, Text) :-
+    setup_call_cleanup(open(Path, write, S, [encoding(utf8)]),
+                       write(S, Text), close(S)).
+
+ct_contract_cleanup :-
+    forall(retract(ct_contract_dir(Dir)), cleanup_dir(Dir)),
+    retractall(ct_xfail(_, ct_run_contract)).
+
+ct_explicit_missing_fails :-
+    ct_selection_outcome(ct_missing_probe, fail(Missing)),
+    memberchk('__no_such_uw_ct_exe__', Missing),
+    catch(ct_run_selected(ct_missing_probe), E, true),
+    E = error(conformance_failures(ct_missing_probe, [F]), _),
+    sub_atom(F, _, _, _, '__no_such_uw_ct_exe__').
+
+ct_default_missing_skips :-
+    assertz(ct_default_target(ct_missing_probe)),
+    call_cleanup(
+        (   ct_selection_outcome(ct_missing_probe, skip),
+            \+ ct_conformance_active(ct_missing_probe)
+        ),
+        retractall(ct_default_target(ct_missing_probe))).
+
+ct_clear_missing_probe_default :-
+    retractall(ct_default_target(ct_missing_probe)).
+
+ct_with_targets(unset, Goal) :-
+    !,
+    ct_with_targets_value('', Goal).
+ct_with_targets(Spec, Goal) :-
+    ct_with_targets_value(Spec, Goal).
+
+ct_with_targets_value(Spec, Goal) :-
+    (   getenv('CONFORMANCE_TARGETS', Old) -> Had = yes(Old) ; Had = no ),
+    (   Spec == '' -> unsetenv('CONFORMANCE_TARGETS') ; setenv('CONFORMANCE_TARGETS', Spec) ),
+    setup_call_cleanup(true, Goal, ct_restore_targets(Had)).
+
+ct_restore_targets(no) :-
+    unsetenv('CONFORMANCE_TARGETS').
+ct_restore_targets(yes(Old)) :-
+    setenv('CONFORMANCE_TARGETS', Old).
 
 % ============================================================
 % Driver
@@ -626,11 +975,8 @@ run_program_(Target, Program, In, Out) :-
     ).
 
 build_error(Target, Program, Err, In, Out) :-
-    (   ct_xfail(Target, Program)
-    ->  log_line(Target, Program, "XFAIL (build/run error, tolerated): ~w", [Err]),
-        Out = In
-    ;   format(atom(F), '~w/~w: build/run error: ~w', [Target, Program, Err]),
-        Out = [F|In] ).
+    ct_classify_phase(build, Err, Class),
+    ct_record_class(Target, Program, Class, Err, In, Out).
 
 run_queries(Target, Ctx, Program, Queries, In, Out) :-
     foldl(run_query(Target, Ctx, Program), Queries, In, Out).
@@ -639,18 +985,193 @@ run_query(Target, Ctx, Program, q(K, A, Expected), In, Out) :-
     (   catch(ct_run(Target, Ctx, K, A, Got), E, ( Got = error(E), true ))
     ->  true ; Got = error(run_failed) ),
     (   Got == Expected
-    ->  (   ct_xfail(Target, Program)
-        ->  log_line(Target, Program, "XPASS ~w(~w) matched under xfail", [K, A]),
+    ->  (   ct_is_xfail(Target, Program)
+        ->  log_line(Target, Program, "XPASS ~w(~w) matched under xfail", [K, A])
+        ;   true ),
+        Out = In
+    ;   ct_query_failure_class(Got, Class),
+        (   ct_class_tolerated(Target, Program, Class)
+        ->  ct_log_tolerated_query(Target, Program, K, A, Expected, Got, Class),
             Out = In
-        ;   Out = In )
-    ;   (   ct_xfail(Target, Program)
-        ->  log_line(Target, Program,
-                     "xfail ~w(~w): expected ~w got ~w (tolerated)",
-                     [K, A, Expected, Got]),
-            Out = In
-        ;   format(atom(F), '~w/~w: ~w(~w) expected ~w got ~w',
-                   [Target, Program, K, A, Expected, Got]),
-            Out = [F|In] ) ).
+        ;   ct_format_query_failure(Target, Program, K, A, Expected, Got, Class, F),
+            Out = [F|In] )
+    ).
+
+%% ct_is_xfail(+Target, +Program) is semidet.
+%  True when either xfail form names this pair.
+ct_is_xfail(Target, Program) :-
+    ct_xfail(Target, Program), !.
+ct_is_xfail(Target, Program) :-
+    ct_xfail(Target, Program, _).
+
+%% ct_class_tolerated(+Target, +Program, +Class) is semidet.
+%% ct_class_tolerated(+Target, +Program, +Class, +Detail) is semidet.
+%  Class is mismatch | timeout | build_failure | missing_toolchain |
+%  runner_crash. A query mismatch needs ct_xfail/2. A timeout needs
+%  ct_xfail/3 with `timeout`. A build failure needs
+%  build_error(unsupported_instruction(Op)) and Detail's opcode must
+%  be Op. Detail is `no_detail` on the query path.
+ct_class_tolerated(Target, Program, Class) :-
+    ct_class_tolerated(Target, Program, Class, no_detail).
+
+ct_class_tolerated(Target, Program, mismatch, _) :-
+    ct_xfail(Target, Program), !.
+ct_class_tolerated(Target, Program, timeout, _) :-
+    ct_xfail(Target, Program, timeout), !.
+ct_class_tolerated(Target, Program, build_failure, Detail) :-
+    ct_xfail(Target, Program, build_error(Spec)),
+    ct_build_error_matches(Spec, Detail), !.
+
+%% ct_build_error_matches(+Spec, +Err) is semidet.
+%  Spec = unsupported_instruction(Op). Err matches only when it is a
+%  build error whose opcode is Op. The C backend throws
+%  wam_c_target_error(unsupported_instruction_tokens([Op|Args])) with
+%  Op a string.
+ct_build_error_matches(unsupported_instruction(Op), Err) :-
+    atom(Op),
+    ct_build_error_instruction(Err, Op).
+
+ct_build_error_instruction(error(Formal, _), Op) :-
+    !,
+    ct_build_error_instruction(Formal, Op).
+ct_build_error_instruction(error(E), Op) :-
+    !,
+    ct_build_error_instruction(E, Op).
+ct_build_error_instruction(wam_c_target_error(Inner), Op) :-
+    !,
+    ct_build_error_instruction(Inner, Op).
+ct_build_error_instruction(unsupported_instruction(Instr), Op) :-
+    !,
+    ct_instruction_name(Instr, Op).
+ct_build_error_instruction(unsupported_instruction_tokens([Instr|_]), Op) :-
+    ct_instruction_name(Instr, Op).
+
+ct_instruction_name(Instr, Op) :-
+    atom(Instr), !,
+    Instr == Op.
+ct_instruction_name(Instr, Op) :-
+    string(Instr),
+    atom_string(Op, Instr).
+
+ct_record_class(Target, Program, Class, Detail, In, Out) :-
+    ct_class_tolerated(Target, Program, Class, Detail),
+    !,
+    ct_class_label(Class, Label),
+    log_line(Target, Program, "xfail ~w (tolerated): ~w", [Label, Detail]),
+    Out = In.
+ct_record_class(Target, Program, Class, Detail, In, Out) :-
+    ct_class_label(Class, Label),
+    (   ct_is_xfail(Target, Program)
+    ->  format(atom(F), '~w/~w: ~w is not an expected failure: ~w',
+               [Target, Program, Label, Detail]),
+        log_line(Target, Program, "~w is not an expected failure: ~w",
+                 [Label, Detail])
+    ;   format(atom(F), '~w/~w: build/run error: ~w',
+               [Target, Program, Detail])
+    ),
+    Out = [F|In].
+
+ct_query_failure_class(Got, mismatch) :-
+    \+ ct_error_result(Got), !.
+ct_query_failure_class(Got, Class) :-
+    ct_unwrap_result_error(Got, Err),
+    ct_classify_phase(run, Err, Class).
+
+ct_error_result(error(_, _)).
+ct_error_result(error(_)).
+
+% run_query wraps the caught exception as error/1. Peel that once so an
+% ISO error/2 is classified by its formal term, not as a nested error.
+ct_unwrap_result_error(error(error(Formal, Ctx)), error(Formal, Ctx)) :- !.
+ct_unwrap_result_error(error(E), E) :- !.
+ct_unwrap_result_error(E, E).
+
+%% ct_classify_phase(+Phase, +Err, -Class) is det.
+%  Phase is `build` (anything unrecognized is a build failure) or `run`
+%  (anything unrecognized is a runner crash). Timeouts, missing
+%  toolchains, and known crash/build terms are recognized in either phase.
+ct_classify_phase(_Phase, Err, Class) :-
+    ct_classify_known(Err, Class), !.
+ct_classify_phase(build, _, build_failure) :- !.
+ct_classify_phase(run, _, runner_crash).
+
+ct_classify_known(error(Formal, _), Class) :-
+    !,
+    ct_classify_known(Formal, Class).
+ct_classify_known(error(E), Class) :-
+    !,
+    ct_classify_known(E, Class).
+ct_classify_known(timeout, timeout) :- !.
+ct_classify_known(time_limit_exceeded, timeout) :- !.
+ct_classify_known(time_limit_exceeded(_), timeout) :- !.
+ct_classify_known(process_error(_, exit(S)), Class) :-
+    integer(S), !,
+    ct_status_class(S, Class).
+ct_classify_known(Term, Class) :-
+    ct_run_failed_status(Term, S), !,
+    ct_status_class(S, Class).
+ct_classify_known(missing_toolchain, missing_toolchain) :- !.
+ct_classify_known(missing_toolchain(_), missing_toolchain) :- !.
+ct_classify_known(existence_error(source_sink, path(_)), missing_toolchain) :- !.
+ct_classify_known(existence_error(source_sink, Exe), missing_toolchain) :-
+    atom(Exe),
+    \+ sub_atom(Exe, _, _, _, '/'), !.
+ct_classify_known(run_failed, runner_crash) :- !.
+ct_classify_known(runner_crash, runner_crash) :- !.
+ct_classify_known(runner_crash(_), runner_crash) :- !.
+ct_classify_known(Term, runner_crash) :-
+    ct_functor_suffix(Term, '_run_failed'), !.
+ct_classify_known(Term, runner_crash) :-
+    ct_functor_suffix(Term, '_crashed'), !.
+ct_classify_known(build_failed, build_failure) :- !.
+ct_classify_known(Term, build_failure) :-
+    ct_functor_suffix(Term, '_build_failed'), !.
+ct_classify_known(Term, build_failure) :-
+    ct_functor_suffix(Term, '_compile_failed'), !.
+
+% GNU timeout(1) exits 124. 127 is the shell "command not found" status.
+ct_status_class(124, timeout) :- !.
+ct_status_class(127, missing_toolchain) :- !.
+ct_status_class(_, runner_crash).
+
+ct_run_failed_status(Term, Status) :-
+    compound(Term),
+    functor(Term, Name, Arity),
+    Arity >= 1,
+    sub_atom(Name, _, _, 0, '_run_failed'),
+    arg(Arity, Term, Status),
+    integer(Status).
+
+ct_functor_suffix(Term, Suffix) :-
+    compound(Term),
+    functor(Term, Name, _),
+    atom(Name),
+    sub_atom(Name, _, _, 0, Suffix).
+
+ct_class_label(build_failure, 'build failure').
+ct_class_label(missing_toolchain, 'missing toolchain').
+ct_class_label(runner_crash, 'runner crash').
+ct_class_label(timeout, timeout).
+ct_class_label(mismatch, 'query mismatch').
+
+ct_log_tolerated_query(Target, Program, K, A, Expected, Got, mismatch) :-
+    !,
+    log_line(Target, Program,
+             "xfail ~w(~w): expected ~w got ~w (tolerated)",
+             [K, A, Expected, Got]).
+ct_log_tolerated_query(Target, Program, K, A, _Expected, _Got, timeout) :-
+    log_line(Target, Program, "xfail ~w(~w): timeout (tolerated)", [K, A]).
+
+ct_format_query_failure(Target, Program, K, A, Expected, Got, mismatch, F) :-
+    !,
+    format(atom(F), '~w/~w: ~w(~w) expected ~w got ~w',
+           [Target, Program, K, A, Expected, Got]).
+ct_format_query_failure(Target, Program, K, A, _Expected, Got, Class, F) :-
+    ct_class_label(Class, Label),
+    format(atom(F), '~w/~w: ~w(~w) ~w is not an expected failure: ~w',
+           [Target, Program, K, A, Label, Got]),
+    log_line(Target, Program, "~w(~w) ~w is not an expected failure: ~w",
+             [K, A, Label, Got]).
 
 log_line(Target, Program, Fmt, Args) :-
     format(string(Body), Fmt, Args),
@@ -683,6 +1204,36 @@ render_arg(Term, Atom) :- format(atom(Atom), '~w', [Term]).
 bool_of_string(S, B) :-
     string_to_atom(S, A),
     ( A == true -> B = true ; A == false -> B = false ; B = A ).
+
+%% ct_output_lines(+Text, -Lines) is det.
+%  Non-empty trimmed lines. Empty stdout is the empty list.
+ct_output_lines(Text, Lines) :-
+    split_string(Text, "\n", "\r", Raw),
+    convlist(ct_nonempty_line, Raw, Lines).
+
+ct_nonempty_line(Raw, Line) :-
+    normalize_space(string(Line), Raw),
+    Line \== "".
+
+%% Register dump shared by the Python and JavaScript CLIs: `A<n> = <value>`.
+ct_reg_dump_line(Line) :-
+    string_concat("A", Rest, Line),
+    split_string(Rest, " ", "", [Num, "="|_]),
+    number_string(N, Num),
+    integer(N),
+    N >= 1.
+
+%% Go and Rust drivers: exit 0 and exactly `true` or `false`.
+%% Anything else, including empty stdout and a nonzero status, is a crash.
+ct_plain_bool_answer(_Target, _Key, Exit, OutStr, Bool) :-
+    normalize_space(string(Out), OutStr),
+    Exit =:= 0,
+    ( Out == "true" -> Bool = true ; Out == "false" -> Bool = false ), !.
+ct_plain_bool_answer(go, Key, Exit, OutStr, _) :-
+    !,
+    throw(go_run_failed(Key, OutStr, Exit)).
+ct_plain_bool_answer(rust, Key, Exit, OutStr, _) :-
+    throw(rust_run_failed(Key, OutStr, Exit)).
 
 ct_tmp_dir(Prefix, Dir) :-
     get_time(T), Stamp is floor(T * 1000000),
@@ -736,6 +1287,120 @@ abolish_wrappers([(_K-_A)-WName|Rest]) :-
 
 pred_name_of_key(Key, Name) :-
     atomic_list_concat([NameA|_], '/', Key), atom_string(Name, NameA).
+
+% ============================================================
+% Probe hooks for the xfail-policy regression
+% ============================================================
+%
+% First clauses. clause/2 fails for every registered target, so those
+% adapters are unchanged. ct_harness_probe is not a conformance_target.
+
+ct_build(Target, Preds, Queries, Ctx) :-
+    clause(ct_harness_build(Target, _, _, _), _),
+    !,
+    ct_harness_build(Target, Preds, Queries, Ctx).
+
+ct_run(Target, Ctx, K, A, Bool) :-
+    clause(ct_harness_run(Target, _, _, _, _), _),
+    !,
+    ct_harness_run(Target, Ctx, K, A, Bool).
+
+ct_teardown(Target, Ctx) :-
+    clause(ct_harness_teardown(Target, _), _),
+    !,
+    ct_harness_teardown(Target, Ctx).
+
+ct_harness_build(ct_harness_probe, _Preds, _Queries, Ctx) :-
+    ct_probe_mode(Mode),
+    ct_probe_build(Mode, Ctx).
+
+ct_probe_build(codegen, _) :-
+    !,
+    throw(error(wam_c_target_error(unsupported_instruction_tokens([arg])), probe)).
+% String opcode, matching wam_c_target's token lists.
+ct_probe_build(arg_build, _) :-
+    !,
+    throw(error(wam_c_target_error(
+        unsupported_instruction_tokens(["arg", "1", "Y1", "X5"])), probe)).
+ct_probe_build(other_instr, _) :-
+    !,
+    throw(error(wam_c_target_error(
+        unsupported_instruction_tokens(["allocate"])), probe)).
+ct_probe_build(compile, _) :-
+    !,
+    throw(c_build_failed(1, 'deliberately broken')).
+ct_probe_build(missing_toolchain, _) :-
+    !,
+    throw(error(existence_error(source_sink, path(gcc)), probe)).
+ct_probe_build(Mode, probe_ctx) :-
+    ct_probe_runs(Mode).
+
+ct_probe_runs(mismatch).
+ct_probe_runs(timeout).
+ct_probe_runs(runner_crash).
+
+ct_harness_run(ct_harness_probe, _Ctx, _K, _A, Bool) :-
+    ct_probe_mode(Mode),
+    ct_probe_note_hit,
+    ct_probe_run_result(Mode, Bool).
+
+ct_probe_run_result(mismatch, false).
+ct_probe_run_result(timeout, _) :-
+    throw(c_run_failed(probe_key, 124)).
+ct_probe_run_result(runner_crash, _) :-
+    throw(c_run_failed(probe_key, 139)).
+
+ct_harness_teardown(ct_harness_probe, _).
+
+ct_probe_begin(Mode, Expect) :-
+    ct_probe_clear,
+    ct_probe_expect(Expect),
+    assertz(ct_probe_mode(Mode)),
+    nb_setval(ct_probe_hits, 0).
+
+ct_probe_expect(expect_timeout) :-
+    !,
+    assertz(ct_xfail(ct_harness_probe, member, timeout)).
+ct_probe_expect(expect_arg_build) :-
+    !,
+    assertz(ct_xfail(ct_harness_probe, member,
+                     build_error(unsupported_instruction(arg)))).
+ct_probe_expect(expect_mismatch) :-
+    assertz(ct_xfail(ct_harness_probe, member)).
+
+ct_probe_clear :-
+    retractall(ct_probe_mode(_)),
+    retractall(ct_xfail(ct_harness_probe, _)),
+    retractall(ct_xfail(ct_harness_probe, _, _)).
+
+ct_probe_note_hit :-
+    (   nb_current(ct_probe_hits, N), integer(N) -> true ; N = 0 ),
+    N1 is N + 1,
+    nb_setval(ct_probe_hits, N1).
+
+ct_probe_ran :-
+    findall(q(K, A, E), conformance_query(member, K, A, E), Qs),
+    length(Qs, N),
+    N > 0,
+    nb_getval(ct_probe_hits, N).
+
+ct_probe_failures(Failures) :-
+    (   getenv('CONFORMANCE_SAMPLE', Old) -> Had = yes(Old) ; Had = no ),
+    unsetenv('CONFORMANCE_SAMPLE'),
+    setup_call_cleanup(
+        true,
+        run_program_(ct_harness_probe, member, [], Failures),
+        ct_probe_restore_sample(Had)).
+
+ct_probe_restore_sample(no) :- !.
+ct_probe_restore_sample(yes(Old)) :- setenv('CONFORMANCE_SAMPLE', Old).
+
+ct_probe_failure_kind(Failures, Label) :-
+    Failures \== [],
+    forall(member(F, Failures),
+           (   sub_atom(F, _, _, _, Label),
+               sub_atom(F, _, _, _, 'is not an expected failure')
+           )).
 
 % ============================================================
 % Adapter: Scala  (direct args: GeneratedProgram <predkey> <args>)
@@ -941,10 +1606,10 @@ ct_teardown(haskell, haskell_ctx(Dir, Map)) :-
 % 0-arity wrapper per query, generate the project, and run each wrapper.
 % Python is interpreted, so there is NO build step — generation in
 % ct_build is the whole cost, and ct_run is a fast `python3 main.py` per
-% query. The generated main.py prints `A_i = ...` register dumps on
-% success and the literal `false.` on failure (a 0-arity wrapper has no
-% meaningful output registers, so success is detected by the ABSENCE of
-% `false.`). Opt-in via CONFORMANCE_TARGETS=python.
+% query. Contract of the generated main.py: exit 0 and stdout `false.`
+% is failure; exit 0 and one or more `A<n> = ...` register lines (and
+% nothing else) is success. Any other exit status or output, including
+% empty stdout, is a runner crash. Opt-in via CONFORMANCE_TARGETS=python.
 % ============================================================
 
 ct_build(python, Preds, Queries, python_ctx(Dir, Map)) :-
@@ -958,13 +1623,21 @@ ct_build(python, Preds, Queries, python_ctx(Dir, Map)) :-
 ct_run(python, python_ctx(Dir, Map), K, A, Bool) :-
     memberchk((K-A)-WName, Map),
     format(atom(KeyAtom), '~w/0', [WName]), atom_string(KeyAtom, KeyStr),
-    run_proc_out(python3, ['main.py', KeyStr], Dir, _Exit, OutStr),
-    (   sub_string(OutStr, _, _, _, "false.")
-    ->  Bool = false
-    ;   sub_string(OutStr, _, _, _, "Unknown predicate")
-    ->  Bool = error(unknown_predicate)
-    ;   Bool = true
-    ).
+    run_proc_out(python3, ['main.py', KeyStr], Dir, Exit, OutStr),
+    ct_python_answer(KeyAtom, Exit, OutStr, Bool).
+
+%% Python CLI: both answers exit 0. Failure is exactly `false.`.
+%% Success is only `A<n> = <value>` lines. Empty output is not success.
+ct_python_answer(_Key, Exit, OutStr, Bool) :-
+    ct_output_lines(OutStr, Lines),
+    ct_python_contract(Exit, Lines, Bool), !.
+ct_python_answer(Key, Exit, OutStr, _) :-
+    throw(python_run_failed(Key, OutStr, Exit)).
+
+ct_python_contract(0, ["false."], false) :- !.
+ct_python_contract(0, Lines, true) :-
+    Lines \== [],
+    maplist(ct_reg_dump_line, Lines), !.
 
 ct_teardown(python, python_ctx(Dir, Map)) :-
     cleanup_dir(Dir), abolish_wrappers(Map).
@@ -976,7 +1649,10 @@ ct_teardown(python, python_ctx(Dir, Map)) :-
 % write_wam_javascript_project/3 emits js/wam_runtime.js + js/generated_program.js.
 % Node is interpreted, so there is NO build step — ct_build is pure generation,
 % ct_run is a fast `node generated_program.js <wrapper>/0` per query. The CLI
-% shim prints true/false and exits 0/1. Opt-in via CONFORMANCE_TARGETS=javascript.
+% shim prints optional `A<n> = ...` lines and then `true` (exit 0) or
+% exactly `false` (exit 1). Any other status or text, including empty
+% stdout, `TRAP`, or exit 2, is a runner crash.
+% Opt-in via CONFORMANCE_TARGETS=javascript.
 % ============================================================
 
 ct_build(javascript, Preds, Queries, javascript_ctx(Dir, Map)) :-
@@ -992,14 +1668,21 @@ ct_run(javascript, javascript_ctx(Dir, Map), K, A, Bool) :-
     memberchk((K-A)-WName, Map),
     format(atom(KeyAtom), '~w/0', [WName]), atom_string(KeyAtom, KeyStr),
     directory_file_path(Dir, 'js', JsDir),
-    run_proc_out(node, ['generated_program.js', KeyStr], JsDir, _Exit, OutStr),
-    (   sub_string(OutStr, _, _, _, "unknown predicate")
-    ->  Bool = error(unknown_predicate)
-    ;   split_string(OutStr, "\n", " \t\r", Lines0),
-        exclude([L]>>(L == ""), Lines0, Lines),
-        last(Lines, Last),
-        (   Last == "true" ->  Bool = true ;   Bool = false )
-    ).
+    run_proc_out(node, ['generated_program.js', KeyStr], JsDir, Exit, OutStr),
+    ct_javascript_answer(KeyAtom, Exit, OutStr, Bool).
+
+%% JavaScript CLI: `true` is exit 0; `false` is exit 1. Register dumps
+%% may precede `true`. Exit 1 is not a crash when the line is `false`.
+ct_javascript_answer(_Key, Exit, OutStr, Bool) :-
+    ct_output_lines(OutStr, Lines),
+    ct_javascript_contract(Exit, Lines, Bool), !.
+ct_javascript_answer(Key, Exit, OutStr, _) :-
+    throw(javascript_run_failed(Key, OutStr, Exit)).
+
+ct_javascript_contract(0, Lines, true) :-
+    append(Regs, ["true"], Lines),
+    maplist(ct_reg_dump_line, Regs), !.
+ct_javascript_contract(1, ["false"], false) :- !.
 
 ct_teardown(javascript, javascript_ctx(Dir, Map)) :-
     cleanup_dir(Dir), abolish_wrappers(Map).
@@ -1017,8 +1700,10 @@ ct_teardown(javascript, javascript_ctx(Dir, Map)) :-
 % wrapper label in SharedWamLabels, sets vm.PC, and runs vm.Run() — which
 % returns true only when the machine halts (Proceed with CP<=0), false on
 % backtrack exhaustion. Go compiles fast to a single binary, so ct_build
-% does the `go build` and ct_run is a cheap exec per query. Opt-in via
-% CONFORMANCE_TARGETS=go.
+% does the `go build` and ct_run is a cheap exec per query. The driver
+% prints exactly `true` or `false` and exits 0 for both. Any other
+% status or stdout (panic text, empty output, exit 1/2/3) is a runner
+% crash. Opt-in via CONFORMANCE_TARGETS=go.
 % ============================================================
 
 go_runner_driver('package main
@@ -1072,8 +1757,8 @@ ct_run(go, go_ctx(Dir, Map), K, A, Bool) :-
     % process_create(path(AbsPath)) fails to launch a binary under some
     % $TMPDIR layouts, whereas `go` is resolved on PATH and runs the program
     % from its own (warm) build cache. ct_build already gated compilation.
-    run_proc_out(go, ['run', '.', KeyStr], Dir, _Exit, OutStr),
-    normalize_space(string(Out), OutStr), bool_of_string(Out, Bool).
+    run_proc_out(go, ['run', '.', KeyStr], Dir, Exit, OutStr),
+    ct_plain_bool_answer(go, KeyAtom, Exit, OutStr, Bool).
 
 ct_teardown(go, go_ctx(Dir, Map)) :-
     cleanup_dir(Dir), abolish_wrappers(Map).
@@ -1090,7 +1775,9 @@ ct_teardown(go, go_ctx(Dir, Map)) :-
 % `cargo build`, and run each query with `cargo run` (cargo execs the
 % binary from its own target dir, sidestepping the $TMPDIR exec issue the
 % Go adapter hit). The generated crate has no external deps, so --offline
-% needs no network. Opt-in via CONFORMANCE_TARGETS=rust.
+% needs no network. The driver prints exactly `true` or `false` and
+% exits 0 for both (compiler warnings stay on stderr). Any other status
+% or stdout is a runner crash. Opt-in via CONFORMANCE_TARGETS=rust.
 % ============================================================
 
 rust_runner_driver('use std::env;
@@ -1138,8 +1825,8 @@ ct_run(rust, rust_ctx(Dir, Map), K, A, Bool) :-
     memberchk((K-A)-WName, Map),
     format(atom(KeyAtom), '~w/0', [WName]), atom_string(KeyAtom, KeyStr),
     run_proc_out(cargo, ['run', '--offline', '-q', '--bin', bench, '--', KeyStr],
-                 Dir, _Exit, OutStr),
-    normalize_space(string(Out), OutStr), bool_of_string(Out, Bool).
+                 Dir, Exit, OutStr),
+    ct_plain_bool_answer(rust, KeyAtom, Exit, OutStr, Bool).
 
 ct_teardown(rust, rust_ctx(Dir, Map)) :-
     cleanup_dir(Dir), abolish_wrappers(Map).

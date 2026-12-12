@@ -146,6 +146,9 @@ struct Instruction {
         IfThenCommit, IfThenElse, AggregateNextGroup, DynamicNextClause,
         SubAtomNext, BodyNext, RetractNext, OutputCaptureReturn,
         CurrentPredNext, ForeignNextClause,
+        // `arg N, Src, Dest` from the shared arg/3 lowering. One slot,
+        // so label PCs stay aligned with the WAM text.
+        Arg,
         Nop
     };
     // Sentinel pc values for switch-table entries that should not jump.
@@ -331,6 +334,12 @@ public:
         { Instruction i; i.op = Op::CurrentPredNext; return i; }
     static Instruction ForeignNextClause()
         { Instruction i; i.op = Op::ForeignNextClause; return i; }
+    // arg N, Src, Dest. N is the 1-based argument index (a literal;
+    // the lowering only emits this form for a ground positive
+    // integer). Src and Dest are register names. The step handler
+    // unifies Dest with that argument cell.
+    static Instruction Arg(std::int64_t n, std::string src, std::string dest)
+        { Instruction i; i.op = Op::Arg; i.n = n; i.a = std::move(src); i.b = std::move(dest); return i; }
     static Instruction Nop()
         { Instruction i; i.op = Op::Nop; return i; }
 };
@@ -1687,6 +1696,12 @@ struct WamState {
     // Convenience for the lowered emitter (no real binding — equality
     // / unbound-as-success check only).
     bool    unify(const Value& a, const Value& b);
+    // Structural identity for ==/2 and \==/2. Two unbound cells are the
+    // same variable when they are the same cell or in one alias_pairs
+    // component (M143 leaves aliased cells under different names).
+    // Compound arguments are compared the same way.
+    bool    cells_identical(const CellPtr& a, const CellPtr& b) const;
+    bool    same_alias_group(const CellPtr& a, const CellPtr& b) const;
 
     // ITE soft-cut barrier (M17). record_ite_level implements `get_level Yn`
     // WITHOUT writing register Yn (that write lands in the caller's frame for

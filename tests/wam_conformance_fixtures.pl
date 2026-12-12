@@ -350,6 +350,16 @@ user:branch_join_ok(else_ok) :-
 user:branch_join_ok(else_no) :-
     user:branch_join(no, Z, A), Z = q(a), A == b.
 
+% arg_share — arg/3 on a body-built compound must return that
+% argument cell. SWI-Prolog answers true: after X = f(Y), arg(1, X, A)
+% makes A and Y the same variable, so A == Y holds. A backend that
+% drops the specialised `arg` instruction leaves A fresh and the
+% comparison fails (or, if the dropped slot shifts a later entry
+% onto a choice point, does not terminate).
+:- dynamic user:arg_share_ok/1.
+user:arg_share_ok(ok) :-
+    X = f(Y), arg(1, X, A), A == Y.
+
 % redo_frame — the second answer of rb_pick/1, after the caller has
 % returned. Each query is true in SWI-Prolog. Reuses branch_id/2.
 :- dynamic user:rb_pick/1.
@@ -377,6 +387,59 @@ user:rb_c(Z) :-
 user:rb_c_ok(x) :-
     user:rb_c(Z), Z = else.
 
+% --- findall/3 must keep variable identity inside one copied template ---
+%
+% SWI-Prolog answers true for
+%
+%     findall(V-V, eqx_pass(V, _), [A-B]), A == B.
+%
+% eqx_pass/2 succeeds once and does not bind its arguments, so the
+% template variable stays free. The two occurrences of V are one
+% variable; the copy must be one fresh variable in both sides of the
+% pair, and A == B follows.
+%
+% The list pattern is unified in the next goal. That is the same query:
+% the shared compiler only emits the result unification when the third
+% argument of findall/3 is a variable.
+:- dynamic user:eqx_pass/2.
+:- dynamic user:findall_share_ok/1.
+user:eqx_pass(_, _).
+user:findall_share_ok(ok) :-
+    findall(V-V, user:eqx_pass(V, _), L),
+    L = [A-B],
+    A == B.
+% review_link aliases two distinct cells. findall must copy that alias
+% group as one fresh variable.
+:- dynamic user:review_link/2.
+:- dynamic user:findall_share_alias/1.
+user:review_link(A, B) :- A = B.
+user:findall_share_alias(ok) :-
+    findall(X-Y, user:review_link(X, Y), L),
+    L = [P-Q],
+    P == Q.
+% review_two yields two answers. The fresh variable from the first
+% answer must not be the fresh variable from the second. This is
+% findall_fresh, separate from the within-answer checks above.
+% review_link/2 is compiled with it because both clauses call it.
+:- dynamic user:review_two/2.
+:- dynamic user:findall_share_distinct/1.
+user:review_two(A, B) :- user:review_link(A, B).
+user:review_two(A, B) :- user:review_link(A, B).
+user:findall_share_distinct(ok) :-
+    findall(X-Y, user:review_two(X, Y), L),
+    L = [P-Q, R-S],
+    P == Q,
+    R == S,
+    P \== R.
+
+% --- NaN identity under ==/2 ---
+% SWI-Prolog with the flags init.pl leaves in place (iso=false,
+% float_undefined=error) accepts `X is nan` and answers true for
+% `X == X`. ==/2 is standard-order identity: compareStandard with eq
+% compares float words by equalIndirect, so a NaN matches its own bits.
+:- dynamic user:cnan_ident/1.
+user:cnan_ident(ok) :- X is nan, X == X.
+
 % ============================================================
 % Fixture registry
 % ============================================================
@@ -394,8 +457,8 @@ conformance_program(repeatvar, [user:csame/2, user:crepeat/1]).
 conformance_program(emptylist, [user:cnil_tail/2, user:cone/2]).
 % share_eq is only the four ==/2 identity checks (the *_ok `ok` queries).
 % sharevar is the ground `no` queries and the head-read queries. C++
-% ==/2 still ignores alias groups, so only share_eq is a ct_xfail; the
-% rest has to build and pass.
+% ==/2 now respects alias groups, and share_eq and branch_eq have no
+% expected failure on any backend.
 conformance_program(share_eq, [
     user:share_id/2,
     user:share_mk/1, user:share_mk_ok/1,
@@ -413,7 +476,8 @@ conformance_program(sharevar, [
 % branch_eq is the unbound ==/2 checks (two fresh variables must be the
 % same cell). branch_mk is everything else: ground clashes, the flat
 % q(W) arm, and A == a after that cell is bound to an atom. C++ ==/2
-% fails only the unbound checks, so only branch_eq is a ct_xfail.
+% now respects alias groups, and share_eq and branch_eq have no
+% expected failure on any backend.
 conformance_program(branch_eq, [
     user:branch_id/2, user:branch_pick/1,
     user:branch_mk/1, user:branch_mk_ok/1,
@@ -428,6 +492,11 @@ conformance_program(branch_mk, [
     user:branch_both/2, user:branch_both_ok/1,
     user:branch_join/3, user:branch_join_ok/1
 ]).
+% arg_share — the query above. One program so a backend that fails
+% it can be xfailed on its own.
+conformance_program(arg_share, [
+    user:arg_share_ok/1
+]).
 % redo_frame — second answers after the caller returns. Reuses
 % branch_id/2. Each query is true in SWI-Prolog.
 conformance_program(redo_frame, [
@@ -436,6 +505,18 @@ conformance_program(redo_frame, [
     user:rb_b/1, user:rb_b_ok/1,
     user:rb_c/1, user:rb_c_ok/1
 ]).
+conformance_program(findall_share, [
+    user:eqx_pass/2,
+    user:findall_share_ok/1,
+    user:review_link/2,
+    user:findall_share_alias/1
+]).
+conformance_program(findall_fresh, [
+    user:review_link/2,
+    user:review_two/2,
+    user:findall_share_distinct/1
+]).
+conformance_program(nan_ident, [user:cnan_ident/1]).
 
 % member/2 — the regression that motivated the harness; the preferred
 % cheap everyday case (set operation, first-arg indexing, backtracking).
@@ -518,7 +599,9 @@ conformance_query(emptylist, 'cone/2',      [a, [a]],     true).
 conformance_query(emptylist, 'cone/2',      [a, [a,b]],   false).
 
 % share_eq — the four ==/2 identity checks. SWI-Prolog succeeds because
-% the two occurrences are one variable. C++ ==/2 does not (see ct_xfail).
+% the two occurrences are one variable. C++ ==/2 now respects alias
+% groups, and share_eq and branch_eq have no expected failure on any
+% backend.
 conformance_query(share_eq, 'share_mk_ok/1',   [ok],  true).
 conformance_query(share_eq, 'share_deep_ok/1', [ok],  true).
 conformance_query(share_eq, 'share_sib_ok/1',  [ok],  true).
@@ -526,7 +609,8 @@ conformance_query(share_eq, 'share_hd_ok/1',   [ok],  true).
 
 % sharevar — the ground negative queries and the head read. `no` is
 % false because the shared cell is `a`, not `b` (or the ground head
-% does not unify). These do not call the broken C++ ==/2 identity.
+% does not unify). C++ ==/2 now respects alias groups, and share_eq
+% and branch_eq have no expected failure on any backend.
 conformance_query(sharevar, 'share_mk_ok/1',   [no],  false).
 conformance_query(sharevar, 'share_deep_ok/1', [no],  false).
 conformance_query(sharevar, 'share_sib_ok/1',  [no],  false).
@@ -536,7 +620,8 @@ conformance_query(sharevar, 'share_hd_read/1', [no],  false).
 
 % branch_eq — unbound ==/2. SWI-Prolog succeeds because the nested
 % occurrences are one variable (and, after the join, the same variable
-% as A). C++ ==/2 does not (see ct_xfail).
+% as A). C++ ==/2 now respects alias groups, and share_eq and
+% branch_eq have no expected failure on any backend.
 conformance_query(branch_eq, 'branch_mk_ok/1',    [then_ok],  true).
 conformance_query(branch_eq, 'branch_or_ok/1',    [right_ok], true).
 conformance_query(branch_eq, 'branch_both_ok/1',  [then_ok],  true).
@@ -557,7 +642,22 @@ conformance_query(branch_mk, 'branch_join_ok/1',  [then_no],  false).
 conformance_query(branch_mk, 'branch_join_ok/1',  [else_ok],  true).
 conformance_query(branch_mk, 'branch_join_ok/1',  [else_no],  false).
 
+% arg_share — SWI-Prolog succeeds. A and Y are one variable.
+conformance_query(arg_share, 'arg_share_ok/1', [ok], true).
+
 % redo_frame — each query is the second answer of rb_pick/1.
 conformance_query(redo_frame, 'rb_a_ok/1', [x], true).
 conformance_query(redo_frame, 'rb_b_ok/1', [x], true).
 conformance_query(redo_frame, 'rb_c_ok/1', [x], true).
+
+% findall_share — one copied pair, both sides the same fresh variable.
+% SWI-Prolog succeeds. See findall_share_ok/1 above.
+conformance_query(findall_share, 'findall_share_ok/1', [ok], true).
+% Alias group: X = Y leaves two cells, and the copy must keep them one
+% variable.
+conformance_query(findall_share, 'findall_share_alias/1', [ok], true).
+% findall_fresh — two answers must not share one fresh variable.
+conformance_query(findall_fresh, 'findall_share_distinct/1', [ok], true).
+
+% nan_ident — `X is nan, X == X` is true in SWI-Prolog.
+conformance_query(nan_ident, 'cnan_ident/1', [ok], true).
