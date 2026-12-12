@@ -76,6 +76,31 @@ The ordinary Python target is the precedent: the [component registry](../src/uni
 
 **4. Run the generated model and check the boundary.** In the proposed build, the generated student takes query vectors and candidate IDs and uses the loaded component. SWI still supplies a reference on the same ordered candidates; teacher-only data does not become a student input. Compare the raw cosine, the clipped log score, and the final logit. Include a new query absent from the original frozen-score export: the resident table should still work without recomputing or exporting the whole expert in SWI. Include shuffled, non-contiguous folder IDs and an undefined cosine (for example, a zero centroid from two opposite vectors). Require the same explicit error or fallback on both targets. A useful isolation test is to compile without the binding, with it, and without it again in one SWI process: only the middle build may emit the lookup, even if that build fails. With no binding requested, the working frozen-expert export remains available when the build allows that path.
 
+#### Run the component and binding example today
+
+From the repository root, with SWI-Prolog 9 and Python 3 on PATH, and NumPy installed for that Python:
+
+```bash
+python3 examples/centroid_component_tutorial/run.py
+```
+
+[The Prolog example](../examples/centroid_component_tutorial/centroid_tutorial.pl)
+declares a two-row centroid-table component and uses the existing
+`py_binding/5` directive to map `content_centroid/2` to a lookup function.
+The driver explicitly asks the component registry to emit that function,
+then uses the ordinary Python target to compile the unchanged
+`folder_vector/2` rule that calls it. The same rule runs in SWI with a Prolog
+provider. [The test runner](../examples/centroid_component_tutorial/run.py)
+compares SWI with the generated Python for folder IDs 7 and 42 (stored in
+the opposite order), and checks that the generated lookup rejects an
+unknown ID. It prints `PASS` or exits nonzero.
+
+The example uses synthetic vectors. NumPy is imported by the ordinary
+Python target’s standard helpers; the centroid lookup itself is a dictionary. It
+tests the component and binding connection, not PyTorch, GPU execution, or
+the proposed compiler search over alternative plans. Each run starts a
+fresh SWI process so its binding does not affect other builds.
+
 ## What works, and how far it goes
 
 | Piece | State | Verified connection and limits |
