@@ -366,6 +366,7 @@ def _markdown(rows: list[dict], machine: str) -> str:
         "- `Peak cells (static)` = sum of declared table sizes (static footprint).",
         "- JAX labels:",
         "  - `jax_jit` = whole-circuit `jax.jit` of pure array state→state eval",
+        "    (op list encoded + `lax.scan` interpreter; compile via `.lower().compile()`)",
         "  - `jax_jit_primitives` = Python op-loop with per-primitive `jax.jit`",
         "  - `jax_eager` = Python op-loop, no JIT",
         "- Timing noise: single-host wall times; treat as order-of-magnitude.",
