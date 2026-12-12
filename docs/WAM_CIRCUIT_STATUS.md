@@ -41,17 +41,18 @@ flowchart TB
     end
 
     subgraph Numeric["Implemented Backends (A13)"]
-        NP1["NumPy M1 (#4414,#4416)"]:::done
-        NP2A["NumPy M2a Step (#4419,#4421)"]:::done
+        JSON["Shared Circuit IR JSON Export"]:::done
+        NP["NumPy Backend (#4414,#4416,#4419,#4421)"]:::done
         HW["Handwired JS Backend: Emitter + Exact Evaluator (#4430)"]:::done
         JAX["JAX Backend: Eager + Primitive JIT (#4431)"]:::done
-        NP2C["NumPy / Handwired JS / JAX: Exact M2b/M2c Parity (#4439)"]:::done
+        PARITY["NumPy / Handwired JS / JAX: Exact M2b/M2c Parity (#4439)"]:::done
         JAX2["JAX Multi-Step Sweep (#4438)"]:::done
 
-        M1 --> NP1 --> NP2A --> NP2C
-        NP2A --> JAX --> NP2C
+        M1 --> JSON
+        JSON --> NP --> PARITY
+        JSON --> HW --> PARITY
+        JSON --> JAX --> PARITY
         JAX --> JAX2
-        NP1 --> HW --> NP2C
     end
 
     subgraph Numbers["Phase Numbers (A14)"]
