@@ -13,8 +13,9 @@ could look like, not an implementation.
   depth-aligned table reads and checked against the spec on every pair
   (`src/unifyweaver/targets/wam_circuit_ancestry.pl`,
   `benchmarks/wam_circuit_ancestry_kernel.md`);
-- `docs/proposals/FUZZY_LOGIC_DSL.md` and `src/unifyweaver/fuzzy/`
-  (`f_and` as a product, `f_or` as noisy-or).
+- `docs/proposals/FUZZY_LOGIC_DSL.md`, `src/unifyweaver/targets/python_fuzzy_target.pl`
+  and `src/unifyweaver/targets/python_runtime/fuzzy_logic.py` (`f_and` as a
+  product, `f_or` as noisy-or).
 
 **Question:** can a trained model be *specified* in Prolog (what it
 computes, what it learns from, and what error it minimizes) and compiled
@@ -28,80 +29,158 @@ teacher.
 
 | Part | What it is | When it runs | What it may see |
 |---|---|---|---|
-| **Student** | Rules, plus `param/1` facts for the values that training may change | Training and query time | Only what is available at query time: the query's embedding, the candidate folders, their stored features |
+| **Student** | Rules, plus `param/2` facts for the values that training may change | Training and query time | Only what is available at query time: the query's embedding, the candidate folders, their stored features |
 | **Teacher** | A predicate over the same (query, candidate) pairs | Training only | Anything, including the true folder |
 | **Objective** | A declared loss between student and teacher, plus regularizers | Training only | Student and teacher outputs |
 
-- Training only rewrites the values behind `param/1` facts. It never
-  changes the shape of a rule. A trained model is therefore still a
-  readable Prolog program: the same rules, with new parameter values.
-- The teacher never runs at query time. That is the same split as "Who
-  knows what" in the expected-distance proposal: only the teacher side
-  ever sees the true folder.
+- Training only changes parameter values. It never changes the shape of a
+  rule. A trained model is therefore still a readable Prolog program: the
+  same rules, with fitted values (§4, "Starting values and fitted
+  values").
+- The teacher can use the known true folder, and that never leaks into
+  inference. This is the "who knows what" split from the expected-distance
+  proposal: only the teacher side ever sees the true folder.
 
-## 2. Running example: filing a bookmark
+## 2. The candidate contract
+
+A tensor row has one slot per candidate. Prolog's `findall` does not give
+that for free:
+- it collects every successful proof, so a predicate that succeeds twice
+  for one candidate gives two entries;
+- it silently omits goals that fail, so a candidate with no score just
+  disappears.
+
+So the first version does not compile arbitrary `findall`. It compiles
+**one score per candidate**, under this contract:
+
+1. `candidates(Q, Cs)` gives, for each query, a **nonempty, ordered list
+   of unique candidate IDs**. The order fixes the tensor columns.
+2. For every `C` in `Cs`, `student_logit(Q, C, S)` and
+   `teacher_logit(Q, C, T)` each succeed **exactly once**.
+3. Anything else is rejected with an error, not repaired: an empty list,
+   a duplicate ID, a missing score, or more than one score for a
+   candidate.
+
+```prolog
+% check_candidates(Q, Cs): Cs is nonempty and has no duplicate IDs.
+check_candidates(Q, Cs) :-
+    (   Cs == [] -> domain_error(nonempty_candidates, Q) ; true ),
+    sort(Cs, Unique),                  % sort/2 also removes duplicates
+    length(Unique, NU),
+    length(Cs, N),
+    (   NU =:= N -> true ; domain_error(unique_candidates(Q), Cs) ).
+
+% scores(Logit, Q, Cs, Ss): one score per candidate, in the order of Cs.
+scores(Logit, Q, Cs, Ss) :-
+    maplist(one_score(Logit, Q), Cs, Ss).
+
+% one_score(Logit, Q, C, S): the logit predicate must have exactly one
+% answer for this candidate. No answer, or several, is an error.
+one_score(Logit, Q, C, S) :-
+    findall(S0, call(Logit, Q, C, S0), All),
+    (   All = [S] -> true
+    ;   All = []  -> domain_error(score_for(Logit, Q), C)
+    ;   domain_error(one_score_per_candidate(Logit, Q, C), All)
+    ).
+```
+
+**Tests the first implementation must include:**
+- a duplicate candidate ID is rejected;
+- an empty candidate list is rejected;
+- a candidate with no student score is rejected, and likewise for the
+  teacher;
+- a candidate with two student scores is rejected, and likewise for the
+  teacher;
+- a one-candidate query is accepted. Both softmaxes are then 1, so its KL
+  term and gradient are 0.
+
+**Restricting to a branch is a separate Boolean mask, not a score.** A
+literal restriction such as "only folders under Physics" is
+`allowed(Q, C)`, a yes/no fact applied as a mask (or, in the first
+version, by building `Cs` from the allowed folders only). It is never
+folded into a fuzzy score, where a learned weight could soften it.
+
+## 3. Running example: filing a bookmark
 
 The query `Q` is a bookmark. A candidate `C` is a folder it could be filed
 in. Below, `C` always means **the candidate folder**. It is never a cost.
 
-### Student: two experts combined by a weighted AND
+### Student: two distinct frozen experts, two learned strengths
 
 Each expert is a fuzzy predicate: it gives the pair `(Q, C)` a score in
-`(0, 1]`, used here in log space.
+`(0, 1]`, used here in log space. The two experts read different evidence:
+the folder's title, and the folder's contents. Both are frozen: they are
+features, not trained.
 
 ```prolog
 % --- Learnable values -------------------------------------------------
-% param(Name): Name is a value training may change.
-% init(Name, Value): its starting value. Training rewrites only these.
-param(w_cos).                  % strength of the raw-cosine expert
-param(w_proj).                 % strength of the projected-cosine expert
-param(proj).                   % a learned projection matrix for the query
-init(w_cos, 1.0).
-init(w_proj, 1.0).
-init(proj, identity(384)).     % start as "no projection"
+% param(Name, Constraint): Name is a value training may change.
+% nonneg: it must stay >= 0 (see "Strengths must not reverse the rule").
+param(w_title,   nonneg).      % strength of the title expert
+param(w_content, nonneg).      % strength of the contents expert
+
+% init(Name, Value): the starting value. Never overwritten by training.
+init(w_title,   1.0).
+init(w_content, 1.0).
 
 % --- Candidates -------------------------------------------------------
-% Every folder is a candidate for every query. (A real model would use a
-% shortlist; see the open questions.)
-candidate(_Q, C) :- folder(C).
+% Every folder, in ID order: a nonempty, ordered list of unique IDs.
+candidates(_Q, Cs) :- findall(C, folder(C), Cs).
 
-% --- Expert 1: raw cosine, in log space -------------------------------
-% How close the query's embedding is to the folder's, mapped into (0, 1]
-% and then logged, so that a product of experts becomes a sum.
-log_cos(Q, C, L) :-
+% --- Expert 1: query vs. the folder's title embedding -----------------
+% Cosine mapped into (0, 1] and logged, so a product of experts becomes
+% a sum.
+log_title(Q, C, L) :-
     embedding(Q, EQ),
-    embedding(C, EC),
-    cosine(EQ, EC, S),
+    title_embedding(C, ET),
+    cosine(EQ, ET, S),
     clip_log(S, L).            % L = log(max(eps, (1 + S) / 2))
 
-% --- Expert 2: cosine after a learned projection of the query ---------
-log_proj(Q, C, L) :-
+% --- Expert 2: query vs. the centroid of the folder's contents --------
+log_content(Q, C, L) :-
     embedding(Q, EQ),
-    embedding(C, EC),
-    value(proj, W),            % current value of the param
-    matvec(W, EQ, PQ),         % PQ = W · EQ
-    cosine(PQ, EC, S),
+    content_centroid(C, EC),
+    cosine(EQ, EC, S),
     clip_log(S, L).
 
 % --- The student's score: a weighted AND of the two experts -----------
 % A weighted AND is a product of experts, a^w1 · b^w2.
 % In log space that is  S = w1 · log a + w2 · log b.
 student_logit(Q, C, S) :-
-    log_cos(Q, C, La),
-    log_proj(Q, C, Lb),
-    value(w_cos, W1),
-    value(w_proj, W2),
+    log_title(Q, C, La),
+    log_content(Q, C, Lb),
+    value(w_title, W1),        % current value of each strength
+    value(w_content, W2),
     S is W1 * La + W2 * Lb.
 ```
 
-The student uses no tree distance. It sees only embeddings, which are
-available at query time.
+The student uses no tree distance. It sees only embeddings and stored
+folder features, which are available at query time.
+
+**Strengths must not reverse the rule.** With a negative exponent, the
+expert's ordering flips: at `w = −1`, a score of 0.2 becomes 5 and beats
+0.8, which becomes 1.25. A fuzzy AND whose strength went negative would
+reward a candidate for matching *badly*. So:
+- strengths in a fuzzy AND are declared `nonneg` and kept `≥ 0` in
+  training (§5);
+- a model that needs signs should declare them as **signed log-linear
+  coefficients**, `param(Name, signed)`, and not call the combination a
+  fuzzy AND.
+
+**Why two distinct experts.** A learned projection of the query
+(`cosine(W · q, title)`) is a natural third expert. But at identity
+initialisation it equals the raw cosine. A demo with only the raw cosine
+and an identity-initialised projection would train just their combined
+weight. The first demo therefore uses two different, frozen experts. A
+learned projection is a later extension (§8).
 
 ### Teacher: exact tree distance from the true folder
 
 ```prolog
 % Training only: it needs the true folder G of a training query Q.
 % A candidate C close to G in the folder tree gets a high logit.
+% Finite for every candidate: with NONE as a virtual super-root, folders
+% in different trees are depth(C) + depth(G) + 2 apart.
 teacher_logit(Q, C, T) :-
     true_folder(Q, G),
     tree_dist(C, G, D),        % exact: the count-to-dot spec (#4449)
@@ -109,98 +188,190 @@ teacher_logit(Q, C, T) :-
 ```
 
 Other teachers have the same interface, `teacher_logit(Q, C, T)`:
-- an LLM's choices, as facts: `T` is high for the folder it picked;
-- the user's own placements: one-hot on the folder they chose, optionally
-  smoothed toward its neighbours;
+- an LLM's choices, as facts;
+- the user's own placements;
 - a larger trained model, as in the existing distillation work
   (`docs/proposals/TRANSFORMER_DISTILLATION.md`).
 
-### Objective, short form
+The first two are usually **one-hot**: only the chosen folder is known.
+They need cross-entropy rather than the KL form below (§4, "One-hot
+targets").
+
+## 4. The objective
+
+### Short form
 
 ```prolog
-% Match the student's distribution over candidates to the teacher's,
-% plus a small L2 penalty on the learnable values.
+% Match the student's distribution over the candidates to the teacher's,
+% with both logits divided by the same temperature; average the
+% per-query KL over training queries; add an L2 penalty on the strengths.
 objective(
-    kl(teacher_logit, student_logit, temperature(1.0))
-  + l2(0.01, [w_cos, w_proj, proj])
+    kl(teacher_logit, student_logit,
+       temperature(1.0),
+       reduction(mean_over_queries))
+  + l2(0.01, [w_title, w_content])
 ).
 ```
 
-The short form hides two variables. The softmax ranges over all
-candidates `C` of one query, and the loss sums over all training queries
-`Q`. The explicit form shows both.
+### Explicit form, the reference
 
-### Objective, explicit form
+It uses the same temperature convention, reduction and regularizer as the
+short form, and the candidate contract of §2.
 
 ```prolog
-% log p(C | Q) under a logit predicate: a softmax over the query's
-% candidates, computed stably with logsumexp.
-log_softmax(Logit, Q, C, LogP) :-
-    findall(S, ( candidate(Q, C2), call(Logit, Q, C2, S) ), Ss),
-    logsumexp(Ss, Z),                  % log Σ_C2 exp(S)
-    call(Logit, Q, C, S),
-    LogP is S - Z.
+% log_softmax(Ss, Tau, LogPs): log p over one query's candidates, with
+% logits divided by the temperature Tau, computed stably with logsumexp.
+log_softmax(Ss, Tau, LogPs) :-
+    maplist([S, X]>>(X is S / Tau), Ss, Xs),
+    logsumexp(Xs, Z),                         % log Σ exp(X)
+    maplist([X, LP]>>(LP is X - Z), Xs, LogPs).
 
-% KL(teacher || student) for one query, summed over its candidates:
-%   Σ_C  p_T(C) · (log p_T(C) − log p_S(C))
-query_kl(Q, KL) :-
-    aggregate_all(sum(Term),
-        (   candidate(Q, C),
-            log_softmax(teacher_logit, Q, C, LT),
-            log_softmax(student_logit, Q, C, LS),
-            Term is exp(LT) * (LT - LS)
-        ),
-        KL).
+% query_kl(Q, Tau, KL): KL(teacher || student) for one query, summed over
+% its candidates:  Σ_C p_T(C) · (log p_T(C) − log p_S(C)).
+query_kl(Q, Tau, KL) :-
+    candidates(Q, Cs),
+    check_candidates(Q, Cs),                  % the §2 contract
+    scores(teacher_logit, Q, Cs, Ts),
+    scores(student_logit, Q, Cs, Ss),
+    log_softmax(Ts, Tau, LT),
+    log_softmax(Ss, Tau, LS),
+    foldl([A, B, K0, K]>>(K is K0 + exp(A) * (A - B)), LT, LS, 0, KL).
 
-% The total loss: KL summed over the training queries, plus the penalty.
+% loss(L): the per-query KL averaged over the training queries, plus
+% lambda times the sum of squared strengths.
 loss(L) :-
-    aggregate_all(sum(K), ( train_query(Q), query_kl(Q, K) ), Data),
-    l2_penalty(0.01, [w_cos, w_proj, proj], P),
-    L is Data + P.
+    Tau = 1.0, Lambda = 0.01,
+    findall(K, ( train_query(Q), query_kl(Q, Tau, K) ), Ks),
+    length(Ks, NQ),
+    sum_list(Ks, Sum),
+    Data is Sum / NQ,
+    foldl([P, A0, A]>>( value(P, V), A is A0 + V * V ),
+          [w_title, w_content], 0, Penalty),
+    L is Data + Lambda * Penalty.
 ```
 
-Read as Prolog, this is a slow but exact reference: it recomputes the
-softmax for every candidate. Compiled, each `findall` and `aggregate_all`
-becomes a tensor dimension (§4).
+Read as Prolog, this is a slow but exact reference. Compiled, the
+candidate list becomes the tensor's candidate dimension and the
+training queries its batch dimension (§5).
 
-**Alternative objectives,** same interface:
-- squared error between logits, `mse(teacher_logit, student_logit)`;
-- a ranking loss: the teacher's best candidate should outscore the others
-  by a margin;
-- the expected-distance loss from the expected-distance proposal,
-  `expected_cost(student_logit, tree_dist)`, which is
-  `Σ_C p_S(C) · dist(C, G)`. It penalizes far mistakes more than near ones.
-  Unlike the KL form, it does not by itself calibrate the probabilities
-  (expected-distance proposal, §1).
+### Scope of the first slice
 
-### Check of the example
+- **Fixed candidate count:** every query has the same `K` candidates (for
+  example all folders, in ID order). No padding and no masks.
+- **Finite teacher logits:** distance logits, finite for every candidate.
+- **No partial labels.** Every training query has a known true folder.
 
-The clauses above, with small helper definitions (`cosine/3`,
-`matvec/3`, `clip_log/2`, `logsumexp/2`, `l2_penalty/3`, and `tree_dist/3`
-written as the counting spec) and `value/2` reading `init/2`, were run in
-SWI-Prolog. The toy data was three folders (a root with `physics` and
-`chemistry`) and two training queries with 2-d embeddings.
+### One-hot targets (later)
 
-- The student ranked the true folder first for both queries, and the
-  sibling last.
-- The loss came out at 0.217.
+When only the chosen folder `g` is known, use cross-entropy on that class,
+`−log p_S(g)`. That equals the KL to a one-hot target and has the same
+gradient. Do not feed a one-hot target into the handwritten KL formula as
+logits of `−∞`. Its `0 · (−∞ − −∞)` terms are `NaN`. The same applies to
+padded or masked candidates: drop them from the sum, never carry `−∞`
+into `p · (log p − log q)`.
 
-That only shows the clauses are well-formed and mean what they say. It
-says nothing about training.
+### Two objectives that are easy to confuse
 
-## 3. Semantics: experts as fuzzy predicates
+- **Matching a distance-softened teacher** (KL to `softmax(−dist / τ)`):
+  the target puts mass on the true folder *and* its near neighbours. It
+  rewards a student that spreads probability over nearby folders.
+- **Minimizing expected hops**, `Σ_C p_S(C) · dist(C, G)` (the
+  expected-distance proposal's loss): it is linear in `p_S`, so it is
+  minimized by putting all mass on the true folder. It rewards confidence,
+  and on its own it doesn't calibrate (expected-distance proposal, §1).
+
+They are different objectives, not two forms of one. The spec should say
+which one it means. Squared error between logits and ranking losses are
+further alternatives, with the same interface.
+
+### Starting values and fitted values
+
+`init/2` holds the starting values and is never overwritten. Training
+writes **fitted values** as separate facts, tagged with the run that
+produced them:
+
+```prolog
+% fitted(Name, Value, Run): the value training produced in run Run.
+fitted(w_title,   1.37, run(demo_001)).
+fitted(w_content, 0.62, run(demo_001)).
+
+% value(Name, V): the fitted value for the active run, else the starting
+% value. Changing the active run never edits init/2, so the original run
+% can always be reproduced from the same file.
+value(Name, V) :-
+    active_run(Run),
+    (   fitted(Name, V0, Run) -> V = V0 ; init(Name, V) ).
+```
+
+(The numbers above are placeholders, not results.)
+
+## 5. Mapping to PyTorch
+
+| Prolog | PyTorch |
+|---|---|
+| `param(N, nonneg)` with `init(N, V)` | an `nn.Parameter` initialised from `V`, clamped to `≥ 0` after each optimizer step (or a softplus reparameterization; open question 1) |
+| `param(N, signed)` | an unconstrained `nn.Parameter` |
+| frozen experts (`log_title/3`, `log_content/3`) | precomputed input tensors `[B, K]` |
+| student rules (`student_logit/3`) | `forward()`, returning logits `[B, K]` |
+| `candidates(Q, Cs)` under the §2 contract | the candidate dimension `K`, with column order taken from `Cs` |
+| `train_query(Q)` with the mean over queries | the batch dimension `B`, then `.mean()` |
+| `logsumexp/2` | `torch.logsumexp(…, dim=-1)` |
+| `teacher_logit/3` | a target tensor `[B, K]`, computed before training and never inside `forward()` |
+| `allowed(Q, C)` (later) | a Boolean mask `[B, K]` applied before the softmax, with masked terms dropped from the loss |
+| `objective(…)` | the loss function and the training loop |
+| `l2(λ, Ps)` | `λ · Σ p²`, added explicitly so it matches the reference exactly |
+| `fitted/3` | written back after training, tagged with the run |
+
+An illustration of the code the example could compile to (not
+implemented):
+
+```python
+class Student(nn.Module):
+    def __init__(self):
+        super().__init__()
+        self.w_title = nn.Parameter(torch.tensor(1.0))     # init(w_title, 1.0)
+        self.w_content = nn.Parameter(torch.tensor(1.0))   # init(w_content, 1.0)
+
+    def forward(self, log_title, log_content):     # each [B, K], frozen
+        return self.w_title * log_title + self.w_content * log_content
+
+def loss_fn(student_logits, teacher_logits, params, lam=0.01, tau=1.0):
+    log_ps = F.log_softmax(student_logits / tau, dim=-1)
+    log_pt = F.log_softmax(teacher_logits / tau, dim=-1)  # finite in slice 1
+    kl = (log_pt.exp() * (log_pt - log_ps)).sum(-1)       # Σ over candidates
+    return kl.mean() + lam * sum(p ** 2 for p in params)  # mean over queries
+
+# after optimizer.step():
+with torch.no_grad():
+    for p in (student.w_title, student.w_content):   # param(_, nonneg)
+        p.clamp_(min=0.0)
+```
+
+**What does not compile in the first slice:**
+- recursion over data whose size isn't known in advance;
+- cuts and side effects;
+- aggregates other than the declared candidate list and training queries;
+- learned projections, masks, padding and one-hot targets.
+
+A teacher may use any of these, since it runs offline and only its
+output tensor is needed. The student and objective may not.
+
+## 6. Semantics: experts as fuzzy predicates
 
 - **Expert:** a predicate scoring `(Q, C)` in `(0, 1]`. It can be exact
-  (tree distance, branch membership) or learned (a projected cosine, a
-  softmax).
-- **AND:** a weighted product `a^w1 · b^w2`. In log space, a weighted sum.
-  That compiles to a linear layer over the experts' log scores.
+  (tree distance, branch membership) or learned (a softmax, a projected
+  cosine).
+- **AND:** a weighted product `a^w1 · b^w2` with `w ≥ 0`. In log space it
+  is a weighted sum, which compiles to a linear layer over the experts'
+  log scores.
 - **OR:** `max(a, b)` or noisy-or `1 − (1 − a)(1 − b)`. Both are cheap
   reductions.
 - **Weights:** clause strengths. They are exponents, not factors.
   Multiplying a score by a constant inside a product doesn't change the
-  ranking; raising it to a power does (expected-distance proposal, §8).
-- **Training:** changes `param` values only, never the rule's shape.
+  ranking; raising it to a nonnegative power changes how much it counts.
+- **Hard restrictions** (branch membership): Boolean masks, never fuzzy
+  scores (§2).
+- **Training:** changes parameter values only, never the rule's shape.
 
 The caveats of §8 in the expected-distance proposal apply unchanged:
 - put the experts' scores on a comparable footing before combining them;
@@ -208,85 +379,33 @@ The caveats of §8 in the expected-distance proposal apply unchanged:
 - clip zeros before taking logs;
 - a fuzzy score is not automatically a probability.
 
-## 4. Mapping to PyTorch
-
-| Prolog | PyTorch |
-|---|---|
-| `param(N)` with `init(N, V)` | an `nn.Parameter` initialised from `V` (shape from `V`) |
-| query-time facts (`embedding/2`, folder features) | input tensors, or frozen buffers |
-| student rules (`student_logit/3` and the experts) | `forward()`, returning logits of shape `[B, K]` |
-| `candidate(Q, C)` with `findall` over `C` | the candidate dimension `K` (padded and masked if candidate sets differ) |
-| `train_query(Q)` with `aggregate_all(sum)` over `Q` | the batch dimension `B`, then `.sum()` |
-| `logsumexp/2` over candidates | `torch.logsumexp(…, dim=-1)` |
-| `teacher_logit/3` | a target tensor `[B, K]`, computed before training and never inside `forward()` |
-| `objective(…)` | the loss function and the training loop |
-| `l2(λ, Ps)` | an explicit penalty, or weight decay on those parameters |
-
-The key rule: **every `findall` or aggregate over a finite, declared
-domain becomes a tensor dimension, not a loop.**
-
-An illustration of the code the example could compile to (not
-implemented):
-
-```python
-class Student(nn.Module):
-    def __init__(self, d):
-        super().__init__()
-        self.w_cos = nn.Parameter(torch.tensor(1.0))    # param(w_cos)
-        self.w_proj = nn.Parameter(torch.tensor(1.0))   # param(w_proj)
-        self.proj = nn.Parameter(torch.eye(d))          # param(proj)
-
-    def forward(self, q, c):            # q: [B, d], c: [K, d]
-        log_cos = clip_log(cosine(q, c))                # [B, K]
-        log_proj = clip_log(cosine(q @ self.proj.T, c)) # [B, K]
-        return self.w_cos * log_cos + self.w_proj * log_proj
-
-def loss_fn(student_logits, teacher_logits, params, lam=0.01, tau=1.0):
-    log_ps = F.log_softmax(student_logits / tau, dim=-1)
-    log_pt = F.log_softmax(teacher_logits / tau, dim=-1)
-    kl = (log_pt.exp() * (log_pt - log_ps)).sum(-1).sum()   # Σ_Q Σ_C
-    return kl + lam * sum((p ** 2).sum() for p in params)
-```
-
-After training, the parameter values are written back as `init/2` facts.
-The trained model is again the original rules with new values, so it can
-be read, diffed and evaluated in Prolog.
-
-**What does not compile in the first subset:** recursion over data whose
-size isn't known in advance, cuts, side effects, and aggregates over
-undeclared domains. A teacher may use any of them, since it runs offline
-and only its output tensor is needed. The student and objective may not.
-
-## 5. Relation to existing work
+## 7. Relation to existing work
 
 - **Count-to-dot (#4449) is the exact, hand-lowered case.** It is a rule
-  plus precomputed tables, with no parameters and no training, and the
+  plus precomputed tables, with no parameters and no training, and its
   lowering was checked against the Prolog spec on every pair. Here:
   - When the teacher is an exact rule, such as `tree_dist/3`, the teacher
-    tensor is built by that kind of lowering (the count-to-dot circuit, or
-    the host version) and can be checked against the Prolog teacher on
-    every (query, candidate) pair, just as count-to-dot was.
-  - The compiled student can be checked the same way at fixed parameter
-    values: its `forward()` against Prolog's `student_logit/3` on every
-    pair, at initialisation and again after loading trained values. That
-    needs no gradients.
+    tensor is built by that kind of lowering and is checked against the
+    Prolog teacher on every (query, candidate) pair.
+  - The compiled student is checked the same way at fixed parameter
+    values: every logit of `forward()` against Prolog's `student_logit/3`,
+    both before and after training.
 - **Where the existing follow-ups fit:**
   - *Fuzzy experts* (expected-distance proposal, §8): they are the student
-    rules of §2–3.
-  - *The readable rule* (expected-distance proposal, §6 step 2): a student
-    with a hard branch gate and two thresholds, `δ` and `θ`. The thresholds
-    are fitted on validation by search, not by gradient, so the first
-    compiler would treat them as `param`s with a different fitting method,
-    or leave them out (open question 6).
+    rules of §3 and §6.
+  - *The readable rule* (expected-distance proposal, §6 step 2): its
+    branch gate is a Boolean mask (§2). Its two thresholds, `δ` and `θ`,
+    are fitted on validation by search, not by gradient (open question 6).
   - *The expected-distance experiment* (step 3): the same student and
-    teacher as here, with `expected_cost` as the objective.
+    teacher, with expected hops as the objective. It is a different
+    objective from the KL here (§4).
   - *The title-to-key student* (step 4): a different student predicate,
     `key(Folder, Vector)`. Its teacher is `tree_dist` on folder pairs, and
     its objective is the squared error between `|key(A) − key(B)|²` and
     `dist(A, B)`.
 - **Fuzzy logic DSL:** `f_and` and `f_or` already evaluate products and
-  noisy-or over weighted terms. Its weights are factors (`w · t`); a
-  trainable clause strength should be an exponent.
+  noisy-or over weighted terms. Its weights are factors (`w · t`). A
+  trainable clause strength should be a nonnegative exponent.
 - **Circuit IR:** exact-mode Circuit IR is integer-only. This proposal
   targets real-valued, differentiable backends at the model level, not
   the WAM level. It doesn't unpause the paused PyTorch backend for Circuit
@@ -294,50 +413,83 @@ and only its output tensor is needed. The student and objective may not.
   model specifications.
 - **Existing hand-written models:**
   `src/unifyweaver/targets/python_runtime/projection_transformer.py` and
-  `rotation_transformer.py` are the kind of code this would generate from
-  a spec.
+  `rotation_transformer.py` are the kind of code this would eventually
+  generate from a spec.
 
-## 6. Open questions for review
+## 8. First demo (proposed, not started)
 
-1. **Declaring parameters:** `param/1` plus `init/2`, as above, or a single
-   `param(Name, Init)`? How are shapes declared for matrices? Which
-   initialisations are built in: constants, identity, random, from a
-   closed-form fit such as Procrustes, or from compiled keys?
+The demo proves the part that matters before anything larger: that a
+declared spec compiles to a model whose numbers, gradient and trained
+values agree with Prolog.
+
+1. **Data:** a seeded synthetic forest (#4446's generator). Each folder
+   gets two distinct, frozen feature vectors: a "title" view and a
+   "contents" view, from the same latent position plus independent noise.
+   Each query is near its true folder's latent. All folders are candidates
+   for every query: fixed `K`, ID order.
+2. **Spec:** the §3 student with two frozen experts and two trainable
+   `nonneg` strengths, the tree-distance teacher, and the §4 objective.
+3. **Checks before training:**
+   - every student logit and every teacher logit, compiled vs. SWI, on
+     every (query, candidate) pair;
+   - the scalar loss, compiled vs. SWI;
+   - one gradient component, autograd vs. a central finite difference of
+     the SWI loss;
+   - the §2 contract tests.
+4. **One training step** that lowers the declared loss, as computed by
+   SWI.
+5. **Round trip:** write the fitted strengths as `fitted/3` facts, reload
+   them into SWI under the new run, and recheck logit and loss parity. The
+   `init/2` facts stay unchanged, and rerunning with the original run
+   reproduces the starting loss.
+
+Only after that: a learned projection, masks and padding, one-hot
+targets, private data, or a second backend. No new CI jobs, and no change
+to `category_ancestor/4`.
+
+## Check of the example
+
+The §2–4 clauses were run in SWI-Prolog with small helper definitions
+(`cosine/3`, `clip_log/2`, `logsumexp/2`, and `tree_dist/3` written as the
+counting spec). The toy data had three folders (a root and two children),
+each with distinct 2-d title and contents vectors, and two training
+queries.
+
+- The contract rejected a duplicate ID, an empty list, a missing score and
+  a double score.
+- The loss at the starting values was 0.130.
+- The central-difference derivative with respect to `w_title` was −0.041.
+  One small step against it lowered the loss to 0.129.
+
+That only shows that the clauses are well-formed and behave as described.
+It is not a training result, and the check code isn't part of this
+proposal.
+
+## 9. Open questions for review
+
+1. **Constraints:** clamp after each step, or reparameterize (softplus or
+   exp) so the optimizer never leaves the constraint? With a
+   reparameterization, how does `init(w, 0)` map?
 2. **Supplying teacher data:** a Prolog predicate evaluated offline into a
    tensor, a file of facts (LLM choices, the user's placements), or both?
-   How are partial labels handled, where only the chosen folder is known?
-3. **Which subset compiles first?** A proposal: non-recursive student
-   rules over facts; arithmetic with a fixed set of differentiable
-   built-ins (`log`, `exp`, `cosine`, `matvec`, `max`); `findall` and
-   aggregates over declared, finite domains; KL and squared-error
-   objectives.
-4. **Candidate sets:** a fixed K per query, or padding plus masks? Where
-   does the shortlist come from, and is it part of the spec?
+   How are partial labels handled once one-hot targets are in scope?
+3. **The first compilable subset:** is the §5 list right? It allows
+   non-recursive student rules over facts, a fixed set of differentiable
+   built-ins (`log`, `exp`, `cosine`), the candidate list, and the KL
+   objective.
+4. **Candidate sets beyond slice 1:** padding plus masks, or a
+   variable-length representation? Where does the shortlist come from, and
+   is it part of the spec?
 5. **Splits:** where are the training, validation and held-out queries
-   declared? Validation-only fitting (temperature, thresholds) needs to be
-   kept apart from gradient training.
-6. **Parts that aren't differentiable:** max-OR, hard gates and thresholds.
-   Replace them with smooth versions during training, fit them by search,
-   or reject them in the first subset?
+   declared? Values fitted on validation (temperature, thresholds) need to
+   stay apart from gradient training.
+6. **Parts that aren't differentiable:** max-OR and thresholds. Replace
+   them with smooth versions during training, fit them by search, or
+   reject them in the first slice?
 7. **Where it lives:** a new target module, or an extension of the
    existing Python target?
-8. **Round trip:** should writing the trained values back as `init/2` facts
-   be required, so that every trained model is again a readable Prolog
-   program?
-
-## 7. Smallest first step (proposed, not started)
-
-1. Compile the example student, at fixed parameter values, to a PyTorch
-   `forward()`, and check it against Prolog's `student_logit/3` on every
-   pair of a small synthetic forest.
-2. Build the teacher tensor from the count-to-dot `tree_dist`, and check it
-   against the Prolog teacher on every pair.
-3. Only then generate the loss and training loop, and train on synthetic
-   data. Report the loss curve and whether the trained values round-trip
-   as `init/2` facts.
-
-No private bookmarks, no new CI jobs, and no change to
-`category_ancestor/4`.
+8. **Run identity:** what names a run (seed, data hash, spec hash), so
+   that `fitted/3` facts can be traced back to what produced them?
 
 ## Out of scope
 
