@@ -328,12 +328,17 @@ fixed.
 mismatch (and log `XPASS` if it unexpectedly matches). A build failure
 (codegen or compilation), a missing toolchain, a runner crash, or a
 timeout is a hard failure under that entry. `ct_xfail(Target, Program,
-timeout)` is the only form that accepts a timeout as the expected
-failure. `ct_skip/2` = do not even build, because *generation itself*
-is unusable. (WAT `append`/`reverse` were the last `ct_skip` entries;
-once WAT's `switch_on_term` generation and cons-aware unification were
-fixed they build and pass like everything else, and the skips were
-removed.)
+timeout)` accepts a timeout. `ct_xfail(Target, Program,
+build_error(unsupported_instruction(Op)))` accepts only a build error
+whose opcode is `Op` (C `arg_share` uses `Op = arg`). Any other build
+error, crash, timeout, or wrong answer under that entry fails.
+`ct_skip/2` = do not even build, because *generation itself* is
+unusable. With `CONFORMANCE_TARGETS` unset, a missing toolchain skips
+that target. Naming a backend in `CONFORMANCE_TARGETS` whose executable
+is not on `PATH` fails the test and names the missing executable.
+(WAT `append`/`reverse` were the last `ct_skip` entries; once WAT's
+`switch_on_term` generation and cons-aware unification were fixed they
+build and pass like everything else, and the skips were removed.)
 
 ### Other backend issue surfaced
 
