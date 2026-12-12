@@ -141,28 +141,23 @@ ct_default_target(elixir).
 %% Directories created by the real-adapter exit-status tests.
 :- dynamic ct_contract_dir/1.
 
-% arg_share — literal arg/3 lowers to `arg N, Src, Dest`. These
-% backends do not implement that instruction. Out of scope here.
-% Python runs it and A == Y is false (A stays a fresh variable).
-ct_xfail(python, arg_share).
-% C rejects `arg` at codegen (unsupported_instruction_tokens). Only a
-% build error whose opcode is `arg` is expected. A different build
-% error, a crash, a timeout, or a wrong answer still fails. arg/3
-% itself is not implemented here.
-ct_xfail(c, arg_share, build_error(unsupported_instruction(arg))).
+% arg_share / stale_arg — literal arg/3 lowers to `arg N, Src, Dest`.
+% The backends below do not translate that instruction yet, and only
+% that build error is an expected failure.
 % elixir: untranslated `arg` throws unsupported_instruction_tokens at build.
 ct_xfail(elixir, arg_share, build_error(unsupported_instruction(arg))).
+ct_xfail(elixir, stale_arg, build_error(unsupported_instruction(arg))).
 % Scala: literal `arg 1, Y1, X5` has no parser clause. It used to
 % become Raw("arg 1 Y1 X5"), which the runtime fails. The build now
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode
 % is an expected failure.
 ct_xfail(scala, arg_share, build_error(unsupported_instruction(arg))).
+ct_xfail(scala, stale_arg, build_error(unsupported_instruction(arg))).
 % wat: literal `arg N, Src, Dest` has no parser clause. The build
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode
 % is an expected failure.
 ct_xfail(wat, arg_share, build_error(unsupported_instruction(arg))).
-% Rust reports unmodelled_instruction and the query is false.
-ct_xfail(rust, arg_share).
+ct_xfail(wat, stale_arg, build_error(unsupported_instruction(arg))).
 % findall_share: the collected V-V pair does not satisfy A == B,
 % and the alias-group pair does not either.
 ct_xfail(c, findall_share).
@@ -231,6 +226,10 @@ ct_xfail(haskell, share_eq).
 % nan_ident: cnan_ident/1([ok]) expected true, got false. The goal is
 % `X is nan, X == X`. Classified fact_only=false, first_arg=all_ground.
 ct_xfail(haskell, arg_share).
+% stale_arg: not run locally (no GHC). Haskell's Arg step compares a
+% bound Dest with == rather than unifying it, so bound_same may differ.
+% The entry only tolerates a wrong answer, never a crash.
+ct_xfail(haskell, stale_arg).
 ct_xfail(haskell, findall_fresh).
 ct_xfail(haskell, nan_ident).
 

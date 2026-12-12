@@ -7651,6 +7651,11 @@ impl WamState {
                 Some(Instruction::GetVariable(Reg::from_name(&args[0])?, Reg::from_name(&args[1])?)),
             "get_value" if args.len() == 2 =>
                 Some(Instruction::GetValue(Reg::from_name(&args[0])?, Reg::from_name(&args[1])?)),
+            "arg" if args.len() == 3 =>
+                match args[0].parse::<usize>() {
+                    Ok(n) if n >= 1 => Some(Instruction::Arg(n, Reg::from_name(&args[1])?, Reg::from_name(&args[2])?)),
+                    _ => None,
+                },
             "get_structure" if args.len() == 2 =>
                 Some(Instruction::GetStructure(Functor::new(args[0].clone()), Reg::from_name(&args[1])?)),
             "get_list" if args.len() == 1 =>

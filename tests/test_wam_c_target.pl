@@ -7661,6 +7661,7 @@ implemented_case(set_constant, 'case INSTR_SET_CONSTANT').
 implemented_case(unify_variable, 'case INSTR_UNIFY_VARIABLE').
 implemented_case(unify_value, 'case INSTR_UNIFY_VALUE').
 implemented_case(unify_constant, 'case INSTR_UNIFY_CONSTANT').
+implemented_case(arg, 'case INSTR_ARG').
 
 %% Test runner
 

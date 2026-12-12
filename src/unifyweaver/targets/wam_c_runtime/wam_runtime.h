@@ -220,6 +220,10 @@ typedef enum {
     INSTR_SWITCH_ON_CONSTANT, INSTR_SWITCH_ON_STRUCTURE, INSTR_SWITCH_ON_TERM,
     INSTR_BUILTIN_CALL, INSTR_CALL_FOREIGN,
     INSTR_BEGIN_AGGREGATE, INSTR_END_AGGREGATE,
+    /* arg N, Src, Dest — specialised arg/3 with a literal index.
+     * Unify Dest with that argument cell so a fresh Dest and an
+     * unbound argument are one variable. */
+    INSTR_ARG,
     INSTR_NOOP
 } WamInstrTag;
 
@@ -411,6 +415,18 @@ typedef struct {
     int witness_is_y[WAM_AGGREGATE_MAX_WITNESSES];
 } WamAggregateInstr;
 
+/* arg N, Src, Dest. N is the 1-based argument index (a positive
+ * integer literal). Src and Dest are register indices; src_is_y /
+ * dest_is_y use the same class codes as the other register ops
+ * (0 = A, 1 = Y, 2 = X). */
+typedef struct {
+    int n;
+    int src;
+    int src_is_y;
+    int dest;
+    int dest_is_y;
+} WamArgInstr;
+
 typedef union {
     WamConstantInstr constant;
     WamRegPairInstr reg_pair;
@@ -421,6 +437,7 @@ typedef union {
     WamJumpInstr jump;
     WamSwitchInstr switch_index;
     WamAggregateInstr aggregate;
+    WamArgInstr arg;
 } InstructionPayload;
 
 /* Instruction */

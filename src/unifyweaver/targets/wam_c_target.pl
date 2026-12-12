@@ -1812,6 +1812,16 @@ wam_instruction_to_c_literal(trust_me, '{ .tag = INSTR_TRUST_ME }').
 wam_instruction_to_c_literal(proceed, '{ .tag = INSTR_PROCEED }').
 wam_instruction_to_c_literal(allocate, '{ .tag = INSTR_ALLOCATE }').
 wam_instruction_to_c_literal(deallocate, '{ .tag = INSTR_DEALLOCATE }').
+% `arg N, Src, Dest` — the arg/3 lowering. One instruction slot.
+% N is a positive integer literal; Src and Dest are registers.
+% The runtime unifies Dest with the argument cell so a fresh Dest
+% and an unbound argument stay one variable.
+wam_instruction_to_c_literal(arg(N, Src, Dest), Code) :-
+    integer(N), N >= 1,
+    c_reg_index(Src, SrcIsY, SrcIdx),
+    c_reg_index(Dest, DestIsY, DestIdx),
+    format(atom(Code), '{ .tag = INSTR_ARG, .as.arg = { .n = ~w, .src = ~w, .src_is_y = ~w, .dest = ~w, .dest_is_y = ~w } }',
+           [N, SrcIdx, SrcIsY, DestIdx, DestIsY]).
 wam_instruction_to_c_literal(Instr, _) :-
     throw(error(wam_c_target_error(unsupported_instruction(Instr)), _)).
 
@@ -1948,6 +1958,14 @@ wam_line_to_c_instr(["unify_constant", C], Instr) :-
     clean_comma(C, CC),
     c_value_literal(CC, Val),
     format(atom(Instr), '{ .tag = INSTR_UNIFY_CONSTANT, .as.constant = { .val = ~w } }', [Val]).
+wam_line_to_c_instr(["arg", N, Src, Dest], Instr) :-
+    clean_comma(N, CN), clean_comma(Src, CSrc), clean_comma(Dest, CDest),
+    number_string(NInt, CN),
+    integer(NInt), NInt >= 1,
+    c_reg_index(CSrc, SrcIsY, SrcIdx),
+    c_reg_index(CDest, DestIsY, DestIdx),
+    format(atom(Instr), '{ .tag = INSTR_ARG, .as.arg = { .n = ~w, .src = ~w, .src_is_y = ~w, .dest = ~w, .dest_is_y = ~w } }',
+           [NInt, SrcIdx, SrcIsY, DestIdx, DestIsY]).
 wam_line_to_c_instr(["call", P, N], Instr) :-
     clean_comma(P, CP), clean_comma(N, CN),
     format(atom(Instr), '{ .tag = INSTR_CALL, .as.pred = { .pred = "~w", .arity = ~w } }', [CP, CN]).
@@ -3182,6 +3200,34 @@ compile_step_wam_to_c(_Options, CCode) :-
                         state->H++;
                     }
                 }
+                state->P++;
+                return true;
+            }
+            case INSTR_ARG: {
+                /* arg N, Src, Dest. The shared compiler lowers
+                   arg(N, Term, Arg) with a literal N to this one slot.
+                   Unify Dest with the selected argument cell so an
+                   unbound argument and a fresh Dest are one variable:
+                   after X = f(Y), arg(1, X, A), A == Y holds. The
+                   shared compiler emits put_variable for a fresh Dest
+                   before this instruction, so a stale register from an
+                   earlier call is never read as a value. A register
+                   that was never written at all is all-zero (VAL_ATOM,
+                   null name); it is still treated as unbound, as a
+                   guard for hand-written WAM. Copying the unbound cell
+                   by value would make Dest a different variable, and
+                   ==/2 would fail. A Dest that already holds a term is
+                   unified, so a pre-bound argument must match. */
+                WamValue *src = resolve_reg(state, instr->as.arg.src, instr->as.arg.src_is_y);
+                WamValue *dest = resolve_reg(state, instr->as.arg.dest, instr->as.arg.dest_is_y);
+                WamValue *selected = NULL;
+                if (!wam_term_arg(state, instr->as.arg.n, *src, &selected) || !selected)
+                    return false;
+                if (dest->tag == VAL_ATOM && dest->data.atom == NULL) {
+                    trail_binding(state, dest);
+                    *dest = val_unbound("_");
+                }
+                if (!wam_unify(state, dest, selected)) return false;
                 state->P++;
                 return true;
             }
