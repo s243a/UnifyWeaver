@@ -29,6 +29,24 @@ flowchart TB
 
 Read the pinned clauses: [parameters and initial values](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/filing_spec.pl#L14-L22), [candidates and frozen experts](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/filing_spec.pl#L24-L46), and [student, tree-distance teacher, and KL objective](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/filing_spec.pl#L48-L73). The [SWI driver](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/demo_main.pl#L58-L79) generates the model and evaluates the fitted run. The teacher targets and frozen expert values come from SWI; training leaves the model clauses and `init/2` facts unchanged.
 
+## From model rules to a runnable program
+
+**What works in the draft demo:** the entry point loads the model clauses from `filing_spec.pl` and supplies their data predicates from `demo_data.pl`. It compiles the student and objective to `model.py`. SWI evaluates the **whole frozen expert**, including cosine and `clip_log/2`, for each query–candidate pair and writes those inputs and the teacher scores to `data.json`. PyTorch consumes the exported scores; it does not call `content_centroid/2` at runtime. From the root of a checkout of #4452 with SWI-Prolog and PyTorch installed:
+
+```bash
+python3 examples/declarative_model_demo/run_demo.py --seed 7
+```
+
+See the [demo instructions](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/README.md#run) and the [SWI entry point and export](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/demo_main.pl#L52-L115).
+
+**Proposed extension: optional target bindings.** The ordinary Python target already has a [binding registry and a `py_binding/5` directive](../src/unifyweaver/bindings/python_bindings.pl#L77-L89) for mapping individual predicates to Python functions. Use that pattern for the PyTorch model target, but keep the binding in an optional target-specific module loaded by the entry point. The model rules do not have to import Python themselves. The intended workflow is:
+
+1. Load the model clauses and a Prolog data provider for the SWI reference.
+2. Optionally load the PyTorch bindings. In the example, a binding for `content_centroid/2` would take a folder ID and return one vector by gathering from a precomputed table using an explicit ID-to-row mapping. The table can be built in Prolog or elsewhere.
+3. Compile the chosen model and run the generated Python with the matching data. To call the binding from generated code, lower the surrounding `log_content/3` rule too, so cosine and `clip_log/2` run on the retrieved tensor. Keep the teacher on the training side and check the generated scores against SWI on the same candidates.
+
+Without a target binding, users can supply the centroid as Prolog facts or compute it with ordinary Prolog rules, then use the existing frozen-expert export. Lowering the averaging rule itself into tensor operations is a separate, deeper option, not a requirement for using the model. A requested binding or rule lowering that the target cannot support should fail explicitly. **The draft demo does not yet consume Python binding declarations.**
+
 ## What works, and how far it goes
 
 | Piece | State | Verified connection and limits |
