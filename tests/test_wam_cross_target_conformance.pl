@@ -155,6 +155,14 @@ ct_xfail(rust, arg_share).
 % findall_share: the collected V-V pair does not satisfy A == B,
 % and the alias-group pair does not either.
 ct_xfail(c, findall_share).
+% elixir: findall_share_ok(ok) and findall_share_alias(ok) are both false.
+ct_xfail(elixir, findall_share).
+% elixir: rb_a_ok(x) and rb_b_ok(x) are false (rb_c_ok(x) still matches).
+ct_xfail(elixir, redo_frame).
+% elixir: branch_mk_ok(else_ok) is false. `error: nil` runs stay crashes.
+ct_xfail(elixir, branch_mk).
+% elixir: branch_mk_ok(then_ok) is false. nil output and the join timeout stay hard failures.
+ct_xfail(elixir, branch_eq).
 % python: two different findall answers come back as the same variable.
 ct_xfail(python, findall_fresh).
 % javascript: two different findall answers come back as the same variable.
@@ -513,6 +521,8 @@ ct_xfail(javascript, nan_ident).
 ct_xfail(go, nan_ident).
 ct_xfail(rust, nan_ident).
 ct_xfail(c, nan_ident).
+% elixir: cnan_ident(ok) is false; nan is not an arithmetic constant.
+ct_xfail(elixir, nan_ident).
 
 % ============================================================
 % Toolchain probes
@@ -740,10 +750,12 @@ test(default_run_skips_missing_toolchain, [cleanup(ct_clear_missing_probe_defaul
 :- end_tests(wam_cross_target_xfail_policy).
 
 % ============================================================
-% Real-adapter exit status. Each case launches python3, node, go, or
-% cargo through ct_run/5. A child that exits nonzero and prints nothing
-% must be a runner crash even when the expected answer is true and the
-% pair is an xfail. Contract true/false children must still pass.
+% Real-adapter exit status. Each case launches python3, node, go,
+% cargo, or elixir through ct_run/5. A child that exits nonzero and
+% prints nothing must be a runner crash even when the expected answer
+% is true and the pair is an xfail. Contract true/false children must
+% still pass. Elixir also rejects a status-0 line that is not exactly
+% `true` or `false` (the classic driver prints `error: ...` that way).
 % ============================================================
 
 :- begin_tests(wam_cross_target_run_contract).
@@ -777,6 +789,15 @@ test(rust_true_control, [condition(exe_on_path(cargo)), cleanup(ct_contract_clea
     ct_contract_passes(rust, true, true).
 test(rust_false_control, [condition(exe_on_path(cargo)), cleanup(ct_contract_cleanup)]) :-
     ct_contract_passes(rust, false, false).
+
+test(elixir_silent_nonzero_is_crash, [condition(exe_on_path(elixir)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(elixir, crash, true).
+test(elixir_nonbool_stdout_is_crash, [condition(exe_on_path(elixir)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(elixir, nonbool, true).
+test(elixir_true_control, [condition(exe_on_path(elixir)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(elixir, true, true).
+test(elixir_false_control, [condition(exe_on_path(elixir)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(elixir, false, false).
 
 :- end_tests(wam_cross_target_run_contract).
 
@@ -834,6 +855,12 @@ ct_contract_layout(rust, Mode, Dir, rust_ctx(Dir, Map)) :-
     ct_contract_source(rust, Mode, Src),
     ct_write_text(Main, Src),
     ct_write_text(Cargo, "[package]\nname = \"uw_contract\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[[bin]]\nname = \"bench\"\npath = \"src/main.rs\"\n").
+ct_contract_layout(elixir, Mode, Dir, elixir_ctx(Dir, Map)) :-
+    ct_tmp_dir('tmp_ct_contract_ex', Dir),
+    ct_contract_map(Map),
+    directory_file_path(Dir, 'run_classic.exs', Path),
+    ct_contract_source(elixir, Mode, Src),
+    ct_write_text(Path, Src).
 
 ct_contract_source(python, crash, "import sys\nsys.exit(1)\n").
 ct_contract_source(python, true, "print(\"A1 = a\")\n").
@@ -848,6 +875,10 @@ ct_contract_source(go, false, "package main\nimport \"fmt\"\nfunc main() { fmt.P
 ct_contract_source(rust, crash, "fn main() { std::process::exit(1); }\n").
 ct_contract_source(rust, true, "fn main() { println!(\"true\"); }\n").
 ct_contract_source(rust, false, "fn main() { println!(\"false\"); }\n").
+ct_contract_source(elixir, crash, "System.halt(1)\n").
+ct_contract_source(elixir, nonbool, "IO.puts(\"error: nil\")\n").
+ct_contract_source(elixir, true, "IO.puts(\"true\")\n").
+ct_contract_source(elixir, false, "IO.puts(\"false\")\n").
 
 ct_write_text(Path, Text) :-
     setup_call_cleanup(open(Path, write, S, [encoding(utf8)]),
@@ -1472,12 +1503,26 @@ ct_build(elixir, Preds, Queries, elixir_ctx(Dir, Map)) :-
     directory_file_path(Dir, 'run_classic.exs', DriverDst),
     copy_file(DriverSrc, DriverDst).
 
+%% Contract: exit 0 and stdout exactly `true` or `false`. The classic
+%% driver prints `error: <inspect>` and exits 0 when run/1 returns
+%% anything else; that is a runner crash, not a query mismatch.
+%% `timeout` 30 makes a looping query status 124 (harness timeout)
+%% instead of hanging the smoke job. A signaled or empty run is
+%% elixir_run_failed/3, which the #4450 classifier reads by status.
 ct_run(elixir, elixir_ctx(Dir, Map), K, A, Bool) :-
     memberchk((K-A)-WName, Map),
     absolute_file_name(Dir, Abs),
     format(atom(PredKey), '~w/0', [WName]), atom_string(PredKey, PredStr),
-    run_proc_out(elixir, ['run_classic.exs', "WamCt", PredStr], Abs, _Exit, OutStr),
-    normalize_space(string(Out), OutStr), bool_of_string(Out, Bool).
+    run_proc_out(timeout, ['30', 'elixir', 'run_classic.exs', "WamCt", PredStr],
+                 Abs, Exit, OutStr),
+    ct_elixir_answer(PredKey, Exit, OutStr, Bool).
+
+ct_elixir_answer(_Key, Exit, OutStr, Bool) :-
+    normalize_space(string(Out), OutStr),
+    Exit =:= 0,
+    ( Out == "true" -> Bool = true ; Out == "false" -> Bool = false ), !.
+ct_elixir_answer(Key, Exit, OutStr, _) :-
+    throw(elixir_run_failed(Key, OutStr, Exit)).
 
 ct_teardown(elixir, elixir_ctx(Dir, Map)) :-
     cleanup_dir(Dir), abolish_wrappers(Map).
