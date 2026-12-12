@@ -47,6 +47,35 @@ See the [demo instructions](https://github.com/s243a/UnifyWeaver/blob/0b19400258
 
 Without a target binding, users can supply the centroid as Prolog facts or compute it with ordinary Prolog rules, then use the existing frozen-expert export. Lowering the averaging rule itself into tensor operations is a separate, deeper option, not a requirement for using the model. A requested binding or rule lowering that the target cannot support should fail explicitly. **The draft demo does not yet consume Python binding declarations.**
 
+### Tutorial: give the filing model a centroid table
+
+The goal is to change where the contents feature comes from without rewriting the filing rule. Start with the run command above, which uses the Prolog implementation as the reference. Then consider the following **proposed** PyTorch build. The configuration below is a sketch, not an accepted file format or a command you can run today.
+
+**1. Keep the model rule in Prolog.** `log_content(Q, C, L)` gets the bookmark embedding and the candidate folder's centroid, then calculates cosine and applies `clip_log/2`. Keep a working Prolog provider for `content_centroid/2`: it can read facts or average the folder's bookmarks. This is what SWI will use to check either build.
+
+**2. Use a component for the resource, a binding for the call.** A component is a named, configured piece of the build. Here it loads the centroid table and its folder-ID index once. A binding says how a goal in the model uses that component: for one folder ID, return one vector. A folder ID is not necessarily a row number.
+
+```text
+# Illustrative build configuration, not a supported API
+model: filing_spec.pl
+reference_provider: filing_data.pl
+target: pytorch
+component: folder_centroids
+  artifact: centroids and folder-ID index from the same snapshot
+  initialize: load once and place on the scoring device
+binding: content_centroid/2
+  input: folder ID
+  output: one centroid vector
+  lower to: gather from folder_centroids using the ID index
+constraint: student scoring on GPU only
+```
+
+The ordinary Python target is the precedent: the [component registry](../src/unifyweaver/core/component_registry.pl#L113-L175) separates reusable types from configured instances, and [`py_binding/5`](../src/unifyweaver/bindings/python_bindings.pl#L77-L89) maps predicate inputs and outputs to a Python call. The PyTorch target does **not** read that registry in the current demo. The proposed entry point should pass its chosen components and bindings to each compile. Importing a module that registers a binding process-wide is not enough to make it opt-in per build.
+
+**3. Let the compiler try the larger piece first.** If the build supplies an implementation for the whole `log_content/3` expert, try it before opening the rule. Suppose it is CPU-only and the build requires GPU-only student scoring. Reject that choice, then try lowering the body: read the bookmark vector, gather the centroid, compute cosine, and apply `clip_log/2` on GPU. If a step is unsupported, try another declared implementation, or lower a Prolog body further if the target supports it. This is backtracking over **build plans**, not over the answers to a running query. A CPU job that builds the table offline is compatible with this example's constraint; a CPU lookup or host round trip during student scoring is not. If nothing fits, fail the build and explain which goal and constraint blocked it.
+
+**4. Run the generated model and check the boundary.** In the proposed build, the generated student takes query vectors and candidate IDs and uses the loaded component. SWI still supplies a reference on the same ordered candidates; teacher-only data does not become a student input. Compare the raw cosine, the clipped log score, and the final logit. Include shuffled, non-contiguous folder IDs and an undefined cosine (for example, a zero centroid from two opposite vectors). Require the same explicit error or fallback on both targets. A useful isolation test is to compile without the binding, with it, and without it again in one SWI process: only the middle build may emit the lookup, even if that build fails. With no binding requested, the working frozen-expert export remains available when the build allows that path.
+
 ## What works, and how far it goes
 
 | Piece | State | Verified connection and limits |
