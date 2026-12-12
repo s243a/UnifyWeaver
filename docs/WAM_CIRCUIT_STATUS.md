@@ -14,6 +14,8 @@ Design and theory live in the four proposal documents:
 
 ## Progress Flow Diagram
 
+This chart groups milestones and follow-up work. See [Execution dependencies](#execution-dependencies) for what each evaluator consumes.
+
 **Already on `main`:** the Prolog reference evaluator plus NumPy, Handwired JS, and JAX backends. NumPy, Handwired JS, and JAX have exact parity on the tested fixtures through M2b/M2c (#4439). The whole-circuit CPU JAX benchmark is also complete (#4443); parallel JAX scheduling and GPU measurements are separate work.
 
 ```mermaid
@@ -41,17 +43,15 @@ flowchart TB
     end
 
     subgraph Numeric["Implemented Backends (A13)"]
-        JSON["Shared Circuit IR JSON Export"]:::done
         NP["NumPy Backend (#4414,#4416,#4419,#4421)"]:::done
         HW["Handwired JS Backend: Emitter + Exact Evaluator (#4430)"]:::done
         JAX["JAX Backend: Eager + Primitive JIT (#4431)"]:::done
         PARITY["NumPy / Handwired JS / JAX: Exact M2b/M2c Parity (#4439)"]:::done
         JAX2["JAX Multi-Step Sweep (#4438)"]:::done
 
-        M1 --> JSON
-        JSON --> NP --> PARITY
-        JSON --> HW --> PARITY
-        JSON --> JAX --> PARITY
+        NP --> PARITY
+        HW --> PARITY
+        JAX --> PARITY
         JAX --> JAX2
     end
 
@@ -97,6 +97,23 @@ flowchart TB
 ```
 
 Legend: green = merged on `main`, amber = open draft PR, indigo = next up, gray = planned research track.
+
+## Execution dependencies
+
+Arrows show data flow, not implementation order. The Prolog evaluator reads Circuit IR directly. The other backends consume the shared JSON export independently; JAX does not need a NumPy run, and the Handwired JS emitter does not feed JAX.
+
+```mermaid
+flowchart LR
+    SOURCE["Prolog predicate"] --> LOWER["WAM-to-Circuit lowering"]
+    LOWER --> IR["Circuit IR"]
+    IR --> SWI["Prolog Circuit IR evaluator"]
+    IR --> JSON["Circuit IR JSON export"]
+    JSON --> NP["NumPy evaluator"]
+    JSON --> JS["Handwired JS emitter + evaluator"]
+    JSON --> JAX["JAX evaluator"]
+```
+
+Backend parity tests compare results across these paths. They are checks, not stages of execution.
 
 ---
 
