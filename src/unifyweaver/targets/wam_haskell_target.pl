@@ -7120,10 +7120,11 @@ wam_instr_to_haskell(["unify_value", Xn], Hs) :-
 wam_instr_to_haskell(["unify_constant", C], Hs) :-
     wam_value_to_haskell(C, HsVal),
     format(string(Hs), 'UnifyConstant (~w)', [HsVal]).
-% Fallback for unknown instructions
-wam_instr_to_haskell(Parts, Hs) :-
-    atomic_list_concat(Parts, ' ', Joined),
-    format(string(Hs), '-- UNKNOWN: ~w\n    Proceed', [Joined]).
+% Fallback for unknown instructions: an error. It used to emit
+% `-- UNKNOWN: ...` followed by Proceed, which made the clause succeed
+% silently. The indexing hints have explicit clauses above.
+wam_instr_to_haskell(Parts, _) :-
+    throw(error(unsupported_instruction_tokens(Parts), wam_instr_to_haskell/2)).
 
 %% parse_functor_arity(+FunctorString, -Arity)
 %  Extract the arity from "name/N" format. Defaults to 0 if no slash.

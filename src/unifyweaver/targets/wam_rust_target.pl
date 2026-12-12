@@ -9107,9 +9107,18 @@ wam_line_to_rust_instr(["switch_on_constant_a2"|Entries0], _, _, Rust) :-
 % the choice point loop). NoOp preserves alignment, and for the indexing
 % hints that land here (switch_on_term, ...) falling through to the
 % try_me_else chain is correct.
-wam_line_to_rust_instr(Parts, _, _, Rust) :-
-    atomic_list_concat(Parts, ' ', Joined),
-    format(string(Rust), 'Instruction::NoOp /* unknown: ~w */', [Joined]).
+%
+% Only indexing hints (switch_on_*) may become NoOp. Any other
+% untranslated instruction is an error: as a NoOp it silently did
+% nothing (arg/3 left its result unbound).
+wam_line_to_rust_instr([Op | Rest], _, _, Rust) :-
+    atom_string(OpA, Op),
+    sub_atom(OpA, 0, _, _, switch_on_),
+    !,
+    atomic_list_concat([Op | Rest], ' ', Joined),
+    format(string(Rust), 'Instruction::NoOp /* indexing hint: ~w */', [Joined]).
+wam_line_to_rust_instr(Parts, _, _, _) :-
+    throw(error(unsupported_instruction_tokens(Parts), wam_line_to_rust_instr/4)).
 
 %% rust_strip_witness_quotes(+Raw, -Inner)
 %  "'Y1;Y2'" -> "Y1;Y2"; "''" -> "".
