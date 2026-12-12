@@ -23,7 +23,9 @@ except ImportError:
 
 if HAVE_JAX:
     from wam_circuit_py.backend import FP32_EXACT_INT_MAX
+    from wam_circuit_py.evaluator import evaluate_circuit
     from wam_circuit_py.jax_circuit_jit import evaluate_circuit_whole_jit
+    from wam_circuit_py.numpy_backend import NumpyBackend
 
 
 def _minimal_case(ops):
@@ -86,6 +88,35 @@ class TestWholeCircuitJitExactInt(unittest.TestCase):
         )
         snap = evaluate_circuit_whole_jit(case)
         self.assertEqual(float(snap["wires"]["out"]), float(max_i))
+
+    def test_affine_weight_two_pow_24_plus_one_with_zero_input_rejected(self):
+        """Weight 2^24+1 must refuse at encode even when input is 0.
+
+        Float32 packing would round the weight to 2^24, then ``w * 0`` would
+        silently yield 0; the reference evaluator rejects the weight itself.
+        """
+        max_i = FP32_EXACT_INT_MAX
+        self.assertEqual(int(np.float32(max_i + 1)), max_i)
+        case = _minimal_case(
+            [
+                {
+                    "op": "affine",
+                    "out": "out",
+                    "bias": 0,
+                    "terms": [{"w": max_i + 1, "x": 0}],
+                }
+            ]
+        )
+        with self.assertRaises(ValueError) as ref_ctx:
+            evaluate_circuit(case, backend=NumpyBackend())
+        self.assertIn("fp32_exact_int", str(ref_ctx.exception))
+        self.assertIn("16777217", str(ref_ctx.exception))
+
+        with self.assertRaises(ValueError) as ctx:
+            evaluate_circuit_whole_jit(case)
+        msg = str(ctx.exception)
+        self.assertIn("fp32_exact_int", msg)
+        self.assertIn("16777217", msg)
 
 
 if __name__ == "__main__":

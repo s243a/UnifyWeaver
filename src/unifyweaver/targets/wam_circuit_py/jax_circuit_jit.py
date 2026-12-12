@@ -9,11 +9,13 @@ interpreter). Compile cost stays O(interpreter body), not O(#ops), so
 1/2/4/8-tick capacity exports fit in memory; warm runs still use
 ``jax.block_until_ready``.
 
-Exact ±2^24 contract (A4/A13): ``state0`` is validated on the host before
-compile; affine / ReGLU intermediates accumulate in ``int64`` inside the
-scan and refuse values outside the exact-integer grid (so ``2^24 + 1``
-raises instead of rounding back to ``2^24`` in float32). Enables
-``jax_enable_x64`` so those int64 partials are not truncated to int32.
+Exact ±2^24 contract (A4/A13): raw op constants (weights, biases, literals,
+param inits, slot indices) are validated with ``check_exact_int`` *before*
+float32 packing during encode; ``state0`` is host-validated before compile;
+affine / ReGLU intermediates accumulate in ``int64`` inside the scan and
+refuse values outside the exact-integer grid (so ``2^24 + 1`` raises instead
+of rounding back to ``2^24`` in float32). Enables ``jax_enable_x64`` so those
+int64 partials are not truncated to int32.
 """
 
 from __future__ import annotations
@@ -142,16 +144,18 @@ def _compile_bool_expr(
         ops.append(code)
         consts.append(float(const))
 
-    def emit_const(v: float) -> None:
-        emit_op(_B_CONST, float(v))
+    def emit_const(v: Any) -> None:
+        # Validate before float32 packing so 2^24+1 cannot round away.
+        iv = check_exact_int(v, "boolean_literal")
+        emit_op(_B_CONST, float(iv))
 
     def emit_load(name: str) -> None:
         emit_op(_B_LOAD, float(slot_of[name]))
 
     def rec_val(e: Any) -> None:
         """Push a numeric value (wire/temp/literal)."""
-        if isinstance(e, (int, float)):
-            emit_const(float(e))
+        if isinstance(e, (int, float)) and not isinstance(e, bool):
+            emit_const(e)
             return
         if isinstance(e, str):
             emit_load(e)
@@ -161,12 +165,13 @@ def _compile_bool_expr(
 
     def rec(e: Any) -> None:
         """Push a boolean bit (float32 0/1)."""
-        if isinstance(e, (int, float)):
-            emit_const(1.0 if float(e) != 0.0 else 0.0)
+        if isinstance(e, (int, float)) and not isinstance(e, bool):
+            iv = check_exact_int(e, "boolean_literal")
+            emit_const(1 if iv != 0 else 0)
             return
         if isinstance(e, str):
             emit_load(e)
-            emit_const(0.0)
+            emit_const(0)
             emit_op(_B_NEQ)
             return
         if not isinstance(e, Mapping):
@@ -362,26 +367,31 @@ def _encode_circuit(case: Mapping[str, Any]) -> _EncodedCircuit:
             names.append(op["out"])
             seen.add(op["out"])
     slot_of = {n: i for i, n in enumerate(names)}
-    lit_slots: Dict[float, int] = {}
+    lit_slots: Dict[int, int] = {}  # exact int → slot index
     lit_values: Dict[int, float] = {}
 
-    def slot_or_lit(src: Any) -> int:
+    def slot_or_lit(src: Any, context: str) -> int:
         if isinstance(src, (int, float)) and not isinstance(src, bool):
-            key = float(src)
-            if key not in lit_slots:
+            # Validate before float32 packing so 2^24+1 cannot round away.
+            iv = check_exact_int(src, context)
+            if iv not in lit_slots:
                 name = f"__lit_{len(lit_slots)}"
                 idx = len(names)
                 names.append(name)
                 slot_of[name] = idx
-                lit_slots[key] = idx
-                lit_values[idx] = key
-            return lit_slots[key]
+                lit_slots[iv] = idx
+                lit_values[idx] = float(iv)
+            return lit_slots[iv]
         return slot_of[src]
 
     def slot(name: Any) -> int:
         if isinstance(name, (int, float)):
             raise KeyError(name)
         return slot_of[name]
+
+    def exact_f32(raw: Any, context: str) -> float:
+        """Validate ±2^24 exact int, then return a float32-safe Python float."""
+        return float(check_exact_int(raw, context))
 
     n = len(case["ops"])
     kind = []
@@ -403,21 +413,38 @@ def _encode_circuit(case: Mapping[str, Any]) -> _EncodedCircuit:
     for op in case["ops"]:
         k = op["op"]
         if k == "affine":
+            out = op["out"]
             kind.append(_OP_AFFINE)
-            out_slot.append(slot(op["out"]))
-            bias.append(float(op["bias"]))
+            out_slot.append(slot(out))
+            bias.append(exact_f32(op["bias"], f"affine_bias({out})"))
             terms = op["terms"]
             if len(terms) > 2:
                 raise ValueError("affine term count > 2 not supported in scan JIT")
             if len(terms) >= 1:
-                w0.append(float(terms[0]["w"]))
-                x0.append(slot_or_lit(terms[0]["x"]))
+                w0.append(
+                    exact_f32(
+                        terms[0]["w"], f"affine_weight({out},{terms[0]['x']})"
+                    )
+                )
+                x0.append(
+                    slot_or_lit(
+                        terms[0]["x"], f"affine_input({out},{terms[0]['x']})"
+                    )
+                )
             else:
                 w0.append(0.0)
                 x0.append(-1)
             if len(terms) >= 2:
-                w1.append(float(terms[1]["w"]))
-                x1.append(slot_or_lit(terms[1]["x"]))
+                w1.append(
+                    exact_f32(
+                        terms[1]["w"], f"affine_weight({out},{terms[1]['x']})"
+                    )
+                )
+                x1.append(
+                    slot_or_lit(
+                        terms[1]["x"], f"affine_input({out},{terms[1]['x']})"
+                    )
+                )
             else:
                 w1.append(0.0)
                 x1.append(-1)
@@ -430,15 +457,16 @@ def _encode_circuit(case: Mapping[str, Any]) -> _EncodedCircuit:
             bool_code.append([_B_NOP] * _BOOL_CODE_LEN)
             bool_consts.append([0.0] * _BOOL_CODE_LEN)
         elif k == "reglu":
+            out = op["out"]
             kind.append(_OP_REGLU)
-            out_slot.append(slot(op["out"]))
+            out_slot.append(slot(out))
             bias.append(0.0)
             w0.append(0.0)
             x0.append(-1)
             w1.append(0.0)
             x1.append(-1)
-            gate_slot.append(slot_or_lit(op["gate"]))
-            val_slot.append(slot_or_lit(op["val"]))
+            gate_slot.append(slot_or_lit(op["gate"], f"reglu_gate({out})"))
+            val_slot.append(slot_or_lit(op["val"], f"reglu_val({out})"))
             tid.append(-1)
             index_slot.append(-1)
             static_index.append(-1)
@@ -463,8 +491,9 @@ def _encode_circuit(case: Mapping[str, Any]) -> _EncodedCircuit:
             bool_code.append(code)
             bool_consts.append(consts)
         elif k == "index_read":
+            out = op["out"]
             kind.append(_OP_INDEX_READ)
-            out_slot.append(slot(op["out"]))
+            out_slot.append(slot(out))
             bias.append(0.0)
             w0.append(0.0)
             x0.append(-1)
@@ -473,15 +502,18 @@ def _encode_circuit(case: Mapping[str, Any]) -> _EncodedCircuit:
             gate_slot.append(-1)
             val_slot.append(-1)
             tid.append(table_id[op["table"]])
-            index_slot.append(slot_or_lit(op["index"]))
+            index_slot.append(
+                slot_or_lit(op["index"], f"index_read_index({op['table']})")
+            )
             static_index.append(-1)
             value_slot.append(-1)
             bool_code.append([_B_NOP] * _BOOL_CODE_LEN)
             bool_consts.append([0.0] * _BOOL_CODE_LEN)
         elif k == "param":
+            out = op["out"]
             kind.append(_OP_PARAM)
-            out_slot.append(slot(op["out"]))
-            bias.append(float(op["init"]))
+            out_slot.append(slot(out))
+            bias.append(exact_f32(op["init"], f"param({out})"))
             w0.append(0.0)
             x0.append(-1)
             w1.append(0.0)
@@ -495,6 +527,7 @@ def _encode_circuit(case: Mapping[str, Any]) -> _EncodedCircuit:
             bool_code.append([_B_NOP] * _BOOL_CODE_LEN)
             bool_consts.append([0.0] * _BOOL_CODE_LEN)
         elif k == "slot_assign":
+            tname = op["table"]
             kind.append(_OP_SLOT_ASSIGN)
             out_slot.append(-1)
             bias.append(0.0)
@@ -504,10 +537,14 @@ def _encode_circuit(case: Mapping[str, Any]) -> _EncodedCircuit:
             x1.append(-1)
             gate_slot.append(-1)
             val_slot.append(-1)
-            tid.append(table_id[op["table"]])
+            tid.append(table_id[tname])
             index_slot.append(-1)
-            static_index.append(int(op["index"]))
-            value_slot.append(slot_or_lit(op["value"]))
+            static_index.append(
+                check_exact_int(op["index"], f"slot_assign_index({tname})")
+            )
+            value_slot.append(
+                slot_or_lit(op["value"], f"slot_assign_value({tname})")
+            )
             bool_code.append([_B_NOP] * _BOOL_CODE_LEN)
             bool_consts.append([0.0] * _BOOL_CODE_LEN)
         else:
