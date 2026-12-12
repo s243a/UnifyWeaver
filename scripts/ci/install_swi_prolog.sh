@@ -69,6 +69,8 @@ print_swi_diagnostics() {
 remove_ppa_and_refresh() {
   warn "Removing ${PPA} and refreshing apt indexes..."
   timeout 90 sudo apt-add-repository --remove "$PPA" -y || true
+  # Drop any explicit noble fallback list left from a previous attempt.
+  sudo rm -f /etc/apt/sources.list.d/swi-prolog-noble-fallback.list || true
   retry 3 5 sudo apt-get update -qq
 }
 
@@ -78,9 +80,36 @@ ppa_source_present() {
     -exec grep -q 'ppa.launchpadcontent.net/swi-prolog/stable' {} + 2>/dev/null
 }
 
+# swi-prolog lives in universe on Ubuntu (including 26.04 resolute). GitHub's
+# ubuntu-latest images sometimes omit or partially sync that component.
+ensure_universe_enabled() {
+  warn "Ensuring apt 'universe' is enabled (needed for distro swi-prolog)..."
+  if command -v apt-add-repository >/dev/null 2>&1; then
+    timeout 90 sudo apt-add-repository -y universe || true
+  fi
+  retry 3 5 sudo apt-get update -qq || true
+}
+
+# Last-resort: pin the PPA's noble (24.04) suite when the current codename's
+# PPA index is empty/partial (seen intermittently on resolute runners).
+install_from_noble_ppa_fallback() {
+  warn "Falling back to noble suite packages from ${PPA}..."
+  local list=/etc/apt/sources.list.d/swi-prolog-noble-fallback.list
+  echo "deb https://ppa.launchpadcontent.net/swi-prolog/stable/ubuntu noble main" | \
+    sudo tee "$list" >/dev/null
+  # Signing key should already be present if we added the PPA earlier; if not,
+  # re-add the PPA briefly so apt-key/signed-by lands, then keep the noble list.
+  if ! ppa_source_present; then
+    timeout 120 sudo apt-add-repository "$PPA" -y || true
+  fi
+  retry 3 5 sudo apt-get update -qq
+  retry 3 5 sudo apt-get install -y --no-install-recommends swi-prolog
+}
+
 print_runner_diagnostics
 retry 3 5 sudo apt-get update -qq
 retry 3 5 sudo apt-get install -y --no-install-recommends software-properties-common
+ensure_universe_enabled
 
 added=0
 if retry 3 5 timeout 120 sudo apt-add-repository "$PPA" -y; then
@@ -110,10 +139,16 @@ if ! retry 3 5 sudo apt-get install -y --no-install-recommends swi-prolog; then
     warn "SWI-Prolog install failed with ${PPA}; retrying from default Ubuntu repo."
     remove_ppa_and_refresh
     added=0
-    retry 3 5 sudo apt-get install -y --no-install-recommends swi-prolog
+    if ! retry 3 5 sudo apt-get install -y --no-install-recommends swi-prolog; then
+      warn "Default-repo install failed; trying noble PPA suite fallback."
+      install_from_noble_ppa_fallback
+    fi
   else
-    error "Failed to install swi-prolog from default Ubuntu repo."
-    exit 1
+    warn "Default-repo install failed; trying noble PPA suite fallback."
+    if ! install_from_noble_ppa_fallback; then
+      error "Failed to install swi-prolog from default Ubuntu repo and noble fallback."
+      exit 1
+    fi
   fi
 fi
 
