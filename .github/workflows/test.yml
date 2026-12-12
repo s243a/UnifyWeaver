@@ -416,7 +416,21 @@ jobs:
 
       - name: Update the Hackage package index
         if: matrix.target == 'haskell'
-        run: cabal update
+        run: |
+          # The dream.io Hackage mirror intermittently returns HTTP 403
+          # (seen on run 48917530467 after a cache hit). The restored
+          # cache already holds the index and the store, so a failed
+          # refresh must not skip the conformance run. A cache miss
+          # with no index still fails the job.
+          if ! cabal update; then
+            index=/home/runner/.cache/cabal/packages/hackage.haskell.org/01-index.tar
+            if [ -f "$index" ]; then
+              echo "cabal update failed; continuing with the cached index $index"
+            else
+              echo "cabal update failed and no cached Hackage index is present"
+              exit 1
+            fi
+          fi
 
       - name: Run sampled WAM conformance
         run: |
