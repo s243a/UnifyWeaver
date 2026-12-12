@@ -917,30 +917,49 @@ generate_one_segment(Labels, Suffix, AllSegments, Name-Instrs, ThisSegCodes) :-
     % segments already end in proceed/execute/fail, so this is a no-op
     % for every non-ITE predicate (output stays byte-identical).
     maybe_add_fallthrough(Name, Instrs, AllSegments, Instrs1),
-    classify_segment_head(Instrs1, HeadType, Prefix, BodyInstrs0),
+    classify_segment_head(Instrs1, HeadType0, Prefix0, BodyInstrs0),
+    % A call (or end_aggregate) before try/retry/trust is not head
+    % setup. The choice point has to be created when that call
+    % RETURNS, so backtracking into the callee restores this frame
+    % and re-enters the fork. Folding the call into the pre-snapshot
+    % prefix lowers it as an inline call: the callee's proceed jumps
+    % to the outer continuation and the fork never runs. Leave the
+    % choice-point opcode in the post-call continuation instead.
+    % The _branch variants stay on the old split — they must not push
+    % a next-clause choice point.
+    (   Suffix \== "_branch",
+        prefix_suspends_choice_head(Prefix0)
+    ->  HeadType = none,
+        Prefix = [],
+        Body1 = Instrs1
+    ;   HeadType = HeadType0,
+        Prefix = Prefix0,
+        Body1 = BodyInstrs0
+    ),
     % When a retry/trust segment has an empty body (all instructions
     % were placed in a sibling _body segment for switch_on_constant
     % dispatch), inject a tail-call to the body function so the
     % retry path is not dead code.
-    (   BodyInstrs0 == [],
+    (   Body1 == [],
         HeadType \= none,
         atom_string(Name, NameStr),
         string_concat(NameStr, "_body", BodyNameStr),
         member(BodyName-BodySiblingInstrs, AllSegments),
         atom_string(BodyName, BodyNameStr)
     ->  BodyInstrs = BodySiblingInstrs
-    ;   BodyInstrs = BodyInstrs0
+    ;   BodyInstrs = Body1
     ),
     split_body_at_calls(BodyInstrs, SubSegs),
     emit_sub_segments(SubSegs, FuncName, HeadType, Prefix, Labels, Suffix, ThisSegCodes).
 
 %% maybe_add_fallthrough(+Name, +Instrs, +AllSegments, -Instrs1)
 %  Append a synthetic `jump(NextLabel)` when this segment's last
-%  instruction is not a control transfer and another segment follows it
-%  in WAM order — making the implicit PC fall-through explicit for the
-%  independent lowered segment functions. No-op (Instrs1 == Instrs) for
-%  the last segment or any segment that already ends in a terminal, so
-%  every non-ITE predicate is unaffected.
+%  instruction does not transfer away from the next instruction and
+%  another segment follows it in WAM order. `call` is not such a
+%  transfer: it saves CP as the next instruction and returns there.
+%  An else-arm whose last opcode is `call` falls through to the
+%  continuation label; without the jump the post-call continuation
+%  is an empty function and `run/1` returns nil.
 maybe_add_fallthrough(Name, Instrs, AllSegments, Instrs1) :-
     (   Instrs \= [],
         last(Instrs, _-LastInstr),
@@ -951,15 +970,15 @@ maybe_add_fallthrough(Name, Instrs, AllSegments, Instrs1) :-
     ).
 
 %% is_terminal_instr(+Instr)
-%  Instructions that transfer control away from the straight-line flow,
-%  so the following label is NOT reached by fall-through. call/execute
-%  carry their own continuation; end_aggregate throws fail.
+%  Instructions that do not fall through to the next label. `execute`
+%  is a tail call (the current CP is the continuation). `call` is not
+%  listed: its continuation is the next instruction, which may be the
+%  next segment. `end_aggregate` throws fail.
 is_terminal_instr(proceed).
 is_terminal_instr(execute(_)).
 is_terminal_instr(fail).
 is_terminal_instr(halt).
 is_terminal_instr(jump(_)).
-is_terminal_instr(call(_, _)).
 is_terminal_instr(end_aggregate(_)).
 % A segment consisting of (or ending in) a choice-point head dispatches
 % through the CP / empty-body sibling injection, never via PC fall-through,
@@ -1218,6 +1237,17 @@ classify_segment_head(Instrs, HeadType, Prefix, BodyInstrs) :-
 is_switch_instr_pc(_-Instr) :-
     functor(Instr, F, _),
     atom_concat(switch_on_, _, F).
+
+% True when the pre-choice-point prefix contains an opcode that must
+% suspend this activation and resume at the choice point on success.
+% See generate_one_segment/5.
+prefix_suspends_choice_head(Prefix) :-
+    member(_-Instr, Prefix),
+    prefix_suspend_instr(Instr),
+    !.
+
+prefix_suspend_instr(call(_, _)).
+prefix_suspend_instr(end_aggregate(_)).
 
 % Phase 4b.5: _branch variant emission. When Suffix is "_branch" the
 % function is called directly by the Tier-2 super-wrapper as one of
@@ -1821,15 +1851,17 @@ wam_elixir_lower_instr(put_structure(F, AiName), _PC, _Labels, _FuncName, _Suffi
 '    addr = state.heap_len
     new_ref = {:ref, addr}
     new_heap = Map.put(state.heap, addr, {:str, "~w"})
-    # If the target reg currently holds an unbound heap_ref (i.e.,
-    # a prior set_variable created a placeholder there), bind that
-    # heap cell to the new structure ref. Without this, an inline
-    # `[1,2,3]` literals tail-of-first-cons stays a self-pointing
-    # unbound and list-walking builtins (length, append, member)
-    # silently terminate at the broken link.
-    prev = Map.get(state.regs, ~w, :not_set)
+    # Fill a set_variable write-hole only. That tag means this register
+    # is an open argument slot of a structure still being built
+    # (args-first nested compounds, and a list tail placeholder), so
+    # the new ref has to be written into that cell. A plain
+    # {:unbound, {:heap_ref, _}} is a live variable put_value left in
+    # the register — binding it here aliases that variable to the new
+    # term. After branch_id(A, W) the next put_structure then either
+    # fails q(W) = q(a) or builds a cycle that ==/2 walks forever.
+    prev = WamRuntime.get_reg_raw(state, ~w)
     state = case prev do
-      {:unbound, {:heap_ref, link_addr}} ->
+      {:write_hole, link_addr} ->
         state
         |> WamRuntime.trail_binding({:heap_ref, link_addr})
         |> Map.put(:heap, Map.put(new_heap, link_addr, new_ref))
@@ -2003,12 +2035,12 @@ wam_elixir_lower_instr(put_list(AiName), _PC, _Labels, _FuncName, _Suffix, Code)
 '    addr = state.heap_len
     new_ref = {:ref, addr}
     new_heap = Map.put(state.heap, addr, {:str, "./2"})
-    # Same heap-link semantics as put_structure: if the target reg
-    # held an unbound heap_ref (placeholder from set_variable),
-    # bind that cell to the new cons-cell ref so chains link up.
-    prev = Map.get(state.regs, ~w, :not_set)
+    # Same write-hole rule as put_structure: only a set_variable
+    # placeholder is filled in place. A live heap variable left in
+    # the register by put_value must not be bound to this cons cell.
+    prev = WamRuntime.get_reg_raw(state, ~w)
     state = case prev do
-      {:unbound, {:heap_ref, link_addr}} ->
+      {:write_hole, link_addr} ->
         state
         |> WamRuntime.trail_binding({:heap_ref, link_addr})
         |> Map.put(:heap, Map.put(new_heap, link_addr, new_ref))
@@ -2058,8 +2090,12 @@ wam_elixir_lower_instr(set_variable(XnName), _PC, _Labels, _FuncName, _Suffix, C
 '    addr = state.heap_len
     fresh = {:unbound, {:heap_ref, addr}}
     new_heap = Map.put(state.heap, addr, fresh)
+    # Tag the register, not the heap cell. put_structure/put_list fill
+    # a {:write_hole, _} in place; get_reg/deref_var strip the tag so a
+    # later put_value copies the live variable and does not look like
+    # another hole.
     state = state
-    |> WamRuntime.put_reg(~w, fresh)
+    |> WamRuntime.put_reg(~w, {:write_hole, addr})
     |> Map.put(:heap, new_heap)
     |> Map.put(:heap_len, addr + 1)', [Xn]).
 
