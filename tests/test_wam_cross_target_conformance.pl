@@ -166,6 +166,47 @@ ct_xfail(rust, findall_fresh).
 % c: two different findall answers come back as the same variable.
 ct_xfail(c, findall_fresh).
 
+% Haskell, measured 2026-12-07 (ghc 9.4.7, every query, no sample).
+% The runtime is left unchanged.
+%
+% buildnest: cbuild_chk/1([a]) and cbuild_chk/1([b]) return false.
+% cbuild_one(X, [tk(X)|[]]) is called with the list unbound, so the
+% head has to build `[tk(X)|[]]` and bind the caller; `L == [tk(X)]`
+% then fails. nested's read-mode queries pass, which is why this stays
+% its own program.
+%
+% share_eq: only share_hd_ok/1([ok]) fails. share_hd/1 is the fact
+% share_hd(p(f(W), W)). Ground reads of that fact pass (sharevar's
+% share_hd_read), and the three body-built aliases (share_mk_ok,
+% share_deep_ok, share_sib_ok) pass — they log XPASS under this entry.
+% Calling the fact with an unbound argument does not keep the two
+% occurrences of W as one variable for ==/2. The compiler log for
+% that run classified share_hd/1 as fact_only, first_arg=all_ground.
+ct_xfail(haskell, buildnest).
+ct_xfail(haskell, share_eq).
+
+% Measured 2026-12-12 after merging #4450 (ghc 9.4.7, cabal 3.18.2.0,
+% every query, no sample). Each program built, and the query returned
+% false. That is a query mismatch, which is what ct_xfail/2 tolerates.
+% The runtime is left unchanged.
+%
+% arg_share: arg_share_ok/1([ok]) expected true, got false. The goal is
+% `X = f(Y), arg(1, X, A), A == Y`. The compiler log classified
+% arg_share_ok/1 as fact_only=false, first_arg=all_ground, and the
+% project was emit_mode=interpreter (interpreted=2, lowered=0).
+%
+% findall_fresh: findall_share_distinct/1([ok]) expected true, got
+% false. findall of the two review_two/2 answers must keep each pair
+% aliased and the two answers distinct (`P \== R`). findall_share's
+% one-answer queries passed in the same run. review_two/2 was
+% classified clauses=3, first_arg=mixed, with Par* choice points.
+%
+% nan_ident: cnan_ident/1([ok]) expected true, got false. The goal is
+% `X is nan, X == X`. Classified fact_only=false, first_arg=all_ground.
+ct_xfail(haskell, arg_share).
+ct_xfail(haskell, findall_fresh).
+ct_xfail(haskell, nan_ident).
+
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.
 %  Only a query-result mismatch is tolerated (logged, not failed).
@@ -636,6 +677,9 @@ exe_on_path(Exe) :-
 test(scala,  [condition(ct_conformance_active(scala))])  :- ct_run_selected(scala).
 test(elixir, [condition(ct_conformance_active(elixir))]) :- ct_run_selected(elixir).
 test(wat,    [condition(ct_conformance_active(wat))])    :- ct_run_selected(wat).
+% Without this clause, CONFORMANCE_TARGETS=haskell makes every other
+% arm's condition fail and plunit exits 0 without building anything.
+test(haskell, [condition(ct_conformance_active(haskell))]) :- ct_run_selected(haskell).
 test(python, [condition(ct_conformance_active(python))]) :- ct_run_selected(python).
 test(javascript, [condition(ct_conformance_active(javascript))]) :- ct_run_selected(javascript).
 test(go,     [condition(ct_conformance_active(go))])     :- ct_run_selected(go).

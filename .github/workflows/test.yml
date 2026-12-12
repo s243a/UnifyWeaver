@@ -396,6 +396,55 @@ jobs:
       - name: Create smoke temp root
         run: mkdir -p "$UW_SMOKE_TMPDIR"
 
+      # ubuntu-latest ships ghc and cabal with an empty Hackage index.
+      # The generated project depends on `parallel` (and `async`); without
+      # `cabal update` the build stops at "unknown package: parallel" and
+      # the arm never runs. Cabal 3.18 keeps the index in
+      # $XDG_CACHE_HOME/cabal (~/.cache/cabal) and the store in
+      # $XDG_STATE_HOME/cabal (~/.local/state/cabal). ~/.cabal is the
+      # pre-XDG layout, cached too so either layout hits. actions/cache
+      # does not expand ~, so these are absolute. The key tracks the GHC
+      # version and the emitter that writes build-depends; restore-keys
+      # reuse an older index when that file changes.
+      - name: Resolve GHC version for the Cabal cache
+        if: matrix.target == 'haskell'
+        id: ghc
+        run: |
+          echo "version=$(ghc --numeric-version)" >> "$GITHUB_OUTPUT"
+          ghc --version
+          cabal --version
+
+      - name: Cache Cabal package index and store
+        if: matrix.target == 'haskell'
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/.cache/cabal
+            /home/runner/.local/state/cabal
+            /home/runner/.cabal
+          key: cabal-${{ runner.os }}-ghc-${{ steps.ghc.outputs.version }}-${{ hashFiles('src/unifyweaver/targets/wam_haskell_target.pl') }}
+          restore-keys: |
+            cabal-${{ runner.os }}-ghc-${{ steps.ghc.outputs.version }}-
+            cabal-${{ runner.os }}-
+
+      - name: Update the Hackage package index
+        if: matrix.target == 'haskell'
+        run: |
+          # The dream.io Hackage mirror intermittently returns HTTP 403
+          # (seen on run 48917530467 after a cache hit). The restored
+          # cache already holds the index and the store, so a failed
+          # refresh must not skip the conformance run. A cache miss
+          # with no index still fails the job.
+          if ! cabal update; then
+            index=/home/runner/.cache/cabal/packages/hackage.haskell.org/01-index.tar
+            if [ -f "$index" ]; then
+              echo "cabal update failed; continuing with the cached index $index"
+            else
+              echo "cabal update failed and no cached Hackage index is present"
+              exit 1
+            fi
+          fi
+
       - name: Run sampled WAM conformance
         run: |
           swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "seed_sampler,run_tests" -t halt
