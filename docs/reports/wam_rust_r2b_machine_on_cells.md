@@ -21,8 +21,11 @@ query of an unchanged shim, harness or driver to the cell machine.
 
 **Result:** on cells, the term differential is 2600 / 0 / 0 and its JSONL is
 `cmp`-identical to the `Value` machine's; the corpus is 51/51 and
-`cmp`-identical; the paranoid build's differential is `cmp`-identical too,
-with no assertion. The harnesses pass unchanged on cells (table in §5).
+`cmp`-identical; the store differential is 503 / 0 / 0 and `cmp`-identical,
+the store corpus 51/51; the paranoid build's differential is
+`cmp`-identical too, with no assertion and zero `CutTo` not-found and
+boundary-crossing events. The harnesses pass unchanged on cells (table in
+§5).
 Generated-crate lib tests: 338 default, 342 `--features paranoid`.
 
 ## 1. Files and shape
@@ -124,6 +127,21 @@ natively; their sites are in the table in §3. `throw/1` exports the ball to
 a `Detached` immediately; `catch/3` rewinds, imports it `Anchored`, unifies
 the catcher in a trial scope, and rethrows the same `Detached` on mismatch.
 
+### 2.6 The lowered emitter's rollback sites in the scope protocol
+
+`wam_rust_lowered_emitter.pl` now emits its three rollback sites in the
+protocol of design §5.3 / §8 instead of free snapshots: a T4 predicate
+opens one clause scope (`lo_scope_open`), rewinds it before each later
+clause (`lo_scope_rewind`), closes it when a clause succeeds
+(`lo_scope_close`) and rewinds-and-closes it after the last failure
+(`lo_scope_rewind_close`); an F11 loop does the same per iteration (the
+recursive clause closes it before `continue`); a lowered if-then-else
+condition runs inside `lo_ite_open` and is closed when it succeeds or
+rewound-and-closed (`lowered_ite_rollback`) before the else branch. On
+`WamState` the tokens (`LoClauseScope`, `LoIteScope`, `#[must_use]`) hold
+today's snapshots, so the emitted code behaves exactly as before (the
+lowered harnesses pass unchanged, §5). The cell implementation is R5's.
+
 ## 3. Rollback sites and their `ScopePolicy`
 
 "Native" sites run on the cell core. "Bridged" sites run inside the
@@ -164,7 +182,7 @@ same way and fails into it.
 | `include/3`, `exclude/3`, `partition/4` | native | `TRIAL` per element around `call_goal_once_full_save` |
 | `foldl/4,5` | native | `call_goal_once_full_save` per element |
 | `predsort/3` comparator | native | `PREDSORT_ORDER` (registers restored on both paths) |
-| `lo_clause_snapshot`/`lo_restore_clause` (T4, F11), `lowered_dispatch`, lowered ITE | bridged | lowered functions run on the coprocessor (`lowered_call`); one `ATTEMPT` per lowered call, a decline `rewind_close`s it |
+| `lo_clause_snapshot`/`lo_restore_clause` (T4, F11), `lowered_dispatch`, lowered ITE | bridged; emitted in the scope protocol | the emitter now emits `lo_scope_open` once, `lo_scope_rewind` before each later clause, `lo_scope_close` on success, `lo_scope_rewind_close` after the last failure (T4 and each F11 iteration), and `lo_ite_open` / `lo_ite_close` / `lo_ite_rewind_close` around an ITE condition (§2.6); on `WamState` these are today's snapshots exactly. Lowered functions run on the coprocessor (`lowered_call`): one `ATTEMPT` per lowered call, a decline `rewind_close`s it |
 | region P2 snapshot / `region_decline` (9 dispatchers) | bridged | as lowered calls; the coprocessor's own decline restores its `var_counter`, which the bridge copies back |
 | `Arg` trial unify | native | no scope: a failure backtracks |
 | `reset_query` | native | `CellMachine::reset_query` |
@@ -217,6 +235,9 @@ hot ones natively.
 | `bash examples/pkg_resolver/rust/build.sh` (bins) | builds |
 | term differential on cells (`UW_WAM_CELLS=1`, unchanged shim) | 2600 cases, **0 divergences**, 0 crashes; `rust.jsonl` `cmp`-identical to the `Value` machine's |
 | corpus on cells | 51/51; `cmp`-identical |
+| store differential on cells (`rust_store`, indexed backend, unchanged shim) | 503 cases, 0 divergences, 0 crashes; `cmp`-identical to the `Value` machine's |
+| store corpus on cells | 51/51 |
+| counters on cells, paranoid build (`UW_WAM_CELLS_STATS`) | term differential and term corpus: `cut_to_not_found` 0, `boundary_crossed` 0; bridged CPs: 0 dead, 0 late; store differential: the same |
 | term differential on cells, `--features paranoid` | `cmp`-identical; no L1/L3/I2, retained-cell, poison or env-owner assertion |
 | `tests/test_wam_rust_baseline_fixes.pl` | 92/92 on `Value`, 92/92 on cells |
 | `tests/test_wam_rust_r0a_clause_cps.pl` | 90/90, 90/90 |
@@ -225,6 +246,7 @@ hot ones natively.
 | `tests/test_wam_rust_r1_encoding.pl` | 13/13, 13/13 (generator checks; no query run) |
 | `tests/test_wam_rust_bugfix_batch_1.pl` | 254/254, 254/254 |
 | `tests/test_wam_rust_unknown_procedure.pl` | not on this branch (D147 is in flight on main) |
+| lowered harnesses after the emitter change (§2.6): `lowered_t4` 2, `f11_tail_loop` 6, `lowered_ite_exec` 1, `lowered_dispatch` 2, `lowered_t5` 2, `lowered_t6` 3, `cut_semantics` 4 | all pass on `Value` and on cells |
 
 The harness drivers build in debug, so every `pcheck` (L1 scope order,
 I2, heap reads above H, Y bounds) is on for them.
@@ -307,18 +329,25 @@ what made the numbers above possible in R2b.
   unaffected. R3's `vm.call` replaces the switch.
 - **The lowered tier and the regions run on the coprocessor.** Their
   snapshot sites are inside one bridged call each (correct, and the
-  differential exercises the nine regions), but they are not yet on
-  `CLAUSE`/`LOWERED_DISPATCH`/`REGION`/`LOWERED_ITE` scopes; the lowered
-  emitter still emits `WamState` code. That is R5's port (the lowered
-  emitter onto the cell API with scopes, the regions native or on a tested
-  compatibility path), now with the cell machine to target.
+  differential exercises the nine regions). The emitter already emits the
+  scope protocol (§2.6), so R5's port of the lowered tier is an
+  implementation of `lo_scope_*`/`lo_ite_*` on `CellWam` as `CLAUSE` and
+  `LOWERED_ITE` scopes plus the data accessors (`get_reg`, `put_reg`,
+  `head_constant`, `match_reg_atom`, `unify`, `step`, `run`, the floor and
+  fresh variables) on cells, with the emitted functions generic over the
+  two machines; `lowered_dispatch` becomes a `LOWERED_DISPATCH` scope and
+  the region P2 snapshot a `REGION` scope (or the regions stay on a tested
+  compatibility path).
 - **Bridge cost.** A bridged builtin copies its arguments out and the
   bindings back: catalog-sized lists for the sort family. The cell machine
   is not yet a performance claim; R4 ports the hot builtins.
 - **ParAggregate** workers are coprocessor clones (`WamState`), not cell
   forks (§9.4); R3.
-- The paranoid counters (`cut_to_not_found`, `boundary_crossed`,
-  `dead_env_skips`) are kept but not yet reported by a gate run.
+- **The bridge is heavy.** On the term differential the cell machine
+  makes 530 K bridged calls for 8.6 M steps (every non-core builtin,
+  including `==`, `is/2` and the comparisons, crosses it), and 271 K
+  bridged redo CPs (`member/2`, `between/3`). R4's native ports remove most
+  of them.
 
 ## 8. What remains for R3
 
