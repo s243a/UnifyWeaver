@@ -360,6 +360,23 @@ user:branch_join_ok(else_no) :-
 user:arg_share_ok(ok) :-
     X = f(Y), arg(1, X, A), A == Y.
 
+% stale_arg — the specialised `arg N, T, D` instruction must not read a
+% stale D. When A is a fresh variable the compiler allocates a new X
+% register for it; stale_q/1 leaves the atom `a` in that register
+% (its head reads f/7's fifth argument into X5). SWI-Prolog answers
+% true for stale_ok(fresh). The bound cases check that a D that
+% already holds a value is unified with the argument, not overwritten.
+:- dynamic user:stale_id/1, user:stale_q/1, user:stale_ok/1.
+user:stale_id(_).
+user:stale_q(f(_, _, _, _, Y5, _, _)) :- user:stale_id(Y5).
+user:stale_ok(fresh) :-
+    user:stale_q(f(a, a, a, a, a, a, a)),
+    T = f(b), arg(1, T, A), A == b.
+user:stale_ok(bound_same) :-
+    T = f(b), A = b, arg(1, T, A).
+user:stale_ok(bound_other) :-
+    T = f(b), A = c, arg(1, T, A).
+
 % switch_multi — a first-argument key shared by several clauses. The
 % compiler indexes it with switch_on_constant, whose entry for `red`
 % jumps to a try/trust dispatch block. SWI-Prolog answers each query as
@@ -515,6 +532,11 @@ conformance_program(arg_share, [
 conformance_program(switch_multi, [
     user:sm_color/2, user:sm_ok/1
 ]).
+% stale_arg — arg/3 into a fresh register after a call left a value
+% there, and arg/3 into an already-bound A.
+conformance_program(stale_arg, [
+    user:stale_id/1, user:stale_q/1, user:stale_ok/1
+]).
 % redo_frame — second answers after the caller returns. Reuses
 % branch_id/2. Each query is true in SWI-Prolog.
 conformance_program(redo_frame, [
@@ -666,6 +688,9 @@ conformance_query(switch_multi, 'sm_ok/1', [second_red], true).
 conformance_query(switch_multi, 'sm_ok/1', [red_then_bind], true).
 conformance_query(switch_multi, 'sm_ok/1', [red_none], false).
 conformance_query(switch_multi, 'sm_ok/1', [green_key], true).
+conformance_query(stale_arg, 'stale_ok/1', [fresh], true).
+conformance_query(stale_arg, 'stale_ok/1', [bound_same], true).
+conformance_query(stale_arg, 'stale_ok/1', [bound_other], false).
 
 % redo_frame — each query is the second answer of rb_pick/1.
 conformance_query(redo_frame, 'rb_a_ok/1', [x], true).
