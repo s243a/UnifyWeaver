@@ -6772,7 +6772,10 @@ do_write_wam_elixir_project(Predicates, Options, ProjectDir,
             % No-op when tables are empty OR predicate is lax-mode
             % with empty lax table (the common case).
             iso_errors_rewrite_text(IsoConfig, Pred/Arity,
-                                    WamCode, RewrittenWamCode),
+                                    WamCode, IsoWamCode),
+            % Elixir has no try/retry/trust: multi-clause switch keys
+            % fall through to the try_me_else chain instead.
+            wam_target:wam_drop_switch_dispatch(IsoWamCode, RewrittenWamCode),
             (   (   option(kernel_dispatch(true), Options),
                     Mode == lowered,
                     detect_kernel_for_predicate(Pred, Arity, Kernel)
