@@ -10,8 +10,8 @@ rules define the answer. The build selects an implementation that preserves
 it. The runner prepares the tree and reuses it across queries.
 
 This proposal follows one value, a hop count, through those three stages.
-The CPU example runs today on a draft branch. The declarations and GPU
-plan below are proposals.
+The CPU example runs on a draft branch. The model interfaces, build
+selection and GPU execution described here are proposals.
 
 ## Motivation
 
@@ -52,42 +52,83 @@ ancestor count to a dot product. Its independent [SWI counting spec](../../src/u
 uses `C − 1` for the LCA depth because the shared ancestor count `C`
 includes the root and the LCA itself.
 
-**Proposed notation only.** These facts illustrate a model contract and a
-separate build request. No current compiler accepts this interface.
+#### Proposed interfaces for a fixed tree
 
-```text
-% Model
-signature(tree_distance/3, [in(node_id(tree)), in(node_id(tree)), out(hops)]).
-requires(tree_distance/3, [single_root(tree), known_ids(tree)]).
-% One optional build
-representation([depth, hops], residue([7,11,13], check(17), overflow(trap))).
-component(tree_rows, read_only(gpu)).
-bind(depth/2, gather(tree_rows)).
-require_device(distance_batch, gpu).
-```
+The tree snapshot is implicit in these interfaces. The exact calculation
+takes two known IDs and has no student or teacher input.
 
-For [learned resolution](EXPECTED_TREE_DISTANCE_PROPOSAL.md), the student
-may score candidates from query-time features. The teacher can use
-the true home to compute a target distance. Keep both the home and that
-distance out of student inputs. A valid code for a guessed pair says nothing
-about whether the resolver chose the right node.
+- `depth(+Id, -D)` returns the number of edges from the root to a known
+  node. The distance rule calls `depth/2` for A, B and their LCA.
+- `tree_distance(+A, +B, -D)` returns one integer of class `dist`.
+- `distance_batch(+Pairs, -Results)` applies `tree_distance/3` to each
+  row of `[B, 2]`. Each output slot holds the corresponding distance or
+  an explicit error. A device constraint on `distance_batch/2` covers
+  the entire operation.
+
+The [type specification](../design/TYPE_SYSTEM_SPEC.md) already uses
+`uw_type(Pred/Arity, ArgumentIndex, Type)`. For example,
+`uw_type(depth/2, 1, integer).` and `uw_type(tree_distance/3, 3, integer).`
+describe an ID and a result at the primitive level. The proposed model
+contract adds argument roles, membership in one tree, ranges and batch shapes
+above those annotations. An integer type alone cannot establish any of
+those invariants.
 
 ### Proposed build plan
 
-The entry point opts into components and bindings per compilation. A
-**component** provides the tree snapshot, ID index and tables. A
-**binding** tells the target how to implement a goal such as a depth
-lookup against that component. An ID need not be a physical row offset.
-Loading a registry module alone must never enable a binding for a build.
+#### Choose how to carry the numbers
 
-Choose integer depths and checked scalar arithmetic, or precompute four
-cosine–sine pairs per depth and perform the arithmetic on those pairs.
-In the phase plan the three gathered depths have shape `[B, 3, 4, 2]` and the
-distance code has shape `[B, 4, 2]`.
-Both plans must prove the range or reject the input. For this grid the
-demo requires `2 × H ≤ 999` before evaluation. That conservative guard
-rejects even a chain of depth 500. A check modulus alone cannot prevent
-overflow from looking like a valid answer.
+Compare checked scalar integers with the phase build below. This sketch
+uses the declaration forms from #4456. The `dist` facts match the
+[pinned codec declaration](https://github.com/s243a/UnifyWeaver/blob/83df761593f97d36866553546d358f7eda8900b7/examples/declarative_number_codec_demo/codec_spec.pl).
+Only the `depth` class is new. The sketch illustrates a **proposed
+build**. The PyTorch demo cannot consume it.
+
+```prolog
+% Existing dist class and proposed depth class
+number_class(dist,  grid(0, 999)).
+number_class(depth, grid(0, 499)).
+
+number_repr(dist,  phase([layout(residue), moduli([7, 11, 13]),
+                          check_moduli(1), overflow(trap)])).
+number_repr(depth, phase([layout(residue), moduli([7, 11, 13]),
+                          check_moduli(1), overflow(trap)])).
+
+pinned_layout(dist,  residue([7, 11, 13], [17])).
+pinned_layout(depth, residue([7, 11, 13], [17])).
+
+decode_policy(dist,  [snap_margin(0.125), min_radius(0.5)]).
+decode_policy(depth, [snap_margin(0.125), min_radius(0.5)]).
+```
+
+`check_moduli(1)` requests one check modulus. The pinned list `[17]`
+selects it. Both grids start at zero and use the same ordered periods,
+so each depth code has the same phases as the corresponding `dist` code.
+The [#4466 implementation](https://github.com/s243a/UnifyWeaver/blob/83df761593f97d36866553546d358f7eda8900b7/examples/declarative_phase_distance_demo/tree_distance_phases.pl)
+encodes depths using `dist` and decodes only the final distance.
+The proposed `depth` class includes its own policy as #4456 requires,
+even though this calculation never decodes a depth.
+
+Require `2 × H ≤ 999` before evaluating either arm. Thus `H ≤ 499`
+and this example can return at most 998 hops. The conservative guard
+rejects even a chain of depth 500. Reject out-of-grid values on encode.
+A check modulus alone cannot prevent overflow from looking valid.
+The phase plan gathers three depth codes of four cosine–sine pairs each,
+giving `[B, 3, 4, 2]` as input to the arithmetic and `[B, 4, 2]` as output.
+
+#### Choose the implementation and placement
+
+- **Resource.** Reuse [`declare_component/4`](../../src/unifyweaver/core/component_registry.pl)
+  to name a configured instance of a registered type. The proposed
+  `tree_rows` instance owns the read-only tree tables and ID index.
+- **Call.** The [binding registry](../../src/unifyweaver/core/binding_registry.pl)
+  stores mappings via `declare_binding/6` and exposes them through
+  `binding(Target, Pred, TargetName, Inputs, Outputs, Options)`. A proposed
+  mapping for `depth/2` would translate a known node ID to a row and
+  gather its depth from `tree_rows` in the selected representation.
+- **Plan.** The proposed entry point explicitly selects components and
+  bindings per build. Loading a module must not opt other builds into
+  its bindings. A planner above both registries would enforce placement
+  across the dependencies of `distance_batch/2`.
 
 Suppose the build requires GPU execution from device input IDs through
 decoded results. Try a whole distance implementation first. Reject it if
@@ -111,7 +152,7 @@ Zero hops is a valid result for identical nodes, so it cannot signal failure.
 
 ## Examples
 
-### Exact distance on CPU
+### Exact distance on CPU — built and tested in draft #4466
 
 With parent IDs `[0,1,2,2,4]`, nodes 3 and 5 have paths `1→2→3` and
 `1→2→4→5`. Their LCA is 2. The integer result is `2 + 3 − 2 × 1 = 3`.
@@ -123,6 +164,14 @@ Multiply `z(2) × z(3) × conjugate(z(1))²` to get `z(3)` in each channel.
 Decode the four pairs once to obtain `value(3)`. No scalar distance is
 computed before that decode.
 
+The [WAM Circuit numbers proposal](WAM_CIRCUIT_NUMBERS_PROPOSAL.md#operations)
+explains why complex multiplication adds phases modulo each period and
+why repeated FP32 rotations can accumulate rounding error. Exactness here
+means agreement on decoded hops. The [decoder](https://github.com/s243a/UnifyWeaver/blob/83df761593f97d36866553546d358f7eda8900b7/src/unifyweaver/targets/declarative_number_codec.pl)
+uses `decode_policy/2` to refuse a radius below 0.5 or an angle within
+0.125 bin of a half-bin boundary. These thresholds govern decoder
+acceptance. They do not set a measurement tolerance or a training policy.
+
 As of 2026-12-13, three drafts form a stack. #4466 builds on the
 [codec demo #4457](https://github.com/s243a/UnifyWeaver/pull/4457), which builds on the
 [PyTorch demo #4452](https://github.com/s243a/UnifyWeaver/pull/4452). #4457 encodes an already computed
@@ -131,11 +180,13 @@ The [tests](https://github.com/s243a/UnifyWeaver/blob/83df761593f97d36866553546d
 compare the decoded result to `anc_spec_dist/4` and to integer arithmetic
 using the same lookup. All three agreed on 5,039 ordered pairs across
 154 small trees and a separate distance-998 case.
-No speedup has been measured.
+The negative cases cover ID 0, an unknown node, multiple roots, the range
+guard and a corrupted component. No speedup has been measured.
 
 Run all seven tests with SWI-Prolog 9 from the repository root at
 [#4466 commit `83df761593f9`](https://github.com/s243a/UnifyWeaver/tree/83df761593f97d36866553546d358f7eda8900b7).
-The example is absent from `main`.
+These tests exercise the hand-written CPU code. They do not validate the
+proposed model interfaces, the new depth class or device planning.
 
 ```sh
 swipl -q -s examples/declarative_phase_distance_demo/test_tree_distance_phases.pl -g run_tests -t halt
@@ -149,23 +200,24 @@ The merged [model status page and centroid tutorial](../DECLARATIVE_MODEL_STATUS
 using the [component registry](../../src/unifyweaver/core/component_registry.pl)
 to emit a lookup and [`py_binding/5`](../../src/unifyweaver/bindings/python_bindings.pl)
 to call it. The tutorial isolates registrations in a fresh SWI process.
-The draft PyTorch compiler generates the student and loss from a limited
-subset. The generated code consumes frozen scores exported by SWI. The
-compiler has no such binding support, device planner or automatic lowering
-to #4449.
+The [draft PyTorch compiler](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/src/unifyweaver/targets/declarative_model_torch.pl)
+generates the student and loss from a limited subset. The generated code
+consumes frozen scores exported by SWI. The compiler has no such binding
+support, device planner or automatic lowering to #4449.
 
-## Implementation phases and acceptance checklist
+## Future work and acceptance checklist
 
-1. **CPU reference.** Reproduce the exact cases above, reject ID 0,
-   unknown nodes, multiple roots and unsafe ranges, and refuse the
-   tested corrupted code.
-2. **Build selection.** Compile without, with and without a binding in
-   one process. Verify isolation even after a failed build. Reject a
+1. **Build selection.** In one SWI process, compile three times. Enable
+   the binding only for the second build. Only that build may emit the
+   lookup. Verify isolation again with a failing second build. Reject a
    hidden CPU helper, exercise a legal expansion and diagnose a case
    with no legal plan.
-3. **Resident execution.** Verify one upload across repeated batches,
-   parity with SWI on new pairs and explicit failures. Check that the
-   student receives no truth-derived feature.
+2. **Resident execution.** Verify one upload across repeated batches,
+   parity with SWI on new pairs and explicit errors for invalid inputs.
+3. **Later [learned resolver](EXPECTED_TREE_DISTANCE_PROPOSAL.md).**
+   Check that only the teacher can use the true home to compute the
+   target distance. Keep both values out of student inputs. A valid
+   code for a guessed pair cannot certify that the guess was correct.
 
 ### Future benchmark
 
@@ -180,5 +232,7 @@ kernel baseline so a lookup change cannot be credited to the encoding.
 
 - What measurement tolerance should apply to floating phase components
   across devices and dtypes? Decoded hops must still agree exactly.
+- If a future student predicts a code, how should training handle a
+  decoder refusal?
 - Which contracts merit a general type system, and when would scheduling
   across devices justify a general planner?
