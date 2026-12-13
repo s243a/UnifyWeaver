@@ -49,13 +49,21 @@ Read from `main` and, read-only, from the stack at #4470
 
 Two smaller gaps:
 
-- **Forest vs. tree.** The filing demo uses a forest. `anc_spec_dist/4`
-  puts roots at depth 0 under a virtual NONE, so folders in different
-  trees are `depth(A) + depth(B) + 2` apart. `resident_jax.prepare`
-  accepts one rooted tree only. Prepending an explicit super-root row on
-  the host gives the same distances in both cases (every depth rises by
-  one, and so does the LCA's when there is one), so the kernel does not
-  change. This must be checked against `anc_spec_dist/4`, not assumed.
+- **Forest vs. tree.** The filing demo uses a two-root forest.
+  `resident_jax.prepare` accepts one rooted tree only. **Decision for
+  this run: prepend an explicit super-root row on the host**, so the
+  kernel does not change.
+  - Within a tree, distances are unchanged: every depth rises by one and
+    so does the LCA's.
+  - Across trees, the pair becomes finite: `depth(A) + depth(B) + 2`,
+    with depths counted in the original forest. In the forest as a graph
+    those pairs are unreachable. The SWI reference already assigns them
+    this same value, because `anc_spec_dist/4` puts roots at depth 0
+    under a virtual NONE. So the super-root reproduces the reference; it
+    does not introduce a new convention.
+  - The cost is that "in another tree" is no longer distinct from "far
+    in the same tree". See [Future work](#future-work).
+  - Check against `anc_spec_dist/4` on forests, both cases, not assumed.
 - **Loss on a subset.** `dm_loss/3` always averages over all training
   queries. The oracle needs the same loss over a given list of queries.
   `dm_query_kl/5` already gives the per-query term, so this is a small
@@ -206,6 +214,26 @@ correctness. Timing needs a larger synthetic forest.
    generated from the spec, as #4452 generates PyTorch.
 5. The scan loop, the two requests and the checks above.
 6. Throughput on a larger fixture.
+
+## Future work
+
+**An angle that keeps "unreachable" representable.** Store a distance
+`d` as `θ = arctan(d)`. Finite distances land in `[0, π/2)` and an
+unreachable pair is exactly `π/2`, so it has a value and stays distinct
+from any finite "far". This would let the forest keep cross-tree pairs
+unreachable instead of assigning them `depth(A) + depth(B) + 2`.
+
+Caveats:
+
+- **The loss should keep `d`.** `softmax(−d/τ)` gives an infinite `d`
+  zero weight. `softmax(−θ/τ)` gives the unreachable candidate a weight
+  proportional to `exp(−π/(2τ))`, which is small but nonzero at any
+  finite `τ`. So `θ` may suit storage and comparison while the loss
+  recovers `d = tan(θ)`, or masks the `π/2` candidates.
+- **Resolution falls with distance.** Neighbouring integers differ by
+  about `1/(1 + d²)` radians, so 10 and 11 hops are under 0.01 apart.
+  Decoding back to an exact integer needs a bound on `d` for the dtype.
+- `θ` is a float. The step in this proposal keeps `d` as an integer.
 
 ## Open questions
 
