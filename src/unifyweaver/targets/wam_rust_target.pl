@@ -1623,6 +1623,14 @@ compile_wam_helpers_to_rust(_Options, RustCode) :-
 compile_run_loop_to_rust(Code) :-
     Code = '    /// Main execution loop. Runs until halt (pc=0), failure, or step limit.
     pub fn run(&mut self) -> bool {
+        // R2b: with UW_WAM_CELLS set, a top-level run (a fresh query: no
+        // frame, choice point or trail entry yet) executes on the heap-cell
+        // machine (state::cell_wam); nested runs, lowered code and the runs
+        // of the cell machine\'s bridge coprocessor stay here. Off by default.
+        if self.stack.is_empty() && self.choice_points.is_empty() && self.trail.is_empty()
+            && cell_wam::delegate_top_level() {
+            return cell_wam::run_on_cells(self);
+        }
         // D122: borrow each instruction from an O(1) Arc snapshot of the
         // program instead of `self.fetch().cloned()`, which deep-cloned the
         // Instruction (its String names and Values) on every step only to

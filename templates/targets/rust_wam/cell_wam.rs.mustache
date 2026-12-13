@@ -224,6 +224,130 @@ impl CodeCells {
 }
 
 // ===========================================================================
+// The top-level switch (R2b): with UW_WAM_CELLS set, `WamState::run` called
+// from outside the cell machine (a shim's call_pred, a harness driver, the
+// bench driver) runs the query on a `CellWam` and copies the answer back. A
+// minimal preview of R3's boundary, so the gates and harnesses can run on
+// cells without changing them. Off by default.
+// ===========================================================================
+
+/// Cell machines running in this process. A `WamState::run` inside one (the
+/// bridge coprocessor, its parser machines and par workers) is never
+/// delegated.
+static IN_CELLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub fn delegate_top_level() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("UW_WAM_CELLS").is_some())
+        && IN_CELLS.load(std::sync::atomic::Ordering::SeqCst) == 0
+}
+
+/// The constant table of a program, built once per program (`Arc` identity)
+/// and shared by every machine running it.
+fn code_cells_for(code: &Arc<Vec<Instruction>>, labels: &HashMap<String, usize>) -> Arc<CodeCells> {
+    type Cache = Vec<(Arc<Vec<Instruction>>, Arc<CodeCells>)>;
+    static CACHE: std::sync::Mutex<Cache> = std::sync::Mutex::new(Vec::new());
+    let mut c = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, cc)) = c.iter().find(|(k, _)| Arc::ptr_eq(k, code)) {
+        return Arc::clone(cc);
+    }
+    let cc = Arc::new(CodeCells::build(code, labels));
+    if c.len() >= 8 {
+        c.remove(0);
+    }
+    c.push((Arc::clone(code), Arc::clone(&cc)));
+    cc
+}
+
+struct InCells;
+
+impl InCells {
+    fn enter() -> InCells {
+        IN_CELLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        InCells
+    }
+}
+
+impl Drop for InCells {
+    fn drop(&mut self) {
+        IN_CELLS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Run `vm`'s query (its registers, pc and cp) on a cell machine: the
+/// registers are imported through one `ByName` session into the base
+/// segment, the machine runs, and the answer comes back as bindings of the
+/// imported variables' names, the registers copied out, pc, cp, the fresh
+/// name counter and a thrown ball.
+pub fn run_on_cells(vm: &mut WamState) -> bool {
+    let _guard = InCells::enter();
+    let (pc, cp) = (vm.pc, vm.cp);
+    let owned = std::mem::replace(vm, WamState::new(Vec::new(), HashMap::new()));
+    let mut cw = CellWam::new(owned);
+    let var_counter = cw.aux().var_counter;
+    cw.m.reset_all();
+    cw.reset_query();
+    let mut regs_in: Vec<(usize, Cell)> = Vec::new();
+    {
+        let aux = cw.aux.take().expect("coprocessor");
+        let mut ok = true;
+        {
+            let mut sess = cw.m.import(ImportPolicy::ByName);
+            aux.ax_dirty.for_each(|i| {
+                let v = &aux.regs[i];
+                if !matches!(v, Value::Uninit) {
+                    match sess.cell(&aux.deref_heap(v)) {
+                        Ok(c) => regs_in.push((i, c)),
+                        Err(_) => ok = false,
+                    }
+                }
+            });
+        }
+        cw.aux = Some(aux);
+        if !ok {
+            regs_in.clear();
+        }
+    }
+    let mut named: Vec<Cell> = Vec::new();
+    for &(_, c) in &regs_in {
+        cw.m.term_vars(c, &mut named);
+    }
+    named.dedup();
+    let named: Vec<(VarName, Cell)> = named.iter().filter_map(|&c| cw.m.var_name_of(c).map(|n| (n, c))).collect();
+    cw.m.seal_base();
+    cw.reset_query();
+    cw.m.var_counter = var_counter;
+    for &(i, c) in &regs_in {
+        cw.m.set_reg(i, c);
+    }
+    cw.m.pc = pc as u32;
+    cw.m.cp = cp as u32;
+    let ok = cw.run();
+    let mut aux = cw.aux.take().expect("coprocessor");
+    aux.bridge_reset(cw.m.var_counter);
+    for (n, c) in named {
+        let d = cw.m.deref(c);
+        if !(d.is_ref() && !d.is_sentinel() && d.addr() == c.addr()) {
+            aux.bind_var(&n.to_sym(), cw.m.to_value(c));
+        }
+    }
+    for i in 0..NREGS {
+        let c = cw.m.reg(i);
+        if c != UNINIT {
+            aux.regs[i] = cw.m.to_value(c);
+            aux.ax_dirty.mark(i);
+        }
+    }
+    aux.pc = cw.m.pc as usize;
+    aux.cp = cw.m.cp as usize;
+    aux.step_count += cw.step_count;
+    aux.backtrack_count += cw.backtrack_count;
+    aux.thrown_ball = cw.thrown_ball.as_ref().map(|d| d.root_value(0));
+    *vm = *aux;
+    ok
+}
+
+// ===========================================================================
 // Redo records of cell choice points.
 // ===========================================================================
 
@@ -341,7 +465,7 @@ impl CellWam {
     pub fn new(vm: WamState) -> CellWam {
         let code = Arc::clone(&vm.code);
         let labels = vm.labels.clone();
-        let cc = Arc::new(CodeCells::build(&code, &labels));
+        let cc = code_cells_for(&code, &labels);
         let m = CellMachine::with_constants(Arc::clone(&cc.const_boxes));
         CellWam {
             m,
@@ -533,7 +657,7 @@ impl CellWam {
     fn sync_code_cells(&mut self) {
         let p = Arc::as_ptr(&self.code) as usize;
         if p != self.cc_for {
-            self.cc = Arc::new(CodeCells::build(&self.code, &self.labels));
+            self.cc = code_cells_for(&self.code, &self.labels);
             self.cc_for = p;
         }
     }
