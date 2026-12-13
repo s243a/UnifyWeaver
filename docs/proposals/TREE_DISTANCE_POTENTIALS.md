@@ -248,6 +248,14 @@ plus `jax.scipy.sparse.linalg.cg`), time the solve and the all-pairs dot
 products separately on the GPU against #4469's LCA path at the same N, and
 try algebraic multigrid on a deep enwiki-like subtree.
 
+**First GPU measurements.** The JAX port of the grounded and leaky solves,
+timed on CPU and GPU with residuals and float64 references, is in
+[`prototypes/tree_distance_potentials/README.md`](../../prototypes/tree_distance_potentials/README.md).
+In short: the GPU is 5–20× faster than the same JAX program on CPU from about
+10,000 nodes with 16+ sources; leaky solves stay fast and accurate in float32;
+grounded solves on deep trees and chains need float64; and on trees the exact
+lookup is orders of magnitude cheaper than any solve.
+
 ## Single input with a leak to ground
 
 **Status: proposal with a CPU check.** Connect every node to ground through a
