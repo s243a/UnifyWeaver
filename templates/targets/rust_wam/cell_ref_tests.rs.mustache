@@ -315,7 +315,7 @@ fn ref_model_compare_identical_variant() {
         let (d1, d2) = (w.deref_ref(&t1), w.deref_ref(&t2));
         assert_eq!(o, w.ws.term_compare_derefed(&d1, &d2), "compare_std/term_compare_derefed {}", ctx);
         assert_eq!(o, w.ws.sort_cmp(&d1, &d2), "compare_std/sort_cmp {}", ctx);
-        seen[o as i32 as usize + 1] += 1;
+        seen[(o as i32 + 1) as usize] += 1;
         assert_eq!(w.cm.identical(c1, c2), w.ws.terms_identical(&t1, &t2), "identical {}", ctx);
         let v_ref = WamState::variant_terms(&d1, &d2, &mut HashMap::new(), &mut HashMap::new());
         assert_eq!(w.cm.variant(c1, c2), v_ref, "variant {}", ctx);

@@ -7909,10 +7909,15 @@ compile_eval_arith_to_rust(Code) :-
     }
 
     fn eval_arith_compound(&self, op: &str, args: &[Value]) -> Option<f64> {
-        // Strip arity suffix from functor (e.g. "+/2" -> "+")
-        let bare_op = if let Some(slash) = op.rfind(''/'') {
-            &op[..slash]
-        } else { op };
+        // Strip arity suffix from functor (e.g. "+/2" -> "+"). Only a
+        // trailing `/<digits>`: a bare `/` or `//` (a term copied out with
+        // its bare functor name, e.g. across the heap-cell machine\'s
+        // bridge) is the operator itself, not `""` or `/`.
+        let bare_op = match op.rfind(''/'') {
+            Some(slash) if slash > 0 && op.len() > slash + 1
+                && op[slash + 1..].bytes().all(|b| b.is_ascii_digit()) => &op[..slash],
+            _ => op,
+        };
         if args.len() == 2 {
             let a = self.eval_arith(&args[0])?;
             let b = self.eval_arith(&args[1])?;
