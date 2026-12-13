@@ -196,6 +196,47 @@ class ResidentTests(unittest.TestCase):
         _, reasons = demo.decode_codes(clean[:3, :3], codec)
         self.assertEqual(reasons, dict.fromkeys(range(3), "pair_count(4)"))
 
+    def test_fast_decoder_matches_reference_at_thresholds(self):
+        """decode_codes == generated codec.decode within a few ULPs of the
+        snap (half-bin) and radius thresholds, in float64 and float32."""
+        codec, periods = self.codec, np.asarray(self.codec.PERIODS)
+        half = 0.5 - codec.SNAP_MARGIN
+
+        def around(x, n, ftype):
+            out, up, down = [ftype(x)], ftype(x), ftype(x)
+            for _ in range(n):
+                up, down = np.nextafter(up, ftype(np.inf)), np.nextafter(down, ftype(-np.inf))
+                out += [up, down]
+            return out
+
+        for ctype, ftype in ((np.complex128, np.float64), (np.complex64, np.float32)):
+            snap, radius = [], []
+            for d in range(0, 1000, 37):
+                levels = np.array([d % p for p in periods])
+                centre = np.exp(2j * np.pi * levels / periods)
+                for j, p in enumerate(periods):
+                    for sign in (1, -1):
+                        for theta in around(2 * np.pi * (levels[j] + sign * half) / p, 20, ftype):
+                            row = centre.copy()
+                            row[j] = np.cos(np.float64(theta)) + 1j * np.sin(np.float64(theta))
+                            snap.append(row)
+                    for r in around(codec.MIN_RADIUS, 20, ftype):
+                        row = centre.copy()
+                        row[j] = np.float64(r) * centre[j]
+                        radius.append(row)
+            for name, rows in (("snap", snap), ("radius", radius)):
+                codes = np.asarray(rows).astype(ctype)
+                distance, reasons = demo.decode_codes(codes, codec)
+                kinds = set()
+                for row, code in enumerate(codes):
+                    want = codec.decode(list(zip(code.real.tolist(), code.imag.tolist())))
+                    got = ("refused", reasons[row]) if row in reasons else ("value", int(distance[row]))
+                    self.assertEqual(got, want, msg=f"{name} {ctype.__name__} row {row}: {code}")
+                    kinds.add(want[0] if want[0] == "value" else want[1].split("(")[0])
+                # Each sweep must straddle its threshold, or the test proves nothing.
+                expected = {"snap": {"value", "near_half_bin"}, "radius": {"value", "small_radius"}}[name]
+                self.assertEqual(kinds, expected, msg=f"{name} {ctype.__name__} sweep did not straddle")
+
     def test_pack_ids_arrays_and_lists(self):
         pack = demo.pack_ids
         big = [(2**31, -(2**31) - 1), (2**31 - 1, -(2**31)), (2**70, 3), (-(2**70), 4)]
