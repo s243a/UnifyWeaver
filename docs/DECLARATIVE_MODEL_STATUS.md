@@ -96,10 +96,16 @@ the opposite order), and checks that the generated lookup rejects an
 unknown ID. It prints `PASS` or exits nonzero.
 
 The example uses synthetic vectors. NumPy is imported by the ordinary
-Python target’s standard helpers; the centroid lookup itself is a dictionary. It
-tests the component and binding connection, not PyTorch, GPU execution, or
-the proposed compiler search over alternative plans. Each run starts a
-fresh SWI process so its binding does not affect other builds.
+Python target’s standard helpers; the centroid lookup itself is a dictionary.
+Run the example through `run.py`, which imports the generated file as a
+module in the Python runtime package. The generated file is not a standalone
+CLI for this tutorial. Each run starts a fresh SWI process so its binding
+does not affect other builds.
+
+**Open integration test:** no generated PyTorch student uses this binding
+yet. The next test is to generate one, pass it a new query with no exported
+expert score, and compare its scores with SWI on the same candidates. This
+tutorial also does not test GPU execution or compiler plan selection.
 
 ## What works, and how far it goes
 
@@ -109,9 +115,9 @@ fresh SWI process so its binding does not affect other builds.
 | [Prolog → PyTorch → fitted Prolog values](https://github.com/s243a/UnifyWeaver/pull/4452) | **Synthetic demo in draft PR** | Two frozen experts (title and contents), two nonnegative strengths, and a tree-distance teacher. Generates the student and loss from the clauses, takes one optimizer step, and loads the fitted values back into SWI with an explicit run tag. This is a small supported subset, not a general Prolog-to-PyTorch compiler. |
 | [Exact ancestry and count-to-dot](https://github.com/s243a/UnifyWeaver/pull/4449) | **Kernel merged** | The [known-ID benchmark](../benchmarks/wam_circuit_ancestry_kernel.md) uses synthetic forests. The lowering checks shared-ancestor counts and tree distance against the Prolog spec. The training demo reuses the counting spec as a teacher; this does not mean it runs the lowered Circuit IR kernel inside PyTorch. |
 | [Soft ancestry resolver](https://github.com/s243a/UnifyWeaver/pull/4458) | **Separate synthetic benchmark in draft PR** | Procrustes and dot products score the keys; ancestor rows stay exact. Checked the expected-hop identity and the forced one-hot case against the exact kernel. This is not yet a model-compiler integration or a result on real bookmarks. |
-| [Number representation declarations](https://github.com/s243a/UnifyWeaver/pull/4456) and [generated codec](https://github.com/s243a/UnifyWeaver/pull/4457) | **Draft spec and stacked synthetic demo** | Tree distance is a teacher value. The generated codec is checked against SWI for integers 0–999 using residues 7, 11, 13 and check modulus 17. It can refuse invalid codes. Arithmetic on encoded values and training with phase outputs are not part of this demo. |
+| [Number representation declarations](https://github.com/s243a/UnifyWeaver/pull/4456) and [generated codec](https://github.com/s243a/UnifyWeaver/pull/4457) | **Spec merged; synthetic demo in draft PR** | Tree distance is a teacher value. The generated codec is checked against SWI for integers 0–999 using residues 7, 11, 13 and check modulus 17. It can refuse invalid codes. Arithmetic on encoded values and training with phase outputs are not part of this demo. |
 | Count → residue arithmetic → distance | **Proposed integration** | Start with known node IDs in a single tree, count distinct ancestors, prove the range, and encode by lookup. Compute the distance in residue form, decode once, and compare to SWI. A valid residue code does not certify that a learned resolver chose the right input node. |
-| [Grammar-constrained search over Prolog models](https://app.notion.com/p/43444cf4009181c2bc9edc29df6524ed) | **Design note** | Start with clause bodies the compiler already supports. Distinguish logits, shares over a named candidate set, membership scores, and Boolean masks. Keep runtime checks for one finite score per candidate; typed grammar productions alone do not guarantee it. |
+| Grammar-constrained search over Prolog models | **Design note** | Start with clause bodies the compiler already supports. Distinguish logits, shares over a named candidate set, membership scores, and Boolean masks. Keep runtime checks for one finite score per candidate; typed grammar productions alone do not guarantee it. |
 
 ## Where the pieces meet
 
@@ -119,4 +125,4 @@ The [expected-tree-distance proposal](proposals/EXPECTED_TREE_DISTANCE_PROPOSAL.
 
 For the next count-to-residue check, keep the learned resolver outside the exact test. Reject unknown IDs and cross-tree input in the single-tree demo, and compute bounds from the supported tree before running the encoded arithmetic. Add resolver uncertainty as a separate output later, rather than treating averaged phase codes as exact integer counts.
 
-For background and experiment design, see [Soft and exact ancestry](https://app.notion.com/p/43444cf40091812fbd13faf42a53f2c7) and [Counts and residue arithmetic](https://app.notion.com/p/43444cf40091814c9e36d88be827dea8). Keep this page focused on integration status; keep WAM instruction coverage in the [Circuit IR status](WAM_CIRCUIT_STATUS.md).
+For public background, see the [expected-tree-distance proposal](proposals/EXPECTED_TREE_DISTANCE_PROPOSAL.md) and the [known-ID ancestry benchmark](../benchmarks/wam_circuit_ancestry_kernel.md). Keep WAM instruction coverage in the [Circuit IR status](WAM_CIRCUIT_STATUS.md).
