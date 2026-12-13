@@ -389,6 +389,28 @@ student_logit(Ps, Q, C, S) :-
     S is W * L.
 ```
 
+Decided for this layer. A slot is what the discussion calls an
+attention head; it is one key and one value, not a head in the
+transformer sense.
+
+- **Routing.** The input embedding is routed by a softmax over the keys
+  of its top-k heads. That is `param_top_k/5` followed by `attend/4` in
+  the rule above.
+- **One head per cluster.** The number of heads is the number of
+  clusters, which can be larger than `k`. Each query uses `k` of them.
+- **Keys start at the cluster centroids and are then learned.** The
+  frozen centroids are not kept as keys after initialization:
+  `init(attn_key, from(frozen_vector(slot_centroid)))`.
+- **Selection therefore runs on the device**, at every step.
+- **Heads work on the whole embedding vector**, not on a section of it.
+  Every key and value has the encoder's full dimension, as the shapes
+  above say.
+- **Dimension reduction is optional and separate.** If used, it is a
+  fixed projection applied to the frozen vectors before the layer,
+  declared as its own `frozen_vector/2` with the smaller dimension. A
+  64-dimension MiniLM projection was named in discussion as the one to
+  try. I did not find it in this repository, so it is not linked here.
+
 What this changes relative to step B:
 
 - **New predicates:** `axis(Name, range(N))` and the goal
@@ -523,9 +545,25 @@ Slots, Vals)` becomes `maplist(slot_value(Ps), Slots, Vals)`.
 - **The Gram penalty now has something to act on.** Each slot turns its
   own way, so the overlap between chosen values can fall. At the start
   it equals the overlap between the centroids.
-- **If the keys stay frozen at the centroids**, the selected slots
-  never change, and top-k can be computed once on the host through
-  `neighbors/2`, as in step B. `param_top_k/5` is then not needed.
+- **The keys are learned, so they drift away from the centroids.** The
+  alternative not chosen is to keep the keys frozen at the centroids.
+  The selected heads would then never change and top-k could be
+  computed once on the host through `neighbors/2`, as in step B.
+- **Open: what anchors a value once the frozen keys are dropped.** A
+  value defined as "centroid turned by a rotation" still needs the
+  centroid. Two ways, not yet chosen:
+
+  | | Keep the centroid as the value's fixed anchor | Store the value as its own vector |
+  | --- | --- | --- |
+  | Declared as | `slot_value/3` above; `slot_centroid` stays a frozen table read only by values | `param(attn_val, unit_rows)` with `init(attn_val, from(frozen_vector(slot_centroid)))` |
+  | Learned per head | a direction and an angle | one vector |
+  | Kept after initialization | the centroid table | nothing frozen |
+  | Length | the centroid's, unchanged | forced to one, so a loose cluster's shorter centroid is lost |
+  | Drift from the centroid | is the angle, so it can be read off or penalized | not recorded |
+  | New in the spec | the goal `rotate_toward/4` | the constraint `unit_rows`, applied after each update like the `nonneg` clamp |
+
+  The two describe the same set of values when centroids have unit
+  length. They differ in what is stored and in how the optimizer moves.
 - **Centroids need no new initializer.** Clustering is done before
   training and its result is a frozen table with a manifest. The
   clustering method, its seed and which vectors it clusters (folder
@@ -589,8 +627,10 @@ and the demo's synthetic 8-dimensional vectors in place of an encoder:
   centroids do start out overlapping. `dm_loss/3` does not read
   `student_term/4`, so the extended objective was parsed but not
   evaluated as a whole. The condition number was not computed.
-- The rotation form was evaluated with frozen centroid keys, `k = 4`
-  and a fixed non-random direction per slot. At angle zero every value
+- The rotation form was evaluated with keys at the centroids, which is
+  the learned keys' starting point, `k = 4` and a fixed non-random
+  direction per slot. Nothing was trained, so keys that have moved away
+  from the centroids were not exercised. At angle zero every value
   equalled its centroid and the loss equalled that of the previous
   item. At angle 0.7 every value kept its length and made that angle
   with its centroid, to rounding. A central difference in the angle at
@@ -625,14 +665,14 @@ Items 2 onward depend on the loop in #4474 and on the GPU stack landing.
 
 ## Open questions
 
-- **Which mixing layer.** Step B as written, or the attention layer
-  with its own keys and values? If the latter: how many slots, and
-  centroid or random initialization? The diversity penalty is decided:
-  Gram first.
-- **Details of the rotation.** Are the keys frozen at the centroids or
-  learned from there? Are centroids renormalized to unit length? Does
+- **The value anchor.** Keep the centroid as a fixed anchor, or store
+  each value as its own unit-length vector? See the table above.
+- **How the clusters are made.** The number of heads is the number of
+  clusters, so the clustering method, its seed and which vectors it
+  clusters now set the size of the layer.
+- **Smaller details.** Are centroids renormalized to unit length? Does
   the mixing weight start at zero, so the model starts exactly at step
-  A?
+  A? Is step B as first written still wanted as a simpler baseline?
 - **B or C first** after step A.
 - **Which nodes have learned vectors?** Folders only, or bookmarks that
   are already filed as well?
