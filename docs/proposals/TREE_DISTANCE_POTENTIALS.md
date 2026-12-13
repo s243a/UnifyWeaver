@@ -196,6 +196,21 @@ approximate on top of a metric that is already not `d_ud` on DAGs. Its
 relative error behaves like a chi-square with k degrees of freedom: about
 `√(2/k)` in spread, with median absolute error near `0.67·√(2/k)`.
 
+**Exact route, one solve per source.** A grounded solve with right-hand side
+`e_s` gives the whole column `G[·, s]`, including `G[s, s]`. Resistance
+`R(s, x) = G[s, s] + G[x, x] − 2·G[s, x]` also needs every node's own
+diagonal term `G[x, x]`. Grounded at the root, `G[x, x] = R(root, x)`:
+
+- On a tree that is `depth(x)`, already known, so one solve per source gives
+  its full exact row.
+- On a DAG the diagonal must be computed once (N solves, or selected
+  inversion from a sparse factorization) or estimated. The projection above
+  estimates it directly as `‖Z[:, x] − Z[:, root]‖²`.
+
+This fits a training batch: one solve per query node covers all of its
+candidates, and the diagonal is shared by every query.
+`check_resistance.py` asserts the identity on every DAG it builds.
+
 **CPU check.** `check_projection.py` runs exactly this pipeline in NumPy:
 the incidence matrix, `±1/√k` projection, grounding at node 0, and a batched
 Jacobi-preconditioned conjugate gradient over all k right-hand sides (tolerance
@@ -243,7 +258,14 @@ leak conductance `g`, inject unit current at one source `s`, and solve once:
 The voltage row `v` is a similarity of every node to `s`. This is the
 equilibrium Green kernel of [LEAKY_GRAPH_DIFFUSION.md](../design/LEAKY_GRAPH_DIFFUSION.md)
 with uniform leakage. One solve per query replaces k projection solves, and
-the matrix is already positive definite, so no grounding node is needed.
+the matrix is already positive definite, so no node of the graph has to be
+grounded.
+
+**Leak resistors are one extra node.** `L + g·I` is exactly the Laplacian of
+the graph plus one ground node wired to every node through conductance `g`,
+with that ground node's row and column removed. Grounding the root is the
+other extreme: a single wire, from the root only, with infinite conductance.
+`check_leaky.py` asserts both.
 
 **What it computes.** Neither effective resistance nor hop distance, even on a
 tree. Voltage falls by a fixed factor `λ` per hop, with `λ + 1/λ = 2 + g` on a
@@ -298,7 +320,21 @@ What it shows:
 - **Convergence follows the leak.** `g = 1` needs 15–17 iterations on every
   graph, the 300-node chain included (299 without a leak). A tiny leak,
   `g = 0.001`, is slower than grounding at the root: 148 against 91 on the
-  random tree.
+  random tree. Two limits explain this.
+  - *Conditioning.* `L` has eigenvalue 0 on the constant vector, so the
+    smallest eigenvalue of `L + g·I` is exactly `g`, and CG's iteration bound
+    grows with the square root of the condition number. Grounding has its own
+    smallest eigenvalue instead: 4.9e-3 on the random tree, 3.9e-3 and 2.4e-2
+    on the two DAGs, and `2 − 2cos(π/(2N − 1)) ≈ π²/(4N²) = 2.75e-5` on the
+    chain grounded at one end. A leak below that value is worse conditioned
+    than grounding. On the random tree, the Jacobi-preconditioned `√κ` is 63
+    at `g = 0.001` against 28 grounded, matching 148 against 91.
+  - *Locality.* Each CG iteration spreads the solution by one hop, so CG needs
+    about as many iterations as the voltage has reach. On the chain the
+    grounded `√κ` is 381 against 63 at `g = 0.001`, yet both take about 300
+    iterations: at `g = 0.001` the reach (about 437 hops) is longer than the
+    chain. With `g = 1`, `√κ` is 2–3 and the reach about 14 hops. The speed
+    comes from the limited reach.
 - **The trade-off is reach.** With a strong leak the far voltages become
   tiny, and a solver at relative tolerance `tol` cannot order nodes past
   about `ln(1/tol) / acosh(1 + g/2)` hops. On the chain at 1e-6 that is about
@@ -307,6 +343,28 @@ What it shows:
   at 1.000. The other graphs are shallow, so their CG and exact columns agree.
   For a teacher that only ranks nearby candidates, the strong leak is enough.
   For far pairs, choose `g` so the needed depth stays inside that reach.
+- **Precision at small `g`: the mean offset.** Summing the equations gives
+  `g·Σv = 1`, so the mean voltage is exactly `1/(gN)`. That offset grows as
+  `1/g`, while the differences between nodes stay about 4 in size for a source
+  in the random tree. In float32 the offset could swamp those differences.
+  The fix is to deflate: solve with right-hand side `e_s − 1/N`, which gives
+  the zero-mean part directly (add `1/(gN)` back if absolute voltages are
+  needed), or use float64. Measured at N = 300 (below), float32 loses at most
+  0.001 Spearman down to `g = 1e-6`, so the swamping did not appear at this
+  size. It is expected only when the offset approaches 10⁷ times the
+  differences. Deflation still pays: the constant vector is exactly the slow
+  eigenvector (eigenvalue `g`), and removing it cut float32 iterations from
+  403 to 133 on the tree and from 258 to 81 on the DAG at `g = 1e-6`.
+
+| Graph | g | Mean voltage = 1/(gN) | float64 Spearman | float32 Spearman | float32 iterations | Deflated float32 Spearman | Deflated iterations |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| random tree | 0.001 | 3.333 | 0.739 | 0.739 | 152 | 0.739 | 152 |
+| random tree | 1e-6 | 3333 | 0.718 | 0.717 | 403 | 0.718 | 133 |
+| DAG, 10% two parents | 0.001 | 3.333 | 0.741 | 0.741 | 103 | 0.741 | 103 |
+| DAG, 10% two parents | 1e-6 | 3333 | 0.739 | 0.739 | 258 | 0.739 | 81 |
+
+These rows use their own graphs and sources (seed 4473), so their Spearman
+values differ from the table above. The script prints `g` = 1e-3 to 1e-6.
 
 ## What is not covered
 
@@ -339,5 +397,6 @@ Tree checks, maximum absolute difference over all ordered pairs (float64):
 
 The script asserts these stay under 1e-8 and that `R ≤ d_sp ≤ d_ud` holds on
 every DAG pair. The DAG table above is its second output.
-`check_projection.py` and `check_leaky.py` print their full tables. Seeds are fixed, and
+`check_projection.py` and `check_leaky.py` print their full tables, and the
+scripts assert the exact-route and ground-node identities as they run. Seeds are fixed, and
 both scripts print the same output on every run.

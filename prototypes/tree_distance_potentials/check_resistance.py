@@ -153,6 +153,10 @@ def check_dag(n, parents):
     R = resistance(L)
     Dud = common_ancestor_distance(n, parents)
     Dsp = undirected_hops(n, parents)
+    # Exact route: G grounded at the root gives R(a, b) = G_aa + G_bb - 2 G_ab.
+    G = grounded_green(L)
+    Gd = np.diag(G)
+    assert np.abs(Gd[:, None] + Gd[None, :] - 2 * G - R).max() < 1e-8
     off = ~np.eye(n, dtype=bool)
     r, sp, ud = R[off], Dsp[off], Dud[off]
     assert (r <= sp + TOL).all() and (sp <= ud).all(), "R <= d_sp <= d_ud violated"
