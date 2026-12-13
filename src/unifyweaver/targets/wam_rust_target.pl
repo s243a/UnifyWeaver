@@ -160,6 +160,34 @@ wam_instruction_arm('Instruction::GetValue(xn, ai)', Body) :-
                     _ => false,
                 }'.
 
+% arg N, T, D (arg/3 with a literal N): unify D with the N-th argument
+% of T, as the arg/3 builtin does. Until this arm existed the
+% instruction fell through to NoOp, so D was never bound.
+wam_instruction_arm('Instruction::Arg(n, t, d)', Body) :-
+    Body = '                // get_reg_r, not get_reg_raw_r: T and D are often Y
+                // registers, which live in the environment frame.
+                let term = match self.get_reg_r(*t) {
+                    Some(v) => self.deref_heap(&self.deref_var(&v)),
+                    None => return false,
+                };
+                let idx = *n - 1;
+                let arg = match &term {
+                    Value::Str(_, args) => args.get(idx).cloned(),
+                    Value::List(items) if *n == 1 && !items.is_empty() =>
+                        Some(items[0].clone()),
+                    Value::List(items) if *n == 2 && !items.is_empty() =>
+                        Some(Value::list(items[1..].to_vec())),
+                    _ => None,
+                };
+                match (arg, self.get_reg_r(*d)) {
+                    (Some(a), Some(dv)) => {
+                        let mark = self.trail.len();
+                        if self.unify(&dv, &a) { self.pc += 1; true }
+                        else { self.unwind_trail_to(mark); false }
+                    }
+                    _ => false,
+                }'.
+
 wam_instruction_arm('Instruction::GetStructure(fn_str, ai)', Body) :-
     Body = '                if let Some(raw) = self.reg_raw_ref_r(*ai).map(|__r| self.deref_var(__r)) {
                     // Deref BEFORE the unbound test, for the same reason
@@ -8781,6 +8809,11 @@ wam_line_to_rust_instr(["get_value", Xn, Ai], _, _, Rust) :-
     format(string(Rust),
         'Instruction::GetValue(~w, ~w)',
         [RXn, RAi]).
+wam_line_to_rust_instr(["arg", N, T, D], _, _, Rust) :-
+    clean_comma(N, CN), clean_comma(T, CT), clean_comma(D, CD),
+    number_string(NI, CN), integer(NI), NI >= 1,
+    rust_reg_literal(CT, RT), rust_reg_literal(CD, RD),
+    format(string(Rust), 'Instruction::Arg(~w, ~w, ~w)', [NI, RT, RD]).
 wam_line_to_rust_instr(["get_structure", FN, Ai], _, _, Rust) :-
     clean_comma(FN, CFN), clean_comma(Ai, CAi),
     escape_rust_string(CFN, ECFN),

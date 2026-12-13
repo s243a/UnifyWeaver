@@ -1250,6 +1250,7 @@ wam_item_to_line_parts(set_integer(N), ["set_integer", N]).
 wam_item_to_line_parts(set_void(N), ["set_void", N]).
 wam_item_to_line_parts(put_variable(Xn, Ai), ["put_variable", Xn, Ai]).
 wam_item_to_line_parts(put_value(Xn, Ai), ["put_value", Xn, Ai]).
+wam_item_to_line_parts(arg(N, T, D), ["arg", N, T, D]).
 wam_item_to_line_parts(put_unsafe_value(Yn, Ai), ["put_unsafe_value", Yn, Ai]).
 wam_item_to_line_parts(put_nil(Ai), ["put_nil", Ai]).
 wam_item_to_line_parts(put_integer(N, Ai), ["put_integer", N, Ai]).
@@ -1562,6 +1563,15 @@ wam_line_to_python_literal(["recurse_category_ancestor", MidReg, RootReg, ChildH
 	escape_python_string(CP, EP),
 	format(atom(Py), '("recurse_category_ancestor", ~w, ~w, ~w, ~w, "~w", ~w)',
 		[CM, CR, CCH, CV, EP, CSk]).
+% arg N, T, D: the shared compiler's arg/3 lowering (literal N). D is
+% unified with the selected argument of T.
+wam_line_to_python_literal(["arg", N, TReg, DReg], Py) :-
+	clean_comma(TReg, CT), clean_comma(DReg, CD),
+	(   integer(N) -> NI = N
+	;   clean_comma(N, CN), number_string(NI, CN)
+	),
+	integer(NI), NI >= 1,
+	format(atom(Py), '("arg", ~w, ~w, ~w)', [NI, CT, CD]).
 wam_line_to_python_literal(["return_add1", OutReg, InReg], Py) :-
 	clean_comma(OutReg, CO),
 	clean_comma(InReg, CI),
