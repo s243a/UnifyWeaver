@@ -4309,3 +4309,131 @@ impl CellWam {
         false
     }
 }
+
+// ===========================================================================
+// R3: the hybrid wrappers' kernel driver (design section 8).
+//
+// The six foreign-wrapper bodies `rust_target.pl` generates drive a foreign
+// kernel by backtracking and read its results by temporary name. On cells:
+// the temporaries are variables created once per wrapper call (their cells
+// are held, not looked up by name); one floored scope is opened after them,
+// so every rewind keeps them and the kernel's stream cannot resume an older
+// choice point (L3); `restart` (between start candidates) is a rewind of
+// that scope, replacing the removal of the temporaries' bindings; each
+// solution's target and cost are read as ground values before the next
+// backtrack; the scope is rewound and closed when the driver is dropped,
+// and the `WamState` (the kernel's tables, the coprocessor) goes back to the
+// caller, who hands the ground results to `finish_foreign_results` as
+// before. The kernel itself still runs on the coprocessor (bridged).
+// ===========================================================================
+
+pub struct KernelDriver<'a> {
+    vm: &'a mut WamState,
+    cw: Option<Box<CellWam>>,
+    scope: Option<Scope>,
+    temps: Vec<(VarName, Cell)>,
+    pc: usize,
+    cp: usize,
+}
+
+impl<'a> KernelDriver<'a> {
+    /// Take `vm` as the kernel's coprocessor and create the temporaries.
+    pub fn new(vm: &'a mut WamState, temps: &[&str]) -> KernelDriver<'a> {
+        let (pc, cp) = (vm.pc, vm.cp);
+        let owned = std::mem::replace(vm, WamState::new(Vec::new(), HashMap::new()));
+        let mut cw = Box::new(CellWam::new(owned));
+        cw.m.reset_all();
+        cw.reset_query();
+        cw.m.var_counter = cw.aux().var_counter;
+        let temps: Vec<(VarName, Cell)> = temps
+            .iter()
+            .map(|t| {
+                let n = VarName::parse(t);
+                (n, cw.m.new_var_named(n))
+            })
+            .collect();
+        let s = cw.m.open_scope(FLOOR_ONLY);
+        KernelDriver { vm, cw: Some(cw), scope: Some(s), temps, pc, cp }
+    }
+
+    fn cw(&mut self) -> &mut CellWam {
+        self.cw.as_mut().expect("kernel driver in use")
+    }
+
+    /// The kernel's machine (its registered tables), read-only.
+    pub fn aux(&self) -> &WamState {
+        self.cw.as_ref().expect("kernel driver in use").aux()
+    }
+
+    /// Back to the state after the temporaries were created (between start
+    /// candidates): the kernel's bindings and choice points are undone.
+    pub fn restart(&mut self) {
+        let cw = self.cw.as_mut().expect("kernel driver in use");
+        if let Some(s) = self.scope.as_ref() {
+            cw.m.rewind(s);
+        }
+    }
+
+    /// Set argument register `name` (`"A1"`...) to `v`; a
+    /// `Value::Unbound` naming a temporary is that temporary.
+    pub fn set_reg(&mut self, name: &str, v: Value) {
+        let i = match Reg::from_name(name) {
+            Some(r) if !r.is_y() => r.flat(),
+            _ => return,
+        };
+        let temps = self.temps.clone();
+        let cw = self.cw();
+        let c = {
+            let mut sess = cw.m.import(ImportPolicy::ByName);
+            for (n, c) in temps {
+                sess.alias(n, c);
+            }
+            sess.cell(&v).unwrap_or(UNINIT)
+        };
+        if i < NREGS {
+            cw.m.set_reg(i, c);
+        }
+    }
+
+    /// Call the foreign kernel (on the coprocessor; its choice points become
+    /// cell choice points).
+    pub fn execute_foreign_predicate(&mut self, pred: &str, arity: usize) -> bool {
+        let p = pred.to_string();
+        self.cw().bridge(arity.max(1), move |aux| Some(aux.execute_foreign_predicate(&p, arity))) == Some(true)
+    }
+
+    /// The temporary `name`'s value now, copied out; `None` while it is
+    /// unbound (today's binding-table lookup).
+    pub fn binding(&self, name: &str) -> Option<Value> {
+        let n = VarName::parse(name);
+        let cw = self.cw.as_ref().expect("kernel driver in use");
+        let c = self.temps.iter().find(|(m, _)| *m == n)?.1;
+        let d = cw.m.deref(c);
+        if d.is_ref() && d.addr() == c.addr() {
+            None
+        } else {
+            Some(cw.m.to_value(d))
+        }
+    }
+
+    /// The kernel's next solution (above the driver's floor).
+    pub fn backtrack(&mut self) -> bool {
+        self.cw().backtrack()
+    }
+}
+
+impl<'a> Drop for KernelDriver<'a> {
+    fn drop(&mut self) {
+        if let Some(mut cw) = self.cw.take() {
+            if let Some(s) = self.scope.take() {
+                cw.m.rewind_close(s);
+            }
+            let var_counter = cw.m.var_counter;
+            let mut aux = cw.aux.take().expect("coprocessor");
+            aux.bridge_reset(var_counter);
+            aux.pc = self.pc;
+            aux.cp = self.cp;
+            *self.vm = *aux;
+        }
+    }
+}
