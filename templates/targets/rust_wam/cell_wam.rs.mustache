@@ -361,19 +361,10 @@ pub fn run_on_cells(vm: &mut WamState) -> bool {
     finish_delegated(vm, cw, named, ok, 0, 0)
 }
 
-/// Copy a delegated run's answer back into the `WamState` (see
-/// `run_on_cells`) and keep the cell machine if it can give more.
-fn finish_delegated(vm: &mut WamState, mut cw: CellWam, named: Vec<(VarName, Cell)>, ok: bool, steps: u64, backtracks: u64) -> bool {
-    if std::env::var_os("UW_WAM_CELLS_STATS").is_some() {
-        let (st, b) = (&cw.m.stats, &cw.bridge_stats);
-        eprintln!(
-            "UW_CELLS_STATS cut_to_not_found={} boundary_crossed={} dead_env_skips={} pruned_env_entries={} \
-             bridge_calls={} declined={} redo_cps={} resumes={} dead_cps={} late_cps={} heap={} steps={}",
-            st.cut_to_not_found, st.boundary_crossed, st.dead_env_skips, st.pruned_env_entries,
-            b.calls, b.declined, b.redo_cps, b.resumes, b.dead_cps, b.late_cps, cw.m.heap_cells(), cw.step_count
-        );
-    }
-    let mut aux = cw.aux.take().expect("coprocessor");
+/// Copy the cell machine's current answer into `aux` (the `WamState` the
+/// driver reads): bindings of the query's variables by name, the registers,
+/// pc, cp, the counters and a thrown ball.
+fn publish(cw: &CellWam, aux: &mut WamState, named: &[(VarName, Cell)], steps: u64, backtracks: u64) {
     aux.bridge_reset(cw.m.var_counter);
     for (n, c) in named.iter() {
         let d = cw.m.deref(*c);
@@ -393,6 +384,22 @@ fn finish_delegated(vm: &mut WamState, mut cw: CellWam, named: Vec<(VarName, Cel
     aux.step_count += cw.step_count - steps;
     aux.backtrack_count += cw.backtrack_count - backtracks;
     aux.thrown_ball = cw.thrown_ball.as_ref().map(|d| d.root_value(0));
+}
+
+/// Copy a delegated run's answer back into the `WamState` (see
+/// `run_on_cells`) and keep the cell machine if it can give more.
+fn finish_delegated(vm: &mut WamState, mut cw: CellWam, named: Vec<(VarName, Cell)>, ok: bool, steps: u64, backtracks: u64) -> bool {
+    if std::env::var_os("UW_WAM_CELLS_STATS").is_some() {
+        let (st, b) = (&cw.m.stats, &cw.bridge_stats);
+        eprintln!(
+            "UW_CELLS_STATS cut_to_not_found={} boundary_crossed={} dead_env_skips={} pruned_env_entries={} \
+             bridge_calls={} declined={} redo_cps={} resumes={} dead_cps={} late_cps={} heap={} steps={}",
+            st.cut_to_not_found, st.boundary_crossed, st.dead_env_skips, st.pruned_env_entries,
+            b.calls, b.declined, b.redo_cps, b.resumes, b.dead_cps, b.late_cps, cw.m.heap_cells(), cw.step_count
+        );
+    }
+    let mut aux = cw.aux.take().expect("coprocessor");
+    publish(&cw, &mut aux, &named, steps, backtracks);
     *vm = *aux;
     if ok && cw.thrown_ball.is_none() && !cw.m.cps().is_empty() {
         let (s, b) = (cw.step_count, cw.backtrack_count);
@@ -402,8 +409,10 @@ fn finish_delegated(vm: &mut WamState, mut cw: CellWam, named: Vec<(VarName, Cel
 }
 
 /// `WamState::backtrack` after a delegated run (R3, the R2b gap): resume
-/// the cell machine's youngest choice point. On success the next
-/// `WamState::run` continues on it (`resume_delegated`).
+/// the cell machine's youngest choice point and publish the state it
+/// restored (a builtin's or dynamic predicate's redo has produced its next
+/// solution already, as `WamState::backtrack` does for those). The next
+/// `WamState::run` continues on the cell machine (`resume_delegated`).
 pub fn backtrack_delegated(vm: &mut WamState) -> bool {
     let mut d = std::mem::take(&mut vm.cells_run);
     let mut cw = match d.cw.take() {
@@ -414,12 +423,17 @@ pub fn backtrack_delegated(vm: &mut WamState) -> bool {
     let owned = std::mem::replace(vm, WamState::new(Vec::new(), HashMap::new()));
     cw.aux = Some(Box::new(owned));
     let ok = cw.thrown_ball.is_none() && cw.backtrack();
-    let aux = cw.aux.take().expect("coprocessor");
-    *vm = *aux;
-    vm.backtrack_count += 1;
+    let mut aux = cw.aux.take().expect("coprocessor");
     if ok {
-        vm.pc = cw.m.pc as usize;
+        publish(&cw, &mut aux, &d.named, d.steps, d.backtracks);
+        d.steps = cw.step_count;
+        d.backtracks = cw.backtrack_count;
+    }
+    *vm = *aux;
+    if ok {
         vm.cells_run = DelegatedRun { cw: Some(cw), named: d.named, resume: true, steps: d.steps, backtracks: d.backtracks };
+    } else {
+        vm.backtrack_count += 1;
     }
     ok
 }
@@ -461,6 +475,16 @@ enum Redo {
     },
     /// An aggregate frame (begin_aggregate): finalised when backtracking
     /// reaches it. `outer` is the enclosing frame's accumulator (R-1b).
+    /// R3, native dynamic database: the next clause of a dynamic call.
+    DynCall { key: String, idx: usize, cont: usize },
+    /// The next candidate of `retract/1` (the pattern is A1, restored).
+    DynRetract { key: String, idx: usize, cont: usize },
+    /// The next clause of `clause/2` (A1, A2 restored).
+    DynClause { key: String, idx: usize, cont: usize },
+    /// The right branch of a disjunction in a dynamic rule body: the body
+    /// continuation to install (built before the choice point, so it is
+    /// below its `h`).
+    BodyAlt { k: Cell },
     Agg {
         agg_type: String,
         result_reg: Option<Reg>,
@@ -911,6 +935,19 @@ impl CellWam {
                 code = Arc::clone(&self.code);
                 cc = Arc::clone(&self.cc);
             }
+            if is_body_pc(self.m.pc) {
+                // A dynamic rule body (native dynamic database, R3).
+                if !self.body_step() {
+                    if self.thrown_ball.is_some() {
+                        return false;
+                    }
+                    if !self.backtrack() {
+                        return false;
+                    }
+                }
+                self.step_count += 1;
+                continue;
+            }
             let instr = match code.get(pc - 1) {
                 Some(i) => i,
                 None => return false,
@@ -996,6 +1033,14 @@ impl CellWam {
                 self.bridge_stats.resumes += 1;
                 let r = self.bridge_with(names, nargs, Some((next_pc, cp)), move |aux| Some(aux.resume_builtin(state)));
                 r == Some(true)
+            }
+            Redo::DynCall { key, idx, cont } => self.dyn_call(&key, idx, cont),
+            Redo::DynRetract { key: _, idx, cont } => self.dyn_retract(idx, cont) == Some(true),
+            Redo::DynClause { key: _, idx, cont } => self.dyn_clause(idx, cont) == Some(true),
+            Redo::BodyAlt { k } => {
+                self.m.set_y(0, k);
+                self.m.pc = BODY_PC;
+                true
             }
             Redo::Agg { agg_type, result_reg, ret_pc, outer } => self.finish_aggregate(&agg_type, result_reg, ret_pc, outer),
         }
@@ -1907,13 +1952,23 @@ impl CellWam {
             me.bridge(arity.max(2), move |aux| Some(f(aux))) == Some(true)
         };
         match p {
-            "retract/1" => return bridged_route(self, Box::new(move |aux| aux.dynamic_retract_call(cont))),
-            "clause/2" => return bridged_route(self, Box::new(move |aux| aux.dynamic_clause_call(cont))),
+            "retract/1" => {
+                if let Some(ok) = self.dyn_retract(0, cont) {
+                    return ok;
+                }
+                return bridged_route(self, Box::new(move |aux| aux.dynamic_retract_call(cont)));
+            }
+            "clause/2" => {
+                if let Some(ok) = self.dyn_clause(0, cont) {
+                    return ok;
+                }
+                return bridged_route(self, Box::new(move |aux| aux.dynamic_clause_call(cont)));
+            }
             "current_predicate/1" => {
                 return bridged_route(self, Box::new(move |aux| aux.current_predicate_call(cont)))
             }
             "assert/1" => {
-                let ok = bridged_route(self, Box::new(|aux| aux.execute_assert_builtin("assert/1")));
+                let ok = self.dyn_assert("assert/1");
                 if ok && !is_call {
                     self.m.pc = self.m.cp;
                 }
@@ -1955,11 +2010,8 @@ impl CellWam {
         if let Some(ok) = self.bridge(arity, move |aux| crate::fact_table_call(aux, &key, cont)) {
             return ok;
         }
-        if self.aux().dynamic_db.contains_key(p) {
-            let key = p.to_string();
-            if self.bridge(arity, move |aux| Some(aux.dynamic_call(&key, cont))) == Some(true) {
-                return true;
-            }
+        if self.aux().dynamic_db.contains_key(p) && self.dyn_call(p, 0, cont) {
+            return true;
         }
         if self.exec_builtin(p, arity, builtin_route::FULL) {
             if !is_call {
@@ -2018,6 +2070,8 @@ impl CellWam {
                 false
             }
             "catch/3" => self.meta_catch(),
+            "assert/1" | "asserta/1" | "assertz/1" => self.dyn_assert(op),
+            "retractall/1" => self.dyn_retractall(),
             "maplist/2" | "maplist/3" | "maplist/4" | "maplist/5" => self.meta_maplist(arity),
             "predsort/3" => self.meta_predsort(),
             "include/3" | "exclude/3" => self.meta_include(op == "include/3"),
@@ -2601,8 +2655,18 @@ impl CellWam {
         let key = format!("{}/{}", name, arity);
         let cont = saved_pc as usize;
         match key.as_str() {
-            "retract/1" => return self.bridge(1, move |aux| Some(aux.dynamic_retract_call(cont))) == Some(true),
-            "clause/2" => return self.bridge(2, move |aux| Some(aux.dynamic_clause_call(cont))) == Some(true),
+            "retract/1" => {
+                if let Some(ok) = self.dyn_retract(0, cont) {
+                    return ok;
+                }
+                return self.bridge(1, move |aux| Some(aux.dynamic_retract_call(cont))) == Some(true);
+            }
+            "clause/2" => {
+                if let Some(ok) = self.dyn_clause(0, cont) {
+                    return ok;
+                }
+                return self.bridge(2, move |aux| Some(aux.dynamic_clause_call(cont))) == Some(true);
+            }
             "current_predicate/1" => {
                 return self.bridge(1, move |aux| Some(aux.current_predicate_call(cont))) == Some(true)
             }
@@ -2625,11 +2689,15 @@ impl CellWam {
             return ok;
         }
         if self.aux().dynamic_db.contains_key(&key) {
-            let k = key.clone();
-            if self.bridge(arity, move |aux| Some(aux.dynamic_call(&k, cont))) == Some(true) {
-                self.m.pc = saved_pc;
-                return true;
-            }
+            // Native dynamic call to its exit (the cp = 0 sentinel), as a
+            // labelled predicate: its choice points stay for the caller's
+            // scope to keep or remove.
+            let saved_cp = self.m.cp;
+            self.m.cp = 0;
+            let ok = self.dyn_call(&key, 0, 0) && self.run();
+            self.m.cp = saved_cp;
+            self.m.pc = saved_pc;
+            return ok;
         }
         false
     }
@@ -3044,3 +3112,509 @@ impl CellWam {
 #[cfg(test)]
 #[path = "cell_wam_tests.rs"]
 mod tests;
+
+// ===========================================================================
+// R3: the dynamic database on cells (design section 9.2).
+//
+// The store stays the coprocessor's `dynamic_db` (clauses renamed to `_C<n>`
+// at assert, exactly as today): it is the program's shared state, which the
+// bridged code (findall/aggregate_all solved as goals, lowered functions,
+// regions, current_predicate/1, predicate_property/2) reads too. Every
+// operation on it runs natively here: assert/asserta/assertz, retractall,
+// retract/1 and clause/2 with their redo choice points, and the dynamic
+// call. Retrieval imports a stored clause through one `Fresh(C)` session,
+// which numbers its variables exactly as today's `copy_term_walk`.
+//
+// A rule body runs in this machine, not on clones: the call allocates a
+// one-slot frame whose Y1 holds the body continuation (a list of
+// `'$bg'(Goal, CutGen)` cells) and jumps to the body sentinel PC; a goal's
+// exit returns there (its continuation is `BODY_PC + 1`, also a sentinel),
+// and the empty continuation deallocates and returns to the caller. So a
+// later solution of the body is ordinary backtracking into the body's own
+// choice points (D143's resume, with no suspended solver), and a cut in the
+// body is `cut_to` the call's entry generation, which removes the call's
+// later-clause choice point wherever it is (the R2b gap).
+// ===========================================================================
+
+/// The body continuation sentinel: `pc` in `[BODY_PC, BODY_PC + 32)` runs the
+/// next goal of the current dynamic rule body.
+pub const BODY_PC: u32 = u32::MAX - 64;
+
+#[inline]
+pub fn is_body_pc(pc: u32) -> bool {
+    pc >= BODY_PC && pc < BODY_PC + 32
+}
+
+impl CellWam {
+    fn dyn_key_arity(key: &str) -> usize {
+        key.rsplit_once('/').and_then(|(_, a)| a.parse().ok()).unwrap_or(0)
+    }
+
+    /// assert/1, asserta/1, assertz/1: today's `execute_assert_builtin`
+    /// (the term copied out and renamed with `copy_term_walk`).
+    fn dyn_assert(&mut self, op: &str) -> bool {
+        let a1 = self.a(1);
+        if a1 == UNINIT {
+            return false;
+        }
+        let d = self.m.deref(a1);
+        if self.unbound(d) {
+            return false;
+        }
+        let term = self.m.to_value(d);
+        let key = match self.aux().dynamic_clause_key(&term) {
+            Some(k) => k,
+            None => return false,
+        };
+        let mut map: HashMap<String, String> = HashMap::new();
+        let mut ctr = self.m.var_counter;
+        let stored = WamState::copy_term_walk(&mut ctr, &mut map, &term);
+        self.m.var_counter = ctr;
+        let bucket = self.aux_mut().dynamic_db.entry(key).or_default();
+        if op == "asserta/1" {
+            bucket.insert(0, stored);
+        } else {
+            bucket.push(stored);
+        }
+        self.m.pc += 1;
+        true
+    }
+
+    /// Does `pattern` unify with the head of `clause`? Both are copied
+    /// (`Fresh(C)`, separately, as today), unified in a trial scope and
+    /// rewound; the counter keeps the copies' increments, as today.
+    fn dyn_matches(&mut self, pattern: &Value, clause: &Value) -> bool {
+        let head = match self.aux().dynamic_clause_head(clause) {
+            Some(h) => h,
+            None => return false,
+        };
+        let t = self.m.open_scope(ScopePolicy::TRIAL);
+        let p = self.m.import(ImportPolicy::Fresh(VarKind::C)).cell(pattern);
+        let h = self.m.import(ImportPolicy::Fresh(VarKind::C)).cell(&head);
+        let ok = match (p, h) {
+            (Ok(p), Ok(h)) => self.m.unify(p, h),
+            _ => false,
+        };
+        let ctr = self.m.var_counter;
+        self.m.rewind_close(t);
+        self.m.var_counter = ctr;
+        ok
+    }
+
+    /// retractall/1: today's `execute_retractall_builtin`.
+    fn dyn_retractall(&mut self) -> bool {
+        let a1 = self.a(1);
+        if a1 == UNINIT {
+            return false;
+        }
+        let d = self.m.deref(a1);
+        if self.unbound(d) {
+            return false;
+        }
+        let pattern = self.m.to_value(d);
+        let key = match self.aux().dynamic_clause_key(&pattern) {
+            Some(k) => k,
+            None => return false,
+        };
+        let clauses = self.aux_mut().dynamic_db.remove(&key).unwrap_or_default();
+        let mut kept = Vec::new();
+        for clause in clauses {
+            if !self.dyn_matches(&pattern, &clause) {
+                kept.push(clause);
+            }
+        }
+        if !kept.is_empty() {
+            self.aux_mut().dynamic_db.insert(key, kept);
+        }
+        self.m.pc += 1;
+        true
+    }
+
+    /// The head and body of an imported clause (`None` body: a fact).
+    fn dyn_split(&self, clause: Cell) -> (Cell, Option<Cell>) {
+        let d = self.m.deref(clause);
+        if let Some(s) = self.m.str_ref(d) {
+            if s.f.arity() == 2 && s.f.name_text() == ":-" {
+                return (self.m.arg(s, 0), Some(self.m.arg(s, 1)));
+            }
+        }
+        (d, None)
+    }
+
+    /// Unify the clause head's arguments with A1..An.
+    fn dyn_unify_head(&mut self, head: Cell) -> bool {
+        let d = self.m.deref(head);
+        match d.tag() {
+            Tag::Atom => true,
+            Tag::Str => {
+                let s = match self.m.str_ref(d) {
+                    Some(s) => s,
+                    None => return false,
+                };
+                for i in 0..s.f.arity() {
+                    let r = if (i as usize) < NREGS { self.m.reg(i as usize) } else { UNINIT };
+                    if r == UNINIT {
+                        return false;
+                    }
+                    let x = self.m.arg(s, i);
+                    if !self.m.unify(r, x) {
+                        return false;
+                    }
+                }
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The dynamic call of `key` from clause `start` on, continuing at `cont`
+    /// (today's `dynamic_call_attempt`). Each clause is tried inside an
+    /// `ATTEMPT` scope opened before its copy-in; a match with later clauses
+    /// left converts the scope into the later-clause choice point.
+    fn dyn_call(&mut self, key: &str, start: usize, cont: usize) -> bool {
+        let clauses: Vec<Value> = match self.aux().dynamic_db.get(key) {
+            Some(c) => c.clone(),
+            None => return false,
+        };
+        let cut_gen = self.m.next_gen();
+        for idx in start..clauses.len() {
+            let s = self.m.open_scope(ScopePolicy::ATTEMPT);
+            let clause = match self.m.import(ImportPolicy::Fresh(VarKind::C)).cell(&clauses[idx]) {
+                Ok(c) => c,
+                Err(_) => {
+                    self.m.rewind_close(s);
+                    continue;
+                }
+            };
+            let (head, body) = self.dyn_split(clause);
+            if self.dyn_unify_head(head) {
+                if idx + 1 < clauses.len() {
+                    let g = self.m.push_cp_from(s, 0, CpKind::Builtin(0));
+                    self.push_redo(g, Redo::DynCall { key: key.to_string(), idx: idx + 1, cont });
+                } else {
+                    self.m.close(s);
+                }
+                match body {
+                    None => self.m.pc = cont as u32,
+                    Some(b) => self.enter_body(b, cut_gen, cont),
+                }
+                return true;
+            }
+            self.m.rewind_close(s);
+        }
+        false
+    }
+
+    fn bg_item(&mut self, goal: Cell, cut_gen: u64) -> Cell {
+        let f = FunctorId::new(intern_atom("$bg"), 2);
+        let g = self.m.mk_int(cut_gen as i64);
+        self.m.mk_str(f, &[goal, g])
+    }
+
+    /// Start a rule body: a one-slot frame (it saves `cp = cont`, E and B0)
+    /// holding the continuation `['$bg'(Body, CutGen)]`.
+    fn enter_body(&mut self, body: Cell, cut_gen: u64, cont: usize) {
+        self.m.cp = cont as u32;
+        self.m.allocate(1);
+        let item = self.bg_item(body, cut_gen);
+        let k = self.m.mk_cons(item, nil());
+        self.m.set_y(0, k);
+        self.m.pc = BODY_PC;
+    }
+
+    /// Run the next goal of the current body; `false` fails into
+    /// backtracking.
+    fn body_step(&mut self) -> bool {
+        let k = self.m.deref(self.m.y(0));
+        if k.tag() != Tag::Lis {
+            // The body is done: back to the dynamic call's continuation.
+            self.m.deallocate();
+            self.m.pc = self.m.cp;
+            return true;
+        }
+        let a = k.addr();
+        let item = self.m.deref(self.m.read(a));
+        let rest = self.m.read(a + 1);
+        let (goal, cut_gen) = match self.m.str_ref(item) {
+            Some(s) => {
+                let g = self.m.deref(self.m.arg(s, 1));
+                let cg = match g.tag() {
+                    Tag::Int => g.int_val() as u64,
+                    _ => match self.m.box_val(g) {
+                        Boxed::BigInt(n) => n as u64,
+                        _ => 0,
+                    },
+                };
+                (self.m.deref(self.m.arg(s, 0)), cg)
+            }
+            None => return false,
+        };
+        self.m.set_y(0, rest);
+        self.m.pc = BODY_PC;
+        self.body_goal(goal, cut_gen, rest)
+    }
+
+    /// Push `goals` (each with `cut_gen`) in front of `rest` as the body
+    /// continuation.
+    fn body_push(&mut self, goals: &[(Cell, u64)], rest: Cell) -> Cell {
+        let mut k = rest;
+        for &(g, cg) in goals.iter().rev() {
+            let item = self.bg_item(g, cg);
+            k = self.m.mk_cons(item, k);
+        }
+        k
+    }
+
+    /// One goal of a body: the control constructs of today's `BodyGen`
+    /// (`,`, `;`, `->`, `\+`, `call/N` and `M:G` with full backtracking,
+    /// `once/1`, `ignore/1`, `!`), every other goal called by name with the
+    /// body sentinel as its continuation.
+    fn body_goal(&mut self, goal: Cell, cg: u64, rest: Cell) -> bool {
+        let s = match self.goal_of(goal) {
+            Goal::Atom(a) => match atom_text(a) {
+                "true" => return true,
+                "fail" | "false" => return false,
+                "!" => {
+                    self.m.cut_to(cg);
+                    return true;
+                }
+                name => {
+                    let key = format!("{}/0", name);
+                    return self.body_call(&key, 0);
+                }
+            },
+            Goal::Str(s) => s,
+            Goal::Other => return false,
+        };
+        let n = s.f.arity();
+        match (s.f.name_text(), n) {
+            (",", 2) => {
+                let (l, r) = (self.m.arg(s, 0), self.m.arg(s, 1));
+                let k = self.body_push(&[(l, cg), (r, cg)], rest);
+                self.m.set_y(0, k);
+                true
+            }
+            (";", 2) => {
+                let (lhs, rhs) = (self.m.arg(s, 0), self.m.arg(s, 1));
+                if let Goal::Str(c) = self.goal_of(lhs) {
+                    if c.f.arity() == 2 && c.f.name_text() == "->" {
+                        let (cond, then) = (self.m.arg(c, 0), self.m.arg(c, 1));
+                        return self.body_ite(cond, then, Some(rhs), cg, rest);
+                    }
+                }
+                // The right branch's continuation exists before the choice
+                // point, so the redo record's cell survives the rollback.
+                let alt = self.body_push(&[(rhs, cg)], rest);
+                let g = self.m.push_cp_retained(BODY_PC, CpKind::Builtin(0), RegSave::Dirty, &[alt]);
+                self.push_redo(g, Redo::BodyAlt { k: alt });
+                let k = self.body_push(&[(lhs, cg)], rest);
+                self.m.set_y(0, k);
+                true
+            }
+            ("->", 2) => {
+                let (cond, then) = (self.m.arg(s, 0), self.m.arg(s, 1));
+                self.body_ite(cond, then, None, cg, rest)
+            }
+            ("\\+", 1) => {
+                let inner = self.m.arg(s, 0);
+                let t = self.m.open_scope(ScopePolicy::TRIAL);
+                let ok = self.call_goal_once(inner);
+                self.m.rewind_close(t);
+                self.m.pc = BODY_PC;
+                if self.thrown_ball.is_some() {
+                    return false;
+                }
+                !ok
+            }
+            ("call", _) => {
+                let base = self.m.arg(s, 0);
+                let extra: Vec<Cell> = (1..n).map(|i| self.m.deref(self.m.arg(s, i))).collect();
+                let g = if extra.is_empty() {
+                    self.m.deref(base)
+                } else {
+                    match self.extend_goal(base, &extra) {
+                        Some(g) => g,
+                        None => return false,
+                    }
+                };
+                // Opaque to cut: its own cut generation.
+                let inner_cg = self.m.next_gen();
+                let k = self.body_push(&[(g, inner_cg)], rest);
+                self.m.set_y(0, k);
+                true
+            }
+            ("once", 1) => {
+                let inner = self.m.arg(s, 0);
+                let ok = self.call_goal_once(inner);
+                self.m.pc = BODY_PC;
+                ok
+            }
+            ("ignore", 1) => {
+                let inner = self.m.arg(s, 0);
+                let t = self.m.open_scope(ScopePolicy::TRIAL);
+                if self.call_goal_once(inner) {
+                    self.m.close(t);
+                } else {
+                    self.m.rewind_close(t);
+                    if self.thrown_ball.is_some() {
+                        return false;
+                    }
+                }
+                self.m.pc = BODY_PC;
+                true
+            }
+            (":", 2) => {
+                let inner = self.m.arg(s, 1);
+                let k = self.body_push(&[(inner, cg)], rest);
+                self.m.set_y(0, k);
+                true
+            }
+            (name, _) => {
+                for i in 0..n.min(NREGS as u32) {
+                    let a = self.m.arg(s, i);
+                    self.m.set_reg(i as usize, a);
+                }
+                let key = format!("{}/{}", name, n);
+                self.body_call(&key, n as usize)
+            }
+        }
+    }
+
+    /// `( C -> T ; E )` in a body: the condition is opaque (first solution,
+    /// its own cut); a failed condition is rewound; the chosen branch
+    /// continues in the body (transparent to the body's cut).
+    fn body_ite(&mut self, cond: Cell, then: Cell, els: Option<Cell>, cg: u64, rest: Cell) -> bool {
+        let t = self.m.open_scope(ScopePolicy::TRIAL);
+        let ok = self.call_goal_once(cond);
+        self.m.pc = BODY_PC;
+        let branch = if ok {
+            self.m.close(t);
+            then
+        } else {
+            self.m.rewind_close(t);
+            if self.thrown_ball.is_some() {
+                return false;
+            }
+            match els {
+                Some(e) => e,
+                None => return false,
+            }
+        };
+        let k = self.body_push(&[(branch, cg)], rest);
+        self.m.set_y(0, k);
+        true
+    }
+
+    /// An ordinary goal of a body (A1..An set): called by name with the
+    /// body sentinel as its continuation (`call` instruction semantics).
+    fn body_call(&mut self, key: &str, arity: usize) -> bool {
+        self.m.pc = BODY_PC;
+        self.call_named(key, arity, BODY_PC as usize + 1, true)
+    }
+
+    /// retract/1 from candidate `start` on (today's `dynamic_retract_call`
+    /// and `dynamic_retract_attempt`). `None`: not handled here (the
+    /// bridged route answers).
+    fn dyn_retract(&mut self, start: usize, cont: usize) -> Option<bool> {
+        let a1 = self.a(1);
+        if a1 == UNINIT {
+            return None;
+        }
+        let p = self.m.deref(a1);
+        if self.unbound(p) {
+            return Some(false);
+        }
+        let pattern = self.m.to_value(p);
+        let key = match self.aux().dynamic_clause_key(&pattern) {
+            Some(k) => k,
+            None => return Some(false),
+        };
+        let clauses: Vec<Value> = match self.aux().dynamic_db.get(&key) {
+            Some(c) => c.clone(),
+            None => return Some(false),
+        };
+        for idx in start..clauses.len() {
+            let candidate = match self.aux().dynamic_retract_candidate(&pattern, &clauses[idx]) {
+                Some(c) => c,
+                None => continue,
+            };
+            let s = self.m.open_scope(ScopePolicy::ATTEMPT);
+            let c = match self.m.import(ImportPolicy::Fresh(VarKind::C)).cell(&candidate) {
+                Ok(c) => c,
+                Err(_) => {
+                    self.m.rewind_close(s);
+                    continue;
+                }
+            };
+            if self.m.unify(p, c) {
+                let more = {
+                    let db = &mut self.aux_mut().dynamic_db;
+                    if let Some(bucket) = db.get_mut(&key) {
+                        if idx < bucket.len() {
+                            bucket.remove(idx);
+                        }
+                        if bucket.is_empty() {
+                            db.remove(&key);
+                        }
+                    }
+                    db.get(&key).map(|b| idx < b.len()).unwrap_or(false)
+                };
+                if more {
+                    let g = self.m.push_cp_from(s, 0, CpKind::Builtin(0));
+                    self.push_redo(g, Redo::DynRetract { key, idx, cont });
+                } else {
+                    self.m.close(s);
+                }
+                self.m.pc = cont as u32;
+                return Some(true);
+            }
+            self.m.rewind_close(s);
+        }
+        Some(false)
+    }
+
+    /// clause/2 from clause `start` on (today's `dynamic_clause_call` and
+    /// `dynamic_clause_attempt`). `None`: an error case (unbound or
+    /// non-callable head), answered by the bridged route, which raises it.
+    fn dyn_clause(&mut self, start: usize, cont: usize) -> Option<bool> {
+        let (a1, a2) = (self.a(1), self.a(2));
+        if a1 == UNINIT || a2 == UNINIT {
+            return None;
+        }
+        let hp = self.m.deref(a1);
+        if self.unbound(hp) {
+            return None;
+        }
+        let head = self.m.to_value(hp);
+        let key = self.aux().dynamic_head_key(&head)?;
+        let bp = self.m.deref(a2);
+        let clauses: Vec<Value> = match self.aux().dynamic_db.get(&key) {
+            Some(c) => c.clone(),
+            None => return Some(false),
+        };
+        for idx in start..clauses.len() {
+            let s = self.m.open_scope(ScopePolicy::ATTEMPT);
+            let clause = match self.m.import(ImportPolicy::Fresh(VarKind::C)).cell(&clauses[idx]) {
+                Ok(c) => c,
+                Err(_) => {
+                    self.m.rewind_close(s);
+                    continue;
+                }
+            };
+            let (h, b) = self.dyn_split(clause);
+            let b = b.unwrap_or_else(|| Cell::atom("true"));
+            if self.m.unify(hp, h) && self.m.unify(bp, b) {
+                if idx + 1 < clauses.len() {
+                    let g = self.m.push_cp_from(s, 0, CpKind::Builtin(0));
+                    self.push_redo(g, Redo::DynClause { key, idx: idx + 1, cont });
+                } else {
+                    self.m.close(s);
+                }
+                self.m.pc = cont as u32;
+                return Some(true);
+            }
+            self.m.rewind_close(s);
+        }
+        Some(false)
+    }
+}

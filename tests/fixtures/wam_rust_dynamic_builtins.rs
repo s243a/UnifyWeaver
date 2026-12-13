@@ -4,8 +4,8 @@ use dynrt::value::Value;
 use dynrt::shared_wam_program;
 use std::collections::HashMap;
 
-fn at(s: &str) -> Value { Value::Atom(s.to_string()) }
-fn ub(s: &str) -> Value { Value::Unbound(s.to_string()) }
+fn at(s: &str) -> Value { Value::Atom(s.to_string().into()) }
+fn ub(s: &str) -> Value { Value::Unbound(s.to_string().into()) }
 fn fact(name: &str, args: Vec<Value>) -> Value { Value::strv(name.to_string(), args) }
 fn rule(head: Value, body: Value) -> Value { fact(":-", vec![head, body]) }
 fn conj(left: Value, right: Value) -> Value { fact(",", vec![left, right]) }

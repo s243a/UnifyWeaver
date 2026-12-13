@@ -287,6 +287,180 @@ fn a_delegated_run_with_a_bridged_redo_backtracks_too() {
     assert!(!vm.backtrack());
 }
 
+// ---------------------------------------------------------------------------
+// R3: the dynamic database on cells (design sections 9.2, 11.2).
+// ---------------------------------------------------------------------------
+
+fn at(x: &str) -> Value {
+    Value::Atom(x.to_string().into())
+}
+fn ub(x: &str) -> Value {
+    Value::Unbound(x.to_string().into())
+}
+fn st(f: &str, args: Vec<Value>) -> Value {
+    Value::strv(format!("{}/{}", f, args.len()), args)
+}
+fn rule(h: Value, b: Value) -> Value {
+    st(":-", vec![h, b])
+}
+fn conj(a: Value, b: Value) -> Value {
+    st(",", vec![a, b])
+}
+fn ints(xs: &[i64]) -> Value {
+    Value::list(xs.iter().map(|&n| Value::Integer(n)).collect())
+}
+
+/// A machine whose `main/1` calls the dynamic `r/1`, with `clauses`
+/// asserted (assertz, on the Value machine, as a program would).
+fn dyn_program(clauses: &[Value]) -> WamState {
+    let code = vec![Instruction::Call("r/1".to_string(), 1), Instruction::Proceed];
+    let mut labels = HashMap::new();
+    labels.insert("main/1".to_string(), 1);
+    let mut vm = WamState::new(code, labels);
+    for c in clauses {
+        vm.set_reg("A1", c.clone());
+        assert!(vm.execute_builtin("assertz/1", 1), "assertz {}", c);
+    }
+    vm
+}
+
+fn dyn_on_values(clauses: &[Value]) -> Vec<String> {
+    let mut vm = dyn_program(clauses);
+    vm.reset_query();
+    vm.set_reg("A1", ub("R"));
+    vm.cp = 0;
+    vm.pc = 1;
+    let mut out = Vec::new();
+    let mut ok = vm.run();
+    while ok {
+        out.push(vm.deref_heap(&ub("R")).to_string());
+        ok = vm.backtrack() && vm.run();
+    }
+    out
+}
+
+fn dyn_on_cells(clauses: &[Value]) -> (Vec<String>, CellWam) {
+    let mut cw = CellWam::new(dyn_program(clauses));
+    let mut out = Vec::new();
+    let mut ok = cw.call_with_out("main/1", &[], "R").expect("label").is_some();
+    while ok {
+        out.push(cw.out_value().to_string());
+        ok = cw.redo();
+    }
+    assert_eq!(cw.m.scope_depth(), 0);
+    (out, cw)
+}
+
+fn mem(x: Value, l: Value) -> Value {
+    st("member", vec![x, l])
+}
+
+#[test]
+fn dynamic_rule_bodies_run_natively_and_resume() {
+    let x = || ub("X");
+    let cases: Vec<(&str, Vec<Value>, Vec<&str>)> = vec![
+        // assertz((p(X) :- member(X,[a,b]))): every answer, not only the first
+        ("member body", vec![rule(st("r", vec![x()]), mem(x(), Value::list(vec![at("a"), at("b")])))], vec!["a", "b"]),
+        // the body's solutions before the second clause
+        ("two clauses", vec![rule(st("r", vec![x()]), mem(x(), ints(&[1, 2]))), st("r", vec![at("z")])], vec!["1", "2", "z"]),
+        // a cut on the first body solution prunes the later clause
+        (
+            "cut first",
+            vec![
+                rule(st("r", vec![x()]), conj(mem(x(), ints(&[1, 2, 3])), conj(st(">=", vec![x(), Value::Integer(2)]), at("!")))),
+                st("r", vec![Value::Integer(9)]),
+            ],
+            vec!["2"],
+        ),
+        // the R2b gap: a cut on a LATER body solution prunes the later clause
+        (
+            "cut on a later solution",
+            vec![
+                rule(
+                    st("r", vec![x()]),
+                    conj(
+                        mem(x(), ints(&[1, 2])),
+                        st(";", vec![st("->", vec![st("==", vec![x(), Value::Integer(2)]), at("!")]), at("true")]),
+                    ),
+                ),
+                st("r", vec![Value::Integer(9)]),
+            ],
+            vec!["1", "2"],
+        ),
+        // disjunction in the body, then the next clause
+        (
+            "disjunction",
+            vec![
+                rule(st("r", vec![x()]), st(";", vec![st("=", vec![x(), at("a")]), st("=", vec![x(), at("b")])])),
+                st("r", vec![at("c")]),
+            ],
+            vec!["a", "b", "c"],
+        ),
+        // \+ and call/N inside a body
+        (
+            "naf and call/N",
+            vec![rule(
+                st("r", vec![x()]),
+                conj(
+                    mem(x(), ints(&[1, 2, 3])),
+                    conj(st("\\+", vec![st("=", vec![x(), Value::Integer(2)])]), st("call", vec![at("integer"), x()])),
+                ),
+            )],
+            vec!["1", "3"],
+        ),
+        // a body that fails with an older choice point present (the floor)
+        ("failing body", vec![rule(st("r", vec![x()]), conj(mem(x(), ints(&[1, 2])), at("fail")))], vec![]),
+        // a recursive dynamic predicate through another clause
+        (
+            "if-then-else",
+            vec![rule(
+                st("r", vec![x()]),
+                conj(
+                    mem(ub("Y"), ints(&[1, 5])),
+                    st(";", vec![st("->", vec![st(">", vec![ub("Y"), Value::Integer(2)]), st("=", vec![x(), at("big")])]), st("=", vec![x(), at("small")])]),
+                ),
+            )],
+            vec!["small", "big"],
+        ),
+    ];
+    for (name, clauses, want) in cases {
+        let want: Vec<String> = want.iter().map(|s| s.to_string()).collect();
+        let (got, cw) = dyn_on_cells(&clauses);
+        assert_eq!(got, want, "{} on cells", name);
+        // member/2 is still bridged (R4); the dynamic call itself is not.
+        assert_eq!(cw.bridge_stats.dead_cps, 0, "{}", name);
+        assert_eq!(dyn_on_values(&clauses), want, "{} on the Value machine", name);
+    }
+}
+
+#[test]
+fn retract_and_clause_backtrack_natively() {
+    let facts = vec![st("d", vec![Value::Integer(1)]), st("d", vec![Value::Integer(2)]), st("d", vec![Value::Integer(3)])];
+    // r(X) :- retract(d(X)).
+    let mut clauses = facts.clone();
+    clauses.push(rule(st("r", vec![ub("X")]), st("retract", vec![st("d", vec![ub("X")])])));
+    let (got, mut cw) = dyn_on_cells(&clauses);
+    assert_eq!(got, vec!["1", "2", "3"]);
+    assert!(cw.aux().dynamic_db.get("d/1").is_none(), "every d/1 fact retracted");
+    // r(X-B) :- clause(d(X), B), on a fresh store.
+    let mut clauses = facts.clone();
+    clauses.push(rule(st("r", vec![st("-", vec![ub("X"), ub("B")])]), st("clause", vec![st("d", vec![ub("X")]), ub("B")])));
+    let (got, _) = dyn_on_cells(&clauses);
+    assert_eq!(got, vec!["-(1, true)", "-(2, true)", "-(3, true)"]);
+    // retractall/1 and assertz/1 natively.
+    let mut clauses = facts.clone();
+    clauses.push(rule(
+        st("r", vec![ub("L")]),
+        conj(
+            st("retractall", vec![st("d", vec![Value::Integer(2)])]),
+            conj(st("assertz", vec![st("d", vec![Value::Integer(4)])]), st("findall", vec![ub("Y"), st("d", vec![ub("Y")]), ub("L")])),
+        ),
+    ));
+    let (got, _) = dyn_on_cells(&clauses);
+    assert_eq!(got, vec!["[1, 3, 4]"]);
+    let _ = cw.aux_mut();
+}
+
 fn test_program() -> (Vec<Instruction>, HashMap<String, usize>) {
         let mut labels: HashMap<String, usize> = HashMap::new();
     labels.insert("t1/1".to_string(), 1);
