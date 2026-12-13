@@ -3924,10 +3924,11 @@ impl CellWam {
     /// The read family natively; `None`: answered by the bridged builtin.
     fn read_family_native(&mut self, op: &str) -> Option<bool> {
         let ok = match op {
-            "read/1" | "read_term/1" => self.read_term_native(None)?,
+            // read_term_native advances pc itself.
+            "read/1" | "read_term/1" => return self.read_term_native(None),
             "read_term/2" => {
                 let o = self.a(2);
-                self.read_term_native(if o == UNINIT { None } else { Some(o) })?
+                return self.read_term_native(if o == UNINIT { None } else { Some(o) });
             }
             "read_term_from_atom/2" | "read_term_from_atom/3" => {
                 let text = self.atom_arg(1)?;
