@@ -1551,6 +1551,106 @@ impl CellMachine {
     // Construction (§7.1).
     // -----------------------------------------------------------------------
 
+    /// The next name of `kind` from `var_counter`, with the kind's pre/post
+    /// convention (§3.4).
+    #[inline]
+    pub fn next_var_name(&mut self, kind: VarKind) -> VarName {
+        let n = if kind.post_increment() {
+            let n = self.var_counter;
+            self.var_counter += 1;
+            n
+        } else {
+            self.var_counter += 1;
+            self.var_counter
+        };
+        VarName::generated(kind, n as u64)
+    }
+
+    /// R2b: a block of `1 + arity` cells at H with a `FUN` header; the
+    /// argument cells are left for the caller (write mode, §6.5) to fill with
+    /// `put_arg` / `init_var_at` before anything reads them.
+    pub fn alloc_fun(&mut self, f: FunctorId) -> u32 {
+        let a = self.alloc_block(1 + f.arity());
+        self.heap[a as usize] = Cell::mk_fun(f);
+        a
+    }
+
+    /// R2b: a block of two cells at H for a cons cell (head, tail), filled by
+    /// the caller in write mode.
+    pub fn alloc_cons(&mut self) -> u32 {
+        self.alloc_block(2)
+    }
+
+    /// R2b: write a register-form cell into an argument slot of a block this
+    /// machine just allocated (write mode). The slot is above every
+    /// obligation's `h`, so no trailing is needed.
+    #[inline]
+    pub fn put_arg(&mut self, a: u32, c: Cell) {
+        pcheck!(a < self.h, "put_arg above H");
+        pcheck!(!c.is_var() && !c.is_sentinel(), "put_arg of a raw VAR or sentinel");
+        self.heap[a as usize] = c;
+    }
+
+    /// R2b: make the slot at `a` (in a block this machine just allocated) a
+    /// new unbound variable named from `var_counter` by `kind`'s convention;
+    /// returns its `REF` (write-mode `unify_variable` / `set_variable`).
+    pub fn init_var_at(&mut self, a: u32, kind: VarKind) -> Cell {
+        pcheck!(a < self.h, "init_var_at above H");
+        let name = self.next_var_name(kind);
+        self.heap[a as usize] = Cell::mk_var(name);
+        Cell::mk_ref(a)
+    }
+
+    /// R2b: Y slot `y` of the current frame, or `None` when there is no frame
+    /// or the frame has no such slot.
+    #[inline]
+    pub fn y_opt(&self, y: u32) -> Option<Cell> {
+        if self.e == NO_FRAME {
+            return None;
+        }
+        let n_y = self.estack[(self.e + 3) as usize].bits() as u32;
+        if y >= n_y {
+            return None;
+        }
+        Some(self.estack[(self.e + FRAME_HDR + y) as usize])
+    }
+
+    /// R2b: `set_y` when the current frame has slot `y`; false (no write)
+    /// otherwise.
+    #[inline]
+    pub fn set_y_opt(&mut self, y: u32, c: Cell) -> bool {
+        if self.e == NO_FRAME {
+            return false;
+        }
+        let n_y = self.estack[(self.e + 3) as usize].bits() as u32;
+        if y >= n_y {
+            return false;
+        }
+        self.set_y(y, c);
+        true
+    }
+
+    /// R2b: the size (`n_y`) of the current frame, 0 without one.
+    #[inline]
+    pub fn frame_slots(&self) -> u32 {
+        if self.e == NO_FRAME {
+            0
+        } else {
+            self.estack[(self.e + 3) as usize].bits() as u32
+        }
+    }
+
+    /// R2b: the CP `n` below the top (0 = top).
+    #[inline]
+    pub fn cp_at_depth(&self, n: usize) -> Option<&ChoicePoint> {
+        self.cps.iter().rev().nth(n)
+    }
+
+    /// R2b: the box arena shared by every machine of the program (§3.3).
+    pub fn const_boxes(&self) -> Arc<[Boxed]> {
+        Arc::clone(&self.const_boxes)
+    }
+
     /// A new unbound variable numbered from `var_counter` with the kind's
     /// pre/post convention (§3.4). Returns its `REF`.
     pub fn fresh_var(&mut self, kind: VarKind) -> Cell {

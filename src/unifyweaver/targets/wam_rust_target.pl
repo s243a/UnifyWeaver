@@ -10054,18 +10054,21 @@ write_wam_rust_project(Predicates, Options, ProjectDir) :-
 %  The `#[cfg(test)]` child-module declaration appended to state.rs (R2a):
 %  the reference-model tests compare the cell core with today's private
 %  `Value` algorithms, so they live under `state`.
-rust_cell_ref_tests_decl('\n\n// R2a: reference-model tests of the heap-cell core against the Value runtime.\n#[cfg(test)]\n#[path = "cell_ref_tests.rs"]\nmod cell_ref_tests;\n').
+rust_cell_ref_tests_decl('\n\n// R2a: reference-model tests of the heap-cell core against the Value runtime.\n#[cfg(test)]\n#[path = "cell_ref_tests.rs"]\nmod cell_ref_tests;\n\n// R2b: the WAM machine on heap cells, a child module of state so that its\n// bridge reaches the WamState coprocessor\'s private items.\n#[path = "cell_wam.rs"]\npub mod cell_wam;\n').
 
 %% write_rust_cell_core_files(+SrcDir, +Date, +IncludeRuntime)
 %  Emit the heap-cell core (R2a of the heap-cell rewrite design): `cell.rs`
 %  and `cell_machine.rs` (declared in lib.rs), `cell_bridge.rs` and
 %  `cell_machine_tests.rs` (child modules of cell_machine via `#[path]`), and,
-%  with the runtime, `cell_ref_tests.rs` (a child module of state).
+%  with the runtime, `cell_ref_tests.rs` (a child module of state) and the R2b
+%  machine on cells, `cell_wam.rs` with its tests `cell_wam_tests.rs` (a child
+%  module of state, declared by rust_cell_ref_tests_decl/1).
 write_rust_cell_core_files(SrcDir, Date, IncludeRuntime) :-
     Files0 = [cell-'cell.rs', cell_machine-'cell_machine.rs',
               cell_bridge-'cell_bridge.rs', cell_machine_tests-'cell_machine_tests.rs'],
     (   IncludeRuntime == true
-    ->  append(Files0, [cell_ref_tests-'cell_ref_tests.rs'], Files)
+    ->  append(Files0, [cell_ref_tests-'cell_ref_tests.rs', cell_wam-'cell_wam.rs',
+                         cell_wam_tests-'cell_wam_tests.rs'], Files)
     ;   Files = Files0
     ),
     forall(member(Base-Out, Files),

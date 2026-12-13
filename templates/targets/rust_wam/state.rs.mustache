@@ -5182,6 +5182,30 @@ impl WamState {
         self.thrown_ball = None;
     }
 
+    /// R2b: prepare this machine for one bridged call from the heap-cell
+    /// machine (`cell_wam.rs`): the query state is cleared as `reset_query`
+    /// clears it, except that the shared state (dynamic database, read
+    /// cursor, foreign tables, labels, code) stays, and the fresh-name counter
+    /// continues from the cell machine's.
+    pub fn bridge_reset(&mut self, var_counter: usize) {
+        let dirty = std::mem::take(&mut self.ax_dirty);
+        dirty.for_each(|i| self.regs[i] = Value::Uninit);
+        if !self.stack.is_empty() {
+            self.stack = Arc::new(Vec::new());
+        }
+        self.trail.clear();
+        self.choice_points.clear();
+        self.heap.clear();
+        self.bindings.clear();
+        self.var_counter = var_counter;
+        self.cut_barrier = 0;
+        self.backtrack_floor = 0;
+        self.pending_cut_barrier = None;
+        self.pending_level = None;
+        self.aggregate_acc.clear();
+        self.thrown_ball = None;
+    }
+
     /// Get a register value. Yi registers are read from the environment frame.
     /// Unbound values are dereferenced through the binding table.
     ///
