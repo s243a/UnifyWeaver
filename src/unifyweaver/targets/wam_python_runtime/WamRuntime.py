@@ -3572,8 +3572,9 @@ def run_wam(code: list, labels: dict, entry: str, state: WamState) -> bool:
             # else: silently continue (label may be next instruction)
 
         else:
-            # Unknown opcode — skip with a debug trace (don't crash)
-            pass  # raise WAMError(f"Unknown WAM opcode: {op}")
+            # An unknown opcode is a translation bug, never a no-op:
+            # skipping it silently returned wrong answers (arg/3 did).
+            raise RuntimeError(f"Unknown WAM opcode: {op!r}")
 
     return True
 
