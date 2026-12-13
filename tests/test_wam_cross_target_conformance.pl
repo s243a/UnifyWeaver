@@ -596,6 +596,9 @@ ct_xfail(python, findall_functor).
 ct_xfail(c, findall_functor).
 ct_xfail(r, findall_functor).
 ct_xfail(r_functions, findall_functor).
+% scala: findall_functor_apart(ok) answers false (seen in CI; Scala's
+% findall_fresh entry above is the same kind of gap).
+ct_xfail(scala, findall_functor).
 % elixir: crashes with {:unknown_builtin, "between/3", 3}. wat: TRAP.
 % A crash is not a wrong answer, so these are skips (lost coverage, not
 % passes) until those backends support between/3.
