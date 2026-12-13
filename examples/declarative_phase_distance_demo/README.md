@@ -144,3 +144,70 @@ Plain integers were fastest in this run. Compare decoded modes for an
 integer answer. The raw modes stop earlier. Batch overhead, decoder work
 and the separate circuit evaluator all affect these timings. They do not
 predict GPU performance.
+
+## Optional resident-table prototype with JAX
+
+[resident_jax.py](resident_jax.py) implements one fixed plan for the
+integer and checked phase paths. It requires Python 3.10+, NumPy,
+SWI-Prolog 9 and JAX. From the repository root, use a GPU-enabled JAX
+installation for these commands.
+
+```sh
+python3 examples/declarative_phase_distance_demo/resident_jax.py --device gpu
+python3 examples/declarative_phase_distance_demo/test_resident_jax.py --device gpu
+```
+
+Both commands require an explicit device. A missing GPU is an error.
+These commands run the **CPU test mode** with a CPU JAX installation.
+
+```sh
+python3 examples/declarative_phase_distance_demo/resident_jax.py --device cpu
+python3 examples/declarative_phase_distance_demo/test_resident_jax.py --device cpu
+```
+
+### What runs where
+
+1. **Host preparation.** [The SWI helper](resident_reference.pl) generates
+   the existing #4457 Python codec from the same declaration as #4468.
+   Validate the parent list and depth bound. Build root-first paths with
+   trailing zero padding, integer depths and four complex64 values per node
+   drawn from the generated table. Storage for paths is proportional to
+   node count times maximum path length.
+2. **One placement.** A `ResidentTree` puts all three arrays on the
+   requested device once. Each subsequent batch sends only int32 ID pairs.
+   The host rejects non-integers and represents IDs outside int32 by the
+   invalid sentinel 0, retaining the original ID for error reporting.
+3. **Device execution.** Both JIT functions check IDs and substitute a
+   safe row before indexing. They compare aligned paths and take the
+   greatest matching ID as the LCA. This works because parent IDs are
+   strictly smaller than child IDs and padding is zero. The integer arm
+   gathers depths. The phase arm takes only paths, checked codes and IDs,
+   and computes `A × B × conjugate(LCA)²` in each channel. A mask identifies
+   the first bad ID in each pair. Masked payloads are never answers.
+4. **Host readout.** Copy the mask and integer results or four complex
+   values per row back to the host. Format the ordered results in #4468
+   notation. For valid phase rows the generated decoder returns
+   `value(D)` or `refused(Reason)` with no repair or scalar fallback.
+
+### Checks and timing boundaries
+
+The runner checks both arms on 256 ordered pairs in a synthetic 255-node
+tree against #4468's SWI `distance_batch/4`. The SWI oracle runs outside
+the timings. [Tests](test_resident_jax.py) also cover repeated and empty
+batches, invalid IDs, distance 998, the rejected depth of 500, and damaged
+codes with unusable scalar depths. They check placement calls and array
+identity across batches and forbid transfers inside the JIT calls. An
+A–B–A test switches between trees with identical shapes and depths but
+different ancestry. The distance from 4 to 5 must change from 2 to 4
+and back to 2.
+
+The runner reports codec generation, host preparation and synchronized
+table placement separately. The first synchronized call per arm includes
+JIT compilation with input IDs already resident. Different batch shapes
+can trigger recompilation. Warm figures are medians of nine calls for
+the same shape. Input includes packing and placement. Compute waits for
+device completion. The return transfer has its own timer. Readout includes
+host formatting and any decode. End-to-end time covers all four stages in one call.
+
+Verified in CPU test mode with JAX 0.6.2 and SWI-Prolog 9.2.9. GPU
+execution, residency and timing remain unverified.
