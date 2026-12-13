@@ -197,7 +197,11 @@ the timings. [Tests](test_resident_jax.py) also cover repeated and empty
 batches, invalid IDs, distance 998, the rejected depth of 500, and damaged
 codes with unusable scalar depths. They check placement calls and array
 identity across batches and forbid transfers inside the JIT calls. An
-A–B–A test switches between trees with identical shapes and depths but
+Before any decoding, the raw complex phase rows are compared with SWI's
+own encoding of each pair's distance (`dnc_encode/4`, via the helper's
+`encoded` command) within 1e-5. A scale-down mutation multiplies every
+resident code by 0.9: every integer still decodes correctly, and the raw
+check must still fail. An A–B–A test switches between trees with identical shapes and depths but
 different ancestry. The distance from 4 to 5 must change from 2 to 4
 and back to 2.
 

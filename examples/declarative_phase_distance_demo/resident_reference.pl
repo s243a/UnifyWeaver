@@ -19,6 +19,12 @@ main([reference]) :-
     maplist(term_string, Integers, ScalarText),
     maplist(term_string, Decoded, PhaseText),
     json_write_dict(current_output, _{integer:ScalarText, phase:PhaseText}).
+main([encoded]) :-
+    % SWI's own encoding of each pair's integer distance, null for bad IDs.
+    json_read_dict(current_input, Input),
+    prepare_tree(Input.parents, Tree),
+    maplist(encoded_row(Tree), Input.pairs, Rows),
+    json_write(current_output, Rows).
 main([decode]) :-
     json_read(current_input, Rows),
     maplist(decode_row, Rows, Results),
@@ -30,3 +36,10 @@ decode_row(Row, Text) :-
     maplist(pair, Row, Code),
     decode_distance(Code, Result),
     term_string(Result, Text).
+
+encoded_row(Tree, [A, B], Row) :-
+    (   catch(distance_integer(Tree, A, B, D), _, fail)
+    ->  dnc_encode(tree_distance_phases, dist, D, Pairs),
+        findall([C, S], member(C-S, Pairs), Row)
+    ;   Row = @(null)
+    ).

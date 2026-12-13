@@ -10,6 +10,9 @@ import numpy as np
 
 import resident_jax as demo
 
+# complex64 product of four unit codes; observed error is ~1e-7.
+RAW_TOL = 1e-5
+
 
 class ResidentTests(unittest.TestCase):
     platform = "cpu"
@@ -59,6 +62,51 @@ class ResidentTests(unittest.TestCase):
         pairs = [(4, 5), (0, 5), (5, 4), (4, 6), (0, 6), (4, 4)]
         for tree, parents in ((first, a), (second, b), (first, a)):
             self.compare(tree, parents, pairs)
+
+    def assert_raw_parity(self, parents, pairs, raw, bad):
+        """Raw complex rows equal SWI's encoding of each distance, before decoding."""
+        encoded = json.loads(demo.swi("encoded", {"parents": parents, "pairs": pairs}))
+        self.assertEqual(len(encoded), len(raw))
+        for row, (expected, index) in enumerate(zip(encoded, bad)):
+            if expected is None:
+                self.assertNotEqual(index, 0, msg=f"row {row}: SWI refused, device did not")
+                continue
+            self.assertEqual(index, 0, msg=f"row {row}: device masked a valid pair")
+            want = np.array([complex(c, s) for c, s in expected])
+            err = np.abs(raw[row].astype(np.complex128) - want).max()
+            self.assertLessEqual(err, RAW_TOL, msg=f"row {row} {pairs[row]}: |raw - SWI| = {err:.3g}")
+
+    def raw_phase(self, tree, pairs):
+        ids = tree.inputs(pairs)  # the one explicit upload per batch
+        with jax.transfer_guard("disallow_explicit"):
+            output = tree.run("phase", ids)
+            jax.block_until_ready(output)
+        return jax.device_get(output)
+
+    def test_raw_phase_codes_match_swi_encoding(self):
+        cases = [
+            ([0, 1, 1, 3, 2, 4, 5], [(a, b) for a in range(1, 8) for b in range(1, 8)]),
+            ([0, *range(1, 500), 1, *range(501, 999)], [(500, 999), (999, 500), (500, 499), (1, 500)]),
+            ([0, 1, 1], [(0, 3), (1, 2), (3, 4), (2**32 + 1, 1), (3, 3)]),
+        ]
+        for parents, pairs in cases:
+            tree = demo.ResidentTree(demo.prepare(parents, self.codec), self.device)
+            bad, raw = self.raw_phase(tree, pairs)
+            self.assert_raw_parity(parents, pairs, raw, bad)
+
+    def test_raw_parity_catches_scale_down(self):
+        # Scale every resident code by 0.9: each raw row shrinks to 0.9**4 = 0.66,
+        # still above MIN_RADIUS, so every integer still decodes correctly ...
+        parents = [0, 1, 1, 3, 2, 4, 5]
+        pairs = [(a, b) for a in range(1, 8) for b in range(1, 8)]
+        paths, depths, codes = demo.prepare(parents, self.codec)
+        tree = demo.ResidentTree((paths, depths, (codes * 0.9).astype(codes.dtype)), self.device)
+        bad, raw = self.raw_phase(tree, pairs)
+        expected = json.loads(demo.swi("reference", {"parents": parents, "pairs": pairs}))
+        self.assertEqual(demo.readout(pairs, (bad, raw), self.codec), expected["phase"])
+        # ... but the raw parity check must still fail.
+        with self.assertRaises(AssertionError):
+            self.assert_raw_parity(parents, pairs, raw, bad)
 
     def test_all_ordered_pairs(self):
         parents = [0, 1, 1, 3, 2, 4, 5]
