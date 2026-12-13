@@ -1,4 +1,4 @@
-| config | W | JAX table MB | SWI µs/pair meas / model | JAX-CPU ns/pair meas / model | GPU ns/pair meas / model | vs SWI: meas / pred | vs JAX-CPU: meas / pred (median, IQR) |
+| config | W | JAX table MB | SWI µs/pair meas / model | JAX-CPU ns/pair meas / model | GPU ns/pair meas / model | vs SWI: meas / model | vs JAX-CPU: meas / model (median, IQR) |
 |---|---:|---:|---|---|---|---|---|
 | headline_bin1M_random | 20 | 121.6 | 1.79 / 1.69 | 32.5 / 28.9 | 15.8 / 13.4 | 384–512 / 556 | 131,072–262,144 / 95,885 (71,621–123,381) |
 | small_bin255_random | 8 | 0.0 | 1.56 / 1.37 | 2.4 / 2.5 | 12.9 / 13.3 | 512–768 / 690 | none ≤1M / none |

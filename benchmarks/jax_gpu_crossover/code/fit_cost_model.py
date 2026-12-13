@@ -17,7 +17,10 @@ Model (integer distances; times per batch of B pairs):
   Crossovers: GPU vs SWI       B* = F_gpu_small / (c - g_gpu - h)
               GPU vs JAX-CPU   B* = (F_gpu - F_cpu) / (g_cpu - g_gpu)   (no crossover if g_cpu <= g_gpu)
 F and g are fitted per config on B >= 16,384; the global constants above are fitted across configs,
-and the crossover predictions use only the global constants.
+and the model's crossovers use only the global constants. This is an in-sample fit for this machine:
+the constants are fitted on the same workloads they are compared against, so it describes these
+measurements and is not a validated placement rule. 'none ≤1M' means no sustained GPU win through the
+largest tested batch.
 """
 import json, re, sys, os
 import numpy as np
@@ -119,7 +122,7 @@ def lsfit(pts, bmin):
 
 
 def bracket(gpu, other):
-    """(last loss, first stable win) on the batch grid; None for 'below the grid' / 'never'."""
+    """(last loss, first stable win) on the batch grid; None for 'below the grid' / 'none'."""
     Bs = [b for b in gpu if b in other]
     wins = [gpu[b] <= other[b] for b in Bs]
     if all(wins):
@@ -191,17 +194,18 @@ def main(results, out):
     def fb(x):
         lo, hi = x
         if lo is None: return f'≤{hi:,}'
-        if hi is None: return f'never (>{lo:,})'
+        if hi is None: return f'none ≤{lo // 2**20}M' if lo % 2**20 == 0 else f'none ≤{lo:,}'
         return f'{lo:,}–{hi:,}'
-    def fp(v): return 'never' if v is None else f'{v:,.0f}'
+    def fp(v): return 'none' if v is None else f'{v:,.0f}'
+    def fq(pc): return 'none' if all(v is None for v in pc) else f'{fp(pc[1])} ({fp(pc[0])}–{fp(pc[2])})'
     with open(os.path.join(out, 'fit_table.md'), 'w') as f:
-        f.write('| config | W | JAX table MB | SWI µs/pair meas / model | JAX-CPU ns/pair meas / model | GPU ns/pair meas / model | vs SWI: meas / pred | vs JAX-CPU: meas / pred (median, IQR) |\n')
+        f.write('| config | W | JAX table MB | SWI µs/pair meas / model | JAX-CPU ns/pair meas / model | GPU ns/pair meas / model | vs SWI: meas / model | vs JAX-CPU: meas / model (median, IQR) |\n')
         f.write('|---|---:|---:|---|---|---|---|---|\n')
         for c, p in per.items():
             pc = p['pred_vs_cpu']
             f.write(f"| {c} | {p['W']} | {p['table_MB']:.1f} | {p['swi_us']:.2f} / {p['swi_pred']:.2f} | {p['g_cpu_ns']:.1f} / {p['g_cpu_pred']:.1f} | "
                     f"{p['g_gpu_ns']:.1f} / {p['g_gpu_pred']:.1f} | {fb(p['meas_vs_swi'])} / {p['pred_vs_swi']:,.0f} | "
-                    f"{fb(p['meas_vs_cpu'])} / {fp(pc[1])} ({fp(pc[0])}–{fp(pc[2])}) |\n")
+                    f"{fb(p['meas_vs_cpu'])} / {fq(pc)} |\n")
     plots(rows, swi, per, G, out)
     print(json.dumps({k: (round(v, 4) if isinstance(v, float) else v) for k, v in G.items()}, indent=1))
     print(open(os.path.join(out, 'fit_table.md')).read())
@@ -268,7 +272,7 @@ def plots(rows, swi, per, G, out):
           Line2D([], [], color=C['swi'], marker='^', lw=2, mec='white', label='SWI-Prolog')]
     fig.legend(handles=hd, loc='upper center', ncol=3, frameon=False, bbox_to_anchor=(0.5, 1.0))
     fig.text(0.01, 0.005, 'Points: measured medians (GTX 1660 SUPER, i7-10700KF; clean rerun for B ≥ 16k on the 1M tree). '
-             'Lines: cost model with global constants. The GPU fixed cost steps from ~0.9 to ~2 ms above ~8k pairs.', fontsize=8, color=INK2)
+             'Lines: in-sample fit with global constants. The GPU fixed cost steps from ~0.9 to ~2 ms above ~8k pairs.', fontsize=8, color=INK2)
     fig.tight_layout(rect=(0, 0.03, 1, 0.94)); fig.savefig(os.path.join(out, 'fit_time_vs_batch.png'), dpi=160); plt.close(fig)
 
     fig, axes = plt.subplots(1, 2, figsize=(11, 4.8))
@@ -284,13 +288,13 @@ def plots(rows, swi, per, G, out):
         lab.append((c, x, p['pred_vs_swi']))
     label_groups(ax, lab, INK, OFF_SWI, 0.07)
     if 'broom_h498_200k' in per:
-        ax.annotate(f"broom: measured ≤256, predicted {per['broom_h498_200k']['pred_vs_swi']:.0f} (off scale)", (160, 1300), fontsize=8, color=INK2)
+        ax.annotate(f"broom: measured ≤256, model {per['broom_h498_200k']['pred_vs_swi']:.0f} (off scale)", (160, 1300), fontsize=8, color=INK2)
     ax.set_xlim(*lim); ax.set_ylim(*lim); ax.set_title('GPU vs SWI-Prolog', color=INK, fontsize=10.5, loc='left')
-    ax.set_ylabel('predicted crossover, pairs')
+    ax.set_ylabel('crossover from the fit, pairs (in-sample)')
     ax = axes[1]; lim = (1000, INF * 1.6); ax.plot((1000, TOP), (1000, TOP), color=INK2, lw=1, ls='--', zorder=1)
     ax.axhspan(TOP, lim[1], color=GRID, alpha=0.6, zorder=0); ax.axvspan(TOP, lim[1], color=GRID, alpha=0.6, zorder=0)
-    ax.annotate('predicted beyond 1M or never', (1100, TOP * 1.25), fontsize=8, color=INK2)
-    ax.annotate('no win up to 1M', (TOP * 1.15, 1300), fontsize=8, color=INK2, rotation=90)
+    ax.annotate('model: beyond 1M or none', (1100, TOP * 1.25), fontsize=8, color=INK2)
+    ax.annotate('no sustained win through 1M', (TOP * 1.15, 1300), fontsize=8, color=INK2, rotation=90)
     lab = []
     for c, p in per.items():
         lo, hi = p['meas_vs_cpu']
@@ -309,7 +313,7 @@ def plots(rows, swi, per, G, out):
         a.set_xscale('log'); a.set_yscale('log'); a.grid(True, color=GRID, lw=0.8); a.set_axisbelow(True)
         a.set_xlabel('measured crossover, pairs (bracket on the grid)')
     fig.text(0.01, 0.005, 'Integer distances, NumPy host code. Horizontal bars: last loss to first stable win. '
-             'Vertical bars: spread of the GPU fixed cost (quartiles). Dashed: prediction = measurement.', fontsize=8, color=INK2)
+             'Vertical bars: spread of the GPU fixed cost (quartiles). Dashed: model = measurement. In-sample fit for this machine.', fontsize=8, color=INK2)
     fig.tight_layout(rect=(0, 0.03, 1, 1)); fig.savefig(os.path.join(out, 'fit_crossover_pred_vs_meas.png'), dpi=160); plt.close(fig)
 
 
