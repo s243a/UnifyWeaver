@@ -9969,9 +9969,10 @@ write_wam_rust_project(Predicates, Options, ProjectDir) :-
     ;   DynamicDbCode = ''
     ),
     render_template(StateTemplate, [date=Date, dynamic_db_methods=DynamicDbCode], StateBase),
+    rust_cell_ref_tests_decl(CellRefTestsDecl),
     (   IncludeRuntime == true
     ->  compile_wam_runtime_to_rust(Options, RuntimeCode),
-        format(string(StateCode), "~w\n\n~w", [StateBase, RuntimeCode])
+        format(string(StateCode), "~w\n\n~w~w", [StateBase, RuntimeCode, CellRefTestsDecl])
     ;   StateCode = StateBase
     ),
     directory_file_path(SrcDir, 'state.rs', StatePath),
@@ -9979,8 +9980,10 @@ write_wam_rust_project(Predicates, Options, ProjectDir) :-
 
     % R2a (heap-cell rewrite): the cell core (cell.rs, cell_machine.rs and its
     % child modules), built alongside the Value runtime and called only by
-    % tests.
-    write_rust_cell_core_files(SrcDir, Date),
+    % tests. The reference-model tests against today's Value algorithms are a
+    % child module of state.rs, so they are emitted only with the runtime.
+    % See docs/reports/wam_rust_r2a_cell_core.md.
+    write_rust_cell_core_files(SrcDir, Date, IncludeRuntime),
 
     % Write par_aggregate.rs (T7 parallel-aggregate runtime) from template file
     read_template_file('templates/targets/rust_wam/par_aggregate.rs.mustache', ParAggTemplate),
@@ -10047,13 +10050,24 @@ write_wam_rust_project(Predicates, Options, ProjectDir) :-
     format('WAM Rust project created at: ~w~n', [ProjectDir]),
     format('  Predicates compiled: ~w~n', [ProjectPredicates]).
 
-%% write_rust_cell_core_files(+SrcDir, +Date)
+%% rust_cell_ref_tests_decl(-Decl)
+%  The `#[cfg(test)]` child-module declaration appended to state.rs (R2a):
+%  the reference-model tests compare the cell core with today's private
+%  `Value` algorithms, so they live under `state`.
+rust_cell_ref_tests_decl('\n\n// R2a: reference-model tests of the heap-cell core against the Value runtime.\n#[cfg(test)]\n#[path = "cell_ref_tests.rs"]\nmod cell_ref_tests;\n').
+
+%% write_rust_cell_core_files(+SrcDir, +Date, +IncludeRuntime)
 %  Emit the heap-cell core (R2a of the heap-cell rewrite design): `cell.rs`
 %  and `cell_machine.rs` (declared in lib.rs), `cell_bridge.rs` and
-%  `cell_machine_tests.rs` (child modules of cell_machine via `#[path]`).
-write_rust_cell_core_files(SrcDir, Date) :-
-    Files = [cell-'cell.rs', cell_machine-'cell_machine.rs',
-             cell_bridge-'cell_bridge.rs', cell_machine_tests-'cell_machine_tests.rs'],
+%  `cell_machine_tests.rs` (child modules of cell_machine via `#[path]`), and,
+%  with the runtime, `cell_ref_tests.rs` (a child module of state).
+write_rust_cell_core_files(SrcDir, Date, IncludeRuntime) :-
+    Files0 = [cell-'cell.rs', cell_machine-'cell_machine.rs',
+              cell_bridge-'cell_bridge.rs', cell_machine_tests-'cell_machine_tests.rs'],
+    (   IncludeRuntime == true
+    ->  append(Files0, [cell_ref_tests-'cell_ref_tests.rs'], Files)
+    ;   Files = Files0
+    ),
     forall(member(Base-Out, Files),
            (   format(atom(TPath), 'templates/targets/rust_wam/~w.rs.mustache', [Base]),
                read_template_file(TPath, T),
