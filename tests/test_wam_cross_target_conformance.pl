@@ -171,14 +171,6 @@ ct_xfail(c, findall_share).
 ct_xfail(elixir, findall_share).
 % wat: findall_share_ok(ok) and findall_share_alias(ok) are both false.
 ct_xfail(wat, findall_share).
-% python: two different findall answers come back as the same variable.
-ct_xfail(python, findall_fresh).
-% javascript: two different findall answers come back as the same variable.
-ct_xfail(javascript, findall_fresh).
-% go: two different findall answers come back as the same variable.
-ct_xfail(go, findall_fresh).
-% rust: two different findall answers come back as the same variable.
-ct_xfail(rust, findall_fresh).
 % c: two different findall answers come back as the same variable.
 ct_xfail(c, findall_fresh).
 % scala: findall_share_distinct/1 answers false (expected true).
