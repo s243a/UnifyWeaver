@@ -3227,7 +3227,8 @@ compile_execute_term_builtin_to_rust(Code) :-
 
     /// findall/3 answer copy: rebuilds a resolved term with fresh
     /// variables, mapping repeats within the answer to the same new
-    /// variable. Names come from a process-wide counter that
+    /// variable. Names ("_FA<n>", a prefix no other allocator uses)
+    /// come from a process-wide counter that
     /// backtracking and clause snapshots never rewind (var_counter is
     /// rewound), so a stored answer can never share a name with a
     /// variable created later. Storing the live term used to let two
@@ -3244,7 +3245,10 @@ compile_execute_term_builtin_to_rust(Code) :-
                     Value::Unbound(new_name.clone().into())
                 } else {
                     let n = FINDALL_VAR_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    let new_name = format!("_F{}", n);
+                    // "_FA" is reserved for findall answers: functor/3
+                    // already names its fresh arguments "_F<n>" from
+                    // var_counter, and equal names are the same variable.
+                    let new_name = format!("_FA{}", n);
                     var_map.insert(name.as_str().to_string(), new_name.clone());
                     Value::Unbound(new_name.into())
                 }

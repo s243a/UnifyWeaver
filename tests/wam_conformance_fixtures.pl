@@ -463,6 +463,22 @@ user:findall_share_distinct(ok) :-
     R == S,
     P \== R.
 
+% findall_functor: variables in stored findall answers must stay apart
+% from variables functor/3 creates later. Rust named both "_F<n>" (from
+% different counters), so binding a functor/3 argument could bind a
+% saved findall variable of the same name. between/3 makes 3000
+% answers without creating variables of its own, so the findall names
+% run well past the functor/3 counter and the old scheme always clashed.
+:- dynamic user:ffv_all_var/1.
+:- dynamic user:findall_functor_apart/1.
+user:ffv_all_var([]).
+user:ffv_all_var([V|Vs]) :- var(V), user:ffv_all_var(Vs).
+user:findall_functor_apart(ok) :-
+    findall(V, between(1, 3000, _), L),
+    functor(T, f, 8),
+    T = f(b, b, b, b, b, b, b, b),
+    user:ffv_all_var(L).
+
 % --- NaN identity under ==/2 ---
 % SWI-Prolog with the flags init.pl leaves in place (iso=false,
 % float_undefined=error) accepts `X is nan` and answers true for
@@ -555,6 +571,10 @@ conformance_program(findall_fresh, [
     user:review_link/2,
     user:review_two/2,
     user:findall_share_distinct/1
+]).
+conformance_program(findall_functor, [
+    user:ffv_all_var/1,
+    user:findall_functor_apart/1
 ]).
 conformance_program(nan_ident, [user:cnan_ident/1]).
 
@@ -705,6 +725,7 @@ conformance_query(findall_share, 'findall_share_ok/1', [ok], true).
 conformance_query(findall_share, 'findall_share_alias/1', [ok], true).
 % findall_fresh — two answers must not share one fresh variable.
 conformance_query(findall_fresh, 'findall_share_distinct/1', [ok], true).
+conformance_query(findall_functor, 'findall_functor_apart/1', [ok], true).
 
 % nan_ident — `X is nan, X == X` is true in SWI-Prolog.
 conformance_query(nan_ident, 'cnan_ident/1', [ok], true).
