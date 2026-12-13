@@ -274,12 +274,47 @@ impl Drop for InCells {
     }
 }
 
+/// R3: a delegated top-level run kept for more answers. A driver that calls
+/// `vm.backtrack()` and then `vm.run()` after a delegated run continues on
+/// the same cell machine (its choice points are there, not in the
+/// `WamState`). A clone of the `WamState` (a par worker) carries none.
+#[derive(Default)]
+pub struct DelegatedRun {
+    cw: Option<Box<CellWam>>,
+    /// The query's variables, by name, as imported.
+    named: Vec<(VarName, Cell)>,
+    /// `backtrack` found an alternative; the next `run` continues it.
+    resume: bool,
+    /// Steps and backtracks already added to the `WamState`'s counters.
+    steps: u64,
+    backtracks: u64,
+}
+
+impl Clone for DelegatedRun {
+    fn clone(&self) -> Self {
+        DelegatedRun::default()
+    }
+}
+
+impl DelegatedRun {
+    #[inline]
+    pub fn active(&self) -> bool {
+        self.cw.is_some()
+    }
+    #[inline]
+    pub fn resume_pending(&self) -> bool {
+        self.resume
+    }
+}
+
 /// Run `vm`'s query (its registers, pc and cp) on a cell machine: the
 /// registers are imported through one `ByName` session into the base
 /// segment, the machine runs, and the answer comes back as bindings of the
 /// imported variables' names, the registers copied out, pc, cp, the fresh
-/// name counter and a thrown ball.
+/// name counter and a thrown ball. The cell machine is kept in
+/// `vm.cells_run` while it has choice points (`backtrack_delegated`).
 pub fn run_on_cells(vm: &mut WamState) -> bool {
+    vm.cells_run = DelegatedRun::default();
     let _guard = InCells::enter();
     let (pc, cp) = (vm.pc, vm.cp);
     let owned = std::mem::replace(vm, WamState::new(Vec::new(), HashMap::new()));
@@ -323,6 +358,12 @@ pub fn run_on_cells(vm: &mut WamState) -> bool {
     cw.m.pc = pc as u32;
     cw.m.cp = cp as u32;
     let ok = cw.run();
+    finish_delegated(vm, cw, named, ok, 0, 0)
+}
+
+/// Copy a delegated run's answer back into the `WamState` (see
+/// `run_on_cells`) and keep the cell machine if it can give more.
+fn finish_delegated(vm: &mut WamState, mut cw: CellWam, named: Vec<(VarName, Cell)>, ok: bool, steps: u64, backtracks: u64) -> bool {
     if std::env::var_os("UW_WAM_CELLS_STATS").is_some() {
         let (st, b) = (&cw.m.stats, &cw.bridge_stats);
         eprintln!(
@@ -334,10 +375,10 @@ pub fn run_on_cells(vm: &mut WamState) -> bool {
     }
     let mut aux = cw.aux.take().expect("coprocessor");
     aux.bridge_reset(cw.m.var_counter);
-    for (n, c) in named {
-        let d = cw.m.deref(c);
+    for (n, c) in named.iter() {
+        let d = cw.m.deref(*c);
         if !(d.is_ref() && !d.is_sentinel() && d.addr() == c.addr()) {
-            aux.bind_var(&n.to_sym(), cw.m.to_value(c));
+            aux.bind_var(&n.to_sym(), cw.m.to_value(*c));
         }
     }
     for i in 0..NREGS {
@@ -349,11 +390,53 @@ pub fn run_on_cells(vm: &mut WamState) -> bool {
     }
     aux.pc = cw.m.pc as usize;
     aux.cp = cw.m.cp as usize;
-    aux.step_count += cw.step_count;
-    aux.backtrack_count += cw.backtrack_count;
+    aux.step_count += cw.step_count - steps;
+    aux.backtrack_count += cw.backtrack_count - backtracks;
     aux.thrown_ball = cw.thrown_ball.as_ref().map(|d| d.root_value(0));
     *vm = *aux;
+    if ok && cw.thrown_ball.is_none() && !cw.m.cps().is_empty() {
+        let (s, b) = (cw.step_count, cw.backtrack_count);
+        vm.cells_run = DelegatedRun { cw: Some(Box::new(cw)), named, resume: false, steps: s, backtracks: b };
+    }
     ok
+}
+
+/// `WamState::backtrack` after a delegated run (R3, the R2b gap): resume
+/// the cell machine's youngest choice point. On success the next
+/// `WamState::run` continues on it (`resume_delegated`).
+pub fn backtrack_delegated(vm: &mut WamState) -> bool {
+    let mut d = std::mem::take(&mut vm.cells_run);
+    let mut cw = match d.cw.take() {
+        Some(c) => c,
+        None => return false,
+    };
+    let _guard = InCells::enter();
+    let owned = std::mem::replace(vm, WamState::new(Vec::new(), HashMap::new()));
+    cw.aux = Some(Box::new(owned));
+    let ok = cw.thrown_ball.is_none() && cw.backtrack();
+    let aux = cw.aux.take().expect("coprocessor");
+    *vm = *aux;
+    vm.backtrack_count += 1;
+    if ok {
+        vm.pc = cw.m.pc as usize;
+        vm.cells_run = DelegatedRun { cw: Some(cw), named: d.named, resume: true, steps: d.steps, backtracks: d.backtracks };
+    }
+    ok
+}
+
+/// `WamState::run` after `backtrack_delegated`: run the cell machine on
+/// from the alternative it resumed.
+pub fn resume_delegated(vm: &mut WamState) -> bool {
+    let mut d = std::mem::take(&mut vm.cells_run);
+    let mut cw = match d.cw.take() {
+        Some(c) => c,
+        None => return false,
+    };
+    let _guard = InCells::enter();
+    let owned = std::mem::replace(vm, WamState::new(Vec::new(), HashMap::new()));
+    cw.aux = Some(Box::new(owned));
+    let ok = cw.run();
+    finish_delegated(vm, *cw, d.named, ok, d.steps, d.backtracks)
 }
 
 // ===========================================================================
@@ -438,6 +521,53 @@ pub struct CellWam {
     /// R0a: clause CPs take the full save while set (include/3 and friends).
     pub clause_cp_full_save: bool,
     pub bridge_stats: BridgeStats,
+    /// R3: the arguments in the base segment, in argument order.
+    base_args: Vec<BaseArg>,
+    /// The output variable of the last `call_with_out`.
+    out: Cell,
+    pub boundary_stats: BoundaryStats,
+}
+
+/// An argument of `vm.call` copied into the base segment.
+struct BaseArg {
+    /// The boundary value (an `Arc`-shared spine: keeping it costs nothing,
+    /// and an unchanged catalog compares by pointer).
+    v: Value,
+    /// Heap and box marks before its copy-in.
+    h0: u32,
+    bt0: u32,
+    cell: Cell,
+    /// No variable: its cells are never written by a query, so it can stay.
+    ground: bool,
+}
+
+/// Counters of the boundary.
+#[derive(Clone, Debug, Default)]
+pub struct BoundaryStats {
+    pub calls: u64,
+    /// Arguments copied in, and reused from the base segment.
+    pub copied: u64,
+    pub reused: u64,
+    pub copied_cells: u64,
+}
+
+/// The output variable's name of `CellWam::call`.
+pub const CALL_OUT_VAR: &str = "_uw_call_out";
+
+/// Term equality for base-segment reuse: today's `Value ==` (spines compare
+/// by pointer first), except that floats compare by bits (`0.0` and `-0.0`
+/// print differently).
+fn same_value(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Float(x), Value::Float(y)) => x.to_bits() == y.to_bits(),
+        (Value::Str(f, xs), Value::Str(g, ys)) => {
+            f == g && (crate::value::Args::same_ref(xs, ys) || (xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| same_value(x, y))))
+        }
+        (Value::List(xs), Value::List(ys)) => {
+            crate::value::Args::same_ref(xs, ys) || (xs.len() == ys.len() && xs.iter().zip(ys.iter()).all(|(x, y)| same_value(x, y)))
+        }
+        _ => a == b,
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -496,7 +626,16 @@ impl CellWam {
             backtrack_count: 0,
             clause_cp_full_save: false,
             bridge_stats: BridgeStats::default(),
+            base_args: Vec::new(),
+            out: UNINIT,
+            boundary_stats: BoundaryStats::default(),
         }
+    }
+
+    /// The machine can take another query (a panic inside a bridged call
+    /// loses the coprocessor).
+    pub fn usable(&self) -> bool {
+        self.aux.is_some()
     }
 
     pub fn aux(&self) -> &WamState {
@@ -525,23 +664,63 @@ impl CellWam {
     }
 
     // -----------------------------------------------------------------------
-    // Boundary (a minimal R3 preview: the shims and harnesses can run a
-    // query on cells).
+    // The boundary (R3, design section 9.1): `vm.call` with the arguments
+    // copied into the base segment, kept across calls while they are
+    // unchanged.
     // -----------------------------------------------------------------------
 
-    /// Run the predicate labelled `key` with arguments `args` (imported into
-    /// the base segment through one `ByName` session, so equal names are one
-    /// variable) and return the argument cells. `None`: no such label.
+    /// Copy `args` into the base segment and reset the query state. A
+    /// leading run of ground arguments equal (`same_value`) to the previous
+    /// call's is reused as it is (its cells were never written: a ground
+    /// term has no variable to bind); the rest is truncated and imported
+    /// again through one `ByName` session, so equal names are one variable
+    /// across those arguments. Returns the argument cells.
+    pub fn load_args(&mut self, args: &[Value]) -> Vec<Cell> {
+        let mut keep = 0;
+        while keep < args.len()
+            && keep < self.base_args.len()
+            && self.base_args[keep].ground
+            && same_value(&self.base_args[keep].v, &args[keep])
+        {
+            keep += 1;
+        }
+        self.boundary_stats.reused += keep as u64;
+        self.reset_query();
+        if keep < self.base_args.len() {
+            let (h, bt) = (self.base_args[keep].h0, self.base_args[keep].bt0);
+            self.base_args.truncate(keep);
+            self.m.truncate_base(h, bt);
+        } else if self.base_args.is_empty() {
+            self.m.reset_all();
+        }
+        if keep < args.len() {
+            let mut fresh: Vec<BaseArg> = Vec::with_capacity(args.len() - keep);
+            {
+                let mut sess = self.m.import(ImportPolicy::ByName);
+                for a in &args[keep..] {
+                    let (h0, bt0) = (sess.machine().h(), sess.machine().box_top());
+                    let before = sess.saw_vars();
+                    let cell = sess.cell(a).unwrap_or(UNINIT);
+                    let ground = !before && !sess.saw_vars() && cell != UNINIT;
+                    let h1 = sess.machine().h();
+                    fresh.push(BaseArg { v: a.clone(), h0, bt0, cell, ground });
+                    self.boundary_stats.copied_cells += (h1 - h0) as u64;
+                }
+            }
+            self.boundary_stats.copied += fresh.len() as u64;
+            self.base_args.extend(fresh);
+            self.m.seal_base();
+            self.reset_query();
+        }
+        self.base_args.iter().take(args.len()).map(|b| b.cell).collect()
+    }
+
+    /// Run the predicate labelled `key` with arguments `args` (copied in by
+    /// `load_args`) and return the argument cells. `None`: no such label.
     pub fn start(&mut self, key: &str, args: &[Value]) -> Option<(bool, Vec<Cell>)> {
         let target = *self.labels.get(key)?;
-        self.m.reset_all();
-        self.reset_query();
-        let cells: Vec<Cell> = {
-            let mut s = self.m.import(ImportPolicy::ByName);
-            args.iter().map(|a| s.cell(a).unwrap_or(UNINIT)).collect()
-        };
-        self.m.seal_base();
-        self.reset_query();
+        let cells = self.load_args(args);
+        self.aux_mut().reset_query();
         for (i, &c) in cells.iter().enumerate() {
             if i < NREGS && c != UNINIT {
                 self.m.set_reg(i, c);
@@ -553,13 +732,53 @@ impl CellWam {
         Some((ok, cells))
     }
 
-    /// The shim's `call_pred`: run `pred` with `args` plus a fresh output
-    /// variable; the output copied out on success.
-    pub fn call(&mut self, pred: &str, args: &[Value], out_name: &str) -> Option<Option<Value>> {
-        let mut all: Vec<Value> = args.to_vec();
-        all.push(Value::Unbound(out_name.to_string().into()));
-        let (ok, cells) = self.start(pred, &all)?;
-        Some(if ok { Some(self.m.to_value(cells[cells.len() - 1])) } else { None })
+    /// `vm.call(pred, args)` with the output variable named `out_name`: run
+    /// `pred` with `args` plus a fresh output variable (a cell in the query
+    /// heap, not looked up by name); on success the output copied out as
+    /// the `Value` today's `deref_heap` gives. `None`: no such label;
+    /// `Some(None)`: the call failed.
+    pub fn call_with_out(&mut self, pred: &str, args: &[Value], out_name: &str) -> Option<Option<Value>> {
+        let target = *self.labels.get(pred)?;
+        let cells = self.load_args(args);
+        self.aux_mut().reset_query();
+        let out = self.m.new_var_named(VarName::parse(out_name));
+        self.out = out;
+        for (i, &c) in cells.iter().enumerate() {
+            if i < NREGS && c != UNINIT {
+                self.m.set_reg(i, c);
+            }
+        }
+        if cells.len() < NREGS {
+            self.m.set_reg(cells.len(), out);
+        }
+        self.m.cp = 0;
+        self.m.pc = target as u32;
+        let ok = self.run();
+        self.boundary_stats.calls += 1;
+        Some(if ok { Some(self.m.to_value(out)) } else { None })
+    }
+
+    /// `vm.call(pred, args)`: the first answer's output argument, `None` on
+    /// failure or for a missing label.
+    pub fn call(&mut self, pred: &str, args: &[Value]) -> Option<Value> {
+        self.call_with_out(pred, args, CALL_OUT_VAR).flatten()
+    }
+
+    /// The output variable of the last `call_with_out`, copied out now (after
+    /// `redo`, the next answer's).
+    pub fn out_value(&self) -> Value {
+        self.m.to_value(self.out)
+    }
+
+    /// The output of the last `call` as a detached term (no heap handle).
+    pub fn out_detached(&self) -> Detached {
+        self.m.export(&[self.out])
+    }
+
+    /// More answers of the last query: backtrack into its youngest choice
+    /// point and run on. `false` when there is none left.
+    pub fn redo(&mut self) -> bool {
+        self.thrown_ball.is_none() && self.backtrack() && self.run()
     }
 
     /// Copy a cell out as today's `deref_heap` would.
@@ -673,6 +892,9 @@ impl CellWam {
 
     /// Run until halt (pc 0), failure, or the step limit.
     pub fn run(&mut self) -> bool {
+        // A `WamState::run` inside (the coprocessor's nested runs) is never
+        // delegated back to a cell machine.
+        let _guard = InCells::enter();
         self.sync_code_cells();
         let mut code = Arc::clone(&self.code);
         let mut cc = Arc::clone(&self.cc);

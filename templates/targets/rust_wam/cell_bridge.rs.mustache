@@ -175,6 +175,25 @@ impl CellMachine {
         }
     }
 
+    /// The functor of a boundary symbol `f` with `n` arguments (`functor_of`
+    /// normalisation, `"pkg/2"` -> `pkg`), or `None` for a cons spelling;
+    /// through a small direct-mapped cache keyed by the symbol's id, kept
+    /// across queries (it holds no heap handle).
+    #[inline]
+    pub(crate) fn functor_cached(&mut self, f: &crate::value::Sym, n: usize) -> Option<FunctorId> {
+        let id = sym_atom(f);
+        let key = ((id as u64) << 21 | (n as u64 & 0x1f_ffff)) + 1;
+        let slot = ((id as usize).wrapping_mul(0x9E37) ^ n) & (FCACHE_SLOTS - 1);
+        let (k, val) = self.fcache[slot];
+        if k == key {
+            return if val == u64::MAX { None } else { Some(FunctorId::from_bits(val)) };
+        }
+        let name = functor_of(f.as_ref(), n);
+        let r = if n == 2 && is_cons_functor(name) { None } else { Some(FunctorId::new(intern_atom(name), n as u32)) };
+        self.fcache[slot] = (key, r.map_or(u64::MAX, |x| x.bits()));
+        r
+    }
+
     /// Register `i` copied out (`UNINIT` reads as `Value::Uninit`).
     pub fn reg_value(&self, i: usize) -> Value {
         let c = self.regs[i];
@@ -324,7 +343,75 @@ impl<'m> ImportSession<'m> {
     /// Import a `deref_heap`'d `Value`. Functor names are normalised exactly
     /// as `deref_heap` does (`functor_of`), and every cons spelling
     /// (`Value::List`, `"[|]"`, `"./2"`, ...) becomes a `LIS` cell.
+    ///
+    /// R3 (G0's boundary copier): iterative and block-reserving. Each
+    /// compound reserves its block once; its arguments are visited in the
+    /// same depth-first, left-to-right order as a recursive walk (so a
+    /// `Fresh` session numbers variables exactly as before, and blocks are
+    /// allocated in the same pre-order), from a work stack instead of the
+    /// Rust stack; functor symbols resolve through the machine's functor
+    /// cache.
     pub fn cell(&mut self, v: &Value) -> Result<Cell, BridgeError> {
+        match v {
+            Value::Str(..) | Value::List(_) => {}
+            _ => return self.leaf(v),
+        }
+        let mut root = UNINIT;
+        // (destination address, or u32::MAX for the root; the value)
+        let mut work: Vec<(u32, &Value)> = Vec::with_capacity(16);
+        work.push((u32::MAX, v));
+        while let Some((dest, x)) = work.pop() {
+            let c = match x {
+                Value::Str(f, args) => {
+                    let n = args.len();
+                    match self.m.functor_cached(f, n) {
+                        None => {
+                            // A cons spelled as a structure: `[|]`/2, `./2`.
+                            let a = self.m.alloc_block(2);
+                            work.push((a + 1, &args[1]));
+                            work.push((a, &args[0]));
+                            Cell::mk_lis_at(a)
+                        }
+                        Some(fid) => {
+                            let a = self.m.alloc_block(1 + n as u32);
+                            self.m.heap[a as usize] = Cell::mk_fun(fid);
+                            for i in (0..n).rev() {
+                                work.push((a + 1 + i as u32, &args[i]));
+                            }
+                            Cell::mk_str_at(a)
+                        }
+                    }
+                }
+                Value::List(items) => {
+                    if items.is_empty() {
+                        nil()
+                    } else {
+                        let n = items.len() as u32;
+                        let a = self.m.alloc_block(2 * n);
+                        for i in 0..n {
+                            let at = (a + 2 * i) as usize;
+                            self.m.heap[at + 1] = if i + 1 < n { Cell::mk_lis_at(a + 2 * (i + 1)) } else { nil() };
+                        }
+                        for i in (0..n as usize).rev() {
+                            work.push((a + 2 * i as u32, &items[i]));
+                        }
+                        Cell::mk_lis_at(a)
+                    }
+                }
+                _ => self.leaf(x)?,
+            };
+            if dest == u32::MAX {
+                root = c;
+            } else {
+                self.m.heap[dest as usize] = c;
+            }
+        }
+        Ok(root)
+    }
+
+    /// An atomic value or a variable.
+    #[inline]
+    fn leaf(&mut self, v: &Value) -> Result<Cell, BridgeError> {
         Ok(match v {
             Value::Atom(s) => Cell::mk_atom(sym_atom(s)),
             Value::Integer(n) => self.m.mk_int(*n),
@@ -334,41 +421,15 @@ impl<'m> ImportSession<'m> {
                 let n = VarName::parse(name.as_ref());
                 self.var_for(n, None)
             }
-            Value::Str(f, args) => {
-                let name = functor_of(f.as_ref(), args.len());
-                if args.len() == 2 && is_cons_functor(name) {
-                    let h = self.cell(&args[0])?;
-                    let t = self.cell(&args[1])?;
-                    self.m.mk_cons(h, t)
-                } else {
-                    let fid = FunctorId::new(intern_atom(name), args.len() as u32);
-                    let a = self.m.alloc_block(1 + args.len() as u32);
-                    self.m.heap[a as usize] = Cell::mk_fun(fid);
-                    for (i, x) in args.iter().enumerate() {
-                        let c = self.cell(x)?;
-                        self.m.heap[a as usize + 1 + i] = c;
-                    }
-                    Cell::mk_str_at(a)
-                }
-            }
-            Value::List(items) => {
-                if items.is_empty() {
-                    nil()
-                } else {
-                    let n = items.len() as u32;
-                    let a = self.m.alloc_block(2 * n);
-                    for (i, x) in items.iter().enumerate() {
-                        let c = self.cell(x)?;
-                        let at = a as usize + 2 * i;
-                        self.m.heap[at] = c;
-                        self.m.heap[at + 1] =
-                            if (i as u32) + 1 < n { Cell::mk_lis_at(a + 2 * (i as u32 + 1)) } else { nil() };
-                    }
-                    Cell::mk_lis_at(a)
-                }
-            }
+            Value::Str(..) | Value::List(_) => self.cell(v)?,
             Value::Ref(_) | Value::Uninit => return Err(BridgeError::NotATerm),
         })
+    }
+
+    /// Did this session create or alias any variable? (`vm.call` keeps an
+    /// argument in the reusable base segment only when it is ground.)
+    pub fn saw_vars(&self) -> bool {
+        !self.names.is_empty()
     }
 
     /// Import every root of a detached term, in order, through this session.

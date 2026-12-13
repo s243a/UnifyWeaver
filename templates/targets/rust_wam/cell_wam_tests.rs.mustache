@@ -114,7 +114,7 @@ fn on_values(key: &str) -> Option<String> {
 }
 
 fn on_cells(cw: &mut CellWam, key: &str) -> Option<String> {
-    let r = cw.call(key, &[], OUT).expect("label");
+    let r = cw.call_with_out(key, &[], OUT).expect("label");
     assert_eq!(cw.m.scope_depth(), 0, "{}: a scope is still open after the query", key);
     r.map(|v| v.to_string())
 }
@@ -175,6 +175,116 @@ fn variable_names_match_the_value_machine() {
         let mut cw = cell_machine();
         assert_eq!(on_cells(&mut cw, key), on_values(key), "{}", key);
     }
+}
+
+// ---------------------------------------------------------------------------
+// R3: the boundary (`vm.call`, base-segment reuse, delegated runs).
+// ---------------------------------------------------------------------------
+
+fn atoms(xs: &[&str]) -> Value {
+    Value::list(xs.iter().map(|x| Value::Atom(x.to_string().into())).collect())
+}
+
+#[test]
+fn vm_call_keeps_an_unchanged_ground_argument_in_the_base_segment() {
+    let mut cw = cell_machine();
+    let a = atoms(&["a", "b"]);
+    let r1 = cw.call("app/3", &[a.clone(), atoms(&["c"])]).map(|v| v.to_string());
+    assert_eq!(r1.as_deref(), Some("[a, b, c]"));
+    assert_eq!(cw.boundary_stats.reused, 0);
+    let (base1, _) = cw.m.base_marks();
+    // The same first argument (same spine): reused; the second is copied
+    // again above it.
+    let r2 = cw.call("app/3", &[a.clone(), atoms(&["d", "e"])]).map(|v| v.to_string());
+    assert_eq!(r2.as_deref(), Some("[a, b, d, e]"));
+    assert_eq!(cw.boundary_stats.reused, 1);
+    // An equal first argument built anew is reused too.
+    let r3 = cw.call("app/3", &[atoms(&["a", "b"]), atoms(&["d", "e"])]).map(|v| v.to_string());
+    assert_eq!(r3.as_deref(), Some("[a, b, d, e]"));
+    assert_eq!(cw.boundary_stats.reused, 3);
+    assert_eq!(cw.m.base_marks().0, base1 + 2, "both arguments stayed");
+    // A changed first argument: everything is copied again.
+    let r4 = cw.call("app/3", &[atoms(&["x"]), atoms(&["y"])]).map(|v| v.to_string());
+    assert_eq!(r4.as_deref(), Some("[x, y]"));
+    assert_eq!(cw.boundary_stats.reused, 3);
+    // A non-ground argument is never kept: its variable must be unbound
+    // again in the next call.
+    let open = Value::list(vec![Value::Unbound("Q".to_string().into())]);
+    let r5 = cw.call("app/3", &[open.clone(), atoms(&["z"])]).map(|v| v.to_string());
+    assert_eq!(r5.as_deref(), Some("[Q, z]"));
+    let r6 = cw.call("nrev/2", &[open.clone()]).map(|v| v.to_string());
+    assert_eq!(r6.as_deref(), Some("[Q]"));
+    assert_eq!(cw.boundary_stats.reused, 3);
+    // Failure and a missing label.
+    assert_eq!(cw.call("nrev/2", &[Value::Atom("q".to_string().into())]), None);
+    assert_eq!(cw.call("nope/9", &[]), None);
+    assert_eq!(cw.m.scope_depth(), 0);
+}
+
+#[test]
+fn vm_call_redo_gives_the_next_answers() {
+    let mut cw = cell_machine();
+    let mut got = Vec::new();
+    let mut ok = cw.call_with_out("col/1", &[], "C").expect("label").is_some();
+    while ok {
+        got.push(cw.out_value().to_string());
+        ok = cw.redo();
+    }
+    assert_eq!(got, vec!["red", "green", "blue"]);
+    // older/2 backtracks through bridged comparisons.
+    let mut pairs = Vec::new();
+    let mut ok = cw.call_with_out("older/2", &[Value::Atom("ann".to_string().into())], "B").expect("label").is_some();
+    while ok {
+        pairs.push(cw.out_value().to_string());
+        ok = cw.redo();
+    }
+    assert_eq!(pairs, vec!["bob"]);
+    assert_eq!(cw.m.scope_depth(), 0);
+}
+
+#[test]
+fn a_delegated_run_backtracks_into_its_cell_choice_points() {
+    // The R2b gap: after a run delegated to the cell machine, a driver that
+    // calls backtrack() then run() must get the next answers.
+    let answers = |delegate: bool| -> Vec<String> {
+        let mut vm = value_machine();
+        let target = *vm.labels.get("col/1").expect("label");
+        vm.reset_query();
+        vm.set_reg("A1", Value::Unbound("C".to_string().into()));
+        vm.cp = 0;
+        vm.pc = target;
+        let mut out = Vec::new();
+        let mut ok = if delegate { run_on_cells(&mut vm) } else { vm.run() };
+        while ok {
+            out.push(vm.deref_heap(&Value::Unbound("C".to_string().into())).to_string());
+            ok = vm.backtrack() && vm.run();
+        }
+        out
+    };
+    let want = answers(false);
+    assert_eq!(want, vec!["red", "green", "blue"]);
+    assert_eq!(answers(true), want);
+}
+
+#[test]
+fn a_delegated_run_with_a_bridged_redo_backtracks_too() {
+    // between/3 leaves bridged redo choice points on the cell machine.
+    let mut vm = value_machine();
+    let mut out = Vec::new();
+    vm.reset_query();
+    vm.set_reg("A1", Value::Unbound("X".to_string().into()));
+    vm.set_reg("A2", atoms(&["p", "q"]));
+    vm.cp = 0;
+    vm.pc = *vm.labels.get("mem/2").expect("label");
+    let mut ok = run_on_cells(&mut vm);
+    while ok {
+        out.push(vm.deref_heap(&Value::Unbound("X".to_string().into())).to_string());
+        ok = vm.backtrack() && vm.run();
+    }
+    assert_eq!(out, vec!["p", "q"]);
+    // reset_query drops the kept cell machine.
+    vm.reset_query();
+    assert!(!vm.backtrack());
 }
 
 fn test_program() -> (Vec<Instruction>, HashMap<String, usize>) {

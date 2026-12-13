@@ -4,7 +4,8 @@
 // main.rs -- EDGE of the Rust-WAM compiled uw-resolve P2 STORE adapter.
 //
 // WHAT IS IN HERE, exhaustively: conversion between JSON env/requests and WAM
-// `Value` terms, plus driving WamState::run for one entry predicate per query.
+// `Value` terms, plus driving the WAM (`CellWam::call_with_out`, or
+// `WamState::run` with UW_WAM_VALUE=1) for one entry predicate per query.
 // There is NO resolver logic and NO catalog: package/depends/conflicts/revdep/
 // provides facts come from the D43 indexed seek stores compiled into the crate
 // (register_indexed_seek_fact2). The machine-local environment stays a term.
@@ -32,6 +33,7 @@ use json::{parse, to_string, J};
 use std::io::{self, Read, Write};
 use std::time::Instant;
 use uw_resolve_wam_store::seek_fact_source::{fact_io_bytes, fact_io_reads, reset_fact_io};
+use uw_resolve_wam_store::state::cell_wam::CellWam;
 use uw_resolve_wam_store::state::WamState;
 use uw_resolve_wam_store::value::Value;
 use uw_resolve_wam_store::{setup_foreign_predicates, shared_wam_program};
@@ -479,7 +481,38 @@ fn audit_json(v: &Value) -> J {
 const OUT_VAR: &str = "_uw_shim_out";
 
 /// Run `pred` with `args` in A1.. and one fresh output variable appended.
-fn call_pred(vm: &mut WamState, pred: &str, args: Vec<Value>) -> Option<Value> {
+/// The machine the shim drives. R3: the heap-cell machine through its
+/// boundary (`CellWam::call_with_out`: the arguments copied into a base
+/// segment that is kept across queries while they are unchanged) is the
+/// default; `UW_WAM_VALUE=1` selects the `Value` machine (`WamState`) for A/B
+/// comparison while the rewrite branch lives.
+enum Vm {
+    Cells(CellWam),
+    Values(WamState),
+}
+
+impl Vm {
+    /// After a panic the cell machine may have lost its coprocessor.
+    fn usable(&self) -> bool {
+        match self {
+            Vm::Cells(cw) => cw.usable(),
+            Vm::Values(_) => true,
+        }
+    }
+}
+
+fn call_pred(vm: &mut Vm, pred: &str, args: Vec<Value>) -> Option<Value> {
+    let vm = match vm {
+        Vm::Cells(cw) => {
+            let out = cw.call_with_out(pred, &args, OUT_VAR)??;
+            // See below: an unbound output is a runtime defect, not an answer.
+            if out.is_unbound() {
+                panic!("uw_resolve_store shim: {} succeeded with {} unbound", pred, OUT_VAR);
+            }
+            return Some(out);
+        }
+        Vm::Values(vm) => vm,
+    };
     let target = *vm.labels.get(pred)?;
     vm.reset_query();
     for (i, a) in args.iter().enumerate() {
@@ -502,7 +535,7 @@ fn call_pred(vm: &mut WamState, pred: &str, args: Vec<Value>) -> Option<Value> {
     }
 }
 
-fn run_case(vm: &mut WamState, row: &J) -> J {
+fn run_case(vm: &mut Vm, row: &J) -> J {
     let empty = J::Null;
     let env = env_term(row);
     let query = row.get("query").map(|q| q.as_str()).unwrap_or("");
@@ -583,11 +616,15 @@ fn run_case(vm: &mut WamState, row: &J) -> J {
     }
 }
 
-fn new_vm() -> WamState {
+fn new_vm() -> Vm {
     let (code, labels) = shared_wam_program();
     let mut vm = WamState::new(code, labels);
     setup_foreign_predicates(&mut vm);
-    vm
+    if std::env::var_os("UW_WAM_VALUE").is_some() {
+        Vm::Values(vm)
+    } else {
+        Vm::Cells(CellWam::new(vm))
+    }
 }
 
 /// Order-independent JSON serialisation (object keys sorted, recursively), so
@@ -716,7 +753,12 @@ fn main() {
             run_case(&mut vm, &row)
         })) {
             Ok(r) => r,
-            Err(_) => J::obj(vec![("crash", J::s("shim panic (see stderr)"))]),
+            Err(_) => {
+                if !vm.usable() {
+                    vm = new_vm();
+                }
+                J::obj(vec![("crash", J::s("shim panic (see stderr)"))])
+            }
         };
         let mut fields: Vec<(String, J)> = vec![("id".to_string(), id.clone())];
         if let J::Obj(ref inner) = result {

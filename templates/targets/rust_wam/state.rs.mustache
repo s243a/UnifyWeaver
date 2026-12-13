@@ -3225,6 +3225,10 @@ pub struct WamState {
     /// backtracking), consumed by the nearest catch/3 whose catcher
     /// unifies. None = no exception in flight.
     pub thrown_ball: Option<Value>,
+    /// R3: a top-level run delegated to the heap-cell machine
+    /// (`UW_WAM_CELLS`), kept while it has choice points so that
+    /// `backtrack()` then `run()` gives the next answer. Never cloned.
+    pub(crate) cells_run: cell_wam::DelegatedRun,
 }
 
 /// T7 prerequisite: the WAM machine must be `Clone` (fork a machine per parallel
@@ -3358,6 +3362,7 @@ impl WamState {
             aggregate_acc: Vec::new(),
             aggregate_return_pc: 0,
             thrown_ball: None,
+            cells_run: Default::default(),
         }
     }
 
@@ -5194,6 +5199,7 @@ impl WamState {
         self.aggregate_acc.clear();
         self.aggregate_return_pc = 0;
         self.thrown_ball = None;
+        self.cells_run = Default::default();
     }
 
     /// R2b: prepare this machine for one bridged call from the heap-cell

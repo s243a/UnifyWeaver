@@ -1627,6 +1627,11 @@ compile_run_loop_to_rust(Code) :-
         // frame, choice point or trail entry yet) executes on the heap-cell
         // machine (state::cell_wam); nested runs, lowered code and the runs
         // of the cell machine\'s bridge coprocessor stay here. Off by default.
+        // R3: after `backtrack()` resumed a delegated run\'s choice point,
+        // this run continues on the cell machine.
+        if self.cells_run.resume_pending() {
+            return cell_wam::resume_delegated(self);
+        }
         if self.stack.is_empty() && self.choice_points.is_empty() && self.trail.is_empty()
             && cell_wam::delegate_top_level() {
             return cell_wam::run_on_cells(self);
@@ -1669,6 +1674,11 @@ compile_run_loop_to_rust(Code) :-
 compile_backtrack_to_rust(Code0) :-
     Code0 = '    /// Restore state from the top choice point without popping it.
     pub fn backtrack(&mut self) -> bool {
+        // R3: a delegated top-level run keeps its choice points on the cell
+        // machine; resume them there.
+        if self.cells_run.active() && self.choice_points.is_empty() {
+            return cell_wam::backtrack_delegated(self);
+        }
         self.backtrack_count += 1;
         // Never pop a choice point at or below the current backtracking floor:
         // those belong to a caller of a first-solution meta-call and must not

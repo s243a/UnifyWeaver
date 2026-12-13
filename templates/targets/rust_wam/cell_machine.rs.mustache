@@ -498,8 +498,16 @@ pub struct CellMachine {
     /// a float inside, today's answer is `false`.
     nan_seen: bool,
 
+    /// R3: the boundary's functor-symbol cache (`functor_cached`): symbol id
+    /// and arity -> `FunctorId` bits (`u64::MAX`: a cons spelling). Holds no
+    /// heap handle, so it survives every reset.
+    fcache: Box<[(u64, u64)]>,
+
     pub stats: Stats,
 }
+
+/// Slots of the boundary's functor cache (a power of two).
+pub const FCACHE_SLOTS: usize = 1024;
 
 impl CellMachine {
     pub fn new() -> CellMachine {
@@ -547,6 +555,7 @@ impl CellMachine {
             capture: None,
             bridge_h: 0,
             nan_seen,
+            fcache: vec![(0u64, 0u64); FCACHE_SLOTS].into_boxed_slice(),
             stats: Stats::default(),
         };
         m.derive();
@@ -1458,6 +1467,21 @@ impl CellMachine {
         self.derive();
     }
 
+    /// R3 (`vm.call` base-segment reuse): keep only `[0, h)` of the base
+    /// segment and `[0, bt)` of its boxes, then `reset_query`. `h` and `bt`
+    /// are marks taken at an earlier copy-in, at or below the current base.
+    pub fn truncate_base(&mut self, h: u32, bt: u32) {
+        pcheck!(h <= self.base && bt <= self.boxes_base, "truncate_base above the base segment");
+        self.base = h.min(self.base);
+        self.boxes_base = bt.min(self.boxes_base);
+        self.reset_query();
+    }
+
+    /// The base segment's extent: (heap cells, boxes).
+    pub fn base_marks(&self) -> (u32, u32) {
+        (self.base, self.boxes_base)
+    }
+
     /// Drop the base segment too (a new call's copy-in follows).
     pub fn reset_all(&mut self) {
         self.base = 0;
@@ -1505,6 +1529,7 @@ impl CellMachine {
             capture: None,
             bridge_h: self.bridge_h,
             nan_seen: self.nan_seen,
+            fcache: self.fcache.clone(),
             stats: self.stats.clone(),
         }
     }

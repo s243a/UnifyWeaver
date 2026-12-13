@@ -390,6 +390,10 @@ impl FunctorId {
     pub const fn bits(self) -> u64 {
         self.0
     }
+    #[inline]
+    pub const fn from_bits(bits: u64) -> FunctorId {
+        FunctorId(bits)
+    }
 }
 
 pub fn functor(name: &str, arity: u32) -> FunctorId {
