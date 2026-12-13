@@ -89,6 +89,18 @@ impl CellWam {
             "atom_length/2" | "string_length/2" => self.nb_atom_length(),
             "atom_codes/2" | "string_codes/2" => self.nb_atom_codes(),
             "atom_chars/2" | "string_chars/2" => self.nb_atom_chars(),
+            "functor/3" => self.nb_functor(),
+            "arg/3" => self.nb_arg(),
+            "=../2" => self.nb_univ(),
+            "copy_term/2" => {
+                let (t, out) = match (self.arg_reg(1), self.arg_reg(2)) {
+                    (Some(x), Some(y)) => (x, y),
+                    _ => return Some(false),
+                };
+                let c = self.m.copy_fresh(t);
+                let ok = self.m.unify(out, c);
+                Some(self.succeed_if(ok))
+            }
             _ => None,
         }
     }
@@ -1185,6 +1197,167 @@ impl CellWam {
         }
         let ok = self.m.unify(d1, Cell::atom(&text));
         Some(self.succeed_if(ok))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Term construction and inspection: functor/3, arg/3, =../2 (copy_term/2 is
+// `copy_fresh`, above).
+// ---------------------------------------------------------------------------
+
+impl CellWam {
+    /// A structure as today's bridge imports `Value::strv(name, args)`: the
+    /// name normalised by `functor_of`, a cons name at arity 2 a list cell.
+    fn mk_str_imported(&mut self, name: &str, args: &[Cell]) -> Cell {
+        let n = args.len();
+        let nm = functor_of(name, n);
+        if n == 2 && is_cons_functor(nm) {
+            self.m.mk_cons(args[0], args[1])
+        } else {
+            let f = FunctorId::new(intern_atom(nm), n as u32);
+            self.m.mk_str(f, args)
+        }
+    }
+
+    /// The name today's copy-out gives a compound's functor (deref'd `d`):
+    /// a structure's own name, `'.'` for a proper list, `'[|]/2'` for a
+    /// partial one (rebuilt as a `"[|]/2"` structure).
+    fn compound_name(&self, d: Cell) -> Option<(AtomId, u32)> {
+        match d.tag() {
+            Tag::Str => {
+                let f = self.m.read_fun(d.addr());
+                Some((f.name(), f.arity()))
+            }
+            Tag::Lis => {
+                if self.proper_spine(d) {
+                    Some((intern_atom("."), 2))
+                } else {
+                    Some((well_known().partial_cons_sym, 2))
+                }
+            }
+            _ => None,
+        }
+    }
+
+    /// `functor/3`: an unbound term is built from an atomic name (arity 0)
+    /// or an atom and a positive arity (fresh `_F` arguments); else the
+    /// term's name and arity.
+    fn nb_functor(&mut self) -> Option<bool> {
+        let (t, n, a) = match (self.arg_reg(1), self.arg_reg(2), self.arg_reg(3)) {
+            (Some(x), Some(y), Some(z)) => (x, y, z),
+            _ => return Some(false),
+        };
+        let td = self.m.deref(t);
+        if td.tag() == Tag::Ref {
+            let nd = self.m.deref(n);
+            let arity = match self.int_of(self.m.deref(a)) {
+                Some(k) if k >= 0 => k,
+                _ => return Some(false),
+            };
+            if arity > (1 << 24) {
+                return None;
+            }
+            let built = if arity == 0 {
+                match self.shape(nd) {
+                    Shape::Atom | Shape::Int | Shape::Float | Shape::Bool => nd,
+                    _ => return Some(false),
+                }
+            } else if nd.tag() == Tag::Atom {
+                let args: Vec<Cell> = (0..arity).map(|_| self.m.fresh_var(VarKind::F)).collect();
+                self.mk_str_imported(atom_text(nd.atom_id()), &args)
+            } else {
+                return Some(false);
+            };
+            let ok = self.m.unify(t, built);
+            return Some(self.succeed_if(ok));
+        }
+        let (name, arity) = match td.tag() {
+            Tag::Str | Tag::Lis => {
+                let (id, k) = self.compound_name(td)?;
+                (Cell::mk_atom(id), k as i64)
+            }
+            Tag::Atom | Tag::Int | Tag::Box => (td, 0),
+            _ => return Some(false),
+        };
+        let ac = self.m.mk_int(arity);
+        let ok = self.m.unify(n, name) && self.m.unify(a, ac);
+        Some(self.succeed_if(ok))
+    }
+
+    /// `arg/3`: argument N (>= 1) of a structure, or the head (1) or tail
+    /// (2) of a list. No enumeration.
+    fn nb_arg(&mut self) -> Option<bool> {
+        let (i, t, out) = match (self.arg_reg(1), self.arg_reg(2), self.arg_reg(3)) {
+            (Some(x), Some(y), Some(z)) => (x, y, z),
+            _ => return Some(false),
+        };
+        let n = match self.int_of(self.m.deref(i)) {
+            Some(k) if k >= 1 => k,
+            _ => return Some(false),
+        };
+        let td = self.m.deref(t);
+        let a = match td.tag() {
+            Tag::Str => {
+                let f = self.m.read_fun(td.addr());
+                if (n as u64) <= f.arity() as u64 {
+                    self.m.read(td.addr() + n as u32)
+                } else {
+                    return Some(false);
+                }
+            }
+            Tag::Lis if n == 1 => self.m.read(td.addr()),
+            Tag::Lis if n == 2 => self.m.read(td.addr() + 1),
+            _ => return Some(false),
+        };
+        let ok = self.m.unify(out, a);
+        Some(self.succeed_if(ok))
+    }
+
+    /// `=../2`: compose an unbound term from a non-empty proper list (an
+    /// atomic head alone, or an atom and arguments), or decompose a term.
+    fn nb_univ(&mut self) -> Option<bool> {
+        let (t, l) = match (self.arg_reg(1), self.arg_reg(2)) {
+            (Some(x), Some(y)) => (x, y),
+            _ => return Some(false),
+        };
+        let td = self.m.deref(t);
+        if td.tag() == Tag::Ref {
+            let items = match self.as_list(l) {
+                Some(v) if !v.is_empty() => v,
+                _ => return Some(false),
+            };
+            let head = items[0];
+            let built = if items.len() == 1 {
+                match self.shape(head) {
+                    Shape::Atom | Shape::Int | Shape::Float | Shape::Bool => head,
+                    _ => return Some(false),
+                }
+            } else if head.tag() == Tag::Atom {
+                let args: Vec<Cell> = items[1..].to_vec();
+                self.mk_str_imported(atom_text(head.atom_id()), &args)
+            } else {
+                return Some(false);
+            };
+            let ok = self.m.unify(t, built);
+            return Some(self.succeed_if(ok));
+        }
+        let parts: Vec<Cell> = match td.tag() {
+            Tag::Str => {
+                let f = self.m.read_fun(td.addr());
+                let mut v = vec![Cell::mk_atom(f.name())];
+                for k in 0..f.arity() {
+                    v.push(self.m.read(td.addr() + 1 + k));
+                }
+                v
+            }
+            Tag::Lis => {
+                let (id, _) = self.compound_name(td)?;
+                vec![Cell::mk_atom(id), self.m.read(td.addr()), self.m.read(td.addr() + 1)]
+            }
+            Tag::Atom | Tag::Int | Tag::Box => vec![td],
+            _ => return Some(false),
+        };
+        Some(self.unify_list_out(l, &parts))
     }
 }
 

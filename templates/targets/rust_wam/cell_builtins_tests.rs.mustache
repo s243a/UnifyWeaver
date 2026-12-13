@@ -575,65 +575,146 @@ fn text_builtins_match_the_bridged_builtin() {
 // truncation or a trail undo reaches its cells.
 // ---------------------------------------------------------------------------
 
-/// `=..` (still bridged) of A1 into a fresh A2, as text.
-fn univ_bridged(cw: &mut CellWam, t: Cell) -> String {
-    let out = cw.m.fresh_var(VarKind::V);
+/// `pairs_keys_values/3` (still bridged) of the pair list A1: its keys, as
+/// text.
+fn keys_bridged(cw: &mut CellWam, t: Cell) -> String {
+    let ks = cw.m.fresh_var(VarKind::V);
+    let vs = cw.m.fresh_var(VarKind::V);
     cw.m.set_reg(0, t);
-    cw.m.set_reg(1, out);
+    cw.m.set_reg(1, ks);
+    cw.m.set_reg(2, vs);
     cw.m.pc = 1;
-    assert!(cw.exec_builtin("=../2", 2, builtin_route::FULL));
-    cw.m.to_value(out).to_string()
+    assert!(cw.exec_builtin("pairs_keys_values/3", 3, builtin_route::FULL));
+    cw.m.to_value(ks).to_string()
+}
+
+fn pair_list(cw: &mut CellWam, k: Cell) -> Cell {
+    let minus = cw.m.functor_id(intern_atom("-"), 2);
+    let one = cw.m.mk_int(1);
+    let p = cw.m.mk_str(minus, &[k, one]);
+    cw.m.mk_list(&[p], nil())
 }
 
 #[test]
 fn the_export_memo_drops_an_entry_when_its_cells_are_truncated() {
     let mut cw = machine(true);
-    let calls0 = cw.bridge_stats.calls;
     let s = cw.m.open_scope(ScopePolicy::TRIAL);
-    let f = cw.m.functor_id(intern_atom("f"), 1);
-    let t1 = cw.m.mk_str(f, &[Cell::atom("a")]);
-    assert_eq!(univ_bridged(&mut cw, t1), "[f, a]");
+    let t1 = pair_list(&mut cw, Cell::atom("a"));
+    assert_eq!(keys_bridged(&mut cw, t1), "[a]");
     assert!(cw.export_memo.contains_key(&t1.addr()), "a ground argument is memoised");
     // The same term again: from the memo.
-    assert_eq!(univ_bridged(&mut cw, t1), "[f, a]");
+    assert_eq!(keys_bridged(&mut cw, t1), "[a]");
     cw.m.rewind_close(s);
     // A different term at the same address.
-    let g = cw.m.functor_id(intern_atom("g"), 1);
-    let t2 = cw.m.mk_str(g, &[Cell::atom("b")]);
+    let t2 = pair_list(&mut cw, Cell::atom("b"));
     assert_eq!(t2.addr(), t1.addr());
-    assert_eq!(univ_bridged(&mut cw, t2), "[g, b]");
-    assert!(cw.bridge_stats.calls > calls0);
+    assert_eq!(keys_bridged(&mut cw, t2), "[b]");
+    assert!(cw.bridge_stats.calls >= 3);
 }
 
 #[test]
 fn the_export_memo_drops_an_entry_when_a_binding_inside_is_undone() {
     let mut cw = machine(true);
     let v = cw.m.fresh_var(VarKind::V);
-    let f = cw.m.functor_id(intern_atom("f"), 1);
-    let t = cw.m.mk_str(f, &[v]);
+    let t = pair_list(&mut cw, v);
     let s = cw.m.open_scope(ScopePolicy::TRIAL);
     assert!(cw.m.unify(v, Cell::atom("a")));
-    assert_eq!(univ_bridged(&mut cw, t), "[f, a]");
+    assert_eq!(keys_bridged(&mut cw, t), "[a]");
     assert!(cw.export_memo.contains_key(&t.addr()));
     cw.m.rewind_close(s);
-    // The variable is unbound again: the term is f(_) and not memoised.
-    let shown = univ_bridged(&mut cw, t);
-    assert!(shown.starts_with("[f, _"), "{}", shown);
+    // The variable is unbound again: the keys are [_] and nothing is
+    // taken from the memo.
+    let shown = keys_bridged(&mut cw, t);
+    assert!(shown.starts_with("[_"), "{}", shown);
 }
 
 #[test]
 fn a_canonical_bridged_result_is_memoised_with_its_elements() {
     let mut cw = machine(true);
-    let f = cw.m.functor_id(intern_atom("f"), 2);
-    let a = cw.m.mk_str(f, &[Cell::atom("x"), Cell::atom("y")]);
-    let out = cw.m.fresh_var(VarKind::V);
-    cw.m.set_reg(0, a);
-    cw.m.set_reg(1, out);
+    let minus = cw.m.functor_id(intern_atom("-"), 2);
+    let g = cw.m.functor_id(intern_atom("g"), 1);
+    let one = cw.m.mk_int(1);
+    let k = cw.m.mk_str(g, &[Cell::atom("x")]);
+    let p = cw.m.mk_str(minus, &[k, one]);
+    let t = cw.m.mk_list(&[p], nil());
+    let ks = cw.m.fresh_var(VarKind::V);
+    let vs = cw.m.fresh_var(VarKind::V);
+    cw.m.set_reg(0, t);
+    cw.m.set_reg(1, ks);
+    cw.m.set_reg(2, vs);
     cw.m.pc = 1;
-    // `=..` builds [f, x, y] on the coprocessor; the imported list is
-    // canonical and ground.
-    assert!(cw.exec_builtin("=../2", 2, builtin_route::FULL));
-    let l = cw.m.deref(out);
-    assert!(cw.export_memo.contains_key(&l.addr()));
-    assert_eq!(cw.export_memo[&l.addr()].1.to_string(), "[f, x, y]");
+    // The keys list [g(x)] comes back from the coprocessor canonical and
+    // ground: it is memoised, and so is its element.
+    assert!(cw.exec_builtin("pairs_keys_values/3", 3, builtin_route::FULL));
+    let l = cw.m.deref(ks);
+    assert_eq!(cw.export_memo[&l.addr()].1.to_string(), "[g(x)]");
+    let e = cw.m.deref(cw.m.read(l.addr()));
+    assert_eq!(cw.export_memo[&e.addr()].1.to_string(), "g(x)");
+}
+
+#[test]
+fn functor_arg_univ_and_copy_term_match_the_bridged_builtin() {
+    let f2 = || st("f", vec![at("a"), ub("X")]);
+    let edge: Vec<(&str, Vec<Value>)> = vec![
+        ("functor/3", vec![f2(), ub("N"), ub("A")]),
+        ("functor/3", vec![at("a"), ub("N"), ub("A")]),
+        ("functor/3", vec![int(3), ub("N"), ub("A")]),
+        ("functor/3", vec![Value::Float(2.5), ub("N"), ub("A")]),
+        ("functor/3", vec![li(vec![at("a")]), ub("N"), ub("A")]),
+        ("functor/3", vec![partial(vec![at("a")], ub("T")), ub("N"), ub("A")]),
+        ("functor/3", vec![ub("T"), at("g"), int(3)]),
+        ("functor/3", vec![ub("T"), at("g"), int(0)]),
+        ("functor/3", vec![ub("T"), int(7), int(0)]),
+        ("functor/3", vec![ub("T"), at("."), int(2)]),
+        ("functor/3", vec![ub("T"), at("[|]"), int(2)]),
+        ("functor/3", vec![ub("T"), at("g"), int(-1)]),
+        ("functor/3", vec![ub("T"), ub("N"), int(2)]),
+        ("functor/3", vec![ub("T"), f2(), int(0)]),
+        ("functor/3", vec![f2(), at("f"), int(2)]),
+        ("functor/3", vec![f2(), at("g"), ub("A")]),
+        ("arg/3", vec![int(1), f2(), ub("E")]),
+        ("arg/3", vec![int(2), f2(), ub("E")]),
+        ("arg/3", vec![int(3), f2(), ub("E")]),
+        ("arg/3", vec![int(0), f2(), ub("E")]),
+        ("arg/3", vec![ub("N"), f2(), ub("E")]),
+        ("arg/3", vec![int(1), li(vec![at("a"), at("b")]), ub("E")]),
+        ("arg/3", vec![int(2), li(vec![at("a"), at("b")]), ub("E")]),
+        ("arg/3", vec![int(2), li(vec![at("a")]), ub("E")]),
+        ("arg/3", vec![int(2), partial(vec![at("a")], ub("T")), ub("E")]),
+        ("arg/3", vec![int(1), at("a"), ub("E")]),
+        ("=../2", vec![f2(), ub("L")]),
+        ("=../2", vec![at("a"), ub("L")]),
+        ("=../2", vec![int(4), ub("L")]),
+        ("=../2", vec![li(vec![at("a"), at("b")]), ub("L")]),
+        ("=../2", vec![partial(vec![at("a")], ub("T")), ub("L")]),
+        ("=../2", vec![ub("T"), li(vec![at("g"), int(1), ub("Y")])]),
+        ("=../2", vec![ub("T"), li(vec![at("g")])]),
+        ("=../2", vec![ub("T"), li(vec![int(5)])]),
+        ("=../2", vec![ub("T"), li(vec![at("."), int(1), at("[]")])]),
+        ("=../2", vec![ub("T"), li(vec![at("f/2"), int(1), int(2)])]),
+        ("=../2", vec![ub("T"), li(vec![int(1), int(2)])]),
+        ("=../2", vec![ub("T"), at("[]")]),
+        ("=../2", vec![ub("T"), ub("L")]),
+        ("=../2", vec![f2(), li(vec![at("f"), at("a"), at("b")])]),
+        ("copy_term/2", vec![st("f", vec![ub("X"), ub("Y"), ub("X")]), ub("C")]),
+        ("copy_term/2", vec![at("a"), ub("C")]),
+        ("copy_term/2", vec![li(vec![ub("X"), partial(vec![ub("Y")], ub("X"))]), ub("C")]),
+        ("copy_term/2", vec![st("f", vec![ub("X")]), st("f", vec![int(1)])]),
+    ];
+    for (op, args) in &edge {
+        assert!(check(op, args), "{} declined {:?}", op, args);
+    }
+    let mut g = Gen { seed: 0xf0c7_0007, vars: &VARS_A };
+    for i in 0..1200 {
+        let t = g.term(2);
+        g.vars = &VARS_B;
+        let args = match i % 4 {
+            0 => vec![t, if g.r(2) == 0 { ub("N") } else { g.atomic() }, if g.r(2) == 0 { ub("A") } else { int(g.r(4) as i64) }],
+            1 => vec![int(g.r(4) as i64), t, ub("E")],
+            2 => vec![if g.r(3) == 0 { ub("T") } else { t }, if g.r(2) == 0 { ub("L") } else { g.list(1) }],
+            _ => vec![t, if g.r(3) == 0 { g.term(1) } else { ub("C") }],
+        };
+        g.vars = &VARS_A;
+        check(["functor/3", "arg/3", "=../2", "copy_term/2"][i % 4], &args);
+    }
 }
