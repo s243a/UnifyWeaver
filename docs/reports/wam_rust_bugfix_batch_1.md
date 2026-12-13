@@ -429,7 +429,9 @@ fix is to initialise only template variables first seen in the aggregate;
 that changes the shared compiler's output for every WAM target, so it is left
 for a change that runs the other targets' suites. The harness pins the three
 programs as known divergences (`bb_known_divergence/3`;
-`known_divergences_still_present` fails once a fix lands).
+`known_divergences_still_present` fails once a fix lands). Fixed in D146
+(`wam_findall_bound_template_fix.md`): the three programs are now compared
+with SWI and the pins are gone.
 
 **Tests.** `xt_nested`, `xt_two`, `xt_deep`, `xt_list`, `xt_bag` (bag and
 set), `xt_setof` (setof and bagof), `xt_inner` (nested findall, both with

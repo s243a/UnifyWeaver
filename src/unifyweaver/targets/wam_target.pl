@@ -130,6 +130,7 @@ compile_wam_module(Predicates, Options, Code) :-
 %% compile_clauses_to_wam(+Pred, +Arity, +Clauses, +Options, -Code)
 compile_clauses_to_wam(Pred, Arity, Clauses, Options, Code) :-
     format(string(Label), "~w/~w:", [Pred, Arity]),
+    b_setval(wam_undone_scope_vars, []),
     (   option(inline_bagof_setof(true), Options)
     ->  b_setval(wam_inline_bagof_setof, true)
     ;   b_setval(wam_inline_bagof_setof, false)
@@ -2035,7 +2036,13 @@ compile_aggregate_all(Template, InnerGoal, Result, V0, Vf, Code) :-
         InitResultCode = ""
     ),
     % Compile the Value register (what gets collected per solution)
-    (   var(ValueVar)
+    (   var(ValueVar), template_var_live(ValueVar, V1, ValueReg)
+    ->  % ValueVar is already live here (a head argument, an earlier
+        % goal's binding): its register holds the outside binding, which
+        % the inner goal must respect (`X = a, findall(X, member(X,
+        % [a, b]), L)` gives [a]). Do not reinitialise it.
+        V2 = V1, InitValueCode = "", ConstructionCode = ""
+    ;   var(ValueVar)
     ->  % ValueVar is a Prolog variable — allocate a Y-register for it
         allocate_var(ValueVar, V1, V2, ValueReg),
         % Emit put_variable to actually create the Y-register in the env
@@ -2080,6 +2087,14 @@ compile_aggregate_all(Template, InnerGoal, Result, V0, Vf, Code) :-
     % pre_assign_permanent_vars call here — it would reassign variables
     % that already have Y-register slots from the outer pass.
     compile_inner_call_goals(GoalList, V2, Vf, InnerCode),
+    % Variables first seen in the inner goal are local to the aggregate:
+    % their registers are stale once it has finished (except the result
+    % and the bagof/setof witnesses, which it binds).
+    (   ( AggType == bagof ; AggType == setof )
+    ->  find_free_witnesses(ValueVar, InnerGoal, BoundAfter0)
+    ;   BoundAfter0 = []
+    ),
+    mark_undone_scope_vars(V2, Vf, [Result|BoundAfter0]),
     % For compound Templates, the construction code runs AFTER the
     % inner-goal call but BEFORE end_aggregate captures.
     (   ConstructionCode == ""
@@ -2226,12 +2241,59 @@ compile_compound_template(Template, V0, Vf, InitCode, ConstructionCode) :-
     construct_template(Template, 'A1', 0, _, V1, Vf, Lines),
     atomic_list_concat(Lines, '\n', ConstructionCode).
 
+%% template_var_live(+Var, +VarMap, -Reg) is semidet.
+%  Var already has a live register at this point of the clause: it was
+%  seen (head argument, earlier goal, enclosing aggregate's goal, earlier
+%  leaf of the same template) and not first seen in a scope that has
+%  since been undone (see mark_undone_scope_vars/3). An aggregate must not
+%  reinitialise such a template variable: it would lose its binding.
+template_var_live(Var, V, Reg) :-
+    get_var_reg(Var, V, Reg),
+    undone_scope_vars(Undone),
+    \+ memberchk_var(Var, Undone).
+
+%% undone_scope_vars(-Vars)
+%  Variables of the clause being compiled whose first occurrence was in a
+%  scope that is undone before the code after it runs (the goal of an
+%  aggregate, the condition of a negation): their registers are stale
+%  there, so an aggregate template still initialises them.
+undone_scope_vars(Vars) :-
+    catch(b_getval(wam_undone_scope_vars, Vars), _, Vars = []).
+
+%% mark_undone_scope_vars(+VBefore, +VAfter, +Keep)
+%  Record the variables first seen between VBefore and VAfter, except
+%  Keep, as undone-scope variables.
+mark_undone_scope_vars(vmap(B0, _), vmap(Bf, _), Keep) :-
+    new_seen_vars(Bf, B0, Keep, New),
+    (   New == []
+    ->  true
+    ;   undone_scope_vars(Old),
+        append(New, Old, All),
+        b_setval(wam_undone_scope_vars, All)
+    ).
+
+new_seen_vars([], _, _, []).
+new_seen_vars([E|Es], B0, Keep, Out) :-
+    (   E = b(V, _), var(V),
+        \+ ( member(b(W, _), B0), W == V ),
+        \+ memberchk_var(V, Keep)
+    ->  Out = [V|Rest]
+    ;   Out = Rest
+    ),
+    new_seen_vars(Es, B0, Keep, Rest).
+
 %% init_template_leaf_vars(+Template, +V0, -Vf, -Lines)
 %  Walks Template recursively and allocates a Y-register per variable
-%  leaf, emitting put_variable lines so each Y-reg starts as a fresh
-%  unbound cell on every aggregate iteration.
+%  leaf, emitting put_variable lines so each such Y-reg starts as a
+%  fresh unbound cell on every aggregate iteration. A leaf that is
+%  already live (template_var_live/3: a head argument, an earlier goal's
+%  binding, a repeated leaf) keeps its register and its binding:
+%  reinitialising it would collect a fresh variable instead.
 init_template_leaf_vars(T, V0, Vf, Lines) :-
-    (   var(T)
+    (   var(T), template_var_live(T, V0, _)
+    ->  Vf = V0,
+        Lines = []
+    ;   var(T)
     ->  allocate_var(T, V0, Vf, Reg),
         format(string(Line), "    put_variable ~w, ~w", [Reg, Reg]),
         Lines = [Line]
@@ -2405,6 +2467,12 @@ compile_if_then_else(CondGoal, ThenGoal, ElseGoal, V0, Vf, _HasEnv, Code) :-
         compile_inner_call_goals(CondGoals, V0a, V1, CondCode),
         set_cut_target(OldTarget)
     ),
+    % `(G -> fail ; true)` (inlined \+ G and forall/2): G never leaves
+    % bindings, so variables first seen in it are stale afterwards.
+    (   ThenGoal == fail
+    ->  mark_undone_scope_vars(V0a, V1, [])
+    ;   true
+    ),
     % Then and Else can each be themselves a nested if-then-else --
     % compile_ite_branch recurses on those forms. Else starts from
     % V0a since backtrack restores to before the condition (but the
@@ -2447,6 +2515,12 @@ compile_disjunction(LeftGoal, RightGoal, V0, Vf, _HasEnv, Code) :-
     flatten_conjunction(LeftGoal, LeftGoals),
     flatten_conjunction(RightGoal, RightGoals),
     compile_inner_call_goals(LeftGoals, V0, V1, LeftCode),
+    % `((G, !, fail) ; true)` (inlined \+ G): the left arm never leaves
+    % bindings, so variables first seen in it are stale afterwards.
+    (   last(LeftGoals, fail)
+    ->  mark_undone_scope_vars(V0, V1, [])
+    ;   true
+    ),
     compile_inner_call_goals(RightGoals, V0, V2, RightCode),
     (   V1 = V2 -> Vf = V1 ; Vf = V1 ),
     format(string(Code),
