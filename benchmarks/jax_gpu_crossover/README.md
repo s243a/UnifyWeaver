@@ -77,7 +77,7 @@ Running the harness:
 ## Headline: 1,048,575-node binary tree, 16,384 random pairs (ms per batch)
 Main sweep, 5 runs. NumPy-host reps here alternate with Python-host reps.
 
-| arm | host | GPU | JAX-CPU | SWI | GPU vs SWI | JAX-CPU vs SWI | predicted GPU vs SWI |
+| arm | host | GPU | JAX-CPU | SWI | GPU vs SWI | JAX-CPU vs SWI | pre-benchmark prediction, GPU vs SWI |
 |---|---|---:|---:|---:|---:|---:|---:|
 | integer | Python | 21.7 [21.0–23.3] | 19.6 | 29.9 | 1.4× | 1.5× | ~6× |
 | integer | NumPy | 4.17 [3.08–5.64] | 1.51 | 29.9 | 7.2× [5.3–9.7] | 19.8× | ~40× |
@@ -119,32 +119,34 @@ The headline, subtree and small configs were therefore rerun from 16k to 1M pair
 
 | case | integer | checked residues |
 |---|---|---|
-| small tree, 255 nodes (rerun) | never (up to 1M) | never |
+| small tree, 255 nodes (rerun) | none ≤1M | none ≤1M |
 | headline 1M binary, random (rerun) | 131k–262k. At 1M, GPU 18 ms vs CPU 36 ms (2×) | wins at 131k and 262k, loses at 524k (GPU compute jumps 3.9 → 22 ms), wins narrowly at 1M (54 vs 56 ms) |
 | 1M binary, same-subtree pairs (rerun) | 65k–131k. At 1M, 17 vs 33 ms | wins at 131k–262k, loses at 524k and 1M |
 | 1M, k=4 | 524k–1M | 65k–131k |
-| 1M, k=16 | 524k–1M | no stable win |
-| 1M, k=1024 | never | 524k–1M (not monotone) |
+| 1M, k=16 | 524k–1M | none ≤1M |
+| 1M, k=1024 | none ≤1M | 524k–1M (not monotone) |
 | depth 7, 960,800 nodes | 524k–1M | 131k–262k |
-| depth 7, 21,845 and 335,923 nodes | never | never |
+| depth 7, 21,845 and 335,923 nodes | none ≤1M | none ≤1M |
 | broom, depth 499 | 4,096–6,144 | 4,096–6,144 |
+
+"none ≤1M": no sustained GPU win through the largest tested batch (1,048,576 pairs).
 
 - **Broom:** this is the one case with a large GPU margin. At 131,072 pairs, GPU compute is 2.7 ms against 71 ms on CPU (26×), and end-to-end with NumPy host code it is 7.2 ms against 73 ms.
 - **Checked arm, end-to-end with NumPy host:** decode costs about 0.3 µs per pair and dominates at large batches, so the two devices stay within about 5% of each other.
 
-## Against the cost model
-These pairings are as quoted; it isn't known which pairing each prediction meant.
+## Against the pre-benchmark predictions
+These are the predictions made before the run, as quoted; it isn't known which pairing each one meant. The fitted model is in "Cost-model fit" below.
 
 - **~1,200 pairs on the small tree:**
   - Integer + NumPy host vs SWI: 512–768.
   - Integer + Python host vs SWI: 16k–25k.
   - Checked vs SWI: ≤256.
-  - Any arm vs JAX-CPU: never.
+  - Any arm vs JAX-CPU: no sustained win through the largest tested batch (1M pairs).
 - **~330–540 pairs on million-node trees:**
   - Integer + NumPy host vs SWI: 384–512 (512–768 at k=1024). This is the only pairing inside the predicted range.
   - Integer + Python host vs SWI: 2k–6k.
   - Checked vs SWI: ≤256.
-  - Vs JAX-CPU: 65k–1M or never.
+  - Vs JAX-CPU: 65k–1M, or no sustained win through the largest tested batch.
 - **~6× over SWI at the headline with Python host code:** measured 1.4× (integer) and 3.6× (checked).
 - **~40× over SWI with NumPy host code:**
   - Main sweep: 7.2× (integer) and 66× (checked).
@@ -154,9 +156,12 @@ These pairings are as quoted; it isn't known which pairing each prediction meant
 ## Cost-model fit
 [`docs/proposals/GPU_TREE_DISTANCE_COST_MODEL.md`](../../docs/proposals/GPU_TREE_DISTANCE_COST_MODEL.md)
 states a cost model for SWI and for JAX on either device, fits its constants to these summaries, and
-compares predicted with measured crossovers. Against SWI every prediction lands within about 1.5× of the
-measured bracket. Against JAX on the CPU it predicts "never" where the GPU never won and is within
-about 2× where the margin is real, but misses where the per-pair saving is close to zero.
+compares the model's crossovers with the measured ones. It is an **in-sample fit for this machine**: the
+constants are fitted on the same workloads they are scored against, so it describes these measurements
+and is not a validated placement rule. Against SWI every model value lands within about 1.5× of the
+measured bracket. Against JAX on the CPU it gives no crossover where the GPU had no sustained win through
+the largest tested batch, and is within about 2× where the margin is real, but misses where the per-pair
+saving is close to zero.
 
 `python3 code/fit_cost_model.py . <out_dir>` reproduces `model.json`, `fit_table.md` and the figures from
 `summary.md` and `summary_large_rerun.md` alone (NumPy and matplotlib).
@@ -170,6 +175,6 @@ about 2× where the margin is real, but misses where the per-pair saving is clos
 **Against JAX-CPU: only at large batches on large trees, or on deep trees.**
 - On a million-node tree the GPU pulls ahead on device stages at about **65k–262k pairs**, depending on shape and pair locality. At 1M pairs the integer arm is about 2× faster.
   - The checked arm is not monotone: the GPU loses again at 524k.
-- On trees of ≤335k nodes and depth 7, and on the 255-node tree, it never wins up to 1M pairs.
+- On trees of ≤335k nodes and depth 7, and on the 255-node tree, it has no sustained win through the largest tested batch (1M pairs).
 - On the depth-499 broom it wins from **~4–6k pairs** and reaches 26× on compute (10× end-to-end) at 131k.
 - With the PR's Python readout, host decode dominates and the choice of device makes no measurable difference at any size.
