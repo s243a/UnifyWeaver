@@ -58,22 +58,34 @@ test(shared_switch_key_reaches_second_clause) :-
         ( nl(Out), write(Out, DriverIR) ),
         close(Out)),
     directory_file_path(Dir, 'switch_dispatch_bin', BinPath),
-    format(atom(Cmd), 'clang -w ~w -o ~w -lm 2>&1 && ~w',
-        [LLPath, BinPath, BinPath]),
-    process_create(path(sh), ['-c', Cmd],
-                   [stdout(pipe(Stdout)), stderr(std), process(Pid)]),
-    read_string(Stdout, _, OutStr),
-    close(Stdout),
-    process_wait(Pid, Status),
-    ( Status == exit(0)
-    -> true
-    ;  format(user_error, "~n[wam llvm switch dispatch output]~n~w~n",
-              [OutStr]),
-       throw(wam_llvm_switch_dispatch_failed(Status))
+    % Separate arguments, no shell: a temp path with spaces stays intact.
+    run_captured(path(clang), ['-w', LLPath, '-o', BinPath, '-lm'],
+                 BuildStatus, BuildOut),
+    (   BuildStatus == exit(0)
+    ->  true
+    ;   format(user_error, "~n[wam llvm switch dispatch clang]~n~w~n",
+               [BuildOut]),
+        throw(wam_llvm_switch_dispatch_build_failed(BuildStatus))
+    ),
+    run_captured(BinPath, [], Status, OutStr),
+    (   Status == exit(0)
+    ->  true
+    ;   format(user_error, "~n[wam llvm switch dispatch output]~n~w~n",
+               [OutStr]),
+        throw(wam_llvm_switch_dispatch_failed(Status))
     ),
     !.
 
 :- end_tests(wam_llvm_switch_dispatch).
+
+%% run_captured(+Exe, +Args, -Status, -Output)
+%  Run Exe with Args (stdout and stderr captured together).
+run_captured(Exe, Args, Status, Output) :-
+    process_create(Exe, Args,
+                   [stdout(pipe(Out)), stderr(pipe(Out)), process(Pid)]),
+    read_string(Out, _, Output),
+    close(Out),
+    process_wait(Pid, Status).
 
 switch_dispatch_driver_ir(InstrCount, LabelCount, DriverIR) :-
     format(atom(DriverIR),
