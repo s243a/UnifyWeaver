@@ -36,6 +36,7 @@ swipl -q -g run_tests -t halt tests/test_declarative_number_codec.pl
 
 ```bash
 python3 -m unittest tests/test_declarative_number_codec_demo.py
+python3 -m unittest tests/test_declarative_number_codec_parity.py
 ```
 
 These need `swipl` and `numpy`. Torch isn't needed: the codec isn't
@@ -86,6 +87,15 @@ Python test runs this.
   - the stable test handles 1.5e308;
   - a scaled code of 1.5e308 decodes.
 - **The generator:** it writes the resolved constants and 1,000 table rows, and it reads the pinned layout rather than assuming 17.
+
+`tests/test_declarative_number_codec_parity.py` checks the generated
+decoder against SWI's `dnc_decode/4` on three edge cases: malformed pairs
+(three coordinates, string or boolean coordinates) are refused as
+`not_finite`; rational policy values such as `snap_margin(1r8)` are written
+as the float SWI uses for them and decode identically, including `1r3`,
+which no float represents exactly; and a one-value grid with one component
+round-trips. A policy value Python can't spell as a literal, such as an
+infinite `min_radius`, is rejected when the codec is generated.
 
 ## What this slice doesn't do
 

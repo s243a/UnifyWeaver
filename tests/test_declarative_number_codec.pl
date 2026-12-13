@@ -154,6 +154,16 @@ test(inside_the_bin_snaps) :-
     A is 2 * pi * (5 + 0.3) / 7, C is cos(A), S is sin(A),
     dnc_decode(tspec, dist, [C-S | T], value(5)).
 
+% Malformed pairs: a pair is exactly two numbers, C-S.
+test(three_coordinate_pair) :-
+    five_tail(T),
+    dnc_decode(tspec, dist, [[1.0, 0.0, 123] | T], refused(not_finite(7))).
+
+test(string_coordinates) :-
+    five_tail(T),
+    dnc_decode(tspec, dist, ["1.0"-"0.0" | T], refused(not_finite(7))),
+    dnc_decode(tspec, dist, ["1.0"-0.0 | T], refused(not_finite(7))).
+
 :- end_tests(dnc_codec).
 
 % dot's note on #4456: the radius check must not square the components.
@@ -190,5 +200,46 @@ test(generated_reads_the_pinned_layout, [cleanup(base_spec)]) :-
     pin(residue([7, 11, 13], [16])),
     dnc_generate_python(tspec, dist, Code),
     once(sub_string(Code, _, _, _, "CHECK_MODULI = (16,)")).
+
+policy(Policy) :-
+    retractall(tspec:decode_policy(_, _)),
+    assertz(tspec:decode_policy(dist, Policy)).
+
+% Rationals are written as the float SWI uses for them, never as 1r8.
+test(rational_policy_written_as_python_floats, [cleanup(base_spec)]) :-
+    policy([snap_margin(1r8), min_radius(1r2)]),
+    dnc_generate_python(tspec, dist, Code),
+    once(sub_string(Code, _, _, _, "SNAP_MARGIN = 0.125\n")),
+    once(sub_string(Code, _, _, _, "MIN_RADIUS = 0.5\n")),
+    \+ sub_string(Code, _, _, _, "1r").
+
+test(rational_policy_decodes_like_its_float, [cleanup(base_spec)]) :-
+    dnc_encode(tspec, dist, 5, [C0-S0 | T]),
+    C is C0 * 0.5, S is S0 * 0.5,
+    policy([snap_margin(1r8), min_radius(1r2)]),
+    dnc_decode(tspec, dist, [C-S | T], value(5)).
+
+% SWI accepts an infinite min_radius (every code refused); Python cannot
+% spell it as a literal, so generation rejects it up front.
+test(non_finite_policy_value_rejected,
+     [error(domain_error(python_finite_number, _)), cleanup(base_spec)]) :-
+    R is inf,
+    policy([snap_margin(0.125), min_radius(R)]),
+    dnc_generate_python(tspec, dist, _).
+
+% One component: the table row is a one-element tuple.
+test(one_component_layout, [cleanup(base_spec)]) :-
+    retractall(tspec:number_class(_, _)),
+    retractall(tspec:number_repr(_, _)),
+    assertz(tspec:number_class(dist, grid(4, 4))),
+    assertz(tspec:number_repr(dist, phase([layout(residue), moduli([3]),
+                                           check_moduli(0), overflow(trap)]))),
+    pin(residue([3], [])),
+    dnc_encode(tspec, dist, 4, Pairs),
+    dnc_decode(tspec, dist, Pairs, value(4)),
+    dnc_generate_python(tspec, dist, Code),
+    once(sub_string(Code, _, _, _, "MODULI = (3,)")),
+    once(sub_string(Code, _, _, _, "CHECK_MODULI = ()")),
+    once(sub_string(Code, _, _, _, "\n    ((1.0, 0.0),),\n")).
 
 :- end_tests(dnc_generated).
