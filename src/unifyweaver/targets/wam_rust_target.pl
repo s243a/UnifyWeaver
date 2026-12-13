@@ -9977,6 +9977,10 @@ write_wam_rust_project(Predicates, Options, ProjectDir) :-
     directory_file_path(SrcDir, 'state.rs', StatePath),
     write_file(StatePath, StateCode),
 
+    % R2a (heap-cell rewrite): the cell core (cell.rs), built alongside the
+    % Value runtime and called only by tests.
+    write_rust_cell_core_files(SrcDir, Date),
+
     % Write par_aggregate.rs (T7 parallel-aggregate runtime) from template file
     read_template_file('templates/targets/rust_wam/par_aggregate.rs.mustache', ParAggTemplate),
     render_template(ParAggTemplate, [date=Date], ParAggCode),
@@ -10010,7 +10014,7 @@ write_wam_rust_project(Predicates, Options, ProjectDir) :-
     % lib template emits). state.rs references crate::seek_fact_source, so the
     % declaration must be present in every crate.
     format(string(FullPredicatesCode),
-        "pub mod seek_fact_source;\n\n~w\n\n~w",
+        "pub mod seek_fact_source;\npub mod cell;\n\n~w\n\n~w",
         [SetupForeignCode, PredicatesCode]),
     render_named_template(rust_wam_lib,
         [module_name=ModuleName, date=Date, predicates_code=FullPredicatesCode,
@@ -10041,6 +10045,19 @@ write_wam_rust_project(Predicates, Options, ProjectDir) :-
 
     format('WAM Rust project created at: ~w~n', [ProjectDir]),
     format('  Predicates compiled: ~w~n', [ProjectPredicates]).
+
+%% write_rust_cell_core_files(+SrcDir, +Date)
+%  Emit the heap-cell core (R2a of the heap-cell rewrite design): `cell.rs`
+%  (declared in lib.rs).
+write_rust_cell_core_files(SrcDir, Date) :-
+    Files = [cell-'cell.rs'],
+    forall(member(Base-Out, Files),
+           (   format(atom(TPath), 'templates/targets/rust_wam/~w.rs.mustache', [Base]),
+               read_template_file(TPath, T),
+               render_template(T, [date=Date], Code),
+               directory_file_path(SrcDir, Out, OutPath),
+               write_file(OutPath, Code)
+           )).
 
 %% rust_project_predicates(+UserPreds, +Mode, -ProjectPreds)
 %  In `compiled` mode, append the portable parser plus the target-agnostic
