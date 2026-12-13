@@ -2992,8 +2992,12 @@ step !_ctx s (Arg n tReg aReg) | n >= 1 =
                       , wsTrail = TrailEntry vid (IM.lookup vid (wsBindings s)) : wsTrail s
                       , wsTrailLen = wsTrailLen s + 1
                       })
-            Just a | a == elem -> Just (s { wsPC = wsPC s + 1 })
-            _ -> Nothing
+            -- Bound (or partly bound) result: unify, not ==, so
+            -- arg(1, f(b), A) with A = g(X) style terms and shared
+            -- unbound cells behave like SWI.
+            Just a -> case unifyTerms a elem s of
+              Just s2 -> Just (s2 { wsPC = wsPC s + 1 })
+              Nothing -> Nothing
     Nothing -> Nothing
 step !_ctx _ (Arg _ _ _) = Nothing
 
@@ -3645,8 +3649,16 @@ stepST _ regs !pw (Arg n tReg aReg) | n >= 1 = do
                            , pwTrail = TrailEntry vid (IM.lookup vid (pwBindings pw)) : pwTrail pw
                            , pwTrailLen = pwTrailLen pw + 1
                            }
-        _ | aVal == el -> return $ Just pw { pwPC = pwPC pw + 1 }
-        _ -> return Nothing
+        -- Bound (or partly bound) result: unify through the pure
+        -- state, as UnifyValue does, instead of comparing with ==.
+        _ -> do
+          regMap <- freezeRegsToIntMap regs
+          let ws = pureToWamState pw regMap
+          case unifyTerms aVal el ws of
+            Just ws2 -> do
+              forM_ (IM.toList (wsRegs ws2)) $ \\(k, val) -> writeArray regs k val
+              return (Just (wamStateToPure (ws2 { wsPC = wsPC ws + 1 })))
+            Nothing -> return Nothing
 
 stepST _ _ _ (Arg _ _ _) = return Nothing
 
