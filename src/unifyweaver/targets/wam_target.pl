@@ -1944,11 +1944,17 @@ compile_goals([Goal|Rest], V0, HasEnv, Vf, Code) :-
             %% generic builtin-with-env handling below, which emits
             %% PutCode + BuiltinCall + Deallocate + Proceed in the
             %% right order.
+            %%
+            %% These lowerings are inline instructions, not calls: their
+            %% operands (arg/3's term and result, =../2's name, the
+            %% member list) can be Y registers. So `deallocate` goes
+            %% just before the final proceed/execute, never before the
+            %% body (`deallocate; arg 1, Y1, Y2` read a popped frame).
             is_term_construction_goal(Goal),
             HasEnv == yes,
             term_construction_uses_special_lowering(Goal)
         ->  compile_goal_execute(Goal, V0, Vf, ExecCode),
-            format(string(Code), "    deallocate~n~w", [ExecCode])
+            deallocate_before_transfer(ExecCode, Code)
         ;   is_term_construction_goal(Goal),
             term_construction_uses_special_lowering(Goal)
         ->  compile_goal_execute(Goal, V0, Vf, Code)
@@ -1959,7 +1965,7 @@ compile_goals([Goal|Rest], V0, HasEnv, Vf, Code) :-
             goal_has_visited_set_arg(Goal),
             HasEnv == yes
         ->  compile_goal_execute(Goal, V0, Vf, ExecCode),
-            format(string(Code), "    deallocate~n~w", [ExecCode])
+            deallocate_before_transfer(ExecCode, Code)
         ;   goal_has_visited_set_arg(Goal)
         ->  compile_goal_execute(Goal, V0, Vf, Code)
         ;   HasEnv == yes
@@ -4005,6 +4011,27 @@ goal_has_visited_set_arg(Goal) :-
     length(Args, Arity),
     is_visited_set_arg(Pred/Arity, _).
 
+%% deallocate_before_transfer(+ExecCode, -Code)
+%
+%  Code is ExecCode, the tail-call form of a goal, with `deallocate`
+%  inserted just before its final `proceed` or `execute`. Every
+%  instruction before that point may read Y registers, so the frame has
+%  to stay live until the transfer. A body that ends in anything else
+%  keeps the old placement (deallocate first).
+deallocate_before_transfer(ExecCode, Code) :-
+    split_string(ExecCode, "\n", "", Lines0),
+    exclude(==(""), Lines0, Lines),
+    (   append(Body, [Last], Lines),
+        split_string(Last, "", " \t", [Trimmed]),
+        (   Trimmed == "proceed"
+        ;   sub_string(Trimmed, 0, _, _, "execute ")
+        )
+    ->  append(Body, ["    deallocate", Last], Out),
+        atomic_list_concat(Out, '\n', CodeAtom),
+        atom_string(CodeAtom, Code)
+    ;   format(string(Code), "    deallocate~n~w", [ExecCode])
+    ).
+
 %% emit_arg_lowering(+N, +T, +A, +V0, -Vf, -Code)
 %
 %  Emits a single `arg N TReg AReg` WAM instruction. Allocates X
@@ -4020,17 +4047,24 @@ emit_arg_lowering(N, T, A, V0, Vf, Code) :-
         bind_var(T, TReg, V_temp1, V1),
         format(string(TPrefix), "    put_variable ~w, A1", [TReg])
     ),
-    %% AReg: allocate if not present.
+    %% AReg: allocate if not present. A fresh register is initialised
+    %% with put_variable before `arg` reads it: runtimes unify Dest
+    %% with the selected argument, and a register this clause never
+    %% wrote can still hold a value left by an earlier call (an `a`
+    %% left in X5 made `arg(1, f(b), A), A == b` fail). A1 is scratch
+    %% here: head arguments have already been moved out of the A
+    %% registers, and the generic arg/3 path writes A1..A3 the same way.
     (   get_var_reg(A, V1, AReg)
-    ->  Vf = V1
+    ->  Vf = V1,
+        APrefix = ""
     ;   next_x_reg(V1, AReg, V_temp2),
-        bind_var(A, AReg, V_temp2, Vf)
+        bind_var(A, AReg, V_temp2, Vf),
+        format(string(APrefix), "    put_variable ~w, A1", [AReg])
     ),
     format(string(ArgCode), "    arg ~w, ~w, ~w", [N, TReg, AReg]),
-    (   TPrefix == ""
-    ->  Code = ArgCode
-    ;   format(string(Code), "~w~n~w", [TPrefix, ArgCode])
-    ).
+    exclude(==(""), [TPrefix, APrefix, ArgCode], Lines),
+    atomic_list_concat(Lines, '\n', CodeAtom),
+    atom_string(CodeAtom, Code).
 
 %% parse_univ_list_pattern(+List, -NameVar, -FixedArgs)
 %

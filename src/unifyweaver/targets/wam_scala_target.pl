@@ -426,11 +426,15 @@ wam_parts_to_scala(["end_aggregate", TemplateReg], Lit) :-
     reg_to_int(TemplateReg, TIdx),
     format(string(Lit), 'EndAggregate(~w)', [TIdx]).
 
-% --- Fallback ---
-wam_parts_to_scala(Parts, Lit) :-
-    atomic_list_concat(Parts, ' ', Text),
-    scala_string_literal(Text, TextLit),
-    format(string(Lit), 'Raw(~w)', [TextLit]).
+% Fallback. An unrecognized opcode used to become Raw(text). The
+% runtime answers Raw by failing the current clause, so a missing
+% instruction looked like a wrong answer: arg_share's
+% `arg 1, Y1, X5` became Raw("arg 1 Y1 X5") and the query was false.
+% Throw instead. The first token is the opcode;
+% ct_xfail's build_error(unsupported_instruction(Op)) matches it.
+wam_parts_to_scala(Parts, _) :-
+    format(user_error, '  WAM-Scala: unrecognized instruction: ~w~n', [Parts]),
+    throw(error(unsupported_instruction_tokens(Parts), wam_parts_to_scala/2)).
 
 %% parse_switch_cases(+Tokens, -CaseLiterals)
 %  Parses switch_on_constant case list into SwitchCase constructor calls.

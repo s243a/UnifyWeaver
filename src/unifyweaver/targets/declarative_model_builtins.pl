@@ -17,6 +17,7 @@
 
 :- use_module(library(apply)).
 :- use_module(library(lists)).
+:- use_module(library(yall)).   % lambdas name their free variables: {X}/[..]>>..
 
 %% cosine(+A, +B, -C) is det.
 cosine(A, B, C) :-
@@ -34,5 +35,5 @@ clip_log(S, L) :-
 %% logsumexp(+Xs, -Z) is det.
 logsumexp(Xs, Z) :-
     max_list(Xs, M),
-    foldl([X, A0, A]>>(A is A0 + exp(X - M)), Xs, 0.0, S),
+    foldl({M}/[X, A0, A]>>(A is A0 + exp(X - M)), Xs, 0.0, S),
     Z is M + log(S).

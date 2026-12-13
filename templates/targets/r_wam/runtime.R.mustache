@@ -189,6 +189,9 @@ Allocate       <- function()           list(op = "Allocate")
 Deallocate     <- function()           list(op = "Deallocate")
 
 TryMeElse      <- function(label)      list(op = "TryMeElse",     label = label)
+Try            <- function(label)      list(op = "Try",           label = label)
+Retry          <- function(label)      list(op = "Retry",         label = label)
+Trust          <- function(label)      list(op = "Trust",         label = label)
 # Soft variant: same shape as TryMeElse, but the CP it pushes is
 # tagged kind="ite" so CutIte can locate this construct's CP
 # (and truncate state$cps back to its pre-push depth) regardless
@@ -1555,6 +1558,42 @@ WamRuntime$step <- function(program, state, instr) {
       n <- length(state$cps)
       if (n > 0L) state$cps <- state$cps[-n]
       state$pc <- state$pc + 1L; TRUE
+    },
+    # try/retry/trust L: the multi-clause dispatch block a
+    # switch_on_constant key jumps to when several clauses share that
+    # key. Mirror images of TryMeElse/RetryMeElse/TrustMe: the choice
+    # point resumes at the NEXT instruction of the block, and control
+    # jumps to the clause body L. They used to fall through to Raw,
+    # which stopped, so only the first clause for the key was tried.
+    "Try" = {
+      tgt <- program$labels[[instr$label]]
+      if (is.null(tgt)) return(FALSE)
+      cp <- list(
+        next_pc       = state$pc + 1L,
+        regs          = state$regs2,
+        cp            = state$cp,
+        trail_len     = length(state$trail),
+        var_counter   = state$var_counter,
+        call_barrier  = state$pending_call_barrier,
+        stack_len     = length(state$stack),
+        env_stack     = state$stack
+      )
+      state$cps <- c(state$cps, list(cp))
+      state$pc <- as.integer(tgt); TRUE
+    },
+    "Retry" = {
+      tgt <- program$labels[[instr$label]]
+      if (is.null(tgt)) return(FALSE)
+      n <- length(state$cps)
+      if (n > 0L) state$cps[[n]]$next_pc <- state$pc + 1L
+      state$pc <- as.integer(tgt); TRUE
+    },
+    "Trust" = {
+      tgt <- program$labels[[instr$label]]
+      if (is.null(tgt)) return(FALSE)
+      n <- length(state$cps)
+      if (n > 0L) state$cps <- state$cps[-n]
+      state$pc <- as.integer(tgt); TRUE
     },
     "Jump" = {
       tgt <- program$labels[[instr$label]]

@@ -1396,7 +1396,8 @@ wam_parts_to_instr(["switch_on_structure"|Rest], Result) :- !,
 wam_parts_to_instr(["switch_on_term"|_],
                    multi([switch_on_term_hdr(0, 0, 0)])) :- !.
 %% First-argument-indexing variants that previously fell through to the
-%% `allocate` catch-all below. That was a CORRECTNESS bug, not just a
+%% unrecognized-instruction catch-all below (it used to emit `allocate`;
+%% it now throws). That was a CORRECTNESS bug, not just a
 %% missed optimization: `allocate` pushes an env frame, corrupting the
 %% stack/PC discipline so first-arg-indexed predicates (e.g. member/2,
 %% which emits switch_on_term_a2) succeeded unconditionally —
@@ -1435,9 +1436,14 @@ wam_parts_to_instr(["begin_aggregate", Type, ValReg, ResReg],
     clean_comma(ResReg, CResReg0), atom_string(CResReg, CResReg0).
 wam_parts_to_instr(["end_aggregate", ValReg], end_aggregate(CValReg)) :-
     clean_comma(ValReg, CValReg0), atom_string(CValReg, CValReg0).
-% Fallback
-wam_parts_to_instr(Parts, allocate) :-
-    format(user_error, '  WAM-WAT: unrecognized instruction: ~w~n', [Parts]).
+% Fallback. An unrecognized opcode used to become `allocate`, which
+% pushes an environment frame and lets the rest of the predicate run,
+% so a missing instruction looked like a wrong answer (the `arg`
+% conformance query). Throw instead. The first token is the opcode;
+% ct_xfail's build_error(unsupported_instruction(Op)) matches it.
+wam_parts_to_instr(Parts, _) :-
+    format(user_error, '  WAM-WAT: unrecognized instruction: ~w~n', [Parts]),
+    throw(error(unsupported_instruction_tokens(Parts), wam_parts_to_instr/2)).
 
 clean_comma(S, Clean) :-
     (   sub_string(S, Before, 1, 0, ",")

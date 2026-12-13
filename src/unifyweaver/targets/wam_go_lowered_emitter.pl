@@ -57,7 +57,14 @@ parse_lines([Line|Rest], Instrs) :-
         ;   instr_from_parts(CleanParts, Instr)
         ->  Instrs = [Instr|RestInstrs],
             parse_lines(Rest, RestInstrs)
-        ;   parse_lines(Rest, Instrs)
+        ;   sub_string(First, 0, _, _, "switch_on_")
+        ->  % Indexing hint: the try/retry chain is the full dispatch.
+            parse_lines(Rest, Instrs)
+        ;   % Keep anything else visible. go_supported/1 has no clause
+            % for it, so the predicate is not lowered and stays on the
+            % interpreter path instead of losing the instruction.
+            Instrs = [unrecognized(CleanParts)|RestInstrs],
+            parse_lines(Rest, RestInstrs)
         )
     ).
 
@@ -725,8 +732,8 @@ emit_one(jump(_), _) :- !.
 
 % --- Fallback ---
 
-emit_one(Instr, I) :-
-    format("~w// TODO: lowered emission for ~w~n", [I, Instr]).
+emit_one(Instr, _I) :-
+    throw(error(unsupported_instruction_tokens(Instr), emit_one/2)).
 
 % =====================================================================
 % Helpers

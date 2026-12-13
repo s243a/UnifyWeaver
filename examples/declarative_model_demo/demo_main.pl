@@ -19,6 +19,7 @@
 :- use_module(library(http/json)).
 :- use_module(library(apply)).
 :- use_module(library(lists)).
+:- use_module(library(yall)).   % lambdas name their free variables: {X}/[..]>>..
 :- use_module('../../src/unifyweaver/targets/declarative_model_spec').
 :- use_module('../../src/unifyweaver/targets/declarative_model_torch').
 :- use_module(demo_data).
@@ -102,8 +103,8 @@ export_data(M, Hash, Data) :-
     maplist(feature_tensor(M, Qs, CLs), Fs, FTs),
     pairs_keys_values(FPairs, Fs, FTs),
     dict_pairs(Features, _, FPairs),
-    maplist([Q, Cs, Row]>>dm_scores(M, teacher_logit, Q, Cs, Row), Qs, CLs, Teacher),
-    maplist([Q, G]>>(M:true_folder(Q, G)), Qs, Gs),
+    maplist({M}/[Q, Cs, Row]>>dm_scores(M, teacher_logit, Q, Cs, Row), Qs, CLs, Teacher),
+    maplist({M}/[Q, G]>>(M:true_folder(Q, G)), Qs, Gs),
     dm_demo_forest(Forest),
     anc_forest_info(Forest, N, _, _),
     findall(P, ( between(1, N, V), anc_parent(Forest, V, P) ), Parents),
@@ -131,7 +132,7 @@ fixed_k(CLs, _) :-
 % Frozen expert values as a [B, K] list of rows. Exactly one value per
 % (query, candidate), as for the scores.
 feature_tensor(M, Qs, CLs, F, Rows) :-
-    maplist([Q, Cs, Row]>>dm_scores(M, F, Q, Cs, Row), Qs, CLs, Rows).
+    maplist({M, F}/[Q, Cs, Row]>>dm_scores(M, F, Q, Cs, Row), Qs, CLs, Rows).
 
 write_file(File, Text) :-
     setup_call_cleanup(open(File, write, S), write(S, Text), close(S)).

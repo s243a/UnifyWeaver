@@ -881,6 +881,15 @@ compile_utility_helpers_to_elixir(Code) :-
   # the old `_addr` wildcard stopped on both, so an aliased variable
   # reported itself as unbound and the next binding overwrote the
   # alias instead of reaching its partner.
+  #
+  # {:write_hole, addr} is a register tag written by set_variable, not
+  # a heap value. Reading the register follows the hole cell. put_structure
+  # / put_list are the only ops that fill the hole; everyone else must
+  # see the unbound (or whatever it has since been bound to).
+  def deref_var(state, {:write_hole, addr}) do
+    deref_var(state, {:unbound, {:heap_ref, addr}})
+  end
+
   def deref_var(state, {:unbound, {:heap_ref, addr}} = ref) do
     case Map.get(state.heap, addr) do
       {:unbound, {:heap_ref, ^addr}} -> ref
@@ -3068,6 +3077,8 @@ compile_aggregate_helpers_to_elixir(Code) :-
   """
   def deep_copy_value(state, val) do
     case val do
+      {:write_hole, addr} ->
+        deep_copy_value(state, {:unbound, {:heap_ref, addr}})
       {:unbound, _} = unb ->
         derefed = deref_var(state, unb)
         if derefed == unb, do: unb, else: deep_copy_value(state, derefed)

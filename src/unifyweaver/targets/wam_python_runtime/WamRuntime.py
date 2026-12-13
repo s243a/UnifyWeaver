@@ -3503,6 +3503,17 @@ def run_wam(code: list, labels: dict, entry: str, state: WamState) -> bool:
                 if not fail(): return False
                 continue
 
+        elif op == 'arg':
+            # arg N, T, D (arg/3 with a literal N): unify D with the
+            # N-th argument of T. Fails if T is not a compound or N is
+            # out of range.
+            _, n, src, dst = instr
+            term = deref(get_reg(state, src), state)
+            if not (isinstance(term, Compound) and 1 <= n <= len(term.args)
+                    and unify(get_reg(state, dst), term.args[n - 1], state)):
+                if not fail(): return False
+                continue
+
         elif op == 'begin_aggregate':
             # begin_aggregate agg_type, value_reg, result_reg
             # Runs the body (up to matching end_aggregate) via backtracking,
@@ -3561,8 +3572,9 @@ def run_wam(code: list, labels: dict, entry: str, state: WamState) -> bool:
             # else: silently continue (label may be next instruction)
 
         else:
-            # Unknown opcode — skip with a debug trace (don't crash)
-            pass  # raise WAMError(f"Unknown WAM opcode: {op}")
+            # An unknown opcode is a translation bug, never a no-op:
+            # skipping it silently returned wrong answers (arg/3 did).
+            raise RuntimeError(f"Unknown WAM opcode: {op!r}")
 
     return True
 
@@ -3691,6 +3703,14 @@ def _run_aggregate_body(code: list, labels: dict, body_start: int, end_pc: int,
             _, xn, ai = instr
             src = sub_arg_snap[ai] if (ai < len(sub_arg_snap) and ai <= _A_MAX) else get_reg(sub, ai)
             set_reg(sub, xn, src)
+        elif op == 'arg':
+            _, n, src, dst = instr
+            term = deref(get_reg(sub, src), sub)
+            if not (isinstance(term, Compound) and 1 <= n <= len(term.args)
+                    and unify(get_reg(sub, dst), term.args[n - 1], sub)):
+                if not sub_fail(): break
+                sub_arg_snap = list(sub.regs)
+                continue
         elif op == 'get_value':
             _, reg1, reg2 = instr
             snap_val = sub_arg_snap[reg2] if (reg2 < len(sub_arg_snap) and reg2 <= _A_MAX) else get_reg(sub, reg2)

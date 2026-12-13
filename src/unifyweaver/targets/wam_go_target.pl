@@ -1076,9 +1076,17 @@ wam_instruction_to_go_literal(switch_on_constant_a2(Table), GoLiteral) :-
 wam_instruction_to_go_literal(label(L), GoLiteral) :-
     format(atom(GoLiteral), '// label: ~w', [L]).
 
-%% Fallback
+%% Fallback. Only indexing hints (switch_on_*) may become a comment,
+%% which occupies no slot: the try/retry chain after a hint is the full
+%% dispatch. Anything else is an error rather than a dropped instruction.
 wam_instruction_to_go_literal(Instr, GoLiteral) :-
-    format(atom(GoLiteral), '// TODO: ~w', [Instr]).
+    compound(Instr),
+    functor(Instr, Name, _),
+    sub_atom(Name, 0, _, _, switch_on_),
+    !,
+    format(atom(GoLiteral), '// indexing hint: ~w', [Instr]).
+wam_instruction_to_go_literal(Instr, _) :-
+    throw(error(unsupported_instruction_tokens(Instr), wam_instruction_to_go_literal/2)).
 
 go_const_case(Val-Label, Case) :-
     go_value_literal(Val, GoVal),
@@ -2097,9 +2105,14 @@ wam_line_to_go_literal(["switch_on_structure" | Table], GoLit) :-
     format_struct_switch_table(Table, CaseStr),
     format(atom(GoLit), '&SwitchOnStructure{Cases: []StructCase{~w}}', [CaseStr]).
 
-wam_line_to_go_literal(Parts, GoLit) :-
-    atomic_list_concat(Parts, " ", Line),
-    format(atom(GoLit), '// TODO: ~w', [Line]).
+wam_line_to_go_literal([Op | Rest], GoLit) :-
+    atom_string(OpA, Op),
+    sub_atom(OpA, 0, _, _, switch_on_),
+    !,
+    atomic_list_concat([Op | Rest], " ", Line),
+    format(atom(GoLit), '// indexing hint: ~w', [Line]).
+wam_line_to_go_literal(Parts, _) :-
+    throw(error(unsupported_instruction_tokens(Parts), wam_line_to_go_literal/2)).
 
 go_foreign_rewrite_call(Options, CurrentPred, TargetPredArity, Num, ForeignPred, ForeignArity) :-
     go_foreign_spec(CurrentPred, Options, _SetupOps, RewriteCalls, ForeignPred/ForeignArity),
