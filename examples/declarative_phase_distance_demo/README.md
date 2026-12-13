@@ -175,8 +175,10 @@ python3 examples/declarative_phase_distance_demo/test_resident_jax.py --device c
    node count times maximum path length.
 2. **One placement.** A `ResidentTree` puts all three arrays on the
    requested device once. Each subsequent batch sends only int32 ID pairs.
-   The host rejects non-integers and represents IDs outside int32 by the
-   invalid sentinel 0, retaining the original ID for error reporting.
+   `pack_ids` builds them in one NumPy pass from a list of Python ints or
+   an integer array. It rejects anything else, including bools and
+   floats, and represents IDs outside int32 by the invalid sentinel 0,
+   retaining the original ID for error reporting.
 3. **Device execution.** Both JIT functions check IDs and substitute a
    safe row before indexing. They compare aligned paths and take the
    greatest matching ID as the LCA. This works because parent IDs are
@@ -186,8 +188,12 @@ python3 examples/declarative_phase_distance_demo/test_resident_jax.py --device c
    the first bad ID in each pair. Masked payloads are never answers.
 4. **Host readout.** Copy the mask and integer results or four complex
    values per row back to the host. Format the ordered results in #4468
-   notation. For valid phase rows the generated decoder returns
-   `value(D)` or `refused(Reason)` with no repair or scalar fallback.
+   notation. Valid phase rows go through `decode_codes`, a NumPy version
+   of the generated decoder: the same per-component finite, radius and
+   half-bin checks in the same order, then the residue lookup, the mod-17
+   check and the grid bound. It returns `value(D)` or the generated
+   decoder's exact `refused(Reason)`, with no repair or scalar fallback.
+   A test compares it with the generated scalar decoder row by row.
 
 ### Checks and timing boundaries
 

@@ -166,6 +166,52 @@ class ResidentTests(unittest.TestCase):
         self.assertEqual(actual, ["value(1)", "refused(small_radius(7))",
                                   "refused(check_mismatch([2,1,1,1]))", "value(1)"])
 
+    def test_vector_decode_matches_scalar_codec(self):
+        # The generated scalar codec.decode is the reference, row by row.
+        codec, periods = self.codec, np.asarray(self.codec.PERIODS)
+        rng = np.random.default_rng(4469)
+        clean = np.asarray(codec.TABLE)[..., 0] + 1j * np.asarray(codec.TABLE)[..., 1]
+        angle = lambda levels: np.exp(2j * np.pi * np.asarray(levels) / periods)
+        half = 0.5 - codec.SNAP_MARGIN
+        special = np.array([
+            angle([1000 % p for p in periods]),        # out_of_grid(1000)
+            angle([3, 4, 5, 6]),                      # check_mismatch
+            angle([0, 0, 0, 1]),                      # check_mismatch
+            [np.nan, 1, 1, 1], [1, np.inf, 1, 1],     # not_finite
+            [0, 1, 1, 1], [1, 0.49, 1, 1],            # small_radius
+            angle([half, 0, 0, 0]),                   # exactly on the half-bin edge
+            angle([-half, 0, 0, 0]), angle([0.5, 0, 0, 0]),
+            angle([np.nextafter(half, 0), 0, 0, 0]),
+        ], dtype=np.complex128)
+        rows = rng.integers(0, len(clean), 20_000)
+        noisy = clean[rows] * (rng.uniform(0.3, 1.5, (len(rows), 4))
+                               * np.exp(1j * rng.normal(0, 0.25, (len(rows), 4))))
+        for codes in (clean, special, noisy, noisy.astype(np.complex64)):
+            distance, reasons = demo.decode_codes(codes, codec)
+            for row, code in enumerate(codes):
+                kind, value = codec.decode(list(zip(code.real.tolist(), code.imag.tolist())))
+                got = ("refused", reasons[row]) if row in reasons else ("value", int(distance[row]))
+                self.assertEqual(got, (kind, value), msg=f"row {row}: {code}")
+                self.assertEqual(distance[row] < 0, row in reasons)
+        _, reasons = demo.decode_codes(clean[:3, :3], codec)
+        self.assertEqual(reasons, dict.fromkeys(range(3), "pair_count(4)"))
+
+    def test_pack_ids_arrays_and_lists(self):
+        pack = demo.pack_ids
+        big = [(2**31, -(2**31) - 1), (2**31 - 1, -(2**31)), (2**70, 3), (-(2**70), 4)]
+        self.assertEqual(pack(big).tolist(), [[0, 0], [2**31 - 1, -(2**31)], [0, 3], [0, 4]])
+        array = np.array([[1, 2], [2**40, -5], [7, 2**31]], dtype=np.int64)
+        self.assertEqual(pack(array).tolist(), [[1, 2], [0, -5], [7, 0]])
+        self.assertEqual(pack(np.array([[2**64 - 1, 3]], dtype=np.uint64)).tolist(), [[0, 3]])
+        self.assertEqual(pack([]).shape, (0, 2))
+        self.assertEqual(pack(np.zeros((0, 2), dtype=np.int32)).dtype, np.int32)
+        for bad in (np.array([[True, False]]), np.array([[1.0, 2.0]]), [(1, np.int64(2))]):
+            with self.assertRaises(TypeError):
+                pack(bad)
+        for bad in ([(1, 2, 3)], [(1, 2), (3,)], np.arange(6)):
+            with self.assertRaises(ValueError):
+                pack(bad)
+
     def test_no_implicit_fallback(self):
         with patch.object(jax, "devices", side_effect=RuntimeError("missing")):
             with self.assertRaisesRegex(RuntimeError, "gpu unavailable"):
