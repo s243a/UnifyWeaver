@@ -461,6 +461,69 @@ fn retract_and_clause_backtrack_natively() {
     let _ = cw.aux_mut();
 }
 
+// ---------------------------------------------------------------------------
+// R3: par_aggregate workers are forks.
+// ---------------------------------------------------------------------------
+
+/// `main(R) :- par_aggregate(Type, pe/1, pb/2, R)` with `pe(a). pe(b).
+/// pe(c).` and `pb(X, X)` (a hand-built program: the shared compiler emits
+/// ParAggregate only under the parallel option).
+fn par_program(agg: &str, items: &[Value]) -> WamState {
+    let mut code = vec![
+        Instruction::ParAggregate(agg.to_string(), "pe/1".to_string(), "pb/2".to_string(), "A1".to_string(), vec![]),
+        Instruction::Proceed,
+    ];
+    let mut labels = HashMap::new();
+    labels.insert("main/1".to_string(), 1);
+    labels.insert("pe/1".to_string(), code.len() + 1);
+    for (i, it) in items.iter().enumerate() {
+        let first = code.len() + 1;
+        let next = first + if i == 0 { 3 } else { 3 };
+        if items.len() > 1 {
+            code.push(if i == 0 {
+                Instruction::TryMeElsePc(next)
+            } else if i + 1 < items.len() {
+                Instruction::RetryMeElsePc(next)
+            } else {
+                Instruction::TrustMe
+            });
+        }
+        code.push(Instruction::GetConstant(it.clone(), Reg::a(1)));
+        code.push(Instruction::Proceed);
+    }
+    labels.insert("pb/2".to_string(), code.len() + 1);
+    code.push(Instruction::GetValue(Reg::a(1), Reg::a(2)));
+    code.push(Instruction::Proceed);
+    WamState::new(code, labels)
+}
+
+#[test]
+fn par_aggregate_runs_on_forks_and_matches_the_value_machine() {
+    for (agg, items, want) in [
+        ("bag", vec![at("a"), at("b"), at("c")], "[a, b, c]"),
+        ("count", vec![at("a"), at("b"), at("c")], "3"),
+        ("sum", vec![Value::Integer(1), Value::Integer(2), Value::Float(0.5)], "3.5"),
+        ("max", vec![Value::Integer(4), Value::Integer(9), Value::Integer(2)], "9"),
+    ] {
+        let mut vm = par_program(agg, &items);
+        vm.reset_query();
+        vm.set_reg("A1", ub("R"));
+        vm.cp = 0;
+        vm.pc = 1;
+        assert!(vm.run(), "{} on the Value machine", agg);
+        let on_values = vm.deref_heap(&ub("R")).to_string();
+        let mut cw = CellWam::new(par_program(agg, &items));
+        let got = cw.call_with_out("main/1", &[], "R").expect("label").map(|v| v.to_string());
+        assert_eq!(got.as_deref(), Some(want), "{} on cells", agg);
+        assert_eq!(on_values, want, "{} on the Value machine", agg);
+        assert_eq!(cw.bridge_stats.par_forks, 1);
+        // A fork has a fresh id and no choice points.
+        let f = cw.fork();
+        assert_ne!(f.m.id(), cw.m.id());
+        assert!(f.m.cps().is_empty());
+    }
+}
+
 fn test_program() -> (Vec<Instruction>, HashMap<String, usize>) {
         let mut labels: HashMap<String, usize> = HashMap::new();
     labels.insert("t1/1".to_string(), 1);

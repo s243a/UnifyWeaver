@@ -506,6 +506,8 @@ pub struct BridgeStats {
     /// A bridged CP whose trail or heap mark was above the coprocessor's
     /// start: its redo assumed bindings made before it was pushed.
     pub late_cps: u64,
+    /// `ParAggregate` instructions run on forks.
+    pub par_forks: u64,
 }
 
 // ===========================================================================
@@ -2381,22 +2383,36 @@ impl CellWam {
         true
     }
 
-    /// `ParAggregate`: bridged (R2b). The parallel collector runs on the
-    /// coprocessor's `WamState` (its workers are `WamState` clones); the
-    /// inputs are copied out, the result imported.
+    /// `ParAggregate` (R3, design section 9.4): the enumerator and each body
+    /// run on forks of this machine (`CellWam::fork`: a fresh machine id, no
+    /// CPs or scopes, B0 = floor = `next_gen`), the bodies in parallel when
+    /// worthwhile, as today's `par_collect_labels`. The forks share this
+    /// machine's heap prefix, so the input cells are valid there; an
+    /// enumerated input leaves its fork as a `Detached` and enters a body
+    /// fork through a `PreserveName` session; body results come back as
+    /// `Detached` terms and are imported here through one `ByName` session
+    /// that knows the inputs' names.
     fn par_aggregate(&mut self, agg_type: &str, enum_label: &str, body_label: &str, result_reg: &str, input_regs: &[String]) -> bool {
         let mut names = HashMap::new();
-        let ivals: Vec<Value> = input_regs
+        let ins: Vec<Cell> = input_regs
             .iter()
             .map(|r| match Reg::from_name(r).and_then(|r| self.rget(r)) {
-                Some(c) => self.export_named(c, &mut names),
-                None => Value::Unbound(r.clone().into()),
+                Some(c) => {
+                    let _ = self.export_named(c, &mut names);
+                    self.m.deref(c)
+                }
+                None => self.m.new_var_named(VarName::parse(r)),
             })
             .collect();
-        let mut aux = self.aux.take().expect("bridge coprocessor in use");
-        aux.bridge_reset(self.m.var_counter);
-        let vals = crate::par_aggregate::par_collect_labels(&aux, enum_label, body_label, &ivals);
-        self.aux = Some(aux);
+        let dvals: Vec<Detached> = match (self.labels.get(enum_label), self.labels.get(body_label)) {
+            (Some(&e), Some(&b)) => {
+                let inputs = self.par_enum(e, &ins);
+                self.par_map_bodies(b, &ins, &inputs)
+            }
+            _ => Vec::new(),
+        };
+        self.bridge_stats.par_forks += 1;
+        let vals: Vec<Value> = dvals.iter().map(|d| d.root_value(0)).collect();
         let num = |v: &Value| -> Value { v.clone() };
         let result = match agg_type {
             "count" => Value::Integer(vals.len() as i64),
@@ -2442,16 +2458,22 @@ impl CellWam {
                 }
                 best.unwrap_or(Value::list(vec![]))
             }
-            _ => Value::list(vals),
+            _ => Value::Uninit,
         };
         let rc = {
             let mut sess = self.m.import(ImportPolicy::ByName);
             for (&k, &c) in names.iter() {
                 sess.alias(VarName::from_payload(k), c);
             }
-            match sess.cell(&result) {
-                Ok(c) => c,
-                Err(_) => return false,
+            if matches!(result, Value::Uninit) {
+                // The bag: every result through the one session, in order.
+                let items: Vec<Cell> = dvals.iter().map(|d| sess.detached(d)[0]).collect();
+                sess.machine().mk_list(&items, nil())
+            } else {
+                match sess.cell(&result) {
+                    Ok(c) => c,
+                    Err(_) => return false,
+                }
             }
         };
         let r = match Reg::from_name(result_reg) {
@@ -3616,5 +3638,131 @@ impl CellWam {
             self.m.rewind_close(s);
         }
         Some(false)
+    }
+}
+
+// ===========================================================================
+// R3: forks for par_aggregate workers (design section 9.4).
+// ===========================================================================
+
+impl CellWam {
+    /// A worker copy: the cell machine forked (`CellMachine::fork`: heap,
+    /// boxes and environment stack copied, a fresh machine id, no CPs and no
+    /// scopes, B0 = floor = `next_gen`, no pending state), a clone of the
+    /// coprocessor (the worker's bridge; a `WamState` clone carries no
+    /// delegated run), no redo records, accumulators or ball.
+    pub fn fork(&self) -> CellWam {
+        CellWam {
+            m: self.m.fork(),
+            code: Arc::clone(&self.code),
+            cc: Arc::clone(&self.cc),
+            cc_for: self.cc_for,
+            labels: self.labels.clone(),
+            s: 0,
+            s_end: 0,
+            mode: Mode::None,
+            sstack: Vec::new(),
+            aux: self.aux.as_ref().map(|a| Box::new((**a).clone())),
+            agg_acc: Vec::new(),
+            aggregate_return_pc: 0,
+            redo: Vec::new(),
+            thrown_ball: None,
+            step_count: 0,
+            step_limit: self.step_limit,
+            backtrack_count: 0,
+            clause_cp_full_save: false,
+            bridge_stats: BridgeStats::default(),
+            base_args: Vec::new(),
+            out: UNINIT,
+            boundary_stats: BoundaryStats::default(),
+        }
+    }
+
+    /// Run a fork from `pc` with A1..Ak = `ins`, the next register a fresh
+    /// variable named `out_name` (and `extra` before it, if any), and collect
+    /// that variable's value per solution (skipped while it is unbound, as
+    /// today's binding lookup skips it), each exported before the next
+    /// backtrack.
+    fn par_run(&self, pc: usize, ins: &[Cell], extra: Option<&Detached>, out_name: &str) -> Vec<Detached> {
+        let mut w = self.fork();
+        if let Some(a) = w.aux.as_mut() {
+            a.bridge_reset(w.m.var_counter);
+        }
+        let mut k = ins.len();
+        for (i, &c) in ins.iter().enumerate() {
+            if i < NREGS {
+                w.m.set_reg(i, c);
+            }
+        }
+        if let Some(d) = extra {
+            let x = w.m.import(ImportPolicy::PreserveName).detached(d)[0];
+            if k < NREGS {
+                w.m.set_reg(k, x);
+            }
+            k += 1;
+        }
+        let v = w.m.new_var_named(VarName::parse(out_name));
+        if k < NREGS {
+            w.m.set_reg(k, v);
+        }
+        w.m.pc = pc as u32;
+        let mut out = Vec::new();
+        if w.run() {
+            loop {
+                let d = w.m.deref(v);
+                if !(d.is_ref() && d.addr() == v.addr()) {
+                    out.push(w.m.export(&[v]));
+                }
+                if !(w.backtrack() && w.run()) {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
+    /// Today's `collect_inputs_labeled`, on a fork.
+    fn par_enum(&self, enum_pc: usize, ins: &[Cell]) -> Vec<Detached> {
+        self.par_run(enum_pc, ins, None, "__PAR_IN")
+    }
+
+    /// Today's `map_bodies_labeled`: one fresh fork per input, the inputs
+    /// split over the available cores when there are at least two of each.
+    fn par_map_bodies(&self, body_pc: usize, ins: &[Cell], inputs: &[Detached]) -> Vec<Detached> {
+        let n = inputs.len();
+        let cores = std::thread::available_parallelism().map(|p| p.get()).unwrap_or(1).min(n);
+        if n < 2 || cores < 2 {
+            let mut out = Vec::new();
+            for inp in inputs {
+                out.extend(self.par_run(body_pc, ins, Some(inp), "__PAR_VAL"));
+            }
+            return out;
+        }
+        let chunk = (n + cores - 1) / cores;
+        let mut results: Vec<(usize, Vec<Detached>)> = std::thread::scope(|sc| {
+            let mut handles = Vec::new();
+            for c in 0..cores {
+                let lo = c * chunk;
+                let hi = ((c + 1) * chunk).min(n);
+                if lo >= hi {
+                    continue;
+                }
+                let slice = &inputs[lo..hi];
+                handles.push(sc.spawn(move || {
+                    let mut local = Vec::new();
+                    for inp in slice {
+                        local.extend(self.par_run(body_pc, ins, Some(inp), "__PAR_VAL"));
+                    }
+                    (lo, local)
+                }));
+            }
+            handles.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        results.sort_by_key(|(lo, _)| *lo);
+        let mut out = Vec::new();
+        for (_, mut v) in results {
+            out.append(&mut v);
+        }
+        out
     }
 }
