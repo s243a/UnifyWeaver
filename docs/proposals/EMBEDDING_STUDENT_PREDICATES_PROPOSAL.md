@@ -411,7 +411,9 @@ What this changes relative to step B:
 ### A soft constraint for diversity
 
 The aim is that the values a query attends to are not near-copies of
-each other. Three candidates, most expensive first:
+each other. **Decision: try the off-diagonal Gram penalty first.** The
+condition number is the documented alternative. The three candidates,
+most expensive first:
 
 | Penalty | On what | Cost per query | SWI reference |
 | --- | --- | --- | --- |
@@ -429,7 +431,10 @@ each other. Three candidates, most expensive first:
   value, would be needed.
 - The Gram penalty is zero exactly when the chosen values are mutually
   orthogonal, which is the well-conditioned case with equal norms. It
-  is the suggested first choice.
+  is the one to try first: it is cheap, and SWI can check it exactly.
+- The condition number stays available as `cond_number/2` behind the
+  same `student_term/4` interface, so switching is a change to one rule
+  and one objective term.
 
 The objective can only see logits today. A penalty on the values or
 weights needs a second kind of student output:
@@ -483,10 +488,40 @@ init(attn_val, normal(0.0, 0.02)).
 - **The rotation is new:** `frozen_matrix/2` and the initializer
   `rotated(Param, Matrix)`. The loader should check that the matrix is
   orthogonal within a tolerance. The identity is the special case
-  "values start equal to keys". A rotation fitted from query vectors to
-  folder vectors (Procrustes, as in
-  [#4458](https://github.com/s243a/UnifyWeaver/pull/4458)) is the
-  natural non-trivial source.
+  "values start equal to keys".
+- **Intended rotation: the principal axes of the clusters.** The
+  rotation should capture how the clusters are weighted, like PCA but
+  expressed as a rotation. One construction: take the eigenvectors of
+  the cluster covariance, or of the spread of the centroids, as the
+  columns of the matrix. The values then line up with the directions in
+  which the clusters differ most. Training continues from there.
+- Making that construction reproducible needs four conventions, all
+  recorded in the matrix's manifest:
+  - which covariance (within clusters, or between centroids);
+  - eigenvectors ordered by decreasing eigenvalue;
+  - a sign rule for each eigenvector, since `v` and `−v` are both valid;
+  - one column flipped if the determinant is −1, so the result is a
+    rotation and not a reflection.
+- With fewer clusters than dimensions, the centroid spread has rank
+  below `D`. The remaining axes are then arbitrary and need a fixed way
+  to complete the basis.
+- **Two limits of a pure rotation, to settle before building it:**
+  - It preserves every length and angle. The eigenvalues, which carry
+    the weighting in PCA, do not appear in it. They only decide the
+    order of the axes. Weighting by them would need a scaling as well,
+    and that is no longer a rotation. The Gram penalty of the values at
+    step 0 is therefore the same as that of the keys.
+  - Rotated values are in a different coordinate frame from the frozen
+    query vector they are mixed with. Either the frozen vectors are
+    rotated by the same matrix, or the attended value is rotated back
+    before the mix.
+- "Train from there" can mean two things. The values train freely after
+  a rotated start, which needs nothing more. Or the rotation itself is
+  a parameter kept orthogonal, which needs a new constraint,
+  `param(Name, orthogonal)`.
+- A rotation fitted from query vectors to folder vectors (Procrustes,
+  as in [#4458](https://github.com/s243a/UnifyWeaver/pull/4458)) is the
+  other candidate source.
 - **Centroid keys mean every slot starts near some data**, which
   addresses the untrained-slot problem above. Random keys in 384
   dimensions start nearly orthogonal to every query, so which slots get
@@ -545,7 +580,8 @@ and the demo's synthetic 8-dimensional vectors in place of an encoder:
   3.41 of a possible 6, so values that start as copies of nearby
   centroids do start out overlapping. `dm_loss/3` does not read
   `student_term/4`, so the extended objective was parsed but not
-  evaluated as a whole. The condition number was not computed.
+  evaluated as a whole. The condition number was not computed, and
+  no eigenvector rotation was built.
 
 Not verified: no embedding model was loaded, no tokenizer was run, no
 code was generated and nothing ran on a GPU. The harness is not part of
@@ -577,8 +613,12 @@ Items 2 onward depend on the loop in #4474 and on the GPU stack landing.
 ## Open questions
 
 - **Which mixing layer.** Step B as written, or the attention layer
-  with its own keys and values? If the latter: how many slots, which
-  diversity penalty, and centroid or random initialization?
+  with its own keys and values? If the latter: how many slots, and
+  centroid or random initialization? The diversity penalty is decided:
+  Gram first.
+- **The principal-axis rotation.** How should the cluster weighting
+  enter, given that a rotation cannot carry the eigenvalues? And is the
+  rotation fixed after initialization or itself trained?
 - **B or C first** after step A.
 - **Which nodes have learned vectors?** Folders only, or bookmarks that
   are already filed as well?
