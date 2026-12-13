@@ -790,6 +790,12 @@ impl CellWam {
         self.base_args.iter().take(args.len()).map(|b| b.cell).collect()
     }
 
+    /// Drop the base segment's arguments, so the next call copies every
+    /// argument in again (A/B measurement of base-segment reuse).
+    pub fn forget_base(&mut self) {
+        self.base_args.clear();
+    }
+
     /// Run the predicate labelled `key` with arguments `args` (copied in by
     /// `load_args`) and return the argument cells. `None`: no such label.
     pub fn start(&mut self, key: &str, args: &[Value]) -> Option<(bool, Vec<Cell>)> {
