@@ -432,6 +432,17 @@ impl<'m> ImportSession<'m> {
         !self.names.is_empty()
     }
 
+    /// Import root `i` of a detached term with the caller's variable slots,
+    /// so roots of one `Detached` imported through several sessions (a
+    /// unification between them) still share their variables (§7.5: the
+    /// parsed term, then the parser's variable environment).
+    pub fn detached_root(&mut self, d: &Detached, i: usize, slots: &mut Vec<Option<Cell>>) -> Cell {
+        if slots.len() < d.vars.len() {
+            slots.resize(d.vars.len(), None);
+        }
+        self.dterm(&d.roots[i], d, slots)
+    }
+
     /// Import every root of a detached term, in order, through this session.
     pub fn detached(&mut self, d: &Detached) -> Vec<Cell> {
         let mut slots: Vec<Option<Cell>> = vec![None; d.vars.len()];

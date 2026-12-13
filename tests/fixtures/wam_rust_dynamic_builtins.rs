@@ -827,3 +827,44 @@ fn read_term_syntax_errors_error_throws_and_quiet_fails() {
     assert!(!quiet.execute_builtin("read_term_from_atom/3", 3));
     assert!(quiet.thrown_ball.is_none());
 }
+
+// R3: the read family on the heap-cell machine (the compiled parser runs on
+// its own cell machine; the result is imported through one `Fresh(RP)`
+// numbering). Same printed answers as the Value machine, and the
+// variable_names entries are the parsed term's own variables.
+#[test]
+fn cell_machine_read_family_matches_the_value_machine() {
+    use dynrt::state::cell_wam::CellWam;
+    let (code, labels) = shared_wam_program();
+    let input = "p(A, A, B).\nq(_X, Y, Z, Y).\n";
+    for pred in ["rust_atom_to_term_demo/2", "rust_read_term_options_demo/2"] {
+        let mut vm = WamState::new(code.clone(), labels.clone());
+        vm.set_term_input(input);
+        vm.reset_query();
+        vm.set_reg_str("A1", ub("T"));
+        vm.set_reg_str("A2", ub("B"));
+        vm.pc = *vm.labels.get(pred).expect("label");
+        assert!(vm.run(), "{} on the Value machine", pred);
+        let want = (
+            vm.deref_heap(&ub("T")).to_string(),
+            vm.deref_heap(&ub("B")).to_string(),
+        );
+        let mut base = WamState::new(code.clone(), labels.clone());
+        base.set_term_input(input);
+        let mut cw = CellWam::new(base);
+        let (ok, cells) = cw.start(pred, &[ub("T"), ub("B")]).expect("label");
+        assert!(ok, "{} on cells", pred);
+        let got = (cw.value_of(cells[0]).to_string(), cw.value_of(cells[1]).to_string());
+        assert_eq!(got, want, "{}", pred);
+        // 'A' = V in the names list is the term's first argument itself.
+        let names = cw.m.deref(cells[1]);
+        let first = match cw.m.view(names) {
+            dynrt::cell_machine::View::Lis(h, _) => h,
+            _ => panic!("names list"),
+        };
+        let eq = cw.m.str_ref(cw.m.deref(first)).expect("A = V");
+        let v = cw.m.arg(eq, 1);
+        assert!(cw.m.unify(v, dynrt::cell::Cell::atom("a")));
+        assert!(cw.value_of(cells[0]).to_string().starts_with("p(a, a, _RP"), "{}", pred);
+    }
+}

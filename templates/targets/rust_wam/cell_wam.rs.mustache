@@ -552,6 +552,12 @@ pub struct CellWam {
     /// The output variable of the last `call_with_out`.
     out: Cell,
     pub boundary_stats: BoundaryStats,
+    /// R3: the `read_term` parser machine (a cell machine with a fresh
+    /// coprocessor, as today's parser `WamState`), kept across reads, and
+    /// the canonical operator table it computed, detached (it survives the
+    /// parser's resets, G8).
+    parser: Option<Box<CellWam>>,
+    parser_ops: Option<Detached>,
 }
 
 /// An argument of `vm.call` copied into the base segment.
@@ -655,6 +661,8 @@ impl CellWam {
             base_args: Vec::new(),
             out: UNINIT,
             boundary_stats: BoundaryStats::default(),
+            parser: None,
+            parser_ops: None,
         }
     }
 
@@ -1977,13 +1985,17 @@ impl CellWam {
                 return ok;
             }
             "read_term/2" => {
-                let ok = bridged_route(
-                    self,
-                    Box::new(|aux| {
-                        let options = aux.get_reg_raw_r(Reg::a(2));
-                        aux.execute_read_term_builtin(options.as_ref())
-                    }),
-                );
+                let opts = self.a(2);
+                let ok = match self.read_term_native(if opts == UNINIT { None } else { Some(opts) }) {
+                    Some(ok) => ok,
+                    None => bridged_route(
+                        self,
+                        Box::new(|aux| {
+                            let options = aux.get_reg_raw_r(Reg::a(2));
+                            aux.execute_read_term_builtin(options.as_ref())
+                        }),
+                    ),
+                };
                 if ok && !is_call {
                     self.m.pc = self.m.cp;
                 }
@@ -2074,6 +2086,14 @@ impl CellWam {
             "catch/3" => self.meta_catch(),
             "assert/1" | "asserta/1" | "assertz/1" => self.dyn_assert(op),
             "retractall/1" => self.dyn_retractall(),
+            "read/1" | "read_term/1" | "read_term/2" | "read_term_from_atom/2" | "read_term_from_atom/3"
+            | "atom_to_term/3" | "term_to_atom/2" => match self.read_family_native(op) {
+                Some(ok) => ok,
+                None => {
+                    let opk = op.to_string();
+                    self.bridge(arity, move |aux| Some(aux.execute_builtin(&opk, arity))) == Some(true)
+                }
+            },
             "maplist/2" | "maplist/3" | "maplist/4" | "maplist/5" => self.meta_maplist(arity),
             "predsort/3" => self.meta_predsort(),
             "include/3" | "exclude/3" => self.meta_include(op == "include/3"),
@@ -3675,6 +3695,8 @@ impl CellWam {
             base_args: Vec::new(),
             out: UNINIT,
             boundary_stats: BoundaryStats::default(),
+            parser: None,
+            parser_ops: self.parser_ops.clone(),
         }
     }
 
@@ -3764,5 +3786,352 @@ impl CellWam {
             out.append(&mut v);
         }
         out
+    }
+}
+
+// ===========================================================================
+// R3: read_term and the parser machine on cells (design sections 7.5, 9.2).
+//
+// The parser is the program's compiled Prolog parser, run on a separate cell
+// machine (today: a fresh `WamState` per read). Its result leaves it as one
+// `Detached` exported through one session: the parsed term, then the
+// variables of the named entries of its variable environment. The caller
+// imports the roots through one `Fresh(RP)` numbering (shared slots), the
+// term first, so `_RP<n>` numbers come out as today's
+// `copy_external_term_from`: term variables in first-occurrence order, then
+// variables that occur only in the environment. `variable_names`,
+// `variables` and `singletons` are built from the imported cells, in today's
+// order. A parse that fails (or a program without the compiled parser) is
+// answered by the bridged builtin, which raises the syntax error when asked.
+// ===========================================================================
+
+/// The read options a parse binds.
+#[derive(Default, Clone, Copy)]
+struct ReadOpts {
+    variable_names: Option<Cell>,
+    variables: Option<Cell>,
+    singletons: Option<Cell>,
+    syntax_errors_error: bool,
+}
+
+impl CellWam {
+    /// `read_term_option_arg` on cells: the argument of the first `name(_)`
+    /// in a proper option list.
+    fn read_option(&self, options: Cell, name: &str) -> Option<Cell> {
+        let items = self.proper_list(options)?;
+        for it in items {
+            let d = self.m.deref(it);
+            if let Some(s) = self.m.str_ref(d) {
+                if s.f.arity() == 1 && s.f.name_text() == name {
+                    return Some(self.m.arg(s, 0));
+                }
+            }
+        }
+        None
+    }
+
+    fn read_opts(&self, options: Option<Cell>) -> ReadOpts {
+        match options {
+            None => ReadOpts::default(),
+            Some(o) => ReadOpts {
+                variable_names: self.read_option(o, "variable_names"),
+                variables: self.read_option(o, "variables"),
+                singletons: self.read_option(o, "singletons"),
+                syntax_errors_error: self
+                    .read_option(o, "syntax_errors")
+                    .map(|c| self.m.deref(c))
+                    .map_or(false, |d| d.tag() == Tag::Atom && atom_text(d.atom_id()) == "error"),
+            },
+        }
+    }
+
+    /// The read family natively; `None`: answered by the bridged builtin.
+    fn read_family_native(&mut self, op: &str) -> Option<bool> {
+        let ok = match op {
+            "read/1" | "read_term/1" => self.read_term_native(None)?,
+            "read_term/2" => {
+                let o = self.a(2);
+                self.read_term_native(if o == UNINIT { None } else { Some(o) })?
+            }
+            "read_term_from_atom/2" | "read_term_from_atom/3" => {
+                let text = self.atom_arg(1)?;
+                let target = self.a(2);
+                if target == UNINIT {
+                    return None;
+                }
+                let opts = if op.ends_with("/3") {
+                    let o = self.a(3);
+                    self.read_opts(if o == UNINIT { None } else { Some(o) })
+                } else {
+                    ReadOpts::default()
+                };
+                self.parse_bind(&text, target, &opts)?
+            }
+            "atom_to_term/3" => {
+                let text = self.atom_arg(1)?;
+                let (target, names) = (self.a(2), self.a(3));
+                if target == UNINIT || names == UNINIT {
+                    return None;
+                }
+                let opts = ReadOpts { variable_names: Some(names), ..ReadOpts::default() };
+                self.parse_bind(&text, target, &opts)?
+            }
+            "term_to_atom/2" => {
+                let t = self.a(1);
+                if t == UNINIT || !self.unbound(self.m.deref(t)) {
+                    return None;
+                }
+                let text = self.atom_arg(2)?;
+                self.parse_bind(&text, t, &ReadOpts::default())?
+            }
+            _ => return None,
+        };
+        if ok {
+            self.m.pc += 1;
+        }
+        Some(ok)
+    }
+
+    /// The text of the atom in A<i>, or `None`.
+    fn atom_arg(&self, i: usize) -> Option<String> {
+        let c = self.a(i);
+        if c == UNINIT {
+            return None;
+        }
+        let d = self.m.deref(c);
+        if d.tag() == Tag::Atom {
+            Some(atom_text(d.atom_id()).to_string())
+        } else {
+            None
+        }
+    }
+
+    /// read_term/2 (and read/1) from the coprocessor's term input: today's
+    /// `execute_read_term_builtin`, with the parse on cells. Advances pc.
+    fn read_term_native(&mut self, options: Option<Cell>) -> Option<bool> {
+        let opts = self.read_opts(options);
+        {
+            let aux = self.aux_mut();
+            if aux.term_input_pos >= aux.term_input.len() {
+                use std::io::Read;
+                let mut input = String::new();
+                if std::io::stdin().read_to_string(&mut input).is_err() {
+                    return Some(false);
+                }
+                aux.set_term_input(input);
+            }
+        }
+        let (pos, next) = {
+            let aux = self.aux();
+            (aux.term_input_pos, WamState::next_dotted_term_text(&aux.term_input, aux.term_input_pos))
+        };
+        let target = self.a(1);
+        if target == UNINIT {
+            return None;
+        }
+        match next {
+            None => {
+                let aux = self.aux_mut();
+                aux.term_input_pos = aux.term_input.len();
+                let eof = Cell::atom("end_of_file");
+                if !self.m.unify(target, eof) {
+                    return Some(false);
+                }
+                for c in [opts.variable_names, opts.variables, opts.singletons].into_iter().flatten() {
+                    if !self.m.unify(c, nil()) {
+                        return Some(false);
+                    }
+                }
+                self.m.pc += 1;
+                Some(true)
+            }
+            Some((text, next_pos)) => {
+                self.aux_mut().term_input_pos = next_pos;
+                match self.parse_bind(&text, target, &opts) {
+                    Some(ok) => {
+                        if ok {
+                            self.m.pc += 1;
+                        }
+                        Some(ok)
+                    }
+                    None => {
+                        // The bridged builtin reads this term again.
+                        self.aux_mut().term_input_pos = pos;
+                        None
+                    }
+                }
+            }
+        }
+    }
+
+    /// Run the compiled parser on `text`; the parsed term and the named
+    /// environment variables as one detached term, and their source names.
+    fn parse_text(&mut self, text: &str, wants_env: bool) -> Option<(Detached, Vec<String>)> {
+        let text = WamState::strip_term_comments(text);
+        let entry = if wants_env { "parse_term_from_atom/4" } else { "parse_term_from_atom/3" };
+        let ops_pc = *self.labels.get("canonical_op_table/1")?;
+        let entry_pc = *self.labels.get(entry)?;
+        if self.parser.is_none() {
+            let vm = WamState::new_shared(Arc::clone(&self.code), self.labels.clone());
+            self.parser = Some(Box::new(CellWam::new(vm)));
+        }
+        if self.parser_ops.is_none() {
+            let p = self.parser.as_mut().expect("parser");
+            p.reset_query();
+            p.aux_mut().reset_query();
+            let ov = p.m.new_var_named(VarName::parse("_RP_ops"));
+            p.m.set_reg(0, ov);
+            p.m.cp = 0;
+            p.m.pc = ops_pc as u32;
+            if !p.run() {
+                return None;
+            }
+            let ops = p.m.export(&[ov]);
+            self.parser_ops = Some(ops);
+        }
+        let ops_d = self.parser_ops.clone().expect("ops");
+        let p = self.parser.as_mut().expect("parser");
+        p.reset_query();
+        p.aux_mut().reset_query();
+        let ops = p.m.import(ImportPolicy::PreserveName).detached(&ops_d)[0];
+        let t = p.m.new_var_named(VarName::parse("_RP_term"));
+        let env = p.m.new_var_named(VarName::parse("_RP_env"));
+        p.m.set_reg(0, Cell::atom(&text));
+        p.m.set_reg(1, ops);
+        p.m.set_reg(2, t);
+        if wants_env {
+            p.m.set_reg(3, env);
+        }
+        p.m.cp = 0;
+        p.m.pc = entry_pc as u32;
+        if !p.run() {
+            return None;
+        }
+        let mut roots = vec![t];
+        let mut names = Vec::new();
+        if wants_env {
+            if let Some(entries) = p.proper_list(env) {
+                for e in entries {
+                    let d = p.m.deref(e);
+                    if let Some(s) = p.m.str_ref(d) {
+                        if s.f.arity() == 2 {
+                            let n = p.m.deref(p.m.arg(s, 0));
+                            if n.tag() == Tag::Atom && atom_text(n.atom_id()) != "_" {
+                                names.push(atom_text(n.atom_id()).to_string());
+                                roots.push(p.m.arg(s, 1));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Some((p.m.export(&roots), names))
+    }
+
+    /// Parse `text` and unify `target` and the requested options, in
+    /// today's order (`bind_compiled_parse_atom_with_options`). `None`: no
+    /// parse (the bridged builtin answers, raising a syntax error if asked).
+    fn parse_bind(&mut self, text: &str, target: Cell, opts: &ReadOpts) -> Option<bool> {
+        let wants_env = opts.variable_names.is_some() || opts.variables.is_some() || opts.singletons.is_some();
+        let (d, names) = self.parse_text(text, wants_env)?;
+        let mut slots: Vec<Option<Cell>> = Vec::new();
+        let tc = self.m.import(ImportPolicy::Fresh(VarKind::RP)).detached_root(&d, 0, &mut slots);
+        if !self.m.unify(target, tc) {
+            return Some(false);
+        }
+        // The environment's variables, imported on first need (today's
+        // shared var_map: once).
+        let mut env: Option<Vec<(String, Cell)>> = None;
+        let mut env_of = |me: &mut CellWam, slots: &mut Vec<Option<Cell>>| -> Vec<(String, Cell)> {
+            if env.is_none() {
+                let mut sess = me.m.import(ImportPolicy::Fresh(VarKind::RP));
+                let pairs: Vec<(String, Cell)> =
+                    (0..names.len()).map(|i| (names[i].clone(), sess.detached_root(&d, i + 1, slots))).collect();
+                env = Some(pairs);
+            }
+            env.clone().unwrap_or_default()
+        };
+        if let Some(nt) = opts.variable_names {
+            let pairs = env_of(self, &mut slots);
+            let eq = FunctorId::new(intern_atom("="), 2);
+            let mut items: Vec<Cell> = Vec::with_capacity(pairs.len());
+            for (n, c) in pairs.iter().rev() {
+                let a = Cell::atom(n);
+                items.push(self.m.mk_str(eq, &[a, *c]));
+            }
+            let l = self.m.mk_list(&items, nil());
+            if !self.m.unify(nt, l) {
+                return Some(false);
+            }
+        }
+        if let Some(vt) = opts.variables {
+            let mut vs = Vec::new();
+            self.m.term_vars(tc, &mut vs);
+            let l = self.m.mk_list(&vs, nil());
+            if !self.m.unify(vt, l) {
+                return Some(false);
+            }
+        }
+        if let Some(st) = opts.singletons {
+            let pairs = env_of(self, &mut slots);
+            let mut occ = Vec::new();
+            self.var_occurrences(tc, &mut occ);
+            let mut counts: HashMap<u32, usize> = HashMap::new();
+            for c in &occ {
+                *counts.entry(c.addr()).or_insert(0) += 1;
+            }
+            let mut source: HashMap<u32, String> = HashMap::new();
+            for (n, c) in pairs.iter() {
+                let d = *c;
+                if d.is_ref() {
+                    source.entry(d.addr()).or_insert_with(|| n.clone());
+                }
+            }
+            let eq = FunctorId::new(intern_atom("="), 2);
+            let mut emitted = std::collections::HashSet::new();
+            let mut items = Vec::new();
+            for c in occ {
+                if counts.get(&c.addr()).copied() != Some(1) || !emitted.insert(c.addr()) {
+                    continue;
+                }
+                let name = source.get(&c.addr()).cloned().unwrap_or_else(|| "_".to_string());
+                if name != "_" && name.starts_with('_') {
+                    continue;
+                }
+                let a = Cell::atom(&name);
+                items.push(self.m.mk_str(eq, &[a, c]));
+            }
+            let l = self.m.mk_list(&items, nil());
+            if !self.m.unify(st, l) {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
+    /// Every occurrence of an unbound variable in `c` (deref'd), depth-first,
+    /// arguments left to right, head before tail (today's
+    /// `collect_term_variable_names`).
+    fn var_occurrences(&self, c: Cell, out: &mut Vec<Cell>) {
+        let mut stack = vec![c];
+        while let Some(x) = stack.pop() {
+            let d = self.m.deref(x);
+            match d.tag() {
+                Tag::Ref if !d.is_sentinel() => out.push(d),
+                Tag::Str => {
+                    if let Some(s) = self.m.str_ref(d) {
+                        for i in (0..s.f.arity()).rev() {
+                            stack.push(self.m.arg(s, i));
+                        }
+                    }
+                }
+                Tag::Lis => {
+                    let a = d.addr();
+                    stack.push(self.m.read(a + 1));
+                    stack.push(self.m.read(a));
+                }
+                _ => {}
+            }
+        }
     }
 }
