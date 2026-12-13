@@ -586,8 +586,8 @@ pub struct CellWam {
     /// highest address (`CellMachine::memo_low`); the copy-out it saves is
     /// then exactly the `Value` `to_value` would build again.
     export_memo: HashMap<u32, (u32, Value), MemoHash>,
-    /// The memo's entries by (highest address, cell address), for eviction.
-    memo_by_hi: std::collections::BTreeSet<(u32, u32)>,
+    /// The memo's cell addresses by their highest address, for eviction.
+    memo_by_hi: std::collections::BTreeMap<u32, Vec<u32>>,
 }
 
 /// A multiplicative hash for the export memo's `u32` keys.
@@ -613,30 +613,6 @@ impl std::hash::Hasher for AddrHasher {
 
 type MemoHash = std::hash::BuildHasherDefault<AddrHasher>;
 
-/// A `Value` that `to_value` would build again exactly from the cells it is
-/// imported to: ground, functor names already normalised (`functor_of`), no
-/// cons-named structure, no empty `Value::List` (it imports as the atom
-/// `[]`).
-fn canonical_ground(v: &Value) -> bool {
-    match v {
-        Value::Atom(_) | Value::Integer(_) | Value::Float(_) | Value::Bool(_) => true,
-        Value::Str(f, args) => {
-            let n = args.len();
-            let name: &str = f.as_ref();
-            // `functor_of` and `is_cons_functor` change or match only a name
-            // with a `/` or a `str(` wrapper, or `[|]` and `.` themselves.
-            let plain = !name.as_bytes().contains(&b'/') && !name.starts_with("str(");
-            let name_ok = if plain {
-                !(n == 2 && (name == "[|]" || name == "."))
-            } else {
-                functor_of(name, n) == name && !(n == 2 && is_cons_functor(name))
-            };
-            n > 0 && name_ok && args.iter().all(canonical_ground)
-        }
-        Value::List(items) => !items.is_empty() && items.iter().all(canonical_ground),
-        _ => false,
-    }
-}
 
 /// An argument of `vm.call` copied into the base segment.
 struct BaseArg {
@@ -748,7 +724,7 @@ impl CellWam {
             native: std::env::var_os("UW_WAM_CELLS_BRIDGE_ALL").is_none(),
             scratch: Vec::new(),
             export_memo: HashMap::default(),
-            memo_by_hi: std::collections::BTreeSet::new(),
+            memo_by_hi: std::collections::BTreeMap::new(),
         }
     }
 
@@ -2305,10 +2281,12 @@ impl CellWam {
         let low = self.m.memo_low;
         if low != u32::MAX {
             if !self.export_memo.is_empty() {
-                let gone = self.memo_by_hi.split_off(&(low, 0));
-                for (hi, a) in gone {
-                    if self.export_memo.get(&a).map_or(false, |e| e.0 == hi) {
-                        self.export_memo.remove(&a);
+                let gone = self.memo_by_hi.split_off(&low);
+                for (hi, addrs) in gone {
+                    for a in addrs {
+                        if self.export_memo.get(&a).map_or(false, |e| e.0 == hi) {
+                            self.export_memo.remove(&a);
+                        }
                     }
                 }
             }
@@ -2317,7 +2295,7 @@ impl CellWam {
     }
 
     fn memo_insert(&mut self, a: u32, hi: u32, v: Value) {
-        self.memo_by_hi.insert((hi, a));
+        self.memo_by_hi.entry(hi).or_default().push(a);
         self.export_memo.insert(a, (hi, v));
     }
 
@@ -2634,13 +2612,15 @@ impl CellWam {
             }
             for (c, sym) in order {
                 let v = aux.deref_heap(&Value::Unbound(sym));
+                sess.noncanon = false;
                 match sess.cell(&v) {
                     Ok(x) => {
                         pairs.push((c, x));
-                        // R4: a large canonical result goes to the export
-                        // memo (a later bridged call that passes it, or a
-                        // list of its elements, copies nothing out).
-                        if matches!(&v, Value::Str(..) | Value::List(..)) && canonical_ground(&v) {
+                        // R4: a canonical ground result (one `to_value`
+                        // gives back exactly) goes to the export memo, so a
+                        // later bridged call that passes it, or a list of its
+                        // elements, copies nothing out.
+                        if matches!(&v, Value::Str(..) | Value::List(..)) && !sess.noncanon {
                             let hi = sess.machine().h().saturating_sub(1);
                             fresh.push((x, hi, v));
                         }
@@ -4073,7 +4053,7 @@ impl CellWam {
             native: self.native,
             scratch: Vec::new(),
             export_memo: HashMap::default(),
-            memo_by_hi: std::collections::BTreeSet::new(),
+            memo_by_hi: std::collections::BTreeMap::new(),
         }
     }
 
