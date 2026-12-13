@@ -108,6 +108,25 @@ class ResidentTests(unittest.TestCase):
         with self.assertRaises(AssertionError):
             self.assert_raw_parity(parents, pairs, raw, bad)
 
+    def test_empty_batch_stays_on_explicit_cpu(self):
+        # With a GPU present and the CPU selected explicitly, an empty batch
+        # must not come back on the default (GPU) backend.
+        try:
+            jax.devices("gpu")
+        except RuntimeError:
+            self.skipTest("needs a GPU-enabled JAX with a visible GPU")
+        cpu = demo.select_device("cpu")
+        tree = demo.ResidentTree(demo.prepare([0, 1, 1, 2], self.codec), cpu)
+        ids = tree.inputs([])
+        self.assertEqual(ids.device, cpu)
+        for mode in ("integer", "phase"):
+            with jax.transfer_guard("disallow_explicit"):
+                output = tree.run(mode, ids)
+                jax.block_until_ready(output)
+            for array in output:
+                self.assertEqual(array.shape[0], 0)
+                self.assertEqual(array.device, cpu, msg=f"{mode} arm")
+
     def test_all_ordered_pairs(self):
         parents = [0, 1, 1, 3, 2, 4, 5]
         tree = demo.ResidentTree(demo.prepare(parents, self.codec), self.device)

@@ -111,10 +111,13 @@ class ResidentTree:
     def run(self, mode, ids):
         if ids.device != self.device or ids.dtype != jnp.int32 or ids.shape[1:] != (2,):
             raise ValueError("expected a resident int32 [batch, 2] ID array")
-        if mode == "integer":
-            return integer_batch(self.paths, self.depths, ids)
-        if mode == "phase":
-            return phase_batch(self.paths, self.codes, ids)
+        # JAX places zero-size outputs on the default backend, not on the
+        # inputs' device, so pin the default to this tree's device.
+        with jax.default_device(self.device):
+            if mode == "integer":
+                return integer_batch(self.paths, self.depths, ids)
+            if mode == "phase":
+                return phase_batch(self.paths, self.codes, ids)
         raise ValueError(mode)
 
 
