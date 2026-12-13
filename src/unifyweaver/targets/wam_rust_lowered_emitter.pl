@@ -656,6 +656,10 @@ lower_predicate_to_rust(PI, WamCode, Options, RustLines) :-
     ;   ForeignPreds = []
     ),
     nb_setval(rust_ite_ctr, 0),
+    % D147: the lowered predicate's indicator, for the context of an
+    % existence_error raised by a call with no label (emit_one/2).
+    format(atom(CallerKey), '~w/~w', [Pred, Arity]),
+    nb_setval(rust_lowered_caller, CallerKey),
     (   % F11 self-tail-recursion -> native loop takes precedence over every
         % other lowering (see the F11 section above), gated by rust_f11_flag.
         rust_f11_flag_on,
@@ -1215,7 +1219,9 @@ emit_one(call(PredStr, _NStr), I) :-
     format("~w        let ok = vm.run();~n", [I]),
     format("~w        vm.backtrack_floor = saved_floor;~n", [I]),
     format("~w        if !ok { return false; }~n", [I]),
-    format("~w    } else { return false; }~n", [I]),
+    rust_lowered_caller_escaped(ECaller),
+    format("~w    } else { return vm.unresolved_lowered_call(\"~w\", \"~w\"); }~n",
+           [I, EPred, ECaller]),
     format("~w    vm.cp = saved_cp;~n", [I]),
     format("~w}~n", [I]).
 
@@ -1230,7 +1236,19 @@ emit_one(execute(PredStr), I) :-
     format("~w    vm.backtrack_floor = saved_floor;~n", [I]),
     format("~w    return ok;~n", [I]),
     format("~w}~n", [I]),
-    format("~wreturn false;~n", [I]).
+    rust_lowered_caller_escaped(ECaller),
+    format("~wreturn vm.unresolved_lowered_call(\"~w\", \"~w\");~n", [I, EPred, ECaller]).
+
+%  D147: a lowered call/execute whose callee has no label fails as before when
+%  the callee is a known procedure (a builtin, a dynamic predicate, ...), and
+%  raises existence_error(procedure, PI) when nothing defines it
+%  (WamState::unresolved_lowered_call).
+rust_lowered_caller_escaped(ECaller) :-
+    (   catch(nb_getval(rust_lowered_caller, Caller), _, fail)
+    ->  true
+    ;   Caller = ''
+    ),
+    escape_rust_string(Caller, ECaller).
 
 emit_one(builtin_call(OpStr, NStr), I) :-
     format("~w// builtin_call ~w ~w~n", [I, OpStr, NStr]),

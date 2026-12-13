@@ -138,7 +138,7 @@ sp_clause(bad_streams, (sp_try(G) :- functor(G, F, A),
 sp_program(read_syntax, "foo(. ok.", blocked('G5: read/1 fails silently on a syntax error instead of throwing and resyncing')).
 sp_clause(read_syntax, (sp_read_syntax :- catch(read(T), error(syntax_error(_), _), T = syntax), write(T), nl, read(T2), write(T2), nl)).
 
-sp_program(eof0, "", blocked('G6: at_end_of_stream/0 is an unresolved goal (fails), so the else branch runs: wrong answer')).
+sp_program(eof0, "", blocked('G6: at_end_of_stream/0 is not implemented; since D147 the call raises existence_error(procedure, at_end_of_stream/0) instead of failing into the else branch (no longer a wrong answer, still unsupported)')).
 sp_clause(eof0, (sp_eof0 :- ( at_end_of_stream -> write(eof) ; write(more) ), nl)).
 
 sp_program(cur_out, "", blocked('G7: current_output/1, write/2, nl/1 unsupported')).
