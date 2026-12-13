@@ -197,6 +197,11 @@ python3 examples/declarative_phase_distance_demo/test_resident_jax.py --device c
    A second test sweeps codes 20 float steps either side of the half-bin
    and radius thresholds, in float64 and float32, and requires the same
    answer as the generated decoder on every row.
+   `np.arctan2` and `math.atan2` can differ in the last bit (one NumPy
+   2.3.5 build put an angle exactly on the 0.375 threshold that
+   `math.atan2` puts one step below it), so any row within 1e-9 of a
+   half-bin edge or 1e-12 (relative) of `MIN_RADIUS` is decided by the
+   generated scalar decoder. On 65,536 real GPU rows none fell in that band.
 
 ### Checks and timing boundaries
 

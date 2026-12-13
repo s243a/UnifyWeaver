@@ -117,6 +117,13 @@ class ResidentTree:
 
 INT32 = np.iinfo(np.int32)
 _SNAP_REASONS = (None, "not_finite", "small_radius", "near_half_bin")
+# Guard bands around the decoder's two thresholds. np.arctan2 and
+# math.atan2 may differ in the last bit (dot reproduced one with NumPy
+# 2.3.5), so a row whose angle is this close to a half-bin edge (in units
+# of levels), or whose radius is this close to MIN_RADIUS (relative), is
+# decided by the generated scalar codec.decode instead of the vector path.
+SNAP_GUARD = 1e-9
+RADIUS_GUARD = 1e-12
 
 
 def pack_ids(pairs):
@@ -161,7 +168,9 @@ def decode_codes(codes, codec):
     Returns (distance, reasons): distance is int64 with -1 for refused rows
     and reasons maps each refused row to the reason codec.decode gives,
     checked in the same order (per component: finite, radius, half bin;
-    then the check residues, then the grid). Nothing is repaired.
+    then the check residues, then the grid). Nothing is repaired. Rows with
+    a component inside SNAP_GUARD or RADIUS_GUARD of a threshold are decided
+    by the generated scalar decoder, so the two never disagree there.
     """
     codes = np.asarray(codes)
     periods = np.asarray(codec.PERIODS)
@@ -176,11 +185,15 @@ def decode_codes(codes, codec):
     big, small = np.maximum(a, b), np.minimum(a, b)
     with np.errstate(divide="ignore", invalid="ignore"):
         q = small / big
-        radius = finite & (big != 0) & (big >= codec.MIN_RADIUS / np.sqrt(1 + q * q))
+        limit = codec.MIN_RADIUS / np.sqrt(1 + q * q)
+        radius = finite & (big != 0) & (big >= limit)
         # Same operation order as codec._snap: atan2(s, c) * p / (2 pi).
         t = np.arctan2(s, c) * periods / (2 * np.pi)
         lv = np.where(t >= 0, np.floor(t + 0.5), -np.floor(-t + 0.5))
         edge = radius & (np.abs(t - lv) < 0.5 - codec.SNAP_MARGIN)
+        near = finite & (
+            (np.abs(big - limit) <= RADIUS_GUARD * limit)
+            | (radius & (np.abs(np.abs(t - lv) - (0.5 - codec.SNAP_MARGIN)) <= SNAP_GUARD)))
     fail = np.where(~finite, 1, np.where(~radius, 2, np.where(~edge, 3, 0)))
     snapped = ~fail.any(axis=1)
     first = np.argmax(fail != 0, axis=1)
@@ -200,6 +213,14 @@ def decode_codes(codes, codec):
             reasons[row] = "check_mismatch([%s])" % ",".join(map(str, levels[row].tolist()))
         else:
             reasons[row] = "out_of_grid(%d)" % x[row]
+    for row in np.flatnonzero(near.any(axis=1)).tolist():
+        kind, value = codec.decode(list(zip(c[row].tolist(), s[row].tolist())))
+        if kind == "value":
+            distance[row] = value
+            reasons.pop(row, None)
+        else:
+            distance[row] = -1
+            reasons[row] = value
     return distance, reasons
 
 

@@ -196,6 +196,26 @@ class ResidentTests(unittest.TestCase):
         _, reasons = demo.decode_codes(clean[:3, :3], codec)
         self.assertEqual(reasons, dict.fromkeys(range(3), "pair_count(4)"))
 
+    def test_threshold_rows_use_the_scalar_decoder(self):
+        # dot's case: with NumPy 2.3.5, np.arctan2 put this first pair's angle
+        # exactly on the 0.375 half-bin threshold, while math.atan2 is one
+        # ULP below it. The scalar decoder accepts value(0); the vector path
+        # must give the same answer whichever library rounds which way.
+        codec = self.codec
+        row = [(0.9438833303083676, 0.33027906195516704), (1.0, 0.0), (1.0, 0.0), (1.0, 0.0)]
+        codes = np.array([[complex(c, s) for c, s in row]])
+        want = codec.decode(row)
+        self.assertEqual(want, ("value", 0))
+        real_arctan2 = np.arctan2
+        for shift in (None, np.inf, -np.inf):  # as computed, one ULP up, one ULP down
+            def arctan2(y, x, shift=shift):
+                angle = real_arctan2(y, x)
+                return angle if shift is None else np.nextafter(angle, shift)
+            with self.subTest(shift=shift), patch.object(np, "arctan2", arctan2):
+                distance, reasons = demo.decode_codes(codes, codec)
+                got = ("refused", reasons[0]) if 0 in reasons else ("value", int(distance[0]))
+                self.assertEqual(got, want)
+
     def test_fast_decoder_matches_reference_at_thresholds(self):
         """decode_codes == generated codec.decode within a few ULPs of the
         snap (half-bin) and radius thresholds, in float64 and float32."""
