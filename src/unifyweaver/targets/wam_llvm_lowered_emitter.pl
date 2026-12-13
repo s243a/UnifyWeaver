@@ -106,7 +106,14 @@ parse_lines([Line|Rest], Instrs) :-
         ;   instr_from_parts(CleanParts, Instr)
         ->  Instrs = [Instr|RestInstrs],
             parse_lines(Rest, RestInstrs)
-        ;   parse_lines(Rest, Instrs)
+        ;   sub_string(First, 0, _, _, "switch_on_")
+        ->  % Indexing hint only; the clause chain is still complete.
+            parse_lines(Rest, Instrs)
+        ;   % Keep unknown lines visible so supported/1 rejects the
+            % predicate. Dropping them here let the lowerability gate
+            % approve a body with an instruction missing.
+            Instrs = [unrecognized(CleanParts)|RestInstrs],
+            parse_lines(Rest, RestInstrs)
         )
     ).
 
