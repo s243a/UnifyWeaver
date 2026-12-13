@@ -462,72 +462,80 @@ and the coefficients stay in the hashed `objective/1` term.
 `cond_number/2` would be a further goal alongside `gram_offdiag/2` and
 `entropy/2`.
 
-### Initialization
+### Initialization, and values as a rotation of the centroid
+
+Keys start at the centroids of clusters of the frozen vectors. **Each
+slot's value is its frozen centroid turned by a learned rotation.** The
+rotation describes how the value moves away from the centroid. Random
+initialization of free keys and values is the alternative.
 
 ```prolog
-% Keys at cluster centroids of the frozen vectors.
+% Keys and the starting point of the values: cluster centroids.
 frozen_vector(slot_centroid, rule).            % or a stored table
-init(attn_key, from(frozen_vector(slot_centroid))).
 
-% Values as a rotation of the keys.
-frozen_matrix(key_to_value, rule).             % new: one fixed matrix
-init(attn_val, rotated(attn_key, key_to_value)).
+% What is learned: a direction and an angle per slot.
+param(turn_dir, signed).    shape(turn_dir,   [slot, dim(minilm)]).
+param(turn_angle, signed).  shape(turn_angle, [slot]).
+init(turn_dir,   normal(0.0, 0.02)).
+init(turn_angle, zeros).                       % no rotation at the start
 
-% The alternative: random, with the run's seed.
-init(attn_key, normal(0.0, 0.02)).
-init(attn_val, normal(0.0, 0.02)).
+% The value is derived, not a free table.
+slot_value(Ps, Slot, V) :-
+    slot_centroid(Slot, C),
+    param_row(Ps, turn_dir, Slot, D),
+    param_row(Ps, turn_angle, Slot, A),
+    rotate_toward(C, D, A, V).                 % new goal
 ```
 
+`rotate_toward(C, D, A, V)` turns `C` by angle `A` in the plane of `C`
+and `D`, toward `D`. In `query_vec/5` above, `param_rows(Ps, attn_val,
+Slots, Vals)` becomes `maplist(slot_value(Ps), Slots, Vals)`.
+
+- **Same frame.** The rotation maps the embedding space to itself, so a
+  value stays in the frame of the frozen query vector it is mixed with.
+- **No scaling.** A rotation keeps the centroid's length, and with
+  unit-length embeddings that is what is wanted. One detail: the mean
+  of unit vectors is shorter than one, and shorter for a looser
+  cluster. Whether centroids are renormalized is a choice to record,
+  because their lengths act as weights in the weighted sum.
+- **A defined starting point.** At angle zero every value equals its
+  centroid, so the model starts as a function of frozen data only, with
+  nothing random in its scores.
+  - This is not yet identical to step A: the query vector is already
+    mixed with nearby centroids.
+  - To start exactly at step A, make the mixing weight a parameter that
+    starts at zero. The values are nonzero, so that weight has a
+    gradient and moves first.
+- **A rotation in one plane loses nothing per slot.** A full rotation
+  for MiniLM is 384 × 384 numbers per slot, but each slot rotates only
+  one vector, and any rotation of one vector can be done in a single
+  plane. So the per-slot cost is one direction and one angle, 385
+  numbers. A full matrix is only worth having if it is shared across
+  slots. That would be one `frozen_matrix/2` or a
+  `param(Name, orthogonal)`, and is not proposed here.
+- **The direction starts random, the angle at zero.** At angle zero the
+  loss has a gradient for the angle but none for the direction, so the
+  angle moves first. `rotate_toward/4` must fail explicitly if the
+  direction is zero or parallel to the centroid.
+- **For small angles this is close to step B.** A small turn adds a
+  small correction at right angles to the centroid. The difference from
+  step B's added vector is that the length cannot change.
+- **The Gram penalty now has something to act on.** Each slot turns its
+  own way, so the overlap between chosen values can fall. At the start
+  it equals the overlap between the centroids.
+- **If the keys stay frozen at the centroids**, the selected slots
+  never change, and top-k can be computed once on the host through
+  `neighbors/2`, as in step B. `param_top_k/5` is then not needed.
 - **Centroids need no new initializer.** Clustering is done before
-  training and its result is a frozen table with a manifest, so
-  `from(frozen_vector(...))` covers it. The clustering method, its seed
-  and which vectors it clusters (folder titles, folder contents or
-  training queries) decide the table and so belong in its manifest.
-  With one slot per folder, the demo's `content_centroid/2` already is
-  this table.
-- **The rotation is new:** `frozen_matrix/2` and the initializer
-  `rotated(Param, Matrix)`. The loader should check that the matrix is
-  orthogonal within a tolerance. The identity is the special case
-  "values start equal to keys".
-- **Intended rotation: the principal axes of the clusters.** The
-  rotation should capture how the clusters are weighted, like PCA but
-  expressed as a rotation. One construction: take the eigenvectors of
-  the cluster covariance, or of the spread of the centroids, as the
-  columns of the matrix. The values then line up with the directions in
-  which the clusters differ most. Training continues from there.
-- Making that construction reproducible needs four conventions, all
-  recorded in the matrix's manifest:
-  - which covariance (within clusters, or between centroids);
-  - eigenvectors ordered by decreasing eigenvalue;
-  - a sign rule for each eigenvector, since `v` and `−v` are both valid;
-  - one column flipped if the determinant is −1, so the result is a
-    rotation and not a reflection.
-- With fewer clusters than dimensions, the centroid spread has rank
-  below `D`. The remaining axes are then arbitrary and need a fixed way
-  to complete the basis.
-- **Two limits of a pure rotation, to settle before building it:**
-  - It preserves every length and angle. The eigenvalues, which carry
-    the weighting in PCA, do not appear in it. They only decide the
-    order of the axes. Weighting by them would need a scaling as well,
-    and that is no longer a rotation. The Gram penalty of the values at
-    step 0 is therefore the same as that of the keys.
-  - Rotated values are in a different coordinate frame from the frozen
-    query vector they are mixed with. Either the frozen vectors are
-    rotated by the same matrix, or the attended value is rotated back
-    before the mix.
-- "Train from there" can mean two things. The values train freely after
-  a rotated start, which needs nothing more. Or the rotation itself is
-  a parameter kept orthogonal, which needs a new constraint,
-  `param(Name, orthogonal)`.
-- A rotation fitted from query vectors to folder vectors (Procrustes,
-  as in [#4458](https://github.com/s243a/UnifyWeaver/pull/4458)) is the
-  other candidate source.
+  training and its result is a frozen table with a manifest. The
+  clustering method, its seed and which vectors it clusters (folder
+  titles, folder contents or training queries) belong in that
+  manifest. With one slot per folder, the demo's `content_centroid/2`
+  already is this table.
 - **Centroid keys mean every slot starts near some data**, which
   addresses the untrained-slot problem above. Random keys in 384
   dimensions start nearly orthogonal to every query, so which slots get
   selected first is close to arbitrary.
-- Random initialization needs the run seed, as for any random
-  initializer.
 
 ## What SWI can still check
 
@@ -580,8 +588,13 @@ and the demo's synthetic 8-dimensional vectors in place of an encoder:
   3.41 of a possible 6, so values that start as copies of nearby
   centroids do start out overlapping. `dm_loss/3` does not read
   `student_term/4`, so the extended objective was parsed but not
-  evaluated as a whole. The condition number was not computed, and
-  no eigenvector rotation was built.
+  evaluated as a whole. The condition number was not computed.
+- The rotation form was evaluated with frozen centroid keys, `k = 4`
+  and a fixed non-random direction per slot. At angle zero every value
+  equalled its centroid and the loss equalled that of the previous
+  item. At angle 0.7 every value kept its length and made that angle
+  with its centroid, to rounding. A central difference in the angle at
+  zero was nonzero for all 15 slots.
 
 Not verified: no embedding model was loaded, no tokenizer was run, no
 code was generated and nothing ran on a GPU. The harness is not part of
@@ -616,9 +629,10 @@ Items 2 onward depend on the loop in #4474 and on the GPU stack landing.
   with its own keys and values? If the latter: how many slots, and
   centroid or random initialization? The diversity penalty is decided:
   Gram first.
-- **The principal-axis rotation.** How should the cluster weighting
-  enter, given that a rotation cannot carry the eigenvalues? And is the
-  rotation fixed after initialization or itself trained?
+- **Details of the rotation.** Are the keys frozen at the centroids or
+  learned from there? Are centroids renormalized to unit length? Does
+  the mixing weight start at zero, so the model starts exactly at step
+  A?
 - **B or C first** after step A.
 - **Which nodes have learned vectors?** Folders only, or bookmarks that
   are already filed as well?
