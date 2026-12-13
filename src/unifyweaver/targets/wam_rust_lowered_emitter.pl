@@ -583,25 +583,29 @@ pub fn ~w(vm: &mut WamState) -> bool {', [FuncName, Pred, Arity, FuncName]),
     findall(BCl, ( nth0(J, Clauses, BCl), J =\= RecIdx ), BaseCls),
     with_output_to(string(Body),
         ( format("    loop {~n"),
-          format("        let _f11 = vm.lo_clause_snapshot();~n"),
-          rust_f11_emit_recursive(RecCl, ForeignPreds),
+          % R2b: one lowered clause scope per iteration (heap-cell design
+          % section 8): rewound before each later clause, closed on success,
+          % rewound and closed after the last failure.
+          format("        let _f11 = vm.lo_scope_open();~n"),
+          rust_f11_emit_recursive(RecCl, BaseCls, ForeignPreds),
           rust_f11_emit_bases(BaseCls, ForeignPreds),
           format("        return false;~n"),
           format("    }~n") )),
     format(string(Footer), '}', []),
     RustLines = [Header, Body, Footer].
 
-%% rust_f11_emit_recursive(+RecClause, +FK) — the one tail-recursive clause.
-%  Runs head+body up to the (stripped) tail call, then `continue`s the loop
-%  with the argument registers rebound by the body's put_* instructions.
-rust_f11_emit_recursive(Cl, ForeignPreds) :-
+%% rust_f11_emit_recursive(+RecClause, +BaseClauses, +FK) — the one
+%  tail-recursive clause. Runs head+body up to the (stripped) tail call, then
+%  `continue`s the loop with the argument registers rebound by the body's
+%  put_* instructions.
+rust_f11_emit_recursive(Cl, BaseCls, ForeignPreds) :-
     rust_f11_recursive_body(Cl, Body),
     format("        // recursive clause -> loop~n"),
     format("        if (|vm: &mut WamState| -> bool {~n"),
     emit_instrs(Body, "            ", ForeignPreds),
     format("            true~n"),
-    format("        })(vm) { continue; }~n"),
-    format("        vm.lo_restore_clause(&_f11);~n").
+    format("        })(vm) { vm.lo_scope_close(_f11); continue; }~n"),
+    rust_lo_scope_after_failure(BaseCls, '_f11', "        ").
 
 %% rust_f11_emit_bases(+BaseClauses, +FK) — the non-recursive clauses in order.
 rust_f11_emit_bases([], _).
@@ -609,9 +613,17 @@ rust_f11_emit_bases([Cl|Rest], ForeignPreds) :-
     format("        if (|vm: &mut WamState| -> bool {~n"),
     emit_instrs(Cl, "            ", ForeignPreds),
     format("            false~n"),
-    format("        })(vm) { return true; }~n"),
-    format("        vm.lo_restore_clause(&_f11);~n"),
+    format("        })(vm) { vm.lo_scope_close(_f11); return true; }~n"),
+    rust_lo_scope_after_failure(Rest, '_f11', "        "),
     rust_f11_emit_bases(Rest, ForeignPreds).
+
+%% rust_lo_scope_after_failure(+LaterClauses, +Token, +Indent)
+%  After a failed clause attempt: rewind the clause scope when another clause
+%  follows, rewind and close it after the last one.
+rust_lo_scope_after_failure([], Tok, I) :- !,
+    format("~wvm.lo_scope_rewind_close(~w);~n", [I, Tok]).
+rust_lo_scope_after_failure(_, Tok, I) :-
+    format("~wvm.lo_scope_rewind(&~w);~n", [I, Tok]).
 
 % =====================================================================
 % Function name generation
@@ -807,7 +819,10 @@ emit_multi_clause_n_rust(FuncName, Pred, Arity, Instrs, ForeignPreds, RustLines)
 '// ~w — lowered from ~w/~w (T4 all-clauses inline)
 pub fn ~w(vm: &mut WamState) -> bool {', [FuncName, Pred, Arity, FuncName]),
     with_output_to(string(Body),
-        ( format("    let _t4 = vm.lo_clause_snapshot();~n"),
+        ( % R2b: one lowered clause scope for all the attempts (heap-cell
+          % design section 8): rewound before each later clause, closed on
+          % success, rewound and closed after the last failure.
+          format("    let _t4 = vm.lo_scope_open();~n"),
           emit_rust_clauses(Clauses, ForeignPreds),
           format("    false~n") )),
     format(string(Footer), '}', []),
@@ -817,8 +832,8 @@ emit_rust_clauses([], _).
 emit_rust_clauses([Cl | Rest], ForeignPreds) :-
     format("    if (|vm: &mut WamState| -> bool {~n"),
     emit_instrs(Cl, "        ", ForeignPreds),
-    format("    })(vm) { return true; }~n"),
-    format("    vm.lo_restore_clause(&_t4);~n"),
+    format("    })(vm) { vm.lo_scope_close(_t4); return true; }~n"),
+    rust_lo_scope_after_failure(Rest, '_t4', "    "),
     emit_rust_clauses(Rest, ForeignPreds).
 
 %% emit_instrs(+Instrs, +Indent, +ForeignPreds)
@@ -989,17 +1004,19 @@ emit_one(execute(PredStr), I, ForeignPreds) :-
 emit_one(ite(Cond, Then, Else), I, ForeignPreds) :- !,
     nb_getval(rust_ite_ctr, N0), N is N0 + 1, nb_setval(rust_ite_ctr, N),
     string_concat(I, "    ", I2),
-    format("~wlet _ite_mark~w = vm.trail.len();~n", [I, N]),
-    format("~wlet _ite_stack~w = vm.stack.clone();~n", [I, N]),
-    format("~wlet _ite_cps~w = vm.choice_points.len();~n", [I, N]),
+    % R2b: the condition runs inside a lowered ITE scope (heap-cell design
+    % section 6.6, section 8): closed when it succeeds, rewound and closed
+    % (today's lowered_ite_rollback) before the else branch.
+    format("~wlet _ite_s~w = vm.lo_ite_open();~n", [I, N]),
     format("~wlet _ite_cond~w = (|vm: &mut WamState| -> bool {~n", [I, N]),
     emit_instrs(Cond, I2, ForeignPreds),
     format("~w    true~n", [I]),
     format("~w})(vm);~n", [I]),
     format("~wif _ite_cond~w {~n", [I, N]),
+    format("~w    vm.lo_ite_close(_ite_s~w);~n", [I, N]),
     emit_instrs(Then, I2, ForeignPreds),
     format("~w} else {~n", [I]),
-    format("~w    vm.lowered_ite_rollback(_ite_mark~w, _ite_stack~w, _ite_cps~w);~n", [I, N, N, N]),
+    format("~w    vm.lo_ite_rewind_close(_ite_s~w);~n", [I, N]),
     emit_instrs(Else, I2, ForeignPreds),
     format("~w}~n", [I]).
 emit_one(Instr, I, _) :-

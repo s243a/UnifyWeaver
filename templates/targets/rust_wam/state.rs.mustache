@@ -831,6 +831,20 @@ pub struct ClauseSnapshot {
     var_counter: usize,
 }
 
+/// R2b: a lowered clause scope token (`lo_scope_open`), consumed by
+/// `lo_scope_close` or `lo_scope_rewind_close`.
+#[must_use]
+pub struct LoClauseScope(ClauseSnapshot);
+
+/// R2b: a lowered if-then-else condition scope token (`lo_ite_open`),
+/// consumed by `lo_ite_close` or `lo_ite_rewind_close`.
+#[must_use]
+pub struct LoIteScope {
+    mark: usize,
+    stack: Arc<Vec<StackEntry>>,
+    cps: usize,
+}
+
 /// Bug-fix batch 1 (B3, B4): the part of the machine that a goal solved on a
 /// CLONED machine (`BodyGen`) must share with its caller instead of copying:
 /// the dynamic database, the label table, the `read/1` input and cursor, the
@@ -5625,6 +5639,53 @@ impl WamState {
         self.stack = Arc::clone(&snap.stack);
         self.cut_barrier = snap.cut_barrier;
         self.var_counter = snap.var_counter;
+    }
+
+    // ------------------------------------------------------------------
+    // R2b: the lowered tier's rollback sites in the scope protocol of the
+    // heap-cell design (section 5.3, section 8): open a scope once, rewind it
+    // before each later clause, close it on success, rewind-and-close it
+    // after the last failure. The emitter emits these; on this machine they
+    // are today's snapshots exactly (`lo_clause_snapshot` /
+    // `lo_restore_clause` for a clause scope, `lowered_ite_rollback` for an
+    // if-then-else condition), and close is a no-op. On the cell machine
+    // they become a `CLAUSE` and a `LOWERED_ITE` scope (R5).
+    // ------------------------------------------------------------------
+
+    /// A lowered clause scope (T4 attempts, an F11 loop iteration).
+    pub fn lo_scope_open(&self) -> LoClauseScope {
+        LoClauseScope(self.lo_clause_snapshot())
+    }
+
+    /// Back to the scope's entry state; the scope stays open.
+    pub fn lo_scope_rewind(&mut self, s: &LoClauseScope) {
+        self.lo_restore_clause(&s.0);
+    }
+
+    /// Success: keep everything since the scope opened.
+    pub fn lo_scope_close(&mut self, s: LoClauseScope) {
+        drop(s);
+    }
+
+    /// The last failure: rewind, then close.
+    pub fn lo_scope_rewind_close(&mut self, s: LoClauseScope) {
+        self.lo_restore_clause(&s.0);
+    }
+
+    /// A lowered if-then-else condition scope.
+    pub fn lo_ite_open(&self) -> LoIteScope {
+        LoIteScope { mark: self.trail.len(), stack: Arc::clone(&self.stack), cps: self.choice_points.len() }
+    }
+
+    /// The condition succeeded: keep its bindings.
+    pub fn lo_ite_close(&mut self, s: LoIteScope) {
+        drop(s);
+    }
+
+    /// The condition failed: undo it (`lowered_ite_rollback`) before the else
+    /// branch.
+    pub fn lo_ite_rewind_close(&mut self, s: LoIteScope) {
+        self.lowered_ite_rollback(s.mark, s.stack, s.cps);
     }
 
 
