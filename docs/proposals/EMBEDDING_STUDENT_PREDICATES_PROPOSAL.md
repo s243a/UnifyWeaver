@@ -368,8 +368,8 @@ seen.**
 
 ```prolog
 axis(slot, range(256)).                 % new: an axis that is not an ID set
-param(attn_key, signed).  shape(attn_key, [slot, dim(minilm)]).
-param(attn_val, signed).  shape(attn_val, [slot, dim(minilm)]).
+param(attn_key, signed).     shape(attn_key, [slot, dim(minilm)]).
+param(attn_val, unit_rows).  shape(attn_val, [slot, dim(minilm)]).
 
 query_vec(Ps, Q, Vq, Ws, Vals) :-
     q_vec(Q, Fq),
@@ -484,96 +484,95 @@ and the coefficients stay in the hashed `objective/1` term.
 `cond_number/2` would be a further goal alongside `gram_offdiag/2` and
 `entropy/2`.
 
-### Initialization, and values as a rotation of the centroid
+### Initialization: centroids, then free training
 
-Keys start at the centroids of clusters of the frozen vectors. **Each
-slot's value is its frozen centroid turned by a learned rotation.** The
-rotation describes how the value moves away from the centroid. Random
-initialization of free keys and values is the alternative.
+**Decided.** The cluster centroids are only the starting point. Keys
+and values both start there and then train freely. The soft diversity
+penalty, not a fixed anchor, is what keeps the heads apart.
 
 ```prolog
-% Keys and the starting point of the values: cluster centroids.
+% The starting point: one unit-length centroid per head.
 frozen_vector(slot_centroid, rule).            % or a stored table
 
-% What is learned: a direction and an angle per slot.
-param(turn_dir, signed).    shape(turn_dir,   [slot, dim(minilm)]).
-param(turn_angle, signed).  shape(turn_angle, [slot]).
-init(turn_dir,   normal(0.0, 0.02)).
-init(turn_angle, zeros).                       % no rotation at the start
+init(attn_key, from(frozen_vector(slot_centroid))).
+init(attn_val, from(frozen_vector(slot_centroid))).
 
-% The value is derived, not a free table.
-slot_value(Ps, Slot, V) :-
-    slot_centroid(Slot, C),
-    param_row(Ps, turn_dir, Slot, D),
-    param_row(Ps, turn_angle, Slot, A),
-    rotate_toward(C, D, A, V).                 % new goal
+% The alternative: random, with the run's seed.
+init(attn_key, normal(0.0, 0.02)).
+init(attn_val, unit(normal(0.0, 0.02))).
 ```
 
-`rotate_toward(C, D, A, V)` turns `C` by angle `A` in the plane of `C`
-and `D`, toward `D`. In `query_vec/5` above, `param_rows(Ps, attn_val,
-Slots, Vals)` becomes `maplist(slot_value(Ps), Slots, Vals)`.
-
-- **Same frame.** The rotation maps the embedding space to itself, so a
-  value stays in the frame of the frozen query vector it is mixed with.
-- **No scaling.** A rotation keeps the centroid's length, and with
-  unit-length embeddings that is what is wanted. One detail: the mean
-  of unit vectors is shorter than one, and shorter for a looser
-  cluster. Whether centroids are renormalized is a choice to record,
-  because their lengths act as weights in the weighted sum.
-- **A defined starting point.** At angle zero every value equals its
-  centroid, so the model starts as a function of frozen data only, with
-  nothing random in its scores.
+- **Each value is its own unit-length vector.** `unit_rows` is a new
+  constraint for `param/2`, next to `nonneg` and `signed`. It is
+  enforced by rescaling each row to length one after every update, as
+  `nonneg` is enforced by a clamp. A row of zeros is an error.
+- **The centroid table must itself be unit length**, or loading `init`
+  fails the constraint. The mean of unit vectors is shorter than one,
+  so the centroids are rescaled when the table is built. The length a
+  loose cluster's centroid had is given up.
+- **The centroid table is used for initialization only.** No rule reads
+  it during training, so it does not need to be resident on the device.
+- **Same frame.** Values start as centroids of frozen embeddings and
+  are mixed with a frozen query vector, so everything stays in the
+  encoder's space.
+- **A defined starting point.** At step 0 the scores are a function of
+  frozen data only.
   - This is not yet identical to step A: the query vector is already
     mixed with nearby centroids.
   - To start exactly at step A, make the mixing weight a parameter that
     starts at zero. The values are nonzero, so that weight has a
     gradient and moves first.
-- **A rotation in one plane loses nothing per slot.** A full rotation
-  for MiniLM is 384 × 384 numbers per slot, but each slot rotates only
-  one vector, and any rotation of one vector can be done in a single
-  plane. So the per-slot cost is one direction and one angle, 385
-  numbers. A full matrix is only worth having if it is shared across
-  slots. That would be one `frozen_matrix/2` or a
-  `param(Name, orthogonal)`, and is not proposed here.
-- **The direction starts random, the angle at zero.** At angle zero the
-  loss has a gradient for the angle but none for the direction, so the
-  angle moves first. `rotate_toward/4` must fail explicitly if the
-  direction is zero or parallel to the centroid.
-- **For small angles this is close to step B.** A small turn adds a
-  small correction at right angles to the centroid. The difference from
-  step B's added vector is that the length cannot change.
-- **The Gram penalty now has something to act on.** Each slot turns its
-  own way, so the overlap between chosen values can fall. At the start
-  it equals the overlap between the centroids.
-- **The keys are learned, so they drift away from the centroids.** The
-  alternative not chosen is to keep the keys frozen at the centroids.
-  The selected heads would then never change and top-k could be
-  computed once on the host through `neighbors/2`, as in step B.
-- **Open: what anchors a value once the frozen keys are dropped.** A
-  value defined as "centroid turned by a rotation" still needs the
-  centroid. Two ways, not yet chosen:
-
-  | | Keep the centroid as the value's fixed anchor | Store the value as its own vector |
-  | --- | --- | --- |
-  | Declared as | `slot_value/3` above; `slot_centroid` stays a frozen table read only by values | `param(attn_val, unit_rows)` with `init(attn_val, from(frozen_vector(slot_centroid)))` |
-  | Learned per head | a direction and an angle | one vector |
-  | Kept after initialization | the centroid table | nothing frozen |
-  | Length | the centroid's, unchanged | forced to one, so a loose cluster's shorter centroid is lost |
-  | Drift from the centroid | is the angle, so it can be read off or penalized | not recorded |
-  | New in the spec | the goal `rotate_toward/4` | the constraint `unit_rows`, applied after each update like the `nonneg` clamp |
-
-  The two describe the same set of values when centroids have unit
-  length. They differ in what is stored and in how the optimizer moves.
+- **Keys and values start equal and then separate.** Nothing ties a
+  head's value to its key after step 0.
+- **Key length does not matter**, because `attend/4` uses the cosine.
+  Keys are declared `signed`. Declaring them `unit_rows` too would stop
+  their lengths drifting and costs nothing in scores.
 - **Centroids need no new initializer.** Clustering is done before
   training and its result is a frozen table with a manifest. The
   clustering method, its seed and which vectors it clusters (folder
   titles, folder contents or training queries) belong in that
-  manifest. With one slot per folder, the demo's `content_centroid/2`
-  already is this table.
-- **Centroid keys mean every slot starts near some data**, which
-  addresses the untrained-slot problem above. Random keys in 384
-  dimensions start nearly orthogonal to every query, so which slots get
+  manifest. With one head per folder, the demo's `content_centroid/2`,
+  rescaled, already is this table.
+- **Centroid keys mean every head starts near some data**, which
+  addresses the untrained-head problem above. Random keys in 384
+  dimensions start nearly orthogonal to every query, so which heads get
   selected first is close to arbitrary.
+
+**Rejected: a fixed anchor.** An earlier draft kept each centroid
+frozen and defined the value as that centroid turned by a learned
+rotation in one plane (`rotate_toward/4`, one direction and one angle
+per head). It was dropped in favour of free training. It remains the
+form to return to if values drift too far, because the angle measures
+the drift directly.
+
+### Option to decide: the Gram penalty on keys as well
+
+The keys now train freely too, so two heads could drift onto the same
+cluster. The penalty above is on the chosen values. It can also be put
+on the keys. Not settled.
+
+| Where | Pairs per step | How it is declared |
+| --- | --- | --- |
+| The `k` keys chosen for each query | `k²` per query | another `student_term/4` rule, as for values |
+| All heads | `M²` for `M` heads, once per step | a table-level term in `objective/1`, like `l2/2` |
+
+- **Chosen keys only** is cheap and targets the pairs that matter:
+  heads selected together are the ones closest to the same query.
+- **All heads** also separates heads that are never selected together,
+  but it is the only place `M²` appears.
+- **Centroids of real clusters are not orthogonal, and should not be.**
+  Neighbouring clusters have similar centroids. A penalty on every
+  squared cosine pushes all heads toward right angles, and at most `D`
+  vectors can be mutually orthogonal, so with more heads than
+  dimensions it cannot reach zero. It then works against the layout of
+  the data.
+- **A margin form addresses that:** penalize a pair only where its
+  cosine exceeds a threshold, for example 0.9. That says "no two heads
+  on the same cluster" and leaves ordinary neighbours alone. The same
+  choice applies to the penalty on values.
+- The penalty weight needs care for the same reason: at step 0 the
+  penalty is already large, so a heavy weight would move the heads off
+  their centroids before the teacher has any say.
 
 ## What SWI can still check
 
@@ -627,7 +626,15 @@ and the demo's synthetic 8-dimensional vectors in place of an encoder:
   centroids do start out overlapping. `dm_loss/3` does not read
   `student_term/4`, so the extended objective was parsed but not
   evaluated as a whole. The condition number was not computed.
-- The rotation form was evaluated with keys at the centroids, which is
+- Keys and values both set to the demo's centroids rescaled to unit
+  length, `k = 4`: the loss evaluated, and the Gram penalty on the
+  chosen keys equalled that on the chosen values (3.41 of 6), as it
+  must while the two tables are equal. Over all 105 pairs of the 15
+  heads the mean squared cosine was 0.35, and 13 pairs had a cosine
+  above 0.8. So on this synthetic 8-dimensional fixture the centroids
+  start far from orthogonal. Whether real MiniLM centroids do is not
+  known.
+- The rejected fixed-anchor form was evaluated with keys at the centroids, which is
   the learned keys' starting point, `k = 4` and a fixed non-random
   direction per slot. Nothing was trained, so keys that have moved away
   from the centroids were not exercised. At angle zero every value
@@ -665,12 +672,12 @@ Items 2 onward depend on the loop in #4474 and on the GPU stack landing.
 
 ## Open questions
 
-- **The value anchor.** Keep the centroid as a fixed anchor, or store
-  each value as its own unit-length vector? See the table above.
+- **Gram penalty on the keys.** Apply it at all? If so, to the chosen
+  keys or to all heads, and as a plain squared cosine or with a margin?
 - **How the clusters are made.** The number of heads is the number of
   clusters, so the clustering method, its seed and which vectors it
   clusters now set the size of the layer.
-- **Smaller details.** Are centroids renormalized to unit length? Does
+- **Smaller details.** Are keys `unit_rows` as well? Does
   the mixing weight start at zero, so the model starts exactly at step
   A? Is step B as first written still wanted as a simpler baseline?
 - **B or C first** after step A.
