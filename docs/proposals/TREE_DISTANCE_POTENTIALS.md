@@ -3,7 +3,8 @@
 **Status:** proposal and checked note. Nothing here changes a compiler or
 runtime. The numbers come from
 [`check_resistance.py`](../../prototypes/tree_distance_potentials/check_resistance.py)
-(NumPy, CPU, under a second).
+and [`check_projection.py`](../../prototypes/tree_distance_potentials/check_projection.py)
+(NumPy and SciPy, CPU, about a second each).
 
 ## The question
 
@@ -139,7 +140,7 @@ with a known-exact workload.
 | Lifting, chain + binary search, Euler + RMQ | `d_ud` on trees | O(N log D) to O(N log N) | O(log D) to O(1) reads | See [EXPECTED_TREE_DISTANCE_PROPOSAL.md §2](EXPECTED_TREE_DISTANCE_PROPOSAL.md) |
 | Common-ancestor sets with up-hops | `d_ud` on loop-free DAGs | Σ over nodes of ancestor-set size | intersect two sets, take a min | Ancestor sets can grow fast on dense DAGs |
 | Dense pseudoinverse | `R`, any connected graph | N² | 3 reads | O(N³) to build: small graphs only |
-| Low-dimensional resistance embedding | `R` to within (1 ± ε) | N × O(log N / ε²) | one dot product | Spielman–Srivastava random projection: O(log N / ε²) Laplacian solves, then every pair is a short vector difference. Not implemented here. |
+| Low-dimensional resistance embedding | `R` to within (1 ± ε) | N × O(log N / ε²) | one dot product | Spielman–Srivastava random projection: O(log N / ε²) Laplacian solves, then every pair is a short vector difference. Checked on CPU below; no GPU code yet. |
 | Local grounded solves | `R` on a region of a huge graph | one domain at a time | one positive-definite solve per source | See [LOCAL_GROUNDED_DIFFUSION.md](../design/LOCAL_GROUNDED_DIFFUSION.md) |
 
 **When each is worth its compute.**
@@ -155,12 +156,88 @@ with a known-exact workload.
   whatever the ancestor sets look like. Treat it as a different metric with
   its own validation, not as an estimate of `d_ud`.
 
+## Proposal: Laplacian distances on a GPU
+
+**Status: proposal.** Only the small CPU check at the end of this section
+has been run. Nothing here has been measured on a GPU.
+
+**Not a SPICE-style direct solve.** SPICE solves each circuit with a direct
+sparse LU factorization. Factorization has irregular fill-in and sequential
+elimination, which suit a CPU and map poorly to a GPU. On a GPU, prefer an
+iterative solver that only multiplies by the sparse matrix.
+
+**Solver.** Ground one node per connected component (the root) and use
+conjugate gradient on the grounded Laplacian, which is symmetric positive
+definite. In JAX that is a sparse matrix product from
+`jax.experimental.sparse` inside `jax.scipy.sparse.linalg.cg`. Start with a
+Jacobi (diagonal) preconditioner. If long chains make it converge slowly,
+move to algebraic multigrid.
+
+**Batching.** Solve many right-hand sides together, so every iteration is
+one sparse matrix times a dense `n × k` block instead of k separate sparse
+products. That keeps the GPU busy and shares the matrix reads.
+
+**Many pairs: random projection.** One solve per pair is too costly for an
+all-pairs batch. Spielman–Srivastava instead pays a fixed per-node cost:
+
+1. Let `B` be the signed edge–node incidence matrix (`m × n`) and `Q` a
+   random `k × m` matrix of `±1/√k`.
+2. Solve for `Z = Q B L⁺`: k systems, one batched solve. Each row of `Q B`
+   sums to zero, so the grounded Laplacian gives the same differences as
+   `L⁺`.
+3. For every pair, `R(a, b) ≈ ‖Z[:, a] − Z[:, b]‖²`.
+
+This mirrors the LCA tables. The solves are a per-node cost paid once and
+give every node a k-vector. Every pair is then one short vector difference,
+a batched dot product, like a chain-row comparison. The estimate is
+approximate on top of a metric that is already not `d_ud` on DAGs. Its
+relative error behaves like a chi-square with k degrees of freedom: about
+`√(2/k)` in spread, with median absolute error near `0.67·√(2/k)`.
+
+**CPU check.** `check_projection.py` runs exactly this pipeline in NumPy:
+the incidence matrix, `±1/√k` projection, grounding at node 0, and a batched
+Jacobi-preconditioned conjugate gradient over all k right-hand sides (tolerance
+1e-10). It compares every ordered pair against the exact pseudoinverse.
+N = 300, one random draw per row:
+
+| Graph | k | PCG iterations | Median rel. error | 95th pct | Max | `√(2/k)` |
+|---|---:|---:|---:|---:|---:|---:|
+| random tree | 25 | 179 | 0.184 | 0.520 | 1.246 | 0.283 |
+| random tree | 200 | 181 | 0.062 | 0.175 | 0.400 | 0.100 |
+| path (deep chain) | 25 | 299 | 0.138 | 0.396 | 0.880 | 0.283 |
+| path (deep chain) | 200 | 299 | 0.051 | 0.154 | 0.304 | 0.100 |
+| DAG, 10% two parents | 25 | 138 | 0.163 | 0.479 | 1.190 | 0.283 |
+| DAG, 10% two parents | 200 | 138 | 0.063 | 0.181 | 0.415 | 0.100 |
+| DAG, all 1–3 parents | 25 | 48 | 0.173 | 0.512 | 1.423 | 0.283 |
+| DAG, all 1–3 parents | 200 | 48 | 0.060 | 0.173 | 0.431 | 0.100 |
+
+The script also prints k = 50 and 100. What it shows:
+
+- **Accuracy is as predicted, and loose.** At k = 200 the median error is
+  about 6%, close to `0.67·√(2/k) = 0.067`. But one pair in twenty is off by
+  15–18%, and single pairs by 30–43%. That is fine for ranking by
+  connectivity, not for exact distances.
+- **Batching costs nothing in iterations.** The count does not change with k,
+  because the whole block converges together.
+- **Depth sets the iteration count.** A 300-node path needs 299 iterations
+  (n − 1), and Jacobi does not help on a chain. Dense DAGs converge in 48.
+  Deep, chain-like hierarchies are where algebraic multigrid would matter.
+- **The path's k = 50 and 100 rows are not monotone.** On a chain every pair
+  shares the same edges, so their errors move together and one random draw
+  dominates. Averaging several draws or raising k fixes that.
+
+**Next experiments.** Port the batched solve to JAX (`jax.experimental.sparse`
+plus `jax.scipy.sparse.linalg.cg`), time the solve and the all-pairs dot
+products separately on the GPU against #4469's LCA path at the same N, and
+try algebraic multigrid on a deep enwiki-like subtree.
+
 ## What is not covered
 
 - A DAG implementation of the common-ancestor method in the #4468/#4469
   stack. Both take one parent per node today.
-- Any GPU or batched resistance code. The diffusion designs explicitly leave
-  GPU work out of scope, and the embedding row above is a proposal.
+- Any GPU resistance code. The section above is a proposal backed only by a
+  CPU check, and the diffusion designs explicitly leave GPU work out of
+  scope.
 - Weighted edges, leakage and grounding choices. Those are specified in
   [LEAKY_GRAPH_DIFFUSION.md](../design/LEAKY_GRAPH_DIFFUSION.md) and
   [LOCAL_GROUNDED_DIFFUSION.md](../design/LOCAL_GROUNDED_DIFFUSION.md).
@@ -169,6 +246,7 @@ with a known-exact workload.
 
 ```sh
 python3 prototypes/tree_distance_potentials/check_resistance.py
+python3 prototypes/tree_distance_potentials/check_projection.py
 ```
 
 Tree checks, maximum absolute difference over all ordered pairs (float64):
@@ -182,4 +260,6 @@ Tree checks, maximum absolute difference over all ordered pairs (float64):
 | binary | 127 | 4.5e-13 | 2.8e-14 | 2.8e-14 | 4.5e-13 |
 
 The script asserts these stay under 1e-8 and that `R ≤ d_sp ≤ d_ud` holds on
-every DAG pair. The DAG table above is its second output. Seeds are fixed.
+every DAG pair. The DAG table above is its second output.
+`check_projection.py` prints the full projection table. Seeds are fixed, and
+both scripts print the same output on every run.
