@@ -231,15 +231,18 @@ impl CodeCells {
 // cells without changing them. Off by default.
 // ===========================================================================
 
-/// Cell machines running in this process. A `WamState::run` inside one (the
-/// bridge coprocessor, its parser machines and par workers) is never
-/// delegated.
-static IN_CELLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+/// Cell machines running on this thread. A `WamState::run` inside one (the
+/// bridge coprocessor, its parser machines and par workers, which run on
+/// the thread of their cell machine) is never delegated. Per thread, so a
+/// run on another thread (a test harness's parallel tests) is delegated or
+/// not independently of this one.
+thread_local! {
+    static IN_CELLS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 pub fn delegate_top_level() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("UW_WAM_CELLS").is_some())
-        && IN_CELLS.load(std::sync::atomic::Ordering::SeqCst) == 0
+    *ON.get_or_init(|| std::env::var_os("UW_WAM_CELLS").is_some()) && IN_CELLS.with(|c| c.get()) == 0
 }
 
 /// The constant table of a program, built once per program (`Arc` identity)
@@ -263,14 +266,14 @@ struct InCells;
 
 impl InCells {
     fn enter() -> InCells {
-        IN_CELLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        IN_CELLS.with(|c| c.set(c.get() + 1));
         InCells
     }
 }
 
 impl Drop for InCells {
     fn drop(&mut self) {
-        IN_CELLS.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+        IN_CELLS.with(|c| c.set(c.get() - 1));
     }
 }
 
@@ -283,7 +286,7 @@ pub struct DelegatedRun {
     cw: Option<Box<CellWam>>,
     /// The query's variables, by name, as imported.
     named: Vec<(VarName, Cell)>,
-    /// `backtrack` found an alternative; the next `run` continues it.
+    /// `backtrack` found the next answer; the next `run` returns it.
     resume: bool,
     /// Steps and backtracks already added to the `WamState`'s counters.
     steps: u64,
@@ -409,10 +412,12 @@ fn finish_delegated(vm: &mut WamState, mut cw: CellWam, named: Vec<(VarName, Cel
 }
 
 /// `WamState::backtrack` after a delegated run (R3, the R2b gap): resume
-/// the cell machine's youngest choice point and publish the state it
-/// restored (a builtin's or dynamic predicate's redo has produced its next
-/// solution already, as `WamState::backtrack` does for those). The next
-/// `WamState::run` continues on the cell machine (`resume_delegated`).
+/// the cell machine's youngest choice point and run on to the next answer,
+/// which is published at once. On the `Value` machine a builtin's or a
+/// dynamic predicate's redo is self-contained (its `backtrack` returns with
+/// the next solution in place), and a dynamic rule body is one such redo;
+/// on cells that body runs in the machine, so the answer is completed
+/// here. The following `WamState::run` returns it (`resume_delegated`).
 pub fn backtrack_delegated(vm: &mut WamState) -> bool {
     let mut d = std::mem::take(&mut vm.cells_run);
     let mut cw = match d.cw.take() {
@@ -422,35 +427,25 @@ pub fn backtrack_delegated(vm: &mut WamState) -> bool {
     let _guard = InCells::enter();
     let owned = std::mem::replace(vm, WamState::new(Vec::new(), HashMap::new()));
     cw.aux = Some(Box::new(owned));
-    let ok = cw.thrown_ball.is_none() && cw.backtrack();
+    let ok = cw.thrown_ball.is_none() && cw.backtrack() && cw.run();
     let mut aux = cw.aux.take().expect("coprocessor");
-    if ok {
-        publish(&cw, &mut aux, &d.named, d.steps, d.backtracks);
-        d.steps = cw.step_count;
-        d.backtracks = cw.backtrack_count;
-    }
+    publish(&cw, &mut aux, &d.named, d.steps, d.backtracks);
+    d.steps = cw.step_count;
+    d.backtracks = cw.backtrack_count;
     *vm = *aux;
-    if ok {
+    if ok && cw.thrown_ball.is_none() {
         vm.cells_run = DelegatedRun { cw: Some(cw), named: d.named, resume: true, steps: d.steps, backtracks: d.backtracks };
-    } else {
-        vm.backtrack_count += 1;
     }
     ok
 }
 
-/// `WamState::run` after `backtrack_delegated`: run the cell machine on
-/// from the alternative it resumed.
+/// `WamState::run` after `backtrack_delegated`: the answer it ran to is in
+/// place; keep the cell machine for the next `backtrack`.
 pub fn resume_delegated(vm: &mut WamState) -> bool {
     let mut d = std::mem::take(&mut vm.cells_run);
-    let mut cw = match d.cw.take() {
-        Some(c) => c,
-        None => return false,
-    };
-    let _guard = InCells::enter();
-    let owned = std::mem::replace(vm, WamState::new(Vec::new(), HashMap::new()));
-    cw.aux = Some(Box::new(owned));
-    let ok = cw.run();
-    finish_delegated(vm, *cw, d.named, ok, d.steps, d.backtracks)
+    d.resume = false;
+    vm.cells_run = d;
+    true
 }
 
 // ===========================================================================
