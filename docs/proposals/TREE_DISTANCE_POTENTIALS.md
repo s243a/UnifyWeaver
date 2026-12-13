@@ -3,8 +3,9 @@
 **Status:** proposal and checked note. Nothing here changes a compiler or
 runtime. The numbers come from
 [`check_resistance.py`](../../prototypes/tree_distance_potentials/check_resistance.py)
-and [`check_projection.py`](../../prototypes/tree_distance_potentials/check_projection.py)
-(NumPy and SciPy, CPU, about a second each).
+[`check_projection.py`](../../prototypes/tree_distance_potentials/check_projection.py)
+and [`check_leaky.py`](../../prototypes/tree_distance_potentials/check_leaky.py)
+(NumPy and SciPy, CPU, a few seconds each).
 
 ## The question
 
@@ -141,6 +142,7 @@ with a known-exact workload.
 | Common-ancestor sets with up-hops | `d_ud` on loop-free DAGs | Σ over nodes of ancestor-set size | intersect two sets, take a min | Ancestor sets can grow fast on dense DAGs |
 | Dense pseudoinverse | `R`, any connected graph | N² | 3 reads | O(N³) to build: small graphs only |
 | Low-dimensional resistance embedding | `R` to within (1 ± ε) | N × O(log N / ε²) | one dot product | Spielman–Srivastava random projection: O(log N / ε²) Laplacian solves, then every pair is a short vector difference. Checked on CPU below; no GPU code yet. |
+| Leaky single-source solve | a similarity row, not a distance | the sparse matrix | one solve per source gives that source's whole row | See the leaky section below. |
 | Local grounded solves | `R` on a region of a huge graph | one domain at a time | one positive-definite solve per source | See [LOCAL_GROUNDED_DIFFUSION.md](../design/LOCAL_GROUNDED_DIFFUSION.md) |
 
 **When each is worth its compute.**
@@ -231,6 +233,81 @@ plus `jax.scipy.sparse.linalg.cg`), time the solve and the all-pairs dot
 products separately on the GPU against #4469's LCA path at the same N, and
 try algebraic multigrid on a deep enwiki-like subtree.
 
+## Single input with a leak to ground
+
+**Status: proposal with a CPU check.** Connect every node to ground through a
+leak conductance `g`, inject unit current at one source `s`, and solve once:
+
+    (L + g·I)·v = e_s
+
+The voltage row `v` is a similarity of every node to `s`. This is the
+equilibrium Green kernel of [LEAKY_GRAPH_DIFFUSION.md](../design/LEAKY_GRAPH_DIFFUSION.md)
+with uniform leakage. One solve per query replaces k projection solves, and
+the matrix is already positive definite, so no grounding node is needed.
+
+**What it computes.** Neither effective resistance nor hop distance, even on a
+tree. Voltage falls by a fixed factor `λ` per hop, with `λ + 1/λ = 2 + g` on a
+chain, so `ln(1/λ) = acosh(1 + g/2) ≈ √g` for small `g`. Bushy nodes leak
+more current, so equal hop distances give different voltages depending on the
+branching along the way.
+
+`check_leaky.py`: N = 300, 30 sampled sources per graph, one batched solve
+for all of them. Spearman is the mean per-source rank correlation of `−v`
+with the exact common-ancestor distance `d_ud` over all other nodes. `hit@k`
+draws 128 candidates per source, like the training setup, and counts the
+share of the k highest-voltage candidates whose `d_ud` is at most the true
+k-th smallest; ties count as hits. CG is batched Jacobi PCG at relative
+tolerance 1e-6, roughly what float32 on a GPU allows.
+
+| Graph | Method | CG iterations | Spearman, exact solve | Spearman, CG 1e-6 | hit@1 | hit@5 | hit@10 |
+|---|---|---:|---:|---:|---:|---:|---:|
+| random tree | random order | — | — | — | 0.01 | 0.05 | 0.11 |
+| random tree | resistance (exact) | — | 1.000 | — | 1.00 | 1.00 | 1.00 |
+| random tree | grounded, no leak | 91 | — | — | — | — | — |
+| random tree | leaky, g = 0.001 | 148 | 0.803 | 0.803 | 0.83 | 0.87 | 0.88 |
+| random tree | leaky, g = 0.1 | 42 | 0.905 | 0.905 | 0.83 | 0.87 | 0.92 |
+| random tree | leaky, g = 1 | 16 | 0.976 | 0.976 | 1.00 | 0.98 | 0.99 |
+| path (deep chain) | grounded, no leak | 299 | — | — | — | — | — |
+| path (deep chain) | leaky, g = 0.001 | 300 | 0.998 | 0.998 | 1.00 | 0.97 | 0.97 |
+| path (deep chain) | leaky, g = 0.01 | 144 | 1.000 | 0.980 | 1.00 | 0.99 | 1.00 |
+| path (deep chain) | leaky, g = 0.1 | 45 | 1.000 | 0.782 | 1.00 | 1.00 | 1.00 |
+| path (deep chain) | leaky, g = 1 | 15 | 1.000 | 0.497 | 1.00 | 1.00 | 1.00 |
+| DAG, 10% two parents | resistance (exact) | — | 0.721 | — | 0.97 | 0.82 | 0.80 |
+| DAG, 10% two parents | grounded, no leak | 107 | — | — | — | — | — |
+| DAG, 10% two parents | leaky, g = 0.001 | 120 | 0.614 | 0.614 | 0.87 | 0.76 | 0.76 |
+| DAG, 10% two parents | leaky, g = 1 | 16 | 0.839 | 0.839 | 1.00 | 0.94 | 0.90 |
+| DAG, all 1–3 parents | resistance (exact) | — | 0.459 | — | 0.53 | 0.47 | 0.51 |
+| DAG, all 1–3 parents | grounded, no leak | 33 | — | — | — | — | — |
+| DAG, all 1–3 parents | leaky, g = 0.001 | 38 | 0.659 | 0.659 | 0.93 | 0.82 | 0.75 |
+| DAG, all 1–3 parents | leaky, g = 1 | 17 | 0.730 | 0.730 | 0.97 | 0.92 | 0.84 |
+
+The script prints every `g` in {0.001, 0.01, 0.1, 1} for every graph, plus
+random-order rows (hit@1 0.01–0.02, hit@10 0.08–0.14).
+
+What it shows:
+
+- **A strong leak ranks best.** Large `g` (a small leak resistor) ranks
+  closest to `d_ud` on every graph. Small `g` (a large leak resistor) reaches
+  further but spreads the voltage over many routes, so it ranks worse and
+  converges slower.
+- **On DAGs it beats full resistance as a ranker.** With `g = 1`, Spearman is
+  0.84 and 0.73 against resistance's 0.72 and 0.46, and hit@1 is 0.97–1.00.
+  The leak suppresses long parallel routes, so the shortest routes dominate.
+  It is still not `d_ud`: the exact common-ancestor method stays the
+  reference.
+- **Convergence follows the leak.** `g = 1` needs 15–17 iterations on every
+  graph, the 300-node chain included (299 without a leak). A tiny leak,
+  `g = 0.001`, is slower than grounding at the root: 148 against 91 on the
+  random tree.
+- **The trade-off is reach.** With a strong leak the far voltages become
+  tiny, and a solver at relative tolerance `tol` cannot order nodes past
+  about `ln(1/tol) / acosh(1 + g/2)` hops. On the chain at 1e-6 that is about
+  14 hops for `g = 1`, 44 for `g = 0.1` and 138 for `g = 0.01`. That is why
+  the chain's CG Spearman drops to 0.50 at `g = 1` while the exact solve stays
+  at 1.000. The other graphs are shallow, so their CG and exact columns agree.
+  For a teacher that only ranks nearby candidates, the strong leak is enough.
+  For far pairs, choose `g` so the needed depth stays inside that reach.
+
 ## What is not covered
 
 - A DAG implementation of the common-ancestor method in the #4468/#4469
@@ -247,6 +324,7 @@ try algebraic multigrid on a deep enwiki-like subtree.
 ```sh
 python3 prototypes/tree_distance_potentials/check_resistance.py
 python3 prototypes/tree_distance_potentials/check_projection.py
+python3 prototypes/tree_distance_potentials/check_leaky.py
 ```
 
 Tree checks, maximum absolute difference over all ordered pairs (float64):
@@ -261,5 +339,5 @@ Tree checks, maximum absolute difference over all ordered pairs (float64):
 
 The script asserts these stay under 1e-8 and that `R ≤ d_sp ≤ d_ud` holds on
 every DAG pair. The DAG table above is its second output.
-`check_projection.py` prints the full projection table. Seeds are fixed, and
+`check_projection.py` and `check_leaky.py` print their full tables. Seeds are fixed, and
 both scripts print the same output on every run.

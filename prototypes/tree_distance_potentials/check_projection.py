@@ -33,24 +33,34 @@ def incidence(n, parents):
 
 
 def batched_pcg(A, B, tol=1e-10, max_iter=10_000):
-    """Solve A X = B for all columns at once; A sparse SPD, B dense n x k."""
+    """Solve A X = B for all columns at once; A sparse SPD, B dense n x k.
+
+    Returns X and the iteration count of the slowest column. Columns that
+    have converged are frozen (step 0), so they cannot divide 0 by 0.
+    """
     inv_diag = 1.0 / A.diagonal()
     X = np.zeros_like(B)
     Rr = B - A @ X
     Zr = inv_diag[:, None] * Rr
     P = Zr.copy()
     rz = np.einsum("ij,ij->j", Rr, Zr)
-    norms = np.linalg.norm(B, axis=0)
+    limit = tol * np.linalg.norm(B, axis=0)
+    active = np.linalg.norm(Rr, axis=0) > limit
+    if not active.any():
+        return X, 0
     for it in range(1, max_iter + 1):
         AP = A @ P
-        alpha = rz / np.einsum("ij,ij->j", P, AP)
+        pap = np.einsum("ij,ij->j", P, AP)
+        alpha = np.where(active, rz / np.where(active, pap, 1.0), 0.0)
         X += alpha * P
         Rr -= alpha * AP
-        if (np.linalg.norm(Rr, axis=0) <= tol * norms).all():
+        active &= np.linalg.norm(Rr, axis=0) > limit
+        if not active.any():
             return X, it
         Zr = inv_diag[:, None] * Rr
         rz_new = np.einsum("ij,ij->j", Rr, Zr)
-        P = Zr + (rz_new / rz) * P
+        beta = np.where(active, rz_new / np.where(active, rz, 1.0), 0.0)
+        P = Zr + beta * P
         rz = rz_new
     raise RuntimeError("PCG did not converge")
 
