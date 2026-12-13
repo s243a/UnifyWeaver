@@ -47,12 +47,13 @@ Read from `main` and, read-only, from the stack at #4470
 | Commands (train `N` steps, infer) | **No.** Only the CLI verbs `generate` and `evaluate` | |
 | Device | **No**, and none is proposed (see below) | |
 
-Two smaller gaps:
+Three smaller gaps:
 
 - **Forest vs. tree.** The filing demo uses a two-root forest.
   `resident_jax.prepare` accepts one rooted tree only. **Decision for
   this run: prepend an explicit super-root row on the host**, so the
-  kernel does not change.
+  kernel does not change. The mapping and the integer-only preparation
+  are spelled out under [Preparing the tree](#preparing-the-tree).
   - Within a tree, distances are unchanged: every depth rises by one and
     so does the LCA's.
   - Across trees, the pair becomes finite: `depth(A) + depth(B) + 2`,
@@ -68,6 +69,9 @@ Two smaller gaps:
   queries. The oracle needs the same loss over a given list of queries.
   `dm_query_kl/5` already gives the per-query term, so this is a small
   addition once #4452 has landed.
+- **No held-out queries.** `demo_data.pl` asserts `train_query/1` for
+  every query it generates, so there is nothing to evaluate on that the
+  sampler has not seen. See [Held-out split](#held-out-split).
 
 ## Proposed additions
 
@@ -78,7 +82,8 @@ fitted values?**
 | --- | --- | --- |
 | Optimizer, learning rate, batch size, sampling rule | Yes, it changes what one step means | The spec, covered by `dm_spec_hash/2` |
 | Seed, number of steps, starting values | Yes, it picks which run | The run request |
-| Steps per readback, device, dtype of the timing run | **No** | Runner options |
+| Device, dtype | It can: floats may differ in the last bits | Runner options, **written to the run record** |
+| Steps per readback | **No**, and a test asserts it | Runner option |
 
 ### In the spec: what one step means
 
@@ -96,6 +101,9 @@ one step. `param(_, nonneg)` still means a clamp after each update, as
 `project_/1` does in #4452. Adam is a later optimizer term; its moment
 buffers would join the resident state.
 
+The first slice fixes the sampling rule: whole queries, with
+replacement. A per-epoch permutation is a later `batch/1` term.
+
 ### In the run request: which run
 
 A request is a term handed to the driver, like today's `generate` and
@@ -109,8 +117,11 @@ infer(params(run(demo_s7)), Queries).      % student logits only
 ```
 
 - `train` runs `steps` updates and writes `fitted/3` under the named run.
-  Spec hash, seed and step count together identify the run (spec open
-  question 8).
+- An optional `eval_at([100, 500, 1000])` argument lists the step counts
+  at which held-out KL is computed ([Held-out split](#held-out-split)).
+- **No resume in the first slice.** Only `from(init)` is accepted.
+  `fitted/3` holds parameters only, so `from(run(R))` would restart the
+  key and `N + N` steps would not be the run that `2N` steps is.
 - `infer` is one forward pass: `[B, K]` student logits for the given
   queries. Its compiled signature has no true-folder table and no tree,
   in the way `phase_batch` omits the scalar depth table. That is the
@@ -120,7 +131,7 @@ infer(params(run(demo_s7)), Queries).      % student logits only
   brand-new query needs the expert itself lowered, which is the separate
   binding work in the [status page](../DECLARATIVE_MODEL_STATUS.md).
 
-### Runner options: must not change the result
+### Runner options: reporting and placement
 
 ```text
 --device gpu|cpu      as resident_jax.py already takes it
@@ -128,19 +139,92 @@ infer(params(run(demo_s7)), Queries).      % student logits only
 ```
 
 The number of device steps before the host hears anything is
-`--report-every`. It is deliberately not a Prolog fact: 1000 steps read
-back every 1, 10 or 100 steps must give identical parameters, and a test
-asserts that. For the same reason there is **no new placement syntax**.
-The device is chosen where #4469 chooses it.
+`--report-every`. It is deliberately not a Prolog fact. **Reporting must
+not alter the update sequence:** the samples, the order of updates and
+the resulting parameters are the same whether the host reads back every
+1, 10 or 100 steps, and a test asserts that on one device.
+
+Device and dtype are different. They do not change which rows are
+sampled or any integer distance, but they can change float results in
+the last bits. They stay runner options, with **no new placement
+syntax**, and the device is chosen where #4469 chooses it. They are
+recorded, not ignored.
+
+### The run record
+
+Reproducing a run needs more than the spec. Each `train` writes, next to
+its `fitted/3` facts:
+
+| Field | Why |
+| --- | --- |
+| Spec hash (`dm_spec_hash/2`) | what one step means |
+| Fixture: generator, its seed and options, or a data hash | which tree and features |
+| Query order: the row index of every training query | a sampled row number means nothing without it |
+| PRNG implementation and JAX version | the same seed gives other samples under another generator |
+| Seed, step count, start (`init`) | which run |
+| Device and dtype | float results may differ |
+
+This is a concrete answer to spec open question 8 (run identity).
+`--report-every` is left out on purpose, because it may not matter.
+
+## Preparing the tree
+
+**The integer arm gets its own preparation path.** Today's
+`resident_jax.prepare` takes a codec, builds the phase codes, and
+rejects a tree when `2 × depth` exceeds the codec's grid. None of that
+concerns a loop that only needs integer distances. The integer-only
+preparation:
+
+- builds root-first paths and depths, and nothing else;
+- takes no codec and applies no codec range. Its only range check is
+  that IDs, depths and `2 × depth` fit int32;
+- leaves `prepare` and the phase arm as they are.
+
+**Super-root mapping**, for a forest with original IDs `1..N`:
+
+| Original | Resident | Notes |
+| --- | --- | --- |
+| none | `0` | stays the invalid ID and the path padding |
+| synthetic root | `1` | depth 0. **Never a home or a candidate** |
+| node `v` | `v + 1` | depth rises by one |
+| parent `0` (a root) | parent `1` | |
+| parent `p` | parent `p + 1` | |
+
+The shift happens once, on the host, when the candidate and true-folder
+tables are built. Validation before upload rejects any candidate or true
+folder that is `0` or `1` after the shift. Results reported to the host
+are shifted back. Parents still precede children, so the kernel's LCA
+rule is unchanged.
+
+Check both cases against SWI on the original IDs, on every ordered pair
+of the small fixture: same-tree distances, and cross-tree distances,
+which must equal `anc_spec_dist/4` exactly.
+
+## Held-out split
+
+The data provider exports a second, disjoint set of queries, sketched
+here as `heldout_query/1`. Every `train_query/1` and `heldout_query/1`
+is a `query/1`. A query in both is an error, not a preference.
+
+- Held-out rows are uploaded as separate resident tables. **The sampler
+  indexes the training tables only**, so it cannot draw a held-out row.
+- Held-out KL is the declared KL, without the L2 term, averaged over
+  every held-out query at the current parameters.
+- It is evaluated at fixed step counts given in the request, each a
+  multiple of `--report-every`. It uses no PRNG key and changes no
+  state, so it cannot alter the update sequence.
+- Where splits are declared in general is still spec open question 5.
+
 
 ## The device step
 
 Resident after one upload (`Q` training queries, `K` candidates, `N`
-nodes, batch `B`):
+original nodes, batch `B`). Held-out rows have their own copies of the
+candidate, true-folder and expert tables:
 
 | Array | Shape | Notes |
 | --- | --- | --- |
-| Tree paths, depths | `[N+1, H+2]`, `[N+1]` int32 | #4469 tables plus the super-root |
+| Tree paths, depths | `[N+1, H+2]`, `[N+1]` int32 | integer-only preparation, super-root included |
 | Candidates | `[Q, K]` int32 | validated once on the host |
 | True folder | `[Q]` int32 | teacher side only |
 | Frozen experts | `[Q, K]` float, one per expert | exported by SWI, as in #4452 |
@@ -168,28 +252,50 @@ length is static, so a step count that is not a multiple needs either a
 second compile for the remainder or a rejection. Reject in the first
 slice.
 
+The small correctness trace keeps **per-step** losses. Whether long
+timing runs keep them or a mean per chunk is open.
+
 ## Checks
 
-Integers (sampled rows, distances, error flag) must match exactly. Floats
-match within a stated tolerance, measured before it is fixed.
+**Exact:** sampled row IDs, teacher distances and the error flag, across
+devices and against SWI. **Within a stated tolerance:** losses,
+gradients and parameters between CPU and GPU, and against SWI. The
+tolerance is measured on the fixture first and then written down per
+dtype. A run that needs it loosened fails.
 
 1. **CPU baseline, step for step.** The same JAX loop with `--device cpu`
-   and `--report-every 1`. Same seed, so the same samples. Compare loss
-   and parameters at every step with the GPU run.
-2. **Chunk invariance.** Same device, same seed, `--report-every` 1 vs.
-   `k`: identical parameters and losses.
-3. **SWI oracle on a small fixture**, float64. A trace mode also returns
-   each step's sampled rows and parameters. For each step SWI computes
+   and `--report-every 1`. Same seed and PRNG, so the sampled rows are
+   identical, and that is asserted. Compare loss and parameters at every
+   step with the GPU run, within the tolerance.
+2. **Reporting does not change training.** Same device, dtype and seed,
+   `--report-every` 1 vs. `k`: identical sampled rows, losses and
+   parameters. Repeat with held-out evaluation on and off.
+3. **SWI oracle on a small fixture**, float64. A trace mode returns each
+   step's sampled rows, parameters and loss. SWI replays those rows; it
+   does not reimplement the JAX generator. For each step SWI computes
    the subset loss with those parameters, and a central difference for
    the gradient. Check loss, gradient, and that the next parameters equal
-   `clamp(p − lr · g)`. Check every teacher distance against
-   `anc_spec_dist/4`, across trees too.
-4. **Spec sensitivity**, as in #4452: change only `temperature/1` or
+   `clamp(p − lr · g)`.
+4. **Distances**, every ordered pair of the fixture against
+   `anc_spec_dist/4`, same tree and across trees, on original IDs.
+5. **Clamp at the boundary.** A two-weight fixture built so that the
+   constrained optimum has one weight exactly at zero while its raw
+   gradient there is still positive, and the other weight strictly
+   positive. Train to convergence and compare with the optimum SWI
+   finds. An update that clamps at the wrong moment, or reflects instead
+   of clamping, leaves the first weight off zero. A wrong L2 factor
+   moves the second weight, since its optimum balances the data
+   gradient against `2λw`. This test passes or fails on one device, so
+   it does not depend on CPU and GPU agreeing.
+6. **Held-out split.** The two query sets are disjoint. Over a traced
+   run no sampled row is a held-out row. Held-out KL matches SWI's on
+   the small fixture.
+7. **Spec sensitivity**, as in #4452: change only `temperature/1` or
    `learning_rate/1` in the spec, regenerate, and the run changes and
    still matches SWI.
-5. **Inference boundary.** `infer` logits match `dm_scores/5` with the
+8. **Inference boundary.** `infer` logits match `dm_scores/5` with the
    run's fitted values, and the compiled `infer` takes no teacher input.
-6. **Round trip.** `fitted/3` reloads in SWI under the run name. `init/2`
+9. **Round trip.** `fitted/3` reloads in SWI under the run name. `init/2`
    is unchanged.
 
 ## What to report
@@ -200,7 +306,11 @@ Per device, warm and synchronized, compile time shown separately:
 - **candidate pairs/s** = steps × `B` × `K` / wall time;
 - wall time includes the per-chunk readback, at two or three values of
   `--report-every`, so the cost of talking to the host is visible;
-- table bytes and upload time, as #4469 already prints.
+- table bytes and upload time, as #4469 already prints;
+- **held-out KL at the same step counts on both devices**, beside the
+  throughput. A faster loop only counts if it reaches the same held-out
+  KL at the same step. Time spent evaluating is reported separately and
+  kept out of the two rates.
 
 No speedup is claimed in advance. The 15-folder, 24-query fixture is for
 correctness. Timing needs a larger synthetic forest.
@@ -208,11 +318,14 @@ correctness. Timing needs a larger synthetic forest.
 ## Order of work
 
 1. Land #4452 → #4470.
-2. Super-root in `prepare`, checked against `anc_spec_dist/4` on forests.
-3. Subset loss in the SWI reference.
+2. Integer-only preparation with the super-root mapping, checked
+   against `anc_spec_dist/4` on forests.
+3. Subset loss in the SWI reference, and a disjoint held-out split in
+   the demo data.
 4. `optimizer/2` and `batch/1` read by the spec module; JAX step
    generated from the spec, as #4452 generates PyTorch.
-5. The scan loop, the two requests and the checks above.
+5. The scan loop, the two requests, the run record and the checks
+   above.
 6. Throughput on a larger fixture.
 
 ## Future work
@@ -235,17 +348,19 @@ Caveats:
   Decoding back to an exact integer needs a bound on `d` for the dtype.
 - `θ` is a float. The step in this proposal keeps `d` as an integer.
 
+## Settled for the first slice
+
+- SWI replays the sampled rows the device reports. No Threefry port.
+- Whole queries, sampled with replacement.
+- No resume.
+- Per-step losses in the correctness trace.
+
 ## Open questions
 
-- **PRNG oracle.** The proposal has SWI replay the samples the device
-  reports. Porting Threefry to Prolog would let SWI predict them, at the
-  cost of pinning one JAX PRNG. Is replay enough?
-- **Resume.** `fitted/3` holds parameters only. `train(from(run(R)), …)`
-  restarts the key and optimizer state, so `N + N` steps is not the same
-  run as `2N`. Save the key and state, or forbid resume at first?
-- **Sampling rule.** With replacement is the simplest to state and
-  check. Is a per-epoch permutation wanted before real data?
-- **Float tolerance** between CPU and GPU, and whether the oracle
-  fixture should run float64 while timing runs float32.
-- **Loss history.** Per-step losses are `[chunk]` floats. Would a mean
-  per chunk do for long runs?
+- **Float tolerance.** The values per dtype, and whether the oracle
+  fixture runs float64 while timing runs float32.
+- **Loss history for long runs.** Per-step floats or a mean per chunk?
+- **Later sampling rules.** Is a per-epoch permutation wanted before
+  real data?
+- **Resume, later.** Saving the key and optimizer state with a run
+  would make `N + N` equal `2N`. Is that worth a state file?
