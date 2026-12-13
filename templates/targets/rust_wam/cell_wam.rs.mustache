@@ -323,6 +323,15 @@ pub fn run_on_cells(vm: &mut WamState) -> bool {
     cw.m.pc = pc as u32;
     cw.m.cp = cp as u32;
     let ok = cw.run();
+    if std::env::var_os("UW_WAM_CELLS_STATS").is_some() {
+        let (st, b) = (&cw.m.stats, &cw.bridge_stats);
+        eprintln!(
+            "UW_CELLS_STATS cut_to_not_found={} boundary_crossed={} dead_env_skips={} pruned_env_entries={} \
+             bridge_calls={} declined={} redo_cps={} resumes={} dead_cps={} late_cps={} heap={} steps={}",
+            st.cut_to_not_found, st.boundary_crossed, st.dead_env_skips, st.pruned_env_entries,
+            b.calls, b.declined, b.redo_cps, b.resumes, b.dead_cps, b.late_cps, cw.m.heap_cells(), cw.step_count
+        );
+    }
     let mut aux = cw.aux.take().expect("coprocessor");
     aux.bridge_reset(cw.m.var_counter);
     for (n, c) in named {
