@@ -483,6 +483,11 @@ enum Redo {
     /// continuation to install (built before the choice point, so it is
     /// below its `h`).
     BodyAlt { k: Cell },
+    /// R4, native builtins on cells (`cell_builtins.rs`): the redo of a
+    /// native builtin. Its cells existed before the choice point's scope
+    /// opened, so they are below its `h` and survive the rollback (section
+    /// 5.6).
+    Native(builtins::NativeRedo),
     Agg {
         agg_type: String,
         result_reg: Option<Reg>,
@@ -511,6 +516,12 @@ pub struct BridgeStats {
     /// Bridged calls by builtin or route, kept only with
     /// `UW_WAM_CELLS_STATS` set (for the R3 report's bridged-surface table).
     pub by_name: Option<HashMap<String, u64>>,
+    /// R4: builtin calls answered natively on cells (a declined native call
+    /// is bridged and counted there), and their redos.
+    pub native_calls: u64,
+    pub native_redos: u64,
+    /// Native calls by builtin, kept only with `UW_WAM_CELLS_STATS` set.
+    pub native_by_name: Option<HashMap<String, u64>>,
 }
 
 // ===========================================================================
@@ -561,6 +572,12 @@ pub struct CellWam {
     /// parser's resets, G8).
     parser: Option<Box<CellWam>>,
     parser_ops: Option<Detached>,
+    /// R4: run the native cell builtins (`cell_builtins.rs`); off, every
+    /// non-core builtin is bridged as in R3 (`UW_WAM_CELLS_BRIDGE_ALL=1`, the
+    /// A/B switch, and the native-vs-bridged tests).
+    pub native: bool,
+    /// R4: a reused element buffer of the native list builtins.
+    scratch: Vec<Cell>,
 }
 
 /// An argument of `vm.call` copied into the base segment.
@@ -662,6 +679,7 @@ impl CellWam {
             clause_cp_full_save: false,
             bridge_stats: BridgeStats {
                 by_name: if std::env::var_os("UW_WAM_CELLS_STATS").is_some() { Some(HashMap::new()) } else { None },
+                native_by_name: if std::env::var_os("UW_WAM_CELLS_STATS").is_some() { Some(HashMap::new()) } else { None },
                 ..BridgeStats::default()
             },
             base_args: Vec::new(),
@@ -669,6 +687,8 @@ impl CellWam {
             boundary_stats: BoundaryStats::default(),
             parser: None,
             parser_ops: None,
+            native: std::env::var_os("UW_WAM_CELLS_BRIDGE_ALL").is_none(),
+            scratch: Vec::new(),
         }
     }
 
@@ -687,16 +707,18 @@ impl CellWam {
         let mut out = format!(
             "UW_CELLS_STATS calls={} args_copied={} args_reused={} cells_copied={} bridge_calls={} declined={} \
              redo_cps={} resumes={} dead_cps={} late_cps={} par_forks={} seek_native={} \
-             cut_to_not_found={} boundary_crossed={} heap={}",
+             cut_to_not_found={} boundary_crossed={} heap={} native_calls={} native_redos={}",
             bd.calls, bd.copied, bd.reused, bd.copied_cells, b.calls, b.declined, b.redo_cps, b.resumes,
             b.dead_cps, b.late_cps, b.par_forks, b.seek_native, st.cut_to_not_found, st.boundary_crossed,
-            self.m.heap_cells()
+            self.m.heap_cells(), b.native_calls, b.native_redos
         );
-        if let Some(m) = &b.by_name {
-            let mut v: Vec<(&String, &u64)> = m.iter().collect();
-            v.sort_by(|x, y| y.1.cmp(x.1).then(x.0.cmp(y.0)));
-            for (k, n) in v {
-                out.push_str(&format!("\nUW_CELLS_BRIDGED {} {}", n, k));
+        for (tag, map) in [("BRIDGED", &b.by_name), ("NATIVE", &b.native_by_name)] {
+            if let Some(m) = map {
+                let mut v: Vec<(&String, &u64)> = m.iter().collect();
+                v.sort_by(|x, y| y.1.cmp(x.1).then(x.0.cmp(y.0)));
+                for (k, n) in v {
+                    out.push_str(&format!("\nUW_CELLS_{} {} {}", tag, n, k));
+                }
             }
         }
         out
@@ -1102,6 +1124,10 @@ impl CellWam {
                 self.m.set_y(0, k);
                 self.m.pc = BODY_PC;
                 true
+            }
+            Redo::Native(r) => {
+                self.bridge_stats.native_redos += 1;
+                self.native_redo(r)
             }
             Redo::Agg { agg_type, result_reg, ret_pc, outer } => self.finish_aggregate(&agg_type, result_reg, ret_pc, outer),
         }
@@ -2170,6 +2196,15 @@ impl CellWam {
             "partition/4" => self.meta_partition(),
             "foldl/4" | "foldl/5" => self.meta_foldl(op == "foldl/5"),
             _ => {
+                if self.native {
+                    if let Some(ok) = self.native_builtin(op, arity) {
+                        self.bridge_stats.native_calls += 1;
+                        if let Some(m) = self.bridge_stats.native_by_name.as_mut() {
+                            *m.entry(op.to_string()).or_insert(0) += 1;
+                        }
+                        return ok;
+                    }
+                }
                 self.count_bridge(op);
                 let opk = op.to_string();
                 let r = self.bridge(arity, move |aux| {
@@ -3226,6 +3261,10 @@ impl CellWam {
 #[path = "cell_wam_tests.rs"]
 mod tests;
 
+// R4: native builtins on cells (design section 7), and their tests.
+#[path = "cell_builtins.rs"]
+mod builtins;
+
 // ===========================================================================
 // R3: the dynamic database on cells (design section 9.2).
 //
@@ -3768,6 +3807,8 @@ impl CellWam {
             boundary_stats: BoundaryStats::default(),
             parser: None,
             parser_ops: self.parser_ops.clone(),
+            native: self.native,
+            scratch: Vec::new(),
         }
     }
 

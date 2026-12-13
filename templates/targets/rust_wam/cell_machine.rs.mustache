@@ -714,6 +714,13 @@ impl CellMachine {
         }
     }
 
+    /// The functor of the structure whose `FUN` header is at `a` (a `STR`
+    /// cell's address).
+    #[inline]
+    pub fn read_fun(&self, a: u32) -> FunctorId {
+        self.raw(a).fun_id()
+    }
+
     fn truncate_heap(&mut self, h: u32) {
         if h < self.h {
             #[cfg(feature = "paranoid")]

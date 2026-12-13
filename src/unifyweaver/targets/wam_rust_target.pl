@@ -10085,13 +10085,17 @@ rust_cell_ref_tests_decl('\n\n// R2a: reference-model tests of the heap-cell cor
 %  `cell_machine_tests.rs` (child modules of cell_machine via `#[path]`), and,
 %  with the runtime, `cell_ref_tests.rs` (a child module of state) and the R2b
 %  machine on cells, `cell_wam.rs` with its tests `cell_wam_tests.rs` (a child
-%  module of state, declared by rust_cell_ref_tests_decl/1).
+%  module of state, declared by rust_cell_ref_tests_decl/1), and the R4 native
+%  builtins on cells, `cell_builtins.rs` with `cell_builtins_tests.rs`
+%  (child modules of cell_wam).
 write_rust_cell_core_files(SrcDir, Date, IncludeRuntime) :-
     Files0 = [cell-'cell.rs', cell_machine-'cell_machine.rs',
               cell_bridge-'cell_bridge.rs', cell_machine_tests-'cell_machine_tests.rs'],
     (   IncludeRuntime == true
     ->  append(Files0, [cell_ref_tests-'cell_ref_tests.rs', cell_wam-'cell_wam.rs',
-                         cell_wam_tests-'cell_wam_tests.rs'], Files)
+                         cell_wam_tests-'cell_wam_tests.rs',
+                         cell_builtins-'cell_builtins.rs',
+                         cell_builtins_tests-'cell_builtins_tests.rs'], Files)
     ;   Files = Files0
     ),
     forall(member(Base-Out, Files),
