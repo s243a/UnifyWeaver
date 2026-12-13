@@ -286,8 +286,10 @@ the device's cosine and logit match SWI on the same candidates.
 
 ### B. Frozen vectors plus learned per-node vectors
 
-This is my reading of "a layer that mixes the top-k nearest nodes",
-to be confirmed. Each folder has a frozen vector and a learned one. A
+This is the simplest form of "a layer that mixes the top-k nearest
+nodes". It is one option, not a decision:
+[Options for the mixing layer](#options-for-the-mixing-layer) lists the
+others. Each folder has a frozen vector and a learned one. A
 new bookmark has no learned vector, so it borrows one: a weighted mean
 of the learned vectors of the `k` folders nearest to it.
 
@@ -348,6 +350,150 @@ checkpoint, `quantize/2` and `tune(_, lora(...))`. The adapter weights
 are fitted tensors like any other. Dropout starts at zero so that the
 step-for-step CPU baseline in #4474 still applies.
 
+## Options for the mixing layer
+
+Step B above is already attention in a narrow sense: the weights are a
+softmax over cosines, the keys are the folders' frozen title vectors,
+and the values are learned corrections that start at zero. The options
+below widen it. None is chosen yet.
+
+### A top-k attention layer with its own keys and values
+
+The layer gets its own table of slots. Each slot has a learned key and
+a learned value, and the value is expected to stay close to its key. A
+query's frozen vector selects the `k` best-matching keys, and the
+output mixes that frozen vector with the attended values. **The frozen
+vector in the mix is what lets the layer handle an item it has never
+seen.**
+
+```prolog
+axis(slot, range(256)).                 % new: an axis that is not an ID set
+param(attn_key, signed).  shape(attn_key, [slot, dim(minilm)]).
+param(attn_val, signed).  shape(attn_val, [slot, dim(minilm)]).
+
+query_vec(Ps, Q, Vq, Ws, Vals) :-
+    q_vec(Q, Fq),
+    param_top_k(Ps, attn_key, Fq, 8, Slots),   % new goal; ties by slot
+    param_rows(Ps, attn_key, Slots, Keys),
+    attend(Fq, Keys, 0.1, Ws),
+    param_rows(Ps, attn_val, Slots, Vals),
+    weighted_sum(Ws, Vals, Uq),
+    weighted_sum([0.5, 0.5], [Fq, Uq], Vq).    % frozen mixed with attended
+
+student_logit(Ps, Q, C, S) :-
+    query_vec(Ps, Q, Vq, _, _),
+    title_vec(C, Fc),
+    cosine(Vq, Fc, Cos),
+    clip_log(Cos, L),
+    memberchk(w_embed-W, Ps),
+    S is W * L.
+```
+
+What this changes relative to step B:
+
+- **New predicates:** `axis(Name, range(N))` and the goal
+  `param_top_k/5`.
+- **The selected slots change during training**, because the keys are
+  learned. `neighbors/2` can no longer be computed once on the host.
+  Top-k runs on the device at every step, and the checks must compare
+  the selected slots as integers, step for step.
+- **Selection gives no gradient to a key that was not selected.** A
+  slot that never enters any query's top-k never trains. This is one
+  reason the initialization below matters.
+- **Values are full vectors, not corrections**, so the model no longer
+  starts exactly at step A. The step-0 check against the frozen
+  baseline is lost unless the mixing weight starts at zero, and a
+  learned mixing weight starting at zero needs nonzero values to have a
+  gradient. The 0.5 above is a placeholder for that choice.
+- The number of slots is a new setting. One slot per folder reduces to
+  a variant of step B.
+
+### A soft constraint for diversity
+
+The aim is that the values a query attends to are not near-copies of
+each other. Three candidates, most expensive first:
+
+| Penalty | On what | Cost per query | SWI reference |
+| --- | --- | --- | --- |
+| Condition number of the chosen values `[k, D]` | values | an SVD of a `k × D` matrix | No simple exact one. Replay, or a small SVD written for the fixture. |
+| Sum of squared off-diagonal Gram terms of the chosen, normalized values | values | `k²` dot products | Exact |
+| Entropy bonus on the attention weights | weights | `k` terms | Exact |
+
+- **The entropy bonus is a different constraint from the other two.**
+  It spreads the weights across the chosen slots. It does not make the
+  chosen values differ. Equal weights over eight identical values
+  maximize it.
+- The condition number has an unstable gradient when the smallest
+  singular value approaches zero or two singular values coincide. The
+  log of the condition number, or a floor on the smallest singular
+  value, would be needed.
+- The Gram penalty is zero exactly when the chosen values are mutually
+  orthogonal, which is the well-conditioned case with equal norms. It
+  is the suggested first choice.
+
+The objective can only see logits today. A penalty on the values or
+weights needs a second kind of student output:
+
+```prolog
+% student_term(Ps, Q, Name, X): one extra scalar per query.
+student_term(Ps, Q, value_overlap, X) :-
+    query_vec(Ps, Q, _, _, Vals),
+    gram_offdiag(Vals, X).
+student_term(Ps, Q, attention_entropy, H) :-
+    query_vec(Ps, Q, _, Ws, _),
+    entropy(Ws, H).
+
+objective(
+    kl(teacher_logit, student_logit,
+       temperature(1.0), reduction(mean_over_queries))
+  + l2(0.01, [w_embed])
+  + mean_over_queries(0.1,  value_overlap)       % penalty
+  - mean_over_queries(0.01, attention_entropy)   % bonus
+).
+```
+
+`student_term/4` keeps the penalty a Prolog rule that SWI evaluates,
+and the coefficients stay in the hashed `objective/1` term.
+`cond_number/2` would be a further goal alongside `gram_offdiag/2` and
+`entropy/2`.
+
+### Initialization
+
+```prolog
+% Keys at cluster centroids of the frozen vectors.
+frozen_vector(slot_centroid, rule).            % or a stored table
+init(attn_key, from(frozen_vector(slot_centroid))).
+
+% Values as a rotation of the keys.
+frozen_matrix(key_to_value, rule).             % new: one fixed matrix
+init(attn_val, rotated(attn_key, key_to_value)).
+
+% The alternative: random, with the run's seed.
+init(attn_key, normal(0.0, 0.02)).
+init(attn_val, normal(0.0, 0.02)).
+```
+
+- **Centroids need no new initializer.** Clustering is done before
+  training and its result is a frozen table with a manifest, so
+  `from(frozen_vector(...))` covers it. The clustering method, its seed
+  and which vectors it clusters (folder titles, folder contents or
+  training queries) decide the table and so belong in its manifest.
+  With one slot per folder, the demo's `content_centroid/2` already is
+  this table.
+- **The rotation is new:** `frozen_matrix/2` and the initializer
+  `rotated(Param, Matrix)`. The loader should check that the matrix is
+  orthogonal within a tolerance. The identity is the special case
+  "values start equal to keys". A rotation fitted from query vectors to
+  folder vectors (Procrustes, as in
+  [#4458](https://github.com/s243a/UnifyWeaver/pull/4458)) is the
+  natural non-trivial source.
+- **Centroid keys mean every slot starts near some data**, which
+  addresses the untrained-slot problem above. Random keys in 384
+  dimensions start nearly orthogonal to every query, so which slots get
+  selected first is close to arbitrary.
+- Random initialization needs the run seed, as for any random
+  initializer.
+
 ## What SWI can still check
 
 The spec's rule is that SWI evaluates the model exactly. That holds for
@@ -392,6 +538,15 @@ and the demo's synthetic 8-dimensional vectors in place of an encoder:
 - `neighbors/2`, with `k = 4`, gave one list of four unique folders for
   every query.
 
+- The attention-layer option, with keys and values both set to the
+  demo's `content_centroid/2` (the identity rotation) and `k = 4`, was
+  read and evaluated the same way, as were the `value_overlap` and
+  `attention_entropy` terms. On that fixture the mean Gram penalty was
+  3.41 of a possible 6, so values that start as copies of nearby
+  centroids do start out overlapping. `dm_loss/3` does not read
+  `student_term/4`, so the extended objective was parsed but not
+  evaluated as a whole. The condition number was not computed.
+
 Not verified: no embedding model was loaded, no tokenizer was run, no
 code was generated and nothing ran on a GPU. The harness is not part of
 this PR.
@@ -402,18 +557,29 @@ this PR.
    MiniLM vectors and run the existing demo on them.
 2. Lower the expert bodies (gather, cosine, `clip_log/2`). Step A.
 3. `shape/2`, `axis/2`, initializers and tensor `fitted/3`, in the SWI
-   reference first.
-4. The vector goals and `neighbors/2`. Step B, then the other encoders
-   as contract changes only.
-5. `tokenizer/2`, `frozen_tokens/2` and helper-rule inlining. Step C.
+   reference first. Both of the next two items need this.
+4. **Either** the mixing layer (step B): `neighbors/2` or
+   `param_top_k/5`, `attend/4`, `weighted_sum/3`, and whichever options
+   above are chosen.
+5. **Or** the tokenizer first (step C): `tokenizer/2`,
+   `frozen_tokens/2`, `mean_rows/2` and helper-rule inlining.
 6. `arch/2`, `tune/2`, `quantize/2`. Step D.
 
-Steps 2 onward depend on the loop in #4474 and on the GPU stack landing.
+**Steps B and C do not depend on each other.** After step A, step C can
+be done first and step B skipped or left for later. C needs the tensor
+parameters of item 3, row lookup and the masked mean. It needs no
+neighbors, no top-k and no attention. Trying the other encoders (e5,
+nomic, ModernBERT, BERT) is a contract change at step A and does not
+wait for either.
+
+Items 2 onward depend on the loop in #4474 and on the GPU stack landing.
 
 ## Open questions
 
-- **Is step B the layer you meant?** The alternative reading is that
-  the learned vector of a *folder* is also smoothed over its neighbors.
+- **Which mixing layer.** Step B as written, or the attention layer
+  with its own keys and values? If the latter: how many slots, which
+  diversity penalty, and centroid or random initialization?
+- **B or C first** after step A.
 - **Which nodes have learned vectors?** Folders only, or bookmarks that
   are already filed as well?
 - **Mixing temperature.** A constant in the rule (0.1 above) or a
