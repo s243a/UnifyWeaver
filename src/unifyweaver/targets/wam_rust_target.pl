@@ -10266,7 +10266,9 @@ pub fn shared_wam_program() -> (Vec<Instruction>, HashMap<String, usize>) {
     % Call/Execute handlers (always emitted; empty match when no fact tables).
     rust_fact_table_dispatch_fn(Classified, DispatchCode),
     % (LoweredDispatchCode was built before the shared table, above.)
-    format(string(Code), "~w\n\n~w\n\n~w", [Body1, DispatchCode, LoweredDispatchCode]).
+    rust_label_not_builtin_fn(Predicates, NotBuiltinCode),
+    format(string(Code), "~w\n\n~w\n\n~w\n\n~w",
+           [Body1, DispatchCode, LoweredDispatchCode, NotBuiltinCode]).
 
 %% rust_fact_table_dispatch_fn(+Classified, -Code)
 %  Emit `fact_table_call(vm, pred, cont_pc) -> Option<bool>`: a match over the
@@ -10278,6 +10280,9 @@ rust_fact_table_dispatch_fn(Classified, Code) :-
             FactPIs),
     maplist(rust_fact_dispatch_arm, FactPIs, Arms),
     atomic_list_concat(Arms, '\n', ArmsStr),
+    findall(KA, ( member(P/A, FactPIs), escape_rust_string(P, EP),
+                  format(atom(KA), '        "~w/~w" => true,~n', [EP, A]) ), KeyArms),
+    atomic_list_concat(KeyArms, '', KeyArmsStr),
     format(string(Code),
 '/// T9 call-site dispatch: route a WAM call/execute of a fact-table predicate to
 /// its enumerator. Some(ok) if `pred` is a fact table, None otherwise.
@@ -10286,7 +10291,17 @@ pub fn fact_table_call(vm: &mut WamState, pred: &str, cont_pc: usize) -> Option<
     match pred {
 ~w        _ => None,
     }
-}', [ArmsStr]).
+}
+
+/// R4: is `pred` a fact table (`fact_table_call` answers it)? The heap-cell
+/// machine copies a by-name call\'s arguments to its coprocessor for the
+/// fact-table route only then.
+#[allow(unused_variables)]
+pub fn has_fact_table(pred: &str) -> bool {
+    match pred {
+~w        _ => false,
+    }
+}', [ArmsStr, KeyArmsStr]).
 
 % =====================================================================
 % D55 sound intermediate: reaching the LOWERED tier from the interpreter
@@ -10314,6 +10329,39 @@ pub fn fact_table_call(vm: &mut WamState, pred: &str, cont_pc: usize) -> Option<
 %
 % Disable with `lowered_dispatch(false)`; it is otherwise on whenever
 % `emit_mode(functions)` is.
+
+%% rust_label_not_builtin_fn(+Predicates, -Code)
+%  R4 (heap-cell rewrite): `label_not_builtin(key)`, true for a predicate key
+%  of this program that no builtin family can claim: its name occurs in no
+%  family's generated code as a string literal (rust_builtin_route/2 gives the
+%  full route, 10), so `WamState::execute_builtin` returns false for it without
+%  touching the machine. The heap-cell machine's meta-call then runs such a key
+%  as the labelled predicate without first bridging it to its coprocessor's
+%  builtin table (`maplist(is_v3, Vs)` bridged every element before).
+rust_label_not_builtin_fn(Predicates, Code) :-
+    findall(Arm,
+            (   member(P, Predicates),
+                (   P = _:Name/Arity -> true ; P = Name/Arity ),
+                format(atom(Key), '~w/~w', [Name, Arity]),
+                escape_rust_string(Key, Esc),
+                rust_builtin_route(Esc, 10),
+                format(atom(Arm), '        "~w" => true,', [Esc])
+            ),
+            Arms0),
+    sort(Arms0, Arms),
+    atomic_list_concat(Arms, '\n', ArmsStr),
+    format(string(Code),
+'/// R4: true for a predicate key of this program that no builtin family can
+/// claim (its name is not a string literal of any family\'s code), so the
+/// heap-cell machine runs it as a labelled predicate without asking its
+/// coprocessor\'s builtin table first.
+#[allow(unused_variables)]
+pub fn label_not_builtin(key: &str) -> bool {
+    match key {
+~w
+        _ => false,
+    }
+}', [ArmsStr]).
 
 %% rust_lowered_dispatch_fn(+Classified, +Options, -Code)
 %

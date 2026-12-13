@@ -412,3 +412,160 @@ fn a_functor_name_with_an_arity_suffix_is_kept_by_the_native_sort() {
     assert_eq!(n.answers, vec!["pc=2 [-/2(b, 1)] | [-/2(b, 1)]", "fail"]);
     assert_eq!(b.answers, vec!["pc=2 [-/2(b, 1)] | [-(b, 1)]", "fail"]);
 }
+
+#[test]
+fn type_tests_and_list_builtins_match_the_bridged_builtin() {
+    let abc = || li(vec![at("a"), at("b"), at("c")]);
+    let edge: Vec<(&str, Vec<Value>)> = vec![
+        ("append/3", vec![li(vec![at("a")]), li(vec![at("b"), at("c")]), ub("R")]),
+        ("append/3", vec![at("[]"), abc(), ub("R")]),
+        ("append/3", vec![li(vec![at("a")]), ub("Y"), abc()]),
+        ("append/3", vec![ub("X"), li(vec![at("c")]), abc()]),
+        ("append/3", vec![ub("X"), li(vec![ub("C")]), abc()]),
+        ("append/3", vec![ub("X"), ub("Y"), abc()]),
+        ("append/3", vec![li(vec![at("q")]), ub("Y"), abc()]),
+        ("append/3", vec![li(vec![ub("A")]), ub("Y"), abc()]),
+        ("append/3", vec![li(vec![at("a")]), partial(vec![at("b")], ub("T")), ub("R")]),
+        ("append/3", vec![li(vec![at("a")]), ub("Y"), partial(vec![at("a")], ub("T"))]),
+        ("append/3", vec![li(vec![Value::Float(1.0)]), ub("Y"), li(vec![int(1), at("b")])]),
+        ("append/3", vec![li(vec![Value::Float(f64::NAN)]), ub("Y"), li(vec![Value::Float(f64::NAN)])]),
+        ("append/3", vec![li(vec![at("a"), at("b"), at("c"), at("d")]), ub("Y"), abc()]),
+        ("append/3", vec![li(vec![at("a")]), li(vec![at("b")]), li(vec![at("a"), at("c")])]),
+        ("reverse/2", vec![abc(), ub("R")]),
+        ("reverse/2", vec![at("[]"), ub("R")]),
+        ("reverse/2", vec![partial(vec![at("a")], ub("T")), ub("R")]),
+        ("reverse/2", vec![abc(), li(vec![at("c"), at("b"), at("a")])]),
+        ("length/2", vec![abc(), ub("N")]),
+        ("length/2", vec![at("[]"), ub("N")]),
+        ("length/2", vec![abc(), int(3)]),
+        ("length/2", vec![abc(), int(2)]),
+        ("length/2", vec![ub("L"), int(3)]),
+        ("length/2", vec![ub("L"), int(0)]),
+        ("length/2", vec![ub("L"), int(-1)]),
+        ("length/2", vec![ub("L"), ub("N")]),
+        ("length/2", vec![partial(vec![at("a")], ub("T")), ub("N")]),
+        ("length/2", vec![at("a"), ub("N")]),
+        ("nth0/3", vec![int(1), abc(), ub("E")]),
+        ("nth1/3", vec![int(1), abc(), ub("E")]),
+        ("nth1/3", vec![int(4), abc(), ub("E")]),
+        ("nth0/3", vec![int(-1), abc(), ub("E")]),
+        ("nth0/3", vec![ub("I"), abc(), ub("E")]),
+        ("nth1/3", vec![ub("I"), abc(), at("b")]),
+        ("nth1/3", vec![ub("I"), li(vec![at("a"), at("b"), at("a")]), at("a")]),
+        ("nth0/3", vec![ub("I"), at("[]"), ub("E")]),
+        ("nth0/3", vec![at("x"), abc(), ub("E")]),
+        ("last/2", vec![abc(), ub("E")]),
+        ("last/2", vec![at("[]"), ub("E")]),
+        ("sum_list/2", vec![li(vec![int(1), int(2), Value::Float(3.5)]), ub("S")]),
+        ("sum_list/2", vec![li(vec![int(1), int(2)]), ub("S")]),
+        ("sum_list/2", vec![at("[]"), ub("S")]),
+        ("sum_list/2", vec![li(vec![int(i64::MAX), int(1)]), ub("S")]),
+        ("sumlist/2", vec![li(vec![int(1), at("a")]), ub("S")]),
+        ("max_list/2", vec![li(vec![int(1), int(7), int(2)]), ub("S")]),
+        ("max_list/2", vec![li(vec![int(1), Value::Float(f64::NAN), int(2)]), ub("S")]),
+        ("min_list/2", vec![li(vec![int(3), Value::Float(-0.5)]), ub("S")]),
+        ("min_list/2", vec![at("[]"), ub("S")]),
+    ];
+    for (op, args) in &edge {
+        assert!(check(op, args), "{} declined {:?}", op, args);
+    }
+    let types = ["atom/1", "integer/1", "float/1", "number/1", "atomic/1", "compound/1", "var/1", "nonvar/1", "is_list/1"];
+    let mut g = Gen { seed: 0x7e57_0005, vars: &VARS_A };
+    for i in 0..900 {
+        let t = g.term(2);
+        assert!(check(types[i % types.len()], &[t]));
+    }
+    for i in 0..1200 {
+        g.vars = &VARS_A;
+        let x = g.list(2);
+        g.vars = &VARS_B;
+        let y = g.list(2);
+        let args = match i % 6 {
+            0 => vec![x, y, ub("R")],
+            1 => {
+                let z = g.list(2);
+                vec![x, ub("Y"), z]
+            }
+            2 => {
+                let z = g.list(2);
+                vec![ub("X"), y, z]
+            }
+            3 => vec![x, ub("R")],
+            4 => vec![x, if g.r(2) == 0 { ub("N") } else { int(g.r(5) as i64) }],
+            _ => vec![if g.r(2) == 0 { ub("I") } else { int(g.r(5) as i64) }, x, ub("E")],
+        };
+        let op = ["append/3", "append/3", "append/3", "reverse/2", "length/2", "nth0/3"][i % 6];
+        check(op, &args);
+    }
+}
+
+#[test]
+fn text_builtins_match_the_bridged_builtin() {
+    let edge: Vec<(&str, Vec<Value>)> = vec![
+        ("atom_concat/3", vec![at("ab"), at("cd"), ub("R")]),
+        ("atom_concat/3", vec![at("ab"), int(12), ub("R")]),
+        ("atom_concat/3", vec![Value::Float(1.5), Value::Bool(true), ub("R")]),
+        ("atom_concat/3", vec![at("ab"), at("cd"), at("abcd")]),
+        ("atom_concat/3", vec![at("ab"), at("cd"), at("abc")]),
+        ("atom_concat/3", vec![ub("X"), ub("Y"), at("abc")]),
+        ("atom_concat/3", vec![at("d:"), ub("R"), at("d:1:2")]),
+        ("atom_concat/3", vec![ub("P"), at("cd"), at("abcd")]),
+        ("atom_concat/3", vec![ub("P"), at("zz"), at("abcd")]),
+        ("atom_concat/3", vec![ub("X"), ub("X"), at("abab")]),
+        ("atom_concat/3", vec![ub("X"), ub("Y"), at("")]),
+        ("atom_concat/3", vec![ub("X"), ub("Y"), int(12)]),
+        ("atom_concat/3", vec![int(1), ub("Y"), at("12")]),
+        ("atom_concat/3", vec![ub("X"), ub("Y"), ub("Z")]),
+        ("atom_concat/3", vec![ub("X"), ub("Y"), at("h\u{e9}!")]),
+        ("string_concat/3", vec![ub("X"), at("c"), at("abc")]),
+        ("number_string/2", vec![ub("N"), at("42")]),
+        ("number_string/2", vec![ub("N"), at(" 4.5 ")]),
+        ("number_string/2", vec![ub("N"), at("1e3")]),
+        ("number_string/2", vec![ub("N"), at("x1")]),
+        ("number_string/2", vec![ub("N"), at("inf")]),
+        ("number_string/2", vec![ub("N"), int(7)]),
+        ("number_string/2", vec![int(7), ub("S")]),
+        ("number_string/2", vec![Value::Float(2.5), ub("S")]),
+        ("number_string/2", vec![int(7), at("7")]),
+        ("number_string/2", vec![int(7), at("7.0")]),
+        ("number_string/2", vec![ub("N"), ub("S")]),
+        ("split_string/4", vec![at("a.b.c"), at("."), at(""), ub("P")]),
+        ("split_string/4", vec![at(" a | b "), at("|"), at(" "), ub("P")]),
+        ("split_string/4", vec![at("abc"), at(""), at(""), ub("P")]),
+        ("split_string/4", vec![at(""), at("."), at(""), ub("P")]),
+        ("split_string/4", vec![int(1203), at("0"), at(""), ub("P")]),
+        ("split_string/4", vec![at("a.b"), at("."), at(""), li(vec![at("a"), at("b")])]),
+        ("split_string/4", vec![ub("X"), at("."), at(""), ub("P")]),
+        ("atom_string/2", vec![at("abc"), ub("S")]),
+        ("atom_string/2", vec![ub("A"), at("abc")]),
+        ("atom_string/2", vec![int(5), ub("S")]),
+        ("atom_string/2", vec![ub("A"), ub("S")]),
+        ("atom_string/2", vec![at("x"), at("y")]),
+        ("atom_length/2", vec![at("h\u{e9}llo"), ub("N")]),
+        ("atom_length/2", vec![int(-120), ub("N")]),
+        ("atom_length/2", vec![ub("X"), ub("N")]),
+        ("atom_length/2", vec![st("f", vec![at("a")]), ub("N")]),
+        ("atom_codes/2", vec![at("ab"), ub("C")]),
+        ("atom_codes/2", vec![ub("A"), li(vec![int(104), int(105)])]),
+        ("atom_codes/2", vec![ub("A"), li(vec![int(-1)])]),
+        ("atom_codes/2", vec![ub("A"), li(vec![int(0xD800)])]),
+        ("atom_codes/2", vec![ub("A"), at("[]")]),
+        ("atom_codes/2", vec![int(12), ub("C")]),
+        ("atom_chars/2", vec![at("ab"), ub("C")]),
+        ("atom_chars/2", vec![int(12), ub("C")]),
+        ("atom_chars/2", vec![ub("A"), li(vec![at("a"), at("bc")])]),
+        ("atom_chars/2", vec![ub("A"), at("[]")]),
+        ("atom_chars/2", vec![ub("A"), li(vec![at("a"), int(1)])]),
+    ];
+    for (op, args) in &edge {
+        assert!(check(op, args), "{} declined {:?}", op, args);
+    }
+    let mut g = Gen { seed: 0x7e77_0006, vars: &VARS_A };
+    let ops = ["atom_concat/3", "number_string/2", "atom_string/2", "atom_length/2", "atom_codes/2", "atom_chars/2"];
+    for i in 0..1200 {
+        let op = ops[i % ops.len()];
+        let arity = if op == "atom_concat/3" { 3 } else { 2 };
+        let args: Vec<Value> = (0..arity).map(|_| if g.r(3) == 0 { g.var() } else { g.atomic() }).collect();
+        check(op, &args);
+    }
+}

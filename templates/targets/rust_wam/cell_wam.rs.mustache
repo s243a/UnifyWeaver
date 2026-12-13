@@ -2034,7 +2034,9 @@ impl CellWam {
         let pc = self.m.pc;
         // D55 lowered tier and the Stage-2 regions: bridged (R2b).
         if crate::has_lowered(p) {
-            self.count_bridge("(lowered/region call)");
+            if self.bridge_stats.by_name.is_some() {
+                self.count_bridge(&format!("(lowered/region call) {}", p));
+            }
             let key = p.to_string();
             let lo = self.bridge(arity, move |aux| crate::lowered_call(aux, &key, cont));
             if let Some(ok) = lo {
@@ -2116,9 +2118,11 @@ impl CellWam {
             }
             return self.bridge(arity, move |aux| Some(aux.execute_foreign_predicate(&key, 0))) == Some(true);
         }
-        let key = p.to_string();
-        if let Some(ok) = self.bridge(arity, move |aux| crate::fact_table_call(aux, &key, cont)) {
-            return ok;
+        if crate::has_fact_table(p) {
+            let key = p.to_string();
+            if let Some(ok) = self.bridge(arity, move |aux| crate::fact_table_call(aux, &key, cont)) {
+                return ok;
+            }
         }
         if self.aux().dynamic_db.contains_key(p) && self.dyn_call(p, 0, cont) {
             return true;
@@ -2820,12 +2824,16 @@ impl CellWam {
             }
             _ => {}
         }
-        if self.exec_builtin(&key, arity, builtin_route::FULL) {
-            self.m.pc = saved_pc;
-            return true;
-        }
-        if self.thrown_ball.is_some() {
-            return false;
+        // R4: a program key no builtin can claim skips the builtin table
+        // (which would bridge it to the coprocessor only to decline).
+        if !crate::label_not_builtin(&key) {
+            if self.exec_builtin(&key, arity, builtin_route::FULL) {
+                self.m.pc = saved_pc;
+                return true;
+            }
+            if self.thrown_ball.is_some() {
+                return false;
+            }
         }
         if let Some(&target) = self.labels.get(&key) {
             let saved_cp = self.m.cp;

@@ -29,6 +29,11 @@ pub(super) enum NativeRedo {
     /// `member/2`: unify `x` with the elements from the cons cell `next` on;
     /// the call's pc is `pc`.
     Member { x: Cell, next: Cell, pc: u32 },
+    /// `nth0/3`, `nth1/3` with an unbound index: the elements (deref'd at
+    /// the call, as today's materialised list), from `idx` on.
+    Nth { n: Cell, base: i64, items: Arc<Vec<Cell>>, elem: Cell, idx: usize, pc: u32 },
+    /// `atom_concat/3` split mode: the splits of `whole` from `split` on.
+    AtomConcat { a1: Cell, a2: Cell, whole: Arc<Vec<char>>, split: usize, pc: u32 },
 }
 
 impl CellWam {
@@ -69,6 +74,21 @@ impl CellWam {
             "sort/4" => self.nb_sort4(),
             "keysort/2" => self.nb_keysort(),
             "list_to_set/2" => self.nb_list_to_set(),
+            "atom/1" | "integer/1" | "float/1" | "number/1" | "atomic/1" | "compound/1" | "var/1" | "nonvar/1"
+            | "is_list/1" => Some(self.nb_type_test(op)),
+            "append/3" => self.nb_append(),
+            "reverse/2" => self.nb_reverse(),
+            "length/2" => self.nb_length(),
+            "nth0/3" | "nth1/3" => self.nb_nth(op == "nth1/3"),
+            "last/2" => self.nb_last(),
+            "sum_list/2" | "sumlist/2" | "max_list/2" | "min_list/2" => self.nb_sum_list(op),
+            "atom_concat/3" | "string_concat/3" => self.nb_atom_concat(),
+            "number_string/2" => self.nb_number_string(),
+            "split_string/4" => self.nb_split_string(),
+            "atom_string/2" | "string_to_atom/2" => self.nb_atom_string(),
+            "atom_length/2" | "string_length/2" => self.nb_atom_length(),
+            "atom_codes/2" | "string_codes/2" => self.nb_atom_codes(),
+            "atom_chars/2" | "string_chars/2" => self.nb_atom_chars(),
             _ => None,
         }
     }
@@ -76,6 +96,8 @@ impl CellWam {
     pub(super) fn native_redo(&mut self, r: NativeRedo) -> bool {
         match r {
             NativeRedo::Member { x, next, pc } => self.member_from(x, next, pc),
+            NativeRedo::Nth { n, base, items, elem, idx, pc } => self.nth_from(n, base, items, elem, idx, pc),
+            NativeRedo::AtomConcat { a1, a2, whole, split, pc } => self.atom_concat_from(a1, a2, whole, split, pc),
         }
     }
 
@@ -538,6 +560,631 @@ impl CellWam {
             }
         }
         Some(self.unify_list_out(out, &unique))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Type tests and list builtins.
+// ---------------------------------------------------------------------------
+
+/// How today's copy-out (`deref_heap`, and the bridge's `to_value`) shows a
+/// deref'd cell, as far as a builtin's arms tell them apart.
+#[derive(Copy, Clone, PartialEq, Eq, Debug)]
+pub(super) enum Shape {
+    Unbound,
+    Atom,
+    Int,
+    Float,
+    Bool,
+    /// A structure, or a partial list (rebuilt as a `"[|]/2"` structure).
+    Str,
+    /// A proper list (`Value::List`, never empty on cells: `[]` is an atom).
+    List,
+}
+
+impl CellWam {
+    pub(super) fn shape(&self, d: Cell) -> Shape {
+        match d.tag() {
+            Tag::Ref => Shape::Unbound,
+            Tag::Atom => Shape::Atom,
+            Tag::Int => Shape::Int,
+            Tag::Box => match self.m.box_val(d) {
+                Boxed::Float(_) => Shape::Float,
+                Boxed::BigInt(_) => Shape::Int,
+                Boxed::Bool(_) => Shape::Bool,
+            },
+            Tag::Str => Shape::Str,
+            Tag::Lis => {
+                if self.proper_spine(d) {
+                    Shape::List
+                } else {
+                    Shape::Str
+                }
+            }
+            Tag::Var | Tag::Fun => Shape::Str,
+        }
+    }
+
+    /// The integer of an `INT` or big-integer cell (deref'd).
+    pub(super) fn int_of(&self, d: Cell) -> Option<i64> {
+        match d.tag() {
+            Tag::Int => Some(d.int_val()),
+            Tag::Box => match self.m.box_val(d) {
+                Boxed::BigInt(n) => Some(n),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// `atom/1`, `integer/1`, `float/1`, `number/1`, `atomic/1`,
+    /// `compound/1`, `var/1`, `nonvar/1`, `is_list/1` on the copied-out shape.
+    fn nb_type_test(&mut self, op: &str) -> bool {
+        let a = match self.arg_reg(1) {
+            Some(c) => self.m.deref(c),
+            None => return false,
+        };
+        let sh = self.shape(a);
+        let ok = match op {
+            "atom/1" => sh == Shape::Atom,
+            "integer/1" => sh == Shape::Int,
+            "float/1" => sh == Shape::Float,
+            "number/1" => matches!(sh, Shape::Int | Shape::Float),
+            "atomic/1" => matches!(sh, Shape::Atom | Shape::Int | Shape::Float | Shape::Bool),
+            "compound/1" => matches!(sh, Shape::Str | Shape::List),
+            "var/1" => sh == Shape::Unbound,
+            "nonvar/1" => sh != Shape::Unbound,
+            _ => sh == Shape::List,
+        };
+        self.succeed_if(ok)
+    }
+
+    /// Today's `value_as_list`: the elements of a proper list or `[]`.
+    pub(super) fn as_list(&self, c: Cell) -> Option<Vec<Cell>> {
+        let mut v = Vec::new();
+        if self.collect_list(c, &mut v) {
+            Some(v)
+        } else {
+            None
+        }
+    }
+
+    /// `Value ==` of two copied-out terms (today's `starts_with` /
+    /// `ends_with` in `append/3`): variables by identity, numbers and atoms
+    /// exactly (floats by `==`, no Integer/Float or Bool/atom equality),
+    /// structures by functor and arguments, lists element-wise with the same
+    /// end. `None` declines: a structure with a cons name (it copies out as a
+    /// structure named `[|]`, not as a list or a `"[|]/2"` partial list).
+    pub(super) fn value_eq(&self, a: Cell, b: Cell) -> Option<bool> {
+        let mut stack = vec![(a, b)];
+        while let Some((x, y)) = stack.pop() {
+            let (dx, dy) = (self.m.deref(x), self.m.deref(y));
+            for d in [dx, dy] {
+                if d.tag() == Tag::Str && is_cons_functor(self.m.read_fun(d.addr()).name_text()) {
+                    return None;
+                }
+            }
+            if dx == dy {
+                if matches!(dx.tag(), Tag::Str | Tag::Lis) {
+                    // The same compound: equal unless a NaN inside.
+                    if !self.has_nan(dx) {
+                        continue;
+                    }
+                } else if dx.tag() != Tag::Box {
+                    continue;
+                }
+            }
+            let ok = match (dx.tag(), dy.tag()) {
+                (Tag::Box, Tag::Box) => match (self.m.box_val(dx), self.m.box_val(dy)) {
+                    (Boxed::Float(p), Boxed::Float(q)) => p == q,
+                    (Boxed::BigInt(p), Boxed::BigInt(q)) => p == q,
+                    (Boxed::Bool(p), Boxed::Bool(q)) => p == q,
+                    _ => false,
+                },
+                (Tag::Str, Tag::Str) => {
+                    let (f, g) = (self.m.read_fun(dx.addr()), self.m.read_fun(dy.addr()));
+                    if f != g {
+                        false
+                    } else {
+                        for i in 0..f.arity() {
+                            stack.push((self.m.read(dx.addr() + 1 + i), self.m.read(dy.addr() + 1 + i)));
+                        }
+                        true
+                    }
+                }
+                (Tag::Lis, Tag::Lis) => {
+                    // A proper list copies out as a list, a partial one as
+                    // nested `"[|]/2"` structures: equal only with the same
+                    // kind of end, which the tails' comparison checks.
+                    stack.push((self.m.read(dx.addr()), self.m.read(dy.addr())));
+                    stack.push((self.m.read(dx.addr() + 1), self.m.read(dy.addr() + 1)));
+                    true
+                }
+                _ => dx == dy && dx.tag() != Tag::Box,
+            };
+            if !ok {
+                return Some(false);
+            }
+        }
+        Some(true)
+    }
+
+    /// A NaN float anywhere in the term (deref'd `d`).
+    fn has_nan(&self, d: Cell) -> bool {
+        let mut stack = vec![d];
+        while let Some(c) = stack.pop() {
+            match self.m.view(c) {
+                View::Float(f) => {
+                    if f.is_nan() {
+                        return true;
+                    }
+                }
+                View::Str(_, args) => stack.extend(args.iter()),
+                View::Lis(h, t) => {
+                    stack.push(h);
+                    stack.push(t);
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
+    /// `append/3`: both input lists known: A3 unifies with their
+    /// concatenation; else with A3 a proper list, a known A1 that is its
+    /// prefix (by `Value ==`) gives A2 the rest, a known A2 that is its
+    /// suffix gives A1 the front. No enumeration (today's builtin).
+    fn nb_append(&mut self) -> Option<bool> {
+        let (a1, a2, a3) = match (self.arg_reg(1), self.arg_reg(2), self.arg_reg(3)) {
+            (Some(x), Some(y), Some(z)) => (x, y, z),
+            _ => return Some(false),
+        };
+        let left = self.as_list(a1);
+        let right_d = self.m.deref(a2);
+        let right_ok = right_d == nil() || (right_d.tag() == Tag::Lis && self.proper_spine(right_d));
+        if let (Some(left), true) = (&left, right_ok) {
+            // The concatenation shares the right list's spine.
+            let l = self.m.mk_list(left, right_d);
+            let ok = self.m.unify(a3, l);
+            return Some(self.succeed_if(ok));
+        }
+        let whole_d = self.m.deref(a3);
+        let whole = match self.as_list(whole_d) {
+            Some(w) => w,
+            None => return Some(false),
+        };
+        if let Some(left) = left {
+            if left.len() > whole.len() {
+                return Some(false);
+            }
+            for i in 0..left.len() {
+                if !self.value_eq(whole[i], left[i])? {
+                    return Some(false);
+                }
+            }
+            // The suffix: the rest of A3's spine.
+            let mut rest = whole_d;
+            for _ in 0..left.len() {
+                rest = self.m.deref(self.m.read(rest.addr() + 1));
+            }
+            let ok = self.m.unify(a2, rest);
+            Some(self.succeed_if(ok))
+        } else if right_ok {
+            let right = self.as_list(right_d).unwrap_or_default();
+            if right.len() > whole.len() {
+                return Some(false);
+            }
+            let off = whole.len() - right.len();
+            for i in 0..right.len() {
+                if !self.value_eq(whole[off + i], right[i])? {
+                    return Some(false);
+                }
+            }
+            let prefix = self.m.mk_list(&whole[..off], nil());
+            let ok = self.m.unify(a1, prefix);
+            Some(self.succeed_if(ok))
+        } else {
+            Some(false)
+        }
+    }
+
+    /// `reverse/2` of a proper list.
+    fn nb_reverse(&mut self) -> Option<bool> {
+        let (src, dst) = match (self.arg_reg(1), self.arg_reg(2)) {
+            (Some(x), Some(y)) => (x, y),
+            _ => return Some(false),
+        };
+        let mut items = match self.as_list(src) {
+            Some(v) => v,
+            None => return Some(false),
+        };
+        items.reverse();
+        Some(self.unify_list_out(dst, &items))
+    }
+
+    /// `length/2`: a proper list (or `[]`) gives its length; an unbound list
+    /// with a non-negative integer length becomes that many fresh `_L`
+    /// variables; anything else fails.
+    fn nb_length(&mut self) -> Option<bool> {
+        let (l, n) = match (self.arg_reg(1), self.arg_reg(2)) {
+            (Some(x), Some(y)) => (x, y),
+            _ => return Some(false),
+        };
+        let ld = self.m.deref(l);
+        if ld == nil() || (ld.tag() == Tag::Lis && self.proper_spine(ld)) {
+            let mut k = self.m.list_cursor(ld);
+            let mut count: i64 = 0;
+            while let Step::Elem(_) = self.m.list_next(&mut k) {
+                count += 1;
+            }
+            let c = self.m.mk_int(count);
+            let ok = self.m.unify(n, c);
+            return Some(self.succeed_if(ok));
+        }
+        if ld.tag() != Tag::Ref {
+            return Some(false);
+        }
+        let nd = self.m.deref(n);
+        let count = match self.int_of(nd) {
+            Some(k) if k >= 0 => k,
+            _ => return Some(false),
+        };
+        if count > (1 << 24) {
+            // Today reserves the whole vector first; decline the huge ones.
+            return None;
+        }
+        let vars: Vec<Cell> = (0..count).map(|_| self.m.fresh_var(VarKind::L)).collect();
+        let list = self.m.mk_list(&vars, nil());
+        let ok = self.m.unify(l, list);
+        Some(self.succeed_if(ok))
+    }
+
+    /// `nth0/3`, `nth1/3`: an integer index selects; an unbound index
+    /// enumerates (index, element) with a redo choice point pushed before
+    /// each attempt but the last.
+    fn nb_nth(&mut self, one: bool) -> Option<bool> {
+        let (n, l, e) = (self.arg_reg(1)?, self.arg_reg(2)?, self.arg_reg(3)?);
+        let base: i64 = if one { 1 } else { 0 };
+        let items = match self.as_list(l) {
+            Some(v) => v,
+            None => return Some(false),
+        };
+        let nd = self.m.deref(n);
+        match nd.tag() {
+            Tag::Ref => {
+                let pc = self.m.pc;
+                Some(self.nth_from(n, base, Arc::new(items), e, 0, pc))
+            }
+            _ => match self.int_of(nd) {
+                Some(k) => {
+                    let idx = k.wrapping_sub(base);
+                    if idx < 0 || idx as usize >= items.len() {
+                        return Some(false);
+                    }
+                    let ok = self.m.unify(e, items[idx as usize]);
+                    Some(self.succeed_if(ok))
+                }
+                None => Some(false),
+            },
+        }
+    }
+
+    fn nth_from(&mut self, n: Cell, base: i64, items: Arc<Vec<Cell>>, e: Cell, mut idx: usize, pc: u32) -> bool {
+        while idx < items.len() {
+            let ic = self.m.mk_int(idx as i64 + base);
+            if idx + 1 >= items.len() {
+                if self.m.unify(n, ic) && self.m.unify(e, items[idx]) {
+                    self.m.pc = pc + 1;
+                    return true;
+                }
+                return false;
+            }
+            let s = self.m.open_scope(ScopePolicy::ATTEMPT);
+            let ic = self.m.mk_int(idx as i64 + base);
+            if self.m.unify(n, ic) && self.m.unify(e, items[idx]) {
+                let g = self.m.push_cp_from(s, 0, CpKind::Builtin(0));
+                self.push_redo(g, Redo::Native(NativeRedo::Nth { n, base, items, elem: e, idx: idx + 1, pc }));
+                self.m.pc = pc + 1;
+                return true;
+            }
+            self.m.rewind_close(s);
+            idx += 1;
+        }
+        false
+    }
+
+    /// `last/2` of a non-empty proper list.
+    fn nb_last(&mut self) -> Option<bool> {
+        let l = self.arg_reg(1)?;
+        let a2 = self.arg_reg(2)?;
+        let items = match self.as_list(l) {
+            Some(v) if !v.is_empty() => v,
+            _ => return Some(false),
+        };
+        let ok = self.m.unify(a2, items[items.len() - 1]);
+        Some(self.succeed_if(ok))
+    }
+
+    /// `sum_list/2`, `sumlist/2`, `max_list/2`, `min_list/2` over integers
+    /// and floats (an integer-only list gives an integer).
+    fn nb_sum_list(&mut self, op: &str) -> Option<bool> {
+        let l = self.arg_reg(1)?;
+        let a2 = self.arg_reg(2)?;
+        let items = match self.as_list(l) {
+            Some(v) => v,
+            None => return Some(false),
+        };
+        let mut nums: Vec<f64> = Vec::with_capacity(items.len());
+        let mut ints: Vec<i64> = Vec::with_capacity(items.len());
+        let mut all_int = true;
+        for &it in &items {
+            match self.m.view(it) {
+                View::Int(n) | View::BigInt(n) => {
+                    nums.push(n as f64);
+                    ints.push(n);
+                }
+                View::Float(f) => {
+                    nums.push(f);
+                    all_int = false;
+                }
+                _ => return Some(false),
+            }
+        }
+        let r = match op {
+            "sum_list/2" | "sumlist/2" => {
+                if all_int {
+                    self.m.mk_int(ints.iter().fold(0i64, |a, b| a.wrapping_add(*b)))
+                } else {
+                    let s: f64 = nums.iter().sum();
+                    self.m.mk_float(s)
+                }
+            }
+            "max_list/2" => {
+                if nums.is_empty() {
+                    return Some(false);
+                }
+                if all_int {
+                    self.m.mk_int(*ints.iter().max().unwrap())
+                } else {
+                    self.m.mk_float(nums.iter().cloned().fold(f64::NEG_INFINITY, f64::max))
+                }
+            }
+            _ => {
+                if nums.is_empty() {
+                    return Some(false);
+                }
+                if all_int {
+                    self.m.mk_int(*ints.iter().min().unwrap())
+                } else {
+                    self.m.mk_float(nums.iter().cloned().fold(f64::INFINITY, f64::min))
+                }
+            }
+        };
+        let ok = self.m.unify(a2, r);
+        Some(self.succeed_if(ok))
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Text builtins (the store lane's hot set). Atoms double as strings.
+// ---------------------------------------------------------------------------
+
+impl CellWam {
+    /// Today's `value_atomic_text` of a deref'd cell: an atom's name, an
+    /// integer's decimal digits, a float's `{}` form, `true`/`false`.
+    pub(super) fn atomic_text(&self, d: Cell) -> Option<std::borrow::Cow<'static, str>> {
+        use std::borrow::Cow;
+        match d.tag() {
+            Tag::Atom => Some(Cow::Borrowed(atom_text(d.atom_id()))),
+            Tag::Int => Some(Cow::Owned(d.int_val().to_string())),
+            Tag::Box => Some(match self.m.box_val(d) {
+                Boxed::Float(f) => Cow::Owned(format!("{}", f)),
+                Boxed::BigInt(n) => Cow::Owned(n.to_string()),
+                Boxed::Bool(true) => Cow::Borrowed("true"),
+                Boxed::Bool(false) => Cow::Borrowed("false"),
+            }),
+            _ => None,
+        }
+    }
+
+    /// `atom_concat/3`, `string_concat/3`: with A1 and A2 atomic, A3 unifies
+    /// with the joined text; else with A3 atomic, the splits of its text are
+    /// enumerated (a redo choice point before every split but the last).
+    fn nb_atom_concat(&mut self) -> Option<bool> {
+        let (a1, a2, a3) = (self.arg_reg(1)?, self.arg_reg(2)?, self.arg_reg(3)?);
+        let (d1, d2) = (self.m.deref(a1), self.m.deref(a2));
+        if let (Some(t1), Some(t2)) = (self.atomic_text(d1), self.atomic_text(d2)) {
+            let mut joined = String::with_capacity(t1.len() + t2.len());
+            joined.push_str(&t1);
+            joined.push_str(&t2);
+            let ok = self.m.unify(a3, Cell::atom(&joined));
+            return Some(self.succeed_if(ok));
+        }
+        let d3 = self.m.deref(a3);
+        let whole: Vec<char> = match self.atomic_text(d3) {
+            Some(t) => t.chars().collect(),
+            None => return Some(false),
+        };
+        let pc = self.m.pc;
+        Some(self.atom_concat_from(a1, a2, Arc::new(whole), 0, pc))
+    }
+
+    /// Could `unify(a, atom(text))` succeed? Only an unbound variable or the
+    /// atom of that text unifies with an atom.
+    fn may_be_atom(&self, a: Cell, text: &[char]) -> bool {
+        let d = self.m.deref(a);
+        match d.tag() {
+            Tag::Ref => true,
+            Tag::Atom => atom_text(d.atom_id()).chars().eq(text.iter().cloned()),
+            _ => false,
+        }
+    }
+
+    fn atom_concat_from(&mut self, a1: Cell, a2: Cell, whole: Arc<Vec<char>>, mut split: usize, pc: u32) -> bool {
+        while split <= whole.len() {
+            let (pre, suf) = whole.split_at(split);
+            if !self.may_be_atom(a1, pre) || !self.may_be_atom(a2, suf) {
+                split += 1;
+                continue;
+            }
+            let p = Cell::atom(&pre.iter().collect::<String>());
+            let q = Cell::atom(&suf.iter().collect::<String>());
+            if split == whole.len() {
+                if self.m.unify(a1, p) && self.m.unify(a2, q) {
+                    self.m.pc = pc + 1;
+                    return true;
+                }
+                return false;
+            }
+            let s = self.m.open_scope(ScopePolicy::ATTEMPT);
+            if self.m.unify(a1, p) && self.m.unify(a2, q) {
+                let g = self.m.push_cp_from(s, 0, CpKind::Builtin(0));
+                self.push_redo(g, Redo::Native(NativeRedo::AtomConcat { a1, a2, whole, split: split + 1, pc }));
+                self.m.pc = pc + 1;
+                return true;
+            }
+            self.m.rewind_close(s);
+            split += 1;
+        }
+        false
+    }
+
+    /// `number_string/2`: an atomic A2 parses (trimmed) as an integer, else
+    /// a float, and unifies with A1; else a number A1 gives A2 its text.
+    fn nb_number_string(&mut self) -> Option<bool> {
+        let (a1, a2) = (self.arg_reg(1)?, self.arg_reg(2)?);
+        let d2 = self.m.deref(a2);
+        if let Some(t) = self.atomic_text(d2) {
+            let trimmed = t.trim();
+            let num = if let Ok(n) = trimmed.parse::<i64>() {
+                self.m.mk_int(n)
+            } else if let Ok(f) = trimmed.parse::<f64>() {
+                self.m.mk_float(f)
+            } else {
+                return Some(false);
+            };
+            let ok = self.m.unify(a1, num);
+            return Some(self.succeed_if(ok));
+        }
+        let d1 = self.m.deref(a1);
+        let text = match self.m.view(d1) {
+            View::Int(n) | View::BigInt(n) => n.to_string(),
+            View::Float(f) => format!("{}", f),
+            _ => return Some(false),
+        };
+        let ok = self.m.unify(a2, Cell::atom(&text));
+        Some(self.succeed_if(ok))
+    }
+
+    /// `split_string/4`: split A1's text at any separator character, trim
+    /// pad characters from each part.
+    fn nb_split_string(&mut self) -> Option<bool> {
+        let (a1, a2, a3, a4) = (self.arg_reg(1)?, self.arg_reg(2)?, self.arg_reg(3)?, self.arg_reg(4)?);
+        let text = match self.atomic_text(self.m.deref(a1)) {
+            Some(t) => t,
+            None => return Some(false),
+        };
+        let separators: Vec<char> = match self.atomic_text(self.m.deref(a2)) {
+            Some(t) => t.chars().collect(),
+            None => return Some(false),
+        };
+        let pads: Vec<char> = match self.atomic_text(self.m.deref(a3)) {
+            Some(t) => t.chars().collect(),
+            None => return Some(false),
+        };
+        let parts: Vec<Cell> = text
+            .split(|ch| separators.contains(&ch))
+            .map(|part| Cell::atom(part.trim_matches(|ch| pads.contains(&ch))))
+            .collect();
+        Some(self.unify_list_out(a4, &parts))
+    }
+
+    /// `atom_string/2`, `string_to_atom/2`: text identity, either direction.
+    fn nb_atom_string(&mut self) -> Option<bool> {
+        let (a1, a2) = (self.arg_reg(1)?, self.arg_reg(2)?);
+        if let Some(t) = self.atomic_text(self.m.deref(a1)) {
+            let c = Cell::atom(&t);
+            let ok = self.m.unify(a2, c);
+            return Some(self.succeed_if(ok));
+        }
+        if let Some(t) = self.atomic_text(self.m.deref(a2)) {
+            let c = Cell::atom(&t);
+            let ok = self.m.unify(a1, c);
+            return Some(self.succeed_if(ok));
+        }
+        Some(false)
+    }
+
+    /// `atom_length/2`, `string_length/2`: characters of the atomic text.
+    fn nb_atom_length(&mut self) -> Option<bool> {
+        let a1 = match self.arg_reg(1) {
+            Some(c) => c,
+            None => return Some(false),
+        };
+        let a2 = self.arg_reg(2)?;
+        let n = match self.atomic_text(self.m.deref(a1)) {
+            Some(t) => t.chars().count() as i64,
+            None => return Some(false),
+        };
+        let c = self.m.mk_int(n);
+        let ok = self.m.unify(a2, c);
+        Some(self.succeed_if(ok))
+    }
+
+    /// `atom_codes/2`, `string_codes/2`: an atom gives its codes; an unbound
+    /// A1 with a proper code list (each a non-negative integer, taken `as
+    /// u32`) gives the atom.
+    fn nb_atom_codes(&mut self) -> Option<bool> {
+        let (a1, a2) = (self.arg_reg(1)?, self.arg_reg(2)?);
+        let d1 = self.m.deref(a1);
+        if d1.tag() == Tag::Atom {
+            let codes: Vec<Cell> = atom_text(d1.atom_id()).chars().map(|ch| self.m.mk_int(ch as i64)).collect();
+            return Some(self.unify_list_out(a2, &codes));
+        }
+        if d1.tag() != Tag::Ref {
+            return Some(false);
+        }
+        let d2 = self.m.deref(a2);
+        if d2.tag() != Tag::Lis || !self.proper_spine(d2) {
+            return Some(false);
+        }
+        let items = self.as_list(d2).unwrap_or_default();
+        let mut text = String::new();
+        for &it in &items {
+            match self.int_of(it) {
+                Some(code) if code >= 0 => match char::from_u32(code as u32) {
+                    Some(ch) => text.push(ch),
+                    None => return Some(false),
+                },
+                _ => return Some(false),
+            }
+        }
+        let ok = self.m.unify(a1, Cell::atom(&text));
+        Some(self.succeed_if(ok))
+    }
+
+    /// `atom_chars/2`, `string_chars/2`: atomic A1 gives its characters;
+    /// else a proper list (or `[]`) of atoms gives the joined text.
+    fn nb_atom_chars(&mut self) -> Option<bool> {
+        let (a1, a2) = (self.arg_reg(1)?, self.arg_reg(2)?);
+        let d1 = self.m.deref(a1);
+        if let Some(t) = self.atomic_text(d1) {
+            let chars: Vec<Cell> = t.chars().map(|ch| Cell::atom(ch.encode_utf8(&mut [0u8; 4]))).collect();
+            return Some(self.unify_list_out(a2, &chars));
+        }
+        let items = match self.as_list(a2) {
+            Some(v) => v,
+            None => return Some(false),
+        };
+        let mut text = String::new();
+        for &it in &items {
+            if it.tag() != Tag::Atom {
+                return Some(false);
+            }
+            text.push_str(atom_text(it.atom_id()));
+        }
+        let ok = self.m.unify(d1, Cell::atom(&text));
+        Some(self.succeed_if(ok))
     }
 }
 
