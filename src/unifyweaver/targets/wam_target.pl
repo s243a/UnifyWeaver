@@ -18,7 +18,8 @@
     init_wam_target/0,                   % Initialize target
     % WAM constant quoting — exported so downstream tokenizers can
     % share the same rules (see wam_elixir_lowered_emitter:tokenize_wam_line/2).
-    quote_wam_constant/2                 % +Value, -QuotedString
+    quote_wam_constant/2,                % +Value, -QuotedString
+    wam_drop_switch_dispatch/2           % +WAMText, -WAMText
 ]).
 
 :- use_module(library(lists)).
@@ -4134,3 +4135,99 @@ join_nonempty(Pieces, Code) :-
     exclude(=(""), Pieces, NonEmpty),
     atomic_list_concat(NonEmpty, '\n', CodeAtom),
     atom_string(CodeAtom, Code).
+
+%% wam_drop_switch_dispatch(+WamText, -WamText1) is det.
+%
+%  For backends that do not implement `try L` / `retry L` / `trust L`.
+%  When several clauses share a first-argument key, switch_on_constant
+%  sends that key to a dispatch block:
+%
+%      switch_on_constant blue:default red:L_p_2_const_red_2_dispatch ...
+%      L_p_2_const_red_2_dispatch:
+%          try L_p_2_2_body
+%          trust L_p_2_4_body
+%
+%  This rewrites every switch entry that names such a block to
+%  `Key:default`, so the key falls through to the try_me_else chain
+%  (which tries every clause; get_constant does the filtering), and
+%  removes the block, which nothing references any more. Correct, only
+%  without indexing for keys shared by several clauses. WamText1 is a
+%  string; a text without dispatch blocks comes back unchanged.
+wam_drop_switch_dispatch(WamText, WamText1) :-
+    (   string(WamText) -> S = WamText ; atom_string(WamText, S) ),
+    split_string(S, "\n", "", Lines),
+    findall(L, wam_dispatch_label(Lines, L), Dispatch),
+    (   Dispatch == []
+    ->  WamText1 = S
+    ;   wam_remove_dispatch_blocks(Lines, Dispatch, Lines1),
+        maplist(wam_redirect_switch_line(Dispatch), Lines1, Lines2),
+        atomic_list_concat(Lines2, '\n', A),
+        atom_string(A, WamText1)
+    ).
+
+wam_dispatch_label(Lines, Label) :-
+    append(_, [LabelLine | After], Lines),
+    wam_text_line_parts(LabelLine, [First]),
+    sub_string(First, _, 1, 0, ":"),
+    sub_string(First, 0, _, 1, Label),
+    wam_first_instr_parts(After, ["try" | _]).
+
+wam_first_instr_parts([Line | Rest], Parts) :-
+    wam_text_line_parts(Line, Parts0),
+    (   Parts0 == [] -> wam_first_instr_parts(Rest, Parts) ; Parts = Parts0 ).
+
+wam_text_line_parts(Line, Parts) :-
+    split_string(Line, " \t,", " \t,", Parts0),
+    exclude(==(""), Parts0, Parts).
+
+% Drop each dispatch block: its label line and the try/retry/trust
+% lines (and blank lines) that follow it.
+wam_remove_dispatch_blocks([], _, []).
+wam_remove_dispatch_blocks([Line | Rest], Dispatch, Out) :-
+    wam_text_line_parts(Line, [First]),
+    sub_string(First, _, 1, 0, ":"),
+    sub_string(First, 0, _, 1, Label),
+    memberchk(Label, Dispatch),
+    !,
+    wam_skip_dispatch_body(Rest, Rest1),
+    wam_remove_dispatch_blocks(Rest1, Dispatch, Out).
+wam_remove_dispatch_blocks([Line | Rest], Dispatch, [Line | Out]) :-
+    wam_remove_dispatch_blocks(Rest, Dispatch, Out).
+
+wam_skip_dispatch_body([Line | Rest], Out) :-
+    wam_text_line_parts(Line, Parts),
+    (   Parts == []
+    ;   Parts = [Op | _], memberchk(Op, ["try", "retry", "trust"])
+    ),
+    !,
+    wam_skip_dispatch_body(Rest, Out).
+wam_skip_dispatch_body(Lines, Lines).
+
+% In a switch_on_* line, `Key:Label` with Label a dispatch block becomes
+% `Key:default`. Other lines are unchanged.
+wam_redirect_switch_line(Dispatch, Line, Out) :-
+    wam_text_line_parts(Line, [Op | _]),
+    sub_string(Op, 0, _, _, "switch_on_"),
+    !,
+    split_string(Line, " ", "", Tokens),
+    maplist(wam_redirect_switch_token(Dispatch), Tokens, Tokens1),
+    atomic_list_concat(Tokens1, ' ', A),
+    atom_string(A, Out).
+wam_redirect_switch_line(_, Line, Line).
+
+wam_redirect_switch_token(Dispatch, Token, Out) :-
+    (   sub_string(Token, B, 1, _, ":"),
+        \+ ( sub_string(Token, B2, 1, _, ":"), B2 > B ),
+        sub_string(Token, 0, B, _, Key),
+        After is B + 1,
+        sub_string(Token, After, _, 0, Rest),
+        (   sub_string(Rest, _, 1, 0, ",")
+        ->  sub_string(Rest, 0, _, 1, Label), Comma = ","
+        ;   Label = Rest, Comma = ""
+        ),
+        memberchk(Label, Dispatch)
+    ->  atomic_list_concat([Key, ':default', Comma], A),
+        atom_string(A, Out)
+    ;   Out = Token
+    ).
+

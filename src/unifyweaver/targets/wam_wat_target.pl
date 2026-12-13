@@ -5749,9 +5749,12 @@ pass1_parse_predicates([PredInd|Rest], Options, StartPC,
     ;   PredInd = Pred/Arity
     ),
     (   catch(
-            wam_target:compile_predicate_to_wam(PredInd, Options, WamCode),
+            wam_target:compile_predicate_to_wam(PredInd, Options, WamCode0),
             _, fail)
-    ->  atom_string(WamCode, WamStr),
+    ->  % WAT has no try/retry/trust: multi-clause switch keys fall
+        % through to the try_me_else chain instead.
+        wam_target:wam_drop_switch_dispatch(WamCode0, WamCode),
+        atom_string(WamCode, WamStr),
         split_string(WamStr, "\n", "", Lines),
         %% Parse with label markers interspersed in the instruction list
         wam_lines_to_instrs_with_labels(Lines, 0, InstrsWithLabels),
@@ -6582,7 +6585,8 @@ wat_generate_lowered(PredData, Options, Functions, Pairs) :-
     ;   findall(Code-Pair,
             ( member(pred_data(Pred/Arity, _, _, _, _), PredData),
               wat_mode_allows_lowering(Mode, Pred/Arity),
-              catch(wam_target:compile_predicate_to_wam(Pred/Arity, Options, WamCode), _, fail),
+              catch(wam_target:compile_predicate_to_wam(Pred/Arity, Options, WamCode0), _, fail),
+              wam_target:wam_drop_switch_dispatch(WamCode0, WamCode),
               wam_wat_lowerable(Pred/Arity, WamCode, _Reason),
               lower_predicate_to_wat(Pred/Arity, WamCode, Options, lowered(_Key, FuncName, Code)),
               Pair = (Pred/Arity-FuncName)
