@@ -147,6 +147,9 @@ ct_default_target(elixir).
 % elixir: untranslated `arg` throws unsupported_instruction_tokens at build.
 ct_xfail(elixir, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(elixir, stale_arg, build_error(unsupported_instruction(arg))).
+% switch_multi: `try L` (a multi-clause switch_on_constant dispatch
+% block) is not translated yet; only that build error is expected.
+ct_xfail(elixir, switch_multi, build_error(unsupported_instruction(try))).
 % Scala: literal `arg 1, Y1, X5` has no parser clause. It used to
 % become Raw("arg 1 Y1 X5"), which the runtime fails. The build now
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode
@@ -158,6 +161,9 @@ ct_xfail(scala, stale_arg, build_error(unsupported_instruction(arg))).
 % is an expected failure.
 ct_xfail(wat, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(wat, stale_arg, build_error(unsupported_instruction(arg))).
+% switch_multi: `try L` (a multi-clause switch_on_constant dispatch
+% block) is not translated yet; only that build error is expected.
+ct_xfail(wat, switch_multi, build_error(unsupported_instruction(try))).
 % findall_share: the collected V-V pair does not satisfy A == B,
 % and the alias-group pair does not either.
 ct_xfail(c, findall_share).

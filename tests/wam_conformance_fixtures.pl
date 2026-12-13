@@ -377,6 +377,20 @@ user:stale_ok(bound_same) :-
 user:stale_ok(bound_other) :-
     T = f(b), A = c, arg(1, T, A).
 
+% switch_multi — a first-argument key shared by several clauses. The
+% compiler indexes it with switch_on_constant, whose entry for `red`
+% jumps to a try/trust dispatch block. SWI-Prolog answers each query as
+% listed with conformance_query/4.
+:- dynamic user:sm_color/2, user:sm_ok/1.
+user:sm_color(blue, 2).
+user:sm_color(red, 1).
+user:sm_color(green, 4).
+user:sm_color(red, 3).
+user:sm_ok(second_red) :- user:sm_color(red, N), N > 1.
+user:sm_ok(red_then_bind) :- user:sm_color(red, N), N == 3.
+user:sm_ok(red_none) :- user:sm_color(red, 2).
+user:sm_ok(green_key) :- user:sm_color(K, 4), K == green.
+
 % redo_frame — the second answer of rb_pick/1, after the caller has
 % returned. Each query is true in SWI-Prolog. Reuses branch_id/2.
 :- dynamic user:rb_pick/1.
@@ -513,6 +527,10 @@ conformance_program(branch_mk, [
 % it can be xfailed on its own.
 conformance_program(arg_share, [
     user:arg_share_ok/1
+]).
+% switch_multi — several clauses behind one switch_on_constant key.
+conformance_program(switch_multi, [
+    user:sm_color/2, user:sm_ok/1
 ]).
 % stale_arg — arg/3 into a fresh register after a call left a value
 % there, and arg/3 into an already-bound A.
@@ -666,6 +684,10 @@ conformance_query(branch_mk, 'branch_join_ok/1',  [else_no],  false).
 
 % arg_share — SWI-Prolog succeeds. A and Y are one variable.
 conformance_query(arg_share, 'arg_share_ok/1', [ok], true).
+conformance_query(switch_multi, 'sm_ok/1', [second_red], true).
+conformance_query(switch_multi, 'sm_ok/1', [red_then_bind], true).
+conformance_query(switch_multi, 'sm_ok/1', [red_none], false).
+conformance_query(switch_multi, 'sm_ok/1', [green_key], true).
 conformance_query(stale_arg, 'stale_ok/1', [fresh], true).
 conformance_query(stale_arg, 'stale_ok/1', [bound_same], true).
 conformance_query(stale_arg, 'stale_ok/1', [bound_other], false).

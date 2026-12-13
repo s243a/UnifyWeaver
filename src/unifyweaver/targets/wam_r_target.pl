@@ -331,6 +331,13 @@ wam_parts_to_r(["jump", Label], Lit) :-
 % --- Choice instructions ---
 wam_parts_to_r(["try_me_else", Label], Lit) :-
     format(string(Lit), 'TryMeElse("~w")', [Label]).
+% try/retry/trust L: a multi-clause switch_on_constant dispatch block.
+wam_parts_to_r(["try", Label], Lit) :-
+    format(string(Lit), 'Try("~w")', [Label]).
+wam_parts_to_r(["retry", Label], Lit) :-
+    format(string(Lit), 'Retry("~w")', [Label]).
+wam_parts_to_r(["trust", Label], Lit) :-
+    format(string(Lit), 'Trust("~w")', [Label]).
 % Soft variant for if-then-else's choice point (introduced by
 % mark_ite_try_me_else). Pushes the same CP shape as TryMeElse but
 % tagged kind="ite", so CutIte can find and truncate to it
