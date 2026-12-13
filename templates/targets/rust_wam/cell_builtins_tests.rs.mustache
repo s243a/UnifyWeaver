@@ -569,3 +569,71 @@ fn text_builtins_match_the_bridged_builtin() {
         check(op, &args);
     }
 }
+
+// ---------------------------------------------------------------------------
+// The bridge's export memo (R4): a memoised copy-out is dropped once a
+// truncation or a trail undo reaches its cells.
+// ---------------------------------------------------------------------------
+
+/// `=..` (still bridged) of A1 into a fresh A2, as text.
+fn univ_bridged(cw: &mut CellWam, t: Cell) -> String {
+    let out = cw.m.fresh_var(VarKind::V);
+    cw.m.set_reg(0, t);
+    cw.m.set_reg(1, out);
+    cw.m.pc = 1;
+    assert!(cw.exec_builtin("=../2", 2, builtin_route::FULL));
+    cw.m.to_value(out).to_string()
+}
+
+#[test]
+fn the_export_memo_drops_an_entry_when_its_cells_are_truncated() {
+    let mut cw = machine(true);
+    let calls0 = cw.bridge_stats.calls;
+    let s = cw.m.open_scope(ScopePolicy::TRIAL);
+    let f = cw.m.functor_id(intern_atom("f"), 1);
+    let t1 = cw.m.mk_str(f, &[Cell::atom("a")]);
+    assert_eq!(univ_bridged(&mut cw, t1), "[f, a]");
+    assert!(cw.export_memo.contains_key(&t1.addr()), "a ground argument is memoised");
+    // The same term again: from the memo.
+    assert_eq!(univ_bridged(&mut cw, t1), "[f, a]");
+    cw.m.rewind_close(s);
+    // A different term at the same address.
+    let g = cw.m.functor_id(intern_atom("g"), 1);
+    let t2 = cw.m.mk_str(g, &[Cell::atom("b")]);
+    assert_eq!(t2.addr(), t1.addr());
+    assert_eq!(univ_bridged(&mut cw, t2), "[g, b]");
+    assert!(cw.bridge_stats.calls > calls0);
+}
+
+#[test]
+fn the_export_memo_drops_an_entry_when_a_binding_inside_is_undone() {
+    let mut cw = machine(true);
+    let v = cw.m.fresh_var(VarKind::V);
+    let f = cw.m.functor_id(intern_atom("f"), 1);
+    let t = cw.m.mk_str(f, &[v]);
+    let s = cw.m.open_scope(ScopePolicy::TRIAL);
+    assert!(cw.m.unify(v, Cell::atom("a")));
+    assert_eq!(univ_bridged(&mut cw, t), "[f, a]");
+    assert!(cw.export_memo.contains_key(&t.addr()));
+    cw.m.rewind_close(s);
+    // The variable is unbound again: the term is f(_) and not memoised.
+    let shown = univ_bridged(&mut cw, t);
+    assert!(shown.starts_with("[f, _"), "{}", shown);
+}
+
+#[test]
+fn a_canonical_bridged_result_is_memoised_with_its_elements() {
+    let mut cw = machine(true);
+    let f = cw.m.functor_id(intern_atom("f"), 2);
+    let a = cw.m.mk_str(f, &[Cell::atom("x"), Cell::atom("y")]);
+    let out = cw.m.fresh_var(VarKind::V);
+    cw.m.set_reg(0, a);
+    cw.m.set_reg(1, out);
+    cw.m.pc = 1;
+    // `=..` builds [f, x, y] on the coprocessor; the imported list is
+    // canonical and ground.
+    assert!(cw.exec_builtin("=../2", 2, builtin_route::FULL));
+    let l = cw.m.deref(out);
+    assert!(cw.export_memo.contains_key(&l.addr()));
+    assert_eq!(cw.export_memo[&l.addr()].1.to_string(), "[f, x, y]");
+}

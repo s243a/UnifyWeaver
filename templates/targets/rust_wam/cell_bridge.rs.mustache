@@ -119,7 +119,7 @@ impl Detached {
 }
 
 /// Today's `rebuild_partial`: `heads ++ end` as nested `"[|]/2"` structures.
-fn partial_list_value(heads: Vec<Value>, end: Value) -> Value {
+pub(crate) fn partial_list_value(heads: Vec<Value>, end: Value) -> Value {
     let f = atom_sym(well_known().partial_cons_sym);
     let mut acc = end;
     for h in heads.into_iter().rev() {
