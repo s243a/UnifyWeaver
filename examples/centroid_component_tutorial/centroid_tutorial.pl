@@ -5,6 +5,10 @@
     invoke_component/4, compile_component/4
 ]).
 
+% This entry point runs in a fresh SWI process. Read its dependencies as UTF-8
+% even when the shell is using an ASCII locale.
+:- set_prolog_flag(encoding, utf8).
+
 :- use_module(library(main)).
 :- use_module(library(http/json)).
 :- use_module(library(error)).
@@ -43,7 +47,10 @@ valid_row([Id, [X, Y]]) :-
 init_component(_, _).
 
 invoke_component(_, [rows(Rows)], Folder, Vector) :-
-    memberchk([Folder, Vector], Rows).
+    (   memberchk([Folder, Vector], Rows)
+    ->  true
+    ;   existence_error(folder_centroid, Folder)
+    ).
 
 compile_component(_, [rows(Rows)], [], Code) :-
     atom_json_term(Json, Rows, [as(atom), width(0)]),
@@ -61,9 +68,13 @@ main([PythonFile, ReferenceFile]) :-
     component_registry:compile_component(tutorial_data, folder_centroids, [], Table),
     compile_predicate_to_python(folder_vector/2, [], Python),
     % Assemble explicitly. Importing this module does not run its CLI.
-    setup_call_cleanup(open(PythonFile, write, P),
+    setup_call_cleanup(open(PythonFile, write, P, [encoding(utf8)]),
                        format(P, '~s~n~s', [Python, Table]), close(P)),
     findall([Id, Vector], (member(Id, [7, 42]), folder_vector(Id, Vector)),
             Reference),
-    setup_call_cleanup(open(ReferenceFile, write, R),
-                       json_write(R, Reference), close(R)).
+    catch((folder_vector(99, _) -> Unknown = accepted ; Unknown = silent_failure),
+          error(existence_error(folder_centroid, 99), _), Unknown = rejected),
+    ( Unknown == rejected -> true ; domain_error(unknown_folder_rejection, 99) ),
+    Report = _{rows: Reference, rejected_folder: 99},
+    setup_call_cleanup(open(ReferenceFile, write, R, [encoding(utf8)]),
+                       json_write_dict(R, Report), close(R)).

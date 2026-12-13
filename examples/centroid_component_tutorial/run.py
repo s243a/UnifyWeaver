@@ -29,18 +29,23 @@ def run():
         spec.loader.exec_module(model)
 
         expected = [[7, [1, 0]], [42, [0, 1]]]
-        swi_rows = json.loads(reference.read_text(encoding="utf-8"))
+        swi_report = json.loads(reference.read_text(encoding="utf-8"))
+        swi_rows = swi_report["rows"]
         actual = [[folder, model.folder_vector(folder)] for folder, _ in expected]
         if actual != expected or actual != swi_rows:
             raise AssertionError(f"Expected {expected}; SWI: {swi_rows}; Python: {actual}")
 
+        missing = 99
+        if swi_report["rejected_folder"] != missing:
+            raise AssertionError(f"SWI did not reject folder {missing}")
         try:
-            model.folder_vector(99)
-        except KeyError:
-            pass
+            model.folder_vector(missing)
+        except KeyError as error:
+            if error.args != (missing,):
+                raise
         else:
             raise AssertionError("Unknown folder was accepted")
-        print("PASS: generated Python matches SWI for folders 7 and 42; folder 99 rejected.")
+        print("PASS: generated Python matches SWI for folders 7 and 42; both reject folder 99.")
 
 
 if __name__ == "__main__":

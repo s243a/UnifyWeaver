@@ -1,6 +1,6 @@
 # WAM Circuit IR Implementation Status & Checklist
 
-Last verified against `main` at commit `1d69799` (after PRs #4425, #4426, #4429, #4430, #4431, #4432, #4434, #4438, #4439, #4441, #4443, #4444).
+Status baseline: `main` at [`ca386c7`](https://github.com/s243a/UnifyWeaver/commit/ca386c78756d91d9925ece507d58c04d71d450d0) (the #4442 status refresh). Includes the merged exact-ancestry work in #4445, #4446, and #4449.
 
 This document is the single source of truth for what has been implemented, tested, and verified for the `wam_circuit` target and its companion research tracks. Update the checkboxes and matrices here in any PR that changes Circuit IR capabilities.
 
@@ -83,10 +83,11 @@ flowchart TB
         ANC2["Pinned Real Snapshot + Any-Parent Reachability"]:::next
         ANC3["Learned Key Resolution: Separate Evaluation"]:::research
 
-        CMP0 --> ANC0 --> ANC1
+        ANC0 --> ANC1
         ANC0 --> ANC2
         ANC0 --> ANC3
     end
+    CMP0 --> ANC0
 
     subgraph Encoder["Hybrid Encoder"]
         ENC0["Encoder Proposal (#4412)"]:::done

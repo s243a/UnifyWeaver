@@ -27,7 +27,7 @@ flowchart TB
     RELOAD --> CHECK
 ```
 
-Read the pinned clauses: [parameters and initial values](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/filing_spec.pl#L14-L22), [candidates and frozen experts](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/filing_spec.pl#L24-L46), and [student, tree-distance teacher, and KL objective](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/filing_spec.pl#L48-L73). The [SWI driver](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/demo_main.pl#L58-L79) generates the model and evaluates the fitted run. The teacher targets and frozen expert values come from SWI; training leaves the model clauses and `init/2` facts unchanged.
+Read the clauses pinned to the unmerged #4452 demo: [parameters and initial values](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/filing_spec.pl#L14-L22), [candidates and frozen experts](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/filing_spec.pl#L24-L46), and [student, tree-distance teacher, and KL objective](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/filing_spec.pl#L48-L73). The [SWI driver](https://github.com/s243a/UnifyWeaver/blob/0b1940025890fc13b877a34892ece2281dcf1160/examples/declarative_model_demo/demo_main.pl#L58-L79) generates the model and evaluates the fitted run. The teacher targets and frozen expert values come from SWI; training leaves the model clauses and `init/2` facts unchanged.
 
 ## From model rules to a runnable program
 
@@ -92,8 +92,8 @@ then uses the ordinary Python target to compile the unchanged
 `folder_vector/2` rule that calls it. The same rule runs in SWI with a Prolog
 provider. [The test runner](../examples/centroid_component_tutorial/run.py)
 compares SWI with the generated Python for folder IDs 7 and 42 (stored in
-the opposite order), and checks that the generated lookup rejects an
-unknown ID. It prints `PASS` or exits nonzero.
+the opposite order), and checks that both reject the same
+unknown ID explicitly (SWI reports a missing centroid; Python raises `KeyError`). It prints `PASS` or exits nonzero.
 
 The example uses synthetic vectors. NumPy is imported by the ordinary
 Python target’s standard helpers; the centroid lookup itself is a dictionary.
