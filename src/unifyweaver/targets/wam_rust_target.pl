@@ -10437,6 +10437,10 @@ rust_lowered_dispatch_fn(Classified, Options, Code) :-
     append(AllPreArms, Arms0, Arms),
     atomic_list_concat(Arms, '\n', ArmsStr),
     length(Arms, NEligible),
+    % R3: the same keys as a cheap membership test, so the heap-cell machine
+    % bridges a by-name call to the lowered tier only when it is offered.
+    findall(KA, ( member(A, Arms), rust_lowered_arm_key_true(A, KA) ), KeyArms),
+    atomic_list_concat(KeyArms, '\n', KeyArmsStr),
     format(string(Code),
 '/// D55 call-site dispatch for the LOWERED tier: route a WAM call/execute of a
 /// lowered predicate to its generated Rust function. `Some(ok)` when the
@@ -10453,7 +10457,30 @@ pub fn lowered_call(vm: &mut WamState, pred: &str, cont_pc: usize) -> Option<boo
 ~w
         _ => None,
     }
-}', [NEligible, ArmsStr]).
+}
+
+/// R3: does `lowered_call` offer `pred`? (The heap-cell machine copies a
+/// by-name call\'s arguments to its coprocessor for the lowered tier only
+/// then.)
+#[allow(unused_variables)]
+pub fn has_lowered(pred: &str) -> bool {
+    match pred {
+~w
+        _ => false,
+    }
+}', [NEligible, ArmsStr, KeyArmsStr]).
+
+%% rust_lowered_arm_key_true(+Arm, -KeyArm)
+%  `        "name/N" => ...` as `        "name/N" => true,`.
+rust_lowered_arm_key_true(Arm, KeyArm) :-
+    sub_atom(Arm, B, _, _, '"'),
+    !,
+    B1 is B + 1,
+    sub_atom(Arm, B1, _, 0, Rest),
+    sub_atom(Rest, E, _, _, '"'),
+    !,
+    sub_atom(Rest, 0, E, _, Key),
+    format(atom(KeyArm), '        "~w" => true,', [Key]).
 
 % =====================================================================
 % Genrec — general deterministic-recursion recognizer wiring (step 7)

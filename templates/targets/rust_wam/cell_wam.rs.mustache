@@ -481,6 +481,9 @@ enum Redo {
     DynRetract { key: String, idx: usize, cont: usize },
     /// The next clause of `clause/2` (A1, A2 restored).
     DynClause { key: String, idx: usize, cont: usize },
+    /// The next rows of a store-backed fact source (R3, design section
+    /// 9.3): ground rows shared by every choice point of the stream.
+    Seek { rows: Arc<Vec<(Value, Value)>>, idx: usize, next_pc: u32 },
     /// The right branch of a disjunction in a dynamic rule body: the body
     /// continuation to install (built before the choice point, so it is
     /// below its `h`).
@@ -508,6 +511,11 @@ pub struct BridgeStats {
     pub late_cps: u64,
     /// `ParAggregate` instructions run on forks.
     pub par_forks: u64,
+    /// Store-backed fact-source calls served natively (`seek_fact`).
+    pub seek_native: u64,
+    /// Bridged calls by builtin or route, kept only with
+    /// `UW_WAM_CELLS_STATS` set (for the R3 report's bridged-surface table).
+    pub by_name: Option<HashMap<String, u64>>,
 }
 
 // ===========================================================================
@@ -657,13 +665,46 @@ impl CellWam {
             step_count: 0,
             backtrack_count: 0,
             clause_cp_full_save: false,
-            bridge_stats: BridgeStats::default(),
+            bridge_stats: BridgeStats {
+                by_name: if std::env::var_os("UW_WAM_CELLS_STATS").is_some() { Some(HashMap::new()) } else { None },
+                ..BridgeStats::default()
+            },
             base_args: Vec::new(),
             out: UNINIT,
             boundary_stats: BoundaryStats::default(),
             parser: None,
             parser_ops: None,
         }
+    }
+
+    #[inline]
+    fn count_bridge(&mut self, tag: &str) {
+        if let Some(m) = self.bridge_stats.by_name.as_mut() {
+            *m.entry(tag.to_string()).or_insert(0) += 1;
+        }
+    }
+
+    /// The counters of this machine as one line (bridge, boundary, cell
+    /// core), and with `UW_WAM_CELLS_STATS` the bridged calls by name,
+    /// most frequent first.
+    pub fn stats_report(&self) -> String {
+        let (st, b, bd) = (&self.m.stats, &self.bridge_stats, &self.boundary_stats);
+        let mut out = format!(
+            "UW_CELLS_STATS calls={} args_copied={} args_reused={} cells_copied={} bridge_calls={} declined={} \
+             redo_cps={} resumes={} dead_cps={} late_cps={} par_forks={} seek_native={} \
+             cut_to_not_found={} boundary_crossed={} heap={}",
+            bd.calls, bd.copied, bd.reused, bd.copied_cells, b.calls, b.declined, b.redo_cps, b.resumes,
+            b.dead_cps, b.late_cps, b.par_forks, b.seek_native, st.cut_to_not_found, st.boundary_crossed,
+            self.m.heap_cells()
+        );
+        if let Some(m) = &b.by_name {
+            let mut v: Vec<(&String, &u64)> = m.iter().collect();
+            v.sort_by(|x, y| y.1.cmp(x.1).then(x.0.cmp(y.0)));
+            for (k, n) in v {
+                out.push_str(&format!("\nUW_CELLS_BRIDGED {} {}", n, k));
+            }
+        }
+        out
     }
 
     /// The machine can take another query (a panic inside a bridged call
@@ -1041,12 +1082,21 @@ impl CellWam {
                     }
                 };
                 self.bridge_stats.resumes += 1;
+                self.count_bridge("(bridged redo)");
                 let r = self.bridge_with(names, nargs, Some((next_pc, cp)), move |aux| Some(aux.resume_builtin(state)));
                 r == Some(true)
             }
             Redo::DynCall { key, idx, cont } => self.dyn_call(&key, idx, cont),
             Redo::DynRetract { key: _, idx, cont } => self.dyn_retract(idx, cont) == Some(true),
             Redo::DynClause { key: _, idx, cont } => self.dyn_clause(idx, cont) == Some(true),
+            Redo::Seek { rows, idx, next_pc } => {
+                if self.seek_deliver(rows, idx, next_pc) {
+                    self.m.pc = next_pc + 1;
+                    true
+                } else {
+                    false
+                }
+            }
             Redo::BodyAlt { k } => {
                 self.m.set_y(0, k);
                 self.m.pc = BODY_PC;
@@ -1567,6 +1617,16 @@ impl CellWam {
                 true
             }
             I::CallForeign(pred, arity) => {
+                // execute_foreign_predicate's key rule.
+                let key = if pred.contains('/') && self.aux().foreign_predicates.contains(pred.as_str()) {
+                    pred.clone()
+                } else {
+                    format!("{}/{}", pred, arity)
+                };
+                if let Some(ok) = self.seek_fact_native(&key, pc, false) {
+                    return ok;
+                }
+                self.count_bridge("(foreign predicate)");
                 let (pred, arity) = (pred.clone(), *arity);
                 let r = self.bridge(arity, move |aux| Some(aux.execute_foreign_predicate(&pred, arity)));
                 if r == Some(true) {
@@ -1946,10 +2006,13 @@ impl CellWam {
     fn call_named(&mut self, p: &str, arity: usize, cont: usize, is_call: bool) -> bool {
         let pc = self.m.pc;
         // D55 lowered tier and the Stage-2 regions: bridged (R2b).
-        let key = p.to_string();
-        let lo = self.bridge(arity, move |aux| crate::lowered_call(aux, &key, cont));
-        if let Some(ok) = lo {
-            return ok;
+        if crate::has_lowered(p) {
+            self.count_bridge("(lowered/region call)");
+            let key = p.to_string();
+            let lo = self.bridge(arity, move |aux| crate::lowered_call(aux, &key, cont));
+            if let Some(ok) = lo {
+                return ok;
+            }
         }
         if let Some(&target) = self.labels.get(p) {
             if is_call {
@@ -2004,6 +2067,12 @@ impl CellWam {
             _ => {}
         }
         if self.aux().foreign_predicates.contains(p) {
+            if is_call {
+                if let Some(ok) = self.seek_fact_native(p, pc, true) {
+                    return ok;
+                }
+            }
+            self.count_bridge("(foreign predicate)");
             let key = p.to_string();
             if is_call {
                 let ar = arity;
@@ -2100,6 +2169,7 @@ impl CellWam {
             "partition/4" => self.meta_partition(),
             "foldl/4" | "foldl/5" => self.meta_foldl(op == "foldl/5"),
             _ => {
+                self.count_bridge(op);
                 let opk = op.to_string();
                 let r = self.bridge(arity, move |aux| {
                     Some(if route == builtin_route::FULL || route < builtin_route::ARITH {
@@ -4133,5 +4203,102 @@ impl CellWam {
                 _ => {}
             }
         }
+    }
+}
+
+// ===========================================================================
+// R3: store-backed fact sources deliver cells (design section 9.3).
+//
+// A `seek_fact` foreign predicate (the D43 indexed seek store, and the
+// lmdb tier behind the same `SeekFactSource`) is served here: the source
+// returns its decoded rows as ground `Value`s (its shared row cache keeps
+// them, never a cell), and each row becomes cells only at delivery, inside
+// an `ATTEMPT` scope opened before the candidate binds (scope before
+// candidate, section 5.6); a match with rows left converts the scope into
+// the stream's choice point, whose redo record shares the rows. Today's
+// `finish_foreign_results` stream semantics: an empty stream fails, a row
+// that does not unify is skipped, the redo continues at the call's pc + 1.
+// ===========================================================================
+
+impl CellWam {
+    /// A `call` (or `CallForeign`) of a store-backed P/2 fact source;
+    /// `None`: not one (the bridged foreign route answers).
+    fn seek_fact_native(&mut self, p: &str, pc: u32, call_route: bool) -> Option<bool> {
+        {
+            let aux = self.aux();
+            if aux.foreign_native_kind(p) != Some("seek_fact") {
+                return None;
+            }
+            if !matches!(aux.foreign_result_mode(p), None | Some("stream")) {
+                return None;
+            }
+            if aux.foreign_result_layout(p).and_then(WamState::parse_foreign_tuple_layout) != Some(2) {
+                return None;
+            }
+        }
+        self.bridge_stats.seek_native += 1;
+        let (a1, a2) = (self.m.reg(0), self.m.reg(1));
+        if a1 == UNINIT || a2 == UNINIT {
+            return Some(false);
+        }
+        let d = self.m.deref(a1);
+        let key = match d.tag() {
+            Tag::Atom | Tag::Int => Some(crate::seek_fact_source::encode_store_key(&self.m.to_value(d))),
+            Tag::Box => match self.m.box_val(d) {
+                Boxed::Float(_) | Boxed::BigInt(_) => Some(crate::seek_fact_source::encode_store_key(&self.m.to_value(d))),
+                Boxed::Bool(_) => None,
+            },
+            _ => None,
+        };
+        let rows = match self.aux().seek_fact_sources.get(p) {
+            Some(src) => src.rows(key),
+            None => return Some(false),
+        };
+        // Today's foreign `call` route sets cp = pc + 1 before the stream;
+        // `CallForeign` leaves cp alone. Both continue at pc + 1.
+        if call_route {
+            self.m.cp = pc + 1;
+        }
+        if rows.is_empty() {
+            return Some(false);
+        }
+        if self.seek_deliver(Arc::new(rows), 0, pc) {
+            self.m.pc = pc + 1;
+            Some(true)
+        } else {
+            Some(false)
+        }
+    }
+
+    /// Bind A1/A2 to the first row from `idx` on that unifies, leaving the
+    /// stream's choice point when rows remain.
+    fn seek_deliver(&mut self, rows: Arc<Vec<(Value, Value)>>, idx: usize, next_pc: u32) -> bool {
+        let (a1, a2) = (self.m.reg(0), self.m.reg(1));
+        for i in idx..rows.len() {
+            let s = self.m.open_scope(ScopePolicy::ATTEMPT);
+            let (r0, r1) = &rows[i];
+            let cells = {
+                let mut sess = self.m.import(ImportPolicy::ByName);
+                match (sess.cell(r0), sess.cell(r1)) {
+                    (Ok(x), Ok(y)) => Some((x, y)),
+                    _ => None,
+                }
+            };
+            let ok = match cells {
+                Some((x, y)) => self.m.unify(a1, x) && self.m.unify(a2, y),
+                None => false,
+            };
+            if ok {
+                if i + 1 < rows.len() {
+                    let g = self.m.push_cp_from(s, 0, CpKind::Builtin(0));
+                    self.push_redo(g, Redo::Seek { rows: Arc::clone(&rows), idx: i + 1, next_pc });
+                } else {
+                    self.m.close(s);
+                }
+                return true;
+            }
+            self.m.rewind_close(s);
+        }
+        false
     }
 }

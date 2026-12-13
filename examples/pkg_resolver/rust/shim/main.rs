@@ -759,6 +759,11 @@ fn main() {
         eprintln!("load_ms={:.3}", load_ms);
         eprintln!("resolve_ms={:.3}", resolve_ms);
         eprintln!("selection_size={}", n);
+        if std::env::var_os("UW_WAM_CELLS_STATS").is_some() {
+            if let Vm::Cells(cw) = &vm {
+                eprintln!("{}", cw.stats_report());
+            }
+        }
         return;
     }
 
@@ -798,4 +803,9 @@ fn main() {
         writeln!(out, "{}", to_string(&J::Obj(fields))).unwrap();
     }
     out.flush().unwrap();
+    if std::env::var_os("UW_WAM_CELLS_STATS").is_some() {
+        if let Vm::Cells(cw) = &vm {
+            eprintln!("{}", cw.stats_report());
+        }
+    }
 }

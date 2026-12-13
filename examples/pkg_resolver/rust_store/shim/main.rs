@@ -784,6 +784,11 @@ fn main() {
         }
     }
     out.flush().unwrap();
+    if std::env::var_os("UW_WAM_CELLS_STATS").is_some() {
+        if let Vm::Cells(cw) = &vm {
+            eprintln!("{}", cw.stats_report());
+        }
+    }
 
     if corpus {
         if divergences != 0 {
