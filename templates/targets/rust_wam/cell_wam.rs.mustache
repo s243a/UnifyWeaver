@@ -1769,34 +1769,49 @@ impl CellWam {
                 if let Some(ball) = aux.thrown_ball.take() {
                     let d = self.detach_value(&ball, &names);
                     self.thrown_ball = Some(d);
+                    aux.choice_points.clear();
                 }
-                self.m.rewind_close(s);
+                if aux.choice_points.is_empty() {
+                    self.m.rewind_close(s);
+                } else {
+                    // A builtin that pushed its redo CP and then failed on
+                    // the first candidate (member/2 on a non-matching head):
+                    // the failure backtracks straight into that CP, which
+                    // restores the pre-call state, so nothing is harvested.
+                    self.convert_cps(aux, s, nargs, &names);
+                }
                 Some(false)
             }
             Some(true) => {
                 if !self.harvest(aux, &names) {
+                    aux.choice_points.clear();
                     self.m.rewind_close(s);
                     return Some(false);
                 }
-                let mut cps = std::mem::take(&mut aux.choice_points);
-                match cps.pop() {
-                    None => self.m.close(s),
-                    Some(last) => {
-                        // Older CPs first, each from the pre-call snapshot;
-                        // the youngest consumes the scope.
-                        for cp in cps {
-                            let rec = self.bridged_redo(cp, nargs, &names);
-                            let g = self.m.push_cp_keep(&s, 0, CpKind::Builtin(0));
-                            self.push_redo(g, rec);
-                        }
-                        let rec = self.bridged_redo(last, nargs, &names);
-                        let g = self.m.push_cp_from(s, 0, CpKind::Builtin(0));
-                        self.push_redo(g, rec);
-                    }
-                }
+                self.convert_cps(aux, s, nargs, &names);
                 self.m.pc = aux.pc as u32;
                 self.m.cp = aux.cp as u32;
                 Some(true)
+            }
+        }
+    }
+
+    /// The coprocessor's CPs as cell CPs, all from the pre-call scope `s`:
+    /// the older ones with `push_cp_keep`, the youngest with `push_cp_from`
+    /// (it consumes the scope); none: `close`.
+    fn convert_cps(&mut self, aux: &mut WamState, s: Scope, nargs: usize, names: &HashMap<u64, Cell>) {
+        let mut cps = std::mem::take(&mut aux.choice_points);
+        match cps.pop() {
+            None => self.m.close(s),
+            Some(last) => {
+                for cp in cps {
+                    let rec = self.bridged_redo(cp, nargs, names);
+                    let g = self.m.push_cp_keep(&s, 0, CpKind::Builtin(0));
+                    self.push_redo(g, rec);
+                }
+                let rec = self.bridged_redo(last, nargs, names);
+                let g = self.m.push_cp_from(s, 0, CpKind::Builtin(0));
+                self.push_redo(g, rec);
             }
         }
     }
