@@ -138,8 +138,8 @@ def pack_ids(pairs):
             ids = np.array(pairs, dtype=np.int64)
         except OverflowError:  # beyond int64: compare as Python ints
             ids = np.array(pairs, dtype=object)
-    if ids.size == 0:
-        ids = ids.reshape(0, 2)
+        if ids.shape == (0,):  # an empty list is an empty batch
+            ids = ids.reshape(0, 2)
     if ids.ndim != 2 or ids.shape[1] != 2:
         raise ValueError("expected [batch, 2] node ID pairs")
     inside = (ids >= INT32.min) & (ids <= INT32.max)

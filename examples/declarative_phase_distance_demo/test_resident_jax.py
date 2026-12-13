@@ -237,6 +237,15 @@ class ResidentTests(unittest.TestCase):
                 expected = {"snap": {"value", "near_half_bin"}, "radius": {"value", "small_radius"}}[name]
                 self.assertEqual(kinds, expected, msg=f"{name} {ctype.__name__} sweep did not straddle")
 
+    def test_empty_array_with_wrong_shape_is_rejected(self):
+        # Only [batch, 2] is valid: an empty array of any other shape must
+        # raise, not be reshaped into an empty batch.
+        for shape in ((0, 3), (4, 0), (0,), (0, 2, 1)):
+            with self.subTest(shape=shape), self.assertRaises(ValueError):
+                demo.pack_ids(np.zeros(shape, dtype=np.int64))
+        self.assertEqual(demo.pack_ids(np.zeros((0, 2), dtype=np.int64)).shape, (0, 2))
+        self.assertEqual(demo.pack_ids([]).shape, (0, 2))
+
     def test_pack_ids_arrays_and_lists(self):
         pack = demo.pack_ids
         big = [(2**31, -(2**31) - 1), (2**31 - 1, -(2**31)), (2**70, 3), (-(2**70), 4)]
