@@ -326,6 +326,14 @@ tokenizer and learned token table). Qwen touches each:
 where deferred work could go if it is approved later. It is not part of
 the initial plan, and no private bookmark data moves to Colab.
 
+**A public subset would unblock the Colab work.** Much of the
+Pearltrees data is public. A public-only subset, prepared and marked
+public by John (it is not built by this work), could go to Colab. It
+would unblock real-data Colab runs and the deferred full fine-tune
+check there. The full fine-tune itself stays deferred until dot agrees
+to it. Only data whose manifest John has marked public goes to Colab;
+the runner refuses anything else.
+
 | Work | Local GTX 1660 SUPER, 6 GB (initial plan) | Colab (deferred) |
 | --- | --- | --- |
 | Export tables, integer teacher distances, sampler export, SWI checks | **Yes** | Not needed; SWI is not on Colab's image by default |
@@ -746,7 +754,8 @@ SUPER.** Phase 6 is deferred.
    4. Only if rank 64 wins: rank 64 on all seven projections.
    5. Query side plus `node_vec`, then the stop-gradient shared tower.
 6. **Deferred, not in the initial plan.** Each needs the private-data
-   question answered and a separate decision to go ahead:
+   question answered (a public subset supplied by John answers it for
+   that subset) and a separate decision to go ahead:
    - Colab runs of any kind with real bookmark data;
    - the full fine-tune (it does not fit locally);
    - the shared tower with full gradient at realistic `K`, if its gate
@@ -762,9 +771,14 @@ SUPER.** Phase 6 is deferred.
    the real bookmark tables ever go to Colab and Google Drive? Token IDs
    are the text in another encoding, and frozen vectors can be partly
    inverted back to text, so uploading either is close to uploading the
-   bookmarks. Phases 1–5 do not depend on the answer. If the answer is
-   no, the deferred work runs on public or synthetic data, on a rented
-   machine, or not at all. Colab or Kaggle, if yes?
+   bookmarks. Phases 1–5 do not depend on the answer. Partly answered:
+   much of the Pearltrees data is public, and a public-only subset that
+   John prepares and marks public may go to Colab. That unblocks
+   real-data Colab runs and the full fine-tune check on that subset;
+   the full fine-tune still waits for dot's agreement. Still open: the
+   private remainder. If it may not go, the deferred work on it runs on
+   a rented machine or not at all. Colab or Kaggle for the public
+   subset?
 2. **The non-inferiority margin `δ`.** 2 % of frozen fp16 Qwen's
    validation KL, an absolute value in nats, or another rule? It must
    be fixed before the frozen quantization grid runs.
