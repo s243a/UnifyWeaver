@@ -104,6 +104,14 @@ threshold is 0.999.
 ⚠ means more than the card's 6 GB. Windows spilled the overflow into
 shared system memory: there was no error, but steps ran 2–3× slower.
 
+![Peak GPU memory vs tokens per step](qwen_0_5b_lora_memory_fit.png)
+
+A straight-line fit to the fp16 LoRA points (no checkpointing) gives
+about **1.05 GiB + 3.2 GiB per 1,000 tokens per step**. Under the
+~4.1 GiB free at the start, that is about **940 tokens per step**. The
+plot comes from
+[`qwen_0_5b_lora_memory_fit.py`](qwen_0_5b_lora_memory_fit.py).
+
 ### QLoRA 4-bit (NF4, fp16 compute, double quantization)
 
 | Batch × tokens | Grad. ckpt | Peak alloc / reserved (GB) | Step (s) | Loss first → last | fp16 LoRA, same setting |
