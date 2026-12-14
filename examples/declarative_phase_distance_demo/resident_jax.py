@@ -2,6 +2,7 @@
 """One prepared JAX tree. Only pair IDs go in and masked results come out."""
 
 import argparse
+import itertools
 import json
 import runpy
 import statistics
@@ -99,14 +100,7 @@ class ResidentTree:
         self.paths, self.depths, self.codes = jax.device_put(host_tables, device)
 
     def inputs(self, pairs):
-        # Avoid aliasing e.g. 2**32+1 to node 1. Keep originals for errors.
-        def word(x):
-            if type(x) is not int:
-                raise TypeError("integer node ID required")
-            return x if -(2**31) <= x < 2**31 else 0
-
-        ids = np.array([(word(a), word(b)) for a, b in pairs], dtype=np.int32)
-        return jax.device_put(ids.reshape(-1, 2), self.device)
+        return jax.device_put(pack_ids(pairs), self.device)
 
     def run(self, mode, ids):
         if ids.device != self.device or ids.dtype != jnp.int32 or ids.shape[1:] != (2,):
@@ -121,18 +115,132 @@ class ResidentTree:
         raise ValueError(mode)
 
 
+INT32 = np.iinfo(np.int32)
+_SNAP_REASONS = (None, "not_finite", "small_radius", "near_half_bin")
+# Guard bands around the decoder's two thresholds. np.arctan2 and
+# math.atan2 may differ in the last bit (dot reproduced one with NumPy
+# 2.3.5), so a row whose angle is this close to a half-bin edge (in units
+# of levels), or whose radius is this close to MIN_RADIUS (relative), is
+# decided by the generated scalar codec.decode instead of the vector path.
+SNAP_GUARD = 1e-9
+RADIUS_GUARD = 1e-12
+
+
+def pack_ids(pairs):
+    """ID pairs -> host int32 [batch, 2] in one NumPy pass.
+
+    Python IDs must be exact ints (bool and float are TypeErrors); an
+    integer ndarray (not bool) is taken as is. IDs outside int32 become
+    the invalid sentinel 0, so e.g. 2**32+1 cannot alias node 1. Readout
+    reports bad IDs from the caller's original pairs.
+    """
+    if isinstance(pairs, np.ndarray):
+        if pairs.dtype.kind not in "iu":
+            raise TypeError("integer node ID array required")
+        ids = pairs
+    else:
+        if not set(map(type, itertools.chain.from_iterable(pairs))) <= {int}:
+            raise TypeError("integer node ID required")
+        try:
+            ids = np.array(pairs, dtype=np.int64)
+        except OverflowError:  # beyond int64: compare as Python ints
+            ids = np.array(pairs, dtype=object)
+        if ids.shape == (0,):  # an empty list is an empty batch
+            ids = ids.reshape(0, 2)
+    if ids.ndim != 2 or ids.shape[1] != 2:
+        raise ValueError("expected [batch, 2] node ID pairs")
+    inside = (ids >= INT32.min) & (ids <= INT32.max)
+    return np.where(inside, ids, 0).astype(np.int32)
+
+
+def _crt_table(codec):
+    """Residue levels of MODULI -> the unique v in [0, prod(MODULI))."""
+    span = int(np.prod(codec.MODULI))
+    v = np.arange(span)
+    table = np.empty(codec.MODULI, dtype=np.int64)
+    table[tuple(v % m for m in codec.MODULI)] = v
+    return table
+
+
+def decode_codes(codes, codec):
+    """Vectorised codec.decode over complex [rows, len(PERIODS)] codes.
+
+    Returns (distance, reasons): distance is int64 with -1 for refused rows
+    and reasons maps each refused row to the reason codec.decode gives,
+    checked in the same order (per component: finite, radius, half bin;
+    then the check residues, then the grid). Nothing is repaired. Rows with
+    a component inside SNAP_GUARD or RADIUS_GUARD of a threshold are decided
+    by the generated scalar decoder, so the two never disagree there.
+    """
+    codes = np.asarray(codes)
+    periods = np.asarray(codec.PERIODS)
+    rows = codes.shape[0]
+    if codes.ndim != 2 or codes.shape[1] != len(periods):
+        reason = "pair_count(%d)" % len(periods)
+        return np.full(rows, -1, dtype=np.int64), dict.fromkeys(range(rows), reason)
+    c = codes.real.astype(np.float64)
+    s = codes.imag.astype(np.float64)
+    finite = np.isfinite(c) & np.isfinite(s)
+    a, b = np.abs(c), np.abs(s)
+    big, small = np.maximum(a, b), np.minimum(a, b)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        q = small / big
+        limit = codec.MIN_RADIUS / np.sqrt(1 + q * q)
+        radius = finite & (big != 0) & (big >= limit)
+        # Same operation order as codec._snap: atan2(s, c) * p / (2 pi).
+        t = np.arctan2(s, c) * periods / (2 * np.pi)
+        lv = np.where(t >= 0, np.floor(t + 0.5), -np.floor(-t + 0.5))
+        edge = radius & (np.abs(t - lv) < 0.5 - codec.SNAP_MARGIN)
+        near = finite & (
+            (np.abs(big - limit) <= RADIUS_GUARD * limit)
+            | (radius & (np.abs(np.abs(t - lv) - (0.5 - codec.SNAP_MARGIN)) <= SNAP_GUARD)))
+    fail = np.where(~finite, 1, np.where(~radius, 2, np.where(~edge, 3, 0)))
+    snapped = ~fail.any(axis=1)
+    first = np.argmax(fail != 0, axis=1)
+    levels = np.mod(np.where(edge, lv, 0).astype(np.int64), periods)
+    k = len(codec.MODULI)
+    v = _crt_table(codec)[tuple(levels[:, i] for i in range(k))]
+    mismatch = snapped & (v[:, None] % periods[k:] != levels[:, k:]).any(axis=1)
+    x = v + codec.LO
+    outside = snapped & ~mismatch & (x > codec.HI)
+    distance = np.where(snapped & ~mismatch & ~outside, x, -1)
+    reasons = {}
+    for row in np.flatnonzero(distance < 0).tolist():
+        if not snapped[row]:
+            j = first[row]
+            reasons[row] = "%s(%d)" % (_SNAP_REASONS[fail[row, j]], periods[j])
+        elif mismatch[row]:
+            reasons[row] = "check_mismatch([%s])" % ",".join(map(str, levels[row].tolist()))
+        else:
+            reasons[row] = "out_of_grid(%d)" % x[row]
+    for row in np.flatnonzero(near.any(axis=1)).tolist():
+        kind, value = codec.decode(list(zip(c[row].tolist(), s[row].tolist())))
+        if kind == "value":
+            distance[row] = value
+            reasons.pop(row, None)
+        else:
+            distance[row] = -1
+            reasons[row] = value
+    return distance, reasons
+
+
 def readout(pairs, host_output, codec):
     """Host-only readout, in #4468 term notation. Refusals never fall back."""
-    bad, values = host_output
-    results = []
-    for pair, index, value in zip(pairs, bad, values, strict=True):
-        if index:
-            results.append(f"error(existence_error(tree_node,{pair[index - 1]}))")
-        elif np.iscomplexobj(value):
-            kind, result = codec.decode(list(zip(value.real, value.imag)))
-            results.append(f"{kind}({result})")
-        else:
-            results.append(str(int(value)))
+    bad, values = (np.asarray(x) for x in host_output)
+    if len(bad) != len(pairs):
+        raise ValueError("readout rows do not match the batch")
+    if np.iscomplexobj(values):
+        valid = np.flatnonzero(bad == 0)
+        distance, reasons = decode_codes(values[valid], codec)
+        full = np.zeros(len(bad), dtype=np.int64)
+        full[valid] = distance
+        results = [f"value({d})" for d in full.tolist()]
+        for i, reason in reasons.items():
+            results[valid[i]] = f"refused({reason})"
+    else:
+        results = [str(v) for v in values.tolist()]
+    for row in np.flatnonzero(bad).tolist():
+        results[row] = f"error(existence_error(tree_node,{pairs[row][bad[row] - 1]}))"
     return results
 
 
