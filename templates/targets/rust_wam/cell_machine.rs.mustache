@@ -503,11 +503,6 @@ pub struct CellMachine {
     /// heap handle, so it survives every reset.
     fcache: Box<[(u64, u64)]>,
 
-    /// R4: the lowest heap address truncated away or restored by a trail
-    /// undo since the owner last reset it to `u32::MAX` (the bridge's export
-    /// memo drops every entry whose cells reach it).
-    pub memo_low: u32,
-
     pub stats: Stats,
 }
 
@@ -561,7 +556,6 @@ impl CellMachine {
             bridge_h: 0,
             nan_seen,
             fcache: vec![(0u64, 0u64); FCACHE_SLOTS].into_boxed_slice(),
-            memo_low: u32::MAX,
             stats: Stats::default(),
         };
         m.derive();
@@ -729,7 +723,6 @@ impl CellMachine {
 
     fn truncate_heap(&mut self, h: u32) {
         if h < self.h {
-            self.memo_low = self.memo_low.min(h);
             #[cfg(feature = "paranoid")]
             {
                 for c in &mut self.heap[h as usize..self.h as usize] {
@@ -954,7 +947,6 @@ impl CellMachine {
                     self.stats.dead_env_skips += 1;
                 }
             } else if t.loc < self.h {
-                self.memo_low = self.memo_low.min(t.loc);
                 self.heap[t.loc as usize] = t.old;
             }
         }
@@ -1545,7 +1537,6 @@ impl CellMachine {
             bridge_h: self.bridge_h,
             nan_seen: self.nan_seen,
             fcache: self.fcache.clone(),
-            memo_low: 0,
             stats: self.stats.clone(),
         }
     }
@@ -1565,7 +1556,6 @@ impl CellMachine {
             && solution.scopes.iter().zip(self.scopes.iter()).all(|(a, b)| a.serial == b.serial);
         assert!(same, "adopt: the solution's scope stack differs");
         *self = solution;
-        self.memo_low = 0;
     }
 
     /// A worker copy (§9.4): heap, boxes and environment stack, a fresh

@@ -266,7 +266,7 @@ impl CellMachine {
 
     /// One name->cell map for everything imported through the session.
     pub fn import(&mut self, policy: ImportPolicy) -> ImportSession<'_> {
-        ImportSession { m: self, policy, names: HashMap::new(), noncanon: false }
+        ImportSession { m: self, policy, names: HashMap::new() }
     }
 
     /// `unify(c, v)` with `v` imported through one `ByName` session.
@@ -292,11 +292,6 @@ pub struct ImportSession<'m> {
     /// name is a variable's identity, so equal names within one session are
     /// one variable.
     names: HashMap<u64, Cell>,
-    /// R4: set when an imported value is not the `Value` `to_value` would
-    /// give back for its cells (a variable, a functor name the import
-    /// normalised, a cons spelled as a structure, an empty `Value::List`, a
-    /// nullary structure). Cleared by the caller.
-    pub noncanon: bool,
 }
 
 impl<'m> ImportSession<'m> {
@@ -372,16 +367,12 @@ impl<'m> ImportSession<'m> {
                     match self.m.functor_cached(f, n) {
                         None => {
                             // A cons spelled as a structure: `[|]`/2, `./2`.
-                            self.noncanon = true;
                             let a = self.m.alloc_block(2);
                             work.push((a + 1, &args[1]));
                             work.push((a, &args[0]));
                             Cell::mk_lis_at(a)
                         }
                         Some(fid) => {
-                            if n == 0 || fid.name() != sym_atom(f) {
-                                self.noncanon = true;
-                            }
                             let a = self.m.alloc_block(1 + n as u32);
                             self.m.heap[a as usize] = Cell::mk_fun(fid);
                             for i in (0..n).rev() {
@@ -393,7 +384,6 @@ impl<'m> ImportSession<'m> {
                 }
                 Value::List(items) => {
                     if items.is_empty() {
-                        self.noncanon = true;
                         nil()
                     } else {
                         let n = items.len() as u32;
@@ -428,7 +418,6 @@ impl<'m> ImportSession<'m> {
             Value::Float(f) => self.m.mk_float(*f),
             Value::Bool(b) => self.m.mk_bool(*b),
             Value::Unbound(name) => {
-                self.noncanon = true;
                 let n = VarName::parse(name.as_ref());
                 self.var_for(n, None)
             }

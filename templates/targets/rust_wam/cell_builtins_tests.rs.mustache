@@ -571,8 +571,9 @@ fn text_builtins_match_the_bridged_builtin() {
 }
 
 // ---------------------------------------------------------------------------
-// The bridge's export memo (R4): a memoised copy-out is dropped once a
-// truncation or a trail undo reaches its cells.
+// The bridge copies its arguments out afresh on every call (R5 retired R4's
+// export memo): a term built again at the same address after a truncation,
+// and a term whose binding inside was undone, are seen as they are now.
 // ---------------------------------------------------------------------------
 
 /// `pairs_keys_values/3` (still bridged) of the pair list A1: its keys, as
@@ -596,16 +597,13 @@ fn pair_list(cw: &mut CellWam, k: Cell) -> Cell {
 }
 
 #[test]
-fn the_export_memo_drops_an_entry_when_its_cells_are_truncated() {
+fn the_bridge_copies_out_a_term_rebuilt_at_the_same_address() {
     let mut cw = machine(true);
     let s = cw.m.open_scope(ScopePolicy::TRIAL);
     let t1 = pair_list(&mut cw, Cell::atom("a"));
     assert_eq!(keys_bridged(&mut cw, t1), "[a]");
-    assert!(cw.export_memo.contains_key(&t1.addr()), "a ground argument is memoised");
-    // The same term again: from the memo.
     assert_eq!(keys_bridged(&mut cw, t1), "[a]");
     cw.m.rewind_close(s);
-    // A different term at the same address.
     let t2 = pair_list(&mut cw, Cell::atom("b"));
     assert_eq!(t2.addr(), t1.addr());
     assert_eq!(keys_bridged(&mut cw, t2), "[b]");
@@ -613,43 +611,16 @@ fn the_export_memo_drops_an_entry_when_its_cells_are_truncated() {
 }
 
 #[test]
-fn the_export_memo_drops_an_entry_when_a_binding_inside_is_undone() {
+fn the_bridge_copies_out_a_term_whose_binding_was_undone() {
     let mut cw = machine(true);
     let v = cw.m.fresh_var(VarKind::V);
     let t = pair_list(&mut cw, v);
     let s = cw.m.open_scope(ScopePolicy::TRIAL);
     assert!(cw.m.unify(v, Cell::atom("a")));
     assert_eq!(keys_bridged(&mut cw, t), "[a]");
-    assert!(cw.export_memo.contains_key(&t.addr()));
     cw.m.rewind_close(s);
-    // The variable is unbound again: the keys are [_] and nothing is
-    // taken from the memo.
     let shown = keys_bridged(&mut cw, t);
     assert!(shown.starts_with("[_"), "{}", shown);
-}
-
-#[test]
-fn a_canonical_bridged_result_is_memoised_with_its_elements() {
-    let mut cw = machine(true);
-    let minus = cw.m.functor_id(intern_atom("-"), 2);
-    let g = cw.m.functor_id(intern_atom("g"), 1);
-    let one = cw.m.mk_int(1);
-    let k = cw.m.mk_str(g, &[Cell::atom("x")]);
-    let p = cw.m.mk_str(minus, &[k, one]);
-    let t = cw.m.mk_list(&[p], nil());
-    let ks = cw.m.fresh_var(VarKind::V);
-    let vs = cw.m.fresh_var(VarKind::V);
-    cw.m.set_reg(0, t);
-    cw.m.set_reg(1, ks);
-    cw.m.set_reg(2, vs);
-    cw.m.pc = 1;
-    // The keys list [g(x)] comes back from the coprocessor canonical and
-    // ground: it is memoised, and so is its element.
-    assert!(cw.exec_builtin("pairs_keys_values/3", 3, builtin_route::FULL));
-    let l = cw.m.deref(ks);
-    assert_eq!(cw.export_memo[&l.addr()].1.to_string(), "[g(x)]");
-    let e = cw.m.deref(cw.m.read(l.addr()));
-    assert_eq!(cw.export_memo[&e.addr()].1.to_string(), "g(x)");
 }
 
 #[test]

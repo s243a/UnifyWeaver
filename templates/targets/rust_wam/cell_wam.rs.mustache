@@ -593,44 +593,10 @@ pub struct CellWam {
     pub native: bool,
     /// R4: a reused element buffer of the native list builtins.
     scratch: Vec<Cell>,
-    /// R4: the bridge's export memo. A ground compound the bridge copied out
-    /// (an argument, or an element of a list argument), by its cell address:
-    /// the highest heap address its copy-out read (cells and bound variables
-    /// on the way), and the `Value`. Ground cells change only by truncation
-    /// or a trail undo, so an entry is valid while neither reached its
-    /// highest address (`CellMachine::memo_low`); the copy-out it saves is
-    /// then exactly the `Value` `to_value` would build again.
-    export_memo: HashMap<u32, (u32, Value), MemoHash>,
-    /// The memo's cell addresses by their highest address, for eviction.
-    memo_by_hi: std::collections::BTreeMap<u32, Vec<u32>>,
     /// R5: a lowered clause attempt left a choice point that its rewind
     /// removed; the running `lowered_dispatch_cells` declines.
     lo_tainted: bool,
 }
-
-/// A multiplicative hash for the export memo's `u32` keys.
-#[derive(Default, Clone, Copy)]
-pub struct AddrHasher(u64);
-
-impl std::hash::Hasher for AddrHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        self.0
-    }
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0 ^ b as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-        }
-    }
-    #[inline]
-    fn write_u32(&mut self, n: u32) {
-        self.0 = (n as u64 ^ 0x5bd1_e995).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-    }
-}
-
-type MemoHash = std::hash::BuildHasherDefault<AddrHasher>;
-
 
 /// An argument of `vm.call` copied into the base segment.
 struct BaseArg {
@@ -741,8 +707,6 @@ impl CellWam {
             parser_ops: None,
             native: std::env::var_os("UW_WAM_CELLS_BRIDGE_ALL").is_none(),
             scratch: Vec::new(),
-            export_memo: HashMap::default(),
-            memo_by_hi: std::collections::BTreeMap::new(),
             lo_tainted: false,
         }
     }
@@ -2323,185 +2287,6 @@ impl CellWam {
         self.m.to_value(c)
     }
 
-    /// R4: drop the export-memo entries a truncation or a trail undo may
-    /// have reached since the last call.
-    fn memo_sync(&mut self) {
-        let low = self.m.memo_low;
-        if low != u32::MAX {
-            if !self.export_memo.is_empty() {
-                let gone = self.memo_by_hi.split_off(&low);
-                for (hi, addrs) in gone {
-                    for a in addrs {
-                        if self.export_memo.get(&a).map_or(false, |e| e.0 == hi) {
-                            self.export_memo.remove(&a);
-                        }
-                    }
-                }
-            }
-            self.m.memo_low = u32::MAX;
-        }
-    }
-
-    fn memo_insert(&mut self, a: u32, hi: u32, v: Value) {
-        self.memo_by_hi.entry(hi).or_default().push(a);
-        self.export_memo.insert(a, (hi, v));
-    }
-
-    /// Record a canonical ground value just imported to `x` (cells up to
-    /// `hi`): the value itself, and each compound element of a list.
-    fn memo_imported(&mut self, x: Cell, hi: u32, v: &Value) {
-        let d = self.m.deref(x);
-        if !matches!(d.tag(), Tag::Str | Tag::Lis) {
-            return;
-        }
-        self.memo_insert(d.addr(), hi, v.clone());
-        if let Value::List(items) = v {
-            let mut cur = d;
-            for it in items.iter() {
-                if cur.tag() != Tag::Lis {
-                    break;
-                }
-                let e = self.m.deref(self.m.read(cur.addr()));
-                if matches!(e.tag(), Tag::Str | Tag::Lis) {
-                    self.memo_insert(e.addr(), hi, it.clone());
-                }
-                cur = self.m.deref(self.m.read(cur.addr() + 1));
-            }
-        }
-    }
-
-    /// `export_named` through the export memo: a ground compound argument,
-    /// and a ground compound element of a list argument, is taken from the
-    /// memo or copied out and recorded in `ins`.
-    fn export_arg(&self, c: Cell, names: &mut HashMap<u64, Cell>, ins: &mut Vec<(u32, u32, Value)>) -> Value {
-        let mut hi = 0u32;
-        let (v, ground) = self.export_rec(c, names, &mut hi, ins, true);
-        if ground {
-            let d = self.m.deref(c);
-            if matches!(d.tag(), Tag::Str | Tag::Lis) && !self.export_memo.contains_key(&d.addr()) {
-                ins.push((d.addr(), hi, v.clone()));
-            }
-        }
-        v
-    }
-
-    /// Deref `c`, raising `hi` to every heap address read on the way.
-    #[inline]
-    fn deref_hi(&self, mut c: Cell, hi: &mut u32) -> Cell {
-        while c.is_ref() && !c.is_sentinel() {
-            let a = c.addr();
-            if a > *hi {
-                *hi = a;
-            }
-            let v = self.m.read(a);
-            if v == c {
-                return c;
-            }
-            c = v;
-        }
-        c
-    }
-
-    /// `to_value(c)` (the same `Value`), collecting the names of unbound
-    /// variables as `export_named` does (first occurrence, depth-first, left
-    /// to right) and the highest heap address read. Returns the value and
-    /// whether it is ground. At a memo position (`probe`: an argument root or
-    /// a list element) a valid memo entry is used.
-    fn export_rec(
-        &self,
-        c: Cell,
-        names: &mut HashMap<u64, Cell>,
-        hi: &mut u32,
-        ins: &mut Vec<(u32, u32, Value)>,
-        probe: bool,
-    ) -> (Value, bool) {
-        let d = self.deref_hi(c, hi);
-        match d.tag() {
-            Tag::Ref => {
-                let n = self.m.var_name_of(d).expect("unbound variable");
-                names.entry(n.payload()).or_insert(d);
-                (Value::Unbound(n.to_sym()), false)
-            }
-            Tag::Atom => (Value::Atom(atom_sym(d.atom_id())), true),
-            Tag::Int => (Value::Integer(d.int_val()), true),
-            Tag::Box => (
-                match self.m.box_val(d) {
-                    Boxed::Float(f) => Value::Float(f),
-                    Boxed::BigInt(n) => Value::Integer(n),
-                    Boxed::Bool(b) => Value::Bool(b),
-                },
-                true,
-            ),
-            Tag::Str | Tag::Lis => {
-                if probe {
-                    if let Some((h, v)) = self.export_memo.get(&d.addr()) {
-                        if *h > *hi {
-                            *hi = *h;
-                        }
-                        #[cfg(feature = "paranoid")]
-                        assert!(
-                            same_value(v, &self.m.to_value(d)) && v.to_string() == self.m.to_value(d).to_string(),
-                            "export memo entry at {} is stale",
-                            d.addr()
-                        );
-                        return (v.clone(), true);
-                    }
-                }
-                let a = d.addr();
-                if a + 1 > *hi {
-                    *hi = a + 1;
-                }
-                if d.tag() == Tag::Str {
-                    let f = self.m.read_fun(a);
-                    let n = f.arity();
-                    if a + n > *hi {
-                        *hi = a + n;
-                    }
-                    let mut ground = true;
-                    let mut args: Vec<Value> = Vec::with_capacity(n as usize);
-                    for i in 0..n {
-                        let (v, g) = self.export_rec(self.m.read(a + 1 + i), names, hi, ins, false);
-                        ground &= g;
-                        args.push(v);
-                    }
-                    return (Value::Str(atom_sym(f.name()), crate::value::Args::from_vec(args)), ground);
-                }
-                let mut ground = true;
-                let mut heads: Vec<Value> = Vec::new();
-                let mut cur = d;
-                loop {
-                    let a = cur.addr();
-                    if a + 1 > *hi {
-                        *hi = a + 1;
-                    }
-                    let mut eh = 0u32;
-                    let (v, g) = self.export_rec(self.m.read(a), names, &mut eh, ins, true);
-                    if eh > *hi {
-                        *hi = eh;
-                    }
-                    if g {
-                        let e = self.m.deref(self.m.read(a));
-                        if matches!(e.tag(), Tag::Str | Tag::Lis) && !self.export_memo.contains_key(&e.addr()) {
-                            ins.push((e.addr(), eh, v.clone()));
-                        }
-                    }
-                    ground &= g;
-                    heads.push(v);
-                    let t = self.deref_hi(self.m.read(a + 1), hi);
-                    if t.tag() == Tag::Lis {
-                        cur = t;
-                    } else if t == nil() {
-                        return (Value::list(heads), ground);
-                    } else {
-                        let (tv, g) = self.export_rec(t, names, hi, ins, false);
-                        return (crate::cell_machine::bridge::partial_list_value(heads, tv), ground && g);
-                    }
-                }
-            }
-            Tag::Var | Tag::Fun => unreachable!("export of a raw VAR/FUN cell"),
-        }
-    }
-
     /// Run `f` on the coprocessor with A1..A<nargs> copied out. `f` returns
     /// `None` to decline (nothing happened), or the call's result. The call
     /// runs inside an `ATTEMPT` scope opened before it (scope before
@@ -2540,18 +2325,13 @@ impl CellWam {
                 aux.cp = self.m.cp as usize;
             }
         }
-        self.memo_sync();
-        let mut ins: Vec<(u32, u32, Value)> = Vec::new();
         for i in 0..nargs.min(NREGS) {
             let c = self.m.reg(i);
             if c != UNINIT {
-                let v = self.export_arg(c, &mut names, &mut ins);
+                let v = self.export_named(c, &mut names);
                 aux.regs[i] = v;
                 aux.ax_dirty.mark(i);
             }
-        }
-        for (a, hi, v) in ins {
-            self.memo_insert(a, hi, v);
         }
         let r = f(&mut aux);
         let out = self.bridge_finish(&mut aux, s, names, nargs, r);
@@ -2652,7 +2432,6 @@ impl CellWam {
             return true;
         }
         let mut pairs: Vec<(Cell, Cell)> = Vec::with_capacity(order.len());
-        let mut fresh: Vec<(Cell, u32, Value)> = Vec::new();
         {
             let mut sess = self.m.import(ImportPolicy::ByName);
             for (&k, &c) in names.iter() {
@@ -2660,25 +2439,11 @@ impl CellWam {
             }
             for (c, sym) in order {
                 let v = aux.deref_heap(&Value::Unbound(sym));
-                sess.noncanon = false;
                 match sess.cell(&v) {
-                    Ok(x) => {
-                        pairs.push((c, x));
-                        // R4: a canonical ground result (one `to_value`
-                        // gives back exactly) goes to the export memo, so a
-                        // later bridged call that passes it, or a list of its
-                        // elements, copies nothing out.
-                        if matches!(&v, Value::Str(..) | Value::List(..)) && !sess.noncanon {
-                            let hi = sess.machine().h().saturating_sub(1);
-                            fresh.push((x, hi, v));
-                        }
-                    }
+                    Ok(x) => pairs.push((c, x)),
                     Err(_) => return false,
                 }
             }
-        }
-        for (x, hi, v) in fresh {
-            self.memo_imported(x, hi, &v);
         }
         pairs.into_iter().all(|(a, b)| self.m.unify(a, b))
     }
@@ -4109,8 +3874,6 @@ impl CellWam {
             parser_ops: self.parser_ops.clone(),
             native: self.native,
             scratch: Vec::new(),
-            export_memo: HashMap::default(),
-            memo_by_hi: std::collections::BTreeMap::new(),
             lo_tainted: false,
         }
     }
