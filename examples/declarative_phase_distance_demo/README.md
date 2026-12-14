@@ -6,13 +6,20 @@ arithmetic are three **encoded depths**, and there is no scalar distance until
 the final decode. This is a hand-written Prolog proof, not generated PyTorch,
 a GPU benchmark, or a new compiler API.
 
-From the repository root, with SWI-Prolog 9:
+From the repository root with SWI-Prolog 9, run the tests, batch parity
+checks and CPU timings in one process.
+
+```sh
+swipl -q examples/declarative_phase_distance_demo/benchmark.pl
+```
+
+To run just the tests, use the following command.
 
 ```sh
 swipl -q -s examples/declarative_phase_distance_demo/test_tree_distance_phases.pl -g run_tests -t halt
 ```
 
-For a small interactive example, load `tree_distance_phases.pl` in SWI and run:
+For a small interactive example, load `tree_distance_phases.pl` in SWI.
 
 ```prolog
 ?- prepare_tree([0, 1, 1], Tree),
@@ -47,14 +54,93 @@ check the generated phase pairs against direct encoding, and check the same
 lookup with plain integer arithmetic. Negative cases cover the bounds,
 multiple roots, unknown nodes and a corrupted phase component.
 
-## What to measure before adding a GPU plan
+## Batched CPU reference
 
-Keep the model contract (node IDs, depth, distance) separate from a build
-choice (scalar or phase representation, placement) and the runner
-(preparation, upload, reuse, downloads). A GPU plan would need a packed table
-and a batched exact lookup; the Prolog paths used here are a correctness
-fixture, not a proposed GPU layout. Keep that lookup identical across numeric
-arms, compare scalar arithmetic with phase arithmetic plus decoding, and
-report preparation, upload, warm batch latency and throughput separately.
-Then compare to #4449's existing exact kernel without counting a faster
-lookup as a benefit of the phase representation. No speed claim yet.
+[The placement proposal](https://github.com/s243a/UnifyWeaver/blob/6c293bbb36d674cfa976b9d2c85fe3b5414b6bd1/docs/proposals/PROLOG_MODEL_TYPES_DATAFLOW_PLACEMENT.md)
+asks whether the same lookup gives the same answer under different
+representations. This example runs sequentially in SWI-Prolog. Batching
+groups calls and preserves order. There is no vectorization or device transfer.
+
+```prolog
+?- prepare_tree([0,1,2,2,4], Tree),
+   distance_batch(Tree, decoded, [3-5, 2-2, 0-1, 5-3], Results).
+% Results = [value(3), value(0), error(existence_error(tree_node,0)), value(3)].
+```
+
+Each call takes a prepared tree, mode and list of integer ID pairs.
+The five modes share ID checks, paths and LCA lookup. An unknown ID
+occupies its own error slot. Type and tree preparation errors still throw.
+
+| Mode | Output for a known pair |
+| --- | --- |
+| `integer` | Integer hops from the three scalar depths |
+| `single_phase` / `phase` | One / four cosine–sine pairs after phase arithmetic |
+| `single_decoded` / `decoded` | The corresponding arithmetic and one final decode, returning `value(D)` or `refused(Reason)` |
+
+Both phase paths multiply the stored pairs, including the squared
+conjugate of the LCA pair. A test makes the scalar depths unusable and
+checks that the phase paths still work and retain a refusal between two
+valid results.
+
+### What a single phase can miss
+
+Period 1001 gives each integer from 0 to 999 a distinct bin. The unused
+bin 1000 is refused. This local control uses the codec's internal
+`snap/5` and the same radius and snap thresholds, with no check modulus.
+It does not change the declared codec or its validation rules.
+
+For sibling distance 2, the tests shift the lone component or just the
+mod-7 component by the same fraction of its own bin. A quarter-bin shift
+still snaps to 2 in both cases. A full bin gives a clean 3 in the single
+control. The checked decoder returns `refused(check_mismatch(_))` because
+the other components were left unchanged. This is detection only.
+
+### Reproducing the comparison
+
+[benchmark.pl](benchmark.pl) prepares one 255-node complete binary tree
+for all native modes. It partitions the same 256 synthetic pairs into
+batches of 1, 16, 64 and 256. Before timing, it checks all outputs in
+order against independent `anc_spec_dist/4` counts, decoding raw phase
+outputs only for validation. Each timed call starts from IDs, includes
+lookup, arithmetic and result allocation, and ends at the listed output.
+The checked decoder also validates the declaration and reconstructs
+the integer from residues. The single control has a simpler decoder.
+
+The separate [#4449 baseline](../../benchmarks/wam_circuit_ancestry_kernel.md)
+builds the ancestry tables from the same parents, lowers and compiles
+`tree_dist(table)` and loads the initial state once. Timings include
+writing query wires, interpreting Circuit IR, checking status and reading
+the integer for each valid pair. Its chain lookup and evaluator differ
+from the native paths. It uses 0 as a virtual root, so invalid IDs are
+tested only on the native modes. All calls stay within SWI.
+
+After parity checks, each mode and size gets one warm-up pass over the
+256 pairs. Each of seven wall-clock samples runs two full passes and
+divides elapsed time by the batch count. Throughput is batch size divided
+by the median time per batch. Pair generation, partitioning, preparation,
+oracle checks and printing are outside those samples.
+
+### One illustrative run
+
+SWI-Prolog 9.2.9 on Linux x86-64, AMD EPYC 9V74. Native preparation took
+0.489 ms and the circuit setup took 3.197 ms. Prepared SWI terms occupied
+59,144 bytes (shared native tree with all three representations) and
+66,008 bytes (circuit declarations, compiled ops and initial state).
+These are `term_size/2` word counts converted to bytes, excluding temporary
+build data. No upload was needed.
+
+Each cell gives **warm µs per batch / pairs per second**.
+
+| Mode | 1 | 16 | 64 | 256 |
+| --- | ---: | ---: | ---: | ---: |
+| `integer` | 2.12 / 471,560 | 24.33 / 657,527 | 95.10 / 672,981 | 372.41 / 687,415 |
+| `single_phase` | 3.50 / 285,912 | 46.34 / 345,310 | 182.90 / 349,924 | 734.09 / 348,731 |
+| `single_decoded` | 6.31 / 158,427 | 86.64 / 184,666 | 356.82 / 179,361 | 1406.67 / 181,990 |
+| `phase` | 7.28 / 137,465 | 110.30 / 145,061 | 432.19 / 148,082 | 1734.85 / 147,563 |
+| `decoded` | 39.84 / 25,104 | 627.06 / 25,516 | 2574.47 / 24,859 | 9862.78 / 25,956 |
+| `circuit` | 491.83 / 2,033 | 7954.40 / 2,011 | 31741.68 / 2,016 | 128723.74 / 1,989 |
+
+Plain integers were fastest in this run. Compare decoded modes for an
+integer answer. The raw modes stop earlier. Batch overhead, decoder work
+and the separate circuit evaluator all affect these timings. They do not
+predict GPU performance.
