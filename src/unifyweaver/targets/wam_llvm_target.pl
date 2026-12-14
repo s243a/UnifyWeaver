@@ -17220,9 +17220,12 @@ wam_instruction_to_llvm_literal(switch_on_constant_a2(_Entries),
 wam_instruction_to_llvm_literal(label(L), Lit) :-
     format(atom(Lit), '; label: ~w', [L]).
 
-% Fallback
-wam_instruction_to_llvm_literal(Instr, Lit) :-
-    format(atom(Lit), '; TODO: ~w', [Instr]).
+% Fallback: refuse. A `; TODO` comment here used to shift the
+% @module_code array length (llc mismatch) or, worse, drop the
+% instruction; fail loudly at emit time instead.
+wam_instruction_to_llvm_literal(Instr, _Lit) :-
+    throw(error(unsupported_instruction(Instr),
+                wam_instruction_to_llvm_literal/2)).
 
 % --- Atom table (string interning) ---
 % Assigns unique sequential integer IDs to atoms. Two atoms with the
@@ -19888,9 +19891,10 @@ wam_line_to_llvm_literal(["switch_on_constant_fallthrough" | _],
 wam_line_to_llvm_literal(["switch_on_constant_a2_fallthrough" | _],
     '%Instruction { i32 27, i64 0, i64 0 }') :- !.
 
-wam_line_to_llvm_literal(Parts, Lit) :-
-    atomic_list_concat(Parts, " ", Line),
-    format(atom(Lit), '; TODO: ~w', [Line]).
+% Fallback: refuse (see wam_instruction_to_llvm_literal/2's fallback).
+wam_line_to_llvm_literal(Parts, _Lit) :-
+    throw(error(unsupported_instruction_tokens(Parts),
+                wam_line_to_llvm_literal/2)).
 
 % --- Utility predicates ---
 

@@ -4103,8 +4103,25 @@ def _run_aggregate_body(code: list, labels: dict, body_start: int, end_pc: int,
                 continue
             sub_ip = inner_end_pc + 1
             sub_arg_snap = list(sub.regs)
+        elif op == 'set_void':
+            _, n = instr
+            for _ in range(n):
+                _write_ctx_put(sub, sub.fresh_var())
+        elif op == 'set_local_value':
+            _, xn = instr
+            _write_ctx_put(sub, deref(get_reg(sub, xn), sub))
+        elif op in ('switch_on_constant', 'switch_on_constant_pc',
+                    'switch_on_term'):
+            # First-argument indexing is only an optimisation: falling
+            # through to the try_me_else clause chain gives the same
+            # answers.
+            pass
         else:
-            pass  # skip unknown
+            # Skipping an opcode here used to drop it from findall/
+            # aggregate bodies (and every predicate they call) without a
+            # trace. Refuse it like the main loop does.
+            raise RuntimeError(
+                f"Unknown WAM opcode in aggregate body: {op!r}")
 
     return collected
 

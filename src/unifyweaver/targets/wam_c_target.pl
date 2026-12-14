@@ -1826,23 +1826,23 @@ wam_instruction_to_c_literal(Instr, _) :-
     throw(error(wam_c_target_error(unsupported_instruction(Instr)), _)).
 
 wam_instruction_to_c_literal(try_me_else(Label), LabelMap, Code) :-
-    ( member(Label-TargetPC, LabelMap) -> true ; TargetPC = -1 ),
+    c_label_pc(Label, LabelMap, TargetPC),
     ( sub_atom(Label, 0, _, _, 'L_ite_else_') -> IsIte = 1 ; IsIte = 0 ),
     format(atom(Code), '{ .tag = INSTR_TRY_ME_ELSE, .as.choice = { .target_pc = ~w, .is_ite = ~w } }', [TargetPC, IsIte]).
 wam_instruction_to_c_literal(retry_me_else(Label), LabelMap, Code) :-
-    ( member(Label-TargetPC, LabelMap) -> true ; TargetPC = -1 ),
+    c_label_pc(Label, LabelMap, TargetPC),
     format(atom(Code), '{ .tag = INSTR_RETRY_ME_ELSE, .as.choice = { .target_pc = ~w } }', [TargetPC]).
 wam_instruction_to_c_literal(jump(Label), LabelMap, Code) :-
-    ( member(Label-TargetPC, LabelMap) -> true ; TargetPC = -1 ),
+    c_label_pc(Label, LabelMap, TargetPC),
     format(atom(Code), '{ .tag = INSTR_JUMP, .as.jump = { .target_pc = ~w } }', [TargetPC]).
 wam_instruction_to_c_literal(try(Label), LabelMap, Code) :-
-    ( member(Label-TargetPC, LabelMap) -> true ; TargetPC = -1 ),
+    c_label_pc(Label, LabelMap, TargetPC),
     format(atom(Code), '{ .tag = INSTR_TRY, .as.choice = { .target_pc = ~w } }', [TargetPC]).
 wam_instruction_to_c_literal(retry(Label), LabelMap, Code) :-
-    ( member(Label-TargetPC, LabelMap) -> true ; TargetPC = -1 ),
+    c_label_pc(Label, LabelMap, TargetPC),
     format(atom(Code), '{ .tag = INSTR_RETRY, .as.choice = { .target_pc = ~w } }', [TargetPC]).
 wam_instruction_to_c_literal(trust(Label), LabelMap, Code) :-
-    ( member(Label-TargetPC, LabelMap) -> true ; TargetPC = -1 ),
+    c_label_pc(Label, LabelMap, TargetPC),
     format(atom(Code), '{ .tag = INSTR_TRUST, .as.choice = { .target_pc = ~w } }', [TargetPC]).
 wam_instruction_to_c_literal(Instr, _, Code) :- wam_instruction_to_c_literal(Instr, Code).
 
@@ -2010,28 +2010,28 @@ wam_line_to_c_instr(["cut", Reg], Instr) :-
     format(atom(Instr), '{ .tag = INSTR_CUT, .as.reg = { .reg = ~w, .is_y_reg = ~w } }', [Idx, IsY]).
 wam_line_to_c_instr(["jump", L], LabelMap, _Arity, OffsetVar, Instr) :-
     clean_comma(L, CL),
-    ( member(CL-TargetPC0, LabelMap) -> c_pc_expr(OffsetVar, TargetPC0, TargetPC) ; TargetPC = -1 ),
+    c_label_pc(CL, LabelMap, TargetPC0), c_pc_expr(OffsetVar, TargetPC0, TargetPC),
     format(atom(Instr), '{ .tag = INSTR_JUMP, .as.jump = { .target_pc = ~w } }', [TargetPC]).
 wam_line_to_c_instr(["try_me_else", L], LabelMap, Arity, OffsetVar, Instr) :-
     clean_comma(L, CL),
-    ( member(CL-TargetPC0, LabelMap) -> c_pc_expr(OffsetVar, TargetPC0, TargetPC) ; TargetPC = -1 ),
+    c_label_pc(CL, LabelMap, TargetPC0), c_pc_expr(OffsetVar, TargetPC0, TargetPC),
     ( sub_string(CL, 0, _, _, "L_ite_else_") -> IsIte = 1 ; IsIte = 0 ),
     format(atom(Instr), '{ .tag = INSTR_TRY_ME_ELSE, .as.choice = { .target_pc = ~w, .arity = ~w, .is_ite = ~w } }', [TargetPC, Arity, IsIte]).
 wam_line_to_c_instr(["retry_me_else", L], LabelMap, Arity, OffsetVar, Instr) :-
     clean_comma(L, CL),
-    ( member(CL-TargetPC0, LabelMap) -> c_pc_expr(OffsetVar, TargetPC0, TargetPC) ; TargetPC = -1 ),
+    c_label_pc(CL, LabelMap, TargetPC0), c_pc_expr(OffsetVar, TargetPC0, TargetPC),
     format(atom(Instr), '{ .tag = INSTR_RETRY_ME_ELSE, .as.choice = { .target_pc = ~w, .arity = ~w } }', [TargetPC, Arity]).
 wam_line_to_c_instr(["try", L], LabelMap, Arity, OffsetVar, Instr) :-
     clean_comma(L, CL),
-    ( member(CL-TargetPC0, LabelMap) -> c_pc_expr(OffsetVar, TargetPC0, TargetPC) ; TargetPC = -1 ),
+    c_label_pc(CL, LabelMap, TargetPC0), c_pc_expr(OffsetVar, TargetPC0, TargetPC),
     format(atom(Instr), '{ .tag = INSTR_TRY, .as.choice = { .target_pc = ~w, .arity = ~w } }', [TargetPC, Arity]).
 wam_line_to_c_instr(["retry", L], LabelMap, Arity, OffsetVar, Instr) :-
     clean_comma(L, CL),
-    ( member(CL-TargetPC0, LabelMap) -> c_pc_expr(OffsetVar, TargetPC0, TargetPC) ; TargetPC = -1 ),
+    c_label_pc(CL, LabelMap, TargetPC0), c_pc_expr(OffsetVar, TargetPC0, TargetPC),
     format(atom(Instr), '{ .tag = INSTR_RETRY, .as.choice = { .target_pc = ~w, .arity = ~w } }', [TargetPC, Arity]).
 wam_line_to_c_instr(["trust", L], LabelMap, Arity, OffsetVar, Instr) :-
     clean_comma(L, CL),
-    ( member(CL-TargetPC0, LabelMap) -> c_pc_expr(OffsetVar, TargetPC0, TargetPC) ; TargetPC = -1 ),
+    c_label_pc(CL, LabelMap, TargetPC0), c_pc_expr(OffsetVar, TargetPC0, TargetPC),
     format(atom(Instr), '{ .tag = INSTR_TRUST, .as.choice = { .target_pc = ~w, .arity = ~w } }', [TargetPC, Arity]).
 wam_line_to_c_instr(["trust_me"], _, '{ .tag = INSTR_TRUST_ME }').
 wam_line_to_c_instr(["cut_ite"], _, '{ .tag = INSTR_CUT_ITE }').
@@ -2180,9 +2180,8 @@ wam_generate_c_instruction(PC, Parts, LabelMap, Arity, OffsetVar, CodeLines) :-
         ;   ListLabelStr == "default"
         ->  ListPC0 is PC + 1,
             c_pc_expr(OffsetVar, ListPC0, ListPC)
-        ;   member(ListLabelStr-ListPC0, LabelMap)
-        ->  c_pc_expr(OffsetVar, ListPC0, ListPC)
-        ;   ListPC = -1
+        ;   c_label_pc(ListLabelStr, LabelMap, ListPC0),
+            c_pc_expr(OffsetVar, ListPC0, ListPC)
         ),
         format(atom(L0), '    state->code[~w] = (Instruction){ .tag = INSTR_SWITCH_ON_TERM, .as.switch_index = { .hash_size = ~w, .s_hash_size = ~w, .list_target_pc = ~w } };', [PCExpr, CLen, SLen, ListPC]),
         format(atom(L1), '    state->code[~w].as.switch_index.hash_table = malloc(sizeof(HashEntry) * ~w);', [PCExpr, CLen]),
@@ -2217,9 +2216,8 @@ generate_hash_table_entries(PC, PCExpr, TableName, [Entry|Rest], Idx, LabelMap, 
     ->  (   LabelStr == "default"
         ->  TargetPC0 is PC + 1,
             c_pc_expr(OffsetVar, TargetPC0, TargetPC)
-        ;   member(LabelStr-TargetPC0, LabelMap)
-        ->  c_pc_expr(OffsetVar, TargetPC0, TargetPC)
-        ;   TargetPC = -1
+        ;   c_label_pc(LabelStr, LabelMap, TargetPC0),
+            c_pc_expr(OffsetVar, TargetPC0, TargetPC)
         ),
         (   number_string(KeyNum, KeyStr), integer(KeyNum)
         ->  c_value_literal(KeyNum, ValLit)
@@ -2230,6 +2228,16 @@ generate_hash_table_entries(PC, PCExpr, TableName, [Entry|Rest], Idx, LabelMap, 
         NextIdx is Idx + 1,
         generate_hash_table_entries(PC, PCExpr, TableName, Rest, NextIdx, LabelMap, OffsetVar, RestLines)
     ;   throw(error(wam_c_target_error(invalid_switch_entry(Entry)), _))
+    ).
+
+%% c_label_pc(+Label, +LabelMap, -PC)
+%  Resolve a branch target. An unknown label used to become PC -1,
+%  which the runtime reads as "fail" — so a typo or a dropped label
+%  silently pruned a clause. Throw instead.
+c_label_pc(Label, LabelMap, PC) :-
+    (   member(Label-PC, LabelMap)
+    ->  true
+    ;   throw(error(wam_c_target_error(unresolved_label(Label)), _))
     ).
 
 c_pc_expr(OffsetVar, PC, Expr) :-

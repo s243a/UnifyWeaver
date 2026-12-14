@@ -136,11 +136,24 @@ wam_code_to_kotlin_instructions(WamCode, InstrLiterals) :-
     include(nonblank_line, Lines0, Lines),
     findall(Lit,
         (   member(Line, Lines),
-            wam_line_instruction(Line, Instr),
-            wam_instruction_to_kotlin_literal(Instr, Lit)
+            kotlin_line_literal(Line, Lit)
         ),
         Lits),
     indent_join(Lits, '        ', ',\n', InstrLiterals).
+
+%% kotlin_line_literal(+Line, -Lit) is semidet.
+%  Fails only for comment lines. A line the shared WAM text parser
+%  cannot read used to be dropped here without a trace, which shifted
+%  every later label; refuse it instead.
+kotlin_line_literal(Line, Lit) :-
+    normalize_space(string(Trimmed), Line),
+    (   sub_string(Trimmed, 0, 1, _, "%")
+    ->  fail
+    ;   wam_line_instruction(Line, Instr)
+    ->  wam_instruction_to_kotlin_literal(Instr, Lit)
+    ;   throw(error(unsupported_instruction_line(Trimmed),
+                    wam_code_to_kotlin_instructions/2))
+    ).
 
 nonblank_line(Line) :-
     normalize_space(string(Trimmed), Line),
@@ -165,9 +178,8 @@ indent_join([One,Two|Rest], Indent, Sep, Joined) :-
     format(string(Joined), '~w~w~w~w', [Indent, One, Sep, Tail]).
 
 %% wam_instruction_to_kotlin_literal(+Instruction, -Literal)
-%  Deterministic public wrapper.  The catch-all unsupported clause is kept for
-%  forward-compatible code generation, but must not be returned after a known
-%  instruction on backtracking.
+%  Deterministic public wrapper. An instruction with no Kotlin translation
+%  throws unsupported_instruction/1 at build time.
 wam_instruction_to_kotlin_literal(Instr, Lit) :-
     once(wam_instruction_to_kotlin_literal_det(Instr, Lit)).
 
@@ -231,9 +243,11 @@ wam_instruction_to_kotlin_literal_det(switch_on_structure(Es), Lit) :- instr_lit
 wam_instruction_to_kotlin_literal_det(switch_on_structure_a2(Es), Lit) :- instr_lit('switch_on_structure_a2', [strings(Es)], Lit).
 wam_instruction_to_kotlin_literal_det(switch_on_term(Ts), Lit) :- instr_lit('switch_on_term', [strings(Ts)], Lit).
 wam_instruction_to_kotlin_literal_det(switch_on_term_a2(Ts), Lit) :- instr_lit('switch_on_term_a2', [strings(Ts)], Lit).
-wam_instruction_to_kotlin_literal_det(Other, Lit) :-
-    term_string(Other, S),
-    instr_lit('unsupported', [string(S)], Lit).
+wam_instruction_to_kotlin_literal_det(Other, _Lit) :-
+    % Used to emit an "unsupported" op that failed the clause at run
+    % time, so a missing translation looked like a wrong answer.
+    throw(error(unsupported_instruction(Other),
+                wam_instruction_to_kotlin_literal/2)).
 
 instr_lit(Op, Args, Lit) :-
     maplist(kotlin_arg_literal, Args, ArgLits),
