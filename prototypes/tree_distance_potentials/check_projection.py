@@ -81,7 +81,7 @@ def main():
     graphs = [
         ("random tree", 300, random_tree(300, rng, "random")),
         ("path (deep chain)", 300, random_tree(300, rng, "path")),
-        ("DAG, 10% two parents", 300, random_dag(300, rng, 2, 0.1)),
+        ("DAG, ~5% two parents", 300, random_dag(300, rng, 2, 0.1)),
         ("DAG, all 1-3 parents", 300, random_dag(300, rng, 3, 1.0)),
     ]
     print("| Graph | N | k | PCG iterations | median rel. error | 95th pct | max | sqrt(2/k) |")

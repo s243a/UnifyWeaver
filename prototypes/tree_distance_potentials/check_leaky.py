@@ -84,7 +84,7 @@ def precision_table(rng):
           "| float32 iterations | float32 deflated Spearman | deflated iterations |")
     print("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
     for name, parents in [("random tree", random_tree(n, rng, "random")),
-                          ("DAG, 10% two parents", random_dag(n, rng, 2, 0.1))]:
+                          ("DAG, ~5% two parents", random_dag(n, rng, 2, 0.1))]:
         L = laplacian(n, parents)
         D = common_ancestor_distance(n, parents)
         sources = rng.choice(n, size=SOURCES, replace=False)
@@ -112,7 +112,7 @@ def main():
     graphs = [
         ("random tree", random_tree(n, rng, "random")),
         ("path (deep chain)", random_tree(n, rng, "path")),
-        ("DAG, 10% two parents", random_dag(n, rng, 2, 0.1)),
+        ("DAG, ~5% two parents", random_dag(n, rng, 2, 0.1)),
         ("DAG, all 1-3 parents", random_dag(n, rng, 3, 1.0)),
     ]
     header = ("| Graph | Method | CG iterations (tol 1e-6) | Spearman, exact solve "

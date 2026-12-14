@@ -24,8 +24,8 @@ computes, where they agree, and when each is worth its compute.
 - On a **loop-free DAG** (nodes with several parents), the two methods compute
   **different distances**. The common-ancestor method is exact for the
   up-then-down distance. Effective resistance is lower, because parallel paths
-  conduct in parallel and paths may zig-zag. It is a cheaper, different
-  metric, not an approximation with a bounded error.
+  conduct in parallel and paths may zig-zag. It is a different metric, not
+  an approximation with a bounded error.
 
 ## Two distances
 
@@ -94,24 +94,28 @@ up-then-down route is one undirected path. Resistance therefore falls below
 2. **Zig-zag shortcuts.** An undirected path may go up, down, and up again
    through nodes that are not common ancestors. `d_ud` does not allow that.
 
-Random loop-free DAGs, every ordered pair `a ≠ b`. "Multi-parent share" is
-the chance that a node draws more than one parent.
+Random loop-free DAGs, every ordered pair `a ≠ b`. "Draw prob." is the
+generator's chance that a node draws 1 to *max* parents (uniformly) instead
+of exactly one, so the expected share of nodes with two or more parents is
+draw prob. × (max − 1) / max: 5% for the sparse rows. The measured share is
+in its own column.
 
-| N | Multi-parent share | Max parents | Edges/node | Pairs | `R < d_ud` | `d_sp < d_ud` | `R < d_sp` | Mean `R/d_ud` | Min `R/d_ud` | Spearman(`R`, `d_ud`) |
-|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 120 | — (tree) | 1 | 0.99 | 14,280 | 0.0% | 0.0% | 0.0% | 1.000 | 1.000 | 1.000 |
-| 120 | 10% | 2 | 1.07 | 14,280 | 93.5% | 4.6% | 93.5% | 0.796 | 0.200 | 0.876 |
-| 300 | 10% | 2 | 1.04 | 89,700 | 96.9% | 22.7% | 96.9% | 0.700 | 0.104 | 0.756 |
-| 120 | 30% | 2 | 1.13 | 14,280 | 98.0% | 28.8% | 98.0% | 0.562 | 0.130 | 0.663 |
-| 40 | 100% | 2 | 1.50 | 1,560 | 97.9% | 7.6% | 97.9% | 0.517 | 0.140 | 0.795 |
-| 120 | 100% | 2 | 1.52 | 14,280 | 99.7% | 23.4% | 99.7% | 0.365 | 0.089 | 0.579 |
-| 40 | 100% | 3 | 1.93 | 1,560 | 98.8% | 6.4% | 98.8% | 0.394 | 0.128 | 0.684 |
-| 120 | 100% | 3 | 1.95 | 14,280 | 99.7% | 15.4% | 99.7% | 0.311 | 0.082 | 0.603 |
+| N | Draw prob. | Max parents | Nodes with 2+ parents | Edges/node | Pairs | `R < d_ud` | `d_sp < d_ud` | `R < d_sp` | Mean `R/d_ud` | Min `R/d_ud` | Spearman(`R`, `d_ud`) |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 120 | — (tree) | 1 | 0.0% | 0.99 | 14,280 | 0.0% | 0.0% | 0.0% | 1.000 | 1.000 | 1.000 |
+| 120 | 10% | 2 | 7.5% | 1.07 | 14,280 | 93.5% | 4.6% | 93.5% | 0.796 | 0.200 | 0.876 |
+| 300 | 10% | 2 | 4.3% | 1.04 | 89,700 | 96.9% | 22.7% | 96.9% | 0.700 | 0.104 | 0.756 |
+| 120 | 30% | 2 | 14.2% | 1.13 | 14,280 | 98.0% | 28.8% | 98.0% | 0.562 | 0.130 | 0.663 |
+| 40 | 100% | 2 | 52.5% | 1.50 | 1,560 | 97.9% | 7.6% | 97.9% | 0.517 | 0.140 | 0.795 |
+| 120 | 100% | 2 | 53.3% | 1.52 | 14,280 | 99.7% | 23.4% | 99.7% | 0.365 | 0.089 | 0.579 |
+| 40 | 100% | 3 | 62.5% | 1.93 | 1,560 | 98.8% | 6.4% | 98.8% | 0.394 | 0.128 | 0.684 |
+| 120 | 100% | 3 | 65.8% | 1.95 | 14,280 | 99.7% | 15.4% | 99.7% | 0.311 | 0.082 | 0.603 |
 
 What the table shows:
 
-- **A few extra parents change almost every pair.** With only 10% of nodes
-  given a second parent, resistance drops below `d_ud` on 93–97% of pairs.
+- **A few extra parents change almost every pair.** With only about 5% of
+  nodes given a second parent (4.3% and 7.5% measured), resistance drops
+  below `d_ud` on 93–97% of pairs.
   One extra parent closes an undirected cycle, and every pair whose current
   crosses that cycle is affected.
 - **Parallel paths dominate.** `R < d_sp` on the same pairs as `R < d_ud`,
@@ -129,8 +133,10 @@ approximate, and the one the grounded construction in
 
 ## Cost: pairs grow as N², tables do not
 
-A batch of all pairs has N(N−1) ordered pairs (K(K−1)/2 per query for K
-candidates). Every method below keeps its tables at most O(N·D) or
+A batch of all pairs has N(N−1) ordered pairs. Scoring K candidates
+against one known home needs only K distances; K(K−1)/2 arises only when
+every pair of candidates is wanted, as in an expected distance over the
+candidate set. Every method below keeps its tables at most O(N·D) or
 O(N log N) on a tree, so compute can grow quadratically while memory grows
 nearly linearly. That makes tree distance a convenient way to load a GPU
 with a known-exact workload.
@@ -153,10 +159,12 @@ with a known-exact workload.
   method is the exact one. Its cost follows ancestor-set size, which can grow
   quickly on dense DAGs.
 - **Dense DAGs or general graphs where a connectivity-aware metric is
-  acceptable:** resistance is worth it. After a fixed number of Laplacian
-  solves, a low-dimensional embedding makes every pair one dot product,
-  whatever the ancestor sets look like. Treat it as a different metric with
-  its own validation, not as an estimate of `d_ud`.
+  acceptable:** resistance is an option. After a fixed number of Laplacian
+  solves, a low-dimensional embedding makes every pair one dot product.
+  This note does not show that it is cheaper than the exact common-ancestor
+  method on DAGs: the two were not benchmarked against each other. Treat it
+  as a different metric with its own validation, not as an estimate of
+  `d_ud`.
 
 ## Proposal: Laplacian distances on a GPU
 
@@ -223,8 +231,8 @@ N = 300, one random draw per row:
 | random tree | 200 | 181 | 0.062 | 0.175 | 0.400 | 0.100 |
 | path (deep chain) | 25 | 299 | 0.138 | 0.396 | 0.880 | 0.283 |
 | path (deep chain) | 200 | 299 | 0.051 | 0.154 | 0.304 | 0.100 |
-| DAG, 10% two parents | 25 | 138 | 0.163 | 0.479 | 1.190 | 0.283 |
-| DAG, 10% two parents | 200 | 138 | 0.063 | 0.181 | 0.415 | 0.100 |
+| DAG, ~5% two parents | 25 | 138 | 0.163 | 0.479 | 1.190 | 0.283 |
+| DAG, ~5% two parents | 200 | 138 | 0.063 | 0.181 | 0.415 | 0.100 |
 | DAG, all 1–3 parents | 25 | 48 | 0.173 | 0.512 | 1.423 | 0.283 |
 | DAG, all 1–3 parents | 200 | 48 | 0.060 | 0.173 | 0.431 | 0.100 |
 
@@ -294,10 +302,10 @@ tolerance 1e-6, roughly what float32 on a GPU allows.
 | path (deep chain) | leaky, g = 0.01 | 144 | 1.000 | 0.980 | 1.00 | 0.99 | 1.00 |
 | path (deep chain) | leaky, g = 0.1 | 45 | 1.000 | 0.782 | 1.00 | 1.00 | 1.00 |
 | path (deep chain) | leaky, g = 1 | 15 | 1.000 | 0.497 | 1.00 | 1.00 | 1.00 |
-| DAG, 10% two parents | resistance (exact) | — | 0.721 | — | 0.97 | 0.82 | 0.80 |
-| DAG, 10% two parents | grounded, no leak | 107 | — | — | — | — | — |
-| DAG, 10% two parents | leaky, g = 0.001 | 120 | 0.614 | 0.614 | 0.87 | 0.76 | 0.76 |
-| DAG, 10% two parents | leaky, g = 1 | 16 | 0.839 | 0.839 | 1.00 | 0.94 | 0.90 |
+| DAG, ~5% two parents | resistance (exact) | — | 0.721 | — | 0.97 | 0.82 | 0.80 |
+| DAG, ~5% two parents | grounded, no leak | 107 | — | — | — | — | — |
+| DAG, ~5% two parents | leaky, g = 0.001 | 120 | 0.614 | 0.614 | 0.87 | 0.76 | 0.76 |
+| DAG, ~5% two parents | leaky, g = 1 | 16 | 0.839 | 0.839 | 1.00 | 0.94 | 0.90 |
 | DAG, all 1–3 parents | resistance (exact) | — | 0.459 | — | 0.53 | 0.47 | 0.51 |
 | DAG, all 1–3 parents | grounded, no leak | 33 | — | — | — | — | — |
 | DAG, all 1–3 parents | leaky, g = 0.001 | 38 | 0.659 | 0.659 | 0.93 | 0.82 | 0.75 |
@@ -360,8 +368,8 @@ What it shows:
 |---|---:|---:|---:|---:|---:|---:|---:|
 | random tree | 0.001 | 3.333 | 0.739 | 0.739 | 152 | 0.739 | 152 |
 | random tree | 1e-6 | 3333 | 0.718 | 0.717 | 403 | 0.718 | 133 |
-| DAG, 10% two parents | 0.001 | 3.333 | 0.741 | 0.741 | 103 | 0.741 | 103 |
-| DAG, 10% two parents | 1e-6 | 3333 | 0.739 | 0.739 | 258 | 0.739 | 81 |
+| DAG, ~5% two parents | 0.001 | 3.333 | 0.741 | 0.741 | 103 | 0.741 | 103 |
+| DAG, ~5% two parents | 1e-6 | 3333 | 0.739 | 0.739 | 258 | 0.739 | 81 |
 
 These rows use their own graphs and sources (seed 4473), so their Spearman
 values differ from the table above. The script prints `g` = 1e-3 to 1e-6.
