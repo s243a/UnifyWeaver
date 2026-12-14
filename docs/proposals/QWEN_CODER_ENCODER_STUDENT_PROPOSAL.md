@@ -857,6 +857,56 @@ Note, not a question: if Colab is approved later, runs fit one session
 at the sizes above. If real data makes them longer, #4474's resume
 question comes back.
 
+## Addendum: pooling variants, simplest to most learned
+
+This expands the Pooling bullet under [The contract](#the-contract).
+Four candidates, in order. The first three have no trained parameters.
+
+1. **`last_token`.** The declared default: the appended end-of-text
+   token's state, at `length − 1` under right padding.
+2. **Masked mean** over real tokens. #4486's
+   `configs/phase1_colab.yaml` already compares it with `last_token`,
+   along with a middle layer (`layer12`, no final norm).
+3. **Position-weighted mean** (SGPT-style). Token `i` of `n` real
+   tokens gets weight `i / Σ_{j≤n} j`, so later tokens count more. In a
+   causal model they have seen more of the text. This sits between 1
+   and 2.
+4. **Learned attention pooling.**
+   - Basic form: one learned query `q` (896 parameters). Each token gets
+     the score `q · h_i`, a softmax runs over the real tokens only
+     (padding masked to `−∞`), and the pooled vector is `Σ w_i h_i`.
+   - Optional: NV-Embed-style latent attention. The token states attend
+     to a few learned latents, followed by an MLP and a mean. At width
+     896 that is roughly 10 M parameters, depending on the latent count
+     and MLP width.
+
+**What changes in the contract (variant 4 only).** Pooling gains
+trained parameters, so the pooler's weights are hashed into the
+contract like the centering vectors. The centering vectors must be
+refit after the pooler is trained, on the same training texts as now,
+because they are means of the pooled vectors. Variants 1–3 change
+only the `pooling/1` value.
+
+**Staged test, before any LoRA:**
+- Encode once with Qwen frozen. Cache the per-token states of the
+  chosen layer (`[N, 64, 896]` fp16 plus the mask; about 115 KB per
+  text).
+- Train only the pooler on the cache, which needs no Qwen forward pass
+  per step.
+- Compare all four variants on the same validation split and trial
+  budget as phase 1, each with refit centering.
+- Leave LoRA until a winner is chosen. Tuning Qwen changes the token
+  states, so the cache no longer applies.
+
+**Reading the learned weights.** Variant 4's `w_i` per text can be
+plotted against position and compared with variant 3's fixed `i`
+profile. If they match, the fixed rule is enough. If they don't, the
+weights show which tokens the model relies on, such as the end-of-text
+token, the URL host or the first title words.
+
+Question for review: should variant 4 enter phase 1 as above, or wait
+until variants 1–3 are measured?
+
 ## Out of scope
 
 - Any implementation.
