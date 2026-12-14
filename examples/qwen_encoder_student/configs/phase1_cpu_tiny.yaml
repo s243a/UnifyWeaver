@@ -1,0 +1,37 @@
+# Phase 1 at tiny scale on CPU: tiny random models, synthetic data.
+# Exercises the code paths only; the numbers mean nothing.
+phase: 1
+device: cpu
+output_dir: outputs
+data: {kind: synthetic, seed: 7, folders: 15, roots: 2, max_depth: 3, queries: 48}
+seeds: [7, 8, 9]
+run:
+  tau: 1.0
+  l2: 0.01
+  batch: 8
+  steps: 20
+  report_every: 5
+  eval_at: [0, 10, 20]
+  evaluated_step: 20
+  optimizer: {name: sgd, lr: 0.1}
+dtype: auto            # fp16 if the health checks pass, else fp32
+health: {sample: 16, cos_threshold: 0.99, headroom: 1.0}
+trial_budget: 3
+bootstrap: {resamples: 2000, seed: 0}
+delta: {fraction: 0.02, absolute: null}
+control_encoder: minilm
+subject_encoder: qwen
+encoders:
+  minilm:
+    source: {kind: tiny_random, family: bert, seed: 0, hidden: 32, layers: 2, heads: 4}
+    contract: {dim: 32, layer: last, final_norm: false, pooling: mean, eos: none,
+               padding: right, normalize: l2, max_tokens: 256, add_special_tokens: true}
+    variants: [{name: default}]
+  qwen:
+    source: {kind: tiny_random, family: qwen2, seed: 0, hidden: 32, layers: 3, heads: 4, kv_heads: 2}
+    contract: {dim: 32, layer: last, final_norm: true, pooling: last_token, eos: append,
+               padding: right, normalize: center_then_l2, max_tokens: 64}
+    variants:
+      - {name: default}
+      - {name: mean, pooling: mean}
+      - {name: layer2, layer: 2, final_norm: false}

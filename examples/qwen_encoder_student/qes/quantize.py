@@ -77,9 +77,22 @@ def load_bnb_nf4(local, q, device):
         raise ValueError("bitsandbytes via transformers uses block size 64 for NF4")
     dev = torch.device(device)
     device_map = {"": dev.index if dev.type == "cuda" else "cpu"}
-    return AutoModel.from_pretrained(str(local), quantization_config=cfg,
-                                     device_map=device_map,
-                                     dtype=torch_dtype(q.get("compute_dtype", "fp16")))
+    model = AutoModel.from_pretrained(str(local), quantization_config=cfg,
+                                      device_map=device_map,
+                                      dtype=torch_dtype(q.get("compute_dtype", "fp16")))
+    if dev.type == "cpu":
+        # bitsandbytes repacks NF4 weights into an inference-only CPU layout
+        # on the first eval forward, after which training fails. Keep the
+        # standard layout so the same model serves tables and QLoRA steps.
+        for mod in model.modules():
+            if isinstance(mod, bnb_nn().Linear4bit):
+                mod.support_avx512bf16_for_cpu = False
+    return model
+
+
+def bnb_nn():
+    import bitsandbytes as bnb
+    return bnb.nn
 
 
 def fake_nf4(weight, block_size=64):

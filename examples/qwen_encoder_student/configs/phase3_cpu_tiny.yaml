@@ -1,0 +1,4 @@
+phase: 3
+device: cpu
+output_dir: outputs
+data: {kind: synthetic, seed: 7}

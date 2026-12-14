@@ -63,10 +63,19 @@ def attach_lora(model, spec, gradient_checkpointing=False, input_requires_grad=T
                      init_lora_weights=True)
     peft_model = get_peft_model(model, cfg)
     if gradient_checkpointing:
-        peft_model.base_model.model.gradient_checkpointing_enable(
-            gradient_checkpointing_kwargs={"use_reentrant": use_reentrant})
+        base = peft_model.base_model.model
+        kwargs = {"use_reentrant": use_reentrant}
+        if hasattr(base, "activation_checkpointing_enable"):
+            base.activation_checkpointing_enable(activation_checkpointing_kwargs=kwargs)
+        else:
+            base.gradient_checkpointing_enable(gradient_checkpointing_kwargs=kwargs)
+        # Recent transformers install the input-gradient hook themselves when
+        # checkpointing is enabled. Make the declared choice explicit either way,
+        # so the negative control (hook removed) really runs without it.
         if input_requires_grad:
-            peft_model.base_model.model.enable_input_require_grads()
+            base.enable_input_require_grads()
+        else:
+            base.disable_input_require_grads()
     return peft_model
 
 
