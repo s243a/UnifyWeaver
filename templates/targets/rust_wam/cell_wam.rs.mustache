@@ -396,10 +396,19 @@ fn finish_delegated(vm: &mut WamState, mut cw: CellWam, named: Vec<(VarName, Cel
         let (st, b) = (&cw.m.stats, &cw.bridge_stats);
         eprintln!(
             "UW_CELLS_STATS cut_to_not_found={} boundary_crossed={} dead_env_skips={} pruned_env_entries={} \
-             bridge_calls={} declined={} redo_cps={} resumes={} dead_cps={} late_cps={} heap={} steps={}",
+             bridge_calls={} declined={} redo_cps={} resumes={} dead_cps={} late_cps={} heap={} steps={} \
+             native_calls={} native_regions={} lowered_calls={} lowered_declines={}",
             st.cut_to_not_found, st.boundary_crossed, st.dead_env_skips, st.pruned_env_entries,
-            b.calls, b.declined, b.redo_cps, b.resumes, b.dead_cps, b.late_cps, cw.m.heap_cells(), cw.step_count
+            b.calls, b.declined, b.redo_cps, b.resumes, b.dead_cps, b.late_cps, cw.m.heap_cells(), cw.step_count,
+            b.native_calls, b.native_regions, b.lowered_calls, b.lowered_declines
         );
+        if let Some(m) = b.by_name.as_ref() {
+            let mut v: Vec<(&String, &u64)> = m.iter().collect();
+            v.sort_by(|x, y| y.1.cmp(x.1).then(x.0.cmp(y.0)));
+            for (k, n) in v {
+                eprintln!("UW_CELLS_BRIDGED {} {}", n, k);
+            }
+        }
     }
     let mut aux = cw.aux.take().expect("coprocessor");
     publish(&cw, &mut aux, &named, steps, backtracks);
@@ -525,6 +534,9 @@ pub struct BridgeStats {
     /// R5: Stage-2 region calls run natively, and how many declined.
     pub native_regions: u64,
     pub region_declines: u64,
+    /// R5: lowered cell twins dispatched, and how many were rolled back.
+    pub lowered_calls: u64,
+    pub lowered_declines: u64,
 }
 
 // ===========================================================================
@@ -591,6 +603,9 @@ pub struct CellWam {
     export_memo: HashMap<u32, (u32, Value), MemoHash>,
     /// The memo's cell addresses by their highest address, for eviction.
     memo_by_hi: std::collections::BTreeMap<u32, Vec<u32>>,
+    /// R5: a lowered clause attempt left a choice point that its rewind
+    /// removed; the running `lowered_dispatch_cells` declines.
+    lo_tainted: bool,
 }
 
 /// A multiplicative hash for the export memo's `u32` keys.
@@ -728,6 +743,7 @@ impl CellWam {
             scratch: Vec::new(),
             export_memo: HashMap::default(),
             memo_by_hi: std::collections::BTreeMap::new(),
+            lo_tainted: false,
         }
     }
 
@@ -747,10 +763,11 @@ impl CellWam {
             "UW_CELLS_STATS calls={} args_copied={} args_reused={} cells_copied={} bridge_calls={} declined={} \
              redo_cps={} resumes={} dead_cps={} late_cps={} par_forks={} seek_native={} \
              cut_to_not_found={} boundary_crossed={} heap={} native_calls={} native_redos={} \
-             native_regions={} region_declines={}",
+             native_regions={} region_declines={} lowered_calls={} lowered_declines={}",
             bd.calls, bd.copied, bd.reused, bd.copied_cells, b.calls, b.declined, b.redo_cps, b.resumes,
             b.dead_cps, b.late_cps, b.par_forks, b.seek_native, st.cut_to_not_found, st.boundary_crossed,
-            self.m.heap_cells(), b.native_calls, b.native_redos, b.native_regions, b.region_declines
+            self.m.heap_cells(), b.native_calls, b.native_redos, b.native_regions, b.region_declines,
+            b.lowered_calls, b.lowered_declines
         );
         for (tag, map) in [("BRIDGED", &b.by_name), ("NATIVE", &b.native_by_name)] {
             if let Some(m) = map {
@@ -2075,8 +2092,12 @@ impl CellWam {
         // R5: a Stage-2 region runs natively (cell_regions.rs); a decline
         // leaves the machine as it was and the predicate runs interpreted,
         // as after a bridged region's decline.
-        let rid = crate::lowered_region(p);
-        if self.native {
+        // R5: the lowered functions run as their cell twins
+        // (`lowered_call_cells`, cell_lowered.rs); a decline (no arm, a
+        // guard miss, or a call that left a choice point and was rolled
+        // back) runs the predicate interpreted, as after a bridged decline.
+        if self.native && crate::has_lowered(p) {
+            let rid = crate::lowered_region(p);
             if rid != regions::RG_NONE {
                 if let Some(m) = self.bridge_stats.native_by_name.as_mut() {
                     *m.entry(format!("(region) {}", p)).or_insert(0) += 1;
@@ -2086,10 +2107,17 @@ impl CellWam {
                     Some(ok) => return ok,
                     None => self.bridge_stats.region_declines += 1,
                 }
+            } else {
+                if let Some(m) = self.bridge_stats.native_by_name.as_mut() {
+                    *m.entry(format!("(lowered) {}", p)).or_insert(0) += 1;
+                }
+                if let Some(ok) = crate::lowered_call_cells(self, p, cont) {
+                    return ok;
+                }
             }
         }
-        // D55 lowered tier (and, with `native` off, the regions): bridged.
-        if (!self.native || rid == regions::RG_NONE) && crate::has_lowered(p) {
+        // With `native` off: the D55 lowered tier and the regions, bridged.
+        if !self.native && crate::has_lowered(p) {
             if self.bridge_stats.by_name.is_some() {
                 self.count_bridge(&format!("(lowered/region call) {}", p));
             }
@@ -3532,6 +3560,11 @@ mod builtins;
 #[path = "cell_regions.rs"]
 pub mod regions;
 
+// R5: the lowered tier's cell twins' runtime API (design section 8).
+#[path = "cell_lowered.rs"]
+pub mod lowered;
+pub use lowered::{lo_prep, LoIte, LoScope};
+
 // ===========================================================================
 // R3: the dynamic database on cells (design section 9.2).
 //
@@ -4078,6 +4111,7 @@ impl CellWam {
             scratch: Vec::new(),
             export_memo: HashMap::default(),
             memo_by_hi: std::collections::BTreeMap::new(),
+            lo_tainted: false,
         }
     }
 

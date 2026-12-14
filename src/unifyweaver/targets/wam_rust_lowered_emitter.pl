@@ -26,7 +26,7 @@
 :- use_module(library(lists)).
 :- use_module(wam_ite_structurer, [structure_ite/2, split_commit/3, is_commit/1]).
 :- use_module(wam_clause_chain, [clause_chain/2]).
-:- use_module(wam_rust_target, [escape_rust_string/2]).
+:- use_module(wam_rust_target, [escape_rust_string/2, wam_line_to_rust_instr/4]).
 :- use_module(wam_rust_reg, [rust_reg_literal/2]).
 :- use_module(wam_text_parser, [wam_classify_constant_token/2,
                                  wam_tokenize_line/2]).
@@ -570,9 +570,10 @@ rust_struct_flat([I|Rest], [I|Flat]) :- rust_struct_flat(Rest, Flat).
 %  loop, with no user call/execute except the tail self-call, so the same body
 %  emission as the proven ite_lowered tier is reused verbatim.
 emit_f11_tail_loop(FuncName, Pred, Arity, Clauses, RecIdx, ForeignPreds, RustLines) :-
+    rust_lo_vm(VmT),
     format(string(Header),
 '// ~w — lowered from ~w/~w (F11 self-tail-recursion -> native loop)
-pub fn ~w(vm: &mut WamState) -> bool {', [FuncName, Pred, Arity, FuncName]),
+pub fn ~w(vm: &mut ~w) -> bool {', [FuncName, Pred, Arity, FuncName, VmT]),
     % The clauses are mutually exclusive (rust_pred_heads_exclusive), so clause
     % ORDER does not change which one matches. Emit the RECURSIVE clause FIRST:
     % during the recursion it is the one that matches every iteration but the
@@ -601,7 +602,8 @@ pub fn ~w(vm: &mut WamState) -> bool {', [FuncName, Pred, Arity, FuncName]),
 rust_f11_emit_recursive(Cl, BaseCls, ForeignPreds) :-
     rust_f11_recursive_body(Cl, Body),
     format("        // recursive clause -> loop~n"),
-    format("        if (|vm: &mut WamState| -> bool {~n"),
+    rust_lo_vm(VmT),
+    format("        if (|vm: &mut ~w| -> bool {~n", [VmT]),
     emit_instrs(Body, "            ", ForeignPreds),
     format("            true~n"),
     format("        })(vm) { vm.lo_scope_close(_f11); continue; }~n"),
@@ -610,7 +612,8 @@ rust_f11_emit_recursive(Cl, BaseCls, ForeignPreds) :-
 %% rust_f11_emit_bases(+BaseClauses, +FK) — the non-recursive clauses in order.
 rust_f11_emit_bases([], _).
 rust_f11_emit_bases([Cl|Rest], ForeignPreds) :-
-    format("        if (|vm: &mut WamState| -> bool {~n"),
+    rust_lo_vm(VmT),
+    format("        if (|vm: &mut ~w| -> bool {~n", [VmT]),
     emit_instrs(Cl, "            ", ForeignPreds),
     format("            false~n"),
     format("        })(vm) { vm.lo_scope_close(_f11); return true; }~n"),
@@ -659,8 +662,34 @@ rust_safe_code(_, 0'_).
 %% lower_predicate_to_rust(+Pred/Arity, +WamCode, +Options, -RustLines)
 %  Emit a Rust function for the predicate.
 lower_predicate_to_rust(PI, WamCode, Options, RustLines) :-
+    % R5 (heap-cell rewrite, design section 8): every lowered function is
+    % emitted twice, for the `Value` machine (`fn lowered_p_n(vm: &mut
+    % WamState)`) and as its cell twin (`fn lowered_p_n_cells(vm: &mut
+    % CellWam)`), which runs natively on the heap-cell machine. The twin has
+    % the same structure (clause scopes, ITE scopes, loops, guards); its
+    % instructions run through the cell machine's own step arms.
+    setup_call_cleanup(nb_setval(rust_lo_cells, false),
+                       lower_predicate_to_rust_(PI, WamCode, Options, ValueLines),
+                       true),
+    setup_call_cleanup(nb_setval(rust_lo_cells, true),
+                       lower_predicate_to_rust_(PI, WamCode, Options, CellLines),
+                       nb_setval(rust_lo_cells, false)),
+    append(ValueLines, CellLines, RustLines).
+
+%% rust_lo_cells is semidet: emitting the cell twin.
+rust_lo_cells :- catch(nb_getval(rust_lo_cells, true), _, fail).
+
+%% rust_lo_vm(-Type) / rust_lo_suffix(-Suffix): the machine type and the
+%  function-name suffix of the function being emitted.
+rust_lo_vm(T) :- ( rust_lo_cells -> T = 'crate::state::cell_wam::CellWam' ; T = 'WamState' ).
+rust_lo_suffix(S) :- ( rust_lo_cells -> S = '_cells' ; S = '' ).
+
+lower_predicate_to_rust_(PI, WamCode, Options, RustLines) :-
     ( PI = _M:Pred/Arity -> true ; PI = Pred/Arity ),
-    rust_lowered_func_name(Pred/Arity, FuncName),
+    rust_lowered_func_name(Pred/Arity, FuncName0),
+    rust_lo_suffix(Suffix),
+    atom_concat(FuncName0, Suffix, FuncName),
+    rust_lo_vm(VmT),
     rust_base_instrs(WamCode, Instrs),
     clause1_instrs(Instrs, C1Instrs),
     (   member(foreign_pred_keys(ForeignPreds0), Options)
@@ -668,6 +697,8 @@ lower_predicate_to_rust(PI, WamCode, Options, RustLines) :-
     ;   ForeignPreds = []
     ),
     nb_setval(rust_ite_ctr, 0),
+    rust_lo_frame_size(Instrs, Frame),
+    nb_setval(rust_lo_frame, Frame),
     (   % F11 self-tail-recursion -> native loop takes precedence over every
         % other lowering (see the F11 section above), gated by rust_f11_flag.
         rust_f11_flag_on,
@@ -691,7 +722,7 @@ lower_predicate_to_rust(PI, WamCode, Options, RustLines) :-
         with_output_to(string(Body), emit_instrs(EmitInstrs, "    ", ForeignPreds)),
         format(string(Header),
 '// ~w — lowered from ~w/~w
-pub fn ~w(vm: &mut WamState) -> bool {', [FuncName, Pred, Arity, FuncName]),
+pub fn ~w(vm: &mut ~w) -> bool {', [FuncName, Pred, Arity, FuncName, VmT]),
         format(string(Footer), '}', []),
         RustLines = [Header, Body, Footer]
     ).
@@ -744,9 +775,10 @@ rust_t6_min_clauses(Options, N) :-
 
 % --- T5 back-end: if-cascade ---
 emit_clause_chain_cascade_rust(FuncName, Pred, Arity, Guards, ForeignPreds, RustLines) :-
+    rust_lo_vm(VmT),
     format(string(Header),
 '// ~w — lowered from ~w/~w (T5 first-argument dispatch)
-pub fn ~w(vm: &mut WamState) -> bool {', [FuncName, Pred, Arity, FuncName]),
+pub fn ~w(vm: &mut ~w) -> bool {', [FuncName, Pred, Arity, FuncName, VmT]),
     with_output_to(string(Body),
         ( % The per-guard dispatch compares the first argument in place (no
           % `let t5a1 = get_reg(...)` clone, no `Value::Atom("...")` per guard).
@@ -760,9 +792,10 @@ pub fn ~w(vm: &mut WamState) -> bool {', [FuncName, Pred, Arity, FuncName]),
 
 % --- T6 back-end: native two-stage match (string switch -> jump table) ---
 emit_clause_chain_match_rust(FuncName, Pred, Arity, Guards, ForeignPreds, RustLines) :-
+    rust_lo_vm(VmT),
     format(string(Header),
 '// ~w — lowered from ~w/~w (T6 first-argument indexing / native match)
-pub fn ~w(vm: &mut WamState) -> bool {', [FuncName, Pred, Arity, FuncName]),
+pub fn ~w(vm: &mut ~w) -> bool {', [FuncName, Pred, Arity, FuncName, VmT]),
     with_output_to(string(Body),
         ( format("    // String switch -> Copy selector (immutable borrow ends here).~n"),
           format("    let _t6sel: i64 = match vm.match_reg_atom_str(\"A1\") {~n"),
@@ -800,7 +833,10 @@ emit_rust_guards([guard(V, Rem) | Rest], ForeignPreds) :-
     ->  escape_rust_string(Name, Esc),
         format("    if vm.match_reg_atom(\"A1\", \"~w\") == Some(true) {~n", [Esc])
     ;   rust_val_literal(V, RustVal),
-        format("    if vm.get_reg(\"A1\").map_or(false, |__v| __v == ~w) {~n", [RustVal])
+        (   rust_lo_cells
+        ->  format("    if vm.lo_reg_is(\"A1\", &~w) {~n", [RustVal])
+        ;   format("    if vm.get_reg(\"A1\").map_or(false, |__v| __v == ~w) {~n", [RustVal])
+        )
     ),
     emit_instrs(Rem, "        ", ForeignPreds),
     format("    }~n"),
@@ -815,9 +851,10 @@ emit_rust_guards([guard(V, Rem) | Rest], ForeignPreds) :-
 %  predicate — clauses 2+ run natively, unlike multi_clause_1.
 emit_multi_clause_n_rust(FuncName, Pred, Arity, Instrs, ForeignPreds, RustLines) :-
     rust_split_clauses(Instrs, Clauses),
+    rust_lo_vm(VmT),
     format(string(Header),
 '// ~w — lowered from ~w/~w (T4 all-clauses inline)
-pub fn ~w(vm: &mut WamState) -> bool {', [FuncName, Pred, Arity, FuncName]),
+pub fn ~w(vm: &mut ~w) -> bool {', [FuncName, Pred, Arity, FuncName, VmT]),
     with_output_to(string(Body),
         ( % R2b: one lowered clause scope for all the attempts (heap-cell
           % design section 8): rewound before each later clause, closed on
@@ -830,7 +867,8 @@ pub fn ~w(vm: &mut WamState) -> bool {', [FuncName, Pred, Arity, FuncName]),
 
 emit_rust_clauses([], _).
 emit_rust_clauses([Cl | Rest], ForeignPreds) :-
-    format("    if (|vm: &mut WamState| -> bool {~n"),
+    rust_lo_vm(VmT),
+    format("    if (|vm: &mut ~w| -> bool {~n", [VmT]),
     emit_instrs(Cl, "        ", ForeignPreds),
     format("    })(vm) { vm.lo_scope_close(_t4); return true; }~n"),
     rust_lo_scope_after_failure(Rest, '_t4', "    "),
@@ -974,6 +1012,11 @@ rust_arg_regs(N0, Regs) :-
     ;   Regs = []
     ).
 
+emit_one(Instr, I, ForeignPreds) :-
+    rust_lo_cells,
+    Instr \= ite(_, _, _),
+    !,
+    emit_one_cells(Instr, I, ForeignPreds).
 emit_one(call(PredStr, NStr), I, ForeignPreds) :-
     member(PredStr, ForeignPreds), !,
     format("~w// call ~w via foreign kernel~n", [I, PredStr]),
@@ -1008,7 +1051,8 @@ emit_one(ite(Cond, Then, Else), I, ForeignPreds) :- !,
     % section 6.6, section 8): closed when it succeeds, rewound and closed
     % (today's lowered_ite_rollback) before the else branch.
     format("~wlet _ite_s~w = vm.lo_ite_open();~n", [I, N]),
-    format("~wlet _ite_cond~w = (|vm: &mut WamState| -> bool {~n", [I, N]),
+    rust_lo_vm(VmT),
+    format("~wlet _ite_cond~w = (|vm: &mut ~w| -> bool {~n", [I, N, VmT]),
     emit_instrs(Cond, I2, ForeignPreds),
     format("~w    true~n", [I]),
     format("~w})(vm);~n", [I]),
@@ -1021,6 +1065,101 @@ emit_one(ite(Cond, Then, Else), I, ForeignPreds) :- !,
     format("~w}~n", [I]).
 emit_one(Instr, I, _) :-
     emit_one(Instr, I).
+
+% ---------------------------------------------------------------------
+% R5: the cell twin's instructions.
+% ---------------------------------------------------------------------
+%
+%  Every instruction of a cell twin runs through the heap-cell machine's own
+%  step arm (`CellWam::lo_exec`), with the instruction and its pre-encoded
+%  constant (`lo_prep`: an atom or small integer as an immediate cell, other
+%  constants imported at use, a functor id, the frame size of `allocate`)
+%  built once per call site in a `static`. The instruction literal is the
+%  shared table's own (`wam_line_to_rust_instr/4`), so the twin runs exactly
+%  the interpreter's semantics for it. `call`/`execute` run the callee
+%  nested under a backtrack floor (`lo_call`/`lo_execute`), as the `Value`
+%  twin does; a foreign-kernel call is a `CallForeign` step.
+
+emit_one_cells(proceed, I, _) :- !,
+    format("~wreturn true;~n", [I]).
+emit_one_cells(fail, I, _) :- !,
+    format("~wreturn false;~n", [I]).
+emit_one_cells(try_me_else(_), _, _) :- !.
+emit_one_cells(trust_me, _, _) :- !.
+emit_one_cells(cut_ite, _, _) :- !.
+emit_one_cells(cut(_), _, _) :- !.
+emit_one_cells(get_level(_), _, _) :- !.
+emit_one_cells(jump(_), _, _) :- !.
+emit_one_cells(call(PredStr, NStr), I, ForeignPreds) :-
+    member(PredStr, ForeignPreds), !,
+    format("~w// call ~w via foreign kernel~n", [I, PredStr]),
+    rust_lo_cell_step(call_foreign(PredStr, NStr), I, false).
+emit_one_cells(execute(PredStr), I, ForeignPreds) :-
+    member(PredStr, ForeignPreds),
+    sub_atom(PredStr, _, 1, ArityLen, '/'),
+    sub_atom(PredStr, _, ArityLen, 0, ArityAtom),
+    atom_number(ArityAtom, Arity), !,
+    format("~w// execute ~w via foreign kernel~n", [I, PredStr]),
+    format(string(NStr), "~w", [Arity]),
+    rust_lo_cell_step(call_foreign(PredStr, NStr), I, true).
+emit_one_cells(call(PredStr, _), I, _) :- !,
+    escape_rust_string(PredStr, EPred),
+    format("~w// call ~w~n", [I, PredStr]),
+    format("~wif !vm.lo_call(\"~w\") { return false; }~n", [I, EPred]).
+emit_one_cells(execute(PredStr), I, _) :- !,
+    escape_rust_string(PredStr, EPred),
+    format("~w// execute ~w (tail call)~n", [I, PredStr]),
+    format("~wreturn vm.lo_execute(\"~w\");~n", [I, EPred]).
+emit_one_cells(Instr, I, _) :-
+    rust_lo_cell_step(Instr, I, false).
+
+%% rust_lo_cell_step(+Instr, +Indent, +Tail)
+%  One instruction as a cached `lo_exec` step (`Tail`: its result is the
+%  function's).
+rust_lo_cell_step(Instr, I, Tail) :-
+    rust_lo_instr_parts(Instr, Parts),
+    (   wam_line_to_rust_instr(Parts, lowered/0, [], Expr)
+    ->  true
+    ;   throw(error(rust_lowered_cells_unsupported(Instr), context(rust_lo_cell_step/3, _)))
+    ),
+    nb_getval(rust_lo_frame, Frame),
+    format("~w// ~w~n", [I, Instr]),
+    format("~w{~n", [I]),
+    format("~w    static LO: std::sync::OnceLock<(Instruction, crate::state::cell_wam::PcInfo)> = std::sync::OnceLock::new();~n", [I]),
+    format("~w    let (__i, __p) = LO.get_or_init(|| crate::state::cell_wam::lo_prep(~w, ~w));~n", [I, Expr, Frame]),
+    (   Tail == true
+    ->  format("~w    return vm.lo_exec(__i, __p);~n", [I])
+    ;   format("~w    if !vm.lo_exec(__i, __p) { return false; }~n", [I])
+    ),
+    format("~w}~n", [I]).
+
+%% rust_lo_instr_parts(+Instr, -Parts): the WAM text parts of a parsed
+%  instruction (the tokens wam_line_to_rust_instr/4 reads).
+rust_lo_instr_parts(get_nil(Ai), ["get_constant", "[]", AiS]) :- !,
+    rust_lo_text(Ai, AiS).
+rust_lo_instr_parts(get_integer(N, Ai), ["get_constant", NS, AiS]) :- !,
+    rust_lo_text(N, NS), rust_lo_text(Ai, AiS).
+rust_lo_instr_parts(Instr, [NameS|ArgsS]) :-
+    Instr =.. [Name|Args],
+    atom_string(Name, NameS),
+    maplist(rust_lo_text, Args, ArgsS).
+
+rust_lo_text(X, S) :- ( string(X) -> S = X ; format(string(S), "~w", [X]) ).
+
+%% rust_lo_frame_size(+Instrs, -N): the largest Y register a lowered
+%  function's instructions name (its `allocate` frame size on cells).
+rust_lo_frame_size(Instrs, N) :-
+    findall(K, ( rust_lo_flat_member(I, Instrs), I =.. [_|Args],
+                 member(A, Args), rust_lo_text(A, S),
+                 string_concat("Y", D, S), number_string(K, D), integer(K) ), Ks),
+    max_list([0|Ks], N).
+
+rust_lo_flat_member(I, Instrs) :-
+    member(X, Instrs),
+    (   X = ite(C, T, E)
+    ->  ( rust_lo_flat_member(I, C) ; rust_lo_flat_member(I, T) ; rust_lo_flat_member(I, E) )
+    ;   I = X
+    ).
 
 foreign_key_string(Key, String) :-
     (   string(Key)

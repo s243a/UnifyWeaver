@@ -23,6 +23,7 @@
     detect_kernels/2,                    % +Predicates, -DetectedKernels
     generate_setup_foreign_predicates_rust/2, % +DetectedKernels, -RustCode
     escape_rust_string/2,
+    wam_line_to_rust_instr/4,            % +Parts, +PI, +Options, -RustExpr (R5: lowered cell twins)
     resolve_lmdb_crate/2,                % +Spec, -Crate  (lmdb_zero|heed|auto -> concrete)
     rust_fact_table_classify/3,          % +Module:Pred/Arity, +Options, -fact_info(Arity,Rows)
     emit_fact_table_rust/4               % +Pred/Arity, +fact_info, +Options, -RustCode
@@ -10097,7 +10098,8 @@ write_rust_cell_core_files(SrcDir, Date, IncludeRuntime) :-
                          cell_builtins-'cell_builtins.rs',
                          cell_builtins_tests-'cell_builtins_tests.rs',
                          cell_regions-'cell_regions.rs',
-                         cell_regions_tests-'cell_regions_tests.rs'], Files)
+                         cell_regions_tests-'cell_regions_tests.rs',
+                         cell_lowered-'cell_lowered.rs'], Files)
     ;   Files = Files0
     ),
     forall(member(Base-Out, Files),
@@ -10493,6 +10495,10 @@ rust_lowered_dispatch_fn(Classified, Options, Code) :-
     exclude(rust_genrec_claims(GenrecKeys), Eligible, EligibleFinal),
     append([RegionArms, GenrecArms], AllPreArms),
     maplist(rust_lowered_dispatch_arm, EligibleFinal, Arms0),
+    % R5: the same lowered functions' cell twins, for the heap-cell machine
+    % (the regions run natively there by `lowered_region`).
+    maplist(rust_lowered_dispatch_arm_cells, EligibleFinal, CellArms),
+    atomic_list_concat(CellArms, '\n', CellArmsStr),
     append(AllPreArms, Arms0, Arms),
     atomic_list_concat(Arms, '\n', ArmsStr),
     length(Arms, NEligible),
@@ -10541,7 +10547,19 @@ pub fn lowered_region(pred: &str) -> u8 {
 ~w
         _ => 0,
     }
-}', [NEligible, ArmsStr, KeyArmsStr, RegionIdArmsStr]).
+}
+
+/// R5: `lowered_call` on the heap-cell machine for the lowered functions
+/// (not the regions): each runs as its cell twin under
+/// `CellWam::lowered_dispatch_cells`, the runtime half of the same
+/// first-solution contract.
+#[allow(unused_variables)]
+pub fn lowered_call_cells(cw: &mut crate::state::cell_wam::CellWam, pred: &str, cont_pc: usize) -> Option<bool> {
+    match pred {
+~w
+        _ => None,
+    }
+}', [NEligible, ArmsStr, KeyArmsStr, RegionIdArmsStr, CellArmsStr]).
 
 %% rust_lowered_arm_region(+Arm, -RegionArm)
 %  R5: `        "name/N" => vm.region_<r>_dispatch(cont_pc),` as
@@ -10836,6 +10854,22 @@ rust_lowered_dispatch_arm(lo_cand(Key0, FName, _, Guards, _), Arm) :-
 '        "~w" => {
             let __hit = matches!(vm.match_reg_atom_str("A1"), ~w);
             if __hit { vm.lowered_dispatch(~w, cont_pc) } else { None }
+        }', [Key, LitStr, FName]).
+
+%% rust_lowered_dispatch_arm_cells(+Cand, -Arm)
+%  R5: rust_lowered_dispatch_arm/2 for the cell twin.
+rust_lowered_dispatch_arm_cells(lo_cand(Key0, FName, _, [], _), Arm) :- !,
+    escape_rust_string(Key0, Key),
+    format(string(Arm),
+'        "~w" => cw.lowered_dispatch_cells(~w_cells, cont_pc),', [Key, FName]).
+rust_lowered_dispatch_arm_cells(lo_cand(Key0, FName, _, Guards, _), Arm) :-
+    escape_rust_string(Key0, Key),
+    maplist(rust_lowered_guard_literal, Guards, Lits),
+    atomic_list_concat(Lits, ' | ', LitStr),
+    format(string(Arm),
+'        "~w" => {
+            let __hit = matches!(cw.match_reg_atom_str("A1"), ~w);
+            if __hit { cw.lowered_dispatch_cells(~w_cells, cont_pc) } else { None }
         }', [Key, LitStr, FName]).
 
 rust_lowered_guard_literal(Atom, Lit) :-
