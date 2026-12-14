@@ -522,6 +522,15 @@ exponentiating. Never average matrices or rotated outputs.
     angles near π, where the principal log jumps.
   - In the synthetic run, smoothing at the identity was the weakest
     variant at 400 and 3,000 queries.
+- **Check that the logs are blendable first.**
+  - Every `W_j W_baseᵀ` must have determinant +1. A reflection
+    (determinant −1) has no real matrix log, and maps of different signs
+    can't be blended inside the rotation group, so fit them with
+    compatible signs (as #4458's sign control does) or keep them apart.
+  - Before blending, check that exponentiating each log reconstructs its
+    map: `|expm(S_j) − W_j W_baseᵀ|` should be at rounding level. This
+    matters most near a half-turn, where an angle close to π makes the
+    principal log ill-conditioned and the round trip can silently fail.
 - **Averaging matrix entries leaves the rotation group.**
   `minimal_transform.py`'s FFT and kernel smoothing average raw entries.
   The results had `max |WᵀW − I|` up to 0.66, against 3e-14 for the
@@ -540,9 +549,13 @@ exponentiating. Never average matrices or rotated outputs.
     rotations can end up farther apart.
   - A boundary test measured this: step a query ±1e-4 across a routing
     boundary.
-    - Hard routing jumped by up to 1.41 between unit vectors.
+    - Hard routing jumped by up to 1.46 between unit vectors.
     - Soft generator routing, at the low router temperatures validation
-      picked, stretched the step by up to about 45×.
+      picked, stretched the step by up to 138× at 3,000 queries (147×
+      for the output blend). That is #4458's recomputed figure, with each
+      boundary verified to change the winning centroid; the first run
+      reported about 45× because validation picked a higher temperature
+      in more fits, and the stretch grows as 1/T.
   - This qualifies "Where smoothing should happen" above. The routing
     layer is still the right place, but interpolating between clusters
     is not distance-preserving across their boundary.
@@ -592,6 +605,11 @@ There are four ways to get a narrower vector before fitting a rotation:
     the task's dot products at every supported prefix (32, 64, 128).
   - That gives task-specific coordinates and cheap run-time width
     selection.
+- **Preserving dot products is a fitting objective, not a result.** A
+  basis that keeps the desired dots well on the fitting data is not, by
+  that alone, evidence of better held-out ranking or of faster
+  inference. Both have to be measured, as Track G's end-to-end run below
+  shows for speed.
 - **When the cost is paid:**
   - All of these fits happen at compile time, so even the dot-product
     fit's cost is acceptable.
@@ -633,6 +651,11 @@ There are four ways to get a narrower vector before fitting a rotation:
 
     Building S1's features costs about as much as the dot products, so
     reducing saves little per query, before the rerank is added.
+  - **End to end** (auto-search-grammar #51: the rank-128 shortlist of 10
+    plus the exact rerank by full S1, measured separately as a median per
+    query): the shortlist kept 913 of 916 S1 winners but took **1.64 ms
+    against 1.49 ms** for full S1. Here the reduced path was slower, not
+    faster.
 - **Proposed measurement:**
   - On Nomic, compare plain truncation, truncation plus a fitted prefix
     rotation, PCA and the dot-product fit.
