@@ -3640,7 +3640,15 @@ def _run_aggregate_body(code: list, labels: dict, body_start: int, end_pc: int,
     while sub_ip < code_len and iterations < MAX_SOLUTIONS:
         if sub_ip == end_pc:
             # Hit end_aggregate: collect value and backtrack for more
-            val = deref(get_reg(sub, value_reg), sub)
+            # Snapshot the answer as findall/3 does: resolve every
+            # binding and give it fresh variables. Storing the live
+            # term kept the template's own variables, so separate
+            # answers came back sharing them (and any binding the
+            # last solution left untrailed leaked into earlier ones).
+            # Aliasing within one answer is kept: the map is keyed on
+            # each variable's cell.
+            val = _copy_term_between_states(get_reg(sub, value_reg),
+                                            sub, sub, {})
             collected.append(val)
             iterations += 1
             if not sub_fail():

@@ -165,14 +165,6 @@ ct_xfail(c, findall_share).
 ct_xfail(elixir, findall_share).
 % wat: findall_share_ok(ok) and findall_share_alias(ok) are both false.
 ct_xfail(wat, findall_share).
-% python: two different findall answers come back as the same variable.
-ct_xfail(python, findall_fresh).
-% javascript: two different findall answers come back as the same variable.
-ct_xfail(javascript, findall_fresh).
-% go: two different findall answers come back as the same variable.
-ct_xfail(go, findall_fresh).
-% rust: two different findall answers come back as the same variable.
-ct_xfail(rust, findall_fresh).
 % c: two different findall answers come back as the same variable.
 ct_xfail(c, findall_fresh).
 % scala: findall_share_distinct/1 answers false (expected true).
@@ -586,6 +578,26 @@ ct_xfail(elixir, nan_ident).
 ct_xfail(scala, nan_ident).
 % wat: cnan_ident(ok) is false (`X is nan, X == X`).
 ct_xfail(wat, nan_ident).
+
+% findall_functor: a findall over between/3 (3000 answers), then
+% functor(T, f, 8) bound to f(b,...); every saved answer must still be
+% unbound. Rust passes since its findall answers got their own "_FA"
+% names. The failures below are older gaps, the same on main:
+% python: findall over between/3 does not return its answers, and
+% `functor(T, f, 2), T = f(b, b)` fails.
+ct_xfail(python, findall_functor).
+% c, r, r_functions: findall_functor_apart(ok) answers false.
+ct_xfail(c, findall_functor).
+ct_xfail(r, findall_functor).
+ct_xfail(r_functions, findall_functor).
+% scala: findall_functor_apart(ok) answers false (seen in CI; Scala's
+% findall_fresh entry above is the same kind of gap).
+ct_xfail(scala, findall_functor).
+% elixir: crashes with {:unknown_builtin, "between/3", 3}. wat: TRAP.
+% A crash is not a wrong answer, so these are skips (lost coverage, not
+% passes) until those backends support between/3.
+ct_skip(elixir, findall_functor).
+ct_skip(wat, findall_functor).
 
 % ============================================================
 % Toolchain probes

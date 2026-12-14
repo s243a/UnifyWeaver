@@ -1238,6 +1238,56 @@ func (vm *WamState) freezeTerm(v Value) Value {
 	}
 }
 
+// findallCopy is freezeTerm with fresh variables: it resolves every
+// binding and replaces each unbound variable (an *Unbound or a
+// self-referencing heap cell) with a new one, mapping repeats within the
+// term to the same new variable. findall/3 stores answers this way, so
+// two answers never share a variable.
+func (vm *WamState) findallCopy(v Value, vars map[string]*Unbound) Value {
+	if v == nil {
+		return nil
+	}
+	v = vm.deref(v)
+	switch t := v.(type) {
+	case *Unbound:
+		key := fmt.Sprintf("u%d", t.Idx)
+		if existing, ok := vars[key]; ok {
+			return existing
+		}
+		fresh := &Unbound{Name: fmt.Sprintf("_F%d", len(vars)), Idx: vm.allocVarId()}
+		vars[key] = fresh
+		return fresh
+	case *Ref:
+		key := fmt.Sprintf("r%d", t.Addr)
+		if existing, ok := vars[key]; ok {
+			return existing
+		}
+		fresh := &Unbound{Name: fmt.Sprintf("_F%d", len(vars)), Idx: vm.allocVarId()}
+		vars[key] = fresh
+		return fresh
+	case *Structure:
+		args := make([]Value, len(t.Args))
+		for i, a := range t.Args {
+			args[i] = vm.findallCopy(a, vars)
+		}
+		return &Structure{Functor: t.Functor, Arity: t.Arity, Args: args}
+	case *Compound:
+		args := make([]Value, len(t.Args))
+		for i, a := range t.Args {
+			args[i] = vm.findallCopy(a, vars)
+		}
+		return &Compound{Functor: t.Functor, Args: args}
+	case *List:
+		elems := make([]Value, len(t.Elements))
+		for i, a := range t.Elements {
+			elems[i] = vm.findallCopy(a, vars)
+		}
+		return listFromItems(elems)
+	default:
+		return v
+	}
+}
+
 func (vm *WamState) ForkAtChoicePoint() *WamState {
 	if len(vm.ChoicePoints) == 0 {
 		return nil
