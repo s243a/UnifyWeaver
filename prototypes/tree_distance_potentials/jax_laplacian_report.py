@@ -38,8 +38,8 @@ def check(r):
 
 def main():
     rows = load(sys.argv[1:])
-    print("† Elapsed time only: at least one device stopped with a true residual more than")
-    print("10× above the requested tolerance, so the two times are not for the same answer.\n")
+    print("† Elapsed time only: at least one device stopped with a true residual above the")
+    print("requested tolerance, so the two times are not for the same answer.\n")
     keys = sorted(rows, key=lambda k: (k[0], ORDER[k[1]], k[2], k[4].startswith("lca"), k[4], k[3]))
     print("| dtype | Graph | N | k | Problem | CPU solve ms | GPU solve ms | GPU speedup "
           "| CPU residual | GPU residual | GPU col. error | GPU check | GPU upload ms | GPU compile ms |")
@@ -50,7 +50,7 @@ def main():
         ref = gpu or cpu
         lca = problem.startswith("lca")
         speed = f"{cpu['solve_ms'] / gpu['solve_ms']:.1f}×" if cpu and gpu else "—"
-        if cpu and gpu and not lca and max(cpu["residual"], gpu["residual"]) > 10 * ref["tol"]:
+        if cpu and gpu and not lca and max(cpu["residual"], gpu["residual"]) > ref["tol"]:
             speed += "†"  # elapsed time only: a device missed the requested residual
         res = lambda r: "—" if r is None or lca else f"{r['residual']:.1e}"
         print(f"| {dtype} | {LABEL[kind]} | {n:,} | {k} | {problem} | "

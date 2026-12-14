@@ -1,5 +1,5 @@
-† Elapsed time only: at least one device stopped with a true residual more than
-10× above the requested tolerance, so the two times are not for the same answer.
+† Elapsed time only: at least one device stopped with a true residual above the
+requested tolerance, so the two times are not for the same answer.
 
 | dtype | Graph | N | k | Problem | CPU solve ms | GPU solve ms | GPU speedup | CPU residual | GPU residual | GPU col. error | GPU check | GPU upload ms | GPU compile ms |
 |---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---|---:|---:|

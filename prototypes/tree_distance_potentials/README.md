@@ -95,33 +95,34 @@ runs, against 13.8 s per solve on the GPU. Selected rows; every row is in
 [`TABLE_float32.md`](results/TABLE_float32.md).
 
 **† Elapsed time only.** In these rows at least one device stopped with a
-true residual more than 10× above the requested 1e-5: on the 100,000-node
-tree both missed it by hundreds of times (3.4e-3 and 2.8e-3). The two times
-are therefore not for the same answer, and the speedup is not a
+true residual above the requested 1e-5: by up to 5.6× on the DAGs (5.6e-5
+and 4.5e-5 for the 16.4× row, 1.3e-5 on both for the 11.0× row) and by
+hundreds of times on the 100,000-node tree (3.4e-3 and 2.8e-3). The two
+times are therefore not for the same answer, and the speedup is not a
 time-to-solution comparison. "~5% two parents": about 5% of nodes get a
 second parent (5.0–5.3% measured on these graphs).
 
 | Graph | N | k | Problem | CPU ms | GPU ms | GPU speedup | CPU residual | GPU residual | GPU check |
 |---|---:|---:|---|---:|---:|---:|---:|---:|---|
-| random tree | 1,000 | 16 | grounded | 19.9 | 17.1 | 1.2× | 5.9e-05 | 5.2e-05 | hops ±5.5e-05 |
+| random tree | 1,000 | 16 | grounded | 19.9 | 17.1 | 1.2×† | 5.9e-05 | 5.2e-05 | hops ±5.5e-05 |
 | random tree | 10,000 | 128 | grounded | 7,675.8 | 541.3 | 14.2×† | 4.6e-04 | 4.4e-04 | hops ±1.7e-04 |
-| random tree | 10,000 | 128 | leaky g=1 | 162.8 | 10.8 | 15.0× | 9.9e-06 | 9.9e-06 | |
+| random tree | 10,000 | 128 | leaky g=1 | 162.8 | 10.8 | 15.0× | 9.9e-06 | 9.9e-06 |  |
 | random tree | 100,000 | 16 | grounded | 41,170.6 | 2,032.2 | 20.3×† | 3.4e-03 | 2.8e-03 | hops ±4.5e-04 |
-| random tree | 100,000 | 16 | leaky g=0.01 | 1,517.1 | 126.2 | 12.0× | 1.4e-05 | 1.2e-05 | |
-| random tree | 100,000 | 16 | leaky g=1 | 189.8 | 15.4 | 12.3× | 9.7e-06 | 9.7e-06 | |
+| random tree | 100,000 | 16 | leaky g=0.01 | 1,517.1 | 126.2 | 12.0×† | 1.4e-05 | 1.2e-05 |  |
+| random tree | 100,000 | 16 | leaky g=1 | 189.8 | 15.4 | 12.3× | 9.7e-06 | 9.7e-06 |  |
 | random tree | 1,000,000 | 16 | grounded | — | 70,669.4 | — | — | 1.1e-02 | hops ±6.4e-04 |
 | random tree | 1,000,000 | 16 | leaky g=1 | — | 152.3 | — | — | 8.2e-06 | |
-| DAG, ~5% two parents | 1,000 | 128 | grounded | 142.8 | 35.1 | 4.1× | 2.0e-05 | 1.9e-05 | pinv ±4.7e-05 |
-| DAG, ~5% two parents | 100,000 | 16 | grounded | 4,000.3 | 243.3 | 16.4× | 5.6e-05 | 4.5e-05 | |
+| DAG, ~5% two parents | 1,000 | 128 | grounded | 142.8 | 35.1 | 4.1×† | 2.0e-05 | 1.9e-05 | pinv ±4.7e-05 |
+| DAG, ~5% two parents | 100,000 | 16 | grounded | 4,000.3 | 243.3 | 16.4×† | 5.6e-05 | 4.5e-05 |  |
 | DAG, ~5% two parents | 100,000 | 128 | grounded | — | 1,693.0 | — | — | 4.7e-05 | |
-| DAG, ~5% two parents | 100,000 | 16 | leaky g=1 | 198.4 | 15.7 | 12.7× | 8.7e-06 | 8.7e-06 | |
-| DAG, 1–3 parents | 1,000 | 16 | grounded | 4.31 | 6.00 | 0.7× | 1.0e-05 | 1.0e-05 | pinv ±3.8e-06 |
-| DAG, 1–3 parents | 100,000 | 16 | grounded | 699.6 | 63.7 | 11.0× | 1.3e-05 | 1.3e-05 | |
+| DAG, ~5% two parents | 100,000 | 16 | leaky g=1 | 198.4 | 15.7 | 12.7× | 8.7e-06 | 8.7e-06 |  |
+| DAG, 1–3 parents | 1,000 | 16 | grounded | 4.31 | 6.00 | 0.7×† | 1.0e-05 | 1.0e-05 | pinv ±3.8e-06 |
+| DAG, 1–3 parents | 100,000 | 16 | grounded | 699.6 | 63.7 | 11.0×† | 1.3e-05 | 1.3e-05 |  |
 | DAG, 1–3 parents | 100,000 | 128 | grounded | — | 372.6 | — | — | 1.3e-05 | |
-| DAG, 1–3 parents | 100,000 | 16 | leaky g=1 | 246.4 | 33.9 | 7.3× | 9.4e-06 | 9.4e-06 | |
+| DAG, 1–3 parents | 100,000 | 16 | leaky g=1 | 246.4 | 33.9 | 7.3× | 9.4e-06 | 9.4e-06 |  |
 | chain | 1,000 | 1 | grounded | 5.56 | 171.7 | 0.03×† | 6.7e-04 | 6.3e-04 | hops ±2.4e-03 |
 | chain | 10,000 | 16 | grounded | 48,414.8 | 3,193.1 | 15.2×† | 3.9e+00 | 9.6e-01 | **hops ±4.9e+00** |
-| chain | 10,000 | 16 | leaky g=1 | 18.1 | 2.48 | 7.3× | 5.2e-06 | 5.2e-06 | |
+| chain | 10,000 | 16 | leaky g=1 | 18.1 | 2.48 | 7.3× | 5.2e-06 | 5.2e-06 |  |
 
 Upload took 0.6–359 ms on the GPU, growing with N × k. A cold compile took
 70–557 ms on the GPU and 38–251 ms on the CPU.
@@ -151,10 +152,11 @@ solve approximates. The table is padded root paths, N × (depth + 1) int32.
 ## What the numbers show
 
 - **The GPU pays off from about 10,000 nodes with 16+ sources.** Where both
-  devices met the requested residual (the leaky solves and the DAG grounded
-  solves), it is 4–16× faster than the same JAX program on CPU there. The
-  grounded random-tree speedups up to 20.3× are elapsed time only: both
-  devices missed the requested residual by tens to hundreds of times.
+  devices met the requested residual (13 configurations there: 12 leaky
+  solves and one DAG grounded solve), it is 4–15× faster than the same JAX
+  program on CPU. Every other speedup is elapsed time only, including the
+  DAG grounded 16.4× and 11.0× (residuals up to 5.6e-5) and the grounded
+  random-tree 20.3× (residuals hundreds of times over).
   Below that, and for a single source, per-iteration launch overhead
   dominates: a 1,000-node chain with one source is 31× slower on the GPU.
 - **Leaky solves are the cheap, well-behaved case.** `g = 1` meets the
