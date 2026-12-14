@@ -26,9 +26,10 @@ class FrozenEncoder:
     """One encoder under one contract, dtype and quantization."""
 
     def __init__(self, name, source_cfg, contract, dtype="fp32", quantization=None,
-                 device="cpu", texts_for_tiny=(), cache_dir=None):
+                 device="cpu", texts_for_tiny=(), cache_dir=None, encode_batch=64):
         import torch
         self.name = name
+        self.encode_batch = int(encode_batch)   # texts per forward pass (no gradient)
         self.contract = contract
         self.dtype = dtype
         self.quantization = quant_manifest(quantization)
@@ -55,9 +56,10 @@ class FrozenEncoder:
     def tokens(self, texts, role):
         return C.tokenize(self.contract, self.tokenizer, texts, role)
 
-    def pooled(self, table, rows=None, batch_size=64, capture_absmax=False):
+    def pooled(self, table, rows=None, batch_size=None, capture_absmax=False):
         """Raw pooled fp32 vectors (before centering/L2), no gradient."""
         import torch
+        batch_size = batch_size or self.encode_batch
         rows = np.arange(len(table.ids)) if rows is None else np.asarray(rows)
         out, absmax, nonfinite = [], None, None
         with torch.no_grad():
@@ -97,7 +99,7 @@ class FrozenEncoder:
         return C.normalize(self.contract, torch.as_tensor(raw), center).numpy()
 
     # -- tables ------------------------------------------------------------
-    def table(self, ids, texts, role, dataset, batch_size=64):
+    def table(self, ids, texts, role, dataset, batch_size=None):
         """`dataset`: {'sha256': fixture hash, 'visibility': ...} of the
         dataset the texts come from; written to the manifest so a public
         run can check every table came from the same public dataset."""

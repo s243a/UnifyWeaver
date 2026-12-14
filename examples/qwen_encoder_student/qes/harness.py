@@ -44,7 +44,8 @@ def build_encoder(name, enc_cfg, fx, dtype, device, quantization=None, contract_
     with timer("load"):
         enc = FrozenEncoder(name, enc_cfg["source"], Contract(**c), dtype=dtype,
                             quantization=quantization, device=device,
-                            texts_for_tiny=all_texts(fx), cache_dir=cache_dir)
+                            texts_for_tiny=all_texts(fx), cache_dir=cache_dir,
+                            encode_batch=enc_cfg.get("encode_batch", 64))
     with timer("encode"):
         fit_centering(enc, fx)
     return enc

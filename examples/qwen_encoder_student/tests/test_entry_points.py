@@ -229,3 +229,30 @@ class LocalFp16CheckTests(unittest.TestCase):
         self.assertTrue(is_pinned(good))
         for k, v in (("revision", "main"), ("revision", "PIN_ME"), ("sha256", None), ("tokenizer_sha256", "PIN_ME")):
             self.assertFalse(is_pinned(dict(good, **{k: v})), (k, v))
+
+
+@unittest.skipUnless(HAVE_TORCH, TORCH_SKIP)
+class PoolerCompareTests(unittest.TestCase):
+    def test_tiny_pooler_comparison(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = subprocess.run([sys.executable, str(HERE / "pooler_compare.py"), "--config",
+                                str(HERE / "configs/pooler_compare_cpu_tiny.yaml"),
+                                "--output-dir", tmp], capture_output=True, text=True, cwd=HERE)
+            self.assertEqual(p.returncode, 0, p.stderr[-3000:])
+            out = Path(tmp) / "synthetic" / "phasepooling"
+            res = load(out / "result.json")
+            pools = res["poolers"]
+            self.assertEqual(sorted(pools), ["last_token", "mean", "position_weighted"])
+            # only pooling differs between the contracts
+            for k, v in pools.items():
+                self.assertEqual(v["contract"]["pooling"], k)
+                rest = {a: b for a, b in v["contract"].items() if a != "pooling"}
+                self.assertEqual(rest, {a: b for a, b in pools["last_token"]["contract"].items()
+                                        if a != "pooling"})
+            # centering refit per pooler: different contract hashes
+            self.assertEqual(len({v["contract_hash"] for v in pools.values()}), 3)
+            self.assertEqual(res["chosen_on_validation"],
+                             min(pools, key=lambda k: pools[k]["validation_kl"]))
+            self.assertNotIn("heldout_kl", json.dumps(res))
+            self.assertEqual(sorted(k for k in load(out / "heldout_locked.json") if k != "note"),
+                             sorted(pools))

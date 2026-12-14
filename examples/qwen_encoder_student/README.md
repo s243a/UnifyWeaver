@@ -149,6 +149,28 @@ this run.
 configs/local_fp16_check_cpu_tiny.yaml --device cpu` runs the same
 code on tiny random models.
 
+## Fixed-pooler comparison (frozen Qwen)
+
+Separate from phase 1, so phase 1's trial budget is unchanged (#4485's
+pooling addendum, after dot's review). `pooler_compare.py` runs frozen
+Qwen once per pooler: `last_token`, `mean` and `position_weighted`.
+Real token `i` of `n` gets weight `i / (1 + ... + n)`, and padding is
+masked.
+
+- Layer, final norm, end-of-text rule, padding, token limit, template
+  and student training are held fixed. Only `pooling` changes.
+- Centering is refit on training texts for each pooler.
+- The pick is by validation KL. Held-out KL goes to
+  `heldout_locked.json` and is not used.
+- `encode_batch: 8` × `max_tokens: 64` caps each forward pass at 512
+  tokens. Qwen is frozen, so there is no backward pass and no
+  checkpointing.
+
+```bash
+python pooler_compare.py --config configs/pooler_compare_local.yaml   # GPU, synthetic, pinned weights
+python pooler_compare.py --config configs/pooler_compare_cpu_tiny.yaml  # code paths only
+```
+
 ## Data, privacy and Colab
 
 **The default is synthetic data**, generated in-process from a seed.
