@@ -7,7 +7,7 @@ import json
 import sys
 from collections import defaultdict
 
-LABEL = {"tree": "random tree", "dag10": "DAG, 10% two parents", "dag13": "DAG, 1–3 parents"}
+LABEL = {"tree": "random tree", "dag10": "DAG, ~5% two parents", "dag13": "DAG, 1–3 parents"}
 ORDER = {"tree": 0, "dag10": 1, "dag13": 2}
 
 

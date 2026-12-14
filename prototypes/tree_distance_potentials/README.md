@@ -230,15 +230,18 @@ above. Every row is in [`TABLE_lookup.md`](results/TABLE_lookup.md) and
 | random tree | lca table (exact) | — | host build 92 ms + upload 1.1 ms | host build 79 ms + upload 0.7 ms | — | 13.6 MB | exact |
 | random tree | potentials | 64 | 6.9 s | not run | 1.3e-05 | 25.6 MB | 0.120 / 0.343 / 0.940 |
 | random tree | potentials | 256 | 31.3 s | not run | 1.4e-05 | 102 MB | 0.056 / 0.164 / 0.383 |
-| DAG, 10% two parents | potentials | 64 | 1.0 s | 20.8 s | 1.0e-05 | 25.6 MB | 0.112 / 0.329 / 0.813 |
-| DAG, 10% two parents | potentials | 256 | 3.3 s | 110.8 s | 1.0e-05 | 102 MB | 0.057 / 0.162 / 0.366 |
+| DAG, ~5% two parents | potentials | 64 | 1.0 s | 20.8 s | 1.0e-05 | 25.6 MB | 0.112 / 0.329 / 0.813 |
+| DAG, ~5% two parents | potentials | 256 | 3.3 s | 110.8 s | 1.0e-05 | 102 MB | 0.057 / 0.162 / 0.366 |
 | DAG, 1–3 parents | potentials | 64 | 0.42 s | 5.5 s | 1.0e-05 | 25.6 MB | 0.108 / 0.315 / 0.970 |
 | DAG, 1–3 parents | potentials | 256 | 1.1 s | 25.4 s | 1.0e-05 | 102 MB | 0.054 / 0.159 / 0.402 |
 
 Solve times exclude host preparation (0.06–2.4 s), upload (0.04–1.3 s) and
-compile (0.19–0.65 s), which are in the full table. Error is relative to exact values
-and identical on both devices, since they use the same `Z`. It follows the
-`√(2/k)` law from #4471: about 12% median at k = 64 and 5.5% at k = 256.
+compile (0.19–0.65 s), which are in the full table. Error is relative to exact
+values. The tree sweep reused the GPU's `Z` on the CPU, so its errors are one
+measurement. The DAG sweeps solved `Z` separately on each device, from the
+same random projection, and their errors agree to the digits shown. It
+follows the `√(2/k)` law from #4471: about 12% median at k = 64 and 5.5% at
+k = 256.
 
 ### Lookups, one synchronised call each
 
@@ -272,13 +275,16 @@ puts a floor of about 1.4 ms under every GPU block call in the main table:
 | random tree | potentials | 64 | 0.128 ms (7.8e9/s) | 2.17 ms (7.7e9/s) | 0.99 ms (1.0e9/s) | 13.3 ms (1.3e9/s) |
 | random tree | potentials | 256 | 0.238 ms (4.2e9/s) | 2.67 ms (6.3e9/s) | 1.38 ms (7.2e8/s) | 24.2 ms (6.9e8/s) |
 | random tree | lca table (exact) | — | 1.10 ms (9.1e8/s) | 13.1 ms (1.3e9/s) | 10.8 ms (9.3e7/s) | 267 ms (6.3e7/s) |
-| DAG, 10% two parents | potentials | 64 | 0.124 ms (8.1e9/s) | 1.21 ms (1.4e10/s) | 0.77 ms (1.3e9/s) | 10.4 ms (1.6e9/s) |
+| DAG, ~5% two parents | potentials | 64 | 0.124 ms (8.1e9/s) | 1.21 ms (1.4e10/s) | 0.77 ms (1.3e9/s) | 10.4 ms (1.6e9/s) |
 | DAG, 1–3 parents | potentials | 256 | 0.236 ms (4.2e9/s) | 3.13 ms (5.4e9/s) | 1.30 ms (7.7e8/s) | 21.6 ms (7.8e8/s) |
 
 ### What the split shows
 
-- **Many-to-many blocks favour the potentials.** On the GPU a 4,096² block
-  takes 2.2–2.7 ms from `Z` against 13.1 ms through the exact table, 5–6× faster.
+- **Repeated many-to-many blocks favour the potentials.** On the GPU a
+  4,096² block takes 2.2–2.7 ms from `Z` against 13.1 ms through the exact
+  table, 5–6× faster. That ratio is for repeated 4,096 × 4,096 blocks only:
+  it does not apply to random pairs (next point) or to training, which was
+  not measured here.
   At 1,000² it is 0.13–0.24 ms against 1.1 ms. On the CPU the gap is about
   8–20×. A block is one dense matrix product, while the exact method compares
   depth-aligned paths pair by pair.
@@ -288,9 +294,11 @@ puts a floor of about 1.4 ms under every GPU block call in the main table:
 - **The precompute is where the cost moved.** The exact table builds in under
   0.1 s and takes 13.6 MB. Potentials take 6.9–31 s on the GPU for a 100,000-node
   tree, and 0.4–3.3 s for the DAGs, which are better conditioned. They take
-  25.6–102 MB. On a tree, at 4,096² blocks, the potentials repay the extra
-  precompute after roughly 600 blocks at k = 64 (about 10¹⁰ pairs), and they
-  are still approximate there.
+  25.6–102 MB. Counting the whole setup (host preparation, upload, compile,
+  solve and Z upload: 7.57 s at k = 64 and 34.9 s at k = 256, against 0.09 s
+  for the table), on a 100,000-node tree the potentials break even after
+  about **683** back-to-back 4,096² blocks at k = 64 (1.15 × 10¹⁰ pairs) and
+  **3,331** at k = 256 (5.59 × 10¹⁰ pairs). They are still approximate there.
 - **The potentials stay approximate.** Error medians are 11–12% at k = 64 and
   5.4–5.7% at k = 256, with worst pairs off by 37–97%. On trees the exact table
   is both cheaper to build and exact, so the potentials only pay for very
