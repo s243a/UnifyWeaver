@@ -545,34 +545,114 @@ per head). It was dropped in favour of free training. It remains the
 form to return to if values drift too far, because the angle measures
 the drift directly.
 
-### Option to decide: the Gram penalty on keys as well
+### The Gram penalty on keys: margin form
 
-The keys now train freely too, so two heads could drift onto the same
-cluster. The penalty above is on the chosen values. It can also be put
-on the keys. Not settled.
+**Decided.** The keys get a Gram penalty too, in a margin form: a pair
+of keys is penalized only where its cosine exceeds a threshold of about
+0.9.
+
+- **Why it is needed.** This is a shallow top-k attention network that
+  extends frozen embeddings. The keys train freely, and with so few
+  layers nothing later in the model can separate two heads that have
+  drifted onto the same cluster.
+- **Why a margin.** Centroids of real clusters are not orthogonal, and
+  should not be: neighbouring clusters have similar centroids. A
+  penalty on every squared cosine pushes all heads toward right angles.
+  At most `D` vectors can be mutually orthogonal, so with more heads
+  than dimensions it cannot reach zero, and it works against the layout
+  of the data. The margin form says only "no two heads on the same
+  cluster".
+
+```prolog
+% gram_margin(Vectors, Threshold, X): sum over pairs of
+% max(0, cosine - Threshold)^2.
+student_term(Ps, Q, key_overlap, X) :-
+    q_vec(Q, Fq),
+    param_top_k(Ps, attn_key, Fq, 8, Slots),
+    param_rows(Ps, attn_key, Slots, Keys),
+    gram_margin(Keys, 0.9, X).
+```
+
+The threshold is a constant in the rule, so it is covered by the spec
+hash. `gram_margin/3` is a new goal next to `gram_offdiag/2`. Whether
+the penalty on the values also takes the margin form is not decided.
+
+**Still open: which pairs.** The rule above covers the `k` keys chosen
+for each query. The other choice is all heads.
 
 | Where | Pairs per step | How it is declared |
 | --- | --- | --- |
-| The `k` keys chosen for each query | `k²` per query | another `student_term/4` rule, as for values |
+| The `k` keys chosen for each query | `k²` per query | a `student_term/4` rule, as above |
 | All heads | `M²` for `M` heads, once per step | a table-level term in `objective/1`, like `l2/2` |
 
 - **Chosen keys only** is cheap and targets the pairs that matter:
   heads selected together are the ones closest to the same query.
 - **All heads** also separates heads that are never selected together,
   but it is the only place `M²` appears.
-- **Centroids of real clusters are not orthogonal, and should not be.**
-  Neighbouring clusters have similar centroids. A penalty on every
-  squared cosine pushes all heads toward right angles, and at most `D`
-  vectors can be mutually orthogonal, so with more heads than
-  dimensions it cannot reach zero. It then works against the layout of
-  the data.
-- **A margin form addresses that:** penalize a pair only where its
-  cosine exceeds a threshold, for example 0.9. That says "no two heads
-  on the same cluster" and leaves ordinary neighbours alone. The same
-  choice applies to the penalty on values.
-- The penalty weight needs care for the same reason: at step 0 the
-  penalty is already large, so a heavy weight would move the heads off
-  their centroids before the teacher has any say.
+
+## After the mixing layer: the training objective
+
+The steps after the mixing layer (C and D) change what the student
+reads. None of them changes what it is trained toward. This section
+lists the options for that. **They are options, not decisions.**
+
+### What every step uses today
+
+From `filing_spec.pl` and the
+[model spec](DECLARATIVE_TRAINED_MODELS_PROPOSAL.md), section 4:
+
+- The teacher's score for a candidate folder is minus its tree distance
+  in hops to the true folder.
+- The loss is the KL between the softmax of the teacher's scores and
+  the softmax of the student's, over all candidate folders, plus L2 on
+  the scalar weights.
+- **The LCA is already in this target.** On a tree,
+  `hops(a, b) = depth(a) + depth(b) − 2 · depth(LCA(a, b))`. Training on
+  hops is training on the LCA distance.
+
+### Options
+
+| Option | What changes in the Prolog | Source |
+| --- | --- | --- |
+| Another graph distance as the teacher | Only the body of `teacher_logit/3`. No new predicate: the teacher runs offline and may call anything. | [Expected-distance proposal](EXPECTED_TREE_DISTANCE_PROPOSAL.md), "3. The distance is pluggable" |
+| Expected hops as the loss | A second form of `objective/1`, and a cost predicate such as `teacher_cost(Q, C, D)`. `dm_objective/4` accepts exactly one form today. | Expected-distance proposal, "Training signal"; model spec, "Two objectives that are easy to confuse" |
+| A second output for an auxiliary target | A second student output and its target, for example `student_output(Ps, Q, C, Name, X)` and `teacher_target(Q, C, Name, Y)`, with a term in `objective/1`. | Not in an existing doc |
+| Distances as inputs to the score | A goal that reads the student's own first-pass probabilities over the whole candidate list. `student_logit/4` scores one candidate at a time and cannot express that today. | Expected-distance proposal, "8. Combining experts with fuzzy logic" (marked there as an idea) |
+
+Notes on each:
+
+- **Another distance.** Effective (Laplacian) resistance is the one
+  discussed. On a tree it equals the hop distance, so it gives the same
+  teacher. It differs only once folders have more than one parent,
+  where it is lower than the up-then-down distance. That is worked out
+  in `TREE_DISTANCE_POTENTIALS.md` on draft
+  [#4471](https://github.com/s243a/UnifyWeaver/pull/4471), which is not
+  on `main`.
+- **Expected hops**, `Σ p(C) · hops(C, G)`. It is linear in the
+  student's probabilities, so it is smallest when all mass is on one
+  folder. Both source docs warn that it rewards confidence and does not
+  calibrate, and suggest mixing it with cross-entropy and keeping a
+  cross-entropy-only arm as the baseline.
+- **An auxiliary target such as LCA depth.** Hops add together two
+  things: how deep the shared ancestor is, and how deep the true folder
+  is. Predicting the LCA depth for each candidate asks for the first
+  one separately. It needs a second set of weights reading the same
+  query vector, and a loss for a number (squared error) alongside the
+  KL.
+- **Distances as inputs.** The student cannot see the true folder, so a
+  distance to it can never be an input. A distance feature must be
+  measured to folders the student can see. The source's `near_tree`
+  does this: the expected distance from a candidate to the folders the
+  student already rates highly, `E(C) = Σ_j p_j · hops(C, j)`. Next to
+  it the source lists `near_embed`, "a fitted logistic of the cosine",
+  and `likely`, "the softmax or a per-folder logistic model".
+  - It makes scoring two passes: scores, then probabilities, then the
+    feature, then the final score.
+  - It needs a distance between every pair of candidates. With all
+    folders as candidates that is an `N × N` table, which ties it to
+    the open question about shortlists.
+  - Whether the gradient flows back through the first-pass
+    probabilities has to be stated in the spec.
 
 ## What SWI can still check
 
@@ -634,6 +714,10 @@ and the demo's synthetic 8-dimensional vectors in place of an encoder:
   above 0.8. So on this synthetic 8-dimensional fixture the centroids
   start far from orthogonal. Whether real MiniLM centroids do is not
   known.
+- The margin penalty at threshold 0.9 on the same starting point: 4 of
+  the 105 pairs were above the threshold, and the chosen-keys form was
+  nonzero for 12 of the 24 queries. So on this fixture the penalty is
+  small but active from step 0.
 - The rejected fixed-anchor form was evaluated with keys at the centroids, which is
   the learned keys' starting point, `k = 4` and a fixed non-random
   direction per slot. Nothing was trained, so keys that have moved away
@@ -644,8 +728,9 @@ and the demo's synthetic 8-dimensional vectors in place of an encoder:
   zero was nonzero for all 15 slots.
 
 Not verified: no embedding model was loaded, no tokenizer was run, no
-code was generated and nothing ran on a GPU. The harness is not part of
-this PR.
+code was generated and nothing ran on a GPU. None of the objective
+options in "After the mixing layer" was parsed or run. The harness is
+not part of this PR.
 
 ## Order of work
 
@@ -672,8 +757,11 @@ Items 2 onward depend on the loop in #4474 and on the GPU stack landing.
 
 ## Open questions
 
-- **Gram penalty on the keys.** Apply it at all? If so, to the chosen
-  keys or to all heads, and as a plain squared cosine or with a margin?
+- **Gram penalty on the keys.** Margin form is decided. Still open: the
+  chosen keys or all heads, the exact threshold, and whether the
+  penalty on values takes the margin form too.
+- **The training objective after the mixing layer.** Which, if any, of
+  the four options above to try, and in what order.
 - **How the clusters are made.** The number of heads is the number of
   clusters, so the clustering method, its seed and which vectors it
   clusters now set the size of the layer.
