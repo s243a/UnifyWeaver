@@ -259,10 +259,10 @@ try algebraic multigrid on a deep enwiki-like subtree.
 **First GPU measurements.** The JAX port of the grounded and leaky solves,
 timed on CPU and GPU with residuals and float64 references, is in
 [`prototypes/tree_distance_potentials/README.md`](../../prototypes/tree_distance_potentials/README.md).
-In short: where both devices met the requested residual, the GPU is 4–16×
+In short: where both devices met the requested residual, the GPU is 4–15×
 faster than the same JAX program on CPU from about 10,000 nodes with 16+
-sources (larger grounded random-tree ratios are elapsed time only, as both
-devices missed the residual); leaky solves stay fast and accurate in float32;
+sources (every other ratio, including the larger grounded ones, is elapsed
+time only, as a device missed the residual); leaky solves stay fast and accurate in float32;
 grounded solves on deep trees and chains need float64; and on trees the exact
 lookup is orders of magnitude cheaper than any solve.
 
