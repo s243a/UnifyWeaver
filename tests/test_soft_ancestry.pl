@@ -137,23 +137,32 @@ run_dist(ctx(Decls, Compiled, State0), A, B, Out) :-
 %% one_hot_mismatches(+F, -Bad, -Checked)
 %  For every node v and candidate c: mu of the one-hot p at v is M[v],
 %  and |M[c] - mu|^2 = E = the counting spec = the table and rowsum
-%  tree_dist circuits.
+%  tree_dist circuits. Every one of the N^2 pairs yields a row: a pair
+%  whose computation fails (e.g. a circuit call that does not end ok) is
+%  a `failed` row and counts as a mismatch, so it can't silently vanish.
 one_hot_mismatches(F, Bad, Checked) :-
     circuit(tree_dist(table), F, CT),
     circuit(tree_dist(rowsum), F, CR),
     nodes(F, Vs),
-    findall(V-C-[D, E, S, T, R],
-            ( member(V, Vs),
-              sa_mu(F, [V-1], Mu),
-              member(C, Vs),
-              sa_mu_sqdist(F, Mu, C, D),
-              sa_expected_dist(F, [V-1], C, E),
-              anc_spec_dist(F, V, C, S),
-              run_dist(CT, C, V, T),
-              run_dist(CR, C, V, R) ),
+    findall(V-C-Ds,
+            ( member(V, Vs), member(C, Vs), one_hot_row(F, CT, CR, V, C, Ds) ),
             Rows),
     length(Rows, Checked),
-    include([_-_-Ds]>>( Ds = [X | Xs], member(Y, Xs), Y =\= X ), Rows, Bad).
+    include(bad_row, Rows, Bad).
+
+one_hot_row(F, CT, CR, V, C, Ds) :-
+    (   sa_mu(F, [V-1], Mu),
+        sa_mu_sqdist(F, Mu, C, D),
+        sa_expected_dist(F, [V-1], C, E),
+        anc_spec_dist(F, V, C, S),
+        run_dist(CT, C, V, T),
+        run_dist(CR, C, V, R)
+    ->  Ds = [D, E, S, T, R]
+    ;   Ds = failed
+    ).
+
+bad_row(_-_-failed) :- !.
+bad_row(_-_-[X | Xs]) :- member(Y, Xs), Y =\= X, !.
 
 % ---------------------------------------------------------------------------
 :- begin_tests(soft_ancestry_identity).
@@ -177,8 +186,16 @@ test(identity_all_cases) :-
 
 test(one_hot_matches_count_to_dot) :-
     forall(( sa_forest_names(Ns), member(Name, Ns), sa_forest(Name, F) ),
-           ( one_hot_mismatches(F, Bad, _),
+           ( nodes(F, Vs), length(Vs, N),
+             one_hot_mismatches(F, Bad, Checked),
+             assertion(Checked =:= N * N),
              assertion(Bad == []) )).
+
+% A pair whose computation failed is a mismatch, never a silent drop.
+test(failed_pair_counts_as_mismatch) :-
+    assertion(bad_row(1-2-failed)),
+    assertion(\+ bad_row(1-2-[3, 3, 3, 3, 3])),
+    assertion(bad_row(1-2-[3, 3, 3, 4, 3])).
 
 % A tie (1/2 on each of two distinct nodes) is not an exact row: mu has
 % 1/2 wherever the two rows differ, and the spread is dist(a, b) / 4.

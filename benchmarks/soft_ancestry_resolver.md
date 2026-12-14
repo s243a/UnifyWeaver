@@ -63,7 +63,10 @@ then lowest ID).
 - **Forced one-hot:**
   - `μ = M[v]` exactly;
   - for every node pair, these four agree with 0 mismatches over 2,235
-    pairs:
+    pairs. The test requires all N² pairs of each forest (49 + 36 + 900 +
+    625 + 625): a pair whose circuit call fails counts as a mismatch
+    instead of dropping out, and a test that makes one call fail is
+    caught. The values compared are:
     - `|M[c] − μ|²`;
     - the expected distance;
     - #4449's counting spec;
@@ -507,7 +510,13 @@ The router temperature `T` is chosen on validation NLL from
 **Distortion test:**
 - 200 test queries per seed.
 - Each query is walked along the great circle toward its second-nearest
-  centroid until the nearest centroid changes, found by bisection.
+  centroid until its starting nearest centroid stops winning against
+  every other centroid, found by bisection.
+- Each point is checked over all centroids: a boundary point counts only
+  if the winning centroid differs on its two sides (two centroids can tie
+  while a third wins on both sides), and a control point only if the
+  winner is the same on both. In the rerun every boundary point passed;
+  the check removed at most one control point per run.
 - At that point, two points are taken `δ = 1e-4` apart, straddling the
   boundary.
 - Reported:
@@ -518,22 +527,26 @@ The router temperature `T` is chosen on validation NLL from
 
 ### Results
 
-Means over 3 seeds; the maxima are over all 600 queries.
+Means over 3 seeds; the maxima are over all 600 queries. This table is from
+a rerun (torch 2.13) with the corrected boundary check described above.
+The routed arms' hits differ from the main tables by up to 0.008, and
+validation picked different router temperatures in some fits; the global
+fit reproduces exactly.
 
 | training queries | router | hits@1 | hop | E[hops] | min \|out\| | stretch, median | stretch, max | control, max | jump, max |
 |---|---|---|---|---|---|---|---|---|---|
 | 400 | global fit (control) | 0.214 | 2.04 | 2.63 | 1.000 | 1 | 1 | 1 | 1e-4 |
-| 400 | hard | 0.153 | 2.52 | 3.07 | 1.000 | 165 | 14,100 | 1 | 1.41 |
-| 400 | soft, generator | 0.159 | 2.44 | 2.95 | 1.000 | 1.05 | 1.69 | 2.46 | 1.7e-4 |
-| 400 | soft, output blend | 0.158 | 2.44 | 2.96 | 0.766 | 1.11 | 115 | 1.9 | 0.012 |
-| 3,000 | global fit (control) | 0.575 | 0.97 | 1.28 | 1.000 | 1 | 1 | 1 | 1e-4 |
-| 3,000 | hard | 0.470 | 1.29 | 1.73 | 1.000 | 109 | 13,100 | 75.2 | 1.31 |
-| 3,000 | soft, generator | 0.480 | 1.26 | 1.64 | 1.000 | 1.00 | 45.3 | 2.94 | 0.0045 |
-| 3,000 | soft, output blend | 0.480 | 1.27 | 1.65 | 0.824 | 1.00 | 38.7 | 1.36 | 0.0039 |
-| 20,000 | global fit (control) | 0.675 | 0.71 | 1.04 | 1.000 | 1 | 1 | 1 | 1e-4 |
-| 20,000 | hard | 0.591 | 0.98 | 1.30 | 1.000 | 3,380 | 10,800 | 1 | 1.08 |
-| 20,000 | soft, generator | 0.592 | 0.98 | 1.29 | 1.000 | 6.13 | 28.7 | 21.8 | 0.0029 |
-| 20,000 | soft, output blend | 0.594 | 0.97 | 1.29 | 0.852 | 5.53 | 24.2 | 17 | 0.0024 |
+| 400 | hard | 0.150 | 2.47 | 3.06 | 1.000 | 162 | 14,600 | 1 | 1.46 |
+| 400 | soft, generator | 0.159 | 2.40 | 2.94 | 1.000 | 1.05 | 1.67 | 2.34 | 0.00017 |
+| 400 | soft, output blend | 0.156 | 2.40 | 2.95 | 0.780 | 1.06 | 34.3 | 1.39 | 0.0034 |
+| 3,000 | global fit (control) | 0.575 | 0.96 | 1.28 | 1.000 | 1 | 1 | 1 | 1e-4 |
+| 3,000 | hard | 0.470 | 1.30 | 1.75 | 1.000 | 111 | 13,200 | 1 | 1.32 |
+| 3,000 | soft, generator | 0.485 | 1.27 | 1.66 | 1.000 | 1.01 | 138 | 2.57 | 0.014 |
+| 3,000 | soft, output blend | 0.484 | 1.27 | 1.67 | 0.826 | 1.02 | 147 | 1.31 | 0.015 |
+| 20,000 | global fit (control) | 0.675 | 0.70 | 1.04 | 1.000 | 1 | 1 | 1 | 1e-4 |
+| 20,000 | hard | 0.593 | 0.97 | 1.29 | 1.000 | 3,370 | 11,500 | 1 | 1.15 |
+| 20,000 | soft, generator | 0.600 | 0.95 | 1.27 | 1.000 | 6.08 | 31.8 | 20 | 0.0032 |
+| 20,000 | soft, output blend | 0.597 | 0.95 | 1.28 | 0.851 | 2.75 | 12.2 | 6.87 | 0.0012 |
 
 **What this shows:**
 - **Each query's map against the router as a whole:**
@@ -543,18 +556,25 @@ Means over 3 seeds; the maxima are over all 600 queries.
   - The router as a whole is not an isometry. Two nearby queries that
     get different rotations can end up farther apart.
 - **Hard routing** is discontinuous at every boundary. The output jumps by
-  up to 1.41 for a step of 1e-4, which for unit vectors is close to a
-  right angle.
+  up to 1.46 for a step of 1e-4, which for unit vectors is close to a
+  right angle. Its control maximum is now 1: before the winner check, a
+  control step at 3,000 queries had itself crossed a boundary (75.2
+  originally, 68.5 on the rerun's fits).
 - **Soft routing** makes the map continuous, but not distance-preserving.
   - With the low router temperatures that validation often picks
-    (0.003–0.01), nearby queries are stretched apart by up to about 45×
-    near a boundary.
+    (0.003–0.01), nearby queries are stretched apart near a boundary: by
+    up to 138× (generator) and 147× (output blend) at 3,000 queries in
+    this rerun, where validation picked T = 0.003 in one or two of the
+    three seeds. The original run reported up to about 45×.
+  - Recomputing the old measurement on the rerun's own fits gives the
+    same boundary numbers, so the higher maximum comes from the rerun's
+    temperature choices, not from the winner check.
   - The stretch grows roughly as `1/T` times how much the neighbouring
     clusters' rotations differ.
 - **The output blend** stays continuous too, but shrinks vectors (min
   `|out|` 0.77–0.85). It is no longer a rotation: averaging rotated
   outputs cancels wherever the rotations disagree.
-- **Accuracy:** the routers barely differ, within about 0.01 hits of each
+- **Accuracy:** the routers barely differ, within about 0.015 hits of each
   other. All of them stay below the global fit, for the reason in
   finding 3: the synthetic teacher has one true rotation.
 

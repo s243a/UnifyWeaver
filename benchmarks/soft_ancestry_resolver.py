@@ -462,6 +462,72 @@ def apply_router(q, cents, logs, W_base, Wc, temp, mode, chunk=250):
 def boundary_distortion(q, cents, f, count, delta=1e-4, gen=None):
     """Nudge queries across a routing boundary and measure how far the
     output moves: for each query, walk along the great circle toward the
+    second-nearest centroid until the starting nearest centroid stops
+    winning against every other centroid (bisection), then step +-delta/2
+    around that point. Ratio = |f(q+) - f(q-)| / |q+ - q-|; a single
+    rotation gives 1. Control: the same step at the query itself.
+
+    Each measured point is verified over all centroids: a boundary point
+    counts only if the winning centroid differs at q- and q+ (two centroids
+    can tie while a third wins on both sides), and a control point only if
+    the winner is the same at both. Dropped points are counted."""
+    c = cents / cents.norm(dim=1, keepdim=True)
+    idx = torch.randperm(len(q), generator=gen)[:count]
+    q = q[idx]
+    s = q @ c.T
+    top2 = s.topk(2, dim=1).indices
+    a = top2[:, 0]
+    ca, cb = c[a], c[top2[:, 1]]
+    d = cb - ca
+    d = d - (d * q).sum(1, keepdim=True) * q         # tangent at q
+    d = d / d.norm(dim=1, keepdim=True)
+    rows = torch.arange(len(q))
+
+    def at(t):
+        x = torch.cos(t).unsqueeze(1) * q + torch.sin(t).unsqueeze(1) * d
+        return x / x.norm(dim=1, keepdim=True)
+
+    def winner(x):
+        return (x @ c.T).argmax(1)
+
+    def margin(t):            # > 0 while the starting winner beats every other centroid
+        sc = at(t) @ c.T
+        own = sc[rows, a].clone()
+        sc[rows, a] = -math.inf
+        return own - sc.max(1).values
+
+    lo = torch.zeros(len(q))
+    hi = torch.full((len(q),), math.pi / 2)
+    ok = margin(hi) < 0
+    for _ in range(60):
+        mid = (lo + hi) / 2
+        m = margin(mid) > 0
+        lo = torch.where(m, mid, lo)
+        hi = torch.where(m, hi, mid)
+    t = (lo + hi) / 2
+    res = {}
+    for label, tt, crosses in (("across_boundary", t, True),
+                               ("control_no_boundary", torch.zeros_like(t), False)):
+        qm, qp = at(tt - delta / 2), at(tt + delta / 2)
+        changed = winner(qm) != winner(qp)
+        keep = ok & (changed if crosses else ~changed)
+        jump = (f(qp) - f(qm)).norm(dim=1)
+        r = (jump / (qp - qm).norm(dim=1))[keep]
+        jump = jump[keep]
+        res[label] = {"median": float(r.median()), "p90": float(torch.quantile(r, 0.9)),
+                      "max": float(r.max()), "n": int(keep.sum()),
+                      "dropped_by_winner_check": int((ok & ~keep).sum()), "delta": delta,
+                      "jump_median": float(jump.median()), "jump_max": float(jump.max())}
+    return res
+
+
+def boundary_distortion_pair_tie(q, cents, f, count, delta=1e-4, gen=None):
+    """The original measurement, kept only for comparison: it stops where the
+    nearest and second-nearest centroids tie, without checking that the
+    winner over all centroids changes there.
+
+    Nudge queries across a routing boundary and measure how far the
+    output moves: for each query, walk along the great circle toward the
     second-nearest centroid until the nearest centroid changes (bisection),
     then step +-delta/2 around that point. Ratio = |f(q+) - f(q-)| / |q+ - q-|;
     a single rotation gives 1. Control: the same step at the query itself,
@@ -551,7 +617,11 @@ def routing_comparison(data, K, W_base, labels_by_c, choice, M, dist, seed):
         r["output_norm_mean"] = float(qs2.norm(dim=1).mean())
         r["router_temperature"] = temp
         r["fit_seconds"] = time.perf_counter() - t0
+        state = gen.get_state()                      # same 200 queries for both measurements
         r["distortion"] = boundary_distortion(qs, cent, f, 200, gen=gen)
+        legacy_gen = torch.Generator()
+        legacy_gen.set_state(state)
+        r["distortion_pair_tie_legacy"] = boundary_distortion_pair_tie(qs, cent, f, 200, gen=legacy_gen)
         out[name] = r
     return out
 
