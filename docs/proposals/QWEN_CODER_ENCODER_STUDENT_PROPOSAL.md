@@ -864,64 +864,69 @@ Four candidates, in order. The first three have no trained parameters.
 
 1. **`last_token`.** The declared default: the appended end-of-text
    token's state, at `length − 1` under right padding.
-2. **Masked mean** over real tokens. #4486's
-   `configs/phase1_colab.yaml` already compares it with `last_token`,
-   along with a middle layer (`layer12`, no final norm).
+2. **Masked mean** over real tokens.
 3. **Position-weighted mean** (SGPT-style). Token `i` of `n` real
    tokens gets weight `i / Σ_{j≤n} j`, so later tokens count more. In a
    causal model they have seen more of the text. This sits between 1
    and 2.
-4. **Learned attention pooling.**
-   - Basic form: one learned query `q` (896 parameters). Each token gets
-     the score `q · h_i`, a softmax runs over the real tokens only
-     (padding masked to `−∞`), and the pooled vector is `Σ w_i h_i`.
-   - Optional: NV-Embed-style latent attention. The token states attend
-     to a few learned latents, followed by an MLP and a mean. At width
-     896 that is roughly 10 M parameters, depending on the latent count
-     and MLP width.
+4. **Learned attention pooling.** A later, separate step (see below).
 
-**What changes in the contract (variant 4 only).** Pooling gains
-trained parameters, so the pooler's weights are hashed into the
-contract like the centering vectors. The centering vectors must be
-refit after the pooler is trained, on the same training texts as now,
-because they are means of the pooled vectors. Variants 1–3 change
-only the `pooling/1` value.
+**Not in phase 1.** #4486 already gives each encoder four trials
+(`examples/qwen_encoder_student/configs/phase1_colab.yaml` at
+29da273), and Qwen's four include a layer change and a template
+change. Adding pooling arms to phase 1 would either replace those
+trials or give Qwen extra tries at validation. So pooling is measured
+on its own, as follows.
 
-**Staged test, before any LoRA:**
-- Encode once with Qwen frozen. Cache the per-token states of the
-  chosen layer (`[N, 64, 896]` fp16 plus the mask; about 115 KB per
-  text).
-- Train only the pooler on the cache, which needs no Qwen forward pass
-  per step.
-- Compare all four variants on the same validation split and trial
-  budget as phase 1, each with refit centering.
-- Leave LoRA until a winner is chosen. Tuning Qwen changes the token
-  states, so the cache no longer applies.
+**Fixed-pooler comparison (variants 1–3).**
+- When: after the local synthetic fp16 check, as a separate run with
+  Qwen frozen.
+- Fixed: layer, template, token limit and student training.
+- Varied: the pooler only. Centering is refit on training data for
+  each pooler.
+- Selection: by validation KL. Held-out results are kept for the locked
+  comparison.
+- Variants 1–3 change only the `pooling/1` value in the contract.
 
-**Training schedule: gradual unfreezing (ULMFiT-style).**
-- Train the pooler first, with all of Qwen frozen.
-- Once the pooler starts to converge, unfreeze Qwen a little at a time,
-  from the top block downward, a few blocks per stage. Each stage either
-  adds LoRA to those blocks or opens them fully.
-- Newly opened blocks get a lower learning rate than the pooler.
-- The cached per-token states are valid only while all of Qwen is
-  frozen. Once the first block opens, the forward pass through the open
-  blocks has to be rerun every step. The frozen blocks below them still
-  give fixed outputs, so the states can be cached at the boundary
-  layer: the output of the highest frozen block. Move that cache down
-  as each stage opens more blocks.
-- Each stage is a separate entry in the run record, with the blocks it
-  opened and their learning rates, like #4486's one-change-at-a-time
-  tuning steps.
+**Learned pooling (variant 4), if worth trying after that.**
+- Start with a single learned query vector `q` (896 parameters), not a
+  latent-attention layer. Real token `i` gets the score
+  `log(i) + q · h_i`, padding is masked to `−∞`, and the pooled vector
+  is `Σ softmax(score)_i h_i`.
+- With `q = 0` at the start, this is exactly the position-weighted
+  mean (variant 3). The comparison then shows what learning adds over
+  that baseline.
+- Toy check at initialization: states `[2, 4, 8]` plus one masked pad
+  pool to `(1·2 + 2·4 + 3·8) / 6 = 17/3`.
+- An NV-Embed-style latent attention layer with an MLP (roughly 10 M
+  parameters at width 896) comes only if the single query helps.
+- Contract change: pooling gains trained parameters, so `q` is hashed
+  into the contract like the centering vectors. Centering is refit
+  after the pooler is trained, because it is a mean of pooled vectors.
+- Training: encode once with Qwen frozen, cache the chosen layer's
+  per-token states and mask, and train only `q` on the cache. With
+  `[N, 64, 896]` fp16 that is about 448 MiB for 4,096 padded texts
+  before masks. That is storage, not peak GPU memory.
+- Which tokens matter is tested by removing them (for example the
+  end-of-text token, the URL host or the first title words) and
+  measuring what changes. Plots of the weights against position are
+  descriptive only.
 
-**Reading the learned weights.** Variant 4's `w_i` per text can be
-plotted against position and compared with variant 3's fixed `i`
-profile. If they match, the fixed rule is enough. If they don't, the
-weights show which tokens the model relies on, such as the end-of-text
-token, the URL host or the first title words.
-
-Question for review: should variant 4 enter phase 1 as above, or wait
-until variants 1–3 are measured?
+**Gradual unfreezing: a separate experiment, not the next stage.**
+- Idea (ULMFiT-style): once a frozen-Qwen pooler converges, open Qwen
+  from the top block downward, a few blocks per stage. Each stage adds
+  LoRA to those blocks or opens them fully, at a lower learning rate
+  than the pooler.
+- The per-token cache holds only while all of Qwen is frozen. Once a
+  block opens, the open blocks run every step. The frozen blocks below
+  them give fixed outputs, so their output can be cached at the
+  boundary layer and moved down as stages open more blocks.
+- Before relying on a boundary cache, check that cached and full
+  forward passes give the same logits and the same gradients through
+  the open blocks.
+- Each stage is a separate run-record entry, with the blocks it opened
+  and their learning rates, following the one-change-at-a-time tuning
+  steps of phase 5 above.
 
 ## Out of scope
 
