@@ -475,6 +475,8 @@ user:ffv_all_var([]).
 user:ffv_all_var([V|Vs]) :- var(V), user:ffv_all_var(Vs).
 user:findall_functor_apart(ok) :-
     findall(V, between(1, 3000, _), L),
+    % Count first: an empty or short list would pass the var/1 check.
+    length(L, 3000),
     functor(T, f, 8),
     T = f(b, b, b, b, b, b, b, b),
     user:ffv_all_var(L).
