@@ -10095,7 +10095,9 @@ write_rust_cell_core_files(SrcDir, Date, IncludeRuntime) :-
     ->  append(Files0, [cell_ref_tests-'cell_ref_tests.rs', cell_wam-'cell_wam.rs',
                          cell_wam_tests-'cell_wam_tests.rs',
                          cell_builtins-'cell_builtins.rs',
-                         cell_builtins_tests-'cell_builtins_tests.rs'], Files)
+                         cell_builtins_tests-'cell_builtins_tests.rs',
+                         cell_regions-'cell_regions.rs',
+                         cell_regions_tests-'cell_regions_tests.rs'], Files)
     ;   Files = Files0
     ),
     forall(member(Base-Out, Files),
@@ -10498,6 +10500,10 @@ rust_lowered_dispatch_fn(Classified, Options, Code) :-
     % bridges a by-name call to the lowered tier only when it is offered.
     findall(KA, ( member(A, Arms), rust_lowered_arm_key_true(A, KA) ), KeyArms),
     atomic_list_concat(KeyArms, '\n', KeyArmsStr),
+    % R5: the keys routed to a Stage-2 region, by region id, so the heap-cell
+    % machine runs the region natively (cell_regions.rs) instead of bridging.
+    findall(RA, ( member(A, Arms), rust_lowered_arm_region(A, RA) ), RegionIdArms),
+    atomic_list_concat(RegionIdArms, '\n', RegionIdArmsStr),
     format(string(Code),
 '/// D55 call-site dispatch for the LOWERED tier: route a WAM call/execute of a
 /// lowered predicate to its generated Rust function. `Some(ok)` when the
@@ -10525,7 +10531,43 @@ pub fn has_lowered(pred: &str) -> bool {
 ~w
         _ => false,
     }
-}', [NEligible, ArmsStr, KeyArmsStr]).
+}
+
+/// R5: the Stage-2 region `lowered_call` routes `pred` to, by the id of
+/// `cell_regions.rs` (0: none). The heap-cell machine runs these natively.
+#[allow(unused_variables)]
+pub fn lowered_region(pred: &str) -> u8 {
+    match pred {
+~w
+        _ => 0,
+    }
+}', [NEligible, ArmsStr, KeyArmsStr, RegionIdArmsStr]).
+
+%% rust_lowered_arm_region(+Arm, -RegionArm)
+%  R5: `        "name/N" => vm.region_<r>_dispatch(cont_pc),` as
+%  `        "name/N" => <id>,` with the region's id in cell_regions.rs.
+rust_lowered_arm_region(Arm, RegionArm) :-
+    rust_region_method_id(Method, Id),
+    format(atom(Call), 'vm.~w(cont_pc)', [Method]),
+    sub_atom(Arm, _, _, _, Call),
+    !,
+    rust_lowered_arm_key_true(Arm, KeyArm),
+    sub_atom(KeyArm, B, _, _, ' => true,'),
+    !,
+    sub_atom(KeyArm, 0, B, _, Prefix),
+    format(atom(RegionArm), '~w => ~w,', [Prefix, Id]).
+
+%% rust_region_method_id(?Method, ?Id)
+%  The region ids of templates/targets/rust_wam/cell_regions.rs.mustache.
+rust_region_method_id(region_matching_deps_dispatch, 1).
+rust_region_method_id(region_matching_versions_dispatch, 2).
+rust_region_method_id(region_key_dep_rows_dispatch, 3).
+rust_region_method_id(region_group_keyed_dispatch, 4).
+rust_region_method_id(region_build_tree_dispatch, 5).
+rust_region_method_id(region_dep_breaks_dispatch, 6).
+rust_region_method_id(region_filter_satisfies_dispatch, 7).
+rust_region_method_id(region_key_pkg_rows_dispatch, 8).
+rust_region_method_id(region_tree_lookup_dispatch, 9).
 
 %% rust_lowered_arm_key_true(+Arm, -KeyArm)
 %  `        "name/N" => ...` as `        "name/N" => true,`.

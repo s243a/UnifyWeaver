@@ -2202,7 +2202,9 @@ impl CellMachine {
     // -----------------------------------------------------------------------
 
     pub fn identical(&self, a: Cell, b: Cell) -> bool {
-        let mut stack: Vec<(Cell, Cell)> = Vec::new();
+        // R5: pending pairs on an inline stack (the regions compare keys per
+        // row; no allocation per comparison).
+        let mut stack = PairStack::new();
         let mut x = a;
         let mut y = b;
         loop {

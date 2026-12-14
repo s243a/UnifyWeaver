@@ -522,6 +522,9 @@ pub struct BridgeStats {
     pub native_redos: u64,
     /// Native calls by builtin, kept only with `UW_WAM_CELLS_STATS` set.
     pub native_by_name: Option<HashMap<String, u64>>,
+    /// R5: Stage-2 region calls run natively, and how many declined.
+    pub native_regions: u64,
+    pub region_declines: u64,
 }
 
 // ===========================================================================
@@ -743,10 +746,11 @@ impl CellWam {
         let mut out = format!(
             "UW_CELLS_STATS calls={} args_copied={} args_reused={} cells_copied={} bridge_calls={} declined={} \
              redo_cps={} resumes={} dead_cps={} late_cps={} par_forks={} seek_native={} \
-             cut_to_not_found={} boundary_crossed={} heap={} native_calls={} native_redos={}",
+             cut_to_not_found={} boundary_crossed={} heap={} native_calls={} native_redos={} \
+             native_regions={} region_declines={}",
             bd.calls, bd.copied, bd.reused, bd.copied_cells, b.calls, b.declined, b.redo_cps, b.resumes,
             b.dead_cps, b.late_cps, b.par_forks, b.seek_native, st.cut_to_not_found, st.boundary_crossed,
-            self.m.heap_cells(), b.native_calls, b.native_redos
+            self.m.heap_cells(), b.native_calls, b.native_redos, b.native_regions, b.region_declines
         );
         for (tag, map) in [("BRIDGED", &b.by_name), ("NATIVE", &b.native_by_name)] {
             if let Some(m) = map {
@@ -2068,8 +2072,24 @@ impl CellWam {
     /// `cont` is the continuation (pc + 1 for `call`, CP for `execute`).
     fn call_named(&mut self, p: &str, arity: usize, cont: usize, is_call: bool) -> bool {
         let pc = self.m.pc;
-        // D55 lowered tier and the Stage-2 regions: bridged (R2b).
-        if crate::has_lowered(p) {
+        // R5: a Stage-2 region runs natively (cell_regions.rs); a decline
+        // leaves the machine as it was and the predicate runs interpreted,
+        // as after a bridged region's decline.
+        let rid = crate::lowered_region(p);
+        if self.native {
+            if rid != regions::RG_NONE {
+                if let Some(m) = self.bridge_stats.native_by_name.as_mut() {
+                    *m.entry(format!("(region) {}", p)).or_insert(0) += 1;
+                }
+                self.bridge_stats.native_regions += 1;
+                match self.native_region(rid, cont) {
+                    Some(ok) => return ok,
+                    None => self.bridge_stats.region_declines += 1,
+                }
+            }
+        }
+        // D55 lowered tier (and, with `native` off, the regions): bridged.
+        if (!self.native || rid == regions::RG_NONE) && crate::has_lowered(p) {
             if self.bridge_stats.by_name.is_some() {
                 self.count_bridge(&format!("(lowered/region call) {}", p));
             }
@@ -3507,6 +3527,10 @@ mod tests;
 // R4: native builtins on cells (design section 7), and their tests.
 #[path = "cell_builtins.rs"]
 mod builtins;
+
+// R5: the Stage-2 regions on cells (design section 8), and their tests.
+#[path = "cell_regions.rs"]
+pub mod regions;
 
 // ===========================================================================
 // R3: the dynamic database on cells (design section 9.2).
