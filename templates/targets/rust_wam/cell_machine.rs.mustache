@@ -2069,7 +2069,32 @@ impl CellMachine {
         let mut x = a;
         let mut y = b;
         loop {
-            let o = self.compare_step(x, y, &mut stack);
+            // R5: two structures with the same functor descend straight into
+            // their first argument pair (the rest are pushed as
+            // `compare_step` would push them, so the order is the same).
+            let dx = self.deref(x);
+            let dy = self.deref(y);
+            let o = if dx == dy {
+                Ordering::Equal
+            } else {
+                match (dx.tag(), dy.tag()) {
+                    (Tag::Str, Tag::Str) => {
+                        let (p, q) = (dx.addr(), dy.addr());
+                        let f = self.raw(p).fun_id();
+                        if f.arity() > 0 && f == self.raw(q).fun_id() {
+                            for i in (1..f.arity()).rev() {
+                                stack.push((self.read(p + 1 + i), self.read(q + 1 + i)));
+                            }
+                            x = self.read(p + 1);
+                            y = self.read(q + 1);
+                            continue;
+                        }
+                        self.compare_step(dx, dy, &mut stack)
+                    }
+                    (Tag::Atom, Tag::Atom) => atom_text(dx.atom_id()).cmp(atom_text(dy.atom_id())),
+                    _ => self.compare_step(dx, dy, &mut stack),
+                }
+            };
             if o != Ordering::Equal {
                 return o;
             }

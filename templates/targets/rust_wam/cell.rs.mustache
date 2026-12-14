@@ -664,6 +664,12 @@ pub fn functor_of(full: &str, arity: usize) -> &str {
 }
 
 pub fn is_cons_functor(s: &str) -> bool {
+    // R5: every cons spelling (`[|]`, `.`, with a `/N` suffix or inside
+    // `str(...)`) starts with `[`, `.` or `s`; anything else is rejected
+    // before the text is split (mk_str asks this for every arity-2 functor).
+    if !matches!(s.as_bytes().first(), Some(b'[') | Some(b'.') | Some(b's')) {
+        return false;
+    }
     let s = s.strip_prefix("str(").and_then(|x| x.strip_suffix(')')).unwrap_or(s);
     let name = match s.rsplit_once('/') {
         Some((n, ar)) if ar.chars().all(|c| c.is_ascii_digit()) => n,
