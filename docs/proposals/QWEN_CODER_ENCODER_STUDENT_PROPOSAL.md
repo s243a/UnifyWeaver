@@ -334,6 +334,32 @@ check there. The full fine-tune itself stays deferred until dot agrees
 to it. Only data whose manifest John has marked public goes to Colab;
 the runner refuses anything else.
 
+**Rules for Colab data (dot).**
+
+- **Only the prepared dataset goes in, by explicit path.** A Colab run
+  copies or fetches the prepared dataset file or files by path. It does
+  not mount John's whole Google Drive: the agent running the notebook
+  runs code there, and a full mount exposes all of Drive. Sharing a
+  notebook can also share its saved outputs, so clear outputs before
+  sharing, or do not share it.
+- **Who decides what is public.** A separate agent on John's PC builds
+  the dataset and verifies what is actually public, rather than
+  trusting old flags. It writes `visibility: public` or `private` into
+  the dataset's manifest. The runner only takes a path and refuses a
+  dataset on Colab whose manifest does not say `public`. There is no
+  heuristic privacy detection in the runner.
+- **Public and private runs are separate.** A model that might be
+  released is trained on the public subset only, and its folder labels,
+  centroids and teacher tables (tree distances) are built from that same
+  public subset. Otherwise private structure enters through the training
+  targets even when every title is public. A private run uses the same
+  code with a separate dataset and a separate checkpoint and output
+  directory. The run record stores the dataset's visibility and
+  manifest hash, and a public run checks that its vector, centroid and
+  teacher tables carry the same dataset hash.
+- **The run record is not a release check.** It shows which inputs a
+  run used. It does not by itself make a checkpoint safe to publish.
+
 | Work | Local GTX 1660 SUPER, 6 GB (initial plan) | Colab (deferred) |
 | --- | --- | --- |
 | Export tables, integer teacher distances, sampler export, SWI checks | **Yes** | Not needed; SWI is not on Colab's image by default |
