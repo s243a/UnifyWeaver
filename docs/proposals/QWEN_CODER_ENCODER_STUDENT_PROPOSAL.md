@@ -898,6 +898,22 @@ only the `pooling/1` value.
 - Leave LoRA until a winner is chosen. Tuning Qwen changes the token
   states, so the cache no longer applies.
 
+**Training schedule: gradual unfreezing (ULMFiT-style).**
+- Train the pooler first, with all of Qwen frozen.
+- Once the pooler starts to converge, unfreeze Qwen a little at a time,
+  from the top block downward, a few blocks per stage. Each stage either
+  adds LoRA to those blocks or opens them fully.
+- Newly opened blocks get a lower learning rate than the pooler.
+- The cached per-token states are valid only while all of Qwen is
+  frozen. Once the first block opens, the forward pass through the open
+  blocks has to be rerun every step. The frozen blocks below them still
+  give fixed outputs, so the states can be cached at the boundary
+  layer: the output of the highest frozen block. Move that cache down
+  as each stage opens more blocks.
+- Each stage is a separate entry in the run record, with the blocks it
+  opened and their learning rates, like #4486's one-change-at-a-time
+  tuning steps.
+
 **Reading the learned weights.** Variant 4's `w_i` per text can be
 plotted against position and compared with variant 3's fixed `i`
 profile. If they match, the fixed rule is enough. If they don't, the
