@@ -105,7 +105,10 @@ def random_tree(n, rng, shape):
 def random_dag(n, rng, max_parents, multi=1.0):
     """Topologically numbered: every parent ID is smaller than its child's.
 
-    A node draws 1..max_parents parents with probability `multi`, else one.
+    A node draws 1..max_parents parents (uniformly) with probability
+    `multi`, else exactly one, so the expected share of nodes with two or
+    more parents is multi * (max_parents - 1) / max_parents: 5% for
+    multi = 0.1 and max_parents = 2.
     """
     parents = [[]]
     for i in range(1, n):
@@ -169,6 +172,7 @@ def check_dag(n, parents):
         "min R/d_ud": float(np.min(r / ud)),
         "spearman": spearman(np.round(r, 9), ud),
         "edges/node": sum(map(len, parents)) / n,
+        "two_plus": sum(len(ps) >= 2 for ps in parents) / n,
     }
 
 
@@ -191,13 +195,13 @@ def main():
           f"d_ud(1, 2) = {D[1, 2]:.0f}, R(1, 2) = {R[1, 2]:.3f}")
 
     print("\nLoop-free DAGs: share of ordered pairs (a != b) and resistance ratio")
-    print("| N | multi-parent share | max parents | edges/node | pairs | R < d_ud | d_sp < d_ud "
-          "| R < d_sp | mean R/d_ud | min R/d_ud | Spearman(R, d_ud) |")
-    print("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    print("| N | draw prob. | max parents | nodes with 2+ parents | edges/node | pairs | R < d_ud "
+          "| d_sp < d_ud | R < d_sp | mean R/d_ud | min R/d_ud | Spearman(R, d_ud) |")
+    print("|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for n, k, multi in [(120, 1, 1.0), (120, 2, 0.1), (120, 2, 0.3), (40, 2, 1.0),
                         (120, 2, 1.0), (40, 3, 1.0), (120, 3, 1.0), (300, 2, 0.1)]:
         res = check_dag(n, random_dag(n, rng, k, multi))
-        print(f"| {n} | {multi:.0%} | {k} | {res['edges/node']:.2f} | {res['pairs']} | "
+        print(f"| {n} | {multi:.0%} | {k} | {res['two_plus']:.1%} | {res['edges/node']:.2f} | {res['pairs']} | "
               f"{res['R < d_ud']:.1%} | {res['d_sp < d_ud']:.1%} | {res['R < d_sp']:.1%} | "
               f"{res['mean R/d_ud']:.3f} | {res['min R/d_ud']:.3f} | {res['spearman']:.3f} |")
 
