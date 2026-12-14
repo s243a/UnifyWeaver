@@ -1,3 +1,6 @@
+† Elapsed time only: at least one device stopped with a true residual more than
+10× above the requested tolerance, so the two times are not for the same answer.
+
 | dtype | Graph | N | k | Problem | CPU solve ms | GPU solve ms | GPU speedup | CPU residual | GPU residual | GPU col. error | GPU check | GPU upload ms | GPU compile ms |
 |---|---|---:|---:|---|---:|---:|---:|---:|---:|---:|---|---:|---:|
 | float64 | random tree | 100,000 | 1 | grounded | 1,272.3 | 188.5 | 6.7× | 1.0e-05 | 9.3e-06 | 8.2e-06 | hops ±2.2e-04 | 64.2 | 354.6 |
