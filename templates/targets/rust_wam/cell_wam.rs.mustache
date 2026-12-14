@@ -488,6 +488,9 @@ enum Redo {
     /// The next rows of a store-backed fact source (R3, design section
     /// 9.3): ground rows shared by every choice point of the stream.
     Seek { rows: Arc<Vec<(Value, Value)>>, idx: usize, next_pc: u32 },
+    /// R5: the next candidate rows of a T9 fact table (the table is the
+    /// program's, static; `cands` are its row numbers in order).
+    Fact { pred: &'static (Vec<Vec<Value>>, HashMap<String, Vec<usize>>), cands: Arc<Vec<usize>>, idx: usize, cont: usize },
     /// The right branch of a disjunction in a dynamic rule body: the body
     /// continuation to install (built before the choice point, so it is
     /// below its `h`).
@@ -1133,6 +1136,7 @@ impl CellWam {
             Redo::DynCall { key, idx, cont } => self.dyn_call(&key, idx, cont),
             Redo::DynRetract { key: _, idx, cont } => self.dyn_retract(idx, cont) == Some(true),
             Redo::DynClause { key: _, idx, cont } => self.dyn_clause(idx, cont) == Some(true),
+            Redo::Fact { pred, cands, idx, cont } => self.fact_deliver(pred, cands, idx, cont),
             Redo::Seek { rows, idx, next_pc } => {
                 if self.seek_deliver(rows, idx, next_pc) {
                     self.m.pc = next_pc + 1;
@@ -2167,6 +2171,12 @@ impl CellWam {
             return self.bridge(arity, move |aux| Some(aux.execute_foreign_predicate(&key, 0))) == Some(true);
         }
         if crate::has_fact_table(p) {
+            // R5: the T9 table's rows enumerated on cells.
+            if self.native {
+                if let Some(ok) = self.fact_table_native(p, arity, cont) {
+                    return ok;
+                }
+            }
             let key = p.to_string();
             if let Some(ok) = self.bridge(arity, move |aux| crate::fact_table_call(aux, &key, cont)) {
                 return ok;
@@ -4377,6 +4387,83 @@ impl CellWam {
         } else {
             Some(false)
         }
+    }
+
+    /// R5: a T9 fact table on cells (today's `fact_table_attempt`): the
+    /// candidates are the first argument's index bucket when it is a bound
+    /// atomic value (`fact_index_key`), else every row, in order; each is
+    /// tried in an `ATTEMPT` scope, and a success with candidates left
+    /// converts the scope into the table's choice point. `None` (bridge):
+    /// a never-written argument register.
+    fn fact_table_native(&mut self, p: &str, arity: usize, cont: usize) -> Option<bool> {
+        let table = crate::fact_table_rows(p)?;
+        if arity == 0 || (0..arity).any(|i| self.m.reg(i) == UNINIT) {
+            return None;
+        }
+        self.bridge_stats.native_calls += 1;
+        if let Some(m) = self.bridge_stats.native_by_name.as_mut() {
+            *m.entry(format!("(fact table) {}", p)).or_insert(0) += 1;
+        }
+        let d = self.m.deref(self.m.reg(0));
+        let key = match d.tag() {
+            Tag::Atom | Tag::Int | Tag::Box => self.m.to_value(d).fact_index_key(),
+            _ => None,
+        };
+        let (rows, idx) = table;
+        let cands: Vec<usize> = match key {
+            Some(k) => idx.get(&k).cloned().unwrap_or_default(),
+            None => (0..rows.len()).collect(),
+        };
+        Some(self.fact_deliver(table, Arc::new(cands), 0, cont))
+    }
+
+    fn fact_deliver(
+        &mut self,
+        table: &'static (Vec<Vec<Value>>, HashMap<String, Vec<usize>>),
+        cands: Arc<Vec<usize>>,
+        from: usize,
+        cont: usize,
+    ) -> bool {
+        let rows = &table.0;
+        for i in from..cands.len() {
+            let cols = &rows[cands[i]];
+            let n = cols.len();
+            if (0..n).any(|j| j >= NREGS || self.m.reg(j) == UNINIT) {
+                continue;
+            }
+            let s = self.m.open_scope(ScopePolicy::ATTEMPT);
+            let mut ok = true;
+            for (j, v) in cols.iter().enumerate() {
+                let c = match v {
+                    Value::Atom(a) => Cell::mk_atom(sym_atom(a)),
+                    Value::Integer(k) if Cell::try_int(*k).is_some() => Cell::try_int(*k).unwrap(),
+                    _ => match self.m.import(ImportPolicy::ByName).cell(v) {
+                        Ok(c) => c,
+                        Err(_) => {
+                            ok = false;
+                            break;
+                        }
+                    },
+                };
+                let a = self.m.reg(j);
+                if !self.m.unify(a, c) {
+                    ok = false;
+                    break;
+                }
+            }
+            if ok {
+                if i + 1 < cands.len() {
+                    let g = self.m.push_cp_from(s, 0, CpKind::Builtin(0));
+                    self.push_redo(g, Redo::Fact { pred: table, cands: Arc::clone(&cands), idx: i + 1, cont });
+                } else {
+                    self.m.close(s);
+                }
+                self.m.pc = cont as u32;
+                return true;
+            }
+            self.m.rewind_close(s);
+        }
+        false
     }
 
     /// Bind A1/A2 to the first row from `idx` on that unifies, leaving the

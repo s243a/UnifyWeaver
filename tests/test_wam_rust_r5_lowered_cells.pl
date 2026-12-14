@@ -3,6 +3,10 @@
 %
 % test_wam_rust_r5_lowered_cells.pl
 %
+% (Also the T9 fact tables, which R5 enumerates natively on cells: a fact
+% table reached from interpreted and lowered callers, with backtracking into
+% its choice point; the interpreted cell runs must bridge nothing.)
+%
 % R5 of docs/proposals/wam_rust_heap_cell_rewrite_design.md (section 8): the
 % lowered tier on the heap-cell machine. The lowered emitter emits every
 % lowered function twice, for the `Value` machine and as a cell twin
@@ -30,11 +34,26 @@
 :- use_module('../src/unifyweaver/targets/wam_target').
 :- use_module('../src/unifyweaver/targets/wam_rust_target').
 
-:- dynamic user:r5l_top/2, user:r5l_add/3, user:r5l_clamp/2, user:r5l_grade/2, user:r5l_rel/2,
+:- dynamic user:r5l_edge/2, user:r5l_eall/2, user:r5l_emid/1, user:r5l_ekeys/1,
+           user:r5l_top/2, user:r5l_add/3, user:r5l_clamp/2, user:r5l_grade/2, user:r5l_rel/2,
            user:r5l_kind/2, user:r5l_num/2, user:r5l_col/2, user:r5l_len/3,
            user:r5l_sum/3, user:r5l_chain/2, user:r5l_tp/2, user:r5l_tq/2,
            user:r5l_mk/2, user:r5l_ite2/3.
 
+% a T9 fact table and its callers
+user:r5l_edge(a, 1).
+user:r5l_edge(a, 2).
+user:r5l_edge(b, 3).
+user:r5l_edge(a, 4).
+user:r5l_edge(c, f(x)).
+user:r5l_edge(b, 2.5).
+user:r5l_edge(d, [p, q]).
+user:r5l_edge(7, seven).
+user:r5l_edge(e, 1).
+user:r5l_edge(a, 9).
+user:r5l_eall(K, L) :- findall(X, r5l_edge(K, X), L).
+user:r5l_emid(X) :- r5l_edge(a, X), X > 1.
+user:r5l_ekeys(L) :- findall(K-X, r5l_edge(K, X), L).
 % deterministic
 user:r5l_add(X, Y, Z) :- Z is X + Y * 2.
 user:r5l_chain(X, Y) :- r5l_add(X, 1, T), r5l_add(T, 2, Y).
@@ -79,12 +98,20 @@ user:r5l_len([_|T], A0, A) :- A1 is A0 + 1, r5l_len(T, A1, A).
 user:r5l_sum([], A, A).
 user:r5l_sum([X|T], A0, A) :- A1 is A0 + X, r5l_sum(T, A1, A).
 
-r5l_preds([user:r5l_top/2, user:r5l_add/3, user:r5l_chain/2, user:r5l_mk/2, user:r5l_clamp/2,
+r5l_preds([user:r5l_edge/2, user:r5l_eall/2, user:r5l_emid/1, user:r5l_ekeys/1,
+           user:r5l_top/2, user:r5l_add/3, user:r5l_chain/2, user:r5l_mk/2, user:r5l_clamp/2,
            user:r5l_ite2/3, user:r5l_grade/2, user:r5l_rel/2, user:r5l_tp/2,
            user:r5l_tq/2, user:r5l_kind/2, user:r5l_num/2, user:r5l_col/2,
            user:r5l_len/3, user:r5l_sum/3]).
 
 %% r5l_case(Goal): every query; its free variables are the outputs.
+r5l_case(r5l_eall(a, _)).
+r5l_case(r5l_eall(b, _)).
+r5l_case(r5l_eall(z, _)).
+r5l_case(r5l_eall(7, _)).
+r5l_case(r5l_eall(_, _)).
+r5l_case(r5l_emid(_)).
+r5l_case(r5l_ekeys(_)).
 r5l_case(r5l_top(60, _)).
 r5l_case(r5l_top(1, _)).
 r5l_case(r5l_add(3, 4, _)).
@@ -145,7 +172,8 @@ test(every_shape_lowered) :-
                       "pub fn lowered_call_cells"]),
            assertion(sub_string(Src, _, _, _, F))),
     assertion(sub_string(Src, _, _, _, "T6 first-argument indexing")),
-    assertion(sub_string(Src, _, _, _, "F11 self-tail-recursion")).
+    assertion(sub_string(Src, _, _, _, "F11 self-tail-recursion")),
+    assertion(sub_string(Src, _, _, _, "\"r5l_edge/2\" => Some(r5l_edge_2_table())")).
 
 test(twins_agree_with_value_functions) :-
     r5l_run(twins, Lines),
@@ -185,7 +213,8 @@ r5l_build :-
     with_output_to(string(_),
         write_wam_rust_project(Preds,
             [module_name(r5lo), wam_fallback(true), emit_mode(functions),
-             f11_tail_loop(true), t6_min_clauses(8)], Dir)),
+             f11_tail_loop(true), t6_min_clauses(8),
+             fact_table_inline(true), t9_min_rows(10)], Dir)),
     atomic_list_concat([Dir, '/src/bin/r5lo_run'], BinDir),
     make_directory_path(BinDir),
     atomic_list_concat([BinDir, '/main.rs'], Main),
@@ -211,10 +240,16 @@ r5l_run(Mode, Lines) :-
     exclude(==(""), L0, L1),
     partition([L]>>sub_string(L, 0, _, _, "#"), L1, Meta, Lines),
     (   Mode == interp
-    ->  % the interpreted callers dispatched lowered cell twins natively
+    ->  % the interpreted callers dispatched lowered cell twins and enumerated
+        % the fact table natively; nothing was bridged
         member(M, Meta), split_string(M, "\t", "", ["#lowered_calls", NS]),
         number_string(NC, NS),
-        assertion(NC > 0)
+        assertion(NC > 0),
+        member(M2, Meta), split_string(M2, "\t", "", ["#bridge_calls", BS]),
+        assertion(BS == "0"),
+        member(M3, Meta), split_string(M3, "\t", "", ["#native_calls", FS]),
+        number_string(NF, FS),
+        assertion(NF > 0)
     ;   true
     ).
 
@@ -237,7 +272,7 @@ r5l_show(T, S) :-
     copy_term(T, T1),
     term_variables(T1, Vs),
     maplist(=('_'), Vs),
-    format(string(S0), "~w", [T1]),
+    with_output_to(string(S0), write_term(T1, [ignore_ops(true), quoted(false)])),
     split_string(S0, " ", "", Ps),
     atomic_list_concat(Ps, '', S).
 
@@ -417,6 +452,8 @@ fn cell_interp(key: &str, args: &[Value]) -> String {
     cw.m.pc = target as u32;
     let ok = cw.run();
     LOWERED.with(|n| n.set(n.get() + cw.bridge_stats.lowered_calls));
+    BRIDGED.with(|n| n.set(n.get() + cw.bridge_stats.calls));
+    NATIVE.with(|n| n.set(n.get() + cw.bridge_stats.native_calls));
     if ok {
         cells.iter().map(|&c| norm(&cw.m.to_value(c).to_string())).collect::<Vec<_>>().join(\"|\")
     } else {
@@ -426,6 +463,8 @@ fn cell_interp(key: &str, args: &[Value]) -> String {
 
 thread_local! {
     static LOWERED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static BRIDGED: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    static NATIVE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 fn main() {
@@ -442,5 +481,7 @@ fn main() {
         println!(\"{}\\t{}\\t{}\", key, v, c);
     }
     println!(\"#lowered_calls\\t{}\", LOWERED.with(|n| n.get()));
+    println!(\"#bridge_calls\\t{}\", BRIDGED.with(|n| n.get()));
+    println!(\"#native_calls\\t{}\", NATIVE.with(|n| n.get()));
 }
 ").

@@ -10287,6 +10287,10 @@ rust_fact_table_dispatch_fn(Classified, Code) :-
     findall(KA, ( member(P/A, FactPIs), escape_rust_string(P, EP),
                   format(atom(KA), '        "~w/~w" => true,~n', [EP, A]) ), KeyArms),
     atomic_list_concat(KeyArms, '', KeyArmsStr),
+    findall(TA, ( member(P/A, FactPIs), escape_rust_string(P, EP),
+                  rust_safe_function_name(P/A, FN),
+                  format(atom(TA), '        "~w/~w" => Some(~w_table()),~n', [EP, A, FN]) ), TableArms),
+    atomic_list_concat(TableArms, '', TableArmsStr),
     format(string(Code),
 '/// T9 call-site dispatch: route a WAM call/execute of a fact-table predicate to
 /// its enumerator. Some(ok) if `pred` is a fact table, None otherwise.
@@ -10305,7 +10309,16 @@ pub fn has_fact_table(pred: &str) -> bool {
     match pred {
 ~w        _ => false,
     }
-}', [ArmsStr, KeyArmsStr]).
+}
+
+/// R5: a fact table\'s rows and first-argument index, for the heap-cell
+/// machine, which enumerates them natively (`CellWam::fact_table_native`).
+#[allow(unused_variables, clippy::type_complexity)]
+pub fn fact_table_rows(pred: &str) -> Option<&\'static (Vec<Vec<Value>>, std::collections::HashMap<String, Vec<usize>>)> {
+    match pred {
+~w        _ => None,
+    }
+}', [ArmsStr, KeyArmsStr, TableArmsStr]).
 
 % =====================================================================
 % D55 sound intermediate: reaching the LOWERED tier from the interpreter
