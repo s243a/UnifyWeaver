@@ -1,3 +1,0 @@
-cargo:rustc-link-search=native=../
-cargo:rustc-link-lib=dylib=prolog_math
-cargo:rustc-link-arg=-Wl,-rpath,$ORIGIN/../
