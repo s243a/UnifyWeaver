@@ -266,6 +266,22 @@ class Runner:
             self.flag.check()
         return self
 
+    def release(self):
+        """Drop every device tensor once the run is complete; keep CPU results.
+
+        Losses, evaluations (NumPy), timing and the manifests stay. The
+        student strengths move to the CPU. Candidate, distance, teacher and
+        table arrays, the query source (frozen table or encoder), and the
+        optimizer and scaler state are dropped, so a finished arm holds no
+        GPU memory. Evaluating or stepping a released runner raises.
+        """
+        import torch
+        self.student.w = torch.nn.Parameter(self.student.w.detach().to("cpu"), requires_grad=False)
+        for name in ("tables", "cands", "dist", "teacher_logp", "true_col", "q", "opt", "scaler"):
+            setattr(self, name, None)
+        self.released = True
+        return self
+
     def summary(self):
         return {"losses": self.losses, "student": self.student.state(),
                 "evals": {str(k): {s: (None if v is None else v["mean"]) for s, v in ev.items()}

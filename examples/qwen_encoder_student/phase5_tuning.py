@@ -10,7 +10,7 @@ Proposal, "Order of work" 5, with AdamW in the PyTorch runner:
   5.2 QLoRA at the same rank and targets: NON-INFERIORITY against 5.1
       with the declared delta;
   5.3 rank r_small vs r_large on q/v: WIN rule;
-  5.4 only if 5.3 wins (or `force_all7: true`, for exercising the code):
+  5.4 only if 5.3 wins ON VALIDATION (or `force_all7: true`, for exercising the code):
       rank r_large on all seven projections vs r_large on q/v: WIN rule;
   5.5 query side plus node_vec, then the stop-gradient shared tower:
       pending (#4478 tensor parameters; gated), reported as such.
@@ -30,7 +30,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from qes import cli, harness, stats  # noqa: E402
+from qes import cli, decisions, harness, stats  # noqa: E402
 from qes.common import write_json  # noqa: E402
 from qes.record import Timer, peak_memory, reset_peak  # noqa: E402
 from qes.stubs import PENDING  # noqa: E402
@@ -45,7 +45,7 @@ def main(argv=None):
     step = int(cfg["run"]["evaluated_step"])
     bs = cfg.get("bootstrap", {})
     bkw = {"resamples": int(bs.get("resamples", 10000)), "seed": int(bs.get("seed", 0))}
-    inh = harness.inherit(cfg, phase2=True)
+    inh = harness.inherit(cfg, fx, phase2=True)
     delta = inh["delta"]
     qcfg = dict(cfg.get("quantization", {}))
     if qcfg.get("compute_dtype", "auto") == "auto":   # NF4 computes in the dtype phase 1 chose
@@ -58,7 +58,7 @@ def main(argv=None):
     encs = cfg["encoders"]
     base_dtype = inh["dtype"]
     opt = t["optimizer"]
-    results, kl = {"phase": 5, "delta": delta, "evaluated_step": step, "bootstrap": bkw,
+    results, kl = {"phase": 5, "dataset": fx.handoff_ref(), "delta": delta, "evaluated_step": step, "bootstrap": bkw,
                    "inherited": inh}, {}
     comparison = {"delta": delta, "delta_sha256": inh["delta_sha256"], "evaluated_step": step,
                   "bootstrap": bkw, "seeds": list(cfg["seeds"])}
@@ -74,8 +74,11 @@ def main(argv=None):
         rec["measured"]["peak_memory"] = dict(peak, scope=f"{tag} seed {seed}")
         write_json(out / "runs" / f"{tag}_s{seed}.json", rec)
 
+    mem = harness.ArmMemory(device)
+
     # 5.0 frozen baselines in this runner, with AdamW (student group only)
     for name in [subject] + ([control] if control else []):
+        mem.start(f"frozen_{name}")
         timer = Timer()
         reset_peak(device)
         enc = harness.build_encoder(name, encs[name], fx, base_dtype, device, timer=timer)
@@ -90,8 +93,11 @@ def main(argv=None):
             record_one(tag, seed, enc, tables, r, {"mode": "frozen"}, None, timer, peak,
                        harness.save_fitted(out / "fitted" / f"{tag}_s{seed}", r))
         enc.release()
+        del enc, tables
+        mem.end(tag)
 
     def tuned(tag, name, lora, quant=None, table_quant=None, ref=None):
+        mem.start(tag)
         runners, n = {}, None
         for seed, ex in exps.items():
             timer = Timer()
@@ -110,11 +116,13 @@ def main(argv=None):
             tune = {"mode": "qlora" if quant else "lora", **spec, "trainable_parameters": n}
             fitted = harness.save_fitted(out / "fitted" / f"{tag}_s{seed}", run, pm)
             record_one(tag, seed, enc, tables, run, tune, ref, timer, peak, fitted)
-            # Evaluations are already in run.evals; free the model before the next run.
-            run.q.model = None
+            # Evaluations are already in run.evals (NumPy): drop every device tensor.
+            run.release()
             if tenc is not enc:
                 tenc.release()
             enc.release()
+            del enc, tenc, tables, pm, tok
+        mem.end(tag)
         kl[tag] = runners
         results.setdefault("trainable_parameters", {})[tag] = n
         return runners
@@ -143,28 +151,38 @@ def main(argv=None):
     results["5.2"] = {"run": b, "backend": quant["type"], "note": note,
                       "table": table if table == "nf4" else base_dtype,
                       "non_inferiority_vs_lora": stats.non_inferior(held(b), held(a), delta, **bkw),
+                      "non_inferiority_vs_lora_validation": stats.non_inferior(
+                          harness.stack(kl[b], step, "validation"),
+                          harness.stack(kl[a], step, "validation"), delta, **bkw),
+                      "note_on_splits": "verdict reported on held-out; no later step reads it",
                       "secondary_vs_lora": secondary(b, a)}
 
     c64 = f"lora_{base_dtype}_r{rl}_qv"
     tuned(c64, subject, dict(lora, rank=rl), ref=a)
-    win = stats.wins(held(c64), held(a), **bkw)
-    results["5.3"] = {"run": c64, "large_vs_small": win, "secondary": secondary(c64, a)}
+    gate, gate_v = decisions.rank_gate(kl[c64], kl[a], step, **bkw)   # validation decides
+    win = stats.wins(held(c64), held(a), **bkw)                       # held-out: report only
+    results["5.3"] = {"run": c64, "large_vs_small_validation_DECIDES": gate_v,
+                      "large_vs_small_heldout_report_only": win, "secondary": secondary(c64, a)}
 
-    if win["passed"] or t.get("force_all7", False):
+    if gate or t.get("force_all7", False):
         d7 = f"lora_{base_dtype}_r{rl}_all7"
         tuned(d7, subject, dict(lora, rank=rl, targets=["all7"]), ref=c64)
-        results["5.4"] = {"run": d7, "forced": not win["passed"],
+        results["5.4"] = {"run": d7, "forced": not gate,
                           "all7_vs_qv": stats.wins(held(d7), held(c64), **bkw),
                           "secondary": secondary(d7, c64)}
     else:
-        results["5.4"] = {"not_run": "rank r_large did not win on q/v (gate)"}
+        results["5.4"] = {"not_run": "rank r_large did not win on q/v on validation (gate)"}
     results["5.5"] = {"pending": [PENDING["step_b_node_vec"], PENDING["shared_tower"]]}
     results["heldout_kl_mean"] = {k: float(held(k).mean()) for k in kl}
+    results["memory_between_arms"] = mem.arms
     write_json(out / "result.json", results)
+    if mem.failed:
+        raise SystemExit(f"GPU memory did not return to its level after arms {mem.failed} "
+                         f"(see memory_between_arms in result.json)")
     for k, v in results["heldout_kl_mean"].items():
         print(f"{k:32s} held-out KL {v:.6f}")
     print(f"5.2 {results['5.2'].get('non_inferiority_vs_lora', {}).get('passed', results['5.2'].get('skipped'))}; "
-          f"5.3 win={win['passed']}; wrote {out}")
+          f"5.3 gate (validation)={gate}, held-out win={win['passed']}; wrote {out}")
 
 
 if __name__ == "__main__":

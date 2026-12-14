@@ -115,6 +115,34 @@ class EntryPointTests(unittest.TestCase):
             self.assertNotEqual(p.returncode, 0)
             self.assertIn("run phase 1 first", p.stderr)
 
+    def test_handoff_from_another_dataset_is_refused(self):
+        cfg = yaml.safe_load((HERE / "configs/phase2_cpu_tiny.yaml").read_text())
+        cfg["data"] = dict(cfg["data"], seed=99)          # another synthetic dataset
+        with tempfile.TemporaryDirectory() as tmp:
+            import shutil
+            shutil.copytree(self.root / "phase1", Path(tmp) / "synthetic/phase1")
+            (Path(tmp) / "synthetic/.visibility").write_text("synthetic\n")
+            other = Path(tmp) / "other.yaml"
+            other.write_text(yaml.safe_dump(cfg))
+            p = run(2, tmp, config=other)
+            self.assertNotEqual(p.returncode, 0)
+            self.assertIn("refusing phase1/result.json", p.stderr)
+            self.assertFalse((Path(tmp) / "synthetic/phase2/result.json").exists())
+
+    def test_results_carry_dataset_and_split_hashes(self):
+        ref = load(self.root / "phase1/result.json")["dataset"]
+        self.assertEqual(set(ref["split_sha256"]), {"train", "validation", "heldout"})
+        self.assertEqual(load(self.root / "phase1/delta.json")["dataset"], ref)
+        for n in (2, 5):
+            self.assertEqual(load(self.root / f"phase{n}/result.json")["dataset"], ref)
+        res2 = load(self.root / "phase2/result.json")
+        for cell in res2["cells"].values():
+            if "non_inferiority_validation_DECIDES" in cell:
+                self.assertIn("non_inferiority_heldout_report_only", cell)
+        res5 = load(self.root / "phase5/result.json")
+        self.assertIn("large_vs_small_validation_DECIDES", res5["5.3"])
+        self.assertTrue(all(a["status"].startswith("skipped") for a in res5["memory_between_arms"].values()))
+
     def test_nf4_unavailable(self):
         cfg = yaml.safe_load((HERE / "configs/phase2_cpu_tiny.yaml").read_text())
         with tempfile.TemporaryDirectory() as tmp:

@@ -114,3 +114,30 @@ def torch_dtype(name):
     if name not in TORCH_DTYPES:
         raise ValueError(f"dtype must be one of {sorted(TORCH_DTYPES)}, got {name!r}")
     return getattr(torch, TORCH_DTYPES[name])
+
+
+def device_tensors(obj, _seen=None, _path="runner"):
+    """(path, device) of every torch tensor reachable from obj's attributes,
+    lists, tuples and dicts that is NOT on the CPU. Used to check release()."""
+    import torch
+    _seen = set() if _seen is None else _seen
+    if id(obj) in _seen:
+        return []
+    _seen.add(id(obj))
+    out = []
+    if isinstance(obj, torch.Tensor):
+        return [] if obj.device.type == "cpu" else [(_path, str(obj.device))]
+    if isinstance(obj, torch.nn.Module):
+        return [(f"{_path}.{n}", str(t.device)) for n, t in
+                list(obj.named_parameters()) + list(obj.named_buffers()) if t.device.type != "cpu"]
+    if isinstance(obj, dict):
+        items = obj.items()
+    elif isinstance(obj, (list, tuple)):
+        items = enumerate(obj)
+    elif hasattr(obj, "__dict__") and not isinstance(obj, type):
+        items = vars(obj).items()
+    else:
+        return []
+    for k, v in items:
+        out += device_tensors(v, _seen, f"{_path}.{k}")
+    return out

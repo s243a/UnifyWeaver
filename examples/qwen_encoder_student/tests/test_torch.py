@@ -399,6 +399,56 @@ class RunnerTests(unittest.TestCase):
                                    device=r.device, dtype="fp32", timer=record.Timer())
         self.assertNotEqual(rec["record_sha256"], rec3["record_sha256"])
 
+    def test_release_drops_every_device_tensor(self):
+        """dot (review 2): a finished runner keeps CPU results only. Its device
+        tensors are moved to the meta device here to stand in for a GPU."""
+        from qes.common import device_tensors
+        r, _ = self.runner()
+        r.run()
+        losses, evals = list(r.losses), r.evals
+        w = r.student.w.detach().clone()
+        r.tables = {k: v.to("meta") for k, v in r.tables.items()}
+        for name in ("cands", "dist", "teacher_logp", "true_col"):
+            setattr(r, name, getattr(r, name).to("meta"))
+        r.q.v = r.q.v.to("meta")
+        self.assertTrue(device_tensors(r), "the stand-in device tensors are seen")
+        r.release()
+        self.assertEqual(device_tensors(r), [])
+        for name in ("tables", "cands", "dist", "teacher_logp", "true_col", "q", "opt", "scaler"):
+            self.assertIsNone(getattr(r, name), name)
+        self.assertEqual(r.losses, losses)
+        self.assertIs(r.evals, evals)
+        self.assertTrue(torch.equal(r.student.w.detach(), w))
+        self.assertEqual(r.student.w.device.type, "cpu")
+        r.summary()
+        with self.assertRaises(Exception):
+            r.evaluate("heldout")
+
+    def test_train_frozen_returns_released_runners(self):
+        from qes.common import device_tensors
+        cfg = run_cfg(steps=4, report_every=2, eval_at=(0, 4))
+        runners = harness.train_frozen(self.fx, self.tables, cfg, "cpu", harness.exports(cfg, self.fx))
+        for r in runners.values():
+            self.assertTrue(getattr(r, "released", False))
+            self.assertIsNone(r.tables)
+            self.assertEqual(device_tensors(r), [])
+            self.assertIn("heldout", r.evals[4])
+
+    @unittest.skipUnless(HAVE_TORCH and torch.cuda.is_available(), "needs a CUDA device")
+    def test_release_frees_cuda_memory(self):
+        cfg = run_cfg(steps=4, report_every=2, eval_at=(0, 4))
+        mem = harness.ArmMemory(torch.device("cuda", 0))
+        mem.start("arm")
+        enc = harness.build_encoder("qwen", QWEN, self.fx, "fp32", "cuda")
+        tables = harness.build_tables(self.fx, enc)
+        enc.release()
+        runners = harness.train_frozen(self.fx, tables, cfg, torch.device("cuda", 0),
+                                       harness.exports(cfg, self.fx))
+        self.assertTrue(runners)
+        del enc
+        mem.end("arm")
+        self.assertEqual(mem.arms["arm"]["status"], "passed", mem.arms)
+
     def test_fitted_tensors_are_saved_and_hashed(self):
         import tempfile
         from safetensors.torch import load_file

@@ -148,6 +148,17 @@ class Fixture:
         """What every derived table records: dataset hash and visibility."""
         return {"sha256": self.fixture_hash(), "visibility": self.visibility}
 
+    def split_hashes(self):
+        """sha256 of each split's ordered query ids and rows."""
+        return {sp: sha256_json({"rows": self.rows(sp).tolist(),
+                                 "ids": [self.query_ids[i] for i in self.rows(sp)]})
+                for sp in SPLITS}
+
+    def handoff_ref(self):
+        """What every phase output carries, and every handoff must match."""
+        return {"sha256": self.fixture_hash(), "visibility": self.visibility,
+                "split_sha256": self.split_hashes()}
+
     def query_order(self):
         """Row index of every query per split (#4474's run-record field)."""
         return {s: self.rows(s).tolist() for s in SPLITS}

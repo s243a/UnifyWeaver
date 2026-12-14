@@ -115,9 +115,45 @@ def train_frozen(fx, tables, cfg, device, exps, optimizer=None):
     out = {}
     for seed, ex in exps.items():
         cand = {e: tables[e].vectors for e in rc.experts}
+        # run, then release: the runner keeps CPU results only (no GPU arrays)
         out[seed] = Runner(fx, ex, cand, FrozenQueries(tables["query"].vectors, device), rc,
-                           device, teacher=teacher).run()
+                           device, teacher=teacher).run().release()
     return out
+
+
+def cuda_allocated(device):
+    """torch.cuda.memory_allocated after gc and empty_cache; None off CUDA."""
+    import gc
+    import torch
+    if getattr(device, "type", str(device)) != "cuda":
+        return None
+    gc.collect()
+    torch.cuda.synchronize(device)
+    torch.cuda.empty_cache()
+    return int(torch.cuda.memory_allocated(device))
+
+
+class ArmMemory:
+    """GPU memory must return to its level before an arm once the arm is
+    released (dot, review 2 of #4486). Skipped on CPU-only runs."""
+
+    def __init__(self, device, slack_bytes=1 << 20):
+        self.device, self.slack, self.arms = device, int(slack_bytes), {}
+
+    def start(self, tag):
+        self.arms[tag] = {"before": cuda_allocated(self.device)}
+
+    def end(self, tag):
+        a = self.arms[tag]
+        a["after"] = cuda_allocated(self.device)
+        if a["before"] is None:
+            a["status"] = "skipped (not a CUDA run)"
+        else:
+            a["status"] = "passed" if a["after"] <= a["before"] + self.slack else "failed"
+
+    @property
+    def failed(self):
+        return sorted(t for t, a in self.arms.items() if a.get("status") == "failed")
 
 
 def stack(runners, step, split, metric="kl"):
@@ -206,6 +242,7 @@ def make_record(*, fx, enc, tables, runner, export, seed, cfg, tune, comparison,
                    "values (qes.cli.SPEC_*_KEYS); stand-in for dm_spec_hash/2, see "
                    "stubs.PENDING['spec_hash']"},
         fixture={"sha256": fx.fixture_hash(), "file_sha256": fx.file_sha256,
+                 "split_sha256": fx.split_hashes(),
                  "visibility": fx.visibility, "source": fx.source, "query_order": fx.query_order()},
         fitted=fitted,
         seed=int(seed), steps=export.steps, start="init",
@@ -214,7 +251,25 @@ def make_record(*, fx, enc, tables, runner, export, seed, cfg, tune, comparison,
                              "by itself make a checkpoint safe to publish."])
 
 
-def inherit(cfg, phase2=False):
+class HandoffRefused(SystemExit):
+    pass
+
+
+def check_handoff(what, found, fx):
+    """An earlier phase's output must come from this run's dataset and splits."""
+    want = fx.handoff_ref()
+    if found != want:
+        def short(r):
+            return None if not r else {"sha256": str(r.get("sha256"))[:12],
+                                       "visibility": r.get("visibility"),
+                                       "split_sha256": {k: str(v)[:12] for k, v in
+                                                        (r.get("split_sha256") or {}).items()}}
+        raise HandoffRefused(f"refusing {what}: it was made for dataset {short(found)}, this run's "
+                             f"dataset is {short(want)}. Rerun the earlier phase on this dataset "
+                             f"(or use another --output-dir).")
+
+
+def inherit(cfg, fx, phase2=False):
     """One change at a time without hand edits (review 3.4).
 
     With `from_previous: true` (the default) a later phase takes from this
@@ -238,6 +293,8 @@ def inherit(cfg, phase2=False):
                 "inherited": False}
     res1, _ = previous(cfg, 1)
     dj, dsha = previous(cfg, 1, "delta.json")
+    check_handoff("phase1/result.json (selected contract, dtype)", res1.get("dataset"), fx)
+    check_handoff("phase1/delta.json", dj.get("dataset"), fx)
     for name, contract in res1["selected_contract"].items():
         if name in cfg.get("encoders", {}):
             cfg["encoders"][name]["contract"] = contract
@@ -247,6 +304,7 @@ def inherit(cfg, phase2=False):
             "qlora_table": None}
     if phase2:
         res2, sha2 = previous(cfg, 2)
+        check_handoff("phase2/result.json (QLoRA table)", res2.get("dataset"), fx)
         if res2.get("qlora_table") is None:
             raise SystemExit("phase 2 chose no QLoRA candidate table "
                              f"({res2.get('qlora_candidate_table')}); phase 5 QLoRA has nothing to use")

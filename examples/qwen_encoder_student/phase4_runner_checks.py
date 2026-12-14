@@ -89,10 +89,8 @@ def frozen_runner(fx, tables, cfg, device, ex, **over):
 def free(*objs):
     import torch
     for o in objs:
-        if hasattr(o, "release"):
+        if hasattr(o, "release") and not getattr(o, "released", False):
             o.release()
-        elif hasattr(o, "q") and hasattr(o.q, "model"):
-            o.q.model = None
     gc.collect()
     if torch.cuda.is_available():
         torch.cuda.empty_cache()
@@ -279,7 +277,7 @@ def main(argv=None):
     for k_ in ("slot_layer", "swi_replay", "jax_loop_parity"):
         rep.pending(k_, PENDING[k_])
     ok, by_status = rep.verdict()
-    write_json(out / "result.json", {"phase": 4, "passed": ok, "by_status": by_status,
+    write_json(out / "result.json", {"phase": 4, "dataset": fx.handoff_ref(), "passed": ok, "by_status": by_status,
                                      "checks": rep.checks})
     print(f"phase 4 {'PASSED' if ok else 'FAILED'}: {len(by_status['passed'])} passed, "
           f"failed {by_status['failed']}, skipped {by_status['skipped']}, "

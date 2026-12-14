@@ -289,3 +289,72 @@ class ReferenceTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _FakeRunner:
+    def __init__(self, val, held, step=10):
+        self.evals = {step: {"validation": {"kl": np.asarray(val)}, "heldout": {"kl": np.asarray(held)}}}
+
+
+class DecisionTests(unittest.TestCase):
+    """dot (review 2): held-out never enters a decision."""
+
+    def setUp(self):
+        try:
+            from qes import decisions  # noqa: F401  (imports harness -> needs torch-free modules only)
+        except ImportError as exc:
+            self.skipTest(str(exc))
+        rng = np.random.default_rng(0)
+        self.base = rng.random(60) + 1.0
+        self.bkw = {"resamples": 1000, "seed": 0}
+
+    def runners(self, val_shift, held_shift):
+        return {s: _FakeRunner(self.base + val_shift, self.base + held_shift) for s in (7, 8, 9)}
+
+    def test_qlora_table_ignores_heldout(self):
+        from qes import decisions
+        def cells(nf4_nf4_val, nf4_nf4_held, nf4_base_val, nf4_base_held):
+            return {("base", "base"): self.runners(0, 0),
+                    ("base", "nf4"): self.runners(0, 0),
+                    ("nf4", "base"): self.runners(nf4_base_val, nf4_base_held),
+                    ("nf4", "nf4"): self.runners(nf4_nf4_val, nf4_nf4_held)}
+        # validation: NF4/NF4 passes; held-out says it fails badly
+        a, _ = decisions.qlora_table(cells(0.0, 5.0, 0.0, 5.0), 10, 0.05, **self.bkw)
+        b, _ = decisions.qlora_table(cells(0.0, -5.0, 0.0, -5.0), 10, 0.05, **self.bkw)
+        self.assertEqual(a, "nf4")
+        self.assertEqual(a, b, "changing only held-out scores must not change the table")
+        # validation: only NF4 query + base table passes
+        c, _ = decisions.qlora_table(cells(1.0, -5.0, 0.0, 5.0), 10, 0.05, **self.bkw)
+        self.assertEqual(c, "base")
+        d, _ = decisions.qlora_table(cells(1.0, 0.0, 1.0, 0.0), 10, 0.05, **self.bkw)
+        self.assertIsNone(d)
+
+    def test_rank_gate_ignores_heldout(self):
+        from qes import decisions
+        small = self.runners(0, 0)
+        g1, _ = decisions.rank_gate(self.runners(-0.5, +5.0), small, 10, **self.bkw)
+        g2, _ = decisions.rank_gate(self.runners(-0.5, -5.0), small, 10, **self.bkw)
+        self.assertTrue(g1)
+        self.assertEqual(g1, g2, "changing only held-out scores must not change the gate")
+        g3, _ = decisions.rank_gate(self.runners(+0.5, -5.0), small, 10, **self.bkw)
+        self.assertFalse(g3)
+
+
+class HandoffTests(unittest.TestCase):
+    def test_handoff_must_match_dataset_and_splits(self):
+        from qes.harness import HandoffRefused, check_handoff
+        f = data.synthetic_fixture()
+        ref = f.handoff_ref()
+        check_handoff("x", ref, f)
+        with self.assertRaises(HandoffRefused):
+            check_handoff("x", None, f)
+        g = data.synthetic_fixture(seed=8)
+        with self.assertRaises(HandoffRefused):
+            check_handoff("x", g.handoff_ref(), f)
+        # same texts, one query moved from validation to held-out
+        h = data.synthetic_fixture()
+        i = h.rows("validation")[0]
+        h.split[i] = "heldout"
+        self.assertNotEqual(h.split_hashes()["validation"], ref["split_sha256"]["validation"])
+        with self.assertRaises(HandoffRefused):
+            check_handoff("x", ref, h)

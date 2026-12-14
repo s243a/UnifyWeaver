@@ -55,7 +55,7 @@ def main(argv=None):
     encs = cfg["encoders"]
     control, subject = cfg["control_encoder"], cfg["subject_encoder"]
     hcfg = cfg.get("health", {})
-    result = {"phase": 1}
+    result = {"phase": 1, "dataset": fx.handoff_ref()}
 
     htimer = Timer()
     with htimer("health"):
@@ -153,6 +153,7 @@ def main(argv=None):
     write_json(out / "delta.json", {"delta": delta, "from": f"{subject}/{chosen[subject]} {dtype} "
                                     f"validation KL at step {step}", "fraction": dcfg.get("fraction", 0.02),
                                     "absolute": dcfg.get("absolute"), "note": note, "dtype": dtype,
+                                    "dataset": fx.handoff_ref(),
                                     "subject_contract": result["selected_contract"][subject]})
     result["delta"] = delta
 

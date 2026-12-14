@@ -22,7 +22,7 @@ from qes.stubs import PENDING  # noqa: E402
 
 def main():
     cfg, fx, out = cli.setup(3, __doc__)
-    result = {"phase": 3, "status": "not_run",
+    result = {"phase": 3, "dataset": fx.handoff_ref(), "status": "not_run",
               "waits_on": {k: PENDING[k] for k in ("slot_layer", "step_b_node_vec")}}
     write_json(out / "result.json", result)
     print("phase 3 not run: " + PENDING["slot_layer"])
