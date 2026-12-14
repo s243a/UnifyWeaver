@@ -189,3 +189,43 @@ class GuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_TORCH, TORCH_SKIP)
+class LocalFp16CheckTests(unittest.TestCase):
+    def run_check(self, *args):
+        e = {k: v for k, v in os.environ.items() if k != "QES_ASSUME_COLAB"}
+        return subprocess.run([sys.executable, str(HERE / "local_fp16_check.py"), *args],
+                              capture_output=True, text=True, cwd=HERE, env=e)
+
+    def test_tiny_run_writes_a_record(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = self.run_check("--config", str(HERE / "configs/local_fp16_check_cpu_tiny.yaml"),
+                               "--device", "cpu", "--output-dir", tmp)
+            self.assertEqual(p.returncode, 0, p.stderr[-2000:])
+            rec = load(Path(tmp) / "synthetic/local_fp16_check/record.json")
+            self.assertEqual(set(rec["reports"]), {"minilm", "qwen"})
+            for r in rec["reports"].values():
+                for k in ("absmax_per_layer_fp16", "cos_min", "nonfinite_layers", "passed"):
+                    self.assertIn(k, r)
+            self.assertIn(rec["verdict"]["dtype_phase1_would_pick"], ("fp16", "fp32"))
+            self.assertEqual(rec["dataset"]["visibility"], "synthetic")
+            for k in ("hardware", "library_versions", "wall_time_s"):
+                self.assertIn(k, rec)
+            self.assertIn("peak_memory", rec["encoders"]["qwen"]["per_dtype"]["fp16"])
+
+    def test_refuses_data_and_unpinned_weights(self):
+        p = self.run_check("--data", "anything.json")
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("synthetic text only", p.stderr)
+        p = self.run_check("--device", "cpu")       # the shipped pins are placeholders
+        self.assertNotEqual(p.returncode, 0)
+        self.assertIn("pin_models.py", p.stderr)
+
+    def test_is_pinned(self):
+        from qes.models import is_pinned
+        self.assertTrue(is_pinned({"kind": "tiny_random"}))
+        good = {"kind": "checkpoint", "revision": "a" * 40, "sha256": "b" * 64, "tokenizer_sha256": "c" * 64}
+        self.assertTrue(is_pinned(good))
+        for k, v in (("revision", "main"), ("revision", "PIN_ME"), ("sha256", None), ("tokenizer_sha256", "PIN_ME")):
+            self.assertFalse(is_pinned(dict(good, **{k: v})), (k, v))

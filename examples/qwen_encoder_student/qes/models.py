@@ -26,6 +26,25 @@ from pathlib import Path
 from .common import sha256_file, sha256_json
 
 WEIGHT_SUFFIXES = (".safetensors", ".bin")
+SNAPSHOT_PATTERNS = ["*.json", "*.safetensors", "*.txt", "*.model"]
+PLACEHOLDER = "PIN_ME"
+
+
+def is_pinned(source):
+    """A checkpoint source is pinned when it names a 40-hex commit and both
+    hashes (weights and tokenizer). tiny_random sources need no pin."""
+    import re
+    if source.get("kind") != "checkpoint":
+        return True
+    rev = str(source.get("revision") or "")
+    return bool(re.fullmatch(r"[0-9a-f]{40}", rev)) and \
+        all(source.get(k) and source.get(k) != PLACEHOLDER for k in ("sha256", "tokenizer_sha256"))
+
+
+def dir_hashes(local):
+    """(weights sha256, tokenizer sha256) of a local model directory."""
+    w, t, _, _ = _dir_hashes(local)
+    return w, t
 TOKENIZER_FILES = ("tokenizer.json", "tokenizer_config.json", "vocab.txt",
                    "vocab.json", "merges.txt", "special_tokens_map.json")
 
@@ -122,8 +141,7 @@ def resolve_source(source, texts=(), cache_dir=None):
         else:  # hub name: needs network; untested here
             from huggingface_hub import snapshot_download
             local = Path(snapshot_download(path, revision=source["revision"],
-                                           allow_patterns=["*.json", "*.safetensors",
-                                                           "*.txt", "*.model"]))
+                                           allow_patterns=SNAPSHOT_PATTERNS))
         rec = {"kind": kind, "path": path, "revision": source["revision"],
                # hub snapshots live in .../snapshots/<commit>; a branch name such
                # as 'main' is allowed for hands-off runs, the commit is recorded.

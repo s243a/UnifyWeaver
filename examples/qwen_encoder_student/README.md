@@ -47,6 +47,23 @@ edits. δ is locked: phase 1 refuses to overwrite an existing
 and phase 5 record. `from_previous: false` takes `delta.absolute`,
 `dtype` and `tuning.qlora_table` from the config instead.
 
+**Held-out data never enters a decision** (dot, second review). The
+decisions that steer later runs read validation KL only
+(`qes/decisions.py`): phase 1's contract choice and δ, phase 2's QLoRA
+folder table, and phase 5's rank gate for trying all seven projections.
+Held-out verdicts (the grid cells, QLoRA non-inferiority, the rank win,
+Qwen vs MiniLM) are computed and reported, and nothing reads them.
+
+**Handoffs are tied to the dataset.** Every phase's `result.json`,
+`delta.json` and run records carry the dataset hash and a hash per
+split (train, validation, held-out). Phases 2 and 5 refuse an earlier
+phase's output whose hashes differ from the current run's.
+
+**GPU memory between runs.** A finished runner releases every device
+tensor and keeps CPU results only. Phase 5 records GPU memory before
+and after each arm (`memory_between_arms`) and fails if it does not
+come back down. This is skipped off CUDA.
+
 **Exit status.** A phase exits non-zero if a required check fails, if
 NF4 cannot run and `allow_standin` is false, if its inputs from an
 earlier phase are missing, or if the sticky error flag is set. Phase 1
@@ -64,6 +81,73 @@ forward stops at k), so no adapter is dead weight.
 **Fitted tensors** (student strengths, and for tuned runs the adapter)
 are written as safetensors under `phaseN/fitted/<run>_s<seed>/`, with
 their sha256 in the run record's `fitted` field.
+
+## Local fp16 check (John's PC)
+
+dot's next step. It runs only the two fp16 checks of phase 1, on the
+local GTX 1660 SUPER (6 GB): the MiniLM fp16-vs-fp32 control, then the
+Qwen fp16 health check. It uses synthetic text only. `--data` is
+refused, and there are no bookmarks and no Colab. It trains nothing and
+runs no benchmark.
+
+**Pins.** The weights are pinned in
+`configs/local_fp16_check.pins.yaml`: a 40-hex commit plus the weight
+and tokenizer sha256 for each model. The hub could not be reached from
+the development sandbox, so the shipped file holds `PIN_ME`
+placeholders, and the check refuses to run until they are filled. The
+first command below fills them (`pin_models.py --write`). Every later
+run verifies them (`--verify`).
+
+**What John runs** (Linux or WSL, NVIDIA driver installed):
+
+```bash
+git clone --branch claude/qwen-student-impl https://github.com/s243a/UnifyWeaver.git
+cd UnifyWeaver/examples/qwen_encoder_student
+python3 -m venv .venv && . .venv/bin/activate
+pip install -r requirements.txt
+python -c "import torch; print(torch.__version__, torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+bash local_fp16_check.sh
+```
+
+If the `python -c` line prints `False`, the torch wheel's CUDA is newer
+than the driver supports. Install the torch build from pytorch.org that
+matches the driver (`nvidia-smi` shows the driver's CUDA version), then
+rerun the last line.
+
+**Expected output.** Two lines, one per model. Each gives `fp16
+passed=…`, the smallest fp16/fp32 cosine, the largest |hidden| value
+and any non-finite layers. Then the dtype phase 1 would pick (fp16 if
+both pass, else fp32) and the path of
+`outputs/synthetic/local_fp16_check/record.json`.
+
+**Time and memory** (estimates from arithmetic, not measured):
+
+| What | Estimate |
+| --- | --- |
+| First run download | about 1 GB (Qwen weights) plus about 90 MB (MiniLM) |
+| Each later run | a minute or two, mostly model loading |
+| Peak GPU memory | about 2–2.5 GB, while Qwen runs in fp32. One model is loaded at a time, and fp16 needs about half that. |
+
+The record gives the measured peak per model and dtype
+(`torch.cuda.max_memory_allocated`). Under WSL the driver can spill
+into system memory instead of failing, which shows up as a slowdown
+rather than an error. If the Windows NVIDIA control panel offers "CUDA
+– Sysmem Fallback Policy", set it to "Prefer No Sysmem Fallback" for
+this run.
+
+**What to send back:**
+
+- `outputs/synthetic/local_fp16_check/record.json`. It holds the
+  verdicts, the per-layer maxima, the cosines, the GPU, driver and CUDA
+  versions, the library versions, the pinned commits and hashes, peak
+  memory and wall times. It contains no dataset text.
+- `configs/local_fp16_check.pins.yaml` (public model metadata), so the
+  pins can be committed.
+- The console output.
+
+**Test version.** `python local_fp16_check.py --config
+configs/local_fp16_check_cpu_tiny.yaml --device cpu` runs the same
+code on tiny random models.
 
 ## Data, privacy and Colab
 
@@ -199,7 +283,8 @@ and the NumPy tests still run.
 ## Layout
 
 `qes/` holds the library. The phase scripts are thin wrappers around
-`qes/harness.py`.
+`qes/harness.py`. `local_fp16_check.py` (with `local_fp16_check.sh`)
+and `pin_models.py` are the local fp16 check and its pinning tool.
 
 | Module | Contents |
 | --- | --- |
@@ -214,6 +299,7 @@ and the NumPy tests still run.
 | `reference.py` | A **minimal** NumPy reference of #4474's SGD step, used for the parity check |
 | `adapters.py`, `lora_checks.py` | LoRA via PEFT (`roles: [query]` only), and the gradient-order check |
 | `stats.py` | Paired bootstrap, the non-inferiority rule, the win rule, δ |
+| `decisions.py` | The decisions that steer later runs (QLoRA table, rank gate); validation only |
 | `record.py` | The run record (every field in the proposal) |
 | `privacy.py`, `cli.py` | The data guard (fails closed), per-visibility outputs and model cache, the Drive-mount check, the spec hash, reading earlier phases' outputs |
 | `stubs.py` | What waits on #4474 or #4478 (below) |
