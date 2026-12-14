@@ -23,7 +23,7 @@ import numpy as np
 
 from .common import sha256_array, sha256_json
 
-POOLINGS = ("last_token", "mean")
+POOLINGS = ("last_token", "mean", "position_weighted")
 NORMALIZE = ("center_then_l2", "l2", "none")
 ROLES = ("query", "document")
 
@@ -246,6 +246,12 @@ def pool(contract, hidden, mask):
     m = mask.to(h.dtype)
     if contract.pooling == "mean":
         return (h * m[..., None]).sum(1) / m.sum(1, keepdim=True).clamp(min=1.0)
+    if contract.pooling == "position_weighted":
+        # SGPT-style: real token i (1-based, counting real tokens only) of n
+        # gets weight i / (1 + ... + n); padding gets 0, on either side.
+        pos = torch.cumsum(m, dim=1) * m
+        w = pos / pos.sum(1, keepdim=True).clamp(min=1.0)
+        return (h * w[..., None]).sum(1)
     if contract.padding == "right":
         last = mask.long().sum(1) - 1
     else:

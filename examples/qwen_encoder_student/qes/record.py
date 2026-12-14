@@ -61,6 +61,9 @@ def hardware(device):
 def reset_peak(device):
     import torch
     if getattr(device, "type", "") == "cuda":
+        # torch 2.15 rejects an explicit device ("Invalid device argument")
+        # when CUDA is not yet initialised in this process; init is idempotent.
+        torch.cuda.init()
         torch.cuda.reset_peak_memory_stats(device)
 
 
@@ -68,6 +71,7 @@ def peak_memory(device):
     """Peak dedicated device memory on CUDA; host max RSS on CPU (labelled)."""
     import torch
     if getattr(device, "type", "") == "cuda":
+        torch.cuda.init()
         return {"kind": "cuda_max_memory_allocated", "bytes": torch.cuda.max_memory_allocated(device),
                 "reserved_bytes": torch.cuda.max_memory_reserved(device)}
     return {"kind": "host_max_rss (cpu run; not device memory)",

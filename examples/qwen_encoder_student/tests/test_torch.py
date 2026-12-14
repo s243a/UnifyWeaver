@@ -108,6 +108,26 @@ class ContractTests(unittest.TestCase):
             one = C.forward_pooled(ct, self.enc.model, ids1, mask1, pos1)[0][0]
         self.assertLess(float((two - one).abs().max()), 1e-5)
 
+    def test_position_weighted_toy(self):
+        # dot's check: states 2, 4, 8 plus one masked pad -> (1*2 + 2*4 + 3*8) / 6 = 17/3
+        for pad in ("right", "left"):
+            ct = self.enc.contract.replace(pooling="position_weighted", padding=pad)
+            vals = [2.0, 4.0, 8.0, 99.0] if pad == "right" else [99.0, 2.0, 4.0, 8.0]
+            mask = [1, 1, 1, 0] if pad == "right" else [0, 1, 1, 1]
+            h = torch.tensor(vals).reshape(1, 4, 1)
+            got = C.pool(ct, h, torch.tensor([mask]))
+            self.assertAlmostEqual(float(got[0, 0]), 17.0 / 3.0, places=6, msg=pad)
+
+    def test_position_weighted_ignores_padding(self):
+        ct = self.enc.contract.replace(pooling="position_weighted")
+        texts = [self.fx.query_texts[0], self.fx.query_texts[0] + " extra words here"]
+        tok, (ids, mask, pos) = self.batch(ct, texts)
+        tok1, (ids1, mask1, pos1) = self.batch(ct, texts[:1])
+        with torch.no_grad():
+            two = C.forward_pooled(ct, self.enc.model, ids, mask, pos)[0][0]
+            one = C.forward_pooled(ct, self.enc.model, ids1, mask1, pos1)[0][0]
+        self.assertLess(float((two - one).abs().max()), 1e-5)
+
     def test_eos_and_truncation(self):
         ct = self.enc.contract.replace(max_tokens=4)
         tok = C.tokenize(ct, self.enc.tokenizer, self.fx.query_texts, "query")
@@ -546,3 +566,29 @@ class LoraTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipUnless(HAVE_TORCH, TORCH_SKIP)
+class PeakMemoryTests(unittest.TestCase):
+    def test_reset_peak_initialises_cuda_first(self):
+        """torch 2.15 rejects reset_peak_memory_stats(cuda:0) before CUDA init."""
+        from unittest import mock
+        calls = []
+        dev = torch.device("cuda", 0)
+        with mock.patch.object(torch.cuda, "init", lambda: calls.append("init")), \
+                mock.patch.object(torch.cuda, "reset_peak_memory_stats",
+                                  lambda d=None: calls.append(("reset", d))):
+            record.reset_peak(dev)
+        self.assertEqual(calls, ["init", ("reset", dev)])
+
+    @unittest.skipUnless(HAVE_TORCH and torch.cuda.is_available(), "needs a CUDA device")
+    def test_reset_peak_in_fresh_process(self):
+        import subprocess
+        import sys
+        from pathlib import Path
+        code = ("import torch; from qes import record; d = torch.device('cuda', 0); "
+                "record.reset_peak(d); print(record.peak_memory(d)['kind'])")
+        out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True,
+                             cwd=Path(__file__).resolve().parents[1], timeout=120)
+        self.assertEqual(out.returncode, 0, out.stderr[-2000:])
+        self.assertIn("cuda_max_memory_allocated", out.stdout)
