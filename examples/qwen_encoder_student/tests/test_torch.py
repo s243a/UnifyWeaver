@@ -214,6 +214,20 @@ class QuantizeTests(unittest.TestCase):
         kinds = {type(m).__name__ for m in e.model.modules()}
         self.assertIn("Linear4bit", kinds)
 
+    def test_nf4_reported_available_when_bitsandbytes_runs(self):
+        """Independently of bnb_nf4_available: if a Linear4bit matmul runs here,
+        the harness must report NF4 as available (not silently fall back)."""
+        try:
+            import bitsandbytes as bnb
+            lin = bnb.nn.Linear4bit(64, 8, bias=False, compute_dtype=torch.float32, quant_type="nf4")
+            lin.weight = bnb.nn.Params4bit(torch.randn(8, 64), requires_grad=False, quant_type="nf4")
+            lin.to("cpu")(torch.randn(1, 64))
+        except Exception as exc:
+            self.skipTest(f"bitsandbytes NF4 does not run here: {exc}")
+        self.assertTrue(quantize.bnb_nf4_available("cpu")[0])
+        q, note = harness.resolve_quant("nf4", {}, "cpu", allow_standin=True)
+        self.assertEqual(q["type"], "nf4")
+
     def test_forced_unavailable(self):
         import os
         from unittest import mock
@@ -327,6 +341,23 @@ class RunnerTests(unittest.TestCase):
             np.testing.assert_array_equal(ev["top1"], (cands[np.arange(len(rows)), s.argmax(1)]
                                                        == np.array(self.fx.true_folder)[rows]))
         self.assertEqual(len(r.evaluate("heldout")["kl"]), len(self.fx.rows("heldout")))
+
+    def test_evaluations_recorded_during_the_run_are_per_split(self):
+        """r.evals[step][split] must be that split's queries (eval_at at the
+        last step, so the parameters are the final ones)."""
+        r, _ = self.runner(eval_at=(12,))
+        r.run()
+        tau, wn = r.cfg.tau, r.student.w.detach().numpy()
+        for split in ("validation", "heldout"):
+            rows = self.fx.rows(split)
+            cands = teacher_table(self.fx)["cands"][rows]
+            s = sum(wn[i] * reference.clip_log(reference.cosines(
+                self.tables["query"].vectors[rows], self.tables[e].vectors, cands))
+                for i, e in enumerate(("title", "contents")))
+            ls = s / tau - np.log(np.exp(s / tau).sum(-1, keepdims=True))
+            tl = data.teacher_log_probs(self.fx.distances()[rows], tau)
+            np.testing.assert_allclose(r.evals[12][split]["kl"], (np.exp(tl) * (tl - ls)).sum(-1),
+                                       atol=1e-10, err_msg=split)
 
     def test_training_uses_only_the_exported_training_rows(self):
         r, ex = self.runner()
