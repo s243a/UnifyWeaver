@@ -27,8 +27,8 @@ BERT = {"source": {"kind": "tiny_random", "family": "bert", "seed": 0, "hidden":
                      "normalize": "l2", "max_tokens": 256, "add_special_tokens": True}}
 
 
-def run_cfg(steps=8, report_every=4, eval_at=(0, 8), batch=8, opt=None):
-    return {"run": {"tau": 1.0, "l2": 0.01, "batch": batch, "steps": steps,
+def run_cfg(steps=8, report_every=4, eval_at=(0, 8), batch=8, opt=None, tau=1.0):
+    return {"run": {"tau": tau, "l2": 0.01, "batch": batch, "steps": steps,
                     "report_every": report_every, "eval_at": list(eval_at),
                     "evaluated_step": steps, "optimizer": opt or {"name": "sgd", "lr": 0.1}},
             "seeds": [7]}

@@ -69,6 +69,35 @@ class ContractTests(unittest.TestCase):
         with torch.no_grad():
             return C.forward_pooled(ct, self.enc.model, ids, mask, pos)[0].numpy()
 
+    def test_last_token_at_unequal_lengths_equals_single_text(self):
+        for padding in ("right", "left"):
+            ct = self.enc.contract.replace(padding=padding)
+            texts = [self.fx.query_texts[0], self.fx.query_texts[0] + " extra words here and more"]
+            tok, (ids, mask, pos) = self.batch(ct, texts)
+            self.assertNotEqual(tok.lengths[0], tok.lengths[1])
+            with torch.no_grad():
+                both = C.forward_pooled(ct, self.enc.model, ids, mask, pos)[0]
+                for i, t in enumerate(texts):
+                    _, (i1, m1, p1) = self.batch(ct, [t])
+                    one = C.forward_pooled(ct, self.enc.model, i1, m1, p1)[0][0]
+                    self.assertLess(float((both[i] - one).abs().max()), 1e-5, (padding, i))
+
+    def test_empty_text_without_eos_is_rejected(self):
+        with self.assertRaises(ValueError):
+            C.tokenize(self.enc.contract.replace(eos="none"), self.enc.tokenizer, [""], "query")
+
+    def test_middle_layer_stops_the_forward(self):
+        ct = self.enc.contract.replace(layer=1, final_norm=False)
+        seen = []
+        h = self.enc.model.layers[2].register_forward_hook(lambda *a: seen.append(1))
+        try:
+            tok, (ids, mask, pos) = self.batch(ct, self.fx.query_texts[:2])
+            with torch.no_grad():
+                C.forward_pooled(ct, self.enc.model, ids, mask, pos)
+        finally:
+            h.remove()
+        self.assertEqual(seen, [], "blocks above the pooled layer must not run")
+
     def test_mean_pooling_ignores_padding(self):
         ct = self.enc.contract.replace(pooling="mean")
         texts = [self.fx.query_texts[0], self.fx.query_texts[0] + " extra words here"]
@@ -102,11 +131,28 @@ class ContractTests(unittest.TestCase):
         self.assertEqual(tab.manifest["dataset_visibility"], "synthetic")
         self.assertEqual(tab.manifest["quantization"], {"type": "none"})
 
+    def test_centering_uses_training_texts_only(self):
+        import copy
+        fx = copy.deepcopy(self.fx)
+        before = self.enc.centers["query"].copy()
+        try:
+            for split in ("heldout", "validation"):
+                i = fx.rows(split)[0]
+                fx.query_texts[i] = fx.query_texts[i] + " changed text"
+            harness.fit_centering(self.enc, fx)
+            np.testing.assert_array_equal(self.enc.centers["query"], before)
+            i = fx.rows("train")[0]
+            fx.query_texts[i] = fx.query_texts[i] + " changed training text"
+            harness.fit_centering(self.enc, fx)
+            self.assertFalse(np.array_equal(self.enc.centers["query"], before))
+        finally:
+            harness.fit_centering(self.enc, self.fx)
+
     def test_bert_has_no_final_norm(self):
         b = harness.build_encoder("minilm", BERT, self.fx, "fp32", "cpu")
+        tok = b.tokens(["ka lo"], "query")
+        b.contract = b.contract.replace(final_norm=True)
         with self.assertRaises(ValueError):
-            tok = b.tokens(["ka lo"], "query")
-            b.contract = b.contract.replace(final_norm=True)
             b.pooled(tok)
 
 
@@ -158,9 +204,25 @@ class QuantizeTests(unittest.TestCase):
         self.assertIn("NOT bitsandbytes", m["label"])
         self.assertFalse(m["double_quant"])
 
-    def test_bnb_nf4_cpu_status_is_reported(self):
+    def test_bnb_nf4_status_matches_what_loads(self):
         ok, why = quantize.bnb_nf4_available("cpu")
-        self.assertIsInstance(why, str)
+        if not ok:
+            self.skipTest(why)
+        fx = data.synthetic_fixture()
+        e = harness.build_encoder("qwen", QWEN, fx, "fp32", "cpu",
+                                  quantization={"type": "nf4", "compute_dtype": "fp32"})
+        kinds = {type(m).__name__ for m in e.model.modules()}
+        self.assertIn("Linear4bit", kinds)
+
+    def test_forced_unavailable(self):
+        import os
+        from unittest import mock
+        with mock.patch.dict(os.environ, {"QES_FORCE_NO_BNB": "1"}):
+            self.assertFalse(quantize.bnb_nf4_available("cpu")[0])
+            q, note = harness.resolve_quant("nf4", {}, "cpu", allow_standin=False)
+            self.assertIsNone(q)
+            q, note = harness.resolve_quant("nf4", {}, "cpu", allow_standin=True)
+            self.assertEqual(q["type"], "standin_nf4")
 
 
 @unittest.skipUnless(HAVE_TORCH, TORCH_SKIP)
@@ -171,8 +233,8 @@ class RunnerTests(unittest.TestCase):
         enc = harness.build_encoder("qwen", QWEN, cls.fx, "fp32", "cpu")
         cls.enc, cls.tables = enc, harness.build_tables(cls.fx, enc)
 
-    def runner(self, steps=12, report_every=4, eval_at=(0, 12), tables=None):
-        cfg = run_cfg(steps, report_every, eval_at)
+    def runner(self, steps=12, report_every=4, eval_at=(0, 12), tables=None, tau=1.0):
+        cfg = run_cfg(steps, report_every, eval_at, tau=tau)
         ex = make_export(self.fx, 7, 8, steps)
         t = tables or self.tables
         rc = harness.run_config(cfg)
@@ -180,17 +242,42 @@ class RunnerTests(unittest.TestCase):
                       FrozenQueries(t["query"].vectors, "cpu"), rc, "cpu"), ex
 
     def test_parity_with_minimal_reference(self):
-        r, ex = self.runner()
+        for tau in (1.0, 0.7):
+            r, ex = self.runner(tau=tau)
+            r.run()
+            tt = teacher_table(self.fx)
+            tr = self.fx.rows("train")
+            feats = np.stack([reference.clip_log(reference.cosines(self.tables["query"].vectors[tr],
+                                                                   self.tables[e].vectors, tt["cands"][tr]))
+                              for e in ("title", "contents")], -1)
+            L, P = reference.sgd_reference(feats, data.teacher_log_probs(tt["dist"][tr], tau),
+                                           ex.rows, [1.0, 1.0], tau, 0.01, 0.1)
+            np.testing.assert_allclose(r.losses, L, atol=1e-12)
+            np.testing.assert_allclose(r.student.w.detach().numpy(), P[-1], atol=1e-12)
+
+    def test_nonneg_clamp_at_the_boundary(self):
+        """#4474 check 5: an expert that hurts is clamped to exactly 0 while its
+        raw gradient there is still positive; the other weight stays > 0."""
+        # Hand-built tables: title row f is e_f, a query is e_(true folder) plus
+        # noise, and contents row f is -e_f (it points away from the truth).
+        F = self.fx.n_folders
+        rng = np.random.default_rng(0)
+        q = np.eye(F)[np.array(self.fx.true_folder) - 1] + 0.3 * rng.normal(size=(len(self.fx.query_ids), F))
+        T = type(self.tables["title"])
+        t = {"query": T(q, dict(self.tables["query"].manifest)),
+             "title": T(np.eye(F), dict(self.tables["title"].manifest)),
+             "contents": T(-np.eye(F), dict(self.tables["contents"].manifest))}
+        r, ex = self.runner(steps=60, report_every=4, eval_at=(), tables=t)
         r.run()
-        tt = teacher_table(self.fx)
-        tr = self.fx.rows("train")
-        feats = np.stack([reference.clip_log(reference.cosines(self.tables["query"].vectors[tr],
-                                                               self.tables[e].vectors, tt["cands"][tr]))
-                          for e in ("title", "contents")], -1)
-        L, P = reference.sgd_reference(feats, data.teacher_log_probs(tt["dist"][tr], 1.0),
-                                       ex.rows, [1.0, 1.0], 1.0, 0.01, 0.1)
-        np.testing.assert_allclose(r.losses, L, atol=1e-12)
-        np.testing.assert_allclose(r.student.w.detach().numpy(), P[-1], atol=1e-12)
+        w = r.student.w.detach()
+        self.assertEqual(float(w[1]), 0.0)
+        self.assertGreater(float(w[0]), 0.0)
+        rows = r.split_rows["train"]
+        logits = r.student.logits(r.q.vectors(rows, grad=False), r.tables, r.cands[rows])
+        total, _ = __import__("qes.student", fromlist=["loss"]).loss(
+            r.student, logits, r.teacher_logp[rows], r.cfg.tau, r.cfg.l2)
+        g = torch.autograd.grad(total, r.student.w)[0]
+        self.assertGreater(float(g[1]), 0.0, "raw gradient at the clamp still pushes below zero")
 
     def test_report_every_does_not_change_training(self):
         a, _ = self.runner(report_every=1, eval_at=())
@@ -214,20 +301,44 @@ class RunnerTests(unittest.TestCase):
         with self.assertRaises(StickyError):
             r.run()
 
-    def test_evaluation_changes_nothing_and_reports_secondary(self):
+    def test_evaluation_is_per_split_without_l2_and_changes_nothing(self):
         r, _ = self.runner()
         r.run()
         w = r.student.w.detach().clone()
-        ev = r.evaluate("heldout")
-        self.assertTrue(torch.equal(w, r.student.w))
-        for k in ("kl", "top1", "expected_hops", "argmax_hops"):
-            self.assertEqual(len(ev[k]), len(self.fx.rows("heldout")))
+        tau = r.cfg.tau
+        for split in ("validation", "heldout"):
+            ev = r.evaluate(split, batch=4)            # chunked
+            self.assertTrue(torch.equal(w, r.student.w))
+            rows = self.fx.rows(split)
+            np.testing.assert_array_equal(r.eval_rows[split], rows)
+            # direct computation, NumPy, from the tables and the integer distances
+            wn = w.numpy()
+            cands = teacher_table(self.fx)["cands"][rows]
+            s = sum(wn[i] * reference.clip_log(reference.cosines(
+                self.tables["query"].vectors[rows], self.tables[e].vectors, cands))
+                for i, e in enumerate(("title", "contents")))
+            ls = s / tau - np.log(np.exp(s / tau).sum(-1, keepdims=True))
+            tl = data.teacher_log_probs(self.fx.distances()[rows], tau)
+            kl = (np.exp(tl) * (tl - ls)).sum(-1)
+            np.testing.assert_allclose(ev["kl"], kl, atol=1e-10)
+            d = self.fx.distances()[rows]
+            p = np.exp(ls)
+            np.testing.assert_allclose(ev["expected_hops"], (p * d).sum(-1), atol=1e-10)
+            np.testing.assert_array_equal(ev["top1"], (cands[np.arange(len(rows)), s.argmax(1)]
+                                                       == np.array(self.fx.true_folder)[rows]))
+        self.assertEqual(len(r.evaluate("heldout")["kl"]), len(self.fx.rows("heldout")))
 
-    def test_sampled_rows_are_training_rows(self):
+    def test_training_uses_only_the_exported_training_rows(self):
         r, ex = self.runner()
-        drawn = set(r.split_rows["train"][ex.rows].ravel().tolist())
-        self.assertTrue(drawn <= set(self.fx.rows("train").tolist()))
-        self.assertFalse(drawn & set(self.fx.rows("heldout").tolist()))
+        r.run()
+        train = r.split_rows["train"]
+        self.assertEqual(len(r.used_rows), ex.steps)
+        for s, g in enumerate(r.used_rows):
+            np.testing.assert_array_equal(g, train[ex.rows[s]])
+        used = set(np.concatenate(r.used_rows).tolist())
+        self.assertTrue(used <= set(self.fx.rows("train").tolist()))
+        self.assertFalse(used & set(self.fx.rows("heldout").tolist()))
+        self.assertFalse(used & set(self.fx.rows("validation").tolist()))
 
     def test_run_record_has_every_field(self):
         r, ex = self.runner()
@@ -246,6 +357,28 @@ class RunnerTests(unittest.TestCase):
         self.assertIn("teacher_distances", rec["tables"])
         with self.assertRaises(ValueError):
             record.build_record(encoder={})
+        rec2 = harness.make_record(fx=self.fx, enc=self.enc, tables=self.tables, runner=r, export=ex,
+                                   seed=7, cfg=run_cfg(), tune={"mode": "frozen"},
+                                   comparison={"reference_run": None, "delta": 0.01},
+                                   device=r.device, dtype="fp32", timer=record.Timer())
+        self.assertEqual(rec["record_sha256"], rec2["record_sha256"], "stable across rebuilds")
+        rec3 = harness.make_record(fx=self.fx, enc=self.enc, tables=self.tables, runner=r, export=ex,
+                                   seed=7, cfg=run_cfg(), tune={"mode": "frozen"},
+                                   comparison={"reference_run": None, "delta": 0.02},
+                                   device=r.device, dtype="fp32", timer=record.Timer())
+        self.assertNotEqual(rec["record_sha256"], rec3["record_sha256"])
+
+    def test_fitted_tensors_are_saved_and_hashed(self):
+        import tempfile
+        from safetensors.torch import load_file
+        from qes.common import sha256_file
+        r, _ = self.runner()
+        r.run()
+        with tempfile.TemporaryDirectory() as tmp:
+            f = harness.save_fitted(tmp, r)
+            path = f"{tmp}/student.safetensors"
+            self.assertEqual(f["files"]["student.safetensors"]["sha256"], sha256_file(path))
+            self.assertTrue(torch.equal(load_file(path)["w"], r.student.w.detach()))
 
 
 @unittest.skipUnless(HAVE_TORCH, TORCH_SKIP)
@@ -257,12 +390,39 @@ class LoraTests(unittest.TestCase):
         cls.ex = make_export(cls.fx, 7, 8, 4)
         cls.opt = {"name": "adamw", "lr_adapter": 1e-2, "lr_student": 1e-2}
 
-    def tuned(self, quant=None, **kw):
-        enc = harness.build_encoder("qwen", QWEN, self.fx, "fp32", "cpu", quantization=quant)
+    def tuned(self, quant=None, enc_cfg=QWEN, dtype="fp32", opt=None, **kw):
+        enc = harness.build_encoder("qwen", enc_cfg, self.fx, dtype, "cpu", quantization=quant)
         tables = harness.build_tables(self.fx, enc)
         run, pm, spec, tok, n = harness.tuned_run(self.fx, enc, tables, self.cfg, "cpu", self.ex, 7,
-                                                  {"rank": 4}, self.opt, **kw)
+                                                  {"rank": 4}, opt or self.opt, **kw)
         return run, pm, tables, n
+
+    def test_middle_layer_adapts_only_layers_up_to_k(self):
+        import copy
+        q = copy.deepcopy(QWEN)
+        q["contract"].update(layer=2, final_norm=False)
+        run, pm, _, n = self.tuned(enc_cfg=q)
+        r = lora_checks.adapter_gradient_order(run, pm)
+        self.assertTrue(r["passed"], r["failures"][:3])
+        self.assertEqual(r["matrices"], {"A": 4, "B": 4})     # q and v in layers 1-2 only
+        _, _, _, n_all = self.tuned()
+        self.assertEqual(n * 3, n_all * 2)
+
+    def test_gradient_order_with_adapter_weight_decay(self):
+        opt = dict(self.opt, weight_decay_adapter=0.1)
+        run, pm, _, _ = self.tuned(opt=opt)
+        r = lora_checks.adapter_gradient_order(run, pm)
+        self.assertTrue(r["passed"], r["failures"][:3])
+        self.assertGreater(max(r["step1_moved"]["A"].values()), 0.0, "decay did move A")
+
+    def test_qlora_step0_equals_frozen_nf4_in_fp16(self):
+        ok, why = quantize.bnb_nf4_available("cpu")
+        if not ok:
+            self.skipTest(why)
+        run, pm, tables, _ = self.tuned(quant={"type": "nf4", "compute_dtype": "fp16"}, dtype="fp16")
+        g, q, _, _ = run.step_logits(0)
+        self.assertLess(float(np.abs(q.detach().numpy() - tables["query"].vectors[g]).max()), 1e-5,
+                        "the QLoRA step-0 query equals the frozen NF4 table (no fp32 upcast)")
 
     def test_b_moves_first_then_a(self):
         run, pm, _, n = self.tuned()

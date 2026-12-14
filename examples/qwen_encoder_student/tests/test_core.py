@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Tests that need only NumPy: data, privacy guard, sampler, statistics."""
+"""Tests that need only NumPy: data, privacy guard, CLI checks, sampler,
+statistics, the reference step."""
 
 import json
 import os
@@ -11,7 +12,7 @@ from unittest import mock
 import numpy as np
 
 from tests.conftest_helpers import HERE  # noqa: F401  (sets sys.path)
-from qes import data, privacy, sampler, stats, reference
+from qes import cli, data, privacy, reference, sampler, stats
 
 
 class DataTests(unittest.TestCase):
@@ -25,6 +26,14 @@ class DataTests(unittest.TestCase):
         self.assertEqual(data.tree_dist(parents, 4, 5), 5)
         self.assertEqual(data.tree_dist(parents, 1, 2), 2)
 
+    def test_vectorised_distances_equal_the_reference(self):
+        f = data.synthetic_fixture(seed=5, folders=80, roots=4, max_depth=6, queries=60)
+        ref = np.array([[data.tree_dist(f.parents, int(c), int(g)) for c in range(1, 81)]
+                        for g in f.true_folder])
+        d = f.distances()
+        self.assertEqual(d.dtype, np.int32)
+        np.testing.assert_array_equal(d, ref)
+
     def test_fixture_split_distances_and_hash(self):
         f = data.synthetic_fixture(seed=3, queries=40)
         rows = {s: set(f.rows(s).tolist()) for s in data.SPLITS}
@@ -33,11 +42,28 @@ class DataTests(unittest.TestCase):
         self.assertFalse(rows["validation"] & rows["heldout"])
         self.assertEqual(sum(map(len, rows.values())), 40)
         d = f.distances()
-        self.assertEqual(d.dtype, np.int32)
         self.assertTrue((d[np.arange(40), np.array(f.true_folder) - 1] == 0).all())
         h = f.fixture_hash()
         f.split[0] = "heldout" if f.split[0] != "heldout" else "train"
         self.assertNotEqual(h, f.fixture_hash(), "the split is part of the fixture hash")
+
+    def test_dataset_hash_does_not_depend_on_path_or_source(self):
+        f = data.synthetic_fixture()
+        obj = f.to_json()
+        obj["visibility"] = "public"
+        obj.pop("source")
+        with tempfile.TemporaryDirectory() as tmp:
+            a, b = Path(tmp) / "a.json", Path(tmp) / "sub" / "b.json"
+            b.parent.mkdir()
+            for p in (a, b):
+                p.write_text(json.dumps(obj))
+            fa, fb = data.load_fixture_json(a), data.load_fixture_json(b)
+            self.assertEqual(fa.fixture_hash(), fb.fixture_hash())
+            self.assertEqual(fa.file_sha256, fb.file_sha256)
+            fa.source = {"anything": 1}
+            self.assertEqual(fa.fixture_hash(), fb.fixture_hash())
+            fa.visibility = "private"
+            self.assertNotEqual(fa.fixture_hash(), fb.fixture_hash())
 
     def test_query_in_two_splits_is_an_error(self):
         f = data.synthetic_fixture()
@@ -45,48 +71,83 @@ class DataTests(unittest.TestCase):
             data.Fixture(f.parents, f.folder_titles, f.folder_contents,
                          ["a", "a"], ["x", "y"], [1, 1], ["train", "heldout"])
 
-    def test_teacher_needs_integer_distances(self):
+    def test_teacher_hand_computed(self):
         with self.assertRaises(TypeError):
             data.teacher_log_probs(np.zeros((2, 3)), 1.0)
-        lp = data.teacher_log_probs(np.array([[0, 1, 2]], dtype=np.int32), 1.0)
-        self.assertAlmostEqual(float(np.exp(lp).sum()), 1.0)
+        lp = data.teacher_log_probs(np.array([[0, 1, 2]], dtype=np.int32), 0.5)
+        z = np.log(1 + np.exp(-2) + np.exp(-4))
+        np.testing.assert_allclose(lp[0], [-z, -2 - z, -4 - z], rtol=0, atol=1e-15)
+
+
+def _write(tmp, visibility, name=None):
+    obj = data.synthetic_fixture().to_json()
+    if visibility is None:
+        obj.pop("visibility")
+    else:
+        obj["visibility"] = visibility
+    p = Path(tmp) / (name or f"ds_{visibility}.json")
+    p.write_text(json.dumps(obj))
+    return p
 
 
 class PrivacyTests(unittest.TestCase):
-    def write(self, tmp, visibility):
-        f = data.synthetic_fixture()
-        obj = f.to_json()
-        if visibility is None:
-            obj.pop("visibility")
-        else:
-            obj["visibility"] = visibility
-        p = Path(tmp) / f"ds_{visibility}.json"
-        p.write_text(json.dumps(obj))
-        return p
+    def setUp(self):
+        self.env = mock.patch.dict(os.environ, {}, clear=False)
+        self.env.start()
+        for k in ("QES_ASSUME_COLAB", "QES_ALLOW_PRIVATE_LOCAL", "COLAB_RELEASE_TAG", "COLAB_GPU",
+                  "KAGGLE_KERNEL_RUN_TYPE"):
+            os.environ.pop(k, None)
 
-    def test_colab_refuses_anything_not_declared_public(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"QES_ASSUME_COLAB": "1"}):
+    def tearDown(self):
+        self.env.stop()
+
+    def test_colab_refuses_anything_not_declared_public_even_with_opt_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["QES_ASSUME_COLAB"] = "1"
             for vis in ("private", None, "Public", "synthetic"):
                 with self.assertRaises(privacy.PrivateDataRefused, msg=vis):
-                    data.load_fixture_json(self.write(tmp, vis))
-            fx = data.load_fixture_json(self.write(tmp, "public"))
-            self.assertEqual(fx.visibility, "public")
-            # in-process synthetic data is always allowed
+                    data.load_fixture_json(_write(tmp, vis))
+                with self.assertRaises(privacy.PrivateDataRefused, msg=vis):
+                    data.load_fixture_json(_write(tmp, vis), allow_private=True)
+            self.assertEqual(data.load_fixture_json(_write(tmp, "public")).visibility, "public")
             self.assertEqual(data.fixture_from_config({"kind": "synthetic"}).visibility, "synthetic")
 
-    def test_off_colab_private_is_allowed(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {}, clear=False):
-            os.environ.pop("QES_ASSUME_COLAB", None)
-            if privacy.hosted_notebook():
-                self.skipTest("running on a hosted notebook")
-            fx = data.fixture_from_config(None, str(self.write(tmp, "private")))
-            self.assertEqual(fx.visibility, "private")
+    def test_local_private_needs_explicit_opt_in(self):
+        if privacy.hosted_notebook():
+            self.skipTest("running on a hosted notebook")
+        with tempfile.TemporaryDirectory() as tmp:
+            p = _write(tmp, "private")
+            with self.assertRaises(privacy.PrivateDataRefused):
+                data.fixture_from_config(None, str(p))
+            self.assertEqual(data.fixture_from_config(None, str(p), allow_private=True).visibility,
+                             "private")
+            os.environ["QES_ALLOW_PRIVATE_LOCAL"] = "1"
+            self.assertEqual(data.fixture_from_config(None, str(p)).visibility, "private")
+            # A missing flag is never accepted, even with the opt-in.
+            with self.assertRaises(ValueError):
+                data.load_fixture_json(_write(tmp, None), allow_private=True)
+
+    def test_colab_detection(self):
+        if privacy.hosted_notebook():
+            self.skipTest("running on a hosted notebook")
+        os.environ["COLAB_RELEASE_TAG"] = "release-x"
+        self.assertEqual(privacy.hosted_notebook(), "colab")
+        del os.environ["COLAB_RELEASE_TAG"]
+        os.environ["COLAB_GPU"] = "0"
+        self.assertEqual(privacy.hosted_notebook(), "colab")
+        del os.environ["COLAB_GPU"]
+        import importlib.util as iu
+        real = iu.find_spec
+        with mock.patch("importlib.util.find_spec",
+                        side_effect=lambda n, *a: object() if n == "google.colab" else real(n, *a)):
+            self.assertEqual(privacy.hosted_notebook(), "colab")
+        self.assertIsNone(privacy.hosted_notebook())
 
     def test_no_content_scan(self):
         # A public dataset whose text looks "private" is accepted: only the flag counts.
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"QES_ASSUME_COLAB": "1"}):
-            f = data.synthetic_fixture()
-            obj = f.to_json()
+        with tempfile.TemporaryDirectory() as tmp:
+            os.environ["QES_ASSUME_COLAB"] = "1"
+            obj = data.synthetic_fixture().to_json()
             obj["visibility"] = "public"
             obj["queries"][0]["text"] = "my bank password and home address"
             p = Path(tmp) / "x.json"
@@ -110,6 +171,42 @@ class PrivacyTests(unittest.TestCase):
             (Path(tmp) / "public" / ".visibility").write_text("private\n")
             with self.assertRaises(privacy.PrivateDataRefused):
                 privacy.output_dir_for(tmp, "public")
+
+
+class CliTests(unittest.TestCase):
+    def test_drive_is_off_by_default_and_an_undeclared_mount_is_refused(self):
+        self.assertEqual(cli.drive_state({}, ismount=lambda p: False),
+                         {"declared": False, "mounted": False})
+        with self.assertRaises(privacy.PrivateDataRefused):
+            cli.drive_state({}, ismount=lambda p: True)
+        with self.assertRaises(privacy.PrivateDataRefused):
+            cli.drive_state({"colab": {"mount_drive": False}}, ismount=lambda p: True)
+        self.assertEqual(cli.drive_state({"colab": {"mount_drive": True}}, ismount=lambda p: True),
+                         {"declared": True, "mounted": True})
+
+    def test_scripts_never_mount_drive(self):
+        for p in list(HERE.glob("*.py")) + list((HERE / "qes").glob("*.py")):
+            self.assertNotIn("drive.mount(", p.read_text().replace('drive.mount("/content/drive")\n```', ""),
+                             f"{p.name} must not mount Drive itself")
+
+    def test_spec_hash_covers_only_what_changes_fitted_values(self):
+        base = {"phase": 5, "device": "cpu", "output_dir": "a", "colab": {"mount_drive": False},
+                "seeds": [7], "run": {"tau": 1.0, "l2": 0.01, "batch": 8, "steps": 8,
+                                      "report_every": 4, "eval_at": [0, 8],
+                                      "optimizer": {"name": "sgd", "lr": 0.1}},
+                "tuning": {"gradient_checkpointing": False, "rank_small": 8},
+                "encoders": {"q": {"contract": {"dim": 4}}}}
+        h = cli.spec_hash(base)
+        same = json.loads(json.dumps(base))
+        same.update(device="gpu", output_dir="b", colab={"mount_drive": True})
+        same["run"]["report_every"] = 2
+        same["run"]["eval_at"] = [8]
+        same["tuning"]["gradient_checkpointing"] = True
+        self.assertEqual(h, cli.spec_hash(same))
+        for path, val in ((("run", "tau"), 0.5), (("run", "batch"), 4), (("tuning", "rank_small"), 64)):
+            other = json.loads(json.dumps(base))
+            other[path[0]][path[1]] = val
+            self.assertNotEqual(h, cli.spec_hash(other), path)
 
 
 class SamplerTests(unittest.TestCase):
@@ -146,13 +243,21 @@ class StatsTests(unittest.TestCase):
         big = ref + 0.05 + rng.normal(0, 0.002, ref.shape)
         self.assertTrue(stats.non_inferior(small, ref, 0.01, resamples=2000)["passed"])
         self.assertFalse(stats.non_inferior(big, ref, 0.01, resamples=2000)["passed"])
-        # interval includes zero but is wide: not enough
         noisy = ref + rng.normal(0, 0.5, ref.shape)
         r = stats.non_inferior(noisy, ref, 0.01, resamples=2000)
         self.assertLess(r["interval"]["lo"], 0)
         self.assertFalse(r["passed"])
         with self.assertRaises(ValueError):
             stats.non_inferior(small, ref, 0.0)
+
+    def test_chunked_bootstrap_matches_one_draw(self):
+        rng = np.random.default_rng(3)
+        d = rng.normal(size=50)
+        ci = stats.paired_bootstrap(d, np.zeros(50), resamples=300, seed=9)
+        idx = np.random.default_rng(9).integers(0, 50, size=(300, 50))
+        lo, hi = np.quantile(d[idx].mean(1), [0.025, 0.975])
+        self.assertAlmostEqual(ci["lo"], lo)
+        self.assertAlmostEqual(ci["hi"], hi)
 
     def test_win_rule(self):
         rng = np.random.default_rng(1)
