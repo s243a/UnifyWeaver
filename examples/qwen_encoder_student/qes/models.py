@@ -7,7 +7,9 @@ with `AutoModel` (the base model, no language-model head: the
 [tokens, vocab] logits are never computed).
 
 - `checkpoint`: a hub name or local path, with a required `revision`.
-  `sha256` (of the sorted weight-file hashes) is verified when given;
+  `sha256` is the sha256 of the sorted JSON map {weight file name: sha256
+  of its bytes} (the per-file hashes are recorded too); it is verified
+  when given;
   when absent the computed value is recorded with `sha256_verified:
   false`. Untested in this repository (no hub access in CI): it is the
   path the Colab configs use.

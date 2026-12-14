@@ -42,7 +42,13 @@ def quant_manifest(q):
 
 
 def bnb_nf4_available(device="cpu"):
-    """(ok, reason). Tries a tiny NF4 matmul on the device."""
+    """(ok, reason). Tries a tiny NF4 matmul on the device.
+
+    QES_FORCE_NO_BNB=1 reports NF4 as unavailable (tests of the skip and
+    stand-in paths)."""
+    import os
+    if os.environ.get("QES_FORCE_NO_BNB") == "1":
+        return False, "forced unavailable by QES_FORCE_NO_BNB=1"
     try:
         import torch
         import bitsandbytes as bnb

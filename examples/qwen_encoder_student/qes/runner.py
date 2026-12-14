@@ -51,6 +51,7 @@ class RunConfig:
     report_every: int = 1
     student_dtype: str = "float64"
     deterministic: bool = True
+    max_skipped_fraction: float = 0.05   # loss-scaling skips beyond this fail the run
     loss_scaling: str = "auto"     # "dynamic" (GradScaler, CUDA only) or "auto" = none; tuned_run sets dynamic for an fp16 base on CUDA
 
     def to_dict(self):
@@ -90,13 +91,20 @@ class TunedQueries:
         self.center, self.device = center, device
         self.trainable = tuple(trainable)
 
+    eval_batch = 64
+
     def vectors(self, rows, grad):
         import torch
-        ids, mask, pos = C.batch_tensors(self.contract, self.tok, np.asarray(rows), self.device)
+        rows = np.asarray(rows)
         ctx = torch.enable_grad() if grad else torch.no_grad()
+        step = len(rows) if grad else self.eval_batch    # evaluation is encoded in chunks
+        out = []
         with ctx:
-            pooled, _ = C.forward_pooled(self.contract, self.model, ids, mask, pos)
-            return C.normalize(self.contract, pooled, self.center)
+            for s in range(0, len(rows), max(1, step)):
+                ids, mask, pos = C.batch_tensors(self.contract, self.tok, rows[s:s + step], self.device)
+                pooled, _ = C.forward_pooled(self.contract, self.model, ids, mask, pos)
+                out.append(C.normalize(self.contract, pooled, self.center))
+        return torch.cat(out) if len(out) > 1 else out[0]
 
     def train(self, on):
         # Dropout is 0 by contract; train() only switches on checkpointing.
@@ -156,6 +164,10 @@ class Runner:
         self.scaler = torch.amp.GradScaler("cuda") if use_scaler else None
         self.losses, self.evals, self.readbacks = [], {}, 0
         self.step = 0
+        self.used_rows = []            # global query rows each step trained on
+        self.eval_rows = {}            # split -> global rows evaluated
+        self.skipped_steps = []        # GradScaler steps skipped for inf/NaN gradients
+        self.timing = {"train_s": 0.0, "eval_s": 0.0}
 
     def _validate_schedule(self):
         r = self.cfg.report_every
@@ -170,20 +182,32 @@ class Runner:
             if self.scaler else "none"
 
     # -- evaluation: no PRNG, no state change ----------------------------
-    def evaluate(self, split):
+    def evaluate(self, split, batch=256):
+        """Per-query KL (no L2 term) and secondary metrics on one split,
+        in chunks of `batch` queries. No PRNG, no state change."""
+        import time
         import torch
         rows = self.split_rows[split]
         if len(rows) == 0:
             return None
+        t0 = time.perf_counter()
+        self.eval_rows[split] = rows
         self.q.train(False)
+        parts = []
         with torch.no_grad():
-            q = self.q.vectors(rows, grad=False)
-            self.flag.check_finite(f"pooled[{split}]", q)
-            logits = self.student.logits(q, self.tables, self.cands[rows])
-            kl = per_query_kl(logits, self.teacher_logp[rows], self.cfg.tau)
-            sec = secondary(logits, self.dist[rows], self.cfg.tau, self.true_col[rows])
+            for s in range(0, len(rows), batch):
+                r = rows[s:s + batch]
+                q = self.q.vectors(r, grad=False)
+                self.flag.check_finite(f"pooled[{split}]", q)
+                logits = self.student.logits(q, self.tables, self.cands[r])
+                kl = per_query_kl(logits, self.teacher_logp[r], self.cfg.tau)
+                parts.append((kl.double().cpu().numpy(),
+                              secondary(logits, self.dist[r], self.cfg.tau, self.true_col[r])))
         self.q.train(True)
-        out = {"kl": kl.double().cpu().numpy(), **sec}
+        kl = np.concatenate([p[0] for p in parts])
+        sec = {k: np.concatenate([p[1][k] for p in parts]) for k in parts[0][1]}
+        self.timing["eval_s"] += time.perf_counter() - t0
+        out = {"kl": kl, **sec}
         out["mean"] = {k: float(np.mean(v)) for k, v in out.items()}
         return out
 
@@ -194,17 +218,21 @@ class Runner:
     def step_logits(self, step):
         """Logits and loss for the batch of `step` at the current parameters."""
         g = self.split_rows["train"][self.export.rows[step]]
+        self.used_rows.append(g)
         q = self.q.vectors(g, grad=True)
         logits = self.student.logits(q, self.tables, self.cands[g])
         total, kl = student_loss(self.student, logits, self.teacher_logp[g], self.cfg.tau, self.cfg.l2)
         return g, q, logits, total
 
     def run(self, steps=None):
+        import time
         import torch
         torch.use_deterministic_algorithms(bool(self.cfg.deterministic), warn_only=False)
         steps = self.export.steps if steps is None else steps
         self.q.train(True)
-        self._eval_point()
+        if self.step == 0:
+            self._eval_point()
+        t0, e0 = time.perf_counter(), self.timing["eval_s"]
         while self.step < steps:
             _, q, _, total = self.step_logits(self.step)
             self.flag.check_finite("pooled[train]", q)
@@ -212,8 +240,11 @@ class Runner:
             self.opt.zero_grad(set_to_none=True)
             if self.scaler:
                 self.scaler.scale(total).backward()
+                scale = self.scaler.get_scale()
                 self.scaler.step(self.opt)
                 self.scaler.update()
+                if self.scaler.get_scale() < scale:     # inf/NaN gradients: step skipped
+                    self.skipped_steps.append(self.step)
             else:
                 total.backward()
                 if self.step_hook:
@@ -228,10 +259,17 @@ class Runner:
                 self.readbacks += 1
                 self.flag.check()          # the host fails the run on a set flag
                 self._eval_point()
+        self.timing["train_s"] += (time.perf_counter() - t0) - (self.timing["eval_s"] - e0)
+        if self.cfg.max_skipped_fraction is not None and self.step and \
+                len(self.skipped_steps) > self.cfg.max_skipped_fraction * self.step:
+            self.flag.set(f"loss scaling skipped {len(self.skipped_steps)} of {self.step} steps")
+            self.flag.check()
         return self
 
     def summary(self):
         return {"losses": self.losses, "student": self.student.state(),
                 "evals": {str(k): {s: (None if v is None else v["mean"]) for s, v in ev.items()}
                           for k, ev in self.evals.items()},
-                "readbacks": self.readbacks, "sticky_error": self.flag.reasons}
+                "readbacks": self.readbacks, "sticky_error": self.flag.reasons,
+                "skipped_steps": {"count": len(self.skipped_steps), "steps": self.skipped_steps[:100]},
+                "timing_s": dict(self.timing)}

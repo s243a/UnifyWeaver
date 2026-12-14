@@ -1,4 +1,4 @@
-# Phase 2 at tiny scale on CPU. NF4: bitsandbytes if it runs on CPU,
+# Phase 2 at tiny scale on CPU (run phase 1 first, same --output-dir). NF4: bitsandbytes if it runs on CPU,
 # else the labelled stand-in (allow_standin: true here only).
 phase: 2
 device: cpu
@@ -14,10 +14,9 @@ run:
   eval_at: [0, 20]
   evaluated_step: 20
   optimizer: {name: sgd, lr: 0.1}
-dtype: fp16
+from_previous: true          # contract, dtype and delta from this run's phase 1
 allow_standin: true
-quantization: {double_quant: true, block_size: 64, compute_dtype: fp32}
-delta: {absolute: 0.01}      # tiny run: fixed; real runs use delta_from phase 1
+quantization: {double_quant: true, block_size: 64, compute_dtype: auto}   # auto: phase 1's dtype
 bootstrap: {resamples: 2000, seed: 0}
 subject_encoder: qwen
 encoders:

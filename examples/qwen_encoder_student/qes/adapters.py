@@ -17,7 +17,15 @@ BERT_MAP = {"q_proj": "query", "v_proj": "value"}
 
 
 def lora_spec_from_config(cfg):
-    spec = {"rank": int(cfg.get("rank", 8)), "alpha": float(cfg.get("alpha", 16)),
+    rank = int(cfg.get("rank", 8))
+    if "alpha_over_rank" in cfg:          # hold alpha / r fixed across ranks
+        if "alpha" in cfg:
+            raise ValueError("give alpha or alpha_over_rank, not both")
+        alpha = float(cfg["alpha_over_rank"]) * rank
+    else:
+        alpha = float(cfg.get("alpha", 16))
+    spec = {"rank": rank, "alpha": alpha, "alpha_over_rank": alpha / rank,
+            "held_fixed": "alpha_over_rank" if "alpha_over_rank" in cfg else "alpha",
             "dropout": float(cfg.get("dropout", 0.0)),
             "targets": list(cfg.get("targets", ["q_proj", "v_proj"])),
             "roles": list(cfg.get("roles", ["query"]))}
@@ -45,7 +53,7 @@ def target_modules(model, targets):
 
 
 def attach_lora(model, spec, gradient_checkpointing=False, input_requires_grad=True,
-                use_reentrant=True, kbit=False):
+                use_reentrant=True, layer_k=None):
     """Wrap a frozen base with LoRA. Returns the PEFT model.
 
     gradient_checkpointing: per-block checkpointing. With a frozen base,
@@ -54,13 +62,22 @@ def attach_lora(model, spec, gradient_checkpointing=False, input_requires_grad=T
     PEFT/transformers' input-gradient hook. The adapter-gradient check
     (lora_checks.py) fails if it is missing.
     """
+    # No prepare_model_for_kbit_training: the base is already frozen by
+    # load_model, and that helper upcasts the non-quantized parameters
+    # (norms, embedding) to fp32 AFTER the NF4 tables were built, which
+    # breaks "step 0 equals frozen NF4" and adds a second change (an fp32
+    # residual path) to the LoRA-vs-QLoRA comparison.
     from peft import LoraConfig, get_peft_model
-    if kbit:
-        from peft import prepare_model_for_kbit_training
-        model = prepare_model_for_kbit_training(model, use_gradient_checkpointing=False)
+    from .contract import blocks_of
+    n_blocks = len(blocks_of(model))
+    kw = {}
+    if layer_k is not None and layer_k < n_blocks:
+        # Blocks above the pooled layer get no gradient: adapt only 1..k.
+        kw["layers_to_transform"] = list(range(layer_k))
+        kw["layers_pattern"] = "layer" if getattr(model.config, "model_type", "") == "bert" else "layers"
     cfg = LoraConfig(r=spec["rank"], lora_alpha=spec["alpha"], lora_dropout=spec["dropout"],
                      target_modules=target_modules(model, spec["targets"]), bias="none",
-                     init_lora_weights=True)
+                     init_lora_weights=True, **kw)
     peft_model = get_peft_model(model, cfg)
     if gradient_checkpointing:
         base = peft_model.base_model.model

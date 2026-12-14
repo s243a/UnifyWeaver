@@ -46,11 +46,12 @@ class Student:
         import torch
         q = q.to(self.dtype)
         qn = q / q.norm(dim=-1, keepdim=True).clamp(min=1e-300)
+        idx = cands.long() - 1
         terms = []
         for e in self.experts:
-            t = tables[e].to(self.dtype)[cands.long() - 1]          # [B, K, D]
+            t = tables[e].to(self.dtype)                             # [F, D]
             tn = t / t.norm(dim=-1, keepdim=True).clamp(min=1e-300)
-            cos = (qn[:, None, :] * tn).sum(-1)
+            cos = (qn @ tn.T).gather(1, idx)                         # [B, F] -> [B, K]
             terms.append(clip_log(cos))
         return (self.w[:, None, None] * torch.stack(terms)).sum(0)
 

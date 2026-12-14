@@ -78,6 +78,14 @@ class Timer:
     def __init__(self):
         self.phases = {}
 
+    @classmethod
+    def merged(cls, *timers):
+        t = cls()
+        for x in timers:
+            for k, v in x.phases.items():
+                t.phases[k] = t.phases.get(k, 0.0) + v
+        return t
+
     def __call__(self, name):
         timer = self
 
@@ -94,6 +102,7 @@ REQUIRED = (
     "encoder", "contract", "tables", "truncation_fraction", "tune", "quantize",
     "optimizer", "comparison", "sampler", "hardware", "dtype", "runner_flags",
     "library_versions", "measured", "spec_hash", "fixture", "seed", "steps", "start",
+    "fitted",
 )
 
 
@@ -114,6 +123,8 @@ def encoder_fields(enc):
     return {"name": enc.name, "source_kind": s["kind"], "path": s.get("path"),
             "revision": s.get("revision"), "resolved_commit": s.get("resolved_commit"),
             "revision_pinned": s.get("revision_pinned"), "sha256": s["sha256"],
+            "sha256_kind": "sha256 of the sorted JSON map {weight file: sha256 of its bytes}",
+            "weight_files": s.get("weight_files"), "tokenizer_files": s.get("tokenizer_files"),
             "sha256_verified": s["sha256_verified"],
             "tokenizer_revision": s.get("revision"), "tokenizer_sha256": s["tokenizer_sha256"],
             "tokenizer_sha256_verified": s["tokenizer_sha256_verified"]}

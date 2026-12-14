@@ -24,6 +24,7 @@ run:
 dtype: auto
 health: {sample: 256, cos_threshold: 0.999, headroom: 1.0}
 trial_budget: 4
+trial_budget_equal: true
 bootstrap: {resamples: 10000, seed: 0}
 delta: {fraction: 0.02, absolute: null}
 control_encoder: minilm
@@ -34,7 +35,11 @@ encoders:
              sha256: null}
     contract: {dim: 384, layer: last, final_norm: false, pooling: mean, eos: none,
                padding: right, normalize: l2, max_tokens: 256, add_special_tokens: true}
-    variants: [{name: default}]
+    variants:                # the same trial budget (4) as the subject
+      - {name: default}
+      - {name: layer4, layer: 4}
+      - {name: centered, normalize: center_then_l2}
+      - {name: maxtok64, max_tokens: 64}
   qwen:
     source: {kind: checkpoint, path: Qwen/Qwen2.5-Coder-0.5B, revision: main, sha256: null}
     contract: {dim: 896, layer: last, final_norm: true, pooling: last_token, eos: append,

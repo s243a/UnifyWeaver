@@ -18,7 +18,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .common import sha256_json
+from .common import sha256_bytes, sha256_json
 from .privacy import VISIBILITIES, check_dataset_visibility
 
 SPLITS = ("train", "validation", "heldout")
@@ -60,6 +60,7 @@ class Fixture:
     split: list                   # 'train' | 'validation' | 'heldout'
     visibility: str = "synthetic"   # 'synthetic' (generated) | 'public' | 'private'
     source: dict = field(default_factory=dict)
+    file_sha256: str = None         # raw bytes of the dataset file, when loaded from one
 
     def __post_init__(self):
         validate_forest(self.parents)
@@ -91,16 +92,40 @@ class Fixture:
         k = self.n_folders
         return np.tile(np.arange(1, k + 1, dtype=np.int32), (len(self.query_ids), 1))
 
+    def paths(self):
+        """Root-first ancestor paths [F, H] int32, padded with 0, and depths [F]."""
+        depth = np.array(depths_of(self.parents), dtype=np.int32)
+        h = int(depth.max()) + 1
+        paths = np.zeros((self.n_folders, h), dtype=np.int32)
+        for v in range(1, self.n_folders + 1):
+            p = self.parents[v - 1]
+            if p:
+                paths[v - 1] = paths[p - 1]
+            paths[v - 1, depth[v - 1]] = v
+        return paths, depth
+
+    def distance_rows(self, folders):
+        """[len(folders), F] int32: distance from every folder to each given one.
+
+        c = number of shared real ancestors (self included); with NONE as a
+        virtual super-root, d = depth(a) + depth(b) + 2 - 2c, which is the
+        usual depth(a) + depth(b) - 2 depth(lca) within a tree and
+        depth(a) + depth(b) + 2 across trees (anc_spec_dist/4's rule).
+        """
+        paths, depth = self.paths()
+        g = np.asarray(folders, dtype=np.int64) - 1
+        shared = ((paths[None, :, :] == paths[g][:, None, :]) & (paths[g][:, None, :] != 0)).sum(-1)
+        d = depth[None, :].astype(np.int64) + depth[g][:, None] + 2 - 2 * shared
+        if d.max() > np.iinfo(np.int32).max // 2:
+            raise ValueError("distance range exceeds int32")
+        return d.astype(np.int32)
+
     def distances(self):
         """[Q, K] int32 exact tree distance from each candidate to the true folder."""
         cands = self.candidates()
-        out = np.zeros(cands.shape, dtype=np.int32)
-        for i, g in enumerate(self.true_folder):
-            for j, c in enumerate(cands[i]):
-                out[i, j] = tree_dist(self.parents, int(c), int(g))
-        if out.max() > np.iinfo(np.int32).max // 2:
-            raise ValueError("distance range exceeds int32")
-        return out
+        uniq, inv = np.unique(np.asarray(self.true_folder), return_inverse=True)
+        rows = self.distance_rows(uniq)[inv]               # [Q, F]
+        return np.take_along_axis(rows, cands.astype(np.int64) - 1, axis=1).astype(np.int32)
 
     def to_json(self):
         return {"visibility": self.visibility, "source": self.source,
@@ -112,8 +137,12 @@ class Fixture:
                                                   self.true_folder, self.split)]}
 
     def fixture_hash(self):
-        """Covers the tree, every text, the true folders and the three-way split."""
-        return sha256_json(self.to_json())
+        """Covers the tree, every text, the true folders, the three-way split
+        and the visibility. Not the `source` description (a file path or a
+        generator name), so the same data hashes the same wherever it is."""
+        obj = self.to_json()
+        obj.pop("source")
+        return sha256_json(obj)
 
     def dataset_ref(self):
         """What every derived table records: dataset hash and visibility."""
@@ -186,15 +215,16 @@ def synthetic_fixture(seed=7, folders=15, roots=2, max_depth=3, queries=36,
                            "queries": queries, "split": list(split)})
 
 
-def load_fixture_json(path):
+def load_fixture_json(path, allow_private=False):
     """A dataset file in Fixture.to_json() form.
 
     Its manifest field `visibility` ('public' or 'private') is required
     and is checked by the privacy guard before anything else is read.
     """
-    obj = json.loads(Path(path).read_text(encoding="utf-8"))
+    raw = Path(path).read_bytes()
+    obj = json.loads(raw.decode("utf-8"))
     visibility = obj.get("visibility")
-    check_dataset_visibility(visibility, path)
+    check_dataset_visibility(visibility, path, allow_private)
     if visibility not in VISIBILITIES:
         raise ValueError(f"{path}: manifest field visibility must be one of "
                          f"{VISIBILITIES}, got {visibility!r}")
@@ -206,10 +236,11 @@ def load_fixture_json(path):
                    [f.get("contents", f["title"]) for f in folders],
                    [q["id"] for q in qs], [q["text"] for q in qs],
                    [q["true_folder"] for q in qs], [q["split"] for q in qs],
-                   visibility=visibility, source=obj.get("source", {"file": str(path)}))
+                   visibility=visibility, source=obj.get("source", {"file": str(path)}),
+                   file_sha256=sha256_bytes(raw))
 
 
-def fixture_from_config(cfg, data_path=None):
+def fixture_from_config(cfg, data_path=None, allow_private=False):
     """`data:` section of a phase config; `data_path` (the --data flag)
     overrides `data.path` and implies kind json."""
     cfg = dict(cfg or {"kind": "synthetic"})
@@ -224,7 +255,7 @@ def fixture_from_config(cfg, data_path=None):
     if kind == "json":
         if not cfg.get("path"):
             raise ValueError("data.kind json needs data.path (or --data)")
-        return load_fixture_json(cfg["path"])
+        return load_fixture_json(cfg["path"], allow_private)
     raise ValueError(f"unknown data kind {kind!r}")
 
 

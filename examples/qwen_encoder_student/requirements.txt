@@ -1,9 +1,10 @@
-# Versions this harness was tested with on CPU (2026-12-14). On Colab,
-# install these over the preinstalled torch only if the versions differ.
+# Versions the CPU test suite ran with (2026-12-14). For Colab use
+# requirements-colab.txt, which leaves Colab's own torch in place.
 torch==2.15.0
 transformers==5.27.1
 peft==0.22.0
 bitsandbytes==0.51.0
+accelerate==1.16.0
 safetensors==0.8.0
 tokenizers==0.23.3
 huggingface_hub==2.7.0

@@ -15,15 +15,14 @@ run:
   eval_at: [0, 1000]
   evaluated_step: 1000
   optimizer: {name: sgd, lr: 0.1}
-dtype: fp16                 # use fp32 if phase 1 chose fp32
+from_previous: true         # contract, dtype and delta from phase 1; fails if absent
 allow_standin: false        # never report a stand-in as NF4
-quantization: {double_quant: true, block_size: 64, compute_dtype: fp16}
-delta: {delta_from: "{output_dir}/{visibility}/phase1/delta.json", absolute: null}
+quantization: {double_quant: true, block_size: 64, compute_dtype: auto}   # auto: phase 1's dtype
 bootstrap: {resamples: 10000, seed: 0}
 subject_encoder: qwen
 encoders:
   qwen:
     source: {kind: checkpoint, path: Qwen/Qwen2.5-Coder-0.5B, revision: main, sha256: null}
-    # Use the contract phase 1 selected (see phase1/delta.json subject_contract).
+    # Replaced at run time by the contract phase 1 selected (from_previous).
     contract: {dim: 896, layer: last, final_norm: true, pooling: last_token, eos: append,
                padding: right, normalize: center_then_l2, max_tokens: 64}

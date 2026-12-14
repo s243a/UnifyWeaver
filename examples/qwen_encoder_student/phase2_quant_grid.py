@@ -11,15 +11,16 @@ at the declared step: PASS iff the upper bound of the paired-bootstrap
 and do not change a verdict.
 
 NF4 is bitsandbytes NF4 when it runs on the device. Where it does not,
-the cells are SKIPPED with the reason, unless `allow_standin: true`, in
-which case the stand-in fake quantizer is used and every output is
-labelled `standin_nf4` (not an NF4 result).
+the phase FAILS (exit 1) unless `allow_standin: true`, in which case the
+stand-in fake quantizer is used and every output is labelled
+`standin_nf4` (not an NF4 result).
 
-delta: `delta.absolute` in the config, else delta.json from phase 1
-(`delta_from`). It must be fixed before this phase runs.
+With `from_previous: true` (default) the subject's contract, the dtype
+and delta come from this run's phase 1 outputs (missing -> fail); delta's
+sha256 goes into every record. `from_previous: false` takes
+`delta.absolute` and `dtype` from the config.
 """
 
-import json
 import sys
 from pathlib import Path
 
@@ -29,86 +30,94 @@ from qes import cli, harness, stats  # noqa: E402
 from qes.common import StickyErrorFlag, write_json  # noqa: E402
 from qes.record import Timer  # noqa: E402
 
-CELLS = {("fp16", "fp16"): "baseline", ("fp16", "nf4"): "candidate side alone",
-         ("nf4", "fp16"): "query side alone", ("nf4", "nf4"): "both (QLoRA's default)"}
+# "base" is the unquantized dtype phase 1 chose (fp16, or fp32 after a failed
+# health check).
+CELLS = {("base", "base"): "baseline", ("base", "nf4"): "candidate side alone",
+         ("nf4", "base"): "query side alone", ("nf4", "nf4"): "both (QLoRA's default)"}
 
 
-def load_delta(cfg, fx):
-    d = cfg.get("delta", {})
-    if d.get("absolute") is not None:
-        return float(d["absolute"]), "config delta.absolute"
-    path = Path(cli.resolve_path(d["delta_from"], cfg, fx))
-    return float(json.loads(path.read_text())["delta"]), str(path)
-
-
-def main():
-    cfg, fx, out = cli.setup(2, __doc__)
+def main(argv=None):
+    cfg, fx, out = cli.setup(2, __doc__, argv)
     device = cli.device_of(cfg)
-    timer, flag = Timer(), StickyErrorFlag()
-    delta, delta_src = load_delta(cfg, fx)
+    flag = StickyErrorFlag()
+    inh = harness.inherit(cfg)
+    delta = inh["delta"]
     name = cfg["subject_encoder"]
     enc_cfg = cfg["encoders"][name]
-    qcfg = cfg.get("quantization", {})
-    quant, note = harness.resolve_quant("nf4", qcfg, device, bool(cfg.get("allow_standin", False)))
-    result = {"phase": 2, "delta": delta, "delta_from": delta_src, "nf4_backend": None}
+    qcfg = dict(cfg.get("quantization", {}))
+    if qcfg.get("compute_dtype", "auto") == "auto":   # NF4 computes in the dtype phase 1 chose
+        qcfg["compute_dtype"] = inh["dtype"]
+    allow = bool(cfg.get("allow_standin", False))
+    quant, note = harness.resolve_quant("nf4", qcfg, device, allow)
+    result = {"phase": 2, "delta": delta, "delta_from": inh["delta_source"],
+              "delta_sha256": inh["delta_sha256"], "nf4_backend": None, "inherited": inh}
     if quant is None:
-        result["skipped"] = note
+        result["failed"] = note
         write_json(out / "result.json", result)
-        print(note)
-        return
+        raise SystemExit(f"{note}; allow_standin is false, so phase 2 cannot run")
     result["nf4_backend"] = quant["type"]
     if note:
         result["nf4_note"] = note
         print(note)
-    base_dtype = cfg.get("dtype", "fp16")
-    with timer("encode"):
-        encs = {"fp16": harness.build_encoder(name, enc_cfg, fx, base_dtype, device),
-                "nf4": harness.build_encoder(name, enc_cfg, fx, base_dtype, device, quantization=quant)}
+    base_dtype = inh["dtype"]
+    lab = {"base": base_dtype, "nf4": quant["type"]}
+    timer = Timer()
+    encs = {"base": harness.build_encoder(name, enc_cfg, fx, base_dtype, device, timer=timer),
+            "nf4": harness.build_encoder(name, enc_cfg, fx, base_dtype, device, quantization=quant,
+                                         timer=timer)}
     exps = harness.exports(cfg, fx)
     step = int(cfg["run"]["evaluated_step"])
     bs = cfg.get("bootstrap", {})
     bkw = {"resamples": int(bs.get("resamples", 10000)), "seed": int(bs.get("seed", 0))}
-    runs = {}
-    for (qk, tk), label in CELLS.items():
-        with timer("encode"):
+    runs, timers = {}, {}
+    for (qk, tk) in CELLS:
+        ctimer = Timer()
+        with ctimer("encode"):
             tables = harness.build_tables(fx, encs[qk], encs[tk])
-        with timer("train"):
+        with ctimer("train"):
             runs[(qk, tk)] = (tables, harness.train_frozen(fx, tables, cfg, device, exps))
+        timers[(qk, tk)] = ctimer
         for t, tab in tables.items():
-            tab.save(out / "tables" / f"q{qk}_t{tk}_{t}")
-    base = harness.stack(runs[("fp16", "fp16")][1], step, "heldout")
+            tab.save(out / "tables" / f"q{lab[qk]}_t{lab[tk]}_{t}")
+    base = harness.stack(runs[("base", "base")][1], step, "heldout")
     cells = {}
     for (qk, tk), label in CELLS.items():
         tables, runners = runs[(qk, tk)]
         kl = harness.stack(runners, step, "heldout")
-        cell = {"label": label, "query": qk if qk == "fp16" else quant["type"],
-                "table": tk if tk == "fp16" else quant["type"],
-                "heldout_kl": float(kl.mean())}
-        if (qk, tk) != ("fp16", "fp16"):
+        key = f"q_{qk}__t_{tk}"
+        cell = {"label": label, "query": lab[qk], "table": lab[tk], "heldout_kl": float(kl.mean())}
+        if (qk, tk) != ("base", "base"):
             cell["non_inferiority"] = stats.non_inferior(kl, base, delta, **bkw)
             cell["secondary_vs_baseline"] = {
                 m: stats.paired_bootstrap(harness.stack(runners, step, "heldout", m),
-                                          harness.stack(runs[("fp16", "fp16")][1], step, "heldout", m),
+                                          harness.stack(runs[("base", "base")][1], step, "heldout", m),
                                           **bkw)
                 for m in ("top1", "expected_hops", "argmax_hops")}
-        cells[f"q_{qk}__t_{tk}"] = cell
+        cells[key] = cell
         for seed, r in runners.items():
+            fitted = harness.save_fitted(out / "fitted" / f"{key}_s{seed}", r)
             rec = harness.make_record(
                 fx=fx, enc=encs[qk], tables=tables, runner=r, export=exps[seed], seed=seed,
-                cfg=cfg, tune={"mode": "frozen"}, device=device, dtype=base_dtype, timer=timer,
-                comparison={"reference_run": "q_fp16__t_fp16", "delta": delta,
-                            "evaluated_step": step, "bootstrap": bkw, "seeds": list(cfg["seeds"])},
+                cfg=cfg, tune={"mode": "frozen"}, device=device, dtype=base_dtype,
+                timer=Timer.merged(timer, timers[(qk, tk)]), fitted=fitted,
+                comparison={"reference_run": "q_base__t_base", "delta": delta,
+                            "delta_sha256": inh["delta_sha256"], "evaluated_step": step,
+                            "bootstrap": bkw, "seeds": list(cfg["seeds"])},
                 notes=[note] if note else [])
-            write_json(out / "runs" / f"q{qk}_t{tk}_s{seed}.json", rec)
+            write_json(out / "runs" / f"{key}_s{seed}.json", rec)
+    for e in encs.values():
+        e.release()
     result["cells"] = cells
+    result["base_dtype"] = base_dtype
     ok = {k: c.get("non_inferiority", {}).get("passed", True) for k, c in cells.items()}
     if ok["q_nf4__t_nf4"]:
-        rec = "NF4 folder table (QLoRA's default)"
-    elif ok["q_nf4__t_fp16"]:
-        rec = "fp16 folder table, declared with its own quantization field"
+        rec, table = "NF4 folder table (QLoRA's default)", "nf4"
+    elif ok["q_nf4__t_base"]:
+        rec, table = f"{base_dtype} folder table, declared with its own quantization field", "base"
     else:
-        rec = "no cell with an NF4 query encoder passes the margin"
+        rec, table = "no cell with an NF4 query encoder passes the margin", None
     result["qlora_candidate_table"] = rec
+    result["qlora_table"] = table
     result["sticky_error"] = flag.reasons
     write_json(out / "result.json", result)
     for k, c in cells.items():

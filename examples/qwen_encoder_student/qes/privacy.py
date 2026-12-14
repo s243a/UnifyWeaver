@@ -2,21 +2,27 @@
 """Guard: only data declared public goes to a hosted notebook (Colab).
 
 The rule (dot's limits; the user's approval of this check): a dataset
-file used on Colab must carry a top-level manifest field
+file must carry a top-level manifest field
 
     "visibility": "public"
 
-set by the person who prepared it (John, for the public Pearltrees
-subset). The guard reads that declared flag and nothing else. It does
-NOT scan the content for anything that looks private: earlier automated
-privacy flagging had many false positives, so the declaration is the
-only input. Missing, misspelt or any other value is refused on Colab.
+set by whoever prepared it (for the public Pearltrees subset, a separate
+agent on John's PC that verifies what is actually public). The guard
+reads that declared flag and nothing else. It does NOT scan the content
+for anything that looks private: earlier automated privacy flagging had
+many false positives, so the declaration is the only input.
+
+The guard FAILS CLOSED:
+- `"visibility": "public"`: allowed everywhere;
+- anything else (private, missing, misspelt): refused, unless the run
+  explicitly opts in with `--allow-private-local` (or
+  QES_ALLOW_PRIVATE_LOCAL=1) AND no hosted notebook is detected. On a
+  hosted notebook it is refused even with the opt-in.
+So a Colab runtime the detection misses still refuses private data
+unless someone opts in by hand.
 
 In-process synthetic data (`data.kind: synthetic`) is generated from a
 seed on the machine itself and is always allowed.
-
-Off a hosted notebook nothing is refused: the local machine is where
-the real tables live.
 """
 
 import os
@@ -36,26 +42,42 @@ def hosted_notebook():
     `QES_ASSUME_COLAB=1` forces detection (used by the tests and usable
     as a dry run of the guard anywhere).
     """
+    import importlib.util
+    from pathlib import Path
     if os.environ.get("QES_ASSUME_COLAB") == "1":
         return "colab(assumed)"
     if "google.colab" in sys.modules or os.environ.get("COLAB_RELEASE_TAG") \
             or os.environ.get("COLAB_GPU") is not None:
         return "colab"
-    if os.environ.get("KAGGLE_KERNEL_RUN_TYPE"):
+    try:
+        if importlib.util.find_spec("google.colab") is not None:
+            return "colab"
+    except (ImportError, ValueError):
+        pass
+    if os.environ.get("KAGGLE_KERNEL_RUN_TYPE") or Path("/kaggle").is_dir():
         return "kaggle"
     return None
 
 
-def check_dataset_visibility(visibility, path):
+def private_opt_in(flag=False):
+    return bool(flag) or os.environ.get("QES_ALLOW_PRIVATE_LOCAL") == "1"
+
+
+def check_dataset_visibility(visibility, path, allow_private=False):
     """Raise PrivateDataRefused unless this dataset may be used here."""
-    host = hosted_notebook()
-    if host is None:
+    if visibility == PUBLIC:
         return
-    if visibility != PUBLIC:
+    host = hosted_notebook()
+    if host is not None:
         raise PrivateDataRefused(
             f"refusing dataset {str(path)!r} on {host}: its manifest says "
             f"visibility={visibility!r}; only datasets whose manifest declares "
             f"\"visibility\": \"public\" may be used on a hosted notebook")
+    if not private_opt_in(allow_private):
+        raise PrivateDataRefused(
+            f"refusing dataset {str(path)!r}: its manifest says visibility={visibility!r}, "
+            f"not \"public\". To use private data on this (local) machine, pass "
+            f"--allow-private-local (or set QES_ALLOW_PRIVATE_LOCAL=1)")
 
 
 def check_same_dataset(dataset, derived):

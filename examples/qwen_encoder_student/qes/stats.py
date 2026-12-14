@@ -37,8 +37,12 @@ def paired_bootstrap(candidate, reference, resamples=10000, seed=0, level=0.95):
     if n == 0:
         raise ValueError("no queries")
     rng = np.random.default_rng(seed)
-    idx = rng.integers(0, n, size=(int(resamples), n))
-    means = d[idx].mean(1)
+    # Chunked so memory stays at about 4M indices however many resamples.
+    chunk = max(1, (1 << 22) // n)
+    means = np.empty(int(resamples))
+    for s in range(0, int(resamples), chunk):
+        m = min(chunk, int(resamples) - s)
+        means[s:s + m] = d[rng.integers(0, n, size=(m, n))].mean(1)
     lo, hi = np.quantile(means, [(1 - level) / 2, 1 - (1 - level) / 2])
     return {"mean": float(d.mean()), "lo": float(lo), "hi": float(hi),
             "level": level, "resamples": int(resamples), "seed": int(seed),

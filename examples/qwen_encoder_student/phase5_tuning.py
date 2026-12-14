@@ -14,12 +14,17 @@ Proposal, "Order of work" 5, with AdamW in the PyTorch runner:
       rank r_large on all seven projections vs r_large on q/v: WIN rule;
   5.5 query side plus node_vec, then the stop-gradient shared tower:
       pending (#4478 tensor parameters; gated), reported as such.
+With `from_previous: true` (default) the contract and dtype come from
+phase 1, delta from phase1/delta.json (its sha256 is recorded), and
+QLoRA's candidate table from phase 2; missing outputs fail the phase.
+A rank change holds alpha/r fixed when `lora.alpha_over_rank` is given
+(recommended), else alpha; the record says which. If NF4 cannot run and
+`allow_standin` is false, the phase fails before training.
 Held-out KL at the declared step is the primary metric; secondary
 metrics are reported with their own intervals. The full fine-tune is
 phase 6 and deferred: there is no code for it.
 """
 
-import json
 import sys
 from pathlib import Path
 
@@ -27,76 +32,84 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from qes import cli, harness, stats  # noqa: E402
 from qes.common import write_json  # noqa: E402
-from qes.record import Timer, reset_peak  # noqa: E402
+from qes.record import Timer, peak_memory, reset_peak  # noqa: E402
 from qes.stubs import PENDING  # noqa: E402
 
 SEC = ("top1", "expected_hops", "argmax_hops")
 
 
-def main():
-    cfg, fx, out = cli.setup(5, __doc__)
+def main(argv=None):
+    cfg, fx, out = cli.setup(5, __doc__, argv)
     device = cli.device_of(cfg)
     t = cfg["tuning"]
     step = int(cfg["run"]["evaluated_step"])
     bs = cfg.get("bootstrap", {})
     bkw = {"resamples": int(bs.get("resamples", 10000)), "seed": int(bs.get("seed", 0))}
-    d = cfg.get("delta", {})
-    delta = float(d["absolute"]) if d.get("absolute") is not None else \
-        float(json.loads(Path(cli.resolve_path(d["delta_from"], cfg, fx)).read_text())["delta"])
+    inh = harness.inherit(cfg, phase2=True)
+    delta = inh["delta"]
+    qcfg = dict(cfg.get("quantization", {}))
+    if qcfg.get("compute_dtype", "auto") == "auto":   # NF4 computes in the dtype phase 1 chose
+        qcfg["compute_dtype"] = inh["dtype"]
+    quant, note = harness.resolve_quant("nf4", qcfg, device, bool(cfg.get("allow_standin", False)))
+    if quant is None:                       # fail before any training, not after
+        raise SystemExit(f"{note}; allow_standin is false, so the QLoRA step cannot run")
     exps = harness.exports(cfg, fx)
     subject, control = cfg["subject_encoder"], cfg.get("control_encoder")
     encs = cfg["encoders"]
-    base_dtype = t.get("base_dtype", "fp16")
+    base_dtype = inh["dtype"]
     opt = t["optimizer"]
-    results, kl = {"phase": 5, "delta": delta, "evaluated_step": step, "bootstrap": bkw}, {}
-    comparison = {"delta": delta, "evaluated_step": step, "bootstrap": bkw, "seeds": list(cfg["seeds"])}
+    results, kl = {"phase": 5, "delta": delta, "evaluated_step": step, "bootstrap": bkw,
+                   "inherited": inh}, {}
+    comparison = {"delta": delta, "delta_sha256": inh["delta_sha256"], "evaluated_step": step,
+                  "bootstrap": bkw, "seeds": list(cfg["seeds"])}
+    gc_on = bool(t.get("gradient_checkpointing", False))
 
-    def record_all(tag, enc, tables, runners, tune, ref, timer, dtype, notes=()):
-        for seed, r in runners.items():
-            write_json(out / "runs" / f"{tag}_s{seed}.json", harness.make_record(
-                fx=fx, enc=enc, tables=tables, runner=r, export=exps[seed], seed=seed, cfg=cfg,
-                tune=tune, device=device, dtype=dtype, timer=timer,
-                comparison=dict(comparison, reference_run=ref),
-                runner_flags={"gradient_checkpointing": bool(t.get("gradient_checkpointing", False))},
-                notes=notes))
+    def record_one(tag, seed, enc, tables, run, tune, ref, timer, peak, fitted):
+        rec = harness.make_record(
+            fx=fx, enc=enc, tables=tables, runner=run, export=exps[seed], seed=seed, cfg=cfg,
+            tune=tune, device=device, dtype=base_dtype, timer=timer, fitted=fitted,
+            comparison=dict(comparison, reference_run=ref),
+            runner_flags={"gradient_checkpointing": gc_on, "input_requires_grad_hook": True},
+            notes=[note] if note and tune.get("mode") == "qlora" else [])
+        rec["measured"]["peak_memory"] = dict(peak, scope=f"{tag} seed {seed}")
+        write_json(out / "runs" / f"{tag}_s{seed}.json", rec)
 
     # 5.0 frozen baselines in this runner, with AdamW (student group only)
     for name in [subject] + ([control] if control else []):
         timer = Timer()
         reset_peak(device)
+        enc = harness.build_encoder(name, encs[name], fx, base_dtype, device, timer=timer)
         with timer("encode"):
-            enc = harness.build_encoder(name, encs[name], fx, base_dtype, device)
             tables = harness.build_tables(fx, enc)
-        with timer("train"):
-            runners = harness.train_frozen(fx, tables, cfg, device, exps,
-                                           optimizer=dict(opt, name="adamw"))
-        kl[f"frozen_{name}"] = runners
-        record_all(f"frozen_{name}", enc, tables, runners, {"mode": "frozen"}, None, timer, base_dtype)
+        runners = harness.train_frozen(fx, tables, cfg, device, exps,
+                                       optimizer=dict(opt, name="adamw"))
+        peak = peak_memory(device)
+        tag = f"frozen_{name}"
+        kl[tag] = runners
+        for seed, r in runners.items():
+            record_one(tag, seed, enc, tables, r, {"mode": "frozen"}, None, timer, peak,
+                       harness.save_fitted(out / "fitted" / f"{tag}_s{seed}", r))
         enc.release()
 
     def tuned(tag, name, lora, quant=None, table_quant=None, ref=None):
-        timer = Timer()
-        runners, n, notes, spec = {}, None, [], None
+        runners, n = {}, None
         for seed, ex in exps.items():
+            timer = Timer()
             reset_peak(device)
+            enc = harness.build_encoder(name, encs[name], fx, base_dtype, device,
+                                        quantization=quant, timer=timer)
+            tenc = enc if table_quant in (None, quant) else harness.build_encoder(
+                name, encs[name], fx, base_dtype, device, quantization=table_quant, timer=timer)
             with timer("encode"):
-                enc = harness.build_encoder(name, encs[name], fx, base_dtype, device, quantization=quant)
-                tenc = enc if table_quant in (None, quant) else harness.build_encoder(
-                    name, encs[name], fx, base_dtype, device, quantization=table_quant)
                 tables = harness.build_tables(fx, tenc)
             run, pm, spec, tok, n = harness.tuned_run(
-                fx, enc, tables, cfg, device, ex, seed, lora, opt,
-                gradient_checkpointing=bool(t.get("gradient_checkpointing", False)))
-            with timer("train"):
-                run.run()
+                fx, enc, tables, cfg, device, ex, seed, lora, opt, gradient_checkpointing=gc_on)
+            run.run()
+            peak = peak_memory(device)
             runners[seed] = run
             tune = {"mode": "qlora" if quant else "lora", **spec, "trainable_parameters": n}
-            write_json(out / "runs" / f"{tag}_s{seed}.json", harness.make_record(
-                fx=fx, enc=enc, tables=tables, runner=run, export=ex, seed=seed, cfg=cfg,
-                tune=tune, device=device, dtype=base_dtype, timer=timer,
-                comparison=dict(comparison, reference_run=ref),
-                runner_flags={"gradient_checkpointing": bool(t.get("gradient_checkpointing", False)),
-                              "input_requires_grad_hook": True}, notes=notes))
+            fitted = harness.save_fitted(out / "fitted" / f"{tag}_s{seed}", run, pm)
+            record_one(tag, seed, enc, tables, run, tune, ref, timer, peak, fitted)
             # Evaluations are already in run.evals; free the model before the next run.
             run.q.model = None
             if tenc is not enc:
@@ -114,6 +127,7 @@ def main():
 
     rs, rl = int(t["rank_small"]), int(t["rank_large"])
     lora = dict(t.get("lora", {}), targets=["q_proj", "v_proj"], roles=["query"])
+    results["rank_change_holds_fixed"] = "alpha_over_rank" if "alpha_over_rank" in lora else "alpha"
     a = f"lora_{base_dtype}_r{rs}_qv"
     tuned(a, subject, dict(lora, rank=rs), ref=f"frozen_{subject}")
     results["5.1"] = {"run": a, "vs_frozen": stats.wins(held(a), held(f"frozen_{subject}"), **bkw)}
@@ -122,19 +136,14 @@ def main():
         tuned(c, control, dict(lora, rank=rs), ref=f"frozen_{control}")
         results["5.1"]["matched_control"] = {"run": c, "subject_vs_control": stats.wins(held(a), held(c), **bkw)}
 
-    quant, note = harness.resolve_quant("nf4", cfg.get("quantization", {}), device,
-                                        bool(cfg.get("allow_standin", False)))
-    if quant is None:
-        results["5.2"] = {"skipped": note}
-    else:
-        tq = quant if t.get("qlora_table", "nf4") == "nf4" else None
-        b = f"qlora_{quant['type']}_r{rs}_qv"
-        tuned(b, subject, dict(lora, rank=rs), quant=quant,
-              table_quant=tq if tq is not None else {"type": "none"}, ref=a)
-        results["5.2"] = {"run": b, "backend": quant["type"], "note": note,
-                          "table": t.get("qlora_table", "nf4"),
-                          "non_inferiority_vs_lora": stats.non_inferior(held(b), held(a), delta, **bkw),
-                          "secondary_vs_lora": secondary(b, a)}
+    table = inh["qlora_table"]               # 'nf4' or 'base', from the phase 2 grid
+    b = f"qlora_{quant['type']}_r{rs}_qv"
+    tuned(b, subject, dict(lora, rank=rs), quant=quant,
+          table_quant=quant if table == "nf4" else {"type": "none"}, ref=a)
+    results["5.2"] = {"run": b, "backend": quant["type"], "note": note,
+                      "table": table if table == "nf4" else base_dtype,
+                      "non_inferiority_vs_lora": stats.non_inferior(held(b), held(a), delta, **bkw),
+                      "secondary_vs_lora": secondary(b, a)}
 
     c64 = f"lora_{base_dtype}_r{rl}_qv"
     tuned(c64, subject, dict(lora, rank=rl), ref=a)

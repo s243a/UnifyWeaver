@@ -11,6 +11,7 @@ import numpy as np
 
 from . import record as R
 from .adapters import attach_lora, lora_spec_from_config, trainable_count
+from .cli import spec_hash
 from .common import StickyErrorFlag, sha256_json, write_json
 from .contract import Contract
 from .privacy import check_same_dataset
@@ -24,17 +25,37 @@ def all_texts(fx):
     return list(fx.query_texts) + list(fx.folder_titles) + list(fx.folder_contents)
 
 
+class _NoTimer:
+    def __call__(self, name):
+        import contextlib
+        return contextlib.nullcontext()
+
+
 def build_encoder(name, enc_cfg, fx, dtype, device, quantization=None, contract_overrides=None,
-                  cache_dir=None):
+                  cache_dir=None, timer=None):
+    """Load an encoder ("load" time) and fit its centering ("encode" time).
+
+    The query centering vector is fitted on train_query texts only; the
+    document one on the folder texts (titles and contents).
+    """
+    timer = timer or _NoTimer()
     c = dict(enc_cfg["contract"])
     c.update(contract_overrides or {})
-    enc = FrozenEncoder(name, enc_cfg["source"], Contract(**c), dtype=dtype,
-                        quantization=quantization, device=device,
-                        texts_for_tiny=all_texts(fx), cache_dir=cache_dir)
-    train = [fx.query_texts[i] for i in fx.rows("train")]
-    enc.fit_centering({"query": train,
-                       "document": list(fx.folder_titles) + list(fx.folder_contents)})
+    with timer("load"):
+        enc = FrozenEncoder(name, enc_cfg["source"], Contract(**c), dtype=dtype,
+                            quantization=quantization, device=device,
+                            texts_for_tiny=all_texts(fx), cache_dir=cache_dir)
+    with timer("encode"):
+        fit_centering(enc, fx)
     return enc
+
+
+def fit_centering(enc, fx):
+    """Query centre from train_query texts only; document centre from the
+    folder texts. Validation and held-out texts never enter."""
+    train = [fx.query_texts[i] for i in fx.rows("train")]
+    return enc.fit_centering({"query": train,
+                              "document": list(fx.folder_titles) + list(fx.folder_contents)})
 
 
 def build_tables(fx, q_enc, doc_enc=None):
@@ -108,11 +129,13 @@ def tuned_run(fx, enc, doc_tables, cfg, device, export, seed, lora_cfg, optimize
               gradient_checkpointing=False, input_requires_grad=True, use_reentrant=True):
     """One LoRA/QLoRA run, query side only, on a freshly loaded encoder."""
     import torch
+    from .contract import resolve_layer
     spec = lora_spec_from_config(lora_cfg)
     torch.manual_seed(int(seed))          # LoRA's A init is random: the run's seed picks it
-    kbit = enc.quantization.get("type") == "nf4"
+    k = resolve_layer(enc.contract, enc.model)
     peft_model = attach_lora(enc.model, spec, gradient_checkpointing, input_requires_grad,
-                             use_reentrant, kbit=kbit)
+                             use_reentrant, layer_k=k)
+    spec = dict(spec, layers_adapted=k)
     enc.model = peft_model
     tok = enc.tokens(fx.query_texts, "query")
     trainable = [p for p in peft_model.parameters() if p.requires_grad]
@@ -129,8 +152,34 @@ def tuned_run(fx, enc, doc_tables, cfg, device, export, seed, lora_cfg, optimize
     return runner, peft_model, spec, tok, trainable_count(peft_model)
 
 
+def save_fitted(out_dir, runner, peft_model=None):
+    """Write the fitted adapter and student tensors (safetensors, which cannot
+    run code when read) and return {file: {sha256, shapes}} for the record.
+
+    These are #4478's `tensor(File, [shape, dtype, sha256])` references in
+    JSON form; the fitted/3 facts themselves wait on #4478 (stubs)."""
+    from safetensors.torch import save_file
+    from .common import sha256_file
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    files = {}
+    w = runner.student.w.detach().cpu().contiguous()
+    student = out / "student.safetensors"
+    save_file({"w": w}, str(student), metadata={"experts": ",".join(runner.student.experts)})
+    files["student.safetensors"] = {"sha256": sha256_file(student), "shapes": {"w": list(w.shape)},
+                                    "dtype": str(w.dtype), "experts": list(runner.student.experts)}
+    if peft_model is not None:
+        peft_model.save_pretrained(str(out / "adapter"), safe_serialization=True)
+        ad = out / "adapter" / "adapter_model.safetensors"
+        shapes = {n: list(p.shape) for n, p in peft_model.named_parameters() if p.requires_grad}
+        files["adapter/adapter_model.safetensors"] = {"sha256": sha256_file(ad), "shapes": shapes}
+        cfgf = out / "adapter" / "adapter_config.json"
+        files["adapter/adapter_config.json"] = {"sha256": sha256_file(cfgf)}
+    return {"dir": str(out), "files": files}
+
+
 def make_record(*, fx, enc, tables, runner, export, seed, cfg, tune, comparison, device,
-                dtype, timer, runner_flags=None, notes=()):
+                dtype, timer, runner_flags=None, notes=(), fitted=None):
     tbl = {k: {"manifest_sha256": t.manifest_hash(), "quantization": t.manifest["quantization"],
                "sha256": t.manifest["sha256"], "token_table_sha256": t.manifest["token_table_sha256"]}
            for k, t in tables.items()}
@@ -150,12 +199,56 @@ def make_record(*, fx, enc, tables, runner, export, seed, cfg, tune, comparison,
                            "deterministic_algorithms": runner.cfg.deterministic,
                            "report_every": runner.cfg.report_every}, **(runner_flags or {})),
         library_versions=R.library_versions(),
-        measured={"peak_memory": R.peak_memory(runner.device), "wall_time_s": dict(timer.phases)},
-        spec_hash={"value": sha256_json(cfg), "kind": "phase config hash (stand-in for "
-                   "dm_spec_hash/2, see stubs.PENDING['spec_hash'])"},
-        fixture={"sha256": fx.fixture_hash(), "visibility": fx.visibility,
-                 "source": fx.source, "query_order": fx.query_order()},
+        measured={"peak_memory": R.peak_memory(runner.device),
+                  "wall_time_s": dict(timer.phases, **{f"run_{k}": v for k, v in runner.timing.items()}),
+                  "note": "load/encode per encoder build; run_train_s excludes run_eval_s"},
+        spec_hash={"value": spec_hash(cfg), "kind": "hash of the config keys that change fitted "
+                   "values (qes.cli.SPEC_*_KEYS); stand-in for dm_spec_hash/2, see "
+                   "stubs.PENDING['spec_hash']"},
+        fixture={"sha256": fx.fixture_hash(), "file_sha256": fx.file_sha256,
+                 "visibility": fx.visibility, "source": fx.source, "query_order": fx.query_order()},
+        fitted=fitted,
         seed=int(seed), steps=export.steps, start="init",
         run_config=runner.cfg.to_dict(), result=runner.summary(),
         notes=list(notes) + ["The run record shows which inputs were used; it does not "
                              "by itself make a checkpoint safe to publish."])
+
+
+def inherit(cfg, phase2=False):
+    """One change at a time without hand edits (review 3.4).
+
+    With `from_previous: true` (the default) a later phase takes from this
+    run's own earlier outputs, and fails if they are missing:
+      phase 1 result.json: the selected contract of each encoder, the dtype;
+      phase 1 delta.json : delta (its sha256 goes into every record);
+      phase 2 result.json: QLoRA's candidate table (when phase2=True).
+    With `from_previous: false` the config must declare delta.absolute,
+    dtype and (for phase 5) tuning.qlora_table itself.
+    Returns {'delta', 'delta_sha256', 'delta_source', 'dtype', 'qlora_table'}.
+    """
+    from .cli import previous
+    if not cfg.get("from_previous", True):
+        d = cfg.get("delta", {})
+        if d.get("absolute") is None:
+            raise SystemExit("from_previous: false needs delta.absolute in the config")
+        return {"delta": float(d["absolute"]), "delta_sha256": None,
+                "delta_source": "config delta.absolute",
+                "dtype": cfg.get("dtype") or cfg.get("tuning", {}).get("base_dtype", "fp16"),
+                "qlora_table": cfg.get("tuning", {}).get("qlora_table", "nf4"),
+                "inherited": False}
+    res1, _ = previous(cfg, 1)
+    dj, dsha = previous(cfg, 1, "delta.json")
+    for name, contract in res1["selected_contract"].items():
+        if name in cfg.get("encoders", {}):
+            cfg["encoders"][name]["contract"] = contract
+    info = {"delta": float(dj["delta"]), "delta_sha256": dsha,
+            "delta_source": "phase1/delta.json", "dtype": res1["dtype"],
+            "selected_contract": res1["selected_contract"], "inherited": True,
+            "qlora_table": None}
+    if phase2:
+        res2, sha2 = previous(cfg, 2)
+        if res2.get("qlora_table") is None:
+            raise SystemExit("phase 2 chose no QLoRA candidate table "
+                             f"({res2.get('qlora_candidate_table')}); phase 5 QLoRA has nothing to use")
+        info.update(qlora_table=res2["qlora_table"], phase2_result_sha256=sha2)
+    return info

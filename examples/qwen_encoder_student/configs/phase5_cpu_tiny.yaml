@@ -1,4 +1,4 @@
-# Phase 5 at tiny scale on CPU. Ranks are scaled down (2 vs 8) for the
+# Phase 5 at tiny scale on CPU (run phases 1 and 2 first, same --output-dir). Ranks are scaled down (2 vs 8) for the
 # tiny model; force_all7 exercises step 5.4 regardless of the gate.
 phase: 5
 device: cpu
@@ -15,19 +15,17 @@ run:
   evaluated_step: 8
   optimizer: {name: adamw, lr_student: 1.0e-2}
 tuning:
-  base_dtype: fp16
   rank_small: 2
   rank_large: 8
   force_all7: true
   gradient_checkpointing: false
   control_lora: true
-  qlora_table: nf4
-  lora: {alpha: 16, dropout: 0.0}
+  lora: {alpha_over_rank: 2, dropout: 0.0}   # a rank change keeps alpha/r fixed
   optimizer: {name: adamw, lr_adapter: 1.0e-3, lr_student: 1.0e-2, betas: [0.9, 0.999],
               weight_decay_adapter: 0.0, weight_decay_student: 0.0}
 allow_standin: true
-quantization: {double_quant: true, block_size: 64, compute_dtype: fp32}
-delta: {absolute: 0.01}
+quantization: {double_quant: true, block_size: 64, compute_dtype: auto}   # auto: phase 1's dtype
+from_previous: true          # contract, dtype, delta (phase 1) and QLoRA table (phase 2)
 bootstrap: {resamples: 2000, seed: 0}
 subject_encoder: qwen
 control_encoder: minilm

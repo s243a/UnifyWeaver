@@ -17,6 +17,7 @@ run:
 dtype: auto            # fp16 if the health checks pass, else fp32
 health: {sample: 16, cos_threshold: 0.99, headroom: 1.0}
 trial_budget: 3
+trial_budget_equal: true
 bootstrap: {resamples: 2000, seed: 0}
 delta: {fraction: 0.02, absolute: null}
 control_encoder: minilm
@@ -26,10 +27,13 @@ encoders:
     source: {kind: tiny_random, family: bert, seed: 0, hidden: 32, layers: 2, heads: 4}
     contract: {dim: 32, layer: last, final_norm: false, pooling: mean, eos: none,
                padding: right, normalize: l2, max_tokens: 256, add_special_tokens: true}
-    variants: [{name: default}]
+    variants:                # the same trial budget as the subject
+      - {name: default}
+      - {name: layer1, layer: 1}
+      - {name: centered, normalize: center_then_l2}
   qwen:
-    source: {kind: tiny_random, family: qwen2, seed: 0, hidden: 32, layers: 3, heads: 4, kv_heads: 2}
-    contract: {dim: 32, layer: last, final_norm: true, pooling: last_token, eos: append,
+    source: {kind: tiny_random, family: qwen2, seed: 0, hidden: 64, layers: 3, heads: 4, kv_heads: 2}
+    contract: {dim: 64, layer: last, final_norm: true, pooling: last_token, eos: append,
                padding: right, normalize: center_then_l2, max_tokens: 64}
     variants:
       - {name: default}

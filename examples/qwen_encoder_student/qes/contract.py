@@ -155,6 +155,9 @@ def tokenize(contract, tokenizer, texts, role):
             trunc.append(False)
         if contract.eos == "append":
             full = list(full) + [eos_id]
+        if not full:
+            raise ValueError(f"text {text!r} has no tokens under this contract "
+                             f"(eos: none); last_token and mean pooling need at least one")
         rows.append(full)
     length = max(1, max((len(r) for r in rows), default=1))
     ids = np.full((len(rows), length), pad_id, dtype=np.int32)
@@ -192,14 +195,21 @@ def batch_tensors(contract, table, rows, device):
 
 # --- forward with hooks, pooling, normalization ----------------------------
 
+class StopForward(Exception):
+    """Raised by the hook once the chosen layer has run (blocks above it
+    neither run nor, with adapters, receive gradients)."""
+
+
 class LayerCapture:
     """Forward hooks: keep the chosen layer's output; optionally record the
     largest |value| of every block (for the fp16 health check) without
-    keeping those tensors."""
+    keeping those tensors. Without the health record, the forward stops
+    at the chosen layer."""
 
     def __init__(self, model, layer_k, record_absmax=False):
         self.blocks = blocks_of(model)
         self.k = layer_k
+        self.stop = not record_absmax and layer_k < len(self.blocks)
         self.kept = None
         self.absmax = [0.0] * len(self.blocks) if record_absmax else None
         self.nonfinite = [False] * len(self.blocks) if record_absmax else None
@@ -219,6 +229,8 @@ class LayerCapture:
                 self.absmax[i - 1] = max(self.absmax[i - 1], m)
             if i == self.k:
                 self.kept = h
+                if self.stop:
+                    raise StopForward()
         return hook
 
     def close(self):
@@ -263,6 +275,8 @@ def forward_pooled(contract, model, ids, mask, position_ids=None, capture_absmax
         if position_ids is not None:
             kw["position_ids"] = position_ids
         model(**kw)
+    except StopForward:
+        pass
     finally:
         cap.close()
     h = cap.kept
