@@ -15,6 +15,7 @@
 :- use_module(library(apply)).
 :- use_module('../src/unifyweaver/targets/declarative_model_spec').
 :- use_module('../src/unifyweaver/targets/declarative_model_torch').
+:- use_module('../src/unifyweaver/targets/declarative_model_jax').
 :- use_module('../examples/declarative_model_demo/demo_data').
 
 :- prolog_load_context(directory, D),
@@ -394,3 +395,101 @@ test(param_name_must_be_identifier,
     compile_with(param(w_title, _), [param('W', nonneg), init('W', 1.0)], _).
 
 :- end_tests(dm_torch_generator).
+
+% ---------------------------------------------------------------------------
+:- begin_tests(dm_resident_loop).
+% ---------------------------------------------------------------------------
+% The loop declarations (optimizer/2, batch/1), the subset loss and the
+% held-out split read by the resident JAX loop
+% (examples/declarative_model_demo/resident_train.py).
+
+held_module(M) :-
+    dm_demo_build(3, [folders(5), queries(6), heldout(2)]),
+    base_clauses(Cs),
+    dm_instantiate(Cs, dm_demo_data, M).
+
+test(loop_declarations) :-
+    base_module(M),
+    dm_optimizer(M, sgd, LR), LR =:= 0.1,
+    dm_batch_size(M, 8).
+
+test(subset_over_all_training_queries_is_the_loss) :-
+    base_module(M),
+    dm_load_params(M, init, Ps),
+    dm_train_queries(M, Qs),
+    dm_loss(M, Ps, L),
+    dm_subset_loss(M, Ps, Qs, L2),
+    L2 =:= L.
+
+test(subset_counts_repeats) :-
+    base_module(M),
+    dm_load_params(M, init, Ps),
+    dm_subset_loss(M, Ps, [q1, q1, q2], L3),
+    dm_subset_loss(M, Ps, [q1], L1),
+    dm_subset_loss(M, Ps, [q2], L2),
+    dm_objective(M, _, Lambda, _),
+    Pen is Lambda * 2.0,
+    abs((2 * (L1 - Pen) + (L2 - Pen)) / 3 + Pen - L3) < 1.0e-12.
+
+test(empty_subset, [throws(error(domain_error(nonempty_query_list, []), _))]) :-
+    base_module(M),
+    dm_load_params(M, init, Ps),
+    dm_subset_loss(M, Ps, [], _).
+
+test(heldout_split) :-
+    held_module(M),
+    dm_train_queries(M, Ts), Ts == [q1, q2, q3, q4],
+    dm_heldout_queries(M, Hs), Hs == [q5, q6],
+    dm_load_params(M, init, Ps),
+    dm_heldout_kl(M, Ps, K),
+    dm_objective(M, Tau, _, _),
+    maplist({M, Ps, Tau}/[Q, X]>>dm_query_kl(M, Ps, Q, Tau, X), Hs, Xs),
+    sum_list(Xs, S),
+    abs(K - S / 2) < 1.0e-15.
+
+test(default_data_has_no_heldout) :-
+    base_module(M),
+    dm_heldout_queries(M, []).
+
+test(query_in_both_splits, [throws(error(domain_error(disjoint_split, q5), _))]) :-
+    held_module(M),
+    assertz(dm_demo_data:train_query(q5)),
+    call_cleanup(dm_heldout_queries(M, _),
+                 retract(dm_demo_data:train_query(q5))).
+
+test(unsupported_optimizer,
+     [throws(error(domain_error(supported_optimizer, _), _))]) :-
+    module_with(optimizer(_, _), [optimizer(adam, [learning_rate(0.1)])], M),
+    dm_optimizer(M, _, _).
+
+test(unsupported_batch, [throws(error(domain_error(supported_batch, _), _))]) :-
+    module_with(batch(_), [batch(epoch(train_query, size(8)))], M),
+    dm_batch_size(M, _).
+
+test(variant_learning_rate_and_batch) :-
+    base_clauses(Cs0),
+    dm_apply_variant(Cs0, [learning_rate(0.05), batch_size(256)], Cs),
+    memberchk(optimizer(sgd, [learning_rate(LR)]), Cs), LR =:= 0.05,
+    memberchk(batch(sample(train_query, size(256), with_replacement)), Cs).
+
+test(jax_generator_reads_loop_declarations) :-
+    base_clauses(Cs),
+    dm_jax_compile(Cs, Py),
+    sub_string(Py, _, _, _, "LEARNING_RATE = 0.1"),
+    sub_string(Py, _, _, _, "BATCH_SIZE = 8"),
+    sub_string(Py, _, _, _, "params[\"w_title\"] * log_title"),
+    \+ sub_string(Py, _, _, _, "torch").
+
+test(jax_generator_needs_a_batch,
+     [throws(error(domain_error(one_batch, []), _))]) :-
+    base_clauses(Cs0),
+    exclude([C]>>subsumes_term(batch(_), C), Cs0, Cs),
+    dm_jax_compile(Cs, _).
+
+test(jax_generator_rejects_adam,
+     [throws(error(domain_error(supported_optimizer, _), _))]) :-
+    base_clauses(Cs0),
+    swap(optimizer(_, _), [optimizer(adam, [learning_rate(0.1)])], Cs0, Cs),
+    dm_jax_compile(Cs, _).
+
+:- end_tests(dm_resident_loop).
