@@ -8,9 +8,23 @@
 (`RESIDENT_TRAINING_LOOP_PROPOSAL.md`), the embedding-student
 predicates in draft [#4478](https://github.com/s243a/UnifyWeaver/pull/4478)
 (`EMBEDDING_STUDENT_PREDICATES_PROPOSAL.md`), and the Colab notes in
-[WAM_CIRCUIT_ENCODER_PROPOSAL.md](WAM_CIRCUIT_ENCODER_PROPOSAL.md). It
-changes no code, nothing in the GPU stack (#4466 → #4470), and nothing
-in #4474 or #4478.
+[WAM_CIRCUIT_ENCODER_PROPOSAL.md](WAM_CIRCUIT_ENCODER_PROPOSAL.md).
+
+It changes no code and nothing in the GPU stack (#4466 → #4470). It
+proposes these extensions to #4474 and #4478:
+
+- `encoder/2` options: `layer/1`, `final_norm/1`, `padding/1`, an
+  end-of-text rule, `normalize(center_then_l2)` with a fixed centering
+  vector per role;
+- a `roles/1` option inside `tune(_, lora(...))`, and a quantization
+  field in the frozen-table manifest;
+- an AdamW term for `optimizer/2`, with separate learning rates for the
+  adapter and the student parameters;
+- a third disjoint query set, `validation_query/1`, made by the data
+  provider beside `train_query/1` and `heldout_query/1`;
+- a **sampler-only export**: the `[steps, B]` int32 row sequence for a
+  seed, hashed, without a training run. #4474's trace mode is an oracle
+  for a small fixture; this is a separate, full-length output.
 
 ## Summary
 
@@ -24,28 +38,30 @@ result is compared with the MiniLM and embedding-sweep baselines.
 
 Decisions proposed here:
 
-1. **Qwen enters first as a frozen encoder (step A).** Its vectors are a
-   `frozen_vector/2` table like MiniLM's, and they run through #4474's
-   loop with no change to the loop. Pooling and layer are part of the
-   encoder contract and are chosen on a validation subset of the
-   training queries, never on the held-out set.
-2. **Tuned modes come after, in this order:** LoRA on an fp16 base,
-   QLoRA (NF4), then full fine-tuning on Colab as the check on both.
-   LoRA and QLoRA fit the 6 GB local GPU with room to spare; full
-   fine-tuning with AdamW does not (about 8–9 GB of weights, gradients
-   and optimizer state before activations).
-3. **The first tuned slice adapts the query side only.** Candidate
-   folders keep their frozen-Qwen vectors from a table. Encoding every
-   candidate through the adapter at every step costs about 17× the
-   tokens on a realistic candidate count, and is left to Colab once the
-   query-only result justifies it.
-4. **Teacher, split and run record from #4474 carry over unchanged.**
-   The run record gains the encoder, adapter, quantization and hardware
-   fields listed below.
+1. **Qwen enters first as a frozen encoder.** Its vectors are a
+   `frozen_vector/2` table like MiniLM's and run through #4474's loop
+   as extended by #4478 step A (the lowered gather and cosine). Pooling
+   defaults to #4478's `last_token`; mean pooling, layer and centering
+   are ablated on the validation set, never on held-out.
+2. **Tuned modes come after: LoRA on an fp16 base, then QLoRA, then a
+   full fine-tune as the check.** This puts LoRA before QLoRA, which
+   departs from #4478's step D (QLoRA only). At 0.5 B parameters QLoRA
+   saves memory at inference, not usefully in training (about 0.5 GB of
+   weights out of a 1.1–1.9 GB step). LoRA-fp16 against QLoRA on the
+   same machine isolates what NF4 costs. Full AdamW fine-tuning
+   (about 8.6 GB of state) does not fit the 6 GB local GPU and goes to
+   Colab. A local alternative for the rank question is LoRA at rank 64
+   on all seven projections.
+3. **The first tuned slice adapts the query side only**, declared in the
+   spec as `roles([query])`. Candidate folders keep frozen-Qwen vectors.
+   Two cheap candidate-side variants come next; the full shared tower
+   is gated on them.
+4. **Teacher, held-out split and readback rules from #4474 carry over
+   unchanged.** The run record gains the fields listed below.
 5. **No new placement syntax.** Local versus Colab is which machine runs
    the runner; the device is the existing `--device` runner option.
 
-All memory and time figures below are **estimates from arithmetic, to be
+All memory and time figures are **estimates from arithmetic, to be
 replaced by measurements.** The model's shape is taken from its
 published configuration and must be checked against the pinned
 checkpoint's `config.json` before any number here is used.
@@ -57,10 +73,10 @@ Read for this note:
 - #4474: the loop is JAX (`jax.lax.scan` over `--report-every` steps),
   plain SGD first, `batch(sample(train_query, size(8),
   with_replacement))`, teacher `log_softmax(−d/τ)` over int32 distances,
-  a disjoint `heldout_query/1` set, a run record, and "no new placement
-  syntax": device and dtype are runner options written to the record.
-  Adam is named as a later optimizer term. Resume is excluded from the
-  first slice.
+  a disjoint `heldout_query/1` set evaluated at `eval_at` step counts,
+  a run record, and "no new placement syntax": device and dtype are
+  runner options written to the record. Adam is named as a later
+  optimizer term. Resume is excluded from the first slice.
 - #4478: `encoder/2`, `weights/2`, `arch/2`, `frozen_vector/2`,
   `neighbors/2`, `tokenizer/2`, `frozen_tokens/2`, `tune/2`,
   `quantize/2`; step D is "`encoder/2` with `pooling(last_token)`,
@@ -73,12 +89,17 @@ Read for this note:
   gpu|cpu` and nothing else about placement. The PyTorch demo on `main`
   (`examples/declarative_model_demo/run_demo.py`, from #4452) takes no
   device option and runs one SGD step.
-- `docs/proposals/GPU_TREE_DISTANCE_COST_MODEL.md` records the local
-  machine as a GTX 1660 SUPER (i7-10700KF, WSL).
+- `GPU_TREE_DISTANCE_COST_MODEL.md` records the local machine as a GTX
+  1660 SUPER (i7-10700KF, WSL), and that the GPU also drives the
+  desktop.
 - `WAM_CIRCUIT_ENCODER_PROPOSAL.md` already plans a frozen
   Qwen2.5-Coder-0.5B probe on the Colab/Kaggle free tier (T4, 16 GB),
-  the last-token versus mean pooling ablation, and "code lives in the
-  repository, not the notebook".
+  the last-token versus mean pooling ablation, KerasHub on JAX as one
+  way to run Qwen, and "code lives in the repository, not the notebook".
+- bitsandbytes 0.51.0 source (`autograd/_functions.py`, `MatMul4Bit`):
+  the forward saves only the packed 4-bit weight, and the backward
+  dequantizes it again. No dequantized copy is kept for the backward
+  pass.
 
 Assumed, not checked here:
 
@@ -87,16 +108,21 @@ Assumed, not checked here:
   (SwiGLU), vocabulary 151,936, input and output embeddings tied, about
   0.49 B parameters.
 - **GPU figures** are vendor peak numbers: GTX 1660 SUPER about 5 TFLOPS
-  fp32 and 10 TFLOPS fp16 (Turing TU116, no tensor cores); T4 about 8
-  TFLOPS fp32 and 65 TFLOPS fp16 on tensor cores, 70 W; L4 about 121
-  TFLOPS dense fp16/bf16; A100 about 312 TFLOPS bf16.
+  fp32 and nominally 10 TFLOPS fp16 (Turing TU116, no tensor cores;
+  whether fp16 matrix multiplies actually run faster than fp32 on it is
+  unmeasured); T4 about 8 TFLOPS fp32 and 65 TFLOPS fp16 on tensor
+  cores, 70 W; L4 about 121 TFLOPS dense fp16/bf16; A100 about 312
+  TFLOPS bf16.
 - **Colab tiers**: free tier gives a T4 with 16 GB when available, with
   session limits; paid tiers add L4 (24 GB) and A100 (40 GB). Check the
   current offering before planning a run; it changes.
 - **Library support**: bitsandbytes NF4 kernels on compute capability
-  7.5 (both the 1660 SUPER and the T4), and a PyTorch
-  memory-efficient attention kernel on 7.5. Both to be confirmed on the
+  7.5 (both the 1660 SUPER and the T4); PyTorch running bf16 on 7.5 by
+  emulation, slowly, usable only as a reference. To be confirmed on the
   actual machines.
+- **Frameworks**: to our knowledge `transformers` has no Flax
+  implementation of the Qwen2 architecture, so a JAX encoder means
+  KerasHub on JAX or a hand port.
 
 ## How Qwen plugs in
 
@@ -108,10 +134,11 @@ choice is declared in `encoder/2` and covered by `dm_spec_hash/2`, as
 #4478 requires:
 
 ```prolog
-% Sketch. Values are the proposed starting point, not settled.
-encoder(qwen, [dim(896), layer(last), pooling(mean),
-               normalize(center_then_l2), max_tokens(64),
-               truncate(right), padding(right),
+% Sketch. pooling(last_token) is #4478's step D default; the rest are
+% proposed starting points, not settled.
+encoder(qwen, [dim(896), layer(last), final_norm(true),
+               pooling(last_token), eos(append), padding(right),
+               normalize(center_then_l2), max_tokens(64), truncate(right),
                prefix(query, ''), prefix(document, '')]).
 weights(qwen, checkpoint(hf('Qwen/Qwen2.5-Coder-0.5B'),
                          [revision(Commit), sha256(Hash)])).
@@ -119,34 +146,40 @@ tokenizer(qwen_bpe, checkpoint(hf('Qwen/Qwen2.5-Coder-0.5B'),
                                [revision(Commit), sha256(Hash)])).
 ```
 
-`layer/1`, `padding/1` and `center_then_l2` are new contract options,
-not new predicates. What they mean:
+What the options mean:
 
-- **Pooling.** `mean` over non-padding tokens, or `last_token`. In a
-  causal model the early tokens have not seen the rest of the text, so
-  mean pooling mixes partial views; the last token has seen everything
-  but also carries its prediction of the next token. #4478 sketched
-  `last_token`; the WAM encoder proposal plans the same ablation. Both
-  come from one forward pass, so the frozen table step computes both
-  and keeps both tables.
-- **Layer.** The last hidden layer, or a middle one. The WAM encoder
-  proposal notes middle layers are often better features. Storing two
-  or three layers' pooled vectors costs one forward pass.
-- **`last_token` needs the padding side.** With right padding the last
-  real token is at `length − 1`, not at the last position. Whether an
-  end-of-text token is appended is part of the contract; whether the
-  tokenizer adds one by default is to be checked, not assumed.
+- **Pooling.** `last_token` (the declared default) or `mean` over
+  non-padding tokens. In a causal model the early tokens have not seen
+  the rest of the text, so mean pooling mixes partial views; the last
+  token has seen everything but also carries its prediction of the next
+  token. Untuned, mean pooling often does better; once tuned, last-token
+  with an appended end-of-text token often does. So the choice is made
+  separately for frozen and tuned runs, or both are carried. A
+  position-weighted mean is a third candidate. Pooling, centering and
+  normalization run in fp32 whatever the model's dtype.
+- **Layer and final norm.** `layer(last)` or a middle layer; the WAM
+  encoder proposal notes middle layers are often better features. The
+  library's per-layer hidden states are taken **before** the final
+  RMSNorm, while its last hidden state is **after** it, so
+  `final_norm/1` says which is meant.
+- **`last_token` needs the padding side and the end-of-text rule.**
+  With right padding the last real token is at `length − 1`. Whether the
+  tokenizer appends an end-of-text token by default is to be checked;
+  `eos(append)` makes it explicit.
 - **Centering.** Hidden states of decoder language models are often
   anisotropic: cosines between unrelated texts are high and close
   together. `clip_log(cos)` and `attend(V, Keys, 0.1, Ws)` both assume
   cosines spread out. `center_then_l2` subtracts a mean vector computed
-  **on training texts only**, stored with a hash in the table manifest,
-  then normalizes. Whether it is needed is a measurement: the spread of
-  frozen-Qwen cosines on real titles, compared with MiniLM's.
-- **Prompt template.** A prefix such as an instruction before the text
-  is a known way to make a decoder's last token summarize. It goes in
-  `prefix/2`, so it is a contract change like e5's `query: `. Not in the
-  first slice.
+  on training texts only, stored with a hash in the table manifest, then
+  normalizes. The proposal is one mean per role (query, document). The
+  means stay fixed at the base model's values during tuning. Whether
+  centering is needed is a measurement: the spread of frozen-Qwen
+  cosines on real titles, against MiniLM's.
+- **Prompt template.** e5 and nomic get their trained prefixes. Without
+  any template, frozen Qwen is handicapped. One fixed template, such as
+  an instruction before the text that asks for a summary in the last
+  token, is a candidate in the ablation. It goes in `prefix/2`, so it is
+  a contract change like e5's `query: `.
 - **No language-model head.** The encoder loads the base model without
   the output projection. The `[tokens, 151936]` logits are never
   computed; at 64 tokens they alone would be about 39 MB per sequence in
@@ -157,36 +190,61 @@ not new predicates. What they mean:
 | Mode | `tune/2` / `quantize/2` | Where the encoder runs | Trainable |
 | --- | --- | --- | --- |
 | Frozen | `tune(qwen, frozen)` | Offline, once: a `frozen_vector/2` table | Only the student above it |
-| LoRA | `tune(qwen, lora([...]))` | In the training step | Adapters plus the student |
+| LoRA | `tune(qwen, lora([..., roles([query])]))` | In the training step | Adapters plus the student |
 | QLoRA | as LoRA, plus `quantize(qwen, nf4)` | In the training step | Adapters plus the student |
 | Full | `tune(qwen, full)` | In the training step | Every encoder weight plus the student |
 
-All four keep the student rule above the encoder the same: the
-two-strength step A rule, or whichever step B / slot-layer form was
-chosen for MiniLM. Only the source of `q_vec` (and, for the shared-tower
-variant, `title_vec`) changes.
+The student rule above the encoder stays the same in all four: the
+two-strength step A rule, or whichever step B or slot-layer form was
+chosen for MiniLM. Only the source of `q_vec` (and, for the shared
+tower, `title_vec`) changes.
 
-### Query side only, or both sides
+`tune(qwen, full)` must say whether the tied token embedding
+(136.1 M values) trains. Training it adds a dense gradient and AdamW
+state over the whole vocabulary, about 2.2 GB, for tokens that mostly
+never occur. **Proposed: frozen embedding**, written as
+`full([freeze([embed_tokens])])`. This is open question 9.
 
-When the encoder trains, a candidate folder's vector depends on the
-adapter too. Three ways to handle that:
+### Query side only, and the candidate side
 
-| Variant | Candidate vectors | Cost per step | Exact? |
+The roles are declared, not a runner choice, because they change the
+fitted values (#4474's rule):
+
+```prolog
+tune(qwen, lora([rank(8), alpha(16), dropout(0.0),
+                 targets([q_proj, v_proj]), roles([query])])).
+frozen_vector(title_vec, encode(qwen, document, folder_title)).
+```
+
+`encode(qwen, ...)` in `frozen_vector/2` means the **base** weights
+under the declared `quantize/2`. Under QLoRA, the candidate table, the
+centering vectors and any slot centroids therefore come from NF4 Qwen,
+and the table manifest gains a quantization field. LoRA-fp16 and QLoRA
+use different candidate tables.
+
+Ways to handle the candidate side when the encoder trains:
+
+| Variant | Candidate vectors | Extra cost per step | Exact? |
 | --- | --- | --- | --- |
-| **Query side only** (proposed first) | frozen-Qwen table, never updated | `B` query texts | Yes: the folder table is fixed data |
-| Shared tower, re-encoded | encoded through the adapter every step | `B` queries plus every distinct candidate in the batch | Yes |
-| Shared tower, cached | table re-encoded every `R` steps | between the two | No: stale between refreshes |
+| **Query side only** (first) | frozen table | none | Yes |
+| Query side plus #4478 step B on candidates | frozen table plus learned `node_vec` | a table lookup | Yes |
+| Shared tower, stop-gradient candidates | adapter applied, no gradient | a no-grad forward over distinct candidates | Yes, no staleness |
+| Shared tower, full gradient | adapter applied, with gradient | forward and backward over distinct candidates | Yes |
+| Shared tower, cached | re-encoded every `R` steps | amortized | No: stale between refreshes |
 
-- Query-side-only is an asymmetric dual encoder. The two sides share the
-  base weights; only the query side has the adapter. At step 0 it
-  equals frozen Qwen (see the checks).
-- If the cached variant is ever used, the refresh must be tied to the
-  step count, not to `--report-every`, or #4474's rule that reporting
-  does not change training breaks.
+- Query-side-only can fail for reasons that have nothing to do with
+  Qwen: raw frozen vectors of 16-token folder titles may not separate
+  the folders. The two cheap variants address that first. **The full
+  shared tower is gated** on either query side plus `node_vec` beating
+  frozen, or a frozen-table check showing the candidates are not
+  separable.
+- The distinct candidates per step are at most `min(B · K, folders)`.
+  The cost figures below use the worst case, all distinct.
+- A cached tower's refresh must be tied to the step count, not to
+  `--report-every`, or #4474's reporting rule breaks.
 - The tuned modes need the query texts' token IDs resident: an int32
-  `[Q, 64]` table plus lengths, declared through #4478's
-  `frozen_tokens/2` with the Qwen tokenizer. The `[Q, D]` query-vector
-  table is no longer an input in those modes.
+  `[Q, 64]` table plus lengths, through #4478's `frozen_tokens/2` with
+  the Qwen tokenizer.
 
 ### Relation to options 1, 2 and 3
 
@@ -196,58 +254,77 @@ per-node vectors mixed over the top-k), **option 3** is step C (own
 tokenizer and learned token table). Qwen touches each:
 
 - **Option 1.** Frozen Qwen is one more encoder in the sweep, at
-  dimension 896. It needs no new predicate beyond the contract options
-  above.
-- **Option 2 and the slot layer.** Both take frozen vectors and work at
-  any dimension. With Qwen, `node_vec`, `attn_key` and `attn_val` are
-  `[_, 896]`. The slot centroids come from clustering the frozen-Qwen
-  (centered, unit-length) vectors and are rescaled to unit length as
-  #4478 already requires. In a tuned mode the query vector moves while
-  the slot keys start at frozen centroids; since the adapter starts at
-  zero (below), step 0 is still the frozen configuration and the keys
-  and adapter then train together. Slot selection stays on the device,
-  as #4478 decided.
+  dimension 896, with the contract options above.
+- **Option 2 and the slot layer.** Both take frozen vectors at any
+  dimension. With Qwen, `node_vec`, `attn_key` and `attn_val` are
+  `[_, 896]`. Slot centroids come from clustering frozen-Qwen
+  (centered, unit-length) vectors, rescaled to unit length as #4478
+  requires. LoRA's second matrix starts at zero, so step 0 is the
+  frozen configuration.
+  - **Risk.** #4478 argues that everything stays in the encoder's frame
+    because keys, values and candidates all come from frozen vectors.
+    Once the query adapter moves the query vectors while the candidate
+    table stays frozen, that argument no longer holds. The keys and
+    values train, but the folder vectors do not. Watch the cosine
+    between a query's tuned and frozen vectors during training.
+  - The tuned runner must reproduce `param_top_k/5` (ties by slot), the
+    `unit_rows` projection and the `student_term/4` Gram penalty
+    exactly (see the checks).
 - **Option 3.** Qwen's byte-level BPE tokenizer is a candidate
-  `tokenizer/2` for step C: it is trained on code and splits URLs and
+  `tokenizer/2` for step C. It is trained on code and splits URLs and
   identifiers more usefully than WordPiece. Initializing `tok_emb` from
-  Qwen's `embed_tokens` is #4478's `from(weights(qwen), TensorName)`, but
-  the full table is 151,936 × 896 = 136 M values, against 11.7 M for
-  MiniLM's 30,522 × 384. A useful restriction is an axis of the token
-  IDs that occur in the corpus, which may need a new `axis/2` form (an
-  observed-token axis); this is flagged, not designed here. Step C in
-  #4478 is a bag of token vectors; stacking transformer layers on it
-  (the nano-GPT direction) is #4478's later `arch/2` with
-  `weights(_, init(...))`, and is out of scope here.
+  Qwen's `embed_tokens` is #4478's `from(weights(qwen), TensorName)`,
+  but the full table is 151,936 × 896 = 136 M values, against 11.7 M
+  for MiniLM's 30,522 × 384. Restricting it to the token IDs that occur
+  in the corpus may need a new `axis/2` form; flagged, not designed
+  here. Step C in #4478 is a bag of token vectors. Stacking transformer
+  layers on it (the nano-GPT direction) is #4478's later `arch/2` with
+  `weights(_, init(...))`, out of scope here.
 
 ## What runs where
 
 | Work | Local GTX 1660 SUPER, 6 GB | Colab |
 | --- | --- | --- |
-| Export tables, integer teacher distances, SWI checks | **Yes** | Not needed; SWI is not on Colab's image by default |
-| Frozen encode of all texts (pooling and layer ablation) | **Yes** | Optional, faster |
+| Export tables, integer teacher distances, sampler export, SWI checks | **Yes** | Not needed; SWI is not on Colab's image by default |
+| Frozen encode (pooling, layer, template ablation) | **Yes** | Optional, faster |
 | #4474 loop on frozen-Qwen tables | **Yes** | Optional |
-| LoRA, QLoRA, query side only | **Yes** | Rerun on Colab hardware for like-for-like comparison with full |
-| Shared tower, re-encoded, realistic `K` | Only with checkpointing, slow | **T4 or better** |
+| LoRA (fp16 or fp32 base), QLoRA, query side only | **Yes** | Rerun beside the full fine-tune, same machine |
+| LoRA rank 64, all seven projections | **Yes** | Optional |
+| Shared tower with full gradient, realistic `K` | Only with checkpointing, slow | **T4 or better** |
 | Full fine-tune (AdamW) | **No**: does not fit | **T4 (fp16 mixed) or L4/A100 (bf16)** |
 
 Reasons:
 
-- **Memory decides the full fine-tune.** See the table below.
+- **Memory decides the full fine-tune.** See the tables below.
+- **Local budget.** The card also drives the desktop, so plan on about
+  4.5–5 GB usable, not 6. Under WSL the driver can spill into shared
+  system memory instead of failing with out-of-memory, which hides an
+  overrun as a slowdown: check peak use against dedicated memory, with
+  the system-memory fallback disabled. If JAX and PyTorch share the
+  card, run them in separate processes, or set
+  `XLA_PYTHON_CLIENT_PREALLOCATE=false`, since JAX otherwise
+  preallocates most of the memory.
 - **Dtype.** The 1660 SUPER and the T4 are both Turing (compute
-  capability 7.5): fp16 is fast, bf16 is not supported in hardware. The
-  free Colab tier therefore does **not** remove the dtype limitation;
-  only L4 or A100 runs bf16. The checkpoint is published in bf16.
-  Running it in fp16 risks overflow in activations; this must be
-  measured (inf/NaN count and the cosine between fp16 and fp32 pooled
-  vectors on a sample of real texts). If fp16 fails, the frozen and
-  LoRA modes fall back to fp32 locally (2 GB of weights, still fits, at
-  about half the fp16 speed).
+  capability 7.5): neither supports bf16 in hardware, so the free Colab
+  tier does **not** remove the dtype limit; only L4 or A100 runs bf16.
+  The checkpoint is published in bf16.
+  - The 16-series cards have reported fp16 NaN problems unrelated to any
+    one model (other projects disable half precision or add an AMP check
+    on them). So the fp16 check runs a **control first: MiniLM in fp16
+    against fp32 on the 1660**. A failure there is the card or driver,
+    not Qwen.
+  - Without tensor cores, fp16 on the 1660 may not be faster than fp32;
+    the time table gives the fp16 cells as a range up to the fp32
+    figure.
+  - QLoRA is exposed through its compute dtype, which must be fp16 or
+    fp32 on Turing. Published recipes often set bf16.
+  - **Default:** fp16 if the health check (below) passes, fp32 locally
+    if it does not. The Colab reference uses the same dtype as the local
+    LoRA run unless the full fine-tune needs bf16 to fit or converge.
 - **SWI stays local.** The Colab run consumes exported tables (token
-  IDs, frozen candidate vectors, integer teacher distances, the
-  sampled-row trace) and returns adapter tensors, per-step losses and a
-  run record. SWI checks them on return. This keeps Colab free of a
-  Prolog install and keeps the private data question (open question 5)
-  to the tables that are uploaded.
+  IDs, frozen candidate vectors, integer teacher distances, the sampler
+  export) and returns adapter tensors, per-step losses and a run record.
+  SWI checks them on return.
 
 ### Placement: no new syntax
 
@@ -265,7 +342,8 @@ written to the run record, not declared.
 biases; MLP 13.07 M = 3 × 896 × 4,864). Embedding 151,936 × 896 =
 **136.1 M**. Total **494.0 M**. Query text `L = 64` tokens, folder
 title 16 tokens, batch `B = 8` queries per step (#4474's sketch). GB is
-10⁹ bytes.
+10⁹ bytes; the 6 GB card is 6 GiB = 6.44 GB, and a T4 has about 15 GiB
+usable.
 
 **Weights.**
 
@@ -274,6 +352,7 @@ title 16 tokens, batch `B = 8` queries per step (#4474's sketch). GB is
 | fp32 | 494.0 M × 4 B | 1.98 GB |
 | fp16 | 494.0 M × 2 B | 0.99 GB |
 | NF4, double quantization, embedding kept fp16 | 357.9 M × 0.5 B + about 6 MB of constants + 136.1 M × 2 B | **0.46 GB** |
+| NF4, embedding cast to fp32 (PEFT's k-bit preparation does this) | 0.19 + 136.1 M × 4 B | **0.73 GB** |
 
 **Adapters.** LoRA rank `r` on a `d_in × d_out` layer adds `r(d_in +
 d_out)` values.
@@ -282,166 +361,216 @@ d_out)` values.
 | --- | --- | --- | --- |
 | `q_proj`, `v_proj`, r = 8 (#4478's sketch) | 8 × (1,792 + 1,024) = 22,528 | 0.54 M | 9 MB |
 | all seven projections, r = 16 | 16 × (1,792 + 2 × 1,024 + 1,792 + 3 × 5,760) = 366,592 | 8.80 M | 141 MB |
+| all seven projections, r = 64 | 4 × 366,592 = 1,466,368 | 35.2 M | 0.56 GB |
 
-**Full fine-tune.** AdamW with an fp32 master copy and mixed-precision
-compute: 4 (master) + 2 (fp16 working copy) + 4 (gradient) + 8 (m, v)
-= 18 B per parameter, so 494.0 M × 18 B = **8.9 GB**; pure fp32 AdamW is
-16 B, **7.9 GB**. For comparison, #4474's plain SGD in fp32 is 8 B,
-3.95 GB, but SGD is not the reference optimizer for fine-tuning a
-transformer, so it is not the full-tune check.
+**Full fine-tune.** AdamW with fp32 master weights, gradients and m, v
+is 16 B per parameter; autocast adds an fp16 copy of the **linear**
+weights only (2 B × 357.9 M). With the embedding trained: 16 × 494.0 M
++ 2 × 357.9 M = **8.6 GB**. With the embedding frozen (proposed):
+16 × 357.9 M + 2 × 357.9 M + the frozen embedding in fp32
+(0.54 GB) = **7.0 GB**. Neither fits locally. #4474's plain SGD in fp32
+would be 8 B per parameter, about 4 GB, but SGD is not the reference
+optimizer for fine-tuning a transformer, so it is not the check.
 
-**Activations, training.** Saved per token per layer with a
-memory-efficient attention kernel and no dropout (attention scores not
-stored): five hidden-size tensors (two norm inputs, two norm outputs,
-attention output) 5 × 896, q/k/v 896 + 128 + 128, and four MLP tensors
-(gate, up, activation, product) 4 × 4,864: **25,088 values**. In fp16
-that is 50 KB per layer, **1.2 MB per token** over 24 layers (2.4 MB in
-fp32). Frameworks save a little more; budget 1.5 MB. LoRA and QLoRA
-store about the same: the base is frozen but the backward pass still
-has to go through every layer to reach the adapters below. With
-per-layer gradient checkpointing only layer inputs are kept, 896 × 2 B
-× 24 = 43 KB per token, plus one layer recomputed at a time, at the
-price of one extra forward pass.
+**Activations, training.** Saved per token per layer with no dropout:
+five hidden-size tensors (two norm inputs, two norm outputs, attention
+output) 5 × 896, q/k/v 896 + 128 + 128, and four MLP tensors (gate, up,
+activation, product) 4 × 4,864: **25,088 values**, 50 KB per layer in
+fp16, **1.2 MB per token** over 24 layers (2.4 MB in fp32). Frameworks
+save a little more; budget 1.5 MB (3 MB in fp32). At 64 tokens the
+attention scores are small (14 × 64 × 64 per sequence per layer), so
+this does not depend on a memory-efficient attention kernel. LoRA and
+QLoRA store about the same: the base is frozen, but the backward pass
+still goes through every layer to reach the adapters below. QLoRA keeps
+no dequantized weights between forward and backward (bitsandbytes
+dequantizes again in the backward pass); only one layer's weight is
+dequantized at a time, under 10 MB. With per-layer gradient
+checkpointing only layer inputs are kept, 896 × 2 B × 24 = 43 KB per
+token, plus one layer recomputed at a time, for one extra forward pass.
 
 Tokens per step:
 
-- query side only: 8 × 64 = **512 tokens** → 0.6–0.8 GB;
+- query side only: 8 × 64 = **512 tokens** → 0.6–0.8 GB (fp16);
 - shared tower on the 15-folder demo: 512 + 15 × 16 = 752 tokens;
-- shared tower at an illustrative `K = 64` candidates, all distinct:
-  512 + 512 × 16 = **8,704 tokens** → 10–13 GB without checkpointing,
-  about 0.4 GB + 0.4 GB with it.
+- shared tower at an illustrative `K = 64`, all candidates distinct
+  (worst case): 512 + 512 × 16 = **8,704 tokens** → 10–13 GB without
+  checkpointing, about 0.4 + 0.4 GB with it.
 
-**Totals, query side only, `B = 8`, `L = 64`, fp16 compute.** The CUDA
-context and allocator reserve are taken as 0.5–0.8 GB, leaving about
-5.2 GB usable on the 6 GB card (less if it also drives a display).
+**Frozen encode.** At 256 texts × 64 tokens per batch, transient
+activations are about 0.4 GB in fp16. Asking the library for every
+layer's hidden states adds 25 × 16,384 × 896 values, 0.73 GB in fp16 and
+1.47 GB in fp32. For the layer ablation, hook only the two or three
+chosen layers, or use 64 texts per batch in fp32.
 
-| Mode | Weights | Trainable state | Activations | Total | 1660 SUPER 6 GB | T4 16 GB |
+**Totals, query side only, `B = 8`, `L = 64`.** Local budget 4.5–5 GB.
+
+| Mode | Weights | Trainable state | Activations | Total | 1660 SUPER | T4 |
 | --- | --- | --- | --- | --- | --- | --- |
-| Frozen encode (fp16, 256 texts per batch) | 0.99 | 0 | about 0.4 (transient, one layer) | **≈ 1.4 GB** | fits | fits |
-| Frozen encode (fp32) | 1.98 | 0 | about 0.8 | **≈ 2.8 GB** | fits | fits |
+| Frozen encode, fp16, chosen layers hooked | 0.99 | 0 | ≈ 0.4 | **≈ 1.4 GB** | fits | fits |
+| Frozen encode, fp32, chosen layers hooked | 1.98 | 0 | ≈ 0.8 | **≈ 2.8 GB** | fits | fits |
 | LoRA, fp16 base | 0.99 | 0.01–0.14 | 0.6–0.8 | **≈ 1.6–1.9 GB** | fits | fits |
-| QLoRA, NF4 | 0.46 | 0.01–0.14 | 0.6–0.8 | **≈ 1.1–1.4 GB** | fits | fits |
-| Full, AdamW mixed | (in state) | 7.9–8.9 | 0.6–0.8 | **≈ 8.5–9.7 GB** | **no** | fits |
-| Full, shared tower, `K = 64`, checkpointed | (in state) | 7.9–8.9 | ≈ 0.8 | **≈ 8.7–9.7 GB** | no | fits |
+| LoRA, fp32 base | 1.98 | 0.01–0.14 | 1.2–1.5 | **≈ 3.2–3.6 GB** | fits | fits |
+| LoRA, fp16 base, r = 64, seven projections | 0.99 | 0.56 | 0.6–0.8 | **≈ 2.2–2.4 GB** | fits | fits |
+| QLoRA, NF4 | 0.46–0.73 | 0.01–0.14 | 0.6–0.8 | **≈ 1.1–1.7 GB** | fits | fits |
+| Full, AdamW, embedding frozen | (in state) | 7.0 | 0.6–0.8 | **≈ 7.6–7.8 GB** | **no** | fits |
+| Full, AdamW, embedding trained | (in state) | 8.6 | 0.6–0.8 | **≈ 9.2–9.4 GB** | **no** | fits |
+| Full, shared tower, `K = 64`, checkpointed | (in state) | 7.0–8.6 | ≈ 0.8 | **≈ 7.8–9.4 GB** | no | fits |
 
-At 0.5 B parameters, **QLoRA is not needed for memory**: LoRA on an
-fp16 base already fits locally. QLoRA is kept because #4478 chose it for
-step D and because LoRA-fp16 versus QLoRA on the same machine isolates
-what NF4 costs in held-out KL. That comparison matters for a later,
-larger model where QLoRA would be required.
+At this size QLoRA saves memory at inference, not usefully in training:
+its step is 1.1–1.7 GB against 1.6–1.9 GB for LoRA-fp16, both well
+inside the local budget. It is kept because #4478 chose it for step D
+and because a later, larger model would need it.
 
 ## Time estimates
 
 **Assumptions.** Forward pass `2P` = 0.72 GFLOP per token; training with
 weight gradients `6P` = 2.15 GFLOP per token; LoRA/QLoRA (activation
-gradients but no base-weight gradients) `4P` = 1.43 GFLOP per token,
-plus `2P` when checkpointing. Attention at 64 tokens adds under 1 %.
+gradients, no base-weight gradients) `4P` = 1.43 GFLOP per token, plus
+`2P` when checkpointing. Attention at 64 tokens adds under 1 %.
 Sustained throughput at these small batches is **assumed** to be 25 %
-of peak on the 1660 SUPER (2.5 TFLOPS fp16, 1.25 fp32), 20 % on the T4
-(13 TFLOPS fp16), 30 % on the L4 (36) and A100 (94). These utilization
-figures are the weakest numbers in this note; the first measurement
-replaces them.
+of peak: 1.25 TFLOPS fp32 on the 1660 SUPER, and between that and 2.5
+TFLOPS for fp16 since its fp16 speed-up is unmeasured; 20 % on the T4
+(13 TFLOPS fp16); 30 % on the L4 (36) and A100 (94).
+
+**Per-step overhead.** An eager PyTorch step over 24 layers (forward,
+backward, optimizer, Python dispatch) has a fixed cost, **assumed 40–80
+ms**, more with bitsandbytes (which dequantizes every layer's weight in
+the forward and again in the backward). At `B = 8` it dominates on the
+T4 and faster GPUs. Cells marked ≥ are compute-bound lower bounds.
 
 | Workload | FLOPs | 1660 SUPER | T4 | A100 |
 | --- | --- | --- | --- | --- |
-| Frozen encode, 100 k texts × 64 tokens | 6.4 M × 0.72 G = 4.6 PFLOP | ≈ 31 min fp16, ≈ 61 min fp32 | ≈ 6 min | ≈ 1 min |
-| LoRA, query side, 1,000 steps (512 k tokens) | 512 k × 1.43 G = 0.73 PFLOP | ≈ 5 min | ≈ 1 min | seconds |
-| QLoRA, same | same, plus dequantization | ≈ 6–10 min (1.3–2× LoRA, assumed) | ≈ 1–2 min | seconds |
-| Full, query side, 1,000 steps | 512 k × 2.15 G = 1.1 PFLOP, plus the optimizer | does not fit | ≈ 1.5 min compute + ≈ 1 min optimizer | ≈ 0.5 min |
-| LoRA, shared tower, `K = 64`, checkpointed, 1,000 steps | 8.7 M × 2.15 G = 18.7 PFLOP | ≈ 2 h | ≈ 24 min | ≈ 3 min |
+| Frozen encode, 100 k texts × 64 tokens | 6.4 M × 0.72 G = 4.6 PFLOP | ≈ 31–61 min (fp16 to fp32) | ≈ 6 min | ≈ 1 min |
+| LoRA, query side, 1,000 steps (512 k tokens) | 512 k × 1.43 G = 0.73 PFLOP | ≈ 6–11 min (5–10 compute + 0.7–1.3 overhead) | ≈ 1.5–2.5 min | ≈ 1 min (overhead-bound) |
+| QLoRA, same | same, plus fixed dequantization per step | ≥ the LoRA figure; measure | ≥ the LoRA figure | ≈ 1–1.5 min |
+| Full, query side, 1,000 steps | 512 k × 2.15 G = 1.1 PFLOP, plus optimizer | does not fit | ≈ 2.5–3.5 min (1.4 compute + 0.5–0.7 optimizer + 0.7–1.3 overhead) | ≈ 1–2 min |
+| LoRA, shared tower, `K = 64`, checkpointed, 1,000 steps | 8.7 M × 2.15 G = 18.7 PFLOP | ≈ 2–4 h | ≈ 25 min | ≈ 4–5 min |
 
-- **The optimizer step is not free in the full fine-tune.** AdamW reads
-  and writes about 18 B per parameter, so roughly 9–20 GB of memory
-  traffic per step; at the T4's 320 GB/s that is 30–60 ms per step,
-  comparable to the compute at `B = 8`. The A100 (about 1.5 TB/s) cuts
-  it to about 10 ms.
+- **The optimizer step in the full fine-tune** reads parameter,
+  gradient, m and v and writes parameter, m and v: 28 B per parameter,
+  13.8 GB per step for all 494.0 M (10.0 GB with the embedding frozen).
+  At the T4's 320 GB/s that is about 30–43 ms per step; at the A100's
+  1.5 TB/s about 7–9 ms.
 - The 100 k-text figure is a unit, not a dataset size. The size of the
   real bookmark set is not recorded in this repository.
-- Every run here is minutes long except the shared tower at realistic
-  `K`. #4474 has no resume, so a run must finish inside one Colab
-  session; at these sizes it does.
+- Every run is minutes long except the shared tower at realistic `K`.
+  #4474 has no resume, so a run must finish inside one Colab session;
+  at these sizes it does.
 
-## Teacher, split and run record: what carries over
+## Teacher, split and run record
 
-**Unchanged.**
+**Unchanged from #4474.**
 
 - **Teacher.** `softmax(−d/τ)` over the same ordered candidates, with
   `d` the exact integer tree distance and `τ` from `objective/1`. The
   true folder of a query and its candidates are fixed, so the int32
-  `[Q, K]` distance table is fixed data. For a run outside the JAX
-  loop, it is exported once (from SWI or the #4469 kernel, checked
-  against `anc_spec_dist/4` on the super-root mapping from #4474) and
-  used as is. Distances stay integers until divided by `τ`.
-- **Held-out split.** Same `train_query/1` and `heldout_query/1`, same
-  rule: the sampler indexes training rows only. Held-out KL is the
-  declared KL without the L2 term, at the step counts in `eval_at`.
-- **Sampling.** Frozen modes run in #4474's JAX loop, unchanged. The
-  tuned modes need the encoder inside the step, and the LoRA and NF4
-  tooling is PyTorch. Proposed: a PyTorch runner for the tuned modes
-  that **replays the sampled-row sequence from #4474's trace mode**, so
-  every encoder sees the same queries in the same order. This replaces
-  "same seed, same generator" with "same rows", which is the stronger
-  guarantee. The alternative, a JAX port of Qwen with LoRA in JAX, is
-  open question 1. No NF4 path in JAX is assumed.
-- **Readback and invariance.** `--report-every` must still not change
-  the update sequence, and the PyTorch runner gets #4474's check 2.
+  `[Q, K]` distance table is fixed data. For the tuned runner it is
+  exported once (from SWI or the #4469 kernel, checked against
+  `anc_spec_dist/4` with #4474's super-root mapping). Distances stay
+  integers until divided by `τ`.
+- **Held-out split.** Same `train_query/1` and `heldout_query/1`, and
+  the sampler indexes training rows only. Held-out KL is the declared KL
+  without the L2 term, at the `eval_at` step counts.
+- **Readback.** `--report-every` must not change the update sequence;
+  the tuned runner gets #4474's check 2.
 
-**What the run record adds.** #4478 already puts encoder, revision,
-pooling, prefixes, normalization, token limit, quantization and adapter
-rank in the spec, so they reach the record through the spec hash. Listed
-here so the record can be read without re-deriving them:
+**Validation set (new).** Choosing pooling, layer, template, learning
+rates or rank needs data that is neither trained on nor held out.
+Carving it from `train_query/1` after upload would break the row
+indexing the sampler and the trace rely on. So `validation_query/1` is a
+third disjoint set made by the data provider **before** upload. It
+changes `Q` and the row order, so it is part of the fixture hash.
+Selection runs report validation KL at `eval_at`. The final
+configuration is **not** retrained on training plus validation, so its
+trace stays identical. Held-out KL is still reported at every `eval_at`
+as #4474 does, but the win rule names one step count, declared before
+the run.
+
+**Sampling in the tuned runner.** Frozen modes run in #4474's JAX loop.
+The tuned modes need the encoder inside the step, and the LoRA and NF4
+tooling is PyTorch. Proposed: a PyTorch runner that **reads the sampler
+export**, the `[steps, B]` int32 rows #4474's sampler would draw for the
+seed. Those rows depend only on the PRNG, seed, `Q`, `B` and the step
+count, so they need no training run. The export is hashed and uploaded
+as a resident table. Every encoder then sees the same queries in the
+same order. The alternative, a JAX Qwen with LoRA in JAX, is open
+question 3.
+
+**What the run record adds.** Encoder, pooling, quantization and adapter
+settings are in the spec (#4478), so they reach the record through the
+spec hash. Listed so the record can be read without re-deriving them:
 
 | Field | Source | Why |
 | --- | --- | --- |
 | Encoder name, checkpoint revision and sha256, tokenizer revision and sha256 | spec | which weights produced the vectors |
-| Contract: layer, pooling, padding side, end-of-text rule, max tokens, truncation, normalization, centering-vector hash | spec | a different choice is a different encoder |
-| Frozen table manifest hash (per table), or token-table hash | data | the vectors or token IDs actually used |
-| `tune/2`: mode; for LoRA rank, alpha, dropout, targets, which side (query only, shared, cached with `R`) | spec | what was trained |
+| Contract: layer, final norm, pooling, end-of-text rule, padding side, max tokens, truncation, normalization, centering-vector hash per role, template | spec | a different choice is a different encoder |
+| Frozen table manifest hash per table, including its quantization; token-table hash | data | the vectors or token IDs actually used |
+| Truncation fraction per role (texts cut at `max_tokens`) | data | Qwen at 64 tokens against MiniLM at 256 is not the same input |
+| `tune/2`: mode; LoRA rank, alpha, dropout, targets, roles; full: frozen parts | spec | what was trained |
 | `quantize/2`: type, double quantization, block size, compute dtype | spec, runner | NF4 changes scores |
-| Optimizer term (AdamW: learning rates for adapter and student parameters, betas, weight decay) | spec | see open question 3 |
-| Sampled-row trace hash and the run it came from | run | which rows, in which order |
-| Hardware: GPU name, memory, compute capability, driver, CUDA version; host kind (local, WSL, Colab tier) | runner | float results and speed depend on it |
-| Dtype and mixed precision: fp32, fp16 with loss scaling (scaler settings), bf16 | runner | float results |
+| Optimizer term: AdamW learning rates per group, betas, weight decay | spec | what one step means |
+| Sampler export hash, seed, PRNG implementation | run | which rows, in which order |
+| Hardware: GPU name, memory, compute capability, driver, CUDA version; host kind (local, WSL, Colab tier) | runner | float results and speed |
+| Dtype and mixed precision: fp32, fp16 with loss scaling, bf16 | runner | float results |
 | Attention kernel, gradient checkpointing, deterministic-algorithms flag | runner | float results in the last bits |
 | Library versions: torch, transformers, peft, bitsandbytes, jax | runner | as #4474 records the JAX version |
-| Peak device memory, wall time per phase (encode, train, eval), compile/load time | measured | confirms or replaces the estimates above |
+| Peak dedicated device memory, wall time per phase (encode, train, eval), load time | measured | confirms or replaces the estimates |
 
 Fitted adapter and student tensors are written as `fitted/3` with
 #4478's `tensor(File, [shape, dtype, axis_sha256, sha256])` reference.
 
 ## Checks specific to step D
 
-1. **Step 0 equals frozen.** LoRA's second matrix starts at zero, so at
+1. **Runner parity.** The PyTorch runner in frozen mode, with #4474's
+   SGD on the same sampler export, matches the JAX loop's per-step loss
+   and parameters within a stated tolerance for the whole run. The
+   tuned runner is a second implementation of everything above the
+   encoder; this is what makes its results comparable.
+2. **Step 0 equals frozen.** LoRA's second matrix starts at zero, so at
    step 0 the query vectors, scores and loss equal the frozen-Qwen run
-   on the same tables (exact in fp32; within tolerance in fp16). For
-   QLoRA the reference is frozen **NF4** Qwen, not frozen fp16 Qwen.
-2. **SWI replay** after the encoder, as #4478 defines: SWI reads the
+   (exact in fp32; within tolerance in fp16). For QLoRA the reference is
+   frozen **NF4** Qwen.
+3. **Frozen-table parity.** The query vectors the tuned runner computes
+   at step 0 equal the frozen table within tolerance. This catches a
+   pooling, padding, final-norm or centering mismatch between the table
+   builder and the runner.
+4. **Slot layer, if used.** The runner's `param_top_k/5` selections
+   (ties by slot) match SWI as integers on the small fixture, step for
+   step; the `unit_rows` projection and the `student_term/4` Gram
+   penalty match SWI's values.
+5. **SWI replay** after the encoder, as #4478 defines: SWI reads the
    pooled vectors the runner reports for a small fixture and checks
    candidates, scores and loss.
-3. **Frozen-table parity.** The vectors the tuned runner computes at
-   step 0 for the query side equal the frozen table within tolerance.
-   This catches a pooling, padding or centering mismatch between the
-   table builder and the runner.
-4. **CPU baseline.** #4474's check 1 applies to LoRA in fp32 on a tiny
-   fixture. Whether NF4 runs on CPU depends on the bitsandbytes build;
-   if it does not, QLoRA is checked against LoRA-fp32 only through the
-   step-0 check and the held-out comparison.
-5. **fp16 health.** Count inf/NaN in hidden states and pooled vectors
-   over the whole frozen encode; fail the table if any.
-6. **Determinism.** With deterministic algorithms on, two runs with the
-   same trace give identical losses on one device; if a kernel cannot
-   be made deterministic, the tolerance is measured and recorded.
+6. **Gradients reach the adapters under checkpointing.** With a frozen
+   base, a checkpointed segment produces no gradients unless one of its
+   inputs requires a gradient (PEFT's input-gradient hook). Assert that
+   every adapter tensor has a nonzero gradient after step 1.
+7. **fp16 health.** Control first: MiniLM fp16 against fp32 on the same
+   card. Then for Qwen: record the largest absolute hidden value per
+   layer (fp16 overflows at 65,504), require the cosine between fp16 and
+   fp32 pooled vectors to exceed a stated threshold on a sample, and
+   fail the table on any inf or NaN. In tuned runs a non-finite loss or
+   pooled vector sets #4474's sticky error flag; loss scaling protects
+   the gradients only, not the forward values.
+8. **CPU baseline.** #4474's check 1 applies to LoRA in fp32 on a tiny
+   fixture. If NF4 does not run on CPU in the installed bitsandbytes,
+   QLoRA is checked through checks 2 and 3 only.
+9. **Determinism.** With deterministic algorithms on, two runs with the
+   same export give identical losses on one device; where a kernel
+   cannot be made deterministic, the spread is measured and recorded.
 
 ## Comparing against MiniLM and the embedding sweep
 
-**Held fixed across every run in a comparison:** fixture and data hash,
-query order, the train / validation / held-out split, the candidate
-lists, the teacher and `τ`, the objective, the student rule above the
-encoder, batch size, step count, `eval_at` points, the sampled-row
-trace, and the set of seeds.
+**Held fixed across every run in a comparison:** fixture and data hash
+(including the three-way split), candidate lists, teacher and `τ`,
+objective, the student rule above the encoder, optimizer, runner, batch
+size, step count, `eval_at` points, the sampler export, and the seeds.
+Because the tuned modes use AdamW in the PyTorch runner, **frozen Qwen
+and the frozen best sweep encoder are rerun in that runner** too,
+rather than compared across runners.
 
-**Metrics.** The primary metric is **held-out KL** at the declared step
-counts, because it is what training minimizes. Also reported, not used
+**Metrics.** The primary metric is held-out KL at the pre-declared step
+count, because it is what training minimizes. Also reported, not used
 to claim a win: top-1 accuracy (student argmax is the true folder) and
 expected hops under the student distribution, `Σ p · d`. The status
 page warns that KL and expected hops are different objectives; one is
@@ -449,96 +578,122 @@ not evidence for the other.
 
 **Fairness rules.**
 
-- **Choices are made on validation, not held-out.** Pooling, layer,
-  centering, learning rates and LoRA rank are chosen on a validation
-  subset carved from `train_query/1`, with the same number of trials
-  for every encoder. The held-out set is evaluated once per final
-  configuration. Where validation is declared is spec open question 5;
-  until then the carve-out is a fixed, hashed list in the run request.
-- **Separate the encoder from the tuning.** Frozen Qwen is compared with
-  the frozen sweep (this is the encoder comparison). Tuned Qwen is
-  compared with the **same tuning applied to the best sweep encoder**
-  (LoRA on MiniLM is cheap), not only with frozen MiniLM. Otherwise a
-  win could be the tuning, not Qwen.
-- **Same seeds.** At least three run seeds per configuration, the same
-  seeds for every encoder.
+- **Choices are made on validation.** Every encoder gets the same fixed
+  trial budget (for example, the same number of contract and
+  learning-rate settings). Qwen's result is reported with its fixed
+  default contract (`last_token`, last layer, no template) beside the
+  selected one.
+- **Separate the encoder from the tuning.** Frozen Qwen against the
+  frozen sweep is the encoder comparison. Tuned Qwen is compared with
+  the same tuning on the best sweep encoder. "Same tuning" across
+  architectures means the same rank on the attention query and value
+  projections, with trainable parameter counts reported. Otherwise a win
+  could be the tuning, not Qwen.
 - **Same hardware and dtype for the QLoRA-versus-full check.** QLoRA is
-  rerun on the Colab machine that runs the full fine-tune, in the same
-  compute dtype, so the gap is not a T4-versus-1660 or fp16-versus-bf16
-  difference.
-- **Report cost beside quality.** Wall time, peak memory and the
-  encode cost per new query. A 0.5 B encoder costs far more per query
-  than MiniLM at inference time.
+  rerun on the machine that runs the full fine-tune, in the same compute
+  dtype.
+- **Report truncation and cost.** The truncation fraction per encoder,
+  wall time, peak memory, and the encode cost per new query. A 0.5 B
+  encoder costs far more per query than MiniLM at inference.
 
-**What counts as a win.** A Qwen configuration beats the best baseline
-if its held-out KL is lower **on every seed** and the mean gap is
-larger than the larger of the two seed spreads (max − min). Anything
-less is reported as "no difference". For the internal checks:
+**What counts as a win.** Seed-to-seed spread can be tiny when the
+encoder is frozen and only a few strengths train, so a seed-spread rule
+can call noise a win. Proposed instead: a **paired bootstrap over
+held-out queries** of the per-query KL difference, averaged over at
+least three seeds, at the pre-declared step. A win is a 95 % interval
+that excludes zero. For the internal checks:
 
-- QLoRA is adequate if it is within the seed spread of LoRA-fp16
-  (quantization cost) and of the full fine-tune (rank cost);
-- the full fine-tune is only a check. If it beats QLoRA, that says the
-  adapter is too small, and the rank or targets are revisited before
-  any conclusion about Qwen.
+- QLoRA is adequate if its interval against LoRA-fp16 (the quantization
+  cost) includes zero;
+- the rank question is answered by LoRA rank 64 on all seven projections
+  against rank 8, locally on the same card and dtype. The full
+  fine-tune on Colab is the further check. If either beats the small
+  adapter, the rank or targets are revisited before any conclusion
+  about Qwen.
 
 **Data size.** The demo fixture (15 folders, 24 queries) is for
 correctness only. A 0.5 B full fine-tune on 24 queries measures
 memorization. No encoder comparison is meaningful until real data with
-a held-out set of reasonable size is available.
+held-out and validation sets of reasonable size is available.
 
 ## Order of work
 
-After #4474's loop exists and the MiniLM step A and the sweep have run:
+After #4474's loop and #4478's step A exist, and the MiniLM step A and
+the sweep have run:
 
-1. **Frozen Qwen tables, locally.** Encode once with mean and last-token
-   pooling at two or three layers, fp16 and fp32 on a sample. fp16
-   health check. Measure cosine spread with and without centering.
-2. **Frozen Qwen in the sweep.** Pick the contract on validation; run
-   #4474's loop unchanged; add it to the sweep table.
-3. **Step B or the slot layer on Qwen vectors**, only if it was chosen
-   for MiniLM, so the comparison stays like for like.
-4. **The PyTorch runner for tuned modes** on the demo fixture: replayed
-   rows, step-0 check, SWI replay, reporting invariance. Locally.
-5. **LoRA-fp16 and QLoRA, query side only, locally.** The matched LoRA
-   on the best sweep encoder.
-6. **Colab.** Full fine-tune (T4 fp16 mixed, or L4/A100 bf16) and QLoRA
-   rerun on the same machine. The notebook clones the repository at a
-   commit, installs pinned versions, reads uploaded tables and writes
-   the run record and tensors back; no logic lives in the notebook.
-7. **Shared tower on Colab**, only if the query-side result is a win.
+1. **Frozen Qwen tables, locally.** MiniLM fp16 control. Encode once
+   with last-token and mean pooling, two or three hooked layers, with
+   and without one template; fp16 and fp32 on a sample. fp16 health
+   check. Cosine spread with and without centering.
+2. **Frozen Qwen in the sweep.** Pick the contract on validation within
+   the trial budget; run #4474's loop; add it to the sweep table.
+3. **Step B or the slot layer on Qwen vectors**, only if chosen for
+   MiniLM.
+4. **The sampler export and the PyTorch runner** on the demo fixture:
+   runner parity, step-0 and table parity, slot-layer and gradient
+   checks, SWI replay, reporting invariance. Locally.
+5. **Locally:** LoRA-fp16, QLoRA, LoRA rank 64, all query side only;
+   the matched LoRA on the best sweep encoder; frozen baselines rerun in
+   the runner. Then query side plus `node_vec`, and the stop-gradient
+   shared tower.
+6. **Colab.** Full fine-tune and a QLoRA rerun on the same machine. The
+   notebook clones the repository at a commit, installs pinned versions,
+   reads uploaded tables and writes the run record and tensors back; no
+   logic lives in the notebook.
+7. **Shared tower with full gradient on Colab**, only if the gate in
+   [the candidate side](#query-side-only-and-the-candidate-side) is
+   met.
 
 ## Open questions for dot
 
-1. **Framework for the tuned modes.** A PyTorch runner that replays
-   #4474's sampled rows, beside the JAX loop; or a JAX port of Qwen
-   with LoRA in JAX (no QLoRA)? The first keeps NF4 and standard
-   tooling; the second keeps one loop.
-2. **Query side only first?** Is the asymmetric start acceptable, and is
-   the cached shared tower (stale between refreshes) allowed at all?
-3. **Optimizer.** The tuned modes need AdamW. #4474 starts with SGD and
-   names Adam as a later `optimizer/2` term, whose moment buffers join
-   the resident state. Add it before step D, with separate learning
-   rates for adapter and student parameters?
-4. **Validation split.** Accept a hashed carve-out of `train_query/1`
-   in the run request until spec open question 5 settles where splits
-   are declared?
-5. **Private data on Colab.** May the real bookmark tables (token IDs,
-   frozen vectors, distances) be uploaded to Colab and Google Drive? If
-   not, Colab runs are limited to public or synthetic data, and the
-   full fine-tune check moves to a rented or local machine.
-6. **fp16 fallback.** If Qwen overflows in fp16 on Turing, is fp32
-   locally (about half speed) acceptable, with bf16 only on paid Colab?
-7. **Which full fine-tune is the reference:** T4 fp16 mixed (free) or
-   A100 bf16 (paid, matches the checkpoint's dtype)?
-8. **Is the full fine-tune worth running at all?** LoRA-fp16 versus
-   QLoRA already isolates quantization locally. The full fine-tune only
-   tests the rank restriction.
-9. **Centering** as an encoder contract option, applied to every
-   encoder in the sweep or only to Qwen?
-10. **Win threshold.** Three seeds and "every seed plus gap larger than
-    the spread": enough, or a stricter rule?
-11. **Resume.** Runs fit one Colab session at the sizes above. If real
-    data makes them longer, #4474's resume question comes back.
+1. **Private data on Colab (gates all Colab work).** May the real
+   bookmark tables go to Colab and Google Drive? Token IDs are the text
+   in another encoding, and frozen vectors can be partly inverted back
+   to text, so uploading either is close to uploading the bookmarks. If
+   not, Colab runs are limited to public or synthetic data, and the full
+   fine-tune check moves to a rented or local machine (or is replaced by
+   the local rank-64 run). Colab or Kaggle, if allowed?
+2. **Real data size.** How many bookmarks and folders, what `K`, and
+   what token-length distribution? The estimates here use units, not
+   the real set.
+3. **Framework for the tuned modes.** A PyTorch runner reading the
+   sampler export, beside the JAX loop (keeps NF4 and standard tooling;
+   costs a second implementation, guarded by runner parity); or Qwen in
+   JAX (one loop; no QLoRA; KerasHub on JAX, or a hand port of RMSNorm,
+   RoPE, grouped-query attention, SwiGLU and weight loading)?
+4. **Asymmetric start.** Is query-side-only acceptable as the first
+   tuned slice, and is `roles([query])` inside `lora(...)` the right
+   syntax?
+5. **Cached shared tower.** Allowed at all, given it is stale between
+   refreshes, now that the stop-gradient variant has no staleness?
+6. **Where AdamW lives.** Only in the PyTorch runner, or also as an
+   `optimizer/2` term in #4474's JAX loop, so frozen baselines can use
+   it there?
+7. **Baselines under AdamW.** Rerun the frozen baselines in the tuned
+   runner (proposed), or accept cross-runner comparisons once runner
+   parity passes?
+8. **Pooling default.** Keep `last_token` as #4478 declared, with mean
+   ablated, and allow one fixed template?
+9. **Full fine-tune scope.** Does `tune(_, full)` include the token
+   embedding? Proposed: no.
+10. **Validation set.** Accept `validation_query/1` from the data
+    provider ahead of spec open question 5, with no retraining on
+    training plus validation?
+11. **Dtype default.** fp16 if the health check passes, else fp32
+    locally; the Colab reference in the local LoRA's dtype unless bf16
+    is needed. Agreed?
+12. **Is the Colab full fine-tune needed** if LoRA rank 64 locally
+    already answers the rank question?
+13. **Win rule.** The paired bootstrap at one pre-declared step, or a
+    different rule?
+14. **Why the Coder variant?** Bookmark titles and URLs are only partly
+    code. Should a frozen decoder-derived embedding model (for example
+    Qwen3-Embedding-0.6B) join the sweep as a control, to separate
+    "Qwen-family features" from "trained as an embedder"?
+15. **Centering** for every encoder in the sweep, or only for Qwen?
+
+Note, not a question: runs fit one Colab session at the sizes above. If
+real data makes them longer, #4474's resume question comes back.
 
 ## Out of scope
 
@@ -546,5 +701,5 @@ After #4474's loop exists and the MiniLM step A and the sweep have run:
 - The WAM circuit's encoder (distilling Qwen into ModernBERT), which is
   [WAM_CIRCUIT_ENCODER_PROPOSAL.md](WAM_CIRCUIT_ENCODER_PROPOSAL.md).
   This note uses Qwen directly as the filing student's encoder.
-- Newer or larger Qwen models. The memory table is for 0.5 B only.
+- Newer or larger Qwen models. The memory tables are for 0.5 B only.
 - Mixing two encoders in one student.
