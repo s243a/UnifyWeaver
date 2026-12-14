@@ -33,11 +33,11 @@ CELLS = {("fp16", "fp16"): "baseline", ("fp16", "nf4"): "candidate side alone",
          ("nf4", "fp16"): "query side alone", ("nf4", "nf4"): "both (QLoRA's default)"}
 
 
-def load_delta(cfg):
+def load_delta(cfg, fx):
     d = cfg.get("delta", {})
     if d.get("absolute") is not None:
         return float(d["absolute"]), "config delta.absolute"
-    path = Path(d["delta_from"])
+    path = Path(cli.resolve_path(d["delta_from"], cfg, fx))
     return float(json.loads(path.read_text())["delta"]), str(path)
 
 
@@ -45,7 +45,7 @@ def main():
     cfg, fx, out = cli.setup(2, __doc__)
     device = cli.device_of(cfg)
     timer, flag = Timer(), StickyErrorFlag()
-    delta, delta_src = load_delta(cfg)
+    delta, delta_src = load_delta(cfg, fx)
     name = cfg["subject_encoder"]
     enc_cfg = cfg["encoders"][name]
     qcfg = cfg.get("quantization", {})

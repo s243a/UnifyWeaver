@@ -1,0 +1,29 @@
+# Phase 2 on Colab (GPU): the frozen 2 x 2 grid with bitsandbytes NF4.
+# UNTESTED in the repository. Run phase 1 first: delta comes from it.
+phase: 2
+device: gpu
+output_dir: outputs
+data: {kind: synthetic, seed: 7, folders: 200, roots: 4, max_depth: 5, queries: 2000}
+colab: {mount_drive: false, dataset_sha256: null}
+seeds: [7, 8, 9]
+run:
+  tau: 1.0
+  l2: 0.01
+  batch: 8
+  steps: 1000
+  report_every: 100
+  eval_at: [0, 1000]
+  evaluated_step: 1000
+  optimizer: {name: sgd, lr: 0.1}
+dtype: fp16                 # use fp32 if phase 1 chose fp32
+allow_standin: false        # never report a stand-in as NF4
+quantization: {double_quant: true, block_size: 64, compute_dtype: fp16}
+delta: {delta_from: "{output_dir}/{visibility}/phase1/delta.json", absolute: null}
+bootstrap: {resamples: 10000, seed: 0}
+subject_encoder: qwen
+encoders:
+  qwen:
+    source: {kind: checkpoint, path: Qwen/Qwen2.5-Coder-0.5B, revision: main, sha256: null}
+    # Use the contract phase 1 selected (see phase1/delta.json subject_contract).
+    contract: {dim: 896, layer: last, final_norm: true, pooling: last_token, eos: append,
+               padding: right, normalize: center_then_l2, max_tokens: 64}

@@ -122,7 +122,11 @@ def resolve_source(source, texts=(), cache_dir=None):
             local = Path(snapshot_download(path, revision=source["revision"],
                                            allow_patterns=["*.json", "*.safetensors",
                                                            "*.txt", "*.model"]))
-        rec = {"kind": kind, "path": path, "revision": source["revision"]}
+        rec = {"kind": kind, "path": path, "revision": source["revision"],
+               # hub snapshots live in .../snapshots/<commit>; a branch name such
+               # as 'main' is allowed for hands-off runs, the commit is recorded.
+               "resolved_commit": local.name if local.parent.name == "snapshots" else None,
+               "revision_pinned": len(str(source["revision"])) == 40}
     else:
         raise ValueError(f"unknown model source kind {kind!r}")
     weights_hash, tok_hash, weights, toks = _dir_hashes(local)

@@ -1,0 +1,12 @@
+# Versions this harness was tested with on CPU (2026-12-14). On Colab,
+# install these over the preinstalled torch only if the versions differ.
+torch==2.15.0
+transformers==5.27.1
+peft==0.22.0
+bitsandbytes==0.51.0
+safetensors==0.8.0
+tokenizers==0.23.3
+huggingface_hub==2.7.0
+numpy
+pyyaml
+pytest

@@ -122,6 +122,8 @@ def tuned_run(fx, enc, doc_tables, cfg, device, export, seed, lora_cfg, optimize
     check_same_dataset(fx.dataset_ref(), {**{k: t.manifest for k, t in doc_tables.items()},
                                           "teacher": teacher["manifest"]})
     rc = run_config(cfg, optimizer)
+    if enc.dtype == "fp16" and torch.device(device).type == "cuda":
+        rc.loss_scaling = "dynamic"
     cand = {e: doc_tables[e].vectors for e in rc.experts}
     runner = Runner(fx, export, cand, q, rc, device, teacher=teacher)
     return runner, peft_model, spec, tok, trainable_count(peft_model)
@@ -143,8 +145,7 @@ def make_record(*, fx, enc, tables, runner, export, seed, cfg, tune, comparison,
         dtype={"model": dtype, "student": runner.cfg.student_dtype,
                "loss_scaling": runner.loss_scaling_desc(),
                "mixed_precision": "fp16 base, fp32 adapters and pooling" if dtype == "fp16" else dtype},
-        runner_flags=dict({"attention_kernel": getattr(getattr(enc.model, "config", None),
-                                                       "_attn_implementation", None),
+        runner_flags=dict({"attention_kernel": enc.attn_implementation,
                            "gradient_checkpointing": False,
                            "deterministic_algorithms": runner.cfg.deterministic,
                            "report_every": runner.cfg.report_every}, **(runner_flags or {})),

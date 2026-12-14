@@ -152,12 +152,21 @@ def main():
         rep.add("qlora_adapter_order", backend=quant["type"], **_order(qrun, qpm))
 
     if device.type == "cuda":
-        g_run, _, _ = tuned()
+        # #4474 check 1 for LoRA in fp32: same export, same initial adapter
+        # values (copied from the GPU run, so RNG differences between devices
+        # cannot matter), per-step losses within the fp32 tolerance.
+        g_run, g_pm, _ = tuned()
+        init = {n: p.detach().cpu().clone() for n, p in g_pm.named_parameters() if p.requires_grad}
         g_run.run()
-        cpu_cfg = dict(cfg, device="cpu")
         e = harness.build_encoder(name, enc_cfg, fx, "fp32", "cpu")
         t = harness.build_tables(fx, e)
-        c_run, *_ = harness.tuned_run(fx, e, t, cpu_cfg, "cpu", ex, seed, lora_cfg, opt_t)
+        c_run, c_pm, *_ = harness.tuned_run(fx, e, t, dict(cfg, device="cpu"), "cpu", ex, seed,
+                                            lora_cfg, opt_t)
+        import torch
+        with torch.no_grad():
+            for n, p in c_pm.named_parameters():
+                if n in init:
+                    p.copy_(init[n])
         c_run.run()
         diff = float(np.abs(np.array(g_run.losses) - np.array(c_run.losses)).max())
         rep.add("cpu_baseline", diff <= tol32, max_loss_diff=diff, tol=tol32)

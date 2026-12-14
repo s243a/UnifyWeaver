@@ -42,7 +42,7 @@ def main():
     bkw = {"resamples": int(bs.get("resamples", 10000)), "seed": int(bs.get("seed", 0))}
     d = cfg.get("delta", {})
     delta = float(d["absolute"]) if d.get("absolute") is not None else \
-        float(json.loads(Path(d["delta_from"]).read_text())["delta"])
+        float(json.loads(Path(cli.resolve_path(d["delta_from"], cfg, fx)).read_text())["delta"])
     exps = harness.exports(cfg, fx)
     subject, control = cfg["subject_encoder"], cfg.get("control_encoder")
     encs = cfg["encoders"]
@@ -72,6 +72,7 @@ def main():
                                            optimizer=dict(opt, name="adamw"))
         kl[f"frozen_{name}"] = runners
         record_all(f"frozen_{name}", enc, tables, runners, {"mode": "frozen"}, None, timer, base_dtype)
+        enc.release()
 
     def tuned(tag, name, lora, quant=None, table_quant=None, ref=None):
         timer = Timer()
@@ -96,6 +97,11 @@ def main():
                 comparison=dict(comparison, reference_run=ref),
                 runner_flags={"gradient_checkpointing": bool(t.get("gradient_checkpointing", False)),
                               "input_requires_grad_hook": True}, notes=notes))
+            # Evaluations are already in run.evals; free the model before the next run.
+            run.q.model = None
+            if tenc is not enc:
+                tenc.release()
+            enc.release()
         kl[tag] = runners
         results.setdefault("trainable_parameters", {})[tag] = n
         return runners

@@ -1,0 +1,47 @@
+# Phase 1 on Colab (GPU). UNTESTED in the repository: needs hub access.
+#
+# DATA: the default is in-process synthetic data. To use the public
+# subset John supplies, pass --data /content/data/<file>.json; its
+# manifest must say "visibility": "public" or the run is refused.
+# No private bookmark data on Colab.
+phase: 1
+device: gpu
+output_dir: outputs
+data: {kind: synthetic, seed: 7, folders: 200, roots: 4, max_depth: 5, queries: 2000}
+colab:
+  mount_drive: false      # opt-in; a mount lets ANY notebook code (and the agent) read all of Drive
+  dataset_sha256: null    # optional: sha256 of the --data file
+seeds: [7, 8, 9]
+run:
+  tau: 1.0
+  l2: 0.01
+  batch: 8
+  steps: 1000
+  report_every: 100
+  eval_at: [0, 500, 1000]
+  evaluated_step: 1000
+  optimizer: {name: sgd, lr: 0.1}
+dtype: auto
+health: {sample: 256, cos_threshold: 0.999, headroom: 1.0}
+trial_budget: 4
+bootstrap: {resamples: 10000, seed: 0}
+delta: {fraction: 0.02, absolute: null}
+control_encoder: minilm
+subject_encoder: qwen
+encoders:
+  minilm:
+    source: {kind: checkpoint, path: sentence-transformers/all-MiniLM-L6-v2, revision: main,
+             sha256: null}
+    contract: {dim: 384, layer: last, final_norm: false, pooling: mean, eos: none,
+               padding: right, normalize: l2, max_tokens: 256, add_special_tokens: true}
+    variants: [{name: default}]
+  qwen:
+    source: {kind: checkpoint, path: Qwen/Qwen2.5-Coder-0.5B, revision: main, sha256: null}
+    contract: {dim: 896, layer: last, final_norm: true, pooling: last_token, eos: append,
+               padding: right, normalize: center_then_l2, max_tokens: 64}
+    variants:
+      - {name: default}
+      - {name: mean, pooling: mean}
+      - {name: layer12, layer: 12, final_norm: false}
+      - {name: template, template: {query: "Bookmark: {text}\nTopic in one word:",
+                                    document: "Folder: {text}\nTopic in one word:"}}

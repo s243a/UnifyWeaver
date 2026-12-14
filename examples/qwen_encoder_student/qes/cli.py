@@ -34,6 +34,8 @@ def quiet():
     os.environ.setdefault("TRANSFORMERS_VERBOSITY", "error")
     os.environ.setdefault("HF_HUB_DISABLE_PROGRESS_BARS", "1")
     os.environ.setdefault("TOKENIZERS_PARALLELISM", "false")
+    # needed by torch.use_deterministic_algorithms(True) on CUDA (cuBLAS)
+    os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
 
 
 def parse(phase, doc):
@@ -84,6 +86,11 @@ def setup(phase, doc):
     print(f"phase {phase}: dataset visibility={fx.visibility} sha256={fx.fixture_hash()[:12]} "
           f"folders={fx.n_folders} queries={len(fx.query_ids)} device={cfg['device']} out={out}")
     return cfg, fx, Path(out)
+
+
+def resolve_path(template, cfg, fx):
+    """Paths in configs may use {output_dir} and {visibility}."""
+    return template.format(output_dir=cfg.get("output_dir", "outputs"), visibility=fx.visibility)
 
 
 def device_of(cfg):

@@ -39,7 +39,17 @@ class FrozenEncoder:
         hidden = self.model.config.hidden_size
         if hidden != contract.dim:
             raise ValueError(f"contract dim {contract.dim} != model hidden size {hidden}")
+        self.attn_implementation = getattr(self.model.config, "_attn_implementation", None)
         self.centers = {}
+
+    def release(self):
+        """Drop the model (tables, hashes and centers stay) and free device memory."""
+        import gc
+        import torch
+        self.model = None
+        gc.collect()
+        if self.device.type == "cuda":
+            torch.cuda.empty_cache()
 
     # -- tokens and forward ------------------------------------------------
     def tokens(self, texts, role):

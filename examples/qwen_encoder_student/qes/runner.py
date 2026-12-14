@@ -51,7 +51,7 @@ class RunConfig:
     report_every: int = 1
     student_dtype: str = "float64"
     deterministic: bool = True
-    loss_scaling: str = "auto"     # auto: dynamic GradScaler on CUDA fp16, else none
+    loss_scaling: str = "auto"     # "dynamic" (GradScaler, CUDA only) or "auto" = none; tuned_run sets dynamic for an fp16 base on CUDA
 
     def to_dict(self):
         from dataclasses import asdict
@@ -150,9 +150,9 @@ class Runner:
         self.student = Student(cfg.experts, cfg.init, cfg.student_dtype, self.device)
         self.opt = make_optimizer(cfg.optimizer, queries.trainable, self.student.parameters())
         self._validate_schedule()
-        use_scaler = (cfg.loss_scaling == "dynamic" or
-                      (cfg.loss_scaling == "auto" and self.device.type == "cuda"
-                       and any(p.dtype == torch.float16 for p in queries.trainable)))
+        # auto: dynamic loss scaling when an fp16 model is in the step on CUDA
+        # (set by harness.tuned_run); it protects gradients, not forward values.
+        use_scaler = self.device.type == "cuda" and cfg.loss_scaling == "dynamic"
         self.scaler = torch.amp.GradScaler("cuda") if use_scaler else None
         self.losses, self.evals, self.readbacks = [], {}, 0
         self.step = 0

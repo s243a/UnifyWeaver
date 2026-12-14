@@ -112,7 +112,8 @@ def encoder_fields(enc):
     """Encoder name, checkpoint revision and sha256, tokenizer sha256."""
     s = enc.source
     return {"name": enc.name, "source_kind": s["kind"], "path": s.get("path"),
-            "revision": s.get("revision"), "sha256": s["sha256"],
+            "revision": s.get("revision"), "resolved_commit": s.get("resolved_commit"),
+            "revision_pinned": s.get("revision_pinned"), "sha256": s["sha256"],
             "sha256_verified": s["sha256_verified"],
             "tokenizer_revision": s.get("revision"), "tokenizer_sha256": s["tokenizer_sha256"],
             "tokenizer_sha256_verified": s["tokenizer_sha256_verified"]}

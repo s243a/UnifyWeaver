@@ -35,8 +35,12 @@ def health_pair(name, enc_cfg, fx, device, hcfg, flag):
     e16 = harness.build_encoder(name, enc_cfg, fx, "fp16", device)
     e32 = harness.build_encoder(name, enc_cfg, fx, "fp32", device)
     texts = fx.query_texts[: int(hcfg.get("sample", 32))]
-    return fp16_health(e16, e32, texts, cos_threshold=float(hcfg.get("cos_threshold", 0.999)),
-                       headroom=float(hcfg.get("headroom", 1.0)), flag=flag)
+    try:
+        return fp16_health(e16, e32, texts, cos_threshold=float(hcfg.get("cos_threshold", 0.999)),
+                           headroom=float(hcfg.get("headroom", 1.0)), flag=flag)
+    finally:
+        e16.release()
+        e32.release()
 
 
 def main():
@@ -85,6 +89,7 @@ def main():
                 raw, _ = enc.pooled(enc.tokens(fx.query_texts, "query"))
                 spreads[name] = {"uncentered": cosine_spread(raw),
                                  "centered": cosine_spread(raw - enc.centers["query"])}
+            enc.release()
         best = min(per_variant[name], key=lambda k: per_variant[name][k]["validation_kl"])
         chosen[name] = best
         print(f"{name}: validation KL per variant "
