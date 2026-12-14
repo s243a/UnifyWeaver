@@ -336,18 +336,23 @@ the runner refuses anything else.
 
 **Rules for Colab data (dot).**
 
-- **Only the prepared dataset goes in, by explicit path.** A Colab run
-  copies or fetches the prepared dataset file or files by path. It does
-  not mount John's whole Google Drive: the agent running the notebook
-  runs code there, and a full mount exposes all of Drive. Sharing a
-  notebook can also share its saved outputs, so clear outputs before
-  sharing, or do not share it.
+- **By default only the prepared dataset goes in, by explicit path.**
+  A Colab run copies or fetches the prepared dataset file or files by
+  path. Mounting Google Drive is an option John can turn on
+  (`mount_drive`, off by default); John is fine with Colab reading his
+  Drive. With a mount, any code in the notebook, including the agent
+  that drives it, can read all of Drive. Sharing a notebook can also
+  share its saved outputs, so clear outputs before sharing, or do not
+  share it.
 - **Who decides what is public.** A separate agent on John's PC builds
   the dataset and verifies what is actually public, rather than
   trusting old flags. It writes `visibility: public` or `private` into
   the dataset's manifest. The runner only takes a path and refuses a
   dataset on Colab whose manifest does not say `public`. There is no
   heuristic privacy detection in the runner.
+- **Two models from the same code.** One is trained on public data
+  only and can be shared; the other is trained on the full data and
+  stays private.
 - **Public and private runs are separate.** A model that might be
   released is trained on the public subset only, and its folder labels,
   centroids and teacher tables (tree distances) are built from that same
