@@ -192,7 +192,8 @@ python3 examples/declarative_phase_distance_demo/test_resident_jax.py --device c
    of the generated decoder: the same per-component finite, radius and
    half-bin checks in the same order, then the residue lookup, the mod-17
    check and the grid bound. It returns `value(D)` or the generated
-   decoder's exact `refused(Reason)`, with no repair or scalar fallback.
+   decoder's exact `refused(Reason)`, with no repair or integer fallback
+   after refusal.
    A test compares it with the generated scalar decoder row by row.
    A second test sweeps codes 20 float steps either side of the half-bin
    and radius thresholds, in float64 and float32, and requires the same
