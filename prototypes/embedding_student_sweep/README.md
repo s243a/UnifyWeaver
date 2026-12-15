@@ -1074,6 +1074,83 @@ of weight that stays on it, and what reaches its neighbours, with each
 form and with the hop kernel; and the same from one of its children
 (how much reaches the siblings).
 
+### Edge-weight family: results
+
+Run after the plan above was committed (`d94f6a4`), with no change to
+it. Held-out hit@50, %, mean of five seeds; the chosen cell is bold.
+
+| Model | Form | leak 0.3 | 1 | 3 | 10 | 30 |
+| --- | --- | --- | --- | --- | --- | --- |
+| KL only (none 85.4, hop kernel 87.7) | unit | 82.1 | 83.0 | 83.2 | 83.5 | 84.1 |
+| | degree | 81.8 | 83.9 | 85.3 | 86.1 | 85.8 |
+| | gloss | 82.0 | 83.0 | 83.4 | 84.1 | 84.6 |
+| | degree × gloss | 82.6 | 84.8 | 85.9 | **86.2** | 85.7 |
+| margin at 10 only (none 91.1, hop kernel 92.6) | unit | 87.2 | 88.2 | 89.4 | 90.4 | 91.1 |
+| | degree | 89.7 | 91.4 | 92.2 | 92.0 | 91.6 |
+| | gloss | 87.5 | 88.7 | 90.1 | 91.2 | 91.3 |
+| | degree × gloss | 90.4 | 91.9 | **92.2** | 92.0 | 91.5 |
+| KL + margin at 10 (none 91.2, hop kernel 92.5) | unit | 87.1 | 87.9 | 89.0 | 90.5 | 91.1 |
+| | degree | 88.8 | 90.8 | 92.0 | 92.1 | 91.8 |
+| | gloss | 87.1 | 88.2 | 90.1 | 91.1 | 91.3 |
+| | degree × gloss | 89.7 | 91.6 | **92.3** | 92.0 | 91.7 |
+
+The chosen pair on the test split, in points of hit rate against no
+re-ranking and against the hop kernel at T = 0.5, 95% intervals:
+
+| Model | Chosen form and leak | hit@10 minus none | hit@50 minus none | hit@120 minus none | hit@10 minus hop kernel | hit@50 minus hop kernel | hit@120 minus hop kernel |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | degree × gloss, 10 | +0.1 [−0.3, +0.5] | +0.7 [+0.3, +1.2] | +0.9 [+0.6, +1.3] | −0.9 [−1.8, +0.0] | −1.6 [−2.2, −1.0] | −1.0 [−1.5, −0.4] |
+| margin at 10 only | degree × gloss, 3 | −1.2 [−1.8, −0.5] | +0.9 [+0.4, +1.4] | +1.0 [+0.6, +1.4] | +0.7 [−0.1, +1.4] | +0.2 [−0.2, +0.7] | −0.2 [−0.6, +0.2] |
+| KL + margin at 10 | degree × gloss, 3 | −1.2 [−1.8, −0.6] | +1.1 [+0.5, +1.6] | +1.0 [+0.6, +1.5] | −0.3 [−0.9, +0.4] | −0.2 [−0.6, +0.3] | −0.4 [−0.7, −0.0] |
+
+Secondary, the best leak of each other form, test hit@50 minus none:
+
+| Model | unit | degree | gloss |
+| --- | --- | --- | --- |
+| KL only | −1.4 [−2.0, −0.8] (leak 30) | +0.6 [+0.2, +1.1] (10) | −0.7 [−1.2, −0.2] (30) |
+| margin at 10 only | −0.3 [−0.7, −0.0] (30) | +0.9 [+0.4, +1.4] (3) | +0.0 [−0.2, +0.3] (30) |
+| KL + margin at 10 | −0.1 [−0.5, +0.3] (30) | +0.8 [+0.4, +1.2] (10) | +0.2 [−0.1, +0.5] (30) |
+
+- **The degree form is what makes the leaky re-ranker work.** With unit
+  or gloss edges it is no better than no re-ranking at any leak, and
+  the best leak is the largest tried, which is the least spreading.
+  With the degree form it gains about a point at 50 and 120 folders on
+  all three models, at a leak inside the grid.
+- **Adding gloss weights to the degree form changes little.** It was
+  chosen on held-out data each time, but by 0.1 to 0.3 points, and on
+  test the two are within 0.2 points at hit@50.
+- **Against the hop kernel:** behind on the KL-only model (−1.6 at
+  hit@50), level on the two margin models at 50 and 120. On the margin
+  alone it costs less at hit@10 (−1.2 against −1.8 for the hop
+  kernel), a difference of +0.7 [−0.1, +1.4].
+- So a weighted Laplacian is not ruled out. One form with one free
+  parameter matched the hop kernel on the stronger models. It has not
+  beaten it, and other forms were not tried.
+
+**The busiest folder** has 167 neighbours (166 child folders). E[n²] is
+18.6, so each of its child edges has a degree-form conductance of 0.032
+against a median of 0.87 over all edges. Share of weight, %:
+
+| Spread | From the busy folder: stays | reaches its neighbours, total | each neighbour | From one of its children: stays | reaches the busy folder | reaches the siblings, total |
+| --- | --- | --- | --- | --- | --- | --- |
+| hop kernel, T = 0.5 | 3.1 | 71.1 | 0.43 | 17.9 | 2.4 | 54.2 |
+| unit, leak 3 | 2.2 | 73.3 | 0.44 | 60.3 | 0.4 | 14.6 |
+| unit, leak 10 | 6.1 | 81.9 | 0.49 | 80.5 | 0.5 | 6.5 |
+| degree, leak 3 | 36.3 | 47.9 | 0.29 | 74.8 | 0.3 | 0.4 |
+| degree, leak 10 | 65.4 | 30.2 | 0.18 | 87.1 | 0.2 | 0.1 |
+| degree × gloss, leak 3 | 55.4 | 35.8 | 0.21 | 79.9 | 0.2 | 0.1 |
+| degree × gloss, leak 10 | 80.5 | 17.7 | 0.11 | 90.6 | 0.1 | 0.0 |
+
+- **The hop kernel empties the busy folder.** Weight placed on it
+  keeps 3% there and sends 71% to its 167 neighbours. Weight placed on
+  one of its children sends 54% to the 165 siblings and keeps 18%.
+- **The degree form keeps it home.** The busy folder keeps 36 to 80%
+  of its own weight, and a child sends its siblings under half a
+  percent. Unit edges behave like the hop kernel at the busy folder
+  itself.
+
+The full rows are in `results_edge_family.json`.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
