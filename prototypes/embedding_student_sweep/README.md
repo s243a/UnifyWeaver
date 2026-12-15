@@ -1519,7 +1519,55 @@ hit@50, %:
 - What the curve asks for is something else: a second, longer range
   for part of the items, not weight spread over everything. Two leaks
   mixed, or the per-edge weights already learned, are closer to that.
-  Neither was tested for this purpose.
+  Neither was tested for this purpose here; the two-leak mix is the
+  next section.
+
+## A two-leak mix: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**The idea.** The recall curve fits two ranges, about 3 and 50 to 75
+folders, better than one range or a floor. A single leak gives the
+re-ranker one range. Two solves on the same network, one with a large
+leak (short range) and one with a small leak (long range), give it two:
+
+    score = (1 - w) · short + w · long
+
+Each solve's scores sum to 1, so the mix's do too.
+
+**Setup.** Same network as the fixed degree × gloss re-ranker: the
+tree, conductances `(0.1 + s) / sqrt((n1² + n2²) / E[n²])` scaled to
+mean 1, no learned weights. Same three fresh-split students
+(`--split-seed 1`, five seeds each).
+
+**Search.**
+
+- Leak grid: 0.03, 0.1, 0.3, 1, 3, 10, 30, 100.
+- Single leak: the best of the eight on held-out hit@50. The grid is
+  wider than the earlier one (1, 3, 10, 30), so the single-leak
+  baseline gets the same range as the mix.
+- Mix: every pair short > long from the grid, with
+  w ∈ {0.1, 0.2, 0.3, 0.5, 0.7, 0.9}.
+- **Selection rule:** highest mean held-out hit@50 over the five
+  seeds. The mix is chosen only if it beats the best single leak on
+  held-out; on a tie the single leak stands.
+
+**Test, once.** hit@10, 50 and 120 for the chosen mix against the
+best single leak, the hop kernel at T = 0.5 and no re-ranker, with
+paired 95% intervals over test items (1,000 resamples). If no mix is
+chosen for a model, its test scores are the single leak's and that is
+what is reported.
+
+**The curve.** For each model the miss rate at 1 to 2,048 folders is
+refitted with the same four forms as before, for the best single leak
+and for the best mix on held-out (the best mix is fitted even where
+the rule does not choose it, to show what it does to the tail). The
+tail is shorter if the miss at 120 and at 2,048 falls and the fitted
+long range shrinks.
+
+**What this cannot show.** The mix weight is one number for all
+items. If only some items need the long range, a per-item weight would
+be the next step; it is not tried here.
 
 ## What was run
 
