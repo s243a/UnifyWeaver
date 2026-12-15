@@ -36,6 +36,8 @@ def main():
     ap.add_argument("--pattern", default="h64_k16_lam1.0_s*.npz")
     ap.add_argument("--temperatures", type=float, nargs="+",
                     default=[0.01, 0.03, 0.1, 0.3, 1.0])
+    ap.add_argument("--learned", action="store_true",
+                    help="evaluate each checkpoint at its own learned temperature")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
@@ -65,7 +67,14 @@ def main():
         m = re.search(r"h(\d+)_k(\d+).*_s(\d+)\.npz", os.path.basename(path))
         heads, k, seed = (int(x) for x in m.groups())
         params = {name: jnp.asarray(v) for name, v in np.load(path).items()}
-        for t in a.temperatures:
+        log_t = params.pop("log_attend_t", None)    # t is always passed explicitly
+        if a.learned:
+            if log_t is None:
+                raise SystemExit(f"{path} has no learned temperature")
+            temps_here = [round(float(np.exp(log_t)), 6)]
+        else:
+            temps_here = a.temperatures
+        for t in temps_here:
             out = [batch(params, q[s:s + 512], g[s:s + 512], k=k, t=t)
                    for s in range(0, len(q), 512)]
             kl, hit, hop, rank, top_w, eff, gap2, gapk = (
@@ -84,7 +93,7 @@ def main():
                 effective_heads=float(eff.mean()),
                 **{f"hit@{c}": float((rank <= c).mean()) for c in RECALL_AT}))
     # The cosine gaps do not depend on the routing temperature.
-    first = per_item[a.temperatures[0]]
+    first = next(iter(per_item.values()))
     gap2, gapk = np.concatenate(first["gap2"]), np.concatenate(first["gapk"])
     edges = np.percentile(gap2, [0, 25, 50, 75, 90, 100])
     edges[-1] += 1e-9

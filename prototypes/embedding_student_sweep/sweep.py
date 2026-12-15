@@ -109,6 +109,9 @@ def run_one(data, heads, k, lam, seed, a):
         params.update(mix=jnp.asarray(0.0, jnp.float32),
                       key=jnp.asarray(cent), val=jnp.asarray(cent))
         lrs.update(mix=a.lr_scalar, key=a.lr_table, val=a.lr_table)
+        if a.learn_temperature:
+            params["log_attend_t"] = jnp.asarray(np.log(a.attend_temperature), jnp.float32)
+            lrs["log_attend_t"] = a.lr_scalar
         start_pairs = pairs_above(cent, a.threshold)
     kk = k if heads else 0
     step = make_step(title, kk, a.tau, lam, a.threshold, lrs, a.attend_temperature)
@@ -118,6 +121,8 @@ def run_one(data, heads, k, lam, seed, a):
     start = evaluate(params, q[ho], g[ho])
     best = (start[0], 0, params)
     curve = [round(start[0], 4)]
+    learned_t = lambda p: float(np.exp(p["log_attend_t"])) if "log_attend_t" in p else None
+    t_curve = [learned_t(params)]
     t, t0 = 0, time.time()
     for epoch in range(1, a.epochs + 1):
         order = rng.permutation(tr)
@@ -128,6 +133,7 @@ def run_one(data, heads, k, lam, seed, a):
                                        hop_tab[g[b]].astype(jnp.float32))
         held = evaluate(params, q[ho], g[ho])
         curve.append(round(held[0], 4))
+        t_curve.append(learned_t(params))
         if held[0] < best[0]:
             best = (held[0], epoch, params)
     train_secs = time.time() - t0
@@ -138,12 +144,15 @@ def run_one(data, heads, k, lam, seed, a):
     if heads:
         end_pairs = pairs_above(np.asarray(bp["key"]), a.threshold)
     if a.save_dir:
-        t_tag = ("" if a.attend_temperature == model.ATTEND_TEMPERATURE
+        t_tag = ("_tlearned" if a.learn_temperature
+                 else "" if a.attend_temperature == model.ATTEND_TEMPERATURE
                  else f"_t{a.attend_temperature}")
         np.savez(f"{a.save_dir}/h{heads}_k{kk}{t_tag}_lam{lam}_s{seed}.npz",
                  **{n: np.asarray(v) for n, v in bp.items()})
     return dict(heads=heads, k=kk, lam=lam, seed=seed, best_epoch=best[1],
                 attend_temperature=a.attend_temperature if heads else None,
+                learned_temperature=learned_t(bp),
+                learned_temperature_curve=t_curve if learned_t(bp) else None,
                 held_kl_start=start[0], held_kl=held_b[0], held_top1=held_b[1],
                 held_hops=held_b[2], test_kl=test_b[0], test_top1=test_b[1],
                 test_hops=test_b[2], held_recall=held_b[3],
@@ -168,6 +177,9 @@ def main():
     ap.add_argument("--attend-temperature", type=float,
                     default=model.ATTEND_TEMPERATURE,
                     help="temperature of the softmax over the chosen heads")
+    ap.add_argument("--learn-temperature", action="store_true",
+                    help="train the routing temperature (as its log), starting "
+                         "from --attend-temperature")
     ap.add_argument("--epochs", type=int, default=100)
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--lr-scalar", type=float, default=0.05)

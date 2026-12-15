@@ -52,11 +52,14 @@ def main():
     batch = jax.jit(batch, static_argnames=("k", "attend_t"))
     rows, items = [], {}
     for path in sorted(glob.glob(os.path.join(a.ckpt_dir, "*.npz"))):
-        m = re.fullmatch(r"h(\d+)_k(\d+)(?:_t([\d.]+))?_lam([\d.]+)_s(\d+)\.npz",
+        m = re.fullmatch(r"h(\d+)_k(\d+)(?:_t([\w.]+))?_lam([\d.]+)_s(\d+)\.npz",
                          os.path.basename(path))
         heads, k, seed = int(m.group(1)), int(m.group(2)), int(m.group(5))
-        attend_t = float(m.group(3)) if m.group(3) else model.ATTEND_TEMPERATURE
         params = {name: jnp.asarray(v) for name, v in np.load(path).items()}
+        if "log_attend_t" in params:                # learned: the parameter is used
+            attend_t = float(np.exp(params["log_attend_t"]))
+        else:
+            attend_t = float(m.group(3)) if m.group(3) else model.ATTEND_TEMPERATURE
         out = [batch(params, q[s:s + 512], g[s:s + 512], k=k, attend_t=attend_t)
                for s in range(0, len(q), 512)]
         kl, nlq, rank = (np.concatenate([np.asarray(o[i]) for o in out]) for i in range(3))

@@ -10,6 +10,9 @@ Parameters (a dict):
   mix      scalar           weight of the attended value; starts at 0
   key      [M, D]           head keys; start at unit-length centroids
   val      [M, D]           head values, unit-length rows; start at the keys
+  log_attend_t  scalar, optional   log of the routing temperature. When
+                            present it is trained and replaces the fixed
+                            attend_temperature argument.
 """
 import jax
 import jax.numpy as jnp
@@ -32,6 +35,8 @@ def select_heads(params, q, k):
 def query_vec(params, q, k, attend_temperature=ATTEND_TEMPERATURE):
     """Frozen query vector plus mix * (attended head values)."""
     top_cos, idx = select_heads(params, q, k)
+    if "log_attend_t" in params:
+        attend_temperature = jnp.exp(params["log_attend_t"])
     w = jax.nn.softmax(top_cos / attend_temperature, axis=-1)
     attended = jnp.einsum("bk,bkd->bd", w, params["val"][idx])
     return q + params["mix"] * attended, idx
