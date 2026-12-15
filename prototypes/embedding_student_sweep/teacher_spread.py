@@ -236,6 +236,26 @@ def main():
             on_path[f] |= on_path[z["parent"][f]]
         own = np.array([sum(h in row for h in syn[str(x)][2]) > 1 for x in z["query_id"][te]])
         multi = own | on_path[g_true]
+        # Distinct upward routes from a folder to the root in the all-hypernyms graph.
+        ups = collections.defaultdict(list)
+        for c, p in extra:
+            ups[c].append(p)
+        routes = {0: 1}
+
+        def count(f):
+            stack = [f]
+            while stack:
+                x = stack[-1]
+                todo = [p for p in [z["parent"][x]] + ups[x] if p not in routes]
+                if todo:
+                    stack.extend(todo)
+                else:
+                    routes[x] = sum(routes[p] for p in [z["parent"][x]] + ups[x])
+                    stack.pop()
+            return routes[f]
+        item_routes = np.array([sum(count(row[h]) for h in syn[str(x)][2] if h in row)
+                                for x in z["query_id"][te]])
+        assert ((item_routes > 1) == multi).all()
         out["parallel_paths"] = dict(
             synsets=len(members),
             synsets_with_more_than_one_hypernym=sum(len(syn[m][2]) > 1 for m in members),
@@ -244,6 +264,8 @@ def main():
             folders_with_a_second_hypernym_folder=int(second.sum()),
             extra_edges=len(extra),
             test_items=len(te), test_items_multi_path=int(multi.sum()),
+            routes_to_root_percentiles_multi_path=np.percentile(
+                item_routes[multi], [25, 50, 75, 95, 100]).tolist(),
             test_items_with_two_parent_folders=int(own.sum()),
             test_items_under_a_multi_parent_folder=int(on_path[g_true].sum()))
     lap_dag = laplacian(z["parent"], extra=extra) if extra is not None else None
@@ -478,7 +500,9 @@ def main():
               f"folder ({c['extra_edges']} extra edges). Test items: {c['test_items_multi_path']} "
               f"of {c['test_items']} are multi-path ({c['test_items_with_two_parent_folders']} "
               f"have two parent folders themselves, {c['test_items_under_a_multi_parent_folder']} "
-              "sit under a folder with two).\n")
+              "sit under a folder with two). Routes from a multi-path item to the root, "
+              "percentiles 25/50/75/95/max: "
+              + " / ".join(f"{x:.0f}" for x in c["routes_to_root_percentiles_multi_path"]) + ".\n")
         print("| Leak | Graph | " + head + " CG iterations, median (max) | CG per source, ms |")
         print("| --- | --- |" + " --- |" * (len(RADII) + 3))
         for p, w in zip(pairs, dag):
