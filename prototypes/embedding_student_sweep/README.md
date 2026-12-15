@@ -1569,6 +1569,74 @@ long range shrinks.
 items. If only some items need the long range, a per-item weight would
 be the next step; it is not tried here.
 
+### Two-leak mix: results
+
+`two_leak.py`, fresh split, five seeds per model; numbers in
+`results_two_leak.json`. Hits are percent of test items.
+
+**Selection.** Held-out hit@50 chose a mix for all three models, by
+0.35 to 0.54 points over the best single leak. Every chosen mix has
+w = 0.5 and the long leak at 0.03, the smallest value in the grid, so
+the long range may want to be longer still.
+
+| Model | Best single leak (held-out hit@50) | Best mix: short, long, w (held-out hit@50) |
+| --- | --- | --- |
+| KL only | 10 (86.21) | 30, 0.03, 0.5 (86.62) |
+| margin at 10 only | 3 (92.24) | 10, 0.03, 0.5 (92.78) |
+| KL + margin at 10 | 3 (92.31) | 30, 0.03, 0.5 (92.66) |
+
+The wider grid did not change the single-leak choice: 10, 3 and 3, as
+before.
+
+**Test.** Differences are paired, with 95% intervals.
+
+| Model | Hit | None | Hop kernel | Single leak | Mix | Mix minus single | Mix minus hop | Mix minus none |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | @10 | 70.3 | 71.3 | 70.4 | 70.0 | -0.5 [-0.9, -0.1] | -1.4 [-2.3, -0.4] | -0.4 [-0.9, +0.2] |
+| KL only | @50 | 85.8 | 88.0 | 86.5 | 86.6 | +0.1 [-0.2, +0.5] | -1.4 [-2.1, -0.8] | +0.8 [+0.3, +1.4] |
+| KL only | @120 | 91.4 | 93.4 | 92.4 | 92.7 | +0.3 [+0.0, +0.7] | -0.6 [-1.1, -0.1] | +1.3 [+0.8, +1.8] |
+| margin at 10 only | @10 | 83.1 | 81.3 | 82.0 | 82.8 | +0.8 [+0.4, +1.2] | +1.5 [+0.8, +2.2] | -0.3 [-0.9, +0.3] |
+| margin at 10 only | @50 | 91.7 | 92.4 | 92.6 | 93.1 | +0.5 [+0.2, +0.8] | +0.7 [+0.2, +1.1] | +1.4 [+0.9, +1.9] |
+| margin at 10 only | @120 | 94.5 | 95.7 | 95.5 | 95.8 | +0.3 [+0.1, +0.6] | +0.1 [-0.3, +0.5] | +1.3 [+0.9, +1.8] |
+| KL + margin at 10 | @10 | 82.3 | 81.4 | 81.1 | 82.3 | +1.3 [+0.8, +1.7] | +1.0 [+0.4, +1.7] | +0.1 [-0.4, +0.5] |
+| KL + margin at 10 | @50 | 91.4 | 92.6 | 92.4 | 92.8 | +0.4 [+0.2, +0.6] | +0.2 [-0.2, +0.7] | +1.4 [+1.0, +2.0] |
+| KL + margin at 10 | @120 | 94.6 | 96.1 | 95.7 | 95.8 | +0.2 [-0.0, +0.4] | -0.2 [-0.5, +0.1] | +1.2 [+0.8, +1.6] |
+
+- On the two margin models the mix beats the single leak at every list
+  size, by 0.2 to 1.3 points. The largest gain is at hit@10, where the
+  single leak and the hop kernel both cost about a point against no
+  re-ranker; the mix gives that back (-0.3 and +0.1, both intervals
+  span zero) and keeps the gain at 50 and 120.
+- On the margin models the mix is ahead of the hop kernel at hit@10
+  (+1.5, +1.0) and level with it at 120.
+- On the KL-only model the mix does not help: it is 0.5 behind the
+  single leak at hit@10, level at 50, and behind the hop kernel at
+  every list size.
+
+**The curve.** Miss rate in percent; ranges in folders from the
+two-exponential fit.
+
+| Model | Re-ranker | Miss at 10 / 50 / 120 / 2048 | Short, long range | Log-logistic RMS error, points |
+| --- | --- | --- | --- | --- |
+| KL only | single leak | 29.6 / 13.5 / 7.6 / 0.1 | 3.7, 66 | 0.72 |
+| KL only | mix | 30.0 / 13.4 / 7.3 / 0.1 | 4.0, 68 | 0.82 |
+| margin at 10 only | single leak | 18.0 / 7.4 / 4.5 / 0.3 | 3.0, 50 | 0.73 |
+| margin at 10 only | mix | 17.2 / 6.9 / 4.2 / 0.2 | 2.8, 48 | 0.73 |
+| KL + margin at 10 | single leak | 18.9 / 7.6 / 4.3 / 0.1 | 3.0, 49 | 0.58 |
+| KL + margin at 10 | mix | 17.7 / 7.2 / 4.2 / 0.1 | 2.7, 51 | 0.76 |
+
+The tail does not get shorter. The miss at 120 falls by 0.1 to 0.3
+points and the fitted long range stays at 48 to 68 folders. The curve
+keeps its shape: one exponential is still off by 4 to 5 points and the
+log-logistic still fits best or near best. What the mix changes is the
+head of the list on the margin models, not the tail.
+
+**Reading.** A second range is worth having for the margin-trained
+students, mainly because it stops the re-ranker from costing hit@10.
+It does not explain the fat tail: the items found late stay late.
+The long leak sitting at the edge of the grid, and one weight for all
+items, are the two things left open.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
@@ -1739,6 +1807,15 @@ Result files: `results_temperature_sweep.json`,
 `results_recall_margin.json`, `results_teacher_spread.json`,
 `results_teacher_spread_all_temperatures.json`, with per-item ranks in
 `test_items_temperature.npz` and `test_items_margin.npz`.
+
+`two_leak.py` takes the same arguments as `background_node.py` and
+writes `results_two_leak.json`.
+
+When several of the re-ranker scripts run at once, set
+`OPENBLAS_NUM_THREADS=1`. Without it the sparse solves' BLAS threads
+contend and each solve is about 300 times slower (13 s against 0.04 s
+for 256 right-hand sides, measured with three other runs on four
+cores). The results do not depend on it.
 
 WordNet is at
 `raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/wordnet.zip`.
