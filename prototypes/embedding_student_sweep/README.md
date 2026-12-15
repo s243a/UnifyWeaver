@@ -120,6 +120,34 @@ constraint, so the check substitutes `signed` for it. `dm_loss/3` does
 not read `student_term/4`, so the check adds the penalty term itself.
 The sweep itself runs in float32 and was not compared with SWI.
 
+## Layer vocabulary check
+
+A separate check from the sweep. `layers_spec.pl` is two stacked
+routing blocks that use every building block asked about: softmax and
+per-head sigmoid routing, a mixing weight, renormalising, RMSNorm and
+LayerNorm, a GELU MLP and a SwiGLU feed-forward, residuals, and margin
+penalties on keys and on gate pre-activations. `layers.py` is the same
+model in JAX. Which blocks were already expressible and which were
+added is tabulated in the proposal under "Layer vocabulary: what can be
+written today". No model with these blocks was trained.
+
+```text
+SWI total 6.72185446 over 24 queries; key_overlap nonzero for 8, gate_margin for 24
+max |JAX - SWI| logits        2.22e-15
+max |JAX - SWI| per-query KL  7.77e-16
+max |JAX - SWI| key_overlap   1.28e-17
+max |JAX - SWI| gate_margin   9.95e-14
+max |JAX - SWI| total loss    4.44e-15
+17 gradient points, largest |JAX grad - SWI finite difference| 3.68e-10
+PASS
+```
+
+```bash
+swipl -q -g "layers_fixture:main('/tmp/layers.json')" -t halt \
+    prototypes/embedding_student_sweep/check_layers.pl
+python3 prototypes/embedding_student_sweep/check_layers.py /tmp/layers.json
+```
+
 ## Reproduce
 
 Python 3 with `numpy`, `jax`, `onnxruntime` and `tokenizers`; SWI-Prolog

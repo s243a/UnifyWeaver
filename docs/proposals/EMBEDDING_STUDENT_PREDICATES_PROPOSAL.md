@@ -654,6 +654,76 @@ Notes on each:
   - Whether the gradient flows back through the first-pass
     probabilities has to be stated in the spec.
 
+## Layer vocabulary: what can be written today
+
+A check of which building blocks for a stacked routing network the
+spec can express. "Expressible" here means: it can be written as rules
+in a spec, `declarative_model_spec.pl` evaluates it in SWI, and a
+hand-written JAX version agrees with SWI on values and gradients. It
+does not mean generated code.
+[`prototypes/embedding_student_sweep/`](../../prototypes/embedding_student_sweep/)
+holds the goals (`proposed_builtins.pl`), a two-block spec that uses
+all of them (`layers_spec.pl`) and the check.
+
+| Building block | Status | Goals |
+| --- | --- | --- |
+| Top-k routing with softmax weights | Already expressible | `param_top_k/5`, `attend/4` |
+| Top-k routing with per-head sigmoid gates | **Added** | `route_logits/4`, `sigmoid/2`, and a per-head bias table read with `param_rows/4` |
+| Margin penalty on keys | Already expressible | `gram_margin/3` in a `student_term/4` rule |
+| Margin penalty on gate pre-activations | **Added** | `abs_hinge_sq/3` in a `student_term/4` rule |
+| Two-layer MLP with GELU | **Added** | `param_matrix/3`, `param_vec/3`, `matvec/3`, `gelu/2` |
+| SwiGLU feed-forward | **Added** | `silu/2`, `vec_mul/3`, three matrices |
+| Residual connection | Already expressible | `vec_add/3` |
+| RMSNorm | **Added** | `rms_norm/4` |
+| LayerNorm | **Added** | `layer_norm/5` |
+| Renormalising after the mix | Already expressible | `l2_normalize/2` |
+| Mixing weight that starts at zero | Already expressible | a scalar `param/2` with `init(Name, 0.0)`, one per block |
+| Two stacked blocks | Already expressible | each block is a rule; the second takes the first's output |
+
+Details of what was added:
+
+- **Softmax and sigmoid differ in one line.** `route_logits/4` gives
+  `cosine / temperature` for the chosen keys. `softmax/2` turns those
+  into weights that sum to one. `sigmoid/2`, after adding a learned
+  bias per head, gives independent gates that need not sum to one.
+  `attend/4` is `route_logits/4` followed by `softmax/2`.
+- **`gelu/2` is the exact form**, `x · (1 + erf(x / √2)) / 2`, not the
+  tanh approximation. A generated target must use the same one.
+- **SwiGLU** is `Wo · (silu(Wg · x) ⊙ (Wl · x))`, with no biases.
+- **The epsilon of each norm is an argument**, so it is in the spec.
+- **The penalty on gate pre-activations is my reading of the request:**
+  `Σ max(0, |z| − margin)²`, which keeps gates out of the flat ends of
+  the sigmoid. If a different form was meant, only that one rule
+  changes.
+
+What cannot be expressed yet, and why:
+
+- **N identical layers written once.** A parameter name must be an
+  atom, so each block's parameters are separate names (`key1`, `key2`)
+  and each block is its own rule. A stack of N needs either compound
+  names such as `key(L)` or a layer axis on the shape.
+- **Any of this as generated code.** `declarative_model_torch.pl`
+  accepts scalar parameters, frozen experts and one arithmetic
+  expression. The blocks run in the SWI reference and in hand-written
+  JAX only.
+- **Loading tensor parameters.** `dm_load_params/3` accepts numbers
+  only, so the check builds the parameter list itself.
+- **The new constraint and the extra terms.** `check_declarations`
+  rejects `unit_rows`, and `dm_loss/3` does not read `student_term/4`.
+  The check adds the penalty terms to the loss itself.
+- **Dropout**, or anything else random inside the forward pass.
+- **Attention between tokens.** The routing here sends one vector to a
+  few heads. Tokens attending to each other is a different operation
+  and is not covered.
+
+Result of the check (`check_layers.pl`, `check_layers.py`), on the
+synthetic 15-folder, 24-item demo fixture with synthetic parameters:
+logits, per-item KL, both penalty terms and the total agree with SWI to
+1e-13 or better, and JAX gradients agree with SWI central differences
+to 4e-10 at 17 points, at least one in every parameter of both blocks.
+The key penalty is nonzero for 8 items and the gate penalty for all 24.
+Nothing was trained with these blocks.
+
 ## What SWI can still check
 
 The spec's rule is that SWI evaluates the model exactly. That holds for
