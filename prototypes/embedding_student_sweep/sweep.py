@@ -18,6 +18,8 @@ import model
 
 jax.config.update("jax_platform_name", "cpu")
 
+RECALL_AT = (1, 5, 10, 25, 50, 100)     # true folder within the top N
+
 
 def hop_table(parent, depth):
     """Exact tree hops between every pair of folders, int8 [F, F]."""
@@ -82,14 +84,17 @@ def make_eval(title, hop_tab, k, tau):
         h = hop_tab[g].astype(jnp.float32)
         kl = model.query_kl(s, h, tau)
         pick = jnp.argmax(s, axis=-1)
-        return kl, pick == g, jnp.take_along_axis(h, pick[:, None], 1)[:, 0]
+        own = jnp.take_along_axis(s, g[:, None], 1)
+        rank = 1 + jnp.sum(s > own, axis=-1)        # 1 = the true folder is first
+        return kl, pick == g, jnp.take_along_axis(h, pick[:, None], 1)[:, 0], rank
 
     def run(params, q, g):
         out = [batch(params, q[s:s + 512], g[s:s + 512])
                for s in range(0, len(q), 512)]
-        kl, hit, hop = (np.concatenate([np.asarray(o[i]) for o in out])
-                        for i in range(3))
-        return float(kl.mean()), float(hit.mean()), float(hop.mean())
+        kl, hit, hop, rank = (np.concatenate([np.asarray(o[i]) for o in out])
+                              for i in range(4))
+        recall = {str(n): float((rank <= n).mean()) for n in RECALL_AT}
+        return float(kl.mean()), float(hit.mean()), float(hop.mean()), recall
     return run
 
 
@@ -133,10 +138,14 @@ def run_one(data, heads, k, lam, seed, a):
     held_b, test_b = evaluate(bp, q[ho], g[ho]), evaluate(bp, q[te], g[te])
     if heads:
         end_pairs = pairs_above(np.asarray(bp["key"]), a.threshold)
+    if a.save_dir:
+        np.savez(f"{a.save_dir}/h{heads}_k{kk}_lam{lam}_s{seed}.npz",
+                 **{n: np.asarray(v) for n, v in bp.items()})
     return dict(heads=heads, k=kk, lam=lam, seed=seed, best_epoch=best[1],
                 held_kl_start=start[0], held_kl=held_b[0], held_top1=held_b[1],
                 held_hops=held_b[2], test_kl=test_b[0], test_top1=test_b[1],
-                test_hops=test_b[2], held_kl_final=final_held[0],
+                test_hops=test_b[2], held_recall=held_b[3],
+                test_recall=test_b[3], held_kl_final=final_held[0],
                 w_embed=float(bp["w_embed"]),
                 mix=float(bp["mix"]) if heads else None,
                 pairs_start=start_pairs, pairs_end=end_pairs,
@@ -159,6 +168,8 @@ def main():
     ap.add_argument("--lr-scalar", type=float, default=0.05)
     ap.add_argument("--lr-table", type=float, default=3e-4)
     ap.add_argument("--no-baseline", action="store_true")
+    ap.add_argument("--only-baseline", action="store_true")
+    ap.add_argument("--save-dir", help="write the best-epoch parameters here")
     a = ap.parse_args()
 
     z = np.load(a.data)
@@ -176,7 +187,7 @@ def main():
         for seed in a.seeds:
             rows.append(run_one(data, 0, 0, 0.0, seed, a))
             print(json.dumps(rows[-1]), flush=True)
-    for heads in a.heads:
+    for heads in ([] if a.only_baseline else a.heads):
         for lam in a.lams:
             for seed in a.seeds:
                 rows.append(run_one(data, heads, a.k, lam, seed, a))
