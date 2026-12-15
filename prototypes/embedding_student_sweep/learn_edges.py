@@ -234,6 +234,8 @@ def main():
                 theta, delta = (x[:3].copy(), x[3:].copy()) if edges else (x.copy(), delta)
                 if t % 10 == 0:
                     h = held50(gr, theta, delta)
+                    if t % 50 == 0:
+                        print(f"  step {t}/{steps} lam {lam:g} held hit@50 {h:.4f}", flush=True)
                     trace.append(dict(step=t, held_hit50=h, train_loss=loss, theta=theta.tolist(),
                                       delta_rms=float(np.sqrt(np.mean(delta ** 2)))))
                     if h > best[0]:
@@ -258,6 +260,7 @@ def main():
         settings = {}                                  # name -> (graph, theta, delta)
         for gname, gr, loss_name in [(gn, g_, ln) for gn, g_ in graphs.items() for ln in a.losses]:
             tag = gname if a.losses == ["designated"] else f"{gname}, {loss_name} parent"
+            print(f"start: {label}, {tag}", flush=True)
             theta0 = np.array([1.0, 1.0, np.log(START_LEAK[label])])
             delta0 = np.zeros(len(gr.ei))
             best, trace = train(gr, theta0, delta0, 0.0, a.steps, a.lr, False, 0,
