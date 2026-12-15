@@ -1,16 +1,25 @@
 #!/usr/bin/env python3
-"""Recall-at-N, a log-logistic summary, and the KL check, with intervals.
+"""Recall of the true folder by list size, with intervals from resampling.
 
 Input: the per-item file from eval_checkpoints.py (rank of the true
 folder, -ln q(true folder) and KL for every test item, row and seed).
+Because the rank of every item is kept, recall is measured at every
+list size N, not only at a few cutoffs.
 
-Two kinds of spread are reported and kept apart:
-  seed range   lowest and highest of the three training seeds
-  95% interval bootstrap over test items (the same resampled items for
-               every row, seed and cutoff), of the mean over seeds
+Reported per sweep row:
+  reliability   the smallest N whose lower 95% bound on recall is >= 90%
+  first page    the smallest N with recall >= 50% (the median rank)
+  recovery      (hit@2N - hit@N) / (1 - hit@N): the share of the misses
+                at N that a list twice as long recovers
+  curve points  hit@1, 5, 10, 25, 50, 100
+  summary fit   logit(recall) = a + b ln N over those six points
+  KL check      test KL, mean -ln q(true), mean ln rank, fitted centre
 
-The cutoffs of one curve reuse the same items, so the fit's uncertainty
-comes from resampling items, not from treating cutoffs as independent.
+Two kinds of spread are kept apart:
+  seed range    lowest and highest of the three training seeds
+  95% interval  bootstrap over test items, of the mean over seeds. One
+                resample uses the same items for every row, seed and N,
+                so list sizes are never treated as independent.
 """
 import argparse
 import json
@@ -19,6 +28,8 @@ import re
 import numpy as np
 
 CUTOFFS = (1, 5, 10, 25, 50, 100)
+DOUBLING = (1, 2, 4, 8, 16, 32, 64)        # N -> 2N; 50 -> 100 is added
+N_MAX = 2048                               # recall is tabulated for N = 1..N_MAX
 ROW_ORDER = [(0, 0), (64, 1), (64, 2), (64, 4), (64, 8), (64, 12), (64, 16),
              (32, 8), (128, 8)]
 
@@ -28,31 +39,28 @@ def logit(p):
 
 
 def fit(recall):
-    """recall [..., len(CUTOFFS)] -> a, b, N50, N90 of logit(r) = a + b ln N."""
+    """recall [R, len(CUTOFFS)] -> a, b of logit(recall) = a + b ln N."""
     x = np.log(np.array(CUTOFFS, dtype=float))
     y = logit(np.clip(recall, 1e-9, 1 - 1e-9))
     xc = x - x.mean()
     b = (y * xc).sum(-1) / (xc ** 2).sum()
-    a = y.mean(-1) - b * x.mean()
-    n50 = np.exp(-a / b)
-    n90 = np.exp((logit(0.9) - a) / b)
-    return a, b, n50, n90
+    return y.mean(-1) - b * x.mean(), b
 
 
-def interval(samples):
-    lo, hi = np.percentile(samples, [2.5, 97.5], axis=0)
-    return lo, hi
+def first_n(curve, level):
+    """Smallest N with curve[N-1] >= level, or N_MAX + 1 if never. curve [..., N_MAX]."""
+    ok = curve >= level
+    return np.where(ok.any(-1), ok.argmax(-1) + 1, N_MAX + 1)
 
 
 def corr(x, y):
-    x = x - x.mean(-1, keepdims=True)
-    y = y - y.mean(-1, keepdims=True)
-    return (x * y).sum(-1) / np.sqrt((x ** 2).sum(-1) * (y ** 2).sum(-1))
+    x, y = x - x.mean(), y - y.mean()
+    return float((x * y).sum() / np.sqrt((x ** 2).sum() * (y ** 2).sum()))
 
 
 def slope(x, y):
-    xc = x - x.mean(-1, keepdims=True)
-    return (xc * (y - y.mean(-1, keepdims=True))).sum(-1) / (xc ** 2).sum(-1)
+    xc = x - x.mean()
+    return float((xc * (y - y.mean())).sum() / (xc ** 2).sum())
 
 
 def main():
@@ -67,86 +75,123 @@ def main():
     seeds = sorted({int(re.search(r"_s(\d+)_", k).group(1)) for k in z.files})
     rows = [r for r in ROW_ORDER
             if all(f"h{r[0]}_k{r[1]}_s{s}_rank" in z.files for s in seeds)]
-    get = lambda what: np.stack([np.stack([z[f"h{h}_k{k}_s{s}_{what}"] for s in seeds])
-                                 for h, k in rows]).astype(float)
-    rank, nlq, kl = get("rank"), get("nlq"), get("kl")       # [rows, seeds, items]
-    n_items = rank.shape[-1]
-    hit = np.stack([rank <= c for c in CUTOFFS], -1).astype(float)   # [R, S, I, C]
+    get = lambda what, t: np.stack([np.stack([z[f"h{h}_k{k}_s{s}_{what}"] for s in seeds])
+                                    for h, k in rows]).astype(t)
+    rank, nlq, kl = get("rank", int), get("nlq", float), get("kl", float)   # [R, S, I]
+    n_rows, n_seeds, n_items = rank.shape
     ln_rank = np.log(rank)
+    clipped = np.minimum(rank, N_MAX + 1)
+    pairs = [(n, 2 * n) for n in DOUBLING] + [(50, 100)]
+
+    def seed_curves(idx):
+        """Recall at N = 1..N_MAX for every row and seed, on the items idx."""
+        c = np.zeros((n_rows, n_seeds, N_MAX + 2))
+        for r in range(n_rows):
+            for s in range(n_seeds):
+                c[r, s] = np.bincount(clipped[r, s, idx], minlength=N_MAX + 2)
+        return np.cumsum(c[:, :, 1:N_MAX + 1], -1) / len(idx)
 
     def stats(idx):
-        """All statistics on the items idx; idx [..., n] of item indices."""
-        h = hit[:, :, idx].mean(-2)                 # [R, S, ..., C]
-        recall = h.mean(1)                          # mean over seeds [R, ..., C]
-        fa, fb, n50, n90 = fit(recall)
-        m_kl = kl[:, :, idx].mean(-1).mean(1)       # [R, ...]
-        m_nlq = nlq[:, :, idx].mean(-1).mean(1)
-        m_lr = ln_rank[:, :, idx].mean(-1).mean(1)
+        sc = seed_curves(idx)
+        curve = sc.mean(1)                                        # [R, N_MAX]
+        at = lambda n: curve[:, n - 1]
+        fa, fb = fit(np.stack([at(c) for c in CUTOFFS], -1))
+        m_kl = kl[:, :, idx].mean((1, 2))
+        m_nlq = nlq[:, :, idx].mean((1, 2))
+        m_lr = ln_rank[:, :, idx].mean((1, 2))
         centre = -fa / fb
-        mv = lambda v: np.moveaxis(v, 0, -1)        # rows last, for corr/slope
-        return dict(recall=recall, seed_recall=h, a=fa, b=fb, n50=n50, n90=n90,
-                    kl=m_kl, nlq=m_nlq, ln_rank=m_lr, centre=centre,
-                    corr_kl_nlq=corr(mv(m_kl), mv(m_nlq)),
-                    corr_kl_centre=corr(mv(m_kl), mv(centre)),
-                    corr_kl_lnrank=corr(mv(m_kl), mv(m_lr)),
-                    corr_kl_top1=corr(mv(m_kl), mv(recall[..., 0])),
-                    slope_nlq_lnrank=slope(mv(m_lr), mv(m_nlq)))
+        return dict(
+            curve=curve, seed_curve=sc, a=fa, b=fb, centre=centre,
+            fit_n50=np.exp(centre), fit_n90=np.exp((logit(0.9) - fa) / fb),
+            n50=first_n(curve, 0.5), n90=first_n(curve, 0.9),
+            recovery=np.stack([(at(m) - at(n)) / (1 - at(n)) for n, m in pairs], -1),
+            kl=m_kl, nlq=m_nlq, ln_rank=m_lr,
+            corr_kl_nlq=corr(m_kl, m_nlq), corr_kl_centre=corr(m_kl, centre),
+            corr_kl_ln_rank=corr(m_kl, m_lr), corr_kl_top1=corr(m_kl, at(1)),
+            slope_nlq_on_ln_rank=slope(m_lr, m_nlq))
 
     point = stats(np.arange(n_items))
     rng = np.random.default_rng(a.seed)
-    boots = [stats(rng.integers(0, n_items, n_items)) for _ in range(a.resamples)]
-    ci = {k: interval(np.stack([b[k] for b in boots])) for k in point if k != "seed_recall"}
-    median_ln_rank = np.median(ln_rank, -1)                      # [R, S]
+    keys = [k for k in point if k != "seed_curve"]
+    boots = {k: [] for k in keys}
+    for _ in range(a.resamples):
+        b = stats(rng.integers(0, n_items, n_items))
+        for k in keys:
+            boots[k].append(b[k])
+    ci = {k: np.percentile(np.stack(v), [2.5, 97.5], axis=0) for k, v in boots.items()}
+    reliable_n = first_n(ci["curve"][0], 0.9)      # lower bound clears 90%
+    median_rank = np.median(rank, -1)              # [R, S]
 
+    cap = lambda n: None if n > N_MAX else int(n)
     out_rows = []
     for i, (h, k) in enumerate(rows):
-        r = dict(heads=h, k=k)
-        for j, c in enumerate(CUTOFFS):
-            r[f"hit@{c}"] = dict(mean=point["recall"][i, j],
-                                 seed_range=[point["seed_recall"][i, :, j].min(),
-                                             point["seed_recall"][i, :, j].max()],
-                                 ci95=[ci["recall"][0][i, j], ci["recall"][1][i, j]])
-        for key in ("a", "b", "n50", "n90", "kl", "nlq", "ln_rank", "centre"):
+        r = dict(heads=h, k=k, reliable_n90=cap(reliable_n[i]),
+                 n90=dict(value=cap(point["n90"][i]),
+                          ci95=[cap(ci["n90"][0][i]), cap(ci["n90"][1][i])]),
+                 n50=dict(value=cap(point["n50"][i]),
+                          ci95=[cap(ci["n50"][0][i]), cap(ci["n50"][1][i])]),
+                 median_rank_by_seed=median_rank[i].tolist())
+        for c in CUTOFFS:
+            sc = point["seed_curve"][i, :, c - 1]
+            r[f"hit@{c}"] = dict(value=point["curve"][i, c - 1],
+                                 seed_range=[sc.min(), sc.max()],
+                                 ci95=[ci["curve"][0][i, c - 1], ci["curve"][1][i, c - 1]])
+        r["recovery"] = {f"{n}->{m}": dict(value=point["recovery"][i, j],
+                                           ci95=[ci["recovery"][0][i, j], ci["recovery"][1][i, j]])
+                         for j, (n, m) in enumerate(pairs)}
+        for key in ("a", "b", "centre", "fit_n50", "fit_n90", "kl", "nlq", "ln_rank"):
             r[key] = dict(value=point[key][i], ci95=[ci[key][0][i], ci[key][1][i]])
         pred = 1 / (1 + np.exp(-(point["a"][i] + point["b"][i] * np.log(CUTOFFS))))
-        r["max_residual_points"] = float(np.abs(pred - point["recall"][i]).max() * 100)
-        r["median_ln_rank"] = float(median_ln_rank[i].mean())
-        r["median_rank"] = float(np.exp(median_ln_rank[i]).mean())
+        r["fit_max_residual_points"] = float(
+            np.abs(pred - point["curve"][i, np.array(CUTOFFS) - 1]).max() * 100)
         out_rows.append(r)
-    across = {key: dict(value=float(point[key]), ci95=[float(ci[key][0]), float(ci[key][1])])
-              for key in ("corr_kl_nlq", "corr_kl_centre", "corr_kl_lnrank",
-                          "corr_kl_top1", "slope_nlq_lnrank")}
+    across = {key: dict(value=point[key], ci95=[ci[key][0], ci[key][1]])
+              for key in ("corr_kl_nlq", "corr_kl_centre", "corr_kl_ln_rank",
+                          "corr_kl_top1", "slope_nlq_on_ln_rank")}
     json.dump(dict(test_items=n_items, seeds=seeds, resamples=a.resamples,
-                   cutoffs=CUTOFFS, rows=out_rows, across_rows=across),
+                   n_max=N_MAX, rows=out_rows, across_rows=across),
               open(a.out, "w"), indent=1, default=float)
 
-    name = lambda h, k: ("none (frozen baseline) | –" if h == 0 else f"{h} | {k}")
-    pc = lambda d: f"{100 * d['mean']:.1f} [{100 * d['ci95'][0]:.1f}, {100 * d['ci95'][1]:.1f}]"
-    print(f"{n_items} test items, seeds {seeds}, {a.resamples} resamples\n")
-    print("| Heads | k | hit@50 | hit@10 | hit@1 | hit@5 | hit@25 | hit@100 |")
-    print("| --- | --- | --- | --- | --- | --- | --- | --- |")
-    for r in out_rows:
-        print(f"| {name(r['heads'], r['k'])} | " + " | ".join(
-            pc(r[f"hit@{c}"]) for c in (50, 10, 1, 5, 25, 100)) + " |")
-    print("\nSeed ranges, hit@50 and hit@10:")
-    for r in out_rows:
-        s50, s10 = r["hit@50"]["seed_range"], r["hit@10"]["seed_range"]
-        print(f"  {name(r['heads'], r['k'])}: {100*s50[0]:.1f}–{100*s50[1]:.1f}, "
-              f"{100*s10[0]:.1f}–{100*s10[1]:.1f}")
+    # ---- Markdown ----
+    name = lambda r: "none (frozen baseline) | –" if r["heads"] == 0 else f"{r['heads']} | {r['k']}"
+    num = lambda n: f">{N_MAX}" if n is None else str(n)
+    nci = lambda d: f"{num(d['value'])} [{num(d['ci95'][0])}, {num(d['ci95'][1])}]"
+    pc = lambda d: f"{100 * d['value']:.1f} [{100 * d['ci95'][0]:.1f}, {100 * d['ci95'][1]:.1f}]"
     v = lambda d, f: f"{d['value']:{f}} [{d['ci95'][0]:{f}}, {d['ci95'][1]:{f}}]"
-    print("\n| Heads | k | a | b | Max residual, points | N for 50% | N for 90% |")
+    print(f"{n_items} test items, seeds {seeds}, {a.resamples} resamples\n")
+    print("| Heads | k | List size for reliable 90% | List size where recall reaches 90% | "
+          "First page: list size for 50% |")
+    print("| --- | --- | --- | --- | --- |")
+    for r in out_rows:
+        print(f"| {name(r)} | {num(r['reliable_n90'])} | {nci(r['n90'])} | {nci(r['n50'])} |")
+    print("\n| Heads | k | " + " | ".join(f"hit@{c}" for c in CUTOFFS) + " |")
+    print("| --- | --- |" + " --- |" * len(CUTOFFS))
+    for r in out_rows:
+        print(f"| {name(r)} | " + " | ".join(pc(r[f"hit@{c}"]) for c in CUTOFFS) + " |")
+    print("\nSeed ranges of hit@10 and hit@50, in points:")
+    for r in out_rows:
+        s10, s50 = r["hit@10"]["seed_range"], r["hit@50"]["seed_range"]
+        print(f"  {name(r)}: {100*s10[0]:.1f}–{100*s10[1]:.1f}; {100*s50[0]:.1f}–{100*s50[1]:.1f}")
+    labels = [f"{n}→{m}" for n, m in pairs]
+    print("\n| Heads | k | " + " | ".join(labels) + " |")
+    print("| --- | --- |" + " --- |" * len(labels))
+    for r in out_rows:
+        print(f"| {name(r)} | " + " | ".join(
+            f"{100 * d['value']:.0f} [{100 * d['ci95'][0]:.0f}, {100 * d['ci95'][1]:.0f}]"
+            for d in r["recovery"].values()) + " |")
+    print("\n| Heads | k | a | b | Max residual, points | Fitted N for 50% | Fitted N for 90% |")
     print("| --- | --- | --- | --- | --- | --- | --- |")
     for r in out_rows:
-        print(f"| {name(r['heads'], r['k'])} | {v(r['a'], '.2f')} | {v(r['b'], '.3f')} | "
-              f"{r['max_residual_points']:.2f} | {v(r['n50'], '.1f')} | {v(r['n90'], '.0f')} |")
-    print("\n| Heads | k | Test KL | Mean −ln q(true) | Mean ln rank | Median rank | Fitted centre −a/b |")
-    print("| --- | --- | --- | --- | --- | --- | --- |")
+        print(f"| {name(r)} | {v(r['a'], '.2f')} | {v(r['b'], '.3f')} | "
+              f"{r['fit_max_residual_points']:.2f} | {v(r['fit_n50'], '.1f')} | {v(r['fit_n90'], '.0f')} |")
+    print("\n| Heads | k | Test KL | Mean −ln q(true) | Mean ln rank | Fitted centre −a/b |")
+    print("| --- | --- | --- | --- | --- | --- |")
     for r in out_rows:
-        print(f"| {name(r['heads'], r['k'])} | {v(r['kl'], '.3f')} | {v(r['nlq'], '.3f')} | "
-              f"{v(r['ln_rank'], '.3f')} | {r['median_rank']:.1f} | {v(r['centre'], '.3f')} |")
+        print(f"| {name(r)} | {v(r['kl'], '.3f')} | {v(r['nlq'], '.3f')} | "
+              f"{v(r['ln_rank'], '.3f')} | {v(r['centre'], '.3f')} |")
     print()
     for key, d in across.items():
-        print(f"{key}: {v(d, '.3f')}")
+        print(f"{key}: {d['value']:.3f} [{d['ci95'][0]:.3f}, {d['ci95'][1]:.3f}]")
 
 
 if __name__ == "__main__":
