@@ -5,6 +5,9 @@ For every checkpoint written by sweep.py --save-dir, reports the test
 KL, the mean of -ln q(true folder), and the mean and median of
 ln(rank of the true folder), where q is the student's softmax over all
 folders and rank 1 means the true folder is first.
+
+Also writes the per-item values (--items), which analyze_recall.py
+resamples for its confidence intervals.
 """
 import argparse
 import glob
@@ -27,6 +30,7 @@ def main():
     ap.add_argument("--data", required=True)
     ap.add_argument("--ckpt-dir", required=True)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--items", required=True, help="per-item .npz to write")
     ap.add_argument("--tau", type=float, default=1.0)
     a = ap.parse_args()
 
@@ -38,23 +42,26 @@ def main():
     title = jnp.asarray(z["title_vec"])
     hops = jnp.asarray(hop_table(z["parent"], z["depth"]))
 
-    @jax.jit
     def batch(params, qb, gb, k):
         s = model.logits(params, qb, title, k)
         logq = jax.nn.log_softmax(s / a.tau, axis=-1)
-        own = jnp.take_along_axis(s, gb[:, None], 1)
-        rank = 1 + jnp.sum(s > own, axis=-1)
+        rank = model.true_rank(s, gb)
         kl = model.query_kl(s, hops[gb].astype(jnp.float32), a.tau)
         return kl, -jnp.take_along_axis(logq, gb[:, None], 1)[:, 0], rank
 
-    rows = []
+    batch = jax.jit(batch, static_argnames="k")
+    rows, items = [], {}
     for path in sorted(glob.glob(os.path.join(a.ckpt_dir, "*.npz"))):
         m = re.fullmatch(r"h(\d+)_k(\d+)_lam([\d.]+)_s(\d+)\.npz", os.path.basename(path))
         heads, k, seed = int(m.group(1)), int(m.group(2)), int(m.group(4))
         params = {name: jnp.asarray(v) for name, v in np.load(path).items()}
-        out = [batch(params, q[s:s + 512], g[s:s + 512], k) for s in range(0, len(q), 512)]
+        out = [batch(params, q[s:s + 512], g[s:s + 512], k=k) for s in range(0, len(q), 512)]
         kl, nlq, rank = (np.concatenate([np.asarray(o[i]) for o in out]) for i in range(3))
         ln_rank = np.log(rank)
+        tag = f"h{heads}_k{k}_s{seed}"
+        items[tag + "_rank"] = rank.astype(np.int16)
+        items[tag + "_nlq"] = nlq.astype(np.float32)
+        items[tag + "_kl"] = kl.astype(np.float32)
         slope = float(np.polyfit(ln_rank, nlq, 1)[0])        # per item, within the run
         rows.append(dict(
             heads=heads, k=k, seed=seed, test_items=len(q),
@@ -64,6 +71,7 @@ def main():
             test_recall={str(n_): float((rank <= n_).mean()) for n_ in RECALL_AT}))
         print(json.dumps(rows[-1]), flush=True)
     json.dump(dict(tau=a.tau, rows=rows), open(a.out, "w"), indent=1)
+    np.savez_compressed(a.items, **items)
 
 
 if __name__ == "__main__":

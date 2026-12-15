@@ -51,6 +51,18 @@ def query_kl(student_logits, hops, tau):
     return jnp.sum(jnp.exp(lt) * (lt - ls), axis=-1)
 
 
+def true_rank(student_logits, g):
+    """Rank of folder g, 1 = first. Order: score descending, ties by index.
+
+    This is the order argmax uses, so rank 1 agrees with the top-1 pick.
+    Folders with identical titles have identical scores, so ties do occur.
+    """
+    own = jnp.take_along_axis(student_logits, g[:, None], 1)
+    index = jnp.arange(student_logits.shape[-1])[None, :]
+    ahead = (student_logits > own) | ((student_logits == own) & (index < g[:, None]))
+    return 1 + jnp.sum(ahead, axis=-1)
+
+
 def gram_margin(vectors, threshold):
     """Sum over pairs i<j of max(0, cosine - threshold)^2; vectors [..., n, D]."""
     u = _unit(vectors)

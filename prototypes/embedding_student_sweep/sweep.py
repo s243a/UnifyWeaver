@@ -84,8 +84,7 @@ def make_eval(title, hop_tab, k, tau):
         h = hop_tab[g].astype(jnp.float32)
         kl = model.query_kl(s, h, tau)
         pick = jnp.argmax(s, axis=-1)
-        own = jnp.take_along_axis(s, g[:, None], 1)
-        rank = 1 + jnp.sum(s > own, axis=-1)        # 1 = the true folder is first
+        rank = model.true_rank(s, g)                # 1 = the true folder is first
         return kl, pick == g, jnp.take_along_axis(h, pick[:, None], 1)[:, 0], rank
 
     def run(params, q, g):
