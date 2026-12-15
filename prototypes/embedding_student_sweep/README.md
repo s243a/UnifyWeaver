@@ -1151,6 +1151,61 @@ against a median of 0.87 over all edges. Share of weight, %:
 
 The full rows are in `results_edge_family.json`.
 
+## Learned edge weights for the leaky re-ranker: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**What.** The same re-ranker, `g (L + g I)⁻¹` applied to the student's
+probabilities, with its edge conductances trained. The students stay
+frozen: the fresh split's fifteen checkpoints. One set of re-ranker
+parameters per model and graph, shared by that model's five seeds.
+
+**Step 1, three global parameters.** For an edge between folders with
+n1 and n2 neighbours and gloss similarity s:
+
+    conductance ∝ ((n1² + n2²) / E[n²])^(−α/2) · (0.1 + s)^β
+
+scaled to a mean of 1, with leak g. α = 1, β = 1 is the degree × gloss
+form; α = 1, β = 0 the degree form; α = β = 0 unit edges. Training
+starts from α = 1, β = 1 and the leak chosen for that model in the
+edge-weight family (10 for KL only, 3 for the two margin models).
+
+- Loss: the top-10 margin loss (margin 1) on the log of the re-ranked
+  scores, against the designated folder.
+- Data: 3,000 training-split items per seed, drawn once, 15,000 per
+  model. Adam on (α, β, ln g), learning rate 0.05, 150 steps of 1,024
+  items. Gradients go through the solve by one adjoint solve per step.
+- **Selection rule:** held-out hit@50, mean over the five seeds, is
+  measured at step 0 and every 10 steps. The step with the highest
+  value is kept; step 0 is the fixed setting, so it can win.
+- It is scored once on the test split against no re-ranking, the fixed
+  degree × gloss setting, and the hop kernel at T = 0.5, on hit@10,
+  hit@50 and hit@120 with paired 95% intervals.
+
+A known weakness, stated in advance: the students were trained on the
+training items, so their scores there are sharper than on new items.
+A re-ranker trained on them may learn to spread less than new items
+need. The held-out selection guards the choice of step, not the
+direction training moves in.
+
+**Step 2, a correction per edge, only where step 1 helps.** For a
+model whose kept step beats step 0 by at least 0.2 points of held-out
+hit@50: multiply each edge's conductance by exp(δ_e), δ starting at 0,
+with a penalty λ · mean(δ²) pulling it toward step 1's form. λ is 1,
+0.1 or 0.01, Adam at 0.02 for 300 steps, and the (λ, step) with the
+highest held-out hit@50 is kept and scored the same way. If no model
+passes the 0.2-point gate, step 2 is not run.
+
+**Step 3, several parents.** Step 1 is also run on the graph with
+every hypernym edge between folders (degrees counted in that graph).
+Every item with more than one parent folder outside the training split
+(held-out and test together) is scored against the designated parent
+and against any valid parent, for: no re-ranking, the hop kernel, and
+the fixed and the learned setting on each graph. The count of such
+items is reported. The held-out half of them took part in choosing the
+step, which is a small leak and is why they are reported together with
+the count.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
