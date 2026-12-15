@@ -830,6 +830,58 @@ radiographer). Twelve items is a sample to look at, not a measurement.
 This list was taken before the margin-loss results; the margin loss
 recovers a large part of this tail.
 
+## Fresh-split test: plan, written before the runs
+
+This section was committed before any of these runs started. The
+results go below it.
+
+**Why.** The margin loss, its N, and the hop re-ranker's temperature
+were all judged on the original test split. This repeats the three
+candidates on items no evaluation or choice has looked at.
+
+**Split.** `--split-seed 1`. Its 2,128 held-out and 2,129 test items
+are drawn only from the original *training* items. The original
+held-out and test items go into its training set. No item of the new
+held-out or test split was in the original held-out or test split.
+
+**Runs.** 64 heads, k = 12, routing temperature 0.1, 100 epochs, the
+same learning rates, seeds 1 to 5, for each of:
+
+1. KL only;
+2. top-10 margin only (margin 1);
+3. KL + top-10 margin (weight 1 each).
+
+**Checkpoint rule, the same for all three.** The epoch with the highest
+held-out hit@10, the earliest one on a tie (`--select-hits 10`). The
+epoch with the best held-out value of each run's own objective is
+reported next to it as a secondary result.
+
+**What is compared.** On the new test split, mean over the five seeds,
+95% intervals from resampling test items, paired across models:
+
+- primary: hit@10, margin only minus KL only, and KL + margin minus KL
+  only;
+- also: hit@50, hit@120, the list size for a reliable 90%, and the
+  list size for 50%.
+
+**Hop re-ranker, a separate candidate.** The student's probabilities
+are spread with `softmax(−hops / T)` and re-ranked, on the checkpoints
+chosen above. T is chosen per model from 0.25, 0.35, 0.5, 0.7 and 1.0
+as the one with the highest held-out hit@50, mean over seeds. It is
+then scored once on the new test split against no re-ranking.
+
+**Several routes.** For test items with more than one parent folder,
+recall is scored two ways: the designated parent (the first hypernym,
+as before) and any valid parent (the best rank over the item's parent
+folders). Both are reported for no kernel, the leaky spread on the
+tree, and the leaky spread on the all-hypernyms graph, at leaks 1.58
+and 0.063.
+
+**Misses after margin training.** For every model and seed, the items
+still missed at 120 folders: how many, how far the top pick is from the
+true folder, and the share with a top-10 pick within 2 and within 4
+hops.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"

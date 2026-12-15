@@ -38,6 +38,24 @@ def hop_table(parent, depth):
     return hops
 
 
+def split_indices(n, split_seed=0):
+    """(train, held-out, test) item indices, 80/10/10.
+
+    split_seed 0 is the split every earlier run used. Any other seed is a
+    fresh split: its held-out and test items are drawn only from the
+    original training items, which no evaluation or choice has looked at.
+    The original held-out and test items go into its training set.
+    """
+    perm = np.random.default_rng(0).permutation(n)
+    n_tr, n_ho = int(0.8 * n), int(0.1 * n)
+    n_te = n - n_tr - n_ho
+    if split_seed == 0:
+        return perm[:n_tr], perm[n_tr:n_tr + n_ho], perm[n_tr + n_ho:]
+    pool = np.random.default_rng(split_seed).permutation(perm[:n_tr])
+    return (np.concatenate([pool[n_te + n_ho:], perm[n_tr:]]),
+            pool[n_te:n_te + n_ho], pool[:n_te])
+
+
 def spherical_kmeans(x, m, seed, iters=25):
     rng = np.random.default_rng(seed)
     c = x[rng.choice(len(x), m, replace=False)].copy()
@@ -219,6 +237,8 @@ def main():
     ap.add_argument("--learn-temperature", action="store_true",
                     help="train the routing temperature (as its log), starting "
                          "from --attend-temperature")
+    ap.add_argument("--split-seed", type=int, default=0,
+                    help="0: the original split; other: a fresh split (see split_indices)")
     ap.add_argument("--epochs", type=int, default=100)
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--lr-scalar", type=float, default=0.05)
@@ -230,11 +250,11 @@ def main():
 
     z = np.load(a.data)
     n = len(z["q_vec"])
-    perm = np.random.default_rng(0).permutation(n)        # one fixed split
+    split = split_indices(n, a.split_seed)
     n_tr, n_ho = int(0.8 * n), int(0.1 * n)
     data = dict(q=z["q_vec"], g=z["true_folder"], title=jnp.asarray(z["title_vec"]),
                 hops=jnp.asarray(hop_table(z["parent"], z["depth"])),
-                split=(perm[:n_tr], perm[n_tr:n_tr + n_ho], perm[n_tr + n_ho:]))
+                split=split)
     print(f"queries {n} (train {n_tr}, held-out {n_ho}, test {n - n_tr - n_ho})  "
           f"folders {len(z['title_vec'])}", flush=True)
 

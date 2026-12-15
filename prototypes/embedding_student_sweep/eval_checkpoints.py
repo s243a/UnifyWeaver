@@ -20,7 +20,7 @@ import jax.numpy as jnp
 import numpy as np
 
 import model
-from sweep import RECALL_AT, hop_table
+from sweep import RECALL_AT, hop_table, split_indices
 
 jax.config.update("jax_platform_name", "cpu")
 
@@ -32,13 +32,15 @@ def main():
     ap.add_argument("--pattern", default="*.npz")
     ap.add_argument("--out", required=True)
     ap.add_argument("--items", required=True, help="per-item .npz to write")
+    ap.add_argument("--split-seed", type=int, default=0)
+    ap.add_argument("--held-out", action="store_true",
+                    help="evaluate on the held-out split instead of the test split")
     ap.add_argument("--tau", type=float, default=1.0)
     a = ap.parse_args()
 
     z = np.load(a.data)
     n = len(z["q_vec"])
-    perm = np.random.default_rng(0).permutation(n)          # sweep.py's split
-    te = perm[int(0.8 * n) + int(0.1 * n):]
+    te = split_indices(n, a.split_seed)[1 if a.held_out else 2]
     q, g = z["q_vec"][te], z["true_folder"][te]
     title = jnp.asarray(z["title_vec"])
     hops = jnp.asarray(hop_table(z["parent"], z["depth"]))
