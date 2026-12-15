@@ -1298,6 +1298,56 @@ of five seeds:
 
 The full rows, traces and intervals are in `results_learn_edges.json`.
 
+### The effective degree exponent of the learned network
+
+`edge_slope.py`, on the step-1 network learned for the KL-only model on
+the tree (α = 2.23, β = −0.26, leak 4.96, from `results_learn_edges.json`).
+No training.
+
+For a source at folder u, the potential at a neighbour w divided by the
+potential at u is the factor for the hop u → w. It was measured from a
+solve at every folder, for all 12,346 directed hops, and its log was
+fitted against log sqrt(n_u² + n_w²), the degree term the conductance
+is built from.
+
+| Quantity | Slope |
+| --- | --- |
+| Trained exponent α | 2.23 |
+| Edge conductance alone (includes the gloss term) | −2.18 |
+| **Measured per-hop factor** | **−2.04** |
+| The estimate c / (leak + Σc at the folder entered) | −2.04 |
+
+| Degree of the folder entered | Hops | Median factor | Median Σc at such folders | Leak's share of leak + Σc | Slope of the factor |
+| --- | --- | --- | --- | --- | --- |
+| 1–2 | 6,116 | 0.144 | 1.09 | 82% | −2.02 |
+| 3–5 | 2,697 | 0.111 | 3.26 | 60% | −2.14 |
+| 6–15 | 2,085 | 0.028 | 1.72 | 74% | −2.10 |
+| 16 and up | 1,448 | 0.003 | 0.60 | 89% | −2.13 |
+
+- **The network acts like an exponent of about 2.0, not 2.2.** The
+  measured factor falls with degree at −2.04, against −2.18 for the
+  conductance alone.
+- **The leak accounts for the gap.** The estimate c / (leak + Σc)
+  reproduces the measured factor (root-mean-square log error 0.06) and
+  the same slope. The sum of conductances in the denominator falls
+  with degree too, which takes back about 0.14 of the exponent.
+- **The leak dominates everywhere, most of all at busy folders.** It
+  is 60 to 89% of the denominator. Busy folders have the smallest
+  conductance sums (median 0.60 at degree 16 and up), because each of
+  their many edges is so weak. So the picture is closer to "leak
+  dominant, exponent near α" than to "edges dominant, exponent 1".
+- The slope is nearly the same in every degree band (−2.02 to −2.14),
+  so the effective exponent does not change much between small and
+  busy folders.
+- Fitted against one end's degree only, the slope is about −0.95,
+  because each edge's term mixes both ends. Fitted on both ends
+  together it is −1.49 and −1.52, which add up to about 3: a hop into
+  or out of a folder ten times busier passes on about a thousandth as
+  much.
+
+This is one learned network, for one model. The α of 2.1 to 2.2 reached
+on the other models was at steps that held-out selection rejected.
+
 ## Re-ranker fitted on unseen items, and an any-parent loss: plan, written before the runs
 
 This section was committed before the runs. The results go below it.
