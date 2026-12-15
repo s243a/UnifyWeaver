@@ -23,6 +23,12 @@ is found on a fine grid. For those pairs the script reports:
               each kernel, score'(f) = sum_f' q(f') P(f | source f'), and
               the true folder is re-ranked. Checkpoints are not retrained.
 
+--edge-weights gloss repeats the leaky spread with a conductance per
+edge in place of unit edges: floor + the TF-IDF cosine between the
+parent's and the child's WordNet text (lemmas and gloss), scaled to a
+mean of 1. The text overlap is lexical and does not use the student's
+encoder. It is compared with the unit-edge spread at the same leak.
+
 --missed lists test items whose true folder is not in the first 120,
 with the hop distance from the model's top picks to the true folder.
 """
@@ -31,6 +37,10 @@ import glob
 import json
 import os
 import time
+
+import collections
+import math
+import re
 
 import jax
 import jax.numpy as jnp
@@ -49,11 +59,28 @@ MATCH_ON = (1, 2, 3, 5)
 HITS = (1, 10, 50, 120)
 
 
-def laplacian(parent):
+def gloss_conductance(syn, folder_ids, parent, floor):
+    """Per edge (child f >= 1 to its parent): floor + TF-IDF cosine, mean 1."""
+    docs = []
+    for f in folder_ids:
+        words, gloss, _ = syn[str(f)]
+        docs.append(collections.Counter(re.findall(r"[a-z]+", (" ".join(words) + " " + gloss).lower())))
+    df = collections.Counter(w for d in docs for w in d)
+    idf = {w: math.log(len(docs) / c) for w, c in df.items()}
+    vecs = [{w: c * idf[w] for w, c in d.items()} for d in docs]
+    norm = [math.sqrt(sum(v * v for v in d.values())) or 1.0 for d in vecs]
+    sim = np.array([sum(v * vecs[parent[f]].get(w, 0.0) for w, v in vecs[f].items())
+                    / (norm[f] * norm[parent[f]]) for f in range(1, len(parent))])
+    c = floor + sim
+    return c / c.mean(), sim
+
+
+def laplacian(parent, conductance=None):
     child = np.arange(1, len(parent))
     par = parent[1:]
     n = len(parent)
-    adj = sp.coo_matrix((np.ones(len(child)), (child, par)), shape=(n, n))
+    w = np.ones(len(child)) if conductance is None else conductance
+    adj = sp.coo_matrix((w, (child, par)), shape=(n, n))
     adj = (adj + adj.T).tocsc()
     return sp.diags(np.asarray(adj.sum(0)).ravel()) - adj
 
@@ -114,6 +141,9 @@ def main():
     ap.add_argument("--ckpt-dir", help="checkpoints for the ranker and --missed")
     ap.add_argument("--patterns", nargs="*",
                     default=["h0_k0_lam0.0_s*.npz", "h64_k12_lam1.0_s*.npz"])
+    ap.add_argument("--edge-weights", choices=["gloss"],
+                    help="also run the leaky spread with a conductance per edge")
+    ap.add_argument("--edge-floor", type=float, default=0.1)
     ap.add_argument("--missed", type=int, default=0, help="list this many missed items")
     ap.add_argument("--wordnet-noun", help="data.noun, for the names in --missed")
     ap.add_argument("--resamples", type=int, default=1000)
@@ -172,6 +202,24 @@ def main():
                           teacher_ms_per_source=teacher_ms, lu_factor_ms=factor_ms,
                           lu_solve_ms_per_source=lu_ms, **cg_cost(lap, g, sample)))
     out["matched"] = pairs
+
+    # ---- a conductance per edge, at the same leaks ----
+    lap_w, weighted = None, []
+    if a.edge_weights:
+        cond, sim = gloss_conductance(load_nouns(a.wordnet_noun), z["folder_id"],
+                                      z["parent"], a.edge_floor)
+        lap_w = laplacian(z["parent"], cond)
+        pct = [5, 25, 50, 75, 95]
+        out["edge_weights"] = dict(
+            source="TF-IDF cosine of WordNet lemmas and gloss, parent vs child",
+            floor=a.edge_floor, similarity_percentiles=np.percentile(sim, pct).tolist(),
+            share_of_edges_with_zero_similarity=float((sim == 0).mean()),
+            conductance_percentiles=np.percentile(cond, pct).tolist(), percentiles=pct)
+        for p in pairs:
+            weighted.append(dict(temperature=p["temperature"], leak=p["leak"],
+                                 **describe(leaky_rows(lap_w, p["leak"], src)[inverse]),
+                                 **cg_cost(lap_w, p["leak"], sample)))
+    out["weighted"] = weighted
     out["hop_table_secs"] = hop_table_secs
     out["cg_by_leak"] = [dict(leak=g, **cg_cost(lap, g, sample[:20])) for g in a.leaks]
 
@@ -216,8 +264,11 @@ def main():
                             teacher_rows(hops.astype(np.int64), p["temperature"])))
             kernels.append((f"leaky g={p['leak']:.3g}",
                             leaky_rows(lap, p["leak"], np.arange(n_f))))
+            if lap_w is not None:
+                kernels.append((f"gloss-weighted g={p['leak']:.3g}",
+                                leaky_rows(lap_w, p["leak"], np.arange(n_f))))
         for name, scores in ckpts.items():
-            base = None
+            base, uniform = None, None
             for kname, kern in kernels:
                 by_seed = []
                 for s in scores:
@@ -228,6 +279,14 @@ def main():
                 if kern is None:
                     base = r
                 diffs = {}
+                if kname.startswith("leaky"):
+                    uniform = r
+                if kname.startswith("gloss"):          # against unit edges, same leak
+                    for c in (10, 50, 120):
+                        d = r["boot"][:, c - 1] - uniform["boot"][:, c - 1]
+                        diffs[f"hit@{c}_minus_unit_edges"] = dict(
+                            value=float(r["curve"][c - 1] - uniform["curve"][c - 1]),
+                            lo=float(np.percentile(d, 2.5)), hi=float(np.percentile(d, 97.5)))
                 for c in (50, 120):
                     d = r["boot"][:, c - 1] - base["boot"][:, c - 1]
                     diffs[f"hit@{c}_minus_none"] = dict(
@@ -311,6 +370,20 @@ def main():
     for r in out["cg_by_leak"]:
         print(f"| {r['leak']:g} | {r['cg_iterations_median']:.0f} ({r['cg_iterations_max']}) | "
               f"{r['cg_ms_per_source']:.2f} |")
+    if weighted:
+        e = out["edge_weights"]
+        print(f"\nConductance per edge from gloss overlap (floor {e['floor']}, mean 1). "
+              f"Percentiles 5/25/50/75/95 of the similarity: "
+              + " / ".join(f"{x:.2f}" for x in e["similarity_percentiles"])
+              + "; of the conductance: " + " / ".join(f"{x:.2f}" for x in e["conductance_percentiles"])
+              + f"; edges with no shared word: {100 * e['share_of_edges_with_zero_similarity']:.0f}%\n")
+        print("| Leak | Edges | " + head + " CG iterations, median (max) | CG per source, ms |")
+        print("| --- | --- |" + " --- |" * (len(RADII) + 3))
+        for p, w in zip(pairs, weighted):
+            print(f"| {p['leak']:.3g} | unit | {cells(p['leaky'])} | "
+                  f"{p['cg_iterations_median']:.0f} ({p['cg_iterations_max']}) | {p['cg_ms_per_source']:.2f} |")
+            print(f"| {w['leak']:.3g} | gloss-weighted | {cells(w)} | "
+                  f"{w['cg_iterations_median']:.0f} ({w['cg_iterations_max']}) | {w['cg_ms_per_source']:.2f} |")
     if ranker:
         num = lambda v: f">{N_MAX}" if v is None else str(v)
         pc = lambda d: f"{100 * d['value']:.1f}"
@@ -324,6 +397,14 @@ def main():
                   + " | ".join(pc(r[f"hit@{c}"]) for c in HITS)
                   + f" | {num(r['reliable_n90'])} | {dd(r['hit@50_minus_none'])} | "
                   f"{dd(r['hit@120_minus_none'])} |")
+        if weighted:
+            print("\nGloss-weighted minus unit edges at the same leak, points [95% interval]:\n")
+            print("| Checkpoint | Leak | hit@10 | hit@50 | hit@120 |")
+            print("| --- | --- | --- | --- | --- |")
+            for r in ranker:
+                if r["kernel"].startswith("gloss"):
+                    print(f"| {r['checkpoint']} | {r['kernel'].split('=')[1]} | "
+                          + " | ".join(dd(r[f"hit@{c}_minus_unit_edges"]) for c in (10, 50, 120)) + " |")
     if missed:
         s = missed["summary"]
         print(f"\nMissed at 120 ({missed['checkpoint']}): {s['missed']} of {s['items']} items.")
