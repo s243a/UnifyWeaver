@@ -66,7 +66,8 @@ def main():
     for path in sorted(glob.glob(os.path.join(a.ckpt_dir, a.pattern))):
         m = re.search(r"h(\d+)_k(\d+).*_s(\d+)\.npz", os.path.basename(path))
         heads, k, seed = (int(x) for x in m.groups())
-        params = {name: jnp.asarray(v) for name, v in np.load(path).items()}
+        params = {name: jnp.asarray(v) for name, v in np.load(path).items()
+                  if not name.startswith("meta_")}
         log_t = params.pop("log_attend_t", None)    # t is always passed explicitly
         if a.learned:
             if log_t is None:
@@ -92,7 +93,8 @@ def main():
                 test_hops=float(hop.mean()), top_head_weight=float(top_w.mean()),
                 effective_heads=float(eff.mean()),
                 **{f"hit@{c}": float((rank <= c).mean()) for c in RECALL_AT}))
-    # The cosine gaps do not depend on the routing temperature.
+    # The cosine gaps do not depend on the routing temperature, only on the
+    # checkpoint. The summary and the bin edges come from the first row.
     first = next(iter(per_item.values()))
     gap2, gapk = np.concatenate(first["gap2"]), np.concatenate(first["gapk"])
     edges = np.percentile(gap2, [0, 25, 50, 75, 90, 100])
@@ -105,6 +107,7 @@ def main():
     spread = {}
     for t, d in per_item.items():
         eff, top = np.concatenate(d["eff"]), np.concatenate(d["top"])
+        gap2 = np.concatenate(d["gap2"])     # this row's own checkpoints
         by_gap = [dict(median_effective_heads=float(np.median(eff[(gap2 >= lo) & (gap2 < hi)])),
                        median_top_head_weight=float(np.median(top[(gap2 >= lo) & (gap2 < hi)])))
                   for lo, hi in bins]

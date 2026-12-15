@@ -34,8 +34,26 @@ CUTOFFS = (1, 5, 10, 25, 50, 100)
 DOUBLING = (1, 2, 4, 8, 16, 32, 64)        # N -> 2N; 50 -> 100 is added
 N_MAX = 2048                               # recall is tabulated for N = 1..N_MAX
 PAIRED_AT = (120, 50)                      # list sizes for the paired comparison
-ROW_ORDER = [(0, 0), (64, 1), (64, 2), (64, 4), (64, 8), (64, 12), (64, 16),
-             (32, 8), (128, 8)]
+ROW_ORDER = ["h0_k0", "h64_k1", "h64_k2", "h64_k4", "h64_k8", "h64_k12", "h64_k16",
+             "h32_k8", "h128_k8"]            # the k sweep; other labels follow, sorted
+REFS = ("h0_k0", "h64_k12")
+
+
+def pretty(label):
+    """h64_k16_t0.3_m10kl_sel10 -> '64 heads, k = 16, T = 0.3, KL + margin at 10, ...'."""
+    m = re.fullmatch(r"h(\d+)_k(\d+)(?:_t([\d.]+|learned))?(?:_m(\d+)(kl|only))?"
+                     r"(?:_sel(\d+))?", label)
+    heads, k, t, mn, mk, sel = m.groups()
+    if heads == "0":
+        return "frozen baseline"
+    out = [f"{heads} heads", f"k = {k}"]
+    if t:
+        out.append("learned T" if t == "learned" else f"T = {t}")
+    if mn:
+        out.append(f"margin at {mn} only" if mk == "only" else f"KL + margin at {mn}")
+    if sel:
+        out.append(f"epoch picked by held-out hit@{sel}")
+    return ", ".join(out)
 
 
 def logit(p):
@@ -69,18 +87,27 @@ def slope(x, y):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--items", required=True)
+    ap.add_argument("--items", required=True, nargs="+")
+    ap.add_argument("--rows", nargs="*", help="labels to report, in order (default: all)")
+    ap.add_argument("--refs", nargs="*", default=list(REFS),
+                    help="labels every other row is compared against")
+    ap.add_argument("--no-matrix", action="store_true",
+                    help="skip the full row-by-row paired tables")
     ap.add_argument("--out", required=True)
     ap.add_argument("--resamples", type=int, default=1000)
     ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
 
-    z = np.load(a.items)
-    seeds = sorted({int(re.search(r"_s(\d+)_", k).group(1)) for k in z.files})
-    rows = [r for r in ROW_ORDER
-            if all(f"h{r[0]}_k{r[1]}_s{s}_rank" in z.files for s in seeds)]
-    get = lambda what, t: np.stack([np.stack([z[f"h{h}_k{k}_s{s}_{what}"] for s in seeds])
-                                    for h, k in rows]).astype(t)
+    z = {}
+    for path in a.items:                       # later files win on a shared key
+        z.update(np.load(path).items())
+    parsed = [re.fullmatch(r"(.+)_s(\d+)_(rank|nlq|kl)", k) for k in z]
+    seeds = sorted({int(m.group(2)) for m in parsed})
+    labels = {m.group(1) for m in parsed}
+    order = a.rows or (ROW_ORDER + sorted(labels - set(ROW_ORDER)))
+    rows = [r for r in order if all(f"{r}_s{s}_rank" in z for s in seeds)]
+    get = lambda what, t: np.stack([np.stack([z[f"{r}_s{s}_{what}"] for s in seeds])
+                                    for r in rows]).astype(t)
     rank, nlq, kl = get("rank", int), get("nlq", float), get("kl", float)   # [R, S, I]
     n_rows, n_seeds, n_items = rank.shape
     ln_rank = np.log(rank)
@@ -137,15 +164,16 @@ def main():
                     continue
                 d = boot_curve[:, i, n - 1] - boot_curve[:, j, n - 1]
                 lo, hi = np.percentile(d, [2.5, 97.5])
-                cells.append(dict(row=list(rows[i]), minus=list(rows[j]),
+                cells.append(dict(row=rows[i], minus=rows[j],
                                   value=point["curve"][i, n - 1] - point["curve"][j, n - 1],
                                   ci95=[lo, hi], excludes_zero=bool(lo > 0 or hi < 0)))
         paired[str(n)] = cells
 
     cap = lambda n: None if n > N_MAX else int(n)
     out_rows = []
-    for i, (h, k) in enumerate(rows):
-        r = dict(heads=h, k=k, reliable_n90=cap(reliable_n[i]),
+    for i, label in enumerate(rows):
+        h, k = (int(x) for x in re.match(r"h(\d+)_k(\d+)", label).groups())
+        r = dict(label=label, heads=h, k=k, reliable_n90=cap(reliable_n[i]),
                  n90=dict(value=cap(point["n90"][i]),
                           ci95=[cap(ci["n90"][0][i]), cap(ci["n90"][1][i])]),
                  n50=dict(value=cap(point["n50"][i]),
@@ -174,19 +202,19 @@ def main():
               open(a.out, "w"), indent=1, default=float)
 
     # ---- Markdown ----
-    name = lambda r: "none (frozen baseline) | –" if r["heads"] == 0 else f"{r['heads']} | {r['k']}"
+    name = lambda r: pretty(r["label"])
     num = lambda n: f">{N_MAX}" if n is None else str(n)
     nci = lambda d: f"{num(d['value'])} [{num(d['ci95'][0])}, {num(d['ci95'][1])}]"
     pc = lambda d: f"{100 * d['value']:.1f} [{100 * d['ci95'][0]:.1f}, {100 * d['ci95'][1]:.1f}]"
     v = lambda d, f: f"{d['value']:{f}} [{d['ci95'][0]:{f}}, {d['ci95'][1]:{f}}]"
     print(f"{n_items} test items, seeds {seeds}, {a.resamples} resamples\n")
-    print("| Heads | k | List size for reliable 90% | List size where recall reaches 90% | "
+    print("| Setting | List size for reliable 90% | List size where recall reaches 90% | "
           "First page: list size for 50% |")
-    print("| --- | --- | --- | --- | --- |")
+    print("| --- | --- | --- | --- |")
     for r in out_rows:
         print(f"| {name(r)} | {num(r['reliable_n90'])} | {nci(r['n90'])} | {nci(r['n50'])} |")
-    print("\n| Heads | k | " + " | ".join(f"hit@{c}" for c in CUTOFFS) + " |")
-    print("| --- | --- |" + " --- |" * len(CUTOFFS))
+    print("\n| Setting | " + " | ".join(f"hit@{c}" for c in CUTOFFS) + " |")
+    print("| --- |" + " --- |" * len(CUTOFFS))
     for r in out_rows:
         print(f"| {name(r)} | " + " | ".join(pc(r[f"hit@{c}"]) for c in CUTOFFS) + " |")
     print("\nSeed ranges of hit@10 and hit@50, in points:")
@@ -194,19 +222,19 @@ def main():
         s10, s50 = r["hit@10"]["seed_range"], r["hit@50"]["seed_range"]
         print(f"  {name(r)}: {100*s10[0]:.1f}–{100*s10[1]:.1f}; {100*s50[0]:.1f}–{100*s50[1]:.1f}")
     labels = [f"{n}→{m}" for n, m in pairs]
-    print("\n| Heads | k | " + " | ".join(labels) + " |")
-    print("| --- | --- |" + " --- |" * len(labels))
+    print("\n| Setting | " + " | ".join(labels) + " |")
+    print("| --- |" + " --- |" * len(labels))
     for r in out_rows:
         print(f"| {name(r)} | " + " | ".join(
             f"{100 * d['value']:.0f} [{100 * d['ci95'][0]:.0f}, {100 * d['ci95'][1]:.0f}]"
             for d in r["recovery"].values()) + " |")
-    print("\n| Heads | k | a | b | Max residual, points | Fitted N for 50% | Fitted N for 90% |")
-    print("| --- | --- | --- | --- | --- | --- | --- |")
+    print("\n| Setting | a | b | Max residual, points | Fitted N for 50% | Fitted N for 90% |")
+    print("| --- | --- | --- | --- | --- | --- |")
     for r in out_rows:
         print(f"| {name(r)} | {v(r['a'], '.2f')} | {v(r['b'], '.3f')} | "
               f"{r['fit_max_residual_points']:.2f} | {v(r['fit_n50'], '.1f')} | {v(r['fit_n90'], '.0f')} |")
-    print("\n| Heads | k | Test KL | Mean −ln q(true) | Mean ln rank | Fitted centre −a/b |")
-    print("| --- | --- | --- | --- | --- | --- |")
+    print("\n| Setting | Test KL | Mean −ln q(true) | Mean ln rank | Fitted centre −a/b |")
+    print("| --- | --- | --- | --- | --- |")
     for r in out_rows:
         print(f"| {name(r)} | {v(r['kl'], '.3f')} | {v(r['nlq'], '.3f')} | "
               f"{v(r['ln_rank'], '.3f')} | {v(r['centre'], '.3f')} |")
@@ -215,31 +243,32 @@ def main():
         print(f"{key}: {d['value']:.3f} [{d['ci95'][0]:.3f}, {d['ci95'][1]:.3f}]")
 
     # Paired differences, in points of hit@N: row minus column.
-    short = lambda hk: "base" if hk[0] == 0 else f"{hk[0]}/k{hk[1]}"
+    short = lambda lab: "base" if lab == "h0_k0" else lab
     for n in PAIRED_AT:
-        cell = {(tuple(c["row"]), tuple(c["minus"])): c for c in paired[str(n)]}
-        print(f"\nDifference in hit@{n}, row minus column, in points. "
-              "Bold: the 95% interval excludes zero.\n")
-        print("| | " + " | ".join(short(c) for c in rows) + " |")
-        print("| --- |" + " --- |" * len(rows))
-        for ri in rows:
-            out = []
-            for rj in rows:
-                if ri == rj:
-                    out.append("–")
-                    continue
-                c = cell[(ri, rj)]
-                t = f"{100 * c['value']:+.1f}"
-                out.append(f"**{t}**" if c["excludes_zero"] else t)
-            print(f"| {short(ri)} | " + " | ".join(out) + " |")
-        for ref in ((0, 0), (64, 12)):
+        cell = {(c["row"], c["minus"]): c for c in paired[str(n)]}
+        if not a.no_matrix:
+            print(f"\nDifference in hit@{n}, row minus column, in points. "
+                  "Bold: the 95% interval excludes zero.\n")
+            print("| | " + " | ".join(short(c) for c in rows) + " |")
+            print("| --- |" + " --- |" * len(rows))
+            for ri in rows:
+                out = []
+                for rj in rows:
+                    if ri == rj:
+                        out.append("–")
+                        continue
+                    c = cell[(ri, rj)]
+                    t = f"{100 * c['value']:+.1f}"
+                    out.append(f"**{t}**" if c["excludes_zero"] else t)
+                print(f"| {short(ri)} | " + " | ".join(out) + " |")
+        for ref in a.refs:
             if ref not in rows:
                 continue
-            print(f"\nhit@{n} minus {short(ref)}, points [95% interval]:")
+            print(f"\nhit@{n} minus {pretty(ref)}, points [95% interval]:")
             for ri in rows:
                 if ri != ref:
                     c = cell[(ri, ref)]
-                    print(f"  {short(ri)}: {100 * c['value']:+.1f} "
+                    print(f"  {pretty(ri)}: {100 * c['value']:+.1f} "
                           f"[{100 * c['ci95'][0]:+.1f}, {100 * c['ci95'][1]:+.1f}]")
 
 

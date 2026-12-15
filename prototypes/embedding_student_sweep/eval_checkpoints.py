@@ -28,7 +28,8 @@ jax.config.update("jax_platform_name", "cpu")
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True)
-    ap.add_argument("--ckpt-dir", required=True)
+    ap.add_argument("--ckpt-dir", required=True, nargs="+")
+    ap.add_argument("--pattern", default="*.npz")
     ap.add_argument("--out", required=True)
     ap.add_argument("--items", required=True, help="per-item .npz to write")
     ap.add_argument("--tau", type=float, default=1.0)
@@ -51,26 +52,31 @@ def main():
 
     batch = jax.jit(batch, static_argnames=("k", "attend_t"))
     rows, items = [], {}
-    for path in sorted(glob.glob(os.path.join(a.ckpt_dir, "*.npz"))):
-        m = re.fullmatch(r"h(\d+)_k(\d+)(?:_t([\w.]+))?_lam([\d.]+)_s(\d+)\.npz",
-                         os.path.basename(path))
-        heads, k, seed = int(m.group(1)), int(m.group(2)), int(m.group(5))
-        params = {name: jnp.asarray(v) for name, v in np.load(path).items()}
+    paths = sorted(p for d in a.ckpt_dir for p in glob.glob(os.path.join(d, a.pattern)))
+    for path in paths:
+        # {label}_lam{lam}_s{seed}.npz; the label is h{heads}_k{k} plus any
+        # of _t{T} | _tlearned, _m{N}kl | _m{N}only, _sel{N}.
+        m = re.fullmatch(r"(h(\d+)_k(\d+)(?:_t([\d.]+|learned))?(?:_m\d+(?:kl|only))?"
+                         r"(?:_sel\d+)?)_lam([\d.]+)_s(\d+)\.npz", os.path.basename(path))
+        label, heads, k, seed = m.group(1), int(m.group(2)), int(m.group(3)), int(m.group(6))
+        params = {name: jnp.asarray(v) for name, v in np.load(path).items()
+                  if not name.startswith("meta_")}
         if "log_attend_t" in params:                # learned: the parameter is used
             attend_t = float(np.exp(params["log_attend_t"]))
         else:
-            attend_t = float(m.group(3)) if m.group(3) else model.ATTEND_TEMPERATURE
+            attend_t = (float(m.group(4)) if m.group(4) not in (None, "learned")
+                        else model.ATTEND_TEMPERATURE)
         out = [batch(params, q[s:s + 512], g[s:s + 512], k=k, attend_t=attend_t)
                for s in range(0, len(q), 512)]
         kl, nlq, rank = (np.concatenate([np.asarray(o[i]) for o in out]) for i in range(3))
         ln_rank = np.log(rank)
-        tag = f"h{heads}_k{k}_s{seed}" + (f"_t{m.group(3)}" if m.group(3) else "")
+        tag = f"{label}_s{seed}"
         items[tag + "_rank"] = rank.astype(np.int16)
         items[tag + "_nlq"] = nlq.astype(np.float32)
         items[tag + "_kl"] = kl.astype(np.float32)
         slope = float(np.polyfit(ln_rank, nlq, 1)[0])        # per item, within the run
         rows.append(dict(
-            heads=heads, k=k, seed=seed, attend_temperature=attend_t if heads else None,
+            label=label, heads=heads, k=k, seed=seed, attend_temperature=attend_t if heads else None,
             test_items=len(q),
             test_kl=float(kl.mean()), neg_log_q_true=float(nlq.mean()),
             mean_ln_rank=float(ln_rank.mean()), median_ln_rank=float(np.median(ln_rank)),
