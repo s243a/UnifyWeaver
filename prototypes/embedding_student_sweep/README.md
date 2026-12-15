@@ -1637,6 +1637,23 @@ It does not explain the fat tail: the items found late stay late.
 The long leak sitting at the edge of the grid, and one weight for all
 items, are the two things left open.
 
+### Two-leak mix, longer long range: plan, written before the run
+
+All three chosen mixes put the long leak at 0.03, the bottom of the
+grid. This rerun extends the grid downward and changes nothing else.
+
+- Leak grid: 0.0003, 0.001, 0.003, 0.01, then the earlier eight
+  (0.03 to 100). Four new values, so that a choice of 0.001 or 0.003
+  would sit inside the grid.
+- Same network, students, mix weights, selection rule (held-out
+  hit@50, mix only if it beats the best single leak) and test report.
+- Reported: whether the long leak still sits at the new edge, and
+  whether the miss at 120 and at 2,048 folders falls against the
+  0.03 mix above.
+- This is a second look at the same test items for the mix. The
+  choice is still made on held-out only, but a test difference of a
+  few tenths between the two grids should not be read as a finding.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
