@@ -2077,6 +2077,56 @@ Testing that needs a fit with a calibration loss (cross-entropy)
 instead of the margin, to see whether the exponent then falls toward
 0.4. That was not run.
 
+## Degree exponent, second check: oversampling of busy folders: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**The idea (John's).** A random walk that is not adjusted for folder
+size visits a folder in proportion to its degree. If current on the
+network does the same, weight piles up on busy folders whether or not
+they are relevant. One factor of 1/n would undo that, and splitting
+supplies the other: n^-2 without needing busy parents to be less
+specific. The first check measured shares per unit of weight already
+at a parent, which divides this effect out, so it could not see it.
+
+**What is measured**, on the reserve students and their 2,128 fit
+items (five seeds pooled), per folder, binned by the folder's degree n
+(its number of neighbours in the tree):
+
+1. **a: where unpenalized weight lands.** The leaky solve with unit
+   conductances (no degree penalty) applied to the student's scores;
+   the mean weight landing on a folder of degree n, and its slope
+   against ln n. Leaks 5 (about the learned value), 1 and 0.1, and the
+   student's own scores with no network for reference.
+2. **b: where the true folders are.** The share of items whose true
+   folder is a given folder of degree n, per folder, and its slope.
+   Also on the 17,026 training items, which gives a steadier count.
+3. **b - a: the penalty needed** to bring the landed weight back in
+   line with where the true folders are, to set beside the measured
+   -2.04 per-hop slope and the learned exponent of 2.1 to 2.2.
+
+Slopes are weighted least squares over log-spaced bins of n, weighted
+by the number of fit items whose true folder is in the bin, with 95%
+intervals from 1,000 bootstrap resamples of items.
+
+**Stated in advance.**
+
+- The operator here, `L + gI` with a symmetric `L`, is not the
+  random-walk operator. Its Green's function is symmetric, so a
+  uniform source gives exactly uniform scores: by itself it does not
+  oversample by degree. Any positive `a` must therefore come from
+  where the student's weight starts and how the tree gathers it, not
+  from the operator alone. The hypothesis predicts `a` near +1; the
+  symmetry argument predicts it nearer the student's own slope.
+- The hypothesis needs `b - a` near -2, for example `a` near +1 and
+  `b` near -1.
+
+**What this cannot show.** `a` and `b` are totals per folder, not
+per-hop factors; a gap of -2 between them would make the story
+consistent, not prove the network learned its exponent for that
+reason. And the per-folder penalty that fixes a total is not the same
+thing as a per-edge conductance exponent.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
