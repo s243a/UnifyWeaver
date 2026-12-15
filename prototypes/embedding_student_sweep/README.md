@@ -1856,6 +1856,105 @@ combined model is worth having if it beats the hop kernel and the
 two-leak mix at hit@10 with an interval clear of zero, without losing
 at 50 and 120. The fitted weights say which feature carries it.
 
+### Hop and Laplacian features in one softmax: results
+
+`softmax_features.py`, fresh split, five seeds per model; numbers in
+`results_softmax_features.json`. All fits converged (largest gradient
+entry below 3e-8). Hits are percent of test items; differences are
+paired with 95% intervals.
+
+**Settings and weights.** Weights are per unit of log score, so 1.0
+means "use the score as it is".
+
+| Model | Variant | Laplace setting | Second-half hit@50 | Weights: student, hop, laplace |
+| --- | --- | --- | --- | --- |
+| KL only | student + hop | - | 86.90 | 0.92, 1.25, - |
+| KL only | student + laplace | all hypernyms, leak 10 | 86.07 | 0.94, -, 1.09 |
+| KL only | student + hop + laplace | tree, leak 0.03 | 87.44 | 0.78, 1.05, 0.66 |
+| margin at 10 only | student + hop | - | 92.78 | 1.15, 1.07, - |
+| margin at 10 only | student + laplace | tree, leak 0.03 | 93.10 | 1.47, -, 0.94 |
+| margin at 10 only | student + hop + laplace | tree, leak 0.03 | 93.50 | 0.99, 0.81, 0.69 |
+| KL + margin at 10 | student + hop | - | 92.58 | 1.01, 1.19, - |
+| KL + margin at 10 | student + laplace | tree, leak 0.03 | 92.63 | 1.38, -, 1.01 |
+| KL + margin at 10 | student + hop + laplace | all hypernyms, leak 0.03 | 93.12 | 0.88, 0.97, 0.69 |
+
+- With all three features the model keeps all three, at comparable
+  weights. Neither graph feature replaces the other.
+- Next to the hop feature, the Laplacian feature is chosen at leak
+  0.03, the smallest in the grid: the hop kernel covers the short
+  range and the network is used for the long one. That is the
+  two-leak finding again, with the hop kernel as the short part.
+- The all-hypernyms graph is chosen once of three and by 0.04 points;
+  the tree is 0.1 point ahead in the other two. The extra edges do
+  not show up as a gain.
+
+**Test, combined model (student + hop + laplace) against the rest.**
+
+| Model | Re-ranker | hit@10 | hit@50 | hit@120 | Combined minus this: @10 | @50 | @120 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | none | 70.3 | 85.8 | 91.4 | +1.5 [+0.8, +2.2] | +1.9 [+1.4, +2.5] | +1.8 [+1.3, +2.3] |
+| KL only | hop kernel | 71.3 | 88.0 | 93.4 | +0.5 [-0.2, +1.2] | -0.4 [-0.8, +0.0] | -0.1 [-0.5, +0.3] |
+| KL only | single leak | 70.4 | 86.5 | 92.4 | +1.4 [+0.7, +2.0] | +1.2 [+0.7, +1.7] | +0.9 [+0.5, +1.2] |
+| KL only | two-leak mix | 70.0 | 86.6 | 92.7 | +1.8 [+1.2, +2.4] | +1.0 [+0.7, +1.4] | +0.5 [+0.2, +0.8] |
+| KL only | student + hop | 72.0 | 87.4 | 92.7 | -0.2 [-0.6, +0.3] | +0.2 [-0.1, +0.5] | +0.5 [+0.3, +0.8] |
+| KL only | student + laplace | 70.3 | 86.2 | 92.1 | +1.5 [+0.8, +2.2] | +1.5 [+1.0, +2.0] | +1.2 [+0.8, +1.6] |
+| KL only | **combined** | 71.8 | 87.6 | 93.3 | | | |
+| margin at 10 only | none | 83.1 | 91.7 | 94.5 | +0.3 [-0.2, +0.8] | +1.4 [+1.0, +1.8] | +1.2 [+0.8, +1.6] |
+| margin at 10 only | hop kernel | 81.3 | 92.4 | 95.7 | +2.1 [+1.5, +2.8] | +0.7 [+0.3, +1.1] | -0.1 [-0.4, +0.2] |
+| margin at 10 only | single leak | 82.0 | 92.6 | 95.5 | +1.5 [+1.0, +2.0] | +0.5 [+0.1, +0.8] | +0.2 [-0.1, +0.4] |
+| margin at 10 only | two-leak mix | 82.8 | 93.1 | 95.8 | +0.7 [+0.3, +1.1] | -0.0 [-0.4, +0.3] | -0.2 [-0.5, +0.1] |
+| margin at 10 only | student + hop | 83.3 | 92.1 | 95.1 | +0.2 [-0.3, +0.6] | +0.9 [+0.7, +1.2] | +0.6 [+0.3, +0.8] |
+| margin at 10 only | student + laplace | 83.5 | 92.9 | 95.5 | -0.0 [-0.3, +0.3] | +0.2 [+0.0, +0.4] | +0.2 [-0.0, +0.3] |
+| margin at 10 only | **combined** | 83.5 | 93.1 | 95.7 | | | |
+| KL + margin at 10 | none | 82.3 | 91.4 | 94.6 | +0.5 [+0.1, +1.0] | +1.6 [+1.1, +2.1] | +1.4 [+1.0, +1.8] |
+| KL + margin at 10 | hop kernel | 81.4 | 92.6 | 96.1 | +1.4 [+0.9, +2.0] | +0.3 [-0.0, +0.7] | -0.1 [-0.3, +0.2] |
+| KL + margin at 10 | single leak | 81.1 | 92.4 | 95.7 | +1.7 [+1.2, +2.2] | +0.5 [+0.2, +0.8] | +0.3 [+0.0, +0.6] |
+| KL + margin at 10 | two-leak mix | 82.3 | 92.8 | 95.8 | +0.5 [+0.1, +0.8] | +0.1 [-0.2, +0.4] | +0.2 [-0.1, +0.4] |
+| KL + margin at 10 | student + hop | 82.6 | 92.3 | 95.7 | +0.2 [-0.2, +0.6] | +0.6 [+0.4, +1.0] | +0.3 [+0.2, +0.5] |
+| KL + margin at 10 | student + laplace | 82.1 | 92.6 | 95.8 | +0.7 [+0.3, +1.0] | +0.4 [+0.2, +0.6] | +0.2 [+0.1, +0.4] |
+| KL + margin at 10 | **combined** | 82.8 | 93.0 | 96.0 | | | |
+
+**Against the bar set in the plan** (beat the hop kernel and the
+two-leak mix at hit@10, interval clear of zero, without losing at 50
+and 120):
+
+- **Margin students: met.** The combined model is 2.1 and 1.4 points
+  ahead of the hop kernel at hit@10, and 0.7 and 0.5 ahead of the
+  two-leak mix, with every interval clear of zero. At 50 and 120 it is
+  level with the better of the two. Against the two-leak mix the gain
+  is under the one point John named.
+- **KL only: not met against the hop kernel.** +0.5 [-0.2, +1.2] at
+  hit@10 and -0.4 [-0.8, +0.0] at 50. It is well ahead of both leaky
+  re-rankers (+1.4 to +1.8 at hit@10).
+- **It is the first re-ranker here that does not cost hit@10.** On
+  the margin students the hop kernel and the single leak each lose 0.9
+  to 1.8 points of hit@10 against no re-ranker. The combined model
+  gains 0.3 [-0.2, +0.8] and 0.5 [+0.1, +1.0], and still adds 1.2 to
+  1.6 points at 50 and 120.
+
+**What each feature adds.** Fitting a weight already helps: student +
+hop beats the hop kernel applied as a fixed kernel at hit@10 on all
+three students (72.0 against 71.3, 83.3 against 81.3, 82.6 against
+81.4), because the model can keep more of the student's own score.
+Adding the Laplacian feature to that changes hit@10 by -0.2 to +0.2
+(no interval clear of zero) and adds 0.2 to 0.9 points at 50 and 0.3
+to 0.6 at 120. So the hop feature carries the head of the list and
+the Laplacian feature the longer lists.
+
+**Two-parent items.** 27 test items, so only a direction. Nothing
+here shows the Laplacian feature capturing the other parents: on the
+any-parent score at hit@10 the combined model is +3.7 [+0.7, +7.4]
+over no re-ranker for KL only and -1.5 and 0.0 for the margin
+students, and the all-hypernyms graph was not preferred. With 141
+extra edges among 6,174 folders, this tree has little multi-parent
+structure to find. That question needs a graph with more of it.
+
+**Limits.** The Laplacian feature's leak sits at the bottom of its
+grid (0.03); the longer-range rerun above suggests that going lower
+changes little, but it was not rerun here. Weights are fitted on the
+held-out items, which also chose the settings and the students'
+epochs; the test items were not used for either.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
@@ -2028,7 +2127,9 @@ Result files: `results_temperature_sweep.json`,
 `test_items_temperature.npz` and `test_items_margin.npz`.
 
 `two_leak.py` takes the same arguments as `background_node.py` and
-writes `results_two_leak.json`.
+writes `results_two_leak.json`. `softmax_features.py` takes those
+arguments plus `--two-leak results_two_leak.json` and writes
+`results_softmax_features.json`.
 
 When several of the re-ranker scripts run at once, set
 `OPENBLAS_NUM_THREADS=1`. Without it the sparse solves' BLAS threads
