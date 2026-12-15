@@ -1654,6 +1654,69 @@ grid. This rerun extends the grid downward and changes nothing else.
   choice is still made on held-out only, but a test difference of a
   few tenths between the two grids should not be read as a finding.
 
+## Hop and Laplacian scores as features of one softmax: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**The idea.** The re-rankers so far are alternatives: the hop kernel,
+one leak, or a mix of two leaks. They need not be. The hop kernel
+follows the tree, so it speaks for an item's principal parent. The
+leaky network can carry every hypernym edge, so it speaks for the
+other parents. A small softmax model can take both as features and
+weigh them.
+
+**The model.** The selection (softmax) model of the companion project
+auto-search-grammar (`src/traversal/trackg_softmax.py`), re-implemented
+here from its definition; no code or data is taken from that
+repository. For item i and folder j,
+
+    z_ij = x_ij · w                 no intercept
+    P_ij = softmax_j(z_ij)
+    loss = mean_i CE(q_i, P_i) + (λ/2) ||w||²,   λ = 0.01
+
+with features standardized over the fit rows and the target q_i
+uniform over the item's recorded parent folders (one for most items,
+two or more for the multi-parent ones). The loss is convex in w.
+
+**Features**, all logs of scores that are positive and sum to 1 over
+folders:
+
+| Feature | What it is |
+| --- | --- |
+| student | log of the student's probability |
+| hop | log of the hop-kernel score at T = 0.5, on the tree |
+| laplace | log of the leaky-network score, degree × gloss conductances, one leak |
+
+**Variants.** student + hop; student + laplace; student + hop +
+laplace (the one asked for). The first two show what each feature adds
+alone.
+
+**Settings searched** for the laplace feature: leak in 0.03, 0.1, 0.3,
+1, 3, 10, 30, 100, and the graph, tree or all hypernyms (141 extra
+edges). The hop feature has no setting.
+
+**Fit and selection, on held-out items only.** The students have seen
+the training items, so their scores there are not what the model will
+meet. The held-out items are split in two halves by position:
+
+1. For every setting, fit w on the first half (all five seeds pooled,
+   one w per student).
+2. **Selection rule:** the setting with the highest hit@50 on the
+   second half, per variant. Ties go to the tree, then the larger leak.
+3. Refit w on all held-out items at the chosen setting.
+
+**Test, once.** hit@10, 50 and 120 on the designated parent, for the
+three variants against no re-ranker, the hop kernel alone, the best
+single leak and the two-leak mix (settings from
+`results_two_leak.json`), with paired 95% intervals over test items.
+Also the 27 two-parent test items, scored on the designated parent and
+on any parent; that group is too small for more than a direction.
+
+**Reading the result.** John's bar: a point at hit@10 matters. The
+combined model is worth having if it beats the hop kernel and the
+two-leak mix at hit@10 with an interval clear of zero, without losing
+at 50 and 120. The fitted weights say which feature carries it.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
