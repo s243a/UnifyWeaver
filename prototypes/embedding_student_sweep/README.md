@@ -52,6 +52,64 @@ What the table shows:
   result. The layer behaves mostly as a routed lookup of learned
   vectors, less as a correction to the frozen embedding.
 
+## Second sweep: heads mixed per item (k)
+
+**Chosen starting configuration: 64 heads, k = 12.** It was chosen by
+John after the k = 8 and k = 16 rows below, as the midpoint between
+them, and then measured.
+
+Same data, split, seeds, objective and optimizer as the first sweep,
+with the key penalty on. The baseline and the k = 4 row are the first
+sweep's runs. Raw rows are in
+[`results_k_sweep.json`](results_k_sweep.json).
+
+| Heads | k | Held-out KL | Test KL | Held-out top-1 | Held-out hops of pick | Best epoch |
+| --- | --- | --- | --- | --- | --- | --- |
+| none (frozen baseline) | – | 2.217 (2.217–2.217) | 2.239 (2.239–2.239) | 0.331 (0.331–0.331) | 3.68 (3.68–3.68) | 62 (55–66) |
+| 64 | 1 | 1.689 (1.670–1.700) | 1.713 (1.707–1.722) | 0.362 (0.360–0.363) | 3.26 (3.23–3.28) | 99 (97–100) |
+| 64 | 2 | 1.521 (1.515–1.529) | 1.545 (1.537–1.552) | 0.340 (0.336–0.344) | 2.95 (2.90–3.00) | 79 (61–98) |
+| 64 | 4 | 1.480 (1.477–1.484) | 1.496 (1.487–1.502) | 0.334 (0.331–0.338) | 2.86 (2.84–2.90) | 93 (80–100) |
+| 64 | 8 | 1.467 (1.464–1.469) | 1.474 (1.467–1.483) | 0.333 (0.332–0.335) | 2.81 (2.77–2.84) | 99 (97–100) |
+| **64** | **12** | 1.469 (1.463–1.474) | 1.475 (1.472–1.479) | 0.334 (0.333–0.336) | 2.79 (2.78–2.80) | 95 (92–99) |
+| 64 | 16 | 1.469 (1.466–1.474) | 1.470 (1.467–1.473) | 0.333 (0.328–0.339) | 2.78 (2.72–2.83) | 100 (99–100) |
+| 32 | 8 | 1.541 (1.534–1.545) | 1.547 (1.545–1.550) | 0.343 (0.341–0.345) | 2.83 (2.81–2.86) | 99 (99–100) |
+| 128 | 8 | 1.405 (1.401–1.409) | 1.428 (1.425–1.435) | 0.320 (0.312–0.330) | 2.79 (2.72–2.83) | 95 (92–97) |
+
+What the table shows:
+
+- **At 64 heads, k = 8, 12 and 16 cannot be told apart.** Their
+  held-out KL is 1.467 to 1.469 and the ranges over seeds overlap. By
+  the stated rule (lowest mean held-out KL) the pick is k = 8, by 0.002.
+  The measured k = 12 row is level with both, so the chosen default
+  costs nothing on any column.
+- **KL improves with k up to 8 and then stops.** k = 1 gives 1.69,
+  k = 4 gives 1.48, k = 8 gives 1.47.
+- **Top-1 points the other way.** k = 1 has the best top-1, 0.362, and
+  is the only setting clearly above the frozen baseline's 0.331. It
+  also has the worst KL and the furthest picks.
+- **Hops improve with k**, from 3.26 at k = 1 to about 2.8 from k = 8
+  on.
+- **Head count at k = 8 shows the same trade.** 128 heads has the
+  lowest KL (1.405) and the lowest top-1 (0.320). 32 heads has the
+  highest KL (1.541) and the highest top-1 of the three (0.343). Hops
+  are about the same for all three.
+- **So held-out KL and top-1 disagree on both axes.** More heads, and
+  more heads mixed per item, give a smoother predicted distribution and
+  nearer misses. Fewer give more exact hits. KL alone would pick 128
+  heads; 64 was kept as the middle of that trade.
+- **Several rows had not finished improving.** Where the best epoch is
+  95 to 100 the run was still improving when it stopped, so those
+  figures are slightly pessimistic. That applies to k = 1, 8, 12 and
+  16 at 64 heads and to 32 heads.
+- **No key pair is above a cosine of 0.9** at the start or the end of
+  any 32- or 64-head run. At 128 heads one pair starts above it and
+  none ends above it.
+- **The mixing weight grows with k**, from about 3 at k = 1 to 19 at
+  k = 16.
+
+Training times are not reported for this sweep: two or three runs
+shared the four cores.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
@@ -93,8 +151,9 @@ What the table shows:
 - The table learning rate was chosen on the held-out split at 256 heads
   (1e-4, 3e-4 and 1e-3 tried, 30 epochs). The test column was not used
   for any choice.
-- `k`, the attention temperature, the penalty weight and the threshold
-  were not varied.
+- The attention temperature, the penalty weight and the threshold were
+  not varied. `k` was varied only at 64 heads, and the head count at
+  k = 8 only.
 
 ## Check against SWI
 

@@ -402,6 +402,10 @@ transformer sense.
   frozen centroids are not kept as keys after initialization:
   `init(attn_key, from(frozen_vector(slot_centroid)))`.
 - **Selection therefore runs on the device**, at every step.
+- **Starting configuration: 64 heads, k = 12.** Chosen after two sweeps
+  on public data, reported in
+  [`prototypes/embedding_student_sweep/`](../../prototypes/embedding_student_sweep/README.md).
+  The 256 and 8 in the rule above are illustrative.
 - **Heads work on the whole embedding vector**, not on a section of it.
   Every key and value has the encoder's full dimension, as the shapes
   above say.
