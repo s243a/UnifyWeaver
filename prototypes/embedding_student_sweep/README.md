@@ -2248,6 +2248,10 @@ Result files: `results_temperature_sweep.json`,
 `results_teacher_spread_all_temperatures.json`, with per-item ranks in
 `test_items_temperature.npz` and `test_items_margin.npz`.
 
+`make_plots.py` redraws the three PNGs in `plots/` from the committed
+result files (it needs matplotlib). The design note built on these
+results is `docs/design/TREE_RERANKER_THEORY_AND_RESULTS.md`.
+
 `two_leak.py` takes the same arguments as `background_node.py` and
 writes `results_two_leak.json`. `softmax_features.py` takes those
 arguments plus `--two-leak results_two_leak.json` and writes
