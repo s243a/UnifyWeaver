@@ -26,6 +26,7 @@ from sweep import hop_table
 
 jax.config.update("jax_platform_name", "cpu")
 RECALL_AT = (10, 50, 120)
+PERCENTILES = (10, 25, 50, 75, 90)      # across test items
 
 
 def main():
@@ -58,7 +59,7 @@ def main():
                 model.true_rank(s, gb), jnp.max(w, axis=-1), jnp.exp(entropy))
     batch = jax.jit(batch, static_argnames=("k", "t"))
 
-    rows = []
+    rows, per_item = [], {}
     for path in sorted(glob.glob(os.path.join(a.ckpt_dir, a.pattern))):
         m = re.search(r"h(\d+)_k(\d+).*_s(\d+)\.npz", os.path.basename(path))
         heads, k, seed = (int(x) for x in m.groups())
@@ -68,13 +69,27 @@ def main():
                    for s in range(0, len(q), 512)]
             kl, hit, hop, rank, top_w, eff = (
                 np.concatenate([np.asarray(o[i]) for o in out]) for i in range(6))
+            per_item.setdefault(t, {"eff": [], "top": []})
+            per_item[t]["eff"].append(eff)
+            per_item[t]["top"].append(top_w)
             rows.append(dict(
                 heads=heads, k=k, seed=seed, temperature=t,
+                effective_heads_percentiles=np.percentile(eff, PERCENTILES).tolist(),
+                top_head_weight_percentiles=np.percentile(top_w, PERCENTILES).tolist(),
                 test_kl=float(kl.mean()), test_top1=float(hit.mean()),
                 test_hops=float(hop.mean()), top_head_weight=float(top_w.mean()),
                 effective_heads=float(eff.mean()),
                 **{f"hit@{c}": float((rank <= c).mean()) for c in RECALL_AT}))
-    json.dump(dict(rows=rows), open(a.out, "w"), indent=1)
+    spread = {}
+    for t, d in per_item.items():
+        eff, top = np.concatenate(d["eff"]), np.concatenate(d["top"])
+        spread[str(t)] = dict(
+            effective_heads=np.percentile(eff, PERCENTILES).tolist(),
+            top_head_weight=np.percentile(top, PERCENTILES).tolist(),
+            share_using_at_most_2_heads=float((eff <= 2).mean()),
+            share_using_at_least_12_heads=float((eff >= 12).mean()))
+    json.dump(dict(percentiles=PERCENTILES, rows=rows, spread_over_items=spread),
+              open(a.out, "w"), indent=1)
 
     temps = sorted({r["temperature"] for r in rows})
     cols = ["top_head_weight", "effective_heads", "test_kl", "test_top1",
@@ -91,6 +106,18 @@ def main():
             f = (lambda x: f"{100 * x:.1f}") if pct else (lambda x: f"{x:.3f}")
             cells.append(f"{f(sum(v) / len(v))} ({f(min(v))}–{f(max(v))})")
         print(f"| {t:g} | " + " | ".join(cells) + " |")
+
+    print("\nSpread across test items, all seeds pooled "
+          f"(percentiles {', '.join(map(str, PERCENTILES))}):\n")
+    print("| Routing temperature | Effective heads | Top head weight | "
+          "Items using ≤ 2 heads | Items using ≥ 12 heads |")
+    print("| --- | --- | --- | --- | --- |")
+    for t in temps:
+        d = spread[str(t)]
+        print(f"| {t:g} | " + " / ".join(f"{x:.1f}" for x in d["effective_heads"])
+              + " | " + " / ".join(f"{x:.2f}" for x in d["top_head_weight"])
+              + f" | {100 * d['share_using_at_most_2_heads']:.0f}%"
+              + f" | {100 * d['share_using_at_least_12_heads']:.0f}% |")
 
 
 if __name__ == "__main__":
