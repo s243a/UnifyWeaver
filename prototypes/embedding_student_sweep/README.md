@@ -882,6 +882,103 @@ still missed at 120 folders: how many, how far the top pick is from the
 true folder, and the share with a top-10 pick within 2 and within 4
 hops.
 
+### Fresh-split results
+
+Run after the plan above was committed (`6a1041d`), with no change to
+it. 2,129 new test items, five seeds, epoch chosen by held-out hit@10.
+
+| Loss | Test KL | hit@1 | hit@10 | hit@50 | hit@120 | List size for reliable 90% | Measured list size at 90% | First page (50%) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| frozen baseline | – | 35.7 | 70.3 | 83.7 | 89.1 | 176 | 148 [114, 176] | 3 |
+| KL only | 1.528 | 33.4 | 70.3 | 85.8 | 91.4 | 114 | 93 [77, 114] | 3 |
+| margin at 10 only | 2.292 | 43.1 | 83.1 | 91.7 | 94.5 | 44 | 33 [24, 44] | 2 |
+| KL + margin at 10 | 1.715 | 42.2 | 82.3 | 91.4 | 94.6 | 48 | 37 [28, 48] | 2 |
+
+Minus KL only, in points, 95% intervals over test items:
+
+| Loss | hit@10 (primary) | hit@50 | hit@120 |
+| --- | --- | --- | --- |
+| margin at 10 only | +12.8 [+11.4, +14.3] | +5.9 [+4.8, +7.1] | +3.1 [+2.2, +4.0] |
+| KL + margin at 10 | +12.0 [+10.7, +13.3] | +5.6 [+4.7, +6.6] | +3.2 [+2.4, +4.0] |
+
+Secondary, each run's epoch chosen by its own held-out objective: the
+reliable-90% list is 118 folders for KL only, 42 for the margin alone
+and 45 for KL + margin, and the hit@10 gains over KL only are
++13.9 [+12.4, +15.3] and +11.5 [+10.2, +12.9].
+
+- **The margin result holds on items nothing had been tuned on.** The
+  gains match the original split (+11.6 and +11.4 at hit@10 there), and
+  the reliable-90% list is again 44 to 48 folders against 114.
+- **The two margin losses are close.** KL + margin is
+  0.9 [0.1, 1.7] points behind the margin alone at hit@10 and level at
+  50 and 120 (−0.3 [−0.9, +0.3] and +0.1 [−0.4, +0.6]), for a test KL
+  of 1.72 against 2.29.
+
+**Hop re-ranker, temperature chosen on held-out data.** Held-out hit@50
+picked T = 0.5 for all three models, the same value the original test
+split had picked.
+
+| Model | Held-out hit@50: none / 0.25 / 0.35 / 0.5 / 0.7 / 1.0 | Test hit@10: none → re-ranked | Test hit@50 | Test hit@120 |
+| --- | --- | --- | --- | --- |
+| KL only | 85.4 / 85.8 / 86.8 / **87.7** / 84.9 / 76.5 | 70.3 → 71.3 (+1.0 [+0.1, +2.0]) | 85.8 → 88.0 (+2.3 [+1.6, +3.0]) | 91.4 → 93.4 (+1.9 [+1.3, +2.5]) |
+| margin at 10 only | 91.1 / 91.4 / 92.0 / **92.6** / 92.1 / 87.8 | 83.1 → 81.3 (−1.8 [−2.6, −1.1]) | 91.7 → 92.4 (+0.7 [+0.2, +1.2]) | 94.5 → 95.7 (+1.2 [+0.7, +1.7]) |
+| KL + margin at 10 | 91.2 / 91.6 / 92.1 / **92.5** / 91.3 / 85.0 | 82.3 → 81.4 (−0.9 [−1.6, −0.3]) | 91.4 → 92.6 (+1.3 [+0.7, +1.8]) | 94.6 → 96.1 (+1.4 [+0.9, +1.9]) |
+
+- **The re-ranker's gain on the KL-only model holds up**: about 2
+  points at 50 and 120 folders with a held-out choice of temperature.
+- **On the margin models it is a trade.** It adds about 1 point at 50
+  and 120 and takes 1 to 2 points off hit@10. The margin loss has
+  already taken most of what the re-ranker offered.
+
+**Several routes: designated parent against any valid parent.** 27 of
+the 2,129 test items have more than one parent folder. Hit rates, %,
+mean of five seeds; brackets are the difference from no kernel under
+the same scoring.
+
+| Model | Kernel | Designated hit@10 | hit@50 | hit@120 | Any parent hit@10 | hit@50 | hit@120 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | none | 70.4 | 87.4 | 92.6 | 83.0 | 91.1 | 96.3 |
+| KL only | leaky, tree, g = 1.58 | 74.8 (+4.4 [−0.7, +11.1]) | 91.1 | 95.6 | 88.1 (+5.2 [+0.7, +11.1]) | 93.3 | 96.3 |
+| KL only | leaky, all hypernyms, g = 1.58 | 74.8 (+4.4 [−2.2, +11.9]) | 91.9 | 96.3 | 88.1 (+5.2 [+0.7, +11.1]) | 93.3 | 96.3 |
+| KL only | leaky, tree, g = 0.063 | 64.4 (−5.9 [−20.7, +8.1]) | 87.4 | 94.1 | 74.8 (−8.1 [−25.2, +8.2]) | 95.6 | 96.3 |
+| KL only | leaky, all hypernyms, g = 0.063 | 67.4 (−3.0 [−17.8, +11.9]) | 87.4 | 95.6 | 77.0 (−5.9 [−20.7, +9.6]) | 95.6 | 96.3 |
+| margin at 10 only | none | 81.5 | 93.3 | 94.8 | 96.3 | 98.5 | 100.0 |
+| margin at 10 only | leaky, tree, g = 0.063 | 67.4 (−14.1 [−25.9, −2.2]) | 91.9 | 98.5 | 80.7 (−15.6 [−29.6, −4.4]) | 96.3 | 99.3 |
+| margin at 10 only | leaky, all hypernyms, g = 0.063 | 71.1 (−10.4 [−23.7, +2.2]) | 93.3 | 98.5 | 85.2 (−11.1 [−22.2, −2.2]) | 97.0 | 99.3 |
+| KL + margin at 10 | none | 80.7 | 90.4 | 95.6 | 92.6 | 96.3 | 98.5 |
+| KL + margin at 10 | leaky, tree, g = 0.063 | 64.4 (−16.3 [−27.4, −4.4]) | 88.1 | 97.8 | 78.5 (−14.1 [−24.4, −4.4]) | 93.3 | 97.8 |
+| KL + margin at 10 | leaky, all hypernyms, g = 0.063 | 68.1 (−12.6 [−26.7, +1.5]) | 85.9 | 97.8 | 84.4 (−8.1 [−16.3, −2.2]) | 92.6 | 97.8 |
+
+- **Scoring any valid parent raises recall for these items by a lot
+  with no kernel at all**: hit@10 goes from 70% to 83% for KL only and
+  from 82% to 96% for the margin alone. Much of what counted as a miss
+  for a two-parent item was the model choosing its other parent.
+- **With the wider leak the all-hypernyms graph is 2 to 6 points ahead
+  of the tree at hit@10 under either scoring**, where the earlier,
+  larger multi-path group showed it behind. No interval was computed
+  for that difference, and with 27 items the intervals against no
+  kernel are 15 to 30 points wide, so this does not settle whether
+  extra routes help or hurt. At the narrow leak the two graphs are the same.
+- This group is the items with two parent folders themselves. An item
+  under a folder that has two parents still has one correct folder, so
+  the two scorings agree for it.
+- Settling it needs more two-parent items than one test split holds.
+  The full rows are in `results_fresh_split.json`.
+
+**Misses left at 120 folders, by seed.**
+
+| Model | Missed items of 2,129, by seed | Median hops from the top pick to the true folder | A top-10 pick within 2 hops | Within 4 hops |
+| --- | --- | --- | --- | --- |
+| KL only | 177, 180, 194, 170, 190 | 5 in every seed | 49% (48–50%) | 80% (79–81%) |
+| margin at 10 only | 117, 113, 112, 119, 123 | 5 or 6 | 53% (45–58%) | 78% (72–81%) |
+| KL + margin at 10 | 109, 116, 114, 118, 113 | 5 in every seed | 56% (54–59%) | 81% (79–83%) |
+
+- Margin training removes about 65 of the 180 misses.
+- **The misses that remain look like the ones before**: about half
+  still have a top-10 pick within 2 hops of the true folder and about
+  80% within 4. The remaining tail is still mostly near misses, not
+  items placed far from where the model looks.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
@@ -1038,6 +1135,13 @@ python3 prototypes/embedding_student_sweep/teacher_spread.py \
     --edge-weights gloss --all-hypernyms --ranker-temperatures 1 2 \
     --missed 12 --wordnet-noun /path/to/wordnet/data.noun
 ```
+
+The fresh-split test adds `--split-seed 1 --seeds 1 2 3 4 5
+--select-hits 10` to the sweep.py lines of step 6 (KL only, `--margin-n
+10 --kl-weight 0`, and `--margin-n 10`), `--split-seed 1` to
+eval_checkpoints.py, and then runs `fresh_split_eval.py`. Its files are
+`results_fresh_split_training.json`, `results_recall_fresh_split.json`,
+`results_fresh_split.json` and `test_items_fresh_split.npz`.
 
 Result files: `results_temperature_sweep.json`,
 `results_recall_temperature.json`,
