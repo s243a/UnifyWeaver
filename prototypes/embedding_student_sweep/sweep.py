@@ -18,7 +18,7 @@ import model
 
 jax.config.update("jax_platform_name", "cpu")
 
-RECALL_AT = (1, 5, 10, 25, 50, 100)     # true folder within the top N
+RECALL_AT = (1, 5, 10, 25, 50, 100, 120)     # true folder within the top N
 
 
 def hop_table(parent, depth):
@@ -128,6 +128,10 @@ def run_one(data, heads, k, lam, seed, a):
     # is the held-out KL, as in the earlier sweeps.
     start = evaluate(params, q[ho], g[ho])
     best = (start[4], 0, params)
+    # Optionally also keep, for each listed N, the epoch with the highest
+    # held-out hit@N, so runs trained on different losses can be compared
+    # under one selection rule.
+    by_hit = {n: (start[3][str(n)], 0, params) for n in a.select_hits}
     curve = [round(start[0], 4)]
     learned_t = lambda p: float(np.exp(p["log_attend_t"])) if "log_attend_t" in p else None
     t_curve = [learned_t(params)]
@@ -144,6 +148,9 @@ def run_one(data, heads, k, lam, seed, a):
         t_curve.append(learned_t(params))
         if held[4] < best[0]:
             best = (held[4], epoch, params)
+        for n in a.select_hits:
+            if held[3][str(n)] > by_hit[n][0]:
+                by_hit[n] = (held[3][str(n)], epoch, params)
     train_secs = time.time() - t0
 
     final_held = evaluate(params, q[ho], g[ho])
@@ -158,14 +165,23 @@ def run_one(data, heads, k, lam, seed, a):
         m_tag = "" if not a.margin_n else (
             f"_m{a.margin_n}" + ("kl" if a.kl_weight else "only"))
         label = f"h{heads}_k{kk}{t_tag}{m_tag}"
-        np.savez(f"{a.save_dir}/{label}_lam{lam}_s{seed}.npz",
-                 meta_label=label, meta_seed=seed, meta_heads=heads, meta_k=kk,
-                 meta_attend_t=a.attend_temperature,
-                 **{n: np.asarray(v) for n, v in bp.items()})
+        def save(tag, p):
+            np.savez(f"{a.save_dir}/{label}{tag}_lam{lam}_s{seed}.npz",
+                     meta_label=label + tag, meta_seed=seed, meta_heads=heads,
+                     meta_k=kk, meta_attend_t=a.attend_temperature,
+                     **{n: np.asarray(v) for n, v in p.items()})
+        save("", bp)
+        for n in a.select_hits:
+            save(f"_sel{n}", by_hit[n][2])
     return dict(heads=heads, k=kk, lam=lam, seed=seed, best_epoch=best[1],
                 attend_temperature=a.attend_temperature if heads else None,
                 kl_weight=a.kl_weight, margin_n=a.margin_n, margin=a.margin,
                 margin_weight=a.margin_weight, held_objective=held_b[4],
+                selected_by_hit={str(n): dict(
+                    epoch=by_hit[n][1], held_hit=by_hit[n][0],
+                    test_recall=evaluate(by_hit[n][2], q[te], g[te])[3],
+                    test_kl=evaluate(by_hit[n][2], q[te], g[te])[0])
+                    for n in a.select_hits},
                 learned_temperature=learned_t(bp),
                 learned_temperature_curve=t_curve if learned_t(bp) else None,
                 held_kl_start=start[0], held_kl=held_b[0], held_top1=held_b[1],
@@ -198,6 +214,8 @@ def main():
     ap.add_argument("--margin-weight", type=float, default=1.0)
     ap.add_argument("--kl-weight", type=float, default=1.0,
                     help="0 trains on the margin loss alone")
+    ap.add_argument("--select-hits", type=int, nargs="*", default=[],
+                    help="also save the epoch with the best held-out hit@N, per N")
     ap.add_argument("--learn-temperature", action="store_true",
                     help="train the routing temperature (as its log), starting "
                          "from --attend-temperature")
