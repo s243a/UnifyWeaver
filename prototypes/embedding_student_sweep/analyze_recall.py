@@ -14,6 +14,9 @@ Reported per sweep row:
   curve points  hit@1, 5, 10, 25, 50, 100
   summary fit   logit(recall) = a + b ln N over those six points
   KL check      test KL, mean -ln q(true), mean ln rank, fitted centre
+  paired        for every pair of rows, the difference in hit@N at a
+                fixed N on the same items, with an interval on the
+                difference
 
 Two kinds of spread are kept apart:
   seed range    lowest and highest of the three training seeds
@@ -30,6 +33,7 @@ import numpy as np
 CUTOFFS = (1, 5, 10, 25, 50, 100)
 DOUBLING = (1, 2, 4, 8, 16, 32, 64)        # N -> 2N; 50 -> 100 is added
 N_MAX = 2048                               # recall is tabulated for N = 1..N_MAX
+PAIRED_AT = (120, 50)                      # list sizes for the paired comparison
 ROW_ORDER = [(0, 0), (64, 1), (64, 2), (64, 4), (64, 8), (64, 12), (64, 16),
              (32, 8), (128, 8)]
 
@@ -122,6 +126,22 @@ def main():
     reliable_n = first_n(ci["curve"][0], 0.9)      # lower bound clears 90%
     median_rank = np.median(rank, -1)              # [R, S]
 
+    # Paired differences: both rows are scored on the same resampled items.
+    boot_curve = np.stack(boots["curve"])              # [B, R, N_MAX]
+    paired = {}
+    for n in PAIRED_AT:
+        cells = []
+        for i in range(n_rows):
+            for j in range(n_rows):
+                if i == j:
+                    continue
+                d = boot_curve[:, i, n - 1] - boot_curve[:, j, n - 1]
+                lo, hi = np.percentile(d, [2.5, 97.5])
+                cells.append(dict(row=list(rows[i]), minus=list(rows[j]),
+                                  value=point["curve"][i, n - 1] - point["curve"][j, n - 1],
+                                  ci95=[lo, hi], excludes_zero=bool(lo > 0 or hi < 0)))
+        paired[str(n)] = cells
+
     cap = lambda n: None if n > N_MAX else int(n)
     out_rows = []
     for i, (h, k) in enumerate(rows):
@@ -149,7 +169,8 @@ def main():
               for key in ("corr_kl_nlq", "corr_kl_centre", "corr_kl_ln_rank",
                           "corr_kl_top1", "slope_nlq_on_ln_rank")}
     json.dump(dict(test_items=n_items, seeds=seeds, resamples=a.resamples,
-                   n_max=N_MAX, rows=out_rows, across_rows=across),
+                   n_max=N_MAX, rows=out_rows, across_rows=across,
+                   paired_hit_difference=paired),
               open(a.out, "w"), indent=1, default=float)
 
     # ---- Markdown ----
@@ -192,6 +213,34 @@ def main():
     print()
     for key, d in across.items():
         print(f"{key}: {d['value']:.3f} [{d['ci95'][0]:.3f}, {d['ci95'][1]:.3f}]")
+
+    # Paired differences, in points of hit@N: row minus column.
+    short = lambda hk: "base" if hk[0] == 0 else f"{hk[0]}/k{hk[1]}"
+    for n in PAIRED_AT:
+        cell = {(tuple(c["row"]), tuple(c["minus"])): c for c in paired[str(n)]}
+        print(f"\nDifference in hit@{n}, row minus column, in points. "
+              "Bold: the 95% interval excludes zero.\n")
+        print("| | " + " | ".join(short(c) for c in rows) + " |")
+        print("| --- |" + " --- |" * len(rows))
+        for ri in rows:
+            out = []
+            for rj in rows:
+                if ri == rj:
+                    out.append("–")
+                    continue
+                c = cell[(ri, rj)]
+                t = f"{100 * c['value']:+.1f}"
+                out.append(f"**{t}**" if c["excludes_zero"] else t)
+            print(f"| {short(ri)} | " + " | ".join(out) + " |")
+        for ref in ((0, 0), (64, 12)):
+            if ref not in rows:
+                continue
+            print(f"\nhit@{n} minus {short(ref)}, points [95% interval]:")
+            for ri in rows:
+                if ri != ref:
+                    c = cell[(ri, ref)]
+                    print(f"  {short(ri)}: {100 * c['value']:+.1f} "
+                          f"[{100 * c['ci95'][0]:+.1f}, {100 * c['ci95'][1]:+.1f}]")
 
 
 if __name__ == "__main__":
