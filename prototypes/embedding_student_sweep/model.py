@@ -18,6 +18,7 @@ import jax
 import jax.numpy as jnp
 
 ATTEND_TEMPERATURE = 0.1     # attend(V, Keys, 0.1, Ws); the default below
+ATTEND_T_MIN, ATTEND_T_MAX = 0.01, 1.0   # bounds of a learned routing temperature
 CLIP_EPS = 1.0e-6            # clip_log/2
 
 
@@ -94,9 +95,13 @@ def loss(params, q, hops, title, k, tau, lam, threshold,
 
 
 def project(params):
-    """Constraints after an update: w_embed >= 0, unit-length value rows."""
+    """Constraints after an update: w_embed >= 0, unit-length value rows,
+    and a learned routing temperature kept within its bounds."""
     out = dict(params)
     out["w_embed"] = jnp.maximum(params["w_embed"], 0.0)
     if "val" in params:
         out["val"] = _unit(params["val"])
+    if "log_attend_t" in params:
+        out["log_attend_t"] = jnp.clip(params["log_attend_t"],
+                                       jnp.log(ATTEND_T_MIN), jnp.log(ATTEND_T_MAX))
     return out
