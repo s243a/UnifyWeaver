@@ -127,10 +127,11 @@ are used, so this is the baseline.
 |---|---|
 | `filing_spec.pl` | Now also declares `optimizer(sgd, [learning_rate(0.1)])` and `batch(sample(train_query, size(8), with_replacement))`. The one-step PyTorch demo ignores both. |
 | `../../src/unifyweaver/targets/declarative_model_jax.pl` | Generates `model_jax.py` from the spec: the student formula, the KL + L2 loss, the SGD update with the clamp, and the constants. It shares one lowering with the PyTorch generator (`dm_spec_lowered/3`), so the two can't drift. |
-| `demo_main.pl` | Four new commands: `loop_export`, `loop_distances`, `loop_replay` and `loop_evaluate`. |
+| `demo_main.pl` | Five new commands: `loop_export`, `loop_distances`, `loop_replay`, `loop_evaluate` and `loop_spot_check`. |
 | `demo_data.pl` | A new `heldout(H)` option relabels the last H queries as `heldout_query/1`. The default, 0, leaves the existing demo's data unchanged. |
 | `resident_train.py` | The loop:<ul><li>integer-only tree preparation with a super-root;</li><li>the `lax.scan` chunk;</li><li>held-out KL;</li><li>`infer`;</li><li>the run record and `fitted/3`.</li></ul> |
-| `test_resident_train.py` | The checks below. |
+| `test_resident_train.py` | The checks below: good runs are right. |
+| `test_resident_train_guards.py` | What the loop must refuse: wrong tables, non-finite values, bad saved weights. |
 | `bench_resident_train.py` | Throughput on a larger synthetic forest. |
 
 ### Run
@@ -143,6 +144,7 @@ python3 examples/declarative_model_demo/resident_train.py train --data $D \
     --eval-at 0,500,1000 --run demo_s7 --out $D/run
 python3 examples/declarative_model_demo/test_resident_train.py --device gpu
 JAX_PLATFORMS=cpu python3 examples/declarative_model_demo/test_resident_train.py --device cpu
+python3 examples/declarative_model_demo/test_resident_train_guards.py --device gpu
 ```
 
 The loop needs JAX with x64. It was tested with JAX 0.6.2 and CUDA 12
@@ -166,6 +168,7 @@ process with `JAX_PLATFORMS=cpu`.
 - Each `train` writes a run record (`run_record.json`) beside
   `fitted.pl`. It holds:
   - the spec hash, the fixture and the query order;
+  - a SHA-256 of the table values used, and one of `fitted.pl`;
   - the PRNG implementation and the JAX version;
   - the seed, the step count and the start;
   - the device and the dtype.
@@ -202,6 +205,36 @@ zero, trained to convergence. The clamp itself is exercised, by the
 `lr_large` replay above, but only through overshooting steps. No
 optimum on the boundary is tested.
 
+### What the loop refuses
+
+`test_resident_train_guards.py` has 21 tests, and all pass on the GPU and
+the CPU. Each of 14 guards or bindings was removed in turn in a scratch
+copy, and at least one test failed every time.
+
+- **Input tables.**
+  - `loop_data.json` alone decides where the tables come from. An `.npz`
+    is read only if the JSON names it and its SHA-256 matches.
+  - Shapes, integer IDs, unique candidates, expert names and finite values
+    (in the run's dtype) are checked before upload. Nothing is reshaped or
+    rounded to fit.
+  - Swapped experts, shifted true folders, reversed expert rows and
+    reordered candidates are well-formed, so no shape check sees them. The
+    SWI replay does, and a test shows it for each.
+- **Non-finite values.**
+  - Every step tests its loss, its raw gradient and its updated parameters
+    on the device. The gradient needs its own test: the clamp turns
+    `p - inf` into a normal-looking `0.0`.
+  - The run stops at the next readback. It names the first bad step, which
+    is the same for every `--report-every`, and writes no files.
+  - A non-finite held-out KL or logit is also an error.
+- **Saved weights.**
+  - Reading follows SWI's loader: one finite value per declared parameter,
+    `nonneg` respected. Eleven bad files are refused by both. Unlike SWI,
+    it also refuses an undeclared parameter.
+  - `infer` also requires the run record beside `fitted.pl`, with the same
+    spec, the same run name and an unchanged file.
+  - The same value checks run before anything is written.
+
 ### Throughput
 
 `bench_resident_train.py` ran with these settings:
@@ -220,18 +253,18 @@ rates; the per-chunk readback is included.
 
 | Device | dtype | report-every | queries/s | candidate pairs/s | train ms | compile ms |
 |---|---|---:|---:|---:|---:|---:|
-| GPU | float32 | 10 | 693,559 | 1.39e9 | 369 | 2,348 |
-| GPU | float32 | 100 | 910,358 | 1.82e9 | 281 | 1,895 |
-| GPU | float32 | 1000 | 914,245 | 1.83e9 | 280 | 1,960 |
-| CPU | float32 | 10 | 47,302 | 9.46e7 | 5,412 | 592 |
-| CPU | float32 | 100 | 49,972 | 9.99e7 | 5,123 | 565 |
-| CPU | float32 | 1000 | 44,146 | 8.83e7 | 5,799 | 605 |
-| GPU | float64 | 10 | 272,760 | 5.46e8 | 939 | 2,157 |
-| GPU | float64 | 100 | 302,438 | 6.05e8 | 846 | 2,139 |
-| GPU | float64 | 1000 | 307,455 | 6.15e8 | 833 | 2,146 |
-| CPU | float64 | 10 | 28,207 | 5.64e7 | 9,076 | 519 |
-| CPU | float64 | 100 | 28,631 | 5.73e7 | 8,941 | 540 |
-| CPU | float64 | 1000 | 29,084 | 5.82e7 | 8,802 | 518 |
+| GPU | float32 | 10 | 450,140 | 9.00e8 | 569 | 2,918 |
+| GPU | float32 | 100 | 890,311 | 1.78e9 | 288 | 2,220 |
+| GPU | float32 | 1000 | 943,999 | 1.89e9 | 271 | 1,980 |
+| CPU | float32 | 10 | 39,634 | 7.93e7 | 6,459 | 669 |
+| CPU | float32 | 100 | 37,999 | 7.60e7 | 6,737 | 658 |
+| CPU | float32 | 1000 | 39,868 | 7.97e7 | 6,421 | 624 |
+| GPU | float64 | 10 | 265,108 | 5.30e8 | 966 | 2,614 |
+| GPU | float64 | 100 | 224,012 | 4.48e8 | 1,143 | 2,456 |
+| GPU | float64 | 1000 | 294,419 | 5.89e8 | 870 | 2,264 |
+| CPU | float64 | 10 | 20,096 | 4.02e7 | 12,739 | 633 |
+| CPU | float64 | 100 | 23,147 | 4.63e7 | 11,060 | 698 |
+| CPU | float64 | 1000 | 24,562 | 4.91e7 | 10,423 | 602 |
 
 **Held-out KL at the same step counts:**
 - **float64:** 2.897092574994 → 2.308897169244 (step 500) → 2.297192161315 (step 1000), the same to 12 digits on both devices, at every report-every.
@@ -241,24 +274,25 @@ rates; the per-chunk readback is included.
 **GPU memory:**
 - **XLA peak** (`memory_stats`): 134 MB in float32 and 209 MB in float64.
 - **Tables:** 111 MB and 184 MB.
-- **nvidia-smi:** used memory rose 201–203 MiB (float32) and 363–383 MiB (float64) over the reading before the process. This includes the CUDA context.
-- **Card:** about 1.7–1.8 GB was already in use by other processes.
+- **nvidia-smi:** used memory rose 202–233 MiB (float32) and 347–462 MiB (float64) over the reading before the process. This includes the CUDA context, and other programs' changes: it moved by up to 161 MiB during CPU runs.
+- **Card:** about 1.2–1.4 GB was already in use by other processes.
 
-**Repeats.** float64, report-every 100, three runs each, alternating:
-- **GPU:** 282,575 / 306,282 / 298,987 queries/s.
-- **CPU:** 30,173 / 30,250 / 30,391 queries/s.
+**Noise.** The machine was in normal use, so treat single rows as rough.
+float64 at report-every 100, for example, gave 224,012 queries/s on the GPU
+in the table and 282,324–298,975 in three repeats (CPU: 22,249–25,087).
 
-Each figure comes from one run of under a second on the GPU, so treat
-the GPU rates as ±5%. CPU utilisation was not measured.
+**Cost of the non-finite checks.** The version without them and this one
+ran alternately, four times each (float64, report-every 100). Mean
+queries/s went from 297k to 287k on the GPU (3%) and from 24.8k to 24.4k
+on the CPU (2%), which is within the spread of the runs.
 
-**At this size there is no SWI oracle.** Correctness rests on:
-- the small-fixture checks;
-- CPU/GPU agreement.
-
-The NumPy expert rows were not compared with SWI's `clip_log(cosine)`.
+**SWI at this size.** The generator samples 500 query–folder pairs from the
+stored tables and has SWI recompute them: the experts agree within 1.8e-15
+and all 500 distances match. SWI does not replay training at this size, so
+the loss and the updates rest on the small-fixture checks and on CPU/GPU
+agreement.
 
 The step is a small amount of arithmetic over 512k candidate pairs, so
 these figures measure the gathers and the LCA comparison more than the
-student. On the GPU, reading back every 10 steps instead of every 100 made
-training about 30% slower in float32
-and about 11% slower in float64. No claim is made beyond this fixture.
+student. Reading back every 10 steps was slower on the GPU than every
+1,000. No claim is made beyond this fixture.

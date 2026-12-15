@@ -33,6 +33,7 @@ import os
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import re
@@ -127,42 +128,99 @@ def load_model(data_dir):
     return model
 
 
+def _ids(name, values, shape):
+    """Folder IDs as given: integers of exactly this shape, never rounded."""
+    arr = np.asarray(values)
+    if arr.dtype.kind not in "iu":
+        raise TypeError(f"{name}: integer folder IDs required, got {arr.dtype}")
+    if arr.shape != shape:
+        raise ValueError(f"{name}: expected shape {shape}, got {arr.shape}")
+    return arr.astype(np.int64)
+
+
+def _read_tables(data_dir, data, model):
+    """The raw tables loop_data.json names, and from nowhere else.
+
+    Without a "tables_npz" entry they are inline in the JSON, and an .npz
+    that happens to lie in the directory is not read. With one, the file
+    must have the SHA-256 the JSON gives.
+    """
+    ref = data.get("tables_npz")
+    if ref is None:
+        raw = {pre: (data[pre + "candidates"], data[pre + "true_folder"],
+                     data[pre + "features"]) for pre in ("", "heldout_")}
+    else:
+        path = Path(data_dir) / ref["file"]
+        if file_sha256(path) != ref["sha256"]:
+            raise ValueError(f"{path.name} is not the file loop_data.json was "
+                             "written with (SHA-256 differs)")
+        with np.load(path) as z:
+            raw = {pre: (z[pre + "candidates"], z[pre + "true_folder"],
+                         {k[len(pre + "feat_"):]: z[k] for k in z.files
+                          if k.startswith(pre + "feat_")})
+                   for pre in ("", "heldout_")}
+    return raw
+
+
+def file_sha256(path):
+    with open(path, "rb") as f:
+        digest = hashlib.sha256()
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def load_tables(data_dir, model, dtype):
-    """Host tables, all validated before anything is uploaded."""
+    """Host tables, all validated before anything is uploaded.
+
+    data["tables_sha256"] is a digest of the values in use (forest, query
+    order, candidates, true folders, experts by name), the same however
+    they were stored and whatever the dtype. It goes in the run record.
+    """
     data = json.loads((Path(data_dir) / "loop_data.json").read_text())
     if data["spec_hash"] != model.SPEC_HASH:
         raise ValueError("model_jax.py and loop_data.json come from different specs")
-    n = len(data["parents"])
+    n, k = len(data["parents"]), data["k"]
     paths, depths = prepare_forest_integer(data["parents"])
+    raw = _read_tables(data_dir, data, model)
+    digest = hashlib.sha256(json.dumps(
+        [data["parents"], data["train_queries"], data["heldout_queries"],
+         list(model.FEATURES)]).encode())
 
-    def split(cands, trues, feats):
-        cands = np.asarray(cands, dtype=np.int64).reshape(len(trues), -1)
-        out = {"candidates": shift_ids(cands, n),
-               "true": shift_ids(np.asarray(trues, dtype=np.int64), n)}
+    def split(pre, queries):
+        cands, trues, feats = raw[pre]
+        q = len(queries)
+        if len(set(queries)) != q:
+            raise ValueError(f"{pre or 'train_'}queries: a query is listed twice")
+        cands = _ids(pre + "candidates", cands, (q, k))
+        trues = _ids(pre + "true_folder", trues, (q,))
+        order = np.sort(cands, axis=1)
+        if (order[:, 1:] == order[:, :-1]).any():
+            raise ValueError(f"{pre}candidates: a folder is listed twice for a query")
+        if set(feats) != set(model.FEATURES):
+            raise ValueError(f"{pre}features: expected {sorted(model.FEATURES)}, "
+                             f"got {sorted(feats)}")
+        out = {"candidates": shift_ids(cands, n), "true": shift_ids(trues, n)}
+        digest.update(cands.tobytes() + trues.tobytes())
         for f in model.FEATURES:
-            arr = np.asarray(feats[f], dtype=dtype).reshape(cands.shape)
+            full = np.asarray(feats[f], dtype=np.float64)
+            if full.shape != (q, k):     # a transposed table must not be reshaped
+                raise ValueError(f"{pre}{f}: expected shape {(q, k)}, got {full.shape}")
+            with np.errstate(over="ignore"):
+                arr = full.astype(dtype)
             if not np.isfinite(arr).all():
-                raise ValueError(f"non-finite frozen expert {f}")
+                raise ValueError(f"non-finite frozen expert {pre}{f}")
+            digest.update(full.tobytes())
             out["feat_" + f] = arr
         return out
 
-    big = Path(data_dir) / "loop_tables.npz"
-    if big.exists():
-        # Large fixtures (bench_resident_train.py) keep their tables in
-        # NumPy form; loop_data.json then holds only the metadata.
-        z = np.load(big)
-        for pre, kc, kt, kf in (("", "candidates", "true_folder", "features"),
-                                ("heldout_", "heldout_candidates",
-                                 "heldout_true_folder", "heldout_features")):
-            data[kc], data[kt] = z[pre + "candidates"], z[pre + "true_folder"]
-            data[kf] = {f: z[pre + "feat_" + f] for f in model.FEATURES}
-    train = split(data["candidates"], data["true_folder"], data["features"])
-    held = None
-    if len(data["heldout_queries"]):
-        held = split(data["heldout_candidates"], data["heldout_true_folder"],
-                     data["heldout_features"])
-        if set(data["heldout_queries"]) & set(data["train_queries"]):
-            raise ValueError("a query is both training and held-out")
+    if not data["train_queries"]:
+        raise ValueError("no training queries")
+    if set(data["heldout_queries"]) & set(data["train_queries"]):
+        raise ValueError("a query is both training and held-out")
+    train = split("", data["train_queries"])
+    held = split("heldout_", data["heldout_queries"]) if data["heldout_queries"] else None
+    data["tables_sha256"] = digest.hexdigest()
     return data, {"paths": paths, "depths": depths}, train, held
 
 
@@ -175,10 +233,32 @@ def features(model, table, rows=None):
 # The device step and the scanned chunk
 # ---------------------------------------------------------------------------
 
+# Bits of the sticky error flag. Each step tests its own loss, its raw
+# gradient and the updated parameters. The gradient has its own test
+# because the nonneg clamp hides an overflow: max(p - inf, 0) is 0.0.
+ERRORS = ((1, "bad folder ID"), (2, "non-finite loss"),
+          (4, "non-finite gradient"), (8, "non-finite parameter"))
+
+
+def describe_errors(bits):
+    return ", ".join(text for bit, text in ERRORS if bits & bit)
+
+
+def initial_state(model, seed, dtype):
+    """(key, params, step, error bits, first failing step or -1)."""
+    return (jax.random.PRNGKey(seed), model.init_params(dtype),
+            jnp.int32(0), jnp.int32(0), jnp.int32(-1))
+
+
+def _non_finite(tree):
+    return ~jnp.all(jnp.stack([jnp.isfinite(x).all()
+                               for x in jax.tree_util.tree_leaves(tree)]))
+
+
 def make_chunk(model, n_train, length, trace):
     """jit(state, tree, train) -> (state, per-step outputs), `length` steps.
 
-    state = (key, params, step, error). Each step splits the key, draws
+    state is initial_state's tuple. Each step splits the key, draws
     BATCH_SIZE training rows with replacement, gathers their tables,
     computes integer tree distances, the declared loss and its gradient,
     and applies the generated SGD update and clamp. Only the training
@@ -187,7 +267,7 @@ def make_chunk(model, n_train, length, trace):
     B = model.BATCH_SIZE
 
     def step(carry, tree, train):
-        key, params, count, err = carry
+        key, params, count, err, first = carry
         key, sub = jax.random.split(key)
         rows = jax.random.randint(sub, (B,), 0, n_train, dtype=jnp.int32)
         cand = train["candidates"][rows]
@@ -206,7 +286,14 @@ def make_chunk(model, n_train, length, trace):
         if trace:
             out.update(rows=rows, params_before=params, grads=grads,
                        distance_sum=d.sum())
-        return (key, new, count + 1, err | bad.any()), out
+        now = sum(bit * test.astype(jnp.int32) for (bit, _), test in zip(
+            ERRORS, (bad.any(), _non_finite(loss), _non_finite(grads),
+                     _non_finite(new))))
+        # Keep the first failing step and only its bits: what follows is
+        # fallout from it.
+        fresh = (first < 0) & (now != 0)
+        return (key, new, count + 1, jnp.where(fresh, now, err),
+                jnp.where(fresh, count, first)), out
 
     def chunk(state, tree, train):
         return jax.lax.scan(lambda c, _: step(c, tree, train), state, None,
@@ -271,8 +358,7 @@ def train(data_dir, device_name, steps, seed, report_every=100, eval_at=(),
     t0 = time.perf_counter()
     tree, train_t = jax.device_put((tree_h, train_h), device)
     held_t = jax.device_put(held_h, device) if held_h is not None else None
-    state = jax.device_put((jax.random.PRNGKey(seed), model.init_params(np_dtype),
-                            jnp.int32(0), jnp.bool_(False)), device)
+    state = jax.device_put(initial_state(model, seed, np_dtype), device)
     jax.block_until_ready((tree, train_t, held_t, state))
     timings["upload_ms"] = 1000 * (time.perf_counter() - t0)
     table_bytes = sum(a.nbytes for t in (tree_h, train_h, held_h or {})
@@ -296,6 +382,8 @@ def train(data_dir, device_name, steps, seed, report_every=100, eval_at=(),
             eval_ms += 1000 * (time.perf_counter() - t)
             if bad:
                 raise RuntimeError("bad ID in held-out distances")
+            if not np.isfinite(kl):
+                raise FloatingPointError(f"non-finite held-out KL at step {step_count}")
             evals[step_count] = float(kl)
 
         if 0 in eval_at:
@@ -307,10 +395,13 @@ def train(data_dir, device_name, steps, seed, report_every=100, eval_at=(),
             t = time.perf_counter()
             with jax.transfer_guard("disallow"):
                 state, out = chunk(state, tree, train_t)
-            host, err = jax.device_get((out, state[3]))   # one readback per chunk
+            # One readback per chunk: the losses and the error flag.
+            host, err, first = jax.device_get((out, state[3], state[4]))
             chunk_ms.append(1000 * (time.perf_counter() - t))
             if err:
-                raise RuntimeError(f"device error flag set by chunk {c}")
+                raise FloatingPointError(
+                    f"training failed at step {int(first)} (0-based): "
+                    f"{describe_errors(int(err))}")
             losses.append(np.asarray(host["loss"]))
             if trace:
                 traces.append(host)
@@ -337,6 +428,7 @@ def train(data_dir, device_name, steps, seed, report_every=100, eval_at=(),
         "record": {
             "spec_hash": model.SPEC_HASH,
             "fixture": data["fixture"],
+            "tables_sha256": data["tables_sha256"],
             "query_order": data["train_queries"],
             "heldout_queries": data["heldout_queries"],
             "prng": {"impl": str(jax.config.jax_default_prng_impl),
@@ -369,13 +461,50 @@ def train(data_dir, device_name, steps, seed, report_every=100, eval_at=(),
     return result
 
 
+RUN_NAME = re.compile(r"[a-z][A-Za-z0-9_]*")
+NUMBER = re.compile(r"-?[0-9]+(\.[0-9]+([eE][+-]?[0-9]+)?)?")
+FITTED = re.compile(r"fitted\(([a-z][A-Za-z0-9_]*),\s*([^,\s]+),"
+                    r"\s*run\(([a-z][A-Za-z0-9_]*)\)\)\.")
+
+
+def check_run_name(run):
+    if not RUN_NAME.fullmatch(run):
+        raise ValueError(f"run name {run!r} is not a plain Prolog atom")
+    return run
+
+
+def check_params(model, params, dtype="float64"):
+    """One value per declared parameter: finite in dtype, constraint held.
+
+    The rules of dm_load_params/3. A violation is an error, not repaired.
+    """
+    names = [n for n, _, _ in model.PARAMS]
+    if sorted(params) != sorted(names):
+        raise ValueError(f"expected values for {names}, got {sorted(params)}")
+    for n, _, constraint in model.PARAMS:
+        with np.errstate(over="ignore"):
+            v = np.asarray(params[n], dtype=dtype)
+        if not np.isfinite(v):
+            raise ValueError(f"parameter {n} = {params[n]} is not finite in {dtype}")
+        if constraint == "nonneg" and params[n] < 0:
+            raise ValueError(f"parameter {n} = {params[n]} must be nonneg")
+    return params
+
+
 def write_run(result, out_dir, run):
-    """fitted/3 facts plus the run record beside them."""
+    """fitted/3 facts plus the run record beside them.
+
+    Values are checked before either file is touched. The record holds the
+    SHA-256 of fitted.pl, so load_run can tell whether it was changed.
+    """
+    check_run_name(run)
+    model = result["model"]
+    facts = model.fitted_facts(check_params(model, result["params"]), run)
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    model = result["model"]
-    (out / "fitted.pl").write_text(model.fitted_facts(result["params"], run))
-    record = dict(result["record"], run=run, fitted="fitted.pl")
+    (out / "fitted.pl").write_text(facts)
+    record = dict(result["record"], run=run, fitted="fitted.pl",
+                  fitted_sha256=file_sha256(out / "fitted.pl"))
     (out / "run_record.json").write_text(json.dumps(record, indent=2))
 
 
@@ -396,18 +525,39 @@ def save_trace(result, path):
 # Inference
 # ---------------------------------------------------------------------------
 
-FITTED = re.compile(r"^fitted\((\w+),\s*([^,]+),\s*run\((\w+)\)\)\.\s*$")
-
-
-def read_fitted(path, run):
+def read_fitted(path, run, model):
+    """The values of one run, under the same rules as SWI's loader."""
+    check_run_name(run)
     params = {}
     for line in Path(path).read_text().splitlines():
-        m = FITTED.match(line)
+        m = FITTED.fullmatch(line.strip())
         if not m:
             raise ValueError(f"not a fitted/3 fact: {line!r}")
-        if m.group(3) == run:
-            params[m.group(1)] = float(m.group(2))
-    return params
+        name, text, fact_run = m.groups()
+        if fact_run != run:
+            continue
+        if not NUMBER.fullmatch(text):
+            raise ValueError(f"parameter {name}: {text} is not a number")
+        if name in params:
+            raise ValueError(f"two values for parameter {name} in run({run})")
+        params[name] = float(text)
+    return check_params(model, params)
+
+
+def load_run(fitted, run, model):
+    """Saved weights, checked against the run record written beside them."""
+    fitted = Path(fitted)
+    path = fitted.with_name("run_record.json")
+    if not path.exists():
+        raise ValueError(f"no run_record.json beside {fitted.name}")
+    record = json.loads(path.read_text())
+    if record["spec_hash"] != model.SPEC_HASH:
+        raise ValueError("these weights were trained under a different spec")
+    if record["run"] != run:
+        raise ValueError(f"the record is for run({record['run']}), not run({run})")
+    if record["fitted_sha256"] != file_sha256(fitted):
+        raise ValueError(f"{fitted.name} changed since its run record was written")
+    return read_fitted(fitted, run, model)
 
 
 def infer(data_dir, device_name, params, dtype="float64"):
@@ -415,11 +565,10 @@ def infer(data_dir, device_name, params, dtype="float64"):
     device = select_device(device_name)
     model = load_model(data_dir)
     _, _, train_h, held_h = load_tables(data_dir, model, np.dtype(dtype))
-    names = [n for n, _, _ in model.PARAMS]
-    if sorted(params) != sorted(names):
-        raise ValueError(f"expected values for {names}, got {sorted(params)}")
+    check_params(model, params, dtype)
     fn = make_infer(model)
-    p = jax.device_put({n: jnp.asarray(params[n], dtype=dtype) for n in names}, device)
+    p = jax.device_put({n: jnp.asarray(v, dtype=dtype) for n, v in params.items()},
+                       device)
     out = {}
     with jax.default_device(device):
         for name, table in (("train", train_h), ("heldout", held_h)):
@@ -427,7 +576,10 @@ def infer(data_dir, device_name, params, dtype="float64"):
                 out[name] = []
                 continue
             rows = jax.device_put(features(model, table), device)
-            out[name] = np.asarray(jax.device_get(fn(p, rows))).tolist()
+            logits = np.asarray(jax.device_get(fn(p, rows)))
+            if not np.isfinite(logits).all():
+                raise FloatingPointError(f"non-finite {name} logits")
+            out[name] = logits.tolist()
     return out
 
 
@@ -459,15 +611,16 @@ def main():
     a = ap.parse_args()
 
     if a.cmd == "infer":
-        out = infer(a.data, a.device, read_fitted(a.fitted, a.run))
+        out = infer(a.data, a.device, load_run(a.fitted, a.run, load_model(a.data)))
         Path(a.json).write_text(json.dumps(out))
         return 0
 
+    run = check_run_name(a.run or f"s{a.seed}")      # before training, not after
     eval_at = [int(x) for x in a.eval_at.split(",") if x]
     r = train(a.data, a.device, a.steps, a.seed, a.report_every, eval_at,
               a.dtype, trace=bool(a.trace))
     if a.out:
-        write_run(r, a.out, a.run or f"s{a.seed}")
+        write_run(r, a.out, run)
     if a.trace:
         save_trace(r, a.trace)
     summary = {k: r[k] for k in ("params", "heldout_kl", "record", "throughput",

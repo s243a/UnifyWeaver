@@ -23,6 +23,9 @@
 %       dm_demo_build/2.
 %   swipl demo_main.pl loop_distances SEED OUT.json [NAME=VALUE...]
 %       anc_spec_dist/4 for every ordered pair of folders, original IDs.
+%   swipl demo_main.pl loop_spot_check IN.json OUT.json
+%       clip_log(cosine) and anc_spec_dist/4 for given vector and ID pairs,
+%       so tables built outside SWI can be sampled against it.
 %   swipl demo_main.pl loop_replay VARIANT SEED HELDOUT TRACE.json OUT.json
 %       Replays the rows a traced device run sampled: for each step, the
 %       subset loss and its central-difference gradient at the reported
@@ -46,9 +49,11 @@
 :- use_module('../../src/unifyweaver/targets/declarative_model_spec').
 :- use_module('../../src/unifyweaver/targets/declarative_model_torch').
 :- use_module('../../src/unifyweaver/targets/declarative_model_jax').
+:- use_module('../../src/unifyweaver/targets/declarative_model_builtins').
 :- use_module(demo_data).
 :- use_module('../../src/unifyweaver/targets/wam_circuit_ancestry',
-              [anc_forest_info/4, anc_parent/3, anc_spec_dist/4]).
+              [anc_forest_info/4, anc_parent/3, anc_spec_dist/4,
+               anc_forest_from_parents/2]).
 
 :- initialization(main, main).
 
@@ -127,6 +132,15 @@ main(['loop_distances', SeedA, Out | Extra]) :- !,
     findall([A, B, D], ( between(1, N, A), between(1, N, B),
                          anc_spec_dist(F, A, B, D) ), Rows),
     write_json(Out, _{folders: N, rows: Rows}).
+main(['loop_spot_check', In, Out]) :- !,
+    read_json(In, D),
+    anc_forest_from_parents(D.parents, F),
+    maplist({F}/[[A, B], Dist]>>anc_spec_dist(F, A, B, Dist), D.pairs, Dists),
+    dict_pairs(D.vectors, _, VPs),
+    maplist([K-Rows, K-Ls]>>maplist([[E, V], L]>>( cosine(E, V, S), clip_log(S, L) ),
+                                    Rows, Ls), VPs, SPs),
+    dict_pairs(Scores, _, SPs),
+    write_json(Out, _{distances: Dists, scores: Scores}).
 main(['loop_replay', Variant, SeedA, HeldA, Trace, Out]) :- !,
     atom_number(SeedA, Seed),
     atom_number(HeldA, Held),

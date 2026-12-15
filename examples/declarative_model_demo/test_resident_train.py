@@ -58,7 +58,6 @@ TRAIN = HERE / "resident_train.py"
 sys.path.insert(0, str(HERE))
 import resident_train as rt  # noqa: E402
 import jax  # noqa: E402
-import jax.numpy as jnp  # noqa: E402
 
 SEED = 7
 HELDOUT = 8
@@ -195,8 +194,7 @@ def residency_check(device, data_dir, report):
     _, tree_h, train_h, _ = rt.load_tables(data_dir, model, np.float64)
     with jax.default_device(dev):
         tree, train_t = jax.device_put((tree_h, train_h), dev)
-        state = jax.device_put((jax.random.PRNGKey(SEED), model.init_params(np.float64),
-                                jnp.int32(0), jnp.bool_(False)), dev)
+        state = jax.device_put(rt.initial_state(model, SEED, np.float64), dev)
         chunk = rt.make_chunk(model, train_h["candidates"].shape[0], 4, False)
         compiled = chunk.lower(state, tree, train_t).compile()
         with jax.transfer_guard("disallow"):
@@ -348,12 +346,13 @@ def main():
             and ev0["loss"] == exported["reference"]["loss"])
     record = json.loads((work / "run" / "run_record.json").read_text())
     need = {"spec_hash", "fixture", "query_order", "prng", "seed", "steps",
-            "start", "device", "dtype", "run"}
+            "start", "device", "dtype", "run",
+            "tables_sha256", "fitted_sha256"}
     rep.add("run record: every field the proposal lists",
             need <= set(record) and record["spec_hash"] == model.SPEC_HASH,
             missing=sorted(need - set(record)))
 
-    logits = rt.infer(data, a.device, rt.read_fitted(fitted, run))
+    logits = rt.infer(data, a.device, rt.load_run(fitted, run, model))
     e_train = float(np.max(np.abs(np.asarray(logits["train"]) - np.asarray(ev["student_logits"]))))
     e_held = float(np.max(np.abs(np.asarray(logits["heldout"])
                                  - np.asarray(ev["heldout_student_logits"]))))

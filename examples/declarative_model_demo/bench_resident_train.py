@@ -33,6 +33,51 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 MAIN = HERE / "demo_main.pl"
 TRAIN = HERE / "resident_train.py"
+# This process only builds and checks tables; the timed runs are separate
+# processes. Keep it off the GPU it is about to measure.
+if __name__ == "__main__":
+    os.environ["JAX_PLATFORMS"] = "cpu"
+sys.path.insert(0, str(HERE))
+import jax  # noqa: E402
+import resident_train as rt  # noqa: E402
+
+
+def log_scores(emb, views):
+    """clip_log(cosine(e, v)) for every row pair, as the builtins define it."""
+    v = views / np.linalg.norm(views, axis=1, keepdims=True)
+    e = emb / np.linalg.norm(emb, axis=1, keepdims=True)
+    return np.log(np.maximum(1e-6, (1 + e @ v.T) / 2))
+
+
+def spot_check(out, parents, emb, views, tables, true, seed, samples=500):
+    """SWI's own score and distance for sampled (query, folder) pairs.
+
+    Reads the expert values back from the tables as stored, so a swapped,
+    shifted or transposed table fails here. Returns the largest error.
+    """
+    rng = np.random.default_rng(seed + 1)
+    q = rng.integers(0, len(true), samples)
+    c = rng.integers(0, len(parents), samples)          # row index = ID - 1
+    req, res = out / "spot_in.json", out / "spot_out.json"
+    req.write_text(json.dumps({
+        "parents": parents,
+        "pairs": [[int(j) + 1, int(true[i])] for i, j in zip(q, c)],
+        "vectors": {f: [[emb[i].tolist(), v[j].tolist()] for i, j in zip(q, c)]
+                    for f, v in views.items()}}))
+    subprocess.run(["swipl", str(MAIN), "loop_spot_check", str(req), str(res)],
+                   check=True)
+    swi = json.loads(res.read_text())
+    err = max(float(np.abs(tables[f][q, c] - np.asarray(swi["scores"][f])).max())
+              for f in views)
+    paths, depths = rt.prepare_forest_integer(parents)
+    n = len(parents)
+    d, bad = jax.device_get(jax.jit(rt.tree_distance)(
+        paths, depths, rt.shift_ids(c + 1, n), rt.shift_ids(true[q], n)))
+    if bad.any() or not np.array_equal(d, swi["distances"]):
+        raise RuntimeError("sampled distances disagree with anc_spec_dist/4")
+    if not err <= 1e-12:
+        raise RuntimeError(f"sampled expert rows disagree with SWI by {err}")
+    return {"samples": samples, "expert_abs_err": err, "distance_mismatches": 0}
 
 
 def build_fixture(out, folders, roots, max_depth, queries, heldout, dim, seed):
@@ -56,12 +101,9 @@ def build_fixture(out, folders, roots, max_depth, queries, heldout, dim, seed):
     true = rng.integers(1, folders + 1, total)
     emb = lat[true] + rng.normal(0, 0.7, (total, dim))
 
-    def log_score(views):
-        v = views[1:] / np.linalg.norm(views[1:], axis=1, keepdims=True)
-        e = emb / np.linalg.norm(emb, axis=1, keepdims=True)
-        return np.log(np.maximum(1e-6, (1 + e @ v.T) / 2))
-
-    lt, lc = log_score(title), log_score(content)
+    views = {"log_title": title[1:], "log_content": content[1:]}
+    scores = {f: log_scores(emb, v) for f, v in views.items()}
+    lt, lc = scores["log_title"], scores["log_content"]
     cand = np.tile(np.arange(1, folders + 1), (total, 1))
     tr, ho = slice(0, queries), slice(queries, total)
     data.update(
@@ -74,16 +116,24 @@ def build_fixture(out, folders, roots, max_depth, queries, heldout, dim, seed):
         candidates=[], true_folder=[], features={},
         heldout_candidates=[], heldout_true_folder=[], heldout_features={},
         swi_teacher_logits=[], reference={})
-    (out / "loop_data.json").write_text(json.dumps(data))
-    np.savez(out / "loop_tables.npz",
+    npz = out / "loop_tables.npz"
+    np.savez(npz,
              candidates=cand[tr], true_folder=true[tr],
              feat_log_title=lt[tr], feat_log_content=lc[tr],
              heldout_candidates=cand[ho], heldout_true_folder=true[ho],
              heldout_feat_log_title=lt[ho], heldout_feat_log_content=lc[ho])
+    data["tables_npz"] = {"file": npz.name, "sha256": rt.file_sha256(npz)}
+    (out / "loop_data.json").write_text(json.dumps(data))
+    with np.load(npz) as z:
+        stored = {f: np.concatenate([z["feat_" + f], z["heldout_feat_" + f]])
+                  for f in views}
+        stored_true = np.concatenate([z["true_folder"], z["heldout_true_folder"]])
+    spot = spot_check(out, parents, emb, views, stored, stored_true, seed)
     depth = [0] * (folders + 1)
     for v, p in enumerate(parents, 1):
         depth[v] = depth[p] + 1 if p else 0
     return {"swi_forest_and_model_s": swi_s, "max_depth_seen": max(depth),
+            "swi_spot_check": spot,
             "roots": sum(1 for p in parents if p == 0)}
 
 
@@ -99,6 +149,7 @@ def gpu_used_mib():
 
 def run(py, data, device, dtype, steps, report_every, eval_at, seed, out_json):
     env = dict(os.environ)
+    env.pop("JAX_PLATFORMS", None)
     if device == "cpu":
         env["JAX_PLATFORMS"] = "cpu"
     cmd = [py, str(TRAIN), "train", "--data", str(data), "--device", device,
