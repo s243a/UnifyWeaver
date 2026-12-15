@@ -979,6 +979,61 @@ the same scoring.
   80% within 4. The remaining tail is still mostly near misses, not
   items placed far from where the model looks.
 
+### The hop kernel without an all-pairs table
+
+`tree_two_pass.py`, on the fresh split's KL-only model (seed 1) and its
+2,129 test items. The sweep's tree has 6,174 folders. A folder's degree
+is its parent plus its child folders: the median is 1, the 90th
+percentile 4, the 99th 13 and the largest 167.
+
+**An exact leak per node.** With unit edges and a leak of
+`(1 − r)(1/r − (d − 1))` at a node with d neighbours, `r = exp(−1/T)`,
+the solution for a source s is proportional to `r^hops(s, ·)`, for
+every source. The leak is negative when d is above `1 + 1/r`.
+
+| Temperature | Kept per hop, r | Largest degree with a nonnegative leak | Folders above it | Exact-leak solve against r^hops, largest error |
+| --- | --- | --- | --- | --- |
+| 0.25 | 0.018 | 55 | 4 (0.1%) | 4e-17 |
+| 0.35 | 0.057 | 18 | 32 (0.5%) | 2e-16 |
+| 0.5 | 0.135 | 8 | 133 (2.2%) | 2e-16 |
+| 0.7 | 0.240 | 5 | 304 (4.9%) | 1e-15 |
+| 1.0 | 0.368 | 3 | 624 (10.1%) | 4e-15 |
+
+- At the re-ranker's temperature, 0.5, 133 folders have more than 8
+  neighbours, so a network with only nonnegative leaks cannot match the
+  hop kernel exactly on this tree.
+- The identity itself holds to rounding error at every temperature,
+  negative leaks included. With negative leaks it is a linear system
+  that still solves, not a passive resistor network.
+
+**Two passes.** The re-ranked score is a sum of `w(x) r^hops(x, f)`
+over all folders x. One pass up the tree (each folder's subtree) and
+one pass down (everything else, through the parent) give it exactly,
+with no all-pairs table. It runs twice: once for each source's
+normalizer, once for the scores.
+
+| Temperature | Two passes against the dense kernel, largest difference | Dense: build the kernel, s | Dense: apply, s | Two passes, s | Sparse direct solve of the exact-leak system, s |
+| --- | --- | --- | --- | --- | --- |
+| 0.25 | 6e-16 | 0.60 | 0.75 | 0.41 | 0.45 |
+| 0.35 | 8e-16 | 0.59 | 0.72 | 0.39 | 0.35 |
+| 0.5 | 7e-16 | 0.44 | 0.54 | 0.28 | 0.36 |
+| 0.7 | 5e-16 | 0.48 | 0.78 | 0.41 | 0.43 |
+| 1.0 | 2e-16 | 0.64 | 0.81 | 0.52 | 0.46 |
+
+Times are for all 2,129 items at once, on CPU, one run each.
+
+- **The two-pass sum reproduces the re-ranker** to rounding error. The
+  rank of the true folder is identical for every item at four of the
+  five temperatures; at 1.0 a 2e-16 difference reorders exact ties.
+- **It is about as fast as the dense product and needs far less.** The
+  dense route also needs the all-pairs hop table (1.7 s, 6,174 × 6,174
+  entries) and a kernel of the same size per temperature. The two
+  passes need the parent array.
+- **The sparse direct solve costs the same as the two passes** and
+  gives the same scores (largest difference 9e-16). On a tree it buys
+  nothing over them. Its use is where the two passes do not apply:
+  per-edge weights and more than one route.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
