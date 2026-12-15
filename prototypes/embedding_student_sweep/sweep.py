@@ -61,10 +61,10 @@ def adam_init(params):
     return {n: (jnp.zeros_like(v), jnp.zeros_like(v)) for n, v in params.items()}
 
 
-def make_step(title, k, tau, lam, threshold, lrs):
+def make_step(title, k, tau, lam, threshold, lrs, attend_t):
     def step(params, state, t, q, hops):
         (_, (kl, pen)), grads = jax.value_and_grad(model.loss, has_aux=True)(
-            params, q, hops, title, k, tau, lam, threshold)
+            params, q, hops, title, k, tau, lam, threshold, attend_t)
         new_p, new_s = {}, {}
         for n in params:
             m, v = state[n]
@@ -77,10 +77,10 @@ def make_step(title, k, tau, lam, threshold, lrs):
     return jax.jit(step)
 
 
-def make_eval(title, hop_tab, k, tau):
+def make_eval(title, hop_tab, k, tau, attend_t):
     @jax.jit
     def batch(params, q, g):
-        s = model.logits(params, q, title, k)
+        s = model.logits(params, q, title, k, attend_t)
         h = hop_tab[g].astype(jnp.float32)
         kl = model.query_kl(s, h, tau)
         pick = jnp.argmax(s, axis=-1)
@@ -111,8 +111,8 @@ def run_one(data, heads, k, lam, seed, a):
         lrs.update(mix=a.lr_scalar, key=a.lr_table, val=a.lr_table)
         start_pairs = pairs_above(cent, a.threshold)
     kk = k if heads else 0
-    step = make_step(title, kk, a.tau, lam, a.threshold, lrs)
-    evaluate = make_eval(title, hop_tab, kk, a.tau)
+    step = make_step(title, kk, a.tau, lam, a.threshold, lrs, a.attend_temperature)
+    evaluate = make_eval(title, hop_tab, kk, a.tau, a.attend_temperature)
     state = adam_init(params)
 
     start = evaluate(params, q[ho], g[ho])
@@ -138,9 +138,12 @@ def run_one(data, heads, k, lam, seed, a):
     if heads:
         end_pairs = pairs_above(np.asarray(bp["key"]), a.threshold)
     if a.save_dir:
-        np.savez(f"{a.save_dir}/h{heads}_k{kk}_lam{lam}_s{seed}.npz",
+        t_tag = ("" if a.attend_temperature == model.ATTEND_TEMPERATURE
+                 else f"_t{a.attend_temperature}")
+        np.savez(f"{a.save_dir}/h{heads}_k{kk}{t_tag}_lam{lam}_s{seed}.npz",
                  **{n: np.asarray(v) for n, v in bp.items()})
     return dict(heads=heads, k=kk, lam=lam, seed=seed, best_epoch=best[1],
+                attend_temperature=a.attend_temperature if heads else None,
                 held_kl_start=start[0], held_kl=held_b[0], held_top1=held_b[1],
                 held_hops=held_b[2], test_kl=test_b[0], test_top1=test_b[1],
                 test_hops=test_b[2], held_recall=held_b[3],
@@ -162,6 +165,9 @@ def main():
     ap.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
     ap.add_argument("--threshold", type=float, default=0.9)
     ap.add_argument("--tau", type=float, default=1.0)
+    ap.add_argument("--attend-temperature", type=float,
+                    default=model.ATTEND_TEMPERATURE,
+                    help="temperature of the softmax over the chosen heads")
     ap.add_argument("--epochs", type=int, default=100)
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--lr-scalar", type=float, default=0.05)

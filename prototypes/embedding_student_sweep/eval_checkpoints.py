@@ -42,29 +42,33 @@ def main():
     title = jnp.asarray(z["title_vec"])
     hops = jnp.asarray(hop_table(z["parent"], z["depth"]))
 
-    def batch(params, qb, gb, k):
-        s = model.logits(params, qb, title, k)
+    def batch(params, qb, gb, k, attend_t):
+        s = model.logits(params, qb, title, k, attend_t)
         logq = jax.nn.log_softmax(s / a.tau, axis=-1)
         rank = model.true_rank(s, gb)
         kl = model.query_kl(s, hops[gb].astype(jnp.float32), a.tau)
         return kl, -jnp.take_along_axis(logq, gb[:, None], 1)[:, 0], rank
 
-    batch = jax.jit(batch, static_argnames="k")
+    batch = jax.jit(batch, static_argnames=("k", "attend_t"))
     rows, items = [], {}
     for path in sorted(glob.glob(os.path.join(a.ckpt_dir, "*.npz"))):
-        m = re.fullmatch(r"h(\d+)_k(\d+)_lam([\d.]+)_s(\d+)\.npz", os.path.basename(path))
-        heads, k, seed = int(m.group(1)), int(m.group(2)), int(m.group(4))
+        m = re.fullmatch(r"h(\d+)_k(\d+)(?:_t([\d.]+))?_lam([\d.]+)_s(\d+)\.npz",
+                         os.path.basename(path))
+        heads, k, seed = int(m.group(1)), int(m.group(2)), int(m.group(5))
+        attend_t = float(m.group(3)) if m.group(3) else model.ATTEND_TEMPERATURE
         params = {name: jnp.asarray(v) for name, v in np.load(path).items()}
-        out = [batch(params, q[s:s + 512], g[s:s + 512], k=k) for s in range(0, len(q), 512)]
+        out = [batch(params, q[s:s + 512], g[s:s + 512], k=k, attend_t=attend_t)
+               for s in range(0, len(q), 512)]
         kl, nlq, rank = (np.concatenate([np.asarray(o[i]) for o in out]) for i in range(3))
         ln_rank = np.log(rank)
-        tag = f"h{heads}_k{k}_s{seed}"
+        tag = f"h{heads}_k{k}_s{seed}" + (f"_t{m.group(3)}" if m.group(3) else "")
         items[tag + "_rank"] = rank.astype(np.int16)
         items[tag + "_nlq"] = nlq.astype(np.float32)
         items[tag + "_kl"] = kl.astype(np.float32)
         slope = float(np.polyfit(ln_rank, nlq, 1)[0])        # per item, within the run
         rows.append(dict(
-            heads=heads, k=k, seed=seed, test_items=len(q),
+            heads=heads, k=k, seed=seed, attend_temperature=attend_t if heads else None,
+            test_items=len(q),
             test_kl=float(kl.mean()), neg_log_q_true=float(nlq.mean()),
             mean_ln_rank=float(ln_rank.mean()), median_ln_rank=float(np.median(ln_rank)),
             median_rank=float(np.median(rank)), per_item_slope=slope,

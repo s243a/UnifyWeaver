@@ -14,7 +14,7 @@ Parameters (a dict):
 import jax
 import jax.numpy as jnp
 
-ATTEND_TEMPERATURE = 0.1     # attend(V, Keys, 0.1, Ws)
+ATTEND_TEMPERATURE = 0.1     # attend(V, Keys, 0.1, Ws); the default below
 CLIP_EPS = 1.0e-6            # clip_log/2
 
 
@@ -29,17 +29,17 @@ def select_heads(params, q, k):
     return top_cos, idx
 
 
-def query_vec(params, q, k):
+def query_vec(params, q, k, attend_temperature=ATTEND_TEMPERATURE):
     """Frozen query vector plus mix * (attended head values)."""
     top_cos, idx = select_heads(params, q, k)
-    w = jax.nn.softmax(top_cos / ATTEND_TEMPERATURE, axis=-1)
+    w = jax.nn.softmax(top_cos / attend_temperature, axis=-1)
     attended = jnp.einsum("bk,bkd->bd", w, params["val"][idx])
     return q + params["mix"] * attended, idx
 
 
-def logits(params, q, title, k):
+def logits(params, q, title, k, attend_temperature=ATTEND_TEMPERATURE):
     """Student logits [B, F]; k == 0 is the frozen baseline."""
-    vq = q if k == 0 else query_vec(params, q, k)[0]
+    vq = q if k == 0 else query_vec(params, q, k, attend_temperature)[0]
     cos = _unit(vq) @ title.T                              # title rows are unit
     return params["w_embed"] * jnp.log(jnp.maximum(CLIP_EPS, (1.0 + cos) / 2.0))
 
@@ -79,8 +79,9 @@ def key_overlap(params, q, k, threshold):
     return gram_margin(params["key"][idx], threshold)
 
 
-def loss(params, q, hops, title, k, tau, lam, threshold):
-    kl = jnp.mean(query_kl(logits(params, q, title, k), hops, tau))
+def loss(params, q, hops, title, k, tau, lam, threshold,
+         attend_temperature=ATTEND_TEMPERATURE):
+    kl = jnp.mean(query_kl(logits(params, q, title, k, attend_temperature), hops, tau))
     if k == 0 or lam == 0.0:
         return kl, (kl, 0.0)
     pen = jnp.mean(key_overlap(params, q, k, threshold))
