@@ -1206,6 +1206,98 @@ items is reported. The held-out half of them took part in choosing the
 step, which is a small leak and is why they are reported together with
 the count.
 
+### Learned edge weights: results
+
+Run after the plan above was committed (`375e0ed`), with no change to
+it. The adjoint gradient was checked against finite differences first
+(agreement to seven digits).
+
+**Step 1, three global parameters.** Held-out hit@50, %, mean of five
+seeds, and where training went:
+
+| Model | Graph | Step 0 (fixed) | Best | Kept step | α, β, leak at the kept step | α, β, leak after 150 steps |
+| --- | --- | --- | --- | --- | --- | --- |
+| KL only | tree | 86.2 | 86.5 | 140 | 2.23, −0.26, 5.0 | 2.25, −0.20, 5.5 |
+| KL only | all hypernyms | 86.2 | 86.6 | 150 | 2.24, −0.22, 5.1 | 2.24, −0.22, 5.1 |
+| margin at 10 only | tree | 92.2 | 92.2 | 0 | 1, 1, 3 (unchanged) | 2.10, −0.34, 23.0 |
+| margin at 10 only | all hypernyms | 92.2 | 92.2 | 0 | 1, 1, 3 (unchanged) | 2.07, −0.21, 23.3 |
+| KL + margin at 10 | tree | 92.3 | 92.3 | 0 | 1, 1, 3 (unchanged) | 2.14, 0.18, 24.7 |
+| KL + margin at 10 | all hypernyms | 92.3 | 92.3 | 0 | 1, 1, 3 (unchanged) | 2.11, 0.17, 24.9 |
+
+- **In every run the degree exponent rises from 1 to about 2.1 to 2.2
+  and the gloss exponent falls to about 0.** Training wants busy
+  folders penalized harder than the square-root form does, and has no
+  use for the gloss weights.
+- **On the KL-only model this helps a little**: +0.3 to +0.4 points of
+  held-out hit@50, and on test +0.4 [+0.1, +0.7] at hit@50 over the
+  fixed setting, nothing at 120.
+- **On the two margin models training makes held-out recall worse**
+  from the first steps (92.2 to 91.6, 92.3 to 91.7), so step 0 is kept
+  and their test rows are the fixed setting's. The leak runs from 3 to
+  about 24, which is the re-ranker switching itself off. This is the
+  weakness written into the plan: these students have hit@10 of 90% on
+  their training items against 82% on held-out items, so on the
+  training items there is little left to fix.
+
+**Step 2, a correction per edge.** Only the KL-only model passed the
+0.2-point gate, on both graphs. Held-out hit@50 by penalty weight:
+86.6 at λ = 1, 87.3 at 0.1, 87.9 at 0.01. The smallest penalty won,
+at the last or next-to-last step, so this is the edge of what was
+tried and still improving. The corrections are large there (root mean
+square of δ about 1.0, a factor of e on a typical edge).
+
+Test split, KL-only model, hit rate and difference in points:
+
+| Re-ranker | hit@10 | hit@50 | hit@120 | hit@10 minus hop kernel | hit@50 minus hop kernel | hit@120 minus hop kernel |
+| --- | --- | --- | --- | --- | --- | --- |
+| none | 70.3 | 85.8 | 91.4 | | | |
+| hop kernel, T = 0.5 | 71.3 | 88.0 | 93.4 | | | |
+| fixed degree × gloss, tree | 70.4 | 86.5 | 92.4 | −0.9 [−1.8, +0.0] | −1.6 [−2.2, −1.0] | −1.0 [−1.5, −0.4] |
+| step 1, tree | 70.6 | 86.8 | 92.4 | −0.8 [−1.6, +0.1] | −1.2 [−1.8, −0.6] | −0.9 [−1.4, −0.4] |
+| step 2 (per edge), tree | 72.3 | 88.2 | 93.5 | +1.0 [+0.1, +1.9] | +0.1 [−0.4, +0.7] | +0.1 [−0.4, +0.6] |
+| step 2 (per edge), all hypernyms | 72.4 | 88.3 | 93.6 | +1.1 [+0.2, +1.9] | +0.3 [−0.3, +0.9] | +0.2 [−0.3, +0.7] |
+
+- **With per-edge weights the Laplacian re-ranker catches the hop
+  kernel on the KL-only model** at 50 and 120 folders and is a point
+  ahead at 10. Against no re-ranking it is +2.0 [+1.3, +2.7] at
+  hit@10 and +2.4 [+1.8, +3.1] at hit@50.
+- It is still 10 points of hit@10 behind the margin-trained students
+  with no re-ranker at all. Learning the re-ranker does not replace
+  the margin loss.
+- For the margin models the next thing to try is training the
+  re-ranker on items the student did not train on. That was not run.
+
+**Step 3, several parents.** 52 items outside the training split have
+more than one parent folder: 25 held-out and 27 test. Hit@10, %, mean
+of five seeds:
+
+| Model | Re-ranker | Designated parent | Any valid parent |
+| --- | --- | --- | --- |
+| KL only | none | 72.7 | 85.4 |
+| KL only | hop kernel | 75.0 | 86.2 |
+| KL only | fixed, tree / all hypernyms | 72.7 / 73.1 | 84.2 / 84.2 |
+| KL only | step 1, tree / all hypernyms | 72.3 / 72.7 | 84.6 / 84.2 |
+| KL only | step 2, tree / all hypernyms | 76.5 / 77.3 | 87.3 / 87.7 |
+| margin at 10 only | none | 81.9 | 96.2 |
+| margin at 10 only | hop kernel | 81.5 | 94.2 |
+| margin at 10 only | fixed, tree / all hypernyms | 81.9 / 82.3 | 95.0 / 95.0 |
+| KL + margin at 10 | none | 83.1 | 95.4 |
+| KL + margin at 10 | hop kernel | 83.1 | 95.0 |
+| KL + margin at 10 | fixed, tree / all hypernyms | 84.2 / 84.2 | 96.2 / 96.2 |
+
+- **Tree and all-hypernyms give the same result on these items**, to
+  within half a point, under either scoring and for fixed and learned
+  weights. With 52 items the intervals against no re-ranking are 4 to
+  8 points wide, so a small effect in either direction is not
+  excluded. No benefit from the second routes was found.
+- **Counting any valid parent is worth 11 to 14 points of hit@10** on
+  these items, with or without a re-ranker. That is the larger effect:
+  the students often rank the item's other parent first.
+- The training loss used the designated parent only. A loss that
+  accepts any valid parent was not tried.
+
+The full rows, traces and intervals are in `results_learn_edges.json`.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
