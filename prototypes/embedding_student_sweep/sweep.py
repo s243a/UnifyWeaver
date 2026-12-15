@@ -239,6 +239,8 @@ def main():
                          "from --attend-temperature")
     ap.add_argument("--split-seed", type=int, default=0,
                     help="0: the original split; other: a fresh split (see split_indices)")
+    ap.add_argument("--reserve", type=int, default=0,
+                    help="leave the first N training items of the split out of training")
     ap.add_argument("--epochs", type=int, default=100)
     ap.add_argument("--batch", type=int, default=256)
     ap.add_argument("--lr-scalar", type=float, default=0.05)
@@ -251,6 +253,8 @@ def main():
     z = np.load(a.data)
     n = len(z["q_vec"])
     split = split_indices(n, a.split_seed)
+    if a.reserve:            # kept out of training, for fitting something else later
+        split = (split[0][a.reserve:], split[1], split[2])
     n_tr, n_ho = int(0.8 * n), int(0.1 * n)
     data = dict(q=z["q_vec"], g=z["true_folder"], title=jnp.asarray(z["title_vec"]),
                 hops=jnp.asarray(hop_table(z["parent"], z["depth"])),

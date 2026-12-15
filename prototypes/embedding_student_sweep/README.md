@@ -1298,6 +1298,57 @@ of five seeds:
 
 The full rows, traces and intervals are in `results_learn_edges.json`.
 
+## Re-ranker fitted on unseen items, and an any-parent loss: plan, written before the runs
+
+This section was committed before the runs. The results go below it.
+
+**Why.** The learned re-ranker was fitted on items its student had
+trained on. On the margin students those items left little to fix, and
+fitting made held-out recall worse. And its loss counted only the
+designated parent as correct.
+
+**Students, retrained with a reserve.** The fresh split
+(`--split-seed 1`), with the first 2,128 of its training items left out
+of student training (`--reserve 2128`). Those are the *fit* items. The
+held-out and test items are the same as before. KL only, margin at 10
+only and KL + margin at 10; 64 heads, k = 12; seeds 1 to 5; epoch
+chosen by held-out hit@10. So there are four disjoint sets: student
+training (14,898 items), fit (2,128), held-out (2,128), test (2,129).
+These students see 12% fewer items than the earlier ones, so every
+comparison below is made again on them.
+
+**Re-ranker.** As in the previous section, with these changes:
+
+- it is fitted on the fit items only (all 2,128, the five seeds'
+  scores for each), never on student-training items;
+- two losses: the top-10 margin against the designated parent, and
+  the same margin against **any valid parent** (the best-scoring of
+  the item's parent folders counts as the true one, and none of them
+  counts as a competitor);
+- two graphs, tree and all hypernyms, so four fits per model;
+- step 1: (α, β, ln g) from (1, 1, the leak chosen before: 10 for KL
+  only, 3 for the margin models), Adam 0.05, 150 steps of 1,024 rows;
+- step 2, only where step 1's kept step beats step 0 by at least 0.2
+  points of held-out hit@50: per-edge corrections with penalty weight
+  0.01 or 0.001, Adam 0.02, 400 steps.
+
+**Selection rule.** Unchanged: held-out hit@50 against the designated
+parent, mean over seeds, at step 0 and every 10 steps; the best step
+is kept, and for step 2 the best (penalty, step). Step 0 can win. The
+designated-parent measure is used for selection under both losses so
+that the two are chosen the same way.
+
+**Scored once on test** against no re-ranking, the fixed
+degree × gloss setting and the hop kernel at T = 0.5: hit@10, hit@50,
+hit@120 with paired 95% intervals. The two-parent items in held-out
+and test together are scored against the designated parent and against
+any valid parent, for each loss and graph.
+
+**What to expect, stated in advance.** About 1% of items have two
+parent folders, so the any-parent loss changes the target for about 20
+of the 2,128 fit items. A visible effect is only plausible on the
+two-parent items, and there are about 50 of those to score.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
