@@ -1034,6 +1034,46 @@ Times are for all 2,129 items at once, on CPU, one run each.
   nothing over them. Its use is where the two passes do not apply:
   per-edge weights and more than one route.
 
+## Edge-weight family for the leaky re-ranker: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**What.** The leaky spread `g (L + g I)⁻¹` as a re-ranker of the
+student's probabilities, with four ways to set an edge's resistance.
+No training. The fresh split (`--split-seed 1`) and its fifteen
+checkpoints (KL only, margin at 10 only, KL + margin at 10; five seeds;
+epoch chosen by held-out hit@10).
+
+**Edge forms.** For an edge between folders with n1 and n2 neighbours:
+
+1. unit: R = 1;
+2. degree: R = sqrt((n1² + n2²) / E[n²]), E[n²] the mean of n² over
+   all folders;
+3. gloss: R = 1 / (0.1 + TF-IDF cosine of the two synsets' WordNet
+   text), as in the earlier section;
+4. degree × gloss: the product of the resistances of 2 and 3.
+
+The conductance is 1/R. Each form's conductances are scaled to a mean
+of 1 over the tree's edges, so one leak means a comparable thing in all
+four. The graph is the fixture's tree.
+
+**Leaks.** 0.3, 1, 3, 10 and 30, the same value at every folder.
+
+**Selection rule.** For each model, the (form, leak) pair with the
+highest held-out hit@50, mean over the five seeds, out of the twenty.
+That pair is scored once on the test split. The best leak of each of
+the other three forms, chosen the same way, is scored too and reported
+as secondary.
+
+**Compared with** no re-ranking and the hop kernel at T = 0.5 (already
+chosen on held-out data), on hit@10, hit@50 and hit@120, with 95%
+intervals from resampling test items, paired.
+
+**High-degree folders.** For the folder with 167 neighbours: the share
+of weight that stays on it, and what reaches its neighbours, with each
+form and with the hop kernel; and the same from one of its children
+(how much reaches the siblings).
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
