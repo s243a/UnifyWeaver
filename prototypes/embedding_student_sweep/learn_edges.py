@@ -70,17 +70,34 @@ def margin_loss(x, target):
     return jnp.mean(model.top_n_margin(s, target, 10, 1.0))
 
 
+def margin_loss_any(x, parents):
+    """As margin_loss, but any of an item's parent folders counts as the true one.
+
+    parents is [items, P], padded by repeating the designated parent. The
+    best-scoring parent is the true folder, and no parent is a competitor.
+    """
+    s = jnp.log(jnp.maximum(x, 1e-30))
+    own = jnp.max(jnp.take_along_axis(s, parents, 1), axis=1)
+    rows = jnp.arange(s.shape[0])[:, None]
+    others = s.at[rows, parents].set(-jnp.inf)
+    nth = jax.lax.top_k(others, 10)[0][:, -1]
+    return jnp.mean(jnp.maximum(0.0, 1.0 + nth - own))
+
+
 loss_and_grad = jax.jit(jax.value_and_grad(margin_loss))
+loss_and_grad_any = jax.jit(jax.value_and_grad(margin_loss_any))
 
 
 def loss_grad(graph, theta, delta, lam, q, target):
+    """target is [items] (designated parent) or [items, P] (any valid parent)."""
     """Loss and its gradient with respect to theta (3,) and delta (edges,)."""
     g = float(np.exp(theta[2]))
     c_fn = lambda th, de: graph.conductance(th, de)
     c, vjp = jax.vjp(c_fn, jnp.asarray(theta), jnp.asarray(delta))
     lu = graph.factor(c, g)
     y = lu.solve(np.asarray(q, float).T)                       # [F, B]
-    loss, big_g = loss_and_grad(jnp.asarray(g * y.T), jnp.asarray(target))
+    fn = loss_and_grad if np.ndim(target) == 1 else loss_and_grad_any
+    loss, big_g = fn(jnp.asarray(g * y.T), jnp.asarray(target))
     big_g = np.asarray(big_g).T                                # [F, B]
     adj = lu.solve(big_g)
     dc = -g * np.einsum("eb,eb->e", adj[graph.ei] - adj[graph.ej], y[graph.ei] - y[graph.ej])
@@ -109,6 +126,12 @@ def main():
     ap.add_argument("--gate", type=float, default=0.002)
     ap.add_argument("--floor", type=float, default=0.1)
     ap.add_argument("--resamples", type=int, default=1000)
+    ap.add_argument("--reserve", type=int, default=0,
+                    help="fit on the first N training items, which the students were "
+                         "trained without (sweep.py --reserve N)")
+    ap.add_argument("--losses", nargs="+", default=["designated"],
+                    choices=["designated", "any"])
+    ap.add_argument("--only-label", help="run one model (a key of NAMES)")
     ap.add_argument("--check", action="store_true", help="finite-difference check, then exit")
     a = ap.parse_args()
 
@@ -149,18 +172,28 @@ def main():
     out = dict(split_seed=a.split_seed, two_parent_items_outside_training=len(multi),
                of_which_held_out=int((multi < len(ho)).sum()), extra_edges=len(extra), models=[])
 
+    def padded_parents(items):
+        ps = [[row[h] for h in syn[str(x)][2] if h in row] for x in z["query_id"][items]]
+        width = max(len(p) for p in ps)
+        return np.array([p + [p[0]] * (width - len(p)) for p in ps])
+
     for label, name in NAMES.items():
+        if a.only_label and label != a.only_label:
+            continue
         paths = sorted(glob.glob(os.path.join(a.ckpt_dir, f"{label}_lam*_s*.npz")))
         p_tr, t_tr, p_ho, p_te = [], [], [], []
         for path in paths:
             d = np.load(path)
             params = {k: jnp.asarray(v) for k, v in d.items() if not k.startswith("meta_")}
-            pick = np.random.default_rng(int(d["meta_seed"])).choice(tr, a.train_items, replace=False)
+            pick = (tr[:a.reserve] if a.reserve else
+                    np.random.default_rng(int(d["meta_seed"])).choice(tr, a.train_items, replace=False))
             p_tr.append(probs(params, int(d["meta_k"]), pick))
-            t_tr.append(z["true_folder"][pick])
+            t_tr.append(padded_parents(pick))
             p_ho.append(probs(params, int(d["meta_k"]), ho))
             p_te.append(probs(params, int(d["meta_k"]), te))
-        q_tr, y_tr = np.concatenate(p_tr), np.concatenate(t_tr)
+        q_tr, any_tr = np.concatenate(p_tr), np.concatenate(t_tr)
+        targets = {"designated": any_tr[:, 0], "any": any_tr}
+        y_tr = targets["designated"]
 
         if a.check:
             gr = graphs["all hypernyms"]
@@ -168,8 +201,9 @@ def main():
             b = rng.choice(len(q_tr), 64, replace=False)
             th = np.array([0.8, 0.6, np.log(3.0)])
             de = 0.1 * rng.standard_normal(len(gr.ei))
-            _, dth, dde = loss_grad(gr, th, de, 0.1, q_tr[b], y_tr[b])
-            f = lambda th_, de_: loss_grad(gr, th_, de_, 0.1, q_tr[b], y_tr[b])[0]
+            y_chk = targets[a.losses[0]]
+            _, dth, dde = loss_grad(gr, th, de, 0.1, q_tr[b], y_chk[b])
+            f = lambda th_, de_: loss_grad(gr, th_, de_, 0.1, q_tr[b], y_chk[b])[0]
             for i in range(3):
                 e = np.zeros(3)
                 e[i] = 1e-5
@@ -184,7 +218,7 @@ def main():
             return float(np.mean([(rank_of(gr.spread(theta, delta, p), g_ho) <= 50).mean()
                                   for p in p_ho]))
 
-        def train(gr, theta, delta, lam, steps, lr, edges, seed):
+        def train(gr, theta, delta, lam, steps, lr, edges, seed, y_tr):
             rng = np.random.default_rng(seed)
             x = np.concatenate([theta, delta]) if edges else theta.copy()
             m, v = np.zeros_like(x), np.zeros_like(x)
@@ -218,12 +252,16 @@ def main():
                      held_out_hit10_none=float(np.mean([(rank_of(p, g_ho) <= 10).mean() for p in p_ho])),
                      test_none={f"hit@{c}": float(hit(none_r, c).mean()) for c in HITS},
                      test_hop={f"hit@{c}": paired(hit(hop_r, c), hit(none_r, c), idx) for c in HITS},
+                     fit_rows=len(q_tr),
+                     fit_rows_with_two_parents=int((any_tr != any_tr[:, :1]).any(1).sum()),
                      graphs={})
         settings = {}                                  # name -> (graph, theta, delta)
-        for gname, gr in graphs.items():
+        for gname, gr, loss_name in [(gn, g_, ln) for gn, g_ in graphs.items() for ln in a.losses]:
+            tag = gname if a.losses == ["designated"] else f"{gname}, {loss_name} parent"
             theta0 = np.array([1.0, 1.0, np.log(START_LEAK[label])])
             delta0 = np.zeros(len(gr.ei))
-            best, trace = train(gr, theta0, delta0, 0.0, a.steps, a.lr, False, 0)
+            best, trace = train(gr, theta0, delta0, 0.0, a.steps, a.lr, False, 0,
+                                targets[loss_name])
             fixed_r = test_ranks(lambda p: gr.spread(theta0, delta0, p))
             learned_r = test_ranks(lambda p: gr.spread(best[2], delta0, p))
 
@@ -240,11 +278,12 @@ def main():
                            leak=float(np.exp(trace[-1]["theta"][2]))),
                 trace=trace, test_fixed=score(fixed_r), test_learned=score(learned_r)))
             settings[f"fixed, {gname}"] = (gr, theta0, delta0)
-            settings[f"learned, {gname}"] = (gr, best[2], delta0)
+            settings[f"learned, {tag}"] = (gr, best[2], delta0)
             if best[0] - trace[0]["held_hit50"] >= a.gate:
                 runs = []
                 for lam in a.lams:
-                    b2, tr2 = train(gr, best[2], delta0, lam, a.edge_steps, a.edge_lr, True, 1)
+                    b2, tr2 = train(gr, best[2], delta0, lam, a.edge_steps, a.edge_lr, True, 1,
+                                    targets[loss_name])
                     runs.append((b2, lam, tr2))
                 b2, lam, tr2 = max(runs, key=lambda r: r[0][0])
                 edge_r = test_ranks(lambda p: gr.spread(b2[2], b2[3], p))
@@ -253,10 +292,10 @@ def main():
                     kept_step=b2[1], held_hit50_best=b2[0],
                     delta_rms=float(np.sqrt(np.mean(b2[3] ** 2))), test=score(edge_r),
                     trace=tr2)
-                settings[f"per-edge, {gname}"] = (gr, b2[2], b2[3])
+                settings[f"per-edge, {tag}"] = (gr, b2[2], b2[3])
             else:
                 g_entry["step2"] = None
-            entry["graphs"][gname] = g_entry
+            entry["graphs"][tag] = g_entry
 
         # several parents: every two-parent item outside the training split
         p_out = [np.concatenate([h, t])[multi] for h, t in zip(p_ho, p_te)]
