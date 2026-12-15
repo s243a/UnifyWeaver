@@ -1458,6 +1458,69 @@ difference between them is reported at hit@10, hit@50 and hit@120 with
 paired 95% intervals. The students are the fresh split's fifteen
 checkpoints.
 
+### Fat tail and background node: results
+
+Run after the plan above was committed (`b6a6804`), with no change to
+it. Fresh split, test items, five seeds.
+
+**Check 1, the curve.** Root-mean-square error of each fit to the miss
+rate, in points, over list sizes 1 to 2,048:
+
+| Model | Re-ranker | Miss at 10 / 50 / 120 / 2,048, % | Exponential | Exponential + uniform | Log-logistic | Two exponentials + uniform | Fitted uniform share B, % |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | none | 29.7 / 14.2 / 8.6 / 0.4 | 5.60 | 4.06 | 0.75 | 1.17 | 6.7 [5.8, 7.3] |
+| KL only | hop kernel | 28.7 / 12.0 / 6.6 / 0.1 | 5.11 | 3.85 | 0.62 | 1.16 | 5.4 [4.9, 6.1] |
+| KL only | fixed degree × gloss | 29.6 / 13.5 / 7.6 / 0.1 | 5.34 | 3.99 | 0.72 | 1.16 | 6.0 [5.3, 6.6] |
+| margin at 10 only | none | 16.9 / 8.3 / 5.5 / 0.6 | 5.05 | 3.00 | 1.49 | 0.84 | 5.8 [5.1, 6.5] |
+| margin at 10 only | hop kernel | 18.7 / 7.6 / 4.3 / 0.3 | 4.33 | 3.03 | 0.67 | 0.84 | 4.5 [3.9, 5.0] |
+| margin at 10 only | fixed degree × gloss | 18.0 / 7.4 / 4.5 / 0.3 | 4.31 | 2.86 | 0.73 | 0.88 | 4.6 [4.0, 5.2] |
+| KL + margin at 10 | none | 17.7 / 8.6 / 5.4 / 0.5 | 4.94 | 3.29 | 1.20 | 0.84 | 5.4 [4.7, 6.1] |
+| KL + margin at 10 | hop kernel | 18.6 / 7.4 / 3.9 / 0.1 | 4.34 | 3.16 | 0.66 | 0.74 | 4.3 [3.7, 4.9] |
+| KL + margin at 10 | fixed degree × gloss | 18.9 / 7.6 / 4.3 / 0.1 | 4.32 | 3.08 | 0.58 | 0.87 | 4.4 [3.8, 5.0] |
+
+- **The tail is fat.** A single exponential misses by 4 to 6 points
+  for every model and re-ranker. Recall at long lists does rise more
+  slowly than one decay rate allows.
+- **It is not a flat floor.** Adding the uniform part helps but still
+  leaves 3 to 4 points of error, and its fitted share of 4 to 7% is
+  contradicted by the data: such a floor would leave 3 to 5% of items
+  missed at 2,048 folders, and 0.1 to 0.6% are. The true folder of the
+  hard items is ranked far better than chance, just not well.
+- **A power-law-like tail fits best.** The two-parameter log-logistic
+  curve has the lowest error in seven of nine rows (0.6 to 0.8 points
+  with a re-ranker). With four more parameters, two decay rates plus
+  a small uniform part does about as well, with time constants near 3
+  and 50 to 75 folders. A mixture of scales, not one scale plus chance.
+- The re-rankers shorten the tail (the miss at 2,048 falls from about
+  0.5% to 0.1 to 0.3%) without changing its shape.
+
+**Check 2, the background node.** The even variant gave the same rank
+for every test item as the grounded re-ranker with leak g + b, on all
+three models, as predicted. For the by-folder-size variant, held-out
+hit@50, %:
+
+| Model | Leak | b = 0 | 0.003 | 0.01 | 0.03 | 0.1 | 0.3 | 1 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | 3 | 85.9 | 85.9 | 85.8 | 85.5 | 84.3 | 82.3 | 79.8 |
+| KL only | 10 | **86.2** | 86.2 | 86.2 | 86.1 | 85.8 | 84.5 | 82.1 |
+| margin at 10 only | 3 | **92.2** | 92.2 | 92.2 | 92.2 | 92.0 | 91.2 | 89.0 |
+| margin at 10 only | 10 | 92.0 | 92.0 | 92.0 | 92.0 | 91.9 | 91.7 | 90.8 |
+| KL + margin at 10 | 3 | **92.3** | 92.3 | 92.3 | 92.2 | 91.8 | 90.8 | 87.9 |
+| KL + margin at 10 | 10 | 92.0 | 92.0 | 92.0 | 92.0 | 91.9 | 91.5 | 90.6 |
+
+- **b = 0 was chosen for all three models**, so the selected setting
+  is the grounded re-ranker and its test scores are unchanged. Any
+  background strength above about 0.03 lowers held-out recall, by up
+  to 6 points at b = 1. Leaks 1 and 30 show the same pattern and are
+  in `results_background_node.json`.
+- So sending leaked weight to a shared node does not help here. Evenly
+  it changes nothing. By folder size it pulls rankings toward large
+  folders, and that hurts.
+- What the curve asks for is something else: a second, longer range
+  for part of the items, not weight spread over everything. Two leaks
+  mixed, or the per-edge weights already learned, are closer to that.
+  Neither was tested for this purpose.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
