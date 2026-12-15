@@ -1955,6 +1955,66 @@ changes little, but it was not rerun here. Weights are fitted on the
 held-out items, which also chose the settings and the students'
 epochs; the test items were not used for either.
 
+## Why the degree exponent is near 2: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**The claim to test.** The learned network's per-hop factor falls as
+about n^-2.04 in the degree n. The proposed reason is two factors of
+1/n: *splitting* (weight at a parent is shared among its n children)
+and *specificity* (the more children a parent has, the less likely it
+is that the right folder is one of them at all). Splitting is
+arithmetic. Specificity is an empirical claim and has not been
+checked.
+
+**What is measured.** The ideal one-hop transfer, read off the data.
+For a folder u and a neighbour v,
+
+    T(u → v) = Σ_i p_i(u) · [true_i = v]  /  Σ_i p_i(u)
+
+the share of the student's weight at u that belongs to items whose
+true folder is v. Summed over the children of a parent p it is
+
+    S(p) = share of the weight at p whose true folder is one of p's children
+
+and the mean per child is S(p) / n by construction. So the whole
+question is the slope of S against ln n, where n is the number of
+child folders:
+
+- slope near 0: no specificity effect. Per child the transfer falls as
+  n^-1, from splitting alone, and the exponent 2 is not explained
+  this way;
+- slope near -1: specificity supplies the second factor and the
+  per-child transfer falls as n^-2, matching the measured -2.04.
+
+**Data.** The reserve students (`--reserve 2128`) and their 2,128 fit
+items, which those students never trained on and which are neither
+held-out nor test; five seeds pooled, each of the three students
+separately. Student scores on items the student trained on would be
+too sharp to show where its weight goes wrong.
+
+**Estimates.**
+
+- Parents with at least 2 child folders, grouped into log-spaced bins
+  of n. Per bin, S is pooled (sum of numerators over sum of
+  denominators). The slope is from a least-squares line of ln S on
+  ln n over bins, weighted by the weight at the parents in the bin,
+  with a 95% interval from 1,000 bootstrap resamples of items.
+- The same for the upward direction: U(c) = share of the weight at a
+  child c whose true folder is c's parent, against the parent's n.
+- Per edge, both directions pooled, against the degree form used by
+  the network, sqrt((n_u² + n_v²)/2): the slope to set beside -2.04.
+- A structure-only version with no student, on the 17,026 training
+  items of the fresh split: of the items filed at p or at one of its
+  children, the share at the children, against n. This says whether
+  large parents hold fewer of their neighbourhood's items in their
+  children regardless of any model.
+
+**What this cannot show.** T is a one-hop quantity; the network's
+factor is one step of a diffusion, and the two need not have the same
+slope even if the story is right. A slope near -1 for S supports the
+explanation; it does not prove the network learned it for that reason.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
