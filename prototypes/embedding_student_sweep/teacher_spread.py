@@ -83,7 +83,7 @@ def mean_ci(x, idx):
     """Mean over items and a 95% interval from the resampled item sets idx."""
     b = x[idx].mean(1)
     lo, hi = np.percentile(b, [2.5, 97.5], axis=0)
-    return dict(value=x.mean(0).tolist(), lo=np.atleast_1d(lo).tolist(),
+    return dict(value=np.atleast_1d(x.mean(0)).tolist(), lo=np.atleast_1d(lo).tolist(),
                 hi=np.atleast_1d(hi).tolist())
 
 
@@ -273,7 +273,7 @@ def main():
     # ---- Markdown ----
     def cells(d):
         return " | ".join(f"{100 * v:.1f}" for v in d["within"]["value"]) + \
-            f" | {d['mean_hops']['value'][0] if isinstance(d['mean_hops']['value'], list) else d['mean_hops']['value']:.2f}"
+            f" | {d['mean_hops']['value'][0]:.2f}"
     head = "On the true folder | " + " | ".join(f"Within {r}" for r in RADII[1:]) + " | Mean hops |"
     print(f"{len(te)} test items, {len(src)} distinct true folders, {n_f} folders\n")
     print("Share of weight within r hops of the true folder, %:\n")
