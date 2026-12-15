@@ -91,6 +91,8 @@ def main():
     ap.add_argument("--rows", nargs="*", help="labels to report, in order (default: all)")
     ap.add_argument("--refs", nargs="*", default=list(REFS),
                     help="labels every other row is compared against")
+    ap.add_argument("--paired-at", type=int, nargs="+", default=list(PAIRED_AT),
+                    help="list sizes for the paired comparison")
     ap.add_argument("--no-matrix", action="store_true",
                     help="skip the full row-by-row paired tables")
     ap.add_argument("--out", required=True)
@@ -156,7 +158,7 @@ def main():
     # Paired differences: both rows are scored on the same resampled items.
     boot_curve = np.stack(boots["curve"])              # [B, R, N_MAX]
     paired = {}
-    for n in PAIRED_AT:
+    for n in a.paired_at:
         cells = []
         for i in range(n_rows):
             for j in range(n_rows):
@@ -244,7 +246,7 @@ def main():
 
     # Paired differences, in points of hit@N: row minus column.
     short = lambda lab: "base" if lab == "h0_k0" else lab
-    for n in PAIRED_AT:
+    for n in a.paired_at:
         cell = {(c["row"], c["minus"]): c for c in paired[str(n)]}
         if not a.no_matrix:
             print(f"\nDifference in hit@{n}, row minus column, in points. "

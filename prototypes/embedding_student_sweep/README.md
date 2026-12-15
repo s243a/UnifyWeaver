@@ -397,6 +397,439 @@ Median effective heads, by an item's best-minus-second gap:
   top-1 falls to 6%, where the model trained at k = 1 has 36%. The
   values were trained to be averaged, with a mixing weight near 19.
 
+## Routing temperature: retrained
+
+64 heads, three seeds, the same split and settings as the k sweep, with
+the routing temperature fixed at each value during training. k = 64
+uses every head for every item. The 0.1 rows are the default; the
+k = 16 one is the k-sweep row. Test split, mean of three seeds.
+
+| k | Routing temperature | Held-out KL | Test KL | Held-out top-1 | Held-out hops | Mixing weight | hit@1 | hit@10 | hit@50 | hit@100 | List size for reliable 90% |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| – | frozen baseline | 2.217 | 2.239 | 0.331 | 3.68 | – | 34.3 | 69.6 | 83.4 | 87.5 | 176 |
+| 16 | 0.01 | 1.556 | 1.586 | 0.348 | 2.95 | 5.2 | 34.7 | 69.0 | 83.9 | 88.9 | 146 |
+| 16 | 0.03 | 1.506 | 1.506 | 0.328 | 2.84 | 6.8 | 33.0 | 69.0 | 84.8 | 89.5 | 134 |
+| 16 | 0.1 | 1.469 | 1.470 | 0.333 | 2.78 | 19 | 33.9 | 70.9 | 85.4 | 89.9 | 122 |
+| 16 | 0.3 | 1.595 | 1.609 | 0.341 | 2.96 | 14.4 | 34.5 | 71.6 | 86.5 | 91.0 | 105 |
+| 16 | 1.0 | 1.650 | 1.661 | 0.348 | 2.89 | 10.9 | 35.4 | 72.0 | 86.1 | 90.7 | 108 |
+| 16 | learned | 1.572 | 1.571 | 0.329 | 2.88 | 3.1 | 33.8 | 69.5 | 84.5 | 89.5 | 131 |
+| 64 | 0.01 | 1.558 | 1.585 | 0.349 | 2.95 | 5.6 | 34.7 | 68.9 | 83.9 | 88.5 | 151 |
+| 64 | 0.03 | 1.504 | 1.505 | 0.323 | 2.85 | 9.0 | 32.4 | 68.6 | 84.3 | 89.4 | 134 |
+| 64 | 0.1 | 1.464 | 1.460 | 0.321 | 2.77 | 43.4 | 33.0 | 69.4 | 85.1 | 89.7 | 132 |
+| 64 | 0.3 | 1.553 | 1.568 | 0.364 | 2.76 | −61.7 | 36.1 | 72.4 | 86.7 | 90.5 | 115 |
+| 64 | 1.0 | 1.650 | 1.668 | 0.367 | 2.83 | −93.4 | 36.7 | 72.7 | 86.8 | 90.8 | 106 |
+| 64 | learned | 1.569 | 1.567 | 0.330 | 2.90 | 3.0 | 33.6 | 69.7 | 84.9 | 89.9 | 125 |
+
+The first page (list size for 50%) is 3 folders in every row.
+
+Choosing on the held-out split:
+
+- By held-out KL the best temperature is 0.1 at both k.
+- By held-out hit@50 and hit@120 it is 0.3 or 1.0 at both k (held-out
+  hit@50 0.849 and 0.851 at k = 16, 0.854 and 0.856 at k = 64, against
+  0.832 or 0.833 at 0.1).
+
+Paired differences on the test split against 0.1 at the same k, in
+points of hit rate with 95% intervals over items:
+
+| k | Temperature | hit@50 minus 0.1 | hit@120 minus 0.1 |
+| --- | --- | --- | --- |
+| 16 | 0.01 | −1.5 [−2.5, −0.5] | −1.1 [−1.9, −0.3] |
+| 16 | 0.03 | −0.6 [−1.4, +0.1] | −0.5 [−1.2, +0.1] |
+| 16 | 0.3 | +1.0 [+0.2, +1.9] | +0.8 [+0.1, +1.5] |
+| 16 | 1.0 | +0.7 [−0.2, +1.7] | +0.7 [−0.1, +1.5] |
+| 16 | learned | −0.9 [−1.8, +0.1] | −0.4 [−1.2, +0.4] |
+| 64 | 0.01 | −1.2 [−2.3, −0.1] | −0.8 [−1.7, +0.2] |
+| 64 | 0.03 | −0.8 [−1.7, +0.0] | +0.0 [−0.7, +0.7] |
+| 64 | 0.3 | +1.6 [+0.8, +2.5] | +0.9 [+0.2, +1.7] |
+| 64 | 1.0 | +1.6 [+0.7, +2.7] | +1.3 [+0.5, +2.2] |
+| 64 | learned | −0.2 [−1.2, +0.8] | +0.4 [−0.5, +1.3] |
+
+What this shows:
+
+- **Temperature does not trace the k trade-off.** In the k sweep KL and
+  top-1 fell together as k rose. Here KL is lowest at 0.1 and rises on
+  both sides, and top-1 is higher at both the sharp and the flat end.
+  Only the flat end (0.3, 1.0) also helps recall at 50 and beyond.
+- **KL and recall choose different temperatures.** The gain at 0.3 to
+  1.0 is 1 to 1.6 points of hit@50 and about 20 folders off the
+  reliable-90% list.
+- **At k = 64 and temperature 0.3 or 1.0 the mixing weight is strongly
+  negative.** With near-equal weights over all 64 heads the layer adds
+  almost the same vector to every query, and training learns to
+  subtract it. The best-recall rows are closer to removing a common
+  direction from the query than to routing.
+- k and temperature were changed together in the k sweep (temperature
+  fixed at 0.1), so that sweep could not separate them. These rows do.
+
+### Learned temperature
+
+The routing temperature trained as its log, starting at 0.1, clipped to
+0.01 to 1.0, with the scalar learning rate.
+
+| k | Seed | Best held-out epoch | Temperature at that epoch | After epoch 1 / 2 / 4 / 9 / 19 / 49 / 99 |
+| --- | --- | --- | --- | --- |
+| 16 | 1 | 31 | 0.0101 | 0.039 / 0.052 / 0.061 / 0.037 / 0.015 / 0.010 / 0.010 |
+| 16 | 2 | 22 | 0.0152 | 0.041 / 0.056 / 0.063 / 0.038 / 0.018 / 0.010 / 0.010 |
+| 16 | 3 | 20 | 0.0188 | 0.039 / 0.053 / 0.063 / 0.041 / 0.018 / 0.010 / 0.010 |
+| 64 | 1 | 24 | 0.0129 | 0.035 / 0.050 / 0.063 / 0.039 / 0.017 / 0.010 / 0.010 |
+| 64 | 2 | 22 | 0.0166 | 0.038 / 0.052 / 0.063 / 0.040 / 0.019 / 0.010 / 0.010 |
+| 64 | 3 | 20 | 0.0199 | 0.036 / 0.050 / 0.065 / 0.042 / 0.019 / 0.010 / 0.010 |
+
+- **Every run reaches the lower bound, 0.01**, by epoch 49. The
+  best held-out epoch comes earlier (20 to 31), with the temperature at
+  0.010 to 0.020. Seed 1 at k = 16 is at the bound there.
+- **It is worse than the fixed 0.1 on KL** (test 1.57 against 1.47 and
+  1.46) and no better on recall. It lands near the fixed 0.03 rows.
+- **It does not find the high temperatures that help recall.** The
+  temperature is trained on teacher KL on the training split, which
+  rewards sharper routing there. So it is not a way to choose the
+  temperature for shortlist reliability. The measured 90% list size is.
+
+Head use at each model's learned temperature, test items
+(`temperature_diagnostic.py --learned`):
+
+| k | Seed | Temperature | Effective heads, percentiles 10 / 25 / 50 / 75 / 90 | Items using at most 2 heads | Median effective heads from the lowest-gap quarter to the top tenth |
+| --- | --- | --- | --- | --- | --- |
+| 16 | 1 | 0.0101 | 1.0 / 1.0 / 1.2 / 1.8 / 2.6 | 79% | 2.4 / 1.4 / 1.1 / 1.0 / 1.0 |
+| 16 | 2 | 0.0152 | 1.0 / 1.1 / 1.5 / 2.3 / 3.6 | 66% | 3.0 / 1.9 / 1.3 / 1.1 / 1.0 |
+| 16 | 3 | 0.0188 | 1.0 / 1.2 / 1.8 / 2.8 / 4.3 | 55% | 3.4 / 2.5 / 1.5 / 1.1 / 1.0 |
+| 64 | 1 | 0.0129 | 1.0 / 1.0 / 1.3 / 2.1 / 3.1 | 72% | 2.7 / 1.7 / 1.1 / 1.0 / 1.0 |
+| 64 | 2 | 0.0166 | 1.0 / 1.1 / 1.6 / 2.6 / 4.0 | 61% | 3.2 / 2.1 / 1.3 / 1.1 / 1.0 |
+| 64 | 3 | 0.0199 | 1.0 / 1.3 / 2.0 / 3.1 / 4.6 | 51% | 3.6 / 2.7 / 1.6 / 1.1 / 1.0 |
+
+The gap is the best head's cosine minus the second best's. Its median
+is 0.038 in these models and 11 to 12% of items have a gap of at least
+0.1. Items with a clear best head use one head, and items with close
+heads use two to four. No item uses 12 or more.
+
+## Top-N margin loss
+
+The loss for one item is `max(0, margin + s_N − s_true)`, with `s_N`
+the N-th highest score among the other folders and margin 1 in logit
+units. It is zero once the true folder is inside the first N by the
+margin. 64 heads, k = 12, routing temperature 0.1, the same seeds and
+split. "Margin only" drops the KL term; "KL + margin" adds the two with
+weight 1 each. The control is the KL-only setting retrained in the same
+batch of runs.
+
+Each run saves four epochs: the one with the best held-out value of its
+own training objective, and the ones with the best held-out hit@10,
+hit@50 and hit@120. Test split, mean of three seeds, epoch chosen by
+the training objective:
+
+| Loss | Test KL | hit@1 | hit@10 | hit@50 | hit@100 | List size for reliable 90% | Measured list size at 90% | First page (50%) | Mixing weight |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| frozen baseline | 2.239 | 34.3 | 69.6 | 83.4 | 87.5 | 176 | 146 [121, 176] | 3 | – |
+| KL only (control) | 1.475 | 33.9 | 70.5 | 85.5 | 89.7 | 128 | 106 [86, 128] | 3 | 16.0 |
+| margin at 10 only | 2.289 | 43.0 | 82.0 | 91.7 | 93.9 | 45 | 37 [29, 45] | 2 | −1.6 |
+| margin at 50 only | 2.271 | 40.7 | 80.8 | 92.0 | 94.6 | 41 | 32 [26, 41] | 2 | −1.3 |
+| margin at 120 only | 2.260 | 38.7 | 79.3 | 91.5 | 94.6 | 47 | 39 [30, 47] | 2 | −1.4 |
+| KL + margin at 10 | 1.638 | 43.1 | 81.3 | 91.5 | 94.1 | 47 | 37 [30, 47] | 2 | −8.3 |
+| KL + margin at 50 | 1.586 | 38.6 | 77.8 | 91.2 | 94.2 | 50 | 42 [34, 50] | 2 | −9.5 |
+| KL + margin at 120 | 1.551 | 37.3 | 76.2 | 90.0 | 93.8 | 59 | 51 [43, 59] | 2 | −10.6 |
+
+Margin minus the KL-only control, in points of hit@N at the N the
+margin was trained for, 95% intervals over items:
+
+| Loss | N | Both epochs chosen by held-out hit@N | Both epochs chosen by their own objective |
+| --- | --- | --- | --- |
+| margin only | 10 | +11.6 [+10.3, +13.0] | +11.5 [+10.0, +13.0] |
+| margin only | 50 | +5.8 [+4.6, +7.1] | +6.5 [+5.3, +7.8] |
+| margin only | 120 | +3.3 [+2.4, +4.4] | +4.3 [+3.3, +5.4] |
+| KL + margin | 10 | +11.4 [+10.2, +12.6] | +10.9 [+9.6, +12.1] |
+| KL + margin | 50 | +5.0 [+4.1, +6.1] | +5.7 [+4.8, +6.8] |
+| KL + margin | 120 | +3.0 [+2.3, +3.8] | +3.7 [+2.9, +4.6] |
+
+The first column is the same-metric comparison. Choosing the control's
+epoch by held-out hit@N instead of KL moves its own test hit@N by
+−0.2 [−1.1, +0.5] at 10, +0.6 [−0.1, +1.3] at 50 and +0.8 [+0.3, +1.4]
+at 120, so the selection rule explains under a point of any gap.
+
+What this shows:
+
+- **The margin loss is the largest effect measured in this folder.**
+  The reliable-90% list falls from 128 folders to 41 to 47, and the
+  first page from 3 folders to 2. Top-1 rises from 34% to as much as
+  43%.
+- **A small N helps the tail too.** The margin at 10, alone, improves
+  hit@50 by +6.2 [+5.0, +7.4] and hit@120 by +3.7 [+2.6, +4.7] over the
+  control, about as much as the margins trained at 50 and 120 do at
+  their own N. Against the margin at 10, the margin at 120 gains
+  0.6 [0.1, 1.1] points of hit@120 and loses 2.7 [1.8, 3.5] points of
+  hit@10; the margin at 50 gains 0.6 [0.2, 1.0] at 120 and loses
+  1.1 [0.5, 1.8] at 10.
+- **Adding KL keeps most of the gain and most of the KL.** KL + margin
+  at 10 has test KL 1.64 against 1.48 for the control and 2.29 for the
+  margin alone, with hit@10 within a point of the margin alone.
+- **Margin-only runs peak early** (best epoch 18 to 25 of 100) and the
+  mixing weight ends small and negative. KL + margin runs train for
+  the full 100 epochs.
+- The frozen baseline cannot gain from this loss. Its one parameter
+  scales every score and does not change the order.
+
+The margin and the weights were not varied, and the margin was tried at
+one head count and one k.
+
+## Hop teacher against a leaky Laplacian spread
+
+No training. `teacher_spread.py` compares two ways of spreading weight
+around an item's true folder, on the actual folder tree:
+
+- **teacher**: `softmax(−hops / T)` over all folders, the target the
+  sweeps train on (at T = 1);
+- **leaky**: `g (L + g I)⁻¹ e_s`, with `L` the tree's Laplacian on unit
+  edges, `s` the true folder and `g` the leak. It sums to 1. This is
+  the "leaky" problem of `prototypes/tree_distance_potentials` (#4471,
+  #4472), solved here with SciPy.
+
+### Reach: weight within r hops
+
+Share of weight within r hops of the true folder, %, averaged over the
+2,129 test items. No 95% interval is wider than 2.1 points.
+
+| Teacher temperature | On the true folder | Within 1 | Within 2 | Within 3 | Within 5 | Mean hops |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.5 | 54.6 | 79.1 | 92.5 | 97.7 | 99.9 | 0.77 |
+| 1 | 13.7 | 28.9 | 46.2 | 61.4 | 85.9 | 3.02 |
+| 2 | 1.4 | 5.1 | 11.7 | 20.3 | 45.1 | 6.13 |
+| 4 | 0.2 | 1.2 | 3.3 | 7.2 | 22.2 | 8.27 |
+| 6 | 0.1 | 0.7 | 2.0 | 4.7 | 16.3 | 9.00 |
+
+| Leak g | On the true folder | Within 1 | Within 2 | Within 3 | Within 5 | Mean hops |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.01 | 2.1 | 9.3 | 21.7 | 36.2 | 67.1 | 4.58 |
+| 0.03 | 4.8 | 17.3 | 35.9 | 54.1 | 82.6 | 3.53 |
+| 0.1 | 10.8 | 31.3 | 55.8 | 74.3 | 93.9 | 2.51 |
+| 0.3 | 21.1 | 49.3 | 74.6 | 88.6 | 98.5 | 1.73 |
+| 1 | 38.3 | 71.1 | 90.1 | 97.0 | 99.8 | 1.05 |
+| 3 | 56.6 | 86.9 | 97.2 | 99.4 | 100.0 | 0.60 |
+| 10 | 74.3 | 96.1 | 99.6 | 100.0 | 100.0 | 0.30 |
+| 30 | 85.9 | 99.0 | 99.9 | 100.0 | 100.0 | 0.15 |
+
+The closest leak for each temperature, by the largest gap over the
+shares within 1, 2, 3 and 5 hops, on a grid from 0.001 to 100:
+
+| Temperature | Closest leak | Largest gap, points | Teacher: within 1 / 2 / 3 / 5 | Leaky: within 1 / 2 / 3 / 5 |
+| --- | --- | --- | --- | --- |
+| 0.5 | 1.58 | 1.3 | 79.1 / 92.5 / 97.7 / 99.9 | 78.6 / 93.8 / 98.4 / 99.9 |
+| 1 | 0.063 | 5.5 | 28.9 / 46.2 / 61.4 / 85.9 | 25.2 / 47.8 / 66.8 / 90.4 |
+| 2 | 0.0025 | 1.3 | 5.1 / 11.7 / 20.3 / 45.1 | 4.0 / 10.4 / 19.4 / 46.3 |
+| 4 | 0.001 (grid edge) | 12.0 | 1.2 / 3.3 / 7.2 / 22.2 | 2.2 / 6.1 / 12.3 / 34.2 |
+| 6 | 0.001 (grid edge) | 17.8 | 0.7 / 2.0 / 4.7 / 16.3 | 2.2 / 6.1 / 12.3 / 34.2 |
+
+Two runs produced these tables. The first used a finer leak grid and
+picked 0.056 for T = 1; the solve-cost table and the unit-edge ranker
+table use it. The edge-weight and route tables use 0.063 from the
+second run. The two are neighbouring grid points.
+
+- The shapes differ. A leak that matches the teacher within 5 hops
+  puts less weight on the true folder itself: at T = 1 the teacher has
+  13.7% there and the closest leak 8.0%. The leaky spread has the
+  longer tail.
+- Temperatures 4 and 6 are not matched. The grid stops at 0.001, and
+  the gaps of 12 and 18 points say so.
+
+### Solve cost
+
+Kept apart from reach. One CPU thread, 6,174 folders, per source.
+
+| Temperature | Leak | Teacher row from the hop table, ms | Sparse LU factor, ms | LU solve, ms | CG iterations, median (max) | CG, ms |
+| --- | --- | --- | --- | --- | --- | --- |
+| 0.5 | 1.58 | 0.06 | 4.7 | 1.0 | 10 (12) | 0.7 |
+| 1 | 0.056 | 0.05 | 4.2 | 0.8 | 41 (45) | 2.8 |
+| 2 | 0.0025 | 0.05 | 4.2 | 1.0 | 190 (205) | 12.8 |
+| 4 and 6 | 0.001 | 0.05 | 4.3 | 1.0 | 283 (303) | 18 |
+
+CG is conjugate gradient with a Jacobi preconditioner to relative
+residual 1e-5, the stopping rule of #4472. The teacher row also needs
+the all-pairs hop table, built once in 2.0 s. These timings were taken
+while training runs shared the machine, so read them as ratios.
+
+- **CG iterations grow as the leak shrinks**: 4 at a leak of 30, 32 at
+  0.1, 98 at 0.01, 283 at 0.001. A wider spread costs the iterative
+  solver more.
+- **The direct solve does not care about the leak.** On a tree the
+  sparse LU has no fill, and a solve is about 1 ms at every leak. So a
+  wide spread is slow for CG and not for a factorization.
+
+### The spread as a ranker
+
+The student's probabilities are spread over the tree with each kernel,
+`score'(f) = Σ q(f') P(f | source f')`, and the true folder is
+re-ranked. No retraining. Test split, three seeds.
+
+| Checkpoint | Kernel | hit@1 | hit@10 | hit@50 | hit@120 | List size for reliable 90% | hit@50 minus no kernel |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| frozen baseline | none | 34.3 | 69.6 | 83.4 | 88.7 | 176 | – |
+| frozen baseline | teacher T = 0.5 | 31.5 | 71.8 | 87.1 | 93.3 | 85 | +3.7 [+2.6, +4.8] |
+| frozen baseline | leaky g = 1.58 | 29.8 | 63.8 | 80.3 | 87.4 | 198 | −3.1 [−4.5, −1.7] |
+| frozen baseline | teacher T = 1 | 28.9 | 64.5 | 83.0 | 88.7 | 182 | −0.5 [−2.0, +1.1] |
+| frozen baseline | leaky g = 0.056 | 22.6 | 56.0 | 76.4 | 85.6 | 230 | −7.0 [−8.7, −5.3] |
+| frozen baseline | teacher T = 2 | 15.3 | 44.8 | 59.5 | 68.7 | 645 | −24.0 [−26.4, −21.6] |
+| frozen baseline | leaky g = 0.0025 | 17.9 | 41.7 | 60.5 | 72.4 | 522 | −22.9 [−25.1, −20.8] |
+| 64 heads, k = 12 | none | 33.9 | 70.5 | 85.5 | 90.7 | 128 | – |
+| 64 heads, k = 12 | teacher T = 0.5 | 33.9 | 73.2 | 87.8 | 93.0 | 89 | +2.3 [+1.6, +3.0] |
+| 64 heads, k = 12 | leaky g = 1.58 | 28.1 | 63.8 | 82.3 | 89.8 | 140 | −3.2 [−4.4, −2.1] |
+| 64 heads, k = 12 | teacher T = 1 | 25.7 | 60.1 | 76.9 | 82.8 | 205 | −8.6 [−10.0, −7.1] |
+| 64 heads, k = 12 | leaky g = 0.056 | 21.6 | 53.3 | 76.2 | 86.7 | 201 | −9.3 [−10.9, −7.6] |
+| 64 heads, k = 12 | teacher T = 2 | 16.3 | 42.9 | 55.0 | 65.4 | 601 | −30.5 [−32.4, −28.3] |
+| 64 heads, k = 12 | leaky g = 0.0025 | 13.6 | 35.6 | 58.6 | 73.9 | 425 | −26.9 [−28.9, −24.8] |
+
+- **A narrow hop kernel helps without training.** Spreading with the
+  teacher at T = 0.5 cuts the reliable-90% list from 176 to 85 on the
+  frozen baseline and from 128 to 89 on the layer. T = 0.5 was the
+  narrowest of five tried and was picked on the test split, so this
+  needs a held-out choice before it counts.
+- **The matched leaky kernel does not help**, at any pair. With the
+  same weight within 5 hops it has less on the source folder, and
+  re-ranking loses top-1 and hit@10 quickly.
+- **Wide kernels of either kind hurt.** Everything at T = 1 and wider
+  is worse than no kernel.
+- The spread as a *teacher* (training against it) was not run. It
+  needs training runs.
+
+### A conductance per edge
+
+`--edge-weights gloss` gives each parent–child edge a conductance in
+place of 1: `0.1 +` the TF-IDF cosine between the two synsets' WordNet
+lemmas and gloss, scaled to a mean of 1. The overlap is lexical and
+does not use MiniLM, so the edge weights do not repeat what the student
+already knows. The middle 90% of edges get 0.38 to 2.04; 4% share no
+word.
+
+| Leak | Edges | On the true folder | Within 1 | Within 2 | Within 3 | Within 5 | Mean hops | CG iterations, median (max) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 1.58 | unit | 45.9 | 78.6 | 93.8 | 98.4 | 99.9 | 0.84 | 10 (12) |
+| 1.58 | gloss-weighted | 47.9 | 80.7 | 94.5 | 98.6 | 99.9 | 0.79 | 10 (13) |
+| 0.063 | unit | 8.0 | 25.2 | 47.8 | 66.8 | 90.4 | 2.88 | 40 (43) |
+| 0.063 | gloss-weighted | 9.4 | 28.2 | 51.7 | 70.6 | 92.2 | 2.70 | 41 (49) |
+| 0.0025 | unit | 0.7 | 4.0 | 10.4 | 19.4 | 46.3 | 6.01 | 190 (205) |
+| 0.0025 | gloss-weighted | 0.9 | 4.7 | 12.2 | 22.5 | 50.9 | 5.70 | 200 (207) |
+
+As a ranker, gloss-weighted minus unit edges at the same leak, points:
+
+| Checkpoint | Leak | hit@10 | hit@50 | hit@120 |
+| --- | --- | --- | --- | --- |
+| frozen baseline | 0.063 | +0.7 [−0.2, +1.6] | +1.5 [+0.8, +2.2] | +0.6 [+0.0, +1.1] |
+| frozen baseline | 0.0025 | +1.5 [+0.6, +2.4] | +2.4 [+1.4, +3.4] | +1.8 [+1.0, +2.6] |
+| 64 heads, k = 12 | 0.063 | +1.6 [+1.1, +2.2] | +0.8 [+0.3, +1.3] | +0.3 [−0.0, +0.5] |
+| 64 heads, k = 12 | 0.0025 | +2.1 [+1.4, +2.8] | +1.5 [+0.8, +2.2] | +1.2 [+0.6, +1.7] |
+
+- The weighted spread stays a little closer to the source and is 1 to
+  2 points better than unit edges as a ranker, with intervals that
+  mostly exclude zero. It is still well behind no kernel at these
+  leaks.
+- CG needs a few more iterations (the worst case rises from 45 to 49
+  at a leak of 0.063).
+- The floor of 0.1 and the mean-1 scaling were chosen once and not
+  varied. Part of the gain may be the tighter spread, not which edges
+  are favoured: the leak was not re-matched after weighting.
+
+### One route or several
+
+**The fixture is a tree.** `build_data.py` keeps each synset's first
+hypernym only. The hop teacher, every training run and every "within r
+hops" radius above use that tree, and on it every item has one route.
+
+In WordNet itself, under "whole, unit":
+
+- 515 of 27,457 synsets have more than one hypernym, 465 with two or
+  more inside the set;
+- 139 folders have a second parent folder (141 extra edges);
+- 211 of the 2,129 test items are multi-path in the graph with every
+  hypernym kept: 22 have two parent folders themselves and 195 sit
+  under a folder that has two (some are both). The number of routes to
+  the root is 2 for most of them, 3 at the 95th percentile, 4 at most.
+
+So the leaky spread was also solved on the graph with every hypernym
+edge between folders. Share of weight, still measured in tree hops:
+
+| Leak | Graph | On the true folder | Within 1 | Within 2 | Within 3 | Within 5 | CG iterations, median (max) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1.58 | tree | 45.9 | 78.6 | 93.8 | 98.4 | 99.9 | 10 (12) |
+| 1.58 | all hypernyms | 45.4 | 77.4 | 92.4 | 97.0 | 99.2 | 11 (12) |
+| 0.063 | tree | 8.0 | 25.2 | 47.8 | 66.8 | 90.4 | 40 (43) |
+| 0.063 | all hypernyms | 7.6 | 23.8 | 44.6 | 62.1 | 85.4 | 41 (44) |
+| 0.0025 | tree | 0.7 | 4.0 | 10.4 | 19.4 | 46.3 | 190 (205) |
+| 0.0025 | all hypernyms | 0.6 | 3.5 | 9.0 | 16.7 | 40.5 | 187 (205) |
+
+Recall as a ranker, split by group, frozen baseline and the layer at
+the leak matched to T = 1 (0.063). The bracket is the difference from
+the reference, in points, with a 95% interval over the group's items.
+
+| Checkpoint | Kernel | Reference | Single-path hit@10 | hit@50 | hit@120 | Multi-path hit@10 | hit@50 | hit@120 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| frozen baseline | none | – | 69.0 | 82.8 | 88.4 | 74.4 | 89.1 | 91.0 |
+| frozen baseline | teacher T = 1 | none | 63.7 (−5.4 [−7.5, −3.3]) | 82.7 (−0.1 [−1.9, +1.6]) | 88.6 (+0.2 [−1.4, +1.8]) | 72.0 (−2.4 [−7.6, +2.8]) | 85.3 (−3.8 [−7.6, +0.0]) | 89.6 (−1.4 [−5.2, +2.4]) |
+| frozen baseline | leaky, tree | none | 54.6 (−14.4 [−16.5, −12.4]) | 74.9 (−7.9 [−9.8, −5.9]) | 84.5 (−3.9 [−5.6, −2.4]) | 73.5 (−0.9 [−6.6, +4.3]) | 93.8 (+4.7 [+0.0, +8.5]) | 97.2 (+6.2 [+2.4, +10.0]) |
+| frozen baseline | gloss-weighted, tree | none | 55.6 (−13.5 [−15.4, −11.4]) | 76.4 (−6.4 [−8.3, −4.4]) | 85.1 (−3.3 [−4.8, −1.9]) | 72.0 (−2.4 [−7.6, +2.8]) | 94.3 (+5.2 [+0.9, +9.0]) | 97.6 (+6.6 [+3.3, +10.4]) |
+| frozen baseline | leaky, all hypernyms | leaky, tree | 54.4 (−0.2 [−0.7, +0.4]) | 74.7 (−0.2 [−0.7, +0.4]) | 84.9 (+0.4 [+0.0, +0.7]) | 65.9 (−7.6 [−11.8, −4.3]) | 91.5 (−2.4 [−5.2, −0.5]) | 98.6 (+1.4 [+0.0, +3.3]) |
+| frozen baseline | gloss-weighted, all hypernyms | gloss-weighted, tree | 55.5 (−0.1 [−0.7, +0.5]) | 76.2 (−0.3 [−0.7, +0.2]) | 85.6 (+0.4 [+0.1, +0.8]) | 64.9 (−7.1 [−10.9, −3.8]) | 91.9 (−2.4 [−5.2, +0.0]) | 97.6 (+0.0 [−1.9, +1.9]) |
+| 64 heads, k = 12 | none | – | 69.6 | 84.6 | 90.2 | 78.7 | 93.4 | 95.9 |
+| 64 heads, k = 12 | teacher T = 1 | none | 59.2 (−10.3 [−12.3, −8.4]) | 76.4 (−8.2 [−9.8, −6.7]) | 82.7 (−7.5 [−9.0, −6.0]) | 68.2 (−10.4 [−14.9, −6.0]) | 81.0 (−12.3 [−17.2, −7.9]) | 84.2 (−11.7 [−15.6, −7.7]) |
+| 64 heads, k = 12 | leaky, tree | none | 52.0 (−17.5 [−19.5, −15.6]) | 75.2 (−9.4 [−11.1, −7.7]) | 86.0 (−4.2 [−5.6, −2.7]) | 72.2 (−6.5 [−11.1, −1.9]) | 91.3 (−2.1 [−5.4, +0.8]) | 96.2 (+0.3 [−1.9, +2.7]) |
+| 64 heads, k = 12 | gloss-weighted, tree | none | 53.8 (−15.8 [−17.8, −14.0]) | 76.1 (−8.6 [−10.2, −6.9]) | 86.2 (−3.9 [−5.4, −2.6]) | 72.7 (−6.0 [−10.3, −1.6]) | 91.8 (−1.6 [−4.6, +1.3]) | 96.8 (+0.9 [−0.8, +3.0]) |
+| 64 heads, k = 12 | leaky, all hypernyms | leaky, tree | 52.3 (+0.3 [−0.2, +0.8]) | 75.4 (+0.1 [−0.3, +0.5]) | 85.7 (−0.3 [−0.6, +0.0]) | 67.6 (−4.6 [−7.4, −2.1]) | 88.6 (−2.7 [−4.9, −0.9]) | 96.2 (−0.0 [−1.1, +1.3]) |
+| 64 heads, k = 12 | gloss-weighted, all hypernyms | gloss-weighted, tree | 54.0 (+0.2 [−0.2, +0.6]) | 75.8 (−0.2 [−0.6, +0.1]) | 86.0 (−0.2 [−0.5, +0.1]) | 67.5 (−5.2 [−8.1, −2.5]) | 88.6 (−3.2 [−5.7, −1.1]) | 95.7 (−1.1 [−2.7, +0.5]) |
+
+- **Multi-path items are where the leaky spread differs most.** On the
+  frozen baseline the tree kernel loses 4 to 14 points on single-path
+  items and gains 5 to 6 points at 50 and 120 folders on multi-path
+  ones. The hop teacher at T = 1 shows no such split. This is on the
+  tree, where these items still have one route; they differ in sitting
+  under the 139 folders that have a second parent.
+- **Adding the second routes does not help on this benchmark.** On
+  multi-path items the all-hypernyms graph is 5 to 8 points worse at
+  hit@10 than the same kernel on the tree, and makes no clear
+  difference at 120. Single-path items do not move.
+- **That comparison is tilted against the extra routes.** The fixture
+  scores one folder as correct, the first hypernym. A second route
+  moves weight toward the item's other parent, which the benchmark
+  counts as a miss. The multiplicity effect needs a benchmark where
+  either parent counts, or a graph teacher to train against.
+- 211 items is a small group. Its intervals are several points wide.
+
+The same table at the leak matched to T = 2 is in
+`results_teacher_spread.json`, and the unit-edge ranker rows for all
+five temperatures are in `results_teacher_spread_all_temperatures.json`.
+
+### Items still missed at 120 folders
+
+64 heads, k = 12, KL only, seed 1: 199 of 2,129 test items.
+
+- The model's top pick is a median of 4 hops from the true folder for
+  missed items (quartiles 3 and 7), against 1 hop for found items.
+- **Half of the missed items have a top-10 pick within 2 hops of the
+  true folder, and 86% have one within 4 hops.** The model is usually
+  in the right area and ranks the exact folder low.
+- The true folder is no deeper for missed items (median depth 6 for
+  both).
+
+A random sample, by rank of the true folder:
+
+| Item | True folder | Rank | Top picks (hops to the true folder) |
+| --- | --- | --- | --- |
+| mestiza: a woman of mixed racial ancestry | woman, adult female | 122 | Amerindian, Native American (3); Oriental, oriental person (5); Indian (5) |
+| chinoiserie: a style in art reflecting Chinese influence | genre | 126 | art, fine art (1); plastic art (2); graphic art (2) |
+| lightweight: a professional boxer who weighs between 131 and 135 pounds | prizefighter, gladiator | 177 | boxer, pugilist (1); supporter, protagonist, … (5); communicator (4) |
+| rapporteur: a recorder appointed by a committee to prepare reports of the meetings | registrar, record-keeper, recorder | 212 | conference call (14); official, functionary (1); litigant, litigator (6) |
+| alkali grass, Zigadenus elegans: plant of western North America having grasslike leaves | death camas, zigadene | 259 | liliaceous plant (1); cereal, cereal grass (7); rye grass, ryegrass (7) |
+| pitprop, sprag: a wooden prop used to support the roof of a mine | prop | 260 | ingot, metal bar, block of metal (6); supporting tower (5); roofing material (6) |
+| strawberry blite, …: European annual with clusters of greenish flowers | goosefoot | 374 | soapberry vine (4); strawberry (2); clintonia, Clinton's lily (5) |
+| radiographer: a person who makes radiographs | specialist, medical specialist | 378 | reporter, newsman, newsperson (8); orator, speechmaker, … (10); communicator (7) |
+| rifleman: someone skilled in the use of a rifle | marksman, sharpshooter, crack shot | 706 | rifleman (9); primitive, primitive person (4); innocent, inexperienced person (4) |
+| platitudinarian: a bore who makes excessive use of platitudes | bore, dullard | 879 | primitive, primitive person (4); disputant, controversialist, eristic (4); layman, layperson, secular (5) |
+| hedger: someone who counterbalances one transaction against another | speculator, plunger | 979 | gambler (3); detractor, disparager, … (6); supporter, protagonist, … (4) |
+| guppy, rainbow fish, Lebistes reticulatus: small freshwater fish | cyprinodont | 1097 | percoid fish (5); scorpaenoid (5); scombroid (6) |
+
+Several of these are a sensible pick one step from an oddly named or
+very general true folder (boxer for prizefighter, art for genre,
+liliaceous plant for death camas). Others are real misses (rapporteur,
+radiographer). Twelve items is a sample to look at, not a measurement.
+This list was taken before the margin-loss results; the margin loss
+recovers a large part of this tail.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
@@ -438,9 +871,12 @@ Median effective heads, by an item's best-minus-second gap:
 - The table learning rate was chosen on the held-out split at 256 heads
   (1e-4, 3e-4 and 1e-3 tried, 30 epochs). The test column was not used
   for any choice.
-- The attention temperature, the penalty weight and the threshold were
-  not varied. `k` was varied only at 64 heads, and the head count at
-  k = 8 only.
+- The penalty weight and the threshold were not varied. `k` was varied
+  only at 64 heads, and the head count at k = 8 only. The routing
+  temperature was varied at 64 heads with k = 16 and k = 64; the margin
+  loss was tried at 64 heads, k = 12 only.
+- The Laplacian comparison uses the spread as a re-ranker only. No
+  model was trained against it.
 
 ## Check against SWI
 
@@ -527,7 +963,36 @@ python3 prototypes/embedding_student_sweep/analyze_recall.py \
 #    run with --heads 64 --k 16 --save-dir /tmp/ckpt.
 python3 prototypes/embedding_student_sweep/temperature_diagnostic.py \
     --data /tmp/fixture.npz --ckpt-dir /tmp/ckpt --out /tmp/diagnostic.json
+
+# 6. Temperature, learned temperature and margin runs (64 heads).
+S=prototypes/embedding_student_sweep/sweep.py
+python3 $S --data /tmp/fixture.npz --out /tmp/t.json --heads 64 --k 16 \
+    --attend-temperature 0.3 --lams 1.0 --no-baseline --save-dir /tmp/ckpt_t
+python3 $S --data /tmp/fixture.npz --out /tmp/l.json --heads 64 --k 16 \
+    --learn-temperature --lams 1.0 --no-baseline --save-dir /tmp/ckpt_t
+python3 $S --data /tmp/fixture.npz --out /tmp/m.json --heads 64 --k 12 \
+    --margin-n 10 --kl-weight 0 --select-hits 10 50 120 \
+    --lams 1.0 --no-baseline --save-dir /tmp/ckpt_m
+python3 prototypes/embedding_student_sweep/eval_checkpoints.py \
+    --data /tmp/fixture.npz --ckpt-dir /tmp/ckpt_t /tmp/ckpt_m \
+    --out /tmp/ev.json --items /tmp/items.npz
+python3 prototypes/embedding_student_sweep/analyze_recall.py \
+    --items prototypes/embedding_student_sweep/test_items_k_sweep.npz /tmp/items.npz \
+    --paired-at 10 50 120 --no-matrix --out /tmp/recall2.json
+
+# 7. Hop teacher against the leaky Laplacian spread (no training).
+python3 prototypes/embedding_student_sweep/teacher_spread.py \
+    --data /tmp/fixture.npz --out /tmp/spread.json --ckpt-dir /tmp/ckpt \
+    --edge-weights gloss --all-hypernyms --ranker-temperatures 1 2 \
+    --missed 12 --wordnet-noun /path/to/wordnet/data.noun
 ```
+
+Result files: `results_temperature_sweep.json`,
+`results_recall_temperature.json`,
+`results_learned_temperature_diagnostic.json`, `results_margin.json`,
+`results_recall_margin.json`, `results_teacher_spread.json`,
+`results_teacher_spread_all_temperatures.json`, with per-item ranks in
+`test_items_temperature.npz` and `test_items_margin.npz`.
 
 WordNet is at
 `raw.githubusercontent.com/nltk/nltk_data/gh-pages/packages/corpora/wordnet.zip`.
