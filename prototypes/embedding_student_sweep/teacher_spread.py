@@ -194,7 +194,7 @@ def main():
 
     # ---- the closest leak for each temperature ----
     col = [RADII.index(r) for r in MATCH_ON]
-    grid = np.logspace(-3, 2, 101)
+    grid = np.logspace(-3, 2, 51)
     grid_within = np.stack([shares(leaky_rows(lap, g, src)[inverse], hr)[0].mean(0)
                             for g in grid])
     sample = np.random.default_rng(1).choice(src, 50, replace=False)
