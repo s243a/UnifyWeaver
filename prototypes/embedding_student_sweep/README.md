@@ -2015,6 +2015,68 @@ factor is one step of a diffusion, and the two need not have the same
 slope even if the story is right. A slope near -1 for S supports the
 explanation; it does not prove the network learned it for that reason.
 
+### Why the exponent is near 2: results
+
+`degree_exponent_check.py`, reserve students, 2,128 fit items, five
+seeds pooled; numbers in `results_degree_exponent.json`.
+
+**The specificity half of the explanation is not supported.** S does
+not fall with n. It rises: the more children a parent has, the larger
+the share of the student's weight there that belongs to one of them.
+
+| Child folders n (mean in bin) | 2.0 | 3.7 | 7.3 | 13.4 | 22.4 | 41.2 | 73.5 | 139.5 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Parents in bin | 436 | 407 | 133 | 52 | 24 | 4 | 2 | 2 |
+| KL only: S, % | 2.17 | 4.12 | 6.02 | 6.93 | 10.09 | 15.05 | 10.27 | 15.46 |
+| KL only: per child, % | 1.085 | 1.114 | 0.828 | 0.515 | 0.451 | 0.365 | 0.140 | 0.111 |
+| margin at 10 only: S, % | 1.16 | 1.90 | 3.05 | 3.84 | 5.77 | 9.22 | 10.67 | 16.37 |
+| margin at 10 only: per child, % | 0.579 | 0.514 | 0.420 | 0.286 | 0.258 | 0.223 | 0.145 | 0.117 |
+| KL + margin at 10: S, % | 2.02 | 3.68 | 5.83 | 6.32 | 8.39 | 14.57 | 13.01 | 17.25 |
+| KL + margin at 10: per child, % | 1.012 | 0.995 | 0.803 | 0.470 | 0.375 | 0.353 | 0.177 | 0.124 |
+
+Slopes against ln n, with 95% intervals over items:
+
+| Student | S, to the children in total | Per child, S / n | U, to the parent | Per edge, against sqrt((n_u² + n_v²)/2) |
+| --- | --- | --- | --- | --- |
+| KL only | +0.60 [+0.50, +0.72] | -0.40 | +0.30 [+0.22, +0.37] | +0.07 [+0.01, +0.13] |
+| margin at 10 only | +0.65 [+0.55, +0.77] | -0.35 | +0.27 [+0.19, +0.35] | -0.08 [-0.13, -0.02] |
+| KL + margin at 10 | +0.59 [+0.49, +0.70] | -0.41 | +0.28 [+0.21, +0.35] | -0.07 [-0.13, -0.02] |
+
+- The plan's two readings were a slope of S near 0 (splitting alone,
+  per child n^-1) or near -1 (per child n^-2). It is neither: about
+  +0.6, so the ideal one-hop transfer per child falls only as about
+  n^-0.4.
+- Upward, the share that belongs at the parent also rises with the
+  parent's n (+0.3).
+- Per edge against the network's own degree form the slope is
+  between -0.08 and +0.07: essentially flat, against -2.04 for the
+  learned per-hop factor.
+- Structure alone gives the same direction: of the training items
+  filed at a parent or its children, 55% sit in the children at
+  n = 2 and 68 to 79% from n = 11 up (slope +0.07).
+- The three bins above n = 32 hold 8 parents between them, so the top
+  of each row is a handful of folders. The rise is already clear
+  below that.
+
+**How this squares with -2.04.** It does not, as an explanation. The
+network's degree penalty is far steeper than the share of weight that
+truly belongs across an edge. So "splitting times specificity" should
+not be given as the reason for the exponent; the exponent stays a
+fitted number.
+
+What the measurement does allow, as a conjecture and nothing more: T
+is about where weight *belongs on average*, and the re-ranker is
+trained on a top-10 margin, which is about *rank*. Weight sent out of
+a hub is split among many children, each getting a share too small to
+lift the right one and enough in total to disturb its neighbours. The
+hub analysis earlier points the same way: the degree form keeps 36 to
+80% of the weight on the 167-neighbour folder where the hop kernel
+keeps 3%. A penalty that mostly shuts hubs off could be the best
+choice for ranking even though it is not the calibrated transfer.
+Testing that needs a fit with a calibration loss (cross-entropy)
+instead of the margin, to see whether the exponent then falls toward
+0.4. That was not run.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
