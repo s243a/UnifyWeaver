@@ -1743,6 +1743,56 @@ grid. This rerun extends the grid downward and changes nothing else.
   choice is still made on held-out only, but a test difference of a
   few tenths between the two grids should not be read as a finding.
 
+### Two-leak mix, longer long range: results
+
+`two_leak.py --leaks 0.0003 0.001 0.003 0.01 0.03 0.1 0.3 1 3 10 30 100`;
+numbers in `results_two_leak_long.json`.
+
+**The long leak no longer sits at the edge.** It is chosen at 0.01,
+0.01 and 0.003, with 0.001 and 0.0003 available below. But held-out
+hit@50 is flat down there: the new choice beats the 0.03 mix by 0.01
+to 0.05 points. The mix wants a long range; how long barely matters.
+
+| Model | Best single leak (held-out hit@50) | Mix: short, long, w (held-out hit@50) | Held-out gain over the 0.03 mix |
+| --- | --- | --- | --- |
+| KL only | 10 (86.21) | 30, 0.01, 0.5 (86.64) | +0.02 |
+| margin at 10 only | 3 (92.24) | 10, 0.01, 0.5 (92.79) | +0.01 |
+| KL + margin at 10 | 3 (92.31) | 10, 0.003, 0.5 (92.71) | +0.05 |
+
+**Test.** "0.03 mix" is the mix of the section above.
+
+| Model | Hit | Single leak | 0.03 mix | This mix | This mix minus single | This mix minus hop |
+| --- | --- | --- | --- | --- | --- | --- |
+| KL only | @10 | 70.4 | 70.0 | 70.5 | +0.1 [-0.3, +0.4] | -0.8 [-1.8, +0.1] |
+| KL only | @50 | 86.5 | 86.6 | 86.7 | +0.2 [-0.1, +0.6] | -1.3 [-1.9, -0.7] |
+| KL only | @120 | 92.4 | 92.7 | 92.6 | +0.2 [-0.1, +0.6] | -0.7 [-1.2, -0.2] |
+| margin at 10 only | @10 | 82.0 | 82.8 | 83.2 | +1.2 [+0.8, +1.6] | +1.9 [+1.2, +2.6] |
+| margin at 10 only | @50 | 92.6 | 93.1 | 93.1 | +0.5 [+0.2, +0.8] | +0.7 [+0.3, +1.2] |
+| margin at 10 only | @120 | 95.5 | 95.8 | 95.9 | +0.4 [+0.2, +0.7] | +0.2 [-0.2, +0.6] |
+| KL + margin at 10 | @10 | 81.1 | 82.3 | 82.7 | +1.6 [+1.2, +2.0] | +1.3 [+0.7, +2.0] |
+| KL + margin at 10 | @50 | 92.4 | 92.8 | 92.7 | +0.3 [+0.0, +0.6] | +0.1 [-0.4, +0.5] |
+| KL + margin at 10 | @120 | 95.7 | 95.8 | 95.8 | +0.2 [-0.1, +0.4] | -0.2 [-0.5, +0.1] |
+
+- The picture is the same as with the 0.03 mix. On the margin
+  students the mix is 1.2 and 1.6 points ahead of the single leak at
+  hit@10, and 1.9 and 1.3 ahead of the hop kernel. On KL only it is
+  level with the single leak and behind the hop kernel.
+- Hit@10 is 0.4 to 0.5 higher than with the 0.03 mix. As the plan
+  says, this is a second look at the same test items and a
+  difference of that size is not a finding.
+
+**Misses at 120 and 2,048 folders do not fall.**
+
+| Model | Miss at 120, %: single / 0.03 mix / this mix | Miss at 2,048, %: single / 0.03 mix / this mix | Fitted long range, folders: 0.03 mix / this mix |
+| --- | --- | --- | --- |
+| KL only | 7.6 / 7.3 / 7.4 | 0.1 / 0.1 / 0.1 | 68 / 69 |
+| margin at 10 only | 4.5 / 4.2 / 4.1 | 0.3 / 0.2 / 0.2 | 48 / 48 |
+| KL + margin at 10 | 4.3 / 4.2 / 4.2 | 0.1 / 0.1 / 0.1 | 51 / 55 |
+
+A longer second range moves the tail by at most 0.1 point. The mix
+helps the head of the list on the margin students; the fat tail is
+not a matter of the long leak being too short.
+
 ## Hop and Laplacian scores as features of one softmax: plan, written before the run
 
 This section was committed before the run. The results go below it.
