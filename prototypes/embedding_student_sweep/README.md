@@ -1398,6 +1398,66 @@ parent folders, so the any-parent loss changes the target for about 20
 of the 2,128 fit items. A visible effect is only plausible on the
 two-parent items, and there are about 50 of those to score.
 
+## A fat tail and a background node: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**The idea.** The leak may stand for links the tree does not show. If
+so, leaked weight should land broadly, on every folder, and recall at
+long lists should rise faster than a pure decay allows.
+
+One fact first, because it shapes both checks. In the re-ranker used so
+far the leaked weight is not thrown away: the score of a folder *is*
+the weight that leaks out there, `g · v`, and the scores sum to 1.
+What the tree cannot do is move weight between distant folders.
+
+**Check 1, the shape of the recall curve. No training.** For the fresh
+split's three students (five seeds, test split), with no re-ranker,
+with the hop kernel at T = 0.5 and with the fixed degree × gloss
+re-ranker, the miss rate `1 − hit@k` for k = 1 to 2,048 is fitted, by
+least squares at 40 list sizes spaced evenly in log k, to:
+
+- (a) exponential: `A · exp(−k / κ)`;
+- (b) exponential plus a uniform part: `A · exp(−k / κ) + B · (1 − k / F)`,
+  F = 6,174 folders. B is the share of items whose true folder sits at
+  a rank no better than chance, which is what an even floor under
+  every folder's score would produce;
+- (c) for reference, the log-logistic curve used earlier,
+  `1 / (1 + exp(a + b ln k))`, and (d) two exponentials plus the
+  uniform part.
+
+Reported: the root-mean-square error of each fit in points, B with a
+95% interval from resampling items, and the largest error at 50 and
+120 folders.
+
+**Check 2, a background node.** Every folder gets an extra edge of
+conductance `b · w_f` to one background node, which has no leak of its
+own. Weight reaching it flows back out to all folders in proportion to
+`w`. Two choices of w, each scaled to a mean of 1:
+
+- even: w = 1;
+- by folder size: w = 1 + the number of student-training items filed
+  in the folder.
+
+Stated in advance: **the even variant cannot change any ranking.** With
+w = 1 the background node adds the same amount to every folder's
+score, and what is left is the grounded re-ranker with leak g + b. This
+follows from the Laplacian's rows summing to zero; the script checks it
+numerically and the even variant is then not searched. The by-size
+variant is not constant and can change rankings. It acts as a prior
+toward large folders, spread through the network.
+
+Edges are the fixed degree × gloss form on the tree. Leak g is 1, 3,
+10 or 30; b is 0, 0.003, 0.01, 0.03, 0.1, 0.3 or 1. b = 0 is the
+grounded version.
+
+**Selection rule.** Per model, the (g, b) with the highest held-out
+hit@50, mean over five seeds; and separately the best g at b = 0,
+chosen the same way. Both are scored once on the test split, and the
+difference between them is reported at hit@10, hit@50 and hit@120 with
+paired 95% intervals. The students are the fresh split's fifteen
+checkpoints.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
