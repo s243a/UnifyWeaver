@@ -1339,11 +1339,10 @@ is built from.
 - The slope is nearly the same in every degree band (−2.02 to −2.14),
   so the effective exponent does not change much between small and
   busy folders.
-- Fitted against one end's degree only, the slope is about −0.95,
-  because each edge's term mixes both ends. Fitted on both ends
-  together it is −1.49 and −1.52, which add up to about 3: a hop into
-  or out of a folder ten times busier passes on about a thousandth as
-  much.
+- Fitted against one end's degree only, the slope is about −0.95.
+  That is not a different exponent: each edge's term mixes both ends
+  and is set mostly by the busier one, so a single end explains only
+  part of it.
 
 This is one learned network, for one model. The α of 2.1 to 2.2 reached
 on the other models was at steps that held-out selection rejected.
