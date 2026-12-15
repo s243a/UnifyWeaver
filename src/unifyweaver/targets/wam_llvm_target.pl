@@ -1976,9 +1976,10 @@ collect_lowerable_candidates([PI|Rest], Options, Candidates) :-
     ( emit_mode_allows_lowering(Module:Pred/Arity, Options),
       catch(
           wam_target:compile_predicate_to_wam(Module:Pred/Arity,
-              Options, Wam),
+              Options, Wam0),
           _, fail)
-    -> Candidates = [Pred/Arity-Wam | RestCands],
+    -> wam_target:wam_drop_switch_dispatch(Wam0, Wam),
+       Candidates = [Pred/Arity-Wam | RestCands],
        collect_lowerable_candidates(Rest, Options, RestCands)
     ;  collect_lowerable_candidates(Rest, Options, Candidates)
     ).
@@ -2057,8 +2058,9 @@ pass1_classify_predicates([PredIndicator|Rest], Options, StartPC,
         emit_mode_allows_lowering(Module:Pred/Arity, Options),
         catch(
             wam_target:compile_predicate_to_wam(Module:Pred/Arity,
-                Options, LowerWamRaw),
+                Options, LowerWamRaw0),
             _, fail),
+        wam_target:wam_drop_switch_dispatch(LowerWamRaw0, LowerWamRaw),
         option(lowered_closure(Closure), Options, []),
         % Use the closure-aware lowerability check: gates call/execute
         % targets against the closure set computed in compile_predicates_for_llvm/4.
@@ -2161,7 +2163,12 @@ parse_wam_to_pass1(Pred/Arity, WamCode, ArityOut, StartPC,
                    wam(Pred/Arity, ArityOut, RawInstrs, LocalLabels,
                        StartPC, NumInstrs),
                    NumInstrs) :-
-    atom_string(WamCode, WamStr),
+    % The runtime treats try/retry/trust as no-ops, so a switch key
+    % shared by several clauses jumped into its dispatch block and ran
+    % off the end of the predicate. Send such keys down the clause chain
+    % instead (see wam_target:wam_drop_switch_dispatch/2).
+    wam_target:wam_drop_switch_dispatch(WamCode, WamCode1),
+    atom_string(WamCode1, WamStr),
     split_string(WamStr, "\n", "", Lines),
     wam_lines_pass1(Lines, 0, RawInstrs, LocalLabels),
     length(RawInstrs, NumInstrs).
