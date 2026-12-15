@@ -61,10 +61,10 @@ def adam_init(params):
     return {n: (jnp.zeros_like(v), jnp.zeros_like(v)) for n, v in params.items()}
 
 
-def make_step(title, k, tau, lam, threshold, lrs, attend_t):
-    def step(params, state, t, q, hops):
+def make_step(title, k, tau, lam, threshold, lrs, attend_t, obj):
+    def step(params, state, t, q, hops, g):
         (_, (kl, pen)), grads = jax.value_and_grad(model.loss, has_aux=True)(
-            params, q, hops, title, k, tau, lam, threshold, attend_t)
+            params, q, hops, title, k, tau, lam, threshold, attend_t, g, **obj)
         new_p, new_s = {}, {}
         for n in params:
             m, v = state[n]
@@ -77,7 +77,7 @@ def make_step(title, k, tau, lam, threshold, lrs, attend_t):
     return jax.jit(step)
 
 
-def make_eval(title, hop_tab, k, tau, attend_t):
+def make_eval(title, hop_tab, k, tau, attend_t, obj):
     @jax.jit
     def batch(params, q, g):
         s = model.logits(params, q, title, k, attend_t)
@@ -85,15 +85,18 @@ def make_eval(title, hop_tab, k, tau, attend_t):
         kl = model.query_kl(s, h, tau)
         pick = jnp.argmax(s, axis=-1)
         rank = model.true_rank(s, g)                # 1 = the true folder is first
-        return kl, pick == g, jnp.take_along_axis(h, pick[:, None], 1)[:, 0], rank
+        objective = model.data_loss(s, h, g, tau, **obj)
+        return (kl, pick == g, jnp.take_along_axis(h, pick[:, None], 1)[:, 0], rank,
+                objective)
 
     def run(params, q, g):
         out = [batch(params, q[s:s + 512], g[s:s + 512])
                for s in range(0, len(q), 512)]
-        kl, hit, hop, rank = (np.concatenate([np.asarray(o[i]) for o in out])
-                              for i in range(4))
+        kl, hit, hop, rank, objective = (
+            np.concatenate([np.asarray(o[i]) for o in out]) for i in range(5))
         recall = {str(n): float((rank <= n).mean()) for n in RECALL_AT}
-        return float(kl.mean()), float(hit.mean()), float(hop.mean()), recall
+        return (float(kl.mean()), float(hit.mean()), float(hop.mean()), recall,
+                float(objective.mean()))
     return run
 
 
@@ -114,12 +117,17 @@ def run_one(data, heads, k, lam, seed, a):
             lrs["log_attend_t"] = a.lr_scalar
         start_pairs = pairs_above(cent, a.threshold)
     kk = k if heads else 0
-    step = make_step(title, kk, a.tau, lam, a.threshold, lrs, a.attend_temperature)
-    evaluate = make_eval(title, hop_tab, kk, a.tau, a.attend_temperature)
+    obj = dict(kl_weight=a.kl_weight, margin_n=a.margin_n, margin=a.margin,
+               margin_weight=a.margin_weight)
+    step = make_step(title, kk, a.tau, lam, a.threshold, lrs, a.attend_temperature, obj)
+    evaluate = make_eval(title, hop_tab, kk, a.tau, a.attend_temperature, obj)
     state = adam_init(params)
 
+    # The best epoch is the one with the lowest held-out value of the
+    # objective being trained (index 4). With the default objective that
+    # is the held-out KL, as in the earlier sweeps.
     start = evaluate(params, q[ho], g[ho])
-    best = (start[0], 0, params)
+    best = (start[4], 0, params)
     curve = [round(start[0], 4)]
     learned_t = lambda p: float(np.exp(p["log_attend_t"])) if "log_attend_t" in p else None
     t_curve = [learned_t(params)]
@@ -130,12 +138,12 @@ def run_one(data, heads, k, lam, seed, a):
             b = order[s:s + a.batch]
             t += 1
             params, state, _, _ = step(params, state, t, q[b],
-                                       hop_tab[g[b]].astype(jnp.float32))
+                                       hop_tab[g[b]].astype(jnp.float32), g[b])
         held = evaluate(params, q[ho], g[ho])
         curve.append(round(held[0], 4))
         t_curve.append(learned_t(params))
-        if held[0] < best[0]:
-            best = (held[0], epoch, params)
+        if held[4] < best[0]:
+            best = (held[4], epoch, params)
     train_secs = time.time() - t0
 
     final_held = evaluate(params, q[ho], g[ho])
@@ -147,10 +155,17 @@ def run_one(data, heads, k, lam, seed, a):
         t_tag = ("_tlearned" if a.learn_temperature
                  else "" if a.attend_temperature == model.ATTEND_TEMPERATURE
                  else f"_t{a.attend_temperature}")
-        np.savez(f"{a.save_dir}/h{heads}_k{kk}{t_tag}_lam{lam}_s{seed}.npz",
+        m_tag = "" if not a.margin_n else (
+            f"_m{a.margin_n}" + ("kl" if a.kl_weight else "only"))
+        label = f"h{heads}_k{kk}{t_tag}{m_tag}"
+        np.savez(f"{a.save_dir}/{label}_lam{lam}_s{seed}.npz",
+                 meta_label=label, meta_seed=seed, meta_heads=heads, meta_k=kk,
+                 meta_attend_t=a.attend_temperature,
                  **{n: np.asarray(v) for n, v in bp.items()})
     return dict(heads=heads, k=kk, lam=lam, seed=seed, best_epoch=best[1],
                 attend_temperature=a.attend_temperature if heads else None,
+                kl_weight=a.kl_weight, margin_n=a.margin_n, margin=a.margin,
+                margin_weight=a.margin_weight, held_objective=held_b[4],
                 learned_temperature=learned_t(bp),
                 learned_temperature_curve=t_curve if learned_t(bp) else None,
                 held_kl_start=start[0], held_kl=held_b[0], held_top1=held_b[1],
@@ -177,6 +192,12 @@ def main():
     ap.add_argument("--attend-temperature", type=float,
                     default=model.ATTEND_TEMPERATURE,
                     help="temperature of the softmax over the chosen heads")
+    ap.add_argument("--margin-n", type=int, default=0,
+                    help="add a top-N margin loss at this list size (0: none)")
+    ap.add_argument("--margin", type=float, default=1.0, help="in logit units")
+    ap.add_argument("--margin-weight", type=float, default=1.0)
+    ap.add_argument("--kl-weight", type=float, default=1.0,
+                    help="0 trains on the margin loss alone")
     ap.add_argument("--learn-temperature", action="store_true",
                     help="train the routing temperature (as its log), starting "
                          "from --attend-temperature")

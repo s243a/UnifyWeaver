@@ -85,9 +85,34 @@ def key_overlap(params, q, k, threshold):
     return gram_margin(params["key"][idx], threshold)
 
 
+def top_n_margin(student_logits, g, n, margin):
+    """Hinge on being outside the top N, per item.
+
+    relu(margin + s_(N) - s_true), where s_(N) is the N-th best score among
+    the other folders. An item whose true folder beats that score by the
+    margin costs nothing, so the gradient goes to the near misses.
+    """
+    own = jnp.take_along_axis(student_logits, g[:, None], 1)[:, 0]
+    index = jnp.arange(student_logits.shape[-1])[None, :]
+    others = jnp.where(index == g[:, None], -jnp.inf, student_logits)
+    nth = jax.lax.top_k(others, n)[0][:, -1]
+    return jnp.maximum(0.0, margin + nth - own)
+
+
+def data_loss(student_logits, hops, g, tau, kl_weight=1.0, margin_n=0,
+              margin=1.0, margin_weight=1.0):
+    """kl_weight * KL + margin_weight * top-N margin, per item. margin_n 0: KL only."""
+    out = kl_weight * query_kl(student_logits, hops, tau) if kl_weight else 0.0
+    if margin_n:
+        out = out + margin_weight * top_n_margin(student_logits, g, margin_n, margin)
+    return out
+
+
 def loss(params, q, hops, title, k, tau, lam, threshold,
-         attend_temperature=ATTEND_TEMPERATURE):
-    kl = jnp.mean(query_kl(logits(params, q, title, k, attend_temperature), hops, tau))
+         attend_temperature=ATTEND_TEMPERATURE, g=None, kl_weight=1.0,
+         margin_n=0, margin=1.0, margin_weight=1.0):
+    s = logits(params, q, title, k, attend_temperature)
+    kl = jnp.mean(data_loss(s, hops, g, tau, kl_weight, margin_n, margin, margin_weight))
     if k == 0 or lam == 0.0:
         return kl, (kl, 0.0)
     pen = jnp.mean(key_overlap(params, q, k, threshold))
