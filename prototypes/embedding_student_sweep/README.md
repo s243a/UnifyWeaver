@@ -1398,6 +1398,95 @@ parent folders, so the any-parent loss changes the target for about 20
 of the 2,128 fit items. A visible effect is only plausible on the
 two-parent items, and there are about 50 of those to score.
 
+### Unseen-item fits and the any-parent loss: results
+
+`learn_edges.py --reserve 2128 --losses designated any`, students from
+`sweep.py --reserve 2128`; numbers in
+`results_learn_edges_reserved.json` and
+`results_reserved_training.json`. Hits are percent of test items,
+differences are paired with 95% intervals.
+
+**The fit items behave like unseen items.** Student hit@10 on the fit
+rows against held-out: 70.0 / 71.0 (KL only), 81.5 / 81.9 (margin
+only), 80.6 / 81.1 (KL + margin). 33 of the 2,128 fit items have two
+parent folders.
+
+**The students with a reserve**, no re-ranker, and the hop kernel:
+
+| Student | None: hit@10 / 50 / 120 | Hop kernel minus none: @10 | @50 | @120 |
+| --- | --- | --- | --- | --- |
+| KL only | 70.1 / 85.5 / 91.4 | +1.5 [+0.5, +2.4] | +2.4 [+1.7, +3.1] | +2.0 [+1.4, +2.6] |
+| margin at 10 only | 82.5 / 91.5 / 94.4 | -1.4 [-2.2, -0.6] | +0.7 [+0.2, +1.3] | +1.3 [+0.8, +1.7] |
+| KL + margin at 10 | 81.7 / 91.4 / 94.7 | -0.6 [-1.4, +0.1] | +1.2 [+0.6, +1.7] | +1.3 [+0.8, +1.8] |
+
+**Step 1 (α, β, leak).** With unseen fit items the margin students no
+longer push the leak to 24: every fit that moved ends near α = 2.1,
+β = 0 and a leak of 4 to 7. The two losses give the same numbers to
+within 0.1 point, so one row per graph is shown (designated parent).
+
+| Student | Graph | Kept step | α, β, leak | Held-out hit@50: start → kept | Test hit@10 / 50 / 120 | Minus fixed: @10 | @50 | Minus hop: @10 | @50 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | tree | 100 | 2.07, -0.08, 4.4 | 86.16 → 86.67 | 70.4 / 86.7 / 92.5 | +0.3 [-0.2, +0.7] | +0.4 [+0.1, +0.7] | -1.2 [-2.1, -0.3] | -1.3 [-1.9, -0.6] |
+| KL only | all hypernyms | 70 | 2.21, -0.22, 4.6 | 86.23 → 86.79 | 70.4 / 86.8 / 92.6 | +0.3 [-0.2, +0.8] | +0.4 [+0.1, +0.7] | -1.2 [-2.1, -0.3] | -1.2 [-1.8, -0.5] |
+| margin only | tree | 0 | 1, 1, 3 (unchanged) | 92.09 → 92.09 | 81.8 / 92.5 / 95.4 | 0 | 0 | +0.7 [+0.0, +1.5] | +0.3 [-0.2, +0.8] |
+| margin only | all hypernyms | 60 | 2.01, 0.14, 6.3 | 92.05 → 92.09 | 82.9 / 92.6 / 95.4 | +1.2 [+0.7, +1.6] | +0.1 [-0.2, +0.3] | +1.8 [+1.1, +2.6] | +0.5 [-0.0, +1.0] |
+| KL + margin | tree | 100 | 2.12, -0.09, 5.4 | 91.78 → 91.84 | 82.0 / 92.3 / 95.6 | +1.0 [+0.6, +1.4] | +0.1 [-0.2, +0.3] | +0.9 [+0.3, +1.7] | -0.3 [-0.7, +0.1] |
+| KL + margin | all hypernyms | 90 | 2.10, -0.10, 5.5 | 91.75 → 91.86 | 82.0 / 92.4 / 95.6 | +1.0 [+0.5, +1.4] | +0.1 [-0.2, +0.3] | +1.0 [+0.3, +1.7] | -0.2 [-0.6, +0.2] |
+
+- On the margin students the learned (α, β, leak) gains about a point
+  at hit@10 over the fixed setting in three of four fits, and is 0.9
+  to 1.8 ahead of the hop kernel there. Held-out hit@50, the selection
+  measure, barely moves (0.04 to 0.11 points), so the rule kept these
+  by a thin margin, and on the tree for margin-only it kept step 0.
+  The hit@10 gain is real on test but was not what the rule selected
+  for.
+- The trajectory on the margin-only tree fit ended at the same place
+  as the others (α 2.11, β -0.19, leak 6.7); only the 10-step
+  held-out check failed to beat step 0.
+- No margin fit cleared the 0.2-point gate, so step 2 ran only for
+  KL only.
+
+**Step 2 (per-edge), KL only.**
+
+| Graph, loss | Penalty, kept step | Held-out hit@50 | Test hit@10 / 50 / 120 | Minus none: @10 | Minus fixed: @10 | Minus hop: @10 | @50 | @120 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| tree, designated | 0.01, 210 | 88.10 | 71.4 / 87.2 / 93.1 | +1.3 [+0.5, +2.1] | +1.3 [+0.6, +2.0] | -0.2 [-1.1, +0.8] | -0.7 [-1.4, -0.1] | -0.3 [-0.8, +0.2] |
+| tree, any | 0.01, 250 | 88.02 | 71.4 / 87.2 / 93.1 | +1.3 [+0.4, +2.1] | +1.3 [+0.6, +2.0] | -0.2 [-1.1, +0.8] | -0.7 [-1.4, -0.1] | -0.4 [-0.9, +0.2] |
+| all hypernyms, designated | 0.01, 210 | 88.14 | 71.4 / 87.3 / 93.2 | +1.2 [+0.4, +2.1] | +1.2 [+0.5, +2.0] | -0.2 [-1.1, +0.7] | -0.6 [-1.2, -0.0] | -0.3 [-0.8, +0.3] |
+| all hypernyms, any | 0.001, 170 | 88.15 | 71.5 / 87.4 / 93.3 | +1.3 [+0.5, +2.1] | +1.3 [+0.6, +2.1] | -0.2 [-1.1, +0.8] | -0.5 [-1.1, +0.1] | -0.2 [-0.7, +0.3] |
+
+The per-edge network reaches the hop kernel on the KL-only student but
+does not pass it. The earlier fit, on items the student had trained
+on, was 1.0 [0.1, 1.9] ahead of the hop kernel at hit@10; fitted on
+unseen items that lead is gone (-0.2 [-1.1, +0.8]). The students
+differ (this one saw 12% fewer items), so the two numbers are not a
+controlled pair, but the earlier lead should not be relied on.
+
+**Any-parent loss.** As expected in advance: no visible effect.
+On the 52 two-parent items outside training (hit@10 / 50 / 120):
+
+| Student | Setting | Scored on designated parent | Scored on any parent |
+| --- | --- | --- | --- |
+| KL only | none | 71.5 / 91.2 / 96.2 | 85.4 / 95.4 / 99.6 |
+| KL only | hop kernel | 74.6 / 90.4 / 96.9 | 87.3 / 95.4 / 98.8 |
+| KL only | per-edge, all hypernyms, designated loss | 75.4 / 93.5 / 99.2 | 90.0 / 96.9 / 99.6 |
+| KL only | per-edge, all hypernyms, any loss | 76.2 / 93.8 / 99.2 | 90.0 / 96.9 / 99.6 |
+| margin only | none | 85.8 / 94.6 / 96.9 | 96.5 / 99.6 / 100.0 |
+| margin only | learned, all hypernyms, either loss | 85.4 / 96.2 / 97.3 | 96.9 / 99.6 / 100.0 |
+| KL + margin | none | 83.5 / 94.2 / 96.9 | 95.0 / 98.8 / 99.2 |
+| KL + margin | learned, all hypernyms, either loss | 83.8 / 96.9 / 98.8 | 96.2 / 99.2 / 100.0 |
+
+- The loss changes almost nothing: the largest difference between the
+  two losses is 0.8 points on 52 items × 5 seeds, far inside the
+  noise of a group this small.
+- Scoring any parent as correct is still worth 11 to 14 points of
+  hit@10 on these items. How the items are scored matters; which of
+  the two losses trains the re-ranker does not, at 33 two-parent fit
+  items.
+- A student-level any-parent loss was not run. That is where the
+  effect would be largest, since the student sets the scores the
+  re-ranker starts from.
+
 ## A fat tail and a background node: plan, written before the run
 
 This section was committed before the run. The results go below it.
