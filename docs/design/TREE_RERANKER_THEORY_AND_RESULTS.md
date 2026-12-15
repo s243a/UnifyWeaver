@@ -126,7 +126,7 @@ network, the per-hop factor falls with the degree term at a slope of
 **-2.04** (the conductance alone gives -2.18; the leak takes a little
 back).
 
-### Why 2? The proposed explanation does not hold
+### Why 2? Two proposed explanations do not hold
 
 The idea was two factors of `1/n`: *splitting* (a parent's weight is
 shared among its `n` children) and *specificity* (the more children a
@@ -154,14 +154,37 @@ belongs across an edge.
 
 ![Per-child transfer against the number of children](../../prototypes/embedding_student_sweep/plots/degree_exponent.png)
 
-So the exponent is a fitted number, not an explained one. One
-conjecture is left, untested: the share above is about where weight
-belongs *on average*, while the re-ranker is trained on a top-10
-margin, which is about *rank*. Weight sent out of a hub is split so
-thinly that it cannot lift the right child and still disturbs the
-others, so shutting hubs off may be best for ranking even though it is
-not the calibrated transfer. A fit with a cross-entropy loss in place
-of the margin would test this.
+**A second proposed reason, oversampling, also fails.** The idea: an
+unadjusted random walk visits a folder in proportion to its degree, so
+current piles up on busy folders and one factor of `1/n` is needed to
+undo it. Measured per folder on the same unseen items:
+
+| Slope against ln n | KL only | margin only | KL + margin |
+| --- | --- | --- | --- |
+| b: how often a folder of degree n is the true folder | +0.90 | +0.90 | +0.90 |
+| a: weight on it, student scores | +0.29 | +0.30 | +0.35 |
+| a: weight on it after the unit network (leak 5) | +0.11 | +0.07 | +0.11 |
+| b - a, the adjustment needed | +0.79 | +0.83 | +0.79 |
+
+The operator `L + gI` is symmetric, not the random-walk operator: a
+uniform source gives exactly uniform scores. It does not pile weight on
+busy folders; it carries weight *away* from them. And busy folders are
+the true folder almost in proportion to their degree, because folders
+with many child folders also hold many items. After the unit network a
+folder in the busiest group is the right answer 45 to 50 times more
+often than its weight says. The adjustment needed is toward busy
+folders (+0.8), the opposite sign from the hypothesis.
+
+**What the penalty does instead: it protects busy folders.** With the
+degree form at α = 0, 1, 2 the slope of the landed weight goes
++0.11 → +0.19 → +0.25 for the KL-only student, back toward the
+student's own +0.29 (and likewise for the others). Without the penalty
+the network drains a busy folder into its many neighbours; with it the
+folder keeps what the student gave it. On this reading the exponent is
+not a law with a value of 2. It only has to be large enough to close
+the edges at hubs. Whether the fit is flat above about 2 has not been
+measured, and this last table was run after seeing the result above,
+so it is a lead, not a finding.
 
 ### Two ranges, and a division of labour
 
@@ -301,9 +324,13 @@ well below 0.03 moves the misses at 120 and 2,048 by at most 0.1 point.
 
 ## Open questions
 
-1. **Why the degree exponent is about 2.** Splitting times specificity
-   is ruled out as stated. The rank-versus-calibration conjecture above
-   needs a cross-entropy fit of the network to test.
+1. **Why the degree exponent is about 2.** Two explanations are ruled
+   out: splitting times specificity, and oversampling of busy folders.
+   The lead is that the penalty protects busy folders from being
+   drained. Two tests would settle it: fit the network with α fixed at
+   several values to see whether recall is flat above about 2, and
+   give the network a per-folder prior so that it need not use the
+   edges for this.
 2. **Where the fat tail comes from.** The log-logistic shape fits and
    is unexplained. A uniform floor, a background node, a second leak
    and a longer second leak each failed to shorten it.

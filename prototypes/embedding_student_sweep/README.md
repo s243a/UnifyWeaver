@@ -2127,6 +2127,79 @@ consistent, not prove the network learned its exponent for that
 reason. And the per-folder penalty that fixes a total is not the same
 thing as a per-edge conductance exponent.
 
+### Degree exponent, second check: results
+
+`degree_oversampling_check.py`, same students and fit items as the
+first check; numbers in `results_degree_oversampling.json`.
+
+**Busy folders are not oversampled. They are undersampled.**
+
+| Degree n (mean in bin) | 1.0 | 2.3 | 4.7 | 8.6 | 16.7 | 30.2 | 56.0 | 123.3 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Folders in bin | 4,112 | 1,438 | 407 | 144 | 56 | 12 | 2 | 3 |
+| True folder, % of items per folder | 0.010 | 0.016 | 0.035 | 0.061 | 0.109 | 0.192 | 0.470 | 1.050 |
+| KL only, student scores: weight per folder, % | 0.015 | 0.017 | 0.023 | 0.027 | 0.036 | 0.039 | 0.048 | 0.052 |
+| KL only, unit network, leak 5: weight per folder, % | 0.015 | 0.017 | 0.020 | 0.021 | 0.022 | 0.021 | 0.024 | 0.023 |
+| KL only, unit network, leak 5: true share / weight | 0.67 | 0.93 | 1.75 | 2.91 | 4.88 | 9.36 | 19.3 | 45.1 |
+| margin only, student scores: weight per folder, % | 0.015 | 0.017 | 0.020 | 0.024 | 0.031 | 0.031 | 0.056 | 0.105 |
+| margin only, unit network, leak 5: true share / weight | 0.65 | 0.93 | 1.91 | 3.11 | 5.35 | 10.6 | 24.1 | 50.7 |
+
+Slopes against ln n, with 95% intervals over items:
+
+| | b: true folders | a: student scores | a: unit network, leak 5 | leak 1 | leak 0.1 | b - a at leak 5 |
+| --- | --- | --- | --- | --- | --- | --- |
+| KL only | +0.90 [+0.87, +0.94] | +0.29 | +0.11 | +0.05 | +0.02 | +0.79 [+0.76, +0.83] |
+| margin at 10 only | same | +0.30 | +0.07 | +0.03 | +0.00 | +0.83 [+0.79, +0.87] |
+| KL + margin at 10 | same | +0.35 | +0.11 | +0.05 | +0.01 | +0.79 [+0.76, +0.83] |
+
+(b on the 17,026 training items: +0.89. Every a has an interval
+narrower than ±0.01.)
+
+- **b is +0.9, not -1.** A folder of degree n is the true folder
+  almost in proportion to n. In this tree, folders with many child
+  folders also hold many items.
+- **a is near 0, not +1.** As stated in advance, the operator is
+  symmetric: a uniform source through the unit network gives a slope
+  of exactly 0.000 at every leak. The student's own scores have a
+  slope of about +0.3, and the unit network *flattens* that toward 0
+  (+0.11 at leak 5, +0.02 at leak 0.1). It carries weight away from
+  busy folders, not onto them.
+- **So b - a is about +0.8, the opposite sign from the -2 the
+  hypothesis needs.** After the unit network a folder in the busiest
+  bin is the true folder 45 to 50 times more often than its weight
+  says. Busy folders need *more* weight, not less.
+
+**What the degree penalty does, then (run after seeing the above, so
+not part of the plan).** The same measurement with the degree form
+`c ∝ ((n1² + n2²)/E[n²])^(-α/2)` and no gloss term, leak 5:
+
+| Student | a at α = 0 | α = 1 | α = 2 | Student's own a | True share / weight in the busiest bin: α = 0 → 1 → 2 |
+| --- | --- | --- | --- | --- | --- |
+| KL only | +0.11 | +0.19 | +0.25 | +0.29 | 45 → 29 → 20 |
+| margin at 10 only | +0.07 | +0.20 | +0.28 | +0.30 | 51 → 18 → 10 |
+| KL + margin at 10 | +0.11 | +0.23 | +0.32 | +0.35 | 44 → 17 → 10 |
+
+The penalty gives busy folders their weight back. With no penalty the
+network drains them into their many neighbours; at α = 2 they keep
+nearly all of what the student gave them. This fits the earlier hub
+analysis (the degree form keeps 36 to 80% of the weight on the
+167-neighbour folder, the hop kernel 3%).
+
+**Reading.** Both proposed reasons for the exponent are now ruled
+out: busy parents are not less specific (first check), and the network
+does not oversample them (this check). What the data supports instead
+is that a high exponent *protects* busy folders: they are the right
+answer far more often than their weight suggests, and a network
+without the penalty leaks that weight away. On this reading the
+exponent is not a law with a value of 2. It only has to be large
+enough to close the edges at hubs, and beyond that more penalty
+changes little. That last part is a guess: whether the fit is flat
+above about 2 was not measured.
+
+**What this cannot show**, as planned: these are totals per folder,
+not per-hop factors, and the last table was chosen after seeing the
+first.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
