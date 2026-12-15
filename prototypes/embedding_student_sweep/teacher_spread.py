@@ -29,6 +29,15 @@ parent's and the child's WordNet text (lemmas and gloss), scaled to a
 mean of 1. The text overlap is lexical and does not use the student's
 encoder. It is compared with the unit-edge spread at the same leak.
 
+--all-hypernyms adds the parallel-path split. The fixture is a tree: it
+keeps each synset's first hypernym only, and the hop teacher and every
+"within r hops" radius use that tree. With this flag the leaky spread
+is also solved on the graph with every hypernym edge between folders
+("all hypernyms"), where a folder can be reached by more than one
+route. Test items are split into single-path and multi-path (the item,
+its folder or an ancestor has a second hypernym inside the set), and
+recall is reported for each group.
+
 --missed lists test items whose true folder is not in the first 120,
 with the hop distance from the model's top picks to the true folder.
 """
@@ -59,8 +68,8 @@ MATCH_ON = (1, 2, 3, 5)
 HITS = (1, 10, 50, 120)
 
 
-def gloss_conductance(syn, folder_ids, parent, floor):
-    """Per edge (child f >= 1 to its parent): floor + TF-IDF cosine, mean 1."""
+def gloss_similarity(syn, folder_ids, child, parent):
+    """TF-IDF cosine of the WordNet text of child[i] and parent[i], per edge."""
     docs = []
     for f in folder_ids:
         words, gloss, _ = syn[str(f)]
@@ -69,17 +78,21 @@ def gloss_conductance(syn, folder_ids, parent, floor):
     idf = {w: math.log(len(docs) / c) for w, c in df.items()}
     vecs = [{w: c * idf[w] for w, c in d.items()} for d in docs]
     norm = [math.sqrt(sum(v * v for v in d.values())) or 1.0 for d in vecs]
-    sim = np.array([sum(v * vecs[parent[f]].get(w, 0.0) for w, v in vecs[f].items())
-                    / (norm[f] * norm[parent[f]]) for f in range(1, len(parent))])
-    c = floor + sim
-    return c / c.mean(), sim
+    return np.array([sum(v * vecs[p].get(w, 0.0) for w, v in vecs[c].items())
+                     / (norm[c] * norm[p]) for c, p in zip(child, parent)])
 
 
-def laplacian(parent, conductance=None):
+def laplacian(parent, conductance=None, extra=None, extra_conductance=None):
+    """Tree edges child f >= 1 to parent[f], plus optional extra (child, parent) edges."""
     child = np.arange(1, len(parent))
     par = parent[1:]
     n = len(parent)
     w = np.ones(len(child)) if conductance is None else conductance
+    if extra is not None and len(extra):
+        child = np.concatenate([child, extra[:, 0]])
+        par = np.concatenate([par, extra[:, 1]])
+        w = np.concatenate([w, np.ones(len(extra)) if extra_conductance is None
+                            else extra_conductance])
     adj = sp.coo_matrix((w, (child, par)), shape=(n, n))
     adj = (adj + adj.T).tocsc()
     return sp.diags(np.asarray(adj.sum(0)).ravel()) - adj
@@ -144,6 +157,11 @@ def main():
     ap.add_argument("--edge-weights", choices=["gloss"],
                     help="also run the leaky spread with a conductance per edge")
     ap.add_argument("--edge-floor", type=float, default=0.1)
+    ap.add_argument("--all-hypernyms", action="store_true",
+                    help="also solve on the graph with every hypernym edge, and "
+                         "split recall by single-path and multi-path items")
+    ap.add_argument("--ranker-temperatures", type=float, nargs="*",
+                    help="matched pairs to use as rankers (default: all)")
     ap.add_argument("--missed", type=int, default=0, help="list this many missed items")
     ap.add_argument("--wordnet-noun", help="data.noun, for the names in --missed")
     ap.add_argument("--resamples", type=int, default=1000)
@@ -204,11 +222,46 @@ def main():
     out["matched"] = pairs
 
     # ---- a conductance per edge, at the same leaks ----
-    lap_w, weighted = None, []
+    syn = load_nouns(a.wordnet_noun) if a.wordnet_noun else None
+    extra, multi = None, None
+    if a.all_hypernyms:
+        row = {str(f): i for i, f in enumerate(z["folder_id"])}
+        members = set(row) | {str(x) for x in z["query_id"]}
+        extra = np.array([(row[f], row[h]) for f in row for h in syn[f][2][1:]
+                          if h in row and row[h] != z["parent"][row[f]]]).reshape(-1, 2)
+        second = np.zeros(n_f, bool)            # folder has a second hypernym in the set
+        second[extra[:, 0]] = True
+        on_path = second.copy()                 # ... or an ancestor has (BFS order)
+        for f in range(1, n_f):
+            on_path[f] |= on_path[z["parent"][f]]
+        own = np.array([sum(h in row for h in syn[str(x)][2]) > 1 for x in z["query_id"][te]])
+        multi = own | on_path[g_true]
+        out["parallel_paths"] = dict(
+            synsets=len(members),
+            synsets_with_more_than_one_hypernym=sum(len(syn[m][2]) > 1 for m in members),
+            synsets_with_more_than_one_hypernym_in_the_set=sum(
+                sum(h in members for h in syn[m][2]) > 1 for m in members),
+            folders_with_a_second_hypernym_folder=int(second.sum()),
+            extra_edges=len(extra),
+            test_items=len(te), test_items_multi_path=int(multi.sum()),
+            test_items_with_two_parent_folders=int(own.sum()),
+            test_items_under_a_multi_parent_folder=int(on_path[g_true].sum()))
+    lap_dag = laplacian(z["parent"], extra=extra) if extra is not None else None
+    dag = [dict(temperature=p["temperature"], leak=p["leak"],
+                **describe(leaky_rows(lap_dag, p["leak"], src)[inverse]),
+                **cg_cost(lap_dag, p["leak"], sample)) for p in pairs] if extra is not None else []
+    out["all_hypernyms"] = dag
+
+    lap_w, lap_dag_w, weighted = None, None, []
     if a.edge_weights:
-        cond, sim = gloss_conductance(load_nouns(a.wordnet_noun), z["folder_id"],
-                                      z["parent"], a.edge_floor)
+        tree_child = np.arange(1, n_f)
+        sim = gloss_similarity(syn, z["folder_id"], tree_child, z["parent"][1:])
+        scale = 1.0 / (a.edge_floor + sim).mean()
+        cond = scale * (a.edge_floor + sim)
         lap_w = laplacian(z["parent"], cond)
+        if extra is not None:
+            lap_dag_w = laplacian(z["parent"], cond, extra, scale * (a.edge_floor + gloss_similarity(
+                syn, z["folder_id"], extra[:, 0], extra[:, 1])))
         pct = [5, 25, 50, 75, 95]
         out["edge_weights"] = dict(
             source="TF-IDF cosine of WordNet lemmas and gloss, parent vs child",
@@ -256,10 +309,19 @@ def main():
                     **{f"hit@{c}": dict(value=float(point[c - 1]), lo=float(lo[c - 1]),
                                         hi=float(hi[c - 1])) for c in HITS})
 
-    ranker = []
+    def group_stats(hit, ref, mask, rng):
+        """Mean of hit on the items in mask, and hit minus ref, with intervals."""
+        h, d = hit[mask], hit[mask] - ref[mask]
+        ix = rng.integers(0, len(h), (a.resamples, len(h)))
+        ci = lambda x: [float(v) for v in np.percentile(x[ix].mean(1), [2.5, 97.5])]
+        return dict(value=float(h.mean()), ci95=ci(h), minus_ref=float(d.mean()), minus_ref_ci95=ci(d))
+
+    ranker, split = [], []
     if ckpts:
         kernels = [("none", None)]
         for p in pairs:
+            if a.ranker_temperatures and p["temperature"] not in a.ranker_temperatures:
+                continue
             kernels.append((f"teacher T={p['temperature']:g}",
                             teacher_rows(hops.astype(np.int64), p["temperature"])))
             kernels.append((f"leaky g={p['leak']:.3g}",
@@ -267,6 +329,12 @@ def main():
             if lap_w is not None:
                 kernels.append((f"gloss-weighted g={p['leak']:.3g}",
                                 leaky_rows(lap_w, p["leak"], np.arange(n_f))))
+            if lap_dag is not None:
+                kernels.append((f"all-hypernyms g={p['leak']:.3g}",
+                                leaky_rows(lap_dag, p["leak"], np.arange(n_f))))
+            if lap_dag_w is not None:
+                kernels.append((f"all-hypernyms gloss-weighted g={p['leak']:.3g}",
+                                leaky_rows(lap_dag_w, p["leak"], np.arange(n_f))))
         for name, scores in ckpts.items():
             base, uniform = None, None
             for kname, kern in kernels:
@@ -278,6 +346,23 @@ def main():
                 r = recall_row(by_seed)
                 if kern is None:
                     base = r
+                if multi is not None:
+                    hit = {c: np.mean([rk <= c for rk in by_seed], 0) for c in (10, 50, 120)}
+                    if kern is None:
+                        base_hit = hit
+                    if kname.startswith("leaky"):
+                        tree_hit = hit
+                    if kname.startswith("gloss"):
+                        tree_w_hit = hit
+                    ref, ref_name = base_hit, "none"
+                    if kname.startswith("all-hypernyms gloss"):
+                        ref, ref_name = tree_w_hit, "same kernel on the tree"
+                    elif kname.startswith("all-hypernyms"):
+                        ref, ref_name = tree_hit, "same kernel on the tree"
+                    rng = np.random.default_rng(0)
+                    split.append(dict(checkpoint=name, kernel=kname, reference=ref_name, **{
+                        grp: {f"hit@{c}": group_stats(hit[c], ref[c], m, rng) for c in hit}
+                        for grp, m in (("single_path", ~multi), ("multi_path", multi))}))
                 diffs = {}
                 if kname.startswith("leaky"):
                     uniform = r
@@ -295,6 +380,7 @@ def main():
                 ranker.append(dict(checkpoint=name, kernel=kname, **diffs,
                                    **{k: v for k, v in r.items() if k not in ("curve", "boot")}))
     out["ranker"] = ranker
+    out["ranker_split"] = split
 
     # ---- a sample of the items still missed at 120 ----
     missed = None
@@ -316,7 +402,6 @@ def main():
             found_true_folder_depth_median=float(np.median(z["depth"][g_true[rank <= 120]])))
         rows = []
         if a.wordnet_noun:
-            syn = load_nouns(a.wordnet_noun)
             fname = lambda f: ", ".join(syn[str(z["folder_id"][f])][0])
             pick = np.random.default_rng(0).choice(miss, min(a.missed, len(miss)), replace=False)
             for i in sorted(pick, key=lambda i: rank[i]):
@@ -384,6 +469,23 @@ def main():
                   f"{p['cg_iterations_median']:.0f} ({p['cg_iterations_max']}) | {p['cg_ms_per_source']:.2f} |")
             print(f"| {w['leak']:.3g} | gloss-weighted | {cells(w)} | "
                   f"{w['cg_iterations_median']:.0f} ({w['cg_iterations_max']}) | {w['cg_ms_per_source']:.2f} |")
+    if dag:
+        c = out["parallel_paths"]
+        print(f"\nParallel paths: {c['synsets_with_more_than_one_hypernym']} of {c['synsets']} "
+              f"synsets have more than one hypernym, "
+              f"{c['synsets_with_more_than_one_hypernym_in_the_set']} with two or more inside the "
+              f"set; {c['folders_with_a_second_hypernym_folder']} folders have a second parent "
+              f"folder ({c['extra_edges']} extra edges). Test items: {c['test_items_multi_path']} "
+              f"of {c['test_items']} are multi-path ({c['test_items_with_two_parent_folders']} "
+              f"have two parent folders themselves, {c['test_items_under_a_multi_parent_folder']} "
+              "sit under a folder with two).\n")
+        print("| Leak | Graph | " + head + " CG iterations, median (max) | CG per source, ms |")
+        print("| --- | --- |" + " --- |" * (len(RADII) + 3))
+        for p, w in zip(pairs, dag):
+            print(f"| {p['leak']:.3g} | tree | {cells(p['leaky'])} | "
+                  f"{p['cg_iterations_median']:.0f} ({p['cg_iterations_max']}) | {p['cg_ms_per_source']:.2f} |")
+            print(f"| {w['leak']:.3g} | all hypernyms | {cells(w)} | "
+                  f"{w['cg_iterations_median']:.0f} ({w['cg_iterations_max']}) | {w['cg_ms_per_source']:.2f} |")
     if ranker:
         num = lambda v: f">{N_MAX}" if v is None else str(v)
         pc = lambda d: f"{100 * d['value']:.1f}"
@@ -405,6 +507,19 @@ def main():
                 if r["kernel"].startswith("gloss"):
                     print(f"| {r['checkpoint']} | {r['kernel'].split('=')[1]} | "
                           + " | ".join(dd(r[f"hit@{c}_minus_unit_edges"]) for c in (10, 50, 120)) + " |")
+    if split:
+        g = lambda d: (f"{100 * d['value']:.1f} ({100 * d['minus_ref']:+.1f} "
+                       f"[{100 * d['minus_ref_ci95'][0]:+.1f}, {100 * d['minus_ref_ci95'][1]:+.1f}])")
+        print(f"\nRecall by group: {int((~multi).sum())} single-path and {int(multi.sum())} "
+              "multi-path test items. In brackets: difference from the reference, points "
+              "[95% interval].\n")
+        print("| Checkpoint | Kernel | Reference | Single: hit@10 | hit@50 | hit@120 | "
+              "Multi: hit@10 | hit@50 | hit@120 |")
+        print("| --- | --- | --- |" + " --- |" * 6)
+        for r in split:
+            print(f"| {r['checkpoint']} | {r['kernel']} | {r['reference']} | "
+                  + " | ".join(g(r[grp][f"hit@{c}"]) for grp in ("single_path", "multi_path")
+                               for c in (10, 50, 120)) + " |")
     if missed:
         s = missed["summary"]
         print(f"\nMissed at 120 ({missed['checkpoint']}): {s['missed']} of {s['items']} items.")
