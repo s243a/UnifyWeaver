@@ -56,7 +56,8 @@ def main():
         pick = jnp.argmax(s, axis=-1)
         return (model.query_kl(s, h, 1.0), pick == gb,
                 jnp.take_along_axis(h, pick[:, None], 1)[:, 0],
-                model.true_rank(s, gb), jnp.max(w, axis=-1), jnp.exp(entropy))
+                model.true_rank(s, gb), jnp.max(w, axis=-1), jnp.exp(entropy),
+                top_cos[:, 0] - top_cos[:, 1], top_cos[:, 0] - top_cos[:, -1])
     batch = jax.jit(batch, static_argnames=("k", "t"))
 
     rows, per_item = [], {}
@@ -67,9 +68,11 @@ def main():
         for t in a.temperatures:
             out = [batch(params, q[s:s + 512], g[s:s + 512], k=k, t=t)
                    for s in range(0, len(q), 512)]
-            kl, hit, hop, rank, top_w, eff = (
-                np.concatenate([np.asarray(o[i]) for o in out]) for i in range(6))
-            per_item.setdefault(t, {"eff": [], "top": []})
+            kl, hit, hop, rank, top_w, eff, gap2, gapk = (
+                np.concatenate([np.asarray(o[i]) for o in out]) for i in range(8))
+            per_item.setdefault(t, {"eff": [], "top": [], "gap2": [], "gapk": []})
+            per_item[t]["gap2"].append(gap2)
+            per_item[t]["gapk"].append(gapk)
             per_item[t]["eff"].append(eff)
             per_item[t]["top"].append(top_w)
             rows.append(dict(
@@ -80,15 +83,31 @@ def main():
                 test_hops=float(hop.mean()), top_head_weight=float(top_w.mean()),
                 effective_heads=float(eff.mean()),
                 **{f"hit@{c}": float((rank <= c).mean()) for c in RECALL_AT}))
+    # The cosine gaps do not depend on the routing temperature.
+    first = per_item[a.temperatures[0]]
+    gap2, gapk = np.concatenate(first["gap2"]), np.concatenate(first["gapk"])
+    edges = np.percentile(gap2, [0, 25, 50, 75, 90, 100])
+    edges[-1] += 1e-9
+    bins = [(edges[i], edges[i + 1]) for i in range(5)]
+    gaps = dict(top2_gap_percentiles=np.percentile(gap2, PERCENTILES).tolist(),
+                top_to_kth_gap_percentiles=np.percentile(gapk, PERCENTILES).tolist(),
+                share_top2_gap_at_least_0_1=float((gap2 >= 0.1).mean()),
+                bins=[[float(lo), float(hi)] for lo, hi in bins])
     spread = {}
     for t, d in per_item.items():
         eff, top = np.concatenate(d["eff"]), np.concatenate(d["top"])
+        by_gap = [dict(median_effective_heads=float(np.median(eff[(gap2 >= lo) & (gap2 < hi)])),
+                       median_top_head_weight=float(np.median(top[(gap2 >= lo) & (gap2 < hi)])))
+                  for lo, hi in bins]
+        rho = float(np.corrcoef(np.argsort(np.argsort(gap2)), np.argsort(np.argsort(eff)))[0, 1])
         spread[str(t)] = dict(
             effective_heads=np.percentile(eff, PERCENTILES).tolist(),
             top_head_weight=np.percentile(top, PERCENTILES).tolist(),
             share_using_at_most_2_heads=float((eff <= 2).mean()),
-            share_using_at_least_12_heads=float((eff >= 12).mean()))
-    json.dump(dict(percentiles=PERCENTILES, rows=rows, spread_over_items=spread),
+            share_using_at_least_12_heads=float((eff >= 12).mean()),
+            by_top2_gap_bin=by_gap, rank_correlation_gap_vs_effective_heads=rho)
+    json.dump(dict(percentiles=PERCENTILES, rows=rows, spread_over_items=spread,
+                   cosine_gaps=gaps),
               open(a.out, "w"), indent=1)
 
     temps = sorted({r["temperature"] for r in rows})
@@ -118,6 +137,26 @@ def main():
               + " | " + " / ".join(f"{x:.2f}" for x in d["top_head_weight"])
               + f" | {100 * d['share_using_at_most_2_heads']:.0f}%"
               + f" | {100 * d['share_using_at_least_12_heads']:.0f}% |")
+
+    print("\nCosine gaps between the chosen heads (same at every temperature), "
+          f"percentiles {', '.join(map(str, PERCENTILES))}:")
+    print("  best minus second best: "
+          + " / ".join(f"{x:.3f}" for x in gaps["top2_gap_percentiles"]))
+    print("  best minus k-th:        "
+          + " / ".join(f"{x:.3f}" for x in gaps["top_to_kth_gap_percentiles"]))
+    print(f"  items whose best-minus-second gap is at least 0.1: "
+          f"{100 * gaps['share_top2_gap_at_least_0_1']:.1f}%")
+    labels = ["lowest quarter", "second quarter", "third quarter", "75th–90th", "top tenth"]
+    print("\nMedian effective heads, by an item's best-minus-second gap:\n")
+    print("| Routing temperature | " + " | ".join(
+        f"{lab} ({lo:.3f}–{hi:.3f})" for lab, (lo, hi) in zip(labels, bins))
+        + " | Rank correlation, gap vs effective heads |")
+    print("| --- |" + " --- |" * (len(bins) + 1))
+    for t in temps:
+        d = spread[str(t)]
+        print(f"| {t:g} | " + " | ".join(
+            f"{b['median_effective_heads']:.1f}" for b in d["by_top2_gap_bin"])
+            + f" | {d['rank_correlation_gap_vs_effective_heads']:+.2f} |")
 
 
 if __name__ == "__main__":
