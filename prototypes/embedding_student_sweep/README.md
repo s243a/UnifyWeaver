@@ -4665,6 +4665,92 @@ the list are acceptable if those two hold.
 solve: scores below about 6e-8 are zero in 16-bit, and most folders'
 scores are below that. The mixed form is the one likely to hold.
 
+### A 16-bit check: results
+
+`prolog/check_precision.py`; the trained KL + margin student (seed 1),
+512 real test items, 6,174 folders, on the CPU. Numbers in
+`results_prolog_precision_cpu.json`. The other check scripts were not
+changed. Every result came back in the dtype that was asked for.
+
+One form was added after the first run, and is marked: **mixed
+32/16**, the student in 32-bit and the re-ranker in 16-bit, the
+reverse of the planned mixed form.
+
+**The joined rule `filed`** (student, softmax, default re-ranker),
+against 64-bit; JAX / PyTorch:
+
+| Precision | Largest logit error | Top-1 same | Top-10 set same | Top-50 set same | hit@10 (64-bit: 80.5) | Logits at minus infinity | Usable by the plan's rule |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| float32 | 1.2e-5 / 1.3e-5 | 100% / 100% | 100% / 100% | 100% / 100% | 80.5 / 80.5 | 0 | yes / yes |
+| float16 | 1.4 / 1.4 | 99.4% / 99.4% | 89.6% / 89.8% | 60.7% / 61.3% | 80.5 / 80.5 | 2,478 / 2,584 | no / no |
+| mixed 16/32 (student 16-bit) | 1.1 / 0.8 | 99.4% / 99.4% | 89.5% / 88.9% | 60.7% / 60.9% | 80.5 / 80.5 | 0 | no / no |
+| mixed 32/16 (re-ranker 16-bit; added after the first run) | 1.4 / 1.4 | 100% / 100% | 99.0% / 98.8% | 91.8% / 91.8% | 80.5 / 80.5 | 2,571 / 2,570 | yes / no (98.8% against the 99% line) |
+| bfloat16 (PyTorch only) | 1.4 | 95.3% | 43.4% | 2.0% | 79.9 | 0 | no |
+
+**By part**, to see where the precision is lost (JAX; PyTorch agrees
+within a point):
+
+| Rule | float16: top-1 / top-10 set / top-50 set same | Largest error within the true top 50 |
+| --- | --- | --- |
+| `student_logits` | 98.8% / 83.4% / 49.0% | 0.68 |
+| `rerank_default` on exact scores | 100% / 99.0% / 91.8% | 0.021 |
+| `rerank_default_lowered` on exact scores | 100% / 99.0% / 91.8% | 0.021 |
+| `hop_score` on exact scores | 100% / 98.4% / 93.9% | 3.2e-4 |
+| `rerank_combined` on exact scores | 99.8% / 97.7% / 84.8% | 0.027 |
+
+- **32-bit changes no ranking**, anywhere, in either backend.
+- **No NaN and no overflow in any run.** Half precision fails quietly,
+  by reordering, not by blowing up.
+- **The prediction in the plan was wrong.** It expected the solve to
+  be the weak part. The solve in 16-bit keeps the top-1 for every item
+  and the top-10 set for 99%. The *student* is the weak part: its
+  logits are off by up to 1.2, and the top-10 set changes for one item
+  in six. The student's score is `w_embed · log((1 + cos) / 2)` with
+  `w_embed` about 40 on this checkpoint, so a cosine error of about
+  0.01 from a 384-term 16-bit dot product becomes about 0.5 in the
+  logit, and near-tied folders swap.
+- **So the mixed form as requested (student in 16-bit) does not
+  hold**, and the useful one is the reverse: student in 32-bit,
+  re-ranker in 16-bit. That is also where the memory is: the
+  re-ranker's arrays are items × folders, the student's tables are
+  not.
+- **Minus infinities:** about 2,570 of 3.16 million logits (0.08%), all
+  far down the list: scores below about 6e-8 are zero in 16-bit. They
+  are harmless for the top of the list and would matter for a loss
+  that takes the log of every folder's score.
+- **hit@10 is unchanged in every 16-bit form** (80.5), and moves by
+  0.2 on the student alone. On the measure that the tests report,
+  half precision costs nothing here; on exact agreement of the top-10
+  set it costs 1% for the re-ranker and 10 to 17% once the student is
+  included.
+- **bfloat16 is much worse** than fp16 (it has fewer mantissa bits),
+  and the card would emulate it anyway.
+
+**Reading.** 32-bit is safe. The re-ranker can run in fp16 with the
+student kept in 32-bit, at the edge of the 99% line set in advance (it
+passes in JAX and misses by 0.2 points in PyTorch), with no change in
+hit@10. The student should not run in fp16 as written. These are CPU
+runs; a GPU's fp16 arithmetic can differ in the last bit and the
+memory saving is only measurable there.
+
+**For the PC**, at commit `PLACEHOLDER` or later:
+
+```bash
+# random problem (no data files): numbers, time and peak memory on the card
+python prototypes/embedding_student_sweep/prolog/check_precision.py \
+    --nodes 6174 --items 512 --torch-device cuda --out precision_gpu.json
+
+# the trained student, if a checkpoint is on the PC
+python prototypes/embedding_student_sweep/prolog/check_precision.py \
+    --data /tmp/fixture.npz --ckpt <checkpoint.npz> --items 512 \
+    --torch-device cuda --out precision_gpu_real.json
+```
+
+The table's memory column (`peak_gpu_mb` in the JSON) is filled only
+on `cuda`. `check_arrays.py` and `check_sweeps.py` were not changed by
+this, so runs of them already under way on the PC are still testing
+the current code.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"

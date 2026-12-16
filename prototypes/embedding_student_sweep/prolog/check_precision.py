@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""Half precision for the lowered student and re-ranker.
+
+Runs rules of the module lowered from model_spec.pl in float64 (the
+reference), float32, float16, a mixed form (student in 16-bit, the
+softmax, the sums and the solve in 32-bit) and, for PyTorch, bfloat16.
+Reports logit errors, changes to the top-1 / top-10 / top-50 sets,
+NaN and infinities, time, and on a GPU the peak memory.
+
+    python check_precision.py                                   # random problem
+    python check_precision.py --data fixture.npz --ckpt some_checkpoint.npz
+    python check_precision.py ... --torch-device cuda --out precision_gpu.json
+"""
+import argparse
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+import numpy as np
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.dirname(HERE))
+PRECISIONS = ("float32", "float16", "mixed 16/32", "mixed 32/16", "bfloat16")
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data")
+    ap.add_argument("--ckpt")
+    ap.add_argument("--nodes", type=int, default=2000)
+    ap.add_argument("--items", type=int, default=64)
+    ap.add_argument("--torch-device", default="cpu")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--out")
+    a = ap.parse_args()
+
+    import jax
+    jax.config.update("jax_enable_x64", True)        # arrays are given their dtype explicitly
+    import jax.numpy as jnp
+    import torch
+    import array_runtime as ar
+    rng = np.random.default_rng(a.seed)
+
+    # ---- the problem ----
+    if a.data and a.ckpt:
+        from sweep import split_indices
+        zf, ck = np.load(a.data), np.load(a.ckpt)
+        parent = zf["parent"].astype(int)
+        te = split_indices(len(zf["q_vec"]), 1)[2][:a.items]
+        q, title, target = zf["q_vec"][te].astype(np.float64), zf["title_vec"].astype(np.float64), \
+            zf["true_folder"][te]
+        params = {k: np.asarray(ck[k], np.float64) for k in ("key", "val", "mix", "w_embed")}
+        counts = np.bincount(zf["true_folder"][split_indices(len(zf["q_vec"]), 1)[0]],
+                             minlength=len(parent)).astype(float)
+        settings = dict(k=int(ck["meta_k"]), attend_temperature=float(ck["meta_attend_t"]))
+    else:
+        n, dim, heads = a.nodes, 32, 20
+        parent = np.full(n, -1)
+        for i in range(1, n):
+            parent[i] = rng.integers(0, i) if rng.random() < 0.6 else rng.integers(0, min(i, 8))
+        unit = lambda x: x / np.linalg.norm(x, axis=-1, keepdims=True)
+        title, q = unit(rng.standard_normal((n, dim))), unit(rng.standard_normal((a.items, dim)))
+        params = dict(key=rng.standard_normal((heads, dim)), val=unit(rng.standard_normal((heads, dim))),
+                      mix=np.float64(0.7), w_embed=np.float64(9.0))
+        counts, target, settings = rng.poisson(2.0, n).astype(float), rng.integers(0, n, a.items), {}
+    n = len(parent)
+    heads, dim = params["key"].shape
+
+    tmp = tempfile.mkdtemp()
+    data_pl, js, gen_py = (os.path.join(tmp, x) for x in ("data.pl", "indices.json", "model_gen.py"))
+    with open(data_pl, "w") as f:
+        f.write("".join(f"folder({i}).\n" for i in range(n)))
+        f.write("".join(f"parent({c}, {parent[c]}).\nedge({c}, {parent[c]}).\n" for c in range(1, n)))
+        f.write("".join(f"head({i}).\n" for i in range(heads)) + "".join(f"dim({i}).\n" for i in range(dim)))
+    run = lambda *args: subprocess.run(["swipl", "-q", "-g", "main", "-t", "halt", *args], check=True,
+                                       capture_output=True, text=True).stdout
+    spec = os.path.join(HERE, "model_spec.pl")
+    run(os.path.join(HERE, "array_eval.pl"), "--", spec, data_pl, js)        # exports axes and indices
+    open(gen_py, "w").write(run(os.path.join(HERE, "array_gen.pl"), "--", spec))
+    s_ = importlib.util.spec_from_file_location("model_gen", gen_py)
+    gen = importlib.util.module_from_spec(s_)
+    s_.loader.exec_module(gen)
+
+    def context(backend, dtype):
+        c = ar.Context(backend, js, module=gen, dtype=dtype, settings=settings,
+                       device=a.torch_device if backend == "torch" else None)
+        c.set_params(gen, params)
+        c.d["item_count"] = c.array(counts)
+        return c
+
+    def host(x):
+        if hasattr(x, "detach"):
+            x = x.detach().to(torch.float64).cpu().numpy()
+        return np.asarray(x, np.float64)
+
+    def dtype_of(x):
+        return str(x.dtype).replace("torch.", "")
+
+    def wide(c32, x):
+        """A 16-bit result handed to the 32-bit context."""
+        return x.to(torch.float32) if c32.backend == "torch" else x.astype(jnp.float32)
+
+    # scores for the re-ranker-only rules: the exact student's, from 64-bit
+    c64 = context("jax", "float64")
+    z64 = host(gen.student_logits(c64, c64.array(q), c64.array(title)))
+    p64 = np.exp(z64 - z64.max(1, keepdims=True))
+    p64 = p64 / p64.sum(1, keepdims=True)
+
+    def evaluate(backend, precision, rule):
+        """Returns (result, dtype string). Raises where the backend cannot do it."""
+        if precision == "mixed 16/32":
+            lo, hi = context(backend, "float16"), context(backend, "float32")
+            if rule == "student_logits":                 # the student part of the mixed form is all 16-bit
+                out = gen.student_logits(lo, lo.array(q), lo.array(title))
+            elif rule == "filed":
+                z = wide(hi, gen.student_logits(lo, lo.array(q), lo.array(title)))
+                out = gen.rerank_default(hi, hi.softmax(z))
+            else:                                        # re-ranker only: nothing is 16-bit
+                out = getattr(gen, rule)(hi, hi.array(p64))
+            return out, dtype_of(out)
+        if precision == "mixed 32/16":                   # the other way round: student wide, re-ranker narrow
+            hi, lo = context(backend, "float32"), context(backend, "float16")
+            if rule == "student_logits":
+                out = gen.student_logits(hi, hi.array(q), hi.array(title))
+            elif rule == "filed":
+                pr = hi.softmax(gen.student_logits(hi, hi.array(q), hi.array(title)))
+                out = gen.rerank_default(lo, pr.to(torch.float16) if backend == "torch"
+                                         else pr.astype(jnp.float16))
+            else:
+                out = getattr(gen, rule)(lo, lo.array(p64))
+            return out, dtype_of(out)
+        c = context(backend, precision)
+        if rule in ("student_logits", "filed"):
+            out = getattr(gen, rule)(c, c.array(q), c.array(title))
+        else:
+            out = getattr(gen, rule)(c, c.array(p64))
+        return out, dtype_of(out)
+
+    rules = ("student_logits", "filed", "rerank_default", "rerank_default_lowered", "hop_score",
+             "rerank_combined")
+    top = lambda z, k: np.argsort(-z, 1, kind="stable")[:, :k]
+    hit10 = lambda z: float((top(z, 10) == target[:, None]).any(1).mean())
+    rows = []
+    for backend in ("jax", "torch"):
+        reference = {r: host(evaluate(backend, "float64", r)[0]) for r in rules}
+        for rule in rules:
+            ref = reference[rule]
+            ref_top = top(ref, 50)
+            for precision in PRECISIONS:
+                if precision == "bfloat16" and backend == "jax":
+                    continue
+                row = dict(backend=backend, rule=rule, precision=precision)
+                try:
+                    if backend == "torch" and a.torch_device == "cuda":
+                        torch.cuda.reset_peak_memory_stats()
+                    t = time.perf_counter()
+                    out, dt = evaluate(backend, precision, rule)
+                    if backend == "jax":
+                        out.block_until_ready()
+                    elif a.torch_device == "cuda":
+                        torch.cuda.synchronize()
+                    row["seconds"] = time.perf_counter() - t
+                    if backend == "torch" and a.torch_device == "cuda":
+                        row["peak_gpu_mb"] = torch.cuda.max_memory_allocated() / 2 ** 20
+                    z = host(out)
+                    want = {"float32": "float32", "float16": "float16", "bfloat16": "bfloat16",
+                            "mixed 16/32": "float16" if rule == "student_logits" else "float32",
+                            "mixed 32/16": "float32" if rule == "student_logits" else "float16"}[precision]
+                    finite = np.isfinite(z)
+                    err = np.abs(np.where(finite & np.isfinite(ref), z - ref, 0.0))
+                    got_top = top(np.where(np.isnan(z), -np.inf, z), 50)
+                    row.update(
+                        dtype=dt, dtype_as_asked=dt == want,
+                        nan=int(np.isnan(z).sum()), plus_inf=int(np.isposinf(z).sum()),
+                        minus_inf=int(np.isneginf(z).sum()),
+                        minus_inf_in_reference=int(np.isneginf(ref).sum()),
+                        max_abs_error=float(err.max()),
+                        max_abs_error_in_true_top50=float(np.take_along_axis(err, ref_top, 1).max()),
+                        top1_same=float((got_top[:, 0] == ref_top[:, 0]).mean()),
+                        top10_set_same=float(np.mean([set(x) == set(y) for x, y in
+                                                      zip(got_top[:, :10], ref_top[:, :10])])),
+                        top50_set_same=float(np.mean([set(x) == set(y) for x, y in zip(got_top, ref_top)])),
+                        hit10=hit10(np.where(np.isnan(z), -np.inf, z)), hit10_reference=hit10(ref))
+                    row["usable"] = bool(row["nan"] == 0 and row["top10_set_same"] >= 0.99
+                                         and abs(row["hit10"] - row["hit10_reference"]) <= 0.005)
+                except Exception as e:                    # an operation the build lacks in this precision
+                    row.update(error=f"{type(e).__name__}: {str(e)[:160]}", usable=False)
+                rows.append(row)
+
+    print(f"{n} folders, {a.items} items, {'trained checkpoint, real data' if a.ckpt else 'random problem'}; "
+          f"PyTorch on {a.torch_device}\n")
+    print("| Backend | Rule | Precision | Result dtype | Max error | In true top 50 | Top-1 same | "
+          "Top-10 set same | Top-50 set same | hit@10 (64-bit) | NaN | -inf (64-bit) | Usable |")
+    print("| --- |" + " --- |" * 12)
+    for r in rows:
+        if "error" in r:
+            print(f"| {r['backend']} | {r['rule']} | {r['precision']} | not run: {r['error']} |" + " |" * 9)
+            continue
+        print(f"| {r['backend']} | {r['rule']} | {r['precision']} | {r['dtype']}"
+              f"{'' if r['dtype_as_asked'] else ' (NOT AS ASKED)'} | {r['max_abs_error']:.1e} | "
+              f"{r['max_abs_error_in_true_top50']:.1e} | {100 * r['top1_same']:.1f}% | "
+              f"{100 * r['top10_set_same']:.1f}% | {100 * r['top50_set_same']:.1f}% | "
+              f"{100 * r['hit10']:.1f} ({100 * r['hit10_reference']:.1f}) | {r['nan']} | "
+              f"{r['minus_inf']} ({r['minus_inf_in_reference']}) | {'yes' if r['usable'] else 'NO'} |")
+    if a.out:
+        json.dump(dict(folders=n, items=a.items, real=bool(a.ckpt), torch_device=a.torch_device, rows=rows),
+                  open(a.out, "w"), indent=1)
+
+
+if __name__ == "__main__":
+    main()
