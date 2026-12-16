@@ -5095,6 +5095,43 @@ differences between variants, and whether the mixed form's peak memory
 is in fact lower, since its loss and softmaxes stay in 32-bit and are
 items × folders too.
 
+## Where the training memory goes: plan, written before the code
+
+Committed before the code and before any result.
+
+**The question (John's).** Mixed precision looks fine; what matters is
+where most of the memory is used, per precision.
+
+**Method.** Two parts, in `prolog/measure_training_memory.py`.
+
+1. *Accounting, exact and the same on any device.* The module lowered
+   from the spec is instrumented so that every array a rule produces
+   during one training step is recorded with its rule, shape and
+   dtype. These are the arrays a backward pass keeps. They are grouped
+   into: parameters and optimizer state; inputs (the batch, the title
+   table, the hop targets); the student's activations; the loss's
+   arrays; and, for a step that also runs the re-ranker, its arrays.
+   Each group is given in megabytes and the large ones in units of one
+   items × folders array, by dtype.
+2. *Measurement, on the card only.* Peak memory with the parameters
+   and inputs loaded; after a forward pass with no gradient; after a
+   forward pass with gradient; and after the backward pass. The
+   differences are the transient working memory, what is kept for the
+   backward pass, and the gradient's own workspace. The accounted
+   total is printed beside the measured one, so what the accounting
+   misses is visible.
+
+**Two things stated in advance.**
+
+- The training step of the sweeps trains the *student only*. The
+  re-ranker is not in it, so its items × folders arrays and the
+  solve's workspace are not part of training memory today. They are
+  shown separately, for `filed_loss`, which would be the step if the
+  two were trained together.
+- The accounting counts each named result once. Temporaries inside a
+  single elementwise expression and the solve kernel's internal arrays
+  are not named, so they appear only in the measured numbers.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
