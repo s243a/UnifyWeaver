@@ -2407,6 +2407,61 @@ stand in for where weight has to move, the leak is left out of the
 conductance arithmetic, and agreement would not prove the fit found
 its exponent for this reason.
 
+## A leak that grows with degree: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**The idea (John's).** The folders form a tree, so each pair has one
+route and path counting explains only 0.6 to 1.3 of the degree
+exponent. Something else has to supply the rest. If the leak stands
+for links the tree does not show, a folder with more visible
+neighbours probably has more hidden ones, and its leak should be
+larger:
+
+    leak(f) = λ · n_f^γ / mean(n^γ)        (mean leak λ)
+
+A larger leak at a busy folder lowers the factor c / (leak + Σc) for
+every hop into it, so γ adds to the effective penalty without changing
+the edges.
+
+**Setup.** The leaky re-ranker on the tree, `(L(c) + diag(leak)) v = q`,
+`score = leak · v`, with the degree form for the edges and no gloss
+term (training set it to about 0). The three fresh-split students,
+five seeds. As for the edge-weight family, settings are searched on a
+grid and chosen by held-out hit@50.
+
+- α in 0, 0.6, 1, 1.3, 2 (0.6 and 1.3 are the path-count values)
+- γ in -1, 0, 0.5, 1, 1.5, 2 (γ = 0 is the uniform leak used so far)
+- λ in 0.3, 1, 3, 10, 30
+
+**Reported, per student.**
+
+- The chosen (α, γ, λ) over the whole grid, and the best with γ = 0
+  (the fixed-leak network).
+- For α fixed at 0.6 and at 1.3, the best γ and how much it gains over
+  γ = 0.
+- Held-out hit@50 as a table over α and γ (best λ in each cell), to
+  show whether α and γ trade off against each other.
+- The effective per-hop slope of the chosen network against
+  ln sqrt(n_u² + n_w²), measured as for the -2.04 figure.
+- Test hit@10, 50 and 120 for the chosen setting, paired against no
+  re-ranker and against the best γ = 0 setting. The combined softmax's
+  test scores are quoted beside them from its own run.
+
+**Reading, fixed in advance.** The idea is supported if, with γ free,
+the best α falls from about 2 toward 0.6 to 1.3 at no loss of recall,
+and the effective slope stays near -2. It is not supported if the best
+γ is 0, or if γ helps equally at every α.
+
+**One thing to keep apart.** In this model the score of a folder is
+the current that leaks out *there*, so a larger leak at busy folders
+also makes them better places to land. That is a prior toward busy
+folders, which the last check showed is wanted. A gain from γ > 0
+could therefore come from the prior effect and not from the penalty on
+hops. The effective slope and the table over α and γ are there to tell
+the two apart: a prior effect helps at every α, a penalty effect
+replaces α.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
