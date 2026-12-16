@@ -5014,7 +5014,8 @@ points.
 
 **A bug found on the way.** The spec's stand-in for minus infinity in
 the margin loss, -1e300, does not fit below 64-bit. PyTorch refused
-it; JAX would have turned it into a real infinity without saying so.
+it; in JAX the same value would overflow to a real infinity (not tested
+separately; the fix applies to both).
 The runtime now keeps the mask value finite in the array's own
 precision. So before this fix the lowered margin loss could not be
 trained in 32-bit in PyTorch at all. `check_arrays.py` still passes
