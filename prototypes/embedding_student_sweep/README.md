@@ -3430,7 +3430,7 @@ Differences are against the default, paired, with 95% intervals.
 
 - Flattening is not wanted. No flattening is chosen for the two
   margin students and 0.75 for KL only, by 0.02 points. Anything
-  stronger loses, up to 6 points at 0.25.
+  stronger loses, 4.7 to 6.4 points at 0.25.
 - What selection did change is the leak, 3 to 1, a retuning that the
   default's readout allows. On test that is level at 50 and 120 and
   0.5 to 0.6 points *down* at hit@10.
