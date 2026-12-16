@@ -2787,6 +2787,65 @@ degree leak both improve on the plain uniform leak (reliable list 34
 not decided by this run; the prior form is easier to reason about
 because it leaves the routes alone.
 
+## Is the degree prior correcting a base rate: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**Why (dot's caution).** The readout `log(score) + γ log(degree)` with
+γ = 0.25 was chosen by held-out hit@50. The student's scores may
+already favour busy folders, so until it is shown to correct a real
+base rate the term is a learned adjustment, not a prior in the proper
+sense.
+
+**What is measured**, on the three fresh-split students (five seeds)
+and their held-out items, which are the items γ was chosen on. Test
+items are reported beside them as a check.
+
+Per folder, binned by degree n as in the second degree check, and as
+slopes against ln n weighted by the number of true folders in the bin:
+
+- **b:** how often a folder of degree n is the true folder.
+- **a(student):** the mean weight the student gives it.
+- **a(leak):** the mean weight after the best uniform-leak solve,
+  before any prior.
+- The same two after the readout with γ = 0.25.
+
+Then three numbers for γ, for each of the two sets of scores:
+
+1. **The naive gap**, b - a. If multiplying scores by n^γ moved the
+   slope by γ one for one, this would be the γ needed.
+2. **The matching γ:** the γ at which the reweighted, renormalized
+   scores have the same slope as the truth. This is the fair version
+   of the gap, because renormalizing per item means the slope does not
+   move one for one.
+3. **The likelihood γ:** the γ that maximizes the mean log of the
+   renormalized score at the true folder. This is what a prior fitted
+   as a probability model would choose.
+
+γ is searched from 0 to 1.5 in steps of 0.05. Intervals are 95% from
+1,000 resamples of items.
+
+**What counts as a match, fixed in advance.**
+
+- *Correcting a base rate:* the matching γ and the likelihood γ both
+  lie within 0.10 of the chosen 0.25, or their intervals contain it.
+  Then n^0.25 is what brings the scores in line with how often busy
+  folders are right.
+- *A tuning knob:* the matching γ is more than 0.10 away from 0.25
+  (and its interval excludes it). Then hit@50 picked a value for
+  ranking reasons that the base rate does not account for.
+- If the two γ disagree with each other, that is reported as such.
+
+**Expected from what is already known.** On the reserve students the
+naive gap was about 0.55 to 0.6 for the student's scores and 0.8 after
+a unit network, well above 0.25. So the naive gap will probably not
+match. Whether the matching γ does is the open part.
+
+**What this cannot show.** Agreement of slopes is agreement on
+average over folders of a given degree. It does not show that degree
+is the right variable; the folder's item count, which the earlier
+prior used, may be the real one and degree its stand-in.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
