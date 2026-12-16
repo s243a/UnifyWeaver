@@ -3329,6 +3329,69 @@ the readout that matches it: the current into a folder's items is the
 thing being predicted. On that model voltage is not an alternative
 reading of the same answer, and the numbers agree.
 
+## Flattened input and a nonlinear leak: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**The idea (John's).** More leakage at higher voltage fits the fat
+tail. A plain resistor already leaks in proportion to voltage, so this
+means a leak that grows faster than that. It takes a larger share from
+the folders the student is surest of, so the weaker scores further out
+count for more. The misses at long lists are folders the student
+ranked low, not ones it ranked confidently wrong.
+
+**Baseline.** The default: the best uniform-leak network of each
+student (settings from the degree-leak run), read as collected current
+times n^0.25. Three fresh-split students, five seeds.
+
+**Test 1, a proxy: flatten the input.** Replace the student's scores q
+by q^p_in, renormalized, for p_in in 1, 0.75, 0.5, 0.35, 0.25, then
+the usual uniform-leak solve and the same readout. Because flattening
+changes how much there is to spread, the leak is searched with it
+(0.3, 1, 3, 10, 30); the edge exponent stays at the default's. Chosen
+on held-out hit@50.
+
+**Test 2, the nonlinear leak.** Each folder's leak current is
+
+    I_f = λ · V_f · (V_f / V0)^(p-1)
+
+so above the reference voltage V0 a folder leaks more than a resistor
+would, and below it less. With one unit injected and a linear leak the
+voltages are of order 1/λ, so V0 is set as c/λ, with c the score level
+at which the two leaks are equal.
+
+- p in 1.25, 1.5, 2; c in 0.01, 0.1, 1; λ in 1, 3, 10; the default's
+  edge exponent. Chosen on held-out hit@50.
+- Solved by Newton's method on `L V + I(V) = q`. Each Newton step is a
+  linear system on the tree with a different diagonal for every item,
+  solved exactly by one pass up and one pass down the tree for all
+  items at once. Up to 40 steps, stopped when the largest residual is
+  below 1e-9 of the injected current.
+- **Checks reported:** at p = 1 the solver must reproduce the sparse
+  linear solve; and for every setting, the number of steps taken and
+  the largest residual left, with any setting that did not converge
+  named and excluded from selection.
+- Two readouts, each times n^0.25: voltage, and collected current
+  `I_f`. With a nonlinear leak these rank differently (current is
+  V^p), so both are scored and the better on held-out is reported,
+  with the other beside it.
+
+**Measures.** Test hit@10, 50 and 120, the reliable 90% list, and
+paired differences against the default.
+
+**What would support the idea, fixed in advance.** A gain that shows
+at hit@120 and on the reliable list, with hit@10 flat or slightly
+down: that is the signature of a fatter tail. A gain at hit@10 only
+would be something else. No gain on the list from either test means
+clipping the peaks does not reach the items in the tail.
+
+**Stated in advance.** Three earlier attempts on the tail (a uniform
+floor, a background node, a second long-range leak) moved the misses
+at 120 by 0.1 to 0.3 points. The linear re-rankers cannot reorder two
+folders that the same item scores, beyond what the tree does; a
+nonlinear one can. So this is a different kind of change, but the
+prior from those results is that the tail is hard to move.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
