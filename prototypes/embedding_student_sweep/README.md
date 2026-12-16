@@ -2258,6 +2258,72 @@ help by itself, whatever it does to the exponent. A gain from the
 prior is therefore not, alone, evidence for the lead; the shift in the
 best α is.
 
+## Degree exponent, third check: counted per path: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**The idea (John's).** The second check counted per folder. But the
+data arrives per path: a correction moves weight along a route, and a
+folder with n neighbours joins n(n-1)/2 pairs of them, so it lies on
+about n² two-hop paths. More edges means more chance of being crossed.
+In network terms, parallel paths add conductance: with unit edges the
+total conductance through a folder, summed over its neighbour pairs,
+grows as about n², and holding that total fixed needs a per-edge
+conductance of about n^-2. Statistics taken per folder have to be
+corrected for this.
+
+**What is measured**, on the reserve students and their 2,128 unseen
+fit items (five seeds):
+
+1. **Routes.** For each item, the route on the tree from the student's
+   top folder to the true folder (none if they are the same). Every
+   folder strictly between the two is "passed through". A second
+   version weights the routes from each of the student's top 10
+   folders by their renormalized scores.
+2. **Per folder of degree n** (n ≥ 2, log-spaced bins):
+   - the raw pass-through rate per folder, and its slope d against
+     ln n;
+   - the rate divided by n(n-1)/2, the neighbour pairs it joins;
+   - the rate divided by the number of all tree routes between two
+     folders that pass through it (from the sizes of the pieces the
+     tree falls into when the folder is removed);
+   - the rate against a shuffled baseline, in which each item's top
+     folder is paired with another item's true folder. This says
+     whether busy folders are crossed more or less than the layout
+     alone would give.
+3. **Conductance through a folder.** The series conductance
+   c_i c_j / (c_i + c_j) summed over the folder's neighbour pairs,
+   against n, for the degree form at α = 0, 1, 2 and 2.2 (no gloss
+   term, no leak). This part is arithmetic on the tree, not data: it
+   checks that unit edges give about n² and that α = 2 flattens it.
+
+Slopes are weighted least squares over bins with 95% intervals from
+1,000 bootstrap resamples of items.
+
+**How the result is to be read, fixed in advance.** The supply of
+conductance through a folder with unit edges grows as n². What matters
+is how the *demand* grows: d, the slope of the raw pass-through rate.
+
+- d near 2 (rate per neighbour pair flat): corrections cross busy
+  folders in proportion to the paths through them. Unit edges already
+  supply that, and the path count gives no reason for a penalty.
+- d near 0 (rate per neighbour pair falling as n^-2): a busy folder is
+  crossed no more often than a small one, although it offers n² times
+  the paths. Then the supply has to be cut by n^-2 per pair, which is
+  a per-edge exponent of about 2. **This is the outcome that would
+  explain the exponent by path counting.**
+- In general the per-edge exponent this argument gives is 2 - d.
+
+This reading differs from the one in the request, which took a flat
+per-path rate as support. The reason is above: a flat per-path rate
+means supply and demand already match.
+
+**What this cannot show.** Routes from the top folder are a stand-in
+for where weight has to move; the re-ranker moves all of the student's
+weight, not just the top folder's. And a match between 2 - d and the
+learned exponent would make the path-counting account consistent with
+the data, not prove the fit found its exponent for that reason.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
