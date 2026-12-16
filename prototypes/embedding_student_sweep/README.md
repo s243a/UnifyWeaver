@@ -2594,8 +2594,9 @@ replaces α.
   the more edge penalty is added the worse it gets. The two do trade
   off: the gain from γ is 4.3 points at α = 0 and 0.6 at α = 2 (KL
   only).
-- **A leak that shrinks with degree (γ = -1) is much worse**, by 1 to
-  8 points.
+- **A leak that shrinks with degree (γ = -1) is worse**, by 0.6 to
+  8 points; least where a steep edge penalty already protects busy
+  folders.
 - γ was searched in steps of 0.5, so "0.5" means between 0 and 1. The
   mean leak chosen is 1 throughout.
 
