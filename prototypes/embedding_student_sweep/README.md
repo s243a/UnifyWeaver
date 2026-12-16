@@ -4879,6 +4879,75 @@ counts at a fixed batch gives the largest tree. Building the 2M and 4M
 trees takes a minute or two each in Python before the timing starts;
 `--scale-nodes 100000 1000000` skips them.
 
+### The 16-bit check by hit@k: results on the CPU
+
+John's measure: what matters is the share of items whose true folder
+lands within the top k, not agreement with the 64-bit output.
+`check_precision.py` now prints that curve first, with the 64-bit row
+beside each variant and the difference in brackets, and the list size
+for 90% reliable recall. Lost hits are a secondary column; agreement
+of the top-k sets, logit errors and dtypes are in the JSON only. Same
+trained student, 512 real test items, 6,174 folders; one item is 0.2
+points. PyTorch shown; JAX is within one item everywhere.
+
+**The full pipeline** (`filed`: student, softmax, default re-ranker):
+
+| Precision | hit@1 | hit@5 | hit@10 | hit@20 | hit@50 | hit@120 | List for 90% reliable | Hits lost at 10 / 50 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| float64 | 35.7 | 70.5 | 80.5 | 86.3 | 92.0 | 95.7 | 65 | |
+| float32 | 35.7 | 70.5 | 80.5 | 86.3 | 92.0 | 95.7 | 65 | 0 / 0 |
+| fp16 storage, fp32 compute | 35.7 | 70.5 | 80.5 | 86.3 | 92.0 | 95.7 | 65 | 0 / 0 |
+| student 32-bit, re-ranker 16-bit | 35.7 | 70.5 | 80.5 | 86.3 | 92.0 | 95.7 | 64 | 0 / 0 |
+| student 16-bit, re-ranker 32-bit | 35.5 (-0.2) | 70.5 | 80.5 | 86.1 (-0.2) | 92.0 | 95.5 (-0.2) | 62 | 0 / 0 |
+| float16 throughout | 35.5 (-0.2) | 70.5 | 80.5 | 86.1 (-0.2) | 92.0 | 95.5 (-0.2) | 62 | 0 / 0 |
+| bfloat16 | 33.8 (-2.0) | 70.7 (+0.2) | 79.9 (-0.6) | 86.7 (+0.4) | 92.2 (+0.2) | 95.5 (-0.2) | 53 | 7 / 0 |
+
+**The student alone** (`student_logits`):
+
+| Precision | hit@1 | hit@5 | hit@10 | hit@20 | hit@50 | hit@120 | List for 90% reliable |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| float64 | 38.3 | 71.7 | 80.3 | 85.7 | 90.8 | 93.8 | 73 |
+| float32 | 38.3 | 71.7 | 80.3 | 85.7 | 90.8 | 93.8 | 73 |
+| fp16 storage, fp32 compute | 38.3 | 71.7 | 80.3 | 85.7 | 90.8 | 93.8 | 73 |
+| float16 | 38.7 (+0.4) | 71.5 (-0.2) | 80.1 (-0.2) | 85.9 (+0.2) | 90.6 (-0.2) | 93.8 | 76 |
+| bfloat16 | 40.4 (+2.1) | 71.9 (+0.2) | 79.5 (-0.8) | 85.9 (+0.2) | 90.4 (-0.4) | 93.6 (-0.2) | 91 |
+
+**The combined softmax on exact scores** (`rerank_combined`):
+
+| Precision | hit@1 | hit@5 | hit@10 | hit@20 | hit@50 | hit@120 | List for 90% reliable |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| float64 | 38.5 | 71.9 | 80.7 | 87.1 | 91.4 | 94.9 | 54 |
+| float32, and fp16 storage with fp32 compute | 38.5 | 71.9 | 80.7 | 87.1 | 91.4 | 94.9 | 54 |
+| float16 | 38.3 (-0.2) | 71.9 | 80.7 | 86.9 (-0.2) | 91.6 (+0.2) | 94.9 | 55 |
+| bfloat16 | 38.3 (-0.2) | 71.7 (-0.2) | 80.5 (-0.2) | 86.5 (-0.6) | 91.6 (+0.2) | 94.9 | 56 |
+
+- **32-bit, and 16-bit storage with 32-bit sums, give the 64-bit
+  curve exactly**, at every k, for every rule.
+- **Half precision in the re-ranker alone moves nothing** in the
+  pipeline's curve; the reliable list goes from 65 to 64.
+- **Half precision throughout moves the curve by at most one item at
+  any k** (0.2 points of 512), in both directions, for the pipeline
+  and for each part. No NaN anywhere.
+- **bfloat16 moves hit@1 by two points** and hit@10 by 0.6 to 0.8. It
+  is the only variant with a visible cost.
+- **The reliable-list size is noisier than the curve.** It is the
+  first k whose lower bound clears 90%, so one item crossing a
+  threshold moves it by several folders (65 → 62 for the pipeline in
+  16-bit, with hit@50 unchanged; 73 → 76 for the student alone).
+  Read it with the hit@k columns, not by itself.
+- **One item is 0.2 points here**, so differences of 0.2 are a single
+  item changing and cannot be told from none. The full test split
+  (2,129 items, five seeds) would resolve 0.05.
+
+**Reading.** On the measure that matters, fp16 costs nothing that 512
+items can detect, for the re-ranker, the student or both. The choice
+between the fp16 forms can then be made on memory, which is what the
+card has to measure. bfloat16 is out.
+
+The commands for the PC are unchanged (the three in the section
+above); at the commit that adds this section or later they print the
+curve first.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"

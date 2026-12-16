@@ -25,6 +25,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
+HIT_AT = (1, 5, 10, 20, 50, 120)
 PRECISIONS = ("float32", "float16", "fp16 storage, fp32 compute", "mixed 16/32", "mixed 32/16", "bfloat16")
 
 
@@ -158,6 +159,23 @@ def main():
 
     rules = ("student_logits", "filed", "rerank_default", "rerank_default_lowered", "hop_score",
              "rerank_combined")
+    boot = np.random.default_rng(0).integers(0, a.items, (1000, a.items))
+
+    def true_rank(z):
+        """Rank of each item's true folder; ties go to the lower folder index."""
+        own = z[np.arange(len(target)), target][:, None]
+        ahead = (z > own) | ((z == own) & (np.arange(z.shape[1])[None, :] < target[:, None]))
+        return 1 + ahead.sum(1)
+
+    def curve(z):
+        """hit@k for the headline, and the smallest list whose lower 95% bound on recall is 90%."""
+        rank = true_rank(z)
+        hits = {str(k): float((rank <= k).mean()) for k in HIT_AT}
+        within = np.minimum(rank, 513)[:, None] <= np.arange(1, 513)
+        low = np.percentile(np.stack([within[ix].mean(0) for ix in boot]), 2.5, axis=0)
+        ok = np.flatnonzero(low >= 0.9)
+        return hits, (int(ok[0] + 1) if len(ok) else None)
+
     top = lambda z, k: np.argsort(-z, 1, kind="stable")[:, :k]
     hit10 = lambda z: float((top(z, 10) == target[:, None]).any(1).mean())
     rows = []
@@ -166,6 +184,9 @@ def main():
         for rule in rules:
             ref = reference[rule]
             ref_top = top(ref, 50)
+            ref_hits, ref_list = curve(ref)
+            rows.append(dict(backend=backend, rule=rule, precision="float64", hit_at=ref_hits,
+                             reliable_n90=ref_list, usable=True))
             for precision in PRECISIONS:
                 if precision == "bfloat16" and backend == "jax":
                     continue
@@ -183,6 +204,8 @@ def main():
                     if backend == "torch" and a.torch_device == "cuda":
                         row["peak_gpu_mb"] = torch.cuda.max_memory_allocated() / 2 ** 20
                     z = host(out)
+                    row["hit_at"], row["reliable_n90"] = curve(np.where(np.isnan(z), -np.inf, z))
+                    row["hit_at_minus_64_bit"] = {k: row["hit_at"][k] - ref_hits[k] for k in ref_hits}
                     want = {"float32": "float32", "float16": "float16", "bfloat16": "bfloat16",
                             "fp16 storage, fp32 compute": "float32",
                             "mixed 16/32": "float16" if rule == "student_logits" else "float32",
@@ -218,21 +241,29 @@ def main():
 
     print(f"{n} folders, {a.items} items, {'trained checkpoint, real data' if a.ckpt else 'random problem'}; "
           f"PyTorch on {a.torch_device}\n")
-    print("| Backend | Rule | Precision | Result dtype | Max error | In true top 50 | Top-1 same | "
-          "Top-10 set same | Top-50 set same | hit@10 (64-bit) | NaN | -inf (64-bit) | "
-          "Hits lost @10 / @50 (gained) | No hit lost |")
-    print("| --- |" + " --- |" * 13)
+    # ---- headline: where the true folder lands, per precision ----
+    print("| Backend | Rule | Precision | " + " | ".join(f"hit@{k}" for k in HIT_AT)
+          + " | List for 90% reliable | Hits lost @10 / @50 (gained) | NaN |")
+    print("| --- |" + " --- |" * (len(HIT_AT) + 5))
     for r in rows:
         if "error" in r:
-            print(f"| {r['backend']} | {r['rule']} | {r['precision']} | not run: {r['error']} |" + " |" * 9)
+            print(f"| {r['backend']} | {r['rule']} | {r['precision']} | not run: {r['error']} |"
+                  + " |" * (len(HIT_AT) + 2))
             continue
-        print(f"| {r['backend']} | {r['rule']} | {r['precision']} | {r['dtype']}"
-              f"{'' if r['dtype_as_asked'] else ' (NOT AS ASKED)'} | {r['max_abs_error']:.1e} | "
-              f"{r['max_abs_error_in_true_top50']:.1e} | {100 * r['top1_same']:.1f}% | "
-              f"{100 * r['top10_set_same']:.1f}% | {100 * r['top50_set_same']:.1f}% | "
-              f"{100 * r['hit10']:.1f} ({100 * r['hit10_reference']:.1f}) | {r['nan']} | "
-              f"{r['minus_inf']} ({r['minus_inf_in_reference']}) | {r['lost_hit10']} / {r['lost_hit50']} "
-              f"({r['gained_hit10']} / {r['gained_hit50']}) | {'yes' if r['usable'] else 'NO'} |")
+        if r["precision"] == "float64":
+            cells = [f"{100 * r['hit_at'][str(k)]:.1f}" for k in HIT_AT]
+            extra = "| |"
+        else:
+            cells = [f"{100 * r['hit_at'][str(k)]:.1f} ({100 * r['hit_at_minus_64_bit'][str(k)]:+.1f})"
+                     for k in HIT_AT]
+            extra = (f"{r['lost_hit10']} / {r['lost_hit50']} ({r['gained_hit10']} / {r['gained_hit50']}) | "
+                     f"{r['nan']} |")
+        print(f"| {r['backend']} | {r['rule']} | {r['precision']} | " + " | ".join(cells)
+              + f" | {r['reliable_n90']} | " + extra)
+    print("\nIn brackets: the difference from the 64-bit row, in points. Agreement of the top-k sets with "
+          "64-bit, logit errors,\nminus infinities and dtypes are in the JSON (--out), not in this table.")
+    wrong = [r for r in rows if r.get("dtype_as_asked") is False]
+    print("dtype as asked in every case" if not wrong else f"DTYPE NOT AS ASKED in {len(wrong)} cases")
     if a.out:
         json.dump(dict(folders=n, items=a.items, real=bool(a.ckpt), torch_device=a.torch_device, rows=rows),
                   open(a.out, "w"), indent=1)
