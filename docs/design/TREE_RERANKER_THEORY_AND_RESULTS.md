@@ -126,7 +126,7 @@ network, the per-hop factor falls with the degree term at a slope of
 **-2.04** (the conductance alone gives -2.18; the leak takes a little
 back).
 
-### Why 2? Two proposed explanations do not hold
+### Why 2? Three proposed explanations, one partly right
 
 The idea was two factors of `1/n`: *splitting* (a parent's weight is
 shared among its `n` children) and *specificity* (the more children a
@@ -185,6 +185,38 @@ not a law with a value of 2. It only has to be large enough to close
 the edges at hubs. Whether the fit is flat above about 2 has not been
 measured, and this last table was run after seeing the result above,
 so it is a lead, not a finding.
+
+**A third reason, counting per path, holds in part.** John's point
+against the second check: its statistics are per folder, but a
+correction travels along a route, and a folder with `n` neighbours
+joins `n(n-1)/2` pairs of them. Parallel paths add conductance, so
+with unit edges the total conductance through a folder grows as about
+`n²`, and holding it fixed needs about `n^-2` per edge.
+
+Measured on the same unseen items, as routes on the tree from the
+student's top folder to the true folder:
+
+| Slope against ln n | Value |
+| --- | --- |
+| Neighbour pairs joined by a folder (supply, unit edges) | +2.28 |
+| How often a folder is crossed (demand) | +1.41 [+1.38, +1.44] |
+| Crossings per neighbour pair | -0.72 |
+| Through-conductance with the degree form at α = 1 / 2 / 2.2 | +1.66 / +0.98 / +0.84 |
+
+- Busy folders *are* crossed far more often: ten times the neighbours,
+  about 25 times the crossings. Per-folder statistics hide that.
+- But the paths through them grow faster still. The supply outruns the
+  demand by a factor of about `n^0.7` to `n^0.9`, and that excess is
+  what a penalty should remove.
+- By the rule fixed before the run (exponent = 2 minus the crossing
+  slope) this gives a penalty of about 0.6. Allowing for the way the
+  degree form spreads its penalty over both ends of an edge (each unit
+  of α lowers the through-conductance slope by 0.65, not 1), matching
+  supply to demand takes α of about 1.3. That refinement was made
+  after seeing the numbers.
+- Either way, path counting explains a penalty in the right direction
+  and up to about two thirds of the learned 2.0 to 2.2. It does not
+  give 2.
 
 ### Two ranges, and a division of labour
 
@@ -324,13 +356,12 @@ well below 0.03 moves the misses at 120 and 2,048 by at most 0.1 point.
 
 ## Open questions
 
-1. **Why the degree exponent is about 2.** Two explanations are ruled
-   out: splitting times specificity, and oversampling of busy folders.
-   The lead is that the penalty protects busy folders from being
-   drained. Two tests would settle it: fit the network with α fixed at
-   several values to see whether recall is flat above about 2, and
-   give the network a per-folder prior so that it need not use the
-   edges for this.
+1. **Why the degree exponent is about 2.** Specificity and per-folder
+   oversampling are ruled out. Path counting explains a penalty of
+   about 0.6 to 1.3 of the learned 2.0 to 2.2. Protection of busy
+   folders (they are right more often than their weight says) may
+   supply the rest. The fixed-exponent sweep and the per-folder prior
+   below in the results test that.
 2. **Where the fat tail comes from.** The log-logistic shape fits and
    is unexplained. A uniform floor, a background node, a second leak
    and a longer second leak each failed to shorten it.

@@ -2324,6 +2324,89 @@ weight, not just the top folder's. And a match between 2 - d and the
 learned exponent would make the path-counting account consistent with
 the data, not prove the fit found its exponent for that reason.
 
+### Degree exponent, third check: results
+
+`degree_path_check.py`, same students and fit items; numbers in
+`results_degree_path.json`.
+
+**Busy folders are crossed far more often, as John said, but less than
+in proportion to the paths through them.**
+
+| Degree n (mean in bin) | 2.3 | 4.7 | 8.6 | 16.7 | 30.2 | 56.0 | 123.3 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Folders in bin | 1,438 | 407 | 144 | 56 | 12 | 2 | 3 |
+| Neighbour pairs, mean | 2 | 9 | 34 | 136 | 460 | 1,548 | 8,073 |
+| KL only: crossings per folder per 1,000 items | 0.20 | 1.22 | 3.64 | 8.09 | 16.4 | 35.4 | 62.2 |
+| KL only: the same with shuffled targets | 0.52 | 6.26 | 11.8 | 43.2 | 71.5 | 117 | 183 |
+| margin only: crossings per folder per 1,000 items | 0.21 | 1.62 | 3.75 | 10.6 | 19.3 | 36.7 | 56.5 |
+
+Slopes against ln n, routes from the top folder (the top-10 weighted
+version agrees to within 0.02):
+
+| Student | d: raw rate per folder | Per neighbour pair | Per tree route through the folder | Against shuffled targets |
+| --- | --- | --- | --- | --- |
+| KL only | +1.42 [+1.39, +1.44] | -0.71 [-0.74, -0.69] | +0.06 [+0.04, +0.08] | -0.02 [-0.04, +0.01] |
+| margin at 10 only | +1.40 [+1.38, +1.42] | -0.73 [-0.75, -0.71] | +0.03 [+0.01, +0.05] | -0.02 [-0.04, +0.00] |
+| KL + margin at 10 | +1.41 [+1.38, +1.43] | -0.73 [-0.75, -0.70] | +0.02 [-0.01, +0.04] | -0.04 [-0.06, -0.02] |
+
+- **d is +1.4**, between the two outcomes named in the plan (0 and 2).
+  A folder with ten times the neighbours is crossed about 25 times as
+  often. Per-folder statistics do hide this, which is what the second
+  check missed.
+- **The paths through a folder grow faster than the crossings.**
+  Neighbour pairs grow as n^2.28 on this tree, crossings as n^1.41, so
+  per pair the rate falls as about n^-0.72 to n^-0.87 (the first is
+  the fitted slope, the second the difference of the two slopes).
+- **Crossings follow the tree's own route count almost exactly**
+  (slope +0.02 to +0.06 per tree route) and have the same shape as the
+  shuffled baseline. Real corrections cross each folder about a third
+  as often as shuffled ones, because they are shorter, but the
+  dependence on degree is the same. So how often a folder is crossed
+  is a property of where it sits in the tree, not of what the student
+  gets wrong.
+
+**By the rule fixed in the plan**, the per-edge exponent that path
+counting gives is 2 - d, about **0.6**: a penalty, in the direction
+John argued, but not 2.
+
+**Conductance through a folder** (arithmetic on the tree): the series
+conductance summed over a folder's neighbour pairs, slope against
+ln n.
+
+| α | 0 (unit edges) | 1 | 2 | 2.2 |
+| --- | --- | --- | --- | --- |
+| Slope of the total through-conductance | +2.28 | +1.66 | +0.98 | +0.84 |
+| Crossings, for comparison | +1.41 | | | |
+
+- With unit edges the conductance through a folder does grow as about
+  n², as the framing says (+2.28).
+- The degree form at α = 2 does **not** make it flat (+0.98). Each
+  unit of α lowers the slope by about 0.65, not 1, because an edge's
+  term uses both ends' degrees and a small folder next to a busy one
+  is penalized too. (The same effect was seen earlier: fitted against
+  one end's degree, the learned network's slope is about -0.95.)
+
+**A refinement made after seeing these numbers, so a lead and not a
+planned result.** Matching supply to demand means bringing the
+through-conductance slope from +2.28 down to the crossings' +1.41.
+At 0.65 per unit of α that takes α of about 1.3. So path counting
+accounts for a penalty of roughly 1.3 in the units the network is
+fitted in, against the 2.0 to 2.2 it learns: about two thirds of it.
+The rest is not explained by this.
+
+**Where the three checks leave the exponent.**
+
+| Proposed reason | Predicts | Measured | Verdict |
+| --- | --- | --- | --- |
+| Busy parents are less specific | share to children falls as n^-1 | rises as n^+0.6 | ruled out |
+| Per folder, busy folders collect too much weight | weight rises as n^+1 | flat; they are under-weighted | ruled out per folder |
+| Per path, busy folders offer n² routes | crossings flat in n | crossings rise as n^+1.4 | holds in part: explains α of about 0.6 (as planned) to 1.3 (refined), not 2 |
+
+**What this cannot show**, as planned: routes from the top folder
+stand in for where weight has to move, the leak is left out of the
+conductance arithmetic, and agreement would not prove the fit found
+its exponent for this reason.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
