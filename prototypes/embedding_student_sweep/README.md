@@ -4395,9 +4395,8 @@ python prototypes/embedding_student_sweep/prolog/check_sweeps.py \
 ```
 
 Whether the lowered solve is also faster on a GPU is worth reading
-off that run; on a GPU the cost is the number of scatters per level,
-and the lowered form does three per level where the hand-written does
-two for each of two arrays.
+off that run. Both forms do three scatters per level in total; the
+lowered one does the diagonal's on a single vector and not per item.
 
 ## What was run
 
