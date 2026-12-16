@@ -5004,6 +5004,96 @@ float32 itself drifts from float64 by more than a point at hit@10,
 that is reported as the finding and the mixed form is judged against
 float32.
 
+### Training in reduced precision: results on the CPU
+
+`prolog/check_training_precision.py`; 10 epochs (660 steps of 256),
+6,174 folders, 512 test items, CPU. Numbers in
+`results_prolog_training_precision_cpu.json`. This is a short run to
+check the code, about a tenth of the sweeps' training; one item is 0.2
+points.
+
+**A bug found on the way.** The spec's stand-in for minus infinity in
+the margin loss, -1e300, does not fit below 64-bit. PyTorch refused
+it; JAX would have turned it into a real infinity without saying so.
+The runtime now keeps the mask value finite in the array's own
+precision. So before this fix the lowered margin loss could not be
+trained in 32-bit in PyTorch at all. `check_arrays.py` still passes
+with the change.
+
+**After training**, scored in 64-bit from the trained weights; in
+brackets the difference from the 64-bit run of the same backend:
+
+| Backend | Trained in | hit@1 | hit@5 | hit@10 | hit@20 | hit@50 | hit@120 | List for 90% reliable | Final loss | Steps skipped |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| | before training | 36.3 | 60.9 | 69.1 | 75.2 | 83.0 | 88.7 | 233 | 4.130 | |
+| JAX | float64 | 45.3 | 72.5 | 79.3 | 85.2 | 89.1 | 93.4 | 89 | 2.304 | 0 |
+| JAX | float32 | 44.1 (-1.2) | 72.3 (-0.2) | 80.1 (+0.8) | 85.4 (+0.2) | 89.6 (+0.6) | 93.4 | 86 | 2.309 | 0 |
+| JAX | mixed fp16 | 43.9 (-1.4) | 73.0 (+0.6) | 80.1 (+0.8) | 85.4 (+0.2) | 89.1 | 93.4 | 90 | 2.323 | 0 |
+| PyTorch | float64 | 45.3 | 72.5 | 79.3 | 85.2 | 89.1 | 93.4 | 89 | 2.304 | 0 |
+| PyTorch | float32 | 43.9 (-1.4) | 72.5 | 79.9 (+0.6) | 85.2 | 89.1 | 93.4 | 87 | 2.301 | 0 |
+| PyTorch | mixed fp16 | 43.9 (-1.4) | 72.5 | 80.3 (+1.0) | 85.0 (-0.2) | 89.5 (+0.4) | 93.2 (-0.2) | 91 | 2.298 | 0 |
+| PyTorch | float64, another seed (init and batch order) | 44.9 (-0.4) | 74.2 (+1.7) | 80.7 (+1.4) | 84.8 (-0.4) | 90.2 (+1.1) | 93.4 | 101 | 2.120 | 0 |
+
+Dtypes actually used, read from the tensors: float64 / float64 /
+float64, float32 / float32 / float32, and for the mixed form float32
+master weights, float16 student logits, float32 loss.
+
+- **Training works in all three**: no non-finite loss, no step
+  skipped. The mixed form's loss scale grew from 1,024 to 8,192 over
+  the run and never had to back off.
+- **JAX and PyTorch give the same 64-bit result** to every digit shown.
+- **32-bit training does not retrace 64-bit training.** After 660
+  steps the curves differ by up to 1.4 points (seven items at hit@1),
+  in both directions. That is not a loss of quality: the final losses
+  agree to 0.005, and the differences have both signs. Training
+  amplifies rounding; two runs that differ in the last bit end at
+  different, equally good, weights.
+- **Mixed fp16 is inside that same spread**: at most 1.4 points from
+  64-bit, against 1.2 to 1.4 for 32-bit. By the rule fixed in advance
+  it is fine.
+- **A second seed moves the 64-bit curve by as much** (up to 1.7
+  points, reliable list 89 against 101). So the precision differences
+  here are no larger than the difference between two ordinary runs,
+  and cannot be told from it with one seed. Deciding whether mixed
+  fp16 costs anything after full training needs several seeds per
+  variant, on the card.
+
+**Not shown by this run.** Memory (not measurable on the CPU), a full
+100-epoch training, and all-16-bit weights, which were not tried
+because the optimizer's small updates would be lost in 16-bit master
+weights.
+
+**For the PC**, at the commit that adds this section or later, from the
+repository root. All three need the fixture; none needs a checkpoint.
+
+```bash
+# 1. short run, to confirm the card agrees with the CPU table above (a few minutes)
+python prototypes/embedding_student_sweep/prolog/check_training_precision.py \
+    --data /tmp/fixture.npz --epochs 10 --backends torch --torch-device cuda \
+    --out training_gpu_short.json
+
+# 2. full training as in the sweeps, three seeds, each variant
+for seed in 1 2 3; do
+  python prototypes/embedding_student_sweep/prolog/check_training_precision.py \
+      --data /tmp/fixture.npz --epochs 100 --seed $seed --backends torch --torch-device cuda \
+      --out training_gpu_full_s$seed.json
+done
+
+# 3. the largest batch that trains, per variant, with peak memory per step
+python prototypes/embedding_student_sweep/prolog/check_training_precision.py \
+    --data /tmp/fixture.npz --largest-batch --backends torch --torch-device cuda \
+    --out training_gpu_batch.json
+```
+
+Runs 1 and 2 print the hit@k table above and record the peak memory
+per step (`peak_gpu_mb`) and the time per step in the JSON. Run 3
+tries batches of 256 up to 16,384 and stops each variant at the first
+that fails. Add `jax` to `--backends` where JAX has the GPU. What to
+read: whether the three seeds' spread within a variant covers the
+differences between variants, and whether the mixed form's peak memory
+is in fact lower, since its loss and softmaxes stay in 32-bit and are
+items × folders too.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"

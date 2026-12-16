@@ -40,6 +40,7 @@
     "folder"
    ],
    "training_loss": [],
+   "training_loss_from_logits": [],
    "margin_loss": [],
    "cross_entropy_loss": [],
    "rerank_default": [
@@ -410,5 +411,5 @@
    "passed": true
   }
  ],
- "spec_hash": "f13919dfca92da955fdb453ec6eb8c23ed772ecdd21dc5a7f29500c5ee3b462e"
+ "spec_hash": "4e419d34f4c1526b7dcbf42b712311a8d6e44582a8de75a9c896e63b2b98cf7d"
 }

@@ -183,9 +183,14 @@ class Context:
 
     def mask_out(self, a, i, value):
         i = self._idx(i) if not hasattr(i, "shape") or isinstance(i, np.ndarray) else i
+        # the spec's stand-in for minus infinity (-1e300) does not fit below 64-bit:
+        # keep it finite in the array's own precision
+        finfo = self.xp.finfo(a.dtype) if self.backend == "jax" else self.torch.finfo(a.dtype)
+        value = min(max(float(value), float(finfo.min)), float(finfo.max))
         if self.backend == "jax":
-            return self.xp.where(self.xp.arange(a.shape[-1])[None, :] == i[:, None], value, a)
-        return a.scatter(1, i[:, None], float(value))
+            return self.xp.where(self.xp.arange(a.shape[-1])[None, :] == i[:, None],
+                                 self.xp.asarray(value, a.dtype), a)
+        return a.scatter(1, i[:, None], value)
 
     def gather(self, a, name):
         return a[..., self.index[name]["positions"]]

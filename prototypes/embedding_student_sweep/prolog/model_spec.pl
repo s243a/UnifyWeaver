@@ -49,6 +49,7 @@ train(training_loss).            % the rule to minimize
 % batch axis; it has no data predicate.
 signature(student_logits,     [[item, dim], [folder, dim]]).
 signature(training_loss,      [[item, dim], [folder, dim], [item, folder], [item]]).
+signature(training_loss_from_logits, [[item, folder], [item, dim], [item, folder], [item]]).
 signature(margin_loss,        [[item, folder], [item]]).
 signature(cross_entropy_loss, [[item, folder], [item]]).
 signature(rerank_default,     [[item, folder]]).
@@ -165,13 +166,18 @@ l2(W, P) :-
     reduce(sum, Sq, P).
 
 % The training loss of the sweeps: KL + margin, plus lambda times the key penalty.
-training_loss(Q, Title, Hops, Target, Loss) :-
+% Split at the logits, so that the student can run at one precision and
+% the loss at another.
+training_loss_from_logits(Z, Q, Hops, Target, Loss) :-
     setting(kl_weight, Wk), setting(margin_weight, Wm), setting(key_weight, Lam),
-    student_logits(Q, Title, Z),
     kl_loss(Z, Hops, Kl),
     margin_loss(Z, Target, Mg),
     key_penalty(Q, Pen),
     ew(Loss, Wk * Kl + Wm * Mg + Lam * Pen).
+
+training_loss(Q, Title, Hops, Target, Loss) :-
+    student_logits(Q, Title, Z),
+    training_loss_from_logits(Z, Q, Hops, Target, Loss).
 
 % --- Standardization --------------------------------------------------------
 % The mean and standard deviation over every entry of [items, folders].
