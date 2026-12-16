@@ -2967,6 +2967,85 @@ count is a full-strength pull, so it may overshoot in the same way the
 degree prior did at γ = 0.5 and above. If the γ-free prior arm chooses
 well below 1, that is what happened.
 
+### A leak from item counts: results
+
+`item_count_leak.py`, fresh split, five seeds per student; numbers in
+`results_item_count_leak.json`. The first attempt ran out of memory
+(it held every arm's scores at once); the script now scores one arm
+at a time and the run below is complete.
+
+Differences are against "uniform leak, then degree prior", paired,
+with 95% intervals.
+
+| Student | Arm | Setting | Held-out hit@50 | Test hit@10 / 50 / 120 | Reliable 90% list | Minus degree-prior arm: @10 | @50 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | uniform leak | | 86.48 | 70.1 / 86.9 / 92.6 | 92 | -1.4 [-2.2, -0.7] | -1.1 [-1.5, -0.6] |
+| KL only | uniform leak, then degree prior | n^0.25 | 87.42 | 71.6 / 87.9 / 93.2 | 83 | | |
+| KL only | degree leak | | 88.36 | 72.3 / 88.7 / 93.8 | 73 | +0.7 [-0.0, +1.5] | +0.8 [+0.2, +1.3] |
+| KL only | **item-count leak, unit edges** | scale 10 | 87.48 | 72.5 / 87.8 / 93.3 | 81 | +0.9 [+0.3, +1.6] | -0.1 [-0.6, +0.4] |
+| KL only | uniform leak, then item-count prior, exponent 1 | | 80.57 | 58.6 / 80.5 / 88.4 | 177 | -13.0 [-14.5, -11.6] | -7.5 [-8.7, -6.3] |
+| KL only | uniform leak, then item-count prior, exponent free | 0.25 | 87.21 | 71.8 / 87.7 / 93.0 | 86 | +0.2 [-0.4, +0.7] | -0.2 [-0.6, +0.2] |
+| margin only | uniform leak | | 92.45 | 82.6 / 92.9 / 95.5 | 34 | -1.1 [-1.6, -0.6] | -0.2 [-0.5, +0.1] |
+| margin only | uniform leak, then degree prior | n^0.25 | 92.91 | 83.8 / 93.1 / 96.0 | 31 | | |
+| margin only | degree leak | | 93.35 | 83.3 / 93.3 / 96.4 | 31 | -0.5 [-1.1, +0.1] | +0.2 [-0.2, +0.6] |
+| margin only | **item-count leak, unit edges** | scale 10 | 92.28 | 83.3 / 92.4 / 95.3 | 36 | -0.4 [-0.9, +0.1] | -0.6 [-1.0, -0.3] |
+| margin only | item-count leak, edge exponent free | α 0.6, scale 10 | 92.40 | 83.8 / 92.6 / 95.4 | 34 | +0.0 [-0.4, +0.5] | -0.5 [-0.8, -0.2] |
+| margin only | uniform leak, then item-count prior, exponent 1 | | 86.92 | 69.3 / 86.6 / 91.8 | 107 | -14.5 [-15.9, -13.1] | -6.5 [-7.6, -5.6] |
+| margin only | uniform leak, then item-count prior, exponent free | 0.1 | 92.57 | 83.2 / 92.8 / 95.6 | 33 | -0.5 [-1.0, -0.1] | -0.3 [-0.5, +0.0] |
+| KL + margin | uniform leak | | 92.24 | 81.2 / 92.4 / 95.7 | 39 | -1.7 [-2.3, -1.1] | -0.6 [-1.0, -0.2] |
+| KL + margin | uniform leak, then degree prior | n^0.25 | 92.92 | 82.9 / 93.0 / 96.0 | 34 | | |
+| KL + margin | degree leak | | 93.14 | 82.2 / 93.2 / 96.1 | 34 | -0.7 [-1.1, -0.2] | +0.2 [-0.1, +0.5] |
+| KL + margin | **item-count leak, unit edges** | scale 10 | 92.28 | 82.7 / 92.4 / 95.5 | 39 | -0.2 [-0.7, +0.2] | -0.6 [-0.9, -0.2] |
+| KL + margin | item-count leak, edge exponent free | α 0.6, scale 10 | 92.47 | 82.8 / 92.5 / 95.4 | 39 | -0.1 [-0.6, +0.3] | -0.5 [-0.8, -0.2] |
+| KL + margin | uniform leak, then item-count prior, exponent 1 | | 86.57 | 69.7 / 86.9 / 91.8 | 107 | -13.2 [-14.6, -11.9] | -6.1 [-7.1, -5.2] |
+| KL + margin | uniform leak, then item-count prior, exponent free | 0.1 | 92.51 | 82.1 / 92.6 / 95.8 | 37 | -0.8 [-1.3, -0.3] | -0.4 [-0.8, -0.1] |
+
+(For KL only the free edge exponent chose 0, so that row is the
+unit-edges row.)
+
+**Called by the rule in the plan.**
+
+- **The structural leak is enough for the KL-only student, not for
+  the margin students.** KL only: reliable list 81 against 83 and
+  +0.9 [+0.3, +1.6] at hit@10. Margin students: level at hit@10
+  (-0.4 and -0.2, intervals span zero) but the reliable list is 36
+  against 31 and 39 against 34, and hit@50 is 0.6 behind with the
+  interval clear of zero. On those two it is no better than the plain
+  uniform leak on the list (34 and 39).
+- **Routes against landing: neither rule is met cleanly.** The
+  item-count leak does not beat the exponent-free prior arm by 10% on
+  the list (81 / 86, 36 / 33, 39 / 37). The two are close, with the
+  leak better at hit@10 and the prior a little better at 50 and 120.
+
+**The count works in the leak at full strength and fails in the
+readout at full strength.** Multiplying the scores by the item count
+loses 13 to 14.5 points of hit@10. With the exponent free the readout
+chooses 0.25, 0.1 and 0.1: the overshoot predicted in the plan. Yet
+the same count as a leak, with no exponent, is fine. The difference
+is the scale: at the chosen leak scale of 10 most of the current
+leaves at the folder it entered, so the count only tilts the result.
+The leak's scale is doing the job the exponent does in the readout.
+So "no fitted exponent" is true of the shape but not of the strength;
+one number is still chosen on held-out data either way.
+
+**What this adds.**
+
+- John's picture holds as a model: items as leaves give a leak
+  proportional to the item count, and that network, with unit edges
+  and one scale, beats the uniform leak at hit@10 on every student
+  (+2.4, +0.7, +1.5 points) and gives the best hit@10 of any single
+  solve on KL only (72.5).
+- It is not the best form on the margin students. There the degree
+  prior on the scores keeps a shorter list and 0.5 to 0.7 more at
+  hit@50 and 120.
+- Item count and degree are not interchangeable here: the count is
+  the better variable at the head of the list and degree at longer
+  lists. That bears on the question left open by the base-rate check
+  (which variable is the real one): neither alone.
+
+**Default for the margin students: unchanged.** Uniform leak followed
+by the degree prior.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
@@ -3146,7 +3225,10 @@ The degree-exponent checks are `degree_exponent_check.py`,
 `degree_oversampling_check.py` and `degree_path_check.py` (each with
 `--ckpt-dir` of the reserve students and `--reserve 2128`), then
 `exponent_and_prior.py` (one student per run with `--only-label`; it
-needs about 7 GB, so run one at a time) and `degree_leak.py`.
+needs about 7 GB, so run one at a time), `degree_leak.py`,
+`degree_prior_vs_leak.py`, `degree_base_rate.py` and
+`item_count_leak.py` (the last three take `--degree-leak
+results_degree_leak.json`).
 
 `two_leak.py` takes the same arguments as `background_node.py` and
 writes `results_two_leak.json`. `softmax_features.py` takes those

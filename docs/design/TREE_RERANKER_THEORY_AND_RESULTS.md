@@ -273,6 +273,17 @@ and the direction is right, but ranking wants about half of the
 correction that likelihood wants. The term should be called a learned
 adjustment, not a prior or a likelihood correction.
 
+**Items as leaves.** John's structural version: an item is a node with
+one edge that absorbs current, so a folder's leak is proportional to
+its item count, with no exponent and one scale. That network, with
+unit edges, beats the uniform leak at hit@10 on every student (+2.4,
++0.7, +1.5) and is the best single solve at hit@10 on the KL-only
+student. On the margin students it is behind the degree prior at
+hit@50 and on the reliable list (36 and 39 folders against 31 and 34).
+The count at full strength works in the leak but not in the readout
+(-13 points of hit@10 there), because the leak's scale damps it; the
+scale does the job the exponent does in the readout.
+
 The degree leak does not rebuild a penalty of 2 by another route: the
 effective per-hop slope of the best networks is -0.45 to -0.8, not -2.
 What it does is make busy folders better places for weight to land,
