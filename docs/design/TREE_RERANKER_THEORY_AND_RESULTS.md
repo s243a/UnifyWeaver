@@ -240,6 +240,26 @@ further runs on the fresh-split students:
 | margin only, uniform leak | 91.11 | 91.81 | 92.34 | 92.45 |
 | margin only, leak ∝ n^0.5 | 93.35 | 93.34 | 93.18 | 92.96 |
 
+**Routes and landing are separable (dot's check).** A degree leak
+changes both how far scores travel and where they land. Applying the
+same degree factor to the scores with no diffusion at all, or after a
+uniform-leak solve, tells them apart:
+
+| Reliable 90% list, folders | KL only | margin only | KL + margin |
+| --- | --- | --- | --- |
+| No re-ranker | 114 | 44 | 48 |
+| Degree prior only, no diffusion | 104 | 41 | 48 |
+| Uniform leak | 92 | 34 | 39 |
+| Uniform leak, then degree prior (n^0.25) | 83 | 31 | 34 |
+| Degree leak (n^0.5) | 73 | 31 | 34 |
+
+The prior alone does little: the routes are needed. Given the routes,
+a prior on where weight lands matches the degree leak on the margin
+students (and is 0.5 to 0.7 ahead at hit@10); only on the KL-only
+student does the degree leak keep an edge. So on the students that
+matter the degree leak is a prior written into the leak, not a change
+to the hops.
+
 The degree leak does not rebuild a penalty of 2 by another route: the
 effective per-hop slope of the best networks is -0.45 to -0.8, not -2.
 What it does is make busy folders better places for weight to land,
@@ -404,9 +424,11 @@ well below 0.03 moves the misses at 120 and 2,048 by at most 0.1 point.
 
 1. Train the student with the top-10 margin loss. It is worth about 12
    points of hit@10, far more than any re-ranker.
-2. Re-rank with either the combined softmax plus a folder prior, or a
-   single leaky solve whose leak grows as about the square root of the
-   degree. They are level; the second is far simpler.
+2. Re-rank with a leaky solve plus a mild pull toward busy folders:
+   a degree prior on the scores (about n^0.25), a leak that grows as
+   about n^0.5, or a folder prior in the combined softmax. These are
+   level on the margin students; the prior on the scores is the
+   simplest and leaves the routes alone.
 3. Fit anything that reads the student's scores on items the student
    did not train on.
 

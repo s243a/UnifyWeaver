@@ -2721,6 +2721,72 @@ list size, as dot asked:
 Anything between is reported as mixed. The margin-student default is
 not changed on the strength of the KL-only held-out result alone.
 
+### Degree leak against a degree prior: results
+
+`degree_prior_vs_leak.py`, fresh split, five seeds per student;
+numbers in `results_degree_prior_vs_leak.json`. Both prior arms chose
+γ = 0.25 for every student (held-out hit@50 falls quickly above 0.5).
+
+| Student | Arm | Held-out hit@50 | Test hit@10 / 50 / 120 | Reliable 90% list | Minus degree leak at hit@10 |
+| --- | --- | --- | --- | --- | --- |
+| KL only | none | 85.40 | 70.3 / 85.8 / 91.4 | 114 | -2.0 [-3.0, -0.9] |
+| KL only | prior only | 85.76 | 70.2 / 86.0 / 91.9 | 104 | -2.1 [-3.1, -1.3] |
+| KL only | uniform leak | 86.48 | 70.1 / 86.9 / 92.6 | 92 | -2.1 [-3.1, -1.2] |
+| KL only | uniform leak, then prior | 87.42 | 71.6 / 87.9 / 93.2 | 83 | -0.7 [-1.5, +0.0] |
+| KL only | degree leak | 88.36 | 72.3 / 88.7 / 93.8 | 73 | |
+| margin only | none | 91.05 | 83.1 / 91.7 / 94.5 | 44 | -0.1 [-0.9, +0.6] |
+| margin only | prior only | 91.24 | 83.5 / 91.8 / 94.8 | 41 | +0.2 [-0.5, +1.0] |
+| margin only | uniform leak | 92.45 | 82.6 / 92.9 / 95.5 | 34 | -0.6 [-1.3, +0.0] |
+| margin only | uniform leak, then prior | 92.91 | 83.8 / 93.1 / 96.0 | 31 | +0.5 [-0.1, +1.1] |
+| margin only | degree leak | 93.35 | 83.3 / 93.3 / 96.4 | 31 | |
+| KL + margin | none | 91.23 | 82.3 / 91.4 / 94.6 | 48 | +0.0 [-0.7, +0.8] |
+| KL + margin | prior only | 91.29 | 81.9 / 91.4 / 94.9 | 48 | -0.3 [-1.0, +0.4] |
+| KL + margin | uniform leak | 92.24 | 81.2 / 92.4 / 95.7 | 39 | -1.1 [-1.8, -0.4] |
+| KL + margin | uniform leak, then prior | 92.92 | 82.9 / 93.0 / 96.0 | 34 | +0.7 [+0.2, +1.1] |
+| KL + margin | degree leak | 93.14 | 82.2 / 93.2 / 96.1 | 34 | |
+
+**Called by the rule fixed in the plan** (hit@10 and the reliable
+list):
+
+- **The prior alone does not get most of the gain.** With no
+  diffusion it shortens the reliable list by 0 to 10 folders, where
+  the degree leak shortens it by 13 to 41. On KL only it recovers 1%
+  of the degree leak's hit@10 gain. Its list is 32 to 42% longer than
+  the degree leak's, far outside the 10% in the rule. Rewarding busy
+  folders is not enough without the routes.
+- **KL only: the network still wins.** Its reliable list is 73
+  folders against 83 for the uniform leak with a prior and 104 for
+  the prior alone, more than 10% shorter than both. At hit@10 it is
+  ahead of the uniform leak with a prior by 0.7 [-0.0, +1.5], and at
+  hit@50 by 0.8 [0.2, 1.3].
+- **Margin students: the gain is in the landing, as dot suspected.**
+  A uniform leak followed by the prior matches the degree leak on the
+  reliable list (31 and 31, 34 and 34) and is level or ahead at
+  hit@10 (+0.5 [-0.1, +1.1] and +0.7 [+0.2, +1.1]). The degree leak
+  keeps 0.2 to 0.4 points at hit@50 and 120, within or near the
+  intervals.
+
+**Reading.** Two separate things are needed, and they are separable:
+
+1. *Routes.* Some diffusion on the tree. Without it nothing here
+   moves the reliable list much.
+2. *Landing.* A mild pull toward busy folders, about n^0.25 applied
+   to the scores, or n^0.5 in the leak.
+
+For the margin-trained students, changing the routes by making the
+leak depend on degree adds nothing beyond the landing effect. For the
+KL-only student it adds a little (10 folders of reliable list). So
+the degree leak is not evidence that leakage supplies a missing
+degree exponent on the hops; on the students that matter it is a
+prior written into the leak.
+
+**Default for the margin students.** Unchanged in kind: a leaky solve
+is still the re-ranker. The uniform leak with a degree prior and the
+degree leak both improve on the plain uniform leak (reliable list 34
+→ 31 and 39 → 34; hit@10 +0.6 to +1.7). Which of the two to prefer is
+not decided by this run; the prior form is easier to reason about
+because it leaves the routes alone.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
