@@ -2562,6 +2562,107 @@ hops. The effective slope and the table over α and γ are there to tell
 the two apart: a prior effect helps at every α, a penalty effect
 replaces α.
 
+### A leak that grows with degree: results
+
+`degree_leak.py`, fresh split, five seeds per student; numbers in
+`results_degree_leak.json`.
+
+**Held-out hit@50, %, by α and γ** (best mean leak in each cell):
+
+| Student | α | γ = -1 | 0 | 0.5 | 1 | 1.5 | 2 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | 0 | 75.80 | 84.05 | **88.36** | 87.27 | 86.88 | 85.59 |
+| KL only | 0.6 | 78.07 | 85.54 | 87.97 | 87.21 | 86.69 | 85.64 |
+| KL only | 1.3 | 80.68 | 86.28 | 87.71 | 87.02 | 86.28 | 85.51 |
+| KL only | 2 | 84.87 | 86.48 | 87.05 | 86.51 | 86.04 | 85.14 |
+| margin only | 0 | 82.85 | 91.11 | **93.35** | 92.23 | 91.95 | 90.71 |
+| margin only | 0.6 | 84.53 | 91.81 | 93.34 | 92.59 | 92.30 | 91.64 |
+| margin only | 1.3 | 89.61 | 92.34 | 93.18 | 92.67 | 92.23 | 91.80 |
+| margin only | 2 | 91.42 | 92.45 | 92.96 | 92.58 | 92.09 | 91.85 |
+| KL + margin | 0 | 82.57 | 91.15 | 93.10 | 92.19 | 91.98 | 90.91 |
+| KL + margin | 0.6 | 84.91 | 91.87 | **93.14** | 92.27 | 91.98 | 91.29 |
+| KL + margin | 1.3 | 89.32 | 92.24 | 93.06 | 92.37 | 92.00 | 91.66 |
+| KL + margin | 2 | 91.66 | 92.24 | 92.79 | 92.18 | 91.74 | 91.53 |
+
+(α = 1 is in the result file; it lies between its neighbours.)
+
+- **γ = 0.5 is best in every row, for every student.** A leak that
+  grows as the square root of the degree beats the uniform leak at
+  every edge exponent, by 0.5 to 4.3 points of held-out hit@50.
+- **With it, the edge exponent falls to 0 to 0.6.** With a uniform
+  leak the best α is 1.3 to 2; with γ = 0.5 it is 0, 0 and 0.6, and
+  the more edge penalty is added the worse it gets. The two do trade
+  off: the gain from γ is 4.3 points at α = 0 and 0.6 at α = 2 (KL
+  only).
+- **A leak that shrinks with degree (γ = -1) is much worse**, by 1 to
+  8 points.
+- γ was searched in steps of 0.5, so "0.5" means between 0 and 1. The
+  mean leak chosen is 1 throughout.
+
+**Chosen settings and test.** Differences are paired with 95%
+intervals; the combined softmax is quoted from its own run, unpaired.
+
+| Student | Setting | α, γ, mean leak | Per-hop slope | Test hit@10 / 50 / 120 | Minus none: @10 | @50 | @120 | Minus best uniform leak: @10 | @50 | @120 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | best uniform leak | 2, 0, 3 | -1.82 | 70.1 / 86.9 / 92.6 | -0.2 [-0.8, +0.5] | +1.1 [+0.6, +1.7] | +1.1 [+0.7, +1.6] | | | |
+| KL only | **chosen** | 0, 0.5, 1 | -0.45 | 72.3 / 88.7 / 93.8 | +2.0 [+0.9, +3.0] | +3.0 [+2.1, +3.9] | +2.3 [+1.6, +3.1] | +2.1 [+1.2, +3.1] | +1.9 [+1.1, +2.6] | +1.2 [+0.6, +1.8] |
+| KL only | combined softmax | | | 71.8 / 87.6 / 93.3 | | | | | | |
+| margin only | best uniform leak | 2, 0, 3 | -1.82 | 82.6 / 92.9 / 95.5 | -0.5 [-1.1, +0.1] | +1.2 [+0.7, +1.7] | +1.0 [+0.6, +1.5] | | | |
+| margin only | **chosen** | 0, 0.5, 1 | -0.45 | 83.3 / 93.3 / 96.4 | +0.1 [-0.6, +0.9] | +1.6 [+1.0, +2.2] | +1.9 [+1.3, +2.5] | +0.6 [-0.0, +1.3] | +0.4 [-0.0, +0.8] | +0.9 [+0.4, +1.3] |
+| margin only | combined softmax | | | 83.5 / 93.1 / 95.7 | | | | | | |
+| KL + margin | best uniform leak | 1.3, 0, 3 | -1.21 | 81.2 / 92.4 / 95.7 | -1.1 [-1.7, -0.5] | +1.0 [+0.4, +1.5] | +1.0 [+0.6, +1.5] | | | |
+| KL + margin | **chosen** | 0.6, 0.5, 1 | -0.79 | 82.2 / 93.2 / 96.1 | -0.0 [-0.8, +0.7] | +1.8 [+1.1, +2.5] | +1.4 [+0.9, +2.0] | +1.1 [+0.4, +1.8] | +0.8 [+0.3, +1.3] | +0.4 [+0.1, +0.8] |
+| KL + margin | combined softmax | | | 82.8 / 93.0 / 96.0 | | | | | | |
+
+With α fixed at the path-count values and γ free, γ = 0.5 is chosen
+both times for every student. Test gain over the uniform leak at the
+same α, hit@10 / 50 / 120: at α = 0.6, +2.4 / +2.7 / +1.8 (KL only),
++1.4 / +1.1 / +0.9 (margin only), +1.2 / +1.1 / +0.6 (KL + margin);
+at α = 1.3, +0.9 / +1.5 / +1.2, +1.1 / +0.5 / +0.4, +1.1 / +0.6 /
++0.3.
+
+- **One leaky solve with a degree leak is now level with the combined
+  softmax**, and ahead of it on the KL-only student (72.3 / 88.7 /
+  93.8 against 71.8 / 87.6 / 93.3) and at hit@120 on all three. It has
+  three numbers, no learned weights and no hop kernel. The comparison
+  with the combined softmax is unpaired, so read differences of a few
+  tenths as level.
+- It no longer costs hit@10 on the margin students (+0.1, -0.0
+  against no re-ranker, where the uniform leak costs 0.5 to 1.1).
+
+**Against the reading fixed in the plan.** The plan asked for two
+things: the best α falling toward 0.6 to 1.3 with γ free, and the
+effective per-hop slope staying near -2.
+
+- The first happened, and more: α falls to 0 to 0.6.
+- The second did not. The effective slope of the chosen networks is
+  -0.45 and -0.79, not -2. So γ does not rebuild a penalty of 2 by
+  another route. The network that works best simply has a much weaker
+  penalty on hops.
+- And γ helps at every α, which the plan named as the mark of the
+  prior effect: a larger leak at a busy folder makes it a better place
+  for weight to land.
+
+So the idea is supported in its outcome (a degree-dependent leak is
+right, and it replaces most of the edge penalty) but not in its
+mechanism as proposed. The leak is not adding to the hop penalty to
+make up 2. It is supplying the pull toward busy folders that the
+exponent of 2 was standing in for. What is left on the hops, 0.45 to
+0.8, is inside the 0.6 to 1.3 that path counting accounts for.
+
+**Where the exponent question ends.**
+
+| Piece | Size | Source |
+| --- | --- | --- |
+| Penalty per hop that the data supports | about 0.5 to 0.8 | effective slope of the best network; path counting gives 0.6 to 1.3 |
+| Pull toward busy folders | leak growing as about n^0.5, or a folder prior | busy folders are the true folder as n^0.9, the student gives them n^0.3 |
+| The learned exponent of 2.0 to 2.2 | not a separate effect | with a uniform leak and no prior, a steep edge penalty was the only way to keep weight on busy folders |
+
+**Limits.** γ on a coarse grid; the mean leak chosen (1) is inside its
+grid. The degree leak and the folder prior were not combined, and the
+degree leak was not put into the combined softmax. Both are the
+obvious next runs.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
@@ -2736,6 +2837,12 @@ Result files: `results_temperature_sweep.json`,
 `make_plots.py` redraws the three PNGs in `plots/` from the committed
 result files (it needs matplotlib). The design note built on these
 results is `docs/design/TREE_RERANKER_THEORY_AND_RESULTS.md`.
+
+The degree-exponent checks are `degree_exponent_check.py`,
+`degree_oversampling_check.py` and `degree_path_check.py` (each with
+`--ckpt-dir` of the reserve students and `--reserve 2128`), then
+`exponent_and_prior.py` (one student per run with `--only-label`; it
+needs about 7 GB, so run one at a time) and `degree_leak.py`.
 
 `two_leak.py` takes the same arguments as `background_node.py` and
 writes `results_two_leak.json`. `softmax_features.py` takes those

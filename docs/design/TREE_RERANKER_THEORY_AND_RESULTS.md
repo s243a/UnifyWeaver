@@ -126,7 +126,7 @@ network, the per-hop factor falls with the degree term at a slope of
 **-2.04** (the conductance alone gives -2.18; the leak takes a little
 back).
 
-### Why 2? Three proposed explanations, one partly right
+### Why 2? It is not a law
 
 The idea was two factors of `1/n`: *splitting* (a parent's weight is
 shared among its `n` children) and *specificity* (the more children a
@@ -217,6 +217,41 @@ student's top folder to the true folder:
 - Either way, path counting explains a penalty in the right direction
   and up to about two thirds of the learned 2.0 to 2.2. It does not
   give 2.
+
+**What settles it: the penalty was standing in for a prior.** Three
+further runs on the fresh-split students:
+
+- *The exponent fixed at 0 to 4.* A penalty is needed (none at all
+  gains nothing at hit@50), but from 1.5 to 4 recall moves by 0.1 to
+  0.4 points. 2 sits on a plateau.
+- *A per-folder prior*, `log(1 + training items at the folder)`, as a
+  feature beside the leaky score. Without it the model wants α of 2 to
+  3. With it the best α is 0 for two students and the curve is flat
+  from 0 to 3 for the third.
+- *A leak that grows with degree*, `leak(f) = λ·n^γ` (John's
+  suggestion: hidden links should be more numerous at busy folders).
+  γ = 0.5 is best at every α for every student, and with it the best
+  edge exponent falls to 0 to 0.6.
+
+| Held-out hit@50, % | α = 0 | α = 0.6 | α = 1.3 | α = 2 |
+| --- | --- | --- | --- | --- |
+| KL only, uniform leak | 84.05 | 85.54 | 86.28 | 86.48 |
+| KL only, leak ∝ n^0.5 | 88.36 | 87.97 | 87.71 | 87.05 |
+| margin only, uniform leak | 91.11 | 91.81 | 92.34 | 92.45 |
+| margin only, leak ∝ n^0.5 | 93.35 | 93.34 | 93.18 | 92.96 |
+
+The degree leak does not rebuild a penalty of 2 by another route: the
+effective per-hop slope of the best networks is -0.45 to -0.8, not -2.
+What it does is make busy folders better places for weight to land,
+since a folder's score is the current that leaks out there.
+
+So the account is:
+
+| Piece | Size | Source |
+| --- | --- | --- |
+| Penalty per hop | about 0.5 to 0.8 | path counting gives 0.6 to 1.3 |
+| Pull toward busy folders | leak ∝ n^0.5, or a folder prior | they are the true folder as n^0.9; the student gives them n^0.3 |
+| The learned 2.0 to 2.2 | not a separate effect | with a uniform leak and no prior, a steep edge penalty was the only way to keep weight on busy folders |
 
 ### Two ranges, and a division of labour
 
@@ -345,23 +380,42 @@ well below 0.03 moves the misses at 120 and 2,048 by at most 0.1 point.
   three students. The Laplacian feature adds 0.2 to 0.9 points at 50
   and 0.3 to 0.6 at 120, and nothing measurable at 10.
 
+### A degree leak, and a folder prior
+
+| Student | None | Combined softmax | Combined + folder prior | One leaky solve, leak ∝ n^0.5 |
+| --- | --- | --- | --- | --- |
+| KL only | 70.3 / 85.8 / 91.4 | 71.8 / 87.6 / 93.3 | 72.6 / 87.9 / 93.5 | 72.3 / 88.7 / 93.8 |
+| margin only | 83.1 / 91.7 / 94.5 | 83.5 / 93.1 / 95.7 | 84.1 / 93.1 / 96.1 | 83.3 / 93.3 / 96.4 |
+| KL + margin | 82.3 / 91.4 / 94.6 | 82.8 / 93.0 / 96.0 | 82.9 / 93.0 / 96.0 | 82.2 / 93.2 / 96.1 |
+
+(hit@10 / 50 / 120 on test.)
+
+- Adding the prior to the combined softmax, with nothing searched,
+  gains 0.8 [0.1, 1.5] and 0.7 [0.1, 1.3] at hit@10 on two students
+  and nothing on the third.
+- A single leaky solve with a degree leak (edge exponent 0 to 0.6,
+  three numbers, no fitted weights, no hop kernel) is level with the
+  combined softmax and ahead of it on the KL-only student. Against the
+  best uniform-leak network it is +0.6 to +2.1 at hit@10 and +0.4 to
+  +1.9 at hit@50. Its comparison with the softmax is unpaired, so
+  differences of a few tenths are level.
+
 ### What to take forward
 
 1. Train the student with the top-10 margin loss. It is worth about 12
    points of hit@10, far more than any re-ranker.
-2. Re-rank with the combined softmax: student, hop kernel at T = 0.5,
-   and a long-range leaky solve on the degree-form network.
+2. Re-rank with either the combined softmax plus a folder prior, or a
+   single leaky solve whose leak grows as about the square root of the
+   degree. They are level; the second is far simpler.
 3. Fit anything that reads the student's scores on items the student
    did not train on.
 
 ## Open questions
 
-1. **Why the degree exponent is about 2.** Specificity and per-folder
-   oversampling are ruled out. Path counting explains a penalty of
-   about 0.6 to 1.3 of the learned 2.0 to 2.2. Protection of busy
-   folders (they are right more often than their weight says) may
-   supply the rest. The fixed-exponent sweep and the per-folder prior
-   below in the results test that.
+1. **Combining what now works.** The degree leak, the folder prior
+   and the combined softmax were each tested alone. The degree leak
+   has not been put into the softmax, nor combined with the prior, and
+   γ was searched only in steps of 0.5.
 2. **Where the fat tail comes from.** The log-logistic shape fits and
    is unexplained. A uniform floor, a background node, a second leak
    and a longer second leak each failed to shorten it.
