@@ -1,0 +1,359 @@
+% array_steps.pl - the array goals a model spec may call, evaluated in
+% SWI-Prolog, and the loader that makes a spec runnable.
+%
+% Tier 2 of the lowering (see the README): each goal has one meaning
+% here and one call in each backend (array_runtime.py). A model is a
+% rule whose body is a chain of these goals; array_gen.pl lowers the
+% same clause to Python.
+%
+% Arrays are nested lists of floats; the last axis is the one acted on.
+%
+%   as_load(+SpecFile, +DataModule, -Module)
+%       DataModule supplies the axis predicates named by axis/2 and
+%       param_value(Name, V), data_value(Name, V).
+%   as_call(+Module, +Goal)             run a spec rule
+%   as_export(+Module, +JsonFile)       axes, index relations and trees,
+%                                       for the Python side to read
+%
+% Declarations in a spec:
+%   axis(Name, Pred/Arity)              members in the order the data gives them
+%   index(Name, FromAxis, ToAxis, arg(K))   From's members are pairs (Arity 2)
+%   tree(EdgeAxis, ChildIndex, ParentIndex) names a tree for the kernels
+%   setting(Name, Number)
+
+:- module(array_steps, [
+    as_load/3, as_call/2, as_export/2,
+    ew/2, matmul_t/3, reduce/3, softmax/2, log_softmax/2, top_k/4,
+    gather_rows/3, mix/3, take/3, mask_out/4, gather/3, segment_sum/3,
+    kernel/2, param/2, data/2, ones/2
+]).
+
+:- use_module(library(apply)).
+:- use_module(library(lists)).
+:- use_module(library(error)).
+:- use_module(library(pairs)).
+:- use_module(library(yall)).
+:- use_module(library(assoc)).
+
+% ---------------------------------------------------------------------------
+% Loading a spec
+% ---------------------------------------------------------------------------
+
+:- dynamic as_counter/1.
+as_counter(0).
+
+as_load(File, Data, M) :-
+    setup_call_cleanup(open(File, read, In), read_all(In, Clauses), close(In)),
+    retract(as_counter(I)), I1 is I + 1, assertz(as_counter(I1)),
+    format(atom(M), 'as_spec_~d', [I1]),
+    add_import_module(M, array_steps, start),
+    forall(member(C, Clauses), assertz(M:C)),
+    assertz(M:as_data_module(Data)),
+    forall(M:axis(Name, P/A),
+           ( axis_members(Data, P/A, Ms), assertz(M:as_axis(Name, Ms)) )),
+    forall(M:index(Name, From, To, arg(K)),
+           ( M:as_axis(From, Fs), M:as_axis(To, Ts),
+             numlist_from(Ts, Ps), pairs_keys_values(TPs, Ts, Ps),
+             list_to_assoc(TPs, Lookup),
+             maplist({K, Lookup, Name}/[Pair, Pos]>>( pair_arg(K, Pair, X),
+                                                     (   get_assoc(X, Lookup, Pos) -> true
+                                                     ;   existence_error(index_target(Name), X)
+                                                     ) ), Fs, Positions),
+             assertz(M:as_index(Name, From, To, Positions)) )),
+    forall(M:tree(EdgeAxis, ChildIx, ParentIx), build_tree(M, EdgeAxis, ChildIx, ParentIx)).
+
+read_all(In, Cs) :-
+    read_term(In, T, []),
+    (   T == end_of_file -> Cs = []
+    ;   T = (:- _) -> domain_error(spec_clause_not_directive, T)
+    ;   Cs = [T | R], read_all(In, R)
+    ).
+
+axis_members(Data, P/1, Ms) :- !, G =.. [P, X], findall(X, Data:G, Ms).
+axis_members(Data, P/2, Ms) :- !, G =.. [P, X, Y], findall(X-Y, Data:G, Ms).
+axis_members(_, PA, _) :- domain_error(axis_predicate_arity_1_or_2, PA).
+
+numlist_from(Ts, Ps) :- length(Ts, N), N1 is N - 1, numlist(0, N1, Ps).
+pair_arg(1, X-_, X).
+pair_arg(2, _-Y, Y).
+
+% A tree for the kernels: 1-based child and parent positions per edge,
+% the root, and the edges ordered deepest child first.
+build_tree(M, EdgeAxis, ChildIx, ParentIx) :-
+    M:as_index(ChildIx, EdgeAxis, FolderAxis, Cs),
+    M:as_index(ParentIx, EdgeAxis, FolderAxis, Ps),
+    M:as_axis(FolderAxis, Fs), length(Fs, N),
+    length(Cs, NE),
+    (   NE =:= N - 1 -> true ; domain_error(tree_edge_count(N), NE) ),
+    functor(Par, p, N),
+    forall(between(1, N, I), nb_setarg(I, Par, 0)),
+    numlist(1, NE, Es),
+    maplist([C0, P0, E, e(C, P, E)]>>( C is C0 + 1, P is P0 + 1 ), Cs, Ps, Es, Edges),
+    forall(member(e(C, P, E), Edges), nb_setarg(C, Par, P-E)),
+    findall(R, ( between(1, N, R), arg(R, Par, 0) ), Roots),
+    (   Roots = [Root] -> true ; domain_error(one_root, Roots) ),
+    findall(D-e(C, P, E), ( member(e(C, P, E), Edges), depth(Par, C, 0, D) ), DEs),
+    msort(DEs, Shallow), pairs_values(Shallow, ShallowFirst),
+    reverse(ShallowFirst, DeepFirst),
+    assertz(M:as_tree(N, Root, DeepFirst, ShallowFirst)).
+
+depth(Par, C, D0, D) :-
+    arg(C, Par, X),
+    (   X == 0 -> D = D0
+    ;   X = P-_, D1 is D0 + 1,
+        (   D1 > 1000000 -> domain_error(acyclic_tree, C) ; true ),
+        depth(Par, P, D1, D)
+    ).
+
+%% as_call(+M, +Goal) is det.
+as_call(M, Goal) :-
+    b_setval(as_module, M),
+    once(M:Goal).
+
+current(M) :- b_getval(as_module, M).
+
+%% as_export(+M, +File) is det.
+%  The order of every axis and the positions of every index relation, as
+%  JSON. The Python side reads this and builds no ordering of its own.
+as_export(M, File) :-
+    setup_call_cleanup(open(File, write, Out),
+        (   format(Out, '{"axes": {', []),
+            findall(N-L, ( M:as_axis(N, Ms), length(Ms, L) ), NLs),
+            write_items(Out, NLs, [N-L]>>format(Out, '"~w": ~d', [N, L])),
+            format(Out, '}, "index": {', []),
+            findall(i(N, F, T, Ps), M:as_index(N, F, T, Ps), Is),
+            write_items(Out, Is, [i(N, F, T, Ps)]>>(
+                atomic_list_concat(Ps, ', ', Txt),
+                format(Out, '"~w": {"from": "~w", "to": "~w", "positions": [~w]}', [N, F, T, Txt]) )),
+            format(Out, '}, "trees": [', []),
+            findall(t(E, C, P), M:tree(E, C, P), Ts),
+            write_items(Out, Ts, [t(E, C, P)]>>format(Out, '{"edge_axis": "~w", "child": "~w", "parent": "~w"}', [E, C, P])),
+            format(Out, '], "settings": {', []),
+            findall(N-V, M:setting(N, V), NVs),
+            write_items(Out, NVs, [N-V]>>( V1 is float(V), format(Out, '"~w": ~w', [N, V1]) )),
+            format(Out, '}}~n', [])
+        ),
+        close(Out)).
+
+write_items(_, [], _) :- !.
+write_items(_, [X], G) :- !, call(G, X).
+write_items(Out, [X | Xs], G) :- call(G, X), format(Out, ', ', []), write_items(Out, Xs, G).
+
+% ---------------------------------------------------------------------------
+% Where values come from
+% ---------------------------------------------------------------------------
+
+param(Name, V) :- current(M), M:as_data_module(D),
+    (   D:param_value(Name, V) -> true ; existence_error(param_value, Name) ).
+data(Name, V) :- current(M), M:as_data_module(D),
+    (   D:data_value(Name, V) -> true ; existence_error(data_value, Name) ).
+ones(Axis, V) :- current(M), M:as_axis(Axis, Ms), maplist([_, 1.0]>>true, Ms, V).
+
+% ---------------------------------------------------------------------------
+% Elementwise
+% ---------------------------------------------------------------------------
+
+%% ew(-Out, +Expr) is det.
+%  Arithmetic over arrays and numbers. A number broadcasts over anything;
+%  a vector broadcasts over the rows of a matrix; col(V) is one number
+%  per row.
+ew(Out, Expr) :- ev(Expr, V), ( V = col(L) -> Out = L ; Out = V ).
+
+ev(X, _) :- var(X), !, instantiation_error(X).
+ev(X, X) :- number(X), !.
+ev(X, X) :- is_list(X), !.
+ev(col(E), col(V)) :- !, ev(E, V).
+ev(-A, V) :- !, ev(A, VA), un(neg, VA, V).
+ev(E, V) :- E =.. [F, A], memberchk(F, [exp, log, sqrt]), !, ev(A, VA), un(F, VA, V).
+ev(E, V) :- E =.. [F, A, B], memberchk(F, [+, -, *, /, **, max, min]), !,
+    ev(A, VA), ev(B, VB), bin(F, VA, VB, V).
+ev(E, _) :- domain_error(elementwise_expression, E).
+
+un(F, X, Y) :- number(X), !, un1(F, X, Y).
+un(F, col(X), col(Y)) :- !, un(F, X, Y).
+un(F, X, Y) :- maplist(un(F), X, Y).
+
+un1(neg, X, Y) :- Y is -X.
+un1(exp, X, Y) :- Y is exp(X).
+un1(log, X, Y) :- Y is log(X).
+un1(sqrt, X, Y) :- Y is sqrt(X).
+
+bin(F, A, B, C) :- number(A), number(B), !, bin1(F, A, B, C).
+bin(F, col(A), col(B), col(C)) :- !, bin(F, A, B, C).
+bin(F, col(A), B, C) :- !,                       % one number per row of B
+    (   number(B) -> bin(F, A, B, C0), C = col(C0)
+    ;   maplist({F}/[S, Row, Out]>>bin(F, S, Row, Out), A, B, C)
+    ).
+bin(F, A, col(B), C) :- !,
+    (   number(A) -> bin(F, A, B, C0), C = col(C0)
+    ;   maplist({F}/[Row, S, Out]>>bin(F, Row, S, Out), A, B, C)
+    ).
+bin(F, A, B, C) :- number(A), !, maplist({F, A}/[Y, Z]>>bin(F, A, Y, Z), B, C).
+bin(F, A, B, C) :- number(B), !, maplist({F, B}/[X, Z]>>bin(F, X, B, Z), A, C).
+bin(F, A, B, C) :-
+    A = [A1 | _], B = [B1 | _],
+    (   is_list(A1), number(B1) -> maplist({F, B}/[Row, Out]>>bin(F, Row, B, Out), A, C)
+    ;   number(A1), is_list(B1) -> maplist({F, A}/[Row, Out]>>bin(F, A, Row, Out), B, C)
+    ;   same_length(A, B)      -> maplist(bin(F), A, B, C)
+    ;   domain_error(broadcastable_shapes, F)
+    ).
+
+bin1(+, A, B, C) :- C is A + B.
+bin1(-, A, B, C) :- C is A - B.
+bin1(*, A, B, C) :- C is A * B.
+bin1(/, A, B, C) :- C is A / B.
+bin1(**, A, B, C) :- C is float(A) ** float(B).
+bin1(max, A, B, C) :- C is max(A, B).
+bin1(min, A, B, C) :- C is min(A, B).
+
+% ---------------------------------------------------------------------------
+% Whole-array steps
+% ---------------------------------------------------------------------------
+
+is_vector([X | _]) :- number(X).
+
+%% matmul_t(+A, +B, -C): every row of A dotted with every row of B.
+matmul_t(A, B, C) :-
+    maplist({B}/[Ra, Rc]>>maplist({Ra}/[Rb, X]>>dot(Ra, Rb, X), B, Rc), A, C).
+
+dot(A, B, X) :- foldl([P, Q, S0, S]>>(S is S0 + P * Q), A, B, 0.0, X).
+
+%% reduce(+Op, +A, -R): along the last axis.
+reduce(Op, A, R) :-
+    (   is_vector(A) -> reduce1(Op, A, R)
+    ;   maplist(reduce(Op), A, R)
+    ).
+
+reduce1(sum, A, R) :- foldl([X, S0, S]>>(S is S0 + X), A, 0.0, R).
+reduce1(mean, A, R) :- reduce1(sum, A, S), length(A, N), R is S / N.
+reduce1(max, A, R) :- max_list(A, R).
+reduce1(min, A, R) :- min_list(A, R).
+reduce1(norm, A, R) :- foldl([X, S0, S]>>(S is S0 + X * X), A, 0.0, SS), R is sqrt(SS).
+reduce1(logsumexp, A, R) :-
+    max_list(A, M),
+    foldl({M}/[X, S0, S]>>(S is S0 + exp(X - M)), A, 0.0, Sum),
+    R is M + log(Sum).
+
+softmax(A, S) :-
+    (   is_vector(A)
+    ->  reduce1(logsumexp, A, L), maplist({L}/[X, Y]>>(Y is exp(X - L)), A, S)
+    ;   maplist(softmax, A, S)
+    ).
+
+log_softmax(A, S) :-
+    (   is_vector(A)
+    ->  reduce1(logsumexp, A, L), maplist({L}/[X, Y]>>(Y is X - L), A, S)
+    ;   maplist(log_softmax, A, S)
+    ).
+
+%% top_k(+A, +K, -Values, -Indices): the K largest; ties to the lower index.
+top_k(A, K0, Vs, Is) :-
+    K is integer(K0),
+    (   is_vector(A)
+    ->  length(A, N), N1 is N - 1, numlist(0, N1, Ix),
+        maplist([X, I, key(NX, I)-(X-I)]>>(NX is -X), A, Ix, Keyed),
+        keysort(Keyed, Sorted),
+        length(Top, K), append(Top, _, Sorted),
+        pairs_values(Top, VIs), pairs_keys_values(VIs, Vs, Is)
+    ;   maplist({K}/[Row, V, I]>>top_k(Row, K, V, I), A, Vs, Is)
+    ).
+
+%% gather_rows(+Table, +Indices, -Out): rows of Table picked by Indices.
+gather_rows(Table, Idx, Out) :-
+    T =.. [t | Table],
+    pick_rows(T, Idx, Out).
+
+pick_rows(T, I, Row) :- integer(I), !, J is I + 1, arg(J, T, Row).
+pick_rows(T, Is, Out) :- maplist(pick_rows(T), Is, Out).
+
+%% mix(+W, +T, -Out): per item, the sum over k of W[k] * T[k] (rows).
+mix(W, T, Out) :-
+    (   is_vector(W)
+    ->  T = [R0 | _], maplist([_, 0.0]>>true, R0, Zero),
+        foldl([Wk, Row, Acc0, Acc]>>maplist({Wk}/[X, A0, A1]>>(A1 is A0 + Wk * X), Row, Acc0, Acc),
+              W, T, Zero, Out)
+    ;   maplist(mix, W, T, Out)
+    ).
+
+%% take(+A, +I, -Out): one element per row.
+take(A, I, Out) :- maplist([Row, J, X]>>nth0(J, Row, X), A, I, Out).
+
+%% mask_out(+A, +I, +Value, -Out): row by row, element I replaced.
+mask_out(A, I, V, Out) :-
+    maplist({V}/[Row, J, New]>>( length(Pre, J), append(Pre, [_ | Post], Row),
+                                 append(Pre, [V | Post], New) ), A, I, Out).
+
+%% gather(+A, index(+Name), -Out): Out[..., e] = A[..., pos[e]].
+gather(A, index(Name), Out) :-
+    current(M), M:as_index(Name, _, _, Ps),
+    gather_(A, Ps, Out).
+
+gather_(A, Ps, Out) :-
+    (   is_vector(A) -> T =.. [t | A], maplist({T}/[P, X]>>( J is P + 1, arg(J, T, X) ), Ps, Out)
+    ;   maplist({Ps}/[Row, O]>>gather_(Row, Ps, O), A, Out)
+    ).
+
+%% segment_sum(+A, index(+Name), -Out): Out[..., t] = sum of A[..., e] with pos[e] = t.
+segment_sum(A, index(Name), Out) :-
+    current(M), M:as_index(Name, _, To, Ps), M:as_axis(To, Ts), length(Ts, N),
+    segment_(A, Ps, N, Out).
+
+segment_(A, Ps, N, Out) :-
+    (   is_vector(A)
+    ->  functor(Acc, s, N),
+        forall(between(1, N, I), nb_setarg(I, Acc, 0.0)),
+        pairs_keys_values(XPs, A, Ps),
+        forall(member(X-P, XPs),
+               ( J is P + 1, arg(J, Acc, S0), S is S0 + X, nb_setarg(J, Acc, S) )),
+        Acc =.. [_ | Out]
+    ;   maplist({Ps, N}/[Row, O]>>segment_(Row, Ps, N, O), A, Out)
+    ).
+
+% ---------------------------------------------------------------------------
+% Named kernels (trees)
+% ---------------------------------------------------------------------------
+
+%% kernel(solve_leaky(+Cond, +Leak, +Q), -V): (L(Cond) + diag(Leak)) V = Q.
+%  Cond over the tree's edge axis, Leak over its folder axis, Q one
+%  vector or a list of them.
+kernel(solve_leaky(Cond, Leak, Q), V) :- !,
+    current(M), M:as_tree(N, Root, Deep, Shallow),
+    CT =.. [c | Cond],
+    functor(Inc, i, N), LT =.. [l | Leak],
+    forall(between(1, N, I), ( arg(I, LT, G), nb_setarg(I, Inc, G) )),
+    forall(member(e(C, P, E), Deep),
+           ( arg(E, CT, W), arg(C, Inc, X0), X is X0 + W, nb_setarg(C, Inc, X),
+             arg(P, Inc, Y0), Y is Y0 + W, nb_setarg(P, Inc, Y) )),
+    (   is_vector(Q) -> solve_one(N, Root, Deep, Shallow, CT, Inc, Q, V)
+    ;   maplist(solve_one(N, Root, Deep, Shallow, CT, Inc), Q, V)
+    ).
+%% kernel(hop(+W, +R), -H): H[f] = sum over x of W[x] R^hops(x, f).
+kernel(hop(W, R), H) :- !,
+    current(M), M:as_tree(N, _, Deep, Shallow),
+    (   is_vector(W) -> hop_one(N, Deep, Shallow, R, W, H)
+    ;   maplist(hop_one(N, Deep, Shallow, R), W, H)
+    ).
+kernel(K, _) :- domain_error(named_kernel, K).
+
+solve_one(N, Root, Deep, Shallow, CT, Inc, Q, V) :-
+    duplicate_term(Inc, A), B =.. [b | Q],
+    forall(member(e(C, P, E), Deep),
+           ( arg(E, CT, W), arg(C, A, AC), arg(C, B, BC),
+             arg(P, A, AP0), AP is AP0 - W * W / AC, nb_setarg(P, A, AP),
+             arg(P, B, BP0), BP is BP0 + W * BC / AC, nb_setarg(P, B, BP) )),
+    functor(VT, v, N),
+    arg(Root, A, AR), arg(Root, B, BR), X0 is BR / AR, nb_setarg(Root, VT, X0),
+    forall(member(e(C, P, E), Shallow),
+           ( arg(E, CT, W), arg(C, A, AC), arg(C, B, BC), arg(P, VT, VP),
+             X is (BC + W * VP) / AC, nb_setarg(C, VT, X) )),
+    VT =.. [_ | V].
+
+hop_one(N, Deep, Shallow, R, W, H) :-
+    D =.. [d | W],
+    forall(member(e(C, P, _), Deep),
+           ( arg(C, D, X), arg(P, D, Y0), Y is Y0 + R * X, nb_setarg(P, D, Y) )),
+    duplicate_term(D, T),
+    forall(member(e(C, P, _), Shallow),
+           ( arg(C, D, DC), arg(P, T, TP), X is DC + R * (TP - R * DC), nb_setarg(C, T, X) )),
+    functor(T, _, N),
+    T =.. [_ | H].

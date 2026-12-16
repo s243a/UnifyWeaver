@@ -4029,6 +4029,116 @@ backend's; `fit` from the second slice is reused, not regenerated.
 Shapes are not checked statically; a wrong shape is an error at run
 time in all three.
 
+### Array steps in Prolog: results
+
+Files in `prolog/`; nothing under `src/` was changed.
+
+| File | What it is |
+| --- | --- |
+| `model_spec.pl` | axes and index relations; the student; two objectives; the re-ranker's network; five re-rankers; student and re-ranker joined |
+| `array_steps.pl` | the array goals in SWI-Prolog, the spec loader, the export of axes and indices |
+| `array_gen.pl` | lowers every rule to one Python function, every body goal to one line |
+| `array_runtime.py` | the table of operations for JAX and for PyTorch; the two named kernels |
+| `array_eval.pl`, `check_arrays.py` | run rules in the SWI reference; the three-way check |
+
+**1. Order is declared once.** `axis/2` names an axis and the data
+predicate that lists its members; `index/4` names a relation between
+two axes; `tree/3` names the tree the kernels run on. The SWI side
+builds every position from these and writes them to a JSON file, and
+the Python side builds its tensors from that file and nothing else. In
+the check the folders and the edges are handed to Prolog in a shuffled
+order, the reference is computed in the original order, and the two
+agree only because the positions travel through the declaration.
+
+**2. The array goals**, 16 of them: `ew`, `matmul_t`, `reduce` (sum,
+mean, max, min, norm, logsumexp), `softmax`, `log_softmax`, `top_k`,
+`gather_rows`, `mix`, `take`, `mask_out`, `gather`, `segment_sum`,
+`kernel` (solve, hop), and `param`, `data`, `ones`. A rule may also
+call any other rule of the spec.
+
+**3. What is now written in Prolog and lowered**, 20 rules:
+
+| Part | Rules |
+| --- | --- |
+| The student (top-k mixing layer) | `unit`, `student_logits`: 12 goals, the same steps as `model.logits` |
+| Objectives | `margin_loss`, `cross_entropy_loss` |
+| The network | `degree` (a segment sum over edges), `conductance` (gather at both ends, two means), `leak` for three kinds, `prior` |
+| Re-rankers | `laplace_default`, `laplace_plain`, `laplace_degree_leak`, `laplace_item_leak_voltage`, `hop_score`, `rerank_default`, `rerank_combined` (the softmax combination) |
+| Joined | `filed` (query vectors to re-ranked logits), `filed_loss` |
+
+One generated module serves both backends: each goal is a call on a
+context whose table is JAX or PyTorch. This is simpler than the plan,
+which had one module per backend, and it means a new goal is one line
+in the generator and one entry in each table.
+
+**Parity** (`check_arrays.py`). Largest absolute difference from the
+reference: the hand-written student `model.logits` and
+`model.top_n_margin`, and the NumPy/SciPy reference of the earlier
+slices.
+
+| Group | Cases | SWI | JAX | PyTorch | Tolerance |
+| --- | --- | --- | --- | --- | --- |
+| Student, random problem (300 folders, 20 heads, k = 12) | 1 | 8.9e-15 | 0 | 5.3e-15 | 1e-9 |
+| Network: degree, conductance, three leaks | 5 | 1.4e-14 | 3.6e-15 | 4.4e-16 | 1e-9 |
+| Re-rankers: default, degree leak, item-count voltage, hop, combined softmax | 5 | 2.8e-14 | 1.4e-14 | 2.8e-14 | 1e-9 |
+| Student then re-ranker, and its loss | 2 | 8.9e-15 | 1.8e-15 | 3.6e-15 | 1e-9 |
+| Objectives | 2 | 0 | 4.4e-16 | 0 | 1e-9 |
+| **Trained student, real data**: 64 test items × 6,174 folders, 64-bit | 1 | (below) | 0 | 2.1e-14 | 1e-9 |
+| The same in SWI: 2 items × 300 folders | 1 | 1.4e-14 | | | 1e-9 |
+| The same in 32-bit against the 32-bit hand-written student | 1 | | 0 | 7.6e-6 | 1e-3 |
+| Trained student then re-ranker, real tree | 1 | | 7.1e-15 | 2.0e-14 | 1e-9 |
+
+All pass. The lowered student gives exactly the hand-written
+student's numbers in JAX (difference 0), because it lowers to the same
+calls. The top-10 folders are identical for every item in JAX and
+PyTorch, in 64-bit and in 32-bit. The gradient of the joined loss with
+respect to all student parameters agrees between JAX and PyTorch to
+3e-16 and with a finite difference to nine digits. Numbers are in
+`results_prolog_arrays.json`.
+
+**What is generated now, and what is still hand-written.**
+
+| | Generated from Prolog | Still hand-written |
+| --- | --- | --- |
+| Student | all of it | nothing |
+| Objectives | margin, cross-entropy | KL to the hop teacher, the Gram penalty on keys, L2 (each is two or three goals; not written) |
+| Network and readouts | all of it, including both normalizations | nothing |
+| Combined softmax | all of it | the standardization constants are omitted here (weights only); computing them from fit data is not written |
+| Solve, hop kernel | the call | the kernels themselves, by decision |
+| Graphs that are not trees | | the conjugate-gradient kernel is not in the context's table yet (it exists in `reranker_runtime.py`, JAX only) |
+| Training | the loss, and its gradient through the backend | the update loop; parameters are a dict passed in, not `param/2` + `init/2` declarations in this spec |
+| Data | axes, indices, the tree | turning the caller's arrays into axis order (the check script does it) |
+
+**Things to know.**
+
+- *Two spec styles now exist in `prolog/`.* `reranker_spec.pl` (first
+  two slices) declares the re-ranker by scalar rules per edge and per
+  folder with a fixed pipeline; `model_spec.pl` writes it as array
+  steps. The second covers everything the first does except
+  conjugate gradients and the `param/2` table, and is the one to keep.
+  They agree with the same reference, so they agree with each other.
+- *The SWI reference is slow by design*: lists and exact arithmetic.
+  The student takes about a second per item on 300 folders and would
+  take about 20 on all 6,174. It is for checking, not for running.
+- *Ties in top-k* go to the lower index in SWI and JAX; PyTorch does
+  not promise an order. No tie occurred in the checks.
+- *Shapes are not checked statically.* A wrong shape is a run-time
+  error on all three sides, and the three do not always fail the same
+  way: a per-row vector must be written `col(V)`, and forgetting it
+  can broadcast silently in the backends where SWI raises an error.
+
+**What needs a GPU.** Nothing new in kind. The array-step module has
+not been run on a GPU; the check takes a device:
+
+```bash
+python prototypes/embedding_student_sweep/prolog/check_arrays.py \
+    --torch-device cuda --out arrays_gpu.json
+```
+
+JAX uses the GPU by itself when built for it. With `--data
+/tmp/fixture.npz --ckpt <a checkpoint>` it also runs the trained
+student; the checkpoints are not in the repository.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
@@ -4203,7 +4313,8 @@ Result files: `results_temperature_sweep.json`,
 The Prolog version of the re-ranker is checked with
 `python3 prototypes/embedding_student_sweep/prolog/check_parity.py`
 (SWI-Prolog 9, JAX and SciPy; no data files), and with `--data
-/tmp/fixture.npz` on the real tree.
+/tmp/fixture.npz` on the real tree. The array-step spec is checked with
+`prolog/check_arrays.py` the same way (it also needs PyTorch).
 
 `make_plots.py` redraws the three PNGs in `plots/` from the committed
 result files (it needs matplotlib). The design note built on these

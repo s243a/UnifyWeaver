@@ -507,15 +507,17 @@ well below 0.03 moves the misses at 120 and 2,048 by at most 0.1 point.
 5. **An any-parent loss in the student.** Scoring any parent as correct
    is worth 11 to 14 points of hit@10 on two-parent items; training the
    student that way has not been tried.
-6. **The Prolog side.** A first slice exists in the prototype
-   (`prolog/`): the leaky solve with its three leak shapes, both
-   readouts and the degree prior are declared in Prolog, evaluated
-   exactly in SWI-Prolog, and generated for JAX, with all three
-   answers agreeing to rounding on the real tree. Still to do: move it
-   into the compiler beside the declarative-model targets, a kernel
-   for PyTorch and for graphs that are not trees, parameters and an
-   objective so the settings can be fitted on the device, and the hop
-   kernel and softmax features. The prototype README lists the gaps.
+6. **The Prolog side.** The student, the objectives, the re-ranker's
+   network and readouts, the combined softmax and the two joined are
+   written in Prolog as chains of array goals (`prolog/model_spec.pl`
+   in the prototype), run exactly in SWI-Prolog, and lowered to one
+   Python module that runs on JAX or PyTorch. All three agree with the
+   hand-written student and the test scripts to rounding, on the
+   trained checkpoint and the real tree. The solve and the hop kernel
+   stay named kernels. Still to do: move it into the compiler beside
+   the declarative-model targets, declare parameters and the training
+   loop, the remaining objectives, and GPU runs. The prototype README
+   lists what is generated and what is still hand-written.
 
 ## Limits
 

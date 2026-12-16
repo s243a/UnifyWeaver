@@ -1,0 +1,211 @@
+{
+ "passed": true,
+ "ordering_from_declaration": true,
+ "gradient": {
+  "jax_vs_torch_max_abs": 3.3306690738754696e-16,
+  "largest_gradient_entry": 0.5626615710348447,
+  "d_mix_jax": 0.5626615710348447,
+  "d_mix_finite_difference": 0.56266157089091
+ },
+ "real": {
+  "items": 64,
+  "folders": 6174,
+  "checkpoint": "h64_k12_m10kl_sel10_lam1.0_s1.npz",
+  "k": 12,
+  "top10_same_jax": true,
+  "top10_same_torch": true,
+  "top10_same_32bit_jax": 1.0,
+  "top10_same_32bit_torch": 1.0,
+  "hit10_hand": 0.84375,
+  "hit10_filed": 0.84375
+ },
+ "worst": {
+  "student: swi": 8.881784197001252e-15,
+  "student: jax": 0.0,
+  "student: torch": 5.329070518200751e-15,
+  "network (gather, segment sum, means): swi": 1.4210854715202004e-14,
+  "network (gather, segment sum, means): jax": 3.552713678800501e-15,
+  "network (gather, segment sum, means): torch": 4.440892098500626e-16,
+  "re-rankers: swi": 2.842170943040401e-14,
+  "re-rankers: jax": 1.4210854715202004e-14,
+  "re-rankers: torch": 2.842170943040401e-14,
+  "student + re-ranker: swi": 8.881784197001252e-15,
+  "student + re-ranker: jax": 1.7763568394002505e-15,
+  "student + re-ranker: torch": 3.552713678800501e-15,
+  "objectives: swi": 0.0,
+  "objectives: jax": 4.440892098500626e-16,
+  "objectives: torch": 0.0,
+  "trained student, real data: jax": 7.105427357601002e-15,
+  "trained student, real data: torch": 7.62939453125e-06,
+  "trained student, real data: swi": 1.4210854715202004e-14
+ },
+ "results": [
+  {
+   "group": "student",
+   "case": "student_logits(q,title)",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-15,
+   "jax": 0.0,
+   "torch": 5.329070518200751e-15,
+   "passed": true
+  },
+  {
+   "group": "network (gather, segment sum, means)",
+   "case": "degree",
+   "tolerance": 1e-09,
+   "swi": 0.0,
+   "jax": 0.0,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "network (gather, segment sum, means)",
+   "case": "conductance",
+   "tolerance": 1e-09,
+   "swi": 5.329070518200751e-15,
+   "jax": 8.881784197001252e-16,
+   "torch": 4.440892098500626e-16,
+   "passed": true
+  },
+  {
+   "group": "network (gather, segment sum, means)",
+   "case": "leak(uniform)",
+   "tolerance": 1e-09,
+   "swi": 0.0,
+   "jax": 0.0,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "network (gather, segment sum, means)",
+   "case": "leak(degree)",
+   "tolerance": 1e-09,
+   "swi": 1.4210854715202004e-14,
+   "jax": 3.552713678800501e-15,
+   "torch": 4.440892098500626e-16,
+   "passed": true
+  },
+  {
+   "group": "network (gather, segment sum, means)",
+   "case": "leak(item_count)",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-16,
+   "jax": 1.7763568394002505e-15,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "re-rankers",
+   "case": "rerank_default(p)",
+   "tolerance": 1e-09,
+   "swi": 1.0658141036401503e-14,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "re-rankers",
+   "case": "laplace_degree_leak(p)",
+   "tolerance": 1e-09,
+   "swi": 2.42861286636753e-17,
+   "jax": 1.0408340855860843e-17,
+   "torch": 1.0408340855860843e-17,
+   "passed": true
+  },
+  {
+   "group": "re-rankers",
+   "case": "laplace_item_leak_voltage(p)",
+   "tolerance": 1e-09,
+   "swi": 1.734723475976807e-17,
+   "jax": 1.0408340855860843e-17,
+   "torch": 5.204170427930421e-18,
+   "passed": true
+  },
+  {
+   "group": "re-rankers",
+   "case": "hop_score(p)",
+   "tolerance": 1e-09,
+   "swi": 6.938893903907228e-18,
+   "jax": 6.938893903907228e-18,
+   "torch": 6.938893903907228e-18,
+   "passed": true
+  },
+  {
+   "group": "re-rankers",
+   "case": "rerank_combined(p)",
+   "tolerance": 1e-09,
+   "swi": 2.842170943040401e-14,
+   "jax": 1.4210854715202004e-14,
+   "torch": 2.842170943040401e-14,
+   "passed": true
+  },
+  {
+   "group": "student + re-ranker",
+   "case": "filed(q,title)",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "student + re-ranker",
+   "case": "filed_loss(q,title,target)",
+   "tolerance": 1e-09,
+   "swi": 4.440892098500626e-16,
+   "jax": 8.881784197001252e-16,
+   "torch": 8.881784197001252e-16,
+   "passed": true
+  },
+  {
+   "group": "objectives",
+   "case": "margin_loss(z,target)",
+   "tolerance": 1e-09,
+   "swi": 0.0,
+   "jax": 4.440892098500626e-16,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "objectives",
+   "case": "cross_entropy_loss(z,target)",
+   "tolerance": 1e-09,
+   "swi": 0.0,
+   "jax": 0.0,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "trained student, real data",
+   "case": "student_logits, 64-bit",
+   "tolerance": 1e-09,
+   "jax": 0.0,
+   "torch": 2.1316282072803006e-14,
+   "passed": true
+  },
+  {
+   "group": "trained student, real data",
+   "case": "student_logits, SWI on 2 items x 300 folders",
+   "tolerance": 1e-09,
+   "swi": 1.4210854715202004e-14,
+   "passed": true
+  },
+  {
+   "group": "trained student, real data",
+   "case": "student_logits, 32-bit against the 32-bit hand-written",
+   "tolerance": 0.001,
+   "jax": 0.0,
+   "torch": 7.62939453125e-06,
+   "passed": true
+  },
+  {
+   "group": "trained student, real data",
+   "case": "filed: student then re-ranker",
+   "tolerance": 1e-09,
+   "jax": 7.105427357601002e-15,
+   "torch": 1.9539925233402755e-14,
+   "passed": true
+  }
+ ],
+ "spec_hash": "27796ee8d0394d95c78e75ef6521138814aa4641353add376381e2f3929d2bf8"
+}
