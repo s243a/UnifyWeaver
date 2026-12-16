@@ -3705,6 +3705,171 @@ agree with the adjoint or finite differences to six digits.
 to run on the PC: 32-bit behaviour, both kernels on the GPU, and
 memory at scale.
 
+### The Prolog re-ranker, second slice: results
+
+Files in `prolog/`; nothing under `src/` was changed. PyTorch 2.15
+installed from the package index (a CUDA build; there is no GPU here,
+so it ran on the CPU).
+
+**What was added.**
+
+| Piece | In the spec | Kernel or runtime |
+| --- | --- | --- |
+| Parameters | `param/2` + `init/2` for the edge exponent, the leak scale and the softmax weights; `setting/2` for fixed numbers; a rule reads either with `setting/2` | parameter table and constraints generated; `init_params`, `clamp` |
+| Objective | `objective(margin(top(10), margin(1.0)))` or `objective(cross_entropy)`; `optimizer(sgd, [learning_rate(X)])` | `loss`, `fit` (SGD) |
+| Hop kernel | `hop(temperature(T))`, `combine(hop)` | `hop_jax`, `hop_torch` |
+| Combined softmax | `combine(softmax, [Feature-Weight, ...])` over `student`, `hop`, `laplace`, `prior`, with `standardize(Feature, Mean, Sd)` | in `logits` |
+| Graphs that are not trees | `extra_edge/2` data facts | `solve_cg_jax`: preconditioned conjugate gradients on the edge list, differentiated by the implicit rule |
+| PyTorch | the same generated expressions | `solve_tree_torch`, `hop_torch`, the loss |
+
+The SWI reference covers all of it: the hop kernel by two passes, the
+softmax, both objectives, and graphs with extra edges by dense
+elimination (small graphs only, by design).
+
+**Parity** (`check_parity.py`). Largest absolute difference in the
+logits, or in the loss, against a NumPy/SciPy reference written the
+way the test scripts compute it. 36 cases per tree.
+
+| Group | Cases | Random tree, 300 folders: SWI / JAX / PyTorch | Real tree, 6,174 folders: SWI / JAX / PyTorch | Tolerance |
+| --- | --- | --- | --- | --- |
+| Leaky solve on a tree (3 leaks × 2 readouts × prior × 2 settings) | 24 | 1.1e-14 / 3.6e-15 / 3.6e-15 | 2.0e-13 / 8.9e-15 / 8.9e-15 | 1e-9 |
+| Hop kernel, against `tree_two_pass.tree_sum` | 2 | 5.3e-15 / 1.8e-15 / 0 | 7.1e-15 / 3.6e-15 / 0 | 1e-9 |
+| Combined softmax | 3 | 7.1e-15 / 7.1e-15 / 3.6e-15 | 3.6e-14 / 1.1e-14 / 3.6e-15 | 1e-9 |
+| Objective (margin and cross-entropy) | 4 | 3.6e-15 / 3.6e-15 / 0 | 4.9e-15 / 1.8e-15 / 4.4e-16 | 1e-9 |
+| Leaky solve with extra edges (7 and 153), conjugate gradients | 3 | 1.1e-14 / 4.0e-10 / not written | not run (too big for the dense reference) / 4.3e-9 / not written | 1e-8 |
+
+All pass. Numbers are in `results_prolog_parity.json` and
+`results_prolog_parity_real_tree.json`.
+
+**Gradients.** The margin loss, differentiated through the generated
+module and the tree kernel, on the real tree:
+
+| With respect to | JAX | PyTorch | `learn_edges.py` adjoint | Finite difference |
+| --- | --- | --- | --- | --- |
+| edge exponent | +4.312698958e-03 | +4.312698958e-03 | +4.312698958e-03 | +4.312699309e-03 |
+| leak scale | +3.445633050e-02 | +3.445633050e-02 | +3.445633050e-02 | +3.445633046e-02 |
+
+The loss value itself agrees with `learn_edges.py` to twelve digits
+(2.169899780845). So the generated module reproduces the gradient the
+learned-edge-weight tests were run with, without the hand-written
+adjoint. Thirty SGD steps through the generated module lower the loss
+(2.16990 to 2.16828 on the real tree, 4.843 to 4.728 on the random
+one); that is a check that fitting runs, not a fit worth reporting.
+
+**32-bit, on the CPU** (`gpu_check.py` run here without a GPU; random
+tree of 6,174 folders, 64 score vectors; in
+`results_prolog_32bit_cpu.json`):
+
+| Variant | 64-bit error: JAX / PyTorch | 32-bit error: JAX / PyTorch | Top-1, top-10 and top-50 sets in 32-bit |
+| --- | --- | --- | --- |
+| default | 1.8e-14 / 3.6e-15 | 4.0e-7 / 3.0e-6 | all identical |
+| degree leak | 2.1e-14 / 7.1e-15 | 3.7e-7 / 2.4e-6 | all identical |
+| item-count leak | 2.5e-14 / 7.1e-15 | 3.9e-7 / 4.6e-6 | all identical |
+| hop kernel | 3.6e-15 / 0 | 2.6e-6 / 2.7e-6 | all identical |
+| combined softmax | 4.3e-14 / 1.4e-14 | 8.9e-6 / 1.4e-5 | all identical |
+
+In 32-bit the logits are off by about 1e-6 to 1e-5 and no ranking
+changed. That is on random score vectors on a CPU; a GPU's arithmetic
+and a student's real scores, which have near-ties, still have to be
+checked.
+
+**Still not done in this slice.**
+
+- The solve is still a fixed kernel, by decision.
+- No PyTorch conjugate-gradient kernel; `fit` is JAX only.
+- The spec still starts from a score vector, not from a
+  `student_logit/4` spec.
+- Not ported: the gloss term, per-edge corrections, the two-leak mix,
+  the unscored loss, the nonlinear leak. None of them was chosen by
+  the tests.
+- The standardization constants of the softmax are facts in the spec;
+  nothing computes them from fit data yet.
+
+### Memory at a million folders: a plan
+
+The tree kernel holds whole score vectors, so its memory is items ×
+folders × bytes × a small factor (about five arrays live at once: the
+right-hand side, the two elimination arrays, the voltages, the
+result).
+
+| Folders | Bytes per item, 32-bit, 5 arrays | Items that fit in 6 GB (leaving a third free) |
+| --- | --- | --- |
+| 6,174 | 0.12 MB | about 32,000 |
+| 100,000 | 2 MB | about 2,000 |
+| 1,000,000 | 20 MB | about 200 |
+
+So a million folders fits for a couple of hundred items at a time,
+for inference. Four things make it practical, in the order to do
+them:
+
+1. **32-bit and chunks of items.** No code change beyond the dtype
+   and a loop; `gpu_check.py --scale` measures where it stops.
+2. **Do not differentiate by unrolling.** Reverse-mode through the
+   level loop keeps every level's intermediate, so memory is
+   multiplied by the number of levels (15 here, 25 on a random tree
+   of 100,000). The gradient of a linear solve is one more solve
+   with the same matrix; the conjugate-gradient kernel already does
+   it that way (`custom_linear_solve`), and the tree kernel should be
+   wrapped the same way before training at scale.
+3. **Sparse input, local solve.** A student will not score a million
+   folders densely. With the top few hundred scores as input, solve
+   on the union of their neighbourhoods and replace everything cut
+   off by a shunt to ground, which is the bounded form already
+   specified in `docs/design/LOCAL_GROUNDED_DIFFUSION.md`. Memory
+   then scales with the neighbourhood, not the tree. This is the
+   real answer at a million folders and is not written.
+4. **Return the top N only**, so the full result never leaves the
+   device.
+
+One caution about depth: the kernel does one scatter per tree level,
+and levels run one after another. A deep, narrow tree gives many small
+steps and little parallel work. That is a speed matter, not a memory
+one, and `gpu_check.py` reports the number of levels with its timings.
+
+### What still needs a GPU
+
+Nothing here ran on a GPU. Three things remain, all with
+`prolog/gpu_check.py`, which needs SWI-Prolog 9, SciPy, and JAX and/or
+PyTorch built for the GPU. It prints the device it found and says so
+if it found none. From the repository root:
+
+```bash
+# 1. 32-bit behaviour and both kernels on the device, random tree of 6,174 folders
+python prototypes/embedding_student_sweep/prolog/gpu_check.py \
+    --batch 2128 --out gpu_check.json
+
+# 2. the same on the real folder tree (needs the fixture; see Reproduce, step 1)
+python prototypes/embedding_student_sweep/prolog/gpu_check.py \
+    --data /tmp/fixture.npz --batch 2128 --out gpu_check_real.json
+
+# 3. memory at scale: 10,000 / 100,000 / 1,000,000 folders, batches 1 to 512,
+#    stopping each series at the first failure
+python prototypes/embedding_student_sweep/prolog/gpu_check.py \
+    --scale --out gpu_scale.json
+
+# also worth running there, on CPU or GPU: the full parity check
+python prototypes/embedding_student_sweep/prolog/check_parity.py --out parity.json
+```
+
+What to read in the output:
+
+- **1 and 2:** for each variant, backend and precision, the time per
+  call, the largest logit error against the 64-bit CPU reference, and
+  whether the top-1, top-10 and top-50 sets are unchanged. The
+  question is whether 32-bit on the GPU changes any ranking; on the
+  CPU it did not.
+- **3:** the largest batch that fits at each size, per backend and
+  precision, with PyTorch's peak memory. JAX preallocates most of the
+  GPU by default, so its peak is not reported; set
+  `XLA_PYTHON_CLIENT_PREALLOCATE=false` to see real use in
+  `nvidia-smi`.
+
+Two things to know before running on the PC: JAX has no GPU build for
+native Windows (it needs WSL2 or Linux; PyTorch runs on either), and
+the random score vectors in runs 1 and 3 are not a student's. A run on
+real student scores needs the checkpoints, which are not in the
+repository.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"

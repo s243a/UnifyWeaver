@@ -1,10 +1,11 @@
-% reranker_eval.pl - run the SWI reference on a data file and print scores.
+% reranker_eval.pl - run the SWI reference on a data file and print logits.
 %
 %   swipl -q -g main -t halt reranker_eval.pl -- spec.pl data.pl [Change ...]
 %
-% data.pl defines parent/2, item_count/2 and q(Index, Scores) with Scores
-% in the order of the folder IDs. Prints one line per q/2 fact: the
-% scores, space separated, at full precision.
+% data.pl defines parent/2, item_count/2, optionally extra_edge/2, and
+% q(Index, Scores) with Scores in the order of the folder IDs. If it
+% also defines target(Index, Folder), a last line "loss X" is printed.
+% One line per q/2 fact: the logits, space separated.
 
 :- use_module(reranker_reference).
 :- use_module(library(apply)).
@@ -20,6 +21,14 @@ main :-
     rr_apply_variant(Cs0, Changes, Cs),
     rr_instantiate(Cs, rr_data, M),
     rr_network(M, Net),
-    forall(rr_data:q(_, Q),
-           ( rr_scores(M, Net, Q, Scores),
-             maplist([S]>>format('~15e ', [S]), Scores), nl )).
+    findall(I-Q, rr_data:q(I, Q), IQs),
+    forall(member(_-Q, IQs),
+           ( rr_logits(M, Net, Q, Zs),
+             maplist([Z]>>format('~15e ', [Z]), Zs), nl )),
+    (   predicate_property(rr_data:target(_, _), defined)
+    ->  findall(Q, member(_-Q, IQs), Qs),
+        findall(T, ( member(I-_, IQs), rr_data:target(I, T) ), Ts),
+        rr_loss(M, Net, Qs, Ts, Loss),
+        format('loss ~15e~n', [Loss])
+    ;   true
+    ).
