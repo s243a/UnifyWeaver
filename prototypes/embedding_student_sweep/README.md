@@ -3622,7 +3622,7 @@ matches a finite difference to nine digits on both trees.
    already bound to the JAX solver in #4487; I did not find one there,
    so there was no binding to build on.
 2. *A solver kernel per backend.* The JAX kernel uses one scatter per
-   tree level (13 levels here). It is exact and differentiable, and
+   tree level (15 levels here). It is exact and differentiable, and
    has only been run on CPU; nothing here measures it on a GPU. A
    PyTorch kernel is the same code with `index_add`. For graphs that
    are not trees (the all-hypernyms graph, or the general operator in
