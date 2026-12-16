@@ -4573,7 +4573,7 @@ spec: `cg_start`, `cg_step` (11 goals), `cg_residual`,
 `solve_leaky_iterated`, and `solve_leaky_declared`, which states that
 the result solves `leaky_matvec` so that the gradient is one more
 solve. `iterate` is `jax.lax.while_loop` on JAX and a plain loop in
-PyTorch and SWI. The spec now has 50 rules and 22 array goals.
+PyTorch and SWI. The spec now has 50 rules and 24 array goals.
 
 **Checks** (`check_arrays.py`, graph with 7 extra edges), largest
 difference from the sparse factorization:
