@@ -4485,6 +4485,65 @@ the earlier checks; `rerank_graph_cg` gives the same numbers.
 still goes back through every iteration. Both belong to the GPU run:
 `check_arrays.py --torch-device cuda`.
 
+## The implicit gradient in PyTorch, and a declared loop: plan, written before the code
+
+This section was committed before any of the code it describes.
+
+**1. The gradient of a solve as one more solve, in PyTorch.** JAX
+already does this through `custom_linear_solve`. PyTorch gets the same
+result with a small autograd function: solve without recording
+anything; form the residual `b - A x` with gradients on (its value is
+about zero); add a term that is zero going forward and, going
+backward, solves the same system for the incoming gradient. The
+gradient that comes out is `A^-1 (db - dA x)`, the exact one, and
+nothing from the iterations is kept. `solve_cg` in PyTorch switches to
+it.
+
+**2. A declared loop.** Three small additions to the array goals:
+
+- `pack(List, S)` and `unpack(S, List)`, so a loop can carry several
+  arrays as one state;
+- `iterate(Step, State0, Args, until(Stop, StopArgs), Max, State)`:
+  repeat `State := Step(State, Args...)` until `Stop(State,
+  StopArgs...)` is at most 0, or `Max` steps. JAX: `lax.while_loop`;
+  PyTorch and SWI: a plain loop;
+- `linear_solve(Operator, OpArgs, Solver, B, X)`: X is what the rule
+  `Solver(OpArgs..., B, X)` computes, declared to be the solution of
+  `Operator(X, OpArgs...) = B` for a symmetric operator. The value
+  comes from the solver; the gradient comes from the declaration (one
+  more solve), in both backends. This is what keeps the gradient out
+  of the loop however the loop is written.
+
+With these, conjugate gradients itself is written in the spec:
+`cg_start`, `cg_step`, `cg_residual`, `solve_leaky_iterated`, and
+`rerank_graph_iterated` on top. After that no numerical loop is
+hand-written for the leaky solve on any side; what remains in Python
+is the generic `iterate` and the generic implicit-gradient wrapper.
+
+**Decided in advance.**
+
+- JAX's built-in solver stays the default behind `solve_cg`. The
+  loop written in the spec is a second route to the same answer, there
+  to show the construct and for solvers JAX does not ship.
+- The step rule calls `leaky_matvec` by name. Passing an operator rule
+  into a step rule would need a higher-order goal; that is left out
+  and listed in `prolog/TODO.md`.
+
+**Checks.**
+
+- `rerank_graph_iterated` against the sparse factorization on all
+  three sides (1e-8), and against `rerank_graph_cg`.
+- Gradients with respect to the edge exponent: PyTorch implicit
+  against PyTorch through the loop (the earlier number), against JAX,
+  for both `solve_cg` and the spec-written loop.
+- Peak memory of the PyTorch gradient, implicit against through the
+  loop, measured once on the real tree with extra edges.
+- The shape checker accepts the new rules, and refuses a step rule
+  whose result does not have the shape of its state.
+
+**Then** `prolog/TODO.md`: what is still missing after this, why, and
+how each would be done.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
