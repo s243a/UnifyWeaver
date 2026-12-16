@@ -4309,6 +4309,96 @@ being built.
 runs until a tolerance is met, which a fixed sweep cannot express. And
 the sweep is specific to trees; it is not general recursion.
 
+### Lowering the solve and the hop kernel: results
+
+It was modest, so it was built. Files in `prolog/`; nothing under
+`src/` was changed.
+
+**What was added.** Two goals, `sweep_up/4` and `sweep_down/4`: a pass
+over the levels of the declared tree whose step is an ordinary spec
+rule, elementwise over the edges of one level. Each is one loop in the
+SWI reference and one in each backend table (a gather, the rule, a
+scatter). The level schedule is derived from the declared tree in SWI
+and exported with the indices, so the backends do not compute it.
+
+With them the two kernels are rules in `model_spec.pl`:
+
+| Rule | Goals | Step rules |
+| --- | --- | --- |
+| `solve_leaky_lowered(Cond, Leak, Q, V)` | two segment sums, three sweeps, two `ew` | `eliminate_diagonal`, `eliminate_rhs`, `back_substitute`, one `ew` each |
+| `hop_lowered(W, R, H)` | two sweeps | `hop_up`, `hop_down`, one `ew` each |
+
+The shape checker covers the sweeps: the state must end in the tree's
+folder axis, node and edge data in theirs, and the step rule's result
+must fit one level.
+
+**Parity** (`check_sweeps.py`), largest absolute difference. The
+reference is the sparse factorization for the solve and
+`tree_two_pass.tree_sum` for the hop kernel, with arbitrary positive
+conductances and leaks.
+
+| Rule | Random tree, 300 folders: SWI / JAX / PyTorch | Real tree, 6,174 folders, 15 levels: SWI / JAX / PyTorch | Lowered minus hand-written kernel, real tree: JAX / PyTorch |
+| --- | --- | --- | --- |
+| `solve_leaky_lowered` | 6.9e-18 / 8.7e-18 / 8.7e-18 | 8.7e-19 / 8.7e-19 / 8.7e-19 | 4.3e-19 / 4.3e-19 |
+| `hop_lowered` | 1.0e-17 / 6.9e-18 / 6.9e-18 | 1.7e-18 / 2.6e-18 / 2.6e-18 | 0 / 0 |
+| `rerank_default_lowered` (logits) | 8.9e-15 / 1.8e-15 / 1.8e-15 | 1.3e-13 / 7.1e-15 / 7.1e-15 | 3.6e-15 / 3.6e-15 |
+| `hop_score_lowered` | 6.9e-18 / 3.5e-18 / 3.5e-18 | 8.7e-19 / 6.5e-19 / 6.5e-19 | 0 / 0 |
+
+All pass at 1e-9. The hop kernel is identical to the hand-written one
+to the last bit, the solve to rounding. In SWI the lowered rules agree
+with SWI's own kernels to 1e-14.
+
+**Gradients**, of a weighted sum of the result, lowered against
+hand-written, largest relative difference on the real tree:
+
+| | Conductances | Leaks | Input | Hop kernel, input |
+| --- | --- | --- | --- | --- |
+| JAX | 2.5e-16 | 1.2e-16 | 2.2e-16 | 0 |
+| PyTorch | 3.4e-16 | 2.5e-16 | 2.2e-16 | 0 |
+| JAX against PyTorch, lowered | 1.7e-16 | 1.2e-16 | 0 | |
+
+**Time per call on the CPU**, 256 items on the real tree:
+
+| | Hand-written | Lowered |
+| --- | --- | --- |
+| JAX, solve | 54.0 ms | 35.5 ms |
+| JAX, hop | 32.6 ms | 32.7 ms |
+| PyTorch, solve | 84.5 ms | 62.2 ms |
+| PyTorch, hop | 48.2 ms | 51.1 ms |
+
+The lowered solve is not slower for doing three sweeps instead of two;
+it is about a third faster. The diagonal does not depend on the input,
+and written as its own sweep it is computed once for all items, where
+the hand-written kernel carries it per item. These are single CPU
+runs of five calls each, so read the direction, not the digits.
+
+**What this changes.**
+
+- The solve and the hop kernel are now generated from Prolog like
+  everything else. `kernel(solve_leaky(...))` and `kernel(hop(...))`
+  remain in the table and the earlier rules still call them; the
+  `_lowered` rules sit beside them and give the same numbers. Switching
+  the earlier rules over is a one-line change each and was not made, so
+  that the earlier checks keep testing what they tested.
+- What is left as a hand-written kernel is conjugate gradients alone,
+  whose loop runs to a tolerance.
+- The sweep is a tree construct, not general recursion. A new
+  recurrence over tree levels (for example a sum over ancestors) can
+  be written with it; a loop of another shape cannot.
+
+**GPU.** Not run on one. The lowered forms use the same gather and
+scatter calls as the hand-written kernels, so nothing new in kind:
+
+```bash
+python prototypes/embedding_student_sweep/prolog/check_sweeps.py \
+    --torch-device cuda --out sweeps_gpu.json
+```
+
+Whether the lowered solve is also faster on a GPU is worth reading
+off that run; on a GPU the cost is the number of scatters per level,
+and the lowered form does three per level where the hand-written does
+two for each of two arrays.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
@@ -4484,7 +4574,8 @@ The Prolog version of the re-ranker is checked with
 `python3 prototypes/embedding_student_sweep/prolog/check_parity.py`
 (SWI-Prolog 9, JAX and SciPy; no data files), and with `--data
 /tmp/fixture.npz` on the real tree. The array-step spec is checked with
-`prolog/check_arrays.py` the same way (it also needs PyTorch).
+`prolog/check_arrays.py` the same way (it also needs PyTorch). The
+kernels written as sweeps are checked with `prolog/check_sweeps.py`.
 
 `make_plots.py` redraws the three PNGs in `plots/` from the committed
 result files (it needs matplotlib). The design note built on these

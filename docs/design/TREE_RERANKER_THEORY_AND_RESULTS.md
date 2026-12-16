@@ -514,7 +514,9 @@ well below 0.03 moves the misses at 120 and 2,048 by at most 0.1 point.
    Python module that runs on JAX or PyTorch. All three agree with the
    hand-written student and the test scripts to rounding, on the
    trained checkpoint and the real tree. The solve and the hop kernel
-   stay named kernels. Still to do: move it into the compiler beside
+   are also written in the spec, as declared sweeps over the tree's
+   levels, and match the hand-written kernels to rounding, gradients
+   included; only conjugate gradients stays a hand-written kernel. Still to do: move it into the compiler beside
    the declarative-model targets, declare parameters and the training
    loop, the remaining objectives, and GPU runs. The prototype README
    lists what is generated and what is still hand-written.

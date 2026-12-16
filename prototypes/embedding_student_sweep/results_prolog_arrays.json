@@ -63,6 +63,22 @@
     "folder"
    ],
    "filed_loss": [],
+   "rerank_default_lowered": [
+    "item",
+    "folder"
+   ],
+   "hop_score_lowered": [
+    "item",
+    "folder"
+   ],
+   "solve_leaky_lowered": [
+    "item",
+    "folder"
+   ],
+   "hop_lowered": [
+    "item",
+    "folder"
+   ],
    "mean_all": [],
    "sd_all": []
   }
@@ -335,5 +351,5 @@
    "passed": true
   }
  ],
- "spec_hash": "e6567d001e75bb7d842931658609e10736ee2e2582187237366fe587f0d0a924"
+ "spec_hash": "1031974e36927bd63404573e8b5326f9a49161b79c1afedc09bb3a7cec410cec"
 }

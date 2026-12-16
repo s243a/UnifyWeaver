@@ -124,6 +124,16 @@ emit_goal(_, reduce(Op, A, Out), Env-I, S) :- !,
     must_be(oneof([sum, mean, max, min, norm, logsumexp]), Op),
     lookup(A, Env, PA), fresh(Out, Env-I, S, P),
     format('    ~w = K.reduce("~w", ~w)~n', [P, Op, PA]).
+emit_goal(Rules, G, Env-I, S) :-
+    G =.. [Sweep, State, Data, Rule, Out], memberchk(Sweep, [sweep_up, sweep_down]), !,
+    (   atom(Rule), member(H-_, Rules), rule_name(H, Rule) -> true ; existence_error(sweep_rule, Rule) ),
+    lookup(State, Env, PS),
+    maplist({Env}/[D, P]>>(   nonvar(D), D = node(X) -> lookup(X, Env, PX), format(atom(P), '("node", ~w)', [PX])
+                          ;   nonvar(D), D = edge(X) -> lookup(X, Env, PX), format(atom(P), '("edge", ~w)', [PX])
+                          ;   arg_py(D, Env, PX), format(atom(P), '("value", ~w)', [PX])
+                          ), Data, Ps),
+    atomic_list_concat(Ps, ', ', Txt),
+    fresh(Out, Env-I, S, P), format('    ~w = K.~w(~w, [~w], ~w)~n', [P, Sweep, PS, Txt, Rule]).
 emit_goal(_, kernel(Call, Out), Env-I, S) :- !,
     Call =.. [Name | Args],
     must_be(oneof([solve_leaky, hop, solve_leaky_graph]), Name),
@@ -273,6 +283,24 @@ goal_shape(Cl, _, R, G, E, [O-SQ | E]) :- G = kernel(solve_leaky_graph(C, L, Q, 
         SC == [EA], SL == [FA], append(_, [FA], SQ) -> true
     ;   bad(R, G, kernel_shapes(SC, SL, SQ))
     ).
+goal_shape(Cl, Rules, R, G, E, [Out-SS | E]) :-
+    G =.. [Sweep, State, Data, Rule, Out], memberchk(Sweep, [sweep_up, sweep_down]), !,
+    sh(State, E, SS),
+    (   memberchk(tree(EA, CI, _), Cl), memberchk(index(CI, EA, FA, _), Cl), append(Pre, [FA], SS) -> true
+    ;   bad(R, G, state_must_end_in_the_folder_axis(SS))
+    ),
+    append(Pre, [level], SL),
+    maplist({E, R, G, FA, EA}/[D, Sd]>>(
+                (   nonvar(D), D = node(X) -> sh(X, E, SX), ( append(P1, [FA], SX) -> append(P1, [level], Sd)
+                                                   ; bad(R, G, node_data_over_folders(SX)) )
+                ;   nonvar(D), D = edge(X) -> sh(X, E, SX), ( append(P1, [EA], SX) -> append(P1, [level], Sd)
+                                                   ; bad(R, G, edge_data_over_edges(SX)) )
+                ;   number(D) -> Sd = []
+                ;   sh(D, E, Sd)
+                ) ), Data, DataShapes),
+    (   member(H-B, Rules), rule_name(H, Rule) -> true ; existence_error(sweep_rule, Rule) ),
+    rule_shape(Cl, Rules, H, B, [SL | DataShapes], SR),
+    (   catch(broadcast(SL, SR, SL), _, fail) -> true ; bad(R, G, step_result_does_not_fit(SR, SL)) ).
 goal_shape(Cl, Rules, _, G, E, [Out-S | E]) :-          % a call to another rule
     rule_name(G, Name),
     member(H-B, Rules), rule_name(H, Name), functor(H, _, Ar), functor(G, _, Ar), !,

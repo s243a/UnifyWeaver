@@ -26,6 +26,7 @@
     as_load/3, as_call/2, as_export/2,
     ew/2, matmul_t/3, reduce/3, softmax/2, log_softmax/2, top_k/4,
     gather_rows/3, mix/3, take/3, mask_out/4, gather/3, segment_sum/3, strict_upper/2,
+    sweep_up/4, sweep_down/4,
     kernel/2, param/2, data/2, ones/2
 ]).
 
@@ -96,7 +97,18 @@ build_tree(M, EdgeAxis, ChildIx, ParentIx) :-
     findall(D-e(C, P, E), ( member(e(C, P, E), Edges), depth(Par, C, 0, D) ), DEs),
     msort(DEs, Shallow), pairs_values(Shallow, ShallowFirst),
     reverse(ShallowFirst, DeepFirst),
-    assertz(M:as_tree(N, Root, DeepFirst, ShallowFirst)).
+    assertz(M:as_tree(N, Root, DeepFirst, ShallowFirst)),
+    % the level schedule of the sweeps: edges grouped by the child's depth, deepest first
+    msort(DEs, ByDepth), group_levels(ByDepth, Levels0), reverse(Levels0, Levels),
+    assertz(M:as_levels(EdgeAxis, Levels)).
+
+group_levels([], []).
+group_levels([D-E | T], [[E | Same] | Rest]) :-
+    take_depth(T, D, Same, Other),
+    group_levels(Other, Rest).
+
+take_depth([D1-E | T], D, [E | Same], Other) :- D1 =:= D, !, take_depth(T, D, Same, Other).
+take_depth(Other, _, [], Other).
 
 depth(Par, C, D0, D) :-
     arg(C, Par, X),
@@ -134,7 +146,14 @@ as_export(M, File) :-
                 format(Out, '"~w": {"from": "~w", "to": "~w", "positions": [~w]}', [N, F, T, Txt]) )),
             format(Out, '}, "trees": [', []),
             findall(t(E, C, P), M:tree(E, C, P), Ts),
-            write_items(Out, Ts, [t(E, C, P)]>>format(Out, '{"edge_axis": "~w", "child": "~w", "parent": "~w"}', [E, C, P])),
+            write_items(Out, Ts, [t(E, C, P)]>>(
+                M:as_levels(E, Levels),
+                maplist([Lv, T1]>>( maplist([e(_, _, Ep), E0]>>(E0 is Ep - 1), Lv, E0s),
+                                    atomic_list_concat(E0s, ', ', T0), format(atom(T1), '[~w]', [T0]) ),
+                        Levels, LTs),
+                atomic_list_concat(LTs, ', ', LevelsTxt),
+                format(Out, '{"edge_axis": "~w", "child": "~w", "parent": "~w", "levels": [~w]}',
+                       [E, C, P, LevelsTxt]) )),
             format(Out, '], "settings": {', []),
             findall(N-V, M:setting(N, V), NVs),
             write_items(Out, NVs, [N-V]>>( V1 is float(V), format(Out, '"~w": ~w', [N, V1]) )),
@@ -343,6 +362,62 @@ segment_(A, Ps, N, Out) :-
         Acc =.. [_ | Out]
     ;   maplist({Ps, N}/[Row, O]>>segment_(Row, Ps, N, O), A, Out)
     ).
+
+% ---------------------------------------------------------------------------
+% Sweeps over the levels of the declared tree
+% ---------------------------------------------------------------------------
+% sweep_up(+State0, +Data, +Rule, -State): deepest level first; for the
+%   edges of a level, State[parent] += Rule(State[child], Data...).
+% sweep_down(+State0, +Data, +Rule, -State): shallowest level first;
+%   State[child] = Rule(State[parent], Data...).
+% Data is a list of node(X) (over folders, taken at the level's
+% children), edge(C) (over the tree's edges, taken at the level's edges)
+% or a number. Rule is a rule of the spec, elementwise over one level.
+% The state, and any node or edge array, may carry a leading item axis.
+
+sweep_up(S0, Data, Rule, S) :- sweep(up, S0, Data, Rule, S).
+sweep_down(S0, Data, Rule, S) :- sweep(down, S0, Data, Rule, S).
+
+sweep(Dir, S0, Data, Rule, S) :-
+    current(M), M:as_levels(_, Deep),
+    (   Dir == up -> Levels = Deep ; reverse(Deep, Levels) ),
+    (   is_vector(S0) -> maplist(as_term, Data, Terms), sweep1(Dir, M, Levels, Rule, Terms, S0, S)
+    ;   length(S0, B), numlist(1, B, Is),
+        maplist({Dir, M, Levels, Rule, Data}/[I, Row, Out]>>(
+                    maplist(item_data(I), Data, Terms),
+                    sweep1(Dir, M, Levels, Rule, Terms, Row, Out) ), Is, S0, S)
+    ).
+
+as_term(node(X), node(T)) :- !, T =.. [x | X].
+as_term(edge(X), edge(T)) :- !, T =.. [x | X].
+as_term(X, X) :- number(X).
+
+item_data(I, node(X), node(T)) :- !, ( is_vector(X) -> R = X ; nth1(I, X, R) ), T =.. [x | R].
+item_data(I, edge(X), edge(T)) :- !, ( is_vector(X) -> R = X ; nth1(I, X, R) ), T =.. [x | R].
+item_data(_, X, X) :- number(X).
+
+sweep1(Dir, M, Levels, Rule, Terms, S0, S) :-
+    T =.. [s | S0],
+    forall(member(Level, Levels),
+           (   maplist([e(C, _, _), C]>>true, Level, Cs),
+               maplist([e(_, P, _), P]>>true, Level, Ps),
+               maplist([e(_, _, E), E]>>true, Level, Es),
+               (   Dir == up -> From = Cs ; From = Ps ),
+               maplist({T}/[I, X]>>arg(I, T, X), From, State),
+               maplist(level_arg(Cs, Es), Terms, Args),
+               append([State | Args], [Result], All), G =.. [Rule | All],
+               once(M:G),
+               (   number(Result) -> maplist({Result}/[_, R]>>(R = Result), Cs, Rs) ; Rs = Result ),
+               (   Dir == up
+               ->  forall(( nth1(K, Ps, P), nth1(K, Rs, R) ), ( arg(P, T, X0), X is X0 + R, nb_setarg(P, T, X) ))
+               ;   forall(( nth1(K, Cs, C), nth1(K, Rs, R) ), nb_setarg(C, T, R))
+               )
+           )),
+    T =.. [_ | S].
+
+level_arg(Cs, _, node(T), Xs) :- !, maplist({T}/[I, X]>>arg(I, T, X), Cs, Xs).
+level_arg(_, Es, edge(T), Xs) :- !, maplist({T}/[I, X]>>arg(I, T, X), Es, Xs).
+level_arg(_, _, X, X).
 
 % ---------------------------------------------------------------------------
 % Named kernels (trees)

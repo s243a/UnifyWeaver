@@ -57,6 +57,10 @@ signature(rerank_standardized, [[item, folder]]).
 signature(rerank_graph,       [[item, folder]]).
 signature(filed,              [[item, dim], [folder, dim]]).
 signature(filed_loss,         [[item, dim], [folder, dim], [item]]).
+signature(rerank_default_lowered, [[item, folder]]).
+signature(hop_score_lowered,  [[item, folder]]).
+signature(solve_leaky_lowered, [[tree_edge], [folder], [item, folder]]).
+signature(hop_lowered,        [[item, folder], []]).
 signature(mean_all,           [[item, folder]]).
 signature(sd_all,             [[item, folder]]).
 data_shape(item_count, [folder]).
@@ -302,6 +306,57 @@ rerank_graph(Q, Z) :-
     degree_graph(N),
     ew(S, G * V * N ** E),
     logit_of(S, Z).
+
+% --- The two kernels as sweeps over the tree's levels -------------------------
+% The same computations as kernel(solve_leaky(...)) and kernel(hop(...)),
+% written with sweep_up/4 and sweep_down/4. A step rule is elementwise
+% over the edges of one level.
+
+% (L(Cond) + diag(Leak)) V = Q on the tree, by elimination:
+%   a_f = leak_f + incident conductances - sum over children of c^2 / a_child
+%   b_f = q_f + sum over children of c * b_child / a_child
+%   v_child = (b_child + c * v_parent) / a_child,   v_root = b_root / a_root
+eliminate_diagonal(Achild, C, D) :-
+    ew(D, -(C * C) / Achild).
+eliminate_rhs(Bchild, Achild, C, D) :-
+    ew(D, C * Bchild / Achild).
+back_substitute(Vparent, Bchild, Achild, C, V) :-
+    ew(V, (Bchild + C * Vparent) / Achild).
+
+solve_leaky_lowered(Cond, Leak, Q, V) :-
+    segment_sum(Cond, index(child), I1),
+    segment_sum(Cond, index(parent), I2),
+    ew(A0, Leak + I1 + I2),
+    sweep_up(A0, [edge(Cond)], eliminate_diagonal, A),
+    sweep_up(Q, [node(A), edge(Cond)], eliminate_rhs, B),
+    ew(V0, B / A),                              % right at the root; the rest is overwritten
+    sweep_down(V0, [node(B), node(A), edge(Cond)], back_substitute, V).
+
+% H[f] = sum over x of W[x] R^hops(x, f).
+hop_up(Dchild, R, D) :-
+    ew(D, R * Dchild).
+hop_down(Tparent, Dchild, R, T) :-
+    ew(T, Dchild + R * (Tparent - R * Dchild)).
+
+hop_lowered(W, R, H) :-
+    sweep_up(W, [R], hop_up, Down),
+    sweep_down(Down, [node(Down), R], hop_down, H).
+
+% The default re-ranker and the hop score on the lowered kernels.
+rerank_default_lowered(Q, Z) :-
+    conductance(C), leak(uniform, G),
+    solve_leaky_lowered(C, G, Q, V),
+    prior(P),
+    ew(S, G * V * P),
+    logit_of(S, Z).
+
+hop_score_lowered(Q, H) :-
+    setting(hop_temperature, T),
+    ew(R, exp(-1 / T)),
+    ones(folder, One),
+    hop_lowered(One, R, Norm),
+    ew(W, Q / Norm),
+    hop_lowered(W, R, H).
 
 % --- Student and re-ranker joined ------------------------------------------
 % From query vectors to re-ranked logits.

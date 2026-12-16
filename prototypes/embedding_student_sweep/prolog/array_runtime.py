@@ -57,6 +57,9 @@ class Context:
             self.graph = rt.Graph(parent)
             # the kernel wants conductances in ascending child order; the spec gives edge order
             self._edge_to_child_order = self._idx(np.argsort(child, kind="stable"))
+            # the level schedule of the sweeps, as exported: edge positions per level, deepest first
+            self.levels = [(self._idx(lv), self._idx(child[lv]), self._idx(par[lv]))
+                           for lv in (np.asarray(x, int) for x in t.get("levels", []))]
 
     # ---- the caller's order ----
     def positions(self, axis, ids):
@@ -194,6 +197,35 @@ class Context:
             return self.xp.zeros(a.shape[:-1] + (n,), a.dtype).at[..., ix["positions"]].add(a)
         return self.torch.zeros(a.shape[:-1] + (n,), dtype=a.dtype, device=a.device).index_add(
             -1, ix["positions"], a)
+
+    # ---- sweeps over the tree's levels ----
+    def _level_args(self, data, edges, children):
+        out = []
+        for kind, x in data:
+            out.append(x[..., edges] if kind == "edge" else x[..., children] if kind == "node" else x)
+        return out
+
+    def sweep_up(self, state, data, rule):
+        """Deepest level first: state[parent] += rule(state[child], data...)."""
+        for edges, children, parents in self.levels:
+            contrib = rule(self, state[..., children], *self._level_args(data, edges, children))
+            if self.backend == "jax":
+                state = state.at[..., parents].add(contrib)
+            else:
+                contrib = contrib.expand(state.shape[:-1] + (len(parents),)) if hasattr(contrib, "expand") \
+                    else contrib
+                state = state.index_add(-1, parents, contrib)
+        return state
+
+    def sweep_down(self, state, data, rule):
+        """Shallowest level first: state[child] = rule(state[parent], data...)."""
+        for edges, children, parents in self.levels[::-1]:
+            new = rule(self, state[..., parents], *self._level_args(data, edges, children))
+            if self.backend == "jax":
+                state = state.at[..., children].set(new)
+            else:
+                state = state.index_copy(-1, children, new.expand(state.shape[:-1] + (len(children),)))
+        return state
 
     # ---- named kernels ----
     def solve_leaky(self, cond, leak, q):
