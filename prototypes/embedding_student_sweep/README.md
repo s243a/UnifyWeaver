@@ -2407,6 +2407,106 @@ stand in for where weight has to move, the leak is left out of the
 conductance arithmetic, and agreement would not prove the fit found
 its exponent for this reason.
 
+### Is 2 special, and does a folder prior replace the penalty: results
+
+`exponent_and_prior.py`, fresh split, five seeds per student; numbers
+in `results_exponent_and_prior.json`. Two of the three runs were
+killed for memory at the last step and rerun one at a time from the
+logged search values (`--resume`); the numbers are not affected.
+
+**Test 1: the exponent fixed.** Leak and gloss exponent chosen on
+held-out hit@50 for each α. Held-out and test hit@10 / 50 / 120, %.
+
+| α | KL only: β, leak | held-out | test | margin at 10 only: β, leak | held-out | test | KL + margin at 10: β, leak | held-out | test |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 | 1, 100 | 69.9 / 85.4 / 91.1 | 69.5 / 85.5 / 91.6 | 1, 30 | 81.1 / 91.3 / 94.2 | 82.3 / 91.8 / 94.9 | 1, 100 | 81.4 / 91.3 / 94.4 | 82.0 / 91.5 / 94.8 |
+| 1 | 1, 10 | 70.9 / 86.2 / 91.8 | 70.4 / 86.5 / 92.4 | 1, 3 | 81.2 / 92.2 / 95.2 | 82.0 / 92.6 / 95.5 | 1, 3 | 80.6 / 92.3 / 95.1 | 81.1 / 92.4 / 95.7 |
+| 1.5 | 1, 3 | 71.1 / 86.4 / 92.0 | 70.3 / 86.8 / 92.7 | 0, 3 | 81.7 / 92.4 / 95.2 | 82.3 / 92.8 / 95.5 | 1, 3 | 81.3 / 92.3 / 95.2 | 81.9 / 92.5 / 95.7 |
+| 2 | 0, 3 | 71.3 / 86.5 / 92.1 | 70.1 / 86.9 / 92.6 | 0, 3 | 82.0 / 92.5 / 95.2 | 82.6 / 92.9 / 95.5 | 1, 1 | 80.5 / 92.4 / 95.3 | 80.7 / 92.4 / 95.7 |
+| 2.5 | 1, 1 | 70.8 / 86.5 / 92.2 | 69.8 / 86.9 / 92.6 | 0, 1 | 81.3 / 92.4 / 95.2 | 81.7 / 92.8 / 95.3 | 1, 1 | 81.0 / 92.3 / 95.2 | 81.4 / 92.5 / 95.7 |
+| 3 | 1, 1 | 70.9 / 86.5 / 92.1 | 70.3 / 86.8 / 92.4 | 1, 0.3 | 80.3 / 92.4 / 95.2 | 80.9 / 92.6 / 95.2 | 0, 1 | 80.9 / 92.2 / 95.3 | 81.5 / 92.3 / 95.6 |
+| 4 | 1, 1 | 71.2 / 86.4 / 91.9 | 70.4 / 86.6 / 92.3 | 0, 0.3 | 80.8 / 92.3 / 95.1 | 81.5 / 92.7 / 95.3 | 1, 0.3 | 80.6 / 92.0 / 95.1 | 80.9 / 92.3 / 95.5 |
+| none | | 71.0 / 85.4 / 91.0 | 70.3 / 85.8 / 91.4 | | 82.0 / 91.1 / 93.8 | 83.1 / 91.7 / 94.5 | | 81.6 / 91.2 / 94.2 | 82.3 / 91.4 / 94.6 |
+
+- **A penalty is needed.** At α = 0 the best the search can do is a
+  very large leak (30 to 100), which barely moves anything: no gain at
+  hit@50. From α = 1 up the gain at hit@50 is 0.7 to 1.2 points.
+- **Above about 1.5 it is flat.** Between α = 1.5 and 4, hit@50 and
+  hit@120 move by 0.1 to 0.4 points on held-out and on test. 2 is not
+  a special value; it sits on a plateau.
+- **Hit@10 jumps around** between neighbouring α (for example 80.7 to
+  82.6 for the margin students) with no pattern, because each α also
+  picks a different leak and gloss setting. Nothing here shows a peak
+  at 2.
+- The chosen leak falls as α rises (10 → 3 → 1 → 0.3). A higher
+  exponent closes edges, and the fit opens the rest by lowering the
+  leak. At α = 3 and 4 the leak reached 0.3, the bottom of its grid.
+
+**Test 2: a per-folder prior.** Second-half held-out hit@50, %, by α
+(best of three leaks), for the softmax model without and with the
+prior `log(1 + training items at the folder)`:
+
+| Student | Arm | α = 0 | α = 1 | α = 1.5 | α = 2 | α = 2.5 | α = 3 | α = 4 | Chosen α |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | no prior | 85.60 | 86.09 | 86.24 | 86.37 | 86.45 | 86.56 | 86.43 | 3 |
+| KL only | with prior | 87.41 | 87.27 | 87.37 | 87.37 | 87.22 | 87.07 | 86.84 | 0 |
+| margin at 10 only | no prior | 92.42 | 92.63 | 92.76 | 92.88 | 92.76 | 92.71 | 92.44 | 2 |
+| margin at 10 only | with prior | 93.50 | 93.46 | 93.38 | 93.12 | 92.91 | 92.82 | 92.50 | 0 |
+| KL + margin at 10 | no prior | 92.27 | 92.59 | 92.84 | 92.86 | 92.74 | 92.73 | 92.58 | 2 |
+| KL + margin at 10 | with prior | 92.84 | 92.88 | 92.84 | 92.86 | 92.89 | 92.80 | 92.65 | 2.5 |
+
+- **Without the prior the model wants a penalty.** α = 0 is 0.5 to
+  1.0 points below the best, and the best is at 2 to 3.
+- **With the prior it no longer does.** The chosen α drops to 0 for
+  two students. For the third (KL + margin) the rule picks 2.5, but
+  the whole row from 0 to 3 lies within 0.09 points, so α = 0 costs
+  0.05. In all three the curve against α goes flat once the prior is
+  there.
+- That is the shift named in the plan as the evidence. The edge
+  penalty was doing a prior's job: keeping weight on busy folders,
+  which are the true folder more often than their weight says.
+- The prior's fitted weight is 0.24 to 0.68 per unit of
+  log(1 + count).
+
+**Test, against the combined softmax** (student + hop + laplace).
+Differences are paired with 95% intervals.
+
+| Student | Model | hit@10 / 50 / 120 | Minus combined: @10 | @50 | @120 |
+| --- | --- | --- | --- | --- | --- |
+| KL only | student + prior | 70.9 / 86.0 / 91.7 | -0.9 [-1.9, -0.1] | -1.6 [-2.3, -0.9] | -1.6 [-2.2, -1.0] |
+| KL only | student + laplace(α) | 70.6 / 86.9 / 92.4 | -1.2 [-1.8, -0.5] | -0.8 [-1.2, -0.3] | -0.8 [-1.2, -0.5] |
+| KL only | student + laplace(α) + prior | 72.2 / 87.6 / 93.1 | +0.5 [-0.3, +1.3] | -0.0 [-0.6, +0.6] | -0.1 [-0.6, +0.3] |
+| KL only | combined | 71.8 / 87.6 / 93.3 |  | |  |
+| KL only | **combined + prior** | 72.6 / 87.9 / 93.5 | +0.8 [+0.1, +1.5] | +0.3 [-0.3, +0.8] | +0.2 [-0.1, +0.6] |
+| margin at 10 only | student + prior | 83.4 / 91.7 / 94.7 | -0.1 [-0.7, +0.6] | -1.3 [-1.8, -0.9] | -1.0 [-1.4, -0.6] |
+| margin at 10 only | student + laplace(α) | 83.3 / 92.4 / 95.3 | -0.2 [-0.6, +0.2] | -0.7 [-1.0, -0.4] | -0.4 [-0.6, -0.2] |
+| margin at 10 only | student + laplace(α) + prior | 83.6 / 92.6 / 95.4 | +0.1 [-0.5, +0.8] | -0.5 [-0.9, -0.1] | -0.3 [-0.6, +0.0] |
+| margin at 10 only | combined | 83.5 / 93.1 / 95.7 |  | |  |
+| margin at 10 only | **combined + prior** | 84.1 / 93.1 / 96.1 | +0.7 [+0.1, +1.3] | +0.0 [-0.3, +0.4] | +0.4 [+0.1, +0.7] |
+| KL + margin at 10 | student + prior | 82.4 / 91.3 / 94.6 | -0.4 [-1.0, +0.2] | -1.6 [-2.1, -1.2] | -1.4 [-1.8, -0.9] |
+| KL + margin at 10 | student + laplace(α) | 82.4 / 92.3 / 95.5 | -0.5 [-0.9, -0.0] | -0.7 [-0.9, -0.4] | -0.5 [-0.7, -0.3] |
+| KL + margin at 10 | student + laplace(α) + prior | 82.9 / 92.4 / 95.6 | +0.1 [-0.4, +0.6] | -0.5 [-0.8, -0.2] | -0.4 [-0.7, -0.2] |
+| KL + margin at 10 | combined | 82.8 / 93.0 / 96.0 |  | |  |
+| KL + margin at 10 | **combined + prior** | 82.9 / 93.0 / 96.0 | +0.1 [-0.4, +0.5] | +0.1 [-0.3, +0.4] | +0.0 [-0.2, +0.3] |
+
+- **Adding the prior to the combined model helps two students at
+  hit@10**: +0.8 [+0.1, +1.5] for KL only and +0.7 [+0.1, +1.3] for
+  margin only, with nothing lost at 50 or 120. For KL + margin it
+  changes nothing (+0.1). Nothing was searched for this model, so
+  these are clean test comparisons.
+- The prior alone, with no graph feature, does not do it: student +
+  prior is 1.3 to 1.6 points behind the combined model at hit@50.
+  The graph features are still needed; the prior only takes over the
+  part the degree penalty was doing.
+- As the plan said, the gain from the prior is not itself the
+  evidence about the exponent; the flat curve against α is.
+
+**What this settles.** The exponent of about 2 is not a law. A
+penalty of 1.5 or more is enough, anything above that is the same,
+and with a folder prior in the model even 0 is enough. Path counting
+(third check) explains why some penalty is right; the rest of the
+learned value was standing in for a missing prior.
+
 ## A leak that grows with degree: plan, written before the run
 
 This section was committed before the run. The results go below it.
