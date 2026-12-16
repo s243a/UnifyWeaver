@@ -2846,6 +2846,65 @@ average over folders of a given degree. It does not show that degree
 is the right variable; the folder's item count, which the earlier
 prior used, may be the real one and degree its stand-in.
 
+### Is the degree prior correcting a base rate: results
+
+`degree_base_rate.py`, fresh split, five seeds per student; numbers in
+`results_degree_base_rate.json`. Held-out items; the test items agree
+to within 0.03 on every figure and are in the file.
+
+| Student | Scores | b: truth | a: scores | Naive gap b - a | Slope after γ = 0.25 | Matching γ | Likelihood γ |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | student | +0.85 [+0.82, +0.89] | +0.30 | +0.55 [+0.52, +0.59] | +0.55 | 0.56 [0.52, 0.59] | 0.55 [0.50, 0.60] |
+| KL only | uniform leak | same | +0.25 | +0.61 [+0.57, +0.64] | +0.50 | 0.61 [0.57, 0.64] | 0.60 [0.55, 0.65] |
+| margin only | student | same | +0.31 | +0.55 [+0.51, +0.58] | +0.55 | 0.56 [0.52, 0.59] | 0.55 [0.50, 0.60] |
+| margin only | uniform leak | same | +0.27 | +0.59 [+0.55, +0.62] | +0.51 | 0.60 [0.56, 0.63] | 0.60 [0.55, 0.65] |
+| KL + margin | student | same | +0.35 | +0.50 [+0.47, +0.53] | +0.60 | 0.51 [0.48, 0.54] | 0.50 [0.45, 0.55] |
+| KL + margin | uniform leak | same | +0.24 | +0.61 [+0.58, +0.65] | +0.49 | 0.62 [0.59, 0.65] | 0.60 [0.60, 0.65] |
+
+- **There is a real base rate to correct, and it is about n^0.55 to
+  n^0.6, not n^0.25.** The truth's slope is +0.85; the student's
+  scores have +0.30 to +0.35 and the uniform-leak output +0.24 to
+  +0.27.
+- **The three ways of measuring the needed γ agree with each other.**
+  The naive gap, the γ that matches the slopes and the γ that
+  maximizes likelihood all come out at 0.50 to 0.62, and each agrees
+  with the others to within 0.02. So here the slope does move about
+  one for one with γ, and a prior fitted as a probability model would
+  choose the same value as slope matching.
+- **None of them is 0.25.** Every interval excludes it, by 0.2 or
+  more. After the chosen γ = 0.25 the scores' slope is +0.49 to +0.60,
+  still well short of the truth's +0.85.
+
+**Called by the rule in the plan: a tuning knob at 0.25.** The value
+that hit@50 chose is less than half of what the base rate calls for.
+
+That is narrower than "the prior is arbitrary". The direction is
+right and the base rate is real; what selection for ranking does is
+apply about half of it. Held-out hit@50 says so directly: for the
+uniform leak with a prior it is 87.42 at γ = 0.25 and 86.59 at 0.5
+(KL only), 92.91 and 92.30 (margin only), 92.92 and 92.14 (KL +
+margin), and it falls fast beyond that. Full correction is best for
+the probability of the true folder and worse for getting it into the
+top 50.
+
+A reason this can happen, not tested: the base rate is an average
+over folders of a given degree, and applying it in full lifts every
+busy folder on every item, including the many items it has nothing to
+do with. A ranking measure pays for each of those; a likelihood
+averages them away.
+
+**What follows for the write-up.**
+
+- The readout term should be called a learned adjustment in the
+  direction of a known base rate, at about half its strength, not a
+  prior and not a likelihood correction. dot's caution stands.
+- A model fitted by cross-entropy, as the combined softmax is, would
+  be expected to want the larger value. The folder prior fitted there
+  was on item counts, not degree, so its weight (0.24 to 0.68) is not
+  comparable; this was not checked for degree.
+- As planned, this does not show that degree is the right variable.
+  The folder's item count may be, with degree standing in for it.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"

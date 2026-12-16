@@ -260,6 +260,19 @@ student does the degree leak keep an edge. So on the students that
 matter the degree leak is a prior written into the leak, not a change
 to the hops.
 
+**The pull is a learned adjustment, about half of a real base rate.**
+The readout is `log(score) + γ·log(degree)`. The circuit is untouched
+and still conserves current; only the reweighted scores outside it are
+renormalized. Is γ = 0.25 correcting a base rate? Measured on held-out
+items: a folder is the true folder as about n^0.85, the scores give it
+n^0.25 to n^0.35, and the γ that closes the gap is 0.50 to 0.62 by
+three measures that agree (the gap in slopes, the γ that matches the
+slopes, and the γ that maximizes likelihood). Selection by hit@50
+chose 0.25, and every interval excludes it. So the base rate is real
+and the direction is right, but ranking wants about half of the
+correction that likelihood wants. The term should be called a learned
+adjustment, not a prior or a likelihood correction.
+
 The degree leak does not rebuild a penalty of 2 by another route: the
 effective per-hop slope of the best networks is -0.45 to -0.8, not -2.
 What it does is make busy folders better places for weight to land,
