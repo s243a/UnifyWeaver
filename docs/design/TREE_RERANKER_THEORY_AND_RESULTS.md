@@ -294,6 +294,21 @@ only moves the model toward the overshooting case. Range and landing
 are set apart by giving the readout its own strength, as in the
 default.
 
+**Voltage or collected current (dot's check).** For a fixed network
+there is one solution: the voltages that minimize the resistor energy
+minus the work supplied by the injected currents. It can be read as
+voltage `V_f` or as collected current `g_f·V_f`. With equal shunts the
+two rank identically (checked: no item differs). With unequal shunts
+they are different rankings: the top-10 sets differ on 97 to 100% of
+items. On a network tuned for current, reading voltage costs 12 to 24
+points of hit@10. Retuned for voltage, the degree-leak family comes
+back to within a point by inverting itself: shunts that *shrink* with
+degree (γ = -1) and an edge penalty of 2. So two opposite networks
+reach the same ranking, one per readout, and a fitted exponent means
+nothing without the readout it was fitted under. The items-as-leaves
+model picks collected current as the readout that matches it, and
+current is ahead or level on every row.
+
 The degree leak does not rebuild a penalty of 2 by another route: the
 effective per-hop slope of the best networks is -0.45 to -0.8, not -2.
 What it does is make busy folders better places for weight to land,

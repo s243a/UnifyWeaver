@@ -3243,6 +3243,92 @@ set beside step 1 to show how much retuning makes up for the readout.
   inverting the shunts (γ < 0), which also changes the routes the
   other way. Whether that works is the open question.
 
+### Voltage against collected current: results
+
+`frozen_readouts.py`, fresh split, five seeds per student; numbers in
+`results_frozen_readouts.json`.
+
+**Step 1, network frozen.** Test hit@10 / 50 / 120 and the reliable
+90% list, both readouts from the same solves.
+
+| Student | Network | Voltage | List | Collected current | List | Voltage minus current at hit@10 | Top-10 sets differ | Shared of 10 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | uniform leak | 70.1 / 86.9 / 92.6 | 92 | 70.1 / 86.9 / 92.6 | 92 | 0 | 0.0% | 10.00 |
+| KL only | degree leak | 60.2 / 80.1 / 88.7 | 163 | 72.3 / 88.7 / 93.8 | 73 | -12.1 [-13.6, -10.5] | 98.5% | 5.53 |
+| KL only | item-count leak | 48.6 / 68.7 / 77.6 | over 512 | 72.5 / 87.8 / 93.3 | 81 | -23.9 [-25.9, -21.9] | 99.8% | 4.26 |
+| KL only | split, item 10, loss 3 (not chosen) | 52.6 / 72.1 / 80.2 | 466 | 71.1 / 86.8 / 92.5 | 97 | -18.5 [-20.4, -16.4] | 99.8% | 4.25 |
+| margin only | uniform leak | 82.6 / 92.9 / 95.5 | 34 | 82.6 / 92.9 / 95.5 | 34 | 0 | 0.0% | 10.00 |
+| margin only | degree leak | 71.2 / 86.8 / 91.9 | 109 | 83.3 / 93.3 / 96.4 | 31 | -12.0 [-13.5, -10.6] | 97.4% | 6.59 |
+| margin only | item-count leak | 60.7 / 77.0 / 83.4 | 440 | 83.3 / 92.4 / 95.3 | 36 | -22.6 [-24.4, -20.8] | 99.9% | 4.93 |
+| margin only | split, item 10, loss 3 (not chosen) | 65.5 / 80.8 / 86.7 | 293 | 82.7 / 91.9 / 94.9 | 41 | -17.3 [-19.1, -15.4] | 99.9% | 4.89 |
+| KL + margin | uniform leak | 81.2 / 92.4 / 95.7 | 39 | 81.2 / 92.4 / 95.7 | 39 | 0 | 0.0% | 10.00 |
+| KL + margin | degree leak | 69.8 / 86.7 / 92.7 | 92 | 82.2 / 93.2 / 96.1 | 34 | -12.4 [-13.9, -11.0] | 97.5% | 6.48 |
+| KL + margin | item-count leak | 59.4 / 75.9 / 83.5 | 348 | 82.7 / 92.4 / 95.5 | 39 | -23.3 [-25.2, -21.2] | 99.9% | 4.71 |
+| KL + margin | split, item 10, loss 3 (not chosen) | 63.9 / 79.4 / 86.7 | 254 | 81.5 / 91.5 / 95.0 | 46 | -17.6 [-19.5, -15.7] | 99.8% | 4.64 |
+
+- **The check passes.** With equal shunts the two readouts give the
+  same ranking on every item.
+- **With unequal shunts they are different rankings, as dot said.**
+  The top-10 sets differ on 97 to 100% of items and share only 4 to 7
+  folders of 10.
+- **On a network tuned for current, voltage is far worse**: 12 points
+  of hit@10 on the degree leak and 23 to 24 on the item-count leak. It
+  is worse than no re-ranker at all (70.3, 83.1, 82.3). The prediction
+  was that voltage would lose the networks' gain; it loses much more
+  than that, because dividing by the shunt does not just remove the
+  pull toward busy folders, it reverses it.
+
+**Step 2, tuned for each readout.**
+
+| Student | Family | Readout | Chosen setting | Held-out hit@50 | Test hit@10 / 50 / 120 | List |
+| --- | --- | --- | --- | --- | --- | --- |
+| KL only | degree leak | voltage | α 2, γ -1, leak 1 | 87.62 | 71.3 / 88.0 / 93.2 | 80 |
+| KL only | degree leak | current | α 0, γ 0.5, leak 1 | 88.36 | 72.3 / 88.7 / 93.8 | 73 |
+| KL only | item count | voltage | α 0, scale 0.3 | 75.70 | 54.3 / 75.3 / 84.8 | 243 |
+| KL only | item count | current | α 0, scale 10 | 87.48 | 72.5 / 87.8 / 93.3 | 81 |
+| margin only | degree leak | voltage | α 2, γ -1, leak 1 | 93.24 | 82.5 / 93.2 / 96.0 | 31 |
+| margin only | degree leak | current | α 0, γ 0.5, leak 1 | 93.35 | 83.3 / 93.3 / 96.4 | 31 |
+| margin only | item count | voltage | α 0, scale 0.3 | 82.49 | 65.4 / 82.8 / 88.9 | 177 |
+| margin only | item count | current | α 0.6, scale 10 | 92.40 | 83.8 / 92.6 / 95.4 | 34 |
+| KL + margin | degree leak | voltage | α 2, γ -1, leak 1 | 92.95 | 81.8 / 92.9 / 95.9 | 35 |
+| KL + margin | degree leak | current | α 0.6, γ 0.5, leak 1 | 93.14 | 82.2 / 93.2 / 96.1 | 34 |
+| KL + margin | item count | voltage | α 0, scale 0.3 | 81.97 | 64.5 / 82.8 / 89.4 | 161 |
+| KL + margin | item count | current | α 0.6, scale 10 | 92.47 | 82.8 / 92.5 / 95.4 | 39 |
+
+- **In the degree family, retuning makes up almost all of it.** For a
+  voltage readout the search inverts the shunts (γ = -1: busy folders
+  leak *less*, so they hold a higher voltage) and brings back a steep
+  edge penalty (α = 2). That network is within 0.4 to 1.0 points of
+  the current-tuned one at hit@10 and 0.2 to 0.7 at hit@50, with
+  reliable lists of 80, 31 and 35 against 73, 31 and 34. Both chosen
+  values are at the edge of their grids (γ = -1, α = 2), so the
+  voltage arm may have a little more to give.
+- **In the item-count family it cannot.** The shunts are fixed to the
+  count and only the scale is free, so nothing can invert them.
+  Voltage picks the weakest scale and still ends 18 to 19 points of
+  hit@10 behind.
+- **Collected current is ahead or level on every row.**
+
+**What this separates.**
+
+1. *What the circuit solves* is one voltage field per network.
+2. *What the experiment rewards* depends on the readout, and the
+   tuned network is shaped by it. The same ranking quality is reached
+   by two opposite networks: shunts growing with degree and no edge
+   penalty, read by current; or shunts shrinking with degree and an
+   edge penalty of 2, read by voltage. So a fitted leak exponent, or a
+   fitted edge exponent, says nothing about the folder tree by itself.
+   It is half of a pair with the readout.
+3. This also puts the learned edge exponent of about 2 in its place
+   once more. It reappears here exactly when the readout cannot favour
+   busy folders directly, which is the reading the fixed-exponent and
+   prior tests gave.
+
+The structural model, items as leaves, picks out collected current as
+the readout that matches it: the current into a folder's items is the
+thing being predicted. On that model voltage is not an alternative
+reading of the same answer, and the numbers agree.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
@@ -3425,7 +3511,11 @@ The degree-exponent checks are `degree_exponent_check.py`,
 needs about 7 GB, so run one at a time), `degree_leak.py`,
 `degree_prior_vs_leak.py`, `degree_base_rate.py` and
 `item_count_leak.py` (the last three take `--degree-leak
-results_degree_leak.json`).
+results_degree_leak.json`). `split_leak.py` takes the same, and
+`frozen_readouts.py` adds `--split-leak results_split_leak.json`. The
+lost-fraction figures in `results_split_leak.json` were computed by a
+one-off calculation on the saved predictions and are not regenerated
+by `split_leak.py`.
 
 `two_leak.py` takes the same arguments as `background_node.py` and
 writes `results_two_leak.json`. `softmax_features.py` takes those
