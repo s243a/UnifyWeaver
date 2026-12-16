@@ -4733,7 +4733,7 @@ hit@10. The student should not run in fp16 as written. These are CPU
 runs; a GPU's fp16 arithmetic can differ in the last bit and the
 memory saving is only measurable there.
 
-**For the PC**, at commit `PLACEHOLDER` or later:
+**For the PC**, at commit `7303437` or later:
 
 ```bash
 # random problem (no data files): numbers, time and peak memory on the card
