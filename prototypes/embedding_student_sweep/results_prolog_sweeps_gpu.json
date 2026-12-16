@@ -1,0 +1,77 @@
+{
+ "folders": 300,
+ "real_tree": false,
+ "passed": true,
+ "results": [
+  {
+   "case": "solve_leaky_lowered(cond,leak,p)",
+   "swi": 6.938893903907228e-18,
+   "jax": 6.938893903907228e-18,
+   "jax_vs_hand_kernel": 3.469446951953614e-18,
+   "torch": 6.938893903907228e-18,
+   "torch_vs_hand_kernel": 3.469446951953614e-18,
+   "passed": true
+  },
+  {
+   "case": "hop_lowered(p,r)",
+   "swi": 1.0408340855860843e-17,
+   "jax": 6.938893903907228e-18,
+   "jax_vs_hand_kernel": 0.0,
+   "torch": 6.938893903907228e-18,
+   "torch_vs_hand_kernel": 0.0,
+   "passed": true
+  },
+  {
+   "case": "rerank_default_lowered(p)",
+   "swi": 8.881784197001252e-15,
+   "jax": 1.7763568394002505e-15,
+   "jax_vs_hand_kernel": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "torch_vs_hand_kernel": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "case": "hop_score_lowered(p)",
+   "swi": 6.938893903907228e-18,
+   "jax": 3.469446951953614e-18,
+   "jax_vs_hand_kernel": 0.0,
+   "torch": 3.469446951953614e-18,
+   "torch_vs_hand_kernel": 3.469446951953614e-18,
+   "passed": true
+  }
+ ],
+ "swi_lowered_vs_kernel": {
+  "rerank_default": 1.0658141036401503e-14,
+  "hop_score": 1.0408340855860843e-17
+ },
+ "gradients": {
+  "jax": {
+   "conductance": 3.222225772194141e-16,
+   "leak": 2.519080632378792e-16,
+   "input": 2.4113137813478995e-16,
+   "hop_input": 0.0
+  },
+  "torch": {
+   "conductance": 1.933335463316485e-16,
+   "leak": 1.5744253952367453e-16,
+   "input": 2.4113137813478995e-16,
+   "hop_input": 0.0
+  },
+  "jax_vs_torch": {
+   "conductance": 1.2888903088776568e-16,
+   "leak": 1.2595403161893961e-16,
+   "input": 8.037712604492997e-17
+  }
+ },
+ "seconds_per_call": {
+  "jax, solve, hand-written": 0.0005861602025106549,
+  "jax, solve, lowered": 0.0005678139976225793,
+  "jax, hop, hand-written": 0.0006068232003599405,
+  "jax, hop, lowered": 0.0006016051978804171,
+  "torch, solve, hand-written": 0.031623120198491964,
+  "torch, solve, lowered": 0.007922409602906555,
+  "torch, hop, hand-written": 0.013959334394894541,
+  "torch, hop, lowered": 0.0021757056005299092
+ },
+ "time_batch": 256
+}
