@@ -4435,6 +4435,56 @@ rule and refuse a product whose result does not match its input.
 depends on the numbers, so it is not a declared sweep. The existing
 kernel stays for the earlier checks.
 
+### Conjugate gradients over a lowered operator: results
+
+Files in `prolog/`; nothing under `src/` was changed.
+
+**What was added.**
+
+- Rules in `model_spec.pl`: `leaky_matvec(X, Cond, Leak, Y)` (two
+  gathers, two segment sums, two `ew`), `leaky_diagonal`,
+  `solve_leaky_cg`, and `rerank_graph_cg`.
+- A generic goal, `solve_cg(Rule, Args, Diagonal, B, X)`, for any
+  symmetric positive-definite operator given as a rule.
+- Behind it: on JAX the built-in `jax.scipy.sparse.linalg.cg`, wrapped
+  in JAX's `custom_linear_solve` so the gradient is one more solve; on
+  PyTorch, which has no built-in, a 14-line loop that takes the
+  operator as an argument; in SWI the same loop over lists.
+
+The PyTorch template is shorter than the kernel it replaces because it
+no longer contains the product or the diagonal: both now come from the
+spec.
+
+**Checks** (`check_arrays.py`, graph with 7 extra edges), largest
+absolute difference:
+
+| Case | SWI | JAX | PyTorch | Tolerance |
+| --- | --- | --- | --- | --- |
+| The lowered operator applied once, against the sparse matrix | 2.2e-16 | 5.6e-17 | 5.6e-17 | 1e-9 |
+| `rerank_graph_cg`, against the sparse factorization | 7.0e-11 | 2.4e-10 | 2.4e-10 | 1e-8 |
+| `rerank_graph`, the existing kernel, for comparison | 7.1e-15 (dense elimination) | 2.4e-10 | 2.4e-10 | 1e-8 |
+
+Gradient of a weighted sum of the logits with respect to the edge
+exponent, through the solve:
+
+| | Lowered operator | Existing kernel |
+| --- | --- | --- |
+| JAX | +1.4436471220e+01 | +1.4436471220e+01 |
+| PyTorch | +1.4436471221e+01 | +1.4436471221e+01 |
+
+The four agree to ten digits. The shape checker accepts the operator
+rule and refuses one whose result does not have the shape of its
+input.
+
+**What is hand-written now.** The conjugate-gradient loop in PyTorch
+and in SWI (the algorithm itself, with no knowledge of the problem),
+and nothing on JAX. The earlier `solve_leaky_graph` kernel remains for
+the earlier checks; `rerank_graph_cg` gives the same numbers.
+
+**Not measured.** Speed, and memory of the PyTorch gradient, which
+still goes back through every iteration. Both belong to the GPU run:
+`check_arrays.py --torch-device cuda`.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"

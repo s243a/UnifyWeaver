@@ -79,9 +79,27 @@
     "item",
     "folder"
    ],
+   "rerank_graph_cg": [
+    "item",
+    "folder"
+   ],
+   "graph_operator": [
+    "item",
+    "folder"
+   ],
+   "solve_leaky_cg": [
+    "item",
+    "folder"
+   ],
    "mean_all": [],
    "sd_all": []
   }
+ },
+ "graph_solve_gradient": {
+  "jax_lowered_operator": 14.436471220201998,
+  "jax_existing_kernel": 14.436471220201994,
+  "torch_lowered_operator": 14.43647122058088,
+  "torch_existing_kernel": 14.436471220580886
  },
  "worst": {
   "student: swi": 7.105427357601002e-15,
@@ -105,9 +123,12 @@
   "standardization: swi": 2.4424906541753444e-15,
   "standardization: jax": 1.7763568394002505e-15,
   "standardization: torch": 1.7763568394002505e-15,
-  "graph with extra edges: swi": 7.105427357601002e-15,
+  "graph with extra edges: swi": 7.033484905605292e-11,
   "graph with extra edges: jax": 2.397140264065456e-10,
   "graph with extra edges: torch": 2.389590747498005e-10,
+  "the lowered operator against the sparse matrix: swi": 2.220446049250313e-16,
+  "the lowered operator against the sparse matrix: jax": 5.551115123125783e-17,
+  "the lowered operator against the sparse matrix: torch": 5.551115123125783e-17,
   "trained student, real data: jax": 7.105427357601002e-15,
   "trained student, real data: torch": 7.62939453125e-06,
   "trained student, real data: swi": 1.4210854715202004e-14
@@ -312,6 +333,24 @@
    "passed": true
   },
   {
+   "group": "graph with extra edges",
+   "case": "rerank_graph_cg(p)",
+   "tolerance": 1e-08,
+   "swi": 7.033484905605292e-11,
+   "jax": 2.397140264065456e-10,
+   "torch": 2.389572983929611e-10,
+   "passed": true
+  },
+  {
+   "group": "the lowered operator against the sparse matrix",
+   "case": "graph_operator(p)",
+   "tolerance": 1e-09,
+   "swi": 2.220446049250313e-16,
+   "jax": 5.551115123125783e-17,
+   "torch": 5.551115123125783e-17,
+   "passed": true
+  },
+  {
    "group": "trained student, real data",
    "case": "student_logits, 64-bit",
    "tolerance": 1e-09,
@@ -351,5 +390,5 @@
    "passed": true
   }
  ],
- "spec_hash": "1031974e36927bd63404573e8b5326f9a49161b79c1afedc09bb3a7cec410cec"
+ "spec_hash": "a960916c71bab4fd6af85ad6c0f2979042e9a5e7c80f887e76c7c89c12c50a6d"
 }
