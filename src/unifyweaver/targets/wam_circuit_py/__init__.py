@@ -40,19 +40,30 @@ except ImportError:  # pragma: no cover
     evaluate_circuit_whole_jit = None  # type: ignore
     parity_whole_circuit = None  # type: ignore
 
+try:
+    # Opt-in PTX backend; code generation and the CPU simulator need no GPU.
+    from .ptx_backend import PtxCircuit, evaluate_circuit_ptx, evaluate_steps_ptx
+except ImportError:  # pragma: no cover
+    PtxCircuit = None  # type: ignore
+    evaluate_circuit_ptx = None  # type: ignore
+    evaluate_steps_ptx = None  # type: ignore
+
 __all__ = [
     "CircuitState",
     "FP32_EXACT_INT_MAX",
     "HAVE_JAX",
     "JaxBackend",
     "NumpyBackend",
+    "PtxCircuit",
     "WholeCircuitJit",
     "check_exact_int",
     "compile_whole_circuit",
     "evaluate_circuit",
+    "evaluate_circuit_ptx",
     "evaluate_circuit_whole_jit",
     "evaluate_ops",
     "evaluate_steps",
+    "evaluate_steps_ptx",
     "load_circuit_state",
     "parity_whole_circuit",
     "states_equal",
