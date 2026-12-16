@@ -3046,6 +3046,60 @@ one number is still chosen on held-out data either way.
 **Default for the margin students: unchanged.** Uniform leak followed
 by the degree prior.
 
+## Item shunts and a separate loss: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**The idea (John's).** A folder can have a path to ground that is not
+one of its items and does not count toward its score. Then each folder
+has two:
+
+    item shunts:  conductance λ_item · (1 + k_f) / mean(1 + k)
+    loss:         conductance λ_loss, the same at every folder
+
+Current through the item shunts is the folder's score, so
+`score(f) ∝ (1 + k_f) · v_f`. Current through the loss is drained and
+not scored. The loss sets how far current travels; the item shunts set
+where it lands. In the item-count run one scale had to do both.
+
+**Setup.** Solve `(L + diag(λ_item·(1+k)/mean + λ_loss)) v = q` on the
+tree with unit edges, and score `(1 + k_f)·v_f`. `k_f` counts the
+student's training items, as before. The scores no longer sum to 1
+(the loss takes the rest), which does not matter for ranking.
+
+- λ_item over 0.3, 1, 3, 10, 30; λ_loss over 0, 0.1, 0.3, 1, 3, 10, 30.
+  λ_loss = 0 is the single-scale item-count leak of the last run.
+- Chosen jointly on held-out hit@50; ties go to λ_loss = 0, then the
+  smaller values.
+- A second search adds the edge exponent α over 0 and 0.6.
+
+**Compared**, per student, on test: hit@10, 50 and 120, the reliable
+90% list, and paired differences against the single-scale item-count
+leak and against the default (uniform leak, then n^0.25).
+
+**Reported.** The chosen pair; whether the split beats the single
+scale (reliable list shorter by more than 10%, or hit@10 ahead with an
+interval clear of zero); and the ratio λ_item / λ_loss.
+
+**Stated in advance.** The request expects the item part to come out
+weak relative to the loss. The algebra points the other way, and the
+last run already measured the limit:
+
+- when the loss dominates, `v` is the uniform-leak solution and the
+  score is `(1 + k)·v`: the uniform leak followed by the item-count
+  prior at full strength, which lost 13 to 14.5 points of hit@10;
+- when the item shunts dominate, `v_f ≈ q_f / (λ_item (1 + k_f))` and
+  the count cancels out of the score, leaving the student's scores.
+
+So the readout carries the full count whatever the two scales are, and
+the only way to soften it is to make the item shunts strong, not weak.
+The prediction is therefore that selection picks λ_loss at or near 0
+and little or nothing is gained over the single scale. If that
+happens, the split as specified does not separate range from landing,
+because the landing weight is fixed at full strength by the readout;
+separating them would need the readout's strength to be a third
+number.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
