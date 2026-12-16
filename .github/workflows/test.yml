@@ -345,6 +345,23 @@ jobs:
             exit 1
           fi
           python3 -m unittest discover -s tests -p "test_wam_circuit_jax_*.py" -v
+          # PyTorch backend: exact M1 + M2a + M2b/M2c parity (eager + whole-
+          # circuit device pass) against Prolog, NumPy and JAX, on CPU. The
+          # CPU-only wheel keeps the download small; retry like jax above.
+          torch_ok=0
+          for attempt in 1 2 3; do
+            if python3 -m pip install --user torch --index-url https://download.pytorch.org/whl/cpu; then
+              torch_ok=1
+              break
+            fi
+            echo "WARN: torch pip install failed (attempt ${attempt}/3); retrying..."
+            sleep $((attempt * 8))
+          done
+          if [ "$torch_ok" -ne 1 ]; then
+            echo "ERROR: failed to install torch (CPU) after 3 attempts"
+            exit 1
+          fi
+          python3 tests/test_wam_circuit_torch_parity.py
 
   wam_c_fact_table:
     name: WAM C fact-table regressions
