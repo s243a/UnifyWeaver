@@ -4615,6 +4615,56 @@ array missing).
 
 No numerical loop specific to this problem is hand-written any more.
 
+## A 16-bit check: plan, written before the code
+
+This section was committed before the code and before any result.
+
+**Why.** Every check so far compared against a 64-bit reference, and
+32-bit was looked at once. Half precision halves memory again, which
+matters at a million folders, but it keeps about three significant
+digits and the solve sums over thousands of folders.
+
+**What is run.** One new script, `prolog/check_precision.py`, on the
+module lowered from `model_spec.pl`, so the scripts the PC is running
+now are not touched. For JAX and PyTorch, at each precision:
+
+| Precision | What it is |
+| --- | --- |
+| float64 | the reference |
+| float32 | everything in 32-bit |
+| float16 | everything in 16-bit |
+| mixed 16/32 | the student (matrix products, top-k, gather) in 16-bit; its logits are then widened, and the softmax, the segment sums and the solve run in 32-bit |
+| bfloat16 | PyTorch only, everything in bf16. The GTX 1660 SUPER has no bf16 hardware, so on that card this is emulated and is reported for the numbers, not the speed |
+
+**Rules checked:** `student_logits`; `filed` (student, softmax,
+default re-ranker); `rerank_default`, `rerank_default_lowered`,
+`hop_score` and `rerank_combined` on exact 64-bit scores, so the
+re-ranker's own loss of precision is seen apart from the student's.
+
+**Reported**, against 64-bit, per rule, backend and precision:
+
+- the largest logit error, and the largest within the true top 50;
+- per item, whether the top-1, the top-10 set and the top-50 set are
+  unchanged (the share of items);
+- NaN, infinities, and how many logits became minus infinity (a score
+  that underflows to zero in 16-bit has no logarithm);
+- with a trained checkpoint: hit@10 at each precision;
+- the result's dtype, asserted to be the one asked for, since an
+  earlier script built weights in 64-bit by mistake;
+- time, and on a GPU the peak memory PyTorch allocated.
+
+An operation the CPU build does not support in 16-bit is reported as
+such, not skipped silently.
+
+**What would count as usable**, fixed in advance: no NaN; the top-10
+set unchanged for at least 99% of items; and hit@10 within 0.5 points
+of the 64-bit value on the trained student. Minus infinities far down
+the list are acceptable if those two hold.
+
+**Expected, stated in advance.** All-16-bit will probably fail in the
+solve: scores below about 6e-8 are zero in 16-bit, and most folders'
+scores are below that. The mixed form is the one likely to hold.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
