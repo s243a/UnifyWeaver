@@ -1,0 +1,280 @@
+{
+ "folders": 6174,
+ "items": 3,
+ "real_tree": true,
+ "tolerance": 1e-09,
+ "cases": 24,
+ "worst_swi": 5.984795992119984e-17,
+ "worst_jax": 9.75781955236954e-18,
+ "passed": true,
+ "gradient_wrt_alpha": {
+  "autodiff": 0.003669241220442789,
+  "finite_difference": 0.0036692412199758324
+ },
+ "results": [
+  {
+   "leak": "uniform",
+   "readout": "current",
+   "prior": true,
+   "settings": 0,
+   "swi_max_abs": 3.2959746043559335e-17,
+   "jax_max_abs": 1.734723475976807e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "fc4d5138a0044f9034cb2f25584038e45bf79cd9cc36cdb60bb4b81961197f9b"
+  },
+  {
+   "leak": "uniform",
+   "readout": "current",
+   "prior": true,
+   "settings": 1,
+   "swi_max_abs": 1.9081958235744878e-17,
+   "jax_max_abs": 7.806255641895632e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "c6a75831be67955a0e0d9acb4b3c1ab309f797ddf3f9b2c3c4f4f60cea964879"
+  },
+  {
+   "leak": "uniform",
+   "readout": "current",
+   "prior": false,
+   "settings": 0,
+   "swi_max_abs": 1.9081958235744878e-17,
+   "jax_max_abs": 1.3010426069826053e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "44be0e0c292fc4f118da933efb407f8fd0478dc87c7de62c61b2f48776fd3aba"
+  },
+  {
+   "leak": "uniform",
+   "readout": "current",
+   "prior": false,
+   "settings": 1,
+   "swi_max_abs": 3.903127820947816e-18,
+   "jax_max_abs": 8.673617379884035e-19,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "d506c3833e2c6552eccfaab87c4ccdd6d2e5b1aec21ea48d5f7846e7baeef0da"
+  },
+  {
+   "leak": "uniform",
+   "readout": "voltage",
+   "prior": true,
+   "settings": 0,
+   "swi_max_abs": 3.252606517456513e-17,
+   "jax_max_abs": 1.3010426069826053e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "c01a5055c18758a4c11750ebde9ff6f681e4e99637d16a6b156f2f3de7b68030"
+  },
+  {
+   "leak": "uniform",
+   "readout": "voltage",
+   "prior": true,
+   "settings": 1,
+   "swi_max_abs": 1.8214596497756474e-17,
+   "jax_max_abs": 8.023096076392733e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "fc5106a2e37cf222008ae7fabcda11080f1497bf241e3f9dbca78cf63ac0273f"
+  },
+  {
+   "leak": "uniform",
+   "readout": "voltage",
+   "prior": false,
+   "settings": 0,
+   "swi_max_abs": 1.929879867024198e-17,
+   "jax_max_abs": 1.734723475976807e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "de812c68a8e3093e8d7205bc5b91a77d3e34fb85b4839ed62c6ce0438733c02b"
+  },
+  {
+   "leak": "uniform",
+   "readout": "voltage",
+   "prior": false,
+   "settings": 1,
+   "swi_max_abs": 3.903127820947816e-18,
+   "jax_max_abs": 1.0842021724855044e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "940a59dd5455906412bc650a661d92cc89ce94c8728f3f7e2cd725ef2f72f3b1"
+  },
+  {
+   "leak": "degree",
+   "readout": "current",
+   "prior": true,
+   "settings": 0,
+   "swi_max_abs": 2.667137344314341e-17,
+   "jax_max_abs": 1.3010426069826053e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "00c43f87137a5866a046ff5b32f48e83747b5139f28412106b326c9b45348b13"
+  },
+  {
+   "leak": "degree",
+   "readout": "current",
+   "prior": true,
+   "settings": 1,
+   "swi_max_abs": 7.15573433840433e-18,
+   "jax_max_abs": 1.3010426069826053e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "69def10a2908f1d57036ce5ae2a84b03898951965493d97b5ff7a5ddae7d56b1"
+  },
+  {
+   "leak": "degree",
+   "readout": "current",
+   "prior": false,
+   "settings": 0,
+   "swi_max_abs": 2.2985086056692694e-17,
+   "jax_max_abs": 1.0842021724855044e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "e08180c7c21357312e0940251d7d3b91e635f3aea4674cce56116a6616885782"
+  },
+  {
+   "leak": "degree",
+   "readout": "current",
+   "prior": false,
+   "settings": 1,
+   "swi_max_abs": 4.336808689942018e-18,
+   "jax_max_abs": 1.3010426069826053e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "2cab109d4777d4a254ec8cfe57e50de2086d008ff61e69a1770d78be765e4954"
+  },
+  {
+   "leak": "degree",
+   "readout": "voltage",
+   "prior": true,
+   "settings": 0,
+   "swi_max_abs": 2.45029690981724e-17,
+   "jax_max_abs": 1.0842021724855044e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "fe3bf7db0ad1bef2f16078f406e788196c79dd508057e4743c80cafd4a2f2576"
+  },
+  {
+   "leak": "degree",
+   "readout": "voltage",
+   "prior": true,
+   "settings": 1,
+   "swi_max_abs": 4.163336342344337e-17,
+   "jax_max_abs": 9.75781955236954e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "582ce17d6cd19ec9e871efcd0658da3db9fa89ae2725ea6d77d462355494f9d4"
+  },
+  {
+   "leak": "degree",
+   "readout": "voltage",
+   "prior": false,
+   "settings": 0,
+   "swi_max_abs": 2.6020852139652106e-17,
+   "jax_max_abs": 8.673617379884035e-19,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "54cbd927554e0aaee1eaf2f7f0e71ec2688592e21717c79a6387e88bc3af9bf3"
+  },
+  {
+   "leak": "degree",
+   "readout": "voltage",
+   "prior": false,
+   "settings": 1,
+   "swi_max_abs": 1.474514954580286e-17,
+   "jax_max_abs": 1.5178830414797062e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "6664fcdd3dfc972f9e8ddd1e8f2f4be69961d069e369827537983caf7cfe8eb4"
+  },
+  {
+   "leak": "item_count",
+   "readout": "current",
+   "prior": true,
+   "settings": 0,
+   "swi_max_abs": 3.664603343001005e-17,
+   "jax_max_abs": 1.734723475976807e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "c5d134a58f7c4430e4cdf5a8b9668ea28a2a262bba4ce98c32e4d585f3ae7cdf"
+  },
+  {
+   "leak": "item_count",
+   "readout": "current",
+   "prior": true,
+   "settings": 1,
+   "swi_max_abs": 2.5153490401663703e-17,
+   "jax_max_abs": 5.204170427930421e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "8607748c0f4eb1d40a5203606da5c8be23d5c136e63acee95476f14d0711b395"
+  },
+  {
+   "leak": "item_count",
+   "readout": "current",
+   "prior": false,
+   "settings": 0,
+   "swi_max_abs": 2.699663409488906e-17,
+   "jax_max_abs": 1.3010426069826053e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "6ea2f3ced8343649d4e67aa3cf49267676d8141bd101dd2e6040954ec6f728d7"
+  },
+  {
+   "leak": "item_count",
+   "readout": "current",
+   "prior": false,
+   "settings": 1,
+   "swi_max_abs": 4.119968255444917e-18,
+   "jax_max_abs": 1.3010426069826053e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "20cc3bb0191f22c3084ac2e08b04da1bbf0a75d538562587fba509779306e53f"
+  },
+  {
+   "leak": "item_count",
+   "readout": "voltage",
+   "prior": true,
+   "settings": 0,
+   "swi_max_abs": 5.984795992119984e-17,
+   "jax_max_abs": 1.734723475976807e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "192ce3b39893bad2f3f80ee3db27bdb32a3f76cc175a5d9facf383ac71816133"
+  },
+  {
+   "leak": "item_count",
+   "readout": "voltage",
+   "prior": true,
+   "settings": 1,
+   "swi_max_abs": 1.3877787807814457e-17,
+   "jax_max_abs": 1.734723475976807e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "a92a0a4a49e5fee55413a5b8dc62df704a65eea578985e2c67b3569e7f785d9a"
+  },
+  {
+   "leak": "item_count",
+   "readout": "voltage",
+   "prior": false,
+   "settings": 0,
+   "swi_max_abs": 4.9873299934333204e-17,
+   "jax_max_abs": 1.734723475976807e-18,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "be3b58ab02581ce4f3921da5f5a728b290cad7a401a69a24b1fe7e23c6631f13"
+  },
+  {
+   "leak": "item_count",
+   "readout": "voltage",
+   "prior": false,
+   "settings": 1,
+   "swi_max_abs": 7.806255641895632e-18,
+   "jax_max_abs": 8.673617379884035e-19,
+   "swi_top50_same": true,
+   "jax_top50_same": true,
+   "spec_hash": "06b7f0867a46ac02ef330a9ea4958ff26c816b23fa0231421277328cd5bc333b"
+  }
+ ]
+}

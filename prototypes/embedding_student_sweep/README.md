@@ -3545,6 +3545,105 @@ identical.
 **To be reported.** What is generated today, what is not, and what a
 JAX or PyTorch backend still needs.
 
+### The re-ranker as Prolog: results
+
+Files are in `prolog/`. Nothing under `src/` was changed.
+
+| File | What it is |
+| --- | --- |
+| `reranker_spec.pl` | the re-ranker as declarations: `edge_weight/3`, `leak_weight/3` for three kinds, `readout/4` for two, `prior/2`, `normalize/2`, `setting/2`, `reranker/3` |
+| `reranker_reference.pl` | reads the spec, checks it, evaluates it in SWI-Prolog with an exact tree solve |
+| `reranker_gen.pl` | generates a JAX or PyTorch module from the same clauses |
+| `reranker_runtime.py` | the fixed kernel: tree tables, normalization, the level-by-level solve in JAX |
+| `reranker_eval.pl`, `check_parity.py` | run the reference on a data file; compare the three answers |
+
+**Parity.** `check_parity.py` compares, for every leak kind (uniform,
+degree, item count), both readouts, with and without the prior, at two
+sets of settings (24 cases): the sparse solve the test scripts used,
+the SWI reference, and the generated JAX module in 64-bit.
+
+| Tree | Folders | Score vectors | Worst SWI difference | Worst JAX difference | Top-50 order | Result |
+| --- | --- | --- | --- | --- | --- | --- |
+| random, fixed seed | 300 | 6 | 9.7e-17 | 5.6e-17 | identical in all cases | pass at 1e-9 |
+| the real folder tree and item counts | 6,174 | 3 | 6.0e-17 | 9.8e-18 | identical in all cases | pass at 1e-9 |
+
+Differences are the largest absolute difference after scaling each
+vector to sum 1. All three agree to rounding. The score vectors are
+random and peaked, not a student's; the real-tree run uses the
+fixture's tree and training item counts. Numbers are in
+`results_prolog_parity.json` and `results_prolog_parity_real_tree.json`.
+
+The generated JAX module also differentiates through the solve: the
+derivative of a score with respect to the edge exponent `alpha`
+matches a finite difference to nine digits on both trees.
+
+**What is generated from Prolog today.**
+
+- The edge conductance, each leak shape, each readout and the prior,
+  as array expressions, for JAX and for PyTorch. The rule bodies may
+  use `degree/2`, `item_count/2`, `mean_square_degree/1`, `setting/2`
+  and arithmetic with `+ - * / **`, unary minus, `exp`, `log`, `sqrt`.
+- The choice of leak kind, readout and prior, the settings, the two
+  normalizations, and a hash of the spec.
+- Settings are run-time arguments of the generated functions, so the
+  same module serves a search over them or a gradient.
+- A change to the spec reaches both sides: the variants in the parity
+  check are made by changing clauses, not by editing Python.
+
+**What is not generated.**
+
+- **The solve.** `solve(leaky_laplacian)` is a name the generator
+  recognizes and the runtime implements. It is a fixed kernel, as the
+  training loop is in #4487, not something lowered from clauses.
+- **The PyTorch side beyond the expressions.** The PyTorch module is
+  emitted and is valid Python, but the tree kernel is written for JAX
+  only, and PyTorch is not installed here, so the PyTorch module has
+  not been run.
+- **Anything about the student.** The spec starts from a score vector
+  q. Joining it to a `student_logit/4` spec is not done.
+- **Training.** Settings are numbers, not `param/2` + `init/2`, and
+  there is no objective. The gradient works; nothing uses it yet.
+- **The other forms tested**: the gloss term on edges, per-edge
+  corrections, extra hypernym edges (not a tree, so not this kernel),
+  the hop kernel, the two-leak mix, the combined softmax, the unscored
+  loss and the nonlinear leak. Of these the hop kernel and the softmax
+  features matter most, since the combined softmax is the other
+  current best.
+
+**What a GPU backend still needs.**
+
+1. *A place in the compiler.* This lives in the prototype folder with
+   its own reader and generator. It follows the conventions of
+   `declarative_model_spec.pl` and `declarative_model_torch.pl` but
+   does not share code with them. Moving it under
+   `src/unifyweaver/targets/` and sharing the expression lowering is
+   the first step, and should wait for #4487 so there is one JAX
+   generator, not two. The request describes a resistance predicate
+   already bound to the JAX solver in #4487; I did not find one there,
+   so there was no binding to build on.
+2. *A solver kernel per backend.* The JAX kernel uses one scatter per
+   tree level (13 levels here). It is exact and differentiable, and
+   has only been run on CPU; nothing here measures it on a GPU. A
+   PyTorch kernel is the same code with `index_add`. For graphs that
+   are not trees (the all-hypernyms graph, or the general operator in
+   `docs/design/LEAKY_GRAPH_DIFFUSION.md`) a different kernel is
+   needed: conjugate gradients, or a sparse factorization.
+3. *Batch and memory.* The solve is O(items × folders) in memory: 105
+   MB per 2,128 items at 6,174 folders in 64-bit. At a million folders
+   it needs the bounded local form
+   (`docs/design/LOCAL_GROUNDED_DIFFUSION.md`), not this kernel.
+4. *Parameters and an objective.* To fit `alpha`, the leak scale or
+   the prior exponent on the device, the settings have to become
+   `param/2` declarations with the margin or cross-entropy objective
+   of the tests declared beside them.
+5. *32-bit behaviour.* Parity was checked in 64-bit. GPUs usually run
+   32-bit, and the solve divides by small pivots at leaves; that needs
+   its own tolerance check.
+6. *The data predicates.* `parent/2` and `item_count/2` are read from
+   facts in SWI and passed as arrays in Python. A generated loader
+   that turns the facts into the arrays, with the ID order fixed in
+   one place, is missing; today the check script writes both.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
@@ -3715,6 +3814,11 @@ Result files: `results_temperature_sweep.json`,
 `results_recall_margin.json`, `results_teacher_spread.json`,
 `results_teacher_spread_all_temperatures.json`, with per-item ranks in
 `test_items_temperature.npz` and `test_items_margin.npz`.
+
+The Prolog version of the re-ranker is checked with
+`python3 prototypes/embedding_student_sweep/prolog/check_parity.py`
+(SWI-Prolog 9, JAX and SciPy; no data files), and with `--data
+/tmp/fixture.npz` on the real tree.
 
 `make_plots.py` redraws the three PNGs in `plots/` from the committed
 result files (it needs matplotlib). The design note built on these
