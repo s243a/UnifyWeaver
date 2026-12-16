@@ -4258,6 +4258,57 @@ conjugate-gradient kernel backpropagates through its iterations, so
 its memory grows with the iteration count; and the update loop has
 only been compared in 64-bit.
 
+## Lowering the solve and the hop kernel: plan, written before the code
+
+This section was committed before any of the code it describes.
+
+**Sizing.** Both kernels are two passes over the tree's levels, and
+within a level every folder is independent. So neither needs general
+loop lowering. One declared construct covers both: a *sweep* over the
+tree's levels whose step is an ordinary spec rule.
+
+    sweep_up(State0, Data, Rule, State)
+        deepest level first: for the edges of a level,
+        State[parent] += Rule(State[child], Data...)
+    sweep_down(State0, Data, Rule, State)
+        shallowest level first: for the edges of a level,
+        State[child] = Rule(State[parent], Data...)
+
+`Data` is a list of `node(X)` (an array over folders, taken at the
+level's children), `edge(C)` (an array over the tree's edges, taken at
+the level's edges) or a number. The step rule is elementwise over the
+edges of one level, so it is written with `ew/2` like any other rule.
+
+That is modest: two goals, one loop each in the SWI reference and in
+the two backend tables, built from the gather and scatter the tables
+already have. The level schedule is derived from the declared tree in
+SWI and exported with the indices, so it too is defined once. So it is
+being built.
+
+**The kernels as rules.**
+
+- *Solve:* the diagonal `a` by one upward sweep, the right-hand side
+  `b` by a second upward sweep that reads the finished `a`, then one
+  downward sweep for the voltages. Three sweeps where the hand-written
+  kernel does two (it updates `a` and `b` together); a sweep carries
+  one array, which keeps the construct simple.
+- *Hop:* one upward and one downward sweep.
+
+**Checks.**
+
+- Values against the hand-written kernels in JAX and PyTorch, and
+  against the SWI kernels: 1e-9, random tree and real tree.
+- Gradients with respect to the conductances, the leaks and the
+  input, lowered against hand-written: 1e-9 relative.
+- The default re-ranker and the hop score rewritten on the lowered
+  kernels give the same logits as before.
+- Time per call on the CPU for both forms, so the cost of three
+  sweeps instead of two is known.
+
+**What this does not do.** Conjugate gradients stay a kernel: its loop
+runs until a tolerance is met, which a fixed sweep cannot express. And
+the sweep is specific to trees; it is not general recursion.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
