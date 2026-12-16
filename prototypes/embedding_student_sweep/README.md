@@ -2905,6 +2905,68 @@ averages them away.
 - As planned, this does not show that degree is the right variable.
   The folder's item count may be, with degree standing in for it.
 
+## A leak from item counts: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**The idea (John's).** Put the items in the graph. An item is a node
+with one edge, to its folder, and it absorbs current. A folder with k
+items then has k extra paths to ground, so its leak is proportional to
+its item count. The leak's shape is no longer a fitted `n^γ`; it comes
+from the structure, and only the overall scale is free.
+
+**The leak.**
+
+    leak(f) = λ · (1 + k_f) / mean(1 + k)
+
+`k_f` is the number of student-training items filed at f, so no
+held-out or test label is used. The 1 stands for the item being
+filed, and keeps folders with no training items reachable (a folder
+with zero leak would always score zero). λ is searched over 0.3, 1, 3,
+10, 30 on held-out hit@50.
+
+**Arms**, on the saved predictions of the three fresh-split students
+(five seeds):
+
+| Arm | What it is |
+| --- | --- |
+| none | the student's scores |
+| uniform leak | best uniform-leak network (settings from the degree-leak run) |
+| uniform leak, then degree prior | its scores · n^0.25 (from the previous run) |
+| degree leak | leak ∝ n^γ, chosen settings from the degree-leak run |
+| item-count leak, unit edges | the structural case: no edge penalty, only λ searched |
+| item-count leak, edge exponent free | α over 0, 0.6, 1.3, 2 as well as λ |
+| uniform leak, then item-count prior (γ = 1) | scores · (1 + k), the landing-only counterpart with no exponent |
+| uniform leak, then item-count prior (γ free) | scores · (1 + k)^γ, γ over 0.1, 0.25, 0.5, 0.75, 1 |
+
+The last two keep the uniform network's routes and change only where
+weight lands, so comparing them with the item-count leak separates
+route from landing, as in the previous run.
+
+**Measures.** Held-out hit@50 (selection only); on test, hit@10, 50
+and 120 and the list size for 90% reliable recall. Paired differences
+are against "uniform leak, then degree prior", the form preferred for
+the margin students after the last run.
+
+**How it is called, fixed in advance**, on hit@10 and the reliable
+list:
+
+- *The structural leak is enough:* the item-count leak with unit
+  edges has a reliable list no longer than the degree-prior arm's and
+  is not behind it at hit@10 (interval not wholly below zero). Then
+  the fitted exponent can be dropped.
+- *Routes matter:* the item-count leak beats both item-count prior
+  arms on the reliable list by more than 10%, or at hit@10 with an
+  interval clear of zero.
+- *Landing only:* an item-count prior arm matches the item-count leak
+  on both.
+
+**Known in advance.** The base-rate check found that ranking wants
+about half of the full correction. A leak proportional to the item
+count is a full-strength pull, so it may overshoot in the same way the
+degree prior did at γ = 0.5 and above. If the γ-free prior arm chooses
+well below 1, that is what happened.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
