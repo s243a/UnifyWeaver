@@ -4118,8 +4118,9 @@ respect to all student parameters agrees between JAX and PyTorch to
   conjugate gradients and the `param/2` table, and is the one to keep.
   They agree with the same reference, so they agree with each other.
 - *The SWI reference is slow by design*: lists and exact arithmetic.
-  The student takes about a second per item on 300 folders and would
-  take about 20 on all 6,174. It is for checking, not for running.
+  On the real data it was run on 2 items and 300 folders only; its
+  time on the full tree was not measured. It is for checking, not for
+  running.
 - *Ties in top-k* go to the lower index in SWI and JAX; PyTorch does
   not promise an order. No tie occurred in the checks.
 - *Shapes are not checked statically.* A wrong shape is a run-time
