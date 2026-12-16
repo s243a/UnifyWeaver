@@ -3959,6 +3959,76 @@ implicit (folder IDs ascending) and written twice, in the SWI
 reference and in the check script. It should be one declaration that
 both sides read.
 
+## Array steps in Prolog: plan, written before the code
+
+This section was committed before any of the code it describes.
+
+**Goal.** Build tier 2 of the lowering note: a small set of array
+goals that a spec rule may call, each with one meaning in SWI-Prolog
+and one call in JAX and in PyTorch. A model is then a rule whose body
+is a chain of these goals. The same clause is run by the SWI reference
+and lowered by the generator, as the existing specs do for scalar
+expressions. The solve and the hop kernel stay named kernels.
+
+**1. Axes and index relations, declared once.**
+
+    axis(folder, folder/1).          % members, in the order the data gives them
+    axis(edge,   edge/2).            % one member per solution
+    index(edge_u, edge, folder, arg(1)).   % for each edge, a folder
+    index(edge_v, edge, folder, arg(2)).
+
+The SWI side builds every axis and index from these and writes them
+to one JSON file; the Python side reads that file and builds nothing
+itself. Order is therefore defined in one place. A check confirms the
+arrays match the ones the test scripts build by hand.
+
+**2. The array goals.** Arrays are nested lists in SWI and tensors in
+the backends; the last axis is the one acted on.
+
+| Goal | Meaning |
+| --- | --- |
+| `ew(Out, Expr)` | elementwise arithmetic over arrays and scalars; a per-row vector is written `col(V)` |
+| `matmul_t(A, B, C)` | every row of A dotted with every row of B |
+| `reduce(Op, A, R)` | sum, mean, max, logsumexp or norm along the last axis |
+| `softmax(A, S)`, `log_softmax(A, S)` | along the last axis |
+| `top_k(A, K, Values, Indices)` | the K largest along the last axis; ties to the lower index |
+| `gather_rows(Table, Indices, Out)` | rows of a table picked by an index array |
+| `mix(W, T, Out)` | weighted sum of picked rows (`bk,bkd->bd`) |
+| `take(A, I, Out)` | one element per row, by an index per row |
+| `mask_out(A, I, Value, Out)` | the same array with that element replaced |
+| `gather(A, index(Name), Out)` | along the last axis by an index relation |
+| `segment_sum(A, index(Name), Out)` | sum into the target axis of an index relation |
+| `kernel(Name(Args...), Out)` | a named kernel: `solve_leaky`, `hop` |
+| `param/2`, `setting/2`, `input/2`, `ones(Axis, Out)` | where values come from |
+
+**3. What is written with them.**
+
+- *The student*, the top-k mixing layer of `model.py`: unit keys,
+  cosine to the keys, top-k heads, routing softmax, mixed value
+  vector, cosine to the folder titles, the clipped log score. Checked
+  against `model.logits` on a trained checkpoint's parameters.
+- *The objectives*: the top-N margin and cross-entropy, checked
+  against `model.top_n_margin` and the reference.
+- *The re-ranker's wiring*: degrees as a segment sum over the edge
+  relation, conductances by gathering the degrees at both ends, both
+  normalizations as means, the leak shapes, the solve as a kernel, the
+  readout, the prior, and the combined softmax. Checked against the
+  first two slices' reference, which were checked against the tests.
+- *Student and re-ranker joined*: one rule from query vectors to
+  re-ranked logits.
+
+**Checks and tolerances.** SWI, JAX and PyTorch against the NumPy or
+hand-written JAX reference: 1e-9 in 64-bit on the re-ranker, and 1e-6
+on the student's logits, because the checkpoint's parameters are
+32-bit and the hand-written student runs in 32-bit. Top-k indices must
+be identical. The SWI reference runs on a few items only (it is
+Prolog over lists, about a second per item on the real tree).
+
+**Not in this slice.** Gradients through the array goals are the
+backend's; `fit` from the second slice is reused, not regenerated.
+Shapes are not checked statically; a wrong shape is an error at run
+time in all three.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
