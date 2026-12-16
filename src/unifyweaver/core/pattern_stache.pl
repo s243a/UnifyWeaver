@@ -72,7 +72,72 @@ load_stache_file(Path, stache(Version, Body)) :-
     ),
     read_file_to_string(Path, Text, []),
     strip_dialect_header(Path, Text, Version, Body),
-    check_stache_template(stache(Version, Body)).
+    check_stache_template(stache(Version, Body)),
+    remember_compiled(Body).
+
+%% ============================================
+%% PARSE ONCE
+%% ============================================
+%
+% A template's text never depends on the dict, so everything the
+% renderer needs to know about it is found at load: where the
+% {{match}} blocks are, each case as an already-read pattern with its
+% body, and where the placeholders sit.  load_stache_file/2 stores that
+% tree; render_stache/3 then only looks the dispatch value up, unifies
+% it with the patterns in order, and fills placeholders.
+%
+% The loaded template stays stache(Version, Body) with Body a string:
+% callers and tests read that term.  The parsed tree is kept beside it,
+% keyed by the body text itself (a hash to find it, the text to confirm
+% it), so the same text always has the same tree and a changed file is
+% simply a different key.  It is a cache of a pure function of the text,
+% not configuration: no option reaches it and it cannot change output.
+%
+% Only loaded templates are stored.  A template given directly as a
+% string or as stache(V, "...") has not been through the load-time
+% checks, and is rendered by the scanning renderer below exactly as
+% before, one block at a time, so a malformed case in a branch that is
+% never taken still goes unnoticed, as it always did.
+%
+% The tree:
+%   leaf(Segments)
+%   block(BeforeSegments, Key, Cases, DefaultTree, AfterTree)
+%     Cases = [case(Pattern, VarNames, BodyTree), ...] in file order
+%   Segments = [lit(String) | hole(Tag, Marker), ...]
+%     Tag is the text inside {{...}}; Marker the whole {{...}}, which is
+%     what an unknown key renders as.
+
+:- dynamic compiled_stache/3.       % compiled_stache(Hash, Body, Tree)
+
+remember_compiled(Body) :-
+    term_hash(Body, Hash),
+    (   compiled_stache(Hash, Body0, _), Body0 == Body
+    ->  true
+    ;   compile_text(Body, Tree),
+        assertz(compiled_stache(Hash, Body, Tree))
+    ).
+
+compiled_tree(Body, Tree) :-
+    string(Body),
+    term_hash(Body, Hash),
+    compiled_stache(Hash, Body0, Tree),
+    Body0 == Body,
+    !.
+
+%% compile_text(+Text, -Tree)
+%  The same parse the scanning renderer performs (find_match_block/5,
+%  parse_match_cases/3), done once and for every branch.
+compile_text(Text, Tree) :-
+    (   find_match_block(Text, Key, Before, MatchBody, After)
+    ->  parse_match_cases(MatchBody, Cases0, Default),
+        placeholder_segments(Before, BeforeSegs),
+        maplist([case(P, Vs, B), case(P, Vs, T)]>>compile_text(B, T), Cases0, Cases),
+        compile_text(Default, DefaultTree),
+        compile_text(After, AfterTree),
+        Tree = block(BeforeSegs, Key, Cases, DefaultTree, AfterTree)
+    ;   placeholder_segments(Text, Segs),
+        Tree = leaf(Segs)
+    ).
 
 %% strip_dialect_header(+Path, +Text, -Version, -Body)
 %  The header must be the FIRST non-empty line — fixed position, not
@@ -282,7 +347,10 @@ render_stache_file(Path, Dict, Result) :-
 %  requirement is the loader's job, not the renderer's).
 render_stache(stache(_, Body), Dict, Result) :-
     !,
-    render_body(Body, Dict, Result).
+    (   compiled_tree(Body, Tree)             % loaded: parsed once, at load
+    ->  render_tree(Tree, Dict, Result)
+    ;   render_body(Body, Dict, Result)       % given directly: scanned now
+    ).
 render_stache(Text, Dict, Result) :-
     atom_string(Text, S),
     render_body(S, Dict, Result).
@@ -305,6 +373,20 @@ expand_match_blocks(Template, Dict, Result) :-
         string_concat(P1, AfterDone, Result)
     ;   substitute_placeholders(Template, Dict, Result)
     ).
+
+%% render_tree(+Tree, +Dict, -Result)
+%  expand_match_blocks/3 over a parsed tree: the same order of work
+%  (select the case, then the text before the block, the selected
+%  body in its child scope, the text after), with no scanning.
+render_tree(leaf(Segs), Dict, Result) :-
+    fill_segments(Segs, Dict, Result).
+render_tree(block(BeforeSegs, Key, Cases, Default, After), Dict, Result) :-
+    resolve_match_term(Key, Dict, Cases, Default, Body, ChildDict),
+    fill_segments(BeforeSegs, Dict, BeforeDone),
+    render_tree(Body, ChildDict, BodyDone),
+    render_tree(After, Dict, AfterDone),
+    string_concat(BeforeDone, BodyDone, P1),
+    string_concat(P1, AfterDone, Result).
 
 %% resolve_match_term(+Key, +Dict, +Cases, +Default, -Body, -ChildDict)
 %
@@ -349,6 +431,25 @@ resolve_match_term(Key, Dict, Cases, Default, Body, ChildDict) :-
 %  Scan only the source template. Inserted values must remain literal even
 %  when they contain a placeholder for another key in the dict.
 substitute_placeholders(Text, Dict, Result) :-
+    placeholder_segments(Text, Segs),
+    fill_segments(Segs, Dict, Result).
+
+%% fill_segments(+Segments, +Dict, -Result)
+fill_segments(Segs, Dict, Result) :-
+    maplist(fill_segment(Dict), Segs, Parts),
+    atomics_to_string(Parts, Result).
+
+fill_segment(_, lit(S), S).
+fill_segment(Dict, hole(Tag, Marker), S) :-
+    (   placeholder_value(Tag, Dict, Value)
+    ->  S = Value
+    ;   S = Marker                            % unknown key: left verbatim
+    ).
+
+%% placeholder_segments(+Text, -Segments)
+%  Where the placeholders of a source text are.  A "{{" that opens
+%  before an earlier one has closed makes the earlier one literal text.
+placeholder_segments(Text, Segs) :-
     (   sub_string(Text, Open, 2, _, "{{"),
         TagStart is Open + 2,
         sub_string(Text, Close, 2, _, "}}"),
@@ -358,27 +459,20 @@ substitute_placeholders(Text, Dict, Result) :-
             InnerOpen < Close
         ->  sub_string(Text, 0, InnerOpen, _, Prefix),
             sub_string(Text, InnerOpen, _, 0, Remainder),
-            substitute_placeholders(Remainder, Dict, Tail),
-            string_concat(Prefix, Tail, Result)
-        ;   substitute_one_placeholder(Text, Dict, Open, TagStart, Close, Result)
+            placeholder_segments(Remainder, Tail),
+            Segs = [lit(Prefix)|Tail]
+        ;   TagLen is Close - TagStart,
+            sub_string(Text, 0, Open, _, Before),
+            sub_string(Text, TagStart, TagLen, _, Tag),
+            SuffixStart is Close + 2,
+            sub_string(Text, SuffixStart, _, 0, Suffix),
+            MarkerLen is SuffixStart - Open,
+            sub_string(Text, Open, MarkerLen, _, Marker),
+            placeholder_segments(Suffix, Tail),
+            Segs = [lit(Before), hole(Tag, Marker)|Tail]
         )
-    ;   Result = Text
+    ;   Segs = [lit(Text)]
     ).
-
-substitute_one_placeholder(Text, Dict, Open, TagStart, Close, Result) :-
-        TagLen is Close - TagStart,
-        sub_string(Text, 0, Open, _, Before),
-        sub_string(Text, TagStart, TagLen, _, Tag),
-        SuffixStart is Close + 2,
-        sub_string(Text, SuffixStart, _, 0, Suffix),
-        (   placeholder_value(Tag, Dict, Value)
-        ->  Replacement = Value
-        ;   MarkerLen is SuffixStart - Open,
-            sub_string(Text, Open, MarkerLen, _, Replacement)
-        ),
-        substitute_placeholders(Suffix, Dict, SuffixDone),
-        string_concat(Before, Replacement, PrefixDone),
-        string_concat(PrefixDone, SuffixDone, Result).
 
 placeholder_value(Tag, Dict, Replacement) :-
     (   sub_string(Tag, 0, 2, _, "q:")
@@ -506,9 +600,17 @@ find_next_case_marker_(Str, Pos, Depth, Type, Value, MarkerIdx, AfterIdx) :-
         )
     ).
 
+%  The earliest tag is the earliest of the first tag of each kind.
+%  (Collecting every remaining tag and sorting them, as this did, made
+%  one block cost the square of its case count to split.)  Each
+%  tag_candidate/5 clause enumerates its kind in text order and, for a
+%  given start, the nearest "}}" first, so its first solution is the one
+%  a sort of all solutions would put first; two kinds cannot start at
+%  the same place.
 find_earliest_tag(Str, TagType, Offset, Value, AfterOffset) :-
     findall(Idx-Type-Val-After,
-            tag_candidate(Str, Idx, Type, Val, After),
+            ( member(Type, [match_open, match_close, case_tag, default_tag]),
+              once(tag_candidate(Str, Idx, Type, Val, After)) ),
             Candidates),
     Candidates \= [],
     sort(Candidates, [Offset-TagType-Value-AfterOffset|_]).
