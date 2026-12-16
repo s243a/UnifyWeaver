@@ -4544,6 +4544,77 @@ is the generic `iterate` and the generic implicit-gradient wrapper.
 **Then** `prolog/TODO.md`: what is still missing after this, why, and
 how each would be done.
 
+### The implicit gradient in PyTorch, and a declared loop: results
+
+Files in `prolog/`; nothing under `src/` was changed. What is still
+open after this is listed, with how each would be done, in
+[`prolog/TODO.md`](prolog/TODO.md).
+
+**1. The implicit gradient in PyTorch.** `implicit_solve_torch`, 15
+lines: solve with nothing recorded, form the residual with gradients
+on, and add a term that is zero going forward and solves the system
+once more going backward. `solve_cg` in PyTorch now uses it.
+
+Measured once on the real tree with 153 extra edges, 256 items, CPU
+(`measure_cg_memory.py`, each mode in its own process):
+
+| PyTorch gradient | Peak memory above start | Operator applications | Time | Gradient |
+| --- | --- | --- | --- | --- |
+| Through the iterations (before) | 2,638 MB | 25 | 2.6 s | -932518.32655 |
+| Implicit (now) | 276 MB | 50 | 1.8 s | -932518.32655 |
+
+A tenth of the memory, and faster although it solves twice, because
+nothing is recorded during either solve. The two gradients agree to
+eleven digits.
+
+**2. A declared loop.** Four goals: `pack/2`, `unpack/2`, `iterate/6`
+and `linear_solve/5`. With them conjugate gradients is written in the
+spec: `cg_start`, `cg_step` (11 goals), `cg_residual`,
+`solve_leaky_iterated`, and `solve_leaky_declared`, which states that
+the result solves `leaky_matvec` so that the gradient is one more
+solve. `iterate` is `jax.lax.while_loop` on JAX and a plain loop in
+PyTorch and SWI. The spec now has 50 rules and 22 array goals.
+
+**Checks** (`check_arrays.py`, graph with 7 extra edges), largest
+difference from the sparse factorization:
+
+| Rule | Loop | SWI | JAX | PyTorch |
+| --- | --- | --- | --- | --- |
+| `rerank_graph` | hand-written kernel | 7.1e-15 (dense) | 2.4e-10 | 2.4e-10 |
+| `rerank_graph_cg` | backend template over the lowered operator | 7.0e-11 | 2.4e-10 | 2.4e-10 |
+| `rerank_graph_iterated` | written in the spec | 2.4e-10 | 2.4e-10 | 2.4e-10 |
+
+All within the 1e-8 tolerance.
+
+Gradient with respect to the edge exponent, through the solve:
+
+| Route | JAX | PyTorch |
+| --- | --- | --- |
+| Earlier kernel | 14.4364712202 | 14.4364712206 (through the loop) |
+| `solve_cg` over the lowered operator | 14.4364712202 | 14.4364712204 (implicit) |
+| Loop written in the spec, declared as a solve | 14.4364712204 | 14.4364712204 |
+
+All agree to ten digits. JAX differentiates the spec-written loop
+without complaint, which it could not do by backpropagation (a
+`while_loop` has no reverse mode): the gradient really does come from
+the declaration.
+
+The shape checker accepts the new rules and refuses a step rule whose
+result does not have the shape of its state (a state packed with one
+array missing).
+
+**Where the leaky solve stands.**
+
+| Part | From Prolog | Hand-written |
+| --- | --- | --- |
+| The operator and its diagonal | yes | |
+| The tree solve and the hop kernel | yes, as sweeps | the earlier kernels, still called by the earlier rules |
+| Conjugate gradients | yes, with `iterate` | JAX's built-in behind `solve_cg`, kept as the default; a 14-line loop in PyTorch and SWI behind `solve_cg` |
+| The gradient of a solve | declared (`linear_solve`) | the generic wrapper: JAX's own, and 15 lines in PyTorch |
+| `iterate`, `sweep_up`, `sweep_down` | | the generic loops, one each per side |
+
+No numerical loop specific to this problem is hand-written any more.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"

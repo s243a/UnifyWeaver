@@ -134,6 +134,31 @@ emit_goal(Rules, G, Env-I, S) :-
                           ), Data, Ps),
     atomic_list_concat(Ps, ', ', Txt),
     fresh(Out, Env-I, S, P), format('    ~w = K.~w(~w, [~w], ~w)~n', [P, Sweep, PS, Txt, Rule]).
+emit_goal(_, pack(List, Out), Env-I, S) :- !,
+    maplist({Env}/[A, P]>>lookup(A, Env, P), List, Ps),
+    atomic_list_concat(Ps, ', ', Txt),
+    fresh(Out, Env-I, S, P), format('    ~w = (~w,)~n', [P, Txt]).
+emit_goal(_, unpack(St, List), Env-I, S) :- !,
+    lookup(St, Env, PS),
+    foldl([V, P, S0, S1]>>fresh(V, S0, S1, P), List, Ps, Env-I, S),
+    atomic_list_concat(Ps, ', ', Txt),
+    format('    ~w, = ~w~n', [Txt, PS]).
+emit_goal(Rules, iterate(Step, S0, Args, until(Stop, StopArgs), Max, Out), Env-I, S) :- !,
+    forall(member(R, [Step, Stop]),
+           (   atom(R), member(H-_, Rules), rule_name(H, R) -> true ; existence_error(loop_rule, R) )),
+    must_be(positive_integer, Max),
+    lookup(S0, Env, PS),
+    maplist({Env}/[A, P]>>arg_py(A, Env, P), Args, Ps), atomic_list_concat(Ps, ', ', T1),
+    maplist({Env}/[A, P]>>arg_py(A, Env, P), StopArgs, Qs), atomic_list_concat(Qs, ', ', T2),
+    fresh(Out, Env-I, S, P),
+    format('    ~w = K.iterate(~w, ~w, [~w], ~w, [~w], ~d)~n', [P, Step, PS, T1, Stop, T2, Max]).
+emit_goal(Rules, linear_solve(Op, OpArgs, Solver, B, Out), Env-I, S) :- !,
+    forall(member(R, [Op, Solver]),
+           (   atom(R), member(H-_, Rules), rule_name(H, R) -> true ; existence_error(solve_rule, R) )),
+    maplist({Env}/[A, P]>>arg_py(A, Env, P), OpArgs, Ps), atomic_list_concat(Ps, ', ', Txt),
+    lookup(B, Env, PB),
+    fresh(Out, Env-I, S, P),
+    format('    ~w = K.linear_solve(~w, [~w], ~w, ~w)~n', [P, Op, Txt, Solver, PB]).
 emit_goal(Rules, solve_cg(Rule, Args, Diag, B, Out), Env-I, S) :- !,
     (   atom(Rule), member(H-_, Rules), rule_name(H, Rule) -> true ; existence_error(operator_rule, Rule) ),
     maplist({Env}/[A, P]>>arg_py(A, Env, P), Args, Ps),
@@ -307,6 +332,31 @@ goal_shape(Cl, Rules, R, G, E, [Out-SS | E]) :-
     (   member(H-B, Rules), rule_name(H, Rule) -> true ; existence_error(sweep_rule, Rule) ),
     rule_shape(Cl, Rules, H, B, [SL | DataShapes], SR),
     (   catch(broadcast(SL, SR, SL), _, fail) -> true ; bad(R, G, step_result_does_not_fit(SR, SL)) ).
+goal_shape(_, _, _, pack(List, Out), E, [Out-packed(Ss) | E]) :- !,
+    maplist({E}/[A, Sa]>>sh(A, E, Sa), List, Ss).
+goal_shape(_, _, R, G, E, E1) :- G = unpack(St, List), !,
+    sh(St, E, SS),
+    (   SS = packed(Ss), same_length(Ss, List) -> true ; bad(R, G, not_a_packed_state_of_that_length(SS)) ),
+    foldl([V, Sv, E0, [V-Sv | E0]]>>true, List, Ss, E, E1).
+goal_shape(Cl, Rules, R, G, E, [Out-SS | E]) :-
+    G = iterate(Step, S0, Args, until(Stop, StopArgs), _, Out), !,
+    sh(S0, E, SS),
+    arg_shapes(Args, E, As), arg_shapes(StopArgs, E, Bs),
+    ( member(H1-B1, Rules), rule_name(H1, Step) -> true ; existence_error(loop_rule, Step) ),
+    ( member(H2-B2, Rules), rule_name(H2, Stop) -> true ; existence_error(loop_rule, Stop) ),
+    rule_shape(Cl, Rules, H1, B1, [SS | As], S1),
+    (   S1 == SS -> true ; bad(R, G, step_must_return_the_shape_of_its_state(S1, SS)) ),
+    rule_shape(Cl, Rules, H2, B2, [SS | Bs], S2),
+    (   S2 == [] -> true ; bad(R, G, stop_rule_must_return_a_number(S2)) ).
+goal_shape(Cl, Rules, R, G, E, [Out-SB | E]) :- G = linear_solve(Op, OpArgs, Solver, B, Out), !,
+    sh(B, E, SB), arg_shapes(OpArgs, E, As),
+    ( member(H1-B1, Rules), rule_name(H1, Op) -> true ; existence_error(solve_rule, Op) ),
+    ( member(H2-B2, Rules), rule_name(H2, Solver) -> true ; existence_error(solve_rule, Solver) ),
+    rule_shape(Cl, Rules, H1, B1, [SB | As], SY),
+    (   SY == SB -> true ; bad(R, G, operator_result_must_match_its_input(SY, SB)) ),
+    append(As, [SB], SolverIn),
+    rule_shape(Cl, Rules, H2, B2, SolverIn, SX),
+    (   SX == SB -> true ; bad(R, G, solver_result_must_match_the_right_hand_side(SX, SB)) ).
 goal_shape(Cl, Rules, R, G, E, [Out-SB | E]) :- G = solve_cg(Rule, Args, Diag, B, Out), !,
     sh(B, E, SB), sh(Diag, E, SD),
     maplist({E}/[A, Sa]>>( number(A) -> Sa = [] ; sh(A, E, Sa) ), Args, ArgShapes),
@@ -321,6 +371,9 @@ goal_shape(Cl, Rules, _, G, E, [Out-S | E]) :-          % a call to another rule
     maplist({E}/[V, Sv]>>sh(V, E, Sv), Ins, InShapes),
     rule_shape(Cl, Rules, H, B, InShapes, S).
 goal_shape(_, _, R, G, _, _) :- bad(R, G, unsupported_goal).
+
+arg_shapes(Args, E, Shapes) :-
+    maplist({E}/[A, Sa]>>( number(A) -> Sa = [] ; sh(A, E, Sa) ), Args, Shapes).
 
 expr_shape(X, E, S) :- var(X), !, sh(X, E, S).
 expr_shape(X, _, []) :- number(X), !.

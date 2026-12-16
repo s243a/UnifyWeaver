@@ -64,6 +64,8 @@ signature(hop_lowered,        [[item, folder], []]).
 signature(rerank_graph_cg,    [[item, folder]]).
 signature(graph_operator,     [[item, folder]]).
 signature(solve_leaky_cg,     [[edge], [folder], [item, folder]]).
+signature(rerank_graph_iterated, [[item, folder]]).
+signature(solve_leaky_iterated, [[edge], [folder], [item, folder]]).
 signature(mean_all,           [[item, folder]]).
 signature(sd_all,             [[item, folder]]).
 data_shape(item_count, [folder]).
@@ -345,6 +347,55 @@ rerank_graph_cg(Q, Z) :-
 graph_operator(X, Y) :-
     conductance_graph(C), leak(uniform, G),
     leaky_matvec(X, C, G, Y).
+
+% --- Conjugate gradients written here -------------------------------------------
+% The loop itself, as rules, with iterate/6. The state is (X, R, P, RZ):
+% the estimate, the residual, the search direction, and R . Z per item.
+cg_start(B, Diag, S) :-
+    ew(X, B * 0.0),
+    ew(Z, B / Diag),
+    ew(RZv, B * Z), reduce(sum, RZv, RZ),
+    pack([X, B, Z, RZ], S).
+
+cg_step(S, Cond, Leak, Diag, S1) :-
+    unpack(S, [X, R, P, RZ]),
+    leaky_matvec(P, Cond, Leak, AP),
+    ew(PAPv, P * AP), reduce(sum, PAPv, PAP),
+    ew(Alpha, RZ / PAP),
+    ew(X1, X + col(Alpha) * P),
+    ew(R1, R - col(Alpha) * AP),
+    ew(Z, R1 / Diag),
+    ew(RZ1v, R1 * Z), reduce(sum, RZ1v, RZ1),
+    ew(Beta, RZ1 / RZ),
+    ew(P1, Z + col(Beta) * P),
+    pack([X1, R1, P1, RZ1], S1).
+
+% At most 0 once every item's residual is below Tol times its right-hand side.
+cg_residual(S, B, Tol, Excess) :-
+    unpack(S, [_, R, _, _]),
+    ew(RRv, R * R), reduce(sum, RRv, RR),
+    ew(BBv, B * B), reduce(sum, BBv, BB),
+    ew(E, RR - Tol * Tol * BB),
+    reduce(max, E, Excess).
+
+solve_leaky_iterated(Cond, Leak, Q, V) :-
+    leaky_diagonal(Cond, Leak, D),
+    cg_start(Q, D, S0),
+    iterate(cg_step, S0, [Cond, Leak, D], until(cg_residual, [Q, 1.0e-12]), 5000, S),
+    unpack(S, [V, _, _, _]).
+
+% Declared as the solve of leaky_matvec, so the gradient is one more
+% solve and never goes through the loop above.
+solve_leaky_declared(Cond, Leak, Q, V) :-
+    linear_solve(leaky_matvec, [Cond, Leak], solve_leaky_iterated, Q, V).
+
+rerank_graph_iterated(Q, Z) :-
+    setting(prior_exponent, E),
+    conductance_graph(C), leak(uniform, G),
+    solve_leaky_declared(C, G, Q, V),
+    degree_graph(N),
+    ew(S, G * V * N ** E),
+    logit_of(S, Z).
 
 % --- The two kernels as sweeps over the tree's levels -------------------------
 % The same computations as kernel(solve_leaky(...)) and kernel(hop(...)),

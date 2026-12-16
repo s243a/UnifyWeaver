@@ -230,6 +230,7 @@ def main():
     RG = cp.Reference(parent, counts, extra)
     ref["rerank_graph(p)"] = log(RG.laplace(p_scores, "uniform", "current", True, vals))[:, folder_order]
     ref["rerank_graph_cg(p)"] = ref["rerank_graph(p)"]          # the same solve over the lowered operator
+    ref["rerank_graph_iterated(p)"] = ref["rerank_graph(p)"]    # and with the loop written in the spec
     import scipy.sparse as sp_
     dg = RG.degree
     cg_ = ((dg[RG.u] ** 2 + dg[RG.v] ** 2) / np.mean(dg ** 2)) ** (-s["alpha"] / 2)
@@ -279,6 +280,7 @@ def main():
               "training_loss": "loss terms and the training loss", "mean_all": "standardization",
               "sd_all": "standardization", "rerank_standardized": "standardization",
               "rerank_graph": "graph with extra edges", "rerank_graph_cg": "graph with extra edges",
+              "rerank_graph_iterated": "graph with extra edges",
               "graph_operator": "the lowered operator against the sparse matrix"}
     for rule in rules:
         record(groups[rule.split("(")[0]], rule, ref[rule],
@@ -308,8 +310,10 @@ def main():
     # ---- gradients through the solve over the lowered operator ----
     wsum = rng.standard_normal((items, n))
 
-    def graph_grad(backend, rule):
+    def graph_grad(backend, rule, through_loop=False):
         ctx = Ctx(backend, json_path, module=gen, data=ctx_args["data"])
+        if through_loop:                              # the earlier behaviour: backpropagate through the iterations
+            ctx.solve_cg = lambda r_, args_, diag_, b_: ar.cg_torch(lambda x: r_(ctx, x, *args_), diag_, b_)
         ctx.set_params(gen, params)
         wv, pv = inputs["p"](ctx) * 0 + ctx.array(ctx.reorder("folder", wsum, ids)), inputs["p"](ctx)
         if backend == "jax":
@@ -324,6 +328,9 @@ def main():
     cg_grad = dict(jax_lowered_operator=graph_grad("jax", "rerank_graph_cg"),
                    jax_existing_kernel=graph_grad("jax", "rerank_graph"),
                    torch_lowered_operator=graph_grad("torch", "rerank_graph_cg"),
+                   torch_through_the_loop=graph_grad("torch", "rerank_graph_cg", through_loop=True),
+                   jax_loop_in_the_spec=graph_grad("jax", "rerank_graph_iterated"),
+                   torch_loop_in_the_spec=graph_grad("torch", "rerank_graph_iterated"),
                    torch_existing_kernel=graph_grad("torch", "rerank_graph"))
     cg_grad_ok = max(cg_grad.values()) - min(cg_grad.values()) <= 1e-7 * max(1e-3, abs(cg_grad["jax_existing_kernel"]))
 

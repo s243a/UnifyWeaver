@@ -237,7 +237,32 @@ class Context:
             solve = lambda mv, rhs: self.jax.scipy.sparse.linalg.cg(
                 mv, rhs, tol=tol, atol=0.0, maxiter=maxiter, M=lambda x: x / diag)[0]
             return self.jax.lax.custom_linear_solve(op, b, solve, symmetric=True)
-        return cg_torch(op, diag, b, tol, maxiter)
+        return implicit_solve_torch(op, lambda rhs: cg_torch(op, diag, rhs, tol, maxiter), b)
+
+    # ---- a declared loop, and a declared linear solve ----
+    def iterate(self, step, state, args, stop, stop_args, max_steps):
+        """state := step(K, state, *args) until stop(K, state, *stop_args) <= 0, at most max_steps times."""
+        if self.backend == "jax":
+            cond = lambda c: (c[0] < max_steps) & (stop(self, c[1], *stop_args) > 0)
+            body = lambda c: (c[0] + 1, step(self, c[1], *args))
+            return self.jax.lax.while_loop(cond, body, (0, state))[1]
+        for _ in range(max_steps):
+            if float(stop(self, state, *stop_args)) <= 0:
+                break
+            state = step(self, state, *args)
+        return state
+
+    def linear_solve(self, operator, op_args, solver, b):
+        """What solver(K, *op_args, b) computes, declared to solve operator(K, x, *op_args) = b
+        for a symmetric operator. The gradient is one more solve, never the loop's."""
+        op = lambda x: operator(self, x, *op_args)
+        if self.backend == "jax":
+            stop = self.jax.lax.stop_gradient
+            frozen = [stop(x) for x in op_args]
+            return self.jax.lax.custom_linear_solve(
+                op, b, lambda mv, rhs: solver(self, *frozen, rhs), symmetric=True)
+        frozen = [x.detach() if hasattr(x, "detach") else x for x in op_args]
+        return implicit_solve_torch(op, lambda rhs: solver(self, *frozen, rhs), b)
 
     # ---- named kernels ----
     def solve_leaky(self, cond, leak, q):
@@ -358,3 +383,24 @@ def cg_torch(op, diag, b, tol=1e-12, maxiter=5000):
         rz, rz_old = dot(r, z), rz
         p = z + (rz / rz_old) * p
     return x
+
+
+def implicit_solve_torch(op, solve, b):
+    """x = solve(b) with the gradient of a linear solve: A^-1 (db - dA x), one more
+    solve, instead of backpropagation through whatever loop `solve` runs.
+    `op` is the symmetric operator A; `solve` maps a right-hand side to a solution."""
+    import torch
+
+    class Adjoint(torch.autograd.Function):
+        @staticmethod
+        def forward(ctx, residual):
+            return residual * 0.0                    # the residual is ~0: nothing to add going forward
+
+        @staticmethod
+        def backward(ctx, grad):
+            with torch.no_grad():
+                return solve(grad)                   # going backward: A^-1 grad (A is symmetric)
+
+    with torch.no_grad():
+        x = solve(b)
+    return x + Adjoint.apply(b - op(x))

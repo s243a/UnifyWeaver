@@ -26,7 +26,7 @@
     as_load/3, as_call/2, as_export/2,
     ew/2, matmul_t/3, reduce/3, softmax/2, log_softmax/2, top_k/4,
     gather_rows/3, mix/3, take/3, mask_out/4, gather/3, segment_sum/3, strict_upper/2,
-    sweep_up/4, sweep_down/4, solve_cg/5,
+    sweep_up/4, sweep_down/4, solve_cg/5, pack/2, unpack/2, iterate/6, linear_solve/5,
     kernel/2, param/2, data/2, ones/2
 ]).
 
@@ -418,6 +418,35 @@ sweep1(Dir, M, Levels, Rule, Terms, S0, S) :-
 level_arg(Cs, _, node(T), Xs) :- !, maplist({T}/[I, X]>>arg(I, T, X), Cs, Xs).
 level_arg(_, Es, edge(T), Xs) :- !, maplist({T}/[I, X]>>arg(I, T, X), Es, Xs).
 level_arg(_, _, X, X).
+
+% ---------------------------------------------------------------------------
+% A declared loop, and a declared linear solve
+% ---------------------------------------------------------------------------
+%% pack(+Arrays, -State), unpack(+State, -Arrays): several arrays as one loop state.
+pack(List, packed(List)) :- is_list(List).
+unpack(packed(List), List).
+
+%% iterate(+Step, +State0, +Args, until(+Stop, +StopArgs), +Max, -State)
+%  State := Step(State, Args...) until Stop(State, StopArgs...) =< 0, at
+%  most Max times. Step and Stop are rules of the spec.
+iterate(Step, S0, Args, until(Stop, StopArgs), Max, S) :-
+    current(M), iterate_(0, Max, M, Step, Args, Stop, StopArgs, S0, S).
+
+iterate_(K, Max, M, Step, Args, Stop, StopArgs, S0, S) :-
+    append([S0 | StopArgs], [Excess], SA), SG =.. [Stop | SA], once(M:SG),
+    (   ( Excess =< 0 ; K >= Max ) -> S = S0
+    ;   append([S0 | Args], [S1], TA), TG =.. [Step | TA], once(M:TG),
+        K1 is K + 1,
+        iterate_(K1, Max, M, Step, Args, Stop, StopArgs, S1, S)
+    ).
+
+%% linear_solve(+Operator, +OpArgs, +Solver, +B, -X)
+%  X is what Solver(OpArgs..., B, X) computes, declared to solve
+%  Operator(X, OpArgs...) = B for a symmetric operator. Here it only
+%  runs the solver; the backends take the gradient from the declaration.
+linear_solve(_Operator, OpArgs, Solver, B, X) :-
+    current(M),
+    append(OpArgs, [B, X], All), G =.. [Solver | All], once(M:G).
 
 % ---------------------------------------------------------------------------
 % Conjugate gradients over an operator given as a spec rule

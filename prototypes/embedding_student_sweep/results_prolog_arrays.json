@@ -91,6 +91,14 @@
     "item",
     "folder"
    ],
+   "rerank_graph_iterated": [
+    "item",
+    "folder"
+   ],
+   "solve_leaky_iterated": [
+    "item",
+    "folder"
+   ],
    "mean_all": [],
    "sd_all": []
   }
@@ -98,7 +106,10 @@
  "graph_solve_gradient": {
   "jax_lowered_operator": 14.436471220201998,
   "jax_existing_kernel": 14.436471220201994,
-  "torch_lowered_operator": 14.43647122058088,
+  "torch_lowered_operator": 14.436471220398566,
+  "torch_through_the_loop": 14.43647122058088,
+  "jax_loop_in_the_spec": 14.43647122039857,
+  "torch_loop_in_the_spec": 14.436471220398566,
   "torch_existing_kernel": 14.436471220580886
  },
  "worst": {
@@ -123,7 +134,7 @@
   "standardization: swi": 2.4424906541753444e-15,
   "standardization: jax": 1.7763568394002505e-15,
   "standardization: torch": 1.7763568394002505e-15,
-  "graph with extra edges: swi": 7.033484905605292e-11,
+  "graph with extra edges: swi": 2.389537456792823e-10,
   "graph with extra edges: jax": 2.397140264065456e-10,
   "graph with extra edges: torch": 2.389590747498005e-10,
   "the lowered operator against the sparse matrix: swi": 2.220446049250313e-16,
@@ -342,6 +353,15 @@
    "passed": true
   },
   {
+   "group": "graph with extra edges",
+   "case": "rerank_graph_iterated(p)",
+   "tolerance": 1e-08,
+   "swi": 2.389537456792823e-10,
+   "jax": 2.389572983929611e-10,
+   "torch": 2.389572983929611e-10,
+   "passed": true
+  },
+  {
    "group": "the lowered operator against the sparse matrix",
    "case": "graph_operator(p)",
    "tolerance": 1e-09,
@@ -390,5 +410,5 @@
    "passed": true
   }
  ],
- "spec_hash": "a960916c71bab4fd6af85ad6c0f2979042e9a5e7c80f887e76c7c89c12c50a6d"
+ "spec_hash": "f13919dfca92da955fdb453ec6eb8c23ed772ecdd21dc5a7f29500c5ee3b462e"
 }
