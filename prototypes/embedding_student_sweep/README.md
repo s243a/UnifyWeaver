@@ -5331,6 +5331,142 @@ an error.
 checkpoint), `check_cg_zero_rows.py`, `check_sweeps.py` (random and
 real tree) and `check_parity.py` (random and real tree) all pass.
 
+## Two lowering routes: direct, and Circuit IR as a fallback
+
+Until now the prototype went straight from the Prolog spec to JAX and
+PyTorch. Circuit IR (`src/unifyweaver/targets/wam_circuit_*`, status in
+`docs/WAM_CIRCUIT_STATUS.md`) was not involved. `prolog/array_routes.pl`
+adds it as a second route, chosen per predicate.
+
+**The setting.** `--route=direct | fallback | circuit` on
+`array_routes.pl`, or a fact `lowering_route(R)` in the spec; the
+command line wins, and without either the route is `direct`.
+
+| Setting | What it does |
+| --- | --- |
+| `direct` (default) | Exactly `array_gen.pl`: same output, byte for byte, and the same refusals. |
+| `fallback` | A rule the direct lowering accepts is lowered directly. A predicate it refuses goes through Circuit IR if Circuit IR accepts it. |
+| `circuit` | Nothing is lowered directly. |
+
+`--report=FILE` writes what each route can do with each predicate, why
+not where it cannot, and the route taken. A predicate that no permitted
+route can lower is an error unless `--allow-unrouted` is given. Under
+`fallback` and `circuit` the module also carries `ROUTE_SETTING` and
+`ROUTES`, and one function per predicate lowered through Circuit IR.
+
+**What a Circuit IR function is.** Circuit IR compiles the predicate to
+WAM code and to the circuit that executes one WAM step. The generated
+function `name(K)` calls `K.circuit("name")`, which steps that circuit
+with the Circuit IR evaluator of the backend and reads the answer back
+from the final heap (`read_circuit_answer` in `array_runtime.py`). The
+circuits are written to a side file (`--circuits=FILE`, about 2 MB a
+predicate) and given to `Context(circuits=...)`.
+
+**The route table for the model spec** (`model_spec.pl`):
+
+| | Count | Direct | Circuit IR |
+| --- | --- | --- | --- |
+| Rules (the model: student, losses, re-rankers, solves) | 52 | all 52 | none: every one has array goals, which are built-ins to Circuit IR |
+| Declarations read as data (`setting`, `param`, `axis`, ...) | 10 | not code | 3 could be expressed (`optimizer`, `train`, `tree`: one clause each); 7 have several clauses |
+
+So for the model as it stands the fallback never fires: everything
+that is code goes direct, and nothing is reachable only through
+Circuit IR. Under `circuit` alone none of the 52 rules can be lowered.
+
+**A spec that needs both** (`prolog/route_demo_spec.pl`, written for
+this check):
+
+| Predicate | Direct | Circuit IR | Route under `fallback` |
+| --- | --- | --- | --- |
+| `scaled`, `shifted` (array rules) | yes | no: array goals | direct |
+| `default_leak`, `default_readout`, `wrap` (single facts, one with a compound and a shared variable) | no: not a rule of array goals | yes | circuit |
+| `reranker_choice` (a rule calling two of those) | no: its goals are not array goals | yes | circuit |
+| `color` (two clauses) | no | no: choice points (milestone M2d) | none |
+| `double` (`Y is X * 2`) | no | no: arithmetic (milestone M3) | none |
+| `mixed` (a symbolic goal and an array goal in one rule) | no | no | none |
+| `uses_mixed` (an array rule that calls `mixed`) | no: its callee is not lowered | no | none |
+
+**No predicate can go both ways today.** The direct route takes only
+rules made of array goals; Circuit IR takes only predicates with none.
+So there is no predicate on which the two routes' results can be
+compared with each other. Each route is compared with its own
+references instead.
+
+**Checks** (`prolog/check_routes.py`, results in
+`results_prolog_routes.json`):
+
+- **Setting `direct`:** on the model spec the output is byte-identical
+  to `array_gen.pl`'s; on the demo spec it refuses, as `array_gen.pl`
+  does.
+- **Setting `fallback`:** on the model spec the 52 directly lowered
+  functions are the same text as before, with the route table added
+  after them. On the demo spec it refuses without `--allow-unrouted`
+  and names the four predicates with no route.
+- **Circuit route, four predicates:** ordinary Prolog resolution, the
+  Prolog circuit evaluator, the NumPy circuit evaluator and the
+  generated function on JAX give the same answer for each, including
+  the shared unbound variable in `wrap` (`[A,pair(A,[A])]`).
+- **Direct route, demo spec:** `scaled` and `shifted` on JAX and on
+  PyTorch equal NumPy to 1e-12.
+- **PyTorch through Circuit IR:** not run; the four predicates report
+  that they are waiting for the backend.
+- 15 checks pass, 0 fail, 4 are waiting. The earlier checks
+  still pass: `check_arrays.py` (with the trained checkpoint),
+  `check_cg_zero_rows.py`, and `check_sweeps.py` and `check_parity.py`
+  on the random tree (their real-tree runs were not repeated for this
+  change).
+
+**What stays out of reach.**
+
+- *Through Circuit IR today:* any predicate with more than one clause,
+  any arithmetic or built-in, and therefore every array rule. Those are
+  Circuit IR's open milestones (M2d, M3), not something the fallback
+  can supply.
+- *A rule that mixes symbolic and array goals* can go neither way. A
+  direct rule cannot call a predicate lowered through Circuit IR yet:
+  the answer is a term, and the array goals have no place for one.
+- *Arguments.* A circuit-routed function answers the query with every
+  argument unbound. A query with bound arguments needs the heap loader
+  (`load_args`) on the Python side; not written.
+- *PyTorch.* `K.circuit` on a PyTorch context raises
+  `NotImplementedError`: Circuit IR has NumPy, JavaScript and JAX
+  backends. Another session is adding a PyTorch one; `K.circuit`
+  already looks for it (`wam_circuit_py.torch_backend.TorchBackend`,
+  a guessed name to be matched to what lands). Waiting on it: the four
+  circuit-routed predicates of the demo spec. Nothing in the model
+  spec waits on it.
+- *Speed and size.* A circuit here is 7,600 to 21,800 operations a
+  step and up to 26 steps, to return one or two constants. It is a
+  route for what cannot be lowered directly, not a faster one.
+- `array_routes.pl` calls three predicates of `wam_circuit_target.pl`
+  that the module does not export (`load_args`, `install_code`,
+  `circuit_functors`), to build the starting state without running the
+  slow Prolog evaluator. Nothing under `src/` was changed.
+
+**Circuit IR straight to CUDA: how big.** (John's question. From what
+the Circuit IR backends contain, and from memory for the CUDA side:
+not looked up in this session.)
+
+- CUDA does have a layer like LLVM's. NVIDIA's compiler takes NVVM IR,
+  which is a subset of LLVM IR, and produces PTX, a virtual assembly
+  that is not tied to one card; the driver turns PTX into the card's
+  own instructions when the program loads. So the work does not depend
+  on the specific hardware, and nobody writes per-card instructions.
+- What a backend has to implement is small: six kinds of operation
+  (`affine`, `reglu`, `boolean`, `index_read`, `param`, `slot_assign`)
+  over a few tables and wires. The NumPy backend is 69 lines and the
+  JAX one 185 over a shared 420-line evaluator; the JavaScript emitter
+  and runtime are about 800 lines.
+- The smallest version emits CUDA C source from the operation list
+  (one kernel that runs a step for a batch of queries) and compiles it
+  with NVIDIA's compiler: about the size of the JavaScript backend,
+  plus a host program and a parity test. Emitting NVVM IR or PTX
+  directly is more work for no gain in portability.
+- It may not be needed for speed: the JAX backend already runs on a
+  GPU through XLA, and the status page lists that GPU benchmark as the
+  next step. A hand-written CUDA backend is worth sizing after that
+  number exists.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"

@@ -11,6 +11,7 @@ the spec.
     z = model_gen.student_logits(ctx, q, title)
 """
 import json
+import os
 
 import numpy as np
 
@@ -19,9 +20,11 @@ import reranker_runtime as rt
 
 class Context:
     def __init__(self, backend, indices, params=None, data=None, settings=None, dtype="float64",
-                 device=None, module=None):
+                 device=None, module=None, circuits=None):
         assert backend in ("jax", "torch")
         self.backend, self.dtype = backend, dtype
+        # the circuits file array_routes.pl wrote, for predicates lowered through Circuit IR
+        self._circuits = json.load(open(circuits)) if isinstance(circuits, str) else circuits
         meta = json.load(open(indices)) if isinstance(indices, str) else indices
         self.axes = meta["axes"]
         self.members = meta.get("members", {})
@@ -251,7 +254,28 @@ class Context:
             return self.jax.lax.custom_linear_solve(op, b, solve, symmetric=True)
         return implicit_solve_torch(op, lambda rhs: cg_torch(op, diag, rhs, tol, maxiter), b)
 
-    # ---- a declared loop, and a declared linear solve ----
+    # ---- a predicate lowered through Circuit IR ----
+    def circuit(self, name):
+        """The answer of a predicate that array_routes.py lowered through Circuit IR: the
+        circuit is stepped by the Circuit IR evaluator of this backend and the answer is
+        read back from the final state, one term per argument."""
+        if self._circuits is None:
+            raise ValueError("this context was made without circuits=...")
+        entry = self._circuits[name]
+        cir = _circuit_package()
+        if self.backend == "jax":
+            backend = cir.JaxBackend(jit_primitives=True)
+        else:
+            try:                                     # not on main yet; assumed module and class name
+                from wam_circuit_py.torch_backend import TorchBackend
+            except ImportError:
+                raise NotImplementedError(
+                    f"{name}: lowered through Circuit IR, which has no PyTorch backend yet") from None
+            backend = TorchBackend()
+        _, final = cir.evaluate_steps(entry["case"], backend=backend)
+        return read_circuit_answer(entry, final.snapshot(backend))
+
+
     def iterate(self, step, state, args, stop, stop_args, max_steps):
         """state := step(K, state, *args) while stop(K, state, *stop_args) > 0, at most max_steps times.
         Both backends test "> 0", so a NaN from the stop rule ends the loop in both."""
@@ -381,6 +405,87 @@ def fit(ctx, module, inputs, steps, params=None):
                 params[n].copy_(new)
     ctx.p = params
     return params, losses
+
+
+def _circuit_package():
+    import sys
+    targets = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                            "..", "..", "..", "src", "unifyweaver", "targets"))
+    if targets not in sys.path:
+        sys.path.insert(0, targets)
+    import wam_circuit_py
+    return wam_circuit_py
+
+
+class Unbound:
+    """An argument the answer leaves unbound; the same cell is the same object."""
+
+    def __init__(self, n):
+        self.n = n
+
+
+def read_circuit_answer(entry, snapshot):
+    """What wam_circuit_target's read_back does, on a final state: follow each argument's
+    heap cell. A constant is its text, a list a Python list (an open tail as ("|", items,
+    tail)), a compound (name, arg, ...), an unbound cell an Unbound."""
+    REF, CON, STR, LIS, FUN = 0, 1, 2, 3, 4
+    if snapshot["status"] != "ok":
+        raise ValueError(f"circuit ended with status {snapshot['status']}")
+    tag = [int(x) for x in snapshot["tables"]["heap_tag"]]
+    val = [int(x) for x in snapshot["tables"]["heap_val"]]
+    consts = {int(i): t for t, i in entry["constants"]}
+    functors = {int(i): (n, int(a)) for n, a, i in entry["functors"]}
+    unbound = {}
+
+    def term(addr, seen):
+        for _ in range(len(tag) + 1):                # dereference
+            if tag[addr] == REF and val[addr] != addr:
+                addr = val[addr]
+            else:
+                break
+        else:
+            raise ValueError("reference chain does not end")
+        if addr in seen:
+            raise ValueError("cyclic term")
+        t, v = tag[addr], val[addr]
+        if t == REF:
+            return unbound.setdefault(addr, Unbound(len(unbound)))
+        if t == CON:
+            return consts[v]
+        if t == STR:
+            if tag[v] != FUN:
+                raise ValueError("structure does not point at a functor cell")
+            fname, arity = functors[val[v]]
+            return (fname, *[term(v + i, seen | {addr}) for i in range(1, arity + 1)])
+        if t == LIS:
+            items, cell = [], addr
+            while True:                              # walk the tail while it is a list cell
+                head = val[cell]
+                items.append(term(head, seen | {addr}))
+                tail = term(head + 1, seen | {addr})
+                if isinstance(tail, list):
+                    return items + tail
+                return items if tail == "[]" else ("|", items, tail)
+        raise ValueError(f"unexpected heap tag {t}")
+    return tuple(term(int(c), frozenset()) for c in entry["cells"])
+
+
+def answer_text(answer):
+    """An answer as Prolog writes it unquoted, variables named A, B, ... (array_routes.pl answer_text/2)."""
+    def var(n):
+        return chr(ord("A") + n % 26) + (str(n // 26) if n >= 26 else "")
+
+    def text(t):
+        if isinstance(t, Unbound):
+            return var(t.n)
+        if isinstance(t, list):
+            return "[" + ",".join(text(x) for x in t) + "]"
+        if isinstance(t, tuple) and t[0] == "|":
+            return "[" + ",".join(text(x) for x in t[1]) + "|" + text(t[2]) + "]"
+        if isinstance(t, tuple):
+            return t[0] + "(" + ",".join(text(x) for x in t[1:]) + ")"
+        return str(t)
+    return "[" + ",".join(text(t) for t in answer) + "]"
 
 
 def cg_torch(op, diag, b, tol=1e-12, maxiter=5000):

@@ -23,6 +23,7 @@ gt_path(array_read,        stache,   'array_read.py.stache').
 gt_path(array_index,       stache,   'array_index.py.stache').
 gt_path(array_call,        stache,   'array_call.py.stache').
 gt_path(array_control,     stache,   'array_control.py.stache').
+gt_path(array_routes,      mustache, 'array_routes.py.mustache').
 gt_path(reranker_module,   mustache, 'reranker_module.py.mustache').
 gt_path(reranker_parts,    mustache, 'reranker_parts.py.mustache').
 

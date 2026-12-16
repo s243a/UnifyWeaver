@@ -14,7 +14,7 @@
 % other variable arguments are inputs; an atom in the head (leak(uniform,
 % G)) selects a clause and becomes part of the function's name.
 
-:- module(array_gen, [ag_compile/2, main/0]).
+:- module(array_gen, [ag_compile/2, ag_compile/3, ag_rule_name/2, ag_rule_text/3, main/0]).
 
 :- use_module(library(apply)).
 :- use_module(library(lists)).
@@ -36,14 +36,19 @@ read_all(In, Cs) :-
     read_term(In, T, []),
     (   T == end_of_file -> Cs = [] ; Cs = [T | R], read_all(In, R) ).
 
-ag_compile(Clauses, Source) :-
+ag_compile(Clauses, Source) :- ag_compile(Clauses, Clauses, Source).
+
+%% ag_compile(+Spec, +Clauses, -Source)
+%  Lowers Clauses; SPEC_HASH is of Spec. They differ only when some rules
+%  of the spec are not lowered here (array_routes.pl).
+ag_compile(Spec, Clauses, Source) :-
     findall(H-B, member((H :- B), Clauses), Rules),
     maplist([H-_, N]>>rule_name(H, N), Rules, Names),
     (   sort(Names, Sorted), length(Names, L), length(Sorted, L) -> true
     ;   domain_error(one_clause_per_rule_name, Names)
     ),
     check_shapes(Clauses, Rules, Shapes),
-    copy_term(Clauses, Cs), numbervars(Cs, 0, _),
+    copy_term(Spec, Cs), numbervars(Cs, 0, _),
     format(atom(Text), '~q', [Cs]),
     sha_hash(Text, Bytes, [algorithm(sha256)]), hash_atom(Bytes, Hash),
     % the module's lists, one line each from the parts library
@@ -70,6 +75,11 @@ rule_name(Head, Name) :-
     Head =.. [F | Args],
     include(atomic, Args, Atoms),
     atomic_list_concat([F | Atoms], '_', Name).
+
+ag_rule_name(Head, Name) :- rule_name(Head, Name).
+
+%% ag_rule_text(+Rules, +Rule, -Text): one rule (Head-Body) lowered, or the error that refuses it.
+ag_rule_text(Rules, Rule, Text) :- rule_text(Rules, Rule, Text).
 
 % One rule: its inputs are named a0, a1, ...; each body goal is resolved
 % to a ground goal over Python names (resolve/5 below) and rendered as
