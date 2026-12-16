@@ -4140,6 +4140,44 @@ JAX uses the GPU by itself when built for it. With `--data
 /tmp/fixture.npz --ckpt <a checkpoint>` it also runs the trained
 student; the checkpoints are not in the repository.
 
+## Lowering the remaining hand-written pieces: plan, written before the code
+
+This section was committed before any of the code it describes.
+
+Seven items, each decided here as do or defer. The solve and hop
+kernels stay hand-written, and loops are still not lowered into
+backend-specific code.
+
+| Item | Decision | How |
+| --- | --- | --- |
+| KL, Gram and L2 loss terms | do | rules over the existing goals; one new goal, `strict_upper/2`, for "pairs i < j". With them the whole training loss of `model.py` is a rule, checked against `model.loss` |
+| Declared parameters | do | `param(Name, Shape, Constraint)` with the shape as a list of axes and constraints `signed`, `nonneg`, `unit_rows`; emitted as a table; the runtime checks given values against it and applies the constraints after a step |
+| The update loop, with the backend optimizers | do | `optimizer(adam)` or `optimizer(sgd)`, `learning_rate(Param, X)`, `train(LossRule)`; the runtime's `fit` calls optax for JAX and `torch.optim` for PyTorch. Checked step by step against the hand-written Adam of `sweep.py` |
+| Standardization constants | do | rules `mean_all/2` and `sd_all/2`; the combined softmax takes the constants as data, computed by those rules on fit rows. Checked against `softmax_features.py`'s formula |
+| Caller's arrays into axis order | do | the export now carries each axis's member IDs; the runtime gets `positions(axis, ids)` and `reorder(axis, array, ids)` from them, and the check script stops doing this by hand |
+| Conjugate gradients in the new table | do | `kernel(solve_leaky_graph(Cond, Leak, Q, index(U), index(V)), X)` over a declared edge axis; JAX (the existing kernel) and a PyTorch version; the SWI side by dense elimination on small graphs |
+| Static shape checks | do | every array gets a shape made of axis names; `signature/2` declares the shapes of a rule's inputs; the generator infers the rest goal by goal with the backends' broadcasting rule and refuses a spec whose shapes do not fit. A deliberately broken spec (a missing `col`) must be refused |
+
+**Checks.**
+
+- The full training loss (KL + margin + λ · key penalty) against
+  `model.loss`, in SWI on a small problem and in both backends on the
+  trained checkpoint: 1e-9.
+- Five Adam steps with projection, lowered loss and backend
+  optimizer, against `sweep.py`'s hand-written step: parameters equal
+  to 1e-9 in 64-bit, JAX and PyTorch.
+- Standardization constants and the standardized softmax against the
+  NumPy formula: 1e-9.
+- The graph solve with extra edges against the sparse factorization:
+  1e-8 for the iterative backends, 1e-9 for SWI.
+- Reordering: the earlier checks rerun with IDs handed over in
+  shuffled order and the runtime doing the reordering.
+- Shape check: the committed spec passes; the broken variant is
+  refused with a message that names the goal.
+
+**GPU.** Nothing here needs a GPU to check. The same
+`check_arrays.py --torch-device cuda` run covers the new pieces.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
