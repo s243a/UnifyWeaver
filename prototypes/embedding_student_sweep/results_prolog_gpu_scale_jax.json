@@ -1,0 +1,245 @@
+{
+ "jax_device": "cuda:0",
+ "torch_device": null,
+ "gpu": true,
+ "scale": [
+  {
+   "folders": 10000,
+   "levels": 13,
+   "backend": "jax",
+   "dtype": "float32",
+   "batch": 1,
+   "ok": true,
+   "seconds": 0.00218219100497663,
+   "finite": true
+  },
+  {
+   "folders": 10000,
+   "levels": 13,
+   "backend": "jax",
+   "dtype": "float32",
+   "batch": 8,
+   "ok": true,
+   "seconds": 0.003225200984161347,
+   "finite": true
+  },
+  {
+   "folders": 10000,
+   "levels": 13,
+   "backend": "jax",
+   "dtype": "float32",
+   "batch": 64,
+   "ok": true,
+   "seconds": 0.0035504730185493827,
+   "finite": true
+  },
+  {
+   "folders": 10000,
+   "levels": 13,
+   "backend": "jax",
+   "dtype": "float32",
+   "batch": 512,
+   "ok": true,
+   "seconds": 0.03282228100579232,
+   "finite": true
+  },
+  {
+   "folders": 10000,
+   "levels": 13,
+   "backend": "jax",
+   "dtype": "float64",
+   "batch": 1,
+   "ok": true,
+   "seconds": 0.0019175639608874917,
+   "finite": true
+  },
+  {
+   "folders": 10000,
+   "levels": 13,
+   "backend": "jax",
+   "dtype": "float64",
+   "batch": 8,
+   "ok": true,
+   "seconds": 0.004193423956166953,
+   "finite": true
+  },
+  {
+   "folders": 10000,
+   "levels": 13,
+   "backend": "jax",
+   "dtype": "float64",
+   "batch": 64,
+   "ok": true,
+   "seconds": 0.02999713597819209,
+   "finite": true
+  },
+  {
+   "folders": 10000,
+   "levels": 13,
+   "backend": "jax",
+   "dtype": "float64",
+   "batch": 512,
+   "ok": true,
+   "seconds": 0.03586240904405713,
+   "finite": true
+  },
+  {
+   "folders": 100000,
+   "levels": 25,
+   "backend": "jax",
+   "dtype": "float32",
+   "batch": 1,
+   "ok": true,
+   "seconds": 0.004529403988271952,
+   "finite": true
+  },
+  {
+   "folders": 100000,
+   "levels": 25,
+   "backend": "jax",
+   "dtype": "float32",
+   "batch": 8,
+   "ok": true,
+   "seconds": 0.004669273970648646,
+   "finite": true
+  },
+  {
+   "folders": 100000,
+   "levels": 25,
+   "backend": "jax",
+   "dtype": "float32",
+   "batch": 64,
+   "ok": true,
+   "seconds": 0.19426113500958309,
+   "finite": true
+  },
+  {
+   "folders": 100000,
+   "levels": 25,
+   "backend": "jax",
+   "dtype": "float32",
+   "batch": 512,
+   "ok": true,
+   "seconds": 1.0819939579814672,
+   "finite": true
+  },
+  {
+   "folders": 100000,
+   "levels": 25,
+   "backend": "jax",
+   "dtype": "float64",
+   "batch": 1,
+   "ok": true,
+   "seconds": 0.0030222059576772153,
+   "finite": true
+  },
+  {
+   "folders": 100000,
+   "levels": 25,
+   "backend": "jax",
+   "dtype": "float64",
+   "batch": 8,
+   "ok": true,
+   "seconds": 0.0047881799982860684,
+   "finite": true
+  },
+  {
+   "folders": 100000,
+   "levels": 25,
+   "backend": "jax",
+   "dtype": "float64",
+   "batch": 64,
+   "ok": true,
+   "seconds": 0.09719214402139187,
+   "finite": true
+  },
+  {
+   "folders": 100000,
+   "levels": 25,
+   "backend": "jax",
+   "dtype": "float64",
+   "batch": 512,
+   "ok": true,
+   "seconds": 0.4911788119934499,
+   "finite": true
+  },
+  {
+   "folders": 1000000,
+   "levels": 26,
+   "backend": "jax",
+   "dtype": "float32",
+   "batch": 1,
+   "ok": true,
+   "seconds": 0.04700946499360725,
+   "finite": true
+  },
+  {
+   "folders": 1000000,
+   "levels": 26,
+   "backend": "jax",
+   "dtype": "float32",
+   "batch": 8,
+   "ok": true,
+   "seconds": 0.03311253699939698,
+   "finite": true
+  },
+  {
+   "folders": 1000000,
+   "levels": 26,
+   "backend": "jax",
+   "dtype": "float32",
+   "batch": 64,
+   "ok": true,
+   "seconds": 1.0700516650103964,
+   "finite": true
+  },
+  {
+   "folders": 1000000,
+   "levels": 26,
+   "backend": "jax",
+   "dtype": "float32",
+   "batch": 512,
+   "ok": false,
+   "error": "XlaRuntimeError: RESOURCE_EXHAUSTED: Out of memory while trying to allocate 2048000000 bytes."
+  },
+  {
+   "folders": 1000000,
+   "levels": 26,
+   "backend": "jax",
+   "dtype": "float64",
+   "batch": 1,
+   "ok": true,
+   "seconds": 0.02546633197925985,
+   "finite": true
+  },
+  {
+   "folders": 1000000,
+   "levels": 26,
+   "backend": "jax",
+   "dtype": "float64",
+   "batch": 8,
+   "ok": true,
+   "seconds": 0.16528348298743367,
+   "finite": true
+  },
+  {
+   "folders": 1000000,
+   "levels": 26,
+   "backend": "jax",
+   "dtype": "float64",
+   "batch": 64,
+   "ok": true,
+   "seconds": 1.121978617971763,
+   "finite": true
+  },
+  {
+   "folders": 1000000,
+   "levels": 26,
+   "backend": "jax",
+   "dtype": "float64",
+   "batch": 512,
+   "ok": false,
+   "error": "XlaRuntimeError: RESOURCE_EXHAUSTED: Out of memory while trying to allocate 4096000000 bytes."
+  }
+ ]
+}

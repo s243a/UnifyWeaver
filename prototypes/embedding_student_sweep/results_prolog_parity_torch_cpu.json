@@ -1,0 +1,363 @@
+{
+ "folders": 300,
+ "items": 6,
+ "real_tree": false,
+ "extra_edges": 7,
+ "torch_checked": true,
+ "passed": true,
+ "gradient": {
+  "alpha": {
+   "jax": 0.18616426559956564,
+   "finite_difference": 0.18616426533668573,
+   "torch": 0.18616426559956567
+  },
+  "leak_scale": {
+   "jax": 0.17772492278164184,
+   "finite_difference": 0.177724922778566,
+   "torch": 0.17772492278164181
+  }
+ },
+ "fit_loss": [
+  4.842985700092822,
+  4.727745585684811
+ ],
+ "worst": {
+  "leaky solve, tree: swi": 1.0658141036401503e-14,
+  "leaky solve, tree: jax": 3.552713678800501e-15,
+  "leaky solve, tree: torch": 3.552713678800501e-15,
+  "hop kernel: swi": 5.329070518200751e-15,
+  "hop kernel: jax": 0.0,
+  "hop kernel: torch": 0.0,
+  "combined softmax: swi": 7.105427357601002e-15,
+  "combined softmax: jax": 3.552713678800501e-15,
+  "combined softmax: torch": 3.552713678800501e-15,
+  "objective: swi": 3.552713678800501e-15,
+  "objective: jax": 1.7763568394002505e-15,
+  "objective: torch": 0.0,
+  "leaky solve, 7 extra edges: swi": 1.0658141036401503e-14,
+  "leaky solve, 7 extra edges: jax": 4.01485067413887e-10
+ },
+ "results": [
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(uniform) readout(current,with_prior)",
+   "tolerance": 1e-09,
+   "swi": 1.0658141036401503e-14,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(uniform) readout(current,with_prior) alt",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(uniform) readout(current,no_prior)",
+   "tolerance": 1e-09,
+   "swi": 1.0658141036401503e-14,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(uniform) readout(current,no_prior) alt",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(uniform) readout(voltage,with_prior)",
+   "tolerance": 1e-09,
+   "swi": 1.0658141036401503e-14,
+   "jax": 3.552713678800501e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(uniform) readout(voltage,with_prior) alt",
+   "tolerance": 1e-09,
+   "swi": 7.105427357601002e-15,
+   "jax": 3.552713678800501e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(uniform) readout(voltage,no_prior)",
+   "tolerance": 1e-09,
+   "swi": 1.0658141036401503e-14,
+   "jax": 3.552713678800501e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(uniform) readout(voltage,no_prior) alt",
+   "tolerance": 1e-09,
+   "swi": 7.105427357601002e-15,
+   "jax": 3.552713678800501e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(degree) readout(current,with_prior)",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-15,
+   "jax": 3.552713678800501e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(degree) readout(current,with_prior) alt",
+   "tolerance": 1e-09,
+   "swi": 7.105427357601002e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(degree) readout(current,no_prior)",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-15,
+   "jax": 3.552713678800501e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(degree) readout(current,no_prior) alt",
+   "tolerance": 1e-09,
+   "swi": 7.105427357601002e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(degree) readout(voltage,with_prior)",
+   "tolerance": 1e-09,
+   "swi": 7.105427357601002e-15,
+   "jax": 3.552713678800501e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(degree) readout(voltage,with_prior) alt",
+   "tolerance": 1e-09,
+   "swi": 7.105427357601002e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(degree) readout(voltage,no_prior)",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-15,
+   "jax": 3.552713678800501e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(degree) readout(voltage,no_prior) alt",
+   "tolerance": 1e-09,
+   "swi": 7.105427357601002e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(item_count) readout(current,with_prior)",
+   "tolerance": 1e-09,
+   "swi": 1.0658141036401503e-14,
+   "jax": 1.7763568394002505e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(item_count) readout(current,with_prior) alt",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(item_count) readout(current,no_prior)",
+   "tolerance": 1e-09,
+   "swi": 1.0658141036401503e-14,
+   "jax": 1.7763568394002505e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(item_count) readout(current,no_prior) alt",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(item_count) readout(voltage,with_prior)",
+   "tolerance": 1e-09,
+   "swi": 1.0658141036401503e-14,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(item_count) readout(voltage,with_prior) alt",
+   "tolerance": 1e-09,
+   "swi": 1.0658141036401503e-14,
+   "jax": 3.552713678800501e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(item_count) readout(voltage,no_prior)",
+   "tolerance": 1e-09,
+   "swi": 1.0658141036401503e-14,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, tree",
+   "case": "leak(item_count) readout(voltage,no_prior) alt",
+   "tolerance": 1e-09,
+   "swi": 1.0658141036401503e-14,
+   "jax": 3.552713678800501e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "hop kernel",
+   "case": "T = 0.5",
+   "tolerance": 1e-09,
+   "swi": 5.329070518200751e-15,
+   "jax": 0.0,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "hop kernel",
+   "case": "T = 1.0",
+   "tolerance": 1e-09,
+   "swi": 1.7763568394002505e-15,
+   "jax": 0.0,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "combined softmax",
+   "case": "student+hop+laplace",
+   "tolerance": 1e-09,
+   "swi": 7.105427357601002e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "objective",
+   "case": "margin on student+hop+laplace",
+   "tolerance": 1e-09,
+   "swi": 1.7763568394002505e-15,
+   "jax": 0.0,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "combined softmax",
+   "case": "student+laplace+prior",
+   "tolerance": 1e-09,
+   "swi": 7.105427357601002e-15,
+   "jax": 3.552713678800501e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "objective",
+   "case": "cross_entropy on student+laplace+prior",
+   "tolerance": 1e-09,
+   "swi": 3.552713678800501e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "combined softmax",
+   "case": "student+hop",
+   "tolerance": 1e-09,
+   "swi": 7.105427357601002e-15,
+   "jax": 0.0,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "objective",
+   "case": "cross_entropy on student+hop",
+   "tolerance": 1e-09,
+   "swi": 3.552713678800501e-15,
+   "jax": 0.0,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "objective",
+   "case": "margin on the default re-ranker",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-16,
+   "jax": 8.881784197001252e-16,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, 7 extra edges",
+   "case": "leak(uniform) readout(current,with_prior)",
+   "tolerance": 1e-08,
+   "swi": 1.0658141036401503e-14,
+   "jax": 3.9243985838766093e-10,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, 7 extra edges",
+   "case": "leak(degree) readout(current,with_prior)",
+   "tolerance": 1e-08,
+   "swi": 7.105427357601002e-15,
+   "jax": 4.01485067413887e-10,
+   "passed": true
+  },
+  {
+   "group": "leaky solve, 7 extra edges",
+   "case": "leak(item_count) readout(voltage,with_prior)",
+   "tolerance": 1e-08,
+   "swi": 1.0658141036401503e-14,
+   "jax": 2.0963319968814176e-10,
+   "passed": true
+  }
+ ]
+}
