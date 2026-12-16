@@ -3299,7 +3299,7 @@ set beside step 1 to show how much retuning makes up for the readout.
   voltage readout the search inverts the shunts (γ = -1: busy folders
   leak *less*, so they hold a higher voltage) and brings back a steep
   edge penalty (α = 2). That network is within 0.4 to 1.0 points of
-  the current-tuned one at hit@10 and 0.2 to 0.7 at hit@50, with
+  the current-tuned one at hit@10 and 0.1 to 0.7 at hit@50, with
   reliable lists of 80, 31 and 35 against 73, 31 and 34. Both chosen
   values are at the edge of their grids (γ = -1, α = 2), so the
   voltage arm may have a little more to give.
