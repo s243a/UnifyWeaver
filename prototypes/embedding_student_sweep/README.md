@@ -4799,6 +4799,86 @@ established (CPU, and by the PC on the card). Still open and separate:
 the same on a trained WordNet checkpoint on the card, and training in
 32-bit.
 
+### The 16-bit check, reshaped: results on the CPU
+
+`prolog/check_precision.py` with the additions above; the same
+trained student, 512 real test items, 6,174 folders. Numbers in
+`results_prolog_precision_cpu.json`. This replaces the "usable" column
+of the first 16-bit results; those tables' other numbers stand.
+
+**Lost shortlist hits against 64-bit**, JAX / PyTorch. 412 of the 512
+items have their true folder in the 64-bit top 10.
+
+| Rule | Variant | Hits lost at 10 | Hits lost at 50 | Top-10 set same | hit@10 |
+| --- | --- | --- | --- | --- | --- |
+| `filed` (student, softmax, re-ranker) | float32 | 0 / 0 | 0 / 0 | 100% / 100% | 80.5 |
+| `filed` | fp16 storage, fp32 compute | 0 / 0 | 0 / 0 | 100% / 100% | 80.5 |
+| `filed` | mixed 32/16 (re-ranker in 16-bit) | 0 / 0 | 0 / 0 | 99.0% / 98.8% | 80.5 |
+| `filed` | mixed 16/32 (student in 16-bit) | 0 / 0 | 0 / 0 | 89.5% / 88.9% | 80.5 |
+| `filed` | float16 throughout | 0 / 0 | 0 / 0 | 89.6% / 89.8% | 80.5 |
+| `filed` | bfloat16 (PyTorch) | 7 | 0 | 43.4% | 79.9 |
+| `student_logits` alone | fp16 storage, fp32 compute | 0 / 0 | 0 / 0 | 98.4% / 98.4% | 80.3 |
+| `student_logits` alone | float16 | 2 / 1 | 1 / 1 | 83.4% / 84.4% | 80.1 |
+| `rerank_combined` on exact scores | fp16 storage, fp32 compute | 0 / 0 | 0 / 0 | 99.6% / 99.6% | 80.7 |
+| `rerank_combined` on exact scores | float16 | 0 / 0 | 0 / 0 | 97.7% / 96.9% | 80.7 |
+
+- **By the measure that matters, every fp16 form of the joined
+  pipeline loses no hit**, at 10 or at 50, in either backend. Narrowing
+  the final logits to 16-bit for storage afterwards loses none either.
+  The top-10 *sets* do change (for one item in ten when the student is
+  in 16-bit), but the folders that swap are not the true one.
+- **Storage in 16-bit with every sum in 32-bit is the cleanest
+  form**: no hit lost, top-10 sets unchanged for the joined rule, no
+  minus infinities. Rounding what is stored costs almost nothing;
+  accumulating in 16-bit is what moves rankings.
+- **The student alone in 16-bit is the one form that loses hits** (1
+  or 2 of 412 at 10), and the re-ranker then puts them back in this
+  sample. That is not something to rely on.
+- **bfloat16 loses hits** and stays ruled out.
+- **Sample size.** No hit lost in 512 items bounds the loss rate below
+  about 0.6% at 95% confidence, not at zero. A full test split (2,129
+  items) and more than one seed would tighten it.
+
+**What this does and does not say about memory.** Nothing yet: memory
+was not measured here, and dot's caution applies. In "fp16 storage,
+fp32 compute" the stored arrays halve, but the solve's working arrays
+are 32-bit and are items × folders too, so the peak may not halve.
+The scaling run below measures it, and reports how many stored-width
+arrays are alive at the peak.
+
+**Kept apart.** Parity of the lowered code on the random-tree fixture
+is established on the CPU and, by the PC, on the card. Not yet done on
+the card: these precision checks on the trained WordNet checkpoint,
+and training in 32-bit (the update loop has been compared in 64-bit
+only).
+
+**For the PC**, at the commit that adds this section or later:
+
+```bash
+# 1. accuracy by precision, random problem, with time and peak memory per case
+python prototypes/embedding_student_sweep/prolog/check_precision.py \
+    --nodes 6174 --items 512 --torch-device cuda --out precision_gpu.json
+
+# 2. the same on the trained student, if the fixture and a checkpoint are on the PC
+python prototypes/embedding_student_sweep/prolog/check_precision.py \
+    --data /tmp/fixture.npz --ckpt <checkpoint.npz> --items 512 \
+    --torch-device cuda --out precision_gpu_real.json
+
+# 3. memory at scale, per variant: largest batch at 100k and 1M folders,
+#    and the largest folder count at each batch (2M and 4M are in the default grid)
+python prototypes/embedding_student_sweep/prolog/check_precision.py \
+    --scale --torch-device cuda --out precision_scale_gpu.json
+```
+
+Run 3 prints, for float32, float16 and "fp16 storage, fp32 compute",
+and for the hand-written and the lowered solve: the largest batch that
+fit at each folder count, the peak memory there, and that peak in
+units of one stored items × folders array. Reading across batch sizes
+at a fixed folder count gives the largest batch; reading down folder
+counts at a fixed batch gives the largest tree. Building the 2M and 4M
+trees takes a minute or two each in Python before the timing starts;
+`--scale-nodes 100000 1000000` skips them.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"

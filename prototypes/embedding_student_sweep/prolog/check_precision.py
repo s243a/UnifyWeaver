@@ -25,7 +25,7 @@ import numpy as np
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.dirname(HERE))
-PRECISIONS = ("float32", "float16", "mixed 16/32", "mixed 32/16", "bfloat16")
+PRECISIONS = ("float32", "float16", "fp16 storage, fp32 compute", "mixed 16/32", "mixed 32/16", "bfloat16")
 
 
 def main():
@@ -36,8 +36,14 @@ def main():
     ap.add_argument("--items", type=int, default=64)
     ap.add_argument("--torch-device", default="cpu")
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--scale", action="store_true",
+                    help="memory at scale: grow folders and batch per variant until it no longer fits")
+    ap.add_argument("--scale-nodes", type=int, nargs="+", default=[100_000, 1_000_000, 2_000_000, 4_000_000])
+    ap.add_argument("--scale-batches", type=int, nargs="+", default=[1, 8, 32, 64, 128, 256, 512, 1024])
     ap.add_argument("--out")
     a = ap.parse_args()
+    if a.scale:
+        return scale(a)
 
     import jax
     jax.config.update("jax_enable_x64", True)        # arrays are given their dtype explicitly
@@ -86,10 +92,12 @@ def main():
     gen = importlib.util.module_from_spec(s_)
     s_.loader.exec_module(gen)
 
-    def context(backend, dtype):
+    r16 = lambda x: np.asarray(x, np.float16).astype(np.float64)       # what 16-bit storage keeps
+
+    def context(backend, dtype, stored16=False):
         c = ar.Context(backend, js, module=gen, dtype=dtype, settings=settings,
                        device=a.torch_device if backend == "torch" else None)
-        c.set_params(gen, params)
+        c.set_params(gen, {k: r16(v) for k, v in params.items()} if stored16 else params)
         c.d["item_count"] = c.array(counts)
         return c
 
@@ -122,6 +130,13 @@ def main():
                 out = gen.rerank_default(hi, hi.softmax(z))
             else:                                        # re-ranker only: nothing is 16-bit
                 out = getattr(gen, rule)(hi, hi.array(p64))
+            return out, dtype_of(out)
+        if precision == "fp16 storage, fp32 compute":    # arrays held in 16-bit, every sum in 32-bit
+            c = context(backend, "float32", stored16=True)
+            if rule in ("student_logits", "filed"):
+                out = getattr(gen, rule)(c, c.array(r16(q)), c.array(r16(title)))
+            else:
+                out = getattr(gen, rule)(c, c.array(r16(p64)))
             return out, dtype_of(out)
         if precision == "mixed 32/16":                   # the other way round: student wide, re-ranker narrow
             hi, lo = context(backend, "float32"), context(backend, "float16")
@@ -169,6 +184,7 @@ def main():
                         row["peak_gpu_mb"] = torch.cuda.max_memory_allocated() / 2 ** 20
                     z = host(out)
                     want = {"float32": "float32", "float16": "float16", "bfloat16": "bfloat16",
+                            "fp16 storage, fp32 compute": "float32",
                             "mixed 16/32": "float16" if rule == "student_logits" else "float32",
                             "mixed 32/16": "float32" if rule == "student_logits" else "float16"}[precision]
                     finite = np.isfinite(z)
@@ -186,8 +202,16 @@ def main():
                                                       zip(got_top[:, :10], ref_top[:, :10])])),
                         top50_set_same=float(np.mean([set(x) == set(y) for x, y in zip(got_top, ref_top)])),
                         hit10=hit10(np.where(np.isnan(z), -np.inf, z)), hit10_reference=hit10(ref))
-                    row["usable"] = bool(row["nan"] == 0 and row["top10_set_same"] >= 0.99
-                                         and abs(row["hit10"] - row["hit10_reference"]) <= 0.005)
+                    for kk in (10, 50):                  # shortlist hits lost and gained against 64-bit
+                        was = (ref_top[:, :kk] == target[:, None]).any(1)
+                        now = (got_top[:, :kk] == target[:, None]).any(1)
+                        row[f"lost_hit{kk}"], row[f"gained_hit{kk}"] = int((was & ~now).sum()), int((~was & now).sum())
+                    # narrowed to 16-bit for storage afterwards: does the ranking survive?
+                    z16 = np.asarray(np.where(np.isnan(z), -np.inf, z), np.float16).astype(np.float64)
+                    row["lost_hit10_after_storing_result_in_16_bit"] = int(
+                        ((ref_top[:, :10] == target[:, None]).any(1)
+                         & ~(top(z16, 10) == target[:, None]).any(1)).sum())
+                    row["usable"] = bool(row["nan"] == 0 and row["lost_hit10"] == 0 and row["lost_hit50"] == 0)
                 except Exception as e:                    # an operation the build lacks in this precision
                     row.update(error=f"{type(e).__name__}: {str(e)[:160]}", usable=False)
                 rows.append(row)
@@ -195,8 +219,9 @@ def main():
     print(f"{n} folders, {a.items} items, {'trained checkpoint, real data' if a.ckpt else 'random problem'}; "
           f"PyTorch on {a.torch_device}\n")
     print("| Backend | Rule | Precision | Result dtype | Max error | In true top 50 | Top-1 same | "
-          "Top-10 set same | Top-50 set same | hit@10 (64-bit) | NaN | -inf (64-bit) | Usable |")
-    print("| --- |" + " --- |" * 12)
+          "Top-10 set same | Top-50 set same | hit@10 (64-bit) | NaN | -inf (64-bit) | "
+          "Hits lost @10 / @50 (gained) | No hit lost |")
+    print("| --- |" + " --- |" * 13)
     for r in rows:
         if "error" in r:
             print(f"| {r['backend']} | {r['rule']} | {r['precision']} | not run: {r['error']} |" + " |" * 9)
@@ -206,10 +231,98 @@ def main():
               f"{r['max_abs_error_in_true_top50']:.1e} | {100 * r['top1_same']:.1f}% | "
               f"{100 * r['top10_set_same']:.1f}% | {100 * r['top50_set_same']:.1f}% | "
               f"{100 * r['hit10']:.1f} ({100 * r['hit10_reference']:.1f}) | {r['nan']} | "
-              f"{r['minus_inf']} ({r['minus_inf_in_reference']}) | {'yes' if r['usable'] else 'NO'} |")
+              f"{r['minus_inf']} ({r['minus_inf_in_reference']}) | {r['lost_hit10']} / {r['lost_hit50']} "
+              f"({r['gained_hit10']} / {r['gained_hit50']}) | {'yes' if r['usable'] else 'NO'} |")
     if a.out:
         json.dump(dict(folders=n, items=a.items, real=bool(a.ckpt), torch_device=a.torch_device, rows=rows),
                   open(a.out, "w"), indent=1)
+
+
+def scale(a):
+    """Memory at scale, PyTorch: the default re-ranker per variant over folders x batch."""
+    import torch
+    import array_runtime as ar
+    dev = a.torch_device
+    rng = np.random.default_rng(a.seed)
+    tmp = tempfile.mkdtemp()
+    gen_py = os.path.join(tmp, "model_gen.py")
+    open(gen_py, "w").write(subprocess.run(
+        ["swipl", "-q", "-g", "main", "-t", "halt", os.path.join(HERE, "array_gen.pl"), "--",
+         os.path.join(HERE, "model_spec.pl")], check=True, capture_output=True, text=True).stdout)
+    s_ = importlib.util.spec_from_file_location("model_gen", gen_py)
+    gen = importlib.util.module_from_spec(s_)
+    s_.loader.exec_module(gen)
+    variants = {"float32": ("float32", "float32"), "float16": ("float16", "float16"),
+                "fp16 storage, fp32 compute": ("float16", "float32")}     # (stored, computed)
+    rows = []
+    print(f"PyTorch on {dev}" + ("" if dev == "cuda" else "  (no GPU: peak memory is not measured)"), flush=True)
+    for n in a.scale_nodes:
+        parent = np.full(n, -1)
+        lo = np.maximum(0, np.arange(n) - 4000)
+        draw, hub = rng.random(n) < 0.6, rng.integers(0, 8, n)
+        for i in range(1, n):
+            parent[i] = rng.integers(lo[i], i) if draw[i] else min(hub[i], i - 1)
+        depth = np.zeros(n, int)
+        for i in range(1, n):
+            depth[i] = depth[parent[i]] + 1
+        child = np.arange(1, n)
+        levels = [np.flatnonzero(depth[child] == d).tolist() for d in range(depth.max(), 0, -1)]
+        # axes and levels built here, not exported from Prolog: a million folders through SWI is slow
+        meta = dict(axes=dict(folder=n, tree_edge=n - 1, edge=n - 1, head=1, dim=1),
+                    members=dict(folder=list(range(n))),
+                    index=dict(child=dict(positions=child.tolist(), to="folder"),
+                               parent=dict(positions=parent[1:].tolist(), to="folder"),
+                               edge_u=dict(positions=child.tolist(), to="folder"),
+                               edge_v=dict(positions=parent[1:].tolist(), to="folder")),
+                    trees=[dict(edge_axis="tree_edge", child="child", parent="parent", levels=levels)],
+                    settings={})
+        for index in meta["index"].values():
+            index["from"] = "tree_edge"
+        for vname, (stored, computed) in variants.items():
+            ctx = ar.Context("torch", meta, module=gen, dtype=computed, device=dev)
+            for rule in ("rerank_default", "rerank_default_lowered"):
+                for b in a.scale_batches:
+                    row = dict(folders=n, levels=len(levels), variant=vname, rule=rule, batch=b)
+                    try:
+                        if dev == "cuda":
+                            torch.cuda.empty_cache()
+                            torch.cuda.reset_peak_memory_stats()
+                        q = torch.rand((b, n), dtype=getattr(torch, stored), device=dev)
+                        q = q / q.sum(-1, keepdim=True, dtype=torch.float32).to(q.dtype)
+                        t = time.perf_counter()
+                        out = getattr(gen, rule)(ctx, q.to(getattr(torch, computed)))
+                        kept = out.to(getattr(torch, stored))            # what would be stored
+                        if dev == "cuda":
+                            torch.cuda.synchronize()
+                        row.update(ok=True, seconds=time.perf_counter() - t,
+                                   finite_share=float(torch.isfinite(kept).float().mean()),
+                                   dtype_computed=str(out.dtype).replace("torch.", ""),
+                                   dtype_stored=str(kept.dtype).replace("torch.", ""))
+                        if dev == "cuda":
+                            peak = torch.cuda.max_memory_allocated()
+                            one = b * n * torch.empty(0, dtype=getattr(torch, stored)).element_size()
+                            row.update(peak_gpu_mb=peak / 2 ** 20, stored_arrays_at_peak=peak / one)
+                        del q, out, kept
+                    except Exception as e:                # out of memory is the expected one
+                        row.update(ok=False, error=f"{type(e).__name__}: {str(e)[:100]}")
+                    rows.append(row)
+                    print(row, flush=True)
+                    if not row["ok"]:
+                        break
+    print("\n| Folders | Variant | Rule | Largest batch that fit | Peak at that batch, MB | "
+          "Stored-width arrays alive at the peak |")
+    print("| --- | --- | --- | --- | --- | --- |")
+    for n in a.scale_nodes:
+        for vname in variants:
+            for rule in ("rerank_default", "rerank_default_lowered"):
+                ok = [r for r in rows if r["folders"] == n and r["variant"] == vname and r["rule"] == rule
+                      and r["ok"]]
+                best = max(ok, key=lambda r: r["batch"]) if ok else None
+                print(f"| {n:,} | {vname} | {rule} | {best['batch'] if best else 'none'} | "
+                      + (f"{best['peak_gpu_mb']:.0f} | {best['stored_arrays_at_peak']:.1f}"
+                         if best and "peak_gpu_mb" in best else "not measured | not measured") + " |")
+    if a.out:
+        json.dump(dict(torch_device=dev, rows=rows), open(a.out, "w"), indent=1)
 
 
 if __name__ == "__main__":
