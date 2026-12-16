@@ -5132,6 +5132,67 @@ where most of the memory is used, per precision.
   single elementwise expression and the solve kernel's internal arrays
   are not named, so they appear only in the measured numbers.
 
+## Where the training memory goes: results (accounting, CPU)
+
+`prolog/measure_training_memory.py`, real tree (6,174 folders), batch
+256, 64 heads, dimension 384. Numbers in
+`results_prolog_training_memory_cpu.json`. This is the accounting part
+only; the on-card peaks have not been run (command below). One
+items × folders array is 3.0 MB in float16, 6.0 MB in float32 and
+12.1 MB in float64.
+
+**The training step of the sweeps (student only), megabytes:**
+
+| Component | float64 | float32 | mixed fp16 |
+| --- | --- | --- | --- |
+| Loss arrays, items × folders (5 in the KL term, 1 in the margin term) | 72.4 | 36.2 | 36.2 (float32) |
+| Student activations, items × folders (cosine to every title, the logits) | 24.1 | 12.1 | 6.0 (float16) |
+| Wide copy of the logits handed to the loss | none | none | 6.0 (float32) |
+| Hop targets (input, items × folders) | 12.1 | 6.0 | 6.0 (float32) |
+| Title table (folders × dim) | 18.1 | 9.0 | 4.5 (float16) |
+| Student activations, items × k × dim | 18.0 | 9.0 | 6.7 |
+| Key-penalty arrays, items × k × dim or k | 9.8 | 4.9 | 4.9 |
+| Parameters, gradients and Adam's two moments | 1.5 | 0.8 | 0.8 |
+| Everything else | 3.8 | 1.9 | 1.4 |
+| **Accounted total** | **159.8** | **79.9** | **72.5** |
+
+- **Most of the memory is items × folders arrays, and most of those
+  belong to the loss, not the student.** In mixed fp16 they are 54 of
+  73 MB (75%): eight in float32 and two in float16. The KL term alone
+  names five (30 MB, 42% of the total).
+- **Mixed fp16 saves 9% over float32 here, not half.** It halves the
+  student's two arrays and the title table, but adds a float32 copy of
+  the logits, and the loss stays in float32.
+- **Parameters and optimizer state are 1%.** The student has 64 heads;
+  the title table is frozen and has no gradient or moments.
+
+**If the re-ranker were trained with the student (`filed_loss`):** the
+re-ranker names four items × folders arrays in float32 (the softmax of
+the logits, the solve's result, the score, its log) and the margin
+loss one. The mixed total is 51 MB, less than the student-only step,
+because that step has no KL term. The solve kernel's internal arrays
+are not in this figure (stated in the plan); only the on-card
+measurement shows them.
+
+**What would cut it, not tried:** of the KL term's five arrays, two
+depend only on the hop targets, so the teacher's log-probabilities
+could be stored once per item instead of rebuilt each step, and two
+are the logits and targets divided by the temperature, which could be
+folded into the next step. The hop targets are small whole numbers and
+do not need float32.
+
+**Limits.** One batch size and one tree. The accounting counts named
+results; temporaries inside one expression, the solve's internals and
+the backward pass's own workspace are missing, so the real peak is
+higher by an amount not yet measured. Whether PyTorch frees a named
+array before the backward pass is also not visible here.
+
+On the PC:
+
+```
+python prolog/measure_training_memory.py --data fixture.npz --torch-device cuda --out results_prolog_training_memory_gpu.json
+```
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
