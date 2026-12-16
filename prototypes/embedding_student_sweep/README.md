@@ -3870,6 +3870,95 @@ the random score vectors in runs 1 and 3 are not a student's. A run on
 real student scores needs the checkpoints, which are not in the
 repository.
 
+### Lowering: what to build, and the array operations in use
+
+A design note, asked for after the second slice. No code.
+
+**The question.** What lowering gives the most flexibility for the
+effort when writing the Prolog, and what do the current tasks need?
+
+**Recommendation: a small vocabulary of array operations in three
+tiers, and nothing that lowers a loop.**
+
+1. *Elementwise expressions.* A rule whose body binds per-row inputs
+   and ends in one `is`. This exists (both generators here, and the
+   declarative-model generators on `main`).
+2. *Declared whole-array steps*, each one goal with a fixed meaning:
+   gather by an index relation, segment sum (scatter-add) by an index
+   relation, a reduction along an axis (sum, mean, max, logsumexp,
+   top-k), a matrix product, a softmax. A model is a short chain of
+   these between elementwise rules. This is the new part, and it is
+   small: each goal maps to one call in JAX and one in PyTorch.
+3. *Named kernels.* Anything with a loop or a schedule (the tree
+   elimination, the hop kernel's two passes, conjugate gradients) is
+   declared by name, as `solve(leaky_laplacian)` and `hop(...)` are
+   now, and implemented once per backend.
+
+Why this and not full Prolog semantics: every model written in this
+work is a composition of tier-1 and tier-2 steps plus at most two
+kernels. Tier 2 costs perhaps a dozen goal forms. Lowering recursion
+(the tree passes are recursive in the SWI reference) would mean
+deriving a level schedule and proving the two passes independent
+within a level, which is a compiler project for one kernel that is
+already written and checked.
+
+Why not kernels only: the parts that change between experiments are
+the elementwise rules and how they are wired (which leak, which
+readout, which features into the softmax). Those were changed dozens
+of times in the tests. The solve was never changed.
+
+**The array operations the current tasks use**, from the code as it
+stands (`model.py`, `reranker_runtime.py`). "Generated" means emitted
+from Prolog clauses today; "runtime" means hand-written Python the
+generated module calls.
+
+| Operation | Student | Training | Hop kernel | Combined softmax | Leaky solve | Today |
+| --- | --- | --- | --- | --- | --- | --- |
+| Elementwise arithmetic, `**`, `exp`, `log`, clamp | cosine score, `w·log((1+cos)/2)` | hinge, penalties | `r·x` | log, standardize, weighted sum | conductance, leak, readout, prior | **generated** for the re-ranker rules and for the #4487-style student; the softmax sum is runtime |
+| Gather by index (rows of a table, or edge ends) | `val[idx]`, the top-k heads | true folder's logit | parent of each folder in a level | | degrees at both ends of an edge; parent per level | runtime |
+| Scatter-add / segment sum by index | | | children into parents, per level | | children into parents, per level; edges into folders (conjugate gradients) | runtime |
+| Scatter-set by index | | | a level's results | | a level's voltages | runtime |
+| Reduction along an axis: sum, mean | L2 norm | mean over items | | | mean conductance, mean leak (the two `normalize/2`) | runtime; `normalize/2` is declared but its mean is computed by the runtime |
+| Top-k along an axis | k nearest heads | N-th best other folder (margin) | | | | runtime |
+| Softmax / log-softmax / logsumexp | routing weights | cross-entropy, KL to the teacher | | (the final softmax is implied by the loss) | | runtime |
+| Matrix product, einsum | `q @ keys`, `vq @ titles`, mixing `bk,bkd->bd` | Gram penalty on keys | | | | runtime (student is hand-written JAX) |
+| Mask / where | | exclude the true folder | | | | runtime |
+| A fixed loop over tree levels | | | two passes | | two passes | kernel |
+| A while loop to convergence | | | | | conjugate gradients | kernel |
+| Reverse-mode gradient, implicit gradient of a solve | | all of it | | | implicit rule for conjugate gradients | backend |
+| Update and clamp | | SGD step, constraints | | | | runtime, driven by generated `PARAMS` and `LEARNING_RATE` |
+
+**What tiers 1 and 2 would cover, and what they leave out.**
+
+| Need | Covered by tiers 1 and 2 | Left to a kernel or the backend |
+| --- | --- | --- |
+| Student (top-k mixing layer) | all of it: two matrix products, a top-k, a softmax, a gather, an einsum, an elementwise score | nothing |
+| Training | the objectives (margin, cross-entropy, KL, L2, the Gram penalty) | the gradient and the optimizer, which stay with the backend |
+| Combined softmax | all of it | its two inputs come from the kernels |
+| Leaky solve | conductances, leaks, both normalizations, readouts, prior; and the matrix-vector product inside conjugate gradients | the elimination on the tree, and the iteration |
+| Hop kernel | the normalization | the two passes |
+
+So the same dozen operations cover the student, the objectives and the
+combination, which are the parts still hand-written, and the two
+kernels stay as they are.
+
+**What to do first, by need.** The largest hand-written piece that
+changes between experiments is the student (`model.py`): matrix
+product, top-k, softmax, gather. Lowering those four plus the
+reductions would let the student that feeds this re-ranker be declared
+in Prolog, which the embedding-student proposal already asks for, and
+would join the two specs. The next is `normalize/2` and the softmax
+combination, which are a mean and a weighted sum. Gather and segment
+sum over an edge relation come third; they are what a new graph kernel
+would be written from.
+
+**One thing to settle before building it:** how an index relation is
+named. Gather and segment sum need "the parent of each folder" or "the
+two ends of each edge" as arrays in a fixed order. Today the order is
+implicit (folder IDs ascending) and written twice, in the SWI
+reference and in the check script. It should be one declaration that
+both sides read.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
