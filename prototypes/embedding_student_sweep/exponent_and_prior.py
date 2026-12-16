@@ -38,6 +38,8 @@ def main():
     ap.add_argument("--leaks", type=float, nargs="+", default=[100, 30, 10, 3, 1, 0.3])
     ap.add_argument("--softmax-leaks", type=float, nargs="+", default=[10, 3, 1])
     ap.add_argument("--resamples", type=int, default=1000)
+    ap.add_argument("--resume", help="an earlier --out file and its log: reuse test 1 and the "
+                                     "test 2 search values (two paths)", nargs=2)
     a = ap.parse_args()
     label, name = a.only_label, NAMES[a.only_label]
 
@@ -97,8 +99,8 @@ def main():
                none=dict(held_out=mean3(hits(p_ho, g_ho)), test=mean3(none_te)))
 
     # ---- test 1: the exponent fixed ----
-    t1 = []
-    for alpha in ALPHAS:
+    t1 = json.load(open(a.resume[0]))["fixed_exponent"] if a.resume else []
+    for alpha in ([] if a.resume else ALPHAS):
         grid = {(beta, leak): float(np.mean([(rank_of(lap(p, alpha, beta, leak), g_ho) <= 50).mean()
                                              for p in p_ho]))
                 for beta in (0.0, 1.0) for leak in a.leaks}
@@ -125,7 +127,9 @@ def main():
     def std(x, mu=None, sd=None):
         if mu is None:
             mu, sd = x.mean((0, 1)), x.std((0, 1))
-        return (x - mu) / sd, mu, sd
+        x -= mu.astype(x.dtype)                     # in place: the full design is about 1 GB
+        x /= sd.astype(x.dtype)
+        return x, mu, sd
 
     def second_half(feats):
         xa, mu, sd = std(design(feats, slice(0, half)))
@@ -144,7 +148,16 @@ def main():
     pr_ho = [prior_rows(len(ho))] * ns
     pr_te = [prior_rows(len(te))] * ns
     search = {"student + laplace": {}, "student + laplace + prior": {}}
-    for alpha in ALPHAS:
+    if a.resume:
+        import re
+        for line in open(a.resume[1]):
+            m = re.match(r"\s*test 2 alpha (\S+) leak (\S+): (\S+) (\S+)", line)
+            if m:
+                key = (float(m[1]), float(m[2]))
+                search["student + laplace"][key] = float(m[3])
+                search["student + laplace + prior"][key] = float(m[4])
+        assert len(search["student + laplace"]) == len(ALPHAS) * len(a.softmax_leaks)
+    for alpha in ([] if a.resume else ALPHAS):
         for leak in a.softmax_leaks:
             l_ho = [lg(lap(p, alpha, 0.0, leak)) for p in p_ho]
             search["student + laplace"][(alpha, leak)] = second_half([stud_ho, l_ho])
