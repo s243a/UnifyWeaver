@@ -1,0 +1,12 @@
+{{! dialect(pattern_stache, 1) }}
+{{match goal}}
+A goal that takes rules of the spec as arguments: sweeps over a tree, a loop and its state, declared solves.
+The goal arrives with its variables replaced by Python names and its argument
+lists joined. Text here, before the first case, is discarded.
+{{case sweep(Direction, State, Data, Rule, Out)}}    {{Out}} = K.{{Direction}}({{State}}, [{{Data}}], {{Rule}})
+{{case pack(Items, Out)}}    {{Out}} = ({{Items}},)
+{{case unpack(State, Items)}}    {{Items}}, = {{State}}
+{{case iterate(Step, State, Args, until(Stop, StopArgs), Max, Out)}}    {{Out}} = K.iterate({{Step}}, {{State}}, [{{Args}}], {{Stop}}, [{{StopArgs}}], {{Max}})
+{{case linear_solve(Operator, Args, Solver, Rhs, Out)}}    {{Out}} = K.linear_solve({{Operator}}, [{{Args}}], {{Solver}}, {{Rhs}})
+{{case solve_cg(Rule, Args, Diagonal, Rhs, Out)}}    {{Out}} = K.solve_cg({{Rule}}, [{{Args}}], {{Diagonal}}, {{Rhs}})
+{{/match}}

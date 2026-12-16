@@ -1,0 +1,10 @@
+{{! dialect(pattern_stache, 1) }}
+{{match goal}}
+A goal that reads a declared value: a setting, a parameter, a data array, an axis of ones.
+The goal arrives with its variables replaced by Python names and its argument
+lists joined. Text here, before the first case, is discarded.
+{{case setting(Name, Out)}}    {{Out}} = K.s["{{Name}}"]
+{{case param(Name, Out)}}    {{Out}} = K.p["{{Name}}"]
+{{case data(Name, Out)}}    {{Out}} = K.d["{{Name}}"]
+{{case ones(Axis, Out)}}    {{Out}} = K.ones("{{Axis}}")
+{{/match}}

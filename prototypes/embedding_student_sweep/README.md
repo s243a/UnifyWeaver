@@ -5259,6 +5259,78 @@ on a GPU:
 python prolog/check_cg_zero_rows.py --torch-device cuda --out results_prolog_cg_zero_rows_gpu.json
 ```
 
+## The generators' Python text moved to template files
+
+Asked for as a follow-up: move the code that writes Python with
+`format/2` onto the project's two template systems where that is an
+improvement. Both generators here did that: `array_gen.pl` and the
+earlier `reranker_gen.pl`.
+
+**Conventions followed.** As in `src/unifyweaver/targets/wam_cpp_templates.pl`:
+a template has an id, the id maps to one file under a root found from
+the loading module's own location, a `.stache` file is loaded (and so
+checked) with `load_stache_file/2`, and nothing can redirect the
+loading. The loader is `prolog/gen_templates.pl`. The files are in
+`prolog/templates/`, inside the prototype, not under the repository's
+`templates/targets/`, because the prototype changes nothing outside
+its own folder. Nothing under `src/` was changed.
+
+**What moved, and to which system.**
+
+| Piece | File | System |
+| --- | --- | --- |
+| Module of `array_gen.pl`: header, `SPEC_HASH`, `SETTINGS`, `PARAMS`, `OPTIMIZER`, `LEARNING_RATE`, `TRAIN`, `SHAPES` | `array_module.py.mustache` | `template_system.pl`; `OPTIMIZER` and `TRAIN` are sections (`None` when absent) |
+| A settings or shape line, a parameter line, the function shell (`def`, body, `return`) | `array_parts.py.mustache` | `template_system.pl`, as a library: `{{match part}}` with literal cases |
+| One body goal to one statement, 18 cases | `array_read`, `array_index`, `array_call`, `array_control` `.py.stache` | `pattern_stache`: each case is the goal's shape |
+| Module of `reranker_gen.pl`, including the fixed function definitions | `reranker_module.py.mustache` | `template_system.pl`; the import line is a literal `{{match backend}}` |
+| A settings line, a parameter line, one function per declared leak and readout | `reranker_parts.py.mustache` | `template_system.pl`, as a library |
+
+The statement files are where the change shows most. A case reads as
+the goal with Python names in place of its variables, for example
+
+```
+{{case gather(A, index(Name), Out)}}    {{Out}} = K.gather({{A}}, "{{Name}}")
+```
+
+The Prolog side no longer contains Python statements. It checks each
+goal, names its results, and hands the template a ground goal
+(`resolve/5`); the template alone says what text that goal becomes.
+
+**What stayed inline, and why.**
+
+- Elementwise expressions (`(a + b)`, `K.col(x)`, `K.maximum(a, b)`):
+  short, nested, built recursively from the term. A template per
+  operator would hide a one-line rule.
+- A quoted index name, one sweep datum (`("node", v3)`), a quoted axis
+  list, comma-joined argument lists: fragments of a few characters.
+- The same for `reranker_gen.pl`: expressions, and the one-line values
+  of `COMBINE`, `STANDARDIZE` and `OBJECTIVE`.
+- Error messages and the shape checker: not output text.
+- `array_steps.pl` (the SWI reference) and the check scripts write
+  numbers and data files, not code; unchanged.
+
+**The output text did not change.** `array_gen.pl` on `model_spec.pl`,
+and `reranker_gen.pl` on five spec variants for both backends (11
+files), are byte-identical before and after.
+
+**One thing found about `pattern_stache`.** Its rendering time grows
+steeply with the number of cases in a file: measured 0.06 ms a render
+with 2 cases, 0.24 with 5, 1.1 with 10, 8.1 with 20. One file with all
+18 statement cases made a generation take 2.5 s (0.06 s before the
+move). Split into four files of four to six cases it takes 0.19 s.
+The engine re-reads the template text on every render. That is in
+`src/` and was not changed here.
+
+**Failing closed.** Both systems leave an unknown placeholder in the
+output as it stands, and a `.stache` file with no matching case
+renders nothing. `gen_templates.pl` refuses both: any `{{` left in
+rendered text, an empty statement, or an unknown library part raises
+an error.
+
+**Checks after the move:** `check_arrays.py` (with the trained
+checkpoint), `check_cg_zero_rows.py`, `check_sweeps.py` (random and
+real tree) and `check_parity.py` (random and real tree) all pass.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
