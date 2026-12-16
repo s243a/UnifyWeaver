@@ -2664,6 +2664,63 @@ grid. The degree leak and the folder prior were not combined, and the
 degree leak was not put into the combined softmax. Both are the
 obvious next runs.
 
+## Degree leak against a degree prior with no diffusion: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**Why (dot's point).** A degree-dependent leak changes two things at
+once: how far scores travel and where they land. Even a uniform leak
+stops weight at busy folders differently, since the chance of stopping
+on a visit is g / (g + D) and D is larger there. The clean comparison
+is a prior with no diffusion at all:
+
+    score(f) = q(f) · n_f^γ,   renormalized
+
+using the same degree factor as the leak. If that alone gets most of
+the gain, rewarding busy folders explains more than changing the
+routes does. If the network still wins, the propagation itself is
+worth studying.
+
+**Arms**, on the same saved predictions of the three fresh-split
+students (five seeds):
+
+| Arm | Score |
+| --- | --- |
+| none | the student's scores |
+| prior only | q · n^γ |
+| uniform leak | the best uniform-leak network from the degree-leak run |
+| uniform leak, then prior | that network's scores · n^γ |
+| degree leak | the chosen degree-leak network from that run |
+
+γ for the two prior arms is searched over -1, 0, 0.25, 0.5, 0.75, 1,
+1.5, 2 and chosen by held-out hit@50, each arm separately. The two
+network arms keep the settings already chosen on held-out; nothing
+about them is re-searched.
+
+The fourth arm is added because it separates the two effects
+directly: it has the uniform network's routes and a prior on where
+weight lands. If it matches the degree leak, the leak's gain is all in
+the landing.
+
+**Measures, on test.** Hit@10, 50 and 120, and the list size for 90%
+reliable recall (the smallest N whose lower 95% bound on recall, from
+1,000 resamples of items, reaches 90%). Differences at hit@10 are
+paired against the degree leak. Held-out hit@50 is reported as the
+selection measure only.
+
+**How it is called, fixed in advance.** By hit@10 and the reliable
+list size, as dot asked:
+
+- the prior alone gets most of the gain if it recovers at least two
+  thirds of the degree leak's gain over the uniform leak at hit@10 and
+  its reliable list is within 10% of the degree leak's;
+- the network still wins if the degree leak beats *both* prior arms at
+  hit@10 with an interval clear of zero, or has a reliable list more
+  than 10% shorter than both.
+
+Anything between is reported as mixed. The margin-student default is
+not changed on the strength of the KL-only held-out result alone.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
