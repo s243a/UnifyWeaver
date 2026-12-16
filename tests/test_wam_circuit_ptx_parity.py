@@ -58,7 +58,12 @@ if HAVE_NUMPY:
         evaluate_steps_ptx,
         find_ptxas,
     )
-    from wam_circuit_py.ptx_codegen import _cvt_rzi_s64_f32, emit_ptx, lower_circuit
+    from wam_circuit_py.ptx_codegen import (
+        _cvt_rzi_s64_f32,
+        emit_ptx,
+        lower_circuit,
+        state_within_grids,
+    )
 
     HAVE_PTXAS = find_ptxas() is not None
 else:  # pragma: no cover
@@ -369,17 +374,34 @@ class TestPtxAssembles(unittest.TestCase):
     """Every distinct generated kernel assembles with ptxas (no GPU needed)."""
 
     def test_all_fixture_kernels_assemble(self):
+        """The kernels PtxCircuit runs (grid-assuming where state0 allows).
+
+        The general (no grid assumption) kernels are also assembled for the
+        small M1 set; for the step sets they are several times larger and
+        would take far longer, and their lowering is covered by the
+        simulator variants above.
+        """
         seen = {}
         for kind, label in (("m1", "M1"), ("m2a", "M2a"), ("m2bc", "M2b/M2c")):
             for case in load_fixtures(kind, label=label):
-                ptx = emit_ptx(lower_circuit(case))
-                key = hashlib.sha256(ptx.encode()).hexdigest()
-                seen.setdefault(key, (case["name"], ptx))
-        failures = []
-        for name, ptx in seen.values():
+                variants = [state_within_grids(case)]
+                if kind == "m1":
+                    variants.append(False)
+                for assume in set(variants):
+                    ptx = emit_ptx(lower_circuit(case, assume_grids=assume))
+                    key = hashlib.sha256(ptx.encode()).hexdigest()
+                    seen.setdefault(key, (case["name"], ptx))
+        # ptxas runs out of process, so a thread pool assembles in parallel.
+        from concurrent.futures import ThreadPoolExecutor
+
+        def one(item):
+            name, ptx = item
             ok, err = assemble_ptx(ptx, target="sm_75")
-            if not ok:
-                failures.append((name, err[:500]))
+            return None if ok else (name, err[:500])
+
+        workers = max(1, min(8, os.cpu_count() or 1))
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            failures = [f for f in pool.map(one, seen.values()) if f is not None]
         TestPtxLoweringParity.counts["distinct_kernels_sm_75"] = len(seen)
         self.assertEqual(failures, [], f"{len(failures)} of {len(seen)} kernels failed")
 
