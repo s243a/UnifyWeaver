@@ -488,8 +488,15 @@ well below 0.03 moves the misses at 120 and 2,048 by at most 0.1 point.
    has not been put into the softmax, nor combined with the prior, and
    γ was searched only in steps of 0.5.
 2. **Where the fat tail comes from.** The log-logistic shape fits and
-   is unexplained. A uniform floor, a background node, a second leak
-   and a longer second leak each failed to shorten it.
+   is unexplained. Five changes failed to shorten it: a uniform floor,
+   a background node, a second long-range leak, a flattened input, and
+   a leak that grows faster than voltage (solved exactly by Newton's
+   method on the tree; no gain at hit@120 or on the reliable list).
+   What did shorten the list was the student's loss and getting the
+   landing right. The items found late are far, on the tree, from
+   anything the student scored well, so redistributing the student's
+   own scores along the tree does not reach them. The remaining tail
+   looks like a limit of what the student sees in the text.
 3. **Multi-parent structure.** This tree has 141 extra parent edges
    among 6,174 folders, and no gain from them was found. The claim that
    the Laplacian captures the other parents needs a graph with far more

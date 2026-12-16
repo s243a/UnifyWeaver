@@ -3392,6 +3392,93 @@ folders that the same item scores, beyond what the tree does; a
 nonlinear one can. So this is a different kind of change, but the
 prior from those results is that the tail is hard to move.
 
+### Flattened input and a nonlinear leak: results
+
+`nonlinear_leak.py`, fresh split, five seeds per student (one student
+per run with `--only-label`); numbers in `results_nonlinear_leak.json`.
+
+**Solver checks.** At power 1 the tree solver matches the sparse
+linear solve to a relative error below 4e-16. Newton took 4 to 14
+steps over all 27 settings and every student, the largest residual
+left was below 1e-9 of the injected current, and no setting failed to
+converge.
+
+Differences are against the default, paired, with 95% intervals.
+
+| Student | Arm | Chosen setting | Held-out hit@50 | Test hit@10 / 50 / 120 | Reliable 90% list | Minus default: @10 | @50 | @120 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | default | leak 3 | 87.42 | 71.6 / 87.9 / 93.2 | 83 | | | |
+| KL only | flattened input | p_in 0.75, leak 1 | 87.59 | 71.0 / 88.0 / 93.3 | 80 | -0.6 [-1.0, -0.1] | +0.1 [-0.3, +0.4] | +0.0 [-0.2, +0.3] |
+| KL only | nonlinear leak, voltage | p 1.25, level 0.1, leak 1 | 87.72 | 71.3 / 88.0 / 93.4 | 80 | -0.3 [-0.8, +0.3] | +0.1 [-0.3, +0.5] | +0.2 [-0.2, +0.6] |
+| KL only | nonlinear leak, current | p 1.25, level 1, leak 3 | 87.61 | 71.5 / 88.1 / 93.3 | 80 | -0.1 [-0.5, +0.3] | +0.1 [-0.2, +0.4] | +0.1 [-0.2, +0.3] |
+| margin only | default | leak 3 | 92.91 | 83.8 / 93.1 / 96.0 | 31 | | | |
+| margin only | flattened input | p_in 1, leak 1 | 93.18 | 83.3 / 93.1 / 95.9 | 30 | -0.5 [-0.9, -0.1] | +0.1 [-0.2, +0.3] | -0.1 [-0.3, +0.1] |
+| margin only | nonlinear leak, voltage | p 1.25, level 1, leak 3 | 93.20 | 83.3 / 93.2 / 96.0 | 30 | -0.5 [-0.8, -0.2] | +0.1 [-0.1, +0.3] | -0.0 [-0.2, +0.2] |
+| margin only | nonlinear leak, current | p 1.25, level 0.1, leak 3 | 93.23 | 83.7 / 93.1 / 95.9 | 30 | -0.1 [-0.3, +0.1] | +0.0 [-0.1, +0.2] | -0.1 [-0.2, +0.1] |
+| KL + margin | default | leak 3 | 92.92 | 82.9 / 93.0 / 96.0 | 34 | | | |
+| KL + margin | flattened input | p_in 1, leak 1 | 93.07 | 82.3 / 93.1 / 96.0 | 34 | -0.6 [-1.0, -0.2] | +0.1 [-0.2, +0.4] | -0.1 [-0.2, +0.1] |
+| KL + margin | nonlinear leak, voltage | p 1.25, level 1, leak 3 | 93.13 | 82.5 / 93.1 / 96.0 | 34 | -0.4 [-0.7, -0.1] | +0.1 [-0.1, +0.4] | +0.0 [-0.1, +0.2] |
+| KL + margin | nonlinear leak, current | p 1.5, level 0.1, leak 3 | 93.16 | 82.6 / 93.0 / 95.9 | 35 | -0.3 [-0.6, +0.1] | +0.0 [-0.2, +0.2] | -0.1 [-0.3, +0.1] |
+
+**Flattened input.** Held-out hit@50, %, by input power (best leak):
+
+| Student | 1 | 0.75 | 0.5 | 0.35 | 0.25 |
+| --- | --- | --- | --- | --- | --- |
+| KL only | 87.57 | 87.59 | 87.19 | 85.41 | 81.57 |
+| margin only | 93.18 | 93.08 | 92.60 | 91.17 | 86.75 |
+| KL + margin | 93.07 | 93.00 | 92.48 | 91.06 | 88.35 |
+
+- Flattening is not wanted. No flattening is chosen for the two
+  margin students and 0.75 for KL only, by 0.02 points. Anything
+  stronger loses, up to 6 points at 0.25.
+- What selection did change is the leak, 3 to 1, a retuning that the
+  default's readout allows. On test that is level at 50 and 120 and
+  0.5 to 0.6 points *down* at hit@10.
+
+**Nonlinear leak.** Best held-out hit@50, %, by power (voltage /
+current readout):
+
+| Student | Linear (default) | p = 1.25 | 1.5 | 2 |
+| --- | --- | --- | --- | --- |
+| KL only | 87.42 | 87.72 / 87.61 | 87.72 / 87.58 | 87.43 / 87.51 |
+| margin only | 92.91 | 93.20 / 93.23 | 93.11 / 93.19 | 92.91 / 93.12 |
+| KL + margin | 92.92 | 93.13 / 93.11 | 93.12 / 93.16 | 92.80 / 93.04 |
+
+- The mildest nonlinearity is chosen in five cases of six, and
+  held-out falls back toward the linear value as the power rises.
+- On test nothing moves at 50 or 120: every difference is between
+  -0.1 and +0.2 with an interval spanning zero.
+- The reliable list goes 83 → 80, 31 → 30 and 34 → 34 or 35. That is
+  1 to 3 folders, under 4%.
+- Hit@10 is level or slightly down (0.1 to 0.5).
+
+**Called by what the plan fixed.** The signature of a fatter tail
+would be a gain at hit@120 and on the reliable list with hit@10 flat.
+Neither test shows it. The idea is not supported on this data.
+
+**Why it probably does not reach the tail.** A leak that grows with
+voltage takes most from the folders with the highest voltage, which
+are the folders the student scored highest. For an item in the tail
+the true folder is one the student scored low, so its voltage is low
+and a nonlinear leak takes *less* from it than a resistor would in
+absolute terms, but it also receives little, and what the peaks give
+up is spread over their own neighbourhoods, not sent to where the true
+folder is. Clipping peaks changes how much is spread, not where it
+goes. The same holds for flattening the input. This is consistent
+with every earlier attempt on the tail: the items found late are far,
+on the tree, from anything the student scored well, so no
+redistribution along the tree from the student's own scores finds
+them.
+
+**Where the tail stands.** Five changes have now been tried on it: a
+uniform floor, a background node, a second long-range leak, a
+flattened input and a nonlinear leak. None moved the misses at 120 by
+more than 0.3 points. The reductions that did happen came from the
+student's loss (the reliable list from 114 to 44 or 48) and from
+getting the landing right (to 31 or 34). The remaining tail looks
+like a property of what the student cannot see in the text, not of
+the re-ranker.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
@@ -3575,7 +3662,8 @@ needs about 7 GB, so run one at a time), `degree_leak.py`,
 `degree_prior_vs_leak.py`, `degree_base_rate.py` and
 `item_count_leak.py` (the last three take `--degree-leak
 results_degree_leak.json`). `split_leak.py` takes the same, and
-`frozen_readouts.py` adds `--split-leak results_split_leak.json`. The
+`frozen_readouts.py` adds `--split-leak results_split_leak.json`. `nonlinear_leak.py` takes `--degree-leak` and
+`--only-label` (one student per run, about 3 GB each). The
 lost-fraction figures in `results_split_leak.json` were computed by a
 one-off calculation on the saved predictions and are not regenerated
 by `split_leak.py`.
