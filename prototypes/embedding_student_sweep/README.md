@@ -4751,6 +4751,54 @@ on `cuda`. `check_arrays.py` and `check_sweeps.py` were not changed by
 this, so runs of them already under way on the PC are still testing
 the current code.
 
+## The 16-bit check, reshaped: plan addition, written before the code
+
+Added after the first 16-bit results, on John's and dot's guidance,
+and committed before the code below.
+
+**The measure that matters.** More folders or more items on the 6 GB
+card with no lost shortlist hits, not whether every operation can run
+in half precision. So two things are reported that the first run did
+not have:
+
+- *Lost hits:* items whose true folder was in the top 10 (and top 50)
+  in 64-bit and is not at this precision, and items gained. This
+  replaces "top-10 set unchanged" as the test of usability.
+- *Peak memory, measured,* per variant, at 100,000 and 1,000,000
+  folders. Nothing is assumed to double.
+
+**Storage and accumulation as separate variables.**
+
+| Variant | Stored as | Computed in |
+| --- | --- | --- |
+| float32 | 32-bit | 32-bit |
+| float16 | 16-bit | 16-bit |
+| fp16 storage, fp32 compute | 16-bit (inputs are rounded to 16-bit and held that way) | 32-bit: the solve, both normalizations and the final ranking |
+| mixed 16/32, mixed 32/16 | as in the first run | |
+
+The third is the first mixed form dot asks for: it tests what rounding
+the stored arrays costs, with all sums in 32-bit. In it the spec's
+`tiny` and `masked` constants, which underflow and overflow in 16-bit
+(noted by the PC session), are only ever used in 32-bit.
+
+**Scaling run** (`--scale`), PyTorch on the card: for each variant,
+the default re-ranker with the hand-written solve and with the lowered
+one, over a grid of folder counts and batch sizes, stopping each
+series at the first failure. Reported: the largest batch at each
+folder count, the largest folder count at a fixed batch, the peak
+memory, and that peak divided by the size of one items × folders
+array at the variant's storage width, which says how many such arrays
+are alive at the peak and so which intermediates dominate. For this
+run the axes and levels are built in Python from a random tree,
+because exporting a million folders through SWI-Prolog is slow; that
+is a second place where order is built, used for this memory test
+only.
+
+**Kept apart in the write-up.** Parity on the random-tree fixture is
+established (CPU, and by the PC on the card). Still open and separate:
+the same on a trained WordNet checkpoint on the card, and training in
+32-bit.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
