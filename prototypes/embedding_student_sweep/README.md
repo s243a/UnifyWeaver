@@ -3644,6 +3644,67 @@ matches a finite difference to nine digits on both trees.
    that turns the facts into the arrays, with the ID order fixed in
    one place, is missing; today the check script writes both.
 
+## The Prolog re-ranker, second slice: plan, written before the code
+
+This section was committed before any of the code it describes.
+
+**Priorities (John's).** The missing pieces and the GPU gaps come
+first. Lowering the solve itself into backend-specific predicates is a
+much bigger task and waits; the solve stays a fixed kernel.
+
+**1. Parameters and an objective in the spec.**
+
+- `param(Name, Constraint)` and `init(Name, Value)`, as in the
+  declarative-model specs, for numbers that may be fitted; `setting/2`
+  stays for numbers that are fixed. A rule reads either with the same
+  goal. Constraints: `nonneg`, `positive`, `signed`.
+- `objective(margin(top(10), margin(1.0)))`, the top-10 margin loss of
+  the tests, and `objective(cross_entropy)`, the softmax loss to the
+  true folder.
+- `optimizer(sgd, [learning_rate(X)])`, as in #4487.
+- The generator emits the parameter table and their constraints; the
+  runtime has the loss and the update step. The gradient comes from
+  differentiating the generated module through the kernel.
+- **Checks:** the gradient of the margin loss with respect to the edge
+  exponent and the leak scale against `learn_edges.py`'s hand-written
+  adjoint gradient on the real tree (the one the tests verified
+  against finite differences), and against finite differences; and a
+  short fit that lowers the loss.
+
+**2. The other tested forms.**
+
+- *The hop kernel:* `hop(temperature(T))`, the two-pass tree sum, as a
+  second fixed kernel. Checked against `tree_two_pass.tree_sum` and in
+  the SWI reference.
+- *The combined softmax:* `combine(softmax, [Feature-Weight, ...])`
+  over the features `student`, `hop`, `laplace` and `prior`, each the
+  log of a score, standardized by `standardize(Feature, Mean, Sd)`
+  facts, with the weights as parameters. Checked against the formula
+  of `softmax_features.py`.
+
+**3. GPU-gap code that can be written and checked on a CPU.**
+
+- *A PyTorch kernel* beside the JAX one, for the tree solve and the
+  hop kernel, checked against the same reference. PyTorch is installed
+  CPU-only if the package index allows it; if not, that is reported
+  and the kernel stays unrun.
+- *A solver for graphs that are not trees:* conjugate gradients on the
+  edge list, in JAX, differentiable through the solve by the implicit
+  rule. Checked against the sparse factorization on a tree with extra
+  edges, and in the SWI reference on a small graph by dense
+  elimination.
+- *Memory at a million folders:* a written plan with the arithmetic,
+  not code.
+
+**Tolerances.** 1e-9 for exact kernels in 64-bit, as before. For
+conjugate gradients, the residual tolerance is set to 1e-12 and
+agreement with the factorization is required to 1e-8. Gradients must
+agree with the adjoint or finite differences to six digits.
+
+**To be reported.** Exactly what still needs a GPU, with the commands
+to run on the PC: 32-bit behaviour, both kernels on the GPU, and
+memory at scale.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
