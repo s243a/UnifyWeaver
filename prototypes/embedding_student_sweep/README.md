@@ -3100,6 +3100,18 @@ because the landing weight is fixed at full strength by the readout;
 separating them would need the readout's strength to be a third
 number.
 
+**Added before any result was seen: the lost fraction (dot's
+suggestion).** Current is conserved: of each item's injected unit,
+`λ_loss · Σ_f v_f` leaves through the loss and the rest through item
+shunts. For the chosen split setting, and for the best setting with a
+non-zero loss if the chosen one has none, the test items' lost
+fraction is reported as a mean, and separately for items whose true
+folder is in the top 50 and items where it is not. It is a diagnostic
+of how much of the signal never reaches an item, not a calibrated
+probability that none of the folders is right. The whole score vector
+of an item is injected in one solve and the result is ranked as it
+stands, with no normalizing per source folder.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
