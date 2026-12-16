@@ -38,6 +38,7 @@ ag_compile(Clauses, Source) :-
     (   sort(Names, Sorted), length(Names, L), length(Sorted, L) -> true
     ;   domain_error(one_clause_per_rule_name, Names)
     ),
+    check_shapes(Clauses, Rules, Shapes),
     copy_term(Clauses, Cs), numbervars(Cs, 0, _),
     format(atom(Text), '~q', [Cs]),
     sha_hash(Text, Bytes, [algorithm(sha256)]), hash_atom(Bytes, Hash),
@@ -48,6 +49,10 @@ ag_compile(Clauses, Source) :-
             format('SPEC_HASH = "~w"~n', [Hash]),
             format('SETTINGS = {~n'),
             forall(member(setting(N, V), Clauses), ( F is float(V), format('    "~w": ~w,~n', [N, F]) )),
+            format('}~n'),
+            emit_declarations(Clauses),
+            format('# shapes inferred by the generator for the rules with a signature~nSHAPES = {~n'),
+            forall(member(N-S, Shapes), ( shape_text(S, T), format('    "~w": ~w,~n', [N, T]) )),
             format('}~n'),
             forall(member(H-B, Rules), emit_rule(Rules, H, B))
         )).
@@ -87,6 +92,9 @@ fresh(V, Env0-I0, [V-P | Env0]-I1, P) :-
     ),
     format(atom(P), 'v~d', [I0]), I1 is I0 + 1.
 
+kernel_arg(index(N), _, Py) :- atom(N), !, format(atom(Py), '"~w"', [N]).
+kernel_arg(A, Env, Py) :- arg_py(A, Env, Py).
+
 % a scalar argument: a number, or a variable bound earlier
 arg_py(A, _, Py) :- number(A), !, F is float(A), format(atom(Py), '~w', [F]).
 arg_py(A, Env, Py) :- lookup(A, Env, Py).
@@ -118,13 +126,14 @@ emit_goal(_, reduce(Op, A, Out), Env-I, S) :- !,
     format('    ~w = K.reduce("~w", ~w)~n', [P, Op, PA]).
 emit_goal(_, kernel(Call, Out), Env-I, S) :- !,
     Call =.. [Name | Args],
-    must_be(oneof([solve_leaky, hop]), Name),
-    maplist({Env}/[A, P]>>arg_py(A, Env, P), Args, Ps),
+    must_be(oneof([solve_leaky, hop, solve_leaky_graph]), Name),
+    maplist({Env}/[A, P]>>kernel_arg(A, Env, P), Args, Ps),
     atomic_list_concat(Ps, ', ', Txt),
     fresh(Out, Env-I, S, P), format('    ~w = K.~w(~w)~n', [P, Name, Txt]).
 emit_goal(_, G, Env-I, S) :-                       % the remaining array goals: inputs, then one result
     G =.. [F | Args], length(Args, N),
-    memberchk(F/N, [matmul_t/3, softmax/2, log_softmax/2, gather_rows/3, mix/3, take/3, mask_out/4]), !,
+    memberchk(F/N, [matmul_t/3, softmax/2, log_softmax/2, gather_rows/3, mix/3, take/3, mask_out/4,
+                     strict_upper/2]), !,
     append(Ins, [Out], Args),
     maplist({Env}/[A, P]>>arg_py(A, Env, P), Ins, Ps),
     atomic_list_concat(Ps, ', ', Txt),
@@ -154,3 +163,136 @@ expr(E, Env, Py) :- E =.. [F, A, B], memberchk(F-Fn, [max-maximum, min-minimum])
 expr(E, Env, Py) :- E =.. [Op, A, B], memberchk(Op, [+, -, *, /, **]), !,
     expr(A, Env, PA), expr(B, Env, PB), format(atom(Py), '(~w ~w ~w)', [PA, Op, PB]).
 expr(E, _, _) :- domain_error(elementwise_expression, E).
+
+% ---------------------------------------------------------------------------
+% Declarations passed through as data
+% ---------------------------------------------------------------------------
+
+emit_declarations(Clauses) :-
+    format('# (name, axes, constraint)~nPARAMS = [~n'),
+    forall(member(param(N, Shape, C), Clauses),
+           ( must_be(oneof([signed, nonneg, unit_rows]), C), shape_text(Shape, T),
+             format('    ("~w", ~w, "~w"),~n', [N, T, C]) )),
+    format(']~n'),
+    (   memberchk(optimizer(O), Clauses) -> must_be(oneof([adam, sgd]), O), format('OPTIMIZER = "~w"~n', [O])
+    ;   format('OPTIMIZER = None~n')
+    ),
+    format('LEARNING_RATE = {~n'),
+    forall(member(learning_rate(N, L), Clauses), ( F is float(L), format('    "~w": ~w,~n', [N, F]) )),
+    format('}~n'),
+    (   memberchk(train(R), Clauses) -> format('TRAIN = "~w"~n', [R]) ; format('TRAIN = None~n') ).
+
+shape_text(Shape, T) :-
+    maplist([A, Q]>>format(atom(Q), '"~w"', [A]), Shape, Qs),
+    atomic_list_concat(Qs, ', ', Inner), format(atom(T), '[~w]', [Inner]).
+
+% ---------------------------------------------------------------------------
+% Static shapes
+% ---------------------------------------------------------------------------
+% A shape is a list of axis names ([] for a number). Two shapes combine
+% as in the backends: aligned from the right, each pair equal or one of
+% them the unit axis '1' (which col/1 adds). Every rule with a
+% signature/2 is checked; rules it calls are checked with the shapes
+% they are called with.
+
+check_shapes(Clauses, Rules, Shapes) :-
+    findall(N-S, ( member(signature(N, Ins), Clauses),
+                   (   member(H-B, Rules), rule_name(H, N) -> true
+                   ;   existence_error(rule_for_signature, N)
+                   ),
+                   rule_shape(Clauses, Rules, H, B, Ins, S) ),
+            Shapes).
+
+rule_shape(Clauses, Rules, Head, Body, InShapes, OutShape) :-
+    copy_term(Head-Body, H-B),
+    H =.. [_ | Args], exclude(atomic, Args, Vars),
+    append(Ins, [Out], Vars),
+    rule_name(H, Name),
+    (   same_length(Ins, InShapes) -> true ; domain_error(signature_arity(Name), InShapes) ),
+    maplist([V, S, V-S]>>true, Ins, InShapes, Env0),
+    conj_list(B, Goals),
+    foldl(goal_shape(Clauses, Rules, Name), Goals, Env0, Env),
+    sh(Out, Env, OutShape).
+
+sh(V, Env, S) :- ( member(X-S0, Env), X == V -> S = S0 ; domain_error(shape_of_bound_variable, V) ).
+
+bad(Rule, Goal, Why) :-
+    copy_term(Goal, G), numbervars(G, 0, _),
+    format(atom(Msg), 'in ~w, goal ~q: ~w', [Rule, G, Why]),
+    throw(error(shape_error(Msg), _)).
+
+goal_shape(Cl, _, _, setting(N, V), E, [V-[] | E]) :- !, ( memberchk(setting(N, _), Cl) -> true ; existence_error(setting, N) ).
+goal_shape(Cl, _, _, param(N, V), E, [V-S | E]) :- !, ( memberchk(param(N, S, _), Cl) -> true ; existence_error(param, N) ).
+goal_shape(Cl, _, _, data(N, V), E, [V-S | E]) :- !, ( memberchk(data_shape(N, S), Cl) -> true ; existence_error(data_shape, N) ).
+goal_shape(_, _, _, ones(A, V), E, [V-[A] | E]) :- !.
+goal_shape(_, _, R, ew(Out, Expr), E, [Out-S | E]) :- !,
+    catch(expr_shape(Expr, E, S), shape(Why), bad(R, ew(Out, Expr), Why)).
+goal_shape(_, _, R, G, E, [C-S | E]) :- G = matmul_t(A, B, C), !,
+    sh(A, E, SA), sh(B, E, SB),
+    (   append(PA, [RA, D], SA), append(PB, [RB, D], SB), ( PA == PB ; PB == [] ) -> append(PA, [RA, RB], S)
+    ;   bad(R, G, shapes_do_not_multiply(SA, SB))
+    ).
+goal_shape(_, _, R, G, E, [O-S | E]) :- G = reduce(_, A, O), !,
+    sh(A, E, SA), ( append(S, [_], SA) -> true ; bad(R, G, nothing_to_reduce(SA)) ).
+goal_shape(_, _, _, softmax(A, O), E, [O-S | E]) :- !, sh(A, E, S).
+goal_shape(_, _, _, log_softmax(A, O), E, [O-S | E]) :- !, sh(A, E, S).
+goal_shape(_, _, R, G, E, [Vs-S, Is-S | E]) :- G = top_k(A, _, Vs, Is), !,
+    sh(A, E, SA), ( append(P, [_], SA) -> append(P, [k], S) ; bad(R, G, nothing_to_rank(SA)) ).
+goal_shape(_, _, R, G, E, [O-S | E]) :- G = gather_rows(T, I, O), !,
+    sh(T, E, ST), sh(I, E, SI),
+    ( ST = [_, D] -> append(SI, [D], S) ; bad(R, G, table_must_have_two_axes(ST)) ).
+goal_shape(_, _, R, G, E, [O-S | E]) :- G = mix(W, T, O), !,
+    sh(W, E, SW), sh(T, E, ST),
+    ( append(SW, [D], ST), append(P, [_], SW) -> append(P, [D], S) ; bad(R, G, weights_and_rows(SW, ST)) ).
+goal_shape(_, _, R, G, E, [O-[B] | E]) :- G = take(A, I, O), !,
+    sh(A, E, SA), sh(I, E, SI), ( SA = [B, _], SI = [B] -> true ; bad(R, G, one_index_per_row(SA, SI)) ).
+goal_shape(_, _, R, G, E, [O-SA | E]) :- G = mask_out(A, I, _, O), !,
+    sh(A, E, SA), sh(I, E, SI), ( SA = [B, _], SI = [B] -> true ; bad(R, G, one_index_per_row(SA, SI)) ).
+goal_shape(_, _, R, G, E, [O-SA | E]) :- G = strict_upper(A, O), !,
+    sh(A, E, SA), ( append(_, [N, N], SA) -> true ; bad(R, G, square_matrices(SA)) ).
+goal_shape(Cl, _, R, G, E, [O-S | E]) :- G = gather(A, index(N), O), !,
+    sh(A, E, SA), ( memberchk(index(N, From, To, _), Cl) -> true ; existence_error(index, N) ),
+    ( append(P, [To], SA) -> append(P, [From], S) ; bad(R, G, last_axis_must_be(To, SA)) ).
+goal_shape(Cl, _, R, G, E, [O-S | E]) :- G = segment_sum(A, index(N), O), !,
+    sh(A, E, SA), ( memberchk(index(N, From, To, _), Cl) -> true ; existence_error(index, N) ),
+    ( append(P, [From], SA) -> append(P, [To], S) ; bad(R, G, last_axis_must_be(From, SA)) ).
+goal_shape(Cl, _, R, G, E, [O-SQ | E]) :- G = kernel(solve_leaky(C, L, Q), O), !,
+    sh(C, E, SC), sh(L, E, SL), sh(Q, E, SQ),
+    (   memberchk(tree(EA, CI, _), Cl), memberchk(index(CI, EA, FA, _), Cl),
+        SC == [EA], SL == [FA], append(_, [FA], SQ) -> true
+    ;   bad(R, G, kernel_shapes(SC, SL, SQ))
+    ).
+goal_shape(Cl, _, R, G, E, [O-SW | E]) :- G = kernel(hop(W, Rr), O), !,
+    sh(W, E, SW), ( number(Rr) -> true ; sh(Rr, E, []) -> true ; bad(R, G, decay_must_be_a_number) ),
+    (   memberchk(tree(EA, CI, _), Cl), memberchk(index(CI, EA, FA, _), Cl), append(_, [FA], SW) -> true
+    ;   bad(R, G, kernel_shapes(SW))
+    ).
+goal_shape(Cl, _, R, G, E, [O-SQ | E]) :- G = kernel(solve_leaky_graph(C, L, Q, index(U), index(V)), O), !,
+    sh(C, E, SC), sh(L, E, SL), sh(Q, E, SQ),
+    (   memberchk(index(U, EA, FA, _), Cl), memberchk(index(V, EA, FA, _), Cl),
+        SC == [EA], SL == [FA], append(_, [FA], SQ) -> true
+    ;   bad(R, G, kernel_shapes(SC, SL, SQ))
+    ).
+goal_shape(Cl, Rules, _, G, E, [Out-S | E]) :-          % a call to another rule
+    rule_name(G, Name),
+    member(H-B, Rules), rule_name(H, Name), functor(H, _, Ar), functor(G, _, Ar), !,
+    G =.. [_ | Args], exclude(atomic, Args, Vars), append(Ins, [Out], Vars),
+    maplist({E}/[V, Sv]>>sh(V, E, Sv), Ins, InShapes),
+    rule_shape(Cl, Rules, H, B, InShapes, S).
+goal_shape(_, _, R, G, _, _) :- bad(R, G, unsupported_goal).
+
+expr_shape(X, E, S) :- var(X), !, sh(X, E, S).
+expr_shape(X, _, []) :- number(X), !.
+expr_shape(col(X), E, S) :- !, expr_shape(X, E, S0), append(S0, ['1'], S).
+expr_shape(X, E, S) :- X =.. [_, A], !, expr_shape(A, E, S).
+expr_shape(X, E, S) :- X =.. [_, A, B], !, expr_shape(A, E, SA), expr_shape(B, E, SB), broadcast(SA, SB, S).
+
+broadcast(SA, SB, S) :-
+    reverse(SA, RA), reverse(SB, RB),
+    (   bc(RA, RB, RS) -> reverse(RS, S)
+    ;   throw(shape(shapes_do_not_broadcast(SA, SB, 'a per-row vector must be written col(V)')))
+    ).
+
+bc([], B, B) :- !.
+bc(A, [], A) :- !.
+bc([X | A], [Y | B], [Z | C]) :- ( X == Y -> Z = X ; X == '1' -> Z = Y ; Y == '1' -> Z = X ), bc(A, B, C).

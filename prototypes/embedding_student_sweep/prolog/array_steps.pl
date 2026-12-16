@@ -20,11 +20,12 @@
 %   index(Name, FromAxis, ToAxis, arg(K))   From's members are pairs (Arity 2)
 %   tree(EdgeAxis, ChildIndex, ParentIndex) names a tree for the kernels
 %   setting(Name, Number)
+%   param(Name, Shape, Constraint)      Shape is a list of axes; values are checked against it
 
 :- module(array_steps, [
     as_load/3, as_call/2, as_export/2,
     ew/2, matmul_t/3, reduce/3, softmax/2, log_softmax/2, top_k/4,
-    gather_rows/3, mix/3, take/3, mask_out/4, gather/3, segment_sum/3,
+    gather_rows/3, mix/3, take/3, mask_out/4, gather/3, segment_sum/3, strict_upper/2,
     kernel/2, param/2, data/2, ones/2
 ]).
 
@@ -120,6 +121,12 @@ as_export(M, File) :-
         (   format(Out, '{"axes": {', []),
             findall(N-L, ( M:as_axis(N, Ms), length(Ms, L) ), NLs),
             write_items(Out, NLs, [N-L]>>format(Out, '"~w": ~d', [N, L])),
+            format(Out, '}, "members": {', []),
+            findall(N-Ms, ( M:axis(N, _/1), M:as_axis(N, Ms) ), NMs),
+            write_items(Out, NMs, [N-Ms]>>( maplist([X, Y]>>(   number(X) -> Y = X
+                                                           ;   format(atom(Y), '"~w"', [X]) ), Ms, Qs),
+                                            atomic_list_concat(Qs, ', ', Txt),
+                                            format(Out, '"~w": [~w]', [N, Txt]) )),
             format(Out, '}, "index": {', []),
             findall(i(N, F, T, Ps), M:as_index(N, F, T, Ps), Is),
             write_items(Out, Is, [i(N, F, T, Ps)]>>(
@@ -144,7 +151,17 @@ write_items(Out, [X | Xs], G) :- call(G, X), format(Out, ', ', []), write_items(
 % ---------------------------------------------------------------------------
 
 param(Name, V) :- current(M), M:as_data_module(D),
-    (   D:param_value(Name, V) -> true ; existence_error(param_value, Name) ).
+    (   D:param_value(Name, V) -> true ; existence_error(param_value, Name) ),
+    (   catch(M:param(Name, Shape, _), _, fail)
+    ->  shape_of(V, Dims), length(Shape, Rank), length(Dims, Got),
+        (   Rank =:= Got -> true ; domain_error(param_rank(Name, Shape), Dims) ),
+        forall(( nth0(I, Shape, Axis), nth0(I, Dims, Size), M:as_axis(Axis, Ms) ),
+               ( length(Ms, Size) -> true ; domain_error(param_axis(Name, Axis), Size) ))
+    ;   true
+    ).
+
+shape_of(X, []) :- number(X), !.
+shape_of([X | Xs], [N | Rest]) :- length([X | Xs], N), shape_of(X, Rest).
 data(Name, V) :- current(M), M:as_data_module(D),
     (   D:data_value(Name, V) -> true ; existence_error(data_value, Name) ).
 ones(Axis, V) :- current(M), M:as_axis(Axis, Ms), maplist([_, 1.0]>>true, Ms, V).
@@ -182,11 +199,13 @@ bin(F, A, B, C) :- number(A), number(B), !, bin1(F, A, B, C).
 bin(F, col(A), col(B), col(C)) :- !, bin(F, A, B, C).
 bin(F, col(A), B, C) :- !,                       % one number per row of B
     (   number(B) -> bin(F, A, B, C0), C = col(C0)
-    ;   maplist({F}/[S, Row, Out]>>bin(F, S, Row, Out), A, B, C)
+    ;   is_vector(A) -> maplist({F}/[S, Row, Out]>>bin(F, S, Row, Out), A, B, C)
+    ;   maplist({F}/[SubA, Sub, Out]>>bin(F, col(SubA), Sub, Out), A, B, C)
     ).
 bin(F, A, col(B), C) :- !,
     (   number(A) -> bin(F, A, B, C0), C = col(C0)
-    ;   maplist({F}/[Row, S, Out]>>bin(F, Row, S, Out), A, B, C)
+    ;   is_vector(B) -> maplist({F}/[Row, S, Out]>>bin(F, Row, S, Out), A, B, C)
+    ;   maplist({F}/[Sub, SubB, Out]>>bin(F, Sub, col(SubB), Out), A, B, C)   % deeper: recurse
     ).
 bin(F, A, B, C) :- number(A), !, maplist({F, A}/[Y, Z]>>bin(F, A, Y, Z), B, C).
 bin(F, A, B, C) :- number(B), !, maplist({F, B}/[X, Z]>>bin(F, X, B, Z), A, C).
@@ -213,8 +232,24 @@ bin1(min, A, B, C) :- C is min(A, B).
 is_vector([X | _]) :- number(X).
 
 %% matmul_t(+A, +B, -C): every row of A dotted with every row of B.
+%  With a third, leading axis on both, item by item.
 matmul_t(A, B, C) :-
-    maplist({B}/[Ra, Rc]>>maplist({Ra}/[Rb, X]>>dot(Ra, Rb, X), B, Rc), A, C).
+    A = [A1 | _],
+    (   is_vector(A1)
+    ->  maplist({B}/[Ra, Rc]>>maplist({Ra}/[Rb, X]>>dot(Ra, Rb, X), B, Rc), A, C)
+    ;   maplist(matmul_t, A, B, C)
+    ).
+
+%% strict_upper(+A, -Out): square matrices with the diagonal and everything below it set to 0.
+strict_upper(A, Out) :-
+    A = [A1 | _],
+    (   is_vector(A1)
+    ->  length(A, N), N1 is N - 1, numlist(0, N1, Is),
+        maplist([Row, I, New]>>( length(Row, L), L1 is L - 1, numlist(0, L1, Js),
+                                 maplist({I}/[X, J, Y]>>( J > I -> Y = X ; Y = 0.0 ), Row, Js, New) ),
+                A, Is, Out)
+    ;   maplist(strict_upper, A, Out)
+    ).
 
 dot(A, B, X) :- foldl([P, Q, S0, S]>>(S is S0 + P * Q), A, B, 0.0, X).
 
@@ -333,7 +368,50 @@ kernel(hop(W, R), H) :- !,
     (   is_vector(W) -> hop_one(N, Deep, Shallow, R, W, H)
     ;   maplist(hop_one(N, Deep, Shallow, R), W, H)
     ).
+%% kernel(solve_leaky_graph(+Cond, +Leak, +Q, index(+U), index(+V)), -X):
+%  the same system on any graph given by an edge axis and its two index
+%  relations. Dense elimination: exact, cubic, small graphs only.
+kernel(solve_leaky_graph(Cond, Leak, Q, index(UN), index(VN)), X) :- !,
+    current(M), M:as_index(UN, _, _, Us), M:as_index(VN, _, _, Vs),
+    length(Leak, N),
+    (   N =< 600 -> true ; resource_error(dense_reference_solve(N)) ),
+    (   is_vector(Q) -> dense_one(N, Us, Vs, Cond, Leak, Q, X)
+    ;   maplist(dense_one(N, Us, Vs, Cond, Leak), Q, X)
+    ).
 kernel(K, _) :- domain_error(named_kernel, K).
+
+dense_one(N, Us, Vs, Cond, Leak, Q, X) :-
+    N1 is N + 1,
+    length(Rows, N),
+    maplist({N1}/[Row]>>( functor(Row, r, N1), forall(between(1, N1, J), nb_setarg(J, Row, 0.0)) ), Rows),
+    Mat =.. [m | Rows],
+    numlist(1, N, Is),
+    maplist({Mat, N1}/[I, G, B]>>( arg(I, Mat, Row), nb_setarg(I, Row, G), nb_setarg(N1, Row, B) ),
+            Is, Leak, Q),
+    maplist({Mat}/[U0, V0, C]>>( I is U0 + 1, J is V0 + 1, MC is -C,
+                                 add_to(Mat, I, I, C), add_to(Mat, J, J, C),
+                                 add_to(Mat, I, J, MC), add_to(Mat, J, I, MC) ), Us, Vs, Cond),
+    forall(between(1, N, K),
+           ( arg(K, Mat, RK), arg(K, RK, Pivot), K1 is K + 1,
+             forall(between(K1, N, I),
+                    ( arg(I, Mat, RI), arg(K, RI, Y),
+                      (   Y =:= 0.0 -> true
+                      ;   Fac is Y / Pivot,
+                          forall(between(K, N1, J),
+                                 ( arg(J, RK, A), arg(J, RI, B0), B is B0 - Fac * A, nb_setarg(J, RI, B) ))
+                      ) )) )),
+    functor(Sol, s, N),
+    forall(between(1, N, K0),
+           ( K is N + 1 - K0, arg(K, Mat, RK), arg(N1, RK, Rhs), K1 is K + 1,
+             (   K1 > N -> Tail = 0.0
+             ;   numlist(K1, N, Js),
+                 foldl({RK, Sol}/[J, S0, S]>>( arg(J, RK, A), arg(J, Sol, Z), S is S0 + A * Z ), Js, 0.0, Tail)
+             ),
+             arg(K, RK, Pivot), Z1 is (Rhs - Tail) / Pivot, nb_setarg(K, Sol, Z1) )),
+    Sol =.. [_ | X].
+
+add_to(Mat, I, J, D) :-
+    arg(I, Mat, Row), arg(J, Row, X0), X is X0 + D, nb_setarg(J, Row, X).
 
 solve_one(N, Root, Deep, Shallow, CT, Inc, Q, V) :-
     duplicate_term(Inc, A), B =.. [b | Q],

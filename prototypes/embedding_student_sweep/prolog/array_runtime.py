@@ -24,6 +24,8 @@ class Context:
         self.backend, self.dtype = backend, dtype
         meta = json.load(open(indices)) if isinstance(indices, str) else indices
         self.axes = meta["axes"]
+        self.members = meta.get("members", {})
+        self._meta = meta
         if backend == "jax":
             import jax
             import jax.numpy as jnp
@@ -55,6 +57,43 @@ class Context:
             self.graph = rt.Graph(parent)
             # the kernel wants conductances in ascending child order; the spec gives edge order
             self._edge_to_child_order = self._idx(np.argsort(child, kind="stable"))
+
+    # ---- the caller's order ----
+    def positions(self, axis, ids):
+        """Axis positions of the given member IDs (for targets, or to reorder)."""
+        where = {m: i for i, m in enumerate(self.members[axis])}
+        return np.array([where[x.item() if hasattr(x, "item") else x] for x in ids])
+
+    def reorder(self, axis, array, ids, along=-1):
+        """An array whose `along` axis follows `ids`, put into the axis's declared order."""
+        pos = self.positions(axis, ids)
+        inv = np.empty(len(pos), int)
+        inv[pos] = np.arange(len(pos))
+        return np.take(np.asarray(array), inv, axis=along)
+
+    # ---- parameters ----
+    def set_params(self, module, values):
+        """Check values against the declared shapes and install them."""
+        for name, shape, _ in module.PARAMS:
+            v = np.asarray(values[name]) if not hasattr(values[name], "shape") else values[name]
+            got = tuple(v.shape)
+            want = tuple(self.axes.get(ax) for ax in shape)
+            if len(got) != len(want) or any(w is not None and w != g for w, g in zip(want, got)):
+                raise ValueError(f"param {name}: declared {shape} = {want}, got {got}")
+        raw = (np.ndarray, np.generic, float, int, list, tuple)
+        self.p = {k: (self._arr(v) if isinstance(v, raw) else v) for k, v in values.items()}
+        return self.p
+
+    def project(self, module, params):
+        """The declared constraints, applied after an update step."""
+        out = dict(params)
+        for name, _, constraint in module.PARAMS:
+            v = params[name]
+            if constraint == "nonneg":
+                out[name] = self.maximum(v, 0.0)
+            elif constraint == "unit_rows":
+                out[name] = v / self.col(self.reduce("norm", v))
+        return out
 
     # ---- values ----
     def array(self, x):
@@ -95,7 +134,13 @@ class Context:
 
     # ---- whole-array steps ----
     def matmul_t(self, a, b):
-        return a @ (b.T if self.backend == "jax" else b.transpose(-1, -2))
+        return a @ (self.xp.swapaxes(b, -1, -2) if self.backend == "jax" else b.transpose(-1, -2))
+
+    def strict_upper(self, a):
+        n = a.shape[-1]
+        if self.backend == "jax":
+            return a * self.xp.triu(self.xp.ones((n, n), a.dtype), k=1)
+        return a * self.torch.triu(self.torch.ones((n, n), dtype=a.dtype, device=a.device), diagonal=1)
 
     def reduce(self, op, a):
         if self.backend == "jax":
@@ -158,8 +203,94 @@ class Context:
         v = (rt.solve_tree_jax if self.backend == "jax" else rt.solve_tree_torch)(self.graph, cond, leak, q2)
         return v[0] if one else v
 
+    def solve_leaky_graph(self, cond, leak, q, u_name, v_name):
+        """Any graph: preconditioned conjugate gradients on the declared edge axis."""
+        u, v = self.index[u_name]["positions"], self.index[v_name]["positions"]
+        one = q.ndim == 1
+        q2 = q[None, :] if one else q
+        if self.backend == "jax":
+            shim = type("G", (), dict(edge_u=u, edge_v=v, n=q2.shape[-1]))
+            x = rt.solve_cg_jax(shim, cond, leak, q2)
+        else:
+            x = solve_cg_torch(u, v, cond, leak, q2)
+        return x[0] if one else x
+
     def hop(self, w, r):
         one = w.ndim == 1
         w2 = w[None, :] if one else w
         h = (rt.hop_jax if self.backend == "jax" else rt.hop_torch)(self.graph, w2, r)
         return h[0] if one else h
+
+
+def solve_cg_torch(u, v, cond, leak, q, tol=1e-12, maxiter=5000):
+    """Jacobi-preconditioned conjugate gradients in PyTorch. Differentiable by
+    plain backpropagation through the iterations (no implicit rule here)."""
+    import torch
+    n = q.shape[-1]
+    diag = leak + torch.zeros(n, dtype=q.dtype, device=q.device).index_add(0, u, cond).index_add(0, v, cond)
+
+    def matvec(x):
+        d = cond * (x[:, u] - x[:, v])
+        return leak * x + torch.zeros_like(x).index_add(1, u, d).index_add(1, v, -d)
+    x = torch.zeros_like(q)
+    r = q - matvec(x)
+    z = r / diag
+    p = z
+    rz = (r * z).sum(-1, keepdim=True)
+    b_norm = q.norm(dim=-1, keepdim=True)
+    for _ in range(maxiter):
+        if bool((r.norm(dim=-1, keepdim=True) <= tol * b_norm).all()):
+            break
+        ap = matvec(p)
+        alpha = rz / (p * ap).sum(-1, keepdim=True)
+        x = x + alpha * p
+        r = r - alpha * ap
+        z = r / diag
+        rz_new = (r * z).sum(-1, keepdim=True)
+        p = z + (rz_new / rz) * p
+        rz = rz_new
+    return x
+
+
+def fit(ctx, module, inputs, steps, params=None):
+    """Minimize the declared train/1 rule with the backend's own optimizer:
+    optax for JAX, torch.optim for PyTorch. Per-parameter learning rates and
+    the constraints of param/3 come from the spec. Returns (params, losses)."""
+    loss_rule = getattr(module, module.TRAIN)
+    params = dict(ctx.p if params is None else params)
+    lrs = module.LEARNING_RATE
+    losses = []
+    if ctx.backend == "jax":
+        import jax
+        import optax
+        make = {"adam": optax.adam, "sgd": optax.sgd}[module.OPTIMIZER]
+        opt = optax.multi_transform({n: make(lrs[n]) for n in params}, {n: n for n in params})
+        state = opt.init(params)
+
+        def value(p):
+            ctx.p = p
+            return loss_rule(ctx, *inputs)
+        grad = jax.value_and_grad(value)
+        for _ in range(steps):
+            v, g = grad(params)
+            losses.append(float(v))
+            updates, state = opt.update(g, state, params)
+            params = ctx.project(module, optax.apply_updates(params, updates))
+        ctx.p = params
+        return params, losses
+    import torch
+    params = {k: v.clone().detach().requires_grad_(True) for k, v in params.items()}
+    make = {"adam": torch.optim.Adam, "sgd": torch.optim.SGD}[module.OPTIMIZER]
+    opt = make([dict(params=[params[n]], lr=lrs[n]) for n in params])
+    for _ in range(steps):
+        opt.zero_grad()
+        ctx.p = params
+        v = loss_rule(ctx, *inputs)
+        v.backward()
+        losses.append(float(v.detach()))
+        opt.step()
+        with torch.no_grad():
+            for n, new in ctx.project(module, params).items():
+                params[n].copy_(new)
+    ctx.p = params
+    return params, losses

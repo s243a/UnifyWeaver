@@ -14,6 +14,56 @@ index(child,  tree_edge, folder, arg(1)).
 index(parent, tree_edge, folder, arg(2)).
 tree(tree_edge, child, parent).  % the tree the kernels run on
 
+% Every edge of the graph, for solves that are not on the tree: the tree's
+% edges and any extra ones, as the data lists them.
+axis(edge, edge/2).
+index(edge_u, edge, folder, arg(1)).
+index(edge_v, edge, folder, arg(2)).
+
+% Axes whose members are just positions.
+axis(head, head/1).
+axis(dim,  dim/1).
+
+% --- Parameters -----------------------------------------------------------
+% param(Name, Shape, Constraint). Shape is a list of axes ([] for one
+% number). Constraints are applied after every update step:
+%   signed     none
+%   nonneg     clamped at 0
+%   unit_rows  rows scaled to length 1
+param(key,     [head, dim], signed).
+param(val,     [head, dim], unit_rows).
+param(mix,     [],          signed).
+param(w_embed, [],          nonneg).
+
+% --- Training -------------------------------------------------------------
+optimizer(adam).                 % or sgd; the backend's own optimizer
+learning_rate(key,     3.0e-4).
+learning_rate(val,     3.0e-4).
+learning_rate(mix,     0.05).
+learning_rate(w_embed, 0.05).
+train(training_loss).            % the rule to minimize
+
+% --- Shapes of rule inputs --------------------------------------------------
+% signature(Rule, InputShapes). The generator infers every other shape
+% from these and refuses a spec whose shapes do not fit. "item" is the
+% batch axis; it has no data predicate.
+signature(student_logits,     [[item, dim], [folder, dim]]).
+signature(training_loss,      [[item, dim], [folder, dim], [item, folder], [item]]).
+signature(margin_loss,        [[item, folder], [item]]).
+signature(cross_entropy_loss, [[item, folder], [item]]).
+signature(rerank_default,     [[item, folder]]).
+signature(rerank_combined,    [[item, folder]]).
+signature(rerank_standardized, [[item, folder]]).
+signature(rerank_graph,       [[item, folder]]).
+signature(filed,              [[item, dim], [folder, dim]]).
+signature(filed_loss,         [[item, dim], [folder, dim], [item]]).
+signature(mean_all,           [[item, folder]]).
+signature(sd_all,             [[item, folder]]).
+data_shape(item_count, [folder]).
+data_shape(mu_student, []).  data_shape(sd_student, []).
+data_shape(mu_hop,     []).  data_shape(sd_hop,     []).
+data_shape(mu_laplace, []).  data_shape(sd_laplace, []).
+
 % --- Numbers --------------------------------------------------------------
 setting(k,                  12).       % heads mixed per item
 setting(attend_temperature, 0.1).
@@ -30,6 +80,11 @@ setting(masked,             -1.0e300). % stands for minus infinity
 setting(w_student,          1.0).
 setting(w_hop,              1.0).
 setting(w_laplace,          0.7).
+setting(tau,                1.0).      % temperature of the KL to the hop teacher
+setting(kl_weight,          1.0).
+setting(margin_weight,      1.0).
+setting(key_threshold,      0.9).      % cosine above which two chosen keys are penalized
+setting(key_weight,         1.0).      % lambda
 
 % --- The student: the top-k mixing layer ----------------------------------
 % unit(A, U): rows scaled to length 1.
@@ -69,6 +124,56 @@ cross_entropy_loss(Z, Target, Loss) :-
     take(Z, Target, Own),
     ew(D, Lse - Own),
     reduce(mean, D, Loss).
+
+% KL(teacher || student) per item, mean over items; the teacher's logit
+% is minus the hop distance. Hops is [items, folders].
+kl_loss(Z, Hops, Loss) :-
+    setting(tau, Tau),
+    ew(Tz, -Hops / Tau), log_softmax(Tz, Lt),
+    ew(Sz, Z / Tau),     log_softmax(Sz, Ls),
+    ew(Terms, exp(Lt) * (Lt - Ls)),
+    reduce(sum, Terms, PerItem),
+    reduce(mean, PerItem, Loss).
+
+% The Gram penalty: for the keys chosen for each item, the sum over
+% pairs i < j of max(0, cosine - threshold)^2; mean over items.
+key_penalty(Q, Loss) :-
+    param(key, Key), setting(k, K), setting(key_threshold, Th),
+    unit(Key, KeyU),
+    matmul_t(Q, KeyU, Cos),
+    top_k(Cos, K, _, Heads),
+    gather_rows(Key, Heads, Chosen),
+    unit(Chosen, U),
+    matmul_t(U, U, Gram),
+    ew(Over, max(0.0, Gram - Th) ** 2),
+    strict_upper(Over, Pairs),
+    reduce(sum, Pairs, PerRow), reduce(sum, PerRow, PerItem),
+    reduce(mean, PerItem, Loss).
+
+% Sum of squares of an array, along its last axis.
+l2(W, P) :-
+    ew(Sq, W * W),
+    reduce(sum, Sq, P).
+
+% The training loss of the sweeps: KL + margin, plus lambda times the key penalty.
+training_loss(Q, Title, Hops, Target, Loss) :-
+    setting(kl_weight, Wk), setting(margin_weight, Wm), setting(key_weight, Lam),
+    student_logits(Q, Title, Z),
+    kl_loss(Z, Hops, Kl),
+    margin_loss(Z, Target, Mg),
+    key_penalty(Q, Pen),
+    ew(Loss, Wk * Kl + Wm * Mg + Lam * Pen).
+
+% --- Standardization --------------------------------------------------------
+% The mean and standard deviation over every entry of [items, folders].
+mean_all(X, Mu) :-
+    reduce(mean, X, PerItem),
+    reduce(mean, PerItem, Mu).
+sd_all(X, Sd) :-
+    mean_all(X, Mu),
+    ew(Sq, (X - Mu) ** 2),
+    mean_all(Sq, Var),
+    ew(Sd, sqrt(Var)).
 
 % --- The re-ranker's network ----------------------------------------------
 % degree(N): neighbours per folder, as a segment sum over the edges.
@@ -158,6 +263,45 @@ rerank_combined(Q, Z) :-
     hop_score(Q, H), laplace_plain(Q, L),
     logit_of(Q, Zq), logit_of(H, Zh), logit_of(L, Zl),
     ew(Z, Ws * Zq + Wh * Zh + Wl * Zl).
+
+% The same with every feature standardized. The six constants are data:
+% mean_all/2 and sd_all/2 of each feature's logit on the rows the weights
+% were fitted on.
+rerank_standardized(Q, Z) :-
+    setting(w_student, Ws), setting(w_hop, Wh), setting(w_laplace, Wl),
+    data(mu_student, M1), data(sd_student, S1),
+    data(mu_hop, M2),     data(sd_hop, S2),
+    data(mu_laplace, M3), data(sd_laplace, S3),
+    hop_score(Q, H), laplace_plain(Q, L),
+    logit_of(Q, Zq), logit_of(H, Zh), logit_of(L, Zl),
+    ew(Z, Ws * (Zq - M1) / S1 + Wh * (Zh - M2) / S2 + Wl * (Zl - M3) / S3).
+
+% --- A graph that is not a tree ---------------------------------------------
+% The same network over the edge axis (tree edges and extra ones), solved
+% by the general kernel.
+degree_graph(N) :-
+    ones(edge, One),
+    segment_sum(One, index(edge_u), A),
+    segment_sum(One, index(edge_v), B),
+    ew(N, A + B).
+
+conductance_graph(C) :-
+    setting(alpha, Alpha),
+    degree_graph(N),
+    gather(N, index(edge_u), N1),
+    gather(N, index(edge_v), N2),
+    ew(Sq, N * N), reduce(mean, Sq, MeanSq),
+    ew(W, ((N1 * N1 + N2 * N2) / MeanSq) ** (-Alpha / 2)),
+    reduce(mean, W, MeanW),
+    ew(C, W / MeanW).
+
+rerank_graph(Q, Z) :-
+    setting(prior_exponent, E),
+    conductance_graph(C), leak(uniform, G),
+    kernel(solve_leaky_graph(C, G, Q, index(edge_u), index(edge_v)), V),
+    degree_graph(N),
+    ew(S, G * V * N ** E),
+    logit_of(S, Z).
 
 % --- Student and re-ranker joined ------------------------------------------
 % From query vectors to re-ranked logits.

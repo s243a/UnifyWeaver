@@ -4178,6 +4178,86 @@ backend-specific code.
 **GPU.** Nothing here needs a GPU to check. The same
 `check_arrays.py --torch-device cuda` run covers the new pieces.
 
+### Lowering the remaining hand-written pieces: results
+
+Files in `prolog/`; nothing under `src/` was changed. All seven items
+were done.
+
+| Item | Done | What it is now |
+| --- | --- | --- |
+| KL, Gram and L2 loss terms | yes | rules `kl_loss`, `key_penalty`, `l2`, and `training_loss`, which is the whole loss of `model.py` (KL + margin + λ · key penalty). One new goal, `strict_upper/2` |
+| Declared parameters | yes | `param(Name, Shape, Constraint)`; emitted as a table; values are checked against the declared axes in SWI and in the runtime; constraints `nonneg` and `unit_rows` are applied after each step |
+| Update loop with backend optimizers | yes | `optimizer(adam)`, `learning_rate(Param, X)`, `train(Rule)`; `fit` calls optax for JAX and `torch.optim` for PyTorch |
+| Standardization constants | yes | rules `mean_all`, `sd_all`; `rerank_standardized` takes the six constants as data |
+| Caller's arrays into axis order | yes | the export carries each axis's member IDs; `positions` and `reorder` on the context; the check hands over arrays in ID order and no longer permutes them itself |
+| Conjugate gradients in the table | yes | `kernel(solve_leaky_graph(Cond, Leak, Q, index(U), index(V)), X)` over a declared edge axis: JAX (implicit gradient), a new PyTorch version (gradient by backpropagation through the iterations), SWI by dense elimination |
+| Static shape checks | yes | `signature/2` and `data_shape/2`; the generator infers every shape and refuses a spec that does not fit |
+
+The spec now has 31 rules and 17 array goals.
+
+**Parity** (`check_arrays.py`), largest absolute difference from the
+reference:
+
+| Group | Cases | SWI | JAX | PyTorch | Tolerance |
+| --- | --- | --- | --- | --- | --- |
+| Loss terms and the full training loss, against `model.query_kl`, `model.key_overlap`, `model.loss` | 3 | 1.3e-15 | 8.9e-16 | 2.7e-15 | 1e-9 |
+| Standardization: both constants and the standardized softmax | 3 | 2.4e-15 | 1.8e-15 | 1.8e-15 | 1e-9 |
+| Graph with 7 extra edges, against the sparse factorization | 1 | 7.1e-15 | 2.4e-10 | 2.4e-10 | 1e-8 |
+| Training loss on the trained checkpoint, 64 real items, against `model.loss` | 1 | | 4.4e-16 | 1.3e-15 | 1e-9 |
+| The earlier groups (student, network, re-rankers, joined, objectives), now with the runtime doing the reordering | 15 | 1.4e-14 | 2.1e-14 | 1.4e-14 | 1e-9 |
+
+**The update loop.** Five Adam steps with per-parameter learning rates
+and the projection, on the lowered training loss, against the
+hand-written step of `sweep.py`:
+
+| Backend | Optimizer used | Largest parameter difference after 5 steps | Loss |
+| --- | --- | --- | --- |
+| JAX | `optax.adam` | 1.1e-16 | 7.359366 → 7.020399 |
+| PyTorch | `torch.optim.Adam` | 1.1e-16 | 7.359366 → 7.020399 |
+
+So the lowered loss with the backend's own optimizer retraces the
+sweeps' training step exactly, in both backends.
+
+**Static shapes.** For the twelve rules with a signature the
+generator infers the result shapes (for example `student_logits` →
+`[item, folder]`, `training_loss` → a number) and writes them into the
+module. A copy of the spec with one `col(...)` removed is refused at
+generation time:
+
+    in unit, goal ew(A,B/C): shapes_do_not_broadcast([head,dim],[head],
+    a per-row vector must be written col(V))
+
+That closes the gap noted before, where the same mistake raised an
+error in SWI but could broadcast silently in a backend. What the check
+does not do: it knows axis names, not sizes, so two different axes of
+equal size are told apart but a wrong size inside one axis is still a
+run-time error; and a rule with no signature that nothing else calls
+is not checked.
+
+**What is still hand-written, and why.**
+
+| Piece | Why it stays |
+| --- | --- |
+| The tree solve and the hop kernel | by decision: loops over tree levels, one implementation per backend |
+| The conjugate-gradient iterations | a loop; the *call* is now a goal |
+| Epochs, batches, held-out selection and saving checkpoints (the rest of `sweep.py`) | control flow around `fit`, not array work; #4487 declares batches and is the place for it |
+| Initial values of the tensors (k-means centroids for the keys) | data preparation; they arrive as values and are checked against the declared shapes |
+| The k = 0 baseline, the learned routing temperature and its bounds | variants the tests did not keep |
+| The older `reranker_spec.pl` path | superseded; kept because the first two slices' checks run on it |
+
+**GPU.** Nothing here needed a GPU to check, and nothing has run on
+one. The command is unchanged and now covers these pieces too:
+
+```bash
+python prototypes/embedding_student_sweep/prolog/check_arrays.py \
+    --torch-device cuda --out arrays_gpu.json
+```
+
+Two things are worth a GPU look when it runs: the PyTorch
+conjugate-gradient kernel backpropagates through its iterations, so
+its memory grows with the iteration count; and the update loop has
+only been compared in 64-bit.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"

@@ -99,13 +99,19 @@ def main():
                 res[cur].append([float(x) for x in line.split()])
         return {k: np.squeeze(np.array(v)) for k, v in res.items()}
 
-    def write_data(path, folder_order, edge_order, parent, values):
+    def write_data(path, folder_order, edge_order, parent, values, heads, dim, all_edges=None):
         """folder_order: ids in the order folder/1 lists them. values: name -> ('param'|'data'|'arg', array)."""
         with open(path, "w") as f:
             for i in folder_order:
                 f.write(f"folder({i}).\n")
             for c in edge_order:
                 f.write(f"parent({c}, {parent[c]}).\n")
+            for i in range(heads):
+                f.write(f"head({i}).\n")
+            for i in range(dim):
+                f.write(f"dim({i}).\n")
+            for x, y in (all_edges if all_edges is not None else [(c, parent[c]) for c in edge_order]):
+                f.write(f"edge({x}, {y}).\n")
             for name, (kind, v) in values.items():
                 pred = {"param": "param_value", "data": "data_value", "arg": "arg_value"}[kind]
                 text = "[" + ", ".join(str(int(x)) for x in v) + "]" if kind == "arg" and \
@@ -123,7 +129,33 @@ def main():
     q = unit(rng.standard_normal((items, dim)))
     params = dict(key=rng.standard_normal((heads, dim)), val=0.3 * rng.standard_normal((heads, dim)),
                   mix=np.float64(0.7), w_embed=np.float64(9.0))
+    params["val"] = unit(params["val"])                    # the constraint of param(val, ..., unit_rows)
     target = rng.integers(0, n, items)
+    depth = np.zeros(n, int)
+    for i in range(1, n):
+        depth[i] = depth[parent[i]] + 1
+
+    def hop_distances(par, dep, targets):
+        """[items, folders] tree distance from each item's true folder to every folder."""
+        order = np.argsort(dep, kind="stable")
+        out = np.empty((len(targets), len(par)))
+        for r, t in enumerate(targets):
+            lca = np.full(len(par), -1)
+            x = t
+            while x >= 0:
+                lca[x] = dep[x]
+                x = par[x]
+            for f in order:
+                if lca[f] < 0:
+                    lca[f] = lca[par[f]]
+            out[r] = dep + dep[t] - 2 * lca
+        return out
+    hops = hop_distances(parent, depth, target)
+    n_extra = max(4, n // 40)
+    extra = np.array([sorted(rng.choice(n, 2, replace=False)) for _ in range(n_extra)])
+    extra = np.array([e for e in extra if parent[e[1]] != e[0] and parent[e[0]] != e[1]])
+    all_edges = [(c, parent[c]) for c in range(1, n)] + [tuple(e) for e in extra]
+    all_edges = [all_edges[i] for i in rng.permutation(len(all_edges))]
     folder_order = rng.permutation(n)                      # how the data lists folders
     edge_order = rng.permutation(np.arange(1, n))          # and edges
     pos = np.empty(n, int)
@@ -136,7 +168,6 @@ def main():
                   w_embed=("param", params["w_embed"]), item_count=("data", counts[folder_order]),
                   q=("arg", q), title=("arg", title[folder_order]), p=("arg", p_scores[:, folder_order]),
                   target=("arg", pos[target]))
-    write_data(data_pl, folder_order, edge_order, parent, values)
 
     hp = {k: jnp.asarray(v) for k, v in params.items()}
     ref = {}
@@ -172,8 +203,35 @@ def main():
     ref["margin_loss(z,target)"] = margin(z_ref)
     ref["cross_entropy_loss(z,target)"] = cp.Reference.cross_entropy(z_ref, target)
     values["z"] = ("arg", z_ref[:, folder_order])
-    write_data(data_pl, folder_order, edge_order, parent, values)
+    values["hops"] = ("arg", hops[:, folder_order])
+    # the remaining loss terms and the full training loss, against model.py
+    jq, jt, jh, jg = jnp.asarray(q), jnp.asarray(title), jnp.asarray(hops), jnp.asarray(target)
+    ref["kl_loss(z,hops)"] = float(np.asarray(hand.query_kl(jnp.asarray(z_ref), jh, s["tau"])).mean())
+    ref["key_penalty(q)"] = float(np.asarray(hand.key_overlap(hp, jq, int(s["k"]), s["key_threshold"])).mean())
+    obj = dict(kl_weight=s["kl_weight"], margin_n=int(s["margin_top"]), margin=s["margin"],
+               margin_weight=s["margin_weight"])
+    ref["training_loss(q,title,hops,target)"] = float(hand.loss(
+        hp, jq, jh, jt, int(s["k"]), s["tau"], s["key_weight"], s["key_threshold"],
+        s["attend_temperature"], jg, **obj)[0])
+    # standardization constants, by the formula of softmax_features.py
+    ref["mean_all(z)"] = float(z_ref.mean((0, 1)))
+    ref["sd_all(z)"] = float(z_ref.std((0, 1)))
+    feats = dict(student=log(p_scores), hop=log(R.hop(p_scores, s["hop_temperature"])),
+                 laplace=log(R.laplace(p_scores, "uniform", "current", False, vals)))
+    consts = {}
+    for name, x in feats.items():
+        consts[f"mu_{name}"], consts[f"sd_{name}"] = float(x.mean((0, 1))), float(x.std((0, 1)))
+        values[f"mu_{name}"] = ("data", np.float64(consts[f"mu_{name}"]))
+        values[f"sd_{name}"] = ("data", np.float64(consts[f"sd_{name}"]))
+    ref["rerank_standardized(p)"] = sum(
+        s[f"w_{name}"] * (x - consts[f"mu_{name}"]) / consts[f"sd_{name}"] for name, x in feats.items()
+    )[:, folder_order]
+    # a graph that is not a tree
+    RG = cp.Reference(parent, counts, extra)
+    ref["rerank_graph(p)"] = log(RG.laplace(p_scores, "uniform", "current", True, vals))[:, folder_order]
+    write_data(data_pl, folder_order, edge_order, parent, values, heads, dim, all_edges)
 
+    count_by_id = {n: counts}
     rules = list(ref)
     got_swi = swi(data_pl, json_path, rules)
     meta = json.load(open(json_path))
@@ -183,6 +241,10 @@ def main():
 
     def run_backend(backend, ctx_args, inputs, rule, indices=None):
         ctx = Ctx(backend, indices or json_path, module=gen, **ctx_args)
+        ctx.set_params(gen, ctx_args["params"])
+        if "item_count" not in ctx.d:
+            ctx.d["item_count"] = ctx.array(ctx.reorder("folder", count_by_id[len(ctx.members["folder"])],
+                                                        np.arange(len(ctx.members["folder"]))))
         name, _, rest = rule.partition("(")
         args = [x for x in rest.rstrip(")").split(",") if x] if rest else []
         fn_name = name + "".join("_" + x for x in args if x not in inputs)
@@ -190,20 +252,28 @@ def main():
         out = getattr(gen, fn_name)(ctx, *call)
         return np.asarray(out.detach().cpu().numpy() if backend == "torch" else out, float)
 
-    ctx_args = dict(params=params, data=dict(item_count=counts[folder_order]))
-    inputs = dict(q=lambda c: c.array(q), title=lambda c: c.array(title[folder_order]),
-                  p=lambda c: c.array(p_scores[:, folder_order]), z=lambda c: c.array(z_ref[:, folder_order]),
-                  target=lambda c: c.ints(pos[target]))
+    # the caller's arrays are in ID order; the context puts them into the declared order
+    ids = np.arange(n)
+    ctx_args = dict(params=params, data=dict(consts))
+    order = lambda c, x: c.array(c.reorder("folder", x, ids))
+    inputs = dict(q=lambda c: c.array(q), title=lambda c: c.array(c.reorder("folder", title, ids, along=0)),
+                  p=lambda c: order(c, p_scores), z=lambda c: order(c, z_ref), hops=lambda c: order(c, hops),
+                  target=lambda c: c.ints(c.positions("folder", target)))
     groups = {"student_logits": "student", "margin_loss": "objectives", "cross_entropy_loss": "objectives",
               "degree": "network (gather, segment sum, means)", "conductance": "network (gather, segment sum, means)",
               "leak": "network (gather, segment sum, means)", "rerank_default": "re-rankers",
               "laplace_degree_leak": "re-rankers", "laplace_item_leak_voltage": "re-rankers",
               "hop_score": "re-rankers", "rerank_combined": "re-rankers", "filed": "student + re-ranker",
-              "filed_loss": "student + re-ranker"}
+              "filed_loss": "student + re-ranker", "kl_loss": "loss terms and the training loss",
+              "key_penalty": "loss terms and the training loss",
+              "training_loss": "loss terms and the training loss", "mean_all": "standardization",
+              "sd_all": "standardization", "rerank_standardized": "standardization",
+              "rerank_graph": "graph with extra edges"}
     for rule in rules:
         record(groups[rule.split("(")[0]], rule, ref[rule],
                dict(swi=got_swi[rule], jax=run_backend("jax", ctx_args, inputs, rule),
-                    torch=run_backend("torch", ctx_args, inputs, rule)))
+                    torch=run_backend("torch", ctx_args, inputs, rule)),
+               tol=1e-8 if rule.startswith("rerank_graph") else TOL)
     print(f"random problem: {n} folders, {items} items, {len(rules)} rules; "
           f"ordering read from the declaration: {order_ok}", flush=True)
 
@@ -211,11 +281,11 @@ def main():
     def loss_jax(p):
         ctx = Ctx("jax", json_path, module=gen, data=ctx_args["data"])
         ctx.p = p
-        return gen.filed_loss(ctx, ctx.array(q), ctx.array(title[folder_order]), ctx.ints(pos[target]))
+        return gen.filed_loss(ctx, inputs["q"](ctx), inputs["title"](ctx), inputs["target"](ctx))
     gj = jax.grad(loss_jax)({k: jnp.asarray(v) for k, v in params.items()})
     ctx_t = Ctx("torch", json_path, module=gen, data=ctx_args["data"])
     ctx_t.p = {k: torch.tensor(np.asarray(v), requires_grad=True, device=a.torch_device) for k, v in params.items()}
-    gen.filed_loss(ctx_t, ctx_t.array(q), ctx_t.array(title[folder_order]), ctx_t.ints(pos[target])).backward()
+    gen.filed_loss(ctx_t, inputs["q"](ctx_t), inputs["title"](ctx_t), inputs["target"](ctx_t)).backward()
     grad_diff = max(float(np.abs(np.asarray(gj[k]) - ctx_t.p[k].grad.cpu().numpy()).max()) for k in params)
     grad_scale = max(float(np.abs(np.asarray(gj[k])).max()) for k in params)
     h = 1e-6
@@ -223,6 +293,37 @@ def main():
           - float(loss_jax(dict({k: jnp.asarray(v) for k, v in params.items()}, mix=jnp.asarray(0.7 - h))))) / (2 * h)
     gradient = dict(jax_vs_torch_max_abs=grad_diff, largest_gradient_entry=grad_scale,
                     d_mix_jax=float(gj["mix"]), d_mix_finite_difference=fd)
+
+    # ---- the update loop: the backend's optimizer against sweep.py's hand-written Adam ----
+    import sweep as hand_sweep
+    lrs = dict(gen.LEARNING_RATE)
+    hand_step = hand_sweep.make_step(jt, int(s["k"]), s["tau"], s["key_weight"], s["key_threshold"], lrs,
+                                     s["attend_temperature"], obj)
+    hp_t, state = dict(hp), hand_sweep.adam_init(hp)
+    steps = 5
+    for t in range(1, steps + 1):
+        hp_t, state, _, _ = hand_step(hp_t, state, t, jq, jh, jg)
+    training = {}
+    for backend in ("jax", "torch"):
+        ctx = Ctx(backend, json_path, module=gen, data=ctx_args["data"])
+        ctx.set_params(gen, params)
+        fitted, losses = ar.fit(ctx, gen, [inputs[x](ctx) for x in ("q", "title", "hops", "target")], steps)
+        num = lambda v: np.asarray(v.detach().cpu().numpy() if backend == "torch" else v, float)
+        training[backend] = dict(
+            max_abs_parameter_difference=max(float(np.abs(num(fitted[k]) - np.asarray(hp_t[k])).max())
+                                             for k in params),
+            loss_first=losses[0], loss_last=losses[-1])
+    train_ok = all(v["max_abs_parameter_difference"] <= TOL for v in training.values())
+
+    # ---- static shapes: a spec with a missing col() must be refused by the generator ----
+    broken = os.path.join(tmp, "broken_spec.pl")
+    open(broken, "w").write(open(os.path.join(HERE, "model_spec.pl")).read().replace(
+        "ew(U, A / col(N))", "ew(U, A / N)"))
+    r = subprocess.run(["swipl", "-q", "-g", "main", "-t", "halt", os.path.join(HERE, "array_gen.pl"), "--",
+                        broken], capture_output=True, text=True)
+    shape_check = dict(broken_spec_refused=r.returncode != 0 and "shape_error" in r.stderr,
+                       message=r.stderr.strip().splitlines()[-1][:200] if r.stderr.strip() else "",
+                       inferred=gen.SHAPES)
 
     # ======================= the trained student on the real data =======================
     real = None
@@ -247,11 +348,14 @@ def main():
         write_data(rdata, np.arange(rn), np.arange(1, rn), rparent, dict(
             key=("param", rp["key"]), val=("param", rp["val"]), mix=("param", rp["mix"]),
             w_embed=("param", rp["w_embed"]), item_count=("data", rcounts),
-            q=("arg", rq[:2]), title=("arg", rtitle[:sub])))
+            q=("arg", rq[:2]), title=("arg", rtitle[:sub])), rp["key"].shape[0], rp["key"].shape[1])
+        count_by_id[rn] = rcounts
         swi_real = swi(rdata, rjson, ["student_logits(q,title)"])["student_logits(q,title)"]
         rargs = dict(params=rp, data=dict(item_count=rcounts),
                      settings=dict(k=hand_k, attend_temperature=hand_t))
-        rin = dict(q=lambda c: c.array(rq), title=lambda c: c.array(rtitle), target=lambda c: c.ints(rtarget))
+        rhops = hop_distances(rparent, zf["depth"].astype(int), rtarget)
+        rin = dict(q=lambda c: c.array(rq), title=lambda c: c.array(rtitle), target=lambda c: c.ints(rtarget),
+                   hops=lambda c: c.array(rhops))
         zj = run_backend("jax", rargs, rin, "student_logits(q,title)", rjson)
         zt = run_backend("torch", rargs, rin, "student_logits(q,title)", rjson)
         record("trained student, real data", "student_logits, 64-bit", z64,
@@ -271,6 +375,12 @@ def main():
         fj = run_backend("jax", rargs, rin, "filed(q,title)", rjson)
         ft = run_backend("torch", rargs, rin, "filed(q,title)", rjson)
         record("trained student, real data", "filed: student then re-ranker", rfiled, dict(jax=fj, torch=ft))
+        rloss = float(hand.loss({k: jnp.asarray(v) for k, v in rp.items()}, jnp.asarray(rq), jnp.asarray(rhops),
+                                jnp.asarray(rtitle), hand_k, s["tau"], s["key_weight"], s["key_threshold"],
+                                hand_t, jnp.asarray(rtarget), **obj)[0])
+        record("trained student, real data", "training_loss against model.loss", rloss,
+               dict(jax=run_backend("jax", rargs, rin, "training_loss(q,title,hops,target)", rjson),
+                    torch=run_backend("torch", rargs, rin, "training_loss(q,title,hops,target)", rjson)))
         top = lambda z: np.argsort(-z, 1, kind="stable")[:, :10]
         real = dict(items=len(te), folders=rn, checkpoint=os.path.basename(a.ckpt), k=hand_k,
                     top10_same_jax=bool((top(zj) == top(z64)).all()),
@@ -280,7 +390,8 @@ def main():
                     hit10_hand=float((np.argsort(-z64, 1)[:, :10] == rtarget[:, None]).any(1).mean()),
                     hit10_filed=float((np.argsort(-fj, 1)[:, :10] == rtarget[:, None]).any(1).mean()))
 
-    ok = all(r["passed"] for r in rows) and order_ok and grad_diff <= 1e-9 * max(1.0, grad_scale) \
+    ok = all(r["passed"] for r in rows) and order_ok and train_ok and shape_check["broken_spec_refused"] \
+        and grad_diff <= 1e-9 * max(1.0, grad_scale) \
         and abs(gradient["d_mix_jax"] - fd) <= 1e-5 * max(1e-3, abs(fd))
     print("\n| Group | Cases | Worst SWI | Worst JAX | Worst PyTorch | Tolerance |")
     print("| --- | --- | --- | --- | --- | --- |")
@@ -295,11 +406,17 @@ def main():
     print(f"\ngradient of the joined loss: JAX against PyTorch, largest difference {grad_diff:.1e} "
           f"(largest entry {grad_scale:.2e}); d/d(mix) {gradient['d_mix_jax']:+.8e}, "
           f"finite difference {fd:+.8e}")
+    for b, v in training.items():
+        print(f"update loop, {steps} Adam steps with projection, {b}: largest parameter difference from "
+              f"sweep.py's hand-written step {v['max_abs_parameter_difference']:.1e}; "
+              f"loss {v['loss_first']:.6f} -> {v['loss_last']:.6f}")
+    print(f"shape check: broken spec refused: {shape_check['broken_spec_refused']}; {shape_check['message']}")
     if real:
         print("real data:", json.dumps(real))
     print("PASS" if ok else "FAIL")
     if a.out:
         json.dump(dict(passed=ok, ordering_from_declaration=order_ok, gradient=gradient, real=real,
+                       training=training, shape_check=shape_check,
                        worst={f"{g}: {w}": v for (g, w), v in worst.items()}, results=rows,
                        spec_hash=gen.SPEC_HASH), open(a.out, "w"), indent=1)
     sys.exit(0 if ok else 1)
