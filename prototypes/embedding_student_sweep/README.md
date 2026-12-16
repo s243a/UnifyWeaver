@@ -3479,6 +3479,72 @@ getting the landing right (to 31 or 34). The remaining tail looks
 like a property of what the student cannot see in the text, not of
 the re-ranker.
 
+## The re-ranker as Prolog: plan, written before the code
+
+This section was committed before any of the code it describes.
+
+**Goal.** Write the re-ranker the tests settled on as Prolog
+declarations, evaluate them exactly in SWI-Prolog, generate the
+backend code from the same clauses, and check both against the Python
+used in the tests.
+
+**What exists to build on.** The declarative-model targets on `main`
+(`src/unifyweaver/targets/declarative_model_spec.pl`,
+`declarative_model_torch.pl`) and, on draft #4487, a JAX generator
+(`declarative_model_jax.pl`). Their convention is used here: a spec is
+a file of clauses read as data; an SWI reference evaluates it; a
+generator emits a Python module from the same clause list, with a hash
+of the spec; anything unsupported raises an error and is never
+repaired. Those targets cover a student that is a weighted sum of
+frozen experts with a KL objective. They have no graph, no linear
+solve and no resistance predicate: the request mentions a Prolog
+resistance predicate bound to the JAX solver in #4487, and I could not
+find one there (its README says the teacher is the exact tree distance,
+"no Laplacian features"). So the re-ranker is a new slice beside them,
+not an extension of an existing binding. It lives in
+`prototypes/embedding_student_sweep/prolog/` and touches nothing under
+`src/`.
+
+**The spec** (`reranker_spec.pl`), in terms of data predicates
+`parent/2` and `item_count/2`:
+
+- `edge_weight(U, V, W)`: the degree form, with exponent `alpha`;
+- `leak_weight(Kind, F, G)` for `uniform`, `degree` and `item_count`;
+- `readout(Kind, V, G, S)` for `voltage` and `current`;
+- `prior(F, P)`: the degree prior n^e;
+- `normalize/2` declarations (mean conductance 1, mean leak = the leak
+  scale), `setting/2` for the numbers, and one `reranker/3` fact that
+  names the solve, the leak kind and the readout.
+
+**The pieces.**
+
+1. `reranker_reference.pl`: reads the spec, evaluates the rules on the
+   data, and solves `(L + diag(leak)) v = q` exactly on the tree by one
+   pass up and one pass down.
+2. `reranker_gen.pl`: lowers the rule bodies (arithmetic over degrees,
+   item counts and settings) to Python expressions and emits a module
+   for JAX or for PyTorch. Settings stay run-time arguments, so they
+   can be differentiated later.
+3. `reranker_runtime.py`: the generic part the generated module calls,
+   a tree solve for JAX written level by level so it runs on a GPU and
+   differentiates. Not generated: like the training loop in #4487, the
+   solver is a fixed kernel and only what depends on the spec is
+   generated.
+4. `check_parity.py`: a random tree and random score vectors from a
+   fixed seed (no data files needed), and optionally the real folder
+   tree. It compares three answers for every leak kind and readout:
+   the sparse solve the tests used, the SWI reference, and the
+   generated JAX module.
+
+**Tolerance.** Scores are compared after scaling each item's vector
+to sum 1 (voltage readouts do not sum to 1 otherwise): largest
+absolute difference at most 1e-9 between the SWI reference and the
+sparse solve, and at most 1e-9 for JAX in 64-bit. Rankings must be
+identical.
+
+**To be reported.** What is generated today, what is not, and what a
+JAX or PyTorch backend still needs.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
