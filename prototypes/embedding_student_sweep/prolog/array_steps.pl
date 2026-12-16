@@ -26,7 +26,7 @@
     as_load/3, as_call/2, as_export/2,
     ew/2, matmul_t/3, reduce/3, softmax/2, log_softmax/2, top_k/4,
     gather_rows/3, mix/3, take/3, mask_out/4, gather/3, segment_sum/3, strict_upper/2,
-    sweep_up/4, sweep_down/4,
+    sweep_up/4, sweep_down/4, solve_cg/5,
     kernel/2, param/2, data/2, ones/2
 ]).
 
@@ -418,6 +418,40 @@ sweep1(Dir, M, Levels, Rule, Terms, S0, S) :-
 level_arg(Cs, _, node(T), Xs) :- !, maplist({T}/[I, X]>>arg(I, T, X), Cs, Xs).
 level_arg(_, Es, edge(T), Xs) :- !, maplist({T}/[I, X]>>arg(I, T, X), Es, Xs).
 level_arg(_, _, X, X).
+
+% ---------------------------------------------------------------------------
+% Conjugate gradients over an operator given as a spec rule
+% ---------------------------------------------------------------------------
+%% solve_cg(+Rule, +Args, +Diagonal, +B, -X): X with Rule(X, Args..., Y), Y = B.
+%  The operator must be symmetric positive definite; Diagonal is its
+%  diagonal (the Jacobi preconditioner). B is one vector or a list of
+%  them. Stops at a relative residual of 1e-13 or after 5000 steps.
+solve_cg(Rule, Args, Diag, B, X) :-
+    current(M),
+    (   is_vector(B) -> cg_one(M, Rule, Args, Diag, B, X)
+    ;   maplist(cg_one(M, Rule, Args, Diag), B, X)
+    ).
+
+cg_one(M, Rule, Args, Diag, B, X) :-
+    maplist([_, 0.0]>>true, B, X0),
+    maplist([Bi, Di, Zi]>>(Zi is Bi / Di), B, Diag, Z0),
+    dot(B, Z0, RZ0), dot(B, B, BB),
+    Tol is 1.0e-26 * BB,
+    cg_loop(0, M, Rule, Args, Diag, Tol, X0, B, Z0, RZ0, X).
+
+cg_loop(K, M, Rule, Args, Diag, Tol, X0, R0, P0, RZ0, X) :-
+    dot(R0, R0, RR),
+    (   ( RR =< Tol ; K >= 5000 ) -> X = X0
+    ;   append([P0 | Args], [AP], All), G =.. [Rule | All], once(M:G),
+        dot(P0, AP, PAP), Alpha is RZ0 / PAP,
+        maplist({Alpha}/[Xi, Pi, Yi]>>(Yi is Xi + Alpha * Pi), X0, P0, X1),
+        maplist({Alpha}/[Ri, Ai, Si]>>(Si is Ri - Alpha * Ai), R0, AP, R1),
+        maplist([Ri, Di, Zi]>>(Zi is Ri / Di), R1, Diag, Z1),
+        dot(R1, Z1, RZ1), Beta is RZ1 / RZ0,
+        maplist({Beta}/[Zi, Pi, Qi]>>(Qi is Zi + Beta * Pi), Z1, P0, P1),
+        K1 is K + 1,
+        cg_loop(K1, M, Rule, Args, Diag, Tol, X1, R1, P1, RZ1, X)
+    ).
 
 % ---------------------------------------------------------------------------
 % Named kernels (trees)

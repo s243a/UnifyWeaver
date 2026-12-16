@@ -229,6 +229,16 @@ def main():
     # a graph that is not a tree
     RG = cp.Reference(parent, counts, extra)
     ref["rerank_graph(p)"] = log(RG.laplace(p_scores, "uniform", "current", True, vals))[:, folder_order]
+    ref["rerank_graph_cg(p)"] = ref["rerank_graph(p)"]          # the same solve over the lowered operator
+    import scipy.sparse as sp_
+    dg = RG.degree
+    cg_ = ((dg[RG.u] ** 2 + dg[RG.v] ** 2) / np.mean(dg ** 2)) ** (-s["alpha"] / 2)
+    cg_ = cg_ / cg_.mean()
+    system = sp_.coo_matrix((np.concatenate([-cg_, -cg_, cg_, cg_]),
+                             (np.concatenate([RG.u, RG.v, RG.u, RG.v]),
+                              np.concatenate([RG.v, RG.u, RG.u, RG.v]))), shape=(n, n)).tocsr() \
+        + s["leak_scale"] * sp_.identity(n)
+    ref["graph_operator(p)"] = (system @ p_scores.T).T[:, folder_order]
     write_data(data_pl, folder_order, edge_order, parent, values, heads, dim, all_edges)
 
     count_by_id = {n: counts}
@@ -268,7 +278,8 @@ def main():
               "key_penalty": "loss terms and the training loss",
               "training_loss": "loss terms and the training loss", "mean_all": "standardization",
               "sd_all": "standardization", "rerank_standardized": "standardization",
-              "rerank_graph": "graph with extra edges"}
+              "rerank_graph": "graph with extra edges", "rerank_graph_cg": "graph with extra edges",
+              "graph_operator": "the lowered operator against the sparse matrix"}
     for rule in rules:
         record(groups[rule.split("(")[0]], rule, ref[rule],
                dict(swi=got_swi[rule], jax=run_backend("jax", ctx_args, inputs, rule),
@@ -293,6 +304,28 @@ def main():
           - float(loss_jax(dict({k: jnp.asarray(v) for k, v in params.items()}, mix=jnp.asarray(0.7 - h))))) / (2 * h)
     gradient = dict(jax_vs_torch_max_abs=grad_diff, largest_gradient_entry=grad_scale,
                     d_mix_jax=float(gj["mix"]), d_mix_finite_difference=fd)
+
+    # ---- gradients through the solve over the lowered operator ----
+    wsum = rng.standard_normal((items, n))
+
+    def graph_grad(backend, rule):
+        ctx = Ctx(backend, json_path, module=gen, data=ctx_args["data"])
+        ctx.set_params(gen, params)
+        wv, pv = inputs["p"](ctx) * 0 + ctx.array(ctx.reorder("folder", wsum, ids)), inputs["p"](ctx)
+        if backend == "jax":
+            def f(alpha):
+                ctx.s["alpha"] = alpha
+                return (getattr(gen, rule)(ctx, pv) * wv).sum()
+            return float(jax.grad(f)(jnp.asarray(s["alpha"])))
+        alpha = torch.tensor(s["alpha"], requires_grad=True, device=a.torch_device)
+        ctx.s["alpha"] = alpha
+        (getattr(gen, rule)(ctx, pv) * wv).sum().backward()
+        return float(alpha.grad)
+    cg_grad = dict(jax_lowered_operator=graph_grad("jax", "rerank_graph_cg"),
+                   jax_existing_kernel=graph_grad("jax", "rerank_graph"),
+                   torch_lowered_operator=graph_grad("torch", "rerank_graph_cg"),
+                   torch_existing_kernel=graph_grad("torch", "rerank_graph"))
+    cg_grad_ok = max(cg_grad.values()) - min(cg_grad.values()) <= 1e-7 * max(1e-3, abs(cg_grad["jax_existing_kernel"]))
 
     # ---- the update loop: the backend's optimizer against sweep.py's hand-written Adam ----
     import sweep as hand_sweep
@@ -391,6 +424,7 @@ def main():
                     hit10_filed=float((np.argsort(-fj, 1)[:, :10] == rtarget[:, None]).any(1).mean()))
 
     ok = all(r["passed"] for r in rows) and order_ok and train_ok and shape_check["broken_spec_refused"] \
+        and cg_grad_ok \
         and grad_diff <= 1e-9 * max(1.0, grad_scale) \
         and abs(gradient["d_mix_jax"] - fd) <= 1e-5 * max(1e-3, abs(fd))
     print("\n| Group | Cases | Worst SWI | Worst JAX | Worst PyTorch | Tolerance |")
@@ -410,13 +444,15 @@ def main():
         print(f"update loop, {steps} Adam steps with projection, {b}: largest parameter difference from "
               f"sweep.py's hand-written step {v['max_abs_parameter_difference']:.1e}; "
               f"loss {v['loss_first']:.6f} -> {v['loss_last']:.6f}")
+    print("gradient with respect to the edge exponent, through the graph solve: "
+          + ", ".join(f"{k_} {v_:+.10e}" for k_, v_ in cg_grad.items()))
     print(f"shape check: broken spec refused: {shape_check['broken_spec_refused']}; {shape_check['message']}")
     if real:
         print("real data:", json.dumps(real))
     print("PASS" if ok else "FAIL")
     if a.out:
         json.dump(dict(passed=ok, ordering_from_declaration=order_ok, gradient=gradient, real=real,
-                       training=training, shape_check=shape_check,
+                       training=training, shape_check=shape_check, graph_solve_gradient=cg_grad,
                        worst={f"{g}: {w}": v for (g, w), v in worst.items()}, results=rows,
                        spec_hash=gen.SPEC_HASH), open(a.out, "w"), indent=1)
     sys.exit(0 if ok else 1)

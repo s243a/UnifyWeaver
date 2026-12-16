@@ -61,6 +61,9 @@ signature(rerank_default_lowered, [[item, folder]]).
 signature(hop_score_lowered,  [[item, folder]]).
 signature(solve_leaky_lowered, [[tree_edge], [folder], [item, folder]]).
 signature(hop_lowered,        [[item, folder], []]).
+signature(rerank_graph_cg,    [[item, folder]]).
+signature(graph_operator,     [[item, folder]]).
+signature(solve_leaky_cg,     [[edge], [folder], [item, folder]]).
 signature(mean_all,           [[item, folder]]).
 signature(sd_all,             [[item, folder]]).
 data_shape(item_count, [folder]).
@@ -306,6 +309,42 @@ rerank_graph(Q, Z) :-
     degree_graph(N),
     ew(S, G * V * N ** E),
     logit_of(S, Z).
+
+% --- The same solve with the operator written here ---------------------------
+% leaky_matvec(X, Cond, Leak, Y): Y = (L(Cond) + diag(Leak)) X, from the
+% edge list. Each edge carries Cond * (X[u] - X[v]) out of u and into v.
+leaky_matvec(X, Cond, Leak, Y) :-
+    gather(X, index(edge_u), Xu),
+    gather(X, index(edge_v), Xv),
+    ew(Flow, Cond * (Xu - Xv)),
+    segment_sum(Flow, index(edge_u), Out),
+    segment_sum(Flow, index(edge_v), In),
+    ew(Y, Leak * X + Out - In).
+
+% Its diagonal: the leak plus the conductances that meet at each folder.
+leaky_diagonal(Cond, Leak, D) :-
+    segment_sum(Cond, index(edge_u), A),
+    segment_sum(Cond, index(edge_v), B),
+    ew(D, Leak + A + B).
+
+% solve_cg/5 is generic: any symmetric positive-definite operator given
+% as a rule, with its diagonal as the preconditioner.
+solve_leaky_cg(Cond, Leak, Q, V) :-
+    leaky_diagonal(Cond, Leak, D),
+    solve_cg(leaky_matvec, [Cond, Leak], D, Q, V).
+
+rerank_graph_cg(Q, Z) :-
+    setting(prior_exponent, E),
+    conductance_graph(C), leak(uniform, G),
+    solve_leaky_cg(C, G, Q, V),
+    degree_graph(N),
+    ew(S, G * V * N ** E),
+    logit_of(S, Z).
+
+% The operator applied once, for checking it against the matrix.
+graph_operator(X, Y) :-
+    conductance_graph(C), leak(uniform, G),
+    leaky_matvec(X, C, G, Y).
 
 % --- The two kernels as sweeps over the tree's levels -------------------------
 % The same computations as kernel(solve_leaky(...)) and kernel(hop(...)),

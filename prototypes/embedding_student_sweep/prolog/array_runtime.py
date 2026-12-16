@@ -227,6 +227,18 @@ class Context:
                 state = state.index_copy(-1, children, new.expand(state.shape[:-1] + (len(children),)))
         return state
 
+    # ---- conjugate gradients over a lowered operator ----
+    def solve_cg(self, rule, args, diag, b, tol=1e-12, maxiter=5000):
+        """x with rule(K, x, *args) = b; the operator is symmetric positive definite and
+        diag is its diagonal. JAX: the library's solver, gradient by the implicit rule.
+        PyTorch: the loop below, gradient by backpropagation through it."""
+        op = lambda x: rule(self, x, *args)
+        if self.backend == "jax":
+            solve = lambda mv, rhs: self.jax.scipy.sparse.linalg.cg(
+                mv, rhs, tol=tol, atol=0.0, maxiter=maxiter, M=lambda x: x / diag)[0]
+            return self.jax.lax.custom_linear_solve(op, b, solve, symmetric=True)
+        return cg_torch(op, diag, b, tol, maxiter)
+
     # ---- named kernels ----
     def solve_leaky(self, cond, leak, q):
         cond = cond[self._edge_to_child_order]
@@ -326,3 +338,23 @@ def fit(ctx, module, inputs, steps, params=None):
                 params[n].copy_(new)
     ctx.p = params
     return params, losses
+
+
+def cg_torch(op, diag, b, tol=1e-12, maxiter=5000):
+    """Jacobi-preconditioned conjugate gradients for any symmetric positive-definite
+    operator `op` acting on the last axis."""
+    dot = lambda x, y: (x * y).sum(-1, keepdim=True)
+    x, r = b * 0.0, b
+    z = r / diag
+    p, rz = z, dot(r, z)
+    stop = tol * tol * dot(b, b)
+    for _ in range(maxiter):
+        if bool((dot(r, r) <= stop).all()):
+            break
+        ap = op(p)
+        alpha = rz / dot(p, ap)
+        x, r = x + alpha * p, r - alpha * ap
+        z = r / diag
+        rz, rz_old = dot(r, z), rz
+        p = z + (rz / rz_old) * p
+    return x

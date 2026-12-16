@@ -134,6 +134,12 @@ emit_goal(Rules, G, Env-I, S) :-
                           ), Data, Ps),
     atomic_list_concat(Ps, ', ', Txt),
     fresh(Out, Env-I, S, P), format('    ~w = K.~w(~w, [~w], ~w)~n', [P, Sweep, PS, Txt, Rule]).
+emit_goal(Rules, solve_cg(Rule, Args, Diag, B, Out), Env-I, S) :- !,
+    (   atom(Rule), member(H-_, Rules), rule_name(H, Rule) -> true ; existence_error(operator_rule, Rule) ),
+    maplist({Env}/[A, P]>>arg_py(A, Env, P), Args, Ps),
+    atomic_list_concat(Ps, ', ', Txt),
+    lookup(Diag, Env, PD), lookup(B, Env, PB),
+    fresh(Out, Env-I, S, P), format('    ~w = K.solve_cg(~w, [~w], ~w, ~w)~n', [P, Rule, Txt, PD, PB]).
 emit_goal(_, kernel(Call, Out), Env-I, S) :- !,
     Call =.. [Name | Args],
     must_be(oneof([solve_leaky, hop, solve_leaky_graph]), Name),
@@ -301,6 +307,13 @@ goal_shape(Cl, Rules, R, G, E, [Out-SS | E]) :-
     (   member(H-B, Rules), rule_name(H, Rule) -> true ; existence_error(sweep_rule, Rule) ),
     rule_shape(Cl, Rules, H, B, [SL | DataShapes], SR),
     (   catch(broadcast(SL, SR, SL), _, fail) -> true ; bad(R, G, step_result_does_not_fit(SR, SL)) ).
+goal_shape(Cl, Rules, R, G, E, [Out-SB | E]) :- G = solve_cg(Rule, Args, Diag, B, Out), !,
+    sh(B, E, SB), sh(Diag, E, SD),
+    maplist({E}/[A, Sa]>>( number(A) -> Sa = [] ; sh(A, E, Sa) ), Args, ArgShapes),
+    (   member(H-Bd, Rules), rule_name(H, Rule) -> true ; existence_error(operator_rule, Rule) ),
+    rule_shape(Cl, Rules, H, Bd, [SB | ArgShapes], SY),
+    (   SY == SB -> true ; bad(R, G, operator_result_must_match_its_input(SY, SB)) ),
+    (   catch(broadcast(SB, SD, SB), _, fail) -> true ; bad(R, G, diagonal_does_not_fit(SD, SB)) ).
 goal_shape(Cl, Rules, _, G, E, [Out-S | E]) :-          % a call to another rule
     rule_name(G, Name),
     member(H-B, Rules), rule_name(H, Name), functor(H, _, Ar), functor(G, _, Ar), !,
