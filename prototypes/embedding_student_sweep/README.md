@@ -4948,6 +4948,62 @@ The commands for the PC are unchanged (the three in the section
 above); at the commit that adds this section or later they print the
 curve first.
 
+## Training in reduced precision: plan, written before the code
+
+This section was committed before the code and before any result.
+
+**Why.** Everything so far trained in 64-bit and only scored in lower
+precision. Training is where memory matters most (activations are kept
+for the backward pass), and where half precision is riskiest (small
+gradients round to zero).
+
+**What is trained.** The KL + margin student with the key penalty, by
+the lowered `training_loss` and the backend's own Adam, exactly as the
+sweeps: keys and values start from the same spherical k-means
+centroids, `w_embed` 1, `mix` 0; batches of 256 training items in the
+same order; per-parameter learning rates and the projection from the
+spec. Fresh split, seed 1.
+
+| Variant | Master weights and optimizer | Student (matrix products, top-k, gather, activations) | Loss, softmaxes, key penalty |
+| --- | --- | --- | --- |
+| float64 | 64-bit | 64-bit | 64-bit |
+| float32 | 32-bit | 32-bit | 32-bit |
+| mixed fp16 | 32-bit | 16-bit: weights and inputs are narrowed for the forward pass, the logits widened afterwards | 32-bit |
+
+The mixed form uses dynamic loss scaling: the loss is multiplied by a
+scale before the backward pass and the gradients divided by it; a step
+whose gradients are not finite is skipped and the scale halved; after
+200 good steps in a row the scale doubles. Start 1,024.
+
+To split the loss at the logits, one rule is added to the spec,
+`training_loss_from_logits(Z, Q, Hops, Target, Loss)`, and
+`training_loss` is rewritten to call it, so the mixed form composes two
+lowered rules and writes no loss by hand.
+
+**Reported, per variant and backend.**
+
+- After training: the hit@k curve on test items (1, 5, 10, 20, 50,
+  120) and the list size for 90% reliable recall, scored in 64-bit
+  from the trained weights so that only training differs; with the
+  64-bit row beside it.
+- The loss every 10 steps; steps skipped by loss scaling and the
+  scale's path; any non-finite loss.
+- The dtypes actually used: of the master weights, the student's
+  logits and the loss.
+- On a GPU: peak memory per step, time per step, and with
+  `--largest-batch` the largest batch that trains two steps.
+
+**Here, on the CPU:** a short run to check the code, 130 steps (about two
+epochs: the 17,026 training items at batch 256 give 66 steps per epoch). It is not a trained model; the full run
+(100 epochs in the sweeps) belongs on the card.
+
+**What would count as fine, fixed in advance:** no non-finite loss, at
+most 1% of steps skipped, and after training every hit@k within the
+spread that the float32 run shows against float64 plus one item. If
+float32 itself drifts from float64 by more than a point at hit@10,
+that is reported as the finding and the mixed form is judged against
+float32.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
