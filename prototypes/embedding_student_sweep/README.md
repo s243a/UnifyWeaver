@@ -3112,6 +3112,80 @@ probability that none of the folders is right. The whole score vector
 of an item is injected in one solve and the result is ranked as it
 stands, with no normalizing per source folder.
 
+### Item shunts and a separate loss: results
+
+`split_leak.py`, fresh split, five seeds per student; numbers in
+`results_split_leak.json`.
+
+**The prediction in the plan held: the loss is chosen at 0 for every
+student.** Held-out hit@50, %, unit edges, at the best item scale (10)
+and one smaller:
+
+| Student | Item scale | Loss 0 | 0.1 | 0.3 | 1 | 3 | 10 | 30 |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| KL only | 10 | **87.48** | 87.43 | 87.37 | 87.09 | 86.58 | 85.22 | 83.38 |
+| KL only | 3 | 87.13 | 87.12 | 86.95 | 86.48 | 85.26 | 83.41 | 81.88 |
+| margin only | 10 | **92.28** | 92.27 | 92.25 | 91.95 | 91.53 | 90.63 | 89.33 |
+| margin only | 3 | 91.99 | 91.97 | 91.86 | 91.50 | 90.79 | 89.47 | 88.03 |
+| KL + margin | 10 | **92.28** | 92.24 | 92.17 | 91.93 | 91.38 | 90.29 | 88.67 |
+| KL + margin | 3 | 91.66 | 91.59 | 91.47 | 90.90 | 90.13 | 88.67 | 87.17 |
+
+- At every item scale from 1 up, adding loss lowers held-out hit@50,
+  steadily. Only at the weakest item scale (0.3) does a little loss
+  help, and that whole row is 4 to 5 points below the best.
+- So the chosen split *is* the single-scale item-count leak (item 10,
+  loss 0), with identical test numbers: 72.5 / 87.8 / 93.3 with a
+  reliable list of 81 (KL only), 83.3 / 92.4 / 95.3 and 36 (margin
+  only), 82.7 / 92.4 / 95.5 and 39 (KL + margin). The split does not
+  beat the single scale.
+- With the edge exponent also free, 0.6 is chosen for the two margin
+  students, still with loss 0: +0.5 [+0.2, +0.7] at hit@10 on margin
+  only, nothing elsewhere. That is the same setting the item-count
+  run found.
+- Against the default (uniform leak, then n^0.25) nothing changes
+  from the last run: ahead at hit@10 on KL only, 0.5 to 0.7 behind at
+  hit@50 and 120 on the margin students.
+- **The item part is not weak relative to the loss; it is the whole
+  of it.** The reason is the one given in the plan: the readout
+  `(1 + k)·v` carries the count at full strength, and loss moves the
+  model toward the arm that lost 13 points. As dot notes, the item
+  shunts also set how far current travels, so the extra knob varies
+  the unscored loss without making the two effects separate.
+
+**The lost fraction** (diagnostic only). The chosen setting loses
+nothing. On test items, for the best setting that has a loss and two
+larger ones for scale:
+
+| Student | Item, loss | Held-out hit@50 | Lost, mean | True folder in top 50 | Not in top 50 | 10th to 90th percentile |
+| --- | --- | --- | --- | --- | --- | --- |
+| KL only | 10, 0.1 | 87.43 | 1.37% | 1.37% | 1.39% | 1.27 to 1.46% |
+| KL only | 10, 3 | 86.58 | 27.9% | 27.8% | 28.1% | 26.3 to 29.2% |
+| KL only | 3, 3 | 85.26 | 53.1% | 53.0% | 53.3% | 50.9 to 55.1% |
+| margin only | 10, 0.1 | 92.27 | 1.41% | 1.41% | 1.41% | 1.33 to 1.47% |
+| margin only | 10, 3 | 91.53 | 28.3% | 28.3% | 28.5% | 27.0 to 29.5% |
+| margin only | 3, 3 | 90.79 | 53.7% | 53.6% | 53.8% | 52.0 to 55.2% |
+| KL + margin | 10, 0.1 | 92.24 | 1.38% | 1.38% | 1.39% | 1.28 to 1.47% |
+| KL + margin | 10, 3 | 91.38 | 27.9% | 27.9% | 28.1% | 26.4 to 29.4% |
+| KL + margin | 3, 3 | 90.13 | 53.1% | 53.1% | 53.3% | 51.0 to 55.2% |
+
+- The lost fraction is almost the same for every item: the 10th and
+  90th percentiles are within a tenth of each other in relative
+  terms. It is set by the two scales, not by the item.
+- It does not tell found items from missed ones. Items whose true
+  folder is outside the top 50 lose 0.0 to 0.3 points more than the
+  rest, on a base of 1 to 53 points.
+- So on this data it is not a usable "none of these folders" signal,
+  calibrated or otherwise. A loss that is the same at every folder
+  takes nearly the same share from every item. It could only carry
+  information if the loss differed between folders.
+
+**Where this leaves the structural picture.** Items as leaves gives a
+sound single-scale network. Giving each folder a second, unscored path
+to ground adds nothing here: it is not chosen, and its lost fraction
+is not informative. Separating range from landing needs the strength
+of the readout as its own number, which is what the default already
+has (a leak for the range and n^0.25 for the landing).
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"

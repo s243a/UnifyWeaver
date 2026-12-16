@@ -284,6 +284,16 @@ The count at full strength works in the leak but not in the readout
 (-13 points of hit@10 there), because the leak's scale damps it; the
 scale does the job the exponent does in the readout.
 
+A second, unscored path to ground at each folder (item shunts scored,
+a uniform loss not scored) was tried to let the range and the landing
+be set apart. Selection put the loss at 0 for every student, so the
+model fell back to the single scale, and the share of current lost was
+nearly the same for every item (it did not tell found items from
+missed ones). With the count in the readout at full strength, loss
+only moves the model toward the overshooting case. Range and landing
+are set apart by giving the readout its own strength, as in the
+default.
+
 The degree leak does not rebuild a penalty of 2 by another route: the
 effective per-hop slope of the best networks is -0.45 to -0.8, not -2.
 What it does is make busy folders better places for weight to land,
