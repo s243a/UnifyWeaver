@@ -3186,6 +3186,63 @@ is not informative. Separating range from landing needs the strength
 of the readout as its own number, which is what the default already
 has (a leak for the range and n^0.25 for the landing).
 
+## Voltage against collected current, network frozen: plan, written before the run
+
+This section was committed before the run. The results go below it.
+
+**Why (dot's point).** For a fixed network and input there is one
+solution. The voltages are the ones that minimize the resistor energy
+minus the work supplied by the injected currents. Two readouts can be
+taken from it: the voltage `V_f`, or the current collected at the
+folder, `g_f · V_f`. With unequal shunts these can order folders
+differently, so they are two rankings, not two descriptions of one.
+Every network so far was scored by collected current only. What the
+circuit solves and what the ranking experiment rewards should be
+looked at apart.
+
+**Step 1: freeze the network, score both readouts.** For each student
+(fresh split, five seeds), with the settings already chosen:
+
+| Network | Shunts |
+| --- | --- |
+| uniform leak | equal, so the two readouts must give the same ranking: a check |
+| degree leak | ∝ n^γ |
+| item-count leak, single scale | ∝ 1 + k |
+
+The chosen split leak has no loss and is the item-count leak, so it
+is not a separate row. To show a network with an unscored loss, one
+fixed split (item scale 10, loss 3) is added, labelled as not chosen;
+its current readout uses the item shunt only.
+
+Reported: test hit@10, 50 and 120 and the reliable 90% list for each
+readout, paired voltage-minus-current differences, and how often the
+two readouts disagree on the top 10 (the share of items whose top-10
+sets differ, and the mean number of folders they share).
+
+**Step 2: tune the network for each readout separately.** Same
+selection as before (held-out hit@50), once per readout:
+
+- degree-leak family: α in 0, 0.6, 2; γ in -1, -0.5, 0, 0.5, 1; mean
+  leak in 0.3, 1, 3, 10, 30;
+- item-count family: α in 0, 0.6, 1.3, 2 and the same five scales.
+
+γ now runs negative as well, because for a voltage readout the pull
+toward busy folders would have to come from a *smaller* leak there.
+Reported: the chosen settings per readout and the same test measures,
+set beside step 1 to show how much retuning makes up for the readout.
+
+**Stated in advance.**
+
+- Uniform leak: identical rankings, top-10 sets never differ. If they
+  do, something is wrong.
+- Voltage divides the collected current by the shunt, so on the
+  frozen degree and item-count networks it removes the pull toward
+  busy folders that those shunts gave. It should lose most of their
+  gain over the uniform leak.
+- After retuning, the voltage readout can get the pull back only by
+  inverting the shunts (γ < 0), which also changes the routes the
+  other way. Whether that works is the open question.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
