@@ -4398,6 +4398,43 @@ Whether the lowered solve is also faster on a GPU is worth reading
 off that run. Both forms do three scatters per level in total; the
 lowered one does the diagonal's on a single vector and not per item.
 
+## Conjugate gradients over a lowered operator: plan, written before the code
+
+This section was committed before any of the code it describes.
+
+**What changes.** Today `kernel(solve_leaky_graph(...))` hides two
+things in Python: the matrix-vector product of the leaky system and the
+conjugate-gradient loop. The product is gather and segment sum over
+the edge relation, which the spec can already say. So:
+
+1. The product becomes a spec rule, `leaky_matvec(X, Cond, Leak, Y)`,
+   and the preconditioner's diagonal another, `leaky_diagonal`.
+2. A generic goal names the solver and takes the rule:
+
+       solve_cg(Rule, Args, Diagonal, B, X)
+
+   X with `Rule(X, Args...) = B`, for a symmetric positive-definite
+   operator, preconditioned by `Diagonal`. Nothing in it is about
+   graphs.
+3. The backend templates shrink to the loop alone: JAX passes the
+   lowered rule to `jax.scipy.sparse.linalg.cg` (gradient by the
+   implicit rule, as before); the PyTorch loop takes the rule as its
+   operator and loses its own copy of the product. The SWI reference
+   gets the same loop over lists, so the lowered operator is run there
+   too.
+
+**Checks.** `rerank_graph_cg`, the re-ranker on a graph with extra
+edges written this way, against the sparse factorization (1e-8 for all
+three, since all three now iterate), against the existing
+`solve_leaky_graph` kernel, and its gradients between JAX and PyTorch
+and against the existing kernel. The product rule alone is also checked
+against the sparse matrix (1e-9). The shape checker must accept the
+rule and refuse a product whose result does not match its input.
+
+**Not changed.** The loop is still a template per backend: its length
+depends on the numbers, so it is not a declared sweep. The existing
+kernel stays for the earlier checks.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
