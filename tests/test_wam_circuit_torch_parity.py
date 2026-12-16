@@ -11,8 +11,12 @@ call/execute argument-conflict fuzz shapes) through:
 
 and requires every final state and every step of every trace to equal the
 Prolog ``expected`` data **and** the NumPy backend's result exactly. When
-JAX is installed, the same fixtures are also compared against
-``JaxBackend``. The exact-mode regressions (±2^24, Case A/B, ``eq_round``,
+JAX is installed, every M1 final state is also compared with
+``JaxBackend`` directly. For the M2a and M2b/M2c step traces the JAX
+comparison is transitive by default: ``test_wam_circuit_jax_parity.py``
+checks JAX against the same ``expected`` traces, and JAX eager is slow
+(minutes per fixture set). Set ``WAM_CIRCUIT_TORCH_VS_JAX_STEPS=1`` to
+also compare every step with JAX directly. The exact-mode regressions (±2^24, Case A/B, ``eq_round``,
 ``param``, ``slot_assign`` bounds, empty tables) run on both PyTorch paths,
 and the whole-circuit path must raise the same message as NumPy.
 
@@ -53,6 +57,7 @@ except ImportError:
 from wam_circuit_fixture_cache import load_fixtures  # noqa: E402
 
 DEVICE = os.environ.get("WAM_CIRCUIT_TORCH_DEVICE", "cpu")
+JAX_STEPS = os.environ.get("WAM_CIRCUIT_TORCH_VS_JAX_STEPS") == "1"
 
 if HAVE_TORCH:
     from wam_circuit_py.backend import FP32_EXACT_INT_MAX
@@ -214,7 +219,7 @@ class TestWamCircuitTorchParity(unittest.TestCase):
                 ),
                 "whole": evaluate_steps_torch(case, device=DEVICE),
             }
-            if self.jax_backend is not None:
+            if self.jax_backend is not None and JAX_STEPS:
                 j_trace, j_final = evaluate_steps(case, backend=self.jax_backend)
                 jax_ref = (
                     [s.snapshot(self.jax_backend) for s in j_trace],
@@ -522,6 +527,7 @@ if __name__ == "__main__":
         sys.exit(0)
     suite = unittest.defaultTestLoader.loadTestsFromTestCase(TestWamCircuitTorchParity)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
-    print(f"TORCH_PARITY_COUNTS device={DEVICE} jax={HAVE_JAX} "
+    print(f"TORCH_PARITY_COUNTS device={DEVICE} jax_m1={HAVE_JAX} "
+          f"jax_steps={HAVE_JAX and JAX_STEPS} "
           + " ".join(f"{k}={v}" for k, v in sorted(TestWamCircuitTorchParity.counts.items())))
     sys.exit(0 if result.wasSuccessful() else 1)
