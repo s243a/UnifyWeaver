@@ -4193,7 +4193,7 @@ were done.
 | Conjugate gradients in the table | yes | `kernel(solve_leaky_graph(Cond, Leak, Q, index(U), index(V)), X)` over a declared edge axis: JAX (implicit gradient), a new PyTorch version (gradient by backpropagation through the iterations), SWI by dense elimination |
 | Static shape checks | yes | `signature/2` and `data_shape/2`; the generator infers every shape and refuses a spec that does not fit |
 
-The spec now has 31 rules and 17 array goals.
+The spec now has 30 rules and 17 array goals.
 
 **Parity** (`check_arrays.py`), largest absolute difference from the
 reference:
