@@ -197,7 +197,7 @@ expr(E, Env, Py) :- var(E), !, lookup(E, Env, Py).
 expr(E, _, Py) :- number(E), !, F is float(E), format(atom(Py), '~w', [F]).
 expr(col(E), Env, Py) :- !, expr(E, Env, P), format(atom(Py), 'K.col(~w)', [P]).
 expr(-A, Env, Py) :- !, expr(A, Env, P), format(atom(Py), '(-~w)', [P]).
-expr(E, Env, Py) :- E =.. [F, A], memberchk(F, [exp, log, sqrt]), !,
+expr(E, Env, Py) :- E =.. [F, A], memberchk(F, [exp, log, sqrt, positive]), !,
     expr(A, Env, P), format(atom(Py), 'K.~w(~w)', [F, P]).
 expr(E, Env, Py) :- E =.. [F, A, B], memberchk(F-Fn, [max-maximum, min-minimum]), !,
     expr(A, Env, PA), expr(B, Env, PB), format(atom(Py), 'K.~w(~w, ~w)', [Fn, PA, PB]).

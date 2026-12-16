@@ -200,7 +200,7 @@ ev(X, X) :- number(X), !.
 ev(X, X) :- is_list(X), !.
 ev(col(E), col(V)) :- !, ev(E, V).
 ev(-A, V) :- !, ev(A, VA), un(neg, VA, V).
-ev(E, V) :- E =.. [F, A], memberchk(F, [exp, log, sqrt]), !, ev(A, VA), un(F, VA, V).
+ev(E, V) :- E =.. [F, A], memberchk(F, [exp, log, sqrt, positive]), !, ev(A, VA), un(F, VA, V).
 ev(E, V) :- E =.. [F, A, B], memberchk(F, [+, -, *, /, **, max, min]), !,
     ev(A, VA), ev(B, VB), bin(F, VA, VB, V).
 ev(E, _) :- domain_error(elementwise_expression, E).
@@ -213,6 +213,7 @@ un1(neg, X, Y) :- Y is -X.
 un1(exp, X, Y) :- Y is exp(X).
 un1(log, X, Y) :- Y is log(X).
 un1(sqrt, X, Y) :- Y is sqrt(X).
+un1(positive, X, Y) :- ( X > 0 -> Y = 1.0 ; Y = 0.0 ).     % a 0/1 mask; no gradient
 
 bin(F, A, B, C) :- number(A), number(B), !, bin1(F, A, B, C).
 bin(F, col(A), col(B), col(C)) :- !, bin(F, A, B, C).

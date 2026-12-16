@@ -4574,6 +4574,8 @@ spec: `cg_start`, `cg_step` (11 goals), `cg_residual`,
 the result solves `leaky_matvec` so that the gradient is one more
 solve. `iterate` is `jax.lax.while_loop` on JAX and a plain loop in
 PyTorch and SWI. The spec now has 50 rules and 24 array goals.
+(`cg_step` was changed later; see "Conjugate gradients on a batch with
+zero rows".)
 
 **Checks** (`check_arrays.py`, graph with 7 extra edges), largest
 difference from the sparse factorization:
@@ -5191,6 +5193,70 @@ On the PC:
 
 ```
 python prolog/measure_training_memory.py --data fixture.npz --torch-device cuda --out results_prolog_training_memory_gpu.json
+```
+
+## Conjugate gradients on a batch with zero rows: fault and fix
+
+Found by dot in review. The loop works on a batch, one right-hand side
+per row, and rows finish at different steps. A row whose right-hand
+side is all zeros is finished before the first step, and its P · AP
+and R · Z are 0, so the step divided 0 by 0.
+
+**Reproduced on this code before the fix** (`prolog/check_cg_zero_rows.py`,
+300 folders with extra edges, a batch of five: an ordinary row, a
+one-hot row, a row scaled by 1e-30, and two zero rows):
+
+| Route | JAX | PyTorch |
+| --- | --- | --- |
+| Loop written in the spec (`solve_leaky_iterated`, `solve_leaky_declared`) | stopped after the first step; the other rows 96% wrong, zero rows NaN | ran all 5,000 steps; NaN |
+| Generic goal (`solve_cg`) | correct (the library's solver) | NaN |
+| Graph kernel | correct (the library's solver) | NaN |
+
+So the fault was in three places, not one: the loop in the spec, and
+the two hand-written PyTorch loops (`cg_torch`, `solve_cg_torch`). The
+JAX routes that call `jax.scipy.sparse.linalg.cg` were never affected.
+All gradients through the faulty routes were NaN.
+
+**The fix.**
+
+- One new elementwise operation, `positive(X)`: 1 where X > 0, else 0
+  (also for NaN). It is a mask and carries no gradient.
+- `cg_step` takes the right-hand side and the tolerance, and works out
+  per item whether it is still live: residual above the tolerance, and
+  P · AP and R · Z positive. Each denominator is replaced by 1 where
+  the item is not live *before* the division, and a finished item's
+  whole state (estimate, residual, direction, R · Z) is carried over
+  unchanged. The per-item test is a rule of its own, `cg_excess`,
+  shared with the stopping rule.
+- The two PyTorch loops got the same change with `torch.where`.
+- `iterate` in PyTorch now tests "not > 0", as JAX does, so a NaN from
+  a stopping rule ends the loop on both backends instead of one.
+
+**After the fix:** all nine forward cases pass (SWI reference, and four
+routes on each backend): no NaN, zero rows exactly zero, worst error on
+the other rows 7e-13 against a dense solve. The PyTorch spec loop takes
+88 steps instead of 5,000. Gradients with respect to the conductances
+and the leak, with a loss that also gives the adjoint solve a zero
+row, agree with a dense solve's gradient to 2e-12 (implicit routes)
+and 2e-11 (PyTorch through the loop). Results in
+`results_prolog_cg_zero_rows.json`. `check_arrays.py` still passes.
+
+**One side effect.** A row used to keep iterating until the slowest
+row finished, and so ended more accurate than asked. Now it stops at
+its tolerance. In `check_arrays.py` the graph solves' distance from
+the reference went from 2.4e-10 to 6.7e-10 (limit 1e-8), and the
+gradients through the different routes agree to nine digits instead
+of ten.
+
+**Not done.** JAX cannot take a reverse-mode gradient through
+`solve_leaky_iterated` directly (a `while_loop`); that was so before
+and is why `solve_leaky_declared` exists. A row that breaks down
+(P · AP not positive while the residual is still large) is frozen
+with its residual above the tolerance, and nothing reports it. Not run
+on a GPU:
+
+```
+python prolog/check_cg_zero_rows.py --torch-device cuda --out results_prolog_cg_zero_rows_gpu.json
 ```
 
 ## What was run

@@ -107,11 +107,11 @@
  "graph_solve_gradient": {
   "jax_lowered_operator": 14.436471220201998,
   "jax_existing_kernel": 14.436471220201994,
-  "torch_lowered_operator": 14.436471220398566,
-  "torch_through_the_loop": 14.43647122058088,
-  "jax_loop_in_the_spec": 14.43647122039857,
-  "torch_loop_in_the_spec": 14.436471220398566,
-  "torch_existing_kernel": 14.436471220580886
+  "torch_lowered_operator": 14.436471221595745,
+  "torch_through_the_loop": 14.436471214761495,
+  "jax_loop_in_the_spec": 14.436471221595774,
+  "torch_loop_in_the_spec": 14.436471221595745,
+  "torch_existing_kernel": 14.436471214761498
  },
  "worst": {
   "student: swi": 7.105427357601002e-15,
@@ -135,9 +135,9 @@
   "standardization: swi": 2.4424906541753444e-15,
   "standardization: jax": 1.7763568394002505e-15,
   "standardization: torch": 1.7763568394002505e-15,
-  "graph with extra edges: swi": 2.389537456792823e-10,
-  "graph with extra edges: jax": 2.397140264065456e-10,
-  "graph with extra edges: torch": 2.389590747498005e-10,
+  "graph with extra edges: swi": 6.677112196484813e-10,
+  "graph with extra edges: jax": 6.677147723621601e-10,
+  "graph with extra edges: torch": 6.677147723621601e-10,
   "the lowered operator against the sparse matrix: swi": 2.220446049250313e-16,
   "the lowered operator against the sparse matrix: jax": 5.551115123125783e-17,
   "the lowered operator against the sparse matrix: torch": 5.551115123125783e-17,
@@ -341,7 +341,7 @@
    "tolerance": 1e-08,
    "swi": 7.105427357601002e-15,
    "jax": 2.397140264065456e-10,
-   "torch": 2.389590747498005e-10,
+   "torch": 6.677147723621601e-10,
    "passed": true
   },
   {
@@ -350,16 +350,16 @@
    "tolerance": 1e-08,
    "swi": 7.033484905605292e-11,
    "jax": 2.397140264065456e-10,
-   "torch": 2.389572983929611e-10,
+   "torch": 6.677147723621601e-10,
    "passed": true
   },
   {
    "group": "graph with extra edges",
    "case": "rerank_graph_iterated(p)",
    "tolerance": 1e-08,
-   "swi": 2.389537456792823e-10,
-   "jax": 2.389572983929611e-10,
-   "torch": 2.389572983929611e-10,
+   "swi": 6.677112196484813e-10,
+   "jax": 6.677147723621601e-10,
+   "torch": 6.677147723621601e-10,
    "passed": true
   },
   {
@@ -411,5 +411,5 @@
    "passed": true
   }
  ],
- "spec_hash": "4e419d34f4c1526b7dcbf42b712311a8d6e44582a8de75a9c896e63b2b98cf7d"
+ "spec_hash": "a76fa772bbe77d6d3e908b9c16ecd2de683f3a6a5a644546f0fc73fe95f8df3d"
 }

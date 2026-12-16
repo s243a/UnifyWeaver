@@ -121,6 +121,13 @@ class Context:
     def sqrt(self, x):
         return self.xp.sqrt(x) if self.backend == "jax" else self.torch.sqrt(self._t(x))
 
+    def positive(self, x):
+        """1.0 where x > 0, else 0.0 (also for NaN). A mask: it carries no gradient."""
+        if self.backend == "jax":
+            return self.jax.lax.stop_gradient((x > 0).astype(x.dtype))
+        x = self._t(x)
+        return (x > 0).to(x.dtype)
+
     def _t(self, x):
         return x if isinstance(x, self.torch.Tensor) else self.torch.tensor(float(x), dtype=getattr(
             self.torch, self.dtype), device=self.device)
@@ -246,13 +253,14 @@ class Context:
 
     # ---- a declared loop, and a declared linear solve ----
     def iterate(self, step, state, args, stop, stop_args, max_steps):
-        """state := step(K, state, *args) until stop(K, state, *stop_args) <= 0, at most max_steps times."""
+        """state := step(K, state, *args) while stop(K, state, *stop_args) > 0, at most max_steps times.
+        Both backends test "> 0", so a NaN from the stop rule ends the loop in both."""
         if self.backend == "jax":
             cond = lambda c: (c[0] < max_steps) & (stop(self, c[1], *stop_args) > 0)
             body = lambda c: (c[0] + 1, step(self, c[1], *args))
             return self.jax.lax.while_loop(cond, body, (0, state))[1]
         for _ in range(max_steps):
-            if float(stop(self, state, *stop_args)) <= 0:
+            if not float(self.torch.as_tensor(stop(self, state, *stop_args)).detach()) > 0:
                 break
             state = step(self, state, *args)
         return state
@@ -312,17 +320,22 @@ def solve_cg_torch(u, v, cond, leak, q, tol=1e-12, maxiter=5000):
     p = z
     rz = (r * z).sum(-1, keepdim=True)
     b_norm = q.norm(dim=-1, keepdim=True)
+    one = torch.ones_like(rz)
     for _ in range(maxiter):
-        if bool((r.norm(dim=-1, keepdim=True) <= tol * b_norm).all()):
+        live = r.norm(dim=-1, keepdim=True) > tol * b_norm       # finished rows, zero rows included, are left alone
+        if not bool(live.any()):
             break
         ap = matvec(p)
-        alpha = rz / (p * ap).sum(-1, keepdim=True)
+        pap = (p * ap).sum(-1, keepdim=True)
+        live = live & (pap > 0) & (rz > 0)
+        alpha = torch.where(live, rz, 0 * one) / torch.where(live, pap, one)     # guarded before dividing
         x = x + alpha * p
         r = r - alpha * ap
         z = r / diag
         rz_new = (r * z).sum(-1, keepdim=True)
-        p = z + (rz_new / rz) * p
-        rz = rz_new
+        beta = torch.where(live, rz_new, 0 * one) / torch.where(live, rz, one)
+        p = torch.where(live, z + beta * p, p)
+        rz = torch.where(live, rz_new, rz)
     return x
 
 
@@ -373,20 +386,27 @@ def fit(ctx, module, inputs, steps, params=None):
 def cg_torch(op, diag, b, tol=1e-12, maxiter=5000):
     """Jacobi-preconditioned conjugate gradients for any symmetric positive-definite
     operator `op` acting on the last axis."""
+    import torch
     dot = lambda x, y: (x * y).sum(-1, keepdim=True)
     x, r = b * 0.0, b
     z = r / diag
     p, rz = z, dot(r, z)
     stop = tol * tol * dot(b, b)
+    one = torch.ones_like(rz)
     for _ in range(maxiter):
-        if bool((dot(r, r) <= stop).all()):
+        live = dot(r, r) > stop                      # a finished row (a zero right-hand side is one) is left alone
+        if not bool(live.any()):
             break
         ap = op(p)
-        alpha = rz / dot(p, ap)
+        pap = dot(p, ap)
+        live = live & (pap > 0) & (rz > 0)
+        alpha = torch.where(live, rz, 0 * one) / torch.where(live, pap, one)     # guarded before dividing
         x, r = x + alpha * p, r - alpha * ap
         z = r / diag
-        rz, rz_old = dot(r, z), rz
-        p = z + (rz / rz_old) * p
+        rz_new = dot(r, z)
+        beta = torch.where(live, rz_new, 0 * one) / torch.where(live, rz, one)
+        p = torch.where(live, z + beta * p, p)
+        rz = torch.where(live, rz_new, rz)
     return x
 
 

@@ -363,31 +363,46 @@ cg_start(B, Diag, S) :-
     ew(RZv, B * Z), reduce(sum, RZv, RZ),
     pack([X, B, Z, RZ], S).
 
-cg_step(S, Cond, Leak, Diag, S1) :-
+%
+% Items finish at different steps, and an item whose right-hand side is
+% all zeros is finished before the first. A finished item must be left
+% alone: its P . AP and R . Z are 0, so the plain step would divide 0 by
+% 0. Live is 1 for an item still above the tolerance (with positive
+% denominators) and 0 otherwise. Each denominator is replaced by 1 where
+% Live is 0 *before* the division, and a finished item's whole state is
+% carried over unchanged.
+cg_step(S, Cond, Leak, Diag, B, Tol, S1) :-
     unpack(S, [X, R, P, RZ]),
     leaky_matvec(P, Cond, Leak, AP),
     ew(PAPv, P * AP), reduce(sum, PAPv, PAP),
-    ew(Alpha, RZ / PAP),
+    cg_excess(R, B, Tol, Excess),
+    ew(Live, positive(Excess) * positive(PAP) * positive(RZ)),
+    ew(Alpha, Live * RZ / (Live * PAP + (1.0 - Live))),
     ew(X1, X + col(Alpha) * P),
     ew(R1, R - col(Alpha) * AP),
     ew(Z, R1 / Diag),
-    ew(RZ1v, R1 * Z), reduce(sum, RZ1v, RZ1),
-    ew(Beta, RZ1 / RZ),
-    ew(P1, Z + col(Beta) * P),
+    ew(RZ1v, R1 * Z), reduce(sum, RZ1v, RZnew),
+    ew(Beta, Live * RZnew / (Live * RZ + (1.0 - Live))),
+    ew(P1, col(Live) * (Z + col(Beta) * P) + col(1.0 - Live) * P),
+    ew(RZ1, Live * RZnew + (1.0 - Live) * RZ),
     pack([X1, R1, P1, RZ1], S1).
+
+% Per item: positive while the residual is above Tol times the right-hand side.
+cg_excess(R, B, Tol, Excess) :-
+    ew(RRv, R * R), reduce(sum, RRv, RR),
+    ew(BBv, B * B), reduce(sum, BBv, BB),
+    ew(Excess, RR - Tol * Tol * BB).
 
 % At most 0 once every item's residual is below Tol times its right-hand side.
 cg_residual(S, B, Tol, Excess) :-
     unpack(S, [_, R, _, _]),
-    ew(RRv, R * R), reduce(sum, RRv, RR),
-    ew(BBv, B * B), reduce(sum, BBv, BB),
-    ew(E, RR - Tol * Tol * BB),
+    cg_excess(R, B, Tol, E),
     reduce(max, E, Excess).
 
 solve_leaky_iterated(Cond, Leak, Q, V) :-
     leaky_diagonal(Cond, Leak, D),
     cg_start(Q, D, S0),
-    iterate(cg_step, S0, [Cond, Leak, D], until(cg_residual, [Q, 1.0e-12]), 5000, S),
+    iterate(cg_step, S0, [Cond, Leak, D, Q, 1.0e-12], until(cg_residual, [Q, 1.0e-12]), 5000, S),
     unpack(S, [V, _, _, _]).
 
 % Declared as the solve of leaky_matvec, so the gradient is one more
