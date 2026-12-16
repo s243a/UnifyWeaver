@@ -2200,6 +2200,64 @@ above about 2 was not measured.
 not per-hop factors, and the last table was chosen after seeing the
 first.
 
+## Is 2 special, and does a folder prior replace the penalty: plan, written before the runs
+
+This section was committed before the runs. The results go below it.
+
+The lead from the last check: the degree penalty protects busy
+folders, which are the true folder far more often than their weight
+says. If so, (1) recall should stop improving once the exponent is
+large enough to close the edges at hubs, and (2) a model that can
+favour busy folders directly should need less penalty.
+
+Students and splits: the three fresh-split students
+(`--split-seed 1`, five seeds), as for the combined softmax, so the
+numbers line up with it.
+
+**Test 1: the exponent fixed at several values.** The leaky re-ranker
+`score = g·v` on the tree with
+
+    c ∝ ((n1² + n2²)/E[n²])^(-α/2) · (0.1 + s)^β
+
+for α in 0, 1, 1.5, 2, 2.5, 3, 4. For each α the leak (0.3, 1, 3, 10,
+30, 100) and β (0 or 1) are chosen by held-out hit@50, as in the
+edge-weight family. Reported per α and student: held-out and test
+hit@10, 50 and 120. Flat above about 2 supports the lead; a peak at 2
+with a fall on both sides would say 2 is special after all.
+
+**Test 2: a per-folder prior.** In the softmax model (logits linear in
+standardized features, cross-entropy to the parent folders, L2 0.01),
+the features are the log of the student's score, the log of the leaky
+score at exponent α, and optionally a prior:
+
+    prior(f) = log(1 + number of student-training items filed at f)
+
+It is counted on the student's training items only, so it uses no
+held-out or test labels. Two arms, each over α in the same seven
+values with β = 0 and leak in 1, 3, 10:
+
+- student + laplace(α)
+- student + laplace(α) + prior
+
+Weights are fitted on the first half of the held-out items; the second
+half gives hit@50 for every (α, leak). **Selection rule:** highest
+second-half hit@50 per arm; ties to the smaller α, then the larger
+leak. Then refit on all held-out items and score test once. The
+question is whether the best α is lower in the arm with the prior, and
+whether the second-half curve against α is flatter there.
+
+**Against the current best.** One more model, with nothing searched:
+the combined softmax (student + hop + laplace, at the setting it chose
+before) with the prior added. It and the two arms' chosen models are
+compared on test with the combined softmax, paired, at hit@10, 50 and
+120.
+
+**Stated in advance.** The student's own scores already rise with
+degree (slope +0.3 against +0.9 for the truth), so a prior has room to
+help by itself, whatever it does to the exponent. A gain from the
+prior is therefore not, alone, evidence for the lead; the shift in the
+best α is.
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"
