@@ -269,6 +269,19 @@ def main():
                   open(a.out, "w"), indent=1)
 
 
+def random_scores(torch, b, n, stored, dev):
+    """[b, n] made-up scores, each row summing to 1, held in `stored`.
+
+    The row total is about n / 2, which float16 cannot hold past 131,000 folders
+    (its largest number is 65,504), so each row is normalized in 32-bit first. One
+    row at a time, so the 32-bit copy does not count towards the measured peak."""
+    q = torch.empty((b, n), dtype=stored, device=dev)
+    for i in range(b):
+        row = torch.rand(n, dtype=torch.float32, device=dev)
+        q[i] = row / row.sum()
+    return q
+
+
 def scale(a):
     """Memory at scale, PyTorch: the default re-ranker per variant over folders x batch."""
     import torch
@@ -318,8 +331,12 @@ def scale(a):
                         if dev == "cuda":
                             torch.cuda.empty_cache()
                             torch.cuda.reset_peak_memory_stats()
-                        q = torch.rand((b, n), dtype=getattr(torch, stored), device=dev)
-                        q = q / q.sum(-1, keepdim=True, dtype=torch.float32).to(q.dtype)
+                        q = random_scores(torch, b, n, getattr(torch, stored), dev)
+                        # each item's scores must still sum to 1 after storing, or the output means nothing
+                        off = max(abs(float(r.sum(dtype=torch.float32)) - 1.0) for r in q)
+                        row["input_row_sum_off_by"] = off
+                        if not off < 0.05:
+                            raise ValueError(f"made-up scores do not sum to 1 (off by {off:.2g})")
                         t = time.perf_counter()
                         out = getattr(gen, rule)(ctx, q.to(getattr(torch, computed)))
                         kept = out.to(getattr(torch, stored))            # what would be stored
