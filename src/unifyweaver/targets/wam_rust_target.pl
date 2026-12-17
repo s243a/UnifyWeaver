@@ -23,6 +23,7 @@
     detect_kernels/2,                    % +Predicates, -DetectedKernels
     generate_setup_foreign_predicates_rust/2, % +DetectedKernels, -RustCode
     escape_rust_string/2,
+    wam_line_to_rust_instr/4,            % +Parts, +PI, +Options, -RustExpr (R5: lowered cell twins)
     resolve_lmdb_crate/2,                % +Spec, -Crate  (lmdb_zero|heed|auto -> concrete)
     rust_fact_table_classify/3,          % +Module:Pred/Arity, +Options, -fact_info(Arity,Rows)
     emit_fact_table_rust/4               % +Pred/Arity, +fact_info, +Options, -RustCode
@@ -1651,6 +1652,19 @@ compile_wam_helpers_to_rust(_Options, RustCode) :-
 compile_run_loop_to_rust(Code) :-
     Code = '    /// Main execution loop. Runs until halt (pc=0), failure, or step limit.
     pub fn run(&mut self) -> bool {
+        // R2b: with UW_WAM_CELLS set, a top-level run (a fresh query: no
+        // frame, choice point or trail entry yet) executes on the heap-cell
+        // machine (state::cell_wam); nested runs, lowered code and the runs
+        // of the cell machine\'s bridge coprocessor stay here. Off by default.
+        // R3: after `backtrack()` resumed a delegated run\'s choice point,
+        // this run continues on the cell machine.
+        if self.cells_run.resume_pending() {
+            return cell_wam::resume_delegated(self);
+        }
+        if self.stack.is_empty() && self.choice_points.is_empty() && self.trail.is_empty()
+            && cell_wam::delegate_top_level() {
+            return cell_wam::run_on_cells(self);
+        }
         // D122: borrow each instruction from an O(1) Arc snapshot of the
         // program instead of `self.fetch().cloned()`, which deep-cloned the
         // Instruction (its String names and Values) on every step only to
@@ -1689,6 +1703,11 @@ compile_run_loop_to_rust(Code) :-
 compile_backtrack_to_rust(Code0) :-
     Code0 = '    /// Restore state from the top choice point without popping it.
     pub fn backtrack(&mut self) -> bool {
+        // R3: a delegated top-level run keeps its choice points on the cell
+        // machine; resume them there.
+        if self.cells_run.active() && self.choice_points.is_empty() {
+            return cell_wam::backtrack_delegated(self);
+        }
         self.backtrack_count += 1;
         // Never pop a choice point at or below the current backtracking floor:
         // those belong to a caller of a first-solution meta-call and must not
@@ -3254,7 +3273,8 @@ compile_execute_term_builtin_to_rust(Code) :-
     /// findall/3 answer copy: rebuilds a resolved term with fresh
     /// variables, mapping repeats within the answer to the same new
     /// variable. Names ("_FA<n>", a prefix no other allocator uses)
-    /// come from a process-wide counter that
+    /// come from a process-wide counter (`crate::cell::FINDALL_VAR_SEQ`,
+    /// shared with the cell machine''s EndAggregate) that
     /// backtracking and clause snapshots never rewind (var_counter is
     /// rewound), so a stored answer can never share a name with a
     /// variable created later. Storing the live term used to let two
@@ -3263,14 +3283,12 @@ compile_execute_term_builtin_to_rust(Code) :-
         var_map: &mut std::collections::HashMap<String, String>,
         v: &Value,
     ) -> Value {
-        static FINDALL_VAR_SEQ: std::sync::atomic::AtomicUsize =
-            std::sync::atomic::AtomicUsize::new(0);
         match v {
             Value::Unbound(name) => {
                 if let Some(new_name) = var_map.get(name.as_str()) {
                     Value::Unbound(new_name.clone().into())
                 } else {
-                    let n = FINDALL_VAR_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let n = crate::cell::FINDALL_VAR_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
                     // "_FA" is reserved for findall answers: functor/3
                     // already names its fresh arguments "_F<n>" from
                     // var_counter, and equal names are the same variable.
@@ -6657,7 +6675,7 @@ compile_execute_ext_builtin_to_rust(Code) :-
                 }
                 let result = match op {
                     "sum_list/2" | "sumlist/2" => {
-                        if all_int { Value::Integer(ints.iter().sum()) }
+                        if all_int { Value::Integer(ints.iter().fold(0i64, |a, b| a.wrapping_add(*b))) }
                         else { Value::Float(nums.iter().sum()) }
                     }
                     "max_list/2" => {
@@ -7864,17 +7882,17 @@ left conjunct; conjunction reported as failed (first-solution meta-call)");
                         if self.call_goal_once(&cond) {
                             return self.call_goal_value(&then);
                         }
-                        // D147: a ball from the condition propagates; it is
-                        // not a failed condition.
-                        if self.thrown_ball.is_some() { return false; }
                         self.unwind_trail_to(mark);
+                        // A ball thrown by the condition propagates; the
+                        // else branch must not run (D147).
+                        if self.thrown_ball.is_some() { return false; }
                         return self.call_goal_value(&els);
                     }
                 }
                 let mark = self.trail.len();
                 if self.call_goal_value(&a) { return true; }
-                if self.thrown_ball.is_some() { return false; }
                 self.unwind_trail_to(mark);
+                if self.thrown_ball.is_some() { return false; }
                 let b = self.deref_heap(&self.deref_var(&args[1]));
                 self.call_goal_value(&b)
             }
@@ -8062,8 +8080,13 @@ compile_unknown_procedure_to_rust(Code) :-
     /// D147: the predicate whose WAM code holds `pc` (the entry label with
     /// the largest pc not above it), as "name/arity".
     fn predicate_at_pc(&self, pc: usize) -> Option<String> {
+        Self::predicate_at_pc_in(&self.labels, pc)
+    }
+
+    /// `predicate_at_pc` over a label table (the cell machine keeps its own).
+    fn predicate_at_pc_in(labels: &HashMap<String, usize>, pc: usize) -> Option<String> {
         let mut best: Option<(usize, &String)> = None;
-        for (name, &lpc) in self.labels.iter() {
+        for (name, &lpc) in labels.iter() {
             if lpc > pc || name.starts_with("L_") { continue; }
             let is_pi = name.rsplit_once(\'/\')
                 .map_or(false, |(n, a)| !n.is_empty() && a.parse::<usize>().is_ok());
@@ -8206,10 +8229,15 @@ compile_eval_arith_to_rust(Code) :-
     }
 
     fn eval_arith_compound(&self, op: &str, args: &[Value]) -> Option<f64> {
-        // Strip arity suffix from functor (e.g. "+/2" -> "+")
-        let bare_op = if let Some(slash) = op.rfind(''/'') {
-            &op[..slash]
-        } else { op };
+        // Strip arity suffix from functor (e.g. "+/2" -> "+"). Only a
+        // trailing `/<digits>`: a bare `/` or `//` (a term copied out with
+        // its bare functor name, e.g. across the heap-cell machine\'s
+        // bridge) is the operator itself, not `""` or `/`.
+        let bare_op = match op.rfind(''/'') {
+            Some(slash) if slash > 0 && op.len() > slash + 1
+                && op[slash + 1..].bytes().all(|b| b.is_ascii_digit()) => &op[..slash],
+            _ => op,
+        };
         if args.len() == 2 {
             let a = self.eval_arith(&args[0])?;
             let b = self.eval_arith(&args[1])?;
@@ -10228,7 +10256,7 @@ write_wam_rust_project(Predicates, Options, ProjectDir) :-
     % Appended here rather than in the shared cargo template so the wiring stays
     % inside the wam_rust target (the shared template also feeds other lanes).
     format(atom(FeaturesBlock),
-        '\n[features]\ndefault = ["decorate_sort", "intern", "intern_fxhash", "intern_sym_thread", "deref_memo", "trail_enum", "store_cache"~w~w]\n# When off, the sort/msort/keysort/setof builtins fall back to the original\n# `term_compare` (re-deref) path; output is byte-identical to the on build.\ndecorate_sort = []\n# Hot-path opt #2 (D96): intern functor/atom/var names to u32 ids so term\n# construction, `deref_var` and the `"f/N"` functor parse stop allocating tiny\n# name Strings. Default ON (A/B: B3 -29% Ir/-29% wall, B2 -41% Ir/-32% wall,\n# byte-identical). Off = the pre-intern String path, kept for A/B via\n# `--no-default-features --features decorate_sort`; the two are sha-distinct.\nintern = []\n# Hot-path opt #8 (D112): swap the interner name->id lookup map from std\'s\n# default SipHash to the crate\'s FxHash (state.rs `FxBuildHasher`). The D111\n# post-mimalloc re-profile put interner hashing at 8.1% of B3 Ir (`hash_one`\n# 4.5% + `sip::write` 3.7%) -- every `intern()` SipHashes the name string to\n# probe the map. Byte-identical BY CONSTRUCTION: a name\'s id comes from the\n# `len` first-sight counter, never the hash, and the map\'s iteration order is\n# never observed, so the hasher cannot change any id or output. Default ON.\n# Off = the exact pre-D112 SipHash map; the isolated A/B baseline (mimalloc held ON, only this lever toggled) is\n# `--no-default-features --features "decorate_sort intern deref_memo trail_enum store_cache mimalloc"`.\nintern_fxhash = []\n# Hot-path opt #9 (D113): thread interned `Sym` ids through term construction so\n# the hot deref/rebuild sites (deref_heap Str + Ref arms, heap_node_shallow,\n# deref_shallow) build a `Value::Str` functor from a cached id instead of\n# de-interning an existing `Sym` to `&str` and RE-interning it (a round-trip\n# that re-hashes on every rebuild). The functor name/inner are interned ONCE per\n# functor id, cached in the id-keyed `Decomp` (`name_sym`/`inner_sym`), and read\n# back via `crate::value::functor_sym`. Byte-identical BY CONSTRUCTION: the\n# cached id IS `intern(name)`/`intern(inner)`, interning is canonical, so it\n# resolves to the exact string the old `functor.into()` produced. Requires\n# `intern` (ids); a no-op fallback to the pre-D113 intern path otherwise.\n# Default ON. Off = the exact pre-D113 re-intern path, isolated A/B baseline via\n# `--no-default-features --features "decorate_sort intern intern_fxhash deref_memo trail_enum store_cache mimalloc"`.\nintern_sym_thread = []\n# Hot-path opt #5 (D103): cache deref-stability on the Arc-shared Args spine so\n# `deref_heap` skips re-walking + rebuilding already-canonical (ground, no\n# "f/N" functor, no cons-Str) terms. The flag is set ONLY from deref_heap\'s\n# own verified verbatim-identity path, so an ON short-circuit is byte-identical\n# to the OFF full walk. Default ON. Off = the exact pre-D103 deref_heap (no\n# cache field consulted), a perfect A/B baseline, via\n# `--no-default-features --features "decorate_sort intern"`.\nderef_memo = []\n# Hot-path opt #6 (D104): enum-tag the backtrack trail (D94 #4 lever, B2 bind\n# path). `TrailEntry.key` becomes `TrailKey::Binding(name)` / `Register(name)`\n# instead of a `String`, so `bind_var` stops `format!("__binding__{}")`-concat-\n# allocating on every variable bind and `unwind_trail_to` matches the variant\n# instead of `strip_prefix`-parsing on every unwind (also removes any risk of a\n# register name colliding with the `"__binding__"` prefix). Default ON. Off =\n# the exact pre-D104 `format!`/`strip_prefix` String path, a perfect A/B\n# baseline, via `--no-default-features --features "decorate_sort intern deref_memo"`;\n# output is byte-identical ON vs OFF.\ntrail_enum = []\n# Hot-path opt #7 (D106): L1 decoded-row cache on SeekFactSource (D43 store\n# seek path). A bound-key seek caches its decoded `Vec<(Value, Value)>` rows\n# (verbatim, in seek order) by the tagged lookup key, so a repeat seek for the\n# same key skips the .idx binary search and the .data reads/decode. The store\n# is read-only for the life of a resolve, so a key always yields the same\n# rows -- byte-safe by construction. `scan_all` (unbound arg1) is never cached.\n# Default ON. Off = the exact pre-D106 seek path (no cache field consulted),\n# a perfect A/B baseline, via\n# `--no-default-features --features "decorate_sort intern deref_memo trail_enum"`;\n# output is byte-identical ON vs OFF.\nstore_cache = []\n# D108: real LMDB reader for SeekFactSource\'s lmdb(Dir) tier (opt-in, NON-\n# default parity backend -- see docs/reports/wam_rust_lmdb_store_backend.md).\n# Gated behind this feature (rather than always compiling `use lmdb_zero`)\n# because seek_fact_source.rs is emitted into EVERY wam_rust crate\n# unconditionally, most of which never add lmdb-zero as a dependency; the\n# feature is declared in every crate\'s [features] table (empty when unused,\n# exactly like `parallel` below) so `#[cfg(feature = "store_lmdb")]` never\n# trips Cargo\'s unexpected-cfgs lint. Auto-default-ON ONLY for a project whose\n# rust_wam_fact_sources are lmdb(Dir) (this Cargo.toml then also carries a\n# real, non-optional lmdb-zero dependency); every other project leaves it\n# out of `default` and never links lmdb-zero at all. When off (or absent),\n# `SeekFactSource::rows` on an lmdb(Dir) source fails loudly at query time\n# (`lmdb_seek_missing_error`) -- never a silent fallback to indexed(...).\nstore_lmdb = []\n# D110: mimalloc as the process global allocator (drop-in swap -- changes HOW\n# memory is allocated, not WHAT is computed, so output is byte-identical to\n# the system-allocator build BY CONSTRUCTION). Motivated by the D109\n# re-profile: glibc malloc internals were about 37% of B3 Ir on the term path.\n# `mimalloc` is an OPTIONAL dependency (vendors + `cc`-compiles the mimalloc\n# C source; no system lib needed) gated behind this feature via Cargo\'s\n# `dep:mimalloc` syntax, exactly like `store_lmdb` above, so an OFF build\n# (`--no-default-features --features "decorate_sort intern deref_memo trail_enum store_cache"`)\n# never fetches or compiles the mimalloc crate at all. OFF by default in the\n# generator so a plain generated crate has no external deps and builds under\n# `cargo build --offline` (the conformance-smoke invariant); the pkg_resolver\n# benches opt in via the `mimalloc(true)` build option, which flips this line to\n# `mimalloc = ["dep:mimalloc"]` and adds "mimalloc" to `default`. When off the\n# feature is emitted empty (`mimalloc = []`) and the optional dep line is\n# omitted, so cargo never resolves mimalloc from the registry index. The\n# `#[global_allocator]` static itself lives in each BINARY crate root (never\n# lib.rs) -- src/main.rs (the `bench` bin) and the hand-written shim\n# `src/bin/uw_resolve/main.rs` / `src/bin/uw_resolve_store/main.rs` -- each\n# gated behind `#[cfg(feature = "mimalloc")]`, so an OFF build links the\n# system (glibc) allocator instead. See docs/reports/wam_rust_mimalloc_ab.md.\n~w\n# T7 parallel-aggregate path (state.rs `#[cfg(feature="parallel")]`). Declared\n# so Cargo\'s unexpected-cfgs lint knows the name (adding [features] above turns\n# that lint on). Off by default and empty: enabling it needs rayon, which is a\n# hard dep only under the generator\'s parallel(true) option.\nparallel = []\n',
+        '\n[features]\ndefault = ["decorate_sort", "intern", "intern_fxhash", "intern_sym_thread", "deref_memo", "trail_enum", "store_cache"~w~w]\n# When off, the sort/msort/keysort/setof builtins fall back to the original\n# `term_compare` (re-deref) path; output is byte-identical to the on build.\ndecorate_sort = []\n# Hot-path opt #2 (D96): intern functor/atom/var names to u32 ids so term\n# construction, `deref_var` and the `"f/N"` functor parse stop allocating tiny\n# name Strings. Default ON (A/B: B3 -29% Ir/-29% wall, B2 -41% Ir/-32% wall,\n# byte-identical). Off = the pre-intern String path, kept for A/B via\n# `--no-default-features --features decorate_sort`; the two are sha-distinct.\nintern = []\n# Hot-path opt #8 (D112): swap the interner name->id lookup map from std\'s\n# default SipHash to the crate\'s FxHash (state.rs `FxBuildHasher`). The D111\n# post-mimalloc re-profile put interner hashing at 8.1% of B3 Ir (`hash_one`\n# 4.5% + `sip::write` 3.7%) -- every `intern()` SipHashes the name string to\n# probe the map. Byte-identical BY CONSTRUCTION: a name\'s id comes from the\n# `len` first-sight counter, never the hash, and the map\'s iteration order is\n# never observed, so the hasher cannot change any id or output. Default ON.\n# Off = the exact pre-D112 SipHash map; the isolated A/B baseline (mimalloc held ON, only this lever toggled) is\n# `--no-default-features --features "decorate_sort intern deref_memo trail_enum store_cache mimalloc"`.\nintern_fxhash = []\n# Hot-path opt #9 (D113): thread interned `Sym` ids through term construction so\n# the hot deref/rebuild sites (deref_heap Str + Ref arms, heap_node_shallow,\n# deref_shallow) build a `Value::Str` functor from a cached id instead of\n# de-interning an existing `Sym` to `&str` and RE-interning it (a round-trip\n# that re-hashes on every rebuild). The functor name/inner are interned ONCE per\n# functor id, cached in the id-keyed `Decomp` (`name_sym`/`inner_sym`), and read\n# back via `crate::value::functor_sym`. Byte-identical BY CONSTRUCTION: the\n# cached id IS `intern(name)`/`intern(inner)`, interning is canonical, so it\n# resolves to the exact string the old `functor.into()` produced. Requires\n# `intern` (ids); a no-op fallback to the pre-D113 intern path otherwise.\n# Default ON. Off = the exact pre-D113 re-intern path, isolated A/B baseline via\n# `--no-default-features --features "decorate_sort intern intern_fxhash deref_memo trail_enum store_cache mimalloc"`.\nintern_sym_thread = []\n# Hot-path opt #5 (D103): cache deref-stability on the Arc-shared Args spine so\n# `deref_heap` skips re-walking + rebuilding already-canonical (ground, no\n# "f/N" functor, no cons-Str) terms. The flag is set ONLY from deref_heap\'s\n# own verified verbatim-identity path, so an ON short-circuit is byte-identical\n# to the OFF full walk. Default ON. Off = the exact pre-D103 deref_heap (no\n# cache field consulted), a perfect A/B baseline, via\n# `--no-default-features --features "decorate_sort intern"`.\nderef_memo = []\n# Hot-path opt #6 (D104): enum-tag the backtrack trail (D94 #4 lever, B2 bind\n# path). `TrailEntry.key` becomes `TrailKey::Binding(name)` / `Register(name)`\n# instead of a `String`, so `bind_var` stops `format!("__binding__{}")`-concat-\n# allocating on every variable bind and `unwind_trail_to` matches the variant\n# instead of `strip_prefix`-parsing on every unwind (also removes any risk of a\n# register name colliding with the `"__binding__"` prefix). Default ON. Off =\n# the exact pre-D104 `format!`/`strip_prefix` String path, a perfect A/B\n# baseline, via `--no-default-features --features "decorate_sort intern deref_memo"`;\n# output is byte-identical ON vs OFF.\ntrail_enum = []\n# Hot-path opt #7 (D106): L1 decoded-row cache on SeekFactSource (D43 store\n# seek path). A bound-key seek caches its decoded `Vec<(Value, Value)>` rows\n# (verbatim, in seek order) by the tagged lookup key, so a repeat seek for the\n# same key skips the .idx binary search and the .data reads/decode. The store\n# is read-only for the life of a resolve, so a key always yields the same\n# rows -- byte-safe by construction. `scan_all` (unbound arg1) is never cached.\n# Default ON. Off = the exact pre-D106 seek path (no cache field consulted),\n# a perfect A/B baseline, via\n# `--no-default-features --features "decorate_sort intern deref_memo trail_enum"`;\n# output is byte-identical ON vs OFF.\nstore_cache = []\n# D108: real LMDB reader for SeekFactSource\'s lmdb(Dir) tier (opt-in, NON-\n# default parity backend -- see docs/reports/wam_rust_lmdb_store_backend.md).\n# Gated behind this feature (rather than always compiling `use lmdb_zero`)\n# because seek_fact_source.rs is emitted into EVERY wam_rust crate\n# unconditionally, most of which never add lmdb-zero as a dependency; the\n# feature is declared in every crate\'s [features] table (empty when unused,\n# exactly like `parallel` below) so `#[cfg(feature = "store_lmdb")]` never\n# trips Cargo\'s unexpected-cfgs lint. Auto-default-ON ONLY for a project whose\n# rust_wam_fact_sources are lmdb(Dir) (this Cargo.toml then also carries a\n# real, non-optional lmdb-zero dependency); every other project leaves it\n# out of `default` and never links lmdb-zero at all. When off (or absent),\n# `SeekFactSource::rows` on an lmdb(Dir) source fails loudly at query time\n# (`lmdb_seek_missing_error`) -- never a silent fallback to indexed(...).\nstore_lmdb = []\n# D110: mimalloc as the process global allocator (drop-in swap -- changes HOW\n# memory is allocated, not WHAT is computed, so output is byte-identical to\n# the system-allocator build BY CONSTRUCTION). Motivated by the D109\n# re-profile: glibc malloc internals were about 37% of B3 Ir on the term path.\n# `mimalloc` is an OPTIONAL dependency (vendors + `cc`-compiles the mimalloc\n# C source; no system lib needed) gated behind this feature via Cargo\'s\n# `dep:mimalloc` syntax, exactly like `store_lmdb` above, so an OFF build\n# (`--no-default-features --features "decorate_sort intern deref_memo trail_enum store_cache"`)\n# never fetches or compiles the mimalloc crate at all. OFF by default in the\n# generator so a plain generated crate has no external deps and builds under\n# `cargo build --offline` (the conformance-smoke invariant); the pkg_resolver\n# benches opt in via the `mimalloc(true)` build option, which flips this line to\n# `mimalloc = ["dep:mimalloc"]` and adds "mimalloc" to `default`. When off the\n# feature is emitted empty (`mimalloc = []`) and the optional dep line is\n# omitted, so cargo never resolves mimalloc from the registry index. The\n# `#[global_allocator]` static itself lives in each BINARY crate root (never\n# lib.rs) -- src/main.rs (the `bench` bin) and the hand-written shim\n# `src/bin/uw_resolve/main.rs` / `src/bin/uw_resolve_store/main.rs` -- each\n# gated behind `#[cfg(feature = "mimalloc")]`, so an OFF build links the\n# system (glibc) allocator instead. See docs/reports/wam_rust_mimalloc_ab.md.\n~w\n# T7 parallel-aggregate path (state.rs `#[cfg(feature="parallel")]`). Declared\n# so Cargo\'s unexpected-cfgs lint knows the name (adding [features] above turns\n# that lint on). Off by default and empty: enabling it needs rayon, which is a\n# hard dep only under the generator\'s parallel(true) option.\nparallel = []\n# R2a (heap-cell rewrite, design section 11.3): debug checks for the cell core\n# (cell_machine.rs): trail every bind and slot write, check retained cells,\n# L1/L3 and env-slot ownership, poison truncated heap cells. Off by default;\n# `cargo test --release --lib --features paranoid` runs the cell tests under it.\nparanoid = []\n',
         [MimallocDefaultFeatures, StoreLmdbDefaultFeatures, MimallocFeatureLine]),
     atom_concat(CargoContent0, FeaturesBlock, CargoContent),
     directory_file_path(ProjectDir, 'Cargo.toml', CargoPath),
@@ -10284,13 +10312,21 @@ write_wam_rust_project(Predicates, Options, ProjectDir) :-
     ;   DynamicDbCode = ''
     ),
     render_template(StateTemplate, [date=Date, dynamic_db_methods=DynamicDbCode], StateBase),
+    rust_cell_ref_tests_decl(CellRefTestsDecl),
     (   IncludeRuntime == true
     ->  compile_wam_runtime_to_rust(Options, RuntimeCode),
-        format(string(StateCode), "~w\n\n~w", [StateBase, RuntimeCode])
+        format(string(StateCode), "~w\n\n~w~w", [StateBase, RuntimeCode, CellRefTestsDecl])
     ;   StateCode = StateBase
     ),
     directory_file_path(SrcDir, 'state.rs', StatePath),
     write_file(StatePath, StateCode),
+
+    % R2a (heap-cell rewrite): the cell core (cell.rs, cell_machine.rs and its
+    % child modules), built alongside the Value runtime and called only by
+    % tests. The reference-model tests against today's Value algorithms are a
+    % child module of state.rs, so they are emitted only with the runtime.
+    % See docs/reports/wam_rust_r2a_cell_core.md.
+    write_rust_cell_core_files(SrcDir, Date, IncludeRuntime),
 
     % Write par_aggregate.rs (T7 parallel-aggregate runtime) from template file
     read_template_file('templates/targets/rust_wam/par_aggregate.rs.mustache', ParAggTemplate),
@@ -10325,7 +10361,7 @@ write_wam_rust_project(Predicates, Options, ProjectDir) :-
     % lib template emits). state.rs references crate::seek_fact_source, so the
     % declaration must be present in every crate.
     format(string(FullPredicatesCode),
-        "pub mod seek_fact_source;\n\n~w\n\n~w",
+        "pub mod seek_fact_source;\npub mod cell;\npub mod cell_machine;\n\n~w\n\n~w",
         [SetupForeignCode, PredicatesCode]),
     render_named_template(rust_wam_lib,
         [module_name=ModuleName, date=Date, predicates_code=FullPredicatesCode,
@@ -10356,6 +10392,42 @@ write_wam_rust_project(Predicates, Options, ProjectDir) :-
 
     format('WAM Rust project created at: ~w~n', [ProjectDir]),
     format('  Predicates compiled: ~w~n', [ProjectPredicates]).
+
+%% rust_cell_ref_tests_decl(-Decl)
+%  The `#[cfg(test)]` child-module declaration appended to state.rs (R2a):
+%  the reference-model tests compare the cell core with today's private
+%  `Value` algorithms, so they live under `state`.
+rust_cell_ref_tests_decl('\n\n// R2a: reference-model tests of the heap-cell core against the Value runtime.\n#[cfg(test)]\n#[path = "cell_ref_tests.rs"]\nmod cell_ref_tests;\n\n// R2b: the WAM machine on heap cells, a child module of state so that its\n// bridge reaches the WamState coprocessor\'s private items.\n#[path = "cell_wam.rs"]\npub mod cell_wam;\n').
+
+%% write_rust_cell_core_files(+SrcDir, +Date, +IncludeRuntime)
+%  Emit the heap-cell core (R2a of the heap-cell rewrite design): `cell.rs`
+%  and `cell_machine.rs` (declared in lib.rs), `cell_bridge.rs` and
+%  `cell_machine_tests.rs` (child modules of cell_machine via `#[path]`), and,
+%  with the runtime, `cell_ref_tests.rs` (a child module of state) and the R2b
+%  machine on cells, `cell_wam.rs` with its tests `cell_wam_tests.rs` (a child
+%  module of state, declared by rust_cell_ref_tests_decl/1), and the R4 native
+%  builtins on cells, `cell_builtins.rs` with `cell_builtins_tests.rs`
+%  (child modules of cell_wam).
+write_rust_cell_core_files(SrcDir, Date, IncludeRuntime) :-
+    Files0 = [cell-'cell.rs', cell_machine-'cell_machine.rs',
+              cell_bridge-'cell_bridge.rs', cell_machine_tests-'cell_machine_tests.rs'],
+    (   IncludeRuntime == true
+    ->  append(Files0, [cell_ref_tests-'cell_ref_tests.rs', cell_wam-'cell_wam.rs',
+                         cell_wam_tests-'cell_wam_tests.rs',
+                         cell_builtins-'cell_builtins.rs',
+                         cell_builtins_tests-'cell_builtins_tests.rs',
+                         cell_regions-'cell_regions.rs',
+                         cell_regions_tests-'cell_regions_tests.rs',
+                         cell_lowered-'cell_lowered.rs'], Files)
+    ;   Files = Files0
+    ),
+    forall(member(Base-Out, Files),
+           (   format(atom(TPath), 'templates/targets/rust_wam/~w.rs.mustache', [Base]),
+               read_template_file(TPath, T),
+               render_template(T, [date=Date], Code),
+               directory_file_path(SrcDir, Out, OutPath),
+               write_file(OutPath, Code)
+           )).
 
 %% rust_project_predicates(+UserPreds, +Mode, -ProjectPreds)
 %  In `compiled` mode, append the portable parser plus the target-agnostic
@@ -10520,8 +10592,10 @@ pub fn shared_wam_program() -> (Vec<Instruction>, HashMap<String, usize>) {
     % referenced by the runtime's unresolved-goal handler.
     rust_unknown_procedure_fn(Predicates, Classified, Options, UnknownCode),
     % (LoweredDispatchCode was built before the shared table, above.)
-    format(string(Code), "~w\n\n~w\n\n~w\n\n~w",
-           [Body1, DispatchCode, LoweredDispatchCode, UnknownCode]).
+    rust_label_not_builtin_fn(Predicates, NotBuiltinCode),
+    format(string(Code), "~w\n\n~w\n\n~w\n\n~w\n\n~w",
+           [Body1, DispatchCode, LoweredDispatchCode, NotBuiltinCode,
+            UnknownCode]).
 
 %% rust_unknown_procedure_fn(+Predicates, +Classified, +Options, -Code)
 %  D147: emit
@@ -10598,6 +10672,13 @@ rust_fact_table_dispatch_fn(Classified, Code) :-
             FactPIs),
     maplist(rust_fact_dispatch_arm, FactPIs, Arms),
     atomic_list_concat(Arms, '\n', ArmsStr),
+    findall(KA, ( member(P/A, FactPIs), escape_rust_string(P, EP),
+                  format(atom(KA), '        "~w/~w" => true,~n', [EP, A]) ), KeyArms),
+    atomic_list_concat(KeyArms, '', KeyArmsStr),
+    findall(TA, ( member(P/A, FactPIs), escape_rust_string(P, EP),
+                  rust_safe_function_name(P/A, FN),
+                  format(atom(TA), '        "~w/~w" => Some(~w_table()),~n', [EP, A, FN]) ), TableArms),
+    atomic_list_concat(TableArms, '', TableArmsStr),
     format(string(Code),
 '/// T9 call-site dispatch: route a WAM call/execute of a fact-table predicate to
 /// its enumerator. Some(ok) if `pred` is a fact table, None otherwise.
@@ -10606,7 +10687,26 @@ pub fn fact_table_call(vm: &mut WamState, pred: &str, cont_pc: usize) -> Option<
     match pred {
 ~w        _ => None,
     }
-}', [ArmsStr]).
+}
+
+/// R4: is `pred` a fact table (`fact_table_call` answers it)? The heap-cell
+/// machine copies a by-name call\'s arguments to its coprocessor for the
+/// fact-table route only then.
+#[allow(unused_variables)]
+pub fn has_fact_table(pred: &str) -> bool {
+    match pred {
+~w        _ => false,
+    }
+}
+
+/// R5: a fact table\'s rows and first-argument index, for the heap-cell
+/// machine, which enumerates them natively (`CellWam::fact_table_native`).
+#[allow(unused_variables, clippy::type_complexity)]
+pub fn fact_table_rows(pred: &str) -> Option<&\'static (Vec<Vec<Value>>, std::collections::HashMap<String, Vec<usize>>)> {
+    match pred {
+~w        _ => None,
+    }
+}', [ArmsStr, KeyArmsStr, TableArmsStr]).
 
 % =====================================================================
 % D55 sound intermediate: reaching the LOWERED tier from the interpreter
@@ -10634,6 +10734,39 @@ pub fn fact_table_call(vm: &mut WamState, pred: &str, cont_pc: usize) -> Option<
 %
 % Disable with `lowered_dispatch(false)`; it is otherwise on whenever
 % `emit_mode(functions)` is.
+
+%% rust_label_not_builtin_fn(+Predicates, -Code)
+%  R4 (heap-cell rewrite): `label_not_builtin(key)`, true for a predicate key
+%  of this program that no builtin family can claim: its name occurs in no
+%  family's generated code as a string literal (rust_builtin_route/2 gives the
+%  full route, 10), so `WamState::execute_builtin` returns false for it without
+%  touching the machine. The heap-cell machine's meta-call then runs such a key
+%  as the labelled predicate without first bridging it to its coprocessor's
+%  builtin table (`maplist(is_v3, Vs)` bridged every element before).
+rust_label_not_builtin_fn(Predicates, Code) :-
+    findall(Arm,
+            (   member(P, Predicates),
+                (   P = _:Name/Arity -> true ; P = Name/Arity ),
+                format(atom(Key), '~w/~w', [Name, Arity]),
+                escape_rust_string(Key, Esc),
+                rust_builtin_route(Esc, 10),
+                format(atom(Arm), '        "~w" => true,', [Esc])
+            ),
+            Arms0),
+    sort(Arms0, Arms),
+    atomic_list_concat(Arms, '\n', ArmsStr),
+    format(string(Code),
+'/// R4: true for a predicate key of this program that no builtin family can
+/// claim (its name is not a string literal of any family\'s code), so the
+/// heap-cell machine runs it as a labelled predicate without asking its
+/// coprocessor\'s builtin table first.
+#[allow(unused_variables)]
+pub fn label_not_builtin(key: &str) -> bool {
+    match key {
+~w
+        _ => false,
+    }
+}', [ArmsStr]).
 
 %% rust_lowered_dispatch_fn(+Classified, +Options, -Code)
 %
@@ -10763,9 +10896,21 @@ rust_lowered_dispatch_fn(Classified, Options, Code) :-
     exclude(rust_genrec_claims(GenrecKeys), Eligible, EligibleFinal),
     append([RegionArms, GenrecArms], AllPreArms),
     maplist(rust_lowered_dispatch_arm, EligibleFinal, Arms0),
+    % R5: the same lowered functions' cell twins, for the heap-cell machine
+    % (the regions run natively there by `lowered_region`).
+    maplist(rust_lowered_dispatch_arm_cells, EligibleFinal, CellArms),
+    atomic_list_concat(CellArms, '\n', CellArmsStr),
     append(AllPreArms, Arms0, Arms),
     atomic_list_concat(Arms, '\n', ArmsStr),
     length(Arms, NEligible),
+    % R3: the same keys as a cheap membership test, so the heap-cell machine
+    % bridges a by-name call to the lowered tier only when it is offered.
+    findall(KA, ( member(A, Arms), rust_lowered_arm_key_true(A, KA) ), KeyArms),
+    atomic_list_concat(KeyArms, '\n', KeyArmsStr),
+    % R5: the keys routed to a Stage-2 region, by region id, so the heap-cell
+    % machine runs the region natively (cell_regions.rs) instead of bridging.
+    findall(RA, ( member(A, Arms), rust_lowered_arm_region(A, RA) ), RegionIdArms),
+    atomic_list_concat(RegionIdArms, '\n', RegionIdArmsStr),
     format(string(Code),
 '/// D55 call-site dispatch for the LOWERED tier: route a WAM call/execute of a
 /// lowered predicate to its generated Rust function. `Some(ok)` when the
@@ -10782,7 +10927,78 @@ pub fn lowered_call(vm: &mut WamState, pred: &str, cont_pc: usize) -> Option<boo
 ~w
         _ => None,
     }
-}', [NEligible, ArmsStr]).
+}
+
+/// R3: does `lowered_call` offer `pred`? (The heap-cell machine copies a
+/// by-name call\'s arguments to its coprocessor for the lowered tier only
+/// then.)
+#[allow(unused_variables)]
+pub fn has_lowered(pred: &str) -> bool {
+    match pred {
+~w
+        _ => false,
+    }
+}
+
+/// R5: the Stage-2 region `lowered_call` routes `pred` to, by the id of
+/// `cell_regions.rs` (0: none). The heap-cell machine runs these natively.
+#[allow(unused_variables)]
+pub fn lowered_region(pred: &str) -> u8 {
+    match pred {
+~w
+        _ => 0,
+    }
+}
+
+/// R5: `lowered_call` on the heap-cell machine for the lowered functions
+/// (not the regions): each runs as its cell twin under
+/// `CellWam::lowered_dispatch_cells`, the runtime half of the same
+/// first-solution contract.
+#[allow(unused_variables)]
+pub fn lowered_call_cells(cw: &mut crate::state::cell_wam::CellWam, pred: &str, cont_pc: usize) -> Option<bool> {
+    match pred {
+~w
+        _ => None,
+    }
+}', [NEligible, ArmsStr, KeyArmsStr, RegionIdArmsStr, CellArmsStr]).
+
+%% rust_lowered_arm_region(+Arm, -RegionArm)
+%  R5: `        "name/N" => vm.region_<r>_dispatch(cont_pc),` as
+%  `        "name/N" => <id>,` with the region's id in cell_regions.rs.
+rust_lowered_arm_region(Arm, RegionArm) :-
+    rust_region_method_id(Method, Id),
+    format(atom(Call), 'vm.~w(cont_pc)', [Method]),
+    sub_atom(Arm, _, _, _, Call),
+    !,
+    rust_lowered_arm_key_true(Arm, KeyArm),
+    sub_atom(KeyArm, B, _, _, ' => true,'),
+    !,
+    sub_atom(KeyArm, 0, B, _, Prefix),
+    format(atom(RegionArm), '~w => ~w,', [Prefix, Id]).
+
+%% rust_region_method_id(?Method, ?Id)
+%  The region ids of templates/targets/rust_wam/cell_regions.rs.mustache.
+rust_region_method_id(region_matching_deps_dispatch, 1).
+rust_region_method_id(region_matching_versions_dispatch, 2).
+rust_region_method_id(region_key_dep_rows_dispatch, 3).
+rust_region_method_id(region_group_keyed_dispatch, 4).
+rust_region_method_id(region_build_tree_dispatch, 5).
+rust_region_method_id(region_dep_breaks_dispatch, 6).
+rust_region_method_id(region_filter_satisfies_dispatch, 7).
+rust_region_method_id(region_key_pkg_rows_dispatch, 8).
+rust_region_method_id(region_tree_lookup_dispatch, 9).
+
+%% rust_lowered_arm_key_true(+Arm, -KeyArm)
+%  `        "name/N" => ...` as `        "name/N" => true,`.
+rust_lowered_arm_key_true(Arm, KeyArm) :-
+    sub_atom(Arm, B, _, _, '"'),
+    !,
+    B1 is B + 1,
+    sub_atom(Arm, B1, _, 0, Rest),
+    sub_atom(Rest, E, _, _, '"'),
+    !,
+    sub_atom(Rest, 0, E, _, Key),
+    format(atom(KeyArm), '        "~w" => true,', [Key]).
 
 % =====================================================================
 % Genrec — general deterministic-recursion recognizer wiring (step 7)
@@ -11039,6 +11255,22 @@ rust_lowered_dispatch_arm(lo_cand(Key0, FName, _, Guards, _), Arm) :-
 '        "~w" => {
             let __hit = matches!(vm.match_reg_atom_str("A1"), ~w);
             if __hit { vm.lowered_dispatch(~w, cont_pc) } else { None }
+        }', [Key, LitStr, FName]).
+
+%% rust_lowered_dispatch_arm_cells(+Cand, -Arm)
+%  R5: rust_lowered_dispatch_arm/2 for the cell twin.
+rust_lowered_dispatch_arm_cells(lo_cand(Key0, FName, _, [], _), Arm) :- !,
+    escape_rust_string(Key0, Key),
+    format(string(Arm),
+'        "~w" => cw.lowered_dispatch_cells(~w_cells, cont_pc),', [Key, FName]).
+rust_lowered_dispatch_arm_cells(lo_cand(Key0, FName, _, Guards, _), Arm) :-
+    escape_rust_string(Key0, Key),
+    maplist(rust_lowered_guard_literal, Guards, Lits),
+    atomic_list_concat(Lits, ' | ', LitStr),
+    format(string(Arm),
+'        "~w" => {
+            let __hit = matches!(cw.match_reg_atom_str("A1"), ~w);
+            if __hit { cw.lowered_dispatch_cells(~w_cells, cont_pc) } else { None }
         }', [Key, LitStr, FName]).
 
 rust_lowered_guard_literal(Atom, Lit) :-
