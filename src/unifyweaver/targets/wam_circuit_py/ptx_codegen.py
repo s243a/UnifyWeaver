@@ -345,9 +345,11 @@ class _Lowerer:
             return self.const_f(iv)
         if not isinstance(src, str):
             # What the reference's _lookup raises: Python's own TypeError
-            # for an unhashable value, otherwise "not a defined name".
+            # for an unhashable value, otherwise "not a defined name". Make
+            # the same dict membership test, so the message is that
+            # operation's wording on any Python (3.14 differs from hash()).
             try:
-                hash(src)
+                src in self.wire_index  # noqa: B015 - the lookup is the point
             except TypeError as exc:
                 self.deferred_error("TypeError", str(exc), active)
             else:
