@@ -52,11 +52,15 @@ flowchart TB
         JAX["JAX Backend: Eager + Primitive JIT (#4431)"]:::done
         PARITY["NumPy / Handwired JS / JAX: Exact M2b/M2c Parity (#4439)"]:::done
         JAX2["JAX Multi-Step Sweep (#4438)"]:::done
+        TORCH["PyTorch Backend: Eager + Whole-Circuit Device Pass, CPU/CUDA"]:::done
+        PTX["PTX Backend (opt-in): One Kernel per Step, sm_75"]:::done
 
         NP --> PARITY
         HW --> PARITY
         JAX --> PARITY
         JAX --> JAX2
+        TORCH --> PARITY
+        PTX --> PARITY
     end
 
     subgraph Numbers["Phase Numbers (A14)"]
@@ -134,6 +138,8 @@ flowchart LR
     JSON --> NP["NumPy evaluator"]
     JSON --> JS["Handwired JS emitter + evaluator"]
     JSON --> JAX["JAX evaluator"]
+    JSON --> TORCH["PyTorch evaluator (CPU / CUDA)"]
+    JSON --> PTX["PTX kernel (opt-in, CUDA)"]
 ```
 
 Backend parity tests compare results across these paths. They are checks, not stages of execution.
@@ -162,7 +168,26 @@ Backend parity tests compare results across these paths. They are checks, not st
 - [x] **JAX backend — exact parity & temperature sweep** (`#4431`): eager + primitive-JIT parity, paired vs. separate lookup sweep against analytic Gaussian gate baseline and noisy-hard chunk baseline
 - [x] **M2b + M2c parity across NumPy, Handwired JS, and JAX + shared CI fixture cache** (`#4439`): 333 M1 + 183 M2a + 63 M2b/M2c fixtures (including 12 `pdl_top > 0` cases) and `unittest discover` for JAX suites
 - [x] **JAX multi-step smoothed sweep** (`#4438`): fixed-trace independent-noise calibration for `color`/`pair`, paired vs. separate Brier/L1 and grid-mean gradients; runs in hosted CI via `unittest discover`
-- [ ] **Additional backends (PyTorch / ONNX)** — paused until core WAM and forward-pass capacity benchmarks mature
+- [x] **PyTorch backend** (`torch_backend.py`, `torch_circuit.py`): `TorchBackend(device=...)` runs the shared evaluator on PyTorch float32 tensors, and `torch_circuit` plans a circuit once and runs a whole evaluation on the device with no host read until the end (int64 affine/ReGLU arithmetic, every exact-mode and grid check kept as an ordered device flag, `and`/`or` short circuit honoured, the reference's first error and message). CPU by default, `device="cuda"` for a GPU. `tests/test_wam_circuit_torch_parity.py` requires both paths to equal the Prolog `expected` data and NumPy on every M1 final state and every M2a and M2b/M2c step, plus the exact-mode regressions. CUDA is untested in CI; see the commands below.
+- [x] **PTX backend, opt-in** (`ptx_codegen.py`, `ptx_backend.py`, [`benchmarks/wam_circuit_ptx/`](../benchmarks/wam_circuit_ptx/README.md)): JAX stays the default. Each circuit step becomes one PTX kernel, and each GPU thread runs the whole step for one state of a batch. The kernel uses virtual registers (`ptxas` allocates the real ones) and targets `sm_75` by default (GTX 1660 SUPER); the target is a parameter. Exact mode follows the reference evaluator: `s64` arithmetic where needed, the first failing check and its value per thread, and the reference's message on the host. Range analysis leaves out checks that provably pass, and runs an affine or ReGLU in plain `f32` when every intermediate provably stays within ±2^24. It assumes the declared grids only when `state0` keeps to them. The same instruction list also runs on a CPU interpreter with PTX semantics, so the lowering is checked against NumPy and Prolog without a GPU. The loader uses the CUDA driver API (`cuda-python`); its CUDA smoke test (`benchmarks/wam_circuit_ptx/cuda_smoke.py`: nine small circuits, every op kind, a 513-thread batch of different states, a 3-step loop) passed 31/31 on a GTX 1660 SUPER (sm_75) against the simulator and NumPy. Full machine steps have not been run or timed on a GPU yet.
+- [ ] **ONNX backend** — paused until core WAM and forward-pass capacity benchmarks mature
+- [ ] **PyTorch follow-ups**: the JAX temperature / multi-step smoothed sweeps (`smoothed.py`, `smoothed_multistep.py`) have no PyTorch version; no `torch.compile` or CUDA-graph capture of the whole-circuit pass yet (it is a per-op kernel sequence); no batched (vmapped) evaluation
+- [ ] **PTX follow-ups**: run the GPU parity suite and the per-step JAX timing on a CUDA machine; tile or skip zeros in dense affines if large layers appear; batch the step loop on the device (today the host reads the status back after each step)
+
+**PyTorch on a CUDA machine** (not possible from a cloud session; run from the repo root):
+
+```bash
+pip install torch numpy "jax[cpu]"
+export WAM_CIRCUIT_FIXTURE_CACHE_DIR=$(mktemp -d)
+swipl -q -g main -t halt tests/wam_circuit_numpy_parity_dump.pl > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m1.jsonl"
+swipl -q -g main -t halt tests/wam_circuit_numpy_step_parity_dump.pl > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m2a.jsonl"
+swipl -q -g main -t halt tests/wam_circuit_m2bc_parity_dump.pl > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m2bc.jsonl"
+python3 -c "import torch; print(torch.cuda.is_available(), torch.cuda.get_device_name(0))"
+WAM_CIRCUIT_TORCH_DEVICE=cuda python3 tests/test_wam_circuit_torch_parity.py
+WAM_CIRCUIT_TORCH_DEVICE=cuda python3 -m unittest tests.test_wam_circuit_capacity_backends -v
+```
+
+The parity script prints `TORCH_PARITY_COUNTS device=cuda ...` on success; the capacity suite also needs `swipl` and runs the 1/2/4/8-tick cases on both PyTorch paths. Exact parity is expected on CUDA too: values are integers within ±2^24 in float32, and affine/ReGLU arithmetic is int64.
 
 ### Phase Number Representation (A14)
 - [x] **Design & sizing rules** (`#4417`, `#4418`): half-turn order hint, wrap vs. trap per value class, coprime residues vs. conditioned digit phases, check-modulus guarantee (`7, 11, 13 + 17`), `L`-driven sizing
@@ -248,11 +273,12 @@ The filing-student Qwen encoder (proposal #4485, draft harness [#4486](https://g
 | `wam_circuit` compiler target & flattener | `src/unifyweaver/targets/wam_circuit_target.pl` |
 | JSON circuit exporter | `src/unifyweaver/targets/wam_circuit_json.pl` |
 | Guarded `k = 2` bundle & 1/2/4/8-tick capacity modules (A15) | `src/unifyweaver/targets/wam_circuit_bundle.pl`, `src/unifyweaver/targets/wam_circuit_capacity.pl` |
-| Python backend interface, NumPy & JAX evaluators (`jax_circuit_jit`) | `src/unifyweaver/targets/wam_circuit_py/` |
+| Python backend interface, NumPy, JAX (`jax_circuit_jit`) & PyTorch (`torch_circuit`) evaluators, opt-in PTX backend (`ptx_codegen`, `ptx_backend`) | `src/unifyweaver/targets/wam_circuit_py/` |
+| PTX CUDA smoke test, GPU parity and per-step timing vs JAX | `benchmarks/wam_circuit_ptx/` |
 | Handwired-compatible JS emitter & evaluator | `src/unifyweaver/targets/wam_circuit_handwired/` |
 | Rotating-counter & MLP-cleanup phase-number prototype | `prototypes/wam_circuit_numbers/` |
 | Resident tree-distance example (not Circuit IR; synthetic) | `examples/declarative_phase_distance_demo/` |
 | GPU / CPU / SWI tree-distance crossover benchmark | `benchmarks/jax_gpu_crossover/` |
 | Prolog test suites (10) | `tests/test_wam_circuit_ir.pl`, `tests/test_wam_circuit_target.pl`, `tests/test_wam_circuit_registry_dispatch.pl`, `tests/test_wam_circuit_json.pl`, `tests/test_wam_circuit_step.pl`, `tests/test_wam_circuit_control.pl`, `tests/test_wam_circuit_compound.pl`, `tests/test_wam_circuit_bundle.pl`, `tests/test_wam_circuit_capacity.pl`, `tests/test_wam_circuit_ancestry.pl` |
-| Python test suites (9) | `tests/test_wam_circuit_numpy_parity.py`, `tests/test_wam_circuit_numpy_step_parity.py`, `tests/test_wam_circuit_numbers_rotating_counter.py`, `tests/test_wam_circuit_numbers_mlp_cleanup.py`, `tests/test_wam_circuit_jax_parity.py`, `tests/test_wam_circuit_jax_temp_sweep.py`, `tests/test_wam_circuit_jax_multistep_sweep.py`, `tests/test_wam_circuit_capacity_backends.py`, `tests/test_wam_circuit_jax_circuit_jit.py` |
+| Python test suites (11) | `tests/test_wam_circuit_ptx_parity.py`, `tests/test_wam_circuit_torch_parity.py`, `tests/test_wam_circuit_numpy_parity.py`, `tests/test_wam_circuit_numpy_step_parity.py`, `tests/test_wam_circuit_numbers_rotating_counter.py`, `tests/test_wam_circuit_numbers_mlp_cleanup.py`, `tests/test_wam_circuit_jax_parity.py`, `tests/test_wam_circuit_jax_temp_sweep.py`, `tests/test_wam_circuit_jax_multistep_sweep.py`, `tests/test_wam_circuit_capacity_backends.py`, `tests/test_wam_circuit_jax_circuit_jit.py` |
 | JavaScript test suite (1) | `tests/test_wam_circuit_handwired_parity.mjs` |

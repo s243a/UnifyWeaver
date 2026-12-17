@@ -347,6 +347,54 @@ jobs:
           fi
           python3 -m unittest discover -s tests -p "test_wam_circuit_jax_*.py" -v
 
+  wam_circuit_torch_parity:
+    # Separate job so the PyTorch suite runs beside the JAX suites instead
+    # of lengthening the backend-parity job.
+    name: WAM Circuit PyTorch parity
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install SWI-Prolog
+        run: bash scripts/ci/install_swi_prolog.sh
+
+      - name: Create output directories
+        run: |
+          mkdir -p output
+          mkdir -p output/advanced
+
+      - name: Generate fixtures and run PyTorch parity
+        run: |
+          export WAM_CIRCUIT_FIXTURE_CACHE_DIR="${RUNNER_TEMP:-/tmp}/wam_circuit_fixtures"
+          mkdir -p "$WAM_CIRCUIT_FIXTURE_CACHE_DIR"
+          swipl -q -g main -t halt tests/wam_circuit_numpy_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m1.jsonl"
+          swipl -q -g main -t halt tests/wam_circuit_numpy_step_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m2a.jsonl"
+          swipl -q -g main -t halt tests/wam_circuit_m2bc_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/m2bc.jsonl"
+          # NumPy (reference), JAX (direct M1 comparison) and CPU-only torch.
+          # Retry pip like the backend-parity job: large wheels occasionally
+          # hit ConnectionReset on ubuntu-latest.
+          ok=0
+          for attempt in 1 2 3; do
+            if python3 -m pip install --user "numpy>=1.24" "jax[cpu]>=0.4.30" \
+                && python3 -m pip install --user torch --index-url https://download.pytorch.org/whl/cpu; then
+              ok=1
+              break
+            fi
+            echo "WARN: pip install failed (attempt ${attempt}/3); retrying..."
+            sleep $((attempt * 8))
+          done
+          if [ "$ok" -ne 1 ]; then
+            echo "ERROR: failed to install numpy/jax/torch after 3 attempts"
+            exit 1
+          fi
+          # Exact M1 + M2a + M2b/M2c parity (eager + whole-circuit device
+          # pass) against Prolog, NumPy and JAX, on CPU.
+          python3 tests/test_wam_circuit_torch_parity.py
+
   wam_c_fact_table:
     name: WAM C fact-table regressions
     runs-on: ubuntu-latest

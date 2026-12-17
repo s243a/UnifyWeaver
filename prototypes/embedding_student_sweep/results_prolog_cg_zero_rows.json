@@ -1,0 +1,149 @@
+{
+ "folders": 300,
+ "edges": 314,
+ "batch": 5,
+ "zero_rows": [
+  1,
+  3
+ ],
+ "tolerance": 1e-08,
+ "torch_device": "cpu",
+ "passed": true,
+ "results": [
+  {
+   "case": "SWI reference, loop written in the spec",
+   "finite": true,
+   "zero_rows_stay_zero": true,
+   "worst_relative_error": 5.350460563553052e-13,
+   "steps": null,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "jax: solve_leaky_iterated",
+   "finite": true,
+   "zero_rows_stay_zero": true,
+   "worst_relative_error": 5.353321772410567e-13,
+   "steps": null,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "jax: solve_leaky_declared",
+   "finite": true,
+   "zero_rows_stay_zero": true,
+   "worst_relative_error": 5.353321772410567e-13,
+   "steps": null,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "jax: solve_leaky_cg",
+   "finite": true,
+   "zero_rows_stay_zero": true,
+   "worst_relative_error": 6.794063343181875e-13,
+   "steps": null,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "jax: kernel",
+   "finite": true,
+   "zero_rows_stay_zero": true,
+   "worst_relative_error": 6.795861665930203e-13,
+   "steps": null,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "torch: solve_leaky_iterated",
+   "finite": true,
+   "zero_rows_stay_zero": true,
+   "worst_relative_error": 5.353321772410567e-13,
+   "steps": 88,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "torch: solve_leaky_declared",
+   "finite": true,
+   "zero_rows_stay_zero": true,
+   "worst_relative_error": 5.353321772410567e-13,
+   "steps": 88,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "torch: solve_leaky_cg",
+   "finite": true,
+   "zero_rows_stay_zero": true,
+   "worst_relative_error": 5.353321772410567e-13,
+   "steps": null,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "torch: kernel",
+   "finite": true,
+   "zero_rows_stay_zero": true,
+   "worst_relative_error": 5.35141429983889e-13,
+   "steps": null,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "gradient, jax: solve_leaky_iterated",
+   "passed": null,
+   "note": "not differentiable by design"
+  },
+  {
+   "case": "gradient, torch: solve_leaky_iterated (through the loop)",
+   "finite": true,
+   "worst_relative_error": 1.706943124461681e-11,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "gradient, jax: solve_leaky_declared",
+   "finite": true,
+   "worst_relative_error": 1.854913058311757e-12,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "gradient, torch: solve_leaky_declared (implicit)",
+   "finite": true,
+   "worst_relative_error": 1.854437652901797e-12,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "gradient, jax: solve_leaky_cg",
+   "finite": true,
+   "worst_relative_error": 2.000862519169503e-12,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "gradient, torch: solve_leaky_cg (implicit)",
+   "finite": true,
+   "worst_relative_error": 1.854437652901797e-12,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "gradient, jax: kernel",
+   "finite": true,
+   "worst_relative_error": 2.000505965112033e-12,
+   "passed": true,
+   "note": ""
+  },
+  {
+   "case": "gradient, torch: kernel (through the loop)",
+   "finite": true,
+   "worst_relative_error": 1.7069490670293055e-11,
+   "passed": true,
+   "note": ""
+  }
+ ]
+}

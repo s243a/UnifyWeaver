@@ -30,7 +30,8 @@
 
 :- module(declarative_model_torch, [
     dm_torch_compile/2,   % +Clauses, -PythonSource (string)
-    dm_spec_hash/2        % +Clauses, -Hash (atom)
+    dm_spec_hash/2,       % +Clauses, -Hash (atom)
+    dm_spec_lowered/3     % +Clauses, +Target, -Lowered (shared with JAX)
 ]).
 
 :- use_module(library(apply)).
@@ -47,14 +48,36 @@ dm_spec_hash(Clauses, Hash) :-
 
 %% dm_torch_compile(+Clauses, -Source) is det.
 dm_torch_compile(Clauses, Source) :-
-    spec_params(Clauses, Params),
-    spec_frozen(Clauses, Frozen),
-    spec_student(Clauses, Frozen, Params, Features, ForwardExpr),
-    spec_objective(Clauses, Params, Tau, Lambda, L2Names),
-    dm_spec_hash(Clauses, Hash),
+    dm_spec_lowered(Clauses, torch,
+                    lowered(Hash, Params, Features, ForwardExpr,
+                            Tau, Lambda, L2Names)),
     with_output_to(string(Source),
         emit_module(Hash, Params, Features, ForwardExpr,
                     Tau, Lambda, L2Names)).
+
+%% dm_spec_lowered(+Clauses, +Target, -Lowered) is det.
+%  The checked parts of a spec, with the student formula as Python text
+%  for Target:
+%    torch  parameters are self.Name, functions torch.exp / torch.log
+%    jax    parameters are params["Name"], functions jnp.exp / jnp.log
+%  Lowered = lowered(Hash, Params, Features, Expr, Tau, Lambda, L2Names),
+%  Params = [p(Name, Init, Constraint)] in declaration order. Both code
+%  generators use this one reading of the spec.
+dm_spec_lowered(Clauses, Target, lowered(Hash, Params, Features, Expr,
+                                         Tau, Lambda, L2Names)) :-
+    must_be(oneof([torch, jax]), Target),
+    spec_params(Clauses, Params),
+    spec_frozen(Clauses, Frozen),
+    spec_student(Clauses, Target, Frozen, Params, Features, Expr),
+    spec_objective(Clauses, Params, Tau, Lambda, L2Names),
+    dm_spec_hash(Clauses, Hash).
+
+% How the generated Python names a parameter and a function, per target.
+param_text(torch, N, Py) :- format(atom(Py), 'self.~w', [N]).
+param_text(jax, N, Py)   :- format(atom(Py), 'params["~w"]', [N]).
+
+lib_prefix(torch, torch).
+lib_prefix(jax, jnp).
 
 % ---------------------------------------------------------------------------
 % Declarations
@@ -97,7 +120,7 @@ spec_frozen(Clauses, Frozen) :-
 % The student rule
 % ---------------------------------------------------------------------------
 
-spec_student(Clauses, Frozen, Params, Features, Expr) :-
+spec_student(Clauses, Target, Frozen, Params, Features, Expr) :-
     findall(H-B, ( member(Cl, Clauses), student_clause(Cl, H, B) ), HBs),
     (   HBs = [student_logit(Ps, Q, C, S)-Body] -> true
     ;   domain_error(exactly_one_clause(student_logit/4), HBs)
@@ -116,12 +139,14 @@ spec_student(Clauses, Frozen, Params, Features, Expr) :-
     ;   domain_error(student_last_goal_is(S), Last)
     ),
     pairs_names(Params, ParamNames),
-    foldl(student_goal(Ps, Q, C, Frozen, ParamNames), Pre, []-[], Env-FsRev),
+    foldl(student_goal(Target, Ps, Q, C, Frozen, ParamNames), Pre,
+          []-[], Env-FsRev),
     reverse(FsRev, Features),
     (   Features == [] -> domain_error(student_uses_frozen_expert, none)
     ;   true
     ),
-    translate(E, Env, Expr).
+    lib_prefix(Target, Lib),
+    translate(E, Lib, Env, Expr).
 
 student_clause((student_logit(A, B, C, D) :- Body),
                student_logit(A, B, C, D), Body).
@@ -133,13 +158,13 @@ conj_list((A, B), Gs) :- !,
 conj_list(G, [G]).
 
 % Env is a list of Var-PythonText for the variables a goal has bound.
-student_goal(Ps, Q, C, Frozen, ParamNames, G, Env0-Fs0, Env-Fs) :-
+student_goal(Target, Ps, Q, C, Frozen, ParamNames, G, Env0-Fs0, Env-Fs) :-
     (   G = memberchk(N-W, Ps1), Ps1 == Ps
     ->  (   atom(N), memberchk(N, ParamNames) -> true
         ;   existence_error(param, N)
         ),
         fresh(W, Env0, G),
-        format(atom(Py), 'self.~w', [N]),
+        param_text(Target, N, Py),
         Env = [W-Py | Env0], Fs = Fs0
     ;   compound(G), G =.. [F, Q1, C1, X], memberchk(F, Frozen),
         Q1 == Q, C1 == C
@@ -156,7 +181,7 @@ fresh(X, Env, G) :-
     ;   domain_error(fresh_output_variable, G)
     ).
 
-translate(E, Env, Py) :-
+translate(E, _, Env, Py) :-
     var(E), !,
     (   member(V-P, Env), V == E
     ->  Py = P
@@ -167,7 +192,7 @@ translate(E, Env, Py) :-
 % way). So exp(1.0) is emitted as 2.718281828459045, never as
 % torch.exp(1.0), which needs a tensor. A constant that is not finite, or
 % can't be evaluated (log(0.0)), is rejected.
-translate(E, _, Py) :-
+translate(E, _, _, Py) :-
     compound(E), ground(E), !,
     (   constant_expr(E) -> true
     ;   domain_error(supported_student_expression, E)
@@ -178,24 +203,24 @@ translate(E, _, Py) :-
     ),
     F is float(V),
     format(atom(Py), '~w', [F]).
-translate(E, _, Py) :-
+translate(E, _, _, Py) :-
     number(E), !,
     (   finite_number(E) -> true
     ;   domain_error(finite_constant, E)
     ),
     F is float(E),
     format(atom(Py), '~w', [F]).
-translate(A + B, Env, Py) :- !, bin(A, '+', B, Env, Py).
-translate(A - B, Env, Py) :- !, bin(A, '-', B, Env, Py).
-translate(A * B, Env, Py) :- !, bin(A, '*', B, Env, Py).
-translate(A / B, Env, Py) :- !, bin(A, '/', B, Env, Py).
-translate(-A, Env, Py) :- !,
-    translate(A, Env, PA), format(atom(Py), '(-~w)', [PA]).
-translate(exp(A), Env, Py) :- !,
-    translate(A, Env, PA), format(atom(Py), 'torch.exp(~w)', [PA]).
-translate(log(A), Env, Py) :- !,
-    translate(A, Env, PA), format(atom(Py), 'torch.log(~w)', [PA]).
-translate(E, _, _) :-
+translate(A + B, L, Env, Py) :- !, bin(A, '+', B, L, Env, Py).
+translate(A - B, L, Env, Py) :- !, bin(A, '-', B, L, Env, Py).
+translate(A * B, L, Env, Py) :- !, bin(A, '*', B, L, Env, Py).
+translate(A / B, L, Env, Py) :- !, bin(A, '/', B, L, Env, Py).
+translate(-A, L, Env, Py) :- !,
+    translate(A, L, Env, PA), format(atom(Py), '(-~w)', [PA]).
+translate(exp(A), L, Env, Py) :- !,
+    translate(A, L, Env, PA), format(atom(Py), '~w.exp(~w)', [L, PA]).
+translate(log(A), L, Env, Py) :- !,
+    translate(A, L, Env, PA), format(atom(Py), '~w.log(~w)', [L, PA]).
+translate(E, _, _, _) :-
     domain_error(supported_student_expression, E).
 
 constant_expr(E) :- number(E), !.
@@ -207,9 +232,9 @@ constant_expr(-A) :- !, constant_expr(A).
 constant_expr(exp(A)) :- !, constant_expr(A).
 constant_expr(log(A)) :- constant_expr(A).
 
-bin(A, Op, B, Env, Py) :-
-    translate(A, Env, PA),
-    translate(B, Env, PB),
+bin(A, Op, B, L, Env, Py) :-
+    translate(A, L, Env, PA),
+    translate(B, L, Env, PB),
     format(atom(Py), '(~w ~w ~w)', [PA, Op, PB]).
 
 % ---------------------------------------------------------------------------

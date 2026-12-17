@@ -8,6 +8,10 @@
 % a title embedding and a contents centroid, each its latent plus
 % independent noise. A query's embedding is its true folder's latent plus
 % noise. tree_dist/3 is the exact counting spec from #4449.
+%
+% heldout(H) relabels the last H generated queries as heldout_query/1
+% instead of train_query/1. The generated values are the same for every
+% H; only the split changes. The default, 0, is the one-step demo's data.
 
 :- module(dm_demo_data, [
     dm_demo_build/2,       % +Seed, +Options
@@ -20,19 +24,23 @@
 :- use_module('../../src/unifyweaver/targets/wam_circuit_ancestry').
 
 :- dynamic
-    query/1, train_query/1, folder/1, embedding/2, title_embedding/2,
-    content_centroid/2, true_folder/2, forest/1.
+    query/1, train_query/1, heldout_query/1, folder/1, embedding/2,
+    title_embedding/2, content_centroid/2, true_folder/2, forest/1.
 
 %% dm_demo_build(+Seed, +Options) is det.
 %  Options: folders(N) (default 15), roots(R) (2), max_depth(D) (3),
-%  queries(Q) (24), dim(K) (8).
+%  queries(Q) (24), dim(K) (8), heldout(H) (0, at most Q - 1).
 dm_demo_build(Seed, Options) :-
     option_or(folders(N), Options, 15),
     option_or(roots(R), Options, 2),
     option_or(max_depth(D), Options, 3),
     option_or(queries(NQ), Options, 24),
     option_or(dim(K), Options, 8),
+    option_or(heldout(NH), Options, 0),
+    must_be(nonneg, NH),
+    (   NH < NQ -> true ; domain_error(heldout_below_queries(NQ), NH) ),
     retractall(query(_)), retractall(train_query(_)),
+    retractall(heldout_query(_)),
     retractall(folder(_)), retractall(embedding(_, _)),
     retractall(title_embedding(_, _)), retractall(content_centroid(_, _)),
     retractall(true_folder(_, _)), retractall(forest(_)),
@@ -41,7 +49,8 @@ dm_demo_build(Seed, Options) :-
     S0 is Seed * 7919 + 1,
     latents(1, N, K, F, S0, [], Lat, S1),
     foldl(folder_views(K), Lat, S1, S2),
-    queries(1, NQ, N, K, Lat, S2, _).
+    FirstHeld is NQ - NH + 1,
+    queries(1, NQ, FirstHeld, N, K, Lat, S2, _).
 
 option_or(Opt, Options, Default) :-
     (   memberchk(Opt, Options) -> true ; arg(1, Opt, Default) ).
@@ -67,18 +76,19 @@ folder_views(K, V-X, S0, S) :-
     assertz(title_embedding(V, T)),
     assertz(content_centroid(V, Cn)).
 
-queries(I, NQ, _, _, _, S, S) :- I > NQ, !.
-queries(I, NQ, N, K, Lat, S0, S) :-
+queries(I, NQ, _, _, _, _, S, S) :- I > NQ, !.
+queries(I, NQ, FirstHeld, N, K, Lat, S0, S) :-
     lcg(S0, S1),
     G is 1 + (S1 >> 16) mod N,      % high bits: the low bits cycle
     memberchk(G-X, Lat),
     gauss_vec(K, 0.7, S1, Noise, S2),
     maplist([A, B, C]>>(C is A + B), X, Noise, E),
     format(atom(Q), 'q~w', [I]),
-    assertz(query(Q)), assertz(train_query(Q)),
+    assertz(query(Q)),
+    (   I >= FirstHeld -> assertz(heldout_query(Q)) ; assertz(train_query(Q)) ),
     assertz(embedding(Q, E)), assertz(true_folder(Q, G)),
     I1 is I + 1,
-    queries(I1, NQ, N, K, Lat, S2, S).
+    queries(I1, NQ, FirstHeld, N, K, Lat, S2, S).
 
 % Deterministic pseudo-random numbers (no dependence on SWI's random).
 lcg(S0, S) :- S is (1103515245 * S0 + 12345) mod 2147483648.

@@ -1,0 +1,15 @@
+{{match part}}
+The repeated pieces of a generated re-ranker module. Text here, before the
+first case, is discarded. Each function body ends with the three newlines
+that separate it from the next definition.
+{{case entry}}    "{{name}}": {{value}},
+{{case param}}    ("{{name}}", {{value}}, "{{constraint}}"),
+{{case leak}}def leak_weight_{{kind}}(s, n, k):
+    return {{expression}} + 0.0 * n
+
+
+{{case readout}}def readout_{{kind}}(s, v, g):
+    return {{expression}}
+
+
+{{/match}}

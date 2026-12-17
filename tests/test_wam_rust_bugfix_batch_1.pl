@@ -15,6 +15,8 @@
 %   B4  dynamic rule bodies resume on redo instead of re-running
 %   B5  lowered ITE: a failing call in the condition leaves its frame behind
 %   B6  `_XT<N>` aggregate template scratch registers (slot 0 = A1)
+%   FT  template variables bound outside the aggregate
+%       (docs/reports/wam_findall_bound_template_fix.md, ledger D146)
 %
 % The harness is the one of tests/test_wam_rust_baseline_fixes.pl: one source
 % of truth (bb_clause/2), asserted into user: for SWI and handed to
@@ -284,6 +286,79 @@ bb_clause(xt_bound_var, (xt_bound_var(L) :- X = a, findall(X, member(X, [a, b]),
 bb_program(xt_count, 'B6', xt_count(N, L), [N, L], true).
 bb_clause(xt_count, (xt_count(N, L) :- aggregate_all(count, member(_, [a, b]), N), findall(f(g(N)), member(_, [x]), L))).
 
+% --- FT: template variables bound outside the aggregate ----------------
+%
+% docs/reports/wam_findall_bound_template_fix.md (ledger D146). The shared
+% compiler initialised every template variable with `put_variable R, R`
+% before begin_aggregate, also one already seen in the clause (a head
+% argument, an earlier goal's result), which lost its binding. Now only
+% template variables first seen in the aggregate are initialised. The
+% xt_arg_live, xt_bound_var and xt_count programs above are the original
+% reproductions.
+%
+% A head argument as the whole template, called bound and unbound.
+bb_program(ft_head_bound,   'FT', ft_head(a, L), L, true).
+bb_program(ft_head_unbound, 'FT', ( ft_head(X, L), var(X) ), L, true).
+bb_clause(ft_head_bound, (ft_head(X, L) :- findall(X, member(X, [a, b, a]), L))).
+% A head argument inside a compound template whose inner goal is a user
+% predicate (the template is built after a `call`, not a builtin).
+bb_program(ft_head_call, 'FT', ft_head_call(z, L), L, true).
+bb_clause(ft_head_call, (ft_head_call(A, L) :- findall(f(X, g(A)), ft_gen(X), L))).
+bb_clause(ft_head_call, (ft_gen(X) :- member(Y, [1, 2]), Z = Y, X = Z)).
+% The resolver's virtual-provider ceiling shape: a head argument in the
+% template that the inner goal also reads.
+bb_program(ft_ceiling, 'FT', ft_ceiling(ge(2), R), R, true).
+bb_clause(ft_ceiling, (ft_ceiling(C, Rs) :- findall(blocked(P, needs(C), base_has(V)), ( ft_prov(P, V, VV), \+ ft_sat(VV, C) ), Rs))).
+bb_clause(ft_ceiling, ft_prov(p1, 1, 1)).
+bb_clause(ft_ceiling, ft_prov(p2, 3, 3)).
+bb_clause(ft_ceiling, ft_prov(p3, 2, unversioned)).
+bb_clause(ft_ceiling, ft_sat(unversioned, any)).
+bb_clause(ft_ceiling, (ft_sat(V, ge(N)) :- integer(V), V >= N)).
+% aggregate_all/3 forms: sum, max, bag, set, count with a bound variable.
+bb_program(ft_sum, 'FT', ft_sum(S), S, true).
+bb_clause(ft_sum, (ft_sum(S) :- X = 2, aggregate_all(sum(X), member(X, [1, 2, 3, 2]), S))).
+bb_program(ft_max, 'FT', ft_max(M), M, true).
+bb_clause(ft_max, (ft_max(M) :- W = 4, aggregate_all(max(W), member(W, [3, 4, 5, 4]), M))).
+bb_program(ft_min, 'FT', ft_min(M), M, true).
+bb_clause(ft_min, (ft_min(M) :- X = 3, aggregate_all(min(X), member(X, [5, 3, 1]), M))).
+bb_program(ft_bagset, 'FT', ft_bagset(B, S), [B, S], true).
+bb_clause(ft_bagset, (ft_bagset(B, S) :- K = k, aggregate_all(bag(f(X, K)), member(X, [b, a, b]), B), X0 = b, aggregate_all(set(X0), member(X0, [b, a, c, b]), S))).
+bb_program(ft_count_bound, 'FT', ft_count_bound(N), N, true).
+bb_clause(ft_count_bound, (ft_count_bound(N) :- X = b, aggregate_all(count, member(X, [a, b, b]), N))).
+% bagof/3 and setof/3 with a bound template variable.
+bb_program(ft_bagof, 'FT', ft_bagof(L), L, true).
+bb_clause(ft_bagof, (ft_bagof(L) :- X = a, bagof(X, member(X, [a, b, a]), L))).
+bb_program(ft_setof, 'FT', ft_setof(L), L, true).
+bb_clause(ft_setof, (ft_setof(L) :- K = z, setof(p(X, K), member(X, [b, a, b]), L))).
+% Nested: the inner template reads a variable bound by the outer goal and
+% one bound before the outer aggregate.
+bb_program(ft_nested, 'FT', ft_nested(L), L, true).
+bb_clause(ft_nested, (ft_nested(L) :- K = k, findall(p(X, Ys), ( member(X, [1, 2]), findall(f(X, K, Y), member(Y, [a, b]), Ys) ), L))).
+% A variable reused by sequential aggregates stays unbound between them
+% (the second aggregate no longer reinitialises it), unless a goal binds it.
+bb_program(ft_seq_reuse, 'FT', ft_seq_reuse(A, B), [A, B], true).
+bb_clause(ft_seq_reuse, (ft_seq_reuse(A, B) :- findall(X, member(X, [1, 2]), A), findall(X, member(X, [3, 4]), B))).
+bb_program(ft_seq_bound, 'FT', ft_seq_bound(A, B), [A, B], true).
+bb_clause(ft_seq_bound, (ft_seq_bound(A, B) :- findall(X, member(X, [1, 2]), A), X = 2, findall(X, member(X, [1, 2, 3]), B))).
+% A variable first seen inside an earlier aggregate's goal, a negation or
+% a forall/2 is not bound afterwards (its register is stale): a later
+% template still initialises it.
+bb_program(ft_after_inner, 'FT', ft_after_inner(A, B), [A, B], true).
+bb_clause(ft_after_inner, (ft_after_inner(A, B) :- findall(Y, member(p(Y, X), [p(1, a), p(2, b)]), A), findall(X, member(X, [c, d]), B))).
+bb_program(ft_after_naf, 'FT', ft_after_naf(L), L, true).
+bb_clause(ft_after_naf, (ft_after_naf(L) :- \+ member(X, []), findall(X, member(X, [c, d]), L))).
+bb_program(ft_after_forall, 'FT', ft_after_forall(L), L, true).
+bb_clause(ft_after_forall, (ft_after_forall(L) :- forall(member(X, [a]), atom(X)), findall(X, member(X, [c, d]), L))).
+% Bound in an if-then-else or a disjunction before the aggregate.
+bb_program(ft_ite, 'FT', ft_ite(L), L, true).
+bb_clause(ft_ite, (ft_ite(L) :- ( ft_yes -> X = a ; X = b ), findall(X, member(X, [a, b]), L))).
+bb_clause(ft_ite, ft_yes).
+bb_program(ft_disj, 'FT', ft_disj(L), L, true).
+bb_clause(ft_disj, (ft_disj(L) :- ( X = a ; X = c ), findall(X, member(X, [a, b, c]), L))).
+% The same variable twice in a template (unchanged behaviour).
+bb_program(ft_twice, 'FT', ft_twice(L), L, true).
+bb_clause(ft_twice, (ft_twice(L) :- findall(p(X, X), member(X, [1, 2]), L))).
+
 bb_dynamic(dyn_w/1).
 bb_dynamic(dyn_rl/2).
 bb_dynamic(dyn_c/1).
@@ -338,6 +413,9 @@ bb_lowered_out_of_scope(Name, lowered_call_of_unlabelled_predicate_fails) :-
 % Every B6 program is an aggregate (dropped by the lowered emitter).
 bb_lowered_out_of_scope(Name, lowered_aggregates_unsupported) :-
     bb_program(Name, 'B6', _, _, _).
+% So is every FT program.
+bb_lowered_out_of_scope(Name, lowered_aggregates_unsupported) :-
+    bb_program(Name, 'FT', _, _, _).
 
 %% bb_known_divergence(?Mode, ?Name, ?Why)
 %  Programs whose interpreted entry still differs from SWI-Prolog for a
@@ -345,20 +423,11 @@ bb_lowered_out_of_scope(Name, lowered_aggregates_unsupported) :-
 %  known_divergences_still_present asserts that each still differs, so the
 %  fix that removes one must delete its line.
 %
-%  The shared compiler (wam_target.pl compile_aggregate_all/6 and
-%  init_template_leaf_vars/4) initialises every template variable with
-%  `put_variable R, R` before begin_aggregate, also a variable that is
-%  already bound outside the aggregate (a head argument, the result of an
-%  earlier goal), which loses its binding: findall(f(g(X), A), ..., L) with
-%  A = z collects f(g(1), _), and findall(X, member(X, [a, b]), L) with X = a
-%  gives [a, b] (SWI [a]). Found while testing B6; it is not the `_XT<N>`
-%  aliasing and needs a change to the shared compiler.
-bb_known_divergence(interpreter, xt_arg_live, template_var_bound_outside_is_reinitialised).
-bb_known_divergence(functions,   xt_arg_live, template_var_bound_outside_is_reinitialised).
-bb_known_divergence(interpreter, xt_bound_var, template_var_bound_outside_is_reinitialised).
-bb_known_divergence(functions,   xt_bound_var, template_var_bound_outside_is_reinitialised).
-bb_known_divergence(interpreter, xt_count,    template_var_bound_outside_is_reinitialised).
-bb_known_divergence(functions,   xt_count,    template_var_bound_outside_is_reinitialised).
+%  None at present. xt_arg_live, xt_bound_var and xt_count were listed here
+%  (template_var_bound_outside_is_reinitialised: the shared compiler
+%  reinitialised template variables already bound outside the aggregate)
+%  until the fix of docs/reports/wam_findall_bound_template_fix.md (D146).
+:- dynamic bb_known_divergence/3.
 
 %% bb_lowered_required(?Name)
 %  Programs whose query predicate MUST be lowered in functions mode, so the
