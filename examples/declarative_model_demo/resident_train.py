@@ -233,11 +233,13 @@ def features(model, table, rows=None):
 # The device step and the scanned chunk
 # ---------------------------------------------------------------------------
 
-# Bits of the sticky error flag. Each step tests its own loss, its raw
-# gradient and the updated parameters. The gradient has its own test
-# because the nonneg clamp hides an overflow: max(p - inf, 0) is 0.0.
+# Bits of the sticky error flag. Each step tests its own loss, its
+# gradient and the raw update p - lr * g, before the nonneg clamp. After
+# the clamp is too late: max(-inf, 0) is a valid-looking 0.0, and lr * g can
+# overflow with both factors finite. A finite raw update stays finite when
+# clamped, so the new parameters need no test of their own.
 ERRORS = ((1, "bad folder ID"), (2, "non-finite loss"),
-          (4, "non-finite gradient"), (8, "non-finite parameter"))
+          (4, "non-finite gradient"), (8, "non-finite update"))
 
 
 def describe_errors(bits):
@@ -281,14 +283,15 @@ def make_chunk(model, n_train, length, trace):
             return model.loss(p, model.student_logits(p, **feats), teacher)
 
         loss, grads = jax.value_and_grad(objective)(params)
-        new = model.sgd_update(params, grads)
+        raw = model.sgd_raw(params, grads)
+        new = model.project(raw)
         out = {"loss": loss}
         if trace:
             out.update(rows=rows, params_before=params, grads=grads,
                        distance_sum=d.sum())
         now = sum(bit * test.astype(jnp.int32) for (bit, _), test in zip(
             ERRORS, (bad.any(), _non_finite(loss), _non_finite(grads),
-                     _non_finite(new))))
+                     _non_finite(raw))))
         # Keep the first failing step and only its bits: what follows is
         # fallout from it.
         fresh = (first < 0) & (now != 0)

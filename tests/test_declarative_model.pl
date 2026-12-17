@@ -480,6 +480,16 @@ test(jax_generator_reads_loop_declarations) :-
     sub_string(Py, _, _, _, "params[\"w_title\"] * log_title"),
     \+ sub_string(Py, _, _, _, "torch").
 
+% The loop tests the raw update for overflow, so the clamp must be apart.
+test(jax_generator_keeps_the_clamp_out_of_the_raw_update) :-
+    base_clauses(Cs0),
+    swap(param(w_title, _), [param(w_title, signed)], Cs0, Cs),
+    dm_jax_compile(Cs, Py),
+    sub_string(Py, _, _, _, "\"w_title\": params[\"w_title\"] - LEARNING_RATE * grads[\"w_title\"]"),
+    sub_string(Py, _, _, _, "\"w_content\": params[\"w_content\"] - LEARNING_RATE * grads[\"w_content\"]"),
+    sub_string(Py, _, _, _, "\"w_title\": raw[\"w_title\"]"),
+    sub_string(Py, _, _, _, "\"w_content\": jnp.maximum(raw[\"w_content\"], 0.0)").
+
 test(jax_generator_needs_a_batch,
      [throws(error(domain_error(one_batch, []), _))]) :-
     base_clauses(Cs0),

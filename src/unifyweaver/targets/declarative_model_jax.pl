@@ -19,7 +19,9 @@
 %   student_logits(params, **features)   [B, K] student logits
 %   kl_per_query(student, teacher)       [B] KL(teacher || student)
 %   loss(params, student, teacher)       mean KL + L2, as dm_subset_loss/4
-%   sgd_update(params, grads)            one SGD step, then the nonneg clamp
+%   sgd_raw(params, grads)               p - LEARNING_RATE * g, not clamped
+%   project(raw)                         the nonneg clamp
+%   sgd_update(params, grads)            project(sgd_raw(params, grads))
 %   fitted_facts(params, run)            fitted/3 facts for the values
 %
 % The loop itself (sampling, the tree distance, the scan) is generic and
@@ -111,16 +113,22 @@ emit_module(Hash, Params, Features, Expr, Tau, Lambda, L2Names, Opt, LR, B) :-
     forall(member(N, L2Names),
            format('    penalty = penalty + params["~w"] ** 2~n', [N])),
     format('    return kl_per_query(student, teacher).mean() + L2_LAMBDA * penalty~n~n~n'),
-    format('def sgd_update(params, grads):~n'),
-    format('    new = {}~n'),
+    format('def sgd_raw(params, grads):~n'),
+    format('    return {~n'),
+    forall(member(p(N, _, _), Params),
+           format('        "~w": params["~w"] - LEARNING_RATE * grads["~w"],~n',
+                  [N, N, N])),
+    format('    }~n~n~n'),
+    format('def project(raw):~n'),
+    format('    return {~n'),
     forall(member(p(N, _, K), Params),
            (   K == nonneg
-           ->  format('    new["~w"] = jnp.maximum(params["~w"] - LEARNING_RATE * grads["~w"], 0.0)~n',
-                      [N, N, N])
-           ;   format('    new["~w"] = params["~w"] - LEARNING_RATE * grads["~w"]~n',
-                      [N, N, N])
+           ->  format('        "~w": jnp.maximum(raw["~w"], 0.0),~n', [N, N])
+           ;   format('        "~w": raw["~w"],~n', [N, N])
            )),
-    format('    return new~n~n~n'),
+    format('    }~n~n~n'),
+    format('def sgd_update(params, grads):~n'),
+    format('    return project(sgd_raw(params, grads))~n~n~n'),
     format('def _prolog_float(x):~n'),
     format('    text = repr(float(x))~n'),
     format('    if "e" in text and "." not in text:~n'),

@@ -63,7 +63,7 @@ failed: the temperature check, then the student-rule check. Everything
 else still passed. That is what tells a generator that reads the spec
 apart from one that copies the base equation.
 
-`tests/test_declarative_model.pl` has 60 Prolog tests (13 of them, in
+`tests/test_declarative_model.pl` has 61 Prolog tests (14 of them, in
 `dm_resident_loop`, cover the resident loop below):
 - **The candidate contract:**
   - no candidate list, and two candidate lists;
@@ -207,7 +207,7 @@ optimum on the boundary is tested.
 
 ### What the loop refuses
 
-`test_resident_train_guards.py` has 21 tests, and all pass on the GPU and
+`test_resident_train_guards.py` has 22 tests, and all pass on the GPU and
 the CPU. Each of 14 guards or bindings was removed in turn in a scratch
 copy, and at least one test failed every time.
 
@@ -221,9 +221,10 @@ copy, and at least one test failed every time.
     reordered candidates are well-formed, so no shape check sees them. The
     SWI replay does, and a test shows it for each.
 - **Non-finite values.**
-  - Every step tests its loss, its raw gradient and its updated parameters
-    on the device. The gradient needs its own test: the clamp turns
-    `p - inf` into a normal-looking `0.0`.
+  - Every step tests its loss, its gradient and its raw update `p - lr·g`
+    on the device. The update is tested before the clamp, which would turn
+    `-inf` into a normal-looking `0.0`. A finite gradient times a finite
+    learning rate can overflow that way.
   - The run stops at the next readback. It names the first bad step, which
     is the same for every `--report-every`, and writes no files.
   - A non-finite held-out KL or logit is also an error.

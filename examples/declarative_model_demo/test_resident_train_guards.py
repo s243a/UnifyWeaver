@@ -276,13 +276,37 @@ class NonFinite(Case):
                 said = self.fails(self.data(model=HIDDEN), "step 0 .*non-finite gradient",
                                   steps=1, report_every=1, dtype=dtype)
                 self.assertNotIn("loss", said)
-                self.assertNotIn("parameter", said)
+
+    def test_update_overflow_hidden_by_the_clamp(self):
+        # Finite gradient, finite learning rate, infinite product: the raw
+        # update is -inf and the clamp turns it into a valid-looking 0.0.
+        # The added term gives w_title a gradient of about 100.
+        steep = ("    penalty = 0.0\n", '    penalty = 1e4 * params["w_title"]\n')
+        for dtype, rate in (("float64", 1e307), ("float32", 1e37)):
+            with self.subTest(dtype):
+                d = self.data(model=[steep, (LR, f"LEARNING_RATE = {rate}")])
+                model = rt.load_model(d)
+                # The premise: every input is finite, and so is the result.
+                _, tree, train, _ = rt.load_tables(d, model, np.dtype(dtype))
+                true = np.broadcast_to(train["true"][:, None], train["candidates"].shape)
+                dist, _ = jax.jit(rt.tree_distance)(
+                    tree["paths"], tree["depths"], train["candidates"], true)
+                params = model.init_params(np.dtype(dtype))
+                loss, grads = jax.value_and_grad(lambda p: model.loss(
+                    p, model.student_logits(p, **rt.features(model, train)),
+                    -dist.astype(dtype)))(params)
+                self.assertTrue(np.isfinite(np.dtype(dtype).type(rate)))
+                self.assertTrue(np.isfinite([loss, *grads.values()]).all())
+                self.assertEqual(float(model.sgd_update(params, grads)["w_title"]), 0.0)
+                said = self.fails(d, r"step 0 \(0-based\): non-finite update$",
+                                  steps=1, report_every=1, dtype=dtype)
+                self.assertNotIn("gradient", said)
 
     def test_parameter_overflow_on_the_last_step(self):
         # Finite loss and gradient; only the update overflows, and no later
         # step exists to notice it.
         said = self.fails(self.data(model=[(LR, "LEARNING_RATE = 1e40")]),
-                          "step 0 .*non-finite parameter", steps=1,
+                          "step 0 .*non-finite update", steps=1,
                           report_every=1, dtype="float32")
         self.assertNotIn("loss", said)
         self.assertNotIn("gradient", said)
