@@ -63,7 +63,8 @@ failed: the temperature check, then the student-rule check. Everything
 else still passed. That is what tells a generator that reads the spec
 apart from one that copies the base equation.
 
-`tests/test_declarative_model.pl` has 47 Prolog tests:
+`tests/test_declarative_model.pl` has 61 Prolog tests (14 of them, in
+`dm_resident_loop`, cover the resident loop below):
 - **The candidate contract:**
   - no candidate list, and two candidate lists;
   - an empty list, and a duplicate ID;
@@ -104,3 +105,195 @@ tells the generator which goals are frozen inputs.
 The frozen experts and the teacher are evaluated in SWI-Prolog and passed
 to PyTorch as tensors, as the proposal's §5 describes. Only the student
 formula and the loss are generated.
+
+## Resident training loop (JAX)
+
+The first slice of `docs/proposals/RESIDENT_TRAINING_LOOP_PROPOSAL.md`
+(#4474). The whole training step runs on one JAX device:
+1. sample the queries;
+2. gather their candidates and frozen expert rows;
+3. compute exact integer tree distances to the true folder;
+4. form the teacher `softmax(-d/τ)`;
+5. take the declared loss and its gradient;
+6. apply SGD and the `nonneg` clamp.
+
+The tree, the tables, the PRNG key, the parameters and the error flag
+stay resident. The host reads back the per-step losses once per chunk.
+
+The teacher is the existing exact tree distance. No Laplacian features
+are used, so this is the baseline.
+
+| File | What it is |
+|---|---|
+| `filing_spec.pl` | Now also declares `optimizer(sgd, [learning_rate(0.1)])` and `batch(sample(train_query, size(8), with_replacement))`. The one-step PyTorch demo ignores both. |
+| `../../src/unifyweaver/targets/declarative_model_jax.pl` | Generates `model_jax.py` from the spec: the student formula, the KL + L2 loss, the SGD update with the clamp, and the constants. It shares one lowering with the PyTorch generator (`dm_spec_lowered/3`), so the two can't drift. |
+| `demo_main.pl` | Five new commands: `loop_export`, `loop_distances`, `loop_replay`, `loop_evaluate` and `loop_spot_check`. |
+| `demo_data.pl` | A new `heldout(H)` option relabels the last H queries as `heldout_query/1`. The default, 0, leaves the existing demo's data unchanged. |
+| `resident_train.py` | The loop:<ul><li>integer-only tree preparation with a super-root;</li><li>the `lax.scan` chunk;</li><li>held-out KL;</li><li>`infer`;</li><li>the run record and `fitted/3`.</li></ul> |
+| `test_resident_train.py` | The checks below: good runs are right. |
+| `test_resident_train_guards.py` | What the loop must refuse: wrong tables, non-finite values, bad saved weights. |
+| `bench_resident_train.py` | Throughput on a larger synthetic forest. |
+
+### Run
+
+```bash
+D=$(mktemp -d)
+swipl examples/declarative_model_demo/demo_main.pl loop_export base 7 8 $D
+python3 examples/declarative_model_demo/resident_train.py train --data $D \
+    --device gpu --steps 1000 --seed 7 --report-every 100 \
+    --eval-at 0,500,1000 --run demo_s7 --out $D/run
+python3 examples/declarative_model_demo/test_resident_train.py --device gpu
+JAX_PLATFORMS=cpu python3 examples/declarative_model_demo/test_resident_train.py --device cpu
+python3 examples/declarative_model_demo/test_resident_train_guards.py --device gpu
+```
+
+The loop needs JAX with x64. It was tested with JAX 0.6.2 and CUDA 12
+on a GTX 1660 SUPER, with `XLA_PYTHON_CLIENT_PREALLOCATE=false`, which
+the scripts set. The CPU arm of the comparison always runs in its own
+process with `JAX_PLATFORMS=cpu`.
+
+### Choices made for this slice
+
+- **Forest.** An explicit super-root row is prepended on the host:
+  - resident ID 1 is the super-root;
+  - original node `v` becomes `v + 1`;
+  - #4469's kernel (`resident_jax._lookup`) is reused unchanged.
+
+  Cross-tree pairs get `depth(A) + depth(B) + 2`, the value
+  `anc_spec_dist/4` already gives them. The preparation takes no codec.
+- **Steps per readback** is the runner option `--report-every`, not a
+  Prolog fact. A step count that is not a multiple of it is rejected.
+- **Run requests** are CLI subcommands (`train`, `infer`). The proposal's
+  `train(...)` and `infer(...)` request terms are not parsed yet.
+- Each `train` writes a run record (`run_record.json`) beside
+  `fitted.pl`. It holds:
+  - the spec hash, the fixture and the query order;
+  - a SHA-256 of the table values used, and one of `fitted.pl`;
+  - the PRNG implementation and the JAX version;
+  - the seed, the step count and the start;
+  - the device and the dtype.
+
+  It does not hold `--report-every`.
+
+### Checks
+
+These were run on the small fixture: 15 folders in two trees, 16
+training and 8 held-out queries, B = 8, K = 15, 200 steps, float64. All
+20 pass on the GPU, and all 20 pass in CPU test mode.
+
+| Check | Result |
+|---|---|
+| Distances vs `anc_spec_dist/4`, every ordered pair of the demo forest (173 same-tree, 52 cross-tree), and of a 60-folder, 4-root, depth-6 forest (2,734 / 866) | 0 mismatches |
+| Device `-d` vs SWI `teacher_logit/3`, all 240 training pairs | exact |
+| **GPU vs CPU process, step for step** (report-every 1) | sampled rows and distance sums identical; parameters identical at every step; losses within 6.7e-16 relative |
+| report-every 1 / 25 / 200, held-out eval on and off | identical rows, losses and parameters (bit for bit) |
+| The untraced chunk (the one timing runs use) vs the traced one | identical losses and parameters |
+| SWI replays all 200 sampled batches at the device's parameters | loss within 3.3e-16; gradient vs central difference within 2.4e-10; next parameters = `clamp(p - lr g)` within 2.4e-11 |
+| Held-out: disjoint, never sampled; KL vs SWI at steps 0, 25, 100, 200 | within 2.2e-16 |
+| Clamp active: `learning_rate(100.0)` (variant `lr_large`) puts both weights exactly at 0.0 on 24 of 50 steps; SWI replays them | next parameters within 2.3e-8 (`lr × 1e-7` allowed); loss within 8.9e-16 |
+| Spec sensitivity: `temperature(0.5)` and `learning_rate(0.05)` regenerated | the run changes; SWI replay still matches |
+| `infer` logits vs SWI `dm_scores/5` at the fitted values, train and held-out | max abs error 0; signature is `(params, expert_rows)` |
+| `fitted/3` reloads in SWI under the run name; `init/2` unchanged | exact |
+| A guarded chunk (`transfer_guard("disallow")`) given a host table | refused |
+
+The float64 tolerance between CPU and GPU is pinned at 1e-12 relative,
+after it was measured at 6.7e-16.
+
+**Not done:** the proposal's full check 5 is not built. It needs a
+two-weight fixture whose constrained optimum has one weight exactly at
+zero, trained to convergence. The clamp itself is exercised, by the
+`lr_large` replay above, but only through overshooting steps. No
+optimum on the boundary is tested.
+
+### What the loop refuses
+
+`test_resident_train_guards.py` has 22 tests, and all pass on the GPU and
+the CPU. Each of 14 guards or bindings was removed in turn in a scratch
+copy, and at least one test failed every time.
+
+- **Input tables.**
+  - `loop_data.json` alone decides where the tables come from. An `.npz`
+    is read only if the JSON names it and its SHA-256 matches.
+  - Shapes, integer IDs, unique candidates, expert names and finite values
+    (in the run's dtype) are checked before upload. Nothing is reshaped or
+    rounded to fit.
+  - Swapped experts, shifted true folders, reversed expert rows and
+    reordered candidates are well-formed, so no shape check sees them. The
+    SWI replay does, and a test shows it for each.
+- **Non-finite values.**
+  - Every step tests its loss, its gradient and its raw update `p - lr·g`
+    on the device. The update is tested before the clamp, which would turn
+    `-inf` into a normal-looking `0.0`. A finite gradient times a finite
+    learning rate can overflow that way.
+  - The run stops at the next readback. It names the first bad step, which
+    is the same for every `--report-every`, and writes no files.
+  - A non-finite held-out KL or logit is also an error.
+- **Saved weights.**
+  - Reading follows SWI's loader: one finite value per declared parameter,
+    `nonneg` respected. Eleven bad files are refused by both. Unlike SWI,
+    it also refuses an undeclared parameter.
+  - `infer` also requires the run record beside `fitted.pl`, with the same
+    spec, the same run name and an unchanged file.
+  - The same value checks run before anything is written.
+
+### Throughput
+
+`bench_resident_train.py` ran with these settings:
+- **Forest:** 2,000 folders, 8 roots, depth 8, from `anc_gen_forest/5`.
+- **Queries:** 4,096 training and 512 held-out. All folders are candidates, so K = 2,000.
+- **Steps:** B = 256 (the `batch_256` variant), 1,000 steps, seed 7.
+- **Hardware:** GTX 1660 SUPER vs. JAX CPU on an i7-10700KF (8 logical CPUs visible in WSL2).
+
+The expert rows for this fixture come from NumPy, by the same generative
+model as `demo_data.pl`. SWI's export did not finish 512 queries × 500
+folders in 10 minutes, so it can't build them.
+
+Runs went one at a time, each in its own process, with the device order
+alternating. Compile time and held-out evaluation are excluded from the
+rates; the per-chunk readback is included.
+
+| Device | dtype | report-every | queries/s | candidate pairs/s | train ms | compile ms |
+|---|---|---:|---:|---:|---:|---:|
+| GPU | float32 | 10 | 450,140 | 9.00e8 | 569 | 2,918 |
+| GPU | float32 | 100 | 890,311 | 1.78e9 | 288 | 2,220 |
+| GPU | float32 | 1000 | 943,999 | 1.89e9 | 271 | 1,980 |
+| CPU | float32 | 10 | 39,634 | 7.93e7 | 6,459 | 669 |
+| CPU | float32 | 100 | 37,999 | 7.60e7 | 6,737 | 658 |
+| CPU | float32 | 1000 | 39,868 | 7.97e7 | 6,421 | 624 |
+| GPU | float64 | 10 | 265,108 | 5.30e8 | 966 | 2,614 |
+| GPU | float64 | 100 | 224,012 | 4.48e8 | 1,143 | 2,456 |
+| GPU | float64 | 1000 | 294,419 | 5.89e8 | 870 | 2,264 |
+| CPU | float64 | 10 | 20,096 | 4.02e7 | 12,739 | 633 |
+| CPU | float64 | 100 | 23,147 | 4.63e7 | 11,060 | 698 |
+| CPU | float64 | 1000 | 24,562 | 4.91e7 | 10,423 | 602 |
+
+**Held-out KL at the same step counts:**
+- **float64:** 2.897092574994 → 2.308897169244 (step 500) → 2.297192161315 (step 1000), the same to 12 digits on both devices, at every report-every.
+- **Fitted values:** identical on both devices.
+- **float32:** the held-out KL differs between devices by 4.8e-7 at step 0 and 2.4e-7 at step 500, and agrees to the digits shown at step 1000. float32 has no step-for-step check and no pinned tolerance yet.
+
+**GPU memory:**
+- **XLA peak** (`memory_stats`): 134 MB in float32 and 209 MB in float64.
+- **Tables:** 111 MB and 184 MB.
+- **nvidia-smi:** used memory rose 202–233 MiB (float32) and 347–462 MiB (float64) over the reading before the process. This includes the CUDA context, and other programs' changes: it moved by up to 161 MiB during CPU runs.
+- **Card:** about 1.2–1.4 GB was already in use by other processes.
+
+**Noise.** The machine was in normal use, so treat single rows as rough.
+float64 at report-every 100, for example, gave 224,012 queries/s on the GPU
+in the table and 282,324–298,975 in three repeats (CPU: 22,249–25,087).
+
+**Cost of the non-finite checks.** The version without them and this one
+ran alternately, four times each (float64, report-every 100). Mean
+queries/s went from 297k to 287k on the GPU (3%) and from 24.8k to 24.4k
+on the CPU (2%), which is within the spread of the runs.
+
+**SWI at this size.** The generator samples 500 query–folder pairs from the
+stored tables and has SWI recompute them: the experts agree within 1.8e-15
+and all 500 distances match. SWI does not replay training at this size, so
+the loss and the updates rest on the small-fixture checks and on CPU/GPU
+agreement.
+
+The step is a small amount of arithmetic over 512k candidate pairs, so
+these figures measure the gathers and the LCA comparison more than the
+student. Reading back every 10 steps was slower on the GPU than every
+1,000. No claim is made beyond this fixture.
