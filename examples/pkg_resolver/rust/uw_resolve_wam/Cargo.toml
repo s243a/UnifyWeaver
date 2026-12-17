@@ -114,8 +114,3 @@ mimalloc = ["dep:mimalloc"]
 # that lint on). Off by default and empty: enabling it needs rayon, which is a
 # hard dep only under the generator's parallel(true) option.
 parallel = []
-# R2a (heap-cell rewrite, design section 11.3): debug checks for the cell core
-# (cell_machine.rs): trail every bind and slot write, check retained cells,
-# L1/L3 and env-slot ownership, poison truncated heap cells. Off by default;
-# `cargo test --release --lib --features paranoid` runs the cell tests under it.
-paranoid = []
