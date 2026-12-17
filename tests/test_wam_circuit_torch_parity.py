@@ -461,6 +461,96 @@ class TestWamCircuitTorchParity(unittest.TestCase):
                 case = _minimal_case([{"op": "boolean", "out": "b", "expr": expr}])
                 self._both_raise_like_numpy(case, "16777217")
 
+    def _reference_outcome(self, case):
+        """("ok", snapshot) or (exception type name, message) from NumPy."""
+        try:
+            snap = evaluate_circuit(case, backend=self.numpy_backend).snapshot(
+                self.numpy_backend
+            )
+            return "ok", snap
+        except (ValueError, KeyError, TypeError) as exc:
+            return type(exc).__name__, str(exc)
+
+    def _torch_outcomes(self, case):
+        out = {}
+        for mode, fn in (
+            ("eager", lambda: evaluate_circuit(case, backend=self.torch_backend).snapshot(
+                self.torch_backend)),
+            ("whole", lambda: evaluate_circuit_torch(case, device=DEVICE)),
+        ):
+            try:
+                out[mode] = ("ok", fn())
+            except (ValueError, KeyError, TypeError) as exc:
+                out[mode] = (type(exc).__name__, str(exc))
+        return out
+
+    def _same_as_reference(self, case):
+        kind, ref = self._reference_outcome(case)
+        for mode, (got_kind, got) in self._torch_outcomes(case).items():
+            with self.subTest(mode=mode):
+                self.assertEqual(got_kind, kind, f"{mode}: {got}")
+                if kind == "ok":
+                    self.assertTrue(states_equal(got, ref))
+                else:
+                    self.assertEqual(got, ref)
+        return kind, ref
+
+    def test_short_circuit_skips_missing_and_malformed_operands(self):
+        """``and(0, missing_wire)`` is 0 in the reference, not a KeyError.
+
+        The reference evaluates ``and``/``or`` lazily, so a name nothing
+        defines, a malformed operand, or an unknown boolean op in the skipped
+        branch is never looked at. When the branch is evaluated, the
+        reference raises, and both PyTorch paths must raise the same type
+        with the same message.
+        """
+        skipped_bad = [
+            "missing_wire",
+            {"op": "eq", "args": ["missing_wire", 0]},
+            {"op": "eq", "args": [{"op": "eq", "args": [1, 1]}, 0]},
+            {"op": "no_such_op", "args": [1, 1]},
+            [1, 2],
+        ]
+        for bad in skipped_bad:
+            for expr, evaluated in (
+                ({"op": "and", "args": [0, bad]}, False),
+                ({"op": "or", "args": [1, bad]}, False),
+                ({"op": "and", "args": [1, bad]}, True),
+                ({"op": "or", "args": [0, bad]}, True),
+            ):
+                with self.subTest(expr=json.dumps(expr)):
+                    case = _minimal_case(
+                        [
+                            {"op": "boolean", "out": "b", "expr": expr},
+                            {"op": "affine", "out": "mode_read", "bias": 0,
+                             "terms": [{"w": 1, "x": "b"}]},
+                        ]
+                    )
+                    kind, _ref = self._same_as_reference(case)
+                    if evaluated:
+                        self.assertNotEqual(kind, "ok")
+                    else:
+                        self.assertEqual(kind, "ok")
+
+    def test_missing_name_outside_boolean(self):
+        """A read of an undefined name raises KeyError when reached."""
+        case = _minimal_case(
+            [{"op": "affine", "out": "x", "bias": 0, "terms": [{"w": 1, "x": "nowhere"}]}]
+        )
+        kind, msg = self._same_as_reference(case)
+        self.assertEqual(kind, "KeyError")
+        self.assertIn("circuit_name: nowhere", msg)
+        # An earlier op's error is still reported first.
+        case = _minimal_case(
+            [
+                {"op": "param", "out": "heap_top", "init": 9, "frozen": True},
+                {"op": "affine", "out": "x", "bias": 0, "terms": [{"w": 1, "x": "nowhere"}]},
+            ]
+        )
+        kind, msg = self._same_as_reference(case)
+        self.assertEqual(kind, "ValueError")
+        self.assertIn("grid(heap_top", msg)
+
     def test_earlier_runtime_error_beats_later_bad_literal(self):
         """A bad literal in a later op must not pre-empt an earlier op's error."""
         case = _minimal_case(

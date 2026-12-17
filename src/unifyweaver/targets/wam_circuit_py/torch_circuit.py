@@ -24,9 +24,13 @@ Static problems (a literal, weight, bias or ``param`` init outside the
 contract, a bad ``slot_assign`` index) are also entries in that ordered
 list rather than early raises, because the reference only reports them
 when it reaches them: an earlier op's error wins, and a literal inside an
-``and`` / ``or`` branch the reference skips is never reported. Only
-structural errors (an unknown name, an unsupported op) raise while
-planning.
+``and`` / ``or`` branch the reference skips is never reported. The same
+holds for structural problems the reference only meets at run time: a name
+read before anything defines it (``KeyError``), a malformed boolean operand
+or expression (``TypeError``), an unsupported boolean or circuit op
+(``ValueError``). Each is an ordered entry that raises the reference's
+exception type when reached, so ``and(0, missing_wire)`` evaluates to 0
+exactly as in the reference.
 
 Status follows ``evaluator._finalize_status`` exactly, including the case
 where ``index_read`` latches ``incomplete`` and a later op sets ``fail``
@@ -61,13 +65,21 @@ _EXACT_MSG = (
 
 @dataclass
 class _Check:
-    """One ordered exact-mode check. ``kind`` is exact, grid or static."""
+    """One ordered check. ``kind`` is exact, grid or static.
+
+    A static check raises ``exc`` (ValueError, KeyError or TypeError, as
+    the reference would) with ``message``.
+    """
 
     kind: str
     context: str
     lo: float = 0.0
     hi: float = 0.0
     message: str = ""
+    exc: str = "ValueError"
+
+
+_EXC = {"ValueError": ValueError, "KeyError": KeyError, "TypeError": TypeError}
 
 
 @dataclass
@@ -162,6 +174,48 @@ class _Planner:
 
             return 0, emit
 
+    def deferred_error(self, exc: str, message: str) -> Callable[..., None]:
+        """An error the reference raises only when it reaches this point.
+
+        Returns ``emit(run, active=None)``, which records an always-failing
+        ordered check (gated by ``active``) that raises ``exc(message)``.
+        """
+        self.add_check(_Check("static", "", message=message, exc=exc))
+        dev = self.device
+
+        def emit(run: _Run, active: Any = None) -> None:
+            self.note(
+                run,
+                torch.zeros((), dtype=torch.bool, device=dev),
+                torch.zeros((), dtype=torch.float64, device=dev),
+                active=active,
+            )
+
+        return emit
+
+    def failing_reader(self, exc: str, message: str) -> Callable[..., Any]:
+        emit = self.deferred_error(exc, message)
+        c = self.const(0)
+
+        def read_bad(run: _Run, active: Any = None) -> Any:
+            emit(run, active)
+            return c
+
+        return read_bad
+
+    def bad_operand_reader(self, src: Any) -> Callable[..., Any]:
+        """What the reference's ``_lookup`` raises for a non-name operand.
+
+        ``name in state.wires`` raises Python's own TypeError for an
+        unhashable value (a dict or list); any other value is simply not a
+        defined name, so it is a KeyError.
+        """
+        try:
+            hash(src)
+        except TypeError as exc:
+            return self.failing_reader("TypeError", str(exc))
+        return self.failing_reader("KeyError", f"circuit_name: {src}")
+
     def reader(self, src: Any) -> Callable[..., Any]:
         """Closure ``read(run, active=None)`` giving ``src`` as float32."""
         if isinstance(src, (int, float)):
@@ -175,9 +229,10 @@ class _Planner:
 
             return read_lit
         if not isinstance(src, str):
-            raise TypeError(f"bad circuit operand: {src!r}")
+            return self.bad_operand_reader(src)
         if src not in self.defined:
-            raise KeyError(f"circuit_name: {src}")
+            # The reference's _lookup raises when (and only if) it gets here.
+            return self.failing_reader("KeyError", f"circuit_name: {src}")
         k = self.slot_of[src]
         return lambda run, active=None: run.slots[k]
 
@@ -225,7 +280,9 @@ class _Planner:
         kind = op["op"]
         handler = getattr(self, f"plan_{kind}", None)
         if handler is None:
-            raise ValueError(f"unsupported circuit op: {kind!r}")
+            emit = self.deferred_error("ValueError", f"unsupported circuit op: {kind!r}")
+            self.steps.append(lambda run: emit(run))
+            return
         handler(op)
 
     def plan_affine(self, op: Mapping[str, Any]) -> None:
@@ -412,8 +469,6 @@ class _Planner:
     }
 
     def bool_operand(self, spec: Any) -> Callable[[_Run, Any], Any]:
-        if isinstance(spec, Mapping):
-            raise TypeError(f"bad boolean operand: {spec!r}")
         read = self.reader(spec)
         self.add_check(_Check("exact", f"boolean_operand({spec})"))
 
@@ -440,7 +495,7 @@ class _Planner:
             operand = self.bool_operand(expr)
             return lambda run, active: operand(run, active) != 0.0
         if not isinstance(expr, Mapping):
-            raise TypeError(f"bad boolean expr: {expr!r}")
+            return self.failing_expr("TypeError", f"bad boolean expr: {expr!r}")
         op = expr["op"]
         args = expr["args"]
         if op in self._CMP:
@@ -469,7 +524,17 @@ class _Planner:
                 return a | right(run, active & torch.logical_not(a))
 
             return or_
-        raise ValueError(f"unsupported boolean op: {op!r}")
+        return self.failing_expr("ValueError", f"unsupported boolean op: {op!r}")
+
+    def failing_expr(self, exc: str, message: str) -> Callable[[_Run, Any], Any]:
+        emit = self.deferred_error(exc, message)
+        dev = self.device
+
+        def bad(run: _Run, active: Any) -> Any:
+            emit(run, active)
+            return torch.zeros((), dtype=torch.bool, device=dev)
+
+        return bad
 
 
 def _finalize_status(status0: str, fail: float, inc: float) -> str:
@@ -558,7 +623,7 @@ class TorchCircuit:
                 f"grid({chk.context}, {chk.lo}, {chk.hi}) violated by {bad} "
                 f"(FP32 exact-int max ±{FP32_EXACT_INT_MAX})"
             )
-        raise ValueError(chk.message)
+        raise _EXC[chk.exc](chk.message)
 
     def _snapshot(self, tables: Dict[str, Any], slots: Any, status: str) -> dict:
         p = self.planner
