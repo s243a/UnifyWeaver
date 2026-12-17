@@ -26,16 +26,21 @@ Writing this down first, because two descriptions of #4498 were wrong.
 - **Main already has a set of ancestry lowerings.**
   `src/unifyweaver/targets/wam_circuit_ancestry.pl` lowers ancestry
   questions to Circuit IR by several strategies (`anc_lower/4`):
-  - `walk(I)` and `walk_runtime`: an unrolled parent walk;
-  - `chain` and `csr`: padded or packed chain tables;
-  - `lift`: binary lifting;
-  - `interval`: DFS interval labels;
-  - `count_dot` and `tree_dist`: the same count-of-agreeing-ancestors
-    construction as #4498.
+  - `walk(I)` and `walk_runtime`, `chain`, `csr` and `lift`: each answers
+    `ancestor_at(Node, I)`, the ancestor `I` hops up, by an unrolled
+    parent walk, padded or packed chain tables, or binary lifting. None
+    is a two-node distance walk, and none reports running out of budget:
+    the hop count is bounded by construction;
+  - `interval` and `walk_is_ancestor`: `is_ancestor(A, Node)`;
+  - `count_dot` and `tree_dist`: two-node questions. `tree_dist(table)`
+    is the same count-of-agreeing-ancestors construction as #4498, but
+    it treats NONE (0) as a virtual super-root rather than reporting a
+    bad ID. Its inputs are declared on the grid `0..N`.
 
   Its declarative spec is ordinary Prolog: `anc_spec_shared/4`,
   `anc_spec_depth/3` and `anc_spec_dist/4`. #4498's builder repeats
-  `tree_dist(table)` in Python. They should converge (§6).
+  `tree_dist(table)` in Python, with ID checks added. They should
+  converge, and §6 says how to check that first.
 - **The WAM can already compile to Circuit IR.**
   - Route: `wam_circuit_target:compile_predicate_to_circuit/3` lowers a
     predicate's WAM code to a step circuit. One evaluation is one WAM
@@ -76,23 +81,57 @@ one method. The definition is absent, because the builder hard-codes it.
 
 ## 2. The definition
 
-For tree distance over `parent/2` facts (non-root nodes only), in the form
-of `wam_circuit_ancestry.pl`'s spec:
+For tree distance over a loaded tree given as `root/1` and `parent/2`
+facts, in the form of `wam_circuit_ancestry.pl`'s spec. The definition
+enforces the same input contract as the op **[dot]**. Otherwise
+`anc(X, X)` alone would make `tree_distance(999, 999, 0)` succeed for a
+folder 999 that doesn't exist, and the SWI reference would accept an
+answer the GPU rejects.
 
 ```prolog
-anc(X, X).                                  % reflexive ancestor
+% The loaded tree: exactly one root, and every other node has one
+% parent that is itself a node.
+node(X) :- root(X).
+node(X) :- parent(X, _).
+
+% Checked once, when the tree is loaded.
+valid_tree :-
+    findall(R, root(R), [_]),                       % one root
+    forall(parent(X, P), ( node(P), X \== P )),
+    forall(node(X), reaches_root(X)).               % no cycles, one tree
+
+anc(X, X) :- node(X).                               % reflexive ancestor
 anc(X, A) :- parent(X, P), anc(P, A).
 
-depth(X, D)       :- aggregate_all(count, anc(X, _), K), D is K - 1.
-shared(A, B, C)   :- aggregate_all(count, (anc(A, X), anc(B, X)), C).
+depth(X, D)     :- aggregate_all(count, anc(X, _), K), D is K - 1.
+shared(A, B, C) :- aggregate_all(count, (anc(A, X), anc(B, X)), C).
 
 tree_distance(A, B, D) :-
+    node(A), node(B),
     depth(A, DA), depth(B, DB), shared(A, B, C),
     D is DA + DB - 2 * (C - 1).
+
+% The op's contract per row: an unknown ID is a bad row, never a distance.
+% The bad codes match #4498's op (1: A unknown, 2: only B unknown).
+tree_distance_row(A, B, R) :-
+    (   \+ node(A) -> R = bad(1)
+    ;   \+ node(B) -> R = bad(2)
+    ;   tree_distance(A, B, D) -> R = dist(D)
+    ).
 ```
 
-Every method in §4 is tested against these clauses, the way #4498's tests
-compare every version with the SWI oracle, unknown IDs included.
+(`reaches_root/1` walks parents from `X`, at most `N` steps, and succeeds
+at the root.)
+
+Every method in §4 is tested against `tree_distance_row/3`, the way
+#4498's tests compare every version with the SWI oracle. The tests
+include rows with unknown IDs, which must come back as the same `bad`
+code through the op's wrapper. They also include a tree that fails
+`valid_tree` (two roots, a cycle, or a parent that isn't a node), which
+must be refused when it is loaded, not answered. #4469's oracle already
+raises `existence_error(tree_node, X)` for an unknown ID, and #4498's
+`prepare_tree` refuses a malformed tree, so this writes down a contract
+both already follow.
 
 **Open:** the WAM circuit can't compile these clauses today. `anc/2` and
 `parent/2` have more than one clause. The circuit's instruction subset
@@ -156,24 +195,34 @@ first-seen order and keeps them as `Const-Id` pairs in the circuit's
 `constants` list (`intern_functor/4` does the same for functors). The WAM
 circuit stores a constant cell as tag CON with that ID.
 
+What is shared is the canonical identity, meaning the constant itself
+(the external ID) **[dot]**. The intern *number* belongs to one circuit
+build, since it depends on what that build saw first, so it can't be
+stored and reused across builds either.
+
 The intern number need not equal the GPU row number **[dot]**:
 
 - **The orders differ.** Intern IDs follow insertion order. The kernels
   need dense rows `1..N` with each parent before its child: #4498's
   `prepare_tree` and the ancestry module's `anc_forest_from_parents/2`
   both require it. Where the two orders differ, a small translation table
-  maps intern ID to row and back, at the tier boundary only.
+  maps between them at the tier boundary only. It is keyed on the
+  canonical identity, so it never stores one build's intern numbers.
 - **Rows are local to one loaded tree.** A row number means something only
   for the tree it was built from. Tie rows to a tree handle that carries a
   version, such as a hash of the parent table. The op then refuses rows
   from another handle, so a rebuild can't silently send an old row number
-  to the wrong folder. Intern IDs, or the external IDs behind them, are
-  what persists across rebuilds.
+  to the wrong folder. Only the external IDs persist across rebuilds.
 
 The gaps:
 
 - **Translation and handles.** Neither exists yet. #4498's op takes rows
   `1..N` with no handle check.
+- **Handles must cover the mapping, not just the shape** **[dot]**. A hash
+  of the parent table alone can't tell two loads apart when they have the
+  same tree shape but map external IDs to rows differently. Either bind
+  the handle to both the parent table and the external-ID → row map, or
+  give each load a fresh opaque handle.
 - **Export.** `wam_circuit_json.pl` writes decls, state and ops, but no
   constant table, so Python sees bare IDs. The interning table must be
   exported with the tables (as a host-side `external_id → row` map plus
@@ -218,13 +267,21 @@ How the compiler uses it:
   per-pair form slows as `N` grows, from 1.5M to 0.026M pairs/s between
   255 and 16,383 nodes. All-pairs by matrix product reaches 12–55M
   pairs/s. The padded rows hold steady at about 3.5–4M pairs/s on CPU.
-  GPU numbers are pending.
+  As dot notes, the GTX 1660 SUPER results are evidence for #4498's op on
+  the cases they ran. They say nothing about the tiered chain proposed
+  here, which doesn't exist yet.
 - **The parent walk is the low-memory middle tier** **[dot]**. It needs
   only `parent` and `depth`, `N` entries each, instead of
-  `N·(max_depth + 1)`. It costs `O(depth)` dependent reads per pair. The
-  ancestry module already lowers a walk to Circuit IR (`walk(I)`,
-  `walk_runtime`), so this tier needs the row kernel, not new IR. A row
-  whose walk passes `max_iterations` reports `incomplete`.
+  `N·(max_depth + 1)`. It costs `O(depth)` dependent reads per pair.
+  - **Reusable now:** the ancestry module's `walk(I)` and `walk_runtime`
+    supply the read machinery: guarded `parent` reads, and NONE as an
+    absorbing row so every read stays in range.
+  - **Missing:** they answer `ancestor_at(Node, I)` for one node, so the
+    two-node distance logic is new. Lift the deeper node to the other's
+    depth, then step both until they meet, counting the steps. So is the
+    status handling: a row whose walk passes `max_iterations` must report
+    `incomplete`. Today the hop count is bounded by construction, so
+    nothing reports it.
 - **Only valid, unfinished rows move on.**
   - Invalid IDs are answered as `bad` by the first tier and never
     forwarded **[dot]**.
@@ -293,9 +350,16 @@ straight-line step.
 - **The WAM route couldn't have run it.** `parent/2` has many clauses, and
   a WAM step writes tables, which the row kernel refuses.
 - **I didn't reuse `anc_lower(tree_dist(table), ...)`, and should have.**
-  Suggested follow-up: export that lowering to JSON and run it through
-  `emit_row_ptx`, then drop the Python builder. The spec clauses, the
-  oracle and the circuit would then all live in one place.
+  Suggested follow-up, in this order **[dot]**:
+  1. Adapt that lowering to #4498's row interface: inputs `a` and `b`,
+     outputs `dist` and `bad`. Add the ID checks it lacks: it treats 0 as
+     a virtual super-root and declares its inputs on `0..N`, while the op
+     must report an unknown ID as `bad`.
+  2. Export it to JSON, run it through `emit_row_ptx`, and check parity
+     with #4498's builder and with `tree_distance_row/3` (§2) on the
+     existing trees, unknown IDs included.
+  3. Only then drop the Python builder. The spec clauses, the oracle and
+     the circuit would then live in one place.
 
 ## 7. Open questions
 
@@ -308,5 +372,5 @@ straight-line step.
   tensor, or counts only.
 - Whether `check_failed` should ever retry on a wider offset type, or
   always stop.
-- Where the intern-ID ↔ row table and the tree handle live, and how a
-  handle's version is computed when several trees share one interner.
+- Where the identity ↔ row table and the tree handles live, when several
+  trees share one interner.
