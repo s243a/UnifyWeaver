@@ -1787,7 +1787,20 @@ impl CellWam {
             }
             I::EndAggregate(value_reg) => match self.rget(*value_reg) {
                 Some(v) => {
-                    let d = self.m.export(&[v]);
+                    // Each answer gets fresh variables, named `_FA<n>` in
+                    // first-occurrence order from the shared process-wide
+                    // counter, exactly as the Value machine's
+                    // findall_copy_walk does. Unique names also keep the
+                    // import from merging two answers' variables by name.
+                    let mut d = self.m.export(&[v]);
+                    if !d.vars.is_empty() {
+                        let base = FINDALL_VAR_SEQ
+                            .fetch_add(d.vars.len(), std::sync::atomic::Ordering::Relaxed) as u64;
+                        for (i, dv) in d.vars.iter_mut().enumerate() {
+                            dv.name = VarName::generated(VarKind::FA, base + i as u64);
+                            dv.anchor = None;
+                        }
+                    }
                     self.agg_acc.push(d);
                     self.aggregate_return_pc = pc as usize + 1;
                     self.backtrack()

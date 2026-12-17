@@ -471,11 +471,21 @@ pub enum VarKind {
     EC = 8,
     /// `_SE<n>`: syntax errors. Pre-increment.
     SE = 9,
+    /// `_FA<n>`: findall answer copies (EndAggregate). Numbered from the
+    /// process-wide `FINDALL_VAR_SEQ`, never from `var_counter`.
+    FA = 10,
     /// Any other text; `n` is the atom id of the full text.
     Named = 15,
 }
 
-pub const VAR_PREFIXES: [&str; 10] = ["_V", "_H", "_L", "_F", "_C", "_RP", "_M", "_MB", "_EC", "_SE"];
+pub const VAR_PREFIXES: [&str; 11] = ["_V", "_H", "_L", "_F", "_C", "_RP", "_M", "_MB", "_EC", "_SE", "_FA"];
+
+/// Numbers the variables of findall answers (`_FA<n>`), for both machines.
+/// Backtracking and clause snapshots never rewind it (they rewind
+/// `var_counter`), so a stored answer never shares a name with a variable
+/// made later, and each answer's variables are distinct from every other
+/// answer's.
+pub static FINDALL_VAR_SEQ: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 impl VarKind {
     pub fn from_u8(k: u8) -> VarKind {
@@ -490,6 +500,7 @@ impl VarKind {
             7 => VarKind::MB,
             8 => VarKind::EC,
             9 => VarKind::SE,
+            10 => VarKind::FA,
             _ => VarKind::Named,
         }
     }
@@ -589,8 +600,8 @@ fn parse_generated(text: &str) -> Option<(VarKind, u64)> {
     // Longest prefixes first: `_MB` before `_M`. A prefix followed by
     // anything other than canonical digits is not generated, so the order
     // only matters for clarity.
-    const ORDER: [VarKind; 10] = [
-        VarKind::RP, VarKind::MB, VarKind::EC, VarKind::SE,
+    const ORDER: [VarKind; 11] = [
+        VarKind::RP, VarKind::MB, VarKind::EC, VarKind::SE, VarKind::FA,
         VarKind::V, VarKind::H, VarKind::L, VarKind::F, VarKind::C, VarKind::M,
     ];
     for &k in ORDER.iter() {
@@ -725,7 +736,7 @@ mod cell_unit_tests {
             ("_V0", VarKind::V, 0u64), ("_V10", VarKind::V, 10), ("_H3", VarKind::H, 3),
             ("_L7", VarKind::L, 7), ("_F1", VarKind::F, 1), ("_C12", VarKind::C, 12),
             ("_RP4", VarKind::RP, 4), ("_M9", VarKind::M, 9), ("_MB2", VarKind::MB, 2),
-            ("_EC5", VarKind::EC, 5), ("_SE6", VarKind::SE, 6),
+            ("_EC5", VarKind::EC, 5), ("_SE6", VarKind::SE, 6), ("_FA8", VarKind::FA, 8),
         ] {
             let v = VarName::parse(text);
             assert_eq!((v.kind(), v.n()), (kind, n), "{}", text);

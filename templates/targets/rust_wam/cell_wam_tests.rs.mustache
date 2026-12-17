@@ -107,16 +107,50 @@ fn on_values(key: &str) -> Option<String> {
     vm.cp = 0;
     vm.pc = target;
     if vm.run() {
-        Some(vm.deref_heap(&Value::Unbound(OUT.into())).to_string())
+        Some(renumber_fa(&vm.deref_heap(&Value::Unbound(OUT.into())).to_string()))
     } else {
         None
     }
 }
 
+/// Findall answer variables are numbered from the process-wide
+/// `FINDALL_VAR_SEQ`, which both machines (and every test thread) share, so
+/// their raw numbers depend on what ran before. Renumber `_FA<n>` by first
+/// occurrence so two answers compare by the variables' sharing pattern.
+fn renumber_fa(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out = String::with_capacity(s.len());
+    let mut seen: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < b.len() {
+        if b[i..].starts_with(b"_FA") && b.get(i + 3).map_or(false, |c| c.is_ascii_digit()) {
+            let mut j = i + 3;
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            let n = &s[i + 3..j];
+            let k = match seen.iter().position(|x| *x == n) {
+                Some(k) => k,
+                None => {
+                    seen.push(n);
+                    seen.len() - 1
+                }
+            };
+            out.push_str(&format!("_FA{}", k));
+            i = j;
+        } else {
+            let ch = s[i..].chars().next().unwrap();
+            out.push(ch);
+            i += ch.len_utf8();
+        }
+    }
+    out
+}
+
 fn on_cells(cw: &mut CellWam, key: &str) -> Option<String> {
     let r = cw.call_with_out(key, &[], OUT).expect("label");
     assert_eq!(cw.m.scope_depth(), 0, "{}: a scope is still open after the query", key);
-    r.map(|v| v.to_string())
+    r.map(|v| renumber_fa(&v.to_string()))
 }
 
 /// Queries whose Value-machine answer is a known defect of that machine,
