@@ -185,6 +185,16 @@ fn main() {
 }
 ").
 
+%% probe_unknown_fail(?Name)
+%  Probes run with the D147 opt-out UW_WAM_UNKNOWN=fail (SWI's
+%  unknown=fail). b07_e's `\+ bagof(X, (bd(X), X > 9), X)` reaches the runtime
+%  as `call bagof/3` (bagof/setof are inlined only as clause-body goals and
+%  have no runtime builtin, see D142); that call used to fail silently, which
+%  happened to give SWI's answer (the bag is empty, so bagof fails). Since
+%  D147 it raises existence_error(procedure, bagof/3), so this probe keeps
+%  the old policy until bagof/3 is a runtime builtin.
+probe_unknown_fail(b07).
+
 swi_output(N, Out) :-
     with_output_to(string(Raw),
                    ( catch(user:N, _, true) -> true ; true )),
@@ -193,8 +203,12 @@ swi_output(N, Out) :-
 rust_output(Dir, N, Out) :-
     atomic_list_concat([Dir, '/target/release/bprobe_run'], Bin),
     format(atom(Key), '~w/0', [N]),
-    process_create(Bin, [Key],
-                   [stdout(pipe(O)), stderr(pipe(E)), process(Pid)]),
+    (   probe_unknown_fail(N)
+    ->  EnvOpts = [environment(['UW_WAM_UNKNOWN'=fail])]
+    ;   EnvOpts = []
+    ),
+    append(EnvOpts, [stdout(pipe(O)), stderr(pipe(E)), process(Pid)], POpts),
+    process_create(Bin, [Key], POpts),
     read_string(O, _, S1),
     read_string(E, _, _),
     close(O), close(E),

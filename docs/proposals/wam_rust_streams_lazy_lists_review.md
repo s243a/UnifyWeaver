@@ -180,7 +180,7 @@ every row. Files: `in_lines.txt` = `one\ntwo\n`, `in_aaab.txt` = `aaab\n`.
 | G3 | `open(F,read,S), stream_property(S,position(P0)), get_char(S,C1), get_char(S,C2), set_stream_position(S,P0), get_char(S,C3), stream_property(S,position(P1)), stream_position_data(char_count,P1,N)` | `in_aaab.txt` | `[a,a,a,1]` | fails | missing builtin |
 | G4 | `catch(G, error(E,_), ...)` for seven bad-stream goals | | `existence_error(stream,nostream)` (`get_char/2`), `existence_error(stream,foo)` (`close/1`), `existence_error(source_sink,'/nonexistent/x')` (`open/3`), `domain_error(stream_or_alias,42)` (`peek_char/2`), `instantiation_error` (`get_char(_,_)`), `existence_error(stream,foo)` (`at_end_of_stream/1`), `domain_error(stream_position,bad)` (`set_stream_position/2`) | every goal **fails**, nothing thrown | error-term mismatch |
 | G5 | `catch(read(T), error(syntax_error(_),_), T=syntax), write(T), nl, read(T2), write(T2)` | `foo(. ok.` | `syntax` then `ok` (SWI throws and resyncs after the `.`) | fails | wrong answer |
-| G6 | `( at_end_of_stream -> write(eof) ; write(more) )` | empty | `eof` | `more` | **wrong answer** (unresolved goal fails silently; else branch runs) |
+| G6 | `( at_end_of_stream -> write(eof) ; write(more) )` | empty | `eof` | `more` | **wrong answer** (unresolved goal fails silently; else branch runs). **Since D147:** raises `existence_error(procedure, at_end_of_stream/0)`; no longer a wrong answer, still unsupported |
 | G7 | `current_output(S), write(S,hi), nl(S)` | | `hi` | fails | missing builtin |
 | G8 | `with_output_to(string(S), (write(a), fail ; write(b))), write(S)` | | `ab` (output inside the capture is not undone either) | fails | missing builtin (registered `WT:2860`, no arm) |
 | L1 | `phrase_from_file(sp_g(N), F), write(N)` | `in_aaab.txt` | `3` | fails | missing (lazy lists) |
@@ -203,7 +203,7 @@ cosmetic. Within a class, ranked by how much SWI-consistent code it blocks.
 
 | rank | id | gap | class | where |
 | ---: | --- | --- | --- | --- |
-| 1 | G6 | `at_end_of_stream/0` (and every other unregistered I/O goal, §3.3) fails **silently**; `->`/`\+` turn that into the wrong branch | wrong answer | `T:740-795` (`Call` arm falls through), `T:7410-7414` (diagnostic gated on an env var), `WT:2771` (only `/1` registered) |
+| 1 | G6 | `at_end_of_stream/0` (and every other unregistered I/O goal, §3.3) fails **silently**; `->`/`\+` turn that into the wrong branch. **Fixed by D147** (unknown procedures raise `existence_error`; `docs/reports/wam_rust_unknown_procedure_error.md`); the builtin itself is still missing (D-S2) | wrong answer | `T:740-795` (`Call` arm falls through), `T:7410-7414` (diagnostic gated on an env var), `WT:2771` (only `/1` registered) |
 | 2 | G5 | `read/1` syntax error: silent failure instead of `error(syntax_error(_),_)`; no resync to the next `.`; subsequent reads are also lost | wrong answer | `DB:9-44` (no `syntax_errors` default), `DB:234-247` (raise only on the atom path) |
 | 3 | G1 | `get_char/1,2`, `peek_char/1,2`, `get_code/1,2` missing; also stdin has no char-level buffer shared with `read/1` (`DB:13` slurps everything), so char and term reads cannot interleave | missing builtin | `WT:2873-2878` registers them; `T:1554-1562` default arm; `SB` has no stdin reader |
 | 4 | G2 | `open/3`, `close/1`, `read_line_to_string/2`, `read_string/5`, `at_end_of_stream/1`, `put_char/2`, `put_code/2`, `write_to_stream/2`, `nl_to_stream/1` missing; Go and C++ have them | missing builtin | `WT:2767-2773`, `WT:2880-2882`; `GO:3056-3155`, `CPP:2386-2547` |
@@ -614,7 +614,7 @@ D sequence when landing). Each row has a test gate against SWI through
 
 | row | content | gate | before or during the rewrite |
 | --- | --- | --- | --- |
-| D-S1 | Diagnostics for unresolved goals: `warn_unresolved_goal` on by default; optional `existence_error(procedure, PI)` behind a flag. Register `at_end_of_stream/0` so it is a builtin (G6) | G6 unblocked; the baseline-fixes and parity suites unchanged | **before**: tiny, catches every later gap loudly |
+| D-S1 | Diagnostics for unresolved goals: `warn_unresolved_goal` on by default; optional `existence_error(procedure, PI)` behind a flag. Register `at_end_of_stream/0` so it is a builtin (G6) | G6 unblocked; the baseline-fixes and parity suites unchanged | **before**: tiny, catches every later gap loudly. **Status: landed as D147** with the owner's choice: `existence_error(procedure, PI)` is the DEFAULT (SWI `unknown=error`), opt-out `unknown(fail)`/`unknown(warning)` (generator option, or `UW_WAM_UNKNOWN`); `at_end_of_stream/0` is not registered (it now raises instead of failing; implementing it is D-S2). See `docs/reports/wam_rust_unknown_procedure_error.md` |
 | D-S2 | Stream layer core: `Stream` table, `user_input`/`user_output`/`user_error`, handles as `$stream(Id)`, `open/3,4`, `close/1,2`, `current_*`, `set_*`, `get_char/1,2`, `peek_char/1,2`, `get_code/1,2`, `peek_code/1,2`, `put_char/2`, `put_code/2`, `nl/1`, `write/2`, `print/2`, `flush_output/0,1`, `at_end_of_stream/0,1`, `read_line_to_string/2`, `read_line_to_codes/2`, `read_string/3,5`; ISO error terms; `stream_open/2` family rebased on it. `user_input` replaces `term_input` (`read/1` reads incrementally from stream 0) | G1, G2, G4, G7 unblocked; S1–S9 still pass; `tests/test_wam_rust_dynamic_builtins.pl` (`set_term_input` seam) still passes | **before**: it is a bridged, cold builtin family (`HC` §7.4) and touches no trail or heap invariant; porting it later costs the same, having it earlier gives the rewrite's gates real stream programs |
 | D-S3 | `read/1,2`, `read_term/2,3` on streams: syntax error throw with `stream(S, L, LP, C)` context and resync; `syntax_errors(_)` option; `end_of_file` at EOF | G5 unblocked; the `read_syntax` row prints `syntax` then `ok` | **before** (part of D-S2's family) |
 | D-S4 | `stream_property/2`, `set_stream_position/2`, `stream_position_data/3`, `line_count/2`, `character_count/2`, `'$stream_position'/4` | G3 unblocked | before |
@@ -645,7 +645,8 @@ mechanical.
 
 ## 9. Open questions
 
-1. **Unresolved-goal policy (D-S1).** Warn by default, or throw
+1. **Unresolved-goal policy (D-S1).** *Decided (D147): throw by default,
+   SWI-style, with an `unknown(fail|warning)` opt-out.* Warn by default, or throw
    `existence_error(procedure, PI)` like SWI's `unknown=error`? Throwing
    changes the result of today's silently-failing programs (G6 becomes an
    error instead of a wrong branch) and may surface in the resolver gates.
