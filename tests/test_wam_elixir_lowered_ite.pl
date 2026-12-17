@@ -52,6 +52,32 @@
 :- dynamic user:eframe_join/3.
 :- dynamic user:eframe_join_else/1.
 :- dynamic user:eframe_join_then/1.
+:- dynamic user:fact_a/1.
+:- dynamic user:wh_const/0.
+:- dynamic user:ewh_cyc/0.
+:- dynamic user:ewh_cyc_ne/0.
+:- dynamic user:ewh_plain/0.
+:- dynamic user:ewh_plain_ne/0.
+:- dynamic user:ewh_share/0.
+:- dynamic user:ewh_two/0.
+:- dynamic user:ewh_nest/0.
+
+% Y is born as a set_variable write-hole inside f(Y). fact_a/1 reads
+% that argument with get_constant. The read must treat the hole as an
+% ordinary variable and bind it, so Y == a holds (SWI).
+user:fact_a(a).
+user:wh_const :- T = f(Y), user:fact_a(Y), Y == a, T == f(a).
+
+% Cyclic terms. SWI: X == X, and two separate f-cycles are equal.
+% A different functor is not. Acyclic controls stay as they are.
+% deep_copy_value/2 must finish; a cycle must not hang ==/2.
+user:ewh_cyc :- X = f(X), X == X.
+user:ewh_cyc_ne :- X = f(X), X == g(a).
+user:ewh_plain :- X = f(a), X == f(a).
+user:ewh_plain_ne :- X = f(a), X == f(b).
+user:ewh_share :- X = f(Y, Y), Y = g(a), X == f(g(a), g(a)).
+user:ewh_two :- X = f(X), Y = f(Y), X == Y.
+user:ewh_nest :- Y = f(g(a)), Y == f(g(a)).
 
 user:eite(X, Y)       :- ( X > 0 -> Y = pos ; Y = nonpos ).
 user:eneg(X)          :- \+ X > 0.
@@ -196,6 +222,105 @@ test(frame_restore_after_return) :-
              ) )),
     ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ).
 
+% Direct argument-register reads of a register that still holds
+% {:write_hole, _}. get_constant / get_variable / get_structure /
+% get_list must see an ordinary variable. put_structure must still
+% see the raw tag and fill the hole.
+test(write_hole_ordinary_read) :-
+    assertion(call(user:wh_const)),
+    wam_elixir_lowered_emitter:wam_elixir_lower_instr(get_constant("a", "A1"), 1, [], p, "s", GC),
+    wam_elixir_lowered_emitter:wam_elixir_lower_instr(get_variable("X1", "A1"), 1, [], p, "s", GV),
+    wam_elixir_lowered_emitter:wam_elixir_lower_instr(get_structure("g/1", "A1"), 1, [], p, "s", GS),
+    wam_elixir_lowered_emitter:wam_elixir_lower_instr(get_list("A1"), 1, [], p, "s", GL),
+    wam_elixir_lowered_emitter:wam_elixir_lower_instr(put_structure("h/0", "A1"), 1, [], p, "s", PS),
+    assertion(sub_string(GC, _, _, _, 'deref_var(state, Map.get(state.regs, 1))')),
+    assertion(sub_string(GV, _, _, _, 'deref_var(state, Map.get(state.regs, 1))')),
+    assertion(sub_string(GS, _, _, _, 'deref_var(state, Map.get(state.regs, 1))')),
+    assertion(sub_string(GL, _, _, _, 'deref_var(state, Map.get(state.regs, 1))')),
+    assertion(sub_string(PS, _, _, _, 'get_reg_raw')),
+    assertion(sub_string(PS, _, _, _, '{:write_hole, link_addr}')),
+    Dir = 'output/test_wam_elixir_write_hole',
+    ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ),
+    make_directory_path(Dir),
+    wam_elixir_target:compile_wam_runtime_to_elixir([], Runtime),
+    directory_file_path(Dir, 'wam_runtime.ex', RuntimePath),
+    setup_call_cleanup(open(RuntimePath, write, RS), write(RS, Runtime), close(RS)),
+    directory_file_path(Dir, 'probe.exs', ProbePath),
+    write_write_hole_probe(ProbePath, GC, GV, GS, GL, PS),
+    run_elixir_bounded(Dir, ['probe.exs'], 30, Status, OutStr),
+    ( Status == exit(0)
+    -> true
+    ; format(user_error, "~n[write_hole probe] ~w~n~w~n", [Status, OutStr]),
+      throw(write_hole_probe_failed(Status))
+    ),
+    assertion(sub_string(OutStr, _, _, _, 'get_constant val:bin:a heap:bin:a')),
+    assertion(sub_string(OutStr, _, _, _, 'get_variable x:heap_var heap:heap_var')),
+    assertion(sub_string(OutStr, _, _, _, 'get_structure val:ref heap:ref')),
+    assertion(sub_string(OutStr, _, _, _, 'get_list val:ref heap:ref')),
+    assertion(sub_string(OutStr, _, _, _, 'put_structure val:ref heap:ref')),
+    Preds = [fact_a/1, wh_const/0],
+    findall(N/A-W,
+            ( member(N/A, Preds),
+              wam_target:compile_predicate_to_wam(N/A, [], W) ),
+            Pairs),
+    E2E = 'output/test_wam_elixir_write_hole_e2e',
+    ( exists_directory(E2E) -> delete_directory_and_contents(E2E) ; true ),
+    write_wam_elixir_project(Pairs,
+        [module_name('wam_elixir_ite'), emit_mode(lowered),
+         source_module(user)], E2E),
+    classic_driver_path(DriverSrc),
+    atomic_list_concat([E2E, '/run_classic.exs'], DriverDst),
+    copy_file(DriverSrc, DriverDst),
+    run_elixir_ite(E2E, 'wh_const/0', [], Got),
+    ( Got == "true"
+    -> true
+    ; format(user_error, "~n[write_hole e2e] got ~w~n", [Got]),
+      throw(write_hole_e2e_mismatch(Got))
+    ),
+    ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ),
+    ( exists_directory(E2E) -> delete_directory_and_contents(E2E) ; true ).
+
+test(cyclic_term_equality) :-
+    assertion(call(user:ewh_cyc)),
+    assertion(\+ call(user:ewh_cyc_ne)),
+    assertion(call(user:ewh_plain)),
+    assertion(\+ call(user:ewh_plain_ne)),
+    assertion(call(user:ewh_share)),
+    assertion(call(user:ewh_two)),
+    assertion(call(user:ewh_nest)),
+    Dir = 'output/test_wam_elixir_cycle_eq',
+    ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ),
+    Preds = [ewh_cyc/0, ewh_cyc_ne/0, ewh_plain/0, ewh_plain_ne/0,
+             ewh_share/0, ewh_two/0, ewh_nest/0],
+    findall(N/A-W,
+            ( member(N/A, Preds),
+              wam_target:compile_predicate_to_wam(N/A, [], W) ),
+            Pairs),
+    write_wam_elixir_project(Pairs,
+        [module_name('wam_elixir_ite'), emit_mode(lowered),
+         source_module(user)], Dir),
+    classic_driver_path(DriverSrc),
+    atomic_list_concat([Dir, '/run_classic.exs'], DriverDst),
+    copy_file(DriverSrc, DriverDst),
+    Cases = [ "true"-(ewh_cyc/0),
+              "false"-(ewh_cyc_ne/0),
+              "true"-(ewh_plain/0),
+              "false"-(ewh_plain_ne/0),
+              "true"-(ewh_share/0),
+              "true"-(ewh_two/0),
+              "true"-(ewh_nest/0) ],
+    forall(member(Want-(Pred/Arity), Cases),
+           ( format(atom(PredKey), '~w/~w', [Pred, Arity]),
+             run_elixir_ite_bounded(Dir, PredKey, Got, Status),
+             ( Status == exit(0), Got == Want
+             -> true
+             ; format(user_error,
+                  "~n[elixir cycle] ~w: status ~w got ~w want ~w~n",
+                  [PredKey, Status, Got, Want]),
+               throw(elixir_cycle_mismatch(PredKey, Want, Got, Status))
+             ) )),
+    ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ).
+
 :- end_tests(wam_elixir_lowered_ite).
 
 %% Resolved at consult time: reuse the classic-programs e2e driver.
@@ -222,3 +347,101 @@ run_elixir_ite(ProjectDir, PredKey, Args, Output) :-
     split_string(OutStr0, "\n", " \t\r", Lines0),
     exclude(==(""), Lines0, Lines),
     ( last(Lines, Last) -> Output = Last ; Output = "" ).
+
+%% run_elixir_ite_bounded(+ProjectDir, +PredKey, -Output, -Status)
+%  Same as run_elixir_ite/4, but a cyclic ==/2 that fails to terminate
+%  is killed instead of stalling the suite.
+run_elixir_ite_bounded(ProjectDir, PredKey, Output, Status) :-
+    absolute_file_name(ProjectDir, AbsDir),
+    atom_string(PredKey, PredStr),
+    process_create(path(timeout),
+                   ['--signal=KILL', '20', 'elixir', 'run_classic.exs',
+                    'WamElixirIte', PredStr],
+                   [cwd(AbsDir), stdout(pipe(Out)), stderr(null),
+                    process(Pid)]),
+    read_string(Out, _, OutStr0), close(Out),
+    process_wait(Pid, Status),
+    split_string(OutStr0, "\n", " \t\r", Lines0),
+    exclude(==(""), Lines0, Lines),
+    ( last(Lines, Last) -> Output = Last ; Output = "" ).
+
+run_elixir_bounded(Dir, Args, Seconds, Status, OutStr) :-
+    absolute_file_name(Dir, AbsDir),
+    number_string(Seconds, SecStr),
+    append(['--signal=KILL', SecStr, 'elixir'], Args, ProcArgs),
+    process_create(path(timeout), ProcArgs,
+                   [cwd(AbsDir), stdout(pipe(Out)), stderr(pipe(Err)),
+                    process(Pid)]),
+    read_string(Out, _, OutStr0), close(Out),
+    read_string(Err, _, ErrStr), close(Err),
+    process_wait(Pid, Status),
+    ( Status == exit(0)
+    -> OutStr = OutStr0
+    ;  format(string(OutStr), '~w~n~w', [OutStr0, ErrStr])
+    ).
+
+write_write_hole_probe(Path, GC, GV, GS, GL, PS) :-
+    format(string(Body),
+'Code.require_file("wam_runtime.ex", __DIR__)
+
+defmodule HoleTag do
+  def tag({:write_hole, _}), do: "write_hole"
+  def tag({:unbound, {:heap_ref, _}}), do: "heap_var"
+  def tag({:unbound, _}), do: "unbound"
+  def tag({:ref, _}), do: "ref"
+  def tag(bin) when is_binary(bin), do: "bin:" <> bin
+  def tag(other), do: "other:" <> inspect(other)
+end
+
+hole = fn ->
+  blank = struct!(WamRuntime.WamState)
+  %{blank | regs: %{1 => {:write_hole, 0}},
+             heap: %{0 => {:unbound, {:heap_ref, 0}}},
+             heap_len: 1}
+end
+
+report = fn label, state ->
+  raw = WamRuntime.get_reg_raw(state, 1)
+  val = WamRuntime.deref_var(state, raw)
+  heap0 = Map.get(state.heap, 0)
+  IO.puts(label <> " val:" <> HoleTag.tag(val) <> " heap:" <> HoleTag.tag(heap0))
+end
+
+run = fn label, snippet ->
+  try do
+    state = snippet.(hole.())
+    report.(label, state)
+    state
+  catch
+    {:fail, _} -> IO.puts(label <> " fail")
+  end
+end
+
+run.("get_constant", fn state ->
+~w
+  state
+end)
+
+run.("get_variable", fn state ->
+~w
+  x = WamRuntime.get_reg_raw(state, 101)
+  IO.puts("get_variable x:" <> HoleTag.tag(x) <> " heap:" <> HoleTag.tag(Map.get(state.heap, 0)))
+  state
+end)
+
+run.("get_structure", fn state ->
+~w
+  state
+end)
+
+run.("get_list", fn state ->
+~w
+  state
+end)
+
+run.("put_structure", fn state ->
+~w
+  state
+end)
+', [GC, GV, GS, GL, PS]),
+    setup_call_cleanup(open(Path, write, S), write(S, Body), close(S)).
