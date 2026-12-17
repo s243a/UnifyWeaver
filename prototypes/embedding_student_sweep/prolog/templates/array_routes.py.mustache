@@ -1,0 +1,17 @@
+{{match part}}
+What a module gains when the route is not "direct": which route each
+predicate took, and one function per predicate lowered through Circuit IR.
+Text here, before the first case, is discarded.
+{{case section}}
+
+# How each predicate of the spec was lowered (array_routes.pl, route setting "{{route}}").
+ROUTE_SETTING = "{{route}}"
+ROUTES = {
+{{routes}}}
+{{functions}}{{case route}}    "{{name}}": "{{route}}",
+{{case circuit_function}}
+
+def {{name}}(K):
+    # Lowered through Circuit IR: the answer to the query with all {{arity}} argument(s) unbound.
+    return K.circuit("{{name}}")
+{{/match}}

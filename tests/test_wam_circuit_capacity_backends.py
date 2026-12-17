@@ -4,8 +4,8 @@
 """Backend full-state parity for 1/2/4/8-tick serial capacity cases.
 
 Loads JSONL from tests/wam_circuit_capacity_dump.pl and checks NumPy,
-JAX (when installed), and Handwired JS (when node is available) against
-the Prolog oracle embedded as ``expected``.
+JAX and PyTorch (when installed), and Handwired JS (when node is
+available) against the Prolog oracle embedded as ``expected``.
 
 Optional / local — not added as a new required CI step. Skips cleanly
 when a backend dependency is missing.
@@ -44,12 +44,29 @@ try:
 except ImportError:
     HAVE_JAX = False
 
+try:
+    import torch  # noqa: F401
+
+    HAVE_TORCH = True
+except ImportError:
+    HAVE_TORCH = False
+
 HAVE_NODE = shutil.which("node") is not None
 HAVE_SWIPL = shutil.which("swipl") is not None
 
 if HAVE_NUMPY:
     from wam_circuit_py.evaluator import evaluate_circuit, states_equal
     from wam_circuit_py.numpy_backend import NumpyBackend
+
+if HAVE_TORCH:
+    import os as _os
+
+    from wam_circuit_py.evaluator import evaluate_circuit as torch_evaluate_circuit
+    from wam_circuit_py.evaluator import states_equal as torch_states_equal
+    from wam_circuit_py.torch_backend import TorchBackend
+    from wam_circuit_py.torch_circuit import evaluate_circuit_torch
+
+    TORCH_DEVICE = _os.environ.get("WAM_CIRCUIT_TORCH_DEVICE", "cpu")
 
 if HAVE_JAX:
     from wam_circuit_py.evaluator import evaluate_circuit as jax_evaluate_circuit
@@ -173,6 +190,39 @@ class TestCapacitySerialJax(unittest.TestCase):
                 self.assertTrue(
                     parity_whole_circuit(case),
                     msg=f"whole-circuit JIT mismatch: {case['name']}",
+                )
+
+
+@unittest.skipUnless(HAVE_TORCH and HAVE_SWIPL, "torch+swipl required")
+class TestCapacitySerialTorch(unittest.TestCase):
+    """PyTorch eager and whole-circuit device pass at budgets 1/2/4/8.
+
+    ``WAM_CIRCUIT_TORCH_DEVICE=cuda`` runs both on a GPU.
+    """
+
+    cases = None
+    backend = None
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cases = _dump_cases()
+        cls.backend = TorchBackend(device=TORCH_DEVICE)
+
+    def test_torch_eager_full_state_parity(self):
+        for case in self.cases:
+            with self.subTest(name=case["name"]):
+                got = torch_evaluate_circuit(case, backend=self.backend)
+                self.assertTrue(
+                    torch_states_equal(got.snapshot(self.backend), case["expected"]),
+                    msg=case["name"],
+                )
+
+    def test_torch_whole_circuit_full_state_parity(self):
+        for case in self.cases:
+            with self.subTest(name=case["name"]):
+                got = evaluate_circuit_torch(case, device=TORCH_DEVICE)
+                self.assertTrue(
+                    torch_states_equal(got, case["expected"]), msg=case["name"]
                 )
 
 

@@ -68,6 +68,16 @@ test_multi_findall('a') :- findall(_, test_multi_inner(_), _).
 test_multi_findall('b') :- findall(_, test_multi_inner(_), _).
 test_multi_findall('c') :- findall(_, test_multi_inner(_), _).
 
+%% Aggregate templates with variables already bound outside the aggregate
+%  (docs/reports/wam_findall_bound_template_fix.md). Only template
+%  variables first seen in the aggregate are initialised with
+%  `put_variable R, R` before begin_aggregate; a head argument or an
+%  earlier goal's binding keeps its register.
+:- dynamic test_agg_bound_var/1, test_agg_head_arg/2, test_agg_fresh/1.
+test_agg_bound_var(L) :- X = a, findall(X, member(X, [a, b]), L).
+test_agg_head_arg(A, L) :- findall(f(g(X), A), member(X, [1, 2]), L).
+test_agg_fresh(L) :- findall(f(X, Y), member(X-Y, [1-a]), L).
+
 %% Negation whose clause has NO permanent variables — regression for
 %  R-NEG-BACKTRACK. `\+ G` lowers to ((G, !, fail) ; true) on legacy
 %  targets, and that rewrite's `builtin_call !/0` cuts back to the
@@ -281,6 +291,45 @@ test_wam_multi_clause_findall_emits_allocate :-
         format(user_error, 'DEBUG: multi-clause findall output:~n~w~n', [Code2]),
         fail_test(Test, 'Multi-clause findall body missing allocate/deallocate per clause')
     ).
+
+test_wam_aggregate_bound_template_not_reinitialised :-
+    Test = 'WAM: aggregate template variables bound outside the aggregate are not reinitialised',
+    (   wam_target:compile_predicate_to_wam(user:test_agg_bound_var/1, [], C1),
+        wam_target:compile_predicate_to_wam(user:test_agg_head_arg/2, [], C2),
+        wam_target:compile_predicate_to_wam(user:test_agg_fresh/1, [], C3),
+        % X = a binds X's register (put_variable Rx, A1 for the =/2 call);
+        % the aggregate collects that register without a second
+        % put_variable Rx, Rx.
+        agg_lines_before_begin(C1, Pre1),
+        \+ ( member(L1, Pre1), self_put_variable(L1, _) ),
+        % The head argument A is read through get_variable; only X, the
+        % template variable first seen in the aggregate, is initialised.
+        agg_lines_before_begin(C2, Pre2),
+        findall(R, ( member(L2, Pre2), self_put_variable(L2, R) ), Inits2),
+        length(Inits2, 1),
+        once(( member(L2b, Pre2), split_string(L2b, " ,", " ", ["get_variable", HReg, "", "A1"]) )),
+        \+ memberchk(HReg, Inits2),
+        % Both template variables first seen in the aggregate: both
+        % initialised (unchanged).
+        agg_lines_before_begin(C3, Pre3),
+        findall(R3, ( member(L3, Pre3), self_put_variable(L3, R3) ), Inits3),
+        length(Inits3, 2)
+    ->  pass(Test)
+    ;   fail_test(Test, 'template variable bound outside the aggregate reinitialised')
+    ).
+
+%% agg_lines_before_begin(+Code, -Lines)
+%  The trimmed instruction lines before the first begin_aggregate.
+agg_lines_before_begin(Code, Lines) :-
+    split_string(Code, "\n", " \t", All),
+    append(Lines, [B|_], All),
+    sub_string(B, 0, _, _, "begin_aggregate"),
+    !.
+
+%% self_put_variable(+Line, -Reg)
+%  Line is `put_variable R, R` (the self-initialising form).
+self_put_variable(Line, R) :-
+    split_string(Line, " ,", " ", ["put_variable", R, "", R]).
 
 test_wam_sole_negation_frame_gate :-
     Test = 'WAM: sole negation allocates for both inline rewrites, not for the runtime builtin',
@@ -1185,6 +1234,7 @@ run_tests :-
     test_wam_items_native_switch_on_constant_a2_fallthrough_index,
     test_wam_items_a2_structure_term_indexes_still_bridge,
     test_wam_multi_clause_findall_emits_allocate,
+    test_wam_aggregate_bound_template_not_reinitialised,
     test_wam_bare_negation_emits_allocate,
     test_wam_nested_negation_emits_allocate,
     test_wam_shared_var_emission_order,

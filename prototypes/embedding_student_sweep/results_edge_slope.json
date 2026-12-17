@@ -1,0 +1,72 @@
+{
+ "model": "h64_k12_sel10",
+ "alpha": 2.231413268706534,
+ "beta": -0.26314347472471133,
+ "leak": 4.963705732240898,
+ "hops": 12346,
+ "mean_conductance": 1.0000000000000002,
+ "slope_vs_edge_degree_term": -2.0435092924708615,
+ "slope_of_edge_conductance_vs_edge_degree_term": -2.1796133719512594,
+ "slope_vs_entered_degree": -0.9624322192811218,
+ "slope_vs_left_degree": -0.9243531370553968,
+ "joint_fit": {
+  "left_degree": -1.4941762067261404,
+  "entered_degree": -1.5218817701306497
+ },
+ "estimate_log_error_rms": 0.059682284089526916,
+ "estimate_slope_vs_edge_degree_term": -2.041350016684461,
+ "bins": [
+  {
+   "degree_of_entered_folder": [
+    1,
+    2
+   ],
+   "hops": 6116,
+   "folders": 5114,
+   "median_factor": 0.14400741502000197,
+   "median_conductance_sum": 1.0886317427845573,
+   "leak_share_of_denominator": 0.8201303657126688,
+   "slope_vs_edge_degree_term": -2.017250249425899,
+   "slope_of_edge_conductance": -2.176397343990103
+  },
+  {
+   "degree_of_entered_folder": [
+    3,
+    5
+   ],
+   "hops": 2697,
+   "folders": 756,
+   "median_factor": 0.11119754712706596,
+   "median_conductance_sum": 3.2628127149010977,
+   "leak_share_of_denominator": 0.6033786693043788,
+   "slope_vs_edge_degree_term": -2.136217730892678,
+   "slope_of_edge_conductance": -2.1860833883137745
+  },
+  {
+   "degree_of_entered_folder": [
+    6,
+    15
+   ],
+   "hops": 2085,
+   "folders": 255,
+   "median_factor": 0.02830235249554381,
+   "median_conductance_sum": 1.7236216783267453,
+   "leak_share_of_denominator": 0.7422555271328583,
+   "slope_vs_edge_degree_term": -2.1021913602397273,
+   "slope_of_edge_conductance": -2.184519509141797
+  },
+  {
+   "degree_of_entered_folder": [
+    16,
+    null
+   ],
+   "hops": 1448,
+   "folders": 49,
+   "median_factor": 0.0029102632259342532,
+   "median_conductance_sum": 0.6003475972596604,
+   "leak_share_of_denominator": 0.892102472476922,
+   "slope_vs_edge_degree_term": -2.127097545212799,
+   "slope_of_edge_conductance": -2.1827028956940207
+  }
+ ]
+}

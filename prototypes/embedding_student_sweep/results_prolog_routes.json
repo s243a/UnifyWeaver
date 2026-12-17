@@ -1,0 +1,959 @@
+{
+ "specs": {
+  "route_demo_spec.pl": [
+   {
+    "name": "setting",
+    "kind": "declaration",
+    "direct": "data",
+    "direct_reason": "",
+    "circuit": "yes",
+    "circuit_reason": "",
+    "route_direct": "data",
+    "route_fallback": "data",
+    "route_circuit": "data"
+   },
+   {
+    "name": "scaled",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "shifted",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "default_leak",
+    "kind": "fact",
+    "direct": "no",
+    "direct_reason": "a fact that the direct generator does not read",
+    "circuit": "yes",
+    "circuit_reason": "",
+    "route_direct": "ignored",
+    "route_fallback": "circuit",
+    "route_circuit": "circuit"
+   },
+   {
+    "name": "default_readout",
+    "kind": "fact",
+    "direct": "no",
+    "direct_reason": "a fact that the direct generator does not read",
+    "circuit": "yes",
+    "circuit_reason": "",
+    "route_direct": "ignored",
+    "route_fallback": "circuit",
+    "route_circuit": "circuit"
+   },
+   {
+    "name": "reranker_choice",
+    "kind": "rule",
+    "direct": "no",
+    "direct_reason": "body goal default_leak/1 is not an array goal",
+    "circuit": "yes",
+    "circuit_reason": "",
+    "route_direct": "none",
+    "route_fallback": "circuit",
+    "route_circuit": "circuit"
+   },
+   {
+    "name": "wrap",
+    "kind": "fact",
+    "direct": "no",
+    "direct_reason": "a fact that the direct generator does not read",
+    "circuit": "yes",
+    "circuit_reason": "",
+    "route_direct": "ignored",
+    "route_fallback": "circuit",
+    "route_circuit": "circuit"
+   },
+   {
+    "name": "color",
+    "kind": "fact",
+    "direct": "no",
+    "direct_reason": "a fact that the direct generator does not read",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "ignored",
+    "route_fallback": "none",
+    "route_circuit": "none"
+   },
+   {
+    "name": "double",
+    "kind": "rule",
+    "direct": "no",
+    "direct_reason": "body goal is/2 is not an array goal",
+    "circuit": "no",
+    "circuit_reason": "built-in is/2 (built-ins and arithmetic are not built: milestone M3)",
+    "route_direct": "none",
+    "route_fallback": "none",
+    "route_circuit": "none"
+   },
+   {
+    "name": "mixed",
+    "kind": "rule",
+    "direct": "no",
+    "direct_reason": "body goal default_leak/1 is not an array goal",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "none",
+    "route_fallback": "none",
+    "route_circuit": "none"
+   },
+   {
+    "name": "uses_mixed",
+    "kind": "rule",
+    "direct": "no",
+    "direct_reason": "calls mixed, which is not lowered directly",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "none",
+    "route_fallback": "none",
+    "route_circuit": "none"
+   }
+  ],
+  "route_demo_spec.pl summary": {
+   "predicates": 10,
+   "direct_only": 2,
+   "circuit_only": 4,
+   "both": 0,
+   "neither": 4,
+   "declarations": 1,
+   "declarations_circuit_could_express": [
+    "setting"
+   ]
+  },
+  "model_spec.pl": [
+   {
+    "name": "axis",
+    "kind": "declaration",
+    "direct": "data",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "data",
+    "route_fallback": "data",
+    "route_circuit": "data"
+   },
+   {
+    "name": "index",
+    "kind": "declaration",
+    "direct": "data",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "data",
+    "route_fallback": "data",
+    "route_circuit": "data"
+   },
+   {
+    "name": "tree",
+    "kind": "declaration",
+    "direct": "data",
+    "direct_reason": "",
+    "circuit": "yes",
+    "circuit_reason": "",
+    "route_direct": "data",
+    "route_fallback": "data",
+    "route_circuit": "data"
+   },
+   {
+    "name": "param",
+    "kind": "declaration",
+    "direct": "data",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "data",
+    "route_fallback": "data",
+    "route_circuit": "data"
+   },
+   {
+    "name": "optimizer",
+    "kind": "declaration",
+    "direct": "data",
+    "direct_reason": "",
+    "circuit": "yes",
+    "circuit_reason": "",
+    "route_direct": "data",
+    "route_fallback": "data",
+    "route_circuit": "data"
+   },
+   {
+    "name": "learning_rate",
+    "kind": "declaration",
+    "direct": "data",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "data",
+    "route_fallback": "data",
+    "route_circuit": "data"
+   },
+   {
+    "name": "train",
+    "kind": "declaration",
+    "direct": "data",
+    "direct_reason": "",
+    "circuit": "yes",
+    "circuit_reason": "",
+    "route_direct": "data",
+    "route_fallback": "data",
+    "route_circuit": "data"
+   },
+   {
+    "name": "signature",
+    "kind": "declaration",
+    "direct": "data",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "data",
+    "route_fallback": "data",
+    "route_circuit": "data"
+   },
+   {
+    "name": "data_shape",
+    "kind": "declaration",
+    "direct": "data",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "data",
+    "route_fallback": "data",
+    "route_circuit": "data"
+   },
+   {
+    "name": "setting",
+    "kind": "declaration",
+    "direct": "data",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "data",
+    "route_fallback": "data",
+    "route_circuit": "data"
+   },
+   {
+    "name": "unit",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "student_logits",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "margin_loss",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "cross_entropy_loss",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "kl_loss",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "key_penalty",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "l2",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "training_loss_from_logits",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "training_loss",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "mean_all",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "sd_all",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "precision",
+    "kind": "declaration",
+    "direct": "data",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "data",
+    "route_fallback": "data",
+    "route_circuit": "data"
+   },
+   {
+    "name": "degree",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "conductance",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "leak_uniform",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "leak_degree",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "leak_item_count",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "prior",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "laplace_default",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "laplace_plain",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "laplace_degree_leak",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "laplace_item_leak_voltage",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "hop_score",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "logit_of",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "rerank_default",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "rerank_combined",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "rerank_standardized",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "degree_graph",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "conductance_graph",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "rerank_graph",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "leaky_matvec",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "leaky_diagonal",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "solve_leaky_cg",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "rerank_graph_cg",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "graph_operator",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "cg_start",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "cg_step",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "cg_excess",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "cg_residual",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "solve_leaky_iterated",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "solve_leaky_declared",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "rerank_graph_iterated",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "eliminate_diagonal",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "eliminate_rhs",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "back_substitute",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "solve_leaky_lowered",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "hop_up",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "hop_down",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "hop_lowered",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "rerank_default_lowered",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "hop_score_lowered",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "filed",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   },
+   {
+    "name": "filed_loss",
+    "kind": "rule",
+    "direct": "yes",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "a body goal has no clauses in the spec (an array goal is a built-in to Circuit IR)",
+    "route_direct": "direct",
+    "route_fallback": "direct",
+    "route_circuit": "none"
+   }
+  ],
+  "model_spec.pl summary": {
+   "predicates": 52,
+   "direct_only": 52,
+   "circuit_only": 0,
+   "both": 0,
+   "neither": 0,
+   "declarations": 11,
+   "declarations_circuit_could_express": [
+    "optimizer",
+    "train",
+    "tree"
+   ]
+  }
+ },
+ "checks": [
+  {
+   "check": "route_demo_spec.pl: setting direct refuses the spec, as array_gen.pl does",
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "check": "route_demo_spec.pl: fallback without --allow-unrouted refuses, naming what has no route",
+   "passed": true,
+   "detail": "color, double, mixed, uses_mixed"
+  },
+  {
+   "check": "route_demo_spec.pl: ROUTES in the module matches the report",
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "check": "route_demo_spec.pl: default_leak through Circuit IR gives [uniform]",
+   "passed": true,
+   "detail": "Prolog circuit evaluator: [uniform]; NumPy circuit evaluator: [uniform]; generated function, JAX: [uniform]"
+  },
+  {
+   "check": "route_demo_spec.pl: default_leak on PyTorch",
+   "passed": null,
+   "detail": "default_leak: lowered through Circuit IR, which has no PyTorch backend yet"
+  },
+  {
+   "check": "route_demo_spec.pl: default_readout through Circuit IR gives [readout(current,with_prior)]",
+   "passed": true,
+   "detail": "Prolog circuit evaluator: [readout(current,with_prior)]; NumPy circuit evaluator: [readout(current,with_prior)]; generated function, JAX: [readout(current,with_prior)]"
+  },
+  {
+   "check": "route_demo_spec.pl: default_readout on PyTorch",
+   "passed": null,
+   "detail": "default_readout: lowered through Circuit IR, which has no PyTorch backend yet"
+  },
+  {
+   "check": "route_demo_spec.pl: reranker_choice through Circuit IR gives [uniform,readout(current,with_prior)]",
+   "passed": true,
+   "detail": "Prolog circuit evaluator: [uniform,readout(current,with_prior)]; NumPy circuit evaluator: [uniform,readout(current,with_prior)]; generated function, JAX: [uniform,readout(current,with_prior)]"
+  },
+  {
+   "check": "route_demo_spec.pl: reranker_choice on PyTorch",
+   "passed": null,
+   "detail": "reranker_choice: lowered through Circuit IR, which has no PyTorch backend yet"
+  },
+  {
+   "check": "route_demo_spec.pl: wrap through Circuit IR gives [A,pair(A,[A])]",
+   "passed": true,
+   "detail": "Prolog circuit evaluator: [A,pair(A,[A])]; NumPy circuit evaluator: [A,pair(A,[A])]; generated function, JAX: [A,pair(A,[A])]"
+  },
+  {
+   "check": "route_demo_spec.pl: wrap on PyTorch",
+   "passed": null,
+   "detail": "wrap: lowered through Circuit IR, which has no PyTorch backend yet"
+  },
+  {
+   "check": "route_demo_spec.pl: scaled lowered directly, jax",
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "check": "route_demo_spec.pl: scaled lowered directly, torch",
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "check": "route_demo_spec.pl: shifted lowered directly, jax",
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "check": "route_demo_spec.pl: shifted lowered directly, torch",
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "check": "model_spec.pl: setting direct writes exactly what array_gen.pl writes",
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "check": "model_spec.pl: under fallback, the 52 directly lowered functions are the same text",
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "check": "model_spec.pl: fallback without --allow-unrouted succeeds: every predicate has a route",
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "check": "model_spec.pl: ROUTES in the module matches the report",
+   "passed": true,
+   "detail": ""
+  },
+  {
+   "check": "name clash, setting fallback: refused, naming both predicates, nothing written",
+   "passed": true,
+   "detail": "ERROR: -g main: two predicates would both be generated as the Python function scaled: scaled/1 and scaled/2. Rename one of them; the second definition would rep"
+  },
+  {
+   "check": "name clash, setting circuit: only one of the two is generated, so the name is not refused",
+   "passed": true,
+   "detail": "scaled/2: none, scaled/1: circuit"
+  },
+  {
+   "check": "name clash, setting direct: only one of the two is generated, so the name is not refused",
+   "passed": true,
+   "detail": "scaled/2: direct, scaled/1: ignored"
+  }
+ ],
+ "passed": true
+}
