@@ -1,0 +1,415 @@
+{
+ "passed": true,
+ "ordering_from_declaration": true,
+ "gradient": {
+  "jax_vs_torch_max_abs": 3.3306690738754696e-16,
+  "largest_gradient_entry": 0.7461799637274864,
+  "d_mix_jax": 0.7014856771238459,
+  "d_mix_finite_difference": 0.7014856766573985
+ },
+ "real": {
+  "items": 64,
+  "folders": 6174,
+  "checkpoint": "h64_k12_m10kl_sel10_lam1.0_s1.npz",
+  "k": 12,
+  "top10_same_jax": true,
+  "top10_same_torch": true,
+  "top10_same_32bit_jax": 1.0,
+  "top10_same_32bit_torch": 1.0,
+  "hit10_hand": 0.84375,
+  "hit10_filed": 0.84375
+ },
+ "training": {
+  "jax": {
+   "max_abs_parameter_difference": 1.1102230246251565e-16,
+   "loss_first": 7.359365887787716,
+   "loss_last": 7.020398527828265
+  },
+  "torch": {
+   "max_abs_parameter_difference": 1.1102230246251565e-16,
+   "loss_first": 7.359365887787714,
+   "loss_last": 7.020398527828265
+  }
+ },
+ "shape_check": {
+  "broken_spec_refused": true,
+  "message": "ERROR: -g main: Unknown error term: shape_error('in unit, goal ew(A,B/C): shapes_do_not_broadcast([head,dim],[head],a per-row vector must be written col(V))')",
+  "inferred": {
+   "student_logits": [
+    "item",
+    "folder"
+   ],
+   "training_loss": [],
+   "training_loss_from_logits": [],
+   "margin_loss": [],
+   "cross_entropy_loss": [],
+   "rerank_default": [
+    "item",
+    "folder"
+   ],
+   "rerank_combined": [
+    "item",
+    "folder"
+   ],
+   "rerank_standardized": [
+    "item",
+    "folder"
+   ],
+   "rerank_graph": [
+    "item",
+    "folder"
+   ],
+   "filed": [
+    "item",
+    "folder"
+   ],
+   "filed_loss": [],
+   "rerank_default_lowered": [
+    "item",
+    "folder"
+   ],
+   "hop_score_lowered": [
+    "item",
+    "folder"
+   ],
+   "solve_leaky_lowered": [
+    "item",
+    "folder"
+   ],
+   "hop_lowered": [
+    "item",
+    "folder"
+   ],
+   "rerank_graph_cg": [
+    "item",
+    "folder"
+   ],
+   "graph_operator": [
+    "item",
+    "folder"
+   ],
+   "solve_leaky_cg": [
+    "item",
+    "folder"
+   ],
+   "rerank_graph_iterated": [
+    "item",
+    "folder"
+   ],
+   "solve_leaky_iterated": [
+    "item",
+    "folder"
+   ],
+   "mean_all": [],
+   "sd_all": []
+  }
+ },
+ "graph_solve_gradient": {
+  "jax_lowered_operator": 14.436471220201998,
+  "jax_existing_kernel": 14.436471220201994,
+  "torch_lowered_operator": 14.436471221595745,
+  "torch_through_the_loop": 14.436471214761495,
+  "jax_loop_in_the_spec": 14.436471221595774,
+  "torch_loop_in_the_spec": 14.436471221595745,
+  "torch_existing_kernel": 14.436471214761498
+ },
+ "worst": {
+  "student: swi": 7.105427357601002e-15,
+  "student: jax": 0.0,
+  "student: torch": 5.329070518200751e-15,
+  "network (gather, segment sum, means): swi": 1.4210854715202004e-14,
+  "network (gather, segment sum, means): jax": 1.7763568394002505e-15,
+  "network (gather, segment sum, means): torch": 4.440892098500626e-16,
+  "re-rankers: swi": 1.4210854715202004e-14,
+  "re-rankers: jax": 2.1316282072803006e-14,
+  "re-rankers: torch": 1.4210854715202004e-14,
+  "student + re-ranker: swi": 7.105427357601002e-15,
+  "student + re-ranker: jax": 1.7763568394002505e-15,
+  "student + re-ranker: torch": 3.552713678800501e-15,
+  "objectives: swi": 0.0,
+  "objectives: jax": 4.440892098500626e-16,
+  "objectives: torch": 0.0,
+  "loss terms and the training loss: swi": 1.3322676295501878e-15,
+  "loss terms and the training loss: jax": 8.881784197001252e-16,
+  "loss terms and the training loss: torch": 2.6645352591003757e-15,
+  "standardization: swi": 2.4424906541753444e-15,
+  "standardization: jax": 1.7763568394002505e-15,
+  "standardization: torch": 1.7763568394002505e-15,
+  "graph with extra edges: swi": 6.677112196484813e-10,
+  "graph with extra edges: jax": 6.677147723621601e-10,
+  "graph with extra edges: torch": 6.677147723621601e-10,
+  "the lowered operator against the sparse matrix: swi": 2.220446049250313e-16,
+  "the lowered operator against the sparse matrix: jax": 5.551115123125783e-17,
+  "the lowered operator against the sparse matrix: torch": 5.551115123125783e-17,
+  "trained student, real data: jax": 7.105427357601002e-15,
+  "trained student, real data: torch": 7.62939453125e-06,
+  "trained student, real data: swi": 1.4210854715202004e-14
+ },
+ "results": [
+  {
+   "group": "student",
+   "case": "student_logits(q,title)",
+   "tolerance": 1e-09,
+   "swi": 7.105427357601002e-15,
+   "jax": 0.0,
+   "torch": 5.329070518200751e-15,
+   "passed": true
+  },
+  {
+   "group": "network (gather, segment sum, means)",
+   "case": "degree",
+   "tolerance": 1e-09,
+   "swi": 0.0,
+   "jax": 0.0,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "network (gather, segment sum, means)",
+   "case": "conductance",
+   "tolerance": 1e-09,
+   "swi": 5.329070518200751e-15,
+   "jax": 8.881784197001252e-16,
+   "torch": 4.440892098500626e-16,
+   "passed": true
+  },
+  {
+   "group": "network (gather, segment sum, means)",
+   "case": "leak(uniform)",
+   "tolerance": 1e-09,
+   "swi": 0.0,
+   "jax": 0.0,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "network (gather, segment sum, means)",
+   "case": "leak(degree)",
+   "tolerance": 1e-09,
+   "swi": 1.4210854715202004e-14,
+   "jax": 1.7763568394002505e-15,
+   "torch": 4.440892098500626e-16,
+   "passed": true
+  },
+  {
+   "group": "network (gather, segment sum, means)",
+   "case": "leak(item_count)",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-16,
+   "jax": 1.7763568394002505e-15,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "re-rankers",
+   "case": "rerank_default(p)",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "re-rankers",
+   "case": "laplace_degree_leak(p)",
+   "tolerance": 1e-09,
+   "swi": 8.326672684688674e-17,
+   "jax": 4.163336342344337e-17,
+   "torch": 4.163336342344337e-17,
+   "passed": true
+  },
+  {
+   "group": "re-rankers",
+   "case": "laplace_item_leak_voltage(p)",
+   "tolerance": 1e-09,
+   "swi": 2.0816681711721685e-17,
+   "jax": 1.734723475976807e-17,
+   "torch": 1.3877787807814457e-17,
+   "passed": true
+  },
+  {
+   "group": "re-rankers",
+   "case": "hop_score(p)",
+   "tolerance": 1e-09,
+   "swi": 6.938893903907228e-18,
+   "jax": 3.469446951953614e-18,
+   "torch": 3.469446951953614e-18,
+   "passed": true
+  },
+  {
+   "group": "re-rankers",
+   "case": "rerank_combined(p)",
+   "tolerance": 1e-09,
+   "swi": 1.4210854715202004e-14,
+   "jax": 2.1316282072803006e-14,
+   "torch": 1.4210854715202004e-14,
+   "passed": true
+  },
+  {
+   "group": "student + re-ranker",
+   "case": "filed(q,title)",
+   "tolerance": 1e-09,
+   "swi": 7.105427357601002e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 3.552713678800501e-15,
+   "passed": true
+  },
+  {
+   "group": "student + re-ranker",
+   "case": "filed_loss(q,title,target)",
+   "tolerance": 1e-09,
+   "swi": 4.440892098500626e-16,
+   "jax": 4.440892098500626e-16,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "objectives",
+   "case": "margin_loss(z,target)",
+   "tolerance": 1e-09,
+   "swi": 0.0,
+   "jax": 4.440892098500626e-16,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "objectives",
+   "case": "cross_entropy_loss(z,target)",
+   "tolerance": 1e-09,
+   "swi": 0.0,
+   "jax": 0.0,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "loss terms and the training loss",
+   "case": "kl_loss(z,hops)",
+   "tolerance": 1e-09,
+   "swi": 1.3322676295501878e-15,
+   "jax": 8.881784197001252e-16,
+   "torch": 1.3322676295501878e-15,
+   "passed": true
+  },
+  {
+   "group": "loss terms and the training loss",
+   "case": "key_penalty(q)",
+   "tolerance": 1e-09,
+   "swi": 0.0,
+   "jax": 0.0,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "loss terms and the training loss",
+   "case": "training_loss(q,title,hops,target)",
+   "tolerance": 1e-09,
+   "swi": 8.881784197001252e-16,
+   "jax": 8.881784197001252e-16,
+   "torch": 2.6645352591003757e-15,
+   "passed": true
+  },
+  {
+   "group": "standardization",
+   "case": "mean_all(z)",
+   "tolerance": 1e-09,
+   "swi": 0.0,
+   "jax": 1.7763568394002505e-15,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "standardization",
+   "case": "sd_all(z)",
+   "tolerance": 1e-09,
+   "swi": 4.440892098500626e-16,
+   "jax": 4.440892098500626e-16,
+   "torch": 0.0,
+   "passed": true
+  },
+  {
+   "group": "standardization",
+   "case": "rerank_standardized(p)",
+   "tolerance": 1e-09,
+   "swi": 2.4424906541753444e-15,
+   "jax": 1.7763568394002505e-15,
+   "torch": 1.7763568394002505e-15,
+   "passed": true
+  },
+  {
+   "group": "graph with extra edges",
+   "case": "rerank_graph(p)",
+   "tolerance": 1e-08,
+   "swi": 7.105427357601002e-15,
+   "jax": 2.397140264065456e-10,
+   "torch": 6.677147723621601e-10,
+   "passed": true
+  },
+  {
+   "group": "graph with extra edges",
+   "case": "rerank_graph_cg(p)",
+   "tolerance": 1e-08,
+   "swi": 7.033484905605292e-11,
+   "jax": 2.397140264065456e-10,
+   "torch": 6.677147723621601e-10,
+   "passed": true
+  },
+  {
+   "group": "graph with extra edges",
+   "case": "rerank_graph_iterated(p)",
+   "tolerance": 1e-08,
+   "swi": 6.677112196484813e-10,
+   "jax": 6.677147723621601e-10,
+   "torch": 6.677147723621601e-10,
+   "passed": true
+  },
+  {
+   "group": "the lowered operator against the sparse matrix",
+   "case": "graph_operator(p)",
+   "tolerance": 1e-09,
+   "swi": 2.220446049250313e-16,
+   "jax": 5.551115123125783e-17,
+   "torch": 5.551115123125783e-17,
+   "passed": true
+  },
+  {
+   "group": "trained student, real data",
+   "case": "student_logits, 64-bit",
+   "tolerance": 1e-09,
+   "jax": 0.0,
+   "torch": 2.1316282072803006e-14,
+   "passed": true
+  },
+  {
+   "group": "trained student, real data",
+   "case": "student_logits, SWI on 2 items x 300 folders",
+   "tolerance": 1e-09,
+   "swi": 1.4210854715202004e-14,
+   "passed": true
+  },
+  {
+   "group": "trained student, real data",
+   "case": "student_logits, 32-bit against the 32-bit hand-written",
+   "tolerance": 0.001,
+   "jax": 0.0,
+   "torch": 7.62939453125e-06,
+   "passed": true
+  },
+  {
+   "group": "trained student, real data",
+   "case": "filed: student then re-ranker",
+   "tolerance": 1e-09,
+   "jax": 7.105427357601002e-15,
+   "torch": 1.9539925233402755e-14,
+   "passed": true
+  },
+  {
+   "group": "trained student, real data",
+   "case": "training_loss against model.loss",
+   "tolerance": 1e-09,
+   "jax": 4.440892098500626e-16,
+   "torch": 1.3322676295501878e-15,
+   "passed": true
+  }
+ ],
+ "spec_hash": "45887e58bf1547a85c5353393c5583ece2af0d26ecfd4d4e6fb15ee5b731ad3d"
+}

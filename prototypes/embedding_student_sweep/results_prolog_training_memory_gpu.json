@@ -1,0 +1,810 @@
+{
+ "folders": 6174,
+ "batch": 256,
+ "heads": 64,
+ "dim": 384,
+ "torch_device": "cuda",
+ "one_items_x_folders_array_mb": {
+  "float16": 3.0146484375,
+  "float32": 6.029296875,
+  "float64": 12.05859375
+ },
+ "runs": [
+  {
+   "variant": "float64",
+   "step": "student only",
+   "rows": [
+    {
+     "group": "parameters and optimizer state (x4: weight, gradient, two moments)",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float64",
+     "arrays": 2,
+     "mb": 1.5,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "parameters and optimizer state (x4: weight, gradient, two moments)",
+     "kind": "small",
+     "dtype": "float64",
+     "arrays": 2,
+     "mb": 6.103515625e-05,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "small",
+     "dtype": "float64",
+     "arrays": 1,
+     "mb": 0.75,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float64",
+     "arrays": 1,
+     "mb": 18.087890625,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "items x folders",
+     "dtype": "float64",
+     "arrays": 1,
+     "mb": 12.05859375,
+     "items_x_folders_arrays": 1.0
+    },
+    {
+     "group": "student activations",
+     "kind": "small",
+     "dtype": "float64",
+     "arrays": 11,
+     "mb": 2.4716796875,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float64",
+     "arrays": 2,
+     "mb": 0.375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "small",
+     "dtype": "int64",
+     "arrays": 1,
+     "mb": 0.0234375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "items x k x (dim or k)",
+     "dtype": "float64",
+     "arrays": 2,
+     "mb": 18.0,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "items x folders",
+     "dtype": "float64",
+     "arrays": 2,
+     "mb": 24.1171875,
+     "items_x_folders_arrays": 2.0
+    },
+    {
+     "group": "loss arrays",
+     "kind": "items x folders",
+     "dtype": "float64",
+     "arrays": 6,
+     "mb": 72.3515625,
+     "items_x_folders_arrays": 6.0
+    },
+    {
+     "group": "loss arrays",
+     "kind": "small",
+     "dtype": "float64",
+     "arrays": 13,
+     "mb": 0.201202392578125,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "loss arrays",
+     "kind": "small",
+     "dtype": "int64",
+     "arrays": 2,
+     "mb": 0.04296875,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "loss arrays",
+     "kind": "items x k x (dim or k)",
+     "dtype": "float64",
+     "arrays": 4,
+     "mb": 9.84375,
+     "items_x_folders_arrays": null
+    }
+   ],
+   "accounted_mb": 159.82333374023438,
+   "measured_mb": {
+    "loaded": 32.10302734375,
+    "forward_no_grad": 128.57177734375,
+    "forward_with_grad": 175.29736328125,
+    "after_backward_and_step": 175.29736328125
+   },
+   "loss_dtype": "float64"
+  },
+  {
+   "variant": "float32",
+   "step": "student only",
+   "rows": [
+    {
+     "group": "parameters and optimizer state (x4: weight, gradient, two moments)",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float32",
+     "arrays": 2,
+     "mb": 0.75,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "parameters and optimizer state (x4: weight, gradient, two moments)",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 2,
+     "mb": 3.0517578125e-05,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 0.375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 9.0439453125,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "items x folders",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 6.029296875,
+     "items_x_folders_arrays": 1.0
+    },
+    {
+     "group": "student activations",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 11,
+     "mb": 1.23583984375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float32",
+     "arrays": 2,
+     "mb": 0.1875,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "small",
+     "dtype": "int64",
+     "arrays": 1,
+     "mb": 0.0234375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "items x k x (dim or k)",
+     "dtype": "float32",
+     "arrays": 2,
+     "mb": 9.0,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "items x folders",
+     "dtype": "float32",
+     "arrays": 2,
+     "mb": 12.05859375,
+     "items_x_folders_arrays": 2.0
+    },
+    {
+     "group": "loss arrays",
+     "kind": "items x folders",
+     "dtype": "float32",
+     "arrays": 6,
+     "mb": 36.17578125,
+     "items_x_folders_arrays": 6.0
+    },
+    {
+     "group": "loss arrays",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 13,
+     "mb": 0.1006011962890625,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "loss arrays",
+     "kind": "small",
+     "dtype": "int64",
+     "arrays": 2,
+     "mb": 0.04296875,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "loss arrays",
+     "kind": "items x k x (dim or k)",
+     "dtype": "float32",
+     "arrays": 4,
+     "mb": 4.921875,
+     "items_x_folders_arrays": null
+    }
+   ],
+   "accounted_mb": 79.94486999511719,
+   "measured_mb": {
+    "loaded": 18.0244140625,
+    "forward_no_grad": 66.2587890625,
+    "forward_with_grad": 90.060546875,
+    "after_backward_and_step": 90.060546875
+   },
+   "loss_dtype": "float32"
+  },
+  {
+   "variant": "mixed fp16",
+   "step": "student only",
+   "rows": [
+    {
+     "group": "parameters and optimizer state (x4: weight, gradient, two moments)",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float32",
+     "arrays": 2,
+     "mb": 0.75,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "parameters and optimizer state (x4: weight, gradient, two moments)",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 2,
+     "mb": 3.0517578125e-05,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 0.375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float16",
+     "arrays": 1,
+     "mb": 4.52197265625,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "items x folders",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 6.029296875,
+     "items_x_folders_arrays": 1.0
+    },
+    {
+     "group": "student activations",
+     "kind": "small",
+     "dtype": "float16",
+     "arrays": 9,
+     "mb": 0.6119384765625,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float16",
+     "arrays": 1,
+     "mb": 0.046875,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "small",
+     "dtype": "int64",
+     "arrays": 1,
+     "mb": 0.0234375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "items x k x (dim or k)",
+     "dtype": "float16",
+     "arrays": 1,
+     "mb": 2.25,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "items x folders",
+     "dtype": "float16",
+     "arrays": 2,
+     "mb": 6.029296875,
+     "items_x_folders_arrays": 2.0
+    },
+    {
+     "group": "wide copy of the logits",
+     "kind": "items x folders",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 6.029296875,
+     "items_x_folders_arrays": 1.0
+    },
+    {
+     "group": "loss arrays",
+     "kind": "items x folders",
+     "dtype": "float32",
+     "arrays": 6,
+     "mb": 36.17578125,
+     "items_x_folders_arrays": 6.0
+    },
+    {
+     "group": "loss arrays",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 13,
+     "mb": 0.1006011962890625,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "loss arrays",
+     "kind": "small",
+     "dtype": "int64",
+     "arrays": 2,
+     "mb": 0.04296875,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 2,
+     "mb": 0.011962890625,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 0.09375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "loss arrays",
+     "kind": "items x k x (dim or k)",
+     "dtype": "float32",
+     "arrays": 4,
+     "mb": 4.921875,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "items x k x (dim or k)",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 4.5,
+     "items_x_folders_arrays": null
+    }
+   ],
+   "accounted_mb": 72.51408386230469,
+   "measured_mb": {
+    "loaded": 14.6845703125,
+    "forward_no_grad": 63.013671875,
+    "forward_with_grad": 74.90087890625,
+    "after_backward_and_step": 74.90087890625
+   },
+   "loss_dtype": "float32"
+  },
+  {
+   "variant": "float64",
+   "step": "student + re-ranker",
+   "rows": [
+    {
+     "group": "parameters and optimizer state (x4: weight, gradient, two moments)",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float64",
+     "arrays": 2,
+     "mb": 1.5,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "parameters and optimizer state (x4: weight, gradient, two moments)",
+     "kind": "small",
+     "dtype": "float64",
+     "arrays": 2,
+     "mb": 6.103515625e-05,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "small",
+     "dtype": "float64",
+     "arrays": 1,
+     "mb": 0.75,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float64",
+     "arrays": 1,
+     "mb": 18.087890625,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "small",
+     "dtype": "float64",
+     "arrays": 9,
+     "mb": 2.44775390625,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float64",
+     "arrays": 1,
+     "mb": 0.1875,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "small",
+     "dtype": "int64",
+     "arrays": 1,
+     "mb": 0.0234375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "items x k x (dim or k)",
+     "dtype": "float64",
+     "arrays": 1,
+     "mb": 9.0,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "items x folders",
+     "dtype": "float64",
+     "arrays": 2,
+     "mb": 24.1171875,
+     "items_x_folders_arrays": 2.0
+    },
+    {
+     "group": "re-ranker arrays",
+     "kind": "items x folders",
+     "dtype": "float64",
+     "arrays": 4,
+     "mb": 48.234375,
+     "items_x_folders_arrays": 4.0
+    },
+    {
+     "group": "re-ranker arrays",
+     "kind": "small",
+     "dtype": "float64",
+     "arrays": 18,
+     "mb": 0.753631591796875,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "loss arrays",
+     "kind": "small",
+     "dtype": "float64",
+     "arrays": 5,
+     "mb": 0.02539825439453125,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "loss arrays",
+     "kind": "items x folders",
+     "dtype": "float64",
+     "arrays": 1,
+     "mb": 12.05859375,
+     "items_x_folders_arrays": 1.0
+    },
+    {
+     "group": "loss arrays",
+     "kind": "small",
+     "dtype": "int64",
+     "arrays": 1,
+     "mb": 0.01953125,
+     "items_x_folders_arrays": null
+    }
+   ],
+   "accounted_mb": 117.20536041259766,
+   "measured_mb": {
+    "loaded": 36.142578125,
+    "forward_no_grad": 111.53125,
+    "forward_with_grad": 210.29638671875,
+    "after_backward_and_step": 210.29638671875
+   },
+   "loss_dtype": "float64"
+  },
+  {
+   "variant": "float32",
+   "step": "student + re-ranker",
+   "rows": [
+    {
+     "group": "parameters and optimizer state (x4: weight, gradient, two moments)",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float32",
+     "arrays": 2,
+     "mb": 0.75,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "parameters and optimizer state (x4: weight, gradient, two moments)",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 2,
+     "mb": 3.0517578125e-05,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 0.375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 9.0439453125,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 9,
+     "mb": 1.223876953125,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 0.09375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "small",
+     "dtype": "int64",
+     "arrays": 1,
+     "mb": 0.0234375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "items x k x (dim or k)",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 4.5,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "items x folders",
+     "dtype": "float32",
+     "arrays": 2,
+     "mb": 12.05859375,
+     "items_x_folders_arrays": 2.0
+    },
+    {
+     "group": "re-ranker arrays",
+     "kind": "items x folders",
+     "dtype": "float32",
+     "arrays": 4,
+     "mb": 24.1171875,
+     "items_x_folders_arrays": 4.0
+    },
+    {
+     "group": "re-ranker arrays",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 18,
+     "mb": 0.3768157958984375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "loss arrays",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 5,
+     "mb": 0.012699127197265625,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "loss arrays",
+     "kind": "items x folders",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 6.029296875,
+     "items_x_folders_arrays": 1.0
+    },
+    {
+     "group": "loss arrays",
+     "kind": "small",
+     "dtype": "int64",
+     "arrays": 1,
+     "mb": 0.01953125,
+     "items_x_folders_arrays": null
+    }
+   ],
+   "accounted_mb": 58.62416458129883,
+   "measured_mb": {
+    "loaded": 22.06396484375,
+    "forward_no_grad": 59.81787109375,
+    "forward_with_grad": 108.02734375,
+    "after_backward_and_step": 108.02734375
+   },
+   "loss_dtype": "float32"
+  },
+  {
+   "variant": "mixed fp16",
+   "step": "student + re-ranker",
+   "rows": [
+    {
+     "group": "parameters and optimizer state (x4: weight, gradient, two moments)",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float32",
+     "arrays": 2,
+     "mb": 0.75,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "parameters and optimizer state (x4: weight, gradient, two moments)",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 2,
+     "mb": 3.0517578125e-05,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 0.375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "inputs",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float16",
+     "arrays": 1,
+     "mb": 4.52197265625,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "small",
+     "dtype": "float16",
+     "arrays": 9,
+     "mb": 0.6119384765625,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "tables (folders x dim, heads x dim)",
+     "dtype": "float16",
+     "arrays": 1,
+     "mb": 0.046875,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "small",
+     "dtype": "int64",
+     "arrays": 1,
+     "mb": 0.0234375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "items x k x (dim or k)",
+     "dtype": "float16",
+     "arrays": 1,
+     "mb": 2.25,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "student activations",
+     "kind": "items x folders",
+     "dtype": "float16",
+     "arrays": 2,
+     "mb": 6.029296875,
+     "items_x_folders_arrays": 2.0
+    },
+    {
+     "group": "wide copy of the logits",
+     "kind": "items x folders",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 6.029296875,
+     "items_x_folders_arrays": 1.0
+    },
+    {
+     "group": "re-ranker arrays",
+     "kind": "items x folders",
+     "dtype": "float32",
+     "arrays": 4,
+     "mb": 24.1171875,
+     "items_x_folders_arrays": 4.0
+    },
+    {
+     "group": "re-ranker arrays",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 18,
+     "mb": 0.3768157958984375,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "loss arrays",
+     "kind": "small",
+     "dtype": "float32",
+     "arrays": 5,
+     "mb": 0.012699127197265625,
+     "items_x_folders_arrays": null
+    },
+    {
+     "group": "loss arrays",
+     "kind": "items x folders",
+     "dtype": "float32",
+     "arrays": 1,
+     "mb": 6.029296875,
+     "items_x_folders_arrays": 1.0
+    },
+    {
+     "group": "loss arrays",
+     "kind": "small",
+     "dtype": "int64",
+     "arrays": 1,
+     "mb": 0.01953125,
+     "items_x_folders_arrays": null
+    }
+   ],
+   "accounted_mb": 51.19337844848633,
+   "measured_mb": {
+    "loaded": 18.72412109375,
+    "forward_no_grad": 57.31640625,
+    "forward_with_grad": 93.4560546875,
+    "after_backward_and_step": 93.4560546875
+   },
+   "loss_dtype": "float32"
+  }
+ ]
+}

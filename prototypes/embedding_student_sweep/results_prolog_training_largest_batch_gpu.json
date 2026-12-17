@@ -1,0 +1,251 @@
+{
+ "folders": 6174,
+ "batch": 256,
+ "steps": 132,
+ "heads": 64,
+ "torch_device": "cuda",
+ "runs": [
+  {
+   "backend": "torch",
+   "variant": "float64",
+   "batch": 256,
+   "ok": true,
+   "seconds_per_step": 1.0041406244854443,
+   "peak_gpu_mb": 188.0615234375,
+   "dtypes": {
+    "master_weights": "float64",
+    "student_logits": "float64",
+    "loss": "float64"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "float64",
+   "batch": 512,
+   "ok": true,
+   "seconds_per_step": 0.14558263402432203,
+   "peak_gpu_mb": 356.8896484375,
+   "dtypes": {
+    "master_weights": "float64",
+    "student_logits": "float64",
+    "loss": "float64"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "float64",
+   "batch": 1024,
+   "ok": true,
+   "seconds_per_step": 0.395260009507183,
+   "peak_gpu_mb": 693.7822265625,
+   "dtypes": {
+    "master_weights": "float64",
+    "student_logits": "float64",
+    "loss": "float64"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "float64",
+   "batch": 2048,
+   "ok": true,
+   "seconds_per_step": 0.8948251265101135,
+   "peak_gpu_mb": 1367.5654296875,
+   "dtypes": {
+    "master_weights": "float64",
+    "student_logits": "float64",
+    "loss": "float64"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "float64",
+   "batch": 4096,
+   "ok": true,
+   "seconds_per_step": 2.3818804685142823,
+   "peak_gpu_mb": 2713.5986328125,
+   "dtypes": {
+    "master_weights": "float64",
+    "student_logits": "float64",
+    "loss": "float64"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "float64",
+   "batch": 8192,
+   "ok": false,
+   "error": "OutOfMemoryError: CUDA out of memory. Tried to allocate 386.00 MiB. GPU 0 has a total capacity of 6.00 GiB of which 61"
+  },
+  {
+   "backend": "torch",
+   "variant": "float32",
+   "batch": 256,
+   "ok": true,
+   "seconds_per_step": 0.0454293314833194,
+   "peak_gpu_mb": 101.7626953125,
+   "dtypes": {
+    "master_weights": "float32",
+    "student_logits": "float32",
+    "loss": "float32"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "float32",
+   "batch": 512,
+   "ok": true,
+   "seconds_per_step": 0.06209998048143461,
+   "peak_gpu_mb": 186.5380859375,
+   "dtypes": {
+    "master_weights": "float32",
+    "student_logits": "float32",
+    "loss": "float32"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "float32",
+   "batch": 1024,
+   "ok": true,
+   "seconds_per_step": 0.12495387499802746,
+   "peak_gpu_mb": 355.3935546875,
+   "dtypes": {
+    "master_weights": "float32",
+    "student_logits": "float32",
+    "loss": "float32"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "float32",
+   "batch": 2048,
+   "ok": true,
+   "seconds_per_step": 0.5435859804856591,
+   "peak_gpu_mb": 692.7275390625,
+   "dtypes": {
+    "master_weights": "float32",
+    "student_logits": "float32",
+    "loss": "float32"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "float32",
+   "batch": 4096,
+   "ok": true,
+   "seconds_per_step": 1.446954757993808,
+   "peak_gpu_mb": 1366.4873046875,
+   "dtypes": {
+    "master_weights": "float32",
+    "student_logits": "float32",
+    "loss": "float32"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "float32",
+   "batch": 8192,
+   "ok": true,
+   "seconds_per_step": 4.045781317487126,
+   "peak_gpu_mb": 2712.4580078125,
+   "dtypes": {
+    "master_weights": "float32",
+    "student_logits": "float32",
+    "loss": "float32"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "float32",
+   "batch": 16384,
+   "ok": false,
+   "error": "OutOfMemoryError: CUDA out of memory. Tried to allocate 386.00 MiB. GPU 0 has a total capacity of 6.00 GiB of which 61"
+  },
+  {
+   "backend": "torch",
+   "variant": "mixed fp16",
+   "batch": 256,
+   "ok": true,
+   "seconds_per_step": 0.06380574300419539,
+   "peak_gpu_mb": 92.55859375,
+   "dtypes": {
+    "master_weights": "float32",
+    "student_logits": "float16",
+    "loss": "float32"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "mixed fp16",
+   "batch": 512,
+   "ok": true,
+   "seconds_per_step": 0.07897984600276686,
+   "peak_gpu_mb": 165.88232421875,
+   "dtypes": {
+    "master_weights": "float32",
+    "student_logits": "float16",
+    "loss": "float32"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "mixed fp16",
+   "batch": 1024,
+   "ok": true,
+   "seconds_per_step": 0.11136799701489508,
+   "peak_gpu_mb": 312.24755859375,
+   "dtypes": {
+    "master_weights": "float32",
+    "student_logits": "float16",
+    "loss": "float32"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "mixed fp16",
+   "batch": 2048,
+   "ok": true,
+   "seconds_per_step": 0.5090310730156489,
+   "peak_gpu_mb": 603.72509765625,
+   "dtypes": {
+    "master_weights": "float32",
+    "student_logits": "float16",
+    "loss": "float32"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "mixed fp16",
+   "batch": 4096,
+   "ok": true,
+   "seconds_per_step": 1.298329487501178,
+   "peak_gpu_mb": 1185.06689453125,
+   "dtypes": {
+    "master_weights": "float32",
+    "student_logits": "float16",
+    "loss": "float32"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "mixed fp16",
+   "batch": 8192,
+   "ok": true,
+   "seconds_per_step": 4.1730668249947485,
+   "peak_gpu_mb": 2347.59326171875,
+   "dtypes": {
+    "master_weights": "float32",
+    "student_logits": "float16",
+    "loss": "float32"
+   }
+  },
+  {
+   "backend": "torch",
+   "variant": "mixed fp16",
+   "batch": 16384,
+   "ok": false,
+   "error": "OutOfMemoryError: CUDA out of memory. Tried to allocate 386.00 MiB. GPU 0 has a total capacity of 6.00 GiB of which 60"
+  }
+ ]
+}

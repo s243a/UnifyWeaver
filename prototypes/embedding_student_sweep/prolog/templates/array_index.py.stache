@@ -1,0 +1,10 @@
+{{! dialect(pattern_stache, 1) }}
+{{match goal}}
+A goal over a declared index relation or a reduction over the last axis.
+The goal arrives with its variables replaced by Python names and its argument
+lists joined. Text here, before the first case, is discarded.
+{{case gather(A, index(Name), Out)}}    {{Out}} = K.gather({{A}}, "{{Name}}")
+{{case segment_sum(A, index(Name), Out)}}    {{Out}} = K.segment_sum({{A}}, "{{Name}}")
+{{case reduce(Op, A, Out)}}    {{Out}} = K.reduce("{{Op}}", {{A}})
+{{case top_k(A, Count, Values, Indices)}}    {{Values}}, {{Indices}} = K.top_k({{A}}, {{Count}})
+{{/match}}

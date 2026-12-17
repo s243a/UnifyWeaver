@@ -1,0 +1,10 @@
+{{! dialect(pattern_stache, 1) }}
+{{match goal}}
+A goal that is one call or one elementwise expression: an array operation, a named kernel, another rule of the spec.
+The goal arrives with its variables replaced by Python names and its argument
+lists joined. Text here, before the first case, is discarded.
+{{case ew(Out, Expression)}}    {{Out}} = {{Expression}}
+{{case array_op(Name, Args, Out)}}    {{Out}} = K.{{Name}}({{Args}})
+{{case kernel(Name, Args, Out)}}    {{Out}} = K.{{Name}}({{Args}})
+{{case rule(Name, Args, Out)}}    {{Out}} = {{Name}}({{Args}})
+{{/match}}

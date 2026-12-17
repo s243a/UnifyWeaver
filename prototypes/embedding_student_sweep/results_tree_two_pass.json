@@ -1,0 +1,88 @@
+{
+ "folders": 6174,
+ "test_items": 2129,
+ "max_degree": 167,
+ "degree_percentiles": {
+  "50": 1.0,
+  "90": 4.0,
+  "99": 13.0
+ },
+ "hop_table_secs": 1.7162248850000026,
+ "rows": [
+  {
+   "temperature": 0.25,
+   "kept_per_hop": 0.01831563888873418,
+   "largest_degree_with_nonnegative_leak": 55,
+   "nodes_over_limit": 4,
+   "share_over_limit": 0.0006478781988986071,
+   "exact_leak_identity_max_error": 4.163336342344337e-17,
+   "sparse_solve_max_abs_difference": 6.661338147750939e-16,
+   "two_pass_max_abs_difference": 6.106226635438361e-16,
+   "two_pass_same_true_rank": true,
+   "dense_kernel_build_secs": 0.5991706289999996,
+   "dense_apply_secs": 0.751188501999998,
+   "two_pass_secs": 0.4054400069999957,
+   "sparse_direct_solve_secs": 0.4498172560000029
+  },
+  {
+   "temperature": 0.35,
+   "kept_per_hop": 0.05743261926761734,
+   "largest_degree_with_nonnegative_leak": 18,
+   "nodes_over_limit": 32,
+   "share_over_limit": 0.0051830255911888565,
+   "exact_leak_identity_max_error": 1.942890293094024e-16,
+   "sparse_solve_max_abs_difference": 8.604228440844963e-16,
+   "two_pass_max_abs_difference": 8.049116928532385e-16,
+   "two_pass_same_true_rank": true,
+   "dense_kernel_build_secs": 0.5926581819999939,
+   "dense_apply_secs": 0.7215090560000021,
+   "two_pass_secs": 0.3880019180000005,
+   "sparse_direct_solve_secs": 0.3526310409999951
+  },
+  {
+   "temperature": 0.5,
+   "kept_per_hop": 0.1353352832366127,
+   "largest_degree_with_nonnegative_leak": 8,
+   "nodes_over_limit": 133,
+   "share_over_limit": 0.021541950113378686,
+   "exact_leak_identity_max_error": 2.220446049250313e-16,
+   "sparse_solve_max_abs_difference": 6.661338147750939e-16,
+   "two_pass_max_abs_difference": 6.661338147750939e-16,
+   "two_pass_same_true_rank": true,
+   "dense_kernel_build_secs": 0.4434318969999964,
+   "dense_apply_secs": 0.5371550200000001,
+   "two_pass_secs": 0.28404552199999955,
+   "sparse_direct_solve_secs": 0.3646555189999958
+  },
+  {
+   "temperature": 0.7,
+   "kept_per_hop": 0.2396510364417758,
+   "largest_degree_with_nonnegative_leak": 5,
+   "nodes_over_limit": 304,
+   "share_over_limit": 0.049238743116294136,
+   "exact_leak_identity_max_error": 1.1726730697603216e-15,
+   "sparse_solve_max_abs_difference": 4.996003610813204e-16,
+   "two_pass_max_abs_difference": 4.996003610813204e-16,
+   "two_pass_same_true_rank": true,
+   "dense_kernel_build_secs": 0.48049086100000693,
+   "dense_apply_secs": 0.7838850680000036,
+   "two_pass_secs": 0.4131701430000021,
+   "sparse_direct_solve_secs": 0.4259505889999957
+  },
+  {
+   "temperature": 1.0,
+   "kept_per_hop": 0.36787944117144233,
+   "largest_degree_with_nonnegative_leak": 3,
+   "nodes_over_limit": 624,
+   "share_over_limit": 0.1010689990281827,
+   "exact_leak_identity_max_error": 3.83026943495679e-15,
+   "sparse_solve_max_abs_difference": 1.6653345369377348e-16,
+   "two_pass_max_abs_difference": 1.6653345369377348e-16,
+   "two_pass_same_true_rank": false,
+   "dense_kernel_build_secs": 0.6429775570000089,
+   "dense_apply_secs": 0.8051890259999936,
+   "two_pass_secs": 0.5161074560000003,
+   "sparse_direct_solve_secs": 0.4608303119999988
+  }
+ ]
+}
