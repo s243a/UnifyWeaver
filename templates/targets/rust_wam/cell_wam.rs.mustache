@@ -2826,6 +2826,11 @@ impl CellWam {
                                     return self.call_goal_value(then);
                                 }
                                 self.m.rewind_close(t);
+                                // A ball thrown by the condition propagates;
+                                // the else branch must not run.
+                                if self.thrown_ball.is_some() {
+                                    return false;
+                                }
                                 return self.call_goal_value(rhs);
                             }
                         }
@@ -2837,6 +2842,9 @@ impl CellWam {
                             return true;
                         }
                         self.m.rewind_close(t);
+                        if self.thrown_ball.is_some() {
+                            return false;
+                        }
                         self.call_goal_value(rhs)
                     }
                     ("->", 2) => {
@@ -2853,7 +2861,7 @@ impl CellWam {
                         let t = self.m.open_scope(ScopePolicy::TRIAL);
                         let ok = self.call_goal_once(inner);
                         self.m.rewind_close(t);
-                        !ok
+                        !ok && self.thrown_ball.is_none()
                     }
                     _ => {
                         let args: Vec<Cell> = (0..n).map(|i| self.m.arg(s, i)).collect();

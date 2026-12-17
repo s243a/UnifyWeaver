@@ -6649,7 +6649,7 @@ compile_execute_ext_builtin_to_rust(Code) :-
                 }
                 let result = match op {
                     "sum_list/2" | "sumlist/2" => {
-                        if all_int { Value::Integer(ints.iter().sum()) }
+                        if all_int { Value::Integer(ints.iter().fold(0i64, |a, b| a.wrapping_add(*b))) }
                         else { Value::Float(nums.iter().sum()) }
                     }
                     "max_list/2" => {
@@ -7837,12 +7837,16 @@ left conjunct; conjunction reported as failed (first-solution meta-call)");
                             return self.call_goal_value(&then);
                         }
                         self.unwind_trail_to(mark);
+                        // A ball thrown by the condition propagates; the
+                        // else branch must not run.
+                        if self.thrown_ball.is_some() { return false; }
                         return self.call_goal_value(&els);
                     }
                 }
                 let mark = self.trail.len();
                 if self.call_goal_value(&a) { return true; }
                 self.unwind_trail_to(mark);
+                if self.thrown_ball.is_some() { return false; }
                 let b = self.deref_heap(&self.deref_var(&args[1]));
                 self.call_goal_value(&b)
             }
@@ -7860,7 +7864,7 @@ left conjunct; conjunction reported as failed (first-solution meta-call)");
                 let mark = self.trail.len();
                 let ok = self.call_goal_once(&inner);
                 self.unwind_trail_to(mark);
-                !ok
+                !ok && self.thrown_ball.is_none()
             }
             Value::Atom(name) => {
                 let key = format!("{}/0", name);

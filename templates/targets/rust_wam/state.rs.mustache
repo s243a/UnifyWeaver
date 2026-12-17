@@ -6444,7 +6444,7 @@ impl WamState {
             let nvi = Value::strv("-".to_string(), vec![nv, Value::Integer(idx)]);
             let row = Value::strv("-".to_string(), vec![nvi, req]);
             out.push(row);
-            idx += 1;
+            idx = idx.wrapping_add(1);
             cursor = tail;
         }
         // G-2 runtime guard: the region left the choice-point stack unchanged.
@@ -7187,7 +7187,7 @@ impl WamState {
             let ni = Value::strv("-".to_string(), vec![n, Value::Integer(idx)]);
             let row = Value::strv("-".to_string(), vec![ni, v]);
             out.push(row);
-            idx += 1;
+            idx = idx.wrapping_add(1);
             cursor = tail;
         }
         // G-2 runtime guard: CP stack left unchanged.

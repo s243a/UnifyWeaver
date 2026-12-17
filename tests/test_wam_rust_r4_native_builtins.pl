@@ -121,6 +121,20 @@ bb_clause(concat_suffix, (concat_suffix(R) :- atom_concat('d:', R, 'd:1:2'))).
 bb_program(splits, text, splits(P), P, true).
 bb_clause(splits, (splits(P) :- split_string("a.b.c", ".", "", P))).
 
+% A ball thrown inside a control construct of a meta-called goal reaches the
+% catch/3 around it: the else branch, the right disjunct and the `\+` around
+% it must not run, and no ball may stay pending after the recovery.
+bb_program(throw_ite, throw, throw_ite(R), R, true).
+bb_clause(throw_ite, (throw_ite(R) :- catch(call((throw(a) -> true ; R = else)), E, R = caught(E)))).
+bb_program(throw_disj, throw, throw_disj(R), R, true).
+bb_clause(throw_disj, (throw_disj(R) :- catch(call((throw(a) ; R = right)), E, R = caught(E)))).
+bb_program(throw_not, throw, throw_not(R), R, true).
+bb_clause(throw_not, (throw_not(R) :- catch((\+ throw(b)), E, true), ( var(E) -> R = none ; R = E ))).
+bb_program(throw_pending, throw, throw_pending(L), L, true).
+bb_clause(throw_pending, (throw_pending(L) :- findall(X, throw_pending_(X), L))).
+bb_clause(throw_pending, (throw_pending_(X) :- catch(call((throw(a) ; true)), _, true), member(X, [1, 2, 3]))).
+bb_clause(throw_pending, (throw_pending_(9))).
+
 % ---------------------------------------------------------------------
 % Installation
 % ---------------------------------------------------------------------
