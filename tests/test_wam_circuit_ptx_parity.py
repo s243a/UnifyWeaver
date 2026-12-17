@@ -150,12 +150,12 @@ class TestPtxLoweringParity(unittest.TestCase):
                     self.assertTrue(states_equal(got, ref), case["name"])
         type(self).counts["m1"] = len(self.m1)
 
-    def _steps(self, cases, label, **kw):
+    def _steps(self, cases, label, engine=ENGINE, **kw):
         n = 0
         for case in cases:
             name = case["name"]
             with self.subTest(name=name, variant=json.dumps(kw)):
-                trace, final = evaluate_steps_ptx(case, engine=ENGINE, **kw)
+                trace, final = evaluate_steps_ptx(case, engine=engine, **kw)
                 np_trace, np_final = evaluate_steps(case, backend=self.nb)
                 np_trace = [s.snapshot(self.nb) for s in np_trace]
                 exp = case["expected_trace"]
@@ -180,7 +180,10 @@ class TestPtxLoweringParity(unittest.TestCase):
         sample = self.m2a[:15] + self.m2bc[:10]
         n = 0
         for _label, kw in self.VARIANTS[1:]:
-            n += self._steps(sample, "variant", **kw)
+            # A paranoid machine step keeps every check (12,000 or more), and
+            # the CUDA driver needs minutes and many GB of RAM to compile it.
+            engine = "sim" if _label == "paranoid" else ENGINE
+            n += self._steps(sample, "variant", engine=engine, **kw)
         type(self).counts["variant_steps"] = n
 
     def test_state0_outside_grid_uses_general_kernel(self):
