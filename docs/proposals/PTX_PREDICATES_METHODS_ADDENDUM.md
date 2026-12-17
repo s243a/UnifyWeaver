@@ -361,6 +361,12 @@ straight-line step.
   3. Only then drop the Python builder. The spec clauses, the oracle and
      the circuit would then live in one place.
 
+  Progress: steps 1 and 2 are done on CPU in #4498.
+  `anc_lower_rows/4`, `scripts/anc_tree_dist_row_case.pl` and
+  `TreeDistanceOp(lowering="ancestry")` give the builder's and SWI's
+  answers on every pair of the test trees. The GPU parity check is
+  `gpu_check.py` check 8, and step 3 waits for it.
+
 ## 7. Open questions
 
 - How the definition, argument declarations and method policy are
