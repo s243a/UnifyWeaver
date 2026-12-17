@@ -435,12 +435,21 @@ substitute_placeholders(Text, Dict, Result) :-
     fill_segments(Segs, Dict, Result).
 
 %% fill_segments(+Segments, +Dict, -Result)
+%  Deterministic: the segment is the first argument of fill_segment/3,
+%  so first-argument indexing picks the one clause that applies (with
+%  the dict first, both clauses matched every call and each render left
+%  a choicepoint behind).
 fill_segments(Segs, Dict, Result) :-
-    maplist(fill_segment(Dict), Segs, Parts),
+    fill_segment_list(Segs, Dict, Parts),
     atomics_to_string(Parts, Result).
 
-fill_segment(_, lit(S), S).
-fill_segment(Dict, hole(Tag, Marker), S) :-
+fill_segment_list([], _, []).
+fill_segment_list([Seg|Segs], Dict, [Part|Parts]) :-
+    fill_segment(Seg, Dict, Part),
+    fill_segment_list(Segs, Dict, Parts).
+
+fill_segment(lit(S), _, S).
+fill_segment(hole(Tag, Marker), Dict, S) :-
     (   placeholder_value(Tag, Dict, Value)
     ->  S = Value
     ;   S = Marker                            % unknown key: left verbatim

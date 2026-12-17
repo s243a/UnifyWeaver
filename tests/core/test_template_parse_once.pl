@@ -125,6 +125,17 @@ test(a_term_built_by_hand_is_scanned_as_before, [nondet]) :-
     render_stache(stache(1, "{{match k}}{{case a}}A{{case b}}{{match g}}{{case f(}}x{{/match}}{{/match}}"), [k=a], R),
     assertion(R == "A").
 
+% A loaded template renders deterministically. plunit only warns about a
+% leftover choicepoint, which the C++ template suite's CI step counts as a
+% failure; this makes the cause show up here. (fill_segment/3 once took
+% the dict first, so both of its clauses matched every call.)
+test(a_loaded_template_renders_without_a_choicepoint) :-
+    Body = "<{{match k}}{{case a(X)}}A {{X}} {{q:X}}{{default}}D{{/match}}> {{Y}} {{missing}}",
+    loaded(Body, T),
+    forall(member(Dict, [[k=a(1), 'Y'=2], [k=b, 'Y'=2], ['Y'=2]]),
+           ( call_cleanup(render_stache(T, Dict, _), Det = true),
+             assertion(Det == true) )).
+
 test(cost_does_not_grow_with_the_number_of_cases) :-
     block(5, B5), block(40, B40), loaded(B5, T5), loaded(B40, T40),
     inferences(render_stache(T5, [goal=f5(x, y)], _), N5),
