@@ -25,7 +25,10 @@ Checks, each printed as PASS / FAIL / SKIP:
 6. gradient stop on the GPU: a layer after the op learns, a layer before it
    gets no gradient;
 7. like-for-like with the integer arm of #4469 (``integer_batch``) on the
-   same GPU, when JAX can see it.
+   same GPU, when JAX can see it;
+8. the ``wam_circuit_ancestry.pl`` lowering (``lowering="ancestry"``) gives
+   the builder's answers on the GPU, on the same rows and the depth-64
+   pair. This is the check before the Python builder can be dropped.
 
 Prints ``PTX_TREE_DISTANCE_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -208,6 +211,20 @@ def main() -> int:
                dist.cpu().tolist() == np.asarray(dist_j).tolist()
                and bad.cpu().tolist() == np.asarray(bad_j).tolist())
     guarded("#4469 integer arm", integer_arm)
+
+    # 8. The ancestry module's lowering, same rows, same answers.
+    def ancestry_lowering():
+        anc = TreeDistanceOp(parents, max_depth=8, lowering="ancestry")
+        d0, b0, _s0 = op(ids)
+        d1, b1, s1 = anc(ids)
+        p64, left, right = chain_tree(64)
+        deep = TreeDistanceOp(p64, max_depth=64, lowering="ancestry")
+        d64, _b64, s64 = deep(torch.tensor([[left, right], [right, left]], device=dev))
+        record(f"ancestry lowering == builder on {len(pairs)} rows, and 128 at depth 64",
+               torch.equal(d0, d1) and torch.equal(b0, b1)
+               and bool((s1 == ROW_OK).all().item()) and bool((s64 == ROW_OK).all().item())
+               and d64.cpu().tolist() == [128, 128])
+    guarded("ancestry lowering", ancestry_lowering)
 
     n_ok = sum(results)
     if n_ok == len(results):

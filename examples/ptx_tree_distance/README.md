@@ -160,7 +160,8 @@ The GPU checks cover:
   status kept on the GPU;
 - the depth-64 case, distance 128;
 - the gradient stop;
-- with a CUDA build of JAX, the #4469 integer arm on the same GPU.
+- with a CUDA build of JAX, the #4469 integer arm on the same GPU;
+- the `wam_circuit_ancestry.pl` lowering giving the builder's answers on the GPU.
 
 The script prints `PTX_TREE_DISTANCE_GPU PASS n/n` on success.
 
