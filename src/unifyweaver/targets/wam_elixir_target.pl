@@ -1235,24 +1235,19 @@ compile_utility_helpers_to_elixir(Code) :-
             %{state | pc: new_pc}
         end
       {"==/2", 2} ->
-        # Strict equality. Previously missing -- the shared compiler
-        # emits builtin_call ==/2 and it failed closed (the class-7 gap
-        # found by the bind-through probe sweep; same fix as C and
-        # Haskell). deep_copy_value resolves both sides to
-        # self-contained terms through the heap and bindings; distinct
-        # unbound variables stay unequal, matching ISO ==/2.
-        v1 = deep_copy_value(state, get_reg(state, 1))
-        v2 = deep_copy_value(state, get_reg(state, 2))
-        if v1 == v2 do
+        # Strict equality on the heap. terms_equal?/3 walks both sides
+        # and records structure-address pairs already assumed equal, so
+        # a cycle finishes (X = f(f(X)) and Y = f(Y) are one tree) and
+        # distinct unbound variables stay unequal. deep_copy_value stays
+        # the aggregate copier; this comparison does not call it.
+        if terms_equal?(state, get_reg(state, 1), get_reg(state, 2)) do
           new_pc = if is_integer(state.pc), do: state.pc + 1, else: state.pc
           %{state | pc: new_pc}
         else
           :fail
         end
       {"\\\\==/2", 2} ->
-        v1 = deep_copy_value(state, get_reg(state, 1))
-        v2 = deep_copy_value(state, get_reg(state, 2))
-        if v1 == v2 do
+        if terms_equal?(state, get_reg(state, 1), get_reg(state, 2)) do
           :fail
         else
           new_pc = if is_integer(state.pc), do: state.pc + 1, else: state.pc
@@ -3075,69 +3070,104 @@ compile_aggregate_helpers_to_elixir(Code) :-
   the compound-Template scenarios use only structures and atomic
   args.
   """
-  # seen is {next_index, %{addr => {:open, index} | {:done, copied}}}.
-  # A back-edge becomes {:cycle, index} instead of walking forever, so
-  # ==/2 on a cyclic term terminates. The index is the order the node
-  # was first entered on THIS walk, so two heaps with the same cycle
-  # shape (X = f(X) and Y = f(Y)) copy to equal terms. Acyclic terms
-  # still copy to the same {:struct, functor, args} / unbound shapes.
   def deep_copy_value(state, val) do
-    {copied, _seen} = deep_copy_term(state, val, {0, %{}})
-    copied
-  end
-
-  defp deep_copy_term(state, {:write_hole, addr}, seen) do
-    deep_copy_term(state, {:unbound, {:heap_ref, addr}}, seen)
-  end
-
-  defp deep_copy_term(state, {:unbound, {:heap_ref, addr}} = unb, {next, tabs} = seen) do
-    case Map.get(tabs, addr) do
-      {:open, index} -> {{:cycle, index}, seen}
-      {:done, copied} -> {copied, seen}
-      nil ->
-        case Map.get(state.heap, addr) do
-          {:unbound, {:heap_ref, ^addr}} -> {unb, seen}
-          nil -> {unb, seen}
-          other ->
-            seen1 = {next + 1, Map.put(tabs, addr, {:open, next})}
-            {copied, {n2, t2}} = deep_copy_term(state, other, seen1)
-            {copied, {n2, Map.put(t2, addr, {:done, copied})}}
-        end
-    end
-  end
-
-  defp deep_copy_term(state, {:unbound, _} = unb, seen) do
-    derefed = deref_var(state, unb)
-    if derefed == unb, do: {unb, seen}, else: deep_copy_term(state, derefed, seen)
-  end
-
-  defp deep_copy_term(state, {:ref, addr}, {next, tabs} = seen) do
-    case Map.get(tabs, addr) do
-      {:open, index} -> {{:cycle, index}, seen}
-      {:done, copied} -> {copied, seen}
-      nil ->
+    case val do
+      {:write_hole, addr} ->
+        deep_copy_value(state, {:unbound, {:heap_ref, addr}})
+      {:unbound, _} = unb ->
+        derefed = deref_var(state, unb)
+        if derefed == unb, do: unb, else: deep_copy_value(state, derefed)
+      {:ref, addr} ->
         case Map.get(state.heap, addr) do
           {:str, functor} ->
             arity = parse_functor_arity(functor)
-            seen1 = {next + 1, Map.put(tabs, addr, {:open, next})}
-            {args, seen2} =
+            args =
               if arity > 0 do
-                Enum.map_reduce(1..arity, seen1, fn i, s ->
-                  deep_copy_term(state, Map.get(state.heap, addr + i), s)
-                end)
+                for i <- 1..arity, do: deep_copy_value(state, Map.get(state.heap, addr + i))
               else
-                {[], seen1}
+                []
               end
-            copied = {:struct, functor, args}
-            {n2, t2} = seen2
-            {copied, {n2, Map.put(t2, addr, {:done, copied})}}
+            {:struct, functor, args}
           _ ->
-            {{:ref, addr}, {next, Map.put(tabs, addr, {:done, {:ref, addr}})}}
+            val
         end
+      _ ->
+        val
     end
   end
 
-  defp deep_copy_term(_state, val, seen), do: {val, seen}
+  # Coinductive == on the current heap. seen holds {addr_a, addr_b}
+  # pairs of structure cells already assumed equal. Re-entering a pair
+  # is success, which is what makes X = f(f(X)) and Y = f(Y) equal
+  # without copying either term. A {:struct, functor, args} value is a
+  # copy already produced for an aggregate; it is matched against a
+  # heap structure argument-wise so acyclic == stays the same as
+  # deep_copy_value then Elixir ==.
+  defp terms_equal?(state, a, b) do
+    terms_equal?(state, a, b, MapSet.new())
+  end
+
+  defp terms_equal?(state, a0, b0, seen) do
+    a = eq_view(state, a0)
+    b = eq_view(state, b0)
+    cond do
+      a == b -> true
+      match?({:heap_str, _, _}, a) and match?({:heap_str, _, _}, b) ->
+        {:heap_str, aa, fa} = a
+        {:heap_str, ba, fb} = b
+        key = {aa, ba}
+        cond do
+          MapSet.member?(seen, key) -> true
+          fa != fb -> false
+          true ->
+            arity = parse_functor_arity(fa)
+            eq_paired_args(state, aa, ba, arity, MapSet.put(seen, key))
+        end
+      match?({:heap_str, _, _}, a) and match?({:struct, _, _}, b) ->
+        eq_heap_vs_struct(state, a, b, seen)
+      match?({:struct, _, _}, a) and match?({:heap_str, _, _}, b) ->
+        eq_heap_vs_struct(state, b, a, seen)
+      true -> false
+    end
+  end
+
+  defp eq_view(state, {:write_hole, addr}) do
+    eq_view(state, {:unbound, {:heap_ref, addr}})
+  end
+  defp eq_view(state, {:unbound, _} = unb) do
+    derefed = deref_var(state, unb)
+    if derefed == unb, do: unb, else: eq_view(state, derefed)
+  end
+  defp eq_view(state, {:ref, addr} = ref) do
+    case Map.get(state.heap, addr) do
+      {:str, functor} -> {:heap_str, addr, functor}
+      _ -> ref
+    end
+  end
+  defp eq_view(_state, val), do: val
+
+  defp eq_paired_args(_state, _aa, _ba, 0, _seen), do: true
+  defp eq_paired_args(state, aa, ba, n, seen) when n > 0 do
+    Enum.all?(1..n, fn i ->
+      terms_equal?(state, Map.get(state.heap, aa + i), Map.get(state.heap, ba + i), seen)
+    end)
+  end
+
+  defp eq_heap_vs_struct(state, {:heap_str, addr, functor}, {:struct, functor2, args}, seen) do
+    arity = parse_functor_arity(functor)
+    if functor != functor2 or length(args) != arity do
+      false
+    else
+      eq_heap_struct_args(state, addr, args, arity, seen)
+    end
+  end
+
+  defp eq_heap_struct_args(_state, _addr, _args, 0, _seen), do: true
+  defp eq_heap_struct_args(state, addr, args, n, seen) when n > 0 do
+    Enum.all?(Enum.with_index(args, 1), fn {arg, i} ->
+      terms_equal?(state, Map.get(state.heap, addr + i), arg, seen)
+    end)
+  end
 
   @doc """
   Reduce :agg_accum per :agg_type, bind the result to :agg_result_reg,

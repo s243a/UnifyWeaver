@@ -61,6 +61,9 @@
 :- dynamic user:ewh_share/0.
 :- dynamic user:ewh_two/0.
 :- dynamic user:ewh_nest/0.
+:- dynamic user:ewh_unfold/0.
+:- dynamic user:ewh_unfold_ne/0.
+:- dynamic user:ewh_cyc_neop/0.
 
 % Y is born as a set_variable write-hole inside f(Y). fact_a/1 reads
 % that argument with get_constant. The read must treat the hole as an
@@ -68,16 +71,20 @@
 user:fact_a(a).
 user:wh_const :- T = f(Y), user:fact_a(Y), Y == a, T == f(a).
 
-% Cyclic terms. SWI: X == X, and two separate f-cycles are equal.
-% A different functor is not. Acyclic controls stay as they are.
-% deep_copy_value/2 must finish; a cycle must not hang ==/2.
+% Cyclic terms. SWI: X == X, two separate f-cycles are equal, and
+% f(f(X)) with X = f(f(X)) is the same tree as Y = f(Y). A different
+% functor is not. \==/2 is the negation. Acyclic controls stay as they are.
+% ==/2 compares the heap directly; it must not hang on a cycle.
 user:ewh_cyc :- X = f(X), X == X.
 user:ewh_cyc_ne :- X = f(X), X == g(a).
+user:ewh_cyc_neop :- X = f(X), X \== g(a).
 user:ewh_plain :- X = f(a), X == f(a).
 user:ewh_plain_ne :- X = f(a), X == f(b).
 user:ewh_share :- X = f(Y, Y), Y = g(a), X == f(g(a), g(a)).
 user:ewh_two :- X = f(X), Y = f(Y), X == Y.
 user:ewh_nest :- Y = f(g(a)), Y == f(g(a)).
+user:ewh_unfold :- X = f(f(X)), Y = f(Y), X == Y.
+user:ewh_unfold_ne :- X = f(f(X)), Y = f(Y), X \== Y.
 
 user:eite(X, Y)       :- ( X > 0 -> Y = pos ; Y = nonpos ).
 user:eneg(X)          :- \+ X > 0.
@@ -283,15 +290,19 @@ test(write_hole_ordinary_read) :-
 test(cyclic_term_equality) :-
     assertion(call(user:ewh_cyc)),
     assertion(\+ call(user:ewh_cyc_ne)),
+    assertion(call(user:ewh_cyc_neop)),
     assertion(call(user:ewh_plain)),
     assertion(\+ call(user:ewh_plain_ne)),
     assertion(call(user:ewh_share)),
     assertion(call(user:ewh_two)),
     assertion(call(user:ewh_nest)),
+    assertion(call(user:ewh_unfold)),
+    assertion(\+ call(user:ewh_unfold_ne)),
     Dir = 'output/test_wam_elixir_cycle_eq',
     ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ),
-    Preds = [ewh_cyc/0, ewh_cyc_ne/0, ewh_plain/0, ewh_plain_ne/0,
-             ewh_share/0, ewh_two/0, ewh_nest/0],
+    Preds = [ewh_cyc/0, ewh_cyc_ne/0, ewh_cyc_neop/0, ewh_plain/0,
+             ewh_plain_ne/0, ewh_share/0, ewh_two/0, ewh_nest/0,
+             ewh_unfold/0, ewh_unfold_ne/0],
     findall(N/A-W,
             ( member(N/A, Preds),
               wam_target:compile_predicate_to_wam(N/A, [], W) ),
@@ -304,11 +315,14 @@ test(cyclic_term_equality) :-
     copy_file(DriverSrc, DriverDst),
     Cases = [ "true"-(ewh_cyc/0),
               "false"-(ewh_cyc_ne/0),
+              "true"-(ewh_cyc_neop/0),
               "true"-(ewh_plain/0),
               "false"-(ewh_plain_ne/0),
               "true"-(ewh_share/0),
               "true"-(ewh_two/0),
-              "true"-(ewh_nest/0) ],
+              "true"-(ewh_nest/0),
+              "true"-(ewh_unfold/0),
+              "false"-(ewh_unfold_ne/0) ],
     forall(member(Want-(Pred/Arity), Cases),
            ( format(atom(PredKey), '~w/~w', [Pred, Arity]),
              run_elixir_ite_bounded(Dir, PredKey, Got, Status),
