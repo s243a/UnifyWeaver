@@ -706,6 +706,90 @@ def _operand(x: Any, ty: str) -> str:
     return str(int(x))
 
 
+def _emit_body(prog: CircuitProgram, *, ld_wire, st_wire, st_tab) -> List[str]:
+    """PTX for ``prog.ir``. The three callbacks give the wire and table
+    accesses, which differ between the state kernel and the row kernel."""
+    lines: List[str] = []
+    cmp_suffix_f = {"eq": "eq", "ne": "neu", "ge": "ge", "gt": "gt", "le": "le", "lt": "lt"}
+    for ins in prog.ir:
+        op = ins[0]
+        if op == "ld_wire":
+            lines += ld_wire(ins[1], ins[2])
+        elif op == "st_wire":
+            lines += st_wire(ins[1], ins[2])
+        elif op == "ld_tab":
+            _, dst, off, idx = ins
+            lines.append(f"    shl.b64 %ix, {idx}, 2;")
+            lines.append("    add.u64 %ax, %pt, %ix;")
+            lines.append(f"    ld.global.f32 {dst}, [%ax+{4 * off}];")
+        elif op == "st_tab":
+            lines += st_tab(ins[1], ins[2])
+        elif op == "mov_f":
+            lines.append(f"    mov.f32 {ins[1]}, {_f32_hex(ins[2])};")
+        elif op == "mov_d":
+            lines.append(f"    mov.f64 {ins[1]}, {_f64_hex(ins[2])};")
+        elif op == "mov_l":
+            lines.append(f"    mov.s64 {ins[1]}, {int(ins[2])};")
+        elif op == "mov_p":
+            # No immediate predicate move: compare a register with itself.
+            cmp = "eq" if ins[2] else "ne"
+            lines.append(f"    setp.{cmp}.u32 {ins[1]}, %rtid, %rtid;")
+        elif op == "cvt_l_f":
+            lines.append(f"    cvt.rzi.s64.f32 {ins[1]}, {ins[2]};")
+        elif op == "cvt_f_l":
+            lines.append(f"    cvt.rn.f32.s64 {ins[1]}, {ins[2]};")
+        elif op == "cvt_d_f":
+            lines.append(f"    cvt.f64.f32 {ins[1]}, {ins[2]};")
+        elif op == "cvt_d_l":
+            lines.append(f"    cvt.rn.f64.s64 {ins[1]}, {ins[2]};")
+        elif op == "setp":
+            _, cmp, ty, dst, a, b = ins
+            suffix = cmp_suffix_f[cmp] if ty == "f32" else cmp
+            lines.append(
+                f"    setp.{suffix}.{ty} {dst}, {_operand(a, ty)}, {_operand(b, ty)};"
+            )
+        elif op == "and_p":
+            lines.append(f"    and.pred {ins[1]}, {ins[2]}, {ins[3]};")
+        elif op == "or_p":
+            lines.append(f"    or.pred {ins[1]}, {ins[2]}, {ins[3]};")
+        elif op == "not_p":
+            lines.append(f"    not.pred {ins[1]}, {ins[2]};")
+        elif op == "selp":
+            _, ty, dst, a, b, p = ins
+            lines.append(
+                f"    selp.{'f32' if ty == 'f32' else 's64'} {dst}, "
+                f"{_operand(a, ty)}, {_operand(b, ty)}, {p};"
+            )
+        elif op == "add_f":
+            lines.append(f"    add.rn.f32 {ins[1]}, {ins[2]}, {_operand(ins[3], 'f32')};")
+        elif op == "mul_f":
+            lines.append(f"    mul.rn.f32 {ins[1]}, {ins[2]}, {_operand(ins[3], 'f32')};")
+        elif op == "add_l":
+            lines.append(f"    add.s64 {ins[1]}, {ins[2]}, {_operand(ins[3], 's64')};")
+        elif op == "mul_l":
+            lines.append(f"    mul.lo.s64 {ins[1]}, {ins[2]}, {_operand(ins[3], 's64')};")
+        elif op == "abs_l":
+            lines.append(f"    abs.s64 {ins[1]}, {ins[2]};")
+        elif op == "max_l":
+            lines.append(f"    max.s64 {ins[1]}, {ins[2]}, {_operand(ins[3], 's64')};")
+        elif op == "min_l":
+            lines.append(f"    min.s64 {ins[1]}, {ins[2]}, {_operand(ins[3], 's64')};")
+        elif op == "check":
+            _, k, ok, src, ty = ins
+            # %first stays true until some check fails.
+            lines.append(f"    and.pred %fail, %first, !{ok};")
+            lines.append(f"    @%fail mov.u32 %viol, {k};")
+            if src is not None:
+                cvt = "cvt.f64.f32" if ty == "f32" else "cvt.rn.f64.s64"
+                lines.append(f"    @%fail {cvt} %bad, {src};")
+            lines.append(f"    and.pred %first, %first, {ok};")
+        elif op == "latch":
+            lines.append(f"    or.pred %latch, %latch, {ins[1]};")
+        else:  # pragma: no cover - guarded by the lowering
+            raise ValueError(f"unknown IR op {op!r}")
+    return lines
+
+
 def emit_ptx(
     prog: CircuitProgram,
     *,
@@ -784,83 +868,12 @@ def emit_ptx(
         "    setp.ne.u32 %latch, %rtid, %rtid;",
         "    setp.eq.u32 %first, %rtid, %rtid;",
     ]
-    cmp_suffix_f = {"eq": "eq", "ne": "neu", "ge": "ge", "gt": "gt", "le": "le", "lt": "lt"}
-    for ins in prog.ir:
-        op = ins[0]
-        if op == "ld_wire":
-            lines.append(f"    ld.global.f32 {ins[1]}, [%ps+{4 * ins[2]}];")
-        elif op == "st_wire":
-            lines.append(f"    st.global.f32 [%ps+{4 * ins[1]}], {ins[2]};")
-        elif op == "ld_tab":
-            _, dst, off, idx = ins
-            lines.append(f"    shl.b64 %ix, {idx}, 2;")
-            lines.append("    add.u64 %ax, %pt, %ix;")
-            lines.append(f"    ld.global.f32 {dst}, [%ax+{4 * off}];")
-        elif op == "st_tab":
-            lines.append(f"    st.global.f32 [%pt+{4 * ins[1]}], {ins[2]};")
-        elif op == "mov_f":
-            lines.append(f"    mov.f32 {ins[1]}, {_f32_hex(ins[2])};")
-        elif op == "mov_d":
-            lines.append(f"    mov.f64 {ins[1]}, {_f64_hex(ins[2])};")
-        elif op == "mov_l":
-            lines.append(f"    mov.s64 {ins[1]}, {int(ins[2])};")
-        elif op == "mov_p":
-            # No immediate predicate move: compare a register with itself.
-            cmp = "eq" if ins[2] else "ne"
-            lines.append(f"    setp.{cmp}.u32 {ins[1]}, %rtid, %rtid;")
-        elif op == "cvt_l_f":
-            lines.append(f"    cvt.rzi.s64.f32 {ins[1]}, {ins[2]};")
-        elif op == "cvt_f_l":
-            lines.append(f"    cvt.rn.f32.s64 {ins[1]}, {ins[2]};")
-        elif op == "cvt_d_f":
-            lines.append(f"    cvt.f64.f32 {ins[1]}, {ins[2]};")
-        elif op == "cvt_d_l":
-            lines.append(f"    cvt.rn.f64.s64 {ins[1]}, {ins[2]};")
-        elif op == "setp":
-            _, cmp, ty, dst, a, b = ins
-            suffix = cmp_suffix_f[cmp] if ty == "f32" else cmp
-            lines.append(
-                f"    setp.{suffix}.{ty} {dst}, {_operand(a, ty)}, {_operand(b, ty)};"
-            )
-        elif op == "and_p":
-            lines.append(f"    and.pred {ins[1]}, {ins[2]}, {ins[3]};")
-        elif op == "or_p":
-            lines.append(f"    or.pred {ins[1]}, {ins[2]}, {ins[3]};")
-        elif op == "not_p":
-            lines.append(f"    not.pred {ins[1]}, {ins[2]};")
-        elif op == "selp":
-            _, ty, dst, a, b, p = ins
-            lines.append(
-                f"    selp.{'f32' if ty == 'f32' else 's64'} {dst}, "
-                f"{_operand(a, ty)}, {_operand(b, ty)}, {p};"
-            )
-        elif op == "add_f":
-            lines.append(f"    add.rn.f32 {ins[1]}, {ins[2]}, {_operand(ins[3], 'f32')};")
-        elif op == "mul_f":
-            lines.append(f"    mul.rn.f32 {ins[1]}, {ins[2]}, {_operand(ins[3], 'f32')};")
-        elif op == "add_l":
-            lines.append(f"    add.s64 {ins[1]}, {ins[2]}, {_operand(ins[3], 's64')};")
-        elif op == "mul_l":
-            lines.append(f"    mul.lo.s64 {ins[1]}, {ins[2]}, {_operand(ins[3], 's64')};")
-        elif op == "abs_l":
-            lines.append(f"    abs.s64 {ins[1]}, {ins[2]};")
-        elif op == "max_l":
-            lines.append(f"    max.s64 {ins[1]}, {ins[2]}, {_operand(ins[3], 's64')};")
-        elif op == "min_l":
-            lines.append(f"    min.s64 {ins[1]}, {ins[2]}, {_operand(ins[3], 's64')};")
-        elif op == "check":
-            _, k, ok, src, ty = ins
-            # %first stays true until some check fails.
-            lines.append(f"    and.pred %fail, %first, !{ok};")
-            lines.append(f"    @%fail mov.u32 %viol, {k};")
-            if src is not None:
-                cvt = "cvt.f64.f32" if ty == "f32" else "cvt.rn.f64.s64"
-                lines.append(f"    @%fail {cvt} %bad, {src};")
-            lines.append(f"    and.pred %first, %first, {ok};")
-        elif op == "latch":
-            lines.append(f"    or.pred %latch, %latch, {ins[1]};")
-        else:  # pragma: no cover - guarded by the lowering
-            raise ValueError(f"unknown IR op {op!r}")
+    lines += _emit_body(
+        prog,
+        ld_wire=lambda dst, k: [f"    ld.global.f32 {dst}, [%ps+{4 * k}];"],
+        st_wire=lambda k, src: [f"    st.global.f32 [%ps+{4 * k}], {src};"],
+        st_tab=lambda pos, src: [f"    st.global.f32 [%pt+{4 * pos}], {src};"],
+    )
     lines += [
         "    st.global.u32 [%pv], %viol;",
         "    st.global.f64 [%pb], %bad;",
@@ -999,3 +1012,183 @@ def simulate(
         else:  # pragma: no cover
             raise ValueError(f"unknown IR op {op!r}")
     return slots, tables, viol, bad, latch
+
+
+# --------------------------------------------------------------------------
+# Row kernel: one call of a declared predicate per row (PTX predicates)
+# --------------------------------------------------------------------------
+# Status codes written per row by the row kernel (and by simulate_row).
+ROW_OK = 0
+ROW_FAIL = 1
+ROW_INCOMPLETE = 2
+ROW_CHECK_FAILED = 3  # an exact-mode check failed; see viol / bad
+
+
+def emit_row_ptx(
+    prog: CircuitProgram,
+    *,
+    inputs: Sequence[str],
+    outputs: Sequence[str],
+    init: Mapping[str, float],
+    target: str = DEFAULT_TARGET,
+    ptx_version: str = DEFAULT_PTX_VERSION,
+    kernel_name: str = "ptx_predicate_rows",
+) -> str:
+    """Print ``prog`` as a row kernel: ``in[i, :]`` -> ``out[i, :]``.
+
+    The same instruction body as ``emit_ptx``, with different edges:
+
+    * the wires named in ``inputs`` are read from row ``i`` of a float32
+      ``[batch, len(inputs)]`` array; every other wire starts at its
+      ``init`` value (a constant in the kernel);
+    * the wires named in ``outputs`` are written to row ``i`` of a float32
+      ``[batch, len(outputs)]`` array;
+    * the tables are **shared** by every row and read-only (``slot_assign``
+      is refused);
+    * row ``i`` gets ``status[i]`` (u32: ``ROW_OK``, ``ROW_FAIL``,
+      ``ROW_INCOMPLETE`` or ``ROW_CHECK_FAILED``), ``viol[i]`` (u32, first
+      failing check or 0xFFFFFFFF) and ``bad[i]`` (f64).
+
+    Signature: ``kernel(u64 in, u64 out, u64 status, u64 viol, u64 bad,
+    u64 tables, u32 batch)``. Every pointer is a device pointer the caller
+    owns (for example a PyTorch tensor's ``data_ptr()``).
+    """
+    index = {n: i for i, n in enumerate(prog.wire_names)}
+    for name in list(inputs) + list(outputs):
+        if name not in index:
+            raise KeyError(f"circuit_name: {name}")
+    if any(ins[0] == "st_tab" for ins in prog.ir):
+        raise ValueError("row kernels share their tables: slot_assign is not allowed")
+    in_col = {index[n]: j for j, n in enumerate(inputs)}
+    out_col = {index[n]: j for j, n in enumerate(outputs)}
+    init_by_k = {index[n]: float(init.get(n, 0.0)) for n in prog.wire_names}
+    final: Dict[int, str] = {}
+
+    def ld_wire(dst: str, k: int) -> List[str]:
+        if k in in_col:
+            return [f"    ld.global.f32 {dst}, [%pin+{4 * in_col[k]}];"]
+        return [f"    mov.f32 {dst}, {_f32_hex(init_by_k[k])};"]
+
+    def st_wire(k: int, src: str) -> List[str]:
+        final[k] = src
+        if k in out_col:
+            return [f"    st.global.f32 [%pout+{4 * out_col[k]}], {src};"]
+        return []
+
+    def st_tab(pos: int, src: str) -> List[str]:  # pragma: no cover - refused above
+        raise ValueError("slot_assign in a row kernel")
+
+    body = _emit_body(prog, ld_wire=ld_wire, st_wire=st_wire, st_tab=st_tab)
+    by_type: Dict[str, List[int]] = {}
+    for r, ty in prog.reg_types.items():
+        by_type.setdefault(ty, []).append(int(r[2:]))
+    decl_prefix = {"f32": ("f32", "%f"), "f64": ("f64", "%d"),
+                   "s64": ("s64", "%l"), "pred": ("pred", "%p")}
+    n_in, n_out = len(inputs), len(outputs)
+    lines: List[str] = [
+        f".version {ptx_version}",
+        f".target {target}",
+        ".address_size 64",
+        "",
+        f".visible .entry {kernel_name}(",
+        "    .param .u64 p_in,",
+        "    .param .u64 p_out,",
+        "    .param .u64 p_status,",
+        "    .param .u64 p_viol,",
+        "    .param .u64 p_bad,",
+        "    .param .u64 p_tables,",
+        "    .param .u32 p_batch",
+        ")",
+        "{",
+    ]
+    for ty, nums in sorted(by_type.items()):
+        ptx_ty, prefix = decl_prefix[ty]
+        lines.append(f"    .reg .{ptx_ty} {prefix}<{max(nums) + 1}>;")
+    lines += [
+        "    .reg .u32 %rtid, %rcta, %rntid, %gid, %batch, %viol, %st;",
+        "    .reg .u64 %pin, %pout, %pst, %pv, %pb, %pt, %off;",
+        "    .reg .s64 %ix;",
+        "    .reg .u64 %ax;",
+        "    .reg .f64 %bad;",
+        "    .reg .pred %pexit, %latch, %first, %fail, %q;",
+        "",
+        "    mov.u32 %rtid, %tid.x;",
+        "    mov.u32 %rcta, %ctaid.x;",
+        "    mov.u32 %rntid, %ntid.x;",
+        "    mad.lo.u32 %gid, %rcta, %rntid, %rtid;",
+        "    ld.param.u32 %batch, [p_batch];",
+        "    setp.ge.u32 %pexit, %gid, %batch;",
+        "    @%pexit bra $DONE;",
+        "    ld.param.u64 %pin, [p_in];",
+        "    cvta.to.global.u64 %pin, %pin;",
+        f"    mul.wide.u32 %off, %gid, {4 * max(n_in, 1)};",
+        "    add.u64 %pin, %pin, %off;",
+        "    ld.param.u64 %pout, [p_out];",
+        "    cvta.to.global.u64 %pout, %pout;",
+        f"    mul.wide.u32 %off, %gid, {4 * max(n_out, 1)};",
+        "    add.u64 %pout, %pout, %off;",
+        "    ld.param.u64 %pst, [p_status];",
+        "    cvta.to.global.u64 %pst, %pst;",
+        "    mul.wide.u32 %off, %gid, 4;",
+        "    add.u64 %pst, %pst, %off;",
+        "    ld.param.u64 %pv, [p_viol];",
+        "    cvta.to.global.u64 %pv, %pv;",
+        "    add.u64 %pv, %pv, %off;",
+        "    ld.param.u64 %pb, [p_bad];",
+        "    cvta.to.global.u64 %pb, %pb;",
+        "    mul.wide.u32 %off, %gid, 8;",
+        "    add.u64 %pb, %pb, %off;",
+        "    ld.param.u64 %pt, [p_tables];",
+        "    cvta.to.global.u64 %pt, %pt;",
+        f"    mov.u32 %viol, {NO_VIOLATION};",
+        f"    mov.f64 %bad, {_f64_hex(0.0)};",
+        "    setp.ne.u32 %latch, %rtid, %rtid;",
+        "    setp.eq.u32 %first, %rtid, %rtid;",
+    ]
+    lines += body
+    one = _f32_hex(1.0)
+    fail_r = final[prog.fail_index]
+    inc_r = final[prog.incomplete_index]
+    # Status, lowest priority first; each later test overrides.
+    lines += [
+        "    mov.u32 %st, 0;",
+        f"    setp.eq.f32 %q, {inc_r}, {one};",
+        "    or.pred %q, %q, %latch;",
+        f"    selp.u32 %st, {ROW_INCOMPLETE}, %st, %q;",
+        f"    setp.eq.f32 %q, {fail_r}, {one};",
+        f"    selp.u32 %st, {ROW_FAIL}, %st, %q;",
+        f"    setp.ne.u32 %q, %viol, {NO_VIOLATION};",
+        f"    selp.u32 %st, {ROW_CHECK_FAILED}, %st, %q;",
+        "    st.global.u32 [%pst], %st;",
+        "    st.global.u32 [%pv], %viol;",
+        "    st.global.f64 [%pb], %bad;",
+        "$DONE:",
+        "    ret;",
+        "}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def simulate_row(
+    prog: CircuitProgram,
+    *,
+    inputs: Mapping[str, float],
+    outputs: Sequence[str],
+    init: Mapping[str, float],
+    tables: Sequence[float],
+) -> Tuple[List[float], int, int, float]:
+    """One row of ``emit_row_ptx`` on the CPU: ``(outputs, status, viol, bad)``."""
+    slots = []
+    for name in prog.wire_names:
+        slots.append(_f32(float(inputs[name])) if name in inputs else _f32(float(init.get(name, 0.0))))
+    out_slots, _tables, viol, bad, latch = simulate(prog, slots, list(tables))
+    index = {n: i for i, n in enumerate(prog.wire_names)}
+    status = ROW_OK
+    if out_slots[prog.incomplete_index] == 1.0 or latch:
+        status = ROW_INCOMPLETE
+    if out_slots[prog.fail_index] == 1.0:
+        status = ROW_FAIL
+    if viol != NO_VIOLATION:
+        status = ROW_CHECK_FAILED
+    return [out_slots[index[n]] for n in outputs], status, viol, bad
