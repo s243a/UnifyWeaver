@@ -7,12 +7,38 @@ Code for the initial plan in
 documents only, so this harness stubs the pieces they have not built
 yet. They are listed under [Pending](#pending-waits-on-4474--4478).
 
-Everything here runs on CPU with tiny random models and synthetic data,
-and the test suite covers it. The real-model paths
-(`Qwen/Qwen2.5-Coder-0.5B`, `sentence-transformers/all-MiniLM-L6-v2`)
-appear only in the `*_colab.yaml` configs. They are **untested in this
-repository**, because the development sandbox has no access to the
-model hub.
+## Status: prototype, not full validation
+
+This is a **prototype**. Merging it does not mean phases 1–5 have been
+validated.
+
+What has been checked:
+
+- The whole harness runs on CPU with tiny random models and synthetic
+  data, and the test suite covers it.
+- With the real, pinned `Qwen/Qwen2.5-Coder-0.5B` and
+  `sentence-transformers/all-MiniLM-L6-v2` weights, only the
+  [local fp16 check](#local-fp16-check-johns-pc) and the
+  [fixed-pooler comparison](#fixed-pooler-comparison-frozen-qwen) have run, on synthetic text on
+  John's local GPU.
+
+What has **not** been done:
+
+- Phases 1–5 have not run end to end with real weights, locally or on
+  Colab. That includes the frozen Qwen vs MiniLM decision, the 2×2
+  quantization grid, the runner checks on real models, and LoRA or
+  QLoRA tuning.
+- Nothing has run on bookmark data, public or private.
+- No benchmark result exists. The `*_colab.yaml` configs and the Colab
+  instructions are untested, and the memory and time figures are
+  estimates.
+- The pieces that wait on #4474 and #4478 are stubbed (see
+  [Pending](#pending-waits-on-4474--4478)). In particular, runner
+  parity is checked against a NumPy reference, not against #4474's
+  loop.
+
+Treat every result from this code as provisional until the full phases
+have run with real weights.
 
 ## Phases
 
