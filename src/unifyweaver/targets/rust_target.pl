@@ -4289,7 +4289,7 @@ rust_foreign_stage_chain_code_([join_spec(JoinPredKey, _)|Rest], InputLookupExpr
     NextDepth is Depth + 1,
     rust_foreign_stage_chain_code_(Rest, JoinedValueVar, InnerIndent, NextDepth, TerminalCode, InnerCode),
     format(string(Code),
-'~wlet ~w = match vm.indexed_atom_fact2.get("~w").and_then(|table| table.get(~w)) {
+'~wlet ~w = match kd.aux().indexed_atom_fact2.get("~w").and_then(|table| table.get(~w)) {
 ~w    Some(values) => values.clone(),
 ~w    None => Vec::new(),
 ~w};
@@ -4312,7 +4312,7 @@ rust_foreign_stream_terminal_code(Indent, FilterVar, OutputVar, SetupCode, Value
 ~w    && (~w)
 ~w    && (result_filter.as_ref().map(|want| (output_value - *want).abs() < 1e-9).unwrap_or(true)) {
 ~w    packed_results.push(Value::strv("__tuple__".to_string(), vec![
-~w        Value::Atom(~w.clone()),
+~w        Value::Atom(~w.clone().into()),
 ~w        Value::Float(output_value),
 ~w    ]));
 ~w}
@@ -4334,8 +4334,8 @@ rust_foreign_stream_with_start_terminal_code(Indent, FilterVar, OutputVar, Setup
 ~w    && (~w)
 ~w    && (result_filter.as_ref().map(|want| (output_value - *want).abs() < 1e-9).unwrap_or(true)) {
 ~w    packed_results.push(Value::strv("__tuple__".to_string(), vec![
-~w        Value::Atom(start.clone()),
-~w        Value::Atom(~w.clone()),
+~w        Value::Atom(start.clone().into()),
+~w        Value::Atom(~w.clone().into()),
 ~w        Value::Float(output_value),
 ~w    ]));
 ~w}
@@ -4358,8 +4358,8 @@ rust_foreign_stream_with_start_dim_terminal_code(Indent, FilterVar, OutputVar, S
 ~w    && (~w)
 ~w    && (result_filter.as_ref().map(|want| (output_value - *want).abs() < 1e-9).unwrap_or(true)) {
 ~w    packed_results.push(Value::strv("__tuple__".to_string(), vec![
-~w        Value::Atom(start.clone()),
-~w        Value::Atom(~w.clone()),
+~w        Value::Atom(start.clone().into()),
+~w        Value::Atom(~w.clone().into()),
 ~w        a3.clone(),
 ~w        Value::Float(output_value),
 ~w    ]));
@@ -4403,7 +4403,7 @@ rust_foreign_grouped_min_terminal_code(Indent, FilterVar, OutputVar, SetupCode, 
 '~w~wif (~w)
 ~w    && (~w) {
 ~w    let agg_value = ~w;
-~w    grouped.entry(~w.clone())
+~w    grouped.entry(~w.to_string())
 ~w        .and_modify(|current| *current = current.min(agg_value))
 ~w        .or_insert(agg_value);
 ~w}
@@ -4464,23 +4464,23 @@ compile_rust_foreign_stream_wrapper_from_plan(Pred, 3,
     };',
        A2RegCode =
 '    let target_arg = match &a2 {
-        Value::Unbound(_) => Value::Unbound(temp_target.clone()),
+        Value::Unbound(_) => Value::Unbound(temp_target.clone().into()),
         _ => a2.clone(),
     };
 
-    vm.set_reg("A1", a1.clone());
-    vm.set_reg("A2", target_arg);
-    vm.set_reg("A3", Value::Unbound(temp_cost.clone()));',
+    kd.set_reg("A1", a1.clone());
+    kd.set_reg("A2", target_arg);
+    kd.set_reg("A3", Value::Unbound(temp_cost.clone().into()));',
        TargetReadCode =
 '        let target = match &a2 {
             Value::Atom(target) => target.clone(),
-            Value::Unbound(_) => match vm.bindings.get(&temp_target).cloned().map(|v| vm.deref_var(&v)) {
+            Value::Unbound(_) => match kd.binding(&temp_target) {
                 Some(Value::Atom(target)) => target,
                 _ => break,
             },
             _ => break,
         };',
-       rust_foreign_wrapper_stage_traversal_code([], "target_filter", "target", "&target", "        ",
+       rust_foreign_wrapper_stage_traversal_code([], "target_filter", "target", "target.as_str()", "        ",
            stream_with_start, StagePlan, TraversalCode)
     ; JoinPreds \= [],
        TargetFilterCode =
@@ -4490,17 +4490,17 @@ compile_rust_foreign_stream_wrapper_from_plan(Pred, 3,
         _ => return false,
     };',
        A2RegCode =
-'    vm.set_reg("A1", a1.clone());
-    vm.set_reg("A2", Value::Unbound(temp_target.clone()));
-    vm.set_reg("A3", Value::Unbound(temp_cost.clone()));',
+'    kd.set_reg("A1", a1.clone());
+    kd.set_reg("A2", Value::Unbound(temp_target.clone().into()));
+    kd.set_reg("A3", Value::Unbound(temp_cost.clone().into()));',
        TargetReadCode =
-'        let target = match vm.bindings.get(&temp_target).cloned().map(|v| vm.deref_var(&v)) {
+'        let target = match kd.binding(&temp_target) {
             Some(Value::Atom(target)) => target,
             _ => break,
         };',
        rust_render_join_specs(JoinPreds, JoinSpecs),
        rust_foreign_join_registration_code(JoinSpecs, JoinRegistrationCode),
-       rust_foreign_wrapper_stage_traversal_code(JoinPreds, "join_filter", "target", "&target", "        ",
+       rust_foreign_wrapper_stage_traversal_code(JoinPreds, "join_filter", "target", "target.as_str()", "        ",
            stream_with_start, StagePlan, TraversalCode)
     ; fail
     ),
@@ -4530,7 +4530,7 @@ compile_rust_foreign_stream_wrapper_from_plan(Pred, 3,
 ~w
 
     let start_candidates: Vec<String> = match &a1 {
-        Value::Atom(start) => vec![start.clone()],
+        Value::Atom(start) => vec![start.to_string()],
         Value::Unbound(_) => {
             let mut starts: Vec<String> = Vec::new();
             for (source, _, _) in &~w {
@@ -4553,31 +4553,32 @@ compile_rust_foreign_stream_wrapper_from_plan(Pred, 3,
     let temp_cost = "__wrapper_cost".to_string();
 
     let mut packed_results: Vec<Value> = Vec::new();
+    // R3 (design section 8): the kernel runs under a cell-machine driver;
+    // the temporaries are cells, a floored scope bounds the stream.
+    let mut kd = crate::state::cell_wam::KernelDriver::new(vm, &[temp_target.as_str(), temp_cost.as_str()]);
     for start in start_candidates {
-        vm.bindings.remove(&temp_target);
-        vm.bindings.remove(&temp_cost);
+        kd.restart();
 ~w
-        vm.set_reg("A1", Value::Atom(start.clone()));
+        kd.set_reg("A1", Value::Atom(start.clone().into()));
 
-        if !vm.execute_foreign_predicate("~w", 3) {
+        if !kd.execute_foreign_predicate("~w", 3) {
             continue;
         }
 
         loop {
 ~w
-            let cost = match vm.bindings.get(&temp_cost).cloned().map(|v| vm.deref_var(&v)) {
+            let cost = match kd.binding(&temp_cost) {
                 Some(Value::Float(cost)) => cost,
                 _ => break,
             };
 ~w
-            if !vm.backtrack() {
+            if !kd.backtrack() {
                 break;
             }
         }
     }
 
-    vm.bindings.remove(&temp_target);
-    vm.bindings.remove(&temp_cost);
+    drop(kd);
     vm.finish_foreign_results("~w", vec![a1.clone(), a2.clone(), a3.clone()], packed_results)
 }', [PredStr, PredKey, PredKey, InnerPredStr, InnerPredStr, InnerPredStr,
       InnerPredStr, WeightPredKey, WeightPredKey, TriplesLiteral,
@@ -4603,24 +4604,24 @@ compile_rust_foreign_stream_wrapper_from_plan(Pred, 4,
     };',
        A2RegCode =
 '    let target_arg = match &a2 {
-        Value::Unbound(_) => Value::Unbound(temp_target.clone()),
+        Value::Unbound(_) => Value::Unbound(temp_target.clone().into()),
         _ => a2.clone(),
     };
 
-    vm.set_reg("A1", a1.clone());
-    vm.set_reg("A2", target_arg);
-    vm.set_reg("A3", a3.clone());
-    vm.set_reg("A4", Value::Unbound(temp_cost.clone()));',
+    kd.set_reg("A1", a1.clone());
+    kd.set_reg("A2", target_arg);
+    kd.set_reg("A3", a3.clone());
+    kd.set_reg("A4", Value::Unbound(temp_cost.clone().into()));',
        TargetReadCode =
 '        let target = match &a2 {
             Value::Atom(target) => target.clone(),
-            Value::Unbound(_) => match vm.bindings.get(&temp_target).cloned().map(|v| vm.deref_var(&v)) {
+            Value::Unbound(_) => match kd.binding(&temp_target) {
                 Some(Value::Atom(target)) => target,
                 _ => break,
             },
             _ => break,
         };',
-       rust_foreign_wrapper_stage_traversal_code([], "target_filter", "target", "&target", "        ",
+       rust_foreign_wrapper_stage_traversal_code([], "target_filter", "target", "target.as_str()", "        ",
            stream_with_start_dim, StagePlan, TraversalCode)
     ; JoinPreds \= [],
        TargetFilterCode =
@@ -4630,18 +4631,18 @@ compile_rust_foreign_stream_wrapper_from_plan(Pred, 4,
         _ => return false,
     };',
        A2RegCode =
-'    vm.set_reg("A1", a1.clone());
-    vm.set_reg("A2", Value::Unbound(temp_target.clone()));
-    vm.set_reg("A3", a3.clone());
-    vm.set_reg("A4", Value::Unbound(temp_cost.clone()));',
+'    kd.set_reg("A1", a1.clone());
+    kd.set_reg("A2", Value::Unbound(temp_target.clone().into()));
+    kd.set_reg("A3", a3.clone());
+    kd.set_reg("A4", Value::Unbound(temp_cost.clone().into()));',
        TargetReadCode =
-'        let target = match vm.bindings.get(&temp_target).cloned().map(|v| vm.deref_var(&v)) {
+'        let target = match kd.binding(&temp_target) {
             Some(Value::Atom(target)) => target,
             _ => break,
         };',
        rust_render_join_specs(JoinPreds, JoinSpecs),
        rust_foreign_join_registration_code(JoinSpecs, JoinRegistrationCode),
-       rust_foreign_wrapper_stage_traversal_code(JoinPreds, "join_filter", "target", "&target", "        ",
+       rust_foreign_wrapper_stage_traversal_code(JoinPreds, "join_filter", "target", "target.as_str()", "        ",
            stream_with_start_dim, StagePlan, TraversalCode)
     ; fail
     ),
@@ -4674,7 +4675,7 @@ compile_rust_foreign_stream_wrapper_from_plan(Pred, 4,
 ~w
 
     let start_candidates: Vec<String> = match &a1 {
-        Value::Atom(start) => vec![start.clone()],
+        Value::Atom(start) => vec![start.to_string()],
         Value::Unbound(_) => {
             let mut starts: Vec<String> = Vec::new();
             for (source, _, _) in &~w {
@@ -4703,31 +4704,32 @@ compile_rust_foreign_stream_wrapper_from_plan(Pred, 4,
     };
 
     let mut packed_results: Vec<Value> = Vec::new();
+    // R3 (design section 8): the kernel runs under a cell-machine driver;
+    // the temporaries are cells, a floored scope bounds the stream.
+    let mut kd = crate::state::cell_wam::KernelDriver::new(vm, &[temp_target.as_str(), temp_cost.as_str()]);
     for start in start_candidates {
-        vm.bindings.remove(&temp_target);
-        vm.bindings.remove(&temp_cost);
+        kd.restart();
 ~w
-        vm.set_reg("A1", Value::Atom(start.clone()));
+        kd.set_reg("A1", Value::Atom(start.clone().into()));
 
-        if !vm.execute_foreign_predicate("~w", 4) {
+        if !kd.execute_foreign_predicate("~w", 4) {
             continue;
         }
 
         loop {
 ~w
-            let cost = match vm.bindings.get(&temp_cost).cloned().map(|v| vm.deref_var(&v)) {
+            let cost = match kd.binding(&temp_cost) {
                 Some(Value::Float(cost)) => cost,
                 _ => break,
             };
 ~w
-            if !vm.backtrack() {
+            if !kd.backtrack() {
                 break;
             }
         }
     }
 
-    vm.bindings.remove(&temp_target);
-    vm.bindings.remove(&temp_cost);
+    drop(kd);
     vm.finish_foreign_results("~w", vec![a1.clone(), a2.clone(), a3.clone(), a4.clone()], packed_results)
 }', [PredStr, PredKey, PredKey, InnerPredStr, InnerPredStr, InnerPredStr,
       InnerPredStr, WeightPredKey, WeightPredKey, WeightTriplesLiteral,
@@ -4839,24 +4841,24 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 3,
     };',
           A2RegCode =
 '    let target_arg = match &a2 {
-        Value::Unbound(_) => Value::Unbound(temp_target.clone()),
+        Value::Unbound(_) => Value::Unbound(temp_target.clone().into()),
         _ => a2.clone(),
     };
 
-    vm.set_reg("A1", a1.clone());
-    vm.set_reg("A2", target_arg);
-    vm.set_reg("A3", Value::Unbound(temp_cost.clone()));',
+    kd.set_reg("A1", a1.clone());
+    kd.set_reg("A2", target_arg);
+    kd.set_reg("A3", Value::Unbound(temp_cost.clone().into()));',
           TargetReadCode =
 '        let target = match &a2 {
             Value::Atom(target) => target.clone(),
-            Value::Unbound(_) => match vm.bindings.get(&temp_target).cloned().map(|v| vm.deref_var(&v)) {
+            Value::Unbound(_) => match kd.binding(&temp_target) {
                 Some(Value::Atom(target)) => target,
                 _ => break,
             },
             _ => break,
         };',
           JoinRegistrationCode = "",
-          rust_foreign_wrapper_stage_traversal_code([], "output_filter", "target", "&target", "        ",
+          rust_foreign_wrapper_stage_traversal_code([], "output_filter", "target", "target.as_str()", "        ",
               grouped_min, StagePlan, TraversalCode)
        ; rust_render_join_specs(JoinPreds, JoinSpecs),
          rust_foreign_join_registration_code(JoinSpecs, JoinRegistrationCode),
@@ -4867,15 +4869,15 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 3,
         _ => return false,
     };',
          A2RegCode =
-'    vm.set_reg("A1", a1.clone());
-    vm.set_reg("A2", Value::Unbound(temp_target.clone()));
-    vm.set_reg("A3", Value::Unbound(temp_cost.clone()));',
+'    kd.set_reg("A1", a1.clone());
+    kd.set_reg("A2", Value::Unbound(temp_target.clone().into()));
+    kd.set_reg("A3", Value::Unbound(temp_cost.clone().into()));',
          TargetReadCode =
-'        let target = match vm.bindings.get(&temp_target).cloned().map(|v| vm.deref_var(&v)) {
+'        let target = match kd.binding(&temp_target) {
             Some(Value::Atom(target)) => target,
             _ => break,
         };',
-         rust_foreign_wrapper_stage_traversal_code(JoinPreds, "output_filter", "target", "&target", "        ",
+         rust_foreign_wrapper_stage_traversal_code(JoinPreds, "output_filter", "target", "target.as_str()", "        ",
              grouped_min, StagePlan, TraversalCode)
        ),
        format(string(RustCode),
@@ -4896,7 +4898,7 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 3,
 ~w
 ~w
     let start_candidates: Vec<String> = match &a1 {
-        Value::Atom(start) => vec![start.clone()],
+        Value::Atom(start) => vec![start.to_string()],
         Value::Unbound(_) => {
             let mut starts: Vec<String> = Vec::new();
             for (source, _, _) in &~w {
@@ -4913,31 +4915,32 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 3,
     let temp_cost = "__agg_cost".to_string();
 
     let mut grouped: BTreeMap<String, f64> = BTreeMap::new();
+    // R3 (design section 8): the kernel runs under a cell-machine driver;
+    // the temporaries are cells, a floored scope bounds the stream.
+    let mut kd = crate::state::cell_wam::KernelDriver::new(vm, &[temp_target.as_str(), temp_cost.as_str()]);
     for start in start_candidates {
-        vm.bindings.remove(&temp_target);
-        vm.bindings.remove(&temp_cost);
+        kd.restart();
 ~w
-        vm.set_reg("A1", Value::Atom(start));
+        kd.set_reg("A1", Value::Atom(start.into()));
 
-        if !vm.execute_foreign_predicate("~w", 3) {
+        if !kd.execute_foreign_predicate("~w", 3) {
             continue;
         }
 
         loop {
 ~w
-            let cost = match vm.bindings.get(&temp_cost).cloned().map(|v| vm.deref_var(&v)) {
+            let cost = match kd.binding(&temp_cost) {
                 Some(Value::Float(cost)) => cost,
                 _ => break,
             };
 ~w
-            if !vm.backtrack() {
+            if !kd.backtrack() {
                 break;
             }
         }
     }
 
-    vm.bindings.remove(&temp_target);
-    vm.bindings.remove(&temp_cost);
+    drop(kd);
 
     if grouped.is_empty() {
         return false;
@@ -4945,7 +4948,7 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 3,
 
     let packed_results: Vec<Value> = grouped.into_iter().map(|(group_key, cost)| {
         Value::strv("__tuple__".to_string(), vec![
-            Value::Atom(group_key),
+            Value::Atom(group_key.into()),
             Value::Float(cost),
         ])
     }).collect();
@@ -4966,24 +4969,24 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 3,
     };',
          A2RegCode =
 '    let target_arg = match &a2 {
-        Value::Unbound(_) => Value::Unbound(temp_target.clone()),
+        Value::Unbound(_) => Value::Unbound(temp_target.clone().into()),
         _ => a2.clone(),
     };
 
-    vm.set_reg("A1", a1.clone());
-    vm.set_reg("A2", target_arg);
-    vm.set_reg("A3", Value::Unbound(temp_cost.clone()));',
+    kd.set_reg("A1", a1.clone());
+    kd.set_reg("A2", target_arg);
+    kd.set_reg("A3", Value::Unbound(temp_cost.clone().into()));',
          TargetReadCode =
 '        let target = match &a2 {
             Value::Atom(target) => target.clone(),
-            Value::Unbound(_) => match vm.bindings.get(&temp_target).cloned().map(|v| vm.deref_var(&v)) {
+            Value::Unbound(_) => match kd.binding(&temp_target) {
                 Some(Value::Atom(target)) => target,
                 _ => break,
             },
             _ => break,
         };',
          JoinRegistrationCode = "",
-         rust_foreign_wrapper_stage_traversal_code([], "target_filter", "target", "&target", "        ",
+         rust_foreign_wrapper_stage_traversal_code([], "target_filter", "target", "target.as_str()", "        ",
              scalar_min, StagePlan, TraversalCode)
       ; rust_render_join_specs(JoinPreds, JoinSpecs),
          rust_foreign_join_registration_code(JoinSpecs, JoinRegistrationCode),
@@ -4994,15 +4997,15 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 3,
         _ => return false,
     };',
         A2RegCode =
-'    vm.set_reg("A1", a1.clone());
-    vm.set_reg("A2", Value::Unbound(temp_target.clone()));
-    vm.set_reg("A3", Value::Unbound(temp_cost.clone()));',
+'    kd.set_reg("A1", a1.clone());
+    kd.set_reg("A2", Value::Unbound(temp_target.clone().into()));
+    kd.set_reg("A3", Value::Unbound(temp_cost.clone().into()));',
         TargetReadCode =
-'        let target = match vm.bindings.get(&temp_target).cloned().map(|v| vm.deref_var(&v)) {
+'        let target = match kd.binding(&temp_target) {
             Some(Value::Atom(target)) => target,
             _ => break,
         };',
-        rust_foreign_wrapper_stage_traversal_code(JoinPreds, "target_filter", "target", "&target", "        ",
+        rust_foreign_wrapper_stage_traversal_code(JoinPreds, "target_filter", "target", "target.as_str()", "        ",
             scalar_min, StagePlan, TraversalCode)
       ),
       format(string(RustCode),
@@ -5019,7 +5022,7 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 3,
 ~w
 ~w
     let start_candidates: Vec<String> = match &a1 {
-        Value::Atom(start) => vec![start.clone()],
+        Value::Atom(start) => vec![start.to_string()],
         Value::Unbound(_) => {
             let mut starts: Vec<String> = Vec::new();
             for (source, _, _) in &~w {
@@ -5036,31 +5039,32 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 3,
     let temp_cost = "__agg_cost".to_string();
 
     let mut best: Option<f64> = None;
+    // R3 (design section 8): the kernel runs under a cell-machine driver;
+    // the temporaries are cells, a floored scope bounds the stream.
+    let mut kd = crate::state::cell_wam::KernelDriver::new(vm, &[temp_target.as_str(), temp_cost.as_str()]);
     for start in start_candidates {
-        vm.bindings.remove(&temp_target);
-        vm.bindings.remove(&temp_cost);
+        kd.restart();
 ~w
-        vm.set_reg("A1", Value::Atom(start));
+        kd.set_reg("A1", Value::Atom(start.into()));
 
-        if !vm.execute_foreign_predicate("~w", 3) {
+        if !kd.execute_foreign_predicate("~w", 3) {
             continue;
         }
 
         loop {
 ~w
-            let cost = match vm.bindings.get(&temp_cost).cloned().map(|v| vm.deref_var(&v)) {
+            let cost = match kd.binding(&temp_cost) {
                 Some(Value::Float(cost)) => cost,
                 _ => break,
             };
 ~w
-            if !vm.backtrack() {
+            if !kd.backtrack() {
                 break;
             }
         }
     }
 
-    vm.bindings.remove(&temp_target);
-    vm.bindings.remove(&temp_cost);
+    drop(kd);
 
     match best {
         Some(cost) => vm.unify(&a3, &Value::Float(cost)),
@@ -5101,25 +5105,25 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 4,
     };',
           A2RegCode =
 '    let target_arg = match &a2 {
-        Value::Unbound(_) => Value::Unbound(temp_target.clone()),
+        Value::Unbound(_) => Value::Unbound(temp_target.clone().into()),
         _ => a2.clone(),
     };
 
-    vm.set_reg("A1", a1.clone());
-    vm.set_reg("A2", target_arg);
-    vm.set_reg("A3", a3.clone());
-    vm.set_reg("A4", Value::Unbound(temp_cost.clone()));',
+    kd.set_reg("A1", a1.clone());
+    kd.set_reg("A2", target_arg);
+    kd.set_reg("A3", a3.clone());
+    kd.set_reg("A4", Value::Unbound(temp_cost.clone().into()));',
           TargetReadCode =
 '        let target = match &a2 {
             Value::Atom(target) => target.clone(),
-            Value::Unbound(_) => match vm.bindings.get(&temp_target).cloned().map(|v| vm.deref_var(&v)) {
+            Value::Unbound(_) => match kd.binding(&temp_target) {
                 Some(Value::Atom(target)) => target,
                 _ => break,
             },
             _ => break,
         };',
           JoinRegistrationCode = "",
-          rust_foreign_wrapper_stage_traversal_code([], "output_filter", "target", "&target", "        ",
+          rust_foreign_wrapper_stage_traversal_code([], "output_filter", "target", "target.as_str()", "        ",
               grouped_min, StagePlan, TraversalCode)
        ; rust_render_join_specs(JoinPreds, JoinSpecs),
          rust_foreign_join_registration_code(JoinSpecs, JoinRegistrationCode),
@@ -5130,16 +5134,16 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 4,
         _ => return false,
     };',
          A2RegCode =
-'    vm.set_reg("A1", a1.clone());
-    vm.set_reg("A2", Value::Unbound(temp_target.clone()));
-    vm.set_reg("A3", a3.clone());
-    vm.set_reg("A4", Value::Unbound(temp_cost.clone()));',
+'    kd.set_reg("A1", a1.clone());
+    kd.set_reg("A2", Value::Unbound(temp_target.clone().into()));
+    kd.set_reg("A3", a3.clone());
+    kd.set_reg("A4", Value::Unbound(temp_cost.clone().into()));',
          TargetReadCode =
-'        let target = match vm.bindings.get(&temp_target).cloned().map(|v| vm.deref_var(&v)) {
+'        let target = match kd.binding(&temp_target) {
             Some(Value::Atom(target)) => target,
             _ => break,
         };',
-         rust_foreign_wrapper_stage_traversal_code(JoinPreds, "output_filter", "target", "&target", "        ",
+         rust_foreign_wrapper_stage_traversal_code(JoinPreds, "output_filter", "target", "target.as_str()", "        ",
              grouped_min, StagePlan, TraversalCode)
        ),
        format(string(RustCode),
@@ -5163,7 +5167,7 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 4,
 ~w
 ~w
     let start_candidates: Vec<String> = match &a1 {
-        Value::Atom(start) => vec![start.clone()],
+        Value::Atom(start) => vec![start.to_string()],
         Value::Unbound(_) => {
             let mut starts: Vec<String> = Vec::new();
             for (source, _, _) in &~w {
@@ -5186,31 +5190,32 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 4,
     };
 
     let mut grouped: BTreeMap<String, f64> = BTreeMap::new();
+    // R3 (design section 8): the kernel runs under a cell-machine driver;
+    // the temporaries are cells, a floored scope bounds the stream.
+    let mut kd = crate::state::cell_wam::KernelDriver::new(vm, &[temp_target.as_str(), temp_cost.as_str()]);
     for start in start_candidates {
-        vm.bindings.remove(&temp_target);
-        vm.bindings.remove(&temp_cost);
+        kd.restart();
 ~w
-        vm.set_reg("A1", Value::Atom(start));
+        kd.set_reg("A1", Value::Atom(start.into()));
 
-        if !vm.execute_foreign_predicate("~w", 4) {
+        if !kd.execute_foreign_predicate("~w", 4) {
             continue;
         }
 
         loop {
 ~w
-            let cost = match vm.bindings.get(&temp_cost).cloned().map(|v| vm.deref_var(&v)) {
+            let cost = match kd.binding(&temp_cost) {
                 Some(Value::Float(cost)) => cost,
                 _ => break,
             };
 ~w
-            if !vm.backtrack() {
+            if !kd.backtrack() {
                 break;
             }
         }
     }
 
-    vm.bindings.remove(&temp_target);
-    vm.bindings.remove(&temp_cost);
+    drop(kd);
 
     if grouped.is_empty() {
         return false;
@@ -5218,7 +5223,7 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 4,
 
     let packed_results: Vec<Value> = grouped.into_iter().map(|(group_key, cost)| {
         Value::strv("__tuple__".to_string(), vec![
-            Value::Atom(group_key),
+            Value::Atom(group_key.into()),
             Value::Float(cost),
         ])
     }).collect();
@@ -5240,25 +5245,25 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 4,
     };',
          A2RegCode =
 '    let target_arg = match &a2 {
-        Value::Unbound(_) => Value::Unbound(temp_target.clone()),
+        Value::Unbound(_) => Value::Unbound(temp_target.clone().into()),
         _ => a2.clone(),
     };
 
-    vm.set_reg("A1", a1.clone());
-    vm.set_reg("A2", target_arg);
-    vm.set_reg("A3", a3.clone());
-    vm.set_reg("A4", Value::Unbound(temp_cost.clone()));',
+    kd.set_reg("A1", a1.clone());
+    kd.set_reg("A2", target_arg);
+    kd.set_reg("A3", a3.clone());
+    kd.set_reg("A4", Value::Unbound(temp_cost.clone().into()));',
          TargetReadCode =
 '        let target = match &a2 {
             Value::Atom(target) => target.clone(),
-            Value::Unbound(_) => match vm.bindings.get(&temp_target).cloned().map(|v| vm.deref_var(&v)) {
+            Value::Unbound(_) => match kd.binding(&temp_target) {
                 Some(Value::Atom(target)) => target,
                 _ => break,
             },
             _ => break,
         };',
          JoinRegistrationCode = "",
-         rust_foreign_wrapper_stage_traversal_code([], "target_filter", "target", "&target", "        ",
+         rust_foreign_wrapper_stage_traversal_code([], "target_filter", "target", "target.as_str()", "        ",
              scalar_min, StagePlan, TraversalCode)
       ; rust_render_join_specs(JoinPreds, JoinSpecs),
         rust_foreign_join_registration_code(JoinSpecs, JoinRegistrationCode),
@@ -5269,16 +5274,16 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 4,
         _ => return false,
     };',
         A2RegCode =
-'    vm.set_reg("A1", a1.clone());
-    vm.set_reg("A2", Value::Unbound(temp_target.clone()));
-    vm.set_reg("A3", a3.clone());
-    vm.set_reg("A4", Value::Unbound(temp_cost.clone()));',
+'    kd.set_reg("A1", a1.clone());
+    kd.set_reg("A2", Value::Unbound(temp_target.clone().into()));
+    kd.set_reg("A3", a3.clone());
+    kd.set_reg("A4", Value::Unbound(temp_cost.clone().into()));',
         TargetReadCode =
-'        let target = match vm.bindings.get(&temp_target).cloned().map(|v| vm.deref_var(&v)) {
+'        let target = match kd.binding(&temp_target) {
             Some(Value::Atom(target)) => target,
             _ => break,
         };',
-        rust_foreign_wrapper_stage_traversal_code(JoinPreds, "target_filter", "target", "&target", "        ",
+        rust_foreign_wrapper_stage_traversal_code(JoinPreds, "target_filter", "target", "target.as_str()", "        ",
             scalar_min, StagePlan, TraversalCode)
       ),
       format(string(RustCode),
@@ -5298,7 +5303,7 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 4,
 ~w
 ~w
     let start_candidates: Vec<String> = match &a1 {
-        Value::Atom(start) => vec![start.clone()],
+        Value::Atom(start) => vec![start.to_string()],
         Value::Unbound(_) => {
             let mut starts: Vec<String> = Vec::new();
             for (source, _, _) in &~w {
@@ -5321,31 +5326,32 @@ compile_rust_foreign_min_aggregate_wrapper_from_plan(Pred, 4,
     };
 
     let mut best: Option<f64> = None;
+    // R3 (design section 8): the kernel runs under a cell-machine driver;
+    // the temporaries are cells, a floored scope bounds the stream.
+    let mut kd = crate::state::cell_wam::KernelDriver::new(vm, &[temp_target.as_str(), temp_cost.as_str()]);
     for start in start_candidates {
-        vm.bindings.remove(&temp_target);
-        vm.bindings.remove(&temp_cost);
+        kd.restart();
 ~w
-        vm.set_reg("A1", Value::Atom(start));
+        kd.set_reg("A1", Value::Atom(start.into()));
 
-        if !vm.execute_foreign_predicate("~w", 4) {
+        if !kd.execute_foreign_predicate("~w", 4) {
             continue;
         }
 
         loop {
 ~w
-            let cost = match vm.bindings.get(&temp_cost).cloned().map(|v| vm.deref_var(&v)) {
+            let cost = match kd.binding(&temp_cost) {
                 Some(Value::Float(cost)) => cost,
                 _ => break,
             };
 ~w
-            if !vm.backtrack() {
+            if !kd.backtrack() {
                 break;
             }
         }
     }
 
-    vm.bindings.remove(&temp_target);
-    vm.bindings.remove(&temp_cost);
+    drop(kd);
 
     match best {
         Some(cost) => vm.unify(&a4, &Value::Float(cost)),

@@ -17,6 +17,13 @@
 %   objective(kl(teacher_logit, student_logit,
 %                temperature(Tau), reduction(mean_over_queries))
 %             + l2(Lambda, Names)).
+%   optimizer(sgd, [learning_rate(LR)]).   what one training step does
+%   batch(sample(train_query, size(B), with_replacement)).
+%                                          which queries one step sees
+%
+% optimizer/2 and batch/1 are optional: the one-step demo does not read
+% them. The resident training loop (RESIDENT_TRAINING_LOOP_PROPOSAL.md)
+% requires both, through dm_optimizer/3 and dm_batch_size/2.
 %
 % Both this reference and the PyTorch generator
 % (declarative_model_torch.pl) read the same clause list, so a change to
@@ -37,7 +44,13 @@
     dm_objective/4,          % +Module, -Tau, -Lambda, -L2Names
     dm_query_kl/5,           % +Module, +Ps, +Q, +Tau, -KL
     dm_loss/3,               % +Module, +Ps, -Loss
+    dm_subset_loss/4,        % +Module, +Ps, +Queries, -Loss
+    dm_subset_fd_grad/5,     % +Module, +Ps, +Queries, +H, -Grads
+    dm_heldout_kl/3,         % +Module, +Ps, -KL
     dm_train_queries/2,      % +Module, -Queries
+    dm_heldout_queries/2,    % +Module, -Queries
+    dm_optimizer/3,          % +Module, -Name, -LearningRate
+    dm_batch_size/2,         % +Module, -BatchSize
     dm_fd_grad/4             % +Module, +Ps, +H, -Grads (Name-dL/dName)
 ]).
 
@@ -75,6 +88,8 @@ read_clauses(In, Clauses) :-
 %  Changes is a list of
 %    temperature(Tau)      replace the objective's temperature
 %    student_rule(Clause)  replace the single student_logit/4 clause
+%    learning_rate(LR)     replace the optimizer's learning rate
+%    batch_size(B)         replace the batch's size
 %  Used to check that a change to the spec reaches the generated model.
 dm_apply_variant(Cs0, Changes, Cs) :-
     foldl(apply_change, Changes, Cs0, Cs).
@@ -93,6 +108,16 @@ apply_change(student_rule(Clause), Cs0, Cs) :-
     ),
     replace_one((student_logit(_, _, _, _) :- _), Clause, Cs0, Cs,
                 student_logit/4).
+apply_change(learning_rate(LR), Cs0, Cs) :-
+    !,
+    positive_number(learning_rate, LR),
+    replace_one(optimizer(Name, [learning_rate(_)]),
+                optimizer(Name, [learning_rate(LR)]), Cs0, Cs, optimizer).
+apply_change(batch_size(B), Cs0, Cs) :-
+    !,
+    must_be(positive_integer, B),
+    replace_one(batch(sample(Src, size(_), Repl)),
+                batch(sample(Src, size(B), Repl)), Cs0, Cs, batch).
 apply_change(Change, _, _) :-
     domain_error(spec_variant, Change).
 
@@ -268,20 +293,72 @@ dm_train_queries(M, Qs) :-
     findall(Q, M:train_query(Q), Qs),
     (   Qs == [] -> domain_error(training_queries, none) ; true ).
 
+%% dm_heldout_queries(+M, -Qs) is det.
+%  The held-out queries: query/1 but never train_query/1. A query that is
+%  both is an error, not a preference. Qs may be empty.
+dm_heldout_queries(M, Qs) :-
+    findall(Q, M:heldout_query(Q), Qs),
+    forall(member(Q, Qs),
+           (   M:train_query(Q) -> domain_error(disjoint_split, Q)
+           ;   M:query(Q) -> true
+           ;   existence_error(query, Q)
+           )).
+
 %% dm_loss(+M, +Ps, -L) is det.
 %  Mean per-query KL over the training queries, plus Lambda times the
 %  sum of squares of the named parameters. Tau, Lambda and the names come
 %  from the declared objective.
 dm_loss(M, Ps, L) :-
-    dm_objective(M, Tau, Lambda, Names),
     dm_train_queries(M, Qs),
-    maplist({M, Ps, Tau}/[Q, K]>>dm_query_kl(M, Ps, Q, Tau, K), Qs, Ks),
-    length(Ks, NQ),
-    sum_list(Ks, Sum),
-    Data is Sum / NQ,
+    dm_subset_loss(M, Ps, Qs, L).
+
+%% dm_subset_loss(+M, +Ps, +Qs, -L) is det.
+%  dm_loss/3 over the given list of queries instead of every training
+%  query. Qs may repeat a query (a batch drawn with replacement); each
+%  occurrence counts once in the mean.
+dm_subset_loss(M, Ps, Qs, L) :-
+    (   Qs == [] -> domain_error(nonempty_query_list, Qs) ; true ),
+    dm_objective(M, Tau, Lambda, Names),
+    mean_kl(M, Ps, Tau, Qs, Data),
     foldl({Ps}/[N, A0, A]>>( memberchk(N-V, Ps), A is A0 + V * V ),
           Names, 0.0, Penalty),
     L is Data + Lambda * Penalty.
+
+%% dm_heldout_kl(+M, +Ps, -KL) is det.
+%  The declared KL without the L2 term, averaged over every held-out
+%  query.
+dm_heldout_kl(M, Ps, KL) :-
+    dm_heldout_queries(M, Qs),
+    (   Qs == [] -> domain_error(heldout_queries, none) ; true ),
+    dm_objective(M, Tau, _, _),
+    mean_kl(M, Ps, Tau, Qs, KL).
+
+mean_kl(M, Ps, Tau, Qs, Mean) :-
+    maplist({M, Ps, Tau}/[Q, K]>>dm_query_kl(M, Ps, Q, Tau, K), Qs, Ks),
+    length(Ks, NQ),
+    sum_list(Ks, Sum),
+    Mean is Sum / NQ.
+
+%% dm_optimizer(+M, -Name, -LearningRate) is det.
+%  The declared optimizer. Only plain SGD is supported in this slice.
+dm_optimizer(M, Name, LR) :-
+    findall(N-O, M:optimizer(N, O), NOs),
+    (   NOs = [Name-Opts] -> true ; domain_error(one_optimizer, NOs) ),
+    (   Name == sgd, Opts = [learning_rate(LR)]
+    ->  positive_number(learning_rate, LR)
+    ;   domain_error(supported_optimizer, optimizer(Name, Opts))
+    ).
+
+%% dm_batch_size(+M, -B) is det.
+%  The declared batch: B whole training queries per step, drawn with
+%  replacement. Any other sampling rule is an error in this slice.
+dm_batch_size(M, B) :-
+    findall(T, M:batch(T), Ts),
+    (   Ts = [T] -> true ; domain_error(one_batch, Ts) ),
+    (   T = sample(train_query, size(B), with_replacement)
+    ->  must_be(positive_integer, B)
+    ;   domain_error(supported_batch, T)
+    ).
 
 %% dm_fd_grad(+M, +Ps, +H, -Grads) is det.
 %  Central finite difference of dm_loss/3 for every parameter in Ps.
@@ -291,6 +368,17 @@ dm_fd_grad(M, Ps, H, Grads) :-
               Vp is V + H, Vm is V - H,
               set_value(Ps, N, Vp, Pp), set_value(Ps, N, Vm, Pm),
               dm_loss(M, Pp, Lp), dm_loss(M, Pm, Lm),
+              G is (Lp - Lm) / (2 * H) ),
+            Grads).
+
+%% dm_subset_fd_grad(+M, +Ps, +Qs, +H, -Grads) is det.
+%  Central finite difference of dm_subset_loss/4 for every parameter.
+dm_subset_fd_grad(M, Ps, Qs, H, Grads) :-
+    findall(N-G,
+            ( member(N-V, Ps),
+              Vp is V + H, Vm is V - H,
+              set_value(Ps, N, Vp, Pp), set_value(Ps, N, Vm, Pm),
+              dm_subset_loss(M, Pp, Qs, Lp), dm_subset_loss(M, Pm, Qs, Lm),
               G is (Lp - Lm) / (2 * H) ),
             Grads).
 

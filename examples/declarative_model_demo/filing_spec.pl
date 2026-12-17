@@ -71,3 +71,15 @@ objective(
        reduction(mean_over_queries))
   + l2(0.01, [w_title, w_content])
 ).
+
+% --- One training step (resident training loop) -------------------------
+% Read only by the resident JAX loop (declarative_model_jax.pl); the
+% one-step PyTorch demo ignores them.
+% Plain SGD: no optimizer state. After each update every nonneg
+% parameter is clamped at zero.
+optimizer(sgd, [learning_rate(0.1)]).
+
+% Each step draws 8 whole training queries, with replacement. A drawn
+% query brings its full candidate list. reduction(mean_over_queries) then
+% means the mean over the queries of one step.
+batch(sample(train_query, size(8), with_replacement)).

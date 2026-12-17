@@ -293,20 +293,20 @@ fn test_generated_predicates() {
     // Test tc_ancestor/2 foreign lowering end-to-end
     let mut vm_tc = WamState::new(vec![], std::collections::HashMap::new());
     let ok1 = tc_ancestor(&mut vm_tc,
-        Value::Atom("tom".to_string()),
-        Value::Unbound("Desc".to_string()));
+        Value::Atom("tom".to_string().into()),
+        Value::Unbound("Desc".to_string().into()));
     assert!(ok1, "tc_ancestor(tom, Desc) first solution should succeed");
 
     let mut descendants: Vec<String> = Vec::new();
     if let Some(Value::Atom(desc)) = vm_tc.bindings.get("Desc").cloned() {
-        descendants.push(desc);
+        descendants.push(desc.to_string());
     } else {
         panic!("expected first tc_ancestor result in Desc");
     }
 
     while vm_tc.backtrack() {
         if let Some(Value::Atom(desc)) = vm_tc.bindings.get("Desc").cloned() {
-            descendants.push(desc);
+            descendants.push(desc.to_string());
         } else {
             panic!("expected backtracked tc_ancestor result in Desc");
         }
@@ -323,33 +323,33 @@ fn test_generated_predicates() {
 
     let mut vm_tc_check = WamState::new(vec![], std::collections::HashMap::new());
     let ok2 = tc_ancestor(&mut vm_tc_check,
-        Value::Atom("tom".to_string()),
-        Value::Atom("jim".to_string()));
+        Value::Atom("tom".to_string().into()),
+        Value::Atom("jim".to_string().into()));
     assert!(ok2, "tc_ancestor(tom, jim) should succeed");
 
     let mut vm_tc_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok3 = tc_ancestor(&mut vm_tc_fail,
-        Value::Atom("liz".to_string()),
-        Value::Atom("jim".to_string()));
+        Value::Atom("liz".to_string().into()),
+        Value::Atom("jim".to_string().into()));
     assert!(!ok3, "tc_ancestor(liz, jim) should fail");
 
     // Test tc_descendant/2 reverse foreign lowering end-to-end
     let mut vm_desc = WamState::new(vec![], std::collections::HashMap::new());
     let ok4 = tc_descendant(&mut vm_desc,
-        Value::Atom("jim".to_string()),
-        Value::Unbound("Anc".to_string()));
+        Value::Atom("jim".to_string().into()),
+        Value::Unbound("Anc".to_string().into()));
     assert!(ok4, "tc_descendant(jim, Anc) first solution should succeed");
 
     let mut ancestors: Vec<String> = Vec::new();
     if let Some(Value::Atom(anc)) = vm_desc.bindings.get("Anc").cloned() {
-        ancestors.push(anc);
+        ancestors.push(anc.to_string());
     } else {
         panic!("expected first tc_descendant result in Anc");
     }
 
     while vm_desc.backtrack() {
         if let Some(Value::Atom(anc)) = vm_desc.bindings.get("Anc").cloned() {
-            ancestors.push(anc);
+            ancestors.push(anc.to_string());
         } else {
             panic!("expected backtracked tc_descendant result in Anc");
         }
@@ -364,22 +364,22 @@ fn test_generated_predicates() {
 
     let mut vm_desc_check = WamState::new(vec![], std::collections::HashMap::new());
     let ok5 = tc_descendant(&mut vm_desc_check,
-        Value::Atom("jim".to_string()),
-        Value::Atom("tom".to_string()));
+        Value::Atom("jim".to_string().into()),
+        Value::Atom("tom".to_string().into()));
     assert!(ok5, "tc_descendant(jim, tom) should succeed");
 
     let mut vm_desc_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok6 = tc_descendant(&mut vm_desc_fail,
-        Value::Atom("liz".to_string()),
-        Value::Atom("jim".to_string()));
+        Value::Atom("liz".to_string().into()),
+        Value::Atom("jim".to_string().into()));
     assert!(!ok6, "tc_descendant(liz, jim) should fail");
 
     // Test tc_distance/3 foreign lowering end-to-end
     let mut vm_dist = WamState::new(vec![], std::collections::HashMap::new());
     let ok7 = tc_distance(&mut vm_dist,
-        Value::Atom("tom".to_string()),
-        Value::Unbound("Target".to_string()),
-        Value::Unbound("Dist".to_string()));
+        Value::Atom("tom".to_string().into()),
+        Value::Unbound("Target".to_string().into()),
+        Value::Unbound("Dist".to_string().into()));
     assert!(ok7, "tc_distance(tom, Target, Dist) first solution should succeed");
 
     let mut distances: Vec<String> = Vec::new();
@@ -410,25 +410,25 @@ fn test_generated_predicates() {
 
     let mut vm_dist_check = WamState::new(vec![], std::collections::HashMap::new());
     let ok8 = tc_distance(&mut vm_dist_check,
-        Value::Atom("tom".to_string()),
-        Value::Atom("jim".to_string()),
+        Value::Atom("tom".to_string().into()),
+        Value::Atom("jim".to_string().into()),
         Value::Integer(3));
     assert!(ok8, "tc_distance(tom, jim, 3) should succeed");
 
     let mut vm_dist_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok9 = tc_distance(&mut vm_dist_fail,
-        Value::Atom("liz".to_string()),
-        Value::Atom("jim".to_string()),
-        Value::Unbound("D".to_string()));
+        Value::Atom("liz".to_string().into()),
+        Value::Atom("jim".to_string().into()),
+        Value::Unbound("D".to_string().into()));
     assert!(!ok9, "tc_distance(liz, jim, D) should fail");
 
     // Test tc_parent_distance/4 foreign lowering end-to-end
     let mut vm_parent_dist = WamState::new(vec![], std::collections::HashMap::new());
     let ok_pd1 = tc_parent_distance(&mut vm_parent_dist,
-        Value::Atom("tom".to_string()),
-        Value::Unbound("Target2".to_string()),
-        Value::Unbound("Parent2".to_string()),
-        Value::Unbound("Dist2".to_string()));
+        Value::Atom("tom".to_string().into()),
+        Value::Unbound("Target2".to_string().into()),
+        Value::Unbound("Parent2".to_string().into()),
+        Value::Unbound("Dist2".to_string().into()));
     assert!(ok_pd1, "tc_parent_distance(tom, Target, Parent, Dist) first solution should succeed");
 
     let mut parent_distances: Vec<String> = Vec::new();
@@ -463,28 +463,28 @@ fn test_generated_predicates() {
 
     let mut vm_parent_dist_check = WamState::new(vec![], std::collections::HashMap::new());
     let ok_pd2 = tc_parent_distance(&mut vm_parent_dist_check,
-        Value::Atom("tom".to_string()),
-        Value::Atom("jim".to_string()),
-        Value::Atom("pat".to_string()),
+        Value::Atom("tom".to_string().into()),
+        Value::Atom("jim".to_string().into()),
+        Value::Atom("pat".to_string().into()),
         Value::Integer(3));
     assert!(ok_pd2, "tc_parent_distance(tom, jim, pat, 3) should succeed");
 
     let mut vm_parent_dist_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok_pd3 = tc_parent_distance(&mut vm_parent_dist_fail,
-        Value::Atom("liz".to_string()),
-        Value::Atom("jim".to_string()),
-        Value::Unbound("Parent3".to_string()),
-        Value::Unbound("Dist3".to_string()));
+        Value::Atom("liz".to_string().into()),
+        Value::Atom("jim".to_string().into()),
+        Value::Unbound("Parent3".to_string().into()),
+        Value::Unbound("Dist3".to_string().into()));
     assert!(!ok_pd3, "tc_parent_distance(liz, jim, Parent, Dist) should fail");
 
     // Test tc_step_parent_distance/5 foreign lowering end-to-end
     let mut vm_step_parent = WamState::new(vec![], std::collections::HashMap::new());
     let ok_sp1 = tc_step_parent_distance(&mut vm_step_parent,
-        Value::Atom("tom".to_string()),
-        Value::Unbound("Target4".to_string()),
-        Value::Unbound("Step4".to_string()),
-        Value::Unbound("Parent4".to_string()),
-        Value::Unbound("Dist4".to_string()));
+        Value::Atom("tom".to_string().into()),
+        Value::Unbound("Target4".to_string().into()),
+        Value::Unbound("Step4".to_string().into()),
+        Value::Unbound("Parent4".to_string().into()),
+        Value::Unbound("Dist4".to_string().into()));
     assert!(ok_sp1, "tc_step_parent_distance(tom, Target, Step, Parent, Dist) first solution should succeed");
 
     let mut step_parent_distances: Vec<String> = Vec::new();
@@ -521,27 +521,27 @@ fn test_generated_predicates() {
 
     let mut vm_step_parent_check = WamState::new(vec![], std::collections::HashMap::new());
     let ok_sp2 = tc_step_parent_distance(&mut vm_step_parent_check,
-        Value::Atom("tom".to_string()),
-        Value::Atom("jim".to_string()),
-        Value::Atom("bob".to_string()),
-        Value::Atom("pat".to_string()),
+        Value::Atom("tom".to_string().into()),
+        Value::Atom("jim".to_string().into()),
+        Value::Atom("bob".to_string().into()),
+        Value::Atom("pat".to_string().into()),
         Value::Integer(3));
     assert!(ok_sp2, "tc_step_parent_distance(tom, jim, bob, pat, 3) should succeed");
 
     let mut vm_step_parent_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok_sp3 = tc_step_parent_distance(&mut vm_step_parent_fail,
-        Value::Atom("liz".to_string()),
-        Value::Atom("jim".to_string()),
-        Value::Unbound("Step".to_string()),
-        Value::Unbound("Parent".to_string()),
-        Value::Unbound("Dist".to_string()));
+        Value::Atom("liz".to_string().into()),
+        Value::Atom("jim".to_string().into()),
+        Value::Unbound("Step".to_string().into()),
+        Value::Unbound("Parent".to_string().into()),
+        Value::Unbound("Dist".to_string().into()));
     assert!(!ok_sp3, "tc_step_parent_distance(liz, jim, Step, Parent, Dist) should fail");
 
     // Test tri_sum/2 foreign lowering end-to-end
     let mut vm_sum = WamState::new(vec![], std::collections::HashMap::new());
     let ok10 = tri_sum(&mut vm_sum,
         Value::Integer(4),
-        Value::Unbound("Sum".to_string()));
+        Value::Unbound("Sum".to_string().into()));
     assert!(ok10, "tri_sum(4, Sum) should succeed");
     assert_eq!(vm_sum.bindings.get("Sum").cloned(), Some(Value::Integer(10)));
 
@@ -559,14 +559,14 @@ fn test_generated_predicates() {
 
     // Test tail_suffix/2 foreign lowering end-to-end
     let list_abc = Value::list(vec![
-        Value::Atom("a".to_string()),
-        Value::Atom("b".to_string()),
-        Value::Atom("c".to_string()),
+        Value::Atom("a".to_string().into()),
+        Value::Atom("b".to_string().into()),
+        Value::Atom("c".to_string().into()),
     ]);
     let mut vm_suffix = WamState::new(vec![], std::collections::HashMap::new());
     let ok13 = tail_suffix(&mut vm_suffix,
         list_abc.clone(),
-        Value::Unbound("Suffix".to_string()));
+        Value::Unbound("Suffix".to_string().into()));
     assert!(ok13, "tail_suffix([a,b,c], Suffix) first solution should succeed");
 
     let mut suffixes: Vec<String> = Vec::new();
@@ -595,39 +595,39 @@ fn test_generated_predicates() {
     let ok14 = tail_suffix(&mut vm_suffix_check,
         list_abc.clone(),
         Value::list(vec![
-            Value::Atom("b".to_string()),
-            Value::Atom("c".to_string()),
+            Value::Atom("b".to_string().into()),
+            Value::Atom("c".to_string().into()),
         ]));
     assert!(ok14, "tail_suffix([a,b,c], [b,c]) should succeed");
 
     let mut vm_suffix_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok15 = tail_suffix(&mut vm_suffix_fail,
         list_abc,
-        Value::list(vec![Value::Atom("d".to_string())]));
+        Value::list(vec![Value::Atom("d".to_string().into())]));
     assert!(!ok15, "tail_suffix([a,b,c], [d]) should fail");
 
     // Test tail_suffixes/2 deterministic collection foreign lowering end-to-end
     let mut vm_suffixes = WamState::new(vec![], std::collections::HashMap::new());
     let ok16 = tail_suffixes(&mut vm_suffixes,
         Value::list(vec![
-            Value::Atom("a".to_string()),
-            Value::Atom("b".to_string()),
-            Value::Atom("c".to_string()),
+            Value::Atom("a".to_string().into()),
+            Value::Atom("b".to_string().into()),
+            Value::Atom("c".to_string().into()),
         ]),
-        Value::Unbound("Suffixes".to_string()));
+        Value::Unbound("Suffixes".to_string().into()));
     assert!(ok16, "tail_suffixes([a,b,c], Suffixes) should succeed");
     match vm_suffixes.bindings.get("Suffixes").cloned() {
         Some(Value::List(items)) => assert_eq!(items.to_vec(), vec![
             Value::list(vec![
-                Value::Atom("a".to_string()),
-                Value::Atom("b".to_string()),
-                Value::Atom("c".to_string()),
+                Value::Atom("a".to_string().into()),
+                Value::Atom("b".to_string().into()),
+                Value::Atom("c".to_string().into()),
             ]),
             Value::list(vec![
-                Value::Atom("b".to_string()),
-                Value::Atom("c".to_string()),
+                Value::Atom("b".to_string().into()),
+                Value::Atom("c".to_string().into()),
             ]),
-            Value::list(vec![Value::Atom("c".to_string())]),
+            Value::list(vec![Value::Atom("c".to_string().into())]),
             Value::list(vec![]),
         ]),
         other => panic!("expected deterministic suffix collection in Suffixes, got {:?}", other),
@@ -637,15 +637,15 @@ fn test_generated_predicates() {
     // Test weighted_path/3 foreign lowering end-to-end
     let mut vm_weighted = WamState::new(vec![], std::collections::HashMap::new());
     let ok17 = weighted_path(&mut vm_weighted,
-        Value::Atom("s".to_string()),
-        Value::Unbound("TargetW".to_string()),
-        Value::Unbound("CostW".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("TargetW".to_string().into()),
+        Value::Unbound("CostW".to_string().into()));
     assert!(ok17, "weighted_path(s, Target, Cost) first solution should succeed");
 
     let mut weighted_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(target)), Some(Value::Float(cost))) =
         (vm_weighted.bindings.get("TargetW").cloned(), vm_weighted.bindings.get("CostW").cloned()) {
-        weighted_results.push((target, cost));
+        weighted_results.push((target.to_string(), cost));
     } else {
         panic!("expected first weighted_path result in TargetW/CostW");
     }
@@ -653,7 +653,7 @@ fn test_generated_predicates() {
     while vm_weighted.backtrack() {
         if let (Some(Value::Atom(target)), Some(Value::Float(cost))) =
             (vm_weighted.bindings.get("TargetW").cloned(), vm_weighted.bindings.get("CostW").cloned()) {
-            weighted_results.push((target, cost));
+            weighted_results.push((target.to_string(), cost));
         } else {
             panic!("expected backtracked weighted_path result in TargetW/CostW");
         }
@@ -672,9 +672,9 @@ fn test_generated_predicates() {
 
     let mut vm_weighted_check = WamState::new(vec![], std::collections::HashMap::new());
     let ok18 = weighted_path(&mut vm_weighted_check,
-        Value::Atom("s".to_string()),
-        Value::Atom("d".to_string()),
-        Value::Unbound("CostD".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Atom("d".to_string().into()),
+        Value::Unbound("CostD".to_string().into()));
     assert!(ok18, "weighted_path(s, d, Cost) should succeed");
     match vm_weighted_check.bindings.get("CostD").cloned() {
         Some(Value::Float(cost)) => assert_close(cost, 7.0),
@@ -683,31 +683,31 @@ fn test_generated_predicates() {
 
     let mut vm_weighted_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok19 = weighted_path(&mut vm_weighted_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("c".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("c".to_string().into()),
         Value::Float(4.0));
     assert!(ok19, "weighted_path(s, c, 4.0) should succeed");
 
     let mut vm_weighted_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok20 = weighted_path(&mut vm_weighted_fail,
-        Value::Atom("d".to_string()),
-        Value::Atom("s".to_string()),
-        Value::Unbound("CostFail".to_string()));
+        Value::Atom("d".to_string().into()),
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("CostFail".to_string().into()));
     assert!(!ok20, "weighted_path(d, s, Cost) should fail");
 
     // Test astar_weighted_path/4 foreign lowering end-to-end
     let mut vm_astar = WamState::new(vec![], std::collections::HashMap::new());
     let ok_astar1 = astar_weighted_path(&mut vm_astar,
-        Value::Atom("s".to_string()),
-        Value::Unbound("ATarget".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("ATarget".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("ACost".to_string()));
+        Value::Unbound("ACost".to_string().into()));
     assert!(ok_astar1, "astar_weighted_path(s, Target, 5, Cost) first solution should succeed");
 
     let mut astar_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(target)), Some(Value::Float(cost))) =
         (vm_astar.bindings.get("ATarget").cloned(), vm_astar.bindings.get("ACost").cloned()) {
-        astar_results.push((target, cost));
+        astar_results.push((target.to_string(), cost));
     } else {
         panic!("expected first astar_weighted_path result in ATarget/ACost");
     }
@@ -715,7 +715,7 @@ fn test_generated_predicates() {
     while vm_astar.backtrack() {
         if let (Some(Value::Atom(target)), Some(Value::Float(cost))) =
             (vm_astar.bindings.get("ATarget").cloned(), vm_astar.bindings.get("ACost").cloned()) {
-            astar_results.push((target, cost));
+            astar_results.push((target.to_string(), cost));
         } else {
             panic!("expected backtracked astar_weighted_path result in ATarget/ACost");
         }
@@ -734,10 +734,10 @@ fn test_generated_predicates() {
 
     let mut vm_astar_check = WamState::new(vec![], std::collections::HashMap::new());
     let ok_astar2 = astar_weighted_path(&mut vm_astar_check,
-        Value::Atom("s".to_string()),
-        Value::Atom("d".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("d".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("ACostD".to_string()));
+        Value::Unbound("ACostD".to_string().into()));
     assert!(ok_astar2, "astar_weighted_path(s, d, 5, Cost) should succeed");
     match vm_astar_check.bindings.get("ACostD").cloned() {
         Some(Value::Float(cost)) => assert_close(cost, 7.0),
@@ -746,26 +746,26 @@ fn test_generated_predicates() {
 
     let mut vm_astar_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok_astar3 = astar_weighted_path(&mut vm_astar_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("c".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("c".to_string().into()),
         Value::Integer(5),
         Value::Float(4.0));
     assert!(ok_astar3, "astar_weighted_path(s, c, 5, 4.0) should succeed");
 
     let mut vm_astar_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok_astar4 = astar_weighted_path(&mut vm_astar_fail,
-        Value::Atom("d".to_string()),
-        Value::Atom("s".to_string()),
+        Value::Atom("d".to_string().into()),
+        Value::Atom("s".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("ACostFail".to_string()));
+        Value::Unbound("ACostFail".to_string().into()));
     assert!(!ok_astar4, "astar_weighted_path(d, s, 5, Cost) should fail");
 
     // Test min_semantic_dist/3 aggregate wrapper over weighted_path/3
     let mut vm_min = WamState::new(vec![], std::collections::HashMap::new());
     let ok21 = min_semantic_dist(&mut vm_min,
-        Value::Atom("s".to_string()),
-        Value::Atom("d".to_string()),
-        Value::Unbound("MinCost".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Atom("d".to_string().into()),
+        Value::Unbound("MinCost".to_string().into()));
     assert!(ok21, "min_semantic_dist(s, d, MinCost) should succeed");
     match vm_min.bindings.get("MinCost").cloned() {
         Some(Value::Float(cost)) => assert_close(cost, 7.0),
@@ -774,9 +774,9 @@ fn test_generated_predicates() {
 
     let mut vm_min_any = WamState::new(vec![], std::collections::HashMap::new());
     let ok22 = min_semantic_dist(&mut vm_min_any,
-        Value::Atom("s".to_string()),
-        Value::Unbound("AnyTarget".to_string()),
-        Value::Unbound("GlobalMin".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("AnyTarget".to_string().into()),
+        Value::Unbound("GlobalMin".to_string().into()));
     assert!(ok22, "min_semantic_dist(s, Target, GlobalMin) should succeed");
     assert!(vm_min_any.bindings.get("AnyTarget").is_none(), "aggregate wrapper should not bind existential Target");
     match vm_min_any.bindings.get("GlobalMin").cloned() {
@@ -786,25 +786,25 @@ fn test_generated_predicates() {
 
     let mut vm_min_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok23 = min_semantic_dist(&mut vm_min_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("c".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("c".to_string().into()),
         Value::Float(4.0));
     assert!(ok23, "min_semantic_dist(s, c, 4.0) should succeed");
 
     let mut vm_min_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok24 = min_semantic_dist(&mut vm_min_fail,
-        Value::Atom("d".to_string()),
-        Value::Atom("s".to_string()),
-        Value::Unbound("NoPath".to_string()));
+        Value::Atom("d".to_string().into()),
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("NoPath".to_string().into()));
     assert!(!ok24, "min_semantic_dist(d, s, NoPath) should fail");
 
     // Test min_semantic_dist_astar/4 aggregate wrapper over astar_weighted_path/4
     let mut vm_astar_min = WamState::new(vec![], std::collections::HashMap::new());
     let ok25 = min_semantic_dist_astar(&mut vm_astar_min,
-        Value::Atom("s".to_string()),
-        Value::Atom("d".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("d".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("AStarMinCost".to_string()));
+        Value::Unbound("AStarMinCost".to_string().into()));
     assert!(ok25, "min_semantic_dist_astar(s, d, 5, MinCost) should succeed");
     match vm_astar_min.bindings.get("AStarMinCost").cloned() {
         Some(Value::Float(cost)) => assert_close(cost, 7.0),
@@ -813,10 +813,10 @@ fn test_generated_predicates() {
 
     let mut vm_astar_min_any = WamState::new(vec![], std::collections::HashMap::new());
     let ok26 = min_semantic_dist_astar(&mut vm_astar_min_any,
-        Value::Atom("s".to_string()),
-        Value::Unbound("AStarAnyTarget".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("AStarAnyTarget".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("AStarGlobalMin".to_string()));
+        Value::Unbound("AStarGlobalMin".to_string().into()));
     assert!(ok26, "min_semantic_dist_astar(s, Target, 5, GlobalMin) should succeed");
     assert!(vm_astar_min_any.bindings.get("AStarAnyTarget").is_none(), "A* aggregate wrapper should not bind existential Target");
     match vm_astar_min_any.bindings.get("AStarGlobalMin").cloned() {
@@ -826,38 +826,38 @@ fn test_generated_predicates() {
 
     let mut vm_astar_min_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok27 = min_semantic_dist_astar(&mut vm_astar_min_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("c".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("c".to_string().into()),
         Value::Integer(5),
         Value::Float(4.0));
     assert!(ok27, "min_semantic_dist_astar(s, c, 5, 4.0) should succeed");
 
     let mut vm_astar_min_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok28 = min_semantic_dist_astar(&mut vm_astar_min_fail,
-        Value::Atom("d".to_string()),
-        Value::Atom("s".to_string()),
+        Value::Atom("d".to_string().into()),
+        Value::Atom("s".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("AStarNoPath".to_string()));
+        Value::Unbound("AStarNoPath".to_string().into()));
     assert!(!ok28, "min_semantic_dist_astar(d, s, 5, NoPath) should fail");
 
     // Test grouped_min_semantic_dist/3 streaming grouped minima over weighted_path/3
     let mut vm_grouped = WamState::new(vec![], std::collections::HashMap::new());
     let ok29 = grouped_min_semantic_dist(&mut vm_grouped,
-        Value::Atom("s".to_string()),
-        Value::Unbound("GroupedTarget".to_string()),
-        Value::Unbound("GroupedMin".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("GroupedTarget".to_string().into()),
+        Value::Unbound("GroupedMin".to_string().into()));
     assert!(ok29, "grouped_min_semantic_dist(s, Target, Min) first grouped result should succeed");
     let mut grouped_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(target)), Some(Value::Float(cost))) =
         (vm_grouped.bindings.get("GroupedTarget").cloned(), vm_grouped.bindings.get("GroupedMin").cloned()) {
-        grouped_results.push((target, cost));
+        grouped_results.push((target.to_string(), cost));
     } else {
         panic!("expected first grouped_min_semantic_dist result");
     }
     while vm_grouped.backtrack() {
         if let (Some(Value::Atom(target)), Some(Value::Float(cost))) =
             (vm_grouped.bindings.get("GroupedTarget").cloned(), vm_grouped.bindings.get("GroupedMin").cloned()) {
-            grouped_results.push((target, cost));
+            grouped_results.push((target.to_string(), cost));
         } else {
             panic!("expected grouped_min_semantic_dist backtrack result");
         }
@@ -872,9 +872,9 @@ fn test_generated_predicates() {
 
     let mut vm_grouped_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok30 = grouped_min_semantic_dist(&mut vm_grouped_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("c".to_string()),
-        Value::Unbound("GroupedC".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Atom("c".to_string().into()),
+        Value::Unbound("GroupedC".to_string().into()));
     assert!(ok30, "grouped_min_semantic_dist(s, c, Min) should succeed");
     match vm_grouped_exact.bindings.get("GroupedC").cloned() {
         Some(Value::Float(cost)) => assert_close(cost, 4.0),
@@ -883,30 +883,30 @@ fn test_generated_predicates() {
 
     let mut vm_grouped_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok31 = grouped_min_semantic_dist(&mut vm_grouped_fail,
-        Value::Atom("d".to_string()),
-        Value::Unbound("GroupedNoTarget".to_string()),
-        Value::Unbound("GroupedNoMin".to_string()));
+        Value::Atom("d".to_string().into()),
+        Value::Unbound("GroupedNoTarget".to_string().into()),
+        Value::Unbound("GroupedNoMin".to_string().into()));
     assert!(!ok31, "grouped_min_semantic_dist(d, Target, Min) should fail");
 
     // Test grouped_min_semantic_dist_astar/4 streaming grouped minima over astar_weighted_path/4
     let mut vm_grouped_astar = WamState::new(vec![], std::collections::HashMap::new());
     let ok32 = grouped_min_semantic_dist_astar(&mut vm_grouped_astar,
-        Value::Atom("s".to_string()),
-        Value::Unbound("GroupedAStarTarget".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("GroupedAStarTarget".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("GroupedAStarMin".to_string()));
+        Value::Unbound("GroupedAStarMin".to_string().into()));
     assert!(ok32, "grouped_min_semantic_dist_astar(s, Target, 5, Min) first grouped result should succeed");
     let mut grouped_astar_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(target)), Some(Value::Float(cost))) =
         (vm_grouped_astar.bindings.get("GroupedAStarTarget").cloned(), vm_grouped_astar.bindings.get("GroupedAStarMin").cloned()) {
-        grouped_astar_results.push((target, cost));
+        grouped_astar_results.push((target.to_string(), cost));
     } else {
         panic!("expected first grouped_min_semantic_dist_astar result");
     }
     while vm_grouped_astar.backtrack() {
         if let (Some(Value::Atom(target)), Some(Value::Float(cost))) =
             (vm_grouped_astar.bindings.get("GroupedAStarTarget").cloned(), vm_grouped_astar.bindings.get("GroupedAStarMin").cloned()) {
-            grouped_astar_results.push((target, cost));
+            grouped_astar_results.push((target.to_string(), cost));
         } else {
             panic!("expected grouped_min_semantic_dist_astar backtrack result");
         }
@@ -921,10 +921,10 @@ fn test_generated_predicates() {
 
     let mut vm_grouped_astar_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok33 = grouped_min_semantic_dist_astar(&mut vm_grouped_astar_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("d".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("d".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("GroupedAStarD".to_string()));
+        Value::Unbound("GroupedAStarD".to_string().into()));
     assert!(ok33, "grouped_min_semantic_dist_astar(s, d, 5, Min) should succeed");
     match vm_grouped_astar_exact.bindings.get("GroupedAStarD").cloned() {
         Some(Value::Float(cost)) => assert_close(cost, 7.0),
@@ -933,18 +933,18 @@ fn test_generated_predicates() {
 
     let mut vm_grouped_astar_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok34 = grouped_min_semantic_dist_astar(&mut vm_grouped_astar_fail,
-        Value::Atom("d".to_string()),
-        Value::Unbound("GroupedAStarNoTarget".to_string()),
+        Value::Atom("d".to_string().into()),
+        Value::Unbound("GroupedAStarNoTarget".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("GroupedAStarNoMin".to_string()));
+        Value::Unbound("GroupedAStarNoMin".to_string().into()));
     assert!(!ok34, "grouped_min_semantic_dist_astar(d, Target, 5, Min) should fail");
 
     // Test filtered_adjusted_min_semantic_dist/3 mixed-goal wrapper
     let mut vm_filtered = WamState::new(vec![], std::collections::HashMap::new());
     let ok35 = filtered_adjusted_min_semantic_dist(&mut vm_filtered,
-        Value::Atom("s".to_string()),
-        Value::Atom("d".to_string()),
-        Value::Unbound("FilteredD".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Atom("d".to_string().into()),
+        Value::Unbound("FilteredD".to_string().into()));
     assert!(ok35, "filtered_adjusted_min_semantic_dist(s, d, Min) should succeed");
     match vm_filtered.bindings.get("FilteredD").cloned() {
         Some(Value::Float(cost)) => assert_close(cost, 8.0),
@@ -953,9 +953,9 @@ fn test_generated_predicates() {
 
     let mut vm_filtered_any = WamState::new(vec![], std::collections::HashMap::new());
     let ok36 = filtered_adjusted_min_semantic_dist(&mut vm_filtered_any,
-        Value::Atom("s".to_string()),
-        Value::Unbound("FilteredAnyTarget".to_string()),
-        Value::Unbound("FilteredGlobalMin".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("FilteredAnyTarget".to_string().into()),
+        Value::Unbound("FilteredGlobalMin".to_string().into()));
     assert!(ok36, "filtered_adjusted_min_semantic_dist(s, Target, Min) should succeed");
     assert!(vm_filtered_any.bindings.get("FilteredAnyTarget").is_none(), "filtered aggregate wrapper should not bind existential Target");
     match vm_filtered_any.bindings.get("FilteredGlobalMin").cloned() {
@@ -965,9 +965,9 @@ fn test_generated_predicates() {
 
     let mut vm_filtered_reverse_any = WamState::new(vec![], std::collections::HashMap::new());
     let ok36b = filtered_adjusted_min_semantic_dist(&mut vm_filtered_reverse_any,
-        Value::Unbound("FilteredAnyStart".to_string()),
-        Value::Atom("d".to_string()),
-        Value::Unbound("FilteredReverseGlobalMin".to_string()));
+        Value::Unbound("FilteredAnyStart".to_string().into()),
+        Value::Atom("d".to_string().into()),
+        Value::Unbound("FilteredReverseGlobalMin".to_string().into()));
     assert!(ok36b, "filtered_adjusted_min_semantic_dist(Start, d, Min) should succeed");
     assert!(vm_filtered_reverse_any.bindings.get("FilteredAnyStart").is_none(), "filtered aggregate wrapper should not bind existential Start");
     match vm_filtered_reverse_any.bindings.get("FilteredReverseGlobalMin").cloned() {
@@ -977,25 +977,25 @@ fn test_generated_predicates() {
 
     let mut vm_filtered_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok37 = filtered_adjusted_min_semantic_dist(&mut vm_filtered_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("c".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("c".to_string().into()),
         Value::Float(5.0));
     assert!(ok37, "filtered_adjusted_min_semantic_dist(s, c, 5.0) should succeed");
 
     let mut vm_filtered_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok38 = filtered_adjusted_min_semantic_dist(&mut vm_filtered_fail,
-        Value::Atom("s".to_string()),
-        Value::Atom("a".to_string()),
-        Value::Unbound("FilteredNoPath".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Atom("a".to_string().into()),
+        Value::Unbound("FilteredNoPath".to_string().into()));
     assert!(!ok38, "filtered_adjusted_min_semantic_dist(s, a, Min) should fail");
 
     // Test filtered_adjusted_min_semantic_dist_astar/4 mixed-goal wrapper
     let mut vm_filtered_astar = WamState::new(vec![], std::collections::HashMap::new());
     let ok39 = filtered_adjusted_min_semantic_dist_astar(&mut vm_filtered_astar,
-        Value::Atom("s".to_string()),
-        Value::Atom("d".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("d".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("FilteredAStarD".to_string()));
+        Value::Unbound("FilteredAStarD".to_string().into()));
     assert!(ok39, "filtered_adjusted_min_semantic_dist_astar(s, d, 5, Min) should succeed");
     match vm_filtered_astar.bindings.get("FilteredAStarD").cloned() {
         Some(Value::Float(cost)) => assert_close(cost, 8.0),
@@ -1004,10 +1004,10 @@ fn test_generated_predicates() {
 
     let mut vm_filtered_astar_any = WamState::new(vec![], std::collections::HashMap::new());
     let ok40 = filtered_adjusted_min_semantic_dist_astar(&mut vm_filtered_astar_any,
-        Value::Atom("s".to_string()),
-        Value::Unbound("FilteredAStarAnyTarget".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("FilteredAStarAnyTarget".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("FilteredAStarGlobalMin".to_string()));
+        Value::Unbound("FilteredAStarGlobalMin".to_string().into()));
     assert!(ok40, "filtered_adjusted_min_semantic_dist_astar(s, Target, 5, Min) should succeed");
     assert!(vm_filtered_astar_any.bindings.get("FilteredAStarAnyTarget").is_none(), "filtered A* aggregate wrapper should not bind existential Target");
     match vm_filtered_astar_any.bindings.get("FilteredAStarGlobalMin").cloned() {
@@ -1017,10 +1017,10 @@ fn test_generated_predicates() {
 
     let mut vm_filtered_astar_reverse_any = WamState::new(vec![], std::collections::HashMap::new());
     let ok40b = filtered_adjusted_min_semantic_dist_astar(&mut vm_filtered_astar_reverse_any,
-        Value::Unbound("FilteredAStarAnyStart".to_string()),
-        Value::Atom("d".to_string()),
+        Value::Unbound("FilteredAStarAnyStart".to_string().into()),
+        Value::Atom("d".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("FilteredAStarReverseGlobalMin".to_string()));
+        Value::Unbound("FilteredAStarReverseGlobalMin".to_string().into()));
     assert!(ok40b, "filtered_adjusted_min_semantic_dist_astar(Start, d, 5, Min) should succeed");
     assert!(vm_filtered_astar_reverse_any.bindings.get("FilteredAStarAnyStart").is_none(), "filtered A* aggregate wrapper should not bind existential Start");
     match vm_filtered_astar_reverse_any.bindings.get("FilteredAStarReverseGlobalMin").cloned() {
@@ -1030,38 +1030,38 @@ fn test_generated_predicates() {
 
     let mut vm_filtered_astar_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok41 = filtered_adjusted_min_semantic_dist_astar(&mut vm_filtered_astar_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("c".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("c".to_string().into()),
         Value::Integer(5),
         Value::Float(5.0));
     assert!(ok41, "filtered_adjusted_min_semantic_dist_astar(s, c, 5, 5.0) should succeed");
 
     let mut vm_filtered_astar_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok42 = filtered_adjusted_min_semantic_dist_astar(&mut vm_filtered_astar_fail,
-        Value::Atom("s".to_string()),
-        Value::Atom("a".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("a".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("FilteredAStarNoPath".to_string()));
+        Value::Unbound("FilteredAStarNoPath".to_string().into()));
     assert!(!ok42, "filtered_adjusted_min_semantic_dist_astar(s, a, 5, Min) should fail");
 
     // Test filtered_adjusted_weighted_path/3 mixed-goal non-aggregate wrapper
     let mut vm_weighted_stream = WamState::new(vec![], std::collections::HashMap::new());
     let ok43 = filtered_adjusted_weighted_path(&mut vm_weighted_stream,
-        Value::Atom("s".to_string()),
-        Value::Unbound("WeightedStreamTarget".to_string()),
-        Value::Unbound("WeightedStreamAdjusted".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("WeightedStreamTarget".to_string().into()),
+        Value::Unbound("WeightedStreamAdjusted".to_string().into()));
     assert!(ok43, "filtered_adjusted_weighted_path(s, Target, Adjusted) first solution should succeed");
     let mut weighted_stream_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(target)), Some(Value::Float(cost))) =
         (vm_weighted_stream.bindings.get("WeightedStreamTarget").cloned(), vm_weighted_stream.bindings.get("WeightedStreamAdjusted").cloned()) {
-        weighted_stream_results.push((target, cost));
+        weighted_stream_results.push((target.to_string(), cost));
     } else {
         panic!("expected first filtered_adjusted_weighted_path result");
     }
     while vm_weighted_stream.backtrack() {
         if let (Some(Value::Atom(target)), Some(Value::Float(cost))) =
             (vm_weighted_stream.bindings.get("WeightedStreamTarget").cloned(), vm_weighted_stream.bindings.get("WeightedStreamAdjusted").cloned()) {
-            weighted_stream_results.push((target, cost));
+            weighted_stream_results.push((target.to_string(), cost));
         } else {
             panic!("expected filtered_adjusted_weighted_path backtrack result");
         }
@@ -1075,16 +1075,16 @@ fn test_generated_predicates() {
 
     let mut vm_weighted_stream_any_start = WamState::new(vec![], std::collections::HashMap::new());
     let ok43b = filtered_adjusted_weighted_path(&mut vm_weighted_stream_any_start,
-        Value::Unbound("WeightedStreamStart".to_string()),
-        Value::Unbound("WeightedStreamAnyTarget".to_string()),
-        Value::Unbound("WeightedStreamAnyAdjusted".to_string()));
+        Value::Unbound("WeightedStreamStart".to_string().into()),
+        Value::Unbound("WeightedStreamAnyTarget".to_string().into()),
+        Value::Unbound("WeightedStreamAnyAdjusted".to_string().into()));
     assert!(ok43b, "filtered_adjusted_weighted_path(Start, Target, Adjusted) first solution should succeed");
     let mut weighted_stream_any_start_results: Vec<(String, String, f64)> = Vec::new();
     if let (Some(Value::Atom(start)), Some(Value::Atom(target)), Some(Value::Float(cost))) =
         (vm_weighted_stream_any_start.bindings.get("WeightedStreamStart").cloned(),
          vm_weighted_stream_any_start.bindings.get("WeightedStreamAnyTarget").cloned(),
          vm_weighted_stream_any_start.bindings.get("WeightedStreamAnyAdjusted").cloned()) {
-        weighted_stream_any_start_results.push((start, target, cost));
+        weighted_stream_any_start_results.push((start.to_string(), target.to_string(), cost));
     } else {
         panic!("expected first filtered_adjusted_weighted_path(Start, Target, Adjusted) result");
     }
@@ -1093,7 +1093,7 @@ fn test_generated_predicates() {
             (vm_weighted_stream_any_start.bindings.get("WeightedStreamStart").cloned(),
              vm_weighted_stream_any_start.bindings.get("WeightedStreamAnyTarget").cloned(),
              vm_weighted_stream_any_start.bindings.get("WeightedStreamAnyAdjusted").cloned()) {
-            weighted_stream_any_start_results.push((start, target, cost));
+            weighted_stream_any_start_results.push((start.to_string(), target.to_string(), cost));
         } else {
             panic!("expected filtered_adjusted_weighted_path(Start, Target, Adjusted) backtrack result");
         }
@@ -1111,37 +1111,37 @@ fn test_generated_predicates() {
 
     let mut vm_weighted_stream_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok44 = filtered_adjusted_weighted_path(&mut vm_weighted_stream_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("d".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("d".to_string().into()),
         Value::Float(8.0));
     assert!(ok44, "filtered_adjusted_weighted_path(s, d, 8.0) should succeed");
 
     let mut vm_weighted_stream_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok45 = filtered_adjusted_weighted_path(&mut vm_weighted_stream_fail,
-        Value::Atom("s".to_string()),
-        Value::Atom("a".to_string()),
-        Value::Unbound("WeightedStreamNoPath".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Atom("a".to_string().into()),
+        Value::Unbound("WeightedStreamNoPath".to_string().into()));
     assert!(!ok45, "filtered_adjusted_weighted_path(s, a, Adjusted) should fail");
 
     // Test filtered_adjusted_astar_weighted_path/4 mixed-goal non-aggregate wrapper
     let mut vm_astar_stream = WamState::new(vec![], std::collections::HashMap::new());
     let ok46 = filtered_adjusted_astar_weighted_path(&mut vm_astar_stream,
-        Value::Atom("s".to_string()),
-        Value::Unbound("AStarStreamTarget".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("AStarStreamTarget".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("AStarStreamAdjusted".to_string()));
+        Value::Unbound("AStarStreamAdjusted".to_string().into()));
     assert!(ok46, "filtered_adjusted_astar_weighted_path(s, Target, 5, Adjusted) first solution should succeed");
     let mut astar_stream_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(target)), Some(Value::Float(cost))) =
         (vm_astar_stream.bindings.get("AStarStreamTarget").cloned(), vm_astar_stream.bindings.get("AStarStreamAdjusted").cloned()) {
-        astar_stream_results.push((target, cost));
+        astar_stream_results.push((target.to_string(), cost));
     } else {
         panic!("expected first filtered_adjusted_astar_weighted_path result");
     }
     while vm_astar_stream.backtrack() {
         if let (Some(Value::Atom(target)), Some(Value::Float(cost))) =
             (vm_astar_stream.bindings.get("AStarStreamTarget").cloned(), vm_astar_stream.bindings.get("AStarStreamAdjusted").cloned()) {
-            astar_stream_results.push((target, cost));
+            astar_stream_results.push((target.to_string(), cost));
         } else {
             panic!("expected filtered_adjusted_astar_weighted_path backtrack result");
         }
@@ -1155,17 +1155,17 @@ fn test_generated_predicates() {
 
     let mut vm_astar_stream_any_start = WamState::new(vec![], std::collections::HashMap::new());
     let ok46b = filtered_adjusted_astar_weighted_path(&mut vm_astar_stream_any_start,
-        Value::Unbound("AStarStreamStart".to_string()),
-        Value::Unbound("AStarStreamAnyTarget".to_string()),
+        Value::Unbound("AStarStreamStart".to_string().into()),
+        Value::Unbound("AStarStreamAnyTarget".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("AStarStreamAnyAdjusted".to_string()));
+        Value::Unbound("AStarStreamAnyAdjusted".to_string().into()));
     assert!(ok46b, "filtered_adjusted_astar_weighted_path(Start, Target, 5, Adjusted) first solution should succeed");
     let mut astar_stream_any_start_results: Vec<(String, String, f64)> = Vec::new();
     if let (Some(Value::Atom(start)), Some(Value::Atom(target)), Some(Value::Float(cost))) =
         (vm_astar_stream_any_start.bindings.get("AStarStreamStart").cloned(),
          vm_astar_stream_any_start.bindings.get("AStarStreamAnyTarget").cloned(),
          vm_astar_stream_any_start.bindings.get("AStarStreamAnyAdjusted").cloned()) {
-        astar_stream_any_start_results.push((start, target, cost));
+        astar_stream_any_start_results.push((start.to_string(), target.to_string(), cost));
     } else {
         panic!("expected first filtered_adjusted_astar_weighted_path(Start, Target, 5, Adjusted) result");
     }
@@ -1174,7 +1174,7 @@ fn test_generated_predicates() {
             (vm_astar_stream_any_start.bindings.get("AStarStreamStart").cloned(),
              vm_astar_stream_any_start.bindings.get("AStarStreamAnyTarget").cloned(),
              vm_astar_stream_any_start.bindings.get("AStarStreamAnyAdjusted").cloned()) {
-            astar_stream_any_start_results.push((start, target, cost));
+            astar_stream_any_start_results.push((start.to_string(), target.to_string(), cost));
         } else {
             panic!("expected filtered_adjusted_astar_weighted_path(Start, Target, 5, Adjusted) backtrack result");
         }
@@ -1184,38 +1184,38 @@ fn test_generated_predicates() {
 
     let mut vm_astar_stream_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok47 = filtered_adjusted_astar_weighted_path(&mut vm_astar_stream_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("d".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("d".to_string().into()),
         Value::Integer(5),
         Value::Float(8.0));
     assert!(ok47, "filtered_adjusted_astar_weighted_path(s, d, 5, 8.0) should succeed");
 
     let mut vm_astar_stream_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok48 = filtered_adjusted_astar_weighted_path(&mut vm_astar_stream_fail,
-        Value::Atom("s".to_string()),
-        Value::Atom("a".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("a".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("AStarStreamNoPath".to_string()));
+        Value::Unbound("AStarStreamNoPath".to_string().into()));
     assert!(!ok48, "filtered_adjusted_astar_weighted_path(s, a, 5, Adjusted) should fail");
 
     // Test labeled_adjusted_weighted_path/3 relational join wrapper
     let mut vm_labeled_weighted = WamState::new(vec![], std::collections::HashMap::new());
     let ok49 = labeled_adjusted_weighted_path(&mut vm_labeled_weighted,
-        Value::Atom("s".to_string()),
-        Value::Unbound("WeightedLabel".to_string()),
-        Value::Unbound("WeightedAdjusted".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("WeightedLabel".to_string().into()),
+        Value::Unbound("WeightedAdjusted".to_string().into()));
     assert!(ok49, "labeled_adjusted_weighted_path(s, Label, Adjusted) first solution should succeed");
     let mut labeled_weighted_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(label)), Some(Value::Float(cost))) =
         (vm_labeled_weighted.bindings.get("WeightedLabel").cloned(), vm_labeled_weighted.bindings.get("WeightedAdjusted").cloned()) {
-        labeled_weighted_results.push((label, cost));
+        labeled_weighted_results.push((label.to_string(), cost));
     } else {
         panic!("expected first labeled_adjusted_weighted_path result");
     }
     while vm_labeled_weighted.backtrack() {
         if let (Some(Value::Atom(label)), Some(Value::Float(cost))) =
             (vm_labeled_weighted.bindings.get("WeightedLabel").cloned(), vm_labeled_weighted.bindings.get("WeightedAdjusted").cloned()) {
-            labeled_weighted_results.push((label, cost));
+            labeled_weighted_results.push((label.to_string(), cost));
         } else {
             panic!("expected labeled_adjusted_weighted_path backtrack result");
         }
@@ -1230,37 +1230,37 @@ fn test_generated_predicates() {
 
     let mut vm_labeled_weighted_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok50 = labeled_adjusted_weighted_path(&mut vm_labeled_weighted_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("goal_d2".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("goal_d2".to_string().into()),
         Value::Float(8.0));
     assert!(ok50, "labeled_adjusted_weighted_path(s, goal_d2, 8.0) should succeed");
 
     let mut vm_labeled_weighted_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok51 = labeled_adjusted_weighted_path(&mut vm_labeled_weighted_fail,
-        Value::Atom("s".to_string()),
-        Value::Atom("missing".to_string()),
-        Value::Unbound("WeightedMissing".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Atom("missing".to_string().into()),
+        Value::Unbound("WeightedMissing".to_string().into()));
     assert!(!ok51, "labeled_adjusted_weighted_path(s, missing, Adjusted) should fail");
 
     // Test labeled_adjusted_astar_weighted_path/4 relational join wrapper
     let mut vm_labeled_astar = WamState::new(vec![], std::collections::HashMap::new());
     let ok52 = labeled_adjusted_astar_weighted_path(&mut vm_labeled_astar,
-        Value::Atom("s".to_string()),
-        Value::Unbound("AStarLabel".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("AStarLabel".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("AStarAdjusted".to_string()));
+        Value::Unbound("AStarAdjusted".to_string().into()));
     assert!(ok52, "labeled_adjusted_astar_weighted_path(s, Label, 5, Adjusted) first solution should succeed");
     let mut labeled_astar_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(label)), Some(Value::Float(cost))) =
         (vm_labeled_astar.bindings.get("AStarLabel").cloned(), vm_labeled_astar.bindings.get("AStarAdjusted").cloned()) {
-        labeled_astar_results.push((label, cost));
+        labeled_astar_results.push((label.to_string(), cost));
     } else {
         panic!("expected first labeled_adjusted_astar_weighted_path result");
     }
     while vm_labeled_astar.backtrack() {
         if let (Some(Value::Atom(label)), Some(Value::Float(cost))) =
             (vm_labeled_astar.bindings.get("AStarLabel").cloned(), vm_labeled_astar.bindings.get("AStarAdjusted").cloned()) {
-            labeled_astar_results.push((label, cost));
+            labeled_astar_results.push((label.to_string(), cost));
         } else {
             panic!("expected labeled_adjusted_astar_weighted_path backtrack result");
         }
@@ -1275,38 +1275,38 @@ fn test_generated_predicates() {
 
     let mut vm_labeled_astar_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok53 = labeled_adjusted_astar_weighted_path(&mut vm_labeled_astar_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("goal_d1".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("goal_d1".to_string().into()),
         Value::Integer(5),
         Value::Float(8.0));
     assert!(ok53, "labeled_adjusted_astar_weighted_path(s, goal_d1, 5, 8.0) should succeed");
 
     let mut vm_labeled_astar_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok54 = labeled_adjusted_astar_weighted_path(&mut vm_labeled_astar_fail,
-        Value::Atom("s".to_string()),
-        Value::Atom("missing".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("missing".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("AStarMissing".to_string()));
+        Value::Unbound("AStarMissing".to_string().into()));
     assert!(!ok54, "labeled_adjusted_astar_weighted_path(s, missing, 5, Adjusted) should fail");
 
     // Test bucketed_adjusted_weighted_path/3 multi-stage relational wrapper
     let mut vm_bucketed_weighted = WamState::new(vec![], std::collections::HashMap::new());
     let ok55 = bucketed_adjusted_weighted_path(&mut vm_bucketed_weighted,
-        Value::Atom("s".to_string()),
-        Value::Unbound("WeightedBucket".to_string()),
-        Value::Unbound("WeightedBucketAdjusted".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("WeightedBucket".to_string().into()),
+        Value::Unbound("WeightedBucketAdjusted".to_string().into()));
     assert!(ok55, "bucketed_adjusted_weighted_path(s, Bucket, Adjusted) first solution should succeed");
     let mut bucketed_weighted_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
         (vm_bucketed_weighted.bindings.get("WeightedBucket").cloned(), vm_bucketed_weighted.bindings.get("WeightedBucketAdjusted").cloned()) {
-        bucketed_weighted_results.push((bucket, cost));
+        bucketed_weighted_results.push((bucket.to_string(), cost));
     } else {
         panic!("expected first bucketed_adjusted_weighted_path result");
     }
     while vm_bucketed_weighted.backtrack() {
         if let (Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
             (vm_bucketed_weighted.bindings.get("WeightedBucket").cloned(), vm_bucketed_weighted.bindings.get("WeightedBucketAdjusted").cloned()) {
-            bucketed_weighted_results.push((bucket, cost));
+            bucketed_weighted_results.push((bucket.to_string(), cost));
         } else {
             panic!("expected bucketed_adjusted_weighted_path backtrack result");
         }
@@ -1321,16 +1321,16 @@ fn test_generated_predicates() {
 
     let mut vm_bucketed_weighted_any_start = WamState::new(vec![], std::collections::HashMap::new());
     let ok55b = bucketed_adjusted_weighted_path(&mut vm_bucketed_weighted_any_start,
-        Value::Unbound("WeightedBucketStart".to_string()),
-        Value::Unbound("WeightedAnyBucket".to_string()),
-        Value::Unbound("WeightedAnyBucketAdjusted".to_string()));
+        Value::Unbound("WeightedBucketStart".to_string().into()),
+        Value::Unbound("WeightedAnyBucket".to_string().into()),
+        Value::Unbound("WeightedAnyBucketAdjusted".to_string().into()));
     assert!(ok55b, "bucketed_adjusted_weighted_path(Start, Bucket, Adjusted) first solution should succeed");
     let mut bucketed_weighted_any_start_results: Vec<(String, String, f64)> = Vec::new();
     if let (Some(Value::Atom(start)), Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
         (vm_bucketed_weighted_any_start.bindings.get("WeightedBucketStart").cloned(),
          vm_bucketed_weighted_any_start.bindings.get("WeightedAnyBucket").cloned(),
          vm_bucketed_weighted_any_start.bindings.get("WeightedAnyBucketAdjusted").cloned()) {
-        bucketed_weighted_any_start_results.push((start, bucket, cost));
+        bucketed_weighted_any_start_results.push((start.to_string(), bucket.to_string(), cost));
     } else {
         panic!("expected first bucketed_adjusted_weighted_path(Start, Bucket, Adjusted) result");
     }
@@ -1339,7 +1339,7 @@ fn test_generated_predicates() {
             (vm_bucketed_weighted_any_start.bindings.get("WeightedBucketStart").cloned(),
              vm_bucketed_weighted_any_start.bindings.get("WeightedAnyBucket").cloned(),
              vm_bucketed_weighted_any_start.bindings.get("WeightedAnyBucketAdjusted").cloned()) {
-            bucketed_weighted_any_start_results.push((start, bucket, cost));
+            bucketed_weighted_any_start_results.push((start.to_string(), bucket.to_string(), cost));
         } else {
             panic!("expected bucketed_adjusted_weighted_path(Start, Bucket, Adjusted) backtrack result");
         }
@@ -1361,37 +1361,37 @@ fn test_generated_predicates() {
 
     let mut vm_bucketed_weighted_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok56 = bucketed_adjusted_weighted_path(&mut vm_bucketed_weighted_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("goal_bucket".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("goal_bucket".to_string().into()),
         Value::Float(8.0));
     assert!(ok56, "bucketed_adjusted_weighted_path(s, goal_bucket, 8.0) should succeed");
 
     let mut vm_bucketed_weighted_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok57 = bucketed_adjusted_weighted_path(&mut vm_bucketed_weighted_fail,
-        Value::Atom("s".to_string()),
-        Value::Atom("missing_bucket".to_string()),
-        Value::Unbound("WeightedBucketMissing".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Atom("missing_bucket".to_string().into()),
+        Value::Unbound("WeightedBucketMissing".to_string().into()));
     assert!(!ok57, "bucketed_adjusted_weighted_path(s, missing_bucket, Adjusted) should fail");
 
     // Test bucketed_adjusted_astar_weighted_path/4 multi-stage relational wrapper
     let mut vm_bucketed_astar = WamState::new(vec![], std::collections::HashMap::new());
     let ok58 = bucketed_adjusted_astar_weighted_path(&mut vm_bucketed_astar,
-        Value::Atom("s".to_string()),
-        Value::Unbound("AStarBucket".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("AStarBucket".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("AStarBucketAdjusted".to_string()));
+        Value::Unbound("AStarBucketAdjusted".to_string().into()));
     assert!(ok58, "bucketed_adjusted_astar_weighted_path(s, Bucket, 5, Adjusted) first solution should succeed");
     let mut bucketed_astar_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
         (vm_bucketed_astar.bindings.get("AStarBucket").cloned(), vm_bucketed_astar.bindings.get("AStarBucketAdjusted").cloned()) {
-            bucketed_astar_results.push((bucket, cost));
+            bucketed_astar_results.push((bucket.to_string(), cost));
     } else {
         panic!("expected first bucketed_adjusted_astar_weighted_path result");
     }
     while vm_bucketed_astar.backtrack() {
         if let (Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
             (vm_bucketed_astar.bindings.get("AStarBucket").cloned(), vm_bucketed_astar.bindings.get("AStarBucketAdjusted").cloned()) {
-            bucketed_astar_results.push((bucket, cost));
+            bucketed_astar_results.push((bucket.to_string(), cost));
         } else {
             panic!("expected bucketed_adjusted_astar_weighted_path backtrack result");
         }
@@ -1406,17 +1406,17 @@ fn test_generated_predicates() {
 
     let mut vm_bucketed_astar_any_start = WamState::new(vec![], std::collections::HashMap::new());
     let ok58b = bucketed_adjusted_astar_weighted_path(&mut vm_bucketed_astar_any_start,
-        Value::Unbound("AStarBucketStart".to_string()),
-        Value::Unbound("AStarAnyBucket".to_string()),
+        Value::Unbound("AStarBucketStart".to_string().into()),
+        Value::Unbound("AStarAnyBucket".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("AStarAnyBucketAdjusted".to_string()));
+        Value::Unbound("AStarAnyBucketAdjusted".to_string().into()));
     assert!(ok58b, "bucketed_adjusted_astar_weighted_path(Start, Bucket, 5, Adjusted) first solution should succeed");
     let mut bucketed_astar_any_start_results: Vec<(String, String, f64)> = Vec::new();
     if let (Some(Value::Atom(start)), Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
         (vm_bucketed_astar_any_start.bindings.get("AStarBucketStart").cloned(),
          vm_bucketed_astar_any_start.bindings.get("AStarAnyBucket").cloned(),
          vm_bucketed_astar_any_start.bindings.get("AStarAnyBucketAdjusted").cloned()) {
-        bucketed_astar_any_start_results.push((start, bucket, cost));
+        bucketed_astar_any_start_results.push((start.to_string(), bucket.to_string(), cost));
     } else {
         panic!("expected first bucketed_adjusted_astar_weighted_path(Start, Bucket, 5, Adjusted) result");
     }
@@ -1425,7 +1425,7 @@ fn test_generated_predicates() {
             (vm_bucketed_astar_any_start.bindings.get("AStarBucketStart").cloned(),
              vm_bucketed_astar_any_start.bindings.get("AStarAnyBucket").cloned(),
              vm_bucketed_astar_any_start.bindings.get("AStarAnyBucketAdjusted").cloned()) {
-            bucketed_astar_any_start_results.push((start, bucket, cost));
+            bucketed_astar_any_start_results.push((start.to_string(), bucket.to_string(), cost));
         } else {
             panic!("expected bucketed_adjusted_astar_weighted_path(Start, Bucket, 5, Adjusted) backtrack result");
         }
@@ -1435,26 +1435,26 @@ fn test_generated_predicates() {
 
     let mut vm_bucketed_astar_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok59 = bucketed_adjusted_astar_weighted_path(&mut vm_bucketed_astar_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("goal_bucket".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("goal_bucket".to_string().into()),
         Value::Integer(5),
         Value::Float(8.0));
     assert!(ok59, "bucketed_adjusted_astar_weighted_path(s, goal_bucket, 5, 8.0) should succeed");
 
     let mut vm_bucketed_astar_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok60 = bucketed_adjusted_astar_weighted_path(&mut vm_bucketed_astar_fail,
-        Value::Atom("s".to_string()),
-        Value::Atom("missing_bucket".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("missing_bucket".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("AStarBucketMissing".to_string()));
+        Value::Unbound("AStarBucketMissing".to_string().into()));
     assert!(!ok60, "bucketed_adjusted_astar_weighted_path(s, missing_bucket, 5, Adjusted) should fail");
 
     // Test bucketed_min_semantic_dist/3 scalar aggregate over multi-stage weighted wrapper shape
     let mut vm_bucketed_min_weighted = WamState::new(vec![], std::collections::HashMap::new());
     let ok61 = bucketed_min_semantic_dist(&mut vm_bucketed_min_weighted,
-        Value::Atom("s".to_string()),
-        Value::Atom("goal_bucket".to_string()),
-        Value::Unbound("BucketedWeightedMin".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Atom("goal_bucket".to_string().into()),
+        Value::Unbound("BucketedWeightedMin".to_string().into()));
     assert!(ok61, "bucketed_min_semantic_dist(s, goal_bucket, Min) should succeed");
     match vm_bucketed_min_weighted.bindings.get("BucketedWeightedMin").cloned() {
         Some(Value::Float(cost)) => assert_close(cost, 8.0),
@@ -1463,9 +1463,9 @@ fn test_generated_predicates() {
 
     let mut vm_bucketed_min_weighted_any = WamState::new(vec![], std::collections::HashMap::new());
     let ok62 = bucketed_min_semantic_dist(&mut vm_bucketed_min_weighted_any,
-        Value::Atom("s".to_string()),
-        Value::Unbound("AnyBucket".to_string()),
-        Value::Unbound("BucketedGlobalMin".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("AnyBucket".to_string().into()),
+        Value::Unbound("BucketedGlobalMin".to_string().into()));
     assert!(ok62, "bucketed_min_semantic_dist(s, Bucket, Min) should succeed");
     assert!(vm_bucketed_min_weighted_any.bindings.get("AnyBucket").is_none(), "scalar aggregate wrapper should not bind existential Bucket");
     match vm_bucketed_min_weighted_any.bindings.get("BucketedGlobalMin").cloned() {
@@ -1475,9 +1475,9 @@ fn test_generated_predicates() {
 
     let mut vm_bucketed_min_weighted_reverse_any = WamState::new(vec![], std::collections::HashMap::new());
     let ok62b = bucketed_min_semantic_dist(&mut vm_bucketed_min_weighted_reverse_any,
-        Value::Unbound("AnyBucketedStart".to_string()),
-        Value::Atom("goal_bucket".to_string()),
-        Value::Unbound("BucketedReverseGlobalMin".to_string()));
+        Value::Unbound("AnyBucketedStart".to_string().into()),
+        Value::Atom("goal_bucket".to_string().into()),
+        Value::Unbound("BucketedReverseGlobalMin".to_string().into()));
     assert!(ok62b, "bucketed_min_semantic_dist(Start, goal_bucket, Min) should succeed");
     assert!(vm_bucketed_min_weighted_reverse_any.bindings.get("AnyBucketedStart").is_none(), "scalar aggregate wrapper should not bind existential Start");
     match vm_bucketed_min_weighted_reverse_any.bindings.get("BucketedReverseGlobalMin").cloned() {
@@ -1487,18 +1487,18 @@ fn test_generated_predicates() {
 
     let mut vm_bucketed_min_weighted_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok63 = bucketed_min_semantic_dist(&mut vm_bucketed_min_weighted_fail,
-        Value::Atom("s".to_string()),
-        Value::Atom("missing_bucket".to_string()),
-        Value::Unbound("MissingBucketMin".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Atom("missing_bucket".to_string().into()),
+        Value::Unbound("MissingBucketMin".to_string().into()));
     assert!(!ok63, "bucketed_min_semantic_dist(s, missing_bucket, Min) should fail");
 
     // Test bucketed_min_semantic_dist_astar/4 scalar aggregate over multi-stage A* wrapper shape
     let mut vm_bucketed_min_astar = WamState::new(vec![], std::collections::HashMap::new());
     let ok64 = bucketed_min_semantic_dist_astar(&mut vm_bucketed_min_astar,
-        Value::Atom("s".to_string()),
-        Value::Atom("goal_bucket".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("goal_bucket".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("BucketedAStarMin".to_string()));
+        Value::Unbound("BucketedAStarMin".to_string().into()));
     assert!(ok64, "bucketed_min_semantic_dist_astar(s, goal_bucket, 5, Min) should succeed");
     match vm_bucketed_min_astar.bindings.get("BucketedAStarMin").cloned() {
         Some(Value::Float(cost)) => assert_close(cost, 8.0),
@@ -1507,10 +1507,10 @@ fn test_generated_predicates() {
 
     let mut vm_bucketed_min_astar_any = WamState::new(vec![], std::collections::HashMap::new());
     let ok65 = bucketed_min_semantic_dist_astar(&mut vm_bucketed_min_astar_any,
-        Value::Atom("s".to_string()),
-        Value::Unbound("AnyAStarBucket".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("AnyAStarBucket".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("BucketedAStarGlobalMin".to_string()));
+        Value::Unbound("BucketedAStarGlobalMin".to_string().into()));
     assert!(ok65, "bucketed_min_semantic_dist_astar(s, Bucket, 5, Min) should succeed");
     assert!(vm_bucketed_min_astar_any.bindings.get("AnyAStarBucket").is_none(), "scalar A* aggregate wrapper should not bind existential Bucket");
     match vm_bucketed_min_astar_any.bindings.get("BucketedAStarGlobalMin").cloned() {
@@ -1520,10 +1520,10 @@ fn test_generated_predicates() {
 
     let mut vm_bucketed_min_astar_reverse_any = WamState::new(vec![], std::collections::HashMap::new());
     let ok65b = bucketed_min_semantic_dist_astar(&mut vm_bucketed_min_astar_reverse_any,
-        Value::Unbound("AnyAStarBucketedStart".to_string()),
-        Value::Atom("goal_bucket".to_string()),
+        Value::Unbound("AnyAStarBucketedStart".to_string().into()),
+        Value::Atom("goal_bucket".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("BucketedAStarReverseGlobalMin".to_string()));
+        Value::Unbound("BucketedAStarReverseGlobalMin".to_string().into()));
     assert!(ok65b, "bucketed_min_semantic_dist_astar(Start, goal_bucket, 5, Min) should succeed");
     assert!(vm_bucketed_min_astar_reverse_any.bindings.get("AnyAStarBucketedStart").is_none(), "scalar A* aggregate wrapper should not bind existential Start");
     match vm_bucketed_min_astar_reverse_any.bindings.get("BucketedAStarReverseGlobalMin").cloned() {
@@ -1533,30 +1533,30 @@ fn test_generated_predicates() {
 
     let mut vm_bucketed_min_astar_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok66 = bucketed_min_semantic_dist_astar(&mut vm_bucketed_min_astar_fail,
-        Value::Atom("s".to_string()),
-        Value::Atom("missing_bucket".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("missing_bucket".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("MissingAStarBucketMin".to_string()));
+        Value::Unbound("MissingAStarBucketMin".to_string().into()));
     assert!(!ok66, "bucketed_min_semantic_dist_astar(s, missing_bucket, 5, Min) should fail");
 
     // Test grouped_bucketed_min_semantic_dist/3 grouped aggregate over multi-stage weighted wrapper shape
     let mut vm_grouped_bucketed_weighted = WamState::new(vec![], std::collections::HashMap::new());
     let ok67 = grouped_bucketed_min_semantic_dist(&mut vm_grouped_bucketed_weighted,
-        Value::Atom("s".to_string()),
-        Value::Unbound("GroupedBucket".to_string()),
-        Value::Unbound("GroupedBucketMin".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("GroupedBucket".to_string().into()),
+        Value::Unbound("GroupedBucketMin".to_string().into()));
     assert!(ok67, "grouped_bucketed_min_semantic_dist(s, Bucket, Min) first grouped result should succeed");
     let mut grouped_bucketed_weighted_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
         (vm_grouped_bucketed_weighted.bindings.get("GroupedBucket").cloned(), vm_grouped_bucketed_weighted.bindings.get("GroupedBucketMin").cloned()) {
-        grouped_bucketed_weighted_results.push((bucket, cost));
+        grouped_bucketed_weighted_results.push((bucket.to_string(), cost));
     } else {
         panic!("expected first grouped_bucketed_min_semantic_dist result");
     }
     while vm_grouped_bucketed_weighted.backtrack() {
         if let (Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
             (vm_grouped_bucketed_weighted.bindings.get("GroupedBucket").cloned(), vm_grouped_bucketed_weighted.bindings.get("GroupedBucketMin").cloned()) {
-            grouped_bucketed_weighted_results.push((bucket, cost));
+            grouped_bucketed_weighted_results.push((bucket.to_string(), cost));
         } else {
             panic!("expected grouped_bucketed_min_semantic_dist backtrack result");
         }
@@ -1569,15 +1569,15 @@ fn test_generated_predicates() {
 
     let mut vm_grouped_bucketed_weighted_reverse = WamState::new(vec![], std::collections::HashMap::new());
     let ok67b = grouped_bucketed_min_semantic_dist(&mut vm_grouped_bucketed_weighted_reverse,
-        Value::Unbound("GroupedAnyStart".to_string()),
-        Value::Unbound("GroupedAnyStartBucket".to_string()),
-        Value::Unbound("GroupedAnyStartMin".to_string()));
+        Value::Unbound("GroupedAnyStart".to_string().into()),
+        Value::Unbound("GroupedAnyStartBucket".to_string().into()),
+        Value::Unbound("GroupedAnyStartMin".to_string().into()));
     assert!(ok67b, "grouped_bucketed_min_semantic_dist(Start, Bucket, Min) first grouped result should succeed");
     assert!(vm_grouped_bucketed_weighted_reverse.bindings.get("GroupedAnyStart").is_none(), "grouped aggregate wrapper should not bind existential Start");
     let mut grouped_bucketed_weighted_reverse_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
         (vm_grouped_bucketed_weighted_reverse.bindings.get("GroupedAnyStartBucket").cloned(), vm_grouped_bucketed_weighted_reverse.bindings.get("GroupedAnyStartMin").cloned()) {
-        grouped_bucketed_weighted_reverse_results.push((bucket, cost));
+        grouped_bucketed_weighted_reverse_results.push((bucket.to_string(), cost));
     } else {
         panic!("expected first grouped_bucketed_min_semantic_dist(Start, Bucket, Min) result");
     }
@@ -1585,7 +1585,7 @@ fn test_generated_predicates() {
         assert!(vm_grouped_bucketed_weighted_reverse.bindings.get("GroupedAnyStart").is_none(), "grouped aggregate wrapper should not bind existential Start on backtracking");
         if let (Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
             (vm_grouped_bucketed_weighted_reverse.bindings.get("GroupedAnyStartBucket").cloned(), vm_grouped_bucketed_weighted_reverse.bindings.get("GroupedAnyStartMin").cloned()) {
-            grouped_bucketed_weighted_reverse_results.push((bucket, cost));
+            grouped_bucketed_weighted_reverse_results.push((bucket.to_string(), cost));
         } else {
             panic!("expected grouped_bucketed_min_semantic_dist(Start, Bucket, Min) backtrack result");
         }
@@ -1598,9 +1598,9 @@ fn test_generated_predicates() {
 
     let mut vm_grouped_bucketed_weighted_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok68 = grouped_bucketed_min_semantic_dist(&mut vm_grouped_bucketed_weighted_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("goal_bucket".to_string()),
-        Value::Unbound("GroupedGoalBucket".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Atom("goal_bucket".to_string().into()),
+        Value::Unbound("GroupedGoalBucket".to_string().into()));
     assert!(ok68, "grouped_bucketed_min_semantic_dist(s, goal_bucket, Min) should succeed");
     match vm_grouped_bucketed_weighted_exact.bindings.get("GroupedGoalBucket").cloned() {
         Some(Value::Float(cost)) => assert_close(cost, 8.0),
@@ -1609,30 +1609,30 @@ fn test_generated_predicates() {
 
     let mut vm_grouped_bucketed_weighted_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok69 = grouped_bucketed_min_semantic_dist(&mut vm_grouped_bucketed_weighted_fail,
-        Value::Atom("s".to_string()),
-        Value::Atom("missing_bucket".to_string()),
-        Value::Unbound("GroupedMissingBucket".to_string()));
+        Value::Atom("s".to_string().into()),
+        Value::Atom("missing_bucket".to_string().into()),
+        Value::Unbound("GroupedMissingBucket".to_string().into()));
     assert!(!ok69, "grouped_bucketed_min_semantic_dist(s, missing_bucket, Min) should fail");
 
     // Test grouped_bucketed_min_semantic_dist_astar/4 grouped aggregate over multi-stage A* wrapper shape
     let mut vm_grouped_bucketed_astar = WamState::new(vec![], std::collections::HashMap::new());
     let ok70 = grouped_bucketed_min_semantic_dist_astar(&mut vm_grouped_bucketed_astar,
-        Value::Atom("s".to_string()),
-        Value::Unbound("GroupedAStarBucket".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Unbound("GroupedAStarBucket".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("GroupedAStarBucketMin".to_string()));
+        Value::Unbound("GroupedAStarBucketMin".to_string().into()));
     assert!(ok70, "grouped_bucketed_min_semantic_dist_astar(s, Bucket, 5, Min) first grouped result should succeed");
     let mut grouped_bucketed_astar_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
         (vm_grouped_bucketed_astar.bindings.get("GroupedAStarBucket").cloned(), vm_grouped_bucketed_astar.bindings.get("GroupedAStarBucketMin").cloned()) {
-        grouped_bucketed_astar_results.push((bucket, cost));
+        grouped_bucketed_astar_results.push((bucket.to_string(), cost));
     } else {
         panic!("expected first grouped_bucketed_min_semantic_dist_astar result");
     }
     while vm_grouped_bucketed_astar.backtrack() {
         if let (Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
             (vm_grouped_bucketed_astar.bindings.get("GroupedAStarBucket").cloned(), vm_grouped_bucketed_astar.bindings.get("GroupedAStarBucketMin").cloned()) {
-            grouped_bucketed_astar_results.push((bucket, cost));
+            grouped_bucketed_astar_results.push((bucket.to_string(), cost));
         } else {
             panic!("expected grouped_bucketed_min_semantic_dist_astar backtrack result");
         }
@@ -1645,16 +1645,16 @@ fn test_generated_predicates() {
 
     let mut vm_grouped_bucketed_astar_reverse = WamState::new(vec![], std::collections::HashMap::new());
     let ok70b = grouped_bucketed_min_semantic_dist_astar(&mut vm_grouped_bucketed_astar_reverse,
-        Value::Unbound("GroupedAStarAnyStart".to_string()),
-        Value::Unbound("GroupedAStarAnyStartBucket".to_string()),
+        Value::Unbound("GroupedAStarAnyStart".to_string().into()),
+        Value::Unbound("GroupedAStarAnyStartBucket".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("GroupedAStarAnyStartMin".to_string()));
+        Value::Unbound("GroupedAStarAnyStartMin".to_string().into()));
     assert!(ok70b, "grouped_bucketed_min_semantic_dist_astar(Start, Bucket, 5, Min) first grouped result should succeed");
     assert!(vm_grouped_bucketed_astar_reverse.bindings.get("GroupedAStarAnyStart").is_none(), "grouped A* aggregate wrapper should not bind existential Start");
     let mut grouped_bucketed_astar_reverse_results: Vec<(String, f64)> = Vec::new();
     if let (Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
         (vm_grouped_bucketed_astar_reverse.bindings.get("GroupedAStarAnyStartBucket").cloned(), vm_grouped_bucketed_astar_reverse.bindings.get("GroupedAStarAnyStartMin").cloned()) {
-        grouped_bucketed_astar_reverse_results.push((bucket, cost));
+        grouped_bucketed_astar_reverse_results.push((bucket.to_string(), cost));
     } else {
         panic!("expected first grouped_bucketed_min_semantic_dist_astar(Start, Bucket, 5, Min) result");
     }
@@ -1662,7 +1662,7 @@ fn test_generated_predicates() {
         assert!(vm_grouped_bucketed_astar_reverse.bindings.get("GroupedAStarAnyStart").is_none(), "grouped A* aggregate wrapper should not bind existential Start on backtracking");
         if let (Some(Value::Atom(bucket)), Some(Value::Float(cost))) =
             (vm_grouped_bucketed_astar_reverse.bindings.get("GroupedAStarAnyStartBucket").cloned(), vm_grouped_bucketed_astar_reverse.bindings.get("GroupedAStarAnyStartMin").cloned()) {
-            grouped_bucketed_astar_reverse_results.push((bucket, cost));
+            grouped_bucketed_astar_reverse_results.push((bucket.to_string(), cost));
         } else {
             panic!("expected grouped_bucketed_min_semantic_dist_astar(Start, Bucket, 5, Min) backtrack result");
         }
@@ -1675,10 +1675,10 @@ fn test_generated_predicates() {
 
     let mut vm_grouped_bucketed_astar_exact = WamState::new(vec![], std::collections::HashMap::new());
     let ok71 = grouped_bucketed_min_semantic_dist_astar(&mut vm_grouped_bucketed_astar_exact,
-        Value::Atom("s".to_string()),
-        Value::Atom("goal_bucket".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("goal_bucket".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("GroupedAStarGoalBucket".to_string()));
+        Value::Unbound("GroupedAStarGoalBucket".to_string().into()));
     assert!(ok71, "grouped_bucketed_min_semantic_dist_astar(s, goal_bucket, 5, Min) should succeed");
     match vm_grouped_bucketed_astar_exact.bindings.get("GroupedAStarGoalBucket").cloned() {
         Some(Value::Float(cost)) => assert_close(cost, 8.0),
@@ -1687,10 +1687,10 @@ fn test_generated_predicates() {
 
     let mut vm_grouped_bucketed_astar_fail = WamState::new(vec![], std::collections::HashMap::new());
     let ok72 = grouped_bucketed_min_semantic_dist_astar(&mut vm_grouped_bucketed_astar_fail,
-        Value::Atom("s".to_string()),
-        Value::Atom("missing_bucket".to_string()),
+        Value::Atom("s".to_string().into()),
+        Value::Atom("missing_bucket".to_string().into()),
         Value::Integer(5),
-        Value::Unbound("GroupedAStarMissingBucket".to_string()));
+        Value::Unbound("GroupedAStarMissingBucket".to_string().into()));
     assert!(!ok72, "grouped_bucketed_min_semantic_dist_astar(s, missing_bucket, 5, Min) should fail");
 }
 ',

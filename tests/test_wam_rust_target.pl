@@ -877,10 +877,10 @@ test_foreign_stream_stage_traversal_ir :-
     (   rust_target:rust_foreign_stream_wrapper_plan(bucketed_adjusted_weighted_path, 3, Head, Body,
             foreign_wrapper_plan(_, JoinPreds, GoalArgs, Adjusted, GoalInfo)),
         rust_target:rust_foreign_wrapper_stage_plan(GoalInfo, GoalArgs, Adjusted, StagePlan),
-        rust_target:rust_foreign_wrapper_stage_traversal_code(JoinPreds, "join_filter", "target", "&target", "        ",
+        rust_target:rust_foreign_wrapper_stage_traversal_code(JoinPreds, "join_filter", "target", "target.as_str()", "        ",
             stream, StagePlan, TraversalCode),
-        sub_string(TraversalCode, _, _, _, 'let joined_values_1 = match vm.indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(&target)) {'),
-        sub_string(TraversalCode, _, _, _, 'let joined_values_2 = match vm.indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
+        sub_string(TraversalCode, _, _, _, 'let joined_values_1 = match kd.aux().indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(target.as_str())) {'),
+        sub_string(TraversalCode, _, _, _, 'let joined_values_2 = match kd.aux().indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
         sub_string(TraversalCode, _, _, _, 'let agg_value = (cost + 1_f64);'),
         sub_string(TraversalCode, _, _, _, 'packed_results.push(Value::strv("__tuple__".to_string(), vec![')
     ->  pass(Test)
@@ -903,10 +903,10 @@ test_foreign_scalar_stage_traversal_ir :-
             ScalarHead, ScalarAggInfo,
             foreign_aggregate_plan(_, JoinPreds, GoalArgs, Expr, all, none, GoalInfo)),
         rust_target:rust_foreign_wrapper_stage_plan(GoalInfo, GoalArgs, Expr, StagePlan),
-        rust_target:rust_foreign_wrapper_stage_traversal_code(JoinPreds, "target_filter", "target", "&target", "        ",
+        rust_target:rust_foreign_wrapper_stage_traversal_code(JoinPreds, "target_filter", "target", "target.as_str()", "        ",
             scalar_min, StagePlan, TraversalCode),
-        sub_string(TraversalCode, _, _, _, 'let joined_values_1 = match vm.indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(&target)) {'),
-        sub_string(TraversalCode, _, _, _, 'let joined_values_2 = match vm.indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
+        sub_string(TraversalCode, _, _, _, 'let joined_values_1 = match kd.aux().indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(target.as_str())) {'),
+        sub_string(TraversalCode, _, _, _, 'let joined_values_2 = match kd.aux().indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
         sub_string(TraversalCode, _, _, _, 'let agg_value = (cost + 1_f64);'),
         sub_string(TraversalCode, _, _, _, 'best = Some(match best {'),
         sub_string(TraversalCode, _, _, _, 'Some(current) => current.min(agg_value)')
@@ -931,12 +931,12 @@ test_foreign_grouped_stage_traversal_ir :-
             GroupedHead, GroupedAggInfo,
             foreign_aggregate_plan(_, JoinPreds, GoalArgs, Expr, group, Bucket, GoalInfo)),
         rust_target:rust_foreign_wrapper_stage_plan(GoalInfo, GoalArgs, Expr, StagePlan),
-        rust_target:rust_foreign_wrapper_stage_traversal_code(JoinPreds, "output_filter", "target", "&target", "        ",
+        rust_target:rust_foreign_wrapper_stage_traversal_code(JoinPreds, "output_filter", "target", "target.as_str()", "        ",
             grouped_min, StagePlan, TraversalCode),
-        sub_string(TraversalCode, _, _, _, 'let joined_values_1 = match vm.indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(&target)) {'),
-        sub_string(TraversalCode, _, _, _, 'let joined_values_2 = match vm.indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
+        sub_string(TraversalCode, _, _, _, 'let joined_values_1 = match kd.aux().indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(target.as_str())) {'),
+        sub_string(TraversalCode, _, _, _, 'let joined_values_2 = match kd.aux().indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
         sub_string(TraversalCode, _, _, _, 'let agg_value = (cost + 1_f64);'),
-        sub_string(TraversalCode, _, _, _, 'grouped.entry(joined_value_2.clone())'),
+        sub_string(TraversalCode, _, _, _, 'grouped.entry(joined_value_2.to_string())'),
         sub_string(TraversalCode, _, _, _, '.and_modify(|current| *current = current.min(agg_value))')
     ->  pass(Test)
     ;   fail_test(Test, 'Foreign grouped stage traversal did not render expected joined min traversal')
@@ -1248,7 +1248,7 @@ test_weighted_min_aggregate_wrapper :-
         sub_string(S, _, _, _, 'pub fn min_semantic_dist(vm: &mut WamState, a1: Value, a2: Value, a3: Value) -> bool'),
         sub_string(S, _, _, _, 'register_foreign_native_kind("weighted_path/3", "weighted_shortest_path3")'),
         sub_string(S, _, _, _, 'register_indexed_weighted_edge_triples("weighted_edge/3", &[("s", "a", 1.0), ("s", "b", 4.0), ("a", "b", 2.0), ("a", "c", 5.0), ("b", "c", 1.0), ("c", "d", 3.0)])'),
-        sub_string(S, _, _, _, 'if !vm.execute_foreign_predicate("weighted_path", 3) {'),
+        sub_string(S, _, _, _, 'if !kd.execute_foreign_predicate("weighted_path", 3) {'),
         sub_string(S, _, _, _, 'vm.unify(&a3, &Value::Float(cost))')
     ->  pass(Test)
     ;   fail_test(Test, 'Weighted aggregate wrapper did not delegate correctly')
@@ -1267,7 +1267,7 @@ test_astar_min_aggregate_wrapper :-
         sub_string(S, _, _, _, 'register_indexed_weighted_edge_triples("weighted_edge/3", &[("s", "a", 1.0), ("s", "b", 4.0), ("a", "b", 2.0), ("a", "c", 5.0), ("b", "c", 1.0), ("c", "d", 3.0)])'),
         sub_string(S, _, _, _, 'register_indexed_weighted_edge_triples("direct_semantic_dist/3", &[("s", "a", 1.0), ("s", "b", 3.0), ("s", "c", 4.0), ("s", "d", 7.0), ("a", "b", 2.0), ("a", "c", 3.0), ("a", "d", 6.0), ("b", "c", 1.0), ("b", "d", 4.0), ("c", "d", 3.0)])'),
         sub_string(S, _, _, _, 'register_foreign_usize_config("astar_weighted_path/4", "dimensionality", 5)'),
-        sub_string(S, _, _, _, 'if !vm.execute_foreign_predicate("astar_weighted_path", 4) {'),
+        sub_string(S, _, _, _, 'if !kd.execute_foreign_predicate("astar_weighted_path", 4) {'),
         sub_string(S, _, _, _, 'vm.unify(&a4, &Value::Float(cost))')
     ->  pass(Test)
     ;   fail_test(Test, 'A* aggregate wrapper did not delegate correctly')
@@ -1282,7 +1282,7 @@ test_grouped_weighted_min_aggregate_wrapper :-
         sub_string(S, _, _, _, 'use std::collections::BTreeMap;'),
         sub_string(S, _, _, _, 'register_foreign_result_layout("grouped_min_semantic_dist/3", "tuple:2")'),
         sub_string(S, _, _, _, 'register_foreign_native_kind("weighted_path/3", "weighted_shortest_path3")'),
-        sub_string(S, _, _, _, 'grouped.entry(target.clone())'),
+        sub_string(S, _, _, _, 'grouped.entry(target.to_string())'),
         sub_string(S, _, _, _, 'vm.finish_foreign_results("grouped_min_semantic_dist/3", vec![a2.clone(), a3.clone()], packed_results)')
     ->  pass(Test)
     ;   fail_test(Test, 'Grouped weighted aggregate wrapper did not delegate correctly')
@@ -1297,7 +1297,7 @@ test_grouped_astar_min_aggregate_wrapper :-
         sub_string(S, _, _, _, 'use std::collections::BTreeMap;'),
         sub_string(S, _, _, _, 'register_foreign_result_layout("grouped_min_semantic_dist_astar/4", "tuple:2")'),
         sub_string(S, _, _, _, 'register_foreign_native_kind("astar_weighted_path/4", "astar_shortest_path4")'),
-        sub_string(S, _, _, _, 'grouped.entry(target.clone())'),
+        sub_string(S, _, _, _, 'grouped.entry(target.to_string())'),
         sub_string(S, _, _, _, 'vm.finish_foreign_results("grouped_min_semantic_dist_astar/4", vec![a2.clone(), a4.clone()], packed_results)')
     ->  pass(Test)
     ;   fail_test(Test, 'Grouped A* aggregate wrapper did not delegate correctly')
@@ -1379,7 +1379,7 @@ test_labeled_weighted_stream_wrapper :-
         sub_string(S, _, _, _, 'register_foreign_result_layout("labeled_adjusted_weighted_path/3", "tuple:3")'),
         sub_string(S, _, _, _, 'register_indexed_atom_fact2_pairs("target_label/2", &[("b", "branch_b"), ("c", "branch_c"), ("d", "goal_d1"), ("d", "goal_d2")])'),
         sub_string(S, _, _, _, 'let start_candidates: Vec<String> = match &a1 {'),
-        sub_string(S, _, _, _, 'let joined_values_1 = match vm.indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(&target)) {'),
+        sub_string(S, _, _, _, 'let joined_values_1 = match kd.aux().indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(target.as_str())) {'),
         sub_string(S, _, _, _, 'for joined_value_1 in joined_values_1.iter() {'),
         sub_string(S, _, _, _, 'vm.finish_foreign_results("labeled_adjusted_weighted_path/3", vec![a1.clone(), a2.clone(), a3.clone()], packed_results)')
     ->  pass(Test)
@@ -1396,7 +1396,7 @@ test_labeled_astar_stream_wrapper :-
         sub_string(S, _, _, _, 'register_foreign_result_layout("labeled_adjusted_astar_weighted_path/4", "tuple:4")'),
         sub_string(S, _, _, _, 'register_indexed_atom_fact2_pairs("target_label/2", &[("b", "branch_b"), ("c", "branch_c"), ("d", "goal_d1"), ("d", "goal_d2")])'),
         sub_string(S, _, _, _, 'let start_candidates: Vec<String> = match &a1 {'),
-        sub_string(S, _, _, _, 'let joined_values_1 = match vm.indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(&target)) {'),
+        sub_string(S, _, _, _, 'let joined_values_1 = match kd.aux().indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(target.as_str())) {'),
         sub_string(S, _, _, _, 'for joined_value_1 in joined_values_1.iter() {'),
         sub_string(S, _, _, _, 'vm.finish_foreign_results("labeled_adjusted_astar_weighted_path/4", vec![a1.clone(), a2.clone(), a3.clone(), a4.clone()], packed_results)')
     ->  pass(Test)
@@ -1413,8 +1413,8 @@ test_bucketed_weighted_stream_wrapper :-
         sub_string(S, _, _, _, 'register_indexed_atom_fact2_pairs("target_label/2", &[("b", "branch_b"), ("c", "branch_c"), ("d", "goal_d1"), ("d", "goal_d2")])'),
         sub_string(S, _, _, _, 'register_indexed_atom_fact2_pairs("label_bucket/2", &[("branch_b", "branch_bucket"), ("branch_c", "branch_bucket"), ("goal_d1", "goal_bucket"), ("goal_d2", "goal_bucket")])'),
         sub_string(S, _, _, _, 'let start_candidates: Vec<String> = match &a1 {'),
-        sub_string(S, _, _, _, 'let joined_values_1 = match vm.indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(&target)) {'),
-        sub_string(S, _, _, _, 'let joined_values_2 = match vm.indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
+        sub_string(S, _, _, _, 'let joined_values_1 = match kd.aux().indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(target.as_str())) {'),
+        sub_string(S, _, _, _, 'let joined_values_2 = match kd.aux().indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
         sub_string(S, _, _, _, 'for joined_value_2 in joined_values_2.iter() {'),
         sub_string(S, _, _, _, 'vm.finish_foreign_results("bucketed_adjusted_weighted_path/3", vec![a1.clone(), a2.clone(), a3.clone()], packed_results)')
     ->  pass(Test)
@@ -1431,8 +1431,8 @@ test_bucketed_astar_stream_wrapper :-
         sub_string(S, _, _, _, 'register_indexed_atom_fact2_pairs("target_label/2", &[("b", "branch_b"), ("c", "branch_c"), ("d", "goal_d1"), ("d", "goal_d2")])'),
         sub_string(S, _, _, _, 'register_indexed_atom_fact2_pairs("label_bucket/2", &[("branch_b", "branch_bucket"), ("branch_c", "branch_bucket"), ("goal_d1", "goal_bucket"), ("goal_d2", "goal_bucket")])'),
         sub_string(S, _, _, _, 'let start_candidates: Vec<String> = match &a1 {'),
-        sub_string(S, _, _, _, 'let joined_values_1 = match vm.indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(&target)) {'),
-        sub_string(S, _, _, _, 'let joined_values_2 = match vm.indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
+        sub_string(S, _, _, _, 'let joined_values_1 = match kd.aux().indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(target.as_str())) {'),
+        sub_string(S, _, _, _, 'let joined_values_2 = match kd.aux().indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
         sub_string(S, _, _, _, 'for joined_value_2 in joined_values_2.iter() {'),
         sub_string(S, _, _, _, 'vm.finish_foreign_results("bucketed_adjusted_astar_weighted_path/4", vec![a1.clone(), a2.clone(), a3.clone(), a4.clone()], packed_results)')
     ->  pass(Test)
@@ -1449,8 +1449,8 @@ test_bucketed_weighted_min_wrapper :-
         sub_string(S, _, _, _, 'register_indexed_atom_fact2_pairs("label_bucket/2", &[("branch_b", "branch_bucket"), ("branch_c", "branch_bucket"), ("goal_d1", "goal_bucket"), ("goal_d2", "goal_bucket")])'),
         sub_string(S, _, _, _, 'let start_candidates: Vec<String> = match &a1 {'),
         sub_string(S, _, _, _, 'for start in start_candidates {'),
-        sub_string(S, _, _, _, 'let joined_values_1 = match vm.indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(&target)) {'),
-        sub_string(S, _, _, _, 'let joined_values_2 = match vm.indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
+        sub_string(S, _, _, _, 'let joined_values_1 = match kd.aux().indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(target.as_str())) {'),
+        sub_string(S, _, _, _, 'let joined_values_2 = match kd.aux().indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
         sub_string(S, _, _, _, 'let agg_value = (cost + 1_f64);'),
         sub_string(S, _, _, _, 'best = Some(match best {'),
         sub_string(S, _, _, _, 'Some(cost) => vm.unify(&a3, &Value::Float(cost))')
@@ -1468,8 +1468,8 @@ test_bucketed_astar_min_wrapper :-
         sub_string(S, _, _, _, 'register_indexed_atom_fact2_pairs("label_bucket/2", &[("branch_b", "branch_bucket"), ("branch_c", "branch_bucket"), ("goal_d1", "goal_bucket"), ("goal_d2", "goal_bucket")])'),
         sub_string(S, _, _, _, 'let start_candidates: Vec<String> = match &a1 {'),
         sub_string(S, _, _, _, 'for start in start_candidates {'),
-        sub_string(S, _, _, _, 'let joined_values_1 = match vm.indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(&target)) {'),
-        sub_string(S, _, _, _, 'let joined_values_2 = match vm.indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
+        sub_string(S, _, _, _, 'let joined_values_1 = match kd.aux().indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(target.as_str())) {'),
+        sub_string(S, _, _, _, 'let joined_values_2 = match kd.aux().indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
         sub_string(S, _, _, _, 'let agg_value = (cost + 1_f64);'),
         sub_string(S, _, _, _, 'best = Some(match best {'),
         sub_string(S, _, _, _, 'Some(cost) => vm.unify(&a4, &Value::Float(cost))')
@@ -1489,10 +1489,10 @@ test_grouped_bucketed_weighted_min_wrapper :-
         sub_string(S, _, _, _, 'register_indexed_atom_fact2_pairs("label_bucket/2", &[("branch_b", "branch_bucket"), ("branch_c", "branch_bucket"), ("goal_d1", "goal_bucket"), ("goal_d2", "goal_bucket")])'),
         sub_string(S, _, _, _, 'let start_candidates: Vec<String> = match &a1 {'),
         sub_string(S, _, _, _, 'for start in start_candidates {'),
-        sub_string(S, _, _, _, 'let joined_values_1 = match vm.indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(&target)) {'),
-        sub_string(S, _, _, _, 'let joined_values_2 = match vm.indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
+        sub_string(S, _, _, _, 'let joined_values_1 = match kd.aux().indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(target.as_str())) {'),
+        sub_string(S, _, _, _, 'let joined_values_2 = match kd.aux().indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
         sub_string(S, _, _, _, 'let agg_value = (cost + 1_f64);'),
-        sub_string(S, _, _, _, 'grouped.entry(joined_value_2.clone())'),
+        sub_string(S, _, _, _, 'grouped.entry(joined_value_2.to_string())'),
         sub_string(S, _, _, _, 'vm.finish_foreign_results("grouped_bucketed_min_semantic_dist/3", vec![a2.clone(), a3.clone()], packed_results)')
     ->  pass(Test)
     ;   fail_test(Test, 'Grouped weighted multistage aggregate wrapper did not lower correctly')
@@ -1510,10 +1510,10 @@ test_grouped_bucketed_astar_min_wrapper :-
         sub_string(S, _, _, _, 'register_indexed_atom_fact2_pairs("label_bucket/2", &[("branch_b", "branch_bucket"), ("branch_c", "branch_bucket"), ("goal_d1", "goal_bucket"), ("goal_d2", "goal_bucket")])'),
         sub_string(S, _, _, _, 'let start_candidates: Vec<String> = match &a1 {'),
         sub_string(S, _, _, _, 'for start in start_candidates {'),
-        sub_string(S, _, _, _, 'let joined_values_1 = match vm.indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(&target)) {'),
-        sub_string(S, _, _, _, 'let joined_values_2 = match vm.indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
+        sub_string(S, _, _, _, 'let joined_values_1 = match kd.aux().indexed_atom_fact2.get("target_label/2").and_then(|table| table.get(target.as_str())) {'),
+        sub_string(S, _, _, _, 'let joined_values_2 = match kd.aux().indexed_atom_fact2.get("label_bucket/2").and_then(|table| table.get(joined_value_1)) {'),
         sub_string(S, _, _, _, 'let agg_value = (cost + 1_f64);'),
-        sub_string(S, _, _, _, 'grouped.entry(joined_value_2.clone())'),
+        sub_string(S, _, _, _, 'grouped.entry(joined_value_2.to_string())'),
         sub_string(S, _, _, _, 'vm.finish_foreign_results("grouped_bucketed_min_semantic_dist_astar/4", vec![a2.clone(), a4.clone()], packed_results)')
     ->  pass(Test)
     ;   fail_test(Test, 'Grouped A* multistage aggregate wrapper did not lower correctly')
