@@ -143,27 +143,37 @@ type and the mapping:
 
 ```prolog
 arg(a, node_id(external(pearltrees_id, int64),
-               intern(wam_circuit, order(topological)),
+               intern(wam_circuit),            % identity
+               rows(order(topological), local_to(tree_handle)),
                range(1, 1000000), storage(int32))).
 ```
 
-**Reuse the circuit target's interner,** so a node gets the same integer in
-the WAM tier as in the GPU kernels. `wam_circuit_target:intern_constant/4`
-assigns IDs from 1, in first-seen order, kept as `Const-Id` pairs in the
-circuit's `constants` list (`intern_functor/4` does the same for
-functors). The WAM circuit stores a constant cell as tag CON with that ID,
-so a node interned there already *is* a small integer on the heap.
+**Reuse the circuit target's interner for identity, not for row numbers**
+**[John, refined by dot]**. The interner holds each node's canonical
+identity, so the WAM tier and the GPU kernels agree on *which* node is
+meant. `wam_circuit_target:intern_constant/4` assigns IDs from 1 in
+first-seen order and keeps them as `Const-Id` pairs in the circuit's
+`constants` list (`intern_functor/4` does the same for functors). The WAM
+circuit stores a constant cell as tag CON with that ID.
+
+The intern number need not equal the GPU row number **[dot]**:
+
+- **The orders differ.** Intern IDs follow insertion order. The kernels
+  need dense rows `1..N` with each parent before its child: #4498's
+  `prepare_tree` and the ancestry module's `anc_forest_from_parents/2`
+  both require it. Where the two orders differ, a small translation table
+  maps intern ID to row and back, at the tier boundary only.
+- **Rows are local to one loaded tree.** A row number means something only
+  for the tree it was built from. Tie rows to a tree handle that carries a
+  version, such as a hash of the parent table. The op then refuses rows
+  from another handle, so a rebuild can't silently send an old row number
+  to the wrong folder. Intern IDs, or the external IDs behind them, are
+  what persists across rebuilds.
 
 The gaps:
 
-- **Order.** The kernels need topological numbering: each parent before
-  its child. #4498's `prepare_tree` and the ancestry module's
-  `anc_forest_from_parents/2` both require it. `intern_constant/4` numbers
-  constants in first-seen order. The simplest fix is to intern the tree's
-  nodes first, in BFS order from the root, before any other constant. Then
-  node IDs are exactly `1..N` in topological order, and other constants
-  follow from `N + 1`. The alternative is a permutation table between
-  intern IDs and rows, which costs a read per lookup.
+- **Translation and handles.** Neither exists yet. #4498's op takes rows
+  `1..N` with no handle check.
 - **Export.** `wam_circuit_json.pl` writes decls, state and ops, but no
   constant table, so Python sees bare IDs. The interning table must be
   exported with the tables (as a host-side `external_id → row` map plus
@@ -172,7 +182,8 @@ The gaps:
   Haskell (`intern_atom/2`, reserved IDs 0..15), LLVM, Go, Rust (at run
   time), C (pointer-canonical, not integer) and others each intern their
   own way. Matching IDs across all of them is out of scope here. This
-  addendum only asks that the circuit tier and the PTX kernels agree.
+  addendum only asks that the circuit tier and the PTX kernels agree on
+  identity.
 
 ### 3.3 Embeddings stay upstream [dot]
 
@@ -264,7 +275,9 @@ the other tiers left unfinished **[John, dot]**. What it needs:
    device, and many launches: one WAM instruction per launch, and a
    depth-64 walk is hundreds of instructions. It is the general but slow
    tier, for the few rows that reach it.
-6. **Interning** (§3.2), so the rows handed over mean the same nodes.
+6. **Identity and translation** (§3.2): rows handed to the WAM tier are
+   translated to intern IDs, under the same tree handle, so they mean the
+   same nodes.
 
 **Open:** run several WAM steps per launch, with an in-kernel loop up to a
 per-launch budget, to cut launch overhead. That is a codegen change to the
@@ -295,5 +308,5 @@ straight-line step.
   tensor, or counts only.
 - Whether `check_failed` should ever retry on a wider offset type, or
   always stop.
-- Interning order when several trees, or other constants, share one
-  table.
+- Where the intern-ID ↔ row table and the tree handle live, and how a
+  handle's version is computed when several trees share one interner.
