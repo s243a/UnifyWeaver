@@ -222,6 +222,91 @@ class TestTreeDistanceOpCpu(unittest.TestCase):
             op(torch.tensor([[True, False]]))
 
 
+@unittest.skipUnless(HAVE_TORCH and HAVE_SWIPL, "torch and swipl required")
+class TestDotProductVersions(unittest.TestCase):
+    """The ancestor-row dot-product versions give the PTX op's answers.
+
+    Dense (``AncestorDotDistance``: N x N matrix, gathered rows or
+    ``M @ M.T``) and sparse (``AncestorListDistance``: padded root-first
+    ancestor lists). Both must equal SWI and the PTX row kernel (on the
+    CPU simulator) on every pair, including unknown IDs and the depth-64
+    pair.
+    """
+
+    def _versions(self, parents, max_depth):
+        from wam_circuit_py.tree_distance_dot import AncestorDotDistance, AncestorListDistance
+
+        return {
+            "ptx": TreeDistanceOp(parents, max_depth=max_depth),
+            "dense": AncestorDotDistance(parents, max_depth=max_depth),
+            "dense_chunked": AncestorDotDistance(parents, max_depth=max_depth, max_chunk_elems=64),
+            "list": AncestorListDistance(parents, max_depth=max_depth),
+        }
+
+    def test_same_answers_as_swi_and_the_ptx_op(self):
+        for name, parents in TREES.items():
+            n = len(parents)
+            ids = list(range(-1, n + 3))
+            pairs = [(a, b) for a in ids for b in ids]
+            if name == "binary_255":
+                pairs = [(i % 258 - 1, (i * i + 53 * i + 7) % 258) for i in range(500)]
+            pairs += [(2**40, 1), (1, 2**24 + 1)]
+            want = swi_reference(parents, pairs[:-2])
+            versions = self._versions(parents, 16)
+            ref = None
+            for vname, fn in versions.items():
+                with self.subTest(tree=name, version=vname):
+                    dist, bad, status = fn(torch.tensor(pairs, dtype=torch.int64))
+                    self.assertEqual(as_terms(pairs[:-2], dist[:-2], bad[:-2]), want)
+                    self.assertEqual(bad[-2:].tolist(), [1, 2])
+                    self.assertEqual(dist[-2:].tolist(), [0, 0])
+                    self.assertTrue(bool((status == ROW_OK).all()))
+                    out = (dist.tolist(), bad.tolist())
+                    if ref is None:
+                        ref = out
+                    self.assertEqual(out, ref)
+
+    def test_depth_64_pair_is_128(self):
+        parents, left, right = chain_tree(64)
+        for vname, fn in self._versions(parents, 64).items():
+            with self.subTest(version=vname):
+                dist, bad, _s = fn(torch.tensor([[left, right], [right, left], [left, 1]]))
+                self.assertEqual(dist.tolist(), [128, 128, 64])
+                self.assertEqual(bad.tolist(), [0, 0, 0])
+
+    def test_all_pairs_matrix_product(self):
+        from wam_circuit_py.tree_distance_dot import AncestorDotDistance
+
+        parents = TREES["broom"]
+        dense = AncestorDotDistance(parents, max_depth=16)
+        nodes = torch.arange(1, len(parents) + 1)
+        grid = dense.all_pairs(nodes)
+        pairs = [(a, b) for a in nodes.tolist() for b in nodes.tolist()]
+        dist, _bad, _s = dense(torch.tensor(pairs))
+        self.assertEqual(grid.flatten().tolist(), dist.tolist())
+        self.assertEqual([str(d) for d in dist.tolist()], swi_reference(parents, pairs))
+        with self.assertRaises(ValueError):
+            dense.all_pairs(torch.tensor([0, 1]))
+
+    def test_gradient_stop_and_empty_batch(self):
+        from wam_circuit_py.tree_distance_dot import AncestorDotDistance, AncestorListDistance
+
+        for cls in (AncestorDotDistance, AncestorListDistance):
+            with self.subTest(version=cls.__name__):
+                fn = cls(TREES["decl_example"], max_depth=8)
+                before = torch.nn.Linear(2, 2)
+                with torch.no_grad():
+                    before.weight.copy_(torch.eye(2))
+                    before.bias.zero_()
+                x = before(torch.tensor([[4.0, 7.0]]))
+                dist, bad, status = fn(x)
+                self.assertEqual(dist.tolist(), [5])
+                for t in (dist, bad, status):
+                    self.assertFalse(t.requires_grad)
+                d0, b0, s0 = fn(torch.zeros((0, 2), dtype=torch.int64))
+                self.assertEqual((d0.numel(), b0.numel(), s0.numel()), (0, 0, 0))
+
+
 @unittest.skipUnless(HAVE_TORCH and HAVE_SWIPL and HAVE_JAX, "torch, swipl and jax required")
 class TestAgainstIntegerArm(unittest.TestCase):
     """The like-for-like baseline: #4469's resident integer arm (JAX, CPU)."""

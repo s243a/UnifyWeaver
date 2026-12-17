@@ -33,6 +33,44 @@ synthetic.
 distance can reach `2·max_depth`. Preparing a tree with a deeper node is an
 error.
 
+## A second version: dot products of ancestor rows
+
+Each node's ancestor row marks every ancestor, the node included. For two
+nodes, the dot product of their rows counts their common ancestors, which
+is `depth(LCA) + 1`. So:
+
+    dist(a, b) = depth(a) + depth(b) − 2·(row(a)·row(b) − 1)
+
+`src/unifyweaver/targets/wam_circuit_py/tree_distance_dot.py` has two forms
+of that, as plain PyTorch:
+
+- **Dense** (`AncestorDotDistance`): the `N × N` ancestor matrix `M`. A batch
+  of pairs gathers row pairs, in chunks; all pairs of a node set `S` is one
+  matrix product, `M[S]·M[S]ᵀ`. Memory is `N²` entries, about 1 GB at
+  `N = 16383` in float32. Each pair costs `O(N)`, although a row has at
+  most `max_depth + 1` ones.
+- **Sparse, padded** (`AncestorListDistance`): each row is the node's
+  root-first ancestor list, padded to `max_depth + 1`. An ancestor sits at
+  the column equal to its depth, so the dot product of two indicator rows is
+  the number of columns where the two lists agree on a non-zero ID. Memory
+  is `N·(max_depth + 1)`, and a pair costs `O(max_depth)`.
+
+The PTX row kernel already computes this sparse dot product, one pair per
+thread. So the comparison is between the same arithmetic as one fused PTX
+kernel and as PyTorch tensor ops, plus the dense matrix product for
+all-pairs work.
+
+All three versions check IDs before any read, give identical answers
+(tested against SWI and each other, including the depth-64 pair at 128),
+and stop gradients. None of them is compiled from the WAM. This is a test
+of PTX against PyTorch, not of WAM to PTX.
+
+To time them on the GPU:
+
+```bash
+python3 benchmarks/ptx_tree_distance/compare_versions.py --device cuda --json tree_distance_versions.json
+```
+
 ## Running
 
 From the repo root. Export the declaration:
