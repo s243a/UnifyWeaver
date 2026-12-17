@@ -367,6 +367,17 @@
     "route_circuit": "none"
    },
    {
+    "name": "precision",
+    "kind": "declaration",
+    "direct": "data",
+    "direct_reason": "",
+    "circuit": "no",
+    "circuit_reason": "more than one clause (choice points and indexing are not built: milestone M2d)",
+    "route_direct": "data",
+    "route_fallback": "data",
+    "route_circuit": "data"
+   },
+   {
     "name": "degree",
     "kind": "rule",
     "direct": "yes",
@@ -824,7 +835,7 @@
    "circuit_only": 0,
    "both": 0,
    "neither": 0,
-   "declarations": 10,
+   "declarations": 11,
    "declarations_circuit_could_express": [
     "optimizer",
     "train",
@@ -927,6 +938,21 @@
    "check": "model_spec.pl: ROUTES in the module matches the report",
    "passed": true,
    "detail": ""
+  },
+  {
+   "check": "name clash, setting fallback: refused, naming both predicates, nothing written",
+   "passed": true,
+   "detail": "ERROR: -g main: two predicates would both be generated as the Python function scaled: scaled/1 and scaled/2. Rename one of them; the second definition would rep"
+  },
+  {
+   "check": "name clash, setting circuit: only one of the two is generated, so the name is not refused",
+   "passed": true,
+   "detail": "scaled/2: none, scaled/1: circuit"
+  },
+  {
+   "check": "name clash, setting direct: only one of the two is generated, so the name is not refused",
+   "passed": true,
+   "detail": "scaled/2: direct, scaled/1: ignored"
   }
  ],
  "passed": true

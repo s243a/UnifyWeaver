@@ -68,6 +68,7 @@ main :-
     ->  format(user_error, 'not lowered under route ~w: ~w~n', [Route, Unrouted])
     ;   throw(error(no_route(Route, Unrouted), _))
     ),
+    check_emitted_names(Rows),
     (   Route == direct
     ->  ag_compile(Clauses, Source)                 % exactly the direct generator, refusals included
     ;   module_text(Clauses, DirectRules, CircuitPreds, Rows, Route, Source),
@@ -261,6 +262,25 @@ answer_text(Answer, Text) :-
 % ---------------------------------------------------------------------------
 % The module
 % ---------------------------------------------------------------------------
+
+% The plan tells predicates apart by name and arity; Python tells functions
+% apart by name alone, and keeps the last definition. Two predicates that
+% would both be emitted under one name (scaled/2 lowered directly and
+% scaled/1 through Circuit IR, say) are refused here, before anything is
+% written: the second would silently replace the first, and every caller
+% of the first would call the wrong function. ROUTES is keyed by the same
+% names, so it has the same limit.
+check_emitted_names(Rows) :-
+    findall(N-PI, ( member(row(N, PI, _, _, _, Taken), Rows), memberchk(Taken, [direct, circuit]) ), Emitted),
+    (   member(N-PI1, Emitted), member(N-PI2, Emitted), PI1 @< PI2
+    ->  throw(error(duplicate_generated_name(N, PI1, PI2), _))
+    ;   true
+    ).
+
+:- multifile prolog:message//1.
+prolog:message(error(duplicate_generated_name(N, PI1, PI2), _)) -->
+    [ 'two predicates would both be generated as the Python function ~w: ~w and ~w. '-[N, PI1, PI2],
+      'Rename one of them; the second definition would replace the first.' ].
 
 module_text(Clauses, DirectRules, CircuitPreds, Rows, Route, Source) :-
     % the direct part: the spec without the rules the direct route does not lower here

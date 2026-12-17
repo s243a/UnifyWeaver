@@ -167,6 +167,24 @@ def main():
         both = [t["name"] for t in code if t["direct"] == "yes" and t["circuit"] == "yes"]
         print(f"predicates both routes can lower (the two results would be compared): {both or 'none'}")
 
+    # ---- two predicates that would be generated under one Python name ----
+    # scaled/2 is lowered directly; a fact scaled/1 would go through Circuit IR as a second "def scaled".
+    clash = os.path.join(tmp, "clash_spec.pl")
+    open(clash, "w").write(open(os.path.join(HERE, "route_demo_spec.pl")).read() + "\nscaled(symbolic).\n")
+    for setting in ("fallback", "circuit", "direct"):
+        r, report, _ = generate(clash, setting)
+        row = {p["predicate"]: p["route"] for p in report["predicates"]} if report else {}
+        both = row.get("scaled/2") in ("direct", "circuit") and row.get("scaled/1") in ("direct", "circuit")
+        if both:
+            check(f"name clash, setting {setting}: refused, naming both predicates, nothing written",
+                  r.returncode != 0 and r.stdout == "" and "scaled/1" in r.stderr and "scaled/2" in r.stderr,
+                  r.stderr.strip().splitlines()[-1][:160] if r.stderr.strip() else "no message")
+        else:
+            # (setting direct still refuses this spec for its symbolic rules, as it did; not for the name)
+            check(f"name clash, setting {setting}: only one of the two is generated, so the name is not refused",
+                  "would both be generated" not in r.stderr and r.stdout.count("\ndef scaled(") <= 1,
+                  f"scaled/2: {row.get('scaled/2')}, scaled/1: {row.get('scaled/1')}")
+
     print("\nPASS" if ok else "\nFAIL")
     if a.out:
         out["passed"] = bool(ok)

@@ -5416,6 +5416,16 @@ references instead.
   on the random tree (their real-tree runs were not repeated for this
   change).
 
+**Two predicates under one Python name are refused** (found by dot in
+review of the source, then reproduced). The plan tells predicates
+apart by name and arity; the emitter used the bare name. With a fact
+`scaled(symbolic)` beside the demo's `scaled/2`, `fallback` wrote
+`def scaled(K, a0)` and later `def scaled(K)`; Python keeps the last,
+so `shifted` called the wrong one, and `ROUTES` had the key twice.
+`array_routes.pl` now stops before writing anything and names both
+predicates. `check_routes.py` covers the case under all three
+settings (18 checks pass, 4 waiting on the PyTorch backend).
+
 **What stays out of reach.**
 
 - *Through Circuit IR today:* any predicate with more than one clause,
