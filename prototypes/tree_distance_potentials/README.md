@@ -9,6 +9,9 @@ Scripts behind [TREE_DISTANCE_POTENTIALS.md](../../docs/proposals/TREE_DISTANCE_
 | `check_leaky.py` | NumPy, CPU. Leaky single-source solves as a ranking signal. |
 | `jax_laplacian.py` | **JAX, CPU or GPU.** The sparse solves below, with accuracy checks. |
 | `jax_laplacian_report.py` | Merges `jax_laplacian.py` results into Markdown tables. |
+| `potential_lookup.py` | **JAX, CPU or GPU.** Precompute potentials once, then time pair and block lookups against the exact table. |
+| `potential_lookup_report.py` | Merges `potential_lookup.py` results into Markdown tables. |
+| `block_throughput.py` | Back-to-back block throughput for the same lookups. |
 
 ## JAX port: three different things
 
@@ -186,3 +189,121 @@ solve approximates. The table is padded root paths, N × (depth + 1) int32.
 - **CPU JAX is not a tuned CPU baseline.** The CPU averaged about 2 of 8
   threads, and JAX's BCOO product is not optimised for CPU. Read the speedups
   as "same JAX program, CPU vs GPU", not as GPU vs the best CPU solver.
+
+## Precompute once, then look up
+
+`potential_lookup.py` splits the work the way the potential picture suggests.
+The **precompute** gives every node a k-vector of potentials `Z`: k grounded
+solves with Spielman–Srivastava random right-hand sides, using the same
+`jax_laplacian.run_solve` as above. After that, any pair's effective resistance
+is approximately `‖Z[a] − Z[b]‖²`, so a **lookup** is a gather and a dot
+product. A whole Q × C block is one matrix product,
+`‖Z_q‖² + ‖Z_c‖² − 2·Z_Q·Z_Cᵀ`.
+
+The exact common-ancestor method also precomputes once and then answers any
+pair. Its resident table (#4469-style padded root paths and depths, N × depth
+entries) is built on the host and uploaded. It is timed beside the potentials
+on trees as a **reference for a different, exact method**. There is no DAG
+version of it here.
+
+Graphs are the 100,000-node graphs of the sweep above, same seeds. Pair
+batches are 1, 16, 64, 256 and 4,096, #4468/#4469's batch sizes plus one
+larger. Blocks are 1,000 × 1,000 and 4,096 × 4,096. Lookups are warm, with
+ids already on the device. Accuracy is measured on a 256 × 256 sub-block of
+the 1,000 × 1,000 block: against BFS hop counts on trees, where they equal the
+resistance, and against float64 exact resistance on DAGs.
+
+```sh
+XLA_PYTHON_CLIENT_PREALLOCATE=false python3 potential_lookup.py --device gpu --out results/lookup_gpu_float32.jsonl --save-z ZDIR
+JAX_PLATFORMS=cpu python3 potential_lookup.py --device cpu --out results/lookup_cpu_float32.jsonl --z-dir ZDIR --load-z tree:64,tree:256
+python3 potential_lookup_report.py results/lookup_cpu_float32.jsonl results/lookup_gpu_float32.jsonl
+python3 block_throughput.py --device gpu --z-dir ZDIR
+```
+
+The CPU run loads the tree's `Z` from the GPU run rather than solving it
+again. At k = 128 the CPU solve did not finish in 26 minutes in the sweep
+above. Every row is in [`TABLE_lookup.md`](results/TABLE_lookup.md) and
+[`TABLE_block_throughput.md`](results/TABLE_block_throughput.md).
+
+### Precompute (N = 100,000, float32)
+
+| Graph | Method | k | GPU solve | CPU solve | Residual | Stored | Error median / p95 / max |
+|---|---|---:|---:|---:|---:|---:|---|
+| random tree | lca table (exact) | — | host build 92 ms + upload 1.1 ms | host build 79 ms + upload 0.7 ms | — | 13.6 MB | exact |
+| random tree | potentials | 64 | 6.9 s | not run | 1.3e-05 | 25.6 MB | 0.120 / 0.343 / 0.940 |
+| random tree | potentials | 256 | 31.3 s | not run | 1.4e-05 | 102 MB | 0.056 / 0.164 / 0.383 |
+| DAG, ~5% two parents | potentials | 64 | 1.0 s | 20.8 s | 1.0e-05 | 25.6 MB | 0.112 / 0.329 / 0.813 |
+| DAG, ~5% two parents | potentials | 256 | 3.3 s | 110.8 s | 1.0e-05 | 102 MB | 0.057 / 0.162 / 0.366 |
+| DAG, 1–3 parents | potentials | 64 | 0.42 s | 5.5 s | 1.0e-05 | 25.6 MB | 0.108 / 0.315 / 0.970 |
+| DAG, 1–3 parents | potentials | 256 | 1.1 s | 25.4 s | 1.0e-05 | 102 MB | 0.054 / 0.159 / 0.402 |
+
+Solve times exclude host preparation (0.06–2.4 s), upload (0.04–1.3 s) and
+compile (0.19–0.65 s), which are in the full table. Error is relative to exact
+values. The tree sweep reused the GPU's `Z` on the CPU, so its errors are one
+measurement. The DAG sweeps solved `Z` separately on each device, from the
+same random projection, and their errors agree to the digits shown. It
+follows the `√(2/k)` law from #4471: about 12% median at k = 64 and 5.5% at
+k = 256.
+
+### Lookups, one synchronised call each
+
+Milliseconds per call, then pairs per second.
+
+| Graph | Method | Shape | CPU | GPU |
+|---|---|---|---|---|
+| random tree | potentials k=64 | pairs 256 | 0.100 ms, 2.6e6/s | 0.163 ms, 1.6e6/s |
+| random tree | lca table (exact) | pairs 256 | 0.098 ms, 2.6e6/s | 0.168 ms, 1.5e6/s |
+| random tree | potentials k=64 | pairs 4,096 | 0.278 ms, 1.5e7/s | 0.123 ms, 3.3e7/s |
+| random tree | potentials k=256 | pairs 4,096 | 0.743 ms, 5.5e6/s | 0.200 ms, 2.0e7/s |
+| random tree | lca table (exact) | pairs 4,096 | 0.202 ms, 2.0e7/s | 0.117 ms, 3.5e7/s |
+| random tree | potentials k=64 | block 4,096² | 13.4 ms, 1.3e9/s | 1.45 ms, 1.2e10/s |
+| random tree | potentials k=256 | block 4,096² | 25.1 ms, 6.7e8/s | 3.68 ms, 4.6e9/s |
+| random tree | lca table (exact) | block 4,096² | 250 ms, 6.7e7/s | 14.2 ms, 1.2e9/s |
+| DAG, 1–3 parents | potentials k=64 | block 4,096² | 13.0 ms, 1.3e9/s | 1.43 ms, 1.2e10/s |
+
+Up to 256 pairs, every lookup costs a fixed dispatch overhead, about 0.01–0.1
+ms on CPU and 0.16 ms on GPU, so the CPU is faster there. Both methods cost
+the same at those sizes.
+
+A synchronised call also pays to wake the GPU from its idle power state. That
+puts a floor of about 1.4 ms under every GPU block call in the main table:
+1,000 × 1,000 blocks all read 1.4 ms. `block_throughput.py` therefore issues
+10 calls back to back and synchronises once, as a batch pipeline would.
+
+### Blocks, back to back
+
+| Graph | Method | k | GPU 1,000² | GPU 4,096² | CPU 1,000² | CPU 4,096² |
+|---|---|---:|---:|---:|---:|---:|
+| random tree | potentials | 64 | 0.128 ms (7.8e9/s) | 2.17 ms (7.7e9/s) | 0.99 ms (1.0e9/s) | 13.3 ms (1.3e9/s) |
+| random tree | potentials | 256 | 0.238 ms (4.2e9/s) | 2.67 ms (6.3e9/s) | 1.38 ms (7.2e8/s) | 24.2 ms (6.9e8/s) |
+| random tree | lca table (exact) | — | 1.10 ms (9.1e8/s) | 13.1 ms (1.3e9/s) | 10.8 ms (9.3e7/s) | 267 ms (6.3e7/s) |
+| DAG, ~5% two parents | potentials | 64 | 0.124 ms (8.1e9/s) | 1.21 ms (1.4e10/s) | 0.77 ms (1.3e9/s) | 10.4 ms (1.6e9/s) |
+| DAG, 1–3 parents | potentials | 256 | 0.236 ms (4.2e9/s) | 3.13 ms (5.4e9/s) | 1.30 ms (7.7e8/s) | 21.6 ms (7.8e8/s) |
+
+### What the split shows
+
+- **Repeated many-to-many blocks favour the potentials.** On the GPU a
+  4,096² block takes 2.2–2.7 ms from `Z` against 13.1 ms through the exact
+  table, 5–6× faster. That ratio is for repeated 4,096 × 4,096 blocks only:
+  it does not apply to random pairs (next point) or to training, which was
+  not measured here.
+  At 1,000² it is 0.13–0.24 ms against 1.1 ms. On the CPU the gap is about
+  8–20×. A block is one dense matrix product, while the exact method compares
+  depth-aligned paths pair by pair.
+- **Small batches do not.** Up to 256 pairs both methods sit at the dispatch
+  floor, and the CPU beats the GPU. At 4,096 random pairs the exact table is
+  as fast as k = 64 potentials and faster than k = 256.
+- **The precompute is where the cost moved.** The exact table builds in under
+  0.1 s and takes 13.6 MB. Potentials take 6.9–31 s on the GPU for a 100,000-node
+  tree, and 0.4–3.3 s for the DAGs, which are better conditioned. They take
+  25.6–102 MB. Counting the whole setup (host preparation, upload, compile,
+  solve and Z upload: 7.57 s at k = 64 and 34.9 s at k = 256, against 0.09 s
+  for the table), on a 100,000-node tree the potentials break even after
+  about **683** back-to-back 4,096² blocks at k = 64 (1.15 × 10¹⁰ pairs) and
+  **3,331** at k = 256 (5.59 × 10¹⁰ pairs). They are still approximate there.
+- **The potentials stay approximate.** Error medians are 11–12% at k = 64 and
+  5.4–5.7% at k = 256, with worst pairs off by 37–97%. On trees the exact table
+  is both cheaper to build and exact, so the potentials only pay for very
+  large all-pairs workloads that tolerate the error. On DAGs they compute
+  effective resistance, a different distance, for which no exact lookup
+  exists here.
