@@ -1048,14 +1048,25 @@ function builtin_univ(program, state) {
   return bind_or_compare(state, 2, out, program);
 }
 
-function copy_term_fresh(state, term, varMap, seen) {
+// Names for variables in stored findall answers. Backtracking restores
+// state.var_counter, so names from Runtime.new_var made inside an
+// aggregate body would be handed out again after the answer is stored;
+// this counter is never rolled back.
+Runtime._answer_var_seq = 0;
+function new_answer_var() {
+  const v = V.Unbound("FA" + String(Runtime._answer_var_seq));
+  Runtime._answer_var_seq += 1;
+  return v;
+}
+
+function copy_term_fresh(state, term, varMap, seen, mkVar) {
   term = Runtime.deref(state, term);
   if (typeof term !== "object" || term === null) return term;
   varMap = varMap || Object.create(null);
   seen = seen || new Map();
   if (term.tag === "unbound") {
     if (Object.prototype.hasOwnProperty.call(varMap, term.name)) return varMap[term.name];
-    const fresh = Runtime.new_var(state);
+    const fresh = mkVar ? mkVar() : Runtime.new_var(state);
     varMap[term.name] = fresh;
     return fresh;
   }
@@ -1064,7 +1075,7 @@ function copy_term_fresh(state, term, varMap, seen) {
     const out = V.Struct(term.fid, []);
     seen.set(term, out);
     const args = term.args || [];
-    for (let i = 0; i < args.length; i++) out.args[i] = copy_term_fresh(state, args[i], varMap, seen);
+    for (let i = 0; i < args.length; i++) out.args[i] = copy_term_fresh(state, args[i], varMap, seen, mkVar);
     return out;
   }
   if (term.tag === "atom") return V.Atom(term.id);
@@ -4574,10 +4585,16 @@ Runtime.step = function (program, state, inst) {
     for (let wi = 0; wi < wregs.length; wi++) {
       wvals.push(Runtime.copy_term(state, Runtime.get_reg(state, wregs[wi])));
     }
-    agg.collected.push({
-      template: Runtime.copy_term(state, Runtime.get_reg(state, inst.template)),
-      witnesses: wvals
-    });
+    // With no witnesses (findall/aggregate_all), each answer is a copy
+    // with fresh variables, as in findall/3: Runtime.copy_term keeps
+    // unbound names, so separate answers used to share variables.
+    // bagof/setof keep the named copy: their witness grouping and the
+    // template-witness link rely on those names.
+    const template = wregs.length === 0
+      ? copy_term_fresh(state, Runtime.get_reg(state, inst.template),
+                        Object.create(null), new Map(), new_answer_var)
+      : Runtime.copy_term(state, Runtime.get_reg(state, inst.template));
+    agg.collected.push({ template: template, witnesses: wvals });
     return false;
   }
   // Convention 6: unknown instruction (including Raw / indexing hints)

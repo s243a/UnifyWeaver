@@ -1107,7 +1107,9 @@ wam_instruction_arm('Instruction::BeginAggregate(agg_type, value_reg, result_reg
 
 wam_instruction_arm('Instruction::EndAggregate(value_reg)', Body) :-
     Body = '                if let Some(val) = self.get_reg_r(*value_reg) {
-                    self.aggregate_acc.push(self.deref_var(&self.deref_heap(&val)));
+                    let __resolved = self.deref_var(&self.deref_heap(&val));
+                    let mut __vars = std::collections::HashMap::new();
+                    self.aggregate_acc.push(Self::findall_copy_walk(&mut __vars, &__resolved));
                     self.aggregate_return_pc = self.pc + 1;
                     self.backtrack()
                 } else { false }'.
@@ -3235,6 +3237,50 @@ compile_execute_term_builtin_to_rust(Code) :-
             Value::List(items) => {
                 let new_items: Vec<Value> = items.iter()
                     .map(|i| Self::copy_term_walk(counter, var_map, i))
+                    .collect();
+                Value::list(new_items)
+            }
+            _ => v.clone(),
+        }
+    }
+
+    /// findall/3 answer copy: rebuilds a resolved term with fresh
+    /// variables, mapping repeats within the answer to the same new
+    /// variable. Names ("_FA<n>", a prefix no other allocator uses)
+    /// come from a process-wide counter that
+    /// backtracking and clause snapshots never rewind (var_counter is
+    /// rewound), so a stored answer can never share a name with a
+    /// variable created later. Storing the live term used to let two
+    /// answers share their template variables.
+    fn findall_copy_walk(
+        var_map: &mut std::collections::HashMap<String, String>,
+        v: &Value,
+    ) -> Value {
+        static FINDALL_VAR_SEQ: std::sync::atomic::AtomicUsize =
+            std::sync::atomic::AtomicUsize::new(0);
+        match v {
+            Value::Unbound(name) => {
+                if let Some(new_name) = var_map.get(name.as_str()) {
+                    Value::Unbound(new_name.clone().into())
+                } else {
+                    let n = FINDALL_VAR_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    // "_FA" is reserved for findall answers: functor/3
+                    // already names its fresh arguments "_F<n>" from
+                    // var_counter, and equal names are the same variable.
+                    let new_name = format!("_FA{}", n);
+                    var_map.insert(name.as_str().to_string(), new_name.clone());
+                    Value::Unbound(new_name.into())
+                }
+            }
+            Value::Str(f, args) => {
+                let new_args: Vec<Value> = args.iter()
+                    .map(|a| Self::findall_copy_walk(var_map, a))
+                    .collect();
+                Value::strv(f.clone(), new_args)
+            }
+            Value::List(items) => {
+                let new_items: Vec<Value> = items.iter()
+                    .map(|i| Self::findall_copy_walk(var_map, i))
                     .collect();
                 Value::list(new_items)
             }

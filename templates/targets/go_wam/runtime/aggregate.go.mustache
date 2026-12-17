@@ -22,11 +22,19 @@ func (vm *WamState) executeAggregate(aggType string, valueReg int, resultReg int
             if val == nil {
                 return false
             }
-            values = append(values, sub.freezeTerm(val))
+            // Each answer gets its own variables, as in findall/3;
+            // freezeTerm kept the template's, so answers shared them.
+            values = append(values, sub.findallCopy(val, make(map[string]*Unbound)))
         }
         if !sub.backtrackAbove(baseChoicePoints) {
             break
         }
+    }
+
+    // Variables created in the sub-state now live in the result, so the
+    // outer state must not hand their ids out again.
+    if sub.NextVarId > vm.NextVarId {
+        vm.NextVarId = sub.NextVarId
     }
 
     if aggType == "set" || aggType == "setof" {

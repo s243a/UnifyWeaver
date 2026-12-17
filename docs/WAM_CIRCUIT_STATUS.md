@@ -1,6 +1,6 @@
 # WAM Circuit IR Implementation Status & Checklist
 
-Status baseline: `main` at [`ca386c7`](https://github.com/s243a/UnifyWeaver/commit/ca386c78756d91d9925ece507d58c04d71d450d0) (the #4442 status refresh). Includes the merged exact-ancestry work in #4445, #4446, and #4449.
+Status baseline: `main` at [`3578fcb`](https://github.com/s243a/UnifyWeaver/commit/3578fcb199936e86b6444c2d45b7c47ed003fb62) (checked 2026-12-14). Includes the merged exact-ancestry work in #4445, #4446, and #4449, the resident tree-distance example stack (#4466, #4468, #4469, #4470), and the GPU crossover benchmark (#4475). No PR since #4462 changed the Circuit IR instruction set or its backends.
 
 This document is the single source of truth for what has been implemented, tested, and verified for the `wam_circuit` target and its companion research tracks. Update the checkboxes and matrices here in any PR that changes Circuit IR capabilities.
 
@@ -18,7 +18,9 @@ Design and theory live in the four proposal documents:
 
 This chart groups milestones and follow-up work. See [Execution dependencies](#execution-dependencies) for what each evaluator consumes.
 
-**Already on `main`:** the Prolog reference evaluator plus NumPy, Handwired JS, and JAX backends. NumPy, Handwired JS, and JAX have exact parity on the tested fixtures through M2b/M2c (#4439). The whole-circuit CPU JAX benchmark is also complete (#4443); parallel JAX scheduling and GPU measurements are separate work.
+**Already on `main`:** the Prolog reference evaluator plus NumPy, Handwired JS, and JAX backends. NumPy, Handwired JS, and JAX have exact parity on the tested fixtures through M2b/M2c (#4439). The whole-circuit CPU JAX benchmark is also complete (#4443); parallel JAX scheduling and GPU measurements of the Circuit IR are separate work.
+
+**New since the last refresh (#4462):** a resident tree-distance example on JAX, with checked residue-phase readout, and a measured GPU/CPU/SWI crossover for it. This is **example and benchmark code** under `examples/` and `benchmarks/`, on synthetic trees. It does not run the lowered Circuit IR kernel, and it does not complete the parallel Circuit IR schedule below.
 
 ```mermaid
 flowchart TB
@@ -62,8 +64,10 @@ flowchart TB
         NUM1["Rotating Counter (#4422)"]:::done
         NUM2["1-Layer MLP Cleanup (#4429)"]:::done
         NUM3["Phase Mode + Noise Sweep"]:::research
+        NUMC["Declared Residue Codec, Checked vs SWI (#4457)"]:::done
 
         NUM0 --> NUM1 --> NUM2 --> NUM3
+        NUM0 --> NUMC
     end
 
     subgraph Comp["Multi-Step Composition (A15)"]
@@ -89,17 +93,33 @@ flowchart TB
     end
     CMP0 --> ANC0
 
+    subgraph Resident["Resident Tree Distance: Synthetic Examples"]
+        RTD0["CPU Residue-Phase Distance + Batched Comparison (#4466,#4468)"]:::done
+        RTD1["Resident JAX Tables + Checked Host Readout (#4469)"]:::done
+        RTD2["NumPy Host Boundary: Vectorized Decode (#4470)"]:::done
+        RTD3["GPU vs CPU vs SWI Crossover + In-Sample Cost Model (#4475)"]:::done
+        RTD4["Potentials + Laplacian Solves: Prototypes (#4471-#4473)"]:::wip
+
+        RTD0 --> RTD1 --> RTD2
+        RTD1 --> RTD3
+        RTD1 --> RTD4
+    end
+    ANC1 --> RTD0
+    NUMC --> RTD0
+
     subgraph Encoder["Hybrid Encoder"]
         ENC0["Encoder Proposal (#4412)"]:::done
         ENC1["Phase 0: Qwen vs ModernBERT"]:::research
         ENC2["Phase 1: Span Distillation"]:::research
         ENC3["Phase 2-3: Anchored Loop"]:::research
+        ENCS["Filing-Student Qwen Encoder: Proposal Merged (#4485), Harness Draft (#4486)"]:::wip
 
         ENC0 --> ENC1 --> ENC2 --> ENC3
+        ENC0 -.-> ENCS
     end
 ```
 
-Legend: green = merged on `main`, amber = open draft PR, indigo = next up, gray = planned research track.
+Legend: green = merged on `main`, amber = open PR (draft or under review), indigo = next up, gray = planned research track. The dotted arrow marks a related track documented elsewhere: the filing-student encoder is tracked in [Declarative Model Status](DECLARATIVE_MODEL_STATUS.md), not as phases of this encoder proposal.
 
 ## Execution dependencies
 
@@ -148,6 +168,7 @@ Backend parity tests compare results across these paths. They are checks, not st
 - [x] **Design & sizing rules** (`#4417`, `#4418`): half-turn order hint, wrap vs. trap per value class, coprime residues vs. conditioned digit phases, check-modulus guarantee (`7, 11, 13 + 17`), `L`-driven sizing
 - [x] **First slice — standalone rotating-counter benchmark** (`#4422`, `prototypes/wam_circuit_numbers/`, `tests/test_wam_circuit_numbers_rotating_counter.py`)
 - [x] **Second slice — 1-layer ReLU MLP soft cleanup** (`#4429`): matches hard-snap baseline across fp16/bf16/int8 (does not improve on it); checked residues `7, 11, 13 + 17` stay clean without cleanup; exact host check remains mandatory for bound crossings
+- [x] **Declared residue codec** (#4457, `src/unifyweaver/targets/declarative_number_codec.pl`): residues `7, 11, 13` with check modulus `17`, generated Python decoder checked against SWI-Prolog; it refuses invalid codes rather than repairing them. This is a model-side declaration; see [Declarative Model Status](DECLARATIVE_MODEL_STATUS.md).
 - [ ] **Phase mode in Prolog & NumPy evaluators** + noise/quantization sweep on step circuits
 
 ### Multi-Step Composition (A15)
@@ -159,11 +180,21 @@ Backend parity tests compare results across these paths. They are checks, not st
 - [x] **Exact ancestry kernels on synthetic forests** (#4445, #4446): known node IDs, parent walk, chain table, binary lifting, and interval labels, checked against a Prolog oracle. See [`wam_circuit_ancestry.pl`](../src/unifyweaver/targets/wam_circuit_ancestry.pl), [`test_wam_circuit_ancestry.pl`](../tests/test_wam_circuit_ancestry.pl), and the [benchmark](../benchmarks/wam_circuit_ancestry_kernel.md).
 - [x] **Count-to-dot** (#4449): shared ancestors and tree distance lowered from the declarative counting spec to depth-aligned chain reads (`count_dot`, `tree_dist`). Exact against the spec on every test pair, with 2 dependent read stages and constant SSA depth.
 - [ ] **Ancestry validation on a pinned real snapshot** with a stored hash; any-parent reachability (`in_any_branch`).
-- [ ] **Learned key resolution integrated with the ancestry kernel**, evaluated separately from known-ID lookup.
+- [ ] **Learned key resolution integrated with the ancestry kernel**, evaluated separately from known-ID lookup. A synthetic soft-ancestry resolver benchmark is in draft [#4458](https://github.com/s243a/UnifyWeaver/pull/4458).
 - [ ] **Slice 3 — Filing-graph 24-stage routing benchmark** (S1 alone vs. hierarchy-only vs. hierarchy + learned geometric edges)
 - [ ] **Slice 4 — Exact-guarded learned scheduling (2.2a), full-state shortcuts (2.2b), and DEER (2.3)**
 
+### Resident Tree Distance (synthetic examples, not Circuit IR)
+These use the known-ID ancestry tables and the declared residue codec, but run as hand-written JAX and NumPy in [`examples/declarative_phase_distance_demo/`](../examples/declarative_phase_distance_demo/README.md), not through the lowered `tree_dist` circuit.
+- [x] **CPU residue-phase distance** (#4466): depth codes prepared once, distance from multiplied phase components, decoded once; 5,039 ordered pairs on 154 small trees match the counting spec in SWI.
+- [x] **Batched CPU comparison** (#4468): integer, single-period and checked residue (`7/11/13 + 17`) paths on the same pairs, all matched against independent SWI counts; the sequential Prolog integer path was fastest on this CPU fixture.
+- [x] **Resident JAX tables with checked host readout** (#4469): tables placed once on the chosen device, ID checks and LCA gather on device, host decode with the generated #4457 codec. Tests compare raw phase outputs with SWI's encoding before decoding, with a scale-down mutation that the raw check must catch, and keep empty batches on an explicitly selected device. The PR records a GTX 1660 SUPER run of the JAX suite (10/10) at a pre-merge head; the CPU test mode is the verified path in the example README.
+- [x] **Vectorized NumPy host boundary** (#4470): `decode_codes` matches the generated scalar decoder row by row, including every refusal reason, and sends rows within a guard band of a threshold to the scalar decoder; wrong-shape empty ID arrays are rejected. Checked on CPU.
+- [x] **GPU vs CPU vs SWI crossover** (#4475, [`benchmarks/jax_gpu_crossover/`](../benchmarks/jax_gpu_crossover/README.md), [cost model](proposals/GPU_TREE_DISTANCE_COST_MODEL.md)): 0 mismatches in 652,084 comparisons against SWI. On one machine, JAX beats SWI from a few hundred pairs; the GPU beats JAX on the CPU only on large trees at roughly 65k–262k pairs or more, or on a deep broom tree. The cost model is an in-sample fit for that machine, not a placement rule.
+- [ ] **Tree-distance potentials and Laplacian solves** (draft [#4471](https://github.com/s243a/UnifyWeaver/pull/4471), stacked [#4472](https://github.com/s243a/UnifyWeaver/pull/4472) and [#4473](https://github.com/s243a/UnifyWeaver/pull/4473)): grounded and leaky solves, random-projection potentials and lookup timing. On DAGs, effective resistance is a different distance from the common-ancestor distance, not an approximation of it.
+
 ### Hybrid Text/JSON Encoder
+The filing-student Qwen encoder (proposal #4485, draft harness [#4486](https://github.com/s243a/UnifyWeaver/pull/4486), draft memory notes [#4489](https://github.com/s243a/UnifyWeaver/pull/4489)) is a separate proposal with its own phases, tracked in [Declarative Model Status](DECLARATIVE_MODEL_STATUS.md). It does not tick the boxes below.
 - [x] **Encoder proposal** (`docs/proposals/WAM_CIRCUIT_ENCODER_PROPOSAL.md`): ModernBERT-base + distilled layers from Qwen2.5-Coder-0.5B, aligned-span matching, `lambda_anchor` vs. `lambda_mlm`
 - [ ] **Phase 0 — frozen Qwen vs. frozen ModernBERT probe** (Kaggle/Colab free tier)
 - [ ] **Phase 1 — span-aligned distillation** (including Qwen last-token vs. mean pooling ablation)
@@ -220,6 +251,8 @@ Backend parity tests compare results across these paths. They are checks, not st
 | Python backend interface, NumPy & JAX evaluators (`jax_circuit_jit`) | `src/unifyweaver/targets/wam_circuit_py/` |
 | Handwired-compatible JS emitter & evaluator | `src/unifyweaver/targets/wam_circuit_handwired/` |
 | Rotating-counter & MLP-cleanup phase-number prototype | `prototypes/wam_circuit_numbers/` |
+| Resident tree-distance example (not Circuit IR; synthetic) | `examples/declarative_phase_distance_demo/` |
+| GPU / CPU / SWI tree-distance crossover benchmark | `benchmarks/jax_gpu_crossover/` |
 | Prolog test suites (10) | `tests/test_wam_circuit_ir.pl`, `tests/test_wam_circuit_target.pl`, `tests/test_wam_circuit_registry_dispatch.pl`, `tests/test_wam_circuit_json.pl`, `tests/test_wam_circuit_step.pl`, `tests/test_wam_circuit_control.pl`, `tests/test_wam_circuit_compound.pl`, `tests/test_wam_circuit_bundle.pl`, `tests/test_wam_circuit_capacity.pl`, `tests/test_wam_circuit_ancestry.pl` |
 | Python test suites (9) | `tests/test_wam_circuit_numpy_parity.py`, `tests/test_wam_circuit_numpy_step_parity.py`, `tests/test_wam_circuit_numbers_rotating_counter.py`, `tests/test_wam_circuit_numbers_mlp_cleanup.py`, `tests/test_wam_circuit_jax_parity.py`, `tests/test_wam_circuit_jax_temp_sweep.py`, `tests/test_wam_circuit_jax_multistep_sweep.py`, `tests/test_wam_circuit_capacity_backends.py`, `tests/test_wam_circuit_jax_circuit_jit.py` |
 | JavaScript test suite (1) | `tests/test_wam_circuit_handwired_parity.mjs` |

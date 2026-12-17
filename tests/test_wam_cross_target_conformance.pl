@@ -147,9 +147,6 @@ ct_default_target(elixir).
 % elixir: untranslated `arg` throws unsupported_instruction_tokens at build.
 ct_xfail(elixir, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(elixir, stale_arg, build_error(unsupported_instruction(arg))).
-% switch_multi: `try L` (a multi-clause switch_on_constant dispatch
-% block) is not translated yet; only that build error is expected.
-ct_xfail(elixir, switch_multi, build_error(unsupported_instruction(try))).
 % Scala: literal `arg 1, Y1, X5` has no parser clause. It used to
 % become Raw("arg 1 Y1 X5"), which the runtime fails. The build now
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode
@@ -161,9 +158,6 @@ ct_xfail(scala, stale_arg, build_error(unsupported_instruction(arg))).
 % is an expected failure.
 ct_xfail(wat, arg_share, build_error(unsupported_instruction(arg))).
 ct_xfail(wat, stale_arg, build_error(unsupported_instruction(arg))).
-% switch_multi: `try L` (a multi-clause switch_on_constant dispatch
-% block) is not translated yet; only that build error is expected.
-ct_xfail(wat, switch_multi, build_error(unsupported_instruction(try))).
 % findall_share: the collected V-V pair does not satisfy A == B,
 % and the alias-group pair does not either.
 ct_xfail(c, findall_share).
@@ -171,14 +165,6 @@ ct_xfail(c, findall_share).
 ct_xfail(elixir, findall_share).
 % wat: findall_share_ok(ok) and findall_share_alias(ok) are both false.
 ct_xfail(wat, findall_share).
-% python: two different findall answers come back as the same variable.
-ct_xfail(python, findall_fresh).
-% javascript: two different findall answers come back as the same variable.
-ct_xfail(javascript, findall_fresh).
-% go: two different findall answers come back as the same variable.
-ct_xfail(go, findall_fresh).
-% rust: two different findall answers come back as the same variable.
-ct_xfail(rust, findall_fresh).
 % c: two different findall answers come back as the same variable.
 ct_xfail(c, findall_fresh).
 % scala: findall_share_distinct/1 answers false (expected true).
@@ -592,6 +578,26 @@ ct_xfail(elixir, nan_ident).
 ct_xfail(scala, nan_ident).
 % wat: cnan_ident(ok) is false (`X is nan, X == X`).
 ct_xfail(wat, nan_ident).
+
+% findall_functor: a findall over between/3 (3000 answers), then
+% functor(T, f, 8) bound to f(b,...); every saved answer must still be
+% unbound. Rust passes since its findall answers got their own "_FA"
+% names. The failures below are older gaps, the same on main:
+% python: findall over between/3 does not return its answers, and
+% `functor(T, f, 2), T = f(b, b)` fails.
+ct_xfail(python, findall_functor).
+% c, r, r_functions: findall_functor_apart(ok) answers false.
+ct_xfail(c, findall_functor).
+ct_xfail(r, findall_functor).
+ct_xfail(r_functions, findall_functor).
+% scala: findall_functor_apart(ok) answers false (seen in CI; Scala's
+% findall_fresh entry above is the same kind of gap).
+ct_xfail(scala, findall_functor).
+% elixir: crashes with {:unknown_builtin, "between/3", 3}. wat: TRAP.
+% A crash is not a wrong answer, so these are skips (lost coverage, not
+% passes) until those backends support between/3.
+ct_skip(elixir, findall_functor).
+ct_skip(wat, findall_functor).
 
 % ============================================================
 % Toolchain probes

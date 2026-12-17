@@ -35,10 +35,11 @@ data/benchmark/1m_cats/
 data/benchmark/100k_cats_resident_run/
 data/benchmark/simplewiki_cats/
 data/benchmark/simplewiki_articles/
-data/benchmark/enwiki_cats/
+data/benchmark/enwiki_cats
 data/benchmark/enwiki_cats_correct/
 data/benchmark/enwiki_articles/
 data/benchmark/enwiki_articles_hs/
+data/benchmark/enwiki_correct_v2/
 # LMDB databases + CSR build outputs anywhere (e.g. inside the tracked 10k/ corpus)
 *.mdb
 data/benchmark/**/lmdb/
@@ -222,3 +223,8 @@ data/benchmark/enwiki_named/
 !examples/plawk/bin/
 examples/plawk/bin/*
 !examples/plawk/bin/plawk
+# Build outputs and generated databases that were committed by mistake
+# (the Go example creates pearltrees.bolt on ingest; go build / cargo outputs)
+examples/pearltrees_go/pearltrees.bolt
+examples/pearltrees_go/pearltrees_go
+examples/llvm-ffi/rust/target/
