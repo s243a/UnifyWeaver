@@ -208,10 +208,12 @@ class _Planner:
 
         ``name in state.wires`` raises Python's own TypeError for an
         unhashable value (a dict or list); any other value is simply not a
-        defined name, so it is a KeyError.
+        defined name, so it is a KeyError. The same dict membership test is
+        made here, so the message is Python's wording for that operation on
+        any version (3.14 words it differently from ``hash()``).
         """
         try:
-            hash(src)
+            src in self.slot_of  # noqa: B015 - the lookup is the point
         except TypeError as exc:
             return self.failing_reader("TypeError", str(exc))
         return self.failing_reader("KeyError", f"circuit_name: {src}")
