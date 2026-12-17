@@ -131,6 +131,10 @@ reads two full rows. The padded list and the integer arm cost
 node set by matrix product is the fastest per pair. These are CPU numbers,
 and the GPU run is the comparison that matters for the PTX kernel.
 
+For CPU against GPU on one machine (GTX 1660 SUPER), with the crossover
+batch size, the GPU's fixed costs and a plot, see
+[CPU_VS_GPU.md](CPU_VS_GPU.md).
+
 ## Running
 
 From the repo root. Export the declaration:
