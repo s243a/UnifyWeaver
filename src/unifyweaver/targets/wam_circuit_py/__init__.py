@@ -61,6 +61,14 @@ except ImportError:  # pragma: no cover
     evaluate_steps_torch = None  # type: ignore
     parity_circuit_torch = None  # type: ignore
 
+try:
+    # Opt-in PTX backend; code generation and the CPU simulator need no GPU.
+    from .ptx_backend import PtxCircuit, evaluate_circuit_ptx, evaluate_steps_ptx
+except ImportError:  # pragma: no cover
+    PtxCircuit = None  # type: ignore
+    evaluate_circuit_ptx = None  # type: ignore
+    evaluate_steps_ptx = None  # type: ignore
+
 __all__ = [
     "CircuitState",
     "FP32_EXACT_INT_MAX",
@@ -68,6 +76,7 @@ __all__ = [
     "HAVE_TORCH",
     "JaxBackend",
     "NumpyBackend",
+    "PtxCircuit",
     "TorchBackend",
     "TorchCircuit",
     "WholeCircuitJit",
@@ -75,10 +84,12 @@ __all__ = [
     "compile_circuit_torch",
     "compile_whole_circuit",
     "evaluate_circuit",
+    "evaluate_circuit_ptx",
     "evaluate_circuit_torch",
     "evaluate_circuit_whole_jit",
     "evaluate_ops",
     "evaluate_steps",
+    "evaluate_steps_ptx",
     "evaluate_steps_torch",
     "load_circuit_state",
     "parity_circuit_torch",

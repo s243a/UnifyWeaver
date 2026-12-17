@@ -1,0 +1,1001 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 John William Creighton (@s243a)
+"""Circuit IR -> PTX code generator (opt-in GPU backend, exact mode).
+
+One circuit **step** (one pass over the prepared ops) becomes one fused PTX
+kernel. Each GPU thread runs the whole straight-line step for one state of
+a batch; there is no inter-thread communication. Values live in virtual
+registers (``ptxas`` allocates the real ones); wires are loaded from the
+thread's slot block at the start and stored back at the end; tables stay in
+global memory because ``index_read`` indexes them at run time.
+
+The lowering produces a flat list of PTX-shaped instructions (``Ir``). Two
+consumers read that one list:
+
+* ``emit_ptx`` prints it as PTX text for ``ptxas`` / the CUDA driver;
+* ``simulate`` runs it on the CPU with PTX's conversion and comparison rules
+  (``cvt.rzi`` truncation and saturation, NaN to 0, ``cvt.rn`` rounding), so
+  the lowering itself can be checked against NumPy and the Prolog oracle on
+  every fixture without a GPU.
+
+Exact mode (A4/A13) matches the reference evaluator (``evaluator.py``):
+affine and ReGLU arithmetic is ``s64``, and the reference's checks are
+numbered in op order. A thread records only its **first** failing check
+and the offending value, and ``and`` / ``or`` only check operands the
+reference would evaluate. The host turns that number back into the
+reference's exact ``ValueError`` message.
+
+By default the kernel keeps only the checks that can be the *first* to
+fail: affine product and partial sum, ReGLU product, declared grid ranges,
+and the plan-time literal, weight, bias, ``param`` and ``slot_assign``
+index checks. The reference also re-checks that every value it *reads*
+(affine inputs, ReGLU gate and value, boolean operands, the
+``index_read`` index and the value read back) is an exact integer. Those
+can never fail first: ``state0`` is validated on the host, and every value
+an op produces is either guarded by one of the kept checks or is 0/1 or a
+validated constant, so by induction every register holds an exact integer
+within ±2^24 until a kept check has already failed. Dropping them changes
+no result and no message, and roughly halves the kernel.
+``paranoid=True`` keeps them all; the tests compare both forms.
+
+The lowering also tracks a sound integer range for every value. A range
+check that provably passes is left out, and when every product and partial
+sum of an affine (or a ReGLU product) provably stays within ±2^24 the op
+runs in plain ``f32`` (exact for such integers) with no ``s64``
+conversion at all. Values loaded from state are bounded by ±2^24, or by
+their declared grids when ``assume_grids=True``. The reference does not
+require ``state0`` to respect the grids, so the host only uses the
+grid-assuming kernel after checking ``state0`` against them; later states
+keep to the grids because every write is grid-checked. After a check that
+is kept, the range is clamped to what the check allows: if the check fails,
+it is the first failure and the rest of the step no longer matters.
+
+The affine lowering is the simple one: one ``mul.lo.s64`` / ``add.s64`` per
+term, in order. Circuit weights are mostly small and sparse, so this is
+fine for now; tiling a dense affine through shared memory (or skipping zero
+weights at generation time, which already happens because zero-weight terms
+are never exported) is the place to look if large dense layers appear.
+"""
+
+from __future__ import annotations
+
+import math
+import struct
+from dataclasses import dataclass, field
+from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+
+from .backend import FP32_EXACT_INT_MAX, check_exact_int
+
+NO_VIOLATION = 0xFFFFFFFF
+KERNEL_NAME = "circuit_step"
+DEFAULT_TARGET = "sm_75"  # GTX 1660 SUPER (Turing, no tensor cores)
+DEFAULT_PTX_VERSION = "7.0"  # CUDA 11.0+; accepted by every driver that runs sm_75
+
+_EXACT_MSG = (
+    "fp32_exact_int({ctx}) violated by {val} (exact mode requires integer in "
+    f"[-{FP32_EXACT_INT_MAX}, {FP32_EXACT_INT_MAX}])"
+)
+
+
+# --------------------------------------------------------------------------
+# Instruction list
+# --------------------------------------------------------------------------
+# Register names carry their PTX type: %f (f32), %d (f64), %l (s64), %p (pred).
+# Each instruction is a tuple whose first item is the opcode below.
+#
+#   ("ld_wire", dst_f, k)            dst = slots[k]
+#   ("st_wire", k, src_f)            slots[k] = src
+#   ("ld_tab", dst_f, off, idx_l)    dst = tables[off + idx]
+#   ("st_tab", pos, src_f)           tables[pos] = src
+#   ("mov_f", dst_f, float)          ("mov_l", dst_l, int)   ("mov_p", dst_p, bool)
+#   ("cvt_l_f", dst_l, src_f)        cvt.rzi.s64.f32
+#   ("cvt_f_l", dst_f, src_l)        cvt.rn.f32.s64
+#   ("cvt_d_f", dst_d, src_f)        cvt.f64.f32
+#   ("cvt_d_l", dst_d, src_l)        cvt.rn.f64.s64
+#   ("setp", cmp, ty, dst_p, a, b)   ty in f32/s64; b a register or immediate
+#   ("and_p", d, a, b) ("or_p", d, a, b) ("not_p", d, a)
+#   ("selp", ty, dst, a, b, p)       ty in f32/s64; a/b registers or immediates
+#   ("add_l", d, a, b) ("mul_l", d, a, b) ("abs_l", d, a)
+#   ("add_f", d, a, b) ("mul_f", d, a, b)   add.rn.f32 / mul.rn.f32
+#   ("max_l", d, a, b) ("min_l", d, a, b)
+#   ("check", k, ok_p, src, ty)      first failing check wins; on failure
+#                                    bad = cvt.f64.<ty>(src) (ty f32/s64/None)
+#   ("latch", p)                     latch |= p  (index_read set incomplete)
+Ir = Tuple[Any, ...]
+
+Interval = Tuple[int, int]
+_FULL: Interval = (-FP32_EXACT_INT_MAX, FP32_EXACT_INT_MAX)
+
+
+def _within(iv: Interval, lo: float = -FP32_EXACT_INT_MAX, hi: float = FP32_EXACT_INT_MAX) -> bool:
+    return lo <= iv[0] and iv[1] <= hi
+
+
+def _clamp(iv: Interval, lo: float = -FP32_EXACT_INT_MAX, hi: float = FP32_EXACT_INT_MAX) -> Interval:
+    a = max(iv[0], math.ceil(lo))
+    b = min(iv[1], math.floor(hi))
+    return (a, b) if a <= b else (a, a)
+
+
+def _hull(*ivs: Interval) -> Interval:
+    return (min(i[0] for i in ivs), max(i[1] for i in ivs))
+
+
+def _mul_iv(a: Interval, b: Interval) -> Interval:
+    c = [a[0] * b[0], a[0] * b[1], a[1] * b[0], a[1] * b[1]]
+    return (min(c), max(c))
+
+
+@dataclass
+class Check:
+    """One numbered check. ``kind`` is exact, grid or static.
+
+    A static check raises ``exc`` (ValueError, KeyError or TypeError, as the
+    reference would) with ``message``; see ``Check.error``.
+    """
+
+    kind: str
+    context: str
+    lo: float = 0.0
+    hi: float = 0.0
+    message: str = ""
+    exc: str = "ValueError"
+
+    def error(self, bad: float) -> Exception:
+        """The exception the reference raises for this check."""
+        exc = {"ValueError": ValueError, "KeyError": KeyError, "TypeError": TypeError}[self.exc]
+        return exc(self.render(bad))
+
+    def render(self, bad: float) -> str:
+        if self.kind == "exact":
+            val = str(int(bad)) if bad == int(bad) else str(bad)
+            return _EXACT_MSG.format(ctx=self.context, val=val)
+        if self.kind == "grid":
+            return (
+                f"grid({self.context}, {self.lo}, {self.hi}) violated by {bad} "
+                f"(FP32 exact-int max ±{FP32_EXACT_INT_MAX})"
+            )
+        return self.message
+
+
+@dataclass
+class CircuitProgram:
+    """A lowered circuit step: instructions plus the host-side layout."""
+
+    ir: List[Ir]
+    checks: List[Check]
+    wire_names: List[str]
+    table_names: List[str]
+    table_offset: Dict[str, int]
+    table_len: Dict[str, int]
+    grids: Dict[str, Tuple[float, float]]
+    fail_index: int
+    incomplete_index: int
+    done_index: Optional[int]
+    reg_types: Dict[str, str] = field(default_factory=dict)
+
+    @property
+    def n_wires(self) -> int:
+        return len(self.wire_names)
+
+    @property
+    def table_total(self) -> int:
+        return sum(self.table_len.values())
+
+
+class _Lowerer:
+    """Lower a case's ops to ``Ir``, mirroring ``evaluator._eval_one``."""
+
+    def __init__(
+        self, case: Mapping[str, Any], *, paranoid: bool = False, assume_grids: bool = False
+    ) -> None:
+        self.paranoid = paranoid
+        self.assume_grids = assume_grids and not paranoid
+        # Known integer range of each f32 value register (sound; see docs).
+        self.iv: Dict[str, Interval] = {}
+        decls = case["decls"]
+        state0 = case["state0"]
+        self.grids: Dict[str, Tuple[float, float]] = {}
+        for t in decls["tables"]:
+            self.grids[t["name"]] = (float(t["grid"][0]), float(t["grid"][1]))
+        for w in decls["wires"]:
+            self.grids[w["name"]] = (float(w["grid"][0]), float(w["grid"][1]))
+        self.wire_names = list(state0["wires"].keys())
+        self.wire_index = {n: i for i, n in enumerate(self.wire_names)}
+        self.table_names = list(state0["tables"].keys())
+        self.table_len = {n: len(v) for n, v in state0["tables"].items()}
+        self.table_offset: Dict[str, int] = {}
+        off = 0
+        for n in self.table_names:
+            self.table_offset[n] = off
+            off += self.table_len[n]
+        for required in ("fail", "incomplete"):
+            if required not in self.wire_index:
+                raise KeyError(f"circuit_name: {required}")
+        self.ir: List[Ir] = []
+        self.checks: List[Check] = []
+        self.counter = 0
+        self.reg_types: Dict[str, str] = {}
+        # name -> current f32 register
+        self.cur: Dict[str, str] = {}
+
+    # -- registers --------------------------------------------------------
+    def reg(self, ty: str) -> str:
+        prefix = {"f32": "%f", "f64": "%d", "s64": "%l", "pred": "%p"}[ty]
+        self.counter += 1
+        r = f"{prefix}{self.counter}"
+        self.reg_types[r] = ty
+        return r
+
+    def emit(self, *ins: Any) -> None:
+        self.ir.append(tuple(ins))
+
+    def const_f(self, v: float) -> str:
+        r = self.reg("f32")
+        self.emit("mov_f", r, float(v))
+        if float(v) == int(v):
+            self.iv[r] = (int(v), int(v))
+        return r
+
+    def iv_of(self, r: str) -> Interval:
+        return self.iv.get(r, _FULL)
+
+    def grid_iv(self, name: str) -> Interval:
+        if self.assume_grids and name in self.grids:
+            lo, hi = self.grids[name]
+            return _clamp(_FULL, lo, hi)
+        return _FULL
+
+    def skip(self, provable: bool) -> bool:
+        """Leave a range check out when it provably passes (not paranoid)."""
+        return provable and not self.paranoid
+
+    def const_p(self, v: bool) -> str:
+        r = self.reg("pred")
+        self.emit("mov_p", r, bool(v))
+        return r
+
+    # -- checks -----------------------------------------------------------
+    def add_check(self, check: Check) -> int:
+        self.checks.append(check)
+        return len(self.checks) - 1
+
+    def gate(self, ok: str, active: Optional[str]) -> str:
+        if active is None:
+            return ok
+        na = self.reg("pred")
+        self.emit("not_p", na, active)
+        eff = self.reg("pred")
+        self.emit("or_p", eff, ok, na)
+        return eff
+
+    def check(
+        self, k: int, ok: str, src: Optional[str], ty: Optional[str],
+        active: Optional[str] = None,
+    ) -> None:
+        self.emit("check", k, self.gate(ok, active), src, ty)
+
+    def to_int(self, x: str) -> str:
+        xi = self.reg("s64")
+        self.emit("cvt_l_f", xi, x)
+        return xi
+
+    def exact_ok(self, x: str, xi: str) -> str:
+        """Pred: f32 ``x`` (already converted to ``xi``) is an exact ±2^24 int."""
+        back = self.reg("f32")
+        self.emit("cvt_f_l", back, xi)
+        is_int = self.reg("pred")
+        self.emit("setp", "eq", "f32", is_int, back, x)
+        ok = self.reg("pred")
+        self.emit("and_p", ok, is_int, self.within_l(xi))
+        return ok
+
+    def read_check(
+        self, context: str, x: str, xi: Optional[str] = None,
+        active: Optional[str] = None,
+    ) -> Optional[str]:
+        """Exactness re-check of a value the reference reads.
+
+        Only emitted with ``paranoid=True`` (see the module docstring).
+        Returns the s64 conversion when one was made.
+        """
+        if not self.paranoid:
+            return xi
+        k = self.add_check(Check("exact", context))
+        if xi is None:
+            xi = self.to_int(x)
+        self.check(k, self.exact_ok(x, xi), x, "f32", active)
+        return xi
+
+    def within_l(self, xi: str) -> str:
+        a = self.reg("s64")
+        self.emit("abs_l", a, xi)
+        p = self.reg("pred")
+        self.emit("setp", "le", "s64", p, a, FP32_EXACT_INT_MAX)
+        return p
+
+    def static_int(self, raw: Any, context: str) -> Tuple[int, Optional[int]]:
+        """Validate a plan-time number; a failure becomes an ordered check."""
+        try:
+            return check_exact_int(raw, context), None
+        except ValueError as exc:
+            return 0, self.add_check(Check("static", context, message=str(exc)))
+
+    def emit_static_fail(self, k: Optional[int], active: Optional[str] = None) -> None:
+        if k is None:
+            return
+        self.check(k, self.const_p(False), None, None, active)
+
+    # -- operands ---------------------------------------------------------
+    def deferred_error(self, exc: str, message: str, active: Optional[str] = None) -> None:
+        """An error the reference raises only when it reaches this point.
+
+        A structural problem (a name nothing defines yet, a malformed
+        boolean operand or expression, an unsupported op) is an always-failing
+        ordered check, gated by ``active``, not a raise while lowering: the
+        reference meets it at run time, so ``and(0, missing_wire)`` is 0 and
+        an earlier op's error is still the one reported.
+        """
+        self.emit_static_fail(self.add_check(Check("static", "", message=message, exc=exc)), active)
+
+    def read(self, src: Any, active: Optional[str] = None) -> str:
+        if isinstance(src, (int, float)):
+            iv, bad = self.static_int(src, f"literal({src})")
+            self.emit_static_fail(bad, active)
+            return self.const_f(iv)
+        if not isinstance(src, str):
+            # What the reference's _lookup raises: Python's own TypeError
+            # for an unhashable value, otherwise "not a defined name". Make
+            # the same dict membership test, so the message is that
+            # operation's wording on any Python (3.14 differs from hash()).
+            try:
+                src in self.wire_index  # noqa: B015 - the lookup is the point
+            except TypeError as exc:
+                self.deferred_error("TypeError", str(exc), active)
+            else:
+                self.deferred_error("KeyError", f"circuit_name: {src}", active)
+            return self.const_f(0)
+        if src not in self.cur:
+            self.deferred_error("KeyError", f"circuit_name: {src}", active)
+            return self.const_f(0)
+        return self.cur[src]
+
+    def bind(self, name: str, value: str) -> None:
+        if name in self.wire_index:
+            lo, hi = self.grids[name]
+            self.read_check(f"grid({name})", value)
+            if not self.skip(_within(self.iv_of(value), lo, hi)):
+                k2 = self.add_check(Check("grid", name, lo, hi))
+                self.check(k2, self.in_range_f(value, lo, hi), value, "f32")
+                self.iv[value] = _clamp(self.iv_of(value), lo, hi)
+        self.cur[name] = value
+
+    def in_range_f(self, v: str, lo: float, hi: float) -> str:
+        p1 = self.reg("pred")
+        self.emit("setp", "ge", "f32", p1, v, float(lo))
+        p2 = self.reg("pred")
+        self.emit("setp", "le", "f32", p2, v, float(hi))
+        p = self.reg("pred")
+        self.emit("and_p", p, p1, p2)
+        return p
+
+    # -- program ----------------------------------------------------------
+    def lower(self, ops: Sequence[Mapping[str, Any]]) -> CircuitProgram:
+        for name, k in self.wire_index.items():
+            r = self.reg("f32")
+            self.emit("ld_wire", r, k)
+            self.iv[r] = self.grid_iv(name)
+            self.cur[name] = r
+        for op in ops:
+            kind = op["op"]
+            fn = getattr(self, f"op_{kind}", None)
+            if fn is None:
+                self.deferred_error("ValueError", f"unsupported circuit op: {kind!r}")
+                continue
+            fn(op)
+        for name, k in self.wire_index.items():
+            self.emit("st_wire", k, self.cur[name])
+        return CircuitProgram(
+            ir=self.ir,
+            checks=self.checks,
+            wire_names=self.wire_names,
+            table_names=self.table_names,
+            table_offset=self.table_offset,
+            table_len=self.table_len,
+            grids=self.grids,
+            fail_index=self.wire_index["fail"],
+            incomplete_index=self.wire_index["incomplete"],
+            done_index=self.wire_index.get("done"),
+            reg_types=self.reg_types,
+        )
+
+    def op_affine(self, op: Mapping[str, Any]) -> None:
+        out = op["out"]
+        bias, bias_bad = self.static_int(op["bias"], f"affine_bias({out})")
+        self.emit_static_fail(bias_bad)
+        # Reads and plan-time checks keep the reference's order.
+        terms = []
+        for term in op["terms"]:
+            x = self.read(term["x"])
+            w, w_bad = self.static_int(term["w"], f"affine_weight({out},{term['x']})")
+            self.emit_static_fail(w_bad)
+            terms.append((x, int(w), term))
+        # Range analysis: which product / partial checks can fail?
+        total_iv: Interval = (int(bias), int(bias))
+        plan = []
+        for x, w, term in terms:
+            prod_iv = _mul_iv(self.iv_of(x), (w, w))
+            prod_ok = _within(prod_iv)
+            prod_iv = _clamp(prod_iv)
+            nxt = (total_iv[0] + prod_iv[0], total_iv[1] + prod_iv[1])
+            part_ok = _within(nxt)
+            total_iv = _clamp(nxt)
+            plan.append((x, w, term, self.skip(prod_ok), self.skip(part_ok)))
+        if all(p and q for _x, _w, _t, p, q in plan):
+            # Every intermediate is an integer within ±2^24: f32 is exact.
+            acc = self.const_f(int(bias))
+            for x, w, _term, _p, _q in plan:
+                if w == 0:
+                    continue
+                if w == 1:
+                    t = x
+                else:
+                    t = self.reg("f32")
+                    self.emit("mul_f", t, x, float(w))
+                nxt_r = self.reg("f32")
+                self.emit("add_f", nxt_r, acc, t)
+                acc = nxt_r
+            self.iv[acc] = total_iv
+            self.bind(out, acc)
+            return
+        total = self.reg("s64")
+        self.emit("mov_l", total, int(bias))
+        for x, w, term, prod_safe, part_safe in plan:
+            xi = self.to_int(x)
+            self.read_check(f"affine_input({out},{term['x']})", x, xi)
+            prod = self.reg("s64")
+            self.emit("mul_l", prod, xi, w)
+            if not prod_safe:
+                k_pr = self.add_check(
+                    Check("exact", f"affine_product({out},{term['w']},{term['x']})")
+                )
+                self.check(k_pr, self.within_l(prod), prod, "s64")
+            nxt = self.reg("s64")
+            self.emit("add_l", nxt, total, prod)
+            total = nxt
+            if not part_safe:
+                k_pa = self.add_check(Check("exact", f"affine_partial({out})"))
+                self.check(k_pa, self.within_l(total), total, "s64")
+        out_f = self.reg("f32")
+        self.emit("cvt_f_l", out_f, total)
+        self.iv[out_f] = total_iv
+        self.bind(out, out_f)
+
+    def op_reglu(self, op: Mapping[str, Any]) -> None:
+        out = op["out"]
+        g = self.read(op["gate"])
+        v = self.read(op["val"])
+        g_iv = self.iv_of(g)
+        v_iv = self.iv_of(v)
+        # Prolog: (G > 0 -> R is G * V ; R = 0). The product only matters
+        # for G >= 1.
+        if g_iv[1] >= 1:
+            prod_iv = _mul_iv((max(g_iv[0], 1), g_iv[1]), v_iv)
+        else:
+            prod_iv = (0, 0)
+        prod_safe = self.skip(_within(prod_iv))
+        out_iv = _clamp(prod_iv)
+        if g_iv[0] <= 0:
+            out_iv = _hull(out_iv, (0, 0))
+        if prod_safe and not self.paranoid:
+            use = self.reg("pred")
+            self.emit("setp", "gt", "f32", use, g, 0.0)
+            prod_f = self.reg("f32")
+            self.emit("mul_f", prod_f, g, v)
+            r = self.reg("f32")
+            self.emit("selp", "f32", r, prod_f, 0.0, use)
+            self.iv[r] = out_iv
+            self.bind(out, r)
+            return
+        gi = self.to_int(g)
+        self.read_check(f"reglu_gate({out})", g, gi)
+        vi = self.to_int(v)
+        self.read_check(f"reglu_val({out})", v, vi)
+        use = self.reg("pred")
+        self.emit("setp", "gt", "s64", use, gi, 0)
+        prod = self.reg("s64")
+        self.emit("mul_l", prod, gi, vi)
+        if not prod_safe:
+            k_p = self.add_check(Check("exact", f"reglu_product({out})"))
+            self.check(k_p, self.within_l(prod), prod, "s64", active=use)
+        r = self.reg("s64")
+        self.emit("selp", "s64", r, prod, 0, use)
+        out_f = self.reg("f32")
+        self.emit("cvt_f_l", out_f, r)
+        self.iv[out_f] = out_iv
+        self.bind(out, out_f)
+
+    def op_param(self, op: Mapping[str, Any]) -> None:
+        out = op["out"]
+        iv, bad = self.static_int(op["init"], f"param({out})")
+        self.emit_static_fail(bad)
+        self.bind(out, self.const_f(iv))
+
+    def op_index_read(self, op: Mapping[str, Any]) -> None:
+        out = op["out"]
+        tname = op["table"]
+        i = self.read(op["index"])
+        n = self.table_len[tname]
+        ii = self.to_int(i)
+        self.read_check(f"index_read({op['index']})", i, ii)
+        if n == 0:
+            inb = self.const_p(False)
+            gathered = self.const_f(0.0)
+        else:
+            p_lo = self.reg("pred")
+            self.emit("setp", "ge", "s64", p_lo, ii, 0)
+            p_hi = self.reg("pred")
+            self.emit("setp", "lt", "s64", p_hi, ii, n)
+            inb = self.reg("pred")
+            self.emit("and_p", inb, p_lo, p_hi)
+            c1 = self.reg("s64")
+            self.emit("max_l", c1, ii, 0)
+            c2 = self.reg("s64")
+            self.emit("min_l", c2, c1, n - 1)
+            gathered = self.reg("f32")
+            self.emit("ld_tab", gathered, self.table_offset[tname], c2)
+        self.read_check(f"index_read_value({tname})", gathered, active=inb)
+        fail0 = self.cur["fail"]
+        val = self.reg("f32")
+        self.emit("selp", "f32", val, gathered, 0.0, inb)
+        self.iv[val] = _hull(self.grid_iv(tname), (0, 0))
+        self.bind(out, val)
+        # A4: out of range -> incomplete, unless fail was already set.
+        not_inb = self.reg("pred")
+        self.emit("not_p", not_inb, inb)
+        live = self.reg("pred")
+        self.emit("setp", "ne", "f32", live, fail0, 1.0)
+        set_inc = self.reg("pred")
+        self.emit("and_p", set_inc, not_inb, live)
+        inc = self.reg("f32")
+        self.emit("selp", "f32", inc, 1.0, self.cur["incomplete"], set_inc)
+        self.iv[inc] = _hull(self.iv_of(self.cur["incomplete"]), (1, 1))
+        self.cur["incomplete"] = inc
+        self.emit("latch", set_inc)
+
+    def op_slot_assign(self, op: Mapping[str, Any]) -> None:
+        tname = op["table"]
+        v = self.read(op["value"])
+        lo, hi = self.grids[tname]
+        self.read_check(f"grid({tname})", v)
+        if not self.skip(_within(self.iv_of(v), lo, hi)):
+            k_g = self.add_check(Check("grid", tname, lo, hi))
+            self.check(k_g, self.in_range_f(v, lo, hi), v, "f32")
+        raw = op["index"]
+        msg = ""
+        idx: Optional[int] = None
+        if type(raw) not in (int, float):
+            msg = _EXACT_MSG.format(ctx=f"slot_assign_index({tname})", val=repr(raw))
+        else:
+            try:
+                idx = check_exact_int(raw, f"slot_assign_index({tname})")
+            except ValueError as exc:
+                msg = str(exc)
+            if idx is not None and not (0 <= idx < self.table_len[tname]):
+                msg = (
+                    f"slot_assign index {idx} out of range for table "
+                    f"{tname!r} of length {self.table_len[tname]}"
+                )
+                idx = None
+        if idx is None:
+            self.emit_static_fail(self.add_check(Check("static", tname, message=msg)))
+            return
+        self.emit("st_tab", self.table_offset[tname] + idx, v)
+
+    def op_boolean(self, op: Mapping[str, Any]) -> None:
+        bit_p = self.bool_expr(op["expr"], None)
+        bit = self.reg("f32")
+        self.emit("selp", "f32", bit, 1.0, 0.0, bit_p)
+        self.iv[bit] = (0, 1)
+        self.bind(op["out"], bit)
+
+    _CMP = {"eq": "eq", "eq_round": "eq", "neq": "ne", "ge": "ge",
+            "gt": "gt", "le": "le", "lt": "lt"}
+
+    def bool_operand(self, spec: Any, active: Optional[str]) -> str:
+        v = self.read(spec, active)
+        self.read_check(f"boolean_operand({spec})", v, active=active)
+        return v
+
+    def bool_expr(self, expr: Any, active: Optional[str]) -> str:
+        """Lower to a predicate; ``active`` gates checks (short circuit)."""
+        if isinstance(expr, (int, float)):
+            _iv, bad = self.static_int(expr, "boolean_literal")
+            self.emit_static_fail(bad, active)
+            bit = bool(expr) if isinstance(expr, bool) else float(expr) != 0.0
+            return self.const_p(bit)
+        if isinstance(expr, str):
+            v = self.bool_operand(expr, active)
+            p = self.reg("pred")
+            self.emit("setp", "ne", "f32", p, v, 0.0)
+            return p
+        if not isinstance(expr, Mapping):
+            self.deferred_error("TypeError", f"bad boolean expr: {expr!r}", active)
+            return self.const_p(False)
+        op = expr["op"]
+        args = expr["args"]
+        if op in self._CMP:
+            a = self.bool_operand(args[0], active)
+            b = self.bool_operand(args[1], active)
+            p = self.reg("pred")
+            self.emit("setp", self._CMP[op], "f32", p, a, b)
+            return p
+        if op == "not":
+            inner = self.bool_expr(args[0], active)
+            p = self.reg("pred")
+            self.emit("not_p", p, inner)
+            return p
+        if op in ("and", "or"):
+            left = self.bool_expr(args[0], active)
+            if op == "and":
+                right_on = left
+            else:
+                right_on = self.reg("pred")
+                self.emit("not_p", right_on, left)
+            if active is not None:
+                both = self.reg("pred")
+                self.emit("and_p", both, active, right_on)
+                right_on = both
+            right = self.bool_expr(args[1], right_on)
+            p = self.reg("pred")
+            self.emit("and_p" if op == "and" else "or_p", p, left, right)
+            return p
+        self.deferred_error("ValueError", f"unsupported boolean op: {op!r}", active)
+        return self.const_p(False)
+
+
+def lower_circuit(
+    case: Mapping[str, Any], *, paranoid: bool = False, assume_grids: bool = False
+) -> CircuitProgram:
+    """Lower one export case's ops (one step) to ``CircuitProgram``.
+
+    ``paranoid=True`` keeps every check the reference makes, including the
+    read-side exactness re-checks that can never fail first.
+    ``assume_grids=True`` lets range analysis assume loaded wires and table
+    entries lie within their declared grids; only use it for states that
+    do (``state_within_grids``).
+    """
+    return _Lowerer(case, paranoid=paranoid, assume_grids=assume_grids).lower(case["ops"])
+
+
+def state_within_grids(case: Mapping[str, Any]) -> bool:
+    """True when ``state0``'s wires and tables all lie within declared grids."""
+    grids = {}
+    for t in case["decls"]["tables"]:
+        grids[t["name"]] = (float(t["grid"][0]), float(t["grid"][1]))
+    for w in case["decls"]["wires"]:
+        grids[w["name"]] = (float(w["grid"][0]), float(w["grid"][1]))
+    state0 = case["state0"]
+    for name, value in state0["wires"].items():
+        if name in grids and not (grids[name][0] <= float(value) <= grids[name][1]):
+            return False
+    for name, values in state0["tables"].items():
+        if name in grids:
+            lo, hi = grids[name]
+            if any(not (lo <= float(v) <= hi) for v in values):
+                return False
+    return True
+
+
+# --------------------------------------------------------------------------
+# PTX text
+# --------------------------------------------------------------------------
+def _f32_hex(v: float) -> str:
+    return "0f%08X" % struct.unpack("<I", struct.pack("<f", float(v)))[0]
+
+
+def _f64_hex(v: float) -> str:
+    return "0d%016X" % struct.unpack("<Q", struct.pack("<d", float(v)))[0]
+
+
+def _operand(x: Any, ty: str) -> str:
+    if isinstance(x, str):
+        return x
+    if ty == "f32":
+        return _f32_hex(x)
+    return str(int(x))
+
+
+def emit_ptx(
+    prog: CircuitProgram,
+    *,
+    target: str = DEFAULT_TARGET,
+    ptx_version: str = DEFAULT_PTX_VERSION,
+    kernel_name: str = KERNEL_NAME,
+) -> str:
+    """Print ``prog`` as one PTX kernel.
+
+    Signature: ``kernel(u64 slots, u64 tables, u64 viol, u64 bad, u64 latch,
+    u32 batch)``. Thread ``i`` uses ``slots[i*n_wires : ...]`` (f32),
+    ``tables[i*table_total : ...]`` (f32), ``viol[i]`` (u32, first failing
+    check or 0xFFFFFFFF), ``bad[i]`` (f64) and ``latch[i]`` (u32: 1 when an
+    ``index_read`` set ``incomplete`` this step).
+    """
+    by_type: Dict[str, List[int]] = {}
+    for r, ty in prog.reg_types.items():
+        by_type.setdefault(ty, []).append(int(r[2:]))
+    decl_prefix = {"f32": ("f32", "%f"), "f64": ("f64", "%d"),
+                   "s64": ("s64", "%l"), "pred": ("pred", "%p")}
+    lines: List[str] = [
+        f".version {ptx_version}",
+        f".target {target}",
+        ".address_size 64",
+        "",
+        f".visible .entry {kernel_name}(",
+        "    .param .u64 p_slots,",
+        "    .param .u64 p_tables,",
+        "    .param .u64 p_viol,",
+        "    .param .u64 p_bad,",
+        "    .param .u64 p_latch,",
+        "    .param .u32 p_batch",
+        ")",
+        "{",
+    ]
+    for ty, nums in sorted(by_type.items()):
+        ptx_ty, prefix = decl_prefix[ty]
+        lines.append(f"    .reg .{ptx_ty} {prefix}<{max(nums) + 1}>;")
+    lines += [
+        "    .reg .u32 %rtid, %rcta, %rntid, %gid, %batch, %viol, %latchu;",
+        "    .reg .u64 %ps, %pt, %pv, %pb, %pl, %off;",
+        "    .reg .s64 %ix;",
+        "    .reg .u64 %ax;",
+        "    .reg .f64 %bad;",
+        "    .reg .pred %pexit, %latch, %first, %fail;",
+        "",
+        "    mov.u32 %rtid, %tid.x;",
+        "    mov.u32 %rcta, %ctaid.x;",
+        "    mov.u32 %rntid, %ntid.x;",
+        "    mad.lo.u32 %gid, %rcta, %rntid, %rtid;",
+        "    ld.param.u32 %batch, [p_batch];",
+        "    setp.ge.u32 %pexit, %gid, %batch;",
+        "    @%pexit bra $DONE;",
+        "    ld.param.u64 %ps, [p_slots];",
+        "    cvta.to.global.u64 %ps, %ps;",
+        f"    mul.wide.u32 %off, %gid, {4 * prog.n_wires};",
+        "    add.u64 %ps, %ps, %off;",
+        "    ld.param.u64 %pt, [p_tables];",
+        "    cvta.to.global.u64 %pt, %pt;",
+        f"    mul.wide.u32 %off, %gid, {4 * max(prog.table_total, 1)};",
+        "    add.u64 %pt, %pt, %off;",
+        "    ld.param.u64 %pv, [p_viol];",
+        "    cvta.to.global.u64 %pv, %pv;",
+        "    mul.wide.u32 %off, %gid, 4;",
+        "    add.u64 %pv, %pv, %off;",
+        "    ld.param.u64 %pb, [p_bad];",
+        "    cvta.to.global.u64 %pb, %pb;",
+        "    mul.wide.u32 %off, %gid, 8;",
+        "    add.u64 %pb, %pb, %off;",
+        "    ld.param.u64 %pl, [p_latch];",
+        "    cvta.to.global.u64 %pl, %pl;",
+        "    mul.wide.u32 %off, %gid, 4;",
+        "    add.u64 %pl, %pl, %off;",
+        f"    mov.u32 %viol, {NO_VIOLATION};",
+        f"    mov.f64 %bad, {_f64_hex(0.0)};",
+        "    setp.ne.u32 %latch, %rtid, %rtid;",
+        "    setp.eq.u32 %first, %rtid, %rtid;",
+    ]
+    cmp_suffix_f = {"eq": "eq", "ne": "neu", "ge": "ge", "gt": "gt", "le": "le", "lt": "lt"}
+    for ins in prog.ir:
+        op = ins[0]
+        if op == "ld_wire":
+            lines.append(f"    ld.global.f32 {ins[1]}, [%ps+{4 * ins[2]}];")
+        elif op == "st_wire":
+            lines.append(f"    st.global.f32 [%ps+{4 * ins[1]}], {ins[2]};")
+        elif op == "ld_tab":
+            _, dst, off, idx = ins
+            lines.append(f"    shl.b64 %ix, {idx}, 2;")
+            lines.append("    add.u64 %ax, %pt, %ix;")
+            lines.append(f"    ld.global.f32 {dst}, [%ax+{4 * off}];")
+        elif op == "st_tab":
+            lines.append(f"    st.global.f32 [%pt+{4 * ins[1]}], {ins[2]};")
+        elif op == "mov_f":
+            lines.append(f"    mov.f32 {ins[1]}, {_f32_hex(ins[2])};")
+        elif op == "mov_d":
+            lines.append(f"    mov.f64 {ins[1]}, {_f64_hex(ins[2])};")
+        elif op == "mov_l":
+            lines.append(f"    mov.s64 {ins[1]}, {int(ins[2])};")
+        elif op == "mov_p":
+            # No immediate predicate move: compare a register with itself.
+            cmp = "eq" if ins[2] else "ne"
+            lines.append(f"    setp.{cmp}.u32 {ins[1]}, %rtid, %rtid;")
+        elif op == "cvt_l_f":
+            lines.append(f"    cvt.rzi.s64.f32 {ins[1]}, {ins[2]};")
+        elif op == "cvt_f_l":
+            lines.append(f"    cvt.rn.f32.s64 {ins[1]}, {ins[2]};")
+        elif op == "cvt_d_f":
+            lines.append(f"    cvt.f64.f32 {ins[1]}, {ins[2]};")
+        elif op == "cvt_d_l":
+            lines.append(f"    cvt.rn.f64.s64 {ins[1]}, {ins[2]};")
+        elif op == "setp":
+            _, cmp, ty, dst, a, b = ins
+            suffix = cmp_suffix_f[cmp] if ty == "f32" else cmp
+            lines.append(
+                f"    setp.{suffix}.{ty} {dst}, {_operand(a, ty)}, {_operand(b, ty)};"
+            )
+        elif op == "and_p":
+            lines.append(f"    and.pred {ins[1]}, {ins[2]}, {ins[3]};")
+        elif op == "or_p":
+            lines.append(f"    or.pred {ins[1]}, {ins[2]}, {ins[3]};")
+        elif op == "not_p":
+            lines.append(f"    not.pred {ins[1]}, {ins[2]};")
+        elif op == "selp":
+            _, ty, dst, a, b, p = ins
+            lines.append(
+                f"    selp.{'f32' if ty == 'f32' else 's64'} {dst}, "
+                f"{_operand(a, ty)}, {_operand(b, ty)}, {p};"
+            )
+        elif op == "add_f":
+            lines.append(f"    add.rn.f32 {ins[1]}, {ins[2]}, {_operand(ins[3], 'f32')};")
+        elif op == "mul_f":
+            lines.append(f"    mul.rn.f32 {ins[1]}, {ins[2]}, {_operand(ins[3], 'f32')};")
+        elif op == "add_l":
+            lines.append(f"    add.s64 {ins[1]}, {ins[2]}, {_operand(ins[3], 's64')};")
+        elif op == "mul_l":
+            lines.append(f"    mul.lo.s64 {ins[1]}, {ins[2]}, {_operand(ins[3], 's64')};")
+        elif op == "abs_l":
+            lines.append(f"    abs.s64 {ins[1]}, {ins[2]};")
+        elif op == "max_l":
+            lines.append(f"    max.s64 {ins[1]}, {ins[2]}, {_operand(ins[3], 's64')};")
+        elif op == "min_l":
+            lines.append(f"    min.s64 {ins[1]}, {ins[2]}, {_operand(ins[3], 's64')};")
+        elif op == "check":
+            _, k, ok, src, ty = ins
+            # %first stays true until some check fails.
+            lines.append(f"    and.pred %fail, %first, !{ok};")
+            lines.append(f"    @%fail mov.u32 %viol, {k};")
+            if src is not None:
+                cvt = "cvt.f64.f32" if ty == "f32" else "cvt.rn.f64.s64"
+                lines.append(f"    @%fail {cvt} %bad, {src};")
+            lines.append(f"    and.pred %first, %first, {ok};")
+        elif op == "latch":
+            lines.append(f"    or.pred %latch, %latch, {ins[1]};")
+        else:  # pragma: no cover - guarded by the lowering
+            raise ValueError(f"unknown IR op {op!r}")
+    lines += [
+        "    st.global.u32 [%pv], %viol;",
+        "    st.global.f64 [%pb], %bad;",
+        "    selp.u32 %latchu, 1, 0, %latch;",
+        "    st.global.u32 [%pl], %latchu;",
+        "$DONE:",
+        "    ret;",
+        "}",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------
+# CPU interpreter of the same instruction list (PTX semantics)
+# --------------------------------------------------------------------------
+_S64_MIN = -(1 << 63)
+_S64_MAX = (1 << 63) - 1
+
+
+def _f32(v: float) -> float:
+    """Round a Python float to float32 (round to nearest even)."""
+    return struct.unpack("<f", struct.pack("<f", v))[0]
+
+
+def _cvt_rzi_s64_f32(x: float) -> int:
+    """``cvt.rzi.s64.f32``: truncate, NaN -> 0, saturate at the s64 range."""
+    if math.isnan(x):
+        return 0
+    if math.isinf(x):
+        return _S64_MAX if x > 0 else _S64_MIN
+    t = int(x)  # truncation toward zero
+    return max(_S64_MIN, min(_S64_MAX, t))
+
+
+def _wrap_s64(v: int) -> int:
+    v &= (1 << 64) - 1
+    return v - (1 << 64) if v >= (1 << 63) else v
+
+
+def _f32_cmp(cmp: str, a: float, b: float) -> bool:
+    if cmp == "ne":  # setp.neu: true when unordered
+        return math.isnan(a) or math.isnan(b) or a != b
+    if math.isnan(a) or math.isnan(b):
+        return False
+    return {"eq": a == b, "ge": a >= b, "gt": a > b, "le": a <= b, "lt": a < b}[cmp]
+
+
+def simulate(
+    prog: CircuitProgram, slots: List[float], tables: List[float]
+) -> Tuple[List[float], List[float], int, float, bool]:
+    """Run one thread of ``prog`` on the CPU with PTX semantics.
+
+    ``slots`` (wire values) and ``tables`` (all tables, concatenated) are
+    float32 values as Python floats; both are updated copies. Returns
+    ``(slots, tables, viol, bad, latch)``.
+    """
+    slots = list(slots)
+    tables = list(tables)
+    reg: Dict[str, Any] = {}
+    viol = NO_VIOLATION
+    bad = 0.0
+    latch = False
+
+    def val(x: Any, ty: str) -> Any:
+        if isinstance(x, str):
+            return reg[x]
+        return _f32(float(x)) if ty == "f32" else int(x)
+
+    for ins in prog.ir:
+        op = ins[0]
+        if op == "ld_wire":
+            reg[ins[1]] = slots[ins[2]]
+        elif op == "st_wire":
+            slots[ins[1]] = reg[ins[2]]
+        elif op == "ld_tab":
+            reg[ins[1]] = tables[ins[2] + reg[ins[3]]]
+        elif op == "st_tab":
+            tables[ins[1]] = reg[ins[2]]
+        elif op == "mov_f":
+            reg[ins[1]] = _f32(float(ins[2]))
+        elif op == "mov_d":
+            reg[ins[1]] = float(ins[2])
+        elif op == "mov_l":
+            reg[ins[1]] = int(ins[2])
+        elif op == "mov_p":
+            reg[ins[1]] = bool(ins[2])
+        elif op == "cvt_l_f":
+            reg[ins[1]] = _cvt_rzi_s64_f32(reg[ins[2]])
+        elif op == "cvt_f_l":
+            reg[ins[1]] = _f32(float(reg[ins[2]]))
+        elif op == "cvt_d_f":
+            reg[ins[1]] = float(reg[ins[2]])
+        elif op == "cvt_d_l":
+            reg[ins[1]] = float(reg[ins[2]])
+        elif op == "setp":
+            _, cmp, ty, dst, a, b = ins
+            av = val(a, ty)
+            bv = val(b, ty)
+            if ty == "f32":
+                reg[dst] = _f32_cmp(cmp, av, bv)
+            else:
+                reg[dst] = {"eq": av == bv, "ne": av != bv, "ge": av >= bv,
+                            "gt": av > bv, "le": av <= bv, "lt": av < bv}[cmp]
+        elif op == "and_p":
+            reg[ins[1]] = reg[ins[2]] and reg[ins[3]]
+        elif op == "or_p":
+            reg[ins[1]] = reg[ins[2]] or reg[ins[3]]
+        elif op == "not_p":
+            reg[ins[1]] = not reg[ins[2]]
+        elif op == "selp":
+            _, ty, dst, a, b, p = ins
+            reg[dst] = val(a, ty) if reg[p] else val(b, ty)
+        elif op == "add_f":
+            reg[ins[1]] = _f32(reg[ins[2]] + val(ins[3], "f32"))
+        elif op == "mul_f":
+            reg[ins[1]] = _f32(reg[ins[2]] * val(ins[3], "f32"))
+        elif op == "add_l":
+            reg[ins[1]] = _wrap_s64(reg[ins[2]] + val(ins[3], "s64"))
+        elif op == "mul_l":
+            reg[ins[1]] = _wrap_s64(reg[ins[2]] * val(ins[3], "s64"))
+        elif op == "abs_l":
+            v = reg[ins[2]]
+            reg[ins[1]] = _wrap_s64(-v) if v < 0 else v
+        elif op == "max_l":
+            reg[ins[1]] = max(reg[ins[2]], val(ins[3], "s64"))
+        elif op == "min_l":
+            reg[ins[1]] = min(reg[ins[2]], val(ins[3], "s64"))
+        elif op == "check":
+            _, k, ok, src, _ty = ins
+            if viol == NO_VIOLATION and not reg[ok]:
+                viol = k
+                bad = float(reg[src]) if src is not None else 0.0
+        elif op == "latch":
+            latch = latch or reg[ins[1]]
+        else:  # pragma: no cover
+            raise ValueError(f"unknown IR op {op!r}")
+    return slots, tables, viol, bad, latch
