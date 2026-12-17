@@ -3075,31 +3075,69 @@ compile_aggregate_helpers_to_elixir(Code) :-
   the compound-Template scenarios use only structures and atomic
   args.
   """
+  # seen is {next_index, %{addr => {:open, index} | {:done, copied}}}.
+  # A back-edge becomes {:cycle, index} instead of walking forever, so
+  # ==/2 on a cyclic term terminates. The index is the order the node
+  # was first entered on THIS walk, so two heaps with the same cycle
+  # shape (X = f(X) and Y = f(Y)) copy to equal terms. Acyclic terms
+  # still copy to the same {:struct, functor, args} / unbound shapes.
   def deep_copy_value(state, val) do
-    case val do
-      {:write_hole, addr} ->
-        deep_copy_value(state, {:unbound, {:heap_ref, addr}})
-      {:unbound, _} = unb ->
-        derefed = deref_var(state, unb)
-        if derefed == unb, do: unb, else: deep_copy_value(state, derefed)
-      {:ref, addr} ->
+    {copied, _seen} = deep_copy_term(state, val, {0, %{}})
+    copied
+  end
+
+  defp deep_copy_term(state, {:write_hole, addr}, seen) do
+    deep_copy_term(state, {:unbound, {:heap_ref, addr}}, seen)
+  end
+
+  defp deep_copy_term(state, {:unbound, {:heap_ref, addr}} = unb, {next, tabs} = seen) do
+    case Map.get(tabs, addr) do
+      {:open, index} -> {{:cycle, index}, seen}
+      {:done, copied} -> {copied, seen}
+      nil ->
+        case Map.get(state.heap, addr) do
+          {:unbound, {:heap_ref, ^addr}} -> {unb, seen}
+          nil -> {unb, seen}
+          other ->
+            seen1 = {next + 1, Map.put(tabs, addr, {:open, next})}
+            {copied, {n2, t2}} = deep_copy_term(state, other, seen1)
+            {copied, {n2, Map.put(t2, addr, {:done, copied})}}
+        end
+    end
+  end
+
+  defp deep_copy_term(state, {:unbound, _} = unb, seen) do
+    derefed = deref_var(state, unb)
+    if derefed == unb, do: {unb, seen}, else: deep_copy_term(state, derefed, seen)
+  end
+
+  defp deep_copy_term(state, {:ref, addr}, {next, tabs} = seen) do
+    case Map.get(tabs, addr) do
+      {:open, index} -> {{:cycle, index}, seen}
+      {:done, copied} -> {copied, seen}
+      nil ->
         case Map.get(state.heap, addr) do
           {:str, functor} ->
             arity = parse_functor_arity(functor)
-            args =
+            seen1 = {next + 1, Map.put(tabs, addr, {:open, next})}
+            {args, seen2} =
               if arity > 0 do
-                for i <- 1..arity, do: deep_copy_value(state, Map.get(state.heap, addr + i))
+                Enum.map_reduce(1..arity, seen1, fn i, s ->
+                  deep_copy_term(state, Map.get(state.heap, addr + i), s)
+                end)
               else
-                []
+                {[], seen1}
               end
-            {:struct, functor, args}
+            copied = {:struct, functor, args}
+            {n2, t2} = seen2
+            {copied, {n2, Map.put(t2, addr, {:done, copied})}}
           _ ->
-            val
+            {{:ref, addr}, {next, Map.put(tabs, addr, {:done, {:ref, addr}})}}
         end
-      _ ->
-        val
     end
   end
+
+  defp deep_copy_term(_state, val, seen), do: {val, seen}
 
   @doc """
   Reduce :agg_accum per :agg_type, bind the result to :agg_result_reg,
