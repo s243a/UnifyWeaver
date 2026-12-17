@@ -111,6 +111,20 @@ def prepare_tree(parents: Sequence[int], max_depth: int) -> Dict[str, Any]:
 # --------------------------------------------------------------------------
 # Circuit
 # --------------------------------------------------------------------------
+def max_nodes(max_depth: int) -> int:
+    """The largest tree the PTX op accepts at this depth bound.
+
+    IDs are checked separately (they must be exact too, so ``n <= 2^24``).
+    The tightest value is the row offset: the ``paths`` table is read at
+    ``(id - 1) * (max_depth + 1) + k`` and the circuit forms
+    ``id * (max_depth + 1)`` on the way, so ``n * (max_depth + 1)`` must stay
+    within 2^24 for the float32 integer path to be exact. At ``max_depth`` 64
+    that is 258,111 nodes. Checking it here refuses an oversized tree when
+    the op is built, before anything is launched.
+    """
+    return FP32_EXACT_INT_MAX // (max_depth + 1)
+
+
 def build_case(n: int, max_depth: int) -> Dict[str, Any]:
     """The tree-distance circuit for ``n`` nodes and the given bound.
 
@@ -119,6 +133,13 @@ def build_case(n: int, max_depth: int) -> Dict[str, Any]:
     """
     width = max_depth + 1
     m = FP32_EXACT_INT_MAX
+    if n > max_nodes(max_depth):
+        raise ValueError(
+            f"tree too large for the PTX op: {n} nodes at max_depth {max_depth}. "
+            f"Row offsets reach n * (max_depth + 1) = {n * width}, past the exact "
+            f"float32 integer limit 2^24 = {m}; at this bound the op takes at most "
+            f"{max_nodes(max_depth)} nodes. Use a smaller max_depth, or the PyTorch "
+            f"versions in tree_distance_dot.py, which index in int64.")
     ops: List[Dict[str, Any]] = []
 
     def in_range(x):

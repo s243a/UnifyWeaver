@@ -33,6 +33,17 @@ synthetic.
 distance can reach `2·max_depth`. Preparing a tree with a deeper node is an
 error.
 
+**Size limit.** The PTX op computes in float32, which holds integers
+exactly only up to 2^24. Two checks follow from that. IDs must be at most
+2^24. Row offsets into the `paths` table reach `n·(max_depth + 1)`, so that
+must also stay within 2^24, and this is the limit that binds first. At
+`max_depth` 64 the op takes at most 258,111 nodes
+(`ptx_tree_distance.max_nodes`). A larger tree is refused when the op is
+built, before any launch. The PyTorch versions below index in int64 and
+have no such limit. Integer offsets in the kernel would lift it. The
+proposal addendum covers declaring the ID type and range so that the
+compiler can choose the offset width.
+
 ## A second version: dot products of ancestor rows
 
 Each node's ancestor row marks every ancestor, the node included. For two

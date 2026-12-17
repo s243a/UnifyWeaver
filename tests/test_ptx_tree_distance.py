@@ -67,6 +67,7 @@ if HAVE_TORCH:
     from wam_circuit_py.ptx_tree_distance import (
         TreeDistanceOp,
         build_case,
+        max_nodes,
         prepare_tree,
     )
 
@@ -305,6 +306,36 @@ class TestDotProductVersions(unittest.TestCase):
                     self.assertFalse(t.requires_grad)
                 d0, b0, s0 = fn(torch.zeros((0, 2), dtype=torch.int64))
                 self.assertEqual((d0.numel(), b0.numel(), s0.numel()), (0, 0, 0))
+
+
+@unittest.skipUnless(HAVE_TORCH, "torch required")
+class TestSizePreflight(unittest.TestCase):
+    """Row offsets n * (max_depth + 1) must stay within float32's exact 2^24.
+
+    Past that, the op used to build and then fail every row at run time with
+    an exact-mode check; it now refuses the tree when it is built.
+    """
+
+    def test_limit_values(self):
+        self.assertEqual(max_nodes(64), 258111)
+        self.assertEqual(max_nodes(1023), 16384)
+        self.assertEqual(max_nodes(0), 1 << 24)
+
+    def test_largest_tree_at_depth_64_is_accepted_and_exact(self):
+        n = max_nodes(64)
+        op = TreeDistanceOp([i // 2 for i in range(1, n + 1)], max_depth=64)
+        dist, bad, _status = op.checked(torch.tensor([[n, n], [n, 1], [n - 1, n]]))
+        self.assertEqual(dist.tolist(), [0, 17, 2])
+        self.assertEqual(bad.tolist(), [0, 0, 0])
+
+    def test_one_more_node_is_refused_before_launch(self):
+        for max_depth in (64, 1023):
+            n = max_nodes(max_depth) + 1
+            parents = [i // 2 for i in range(1, n + 1)]
+            with self.assertRaisesRegex(ValueError, f"at most {n - 1} nodes"):
+                TreeDistanceOp(parents, max_depth=max_depth)
+            with self.assertRaisesRegex(ValueError, "tree too large for the PTX op"):
+                build_case(n, max_depth)
 
 
 @unittest.skipUnless(HAVE_TORCH and HAVE_SWIPL and HAVE_JAX, "torch, swipl and jax required")
