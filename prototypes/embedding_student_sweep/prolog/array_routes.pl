@@ -47,7 +47,7 @@
 % IR could express them.
 declaration(P) :-
     memberchk(P, [setting/2, param/3, optimizer/1, learning_rate/2, train/1, signature/2, data_shape/2,
-                  axis/2, index/4, tree/3, lowering_route/1]).
+                  axis/2, index/4, tree/3, lowering_route/1, precision/2]).
 
 main :-
     current_prolog_flag(argv, Argv0),

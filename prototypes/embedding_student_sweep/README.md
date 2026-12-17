@@ -5467,6 +5467,76 @@ not looked up in this session.)
   next step. A hand-written CUDA backend is worth sizing after that
   number exists.
 
+## Half precision and the network's own numbers: fault and fix
+
+Found on the PC's GPU run of the 16-bit check: in a float16 run every
+score came out NaN on a tree with a folder of more than 255
+neighbours.
+
+**Cause.** Half precision ends at 65,504. `conductance` squares the
+degree, so a degree above 255 overflows; the mean of the squares is
+then infinite, and every conductance becomes NaN, not only the busy
+folder's. Half precision also cannot count past 2,048 by adding ones,
+so a larger degree is simply wrong.
+
+**The real tree was never affected.** Its largest degree is 167. The
+tree the PC saw it on (degree up to 328) was the random one the check
+builds when given no data. The earlier statement here that no run
+produced NaN was about the real tree and stands for it.
+
+**Reproduced on CPU before the fix** (`prolog/check_fp16_network.py`,
+a made-up tree with one folder of 3,000 children): in a float16
+context the degree was wrong by 32%, the prior by 9%, all 3,399
+conductances NaN and all 27,200 scores NaN, on both backends.
+
+**The fix, in the spec.** A new declaration:
+
+```prolog
+precision(degree, float32).
+precision(conductance, float32).
+precision(prior, float32).
+precision(degree_graph, float32).
+precision(conductance_graph, float32).
+```
+
+`precision(Rule, float32)` means the rule is computed in at least
+32-bit whatever the precision of the run, and its result is handed
+back in the run's own precision. `degree` is declared as well as the
+two rules asked for, because the count itself goes wrong past 2,048;
+the two graph rules have the same arithmetic. The generator lowers a
+declared rule with two extra lines (`K.widened("float32")` on entry,
+`caller.narrowed(...)` on return). A run that is already 32- or
+64-bit gets the same context back, so nothing changes for it. These
+rules take no per-item array, so the cost is one array per folder or
+per edge, not one per item.
+
+**After the fix** (`results_prolog_fp16_network_cpu.json`):
+
+| Tree | Rule, float16 context | JAX | PyTorch |
+| --- | --- | --- | --- |
+| Made-up, degree 3,000 | degree | exact | exact |
+| | conductance, largest relative error | 1.2e-3 | 1.2e-3 |
+| | prior, largest relative error | 2.1e-4 | 2.1e-4 |
+| | scores: NaN | 0 of 27,200 | 0 of 27,200 |
+| | scores: top-10 shared with float64 | 0.938 | 0.938 |
+| Real, degree 167 | conductance, largest relative error | 4.5e-4 (was 1.7e-3) | 4.5e-4 |
+| | scores: top-10 shared with float64 | 0.962 | 0.975 |
+
+The limit for the network's numbers is two float16 rounding steps
+(2e-3); results come back as float16; float32 and float64 contexts
+give what they gave before. `check_arrays.py` (with the trained
+checkpoint), `check_cg_zero_rows.py`, `check_sweeps.py` on the real
+tree and `check_routes.py` still pass.
+
+**Limits.** The result is still stored in float16 when the run is
+float16, so a degree above 65,504 would overflow on the way back; not
+reached here (the largest tested is 3,000). The generated text of the
+five rules changed, and with it `SPEC_HASH`. Not yet run on a GPU:
+
+```
+python prolog/check_fp16_network.py --data fixture.npz --torch-device cuda --out results_prolog_fp16_network_gpu.json
+```
+
 ## What was run
 
 - **Tree and text:** WordNet 3.0 nouns, the subtree under "whole, unit"

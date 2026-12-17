@@ -10,6 +10,7 @@ the spec.
     ctx = Context("jax", "indices.json", params={...}, data={...})
     z = model_gen.student_logits(ctx, q, title)
 """
+import copy
 import json
 import os
 
@@ -33,16 +34,13 @@ class Context:
             import jax
             import jax.numpy as jnp
             self.jax, self.xp = jax, jnp
-            self._arr = lambda x, dt=dtype: jnp.asarray(x, dtype=dt)
             self._idx = lambda x: jnp.asarray(np.asarray(x, np.int64))
         else:
             import torch
             self.torch = torch
             self.device = device or "cpu"
-            self._arr = lambda x, dt=dtype: (x.to(getattr(torch, dt)) if isinstance(x, torch.Tensor)
-                                            else torch.as_tensor(np.asarray(x), dtype=getattr(torch, dt),
-                                                                 device=self.device))
             self._idx = lambda x: torch.as_tensor(np.asarray(x, np.int64), device=self.device)
+        self._arr = self._array_maker(dtype)
         self.index = {n: dict(v, positions=self._idx(v["positions"])) for n, v in meta["index"].items()}
         self.s = dict(meta.get("settings", {}))
         if module is not None:
@@ -63,6 +61,31 @@ class Context:
             # the level schedule of the sweeps, as exported: edge positions per level, deepest first
             self.levels = [(self._idx(lv), self._idx(child[lv]), self._idx(par[lv]))
                            for lv in (np.asarray(x, int) for x in t.get("levels", []))]
+
+    def _array_maker(self, dtype):
+        if self.backend == "jax":
+            return lambda x, dt=dtype: self.xp.asarray(x, dtype=dt)
+        torch = self.torch
+        return lambda x, dt=dtype: (x.to(getattr(torch, dt)) if isinstance(x, torch.Tensor)
+                                    else torch.as_tensor(np.asarray(x), dtype=getattr(torch, dt), device=self.device))
+
+    # ---- a rule the spec declares at a precision (precision/2) ----
+    _RANK = {"float16": 0, "bfloat16": 0, "float32": 1, "float64": 2}
+
+    def widened(self, dtype):
+        """This context for a rule declared precision(Rule, dtype): the same tables, settings and
+        parameters, with arrays made in `dtype`. A context that is already as wide is returned
+        as it is, so a 32- or 64-bit run is untouched."""
+        if self._RANK[self.dtype] >= self._RANK[dtype]:
+            return self
+        wide = copy.copy(self)                       # shares everything; nothing is copied or cached
+        wide.dtype = dtype
+        wide._arr = wide._array_maker(dtype)
+        return wide
+
+    def narrowed(self, wide, x):
+        """The result of such a rule, in this context's precision."""
+        return x if wide is self else self._arr(x)
 
     # ---- the caller's order ----
     def positions(self, axis, ids):

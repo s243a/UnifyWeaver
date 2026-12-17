@@ -190,6 +190,21 @@ sd_all(X, Sd) :-
     mean_all(Sq, Var),
     ew(Sd, sqrt(Var)).
 
+% --- Precision ---------------------------------------------------------------
+% precision(Rule, float32): Rule is computed in at least 32-bit whatever the
+% precision of the run, and its result is handed back in the run's own.
+% The network's own numbers need it. Half precision ends at 65,504 and
+% conductance squares the degree, so one folder with more than 255
+% neighbours made every conductance, and then every score, NaN; and half
+% precision cannot count a degree past 2,048 by adding ones. These rules
+% take no per-item array, so the wider arithmetic costs one array per
+% folder or per edge, not one per item.
+precision(degree, float32).
+precision(conductance, float32).
+precision(prior, float32).
+precision(degree_graph, float32).
+precision(conductance_graph, float32).
+
 % --- The re-ranker's network ----------------------------------------------
 % degree(N): neighbours per folder, as a segment sum over the edges.
 degree(N) :-

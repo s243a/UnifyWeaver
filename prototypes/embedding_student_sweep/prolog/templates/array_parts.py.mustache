@@ -8,4 +8,10 @@ the next marker, newlines included: "function" starts with two blank lines.
 
 def {{name}}({{signature}}):
 {{body}}    return {{result}}
+{{case function_at_precision}}
+
+def {{name}}({{signature}}):
+    # declared precision({{name}}, {{precision}}): computed at least that wide, returned as the caller keeps it
+    caller, K = K, K.widened("{{precision}}")
+{{body}}    return caller.narrowed(K, {{result}})
 {{/match}}

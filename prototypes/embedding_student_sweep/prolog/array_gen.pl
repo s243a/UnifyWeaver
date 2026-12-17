@@ -63,6 +63,10 @@ ag_compile(Spec, Clauses, Source) :-
                  gt_part(array_parts, entry, [name=N, value=St], T) ), ShapeLines),
     (   memberchk(optimizer(O), Clauses) -> must_be(oneof([adam, sgd]), O) ; O = false ),
     (   memberchk(train(Tr), Clauses) -> true ; Tr = false ),
+    findall(N-P, ( member(precision(N, P), Clauses), must_be(oneof([float32, float64]), P),
+                   (   member(H-_, Rules), rule_name(H, N) -> true ; existence_error(rule_for_precision, N) ) ),
+            Precisions),
+    b_setval(ag_precisions, Precisions),
     maplist(rule_text(Rules), Rules, Functions),
     maplist([Ls, Joined]>>atomics_to_string(Ls, Joined),
             [Settings, Params, Rates, ShapeLines, Functions], [SettingsT, ParamsT, RatesT, ShapesT, FunctionsT]),
@@ -97,7 +101,11 @@ rule_text(Rules, Head-Body, Text) :-
     foldl(statement(Rules), Goals, Lines, Env0-0, Env-_),
     atomics_to_string(Lines, BodyText),
     lookup(Out, Env, OutPy),
-    gt_part(array_parts, function, [name=Name, signature=Sig, result=OutPy, body=BodyText], Text).
+    (   nb_current(ag_precisions, Ps), memberchk(Name-Precision, Ps)
+    ->  gt_part(array_parts, function_at_precision,
+                [name=Name, signature=Sig, result=OutPy, precision=Precision, body=BodyText], Text)
+    ;   gt_part(array_parts, function, [name=Name, signature=Sig, result=OutPy, body=BodyText], Text)
+    ).
 
 statement(Rules, Goal, Line, S0, S) :-
     resolve(Rules, Goal, S0, S, Resolved),
