@@ -33,6 +33,19 @@ Gradient: the op is ``params(frozen)``, ``gradient(stop)``. The wrapper
 detaches its input and runs the launch inside an ``autograd.Function`` that
 marks every output non-differentiable, so nothing flows back through it.
 
+Two lowerings make the same row circuit contract (inputs ``a``, ``b``;
+outputs ``dist``, ``bad``), selected by ``TreeDistanceOp(lowering=...)``:
+
+- ``"builder"`` (the default): ``build_case`` below, over root-first path
+  rows.
+- ``"ancestry"``: ``wam_circuit_ancestry.pl``'s ``tree_dist(table)``
+  lowering (count-to-dot over the nearest-first chain table and
+  ``anc_count``), on the row interface by ``anc_lower_rows/4``, which adds
+  the same ID checks (an unknown ID reads as NONE, an absorbing row).
+  ``ancestry_case`` exports it through ``swipl``
+  (``scripts/anc_tree_dist_row_case.pl``). It is here to check parity
+  with the builder before the builder is dropped.
+
 Device: on a CUDA tensor the row kernel runs on the GPU (``cuda-python``,
 PyTorch's primary context and current stream, no copies, no host sync). On
 a CPU tensor the same instruction list runs on the PTX-semantics simulator,
@@ -42,6 +55,10 @@ row by row (slow; for tests and for machines without a GPU).
 from __future__ import annotations
 
 import ctypes
+import json
+import shutil
+import subprocess
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .backend import FP32_EXACT_INT_MAX
@@ -67,6 +84,9 @@ except ImportError:  # pragma: no cover
     HAVE_TORCH = False
 
 KERNEL_NAME = "tree_distance_rows"
+REPO_ROOT = Path(__file__).resolve().parents[4]
+ANCESTRY_CASE_SCRIPT = REPO_ROOT / "scripts" / "anc_tree_dist_row_case.pl"
+LOWERINGS = ("builder", "ancestry")
 INPUTS = ("a", "b")
 OUTPUTS = ("dist", "bad")
 
@@ -211,6 +231,29 @@ def build_case(n: int, max_depth: int) -> Dict[str, Any]:
 # --------------------------------------------------------------------------
 # The op
 # --------------------------------------------------------------------------
+def ancestry_case(parents: Sequence[int], count: str = "table") -> Dict[str, Any]:
+    """The ``tree_dist(count)`` row case from ``wam_circuit_ancestry.pl``.
+
+    Runs ``scripts/anc_tree_dist_row_case.pl`` under ``swipl``; the case's
+    ``state0`` carries the filled ``chain`` and ``anc_count`` tables. The
+    chain width is the tree's actual depth + 1 (the module's forest
+    encoding), not the declared bound.
+    """
+    if count not in ("table", "rowsum"):
+        raise ValueError(f"count must be 'table' or 'rowsum', not {count!r}")
+    swipl = shutil.which("swipl")
+    if swipl is None:
+        raise RuntimeError("the ancestry lowering needs swipl on PATH")
+    done = subprocess.run(
+        [swipl, str(ANCESTRY_CASE_SCRIPT)],
+        input=json.dumps({"parents": [int(p) for p in parents], "count": count}),
+        capture_output=True, text=True,
+    )
+    if done.returncode != 0:
+        raise RuntimeError(f"ancestry lowering failed: {done.stderr.strip()[-2000:]}")
+    return json.loads(done.stdout)
+
+
 def sanitize_ids(ids: "torch.Tensor") -> "torch.Tensor":
     """``[batch, 2]`` node IDs -> exact float32 on the same device, detached.
 
@@ -291,13 +334,25 @@ class TreeDistanceOp:
         max_depth: int,
         target: str = DEFAULT_TARGET,
         ptx_version: str = DEFAULT_PTX_VERSION,
+        lowering: str = "builder",
     ) -> None:
         if not HAVE_TORCH:
             raise ImportError("torch is required for TreeDistanceOp")
+        if lowering not in LOWERINGS:
+            raise ValueError(f"lowering must be one of {LOWERINGS}, not {lowering!r}")
+        # Validates the tree (one root, topological, depth bound) either way.
         self.tree = prepare_tree(parents, max_depth)
-        self.case = build_case(self.tree["n"], max_depth)
+        self.lowering = lowering
+        if lowering == "builder":
+            self.case = build_case(self.tree["n"], max_depth)
+            tables = self.tree
+        else:
+            self.case = ancestry_case(parents)
+            tables = self.case["state0"]["tables"]
         # Grids hold for any prepared tree, so the grid-assuming lowering is
-        # safe: path IDs are in [0, n] and depths in [0, max_depth].
+        # safe: every table value lies in its declared grid (builder: path
+        # IDs in [0, n], depths in [0, max_depth]; ancestry: chain IDs in
+        # [0, n], counts in [0, depth + 1]).
         self.prog = lower_circuit(self.case, assume_grids=True)
         self.init = dict(self.case["state0"]["wires"])
         self.ptx = emit_row_ptx(self.prog, inputs=INPUTS, outputs=OUTPUTS,
@@ -305,7 +360,7 @@ class TreeDistanceOp:
                                 ptx_version=ptx_version, kernel_name=KERNEL_NAME)
         host = []
         for name in self.prog.table_names:
-            host.extend(self.tree[name])
+            host.extend(tables[name])
         self._host_tables = host
         self._tables: Dict[str, "torch.Tensor"] = {}
         self._kernels: Dict[str, _CudaRowKernel] = {}

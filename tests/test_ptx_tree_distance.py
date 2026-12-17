@@ -66,6 +66,7 @@ if HAVE_TORCH:
     from wam_circuit_py.ptx_codegen import ROW_CHECK_FAILED, ROW_OK
     from wam_circuit_py.ptx_tree_distance import (
         TreeDistanceOp,
+        ancestry_case,
         build_case,
         max_nodes,
         prepare_tree,
@@ -239,6 +240,7 @@ class TestDotProductVersions(unittest.TestCase):
 
         return {
             "ptx": TreeDistanceOp(parents, max_depth=max_depth),
+            "ptx_ancestry": TreeDistanceOp(parents, max_depth=max_depth, lowering="ancestry"),
             "dense": AncestorDotDistance(parents, max_depth=max_depth),
             "dense_chunked": AncestorDotDistance(parents, max_depth=max_depth, max_chunk_elems=64),
             "list": AncestorListDistance(parents, max_depth=max_depth),
@@ -370,10 +372,92 @@ class TestRowKernelAssembles(unittest.TestCase):
             for max_depth in (8, 64):
                 with self.subTest(target=target, max_depth=max_depth):
                     parents, _l, _r = chain_tree(max_depth)
-                    op = TreeDistanceOp(parents, max_depth=max_depth, target=target,
-                                        ptx_version="7.0" if target == "sm_75" else "7.1")
-                    ok, err = assemble_ptx(op.ptx, target=target)
-                    self.assertTrue(ok, err)
+                    lowerings = ("builder", "ancestry") if HAVE_SWIPL else ("builder",)
+                    for lowering in lowerings:
+                        op = TreeDistanceOp(parents, max_depth=max_depth, target=target,
+                                            ptx_version="7.0" if target == "sm_75" else "7.1",
+                                            lowering=lowering)
+                        ok, err = assemble_ptx(op.ptx, target=target)
+                        self.assertTrue(ok, (lowering, err))
+
+
+def _op_inputs(node, skip=("op", "out", "table")):
+    """Every wire name an op (or a nested boolean expression) reads."""
+    if isinstance(node, str):
+        return {node}
+    found = set()
+    if isinstance(node, dict):
+        for key, value in node.items():
+            if key not in skip:
+                found |= _op_inputs(value)
+    elif isinstance(node, list):
+        for value in node:
+            found |= _op_inputs(value)
+    return found
+
+
+def raw_id_reads(ops, sanitized):
+    """``index_read`` ops whose index depends on a raw ``a`` / ``b``.
+
+    Taint flows from ``a`` and ``b`` through every op except those whose
+    outputs are in ``sanitized`` (the gated safe IDs) and ``boolean`` ops,
+    whose 0/1 outputs (the validity flags) never carry the raw value.
+    """
+    tainted = {"a", "b"}
+    bad = []
+    for op in ops:
+        reads = _op_inputs(op)
+        if op["op"] == "index_read" and op["index"] in tainted:
+            bad.append(op)
+        if op.get("out") in sanitized or op["op"] == "boolean":
+            continue
+        if reads & tainted:
+            tainted.add(op["out"])
+    return bad
+
+
+@unittest.skipUnless(HAVE_TORCH and HAVE_SWIPL, "torch and swipl required")
+class TestAncestryLowering(unittest.TestCase):
+    """``wam_circuit_ancestry.pl``'s ``tree_dist(table)`` on the row interface.
+
+    ``anc_lower_rows/4`` puts #4498's ID checks in front of the module's
+    count-to-dot ops; ``TreeDistanceOp(lowering="ancestry")`` runs it
+    through the same row kernel. Answer parity with the builder and SWI is
+    in ``TestDotProductVersions`` (it is one of the versions there); these
+    are the structural checks.
+    """
+
+    def test_reads_never_use_a_raw_id(self):
+        for name, parents in TREES.items():
+            with self.subTest(tree=name):
+                case = ancestry_case(parents)
+                ops = case["ops"]
+                self.assertTrue(any(op["op"] == "index_read" for op in ops))
+                self.assertEqual(raw_id_reads(ops, {"q_node", "q_anc"}), [])
+                # the gates are the validity flags, computed before any read
+                gates = {op["out"]: op["gate"] for op in ops if op["out"] in ("q_node", "q_anc")}
+                self.assertEqual(gates, {"q_node": "row_va", "q_anc": "row_vb"})
+                first_read = next(i for i, op in enumerate(ops) if op["op"] == "index_read")
+                flags = [i for i, op in enumerate(ops) if op["out"] in ("row_va", "row_vb")]
+                self.assertTrue(all(i < first_read for i in flags))
+        # and the same taint check holds for the builder
+        self.assertEqual(raw_id_reads(build_case(10, 4)["ops"], {"sa_g", "sb_g"}), [])
+
+    def test_unknown_ids_never_mark_a_row_incomplete(self):
+        parents = TREES["decl_example"]
+        op = TreeDistanceOp(parents, max_depth=8, lowering="ancestry")
+        ids = torch.tensor([[0, 1], [8, 2], [-5, 99], [2**24, 3], [3, 2**24], [4, 7]])
+        dist, bad, status = op(ids)
+        self.assertEqual(bad.tolist(), [1, 1, 1, 1, 2, 0])
+        self.assertEqual(dist.tolist(), [0, 0, 0, 0, 0, 5])
+        self.assertTrue(bool((status == ROW_OK).all()))
+
+    def test_case_comes_from_the_module(self):
+        case = ancestry_case(TREES["decl_example"])
+        self.assertEqual([t["name"] for t in case["decls"]["tables"]], ["chain", "anc_count"])
+        self.assertEqual(case["state0"]["tables"]["anc_count"], [0, 1, 2, 2, 3, 3, 3, 4])
+        with self.assertRaisesRegex(RuntimeError, "ancestry lowering failed"):
+            ancestry_case([0, 3, 1])  # not topologically numbered
 
 
 @unittest.skipUnless(HAVE_TORCH and HAVE_SWIPL, "torch and swipl required")

@@ -44,6 +44,30 @@ have no such limit. Integer offsets in the kernel would lift it. The
 proposal addendum covers declaring the ID type and range so that the
 compiler can choose the offset width.
 
+## The same circuit from `wam_circuit_ancestry.pl`
+
+Main already lowers tree distance to Circuit IR in
+`src/unifyweaver/targets/wam_circuit_ancestry.pl` (`tree_dist(table)`:
+count-to-dot over a nearest-first chain table and per-node ancestor
+counts). `anc_lower_rows/4` puts that lowering on this op's row interface
+(inputs `a` and `b`, outputs `dist` and `bad`). It adds the same ID checks
+in front: an unknown ID reads as NONE, the module's absorbing row, and
+the row reports `bad`. `scripts/anc_tree_dist_row_case.pl` exports it as
+a circuit case, and `TreeDistanceOp(..., lowering="ancestry")` runs it
+through the same row kernel.
+
+It gives the builder's answers, and SWI's, on every pair of the test
+trees, including unknown IDs and the depth-64 pair. A taint check shows
+that no table read uses a raw ID. It also assembles for `sm_75` and
+`sm_86`. Its chain width is the tree's actual depth + 1, not the declared
+bound. On a 255-node binary tree at `max_depth(64)` that gives 117 ops and
+2,304 table entries, against the builder's 344 ops and 16,830 entries. At
+the same width the builder is smaller (64 ops against 117 at depth 8),
+because the module reads the nearest-first chain at an offset of
+`#anc - 1 - k` with masking. The builder stays the default until a GPU
+run confirms parity there too. The proposal addendum describes dropping
+the builder after that.
+
 ## A second version: dot products of ancestor rows
 
 Each node's ancestor row marks every ancestor, the node included. For two
