@@ -658,7 +658,9 @@ test_llvm_builtin_registry_parity :-
 
 test_predicate_wrapper :-
     Test = 'WAM-Rust: predicate wrapper generation',
-    (   compile_wam_predicate_to_rust(test_pred/2, "dummy", [], Code),
+    % A real instruction: untranslated WAM text is now an error, and
+    % this test is about the wrapper, not the body.
+    (   compile_wam_predicate_to_rust(test_pred/2, "    proceed", [], Code),
         atom_string(Code, S),
         sub_string(S, _, _, _, 'fn test_pred'),
         sub_string(S, _, _, _, 'a1: Value'),
@@ -2154,10 +2156,13 @@ test_runtime_parser_compiled_executes_parser_bridge :-
 
 test_rust_wam_constant_tokens_strip_quotes :-
     Test = 'WAM-Rust: WAM constant tokens preserve quoted atoms as atoms',
-    (   wam_rust_target:wam_line_to_rust_instr(
-            ["unify_constant", "':-'"], user:test/0, [], R1),
-        wam_rust_target:wam_line_to_rust_instr(
-            ["set_constant", "'42'"], user:test/0, [], R2),
+    % catch/3: an untranslated instruction now throws instead of
+    % becoming NoOp; report it as this test's failure, not the suite's.
+    (   catch(( wam_rust_target:wam_line_to_rust_instr(
+                    ["unify_constant", "':-'"], user:test/0, [], R1),
+                wam_rust_target:wam_line_to_rust_instr(
+                    ["set_constant", "'42'"], user:test/0, [], R2) ),
+              _, fail),
         sub_string(R1, _, _, _, 'Value::Atom(":-".to_string())'),
         sub_string(R2, _, _, _, 'Value::Atom("42".to_string())'),
         \+ sub_string(R2, _, _, _, 'Value::Integer(42)')

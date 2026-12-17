@@ -3503,6 +3503,17 @@ def run_wam(code: list, labels: dict, entry: str, state: WamState) -> bool:
                 if not fail(): return False
                 continue
 
+        elif op == 'arg':
+            # arg N, T, D (arg/3 with a literal N): unify D with the
+            # N-th argument of T. Fails if T is not a compound or N is
+            # out of range.
+            _, n, src, dst = instr
+            term = deref(get_reg(state, src), state)
+            if not (isinstance(term, Compound) and 1 <= n <= len(term.args)
+                    and unify(get_reg(state, dst), term.args[n - 1], state)):
+                if not fail(): return False
+                continue
+
         elif op == 'begin_aggregate':
             # begin_aggregate agg_type, value_reg, result_reg
             # Runs the body (up to matching end_aggregate) via backtracking,
@@ -3561,8 +3572,9 @@ def run_wam(code: list, labels: dict, entry: str, state: WamState) -> bool:
             # else: silently continue (label may be next instruction)
 
         else:
-            # Unknown opcode — skip with a debug trace (don't crash)
-            pass  # raise WAMError(f"Unknown WAM opcode: {op}")
+            # An unknown opcode is a translation bug, never a no-op:
+            # skipping it silently returned wrong answers (arg/3 did).
+            raise RuntimeError(f"Unknown WAM opcode: {op!r}")
 
     return True
 
@@ -3628,7 +3640,15 @@ def _run_aggregate_body(code: list, labels: dict, body_start: int, end_pc: int,
     while sub_ip < code_len and iterations < MAX_SOLUTIONS:
         if sub_ip == end_pc:
             # Hit end_aggregate: collect value and backtrack for more
-            val = deref(get_reg(sub, value_reg), sub)
+            # Snapshot the answer as findall/3 does: resolve every
+            # binding and give it fresh variables. Storing the live
+            # term kept the template's own variables, so separate
+            # answers came back sharing them (and any binding the
+            # last solution left untrailed leaked into earlier ones).
+            # Aliasing within one answer is kept: the map is keyed on
+            # each variable's cell.
+            val = _copy_term_between_states(get_reg(sub, value_reg),
+                                            sub, sub, {})
             collected.append(val)
             iterations += 1
             if not sub_fail():
@@ -3691,6 +3711,14 @@ def _run_aggregate_body(code: list, labels: dict, body_start: int, end_pc: int,
             _, xn, ai = instr
             src = sub_arg_snap[ai] if (ai < len(sub_arg_snap) and ai <= _A_MAX) else get_reg(sub, ai)
             set_reg(sub, xn, src)
+        elif op == 'arg':
+            _, n, src, dst = instr
+            term = deref(get_reg(sub, src), sub)
+            if not (isinstance(term, Compound) and 1 <= n <= len(term.args)
+                    and unify(get_reg(sub, dst), term.args[n - 1], sub)):
+                if not sub_fail(): break
+                sub_arg_snap = list(sub.regs)
+                continue
         elif op == 'get_value':
             _, reg1, reg2 = instr
             snap_val = sub_arg_snap[reg2] if (reg2 < len(sub_arg_snap) and reg2 <= _A_MAX) else get_reg(sub, reg2)
@@ -4075,8 +4103,25 @@ def _run_aggregate_body(code: list, labels: dict, body_start: int, end_pc: int,
                 continue
             sub_ip = inner_end_pc + 1
             sub_arg_snap = list(sub.regs)
+        elif op == 'set_void':
+            _, n = instr
+            for _ in range(n):
+                _write_ctx_put(sub, sub.fresh_var())
+        elif op == 'set_local_value':
+            _, xn = instr
+            _write_ctx_put(sub, deref(get_reg(sub, xn), sub))
+        elif op in ('switch_on_constant', 'switch_on_constant_pc',
+                    'switch_on_term'):
+            # First-argument indexing is only an optimisation: falling
+            # through to the try_me_else clause chain gives the same
+            # answers.
+            pass
         else:
-            pass  # skip unknown
+            # Skipping an opcode here used to drop it from findall/
+            # aggregate bodies (and every predicate they call) without a
+            # trace. Refuse it like the main loop does.
+            raise RuntimeError(
+                f"Unknown WAM opcode in aggregate body: {op!r}")
 
     return collected
 

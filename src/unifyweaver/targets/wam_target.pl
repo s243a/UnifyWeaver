@@ -18,7 +18,8 @@
     init_wam_target/0,                   % Initialize target
     % WAM constant quoting — exported so downstream tokenizers can
     % share the same rules (see wam_elixir_lowered_emitter:tokenize_wam_line/2).
-    quote_wam_constant/2                 % +Value, -QuotedString
+    quote_wam_constant/2,                % +Value, -QuotedString
+    wam_drop_switch_dispatch/2           % +WAMText, -WAMText
 ]).
 
 :- use_module(library(lists)).
@@ -130,6 +131,7 @@ compile_wam_module(Predicates, Options, Code) :-
 %% compile_clauses_to_wam(+Pred, +Arity, +Clauses, +Options, -Code)
 compile_clauses_to_wam(Pred, Arity, Clauses, Options, Code) :-
     format(string(Label), "~w/~w:", [Pred, Arity]),
+    b_setval(wam_undone_scope_vars, []),
     (   option(inline_bagof_setof(true), Options)
     ->  b_setval(wam_inline_bagof_setof, true)
     ;   b_setval(wam_inline_bagof_setof, false)
@@ -1944,11 +1946,17 @@ compile_goals([Goal|Rest], V0, HasEnv, Vf, Code) :-
             %% generic builtin-with-env handling below, which emits
             %% PutCode + BuiltinCall + Deallocate + Proceed in the
             %% right order.
+            %%
+            %% These lowerings are inline instructions, not calls: their
+            %% operands (arg/3's term and result, =../2's name, the
+            %% member list) can be Y registers. So `deallocate` goes
+            %% just before the final proceed/execute, never before the
+            %% body (`deallocate; arg 1, Y1, Y2` read a popped frame).
             is_term_construction_goal(Goal),
             HasEnv == yes,
             term_construction_uses_special_lowering(Goal)
         ->  compile_goal_execute(Goal, V0, Vf, ExecCode),
-            format(string(Code), "    deallocate~n~w", [ExecCode])
+            deallocate_before_transfer(ExecCode, Code)
         ;   is_term_construction_goal(Goal),
             term_construction_uses_special_lowering(Goal)
         ->  compile_goal_execute(Goal, V0, Vf, Code)
@@ -1959,7 +1967,7 @@ compile_goals([Goal|Rest], V0, HasEnv, Vf, Code) :-
             goal_has_visited_set_arg(Goal),
             HasEnv == yes
         ->  compile_goal_execute(Goal, V0, Vf, ExecCode),
-            format(string(Code), "    deallocate~n~w", [ExecCode])
+            deallocate_before_transfer(ExecCode, Code)
         ;   goal_has_visited_set_arg(Goal)
         ->  compile_goal_execute(Goal, V0, Vf, Code)
         ;   HasEnv == yes
@@ -2029,7 +2037,13 @@ compile_aggregate_all(Template, InnerGoal, Result, V0, Vf, Code) :-
         InitResultCode = ""
     ),
     % Compile the Value register (what gets collected per solution)
-    (   var(ValueVar)
+    (   var(ValueVar), template_var_live(ValueVar, V1, ValueReg)
+    ->  % ValueVar is already live here (a head argument, an earlier
+        % goal's binding): its register holds the outside binding, which
+        % the inner goal must respect (`X = a, findall(X, member(X,
+        % [a, b]), L)` gives [a]). Do not reinitialise it.
+        V2 = V1, InitValueCode = "", ConstructionCode = ""
+    ;   var(ValueVar)
     ->  % ValueVar is a Prolog variable — allocate a Y-register for it
         allocate_var(ValueVar, V1, V2, ValueReg),
         % Emit put_variable to actually create the Y-register in the env
@@ -2074,6 +2088,14 @@ compile_aggregate_all(Template, InnerGoal, Result, V0, Vf, Code) :-
     % pre_assign_permanent_vars call here — it would reassign variables
     % that already have Y-register slots from the outer pass.
     compile_inner_call_goals(GoalList, V2, Vf, InnerCode),
+    % Variables first seen in the inner goal are local to the aggregate:
+    % their registers are stale once it has finished (except the result
+    % and the bagof/setof witnesses, which it binds).
+    (   ( AggType == bagof ; AggType == setof )
+    ->  find_free_witnesses(ValueVar, InnerGoal, BoundAfter0)
+    ;   BoundAfter0 = []
+    ),
+    mark_undone_scope_vars(V2, Vf, [Result|BoundAfter0]),
     % For compound Templates, the construction code runs AFTER the
     % inner-goal call but BEFORE end_aggregate captures.
     (   ConstructionCode == ""
@@ -2220,12 +2242,59 @@ compile_compound_template(Template, V0, Vf, InitCode, ConstructionCode) :-
     construct_template(Template, 'A1', 0, _, V1, Vf, Lines),
     atomic_list_concat(Lines, '\n', ConstructionCode).
 
+%% template_var_live(+Var, +VarMap, -Reg) is semidet.
+%  Var already has a live register at this point of the clause: it was
+%  seen (head argument, earlier goal, enclosing aggregate's goal, earlier
+%  leaf of the same template) and not first seen in a scope that has
+%  since been undone (see mark_undone_scope_vars/3). An aggregate must not
+%  reinitialise such a template variable: it would lose its binding.
+template_var_live(Var, V, Reg) :-
+    get_var_reg(Var, V, Reg),
+    undone_scope_vars(Undone),
+    \+ memberchk_var(Var, Undone).
+
+%% undone_scope_vars(-Vars)
+%  Variables of the clause being compiled whose first occurrence was in a
+%  scope that is undone before the code after it runs (the goal of an
+%  aggregate, the condition of a negation): their registers are stale
+%  there, so an aggregate template still initialises them.
+undone_scope_vars(Vars) :-
+    catch(b_getval(wam_undone_scope_vars, Vars), _, Vars = []).
+
+%% mark_undone_scope_vars(+VBefore, +VAfter, +Keep)
+%  Record the variables first seen between VBefore and VAfter, except
+%  Keep, as undone-scope variables.
+mark_undone_scope_vars(vmap(B0, _), vmap(Bf, _), Keep) :-
+    new_seen_vars(Bf, B0, Keep, New),
+    (   New == []
+    ->  true
+    ;   undone_scope_vars(Old),
+        append(New, Old, All),
+        b_setval(wam_undone_scope_vars, All)
+    ).
+
+new_seen_vars([], _, _, []).
+new_seen_vars([E|Es], B0, Keep, Out) :-
+    (   E = b(V, _), var(V),
+        \+ ( member(b(W, _), B0), W == V ),
+        \+ memberchk_var(V, Keep)
+    ->  Out = [V|Rest]
+    ;   Out = Rest
+    ),
+    new_seen_vars(Es, B0, Keep, Rest).
+
 %% init_template_leaf_vars(+Template, +V0, -Vf, -Lines)
 %  Walks Template recursively and allocates a Y-register per variable
-%  leaf, emitting put_variable lines so each Y-reg starts as a fresh
-%  unbound cell on every aggregate iteration.
+%  leaf, emitting put_variable lines so each such Y-reg starts as a
+%  fresh unbound cell on every aggregate iteration. A leaf that is
+%  already live (template_var_live/3: a head argument, an earlier goal's
+%  binding, a repeated leaf) keeps its register and its binding:
+%  reinitialising it would collect a fresh variable instead.
 init_template_leaf_vars(T, V0, Vf, Lines) :-
-    (   var(T)
+    (   var(T), template_var_live(T, V0, _)
+    ->  Vf = V0,
+        Lines = []
+    ;   var(T)
     ->  allocate_var(T, V0, Vf, Reg),
         format(string(Line), "    put_variable ~w, ~w", [Reg, Reg]),
         Lines = [Line]
@@ -2399,6 +2468,12 @@ compile_if_then_else(CondGoal, ThenGoal, ElseGoal, V0, Vf, _HasEnv, Code) :-
         compile_inner_call_goals(CondGoals, V0a, V1, CondCode),
         set_cut_target(OldTarget)
     ),
+    % `(G -> fail ; true)` (inlined \+ G and forall/2): G never leaves
+    % bindings, so variables first seen in it are stale afterwards.
+    (   ThenGoal == fail
+    ->  mark_undone_scope_vars(V0a, V1, [])
+    ;   true
+    ),
     % Then and Else can each be themselves a nested if-then-else --
     % compile_ite_branch recurses on those forms. Else starts from
     % V0a since backtrack restores to before the condition (but the
@@ -2441,6 +2516,12 @@ compile_disjunction(LeftGoal, RightGoal, V0, Vf, _HasEnv, Code) :-
     flatten_conjunction(LeftGoal, LeftGoals),
     flatten_conjunction(RightGoal, RightGoals),
     compile_inner_call_goals(LeftGoals, V0, V1, LeftCode),
+    % `((G, !, fail) ; true)` (inlined \+ G): the left arm never leaves
+    % bindings, so variables first seen in it are stale afterwards.
+    (   last(LeftGoals, fail)
+    ->  mark_undone_scope_vars(V0, V1, [])
+    ;   true
+    ),
     compile_inner_call_goals(RightGoals, V0, V2, RightCode),
     (   V1 = V2 -> Vf = V1 ; Vf = V1 ),
     format(string(Code),
@@ -4005,6 +4086,27 @@ goal_has_visited_set_arg(Goal) :-
     length(Args, Arity),
     is_visited_set_arg(Pred/Arity, _).
 
+%% deallocate_before_transfer(+ExecCode, -Code)
+%
+%  Code is ExecCode, the tail-call form of a goal, with `deallocate`
+%  inserted just before its final `proceed` or `execute`. Every
+%  instruction before that point may read Y registers, so the frame has
+%  to stay live until the transfer. A body that ends in anything else
+%  keeps the old placement (deallocate first).
+deallocate_before_transfer(ExecCode, Code) :-
+    split_string(ExecCode, "\n", "", Lines0),
+    exclude(==(""), Lines0, Lines),
+    (   append(Body, [Last], Lines),
+        split_string(Last, "", " \t", [Trimmed]),
+        (   Trimmed == "proceed"
+        ;   sub_string(Trimmed, 0, _, _, "execute ")
+        )
+    ->  append(Body, ["    deallocate", Last], Out),
+        atomic_list_concat(Out, '\n', CodeAtom),
+        atom_string(CodeAtom, Code)
+    ;   format(string(Code), "    deallocate~n~w", [ExecCode])
+    ).
+
 %% emit_arg_lowering(+N, +T, +A, +V0, -Vf, -Code)
 %
 %  Emits a single `arg N TReg AReg` WAM instruction. Allocates X
@@ -4020,17 +4122,24 @@ emit_arg_lowering(N, T, A, V0, Vf, Code) :-
         bind_var(T, TReg, V_temp1, V1),
         format(string(TPrefix), "    put_variable ~w, A1", [TReg])
     ),
-    %% AReg: allocate if not present.
+    %% AReg: allocate if not present. A fresh register is initialised
+    %% with put_variable before `arg` reads it: runtimes unify Dest
+    %% with the selected argument, and a register this clause never
+    %% wrote can still hold a value left by an earlier call (an `a`
+    %% left in X5 made `arg(1, f(b), A), A == b` fail). A1 is scratch
+    %% here: head arguments have already been moved out of the A
+    %% registers, and the generic arg/3 path writes A1..A3 the same way.
     (   get_var_reg(A, V1, AReg)
-    ->  Vf = V1
+    ->  Vf = V1,
+        APrefix = ""
     ;   next_x_reg(V1, AReg, V_temp2),
-        bind_var(A, AReg, V_temp2, Vf)
+        bind_var(A, AReg, V_temp2, Vf),
+        format(string(APrefix), "    put_variable ~w, A1", [AReg])
     ),
     format(string(ArgCode), "    arg ~w, ~w, ~w", [N, TReg, AReg]),
-    (   TPrefix == ""
-    ->  Code = ArgCode
-    ;   format(string(Code), "~w~n~w", [TPrefix, ArgCode])
-    ).
+    exclude(==(""), [TPrefix, APrefix, ArgCode], Lines),
+    atomic_list_concat(Lines, '\n', CodeAtom),
+    atom_string(CodeAtom, Code).
 
 %% parse_univ_list_pattern(+List, -NameVar, -FixedArgs)
 %
@@ -4100,3 +4209,99 @@ join_nonempty(Pieces, Code) :-
     exclude(=(""), Pieces, NonEmpty),
     atomic_list_concat(NonEmpty, '\n', CodeAtom),
     atom_string(CodeAtom, Code).
+
+%% wam_drop_switch_dispatch(+WamText, -WamText1) is det.
+%
+%  For backends that do not implement `try L` / `retry L` / `trust L`.
+%  When several clauses share a first-argument key, switch_on_constant
+%  sends that key to a dispatch block:
+%
+%      switch_on_constant blue:default red:L_p_2_const_red_2_dispatch ...
+%      L_p_2_const_red_2_dispatch:
+%          try L_p_2_2_body
+%          trust L_p_2_4_body
+%
+%  This rewrites every switch entry that names such a block to
+%  `Key:default`, so the key falls through to the try_me_else chain
+%  (which tries every clause; get_constant does the filtering), and
+%  removes the block, which nothing references any more. Correct, only
+%  without indexing for keys shared by several clauses. WamText1 is a
+%  string; a text without dispatch blocks comes back unchanged.
+wam_drop_switch_dispatch(WamText, WamText1) :-
+    (   string(WamText) -> S = WamText ; atom_string(WamText, S) ),
+    split_string(S, "\n", "", Lines),
+    findall(L, wam_dispatch_label(Lines, L), Dispatch),
+    (   Dispatch == []
+    ->  WamText1 = S
+    ;   wam_remove_dispatch_blocks(Lines, Dispatch, Lines1),
+        maplist(wam_redirect_switch_line(Dispatch), Lines1, Lines2),
+        atomic_list_concat(Lines2, '\n', A),
+        atom_string(A, WamText1)
+    ).
+
+wam_dispatch_label(Lines, Label) :-
+    append(_, [LabelLine | After], Lines),
+    wam_text_line_parts(LabelLine, [First]),
+    sub_string(First, _, 1, 0, ":"),
+    sub_string(First, 0, _, 1, Label),
+    wam_first_instr_parts(After, ["try" | _]).
+
+wam_first_instr_parts([Line | Rest], Parts) :-
+    wam_text_line_parts(Line, Parts0),
+    (   Parts0 == [] -> wam_first_instr_parts(Rest, Parts) ; Parts = Parts0 ).
+
+wam_text_line_parts(Line, Parts) :-
+    split_string(Line, " \t,", " \t,", Parts0),
+    exclude(==(""), Parts0, Parts).
+
+% Drop each dispatch block: its label line and the try/retry/trust
+% lines (and blank lines) that follow it.
+wam_remove_dispatch_blocks([], _, []).
+wam_remove_dispatch_blocks([Line | Rest], Dispatch, Out) :-
+    wam_text_line_parts(Line, [First]),
+    sub_string(First, _, 1, 0, ":"),
+    sub_string(First, 0, _, 1, Label),
+    memberchk(Label, Dispatch),
+    !,
+    wam_skip_dispatch_body(Rest, Rest1),
+    wam_remove_dispatch_blocks(Rest1, Dispatch, Out).
+wam_remove_dispatch_blocks([Line | Rest], Dispatch, [Line | Out]) :-
+    wam_remove_dispatch_blocks(Rest, Dispatch, Out).
+
+wam_skip_dispatch_body([Line | Rest], Out) :-
+    wam_text_line_parts(Line, Parts),
+    (   Parts == []
+    ;   Parts = [Op | _], memberchk(Op, ["try", "retry", "trust"])
+    ),
+    !,
+    wam_skip_dispatch_body(Rest, Out).
+wam_skip_dispatch_body(Lines, Lines).
+
+% In a switch_on_* line, `Key:Label` with Label a dispatch block becomes
+% `Key:default`. Other lines are unchanged.
+wam_redirect_switch_line(Dispatch, Line, Out) :-
+    wam_text_line_parts(Line, [Op | _]),
+    sub_string(Op, 0, _, _, "switch_on_"),
+    !,
+    split_string(Line, " ", "", Tokens),
+    maplist(wam_redirect_switch_token(Dispatch), Tokens, Tokens1),
+    atomic_list_concat(Tokens1, ' ', A),
+    atom_string(A, Out).
+wam_redirect_switch_line(_, Line, Line).
+
+wam_redirect_switch_token(Dispatch, Token, Out) :-
+    (   sub_string(Token, B, 1, _, ":"),
+        \+ ( sub_string(Token, B2, 1, _, ":"), B2 > B ),
+        sub_string(Token, 0, B, _, Key),
+        After is B + 1,
+        sub_string(Token, After, _, 0, Rest),
+        (   sub_string(Rest, _, 1, 0, ",")
+        ->  sub_string(Rest, 0, _, 1, Label), Comma = ","
+        ;   Label = Rest, Comma = ""
+        ),
+        memberchk(Label, Dispatch)
+    ->  atomic_list_concat([Key, ':default', Comma], A),
+        atom_string(A, Out)
+    ;   Out = Token
+    ).
+

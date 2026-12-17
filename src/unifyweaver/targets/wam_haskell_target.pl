@@ -2992,8 +2992,12 @@ step !_ctx s (Arg n tReg aReg) | n >= 1 =
                       , wsTrail = TrailEntry vid (IM.lookup vid (wsBindings s)) : wsTrail s
                       , wsTrailLen = wsTrailLen s + 1
                       })
-            Just a | a == elem -> Just (s { wsPC = wsPC s + 1 })
-            _ -> Nothing
+            -- Bound (or partly bound) result: unify, not ==, so
+            -- arg(1, f(b), A) with A = g(X) style terms and shared
+            -- unbound cells behave like SWI.
+            Just a -> case unifyTerms a elem s of
+              Just s2 -> Just (s2 { wsPC = wsPC s + 1 })
+              Nothing -> Nothing
     Nothing -> Nothing
 step !_ctx _ (Arg _ _ _) = Nothing
 
@@ -3645,8 +3649,16 @@ stepST _ regs !pw (Arg n tReg aReg) | n >= 1 = do
                            , pwTrail = TrailEntry vid (IM.lookup vid (pwBindings pw)) : pwTrail pw
                            , pwTrailLen = pwTrailLen pw + 1
                            }
-        _ | aVal == el -> return $ Just pw { pwPC = pwPC pw + 1 }
-        _ -> return Nothing
+        -- Bound (or partly bound) result: unify through the pure
+        -- state, as UnifyValue does, instead of comparing with ==.
+        _ -> do
+          regMap <- freezeRegsToIntMap regs
+          let ws = pureToWamState pw regMap
+          case unifyTerms aVal el ws of
+            Just ws2 -> do
+              forM_ (IM.toList (wsRegs ws2)) $ \\(k, val) -> writeArray regs k val
+              return (Just (wamStateToPure (ws2 { wsPC = wsPC ws + 1 })))
+            Nothing -> return Nothing
 
 stepST _ _ _ (Arg _ _ _) = return Nothing
 
@@ -6908,22 +6920,51 @@ compile_wam_predicate_to_haskell(PredIndicator, WamCode, _Options, Code) :-
 %% wam_lines_to_haskell(+Lines, +PC, -InstrExprs, -LabelExprs, -NextPC)
 %  Parses WAM assembly lines into Haskell Instruction constructor expressions
 %  and label (String, Int) pairs. Returns NextPC for merging multiple predicates.
-wam_lines_to_haskell([], PC, [], [], PC).
-wam_lines_to_haskell([Line|Rest], PC, Instrs, Labels, FinalPC) :-
+wam_lines_to_haskell(Lines, PC, Instrs, Labels, FinalPC) :-
+    hs_dispatch_labels(Lines, Dispatch),
+    b_setval(hs_dispatch_labels, Dispatch),
+    wam_lines_to_haskell_(Lines, PC, Instrs, Labels, FinalPC).
+
+%% hs_dispatch_labels(+Lines, -Labels)
+%  Labels whose block starts with `try L`: the multi-clause dispatch
+%  blocks a switch_on_constant key jumps to when several clauses share
+%  that key. The Haskell runtime has no try/retry/trust, so those keys
+%  are left out of the switch table (a missing key falls through to the
+%  try_me_else chain, which tries every clause) and the blocks are dead.
+hs_dispatch_labels(Lines, Labels) :-
+    findall(L, hs_dispatch_label(Lines, L), Labels).
+
+hs_dispatch_label(Lines, Label) :-
+    append(_, [LabelLine | After], Lines),
+    hs_line_parts(LabelLine, [First]),
+    sub_string(First, _, 1, 0, ":"),
+    sub_string(First, 0, _, 1, Label),
+    hs_next_instr_parts(After, ["try" | _]).
+
+hs_next_instr_parts([Line | Rest], Parts) :-
+    hs_line_parts(Line, Parts0),
+    (   Parts0 == [] -> hs_next_instr_parts(Rest, Parts) ; Parts = Parts0 ).
+
+hs_line_parts(Line, Parts) :-
+    split_string(Line, " \t,", " \t,", Parts0),
+    delete(Parts0, "", Parts).
+
+wam_lines_to_haskell_([], PC, [], [], PC).
+wam_lines_to_haskell_([Line|Rest], PC, Instrs, Labels, FinalPC) :-
     split_string(Line, " \t,", " \t,", Parts),
     delete(Parts, "", CleanParts),
     (   CleanParts == []
-    ->  wam_lines_to_haskell(Rest, PC, Instrs, Labels, FinalPC)
+    ->  wam_lines_to_haskell_(Rest, PC, Instrs, Labels, FinalPC)
     ;   CleanParts = [First|_],
         (   sub_string(First, _, 1, 0, ":")
         ->  sub_string(First, 0, _, 1, LabelName),
             format(string(LabelExpr), '("~w", ~w)', [LabelName, PC]),
             Labels = [LabelExpr|RestLabels],
-            wam_lines_to_haskell(Rest, PC, Instrs, RestLabels, FinalPC)
+            wam_lines_to_haskell_(Rest, PC, Instrs, RestLabels, FinalPC)
         ;   wam_instr_to_haskell(CleanParts, HsExpr),
             NPC is PC + 1,
             Instrs = [HsExpr|RestInstrs],
-            wam_lines_to_haskell(Rest, NPC, RestInstrs, Labels, FinalPC)
+            wam_lines_to_haskell_(Rest, NPC, RestInstrs, Labels, FinalPC)
         )
     ).
 
@@ -7120,10 +7161,18 @@ wam_instr_to_haskell(["unify_value", Xn], Hs) :-
 wam_instr_to_haskell(["unify_constant", C], Hs) :-
     wam_value_to_haskell(C, HsVal),
     format(string(Hs), 'UnifyConstant (~w)', [HsVal]).
-% Fallback for unknown instructions
-wam_instr_to_haskell(Parts, Hs) :-
-    atomic_list_concat(Parts, ' ', Joined),
-    format(string(Hs), '-- UNKNOWN: ~w\n    Proceed', [Joined]).
+% try/retry/trust L only appear in multi-clause dispatch blocks, which
+% no switch entry jumps to any more (hs_dispatch_labels/2). Emit a
+% failure so that, if one were ever reached, the clause fails instead of
+% succeeding.
+wam_instr_to_haskell(["try", _], 'BuiltinCall "fail/0" 0').
+wam_instr_to_haskell(["retry", _], 'BuiltinCall "fail/0" 0').
+wam_instr_to_haskell(["trust", _], 'BuiltinCall "fail/0" 0').
+% Fallback for unknown instructions: an error. It used to emit
+% `-- UNKNOWN: ...` followed by Proceed, which made the clause succeed
+% silently.
+wam_instr_to_haskell(Parts, _) :-
+    throw(error(unsupported_instruction_tokens(Parts), wam_instr_to_haskell/2)).
 
 %% parse_functor_arity(+FunctorString, -Arity)
 %  Extract the arity from "name/N" format. Defaults to 0 if no slash.
@@ -7175,6 +7224,18 @@ clean_comma(Str, Clean) :-
 %% parse_switch_entries(+Entries, -HaskellPairs)
 %  Parse "key:label" pairs from switch_on_constant instruction.
 parse_switch_entries([], []).
+parse_switch_entries([Entry|Rest], HsRest) :-
+    clean_comma(Entry, CEntry),
+    sub_atom(CEntry, Before, 1, _, ':'),
+    After is Before + 1,
+    sub_atom(CEntry, After, _, 0, LabelA),
+    atom_string(LabelA, Label),
+    nb_current(hs_dispatch_labels, Dispatch),
+    memberchk(Label, Dispatch),
+    !,
+    % A multi-clause key: leave it out so it falls through to the
+    % try_me_else chain (see hs_dispatch_labels/2).
+    parse_switch_entries(Rest, HsRest).
 parse_switch_entries([Entry|Rest], [HsPair|HsRest]) :-
     clean_comma(Entry, CEntry),
     (   sub_atom(CEntry, Before, 1, _, ':')

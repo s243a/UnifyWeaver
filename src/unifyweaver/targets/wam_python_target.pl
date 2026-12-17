@@ -1186,10 +1186,12 @@ wam_items_to_python_([Item|Rest], PC, Instrs, Labels) :-
 		NPC is PC + 1,
 		Instrs = [InstrEntry|RestInstrs],
 		wam_items_to_python_(Rest, NPC, RestInstrs, Labels)
-	;   format(string(InstrEntry), '        # SKIP ITEM: ~q', [Item]),
+	;   python_skippable_item(Item)
+	->  format(string(InstrEntry), '        # SKIP ITEM: ~q', [Item]),
 		NPC is PC + 1,
 		Instrs = [InstrEntry|RestInstrs],
 		wam_items_to_python_(Rest, NPC, RestInstrs, Labels)
+	;   throw(error(unsupported_instruction_tokens(Item), wam_items_to_python_/4))
 	).
 
 wam_item_to_python_literal(get_constant(C, Ai), Py) :-
@@ -1207,6 +1209,17 @@ wam_item_to_python_literal(put_constant(C, Ai), Py) :-
 wam_item_to_python_literal(Item, Py) :-
 	wam_item_to_line_parts(Item, Parts),
 	wam_line_to_python_literal(Parts, Py).
+
+%% python_skippable_op(+Op) / python_skippable_item(+Item)
+%  Indexing hints the Python backend may leave as a comment.
+python_skippable_op(Op) :-
+	atom_string(OpA, Op),
+	sub_atom(OpA, 0, _, _, switch_on_).
+
+python_skippable_item(Item) :-
+	compound(Item),
+	functor(Item, Name, _),
+	python_skippable_op(Name).
 
 python_item_constant_literal(Token, PyVal) :-
 	string(Token),
@@ -1250,6 +1263,7 @@ wam_item_to_line_parts(set_integer(N), ["set_integer", N]).
 wam_item_to_line_parts(set_void(N), ["set_void", N]).
 wam_item_to_line_parts(put_variable(Xn, Ai), ["put_variable", Xn, Ai]).
 wam_item_to_line_parts(put_value(Xn, Ai), ["put_value", Xn, Ai]).
+wam_item_to_line_parts(arg(N, T, D), ["arg", N, T, D]).
 wam_item_to_line_parts(put_unsafe_value(Yn, Ai), ["put_unsafe_value", Yn, Ai]).
 wam_item_to_line_parts(put_nil(Ai), ["put_nil", Ai]).
 wam_item_to_line_parts(put_integer(N, Ai), ["put_integer", N, Ai]).
@@ -1562,6 +1576,15 @@ wam_line_to_python_literal(["recurse_category_ancestor", MidReg, RootReg, ChildH
 	escape_python_string(CP, EP),
 	format(atom(Py), '("recurse_category_ancestor", ~w, ~w, ~w, ~w, "~w", ~w)',
 		[CM, CR, CCH, CV, EP, CSk]).
+% arg N, T, D: the shared compiler's arg/3 lowering (literal N). D is
+% unified with the selected argument of T.
+wam_line_to_python_literal(["arg", N, TReg, DReg], Py) :-
+	clean_comma(TReg, CT), clean_comma(DReg, CD),
+	(   integer(N) -> NI = N
+	;   clean_comma(N, CN), number_string(NI, CN)
+	),
+	integer(NI), NI >= 1,
+	format(atom(Py), '("arg", ~w, ~w, ~w)', [NI, CT, CD]).
 wam_line_to_python_literal(["return_add1", OutReg, InReg], Py) :-
 	clean_comma(OutReg, CO),
 	clean_comma(InReg, CI),
@@ -1897,7 +1920,16 @@ wam_lines_to_python([Line|Rest], PC, Instrs, Labels) :-
 				NPC is PC + 1,
 				Instrs = [InstrEntry|RestInstrs],
 				wam_lines_to_python(Rest, NPC, RestInstrs, Labels)
-			;   % Unknown instruction — skip with comment
+			;   % An indexing hint (switch_on_*) may stay a comment: the
+				% try/retry chain after it is the full dispatch, and T6
+				% turns switch_on_constant back into an instruction.
+				% Any other untranslated instruction would silently
+				% vanish from the program, so it is an error.
+				CleanParts = [Op0|_],
+				(   python_skippable_op(Op0) -> true
+				;   throw(error(unsupported_instruction_tokens(CleanParts),
+				                wam_lines_to_python/4))
+				),
 				atomic_list_concat(CleanParts, " ", LineStr),
 				format(string(InstrEntry), '        # SKIP: ~w', [LineStr]),
 				NPC is PC + 1,

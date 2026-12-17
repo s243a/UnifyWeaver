@@ -329,8 +329,21 @@ jobs:
           fi
           # JAX backend (A13): exact M1+M2a+M2b/M2c parity (eager + jit) and
           # temperature / multistep sweep suites via discover. CPU-only wheel;
-          # suites skip cleanly when jax is missing locally.
-          python3 -m pip install --user "jax[cpu]>=0.4.30"
+          # suites skip cleanly when jax is missing locally. Retry pip: large
+          # jaxlib wheels occasionally hit ConnectionReset on ubuntu-latest.
+          jax_ok=0
+          for attempt in 1 2 3; do
+            if python3 -m pip install --user "jax[cpu]>=0.4.30"; then
+              jax_ok=1
+              break
+            fi
+            echo "WARN: jax pip install failed (attempt ${attempt}/3); retrying..."
+            sleep $((attempt * 8))
+          done
+          if [ "$jax_ok" -ne 1 ]; then
+            echo "ERROR: failed to install jax[cpu] after 3 attempts"
+            exit 1
+          fi
           python3 -m unittest discover -s tests -p "test_wam_circuit_jax_*.py" -v
 
   wam_c_fact_table:
@@ -360,15 +373,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # scala, elixir, and wat never ran in CI (no toolchain installed).
-        # They come back with their toolchain PRs.
-        target: [haskell, python, go, rust, c, cpp]
+        # haskell, python, go, rust, c, cpp, wat, scala, and elixir.
+        # wat installs wabt (wat2wasm); node is the runtime.
+        # scala installs Scala 3.3.1 (scalac and scala).
+        # elixir installs Elixir and Erlang/OTP. ct_toolchain(elixir, [elixir])
+        # probes `elixir`; ct_run/5 runs `elixir run_classic.exs ...`, which execs `erl`.
+        target: [haskell, python, go, rust, c, cpp, wat, scala, elixir]
     env:
       CONFORMANCE_TARGETS: ${{ matrix.target }}
       # Every conformance_program/2. Sampled (CONFORMANCE_SAMPLE) but not
       # subsetted: the program filter used to ignore this variable, so
       # this job already ran the full set.
-      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share
+      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,switch_multi,findall_functor
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
@@ -380,8 +396,110 @@ jobs:
       - name: Install SWI-Prolog
         run: bash scripts/ci/install_swi_prolog.sh
 
+      - name: Install Elixir and Erlang/OTP
+        if: matrix.target == 'elixir'
+        run: |
+          # Scoped to this leg so the other smoke targets are not slowed
+          # down. The apt elixir package depends on these OTP libraries;
+          # name them so the BEAM runtime (`erl`) is present even if a
+          # later elixir package drops a dependency.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            elixir \
+            erlang-base \
+            erlang-crypto \
+            erlang-inets \
+            erlang-parsetools \
+            erlang-public-key \
+            erlang-tools
+          elixir --version
+          erl -noshell -eval 'io:format("OTP ~s~n",[erlang:system_info(otp_release)]),halt().'
+
+      - name: Install WAT toolchain
+        if: matrix.target == 'wat'
+        run: |
+          # ct_toolchain(wat, [wat2wasm, node]). wat2wasm is the wabt
+          # assembler; the adapter instantiates the module with node
+          # (WebAssembly.instantiate), not wasmtime.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends wabt
+          command -v wat2wasm
+          command -v node
+          wat2wasm --version
+          node --version
+
+      - name: Install Scala
+        if: matrix.target == 'scala'
+        run: |
+          # ct_toolchain_ready(scala) needs scalac plus a runtime: either
+          # `scala` on PATH, or java together with the scala-library,
+          # scala3-library_3, and tasty-core_3 jars (SCALA_MAVEN_ROOT or
+          # $PREFIX/opt/scala/maven2/org/scala-lang). This distribution
+          # supplies scalac and scala, so ct_run uses
+          # `scala -classpath <classes> ...GeneratedProgram`.
+          # 3.3.1 matches templates/targets/scala_wam/build.sbt.mustache.
+          if ! command -v java >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends openjdk-21-jre-headless
+          fi
+          curl -fsSL -o /tmp/scala3-3.3.1.tar.gz \
+            https://github.com/scala/scala3/releases/download/3.3.1/scala3-3.3.1.tar.gz
+          sudo tar --warning=no-unknown-keyword -xzf /tmp/scala3-3.3.1.tar.gz -C /opt
+          echo "/opt/scala3-3.3.1/bin" >> "$GITHUB_PATH"
+          /opt/scala3-3.3.1/bin/scalac --version
+          /opt/scala3-3.3.1/bin/scala --version
+
       - name: Create smoke temp root
         run: mkdir -p "$UW_SMOKE_TMPDIR"
+
+      # ubuntu-latest ships ghc and cabal with an empty Hackage index.
+      # The generated project depends on `parallel` (and `async`); without
+      # `cabal update` the build stops at "unknown package: parallel" and
+      # the arm never runs. Cabal 3.18 keeps the index in
+      # $XDG_CACHE_HOME/cabal (~/.cache/cabal) and the store in
+      # $XDG_STATE_HOME/cabal (~/.local/state/cabal). ~/.cabal is the
+      # pre-XDG layout, cached too so either layout hits. actions/cache
+      # does not expand ~, so these are absolute. The key tracks the GHC
+      # version and the emitter that writes build-depends; restore-keys
+      # reuse an older index when that file changes.
+      - name: Resolve GHC version for the Cabal cache
+        if: matrix.target == 'haskell'
+        id: ghc
+        run: |
+          echo "version=$(ghc --numeric-version)" >> "$GITHUB_OUTPUT"
+          ghc --version
+          cabal --version
+
+      - name: Cache Cabal package index and store
+        if: matrix.target == 'haskell'
+        uses: actions/cache@v4
+        with:
+          path: |
+            /home/runner/.cache/cabal
+            /home/runner/.local/state/cabal
+            /home/runner/.cabal
+          key: cabal-${{ runner.os }}-ghc-${{ steps.ghc.outputs.version }}-${{ hashFiles('src/unifyweaver/targets/wam_haskell_target.pl') }}
+          restore-keys: |
+            cabal-${{ runner.os }}-ghc-${{ steps.ghc.outputs.version }}-
+            cabal-${{ runner.os }}-
+
+      - name: Update the Hackage package index
+        if: matrix.target == 'haskell'
+        run: |
+          # The dream.io Hackage mirror intermittently returns HTTP 403
+          # (seen on run 48917530467 after a cache hit). The restored
+          # cache already holds the index and the store, so a failed
+          # refresh must not skip the conformance run. A cache miss
+          # with no index still fails the job.
+          if ! cabal update; then
+            index=/home/runner/.cache/cabal/packages/hackage.haskell.org/01-index.tar
+            if [ -f "$index" ]; then
+              echo "cabal update failed; continuing with the cached index $index"
+            else
+              echo "cabal update failed and no cached Hackage index is present"
+              exit 1
+            fi
+          fi
 
       - name: Run sampled WAM conformance
         run: |
@@ -419,7 +537,7 @@ jobs:
     timeout-minutes: 30
     env:
       CONFORMANCE_TARGETS: r,r_functions
-      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame
+      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame,arg_share,stale_arg,switch_multi
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
 
     steps:

@@ -360,6 +360,37 @@ user:branch_join_ok(else_no) :-
 user:arg_share_ok(ok) :-
     X = f(Y), arg(1, X, A), A == Y.
 
+% stale_arg — the specialised `arg N, T, D` instruction must not read a
+% stale D. When A is a fresh variable the compiler allocates a new X
+% register for it; stale_q/1 leaves the atom `a` in that register
+% (its head reads f/7's fifth argument into X5). SWI-Prolog answers
+% true for stale_ok(fresh). The bound cases check that a D that
+% already holds a value is unified with the argument, not overwritten.
+:- dynamic user:stale_id/1, user:stale_q/1, user:stale_ok/1.
+user:stale_id(_).
+user:stale_q(f(_, _, _, _, Y5, _, _)) :- user:stale_id(Y5).
+user:stale_ok(fresh) :-
+    user:stale_q(f(a, a, a, a, a, a, a)),
+    T = f(b), arg(1, T, A), A == b.
+user:stale_ok(bound_same) :-
+    T = f(b), A = b, arg(1, T, A).
+user:stale_ok(bound_other) :-
+    T = f(b), A = c, arg(1, T, A).
+
+% switch_multi — a first-argument key shared by several clauses. The
+% compiler indexes it with switch_on_constant, whose entry for `red`
+% jumps to a try/trust dispatch block. SWI-Prolog answers each query as
+% listed with conformance_query/4.
+:- dynamic user:sm_color/2, user:sm_ok/1.
+user:sm_color(blue, 2).
+user:sm_color(red, 1).
+user:sm_color(green, 4).
+user:sm_color(red, 3).
+user:sm_ok(second_red) :- user:sm_color(red, N), N > 1.
+user:sm_ok(red_then_bind) :- user:sm_color(red, N), N == 3.
+user:sm_ok(red_none) :- user:sm_color(red, 2).
+user:sm_ok(green_key) :- user:sm_color(K, 4), K == green.
+
 % redo_frame — the second answer of rb_pick/1, after the caller has
 % returned. Each query is true in SWI-Prolog. Reuses branch_id/2.
 :- dynamic user:rb_pick/1.
@@ -432,6 +463,24 @@ user:findall_share_distinct(ok) :-
     R == S,
     P \== R.
 
+% findall_functor: variables in stored findall answers must stay apart
+% from variables functor/3 creates later. Rust named both "_F<n>" (from
+% different counters), so binding a functor/3 argument could bind a
+% saved findall variable of the same name. between/3 makes 3000
+% answers without creating variables of its own, so the findall names
+% run well past the functor/3 counter and the old scheme always clashed.
+:- dynamic user:ffv_all_var/1.
+:- dynamic user:findall_functor_apart/1.
+user:ffv_all_var([]).
+user:ffv_all_var([V|Vs]) :- var(V), user:ffv_all_var(Vs).
+user:findall_functor_apart(ok) :-
+    findall(V, between(1, 3000, _), L),
+    % Count first: an empty or short list would pass the var/1 check.
+    length(L, 3000),
+    functor(T, f, 8),
+    T = f(b, b, b, b, b, b, b, b),
+    user:ffv_all_var(L).
+
 % --- NaN identity under ==/2 ---
 % SWI-Prolog with the flags init.pl leaves in place (iso=false,
 % float_undefined=error) accepts `X is nan` and answers true for
@@ -497,6 +546,15 @@ conformance_program(branch_mk, [
 conformance_program(arg_share, [
     user:arg_share_ok/1
 ]).
+% switch_multi — several clauses behind one switch_on_constant key.
+conformance_program(switch_multi, [
+    user:sm_color/2, user:sm_ok/1
+]).
+% stale_arg — arg/3 into a fresh register after a call left a value
+% there, and arg/3 into an already-bound A.
+conformance_program(stale_arg, [
+    user:stale_id/1, user:stale_q/1, user:stale_ok/1
+]).
 % redo_frame — second answers after the caller returns. Reuses
 % branch_id/2. Each query is true in SWI-Prolog.
 conformance_program(redo_frame, [
@@ -515,6 +573,10 @@ conformance_program(findall_fresh, [
     user:review_link/2,
     user:review_two/2,
     user:findall_share_distinct/1
+]).
+conformance_program(findall_functor, [
+    user:ffv_all_var/1,
+    user:findall_functor_apart/1
 ]).
 conformance_program(nan_ident, [user:cnan_ident/1]).
 
@@ -644,6 +706,13 @@ conformance_query(branch_mk, 'branch_join_ok/1',  [else_no],  false).
 
 % arg_share — SWI-Prolog succeeds. A and Y are one variable.
 conformance_query(arg_share, 'arg_share_ok/1', [ok], true).
+conformance_query(switch_multi, 'sm_ok/1', [second_red], true).
+conformance_query(switch_multi, 'sm_ok/1', [red_then_bind], true).
+conformance_query(switch_multi, 'sm_ok/1', [red_none], false).
+conformance_query(switch_multi, 'sm_ok/1', [green_key], true).
+conformance_query(stale_arg, 'stale_ok/1', [fresh], true).
+conformance_query(stale_arg, 'stale_ok/1', [bound_same], true).
+conformance_query(stale_arg, 'stale_ok/1', [bound_other], false).
 
 % redo_frame — each query is the second answer of rb_pick/1.
 conformance_query(redo_frame, 'rb_a_ok/1', [x], true).
@@ -658,6 +727,7 @@ conformance_query(findall_share, 'findall_share_ok/1', [ok], true).
 conformance_query(findall_share, 'findall_share_alias/1', [ok], true).
 % findall_fresh — two answers must not share one fresh variable.
 conformance_query(findall_fresh, 'findall_share_distinct/1', [ok], true).
+conformance_query(findall_functor, 'findall_functor_apart/1', [ok], true).
 
 % nan_ident — `X is nan, X == X` is true in SWI-Prolog.
 conformance_query(nan_ident, 'cnan_ident/1', [ok], true).

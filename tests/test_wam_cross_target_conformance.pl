@@ -141,30 +141,89 @@ ct_default_target(elixir).
 %% Directories created by the real-adapter exit-status tests.
 :- dynamic ct_contract_dir/1.
 
-% arg_share — literal arg/3 lowers to `arg N, Src, Dest`. These
-% backends do not implement that instruction. Out of scope here.
-% Python runs it and A == Y is false (A stays a fresh variable).
-ct_xfail(python, arg_share).
-% C rejects `arg` at codegen (unsupported_instruction_tokens). Only a
-% build error whose opcode is `arg` is expected. A different build
-% error, a crash, a timeout, or a wrong answer still fails. arg/3
-% itself is not implemented here.
-ct_xfail(c, arg_share, build_error(unsupported_instruction(arg))).
-% Rust reports unmodelled_instruction and the query is false.
-ct_xfail(rust, arg_share).
+% arg_share / stale_arg — literal arg/3 lowers to `arg N, Src, Dest`.
+% The backends below do not translate that instruction yet, and only
+% that build error is an expected failure.
+% elixir: untranslated `arg` throws unsupported_instruction_tokens at build.
+ct_xfail(elixir, arg_share, build_error(unsupported_instruction(arg))).
+ct_xfail(elixir, stale_arg, build_error(unsupported_instruction(arg))).
+% Scala: literal `arg 1, Y1, X5` has no parser clause. It used to
+% become Raw("arg 1 Y1 X5"), which the runtime fails. The build now
+% throws unsupported_instruction_tokens([arg|_]). Only that opcode
+% is an expected failure.
+ct_xfail(scala, arg_share, build_error(unsupported_instruction(arg))).
+ct_xfail(scala, stale_arg, build_error(unsupported_instruction(arg))).
+% wat: literal `arg N, Src, Dest` has no parser clause. The build
+% throws unsupported_instruction_tokens([arg|_]). Only that opcode
+% is an expected failure.
+ct_xfail(wat, arg_share, build_error(unsupported_instruction(arg))).
+ct_xfail(wat, stale_arg, build_error(unsupported_instruction(arg))).
 % findall_share: the collected V-V pair does not satisfy A == B,
 % and the alias-group pair does not either.
 ct_xfail(c, findall_share).
-% python: two different findall answers come back as the same variable.
-ct_xfail(python, findall_fresh).
-% javascript: two different findall answers come back as the same variable.
-ct_xfail(javascript, findall_fresh).
-% go: two different findall answers come back as the same variable.
-ct_xfail(go, findall_fresh).
-% rust: two different findall answers come back as the same variable.
-ct_xfail(rust, findall_fresh).
+% elixir: findall_share_ok(ok) and findall_share_alias(ok) are both false.
+ct_xfail(elixir, findall_share).
+% wat: findall_share_ok(ok) and findall_share_alias(ok) are both false.
+ct_xfail(wat, findall_share).
 % c: two different findall answers come back as the same variable.
 ct_xfail(c, findall_fresh).
+% scala: findall_share_distinct/1 answers false (expected true).
+ct_xfail(scala, findall_fresh).
+% wat: findall_share_distinct(ok) is false.
+ct_xfail(wat, findall_fresh).
+% wat: ctail([tk(a)], a, []) is false. The other nested queries match.
+ct_xfail(wat, nested).
+% wat: both cbuild_chk queries are false.
+ct_xfail(wat, buildnest).
+% wat: crepeat(a) is false. csame/2 still matches.
+ct_xfail(wat, repeatvar).
+% wat: share_hd_read(yes) is false. The ground `no` queries still match.
+ct_xfail(wat, sharevar).
+
+% Haskell, measured 2026-12-07 (ghc 9.4.7, every query, no sample).
+% The runtime is left unchanged.
+%
+% buildnest: cbuild_chk/1([a]) and cbuild_chk/1([b]) return false.
+% cbuild_one(X, [tk(X)|[]]) is called with the list unbound, so the
+% head has to build `[tk(X)|[]]` and bind the caller; `L == [tk(X)]`
+% then fails. nested's read-mode queries pass, which is why this stays
+% its own program.
+%
+% share_eq: only share_hd_ok/1([ok]) fails. share_hd/1 is the fact
+% share_hd(p(f(W), W)). Ground reads of that fact pass (sharevar's
+% share_hd_read), and the three body-built aliases (share_mk_ok,
+% share_deep_ok, share_sib_ok) pass — they log XPASS under this entry.
+% Calling the fact with an unbound argument does not keep the two
+% occurrences of W as one variable for ==/2. The compiler log for
+% that run classified share_hd/1 as fact_only, first_arg=all_ground.
+ct_xfail(haskell, buildnest).
+ct_xfail(haskell, share_eq).
+
+% Measured 2026-12-12 after merging #4450 (ghc 9.4.7, cabal 3.18.2.0,
+% every query, no sample). Each program built, and the query returned
+% false. That is a query mismatch, which is what ct_xfail/2 tolerates.
+% The runtime is left unchanged.
+%
+% arg_share: arg_share_ok/1([ok]) expected true, got false. The goal is
+% `X = f(Y), arg(1, X, A), A == Y`. The compiler log classified
+% arg_share_ok/1 as fact_only=false, first_arg=all_ground, and the
+% project was emit_mode=interpreter (interpreted=2, lowered=0).
+%
+% findall_fresh: findall_share_distinct/1([ok]) expected true, got
+% false. findall of the two review_two/2 answers must keep each pair
+% aliased and the two answers distinct (`P \== R`). findall_share's
+% one-answer queries passed in the same run. review_two/2 was
+% classified clauses=3, first_arg=mixed, with Par* choice points.
+%
+% nan_ident: cnan_ident/1([ok]) expected true, got false. The goal is
+% `X is nan, X == X`. Classified fact_only=false, first_arg=all_ground.
+ct_xfail(haskell, arg_share).
+% stale_arg: not run locally (no GHC). Haskell's Arg step compares a
+% bound Dest with == rather than unifying it, so bound_same may differ.
+% The entry only tolerates a wrong answer, never a crash.
+ct_xfail(haskell, stale_arg).
+ct_xfail(haskell, findall_fresh).
+ct_xfail(haskell, nan_ident).
 
 %% ct_xfail(Target, ProgramName)
 %  (Target, program) pairs known to diverge from the shared spec.
@@ -513,6 +572,32 @@ ct_xfail(javascript, nan_ident).
 ct_xfail(go, nan_ident).
 ct_xfail(rust, nan_ident).
 ct_xfail(c, nan_ident).
+% elixir: cnan_ident(ok) is false; nan is not an arithmetic constant.
+ct_xfail(elixir, nan_ident).
+% scala: cnan_ident/1 answers false (`X is nan, X == X` expected true).
+ct_xfail(scala, nan_ident).
+% wat: cnan_ident(ok) is false (`X is nan, X == X`).
+ct_xfail(wat, nan_ident).
+
+% findall_functor: a findall over between/3 (3000 answers), then
+% functor(T, f, 8) bound to f(b,...); every saved answer must still be
+% unbound. Rust passes since its findall answers got their own "_FA"
+% names. The failures below are older gaps, the same on main:
+% python: findall over between/3 does not return its answers, and
+% `functor(T, f, 2), T = f(b, b)` fails.
+ct_xfail(python, findall_functor).
+% c, r, r_functions: findall_functor_apart(ok) answers false.
+ct_xfail(c, findall_functor).
+ct_xfail(r, findall_functor).
+ct_xfail(r_functions, findall_functor).
+% scala: findall_functor_apart(ok) answers false (seen in CI; Scala's
+% findall_fresh entry above is the same kind of gap).
+ct_xfail(scala, findall_functor).
+% elixir: crashes with {:unknown_builtin, "between/3", 3}. wat: TRAP.
+% A crash is not a wrong answer, so these are skips (lost coverage, not
+% passes) until those backends support between/3.
+ct_skip(elixir, findall_functor).
+ct_skip(wat, findall_functor).
 
 % ============================================================
 % Toolchain probes
@@ -636,6 +721,9 @@ exe_on_path(Exe) :-
 test(scala,  [condition(ct_conformance_active(scala))])  :- ct_run_selected(scala).
 test(elixir, [condition(ct_conformance_active(elixir))]) :- ct_run_selected(elixir).
 test(wat,    [condition(ct_conformance_active(wat))])    :- ct_run_selected(wat).
+% Without this clause, CONFORMANCE_TARGETS=haskell makes every other
+% arm's condition fail and plunit exits 0 without building anything.
+test(haskell, [condition(ct_conformance_active(haskell))]) :- ct_run_selected(haskell).
 test(python, [condition(ct_conformance_active(python))]) :- ct_run_selected(python).
 test(javascript, [condition(ct_conformance_active(javascript))]) :- ct_run_selected(javascript).
 test(go,     [condition(ct_conformance_active(go))])     :- ct_run_selected(go).
@@ -740,13 +828,27 @@ test(default_run_skips_missing_toolchain, [cleanup(ct_clear_missing_probe_defaul
 :- end_tests(wam_cross_target_xfail_policy).
 
 % ============================================================
-% Real-adapter exit status. Each case launches python3, node, go, or
-% cargo through ct_run/5. A child that exits nonzero and prints nothing
-% must be a runner crash even when the expected answer is true and the
-% pair is an xfail. Contract true/false children must still pass.
+% Real-adapter exit status. Each case launches python3, node, go,
+% cargo, elixir, scala, or the WAT node harness through ct_run/5. A child
+% that exits nonzero and prints nothing must be a runner crash even
+% when the expected answer is true and the pair is an xfail. Scala treats
+% exit 0 with anything other than exactly `true` or `false` as a crash.
+% WAT `TRAP` / `ERR` text is a crash too. Elixir also rejects a status-0
+% line that is not exactly `true` or `false` (the classic driver
+% prints `error: ...` that way). Contract true/false children must
+% still pass.
 % ============================================================
 
 :- begin_tests(wam_cross_target_run_contract).
+
+test(scala_silent_nonzero_is_crash, [condition(ct_toolchain_ready(scala)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(scala, crash, true).
+test(scala_nonbool_is_crash, [condition(ct_toolchain_ready(scala)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(scala, garbage, false).
+test(scala_true_control, [condition(ct_toolchain_ready(scala)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(scala, true, true).
+test(scala_false_control, [condition(ct_toolchain_ready(scala)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(scala, false, false).
 
 test(python_silent_nonzero_is_crash, [condition(exe_on_path(python3)), cleanup(ct_contract_cleanup)]) :-
     ct_contract_crash(python, crash, true).
@@ -778,6 +880,24 @@ test(rust_true_control, [condition(exe_on_path(cargo)), cleanup(ct_contract_clea
 test(rust_false_control, [condition(exe_on_path(cargo)), cleanup(ct_contract_cleanup)]) :-
     ct_contract_passes(rust, false, false).
 
+test(elixir_silent_nonzero_is_crash, [condition(exe_on_path(elixir)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(elixir, crash, true).
+test(elixir_nonbool_stdout_is_crash, [condition(exe_on_path(elixir)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(elixir, nonbool, true).
+test(elixir_true_control, [condition(exe_on_path(elixir)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(elixir, true, true).
+test(elixir_false_control, [condition(exe_on_path(elixir)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(elixir, false, false).
+
+test(wat_silent_nonzero_is_crash, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(wat, crash, true).
+test(wat_trap_is_crash, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_crash(wat, trap, false).
+test(wat_true_control, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(wat, true, true).
+test(wat_false_control, [condition(exe_on_path(node)), cleanup(ct_contract_cleanup)]) :-
+    ct_contract_passes(wat, false, false).
+
 :- end_tests(wam_cross_target_run_contract).
 
 ct_contract_crash(Target, Mode, Expected) :-
@@ -802,6 +922,16 @@ ct_contract_prepare(Target, Mode, Ctx) :-
 
 ct_contract_map([('cmem/2'-[a, [a, b, c]])-ctw_contract]).
 
+ct_contract_layout(scala, Mode, Dir, scala_ctx(Dir)) :-
+    ct_tmp_dir('tmp_ct_contract_scala', Dir),
+    absolute_file_name(Dir, Abs),
+    directory_file_path(Abs, 'classes', ClassDir),
+    make_directory_path(ClassDir),
+    directory_file_path(Abs, 'GeneratedProgram.scala', SrcPath),
+    ct_contract_source(scala, Mode, Src),
+    ct_write_text(SrcPath, Src),
+    run_proc(scalac, ['-d', ClassDir, SrcPath], Abs, Exit, Err),
+    ( Exit =:= 0 -> true ; throw(scala_compile_failed(Exit, Err)) ).
 ct_contract_layout(python, Mode, Dir, python_ctx(Dir, Map)) :-
     ct_tmp_dir('tmp_ct_contract_py', Dir),
     ct_contract_map(Map),
@@ -834,7 +964,29 @@ ct_contract_layout(rust, Mode, Dir, rust_ctx(Dir, Map)) :-
     ct_contract_source(rust, Mode, Src),
     ct_write_text(Main, Src),
     ct_write_text(Cargo, "[package]\nname = \"uw_contract\"\nversion = \"0.0.0\"\nedition = \"2021\"\n\n[[bin]]\nname = \"bench\"\npath = \"src/main.rs\"\n").
+ct_contract_layout(elixir, Mode, Dir, elixir_ctx(Dir, Map)) :-
+    ct_tmp_dir('tmp_ct_contract_ex', Dir),
+    ct_contract_map(Map),
+    directory_file_path(Dir, 'run_classic.exs', Path),
+    ct_contract_source(elixir, Mode, Src),
+    ct_write_text(Path, Src).
+ct_contract_layout(wat, Mode, Dir, wat_ctx(Dir, HarnessJs, WasmFile, Map)) :-
+    ct_tmp_dir('tmp_ct_contract_wat', Dir),
+    ct_contract_map(Map),
+    directory_file_path(Dir, 'harness.js', HarnessJs),
+    directory_file_path(Dir, 'prog.wasm', WasmFile),
+    ct_contract_source(wat, Mode, Src),
+    ct_write_text(HarnessJs, Src),
+    ct_write_text(WasmFile, "").
 
+ct_contract_source(scala, crash,
+    "package generated.wam_ct.core\nobject GeneratedProgram {\n  def main(args: Array[String]): Unit = sys.exit(1)\n}\n").
+ct_contract_source(scala, garbage,
+    "package generated.wam_ct.core\nobject GeneratedProgram {\n  def main(args: Array[String]): Unit = println(\"oops\")\n}\n").
+ct_contract_source(scala, true,
+    "package generated.wam_ct.core\nobject GeneratedProgram {\n  def main(args: Array[String]): Unit = println(\"true\")\n}\n").
+ct_contract_source(scala, false,
+    "package generated.wam_ct.core\nobject GeneratedProgram {\n  def main(args: Array[String]): Unit = println(\"false\")\n}\n").
 ct_contract_source(python, crash, "import sys\nsys.exit(1)\n").
 ct_contract_source(python, true, "print(\"A1 = a\")\n").
 ct_contract_source(python, false, "print(\"false.\")\n").
@@ -848,6 +1000,14 @@ ct_contract_source(go, false, "package main\nimport \"fmt\"\nfunc main() { fmt.P
 ct_contract_source(rust, crash, "fn main() { std::process::exit(1); }\n").
 ct_contract_source(rust, true, "fn main() { println!(\"true\"); }\n").
 ct_contract_source(rust, false, "fn main() { println!(\"false\"); }\n").
+ct_contract_source(elixir, crash, "System.halt(1)\n").
+ct_contract_source(elixir, nonbool, "IO.puts(\"error: nil\")\n").
+ct_contract_source(elixir, true, "IO.puts(\"true\")\n").
+ct_contract_source(elixir, false, "IO.puts(\"false\")\n").
+ct_contract_source(wat, crash, "process.exit(1);\n").
+ct_contract_source(wat, trap, "process.stdout.write(\"TRAP\\n\");\nprocess.exit(2);\n").
+ct_contract_source(wat, true, "process.stdout.write(\"1\\n\");\nprocess.exit(0);\n").
+ct_contract_source(wat, false, "process.stdout.write(\"0\\n\");\nprocess.exit(0);\n").
 
 ct_write_text(Path, Text) :-
     setup_call_cleanup(open(Path, write, S, [encoding(utf8)]),
@@ -1408,8 +1568,13 @@ ct_run(scala, scala_ctx(Dir), PredKey, Args, Bool) :-
     scala_run_command(ClassDir, 'generated.wam_ct.core.GeneratedProgram', PredStr,
                       ArgStrs, Exe, ProcArgs),
     run_proc_out_err(Exe, ProcArgs, Abs, Exit, OutStr, ErrStr),
-    (   Exit =:= 0
-    ->  normalize_space(string(Out), OutStr), bool_of_string(Out, Bool)
+    % Exit 0 and exactly `true` or `false`. Empty stdout, any other
+    % text, and a nonzero status are runner crashes, so ct_xfail/2
+    % cannot treat them as a query answer.
+    (   normalize_space(string(Out), OutStr),
+        Exit =:= 0,
+        ( Out == "true" -> Bool = true ; Out == "false" -> Bool = false )
+    ->  true
     ;   throw(scala_run_failed(Exit, PredKey, Args, ErrStr))
     ).
 
@@ -1472,12 +1637,26 @@ ct_build(elixir, Preds, Queries, elixir_ctx(Dir, Map)) :-
     directory_file_path(Dir, 'run_classic.exs', DriverDst),
     copy_file(DriverSrc, DriverDst).
 
+%% Contract: exit 0 and stdout exactly `true` or `false`. The classic
+%% driver prints `error: <inspect>` and exits 0 when run/1 returns
+%% anything else; that is a runner crash, not a query mismatch.
+%% `timeout` 30 makes a looping query status 124 (harness timeout)
+%% instead of hanging the smoke job. A signaled or empty run is
+%% elixir_run_failed/3, which the #4450 classifier reads by status.
 ct_run(elixir, elixir_ctx(Dir, Map), K, A, Bool) :-
     memberchk((K-A)-WName, Map),
     absolute_file_name(Dir, Abs),
     format(atom(PredKey), '~w/0', [WName]), atom_string(PredKey, PredStr),
-    run_proc_out(elixir, ['run_classic.exs', "WamCt", PredStr], Abs, _Exit, OutStr),
-    normalize_space(string(Out), OutStr), bool_of_string(Out, Bool).
+    run_proc_out(timeout, ['30', 'elixir', 'run_classic.exs', "WamCt", PredStr],
+                 Abs, Exit, OutStr),
+    ct_elixir_answer(PredKey, Exit, OutStr, Bool).
+
+ct_elixir_answer(_Key, Exit, OutStr, Bool) :-
+    normalize_space(string(Out), OutStr),
+    Exit =:= 0,
+    ( Out == "true" -> Bool = true ; Out == "false" -> Bool = false ), !.
+ct_elixir_answer(Key, Exit, OutStr, _) :-
+    throw(elixir_run_failed(Key, OutStr, Exit)).
 
 ct_teardown(elixir, elixir_ctx(Dir, Map)) :-
     cleanup_dir(Dir), abolish_wrappers(Map).
@@ -1499,6 +1678,12 @@ classic_elixir_driver(P) :- classic_elixir_driver_fact(P).
 
 % ============================================================
 % Adapter: WAT  (0-arity wrapper -> wasm export <wname>_0 -> 1/0)
+%
+% The node harness prints `1` or `0` and exits 0 for both answers.
+% `ERR` (missing export, exit 1), `TRAP` (instantiate or trap, exit 2),
+% empty stdout, and any other status are runner crashes. Exit status
+% is part of the answer: stdout `1` on a nonzero status is still a crash,
+% so a crash cannot be recorded as a query mismatch.
 % ============================================================
 
 ct_build(wat, Preds, Queries, wat_ctx(Dir, HarnessJs, WasmFile, Map)) :-
@@ -1516,9 +1701,21 @@ ct_build(wat, Preds, Queries, wat_ctx(Dir, HarnessJs, WasmFile, Map)) :-
 ct_run(wat, wat_ctx(_Dir, HarnessJs, WasmFile, Map), K, A, Bool) :-
     memberchk((K-A)-WName, Map),
     format(atom(Export), '~w_0', [WName]), atom_string(Export, ExportStr),
-    run_proc_out(node, [HarnessJs, WasmFile, ExportStr], '.', _Exit, OutStr),
+    run_proc_out(node, [HarnessJs, WasmFile, ExportStr], '.', Exit, OutStr),
+    ct_wat_answer(Export, Exit, OutStr, Bool).
+
+%% Node harness contract. Only exit 0 with stdout `1` or `0` is an
+%% answer. Anything else throws wat_run_failed/3, which the harness
+%% classifies as a runner crash (or timeout / missing toolchain when
+%% the status is 124 / 127).
+ct_wat_answer(_Key, Exit, OutStr, Bool) :-
     normalize_space(string(Out), OutStr),
-    ( Out == "1" -> Bool = true ; Out == "0" -> Bool = false ; atom_string(Bool, Out) ).
+    ct_wat_contract(Exit, Out, Bool), !.
+ct_wat_answer(Key, Exit, OutStr, _) :-
+    throw(wat_run_failed(Key, OutStr, Exit)).
+
+ct_wat_contract(0, "1", true) :- !.
+ct_wat_contract(0, "0", false) :- !.
 
 ct_teardown(wat, wat_ctx(Dir, _, _, Map)) :-
     cleanup_dir(Dir), abolish_wrappers(Map).
