@@ -857,6 +857,7 @@ pub struct LoIteScope {
 #[derive(Default)]
 pub struct SideState {
     dynamic_db: HashMap<String, Vec<Value>>,
+    dynamic_known: HashSet<String>,
     labels: HashMap<String, usize>,
     term_input: String,
     term_input_pos: usize,
@@ -3041,6 +3042,13 @@ pub struct WamState {
     /// choice point snapshots, matching Prolog's logical update behavior for
     /// assert/retract side effects.
     pub dynamic_db: HashMap<String, Vec<Value>>,
+    /// D147: every key this run has treated as a dynamic predicate (asserted,
+    /// retracted or retractall-ed), kept after its last clause is removed, so
+    /// a call to it fails (as SWI-Prolog's dynamic predicates do) instead of
+    /// raising existence_error(procedure, PI). `:- dynamic` declarations of
+    /// the source program are known at generation time
+    /// (`crate::program_predicate_known`).
+    pub dynamic_known: HashSet<String>,
     /// Buffered Prolog source consumed by read/1 and read_term/1.
     /// The cursor survives query reset and backtracking, matching stream
     /// side-effect semantics.
@@ -3316,6 +3324,7 @@ impl WamState {
             code,
             labels,
             dynamic_db: HashMap::new(),
+            dynamic_known: HashSet::new(),
             term_input: String::new(),
             term_input_pos: 0,
             indexed_atom_fact2: HashMap::new(),

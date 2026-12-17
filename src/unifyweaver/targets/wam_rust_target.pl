@@ -812,8 +812,10 @@ wam_instruction_arm('Instruction::Call(p, _arity)', Body) :-
                     // BuiltinCall arm relies on.
                     true
                 } else {
-                    Self::warn_unresolved_goal("call", p);
-                    false
+                    // D147: nothing defines `p` -- an unknown procedure raises
+                    // existence_error(procedure, PI) (SWI unknown=error);
+                    // a known one that failed just fails.
+                    self.unresolved_goal("call", p)
                 }'.
 
 wam_instruction_arm('Instruction::CallPc(target_pc, _arity)', Body) :-
@@ -919,8 +921,8 @@ wam_instruction_arm('Instruction::Execute(p)', Body) :-
                         // Restore pc in case a partially-run builtin advanced
                         // it before failing, then fail the goal.
                         self.pc = __pc_before;
-                        Self::warn_unresolved_goal("execute", p);
-                        false
+                        // D147: unknown procedure -> existence_error.
+                        self.unresolved_goal("execute", p)
                     }
                 }'.
 
@@ -1014,8 +1016,17 @@ wam_instruction_arm('Instruction::CutIte', Body) :-
                 self.pc += 1;
                 true'.
 
+% D147: a builtin_call whose name no builtin family implements (registered
+% in is_builtin_pred/2 but with no Rust arm) is an unknown procedure to this
+% runtime: it raises existence_error instead of failing silently.
 wam_instruction_arm('Instruction::BuiltinCall(op, arity)', Body) :-
-    Body = '                self.execute_builtin(op, *arity)'.
+    Body = '                if self.execute_builtin(op, *arity) {
+                    true
+                } else if self.thrown_ball.is_some() || Self::is_runtime_builtin(op) {
+                    false
+                } else {
+                    self.unresolved_goal("builtin_call", op)
+                }'.
 
 % R1: a builtin with a generator-resolved route (instructions.rs
 % `builtin_route`). The four core arms are execute_builtin's own core arms;
@@ -1034,7 +1045,20 @@ wam_instruction_arm('Instruction::BuiltinCallR(route, op, arity)', Body) :-
                         let a2 = self.get_reg_raw_r(Reg::a(2)).unwrap_or(Value::Uninit);
                         if self.unify(&a1, &a2) { self.pc += 1; true } else { false }
                     }
-                    r => self.execute_builtin_from(r, op, *arity),
+                    r => {
+                        if self.execute_builtin_from(r, op, *arity) {
+                            true
+                        } else if r != crate::instructions::builtin_route::FULL
+                            || self.thrown_ball.is_some()
+                        {
+                            // Routes ARITH..META: a family names `op`, so a
+                            // false is the builtin failing.
+                            false
+                        } else {
+                            // D147: no family names `op`.
+                            self.unresolved_goal("builtin_call", op)
+                        }
+                    }
                 }'.
 
 wam_instruction_arm('Instruction::BeginAggregate(agg_type, value_reg, result_reg)', Body) :-
@@ -1578,6 +1602,7 @@ compile_wam_helpers_to_rust(_Options, RustCode) :-
     compile_execute_term_builtin_to_rust(TermBuiltinCode),
     compile_execute_ext_builtin_to_rust(ExtBuiltinCode),
     compile_execute_meta_builtin_to_rust(MetaBuiltinCode),
+    compile_unknown_procedure_to_rust(UnknownProcCode),
     compile_execute_foreign_predicate_to_rust(ForeignCode),
     compile_resume_builtin_to_rust(ResumeCode),
     compile_fact_table_attempt_to_rust(FactTableAttemptCode),
@@ -1605,6 +1630,7 @@ compile_wam_helpers_to_rust(_Options, RustCode) :-
         TermBuiltinCode, '\n\n',
         ExtBuiltinCode, '\n\n',
         MetaBuiltinCode, '\n\n',
+        UnknownProcCode, '\n\n',
         ForeignCode, '\n\n',
         ResumeCode, '\n\n',
         FactTableAttemptCode, '\n\n',
@@ -7308,6 +7334,11 @@ compile_execute_meta_builtin_to_rust(Code) :-
                             self.choice_points.truncate(cp_depth);
                             return false;
                         }
+                        // D147: a ball thrown by the goal propagates.
+                        if self.thrown_ball.is_some() {
+                            self.choice_points.truncate(cp_depth);
+                            return false;
+                        }
 
                         // Try as compiled predicate via label dispatch
                         if let Some(&target_pc) = self.labels.get(&pred_key) {
@@ -7320,8 +7351,22 @@ compile_execute_meta_builtin_to_rust(Code) :-
                                 self.choice_points.truncate(cp_depth);
                                 return false;
                             }
+                            if self.thrown_ball.is_some() {
+                                self.choice_points.truncate(cp_depth);
+                                return false;
+                            }
                             // Goal failed → backtrack will reach our NAF CP
                             // (it may already have been reached by run()''s backtrack)
+                        } else {
+                            // D147: `\\+ unknown` raises existence_error (the
+                            // functor may lack its arity suffix, e.g. a goal
+                            // built by extend_goal, so normalise the key).
+                            let key = format!("{}/{}",
+                                Self::display_functor_name(&functor, arity), arity);
+                            if !self.procedure_is_known(&key) {
+                                self.choice_points.truncate(cp_depth);
+                                return self.unresolved_goal("call", &key);
+                            }
                         }
 
                         // Goal failed entirely. The NAF CP should still be on the stack
@@ -7778,11 +7823,11 @@ compile_execute_meta_builtin_to_rust(Code) :-
     }
 
     /// §7: "a builtin the runtime genuinely does not implement should still
-    /// fail loudly enough to find". A `call`/`execute` of a name with no
-    /// label, no dynamic clauses, no foreign registration and no builtin is
-    /// an undefined predicate. It cannot be distinguished at runtime from a
-    /// builtin that merely FAILED, so the diagnostic is opt-in via
-    /// UW_WAM_WARN_UNKNOWN rather than printed on every ordinary failure.
+    /// fail loudly enough to find". Since D147 an undefined predicate is
+    /// told apart from one that merely FAILED (procedure_is_known) and raises
+    /// existence_error (unresolved_goal); this opt-in diagnostic
+    /// (UW_WAM_WARN_UNKNOWN) remains for known goals that fail by name and
+    /// for the unknown(fail) policy.
     fn warn_unresolved_goal(form: &str, pred: &str) {
         if std::env::var_os("UW_WAM_WARN_UNKNOWN").is_some() {
             eprintln!("[wam_rust] {} of unresolved goal {} failed", form, pred);
@@ -7812,6 +7857,7 @@ compile_execute_meta_builtin_to_rust(Code) :-
                 let depth = self.choice_points.len();
                 if !self.call_goal_value(&a) { return false; }
                 if self.call_goal_value(&b) { return true; }
+                if self.thrown_ball.is_some() { return false; }
                 // The right conjunct failed. If the left one left choice
                 // points behind we would have to retry it -- which this
                 // structural meta-call cannot do (the alternatives live in the
@@ -7838,7 +7884,7 @@ left conjunct; conjunction reported as failed (first-solution meta-call)");
                         }
                         self.unwind_trail_to(mark);
                         // A ball thrown by the condition propagates; the
-                        // else branch must not run.
+                        // else branch must not run (D147).
                         if self.thrown_ball.is_some() { return false; }
                         return self.call_goal_value(&els);
                     }
@@ -7864,6 +7910,8 @@ left conjunct; conjunction reported as failed (first-solution meta-call)");
                 let mark = self.trail.len();
                 let ok = self.call_goal_once(&inner);
                 self.unwind_trail_to(mark);
+                // D147: `\\+ G` where G throws propagates the ball (SWI), it
+                // does not succeed.
                 !ok && self.thrown_ball.is_none()
             }
             Value::Atom(name) => {
@@ -7915,8 +7963,225 @@ left conjunct; conjunction reported as failed (first-solution meta-call)");
             self.pc = saved_pc;
             return true;
         }
-        false
+        // D147: unknown procedure -> existence_error (call/N, catch/3, ...).
+        self.unresolved_goal("call", key)
     }'.
+
+% =====================================================================
+% D147: unknown procedures raise existence_error (SWI unknown=error)
+% =====================================================================
+%
+% A by-name call (Call/Execute with no label, a meta-call through
+% call_goal_key / meta_call_first, a builtin_call no family implements, a
+% lowered call with no label) whose name nothing defines used to FAIL
+% silently, so `->`/`\+` took the wrong branch. It now raises
+% error(existence_error(procedure, Name/Arity), context(Caller, _)) as
+% SWI-Prolog does with its default `unknown` flag. "Defined" means any of:
+% a WAM label, a predicate of the compiled program (any class: lowered,
+% native, fact table, failed stub; crate::program_predicate_known), a
+% `:- dynamic` declaration of the source (also program_predicate_known), a
+% dynamic predicate touched at run time (dynamic_db / dynamic_known), a
+% registered foreign predicate, or a name the builtin dispatch implements
+% (is_runtime_builtin, generated from the builtin families' own code). Only
+% a name outside all of them is unknown. The policy is the crate constant
+% UNKNOWN_PROCEDURE_FLAG (generator option unknown(error|warning|fail), or
+% the generating process's `unknown` flag), overridable at run time with
+% UW_WAM_UNKNOWN=error|warning|fail.
+
+%% rust_runtime_builtin_names(-Names) is det.
+%  Every Rust string literal of the form "Name/Arity" (as Rust source text,
+%  escapes kept) in the builtin family code, plus the names the core
+%  dispatch and the Call/Execute arms handle themselves. Over-inclusion
+%  (a literal that is not a match arm) only makes a name "known", i.e. keeps
+%  the old silent failure for it; it can never raise a spurious error.
+rust_runtime_builtin_names(Names) :-
+    rust_builtin_family_codes(Families),
+    findall(Lit,
+            ( member(_-Code, Families),
+              atom_codes(Code, Cs),
+              rust_pi_string_literal(Cs, Lit) ),
+            Lits),
+    Core = ["true/0", "fail/0", "!/0", "=/2", "retract/1", "clause/2",
+            "current_predicate/1", "assert/1", "read_term/2"],
+    append(Core, Lits, All),
+    sort(All, Names).
+
+%  rust_pi_string_literal(+Codes, -Literal) is nondet: the body text of each
+%  Rust string literal in Codes that ends in /<digits>. Char literals
+%  ('"', '\'') are skipped so they cannot open a string.
+rust_pi_string_literal(Cs, Lit) :-
+    rust_string_literals(Cs, Bodies),
+    member(Body, Bodies),
+    rust_pi_body(Body),
+    string_codes(Lit, Body).
+
+% (39 = quote, 92 = backslash, 34 = double quote)
+rust_string_literals([], []).
+rust_string_literals([39, 92, _, 39|T], Ls) :- !, rust_string_literals(T, Ls).
+rust_string_literals([39, C, 39|T], Ls) :- C \== 92, !, rust_string_literals(T, Ls).
+rust_string_literals([34|T], [Body|Ls]) :- !,
+    rust_string_body(T, Body, Rest),
+    rust_string_literals(Rest, Ls).
+rust_string_literals([_|T], Ls) :- rust_string_literals(T, Ls).
+
+rust_string_body([], [], []).
+rust_string_body([34|T], [], T) :- !.
+rust_string_body([92, C|T], [92, C|B], R) :- !, rust_string_body(T, B, R).
+rust_string_body([C|T], [C|B], R) :- rust_string_body(T, B, R).
+
+rust_pi_body(Body) :-
+    append(Name, [0'/|Digits], Body),
+    Name \== [],
+    Digits \== [],
+    forall(member(D, Digits), code_type(D, digit)),
+    !.
+
+compile_unknown_procedure_to_rust(Code) :-
+    rust_runtime_builtin_names(Names),
+    findall(Line,
+            ( member(N, Names), format(string(Line), '            "~w",', [N]) ),
+            Lines0),
+    atomic_list_concat(Lines0, '\n', NameLines),
+    format(string(Code),
+'    /// D147: true when the builtin dispatch (execute_builtin\'s core arms and
+    /// families, plus the names the Call/Execute arms intercept) implements
+    /// `key`. Generated from the families\' own "Name/Arity" literals.
+    pub fn is_runtime_builtin(key: &str) -> bool {
+        static NAMES: OnceLock<HashSet<&\'static str>> = OnceLock::new();
+        NAMES.get_or_init(|| [
+~w
+        ].into_iter().collect()).contains(key)
+    }
+
+    /// D147: SWI-Prolog\'s `unknown` flag for this program: "error"
+    /// (default), "warning" or "fail". Fixed at generation time
+    /// (crate::UNKNOWN_PROCEDURE_FLAG); UW_WAM_UNKNOWN=error|warning|fail
+    /// overrides it at run time.
+    pub fn unknown_procedure_policy() -> &\'static str {
+        static POLICY: OnceLock<&\'static str> = OnceLock::new();
+        POLICY.get_or_init(|| match std::env::var("UW_WAM_UNKNOWN").as_deref() {
+            Ok("error") => "error",
+            Ok("warning") => "warning",
+            Ok("fail") => "fail",
+            _ => crate::UNKNOWN_PROCEDURE_FLAG,
+        })
+    }
+
+    /// D147: does anything define the procedure `key` ("name/arity")?
+    pub fn procedure_is_known(&self, key: &str) -> bool {
+        Self::is_runtime_builtin(key)
+            || self.labels.contains_key(key)
+            || self.dynamic_db.contains_key(key)
+            || self.dynamic_known.contains(key)
+            || self.foreign_predicates.contains(key)
+            || crate::program_predicate_known(key)
+    }
+
+    /// D147: the predicate whose WAM code holds `pc` (the entry label with
+    /// the largest pc not above it), as "name/arity".
+    fn predicate_at_pc(&self, pc: usize) -> Option<String> {
+        let mut best: Option<(usize, &String)> = None;
+        for (name, &lpc) in self.labels.iter() {
+            if lpc > pc || name.starts_with("L_") { continue; }
+            let is_pi = name.rsplit_once(\'/\')
+                .map_or(false, |(n, a)| !n.is_empty() && a.parse::<usize>().is_ok());
+            if !is_pi { continue; }
+            if best.map_or(true, |(b, _)| lpc > b) { best = Some((lpc, name)); }
+        }
+        best.map(|(_, n)| n.clone())
+    }
+
+    /// D147: `Name/Arity` as a term, from a "name/arity" key.
+    fn indicator_term(key: &str) -> Value {
+        let (name, arity) = match key.rsplit_once(\'/\') {
+            Some((n, a)) => (n, a.parse::<i64>().unwrap_or(0)),
+            None => (key, 0),
+        };
+        Value::strv("//2".to_string(),
+            vec![Value::Atom(name.to_string().into()), Value::Integer(arity)])
+    }
+
+    /// D147: a by-name goal nothing resolved. A KNOWN procedure (a builtin
+    /// that failed, an empty dynamic predicate, ...) just fails, as before;
+    /// an unknown one follows the `unknown` policy. Always returns false.
+    fn unresolved_goal(&mut self, form: &str, key: &str) -> bool {
+        if self.thrown_ball.is_some() { return false; }
+        if self.procedure_is_known(key) {
+            Self::warn_unresolved_goal(form, key);
+            return false;
+        }
+        let caller = self.predicate_at_pc(self.pc);
+        self.raise_unknown_procedure(form, key, caller.as_deref())
+    }
+
+    /// D147: the no-label branch of a LOWERED call/execute of `key` from the
+    /// lowered predicate `caller`. Always returns false.
+    pub fn unresolved_lowered_call(&mut self, key: &str, caller: &str) -> bool {
+        if self.thrown_ball.is_some() || self.procedure_is_known(key) {
+            return false;
+        }
+        let caller = if caller.is_empty() { None } else { Some(caller) };
+        self.raise_unknown_procedure("lowered call", key, caller)
+    }
+
+    /// D147: apply the `unknown` policy to the unknown procedure `key`.
+    /// "error": put error(existence_error(procedure, Name/Arity),
+    /// context(Caller, _)) in flight (SWI-Prolog\'s shape; Caller is the
+    /// predicate holding the call, unbound when not known).
+    fn raise_unknown_procedure(&mut self, form: &str, key: &str, caller: Option<&str>) -> bool {
+        match Self::unknown_procedure_policy() {
+            "fail" => {
+                Self::warn_unresolved_goal(form, key);
+                false
+            }
+            "warning" => {
+                eprintln!("Warning: Unknown procedure: {}", key);
+                false
+            }
+            _ => {
+                self.var_counter += 1;
+                let ctx_tail = Value::Unbound(format!("_UP{}", self.var_counter).into());
+                let ctx_head = match caller {
+                    Some(c) => Self::indicator_term(c),
+                    None => {
+                        self.var_counter += 1;
+                        Value::Unbound(format!("_UP{}", self.var_counter).into())
+                    }
+                };
+                let formal = Value::strv("existence_error/2".to_string(),
+                    vec![Value::Atom("procedure".to_string().into()), Self::indicator_term(key)]);
+                let context = Value::strv("context/2".to_string(), vec![ctx_head, ctx_tail]);
+                self.thrown_ball = Some(Value::strv("error/2".to_string(), vec![formal, context]));
+                false
+            }
+        }
+    }
+
+    /// D147: SWI-Prolog\'s message for an uncaught unknown-procedure error
+    /// (`Unknown procedure: name/arity`), for drivers that report an
+    /// uncaught ball; None for any other ball or none.
+    pub fn unknown_procedure_message(&self) -> Option<String> {
+        let ball = self.thrown_ball.as_ref()?;
+        if let Value::Str(f, args) = ball {
+            if Self::display_functor_name(f, args.len()) == "error" && args.len() == 2 {
+                if let Value::Str(ef, eargs) = &args[0] {
+                    if Self::display_functor_name(ef, eargs.len()) == "existence_error"
+                        && eargs.len() == 2
+                        && matches!(&eargs[0], Value::Atom(p) if p == "procedure")
+                    {
+                        if let Value::Str(sf, sargs) = &eargs[1] {
+                            if sargs.len() == 2 && Self::display_functor_name(sf, 2) == "/" {
+                                return Some(format!("Unknown procedure: {}/{}",
+                                    sargs[0], sargs[1]));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        None
+    }', [NameLines]).
+
 
 compile_resume_naf_to_rust(Code) :-
     Code = ''.
@@ -10318,10 +10583,79 @@ pub fn shared_wam_program() -> (Vec<Instruction>, HashMap<String, usize>) {
     % T9 call-site dispatch: a crate-level fact_table_call referenced by the
     % Call/Execute handlers (always emitted; empty match when no fact tables).
     rust_fact_table_dispatch_fn(Classified, DispatchCode),
+    % D147: crate-level program_predicate_known/1 and the `unknown` policy
+    % referenced by the runtime's unresolved-goal handler.
+    rust_unknown_procedure_fn(Predicates, Classified, Options, UnknownCode),
     % (LoweredDispatchCode was built before the shared table, above.)
     rust_label_not_builtin_fn(Predicates, NotBuiltinCode),
-    format(string(Code), "~w\n\n~w\n\n~w\n\n~w",
-           [Body1, DispatchCode, LoweredDispatchCode, NotBuiltinCode]).
+    format(string(Code), "~w\n\n~w\n\n~w\n\n~w\n\n~w",
+           [Body1, DispatchCode, LoweredDispatchCode, NotBuiltinCode,
+            UnknownCode]).
+
+%% rust_unknown_procedure_fn(+Predicates, +Classified, +Options, -Code)
+%  D147: emit
+%   * `UNKNOWN_PROCEDURE_FLAG`: the `unknown` policy. Option unknown(Flag)
+%     (error, warning or fail); without it the generating process's
+%     `unknown` flag when that is fail or warning; otherwise error (SWI's
+%     default).
+%   * `program_predicate_known(key)`: every predicate of the compiled program
+%     (any class, so a lowered, native, fact-table or failed-stub predicate
+%     never counts as unknown even where it has no WAM label), every
+%     `:- dynamic` predicate of the source modules (SWI: such a predicate
+%     with no clauses fails, it does not raise), and the option
+%     dynamic_predicates(PIs).
+rust_unknown_procedure_fn(Predicates, Classified, Options, Code) :-
+    rust_unknown_flag(Options, Flag),
+    findall(P/A, member(classified(_, P, A, _, _), Classified), Compiled),
+    findall(M, ( member(PI, Predicates),
+                 ( PI = M:_/_ -> true ; M = user ) ), Ms0),
+    sort(Ms0, Ms),
+    findall(F/A,
+            ( member(M, Ms),
+              catch(current_predicate(M:F/A), _, fail),
+              functor(H, F, A),
+              predicate_property(M:H, dynamic),
+              \+ predicate_property(M:H, imported_from(_)) ),
+            Dynamic),
+    (   option(dynamic_predicates(Extra0), Options)
+    ->  findall(F/A, ( member(X, Extra0), ( X = _:F/A -> true ; X = F/A ) ), Extra)
+    ;   Extra = []
+    ),
+    append([Compiled, Dynamic, Extra], All0),
+    findall(K, ( member(F/A, All0),
+                 format(atom(K0), '~w/~w', [F, A]),
+                 escape_rust_string(K0, K) ), Ks0),
+    sort(Ks0, Ks),
+    (   Ks == []
+    ->  Body = '    false'
+    ;   findall(L, ( member(K, Ks), format(atom(L), '"~w"', [K]) ), Ls),
+        atomic_list_concat(Ls, '\n        | ', Alts),
+        format(atom(Body), '    matches!(key,\n          ~w)', [Alts])
+    ),
+    format(string(Code),
+'/// D147: the `unknown` policy for procedures nothing defines (SWI-Prolog\'s
+/// `unknown` flag): "error" raises existence_error(procedure, PI), "warning"
+/// prints a warning and fails, "fail" fails. UW_WAM_UNKNOWN overrides it.
+pub const UNKNOWN_PROCEDURE_FLAG: &str = "~w";
+
+/// D147: predicates the compiled program defines (any class) or declares
+/// dynamic. A call to one of these never raises existence_error.
+#[allow(dead_code)]
+pub fn program_predicate_known(key: &str) -> bool {
+~w
+}', [Flag, Body]).
+
+rust_unknown_flag(Options, Flag) :-
+    (   option(unknown(F0), Options)
+    ->  (   memberchk(F0, [error, warning, fail])
+        ->  Flag = F0
+        ;   domain_error(unknown_flag, F0)
+        )
+    ;   catch(current_prolog_flag(unknown, F1), _, fail),
+        memberchk(F1, [warning, fail])
+    ->  Flag = F1
+    ;   Flag = error
+    ).
 
 %% rust_fact_table_dispatch_fn(+Classified, -Code)
 %  Emit `fact_table_call(vm, pred, cont_pc) -> Option<bool>`: a match over the

@@ -8,6 +8,7 @@
     pub(crate) fn take_side(&mut self) -> SideState {
         SideState {
             dynamic_db: std::mem::take(&mut self.dynamic_db),
+            dynamic_known: std::mem::take(&mut self.dynamic_known),
             labels: std::mem::take(&mut self.labels),
             term_input: std::mem::take(&mut self.term_input),
             term_input_pos: self.term_input_pos,
@@ -29,6 +30,7 @@
     /// Move `side` into this machine before it runs a step of a generator.
     fn import_side(&mut self, side: &mut SideState) {
         self.dynamic_db = std::mem::take(&mut side.dynamic_db);
+        self.dynamic_known = std::mem::take(&mut side.dynamic_known);
         self.labels = std::mem::take(&mut side.labels);
         self.term_input = std::mem::take(&mut side.term_input);
         self.term_input_pos = side.term_input_pos;
@@ -44,6 +46,7 @@
     /// Move the shared state back out after the step.
     fn export_side(&mut self, side: &mut SideState) {
         side.dynamic_db = std::mem::take(&mut self.dynamic_db);
+        side.dynamic_known = std::mem::take(&mut self.dynamic_known);
         side.labels = std::mem::take(&mut self.labels);
         side.term_input = std::mem::take(&mut self.term_input);
         side.term_input_pos = self.term_input_pos;
@@ -111,8 +114,9 @@
             self.pc = saved_pc;
             return (true, false);
         }
-        Self::warn_unresolved_goal("call", &key);
-        (false, false)
+        // D147: an unknown procedure raises existence_error (the ball is
+        // taken by GoalGen::next and reported as GenStep::Thrown).
+        (self.unresolved_goal("call", &key), false)
     }
 
     /// A machine for a `BodyGen` that solves a goal of this machine: a copy

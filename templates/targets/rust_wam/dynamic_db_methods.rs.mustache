@@ -397,6 +397,7 @@
         };
         let mut var_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
         let stored = Self::copy_term_walk(&mut self.var_counter, &mut var_map, &term);
+        self.dynamic_known.insert(key.clone());
         let bucket = self.dynamic_db.entry(key).or_default();
         if op == "asserta/1" { bucket.insert(0, stored); }
         else { bucket.push(stored); }
@@ -412,6 +413,8 @@
             Some(key) => key,
             None => return false,
         };
+        // D147: retractall/1 of an unknown predicate makes it dynamic (SWI).
+        self.dynamic_known.insert(key.clone());
         let clauses = self.dynamic_db.remove(&key).unwrap_or_default();
         let mut kept = Vec::new();
         for clause in clauses {
@@ -1032,7 +1035,11 @@
             if self.unify(&p, &candidate) {
                 if let Some(bucket) = self.dynamic_db.get_mut(&key) {
                     if idx < bucket.len() { bucket.remove(idx); }
-                    if bucket.is_empty() { self.dynamic_db.remove(&key); }
+                    if bucket.is_empty() {
+                        self.dynamic_db.remove(&key);
+                        // D147: still a (now empty) dynamic predicate.
+                        self.dynamic_known.insert(key.clone());
+                    }
                 }
                 if self.dynamic_db.get(&key).map(|b| idx < b.len()).unwrap_or(false) {
                     self.choice_points.push(ChoicePoint {

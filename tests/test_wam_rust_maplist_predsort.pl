@@ -193,7 +193,10 @@ run_mp_probes :-
 run_warn_unknown :-
     once(compile_mp_probes(Dir)),
     atomic_list_concat([Dir, '/target/release/mpprobe_run'], Bin),
-    format(atom(Cmd), 'UW_WAM_WARN_UNKNOWN=1 "~w" mp_unknown/0', [Bin]),
+    % D147: an undefined predicate now raises existence_error by default;
+    % the UW_WAM_WARN_UNKNOWN diagnostic belongs to the unknown=fail policy,
+    % selected here with the run-time opt-out.
+    format(atom(Cmd), 'UW_WAM_UNKNOWN=fail UW_WAM_WARN_UNKNOWN=1 "~w" mp_unknown/0', [Bin]),
     process_create(path(sh), ['-c', Cmd],
                    [stdout(pipe(O)), stderr(pipe(E)), process(Pid)]),
     read_string(O, _, _),
