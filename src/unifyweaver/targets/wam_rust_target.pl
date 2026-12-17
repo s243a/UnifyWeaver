@@ -8080,8 +8080,13 @@ compile_unknown_procedure_to_rust(Code) :-
     /// D147: the predicate whose WAM code holds `pc` (the entry label with
     /// the largest pc not above it), as "name/arity".
     fn predicate_at_pc(&self, pc: usize) -> Option<String> {
+        Self::predicate_at_pc_in(&self.labels, pc)
+    }
+
+    /// `predicate_at_pc` over a label table (the cell machine keeps its own).
+    fn predicate_at_pc_in(labels: &HashMap<String, usize>, pc: usize) -> Option<String> {
         let mut best: Option<(usize, &String)> = None;
-        for (name, &lpc) in self.labels.iter() {
+        for (name, &lpc) in labels.iter() {
             if lpc > pc || name.starts_with("L_") { continue; }
             let is_pi = name.rsplit_once(\'/\')
                 .map_or(false, |(n, a)| !n.is_empty() && a.parse::<usize>().is_ok());

@@ -1748,7 +1748,16 @@ impl CellWam {
                 self.m.pc = pc + 1;
                 true
             }
-            I::BuiltinCall(op, arity) => self.exec_builtin(op, *arity, builtin_route::FULL),
+            I::BuiltinCall(op, arity) => {
+                if self.exec_builtin(op, *arity, builtin_route::FULL) {
+                    true
+                } else if self.thrown_ball.is_some() || WamState::is_runtime_builtin(op) {
+                    false
+                } else {
+                    // D147: no builtin family implements `op`.
+                    self.unresolved_goal("builtin_call", op)
+                }
+            }
             I::BuiltinCallR(route, op, arity) => match *route {
                 builtin_route::TRUE => {
                     self.m.pc = pc + 1;
@@ -1769,7 +1778,21 @@ impl CellWam {
                         false
                     }
                 }
-                r => self.exec_builtin(op, *arity, r),
+                r => {
+                    if self.exec_builtin(op, *arity, r) {
+                        true
+                    } else if r != builtin_route::FULL
+                        || self.thrown_ball.is_some()
+                        || WamState::is_runtime_builtin(op)
+                    {
+                        // Routes ARITH..META: a family names `op`, so a
+                        // false is the builtin failing.
+                        false
+                    } else {
+                        // D147: no family names `op`.
+                        self.unresolved_goal("builtin_call", op)
+                    }
+                }
             },
             I::BeginAggregate(agg_type, _, _) => {
                 let (ret_pc, result_reg) = match info {
@@ -2207,7 +2230,59 @@ impl CellWam {
         if self.thrown_ball.is_none() {
             self.m.pc = pc;
         }
-        WamState::warn_unresolved_goal(if is_call { "call" } else { "execute" }, p);
+        // D147: an unknown procedure follows the `unknown` policy.
+        self.unresolved_goal(if is_call { "call" } else { "execute" }, p)
+    }
+
+    /// D147 on cells: `WamState::unresolved_goal`. A by-name goal nothing
+    /// resolved fails when the procedure is known (a builtin that failed, an
+    /// empty dynamic predicate, ...); an unknown one follows the `unknown`
+    /// policy, the error's context naming the predicate that holds `pc`.
+    /// Always returns false.
+    fn unresolved_goal(&mut self, form: &str, key: &str) -> bool {
+        if self.thrown_ball.is_some() {
+            return false;
+        }
+        if self.procedure_known(key) {
+            WamState::warn_unresolved_goal(form, key);
+            return false;
+        }
+        let caller = WamState::predicate_at_pc_in(&self.labels, self.m.pc as usize);
+        self.raise_unknown_procedure(form, key, caller.as_deref())
+    }
+
+    /// D147 on cells: `WamState::unresolved_lowered_call`, for a lowered
+    /// cell twin's call/execute of `key` with no label, from the lowered
+    /// predicate `caller`. Always returns false.
+    pub fn unresolved_lowered_call(&mut self, key: &str, caller: &str) -> bool {
+        if self.thrown_ball.is_some() || self.procedure_known(key) {
+            return false;
+        }
+        let caller = if caller.is_empty() { None } else { Some(caller) };
+        self.raise_unknown_procedure("lowered call", key, caller)
+    }
+
+    /// D147: `WamState::procedure_is_known`, with the cell machine's labels.
+    fn procedure_known(&self, key: &str) -> bool {
+        self.labels.contains_key(key) || self.aux().procedure_is_known(key)
+    }
+
+    /// D147: the `unknown` policy, applied by the coprocessor
+    /// (`WamState::raise_unknown_procedure`, so the text, the warning and
+    /// the ball are the `Value` machine's); a ball is detached onto cells.
+    fn raise_unknown_procedure(&mut self, form: &str, key: &str, caller: Option<&str>) -> bool {
+        let ctr = self.m.var_counter;
+        let ball = {
+            let aux = self.aux_mut();
+            aux.var_counter = ctr;
+            aux.raise_unknown_procedure(form, key, caller);
+            aux.thrown_ball.take()
+        };
+        self.m.var_counter = self.aux().var_counter;
+        if let Some(ball) = ball {
+            let d = self.detach_value(&ball, &HashMap::new());
+            self.thrown_ball = Some(d);
+        }
         false
     }
 
@@ -2934,7 +3009,8 @@ impl CellWam {
             self.m.pc = saved_pc;
             return ok;
         }
-        false
+        // D147: unknown procedure -> existence_error (call/N, catch/3, \\+ ...).
+        self.unresolved_goal("call", &key)
     }
 
     /// First-solution meta-call (today's `call_goal_once`): a
@@ -3418,6 +3494,8 @@ impl CellWam {
         let mut ctr = self.m.var_counter;
         let stored = WamState::copy_term_walk(&mut ctr, &mut map, &term);
         self.m.var_counter = ctr;
+        // D147: an asserted predicate stays known once emptied.
+        self.aux_mut().dynamic_known.insert(key.clone());
         let bucket = self.aux_mut().dynamic_db.entry(key).or_default();
         if op == "asserta/1" {
             bucket.insert(0, stored);
@@ -3464,6 +3542,8 @@ impl CellWam {
             Some(k) => k,
             None => return false,
         };
+        // D147: retractall/1 of an unknown predicate makes it dynamic (SWI).
+        self.aux_mut().dynamic_known.insert(key.clone());
         let clauses = self.aux_mut().dynamic_db.remove(&key).unwrap_or_default();
         let mut kept = Vec::new();
         for clause in clauses {
@@ -3796,16 +3876,24 @@ impl CellWam {
             };
             if self.m.unify(p, c) {
                 let more = {
-                    let db = &mut self.aux_mut().dynamic_db;
+                    let aux = self.aux_mut();
+                    let db = &mut aux.dynamic_db;
+                    let mut emptied = false;
                     if let Some(bucket) = db.get_mut(&key) {
                         if idx < bucket.len() {
                             bucket.remove(idx);
                         }
                         if bucket.is_empty() {
                             db.remove(&key);
+                            emptied = true;
                         }
                     }
-                    db.get(&key).map(|b| idx < b.len()).unwrap_or(false)
+                    let more = db.get(&key).map(|b| idx < b.len()).unwrap_or(false);
+                    if emptied {
+                        // D147: still a (now empty) dynamic predicate.
+                        aux.dynamic_known.insert(key.clone());
+                    }
+                    more
                 };
                 if more {
                     let g = self.m.push_cp_from(s, 0, CpKind::Builtin(0));

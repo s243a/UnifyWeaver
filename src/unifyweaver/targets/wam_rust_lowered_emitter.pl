@@ -1109,11 +1109,14 @@ emit_one_cells(execute(PredStr), I, ForeignPreds) :-
 emit_one_cells(call(PredStr, _), I, _) :- !,
     escape_rust_string(PredStr, EPred),
     format("~w// call ~w~n", [I, PredStr]),
-    format("~wif !vm.lo_call(\"~w\") { return false; }~n", [I, EPred]).
+    rust_lowered_caller_escaped(ECaller),
+    format("~wif !vm.lo_call(\"~w\", \"~w\") { return false; }~n",
+           [I, EPred, ECaller]).
 emit_one_cells(execute(PredStr), I, _) :- !,
     escape_rust_string(PredStr, EPred),
     format("~w// execute ~w (tail call)~n", [I, PredStr]),
-    format("~wreturn vm.lo_execute(\"~w\");~n", [I, EPred]).
+    rust_lowered_caller_escaped(ECaller),
+    format("~wreturn vm.lo_execute(\"~w\", \"~w\");~n", [I, EPred, ECaller]).
 emit_one_cells(Instr, I, _) :-
     rust_lo_cell_step(Instr, I, false).
 

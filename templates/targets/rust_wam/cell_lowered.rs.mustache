@@ -79,12 +79,13 @@ impl CellWam {
     }
 
     /// A nested run of `p` from its label under a backtrack floor at the
-    /// call (L3); the caller's cp is kept. `false`: no such label, or the
-    /// callee failed.
-    pub fn lo_call(&mut self, p: &str) -> bool {
+    /// call (L3); the caller's cp is kept. `false`: the callee failed, or
+    /// it has no label (D147: then `unresolved_lowered_call` from the
+    /// lowered predicate `caller`).
+    pub fn lo_call(&mut self, p: &str, caller: &str) -> bool {
         let target = match self.labels.get(p) {
             Some(&t) => t,
-            None => return false,
+            None => return self.unresolved_lowered_call(p, caller),
         };
         let saved_cp = self.m.cp;
         if !self.lo_nested(target) {
@@ -95,10 +96,10 @@ impl CellWam {
     }
 
     /// `lo_call` as the function's last goal.
-    pub fn lo_execute(&mut self, p: &str) -> bool {
+    pub fn lo_execute(&mut self, p: &str, caller: &str) -> bool {
         match self.labels.get(p) {
             Some(&t) => self.lo_nested(t),
-            None => false,
+            None => self.unresolved_lowered_call(p, caller),
         }
     }
 

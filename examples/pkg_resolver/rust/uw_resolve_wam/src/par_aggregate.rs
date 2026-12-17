@@ -1,4 +1,4 @@
-// par_aggregate.rs — generated 2026-09-08 03:48:55
+// par_aggregate.rs — generated 2026-12-17 12:19:10
 //
 // T7 parallel-aggregate runtime (route 1). The compile-time transform
 // (parallel_gate.parallel_aggregate_transform) rewrites a parallel-eligible
