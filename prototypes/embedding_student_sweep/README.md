@@ -5531,11 +5531,25 @@ tree and `check_routes.py` still pass.
 **Limits.** The result is still stored in float16 when the run is
 float16, so a degree above 65,504 would overflow on the way back; not
 reached here (the largest tested is 3,000). The generated text of the
-five rules changed, and with it `SPEC_HASH`. Not yet run on a GPU:
+five rules changed, and with it `SPEC_HASH`.
+
+**Not yet run on a GPU.** One command runs this check and the 16-bit
+inference, training and memory runs on the real tree with a trained
+student, and writes one JSON per step:
 
 ```
-python prolog/check_fp16_network.py --data fixture.npz --torch-device cuda --out results_prolog_fp16_network_gpu.json
+cd prototypes/embedding_student_sweep
+prolog/run_gpu_fp16.sh /path/to/fixture.npz
 ```
+
+The student is in `checkpoints/` (199 KB). The fixture (43 MB) is not
+in the repository; rebuild it with `build_data.py` (Reproduce, step 1).
+The runner first compares the rebuilt fixture with
+`checkpoints/fixture_fingerprint.json` (text hash, tree, 32 sampled
+vector values), so a fixture that differs from the one the student was
+trained on is caught before any number is read. Smoke-run here on CPU
+with small sizes; the two largest-batch steps were not part of that
+smoke run.
 
 ## What was run
 
