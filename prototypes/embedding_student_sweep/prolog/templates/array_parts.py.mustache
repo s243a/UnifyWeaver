@@ -1,0 +1,17 @@
+{{match part}}
+A library of the small repeated pieces of a generated module. Text here,
+before the first case, is discarded. A case body runs from its marker to
+the next marker, newlines included: "function" starts with two blank lines.
+{{case entry}}    "{{name}}": {{value}},
+{{case param}}    ("{{name}}", {{axes}}, "{{constraint}}"),
+{{case function}}
+
+def {{name}}({{signature}}):
+{{body}}    return {{result}}
+{{case function_at_precision}}
+
+def {{name}}({{signature}}):
+    # declared precision({{name}}, {{precision}}): computed at least that wide, returned as the caller keeps it
+    caller, K = K, K.widened("{{precision}}")
+{{body}}    return caller.narrowed(K, {{result}})
+{{/match}}
