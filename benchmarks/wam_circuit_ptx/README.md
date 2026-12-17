@@ -9,7 +9,32 @@ Nothing here has been run on a GPU yet. The cloud session that wrote it has
 none, so this is the procedure for a CUDA machine (written for a GTX 1660
 SUPER, `sm_75`).
 
-## Setup
+## Start here: CUDA smoke test
+
+Run this first. It is small, needs no SWI-Prolog or fixtures, and is the
+first time the CUDA loader actually runs:
+
+```bash
+pip install numpy cuda-python
+python3 benchmarks/wam_circuit_ptx/cuda_smoke.py
+```
+
+On nine synthetic circuits that use every op kind, it checks the following:
+- the generated kernel loads through the CUDA driver;
+- one step on the GPU equals the PTX-semantics CPU simulator and the NumPy
+  reference, with the same exception type and message for the three circuits
+  that must fail;
+- a batch of 513 threads with *different* states gives, on every thread, the
+  simulator's raw result on that state: wires, tables, first failing check,
+  its value, and the incomplete latch;
+- a 3-step loop matches the simulator at every step.
+
+On success it prints `CUDA_SMOKE PASS 31/31` and exits 0. A failed check
+exits 1, and no visible CUDA device exits 2. `--target sm_86` and similar
+pick another GPU. `--dry-run-sim` substitutes the simulator for the GPU, to
+check the script itself; it says nothing about the loader.
+
+## Setup for the full runs
 
 From the repo root:
 

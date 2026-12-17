@@ -331,7 +331,7 @@ class PtxCircuit:
         """One pass over the ops; raises the reference's first error."""
         slots, tables, viol, bad, latch = self._raw_step(slots, tables)
         if viol != NO_VIOLATION:
-            raise ValueError(self.prog.checks[viol].render(bad))
+            raise self.prog.checks[viol].error(bad)
         p = self.prog
         status = "incomplete" if latch else status0
         status = _finalize_status(status, slots[p.fail_index], slots[p.incomplete_index])
@@ -366,6 +366,51 @@ class PtxCircuit:
             trace.append(self.snapshot(slots, tables, status))
             left -= 1
         return trace, self.snapshot(slots, tables, status)
+
+    def step_batch(
+        self, states: Sequence[Tuple[Sequence[float], Sequence[float]]]
+    ) -> List[Tuple[List[float], List[float], int, float, bool]]:
+        """One raw step for each ``(slots, tables)`` state, one thread each.
+
+        Returns per state ``(slots, tables, viol, bad, latch)`` without
+        raising, so callers can compare engines thread by thread. On the
+        simulator this is a loop over ``simulate``.
+        """
+        if self.engine == "sim":
+            return [simulate(self.prog, list(sl), list(tb)) for sl, tb in states]
+        k = self._kernel
+        assert k is not None
+        n = len(states)
+        nw = self.prog.n_wires
+        nt = max(self.prog.table_total, 1)
+        h_slots = np.zeros(n * max(nw, 1), dtype=np.float32)
+        h_tables = np.zeros(n * nt, dtype=np.float32)
+        for i, (sl, tb) in enumerate(states):
+            h_slots[i * nw: i * nw + nw] = np.asarray(sl, dtype=np.float32)
+            if tb:
+                h_tables[i * nt: i * nt + len(tb)] = np.asarray(tb, dtype=np.float32)
+        k.upload("slots", h_slots)
+        k.upload("tables", h_tables)
+        k.upload("viol", np.zeros(n, dtype=np.uint32))
+        k.upload("bad", np.zeros(n, dtype=np.float64))
+        k.upload("latch", np.zeros(n, dtype=np.uint32))
+        k.launch(n)
+        k.synchronize()
+        k.download("slots", h_slots)
+        k.download("tables", h_tables)
+        viol = k.download("viol", np.zeros(n, dtype=np.uint32))
+        bad = k.download("bad", np.zeros(n, dtype=np.float64))
+        latch = k.download("latch", np.zeros(n, dtype=np.uint32))
+        out = []
+        for i, (_sl, tb) in enumerate(states):
+            out.append((
+                [float(x) for x in h_slots[i * nw: i * nw + nw].tolist()],
+                [float(x) for x in h_tables[i * nt: i * nt + len(tb)].tolist()],
+                int(viol[i]),
+                float(bad[i]),
+                bool(latch[i]),
+            ))
+        return out
 
     # -- timing (GPU) -----------------------------------------------------
     def time_step_ms(self, *, batch: int = 1, iters: int = 20) -> float:

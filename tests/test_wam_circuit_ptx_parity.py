@@ -340,6 +340,67 @@ class TestPtxLoweringParity(unittest.TestCase):
                     _minimal_case([{"op": "boolean", "out": "b", "expr": expr}]), "16777217"
                 )
 
+    def _try_outcome(self, fn):
+        try:
+            return "ok", fn()
+        except (ValueError, KeyError, TypeError) as exc:
+            return type(exc).__name__, str(exc)
+
+    def _same_as_reference(self, case):
+        kind, ref = self._try_outcome(
+            lambda: evaluate_circuit(case, backend=self.nb).snapshot(self.nb)
+        )
+        got_kind, got = self._try_outcome(lambda: evaluate_circuit_ptx(case, engine=ENGINE))
+        self.assertEqual(got_kind, kind, got)
+        if kind == "ok":
+            self.assertTrue(states_equal(got, ref))
+        else:
+            self.assertEqual(got, ref)
+        return kind, ref
+
+    def test_short_circuit_skips_missing_and_malformed_operands(self):
+        """``and(0, missing_wire)`` is 0 in the reference, not a KeyError."""
+        for bad in (
+            "missing_wire",
+            {"op": "eq", "args": ["missing_wire", 0]},
+            {"op": "eq", "args": [{"op": "eq", "args": [1, 1]}, 0]},
+            {"op": "no_such_op", "args": [1, 1]},
+            [1, 2],
+        ):
+            for expr, evaluated in (
+                ({"op": "and", "args": [0, bad]}, False),
+                ({"op": "or", "args": [1, bad]}, False),
+                ({"op": "and", "args": [1, bad]}, True),
+                ({"op": "or", "args": [0, bad]}, True),
+            ):
+                with self.subTest(expr=json.dumps(expr)):
+                    kind, _ = self._same_as_reference(
+                        _minimal_case(
+                            [{"op": "boolean", "out": "b", "expr": expr},
+                             {"op": "affine", "out": "mode_read", "bias": 0,
+                              "terms": [{"w": 1, "x": "b"}]}]
+                        )
+                    )
+                    self.assertEqual(kind != "ok", evaluated)
+
+    def test_missing_name_and_unknown_op(self):
+        kind, msg = self._same_as_reference(
+            _minimal_case([{"op": "affine", "out": "x", "bias": 0,
+                            "terms": [{"w": 1, "x": "nowhere"}]}])
+        )
+        self.assertEqual(kind, "KeyError")
+        self.assertIn("circuit_name: nowhere", msg)
+        kind, msg = self._same_as_reference(
+            _minimal_case([{"op": "param", "out": "heap_top", "init": 9, "frozen": True},
+                           {"op": "affine", "out": "x", "bias": 0,
+                            "terms": [{"w": 1, "x": "nowhere"}]}])
+        )
+        self.assertEqual(kind, "ValueError")
+        self.assertIn("grid(heap_top", msg)
+        kind, msg = self._same_as_reference(_minimal_case([{"op": "teleport", "out": "x"}]))
+        self.assertEqual(kind, "ValueError")
+        self.assertIn("unsupported circuit op", msg)
+
     def test_out_of_range_reads_and_status(self):
         for idx in (9, -1):
             self.assertEqual(

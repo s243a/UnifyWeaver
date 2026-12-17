@@ -128,13 +128,23 @@ def _mul_iv(a: Interval, b: Interval) -> Interval:
 
 @dataclass
 class Check:
-    """One numbered exact-mode check. ``kind`` is exact, grid or static."""
+    """One numbered check. ``kind`` is exact, grid or static.
+
+    A static check raises ``exc`` (ValueError, KeyError or TypeError, as the
+    reference would) with ``message``; see ``Check.error``.
+    """
 
     kind: str
     context: str
     lo: float = 0.0
     hi: float = 0.0
     message: str = ""
+    exc: str = "ValueError"
+
+    def error(self, bad: float) -> Exception:
+        """The exception the reference raises for this check."""
+        exc = {"ValueError": ValueError, "KeyError": KeyError, "TypeError": TypeError}[self.exc]
+        return exc(self.render(bad))
 
     def render(self, bad: float) -> str:
         if self.kind == "exact":
@@ -317,15 +327,35 @@ class _Lowerer:
         self.check(k, self.const_p(False), None, None, active)
 
     # -- operands ---------------------------------------------------------
+    def deferred_error(self, exc: str, message: str, active: Optional[str] = None) -> None:
+        """An error the reference raises only when it reaches this point.
+
+        A structural problem (a name nothing defines yet, a malformed
+        boolean operand or expression, an unsupported op) is an always-failing
+        ordered check, gated by ``active``, not a raise while lowering: the
+        reference meets it at run time, so ``and(0, missing_wire)`` is 0 and
+        an earlier op's error is still the one reported.
+        """
+        self.emit_static_fail(self.add_check(Check("static", "", message=message, exc=exc)), active)
+
     def read(self, src: Any, active: Optional[str] = None) -> str:
         if isinstance(src, (int, float)):
             iv, bad = self.static_int(src, f"literal({src})")
             self.emit_static_fail(bad, active)
             return self.const_f(iv)
         if not isinstance(src, str):
-            raise TypeError(f"bad circuit operand: {src!r}")
+            # What the reference's _lookup raises: Python's own TypeError
+            # for an unhashable value, otherwise "not a defined name".
+            try:
+                hash(src)
+            except TypeError as exc:
+                self.deferred_error("TypeError", str(exc), active)
+            else:
+                self.deferred_error("KeyError", f"circuit_name: {src}", active)
+            return self.const_f(0)
         if src not in self.cur:
-            raise KeyError(f"circuit_name: {src}")
+            self.deferred_error("KeyError", f"circuit_name: {src}", active)
+            return self.const_f(0)
         return self.cur[src]
 
     def bind(self, name: str, value: str) -> None:
@@ -358,7 +388,8 @@ class _Lowerer:
             kind = op["op"]
             fn = getattr(self, f"op_{kind}", None)
             if fn is None:
-                raise ValueError(f"unsupported circuit op: {kind!r}")
+                self.deferred_error("ValueError", f"unsupported circuit op: {kind!r}")
+                continue
             fn(op)
         for name, k in self.wire_index.items():
             self.emit("st_wire", k, self.cur[name])
@@ -570,8 +601,6 @@ class _Lowerer:
             "gt": "gt", "le": "le", "lt": "lt"}
 
     def bool_operand(self, spec: Any, active: Optional[str]) -> str:
-        if isinstance(spec, Mapping):
-            raise TypeError(f"bad boolean operand: {spec!r}")
         v = self.read(spec, active)
         self.read_check(f"boolean_operand({spec})", v, active=active)
         return v
@@ -589,7 +618,8 @@ class _Lowerer:
             self.emit("setp", "ne", "f32", p, v, 0.0)
             return p
         if not isinstance(expr, Mapping):
-            raise TypeError(f"bad boolean expr: {expr!r}")
+            self.deferred_error("TypeError", f"bad boolean expr: {expr!r}", active)
+            return self.const_p(False)
         op = expr["op"]
         args = expr["args"]
         if op in self._CMP:
@@ -618,7 +648,8 @@ class _Lowerer:
             p = self.reg("pred")
             self.emit("and_p" if op == "and" else "or_p", p, left, right)
             return p
-        raise ValueError(f"unsupported boolean op: {op!r}")
+        self.deferred_error("ValueError", f"unsupported boolean op: {op!r}", active)
+        return self.const_p(False)
 
 
 def lower_circuit(
