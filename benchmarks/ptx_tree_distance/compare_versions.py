@@ -63,15 +63,19 @@ def binary_tree(n):
 
 
 def random_tree(n, max_depth, seed):
+    """Deep, uneven trees: mostly a parent among the last 64 nodes (which
+    drives depth up to the bound), otherwise any earlier node; only nodes
+    still below max_depth can be parents, so the bound always holds."""
     rng = random.Random(seed)
     parents, depth = [0], [0]
+    open_nodes = [1]  # nodes whose children stay within the bound
     for node in range(2, n + 1):
-        while True:  # a random earlier node whose children stay within the bound
-            p = rng.randint(max(1, node - 64), node - 1)
-            if depth[p - 1] < max_depth:
-                break
+        recent = [q for q in open_nodes[-64:] if q >= node - 64]
+        p = rng.choice(recent) if recent and rng.random() < 0.9 else rng.choice(open_nodes)
         parents.append(p)
         depth.append(depth[p - 1] + 1)
+        if depth[-1] < max_depth:
+            open_nodes.append(node)
     return parents
 
 
@@ -173,11 +177,7 @@ def main() -> int:
                 for vname, fn in versions.items():
                     if vname == "ptx" and device.type == "cpu" and batch > 4096:
                         continue
-                    if vname == "jax_int":
-                        ids_arg = ids
-                    else:
-                        ids_arg = ids
-                    ms, out, peak = time_call(fn, ids_arg, device, args.iters)
+                    ms, out, peak = time_call(fn, ids, device, args.iters)
                     dist = out[0].cpu().to(torch.int64)
                     bad = out[1].cpu().to(torch.int64)
                     if ref is None:
@@ -196,11 +196,22 @@ def main() -> int:
                         continue
                     nodes = torch.arange(1, k + 1, device=device)
                     ms, grid, peak = time_call(dense.all_pairs, nodes, device, args.iters)
+                    # check the whole K x K grid against the padded-list version,
+                    # a block of rows at a time to keep the gathers small
+                    agree, step = True, max(1, (1 << 17) // k)
+                    for r0 in range(0, k, step):
+                        ii, jj = torch.meshgrid(nodes[r0:r0 + step], nodes, indexing="ij")
+                        want = versions["list"](torch.stack([ii.reshape(-1), jj.reshape(-1)], 1))[0]
+                        agree = agree and torch.equal(grid[r0:r0 + step].reshape(-1).to(torch.int64),
+                                                      want.to(torch.int64))
+                    del grid
                     row = {"tree": kind, "n": n, "batch": k * k, "version": f"dense_all_pairs(K={k})",
                            "ms": round(ms, 4), "pairs_per_s": round(k * k / (ms / 1000.0)),
-                           "peak_mb": round(peak / 2**20, 1), "agrees": None}
+                           "peak_mb": round(peak / 2**20, 1), "agrees": agree}
                     rows.append(row)
                     print(json.dumps(row), flush=True)
+                    if not agree:
+                        print(f"MISMATCH: dense_all_pairs(K={k}) disagrees with list")
 
     print()
     print("| tree | n | pairs | version | ms | pairs/s | peak MB | agrees |")

@@ -71,6 +71,31 @@ To time them on the GPU:
 python3 benchmarks/ptx_tree_distance/compare_versions.py --device cuda --json tree_distance_versions.json
 ```
 
+It checks that every version gives the same `dist` and `bad` on every timed
+batch, and that each all-pairs grid matches the padded-list version, and it
+prints `MISMATCH` if one doesn't. `--dense-limit-mb` (default 1500) skips the
+dense matrix when it would be too big for the card.
+
+On CPU (4 cores, torch 2.16, no GPU; `--iters 3`), every version agreed on
+every batch, up to 1,048,576 pairs and the full 4096 × 4096 grid. Pairs per
+second, at 1,048,576 random pairs:
+
+| n | padded list | dense, per pair | JAX integer arm (#4469) | dense all-pairs, K = 1024 |
+|---|---|---|---|---|
+| 255 | 4.1M | 1.5M | 9.4M | — |
+| 4,095 | 3.5M | 0.10M | 11.4M | 55M |
+| 16,383 | 3.6M | 0.026M | 10.3M | 12M |
+
+(Random trees, deepest node at the bound of 64. The PTX version runs on
+CPU only through the simulator, at about 1,000 pairs/s; that path is for
+correctness, not speed.)
+
+On CPU, the dense per-pair form slows down as `n` grows, because each pair
+reads two full rows. The padded list and the integer arm cost
+`O(max_depth)` a pair, so their speed doesn't depend on `n`. All pairs of a
+node set by matrix product is the fastest per pair. These are CPU numbers,
+and the GPU run is the comparison that matters for the PTX kernel.
+
 ## Running
 
 From the repo root. Export the declaration:
