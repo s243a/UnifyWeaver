@@ -169,11 +169,83 @@ The GPU checks cover:
 
 The script prints `PTX_TREE_DISTANCE_GPU PASS n/n` on success.
 
+## From JAX: the same kernel through XLA FFI
+
+`src/unifyweaver/targets/wam_circuit_py/ptx_tree_distance_jax.py` runs the
+same PTX row kernel as a JAX op. Both lowerings are built by the same
+`build_kernel_source` as the PyTorch op. The launch is an XLA FFI custom
+call: `ptx_ffi/ptx_row_kernel_ffi.cc` loads the PTX with the CUDA driver API
+in the stream's context and launches it on the stream XLA gives the call.
+So it runs inside `jax.jit` with no host round trip.
+
+```python
+op = TreeDistanceJax(parents, max_depth=64)       # or lowering="ancestry"
+dist, bad, status = op(ids)                        # ids: [batch, 2] integer
+dist, bad, status = jax.jit(op.apply)(op.tables, ids)
+```
+
+Inside a larger `jax.jit`, use `op.apply(tables, ids)` so the table is an
+argument and not a constant compiled into the program. Outputs and ID
+checks match the PyTorch op. The IDs pass through `lax.stop_gradient`, so
+gradients stop at the op. The op is CUDA only: with CPU-only JAX the call
+raises a `RuntimeError`.
+
+The handler is compiled on first use with the host C++ compiler, against
+`jax.ffi.include_dir()` and `cuda.h` (`CUDA_HOME`, else `/usr/local/cuda`).
+It is cached under `~/.cache/unifyweaver/ptx_ffi`. Nothing else needs
+installing beyond JAX with CUDA.
+
+`tests/test_ptx_tree_distance_jax.py` (skipped without a JAX GPU) checks
+both lowerings:
+- **SWI:** every answer equals SWI's on the declared tree (every ordered
+  pair, unknown IDs included) and on 4,475 rows of a 255-node tree.
+- **PyTorch op:** the same rows give identical results, when torch with
+  CUDA is in the same process.
+- **Depth 64:** the depth-64 pair gives 128.
+- **jit:** results are identical under `jax.jit`. The compiled program
+  holds one custom call and no host callback, and it runs with transfers
+  disallowed.
+- **Gradient stop**, empty batches and bad inputs.
+- **CPU-only JAX** gives a clear error.
+
+**Timing against the JAX integer path (#4469) on the same GPU.**
+`benchmarks/ptx_tree_distance/jax_ffi_timing.py` times the two FFI
+lowerings and #4469's jitted `integer_batch`, three ways:
+- **End to end:** IDs from the host, results back.
+- **Resident:** IDs already on the GPU, one jitted call.
+- **Device:** 20 dependent calls inside one jitted program, divided by
+  20. Dispatch is paid once, so this approximates the kernel time; it is
+  not a profiler measurement.
+
+The full results are in `jax_ffi_timing.json`. At 1,048,576 pairs, device
+time in ms (GTX 1660 SUPER, JAX 0.6.2, `max_depth` 64):
+
+| tree | nodes | FFI builder | FFI ancestry | JAX integer (#4469) |
+|---|---|---|---|---|
+| binary | 255 | 3.01 | 1.28 | 1.76 |
+| random | 255 | 3.11 | 2.05 | 1.58 |
+| binary | 16,383 | 25.8 | 2.03 | 2.55 |
+| random | 16,383 | 26.9 | 16.3 | 2.59 |
+
+Up to 1,024 pairs, every version is about 0.07–0.13 ms on the device and
+0.6–0.8 ms end to end, so launch and copies dominate.
+
+- **Faster here:** the ancestry lowering beats the integer path on the two
+  binary trees (shallow rows).
+- **Slower here:** on the random trees the integer path is faster. At
+  16,383 nodes it is 6× faster than the ancestry lowering and 10× faster
+  than the builder.
+
+This changes the reading of `CPU_VS_GPU.md`, whose JAX numbers ran on the
+CPU, or on the GPU with copies included. On the GPU, without copies, plain
+jitted JAX is as fast as the PTX kernel or faster, except on shallow trees
+with the ancestry lowering. One machine, one run, neither side tuned.
+
 ## Not in this slice
 
 - The circuit comes from a builder for this one predicate shape. Compiling
   arbitrary predicate bodies to Circuit IR comes later.
 - There is no `torch.library.custom_op` registration yet; the op is an
   `autograd.Function`, so `torch.compile` doesn't see it as one node.
-- `gradient(by(...))`, `gradient(generated)`, `params(learnable)` and JAX
-  are not in this slice. The declaration refuses the first three by name.
+- `gradient(by(...))`, `gradient(generated)` and `params(learnable)` are
+  not in this slice. The declaration refuses them by name.

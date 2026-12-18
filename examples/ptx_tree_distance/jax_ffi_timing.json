@@ -1,0 +1,487 @@
+{
+ "gpu": "NVIDIA GeForce GTX 1660 SUPER",
+ "jax": "0.6.2",
+ "repeat": 20,
+ "rows": [
+  {
+   "tree": "binary",
+   "n": 255,
+   "batch": 1,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 0.65272,
+   "resident_ms": 0.11204,
+   "device_ms": 0.07952
+  },
+  {
+   "tree": "binary",
+   "n": 255,
+   "batch": 1,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 0.62245,
+   "resident_ms": 0.10508,
+   "device_ms": 0.07811
+  },
+  {
+   "tree": "binary",
+   "n": 255,
+   "batch": 1,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 0.6791,
+   "resident_ms": 0.11479,
+   "device_ms": 0.06919
+  },
+  {
+   "tree": "binary",
+   "n": 255,
+   "batch": 1024,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 0.65023,
+   "resident_ms": 0.11495,
+   "device_ms": 0.0781
+  },
+  {
+   "tree": "binary",
+   "n": 255,
+   "batch": 1024,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 0.63964,
+   "resident_ms": 0.10285,
+   "device_ms": 0.07706
+  },
+  {
+   "tree": "binary",
+   "n": 255,
+   "batch": 1024,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 0.63253,
+   "resident_ms": 0.10197,
+   "device_ms": 0.07118
+  },
+  {
+   "tree": "binary",
+   "n": 255,
+   "batch": 65536,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 2.01943,
+   "resident_ms": 1.40534,
+   "device_ms": 0.36947
+  },
+  {
+   "tree": "binary",
+   "n": 255,
+   "batch": 65536,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 0.85541,
+   "resident_ms": 0.27865,
+   "device_ms": 0.14085
+  },
+  {
+   "tree": "binary",
+   "n": 255,
+   "batch": 65536,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 0.9877,
+   "resident_ms": 0.29942,
+   "device_ms": 0.13187
+  },
+  {
+   "tree": "binary",
+   "n": 255,
+   "batch": 1048576,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 25.43588,
+   "resident_ms": 3.81489,
+   "device_ms": 3.00995
+  },
+  {
+   "tree": "binary",
+   "n": 255,
+   "batch": 1048576,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 8.21908,
+   "resident_ms": 1.41001,
+   "device_ms": 1.2747
+  },
+  {
+   "tree": "binary",
+   "n": 255,
+   "batch": 1048576,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 6.4485,
+   "resident_ms": 2.65602,
+   "device_ms": 1.76149
+  },
+  {
+   "tree": "random",
+   "n": 255,
+   "batch": 1,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 0.69857,
+   "resident_ms": 0.13895,
+   "device_ms": 0.07825
+  },
+  {
+   "tree": "random",
+   "n": 255,
+   "batch": 1,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 0.81226,
+   "resident_ms": 0.15892,
+   "device_ms": 0.08224
+  },
+  {
+   "tree": "random",
+   "n": 255,
+   "batch": 1,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 0.71449,
+   "resident_ms": 0.14465,
+   "device_ms": 0.07395
+  },
+  {
+   "tree": "random",
+   "n": 255,
+   "batch": 1024,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 0.81392,
+   "resident_ms": 0.26306,
+   "device_ms": 0.07956
+  },
+  {
+   "tree": "random",
+   "n": 255,
+   "batch": 1024,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 0.70708,
+   "resident_ms": 0.18184,
+   "device_ms": 0.08029
+  },
+  {
+   "tree": "random",
+   "n": 255,
+   "batch": 1024,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 0.75428,
+   "resident_ms": 0.10632,
+   "device_ms": 0.0742
+  },
+  {
+   "tree": "random",
+   "n": 255,
+   "batch": 65536,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 1.48625,
+   "resident_ms": 1.61062,
+   "device_ms": 0.31113
+  },
+  {
+   "tree": "random",
+   "n": 255,
+   "batch": 65536,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 0.84639,
+   "resident_ms": 1.38237,
+   "device_ms": 0.19962
+  },
+  {
+   "tree": "random",
+   "n": 255,
+   "batch": 65536,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 0.85237,
+   "resident_ms": 0.30689,
+   "device_ms": 0.1323
+  },
+  {
+   "tree": "random",
+   "n": 255,
+   "batch": 1048576,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 8.47865,
+   "resident_ms": 3.68499,
+   "device_ms": 3.11396
+  },
+  {
+   "tree": "random",
+   "n": 255,
+   "batch": 1048576,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 8.17685,
+   "resident_ms": 2.70336,
+   "device_ms": 2.05393
+  },
+  {
+   "tree": "random",
+   "n": 255,
+   "batch": 1048576,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 6.6984,
+   "resident_ms": 2.62545,
+   "device_ms": 1.57572
+  },
+  {
+   "tree": "binary",
+   "n": 16383,
+   "batch": 1,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 0.73967,
+   "resident_ms": 0.14236,
+   "device_ms": 0.0796
+  },
+  {
+   "tree": "binary",
+   "n": 16383,
+   "batch": 1,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 0.68295,
+   "resident_ms": 0.11509,
+   "device_ms": 0.07634
+  },
+  {
+   "tree": "binary",
+   "n": 16383,
+   "batch": 1,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 0.63143,
+   "resident_ms": 0.10221,
+   "device_ms": 0.07162
+  },
+  {
+   "tree": "binary",
+   "n": 16383,
+   "batch": 1024,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 0.71348,
+   "resident_ms": 0.16415,
+   "device_ms": 0.07892
+  },
+  {
+   "tree": "binary",
+   "n": 16383,
+   "batch": 1024,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 0.66358,
+   "resident_ms": 0.11056,
+   "device_ms": 0.08257
+  },
+  {
+   "tree": "binary",
+   "n": 16383,
+   "batch": 1024,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 0.66643,
+   "resident_ms": 0.1184,
+   "device_ms": 0.07214
+  },
+  {
+   "tree": "binary",
+   "n": 16383,
+   "batch": 65536,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 3.26455,
+   "resident_ms": 2.51887,
+   "device_ms": 1.67023
+  },
+  {
+   "tree": "binary",
+   "n": 16383,
+   "batch": 65536,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 0.851,
+   "resident_ms": 1.38625,
+   "device_ms": 0.19324
+  },
+  {
+   "tree": "binary",
+   "n": 16383,
+   "batch": 65536,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 0.87748,
+   "resident_ms": 1.38355,
+   "device_ms": 0.18747
+  },
+  {
+   "tree": "binary",
+   "n": 16383,
+   "batch": 1048576,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 30.39029,
+   "resident_ms": 27.07251,
+   "device_ms": 25.75142
+  },
+  {
+   "tree": "binary",
+   "n": 16383,
+   "batch": 1048576,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 7.01974,
+   "resident_ms": 2.54459,
+   "device_ms": 2.03213
+  },
+  {
+   "tree": "binary",
+   "n": 16383,
+   "batch": 1048576,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 7.48721,
+   "resident_ms": 2.56832,
+   "device_ms": 2.5446
+  },
+  {
+   "tree": "random",
+   "n": 16383,
+   "batch": 1,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 0.63895,
+   "resident_ms": 0.10662,
+   "device_ms": 0.07615
+  },
+  {
+   "tree": "random",
+   "n": 16383,
+   "batch": 1,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 0.63708,
+   "resident_ms": 0.25448,
+   "device_ms": 0.0757
+  },
+  {
+   "tree": "random",
+   "n": 16383,
+   "batch": 1,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 0.64566,
+   "resident_ms": 0.10449,
+   "device_ms": 0.07243
+  },
+  {
+   "tree": "random",
+   "n": 16383,
+   "batch": 1024,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 0.65755,
+   "resident_ms": 0.10751,
+   "device_ms": 0.08016
+  },
+  {
+   "tree": "random",
+   "n": 16383,
+   "batch": 1024,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 0.66233,
+   "resident_ms": 0.25131,
+   "device_ms": 0.13246
+  },
+  {
+   "tree": "random",
+   "n": 16383,
+   "batch": 1024,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 0.64628,
+   "resident_ms": 0.10449,
+   "device_ms": 0.07378
+  },
+  {
+   "tree": "random",
+   "n": 16383,
+   "batch": 65536,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 3.35754,
+   "resident_ms": 2.60797,
+   "device_ms": 1.72144
+  },
+  {
+   "tree": "random",
+   "n": 16383,
+   "batch": 65536,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 2.16029,
+   "resident_ms": 1.45771,
+   "device_ms": 1.15539
+  },
+  {
+   "tree": "random",
+   "n": 16383,
+   "batch": 65536,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 0.98302,
+   "resident_ms": 1.41928,
+   "device_ms": 0.19579
+  },
+  {
+   "tree": "random",
+   "n": 16383,
+   "batch": 1048576,
+   "version": "ffi_builder",
+   "agrees": true,
+   "end_to_end_ms": 30.03367,
+   "resident_ms": 27.26003,
+   "device_ms": 26.94567
+  },
+  {
+   "tree": "random",
+   "n": 16383,
+   "batch": 1048576,
+   "version": "ffi_ancestry",
+   "agrees": true,
+   "end_to_end_ms": 21.53853,
+   "resident_ms": 17.877,
+   "device_ms": 16.34294
+  },
+  {
+   "tree": "random",
+   "n": 16383,
+   "batch": 1048576,
+   "version": "jax_int",
+   "agrees": true,
+   "end_to_end_ms": 8.07278,
+   "resident_ms": 2.58768,
+   "device_ms": 2.58908
+  }
+ ]
+}
