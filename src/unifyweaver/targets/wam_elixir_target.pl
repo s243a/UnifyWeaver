@@ -469,6 +469,28 @@ wam_elixir_case(builtin_call,
 '      {:builtin_call, op, arity} ->
         execute_builtin(state, op, arity)').
 
+wam_elixir_case(arg,
+'      {:arg, n, src, dst} ->
+        term = deref_var(state, get_reg(state, src))
+        case term do
+          {:ref, addr} when is_integer(n) and n >= 1 ->
+            case Map.get(state.heap, addr) do
+              {:str, fn_name} ->
+                arity = parse_functor_arity(fn_name)
+                if n <= arity do
+                  arg_val = deref_var(state, Map.get(state.heap, addr + n))
+                  case unify(state, get_reg(state, dst), arg_val) do
+                    {:ok, s} -> %{s | pc: s.pc + 1}
+                    :fail -> :fail
+                  end
+                else
+                  :fail
+                end
+              _ -> :fail
+            end
+          _ -> :fail
+        end').
+
 % ============================================================================
 % PHASE 3: Helper functions → Elixir def bodies
 % ============================================================================
@@ -5600,6 +5622,12 @@ wam_line_to_elixir_instr(["jump", L], LabelsList, Instr) :-
     ;   format(string(Instr), '{:jump, "~w"}', [R])
     ).
 wam_line_to_elixir_instr(["deallocate"], _, ':deallocate').
+wam_line_to_elixir_instr(["arg", N, T, D], _, Instr) :-
+    clean_comma(N, CN), clean_comma(T, CT), clean_comma(D, CD),
+    number_string(NI, CN),
+    integer(NI), NI >= 1,
+    reg_id(CT, TId), reg_id(CD, DId),
+    format(string(Instr), '{:arg, ~w, ~w, ~w}', [NI, TId, DId]).
 wam_line_to_elixir_instr(["builtin_call", Op, Ar], _, Instr) :-
     clean_comma(Op, COp), clean_comma(Ar, CAr),
     (   sub_atom(COp, 0, 1, _, '\\') % Handle \+ / 1

@@ -144,9 +144,6 @@ ct_default_target(elixir).
 % arg_share / stale_arg — literal arg/3 lowers to `arg N, Src, Dest`.
 % The backends below do not translate that instruction yet, and only
 % that build error is an expected failure.
-% elixir: untranslated `arg` throws unsupported_instruction_tokens at build.
-ct_xfail(elixir, arg_share, build_error(unsupported_instruction(arg))).
-ct_xfail(elixir, stale_arg, build_error(unsupported_instruction(arg))).
 % Scala: literal `arg 1, Y1, X5` has no parser clause. It used to
 % become Raw("arg 1 Y1 X5"), which the runtime fails. The build now
 % throws unsupported_instruction_tokens([arg|_]). Only that opcode

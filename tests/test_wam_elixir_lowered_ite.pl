@@ -64,6 +64,12 @@
 :- dynamic user:ewh_unfold/0.
 :- dynamic user:ewh_unfold_ne/0.
 :- dynamic user:ewh_cyc_neop/0.
+:- dynamic user:earg_share/0.
+:- dynamic user:estale_id/1.
+:- dynamic user:estale_q/1.
+:- dynamic user:estale_fresh/0.
+:- dynamic user:estale_same/0.
+:- dynamic user:estale_other/0.
 
 % Y is born as a set_variable write-hole inside f(Y). fact_a/1 reads
 % that argument with get_constant. The read must treat the hole as an
@@ -85,6 +91,18 @@ user:ewh_two :- X = f(X), Y = f(Y), X == Y.
 user:ewh_nest :- Y = f(g(a)), Y == f(g(a)).
 user:ewh_unfold :- X = f(f(X)), Y = f(Y), X == Y.
 user:ewh_unfold_ne :- X = f(f(X)), Y = f(Y), X \== Y.
+
+% arg/3. SWI: arg(1, f(Y), A) shares A with Y. After a call that leaves
+% `a` in the register a fresh A will occupy, arg(1, f(b), A) still
+% yields b. An A that is already b succeeds; an A that is already c fails.
+user:earg_share :- X = f(Y), arg(1, X, A), A == Y.
+user:estale_id(_).
+user:estale_q(f(_, _, _, _, Y5, _, _)) :- user:estale_id(Y5).
+user:estale_fresh :-
+    user:estale_q(f(a, a, a, a, a, a, a)),
+    T = f(b), arg(1, T, A), A == b.
+user:estale_same :- T = f(b), A = b, arg(1, T, A).
+user:estale_other :- T = f(b), A = c, arg(1, T, A).
 
 user:eite(X, Y)       :- ( X > 0 -> Y = pos ; Y = nonpos ).
 user:eneg(X)          :- \+ X > 0.
@@ -332,6 +350,41 @@ test(cyclic_term_equality) :-
                   "~n[elixir cycle] ~w: status ~w got ~w want ~w~n",
                   [PredKey, Status, Got, Want]),
                throw(elixir_cycle_mismatch(PredKey, Want, Got, Status))
+             ) )),
+    ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ).
+
+test(arg_share_and_stale_result) :-
+    assertion(call(user:earg_share)),
+    assertion(call(user:estale_fresh)),
+    assertion(call(user:estale_same)),
+    assertion(\+ call(user:estale_other)),
+    Dir = 'output/test_wam_elixir_arg',
+    ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ),
+    Preds = [earg_share/0, estale_id/1, estale_q/1, estale_fresh/0,
+             estale_same/0, estale_other/0],
+    findall(N/A-W,
+            ( member(N/A, Preds),
+              wam_target:compile_predicate_to_wam(N/A, [], W) ),
+            Pairs),
+    write_wam_elixir_project(Pairs,
+        [module_name('wam_elixir_ite'), emit_mode(lowered),
+         source_module(user)], Dir),
+    classic_driver_path(DriverSrc),
+    atomic_list_concat([Dir, '/run_classic.exs'], DriverDst),
+    copy_file(DriverSrc, DriverDst),
+    Cases = [ "true"-(earg_share/0),
+              "true"-(estale_fresh/0),
+              "true"-(estale_same/0),
+              "false"-(estale_other/0) ],
+    forall(member(Want-(Pred/Arity), Cases),
+           ( format(atom(PredKey), '~w/~w', [Pred, Arity]),
+             run_elixir_ite_bounded(Dir, PredKey, Got, Status),
+             ( Status == exit(0), Got == Want
+             -> true
+             ; format(user_error,
+                  "~n[elixir arg] ~w: status ~w got ~w want ~w~n",
+                  [PredKey, Status, Got, Want]),
+               throw(elixir_arg_mismatch(PredKey, Want, Got, Status))
              ) )),
     ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ).
 
