@@ -297,3 +297,39 @@ The step is a small amount of arithmetic over 512k candidate pairs, so
 these figures measure the gathers and the LCA comparison more than the
 student. Reading back every 10 steps was slower on the GPU than every
 1,000. No claim is made beyond this fixture.
+
+### Opt-in distance cache
+
+Each training query has fixed candidates and a fixed true folder, so its
+teacher distances never change. By default every step still recomputes them.
+`--distance-cache` (or `train(..., distance_cache=...)`) computes them once
+instead, as an int16 `[queries, K]` table, and each step gathers the sampled
+rows:
+
+- **`cpu`:** NumPy on the host, then one upload. Meant for fixed candidate
+  shortlists, where the table is small.
+- **`gpu`:** built on the device inside the training chunk's own compile, on
+  the first chunk only, so it adds no separate program to compile. Meant for
+  fixed all-folder runs.
+
+Neither mode is chosen automatically. Both refuse a tree whose distances
+could exceed int16 (twice the largest depth). A table is bound to the tree
+and to the ordered candidate and true-folder IDs (`cache_binding`); a
+prebuilt `cpu` table for another tree or order is refused. Held-out
+evaluation still recomputes its distances.
+
+`test_resident_distance_cache.py --device gpu|cpu` checks both modes in
+float32 and float64 on three synthetic fixtures (the demo, 300 folders with
+every folder a candidate, and a 32-candidate shortlist of it):
+
+- **Distance labels:** the cache equals the recomputed distance on every
+  pair, and every step samples the same rows with the same teacher sum.
+- **Parameter updates:** within 1e-12 (float64) or 1e-5 (float32) of
+  recomputation at every step. The cached step is a different XLA program,
+  so losses can differ in the last place.
+
+It also checks the guards above. On a GTX 1660 SUPER, with 1,000 steps at
+B = 256, the cache cut the warm step time by about 35% (K = 128) and 55%
+(K = 2,000) in float32, and less in float64. From a fresh process, the
+`cpu` mode finished sooner than recomputing at K = 128, and the folded
+`gpu` build finished sooner at K = 2,000.
