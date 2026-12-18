@@ -20,7 +20,11 @@
 %     `unknown` flag set to fail (the silent failure is kept on request);
 %   * the run-time override UW_WAM_UNKNOWN=fail|warning on the default build;
 %   * uncaught errors: the ball's formal term equals SWI's, its context is
-%     context(_, _), and SWI's message for it is printed for comparison.
+%     context(_, _), and SWI's message for it is printed for comparison;
+%   * every check runs on both machines: `value` (the Value machine,
+%     WamState) and `cells` (UW_WAM_CELLS=1: WamState::run delegates to the
+%     heap-cell machine, CellWam), which must give the same answers (the
+%     D147 port to cells; the rule-body caller, docs/reports/wam_rust_dyn_body_caller.md).
 %
 %   swipl -q -g run_tests -t halt tests/test_wam_rust_unknown_procedure.pl
 
@@ -161,19 +165,137 @@ up_clause(known_fail,
                ( G = up_def(z), call(G) -> write(yes) ; write(no) ),
                nl)).
 up_clause(known_fail, up_def(a)).
+% the meta-call builtins: the element goal is unknown (SWI raises)
+up_clause(maplist,
+          (up_maplist :-
+               catch(maplist(up_nodef_k, [1, 2]),
+                     error(existence_error(procedure, N/A), _),
+                     write(caught(N, A))),
+               nl)).
+up_clause(include,
+          (up_include :-
+               catch(( include(up_nodef_k, [1, 2], L), write(L) ),
+                     error(existence_error(procedure, N/A), _),
+                     write(caught(N, A))),
+               nl)).
+up_clause(foldl,
+          (up_foldl :-
+               catch(( foldl(up_nodef_m, [1, 2], 0, S), write(S) ),
+                     error(existence_error(procedure, N/A), _),
+                     write(caught(N, A))),
+               nl)).
+up_clause(ignore,
+          (up_ignore :-
+               catch(( ignore(up_nodef_n), write(ignored) ),
+                     error(existence_error(procedure, N/A), _),
+                     write(caught(N, A))),
+               nl)).
+up_clause(aggregate_meta,
+          (up_aggregate_meta :-
+               G = up_nodef_k(_),
+               catch(( aggregate_all(count, G, C), write(C) ),
+                     error(existence_error(procedure, N/A), _),
+                     write(caught(N, A))),
+               nl)).
+% a rule asserted at run time whose body calls an unknown procedure, also
+% reached on a redo (its second clause), and its negation / ITE forms
+up_clause(dyn_body,
+          (up_dyn_body :-
+               assertz((up_drb(X) :- X > 0, up_nodef_o(X))),
+               catch(up_drb(1), error(existence_error(procedure, N/A), _),
+                     write(caught(N, A))),
+               nl)).
+up_clause(dyn_body_redo,
+          (up_dyn_body_redo :-
+               assertz(up_drr(1)),
+               assertz((up_drr(X) :- up_nodef_p(X))),
+               catch(up_drr_c, error(existence_error(procedure, N/A), _),
+                     write(caught(N, A))),
+               nl)).
+up_clause(dyn_body_redo, (up_drr_c :- up_drr(Y), Y > 1)).
+up_clause(dyn_body_ite,
+          (up_dyn_body_ite :-
+               assertz((up_dri(X) :- ( up_nodef_q(X) -> true ; \+ up_nodef_q(X) ))),
+               catch(up_dri(1), error(existence_error(procedure, N/A), _),
+                     write(caught(N, A))),
+               nl)).
+
+% Programs whose output differs from SWI's by design (the caller named in
+% the context: SWI names the frame left after last-call optimisation, or a
+% system predicate for a meta-call; a builtin wam_target.pl registers that
+% this runtime lacks raises a procedure existence error where SWI raises
+% something else). They are run on both machines and the machines compared.
+up_clause(ctx_dyn_body,
+          (up_ctx_dyn_body :-
+               assertz((up_drc(X) :- up_nodef_r(X))),
+               catch(up_drc_caller, error(existence_error(procedure, _), context(C, _)),
+                     ( C = CN/CA -> write(ctx(CN, CA)) ; write(ctx_other) )),
+               nl)).
+up_clause(ctx_dyn_body, (up_drc_caller :- up_drc(1), true)).
+up_clause(ctx_dyn_body_redo,
+          (up_ctx_dyn_body_redo :-
+               assertz(up_drd(1)),
+               assertz((up_drd(X) :- up_nodef_s(X))),
+               catch(up_drd_caller, error(existence_error(procedure, _), context(C, _)),
+                     ( C = CN/CA -> write(ctx(CN, CA)) ; write(ctx_other) )),
+               nl)).
+up_clause(ctx_dyn_body_redo, (up_drd_caller :- up_drd(Y), Y > 1, true)).
+% a rule body calling another dynamic rule whose body calls the unknown goal:
+% both bodies name the predicate holding the outer call
+up_clause(ctx_dyn_body_nested,
+          (up_ctx_dyn_body_nested :-
+               assertz((up_dno(X) :- up_dni(X))),
+               assertz((up_dni(X) :- up_nodef_v(X))),
+               catch(up_dno_caller, error(existence_error(procedure, _), context(C, _)),
+                     ( C = CN/CA -> write(ctx(CN, CA)) ; write(ctx_other) )),
+               nl)).
+up_clause(ctx_dyn_body_nested, (up_dno_caller :- up_dno(1), true)).
+up_clause(ctx_meta,
+          (up_ctx_meta :-
+               catch(up_ctx_meta_inner, error(existence_error(procedure, _), context(C, _)),
+                     ( C = CN/CA -> write(ctx(CN, CA)) ; write(ctx_other) )),
+               nl)).
+up_clause(ctx_meta, (up_ctx_meta_inner :- G = up_nodef_t(1), call(G), true)).
+up_clause(ctx_lowered,
+          (up_ctx_lowered :-
+               catch(up_low2(1), error(existence_error(procedure, _), context(C, _)),
+                     ( C = CN/CA -> write(ctx(CN, CA)) ; write(ctx_other) )),
+               nl)).
+up_clause(ctx_lowered, (up_low2(X) :- X > 0, up_nodef_u(X))).
+up_clause(ctx_builtin_unimpl,
+          (up_ctx_builtin_unimpl :-
+               catch(nb_getval(up_key, V), error(E, context(C, _)),
+                     ( write(E), ( C = CN/CA -> write(ctx(CN, CA)) ; write(ctx_other) ) )),
+               ( var(V) -> true ; write(V) ),
+               nl)).
+
+%% up_machines_only(?Name): compared between the two machines, not with SWI.
+up_machines_only(ctx_dyn_body).
+up_machines_only(ctx_dyn_body_redo).
+up_machines_only(ctx_dyn_body_nested).
+up_machines_only(ctx_meta).
+up_machines_only(ctx_lowered).
+up_machines_only(ctx_builtin_unimpl).
 
 %% up_runtime_dynamic(?PI)
 %  Created by the drivers at run time (assertz/retractall); abolished before
 %  generation so the generator does not see them as declared dynamic.
 up_runtime_dynamic(up_dynr/1).
 up_runtime_dynamic(up_dynra/1).
+up_runtime_dynamic(up_drb/1).
+up_runtime_dynamic(up_drr/1).
+up_runtime_dynamic(up_dri/1).
+up_runtime_dynamic(up_drc/1).
+up_runtime_dynamic(up_drd/1).
+up_runtime_dynamic(up_dno/1).
+up_runtime_dynamic(up_dni/1).
 
 %% up_declared_dynamic(?PI)
 %  `:- dynamic` in the source (user:), never compiled.
 up_declared_dynamic(up_dyn/1).
 
 up_programs(Names) :-
-    findall(N, up_clause(N, _), Ns0),
+    findall(N, ( up_clause(N, _), \+ up_machines_only(N) ), Ns0),
     sort(Ns0, Names).
 
 up_driver(Name, D) :-
@@ -388,11 +510,19 @@ fn main() {
 }
 ").
 
-%% rust_run(+Mode, +Env, +Name, -Out, -Outcome, -Err)
-rust_run(Mode, Env, Name, Out, Outcome, Err) :-
+%% up_machine(?Machine, ?Env)
+%  The machine a driver runs on: the Value machine, or the heap-cell machine
+%  (UW_WAM_CELLS=1 delegates WamState::run to CellWam).
+up_machine(value, []).
+up_machine(cells, ['UW_WAM_CELLS'='1']).
+
+%% rust_run(+Mode, +Machine, +Env, +Name, -Out, -Outcome, -Err)
+rust_run(Mode, Machine, Env0, Name, Out, Outcome, Err) :-
     up_bin(Mode, Bin),
     up_driver(Name, D),
     format(atom(Key), '~w/0', [D]),
+    up_machine(Machine, MEnv),
+    append(MEnv, Env0, Env),
     (   Env == []
     ->  Opts = []
     ;   findall(K=V, ( member(K=V, Env) ), EnvPairs),
@@ -428,16 +558,16 @@ rust_outcome(Err, Outcome) :-
 % Checks
 % ---------------------------------------------------------------------
 
-check(Mode, Name) :-
+check(Mode, Machine, Name) :-
     up_ensure_built(Mode),
     up_mode(Mode, Unknown, _, _),
     swi_run(Unknown, Name, SOut, SOutcome),
-    rust_run(Mode, [], Name, ROut, ROutcome, Err),
+    rust_run(Mode, Machine, [], Name, ROut, ROutcome, Err),
     (   SOut == ROut, SOutcome =@= ROutcome
     ->  true
     ;   format(user_error,
-               'UNKNOWN-PROCEDURE DIVERGENCE [~w] ~w~n  swi : ~q ~q~n  rust: ~q ~q~n  stderr: ~s~n',
-               [Mode, Name, SOut, SOutcome, ROut, ROutcome, Err]),
+               'UNKNOWN-PROCEDURE DIVERGENCE [~w, ~w] ~w~n  swi : ~q ~q~n  rust: ~q ~q~n  stderr: ~s~n',
+               [Mode, Machine, Name, SOut, SOutcome, ROut, ROutcome, Err]),
         fail
     ).
 
@@ -468,20 +598,23 @@ test_wam_rust_unknown_procedure :-
                [condition(cargo_available), setup(install_up_programs)]).
 
 % every program, default policy: Rust == SWI (output, success, ball)
-test(matches_swi, [forall(( up_mode_default(Mode), up_programs(Ns), member(Name, Ns) ))]) :-
-    once(check(Mode, Name)).
+test(matches_swi, [forall(( up_mode_default(Mode), up_machine(Machine, _),
+                            up_programs(Ns), member(Name, Ns) ))]) :-
+    once(check(Mode, Machine, Name)).
 
 % the generator option unknown(fail) keeps the silent failure (SWI with its
 % `unknown` flag set to fail gives the same answers)
 test(optout_matches_swi_unknown_fail,
-     [forall(( up_mode_optout(Mode), up_programs(Ns), member(Name, Ns) ))]) :-
-    once(check(Mode, Name)).
+     [forall(( up_mode_optout(Mode), up_machine(Machine, _),
+               up_programs(Ns), member(Name, Ns) ))]) :-
+    once(check(Mode, Machine, Name)).
 
 % the uncaught ball is error(existence_error(procedure, PI), context(_, _)),
 % and the runtime's message for it (unknown_procedure_message) is SWI's
-test(uncaught_ball_shape, [forall(( up_mode_default(Mode), up_uncaught(Name) ))]) :-
+test(uncaught_ball_shape, [forall(( up_mode_default(Mode), up_machine(Machine, _),
+                                    up_uncaught(Name) ))]) :-
     up_ensure_built(Mode),
-    rust_run(Mode, [], Name, _, Outcome, Err),
+    rust_run(Mode, Machine, [], Name, _, Outcome, Err),
     Outcome = error(existence_error(procedure, N/A)),
     atom(N), integer(A),
     nb_getval(up_last_context, Ctx),
@@ -491,25 +624,51 @@ test(uncaught_ball_shape, [forall(( up_mode_default(Mode), up_uncaught(Name) ))]
     swi_message(SFormal, Msg),
     string_concat("message=", Msg, Line),
     once(sub_string(Err, _, _, _, Line)),
-    format(user_error, '  [~w] ~w: rust ~w/~w in ~q; both say "~s"~n',
-           [Mode, Name, N, A, Ctx, Msg]).
+    format(user_error, '  [~w, ~w] ~w: rust ~w/~w in ~q; both say "~s"~n',
+           [Mode, Machine, Name, N, A, Ctx, Msg]).
 
 % the context names the predicate holding the call, as SWI does
-test(context_names_caller, [forall(up_mode_default(Mode))]) :-
+test(context_names_caller, [forall(( up_mode_default(Mode), up_machine(Machine, _) ))]) :-
     up_ensure_built(Mode),
-    rust_run(Mode, [], context, Out, true, _),
+    rust_run(Mode, Machine, [], context, Out, true, _),
     Out == 'ctx(up_ctx_inner,1)'.
 
-% UW_WAM_UNKNOWN=fail on the default build: silent failure again
-test(env_override_fail, [forall(up_mode_default(Mode))]) :-
+% the programs SWI cannot oracle: both machines give the same output and
+% outcome (the caller in the context included), and that caller is the
+% predicate holding the call
+test(machines_agree, [forall(( member(Mode, [interpreter, functions, optout_interpreter]),
+                               up_machines_only(Name) ))]) :-
     up_ensure_built(Mode),
-    rust_run(Mode, ['UW_WAM_UNKNOWN'=fail], ite, Out, Outcome, _),
+    rust_run(Mode, value, [], Name, VOut, VOutcome, VErr),
+    rust_run(Mode, cells, [], Name, COut, COutcome, CErr),
+    (   VOut == COut, VOutcome =@= COutcome
+    ->  format(user_error, '  [~w] ~w: ~w ~q~n', [Mode, Name, VOut, VOutcome])
+    ;   format(user_error,
+               'MACHINE DIVERGENCE [~w] ~w~n  value: ~q ~q~n  cells: ~q ~q~n  stderr: ~s~n  ~s~n',
+               [Mode, Name, VOut, VOutcome, COut, COutcome, VErr, CErr]),
+        fail
+    ).
+
+test(machines_name_caller, [forall(( up_mode_default(Mode), up_machine(Machine, _) ))]) :-
+    up_ensure_built(Mode),
+    forall(member(Name-Want, [ctx_dyn_body-'ctx(up_drc_caller,0)',
+                              ctx_dyn_body_redo-'ctx(up_drd_caller,0)',
+                              ctx_dyn_body_nested-'ctx(up_dno_caller,0)',
+                              ctx_meta-'ctx(up_ctx_meta_inner,0)',
+                              ctx_lowered-'ctx(up_low2,1)']),
+           ( rust_run(Mode, Machine, [], Name, Out, true, _),
+             Out == Want )).
+
+% UW_WAM_UNKNOWN=fail on the default build: silent failure again
+test(env_override_fail, [forall(( up_mode_default(Mode), up_machine(Machine, _) ))]) :-
+    up_ensure_built(Mode),
+    rust_run(Mode, Machine, ['UW_WAM_UNKNOWN'=fail], ite, Out, Outcome, _),
     Out == b, Outcome == true.
 
 % UW_WAM_UNKNOWN=warning: SWI's warning text on stderr, then failure
-test(env_override_warning, [forall(up_mode_default(Mode))]) :-
+test(env_override_warning, [forall(( up_mode_default(Mode), up_machine(Machine, _) ))]) :-
     up_ensure_built(Mode),
-    rust_run(Mode, ['UW_WAM_UNKNOWN'=warning], ite, Out, Outcome, Err),
+    rust_run(Mode, Machine, ['UW_WAM_UNKNOWN'=warning], ite, Out, Outcome, Err),
     Out == b, Outcome == true,
     once(sub_string(Err, _, _, _, "Unknown procedure: up_nodef_f/0")).
 
