@@ -301,8 +301,8 @@ How the compiler uses it:
 - **Rows are gathered on the device.** Each tier's per-row status tensor
   (already on the device in #4498) selects the rows for the next tier. The
   answers are scattered back into the caller's output tensors.
-- **Every method is checked against the definition** (§2), as a test
-  per method, not at run time.
+- **Every method must be checked against the definition** (§2), with a
+  test per method, not at run time.
 
 ## 5. The WAM tier: resumable fallback
 
