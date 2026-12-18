@@ -89,14 +89,19 @@ folder 999 that doesn't exist, and the SWI reference would accept an
 answer the GPU rejects.
 
 ```prolog
-% The loaded tree: exactly one root, and every other node has one
-% parent that is itself a node.
+% The loaded tree: exactly one root, and every other node has exactly
+% one parent fact, whose parent is itself a node.
 node(X) :- root(X).
 node(X) :- parent(X, _).
 
-% Checked once, when the tree is loaded.
+% Checked once, when the tree is loaded. Reaching the root is not
+% enough: with two parent facts for one node, anc/2 below would count
+% shared ancestors twice [dot].
 valid_tree :-
-    findall(R, root(R), [_]),                       % one root
+    findall(R, root(R), [Root]),                    % exactly one root
+    \+ parent(Root, _),                             % the root has no parent
+    forall(( node(X), X \== Root ),
+           findall(P, parent(X, P), [_])),          % one parent fact per non-root
     forall(parent(X, P), ( node(P), X \== P )),
     forall(node(X), reaches_root(X)).               % no cycles, one tree
 
@@ -121,14 +126,19 @@ tree_distance_row(A, B, R) :-
 ```
 
 (`reaches_root/1` walks parents from `X`, at most `N` steps, and succeeds
-at the root.)
+at the root.) A runnable copy of this definition is in
+`examples/ptx_tree_distance/tree_distance_definition.pl`, and
+`tests/test_ptx_tree_definition.pl` checks it: it accepts a valid tree,
+answers rows as above, and refuses two roots, a cycle, a parent that isn't
+a node, a parent fact for the root, and a node with two parent facts
+(`root(1)`, `parent(2, 1)`, `parent(3, 1)`, `parent(3, 2)`).
 
-Every method in §4 is tested against `tree_distance_row/3`, the way
-#4498's tests compare every version with the SWI oracle. The tests
+Every method in §4 must be tested against `tree_distance_row/3`, the way
+#4498's tests compare every version with the SWI oracle. Those tests must
 include rows with unknown IDs, which must come back as the same `bad`
-code through the op's wrapper. They also include a tree that fails
-`valid_tree` (two roots, a cycle, or a parent that isn't a node), which
-must be refused when it is loaded, not answered. #4469's oracle already
+code through the op's wrapper. They must also include trees that fail
+`valid_tree` (as in the definition's own test), which must be refused when
+they are loaded, not answered. #4469's oracle already
 raises `existence_error(tree_node, X)` for an unknown ID, and #4498's
 `prepare_tree` refuses a malformed tree, so this writes down a contract
 both already follow.
