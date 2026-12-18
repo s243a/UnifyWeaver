@@ -770,9 +770,13 @@ compile_utility_helpers_to_elixir(Code) :-
     target
   end
 
+  # Arity is the trailing "/<digits>". The name may itself contain "/",
+  # so the division functor is stored as "//2" (name "/", arity 2).
+  # Splitting on the first "/" and requiring exactly two fields parses
+  # that as arity 0 and makes arg/3 fail for every index.
   def parse_functor_arity(fn_name) do
     case String.split(fn_name, "/") do
-      [_, arity_str] -> String.to_integer(arity_str)
+      parts when length(parts) >= 2 -> String.to_integer(List.last(parts))
       _ -> 0
     end
   end

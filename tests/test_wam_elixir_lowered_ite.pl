@@ -73,6 +73,9 @@
 :- dynamic user:earg_oor/0.
 :- dynamic user:earg_zero/0.
 :- dynamic user:earg_compound/0.
+:- dynamic user:earg_slash1/0.
+:- dynamic user:earg_slash2/0.
+:- dynamic user:earg_slash3/0.
 
 % Y is born as a set_variable write-hole inside f(Y). fact_a/1 reads
 % that argument with get_constant. The read must treat the hole as an
@@ -113,6 +116,11 @@ user:earg_zero :- T = f(a), arg(0, T, _).
 % Dest is a compound, not a fresh variable. Unifying g(X) with the
 % selected argument g(a) binds X.
 user:earg_compound :- T = f(g(a)), D = g(X), arg(1, T, D), X == a.
+% The division functor is stored as "//2". Arity is the text after
+% the last "/", so arg(1) and arg(2) succeed and arg(3) fails.
+user:earg_slash1 :- T = (a/b), arg(1, T, X), X == a.
+user:earg_slash2 :- T = (a/b), arg(2, T, Y), Y == b.
+user:earg_slash3 :- T = (a/b), arg(3, T, _).
 
 user:eite(X, Y)       :- ( X > 0 -> Y = pos ; Y = nonpos ).
 user:eneg(X)          :- \+ X > 0.
@@ -371,16 +379,22 @@ test(arg_share_and_stale_result) :-
     assertion(\+ call(user:earg_oor)),
     assertion(\+ call(user:earg_zero)),
     assertion(call(user:earg_compound)),
+    assertion(call(user:earg_slash1)),
+    assertion(call(user:earg_slash2)),
+    assertion(\+ call(user:earg_slash3)),
     Preds = [earg_share/0, estale_id/1, estale_q/1, estale_fresh/0,
              estale_same/0, estale_other/0, earg_oor/0, earg_zero/0,
-             earg_compound/0],
+             earg_compound/0, earg_slash1/0, earg_slash2/0, earg_slash3/0],
     Cases = [ "true"-(earg_share/0),
               "true"-(estale_fresh/0),
               "true"-(estale_same/0),
               "false"-(estale_other/0),
               "false"-(earg_oor/0),
               "false"-(earg_zero/0),
-              "true"-(earg_compound/0) ],
+              "true"-(earg_compound/0),
+              "true"-(earg_slash1/0),
+              "true"-(earg_slash2/0),
+              "false"-(earg_slash3/0) ],
     run_arg_mode_cases(lowered, Preds, Cases),
     run_arg_mode_cases(interpreter, Preds, Cases).
 
