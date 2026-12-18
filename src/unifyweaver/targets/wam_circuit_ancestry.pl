@@ -81,6 +81,7 @@
     anc_spec_depth/3,          % +Forest, +A, -Depth            (counting spec)
     anc_spec_dist/4,           % +Forest, +A, +B, -Dist         (counting spec)
     anc_lower/4,               % +Strategy, +Forest, -Decls, -Ops
+    anc_lower_rows/4,          % +Strategy, +Forest, -Decls, -Ops (row interface)
     anc_init_state/3,          % +Decls, +Tables, -State
     anc_set_query/5,           % +State0, +Node, +Hops, +A, -State
     anc_eval/4,                % +Decls, +Compiled, +State0, -State
@@ -503,6 +504,48 @@ anc_lower(Strategy, F, Decls, Ops) :-
               state_wire(incomplete, grid(0, 1)) ],
     Decls = decls(TDecls, Wires),
     lower(Strategy, N, D, L, Ops).
+
+%% anc_lower_rows(+Strategy, +Forest, -Decls, -Ops) is det.
+%  The same lowering on the row interface of the PTX row kernel
+%  (ptx_codegen.emit_row_ptx, #4498): input wires a and b (raw IDs, any
+%  exact integer), outputs dist and bad. Only tree_dist(Cnt) so far.
+%
+%  IDs are checked before any read, as in #4498's op: bad = 1 when A is
+%  not a node 1..N, 2 when only B is not; an unknown ID is replaced by
+%  NONE (0) for every read, which the tables answer as an absorbing row,
+%  and dist is 0 on a bad row. A good row gets
+%  dist = #anc(A) + #anc(B) - 2 shared(A, B) from count_dot_ops/6, the
+%  same ops anc_lower(tree_dist(Cnt), ...) emits.
+anc_lower_rows(tree_dist(Cnt), F, Decls, Ops) :- !,
+    F = anc_forest(N, D, _, _, _),
+    strategy_tables(tree_dist(Cnt), _, TableNames),
+    maplist(table_decl(F), TableNames, TDecls),
+    cir_fp32_exact_int_max(M),
+    M1 is -M,
+    DMax is 2 * D,
+    Wires = [ state_wire(a, grid(M1, M)),
+              state_wire(b, grid(M1, M)),
+              state_wire(dist, grid(0, DMax)),
+              state_wire(bad, grid(0, 2)),
+              state_wire(fail, grid(0, 1)),
+              state_wire(incomplete, grid(0, 1)) ],
+    Decls = decls(TDecls, Wires),
+    InA = and(ge(a, 1), le(a, N)),
+    InB = and(ge(b, 1), le(b, N)),
+    count_dot_ops(Cnt, D, CA, CB, C, CountOps),
+    append([ [ boolean(row_va, InA),
+               boolean(row_vb, InB),
+               boolean(row_both, and(InA, InB)),
+               boolean(row_bad_a, not(InA)),
+               boolean(row_bad_b, and(InA, not(InB))),
+               affine(bad, 0, [1 * row_bad_a, 2 * row_bad_b]),
+               reglu(q_node, row_va, a),      % NONE unless A is a node
+               reglu(q_anc, row_vb, b) ],     % NONE unless B is a node
+             CountOps,
+             [ affine(row_raw, 0, [1 * CA, 1 * CB, -2 * C]),
+               reglu(dist, row_both, row_raw) ] ], Ops).
+anc_lower_rows(Strategy, _, _, _) :-
+    domain_error(ancestry_row_strategy, Strategy).
 
 out_max(tree_dist(_), N, D, Max) :- !, Max is max(1, max(N, 2 * D + 2)).
 out_max(_, N, _, Max) :- Max is max(1, N).
