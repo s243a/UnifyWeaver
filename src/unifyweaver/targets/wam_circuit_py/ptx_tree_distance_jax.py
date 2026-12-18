@@ -18,13 +18,18 @@ outputs stay on the GPU.
 embedded in the compiled program.
 
 Host IDs (lists, NumPy arrays) are checked before JAX sees them: they must
-be integers, inside the op's declared ``id_range`` (by default the tree's
-nodes, ``1..n``) and fit int32. A bad one raises; nothing is narrowed or
-wrapped, whether or not ``jax_enable_x64`` is on. ``op(ids)`` and
-``op.apply`` do this themselves, but a function under ``jax.jit`` is handed
-arrays JAX has already converted (int64 wraps to int32 with x64 off), so
-pass host IDs to a jitted function through ``op.put_ids``. Values of arrays
-already in JAX cannot raise: an unknown ID there is a ``bad`` row.
+be integers that fit int32 and, if the caller declared an ``id_range``, lie
+inside it. One that isn't raises; nothing is narrowed or wrapped, whether or
+not ``jax_enable_x64`` is on. An accepted ID that names no node is a ``bad``
+row, and the other rows of the batch keep their distances. The loaded tree's
+``1..n`` is not a declared range, so it is never enforced as one.
+
+``op(ids)`` and ``op.apply`` run these checks themselves, but a function
+under ``jax.jit`` is handed arrays JAX has already converted (int64 wraps to
+int32 with x64 off), so pass host IDs to a jitted function through
+``op.put_ids``. Callers passing arrays already in JAX are past this
+boundary: neither int32 fit nor ``id_range`` is checked there, and an ID
+that wrapped during an earlier conversion can't be detected.
 
 The table's shape is checked against the lowering's declared layout before
 each launch (at trace time under ``jax.jit``).
@@ -141,15 +146,17 @@ def check_id_range(id_range: Sequence[int]) -> Tuple[int, int]:
     return low, high
 
 
-def host_ids(ids, id_range: Sequence[int]) -> np.ndarray:
+def host_ids(ids, id_range: Optional[Sequence[int]] = None) -> np.ndarray:
     """Host ``[batch, 2]`` node IDs -> int32, checked with NumPy only.
 
     Raises ``TypeError`` for anything but integers (bool and float
     included), and ``ValueError`` for a wrong shape, an ID that does not fit
-    int32 or an ID outside ``id_range``. JAX is not involved, so an ID is
-    never narrowed before it is checked.
+    int32 or an ID outside ``id_range``, when one is declared. Whether an ID
+    names a node is the kernel's question (a ``bad`` row), not this one's.
+    JAX is not involved, so an ID is never narrowed before it is checked.
     """
-    low, high = check_id_range(id_range)
+    if id_range is not None:
+        low, high = check_id_range(id_range)
     if isinstance(ids, np.ndarray):
         if ids.dtype.kind not in "iu":
             raise TypeError(f"integer node IDs required, not {ids.dtype}")
@@ -171,7 +178,7 @@ def host_ids(ids, id_range: Sequence[int]) -> np.ndarray:
         for value in extremes:
             if not INT32.min <= value <= INT32.max:
                 raise ValueError(f"node ID {value} does not fit int32")
-        for value in extremes:
+        for value in extremes if id_range is not None else ():
             if not low <= value <= high:
                 raise ValueError(f"node ID {value} is outside the declared range [{low}, {high}]")
     return arr.astype(np.int32)
@@ -197,7 +204,8 @@ def table_size(layout: Sequence[Tuple[str, int]]) -> int:
 def sanitize_ids(ids):
     """JAX ``[batch, 2]`` node IDs -> exact float32, as the PyTorch op's sanitize_ids.
 
-    For arrays already in JAX; host IDs go through ``host_ids`` first.
+    For arrays already in JAX, past the host checks; host IDs go through
+    ``host_ids`` first.
     Integer IDs outside ±2^24, and floats that are not finite exact integers
     within ±2^24, become the invalid sentinel 0 (reported as an unknown node).
     """
@@ -224,7 +232,8 @@ class TreeDistanceJax:
         src = build_kernel_source(parents, max_depth=max_depth, target=target,
                                   ptx_version=ptx_version, lowering=lowering)
         self.tree, self.lowering, self.ptx = src["tree"], lowering, src["ptx"]
-        self.id_range = check_id_range((1, self.tree["n"]) if id_range is None else id_range)
+        # None: the caller declared no range, so any int32 ID is accepted.
+        self.id_range = None if id_range is None else check_id_range(id_range)
         self.table_layout = src["table_layout"]
         self._host_tables = np.asarray(src["host_tables"] or [0.0], dtype=np.float32)
         check_tables(self._host_tables, self.table_layout, lowering)

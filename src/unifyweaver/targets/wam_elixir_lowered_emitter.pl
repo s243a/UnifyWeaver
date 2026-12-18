@@ -1820,19 +1820,29 @@ wam_elixir_lower_instr(get_constant(C, AiName), _PC, _Labels, _FuncName, _Suffix
     reg_id(AiName, Ai),
     elixir_constant_literal(C, CLit),
     format(string(Code),
-'    val = Map.get(state.regs, ~w)
+'    # Read the argument as an ordinary variable. set_variable stores
+    # {:write_hole, addr} in the register; deref_var strips that tag
+    # and follows the heap cell. put_structure/put_list keep the raw
+    # tag so they can fill the hole in place.
+    val = WamRuntime.deref_var(state, Map.get(state.regs, ~w))
     state = cond do
       WamRuntime.constant_match?(val, ~w) -> state
       match?({:unbound, _}, val) ->
-        {:unbound, id} = val
-        state |> WamRuntime.trail_binding(id) |> WamRuntime.put_reg(id, ~w)
+        # unify binds both a register id and a heap cell. put_reg on
+        # {:heap_ref, addr} would miss the cell a write-hole denotes.
+        case WamRuntime.unify(state, val, ~w) do
+          {:ok, s} -> s
+          :fail -> throw({:fail, state})
+        end
       true -> throw({:fail, state})
     end', [Ai, CLit, CLit]).
 
 wam_elixir_lower_instr(get_variable(XnName, AiName), _PC, _Labels, _FuncName, _Suffix, Code) :-
     reg_id(XnName, Xn), reg_id(AiName, Ai),
     format(string(Code),
-'    val = Map.get(state.regs, ~w)
+'    # Copy the ordinary variable, not a {:write_hole, _} tag. A copied
+    # tag would look like another hole for a later put_structure.
+    val = WamRuntime.deref_var(state, Map.get(state.regs, ~w))
     state = state |> WamRuntime.trail_binding(~w) |> WamRuntime.put_reg(~w, val)', [Ai, Xn, Xn]).
 
 wam_elixir_lower_instr(get_value(XnName, AiName), _PC, _Labels, _FuncName, _Suffix, Code) :-
@@ -1876,7 +1886,7 @@ wam_elixir_lower_instr(get_structure(F, AiName), _PC, _Labels, _FuncName, _Suffi
     reg_id(AiName, Ai),
     parse_arity(F, Arity),
     format(string(Code),
-'    val = Map.get(state.regs, ~w)
+'    val = WamRuntime.deref_var(state, Map.get(state.regs, ~w))
     state = cond do
       match?({:unbound, _}, val) ->
         addr = state.heap_len
@@ -2054,7 +2064,7 @@ wam_elixir_lower_instr(put_list(AiName), _PC, _Labels, _FuncName, _Suffix, Code)
 wam_elixir_lower_instr(get_list(AiName), _PC, _Labels, _FuncName, _Suffix, Code) :-
     reg_id(AiName, Ai),
     format(string(Code),
-'    val = Map.get(state.regs, ~w)
+'    val = WamRuntime.deref_var(state, Map.get(state.regs, ~w))
     state = cond do
       match?({:unbound, _}, val) ->
         addr = state.heap_len
