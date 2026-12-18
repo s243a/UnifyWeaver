@@ -10,6 +10,11 @@ corrected (finite whenever the two nodes are connected with directions
 ignored); root choice and the two ways to compute resistance are spelled out;
 future edge-weighting ideas are recorded in §6.
 
+**Revision 3 (Dec 18):** folds in dot's review of revision 2. The predicate
+now checks that both nodes are in the same connected component and returns a
+distinct `disconnected` result otherwise; §5 records dot's answers to the
+open questions; the Green-kernel and unscored-shunt wording is clarified.
+
 Related:
 [PTX methods addendum (#4499)](https://github.com/s243a/UnifyWeaver/pull/4499)
 (`docs/proposals/PTX_PREDICATES_METHODS_ADDENDUM.md` on that branch),
@@ -56,29 +61,50 @@ a cycle, or a parent not numbered before its child (#4498).
 The size prior (`n^0.25` in the sweep results) is a separate ranking step
 applied after `absorption_probability/3`, not part of it.
 
+If some shunts are unscored (current leaks at nodes that are not candidate
+folders), their share is kept as loss: the scored `P` values then sum to less
+than 1. Renormalising the folder scores instead gives probabilities
+*conditional on landing* in a scored folder, which is a different quantity
+and should be named as such where it is used.
+
 ### `resistance_distance/3` (proposed)
 
 ```prolog
 % Effective resistance, every edge a resistor (unit, or edge/3's Cond).
 %   R = (e_A - e_B)' L+ (e_A - e_B)
-% Ground any one node G of the component (v_G = 0), leak 0,
+% A and B must be in the same connected component (directions ignored);
+% otherwise the answer is the distinct result `disconnected`.
+% Ground any one node G of that component (v_G = 0), leak 0,
 % solve L_g V = e_A - e_B, then R = V[A] - V[B].
 resistance_distance(A, B, R) :-
     node(A), node(B),
-    (   A == B -> R = 0
-    ;   grounded_solve(dipole(A, B), V),
+    component(A, CA), component(B, CB),  % component IDs, computed at load
+    (   A == B  -> R = 0
+    ;   CA \== CB -> R = disconnected
+    ;   grounded_solve(CA, dipole(A, B), V),
         R is V[A] - V[B]                 % pseudocode indexing
     ).
 ```
+
+- **Check the component before solving or projecting.** Each component is
+  grounded separately, so a pair split across two components has no common
+  reference: a solve would return a meaningless finite number. Two
+  disconnected unit edges, each grounded at one end, give `R = 2` for a pair
+  across them, where the true resistance is infinite. Every method, the
+  projection included, compares component IDs first. The result for such a
+  pair is `disconnected`: not `bad` (which means an unknown ID, #4498's
+  codes) and not a large finite distance.
 
 - **A true metric.** Effective resistance is non-negative, zero only for
   `A = B`, symmetric, and obeys the triangle inequality, for any positive
   conductances.
 
-- **Agrees with `tree_distance` on a unit-edge tree.** There the grounded
-  Green kernel is `G[a, b] = depth(LCA)`, so `G[a,a] + G[b,b] − 2·G[a,b]` is
-  the LCA formula (TREE_DISTANCE_POTENTIALS.md). A tree is therefore a parity
-  test for every lowering.
+- **Agrees with `tree_distance` on a unit-edge tree.** Grounded at the
+  hierarchy root, the Green kernel is `G[a, b] = depth(LCA)`, so
+  `G[a,a] + G[b,b] − 2·G[a,b]` is the LCA formula
+  (TREE_DISTANCE_POTENTIALS.md). Grounding elsewhere changes the kernel's
+  values but not the resulting `R`. A tree is therefore a parity test for
+  every lowering.
 - **Differs on DAGs.** With a few extra parents resistance falls below the
   up-then-down distance for almost every pair. It is a different metric, not
   an approximation of `tree_distance`.
@@ -86,7 +112,8 @@ resistance_distance(A, B, R) :-
   resistors, so parent direction plays no part: two siblings are joined
   through their parent, and any two nodes joined by some chain of edges have
   finite resistance. No shared descendant or shared root is needed. `R` is
-  infinite only between parts of the graph that no edge joins.
+  infinite only between parts of the graph that no edge joins, and the
+  predicate reports those pairs as `disconnected`.
 - **Grounding sets the reference, not the distance.** Grounding one arbitrary
   node of a connected component makes the system solvable; which node is
   grounded does not change any `R`. The root is a convenient choice on a tree.
@@ -112,8 +139,10 @@ resistance_distance(A, B, R) :-
     component grounded so the system is positive definite (current-source
     form). One right-hand-side column per pair.
   - *Many pairs:* random projection (Spielman–Srivastava): k batched solves
-    once, then each pair is a short vector difference, error about `√(2/k)`.
-    Checked in the JAX prototype; not a lowering.
+    once, then each pair is a short vector difference. `√(2/k)` describes
+    the typical relative spread of the estimate, not a guaranteed error
+    bound. Checked in the JAX prototype; not a lowering. Approximate, so
+    opt-in only.
 - **Leak:** must be 0. With `g > 0` the solve gives `leaky_potential/3`, and
   `g·V` gives `absorption_probability/3`; neither is a resistance, which is
   why each has its own name.
@@ -132,8 +161,10 @@ methods(leaky_potential/3,        [tree_sweep(leaky), cg(leaky, [])]).
 methods(absorption_probability/3, [tree_sweep(leaky), cg(leaky, [])]).
 ```
 
-An approximate method (projection) should only run when the caller allows
-an error bound; the exact ones must agree with the reference.
+An approximate method (projection) runs only when the caller opts in
+explicitly; it is never chosen by default and never presented as exact. The
+exact methods must agree with the reference. Every method applies the
+component check first.
 
 ## 4. What to reuse from the LCA case
 
@@ -141,11 +172,13 @@ an error bound; the exact ones must agree with the reference.
   that every lowering is tested against, as `tree_distance/3` is.
 - **A check at load.** `valid_tree` for the tree predicates; a `valid_graph`
   (proposed) for `resistance_distance`: known endpoints, positive conductances,
-  each component grounded once.
+  a component ID per node, each component grounded once.
 - **Bad-row codes.** An unknown ID comes back as `bad(1)` or `bad(2)`, never
-  as a distance (#4498's codes).
-- **Parity against the reference**, including rows with unknown IDs, and
-  graphs that fail the load check and must be refused.
+  as a distance (#4498's codes). A pair in two components comes back as
+  `disconnected`, a separate code.
+- **Parity against the reference**, including rows with unknown IDs, pairs
+  across components, and graphs that fail the load check and must be
+  refused.
 
 **Why the LCA algorithm does not extend to DAGs.** It counts shared ancestors
 (`shared = M[A]·M[B]`), which equals `depth(LCA) + 1` only when each node has
@@ -155,19 +188,20 @@ counts and a minimum over the shared ones, a min-plus product rather than a
 dot product (EXPECTED_TREE_DISTANCE_PROPOSAL.md). That is a third predicate
 (`dag_distance/3`, not proposed here), not `resistance_distance`.
 
-## 5. Open questions for dot
+## 5. Open questions, with dot's answers (Dec 18)
 
-1. Is `extra_parent/2` worth having, or should a DAG be just `edge/2` plus a
-   chosen `parent/2`?
-2. For a pair in two unjoined parts, should `resistance_distance/3` return
-   infinity, fail, or return a bad-row code as #4498 does for unknown IDs?
-3. Should `resistance_distance/3` accept the projection method at all, given
-   it is approximate, or should that be a separate
-   `resistance_distance_approx/4` with the error bound as an argument?
-4. Does the exact up-then-down DAG distance (`dag_distance/3`) belong in this
-   catalogue now, or after a use case asks for it?
-5. Where should the external-ID loader live: shared by both families, or per
-   target as #4499 sketches?
+1. *Is `extra_parent/2` worth having, or should a DAG be just `edge/2` plus a
+   chosen `parent/2`?* Keep directed parent links as metadata where they are
+   useful, but resistance uses undirected conductances only.
+2. *What should a pair in two unjoined parts return?* A distinct
+   `disconnected` result (see §2). Ground one arbitrary node per component.
+3. *Should `resistance_distance/3` accept the projection method?* Yes, as an
+   explicitly approximate, opt-in method; `√(2/k)` describes spread, not a
+   guaranteed error.
+4. *Does the exact up-then-down DAG distance (`dag_distance/3`) belong here
+   now?* No: defer the directed DAG distance API until a use case asks for it.
+5. *Where should the external-ID loader live?* Share the ID mapping across
+   both families; keep tree-specific row ordering in each backend.
 
 ## 6. Future ideas (not proposed yet)
 
