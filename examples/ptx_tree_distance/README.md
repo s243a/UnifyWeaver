@@ -191,14 +191,20 @@ gradients stop at the op. The op is CUDA only: with CPU-only JAX the call
 raises a `RuntimeError`.
 
 **What is checked before a launch:**
-- **Host IDs** (lists, NumPy arrays) must be integers, inside the declared
-  range and fit int32. The range is the tree's nodes, `1..n`, unless
-  `id_range=(low, high)` says otherwise. A bad ID raises before JAX sees it,
-  so with `jax_enable_x64` off an ID like `2**32 + 1` can't wrap to node 1.
+- **Host IDs** (lists, NumPy arrays) must be integers that fit int32.
+  Anything else raises before JAX sees it, so with `jax_enable_x64` off an
+  ID like `2**32 + 1` can't wrap to node 1.
+- **A declared range** is optional: `id_range=(low, high)`. A host ID outside
+  it raises too. Without one, any int32 ID is accepted. The loaded tree's
+  `1..n` is not used as a range.
+- **An accepted ID that names no node** is a `bad` row (1 for `a`, 2 for
+  `b`). The other rows of the batch keep their distances.
 - **Under `jax.jit`**, pass host IDs through `op.put_ids(ids)`. JAX converts
   a jitted function's arguments before the op runs, and that conversion wraps.
-- **IDs already in a JAX array** can't raise on their values. An unknown one
-  is a `bad` row, as in the PyTorch op.
+- **IDs already in a JAX array are past the host validation boundary.**
+  Neither int32 fit nor `id_range` is checked on them, and an ID that wrapped
+  in an earlier conversion can't be detected. An unknown ID is still a `bad`
+  row. Callers who convert IDs themselves must check them first.
 - **The table** must have the shape the lowering declares
   (`op.table_layout`). Only the shape is checked, not the contents.
 
@@ -218,6 +224,8 @@ both lowerings:
   holds one custom call and no host callback, and it runs with transfers
   disallowed.
 - **Gradient stop**, empty batches and bad inputs.
+- **Mixed batches:** unknown IDs report `bad` and the valid rows keep their
+  distances, from host IDs and from `put_ids` under `jax.jit`.
 - **Boundary checks**, which also run on CPU-only JAX: bad host IDs (with
   x64 off) and wrong-sized tables raise before the launch.
 - **CPU-only JAX** gives a clear error.

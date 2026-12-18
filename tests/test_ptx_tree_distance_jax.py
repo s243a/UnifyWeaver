@@ -20,8 +20,10 @@ Checks, for both lowerings (builder, ancestry):
   * gradient stop: grad through the IDs is zero, the rest of the program
     still differentiates;
   * an empty batch, bad shapes and boolean IDs;
-  * host IDs that are not integers, do not fit int32 or leave the declared
-    range raise, with jax_enable_x64 off and on, and never wrap;
+  * host IDs that are not integers, do not fit int32 or leave an explicitly
+    declared range raise, with jax_enable_x64 off and on, and never wrap;
+  * a batch mixing valid and unknown IDs: the unknown rows are bad and the
+    valid ones keep their distances, from the host and via put_ids -> jit;
   * a table whose size is not the lowering's raises before the launch;
   * with CPU-only JAX (a subprocess, JAX_PLATFORMS=cpu) the call raises a
     RuntimeError naming the CUDA requirement.
@@ -143,13 +145,29 @@ class BoundaryTest(unittest.TestCase):
             warnings.simplefilter("ignore")
             self.assertEqual(int(jnp.asarray(np.array([2**32 + 1], dtype=np.int64))[0]), 1)
 
+    def test_no_declared_range_accepts_any_int32(self):
+        op = self.op()                          # 7 nodes, but 1..7 is not a declaration
+        self.assertIsNone(op.id_range)
+        ids = [[1, 0], [-1, 8], [2**31 - 1, -2**31]]
+        for x64 in (False, True):
+            with jax.experimental.enable_x64(x64):
+                for kind in (ids, np.array(ids, dtype=np.int64)):
+                    got = op.put_ids(kind)
+                    self.assertEqual((got.dtype, got.tolist()), (jnp.int32, ids))
+                    with self.assertRaisesRegex(AssertionError, "launched"):  # left to the kernel
+                        op(kind)
+
     def test_declared_range(self):
-        op = self.op()
-        self.assertEqual(op.id_range, (1, 7))
-        for bad in (0, -1, 8):
-            with self.assertRaisesRegex(ValueError, r"outside the declared range \[1, 7\]"):
-                op.put_ids([[1, bad]])
-        wide = self.op(id_range=(-5, 1000))     # unknown IDs allowed through, as bad rows
+        op = self.op(id_range=(2, 5))           # narrower than the 7 loaded nodes
+        np.testing.assert_array_equal(op.put_ids([[2, 5]]), [[2, 5]])
+        with mock.patch.object(jax, "device_put", side_effect=AssertionError("converted")):
+            for bad in (1, 6, 0, 8):
+                for ids in ([[2, bad]], np.array([[bad, 2]])):
+                    for call in (op, op.put_ids, lambda i: op.apply(op._host_tables, i)):
+                        with self.assertRaisesRegex(ValueError, r"outside the declared range \[2, 5\]"):
+                            call(ids)
+        self.launch.assert_not_called()
+        wide = self.op(id_range=(-5, 1000))     # in range but no such node: the kernel's bad row
         np.testing.assert_array_equal(wide.put_ids([[-5, 1000]]), [[-5, 1000]])
         for bad_range in ((1, 2**31), (-2**31 - 1, 7), (5, 4)):
             with self.assertRaises(ValueError):
@@ -281,6 +299,28 @@ class TreeDistanceJaxTest(unittest.TestCase):
                                 jax.jit(op.apply)(op.tables, op.put_ids(known))):
                         for w, g in zip(want, jax.device_get(got)):
                             np.testing.assert_array_equal(g, w, err_msg=f"{lw} x64={x64}")
+
+    def test_mixed_valid_and_unknown_ids(self):
+        # (a, b, bad): 255 nodes, so 0, negatives and 256 up name no node
+        rows = [(4, 7, 0), (0, 7, 1), (255, 1, 0), (7, 256, 2), (128, 255, 0), (-1, 300, 1),
+                (1, -2**31, 2), (5, 5, 0), (2**31 - 1, 5, 1), (9, 2**24 + 1, 2), (200, 3, 0)]
+        pairs = [(a, b) for a, b, _ in rows]
+        want_bad = [bad for _, _, bad in rows]
+        want = swi_reference(self.parents, pairs)
+        valid = [i for i, bad in enumerate(want_bad) if bad == 0]
+        for lw, op in self.ops.items():
+            self.assertIsNone(op.id_range)
+            alone = self.run_op(op, [pairs[i] for i in valid])[0]
+            for x64 in (False, True):
+                with jax.experimental.enable_x64(x64):
+                    for path, got in (("list", op(pairs)), ("numpy", op(np.array(pairs, dtype=np.int64))),
+                                      ("put_ids -> jit", jax.jit(op.apply)(op.tables, op.put_ids(pairs)))):
+                        with self.subTest(lowering=lw, x64=x64, path=path):
+                            dist, bad, status = jax.device_get(got)
+                            self.assertEqual(bad.tolist(), want_bad)
+                            self.assertEqual(as_terms(pairs, dist, bad), want)
+                            np.testing.assert_array_equal(dist[valid], alone)
+                            self.assertTrue((status == self.ROW_OK).all())
 
     def test_wrong_table_raises(self):
         for op in self.ops.values():

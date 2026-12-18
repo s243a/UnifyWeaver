@@ -258,8 +258,9 @@ Embeddings and their dimension reduction belong to the model that
 *proposes* node IDs, such as the student models and projections being
 tested elsewhere. Turning an embedding into a node ID is approximate, and
 it happens outside the op. The op's contract is: given two valid IDs, the
-answer is exact, whichever method runs. An ID outside the declared range
-comes back as `bad`, as today.
+answer is exact, whichever method runs. An ID outside the explicitly
+declared range is refused on the host before launch. An ID inside the range
+that names no node comes back as `bad`, as today.
 
 ## 4. Method policy [John], ordered per dot
 
