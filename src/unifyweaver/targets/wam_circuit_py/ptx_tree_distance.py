@@ -86,7 +86,7 @@ except ImportError:  # pragma: no cover
 KERNEL_NAME = "tree_distance_rows"
 REPO_ROOT = Path(__file__).resolve().parents[4]
 ANCESTRY_CASE_SCRIPT = REPO_ROOT / "scripts" / "anc_tree_dist_row_case.pl"
-LOWERINGS = ("builder", "ancestry")
+LOWERINGS = ("builder", "ancestry", "bsearch")
 INPUTS = ("a", "b")
 OUTPUTS = ("dist", "bad")
 
@@ -302,6 +302,16 @@ def build_kernel_source(
         raise ValueError(f"lowering must be one of {LOWERINGS}, not {lowering!r}")
     # Validates the tree (one root, topological, depth bound) either way.
     tree = prepare_tree(parents, max_depth)
+    if lowering == "bsearch":
+        # Written directly as PTX, not through the Circuit IR: no circuit,
+        # so no CPU simulator (see ptx_tree_distance_bsearch).
+        from .ptx_tree_distance_bsearch import bsearch_tables, emit_bsearch_ptx
+
+        t = bsearch_tables(tree)
+        ptx = emit_bsearch_ptx(t["n"], t["width"], target=target,
+                               ptx_version=ptx_version, kernel_name=KERNEL_NAME)
+        return {"tree": tree, "case": None, "prog": None, "init": None, "ptx": ptx,
+                "host_tables": t["host"], "table_layout": t["layout"]}
     if lowering == "builder":
         case = build_case(tree["n"], max_depth)
         tables = tree
@@ -437,6 +447,10 @@ class TreeDistanceOp:
                                      stream.cuda_stream)
             return out, status, viol, bad
         # CPU: the PTX-semantics simulator, one row at a time.
+        if self.prog is None:
+            raise NotImplementedError(
+                f"the {self.lowering!r} lowering is written directly as PTX and has no "
+                "CPU simulator; run it on a CUDA device")
         host_tables = self._host_tables
         for i, (a, b) in enumerate(x.tolist()):
             vals, st, vi, bd = simulate_row(

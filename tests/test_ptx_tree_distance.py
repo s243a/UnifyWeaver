@@ -372,7 +372,7 @@ class TestRowKernelAssembles(unittest.TestCase):
             for max_depth in (8, 64):
                 with self.subTest(target=target, max_depth=max_depth):
                     parents, _l, _r = chain_tree(max_depth)
-                    lowerings = ("builder", "ancestry") if HAVE_SWIPL else ("builder",)
+                    lowerings = (("builder", "ancestry") if HAVE_SWIPL else ("builder",)) + ("bsearch",)
                     for lowering in lowerings:
                         op = TreeDistanceOp(parents, max_depth=max_depth, target=target,
                                             ptx_version="7.0" if target == "sm_75" else "7.1",
@@ -414,6 +414,69 @@ def raw_id_reads(ops, sanitized):
         if reads & tainted:
             tainted.add(op["out"])
     return bad
+
+
+class TestBsearchLowering(unittest.TestCase):
+    """The bsearch kernel's tables and search, checked on the CPU.
+
+    The kernel itself runs only on CUDA (tests/test_ptx_tree_distance_jax.py
+    checks it there against SWI and the other lowerings). Here the same
+    tables and the same search, written in Python, are compared with the
+    distance from full path rows on random deep trees.
+    """
+
+    @staticmethod
+    def search(tables, n, width, a, b):
+        depth, paths = tables[:n], tables[n:]
+        if not (1 <= a <= n):
+            return 0, 1
+        if not (1 <= b <= n):
+            return 0, 2
+        da, db = int(depth[a - 1]), int(depth[b - 1])
+        ra, rb = (a - 1) * width, (b - 1) * width
+        lo, hi = 0, min(da, db)
+        while lo < hi:
+            mid = (lo + hi + 1) >> 1
+            if paths[ra + mid] == paths[rb + mid]:
+                lo = mid
+            else:
+                hi = mid - 1
+        return da + db - 2 * lo, 0
+
+    def test_search_matches_full_rows(self):
+        import random
+
+        from wam_circuit_py.ptx_tree_distance_bsearch import bsearch_tables
+
+        rng = random.Random(4)
+        trees = [chain_tree(64)[0], [i // 2 for i in range(1, 256)]]
+        for n in (50, 300):
+            parents = [0]
+            for v in range(2, n + 1):
+                parents.append(rng.randrange(max(1, v - 3), v))   # deep and uneven
+            trees.append(parents)
+        for parents in trees:
+            tree = prepare_tree(parents, 64 if len(parents) < 300 else 299)
+            t = bsearch_tables(tree)
+            self.assertEqual(t["width"], max(tree["depth"]) + 1)
+            n, w = tree["n"], tree["width"]
+            for _ in range(400):
+                a, b = rng.randint(-1, n + 1), rng.randint(-1, n + 1)
+                got = self.search(t["host"], n, t["width"], a, b)
+                if 1 <= a <= n and 1 <= b <= n:
+                    pa = tree["paths"][(a - 1) * w:a * w]
+                    pb = tree["paths"][(b - 1) * w:b * w]
+                    shared = sum(1 for x, y in zip(pa, pb) if x == y and x != 0)
+                    want = (tree["depth"][a - 1] + tree["depth"][b - 1] - 2 * (shared - 1), 0)
+                else:
+                    want = (0, 1 if not 1 <= a <= n else 2)
+                self.assertEqual(got, want, (a, b))
+
+    @unittest.skipUnless(HAVE_TORCH, "torch required")
+    def test_cpu_tensor_is_refused(self):
+        op = TreeDistanceOp([0, 1, 1], max_depth=4, lowering="bsearch")
+        with self.assertRaises(NotImplementedError):
+            op(torch.tensor([[1, 2]]))
 
 
 @unittest.skipUnless(HAVE_TORCH and HAVE_SWIPL, "torch and swipl required")
