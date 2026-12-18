@@ -38,6 +38,7 @@
 :- dynamic cached_template/3.        % cached_template(Name, Template, Timestamp)
 :- dynamic template_config/2.        % template_config(Name, Options)
 :- dynamic template_config_default/1. % template_config_default(Options)
+:- dynamic parsed_match_body/4.      % parsed_match_body(Hash, BlockText, Cases, Default); see parse_match_cases/3
 
 %% Default configuration
 template_config_default([
@@ -490,9 +491,30 @@ next_match_event(Str, Type, Offset, Len) :-
 %  and an optional Default body. Cases appear as {{case value}}...
 %  and {{default}}... The last segment before {{case}}/{{default}}/end
 %  is the case body.
+%
+%  The answer depends on the block's text alone, and a template is
+%  rendered many times, so it is kept: found again by a hash of the text
+%  and confirmed by the text itself. Splitting a block still costs the
+%  square of its case count (each marker is searched for from its
+%  predecessor to the end of the block), but now once per block instead
+%  of once per render. The store is bounded, so a caller that builds
+%  templates on the fly cannot grow it without limit; past the bound a
+%  block is parsed each time, as before.
 parse_match_cases(Body, Cases, Default) :-
-    split_match_segments(Body, Segments),
-    extract_cases(Segments, Cases, Default).
+    term_hash(Body, Hash),
+    (   parsed_match_body(Hash, Body0, Cases0, Default0),
+        Body0 == Body
+    ->  Cases = Cases0,
+        Default = Default0
+    ;   split_match_segments(Body, Segments),
+        extract_cases(Segments, Cases, Default),
+        (   flag(template_system_parsed_match_bodies, N, N),
+            N < 4096
+        ->  flag(template_system_parsed_match_bodies, _, N + 1),
+            assertz(parsed_match_body(Hash, Body, Cases, Default))
+        ;   true
+        )
+    ).
 
 %% split_match_segments(+Body, -Segments)
 %  Split match body into segments at {{case ...}} and {{default}} markers.
@@ -557,9 +579,15 @@ find_next_case_marker_(Str, Pos, Depth, Type, Value, MarkerIdx, AfterIdx) :-
 
 %% find_earliest_tag(+Str, -TagType, -Offset, -Value, -AfterOffset)
 %  Find the earliest of {{match }}, {{/match}}, {{case }}, {{default}} in Str.
+%  The earliest tag is the earliest of the first tag of each kind:
+%  each tag_candidate/5 clause enumerates its kind in text order (and,
+%  for a given start, the nearest "}}" first), and two kinds cannot
+%  start at the same place.  Collecting every remaining tag instead
+%  made one block cost the square of its case count to split.
 find_earliest_tag(Str, TagType, Offset, Value, AfterOffset) :-
     findall(Idx-Type-Val-After,
-            ( tag_candidate(Str, Idx, Type, Val, After) ),
+            ( member(Type, [match_open, match_close, case_tag, default_tag]),
+              once(tag_candidate(Str, Idx, Type, Val, After)) ),
             Candidates),
     Candidates \= [],
     sort(Candidates, [Offset-TagType-Value-AfterOffset|_]).
