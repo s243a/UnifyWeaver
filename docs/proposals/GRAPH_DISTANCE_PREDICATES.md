@@ -16,8 +16,8 @@ distinct `disconnected` result otherwise; §5 records dot's answers to the
 open questions; the Green-kernel and unscored-shunt wording is clarified.
 
 Related:
-[PTX methods addendum (#4499)](https://github.com/s243a/UnifyWeaver/pull/4499)
-(`docs/proposals/PTX_PREDICATES_METHODS_ADDENDUM.md` on that branch),
+[PTX_PREDICATES_METHODS_ADDENDUM.md](PTX_PREDICATES_METHODS_ADDENDUM.md)
+(#4499, merged),
 [TREE_DISTANCE_POTENTIALS.md](TREE_DISTANCE_POTENTIALS.md),
 [EXPECTED_TREE_DISTANCE_PROPOSAL.md](EXPECTED_TREE_DISTANCE_PROPOSAL.md),
 [PTX_PREDICATES_PROPOSAL.md](PTX_PREDICATES_PROPOSAL.md).
@@ -52,7 +52,7 @@ a cycle, or a parent not numbered before its child (#4498).
 
 | Predicate | Computes | Status |
 |---|---|---|
-| `tree_distance(A, B, D)` | hop distance through the LCA, single-parent tree only | **exists**. Reference: `anc_spec_*` in `wam_circuit_ancestry.pl` and the addendum's definition (#4499). Lowerings: `anc_lower(tree_dist(Cnt))` Circuit IR and JAX `integer_batch` (`resident_jax.py`) on `main`; PTX rows op (#4498) and bsearch (#4504) open |
+| `tree_distance(A, B, D)` | hop distance through the LCA, single-parent tree only | **exists**. Reference: `anc_spec_*` in `wam_circuit_ancestry.pl` and the addendum's definition (#4499). Lowerings: `anc_lower(tree_dist(Cnt))` Circuit IR and JAX `integer_batch` (`resident_jax.py`) on `main`; PTX rows op (#4498) and bsearch (#4504), both merged |
 | leaky solve | `(L(Cond) + diag(Leak)) V = Q`: spreads each item's weight over the nodes | **exists** as prototype rules: tree sweeps (single-parent trees) and `solve_leaky_cg` over `edge/2` (any graph). Not a pairwise distance |
 | `resistance_distance(A, B, R)` | effective resistance between `A` and `B`; a true metric | **proposed** as a predicate. The computation exists as a JAX prototype (`prototypes/tree_distance_potentials/jax_laplacian.py`, grounded solve) |
 | `leaky_potential(S, X, V)` | voltage `V` at `X` for unit current injected at `S`, leak `g > 0` | **proposed** as a predicate. CPU check in `check_leaky.py` |
@@ -141,8 +141,9 @@ resistance_distance(A, B, R) :-
   - *Many pairs:* random projection (Spielman–Srivastava): k batched solves
     once, then each pair is a short vector difference. `√(2/k)` describes
     the typical relative spread of the estimate, not a guaranteed error
-    bound. Checked in the JAX prototype; not a lowering. Approximate, so
-    opt-in only.
+    bound. The estimate is the *squared* distance between the projected
+    vectors. Checked on CPU with unit-weight edges, not in the grounded JAX
+    prototype; not a lowering. Approximate, so opt-in only.
 - **Leak:** must be 0. With `g > 0` the solve gives `leaky_potential/3`, and
   `g·V` gives `absorption_probability/3`; neither is a resistance, which is
   why each has its own name.
