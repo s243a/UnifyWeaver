@@ -126,7 +126,15 @@ tree_distance_row(A, B, R) :-
 ```
 
 (`reaches_root/1` walks parents from `X`, at most `N` steps, and succeeds
-at the root.) A runnable copy of this definition is in
+at the root.)
+
+A graph where a node has more than one parent is not a tree, so
+`valid_tree` refuses it and `tree_distance` gives it no answer. Such graphs
+need a graph method instead, such as a Laplacian (effective-resistance)
+solve, or a version of the common-ancestor method that allows several
+parents. They compute different distances there; see
+[TREE_DISTANCE_POTENTIALS.md](TREE_DISTANCE_POTENTIALS.md). Both are out of
+scope for this addendum. A runnable copy of this definition is in
 `examples/ptx_tree_distance/tree_distance_definition.pl`, and
 `tests/test_ptx_tree_definition.pl` checks it: it accepts a valid tree,
 answers rows as above, and refuses two roots, a cycle, a parent that isn't
