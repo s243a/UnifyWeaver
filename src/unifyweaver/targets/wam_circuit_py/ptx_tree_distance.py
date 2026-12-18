@@ -292,9 +292,11 @@ def build_kernel_source(
 
     Returns ``tree`` (``prepare_tree``), ``case`` and ``prog`` (the circuit
     and its lowering), ``init`` (initial wires), ``ptx`` (the PTX text,
-    kernel ``KERNEL_NAME``) and ``host_tables`` (the flat float table list
-    the kernel reads, in ``prog.table_names`` order). Shared by the PyTorch
-    op and the JAX FFI op.
+    kernel ``KERNEL_NAME``), ``host_tables`` (the flat float table list
+    the kernel reads, in ``prog.table_names`` order) and ``table_layout``
+    (``(name, size)`` per table, in that order: what this lowering's kernel
+    was compiled to read, which a caller can check a table against before a
+    launch). Shared by the PyTorch op and the JAX FFI op.
     """
     if lowering not in LOWERINGS:
         raise ValueError(f"lowering must be one of {LOWERINGS}, not {lowering!r}")
@@ -309,7 +311,7 @@ def build_kernel_source(
         ptx = emit_bsearch_ptx(t["n"], t["width"], target=target,
                                ptx_version=ptx_version, kernel_name=KERNEL_NAME)
         return {"tree": tree, "case": None, "prog": None, "init": None, "ptx": ptx,
-                "host_tables": t["host"]}
+                "host_tables": t["host"], "table_layout": t["layout"]}
     if lowering == "builder":
         case = build_case(tree["n"], max_depth)
         tables = tree
@@ -327,8 +329,10 @@ def build_kernel_source(
     host = []
     for name in prog.table_names:
         host.extend(tables[name])
+    sizes = {t["name"]: int(t["size"]) for t in case["decls"]["tables"]}
+    layout = tuple((name, sizes[name]) for name in prog.table_names)
     return {"tree": tree, "case": case, "prog": prog, "init": init, "ptx": ptx,
-            "host_tables": host}
+            "host_tables": host, "table_layout": layout}
 
 
 class _CudaRowKernel:

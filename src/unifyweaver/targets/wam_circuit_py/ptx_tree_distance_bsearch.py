@@ -25,7 +25,8 @@ are padded only to the tree's real depth.
 
 Tables (float32, exact integers): ``depth[n]`` then ``paths[n, W]``, with
 ``W`` = the tree's largest depth + 1, row ``id - 1``, root first, zeros after
-the node.
+the node. ``bsearch_tables`` declares this as ``layout``, so a caller can
+check a table's size against it before a launch.
 """
 
 from __future__ import annotations
@@ -51,7 +52,9 @@ def bsearch_tables(tree: Dict[str, Any]) -> Dict[str, Any]:
     flat = tree["paths"]
     for row in range(n):
         paths.extend(flat[row * width_decl: row * width_decl + width])
-    return {"n": n, "width": width, "host": [float(d) for d in depth] + [float(p) for p in paths]}
+    layout = (("depth", n), ("paths", n * width))
+    return {"n": n, "width": width, "layout": layout,
+            "host": [float(d) for d in depth] + [float(p) for p in paths]}
 
 
 def emit_bsearch_ptx(n: int, width: int, *, target: str, ptx_version: str,
