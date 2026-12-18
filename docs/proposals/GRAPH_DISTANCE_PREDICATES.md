@@ -3,6 +3,13 @@
 **Status:** design note for review (dot). Nothing here changes code. Every
 item is marked **exists** (on `main` unless a PR is named) or **proposed**.
 
+**Revision 2 (Dec 18):** folds in dot's first comments. `laplace_distance/3`
+is renamed `resistance_distance/3`; the leaky readouts are split into
+`leaky_potential/3` and `absorption_probability/3`; the DAG wording is
+corrected (finite whenever the two nodes are connected with directions
+ignored); root choice and the two ways to compute resistance are spelled out;
+future edge-weighting ideas are recorded in §6.
+
 Related:
 [PTX methods addendum (#4499)](https://github.com/s243a/UnifyWeaver/pull/4499)
 (`docs/proposals/PTX_PREDICATES_METHODS_ADDENDUM.md` on that branch),
@@ -41,24 +48,32 @@ a cycle, or a parent not numbered before its child (#4498).
 | Predicate | Computes | Status |
 |---|---|---|
 | `tree_distance(A, B, D)` | hop distance through the LCA, single-parent tree only | **exists**. Reference: `anc_spec_*` in `wam_circuit_ancestry.pl` and the addendum's definition (#4499). Lowerings: `anc_lower(tree_dist(Cnt))` Circuit IR and JAX `integer_batch` (`resident_jax.py`) on `main`; PTX rows op (#4498) and bsearch (#4504) open |
-| leaky potential | `(L(Cond) + diag(Leak)) V = Q`: spreads each item's weight over the nodes | **exists** as prototype rules: tree sweeps (single-parent trees) and `solve_leaky_cg` over `edge/2` (any graph). Not a pairwise distance |
-| `laplace_distance(A, B, R)` | effective resistance between `A` and `B` | **proposed** as a predicate. The computation exists as a JAX prototype (`prototypes/tree_distance_potentials/jax_laplacian.py`, grounded solve) |
-| leaky score, e.g. `leaky_score(S, X, V)` | voltage at `X` for unit current at `S` with leak `g > 0`: a similarity, neither resistance nor hops | **proposed** as a predicate, named apart from `laplace_distance`. CPU check in `check_leaky.py` |
+| leaky solve | `(L(Cond) + diag(Leak)) V = Q`: spreads each item's weight over the nodes | **exists** as prototype rules: tree sweeps (single-parent trees) and `solve_leaky_cg` over `edge/2` (any graph). Not a pairwise distance |
+| `resistance_distance(A, B, R)` | effective resistance between `A` and `B`; a true metric | **proposed** as a predicate. The computation exists as a JAX prototype (`prototypes/tree_distance_potentials/jax_laplacian.py`, grounded solve) |
+| `leaky_potential(S, X, V)` | voltage `V` at `X` for unit current injected at `S`, leak `g > 0` | **proposed** as a predicate. CPU check in `check_leaky.py` |
+| `absorption_probability(S, F, P)` | current leaked at folder `F`, `P = g·V[F]`: the share of the unit current from `S` absorbed at `F`. This is the re-ranker's readout | **proposed** as a predicate. Kept apart from `resistance_distance/3`: it is a similarity, not a distance |
 
-### `laplace_distance/3` (proposed)
+The size prior (`n^0.25` in the sweep results) is a separate ranking step
+applied after `absorption_probability/3`, not part of it.
+
+### `resistance_distance/3` (proposed)
 
 ```prolog
 % Effective resistance, every edge a resistor (unit, or edge/3's Cond).
 %   R = (e_A - e_B)' L+ (e_A - e_B)
-% Ground the root (v_root = 0), leak 0, solve L_g V = e_A - e_B,
-% then R = V[A] - V[B].
-laplace_distance(A, B, R) :-
+% Ground any one node G of the component (v_G = 0), leak 0,
+% solve L_g V = e_A - e_B, then R = V[A] - V[B].
+resistance_distance(A, B, R) :-
     node(A), node(B),
     (   A == B -> R = 0
     ;   grounded_solve(dipole(A, B), V),
         R is V[A] - V[B]                 % pseudocode indexing
     ).
 ```
+
+- **A true metric.** Effective resistance is non-negative, zero only for
+  `A = B`, symmetric, and obeys the triangle inequality, for any positive
+  conductances.
 
 - **Agrees with `tree_distance` on a unit-edge tree.** There the grounded
   Green kernel is `G[a, b] = depth(LCA)`, so `G[a,a] + G[b,b] − 2·G[a,b]` is
@@ -67,17 +82,41 @@ laplace_distance(A, B, R) :-
 - **Differs on DAGs.** With a few extra parents resistance falls below the
   up-then-down distance for almost every pair. It is a different metric, not
   an approximation of `tree_distance`.
+- **Finite whenever the nodes are connected, directions ignored.** Edges are
+  resistors, so parent direction plays no part: two siblings are joined
+  through their parent, and any two nodes joined by some chain of edges have
+  finite resistance. No shared descendant or shared root is needed. `R` is
+  infinite only between parts of the graph that no edge joins.
+- **Grounding sets the reference, not the distance.** Grounding one arbitrary
+  node of a connected component makes the system solvable; which node is
+  grounded does not change any `R`. The root is a convenient choice on a tree.
+- **Several roots (DAGs and forests).** The default is to ground any one node
+  of each connected component and leave the roots as they are. Shorting all
+  roots together, or joining them to a virtual super-root by edges, adds
+  conductance the data does not have, so those are different models, not
+  other ways to compute the same `R`. They can be offered as options with
+  their own names.
+- **Two ways to compute it.**
+  - *Voltage source:* hold `V_A = 1`, `V_B = 0`, solve Laplace's equation for
+    the other nodes, measure the current `I` leaving `A`; `R = 1/I`. `B` is the
+    reference, so no other ground is needed. One solve per pair.
+  - *Current source:* inject `+1` at `A` and `−1` at `B`, ground one node,
+    solve `L_g V = e_A − e_B`; `R = V[A] − V[B]`. `L_g` does not depend on the
+    pair, so one factorisation (or one preconditioner) serves many pairs. This
+    is the form that suits batching and random projection.
 - **Lowerings (all proposed):**
   - *Tree:* the prototype's sweeps, with a grounded variant. With leak 0 a
     dipole gives `b_root = a_root = 0`, so the sweep must set `v_root = 0`
     instead of dividing.
-  - *Graph:* conjugate gradients over `edge/2`, leak 0, root grounded so the
-    system is positive definite. One right-hand-side column per pair.
+  - *Graph:* conjugate gradients over `edge/2`, leak 0, one node per
+    component grounded so the system is positive definite (current-source
+    form). One right-hand-side column per pair.
   - *Many pairs:* random projection (Spielman–Srivastava): k batched solves
     once, then each pair is a short vector difference, error about `√(2/k)`.
     Checked in the JAX prototype; not a lowering.
-- **Leak:** must be 0. With `g > 0` the answer is the leaky score, which is
-  why that gets its own name.
+- **Leak:** must be 0. With `g > 0` the solve gives `leaky_potential/3`, and
+  `g·V` gives `absorption_probability/3`; neither is a resistance, which is
+  why each has its own name.
 
 ## 3. `methods/2` facts per predicate (proposed)
 
@@ -86,10 +125,11 @@ Following the addendum's `methods/2` (#4499), one ordered list per predicate:
 ```prolog
 methods(tree_distance/3,    [ancestor_rows(dense, _), ancestor_rows(sparse, _),
                              parent_walk(_), wam(_)]).          % per #4499
-methods(laplace_distance/3, [tree_sweep(grounded),              % single-parent tree only
-                             cg(grounded, [tol(1e-6)]),
-                             projection([k(256)])]).            % approximate: opt in
-methods(leaky_score/3,      [tree_sweep(leaky), cg(leaky, [])]).
+methods(resistance_distance/3,    [tree_sweep(grounded),        % single-parent tree only
+                                   cg(grounded, [tol(1e-6)]),
+                                   projection([k(256)])]).      % approximate: opt in
+methods(leaky_potential/3,        [tree_sweep(leaky), cg(leaky, [])]).
+methods(absorption_probability/3, [tree_sweep(leaky), cg(leaky, [])]).
 ```
 
 An approximate method (projection) should only run when the caller allows
@@ -100,7 +140,7 @@ an error bound; the exact ones must agree with the reference.
 - **A reference predicate.** Each predicate gets a plain Prolog definition
   that every lowering is tested against, as `tree_distance/3` is.
 - **A check at load.** `valid_tree` for the tree predicates; a `valid_graph`
-  (proposed) for `laplace_distance`: known endpoints, positive conductances,
+  (proposed) for `resistance_distance`: known endpoints, positive conductances,
   each component grounded once.
 - **Bad-row codes.** An unknown ID comes back as `bad(1)` or `bad(2)`, never
   as a distance (#4498's codes).
@@ -113,17 +153,31 @@ one chain to the root. With several parents there are several common
 ancestors; the exact up-then-down distance needs ancestor sets with up-hop
 counts and a minimum over the shared ones, a min-plus product rather than a
 dot product (EXPECTED_TREE_DISTANCE_PROPOSAL.md). That is a third predicate
-(`dag_distance/3`, not proposed here), not `laplace_distance`.
+(`dag_distance/3`, not proposed here), not `resistance_distance`.
 
 ## 5. Open questions for dot
 
 1. Is `extra_parent/2` worth having, or should a DAG be just `edge/2` plus a
    chosen `parent/2`?
-2. Ground at the root, or per connected component? A forest has no single root.
-3. Should `laplace_distance/3` accept the projection method at all, given it
-   is approximate, or should that be a separate `laplace_distance_approx/4`
-   with the error bound as an argument?
+2. For a pair in two unjoined parts, should `resistance_distance/3` return
+   infinity, fail, or return a bad-row code as #4498 does for unknown IDs?
+3. Should `resistance_distance/3` accept the projection method at all, given
+   it is approximate, or should that be a separate
+   `resistance_distance_approx/4` with the error bound as an argument?
 4. Does the exact up-then-down DAG distance (`dag_distance/3`) belong in this
    catalogue now, or after a use case asks for it?
 5. Where should the external-ID loader live: shared by both families, or per
    target as #4499 sketches?
+
+## 6. Future ideas (not proposed yet)
+
+- **Weight extra-parent edges.** Give `extra_parent/2` edges their own
+  conductance (through `edge/3`), so a second parent can count for less than
+  the main one.
+- **Penalise duplicate parents only when they are semantically close.** Two
+  parents that mean nearly the same thing (for example, high embedding
+  similarity between the two parent folders) add a near-duplicate route and
+  could have their edges down-weighted; parents that mean different things
+  keep full weight.
+- Any positive edge weights keep `resistance_distance/3` a metric, so both
+  ideas change the distances without losing the metric properties.
