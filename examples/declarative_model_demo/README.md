@@ -328,8 +328,9 @@ every folder a candidate, and a 32-candidate shortlist of it):
   recomputation at every step. The cached step is a different XLA program,
   so losses can differ in the last place.
 
-It also checks the guards above. On a GTX 1660 SUPER, with 1,000 steps at
-B = 256, the cache cut the warm step time by about 35% (K = 128) and 55%
+It also checks the guards above. Timing, measured with a standalone probe
+of the same two designs before this patch (GTX 1660 SUPER, 1,000 steps,
+B = 256, 4,096 training queries): the cache cut the warm step time by about 35% (K = 128) and 55%
 (K = 2,000) in float32, and less in float64. From a fresh process, the
 `cpu` mode finished sooner than recomputing at K = 128, and the folded
 `gpu` build finished sooner at K = 2,000.
