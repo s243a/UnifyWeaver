@@ -181,14 +181,26 @@ So it runs inside `jax.jit` with no host round trip.
 ```python
 op = TreeDistanceJax(parents, max_depth=64)       # or lowering="ancestry"
 dist, bad, status = op(ids)                        # ids: [batch, 2] integer
-dist, bad, status = jax.jit(op.apply)(op.tables, ids)
+dist, bad, status = jax.jit(op.apply)(op.tables, op.put_ids(ids))
 ```
 
 Inside a larger `jax.jit`, use `op.apply(tables, ids)` so the table is an
-argument and not a constant compiled into the program. Outputs and ID
-checks match the PyTorch op. The IDs pass through `lax.stop_gradient`, so
+argument and not a constant compiled into the program. Outputs match the
+PyTorch op. The IDs pass through `lax.stop_gradient`, so
 gradients stop at the op. The op is CUDA only: with CPU-only JAX the call
 raises a `RuntimeError`.
+
+**What is checked before a launch:**
+- **Host IDs** (lists, NumPy arrays) must be integers, inside the declared
+  range and fit int32. The range is the tree's nodes, `1..n`, unless
+  `id_range=(low, high)` says otherwise. A bad ID raises before JAX sees it,
+  so with `jax_enable_x64` off an ID like `2**32 + 1` can't wrap to node 1.
+- **Under `jax.jit`**, pass host IDs through `op.put_ids(ids)`. JAX converts
+  a jitted function's arguments before the op runs, and that conversion wraps.
+- **IDs already in a JAX array** can't raise on their values. An unknown one
+  is a `bad` row, as in the PyTorch op.
+- **The table** must have the shape the lowering declares
+  (`op.table_layout`). Only the shape is checked, not the contents.
 
 The handler is compiled on first use with the host C++ compiler, against
 `jax.ffi.include_dir()` and `cuda.h` (`CUDA_HOME`, else `/usr/local/cuda`).
@@ -206,6 +218,8 @@ both lowerings:
   holds one custom call and no host callback, and it runs with transfers
   disallowed.
 - **Gradient stop**, empty batches and bad inputs.
+- **Boundary checks**, which also run on CPU-only JAX: bad host IDs (with
+  x64 off) and wrong-sized tables raise before the launch.
 - **CPU-only JAX** gives a clear error.
 
 **Timing against the JAX integer path (#4469) on the same GPU.**

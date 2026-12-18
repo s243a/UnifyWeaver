@@ -2,8 +2,9 @@
 # Copyright (c) 2026 John William Creighton (@s243a)
 """The PTX tree-distance kernel as a JAX op through XLA FFI.
 
-Needs JAX with a CUDA GPU (skipped otherwise), swipl for the SWI oracle and
-a C++ compiler with cuda.h for the handler. The comparison with the PyTorch
+The boundary checks need only JAX (any platform). The rest needs JAX with a
+CUDA GPU (skipped otherwise), swipl for the SWI oracle and a C++ compiler
+with cuda.h for the handler. The comparison with the PyTorch
 op runs when torch with CUDA is importable in the same process.
 
     python3 tests/test_ptx_tree_distance_jax.py
@@ -19,6 +20,9 @@ Checks, for both lowerings (builder, ancestry):
   * gradient stop: grad through the IDs is zero, the rest of the program
     still differentiates;
   * an empty batch, bad shapes and boolean IDs;
+  * host IDs that are not integers, do not fit int32 or leave the declared
+    range raise, with jax_enable_x64 off and on, and never wrap;
+  * a table whose size is not the lowering's raises before the launch;
   * with CPU-only JAX (a subprocess, JAX_PLATFORMS=cpu) the call raises a
     RuntimeError naming the CUDA requirement.
 """
@@ -27,10 +31,13 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import textwrap
+import warnings
 import unittest
+from unittest import mock
 from pathlib import Path
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
@@ -45,9 +52,10 @@ try:
     import jax.numpy as jnp
     import numpy as np
 
+    HAVE_JAX = True
     HAVE_GPU = any(d.platform == "gpu" for d in jax.devices())
 except Exception:  # noqa: BLE001 - no JAX or no GPU: skip
-    HAVE_GPU = False
+    HAVE_JAX = HAVE_GPU = False
 
 ORACLE = REPO_ROOT / "examples" / "declarative_phase_distance_demo" / "resident_reference.pl"
 EXPORT = REPO_ROOT / "scripts" / "ptx_predicate_export.pl"
@@ -86,6 +94,100 @@ def torch_cuda():
         return torch if torch.cuda.is_available() else None
     except Exception:  # noqa: BLE001
         return None
+
+
+@unittest.skipUnless(HAVE_JAX, "needs JAX")
+class BoundaryTest(unittest.TestCase):
+    """The checks before a launch. No GPU, compiler or cuda.h: the FFI
+    library is replaced, and any launch fails the test."""
+
+    PARENTS = [i // 2 for i in range(1, 8)]   # 7 nodes
+
+    def setUp(self):
+        from wam_circuit_py import ptx_tree_distance_jax as mod
+
+        self.mod = mod
+        lib = mock.Mock()
+        lib.ptx_ffi_register.return_value = 0
+        self.launch = mock.Mock(side_effect=AssertionError("launched"))
+        for target, name, new in ((mod, "_library", lambda: lib),
+                                  (mod, "_require_gpu", lambda: None),
+                                  (jax.ffi, "ffi_call", self.launch)):
+            patch = mock.patch.object(target, name, new)
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def op(self, lowering="builder", parents=None, **kw):
+        if lowering == "ancestry" and shutil.which("swipl") is None:
+            self.skipTest("the ancestry lowering needs swipl")
+        return self.mod.TreeDistanceJax(parents or self.PARENTS, max_depth=4, lowering=lowering, **kw)
+
+    def test_wide_host_ids_raise(self):
+        op = self.op()
+        for x64 in (False, True):
+            with jax.experimental.enable_x64(x64):
+                for big in (2**31, 2**32 + 1, 2**40, -2**31 - 1, -2**32 + 1):
+                    for ids in ([[1, big]], np.array([[big, 2]], dtype=np.int64)):
+                        for call in (op, op.put_ids, lambda i: op.apply(op._host_tables, i)):
+                            with self.subTest(x64=x64, big=big, kind=type(ids).__name__):
+                                with self.assertRaisesRegex(ValueError, "does not fit int32"):
+                                    call(ids)
+        for ids in ([[1, 2**70]], [[2**63, -1]], np.array([[2**64 - 1, 1]], dtype=np.uint64)):
+            with self.assertRaisesRegex(ValueError, "does not fit int32"):
+                op(ids)
+        self.launch.assert_not_called()
+
+    def test_x64_off_would_wrap_without_the_check(self):
+        # What the check guards against: 2^32 + 1 is node 1 after JAX narrows it.
+        with jax.experimental.enable_x64(False), warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            self.assertEqual(int(jnp.asarray(np.array([2**32 + 1], dtype=np.int64))[0]), 1)
+
+    def test_declared_range(self):
+        op = self.op()
+        self.assertEqual(op.id_range, (1, 7))
+        for bad in (0, -1, 8):
+            with self.assertRaisesRegex(ValueError, r"outside the declared range \[1, 7\]"):
+                op.put_ids([[1, bad]])
+        wide = self.op(id_range=(-5, 1000))     # unknown IDs allowed through, as bad rows
+        np.testing.assert_array_equal(wide.put_ids([[-5, 1000]]), [[-5, 1000]])
+        for bad_range in ((1, 2**31), (-2**31 - 1, 7), (5, 4)):
+            with self.assertRaises(ValueError):
+                self.op(id_range=bad_range)
+
+    def test_host_dtype_and_shape(self):
+        op = self.op()
+        for ids in ([[1.0, 2]], [[True, 2]], [["1", 2]], np.ones((2, 2)), np.ones((2, 2), dtype=bool),
+                    np.array([[1, 2]], dtype=object)):
+            with self.assertRaises(TypeError):
+                op(ids)
+        for ids in ([[1, 2, 3]], [[1, 2], [3]], np.ones(2, dtype=int), np.ones((2, 3), dtype=int)):
+            with self.assertRaises(ValueError):
+                op(ids)
+        for ids in ([[1, 7]], [(np.int64(1), 7)], np.array([[1, 7]], dtype=np.uint8)):
+            got = op.put_ids(ids)
+            self.assertEqual((got.dtype, got.tolist()), (jnp.int32, [[1, 7]]))
+        for ids in ([], np.zeros((0, 2), dtype=np.int64)):
+            self.assertEqual(op.put_ids(ids).shape, (0, 2))
+        self.launch.assert_not_called()
+
+    def test_wrong_table_raises_before_launch(self):
+        for lw in LOWERINGS:
+            with self.subTest(lowering=lw):
+                op = self.op(lw)
+                good = op._host_tables
+                self.assertEqual(good.shape, (sum(size for _, size in op.table_layout),))
+                other = self.op(lw, parents=[i // 2 for i in range(1, 16)])._host_tables
+                x = jnp.ones((1, 2), dtype=jnp.float32)
+                for bad in (good[:-1], np.append(good, 0), good[None, :], good[:0], other):
+                    for call in (lambda t: op.apply(t, [[1, 2]]), lambda t: op.forward_rows(t, x),
+                                 lambda t: jax.jit(op.apply)(t, op.put_ids([[1, 2]]))):
+                        with self.assertRaisesRegex(ValueError, f"does not match the '{lw}' lowering"):
+                            call(bad)
+                self.launch.assert_not_called()
+                with self.assertRaisesRegex(AssertionError, "launched"):   # the right one gets there
+                    op.apply(good, [[1, 2]])
+                self.launch.reset_mock()
 
 
 @unittest.skipUnless(HAVE_GPU, "needs JAX with a CUDA GPU")
@@ -168,6 +270,22 @@ class TreeDistanceJaxTest(unittest.TestCase):
             return jnp.where(bad == 0, dist, 0).sum()
         want = int(np.where(eager[1] == 0, eager[0], 0).sum())
         self.assertEqual(int(total(op.tables, ids)), want)
+
+    def test_host_ids_match_device_ids(self):
+        known = [p for p in self.pairs if 1 <= min(p) and max(p) <= 255]
+        for lw, op in self.ops.items():
+            want = self.run_op(op, known)
+            for x64 in (False, True):
+                with jax.experimental.enable_x64(x64):
+                    for got in (op(known), op(np.array(known)),
+                                jax.jit(op.apply)(op.tables, op.put_ids(known))):
+                        for w, g in zip(want, jax.device_get(got)):
+                            np.testing.assert_array_equal(g, w, err_msg=f"{lw} x64={x64}")
+
+    def test_wrong_table_raises(self):
+        for op in self.ops.values():
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                op.apply(op.tables[:-1], [[1, 2]])
 
     def test_gradient_stop(self):
         op = self.ops["builder"]
