@@ -172,7 +172,7 @@ The script prints `PTX_TREE_DISTANCE_GPU PASS n/n` on success.
 ## From JAX: the same kernel through XLA FFI
 
 `src/unifyweaver/targets/wam_circuit_py/ptx_tree_distance_jax.py` runs the
-same PTX row kernel as a JAX op. Both lowerings are built by the same
+same PTX row kernels as a JAX op. Every lowering is built by the same
 `build_kernel_source` as the PyTorch op. The launch is an XLA FFI custom
 call: `ptx_ffi/ptx_row_kernel_ffi.cc` loads the PTX with the CUDA driver API
 in the stream's context and launches it on the stream XLA gives the call.
@@ -196,7 +196,7 @@ It is cached under `~/.cache/unifyweaver/ptx_ffi`. Nothing else needs
 installing beyond JAX with CUDA.
 
 `tests/test_ptx_tree_distance_jax.py` (skipped without a JAX GPU) checks
-both lowerings:
+every lowering (builder, ancestry, bsearch):
 - **SWI:** every answer equals SWI's on the declared tree (every ordered
   pair, unknown IDs included) and on 4,475 rows of a 255-node tree.
 - **PyTorch op:** the same rows give identical results, when torch with
@@ -209,7 +209,7 @@ both lowerings:
 - **CPU-only JAX** gives a clear error.
 
 **Timing against the JAX integer path (#4469) on the same GPU.**
-`benchmarks/ptx_tree_distance/jax_ffi_timing.py` times the two FFI
+`benchmarks/ptx_tree_distance/jax_ffi_timing.py` times the three FFI
 lowerings and #4469's jitted `integer_batch`, three ways:
 - **End to end:** IDs from the host, results back.
 - **Resident:** IDs already on the GPU, one jitted call.
@@ -220,26 +220,69 @@ lowerings and #4469's jitted `integer_batch`, three ways:
 The full results are in `jax_ffi_timing.json`. At 1,048,576 pairs, device
 time in ms (GTX 1660 SUPER, JAX 0.6.2, `max_depth` 64):
 
-| tree | nodes | FFI builder | FFI ancestry | JAX integer (#4469) |
-|---|---|---|---|---|
-| binary | 255 | 3.01 | 1.28 | 1.76 |
-| random | 255 | 3.11 | 2.05 | 1.58 |
-| binary | 16,383 | 25.8 | 2.03 | 2.55 |
-| random | 16,383 | 26.9 | 16.3 | 2.59 |
+| tree | nodes | FFI builder | FFI ancestry | FFI bsearch | JAX integer (#4469) |
+|---|---|---|---|---|---|
+| binary | 255 | 3.33 | 1.28 | **0.36** | 1.59 |
+| random | 255 | 3.16 | 2.04 | **0.37** | 1.57 |
+| binary | 16,383 | 24.2 | 1.87 | **0.70** | 2.49 |
+| random | 16,383 | 24.5 | 16.2 | 2.58 | **2.47** |
 
 Up to 1,024 pairs, every version is about 0.07–0.13 ms on the device and
-0.6–0.8 ms end to end, so launch and copies dominate.
+0.6–0.8 ms end to end, so launch and copies dominate. One machine, one run,
+neither side tuned.
 
-- **Faster here:** the ancestry lowering beats the integer path on the two
-  binary trees (shallow rows).
-- **Slower here:** on the random trees the integer path is faster. At
-  16,383 nodes it is 6× faster than the ancestry lowering and 10× faster
-  than the builder.
+### Why the circuit kernels lost to JAX, and the `bsearch` lowering
 
-This changes the reading of `CPU_VS_GPU.md`, whose JAX numbers ran on the
-CPU, or on the GPU with copies included. On the GPU, without copies, plain
-jitted JAX is as fast as the PTX kernel or faster, except on shallow trees
-with the ancestry lowering. One machine, one run, neither side tuned.
+Both sides run PTX on the GPU: XLA compiles #4469's `integer_batch` to
+PTX too. So the gap comes from the method, not the language.
+
+- **What JAX computes.** It gathers both nodes' whole root-first path rows
+  and takes `max(where(row_a == row_b, row_a, 0))`, the deepest shared
+  ancestor. That is 65 columns per row at `max_depth` 64. XLA emits this as
+  a row reduction (256 threads per block, warp shuffles). A warp's lanes
+  read neighbouring columns of a row together, so the loads are coalesced.
+  Its time hardly depends on depth: about 2.5 ms at 16,383 nodes on both
+  the shallow and the deep tree.
+- **Where the circuit kernels lose: memory access.** One thread handles one
+  pair and reads every column of both rows as separate scalar 4-byte loads:
+  134 `ld.global.f32` per pair in the builder's PTX. Each load comes with a
+  float-to-int conversion and a bounds check. Within a warp, the 32 threads
+  read 32 unrelated rows, so every load instruction touches 32 cache lines.
+  At 16,383 nodes the table is about 4.3 MB, larger than the card's 1.5 MB
+  L2 cache, and the builder takes about 24 ms on both 16,383-node trees. At
+  255 nodes the table fits in cache, and the builder takes about 3 ms.
+  - **Not divergence:** the kernels are straight-line code.
+  - **Not walk length:** every pair reads all 65 columns, whatever its
+    depth.
+  - The ancestry lowering pads rows only to the tree's real depth (14
+    columns on the binary trees), so it is fast there. It reads all 65 on
+    the deep random tree.
+- **`bsearch`: a better method, not just better loads.** Two root-first
+  rows agree at depth `k` exactly when the nodes share their depth-`k`
+  ancestor, and then they agree at every depth above it. So the LCA depth
+  is the largest `k <= min(depth a, depth b)` where the rows agree, and a
+  binary search finds it in about `log2(depth)` probe pairs. That is about
+  7 pairs of loads at depth 64, instead of 130 loads, with rows padded only
+  to the real depth. `ptx_tree_distance_bsearch.py` writes this kernel
+  directly in PTX. It keeps the row-kernel interface, so the PyTorch op and
+  the JAX op both run it (`lowering="bsearch"`, opt-in; builder and
+  ancestry are unchanged).
+- **Results.** It is 3.5–4.4× faster than the JAX integer path on three of
+  the four trees. On the deep random 16,383-node tree it ties (2.58 vs
+  2.47 ms). There, each probe is a scattered load into a table larger than
+  L2, so the kernel waits on memory latency, while JAX's coalesced row reads
+  use full bandwidth.
+
+`bsearch` has no CPU simulator, because it is not built from a circuit. On a
+CPU tensor the PyTorch op refuses it. `tests/test_ptx_tree_distance.py`
+checks its tables and search in Python against full path rows, and that its
+PTX assembles. The GPU tests check it against SWI, against the other
+lowerings and against the PyTorch op.
+
+**Defaults.** For JAX jobs, plain jitted JAX (#4469) stays the default. It
+needs no compiled handler, and it is close to the best kernel everywhere.
+The PTX ops, and `bsearch` among them, are opt-in. Device time here
+approximates kernel time; it is not a profiler measurement.
 
 ## Not in this slice
 

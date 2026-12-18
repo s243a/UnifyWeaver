@@ -8,8 +8,8 @@ on CUDA:
 
     python3 benchmarks/ptx_tree_distance/jax_ffi_timing.py --json jax_ffi_timing.json
 
-Versions: ``ffi_builder`` and ``ffi_ancestry`` (TreeDistanceJax, the two
-lowerings) and ``jax_int`` (``resident_jax.integer_batch``, jitted). Trees
+Versions: ``ffi_builder``, ``ffi_ancestry`` and ``ffi_bsearch``
+(TreeDistanceJax, the three lowerings) and ``jax_int`` (``resident_jax.integer_batch``, jitted). Trees
 and pairs are compare_versions.py's (binary and random, uniform random IDs
 with a few unknown ones). Three times per version and batch, labelled
 separately:
@@ -120,7 +120,7 @@ def main() -> int:
             paths = jax.device_put(np.asarray(tree["paths"], np.int32).reshape(n, -1))
             depths = jax.device_put(np.asarray(tree["depth"], np.int32))
             versions = {}
-            for lw in ("builder", "ancestry"):
+            for lw in ("builder", "ancestry", "bsearch"):
                 op = TreeDistanceJax(parents, max_depth=a.max_depth, lowering=lw)
                 tables = op.tables
                 versions[f"ffi_{lw}"] = (lambda ids, op=op, t=tables: op.apply(t, ids)[:2])

@@ -8,7 +8,7 @@ op runs when torch with CUDA is importable in the same process.
 
     python3 tests/test_ptx_tree_distance_jax.py
 
-Checks, for both lowerings (builder, ancestry):
+Checks, for every lowering (builder, ancestry, bsearch):
   * every answer equals SWI's on the declared example tree (every ordered
     pair, unknown IDs included) and on 4,475 rows of a 255-node tree
     (including IDs beyond 2^24);
@@ -52,7 +52,7 @@ except Exception:  # noqa: BLE001 - no JAX or no GPU: skip
 ORACLE = REPO_ROOT / "examples" / "declarative_phase_distance_demo" / "resident_reference.pl"
 EXPORT = REPO_ROOT / "scripts" / "ptx_predicate_export.pl"
 DECL = REPO_ROOT / "examples" / "ptx_tree_distance" / "tree_distance_decl.pl"
-LOWERINGS = ("builder", "ancestry")
+LOWERINGS = ("builder", "ancestry", "bsearch")
 
 
 def swi_reference(parents, pairs):
@@ -148,7 +148,11 @@ class TreeDistanceJaxTest(unittest.TestCase):
             self.assertEqual(list(bad), [0, 0], lw)
 
     def test_under_jit(self):
-        op = self.ops["builder"]
+        for lw, op in self.ops.items():
+            with self.subTest(lowering=lw):
+                self._under_jit(op)
+
+    def _under_jit(self, op):
         ids = jax.device_put(jnp.asarray(self.pairs, dtype=jnp.int64))
         eager = jax.device_get(op(ids))
         f = jax.jit(op.apply)
