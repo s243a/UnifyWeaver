@@ -70,6 +70,9 @@
 :- dynamic user:estale_fresh/0.
 :- dynamic user:estale_same/0.
 :- dynamic user:estale_other/0.
+:- dynamic user:earg_oor/0.
+:- dynamic user:earg_zero/0.
+:- dynamic user:earg_compound/0.
 
 % Y is born as a set_variable write-hole inside f(Y). fact_a/1 reads
 % that argument with get_constant. The read must treat the hole as an
@@ -103,6 +106,13 @@ user:estale_fresh :-
     T = f(b), arg(1, T, A), A == b.
 user:estale_same :- T = f(b), A = b, arg(1, T, A).
 user:estale_other :- T = f(b), A = c, arg(1, T, A).
+% Fixed index past the functor arity fails. arg(0, ...) is also a
+% fixed index; SWI fails it (a negative index raises).
+user:earg_oor :- T = f(a), arg(2, T, _).
+user:earg_zero :- T = f(a), arg(0, T, _).
+% Dest is a compound, not a fresh variable. Unifying g(X) with the
+% selected argument g(a) binds X.
+user:earg_compound :- T = f(g(a)), D = g(X), arg(1, T, D), X == a.
 
 user:eite(X, Y)       :- ( X > 0 -> Y = pos ; Y = nonpos ).
 user:eneg(X)          :- \+ X > 0.
@@ -358,35 +368,21 @@ test(arg_share_and_stale_result) :-
     assertion(call(user:estale_fresh)),
     assertion(call(user:estale_same)),
     assertion(\+ call(user:estale_other)),
-    Dir = 'output/test_wam_elixir_arg',
-    ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ),
+    assertion(\+ call(user:earg_oor)),
+    assertion(\+ call(user:earg_zero)),
+    assertion(call(user:earg_compound)),
     Preds = [earg_share/0, estale_id/1, estale_q/1, estale_fresh/0,
-             estale_same/0, estale_other/0],
-    findall(N/A-W,
-            ( member(N/A, Preds),
-              wam_target:compile_predicate_to_wam(N/A, [], W) ),
-            Pairs),
-    write_wam_elixir_project(Pairs,
-        [module_name('wam_elixir_ite'), emit_mode(lowered),
-         source_module(user)], Dir),
-    classic_driver_path(DriverSrc),
-    atomic_list_concat([Dir, '/run_classic.exs'], DriverDst),
-    copy_file(DriverSrc, DriverDst),
+             estale_same/0, estale_other/0, earg_oor/0, earg_zero/0,
+             earg_compound/0],
     Cases = [ "true"-(earg_share/0),
               "true"-(estale_fresh/0),
               "true"-(estale_same/0),
-              "false"-(estale_other/0) ],
-    forall(member(Want-(Pred/Arity), Cases),
-           ( format(atom(PredKey), '~w/~w', [Pred, Arity]),
-             run_elixir_ite_bounded(Dir, PredKey, Got, Status),
-             ( Status == exit(0), Got == Want
-             -> true
-             ; format(user_error,
-                  "~n[elixir arg] ~w: status ~w got ~w want ~w~n",
-                  [PredKey, Status, Got, Want]),
-               throw(elixir_arg_mismatch(PredKey, Want, Got, Status))
-             ) )),
-    ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ).
+              "false"-(estale_other/0),
+              "false"-(earg_oor/0),
+              "false"-(earg_zero/0),
+              "true"-(earg_compound/0) ],
+    run_arg_mode_cases(lowered, Preds, Cases),
+    run_arg_mode_cases(interpreter, Preds, Cases).
 
 :- end_tests(wam_elixir_lowered_ite).
 
@@ -396,6 +392,93 @@ test(arg_share_and_stale_result) :-
      assertz(ite_driver_path_fact(P))
    ; true ).
 classic_driver_path(P) :- ite_driver_path_fact(P).
+
+%% run_arg_mode_cases(+Mode, +Preds, +Cases)
+%  Lowered mode uses the classic driver (WamElixirIte.*). Interpreter
+%  mode emits one WamPred module per predicate and does not write
+%  wam_dispatcher.ex, so cross-predicate call/execute labels only
+%  resolve when the callee WAM is in the same code image. Link the
+%  other predicates behind the entry, then call WamPred directly.
+run_arg_mode_cases(Mode, Preds, Cases) :-
+    format(atom(Dir), 'output/test_wam_elixir_arg_~w', [Mode]),
+    ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ),
+    findall(N/A-W,
+            ( member(N/A, Preds),
+              wam_target:compile_predicate_to_wam(N/A, [], W) ),
+            Pairs),
+    arg_pairs_for_mode(Mode, Pairs, EmitPairs),
+    write_wam_elixir_project(EmitPairs,
+        [module_name('wam_elixir_ite'), emit_mode(Mode),
+         source_module(user)], Dir),
+    arg_install_driver(Mode, Dir),
+    forall(member(Want-(Pred/Arity), Cases),
+           ( format(atom(PredKey), '~w/~w', [Pred, Arity]),
+             run_arg_case(Mode, Dir, PredKey, Got, Status, Err),
+             ( Status == exit(0), Got == Want
+             -> true
+             ; format(user_error,
+                  "~n[elixir arg ~w] ~w: status ~w got ~w want ~w~n~w~n",
+                  [Mode, PredKey, Status, Got, Want, Err]),
+               throw(elixir_arg_mismatch(Mode, PredKey, Want, Got, Status))
+             ) )),
+    ( exists_directory(Dir) -> delete_directory_and_contents(Dir) ; true ).
+
+arg_pairs_for_mode(lowered, Pairs, Pairs) :- !.
+arg_pairs_for_mode(interpreter, Pairs, Linked) :-
+    findall(N/A-W,
+            ( member(N/A-Entry, Pairs),
+              arg_link_wam(N/A, Entry, Pairs, W) ),
+            Linked).
+
+arg_link_wam(Entry, EntryWam, Pairs, Linked) :-
+    findall(Other,
+            ( member(P-Other, Pairs), P \== Entry ),
+            Rest),
+    atomic_list_concat([EntryWam|Rest], '\n', Linked).
+
+arg_install_driver(lowered, Dir) :-
+    classic_driver_path(DriverSrc),
+    atomic_list_concat([Dir, '/run_classic.exs'], DriverDst),
+    copy_file(DriverSrc, DriverDst).
+arg_install_driver(interpreter, Dir) :-
+    atomic_list_concat([Dir, '/run_interp.exs'], Path),
+    setup_call_cleanup(open(Path, write, S),
+        write(S,
+'Code.require_file("lib/wam_runtime.ex", __DIR__)
+lib_dir = Path.join(__DIR__, "lib")
+{:ok, files} = File.ls(lib_dir)
+files
+|> Enum.filter(&String.ends_with?(&1, ".ex"))
+|> Enum.reject(&(&1 == "wam_runtime.ex"))
+|> Enum.each(&Code.require_file(Path.join("lib", &1), __DIR__))
+
+[pred_key] = System.argv()
+[pred_name, _] = String.split(pred_key, "/")
+pred_module = Module.concat(WamPred, Macro.camelize(pred_name))
+case apply(pred_module, :run, [[]]) do
+  {:ok, _} -> IO.puts("true")
+  :fail -> IO.puts("false")
+end
+'),
+        close(S)).
+
+run_arg_case(lowered, Dir, PredKey, Got, Status, "") :-
+    !,
+    run_elixir_ite_bounded(Dir, PredKey, Got, Status).
+run_arg_case(interpreter, Dir, PredKey, Got, Status, Err) :-
+    absolute_file_name(Dir, AbsDir),
+    atom_string(PredKey, PredStr),
+    process_create(path(timeout),
+                   ['--signal=KILL', '20', 'elixir', 'run_interp.exs', PredStr],
+                   [cwd(AbsDir), stdout(pipe(Out)), stderr(pipe(ErrS)),
+                    process(Pid)]),
+    read_string(Out, _, OutStr0), close(Out),
+    read_string(ErrS, _, ErrStr), close(ErrS),
+    process_wait(Pid, Status),
+    split_string(OutStr0, "\n", " \t\r", Lines0),
+    exclude(==(""), Lines0, Lines),
+    ( last(Lines, Last) -> Got = Last ; Got = "" ),
+    ( Status == exit(0) -> Err = "" ; Err = ErrStr ).
 
 %% run_elixir_ite(+ProjectDir, +PredKey, +Args, -Output)
 %  Invoke the driver; Output is the last non-empty stdout line ("true" /

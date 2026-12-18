@@ -258,11 +258,20 @@ wam_elixir_case(put_value,
 wam_elixir_case(put_structure,
 '      {:put_structure, fn_name, arity, ai} ->
         addr = state.heap_len
+        new_ref = {:ref, addr}
         new_heap = Map.put(state.heap, addr, {:str, fn_name})
+        # Fill a set_variable write-hole only. A plain unbound heap
+        # ref left by put_value must not be bound to this term.
+        state = case get_reg_raw(state, ai) do
+          {:write_hole, link_addr} ->
+            state
+            |> trail_binding({:heap_ref, link_addr})
+            |> Map.put(:heap, Map.put(new_heap, link_addr, new_ref))
+          _ -> %{state | heap: new_heap}
+        end
         state
         |> trail_binding(ai)
-        |> Map.put(:regs, Map.put(state.regs, ai, {:ref, addr}))
-        |> Map.put(:heap, new_heap)
+        |> put_reg(ai, new_ref)
         |> Map.put(:heap_len, addr + 1)
         |> Map.put(:stack, [{:write_ctx, arity} | state.stack])
         |> Map.put(:pc, state.pc + 1)').
@@ -270,11 +279,18 @@ wam_elixir_case(put_structure,
 wam_elixir_case(put_list,
 '      {:put_list, ai} ->
         addr = state.heap_len
+        new_ref = {:ref, addr}
         new_heap = Map.put(state.heap, addr, {:str, "./2"})
+        state = case get_reg_raw(state, ai) do
+          {:write_hole, link_addr} ->
+            state
+            |> trail_binding({:heap_ref, link_addr})
+            |> Map.put(:heap, Map.put(new_heap, link_addr, new_ref))
+          _ -> %{state | heap: new_heap}
+        end
         state
         |> trail_binding(ai)
-        |> Map.put(:regs, Map.put(state.regs, ai, {:ref, addr}))
-        |> Map.put(:heap, new_heap)
+        |> put_reg(ai, new_ref)
         |> Map.put(:heap_len, addr + 1)
         |> Map.put(:stack, [{:write_ctx, 2} | state.stack])
         |> Map.put(:pc, state.pc + 1)').
@@ -284,22 +300,27 @@ wam_elixir_case(set_variable,
         addr = state.heap_len
         fresh = {:unbound, {:heap_ref, addr}}
         new_heap = Map.put(state.heap, addr, fresh)
+        # Tag the register, not the heap cell. put_structure / put_list
+        # fill {:write_hole, _}; get_reg follows it.
         state
-        |> put_reg(xn, fresh)
+        |> put_reg(xn, {:write_hole, addr})
         |> Map.put(:heap, new_heap)
         |> Map.put(:heap_len, addr + 1)
+        |> Map.put(:stack, consume_put_write_ctx(state.stack))
         |> Map.put(:pc, state.pc + 1)').
 
 wam_elixir_case(set_value,
 '      {:set_value, xn} ->
         val = get_reg(state, xn)
         addr = state.heap_len
-        %{state | heap: Map.put(state.heap, addr, val), heap_len: addr + 1, pc: state.pc + 1}').
+        %{state | heap: Map.put(state.heap, addr, val), heap_len: addr + 1,
+                  stack: consume_put_write_ctx(state.stack), pc: state.pc + 1}').
 
 wam_elixir_case(set_constant,
 '      {:set_constant, c} ->
         addr = state.heap_len
-        %{state | heap: Map.put(state.heap, addr, c), heap_len: addr + 1, pc: state.pc + 1}').
+        %{state | heap: Map.put(state.heap, addr, c), heap_len: addr + 1,
+                  stack: consume_put_write_ctx(state.stack), pc: state.pc + 1}').
 
 % --- Unification Instructions ---
 
@@ -1042,6 +1063,19 @@ compile_utility_helpers_to_elixir(Code) :-
       _ -> :fail
     end
   end
+
+  # put_structure / put_list push {:write_ctx, arity}. The compiler fills
+  # those argument slots with set_variable / set_value / set_constant, which
+  # already write the next heap cell. Retire the context here. Leaving it
+  # on the stack makes deallocate treat the tuple as an environment frame
+  # (KeyError on :cp) after any body that builds a compound.
+  defp consume_put_write_ctx([{:write_ctx, n} | rest]) when is_integer(n) and n > 1 do
+    [{:write_ctx, n - 1} | rest]
+  end
+  defp consume_put_write_ctx([{:write_ctx, n} | rest]) when is_integer(n) and n <= 1 do
+    rest
+  end
+  defp consume_put_write_ctx(stack), do: stack
 
   defp step_switch_on_constant(state, entries) do
     val = get_reg(state, 1)
