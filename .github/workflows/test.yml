@@ -44,6 +44,10 @@ jobs:
         run: |
           swipl -g "asserta(user:file_search_path(library, 'src/unifyweaver/core')), use_module('src/unifyweaver/core/recursive_compiler'), test_recursive_compiler, halt."
 
+      - name: Run Rattle target tests (Stage 0)
+        run: |
+          swipl -g run_tests -t halt tests/test_rattle_target.pl
+
       - name: Run ClojureScript target tests (codegen)
         run: |
           swipl -q -g "consult('tests/core/test_clojurescript_target'), (test_clojurescript_target -> halt(0) ; halt(1))" -t "halt(1)"

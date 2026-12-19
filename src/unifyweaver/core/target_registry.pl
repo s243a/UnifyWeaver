@@ -228,6 +228,9 @@ register_builtin_targets :-
     % Functional family
     register_target(haskell, functional, [compiled, types, lazy, pattern_matching]),
 
+    % Rattle (Rust dialect; research preview, see docs/RATTLE_TARGET.md)
+    register_target(rattle, native, [compiled, types, rust_dialect]),
+
     % BEAM family
     register_target(elixir, beam, [compiled, streaming, functional, actors, pattern_matching]),
 
@@ -285,6 +288,7 @@ target_module(annotated_js, annotated_js_target).
 target_module(vanilla_js, vanilla_js_target).
 target_module(wam_javascript, wam_javascript_target).
 target_module(haskell, haskell_target).
+target_module(rattle, rattle_target).
 target_module(elixir, elixir_target).
 target_module(wam_fsharp, wam_fsharp_target).
 target_module(llvm, llvm_target).
