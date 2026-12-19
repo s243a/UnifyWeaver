@@ -49,6 +49,12 @@ test_allowlist_trait_methods :-
     (   allowlist_problems("v.fold(0, f);", U), U == ["fold"]
     ->  pass(T) ;   fail_test(T, 'fold not flagged') ).
 
+test_unsupported_refused :-
+    T = 'Rattle: unsupported predicate refused',
+    (   catch(rattle_target:compile_predicate(foo/2, [], _), error(domain_error(rattle_supported_predicate, foo/2), _), Caught = true),
+        Caught == true
+    ->  pass(T) ;   fail_test(T, 'foo/2 was not refused') ).
+
 % Checks 3-4: rustc, skipped with a message when missing
 test_rustc :-
     T = 'Rattle: rustc type-check',
@@ -68,5 +74,5 @@ process_which(Exe) :- catch(absolute_file_name(path(Exe), _, [access(execute)]),
 
 run_tests :-
     nb_setval(rattle_failed, false),
-    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_rustc,
+    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_unsupported_refused, test_rustc,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).
