@@ -521,37 +521,56 @@ real-world context, but a story may have a penguin that flies.
 The override is learned at the level of the context, not the rule. Each
 context c has its own rule tables, a microtheory in Cyc's sense, and runs
 the staged rule above on them, giving (for^c, against^c). The classifier
-gives context weights π = softmax(logits / τ), and the readout is
+gives context weights π = softmax(logits / τ). Each context keeps its own
+two channels and its weight; they are not merged into one answer.
 
-  for = Σ_c π_c · for^c,  against = Σ_c π_c · against^c.
+This is close to a mixture of experts, but at a lower level: the gate acts
+on individual rule rows rather than on whole networks, so it works like a
+switched activation. The default gate (1 − P) · premise is already one
+`reglu`, and the context weight is one more factor on such gates.
 
 - **Within a context nothing changes.** Hard rules stay hard, the presence
   bit P stays Boolean, and no learned score reopens a hard decision. In a
-  story context the real-world rule is simply absent, so the flying
-  penguin needs no override.
-- **Temperature sets how often a context overrides.** At low τ, π is
-  nearly one-hot and one context's rules decide. At higher τ the
-  real-world answer is overridden in proportion to the weight on the
-  story or lie context. This is the training dial for the classifier.
-- **Inference picks a context explicitly**, as with the learned veto: the
-  top context when its margin clears a threshold. Below the threshold,
-  report the answer per context instead of a blend. Blending (1, 0) and
-  (0, 1) half and half gives (½, ½), which reads as a soft conflict but
-  only means the context is uncertain.
-- **Claims go into the speaker's context.** For "X says P", P goes into X's
-  belief context; the real-world context gets only "X said P". A lie is
-  then a real-world `against` on P alongside X's `for`.
-- **Contexts can inherit.** A story usually keeps ordinary physics except
-  where it says otherwise, so a context's table is its parent's with
-  overrides. That is specificity again, a `select` between the child's
-  and the parent's entry.
+  story context the real-world rule does not apply, so the flying penguin
+  needs no override.
+- **Mix for training, pick for inference.** The weighted sum
+  Σ_c π_c · (for^c, against^c) is a differentiable readout for the
+  training loss only; it is never fed back into the logic as evidence. A
+  blend of (½, ½) could be an even split between a true and a false
+  context, or between a context with a hard contradiction and one with no
+  evidence, and the logic can't tell those apart. At inference, pick the
+  top context when its margin clears a threshold; otherwise report the
+  answer per context. The margin is set separately and calibrated on
+  held-out context labels. Temperature changes how concentrated the
+  weights are, not which context wins at fixed logits.
+- **The classifier suggests scope, not truth.** It says which context a
+  statement belongs to; it does not decide whether a claim is true.
+- **Saying isn't believing.** "X says P" is recorded as `said(X, P)` with
+  its provenance, and P goes into a reported-claim context attributed to
+  X, not into X's belief context unless there is evidence of belief. A
+  false report can be an honest mistake, as with a sincerely mistaken
+  witness. Calling it a lie needs separate evidence that X believed
+  otherwise or meant to mislead.
+- **Resolve inheritance before the hard layer.** A story usually keeps
+  ordinary physics except where it says otherwise, so a context's table is
+  its parent's with overrides, a `select` by specificity. The override
+  must be declared, putting the parent rule out of scope, before the hard
+  layer runs. Adding the child fact after inheriting the hard rule would
+  give *both*, not a clean fictional exception. *Both* stays reserved for
+  hard evidence that really conflicts within one effective context.
 - **Hard-ish rules still have a place** inside a context, for real-world
   rules with rare exceptions; the learned veto L above is unchanged.
 - **Circuit form.** In exact mode the context is an integer id, and the
   rule tables are stacked so that member i of context c is read with
-  `index_read(T, c·N + i)`. Mixing over π belongs to the relaxed mode.
-  PyroLogi already has contexts and microtheories, so its examples can
-  serve as fixtures.
+  `index_read(T, c·N + i)`. Every context is computed during training; at
+  inference only the picked one is needed, which is top-1 routing at the
+  level of rules. PyroLogi already has contexts and microtheories, so its
+  examples can serve as fixtures.
+
+The two examples to keep side by side are the flying penguin (a story
+context, picked by the classifier) and a sincerely mistaken witness (a
+reported claim that is false but not a lie). They show that picking a
+context and judging a claim are different operations.
 
 **Bounded vs unbounded domains.** Domains can be classified as bounded or
 unbounded and as discrete or fuzzy. In circuit terms:
@@ -850,8 +869,9 @@ quantifiers.
   extra argument, or as separate tables? Proposed in A7 (contexts gate
   which hard rules apply): stacked tables indexed by an integer context
   id, which is the extra argument and the separate tables at once, with
-  a learned classifier choosing the context. Open: how many contexts, how
-  inheritance is declared, and the margin for reporting per context.
+  a learned classifier suggesting the context. Open: how many contexts,
+  how overrides are declared, and how the inference margin is
+  calibrated.
 
 ## A13. Numeric backends
 
