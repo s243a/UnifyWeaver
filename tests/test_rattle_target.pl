@@ -68,6 +68,20 @@ test_allowlist_trait_methods :-
     (   allowlist_problems("v.fold(0, f);", U), U == ["fold"]
     ->  pass(T) ;   fail_test(T, 'fold not flagged') ).
 
+test_macro_allowlist_pass :-
+    T = 'Rattle: println! and vec! pass the macro allowlist',
+    (   lint_rattle_source("println!(\"ok\"); let _v = vec![1, 2];", []),
+        lint_rattle_source("println![\"ok\"]; vec!{1, 2};", [])
+    ->  pass(T) ;   fail_test(T, 'println! or vec! flagged') ).
+
+test_macro_allowlist_flag :-
+    T = 'Rattle: json!, lazy_static!, and eager_args! are flagged',
+    (   lint_rattle_source("json!({\"a\": 1});", P1), memberchk(unknown_macro("json"), P1),
+        lint_rattle_source("lazy_static! { static ref X: i32 = 1; }", P2),
+        memberchk(unknown_macro("lazy_static"), P2),
+        lint_rattle_source("eager_args!(\"x\");", P3), memberchk(helper_macro("eager_args"), P3)
+    ->  pass(T) ;   fail_test(T, 'unknown or helper macro not flagged') ).
+
 test_unsupported_refused :-
     T = 'Rattle: unsupported predicate refused',
     (   catch(rattle_target:compile_predicate(foo/2, [], _), error(domain_error(rattle_supported_predicate, foo/2), _), Caught = true),
@@ -388,7 +402,7 @@ process_which(Exe) :- catch(absolute_file_name(path(Exe), _, [access(execute)]),
 
 run_tests :-
     nb_setval(rattle_failed, false),
-    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
+    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_macro_allowlist_pass, test_macro_allowlist_flag, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
     test_maraca_sum_plain, test_maraca_sum_dialect, test_maraca_hello, test_maraca_component, test_maraca_refuses_broken,
     test_maraca_specs, test_maraca_refuses_broken_contract, test_maraca_refuses_broken_specs,
     test_contract_search, test_contract_search_pinned, test_contract_search_finds, test_contract_search_stronger, test_contract_search_refuses,
