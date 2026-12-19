@@ -10796,7 +10796,8 @@ rust_lowered_dispatch_fn(Classified, Options, Code) :-
     ),
     % Stage 2 region 1: wire the fused matching_deps/4 ⊕ dep_to_req/3 region in
     % front of the D55/F11 banks when the flag is on and the frozen shape is
-    % present. Its runtime half (WamState::region_matching_deps_dispatch) carries
+    % present. Its runtime half (cell_regions.rs; until R6a also
+    % WamState::region_matching_deps_dispatch) carries
     % the G-1..G-5 argument; here we only route the call to it. Any other bank's
     % matching_deps/4 arm is dropped so the region arm is the single match arm.
     (   \+ option(lowered_dispatch(false), Options),
@@ -10901,8 +10902,14 @@ rust_lowered_dispatch_fn(Classified, Options, Code) :-
     maplist(rust_lowered_dispatch_arm_cells, EligibleFinal, CellArms),
     atomic_list_concat(CellArms, '\n', CellArmsStr),
     append(AllPreArms, Arms0, Arms),
-    atomic_list_concat(Arms, '\n', ArmsStr),
-    length(Arms, NEligible),
+    % R6a: the `Value` regions are gone (the heap-cell machine runs the
+    % regions natively, cell_regions.rs). The region and genrec arms
+    % (`"name/N" => vm.region_<r>_dispatch(cont_pc),`) only name the region
+    % for `has_lowered` and `lowered_region` now; the `Value` machine's
+    % `lowered_call` offers the lowered functions alone, so on that machine
+    % a region predicate runs interpreted.
+    atomic_list_concat(Arms0, '\n', ArmsStr),
+    length(Arms0, NEligible),
     % R3: the same keys as a cheap membership test, so the heap-cell machine
     % bridges a by-name call to the lowered tier only when it is offered.
     findall(KA, ( member(A, Arms), rust_lowered_arm_key_true(A, KA) ), KeyArms),
@@ -10920,7 +10927,8 @@ rust_lowered_dispatch_fn(Classified, Options, Code) :-
 ///
 /// ~w predicate(s) offered here. Only classes whose first solution is their
 /// only solution are, and `WamState::lowered_dispatch` verifies that claim at
-/// runtime rather than trusting it.
+/// runtime rather than trusting it. The Stage-2 regions are not offered here:
+/// they run on the heap-cell machine only (`lowered_region`, R6a).
 #[allow(unused_variables)]
 pub fn lowered_call(vm: &mut WamState, pred: &str, cont_pc: usize) -> Option<bool> {
     match pred {
@@ -10929,9 +10937,9 @@ pub fn lowered_call(vm: &mut WamState, pred: &str, cont_pc: usize) -> Option<boo
     }
 }
 
-/// R3: does `lowered_call` offer `pred`? (The heap-cell machine copies a
-/// by-name call\'s arguments to its coprocessor for the lowered tier only
-/// then.)
+/// R3: does the lowered tier offer `pred` (a lowered function of
+/// `lowered_call`, or a Stage-2 region of `lowered_region`)? The heap-cell
+/// machine looks for a lowered function or a region only then.
 #[allow(unused_variables)]
 pub fn has_lowered(pred: &str) -> bool {
     match pred {
@@ -10964,7 +10972,10 @@ pub fn lowered_call_cells(cw: &mut crate::state::cell_wam::CellWam, pred: &str, 
 
 %% rust_lowered_arm_region(+Arm, -RegionArm)
 %  R5: `        "name/N" => vm.region_<r>_dispatch(cont_pc),` as
-%  `        "name/N" => <id>,` with the region's id in cell_regions.rs.
+%  `        "name/N" => <id>,` with the region's id in cell_regions.rs. (Since
+%  R6a the `vm.region_<r>_dispatch` arm text only names the region: the
+%  `WamState` methods of that name were removed, and the arm is never
+%  emitted into `lowered_call`.)
 rust_lowered_arm_region(Arm, RegionArm) :-
     rust_region_method_id(Method, Id),
     format(atom(Call), 'vm.~w(cont_pc)', [Method]),
@@ -10977,7 +10988,9 @@ rust_lowered_arm_region(Arm, RegionArm) :-
     format(atom(RegionArm), '~w => ~w,', [Prefix, Id]).
 
 %% rust_region_method_id(?Method, ?Id)
-%  The region ids of templates/targets/rust_wam/cell_regions.rs.mustache.
+%  The region ids of templates/targets/rust_wam/cell_regions.rs.mustache, by
+%  the name of the `WamState` method that ran the region on the `Value`
+%  machine until R6a (the last commit with them: f4f8c28).
 rust_region_method_id(region_matching_deps_dispatch, 1).
 rust_region_method_id(region_matching_versions_dispatch, 2).
 rust_region_method_id(region_key_dep_rows_dispatch, 3).
@@ -11014,9 +11027,10 @@ rust_lowered_arm_key_true(Arm, KeyArm) :-
 %
 % Default ON. Disable with the `genrec(false)` option or `UW_GENREC_OFF=1`.
 % Additionally shape-gated: a project without a matching tail_loop predicate is
-% unaffected either way (no arm emitted). The native methods
-% (WamState::region_filter_satisfies_dispatch / region_key_pkg_rows_dispatch)
-% carry the G-1..G-5 argument and the runtime decline guard.
+% unaffected either way (no arm emitted). The native regions
+% (cell_regions.rs: filter_satisfies, key_pkg_rows, tree_lookup; until R6a also
+% WamState::region_filter_satisfies_dispatch etc.) carry the G-1..G-5 argument
+% and the runtime decline guard.
 
 %% rust_genrec_enabled(+Options) is semidet.
 rust_genrec_enabled(Options) :-
@@ -11335,7 +11349,8 @@ rust_f11_enabled(Options) :-
 % The lowered-tier throughput plan §5 (P1 direct native calls + P2 minimal
 % snapshot) and the measurement spike (docs/reports/wam_rust_stage2_spike.md)
 % target this one deterministic region. The RUNTIME half lives in
-% state.rs.mustache (`WamState::region_matching_deps_dispatch`, which carries
+% cell_regions.rs (until R6a also state.rs.mustache's
+% `WamState::region_matching_deps_dispatch`, which carries
 % the full G-1..G-5 soundness argument); this half decides, at codegen time,
 % whether to WIRE that region into `lowered_call` for the project being built.
 %
@@ -11428,8 +11443,8 @@ rust_region1_dtr_c2(Clause) :-
 % whose deb/3 path pulls in the whole Debian §5.6.12 segment walk
 % (`segs_lt`/`pad_head`/`segs_lt_1`/`order_lt`/`order_val`). This region fuses
 % that entire 3-deep chain into ONE native function entered once
-% (`WamState::region_matching_versions_dispatch`, which carries the G-1..G-5
-% argument in state.rs.mustache).
+% (cell_regions.rs; until R6a `WamState::region_matching_versions_dispatch`,
+% which carries the G-1..G-5 argument, in state.rs.mustache).
 %
 % SHARED-CALLEE handling: `satisfies/2` (and `version_lt/2`) are called from many
 % other predicates (filter_satisfies, layer_satisfies, provide_satisfies, cmp_ver,
@@ -11621,8 +11636,8 @@ rust_region2_order_val_ok :-
 % calls `dep_to_req/3` per element. This is region 1's `matching_deps/4` shape
 % minus the N==Name/V==Ver filter plus the counter, so it is compiled to a
 % native loop with the identical P1 (direct native dep_to_req) + P2 (minimal
-% snapshot) recipe. The RUNTIME half lives in state.rs.mustache
-% (`WamState::region_key_dep_rows_dispatch`, which carries the full G-1..G-5
+% snapshot) recipe. The RUNTIME half lives in cell_regions.rs (until R6a
+% also in state.rs.mustache, `WamState::region_key_dep_rows_dispatch`, which carries the full G-1..G-5
 % argument); this half decides, at codegen time, whether to WIRE it into
 % `lowered_call`. `dep_to_req/3` is region 1's already-validated native, reused.
 %
@@ -11683,8 +11698,8 @@ rust_region3a_kdr_rec(Clause) :-
 % explicit accumulator (no resume-state choice point — this stays deterministic;
 % the nondet round is not entered). The row shape `K-_-X` matches BOTH call
 % sites (dep rows `(N-V)-I-Req` and pkg rows `N-I-V`), so one region serves both.
-% The RUNTIME half lives in state.rs.mustache
-% (`WamState::region_group_keyed_dispatch` + `region_key_val`, carrying G-1..G-5).
+% The RUNTIME half lives in cell_regions.rs (until R6a also in
+% state.rs.mustache, `WamState::region_group_keyed_dispatch` + `region_key_val`, carrying G-1..G-5).
 %
 % Wired only when BOTH hold: the region-3b flag is on (default ON; disable with
 % `region3b(false)` or `UW_REGION3B_OFF=1`) AND the project contains
@@ -11771,8 +11786,8 @@ rust_region3b_sk_rec(Clause) :-
 % arithmetic test leaving no choice point), so it is deterministic — at most one
 % solution — with NO backtracking and NO resume-state choice point. The recursion
 % is non-tail (two self-calls then the node is built) but balanced (NL, NR differ
-% by at most one), so its depth is O(log N); the RUNTIME half (state.rs.mustache
-% `WamState::region_build_tree_dispatch`, carrying the full G-1..G-5 argument)
+% by at most one), so its depth is O(log N); the RUNTIME half (cell_regions.rs; until R6a
+% state.rs.mustache `WamState::region_build_tree_dispatch`, carrying the full G-1..G-5 argument)
 % realises it as a bounded native recursion over the materialised input (an
 % explicit stack of depth O(log N)) — no interpreter recursion, no frame, no CP.
 % This half decides, at codegen time, whether to WIRE it into `lowered_call`.
@@ -11855,7 +11870,8 @@ rust_region4_build_tree_ok :-
 % matching clause, so dep_breaks/5 FAILS (which the runtime realises as
 % Some(false), the interpreter's genuine failure — NOT a decline).
 %
-% The runtime half (state.rs.mustache `WamState::region_dep_breaks_dispatch`,
+% The runtime half (cell_regions.rs; until R6a state.rs.mustache
+% `WamState::region_dep_breaks_dispatch`,
 % carrying the full G-1..G-5 argument) walks the depends list natively, evaluates
 % the committing condition per element with P1 direct native calls
 % (`region_dep_breaks_need`/`region_selected_ver` inlining the frozen
