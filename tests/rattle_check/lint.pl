@@ -172,6 +172,9 @@ ws --> [].
 %% needs #[unconfined]. An #[unconfined] fn may not have ensures or #[total].
 %% Dialect form follows the crate-root rule: functions with no IO clause are
 %% already unconfined, so the print check is skipped.
+%% This check covers generated code without nested items. It does not look at
+%% a fn nested inside another fn's body: it can miss a nested fn that prints,
+%% or blame the outer fn.
 direct_print_problems(_Text, dialect, []) :- !.
 direct_print_problems(Text, plain, Problems) :-
     string_codes(Text, Codes),
