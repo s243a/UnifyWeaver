@@ -437,6 +437,49 @@ counting is cheap:
   `select`.
 - Default strengths start as fixed weights that training can adjust.
 
+**Defaults as soft implications under hard ones.** A default can be read as
+a soft implication, such as "bird → flies with weight w". On its own a soft
+implication only adds evidence, so it can't retract anything: a penguin
+would end up with weighted evidence on both channels instead of "doesn't
+fly". The rule is therefore that hard knowledge decides first and the soft
+implication applies only in its complement, where the hard layer leaves
+the statement open. In the two-channel encoding:
+
+| Layer | Wires |
+|---|---|
+| Hard (facts and hard implications) | H_for, H_against |
+| Decided | D = max(H_for, H_against) |
+| Soft (default, weight w) | S = (1 − D) · w · premise |
+| Result | for = max(H_for, S), against = H_against |
+
+- A penguin: "penguins don't fly" sets H_against = 1, so D = 1, S = 0 and
+  the answer is false, with no conflict.
+- An ordinary bird: D = 0, so the default holds with strength w. A bird
+  already known to fly gets nothing extra from the default.
+- No exception known is not the same as true: without the default the
+  statement stays unknown, and with it the *for* wire carries w, not a
+  proof.
+
+Consequences:
+
+1. **Stratified.** The hard layer must not depend on soft conclusions, or
+   the two loop. In the circuit, the hard layer is a fixed stage that runs
+   before the soft one.
+2. **Hard conflicts stay visible.** Two hard rules that disagree still give
+   *both*; the complement covers only what the hard layer leaves open.
+3. **Soft against soft is still a conflict.** Two defaults that disagree
+   (the Nixon diamond: Quakers are pacifists, Republicans are not) are both
+   soft. Their weights, or a specificity order between them, decide; that
+   order is the `select` above.
+4. **Exact and relaxed modes.** In exact mode the wires are 0/1 integers
+   and w = 1, so the soft layer is the gate `(1 − D) · premise`, one
+   `reglu`. A fractional w belongs to the relaxed mode used for training,
+   where w is a weight to learn.
+
+This is the soft-rule reading used by probabilistic soft logic and Markov
+logic networks, with one change: those resolve every clash by weight,
+while here a hard rule always wins and weights only rank soft rules.
+
 **Bounded vs unbounded domains.** Domains can be classified as bounded or
 unbounded and as discrete or fuzzy. In circuit terms:
 
