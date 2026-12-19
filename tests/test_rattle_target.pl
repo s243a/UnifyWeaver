@@ -156,7 +156,9 @@ test_sum_plain_experimental :-
         Specs == Golden
     ->  pass(T) ;   fail_test(T, 'label, requires or specs golden mismatch') ).
 
-% Check 7: the code the target generates parses as Rattle (maraca-pl).
+% Check 7: the code the target generates parses as Rattle (maraca-pl), and so
+% does the AnTT in it and in the specs file. maraca-pl checks syntax only: not
+% AnTT's operators (mixfix resolution), names, types or proofs.
 % Skipped when the submodule is missing, except in CI, where it must be there.
 maraca_check(T, Goal) :-
     (   nb_getval(rattle_maraca, true)
@@ -186,6 +188,29 @@ test_maraca_hello :-
 test_maraca_component :-
     maraca_check('Rattle: generated inline component parses (maraca-pl)',
         ( rattle_inline:compile_component(double, [code("input * 2")], [], Code), parses(Code) )).
+
+% The specs file emitted beside the plain form (specs/Lib.antt).
+test_maraca_specs :-
+    maraca_check('Rattle: generated specs/Lib.antt parses as AnTT (maraca-pl)',
+        ( rattle_target:rattle_specs(test_sum/3, Specs),
+          antt_syntax:antt_check_text(Specs, R),
+          ( R == ok -> true ; format('  maraca-pl: ~w~n', [R]), fail ) )).
+
+% Guards that the AnTT checks can fail: a contract and the specs file, each
+% with a parenthesis left open.
+test_maraca_refuses_broken_contract :-
+    maraca_check('Rattle: maraca-pl refuses a generated contract with a parenthesis left open',
+        ( sum_code(plain, [], Code),
+          once(sub_string(Code, B, _, A, "seed items.now }")),
+          sub_string(Code, 0, B, _, Pre), sub_string(Code, _, A, 0, Post),
+          atomic_list_concat([Pre, "seed (items.now }", Post], Broken),
+          maraca_syntax:rt_check_text(Broken, R), R = antt_layout_error(_, _, _) )).
+
+test_maraca_refuses_broken_specs :-
+    maraca_check('Rattle: maraca-pl refuses the generated specs file with a parenthesis left open',
+        ( rattle_target:rattle_specs(test_sum/3, Specs),
+          string_concat(Specs, "\nbroken : (Type\n", Broken),
+          antt_syntax:antt_check_text(Broken, R), R \== ok )).
 
 % A guard that the check can fail: the plain output without its last brace.
 test_maraca_refuses_broken :-
@@ -252,4 +277,5 @@ run_tests :-
     nb_setval(rattle_failed, false),
     test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
     test_maraca_sum_plain, test_maraca_sum_dialect, test_maraca_hello, test_maraca_component, test_maraca_refuses_broken,
+    test_maraca_specs, test_maraca_refuses_broken_contract, test_maraca_refuses_broken_specs,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).

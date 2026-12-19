@@ -14,8 +14,9 @@ Syntax check: the tests run every form the target generates through
 SWI-Prolog, so a change that breaks the syntax fails without a Rattle build. It is a
 submodule at `tests/rattle_check/maraca-pl`; fetch it with
 `git submodule update --init tests/rattle_check/maraca-pl`. Locally the checks are
-skipped when it is missing; in CI they fail. It checks syntax before macro expansion
-only, not AnTT text, names, types or proofs.
+skipped when it is missing; in CI they fail. It checks syntax before macro expansion,
+and the syntax of the AnTT in contracts and in the generated `specs/Lib.antt`; it
+doesn't resolve AnTT's operators or check names, types or proofs.
 
 Stages: 0 scaffold, 1 accumulator list sum, 2 recursion patterns, 3 bindings,
 4 clause-body lowering, 5 baseline WAM, 6 WAM optimizations.
