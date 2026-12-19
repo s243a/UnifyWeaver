@@ -43,6 +43,34 @@ Two forms, chosen with `rattle_form(plain | dialect)` (default `plain`):
   `main` with fixed input (`seed(S)`, `items(L)` options). Checked with the lint, the
   allowlist, and `rustc --edition 2024 -C overflow-checks=on`, then compared with SWI.
 
+Counter-example search: until a Rattle build proves the contracts, the tests search
+for inputs that break them (`tests/rattle_check/contract_search.pl`). It reads the
+generated `.rt` function and the AnTT in its `requires` and `ensures` and in
+`specs/Lib.antt`, runs the body in SWI with i64 overflow as a panic, and evaluates
+the contracts on each input (`Fits` as Rattle's signed range, `foldl` as std.List's
+left fold). For each sampled input the requires holds on, the body must not panic, the
+ensures must hold, and the result must equal SWI's `test_sum/3`. Inputs are every
+pairing of a few boundary values plus random ones, many near `i64::MIN`/`MAX`; a
+counter-example is shrunk before it is reported.
+
+- No panic under the requires is a generator test that valid inputs don't overflow,
+  not a promise that `#[partial]` makes: in Rattle, `requires` is the caller's
+  obligation and `ensures` holds only on return. A proof of it would use
+  `#[never_panics]` or `panics_only_if { ⊥ }`.
+- It reads only the Rattle and AnTT the target emits today and refuses anything else
+  (`not_in_fragment`), so a new stage has to extend it before its output can pass. A
+  missing `requires` or `ensures` is refused, and so is an assignment to a variable
+  that isn't `let mut`; it is not a type checker.
+- Pinned cases: seed `i64::MAX` with `[-1, 1]` is admitted, with `[1, -1]` refused.
+- Mutants guard it: a requires that checks only the final sum gives seed `i64::MAX`,
+  items `[1, -1]`; a dropped requires, an ensures without the seed, a body that
+  subtracts and a source that disagrees are each found.
+- It uses maraca-pl's AnTT lexer, so it is gated like the maraca-pl checks.
+
+Syntax (maraca-pl), sampled behaviour (this search) and proof (a Rattle build) are
+separate claims. On the sampled inputs, the requires refused none that the code
+handles; that is not a proof that it is no stronger than needed.
+
 Open questions for the real compiler:
 - Does the `PrefixSumsFit` requires discharge the overflow goal of `acc += item` (the
   library's `+` on `i64` has `panics_only_if { ¬ specs.int.Fits 64 ... }`), and is
