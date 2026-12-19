@@ -103,7 +103,9 @@ right to left and applies `Op(H, Acc)` (`for &item in items.iter().rev()`), so
 both the operand order and every intermediate value match the Prolog, and the
 contract states `result ≡ foldr Op B items.now`. A left-to-right loop would be
 wrong even for `+`: `[i64::MAX, 1, -1]` overflows left to right but not as a
-right fold. **[dot]** `rev` exists in Rattle's core
+right fold. **[dot]** If subtraction is supported, a test with items
+`[10, 3]` and base `1` must give `10 − (3 − 1) = 8`, which catches swapped
+operands as well as the wrong order. **[dot]** `rev` exists in Rattle's core
 (`library/third_party/rust/core/src/iter/iterator.rt`, line 212), but
 `std_allowlist.txt` was made without following the `third_party` links and
 misses it; regenerating the allowlist with links followed is part of this
