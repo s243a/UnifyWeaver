@@ -2,7 +2,14 @@
 
 **Status:** plan for review (dot). Docs only; nothing here changes code.
 Items are marked **exists** (on `main`) or **proposed**. **Open:** marks
-questions for review.
+questions for review, and **[dot]** dot's review notes.
+
+**Revision 2 (Dec 19):** folds in dot's review of 0a1238f: the slice order
+stays; S2.3 walks the list right to left; S2.4 keeps the two-variable loop and
+stops before computing the next value; new patterns ship as dialect only until
+their contract can be searched; `n` stays `i64` with an explicit domain, which
+the driver checks; one `specs/Lib.antt` per crate; S2.5 spells out success and
+failure and lowers to a loop. §5 records the answers.
 
 Related: [RATTLE_TARGET.md](../RATTLE_TARGET.md) (stages, stage 1 and its
 checks), the Rattle macro list (ten scoped tasks; tasks 1 to 4 landed in #4518),
@@ -39,10 +46,10 @@ Rattle is pinned at anthropics/rattle `3237c1496bb7`. A Rattle build needs
    detectors in the advanced compiler's order (tail, linear, multi-call,
    direct multi-call, tree, mutual) with `target(rattle)`, and refuses with the same error when none
    accepts. `hello/0` stays as the smoke test.
-3. **Both forms for every pattern.** `dialect` gets a driver `main`; `plain`
-   gets a library function. A pattern ships with a contract only when the
-   counter-example search can read and test it (rule 5); otherwise its plain
-   form has no `ensures` and its header says so.
+3. **Dialect first, plain once its contract is searched.** Each new pattern
+   ships as `dialect` (`.rs`, with a driver `main`). Its `plain` form (`.rt`, a
+   library function with a contract) ships only when the counter-example search
+   can read and test that contract (rule 5). **[dot]**
 4. **Printing only in `main`.** A `main` that prints is `#[unconfined]` and has
    no `ensures` (Rattle `docs/GUIDE.md`, lines 95 to 97). Library functions
    don't print. The lint's direct-print check enforces this.
@@ -53,6 +60,16 @@ Rattle is pinned at anthropics/rattle `3237c1496bb7`. A Rattle build needs
 6. **Overflow is a requires, not a wider type.** As with `PrefixSumsFit`, each
    pattern's requires bounds every intermediate value to i64, defined in the
    generated `specs/Lib.antt`.
+7. **Explicit domains.** Numeric arguments stay `i64`. Each slice states its
+   domain (nonnegative, plus an upper bound where the result would overflow),
+   puts it in the plain form's requires, and has the dialect driver refuse an
+   input outside it with a message and a nonzero exit, rather than relying on
+   an overflow panic. **[dot]**
+8. **One specs file per crate.** `specs/Lib.antt` stays one generated file per
+   crate: shared helpers (such as the `Fits` imports) are emitted once, and each
+   new definition carries its predicate's name (`FactorialSpec`, `TestFibSpec`)
+   so two predicates can't collide. `test_sum`'s `PrefixSumsFit` keeps its name
+   until a second predicate shares its crate. **[dot]**
 
 ## 3. Slices (proposed)
 
@@ -74,26 +91,42 @@ also tests the dispatch from S2.0.
 
 **S2.2 Linear recursion on a number.** `factorial/2`:
 `f(0, 1). f(N, F) :- N > 0, N1 is N - 1, f(N1, F1), F is N * F1.` Emitted as a
-loop over `1..=n`. The contract states `result ≡ Fact n` with `Fact` defined in
-`specs/Lib.antt` by the same two equations, and a requires that every partial
-product fits; negative `n` fails in Prolog, so the requires also needs
-`0 ≤ n`. The search learns `for i in 1..=n` and spec equations over integers.
+loop over `1..=n`. The contract states `result ≡ FactorialSpec n`, defined in
+`specs/Lib.antt` by the same two equations. The domain is `0 ≤ n ≤ 20` (20! is
+the last that fits in i64); negative `n` fails in Prolog, and the driver
+refuses it. The search learns `for i in 1..=n` and spec equations over integers.
 
 **S2.3 Linear recursion on a list.** `list_length/2` and the list fold shape:
-`p([], B). p([H|T], R) :- p(T, R1), R is Op(H, R1).` The contract uses `foldr`
-(the Prolog combines after the call), which is the point of this slice: the
-emitted loop runs left to right, so the ensures checks that the two agree,
-which holds only for operators where order doesn't matter. Refuse the rest.
+`p([], B). p([H|T], R) :- p(T, R1), R is Op(H, R1).` The Prolog combines after
+the call, so the result is a right fold. The emitted code walks the list from
+right to left and applies `Op(H, Acc)` (`for &item in items.iter().rev()`), so
+both the operand order and every intermediate value match the Prolog, and the
+contract states `result ≡ foldr Op B items.now`. A left-to-right loop would be
+wrong even for `+`: `[i64::MAX, 1, -1]` overflows left to right but not as a
+right fold. **[dot]** `rev` exists in Rattle's core
+(`library/third_party/rust/core/src/iter/iterator.rt`, line 212), but
+`std_allowlist.txt` was made without following the `third_party` links and
+misses it; regenerating the allowlist with links followed is part of this
+slice.
 
 **S2.4 Two calls (Fibonacci).** `test_fib/2` and `test_tree_fib/2`: base cases
 0 and 1, `N > 1`, calls on `N - 1` and `N - 2`, sum. Emitted as a two-variable
-loop, not a `HashMap` memo. The contract is `result ≡ Fib n` with `Fib` from the
-Prolog equations; the requires bounds `n` so every value fits (Fib 92 is the
-last that fits in i64). Other two-call shapes are refused.
+loop, not a `HashMap` memo: a specialization for this exact clause shape.
+**[dot]** The loop stops as soon as it has `Fib n`, without computing
+`Fib (n + 1)`, so `n = 92` doesn't overflow on a value it never returns. The
+domain is `0 ≤ n ≤ 92` (Fib 92 is the last that fits in i64). Tests: 0, 1 and 92
+accepted, and 93 refused before any arithmetic. The contract is `result ≡ TestFibSpec n`,
+defined by the Prolog equations. Other two-call shapes are refused.
 
 **S2.5 Mutual recursion.** `is_even/1` and `is_odd/1`: one function each,
-calling each other, and one driver. The contract is a pair of spec equations.
-The search learns calls between functions in one file.
+returning `bool`, and one driver. Prolog success is `true` and failure is
+`false`; the driver prints `true` or `false`, the same text the SWI comparison
+prints, and exits 0 either way, so failure is an answer and not an error.
+Unbounded mutual calls would use stack in proportion to `n`, so each function
+lowers to a loop that alternates between the two predicates while counting
+`n` down. Inputs the clauses don't cover fail as in Prolog: `is_even(-2)` and
+`is_odd(0)` give `false`. **[dot]** The contract is a pair of spec equations,
+and the search learns `bool` results and loops that alternate state.
 
 Deferred to later stages: general recursion, the fold pattern, linear recursion
 treated as tail (`linear_as_tail`), memo strategies and tree recursion over
@@ -108,21 +141,18 @@ on the `.rt` contract with its mutants; and a refusal test for each near-miss
 clause shape. CI already runs `tests/test_rattle_target.pl`, so nothing new is
 wired in.
 
-## 5. Open questions for review
+## 5. Questions answered in review
 
-- **Open:** For a pattern whose contract the search can't read yet, is a plain
-  form with no `ensures` useful, or should that pattern stay `dialect` only
-  until its contract exists?
-- **Open:** Fibonacci as a two-variable loop changes the structure of the
-  computation; is that acceptable for the generator, given that the contract is
-  stated against the Prolog equations, or should the emitted code keep the two
-  calls with a memo passed as `&mut`?
-- **Open:** `n` as `i64` with `0 ≤ n` in the requires, or as `u64`?
-- **Open:** Is the order right? S2.1 first keeps the change small; S2.3 is the
-  first contract that needs `foldr` and a commutativity argument.
-- **Open:** Do the spec definitions in `specs/Lib.antt` (`Fact`, `Fib`, the
-  `Fits` predicates) belong in one generated file per crate, as now, or one per
-  predicate?
+- A pattern whose contract the search can't read yet ships as dialect only, not
+  as a plain form without `ensures`. **[dot]** (rule 3)
+- Fibonacci is a two-variable loop for the exact clause shape, not two calls
+  with a memo. **[dot]** (S2.4)
+- `n` stays `i64` with an explicit domain, checked by the dialect driver.
+  **[dot]** (rule 7)
+- The slice order stays: dispatch parity first, then the small accumulator
+  variants, then the patterns that need new contract machinery. **[dot]**
+- One `specs/Lib.antt` per crate, with predicate-specific names. **[dot]**
+  (rule 8)
 
 ## 6. Proofs
 
