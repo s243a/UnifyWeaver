@@ -443,22 +443,33 @@ implication only adds evidence, so it can't retract anything: a penguin
 would end up with weighted evidence on both channels instead of "doesn't
 fly". The rule is therefore that hard knowledge decides first and the soft
 implication applies only in its complement, where the hard layer leaves
-the statement open. In the two-channel encoding:
+the statement open.
 
-| Layer | Wires |
+Hard and default evidence stay on separate wires, so downstream code can
+tell a proof from a default even when both read as 1. They are combined
+only at the readout:
+
+| Wires | Meaning |
 |---|---|
-| Hard (facts and hard implications) | H_for, H_against |
-| Decided | D = max(H_for, H_against) |
-| Soft (default, weight w) | S = (1 − D) · w · premise |
-| Result | for = max(H_for, S), against = H_against |
+| H_for, H_against | hard evidence: facts and hard implications |
+| P = has_hard(H_for, H_against) | Boolean: some hard evidence bears on the conclusion |
+| S_for = (1 − P) · w_for · premise_for | positive defaults, gated by P |
+| S_against = (1 − P) · w_against · premise_against | negative defaults, gated by P |
+| readout | for = max(H_for, S_for), against = max(H_against, S_against) |
 
-- A penguin: "penguins don't fly" sets H_against = 1, so D = 1, S = 0 and
-  the answer is false, with no conflict.
-- An ordinary bird: D = 0, so the default holds with strength w. A bird
-  already known to fly gets nothing extra from the default.
+- A penguin: "penguins don't fly" is hard evidence, so P = 1, both soft
+  wires are 0 and the answer is false, with no conflict.
+- An ordinary bird: P = 0, so the default holds with strength w. A bird
+  already known to fly gets nothing extra.
 - No exception known is not the same as true: without the default the
-  statement stays unknown, and with it the *for* wire carries w, not a
-  proof.
+  statement stays unknown, and with it the soft *for* wire carries w, not
+  a proof.
+- P is a presence bit, not the evidence value, and it stays Boolean in the
+  relaxed mode too. A gate of 1 − H_against with H_against = 0.2 would let
+  0.8 · w through, so it would attenuate the default rather than veto it.
+- A rule-specific exception gate is separate from P. `exception(x)` blocks
+  one default without proving its conclusion false; only hard evidence
+  sets the *against* wire.
 
 Consequences:
 
@@ -466,19 +477,32 @@ Consequences:
    the two loop. In the circuit, the hard layer is a fixed stage that runs
    before the soft one.
 2. **Hard conflicts stay visible.** Two hard rules that disagree still give
-   *both*; the complement covers only what the hard layer leaves open.
-3. **Soft against soft is still a conflict.** Two defaults that disagree
-   (the Nixon diamond: Quakers are pacifists, Republicans are not) are both
-   soft. Their weights, or a specificity order between them, decide; that
-   order is the `select` above.
+   *both*; the soft layer covers only what the hard layer leaves open.
+3. **Soft against soft is kept, not hidden.** In the Nixon diamond
+   (Quakers are pacifists, Republicans are not), both defaults apply, so
+   S_for and S_against are both on. A declared priority, such as
+   specificity, can settle it; that is the `select` above. With no
+   priority, or on a tie, the result stays a soft conflict, tagged as soft
+   so it is not mistaken for a hard *both*. Priority is separate from the
+   weights, because in exact mode every weight is 1.
 4. **Exact and relaxed modes.** In exact mode the wires are 0/1 integers
-   and w = 1, so the soft layer is the gate `(1 − D) · premise`, one
+   and w = 1, so each soft wire is the gate `(1 − P) · premise`, one
    `reglu`. A fractional w belongs to the relaxed mode used for training,
-   where w is a weight to learn.
+   where w is a weight to learn, and a default is trained only on rows
+   where it can apply.
+5. **Hard-ish rules for training.** A rule can be declared nearly hard
+   when the hard veto should give way only in the far tail. Its presence
+   bit becomes a steep gate, such as σ((h − θ)/τ) on its evidence h, so
+   only very strong contrary evidence flips it and gradients still reach
+   the rule during training. As τ → 0 this is the Boolean P again, and
+   inference uses that limit. It is an opt-in softening for training, not
+   the default for hard rules.
 
-This is the soft-rule reading used by probabilistic soft logic and Markov
-logic networks, with one change: those resolve every clash by weight,
-while here a hard rule always wins and weights only rank soft rules.
+Comparison with probabilistic soft logic and Markov logic networks: both
+can express hard constraints, so the difference is not hard against soft.
+What is particular here is the staged default rule: any hard evidence on a
+conclusion blocks soft additions to it, a hard contradiction stays visible
+as *both*, and weights rank defaults only after that gate.
 
 **Bounded vs unbounded domains.** Domains can be classified as bounded or
 unbounded and as discrete or fuzzy. In circuit terms:
