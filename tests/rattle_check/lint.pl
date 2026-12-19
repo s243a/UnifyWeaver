@@ -27,7 +27,8 @@ lint_rattle_source(Text0, Problems) :-
     findall(crate_use(C), non_std_use(Text, C), P3),
     macro_problems(Text, P4),
     confinement_problems(Text, P5),
-    append([P1, P2, P3, P4, P5], Problems).
+    format_problems(Text, P6),
+    append([P1, P2, P3, P4, P5, P6], Problems).
 
 % `use X::...` or `use X;` where X is not std/core/alloc/crate/self/super
 non_std_use(Text, Crate) :-
@@ -403,6 +404,220 @@ match_bracket_back(Codes, I, Depth, OpenAt) :-
 attr_kind(Text, unconfined) :- sub_string(Text, _, _, _, "unconfined"), !.
 attr_kind(Text, total) :- sub_string(Text, _, _, _, "total"), !.
 attr_kind(_, other).
+
+%% format_problems(+Text, -Problems): format/print/write templates must be a
+%% string literal or concat! of string literals, and positional holes must
+%% match the arguments that follow. Named holes need no argument; {{ and }}
+%% are escapes.
+format_problems(Text, Problems) :-
+    string_codes(Text, Codes),
+    collect_format_calls(Codes, Calls),
+    findall(P, (member(Call, Calls), format_call_problem(Call, P)), Problems).
+
+format_macro("format", 0).
+format_macro("print", 0).
+format_macro("println", 0).
+format_macro("eprint", 0).
+format_macro("eprintln", 0).
+format_macro("write", 1).
+format_macro("writeln", 1).
+format_macro("panic", 0).
+format_macro("assert", 1).
+
+collect_format_calls(Codes, Calls) :-
+    length(Codes, Len),
+    collect_format_calls_(Codes, Len, 0, [], Rev),
+    reverse(Rev, Calls).
+
+collect_format_calls_(Codes, Len, I, Acc, Calls) :-
+    (   I >= Len
+    ->  Calls = Acc
+    ;   skip_noncode_at(Codes, Len, I, I1)
+    ->  collect_format_calls_(Codes, Len, I1, Acc, Calls)
+    ;   ( I =:= 0 -> true ; I0 is I - 1, nth0(I0, Codes, Prev), \+ code_type(Prev, csym) ),
+        read_ident(Codes, Len, I, Name, AfterName),
+        format_macro(Name, _),
+        skip_ws(Codes, Len, AfterName, Bang),
+        Bang < Len, nth0(Bang, Codes, 0'!),
+        Bang1 is Bang + 1,
+        skip_ws(Codes, Len, Bang1, Open),
+        Open < Len, nth0(Open, Codes, Delim),
+        matching_delim(Delim, Close),
+        Open1 is Open + 1,
+        take_until_close(Codes, Len, Open1, Delim, Close, 0, CloseAt)
+    ->  slice_codes(Codes, Open1, CloseAt, ArgCodes),
+        string_codes(ArgText, ArgCodes),
+        split_args(ArgText, Args),
+        After is CloseAt + 1,
+        collect_format_calls_(Codes, Len, After, [call(Name, Args)|Acc], Calls)
+    ;   I1 is I + 1,
+        collect_format_calls_(Codes, Len, I1, Acc, Calls)
+    ).
+
+matching_delim(0'(, 0')).
+matching_delim(0'[, 0']).
+matching_delim(0'{, 0'}).
+
+take_until_close(Codes, Len, I, Open, Close, Depth, CloseAt) :-
+    I < Len,
+    (   skip_noncode_at(Codes, Len, I, I1)
+    ->  take_until_close(Codes, Len, I1, Open, Close, Depth, CloseAt)
+    ;   nth0(I, Codes, C), C =:= Open
+    ->  I1 is I + 1, D1 is Depth + 1,
+        take_until_close(Codes, Len, I1, Open, Close, D1, CloseAt)
+    ;   nth0(I, Codes, C), C =:= Close
+    ->  (   Depth =:= 0
+        ->  CloseAt = I
+        ;   I1 is I + 1, D1 is Depth - 1,
+            take_until_close(Codes, Len, I1, Open, Close, D1, CloseAt)
+        )
+    ;   I1 is I + 1,
+        take_until_close(Codes, Len, I1, Open, Close, Depth, CloseAt)
+    ).
+
+split_args(Text, Args) :-
+    string_codes(Text, Codes),
+    split_arg_list(Codes, [], [], Rev),
+    reverse(Rev, Args0),
+    maplist(trim_arg, Args0, Args1),
+    exclude(=(""), Args1, Args).
+
+trim_arg(S0, S) :-
+    normalize_space(string(S), S0).
+
+split_arg_list([], Cur, Acc, [S|Acc]) :-
+    reverse(Cur, RC),
+    string_codes(S, RC).
+split_arg_list([0'\\, C|T], Cur, Acc, Args) :-
+    !,
+    split_arg_list(T, [C, 0'\\|Cur], Acc, Args).
+split_arg_list([0'"|T], Cur, Acc, Args) :-
+    !,
+    take_string_codes(T, Str, Rest),
+    reverse([0'"|Str], RevStr),
+    append(RevStr, Cur, Cur1),
+    split_arg_list(Rest, Cur1, Acc, Args).
+split_arg_list([C|T], Cur, Acc, Args) :-
+    memberchk(C, [0'(, 0'[, 0'{]),
+    !,
+    matching_delim(C, Close),
+    take_group(T, C, Close, 0, Group, Rest),
+    reverse(Group, RevG),
+    append(RevG, [C|Cur], Cur1),
+    split_arg_list(Rest, Cur1, Acc, Args).
+split_arg_list([0',|T], Cur, Acc, Args) :-
+    !,
+    reverse(Cur, RC),
+    string_codes(S, RC),
+    split_arg_list(T, [], [S|Acc], Args).
+split_arg_list([C|T], Cur, Acc, Args) :-
+    split_arg_list(T, [C|Cur], Acc, Args).
+
+take_string_codes([], [0'"], []).
+take_string_codes([0'\\, C|T], [0'\\, C|Rest], After) :-
+    !,
+    take_string_codes(T, Rest, After).
+take_string_codes([0'"|T], [0'"], T) :- !.
+take_string_codes([C|T], [C|Rest], After) :-
+    take_string_codes(T, Rest, After).
+
+take_group([], _Open, Close, _Depth, [Close], []).
+take_group([C|T], Open, Close, Depth, [C|Rest], After) :-
+    C =:= Open, !,
+    D1 is Depth + 1,
+    take_group(T, Open, Close, D1, Rest, After).
+take_group([C|T], _Open, Close, Depth, [C], T) :-
+    C =:= Close, Depth =:= 0, !.
+take_group([C|T], Open, Close, Depth, [C|Rest], After) :-
+    C =:= Close, !,
+    D1 is Depth - 1,
+    take_group(T, Open, Close, D1, Rest, After).
+take_group([0'"|T], Open, Close, Depth, [0'"|Rest], After) :-
+    !,
+    take_string_codes(T, Str, RestT),
+    append(Str, RestG, Rest),
+    take_group(RestT, Open, Close, Depth, RestG, After).
+take_group([C|T], Open, Close, Depth, [C|Rest], After) :-
+    take_group(T, Open, Close, Depth, Rest, After).
+
+format_call_problem(call(Name, Args), Problem) :-
+    format_macro(Name, Skip),
+    length(Prefix, Skip),
+    (   append(Prefix, Rest, Args)
+    ->  format_needed(Name, Rest, Problem)
+    ;   Problem = format_template(Name)
+    ).
+
+% Macros that may omit the template.
+format_needed(Name, [], _) :-
+    memberchk(Name, ["print", "println", "eprint", "eprintln", "writeln", "panic", "assert"]),
+    !,
+    fail.
+format_needed(Name, [], format_template(Name)) :- !.
+format_needed(Name, [Template|Follow], Problem) :-
+    (   template_text(Template, Text)
+    ->  positional_holes(Text, Holes),
+        length(Follow, N),
+        Holes =\= N,
+        Problem = format_holes(Name, Holes, N)
+    ;   Problem = format_template(Name)
+    ).
+
+template_text(Template, Text) :-
+    string_literal_contents(Template, Text), !.
+template_text(Template, Text) :-
+    concat_literal_contents(Template, Text).
+
+string_literal_contents(Template, Text) :-
+    normalize_space(string(T), Template),
+    string_codes(T, Codes),
+    Codes = [0'"|Rest],
+    take_string_codes(Rest, InnerAndQuote, Leftover),
+    Leftover == [],
+    append(Contents, [0'"], InnerAndQuote),
+    string_codes(Text, Contents).
+
+concat_literal_contents(Template, Text) :-
+    normalize_space(string(T), Template),
+    string_codes(T, Codes),
+    string_codes("concat!", Prefix),
+    append(Prefix, Rest0, Codes),
+    skip_ws_codes(Rest0, Rest1),
+    Rest1 = [Open|More],
+    matching_delim(Open, Close),
+    append(Inner, [Close], More),
+    string_codes(InnerText, Inner),
+    split_args(InnerText, Parts),
+    maplist(string_literal_contents, Parts, Texts),
+    atomics_to_string(Texts, Text).
+
+skip_ws_codes([C|T], Rest) :-
+    code_type(C, space), !,
+    skip_ws_codes(T, Rest).
+skip_ws_codes(Rest, Rest).
+
+positional_holes(Text, Holes) :-
+    string_codes(Text, Codes),
+    count_holes(Codes, 0, Holes).
+
+count_holes([], N, N).
+count_holes([0'{, 0'{|T], N, H) :- !, count_holes(T, N, H).
+count_holes([0'}, 0'}|T], N, H) :- !, count_holes(T, N, H).
+count_holes([0'{|T], N, H) :-
+    !,
+    take_hole(T, Inner, Rest),
+    (   positional_hole(Inner) -> N1 is N + 1 ; N1 = N ),
+    count_holes(Rest, N1, H).
+count_holes([_|T], N, H) :-
+    count_holes(T, N, H).
+
+take_hole([], [], []).
+take_hole([0'}|T], [], T) :- !.
+take_hole([C|T], [C|R], After) :-
+    take_hole(T, R, After).
+
+positional_hole([]).
+positional_hole([0':|_]).
 
 :- prolog_load_context(directory, D), assertz(src_dir(D)).
 source_dir(D) :- src_dir(D).
