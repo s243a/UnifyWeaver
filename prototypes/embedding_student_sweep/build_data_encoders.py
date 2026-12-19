@@ -8,6 +8,7 @@ fixture from build_data.py is the reference row.
 Encoders (Hugging Face model id, query prefix, folder prefix):
 
   e5          intfloat/e5-base-v2              "query: "         "passage: "
+  e5small     intfloat/e5-small-v2             "query: "         "passage: "
   nomic       nomic-ai/nomic-embed-text-v1.5   "search_query: "  "search_document: "
   modernbert  answerdotai/ModernBERT-base      (none)            (none)
   bert        bert-base-uncased                (none)            (none)
@@ -40,6 +41,7 @@ from build_data import definition, load_nouns, subtree
 
 ENCODERS = {
     "e5": ("intfloat/e5-base-v2", "query: ", "passage: ", {}),
+    "e5small": ("intfloat/e5-small-v2", "query: ", "passage: ", {}),
     "nomic": ("nomic-ai/nomic-embed-text-v1.5", "search_query: ",
               "search_document: ", {"trust_remote_code": True,
                                     "layer_norm": True}),
@@ -101,12 +103,17 @@ def main():
     ap.add_argument("--root", default="00003553",
                     help="root synset offset (default: whole.n.02)")
     ap.add_argument("--device", default="cpu")
+    ap.add_argument("--no-remote-code", action="store_true",
+                    help="load nomic without trust_remote_code (needs a "
+                         "transformers that has the architecture built in)")
     ap.add_argument("--revision", default=None,
                     help="model commit to load (default: what the cache resolves)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
     model_id, q_prefix, f_prefix, opts = ENCODERS[a.encoder]
+    if a.no_remote_code:
+        opts = dict(opts, trust_remote_code=False)
     syn = load_nouns(a.wordnet_noun)
     nodes, kids = subtree(syn, a.root)
     folders = [n for n in nodes if n in kids]            # breadth-first order
@@ -140,7 +147,8 @@ def main():
              depth=depth, true_folder=true_folder,
              folder_id=np.array(folders), query_id=np.array(leaves),
              text_sha256=text_hash, root=a.root, encoder=model_id,
-             revision=revision, truncated_folders=title_cut,
+             revision=revision, remote_code=bool(opts.get("trust_remote_code")),
+             truncated_folders=title_cut,
              truncated_queries=q_cut)
     print(f"{a.encoder} ({model_id}): dim {title_vec.shape[1]}  "
           f"folders {len(folders)}  queries {len(leaves)}  embed {secs:.0f}s")
