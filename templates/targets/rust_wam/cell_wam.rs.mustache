@@ -3567,11 +3567,11 @@ pub use lowered::{lo_prep, LoIte, LoScope};
 //
 // The store stays the coprocessor's `dynamic_db` (clauses renamed to `_C<n>`
 // at assert, exactly as today): it is the program's shared state, which the
-// bridged code (findall/aggregate_all solved as goals, lowered functions,
-// regions, current_predicate/1, predicate_property/2) reads too. Every
+// bridged code (predicate_property/2; with `UW_WAM_CELLS_BRIDGE_ALL`, the
+// lowered functions and the aggregates solved as goals) reads too. Every
 // operation on it runs natively here: assert/asserta/assertz, retractall,
-// retract/1 and clause/2 with their redo choice points, and the dynamic
-// call. Retrieval imports a stored clause through one `Fresh(C)` session,
+// retract/1, clause/2 and (R6b) current_predicate/1 with their redo choice
+// points, and the dynamic call. Retrieval imports a stored clause through one `Fresh(C)` session,
 // which numbers its variables exactly as today's `copy_term_walk`.
 //
 // A rule body runs in this machine, not on clones: the call allocates a
