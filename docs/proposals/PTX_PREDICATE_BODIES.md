@@ -9,6 +9,8 @@ against them; inactive branches mask their status too; `\+` and missing keys
 have pinned meanings; the host fallback becomes a separate checked wrapper
 outside the no-sync op; the generic `tree_distance` lowering moves to the
 parity tests; §5's depth and padding are corrected; §7 records dot's answers.
+The condition of an if-then-else keeps its own status (S3), from dot's
+re-check of be646db.
 
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
@@ -167,6 +169,12 @@ near(A, B, K, T) :-
   **[dot]**: an `incomplete`, `bad` or failed exactness check raised inside a
   branch that is not taken must not reach the row's status. **Proposed** for
   row ops (the read masking **exists** in the step circuit).
+- **The condition's own status** **[dot]**. The condition `C` has a status
+  too, and it decides the branch: `ok` selects Then; a logical `fail`
+  selects Else; `incomplete`, `bad` or a failed exactness check selects
+  neither and is the row's status. Once `C` succeeds the choice is
+  committed: if Then fails, the row fails and Else does not run, as with
+  Prolog's `->`.
 - `\+ G` with a lowerable `G` **[dot]**: a logical `fail` of `G` becomes
   success, and success becomes `fail`. Every other status of `G`
   (`incomplete`, `bad`, a failed exactness check) passes through unchanged:
@@ -359,7 +367,11 @@ column), and skip the second table.
    parity suite pins the cases dot named **[dot]**: `\+` of a logical fail
    (succeeds) versus `\+` of `incomplete`, `bad` or an arithmetic error
    (passes the status through); a missing key between valid IDs (`fail`, not
-   `bad`); and a failing check inside a branch that is not taken (masked).
+   `bad`); a failing check inside a branch that is not taken (masked); and
+   the four if-then-else cases **[dot]**: the condition succeeds (Then),
+   fails (Else), ends unfinished or in error (neither; the status
+   propagates), and succeeds with a Then that fails (the row fails; Else
+   does not run).
 3. **S4 unrolling.** Derive the `parent_walk` tier from clauses instead of
    writing it, and check it against the addendum's definition.
 4. **S5 per-row aggregates**, then the generic `tree_distance/3` as the
