@@ -9,6 +9,15 @@ compiler. Contracts (`.rt`, `requires`/`ensures`) are a later optional track.
 
 Test: `swipl -g run_tests -t halt tests/test_rattle_target.pl`
 
+Syntax check: the tests run every form the target generates through
+[maraca-pl](https://github.com/s243a/maraca-pl), a port of Rattle's grammar spec to
+SWI-Prolog, so a change that breaks the syntax fails without a Rattle build. It is a
+submodule at `tests/rattle_check/maraca-pl`; fetch it with
+`git submodule update --init tests/rattle_check/maraca-pl`. Locally the checks are
+skipped when it is missing; in CI they fail. It checks syntax before macro expansion,
+and the syntax of the AnTT in contracts and in the generated `specs/Lib.antt`; it
+doesn't resolve AnTT's operators or check names, types or proofs.
+
 Stages: 0 scaffold, 1 accumulator list sum, 2 recursion patterns, 3 bindings,
 4 clause-body lowering, 5 baseline WAM, 6 WAM optimizations.
 
@@ -24,7 +33,9 @@ Two forms, chosen with `rattle_form(plain | dialect)` (default `plain`):
   `i64` (checking only the final sum would miss a seed of `i64::MAX` with `[1, -1]`).
   Golden files: `tests/fixtures/rattle/test_sum.rt` and `test_sum_specs.antt`.
   **Experimental:** the plain form and its specs are not checked by a Rattle build
-  until a pinned compiler exists; both files say so in their header.
+  until a pinned compiler exists; both files say so in their header. maraca-pl checks
+  the syntax of both, the AnTT in the contracts and specs included, up to AnTT's
+  operator (mixfix) resolution; Rattle hasn't built or proved them.
 - The hook accepts only this exact shape: `p([], A, A)` and
   `p([H|T], Acc, S) :- Acc1 is Acc + H, p(T, Acc1, S)` (or `H + Acc`). Anything else,
   such as `H + H` or a base case that drops the accumulator, is refused.
@@ -35,7 +46,8 @@ Two forms, chosen with `rattle_form(plain | dialect)` (default `plain`):
 Open questions for the real compiler:
 - Does the `PrefixSumsFit` requires discharge the overflow goal of `acc += item` (the
   library's `+` on `i64` has `panics_only_if { ¬ specs.int.Fits 64 ... }`), and is
-  `pub PrefixSumsFit` with recursive clauses valid AnTT, or does it need another form?
+  `pub PrefixSumsFit` with recursive clauses valid AnTT beyond its syntax, which
+  maraca-pl accepts, or does it need another form?
 - Is `+ℤ` the right spelling inside the `foldl` lambda for an `i64` list, or does the
   list need an explicit coercion to ℤ?
 - Does `ghost { from std.List use foldl };` resolve for `&[i64]`, as it does for `&[u32]`
