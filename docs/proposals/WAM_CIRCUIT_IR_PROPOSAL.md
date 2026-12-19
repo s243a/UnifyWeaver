@@ -388,6 +388,8 @@ This lowers exactly onto the circuit primitives.
 
 The exact evaluator takes integers only (A4/A13), so the implementation
 scales K3 by 2: false, unknown and true are 0, 1 and 2, and ¬ is 2 − x.
+Scaling keeps min and max, and 2 − x fixes unknown and swaps true and
+false, so the exact contract needs no half-integer mode.
 
 **The existing UnifyWeaver fuzzy DSL** (`docs/proposals/FUZZY_LOGIC_DSL.md`)
 uses the product t-norm and the probabilistic sum. Both also lower exactly:
@@ -506,9 +508,10 @@ specific thing:
   body with the older closed-world evaluator, which reads a failed `call`
   as false. Inside those quantifiers, *unknown* still comes only from an
   undefined 0-arity atom, not from the knowledge base lacking a fact.
-  Genuine open-world unknowns need explicit negative facts, as in Cyc's
+  In the open-world reading, unknown means neither side is proven, and a
+  statement is false only when a negative fact proves it, as in Cyc's
   negated assertions and description logic's open-world reading. The
-  *against* channel is where those facts go.
+  *against* channel is where those negative facts go.
 - **What to borrow from λProlog: generic proofs.** Use them for statements
   over unbounded or unseen members, on the exact side as discussed above.
   PyroLogi can approximate this without enumeration:
@@ -966,5 +969,7 @@ repository; the tests here state expected answers directly.
   is never bound (SWI-Prolog reports `Result` as a singleton), so the
   all-members check fails. With the result bound, all 984 cases match.
   Running the quantifiers also needs a `multi_subst/3`, which PyroLogi's
-  core doesn't define; the harness supplies one.
+  core doesn't define; the harness supplies one. This is parity with the
+  repaired closed-world predicates, not evidence that they are
+  open-world.
 

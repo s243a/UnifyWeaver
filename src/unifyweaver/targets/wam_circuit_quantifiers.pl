@@ -84,50 +84,73 @@ k3_to_belnap(unknown, unknown).
 % min / max as affine + ReLU
 % ---------------------------------------------------------------------------
 
-cir_lower_min2(Out, A, B, [
+% Scratch wires come from a fresh gensym namespace under the reserved
+% prefix cirq_, never from the caller's names, so a scratch wire can't
+% overwrite an input before it is read. Inputs may not use that prefix.
+cir_lower_min2(Out, A, B, Ops) :-
+    check_inputs([A, B]),
+    min2(Out, A, B, Ops).
+
+cir_lower_max2(Out, A, B, Ops) :-
+    check_inputs([A, B]),
+    max2(Out, A, B, Ops).
+
+min2(Out, A, B, [
         affine(D, 0, [1 * A, -1 * B]),
         reglu(R, D, 1),
         affine(Out, 0, [1 * A, -1 * R])
     ]) :-
-    atom_concat(Out, '_d', D),
-    atom_concat(Out, '_r', R).
+    scratch(D),
+    scratch(R).
 
-cir_lower_max2(Out, A, B, [
+max2(Out, A, B, [
         affine(D, 0, [1 * B, -1 * A]),
         reglu(R, D, 1),
         affine(Out, 0, [1 * A, 1 * R])
     ]) :-
-    atom_concat(Out, '_d', D),
-    atom_concat(Out, '_r', R).
+    scratch(D),
+    scratch(R).
+
+scratch(W) :- gensym(cirq_, W).
+
+check_inputs(Ws) :-
+    (   member(W, Ws), atom(W), sub_atom(W, 0, _, _, cirq_)
+    ->  domain_error(wire_name_without_reserved_prefix_cirq_, W)
+    ;   true
+    ).
 
 %% cir_lower_reduce(+Kind, +Identity, +InWires, +Out, -Ops) is det.
 %  Balanced pairwise min/max tree over InWires. Adjacent wires are paired
 %  at each layer; an odd wire out is carried up unchanged. With no inputs,
 %  Out is the constant Identity.
-cir_lower_reduce(Kind, Identity, [], Out, [affine(Out, Identity, [])]) :- !,
-    must_be(oneof([min, max]), Kind).
-cir_lower_reduce(Kind, _Identity, Ins, Out, Ops) :-
+cir_lower_reduce(Kind, Identity, Ins, Out, Ops) :-
     must_be(oneof([min, max]), Kind),
-    reduce_layers(Kind, Out, 0, Ins, Root, Ops0),
+    check_inputs(Ins),
+    reduce(Kind, Identity, Ins, Out, Ops).
+
+reduce(_, Identity, [], Out, [affine(Out, Identity, [])]) :- !.
+reduce(Kind, _Identity, Ins, Out, Ops) :-
+    scratch(Pref),
+    reduce_layers(Kind, Pref, 0, Ins, Root, Ops0),
     append(Ops0, [affine(Out, 0, [1 * Root])], Ops).
 
 reduce_layers(_, _, _, [W], W, []) :- !.
-reduce_layers(Kind, Out, L, Ws, Root, Ops) :-
-    reduce_pairs(Kind, Out, L, 0, Ws, Next, LayerOps),
+reduce_layers(Kind, Pref, L, Ws, Root, Ops) :-
+    reduce_pairs(Kind, Pref, L, 0, Ws, Next, LayerOps),
     L1 is L + 1,
-    reduce_layers(Kind, Out, L1, Next, Root, RestOps),
+    reduce_layers(Kind, Pref, L1, Next, Root, RestOps),
     append(LayerOps, RestOps, Ops).
 
 reduce_pairs(_, _, _, _, [], [], []) :- !.
 reduce_pairs(_, _, _, _, [W], [W], []) :- !.
-reduce_pairs(Kind, Out, L, J, [A, B | Ws], [N | Ns], Ops) :-
-    atomic_list_concat([Out, '_l', L, '_', J], N),
+reduce_pairs(Kind, Pref, L, J, [A, B | Ws], [N | Ns], Ops) :-
+    atomic_list_concat([Pref, '_l', L, '_', J], N),
     (   Kind == min
-    ->  cir_lower_min2(N, A, B, PairOps)
-    ;   cir_lower_max2(N, A, B, PairOps)
+    ->  min2(N, A, B, PairOps)
+    ;   max2(N, A, B, PairOps)
     ),
     J1 is J + 1,
-    reduce_pairs(Kind, Out, L, J1, Ws, Ns, RestOps),
+    reduce_pairs(Kind, Pref, L, J1, Ws, Ns, RestOps),
     append(PairOps, RestOps, Ops).
 
 %% cir_reduce_depth(+N, -Depth): layers of a balanced tree over N inputs.
@@ -175,7 +198,7 @@ k3_bin(Kind, A, B, Pref, I, C0, C, W, Ops) :-
     k3_body(A, Pref, I, C0, C1, X, OpsA),
     k3_body(B, Pref, I, C1, C2, Y, OpsB),
     fresh(Pref, C2, C, W),
-    (   Kind == min -> cir_lower_min2(W, X, Y, M) ; cir_lower_max2(W, X, Y, M) ),
+    (   Kind == min -> min2(W, X, Y, M) ; max2(W, X, Y, M) ),
     append([OpsA, OpsB, M], Ops).
 
 % Belnap body: a pair of wires F-A.
@@ -203,8 +226,8 @@ bel_bin(KF, KA, X, Y, Pref, I, C0, C, F-A, Ops) :-
     lower2(KA, A, XA, YA, OA),
     append([OpsX, OpsY, OF, OA], Ops).
 
-lower2(min, O, X, Y, Ops) :- cir_lower_min2(O, X, Y, Ops).
-lower2(max, O, X, Y, Ops) :- cir_lower_max2(O, X, Y, Ops).
+lower2(min, O, X, Y, Ops) :- min2(O, X, Y, Ops).
+lower2(max, O, X, Y, Ops) :- max2(O, X, Y, Ops).
 
 fresh(Pref, C0, C, W) :-
     atomic_list_concat([Pref, '_w', C0], W),
@@ -241,14 +264,14 @@ cir_lower_k3_quant(Quant, Body, N, Out, Ops) :-
     Max is N - 1,
     findall(W-BOps,
             ( between(0, Max, I),
-              atomic_list_concat([Out, '_m', I], Pref),
+              scratch(Pref),
               k3_body(Body, Pref, I, 0, _, W, BOps) ),
             Pairs),
     pairs_keys_values(Pairs, Ws, BodyOps),
     k3_top(Top),
     (   Quant == forall
-    ->  cir_lower_reduce(min, Top, Ws, Out, ROps)
-    ;   cir_lower_reduce(max, 0, Ws, Out, ROps)
+    ->  reduce(min, Top, Ws, Out, ROps)
+    ;   reduce(max, 0, Ws, Out, ROps)
     ),
     append(BodyOps, Flat),
     append(Flat, ROps, Ops).
@@ -260,17 +283,17 @@ cir_lower_belnap_quant(Quant, Body, N, OutF, OutA, Ops) :-
     Max is N - 1,
     findall(F-A-BOps,
             ( between(0, Max, I),
-              atomic_list_concat([OutF, '_m', I], Pref),
+              scratch(Pref),
               bel_body(Body, Pref, I, 0, _, F-A, BOps) ),
             Triples),
     findall(F, member(F-_-_, Triples), Fs),
     findall(A, member(_-A-_, Triples), As),
     findall(B, member(_-_-B, Triples), BodyOps),
     (   Quant == forall
-    ->  cir_lower_reduce(min, 1, Fs, OutF, FOps),
-        cir_lower_reduce(max, 0, As, OutA, AOps)
-    ;   cir_lower_reduce(max, 0, Fs, OutF, FOps),
-        cir_lower_reduce(min, 1, As, OutA, AOps)
+    ->  reduce(min, 1, Fs, OutF, FOps),
+        reduce(max, 0, As, OutA, AOps)
+    ;   reduce(max, 0, Fs, OutF, FOps),
+        reduce(min, 1, As, OutA, AOps)
     ),
     append(BodyOps, Flat),
     append([Flat, FOps, AOps], Ops).

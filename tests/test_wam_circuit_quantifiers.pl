@@ -15,6 +15,7 @@
 :- use_module(library(plunit)).
 :- use_module(library(lists)).
 :- use_module(library(apply)).
+:- use_module(library(pairs)).
 
 :- begin_tests(wam_circuit_quantifiers).
 
@@ -68,6 +69,51 @@ test(tree_shape) :-
     cir_reduce_depth(5, 3),
     cir_reduce_depth(8, 3),
     cir_reduce_depth(9, 4).
+
+% ---------------------------------------------------------------------
+% Scratch-wire names never collide with the caller's wires
+% ---------------------------------------------------------------------
+
+% Reduce Ins (declared wires with the given values) into Out.
+eval_reduce(Kind, Identity, Named, Out, V) :-
+    pairs_keys(Named, Ins),
+    findall(state_wire(W, grid(0, 2)), member(W-_, Named), InWires),
+    append([ [state_wire(fail, grid(0, 1)),
+              state_wire(incomplete, grid(0, 1)),
+              state_wire(Out, grid(0, 2))],
+             InWires ], Wires),
+    Decls = decls([], Wires),
+    cir_init_state(Decls, S0),
+    foldl([W-X, A0, A]>>cir_set_wire(A0, W, X, A), Named, S0, S1),
+    cir_lower_reduce(Kind, Identity, Ins, Out, Ops),
+    cir_eval(Decls, Ops, S1, S),
+    cir_get_status(S, ok),
+    cir_get_wire(S, Out, V).
+
+% Before the fix, reducing into q wrote the scratch wire q_l0_0 before
+% reading the input of the same name.
+test(reduce_input_named_like_old_scratch_wire) :-
+    eval_reduce(min, 2, [q_l0_0-2, b-0, c-2, q_l1_0-1], q, Min),
+    Min =:= 0,
+    eval_reduce(max, 0, [q_l0_0-0, b-1, q_d-2, q_r-0], q, Max),
+    Max =:= 2.
+
+test(min_max_input_named_like_old_scratch_wire) :-
+    Decls = decls([], [state_wire(fail, grid(0, 1)),
+                       state_wire(incomplete, grid(0, 1)),
+                       state_wire(out, grid(0, 2)),
+                       state_wire(out_d, grid(0, 2)),
+                       state_wire(out_r, grid(0, 2))]),
+    cir_init_state(Decls, S0),
+    cir_set_wire(S0, out_d, 2, S1),
+    cir_set_wire(S1, out_r, 1, S2),
+    cir_lower_min2(out, out_d, out_r, Ops),
+    cir_eval(Decls, Ops, S2, S),
+    cir_get_wire(S, out, 1).
+
+test(reserved_prefix_rejected,
+     error(domain_error(wire_name_without_reserved_prefix_cirq_, cirq_7), _)) :-
+    cir_lower_reduce(min, 2, [a, cirq_7], q, _).
 
 % ---------------------------------------------------------------------
 % Exhaustive parity with the reference folds
