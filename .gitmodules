@@ -7,3 +7,6 @@
 [submodule "examples/more"]
 	path = examples/more
 	url = git@github.com:s243a/UnifyWeaver_Examples.git
+[submodule "tests/rattle_check/maraca-pl"]
+	path = tests/rattle_check/maraca-pl
+	url = https://github.com/s243a/maraca-pl
