@@ -386,6 +386,9 @@ This lowers exactly onto the circuit primitives.
 - `max(a, b) = a + relu(b − a)` and `min(a, b) = a − relu(a − b)`, so both
   are affine-plus-ReLU and exact in FP32.
 
+The exact evaluator takes integers only (A4/A13), so the implementation
+scales K3 by 2: false, unknown and true are 0, 1 and 2, and ¬ is 2 − x.
+
 **The existing UnifyWeaver fuzzy DSL** (`docs/proposals/FUZZY_LOGIC_DSL.md`)
 uses the product t-norm and the probabilistic sum. Both also lower exactly:
 
@@ -494,12 +497,18 @@ specific thing:
     lists.
   - **Explicit negation and pro/con arguments.** These map onto the
     two-channel encoding.
-- **Open-world reasoning: a qualification of PyroLogi.** In PyroLogi, false
-  comes from `\+ call(...)`, which is closed-world. *Unknown* therefore
-  arises mainly from a missing predicate or an error, not from the
-  knowledge base lacking a fact. Genuine open-world unknowns need explicit
-  negative facts, as in Cyc's negated assertions and description logic's
-  open-world reading. The *against* channel is where those facts go.
+- **Open-world reasoning in PyroLogi (updated Dec 2026).** PyroLogi's
+  `maybe/2` is now open-world. A goal is `just(true)` when it is provable,
+  `just(false)` only when a `known_false/1` fact or rule proves it false,
+  `nothing` when neither holds, and a conflict when both do. That is the
+  two-channel encoding: provable is the *for* channel and `known_false` is
+  the *against* channel. Its `forall_kb`/`exists_kb` still evaluate the
+  body with the older closed-world evaluator, which reads a failed `call`
+  as false. Inside those quantifiers, *unknown* still comes only from an
+  undefined 0-arity atom, not from the knowledge base lacking a fact.
+  Genuine open-world unknowns need explicit negative facts, as in Cyc's
+  negated assertions and description logic's open-world reading. The
+  *against* channel is where those facts go.
 - **What to borrow from λProlog: generic proofs.** Use them for statements
   over unbounded or unseen members, on the exact side as discussed above.
   PyroLogi can approximate this without enumeration:
@@ -698,8 +707,9 @@ quantifiers.
 - **With 4:** the WAM-teacher harness. It needs a state canonicalizer for
   equivalence, DAgger rollouts and invalid-state handling (A9).
 - **With 4:** the two-clock interface and the requested-Δ curriculum (A10).
-- **New:** lower K3 and two-channel quantifiers as min/max trees (A7).
+- **New (done):** lower K3 and two-channel quantifiers as min/max trees (A7).
   Check parity against PyroLogi's `forall_kb`/`exists_kb` on small domains.
+  See [Quantifier parity with PyroLogi](#quantifier-parity-with-pyrologi).
 - **Before 5:** query generation on WordNet / ProofWriter, run Experiment 1,
   then Experiment 2 (A1, A6). Qwen, JSON diffs and masking come after that.
 
@@ -906,6 +916,11 @@ all Stage 1 bundles. Details and references:
   compound terms (replacing the current `incomplete` for structure
   comparison), the trail and choice points. Then join the cross-target
   conformance harness (`tests/test_wam_cross_target_conformance.pl`).
+- **Quantifiers (A7, done):** `src/unifyweaver/targets/wam_circuit_quantifiers.pl`
+  lowers ∀ and ∃ over a bounded table into balanced min/max trees, in
+  both K3 and the two-channel encoding; the body (¬, ∧, ∨, →) is
+  evaluated per member first. Tests: `tests/test_wam_circuit_quantifiers.pl`.
+  See [Quantifier parity with PyroLogi](#quantifier-parity-with-pyrologi).
 - **Number representation.** Proposed, not implemented: digit-phase codes
   with a compiler-selected number of components per digit (A14,
   [WAM_CIRCUIT_NUMBERS_PROPOSAL.md](WAM_CIRCUIT_NUMBERS_PROPOSAL.md)).
@@ -927,3 +942,29 @@ all Stage 1 bundles. Details and references:
     randomized parity plus native Case A/B contract tests in
     `tests/test_wam_circuit_numpy_parity.py` (wired into the Circuit IR
     CI step). Out of scope here: JAX, smoothing, training.
+
+## Quantifier parity with PyroLogi
+
+Checked Dec 19, 2026 against PyroLogi `main` (`db58bab`), with SWI-Prolog
+9.0.4. PyroLogi is private, so the comparison harness lives outside this
+repository; the tests here state expected answers directly.
+
+- **The circuit itself.** K3 and two-channel trees agree with a reference
+  Kleene/Belnap fold on every input tried: domains of 0 to 3 members over
+  seven bodies (0 to 6 members for a single atom), and conflicts (Belnap
+  *both*) on 0 to 2 members. On K3 inputs the two-channel result never
+  reaches *both*, so the two encodings give the same answer.
+- **PyroLogi's open-world leaves.** With each member's value from `maybe/2`
+  (true, `known_false`, or neither) and folded with PyroLogi's
+  `and_kb_maybe`/`or_kb_maybe`, all 700 cases match the circuit, and
+  `maybe_evidence/2`'s positive, negative, none and conflict map to the
+  four two-channel values.
+- **PyroLogi's `forall_kb`/`exists_kb`.** 842 of 984 cases match. The 142
+  that don't are all one pattern: on a non-empty domain, `forall_kb` gives
+  `nothing` where every member is true, and `exists_kb` gives `nothing`
+  where every member is false. In those two clauses the per-member result
+  is never bound (SWI-Prolog reports `Result` as a singleton), so the
+  all-members check fails. With the result bound, all 984 cases match.
+  Running the quantifiers also needs a `multi_subst/3`, which PyroLogi's
+  core doesn't define; the harness supplies one.
+
