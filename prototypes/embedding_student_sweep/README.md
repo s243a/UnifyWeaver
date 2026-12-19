@@ -110,6 +110,71 @@ What the table shows:
 Training times are not reported for this sweep: two or three runs
 shared the four cores.
 
+## Frozen input encoders compared
+
+**With the 64-head layer, e5-base-v2 is the best frozen input, with
+nomic-embed-text-v1.5 close behind. Both clearly beat MiniLM on every
+column.** The two plain masked-language models, ModernBERT-base and
+bert-base-uncased, are far behind on rank even where their KL looks
+good.
+
+Same fixture text (`text_sha256` cfb2673a…), split, seeds, objective
+and optimizer as the k sweep; the chosen layer (64 heads, k = 12, key
+penalty on) and the frozen baseline. Only the vectors change. They are
+built by [`build_data_encoders.py`](build_data_encoders.py): mean
+pooling over the attention mask, L2 normalized, 256 tokens, with the
+prefixes each model card asks for (e5 `query:` / `passage:`, nomic
+`search_query:` / `search_document:`). ModernBERT-base and
+bert-base-uncased have no sentence training and are mean pooled as
+they are. MiniLM was rebuilt through the same script, and its rows
+reproduce the k sweep (held-out KL 2.217 baseline, 1.469 at 64/12).
+
+Mean of seeds 1–3; the range over seeds is in brackets where it is not
+zero. KL is held-out and test; top-1, hops and hit@N are on the 2,129
+test items. Raw rows: `results_encoder_<name>.json`.
+
+| Encoder (dim) | Layer | Held-out KL | Test KL | Top-1 | Hops of pick | Hit@10 | Hit@50 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| MiniLM-L6-v2 (384) | none | 2.217 | 2.239 | 0.343 | 3.53 | 0.696 | 0.834 |
+| MiniLM-L6-v2 (384) | 64, k = 12 | 1.469 (1.464–1.474) | 1.474 | 0.340 | 2.78 | 0.704 | 0.855 |
+| e5-base-v2 (768) | none | 2.023 | 2.046 | 0.356 | 3.27 | 0.708 | 0.855 |
+| **e5-base-v2 (768)** | 64, k = 12 | **1.160** (1.157–1.164) | **1.178** | **0.409** | **2.20** | **0.781** | **0.917** |
+| nomic-embed-text-v1.5 (768) | none | 2.440 | 2.453 | 0.255 | 4.19 | 0.575 | 0.742 |
+| nomic-embed-text-v1.5 (768) | 64, k = 12 | 1.172 (1.171–1.172) | 1.193 | 0.386 | 2.29 | 0.775 | 0.906 |
+| ModernBERT-base (768) | none | 3.304 | 3.312 | 0.030 | 7.47 | 0.085 | 0.150 |
+| ModernBERT-base (768) | 64, k = 12 | 1.924 (1.923–1.925) | 1.935 | 0.109 | 4.34 | 0.320 | 0.532 |
+| bert-base-uncased (768) | none | 3.152 | 3.149 | 0.062 | 5.80 | 0.171 | 0.270 |
+| bert-base-uncased (768) | 64, k = 12 | 1.390 (1.384–1.399) | 1.395 | 0.187 | 3.24 | 0.507 | 0.735 |
+
+What the table shows:
+
+- **e5 is best on every column with the layer.** Against MiniLM it
+  lowers held-out KL from 1.47 to 1.16, raises top-1 from 0.34 to
+  0.41 and hit@10 from 0.70 to 0.78, and brings the pick from 2.8 to
+  2.2 hops. Without the layer e5 is only a little ahead of MiniLM.
+- **nomic gains the most from the layer.** As a frozen baseline it is
+  worse than MiniLM (top-1 0.26), and with the layer it is within
+  about 0.02 of e5 on every column.
+- **The layer helps the two trained 768-d embedders on top-1, unlike
+  MiniLM.** MiniLM's top-1 does not move (0.343 → 0.340); e5 gains
+  0.05 and nomic 0.13.
+- **KL and rank disagree for the untrained encoders.** bert-base-uncased
+  with the layer has a lower KL than MiniLM (1.39 vs 1.47) but much
+  lower top-1 (0.19) and hit@10 (0.51). A raw MLM's mean-pooled
+  vectors let the layer learn a smooth spread over nearby folders but
+  not which folder is right. KL alone would rank BERT above MiniLM.
+- **Width is not separated from training.** MiniLM is 384-d and the
+  others 768-d. The raw 768-d models do far worse than MiniLM, so
+  width alone does not explain e5 and nomic, but a 384-d e5
+  (e5-small-v2) would separate the two.
+- **Most layer runs were still improving at epoch 100** (best epoch 97
+  to 100 for every encoder), so these figures are slightly
+  pessimistic, more so for the 768-d models.
+
+Run on the PC's CPU (JAX 0.6.2), offline from the local model cache,
+one sweep at a time; training time per layer run was about 170 s for
+MiniLM and 275–310 s for the 768-d encoders. No checkpoints were saved.
+
 ## Recall by list size (reliability)
 
 The question here is how long a shortlist must be for the true folder
