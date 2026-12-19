@@ -25,7 +25,7 @@ This chart groups milestones and follow-up work. See [Execution dependencies](#e
 
 **New since the last refresh (#4490):**
 - **Backends:** PyTorch (#4491) and an opt-in PTX backend (#4493), both checked for exact parity against the Prolog reference and NumPy.
-- **PTX predicates:** `tree_distance/3` is declared in Prolog and runs as one PTX row kernel, called from PyTorch (#4498) and from JAX inside `jax.jit` (#4503). A hand-written `bsearch` lowering (#4504) is the fastest version measured. A classifier (#4515) labels which clause bodies could become row ops; it generates no code yet. All of this uses synthetic trees.
+- **PTX predicates:** `tree_distance/3` is declared in Prolog and has specialized PTX lowerings, each one row kernel, called from PyTorch (#4498) and from JAX inside `jax.jit` (#4503). A hand-written `bsearch` lowering (#4504) is the fastest version measured. No other predicate compiles to a row kernel yet: a classifier (#4515) labels which clause bodies could become row ops, and generates no code. All of this uses synthetic trees.
 - **Three-valued logic (A7):** ∀ and ∃ over a bounded table lower to min/max trees in K3 and the two-channel encoding (#4516, #4519). Defaults (#4520) and context gating (#4521) are design notes only.
 
 The resident tree-distance example and the potential prototypes are **example and benchmark code** under `examples/`, `benchmarks/` and `prototypes/`. They do not run the lowered step circuits, and they do not complete the parallel Circuit IR schedule below.
@@ -129,7 +129,7 @@ flowchart TB
         PP5["Graph Distance Predicates Catalogue (#4505)"]:::done
         PP6["General Predicate Bodies: Design Note (#4512)"]:::done
         PP7["Slice 1: Body-Shape Classifier (#4515)"]:::done
-        PP8["Slice 2: Fact, Arithmetic + Guard Rows (near/4)"]:::next
+        PP8["Slice 2: Fact, Arithmetic + Guard Rows (near/4) + Load-Time Table Checks"]:::next
         PP9["Resistance + Leaky Potential Predicates"]:::research
 
         PP0 --> PP1 --> PP3 --> PP4
@@ -141,9 +141,9 @@ flowchart TB
     RTD4 -.-> PP9
 
     subgraph Logic3["Three-Valued Logic (A7)"]
-        TV0["Quantifiers as Min/Max Trees: K3 + Two-Channel (#4516, #4519)"]:::done
-        TV1["Defaults as Soft Implications: Design (#4520)"]:::done
-        TV2["Contexts Gate Hard Rules: Design (#4521)"]:::done
+        TV0["Implemented: Quantifiers as Min/Max Trees, K3 + Two-Channel (#4516, #4519)"]:::done
+        TV1["Merged Design: Defaults as Soft Implications (#4520)"]:::done
+        TV2["Merged Design: Contexts Gate Hard Rules (#4521)"]:::done
         TV3["Lower Defaults + Context Gating to Circuits"]:::research
 
         TV0 --> TV1 --> TV2 --> TV3
@@ -161,7 +161,7 @@ flowchart TB
     end
 ```
 
-Legend: green = merged on `main` (a box labelled "Design" or "Note" is a merged document, not code), amber = open PR (draft or under review), indigo = next up, gray = planned research track. Dotted arrows mark related work rather than a dependency: the filing-student encoder is tracked in [Declarative Model Status](DECLARATIVE_MODEL_STATUS.md), not as phases of this encoder proposal, and the potential prototypes inform the proposed resistance predicates without being their implementation.
+Legend: green = merged on `main` (a box labelled "Merged Design" or "Design Note" is a merged document, not code), amber = open PR (draft or under review), indigo = next up, gray = planned research track. Dotted arrows mark related work rather than a dependency: the filing-student encoder is tracked in [Declarative Model Status](DECLARATIVE_MODEL_STATUS.md), not as phases of this encoder proposal, and the potential prototypes inform the proposed resistance predicates without being their implementation.
 
 ## Execution dependencies
 
@@ -182,7 +182,7 @@ flowchart LR
 
 Backend parity tests compare results across these paths. They are checks, not stages of execution.
 
-PTX predicates take a different route. A predicate declared with `ptx_predicate/2` is compiled to one **row kernel** (`emit_row_ptx`, one GPU thread per input row), built from the same Circuit IR primitives in Python (the builder and ancestry lowerings) or written directly in PTX (`bsearch`). The PyTorch op and the JAX FFI op launch that kernel on the framework's own memory and stream. The SWI definition is the reference for every lowering.
+PTX predicates take a different route. So far only `tree_distance/3`, declared with `ptx_predicate/2`, has a PTX lowering, and its lowerings are specialized to it, not generated from its clauses. Each is one **row kernel** (`emit_row_ptx`, one GPU thread per input row), built from the same Circuit IR primitives in Python (the builder and ancestry lowerings) or written directly in PTX (`bsearch`). The PyTorch op and the JAX FFI op launch that kernel on the framework's own memory and stream. The SWI definition is the reference for every lowering.
 
 ---
 
@@ -260,7 +260,7 @@ These use the known-ID ancestry tables and the declared residue codec, but run a
 - [x] **Tree-distance potentials and Laplacian solves** (theory #4471 in [`TREE_DISTANCE_POTENTIALS.md`](proposals/TREE_DISTANCE_POTENTIALS.md); JAX solves #4472 and lookup timing #4473, which reached `main` through #4496; [`prototypes/tree_distance_potentials/`](../prototypes/tree_distance_potentials/README.md)): grounded and leaky solves, random-projection potentials and lookup timing. On DAGs, effective resistance is a different distance from the common-ancestor distance, not an approximation of it.
 
 ### PTX Predicates (Prolog predicates as GPU ops)
-A predicate is declared in Prolog, compiled to one PTX row kernel, and called as an op on device tensors. The first and only predicate so far is `tree_distance/3`, on known node IDs in one rooted tree, with `params(frozen)` and `gradient(stop)`. Data is synthetic. Plain jitted JAX stays the default for JAX jobs; the PTX ops are opt-in.
+The goal is to declare a predicate in Prolog, compile it to one PTX row kernel, and call it as an op on device tensors. So far only `tree_distance/3` has a PTX lowering, and its lowerings are specialized to it rather than generated from its clauses. It works on known node IDs in one rooted tree, with `params(frozen)` and `gradient(stop)`. Data is synthetic. Plain jitted JAX stays the default for JAX jobs; the PTX ops are opt-in.
 - [x] **Proposal** (#4495, [`PTX_PREDICATES_PROPOSAL.md`](proposals/PTX_PREDICATES_PROPOSAL.md)): separate `params(...)` and `gradient(...)` settings, exact vs surrogate backward rules, PyTorch first and JAX after.
 - [x] **`tree_distance/3` as a PyTorch op** (#4498, [`examples/ptx_tree_distance/`](../examples/ptx_tree_distance/README.md)): `ptx_predicate/2` declaration, row kernel with a CPU simulator twin, IDs checked before any table read, per-row `status`/`bad` on the device, size refused before launch past the float32-exact range (258,111 nodes at `max_depth` 64), and a gradient stop. Matches SWI on every ordered pair of four test trees. On a GTX 1660 SUPER the GPU wins from about 16,384 pairs per call (65,536 on the smallest tree) and is 2.6–7.6× faster than the best CPU version end to end at 1,048,576 pairs ([CPU vs GPU](../examples/ptx_tree_distance/CPU_VS_GPU.md)).
 - [x] **Methods addendum** (#4499, [`PTX_PREDICATES_METHODS_ADDENDUM.md`](proposals/PTX_PREDICATES_METHODS_ADDENDUM.md)): the SWI definition (`tree_distance_definition.pl`, tested by `test_ptx_tree_definition.pl`) kept apart from argument declarations and method policy; node-ID ranges and interning at the GPU boundary.
@@ -269,8 +269,7 @@ A predicate is declared in Prolog, compiled to one PTX row kernel, and called as
 - [x] **Graph distance predicates catalogue** (#4505, [`GRAPH_DISTANCE_PREDICATES.md`](proposals/GRAPH_DISTANCE_PREDICATES.md)): which graph and distance predicates exist and which are proposed (`resistance_distance/3`, `leaky_potential/3`, `absorption_probability/3`), with a `disconnected` result for separate components.
 - [x] **General predicate bodies note** (#4512, [`PTX_PREDICATE_BODIES.md`](proposals/PTX_PREDICATE_BODIES.md)): six body shapes (fact lookups, arithmetic, guards, bounded recursion, aggregates, calls), how each maps to a row op, and the fallback tiers.
 - [x] **Slice 1: body-shape classifier** (#4515, `ptx_body_shape.pl`, `test_ptx_body_shape.pl` in CI): labels each clause with its shapes, or names the first goal that has none and the tier it would fall back to. Determinism is inferred for the declared mode. It generates no code.
-- [ ] **Slice 2: fact lookups, integer arithmetic and exclusive guards as a row** (first predicate `near/4`), with the parity cases dot named in the note's section 6; then S4 unrolling and S5 per-row aggregates.
-- [ ] **Run the classifier's load-time obligations** (declared table keys, `max_answers` caps, disjointness) when a kernel's data is loaded. Today they are listed in the classifier's report, and only facts already in the program are checked against them.
+- [ ] **Slice 2: fact lookups, integer arithmetic and exclusive guards as a row.** First predicate `near/4`, reusing `tree_distance/3` with an integer comparison and a guard; a check that `bad` propagates instead of becoming a valid `T = 0`; and a small keyed-table fixture, so the slice tests generic fact lookup and not only a call to an existing kernel. Parity cases as dot named them in the note's section 6. Acceptance criterion: before launching a kernel that relies on declared keys, `max_answers` or disjointness, validate those obligations against the exact loaded tables, reject violations, and revalidate when the tables change (only for obligations that kernel uses). Then S4 unrolling and S5 per-row aggregates.
 - [ ] **Learnable parameters and backward rules** (`params(learnable)`, `gradient(by(...))`): refused by name today.
 
 ### Three-Valued Logic (A7)
