@@ -359,6 +359,8 @@ column), and skip the second table.
    descendants, `mod`). Modes are declared; determinism is inferred and
    checked for the declared mode **[dot]**. No code generation. Tests
    compare the labels.
+   **Exists:** `src/unifyweaver/targets/ptx_body_shape.pl`
+   (`ptx_body_shape/3`), tested by `tests/test_ptx_body_shape.pl`.
 2. **S1 + S2 + S3 rows.** Lower fact lookups, integer arithmetic and
    exclusive guards to a Circuit IR row, through `emit_row_ptx`. First
    predicate: `near/4`, with `tree_distance/3` as an S6 prior launch. Parity
