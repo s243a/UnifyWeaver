@@ -172,8 +172,8 @@ What the table shows:
   100; ModernBERT 100 in all three; BERT 96, 98, 99. These are
   fixed-budget results (100 epochs) on one split, not converged ones.
 
-**Status (dot's review, Dec 19).** Use e5 as the lead encoder for the
-next experiment, not yet the default: it beats MiniLM at hit@10 by 7.2
+**Status (dot's review, Dec 19, before the follow-up below).** Use e5
+as the lead encoder for the next experiment, not yet the default: it beats MiniLM at hit@10 by 7.2
 to 8.1 points in every seed, but nomic by only 0.3 to 0.9. Before
 changing the default: a fresh matched split with per-query ranks
 saved, pinned model and tokenizer revisions, truncation rates per
@@ -188,6 +188,75 @@ ablation.
 Run on the PC's CPU (JAX 0.6.2), offline from the local model cache,
 one sweep at a time; training time per layer run was about 170 s for
 MiniLM and 275–310 s for the 768-d encoders. No checkpoints were saved.
+
+### Follow-up: fresh split, 300 epochs, selection by held-out recall
+
+**On a split no earlier run used, e5-base-v2 is ahead of nomic as well
+as MiniLM: +2.4 points of test hit@10 over nomic (95% interval +1.0 to
++3.7, ahead in every seed) and +9.6 over MiniLM.** e5-small-v2, at
+MiniLM's 384 dimensions, sits between them, so width explains part of
+e5's lead but not all of it.
+
+The rule was set before the runs (dot's review): split seed 2 (never
+used before), 64 heads, k = 12, key penalty on, seeds 1–3, a fixed
+budget of 300 epochs, and the primary metric is test hit@10 at the
+epoch with the best held-out hit@10 (`--select-hits 10`). KL is
+reported separately, at its own best held-out epoch. Per-test-item
+ranks for every run and selection are in `ranks_encoder_fresh_<name>.npz`.
+
+**Fixture checks** ([`encoder_fixture_check.txt`](encoder_fixture_check.txt),
+[`compare_fixtures.py`](compare_fixtures.py)): folder and query ids in
+order, tree, true folders and text hash are identical in all five
+files. No text was cut at 256 tokens by any tokenizer. Revisions are
+recorded (e5-base f52bf8ec, e5-small ffb93f3b, nomic e9b67630; the
+MiniLM snapshot did not resolve offline). nomic loaded without remote
+code (the architecture built into transformers 5.14) gives the same
+vectors as its remote code (cosine 1.000000 on every vector).
+
+| Encoder (dim) | Test hit@1 | **Test hit@10** | Test hit@50 | Epochs chosen (hit@10) | Held-out KL (own epoch) | Test KL |
+| --- | --- | --- | --- | --- | --- | --- |
+| **e5-base-v2 (768)** | **0.428** | **0.792** (0.790–0.793) | **0.914** | 77, 62, 58 | **1.133** | **1.140** |
+| nomic-embed-text-v1.5 (768) | 0.389 | 0.768 (0.764–0.774) | 0.898 | 88, 45, 57 | 1.168 | 1.169 |
+| e5-small-v2 (384) | 0.380 | 0.750 (0.749–0.751) | 0.884 | 41, 94, 227 | 1.459 | 1.455 |
+| MiniLM-L6-v2 (384) | 0.338 | 0.696 (0.692–0.701) | 0.851 | 18, 30, 18 | 1.503 | 1.495 |
+
+Paired differences in test hit@10, same 2,129 items, mean over the
+three seeds, with a 95% interval from resampling items:
+
+| Pair | Hit@10 | Hit@50 | Per seed (hit@10) |
+| --- | --- | --- | --- |
+| e5 − nomic | +2.4 (+1.0 to +3.7) | +1.6 (+0.6 to +2.6) | +2.5, +3.0, +1.6 |
+| e5 − e5-small | +4.2 (+2.8 to +5.6) | +2.9 (+2.0 to +4.0) | +4.3, +4.2, +4.0 |
+| e5-small − MiniLM | +5.4 (+3.8 to +7.0) | +3.3 (+2.1 to +4.5) | +5.7, +5.0, +5.5 |
+| e5 − MiniLM | +9.6 (+7.9 to +11.3) | +6.2 (+5.0 to +7.5) | +10.0, +9.2, +9.6 |
+
+What it shows:
+
+- **e5-base-v2 is the best frozen input on this fixture.** The 100-epoch
+  sweep had it 0.3 to 0.9 points ahead of nomic; with recall as the
+  selection rule on a fresh split the gap is 2.4 points and holds in
+  every seed.
+- **Width is part of it, the encoder's training the rest.** At the same
+  384 dimensions, e5-small beats MiniLM by 5.4 points; e5-base adds
+  another 4.2.
+- **Recall peaks early and KL keeps improving.** The held-out hit@10
+  best comes at epoch 18 to 94 (one run 227), while held-out KL is
+  still falling at 170 to 300. MiniLM's recall peaks by epoch 30. So
+  "still improving at epoch 100" in the first sweep was true of KL,
+  not of shortlist recall: training longer for KL trades away recall,
+  and the epoch should be chosen on the metric the system uses.
+- **These are one WordNet fixture's numbers**, not a Pearltrees filing
+  result.
+
+Commands (PC, offline, CPU sweeps):
+
+```bash
+python3 build_data_encoders.py --wordnet-noun data.noun --encoder <name> --device cuda --out <scratch>/<name>.npz
+python3 compare_fixtures.py <scratch>/*.npz --vectors <scratch>/nomic.npz <scratch>/nomic_native.npz
+python3 sweep.py --data <scratch>/<name>.npz --split-seed 2 --heads 64 --k 12 --lams 1.0 \
+    --seeds 1 2 3 --epochs 300 --select-hits 10 50 --no-baseline \
+    --out results_encoder_fresh_<name>.json --save-ranks ranks_encoder_fresh_<name>.npz
+```
 
 ## Recall by list size (reliability)
 
