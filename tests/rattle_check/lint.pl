@@ -1,7 +1,9 @@
 :- encoding(utf8).
 % Rattle-subset lint (check 5) and std allowlist (check 6) over emitted text.
 % Usage: lint_rattle_source(+Text, -Problems)  (Problems = [] when clean)
-:- module(rattle_lint, [lint_rattle_source/2, allowlist_problems/2]).
+%        lint_rattle_source(+Text, +Options, -Problems)
+% Options: form(plain) or form(dialect). /2 uses form(plain).
+:- module(rattle_lint, [lint_rattle_source/2, lint_rattle_source/3, allowlist_problems/2]).
 :- use_module(library(readutil)).
 :- use_module(library(lists)).
 
@@ -30,23 +32,37 @@ glob_import("alloc::vec::*").
 glob_import("core::slice::*").
 
 lint_rattle_source(Text0, Problems) :-
-    catch(lint_rattle_source_(Text0, Problems), Error,
+    lint_rattle_source(Text0, [form(plain)], Problems).
+
+lint_rattle_source(Text0, Options, Problems) :-
+    catch(lint_rattle_source_(Text0, Options, Problems), Error,
           lint_unreadable(Error, Problems)).
 
 lint_unreadable(unreadable(Reason), [unreadable(Reason)]) :- !.
 lint_unreadable(Error, [unreadable(Error)]).
 
-lint_rattle_source_(Text0, Problems) :-
+lint_rattle_source_(Text0, Options, Problems) :-
     text_to_string(Text0, Text),
+    lint_form(Options, Form),
     (   maraca_refusal(Text, Refusal)
     ->  Problems = [syntax(Refusal)]
     ;   findall(forbidden(S), (forbidden(S), sub_string(Text, _, _, _, S)), P1),
         findall(glob_import(S), (glob_import(S), sub_string(Text, _, _, _, S)), P2),
         findall(crate_use(C), non_std_use(Text, C), P3),
         macro_problems(Text, P4),
-        confinement_problems(Text, P5),
+        direct_print_problems(Text, Form, P5),
         format_problems(Text, P6),
         append([P1, P2, P3, P4, P5, P6], Problems)
+    ).
+
+lint_form(Options, Form) :-
+    (   memberchk(form(Form0), Options)
+    ->  Form = Form0
+    ;   Form = plain
+    ),
+    (   memberchk(Form, [plain, dialect])
+    ->  true
+    ;   throw(unreadable(bad_form(Form)))
     ).
 
 % When maraca-pl is loaded, refuse first and skip the checks below.
@@ -151,30 +167,24 @@ ident([]) --> [].
 ws --> [C], { code_type(C, space) }, !, ws.
 ws --> [].
 
-%% confinement_problems(+Text, -Problems): .rt rules for printing macros.
-%% A fn whose body calls print!/println!/eprint!/eprintln!/dbg! needs
-%% #[unconfined]. An #[unconfined] fn may not have ensures or #[total].
-%% Rust-dialect text (.rs / "Rust dialect") is left alone: those crates
-%% default to unconfined, and the generator's dialect main prints.
-confinement_problems(Text, []) :-
-    rust_dialect_text(Text), !.
-confinement_problems(Text, Problems) :-
+%% direct_print_problems(+Text, +Form, -Problems): printing macros, not all IO.
+%% In plain form a fn whose body calls print!/println!/eprint!/eprintln!/dbg!
+%% needs #[unconfined]. An #[unconfined] fn may not have ensures or #[total].
+%% Dialect form follows the crate-root rule: functions with no IO clause are
+%% already unconfined, so the print check is skipped.
+direct_print_problems(_Text, dialect, []) :- !.
+direct_print_problems(Text, plain, Problems) :-
     string_codes(Text, Codes),
     scan_fns(Codes, Fns),
-    findall(P, (member(Fn, Fns), confinement_problem(Fn, P)), Problems).
+    findall(P, (member(Fn, Fns), direct_print_problem(Fn, P)), Problems).
 
-rust_dialect_text(Text) :-
-    (   sub_string(Text, _, _, _, "Rust dialect")
-    ;   sub_string(Text, _, _, _, "dialect(Rust)")
-    ), !.
-
-confinement_problem(fn(Name, Attrs, _Header, Body), print_without_unconfined(Name)) :-
+direct_print_problem(fn(Name, Attrs, _Header, Body), print_without_unconfined(Name)) :-
     body_prints(Body),
     \+ memberchk(unconfined, Attrs).
-confinement_problem(fn(Name, Attrs, Header, _Body), unconfined_ensures(Name)) :-
+direct_print_problem(fn(Name, Attrs, Header, _Body), unconfined_ensures(Name)) :-
     memberchk(unconfined, Attrs),
-    sub_string(Header, _, _, _, "ensures").
-confinement_problem(fn(Name, Attrs, _Header, _Body), unconfined_total(Name)) :-
+    memberchk(tok(ident, "ensures"), Header).
+direct_print_problem(fn(Name, Attrs, _Header, _Body), unconfined_total(Name)) :-
     memberchk(unconfined, Attrs),
     memberchk(total, Attrs).
 
@@ -205,9 +215,10 @@ scan_fn_items([tok(ident, Q)|T], Attrs, Acc, Fns) :-
     scan_fn_items(Rest, Attrs, Acc, Fns).
 scan_fn_items([tok(ident, "fn")|T], Attrs, Acc, Fns) :-
     !,
-    (   fn_item_after(T, Name, Header, Body, Rest)
+    (   fn_item_after(T, Name, HeaderToks, BodyToks, Rest)
     ->  reverse(Attrs, AttrList),
-        scan_fn_items(Rest, [], [fn(Name, AttrList, Header, Body)|Acc], Fns)
+        tokens_text(BodyToks, Body),
+        scan_fn_items(Rest, [], [fn(Name, AttrList, HeaderToks, Body)|Acc], Fns)
     ;   % Function-pointer type: `fn(` with no item name.
         scan_fn_items(T, [], Acc, Fns)
     ).
@@ -222,15 +233,13 @@ fn_qualifier("default").
 fn_qualifier("extern").
 
 % `fn name` is an item. `fn(` is a function-pointer type.
-fn_item_after([tok(ident, Name)|T], Name, Header, Body, Rest) :-
+fn_item_after([tok(ident, Name)|T], Name, HeaderToks, BodyToks, Rest) :-
     !,
-    header_and_body_tokens(T, HeaderToks, BodyToks, Rest),
-    tokens_text(HeaderToks, Header),
-    tokens_text(BodyToks, Body).
-fn_item_after([tok(punct, "<")|T], Name, Header, Body, Rest) :-
+    header_and_body_tokens(T, HeaderToks, BodyToks, Rest).
+fn_item_after([tok(punct, "<")|T], Name, HeaderToks, BodyToks, Rest) :-
     !,
     skip_balanced_tokens(T, "<", ">", AfterGen),
-    fn_item_after(AfterGen, Name, Header, Body, Rest).
+    fn_item_after(AfterGen, Name, HeaderToks, BodyToks, Rest).
 
 header_and_body_tokens(Tokens, Header, Body, Rest) :-
     header_and_body_tokens_(Tokens, 0, [], HeaderRev, Body, Rest),
