@@ -43,6 +43,10 @@ Two forms, chosen with `rattle_form(plain | dialect)` (default `plain`):
   `main` with fixed input (`seed(S)`, `items(L)` options). Checked with the lint, the
   allowlist, and `rustc --edition 2024 -C overflow-checks=on`, then compared with SWI.
 
+The lint's direct-print check covers generated code without nested items. It does
+not look at a `fn` nested inside another `fn`'s body: it can miss a nested `fn`
+that prints, or blame the outer `fn`.
+
 Counter-example search: until a Rattle build proves the contracts, the tests search
 for inputs that break them (`tests/rattle_check/contract_search.pl`). It reads the
 generated `.rt` function and the AnTT in its `requires` and `ensures` and in
