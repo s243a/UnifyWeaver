@@ -510,6 +510,49 @@ What is particular here is the staged default rule: any hard evidence on a
 conclusion blocks soft additions to it, a hard contradiction stays visible
 as *both*, and weights rank defaults only after that gate.
 
+**Contexts gate which hard rules apply.** In a larger system the inputs
+arrive as text, read by a tokenizer and one or more transformer layers.
+One attention layer can identify the entities a statement is about;
+several layers make a proper classifier, which can also say what kind of
+context the text is: a factual report, a story, a hypothetical, or a
+claim that may be a lie. "Penguins don't fly" is a hard rule in the
+real-world context, but a story may have a penguin that flies.
+
+The override is learned at the level of the context, not the rule. Each
+context c has its own rule tables, a microtheory in Cyc's sense, and runs
+the staged rule above on them, giving (for^c, against^c). The classifier
+gives context weights π = softmax(logits / τ), and the readout is
+
+  for = Σ_c π_c · for^c,  against = Σ_c π_c · against^c.
+
+- **Within a context nothing changes.** Hard rules stay hard, the presence
+  bit P stays Boolean, and no learned score reopens a hard decision. In a
+  story context the real-world rule is simply absent, so the flying
+  penguin needs no override.
+- **Temperature sets how often a context overrides.** At low τ, π is
+  nearly one-hot and one context's rules decide. At higher τ the
+  real-world answer is overridden in proportion to the weight on the
+  story or lie context. This is the training dial for the classifier.
+- **Inference picks a context explicitly**, as with the learned veto: the
+  top context when its margin clears a threshold. Below the threshold,
+  report the answer per context instead of a blend. Blending (1, 0) and
+  (0, 1) half and half gives (½, ½), which reads as a soft conflict but
+  only means the context is uncertain.
+- **Claims go into the speaker's context.** For "X says P", P goes into X's
+  belief context; the real-world context gets only "X said P". A lie is
+  then a real-world `against` on P alongside X's `for`.
+- **Contexts can inherit.** A story usually keeps ordinary physics except
+  where it says otherwise, so a context's table is its parent's with
+  overrides. That is specificity again, a `select` between the child's
+  and the parent's entry.
+- **Hard-ish rules still have a place** inside a context, for real-world
+  rules with rare exceptions; the learned veto L above is unchanged.
+- **Circuit form.** In exact mode the context is an integer id, and the
+  rule tables are stacked so that member i of context c is read with
+  `index_read(T, c·N + i)`. Mixing over π belongs to the relaxed mode.
+  PyroLogi already has contexts and microtheories, so its examples can
+  serve as fixtures.
+
 **Bounded vs unbounded domains.** Domains can be classified as bounded or
 unbounded and as discrete or fuzzy. In circuit terms:
 
@@ -804,7 +847,11 @@ quantifiers.
 - **Skolem witnesses.** How should witnesses from Cyc rule macros be
   allocated in a fixed-size heap?
 - **Microtheories.** How should Cyc microtheories be represented: as an
-  extra argument, or as separate tables?
+  extra argument, or as separate tables? Proposed in A7 (contexts gate
+  which hard rules apply): stacked tables indexed by an integer context
+  id, which is the extra argument and the separate tables at once, with
+  a learned classifier choosing the context. Open: how many contexts, how
+  inheritance is declared, and the margin for reporting per context.
 
 ## A13. Numeric backends
 
