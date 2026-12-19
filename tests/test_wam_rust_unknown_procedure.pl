@@ -499,6 +499,9 @@ fn main() {
     vm.reset_query();
     vm.cp = 0;
     vm.pc = target;
+    // Which engine this top-level run uses, from the runtime's own switch.
+    let engine = if upprobe::state::cell_wam::delegate_top_level() { \"cells\" } else { \"value\" };
+    eprintln!(\"engine={}\", engine);
     let ok = vm.run();
     if let Some(ball) = vm.thrown_ball.clone() {
         eprintln!(\"ball={}.\", render(&vm, &ball));
@@ -510,32 +513,46 @@ fn main() {
 }
 ").
 
-%% up_machine(?Machine, ?Env)
+%% up_machine(?Machine, ?EnvArgs)
 %  The machine a driver runs on: the Value machine, or the heap-cell machine
-%  (UW_WAM_CELLS=1 delegates WamState::run to CellWam).
-up_machine(value, []).
-up_machine(cells, ['UW_WAM_CELLS'='1']).
+%  (UW_WAM_CELLS set delegates WamState::run to CellWam; the runtime checks
+%  only that the variable is present, so `0` would still mean cells).
+%  EnvArgs are env(1) arguments that pin the machine explicitly: the Value
+%  arm removes UW_WAM_CELLS, so a shell that exports it cannot turn the
+%  Value arm into a second cell run.
+up_machine(value, ['-u', 'UW_WAM_CELLS']).
+up_machine(cells, ['UW_WAM_CELLS=1']).
 
 %% rust_run(+Mode, +Machine, +Env, +Name, -Out, -Outcome, -Err)
 rust_run(Mode, Machine, Env0, Name, Out, Outcome, Err) :-
     up_bin(Mode, Bin),
     up_driver(Name, D),
     format(atom(Key), '~w/0', [D]),
-    up_machine(Machine, MEnv),
-    append(MEnv, Env0, Env),
-    (   Env == []
-    ->  Opts = []
-    ;   findall(K=V, ( member(K=V, Env) ), EnvPairs),
-        Opts = [environment(EnvPairs)]
-    ),
-    append(Opts, [stdout(pipe(O)), stderr(pipe(E)), process(Pid)], POpts),
-    process_create(Bin, [Key], POpts),
+    up_machine(Machine, MArgs),
+    findall(KV, ( member(K=V, Env0), format(atom(KV), '~w=~w', [K, V]) ), EnvArgs),
+    append([MArgs, EnvArgs, [Bin, Key]], Args),
+    process_create(path(env), Args,
+                   [stdout(pipe(O)), stderr(pipe(E)), process(Pid)]),
     read_string(O, _, S1), read_string(E, _, S2),
     close(O), close(E),
     process_wait(Pid, _),
+    up_engine_check(Machine, Name, Mode, S2),
     normalize_output(S1, Out),
     Err = S2,
     rust_outcome(S2, Outcome).
+
+%% up_engine_check(+Machine, +Name, +Mode, +Err)
+%  The driver prints `engine=value` or `engine=cells`, taken from the
+%  runtime's own top-level switch. A run on any engine but the one asked for
+%  fails the check loudly instead of comparing a machine with itself.
+up_engine_check(Machine, Name, Mode, Err) :-
+    format(string(Want), "engine=~w\n", [Machine]),
+    (   sub_string(Err, _, _, _, Want)
+    ->  true
+    ;   format(user_error, "ENGINE MISMATCH [~w] ~w: asked for ~w; driver stderr: ~q~n",
+               [Mode, Name, Machine, Err]),
+        fail
+    ).
 
 rust_outcome(Err, Outcome) :-
     (   sub_string(Err, B, _, _, "ball="),
