@@ -86,13 +86,15 @@ k3_to_belnap(unknown, unknown).
 
 % Scratch wires come from a fresh gensym namespace under the reserved
 % prefix cirq_, never from the caller's names, so a scratch wire can't
-% overwrite an input before it is read. Inputs may not use that prefix.
+% overwrite an input before it is read. Caller-supplied inputs and outputs
+% may not use that prefix, so later circuit blocks can't claim a scratch
+% name either.
 cir_lower_min2(Out, A, B, Ops) :-
-    check_inputs([A, B]),
+    check_inputs([Out, A, B]),
     min2(Out, A, B, Ops).
 
 cir_lower_max2(Out, A, B, Ops) :-
-    check_inputs([A, B]),
+    check_inputs([Out, A, B]),
     max2(Out, A, B, Ops).
 
 min2(Out, A, B, [
@@ -125,7 +127,7 @@ check_inputs(Ws) :-
 %  Out is the constant Identity.
 cir_lower_reduce(Kind, Identity, Ins, Out, Ops) :-
     must_be(oneof([min, max]), Kind),
-    check_inputs(Ins),
+    check_inputs([Out | Ins]),
     reduce(Kind, Identity, Ins, Out, Ops).
 
 reduce(_, Identity, [], Out, [affine(Out, Identity, [])]) :- !.
@@ -260,6 +262,7 @@ cir_quant_decls(belnap, Atoms, N, decls(Tables, Wires)) :-
 %% cir_lower_k3_quant(+Quant, +Body, +N, +Out, -Ops) is det.
 cir_lower_k3_quant(Quant, Body, N, Out, Ops) :-
     must_be(oneof([forall, exists]), Quant),
+    check_inputs([Out]),
     must_be(nonneg, N),
     Max is N - 1,
     findall(W-BOps,
@@ -279,6 +282,7 @@ cir_lower_k3_quant(Quant, Body, N, Out, Ops) :-
 %% cir_lower_belnap_quant(+Quant, +Body, +N, +OutF, +OutA, -Ops) is det.
 cir_lower_belnap_quant(Quant, Body, N, OutF, OutA, Ops) :-
     must_be(oneof([forall, exists]), Quant),
+    check_inputs([OutF, OutA]),
     must_be(nonneg, N),
     Max is N - 1,
     findall(F-A-BOps,

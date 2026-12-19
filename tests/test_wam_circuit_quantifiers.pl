@@ -115,6 +115,18 @@ test(reserved_prefix_rejected,
      error(domain_error(wire_name_without_reserved_prefix_cirq_, cirq_7), _)) :-
     cir_lower_reduce(min, 2, [a, cirq_7], q, _).
 
+test(reserved_prefix_rejected_for_outputs,
+     error(domain_error(wire_name_without_reserved_prefix_cirq_, cirq_out), _)) :-
+    cir_lower_reduce(min, 2, [a, b], cirq_out, _).
+
+test(reserved_prefix_rejected_for_quantifier_outputs) :-
+    catch(cir_lower_k3_quant(forall, p, 2, cirq_q, _), E1, true),
+    E1 = error(domain_error(_, cirq_q), _),
+    catch(cir_lower_belnap_quant(exists, p, 2, f, cirq_a, _), E2, true),
+    E2 = error(domain_error(_, cirq_a), _),
+    catch(cir_lower_max2(cirq_m, a, b, _), E3, true),
+    E3 = error(domain_error(_, cirq_m), _).
+
 % ---------------------------------------------------------------------
 % Exhaustive parity with the reference folds
 % ---------------------------------------------------------------------
