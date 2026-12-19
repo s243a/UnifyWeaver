@@ -43,6 +43,23 @@ Two forms, chosen with `rattle_form(plain | dialect)` (default `plain`):
   `main` with fixed input (`seed(S)`, `items(L)` options). Checked with the lint, the
   allowlist, and `rustc --edition 2024 -C overflow-checks=on`, then compared with SWI.
 
+Counter-example search: until a Rattle build proves the contracts, the tests search
+for inputs that break them (`tests/rattle_check/contract_search.pl`). It reads the
+generated `.rt` function and the AnTT in its `requires` and `ensures` and in
+`specs/Lib.antt`, runs the body in SWI with i64 overflow as a panic, and evaluates
+the contracts on each input (`Fits` as Rattle's signed range, `foldl` as std.List's
+left fold). For each input the requires holds on, the body must not panic, the ensures
+must hold, and the result must equal SWI's `test_sum/3`. Inputs are every pairing of a
+few boundary values plus random ones, half or more near `i64::MIN`/`MAX`; a
+counter-example is shrunk before it is reported. It reads only the Rattle and AnTT the
+target emits today and refuses anything else (`not_in_fragment`), so a new stage has to
+extend it before its output can pass. Mutants guard it: a requires that checks only the
+final sum gives seed `i64::MAX`, items `[1, -1]`; a dropped requires, an ensures without
+the seed, a body that subtracts and a source that disagrees are each found. It uses
+maraca-pl's AnTT lexer, so it is gated like the maraca-pl checks. A search can show a
+contract is wrong, never that it is right, and it says nothing about whether Rattle's
+prover can discharge it.
+
 Open questions for the real compiler:
 - Does the `PrefixSumsFit` requires discharge the overflow goal of `acc += item` (the
   library's `+` on `i64` has `panics_only_if { ¬ specs.int.Fits 64 ... }`), and is

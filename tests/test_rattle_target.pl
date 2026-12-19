@@ -3,6 +3,7 @@
 :- use_module('../src/unifyweaver/targets/rattle_target').
 :- use_module('../src/unifyweaver/core/target_registry').
 :- use_module(rattle_check/lint).
+:- use_module(rattle_check/contract_search).
 :- use_module(library(readutil)).
 :- use_module(library(process)).
 :- use_module('../src/unifyweaver/core/binding_registry').
@@ -220,6 +221,89 @@ test_maraca_refuses_broken :-
           sub_string(Code, 0, B, _, Head),
           maraca_syntax:rt_check_text(Head, R), R \== ok )).
 
+% Check 8: counter-example search on the generated contracts
+% (tests/rattle_check/contract_search.pl). It runs the generated .rt function
+% on boundary and random inputs, evaluates its requires and ensures in SWI,
+% and compares the result with test_sum/3 above. It uses maraca-pl's AnTT
+% lexer, so it is gated like the maraca-pl checks. A search can show that a
+% contract is wrong, not that it is right.
+source_sum([Items, Seed], S) :- test_sum(Items, Seed, S).
+
+% Off by one for every input: what a source that disagrees with the code gives.
+source_sum_off([Items, Seed], S) :- test_sum(Items, Seed, S0), S is S0 + 1.
+
+search(Code, Specs, Source, Report) :-
+    contract_search(Code, Specs, Source, [runs(2000), seed(1)], Report).
+
+search_mutant(CodeEdit, SpecsEdit, Report) :-
+    sum_code(plain, [], Code0),
+    rattle_target:rattle_specs(test_sum/3, Specs0),
+    edit(CodeEdit, Code0, Code),
+    edit(SpecsEdit, Specs0, Specs),
+    search(Code, Specs, source_sum, Report).
+
+edit(none, S, S).
+edit(Old-New, S0, S) :-
+    once(sub_string(S0, B, _, A, Old)),
+    sub_string(S0, 0, B, _, Pre), sub_string(S0, _, A, 0, Post),
+    atomics_to_string([Pre, New, Post], S).
+
+test_contract_search :-
+    maraca_check('Rattle: no counter-example to the generated test_sum contracts',
+        ( sum_code(plain, [], Code),
+          rattle_target:rattle_specs(test_sum/3, Specs),
+          search(Code, Specs, source_sum, R),
+          (   R = report(stats(N, Held, Refused, Stronger), [])
+          ->  format('  ~d inputs: requires held on ~d, refused ~d (~d of those the code would handle)~n',
+                     [N, Held, Refused, Stronger])
+          ;   format('  ~q~n', [R]), fail
+          ) )).
+
+% Guards that the search can fail. Each mutant breaks one part of the contract
+% or code, and the search must find the counter-example named here.
+search_finds(Label, CodeEdit, SpecsEdit, Expected) :-
+    maraca_check(Label,
+        ( search_mutant(CodeEdit, SpecsEdit, R),
+          (   R = report(_, Cexs), memberchk(Expected, Cexs) -> true
+          ;   format('  expected ~q, got ~q~n', [Expected, R]), fail
+          ) )).
+
+test_contract_search_finds :-
+    % The specs comment's own example: checking only the final sum.
+    search_finds('Rattle: search finds the overflow when the requires checks only the final sum',
+        none, "Fits 64 total × PrefixSumsFit"-"PrefixSumsFit",
+        cex(panic_under_requires, [[1, -1], 9223372036854775807], overflow(add))),
+    search_finds('Rattle: search finds the overflow when the requires is dropped',
+        "    requires { specs.PrefixSumsFit seed items.now }\n"-"", none,
+        cex(panic_under_requires, [[1], 9223372036854775807], overflow(add))),
+    search_finds('Rattle: search finds an ensures that drops the seed',
+        "x) seed items.now }"-"x) 0 items.now }", none,
+        cex(ensures_violated, [[], 1], result(1))),
+    search_finds('Rattle: search finds a body that subtracts',
+        "acc += item"-"acc -= item", none,
+        cex(ensures_violated, [[1], 0], result(-1))),
+    maraca_check('Rattle: search finds a result that differs from the Prolog source',
+        ( sum_code(plain, [], Code),
+          rattle_target:rattle_specs(test_sum/3, Specs),
+          search(Code, Specs, source_sum_off, R),
+          R = report(_, Cexs),
+          memberchk(cex(source_mismatch, [[], 0], result(0, source(1))), Cexs) )).
+
+% A requires stronger than the code needs is a note, not a counter-example.
+test_contract_search_stronger :-
+    maraca_check('Rattle: search counts a too-strong requires without reporting it',
+        ( search_mutant(none,
+              "PrefixSumsFit total [] = Fits 64 total"-"PrefixSumsFit total [] = Fits 32 total", R),
+          R = report(stats(_, _, _, Stronger), []), Stronger > 0 )).
+
+% Code outside the fragment is refused, never passed.
+test_contract_search_refuses :-
+    maraca_check('Rattle: search refuses code and contracts outside its fragment',
+        ( search_mutant("for &item in items {"-"while &item in items {", none, R1),
+          R1 = not_in_fragment(_),
+          search_mutant("result ≡ foldl"-"result ≡ foldr", none, R2),
+          R2 = not_in_fragment(unknown_name(foldr)) )).
+
 % Check 4: compile with overflow-checks, run, compare with SWI on nonzero seeds
 sum_case(7, [], 'zero-length list with seed').
 sum_case(7, [3,-2,5], 'mixed list with seed').
@@ -278,4 +362,5 @@ run_tests :-
     test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
     test_maraca_sum_plain, test_maraca_sum_dialect, test_maraca_hello, test_maraca_component, test_maraca_refuses_broken,
     test_maraca_specs, test_maraca_refuses_broken_contract, test_maraca_refuses_broken_specs,
+    test_contract_search, test_contract_search_finds, test_contract_search_stronger, test_contract_search_refuses,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).
