@@ -11,31 +11,44 @@
 
 **What:** the parts of the heap-cell machine's bridge that ran user code on
 the `Value` coprocessor (`WamState`), or kept a user call's execution state
-there, now run on the cell machine (`CellWam`), so that the bridge only
-handles leaf builtins. In the owner's order: (1) dynamic-predicate calls,
-meta-call dispatch and the unknown-procedure policy; (2) the aggregates
-called as goals (`findall/3`, `findall/4`, `aggregate_all/3`, `bagof/3`,
-`setof/3`, `forall/2`). Not in this slice: `between/3`'s bridged redo, the
-output and stream builtins, `write/1`'s operator printing, deleting the
-`Value` machine.
+there, now run on the cell machine (`CellWam`). In the owner's order: (1)
+dynamic-predicate calls, meta-call dispatch and the unknown-procedure
+policy; (2) the aggregates that ran a user goal on the coprocessor when
+called as goals (`findall/3`, `aggregate_all/3`). R6b is a parity
+migration: no answer changes on either machine. Not in this slice:
+`between/3`'s bridged redo, the output and stream builtins, `write/1`'s
+operator printing, deleting the `Value` machine, and `findall/4`,
+`forall/2`, `bagof/3`, `setof/3` called as goals, which no machine
+implemented (both raise existence_error) and which are a capability change
+in a separate PR (§4).
 
 **Result:** under `UW_WAM_CELLS=1`, over the 27 harnesses and the
 conformance smoke, no program predicate, dynamic predicate, unknown
 procedure or aggregate is bridged any more, and the coprocessor runs no
 nested `Value` execution (`WamState::run` inside a bridged call: 174 → 1,
 the one left being the term parser of a bridged `read_term_from_atom/3`,
-§6). The pkg_resolver gates are `cmp`-identical to the frozen `Value`
-reference, every harness count is unchanged, and the new harness
-(270 tests) checks each ported path against SWI-Prolog and both machines.
+§6). No remaining bridged user goals were observed in these gates. That
+is an observation, not a guarantee that only leaves remain: the read
+family's fallback still enters the `Value` term parser, and
+`UW_WAM_CELLS_BRIDGE_ALL=1` still routes everything through the
+coprocessor. The pkg_resolver gates are
+`cmp`-identical to the frozen `Value` reference, every harness count is
+unchanged, and the new harness checks each ported path against SWI-Prolog
+and both machines (§8).
 
 ## 1. Commits
 
 | commit | what |
 | --- | --- |
-| `dea5a66` | part 1: no bridge for a name no builtin family implements; `current_predicate/1`, `clause/2`'s errors, `retract/1` of an unwritten A1 and the unknown-procedure policy on cells; new harness `tests/test_wam_rust_r6b_meta_on_cells.pl` |
-| `0a0bb18` | part 2: `findall/3` and `aggregate_all/3` called as goals run their goal on cells (`solve_all`) |
-| `ceef6e7` | part 2: `findall/4`, `forall/2`, `bagof/3`, `setof/3` called as goals, on cells (SWI-Prolog semantics; the `Value` runtime has none of them) |
+| part 1 | no bridge for a name no builtin family implements; `current_predicate/1`, `clause/2`'s errors, `retract/1` of an unwritten A1 and the unknown-procedure policy on cells; new harness `tests/test_wam_rust_r6b_meta_on_cells.pl` |
+| part 2 | `findall/3` and `aggregate_all/3` called as goals run their goal on cells (`solve_all`) |
 | (docs) | this report, ledger row D157, a stale comment |
+| review | the catch/3 regression program in the harness; `solve_all` at the step limit (§4) |
+
+The commits were first written with a third part, `findall/4`, `forall/2`,
+`bagof/3` and `setof/3` on cells; on review it was moved to a PR of its own
+(a capability change, not a parity migration), and R6b was rebased on main
+without it.
 
 ## 2. What ran user code on the coprocessor (findings)
 
@@ -53,16 +66,16 @@ are listed in full.
 | `current_predicate/1` (`current_predicate_call`) | every call bridged | **execution state**: its later answers were a coprocessor CP (`builtin_state` "current_predicate"), resumed as a bridged redo | on cells, its redo a cell CP (`Redo::CurPred`) |
 | meta-call dispatch (`call/N`, `\+`, `->`, `;`, `catch/3`, `ignore/1`, `maplist`, `include`, ...) | native since R2b/R3 | only through the builtins it dispatches to | covered by the rows above and below |
 | `findall/3`, `aggregate_all/3` called as goals (meta-called, or in a goal position the compiler does not inline: inside a findall goal, a disjunction arm, an if-then-else condition) | bridged to `builtin_findall` / `builtin_aggregate_all` | **yes**: `solve_all_copies` ran the goal on a clone of the coprocessor (`BodyGen`), with nested `Value` runs of compiled predicates, its lowered twins and its hot builtins (the R6a probe's `rr_w/5` and `agg_e/2`) | the goal runs on cells (§3) |
-| `findall/4`, `forall/2`, `bagof/3`, `setof/3` called as goals | bridged, then existence_error | **no**: the `Value` runtime has no builtin of these names (not in `is_runtime_builtin`), so the bridged call was the no-op above and both machines raised `existence_error(procedure, ...)` | implemented on cells with SWI-Prolog's semantics (§4). New behaviour on cells; the `Value` machine is unchanged |
+| `findall/4`, `forall/2`, `bagof/3`, `setof/3` called as goals | bridged, then existence_error | **no**: the `Value` runtime has no builtin of these names (not in `is_runtime_builtin`), so the bridged call was the no-op above and both machines raised `existence_error(procedure, ...)` | unchanged here: not runtime builtins, so with part 1 they raise existence_error on cells without the no-op bridge, as on the `Value` machine |
 
 The last row is the main difference from the slice's premise: these four
-did not run user goals on the coprocessor; they did not run at all. Porting
-them meant implementing them, on the cell machine only. That is kept in a
-commit of its own (`ceef6e7`) so it can be reviewed or dropped separately.
+did not run user goals on the coprocessor; they did not run at all.
+Implementing them is a capability change, not a migration, and is a
+separate PR.
 
 ## 3. The goal of an aggregate called as a goal, on cells
 
-`CellWam::solve(goal, template, first)` (`cell_wam.rs.mustache`, section
+`CellWam::solve_all(goal, template)` (`cell_wam.rs.mustache`, section
 "R6b: aggregates on the builtin route") is today's `solve_all_copies` on
 the cell machine:
 
@@ -75,7 +88,7 @@ the cell machine:
   unknown procedure inside it names the predicate holding the call (D147);
 * its continuation is a new sentinel, `COLLECT_PC`: reaching it exports the
   template (one `Detached` per solution) and backtracks, so the run returns
-  when the goal is exhausted (`first`: the first solution halts the run);
+  when the goal is exhausted;
 * the scope is rewound: the goal's bindings are undone and the machine is
   as it was, except the name counter, as on the `Value` machine (whose
   generators run on clones and keep the highest counter).
@@ -113,36 +126,25 @@ evaluation, not user code).
 `UW_WAM_CELLS_BRIDGE_ALL=1` (native off) keeps the bridged paths as the
 reference, as for the R4 builtins.
 
-## 4. findall/4, forall/2, bagof/3, setof/3 on cells
+## 4. A solve stopped by the step limit
 
-Built on `solve`, following SWI-Prolog:
-
-* `findall/4`: the answers end in the fourth argument;
-* `forall(C, A)`: `\+ (C, \+ A)`, first-solution, so it stops at the first
-  counterexample (`meta_forall_stop` prints `12no`, as SWI);
-* `bagof/3`, `setof/3` (library(bags)): the witness is the goal's free
-  variables, those not in the template and not bound by a leading `V^`
-  (stripped). Without a witness: the answers as findall gives them (setof:
-  sorted, duplicates removed); no answers fail. With one: the
-  `Witness-Template` answers are key-sorted, stable (setof: sorted as pairs,
-  duplicates removed), and each run of variant witnesses is one solution,
-  in order: the witness is unified with each key of the run (so variant
-  keys share their variables, as SWI's `bind_bagof_keys`), the result with
-  the run's templates (setof: sorted). Later runs are a cell choice point
-  (`Redo::Bag`).
-
-The cell machine reports these four as known procedures
-(`cell_only_builtin`), so a bagof with no answers fails instead of raising
-existence_error.
-
-Limits, unchanged by R6b: a clause-body `bagof`/`setof` with a free witness
-is inlined by the shared compiler and refused at generation
-(`bagof_setof_witness_grouping`); only the builtin route (meta-called, a
-disjunction arm, a findall goal, a dynamic rule body) reaches the grouped
-version. The free-variable set strips only leading `^` (ISO's iterated
-goal); SWI's handling of `^` elsewhere in the goal is not reproduced. The
-order of groups whose witnesses contain variables follows the standard
-order of the first copy and was not compared with SWI.
+`run` returns false both when the goal is exhausted (the normal end of a
+`solve_all`, whose continuation backtracks into every solution) and when
+the step limit is reached. The first version of `solve_all` ignored `run`'s
+result and only checked for a thrown ball, so a goal cut short by the limit
+handed back the answers collected so far: an empty or partial list. A new
+lib test (`a_solve_stopped_by_the_step_limit_gives_no_partial_answers`)
+reproduced it: over `member(X, [1..6])` with a step limit of 1,
+`solve_all` returned `[]`. `solve_all` now returns `None` when the limit is
+reached (`at_step_limit`), so findall/3 and aggregate_all/3 fail there
+instead of publishing; the outer run then stops at its next step. The test
+asserts, for every limit from 1 to 120, that the result is `None` or every
+answer. Through a program the partial list was not observable (the outer
+run stops before the next instruction); a second test
+(`an_aggregate_called_as_a_goal_stopped_by_the_step_limit_publishes_nothing`)
+pins that for findall/3, aggregate_all/3 and a nested findall in a dynamic
+rule body, for every limit from 1 to 200: the query fails or gives the whole
+answer. No step limit is set in the gates or the pkg_resolver.
 
 ## 5. A bug found on the way: a stale heap cell taken for an anchor
 
@@ -162,12 +164,17 @@ removes the trigger; the ISO errors of `current_predicate/1` and `clause/2`
 are detached inside a rewound scope, as the bridged call did. The harness
 pins the case (`unknown_meta_list`). The anchor check itself is unchanged
 and can still accept a stale cell in an unwritten slot of a block the
-import is filling (§9).
+import is filling (§11). That check is fixed in a PR of its own before
+R6c, with tests that a stale destination slot is never taken as an anchor
+and that a live outer variable keeps its identity.
 
 ## 6. What stays bridged, and why
 
-Measured on the gates (§7); all are leaves (they build terms, read or write
-streams, or enumerate data; none runs a program predicate):
+Measured on the gates (§7). None of them was observed running a program
+predicate in these gates; they build terms, read or write streams, or
+enumerate data. That is an observation over these gates, not a proof: the
+read fallback still runs the `Value` term parser, and
+`UW_WAM_CELLS_BRIDGE_ALL=1` bridges everything.
 
 | bridged | why it stays |
 | --- | --- |
@@ -193,12 +200,15 @@ in `count_bridge` (by name), `bridge_with` (every bridge entry), and on
 the `Value` side `WamState::run`, `execute_builtin` and `lowered_call`,
 each tagged with its context (`cop`: inside a cell machine). Run with
 `UW_WAM_CELLS=1` over the 27 harnesses and the conformance smoke, at
-`700a736` (before) and `ceef6e7` (after); counts summed over processes.
+`700a736` (before) and with all three parts applied (after); counts summed
+over processes. The third part (now a separate PR) adds no bridge traffic:
+without it, `findall/4`, `forall/2`, `bagof/3` and `setof/3` called as goals
+are not runtime builtins and raise existence_error without bridging.
 
 | family (bridged calls by name) | before | after |
 | --- | ---: | ---: |
 | program, dynamic and unknown-procedure names (the no-op bridge: `up_nodef_*`, `dyn_*`, `up_dyn*`, `up_dr*`, `nb_getval/2`, ...) | 178 | 0 |
-| aggregates called as goals: `aggregate_all/3` 98, `findall/3` 16, `bagof/3` 1 (a no-op: no such builtin) | 115 | 0 |
+| aggregates called as goals: `aggregate_all/3` 98, `findall/3` 16, `bagof/3` 1 (a no-op: no such builtin; existence_error before and after) | 115 | 0 |
 | `current_predicate/1` (bridge entries of its route, and its bridged redo) | 3 + 1 | 0 |
 | output: `write/1`, `nl/0`, `format/2`, `put_char/1` | 2,294 | 2,294 |
 | `between/3` and bridged redos (less `current_predicate/1`'s) | 2,919 | 2,919 |
@@ -235,12 +245,6 @@ and runs each on SWI-Prolog, the `Value` machine and cells:
   variables left unbound, nested findalls, an unknown goal, a dynamic goal;
   `aggregate_all/3` in a findall goal; every `aggregate_all` template
   meta-called, also on no answers;
-* `value_differs` (SWI = cells, the `Value` machine's existence_error
-  pinned, 16 programs): `findall/4` (body and meta-called); `bagof/3` and
-  `setof/3` grouped by one and two witnesses, with `^`, empty, sorted and
-  deduplicated, variant witnesses, in a disjunction backtracked into for
-  every group, after a cut, over a dynamic predicate, throwing; meta-called
-  `forall/2` true, false, stopping at the first counterexample, throwing;
 * `machines` (`Value` = cells, not oracled, 7 programs): variable names of
   meta-called answers and the counter after them; the caller context of an
   unknown goal in a meta-called findall, also inside a dynamic rule body
@@ -251,24 +255,26 @@ and runs each on SWI-Prolog, the `Value` machine and cells:
 * `no_user_code_bridged`: with `UW_WAM_CELLS_STATS=1` the cell run's
   bridged names include no ported operation and no program predicate.
 
-Result: 270 / 270 on both machines.
+Result: 174 / 174 on both machines.
 
 ## 9. Gates
 
-"Before" is main `700a736`, "after" each commit; all on this machine.
+"Before" is main `700a736`; "after" each commit as first written (with the
+third part), and R6b as rebased on main `f3702c1` without the third part
+and with the review changes; all on this machine.
 
-| gate | before (`700a736`) | `dea5a66` | `0a0bb18` | `ceef6e7` |
-| --- | --- | --- | --- | --- |
-| `build.sh` | builds, 5 warnings | same | same | same |
-| term differential | 2600 / 0 / 0 | 2600 / 0 / 0 | 2600 / 0 / 0 | 2600 / 0 / 0 |
-| term corpus | 51/51 | 51/51 | 51/51 | 51/51 |
-| `check_value_reference.sh` (term differential, corpus, `--bench` N=40 and N=5000, store differential, store corpus) | all 6 identical | all 6 identical | all 6 identical | all 6 identical |
-| store differential (indexed) | 503 / 0 / 0 | 503 / 0 / 0 | 503 / 0 / 0 | 503 / 0 / 0 |
-| store corpus | 51/51, identical to term | same | same | same |
-| lib tests (`cargo test --release --lib`) | 281 | 281 | 281 | 281 |
-| lib tests `--features paranoid` | 285 | 285 | 285 | 285 |
-| conformance smoke (`CONFORMANCE_TARGETS=rust`, 23 programs) on `Value` / on cells | 29/29 / 29/29 | 29/29 / 29/29 | 29/29 / 29/29 | 29/29 / 29/29 |
-| `test_wam_rust_r6b_meta_on_cells` on `Value` / on cells | (new) | 78 / 78 | 168 / 168 | 270 / 270 |
+| gate | before (`700a736`) | parts 1 to 3, as first written | R6b, rebased |
+| --- | --- | --- | --- |
+| `build.sh` | builds, 5 warnings | same | builds |
+| term differential | 2600 / 0 / 0 | 2600 / 0 / 0 | 2600 / 0 / 0 |
+| term corpus | 51/51 | 51/51 | 51/51 |
+| `check_value_reference.sh` (term differential, corpus, `--bench` N=40 and N=5000, store differential, store corpus) | all 6 identical | all 6 identical | all 6 identical |
+| store differential (indexed) | 503 / 0 / 0 | 503 / 0 / 0 | 503 / 0 / 0 |
+| store corpus | 51/51, identical to term | same | same |
+| lib tests (`cargo test --release --lib`) | 281 | 281 | 283 (the two step-limit tests) |
+| lib tests `--features paranoid` | 285 | 285 | 287 |
+| conformance smoke (`CONFORMANCE_TARGETS=rust`, 23 programs) on `Value` / on cells | 29/29 / 29/29 | 29/29 / 29/29 | 29/29 / 29/29 |
+| `test_wam_rust_r6b_meta_on_cells` on `Value` / on cells | (new) | 78, 168, 270 | 174 / 174 |
 
 Harnesses (`swipl -g "run_tests,halt" -t "halt(1)" tests/<f>`), passed /
 failed, on the `Value` machine (`env -u UW_WAM_CELLS`) and on cells
@@ -306,16 +312,17 @@ constant tokens), `value_literals` and `value_literals_compound`,
 `project_mode_shared_path_annotated`, `boundary_wrapper_matches_production`
 and `wrapper_shortest_distance_matches_closure`, as R6a lists them.
 
-The first version of `dea5a66` failed four `test_wam_rust_unknown_procedure`
+The first version of part 1 failed four `test_wam_rust_unknown_procedure`
 tests on cells (§5); the commits above are the fixed ones, and every gate in
-this table was run on them.
+this table was run on them. The rebased R6b was re-run on the harnesses of
+§8's table and the conformance smoke on both machines (PR description).
 
 ## 10. Performance
 
 `uw_resolve --bench`, `resolve_ms` (stderr), median of 7, before and after
 interleaved on an otherwise idle container:
 
-| N | before (`700a736`) | after (`ceef6e7`) | load_ms before / after |
+| N | before (`700a736`) | after (parts 1 to 3) | load_ms before / after |
 | ---: | ---: | ---: | ---: |
 | 40 | 0.947 ms | 0.833 ms | 0.172 / 0.184 |
 | 5000 | 11.763 ms | 10.577 ms | 20.637 / 19.785 |
@@ -326,17 +333,19 @@ binary 3,910,992 to 3,995,352 bytes.
 
 ## 11. For review
 
-* `bagof/3`, `setof/3`, `findall/4`, `forall/2` on the builtin route now
-  answer on cells and still raise existence_error on the `Value` machine
-  (the harness drivers' default engine): the two machines differ there by
-  design. Commit `ceef6e7` holds only that.
+* `findall/4`, `forall/2`, `bagof/3`, `setof/3` called as goals are
+  unchanged here (existence_error on both machines); implementing them on
+  cells is a separate PR.
 * `_C<n>` naming of meta-called answers (§3): kept because it is today's
   output on both machines; the compiled path keeps `_FA<n>`.
 * `ImportPolicy::Anchored` can take a stale `VAR` cell in an unwritten slot
   of a block being imported for the anchor's variable (§5). R6b removes the
-  trigger it hit; the check (`cell_bridge.rs.mustache`, `var_for`) is
-  unchanged. A fix would initialise a block's slots before filling them or
-  check the anchor against the session's own allocations.
-* `solve` runs the goal in a nested `CellWam::run` (Rust recursion per
-  nested aggregate, as the `Value` generators did) and stops a
-  first-solution solve by setting `pc = 0` at `COLLECT_PC`.
+  trigger it hit and keeps its regression program (`unknown_meta_list`);
+  the check (`cell_bridge.rs.mustache`, `var_for`) is unchanged. Its fix is
+  a PR of its own before R6c: initialise a block's slots before filling
+  them, or check the anchor against the session's own allocations, with
+  tests that a stale destination slot is never an anchor and that a live
+  outer variable keeps its identity.
+* `solve_all` runs the goal in a nested `CellWam::run` (Rust recursion per
+  nested aggregate, as the `Value` generators did) and returns `None` at
+  the step limit (§4).
