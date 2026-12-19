@@ -107,6 +107,45 @@ test_component_registered :-
         sub_string(Code, _, _, _, "pub fn component_double(input: i64) -> i64")
     ->  pass(T) ;   fail_test(T, 'component missing') ).
 
+% dot's review of #4509: the hook must check the clauses, not just the step op.
+% Swap in a wrong test_sum/3, expect the unsupported error, then restore.
+refused_shape(Label, Clauses) :-
+    T = 'Rattle: wrong test_sum/3 shape refused',
+    findall((test_sum(X,Y,Z) :- Bd), clause(test_sum(X,Y,Z), Bd), Saved),
+    retractall(test_sum(_,_,_)),
+    forall(member(C, Clauses), assertz(C)),
+    (   catch(( rattle_target:compile_predicate(test_sum/3, [], _), R = emitted ),
+              error(domain_error(rattle_supported_predicate, test_sum/3), _),
+              R = refused)
+    ->  true
+    ;   R = refused
+    ),
+    retractall(test_sum(_,_,_)),
+    forall(member(C, Saved), assertz(C)),
+    (   R == refused -> format('[PASS] ~w (~w)~n', [T, Label]) ;   fail_test(T, Label) ).
+
+test_wrong_shapes_refused :-
+    refused_shape('H + H step',
+        [ (test_sum([], Acc, Acc) :- true),
+          (test_sum([H|T], _, S) :- Acc1 is H + H, test_sum(T, Acc1, S)) ]),
+    refused_shape('base case drops the accumulator',
+        [ (test_sum([], _, 0) :- true),
+          (test_sum([H|T], Acc, S) :- Acc1 is Acc + H, test_sum(T, Acc1, S)) ]),
+    refused_shape('new accumulator not passed on',
+        [ (test_sum([], Acc, Acc) :- true),
+          (test_sum([H|T], Acc, S) :- _Acc1 is Acc + H, test_sum(T, Acc, S)) ]).
+
+test_sum_plain_experimental :-
+    T = 'Rattle: plain form labeled experimental, with prefix-sum requires',
+    sum_code(plain, [], Code),
+    rattle_target:rattle_specs(test_sum/3, Specs),
+    read_file_to_string('tests/fixtures/rattle/test_sum_specs.antt', Golden, [encoding(utf8)]),
+    (   sub_string(Code, _, _, _, "EXPERIMENTAL"),
+        sub_string(Code, _, _, _, "requires { specs.PrefixSumsFit seed items.now }"),
+        sub_string(Specs, _, _, _, "EXPERIMENTAL"),
+        Specs == Golden
+    ->  pass(T) ;   fail_test(T, 'label, requires or specs golden mismatch') ).
+
 % Check 4: compile with overflow-checks, run, compare with SWI on nonzero seeds
 sum_case(7, [], 'zero-length list with seed').
 sum_case(7, [3,-2,5], 'mixed list with seed').
@@ -131,12 +170,14 @@ sum_case_matches(Seed, Items, Label, T) :-
     (   S1 == exit(0)
     ->  process_create(Base, [], [stdout(pipe(Out)), process(P2)]),
         read_string(Out, _, Raw), close(Out),
-        process_wait(P2, _),
-        split_string(Raw, "", " \n", [Trim]),
-        number_string(Got, Trim),
-        (   Got =:= Expected
+        process_wait(P2, S2),
+        (   S2 \== exit(0)
+        ->  fail_test(T, run_failed(Label, S2))
+        ;   split_string(Raw, "", " \n", [Trim]),
+            catch(number_string(Got, Trim), _, fail),
+            Got =:= Expected
         ->  format('[PASS] ~w (~w)~n', [T, Label])
-        ;   fail_test(T, mismatch(Label, Got, Expected))
+        ;   fail_test(T, mismatch(Label, Raw, Expected))
         )
     ;   fail_test(T, rustc_failed(Label, S1))
     ).
@@ -160,5 +201,5 @@ process_which(Exe) :- catch(absolute_file_name(path(Exe), _, [access(execute)]),
 
 run_tests :-
     nb_setval(rattle_failed, false),
-    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
+    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).
