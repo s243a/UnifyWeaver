@@ -22,7 +22,11 @@ td_report(Directives, PI, R) :-
     definition_file(F),
     ptx_body_shape_file(F, Directives, PI, R).
 
-td_decls([ptx_table(parent/2, [key([1])]),
+% What valid_tree/0 checks when the tree is loaded: one root fact, one
+% parent fact per node, and the root has no parent.
+td_decls([ptx_table(root/1, [key([1])]),
+          ptx_table(parent/2, [key([1])]),
+          ptx_disjoint(root/1, parent/2),
           ptx_bound(anc/2, max_depth(64))]).
 
 % Program = the definition file's clauses + Extra (clauses or directives).
@@ -58,20 +62,21 @@ test(lowerable) :-
            call(shared/3, inline, det), arith([affine]), bind(var)].
 
 % Section 5: the generic shared/3 compares every pair of slots of two
-% padded ancestor rows: 65 x 65 at max_depth 64.
+% padded ancestor rows: 65 x 65 at max_depth 64. Inside the count, the
+% all-bound anc(B, X) counts its proofs, so it is an enumeration too.
 test(shared_is_quadratic) :-
     td_decls(Ds),
     td_report([mode(tree_distance(+, +, -))|Ds], tree_distance/3, R),
     callee_clauses(R, shared/3, shared(+, +, -), [clause(1, _, Ls)]),
     Ls == [aggregate(count, slots(4225),
-                     [call(anc/2, inline, enum(65)), call(anc/2, inline, test)]),
+                     [call(anc/2, inline, enum(65)), call(anc/2, inline, enum(65))]),
            bind(var)].
 
 test(anc_is_a_bounded_walk) :-
     td_decls(Ds),
     td_report([mode(tree_distance(+, +, -))|Ds], tree_distance/3, R),
     memberchk(callee(anc/2, anc(+, -), enum(65), walk(enumerate(65)), _), R.callees),
-    memberchk(callee(anc/2, anc(+, +), test, walk(test(64)), _), R.callees),
+    memberchk(callee(anc/2, anc(+, +), enum(65), walk(enumerate(65)), _), R.callees),
     callee_clauses(R, anc/2, anc(+, -), [_, clause(2, shapes([s1, s4]), L2)]),
     L2 == [lookup(parent/2, key([1])), recursive_call(anc/2), bind(var)].
 
@@ -84,7 +89,9 @@ test(materialize_hints) :-
 test(obligations) :-
     td_decls(Ds),
     td_report([mode(tree_distance(+, +, -))|Ds], tree_distance/3, R),
-    R.obligations == [load_check(at_most_one(parent/2, key([1])))].
+    R.obligations == [load_check(at_most_one(parent/2, key([1]))),
+                      load_check(at_most_one(root/1, key([1]))),
+                      load_check(disjoint_keys(root/1, parent/2))].
 
 % With named methods, the generic lowering is a parity check (section 4).
 test(named_is_parity_check) :-
@@ -95,21 +102,50 @@ test(named_is_parity_check) :-
     R.role == parity_check.
 
 test(no_bound_refused) :-
-    td_report([mode(tree_distance(+, +, -)), ptx_table(parent/2, [key([1])])],
-              tree_distance/3, R),
+    td_decls(Ds),
+    exclude(==(ptx_bound(anc/2, max_depth(64))), Ds, Ds1),
+    td_report([mode(tree_distance(+, +, -))|Ds1], tree_distance/3, R),
     refused(R, unbounded(anc/2), host).
 
 % Without the key, a node may have several parents: depth/2 and shared/3
 % still aggregate, but anc/2's step fans out.
 test(no_parent_key_refused) :-
-    td_report([mode(tree_distance(+, +, -)), ptx_bound(anc/2, max_depth(64))],
-              tree_distance/3, R),
+    td_decls(Ds),
+    exclude(==(ptx_table(parent/2, [key([1])])), Ds, Ds1),
+    td_report([mode(tree_distance(+, +, -))|Ds1], tree_distance/3, R),
     refused(R, unbounded(anc/2, fanout(parent/2)), host).
+
+% Inside shared/3's count, anc/2 and node/1 count proofs, so a second
+% root fact for the same node would count twice: without a key on
+% root/1 the count has no bound.
+test(no_root_key_refused) :-
+    td_decls(Ds),
+    exclude(==(ptx_table(root/1, [key([1])])), Ds, Ds1),
+    td_report([mode(tree_distance(+, +, -))|Ds1], tree_distance/3, R),
+    refused(R, unbounded(root/1), host).
+
+% Without the disjoint keys, a node that is a root and has a parent has two
+% proofs of node/1, so anc/2 enumerates up to 2 x 65.
+test(no_disjoint_doubles_the_count) :-
+    td_decls(Ds),
+    exclude(==(ptx_disjoint(root/1, parent/2)), Ds, Ds1),
+    td_report([mode(tree_distance(+, +, -))|Ds1], tree_distance/3, R),
+    R.verdict == lowerable,
+    callee_clauses(R, shared/3, shared(+, +, -), [clause(1, _, [aggregate(count, slots(16900), _)|_])]).
 
 test(no_mode_refused) :-
     td_decls(Ds),
     td_report(Ds, tree_distance/3, R),
     refused(R, no_mode(tree_distance/3), none).
+
+% Outside an aggregate, the same all-bound anc/2 is a yes/no walk.
+test(anc_as_a_test) :-
+    td_program([(:- mode(is_anc(+, +, -))),
+                (is_anc(A, B, T) :- ( anc(A, B) -> T = 1 ; T = 0 ))], P),
+    ptx_body_shape(is_anc/3, P, R),
+    R.verdict == lowerable,
+    clause_labels(R, 1, [if_then_else([call(anc/2, inline, test)], _, _), bind(var)]),
+    memberchk(callee(anc/2, anc(+, +), test, walk(test(64)), _), R.callees).
 
 :- end_tests(ptx_body_shape_tree_distance).
 
@@ -349,6 +385,68 @@ test(static_facts_many_answers) :-
         [ (:- mode(p(+, -))), (p(X, Y) :- likes(X, Y)),
           likes(1, 2), likes(1, 3), likes(2, 3) ], R),
     refused(R, nondeterministic(likes/2), wam).
+
+% [dot] on #4515: an all-bound helper call inside an aggregate counts
+% proofs. With edge(a, b) and edge(a, c), SWI gives
+% aggregate_all(count, hit(a), N) = 2.
+test(helper_proofs_counted) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))),
+          (p(X, N) :- aggregate_all(count, hit(X), N)),
+          (hit(X) :- edge(X, _)),
+          edge(a, b), edge(a, c) ], R),
+    R.verdict == lowerable,
+    clause_labels(R, 1, [aggregate(count, slots(2), [call(hit/1, inline, enum(2))]), bind(var)]),
+    memberchk(callee(hit/1, hit(+), enum(2), single_clause,
+                     [clause(1, shapes([s1]), [scan(edge/2, max(2))])]), R.callees).
+
+% Outside an aggregate the same helper is a yes/no test.
+test(helper_as_test) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))),
+          (p(X, T) :- ( hit(X) -> T = 1 ; T = 0 )),
+          (hit(X) :- edge(X, _)),
+          edge(a, b), edge(a, c) ], R),
+    R.verdict == lowerable,
+    clause_labels(R, 1, [if_then_else([call(hit/1, inline, test)], _, _), bind(var)]).
+
+% Duplicate facts count twice inside an aggregate.
+test(duplicate_facts_counted) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))),
+          (p(X, N) :- aggregate_all(count, flag(X), N)),
+          flag(1), flag(1), flag(2) ], R),
+    clause_labels(R, 1, [aggregate(count, slots(2), [scan(flag/1, max(2))]), bind(var)]).
+
+% [dot] on #4515: max_answers(N) is a load check, and facts that break it
+% are refused, not truncated.
+test(max_answers_obligation) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))), (:- ptx_table(likes/2, [max_answers(4)])),
+          (p(X, N) :- aggregate_all(count, likes(X, _), N)) ], R),
+    R.verdict == lowerable,
+    clause_labels(R, 1, [aggregate(count, slots(4), [scan(likes/2, max(4))]), bind(var)]),
+    R.obligations == [load_check(at_most_answers(4, likes/2, key([1])))].
+
+test(max_answers_exceeded) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))), (:- ptx_table(likes/2, [max_answers(2)])),
+          (p(X, N) :- aggregate_all(count, likes(X, _), N)),
+          likes(1, 2), likes(1, 3), likes(1, 4) ], R),
+    refused(R, table_exceeds_declaration(likes/2, max_answers(2), 3), none).
+
+test(key_exceeded) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))), (:- ptx_table(parent/2, [key([1])])),
+          (p(X, Y) :- parent(X, Y)),
+          parent(2, 1), parent(2, 3) ], R),
+    refused(R, table_exceeds_declaration(parent/2, key([1]), 2), none).
+
+test(max_answers_invalid, [error(domain_error(positive_integer, max_answers(0)))]) :-
+    ptx_body_shape(p/2, [ (:- ptx_table(likes/2, [max_answers(0)])) ], _).
+
+test(key_invalid, [error(domain_error(key_positions_within(1, 2), key([3])))]) :-
+    ptx_body_shape(p/2, [ (:- ptx_table(likes/2, [key([3])])) ], _).
 
 test(static_facts_counted) :-
     ptx_body_shape(p/2,

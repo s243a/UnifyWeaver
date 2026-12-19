@@ -17,9 +17,12 @@
 %   :- mode(near(+, +, +, -)).          declared mode (+ input, - output),
 %                                       spelled as the repository's mode/1
 %   :- ptx_table(parent/2, [key([1])]). a fact table loaded later; key(Ps):
-%                                       at most one fact per key, checked
-%                                       when the facts are loaded;
-%                                       max_answers(N): at most N per key
+%                                       at most one fact per key;
+%                                       max_answers(N): at most N facts per
+%                                       value of a call's bound arguments.
+%                                       Each is a load check in the report's
+%                                       obligations, and facts in Program
+%                                       are checked against it now
 %   :- ptx_bound(anc/2, max_depth(64)). bound on a recursion's depth
 %   :- ptx_named(tree_distance/3).      has a named method (its own kernel)
 %   :- ptx_disjoint(root/1, parent/2).  no key has facts in both tables,
@@ -32,9 +35,11 @@
 % Only the predicate asked about needs a mode. Callees take the mode of
 % each call: an argument bound at the call is an input. Determinism is
 % inferred and checked for that mode, never taken from a declaration
-% (note section 1, [dot]). "At most one answer" means at most one distinct
-% answer: a goal whose arguments are all bound is a test, and two proofs of
-% the same test are one answer.
+% (note section 1, [dot]). Outside an aggregate, "at most one answer" means
+% at most one distinct answer: a goal whose arguments are all bound is a
+% yes/no test, and two proofs of it are one answer. Inside an aggregate
+% every proof counts, as in SWI's aggregate_all(count, ...), so the same
+% goal is classified by its number of proofs ([dot] on #4515).
 %
 % The report is a dict:
 %
@@ -169,7 +174,7 @@ add_directive(mode(Spec), C0, C) :- !,
     (   maplist(mode_arg, Ms) -> true ; domain_error(mode_spec, Spec) ),
     C = C0.put(modes, [mode(Name/Arity, Ms)|C0.modes]).
 add_directive(ptx_table(PI, Opts), C0, C) :- !,
-    must_be(list, Opts),
+    check_table_decl(PI, Opts),
     C = C0.put(tables, [table(PI, Opts)|C0.tables]).
 add_directive(ptx_bound(PI, max_depth(K)), C0, C) :- !,
     must_be(nonneg, K),
@@ -183,6 +188,25 @@ add_directive(dynamic(Spec), C0, C) :- !,
     append(PIs, C0.dynamic, Ds),
     C = C0.put(dynamic, Ds).
 add_directive(_, C, C).                 % other directives are not about shapes
+
+check_table_decl(PI, Opts) :-
+    (   PI = N/A, atom(N), integer(A), A >= 0 -> true
+    ;   type_error(predicate_indicator, PI)
+    ),
+    must_be(list, Opts),
+    forall(member(O, Opts), table_option(O, A)).
+
+table_option(key(Ps), A) :- !,
+    (   is_list(Ps), Ps \== [],
+        forall(member(P, Ps), ( integer(P), P >= 1, P =< A )),
+        sort(Ps, S), length(S, L), length(Ps, L)
+    ->  true
+    ;   domain_error(key_positions_within(1, A), key(Ps))
+    ).
+table_option(max_answers(N), _) :- !,
+    (   integer(N), N >= 1 -> true ; domain_error(positive_integer, max_answers(N)) ).
+table_option(O, _) :-
+    domain_error(ptx_table_option, O).
 
 mode_arg(+).
 mode_arg(-).
@@ -204,15 +228,21 @@ pred_clauses(Ctx, Name/Arity, Cls) :-
 
 % A predicate is a fact table when it is declared one, or declared dynamic
 % with no clauses, or every clause is a ground fact.
-table_kind(Ctx, PI, declared(Opts)) :-
-    memberchk(table(PI, Opts), Ctx.tables), !.
+% A declared table may also have facts in the program; they are checked
+% against the declaration.
+table_kind(Ctx, PI, declared(Opts, Facts)) :-
+    memberchk(table(PI, Opts), Ctx.tables), !,
+    pred_clauses(Ctx, PI, Cls),
+    include(ground_fact, Cls, Facts).
 table_kind(Ctx, PI, Kind) :-
     pred_clauses(Ctx, PI, Cls),
     (   Cls == []
-    ->  memberchk(PI, Ctx.dynamic), Kind = declared([])
+    ->  memberchk(PI, Ctx.dynamic), Kind = declared([], [])
     ;   forall(member(H-B, Cls), (B == true, ground(H))),
         Kind = static(Cls)
     ).
+
+ground_fact(H-B) :- B == true, ground(H).
 
 % ---------------------------------------------------------------------------
 % Classifying a predicate for one mode
@@ -226,41 +256,52 @@ classify_pred(PI, Mode, Cx, Ctx, Stack, Pred) :-
 
 classify_pred(PI, Mode, TMode, Cx, Ctx, Stack, Pred) :-
     (   table_kind(Ctx, PI, TK)
-    ->  classify_table(PI, TMode, TK, Pred)
+    ->  classify_table(PI, TMode, TK, Cx, Pred)
     ;   pred_clauses(Ctx, PI, Cls), Cls \== []
     ->  classify_rules(PI, Mode, Cx, Ctx, Stack, Cls, Pred)
     ;   Pred = pred(PI, Mode, refused(unknown_predicate(PI)), none, [], [], [], [])
     ).
 
-% Tables (S1).
-classify_table(PI, Mode, TK, pred(PI, Mode, Kind, facts, [], Obls, [], [])) :-
+% Tables (S1). Outside an aggregate a call with no outputs only asks
+% whether a fact exists. Inside one, it counts proofs, so duplicate facts
+% count as SWI counts them ([dot] on #4515).
+classify_table(PI, Mode, TK, Cx, pred(PI, Mode, Kind, facts, [], Obls, [], [])) :-
     positions(Mode, +, Bs),
     positions(Mode, -, Os),
-    (   Os == []
+    (   Os == [], Cx \== agg
     ->  Kind = test(1), Obls = []
     ;   Bs == []
     ->  Kind = refused(table_axis(PI)), Obls = []
-    ;   TK = static(Cls)
-    ->  static_answers(Cls, Bs, Max),
-        (   Max =< 1
-        ->  Kind = det(1), Obls = []
-        ;   Kind = enum(Max, nondeterministic(PI)), Obls = []
-        )
-    ;   TK = declared(Opts),
-        (   memberchk(key(Key), Opts), subset(Key, Bs)
-        ->  Kind = det(1), Obls = [load_check(at_most_one(PI, key(Key)))]
-        ;   memberchk(max_answers(N), Opts)
-        ->  Kind = enum(N, nondeterministic(PI)), Obls = []
-        ;   Kind = enum(unbounded(unbounded(PI)), nondeterministic(PI)), Obls = []
-        )
+    ;   table_answers(PI, TK, Bs, Kind, Obls)
+    ).
+
+% table_answers(+PI, +TableKind, +BoundPositions, -Kind, -Obligations)
+table_answers(PI, static(Cls), Bs, Kind, []) :-
+    static_answers(Cls, Bs, Max),
+    (   Max =< 1 -> Kind = det(1) ; Kind = enum(Max, nondeterministic(PI)) ).
+table_answers(PI, declared(Opts, Facts), Bs, Kind, Obls) :-
+    (   memberchk(key(Key), Opts), subset(Key, Bs)
+    ->  Decl = key(Key), Limit = 1, Ps = Key,
+        K0 = det(1), O0 = [load_check(at_most_one(PI, key(Key)))]
+    ;   memberchk(max_answers(N), Opts)
+    ->  Decl = max_answers(N), Limit = N, Ps = Bs,
+        K0 = enum(N, nondeterministic(PI)),
+        O0 = [load_check(at_most_answers(N, PI, key(Bs)))]
+    ;   Decl = none
+    ),
+    (   Decl == none
+    ->  Kind = enum(unbounded(unbounded(PI)), nondeterministic(PI)), Obls = []
+    ;   Facts \== [], static_answers(Facts, Ps, Max), Max > Limit
+    ->  Kind = refused(table_exceeds_declaration(PI, Decl, Max)), Obls = []
+    ;   Kind = K0, Obls = O0
     ).
 
 table_label(PI, Mode, Kind, Label) :-
     positions(Mode, +, Bs),
-    (   Kind = test(_) -> Label = member(PI, key(Bs))
-    ;   Kind = det(_)  -> Label = lookup(PI, key(Bs))
-    ;   Kind = enum(N, _), integer(N) -> Label = scan(PI, max(N))
-    ;   Label = scan(PI, unbounded)
+    (   Kind = enum(N, _) -> ( integer(N) -> Label = scan(PI, max(N)) ; Label = scan(PI, unbounded) )
+    ;   \+ memberchk(-, Mode) -> Label = member(PI, key(Bs))
+    ;   Kind = test(_) -> Label = member(PI, key(Bs))
+    ;   Label = lookup(PI, key(Bs))
     ).
 
 static_answers(Cls, Bs, Max) :-
@@ -295,7 +336,7 @@ classify_rules(PI, Mode, Cx, Ctx, Stack, Cls, Pred) :-
     collect_extras(CRs, Obls0, Hints, Callees),
     (   member(cr(_, refused(_, R), _), CRs)
     ->  Kind = refused(R), How = none, Obls = Obls0
-    ;   combine_clauses(PI, Mode, Ctx, Cls, CRs, Kind, How, Obls1),
+    ;   combine_clauses(PI, Mode, Cx, Ctx, Cls, CRs, Kind, How, Obls1),
         append(Obls0, Obls1, Obls)
     ),
     maplist(clause_report, CRs, Clauses),
@@ -312,8 +353,10 @@ clause_report(cr(I, ok(Labels), _), clause(I, shapes(Ss), Labels)) :- !,
     labels_shapes(Labels, Ss).
 clause_report(cr(I, refused(G, R), _), clause(I, refused(G, R))).
 
-combine_clauses(PI, Mode, Ctx, Cls, CRs, Kind, How, Obls) :-
-    (   memberchk(-, Mode) -> HasOut = true ; HasOut = false ),
+% Inside an aggregate a predicate with no outputs still counts its proofs,
+% so it is classified as if it had outputs ([dot] on #4515).
+combine_clauses(PI, Mode, Cx, Ctx, Cls, CRs, Kind, How, Obls) :-
+    (   ( memberchk(-, Mode) ; Cx == agg ) -> HasOut = true ; HasOut = false ),
     findall(I-X, member(cr(I, ok(_), X), CRs), Infos),
     findall(I-R, ( member(I-X, Infos), R = X.rec, R > 0 ), RecIs),
     (   RecIs \== []
@@ -707,7 +750,10 @@ call_goal(G, Callee, Env, Counts, Cx, St0, St, Labels) :-
     maplist(arg_mode(St0, Counts, Cx), As, AMs),
     maplist(callee_mode, AMs, CMode),
     maplist(table_mode, AMs, TMode),
-    (   memberchk(out, AMs) -> IsTest = false ; IsTest = true ),
+    (   memberchk(out, AMs) -> IsTest = false
+    ;   Cx == agg -> IsTest = false             % proofs are counted
+    ;   IsTest = true
+    ),
     out_vars(As, AMs, Outs),
     (   Callee == Self
     ->  (   CMode == SelfMode -> true ; refuse(mode_changes_in_recursion(Self, SelfMode, CMode)) ),
@@ -956,6 +1002,7 @@ shape_reason_tier(not_exact(_), array).
 shape_reason_tier(nonlinear_recursion(_), array).
 shape_reason_tier(table_axis(_), array).
 shape_reason_tier(unknown_predicate(_), none).
+shape_reason_tier(table_exceeds_declaration(_, _, _), none).
 shape_reason_tier(no_mode(_), none).
 shape_reason_tier(output_not_bound(_), none).
 shape_reason_tier(unbound_in_arithmetic(_), none).
