@@ -134,6 +134,17 @@ r6_clause(dyn_unknown,
                      write(caught(N, A))),
                nl)).
 r6_expect(dyn_unknown, all3).
+% an unknown procedure meta-called by include/3 and maplist/2, caught: the
+% ball's variables must not alias a stale heap cell when catch/3 imports it
+% (the run's registers are copied out afterwards)
+r6_clause(unknown_meta_list,
+          (r6_unknown_meta_list :-
+               catch(( include(r6_nodef_x, [1, 2], L), write(L) ),
+                     error(existence_error(procedure, N/A), _), write(caught(N, A))),
+               catch(maplist(r6_nodef_y, [1, 2]),
+                     error(existence_error(procedure, M/B), _), write(caught(M, B))),
+               nl)).
+r6_expect(unknown_meta_list, all3).
 % the unknown-procedure policy in a rule body (also run under
 % UW_WAM_UNKNOWN=warning and =fail, below)
 r6_clause(dyn_unknown_policy,

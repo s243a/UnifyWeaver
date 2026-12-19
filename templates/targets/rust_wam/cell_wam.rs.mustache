@@ -1021,6 +1021,12 @@ impl CellWam {
         }
     }
 
+    /// True once the step limit (when set) is reached: `run` then returns
+    /// false at its next step whatever the goal's state.
+    fn at_step_limit(&self) -> bool {
+        self.step_limit > 0 && self.step_count >= self.step_limit
+    }
+
     /// Run until halt (pc 0), failure, or the step limit.
     pub fn run(&mut self) -> bool {
         // A `WamState::run` inside (the coprocessor's nested runs) is never
@@ -1034,7 +1040,7 @@ impl CellWam {
             if pc == 0 {
                 return true;
             }
-            if self.step_limit > 0 && self.step_count >= self.step_limit {
+            if self.at_step_limit() {
                 return false;
             }
             if !Arc::ptr_eq(&code, &self.code) {
@@ -4233,8 +4239,12 @@ impl CellWam {
     }
 
     /// Every solution of `goal` as an export of `template` at that solution,
-    /// in order; `None` when a ball was thrown (it stays in flight). The
-    /// machine is as it was before the call, except the name counter.
+    /// in order; `None` when a ball was thrown (it stays in flight) or the
+    /// step limit stopped the goal before it was exhausted (`run` returns
+    /// false for both an exhausted goal and the limit, so the answers so far
+    /// would be a partial list; the caller fails and the outer run stops at
+    /// its next step). The machine is as it was before the call, except the
+    /// name counter.
     fn solve_all(&mut self, goal: Cell, template: Cell) -> Option<Vec<Detached>> {
         let site = self.caller_pc_at(self.m.pc);
         let s = self.m.open_scope(ScopePolicy::SOLVE_ALL);
@@ -4246,7 +4256,7 @@ impl CellWam {
         let _ = self.run();
         let acc = self.solve_acc.pop().unwrap_or_default();
         self.m.rewind_close(s);
-        if self.thrown_ball.is_some() {
+        if self.thrown_ball.is_some() || self.at_step_limit() {
             return None;
         }
         Some(acc)
