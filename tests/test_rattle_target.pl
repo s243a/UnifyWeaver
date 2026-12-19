@@ -2,6 +2,7 @@
 % Usage: swipl -g run_tests -t halt tests/test_rattle_target.pl
 :- use_module('../src/unifyweaver/targets/rattle_target').
 :- use_module('../src/unifyweaver/core/target_registry').
+:- use_module(rattle_check/lint).
 
 pass(T) :- format('[PASS] ~w~n', [T]).
 fail_test(T, R) :- format('[FAIL] ~w: ~w~n', [T, R]), nb_setval(rattle_failed, true).
@@ -22,6 +23,25 @@ test_sanitize :-
     (   sanitize_rattle_name(ghost, 'ghost_'), sanitize_rattle_name(foo, foo)
     ->  pass(T) ;   fail_test(T, 'bad sanitize') ).
 
+test_lint_clean :-
+    T = 'Rattle: lint accepts hello-world',
+    rattle_target:compile_predicate(hello/0, [], Code),
+    (   lint_rattle_source(Code, []) -> pass(T) ;   fail_test(T, 'false positive') ).
+
+test_lint_rejects :-
+    T = 'Rattle: lint rejects subset violations',
+    (   lint_rattle_source("use serde::Serialize;\nuse std::vec::*;\nstatic mut X: i32 = 0;", P),
+        memberchk(crate_use("serde"), P),
+        memberchk(glob_import("std::vec::*"), P),
+        memberchk(forbidden("static mut"), P)
+    ->  pass(T) ;   fail_test(T, 'missed violation') ).
+
+test_allowlist :-
+    T = 'Rattle: allowlist flags unknown method only',
+    (   allowlist_problems("v.push(1); v.not_a_real_method(2);", U),
+        U == ["not_a_real_method"]
+    ->  pass(T) ;   fail_test(T, 'allowlist mismatch') ).
+
 % Checks 3-4: rustc, skipped with a message when missing
 test_rustc :-
     T = 'Rattle: rustc type-check',
@@ -41,5 +61,5 @@ process_which(Exe) :- catch(absolute_file_name(path(Exe), _, [access(execute)]),
 
 run_tests :-
     nb_setval(rattle_failed, false),
-    test_registered, test_hello, test_sanitize, test_rustc,
+    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_rustc,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).
