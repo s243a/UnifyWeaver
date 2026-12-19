@@ -101,7 +101,7 @@ write_rattle_program(Code, Filename) :-
 
 % Only the add-accumulator step (test_sum/3) is supported; other steps fail so the
 % dispatcher reports the missing support instead of emitting wrong code.
-tail_recursion:compile_tail_pattern(rattle, PredStr, 3, _Base, _Rec, _AccPos, add_element, _Exit, Code) :-
+tail_recursion:compile_tail_pattern(rattle, PredStr, 3, _Base, _Rec, _AccPos, arithmetic(_ + _), _Exit, Code) :-
     catch(b_getval(rattle_hook_options, Opts), _, Opts = []),
     option(rattle_form(Form), Opts, plain),
     atom_string(PredAtom, PredStr),
