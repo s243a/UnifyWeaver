@@ -442,6 +442,32 @@ test(key_exceeded) :-
           parent(2, 1), parent(2, 3) ], R),
     refused(R, table_exceeds_declaration(parent/2, key([1]), 2), none).
 
+% [dot] on #4515 (d501034): a ptx_table declaration must not hide rules.
+test(declared_table_with_rules_refused) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))), (:- ptx_table(edge/2, [key([1])])),
+          (p(X, Y) :- edge(X, Y)),
+          (edge(X, Y) :- other_edge(X, Y)),
+          other_edge(1, 2) ], R),
+    refused(R, declared_table_has_rules(edge/2), none).
+
+test(declared_table_with_facts_and_a_rule_refused) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))), (:- ptx_table(edge/2, [key([1])])),
+          (p(X, Y) :- edge(X, Y)),
+          edge(1, 2),
+          (edge(X, Y) :- other_edge(X, Y)),
+          other_edge(3, 4) ], R),
+    refused(R, declared_table_has_rules(edge/2), none).
+
+test(declared_table_with_facts_only) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))), (:- ptx_table(edge/2, [key([1])])),
+          (p(X, Y) :- edge(X, Y)),
+          edge(1, 2), edge(2, 3) ], R),
+    R.verdict == lowerable,
+    clause_labels(R, 1, [lookup(edge/2, key([1])), bind(var)]).
+
 test(max_answers_invalid, [error(domain_error(positive_integer, max_answers(0)))]) :-
     ptx_body_shape(p/2, [ (:- ptx_table(likes/2, [max_answers(0)])) ], _).
 

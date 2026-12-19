@@ -229,11 +229,15 @@ pred_clauses(Ctx, Name/Arity, Cls) :-
 % A predicate is a fact table when it is declared one, or declared dynamic
 % with no clauses, or every clause is a ground fact.
 % A declared table may also have facts in the program; they are checked
-% against the declaration.
-table_kind(Ctx, PI, declared(Opts, Facts)) :-
+% against the declaration. A declared table with any other clause is
+% refused: the declaration would hide a computed relation ([dot] on #4515).
+table_kind(Ctx, PI, Kind) :-
     memberchk(table(PI, Opts), Ctx.tables), !,
     pred_clauses(Ctx, PI, Cls),
-    include(ground_fact, Cls, Facts).
+    (   forall(member(C, Cls), ground_fact(C))
+    ->  Kind = declared(Opts, Cls)
+    ;   Kind = declared_with_rules
+    ).
 table_kind(Ctx, PI, Kind) :-
     pred_clauses(Ctx, PI, Cls),
     (   Cls == []
@@ -268,7 +272,9 @@ classify_pred(PI, Mode, TMode, Cx, Ctx, Stack, Pred) :-
 classify_table(PI, Mode, TK, Cx, pred(PI, Mode, Kind, facts, [], Obls, [], [])) :-
     positions(Mode, +, Bs),
     positions(Mode, -, Os),
-    (   Os == [], Cx \== agg
+    (   TK == declared_with_rules
+    ->  Kind = refused(declared_table_has_rules(PI)), Obls = []
+    ;   Os == [], Cx \== agg
     ->  Kind = test(1), Obls = []
     ;   Bs == []
     ->  Kind = refused(table_axis(PI)), Obls = []
@@ -1003,6 +1009,7 @@ shape_reason_tier(nonlinear_recursion(_), array).
 shape_reason_tier(table_axis(_), array).
 shape_reason_tier(unknown_predicate(_), none).
 shape_reason_tier(table_exceeds_declaration(_, _, _), none).
+shape_reason_tier(declared_table_has_rules(_), none).
 shape_reason_tier(no_mode(_), none).
 shape_reason_tier(output_not_bound(_), none).
 shape_reason_tier(unbound_in_arithmetic(_), none).
