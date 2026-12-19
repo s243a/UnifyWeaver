@@ -60,11 +60,14 @@ clean_comma(S, Clean) :-
 
 %% parse_arity(+Functor, -Arity)
 %  Extracts the integer arity from a "name/arity" functor string.
-%  Falls back to 0 for malformed or arity-less functors. Matches the
-%  semantics of the generated Elixir parse_functor_arity/1 exactly so
+%  The name may contain "/", so the separator is the last "/":
+%  "//2" is arity 2. Falls back to 0 for malformed or arity-less
+%  functors. Matches the generated Elixir parse_functor_arity/1 so
 %  codegen-time pre-computation gives the same result as runtime parse.
 parse_arity(Functor, Arity) :-
-    (   split_string(Functor, "/", "", [_, ArityStr]),
+    (   split_string(Functor, "/", "", Parts),
+        Parts = [_,_|_],
+        last(Parts, ArityStr),
         catch(number_string(Arity, ArityStr), _, false)
     ->  true
     ;   Arity = 0
