@@ -1,0 +1,8 @@
+# Skeleton, not wired into CI. Copy the emitted .rt to src/lib.rt first
+# (e.g. the output for test_sum/3 with rattle_form(plain)).
+load("@rattle//bazel:rules.bzl", "rattle_library")
+
+rattle_library(
+    name = "test_sum",
+    deps = ["@rattle//library/std"],
+)

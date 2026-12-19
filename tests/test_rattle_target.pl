@@ -3,6 +3,14 @@
 :- use_module('../src/unifyweaver/targets/rattle_target').
 :- use_module('../src/unifyweaver/core/target_registry').
 :- use_module(rattle_check/lint).
+:- use_module(library(readutil)).
+:- use_module(library(process)).
+:- use_module('../src/unifyweaver/core/binding_registry').
+:- use_module('../src/unifyweaver/core/component_registry').
+
+:- dynamic test_sum/3.
+test_sum([], Acc, Acc).
+test_sum([H|T], Acc, S) :- Acc1 is Acc + H, test_sum(T, Acc1, S).
 
 pass(T) :- format('[PASS] ~w~n', [T]).
 fail_test(T, R) :- format('[FAIL] ~w: ~w~n', [T, R]), nb_setval(rattle_failed, true).
@@ -55,6 +63,84 @@ test_unsupported_refused :-
         Caught == true
     ->  pass(T) ;   fail_test(T, 'foo/2 was not refused') ).
 
+sum_code(Form, Opts, Code) :-
+    rattle_target:compile_predicate(test_sum/3, [rattle_form(Form)|Opts], Code).
+
+test_sum_plain_golden :-
+    T = 'Rattle: test_sum plain form matches golden file',
+    sum_code(plain, [], Code),
+    read_file_to_string('tests/fixtures/rattle/test_sum.rt', Golden, [encoding(utf8)]),
+    (   Code == Golden -> pass(T) ;   fail_test(T, 'differs from tests/fixtures/rattle/test_sum.rt') ).
+
+test_sum_plain_shape :-
+    T = 'Rattle: test_sum plain form has contract, no main, no filter_map/fold',
+    sum_code(plain, [], Code),
+    (   sub_string(Code, _, _, _, "#[partial]"),
+        sub_string(Code, _, _, _, "ensures {"),
+        sub_string(Code, _, _, _, "+ℤ"),
+        \+ sub_string(Code, _, _, _, "fn main"),
+        \+ sub_string(Code, _, _, _, "filter_map"),
+        \+ sub_string(Code, _, _, _, ".fold(")
+    ->  pass(T) ;   fail_test(T, 'bad shape') ).
+
+test_sum_dialect_lint :-
+    T = 'Rattle: test_sum dialect form passes lint and allowlist',
+    sum_code(dialect, [seed(7), items([3,-2,5])], Code),
+    (   lint_rattle_source(Code, []),
+        allowlist_problems(Code, [])
+    ->  pass(T) ;   fail_test(T, 'lint or allowlist problem') ).
+
+test_unknown_form :-
+    T = 'Rattle: unknown rattle_form refused',
+    (   catch(sum_code(bogus, [], _), error(domain_error(rattle_form, bogus), _), C = true), C == true
+    ->  pass(T) ;   fail_test(T, 'bogus form accepted') ).
+
+test_binding_registered :-
+    T = 'Rattle: length/2 binding declared',
+    (   binding_registry:binding(rattle, length/2, '.len() as i64', _, _, _)
+    ->  pass(T) ;   fail_test(T, 'binding missing') ).
+
+test_component_registered :-
+    T = 'Rattle: inline component type registered, emits function',
+    (   component_registry:component_type(source, rattle_inline, rattle_inline, _),
+        rattle_inline:compile_component(double, [code("input * 2")], [], Code),
+        sub_string(Code, _, _, _, "pub fn component_double(input: i64) -> i64")
+    ->  pass(T) ;   fail_test(T, 'component missing') ).
+
+% Check 4: compile with overflow-checks, run, compare with SWI on nonzero seeds
+sum_case(7, [], 'zero-length list with seed').
+sum_case(7, [3,-2,5], 'mixed list with seed').
+sum_case(0, [-4,-6,-1], 'negative list').
+
+test_sum_swi_comparison :-
+    T = 'Rattle: test_sum dialect build matches SWI',
+    (   process_which(rustc)
+    ->  forall(sum_case(Seed, Items, Label), sum_case_matches(Seed, Items, Label, T))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+sum_case_matches(Seed, Items, Label, T) :-
+    sum_code(dialect, [seed(Seed), items(Items)], Code),
+    test_sum(Items, Seed, Expected),
+    tmp_file(rattle_sum, Base),
+    atom_concat(Base, '.rs', File),
+    write_rattle_program(Code, File),
+    process_create(path(rustc), ['--edition','2024','-C','overflow-checks=on','-o',Base,File],
+                   [process(P1)]),
+    process_wait(P1, S1),
+    (   S1 == exit(0)
+    ->  process_create(Base, [], [stdout(pipe(Out)), process(P2)]),
+        read_string(Out, _, Raw), close(Out),
+        process_wait(P2, _),
+        split_string(Raw, "", " \n", [Trim]),
+        number_string(Got, Trim),
+        (   Got =:= Expected
+        ->  format('[PASS] ~w (~w)~n', [T, Label])
+        ;   fail_test(T, mismatch(Label, Got, Expected))
+        )
+    ;   fail_test(T, rustc_failed(Label, S1))
+    ).
+
 % Checks 3-4: rustc, skipped with a message when missing
 test_rustc :-
     T = 'Rattle: rustc type-check',
@@ -74,5 +160,5 @@ process_which(Exe) :- catch(absolute_file_name(path(Exe), _, [access(execute)]),
 
 run_tests :-
     nb_setval(rattle_failed, false),
-    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_unsupported_refused, test_rustc,
+    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).

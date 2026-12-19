@@ -1,0 +1,8 @@
+# Skeleton, not wired into CI. For when a Rattle compiler exists.
+# Set `path` to a checkout of anthropics/rattle (the Bazel module root, the folder
+# holding MODULE.bazel and library/).
+bazel_dep(name = "rattle")
+local_path_override(
+    module_name = "rattle",
+    path = "../../../rattle/rattle",  # adjust to your checkout
+)

@@ -5,6 +5,7 @@
 :- use_module(library(filesex)).
 :- use_module('../src/unifyweaver/targets/go_target').
 :- use_module('../src/unifyweaver/targets/rust_target').
+:- use_module('../src/unifyweaver/targets/rattle_target').
 
 %% Test predicates - tail recursion with accumulator
 test_sum([], Acc, Acc).
@@ -51,6 +52,20 @@ test_rust_tail_recursion :-
     ;   fail_test(Test, 'Missing expected Rust for loop')
     ).
 
+%% Rattle Tail Recursion Tests
+test_rattle_tail_recursion :-
+    Test = 'Rattle: tail recursion via compile_tail_pattern (plain and dialect)',
+    (   rattle_target:compile_predicate(test_sum/3, [rattle_form(plain)], Plain),
+        sub_atom(Plain, _, _, _, 'ensures {'),
+        sub_atom(Plain, _, _, _, 'acc += item'),
+        rattle_target:compile_predicate(test_sum/3, [rattle_form(dialect), seed(7), items([3,-2,5])], Dialect),
+        sub_atom(Dialect, _, _, _, 'fn main()'),
+        sub_atom(Dialect, _, _, _, 'let items: [i64; 3] = [3, -2, 5];'),
+        \+ sub_atom(Dialect, _, _, _, 'filter_map')
+    ->  pass(Test)
+    ;   fail_test(Test, 'Missing expected Rattle loop or contract')
+    ).
+
 %% Rust Linear Recursion Tests
 test_rust_linear_recursion :-
     Test = 'Rust: compile_linear_recursion_rust/3',
@@ -74,6 +89,9 @@ run_tests :-
     format('~n--- Rust Target Tests ---~n'),
     test_rust_tail_recursion,
     test_rust_linear_recursion,
+    
+    format('~n--- Rattle Target Tests ---~n'),
+    test_rattle_tail_recursion,
     
     format('~n========================================~n'),
     format('All tests completed~n'),
