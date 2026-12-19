@@ -304,6 +304,15 @@ impl ScopePolicy {
     };
     /// Fact-table, dynamic-DB and foreign-result attempts (converted to a CP).
     pub const ATTEMPT: ScopePolicy = ScopePolicy::base(RegSave::Dirty, R_REGS | R_ENV, 0);
+    /// R6b: a goal solved for all its solutions inside a builtin
+    /// (`CellWam::solve_all`): floor and B0 at its entry, always rewound,
+    /// putting back the registers, E, CP, PC and the pending barriers; the
+    /// name counter keeps its increments.
+    pub const SOLVE_ALL: ScopePolicy = ScopePolicy {
+        set_floor: true,
+        set_b0: true,
+        ..ScopePolicy::base(RegSave::Dirty, R_REGS | R_ENV | R_CP | R_PC | R_PENDING, 0)
+    };
 }
 
 #[derive(Clone, Debug)]

@@ -7,8 +7,10 @@
 % R6b (D157): the heap-cell machine stops sending user code and its
 % execution state to the `Value` coprocessor: dynamic-predicate calls and
 % meta-calls of program predicates are no longer bridged, current_predicate/1
-% and clause/2's errors run on cells, and the unknown-procedure policy builds
-% its ball on cells. See docs/reports/wam_rust_r6b_meta_dynamic_on_cells.md.
+% and clause/2's errors run on cells, the unknown-procedure policy builds its
+% ball on cells, and findall/3 and aggregate_all/3 called as goals (meta-called,
+% or in a goal position the compiler does not inline) run their goal on cells.
+% See docs/reports/wam_rust_r6b_meta_dynamic_on_cells.md.
 %
 % Every program is compiled through write_wam_rust_project/3 and its 0-arity
 % driver r6_<Name>/0 is run by its WAM label on both machines: `value` (the
@@ -118,6 +120,12 @@ r6_clause(dyn_meta,
                G = r6dm(1), call(G, A), maplist(r6dm, [2, 3], Bs),
                write([A, Bs]), nl)).
 r6_expect(dyn_meta, all3).
+% a dynamic predicate as the goal of a meta-called findall
+r6_clause(dyn_in_meta_findall,
+          (r6_dyn_in_meta_findall :-
+               assertz(r6dq(1)), assertz((r6dq(X) :- member(X, [2, 3]))),
+               G = findall(X, r6dq(X), L), call(G), write(L), nl)).
+r6_expect(dyn_in_meta_findall, all3).
 % an unknown procedure in a rule body, caught (existence_error)
 r6_clause(dyn_unknown,
           (r6_dyn_unknown :-
@@ -151,7 +159,122 @@ r6_clause(dyn_clause_errors,
                write([E1, E2]), nl)).
 r6_expect(dyn_clause_errors, all3).
 
+% --- part 2: aggregates on the builtin route (meta-called, or in an inner
+% goal position the compiler does not inline) --------------------------
+
+r6_clause(meta_findall,
+          (r6_meta_findall :-
+               G = findall(X, member(X, [c, a, b]), L), call(G), write(L), nl)).
+r6_expect(meta_findall, all3).
+r6_clause(meta_findall_disj,
+          (r6_meta_findall_disj :-
+               G = findall(p(X, Y), ( member(X, [1, 2]), ( Y = a ; Y = b ) ), L),
+               call(G), write(L), nl)).
+r6_expect(meta_findall_disj, all3).
+r6_clause(meta_findall_cut,
+          (r6_meta_findall_cut :-
+               G = findall(X, ( member(X, [1, 2, 3]), ! ), L), call(G),
+               C = !, H = findall(X, ( member(X, [1, 2]), call(C) ), M), call(H),
+               write([L, M]), nl)).
+r6_expect(meta_findall_cut, all3).
+r6_clause(meta_findall_throw,
+          (r6_meta_findall_throw :-
+               G = findall(X, ( member(X, [1, 2]), X > 1, throw(e(X)) ), _),
+               catch(call(G), e(V), true), write(V), nl)).
+r6_expect(meta_findall_throw, all3).
+r6_clause(meta_findall_unbound,
+          (r6_meta_findall_unbound :-
+               G = findall(X, member(p(X, Y), [p(1, a), p(2, b)]), L), call(G),
+               ( var(Y) -> write(unbound) ; write(Y) ), write(L), nl)).
+r6_expect(meta_findall_unbound, all3).
+r6_clause(meta_findall_nested,
+          (r6_meta_findall_nested :-
+               G = findall(p(N, L), ( member(N, [1, 2]),
+                                  findall(X, ( member(X, [a, b, c]), r6s(N0), N0 > N ), L) ), R),
+               call(G), write(R), nl)).
+r6_expect(meta_findall_nested, all3).
+r6_clause(meta_findall_unknown,
+          (r6_meta_findall_unknown :-
+               G = findall(X, r6_nodef_b(X), L),
+               catch(call(G), error(existence_error(procedure, N/A), _),
+                     L = caught(N, A)),
+               write(L), nl)).
+r6_expect(meta_findall_unknown, all3).
+r6_clause(agg_inner,
+          (r6_agg_inner :-
+               findall(p(K, C), ( member(K, [a, b, c]), aggregate_all(count, r6p(K, _), C) ), L),
+               write(L), nl)).
+r6_expect(agg_inner, all3).
+r6_clause(meta_aggregate_all,
+          (r6_meta_aggregate_all :-
+               G1 = aggregate_all(sum(X), member(X, [1, 2, 3]), S), call(G1),
+               G2 = aggregate_all(max(X), member(X, [4, 9, 2]), Mx), call(G2),
+               G3 = aggregate_all(min(X), member(X, [4, 9, 2]), Mn), call(G3),
+               G4 = aggregate_all(bag(X), member(X, [c, a, c]), B), call(G4),
+               G5 = aggregate_all(set(X), member(X, [c, a, c]), St), call(G5),
+               G6 = aggregate_all(count, member(_, [x, y]), C), call(G6),
+               G7 = aggregate_all(max(X, W), member(p(X, W), [p(1, a), p(3, b), p(2, c)]), MW), call(G7),
+               G8 = aggregate_all(sum(X * 2), member(X, [1, 2]), S2), call(G8),
+               write([S, Mx, Mn, B, St, C, MW, S2]), nl)).
+r6_expect(meta_aggregate_all, all3).
+r6_clause(meta_aggregate_all_empty,
+          (r6_meta_aggregate_all_empty :-
+               G1 = aggregate_all(count, fail, C), call(G1),
+               G2 = aggregate_all(sum(X), member(X, []), S), call(G2),
+               G3 = aggregate_all(bag(X), member(X, []), B), call(G3),
+               G4 = aggregate_all(max(X), member(X, []), _),
+               ( call(G4) -> M = some ; M = none ),
+               write([C, S, B, M]), nl)).
+r6_expect(meta_aggregate_all_empty, all3).
+
 % --- not oracled by SWI: both machines agree ---------------------------
+
+% answer variables of a meta-called findall (their names are printed)
+r6_clause(meta_findall_vars,
+          (r6_meta_findall_vars :-
+               G = findall(f(X, Y, X), member(Y, [a, b]), L), call(G),
+               write(L), nl)).
+r6_expect(meta_findall_vars, machines).
+% the name counter after a meta-called findall whose goal makes fresh
+% variables (functor/3), with a fresh variable made after it
+r6_clause(meta_findall_counter,
+          (r6_meta_findall_counter :-
+               G = findall(p(X, Y), ( member(X, [1, 2]), functor(Y, g, 1) ), L), call(G),
+               functor(T, h, 2), write([L, T]), nl)).
+r6_expect(meta_findall_counter, machines).
+% ... a goal running dynamic rules (their clauses renamed) and nested
+% findalls, and an aggregate_all(bag) with variables
+r6_clause(meta_agg_counter,
+          (r6_meta_agg_counter :-
+               assertz((r6dv(f(X, Z)) :- member(X, [a, b]), functor(Z, k, 1))),
+               G = findall(q(V, W), ( r6dv(V), findall(U, member(U, [W, _]), _) ), L), call(G),
+               H = aggregate_all(bag(f(A, _)), member(A, [1, 2]), B), call(H),
+               functor(T, h, 1), write([L, B, T]), nl)).
+r6_expect(meta_agg_counter, machines).
+% a ball with variables thrown out of a meta-called findall
+r6_clause(meta_findall_ball_vars,
+          (r6_meta_findall_ball_vars :-
+               G = findall(X, ( member(X, [1, 2]), X > 1, throw(b(X, _, f(_))) ), _),
+               catch(call(G), B, true), functor(T, h, 1), write([B, T]), nl)).
+r6_expect(meta_findall_ball_vars, machines).
+% an unknown procedure in a findall goal meta-called from a dynamic rule body
+r6_clause(ctx_meta_findall_dyn,
+          (r6_ctx_meta_findall_dyn :-
+               assertz((r6dk :- G = findall(X, r6_nodef_k(X), _), call(G))),
+               catch(r6dk_caller, error(existence_error(procedure, P), context(C, _)),
+                     ( C = CN/CA -> write(ctx(P, CN, CA)) ; write(ctx_other(P)) )),
+               nl)).
+r6_clause(ctx_meta_findall_dyn, (r6dk_caller :- r6dk, true)).
+r6_expect(ctx_meta_findall_dyn, machines).
+% the caller context of an unknown procedure inside a meta-called findall
+r6_clause(ctx_meta_findall,
+          (r6_ctx_meta_findall :-
+               catch(r6_ctx_mf_inner, error(existence_error(procedure, _), context(C, _)),
+                     ( C = CN/CA -> write(ctx(CN, CA)) ; write(ctx_other) )),
+               nl)).
+r6_clause(ctx_meta_findall,
+          (r6_ctx_mf_inner :- G = findall(X, r6_nodef_c(X), _), call(G), true)).
+r6_expect(ctx_meta_findall, machines).
 
 % current_predicate/1's errors: SWI succeeds for an unbound spec and reports
 % a malformed name or arity as type_error(predicate_indicator, _)
@@ -177,6 +300,8 @@ r6_runtime_dynamic(r6dm/2).
 r6_runtime_dynamic(r6dq/1).
 r6_runtime_dynamic(r6du/1).
 r6_runtime_dynamic(r6dw/1).
+r6_runtime_dynamic(r6dv/1).
+r6_runtime_dynamic(r6dk/0).
 r6_runtime_dynamic(r6cp/1).
 r6_runtime_dynamic(r6cp/2).
 
@@ -466,8 +591,7 @@ dump :-
 
 %% r6_ported_name(+Bridged): a bridged name R6b moved to cells.
 r6_ported_name(N) :-
-    memberchk(N, ['findall/3', 'findall/4', 'aggregate_all/3', 'bagof/3',
-                  'setof/3', 'forall/2']).
+    memberchk(N, ['findall/3', 'aggregate_all/3']).
 r6_ported_name(N) :-
     sub_atom(N, 0, _, _, r6).
 
