@@ -70,16 +70,16 @@ test_allowlist_trait_methods :-
 
 test_macro_allowlist_pass :-
     T = 'Rattle: println! and vec! pass the macro allowlist',
-    (   lint_rattle_source("println!(\"ok\"); let _v = vec![1, 2];", []),
-        lint_rattle_source("println![\"ok\"]; vec!{1, 2};", [])
+    (   lint_rattle_source("#[unconfined]\nfn f() { println!(\"ok\"); let _v = vec![1, 2]; }", []),
+        lint_rattle_source("#[unconfined]\nfn f() { println![\"ok\"]; let _v = vec!{1, 2}; }", [])
     ->  pass(T) ;   fail_test(T, 'println! or vec! flagged') ).
 
 test_macro_allowlist_flag :-
     T = 'Rattle: json!, lazy_static!, and eager_args! are flagged',
-    (   lint_rattle_source("json!({\"a\": 1});", P1), memberchk(unknown_macro("json"), P1),
-        lint_rattle_source("lazy_static! { static ref X: i32 = 1; }", P2),
+    (   lint_rattle_source("fn f() { json!({\"a\": 1}); }", P1), memberchk(unknown_macro("json"), P1),
+        lint_rattle_source("fn f() { lazy_static! { static ref X: i32 = 1; } }", P2),
         memberchk(unknown_macro("lazy_static"), P2),
-        lint_rattle_source("eager_args!(\"x\");", P3), memberchk(helper_macro("eager_args"), P3)
+        lint_rattle_source("fn f() { eager_args!(\"x\"); }", P3), memberchk(helper_macro("eager_args"), P3)
     ->  pass(T) ;   fail_test(T, 'unknown or helper macro not flagged') ).
 
 test_confinement_ok :-
@@ -102,44 +102,50 @@ test_confinement_ensures :-
 
 test_format_ok :-
     T = 'Rattle: format templates accept literals, concat!, named holes, and escapes',
-    (   lint_rattle_source("println!(\"hello\"); println!(\"{} {}\", a, b); println!(\"{x}\"); println!(\"{{}}\"); format!(concat!(\"a\", \"{}\"), x); write!(out, \"{}\", x); panic!(\"oops {}\", x); assert!(true, \"oops\");", [])
+    (   lint_rattle_source("#[unconfined]\nfn f() { println!(\"hello\"); println!(\"{} {}\", a, b); println!(\"{x}\"); println!(\"{{}}\"); format!(concat!(\"a\", \"{}\"), x); write!(out, \"{}\", x); panic!(\"oops {}\", x); assert!(true, \"oops\"); }", [])
     ->  pass(T) ;   fail_test(T, 'valid format template flagged') ).
 
 test_format_template_not_literal :-
     T = 'Rattle: format template that is not a literal is flagged',
-    (   lint_rattle_source("println!(tpl);", P),
+    (   lint_rattle_source("#[unconfined]\nfn f() { println!(tpl); }", P),
         memberchk(format_template("println"), P)
     ->  pass(T) ;   fail_test(T, 'non-literal template not flagged') ).
 
 test_format_holes_mismatch :-
     T = 'Rattle: positional hole count must match following arguments',
-    (   lint_rattle_source("println!(\"{} {}\", a);", P1),
+    (   lint_rattle_source("#[unconfined]\nfn f() { println!(\"{} {}\", a); }", P1),
         memberchk(format_holes("println", 2, 1), P1),
-        lint_rattle_source("println!(\"{}\", a, b);", P2),
+        lint_rattle_source("#[unconfined]\nfn f() { println!(\"{}\", a, b); }", P2),
         memberchk(format_holes("println", 1, 2), P2)
     ->  pass(T) ;   fail_test(T, 'hole mismatch not flagged') ).
 
 test_format_concat_part :-
     T = 'Rattle: concat! template with a non-literal part is flagged',
-    (   lint_rattle_source("format!(concat!(\"a\", b));", P),
+    (   lint_rattle_source("fn f() { format!(concat!(\"a\", b)); }", P),
         memberchk(format_template("format"), P)
     ->  pass(T) ;   fail_test(T, 'bad concat! not flagged') ).
 
 test_format_write_template :-
     T = 'Rattle: write! and writeln! templates after the writer are checked',
-    (   lint_rattle_source("write!(out, tpl, x);", P1),
+    (   lint_rattle_source("fn f() { write!(out, tpl, x); }", P1),
         memberchk(format_template("write"), P1),
-        lint_rattle_source("writeln!(out, \"{}\");", P2),
+        lint_rattle_source("fn f() { writeln!(out, \"{}\"); }", P2),
         memberchk(format_holes("writeln", 1, 0), P2)
     ->  pass(T) ;   fail_test(T, 'write!/writeln! template not flagged') ).
 
 test_format_panic_assert_message :-
     T = 'Rattle: panic! and assert! messages must be format templates',
-    (   lint_rattle_source("panic!(msg);", P1),
+    (   lint_rattle_source("fn f() { panic!(msg); }", P1),
         memberchk(format_template("panic"), P1),
-        lint_rattle_source("assert!(true, msg);", P2),
+        lint_rattle_source("fn f() { assert!(true, msg); }", P2),
         memberchk(format_template("assert"), P2)
     ->  pass(T) ;   fail_test(T, 'panic!/assert! message not flagged') ).
+
+test_lint_maraca_refuses :-
+    T = 'Rattle: lint reports maraca-pl refusal of a missing brace',
+    (   lint_rattle_source("fn main() { println!(\"hello\");", P),
+        P = [syntax(refused(_, _))]
+    ->  pass(T) ;   fail_test(T, 'missing brace not reported as syntax refusal') ).
 
 test_unsupported_refused :-
     T = 'Rattle: unsupported predicate refused',
@@ -461,7 +467,7 @@ process_which(Exe) :- catch(absolute_file_name(path(Exe), _, [access(execute)]),
 
 run_tests :-
     nb_setval(rattle_failed, false),
-    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_macro_allowlist_pass, test_macro_allowlist_flag, test_confinement_ok, test_confinement_missing, test_confinement_ensures, test_format_ok, test_format_template_not_literal, test_format_holes_mismatch, test_format_concat_part, test_format_write_template, test_format_panic_assert_message, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
+    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_macro_allowlist_pass, test_macro_allowlist_flag, test_confinement_ok, test_confinement_missing, test_confinement_ensures, test_format_ok, test_format_template_not_literal, test_format_holes_mismatch, test_format_concat_part, test_format_write_template, test_format_panic_assert_message, test_lint_maraca_refuses, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
     test_maraca_sum_plain, test_maraca_sum_dialect, test_maraca_hello, test_maraca_component, test_maraca_refuses_broken,
     test_maraca_specs, test_maraca_refuses_broken_contract, test_maraca_refuses_broken_specs,
     test_contract_search, test_contract_search_pinned, test_contract_search_finds, test_contract_search_stronger, test_contract_search_refuses,

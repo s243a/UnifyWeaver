@@ -5,6 +5,15 @@
 :- use_module(library(readutil)).
 :- use_module(library(lists)).
 
+% maraca-pl checks Rattle syntax as Rattle's parser reads it. Load it when
+% the submodule is present; otherwise the later text checks still run.
+:- prolog_load_context(directory, LintDir),
+   atom_concat(LintDir, '/maraca-pl/prolog/maraca_syntax.pl', MaracaFile),
+   (   exists_file(MaracaFile)
+   ->  use_module(MaracaFile)
+   ;   true
+   ).
+
 forbidden("extern crate").
 forbidden("static mut").
 forbidden("union ").
@@ -22,13 +31,22 @@ glob_import("core::slice::*").
 
 lint_rattle_source(Text0, Problems) :-
     text_to_string(Text0, Text),
-    findall(forbidden(S), (forbidden(S), sub_string(Text, _, _, _, S)), P1),
-    findall(glob_import(S), (glob_import(S), sub_string(Text, _, _, _, S)), P2),
-    findall(crate_use(C), non_std_use(Text, C), P3),
-    macro_problems(Text, P4),
-    confinement_problems(Text, P5),
-    format_problems(Text, P6),
-    append([P1, P2, P3, P4, P5, P6], Problems).
+    (   maraca_refusal(Text, Refusal)
+    ->  Problems = [syntax(Refusal)]
+    ;   findall(forbidden(S), (forbidden(S), sub_string(Text, _, _, _, S)), P1),
+        findall(glob_import(S), (glob_import(S), sub_string(Text, _, _, _, S)), P2),
+        findall(crate_use(C), non_std_use(Text, C), P3),
+        macro_problems(Text, P4),
+        confinement_problems(Text, P5),
+        format_problems(Text, P6),
+        append([P1, P2, P3, P4, P5, P6], Problems)
+    ).
+
+% When maraca-pl is loaded, refuse first and skip the checks below.
+maraca_refusal(Text, Result) :-
+    current_predicate(maraca_syntax:rt_check_text/2),
+    maraca_syntax:rt_check_text(Text, Result),
+    Result \== ok.
 
 % `use X::...` or `use X;` where X is not std/core/alloc/crate/self/super
 non_std_use(Text, Crate) :-
