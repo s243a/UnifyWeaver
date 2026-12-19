@@ -110,6 +110,180 @@ What the table shows:
 Training times are not reported for this sweep: two or three runs
 shared the four cores.
 
+## Frozen input encoders compared
+
+**With the 64-head layer, e5-base-v2 is the best frozen input, with
+nomic-embed-text-v1.5 close behind. Both clearly beat MiniLM on every
+column.** The two plain masked-language models, ModernBERT-base and
+bert-base-uncased, are far behind on rank even where their KL looks
+good.
+
+Same fixture text (`text_sha256` cfb2673a…), split, seeds, objective
+and optimizer as the k sweep; the chosen layer (64 heads, k = 12, key
+penalty on) and the frozen baseline. Only the vectors change. They are
+built by [`build_data_encoders.py`](build_data_encoders.py): mean
+pooling over the attention mask, L2 normalized, 256 tokens, with the
+prefixes each model card asks for (e5 `query:` / `passage:`, nomic
+`search_query:` / `search_document:`). ModernBERT-base and
+bert-base-uncased have no sentence training and are mean pooled as
+they are. MiniLM was rebuilt through the same script, and its rows
+reproduce the k sweep (held-out KL 2.217 baseline, 1.469 at 64/12).
+
+Mean of seeds 1–3; the range over seeds is in brackets where it is not
+zero. KL is held-out and test; top-1, hops and hit@N are on the 2,129
+test items. Raw rows: `results_encoder_<name>.json`.
+
+| Encoder (dim) | Layer | Held-out KL | Test KL | Top-1 | Hops of pick | Hit@10 | Hit@50 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| MiniLM-L6-v2 (384) | none | 2.217 | 2.239 | 0.343 | 3.53 | 0.696 | 0.834 |
+| MiniLM-L6-v2 (384) | 64, k = 12 | 1.469 (1.464–1.474) | 1.474 | 0.340 | 2.78 | 0.704 | 0.855 |
+| e5-base-v2 (768) | none | 2.023 | 2.046 | 0.356 | 3.27 | 0.708 | 0.855 |
+| **e5-base-v2 (768)** | 64, k = 12 | **1.160** (1.157–1.164) | **1.178** | **0.409** | **2.20** | **0.781** | **0.917** |
+| nomic-embed-text-v1.5 (768) | none | 2.440 | 2.453 | 0.255 | 4.19 | 0.575 | 0.742 |
+| nomic-embed-text-v1.5 (768) | 64, k = 12 | 1.172 (1.171–1.172) | 1.193 | 0.386 | 2.29 | 0.775 | 0.906 |
+| ModernBERT-base (768) | none | 3.304 | 3.312 | 0.030 | 7.47 | 0.085 | 0.150 |
+| ModernBERT-base (768) | 64, k = 12 | 1.924 (1.923–1.925) | 1.935 | 0.109 | 4.34 | 0.320 | 0.532 |
+| bert-base-uncased (768) | none | 3.152 | 3.149 | 0.062 | 5.80 | 0.171 | 0.270 |
+| bert-base-uncased (768) | 64, k = 12 | 1.390 (1.384–1.399) | 1.395 | 0.187 | 3.24 | 0.507 | 0.735 |
+
+What the table shows:
+
+- **e5 is best on every column with the layer.** Against MiniLM it
+  lowers held-out KL from 1.47 to 1.16, raises top-1 from 0.34 to
+  0.41 and hit@10 from 0.70 to 0.78, and brings the pick from 2.8 to
+  2.2 hops. Without the layer e5 is only a little ahead of MiniLM.
+- **nomic gains the most from the layer.** As a frozen baseline it is
+  worse than MiniLM (top-1 0.26), and with the layer it is within
+  about 0.02 of e5 on every column.
+- **The layer helps the two trained 768-d embedders on top-1, unlike
+  MiniLM.** MiniLM's top-1 does not move (0.343 → 0.340); e5 gains
+  0.05 and nomic 0.13.
+- **KL and rank disagree for the untrained encoders.** bert-base-uncased
+  with the layer has a lower KL than MiniLM (1.39 vs 1.47) but much
+  lower top-1 (0.19) and hit@10 (0.51). A raw MLM's mean-pooled
+  vectors let the layer learn a smooth spread over nearby folders but
+  not which folder is right. KL alone would rank BERT above MiniLM.
+- **Width is not separated from training.** MiniLM is 384-d and the
+  others 768-d. The raw 768-d models do far worse than MiniLM, so
+  width alone does not explain e5 and nomic, but a 384-d e5
+  (e5-small-v2) would separate the two.
+- **Most layer runs were still improving near epoch 100.** Best epochs
+  were 92 to 100: MiniLM 92, 99, 99; e5 99, 99, 100; nomic 95, 97,
+  100; ModernBERT 100 in all three; BERT 96, 98, 99. These are
+  fixed-budget results (100 epochs) on one split, not converged ones.
+
+**Status (dot's review, Dec 19, before the follow-up below).** Use e5
+as the lead encoder for the next experiment, not yet the default: it beats MiniLM at hit@10 by 7.2
+to 8.1 points in every seed, but nomic by only 0.3 to 0.9. Before
+changing the default: a fresh matched split with per-query ranks
+saved, pinned model and tokenizer revisions, truncation rates per
+tokenizer, and, if the e5–nomic call matters, longer training for
+those two under a stated budget and validation stopping rule, with
+shortlist recall as the main metric. nomic's vectors here are the
+layer-normed full-width variant from its model card. ModernBERT-base
+and bert-base-uncased are controls, not tuned retrieval baselines.
+e5-small-v2 would be a useful 384-d comparator, but not a width-only
+ablation.
+
+Run on the PC's CPU (JAX 0.6.2), offline from the local model cache,
+one sweep at a time; training time per layer run was about 170 s for
+MiniLM and 275–310 s for the 768-d encoders. No checkpoints were saved.
+
+### Follow-up: fresh split, 300 epochs, selection by held-out recall
+
+**On a previously unused split seed of the same corpus, e5-base-v2 is
+ahead of nomic as well as MiniLM: +2.4 points of test hit@10 over
+nomic (95% interval +1.0 to +3.7, ahead in every seed) and +9.6 over
+MiniLM.** e5-small-v2 sits between them: e5-base also beats e5-small,
+and e5-small beats MiniLM at the same 384 dimensions. e5-base and
+e5-small differ in more than width.
+
+**Decision (dot's review, Dec 19):** e5-base-v2 is the default frozen
+input for the WordNet hit@10 student experiment, with the epoch chosen
+by held-out hit@10. This is not yet a Pearltrees default or a reliable
+90% shortlist size; if the operating target is hit@50 or reliable 90%,
+choose the epoch for that target instead.
+
+The rule was set before the runs (dot's review): split seed 2 (never
+used before), 64 heads, k = 12, key penalty on, seeds 1–3, a fixed
+budget of 300 epochs, and the primary metric is test hit@10 at the
+epoch with the best held-out hit@10 (`--select-hits 10`). KL is
+reported separately, at its own best held-out epoch. Per-test-item
+ranks for every run and selection are in `ranks_encoder_fresh_<name>.npz`.
+
+**Fixture checks** ([`encoder_fixture_check.txt`](encoder_fixture_check.txt),
+[`compare_fixtures.py`](compare_fixtures.py)): folder and query ids in
+order, tree, true folders and text hash are identical in all five
+files. No text was cut at 256 tokens by any tokenizer. Revisions are
+recorded (e5-base f52bf8ec, e5-small ffb93f3b, nomic e9b67630). The
+MiniLM revision is **unresolved**: its cached snapshot is incomplete, so
+the builder recorded `unresolved: IncompleteSnapshotError`, though the
+weights loaded. nomic loaded without remote code (the architecture
+built into transformers 5.14) matches its remote-code vectors at
+cosine 1.000000 to six decimals on every vector; that is parity to six
+decimals, not a bitwise check. The native path is the recommended one.
+
+| Encoder (dim) | Test hit@1 | **Test hit@10** | Test hit@50 | Epochs chosen (hit@10) | Held-out KL (own epoch) | Test KL |
+| --- | --- | --- | --- | --- | --- | --- |
+| **e5-base-v2 (768)** | **0.428** | **0.792** (0.790–0.793) | **0.914** | 77, 62, 58 | **1.133** | **1.140** |
+| nomic-embed-text-v1.5 (768) | 0.389 | 0.768 (0.764–0.774) | 0.898 | 88, 45, 57 | 1.168 | 1.169 |
+| e5-small-v2 (384) | 0.380 | 0.750 (0.749–0.751) | 0.884 | 41, 94, 227 | 1.459 | 1.455 |
+| MiniLM-L6-v2 (384) | 0.338 | 0.696 (0.692–0.701) | 0.851 | 18, 30, 18 | 1.503 | 1.495 |
+
+Paired differences, same 2,129 test items (identical `test_items` in
+every rank file, checked by [`compare_ranks.py`](compare_ranks.py)
+after the ordered fixture checks), each encoder's ranks kept separate,
+averaged over the three seeds per item. The 95% interval comes from
+resampling items: it is the uncertainty on this split with these three
+seeds, not variation across splits.
+
+| Pair | Hit@10 | Hit@50 | Per seed (hit@10) |
+| --- | --- | --- | --- |
+| e5 − nomic | +2.4 (+1.0 to +3.7) | +1.6 (+0.6 to +2.6) | +2.5, +3.0, +1.6 |
+| e5 − e5-small | +4.2 (+2.8 to +5.6) | +2.9 (+2.0 to +4.0) | +4.3, +4.2, +4.0 |
+| e5-small − MiniLM | +5.4 (+3.8 to +7.0) | +3.3 (+2.1 to +4.5) | +5.7, +5.0, +5.5 |
+| e5 − MiniLM | +9.6 (+7.9 to +11.3) | +6.2 (+5.0 to +7.5) | +10.0, +9.2, +9.6 |
+
+What it shows:
+
+- **e5-base-v2 is the best frozen input on this fixture.** The 100-epoch
+  sweep had it 0.3 to 0.9 points ahead of nomic; with recall as the
+  selection rule on a fresh split the gap is 2.4 points and holds in
+  every seed.
+- **e5-base also beats e5-small** by 4.2 points, and e5-small beats
+  MiniLM by 5.4 at the same 384 dimensions. e5-base and e5-small differ
+  in depth and training as well as width, so this does not isolate
+  width.
+- **Recall peaks early and KL keeps improving.** The held-out hit@10
+  best comes at epoch 18 to 94 (one run 227), while held-out KL is
+  still falling at 170 to 300. MiniLM's recall peaks by epoch 30. So
+  "still improving at epoch 100" in the first sweep was true of KL,
+  not of shortlist recall: training longer for KL trades away recall,
+  and the epoch should be chosen on the metric the system uses.
+- **These are one WordNet fixture's numbers**, not a Pearltrees filing
+  result.
+
+Commands (PC, offline with `HF_HUB_OFFLINE=1`, CPU sweeps), with the
+revisions these results used:
+
+```bash
+B="python3 build_data_encoders.py --wordnet-noun data.noun --device cuda"
+$B --encoder e5      --revision f52bf8ec8c7124536f0efb74aca902b2995e5bcd --out $S/e5.npz
+$B --encoder e5small --revision ffb93f3bd4047442299a41ebb6fa998a38507c52 --out $S/e5small.npz
+$B --encoder nomic   --revision e9b6763023c676ca8431644204f50c2b100d9aab --no-remote-code --out $S/nomic.npz
+$B --encoder minilm  --out $S/minilm.npz      # revision unresolved in the local cache
+python3 compare_fixtures.py $S/*.npz          # task arrays must match before training
+for e in e5 nomic e5small minilm; do
+  python3 sweep.py --data $S/$e.npz --split-seed 2 --heads 64 --k 12 --lams 1.0 \
+      --seeds 1 2 3 --epochs 300 --select-hits 10 50 --no-baseline \
+      --out results_encoder_fresh_$e.json --save-ranks ranks_encoder_fresh_$e.npz
+done
+python3 compare_ranks.py ranks_encoder_fresh_e5.npz ranks_encoder_fresh_nomic.npz --select hit10
+```
+
+The runs above used nomic through its remote code; the native command
+is the recommended one, and its vectors matched to six decimals.
+
 ## Recall by list size (reliability)
 
 The question here is how long a shortlist must be for the true folder

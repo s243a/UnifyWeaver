@@ -115,6 +115,12 @@ def make_eval(title, hop_tab, k, tau, attend_t, obj):
         recall = {str(n): float((rank <= n).mean()) for n in RECALL_AT}
         return (float(kl.mean()), float(hit.mean()), float(hop.mean()), recall,
                 float(objective.mean()))
+
+    def ranks(params, q, g):
+        """Rank of the true folder for each item (1 = first)."""
+        return np.concatenate([np.asarray(batch(params, q[s:s + 512], g[s:s + 512])[3])
+                               for s in range(0, len(q), 512)]).astype(np.int32)
+    run.ranks = ranks
     return run
 
 
@@ -176,6 +182,11 @@ def run_one(data, heads, k, lam, seed, a):
     held_b, test_b = evaluate(bp, q[ho], g[ho]), evaluate(bp, q[te], g[te])
     if heads:
         end_pairs = pairs_above(np.asarray(bp["key"]), a.threshold)
+    test_ranks = None
+    if a.save_ranks:
+        test_ranks = {"kl": evaluate.ranks(bp, q[te], g[te])}
+        for n in a.select_hits:
+            test_ranks[f"hit{n}"] = evaluate.ranks(by_hit[n][2], q[te], g[te])
     if a.save_dir:
         t_tag = ("_tlearned" if a.learn_temperature
                  else "" if a.attend_temperature == model.ATTEND_TEMPERATURE
@@ -210,7 +221,8 @@ def run_one(data, heads, k, lam, seed, a):
                 mix=float(bp["mix"]) if heads else None,
                 pairs_start=start_pairs, pairs_end=end_pairs,
                 head_pairs=heads * (heads - 1) // 2 if heads else None,
-                train_secs=round(train_secs, 1), steps=t, held_kl_curve=curve)
+                train_secs=round(train_secs, 1), steps=t, held_kl_curve=curve,
+                _test_ranks=test_ranks)
 
 
 def main():
@@ -248,6 +260,9 @@ def main():
     ap.add_argument("--no-baseline", action="store_true")
     ap.add_argument("--only-baseline", action="store_true")
     ap.add_argument("--save-dir", help="write the best-epoch parameters here")
+    ap.add_argument("--save-ranks", help="write each run's per-test-item true-folder "
+                    "ranks (at the held-out KL epoch and each --select-hits epoch) "
+                    "to this .npz")
     a = ap.parse_args()
 
     z = np.load(a.data)
@@ -262,16 +277,26 @@ def main():
     print(f"queries {n} (train {n_tr}, held-out {n_ho}, test {n - n_tr - n_ho})  "
           f"folders {len(z['title_vec'])}", flush=True)
 
-    rows = []
+    rows, ranks = [], {}
+
+    def keep(row):
+        r = row.pop("_test_ranks")
+        if r is not None:
+            label = f"h{row['heads']}_k{row['k']}_lam{row['lam']}_s{row['seed']}"
+            for sel, v in r.items():
+                ranks[f"{label}_{sel}"] = v
+        rows.append(row)
+        print(json.dumps(row), flush=True)
+
     if not a.no_baseline:
         for seed in a.seeds:
-            rows.append(run_one(data, 0, 0, 0.0, seed, a))
-            print(json.dumps(rows[-1]), flush=True)
+            keep(run_one(data, 0, 0, 0.0, seed, a))
     for heads in ([] if a.only_baseline else a.heads):
         for lam in a.lams:
             for seed in a.seeds:
-                rows.append(run_one(data, heads, a.k, lam, seed, a))
-                print(json.dumps(rows[-1]), flush=True)
+                keep(run_one(data, heads, a.k, lam, seed, a))
+    if a.save_ranks:
+        np.savez_compressed(a.save_ranks, test_items=data["split"][2], **ranks)
     with open(a.out, "w") as fh:
         json.dump(dict(args=vars(a), text_sha256=str(z["text_sha256"]), rows=rows),
                   fh, indent=1)
