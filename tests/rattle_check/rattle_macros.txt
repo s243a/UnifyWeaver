@@ -1,0 +1,67 @@
+# every macro defined with #[macro_export] under rattle/library/{std,core,alloc,access}/src,
+# at anthropics/rattle 3237c1496bb7566637d2bacf51c67d8c984d4e56. Follows the symlinks
+# std/src/macros.rt, std/src/vec.rt and core/src/macros.rt into rattle/library/third_party/rust/.
+# A trailing " helper" marks a macro that exists only for other macros.
+# Regenerate from the rattle checkout root at that commit:
+#   find -L rattle/library/std/src rattle/library/core/src rattle/library/alloc/src rattle/library/access/src -type f \( -name '*.rt' -o -name '*.rs' \) -print0 | xargs -0 grep -F -A1 '#[macro_export]' | grep -oE 'macro_rules! [A-Za-z_][A-Za-z0-9_]*' | awk '{print $2}' | LC_ALL=C sort -u | awk 'BEGIN{split("eager_args eager_args_nl pieces pieces_nl pieces_value to_output to_output_nl to_error to_error_nl asserted_text assert_comparison if_debug_assertions check_format impl_for_each_tuple pin_temporary ready_or_return offset_in_type to_targets",h," "); for(i in h) H[h[i]]=1} {print $1 (H[$1]?" helper":"")}'
+Debug
+address_of
+address_of_mut
+assert
+assert_comparison helper
+assert_eq
+assert_ne
+asserted_text helper
+cfg
+check_format helper
+column
+compile_error
+concat
+dbg
+debug_assert
+debug_assert_eq
+debug_assert_ne
+default_allocator
+eager_args helper
+eager_args_nl helper
+env
+eprint
+eprintln
+file
+format
+format_args
+global_allocator
+if_debug_assertions helper
+impl_for_each_tuple helper
+include_str
+lent_local
+line
+loose_beyond_equality
+loose_equality
+loose_like
+matches
+module_path
+offset_in_type helper
+option_env
+panic
+pieces helper
+pieces_nl helper
+pieces_value helper
+pin_temporary helper
+print
+println
+ready_or_return helper
+simd_swizzle
+stringify
+thread_local
+to_error helper
+to_error_nl helper
+to_output helper
+to_output_nl helper
+to_targets helper
+todo
+unimplemented
+unreachable
+vec
+write
+writeln
