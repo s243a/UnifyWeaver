@@ -166,7 +166,15 @@ cir_reduce_depth(N, D) :-
 % Bodies
 % ---------------------------------------------------------------------------
 
+% The body must be ground and acyclic before it is walked: a variable
+% would unify with not(_) and recurse without end, and so would a cyclic
+% term such as B = not(B).
 quant_body_atoms(Body, Atoms) :-
+    (   acyclic_term(Body)
+    ->  true
+    ;   domain_error(acyclic_quantifier_body, cyclic)
+    ),
+    must_be(ground, Body),
     body_atoms(Body, As),
     sort(As, Atoms).
 
@@ -262,8 +270,12 @@ cir_quant_decls(belnap, Atoms, N, decls(Tables, Wires)) :-
 %% cir_lower_k3_quant(+Quant, +Body, +N, +Out, -Ops) is det.
 cir_lower_k3_quant(Quant, Body, N, Out, Ops) :-
     must_be(oneof([forall, exists]), Quant),
+    must_be(atom, Out),
     check_inputs([Out]),
     must_be(nonneg, N),
+    % Validate the body before the member loop, so an empty domain gives
+    % the identity only for a well-formed body.
+    quant_body_atoms(Body, _),
     Max is N - 1,
     findall(W-BOps,
             ( between(0, Max, I),
@@ -282,8 +294,17 @@ cir_lower_k3_quant(Quant, Body, N, Out, Ops) :-
 %% cir_lower_belnap_quant(+Quant, +Body, +N, +OutF, +OutA, -Ops) is det.
 cir_lower_belnap_quant(Quant, Body, N, OutF, OutA, Ops) :-
     must_be(oneof([forall, exists]), Quant),
+    must_be(atom, OutF),
+    must_be(atom, OutA),
     check_inputs([OutF, OutA]),
+    % One wire for both channels would let the against write overwrite
+    % the for write.
+    (   OutF == OutA
+    ->  domain_error(distinct_belnap_output_wires, OutF-OutA)
+    ;   true
+    ),
     must_be(nonneg, N),
+    quant_body_atoms(Body, _),
     Max is N - 1,
     findall(F-A-BOps,
             ( between(0, Max, I),
