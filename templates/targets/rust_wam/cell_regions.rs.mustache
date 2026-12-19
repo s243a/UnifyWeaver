@@ -7,7 +7,9 @@
 // out as `Value`s, the region ran on the `WamState` coprocessor
 // (`WamState::region_*_dispatch` in state.rs) and its result was imported
 // back. Here each region runs on the cells themselves, with the same
-// answers, the same declines and the same output shape:
+// answers, the same declines and the same output shape. (R6a removed the
+// `Value` regions; they are in main f4f8c28, and the region lib tests keep
+// their outcomes as a frozen reference.)
 //
 //   * the walks use the region's own list rule (a `LIS` cell, or a structure
 //     with a cons name and two arguments, as the copied-out `Value` region
@@ -31,8 +33,8 @@
 //
 // The soundness gates G-1..G-5 of
 // docs/reports/wam_rust_stage2_kimi_soundness_review.md, re-checked against
-// the scope protocol (each region's argument is in state.rs; what changes on
-// cells is the snapshot):
+// the scope protocol (each region's argument was in state.rs until R6a, see
+// f4f8c28; what changes on cells is the snapshot):
 //
 //   * G-1 (live set at the resume point): a region has one rollback point,
 //     its entry. It reads its argument registers into Rust locals and writes
@@ -46,8 +48,8 @@
 //   * G-3 (cut across tiers): no `!` crosses the region; the regions' cuts
 //     and `->` are Rust `if`s, no interpreted callee runs, and B0 and the
 //     backtrack floor are untouched (the `REGION` policy sets neither).
-//   * G-4 (at most one solution): unchanged from state.rs (each region's
-//     commit is proven there from its cuts and committed bodies).
+//   * G-4 (at most one solution): unchanged from state.rs at f4f8c28 (each
+//     region's commit is proven there from its cuts and committed bodies).
 //   * G-5 (activation identity, own-CP invalidation): no resume-state CP is
 //     created, so both are vacuous.
 //
@@ -79,7 +81,7 @@ pub fn region_arity(id: u8) -> usize {
     }
 }
 
-/// The region's `WamState` method name (stats, tests).
+/// The region's predicate key (stats, tests).
 pub fn region_name(id: u8) -> &'static str {
     match id {
         RG_MATCHING_DEPS => "matching_deps/4",
@@ -92,23 +94,6 @@ pub fn region_name(id: u8) -> &'static str {
         RG_KEY_PKG_ROWS => "key_pkg_rows/3",
         RG_TREE_LOOKUP => "tree_lookup/3",
         _ => "?",
-    }
-}
-
-/// The bridged form of region `id` (the `Value` region on the coprocessor):
-/// the reference the native port reproduces, and the path with `native` off.
-pub fn region_bridged(aux: &mut WamState, id: u8, cont: usize) -> Option<bool> {
-    match id {
-        RG_MATCHING_DEPS => aux.region_matching_deps_dispatch(cont),
-        RG_MATCHING_VERSIONS => aux.region_matching_versions_dispatch(cont),
-        RG_KEY_DEP_ROWS => aux.region_key_dep_rows_dispatch(cont),
-        RG_GROUP_KEYED => aux.region_group_keyed_dispatch(cont),
-        RG_BUILD_TREE => aux.region_build_tree_dispatch(cont),
-        RG_DEP_BREAKS => aux.region_dep_breaks_dispatch(cont),
-        RG_FILTER_SATISFIES => aux.region_filter_satisfies_dispatch(cont),
-        RG_KEY_PKG_ROWS => aux.region_key_pkg_rows_dispatch(cont),
-        RG_TREE_LOOKUP => aux.region_tree_lookup_dispatch(cont),
-        _ => None,
     }
 }
 

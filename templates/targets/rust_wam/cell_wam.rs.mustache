@@ -565,8 +565,9 @@ pub struct CellWam {
     /// arguments in place, not after the outer structure): today's stack of
     /// `UnifyCtx`/`WriteCtx` entries, kept as suspended (S, end, mode).
     sstack: Vec<(u32, u32, Mode)>,
-    /// The bridge coprocessor: builtins, dynamic DB, foreign tables, regions,
-    /// lowered functions (R2b; native ports are R4/R5).
+    /// The bridge coprocessor: builtins, dynamic DB, foreign tables, lowered
+    /// functions (R2b; native ports are R4/R5; the regions have run natively
+    /// only since R5, and the `Value` regions were removed in R6a).
     pub aux: Option<Box<WamState>>,
     /// The accumulator of the innermost active aggregate frame (R-1b).
     agg_acc: Vec<Detached>,
@@ -2122,7 +2123,9 @@ impl CellWam {
                 }
             }
         }
-        // With `native` off: the D55 lowered tier and the regions, bridged.
+        // With `native` off: the D55 lowered tier, bridged. A region key
+        // declines there (R6a: the `Value` machine has no regions any more)
+        // and the predicate runs interpreted from its label.
         if !self.native && crate::has_lowered(p) {
             if self.bridge_stats.by_name.is_some() {
                 self.count_bridge(&format!("(lowered/region call) {}", p));
