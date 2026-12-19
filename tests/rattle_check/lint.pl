@@ -30,6 +30,13 @@ glob_import("alloc::vec::*").
 glob_import("core::slice::*").
 
 lint_rattle_source(Text0, Problems) :-
+    catch(lint_rattle_source_(Text0, Problems), Error,
+          lint_unreadable(Error, Problems)).
+
+lint_unreadable(unreadable(Reason), [unreadable(Reason)]) :- !.
+lint_unreadable(Error, [unreadable(Error)]).
+
+lint_rattle_source_(Text0, Problems) :-
     text_to_string(Text0, Text),
     (   maraca_refusal(Text, Refusal)
     ->  Problems = [syntax(Refusal)]
@@ -176,102 +183,76 @@ body_prints(Body) :-
     memberchk(M, ["print", "println", "eprint", "eprintln", "dbg"]),
     !.
 
-% Collect fn(Name, Attrs, Header, Body) by scanning for the `fn` keyword.
+% Collect fn(Name, Attrs, Header, Body) with one forward token walk.
 scan_fns(Codes, Fns) :-
-    length(Codes, Len),
-    scan_fns_(Codes, Len, 0, [], Rev),
-    reverse(Rev, Fns).
+    tokenize(Codes, Tokens),
+    scan_fn_items(Tokens, [], [], Fns).
 
-scan_fns_(Codes, Len, I, Acc, Fns) :-
-    (   next_fn(Codes, Len, I, FnStart)
-    ->  attrs_before(Codes, FnStart, Attrs),
-        fn_name_after(Codes, Len, FnStart, Name, AfterName),
-        header_and_body(Codes, Len, AfterName, Header, Body, AfterBody),
-        scan_fns_(Codes, Len, AfterBody, [fn(Name, Attrs, Header, Body)|Acc], Fns)
-    ;   Fns = Acc
-    ).
-
-next_fn(Codes, Len, I, FnStart) :-
-    I < Len,
-    (   skip_noncode_at(Codes, Len, I, I1)
-    ->  next_fn(Codes, Len, I1, FnStart)
-    ;   word_at(Codes, Len, I, "fn"),
-        FnStart = I
-    ;   I2 is I + 1,
-        next_fn(Codes, Len, I2, FnStart)
-    ).
-
-word_at(Codes, Len, I, Word) :-
-    string_codes(Word, WC),
-    length(WC, N),
-    End is I + N,
-    End =< Len,
-    match_codes(Codes, I, WC),
-    (   I =:= 0 -> true ; I0 is I - 1, nth0(I0, Codes, Prev), \+ code_type(Prev, csym) ),
-    (   End =:= Len -> true ; nth0(End, Codes, Next), \+ code_type(Next, csym) ).
-
-match_codes(_, _, []).
-match_codes(Codes, I, [C|T]) :-
-    nth0(I, Codes, C),
-    I1 is I + 1,
-    match_codes(Codes, I1, T).
-
-fn_name_after(Codes, Len, FnStart, Name, AfterName) :-
-    I0 is FnStart + 2,
-    skip_ws(Codes, Len, I0, I1),
-    read_ident(Codes, Len, I1, Name, AfterName).
-
-read_ident(Codes, Len, I, Name, After) :-
-    nth0(I, Codes, C),
-    code_type(C, csym),
-    \+ code_type(C, digit),
-    read_ident_(Codes, Len, I, Cs),
-    string_codes(Name, Cs),
-    length(Cs, N),
-    After is I + N.
-
-read_ident_(Codes, Len, I, [C|T]) :-
-    I < Len,
-    nth0(I, Codes, C),
-    code_type(C, csym),
+scan_fn_items([], _Attrs, Acc, Fns) :-
+    reverse(Acc, Fns).
+scan_fn_items([tok(punct, "#"), tok(punct, "[")|T], Attrs, Acc, Fns) :-
     !,
-    I1 is I + 1,
-    read_ident_(Codes, Len, I1, T).
-read_ident_(_, _, _, []).
-
-skip_ws(Codes, Len, I, J) :-
-    (   I < Len, nth0(I, Codes, C), code_type(C, space)
-    ->  I1 is I + 1, skip_ws(Codes, Len, I1, J)
-    ;   J = I
+    take_attr_tokens(T, AttrToks, Rest),
+    attr_kind_tokens(AttrToks, Kind),
+    scan_fn_items(Rest, [Kind|Attrs], Acc, Fns).
+scan_fn_items([tok(ident, Q)|T], Attrs, Acc, Fns) :-
+    fn_qualifier(Q),
+    !,
+    (   Q == "pub", T = [tok(punct, "(")|T1]
+    ->  skip_balanced_tokens(T1, "(", ")", Rest)
+    ;   Rest = T
+    ),
+    scan_fn_items(Rest, Attrs, Acc, Fns).
+scan_fn_items([tok(ident, "fn")|T], Attrs, Acc, Fns) :-
+    !,
+    (   fn_item_after(T, Name, Header, Body, Rest)
+    ->  reverse(Attrs, AttrList),
+        scan_fn_items(Rest, [], [fn(Name, AttrList, Header, Body)|Acc], Fns)
+    ;   % Function-pointer type: `fn(` with no item name.
+        scan_fn_items(T, [], Acc, Fns)
     ).
+scan_fn_items([_|T], _Attrs, Acc, Fns) :-
+    scan_fn_items(T, [], Acc, Fns).
 
-% Walk from after the fn name to the body '{', skipping contract clauses.
-header_and_body(Codes, Len, Start, Header, Body, AfterBody) :-
-    find_body_brace(Codes, Len, Start, Brace),
-    slice_codes(Codes, Start, Brace, HeaderCodes),
-    string_codes(Header, HeaderCodes),
-    Brace1 is Brace + 1,
-    skip_balanced_from(Codes, Len, Brace1, 0, AfterBody),
-    slice_codes(Codes, Brace, AfterBody, BodyCodes),
-    string_codes(Body, BodyCodes).
+fn_qualifier("pub").
+fn_qualifier("async").
+fn_qualifier("const").
+fn_qualifier("unsafe").
+fn_qualifier("default").
+fn_qualifier("extern").
 
-find_body_brace(Codes, Len, I, Brace) :-
-    I < Len,
-    (   skip_noncode_at(Codes, Len, I, I1)
-    ->  find_body_brace(Codes, Len, I1, Brace)
-    ;   nth0(I, Codes, 0'{)
-    ->  Brace = I
-    ;   read_ident(Codes, Len, I, Word, AfterWord)
-    ->  skip_ws(Codes, Len, AfterWord, J),
-        (   J < Len, nth0(J, Codes, 0'{), clause_word(Word)
-        ->  J1 is J + 1,
-            skip_balanced_from(Codes, Len, J1, 0, AfterClause),
-            find_body_brace(Codes, Len, AfterClause, Brace)
-        ;   I1 is I + 1,
-            find_body_brace(Codes, Len, I1, Brace)
-        )
-    ;   I1 is I + 1,
-        find_body_brace(Codes, Len, I1, Brace)
+% `fn name` is an item. `fn(` is a function-pointer type.
+fn_item_after([tok(ident, Name)|T], Name, Header, Body, Rest) :-
+    !,
+    header_and_body_tokens(T, HeaderToks, BodyToks, Rest),
+    tokens_text(HeaderToks, Header),
+    tokens_text(BodyToks, Body).
+fn_item_after([tok(punct, "<")|T], Name, Header, Body, Rest) :-
+    !,
+    skip_balanced_tokens(T, "<", ">", AfterGen),
+    fn_item_after(AfterGen, Name, Header, Body, Rest).
+
+header_and_body_tokens(Tokens, Header, Body, Rest) :-
+    header_and_body_tokens_(Tokens, 0, [], HeaderRev, Body, Rest),
+    reverse(HeaderRev, Header).
+
+header_and_body_tokens_([], _Depth, Header, Header, [], []) .
+header_and_body_tokens_([tok(punct, ";")|Rest], 0, Header, Header, [], Rest) :- !.
+header_and_body_tokens_([tok(ident, Word), tok(punct, "{")|T], 0, Header, HeaderOut, Body, Rest) :-
+    clause_word(Word),
+    !,
+    take_balanced_tokens(T, "{", "}", _Inner, AfterClause),
+    header_and_body_tokens_(AfterClause, 0, [tok(punct, "}"), tok(punct, "{"), tok(ident, Word)|Header], HeaderOut, Body, Rest).
+header_and_body_tokens_([tok(punct, "{")|T], 0, Header, Header, Body, Rest) :-
+    !,
+    take_balanced_tokens(T, "{", "}", Inner, Rest),
+    append([tok(punct, "{")|Inner], [tok(punct, "}")], Body).
+header_and_body_tokens_([Tok|T], Depth, Header, HeaderOut, Body, Rest) :-
+    token_depth_delta(Tok, Delta),
+    Depth1 is Depth + Delta,
+    (   Depth1 < 0
+    ->  throw(unreadable(unbalanced_delimiter))
+    ;   header_and_body_tokens_(T, Depth1, [Tok|Header], HeaderOut, Body, Rest)
     ).
 
 clause_word("requires").
@@ -280,148 +261,218 @@ clause_word("panics_only_if").
 clause_word("total_if").
 clause_word("limited_to").
 
-skip_balanced_from(Codes, Len, I, Depth, After) :-
-    I < Len,
-    (   skip_noncode_at(Codes, Len, I, I1)
-    ->  skip_balanced_from(Codes, Len, I1, Depth, After)
-    ;   nth0(I, Codes, 0'{)
-    ->  I1 is I + 1, D1 is Depth + 1, skip_balanced_from(Codes, Len, I1, D1, After)
-    ;   nth0(I, Codes, 0'})
-    ->  (   Depth =:= 0
-        ->  After is I + 1
-        ;   I1 is I + 1, D1 is Depth - 1, skip_balanced_from(Codes, Len, I1, D1, After)
-        )
-    ;   I1 is I + 1,
-        skip_balanced_from(Codes, Len, I1, Depth, After)
+token_depth_delta(tok(punct, P), 1) :- memberchk(P, ["(", "[", "{"]), !.
+token_depth_delta(tok(punct, P), -1) :- memberchk(P, [")", "]", "}"]), !.
+token_depth_delta(_, 0).
+
+take_attr_tokens(Tokens, AttrToks, Rest) :-
+    take_balanced_tokens(Tokens, "[", "]", AttrToks, Rest).
+
+attr_kind_tokens(Toks, unconfined) :-
+    memberchk(tok(ident, "unconfined"), Toks), !.
+attr_kind_tokens(Toks, total) :-
+    memberchk(tok(ident, "total"), Toks), !.
+attr_kind_tokens(_, other).
+
+skip_balanced_tokens(Tokens, Open, Close, Rest) :-
+    take_balanced_tokens(Tokens, Open, Close, _, Rest).
+
+take_balanced_tokens(Tokens, Open, Close, Inner, Rest) :-
+    take_balanced_tokens_(Tokens, Open, Close, 0, [], InnerRev, Rest),
+    reverse(InnerRev, Inner).
+
+take_balanced_tokens_([], _Open, _Close, _Depth, _Acc, _Inner, _) :-
+    throw(unreadable(unclosed_delimiter)).
+take_balanced_tokens_([tok(punct, Close)|Rest], _Open, Close, 0, Acc, Acc, Rest) :- !.
+take_balanced_tokens_([tok(punct, Open)|T], Open, Close, Depth, Acc, Inner, Rest) :-
+    !,
+    D1 is Depth + 1,
+    take_balanced_tokens_(T, Open, Close, D1, [tok(punct, Open)|Acc], Inner, Rest).
+take_balanced_tokens_([tok(punct, Close)|T], Open, Close, Depth, Acc, Inner, Rest) :-
+    Depth > 0,
+    !,
+    D1 is Depth - 1,
+    take_balanced_tokens_(T, Open, Close, D1, [tok(punct, Close)|Acc], Inner, Rest).
+take_balanced_tokens_([Tok|T], Open, Close, Depth, Acc, Inner, Rest) :-
+    take_balanced_tokens_(T, Open, Close, Depth, [Tok|Acc], Inner, Rest).
+
+tokens_text(Tokens, Text) :-
+    findall(S, member(tok(_, S), Tokens), Parts),
+    atomics_to_string(Parts, " ", Text).
+
+%% tokenize(+Codes, -Tokens): one forward walk. Tokens keep strings, raw
+%% strings, char literals, and lifetimes as single units.
+tokenize(Codes, Tokens) :-
+    tokenize_(Codes, [], Rev),
+    reverse(Rev, Tokens).
+
+tokenize_([], Acc, Acc).
+tokenize_([C|T], Acc, Out) :-
+    (   code_type(C, space)
+    ->  tokenize_(T, Acc, Out)
+    ;   C =:= 0'/, T = [0'/|T1]
+    ->  skip_line_codes(T1, Rest),
+        tokenize_(Rest, Acc, Out)
+    ;   C =:= 0'/, T = [0'*|T1]
+    ->  skip_block_codes(T1, 1, Rest),
+        tokenize_(Rest, Acc, Out)
+    ;   C =:= 0'"
+    ->  read_string_codes(T, Inner, Rest),
+        string_codes(S, [0'"|Inner]),
+        tokenize_(Rest, [tok(string, S)|Acc], Out)
+    ;   raw_string_start([C|T], Hashes, AfterOpen)
+    ->  read_raw_string_codes(AfterOpen, Hashes, Inner, Rest),
+        length(HashList, Hashes),
+        maplist(=(0'#), HashList),
+        append([0'r|HashList], [0'"|Inner], RawCodes),
+        string_codes(S, RawCodes),
+        tokenize_(Rest, [tok(raw_string, S)|Acc], Out)
+    ;   C =:= 0'b, byte_string_start(T, Kind, AfterOpen)
+    ->  read_byte_or_raw(Kind, AfterOpen, Inner, Rest),
+        string_codes(S, Inner),
+        tokenize_(Rest, [tok(string, S)|Acc], Out)
+    ;   C =:= 0''
+    ->  read_char_or_lifetime(T, Tok, Rest),
+        tokenize_(Rest, [Tok|Acc], Out)
+    ;   ident_start_code(C)
+    ->  read_ident_codes(T, Cs, Rest),
+        string_codes(S, [C|Cs]),
+        tokenize_(Rest, [tok(ident, S)|Acc], Out)
+    ;   code_type(C, digit)
+    ->  read_number_codes([C|T], Cs, Rest),
+        string_codes(S, Cs),
+        tokenize_(Rest, [tok(number, S)|Acc], Out)
+    ;   string_codes(P, [C]),
+        tokenize_(T, [tok(punct, P)|Acc], Out)
     ).
 
-slice_codes(Codes, Start, End, Slice) :-
-    Len is End - Start,
-    length(Prefix, Start),
-    length(Slice, Len),
-    append(Prefix, Rest, Codes),
-    append(Slice, _, Rest).
-
-skip_noncode_at(Codes, Len, I, J) :-
-    nth0(I, Codes, C),
-    (   C =:= 0'/, I1 is I + 1, I1 < Len, nth0(I1, Codes, C1),
-        (   C1 =:= 0'/ -> skip_line_at(Codes, Len, I1, J)
-        ;   C1 =:= 0'* -> I2 is I + 2, skip_block_at(Codes, Len, I2, J)
-        )
-    ;   C =:= 0'" -> I1 is I + 1, skip_string_at(Codes, Len, I1, J)
-    ).
-
-skip_line_at(Codes, Len, I, J) :-
-    (   I >= Len -> J = Len
-    ;   nth0(I, Codes, 0'\n) -> J is I + 1
-    ;   I1 is I + 1, skip_line_at(Codes, Len, I1, J)
-    ).
-
-skip_block_at(Codes, Len, I, J) :-
-    (   I >= Len -> J = Len
-    ;   nth0(I, Codes, 0'*), I1 is I + 1, I1 < Len, nth0(I1, Codes, 0'/)
-    ->  J is I + 2
-    ;   I1 is I + 1, skip_block_at(Codes, Len, I1, J)
-    ).
-
-skip_string_at(Codes, Len, I, J) :-
-    (   I >= Len -> J = Len
-    ;   nth0(I, Codes, 0'\\) -> I1 is I + 2, skip_string_at(Codes, Len, I1, J)
-    ;   nth0(I, Codes, 0'") -> J is I + 1
-    ;   I1 is I + 1, skip_string_at(Codes, Len, I1, J)
-    ).
-
-% Attributes and pub/async/etc. immediately before `fn`.
-attrs_before(Codes, FnStart, Attrs) :-
-    skip_ws_back(Codes, FnStart, I0),
-    skip_fn_qualifiers_back(Codes, I0, I1),
-    collect_attrs_back(Codes, I1, [], Attrs).
-
-skip_ws_back(Codes, I, J) :-
-    (   I > 0, I0 is I - 1, nth0(I0, Codes, C), code_type(C, space)
-    ->  skip_ws_back(Codes, I0, J)
-    ;   J = I
-    ).
-
-skip_fn_qualifiers_back(Codes, I, J) :-
-    skip_ws_back(Codes, I, I0),
-    (   ident_before(Codes, I0, Word, I1),
-        memberchk(Word, ["pub", "async", "const", "unsafe", "default"])
-    ->  skip_fn_qualifiers_back(Codes, I1, J)
-    ;   I0 > 0, nth0_prev(Codes, I0, 0'))
-    ->  matching_open_paren(Codes, I0, I1),
-        skip_fn_qualifiers_back(Codes, I1, J)
-    ;   J = I0
-    ).
-
-nth0_prev(Codes, I, C) :-
-    I > 0, I0 is I - 1, nth0(I0, Codes, C).
-
-ident_before(Codes, I, Word, Start) :-
-    I > 0,
-    I0 is I - 1,
-    nth0(I0, Codes, C),
+ident_start_code(C) :-
     code_type(C, csym),
-    ident_before_(Codes, I0, Start0),
-    slice_codes(Codes, Start0, I, WC),
-    string_codes(Word, WC),
-    Start = Start0.
+    \+ code_type(C, digit).
 
-ident_before_(Codes, I, Start) :-
-    (   I > 0, I0 is I - 1, nth0(I0, Codes, C), code_type(C, csym)
-    ->  ident_before_(Codes, I0, Start)
-    ;   Start = I
+read_ident_codes([C|T], [C|Cs], Rest) :-
+    code_type(C, csym),
+    !,
+    read_ident_codes(T, Cs, Rest).
+read_ident_codes(Rest, [], Rest).
+
+read_number_codes([C|T], [C|Cs], Rest) :-
+    ( code_type(C, digit) ; C =:= 0'_ ; C =:= 0'. ; code_type(C, csym) ),
+    !,
+    read_number_codes(T, Cs, Rest).
+read_number_codes(Rest, [], Rest).
+
+skip_line_codes([], []).
+skip_line_codes([0'\n|T], T) :- !.
+skip_line_codes([_|T], Rest) :-
+    skip_line_codes(T, Rest).
+
+skip_block_codes([], _Depth, _) :-
+    throw(unreadable(unclosed_comment)).
+skip_block_codes([0'/, 0'*|T], Depth, Rest) :-
+    !,
+    D1 is Depth + 1,
+    skip_block_codes(T, D1, Rest).
+skip_block_codes([0'*, 0'/|T], Depth, Rest) :-
+    !,
+    (   Depth =:= 1
+    ->  Rest = T
+    ;   D1 is Depth - 1,
+        skip_block_codes(T, D1, Rest)
+    ).
+skip_block_codes([_|T], Depth, Rest) :-
+    skip_block_codes(T, Depth, Rest).
+
+read_string_codes([], _, _) :-
+    throw(unreadable(unterminated_string)).
+read_string_codes([0'\\, C|T], [0'\\, C|Inner], Rest) :-
+    !,
+    read_string_codes(T, Inner, Rest).
+read_string_codes([0'"|T], [0'"], T) :- !.
+read_string_codes([C|T], [C|Inner], Rest) :-
+    read_string_codes(T, Inner, Rest).
+
+raw_string_start([0'r|T], Hashes, AfterOpen) :-
+    count_hashes(T, 0, Hashes, AfterHashes),
+    AfterHashes = [0'"|AfterOpen].
+
+count_hashes([0'#|T], N, Hashes, Rest) :-
+    !,
+    N1 is N + 1,
+    count_hashes(T, N1, Hashes, Rest).
+count_hashes(Rest, N, N, Rest).
+
+read_raw_string_codes([], _, _, _) :-
+    throw(unreadable(unterminated_raw_string)).
+read_raw_string_codes([0'"|T], Hashes, Inner, Rest) :-
+    raw_close(T, Hashes, After),
+    !,
+    length(HashList, Hashes),
+    maplist(=(0'#), HashList),
+    append([0'"|HashList], [], Inner),
+    Rest = After.
+read_raw_string_codes([C|T], Hashes, [C|Inner], Rest) :-
+    read_raw_string_codes(T, Hashes, Inner, Rest).
+
+raw_close(T, 0, T) :- !.
+raw_close([0'#|T], N, Rest) :-
+    N > 0,
+    N1 is N - 1,
+    raw_close(T, N1, Rest).
+
+byte_string_start([0'"|T], string, T).
+byte_string_start([0''|T], char, T).
+byte_string_start([0'r|T], raw(Hashes), AfterOpen) :-
+    count_hashes(T, 0, Hashes, AfterHashes),
+    AfterHashes = [0'"|AfterOpen].
+
+read_byte_or_raw(string, Codes, Inner, Rest) :-
+    read_string_codes(Codes, Body, Rest),
+    append([0'b, 0'"|Body], [], Inner).
+read_byte_or_raw(char, Codes, Inner, Rest) :-
+    read_char_codes(Codes, Body, Rest),
+    append([0'b, 0''|Body], [], Inner).
+read_byte_or_raw(raw(Hashes), Codes, Inner, Rest) :-
+    read_raw_string_codes(Codes, Hashes, Body, Rest),
+    length(HashList, Hashes),
+    maplist(=(0'#), HashList),
+    append([0'b, 0'r|HashList], [0'"|Body], Inner).
+
+% '"' '{' and '\'' are chars; 'a is a lifetime.
+read_char_or_lifetime(Codes, Tok, Rest) :-
+    (   char_literal_ahead(Codes)
+    ->  read_char_codes(Codes, Inner, Rest),
+        string_codes(S, [0''|Inner]),
+        Tok = tok(char, S)
+    ;   Codes = [C|_], ident_start_code(C)
+    ->  read_ident_codes(Codes, Cs, Rest),
+        string_codes(S, [0''|Cs]),
+        Tok = tok(lifetime, S)
+    ;   throw(unreadable(bad_char_or_lifetime))
     ).
 
-matching_open_paren(Codes, CloseAfter, OpenAt) :-
-    % CloseAfter points just after ')'
-    I is CloseAfter - 1,
-    match_paren_back(Codes, I, 0, OpenAt).
+char_literal_ahead([0'\\, _|T]) :-
+    !,
+    skip_to_char_quote(T).
+char_literal_ahead([C, 0''|_]) :-
+    C =\= 0'',
+    C =\= 0'\n.
 
-match_paren_back(Codes, I, Depth, OpenAt) :-
-    I >= 0,
-    nth0(I, Codes, C),
-    (   C =:= 0') -> D1 is Depth + 1, I1 is I - 1, match_paren_back(Codes, I1, D1, OpenAt)
-    ;   C =:= 0'( ->
-        (   Depth =< 1 -> OpenAt = I
-        ;   D1 is Depth - 1, I1 is I - 1, match_paren_back(Codes, I1, D1, OpenAt)
-        )
-    ;   I1 is I - 1, match_paren_back(Codes, I1, Depth, OpenAt)
-    ).
+skip_to_char_quote([0''|_]) :- !.
+skip_to_char_quote([0'\\, _|T]) :-
+    !,
+    skip_to_char_quote(T).
+skip_to_char_quote([_|T]) :-
+    skip_to_char_quote(T).
 
-collect_attrs_back(Codes, I, Acc, Attrs) :-
-    skip_ws_back(Codes, I, I0),
-    (   I0 > 0, nth0_prev(Codes, I0, 0'])
-    ->  attr_open_before(Codes, I0, Open, AttrText),
-        attr_kind(AttrText, Kind),
-        collect_attrs_back(Codes, Open, [Kind|Acc], Attrs)
-    ;   reverse(Acc, Attrs)
-    ).
-
-attr_open_before(Codes, CloseAfter, Open, AttrText) :-
-    I is CloseAfter - 1,
-    match_bracket_back(Codes, I, 0, Close),
-    (   Close > 0, nth0_prev(Codes, Close, 0'#)
-    ->  Open is Close - 1
-    ;   Open = Close
-    ),
-    slice_codes(Codes, Open, CloseAfter, TC),
-    string_codes(AttrText, TC).
-
-match_bracket_back(Codes, I, Depth, OpenAt) :-
-    I >= 0,
-    nth0(I, Codes, C),
-    (   C =:= 0'] -> D1 is Depth + 1, I1 is I - 1, match_bracket_back(Codes, I1, D1, OpenAt)
-    ;   C =:= 0'[ ->
-        (   Depth =< 1 -> OpenAt = I
-        ;   D1 is Depth - 1, I1 is I - 1, match_bracket_back(Codes, I1, D1, OpenAt)
-        )
-    ;   I1 is I - 1, match_bracket_back(Codes, I1, Depth, OpenAt)
-    ).
-
-attr_kind(Text, unconfined) :- sub_string(Text, _, _, _, "unconfined"), !.
-attr_kind(Text, total) :- sub_string(Text, _, _, _, "total"), !.
-attr_kind(_, other).
+read_char_codes([], _, _) :-
+    throw(unreadable(unterminated_char)).
+read_char_codes([0'\\, C|T], [0'\\, C|Inner], Rest) :-
+    !,
+    read_char_codes(T, Inner, Rest).
+read_char_codes([0''|T], [0''], T) :- !.
+read_char_codes([C|T], [C|Inner], Rest) :-
+    read_char_codes(T, Inner, Rest).
 
 %% format_problems(+Text, -Problems): format/print/write templates must be a
 %% string literal or concat! of string literals, and positional holes must
@@ -429,7 +480,8 @@ attr_kind(_, other).
 %% are escapes.
 format_problems(Text, Problems) :-
     string_codes(Text, Codes),
-    collect_format_calls(Codes, Calls),
+    tokenize(Codes, Tokens),
+    collect_format_calls(Tokens, Calls),
     findall(P, (member(Call, Calls), format_call_problem(Call, P)), Problems).
 
 format_macro("format", 0).
@@ -442,56 +494,29 @@ format_macro("writeln", 1).
 format_macro("panic", 0).
 format_macro("assert", 1).
 
-collect_format_calls(Codes, Calls) :-
-    length(Codes, Len),
-    collect_format_calls_(Codes, Len, 0, [], Rev),
-    reverse(Rev, Calls).
+collect_format_calls([], []).
+collect_format_calls([tok(ident, Name), tok(punct, "!"), tok(punct, Open)|T], [call(Name, Args)|Rest]) :-
+    format_macro(Name, _),
+    matching_delim_tok(Open, Close),
+    !,
+    take_balanced_tokens(T, Open, Close, Inner, After),
+    tokens_concat(Inner, ArgText),
+    split_args(ArgText, Args),
+    collect_format_calls(After, Rest).
+collect_format_calls([_|T], Calls) :-
+    collect_format_calls(T, Calls).
 
-collect_format_calls_(Codes, Len, I, Acc, Calls) :-
-    (   I >= Len
-    ->  Calls = Acc
-    ;   skip_noncode_at(Codes, Len, I, I1)
-    ->  collect_format_calls_(Codes, Len, I1, Acc, Calls)
-    ;   ( I =:= 0 -> true ; I0 is I - 1, nth0(I0, Codes, Prev), \+ code_type(Prev, csym) ),
-        read_ident(Codes, Len, I, Name, AfterName),
-        format_macro(Name, _),
-        skip_ws(Codes, Len, AfterName, Bang),
-        Bang < Len, nth0(Bang, Codes, 0'!),
-        Bang1 is Bang + 1,
-        skip_ws(Codes, Len, Bang1, Open),
-        Open < Len, nth0(Open, Codes, Delim),
-        matching_delim(Delim, Close),
-        Open1 is Open + 1,
-        take_until_close(Codes, Len, Open1, Delim, Close, 0, CloseAt)
-    ->  slice_codes(Codes, Open1, CloseAt, ArgCodes),
-        string_codes(ArgText, ArgCodes),
-        split_args(ArgText, Args),
-        After is CloseAt + 1,
-        collect_format_calls_(Codes, Len, After, [call(Name, Args)|Acc], Calls)
-    ;   I1 is I + 1,
-        collect_format_calls_(Codes, Len, I1, Acc, Calls)
-    ).
+matching_delim_tok("(", ")").
+matching_delim_tok("[", "]").
+matching_delim_tok("{", "}").
 
 matching_delim(0'(, 0')).
 matching_delim(0'[, 0']).
 matching_delim(0'{, 0'}).
 
-take_until_close(Codes, Len, I, Open, Close, Depth, CloseAt) :-
-    I < Len,
-    (   skip_noncode_at(Codes, Len, I, I1)
-    ->  take_until_close(Codes, Len, I1, Open, Close, Depth, CloseAt)
-    ;   nth0(I, Codes, C), C =:= Open
-    ->  I1 is I + 1, D1 is Depth + 1,
-        take_until_close(Codes, Len, I1, Open, Close, D1, CloseAt)
-    ;   nth0(I, Codes, C), C =:= Close
-    ->  (   Depth =:= 0
-        ->  CloseAt = I
-        ;   I1 is I + 1, D1 is Depth - 1,
-            take_until_close(Codes, Len, I1, Open, Close, D1, CloseAt)
-        )
-    ;   I1 is I + 1,
-        take_until_close(Codes, Len, I1, Open, Close, Depth, CloseAt)
-    ).
+tokens_concat(Tokens, Text) :-
+    findall(S, member(tok(_, S), Tokens), Parts),
+    atomics_to_string(Parts, Text).
 
 split_args(Text, Args) :-
     string_codes(Text, Codes),

@@ -147,6 +147,32 @@ test_lint_maraca_refuses :-
         P = [syntax(refused(_, _))]
     ->  pass(T) ;   fail_test(T, 'missing brace not reported as syntax refusal') ).
 
+test_lint_char_literals :-
+    T = 'Rattle: lint reads char literals quote, brace, and escaped quote',
+    Src = "#[unconfined]\nfn f() {\n    let a = '\"';\n    let b = '{';\n    let c = '\\'';\n    println!(\"ok\");\n}\n",
+    (   lint_rattle_source(Src, [])
+    ->  pass(T) ;   fail_test(T, 'char literal confused the scanner') ).
+
+test_lint_raw_strings :-
+    T = 'Rattle: lint reads raw strings r\"...\" and r#\"...\"#',
+    Src = "fn f() {\n    let s = r\"hello { fn }\";\n    let t = r#\"{\"a\": 1}\"#;\n}\n",
+    (   lint_rattle_source(Src, [])
+    ->  pass(T) ;   fail_test(T, 'raw string confused the scanner') ).
+
+test_lint_trait_decl_no_body :-
+    T = 'Rattle: trait method without a body does not take the next fn body',
+    Src = "trait T {\n    fn a(&self);\n}\nfn b() {\n    println!(\"ok\");\n}\n",
+    (   lint_rattle_source(Src, P),
+        memberchk(print_without_unconfined("b"), P),
+        \+ memberchk(print_without_unconfined("a"), P)
+    ->  pass(T) ;   fail_test(T, 'trait declaration stole the next body') ).
+
+test_lint_fn_pointer_type :-
+    T = 'Rattle: fn in a function-pointer type is not an item',
+    Src = "type F = fn(i64) -> i64;\nfn g(x: i64) -> i64 { x }\n",
+    (   lint_rattle_source(Src, [])
+    ->  pass(T) ;   fail_test(T, 'function-pointer type treated as a fn item') ).
+
 test_unsupported_refused :-
     T = 'Rattle: unsupported predicate refused',
     (   catch(rattle_target:compile_predicate(foo/2, [], _), error(domain_error(rattle_supported_predicate, foo/2), _), Caught = true),
@@ -467,7 +493,7 @@ process_which(Exe) :- catch(absolute_file_name(path(Exe), _, [access(execute)]),
 
 run_tests :-
     nb_setval(rattle_failed, false),
-    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_macro_allowlist_pass, test_macro_allowlist_flag, test_confinement_ok, test_confinement_missing, test_confinement_ensures, test_format_ok, test_format_template_not_literal, test_format_holes_mismatch, test_format_concat_part, test_format_write_template, test_format_panic_assert_message, test_lint_maraca_refuses, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
+    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_macro_allowlist_pass, test_macro_allowlist_flag, test_confinement_ok, test_confinement_missing, test_confinement_ensures, test_format_ok, test_format_template_not_literal, test_format_holes_mismatch, test_format_concat_part, test_format_write_template, test_format_panic_assert_message, test_lint_maraca_refuses, test_lint_char_literals, test_lint_raw_strings, test_lint_trait_decl_no_body, test_lint_fn_pointer_type, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
     test_maraca_sum_plain, test_maraca_sum_dialect, test_maraca_hello, test_maraca_component, test_maraca_refuses_broken,
     test_maraca_specs, test_maraca_refuses_broken_contract, test_maraca_refuses_broken_specs,
     test_contract_search, test_contract_search_pinned, test_contract_search_finds, test_contract_search_stronger, test_contract_search_refuses,
