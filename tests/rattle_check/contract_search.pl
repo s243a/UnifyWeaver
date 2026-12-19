@@ -21,7 +21,8 @@
 % The fragment
 %   Rattle: `#[...]` attributes; one `pub fn name(p: T, ...) -> i64` with
 %     optional `requires { Term }` and `ensures { Term }`; T is i64 or &[i64];
-%     statements `let [mut] x: i64 = E;`, `x = E;`, `x += E;`, `x -= E;`,
+%     statements `let [mut] x: i64 = E;`, `x = E;`, `x += E;`, `x -= E;`
+%     (only to a `let mut`; parameters and loop variables are immutable),
 %     `for &x in xs { ... }`, and a tail expression; E is a name, an integer,
 %     `E + E`, `E - E`, `E * E` or `(E)`. i64 arithmetic that overflows
 %     panics, as Rattle's `+` on i64 does (panics_only_if not Fits 64).
@@ -36,18 +37,25 @@
 %     tried in order.
 %
 % A check, for each input whose parameters have the declared types:
-%   requires holds  -> the body must not panic (else panic_under_requires),
+%   requires holds  -> the body must not panic (else panic_under_requires;
+%                      a generator test that valid inputs don't overflow,
+%                      not a promise `#[partial]` makes: Rattle states that
+%                      one with `#[never_panics]` or `panics_only_if { ⊥ }`),
 %                      ensures must hold (else ensures_violated), and the
 %                      result must equal the Prolog source's (else
 %                      source_mismatch);
 %   requires fails  -> counted; if the body still returns, the requires is
-%                      stronger than the code needs (requires_stronger, a
-%                      note, not a counter-example).
+%                      stronger than the code needs on that input (counted as
+%                      stronger, a note, not a counter-example).
+% The search samples inputs: it shows behaviour on those inputs only. Syntax
+% (maraca-pl), sampled behaviour (this module) and proof (a Rattle build) are
+% separate claims.
 % Counter-examples are shrunk (shorter lists, smaller numbers) before they
 % are reported.
 
 :- module(rattle_contract_search, [
     contract_search/5,          % +RtText, +SpecsText, :Source, +Options, -Report
+    classify_input/5,           % +RtText, +SpecsText, :Source, +Args, -Verdict
     rt_function/2,              % +RtText, -fn(Name, Params, Requires, Ensures, Body)
     run_function/4,             % +Fn, +Args, +Env0, -Outcome
     eval_contract/5             % +Specs, +Fn, +Args, +Which, -Holds
@@ -58,7 +66,7 @@
 :- use_module(library(option)).
 :- use_module(library(random)).
 
-:- meta_predicate contract_search(+, +, 2, +, -).
+:- meta_predicate contract_search(+, +, 2, +, -), classify_input(+, +, 2, +, -).
 
 :- prolog_load_context(directory, Dir),
    atom_concat(Dir, '/maraca-pl/prolog/antt_syntax.pl', F),
@@ -77,7 +85,9 @@ fragment_error(What) :- throw(rattle_fragment(not_in_fragment(What))).
 %  Source is called as call(Source, Args, Result), with Args the function's
 %  arguments in parameter order; it gives the Prolog source's result.
 %  Options: runs(N) random inputs (default 2000), seed(S) for the random
-%  generator (default 1), max_len(L) for lists (default 6).
+%  generator (default 1), max_len(L) for lists (default 6), require(Which),
+%  the contracts the function must have (default [requires, ensures]; a
+%  missing one gives missing_contract(Which)).
 %  Report is report(Stats, CounterExamples) or not_in_fragment(What).
 %  Stats = stats(Checked, RequiresHeld, RequiresRefused, RequiresStronger);
 %  each counter-example is cex(Kind, Args, Detail).
@@ -87,6 +97,8 @@ contract_search(RtText, SpecsText, Source, Options, Report) :-
 
 contract_search_(RtText, SpecsText, Source, Options, report(Stats, Cexs)) :-
     rt_function(RtText, Fn),
+    option(require(Required), Options, [requires, ensures]),
+    check_present(Required, Fn),
     specs_defs(SpecsText, Specs),
     Fn = fn(_, Params, _, _, _),
     option(runs(Runs), Options, 2000),
@@ -101,6 +113,21 @@ contract_search_(RtText, SpecsText, Source, Options, report(Stats, Cexs)) :-
     reverse(Found0, Found1),
     first_per_kind(Found1, Firsts),
     maplist(shrink(Specs, Fn, Source), Firsts, Cexs).
+
+check_present(Required, fn(_, _, Req, Ens, _)) :-
+    (   memberchk(requires, Required), Req == none -> throw(rattle_fragment(missing_contract(requires)))
+    ;   memberchk(ensures, Required), Ens == none -> throw(rattle_fragment(missing_contract(ensures)))
+    ;   true
+    ).
+
+%% classify_input(+RtText, +SpecsText, :Source, +Args, -Verdict)
+%  The verdict for one input: held(ok), held(cex(Kind, Detail)),
+%  refused(stronger), refused(panics), or not_in_fragment(What).
+classify_input(RtText, SpecsText, Source, Args, Verdict) :-
+    catch(( rt_function(RtText, Fn),
+            specs_defs(SpecsText, Specs),
+            classify(Specs, Fn, Source, Args, Verdict) ),
+          rattle_fragment(R), Verdict = R).
 
 check_one(Specs, Fn, Source, Args, s(N0,H0,R0,S0,F0), s(N,H,R,S,F)) :-
     N is N0 + 1,
@@ -266,7 +293,7 @@ rt_type(_) --> { fragment_error(type) }.
 stmts([S|Ss]) --> stmt(S), !, ws, ( { S = tail(_) } -> { Ss = [] } ; stmts(Ss) ).
 stmts([]) --> [].
 
-stmt(let(N, E)) --> "let", ws1, ( "mut", ws1 -> [] ; [] ), ident(N), ws, ":", ws, "i64", ws, "=", ws, expr(E), ws, ";".
+stmt(let(N, M, E)) --> "let", ws1, ( "mut", ws1 -> { M = mut } ; { M = imm } ), ident(N), ws, ":", ws, "i64", ws, "=", ws, expr(E), ws, ";".
 stmt(for(X, Xs, Body)) --> "for", ws1, "&", ident(X), ws1, "in", ws1, ident(Xs), ws, "{", ws, stmts(Body), ws, "}".
 stmt(assign(N, Op, E)) --> ident(N), { \+ keyword(N) }, ws, assign_op(Op), ws, expr(E), ws, ";".
 stmt(tail(E)) --> expr(E), ws, peek_close.
@@ -315,16 +342,17 @@ run_function(fn(_, Params, _, _, Body), Args, Env0, Outcome) :-
 
 bind_params([], [], Env, Env).
 bind_params([param(N, _)|Ps], [A|As], Env0, Env) :-
-    bind_params(Ps, As, [N=A|Env0], Env).
+    bind_params(Ps, As, [N=A, mutability(N, imm)|Env0], Env).
 
 run_stmts([], Env, Env, none).
 run_stmts([S|Ss], Env0, Env, R) :-
     run_stmt(S, Env0, Env1, R1),
     ( R1 = ret(_) -> Env = Env1, R = R1 ; run_stmts(Ss, Env1, Env, R) ).
 
-run_stmt(let(N, E), Env, [N=V|Env], none) :- eval_expr(E, Env, V).
+run_stmt(let(N, M, E), Env, [N=V, mutability(N, M)|Env], none) :- eval_expr(E, Env, V).
 run_stmt(assign(N, Op, E), Env0, Env, none) :-
     lookup(N, Env0, Old),
+    (   memberchk(mutability(N, M), Env0), M == mut -> true ; fragment_error(assign_to_immutable(N)) ),
     eval_expr(E, Env0, V),
     (   Op == set -> New = V ; i64_op(Op, Old, V, New) ),
     set_var(N, New, Env0, Env).
@@ -336,7 +364,7 @@ run_stmt(tail(E), Env, Env, ret(V)) :- eval_expr(E, Env, V).
 
 % Each iteration binds X afresh; names let inside the body go out of scope.
 run_iteration(X, Body, Item, Env0, Env) :-
-    run_stmts(Body, [X=Item|Env0], Env1, R),
+    run_stmts(Body, [X=Item, mutability(X, imm)|Env0], Env1, R),
     ( R == none -> true ; fragment_error(tail_expression_in_loop) ),
     length(Env0, N0), length(Env1, N1), Drop is N1 - N0,
     length(Inner, Drop), append(Inner, Env, Env1).
@@ -355,6 +383,8 @@ check_fits(Op, V) :-
     i64_min(Min), i64_max(Max),
     ( V >= Min, V =< Max -> true ; throw(rattle_panic(overflow(Op))) ).
 
+% Parameters and loop variables are immutable: they get no mutability(_, mut).
+% The first binding of a name shadows later ones, mutability included.
 lookup(N, Env, V) :- ( memberchk(N=V0, Env) -> V = V0 ; fragment_error(unbound(N)) ).
 
 set_var(N, V, [N=_|Env], [N=V|Env]) :- !.

@@ -236,11 +236,15 @@ search(Code, Specs, Source, Report) :-
     contract_search(Code, Specs, Source, [runs(2000), seed(1)], Report).
 
 search_mutant(CodeEdit, SpecsEdit, Report) :-
+    search_mutant(CodeEdit, SpecsEdit, [], Report).
+
+search_mutant(CodeEdit, SpecsEdit, Opts, Report) :-
     sum_code(plain, [], Code0),
     rattle_target:rattle_specs(test_sum/3, Specs0),
     edit(CodeEdit, Code0, Code),
     edit(SpecsEdit, Specs0, Specs),
-    search(Code, Specs, source_sum, Report).
+    append(Opts, [runs(2000), seed(1)], Opts1),
+    contract_search(Code, Specs, source_sum, Opts1, Report).
 
 edit(none, S, S).
 edit(Old-New, S0, S) :-
@@ -253,11 +257,23 @@ test_contract_search :-
         ( sum_code(plain, [], Code),
           rattle_target:rattle_specs(test_sum/3, Specs),
           search(Code, Specs, source_sum, R),
-          (   R = report(stats(N, Held, Refused, Stronger), [])
-          ->  format('  ~d inputs: requires held on ~d, refused ~d (~d of those the code would handle)~n',
+          (   R = report(stats(N, Held, Refused, Stronger), []), Held > 0
+          ->  format('  ~d sampled inputs: requires held on ~d, refused ~d (~d of those the code would handle)~n',
                      [N, Held, Refused, Stronger])
           ;   format('  ~q~n', [R]), fail
           ) )).
+
+% Pinned acceptance, so a requires that refuses everything can't pass:
+% the running totals of MAX with [-1, 1] all fit, those of MAX with [1, -1]
+% don't (MAX + 1 overflows), and the code overflows exactly there.
+test_contract_search_pinned :-
+    maraca_check('Rattle: requires admits seed MAX with [-1, 1] and refuses seed MAX with [1, -1]',
+        ( sum_code(plain, [], Code),
+          rattle_target:rattle_specs(test_sum/3, Specs),
+          classify_input(Code, Specs, source_sum, [[-1, 1], 9223372036854775807], V1),
+          V1 == held(ok),
+          classify_input(Code, Specs, source_sum, [[1, -1], 9223372036854775807], V2),
+          V2 == refused(panics) )).
 
 % Guards that the search can fail. Each mutant breaks one part of the contract
 % or code, and the search must find the counter-example named here.
@@ -273,9 +289,11 @@ test_contract_search_finds :-
     search_finds('Rattle: search finds the overflow when the requires checks only the final sum',
         none, "Fits 64 total × PrefixSumsFit"-"PrefixSumsFit",
         cex(panic_under_requires, [[1, -1], 9223372036854775807], overflow(add))),
-    search_finds('Rattle: search finds the overflow when the requires is dropped',
-        "    requires { specs.PrefixSumsFit seed items.now }\n"-"", none,
-        cex(panic_under_requires, [[1], 9223372036854775807], overflow(add))),
+    maraca_check('Rattle: search finds the overflow when the requires is dropped',
+        ( search_mutant("    requires { specs.PrefixSumsFit seed items.now }\n"-"", none,
+              [require([ensures])], R0),
+          R0 = report(_, Cexs0),
+          memberchk(cex(panic_under_requires, [[1], 9223372036854775807], overflow(add)), Cexs0) )),
     search_finds('Rattle: search finds an ensures that drops the seed',
         "x) seed items.now }"-"x) 0 items.now }", none,
         cex(ensures_violated, [[], 1], result(1))),
@@ -296,13 +314,24 @@ test_contract_search_stronger :-
               "PrefixSumsFit total [] = Fits 64 total"-"PrefixSumsFit total [] = Fits 32 total", R),
           R = report(stats(_, _, _, Stronger), []), Stronger > 0 )).
 
-% Code outside the fragment is refused, never passed.
+% Code outside the fragment is refused, never passed; so is a missing
+% contract, and an assignment that Rattle would refuse.
 test_contract_search_refuses :-
     maraca_check('Rattle: search refuses code and contracts outside its fragment',
         ( search_mutant("for &item in items {"-"while &item in items {", none, R1),
           R1 = not_in_fragment(_),
           search_mutant("result ≡ foldl"-"result ≡ foldr", none, R2),
-          R2 = not_in_fragment(unknown_name(foldr)) )).
+          R2 = not_in_fragment(unknown_name(foldr)) )),
+    maraca_check('Rattle: search refuses a function without its requires or ensures',
+        ( search_mutant("    requires { specs.PrefixSumsFit seed items.now }\n"-"", none, R3),
+          R3 == missing_contract(requires),
+          search_mutant("    ensures { result ≡ foldl (λ total x. total +ℤ x) seed items.now }\n"-"", none, R4),
+          R4 == missing_contract(ensures) )),
+    maraca_check('Rattle: search refuses assigning to an accumulator declared without mut',
+        ( search_mutant("let mut acc"-"let acc", none, R5),
+          R5 == not_in_fragment(assign_to_immutable(acc)),
+          search_mutant("acc += item"-"item += acc", none, R6),
+          R6 == not_in_fragment(assign_to_immutable(item)) )).
 
 % Check 4: compile with overflow-checks, run, compare with SWI on nonzero seeds
 sum_case(7, [], 'zero-length list with seed').
@@ -362,5 +391,5 @@ run_tests :-
     test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
     test_maraca_sum_plain, test_maraca_sum_dialect, test_maraca_hello, test_maraca_component, test_maraca_refuses_broken,
     test_maraca_specs, test_maraca_refuses_broken_contract, test_maraca_refuses_broken_specs,
-    test_contract_search, test_contract_search_finds, test_contract_search_stronger, test_contract_search_refuses,
+    test_contract_search, test_contract_search_pinned, test_contract_search_finds, test_contract_search_stronger, test_contract_search_refuses,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).
