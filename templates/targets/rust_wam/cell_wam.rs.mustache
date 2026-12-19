@@ -489,6 +489,9 @@ enum Redo {
     DynClause { key: String, idx: usize, cont: usize },
     /// R6b: the next predicate key of `current_predicate/1` (A1 restored).
     CurPred { keys: Arc<Vec<String>>, idx: usize, cont: usize },
+    /// R6b: the next witness group of bagof/3 or setof/3 (its cells existed
+    /// before the choice point's scope opened).
+    Bag { groups: Arc<Vec<Vec<(Cell, Cell)>>>, idx: usize, witness: Cell, result: Cell, set: bool, pc: u32 },
     /// The next rows of a store-backed fact source (R3, design section
     /// 9.3): ground rows shared by every choice point of the stream.
     Seek { rows: Arc<Vec<(Value, Value)>>, idx: usize, next_pc: u32 },
@@ -573,8 +576,9 @@ pub struct CellWam {
     pub aux: Option<Box<WamState>>,
     /// The accumulator of the innermost active aggregate frame (R-1b).
     agg_acc: Vec<Detached>,
-    /// R6b: the answers of each active `solve_all`, innermost last.
-    solve_acc: Vec<Vec<Detached>>,
+    /// R6b: the answers of each active `solve_all`, innermost last, and
+    /// whether it stops at the first one.
+    solve_acc: Vec<(bool, Vec<Detached>)>,
     aggregate_return_pc: usize,
     /// Redo records by CP generation, in push order.
     redo: Vec<(u64, Redo)>,
@@ -1049,8 +1053,11 @@ impl CellWam {
                 cc = Arc::clone(&self.cc);
             }
             if self.m.pc == COLLECT_PC {
-                // R6b: a solution of a `solve_all` goal.
-                self.collect_solution();
+                // R6b: a solution of a `solve_all` goal (a first-solution
+                // solve stops here).
+                if self.collect_solution() {
+                    return true;
+                }
                 if !self.backtrack() {
                     return false;
                 }
@@ -1161,6 +1168,7 @@ impl CellWam {
             Redo::DynRetract { key: _, idx, cont } => self.dyn_retract(idx, cont) == Some(true),
             Redo::DynClause { key: _, idx, cont } => self.dyn_clause(idx, cont) == Some(true),
             Redo::CurPred { keys, idx, cont } => self.cur_pred_from(keys, idx, cont),
+            Redo::Bag { groups, idx, witness, result, set, pc } => self.bag_deliver(groups, idx, witness, result, set, pc),
             Redo::Fact { pred, cands, idx, cont } => self.fact_deliver(pred, cands, idx, cont),
             Redo::Seek { rows, idx, next_pc } => {
                 if self.seek_deliver(rows, idx, next_pc) {
@@ -1809,6 +1817,7 @@ impl CellWam {
                     } else if r != builtin_route::FULL
                         || self.thrown_ball.is_some()
                         || WamState::is_runtime_builtin(op)
+                        || self.cell_only_builtin(op)
                     {
                         // Routes ARITH..META: a family names `op`, so a
                         // false is the builtin failing.
@@ -2317,7 +2326,13 @@ impl CellWam {
 
     /// D147: `WamState::procedure_is_known`, with the cell machine's labels.
     fn procedure_known(&self, key: &str) -> bool {
-        self.labels.contains_key(key) || self.aux().procedure_is_known(key)
+        self.labels.contains_key(key) || self.cell_only_builtin(key) || self.aux().procedure_is_known(key)
+    }
+
+    /// R6b: builtins only the cell machine implements (the `Value` runtime
+    /// has no builtin of that name: there a call raises existence_error).
+    fn cell_only_builtin(&self, key: &str) -> bool {
+        self.native && matches!(key, "findall/4" | "forall/2" | "bagof/3" | "setof/3")
     }
 
     /// D147: the `unknown` policy (`WamState::raise_unknown_procedure`, the
@@ -2444,8 +2459,14 @@ impl CellWam {
                     self.bridge(arity, move |aux| Some(aux.execute_builtin(&opk, arity))) == Some(true)
                 }
             },
-            "findall/3" | "aggregate_all/3" if self.native => {
-                let ok = if op == "findall/3" { self.meta_findall() } else { self.meta_aggregate_all() };
+            "findall/3" | "aggregate_all/3" | "findall/4" | "forall/2" | "bagof/3" | "setof/3" if self.native => {
+                let ok = match op {
+                    "findall/3" => self.meta_findall(None),
+                    "findall/4" => self.meta_findall(Some(4)),
+                    "aggregate_all/3" => self.meta_aggregate_all(),
+                    "forall/2" => self.meta_forall(),
+                    _ => self.meta_bagof(op == "setof/3"),
+                };
                 match ok {
                     Some(ok) => {
                         self.bridge_stats.native_calls += 1;
@@ -4229,12 +4250,21 @@ impl CellWam {
 
 impl CellWam {
     /// The template of the current solution (Y1 of the collect frame) into
-    /// the innermost `solve_all`'s answers.
-    fn collect_solution(&mut self) {
+    /// the innermost `solve_all`'s answers; true when that solve wants only
+    /// the first solution (the run then halts).
+    fn collect_solution(&mut self) -> bool {
         let t = self.m.y(0);
         let d = self.m.export(&[t]);
-        if let Some(acc) = self.solve_acc.last_mut() {
-            acc.push(d);
+        match self.solve_acc.last_mut() {
+            Some((first, acc)) => {
+                acc.push(d);
+                if *first {
+                    self.m.pc = 0;
+                    return true;
+                }
+                false
+            }
+            None => false,
         }
     }
 
@@ -4246,15 +4276,20 @@ impl CellWam {
     /// its next step). The machine is as it was before the call, except the
     /// name counter.
     fn solve_all(&mut self, goal: Cell, template: Cell) -> Option<Vec<Detached>> {
+        self.solve(goal, template, false)
+    }
+
+    /// `solve_all`, or with `first` only up to the first solution.
+    fn solve(&mut self, goal: Cell, template: Cell, first: bool) -> Option<Vec<Detached>> {
         let site = self.caller_pc_at(self.m.pc);
         let s = self.m.open_scope(ScopePolicy::SOLVE_ALL);
         self.m.allocate(1);
         self.m.set_y(0, template);
         let cut_gen = self.m.next_gen();
-        self.solve_acc.push(Vec::new());
+        self.solve_acc.push((first, Vec::new()));
         self.enter_body(goal, cut_gen, COLLECT_PC as usize, site);
         let _ = self.run();
-        let acc = self.solve_acc.pop().unwrap_or_default();
+        let acc = self.solve_acc.pop().map(|(_, a)| a).unwrap_or_default();
         self.m.rewind_close(s);
         if self.thrown_ball.is_some() || self.at_step_limit() {
             return None;
@@ -4268,10 +4303,16 @@ impl CellWam {
         acc.iter().map(|d| self.m.import(ImportPolicy::Fresh(VarKind::C)).detached(d)[0]).collect()
     }
 
-    /// findall/3 as a goal (`builtin_findall`). `None` declines an unwritten
-    /// argument register (the bridged builtin answers).
-    fn meta_findall(&mut self) -> Option<bool> {
+    /// findall/3 as a goal (`builtin_findall`), and findall/4 (`tail`:
+    /// Some(4), the answers end in A4, SWI-Prolog's findall/4; cells only).
+    /// `None` declines an unwritten argument register (the bridged builtin
+    /// answers).
+    fn meta_findall(&mut self, tail: Option<usize>) -> Option<bool> {
         let (template, goal, result) = (self.arg_reg(1)?, self.arg_reg(2)?, self.arg_reg(3)?);
+        let tail = match tail {
+            Some(i) => self.arg_reg(i)?,
+            None => nil(),
+        };
         let saved_pc = self.m.pc;
         let goal = self.m.deref(goal);
         let acc = match self.solve_all(goal, template) {
@@ -4279,7 +4320,7 @@ impl CellWam {
             None => return Some(false),
         };
         let items = self.answer_copies(&acc);
-        let list = self.m.mk_list(&items, nil());
+        let list = self.m.mk_list(&items, tail);
         if self.m.unify(result, list) {
             self.m.pc = saved_pc + 1;
             Some(true)
@@ -4459,6 +4500,195 @@ impl CellWam {
         } else {
             Some(false)
         }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// R6b: forall/2, bagof/3 and setof/3 called as goals. The `Value` runtime has
+// no builtin of these names (a call raises existence_error there); on cells
+// they follow SWI-Prolog (library(bags), forall/2), on top of `solve`.
+// ---------------------------------------------------------------------------
+
+impl CellWam {
+    /// forall(Cond, Action): `\+ (Cond, \+ Action)`, stopping at the first
+    /// counterexample; no bindings are kept.
+    fn meta_forall(&mut self) -> Option<bool> {
+        let (cond, action) = (self.arg_reg(1)?, self.arg_reg(2)?);
+        let saved_pc = self.m.pc;
+        let not_action = self.m.mk_str(FunctorId::new(intern_atom("\\+"), 1), &[action]);
+        let goal = self.m.mk_str(FunctorId::new(intern_atom(","), 2), &[cond, not_action]);
+        match self.solve(goal, Cell::atom("true"), true) {
+            None => Some(false),
+            Some(found) if !found.is_empty() => Some(false),
+            Some(_) => {
+                self.m.pc = saved_pc + 1;
+                Some(true)
+            }
+        }
+    }
+
+    /// bagof/3 and setof/3 (SWI-Prolog's library(bags)): the goal's free
+    /// variables (those not in the template and not bound by a leading
+    /// `V^`) are the witness. Without one, the answers as findall/3 gives
+    /// them (setof: sorted, duplicates removed), failing when there are
+    /// none. With one, the `Witness-Template` answers are key-sorted (setof:
+    /// sorted as pairs, duplicates removed) and each run of variant
+    /// witnesses is one solution, in order, the witness unified with each
+    /// of the run's keys; later runs are the redo.
+    fn meta_bagof(&mut self, set: bool) -> Option<bool> {
+        use std::cmp::Ordering;
+        let (template, goal0, result) = (self.arg_reg(1)?, self.arg_reg(2)?, self.arg_reg(3)?);
+        let pc = self.m.pc;
+        let mut excluded: Vec<Cell> = Vec::new();
+        self.m.term_vars(template, &mut excluded);
+        let mut goal = self.m.deref(goal0);
+        while let Some(s) = self.m.str_ref(goal) {
+            if !(s.f.arity() == 2 && s.f.name_text() == "^") {
+                break;
+            }
+            let v = self.m.arg(s, 0);
+            self.m.term_vars(v, &mut excluded);
+            goal = self.m.deref(self.m.arg(s, 1));
+        }
+        let n_excl = excluded.len();
+        let mut all = excluded;
+        self.m.term_vars(goal, &mut all);
+        let free: Vec<Cell> = all[n_excl..].to_vec();
+        if free.is_empty() {
+            let acc = match self.solve_all(goal, template) {
+                Some(a) => a,
+                None => return Some(false),
+            };
+            if acc.is_empty() {
+                return Some(false);
+            }
+            let mut items = self.answer_copies(&acc);
+            if set {
+                let m = &self.m;
+                items.sort_by(|a, b| m.compare_std(*a, *b));
+                items.dedup_by(|a, b| m.compare_std(*a, *b) == Ordering::Equal);
+            }
+            let list = self.m.mk_list(&items, nil());
+            let ok = self.m.unify(result, list);
+            if ok {
+                self.m.pc = pc + 1;
+            }
+            return Some(ok);
+        }
+        let witness = self.m.mk_str(FunctorId::new(intern_atom("v"), free.len() as u32), &free);
+        let pair = self.m.mk_str(FunctorId::new(intern_atom("-"), 2), &[witness, template]);
+        let acc = match self.solve_all(goal, pair) {
+            Some(a) => a,
+            None => return Some(false),
+        };
+        if acc.is_empty() {
+            return Some(false);
+        }
+        let mut pairs = self.answer_copies(&acc);
+        {
+            let m = &self.m;
+            let key = |c: Cell| -> Cell {
+                let d = m.deref(c);
+                m.str_ref(d).map_or(d, |s| m.arg(s, 0))
+            };
+            if set {
+                pairs.sort_by(|a, b| m.compare_std(*a, *b));
+                pairs.dedup_by(|a, b| m.compare_std(*a, *b) == Ordering::Equal);
+            } else {
+                pairs.sort_by(|a, b| m.compare_std(key(*a), key(*b)));
+            }
+        }
+        let mut groups: Vec<Vec<(Cell, Cell)>> = Vec::new();
+        for c in pairs {
+            let d = self.m.deref(c);
+            let (k, t) = match self.m.str_ref(d) {
+                Some(s) => (self.m.arg(s, 0), self.m.arg(s, 1)),
+                None => continue,
+            };
+            match groups.last_mut() {
+                Some(g) if self.variant(g[0].0, k) => g.push((k, t)),
+                _ => groups.push(vec![(k, t)]),
+            }
+        }
+        Some(self.bag_deliver(Arc::new(groups), 0, witness, result, set, pc))
+    }
+
+    /// Solution `idx` on of a grouped bagof/setof: the witness unified with
+    /// the run's keys, the result with its templates (setof: sorted, without
+    /// duplicates); a later run left is the redo. Every cell here existed
+    /// before the choice point's scope opened.
+    fn bag_deliver(&mut self, groups: Arc<Vec<Vec<(Cell, Cell)>>>, mut idx: usize, witness: Cell, result: Cell, set: bool, pc: u32) -> bool {
+        use std::cmp::Ordering;
+        while idx < groups.len() {
+            let s = self.m.open_scope(ScopePolicy::ATTEMPT);
+            let mut ok = groups[idx].iter().all(|&(k, _)| self.m.unify(witness, k));
+            if ok {
+                let mut items: Vec<Cell> = groups[idx].iter().map(|&(_, t)| t).collect();
+                if set {
+                    let m = &self.m;
+                    items.sort_by(|a, b| m.compare_std(*a, *b));
+                    items.dedup_by(|a, b| m.compare_std(*a, *b) == Ordering::Equal);
+                }
+                let list = self.m.mk_list(&items, nil());
+                ok = self.m.unify(result, list);
+            }
+            if ok {
+                if idx + 1 < groups.len() {
+                    let g = self.m.push_cp_from(s, 0, CpKind::Builtin(0));
+                    let next = Redo::Bag { groups: Arc::clone(&groups), idx: idx + 1, witness, result, set, pc };
+                    self.push_redo(g, next);
+                } else {
+                    self.m.close(s);
+                }
+                self.m.pc = pc + 1;
+                return true;
+            }
+            self.m.rewind_close(s);
+            idx += 1;
+        }
+        false
+    }
+
+    /// Are `a` and `b` variants (equal up to a renaming of variables)?
+    fn variant(&self, a: Cell, b: Cell) -> bool {
+        let mut fwd: HashMap<u32, u32> = HashMap::new();
+        let mut back: HashMap<u32, u32> = HashMap::new();
+        let mut stack = vec![(a, b)];
+        while let Some((x, y)) = stack.pop() {
+            let (dx, dy) = (self.m.deref(x), self.m.deref(y));
+            match (dx.tag(), dy.tag()) {
+                (Tag::Ref, Tag::Ref) => {
+                    let (ax, ay) = (dx.addr(), dy.addr());
+                    if *fwd.entry(ax).or_insert(ay) != ay || *back.entry(ay).or_insert(ax) != ax {
+                        return false;
+                    }
+                }
+                (Tag::Str, Tag::Str) => {
+                    let (sx, sy) = match (self.m.str_ref(dx), self.m.str_ref(dy)) {
+                        (Some(p), Some(q)) => (p, q),
+                        _ => return false,
+                    };
+                    if sx.f != sy.f {
+                        return false;
+                    }
+                    for i in 0..sx.f.arity() {
+                        stack.push((self.m.arg(sx, i), self.m.arg(sy, i)));
+                    }
+                }
+                (Tag::Lis, Tag::Lis) => {
+                    let (p, q) = (dx.addr(), dy.addr());
+                    stack.push((self.m.read(p), self.m.read(q)));
+                    stack.push((self.m.read(p + 1), self.m.read(q + 1)));
+                }
+                (Tag::Ref, _) | (_, Tag::Ref) | (Tag::Str, _) | (_, Tag::Str) | (Tag::Lis, _) | (_, Tag::Lis) => return false,
+                _ => {
+                    if !self.m.identical(dx, dy) {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
     }
 }
 

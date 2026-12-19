@@ -10,6 +10,8 @@
 % and clause/2's errors run on cells, the unknown-procedure policy builds its
 % ball on cells, and findall/3 and aggregate_all/3 called as goals (meta-called,
 % or in a goal position the compiler does not inline) run their goal on cells.
+% findall/4, forall/2, bagof/3 and setof/3 on that route, which the Value
+% runtime does not implement (existence_error), follow SWI-Prolog on cells.
 % See docs/reports/wam_rust_r6b_meta_dynamic_on_cells.md.
 %
 % Every program is compiled through write_wam_rust_project/3 and its 0-arity
@@ -211,6 +213,17 @@ r6_clause(meta_findall_unknown,
                      L = caught(N, A)),
                write(L), nl)).
 r6_expect(meta_findall_unknown, all3).
+r6_clause(findall4,
+          (r6_findall4 :-
+               findall(X, member(X, [1, 2]), L, [t]),
+               findall(X, member(X, []), M, T), T = [end],
+               write([L, M]), nl)).
+r6_expect(findall4, value_differs('', error(existence_error(procedure, findall/4)))).
+r6_clause(meta_findall4,
+          (r6_meta_findall4 :-
+               G = findall(X, member(X, [1, 2]), L, T), call(G), T = [z],
+               write(L), nl)).
+r6_expect(meta_findall4, value_differs('', error(existence_error(procedure, findall/4)))).
 r6_clause(agg_inner,
           (r6_agg_inner :-
                findall(p(K, C), ( member(K, [a, b, c]), aggregate_all(count, r6p(K, _), C) ), L),
@@ -237,6 +250,91 @@ r6_clause(meta_aggregate_all_empty,
                ( call(G4) -> M = some ; M = none ),
                write([C, S, B, M]), nl)).
 r6_expect(meta_aggregate_all_empty, all3).
+r6_clause(bagof_group,
+          (r6_bagof_group :-
+               findall(p(K, L), bagof(X, r6q(K, X), L), R), write(R), nl)).
+r6_expect(bagof_group, value_differs('', error(existence_error(procedure, bagof/3)))).
+r6_clause(setof_group,
+          (r6_setof_group :-
+               findall(p(K, L), setof(X, r6q(K, X), L), R), write(R), nl)).
+r6_expect(setof_group, value_differs('', error(existence_error(procedure, setof/3)))).
+r6_clause(bagof_caret,
+          (r6_bagof_caret :-
+               findall(L, bagof(X, K^r6q(K, X), L), R),
+               findall(L2, setof(X2, K2^r6q(K2, X2), L2), S),
+               write([R, S]), nl)).
+r6_expect(bagof_caret, value_differs('', error(existence_error(procedure, bagof/3)))).
+r6_clause(bagof_two_witnesses,
+          (r6_bagof_two_witnesses :-
+               findall(p(K, T, L), bagof(N, r6r(K, N, T), L), R), write(R), nl)).
+r6_expect(bagof_two_witnesses, value_differs('', error(existence_error(procedure, bagof/3)))).
+r6_clause(meta_bagof,
+          (r6_meta_bagof :-
+               G = bagof(X, r6p(K, X), L), call(G), write([K, L]), nl)).
+r6_expect(meta_bagof, value_differs('', error(existence_error(procedure, bagof/3)))).
+r6_clause(meta_setof_sort,
+          (r6_meta_setof_sort :-
+               G = setof(p(X, Y), member(p(X, Y), [p(b, 1), p(a, 2), p(b, 1), p(a, 1)]), L), call(G),
+               write(L), nl)).
+r6_expect(meta_setof_sort, value_differs('', error(existence_error(procedure, setof/3)))).
+r6_clause(bagof_empty,
+          (r6_bagof_empty :-
+               G = bagof(X, member(X, []), L),
+               ( call(G) -> write(L) ; write(empty) ),
+               H = setof(X, fail, M),
+               ( call(H) -> write(M) ; write(empty) ),
+               nl)).
+r6_expect(bagof_empty, value_differs('', error(existence_error(procedure, bagof/3)))).
+% bagof/3 and setof/3 in a disjunction of a clause, backtracked into for
+% every group (the compiler inlines a clause-body bagof only without a
+% witness), the clause's caller backtracking into it
+r6_clause(bagof_disj,
+          (r6_bagof_disj :-
+               findall(p(K, L), r6_bgd(K, L), R), findall(p(K2, L2), r6_sgd(K2, L2), S),
+               write([R, S]), nl)).
+r6_clause(bagof_disj, (r6_bgd(K, L) :- ( bagof(X, r6q(K, X), L) ; K = none, L = [] ))).
+r6_clause(bagof_disj, (r6_sgd(K, L) :- ( setof(X, r6q(K, X), L) ; K = none, L = [] ), true)).
+r6_expect(bagof_disj, value_differs('', error(existence_error(procedure, bagof/3)))).
+% a cut after a grouped bagof commits to the first group; a dynamic goal
+r6_clause(bagof_cut_dyn,
+          (r6_bagof_cut_dyn :-
+               assertz(r6dg(b, 1)), assertz(r6dg(a, 2)), assertz(r6dg(b, 3)),
+               findall(p(K, L), ( bagof(X, r6dg(K, X), L), ! ), R),
+               findall(p(K2, L2), bagof(X2, r6dg(K2, X2), L2), S),
+               write([R, S]), nl)).
+r6_expect(bagof_cut_dyn, value_differs('', error(existence_error(procedure, bagof/3)))).
+% a ball thrown inside a bagof goal reaches catch/3
+r6_clause(bagof_throw,
+          (r6_bagof_throw :-
+               catch(findall(L, bagof(X, ( member(X, [1, 2]), X > 1, throw(bt(X)) ), L), _), bt(V), true),
+               write(V), nl)).
+r6_expect(bagof_throw, value_differs('', error(existence_error(procedure, bagof/3)))).
+% variant witnesses are one group; ^ over a compound
+r6_clause(bagof_variant,
+          (r6_bagof_variant :-
+               findall(L, bagof(X, member(X-_, [1-a, 2-b]), L), R),
+               findall(L2, bagof(X2, f(Y, Z)^member(p(X2, Y, Z), [p(1, a, b), p(2, c, d)]), L2), S),
+               write([R, S]), nl)).
+r6_expect(bagof_variant, value_differs('', error(existence_error(procedure, bagof/3)))).
+r6_clause(meta_forall,
+          (r6_meta_forall :-
+               G = forall(member(X, [1, 2]), X > 0),
+               ( call(G) -> write(yes) ; write(no) ),
+               H = forall(member(X, [1, -2]), r6pos(X)),
+               ( call(H) -> write(yes) ; write(no) ),
+               nl)).
+r6_expect(meta_forall, value_differs('', error(existence_error(procedure, forall/2)))).
+% forall/2 stops at the first counterexample (side effects show it)
+r6_clause(meta_forall_stop,
+          (r6_meta_forall_stop :-
+               G = forall(member(X, [1, 2, 3]), ( write(X), X < 2 )),
+               ( call(G) -> write(yes) ; write(no) ), nl)).
+r6_expect(meta_forall_stop, value_differs('', error(existence_error(procedure, forall/2)))).
+r6_clause(meta_forall_throw,
+          (r6_meta_forall_throw :-
+               G = forall(member(X, [1, 2]), ( X > 1 -> throw(f(X)) ; true )),
+               catch(call(G), f(V), true), write(V), nl)).
+r6_expect(meta_forall_throw, value_differs('', error(existence_error(procedure, forall/2)))).
 
 % --- not oracled by SWI: both machines agree ---------------------------
 
@@ -313,6 +411,7 @@ r6_runtime_dynamic(r6du/1).
 r6_runtime_dynamic(r6dw/1).
 r6_runtime_dynamic(r6dv/1).
 r6_runtime_dynamic(r6dk/0).
+r6_runtime_dynamic(r6dg/2).
 r6_runtime_dynamic(r6cp/1).
 r6_runtime_dynamic(r6cp/2).
 
@@ -602,7 +701,8 @@ dump :-
 
 %% r6_ported_name(+Bridged): a bridged name R6b moved to cells.
 r6_ported_name(N) :-
-    memberchk(N, ['findall/3', 'aggregate_all/3']).
+    memberchk(N, ['findall/3', 'findall/4', 'aggregate_all/3', 'bagof/3',
+                  'setof/3', 'forall/2']).
 r6_ported_name(N) :-
     sub_atom(N, 0, _, _, r6).
 
