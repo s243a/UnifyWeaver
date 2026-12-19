@@ -119,13 +119,17 @@ test(reserved_prefix_rejected_for_outputs,
      error(domain_error(wire_name_without_reserved_prefix_cirq_, cirq_out), _)) :-
     cir_lower_reduce(min, 2, [a, b], cirq_out, _).
 
-test(reserved_prefix_rejected_for_quantifier_outputs) :-
-    catch(cir_lower_k3_quant(forall, p, 2, cirq_q, _), E1, true),
-    E1 = error(domain_error(_, cirq_q), _),
-    catch(cir_lower_belnap_quant(exists, p, 2, f, cirq_a, _), E2, true),
-    E2 = error(domain_error(_, cirq_a), _),
-    catch(cir_lower_max2(cirq_m, a, b, _), E3, true),
-    E3 = error(domain_error(_, cirq_m), _).
+test(reserved_prefix_rejected_k3_output,
+     error(domain_error(wire_name_without_reserved_prefix_cirq_, cirq_q), _)) :-
+    cir_lower_k3_quant(forall, p, 2, cirq_q, _).
+
+test(reserved_prefix_rejected_belnap_output,
+     error(domain_error(wire_name_without_reserved_prefix_cirq_, cirq_a), _)) :-
+    cir_lower_belnap_quant(exists, p, 2, f, cirq_a, _).
+
+test(reserved_prefix_rejected_max2_output,
+     error(domain_error(wire_name_without_reserved_prefix_cirq_, cirq_m), _)) :-
+    cir_lower_max2(cirq_m, a, b, _).
 
 % dot, after #4516: the same wire for both Belnap channels lost (1,0).
 test(belnap_outputs_must_differ,
@@ -134,13 +138,36 @@ test(belnap_outputs_must_differ,
 
 % A malformed body is rejected even on an empty domain, where no member
 % would reach it.
-test(body_checked_on_empty_domain) :-
-    catch(cir_lower_k3_quant(forall, and(p), 0, q, _), E1, true),
-    E1 = error(type_error(atom, and(p)), _),
-    catch(cir_lower_belnap_quant(exists, foo(p, q), 0, f, a, _), E2, true),
-    E2 = error(type_error(atom, foo(p, q)), _),
-    catch(cir_lower_k3_quant(forall, 'P'-1, 3, q, _), E3, true),
-    E3 = error(type_error(atom, 'P'-1), _).
+test(malformed_body_empty_domain_k3, error(type_error(atom, and(p)), _)) :-
+    cir_lower_k3_quant(forall, and(p), 0, q, _).
+
+test(malformed_body_empty_domain_belnap,
+     error(type_error(atom, foo(p, q)), _)) :-
+    cir_lower_belnap_quant(exists, foo(p, q), 0, f, a, _).
+
+test(malformed_body_nonempty, error(type_error(atom, 'P'-1), _)) :-
+    cir_lower_k3_quant(forall, 'P'-1, 3, q, _).
+
+% dot, on #4519: a variable body used to recurse without end, and so did
+% a cyclic one.
+test(variable_body_empty_domain, error(instantiation_error, _)) :-
+    cir_lower_k3_quant(forall, _, 0, q, _).
+
+test(variable_body_nonempty, error(instantiation_error, _)) :-
+    cir_lower_belnap_quant(exists, and(p, _), 2, f, a, _).
+
+test(variable_body_runner, error(instantiation_error, _)) :-
+    cir_run_k3_quant(forall, or(_, p), [[p-true]], _).
+
+test(cyclic_body_empty_domain,
+     error(domain_error(acyclic_quantifier_body, cyclic), _)) :-
+    B = not(B),
+    cir_lower_k3_quant(forall, B, 0, q, _).
+
+test(cyclic_body_nonempty,
+     error(domain_error(acyclic_quantifier_body, cyclic), _)) :-
+    B = and(p, B),
+    cir_lower_belnap_quant(forall, B, 2, f, a, _).
 
 % ---------------------------------------------------------------------
 % Exhaustive parity with the reference folds

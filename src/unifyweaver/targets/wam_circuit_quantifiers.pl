@@ -166,7 +166,15 @@ cir_reduce_depth(N, D) :-
 % Bodies
 % ---------------------------------------------------------------------------
 
+% The body must be ground and acyclic before it is walked: a variable
+% would unify with not(_) and recurse without end, and so would a cyclic
+% term such as B = not(B).
 quant_body_atoms(Body, Atoms) :-
+    (   acyclic_term(Body)
+    ->  true
+    ;   domain_error(acyclic_quantifier_body, cyclic)
+    ),
+    must_be(ground, Body),
     body_atoms(Body, As),
     sort(As, Atoms).
 
