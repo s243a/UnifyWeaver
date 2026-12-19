@@ -3,6 +3,13 @@
 **Status:** design note for review (dot). Docs only; nothing here changes
 code. Every item is marked **exists** (on `main`) or **proposed**.
 
+**Revision 2 (Dec 19):** folds in dot's review of the first draft
+(b53005f): modes are declared and determinism is inferred and checked
+against them; inactive branches mask their status too; `\+` and missing keys
+have pinned meanings; the host fallback becomes a separate checked wrapper
+outside the no-sync op; the generic `tree_distance` lowering moves to the
+parity tests; §5's depth and padding are corrected; §7 records dot's answers.
+
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
 other predicate bodies can lower, to what, and what must fall back.
@@ -69,8 +76,13 @@ hand-written builder.
 
 A body is lowerable to a row op when, for each row, it is:
 
-1. **deterministic:** at most one answer, and no choice point survives the
-   body (a row with no answer is `ROW_FAIL`, which is a valid result);
+1. **deterministic:** at most one answer for the declared mode, and no
+   choice point survives the body (a row with no answer is `ROW_FAIL`,
+   which is a valid result). The mode is declared; the compiler infers and
+   checks *at most one answer* for that mode **[dot]**. A `det` declaration
+   is an assertion the compiler checks, not a substitute for proving it.
+   If the compiler can't establish exclusivity, it declines the row
+   lowering;
 2. **bounded:** every loop, recursion and enumeration has a declared bound,
    and a row that would pass it reports `incomplete`, as `max_depth` does
    today;
@@ -103,6 +115,11 @@ depth(17, 3).  depth(18, 4).  ...
   §3.2. An unknown key is a `bad` row, never a default value.
 - **Membership tests** (`node(X)`) become a range check plus a one-column
   table, as the `bad` column does today.
+- **An unknown ID is not a missing key** **[dot]**. `bad` is for an input ID
+  outside the loaded data. A key pair of valid IDs with no fact (no
+  `edge_weight(U, V, _)` between two valid nodes) is a logical `fail` of the
+  lookup, and the body goes on as Prolog would (an else branch, `\+`, or
+  `ROW_FAIL`).
 - **Two-argument keys** (`edge_weight(U, V, W)`) become a dense 2-D table
   when it fits, or a sorted key column searched by bisection, the same
   search as the #4504 kernel. **Proposed.**
@@ -146,9 +163,15 @@ near(A, B, K, T) :-
   condition as a `boolean`, compute both branches, and `select` the outputs.
   Every table read in a branch is masked with `select(Active, Index, 0)`, as
   the M2a step circuit already does, so a branch that is not taken can't
-  raise an out-of-range read. **Proposed** for row ops (the masking
-  **exists** in the step circuit).
-- `\+ G` with a lowerable `G`: `not` of `G`'s success flag. **Proposed.**
+  raise an out-of-range read. The branch's *status* is masked the same way
+  **[dot]**: an `incomplete`, `bad` or failed exactness check raised inside a
+  branch that is not taken must not reach the row's status. **Proposed** for
+  row ops (the read masking **exists** in the step circuit).
+- `\+ G` with a lowerable `G` **[dot]**: a logical `fail` of `G` becomes
+  success, and success becomes `fail`. Every other status of `G`
+  (`incomplete`, `bad`, a failed exactness check) passes through unchanged:
+  `\+` never turns an unfinished or invalid row into an answer.
+  **Proposed.**
 - **Several clauses whose heads or first guards exclude each other** become
   one `->` chain (T5) and then the above. The compiler must prove the
   exclusion (distinct first-argument constants, or complementary guards
@@ -197,7 +220,9 @@ shared(A, B, C) :- aggregate_all(count, (anc(A, X), anc(B, X)), C).
 - **Over an enumeration bounded per row** (the ancestors of `A`, at most
   `max_depth + 1`): unroll the enumeration into a padded row, compute the
   inner goal as a `boolean` per slot, and reduce with an `affine` sum
-  (`count`, `sum`) or a `select` chain (`max`, `min`). **Proposed**; the
+  (`count`, `sum`) or a `select` chain (`max`, `min`). Padding slots are
+  masked out on *both* sides of a comparison **[dot]**: two padded rows
+  agree on their zeros, and those must not count. **Proposed**; the
   count-of-agreeing-columns in `tree_dist(table)` is one hand-made
   instance.
 - **Over a whole table axis** (all folders, all edges): this is a
@@ -211,11 +236,13 @@ shared(A, B, C) :- aggregate_all(count, (anc(A, X), anc(B, X)), C).
 
 ### S6. Calls to other lowerable predicates
 
-`near/4` above calls `tree_distance/3`. A call to a predicate that has its
-own row lowering is inlined as a sub-circuit, its tables added to the
-caller's. A call to a predicate whose only methods are named kernels (like
+`near/4` above calls `tree_distance/3`. A call to a small predicate that has
+its own row lowering is inlined as a sub-circuit, its tables added to the
+caller's. A call to a predicate whose method is a named kernel (like
 `bsearch`) can't be inlined into a Circuit IR row; it runs as its own launch
-before the caller, which reads its output column. **Proposed.**
+on the same stream before the caller, which reads its output column and
+its status **[dot]**. A row whose callee ended `incomplete`, `bad` or
+`check_failed` keeps that status in the caller. **Proposed.**
 
 ## 3. How the shapes map to the existing tiers
 
@@ -246,22 +273,24 @@ one last tier:
 methods(near/4, [
     lowered(rows),                                % compile the clauses (§2)
     wam([step_budget(10000), heap_size(4096), resumable]),
-    host(swi)                                     % proposed, see Open questions
+    host(swi)                                     % the checked wrapper only (below)
 ]).
 
-methods(tree_distance/3, [
-    ancestor_rows(dense, [max_memory_mb(1500)]),  % named methods first
+methods(tree_distance/3, [                     % unchanged from #4499
+    ancestor_rows(dense, [max_memory_mb(1500)]),
     ancestor_rows(sparse, [max_depth(64)]),
-    lowered(rows),                                % generic, from the definition
     parent_walk([max_iterations(64)]),
     wam([step_budget(10000), heap_size(4096), resumable])
 ]).
 ```
 
+For `tree_distance/3` the generic `lowered(rows)` is not in the production
+list **[dot]**: it runs in the parity tests only (§5).
+
 - **`lowered(rows)`** means: classify the definition's clauses (§2), and if
   every goal has a shape, build a Circuit IR row circuit and run it through
-  `emit_row_ptx`. Named methods for the same predicate come first when they
-  exist, for the reason in S4.
+  `emit_row_ptx`. A predicate with named methods keeps them; the generic
+  lowering is then a parity check, not a production tier (S4, §5).
 - **Classification is a compile-time report**, like the purity certificate:
   for each clause, its shape, or the first goal that has none and why
   (`nondeterministic(anc/2)`, `unbounded(descendant/2)`,
@@ -276,6 +305,13 @@ methods(tree_distance/3, [
 - **What only the host can do:** `assert`/`retract`, I/O, `call/N` with a goal
   not known at compile time, integer division and `mod` (for now), unbounded
   lists, and anything the classification refused.
+- **The host tier is not part of the op** **[dot]**. The no-sync op returns
+  its device status and nothing else. A separately named checked wrapper
+  (`checked(op)`, or a name to settle) may synchronize, read the status, and
+  retry in SWI only the rows still eligible: `incomplete` (or the WAM
+  tier's `budget_out`). It never reruns a terminal result (`fail`, `bad`,
+  `check_failed`, `disconnected`), and never moves a side effect to the
+  host. `host(swi)` in a method list means that wrapper.
 - **Status codes stay as they are:** `ok`, `fail`, `incomplete` (moves on),
   `check_failed` (reported, never moved on), `bad` (unknown ID, answered by
   the first tier), `disconnected` for the graph predicates (#4505). The
@@ -289,15 +325,16 @@ lowering would build, and why the named methods stay ahead of it.
 | Goal | Shape | Lowering |
 |---|---|---|
 | `node(A), node(B)` | S1 membership | range check + table; `bad(1)` / `bad(2)` |
-| `depth(A, DA)` = `aggregate_all(count, anc(A, _), K)` | S5, but `anc/2` is a recursion | materialize (S4, way 3): a `depth` table |
-| `shared(A, B, C)` = `aggregate_all(count, (anc(A, X), anc(B, X)), C)` | S5 over a per-row bounded enumeration | generic: two padded ancestor rows, compare every pair of slots, `O(d²)` booleans; named: compare by column, `O(d)` |
+| `depth(A, DA)` = `aggregate_all(count, anc(A, _), K)`, `DA is K - 1` (root depth 0) | S5, but `anc/2` is a recursion | materialize (S4, way 3): a `depth` table |
+| `shared(A, B, C)` = `aggregate_all(count, (anc(A, X), anc(B, X)), C)` | S5 over a per-row bounded enumeration | generic: two padded ancestor rows, compare every pair of slots with padding masked on both sides, `O(d²)` booleans; named: compare by column, `O(d)` |
 | `D is DA + DB - 2 * (C - 1)` | S2 | one `affine` |
 
 The generic result is correct but larger: at `max_depth` 64, about 4,200
 slot comparisons per row against 65 for the column compare, and about 6 probe pairs for
 `bsearch`. So for `tree_distance/3` the generic lowering is a parity check
-on the named methods, not a replacement. For a new predicate with no named
-method, it is the first thing that runs on the GPU at all.
+on the named methods, kept in the tests and out of the production method
+list **[dot]**. For a new predicate with no named method, it is the first
+thing that runs on the GPU at all.
 
 The materialize step also needs a rule: `depth/2` depends on one node, so
 the compiler stores it; `shared/3` depends on a pair, so it can't. **Open:**
@@ -311,12 +348,18 @@ column), and skip the second table.
    each clause with its shapes or the reason it has none. Run it on the
    addendum's `tree_distance` definition, on `near/4`, and on a few
    predicates that must be refused (overlapping clauses, unbounded
-   descendants, `mod`). No code generation. Tests compare the labels.
+   descendants, `mod`). Modes are declared; determinism is inferred and
+   checked for the declared mode **[dot]**. No code generation. Tests
+   compare the labels.
 2. **S1 + S2 + S3 rows.** Lower fact lookups, integer arithmetic and
    exclusive guards to a Circuit IR row, through `emit_row_ptx`. First
    predicate: `near/4`, with `tree_distance/3` as an S6 prior launch. Parity
    against SWI on the existing test trees, unknown IDs included, on CPU
-   through the PTX simulator and then on the GTX 1660 SUPER.
+   through the PTX simulator and then on the GTX 1660 SUPER. The first
+   parity suite pins the cases dot named **[dot]**: `\+` of a logical fail
+   (succeeds) versus `\+` of `incomplete`, `bad` or an arithmetic error
+   (passes the status through); a missing key between valid IDs (`fail`, not
+   `bad`); and a failing check inside a branch that is not taken (masked).
 3. **S4 unrolling.** Derive the `parent_walk` tier from clauses instead of
    writing it, and check it against the addendum's definition.
 4. **S5 per-row aggregates**, then the generic `tree_distance/3` as the
@@ -325,27 +368,33 @@ column), and skip the second table.
 Each slice extends `supported/1` in `ptx_predicate.pl` by classification,
 not by name.
 
-## 7. Open questions for dot
+## 7. Open questions, with dot's answers (Dec 19)
 
-1. **Proving determinism.** Should the classifier infer clause exclusion
-   (first-argument constants, complementary guards), or require a
-   `:- det(P)` or mode declaration and check it against the definition?
-2. **Integer division and `mod`.** Refuse them, lower division by a constant
-   power of two only, or add a primitive (with its own exact-mode check)?
-3. **The host tier.** A host fallback means reading status back, which
-   breaks the op's no-sync claim. Is it acceptable only in the checked
-   wrapper and between epochs, or should a predicate with rows the GPU tiers
-   can't finish be refused instead?
-4. **When to materialize.** Use the cost model
-   (GPU_TREE_DISTANCE_COST_MODEL.md) to choose between a per-node table and
-   per-row work, or always materialize what depends on one node?
-5. **Calls (S6).** Inline every lowerable callee, or keep one launch per
-   declared predicate so each keeps its own status column?
-6. **Several answers per row.** Padded output with a count column, or keep
-   rejecting them?
-7. **One front end or two.** Should the row-op classifier and the array-tier
-   reader (`array_steps.pl`) share the shape classification, as §3 suggests,
-   or stay separate until the array code moves out of the prototype (its
-   TODO item 10)?
-8. **Naming.** Reuse the WAM taxonomy's labels (T2, T5, T8, T9, T11) for
-   the shapes, or keep S1–S6 for the GPU only?
+1. *Proving determinism.* Declare the mode; infer and check *at most one
+   answer* for it. A `det` declaration is checked, not trusted; if
+   exclusivity can't be established, decline the row lowering (§1).
+2. *Integer division and `mod`.* Defer them in the first slice. Later,
+   keep SWI's distinct `div`/`mod` and `//`/`rem` semantics, including
+   negative operands and division by zero, rather than inheriting a PTX
+   instruction's behaviour.
+3. *The host tier.* Keep it out of the no-sync op. Return device status;
+   a separately named checked wrapper may synchronize and retry eligible
+   unfinished rows in SWI, never terminal results or side effects (§4).
+4. *When to materialize.* Only for stable tables, when reuse justifies the
+   build time and the memory.
+5. *Calls.* Inline small callees; keep named kernels as separate launches
+   on the same stream, and propagate their status (S6).
+6. *Several answers per row.* Keep one answer per row in v1.
+7. *One front end or two.* Share the mode, effects and shape analysis
+   across backends; keep row scheduling and array scheduling separate.
+8. *Naming.* S1–S6, with cross-references to the WAM taxonomy (T5, T8, T9,
+   T10, T11 above), is clear enough.
+
+Still open:
+
+- How modes are spelled: reuse `:- mode/1` (T10), or an option in the
+  declaration.
+- The name of the checked wrapper, and whether it reports which rows SWI
+  finished.
+- Whether the compiler should notice that the ancestor rows already hold
+  `depth` (§5) and skip the second table.
