@@ -127,6 +127,21 @@ test(reserved_prefix_rejected_for_quantifier_outputs) :-
     catch(cir_lower_max2(cirq_m, a, b, _), E3, true),
     E3 = error(domain_error(_, cirq_m), _).
 
+% dot, after #4516: the same wire for both Belnap channels lost (1,0).
+test(belnap_outputs_must_differ,
+     error(domain_error(distinct_belnap_output_wires, q-q), _)) :-
+    cir_lower_belnap_quant(forall, p, 1, q, q, _).
+
+% A malformed body is rejected even on an empty domain, where no member
+% would reach it.
+test(body_checked_on_empty_domain) :-
+    catch(cir_lower_k3_quant(forall, and(p), 0, q, _), E1, true),
+    E1 = error(type_error(atom, and(p)), _),
+    catch(cir_lower_belnap_quant(exists, foo(p, q), 0, f, a, _), E2, true),
+    E2 = error(type_error(atom, foo(p, q)), _),
+    catch(cir_lower_k3_quant(forall, 'P'-1, 3, q, _), E3, true),
+    E3 = error(type_error(atom, 'P'-1), _).
+
 % ---------------------------------------------------------------------
 % Exhaustive parity with the reference folds
 % ---------------------------------------------------------------------
