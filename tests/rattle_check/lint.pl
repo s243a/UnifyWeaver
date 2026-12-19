@@ -549,6 +549,12 @@ split_arg_list([0'"|T], Cur, Acc, Args) :-
     reverse([0'"|Str], RevStr),
     append(RevStr, Cur, Cur1),
     split_arg_list(Rest, Cur1, Acc, Args).
+split_arg_list([0'r|T], Cur, Acc, Args) :-
+    raw_string_codes([0'r|T], Raw, Rest),
+    !,
+    reverse(Raw, RevRaw),
+    append(RevRaw, Cur, Cur1),
+    split_arg_list(Rest, Cur1, Acc, Args).
 split_arg_list([C|T], Cur, Acc, Args) :-
     memberchk(C, [0'(, 0'[, 0'{]),
     !,
@@ -597,7 +603,7 @@ format_call_problem(call(Name, Args), Problem) :-
     length(Prefix, Skip),
     (   append(Prefix, Rest, Args)
     ->  format_needed(Name, Rest, Problem)
-    ;   Problem = format_template(Name)
+    ;   Problem = format_unchecked(Name)
     ).
 
 % Macros that may omit the template.
@@ -605,20 +611,27 @@ format_needed(Name, [], _) :-
     memberchk(Name, ["print", "println", "eprint", "eprintln", "writeln", "panic", "assert"]),
     !,
     fail.
-format_needed(Name, [], format_template(Name)) :- !.
+format_needed(Name, [], format_unchecked(Name)) :- !.
 format_needed(Name, [Template|Follow], Problem) :-
     (   template_text(Template, Text)
-    ->  positional_holes(Text, Holes),
-        length(Follow, N),
-        Holes =\= N,
-        Problem = format_holes(Name, Holes, N)
-    ;   Problem = format_template(Name)
+    ->  (   named_follow_args(Follow)
+        ->  Problem = format_unchecked(Name)
+        ;   analyze_template(Text, unbalanced)
+        ->  Problem = format_braces(Name)
+        ;   analyze_template(Text, unchecked)
+        ->  Problem = format_unchecked(Name)
+        ;   analyze_template(Text, ok(Holes)),
+            length(Follow, N),
+            Holes =\= N,
+            Problem = format_holes(Name, Holes, N)
+        )
+    ;   Problem = format_unchecked(Name)
     ).
 
 template_text(Template, Text) :-
     string_literal_contents(Template, Text), !.
 template_text(Template, Text) :-
-    concat_literal_contents(Template, Text).
+    raw_string_literal_contents(Template, Text).
 
 string_literal_contents(Template, Text) :-
     normalize_space(string(T), Template),
@@ -629,47 +642,118 @@ string_literal_contents(Template, Text) :-
     append(Contents, [0'"], InnerAndQuote),
     string_codes(Text, Contents).
 
-concat_literal_contents(Template, Text) :-
+raw_string_literal_contents(Template, Text) :-
     normalize_space(string(T), Template),
     string_codes(T, Codes),
-    string_codes("concat!", Prefix),
-    append(Prefix, Rest0, Codes),
-    skip_ws_codes(Rest0, Rest1),
-    Rest1 = [Open|More],
-    matching_delim(Open, Close),
-    append(Inner, [Close], More),
-    string_codes(InnerText, Inner),
-    split_args(InnerText, Parts),
-    maplist(string_literal_contents, Parts, Texts),
-    atomics_to_string(Texts, Text).
+    raw_string_codes(Codes, Raw, []),
+    raw_string_inner(Raw, Inner),
+    string_codes(Text, Inner).
+
+raw_string_codes([0'r|T], Raw, Rest) :-
+    count_hash_codes(T, 0, Hashes, AfterHashes),
+    AfterHashes = [0'"|Body],
+    take_raw_body(Body, Hashes, InnerAndClose, Rest),
+    length(HashList, Hashes),
+    maplist(=(0'#), HashList),
+    append([0'r|HashList], [0'"|InnerAndClose], Raw).
+
+count_hash_codes([0'#|T], N, Hashes, Rest) :-
+    !,
+    N1 is N + 1,
+    count_hash_codes(T, N1, Hashes, Rest).
+count_hash_codes(Rest, N, N, Rest).
+
+take_raw_body([], _, _, _) :-
+    fail.
+take_raw_body([0'"|T], Hashes, Inner, Rest) :-
+    hash_codes_follow(T, Hashes, Rest),
+    !,
+    length(HashList, Hashes),
+    maplist(=(0'#), HashList),
+    append([0'"|HashList], [], Inner).
+take_raw_body([C|T], Hashes, [C|Inner], Rest) :-
+    take_raw_body(T, Hashes, Inner, Rest).
+
+hash_codes_follow(T, 0, T) :- !.
+hash_codes_follow([0'#|T], N, Rest) :-
+    N > 0,
+    N1 is N - 1,
+    hash_codes_follow(T, N1, Rest).
+
+raw_string_inner(Raw, Inner) :-
+    append([0'r|Rest0], _, Raw),
+    count_hash_codes(Rest0, 0, Hashes, [0'"|Body]),
+    length(Close, Hashes),
+    append(Inner, [0'"|Close], Body).
+
+named_follow_args(Follow) :-
+    member(Arg, Follow),
+    named_arg(Arg),
+    !.
+
+named_arg(Arg) :-
+    normalize_space(string(A), Arg),
+    string_codes(A, Codes),
+    Codes = [C|_],
+    ident_start_code(C),
+    read_ident_codes(Codes, _, Rest),
+    skip_ws_codes(Rest, [0'=|_]).
 
 skip_ws_codes([C|T], Rest) :-
     code_type(C, space), !,
     skip_ws_codes(T, Rest).
 skip_ws_codes(Rest, Rest).
 
-positional_holes(Text, Holes) :-
+% Check only automatic {} / {:spec} holes and {{ }} escapes.
+analyze_template(Text, Result) :-
     string_codes(Text, Codes),
-    count_holes(Codes, 0, Holes).
+    analyze_codes(Codes, 0, ok, Result).
 
-count_holes([], N, N).
-count_holes([0'{, 0'{|T], N, H) :- !, count_holes(T, N, H).
-count_holes([0'}, 0'}|T], N, H) :- !, count_holes(T, N, H).
-count_holes([0'{|T], N, H) :-
+analyze_codes([], N, Status, Result) :-
+    finish_analyze(Status, N, Result).
+analyze_codes([0'{, 0'{|T], N, Status, Result) :-
     !,
-    take_hole(T, Inner, Rest),
-    (   positional_hole(Inner) -> N1 is N + 1 ; N1 = N ),
-    count_holes(Rest, N1, H).
-count_holes([_|T], N, H) :-
-    count_holes(T, N, H).
+    analyze_codes(T, N, Status, Result).
+analyze_codes([0'}, 0'}|T], N, Status, Result) :-
+    !,
+    analyze_codes(T, N, Status, Result).
+analyze_codes([0'}|_], _, _, unbalanced) :- !.
+analyze_codes([0'{|T], N, Status, Result) :-
+    !,
+    (   take_checked_hole(T, Inner, Rest)
+    ->  hole_kind(Inner, Kind),
+        combine_hole(Status, Kind, Status1),
+        (   Kind == positional -> N1 is N + 1 ; N1 = N ),
+        analyze_codes(Rest, N1, Status1, Result)
+    ;   Result = unbalanced
+    ).
+analyze_codes([_|T], N, Status, Result) :-
+    analyze_codes(T, N, Status, Result).
 
-take_hole([], [], []).
-take_hole([0'}|T], [], T) :- !.
-take_hole([C|T], [C|R], After) :-
-    take_hole(T, R, After).
+finish_analyze(unchecked, _, unchecked) :- !.
+finish_analyze(ok, N, ok(N)).
 
-positional_hole([]).
-positional_hole([0':|_]).
+combine_hole(unchecked, _, unchecked) :- !.
+combine_hole(_, unchecked, unchecked) :- !.
+combine_hole(ok, positional, ok).
+
+take_checked_hole([0'}|T], [], T) :- !.
+take_checked_hole([C|T], [C|R], After) :-
+    C =\= 0'},
+    take_checked_hole(T, R, After).
+
+hole_kind([], positional) :- !.
+hole_kind([0':|Spec], Kind) :-
+    !,
+    (   spec_from_arg(Spec) -> Kind = unchecked ; Kind = positional ).
+hole_kind(Inner, unchecked) :-
+    Inner = [_|_].
+
+spec_from_arg(Spec) :-
+    (   memberchk(0'*, Spec)
+    ;   memberchk(0'$, Spec)
+    ),
+    !.
 
 :- prolog_load_context(directory, D), assertz(src_dir(D)).
 source_dir(D) :- src_dir(D).

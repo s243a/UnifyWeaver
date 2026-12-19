@@ -101,15 +101,15 @@ test_confinement_ensures :-
     ->  pass(T) ;   fail_test(T, 'unconfined ensures/total not flagged') ).
 
 test_format_ok :-
-    T = 'Rattle: format templates accept literals, concat!, named holes, and escapes',
-    (   lint_rattle_source("#[unconfined]\nfn f() { println!(\"hello\"); println!(\"{} {}\", a, b); println!(\"{x}\"); println!(\"{{}}\"); format!(concat!(\"a\", \"{}\"), x); write!(out, \"{}\", x); panic!(\"oops {}\", x); assert!(true, \"oops\"); }", [])
+    T = 'Rattle: format templates accept literals, automatic holes, and escapes',
+    (   lint_rattle_source("#[unconfined]\nfn f() { println!(\"hello\"); println!(\"{} {}\", a, b); println!(\"{:?}\", a); println!(\"{{}}\"); write!(out, \"{}\", x); panic!(\"oops {}\", x); assert!(true, \"oops\"); }", [])
     ->  pass(T) ;   fail_test(T, 'valid format template flagged') ).
 
 test_format_template_not_literal :-
-    T = 'Rattle: format template that is not a literal is flagged',
+    T = 'Rattle: format template that is not a literal is unchecked',
     (   lint_rattle_source("#[unconfined]\nfn f() { println!(tpl); }", P),
-        memberchk(format_template("println"), P)
-    ->  pass(T) ;   fail_test(T, 'non-literal template not flagged') ).
+        memberchk(format_unchecked("println"), P)
+    ->  pass(T) ;   fail_test(T, 'non-literal template not reported unchecked') ).
 
 test_format_holes_mismatch :-
     T = 'Rattle: positional hole count must match following arguments',
@@ -120,26 +120,26 @@ test_format_holes_mismatch :-
     ->  pass(T) ;   fail_test(T, 'hole mismatch not flagged') ).
 
 test_format_concat_part :-
-    T = 'Rattle: concat! template with a non-literal part is flagged',
+    T = 'Rattle: concat! template is unchecked',
     (   lint_rattle_source("fn f() { format!(concat!(\"a\", b)); }", P),
-        memberchk(format_template("format"), P)
-    ->  pass(T) ;   fail_test(T, 'bad concat! not flagged') ).
+        memberchk(format_unchecked("format"), P)
+    ->  pass(T) ;   fail_test(T, 'concat! template not reported unchecked') ).
 
 test_format_write_template :-
     T = 'Rattle: write! and writeln! templates after the writer are checked',
     (   lint_rattle_source("fn f() { write!(out, tpl, x); }", P1),
-        memberchk(format_template("write"), P1),
+        memberchk(format_unchecked("write"), P1),
         lint_rattle_source("fn f() { writeln!(out, \"{}\"); }", P2),
         memberchk(format_holes("writeln", 1, 0), P2)
     ->  pass(T) ;   fail_test(T, 'write!/writeln! template not flagged') ).
 
 test_format_panic_assert_message :-
-    T = 'Rattle: panic! and assert! messages must be format templates',
+    T = 'Rattle: panic! and assert! messages that are not literals are unchecked',
     (   lint_rattle_source("fn f() { panic!(msg); }", P1),
-        memberchk(format_template("panic"), P1),
+        memberchk(format_unchecked("panic"), P1),
         lint_rattle_source("fn f() { assert!(true, msg); }", P2),
-        memberchk(format_template("assert"), P2)
-    ->  pass(T) ;   fail_test(T, 'panic!/assert! message not flagged') ).
+        memberchk(format_unchecked("assert"), P2)
+    ->  pass(T) ;   fail_test(T, 'panic!/assert! message not reported unchecked') ).
 
 test_lint_maraca_refuses :-
     T = 'Rattle: lint reports maraca-pl refusal of a missing brace',
@@ -192,6 +192,48 @@ test_lint_ensures_in_comment :-
     Src = "#[unconfined]\nfn main() {\n    // ensures { true }\n    println!(\"hello\");\n}\n",
     (   lint_rattle_source(Src, [])
     ->  pass(T) ;   fail_test(T, 'comment ensures counted as a contract') ).
+
+test_format_unbalanced_brace :-
+    T = 'Rattle: format!(\"}\") is flagged for unbalanced braces',
+    (   lint_rattle_source("fn f() { format!(\"}\"); }", P),
+        memberchk(format_braces("format"), P)
+    ->  pass(T) ;   fail_test(T, 'unbalanced format brace not flagged') ).
+
+test_format_unchecked_index :-
+    T = 'Rattle: indexed hole {0} is format_unchecked',
+    (   lint_rattle_source("#[unconfined]\nfn f() { println!(\"{0}\", a); }", P),
+        memberchk(format_unchecked("println"), P)
+    ->  pass(T) ;   fail_test(T, 'indexed hole not reported unchecked') ).
+
+test_format_unchecked_named_arg :-
+    T = 'Rattle: named argument name = expr is format_unchecked',
+    (   lint_rattle_source("#[unconfined]\nfn f() { println!(\"hello\", name = a); }", P),
+        memberchk(format_unchecked("println"), P)
+    ->  pass(T) ;   fail_test(T, 'named argument not reported unchecked') ).
+
+test_format_unchecked_named_hole :-
+    T = 'Rattle: named hole {name} is format_unchecked',
+    (   lint_rattle_source("#[unconfined]\nfn f() { println!(\"{name}\"); }", P),
+        memberchk(format_unchecked("println"), P)
+    ->  pass(T) ;   fail_test(T, 'named hole not reported unchecked') ).
+
+test_format_unchecked_width_index :-
+    T = 'Rattle: width from argument {:1$} is format_unchecked',
+    (   lint_rattle_source("#[unconfined]\nfn f() { println!(\"{:1$}\", 4, a); }", P),
+        memberchk(format_unchecked("println"), P)
+    ->  pass(T) ;   fail_test(T, 'width-from-arg hole not reported unchecked') ).
+
+test_format_unchecked_precision_star :-
+    T = 'Rattle: precision from argument {:.*} is format_unchecked',
+    (   lint_rattle_source("#[unconfined]\nfn f() { println!(\"{:.*}\", 2, a); }", P),
+        memberchk(format_unchecked("println"), P)
+    ->  pass(T) ;   fail_test(T, 'precision-from-arg hole not reported unchecked') ).
+
+test_format_unchecked_width_name :-
+    T = 'Rattle: width from named argument {:w$} is format_unchecked',
+    (   lint_rattle_source("#[unconfined]\nfn f() { println!(\"{:w$}\", a); }", P),
+        memberchk(format_unchecked("println"), P)
+    ->  pass(T) ;   fail_test(T, 'named width hole not reported unchecked') ).
 
 test_unsupported_refused :-
     T = 'Rattle: unsupported predicate refused',
@@ -513,7 +555,7 @@ process_which(Exe) :- catch(absolute_file_name(path(Exe), _, [access(execute)]),
 
 run_tests :-
     nb_setval(rattle_failed, false),
-    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_macro_allowlist_pass, test_macro_allowlist_flag, test_confinement_ok, test_confinement_missing, test_confinement_ensures, test_format_ok, test_format_template_not_literal, test_format_holes_mismatch, test_format_concat_part, test_format_write_template, test_format_panic_assert_message, test_lint_maraca_refuses, test_lint_char_literals, test_lint_raw_strings, test_lint_trait_decl_no_body, test_lint_fn_pointer_type, test_lint_rust_dialect_comment, test_lint_doc_unconfined, test_lint_ensures_in_comment, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
+    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_macro_allowlist_pass, test_macro_allowlist_flag, test_confinement_ok, test_confinement_missing, test_confinement_ensures, test_format_ok, test_format_template_not_literal, test_format_holes_mismatch, test_format_concat_part, test_format_write_template, test_format_panic_assert_message, test_lint_maraca_refuses, test_lint_char_literals, test_lint_raw_strings, test_lint_trait_decl_no_body, test_lint_fn_pointer_type, test_lint_rust_dialect_comment, test_lint_doc_unconfined, test_lint_ensures_in_comment, test_format_unbalanced_brace, test_format_unchecked_index, test_format_unchecked_named_arg, test_format_unchecked_named_hole, test_format_unchecked_width_index, test_format_unchecked_precision_star, test_format_unchecked_width_name, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
     test_maraca_sum_plain, test_maraca_sum_dialect, test_maraca_hello, test_maraca_component, test_maraca_refuses_broken,
     test_maraca_specs, test_maraca_refuses_broken_contract, test_maraca_refuses_broken_specs,
     test_contract_search, test_contract_search_pinned, test_contract_search_finds, test_contract_search_stronger, test_contract_search_refuses,
