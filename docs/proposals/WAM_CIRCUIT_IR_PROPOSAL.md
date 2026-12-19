@@ -468,8 +468,9 @@ only at the readout:
   relaxed mode too. A gate of 1 − H_against with H_against = 0.2 would let
   0.8 · w through, so it would attenuate the default rather than veto it.
 - A rule-specific exception gate is separate from P. `exception(x)` blocks
-  one default without proving its conclusion false; only hard evidence
-  sets the *against* wire.
+  one default without proving its conclusion false: it sets no *against*
+  wire. Negative defaults can still set S_against, and only hard negative
+  evidence sets H_against.
 
 Consequences:
 
@@ -491,12 +492,17 @@ Consequences:
    where w is a weight to learn, and a default is trained only on rows
    where it can apply.
 5. **Hard-ish rules for training.** A rule can be declared nearly hard
-   when the hard veto should give way only in the far tail. Its presence
-   bit becomes a steep gate, such as σ((h − θ)/τ) on its evidence h, so
-   only very strong contrary evidence flips it and gradients still reach
-   the rule during training. As τ → 0 this is the Boolean P again, and
-   inference uses that limit. It is an opt-in softening for training, not
-   the default for hard rules.
+   when its veto should give way only in the far tail. Such a rule is a
+   separate, learned class, not a hard rule: its veto L is a second gate,
+   and defaults are gated by (1 − P) · (1 − L). P stays Boolean, so no
+   learned score can reopen a conclusion that hard evidence has decided.
+   In training, L is a steep gate on the rule's evidence h, such as
+   σ((h − θ)/τ), so gradients reach the rule. A steep sigmoid gives useful
+   gradients mostly near θ; whether only the far tail flips the rule
+   depends on what h measures and where θ is set. At inference the
+   threshold is written out, L = 1 if h > θ and 0 otherwise, since the
+   sigmoid stays at ½ at h = θ however small τ gets. It is opt-in, not the
+   default for hard rules.
 
 Comparison with probabilistic soft logic and Markov logic networks: both
 can express hard constraints, so the difference is not hard against soft.
