@@ -526,8 +526,10 @@ two channels and its weight; they are not merged into one answer.
 
 This is close to a mixture of experts, but at a lower level: the gate acts
 on individual rule rows rather than on whole networks, so it works like a
-switched activation. The default gate (1 − P) · premise is already one
-`reglu`, and the context weight is one more factor on such gates.
+switched activation. The selected context switches which rule rows are
+active. During training, the context weight multiplies only the completed
+readout of each context, never the evidence inside it, so a hard fact
+stays 1 within its context.
 
 - **Within a context nothing changes.** Hard rules stay hard, the presence
   bit P stays Boolean, and no learned score reopens a hard decision. In a
@@ -562,9 +564,10 @@ switched activation. The default gate (1 − P) · premise is already one
   rules with rare exceptions; the learned veto L above is unchanged.
 - **Circuit form.** In exact mode the context is an integer id, and the
   rule tables are stacked so that member i of context c is read with
-  `index_read(T, c·N + i)`. Every context is computed during training; at
-  inference only the picked one is needed, which is top-1 routing at the
-  level of rules. PyroLogi already has contexts and microtheories, so its
+  `index_read(T, c·N + i)`. Every context is computed during training. At
+  inference, when the top context's margin clears the threshold, only that
+  one is needed, which is top-1 routing at the level of rules; otherwise
+  every context is run and reported. PyroLogi already has contexts and microtheories, so its
   examples can serve as fixtures.
 
 The two examples to keep side by side are the flying penguin (a story
