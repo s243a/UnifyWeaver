@@ -235,6 +235,17 @@ test_format_unchecked_width_name :-
         memberchk(format_unchecked("println"), P)
     ->  pass(T) ;   fail_test(T, 'named width hole not reported unchecked') ).
 
+test_format_raw_string_inner_quote :-
+    T = 'Rattle: raw string template with an inner quote and a hole passes',
+    (   lint_rattle_source("fn f() { format!(r#\"a \"q\" {}\"#, x); }", [])
+    ->  pass(T) ;   fail_test(T, 'raw string with inner quote flagged') ).
+
+test_format_raw_string_missing_arg :-
+    T = 'Rattle: raw string template with an inner quote still counts its hole',
+    (   lint_rattle_source("fn f() { format!(r#\"a \"q\" {}\"#); }", P),
+        memberchk(format_holes("format", 1, 0), P)
+    ->  pass(T) ;   fail_test(T, 'raw string missing argument not flagged') ).
+
 test_unsupported_refused :-
     T = 'Rattle: unsupported predicate refused',
     (   catch(rattle_target:compile_predicate(foo/2, [], _), error(domain_error(rattle_supported_predicate, foo/2), _), Caught = true),
@@ -555,7 +566,7 @@ process_which(Exe) :- catch(absolute_file_name(path(Exe), _, [access(execute)]),
 
 run_tests :-
     nb_setval(rattle_failed, false),
-    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_macro_allowlist_pass, test_macro_allowlist_flag, test_confinement_ok, test_confinement_missing, test_confinement_ensures, test_format_ok, test_format_template_not_literal, test_format_holes_mismatch, test_format_concat_part, test_format_write_template, test_format_panic_assert_message, test_lint_maraca_refuses, test_lint_char_literals, test_lint_raw_strings, test_lint_trait_decl_no_body, test_lint_fn_pointer_type, test_lint_rust_dialect_comment, test_lint_doc_unconfined, test_lint_ensures_in_comment, test_format_unbalanced_brace, test_format_unchecked_index, test_format_unchecked_named_arg, test_format_unchecked_named_hole, test_format_unchecked_width_index, test_format_unchecked_precision_star, test_format_unchecked_width_name, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
+    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_macro_allowlist_pass, test_macro_allowlist_flag, test_confinement_ok, test_confinement_missing, test_confinement_ensures, test_format_ok, test_format_template_not_literal, test_format_holes_mismatch, test_format_concat_part, test_format_write_template, test_format_panic_assert_message, test_lint_maraca_refuses, test_lint_char_literals, test_lint_raw_strings, test_lint_trait_decl_no_body, test_lint_fn_pointer_type, test_lint_rust_dialect_comment, test_lint_doc_unconfined, test_lint_ensures_in_comment, test_format_unbalanced_brace, test_format_unchecked_index, test_format_unchecked_named_arg, test_format_unchecked_named_hole, test_format_unchecked_width_index, test_format_unchecked_precision_star, test_format_unchecked_width_name, test_format_raw_string_inner_quote, test_format_raw_string_missing_arg, test_unsupported_refused, test_sum_plain_golden, test_sum_plain_shape, test_sum_plain_experimental, test_wrong_shapes_refused, test_sum_dialect_lint, test_unknown_form, test_binding_registered, test_component_registered, test_sum_swi_comparison, test_rustc,
     test_maraca_sum_plain, test_maraca_sum_dialect, test_maraca_hello, test_maraca_component, test_maraca_refuses_broken,
     test_maraca_specs, test_maraca_refuses_broken_contract, test_maraca_refuses_broken_specs,
     test_contract_search, test_contract_search_pinned, test_contract_search_finds, test_contract_search_stronger, test_contract_search_refuses,

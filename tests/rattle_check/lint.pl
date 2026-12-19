@@ -681,7 +681,7 @@ hash_codes_follow([0'#|T], N, Rest) :-
     hash_codes_follow(T, N1, Rest).
 
 raw_string_inner(Raw, Inner) :-
-    append([0'r|Rest0], _, Raw),
+    Raw = [0'r|Rest0],
     count_hash_codes(Rest0, 0, Hashes, [0'"|Body]),
     length(Close, Hashes),
     append(Inner, [0'"|Close], Body).
