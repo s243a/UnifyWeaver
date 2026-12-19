@@ -42,6 +42,13 @@ test_allowlist :-
         U == ["not_a_real_method"]
     ->  pass(T) ;   fail_test(T, 'allowlist mismatch') ).
 
+test_allowlist_trait_methods :-
+    T = 'Rattle: allowlist accepts trait methods, flags fold',
+    (   allowlist_problems("a.clone(); b.unwrap(); c.collect(); d.into_iter(); e.fmt(f);", [])
+    ->  true ;   fail_test(T, 'trait method flagged'), fail ),
+    (   allowlist_problems("v.fold(0, f);", U), U == ["fold"]
+    ->  pass(T) ;   fail_test(T, 'fold not flagged') ).
+
 % Checks 3-4: rustc, skipped with a message when missing
 test_rustc :-
     T = 'Rattle: rustc type-check',
@@ -61,5 +68,5 @@ process_which(Exe) :- catch(absolute_file_name(path(Exe), _, [access(execute)]),
 
 run_tests :-
     nb_setval(rattle_failed, false),
-    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_rustc,
+    test_registered, test_hello, test_sanitize, test_lint_clean, test_lint_rejects, test_allowlist, test_allowlist_trait_methods, test_rustc,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).
