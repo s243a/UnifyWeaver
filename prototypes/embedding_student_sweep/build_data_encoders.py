@@ -49,14 +49,31 @@ ENCODERS = {
 }
 
 
-def embed(texts, model_id, opts, device, batch=32, max_tokens=256):
+def resolved_revision(model_id, revision):
+    """The commit the local cache resolves this model to, for the record."""
+    try:
+        from huggingface_hub import snapshot_download
+        path = snapshot_download(model_id, revision=revision,
+                                 local_files_only=True)
+        return path.rstrip("/").rsplit("/", 1)[-1]
+    except Exception as err:                          # recorded, not fatal
+        return f"unresolved: {type(err).__name__}"
+
+
+def embed(texts, model_id, opts, device, revision=None, batch=32,
+          max_tokens=256):
+    """Returns (vectors, number of texts cut at max_tokens)."""
     import torch
     from transformers import AutoModel, AutoTokenizer
 
     remote = opts.get("trust_remote_code", False)
-    tok = AutoTokenizer.from_pretrained(model_id, trust_remote_code=remote)
-    model = AutoModel.from_pretrained(model_id, trust_remote_code=remote)
+    tok = AutoTokenizer.from_pretrained(model_id, revision=revision,
+                                        trust_remote_code=remote)
+    model = AutoModel.from_pretrained(model_id, revision=revision,
+                                      trust_remote_code=remote)
     model.to(device).eval()
+    truncated = sum(len(tok(t, truncation=False)["input_ids"]) > max_tokens
+                    for t in texts)
     out = None
     order = np.argsort([len(t) for t in texts])      # similar lengths together
     with torch.inference_mode():
@@ -74,7 +91,7 @@ def embed(texts, model_id, opts, device, batch=32, max_tokens=256):
             if out is None:
                 out = np.zeros((len(texts), pooled.shape[1]), dtype=np.float32)
             out[idx] = pooled.cpu().numpy()
-    return out
+    return out, truncated
 
 
 def main():
@@ -84,6 +101,8 @@ def main():
     ap.add_argument("--root", default="00003553",
                     help="root synset offset (default: whole.n.02)")
     ap.add_argument("--device", default="cpu")
+    ap.add_argument("--revision", default=None,
+                    help="model commit to load (default: what the cache resolves)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
@@ -108,8 +127,11 @@ def main():
                   for q in leaves]
 
     t0 = time.time()
-    title_vec = embed([f_prefix + t for t in folder_text], model_id, opts, a.device)
-    q_vec = embed([q_prefix + t for t in query_text], model_id, opts, a.device)
+    revision = resolved_revision(model_id, a.revision)
+    title_vec, title_cut = embed([f_prefix + t for t in folder_text],
+                                 model_id, opts, a.device, a.revision)
+    q_vec, q_cut = embed([q_prefix + t for t in query_text],
+                         model_id, opts, a.device, a.revision)
     secs = time.time() - t0
 
     text_hash = hashlib.sha256(
@@ -117,9 +139,14 @@ def main():
     np.savez(a.out, title_vec=title_vec, q_vec=q_vec, parent=parent,
              depth=depth, true_folder=true_folder,
              folder_id=np.array(folders), query_id=np.array(leaves),
-             text_sha256=text_hash, root=a.root, encoder=model_id)
+             text_sha256=text_hash, root=a.root, encoder=model_id,
+             revision=revision, truncated_folders=title_cut,
+             truncated_queries=q_cut)
     print(f"{a.encoder} ({model_id}): dim {title_vec.shape[1]}  "
           f"folders {len(folders)}  queries {len(leaves)}  embed {secs:.0f}s")
+    print("revision      :", revision)
+    print(f"truncated     : {title_cut} of {len(folder_text)} folders, "
+          f"{q_cut} of {len(query_text)} queries at 256 tokens")
     print("text sha256   :", text_hash)
 
 

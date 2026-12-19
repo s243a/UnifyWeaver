@@ -167,9 +167,23 @@ What the table shows:
   others 768-d. The raw 768-d models do far worse than MiniLM, so
   width alone does not explain e5 and nomic, but a 384-d e5
   (e5-small-v2) would separate the two.
-- **Most layer runs were still improving at epoch 100** (best epoch 97
-  to 100 for every encoder), so these figures are slightly
-  pessimistic, more so for the 768-d models.
+- **Most layer runs were still improving near epoch 100.** Best epochs
+  were 92 to 100: MiniLM 92, 99, 99; e5 99, 99, 100; nomic 95, 97,
+  100; ModernBERT 100 in all three; BERT 96, 98, 99. These are
+  fixed-budget results (100 epochs) on one split, not converged ones.
+
+**Status (dot's review, Dec 19).** Use e5 as the lead encoder for the
+next experiment, not yet the default: it beats MiniLM at hit@10 by 7.2
+to 8.1 points in every seed, but nomic by only 0.3 to 0.9. Before
+changing the default: a fresh matched split with per-query ranks
+saved, pinned model and tokenizer revisions, truncation rates per
+tokenizer, and, if the e5–nomic call matters, longer training for
+those two under a stated budget and validation stopping rule, with
+shortlist recall as the main metric. nomic's vectors here are the
+layer-normed full-width variant from its model card. ModernBERT-base
+and bert-base-uncased are controls, not tuned retrieval baselines.
+e5-small-v2 would be a useful 384-d comparator, but not a width-only
+ablation.
 
 Run on the PC's CPU (JAX 0.6.2), offline from the local model cache,
 one sweep at a time; training time per layer run was about 170 s for
