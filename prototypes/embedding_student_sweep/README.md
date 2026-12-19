@@ -191,11 +191,18 @@ MiniLM and 275–310 s for the 768-d encoders. No checkpoints were saved.
 
 ### Follow-up: fresh split, 300 epochs, selection by held-out recall
 
-**On a split no earlier run used, e5-base-v2 is ahead of nomic as well
-as MiniLM: +2.4 points of test hit@10 over nomic (95% interval +1.0 to
-+3.7, ahead in every seed) and +9.6 over MiniLM.** e5-small-v2, at
-MiniLM's 384 dimensions, sits between them, so width explains part of
-e5's lead but not all of it.
+**On a previously unused split seed of the same corpus, e5-base-v2 is
+ahead of nomic as well as MiniLM: +2.4 points of test hit@10 over
+nomic (95% interval +1.0 to +3.7, ahead in every seed) and +9.6 over
+MiniLM.** e5-small-v2 sits between them: e5-base also beats e5-small,
+and e5-small beats MiniLM at the same 384 dimensions. e5-base and
+e5-small differ in more than width.
+
+**Decision (dot's review, Dec 19):** e5-base-v2 is the default frozen
+input for the WordNet hit@10 student experiment, with the epoch chosen
+by held-out hit@10. This is not yet a Pearltrees default or a reliable
+90% shortlist size; if the operating target is hit@50 or reliable 90%,
+choose the epoch for that target instead.
 
 The rule was set before the runs (dot's review): split seed 2 (never
 used before), 64 heads, k = 12, key penalty on, seeds 1–3, a fixed
@@ -208,10 +215,13 @@ ranks for every run and selection are in `ranks_encoder_fresh_<name>.npz`.
 [`compare_fixtures.py`](compare_fixtures.py)): folder and query ids in
 order, tree, true folders and text hash are identical in all five
 files. No text was cut at 256 tokens by any tokenizer. Revisions are
-recorded (e5-base f52bf8ec, e5-small ffb93f3b, nomic e9b67630; the
-MiniLM snapshot did not resolve offline). nomic loaded without remote
-code (the architecture built into transformers 5.14) gives the same
-vectors as its remote code (cosine 1.000000 on every vector).
+recorded (e5-base f52bf8ec, e5-small ffb93f3b, nomic e9b67630). The
+MiniLM revision is **unresolved**: its cached snapshot is incomplete, so
+the builder recorded `unresolved: IncompleteSnapshotError`, though the
+weights loaded. nomic loaded without remote code (the architecture
+built into transformers 5.14) matches its remote-code vectors at
+cosine 1.000000 to six decimals on every vector; that is parity to six
+decimals, not a bitwise check. The native path is the recommended one.
 
 | Encoder (dim) | Test hit@1 | **Test hit@10** | Test hit@50 | Epochs chosen (hit@10) | Held-out KL (own epoch) | Test KL |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -220,8 +230,12 @@ vectors as its remote code (cosine 1.000000 on every vector).
 | e5-small-v2 (384) | 0.380 | 0.750 (0.749–0.751) | 0.884 | 41, 94, 227 | 1.459 | 1.455 |
 | MiniLM-L6-v2 (384) | 0.338 | 0.696 (0.692–0.701) | 0.851 | 18, 30, 18 | 1.503 | 1.495 |
 
-Paired differences in test hit@10, same 2,129 items, mean over the
-three seeds, with a 95% interval from resampling items:
+Paired differences, same 2,129 test items (identical `test_items` in
+every rank file, checked by [`compare_ranks.py`](compare_ranks.py)
+after the ordered fixture checks), each encoder's ranks kept separate,
+averaged over the three seeds per item. The 95% interval comes from
+resampling items: it is the uncertainty on this split with these three
+seeds, not variation across splits.
 
 | Pair | Hit@10 | Hit@50 | Per seed (hit@10) |
 | --- | --- | --- | --- |
@@ -236,9 +250,10 @@ What it shows:
   sweep had it 0.3 to 0.9 points ahead of nomic; with recall as the
   selection rule on a fresh split the gap is 2.4 points and holds in
   every seed.
-- **Width is part of it, the encoder's training the rest.** At the same
-  384 dimensions, e5-small beats MiniLM by 5.4 points; e5-base adds
-  another 4.2.
+- **e5-base also beats e5-small** by 4.2 points, and e5-small beats
+  MiniLM by 5.4 at the same 384 dimensions. e5-base and e5-small differ
+  in depth and training as well as width, so this does not isolate
+  width.
 - **Recall peaks early and KL keeps improving.** The held-out hit@10
   best comes at epoch 18 to 94 (one run 227), while held-out KL is
   still falling at 170 to 300. MiniLM's recall peaks by epoch 30. So
@@ -248,15 +263,26 @@ What it shows:
 - **These are one WordNet fixture's numbers**, not a Pearltrees filing
   result.
 
-Commands (PC, offline, CPU sweeps):
+Commands (PC, offline with `HF_HUB_OFFLINE=1`, CPU sweeps), with the
+revisions these results used:
 
 ```bash
-python3 build_data_encoders.py --wordnet-noun data.noun --encoder <name> --device cuda --out <scratch>/<name>.npz
-python3 compare_fixtures.py <scratch>/*.npz --vectors <scratch>/nomic.npz <scratch>/nomic_native.npz
-python3 sweep.py --data <scratch>/<name>.npz --split-seed 2 --heads 64 --k 12 --lams 1.0 \
-    --seeds 1 2 3 --epochs 300 --select-hits 10 50 --no-baseline \
-    --out results_encoder_fresh_<name>.json --save-ranks ranks_encoder_fresh_<name>.npz
+B="python3 build_data_encoders.py --wordnet-noun data.noun --device cuda"
+$B --encoder e5      --revision f52bf8ec8c7124536f0efb74aca902b2995e5bcd --out $S/e5.npz
+$B --encoder e5small --revision ffb93f3bd4047442299a41ebb6fa998a38507c52 --out $S/e5small.npz
+$B --encoder nomic   --revision e9b6763023c676ca8431644204f50c2b100d9aab --no-remote-code --out $S/nomic.npz
+$B --encoder minilm  --out $S/minilm.npz      # revision unresolved in the local cache
+python3 compare_fixtures.py $S/*.npz          # task arrays must match before training
+for e in e5 nomic e5small minilm; do
+  python3 sweep.py --data $S/$e.npz --split-seed 2 --heads 64 --k 12 --lams 1.0 \
+      --seeds 1 2 3 --epochs 300 --select-hits 10 50 --no-baseline \
+      --out results_encoder_fresh_$e.json --save-ranks ranks_encoder_fresh_$e.npz
+done
+python3 compare_ranks.py ranks_encoder_fresh_e5.npz ranks_encoder_fresh_nomic.npz --select hit10
 ```
+
+The runs above used nomic through its remote code; the native command
+is the recommended one, and its vectors matched to six decimals.
 
 ## Recall by list size (reliability)
 
