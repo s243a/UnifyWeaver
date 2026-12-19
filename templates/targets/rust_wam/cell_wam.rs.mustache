@@ -487,6 +487,8 @@ enum Redo {
     DynRetract { key: String, idx: usize, cont: usize },
     /// The next clause of `clause/2` (A1, A2 restored).
     DynClause { key: String, idx: usize, cont: usize },
+    /// R6b: the next predicate key of `current_predicate/1` (A1 restored).
+    CurPred { keys: Arc<Vec<String>>, idx: usize, cont: usize },
     /// The next rows of a store-backed fact source (R3, design section
     /// 9.3): ground rows shared by every choice point of the stream.
     Seek { rows: Arc<Vec<(Value, Value)>>, idx: usize, next_pc: u32 },
@@ -1139,6 +1141,7 @@ impl CellWam {
             Redo::DynCall { key, idx, cont, site } => self.dyn_call(&key, idx, cont, site, site),
             Redo::DynRetract { key: _, idx, cont } => self.dyn_retract(idx, cont) == Some(true),
             Redo::DynClause { key: _, idx, cont } => self.dyn_clause(idx, cont) == Some(true),
+            Redo::CurPred { keys, idx, cont } => self.cur_pred_from(keys, idx, cont),
             Redo::Fact { pred, cands, idx, cont } => self.fact_deliver(pred, cands, idx, cont),
             Redo::Seek { rows, idx, next_pc } => {
                 if self.seek_deliver(rows, idx, next_pc) {
@@ -2148,20 +2151,19 @@ impl CellWam {
         };
         match p {
             "retract/1" => {
-                if let Some(ok) = self.dyn_retract(0, cont) {
-                    return ok;
-                }
-                return bridged_route(self, Box::new(move |aux| aux.dynamic_retract_call(cont)));
+                // R6b: an unwritten A1 fails, as `dynamic_retract_call`.
+                return self.dyn_retract(0, cont).unwrap_or(false);
             }
             "clause/2" => {
                 if let Some(ok) = self.dyn_clause(0, cont) {
                     return ok;
                 }
+                if let Some(ok) = self.dyn_clause_error() {
+                    return ok;
+                }
                 return bridged_route(self, Box::new(move |aux| aux.dynamic_clause_call(cont)));
             }
-            "current_predicate/1" => {
-                return bridged_route(self, Box::new(move |aux| aux.current_predicate_call(cont)))
-            }
+            "current_predicate/1" => return self.cur_pred_call(cont),
             "assert/1" => {
                 let ok = self.dyn_assert("assert/1");
                 if ok && !is_call {
@@ -2299,23 +2301,74 @@ impl CellWam {
         self.labels.contains_key(key) || self.aux().procedure_is_known(key)
     }
 
-    /// D147: the `unknown` policy, applied by the coprocessor
-    /// (`WamState::raise_unknown_procedure`, so the text, the warning and
-    /// the ball are the `Value` machine's); a ball is detached onto cells.
+    /// D147: the `unknown` policy (`WamState::raise_unknown_procedure`, the
+    /// same policy, warning text and ball, applied on cells since R6b):
+    /// "fail" fails (the opt-in diagnostic aside), "warning" prints SWI's
+    /// warning and fails, "error" puts error(existence_error(procedure,
+    /// Name/Arity), context(Caller, _)) in flight, its variables named
+    /// `_UP<n>` from the counter (pre-increment, the tail first), Caller
+    /// unbound when not known. The ball is built as the `Value` term the
+    /// coprocessor built and detached through the same import, so its
+    /// cells are laid out as before (an `Anchored` re-import, at catch/3,
+    /// sees the same heap).
     fn raise_unknown_procedure(&mut self, form: &str, key: &str, caller: Option<&str>) -> bool {
-        let ctr = self.m.var_counter;
-        let ball = {
-            let aux = self.aux_mut();
-            aux.var_counter = ctr;
-            aux.raise_unknown_procedure(form, key, caller);
-            aux.thrown_ball.take()
-        };
-        self.m.var_counter = self.aux().var_counter;
-        if let Some(ball) = ball {
-            let d = self.detach_value(&ball, &HashMap::new());
-            self.thrown_ball = Some(d);
+        match WamState::unknown_procedure_policy() {
+            "fail" => {
+                WamState::warn_unresolved_goal(form, key);
+                false
+            }
+            "warning" => {
+                eprintln!("Warning: Unknown procedure: {}", key);
+                false
+            }
+            _ => {
+                self.m.var_counter += 1;
+                let ctx_tail = Value::Unbound(format!("_UP{}", self.m.var_counter).into());
+                let ctx_head = match caller {
+                    Some(c) => WamState::indicator_term(c),
+                    None => {
+                        self.m.var_counter += 1;
+                        Value::Unbound(format!("_UP{}", self.m.var_counter).into())
+                    }
+                };
+                let formal = Value::strv(
+                    "existence_error/2".to_string(),
+                    vec![Value::Atom("procedure".to_string().into()), WamState::indicator_term(key)],
+                );
+                let context = Value::strv("context/2".to_string(), vec![ctx_head, ctx_tail]);
+                let ball = Value::strv("error/2".to_string(), vec![formal, context]);
+                let d = self.detach_value(&ball, &HashMap::new());
+                self.thrown_ball = Some(d);
+                false
+            }
         }
+    }
+
+    /// An ISO error `error(Formal, _EC<n>)` in flight
+    /// (`WamState::raise_iso_error`), detached as the bridged call's ball
+    /// was: imported inside a scope that is then rewound (`names`: the
+    /// variables of `formal` copied out by name). Always returns false.
+    fn iso_error(&mut self, formal: Value, names: &HashMap<u64, Cell>) -> bool {
+        self.m.var_counter += 1;
+        let ctx = Value::Unbound(format!("_EC{}", self.m.var_counter).into());
+        let ball = Value::strv("error/2".to_string(), vec![formal, ctx]);
+        let t = self.m.open_scope(ScopePolicy::TRIAL);
+        let d = self.detach_value(&ball, names);
+        self.m.rewind_close(t);
+        self.thrown_ball = Some(d);
         false
+    }
+
+    fn instantiation_error(&mut self) -> bool {
+        self.iso_error(Value::Atom("instantiation_error".to_string().into()), &HashMap::new())
+    }
+
+    /// `type_error(Type, Culprit)` as an ISO error.
+    fn type_error(&mut self, ty: &str, culprit: Cell) -> bool {
+        let mut names = HashMap::new();
+        let v = self.export_named(culprit, &mut names);
+        let formal = Value::strv("type_error/2".to_string(), vec![Value::Atom(ty.to_string().into()), v]);
+        self.iso_error(formal, &names)
     }
 
     // -----------------------------------------------------------------------
@@ -2386,6 +2439,15 @@ impl CellWam {
                         }
                         return ok;
                     }
+                }
+                // R6b: a name no builtin family implements (a program or
+                // dynamic predicate, an unknown procedure) is not bridged:
+                // the coprocessor's `execute_builtin` would return false
+                // without touching its machine (`is_runtime_builtin` is
+                // generated from the families' own "Name/Arity" literals
+                // and over-includes, as `label_not_builtin` for R4).
+                if !WamState::is_runtime_builtin(op) {
+                    return false;
                 }
                 self.count_bridge(op);
                 let opk = op.to_string();
@@ -2994,20 +3056,18 @@ impl CellWam {
         let cont = saved_pc as usize;
         match key.as_str() {
             "retract/1" => {
-                if let Some(ok) = self.dyn_retract(0, cont) {
-                    return ok;
-                }
-                return self.bridge(1, move |aux| Some(aux.dynamic_retract_call(cont))) == Some(true);
+                return self.dyn_retract(0, cont).unwrap_or(false);
             }
             "clause/2" => {
                 if let Some(ok) = self.dyn_clause(0, cont) {
                     return ok;
                 }
+                if let Some(ok) = self.dyn_clause_error() {
+                    return ok;
+                }
                 return self.bridge(2, move |aux| Some(aux.dynamic_clause_call(cont))) == Some(true);
             }
-            "current_predicate/1" => {
-                return self.bridge(1, move |aux| Some(aux.current_predicate_call(cont))) == Some(true)
-            }
+            "current_predicate/1" => return self.cur_pred_call(cont),
             _ => {}
         }
         // R4: a program key no builtin can claim skips the builtin table
@@ -3991,6 +4051,119 @@ impl CellWam {
             self.m.rewind_close(s);
         }
         Some(false)
+    }
+}
+
+impl CellWam {
+    /// R6b: the error cases of `clause/2` that `dyn_clause` leaves
+    /// (`dynamic_clause_call`): an unbound head raises instantiation_error,
+    /// a head that is neither an atom nor a compound type_error(callable,
+    /// Head). `None`: an unwritten A2 with a callable head (the bridged
+    /// route answers).
+    fn dyn_clause_error(&mut self) -> Option<bool> {
+        let a1 = self.a(1);
+        if a1 == UNINIT {
+            return Some(self.instantiation_error());
+        }
+        let hp = self.m.deref(a1);
+        if self.unbound(hp) {
+            return Some(self.instantiation_error());
+        }
+        match hp.tag() {
+            Tag::Atom | Tag::Str => None,
+            _ => Some(self.type_error("callable", hp)),
+        }
+    }
+
+    /// R6b: `current_predicate/1` on cells (`current_predicate_call`): the
+    /// spec's errors, then the program's predicate keys (labels and dynamic
+    /// predicates, in key order) whose name and arity unify with it, one
+    /// per solution.
+    fn cur_pred_call(&mut self, cont: usize) -> bool {
+        let a1 = self.a(1);
+        if a1 == UNINIT {
+            return self.instantiation_error();
+        }
+        let spec = self.m.deref(a1);
+        if self.unbound(spec) {
+            return self.instantiation_error();
+        }
+        let (name, arity) = match self.cur_pred_spec(spec) {
+            Some(na) => na,
+            None => return self.type_error("predicate_indicator", spec),
+        };
+        let name_atom = match name.tag() {
+            Tag::Atom => Some(atom_text(name.atom_id()).to_string()),
+            _ if self.unbound(name) => None,
+            _ => return self.type_error("atom", name),
+        };
+        let want_arity = match self.int_of(arity) {
+            Some(n) => Some(n),
+            None if self.unbound(arity) => None,
+            None => return self.type_error("integer", arity),
+        };
+        let mut all: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        {
+            let aux = self.aux();
+            all.extend(aux.labels.keys().cloned());
+            all.extend(aux.dynamic_db.keys().cloned());
+        }
+        let keys: Vec<String> = all
+            .into_iter()
+            .filter(|key| match key.rsplit_once('/') {
+                Some((n, a)) => match a.parse::<i64>() {
+                    Ok(a) => name_atom.as_deref().map_or(true, |w| w == n) && want_arity.map_or(true, |w| w == a),
+                    Err(_) => false,
+                },
+                None => false,
+            })
+            .collect();
+        self.cur_pred_from(Arc::new(keys), 0, cont)
+    }
+
+    /// The name and arity cells of a `Name/Arity` spec.
+    fn cur_pred_spec(&self, spec: Cell) -> Option<(Cell, Cell)> {
+        let s = self.m.str_ref(spec)?;
+        if s.f.arity() == 2 && s.f.name_text() == "/" {
+            Some((self.m.deref(self.m.arg(s, 0)), self.m.deref(self.m.arg(s, 1))))
+        } else {
+            None
+        }
+    }
+
+    /// The keys from `start` on (`current_predicate_attempt`): each tried in
+    /// an `ATTEMPT` scope; a match with later keys left converts the scope
+    /// into the redo choice point (pushed whether or not a later key could
+    /// match, as today).
+    fn cur_pred_from(&mut self, keys: Arc<Vec<String>>, start: usize, cont: usize) -> bool {
+        let spec = self.m.deref(self.a(1));
+        let (name, arity) = match self.cur_pred_spec(spec) {
+            Some(na) => na,
+            None => return false,
+        };
+        for idx in start..keys.len() {
+            let (n, a) = match keys[idx].rsplit_once('/') {
+                Some((n, a)) => match a.parse::<i64>() {
+                    Ok(a) => (n, a),
+                    Err(_) => continue,
+                },
+                None => continue,
+            };
+            let s = self.m.open_scope(ScopePolicy::ATTEMPT);
+            let ac = self.m.mk_int(a);
+            if self.m.unify(name, Cell::atom(n)) && self.m.unify(arity, ac) {
+                if idx + 1 < keys.len() {
+                    let g = self.m.push_cp_from(s, 0, CpKind::Builtin(0));
+                    self.push_redo(g, Redo::CurPred { keys: Arc::clone(&keys), idx: idx + 1, cont });
+                } else {
+                    self.m.close(s);
+                }
+                self.m.pc = cont as u32;
+                return true;
+            }
+            self.m.rewind_close(s);
+        }
+        false
     }
 }
 
