@@ -1,0 +1,7 @@
+# PLACEHOLDERS: the commits and hashes could not be looked up from the
+# development sandbox (no access to the model hub). John fills them with:
+#   python pin_models.py --config configs/local_fp16_check.yaml --write
+# local_fp16_check.py refuses to run until they are filled.
+pins:
+  minilm: {revision: PIN_ME, sha256: PIN_ME, tokenizer_sha256: PIN_ME}
+  qwen: {revision: PIN_ME, sha256: PIN_ME, tokenizer_sha256: PIN_ME}
