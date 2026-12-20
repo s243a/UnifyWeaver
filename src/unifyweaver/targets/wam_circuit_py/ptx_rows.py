@@ -324,8 +324,10 @@ class RowPredicateOp:
         prior_res = []
         prior_ok = torch.ones((batch,), dtype=torch.bool, device=dev)
         for pr in rp.priors:
-            pos = [rp.head_inputs.index(p) for p in pr.in_positions]
-            ids = xf[:, pos].contiguous()
+            # Column by column with Python ints: indexing with a list would
+            # copy an index tensor from the host (a sync, seen on the GPU).
+            ids = torch.stack([xf[:, rp.head_inputs.index(p)] for p in pr.in_positions],
+                              dim=1).contiguous()
             out, status, _viol, _bad = pr.torch_op().forward_rows(ids)
             dist = out[:, :1]
             pbad = out[:, 1].to(torch.int32)
