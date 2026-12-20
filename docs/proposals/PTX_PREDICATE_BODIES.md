@@ -12,6 +12,9 @@ parity tests; §5's depth and padding are corrected; §7 records dot's answers.
 The condition of an if-then-else keeps its own status (S3), from dot's
 re-check of be646db.
 
+**Slice 3 (Dec 20):** S4 way 2 exists: bounded linear recursion is
+unrolled from the clauses, and the parent walk is derived (§6 item 3).
+
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
 other predicate bodies can lower, to what, and what must fall back.
@@ -207,8 +210,9 @@ Three ways to lower a recursion, in the order the compiler should try them:
    a measure that decreases each call, such as walking to the parent)
    becomes `unroll(K, Step, In, Out)` with `K` the bound and a done flag;
    a row still running at `K` reports `incomplete`. The addendum's
-   `parent_walk` tier is this shape. **Proposed** (the `unroll` macro
-   **exists**; nothing derives the step from clauses yet).
+   `parent_walk` tier is this shape. **Exists** (slice 3, §6 item 3):
+   `ptx_row_lower.pl` unrolls the clauses themselves, levels `0..K`, and a
+   recursive call at level `K + 1` that runs makes the row `incomplete`.
 3. **Materialize, then look up.** When the recursion's answer depends on one
    node only (`depth_of/2`), compute it once for every node, by a host walk
    or a level sweep (`sweep_down/4`), and store it as an S1 table. That is
@@ -383,6 +387,29 @@ column), and skip the second table.
    [examples/ptx_rows/README.md](../../examples/ptx_rows/README.md).
 3. **S4 unrolling.** Derive the `parent_walk` tier from clauses instead of
    writing it, and check it against the addendum's definition.
+   **Exists:** `ptx_row_lower.pl` unrolls a linear recursion with a
+   declared bound (`:- ptx_bound(PI, max_depth(K))`): the first call of
+   `PI` is level 0, a recursive call made at level `d` is level `d + 1`,
+   levels `0..K` are compiled, and a recursive call at level `K + 1` that
+   runs makes the row `incomplete`. `incomplete` travels with `bad`, so
+   `\+` and an if-then-else condition pass it through, and a recursion in
+   an untaken branch is masked **[dot]** (#4528's review: pinned with this
+   first producer of `incomplete`). The oracle counts the same levels and
+   commits each call to its first answer. The parent walk is
+   [`examples/ptx_rows/tree_walk.pl`](../../examples/ptx_rows/tree_walk.pl)
+   (`depth_of/2`, then lift the deeper node or step both), on `root/1` and
+   `parent/2` only. Two declarations support it: `ids([2])` on `parent/2`
+   (a column of IDs, checked in `1..N`, may be a key), and
+   `:- ptx_tree(root/1, parent/2)`, the definition's `valid_tree/0` as a
+   load check, with dense rows `1..N`. Tested in `tests/test_ptx_rows.py`
+   (`WalkTest`, `IncompleteTest`) against SWI and against
+   `tree_distance_row/3`: rows within the bound agree, rows with a node
+   deeper than the bound are `incomplete`, and trees that fail
+   `valid_tree/0` are refused when they load. The unrolled depth-64 walk is
+   about 5,700 ops; the driver's JIT compiles it at level 1 in seconds (it
+   takes minutes at the default), which `RowPredicateOp` does for kernels
+   over 2,000 ops. **Open:** a loop lowering, so the kernel's size does
+   not grow with the bound.
 4. **S5 per-row aggregates**, then the generic `tree_distance/3` as the
    parity check of §5.
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""Slice 2 of PTX_PREDICATE_BODIES.md: row kernels compiled from clauses.
+"""Slices 2 and 3 of PTX_PREDICATE_BODIES.md: row kernels compiled from clauses.
 
 Every case compiles a predicate with ``ptx_row_lower.pl``, runs the row
 kernel on the PTX-semantics simulator (``RowPredicate.run_cpu``) and
@@ -20,6 +20,15 @@ compares every row with SWI-Prolog (``ptx_row_oracle.pl``): the answer,
   or with a failed check, and succeeds with a Then that fails);
 * exclusive clauses (guards, head constants), inlined callees, products,
   ``min``/``max``/``abs``/``sign``, 2-D keys, bound value columns;
+* slice 3, bounded linear recursion unrolled to its bound: the parent
+  walk of ``examples/ptx_rows/tree_walk.pl`` (``depth_of/2`` and
+  ``walk/5``) against SWI and against the addendum's definition
+  (``tree_distance_row/3``), on the 7-node tree, a 255-node tree and the
+  depth-64 leaves, with ``incomplete`` exactly for the rows whose nodes
+  are deeper than the bound; trees that fail ``valid_tree/0`` are refused
+  when they load; dot's pin from #4528: ``\\+`` of ``incomplete`` (and an
+  if-then-else whose condition ends ``incomplete``) passes the status
+  through, and a recursion in an untaken branch is masked;
 * the PTX assembles with ``ptxas`` (when available).
 
 GPU checks are in ``examples/ptx_rows/gpu_check.py``.
@@ -44,6 +53,7 @@ from wam_circuit_py import ptx_rows as R  # noqa: E402
 
 DEFINITION = REPO_ROOT / "examples" / "ptx_tree_distance" / "tree_distance_definition.pl"
 NEAR = REPO_ROOT / "examples" / "ptx_rows" / "near.pl"
+WALK = REPO_ROOT / "examples" / "ptx_rows" / "tree_walk.pl"
 M = 2 ** 24
 HAVE_SWIPL = shutil.which("swipl") is not None
 
@@ -342,6 +352,284 @@ class EdgeCaseTest(unittest.TestCase):
         self.run_case("label_or_tag/3", rows)
 
 
+def walk_text(max_depth=64):
+    """tree_walk.pl with both recursions bounded by max_depth."""
+    return WALK.read_text().replace("max_depth(64)", f"max_depth({max_depth})")
+
+
+def depths(parents):
+    """depth[i] of node i + 1, for parents[i] = parent of node i + 1 (0: root)."""
+    out = []
+    for i in range(len(parents)):
+        d, p = 0, parents[i]
+        while p:
+            d, p = d + 1, parents[p - 1]
+        out.append(d)
+    return out
+
+
+def definition_rows(facts, rows):
+    """The addendum's tree_distance_row/3 in SWI, and valid_tree/0, per row:
+    {"bad": p} or {"dist": d}."""
+    pairs = ",".join(f"[{a},{b}]" for a, b in rows)
+    goal = (
+        f"consult('{DEFINITION}'), "
+        f"forall(member(F, [{facts.replace('. ', ', ').rstrip('.')}]), assertz(F)), "
+        f"( valid_tree -> writeln(valid) ; writeln(invalid) ), "
+        f"forall(member([A, B], [{pairs}]), "
+        f"( tree_distance_row(A, B, R) -> print(R), nl ; writeln(none) ))"
+    )
+    done = subprocess.run(["swipl", "-q", "-g", goal, "-t", "halt"],
+                          capture_output=True, text=True, check=True)
+    lines = done.stdout.split()
+    return lines[0] == "valid", lines[1:]
+
+
+def as_definition(result):
+    """A row result in the definition's terms: bad(P), dist(D) or the status."""
+    if result["status"] == "ok" and int(result["bad"]):
+        return f"bad({int(result['bad'])})"
+    if result["status"] == "ok":
+        return f"dist({int(result['outputs'][0])})"
+    return result["status"]
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class WalkTest(unittest.TestCase):
+    """Slice 3: the parent-walk tier of tree_distance/3, written as clauses
+    (examples/ptx_rows/tree_walk.pl) and unrolled to its declared bound."""
+
+    def against_definition(self, parents, rows, max_depth=64):
+        facts = tree_facts(parents)
+        _rp, got, _want = check(self, [], "walk_distance/3", facts, rows,
+                                program_text=walk_text(max_depth))
+        valid, want = definition_rows(facts, rows)
+        self.assertTrue(valid)
+        d = depths(parents)
+        n = len(parents)
+        for r, g, w in zip(rows, got, want):
+            deep = any(1 <= x <= n and d[x - 1] > max_depth for x in r) and \
+                all(1 <= x <= n for x in r)
+            if deep:
+                # A node deeper than the bound: the walk can't finish.
+                self.assertEqual(g["status"], "incomplete", (r, g, w))
+            else:
+                self.assertEqual(as_definition(g), w, r)
+        return got
+
+    def test_decl_tree(self):
+        ids = list(range(-1, 10))
+        got = self.against_definition(DECL_TREE, [[a, b] for a in ids for b in ids])
+        self.assertEqual({as_definition(g) for g in got} - {"bad(1)", "bad(2)"},
+                         {f"dist({k})" for k in range(6)})
+
+    def test_bound_cuts_deep_rows(self):
+        # Node 7 has depth 3: with the bound at 2, every row with node 7
+        # is incomplete, and only those.
+        ids = list(range(0, 9))
+        got = self.against_definition(DECL_TREE, [[a, b] for a in ids for b in ids],
+                                      max_depth=2)
+        self.assertIn("incomplete", {g["status"] for g in got})
+
+    def test_bound_zero(self):
+        # max_depth(0): only the root's own rows finish.
+        got = self.against_definition(DECL_TREE, [[a, b] for a in range(1, 8)
+                                                  for b in range(1, 8)], max_depth=0)
+        self.assertEqual(sum(g["status"] == "ok" for g in got), 1)
+
+    def test_random_tree(self):
+        parents = random_tree(255, 7)
+        rng = random.Random(11)
+        rows = [[rng.randint(-2, 258), rng.randint(-2, 258)] for _ in range(300)]
+        rows += [[a, b] for a in (1, 2, 128, 255) for b in (1, 77, 254, 255)]
+        self.against_definition(parents, rows)
+
+    def test_depth_64_leaves(self):
+        parents, left, right = two_leaves(64)
+        rows = [[left, right], [right, left], [left, left], [1, right], [left, 2],
+                [left, len(parents) + 1]]
+        got = self.against_definition(parents, rows)
+        self.assertEqual([as_definition(g) for g in got],
+                         ["dist(128)", "dist(128)", "dist(0)", "dist(64)", "dist(63)", "bad(2)"])
+        # One level less: the leaves no longer fit.
+        got = self.against_definition(parents, rows, max_depth=63)
+        self.assertEqual([g["status"] for g in got[:4]], ["incomplete"] * 4)
+
+    def test_invalid_trees_refused_when_loaded(self):
+        # Each fails valid_tree/0 in SWI and is refused when it loads: by
+        # the tree check, or first by parent/2's key check.
+        tree = "tree(root/1,parent/2)"
+        cases = [
+            ("root(1). root(2). parent(3, 1).", tree, "roots([1,2])"),
+            ("root(1). parent(1, 2). parent(2, 1).", tree, "root_has_parent(parent(1,2))"),
+            ("root(1). parent(2, 1). parent(3, 1). parent(3, 2).",
+             "at_most_one(parent/2,key([1]))", ""),
+            ("root(1). parent(2, 1). parent(3, 3).", tree, "own_parent(parent(3,3))"),
+            ("root(1). parent(2, 1). parent(3, 4).", tree, "not_a_node(parent(3,4))"),
+            ("root(1). parent(2, 1). parent(3, 4). parent(4, 3).", tree, "cycle([3,4])"),
+        ]
+        for facts, check_name, witness in cases:
+            valid, _ = definition_rows(facts, [])
+            self.assertFalse(valid, facts)
+            with self.assertRaises(R.Refused, msg=facts) as cm:
+                R.lower([], "walk_distance/3", facts, program_text=walk_text())
+            self.assertIn(check_name, str(cm.exception))
+            self.assertIn(witness, str(cm.exception))
+        # A valid tree whose nodes are not the rows 1..N: refused too, as
+        # the ID domain is its node count (addendum section 3.2).
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "walk_distance/3", "root(1). parent(2, 1). parent(4, 2).",
+                    program_text=walk_text())
+        self.assertIn("not_dense(4)", str(cm.exception))
+
+    def test_duplicate_root_fact_refused(self):
+        # [dot] on #4531: one root fact, so a root(1) in the program and
+        # another in the loaded facts is refused, not counted as one root.
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                    program_text=walk_text() + "\nroot(1).\n")
+        self.assertIn("roots([1,1])", str(cm.exception))
+
+    def test_kernel_shape(self):
+        export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                         program_text=walk_text(2))
+        self.assertEqual(export["ids"], 7)
+        self.assertIn("load_check(tree(root/1,parent/2))", export["checked"])
+        inc = [op for op in export["case"]["ops"] if op.get("out") == "incomplete"]
+        self.assertEqual(len(inc), 1)
+        self.assertTrue(inc[0]["terms"])          # raised by the calls past the bound
+
+
+# dot's pin on #4528: \+ of incomplete, with this first incomplete producer.
+INCOMPLETE = """
+:- ptx_id_domain(9).
+:- ptx_table(root/1, [key([1])]).
+:- ptx_table(parent/2, [key([1]), ids([2])]).
+:- ptx_bound(reaches_root/1, max_depth(3)).
+
+reaches_root(X) :- root(X).
+reaches_root(X) :- parent(X, P), reaches_root(P).
+
+:- mode(no_root_path(+, -)).
+:- ptx_id_inputs(no_root_path/2, [1]).
+no_root_path(X, T) :- ( \\+ reaches_root(X) -> T = 1 ; T = 0 ).
+
+:- mode(root_path(+, -)).
+:- ptx_id_inputs(root_path/2, [1]).
+root_path(X, T) :- ( reaches_root(X) -> T = 1 ; T = 0 ).
+
+:- mode(guarded(+, -)).
+:- ptx_id_inputs(guarded/2, [1]).
+guarded(X, T) :- ( X > 3 -> T = 0 ; reaches_root(X) -> T = 1 ; T = 2 ).
+
+:- mode(reached(+)).
+:- ptx_id_inputs(reached/1, [1]).
+reached(X) :- reaches_root(X).
+
+% [dot] on #4531: overlapping all-bound tests in both clause orders.
+:- ptx_table(mark/1, [key([1])]).
+:- ptx_bound(marked_up/1, max_depth(3)).
+:- ptx_bound(up_marked/1, max_depth(3)).
+
+marked_up(X) :- mark(X).                         % success first
+marked_up(X) :- parent(X, P), marked_up(P).
+
+up_marked(X) :- parent(X, P), up_marked(P).      % recursion first
+up_marked(X) :- mark(X).
+
+:- mode(success_first(+)).
+:- ptx_id_inputs(success_first/1, [1]).
+success_first(X) :- marked_up(X).
+
+:- mode(recursion_first(+)).
+:- ptx_id_inputs(recursion_first/1, [1]).
+recursion_first(X) :- up_marked(X).
+"""
+# A chain 1 <- 2 <- ... <- 7 (node k has depth k - 1), and node 9 whose
+# parent 8 has neither a parent nor a root fact.
+INCOMPLETE_FACTS = ("root(1). parent(2, 1). parent(3, 2). parent(4, 3). parent(5, 4). "
+                    "parent(6, 5). parent(7, 6). parent(9, 8). mark(1). mark(7).")
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class IncompleteTest(unittest.TestCase):
+    """incomplete through negation and if-then-else ([dot] on #4528)."""
+
+    xs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+    def run_case(self, predicate):
+        _rp, got, _ = check(self, [], predicate, INCOMPLETE_FACTS,
+                            [[x] for x in self.xs], program_text=INCOMPLETE)
+        return {x: (g["status"], int(g["bad"]), g["outputs"]) for x, g in zip(self.xs, got)}
+
+    def test_negation_passes_incomplete_through(self):
+        by = self.run_case("no_root_path/2")
+        self.assertEqual(by[4], ("ok", 0, [0]))            # depth 3: reaches the root
+        for x in (5, 6, 7):                                # deeper than the bound
+            self.assertEqual(by[x][0], "incomplete")       # never turned into T = 1
+        self.assertEqual(by[8], ("ok", 0, [1]))            # \+ of a logical fail
+        self.assertEqual(by[9], ("ok", 0, [1]))
+        self.assertEqual(by[0][1], 1)                      # bad passes through too
+        self.assertEqual(by[10][1], 1)
+
+    def test_condition_incomplete_takes_neither_branch(self):
+        by = self.run_case("root_path/2")
+        self.assertEqual([by[x][0] for x in (5, 6, 7)], ["incomplete"] * 3)
+        self.assertEqual(by[1], ("ok", 0, [1]))
+        self.assertEqual(by[8], ("ok", 0, [0]))
+
+    def test_untaken_branch_is_masked(self):
+        by = self.run_case("guarded/2")
+        self.assertEqual([by[x] for x in (5, 6, 7)], [("ok", 0, [0])] * 3)
+        self.assertEqual(by[3], ("ok", 0, [1]))
+
+    def test_clause_order_success_first(self):
+        # A marked node answers before its recursion; past the bound
+        # otherwise. Node k has depth k - 1; nodes 1 and 7 are marked.
+        by = self.run_case("success_first/1")
+        self.assertEqual([by[x][0] for x in range(1, 8)],
+                         ["ok", "ok", "ok", "ok", "incomplete", "incomplete", "ok"])
+
+    def test_clause_order_recursion_first(self):
+        # A live recursion past the bound is incomplete even where the later
+        # clause, mark(7), would succeed: the row contract is first answer
+        # within the bound, not SWI's unbounded search (which says yes).
+        by = self.run_case("recursion_first/1")
+        self.assertEqual([by[x][0] for x in range(1, 8)],
+                         ["ok", "ok", "ok", "ok", "incomplete", "incomplete", "incomplete"])
+        self.assertEqual(by[9][0], "fail")             # 9 -> 8: no parent, no mark
+
+    def test_test_predicate(self):
+        by = self.run_case("reached/1")
+        self.assertEqual([by[x][0] for x in self.xs],
+                         ["ok", "ok", "ok", "ok", "ok", "incomplete", "incomplete",
+                          "incomplete", "fail", "fail", "ok"])
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class IdColumnTest(unittest.TestCase):
+    """ids(Ps): a column of IDs may be a key; its values are checked."""
+
+    text = CASES + (":- ptx_table(next/2, [key([1]), ids([2])]).\n"
+                    ":- mode(hop2(+, -)).\n:- ptx_id_inputs(hop2/2, [1]).\n"
+                    "hop2(X, Y) :- next(X, Z), next(Z, Y).\n")
+
+    def test_two_hops(self):
+        facts = CASE_FACTS + " next(1, 2). next(2, 3). next(3, 3). next(5, 4)."
+        _rp, got, _ = check(self, [], "hop2/2", facts, [[x] for x in ID_RANGE],
+                            program_text=self.text, options=IDS)
+        by = dict(zip(ID_RANGE, got))
+        self.assertEqual(by[1]["outputs"], [3])
+        self.assertEqual(by[5]["status"], "fail")          # next(4, _) is missing
+        self.assertEqual(by[6]["bad"], 1)
+
+    def test_value_outside_ids_refused(self):
+        facts = CASE_FACTS + " next(1, 2). next(2, 6)."
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "hop2/2", facts, program_text=self.text, options=IDS)
+        self.assertIn("id_column_outside_ids(next/2,next(2,6),5)", str(cm.exception))
+
+
 @unittest.skipUnless(HAVE_SWIPL, "needs swipl")
 class RefusalTest(unittest.TestCase):
     """What this slice does not lower is refused, with the reason."""
@@ -372,13 +660,14 @@ class RefusalTest(unittest.TestCase):
             R.lower([], "weight/3", CASE_FACTS, program_text=text)
         self.assertIn("no_id_domain", str(cm.exception))
 
-    def test_recursion_and_aggregate(self):
-        # Without the named method, tree_distance/3 would be inlined: refused.
+    def test_aggregate(self):
+        # Without the named method, tree_distance/3 would be inlined: its
+        # recursions unroll (slice 3), but its aggregates are slice 4.
         text = (NEAR.read_text().replace(":- ptx_named(tree_distance/3).", ""))
         with self.assertRaises(R.Refused) as cm:
             R.lower([DEFINITION], "near/4", tree_facts(DECL_TREE), program_text=text,
                     options={"ids": 7})
-        self.assertIn("not_in_this_slice", str(cm.exception))
+        self.assertIn("not_in_this_slice(aggregate)", str(cm.exception))
 
     def test_classifier_refusal(self):
         msg = self.refused("overlap/2", ":- mode(overlap(+, -)).\n"
@@ -425,6 +714,15 @@ class TorchOpTest(unittest.TestCase):
             export = R.lower([], pred, CASE_FACTS, program_text=CASES, options=IDS)
             self.same_as_run_cpu(export, rows)
 
+    def test_walk_and_incomplete(self):
+        # Slice 3: an unrolled recursion, with incomplete rows in the batch.
+        export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                         program_text=walk_text(2))
+        rows = [[a, b] for a in range(-1, 10) for b in (0, 1, 4, 7, 8)]
+        self.same_as_run_cpu(export, rows)
+        export = R.lower([], "no_root_path/2", INCOMPLETE_FACTS, program_text=INCOMPLETE)
+        self.same_as_run_cpu(export, [[x] for x in range(0, 11)])
+
     def test_float_inputs_refused(self):
         export = R.lower([], "weight/3", CASE_FACTS, program_text=CASES, options=IDS)
         with self.assertRaises(TypeError):
@@ -448,15 +746,25 @@ class TorchOpTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_SWIPL and shutil.which("ptxas"), "needs swipl and ptxas")
 class PtxasTest(unittest.TestCase):
+    def assemble(self, export, opt):
+        ptx = R.RowPredicate(export).ptx
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "k.ptx"
+            src.write_text(ptx)
+            subprocess.run(["ptxas", "-arch=sm_75", f"-O{opt}", str(src),
+                            "-o", str(Path(d) / "k.cubin")], check=True)
+
     def test_assembles(self):
         export = R.lower([DEFINITION, NEAR], "near/4", tree_facts(DECL_TREE))
         for exp in (export, R.lower([], "weight/3", CASE_FACTS, program_text=CASES, options=IDS)):
-            ptx = R.RowPredicate(exp).ptx
-            with tempfile.TemporaryDirectory() as d:
-                src = Path(d) / "k.ptx"
-                src.write_text(ptx)
-                subprocess.run(["ptxas", "-arch=sm_75", str(src), "-o", str(Path(d) / "k.cubin")],
-                               check=True)
+            self.assemble(exp, 3)
+
+    def test_unrolled_walk_assembles(self):
+        # The depth-64 walk (about 5,700 ops), at the JIT level RowPredicateOp
+        # uses for it: seconds at -O1, minutes at the default -O3.
+        walk = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=walk_text())
+        self.assertGreater(len(walk["case"]["ops"]), R.LARGE_KERNEL_OPS)
+        self.assemble(walk, 1)
 
 
 if __name__ == "__main__":

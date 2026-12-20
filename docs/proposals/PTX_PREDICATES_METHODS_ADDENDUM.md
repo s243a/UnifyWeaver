@@ -301,6 +301,12 @@ How the compiler uses it:
     status handling: a row whose walk passes `max_iterations` must report
     `incomplete`. Today the hop count is bounded by construction, so
     nothing reports it.
+  - **Derived from clauses (slice 3 of PTX_PREDICATE_BODIES.md):**
+    `examples/ptx_rows/tree_walk.pl` writes this tier as Prolog, and the
+    row lowering unrolls it to its bound, with `incomplete` past it. It
+    is checked against §2's `tree_distance_row/3` and refuses trees that
+    fail `valid_tree/0` when they load. Not yet in a method list or the
+    tier chain.
 - **Only valid, unfinished rows move on.**
   - Invalid IDs are answered as `bad` by the first tier and never
     forwarded **[dot]**.

@@ -15,6 +15,17 @@
 %                  position. Checked before anything runs ([dot] on #4528).
 %   check_failed   another input, or the value of an arithmetic expression
 %                  node, is not an integer within +-2^24 (exact mode)
+%   incomplete     a recursion with a declared bound
+%                  (`:- ptx_bound(PI, max_depth(K))`) made a call past it:
+%                  the first call of PI is level 0, a recursive call made
+%                  at level D is level D + 1, and a call at level K + 1
+%                  ends the row (slice 3, note S4)
+%
+% Each call of a rule commits to its first answer, as Prolog's
+% ( B1 -> true ; B2 -> true ; ... ) does. The classifier has proved there
+% is at most one, so the answer is the same; committing also keeps a
+% retry of a later clause from walking into the bound after an answer
+% was found, which the row kernel never does.
 %
 % It is written apart from ptx_row_lower.pl on purpose: a small
 % interpreter over the clauses (if-then-else, negation, conjunction,
@@ -53,7 +64,8 @@ ptx_row_oracle(PI, Program, Facts, Options, Inputs, Result) :-
     ->  Result = bad(P)
     ;   setup_call_cleanup(
             load_module(Program, Facts, M),
-            row(PI, Mode, Inputs, ctx{m:M, n:N, program:Program, tables:Tables}, Result),
+            row(PI, Mode, Inputs, ctx{m:M, n:N, program:Program, tables:Tables, stack:[]},
+                Result),
             cleanup_module(M))
     ).
 
@@ -205,14 +217,29 @@ rule_call(G, T, Pos, Ctx) :-
     findall(H0-B0, ( member(C, Ctx.program), C \= (:- _),
                      ( C = (H0 :- B0) -> true ; C = H0, B0 = true ) ), Cls),
     (   Cls == [] -> existence_error(procedure, N/A) ; true ),
+    rec_level(N/A, Ctx, Ctx2),
     T =.. [_|TArgs],
-    member(Cl, Cls),
-    copy_term(Cl, H-B),
-    copy_term(Cl, TH-TB),
-    TH =.. [_|THArgs],
-    head_positions(THArgs, TArgs, Pos, Pos2),
-    H = G,
-    solve(B, TB, Pos2, Ctx).
+    once(( member(Cl, Cls),
+           copy_term(Cl, H-B),
+           copy_term(Cl, TH-TB),
+           TH =.. [_|THArgs],
+           head_positions(THArgs, TArgs, Pos, Pos2),
+           H = G,
+           solve(B, TB, Pos2, Ctx2) )).
+
+% rec_level(+PI, +Ctx, -Ctx2): enter a frame of PI. A call of PI inside
+% one of its own frames is a recursive call, one level deeper; past the
+% declared bound it ends the row as incomplete.
+rec_level(PI, Ctx, Ctx2) :-
+    (   memberchk(PI-D, Ctx.stack)
+    ->  L is D + 1,
+        (   member((:- ptx_bound(PI, max_depth(K))), Ctx.program), L > K
+        ->  throw(row_status(incomplete))
+        ;   true
+        )
+    ;   L = 0
+    ),
+    Ctx2 = Ctx.put(stack, [PI-L|Ctx.stack]).
 
 % Head variables of the callee's template that stand for a caller head
 % input keep its position. (No findall: it would copy the variables.)

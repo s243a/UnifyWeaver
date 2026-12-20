@@ -1,11 +1,12 @@
 % SPDX-License-Identifier: MIT OR Apache-2.0
 % Copyright (c) 2026 John William Creighton (@s243a)
 %
-% test_ptx_row_lower.pl - slice 2 of docs/proposals/PTX_PREDICATE_BODIES.md:
-% the load checks the classifier lists run when the facts load
-% (ptx_fact_load.pl), and the row lowering refuses what it can't compile
-% (ptx_row_lower.pl). Parity of the compiled kernels with SWI is in
-% tests/test_ptx_rows.py.
+% test_ptx_row_lower.pl - slices 2 and 3 of
+% docs/proposals/PTX_PREDICATE_BODIES.md: the load checks the classifier
+% lists run when the facts load (ptx_fact_load.pl), the tree check of
+% `:- ptx_tree/2` (slice 3), bounded recursion unrolled to its bound, and
+% the row lowering refuses what it can't compile (ptx_row_lower.pl).
+% Parity of the compiled kernels with SWI is in tests/test_ptx_rows.py.
 %
 %   swipl -q -g run_tests -t halt tests/test_ptx_row_lower.pl
 
@@ -148,11 +149,13 @@ test(classifier_refusal_passes_through) :-
     lower_refusal(near/4, P, T, [], Why),
     Why = classifier(refused(unbounded(anc/2), tier(host))).
 
-test(recursion_not_in_this_slice) :-
+% Without its named method, tree_distance/3 is inlined: its recursions
+% unroll (slice 3), but depth/2 and shared/3 are aggregates (slice 4).
+test(aggregate_not_in_this_slice) :-
     near_program(P0), decl_tree(T),
     exclude(==((:- ptx_named(tree_distance/3))), P0, P),
     lower_refusal(near/4, P, T, [ids(7)], Why),
-    Why = not_in_this_slice(_).
+    Why == not_in_this_slice(aggregate).
 
 test(prior_launch_must_lead) :-
     near_program(P0), decl_tree(T),
@@ -213,4 +216,111 @@ test(lookup_tables) :-
     E.case.state0.tables.t_par_2_k1_present == [0, 1, 1],
     E.case.state0.tables.t_par_2_k1_c2 == [0, 1, 2].
 
+% Slice 3: a linear recursion unrolls to its bound; the calls past it
+% raise `incomplete`.
+up_program(K, [(:- mode(top(+, -))), (:- ptx_id_inputs(top/2, [1])),
+               (:- ptx_table(root/1, [key([1])])),
+               (:- ptx_table(par/2, [key([1]), ids([2])])),
+               (:- ptx_bound(top/2, max_depth(K))),
+               (top(X, R) :- ( root(X) -> R = X ; par(X, P), top(P, R) ))]).
+
+test(recursion_unrolls_to_its_bound) :-
+    up_program(2, P),
+    ptx_row_lower(top/2, P, [root(1), par(2, 1), par(3, 2), par(4, 3)], [ids(4)], E),
+    findall(Op, ( member(Op, E.case.ops), Op.out == incomplete ), [Inc]),
+    Inc.terms = [_|_],
+    % three levels (0, 1, 2), each with one root test and one par read
+    findall(T, ( member(Op, E.case.ops), Op.op == index_read, T = Op.table ), Reads),
+    msort(Reads, Sorted),
+    Sorted == [t_par_2_k1_c2, t_par_2_k1_c2, t_par_2_k1_c2,
+               t_par_2_k1_present, t_par_2_k1_present, t_par_2_k1_present,
+               t_root_1_k1_present, t_root_1_k1_present, t_root_1_k1_present].
+
+test(bound_zero_is_one_level) :-
+    up_program(0, P),
+    ptx_row_lower(top/2, P, [root(1), par(2, 1)], [ids(2)], E),
+    findall(x, ( member(Op, E.case.ops), Op.op == index_read ), Rs),
+    length(Rs, 3).
+
+test(unbounded_recursion_refused) :-
+    up_program(2, P0),
+    exclude(==((:- ptx_bound(top/2, max_depth(2)))), P0, P),
+    lower_refusal(top/2, P, [root(1), par(2, 1)], [ids(2)], Why),
+    Why = classifier(refused(unbounded(top/2), tier(host))).
+
+test(nonlinear_recursion_refused) :-
+    P = [(:- mode(two(+, -))), (:- ptx_id_inputs(two/2, [1])),
+         (:- ptx_table(par/2, [key([1]), ids([2])])),
+         (:- ptx_bound(two/2, max_depth(3))),
+         (two(X, N) :- ( par(X, Y) -> two(Y, A), two(Y, B), N is A + B ; N = 1 ))],
+    lower_refusal(two/2, P, [par(2, 1)], [ids(2)], Why),
+    Why = classifier(refused(nonlinear_recursion(two/2), tier(array))).
+
+test(id_column_checked) :-
+    up_program(2, P),
+    lower_refusal(top/2, P, [root(1), par(2, 1), par(3, 9)], [ids(3)], Why),
+    Why == id_column_outside_ids(par/2, par(3, 9), 3).
+
+% Ops with the same inputs share one wire, though each op is built as a
+% fresh anonymous dict ([dot] on #4531): X's ID check runs once for both
+% lookups.
+test(identical_ops_share_a_wire) :-
+    P = [(:- mode(both(+, -))), (:- ptx_id_inputs(both/2, [1])),
+         (:- ptx_table(a/2, [key([1])])), (:- ptx_table(b/2, [key([1])])),
+         (both(X, Y) :- a(X, U), b(X, V), Y is U + V)],
+    ptx_row_lower(both/2, P, [a(1, 5), b(1, 7), b(2, 1)], [ids(2)], E),
+    findall(Op, ( member(Op, E.case.ops), Op.op == boolean,
+                  Op.expr.op == and, Op.expr.args = [G|_], is_dict(G),
+                  G.op == ge ), Checks),
+    length(Checks, 1).
+
 :- end_tests(ptx_row_lower).
+
+% The tree check of `:- ptx_tree(root/1, parent/2)` (slice 3): the
+% addendum's valid_tree/0 as a load check.
+tree_check(Facts, Witness) :-
+    findall(root/1-Rs, ( findall(F, ( member(F, Facts), F = root(_) ), Rs) ), T1),
+    findall(parent/2-Ps, ( findall(F, ( member(F, Facts), F = parent(_, _) ), Ps) ), T2),
+    append(T1, T2, Tables),
+    catch(( ptx_check_obligations([load_check(tree(root/1, parent/2))], Tables),
+            Witness = ok ),
+          error(ptx_load_check_failed(_, Witness), _), true).
+
+:- begin_tests(ptx_tree_check).
+
+test(valid) :-
+    decl_tree(T), tree_check(T, W), W == ok.
+
+test(no_root) :-
+    tree_check([parent(2, 1)], W), W == roots([]).
+
+test(two_roots) :-
+    tree_check([root(1), root(2), parent(3, 1)], W), W == roots([1, 2]).
+
+% [dot] on #4531: a duplicate root fact is two root facts, not one root.
+test(duplicate_root_fact) :-
+    tree_check([root(1), root(1), parent(2, 1)], W), W == roots([1, 1]).
+
+test(root_has_parent) :-
+    tree_check([root(1), parent(1, 2), parent(2, 1)], W),
+    W == root_has_parent(parent(1, 2)).
+
+test(two_parents) :-
+    tree_check([root(1), parent(2, 1), parent(3, 1), parent(3, 2)], W),
+    W = two_parents(3, _).
+
+test(own_parent) :-
+    tree_check([root(1), parent(2, 2)], W), W == own_parent(parent(2, 2)).
+
+test(not_a_node) :-
+    tree_check([root(1), parent(2, 1), parent(3, 5)], W), W == not_a_node(parent(3, 5)).
+
+test(cycle) :-
+    tree_check([root(1), parent(2, 1), parent(3, 4), parent(4, 5), parent(5, 3),
+                parent(6, 3)], W),
+    W == cycle([3, 4, 5]).
+
+test(not_dense) :-
+    tree_check([root(1), parent(2, 1), parent(5, 2)], W), W == not_dense(5).
+
+:- end_tests(ptx_tree_check).

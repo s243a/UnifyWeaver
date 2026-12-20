@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""Row ops compiled from predicate clauses (slice 2 of PTX_PREDICATE_BODIES.md).
+"""Row ops compiled from predicate clauses (slices 2 and 3 of PTX_PREDICATE_BODIES.md).
 
 ``ptx_row_lower.pl`` classifies a predicate, runs the load checks the
 classifier listed on the loaded facts, and compiles the clauses to a
@@ -31,7 +31,13 @@ op is warm (the first call per device loads kernels and uploads tables):
 
 A bad row is ``ROW_OK`` with ``bad > 0`` (the head position of the unknown
 ID) and outputs 0, as in #4498's ``tree_distance`` op. Outputs of a row
-that is not ``ROW_OK`` are 0.
+that is not ``ROW_OK`` are 0. A recursion unrolled to its declared bound
+(slice 3) makes a row ``ROW_INCOMPLETE`` when it would go past the bound.
+
+Unrolling makes long straight-line kernels, which the driver's JIT takes
+minutes to compile at its default optimization level. ``RowPredicateOp``
+loads a kernel of more than ``LARGE_KERNEL_OPS`` ops at JIT level 1
+(``jit_opt_level``), which compiles the depth-64 parent walk in seconds.
 
 ``lower`` and ``oracle`` call ``scripts/ptx_rows.pl`` under ``swipl``.
 ``RowPredicate.run_cpu`` needs no GPU framework; ``RowPredicateOp`` is
@@ -64,6 +70,7 @@ from .ptx_codegen import (
 REPO_ROOT = Path(__file__).resolve().parents[4]
 ROWS_SCRIPT = REPO_ROOT / "scripts" / "ptx_rows.pl"
 KERNEL_NAME = "ptx_predicate_rows"
+LARGE_KERNEL_OPS = 2000           # above this, JIT at level 1 (see the docstring)
 STATUS_NAMES = {ROW_OK: "ok", ROW_FAIL: "fail", ROW_INCOMPLETE: "incomplete",
                 ROW_CHECK_FAILED: "check_failed"}
 STATUS_CODES = {v: k for k, v in STATUS_NAMES.items()}
@@ -268,10 +275,18 @@ class RowPredicateOp:
     calls do not (examples/ptx_rows/gpu_check.py checks a warmed call).
     """
 
-    def __init__(self, export: Mapping[str, Any], **kw: Any) -> None:
+    def __init__(self, export: Mapping[str, Any], *, jit_opt_level: Any = "auto",
+                 **kw: Any) -> None:
+        """``jit_opt_level``: the CUDA JIT optimization level (0-4) for the
+        own kernel; "auto" uses 1 for kernels of more than
+        ``LARGE_KERNEL_OPS`` ops and the driver's default otherwise; None
+        always uses the driver's default."""
         if not HAVE_TORCH:
             raise ImportError("torch is required for RowPredicateOp")
         self.rp = RowPredicate(export, **kw)
+        if jit_opt_level == "auto":
+            jit_opt_level = 1 if len(self.rp.case["ops"]) > LARGE_KERNEL_OPS else None
+        self.jit_opt_level = jit_opt_level
         self._tables: Dict[str, Any] = {}
         self._kernels: Dict[str, Any] = {}
         self._maps: Dict[str, Any] = {}
@@ -281,7 +296,8 @@ class RowPredicateOp:
 
         key = str(device)
         if key not in self._kernels:
-            self._kernels[key] = _CudaRowKernel(self.rp.ptx, device, kernel_name=KERNEL_NAME)
+            self._kernels[key] = _CudaRowKernel(self.rp.ptx, device, kernel_name=KERNEL_NAME,
+                                                jit_opt_level=self.jit_opt_level)
         return self._kernels[key]
 
     def _tables_on(self, device):

@@ -3,7 +3,7 @@
 % Copyright (c) 2026 John William Creighton (@s243a)
 %
 % ptx_row_lower.pl - compile a classified predicate body to a Circuit IR
-% row circuit (slice 2 of docs/proposals/PTX_PREDICATE_BODIES.md).
+% row circuit (slices 2 and 3 of docs/proposals/PTX_PREDICATE_BODIES.md).
 %
 %   ?- ptx_row_lower(near/4, Program, Facts, [], Export).
 %
@@ -41,15 +41,31 @@
 %       head inputs as its inputs (prior launches; their status is
 %       composed by the host op, ptx_rows.py).
 %
-% Refused here (later slices): recursion (S4), aggregates (S5), keys
-% that are not declared ID inputs, keys of more than two arguments,
+%   S4  (slice 3) linear recursion with a declared bound,
+%       `:- ptx_bound(PI, max_depth(K))`, unrolled: the first call of PI
+%       is level 0, a recursive call made at level D is level D + 1, and
+%       levels 0..K are compiled. A recursive call at level K + 1 that
+%       runs makes the row `incomplete` (note S4, way 2; the classifier
+%       has checked that the recursion is linear and bounded).
+%
+% Keys (S1) are declared ID inputs, or values read from a table column
+% declared to hold IDs (`:- ptx_table(parent/2, [key([1]), ids([2])])`),
+% whose values are checked in 1..N when the table is built (slice 3).
+% `:- ptx_tree(root/1, parent/2)` adds the load check that those facts
+% form one tree (the addendum's valid_tree/0, ptx_fact_load.pl).
+%
+% Refused here (later slices): aggregates (S5), keys that are neither
+% declared ID inputs nor ID columns, keys of more than two arguments,
 % non-integer constants.
 %
 % Statuses, per goal, under the wire R ("this goal runs"):
-%   ok    the goal succeeded            (a 0/1 wire)
-%   fail  the goal failed logically     (0/1 wires, exclusive)
-%   bad   an unknown ID reached a key   (Pos-Wire pairs, exclusive)
-% ok + sum(fail) + sum(bad) = R. A goal reads every arithmetic input
+%   ok          the goal succeeded            (a 0/1 wire)
+%   fail        the goal failed logically     (0/1 wires, exclusive)
+%   bad         an unknown ID reached a key   (Pos-Wire pairs)
+%   incomplete  a recursion passed its bound  (inc-Wire pairs)
+% ok + sum(fail) + sum(bad) + sum(incomplete) = R. Bad and incomplete
+% travel in one list, so `\+` and the condition of an if-then-else pass
+% both through unchanged ([dot], note S3). A goal reads every arithmetic input
 % through reglu(R, X), so a goal that does not run (an untaken branch,
 % or a goal after one that failed) computes on zeros and can't raise an
 % exact-mode check ([dot], note S3). Lookups read with safe keys (the
@@ -73,6 +89,8 @@
 :- use_module(library(lists)).
 :- use_module(library(apply)).
 :- use_module(library(pairs)).
+:- use_module(library(assoc)).
+:- use_module(library(yall)).
 :- use_module(ptx_body_shape).
 :- use_module(ptx_fact_load).
 
@@ -99,8 +117,10 @@ ptx_row_lower(PI, Program, Facts, Options, Export) :-
     ),
     ptx_load_facts(Report, Program, Facts, Loaded0),
     named_obligations(Report, Program, NamedObls),
-    ptx_check_obligations(NamedObls, Loaded0.tables),
-    append(Loaded0.checked, NamedObls, Checked0),
+    findall(load_check(tree(RP, PP)), member((:- ptx_tree(RP, PP)), Program), TreeObls),
+    append(NamedObls, TreeObls, ExtraObls),
+    ptx_check_obligations(ExtraObls, Loaded0.tables),
+    append(Loaded0.checked, ExtraObls, Checked0),
     sort(Checked0, Checked),
     ptx_row_id_domain(Program, Loaded0.tables, Options, N),
     id_inputs(PI, Report.mode, Program, N, IdPos),
@@ -115,8 +135,9 @@ ptx_row_lower(PI, Program, Facts, Options, Export) :-
 %% ptx_row_id_domain(+Program, +Tables, +Options, -N)
 %  The ID domain 1..N, from an explicit source only, never guessed from
 %  the facts ([dot] on #4528): the option ids(N), the directive
-%  `:- ptx_id_domain(N).`, or the tree of a named tree_distance/3 (its
-%  node count). Sources that are given must agree. N is `none` when no
+%  `:- ptx_id_domain(N).`, or the tree of a named tree_distance/3 or of
+%  a `:- ptx_tree(Root, Parent)` directive (its node count; the tree's
+%  load check makes the nodes exactly 1..N). Sources that are given must agree. N is `none` when no
 %  source is given. N must be at most 2^24 (IDs are exact float32).
 ptx_row_id_domain(Program, Tables, Options, N) :-
     findall(option-V, member(ids(V), Options), S1),
@@ -126,7 +147,13 @@ ptx_row_id_domain(Program, Tables, Options, N) :-
     ->  length(Rs, NR), length(Ps, NP), V3 is NR + NP, S3 = [tree-V3]
     ;   S3 = []
     ),
-    append([S1, S2, S3], Srcs),
+    findall(tree-V4,
+            ( member((:- ptx_tree(RP, PP)), Program),
+              ( memberchk(RP-Rs4, Tables) -> true ; Rs4 = [] ),
+              ( memberchk(PP-Ps4, Tables) -> true ; Ps4 = [] ),
+              length(Rs4, NR4), length(Ps4, NP4), V4 is NR4 + NP4 ),
+            S4),
+    append([S1, S2, S3, S4], Srcs),
     pairs_values(Srcs, Vs0),
     sort(Vs0, Vs),
     (   Vs == [] -> N = none
@@ -184,7 +211,13 @@ term_text(T, S) :- format(string(S), "~q", [T]).
 %   tabkey  (PI-Key)-tab(Present, Cols) cache
 %   priors  prior launches (in order)
 
-init_state(st{n:0, ops:[], wires:[], tables:[], tabkey:[], priors:[]}).
+%   cse     assoc Kind-Op -> wire: an op already emitted with the same
+%           inputs is reused (all ops are pure; tables are read-only).
+%           Unrolled recursions repeat many masks, tests and validity
+%           checks, so this keeps the kernel smaller (slice 3).
+
+init_state(st{n:0, ops:[], wires:[], tables:[], tabkey:[], priors:[], cse:C}) :-
+    empty_assoc(C).
 
 fresh(Prefix, Lo, Hi, W, St0, St) :-
     N is St0.n + 1,
@@ -202,6 +235,21 @@ value_wire(W, St0, St) :-
 
 bool_wire(W, St0, St) :- fresh(b, 0, 1, W, St0, St).
 
+% op_wire(+Kind, +Op, -Out): the wire of Op (a dict without `out`), a
+% fresh bool or value wire, or the wire of the same op emitted before.
+% The cache key is ground: an anonymous dict's tag is a fresh variable,
+% so two separately built `_{...}` ops are never == ([dot] on #4531).
+op_wire(Kind, Op, Out, St0, St) :-
+    canon(Op, COp),
+    Key = Kind-COp,
+    (   get_assoc(Key, St0.cse, Out0)
+    ->  Out = Out0, St = St0
+    ;   (   Kind == bool -> bool_wire(Out, St0, S1) ; value_wire(Out, St0, S1) ),
+        emit(Op.put(out, Out), S1, S2),
+        put_assoc(Key, S2.cse, Out, C),
+        St = S2.put(cse, C)
+    ).
+
 % Wire references are atoms (wire names) or integers (literals).
 
 % b_and(+A, +B, -Out)
@@ -211,8 +259,18 @@ b_and(A, B, Out, St0, St) :-
     ;   A == 1 -> Out = B, St = St0
     ;   B == 1 -> Out = A, St = St0
     ;   A == B -> Out = A, St = St0
-    ;   bool_wire(Out, St0, St1),
-        emit(_{op:boolean, out:Out, expr:_{op:and, args:[A, B]}}, St1, St)
+    ;   op_wire(bool, _{op:boolean, expr:_{op:and, args:[A, B]}}, Out, St0, St)
+    ).
+
+% canon(+Term, -Ground): dicts as d(SortedPairs), recursively.
+canon(T, C) :-
+    (   is_dict(T)
+    ->  dict_pairs(T, _, Ps),
+        findall(K-V, ( member(K-V0, Ps), canon(V0, V) ), CPs),
+        C = d(CPs)
+    ;   is_list(T)
+    ->  maplist(canon, T, C)
+    ;   C = T
     ).
 
 b_and_list([], 1, St, St).
@@ -223,16 +281,14 @@ b_and_list([A|As], Out, St0, St) :-
 b_not(A, Out, St0, St) :-
     (   A == 0 -> Out = 1, St = St0
     ;   A == 1 -> Out = 0, St = St0
-    ;   bool_wire(Out, St0, St1),
-        emit(_{op:boolean, out:Out, expr:_{op:not, args:[A]}}, St1, St)
+    ;   op_wire(bool, _{op:boolean, expr:_{op:not, args:[A]}}, Out, St0, St)
     ).
 
 % b_cmp(+Op, +A, +B, -Out): Op in eq, neq, lt, le, gt, ge.
 b_cmp(Op, A, B, Out, St0, St) :-
     (   integer(A), integer(B)
     ->  ( cmp_holds(Op, A, B) -> Out = 1 ; Out = 0 ), St = St0
-    ;   bool_wire(Out, St0, St1),
-        emit(_{op:boolean, out:Out, expr:_{op:Op, args:[A, B]}}, St1, St)
+    ;   op_wire(bool, _{op:boolean, expr:_{op:Op, args:[A, B]}}, Out, St0, St)
     ).
 
 cmp_holds(eq, A, B) :- A =:= B.
@@ -251,9 +307,8 @@ sum(Terms0, Bias0, Out, Kind, St0, St) :-
     ->  Out = Bias, St = St0
     ;   Terms = [W-1], Bias =:= 0
     ->  Out = W, St = St0
-    ;   (   Kind == bool -> bool_wire(Out, St0, St1) ; value_wire(Out, St0, St1) ),
-        findall(_{w:C, x:W}, member(W-C, Terms), Ts),
-        emit(_{op:affine, out:Out, bias:Bias, terms:Ts}, St1, St)
+    ;   findall(_{w:C, x:W}, member(W-C, Terms), Ts),
+        op_wire(Kind, _{op:affine, bias:Bias, terms:Ts}, Out, St0, St)
     ).
 
 fold_term(_-C, Ts-B, Ts-B) :- C =:= 0, !.
@@ -271,8 +326,7 @@ mask(R, X, Out, St0, St) :-
     ;   R == 0 -> Out = 0, St = St0
     ;   X == 0 -> Out = 0, St = St0
     ;   X == 1 -> Out = R, St = St0
-    ;   value_wire(Out, St0, St1),
-        emit(_{op:reglu, out:Out, gate:R, val:X}, St1, St)
+    ;   op_wire(value, _{op:reglu, gate:R, val:X}, Out, St0, St)
     ).
 
 % product of two values: reglu(X, Y) - reglu(-X, Y) (note S2).
@@ -283,11 +337,9 @@ product(X, Y, Out, St0, St) :-
     ->  sum([Y-X], 0, Out, value, St0, St)
     ;   integer(Y)
     ->  sum([X-Y], 0, Out, value, St0, St)
-    ;   value_wire(P1, St0, S1),
-        emit(_{op:reglu, out:P1, gate:X, val:Y}, S1, S2),
+    ;   op_wire(value, _{op:reglu, gate:X, val:Y}, P1, St0, S2),
         sum([X-(-1)], 0, NX, value, S2, S3),
-        value_wire(P2, S3, S4),
-        emit(_{op:reglu, out:P2, gate:NX, val:Y}, S4, S5),
+        op_wire(value, _{op:reglu, gate:NX, val:Y}, P2, S3, S5),
         sum([P1-1, P2-(-1)], 0, Out, value, S5, St)
     ).
 
@@ -351,9 +403,9 @@ compile_top(PI, ModeHead, Ctx, Export) :-
             findall(W, ( member(P, PInfos), member(W, P.out_wires) ), PW0),
             append(PW0, [prior_ok], PriorWires)
         ),
-        goal(Rest, R0, Ctx, [PI], Env1, Env2, Ok, Fs, Bs, St4, St5)
+        goal(Rest, R0, Ctx, [PI-0], Env1, Env2, Ok, Fs, Bs, St4, St5)
     ;   PInfos = [], PriorWires = [],
-        call_clauses(Goal, Cls, 1, Ctx, [PI], Env0, Env2, Ok, Fs, Bs, St3, St5)
+        call_clauses(Goal, Cls, 1, Ctx, [PI-0], Env0, Env2, Ok, Fs, Bs, St3, St5)
     ),
     % fail, bad, outputs
     findall(_{w:1, x:W}, ( member(W, Fs), atom(W) ), FTerms),
@@ -361,10 +413,14 @@ compile_top(PI, ModeHead, Ctx, Export) :-
     sum_list(FConst, FBias),
     emit(_{op:affine, out:fail, bias:FBias, terms:FTerms}, St5, St6),
     declare(bad, 0, Arity, St6, St7),
-    findall(_{w:P, x:W}, ( member(P-W, Bs), atom(W) ), BTerms),
-    findall(P, ( member(P-W, Bs), W == 1 ), BConst),
+    findall(_{w:P, x:W}, ( member(P-W, Bs), integer(P), atom(W) ), BTerms),
+    findall(P, ( member(P-W, Bs), integer(P), W == 1 ), BConst),
     sum_list(BConst, BBias),
-    emit(_{op:affine, out:bad, bias:BBias, terms:BTerms}, St7, St8),
+    emit(_{op:affine, out:bad, bias:BBias, terms:BTerms}, St7, St7a),
+    findall(_{w:1, x:W}, ( member(inc-W, Bs), atom(W) ), ITerms),
+    findall(1, ( member(inc-W, Bs), W == 1 ), IConst),
+    sum_list(IConst, IBias),
+    emit(_{op:affine, out:incomplete, bias:IBias, terms:ITerms}, St7a, St8),
     foldl(top_output(Args, Env2, Ok), OutPos, []-St8, OutWires0-St9),
     reverse(OutWires0, OutWires),
     append(OutWires, [bad], KOut),
@@ -518,12 +574,15 @@ bind_outs_single([V|Vs], E1, Env0, Env) :-
     bind_outs_single(Vs, E1, Env1, Env).
 
 bind_out_chain(Results, V, Env0-St0, Env-St) :-
-    findall(O-W, ( member(res(O, E), Results), O \== 0,
-                   ( env_get(E, V, W, _) -> true ; refuse(output_not_bound(V)) ) ),
-            OWs),
+    findall(O-W-P, ( member(res(O, E), Results), O \== 0,
+                     ( env_get(E, V, W, P) -> true ; refuse(output_not_bound(V)) ) ),
+            OWPs),
+    findall(O-W, member(O-W-_, OWPs), OWs),
+    findall(P, member(_-_-P, OWPs), Ps),
+    (   Ps = [P0|Ps1] -> foldl(pos_merge, Ps1, P0, Pos) ; Pos = none ),
     foldl(masked_term, OWs, []-St0, Ts-St1),
     sum(Ts, 0, Out, value, St1, St),
-    env_put(Env0, V, Out, none, Env).
+    env_put(Env0, V, Out, Pos, Env).
 
 masked_term(O-W, Ts-St0, [M-1|Ts]-St) :- mask(O, W, M, St0, St).
 
@@ -628,12 +687,33 @@ goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     ->  refuse(prior_launch_not_leading(N/A))
     ;   memberchk(N/A-Rows, Ctx.tables)
     ->  lookup(G, N/A, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St)
-    ;   memberchk(N/A, Stack)
-    ->  refuse(not_in_this_slice(recursion(N/A)))
+    ;   memberchk(N/A-Level, Stack)          % the innermost frame of N/A
+    ->  rec_bound(N/A, Ctx, K),
+        Level1 is Level + 1,
+        (   Level1 =< K
+        ->  pred_clauses(Ctx, N/A, Cls),
+            call_clauses(G, Cls, R, Ctx, [N/A-Level1|Stack], Env0, Env, Ok, Fs, Bs, St0, St)
+        ;   past_bound(G, R, Env0, Env, Ok, Fs, Bs), St = St0
+        )
     ;   pred_clauses(Ctx, N/A, Cls), Cls \== []
-    ->  call_clauses(G, Cls, R, Ctx, [N/A|Stack], Env0, Env, Ok, Fs, Bs, St0, St)
+    ->  call_clauses(G, Cls, R, Ctx, [N/A-0|Stack], Env0, Env, Ok, Fs, Bs, St0, St)
     ;   refuse(no_primitive(N/A))
     ).
+
+% The declared bound of a recursion (the classifier refuses one without).
+rec_bound(PI, Ctx, K) :-
+    (   member((:- ptx_bound(PI, max_depth(K))), Ctx.program)
+    ->  must_be(nonneg, K)
+    ;   refuse(unbounded(PI))
+    ).
+
+% A recursive call past the bound: when it runs, the row is incomplete
+% (note S4, way 2). It never succeeds, so its outputs are never read
+% live; they are bound to 0 for the goals after it, which run on zeros.
+past_bound(G, R, Env0, Env, 0, [], [inc-R]) :-
+    G =.. [_|Args],
+    out_vars(Args, Env0, Outs),
+    foldl([V, E0, E]>>env_put(E0, V, 0, none, E), Outs, Env0, Env).
 
 arith_compare(G, Op, X, Y) :-
     compound(G), G =.. [F, X, Y],
@@ -650,8 +730,10 @@ arith_rel(=\=, neq).
 test(Op, A, B, R, Ok, [F], St0, St) :-
     b_cmp(Op, A, B, C, St0, S1),
     b_and(R, C, Ok, S1, S2),
-    b_not(C, NC, S2, S3),
-    b_and(R, NC, F, S3, St).
+    b_minus(R, Ok, F, S2, St).
+
+% b_minus(+R, +Ok, -F): R and not Ok, for Ok a wire that implies R.
+b_minus(R, Ok, F, St0, St) :- sum([R-1, Ok-(-1)], 0, F, bool, St0, St).
 
 both_wires(Env, X, Y, WX, WY) :-
     (   term_wire(Env, X, WX), term_wire(Env, Y, WY) -> true
@@ -717,8 +799,16 @@ merge_var(TOk-EnvT, EOk-EnvE, V, Env0-St0, Env-St) :-
         mask(EOk, WE, ME, S1, S2),
         sum([MT-1, ME-1], 0, W, value, S2, St)
     ),
-    ( PT == PE -> P = PT ; P = none ),
+    pos_merge(PT, PE, P),
     env_put(Env0, V, W, P, Env).
+
+% pos_merge(+P1, +P2, -P): the ID status of a value that is one of two.
+% An integer position means "a head input that may be an unknown ID";
+% `valid` means "always an ID in 1..N when live"; none means neither.
+pos_merge(P, P, P) :- !.
+pos_merge(valid, P, P) :- integer(P), !.
+pos_merge(P, valid, P) :- integer(P), !.
+pos_merge(_, _, none).
 
 % ---------------------------------------------------------------------------
 % Arithmetic (S2). Every variable read goes through mask(R, _).
@@ -788,15 +878,13 @@ lookup(G, PI, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St) :-
     % bad: the first key that is not a valid ID, in key order
     bad_terms(KValid, KPos, R, 1, Bs, S0, S1),
     b_and_list([R|KValid], Live, S1, S2),
-    foldl(safe_key(Live), KWs, SKs, S2, S3),
-    key_index(SKs, N, Idx, S3, S4),
-    table_for(PI, Key, Cols, Rows, N, tab(Present, ColTabs), S4, S5),
+    key_index(KWs, Live, N, Idx, S2, S4),
+    table_for(PI, Key, Cols, Rows, N, Ctx.program, tab(Present, ColTabs), S4, S5),
     read_table(Present, Idx, Pres, S5, S6),
-    foldl(col_read(Args, Env0, Idx, ColTabs), Cols, Env0-[]-S6, Env-Eqs-S7),
+    id_columns(PI, Ctx, IdCols),
+    foldl(col_read(Args, Env0, Idx, ColTabs, IdCols), Cols, Env0-[]-S6, Env-Eqs-S7),
     b_and_list([Live, Pres|Eqs], Ok, S7, S8),
-    b_and_list([Pres|Eqs], Hit, S8, S9),
-    b_not(Hit, Miss, S9, S10),
-    b_and(Live, Miss, F, S10, St),
+    b_minus(Live, Ok, F, S8, St),
     Fs = [F].
 
 key_arg(Args, Env, N, PI, P, W, Valid, Pos) :-
@@ -807,6 +895,8 @@ key_arg(Args, Env, N, PI, P, W, Valid, Pos) :-
         )
     ;   env_get(Env, A, W, Pos), integer(Pos)
     ->  Valid = valid(W, N)          % made into a wire below
+    ;   env_get(Env, A, W, valid)
+    ->  Valid = 1, Pos = none        % read from an ID column: in 1..N when live
     ;   refuse(key_not_a_declared_id_input(PI, P))
     ).
 
@@ -824,33 +914,56 @@ bad_terms([V|Vs], [P|Ps], R, Prev, Bs, S1, St) :-
 % valid_wire turns valid(W, N) into a 0/1 wire.
 valid_wire(1, 1, St, St) :- !.
 valid_wire(valid(W, N), V, St0, St) :-
-    bool_wire(V, St0, St1),
-    emit(_{op:boolean, out:V,
-           expr:_{op:and, args:[_{op:ge, args:[W, 1]}, _{op:le, args:[W, N]}]}},
-         St1, St).
+    op_wire(bool, _{op:boolean,
+                    expr:_{op:and, args:[_{op:ge, args:[W, 1]}, _{op:le, args:[W, N]}]}},
+            V, St0, St).
 
-safe_key(Live, W, SK, St0, St) :-
-    (   integer(W) -> SK = W, St = St0
-    ;   mask(Live, W, MW, St0, S1),
-        sum([MW-1, Live-(-1)], 1, SK, value, S1, St)
+% key_index(+Keys, +Live, +N, -Idx): the flat row of the keys when the
+% lookup is live, else row 0 (every key read as 1), so no read leaves its
+% table. A safe key is mask(Live, K) + 1 - Live; the index (k - 1) or
+% (k1 - 1) * N + (k2 - 1) of the safe keys is one affine.
+key_index(Ks, Live, N, Idx, St0, St) :-
+    foldl(key_part(Live), Ks, Parts, St0, S1),
+    (   Parts = [P1]
+    ->  index_terms([P1-1], Live, Ts, B)
+    ;   Parts = [P1, P2],
+        index_terms([P1-N, P2-1], Live, Ts, B)
+    ),
+    sum(Ts, B, Idx, value, S1, St).
+
+% key_part: a key as k(Const) or m(MaskedWire) (a safe key minus 1 is
+% Const - 1, or MaskedWire - Live).
+key_part(_, K, k(K), St, St) :- integer(K), !.
+key_part(Live, K, m(MW), St0, St) :- mask(Live, K, MW, St0, St).
+
+index_terms([], _, [], 0).
+index_terms([P-C|Ps], Live, Ts, B) :-
+    index_terms(Ps, Live, Ts0, B0),
+    (   P = k(K)
+    ->  Ts = Ts0, B is B0 + (K - 1) * C
+    ;   P = m(MW),
+        NC is -C,
+        Ts = [MW-C, Live-NC|Ts0], B = B0
     ).
-
-key_index([K], _, Idx, St0, St) :- sum([K-1], -1, Idx, value, St0, St).
-key_index([K1, K2], N, Idx, St0, St) :-
-    B is -N - 1,
-    sum([K1-N, K2-1], B, Idx, value, St0, St).
 
 read_table(none, _, 1, St, St) :- !.
 read_table(T, Idx, Out, St0, St) :-
-    value_wire(Out, St0, S1),
-    emit(_{op:index_read, out:Out, table:T, index:Idx}, S1, St).
+    op_wire(value, _{op:index_read, table:T, index:Idx}, Out, St0, St).
 
-col_read(Args, Env0, Idx, ColTabs, C, Env-Eqs-St0, Env1-Eqs1-St) :-
+% The columns of a table declared to hold IDs (`ids(Ps)` in ptx_table/2).
+id_columns(PI, Ctx, Cols) :-
+    (   member((:- ptx_table(PI, Opts)), Ctx.program), memberchk(ids(Cols), Opts)
+    ->  true
+    ;   Cols = []
+    ).
+
+col_read(Args, Env0, Idx, ColTabs, IdCols, C, Env-Eqs-St0, Env1-Eqs1-St) :-
     memberchk(C-T, ColTabs),
     read_table(T, Idx, Val, St0, St1),
     nth1(C, Args, A),
     (   var(A), \+ env_bound(Env0, A), \+ env_bound(Env, A)
-    ->  env_put(Env, A, Val, none, Env1), Eqs1 = Eqs, St = St1
+    ->  ( memberchk(C, IdCols) -> Pos = valid ; Pos = none ),
+        env_put(Env, A, Val, Pos, Env1), Eqs1 = Eqs, St = St1
     ;   var(A), env_bound(Env, A), \+ env_bound(Env0, A)
     ->  % the same new variable twice: the two columns must agree
         env_get(Env, A, W0, _),
@@ -861,12 +974,13 @@ col_read(Args, Env0, Idx, ColTabs, C, Env-Eqs-St0, Env1-Eqs1-St) :-
 
 % Dense tables for (PI, Key): present[idx] and one column per other
 % argument, idx = (k1 - 1) or (k1 - 1) * N + (k2 - 1).
-table_for(PI, Key, Cols, Rows, N, Tab, St0, St) :-
+table_for(PI, Key, Cols, Rows, N, Program, Tab, St0, St) :-
     (   memberchk((PI-Key)-Tab, St0.tabkey)
     ->  St = St0
     ;   length(Key, KL),
         Size is N ** KL,
         build_table(Rows, Key, Cols, N, Size, PI, PVals, ColVals),
+        check_id_columns(Program, PI, Rows, N),
         PI = Name/Ar,
         atomic_list_concat(Key, '_', KT),
         format(atom(Base), 't_~w_~w_k~w', [Name, Ar, KT]),
@@ -908,6 +1022,18 @@ build_table(Rows, Key, Cols, N, Size, PI, PVals, ColVals) :-
 
 arg_of(As, P, V) :- nth1(P, As, V).
 
+% A column declared to hold IDs must hold IDs in 1..N: its values become
+% keys of later lookups with no run-time check (slice 3).
+check_id_columns(Program, PI, Rows, N) :-
+    (   member((:- ptx_table(PI, Opts)), Program), memberchk(ids(Cs), Opts)
+    ->  forall(( member(Row, Rows), member(C, Cs) ),
+               (   arg(C, Row, V), integer(V), V >= 1, V =< N
+               ->  true
+               ;   refuse(id_column_outside_ids(PI, Row, N))
+               ))
+    ;   true
+    ).
+
 flat_index([K], _, I) :- I is K - 1.
 flat_index([K1, K2], N, I) :- I is (K1 - 1) * N + (K2 - 1).
 
@@ -944,7 +1070,17 @@ build_case(PI, St, Case) :-
              state0:_{tables:T0, wires:W0, status:ok},
              ops:Ops}.
 
-dedup_wires([], []).
-dedup_wires([w(N, L, H)|T], [w(N, L, H)|R]) :-
-    exclude([w(N2, _, _)]>>(N2 == N), T, T1),
-    dedup_wires(T1, R).
+% Keep the first declaration of each wire, in order (linear in the
+% number of wires; unrolled recursions declare many).
+dedup_wires(Ws, Out) :-
+    empty_assoc(Seen),
+    dedup_wires_(Ws, Seen, Out).
+
+dedup_wires_([], _, []).
+dedup_wires_([w(N, L, H)|T], Seen, Out) :-
+    (   get_assoc(N, Seen, _)
+    ->  dedup_wires_(T, Seen, Out)
+    ;   put_assoc(N, Seen, true, Seen1),
+        Out = [w(N, L, H)|R],
+        dedup_wires_(T, Seen1, R)
+    ).

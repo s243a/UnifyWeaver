@@ -22,7 +22,10 @@
 %                                       value of a call's bound arguments.
 %                                       Each is a load check in the report's
 %                                       obligations, and facts in Program
-%                                       are checked against it now
+%                                       are checked against it now;
+%                                       ids(Ps): those columns hold IDs
+%                                       (checked in 1..N by the row
+%                                       lowering, slice 3)
 %   :- ptx_bound(anc/2, max_depth(64)). bound on a recursion's depth
 %   :- ptx_named(tree_distance/3).      has a named method (its own kernel)
 %   :- ptx_disjoint(root/1, parent/2).  no key has facts in both tables,
@@ -202,6 +205,12 @@ table_option(key(Ps), A) :- !,
         sort(Ps, S), length(S, L), length(Ps, L)
     ->  true
     ;   domain_error(key_positions_within(1, A), key(Ps))
+    ).
+table_option(ids(Ps), A) :- !,
+    (   is_list(Ps),
+        forall(member(P, Ps), ( integer(P), P >= 1, P =< A ))
+    ->  true
+    ;   domain_error(id_positions_within(1, A), ids(Ps))
     ).
 table_option(max_answers(N), _) :- !,
     (   integer(N), N >= 1 -> true ; domain_error(positive_integer, max_answers(N)) ).
