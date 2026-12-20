@@ -2,7 +2,8 @@
 
 Status: Stage 1 done (`test_sum/3`); stage 2 is planned in
 [proposals/RATTLE_STAGE2_PLAN.md](proposals/RATTLE_STAGE2_PLAN.md), and its groundwork
-(S2.0: pattern dispatch, driver `main`, `vec!` forms) is in. Pinned against
+(S2.0: pattern dispatch, driver `main`, `vec!` forms) is in, as is S2.1's `.rs` form
+(the `Acc + 1`, `Acc - H` and `Acc * H` steps, and the driver's running-value check). Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
 
@@ -60,8 +61,8 @@ mutual), each with `target(rattle)`. The first pattern whose detector recognises
 predicate and whose Rattle hook accepts its clauses gives the code
 (`rattle_compile_pattern/4` also returns the pattern). A detector recognising the
 pattern is not enough: only the tail recursion hook exists, and it accepts only
-`test_sum/3`'s shape, so `factorial/2` (linear), `test_fib/2` (tree), `is_even/1`
-(mutual), `count_items/3` (tail, `Acc + 1`) and `list_length/2` (linear) are each
+`test_sum/3`'s shape (and, since S2.1, the steps below), so `factorial/2` (linear),
+`test_fib/2` (tree), `is_even/1` (mutual) and `list_length/2` (linear) are each
 recognised and refused with `domain_error(rattle_supported_predicate, _)`. Linear
 recursion treated as tail, fold and general recursion are not asked (deferred in the
 plan). `test_sum/3` goes through the tail recursion hook as before, and its output is
@@ -87,8 +88,8 @@ limit is not checked) or `i64_list` (comma-separated, the empty string is `[]`).
 rustc refuses the attribute and the Rust dialect doesn't confine printing (Rattle's
 own dialect tests print from a plain `fn main`). `test_sum/3`'s dialect form uses it
 with `input(args)` (golden file `tests/fixtures/rattle/test_sum_args.rs`); the default
-`input(fixed)` keeps the fixed-input `main`. The list driver checks only that each
-part is an `i64`; a sum that overflows still panics, as before.
+`input(fixed)` keeps the fixed-input `main`. The list driver checks that each part
+is an `i64`; S2.1 adds the running-value check below.
 
 `vec!`: `rattle_vec(Spec, Text)` writes `vec![]`, `vec![1, 2, 3]` and `vec![0; n]`
 (`list(Items)`, `repeat(Value, Count)`; `Count` is a natural number or a variable name).
@@ -141,3 +142,39 @@ Open questions for the real compiler:
   `ensures`. The lint's direct-print check enforces this.
 
 `tests/rattle_build/` is a Bazel skeleton for when a compiler exists; not wired into CI.
+
+## Stage 2, S2.1: more accumulator steps (`.rs` form)
+
+The tail recursion hook accepts four steps, each only in its exact shape (base clause
+`p([], A, A)`, one recursive clause `p([H|T], Acc, S) :- Acc1 is Step, p(T, Acc1, S)`):
+
+| Step | Shape | Loop body | Forms |
+|---|---|---|---|
+| `add` | `Acc + H` or `H + Acc` | `acc += item` | `.rt` and `.rs` |
+| `add_one` | `Acc + 1` (`count_items/3`; `H` unused) | `acc += 1` | `.rs` |
+| `sub` | `Acc - H` | `acc -= item` | `.rs` |
+| `mul` | `Acc * H` | `acc *= item` | `.rs` |
+
+`H - Acc`, `H * Acc`, `Acc + 2`, `Acc - 1`, `Acc * Acc`, `Acc + 1.0` and `H * H` are
+refused. SWI stores `A1 is 1 + Acc` as `A1 is Acc + 1`, so that clause is accepted as
+`add_one`; the target can't tell the two apart. The `.rt` form of the three new steps
+(a `foldl` contract with the matching operator, and a `requires` generalising
+`PrefixSumsFit` to the step) waits until the counter-example search can test it, so
+in the plain form they are refused as unsupported, and `rattle_specs/2` refuses them.
+
+Running-value check (dot's review of #4534): the list driver for a fold,
+`rattle_driver_main(Form, i64_list_totals(Step, Seed), Call, Main)`, checks before
+`Call` that every running value from the seed, the seed included, fits in an `i64`,
+with `checked_add`, `checked_sub` or `checked_mul`, and exits with status 2 if one
+doesn't. A seed of `i64::MAX` with `[-1, 1]` is accepted; with `[1, -1]` it is refused,
+though the final sum fits. The check doesn't rely on overflow checks, so it holds in
+an optimized build too, where `acc += item` would wrap. `input(args)` uses it for every
+step, `test_sum/3` included (its golden file `test_sum_args.rs` gained the check). The
+fixed-input `main` makes the same check when it is generated, and refuses with
+`domain_error(rattle_i64_running_values, Seed-Items)`; a seed outside `i64` is refused
+with `domain_error(rattle_seed, Seed)`.
+
+Checks: the new forms pass the lint and allowlist and parse (maraca-pl); rustc builds
+each step's fixed `main` and driver, and they match SWI on three lists each; the
+driver accepts and refuses the boundary cases above for all four steps, built with
+`-C overflow-checks=on` and with `-O -C overflow-checks=off`.

@@ -554,7 +554,8 @@ test_dispatch_later_pattern :-
     ->  pass(T) ;   fail_test(T, 'probe hook not reached') ).
 
 % Each of these is recognised by a detector (so the test isn't vacuous) and
-% refused, because no Rattle hook accepts its clauses yet.
+% refused, because no Rattle hook accepts its clauses yet. count_items/3 left
+% this list in S2.1, which compiles its .rs form (test_steps_dialect).
 recognised(tail_recursion, PI) :- tail_recursion:can_compile_tail_recursion(PI).
 recognised(linear_recursion, PI) :- linear_recursion:can_compile_linear_recursion(PI).
 recognised(tree_recursion, PI) :- tree_recursion:can_compile_tree_recursion(PI).
@@ -564,8 +565,7 @@ recognised(mutual_recursion, PI) :-
 
 test_dispatch_refuses :-
     forall(member(PI-Pattern, [factorial/2-linear_recursion, test_fib/2-tree_recursion,
-                               is_even/1-mutual_recursion, count_items/3-tail_recursion,
-                               list_length/2-linear_recursion]),
+                               is_even/1-mutual_recursion, list_length/2-linear_recursion]),
         (   format(atom(T), 'Rattle: ~w is recognised as ~w and refused', [PI, Pattern]),
             (   with_output_to(string(_), recognised(Pattern, PI)),
                 catch(( rattle_target:compile_predicate(PI, [rattle_form(dialect)], _), R = emitted ),
@@ -855,6 +855,199 @@ test_vec_rustc :-
     ;   format('[SKIP] ~w: rustc not found~n', [T])
     ).
 
+% Stage 2, S2.1: the Acc + 1, Acc - H and Acc * H accumulator steps, .rs form
+% only, and dot's running-value check in the list driver.
+:- dynamic sub_fold/3, mul_fold/3, rattle_shape_probe/3.
+sub_fold([], Acc, Acc).
+sub_fold([H|T], Acc, S) :- Acc1 is Acc - H, sub_fold(T, Acc1, S).
+mul_fold([], Acc, Acc).
+mul_fold([H|T], Acc, S) :- Acc1 is Acc * H, mul_fold(T, Acc1, S).
+
+% step_pred(Step, Pred, Loop): a predicate of each new step, and the loop it gets.
+step_pred(add_one, count_items, "    for _ in items {\n        acc += 1;\n    }\n").
+step_pred(sub, sub_fold, "    for &item in items {\n        acc -= item;\n    }\n").
+step_pred(mul, mul_fold, "    for &item in items {\n        acc *= item;\n    }\n").
+
+step_code(Pred, Opts, Code) :-
+    rattle_target:compile_predicate(Pred/3, [rattle_form(dialect)|Opts], Code).
+
+test_steps_dialect :-
+    forall(step_pred(Step, Pred, Loop),
+        (   format(atom(T), 'Rattle: ~w/3 (~w step) gets its .rs form, fixed and args, lint clean', [Pred, Step]),
+            format(string(Sig), "fn ~w(items: &[i64], seed: i64) -> i64 {\n    let mut acc: i64 = seed;\n", [Pred]),
+            format(string(Fixed), "println!(\"{}\", ~w(&items, 7));", [Pred]),
+            format(string(Driven), "println!(\"{}\", ~w(&driver_input, 7));", [Pred]),
+            (   rattle_compile_pattern(Pred/3, [rattle_form(dialect)], tail_recursion, _),
+                step_code(Pred, [seed(7), items([3, -2, 5])], F),
+                step_code(Pred, [input(args), seed(7)], A),
+                sub_string(F, _, _, _, Sig), sub_string(F, _, _, _, Loop), sub_string(F, _, _, _, Fixed),
+                sub_string(A, _, _, _, Sig), sub_string(A, _, _, _, Loop), sub_string(A, _, _, _, Driven),
+                sub_string(A, _, _, _, "let mut driver_total: i64 = 7;"),
+                \+ sub_string(F, _, _, _, "requires"), \+ sub_string(F, _, _, _, "test_sum"),
+                lint_rattle_source(F, [form(dialect)], []), allowlist_problems(F, []),
+                lint_rattle_source(A, [form(dialect)], []), allowlist_problems(A, [])
+            ->  pass(T) ;   fail_test(T, 'bad .rs form') )
+        )).
+
+test_steps_plain_refused :-
+    forall(step_pred(Step, Pred, _),
+        (   format(atom(T), 'Rattle: ~w/3 (~w step) has no .rt form or specs yet', [Pred, Step]),
+            (   catch(( rattle_target:compile_predicate(Pred/3, [], _), R1 = emitted ),
+                      error(domain_error(rattle_supported_predicate, Pred/3), _), R1 = refused),
+                R1 == refused,
+                catch(( rattle_specs(Pred/3, _), R2 = emitted ),
+                      error(domain_error(rattle_supported_predicate, Pred/3), _), R2 = refused),
+                R2 == refused
+            ->  pass(T) ;   fail_test(T, 'plain form or specs emitted') )
+        )).
+
+% Assert Clauses as rattle_shape_probe/3, try its .rs form, then remove them.
+probe_shape(Clauses, Result) :-
+    retractall(rattle_shape_probe(_, _, _)),
+    forall(member(C, Clauses), assertz(C)),
+    call_cleanup(
+        catch(( rattle_target:compile_predicate(rattle_shape_probe/3, [rattle_form(dialect)], _), Result = emitted ),
+              error(domain_error(rattle_supported_predicate, rattle_shape_probe/3), _), Result = refused),
+        retractall(rattle_shape_probe(_, _, _))).
+
+probe_rec(StepGoal-Acc-H-Acc1, Clauses) :-
+    Clauses = [ (rattle_shape_probe([], A, A) :- true),
+                (rattle_shape_probe([H|T], Acc, S) :- StepGoal, rattle_shape_probe(T, Acc1, S)) ].
+
+% Each step only in its exact shape. The accepted shapes are tried the same way,
+% so a refusal below isn't the probe failing for another reason. SWI stores
+% `A1 is 1 + Acc` as `A1 is Acc + 1` (clause/2 reads it back so), so 1 + Acc is
+% the same clause and is accepted; the target cannot tell the two apart.
+test_step_shapes :-
+    T = 'Rattle: Acc + 1, Acc - H and Acc * H accepted only in their exact shape',
+    findall(Label-R,
+        (   member(Label-Spec, [
+                'Acc + 1'-((A1 is Acc + 1)-Acc-_-A1),
+                'Acc - H'-((B1 is Bcc - Bh)-Bcc-Bh-B1),
+                'Acc * H'-((C1 is Ccc * Ch)-Ccc-Ch-C1),
+                'H - Acc'-((D1 is Dh - Dcc)-Dcc-Dh-D1),
+                'H * Acc'-((E1 is Eh * Ecc)-Ecc-Eh-E1),
+                '1 + Acc'-((F1 is 1 + Fcc)-Fcc-_-F1),
+                'Acc + 2'-((G1 is Gcc + 2)-Gcc-_-G1),
+                'Acc - 1'-((I1 is Icc - 1)-Icc-_-I1),
+                'Acc * Acc'-((J1 is Jcc * Jcc)-Jcc-_-J1),
+                'Acc + 1.0'-((K1 is Kcc + 1.0)-Kcc-_-K1),
+                'H * H'-((L1 is Lh * Lh)-_-Lh-L1)]),
+            probe_rec(Spec, Clauses),
+            probe_shape(Clauses, R)
+        ),
+        Rs),
+    Want = ['Acc + 1'-emitted, 'Acc - H'-emitted, 'Acc * H'-emitted,
+            'H - Acc'-refused, 'H * Acc'-refused, '1 + Acc'-emitted, 'Acc + 2'-refused,
+            'Acc - 1'-refused, 'Acc * Acc'-refused, 'Acc + 1.0'-refused, 'H * H'-refused],
+    (   Rs == Want ->  pass(T) ;   fail_test(T, Rs) ),
+    T2 = 'Rattle: Acc - H with a base case that drops the accumulator refused',
+    probe_shape([ (rattle_shape_probe([], _, 0) :- true),
+                  (rattle_shape_probe([H|Tl], Acc0, S) :- Acc1 is Acc0 - H, rattle_shape_probe(Tl, Acc1, S)) ], R2),
+    (   R2 == refused -> pass(T2) ;   fail_test(T2, R2) ).
+
+test_maraca_steps :-
+    maraca_check('Rattle: .rs forms of the new steps parse (maraca-pl)',
+        forall(step_pred(_, Pred, _),
+            ( step_code(Pred, [seed(7), items([3, -2, 5])], F), parses(F),
+              step_code(Pred, [input(args), seed(7)], A), parses(A) ))).
+
+% Fixed-input builds against SWI, per step.
+step_case(7, [], 'empty list with seed').
+step_case(7, [3, -2, 5], 'mixed list with seed').
+step_case(-3, [-4, 6, -1], 'negative seed').
+
+test_steps_swi :-
+    T = 'Rattle: new steps build with rustc and match SWI (fixed main and driver)',
+    (   process_which(rustc)
+    ->  forall(step_pred(_, Pred, _),
+            (   forall(step_case(Seed, Items, Label),
+                    (   step_code(Pred, [seed(Seed), items(Items)], Code),
+                        G =.. [Pred, Items, Seed, Expected], call(G),
+                        with_built(Code, rattle_step, Bin,
+                            (   run_bin(Bin, [], S, O),
+                                (   S == exit(0), number_string(Got, O), Got =:= Expected
+                                ->  format('[PASS] ~w (~w, fixed, ~w)~n', [T, Pred, Label])
+                                ;   fail_test(T, mismatch(Pred, Label, S, O, Expected)) ) ), T) )),
+                step_code(Pred, [input(args), seed(7)], Args),
+                with_built(Args, rattle_stepd, BinD,
+                    forall(driver_list_case(Arg, Items, Label),
+                        (   G =.. [Pred, Items, 7, Expected], call(G),
+                            run_bin(BinD, [Arg], S, O),
+                            (   S == exit(0), number_string(Got, O), Got =:= Expected
+                            ->  format('[PASS] ~w (~w, driver, ~w)~n', [T, Pred, Label])
+                            ;   fail_test(T, mismatch(Pred, Label, S, O, Expected)) ) )), T) ))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+% dot's check: before the call, the driver refuses (exit 2) a list whose running
+% values from the seed leave i64, even when the last value fits. Built with
+% overflow checks and optimized without them: the check must not depend on them.
+% driver_totals_case(Pred, Seed, Arg, Expect), Expect = ok(Value) | refused
+driver_totals_case(test_sum, 9223372036854775807, "-1,1", ok(9223372036854775807)).
+driver_totals_case(test_sum, 9223372036854775807, "1,-1", refused).
+driver_totals_case(sub_fold, -9223372036854775808, "-1,1", ok(-9223372036854775808)).
+driver_totals_case(sub_fold, -9223372036854775808, "1,-1", refused).
+driver_totals_case(mul_fold, 4611686018427387904, "-2", ok(-9223372036854775808)).
+driver_totals_case(mul_fold, 4611686018427387904, "2,0", refused).
+driver_totals_case(count_items, 9223372036854775807, "", ok(9223372036854775807)).
+driver_totals_case(count_items, 9223372036854775807, "5", refused).
+driver_totals_case(count_items, 9223372036854775806, "5", ok(9223372036854775807)).
+
+test_driver_totals :-
+    T = 'Rattle: driver refuses running values that leave i64 (overflow checks on and -O)',
+    (   process_which(rustc)
+    ->  forall(( driver_totals_case(Pred, Seed, Arg, Expect),
+                 member(Flags, [['-C', 'overflow-checks=on'], ['-O', '-C', 'overflow-checks=off']]) ),
+            (   rattle_target:compile_predicate(Pred/3, [rattle_form(dialect), input(args), seed(Seed)], Code),
+                with_built_flags(Code, rattle_tot, Flags, Bin,
+                    (   run_bin(Bin, [Arg], S, O),
+                        (   Expect = ok(V), S == exit(0), number_string(Got, O), Got =:= V
+                        ->  true
+                        ;   Expect == refused, S == exit(2), O == ""
+                        ),
+                        format('[PASS] ~w (~w ~w [~w] ~w)~n', [T, Pred, Seed, Arg, Flags])
+                    ->  true
+                    ;   fail_test(T, case(Pred, Seed, Arg, Flags, Expect))
+                    ), T)
+            ))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+test_fixed_totals_refused :-
+    T = 'Rattle: fixed main refuses a seed or running value outside i64 at generation',
+    (   step_code(test_sum, [seed(9223372036854775807), items([-1, 1])], _),
+        catch(step_code(test_sum, [seed(9223372036854775807), items([1, -1])], _),
+              error(domain_error(rattle_i64_running_values, _), _), C1 = true), C1 == true,
+        catch(step_code(mul_fold, [seed(4611686018427387904), items([2, 0])], _),
+              error(domain_error(rattle_i64_running_values, _), _), C2 = true), C2 == true,
+        catch(step_code(count_items, [seed(9223372036854775808), input(args)], _),
+              error(domain_error(rattle_seed, _), _), C3 = true), C3 == true
+    ->  pass(T) ;   fail_test(T, 'out-of-range seed or running value accepted') ).
+
+test_driver_totals_spec :-
+    T = 'Rattle: driver totals check refuses an unknown step and an out-of-range seed',
+    (   catch(rattle_driver_main(dialect, i64_list_totals(div, 0), "f(&driver_input)", _),
+              error(domain_error(rattle_fold_step, div), _), C1 = true), C1 == true,
+        catch(rattle_driver_main(dialect, i64_list_totals(_, 0), "f(&driver_input)", _),
+              error(domain_error(rattle_fold_step, _), _), C2 = true), C2 == true,
+        catch(rattle_driver_main(dialect, i64_list_totals(add, -9223372036854775809), "f(&driver_input)", _),
+              error(domain_error(rattle_seed, _), _), C3 = true), C3 == true,
+        rattle_driver_main(plain, i64_list_totals(mul, 3), "f(&driver_input)", P),
+        sub_string(P, _, _, _, "#[unconfined]\nfn main()"),
+        sub_string(P, _, _, _, "driver_total.checked_mul(value)"),
+        lint_rattle_source(P, []), allowlist_problems(P, [])
+    ->  pass(T) ;   fail_test(T, 'bad totals spec accepted, or plain driver wrong') ).
+
+with_built_flags(Code, Prefix, Flags, Bin, Goal, T) :-
+    tmp_file(Prefix, Bin),
+    atom_concat(Bin, '.rs', File),
+    write_rattle_program(Code, File),
+    append(['--edition', '2024'|Flags], ['-o', Bin, File], Argv),
+    process_create(path(rustc), Argv, [process(P)]),
+    process_wait(P, S),
+    (   S == exit(0) -> call(Goal) ;   fail_test(T, rustc_failed(S)) ).
+
 % Check 4: compile with overflow-checks, run, compare with SWI on nonzero seeds
 sum_case(7, [], 'zero-length list with seed').
 sum_case(7, [3,-2,5], 'mixed list with seed').
@@ -919,4 +1112,6 @@ run_tests :-
     test_vec_forms, test_maraca_vec, test_driver_swi, test_driver_domain, test_vec_rustc,
     test_renamed_plain, test_renamed_dialect, test_maraca_renamed, test_renamed_swi,
     test_names_refused, test_reserved_name_mapped, test_specs_refused, test_hook_error_propagates,
+    test_steps_dialect, test_steps_plain_refused, test_step_shapes, test_maraca_steps, test_steps_swi,
+    test_driver_totals, test_fixed_totals_refused, test_driver_totals_spec,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).
