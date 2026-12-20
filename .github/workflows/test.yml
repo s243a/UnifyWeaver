@@ -381,6 +381,9 @@ jobs:
           swipl -q -g main -t halt tests/wam_circuit_gates_parity_dump.pl \
             > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/gates.jsonl"
           python3 -m unittest tests.test_wam_circuit_gates_parity -v
+          # A7 relaxed training mode: soft quantifiers, counts and gate reach
+          # the exact answers on the three dumps above as tau -> 0.
+          python3 -m unittest tests.test_wam_circuit_relaxed_logic -v
 
   wam_circuit_torch_parity:
     # Separate job so the PyTorch suite runs beside the JAX suites instead
