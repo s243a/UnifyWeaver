@@ -1,11 +1,26 @@
 {
   "catalog": {
     "folders": 2288,
-    "bookmarks_in_known_folders": 20317,
-    "hierarchy_edges": 2286,
     "roots": 2,
-    "folders_sharing_a_title": 42
+    "folders_sharing_a_title": 42,
+    "unverified_folders": 0,
+    "pagepearls": 20317,
+    "excluded_no_parent_tree": 0,
+    "excluded_parent_not_in_export": 0,
+    "eligible_placements": 20317,
+    "placements_without_url": 0,
+    "unique_urls": 17832,
+    "urls_placed_more_than_once": 1951,
+    "placements_of_repeated_urls": 4436,
+    "repeat_placements_in_same_folder": 206,
+    "refpearls": 2286,
+    "refpearls_to_folders_outside_export": 0,
+    "refpearls_self_parent": 0,
+    "folders_with_conflicting_parents": 0,
+    "folders_on_parent_cycles": 0,
+    "hierarchy_edges_kept": 2286
   },
+  "unit": "PagePearl placement (one bookmark in one folder)",
   "ks": [
     1,
     5,
@@ -17,8 +32,9 @@
   "results": [
     {
       "model": "intfloat/e5-small-v2",
-      "queries": 20317,
-      "untitled_bookmarks_skipped": 0,
+      "revision": "ffb93f3bd4047442299a41ebb6fa998a38507c52",
+      "placements": 20317,
+      "untitled_placements_skipped": 0,
       "hit_at_exact": {
         "1": 3381,
         "5": 6327,
@@ -27,7 +43,7 @@
         "50": 11456,
         "100": 13267
       },
-      "hit_at_title_equivalent": {
+      "hit_at_title_equivalent_sensitivity": {
         "1": 3406,
         "5": 6343,
         "10": 7835,
@@ -36,6 +52,17 @@
         "100": 13267
       },
       "median_rank_exact": 30.0,
+      "placements_whose_url_occurs_once_in_export": 15881,
+      "hit_at_exact_url_once_in_export": {
+        "1": 2573,
+        "5": 4857,
+        "10": 6021,
+        "20": 7147,
+        "50": 8813,
+        "100": 10207
+      },
+      "hop_rows": 20317,
+      "hop_rows_left_out_unverified_folder": 0,
       "top1_to_true_hops": {
         "0": 3381,
         "1": 1957,
@@ -45,7 +72,8 @@
         "5+": 11818,
         "unjoined": 16
       },
-      "true_within_2_hops_of_any_top10": 11139,
+      "rows_with_verified_true_folder": 20317,
+      "true_within_2_hops_of_any_verified_top10": 11139,
       "by_top1_score_decile": [
         {
           "top1_cos_lo": 0.7426,
@@ -181,8 +209,9 @@
     },
     {
       "model": "intfloat/e5-base-v2",
-      "queries": 20317,
-      "untitled_bookmarks_skipped": 0,
+      "revision": "f52bf8ec8c7124536f0efb74aca902b2995e5bcd",
+      "placements": 20317,
+      "untitled_placements_skipped": 0,
       "hit_at_exact": {
         "1": 3655,
         "5": 7062,
@@ -191,7 +220,7 @@
         "50": 12664,
         "100": 14477
       },
-      "hit_at_title_equivalent": {
+      "hit_at_title_equivalent_sensitivity": {
         "1": 3702,
         "5": 7079,
         "10": 8702,
@@ -200,6 +229,17 @@
         "100": 14478
       },
       "median_rank_exact": 18.0,
+      "placements_whose_url_occurs_once_in_export": 15881,
+      "hit_at_exact_url_once_in_export": {
+        "1": 2783,
+        "5": 5412,
+        "10": 6720,
+        "20": 8024,
+        "50": 9727,
+        "100": 11109
+      },
+      "hop_rows": 20317,
+      "hop_rows_left_out_unverified_folder": 0,
       "top1_to_true_hops": {
         "0": 3655,
         "1": 2174,
@@ -209,7 +249,8 @@
         "5+": 10984,
         "unjoined": 17
       },
-      "true_within_2_hops_of_any_top10": 12737,
+      "rows_with_verified_true_folder": 20317,
+      "true_within_2_hops_of_any_verified_top10": 12737,
       "by_top1_score_decile": [
         {
           "top1_cos_lo": 0.7185,
