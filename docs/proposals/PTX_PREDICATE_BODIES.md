@@ -738,6 +738,11 @@ slots).
 48 ops per pair of ancestor slots at 64, against 65 column compares for
 `tree_dist(table)` and about 6 probe pairs for `bsearch`.)
 
+On the GTX 1660 SUPER machine (WSL2, about 10 GB of RAM) the driver's JIT
+compiled the bound-16 kernel in 19 s cold, but the bound-32 kernel needed
+more than 6 GB of host RAM at JIT level 1 and was stopped, so the GPU
+check stops at bound 16 **[dot]: 16 or 32 is enough**.
+
 ### 10.3 What exists
 
 - `ptx_row_lower.pl`, section "Aggregates"; `ptx_row_oracle.pl` runs
@@ -754,8 +759,9 @@ slots).
   depth-16 leaves, rows past the bound `incomplete`), and `near/4` with
   and without its named method giving the same rows.
 - GPU checks 15 to 17 in `examples/ptx_rows/gpu_check.py`: the
-  aggregates, and the generic `tree_distance/3` against the three named
-  lowerings (`bsearch` included, which has no simulator).
+  aggregates, and the generic `tree_distance/3` (bounds 3 and 16, and a
+  60-node tree of depth 11) against the three named lowerings (`bsearch`
+  included, which has no simulator).
 
 **Open:** the size of the generic pair comparison (a column compare
 needs the materialized ancestor rows, §5's open question); `findall/3`

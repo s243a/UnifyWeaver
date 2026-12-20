@@ -68,7 +68,7 @@ Checks, each printed as PASS / FAIL:
     SWI and the simulator on the GPU, with ok, bad, fail, incomplete and
     check_failed rows;
 16. the generic tree_distance/3 lowered from the addendum's clauses on
-    the 7-node tree (bound 3), the depth-16 and depth-32 leaves and a
+    the 7-node tree (bound 3), the depth-16 leaves and a
     60-node random tree matches SWI, the simulator and the three named
     lowerings (builder, ancestry and bsearch, which has no simulator) row
     for row; cold and warmed times are printed;
@@ -564,7 +564,10 @@ def main() -> int:
         from wam_circuit_py.ptx_tree_distance import TreeDistanceOp
 
         cases = [(T.DECL_TREE, [[a, b] for a in range(-1, 10) for b in range(-1, 10)], 3)]
-        for k in (16, 32):
+        # Bound 16 only: the bound-32 kernel (53,255 ops) needs more than
+        # 6 GB of host RAM for the driver's JIT at level 1 (#4543, on the
+        # GTX 1660 SUPER machine); dot: 16 or 32 is enough for this slice.
+        for k in (16,):
             parents, left, right = T.two_leaves(k)
             cases.append((parents, [[left, right], [right, left], [left, left], [1, right],
                                     [left, 2], [left, len(parents) + 1]] * 50, k))
