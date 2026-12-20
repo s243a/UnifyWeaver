@@ -206,7 +206,7 @@ def test_cloud_masks_own_placement_and_same_url(tmp_path):
     nf = len(folders)
     # placement 0 is alone in alpha: no cloud once it is masked, so found last
     assert r["placements_alone_in_their_folder"] == 1
-    assert ranks["cloud_mask_own"]["exact"][0] == nf
+    assert ranks["cloud_mask_own"]["exact"][0] == tc.UNSCORABLE
     # placement 1 (true folder beta): alpha's cloud is its own twin, so the own-placement
     # mask lets it win; the URL mask removes the twin and beta comes first
     assert ranks["cloud_mask_own"]["exact"][1] == 2
@@ -214,7 +214,7 @@ def test_cloud_masks_own_placement_and_same_url(tmp_path):
     assert ranks["cloud_mask_url"]["exact"][1] == 1
     # with the URL masked, alpha has nothing left for placement 0 either
     assert r["placements_whose_folder_has_no_cloud_after_url_mask"] == 1
-    assert ranks["cloud_mask_url"]["exact"][0] == nf
+    assert ranks["cloud_mask_url"]["exact"][0] == tc.UNSCORABLE
     # where alpha's cloud is missing, the mixed score falls back to its title,
     # so alpha is still ranked instead of being sent to the last place
     assert ranks["title_plus_cloud_mask_url"]["exact"][0] < nf
@@ -230,3 +230,41 @@ def test_folder_reps_output_has_no_titles(tmp_path, capsys):
         assert word not in text.lower()
     rep = json.loads(out.read_text())
     assert set(rep["folder_reps"][0]["reps"]) == set(tc.FOLDER_REPS)
+
+
+def test_unscorable_answers_never_hit_even_on_a_tiny_catalog(tmp_path):
+    # every folder holds one bookmark, so every masked cloud is empty; with three
+    # folders, k = 5..100 covers the whole catalog, yet no cloud row may be a hit
+    body = [tree("t:r", "root"), tree("t:a", "alpha"), tree("t:b", "beta"),
+            ref("t:a", "t:r"), ref("t:b", "t:r"),
+            page(1, "alpha", "t:a"), page(2, "beta", "t:b")]
+    p = tmp_path / "tiny.rdf"
+    p.write_text(RDF.format(body="\n".join(body)))
+    folders, bookmarks, parent, audit = tc.parse_export(str(p))
+    r = tc.measure_folder_reps(folders, bookmarks, "fake:64", url_counts=audit["_url_counts"])
+    assert r["placements_alone_in_their_folder"] == 2
+    for m in ("cloud_mask_own", "cloud_mask_url"):
+        rep = r["reps"][m]
+        for grade in ("hit_at_exact", "hit_at_title_equivalent_sensitivity",
+                      "hit_at_any_home_sensitivity"):
+            assert all(v == 0 for v in rep[grade].values()), (m, grade)
+    assert r["reps"]["title"]["hit_at_exact"]["100"] == 2
+    assert r["reps"]["title_plus_cloud_mask_url"]["hit_at_exact"]["100"] == 2
+
+
+def test_any_home_counts_untitled_placements(tmp_path):
+    # the URL is filed titled in alpha and untitled in beta: beta is a genuine home
+    body = [tree("t:r", "root"), tree("t:a", "alpha"), tree("t:b", "zeta words"),
+            ref("t:a", "t:r"), ref("t:b", "t:r"),
+            page(1, "zeta words", "t:a", "https://example.org/x"),
+            page(2, "", "t:b", "https://example.org/x"),
+            page(3, "omega", "t:a", "https://example.org/y")]
+    p = tmp_path / "home.rdf"
+    p.write_text(RDF.format(body="\n".join(body)))
+    folders, bookmarks, parent, audit = tc.parse_export(str(p))
+    r, ranks = tc.measure_folder_reps(folders, bookmarks, "fake:64",
+                                      url_counts=audit["_url_counts"], return_ranks=True)
+    assert r["placements"] == 2
+    # by title, placement 0 matches beta ("zeta words") first; beta is a home of its URL
+    assert ranks["title"]["exact"][0] > 1
+    assert ranks["title"]["home"][0] == 1

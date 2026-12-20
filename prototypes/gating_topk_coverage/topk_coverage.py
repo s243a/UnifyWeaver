@@ -374,6 +374,7 @@ def measure(folders, bookmarks, parent, model_name, batch_size=256, chunk=1024,
 
 
 MISSING = -3.0  # score of a folder with no bookmark left after masking: ranked last
+UNSCORABLE = np.iinfo(np.int64).max  # rank of an answer with no cloud: never a hit
 FOLDER_REPS = ("title", "cloud_mask_own", "cloud_mask_url", "title_plus_cloud_mask_url")
 
 
@@ -392,10 +393,11 @@ def measure_folder_reps(folders, bookmarks, model_name, batch_size=256, chunk=10
                                cosine; title alone where the folder has no cloud
 
     A folder with nothing left in its cloud scores MISSING: it is ranked below
-    every folder that has a cloud, and when it is the answer it counts as rank F
-    (the last place), not wherever a tie would put it. Grades:
+    every folder that has a cloud, and when it is the answer the placement is
+    unscorable (rank UNSCORABLE), a miss at every k. Grades:
     exact folder id; title-equivalent and any-home (any folder holding the same
-    URL) are sensitivity checks. Only titled placements build clouds.
+    URL, counted over every eligible placement, untitled ones too) are
+    sensitivity checks. Only titled placements are queries or build clouds.
     """
     f_ids = sorted(folders)
     f_index = {f: i for i, f in enumerate(f_ids)}
@@ -419,7 +421,13 @@ def measure_folder_reps(folders, bookmarks, model_name, batch_size=256, chunk=10
     for i, (_, _, u) in enumerate(titled):
         if u:
             by_url.setdefault(u, []).append(i)
-    homes = [sorted({true_idx[j] for j in by_url[u]}) if u else [true_idx[i]]
+    # any-home labels come from every eligible placement, untitled ones too: an
+    # untitled placement still records a genuine home for that URL
+    url_homes: dict[str, set[int]] = {}
+    for _, f, u in bookmarks:
+        if u:
+            url_homes.setdefault(u, set()).add(f_index[f])
+    homes = [sorted(url_homes[u] | {true_idx[i]}) if u else [true_idx[i]]
              for i, (_, _, u) in enumerate(titled)]
 
     groups: dict[str, list[int]] = {}
@@ -479,9 +487,9 @@ def measure_folder_reps(folders, bookmarks, model_name, batch_size=256, chunk=10
             pos = np.empty_like(order)
             rows = np.arange(order.shape[0])[:, None]
             pos[rows, order] = np.arange(nf)[None, :]
-            # a folder with no cloud carries no evidence: if it is the answer,
-            # count it as found last, not wherever a tie happens to put it
-            rk = np.where(sc <= MISSING, nf, pos + 1)
+            # a folder with no cloud carries no evidence: if it is the answer it
+            # is unscorable, never a hit at any k (UNSCORABLE exceeds every k)
+            rk = np.where(sc <= MISSING, UNSCORABLE, pos + 1)
             for j, i in enumerate(idx):
                 t = true_idx[i]
                 ranks[m]["exact"][i] = rk[j, t]
