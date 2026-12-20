@@ -189,7 +189,7 @@ stays a separate project; a pinned dependency is for later, if the rules grow.
 
 ## 8. Slices (proposed)
 
-- **R1:** T1 and T3 for `test_sum`'s library function, one checked operation
+- **R1 (exists, `tests/rattle_check/rewrite_check.pl`):** T1 and T3 for `test_sum`'s library function, one checked operation
   per step, reported as "rewrite matched under checker rules; not
   Rattle-proved" in the tests.
   Mutants: a body that also writes another variable (T1 doesn't apply), a
