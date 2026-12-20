@@ -30,6 +30,18 @@ trainer's own frozen control.
       --trainable-blocks 1 --seeds 1 2 3 --epochs 100 --device cuda \
       --out results_unfreeze_e5_b1.json --save-ranks ranks_unfreeze_e5_b1.npz
 
+Teachers (dot's plan for the absorption test, Dec 20). The default is
+the sweeps' hop teacher softmax(-hops / tau) at the student's tau.
+--teacher absorption uses lam (L + lam I)^-1 e_s on the folder tree, as
+in target_check.py (uniform leak --abs-lam, edge exponent --abs-alpha),
+optionally times a size prior (--prior degree or items, ^--prior-gamma;
+items counts training items only), renormalized. --match-absorption-mass
+keeps the hop teacher but fits its temperature on training rows so its
+mean mass on the true folder equals the absorption teacher's; the
+student's temperature (--tau) never changes. KL is always against the
+teacher used for training, so KL values are comparable only within one
+teacher; compare teachers by recall.
+
 --smoke runs a few real optimizer steps at the largest batch and prints
 peak GPU memory, for sizing before a real run.
 """
@@ -123,6 +135,83 @@ def query_kl(s, hops, tau):
     lt = torch.log_softmax(-hops / tau, dim=-1)
     ls = torch.log_softmax(s / tau, dim=-1)
     return (lt.exp() * (lt - ls)).sum(-1)
+
+
+def kl_to_teacher(s, log_t, tau):
+    """KL(teacher || student) with the teacher given as log-probabilities;
+    the student's temperature tau stays as in query_kl."""
+    ls = torch.log_softmax(s / tau, dim=-1)
+    return (log_t.exp() * (log_t - ls)).sum(-1)
+
+
+def tree_laplacian(parent, conductance):
+    """Weighted Laplacian of the folder tree (child f >= 1 to parent[f])."""
+    import scipy.sparse as sp
+    n, child = len(parent), np.arange(1, len(parent))
+    adj = sp.coo_matrix((conductance, (child, parent[1:])), shape=(n, n))
+    adj = (adj + adj.T).tocsc()
+    return sp.diags(np.asarray(adj.sum(0)).ravel()) - adj
+
+
+def absorption_table(parent, lam, alpha):
+    """P(f | source s) = lam (L + lam I)^-1 e_s on the folder tree, edge
+    conductance form^(-alpha/2) as in target_check.py; rows are sources."""
+    import scipy.sparse as sp
+    import scipy.sparse.linalg as spla
+    n = len(parent)
+    degree = (np.bincount(parent[1:], minlength=n) + (parent >= 0)).astype(float)
+    child = np.arange(1, n)
+    form = (degree[child] ** 2 + degree[parent[1:]] ** 2) / np.mean(degree ** 2)
+    c = form ** (-alpha / 2)
+    lu = spla.splu((tree_laplacian(parent, c / c.mean()) + sp.diags(np.full(n, lam))).tocsc())
+    return (lam * lu.solve(np.eye(n))).T, degree        # symmetric matrix: row s = column s
+
+
+def hop_mass_on_true(hops_rows, tau):
+    """Mean softmax(-hops / tau) mass on the source itself (hops 0) over rows."""
+    return float(np.mean(1.0 / np.exp(-hops_rows / tau).sum(1)))
+
+
+def build_teacher(a, z, tr):
+    """Teacher log-probabilities, one row per true folder [F, F] float32, and
+    a record of how it was made. Default: the hop teacher at the student's tau."""
+    parent, depth, g = z["parent"], z["depth"], np.asarray(z["true_folder"])
+    hops = np.asarray(hop_table(parent, depth)).astype(np.float64)
+    info = dict(teacher=a.teacher, prior=a.prior)
+    absorb = None
+    if a.teacher == "absorption" or a.match_absorption_mass:
+        absorb, degree = absorption_table(parent, a.abs_lam, a.abs_alpha)
+        info.update(abs_lam=a.abs_lam, abs_alpha=a.abs_alpha,
+                    row_sum_min=float(absorb.sum(1).min()), row_sum_max=float(absorb.sum(1).max()))
+    if a.teacher == "absorption":
+        t = absorb
+        if a.prior != "none":
+            w = degree if a.prior == "degree" else 1.0 + np.bincount(g[tr], minlength=len(parent))
+            t = t * (w ** a.prior_gamma)[None, :]                # items: training items only
+            t = t / t.sum(1, keepdims=True)
+            info["prior_gamma"] = a.prior_gamma
+        log_t = np.log(np.maximum(t, 1e-300))
+    else:
+        if a.prior != "none":
+            raise SystemExit("--prior applies to the absorption teacher only")
+        tau_t = a.teacher_tau if a.teacher_tau is not None else a.tau
+        if a.match_absorption_mass:
+            # fit the hop teacher's temperature on training rows so its mean mass on
+            # the true folder equals the absorption teacher's (student tau unchanged)
+            target = float(np.mean(absorb[g[tr], g[tr]]))
+            rows = hops[g[tr]]
+            lo, hi = 1e-3, 1e3
+            for _ in range(100):                                  # mass falls as tau grows
+                mid = np.sqrt(lo * hi)
+                lo, hi = (mid, hi) if hop_mass_on_true(rows, mid) > target else (lo, mid)
+            tau_t = float(np.sqrt(lo * hi))
+            info.update(matched_absorption_mass=target)
+        x = -hops / tau_t
+        log_t = x - np.logaddexp.reduce(x, axis=1, keepdims=True)
+        info["teacher_tau"] = tau_t
+    p_true = np.exp(log_t[g[tr], g[tr]])
+    info["train_mass_on_true_mean"] = float(p_true.mean())
+    return log_t.astype(np.float32), info
 
 
 def key_overlap(p, q, k, threshold):
@@ -246,13 +335,13 @@ def pad_batch(cache, idx, device):
 
 
 # ---------------------------------------------------------------- training
-def run_one(a, seed, z, cache, make_tower, split, device):
+def run_one(a, seed, z, cache, make_tower, split, device, teacher_log):
     torch.manual_seed(seed)
     rng = np.random.default_rng(seed)
     tr, ho, te = split
     title = torch.as_tensor(z["title_vec"], device=device)
     g_all = torch.as_tensor(z["true_folder"], device=device, dtype=torch.long)
-    hops = torch.as_tensor(np.asarray(hop_table(z["parent"], z["depth"])), device=device)
+    teacher = torch.as_tensor(teacher_log, device=device)
     tower = make_tower()
     if tower is not None:
         tower.to(device).train()
@@ -290,7 +379,7 @@ def run_one(a, seed, z, cache, make_tower, split, device):
             kl, ranks = [], []
             for s in range(0, len(idx), 512):
                 sc = student_logits(p, q[s:s + 512], title, a.k)
-                kl.append(query_kl(sc, hops[g[s:s + 512]].float(), a.tau))
+                kl.append(kl_to_teacher(sc, teacher[g[s:s + 512]], a.tau))
                 ranks.append(true_rank(sc, g[s:s + 512]))
             kl, ranks = torch.cat(kl), torch.cat(ranks).cpu().numpy().astype(np.int32)
         if tower is not None:
@@ -326,7 +415,7 @@ def run_one(a, seed, z, cache, make_tower, split, device):
                 q = encode(mb, grad=tower is not None)
                 sc = student_logits(p, q, title, a.k)
                 g = g_all[mb]
-                kl = query_kl(sc, hops[g].float(), a.tau).mean()
+                kl = kl_to_teacher(sc, teacher[g], a.tau).mean()
                 pen = key_overlap(p, q, a.k, a.threshold).mean() if a.lam else 0.0
                 loss = (kl + a.lam * pen) * len(mb) / len(b)
                 loss.backward()
@@ -382,7 +471,17 @@ def main():
     ap.add_argument("--epochs", type=int, default=100)
     ap.add_argument("--heads", type=int, default=64)
     ap.add_argument("--k", type=int, default=12)
-    ap.add_argument("--tau", type=float, default=1.0)
+    ap.add_argument("--tau", type=float, default=1.0, help="student temperature (and the hop teacher's by default)")
+    ap.add_argument("--teacher", choices=("hop", "absorption"), default="hop")
+    ap.add_argument("--teacher-tau", type=float, help="hop teacher temperature (default: --tau)")
+    ap.add_argument("--match-absorption-mass", action="store_true",
+                    help="hop teacher: fit its temperature on training rows to the absorption "
+                         "teacher's mean mass on the true folder")
+    ap.add_argument("--abs-lam", type=float, default=3.0, help="absorption: uniform leak")
+    ap.add_argument("--abs-alpha", type=float, default=2.0, help="absorption: edge exponent")
+    ap.add_argument("--prior", choices=("none", "degree", "items"), default="none",
+                    help="absorption: multiply by degree^g or (1 + training items)^g, renormalize")
+    ap.add_argument("--prior-gamma", type=float, default=0.25)
     ap.add_argument("--lam", type=float, default=1.0, help="key-overlap penalty weight")
     ap.add_argument("--threshold", type=float, default=0.9)
     ap.add_argument("--batch", type=int, default=256)
@@ -439,18 +538,20 @@ def main():
     if a.check_only:
         json.dump(dict(args=vars(a), model=MODEL_ID, check=check), open(a.out, "w"), indent=1)
         return
+    teacher_log, teacher_info = build_teacher(a, z, split[0])
+    print("teacher:", json.dumps(teacher_info), flush=True)
     rows, ranks = [], {}
     for seed in a.seeds:
         if a.device.startswith("cuda"):
             torch.cuda.reset_peak_memory_stats()
-        row, r = run_one(a, seed, z, cache, make_tower, split, a.device)
+        row, r = run_one(a, seed, z, cache, make_tower, split, a.device, teacher_log)
         print(json.dumps({k: v for k, v in row.items() if k != "held_curve"}), flush=True)
         rows.append(row)
         if a.smoke:
             break
         for sel, v in r.items():
             ranks[f"h{a.heads}_k{a.k}_lam{a.lam}_s{seed}_{sel}"] = v
-    json.dump(dict(args=vars(a), model=MODEL_ID, text_sha256=task["text_sha256"], check=check,
+    json.dump(dict(args=vars(a), model=MODEL_ID, text_sha256=task["text_sha256"], check=check, teacher=teacher_info,
                    peak_gib_note="torch.cuda.max_memory_allocated per seed, reset after the "
                                  "query cache is built (cache in host RAM); not total VRAM",
                    rows=rows),

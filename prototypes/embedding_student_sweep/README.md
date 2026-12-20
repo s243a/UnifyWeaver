@@ -437,6 +437,29 @@ conductance form^(−1) (α = 2), uniform leak λ.
   absorption's mean true-folder mass (student temperature fixed); one
   block only if frozen absorption wins on held-out hit@10.
 
+#### Absorption as the training target: plan, written before the runs
+
+dot's plan (Dec 20), on the frozen e5 student so only the teacher
+changes. Same split seed 2, 64 heads, k = 12, seeds 1–3, 100 epochs,
+student temperature 1, epoch chosen on held-out hit@10, e5 fixture
+rebuilt on the PC and checked with `unfreeze_e5.py --check-only`
+(every ordered ID, the tree arrays, the text digest, and the cached
+one-block path against every query vector). Five arms:
+
+| Arm | Teacher | Mean training mass on the true folder |
+| --- | --- | --- |
+| hop | softmax(−hops / 1), as before | 0.14 |
+| hop, matched | softmax(−hops / 0.380), temperature fitted on training rows | 0.723 |
+| absorption | λ (L + λI)⁻¹ e_s, λ = 3, α = 2 | 0.723 |
+| absorption × degree^0.25 | renormalized | 0.744 |
+| absorption × (1 + items)^0.25 | training items only, renormalized | 0.759 |
+
+Decision rule, fixed now: absorption counts as better if its paired
+test hit@10 over the matched hop arm (`compare_ranks.py --select
+hit10`) has a 95% interval above zero; the prior arms are judged the
+same way against plain absorption. Only if frozen absorption wins does
+it get a one-block run. KL is not compared across teachers.
+
 ## Recall by list size (reliability)
 
 The question here is how long a shortlist must be for the true folder
