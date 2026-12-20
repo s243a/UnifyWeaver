@@ -223,6 +223,13 @@ data/benchmark/enwiki_named/
 !examples/plawk/bin/
 examples/plawk/bin/*
 !examples/plawk/bin/plawk
+
+# Optional packaged CLI wrappers (bin/uw, bin/uw.cmd) — same **/bin/ carve-out
+!/bin/
+/bin/*
+!/bin/uw
+!/bin/uw.cmd
+
 # Build outputs and generated databases that were committed by mistake
 # (the Go example creates pearltrees.bolt on ingest; go build / cargo outputs)
 examples/pearltrees_go/pearltrees.bolt
