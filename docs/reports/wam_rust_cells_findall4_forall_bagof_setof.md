@@ -72,6 +72,29 @@ answers fails instead of raising existence_error. With
   together and keep proof order (a stable sort). Harness:
   `bagof_var_witness`.
 
+Second review round:
+
+* **An integer against a float, exactly.** `compare_exact` still compared
+  a mixed integer/float pair as `f64`. SWI-Prolog 9.1.4 and later compare
+  them by exact value (`cmpr/2`), the float first on a tie: a meta-called
+  setof over `[-2^53.0, -2^53-1, -2^53]` is
+  `[-9007199254740993, -9007199254740992.0, -9007199254740992]`. (SWI 9.0.4,
+  the version installed where these checks ran, still compares mixed pairs
+  as floats and puts the float first, as the cells did.) `compare_exact`
+  now compares an integer with a non-NaN float without rounding the
+  integer (`cmp_int_float`, lib test `cmp_int_float_is_exact`); a tie puts
+  the float first; `compare_std`, and so sort/2, is unchanged. Harness:
+  `meta_setof_mixed`, its expected answer written in the harness
+  (`pinned`, SWI 9.1.4 on; the installed SWI differs) and failing without
+  the change; `meta_setof_mixed_small` (the same order in every SWI
+  version), oracled by the installed SWI.
+* **Scaling of the key binding.** The variant scan compared every key with
+  every earlier distinct key. A ground key is a variant only of an
+  identical key, which the sort groups anyway, so ground keys now skip the
+  scan: it runs over the keys holding variables only, still quadratic in
+  their number. SWI's canonicalisation of variable slots would remove that
+  too; not done here.
+
 A finding on the way, **not changed here, on both machines**: a
 `call(G)` with `G` bound at run time, inside a findall goal, gives only its
 first solution (`G = member(X, [1,2,3]), findall(X, call(G), L)` gives
@@ -95,10 +118,12 @@ in the findall goal so that it tests the grouping.
 
 `tests/test_wam_rust_r6b_meta_on_cells.pl`, `value_differs` programs
 (cells pinned to SWI-Prolog's answer, the `Value` machine's
-existence_error pinned), both emit modes, 18 programs: `findall/4` (body
+existence_error pinned), both emit modes, 19 programs and one `pinned`
+program: `findall/4` (body
 and meta-called); `bagof/3` and `setof/3` grouped by one and two
 witnesses, with `^`, empty, sorted and deduplicated, variant witnesses
-(also with variables in the keys), integers beyond float precision, in
+(also with variables in the keys), integers beyond float precision, integers
+against floats, in
 a disjunction backtracked into for every group, after a cut, over a
 dynamic predicate, throwing; meta-called `forall/2` true, false, stopping
 at the first counterexample, throwing. The harness's no-bridge check

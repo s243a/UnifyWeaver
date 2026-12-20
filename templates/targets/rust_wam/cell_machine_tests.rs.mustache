@@ -1279,3 +1279,24 @@ fn trail_all_scope_keeps_heap_and_trails_everything() {
     m.close(s);
     assert_eq!(m.trail_all, 0);
 }
+
+/// `cmp_int_float` (for `compare_exact`): an integer against a float by
+/// exact value, the integer never rounded to `f64`.
+#[test]
+fn cmp_int_float_is_exact() {
+    use std::cmp::Ordering::*;
+    let two53 = 9_007_199_254_740_992i64;
+    assert_eq!(cmp_int_float(two53, two53 as f64), Equal);
+    assert_eq!(cmp_int_float(two53 + 1, two53 as f64), Greater);
+    assert_eq!(cmp_int_float(-two53 - 1, -(two53 as f64)), Less);
+    assert_eq!(cmp_int_float(1, 1.5), Less);
+    assert_eq!(cmp_int_float(2, 1.5), Greater);
+    assert_eq!(cmp_int_float(-1, -1.5), Greater);
+    assert_eq!(cmp_int_float(-2, -1.5), Less);
+    assert_eq!(cmp_int_float(1, 1.0), Equal);
+    assert_eq!(cmp_int_float(i64::MAX, 9_223_372_036_854_775_808.0), Less);
+    assert_eq!(cmp_int_float(i64::MIN, -9_223_372_036_854_775_808.0), Equal);
+    assert_eq!(cmp_int_float(i64::MIN, -1.0e19), Greater);
+    assert_eq!(cmp_int_float(0, f64::INFINITY), Less);
+    assert_eq!(cmp_int_float(0, f64::NEG_INFINITY), Greater);
+}

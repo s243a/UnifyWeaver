@@ -4590,14 +4590,23 @@ impl CellWam {
         // before the sort, so that the keys of one group are identical and
         // end up adjacent whatever the standard order of their variables;
         // grouping after the sort alone would split a group whose keys hold
-        // variables (f(_,a), f(_,b), f(_,a)).
+        // variables (f(_,a), f(_,b), f(_,a)). A ground key is skipped: it is
+        // a variant only of an identical key, which the sort groups anyway,
+        // so the scan (quadratic in the distinct keys) runs over the keys
+        // holding variables only.
         let key_of = |m: &CellMachine, c: Cell| -> Cell {
             let d = m.deref(c);
             m.str_ref(d).map_or(d, |s| m.arg(s, 0))
         };
         let mut reps: Vec<Cell> = Vec::new();
+        let mut vars: Vec<Cell> = Vec::new();
         for &c in &pairs {
             let k = key_of(&self.m, c);
+            vars.clear();
+            self.m.term_vars(k, &mut vars);
+            if vars.is_empty() {
+                continue;
+            }
             match reps.iter().copied().find(|&r| self.variant(r, k)) {
                 Some(r) => {
                     let ok = self.m.unify(r, k);

@@ -2037,6 +2037,19 @@ impl CellMachine {
         }
     }
 
+    /// A float's value (`None` for an integer, a NaN or a bool; a NaN keeps
+    /// today's comparison).
+    #[inline]
+    fn num_float(&self, d: Cell) -> Option<f64> {
+        match d.tag() {
+            Tag::Int => None,
+            _ => match self.box_val(d) {
+                Boxed::Float(f) if !f.is_nan() => Some(f),
+                _ => None,
+            },
+        }
+    }
+
     /// An integer's exact value (`None` for a float or a bool).
     #[inline]
     fn num_i64(&self, d: Cell) -> Option<i64> {
@@ -2187,8 +2200,28 @@ impl CellMachine {
             }
             1 => {
                 if EXACT {
-                    if let (Some(x), Some(y)) = (self.num_i64(da), self.num_i64(db)) {
-                        return x.cmp(&y);
+                    // SWI-Prolog's standard order of numbers (9.1.4 on):
+                    // by exact value, an integer against a float without
+                    // rounding the integer; on a tie the float first.
+                    match (self.num_i64(da), self.num_i64(db)) {
+                        (Some(x), Some(y)) => return x.cmp(&y),
+                        (Some(x), None) => {
+                            if let Some(f) = self.num_float(db) {
+                                return match cmp_int_float(x, f) {
+                                    Ordering::Equal => Ordering::Greater,
+                                    o => o,
+                                };
+                            }
+                        }
+                        (None, Some(y)) => {
+                            if let Some(f) = self.num_float(da) {
+                                return match cmp_int_float(y, f).reverse() {
+                                    Ordering::Equal => Ordering::Less,
+                                    o => o,
+                                };
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 let (fa, ia) = self.num_f64(da);
@@ -2538,3 +2571,30 @@ const _: fn() = || {
     fn assert_send<T: Send>() {}
     assert_send::<CellMachine>();
 };
+
+/// An integer against a (non-NaN) float, exactly: the integer is not
+/// rounded to `f64` (2^53 + 1 is above the float 2^53). For
+/// `CellMachine::compare_exact`.
+fn cmp_int_float(i: i64, f: f64) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    // 2^63 and -2^63 are exact floats; every i64 lies in [-2^63, 2^63).
+    if f >= 9_223_372_036_854_775_808.0 {
+        return Ordering::Less;
+    }
+    if f < -9_223_372_036_854_775_808.0 {
+        return Ordering::Greater;
+    }
+    let t = f.trunc();
+    match i.cmp(&(t as i64)) {
+        Ordering::Equal => {
+            if f > t {
+                Ordering::Less
+            } else if f < t {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        }
+        o => o,
+    }
+}

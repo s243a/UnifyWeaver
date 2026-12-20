@@ -28,7 +28,11 @@
 %     gives Out/Outcome (pinned here, so a change is seen); R6b does not
 %     change the Value machine;
 %   * r6_expect(Name, machines): not oracled by SWI (variable names, a
-%     caller context SWI names differently); both machines agree.
+%     caller context SWI names differently); both machines agree;
+%   * r6_expect(Name, pinned(Out, Outcome, VOut, VOutcome)): cells give
+%     Out/Outcome, written here (an answer of SWI-Prolog 9.1.4 or later that
+%     an older installed SWI gives differently); the Value machine gives
+%     VOut/VOutcome.
 %
 % With UW_WAM_CELLS_STATS=1 the cell run reports its bridged calls by name;
 % none of the ported operations, and no program predicate, may be among them.
@@ -287,6 +291,27 @@ r6_clause(meta_setof_bigint,
                G = setof(X, member(X, [9007199254740993, 9007199254740992, 9007199254740993]), L),
                call(G), write(L), nl)).
 r6_expect(meta_setof_bigint, value_differs('', error(existence_error(procedure, setof/3)))).
+% an integer against a float, exactly (SWI-Prolog 9.1.4 on: cmpr/2's order,
+% the float first on a tie): -2^53-1 < -2^53.0 < -2^53; SWI 9.0.4 compares
+% mixed pairs as floats and puts the float first. Floats print as `float`.
+r6_clause(meta_setof_mixed,
+          (r6_meta_setof_mixed :-
+               G = setof(X, member(X, [-9007199254740992.0, -9007199254740993, -9007199254740992]), L),
+               call(G),
+               findall(T, ( member(Y, L), ( integer(Y) -> T = Y ; T = float ) ), Ts),
+               write(Ts), nl)).
+r6_expect(meta_setof_mixed,
+          pinned('[-9007199254740993,float,-9007199254740992]', true,
+                 '', error(existence_error(procedure, setof/3)))).
+% small mixed numbers (the same order in every SWI version); the floats are
+% named (f_neg1, f_1, f_1_5), as write/1's float text is not compared here
+r6_clause(meta_setof_mixed_small,
+          (r6_meta_setof_mixed_small :-
+               G = setof(X, member(X, [2, 1.5, 1, 1.0, -1, -1.0, 1]), L),
+               call(G),
+               findall(T, ( member(Y, L), ( integer(Y) -> T = Y ; Y < 0 -> T = f_neg1 ; Y < 1.2 -> T = f_1 ; T = f_1_5 ) ), Ts),
+               write(Ts), nl)).
+r6_expect(meta_setof_mixed_small, value_differs('', error(existence_error(procedure, setof/3)))).
 % bagof with a free witness whose keys hold fresh variables, in proof order
 % f(_,a), f(_,b), f(_,a): the two f(_,a) keys are variants, so they are one
 % group (a: [1,3]; b: [2]), as SWI-Prolog's bind_bagof_keys makes them; the
@@ -698,6 +723,10 @@ check(Mode, Machine, Name) :-
     rust_run(Mode, Machine, [], Name, ROut, ROutcome, Err),
     (   Machine == value, Expect = value_differs(VOut, VOutcome)
     ->  WOut = VOut, WOutcome = VOutcome
+    ;   Machine == value, Expect = pinned(_, _, VOut, VOutcome)
+    ->  WOut = VOut, WOutcome = VOutcome
+    ;   Expect = pinned(COut, COutcome, _, _)
+    ->  WOut = COut, WOutcome = COutcome
     ;   WOut = SOut, WOutcome = SOutcome
     ),
     (   WOut == ROut, WOutcome =@= ROutcome
