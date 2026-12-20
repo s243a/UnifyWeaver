@@ -460,6 +460,55 @@ hit10`) has a 95% interval above zero; the prior arms are judged the
 same way against plain absorption. Only if frozen absorption wins does
 it get a one-block run. KL is not compared across teachers.
 
+#### Absorption as the training target: results
+
+**Absorption does not beat a hop teacher of the same sharpness: test
+hit@10 +0.17 over the matched hop arm (95% −0.61 to +1.00), so by the
+rule above it gets no one-block run. Both beat the original hop teacher
+by about 6.6 points of hit@10 and 3.1 of hit@50: the gain comes from a
+sharper teacher, not from absorption's shape.**
+
+Fixture rebuilt on the PC: text digest cfb2673a…, and `--check-only`
+passed on all 21,283 queries (minimum cosine 0.9999998; the check ran
+through a launcher that calls `torch.cuda.empty_cache()` after each
+encoder pass, because without it the 6 GB card filled). The hop arm
+reruns the frozen control above: its held-out curve differs from the
+committed one by at most 0.75 points of hit@10 (GPU nondeterminism).
+
+All columns at each run's best held-out hit@10 epoch:
+
+| Arm | Teacher mass on true folder (train) | Test hit@1 | Test hit@10 | Test hit@50 | Epochs chosen |
+| --- | --- | --- | --- | --- | --- |
+| hop (τ 1) | 0.137 | 0.427 | 0.797 (0.789–0.806) | 0.914 | 86, 62, 58 |
+| hop, matched (τ 0.380) | 0.723 | 0.511 | 0.862 (0.860–0.864) | 0.945 | 48, 51, 71 |
+| absorption, λ = 3 | 0.723 | 0.493 | 0.864 (0.860–0.869) | 0.946 | 38, 37, 40 |
+| absorption × degree^0.25 | 0.744 | 0.491 | 0.868 (0.862–0.873) | 0.949 | 29, 37, 40 |
+| absorption × (1 + items)^0.25 | 0.759 | 0.492 | 0.863 (0.861–0.864) | 0.948 | 32, 42, 40 |
+
+Paired, `compare_ranks.py --select hit10`:
+
+| Pair | hit@10 | hit@50 |
+| --- | --- | --- |
+| absorption − matched hop | +0.17 (−0.61 to +1.00) | +0.03 (−0.52 to +0.55) |
+| absorption − hop | +6.70 (+5.39 to +7.86) | +3.15 (+2.29 to +4.06) |
+| matched hop − hop | +6.53 (+5.40 to +7.67) | +3.12 (+2.25 to +3.98) |
+| × degree − absorption | +0.44 (+0.00 to +0.88) | +0.31 (+0.02 to +0.61) |
+| × items − absorption | −0.11 (−0.55 to +0.31) | +0.25 (−0.02 to +0.53) |
+| × degree − matched hop | +0.61 (−0.17 to +1.44) | +0.34 (−0.22 to +0.88) |
+| matched hop (frozen) − 2 trained blocks (hop τ 1) | +0.97 (−0.38 to +2.25) | +3.16 (+2.14 to +4.16) |
+
+- **Teacher sharpness is the lever.** Matching the true-folder mass
+  alone gives almost all of absorption's gain, at hit@10 and at hit@50.
+- **The degree prior is a hint, not a pass:** its interval over plain
+  absorption starts at zero (every seed slightly positive), and it is
+  level with the matched hop arm. The item prior does nothing at hit@10.
+- **Sharper teacher and trained blocks act differently.** Frozen e5 with
+  the matched hop teacher is level with two trained blocks at hit@10
+  (+0.97, −0.38 to +2.25), 3.2 points ahead at hit@50, and well behind
+  at hit@1 (0.511 against 0.599). Whether the two add up is untested.
+- **Teacher temperature was fitted to one target mass only;** other
+  temperatures were not swept, and KL is not compared across teachers.
+
 ## Recall by list size (reliability)
 
 The question here is how long a shortlist must be for the true folder
