@@ -1004,6 +1004,8 @@ loop_outputs(Ctx, St0, St, Export) :-
 %   2. after the call only `Out is Out0 + E` or `Out = Out0`, with Out0
 %      the call's output or an earlier such Out, E bound before the call;
 %      each head output comes from the call's output in the same position;
+%      the call's outputs and each destination are fresh, so these goals
+%      bind and never test ([dot]);
 %   3. E's variables and the base outputs are bound only to integer
 %      constants, and (K + 1) * max|E| + max|base| =< 2^24 ([dot]);
 %   4. the call is not in an if-then-else condition, under \+ or in a
@@ -1037,10 +1039,21 @@ clause_plan(PI, OutPos, H-B, E0-B0, E-B1) :-
     args_at(OutPos, HArgs, HOs),
     leaves(B, Leaves),
     (   contains_call(B, PI)
-    ->  rec_path(B, PI, Call, After),
+    ->  rec_path(B, PI, Call, Before, After),
         Call =.. [_|CArgs],
         args_at(OutPos, CArgs, CallOuts),
         (   maplist(var, CallOuts) -> true ; no(output_given_at_recursive_call) ),
+        % [dot] on 329ddfa: the call's outputs and every destination after
+        % it must be fresh, so `is` and `=` there bind and never test.
+        length(HArgs, Ar), numlist(1, Ar, AllPos), subtract(AllPos, OutPos, InPos),
+        args_at(InPos, HArgs, HIns), args_at(InPos, CArgs, CIns),
+        term_variables([Before, HIns, CIns], Bound0),
+        (   forall(member(V, CallOuts), \+ memberchk_eq(V, Bound0)),
+            unique_vars(CallOuts, U), length(U, NU), length(CallOuts, NU)
+        ->  true ; no(recursive_output_not_fresh)
+        ),
+        append(Bound0, CallOuts, Bound1),
+        fresh_destinations(After, Bound1),
         pairs_keys_values(Carried0, CallOuts, OutPos),
         additive(After, Carried0, Carried, [], EVars, 0, ConstE),
         maplist(output_slot(Carried), HOs, OutPos),
@@ -1133,25 +1146,50 @@ add_terms(A - B, S, Ts, G) :- !, NS is -S, add_terms(A, S, T1, G), add_terms(B, 
 add_terms(T, S, [S-T], _) :- integer(T), !.
 add_terms(_, _, _, G) :- term_text(G, T), no(not_additive_after_call(T)).
 
-% rec_path(+Body, +PI, -Call, -After): the recursive call and the goals
-% after it, in order, through conjunctions, if-then-else branches and once.
-rec_path(B, PI, Call, After) :-
+% rec_path(+Body, +PI, -Call, -Before, -After): the recursive call, the
+% goals that run before it on its path (an if-then-else's condition
+% included), and the goals after it, in order, through conjunctions,
+% if-then-else branches and once.
+rec_path(B, PI, Call, Before, After) :-
     conj_list(B, Gs),
-    append(_, [G|Post], Gs), contains_call(G, PI), !,
+    append(Pre, [G|Post], Gs), contains_call(G, PI), !,
     (   member(P, Post), contains_call(P, PI) -> no(two_recursive_calls) ; true ),
-    rec_in_goal(G, PI, Call, Inner),
+    rec_in_goal(G, PI, Call, InBefore, Inner),
+    append(Pre, InBefore, Before),
     append(Inner, Post, After).
 
-rec_in_goal(G, PI, G, []) :- functor(G, N, A), N/A == PI, !.
-rec_in_goal((C -> T ; E), PI, Call, After) :- !,
+rec_in_goal(G, PI, G, [], []) :- functor(G, N, A), N/A == PI, !.
+rec_in_goal((C -> T ; E), PI, Call, [C|Before], After) :- !,
     (   contains_call(C, PI) -> no(recursive_call_in_condition) ; true ),
     (   contains_call(T, PI), contains_call(E, PI) -> no(two_recursive_calls) ; true ),
-    (   contains_call(T, PI) -> rec_path(T, PI, Call, After) ; rec_path(E, PI, Call, After) ).
-rec_in_goal((C -> T), PI, Call, After) :- !,
+    (   contains_call(T, PI) -> rec_path(T, PI, Call, Before, After)
+    ;   rec_path(E, PI, Call, Before, After)
+    ).
+rec_in_goal((C -> T), PI, Call, [C|Before], After) :- !,
     (   contains_call(C, PI) -> no(recursive_call_in_condition) ; true ),
-    rec_path(T, PI, Call, After).
-rec_in_goal(once(G), PI, Call, After) :- !, rec_path(G, PI, Call, After).
-rec_in_goal(G, _, _, _) :- functor(G, F, A), no(recursive_call_under(F/A)).
+    rec_path(T, PI, Call, Before, After).
+rec_in_goal(once(G), PI, Call, Before, After) :- !, rec_path(G, PI, Call, Before, After).
+rec_in_goal(G, _, _, _, _) :- functor(G, F, A), no(recursive_call_under(F/A)).
+
+% Each `is` or `=` goal after the call binds a variable that is still
+% fresh there (other goals are left to additive/7, which refuses them).
+fresh_destinations([], _).
+fresh_destinations([G|Gs], Bound) :-
+    (   G = (X is _)
+    ->  Dest = X
+    ;   G = (A = B)
+    ->  (   var(A), \+ memberchk_eq(A, Bound) -> Dest = A
+        ;   var(B), \+ memberchk_eq(B, Bound) -> Dest = B
+        ;   Dest = taken
+        )
+    ;   Dest = none
+    ),
+    (   Dest == none
+    ->  fresh_destinations(Gs, Bound)
+    ;   var(Dest), \+ memberchk_eq(Dest, Bound)
+    ->  fresh_destinations(Gs, [Dest|Bound])
+    ;   no(destination_not_fresh)
+    ).
 
 contains_call(G, PI) :-
     sub_term(T, G), callable(T), functor(T, N, A), N/A == PI, !.

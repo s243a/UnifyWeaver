@@ -781,6 +781,12 @@ sw(X, A, B) :- ( root(X) -> A = 1, B = 2 ; parent(X, P), sw(P, Y, Z), A = Z, B =
 :- ptx_bound(ts/3, max_depth(4)).
 two_sums(X, A, B) :- ts(X, A, B).
 ts(X, A, B) :- ( root(X) -> A = 1, B = 2 ; parent(X, P), ts(P, Y, Z), A is Y + 1, B = Z ).
+
+:- mode(pre_bound(+, -)).
+:- ptx_id_inputs(pre_bound/2, [1]).
+:- ptx_bound(pb/2, max_depth(4)).
+pre_bound(X, D) :- pb(X, D).
+pb(X, D) :- ( root(X) -> D = 1 ; parent(X, P), D = 2, pb(P, Y), D is Y + 1 ).
 """
 
 
@@ -912,7 +918,8 @@ class LoopTest(unittest.TestCase):
                              ("in_condition/2", "recursive_call_in_condition"),
                              ("big_step/2", "total_not_bounded"),
                              ("id_sum/2", "addend_not_constant"),
-                             ("swapped/3", "output_from_another_slot")):
+                             ("swapped/3", "output_from_another_slot"),
+                             ("pre_bound/2", "destination_not_fresh")):
             export = R.lower([], pred, facts, program_text=LOOP_PROGRAMS, options={"passes": 2})
             site = export["loop"]["sites"][0]
             self.assertFalse(site["resumed"], pred)
@@ -930,6 +937,14 @@ class LoopTest(unittest.TestCase):
             want = R.oracle([], pred, facts, rows, program_text=LOOP_PROGRAMS)
             self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)],
                              [True] * len(rows), pred)
+        # [dot]'s bound destination, with L = 1: unrolled, so one step above
+        # the root succeeds with 2, as in SWI.
+        export = R.lower([], "pre_bound/2", facts, program_text=LOOP_PROGRAMS,
+                         options={"levels_per_pass": 1})
+        self.assertFalse(export["loop"]["sites"][0]["resumed"])
+        got = R.RowPredicate(export).run_cpu([[1], [2], [3]], passes=8)
+        self.assertEqual([(g["status"], g["outputs"]) for g in got],
+                         [("ok", [1]), ("ok", [2]), ("fail", [0])])
         # [dot]'s swap, with L = 1: unrolled, so (2, 1) at odd depths as in SWI.
         export = R.lower([], "swapped/3", facts, program_text=LOOP_PROGRAMS,
                          options={"levels_per_pass": 1})

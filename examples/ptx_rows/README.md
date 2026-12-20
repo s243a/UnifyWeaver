@@ -151,7 +151,8 @@ floats for the walk).
 
 Only recursions shaped like a loop with an accumulator are resumed: after
 the call only `Out is Out0 + E` or `Out = Out0`, each output from the
-call's output in the same position, `E` and the base outputs
+call's output in the same position, each destination still unbound
+there (so the goal binds and never tests), `E` and the base outputs
 bound only to integer constants with `(K + 1)·max|E| + max|base| ≤ 2^24`
 ([dot]: so no partial sum can leave the exact range), no other bounded
 recursion inside, the call not in a condition or under `\+`, and the

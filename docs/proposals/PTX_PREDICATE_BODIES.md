@@ -493,7 +493,10 @@ recursion `p`:
    `depth_of/2` and `D is D0 + SA + SB` in `walk/5`. Each head output
    must come from the call's output in the same position **[dot]**: a
    pass combines outputs position by position, so a step that swaps two
-   outputs (`A = Z, B = Y`) stays unrolled.
+   outputs (`A = Z, B = Y`) stays unrolled. The call's outputs and each
+   destination after it must be fresh there **[dot]**, so those goals
+   bind and never test: in `D = 2, f(P, Y), D is Y + 1` the last goal is
+   a test, which a suspended call's 0 would fail.
 3. **The total is statically bounded** **[dot]**: `E` and the base
    outputs are constants, or variables bound only to constants (`SA`,
    `SB` are 0 or 1), and `(K + 1) · max|E| + max|base| ≤ 2^24`. Then no
