@@ -665,6 +665,78 @@ earlier one is done, which would bring the worst case to three.
 - GPU checks 11 to 14 in `examples/ptx_rows/gpu_check.py`, with the
   measurements of 8.6.
 
+### 8.9 Performance
+
+**[John]** (Dec 20) asked for the performance costs of looping to be
+written down, including the wait for the slowest row, and the case where
+the passes run beside a model that loops anyway.
+
+**Measured** (GPU check 14 at b486966, warmed, 20,000 walk rows, GTX 1660
+SUPER; rough, because a training run shared the GPU):
+
+| Mode | Time |
+|---|---|
+| Single pass (unrolled to `K + 1`) | 2.52 ms |
+| 2 passes, no sync | 3.39 ms |
+| Checked, `max_passes = 3` | 4.56 ms |
+| Checked, `max_passes = 4` | 4.92 ms |
+
+Rows still resumable after 2 passes, by the deeper node's depth: 0% at 32
+or less, 48.3% at 33 to 48, 74.0% at 49 to 64; none after 3. In this
+busy-GPU run the pass kernel was smaller (3,345 ops against 5,740) but
+took longer; that is a measurement of this run, not a claim that looping
+is slower in general. The 2-pass time includes the rows it leaves
+unfinished, and the two checked rows compare caps: since no row was
+resumable after 3 passes, the `max_passes = 4` run need not have
+launched a fourth kernel **[dot]**.
+
+**Where the time goes.**
+
+- *Per pass:* one launch, plus the state each row writes and reads back
+  (72 bytes each way per pass for the walk).
+- *Within a pass:* today's kernels are straight-line. Every row runs the
+  same unrolled instructions under masks, so no row waits for another to
+  take more trips **[dot]**.
+- *Across passes:* both the no-sync op and the checked wrapper run the
+  first `P` passes on the whole batch; a row that finished early passes
+  through unchanged. Only the checked wrapper's retries work on fewer
+  rows (the resumable ones, gathered), and each retry can sync to learn
+  how many are pending, even when it finds none and launches nothing.
+  Less work on fewer rows does not make latency fall in proportion
+  **[dot]**. The no-sync op returns after exactly `P` passes, with any
+  unfinished rows marked `resumable`; the checked wrapper runs the first
+  `P`, then stops once no row is resumable or it reaches `max_passes`
+  **[dot]**.
+- *A loop inside the kernel* (weighed in §9) is where waiting on the
+  slowest row comes in: the 32 rows of a warp would run until the row
+  with the most passes to go finishes, and unfinished rows could no
+  longer be picked out as the checked wrapper does. In exchange it drops
+  the relaunch and the state round trip.
+
+**Beside a model that loops anyway [John].** Looped transformers run the
+same layers several times (often up to three), and recirculation
+(Mozer et al., arXiv:2608.17981) adds a recurrence at inference time to
+a frozen model; **[John]**: it uses two iterations. dot notes the paper
+discusses two stacks for generation and a sequential prefill, and keeps
+recirculation distinct from depth looping, so it motivates trying this
+rather than promising two passes **[dot]**.
+
+Taking one predicate pass per model iteration, with the row state
+carried alongside the model's state, is a **scheduling budget**, not
+cost hidden for free **[dot]**:
+
+- A pass can overlap only model work that does not need its result yet,
+  and only when the GPU has capacity to share.
+- A separate stream permits overlap but does not guarantee it (see
+  CUDA's guidance on streams and concurrency); fusing the pass into the
+  model's kernel can save launch overhead without making dependent work
+  run at the same time.
+- A consumer that needs the result at once waits for it.
+- If the model stops iterating first, the row keeps `incomplete` with
+  `resumable = 1`, as it does now.
+
+None of this is tested here.
+
 ## 9. A kernel size limit that picks the pass count
 
 **[John]** (Dec 20): looping should come in when a constraint needs it,

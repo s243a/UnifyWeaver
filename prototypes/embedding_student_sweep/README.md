@@ -511,6 +511,60 @@ Paired, `compare_ranks.py --select hit10`:
 - **Teacher temperature was fitted to one target mass only;** other
   temperatures were not swept, and KL is not compared across teachers.
 
+#### One trained block with the sharper teachers
+
+**On split 2, both changes improve hit@10, and together they do best:
+one trained query block with the matched hop teacher (τ 0.380) reaches
+test hit@10 0.898, +5.73 over one block with
+the hop teacher at τ 1 and +3.57 over the frozen student with the same
+teacher. It also beats two trained blocks at τ 1 on every list size
+measured: hit@1 +4.45, hit@10 +4.54, hit@120 +2.44.** Absorption with
+one block is level at hit@10 (−0.19, −0.83 to +0.44) but 3.05 points
+behind at hit@1 (−4.18 to −1.89).
+
+dot's plan (Dec 20): fill the missing cell of frozen / one block ×
+τ 1 / τ 0.380. Same setup as the one-block run above (split seed 2,
+seeds 1–3, 100 epochs, AdamW 1e-5 on the top block), fixture rebuilt
+and checked on all 21,283 queries (minimum cosine 0.9999998). Both runs
+used a launcher that calls `torch.cuda.empty_cache()` after each
+encoder pass and optimizer step; the script was unchanged. The
+absorption run was added at John's request (Dec 20), to compare speed
+as well as ranking.
+
+All columns at each run's best held-out hit@10 epoch:
+
+| Run | Test hit@1 | Test hit@10 | Test hit@50 | Test hit@120 | Epochs chosen | First epoch within 0.5 points of best |
+| --- | --- | --- | --- | --- | --- | --- |
+| frozen, hop τ 1 | 0.427 | 0.796 | 0.914 | 0.956 | 86, 71, 78 | — |
+| 1 block, hop τ 1 | 0.558 | 0.840 | 0.914 | 0.947 | 34, 39, 48 | 30, 36, 40 |
+| 2 blocks, hop τ 1 | 0.599 | 0.852 | 0.914 | 0.946 | 97, 96, 94 | — |
+| frozen, matched hop | 0.511 | 0.862 | 0.945 | 0.971 | 48, 51, 71 | 32, 38, 25 |
+| 1 block, matched hop | 0.643 | 0.898 (0.893–0.901) | 0.953 | 0.971 | 44, 50, 37 | 30, 24, 27 |
+| 1 block, absorption | 0.613 | 0.896 (0.892–0.900) | 0.954 | 0.973 | 48, 36, 34 | 25, 22, 22 |
+
+Paired, `compare_ranks.py --select hit10` for hit@10 and hit@50; hit@1
+and hit@120 with the same item bootstrap:
+
+| Pair | hit@1 | hit@10 | hit@50 | hit@120 |
+| --- | --- | --- | --- | --- |
+| 1 block matched hop − frozen matched hop | +13.26 (+11.70 to +14.84) | +3.57 (+2.66 to +4.45) | +0.77 (+0.13 to +1.41) | +0.00 (−0.47 to +0.44) |
+| 1 block: matched hop − hop τ 1 | | +5.73 (+4.70 to +6.80) | +3.87 (+3.04 to +4.74) | |
+| 1 block matched hop − 2 blocks hop τ 1 | +4.45 (+2.80 to +5.93) | +4.54 (+3.44 to +5.65) | +3.93 (+2.99 to +4.85) | +2.44 (+1.64 to +3.21) |
+| 1 block: absorption − matched hop | −3.05 (−4.18 to −1.89) | −0.19 (−0.83 to +0.44) | +0.09 (−0.47 to +0.66) | +0.20 (−0.27 to +0.64) |
+| absorption: 1 block − frozen | | +3.21 (+2.29 to +4.09) | +0.83 (+0.23 to +1.42) | |
+
+- **The trained block buys mostly the head:** with the matched hop
+  teacher, one block adds 13 points at hit@1 and nothing at hit@120. The
+  sharper teacher buys the long list.
+- **Absorption came within 0.5 points of its own best held-out hit@10
+  at epochs 22–25, against 24–30 for matched hop.** That is not a shown
+  time-to-quality win: per-epoch cost is the same (about 23 s on this
+  card), each full 100-epoch seed took 39–42 minutes with either
+  teacher, and absorption gives up 3 points of hit@1.
+- **This is one split and one temperature.** The matched temperature
+  was fitted to one target mass; other temperatures were not swept. A
+  new default should be confirmed on a fresh split (dot).
+
 ## Recall by list size (reliability)
 
 The question here is how long a shortlist must be for the true folder
