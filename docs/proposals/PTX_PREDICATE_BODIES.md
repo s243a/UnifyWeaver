@@ -926,6 +926,6 @@ that stay fixed or change between iterations, and for terminal rows
   predicate never reaches; single pass when it fits; `max_passes_needed`
   against the pass model and dot's fixture;
   parity with SWI at the bound; each refusal), `test_budget_checked_default`
-  in `TorchLoopTest`, and four plunit tests in
+  in `TorchLoopTest`, and six plunit tests in
   `tests/test_ptx_row_lower.pl`.
 - GPU checks 15 and 16 in `examples/ptx_rows/gpu_check.py`.

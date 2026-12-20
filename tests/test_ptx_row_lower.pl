@@ -296,6 +296,25 @@ test(budget_candidates_walk) :-
     Ps == [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 17, 22, 33, 65],
     ptx_row_lower:pass_candidates([p/1-0], []).
 
+% [dot] on 88fc26c: a scratch body (discarded) counts towards the work but
+% never proves too_large; the ID-status fixpoint compiles under the mark.
+test(plan_scratch_skips_size_check) :-
+    flag(ptx_row_plan_work, _, 0),
+    setup_call_cleanup(
+        nb_setval(ptx_row_plan, plan(5, 1000)),
+        ( b_setval(ptx_row_scratch, false),
+          catch(ptx_row_lower:plan_tick(op(10)), E1, true),
+          E1 == ptx_row_plan_stop(too_large),
+          ptx_row_lower:plan_scratch(ptx_row_lower:plan_tick(op(10))),
+          catch(ptx_row_lower:plan_tick(op(10)), E2, true),
+          E2 == ptx_row_plan_stop(too_large),
+          flag(ptx_row_plan_work, Wk, Wk), Wk =:= 3 ),
+        nb_delete(ptx_row_plan)).
+
+test(site_positions_compiles_under_the_mark) :-
+    once(( clause(ptx_row_lower:site_positions_(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _), B),
+           sub_term(S, B), compound(S), S = plan_scratch(G), compound(G), functor(G, site_body, _) )).
+
 test(budget_option_errors, [error(domain_error(loop_option_with_max_ops, passes(2)), _)]) :-
     ptx_row_lower:budget_option([loop(max_ops(10)), loop(passes(2))], _).
 
