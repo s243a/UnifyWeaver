@@ -2,7 +2,15 @@
 
 **Status:** design note for review (dot). Docs only; nothing here changes
 code. Items are marked **exists** (on `main` or in a pinned repo) or
-**proposed**. **[John]** marks John's ideas, **Open:** questions for review.
+**proposed**. **[John]** marks John's ideas, **[dot]** dot's review notes, **Open:**
+questions for review.
+
+**Revision 2 (Dec 20):** folds in dot's review of 8cc4b56: T1 keeps checked
+arithmetic and its panic path, and T3 alone removes it, one checked operation
+per step in R1; T3 matches the resolved `Fits` definition, seed, step and
+traversal order, not a name; T0 is deferred; R1 uses a small local evaluator
+that needs positive evidence; results are reported as "rewrite matched under
+checker rules; not Rattle-proved". §9 records the answers.
 
 Related: [RATTLE_TARGET.md](../RATTLE_TARGET.md),
 [RATTLE_STAGE2_PLAN.md](RATTLE_STAGE2_PLAN.md) (#4523), the counter-example
@@ -39,9 +47,11 @@ for &item in items { acc += item; }
 acc
 ```
 
-- T1 (loop to left fold) turns the code into `foldl (λ acc item. acc +i64 item) seed items`.
-- T3 (i64 to ℤ), given the requires `PrefixSumsFit seed items`, turns `+i64`
-  into `+ℤ` and rules out the overflow panic.
+- T1 (loop to left fold) turns the code into a fold with a checked step,
+  `foldl (λ acc item. acc +i64? item) seed items` in `Either Panic`: the order
+  of iteration and the panic path are kept.
+- T3 (i64 to ℤ), given the requires `PrefixSumsFit seed items`, shows the
+  panic path is never taken and turns `+i64?` into `+ℤ`.
 - The result matches the `ensures` up to renaming bound variables.
 
 Monads carry the effects, as in Haskell, and each effect needs a theorem that
@@ -49,7 +59,8 @@ leaves a pure equivalent **[John]**:
 
 - **Input and output.** A driver `main` that reads its argument and prints is
   an `IO` computation. T0 (§4) splits it into input, a pure function and output,
-  so the contract is a claim about the pure function alone. Rattle draws the
+  so the contract is a claim about the pure function alone. T0 is deferred
+  (§4): R1 checks the library function, which has no input or output. Rattle draws the
   same line: a `main` that prints is `#[unconfined]` and has no `ensures`, and
   the library function that carries the contract can't print.
 - **State and failure.** The loop is a computation in `StateT i64 (Either Panic)`:
@@ -67,9 +78,10 @@ numbers.now }`, and `proofs/Lib.antt` discharges `added-returns` with a lemma
 `compiler/lemmas/src/Proofs/Lists/Sums.antt` proves fold laws the same way,
 such as `foldl (λ total a. total + weight a) start xs ≡ start + sum_by weight xs`.
 
-So the theorems below are the ones a Rattle proof of our output would use. Each
-applied theorem names the lemma a later `proofs/Lib.antt` would need, which
-makes the rewrite step a plan for a real proof (§8, R4).
+So the theorems below are the kind a Rattle proof of our output would use, and
+`accumulated` is a model for the lemmas a later `proofs/Lib.antt` would need
+(§8, R4). It is not evidence that these rewrites are already covered by
+Rattle's lemmas. **[dot]**
 
 ## 4. Theorems (proposed)
 
@@ -78,7 +90,7 @@ Code is the fragment that `contract_search.pl` already reads (`let`, `let mut`,
 theorem has a shape and side conditions. A theorem applies only when the shape
 matches and every side condition is known to hold.
 
-**T0 Input and output to a pure core.** A driver
+**T0 Input and output to a pure core (deferred).** A driver
 `#[unconfined] fn main() { let v = parse(args()); println!("{}", f(v)); }` is
 `readArg >>= (print . f)` in `IO`, so its printed output is `show (f v)` for
 the parsed input `v`, and any property of that output reduces to a property of
@@ -86,11 +98,17 @@ the pure `f`. Side conditions: `main` is the only function that reads input or
 prints (the lint's direct-print check), `f` is confined (no `#[unconfined]`),
 and `main` calls `f` once with the parsed value. Inputs outside the domain are
 refused by the driver before `f` runs (stage 2 plan, rule 7), so `f`'s requires
-holds whenever `f` is called.
+holds whenever `f` is called. Deferred **[dot]**: the direct-print lint can't
+show that `f` is pure, or that every parsed argument meets `f`'s whole
+requires. Until a later slice can, driver behaviour stays a separate parity
+test (rustc against SWI), and the rewrite check looks only at the library
+function.
 
 **T1 Loop to left fold.**
 `let mut a = s; for &x in xs { a = E(a, x); } a` (or `a += E'`) becomes
-`foldl (λ a x. E) s xs`.
+`foldl (λ a x. E) s xs` with `E`'s i64 operations still checked: the fold runs
+in `Either Panic` and keeps the loop's order and its panic path. T1 says
+nothing about overflow. **[dot]**
 Side conditions: the body assigns only `a`; it has no `return`, `break` or
 `continue`; `E` reads only `a`, `x` and immutable parameters; `E` calls nothing
 but arithmetic.
@@ -98,12 +116,17 @@ but arithmetic.
 **T2 Reversed loop to right fold.** The same, over `xs.iter().rev()`, with
 `a = E(x, a)`, becomes `foldr (λ x a. E) s xs`. Same side conditions. For S2.3.
 
-**T3 i64 arithmetic to ℤ.** A fold whose step uses `+`, `-` or `*` on i64
-equals the same fold over ℤ, and never panics, when every running value fits in
-i64. Side condition: the `requires` implies that every running value of this
-step fits. For generated code the generator emits that requires itself, so the
-check is that the requires is the generated `Fits` definition for this step,
-not a proof about arbitrary requires.
+**T3 i64 arithmetic to ℤ.** A checked fold over i64 never panics and equals
+the same fold over ℤ when every value it evaluates fits in i64. In R1 the step
+is one checked `+`, `-` or `*`, so "every value" is the running value after
+each step, seed included. A wider rule must cover every intermediate result in
+a step, not only the accumulator: `(MAX + 1) - 1` ends in range over ℤ but has
+already panicked in i64. **[dot]**
+Side condition: the `requires` is the resolved `Fits` definition for this fold.
+The checker reads the definition from the generated `specs/Lib.antt` and
+matches its body, the seed, the step's operation and the traversal order; a
+helper is not trusted because of its name. R1 adds no general checker for
+implications between AnTT terms. **[dot]**
 
 **T4 Two-variable loop to recurrence.** The Fibonacci loop of S2.4 equals the
 two Prolog equations for `n` in its domain. Side conditions: the loop shape,
@@ -114,7 +137,7 @@ are equal after renaming bound variables and unfolding generated definitions.
 Anything else gives **unknown**, never **not equivalent**: a failed match is a
 gap in the theorem library, not a bug in the code.
 
-## 5. PyroLogi decides whether a theorem applies (proposed)
+## 5. Deciding whether a theorem applies (proposed)
 
 PyroLogi's `maybe/2` reads a goal in three values (exists): `just(true)` when it
 is provable, `just(false)` when the knowledge base proves it false through a
@@ -134,14 +157,22 @@ This is where three values matter: an extractor that misses a fact leaves a
 side condition unknown, and the result is "not shown" rather than a wrong
 "holds".
 
+R1 uses a small local evaluator with this reading, not PyroLogi itself.
+**[dot]** Each side condition needs positive evidence from a complete parse of
+the function: missing evidence is unknown, and contradictory evidence (a fact
+and its `known_false`) is a checker error, never a pass. A pinned PyroLogi
+dependency is worth revisiting if the rules grow beyond this small set.
+
 ## 6. What a result claims (proposed)
 
 Four levels, reported separately, as the docs already keep syntax, sampling and
 proof apart:
 
 1. syntax (maraca-pl), 2. sampled (counter-example search),
-3. **rewrite-checked** (this note: named theorems applied, equivalent after
-rewriting), 4. proved (a Rattle build).
+3. **rewrite matched under checker rules; not Rattle-proved** (this note:
+named theorems applied, equal after rewriting), 4. proved (a Rattle build).
+
+The report uses those words, not "proved" or "verified". **[dot]**
 
 Rewrite-checked trusts the theorems. Until each is mirrored by an AnTT lemma
 that Rattle checks, a wrong theorem could give a wrong result. To lower that
@@ -152,32 +183,37 @@ search (left side against right side on sampled inputs), and the mutants from
 ## 7. Where the code lives (proposed)
 
 The rewrite checker reuses `contract_search.pl`'s readers and sits beside it in
-`tests/rattle_check/`. **Open:** PyroLogi as a second submodule (like
-maraca-pl), or a small three-valued evaluator in UnifyWeaver that follows
-`maybe/2`'s documented reading? A submodule keeps one implementation; the
-evaluator avoids a dependency for about a page of code.
+`tests/rattle_check/`, with its own small three-valued evaluator (§5). PyroLogi
+stays a separate project; a pinned dependency is for later, if the rules grow.
+**[dot]**
 
 ## 8. Slices (proposed)
 
-- **R1:** T0 for the stage 2 driver, and T1 and T3 for `test_sum`, reported as rewrite-checked in the tests.
+- **R1:** T1 and T3 for `test_sum`'s library function, one checked operation
+  per step, reported as "rewrite matched under checker rules; not
+  Rattle-proved" in the tests.
   Mutants: a body that also writes another variable (T1 doesn't apply), a
   requires that checks only the final sum (T3 doesn't apply), and a missing
-  fact in the extractor (unknown, falls back).
+  fact in the extractor (unknown, falls back), and a contradictory fact
+  (checker error).
+- **Later:** T0, once purity of the core and the driver's domain check can be
+  shown.
 - **R2:** T2 with stage 2's S2.3 (right folds).
 - **R3:** T4 with S2.4 (Fibonacci).
-- **R4:** for each rewrite-checked contract, emit the `proofs/Lib.antt` that
+- **R4:** for each contract whose rewrite matched, emit the `proofs/Lib.antt` that
   names the matching lemma, as in `accumulated`, so a Rattle build has the
   proof to check.
 
-## 9. Open questions
+## 9. Questions answered in review
 
-- **Open:** Is T3's side condition, "the requires is the generated `Fits`
-  definition for this step", narrow enough to trust, or should it be stated as
-  an implication between AnTT terms and checked by unfolding?
-- **Open:** The monads stay explicit in the functional form (`IO` for the
-  driver, `StateT` and `Either` for the loop), so that each effect is removed by
-  a named theorem **[John]**. Should each theorem remove one effect, or may one
-  theorem (T1 with T3) remove state and failure together?
-- **Open:** PyroLogi as a submodule, or a small evaluator in UnifyWeaver (§7)?
-- **Open:** Is "rewrite-checked" a useful level to report, or does it risk
-  being read as proved?
+- T3's side condition: match the resolved `Fits` definition, seed, step and
+  order, with no general implication checker in R1. **[dot]**
+- T1 and T3 stay separate: T1 keeps checked arithmetic and the panic path, T3
+  alone removes it. **[dot]**
+- A small local evaluator first; PyroLogi as a dependency later if needed.
+  **[dot]**
+- Reporting: "rewrite matched under checker rules; not Rattle-proved".
+  **[dot]**
+- The monads stay explicit, so each effect is removed by a named theorem
+  **[John]**; T0, for input and output, is deferred until purity and the
+  driver's domain can be shown. **[dot]**
