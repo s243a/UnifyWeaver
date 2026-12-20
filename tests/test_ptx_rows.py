@@ -482,6 +482,14 @@ class WalkTest(unittest.TestCase):
                     program_text=walk_text())
         self.assertIn("not_dense(4)", str(cm.exception))
 
+    def test_duplicate_root_fact_refused(self):
+        # [dot] on #4531: one root fact, so a root(1) in the program and
+        # another in the loaded facts is refused, not counted as one root.
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                    program_text=walk_text() + "\nroot(1).\n")
+        self.assertIn("roots([1,1])", str(cm.exception))
+
     def test_kernel_shape(self):
         export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
                          program_text=walk_text(2))
@@ -517,11 +525,30 @@ guarded(X, T) :- ( X > 3 -> T = 0 ; reaches_root(X) -> T = 1 ; T = 2 ).
 :- mode(reached(+)).
 :- ptx_id_inputs(reached/1, [1]).
 reached(X) :- reaches_root(X).
+
+% [dot] on #4531: overlapping all-bound tests in both clause orders.
+:- ptx_table(mark/1, [key([1])]).
+:- ptx_bound(marked_up/1, max_depth(3)).
+:- ptx_bound(up_marked/1, max_depth(3)).
+
+marked_up(X) :- mark(X).                         % success first
+marked_up(X) :- parent(X, P), marked_up(P).
+
+up_marked(X) :- parent(X, P), up_marked(P).      % recursion first
+up_marked(X) :- mark(X).
+
+:- mode(success_first(+)).
+:- ptx_id_inputs(success_first/1, [1]).
+success_first(X) :- marked_up(X).
+
+:- mode(recursion_first(+)).
+:- ptx_id_inputs(recursion_first/1, [1]).
+recursion_first(X) :- up_marked(X).
 """
 # A chain 1 <- 2 <- ... <- 7 (node k has depth k - 1), and node 9 whose
 # parent 8 has neither a parent nor a root fact.
 INCOMPLETE_FACTS = ("root(1). parent(2, 1). parent(3, 2). parent(4, 3). parent(5, 4). "
-                    "parent(6, 5). parent(7, 6). parent(9, 8).")
+                    "parent(6, 5). parent(7, 6). parent(9, 8). mark(1). mark(7).")
 
 
 @unittest.skipUnless(HAVE_SWIPL, "needs swipl")
@@ -555,6 +582,22 @@ class IncompleteTest(unittest.TestCase):
         by = self.run_case("guarded/2")
         self.assertEqual([by[x] for x in (5, 6, 7)], [("ok", 0, [0])] * 3)
         self.assertEqual(by[3], ("ok", 0, [1]))
+
+    def test_clause_order_success_first(self):
+        # A marked node answers before its recursion; past the bound
+        # otherwise. Node k has depth k - 1; nodes 1 and 7 are marked.
+        by = self.run_case("success_first/1")
+        self.assertEqual([by[x][0] for x in range(1, 8)],
+                         ["ok", "ok", "ok", "ok", "incomplete", "incomplete", "ok"])
+
+    def test_clause_order_recursion_first(self):
+        # A live recursion past the bound is incomplete even where the later
+        # clause, mark(7), would succeed: the row contract is first answer
+        # within the bound, not SWI's unbounded search (which says yes).
+        by = self.run_case("recursion_first/1")
+        self.assertEqual([by[x][0] for x in range(1, 8)],
+                         ["ok", "ok", "ok", "ok", "incomplete", "incomplete", "incomplete"])
+        self.assertEqual(by[9][0], "fail")             # 9 -> 8: no parent, no mark
 
     def test_test_predicate(self):
         by = self.run_case("reached/1")
@@ -717,7 +760,7 @@ class PtxasTest(unittest.TestCase):
             self.assemble(exp, 3)
 
     def test_unrolled_walk_assembles(self):
-        # The depth-64 walk (about 5,800 ops), at the JIT level RowPredicateOp
+        # The depth-64 walk (about 5,700 ops), at the JIT level RowPredicateOp
         # uses for it: seconds at -O1, minutes at the default -O3.
         walk = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=walk_text())
         self.assertGreater(len(walk["case"]["ops"]), R.LARGE_KERNEL_OPS)

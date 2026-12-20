@@ -34,11 +34,16 @@ Checks, each printed as PASS / FAIL:
    walk written as clauses, both recursions unrolled to max_depth 64) on
    the 7-node tree, the depth-64 leaves and a 255-node tree matches SWI,
    the addendum's tree_distance_row/3 and the simulator; with the bound at
-   63 the depth-64 rows are incomplete. The kernel (about 5,800 ops) is
-   loaded at JIT level 1; the load time is printed;
-8. slice 3, [dot] on #4528: negation and if-then-else over an incomplete
-   recursion pass the status through, and an untaken branch is masked;
-9. no host synchronisation inside a warmed walk_distance/3 call.
+   63 the depth-64 rows are incomplete. The kernel (about 5,700 ops) is
+   loaded through the driver's JIT at level 1; the cold first call (JIT
+   and table upload) and a warmed call are timed separately;
+8. slice 3, [dot] on #4528 and #4531: negation and if-then-else over an
+   incomplete recursion pass the status through, an untaken branch is
+   masked, and overlapping clauses in both orders give the first answer
+   within the bound;
+9. a mixed walk_distance/3 batch (answers, bad IDs, incomplete rows) on a
+   non-default stream with queued work matches SWI ([dot] on #4531);
+10. no host synchronisation inside a warmed walk_distance/3 call.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -230,11 +235,21 @@ def main() -> int:
             export = R.lower([], "walk_distance/3", facts, program_text=text)
             want = R.oracle([], "walk_distance/3", facts, rows, program_text=text)
             op = R.RowPredicateOp(export)
-            t0 = time.time()
+            x = torch.tensor(rows, dtype=torch.int64, device=dev)
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            op(x)
+            torch.cuda.synchronize()
+            cold = time.perf_counter() - t0
+            t0 = time.perf_counter()
+            op(x)
+            torch.cuda.synchronize()
+            warm = time.perf_counter() - t0
             got = gpu_results(op, rows, dev)
             print(f"  walk_distance/3, {len(parents)} nodes, max_depth {k}: "
                   f"{len(export['case']['ops'])} ops, JIT level {op.jit_opt_level}, "
-                  f"first call {time.time() - t0:.1f} s")
+                  f"cold first call {cold:.2f} s, warmed call {warm * 1000:.2f} ms "
+                  f"({len(rows)} rows)")
             compare(f"walk_distance/3 {len(parents)} nodes", got, want)
             compare("walk_distance/3 GPU vs simulator", got[:200], op.rp.run_cpu(rows[:200]))
             valid, defn = T.definition_rows(facts, rows)
@@ -255,7 +270,8 @@ def main() -> int:
     def _8():
         rows = [[x] for x in range(0, 11)] * 10
         seen = set()
-        for pred in ("no_root_path/2", "root_path/2", "guarded/2", "reached/1"):
+        for pred in ("no_root_path/2", "root_path/2", "guarded/2", "reached/1",
+                     "success_first/1", "recursion_first/1"):
             export = R.lower([], pred, T.INCOMPLETE_FACTS, program_text=T.INCOMPLETE)
             want = R.oracle([], pred, T.INCOMPLETE_FACTS, rows, program_text=T.INCOMPLETE)
             op = R.RowPredicateOp(export)
@@ -264,6 +280,26 @@ def main() -> int:
             compare(f"{pred} GPU vs simulator", got, op.rp.run_cpu(rows))
             seen |= {g["status"] for g in got}
         assert {"ok", "fail", "incomplete"} <= seen, seen
+
+    @check("slice 3: a mixed walk_distance/3 batch on a non-default stream")
+    def _8b():
+        facts = T.tree_facts(T.DECL_TREE)
+        text = T.walk_text(2)                  # node 7 (depth 3) is past the bound
+        rows = [[4, 5], [7, 1], [0, 3], [3, 9], [6, 6], [7, 7], [2, 3], [1, 8]] * 64
+        export = R.lower([], "walk_distance/3", facts, program_text=text)
+        want = R.oracle([], "walk_distance/3", facts, rows, program_text=text)
+        op = R.RowPredicateOp(export)
+        s = torch.cuda.Stream(device=dev)
+        with torch.cuda.stream(s):
+            junk = torch.randn((2048, 2048), device=dev)
+            for _ in range(4):
+                junk = junk @ junk
+                junk = junk / junk.norm()
+        got = gpu_results(op, rows, dev, stream=s)
+        compare("walk_distance/3 mixed batch", got, want)
+        compare("walk_distance/3 mixed batch GPU vs simulator", got, op.rp.run_cpu(rows))
+        kinds = {(g["status"], g["bad"] > 0) for g in got}
+        assert {("ok", False), ("ok", True), ("incomplete", False)} <= kinds, kinds
 
     @check("slice 3: no host synchronisation inside a warmed walk_distance/3 call")
     def _9():

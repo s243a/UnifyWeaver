@@ -261,6 +261,19 @@ test(id_column_checked) :-
     lower_refusal(top/2, P, [root(1), par(2, 1), par(3, 9)], [ids(3)], Why),
     Why == id_column_outside_ids(par/2, par(3, 9), 3).
 
+% Ops with the same inputs share one wire, though each op is built as a
+% fresh anonymous dict ([dot] on #4531): X's ID check runs once for both
+% lookups.
+test(identical_ops_share_a_wire) :-
+    P = [(:- mode(both(+, -))), (:- ptx_id_inputs(both/2, [1])),
+         (:- ptx_table(a/2, [key([1])])), (:- ptx_table(b/2, [key([1])])),
+         (both(X, Y) :- a(X, U), b(X, V), Y is U + V)],
+    ptx_row_lower(both/2, P, [a(1, 5), b(1, 7), b(2, 1)], [ids(2)], E),
+    findall(Op, ( member(Op, E.case.ops), Op.op == boolean,
+                  Op.expr.op == and, Op.expr.args = [G|_], is_dict(G),
+                  G.op == ge ), Checks),
+    length(Checks, 1).
+
 :- end_tests(ptx_row_lower).
 
 % The tree check of `:- ptx_tree(root/1, parent/2)` (slice 3): the
@@ -283,6 +296,10 @@ test(no_root) :-
 
 test(two_roots) :-
     tree_check([root(1), root(2), parent(3, 1)], W), W == roots([1, 2]).
+
+% [dot] on #4531: a duplicate root fact is two root facts, not one root.
+test(duplicate_root_fact) :-
+    tree_check([root(1), root(1), parent(2, 1)], W), W == roots([1, 1]).
 
 test(root_has_parent) :-
     tree_check([root(1), parent(1, 2), parent(2, 1)], W),

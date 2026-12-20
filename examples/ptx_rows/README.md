@@ -121,7 +121,7 @@ on zeros and can't raise an exact-mode check. Lookups read at a safe key
   lookup (the parent of the parent), with no run-time check.
 
 Unrolling makes long straight-line kernels: the depth-64 walk is about
-5,800 Circuit IR ops (an op already emitted with the same inputs is
+5,700 Circuit IR ops (an op already emitted with the same inputs is
 reused). The CUDA driver's JIT takes minutes on such a kernel at its default
 optimization level and seconds at level 1, so `RowPredicateOp` loads a
 kernel of more than 2,000 ops at level 1 (`jit_opt_level`). A loop

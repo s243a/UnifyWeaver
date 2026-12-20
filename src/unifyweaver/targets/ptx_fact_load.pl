@@ -18,8 +18,8 @@
 % directive (slice 3), the addendum's valid_tree/0 as a load check:
 %
 %   load_check(tree(Root/1, Parent/2))
-%       exactly one root fact; the root has no parent fact; at most one
-%       parent fact per node; every parent is a node (the root or a node
+%       exactly one root fact (a duplicate root fact is refused); the
+%       root has no parent fact; at most one parent fact per node; every parent is a node (the root or a node
 %       with a parent fact) other than the child; every node reaches the
 %       root (no cycle); the nodes are the dense rows 1..N (addendum
 %       section 3.2), so N, their count, is the ID domain. Witnesses:
@@ -179,8 +179,10 @@ known_check(tree(_, _)).
 % tree_violation(+RootRows, +ParentRows, -Witness): the first way the
 % facts fail to form one tree, as valid_tree/0 of the addendum states it.
 tree_violation(RRows, PRows, Witness) :-
+    % One root *fact*, not one distinct root: a duplicate root(1) would
+    % pass as one root while the ID domain counts rows ([dot] on #4531).
     findall(R, ( member(F, RRows), arg(1, F, R) ), Roots0),
-    sort(Roots0, Roots),
+    msort(Roots0, Roots),
     (   Roots \= [_]
     ->  Witness = roots(Roots)
     ;   Roots = [Root],

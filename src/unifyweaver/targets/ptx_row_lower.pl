@@ -237,8 +237,11 @@ bool_wire(W, St0, St) :- fresh(b, 0, 1, W, St0, St).
 
 % op_wire(+Kind, +Op, -Out): the wire of Op (a dict without `out`), a
 % fresh bool or value wire, or the wire of the same op emitted before.
+% The cache key is ground: an anonymous dict's tag is a fresh variable,
+% so two separately built `_{...}` ops are never == ([dot] on #4531).
 op_wire(Kind, Op, Out, St0, St) :-
-    Key = Kind-Op,
+    canon(Op, COp),
+    Key = Kind-COp,
     (   get_assoc(Key, St0.cse, Out0)
     ->  Out = Out0, St = St0
     ;   (   Kind == bool -> bool_wire(Out, St0, S1) ; value_wire(Out, St0, S1) ),
@@ -257,6 +260,17 @@ b_and(A, B, Out, St0, St) :-
     ;   B == 1 -> Out = A, St = St0
     ;   A == B -> Out = A, St = St0
     ;   op_wire(bool, _{op:boolean, expr:_{op:and, args:[A, B]}}, Out, St0, St)
+    ).
+
+% canon(+Term, -Ground): dicts as d(SortedPairs), recursively.
+canon(T, C) :-
+    (   is_dict(T)
+    ->  dict_pairs(T, _, Ps),
+        findall(K-V, ( member(K-V0, Ps), canon(V0, V) ), CPs),
+        C = d(CPs)
+    ;   is_list(T)
+    ->  maplist(canon, T, C)
+    ;   C = T
     ).
 
 b_and_list([], 1, St, St).

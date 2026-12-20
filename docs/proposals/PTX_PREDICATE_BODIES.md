@@ -406,7 +406,7 @@ column), and skip the second table.
    `tree_distance_row/3`: rows within the bound agree, rows with a node
    deeper than the bound are `incomplete`, and trees that fail
    `valid_tree/0` are refused when they load. The unrolled depth-64 walk is
-   about 5,800 ops; the driver's JIT compiles it at level 1 in seconds (it
+   about 5,700 ops; the driver's JIT compiles it at level 1 in seconds (it
    takes minutes at the default), which `RowPredicateOp` does for kernels
    over 2,000 ops. **Open:** a loop lowering, so the kernel's size does
    not grow with the bound.
