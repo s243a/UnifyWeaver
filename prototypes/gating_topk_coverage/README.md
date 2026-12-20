@@ -138,3 +138,41 @@ for the claim "the recorded folder is in the top k":
 These are descriptive: the decile edges come from the same data and nothing
 was held out. A calibrated gate needs the bookmark-grouped split described
 in the gating note.
+
+## Results: folder title vs title cloud (same export)
+
+`results_export_folder_reps.json`, run at 3b2e4a4 on John's PC (CPU), same
+encoders and revisions as above. Each model's `title` rep reproduces its
+main-table counts exactly. Exact folder-id grade over all 20,317 placements
+and all 2,288 folders; "cloud" is the URL-masked title cloud unless named.
+
+| Recorded folder within | e5-small title | e5-small cloud | e5-base title | e5-base cloud | e5-base title + cloud |
+|---|---|---|---|---|---|
+| top 1 | 16.6% | 22.7% | 18.0% | 26.9% | 24.7% |
+| top 10 | 38.5% | 56.4% | 42.8% | 63.0% | 60.9% |
+| top 50 | 56.4% | 75.8% | 62.3% | 81.3% | 82.4% |
+| top 100 | 65.3% | 83.5% | 71.3% | 87.3% | 89.2% |
+| median rank | 30 | 7 | 18 | 5 | 5 |
+
+- The title cloud lifts top-10 coverage by about 18 points (e5-small) and 20
+  points (e5-base), and cuts the median rank from 18 to 5 for e5-base.
+- Masking every placement of the same URL, rather than only the placement
+  being ranked, changes top 10 by at most 0.1 points: twins filed in two
+  folders do not explain the gain.
+- Averaging title and cloud cosines is worse than the cloud alone at top 10
+  (60.9% against 63.0% for e5-base) and better further down (89.2% against
+  87.3% at top 100). A tuned weight might do better; none was tried.
+- 793 placements (3.9%) are the only titled bookmark in their folder, and 340
+  folders hold no titled bookmark, so a cloud alone can never find those. All
+  793 count as misses in the cloud columns (797 under the URL mask).
+- Any-home grade (credit for any folder holding the same URL), the grade that
+  auto-search-grammar Track G used: e5-base cloud 66.9% at top 10, 83.2% at
+  top 50; title 47.4% and 65.8%. Track G's unfitted centroid cosine was 68.9%
+  at top 10, on 916 held-out bookmarks against 1,449 folders, so the two are
+  close but not the same test.
+- On placements whose URL occurs once (15,881), e5-base cloud is 63.0% at top
+  10 and 80.1% at top 50, the same as on all placements at top 10.
+
+As with the main table, nothing was held out: the clouds use every other
+filing in the export, which a filing ranker would only have for past filings.
+
