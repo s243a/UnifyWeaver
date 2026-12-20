@@ -712,7 +712,7 @@ best(X, M) :- aggregate_all(max(W), likes(X, _, W), M).
 
 :- mode(worst(+, -)).
 :- ptx_id_inputs(worst/2, [1]).
-worst(X, M) :- aggregate_all(min(W - 1), likes(X, _, W), M).
+worst(X, M) :- aggregate_all(min(V), ( likes(X, _, W), V is W - 1 ), M).
 
 :- mode(likes_n(+, +, -)).
 :- ptx_id_inputs(likes_n/3, [1]).
@@ -792,6 +792,26 @@ wf(X) :- likes(X, _, _), likes(X, _, _).
 pairs_first(X, S) :- aggregate_all(sum(9000000), pf(X), S).
 pf(X) :- likes(X, _, _), likes(X, _, _).
 pf(X) :- up(X, _).
+
+% [dot] on #4543: an intermediate built from constants only is still
+% checked, when it runs (in a branch: only for the rows that take it).
+w3(X) :- X = 9000000.
+w3(X) :- X = 8000000.
+w3(X) :- X = -8000000.
+
+:- mode(cancel_top(+, -)).
+cancel_top(_, S) :- aggregate_all(sum(W), w3(W), S).
+
+:- mode(cancel(+, -)).
+cancel(X, S) :- ( X > 0 -> aggregate_all(sum(W), w3(W), S) ; S = 0 ).
+
+:- mode(folded(+, -)).
+folded(X, Y) :- ( X > 0 -> Y is 9000000 + 8000000 - 8000000 ; Y = 0 ).
+
+% The result unifies: an integer constant is compared as a term.
+:- mode(two(+, -)).
+:- ptx_id_inputs(two/2, [1]).
+two(X, T) :- ( aggregate_all(count, likes(X, _, _), 2) -> T = 1 ; T = 0 ).
 """
 # 1 likes 2, 3, 4; 2 likes 1, 2 (twice: a duplicate fact counts twice);
 # 3 likes 3; 4 likes 1, 2; 5 likes nobody. A chain 1 <- 2 <- 3 <- 4 for the
@@ -872,6 +892,52 @@ class AggregateTest(unittest.TestCase):
         self.run_pred("walk_first/2", [[x] for x in AGG_IDS])
         self.run_pred("pairs_first/2", [[x] for x in AGG_IDS])
 
+    def test_constant_intermediates_checked(self):
+        # [dot] on #4543: 9000000 + 8000000 must not fold away unchecked.
+        rows = [[x] for x in (-3, 0, 1, 7)]
+        _rp, got, _ = self.run_pred("cancel_top/2", rows)
+        self.assertEqual({g["status"] for g in got}, {"check_failed"})
+        for pred in ("cancel/2", "folded/2"):
+            _rp, got, _ = self.run_pred(pred, rows)
+            self.assertEqual([g["status"] for g in got],
+                             ["ok", "ok", "check_failed", "check_failed"], pred)
+
+    def test_result_unifies(self):
+        # [dot] on #4543: SWI unifies the result, so 1+0 is not 1 (refused
+        # here), and an integer constant is compared.
+        _rp, got, _ = self.run_pred("two/2", [[x] for x in AGG_IDS])
+        self.assertEqual(self.outputs(got)[2:7], [0, 0, 0, 1, 0])
+        text = (":- mode(sum_term(+, -)).\n"
+                "sum_term(_, T) :- ( aggregate_all(count, true, 1+0) -> T = 1 ; T = 0 ).\n")
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "sum_term/2", AGG_FACTS, program_text=AGG + text)
+        self.assertIn("non_integer_constant(1+0)", str(cm.exception))
+        self.assertEqual(swi_direct(text, "", "sum_term(1, O)"), ["0"])
+
+    def test_oracle_matches_swi_itself(self):
+        # The row oracle against SWI's own aggregate_all/3 on the same
+        # clauses ([dot] on #4543), on every row the oracle answers.
+        for pred, rows in [("liked/2", [[x] for x in range(1, 7)]),
+                           ("total/2", [[x] for x in range(1, 7)]),
+                           ("best/2", [[x] for x in range(1, 7)]),
+                           ("worst/2", [[x] for x in range(1, 7)]),
+                           ("common/3", [[x, y] for x in range(1, 7) for y in range(1, 7)]),
+                           ("proofs/2", [[x] for x in range(1, 7)]),
+                           ("control/2", [[x] for x in range(1, 7)]),
+                           ("popular/2", [[x] for x in range(1, 7)]),
+                           ("likes_n/3", [[x, n] for x in range(1, 7) for n in range(4)]),
+                           ("two/2", [[x] for x in range(1, 7)])]:
+            want = R.oracle([], pred, AGG_FACTS, rows, program_text=AGG)
+            name, arity = pred.split("/")
+            goals = []
+            for r in rows:
+                args = [str(v) for v in r] + ["O"] * (int(arity) - len(r))
+                goals.append(f"{name}({', '.join(args)})")
+            direct = swi_direct(AGG, AGG_FACTS, *goals)
+            for r, w, d in zip(rows, want, direct):
+                expect = "fail" if w["status"] == "fail" else str(w["outputs"][0])
+                self.assertEqual(d, expect, (pred, r))
+
     def test_kernel_slots(self):
         export = R.lower([], "common/3", AGG_FACTS, program_text=AGG)
         names = sorted(t["name"] for t in export["case"]["decls"]["tables"])
@@ -886,6 +952,9 @@ class AggregateTest(unittest.TestCase):
         for text, why in [
             (":- mode(bag(+, -)).\nbag(X, L) :- aggregate_all(bag(Y), likes(X, Y, _), L).\n",
              "variable_length_output"),
+            (":- mode(tmpl(+, -)).\n:- ptx_id_inputs(tmpl/2, [1]).\n"
+             "tmpl(X, M) :- aggregate_all(min(W - 1), likes(X, _, W), M).\n",
+             "aggregate_template_not_a_variable"),
             (":- mode(named(+, -)).\n:- ptx_id_inputs(named/2, [1]).\n"
              ":- ptx_named(tree_distance/3).\n:- ptx_bound(anc/2, max_depth(4)).\n"
              "named(X, C) :- aggregate_all(count, tree_distance(X, X, _), C).\n",
@@ -895,6 +964,19 @@ class AggregateTest(unittest.TestCase):
                 R.lower([DEFINITION], text.split("(")[1].split(",")[0] + "/2",
                         AGG_FACTS, program_text=AGG + text)
             self.assertIn(why, str(cm.exception))
+
+
+def swi_direct(program_text, facts, *goals):
+    """Each goal in plain SWI on the program's clauses and the facts (the
+    ptx_ and mode directives dropped): its output O, or "fail"."""
+    keep = [line for line in program_text.splitlines() if not line.startswith(":-")]
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "p.pl"
+        src.write_text("\n".join(keep) + "\n" + facts.replace(". ", ".\n") + "\n")
+        calls = ", ".join(f"\\+ \\+ ( {g} -> print(O) ; write(fail) ), nl" for g in goals)
+        done = subprocess.run(["swipl", "-q", "-g", f"consult('{src}'), {calls}", "-t", "halt"],
+                              capture_output=True, text=True, check=True)
+    return done.stdout.split()
 
 
 def generic_td_text(max_depth):

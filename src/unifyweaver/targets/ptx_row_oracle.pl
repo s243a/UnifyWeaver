@@ -263,7 +263,7 @@ aggregate(Spec, G, TG, Res, Pos, Ctx) :-
     ;   arg(1, State, Final)
     ),
     agg_final(Spec, Final, V),
-    (   var(Res) -> Res = V ; eval(Res, VR), VR =:= V ).
+    Res = V.                         % unified, as SWI's (not evaluated)
 
 agg_step(count, A0, A) :- ( A0 == none -> A = 1 ; A is A0 + 1, ok_value(A) ).
 agg_step(sum(E), A0, A) :- eval(E, V), ( A0 == none -> A = V ; A is A0 + V, ok_value(A) ).

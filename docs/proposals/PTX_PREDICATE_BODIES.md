@@ -700,7 +700,17 @@ where the classifier has bounded `G`'s proofs per row (S5).
   chain of additions, one op each, so the exact-mode checks see SWI's
   running sums (a third 6,000,000 is `check_failed`); `max(E)` and
   `min(E)` are a select chain and fail when there is no proof, as SWI's
-  do. A bound `R` is a comparison.
+  do. The result unifies, as SWI's does **[dot]**: `R` is a variable or
+  an integer, so `aggregate_all(count, true, 1+0)` is refused rather than
+  evaluated. `max`/`min` take a variable template only: with no proof,
+  SWI's `aggregate_all(min(W - 1), G, M)` gives `M = W - 1` unevaluated.
+- **Folded constants are checked [dot]:** a node whose inputs are all
+  constants (`9000000 + 8000000`, or a running sum of unconditional
+  proofs) is folded at compile time, out of the check's sight. Outside
+  ±2^24 it now becomes an op that fails its check exactly when the goal
+  runs, so `9000000 + 8000000 - 8000000` is `check_failed`, as in SWI,
+  only on the rows that evaluate it. This also fixes slice 2's
+  arithmetic, which had the same fold.
 - **Refused:** a named method inside an aggregate (it is a separate
   launch, S6), an aggregate inside a looped recursion site (§8), `bag` and
   `set` (variable-length outputs, the classifier).

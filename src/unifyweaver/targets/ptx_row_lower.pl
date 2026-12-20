@@ -1348,10 +1348,12 @@ expr(N, _, _, N, St, St) :- integer(N), !, exact_const(N).
 expr(N, _, _, _, _, _) :- number(N), !, refuse(not_exact(N)).
 expr(A + B, R, Env, W, St0, St) :- !,
     expr(A, R, Env, WA, St0, S1), expr(B, R, Env, WB, S1, S2),
-    sum([WA-1, WB-1], 0, W, value, S2, St).
+    sum([WA-1, WB-1], 0, W0, value, S2, S3),
+    exact_fold(R, W0, W, S3, St).
 expr(A - B, R, Env, W, St0, St) :- !,
     expr(A, R, Env, WA, St0, S1), expr(B, R, Env, WB, S1, S2),
-    sum([WA-1, WB-(-1)], 0, W, value, S2, St).
+    sum([WA-1, WB-(-1)], 0, W0, value, S2, S3),
+    exact_fold(R, W0, W, S3, St).
 expr(-A, R, Env, W, St0, St) :- !,
     expr(A, R, Env, WA, St0, S1),
     sum([WA-(-1)], 0, W, value, S1, St).
@@ -1359,7 +1361,35 @@ expr(+A, R, Env, W, St0, St) :- !,
     expr(A, R, Env, W, St0, St).
 expr(A * B, R, Env, W, St0, St) :- !,
     expr(A, R, Env, WA, St0, S1), expr(B, R, Env, WB, S1, S2),
-    product(WA, WB, W, S2, St).
+    (   integer(WA), integer(WB)
+    ->  W0 is WA * WB, exact_fold(R, W0, W, S2, St)
+    ;   product(WA, WB, W, S2, St)
+    ).
+
+% exact_fold(+R, +W0, -W): a node whose inputs are all constants folds to
+% a constant, which the exact-mode check would never see. Outside ±2^24
+% it becomes an op that fails its check exactly when the goal runs (R),
+% so the row is check_failed exactly when SWI's is ([dot] on #4543:
+% 9000000 + 8000000 - 8000000 must not pass). Unconditional (R = 1): an
+% affine with the constant as its bias, which fails its static check.
+% Under a wire R: R · 2^24 + R · sign(W0), whose running sum leaves the
+% exact range when R is 1 and is 0 otherwise (an op's weights must be
+% exact, so the constant itself can't be a weight). Its value is only
+% read on rows that are check_failed.
+exact_fold(R, W0, W, St0, St) :-
+    fp32_exact_max(M),
+    (   integer(W0), abs(W0) > M
+    ->  (   R == 1
+        ->  op_wire(value, _{op:affine, bias:W0, terms:[]}, W, St0, St)
+        ;   R == 0
+        ->  W = 0, St = St0
+        ;   Sg is sign(W0),
+            Big is Sg * M,
+            op_wire(value, _{op:affine, bias:0,
+                             terms:[_{w:Big, x:R}, _{w:Sg, x:R}]}, W, St0, St)
+        )
+    ;   W = W0, St = St0
+    ).
 expr(max(A, B), R, Env, W, St0, St) :- !,
     expr(A, R, Env, WA, St0, S1), expr(B, R, Env, WB, S1, S2),
     b_cmp(ge, WA, WB, C, S2, S3),
@@ -1429,19 +1459,28 @@ aggregate(Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     agg_reduce(Op, Slots, Total, Has, S3, S4),
     b_and(Alive, Has, Ok0, S4, S5),
     b_minus(Alive, Ok0, F0, S5, S6),
+    % The result unifies, as SWI's does ([dot] on #4543): a variable, or
+    % an integer; aggregate_all(count, G, 1+0) is not evaluated.
     (   var(Res), \+ env_bound(Env0, Res)
     ->  env_put(Env0, Res, Total, none, Env), Ok = Ok0, Fs = [F0], St = S6
     ;   Env = Env0,
-        expr(Res, Ok0, Env0, WR, S6, S7),
-        mask(Ok0, Total, MT, S7, S8),
-        test(eq, MT, WR, Ok0, Ok, F1, S8, St),
+        term_wire(Env0, Res, WR),
+        test(eq, Total, WR, Ok0, Ok, F1, S6, St),
         append([F0], F1, Fs)
     ).
 
 agg_spec(count, count, none) :- !.
 agg_spec(sum(E), sum, E) :- !.
-agg_spec(max(E), max, E) :- !.
-agg_spec(min(E), min, E) :- !.
+agg_spec(max(E), max, E) :- !, agg_template(max(E)).
+agg_spec(min(E), min, E) :- !, agg_template(min(E)).
+
+% SWI's max/min keep the template itself as the state before the first
+% proof, so with no proof aggregate_all(min(W - 1), G, M) gives M = W - 1
+% unevaluated instead of failing. Only a variable template fails as
+% documented: other templates are refused ([dot] on #4543: match SWI).
+agg_template(S) :-
+    arg(1, S, E),
+    (   var(E) -> true ; refuse(aggregate_template_not_a_variable(S)) ).
 agg_spec(S, _, _) :- refuse(no_primitive(aggregate_all(S))).
 
 % agg_reduce(+Op, +Slots, -Total, -Has): Slots are s(Exists, Value), the
@@ -1457,7 +1496,9 @@ agg_reduce(max, Slots, Total, Has, St0, St) :-
 agg_reduce(min, Slots, Total, Has, St0, St) :-
     foldl(best_slot(lt), Slots, 0-0-St0, Total-Has-St).
 
-sum_slot(s(_, V), P0-St0, P-St) :- sum([P0-1, V-1], 0, P, value, St0, St).
+sum_slot(s(O, V), P0-St0, P-St) :-
+    sum([P0-1, V-1], 0, P1, value, St0, S1),
+    exact_fold(O, P1, P, S1, St).          % a folded running sum is checked too
 
 % The slot replaces the best so far when it exists and there is none yet,
 % or it is better (SWI: M is max(M0, X)).
