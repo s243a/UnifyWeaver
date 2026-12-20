@@ -43,3 +43,43 @@ HF_HUB_OFFLINE=1 python3 topk_coverage.py /path/to/export.rdf --out coverage.jso
     --model intfloat/e5-small-v2 --model intfloat/e5-base-v2
 python3 -m pytest -q test_topk_coverage.py
 ```
+
+## Results: John's 2026-12-19 export
+
+`results_export_coverage.json`. 20,317 bookmarks ranked against all 2,288
+folders, frozen encoders, exact folder-id grade (the title-equivalent grade
+differs by at most 0.1 point).
+
+| Recorded folder within | e5-small-v2 (deployed) | e5-base-v2 |
+|---|---|---|
+| top 1 | 16.6% | 18.0% |
+| top 5 | 31.1% | 34.8% |
+| top 10 | 38.5% | 42.8% |
+| top 20 | 45.8% | 51.3% |
+| top 50 | 56.4% | 62.3% |
+| top 100 | 65.3% | 71.3% |
+| median rank | 30 | 18 |
+| ≤ 2 hops from the top-1 folder | 33.5% | 36.4% |
+| ≤ 2 hops from some top-10 folder | 54.8% | 62.7% |
+
+- "The right folder is on page 1 (top 10)" does not hold for bookmarks in
+  general: under half land there with either encoder.
+- The top-1 cosine separates easy from hard bookmarks. For e5-base the
+  top-10 rate rises from 13.9% in the lowest tenth of top-1 scores to 76.6%
+  in the highest; the top-50 rate from 35.7% to 87.3%.
+- Two-hop locality around the single top pick covers about a third of
+  filings; around the whole top 10 it covers about 60%, close to top-50
+  coverage at a smaller list size.
+
+Applying the gating rule (more than 95% posterior mass above 75%, or below
+25%, Beta(1,1) prior; PyroLogi `soft_verdict/2`) to each top-1 score decile,
+for the claim "the recorded folder is in the top k":
+
+| Claim | e5-small-v2 | e5-base-v2 |
+|---|---|---|
+| in top 10 | unlikely in deciles 1-3, unknown elsewhere (top decile 76.0%, mass 0.84) | unlikely in deciles 1-2, unknown elsewhere (top decile 76.6%, mass 0.95, just short) |
+| in top 50 | unlikely in decile 1, likely in deciles 9-10 | likely in deciles 8-10 |
+
+These are descriptive: the decile edges come from the same data and nothing
+was held out. A calibrated gate needs the bookmark-grouped split described
+in the gating note.
