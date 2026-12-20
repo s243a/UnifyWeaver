@@ -499,6 +499,14 @@ def measure_folder_reps(folders, bookmarks, model_name, batch_size=256, chunk=10
     def topk(r):
         return {str(k): int((r <= k).sum()) for k in KS}
 
+    def median_rank(r, nf):
+        # None when the median falls among unscorable answers: the sentinel
+        # counts as a miss, it is not a rank to report
+        if not len(r):
+            return None
+        med = float(np.median(r.astype(np.float64)))
+        return med if med <= nf else None
+
     out = {
         "model": model_name,
         "revision": sha,
@@ -513,7 +521,7 @@ def measure_folder_reps(folders, bookmarks, model_name, batch_size=256, chunk=10
         r = ranks[m]
         out["reps"][m] = {
             "hit_at_exact": topk(r["exact"]),
-            "median_rank_exact": float(np.median(r["exact"])) if n else None,
+            "median_rank_exact": median_rank(r["exact"], nf),
             "hit_at_exact_url_once_in_export": topk(r["exact"][single_url]),
             "hit_at_title_equivalent_sensitivity": topk(r["title"]),
             "hit_at_any_home_sensitivity": topk(r["home"]),

@@ -248,8 +248,10 @@ def test_unscorable_answers_never_hit_even_on_a_tiny_catalog(tmp_path):
         for grade in ("hit_at_exact", "hit_at_title_equivalent_sensitivity",
                       "hit_at_any_home_sensitivity"):
             assert all(v == 0 for v in rep[grade].values()), (m, grade)
+        assert rep["median_rank_exact"] is None, m   # not the sentinel as a rank
     assert r["reps"]["title"]["hit_at_exact"]["100"] == 2
     assert r["reps"]["title_plus_cloud_mask_url"]["hit_at_exact"]["100"] == 2
+    assert r["reps"]["title"]["median_rank_exact"] <= len(folders)
 
 
 def test_any_home_counts_untitled_placements(tmp_path):
