@@ -374,6 +374,13 @@ column), and skip the second table.
    fails (Else), ends unfinished or in error (neither; the status
    propagates), and succeeds with a Then that fails (the row fails; Else
    does not run).
+   **Exists:** `src/unifyweaver/targets/ptx_row_lower.pl` (`ptx_row_lower/5`),
+   with `ptx_fact_load.pl` running the classifier's load checks on the
+   loaded facts first ([dot] on #4515) and `ptx_row_oracle.pl` as the SWI
+   answer; `near/4` runs `tree_distance/3` as a prior launch. Tested by
+   `tests/test_ptx_row_lower.pl` and `tests/test_ptx_rows.py` (simulator);
+   GPU checks in `examples/ptx_rows/gpu_check.py`. See
+   [examples/ptx_rows/README.md](../../examples/ptx_rows/README.md).
 3. **S4 unrolling.** Derive the `parent_walk` tier from clauses instead of
    writing it, and check it against the addendum's definition.
 4. **S5 per-row aggregates**, then the generic `tree_distance/3` as the

@@ -1,0 +1,92 @@
+:- encoding(utf8).
+% SPDX-License-Identifier: MIT OR Apache-2.0
+% Copyright (c) 2026 John William Creighton (@s243a)
+%
+% ptx_rows.pl - command line for the slice 2 row lowering
+% (src/unifyweaver/targets/ptx_row_lower.pl) and its SWI oracle
+% (ptx_row_oracle.pl). Python's wam_circuit_py/ptx_rows.py calls it.
+%
+%   swipl scripts/ptx_rows.pl lower  < in.json > export.json
+%   swipl scripts/ptx_rows.pl oracle < in.json > results.json
+%
+% in.json:
+%   {"program": ["file.pl", ...],      clauses and directives, read as terms
+%    "program_text": "...",             optional, more clauses as text
+%    "facts": "root(1). parent(2, 1).", the loaded facts, as text
+%    "predicate": "near/4",
+%    "options": {"ids": 7, "max_depth": 64},   optional
+%    "rows": [[4, 5, 2], ...]}          oracle only
+%
+% lower writes the export dict, or {"refused": "<reason>"} when the
+% classifier, a load check or the lowering refuses. oracle writes
+% {"results": [{"status": "ok", "outputs": [...], "bad": 0}, ...]} with
+% status ok, fail or check_failed (a bad row is status ok with bad > 0,
+% the op's contract).
+
+:- use_module(library(http/json)).
+:- use_module(library(main)).
+:- use_module('../src/unifyweaver/targets/ptx_body_shape').
+:- use_module('../src/unifyweaver/targets/ptx_row_lower').
+:- use_module('../src/unifyweaver/targets/ptx_row_oracle').
+
+:- initialization(main, main).
+
+main([Cmd]) :-
+    json_read_dict(user_input, In),
+    program(In, Program),
+    text_terms(In.get(facts, ""), Facts),
+    term_string(PI, In.predicate),
+    options(In, Options),
+    run(Cmd, PI, Program, Facts, Options, In, Out),
+    json_write_dict(user_output, Out, [width(0)]),
+    nl.
+
+run(lower, PI, Program, Facts, Options, _, Out) :- !,
+    catch(( ptx_row_lower(PI, Program, Facts, Options, Out) ),
+          error(E, _),
+          ( refusal_text(E, T), Out = _{refused:T} )).
+run(oracle, PI, Program, Facts, Options0, In, _{results:Rs}) :- !,
+    ptx_body_shape(PI, Program, Report),
+    Report.mode =.. [_|Mode],
+    (   memberchk(ids(_), Options0) -> Options1 = Options0
+    ;   ptx_row_default_ids(Program, Facts, N), Options1 = [ids(N)|Options0]
+    ),
+    Options = [mode(Mode)|Options1],
+    maplist(oracle_row(PI, Program, Facts, Options), In.rows, Rs).
+run(Cmd, _, _, _, _, _, _) :-
+    domain_error(ptx_rows_command, Cmd).
+
+oracle_row(PI, Program, Facts, Options, Row, Out) :-
+    ptx_row_oracle(PI, Program, Facts, Options, Row, R),
+    result_json(R, Out).
+
+result_json(ok(Outs), _{status:ok, outputs:Outs, bad:0}).
+result_json(fail, _{status:fail, outputs:[], bad:0}).
+result_json(bad(P), _{status:ok, outputs:[], bad:P}).
+result_json(check_failed, _{status:check_failed, outputs:[], bad:0}).
+
+refusal_text(E, T) :- format(string(T), "~q", [E]).
+
+program(In, Program) :-
+    findall(Ts, ( member(F, In.get(program, [])), read_file_terms(F, Ts) ), Tss),
+    append(Tss, P1),
+    text_terms(In.get(program_text, ""), P2),
+    append(P1, P2, Program).
+
+read_file_terms(File, Terms) :-
+    setup_call_cleanup(open(File, read, S), read_all(S, Terms), close(S)).
+
+text_terms(Text, Terms) :-
+    setup_call_cleanup(open_string(Text, S), read_all(S, Terms), close(S)).
+
+read_all(S, Terms) :-
+    read_term(S, T, []),
+    (   T == end_of_file -> Terms = []
+    ;   Terms = [T|Rest], read_all(S, Rest)
+    ).
+
+options(In, Options) :-
+    O = In.get(options, _{}),
+    findall(ids(N), get_dict(ids, O, N), O1),
+    findall(max_depth(K), get_dict(max_depth, O, K), O2),
+    append(O1, O2, Options).

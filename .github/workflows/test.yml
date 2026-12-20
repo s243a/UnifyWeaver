@@ -90,6 +90,13 @@ jobs:
         run: |
           swipl -q -g run_tests -t halt tests/test_ptx_body_shape.pl
 
+      # Slice 2: the load checks run when facts load, and the row lowering's
+      # refusals. Kernel parity with SWI (PTX simulator) runs in the
+      # PyTorch parity job below, which has numpy and torch.
+      - name: Run PTX row lowering and load-check tests
+        run: |
+          swipl -q -g run_tests -t halt tests/test_ptx_row_lower.pl
+
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on
       # the mirror's load-time check alone would let a stale mirror pass
@@ -407,6 +414,10 @@ jobs:
           # Exact M1 + M2a + M2b/M2c parity (eager + whole-circuit device
           # pass) against Prolog, NumPy and JAX, on CPU.
           python3 tests/test_wam_circuit_torch_parity.py
+          # Row kernels compiled from clauses (PTX_PREDICATE_BODIES.md
+          # slice 2): parity with SWI on the PTX simulator, and the PyTorch
+          # op's composition on CPU tensors.
+          python3 -m unittest tests/test_ptx_rows.py -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions
