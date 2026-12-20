@@ -338,7 +338,7 @@ def build_kernel_source(
 class _CudaRowKernel:
     """The row kernel loaded in PyTorch's primary context on one device."""
 
-    def __init__(self, ptx: str, device: "torch.device") -> None:
+    def __init__(self, ptx: str, device: "torch.device", kernel_name: str = KERNEL_NAME) -> None:
         from cuda.bindings import driver as cu
 
         self.cu = cu
@@ -350,7 +350,7 @@ class _CudaRowKernel:
             self.ctx = self._check(cu.cuDevicePrimaryCtxRetain(dev))
             self._check(cu.cuCtxSetCurrent(self.ctx))
             self.module = self._check(cu.cuModuleLoadData(ptx.encode("utf-8") + b"\0"))
-            self.fn = self._check(cu.cuModuleGetFunction(self.module, KERNEL_NAME.encode()))
+            self.fn = self._check(cu.cuModuleGetFunction(self.module, kernel_name.encode()))
 
     def _check(self, result):
         err = result[0]
