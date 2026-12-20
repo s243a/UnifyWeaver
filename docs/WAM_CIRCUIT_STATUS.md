@@ -25,7 +25,7 @@ This chart groups milestones and follow-up work. See [Execution dependencies](#e
 
 **New since the last refresh (#4490):**
 - **Backends:** PyTorch (#4491) and an opt-in PTX backend (#4493), both checked for exact parity against the Prolog reference and NumPy.
-- **PTX predicates:** `tree_distance/3` is declared in Prolog and has specialized PTX lowerings, each one row kernel, called from PyTorch (#4498) and from JAX inside `jax.jit` (#4503). A hand-written `bsearch` lowering (#4504) is the fastest version measured. No other predicate compiles to a row kernel yet: a classifier (#4515) labels which clause bodies could become row ops, and generates no code. All of this uses synthetic trees.
+- **PTX predicates:** `tree_distance/3` is declared in Prolog and has specialized PTX lowerings, each one row kernel, called from PyTorch (#4498) and from JAX inside `jax.jit` (#4503). A hand-written `bsearch` lowering (#4504) is the fastest version measured. A classifier (#4515) labels which clause bodies could become row ops, and slice 2 (#4528) compiles fact lookups, integer arithmetic and guards to a row kernel, after running the classifier's load checks on the loaded facts; `near/4` is the first such predicate. All of this uses synthetic trees.
 - **Three-valued logic (A7):** ∀ and ∃ over a bounded table lower to min/max trees in K3 and the two-channel encoding (#4516, #4519). Defaults (#4520) and context gating (#4521) are design notes only.
 
 The resident tree-distance example and the potential prototypes are **example and benchmark code** under `examples/`, `benchmarks/` and `prototypes/`. They do not run the lowered step circuits, and they do not complete the parallel Circuit IR schedule below.
@@ -129,7 +129,7 @@ flowchart TB
         PP5["Graph Distance Predicates Catalogue (#4505)"]:::done
         PP6["General Predicate Bodies: Design Note (#4512)"]:::done
         PP7["Slice 1: Body-Shape Classifier (#4515)"]:::done
-        PP8["Slice 2: Fact, Arithmetic + Guard Rows (near/4) + Load-Time Table Checks"]:::next
+        PP8["Slice 2: Fact, Arithmetic + Guard Rows (near/4) + Load-Time Table Checks (#4528)"]:::done
         PP9["Resistance + Leaky Potential Predicates"]:::research
 
         PP0 --> PP1 --> PP3 --> PP4
@@ -269,7 +269,7 @@ The goal is to declare a predicate in Prolog, compile it to one PTX row kernel, 
 - [x] **Graph distance predicates catalogue** (#4505, [`GRAPH_DISTANCE_PREDICATES.md`](proposals/GRAPH_DISTANCE_PREDICATES.md)): which graph and distance predicates exist and which are proposed (`resistance_distance/3`, `leaky_potential/3`, `absorption_probability/3`), with a `disconnected` result for separate components.
 - [x] **General predicate bodies note** (#4512, [`PTX_PREDICATE_BODIES.md`](proposals/PTX_PREDICATE_BODIES.md)): six body shapes (fact lookups, arithmetic, guards, bounded recursion, aggregates, calls), how each maps to a row op, and the fallback tiers.
 - [x] **Slice 1: body-shape classifier** (#4515, `ptx_body_shape.pl`, `test_ptx_body_shape.pl` in CI): labels each clause with its shapes, or names the first goal that has none and the tier it would fall back to. Determinism is inferred for the declared mode. It generates no code.
-- [ ] **Slice 2: fact lookups, integer arithmetic and exclusive guards as a row.** First predicate `near/4`, reusing `tree_distance/3` with an integer comparison and a guard; a check that `bad` propagates instead of becoming a valid `T = 0`; and a small keyed-table fixture, so the slice tests generic fact lookup and not only a call to an existing kernel. Parity cases as dot named them in the note's section 6. Acceptance criterion: before launching a kernel that relies on declared keys, `max_answers` or disjointness, validate those obligations against the exact loaded tables, reject violations, and revalidate when the tables change (only for obligations that kernel uses). Then S4 unrolling and S5 per-row aggregates.
+- [x] **Slice 2: fact lookups, integer arithmetic and exclusive guards as a row** (#4528, `ptx_fact_load.pl`, `ptx_row_lower.pl`, `ptx_row_oracle.pl`, `wam_circuit_py/ptx_rows.py`; parity with SWI on the PTX simulator; GPU check in `examples/ptx_rows/gpu_check.py`). First predicate `near/4`, reusing `tree_distance/3` with an integer comparison and a guard; a check that `bad` propagates instead of becoming a valid `T = 0`; and a small keyed-table fixture, so the slice tests generic fact lookup and not only a call to an existing kernel. Parity cases as dot named them in the note's section 6. Acceptance criterion: before launching a kernel that relies on declared keys, `max_answers` or disjointness, validate those obligations against the exact loaded tables, reject violations, and revalidate when the tables change (only for obligations that kernel uses). Then S4 unrolling and S5 per-row aggregates.
 - [ ] **Learnable parameters and backward rules** (`params(learnable)`, `gradient(by(...))`): refused by name today.
 
 ### Three-Valued Logic (A7)
@@ -335,7 +335,7 @@ The filing-student Qwen encoder (proposal #4485, memory notes #4489 in [`QWEN_0_
 | Guarded `k = 2` bundle & 1/2/4/8-tick capacity modules (A15) | `src/unifyweaver/targets/wam_circuit_bundle.pl`, `src/unifyweaver/targets/wam_circuit_capacity.pl` |
 | Python backend interface, NumPy, JAX (`jax_circuit_jit`) & PyTorch (`torch_circuit`) evaluators, opt-in PTX backend (`ptx_codegen`, `ptx_backend`) | `src/unifyweaver/targets/wam_circuit_py/` |
 | PTX CUDA smoke test, GPU parity and per-step timing vs JAX | `benchmarks/wam_circuit_ptx/` |
-| PTX predicates: declaration, body-shape classifier | `src/unifyweaver/targets/ptx_predicate.pl`, `src/unifyweaver/targets/ptx_body_shape.pl` |
+| PTX predicates: declaration, body-shape classifier, load checks, row lowering | `src/unifyweaver/targets/ptx_predicate.pl`, `src/unifyweaver/targets/ptx_body_shape.pl`, `src/unifyweaver/targets/ptx_fact_load.pl`, `src/unifyweaver/targets/ptx_row_lower.pl`, `src/unifyweaver/targets/ptx_row_oracle.pl` |
 | `tree_distance/3` row kernels and ops (PyTorch, JAX FFI, `bsearch`) | `src/unifyweaver/targets/wam_circuit_py/ptx_tree_distance.py`, `ptx_tree_distance_jax.py`, `ptx_tree_distance_bsearch.py`, `ptx_ffi/` |
 | PTX tree-distance example, definition and timings | `examples/ptx_tree_distance/`, `benchmarks/ptx_tree_distance/` |
 | Three-valued quantifiers (A7) | `src/unifyweaver/targets/wam_circuit_quantifiers.pl` |
@@ -343,6 +343,6 @@ The filing-student Qwen encoder (proposal #4485, memory notes #4489 in [`QWEN_0_
 | Rotating-counter & MLP-cleanup phase-number prototype | `prototypes/wam_circuit_numbers/` |
 | Resident tree-distance example (not Circuit IR; synthetic) | `examples/declarative_phase_distance_demo/` |
 | GPU / CPU / SWI tree-distance crossover benchmark | `benchmarks/jax_gpu_crossover/` |
-| Prolog test suites (13) | `tests/test_ptx_body_shape.pl`, `tests/test_ptx_tree_definition.pl`, `tests/test_wam_circuit_ir.pl`, `tests/test_wam_circuit_target.pl`, `tests/test_wam_circuit_registry_dispatch.pl`, `tests/test_wam_circuit_json.pl`, `tests/test_wam_circuit_step.pl`, `tests/test_wam_circuit_control.pl`, `tests/test_wam_circuit_compound.pl`, `tests/test_wam_circuit_bundle.pl`, `tests/test_wam_circuit_capacity.pl`, `tests/test_wam_circuit_ancestry.pl`, `tests/test_wam_circuit_quantifiers.pl` |
+| Prolog test suites (14) | `tests/test_ptx_body_shape.pl`, `tests/test_ptx_row_lower.pl`, `tests/test_ptx_tree_definition.pl`, `tests/test_wam_circuit_ir.pl`, `tests/test_wam_circuit_target.pl`, `tests/test_wam_circuit_registry_dispatch.pl`, `tests/test_wam_circuit_json.pl`, `tests/test_wam_circuit_step.pl`, `tests/test_wam_circuit_control.pl`, `tests/test_wam_circuit_compound.pl`, `tests/test_wam_circuit_bundle.pl`, `tests/test_wam_circuit_capacity.pl`, `tests/test_wam_circuit_ancestry.pl`, `tests/test_wam_circuit_quantifiers.pl` |
 | Python test suites (13) | `tests/test_ptx_tree_distance.py`, `tests/test_ptx_tree_distance_jax.py`, `tests/test_wam_circuit_ptx_parity.py`, `tests/test_wam_circuit_torch_parity.py`, `tests/test_wam_circuit_numpy_parity.py`, `tests/test_wam_circuit_numpy_step_parity.py`, `tests/test_wam_circuit_numbers_rotating_counter.py`, `tests/test_wam_circuit_numbers_mlp_cleanup.py`, `tests/test_wam_circuit_jax_parity.py`, `tests/test_wam_circuit_jax_temp_sweep.py`, `tests/test_wam_circuit_jax_multistep_sweep.py`, `tests/test_wam_circuit_capacity_backends.py`, `tests/test_wam_circuit_jax_circuit_jit.py` |
 | JavaScript test suite (1) | `tests/test_wam_circuit_handwired_parity.mjs` |

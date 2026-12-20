@@ -1,0 +1,225 @@
+:- encoding(utf8).
+% SPDX-License-Identifier: MIT OR Apache-2.0
+% Copyright (c) 2026 John William Creighton (@s243a)
+%
+% ptx_row_oracle.pl - the SWI-Prolog answer a PTX row op must match.
+%
+% Runs a program's clauses in SWI, one row at a time, with the row
+% contract of docs/proposals/PTX_PREDICATE_BODIES.md on top:
+%
+%   ok(Outputs)    the first answer (the classifier proved it is the only
+%                  one)
+%   fail           no answer
+%   bad(Pos)       a declared ID input (`:- ptx_id_inputs(PI, Ps)`) is not
+%                  an integer in 1..N; Pos is the first such head
+%                  position. Checked before anything runs ([dot] on #4528).
+%   check_failed   another input, or the value of an arithmetic expression
+%                  node, is not an integer within +-2^24 (exact mode)
+%
+% It is written apart from ptx_row_lower.pl on purpose: a small
+% interpreter over the clauses (if-then-else, negation, conjunction,
+% arithmetic with the exact-mode check on every node, table calls with
+% the ID check), and SWI itself for the facts and for named callees.
+% Which key a table call checks is the same rule as the lowering: the
+% declared key when the call binds all of it, else the bound arguments.
+%
+%   ?- ptx_row_oracle(near/4, Program, Facts, [ids(7)], [4, 5, 2], R).
+%   R = ok([1]).
+%
+% Tested by tests/test_ptx_rows.py, which compares it with the row
+% kernel on the PTX simulator.
+
+:- module(ptx_row_oracle, [
+    ptx_row_oracle/6           % +Name/Arity, +Program, +Facts, +Options, +Inputs, -Result
+]).
+
+:- use_module(library(lists)).
+:- use_module(library(apply)).
+:- use_module(ptx_fact_load).
+
+fp32_exact_max(16777216).
+
+%% ptx_row_oracle(+PI, +Program, +Facts, +Options, +Inputs, -Result)
+%  Options: ids(N) (required; `none` when the predicate has no IDs),
+%  mode(ModeList) (required: + and -).
+ptx_row_oracle(PI, Program, Facts, Options, Inputs, Result) :-
+    option_req(ids(N), Options),
+    option_req(mode(Mode), Options),
+    ptx_program_tables(Program, Tables),
+    (   member((:- ptx_id_inputs(PI, IdPos0)), Program) -> sort(IdPos0, IdPos) ; IdPos = [] ),
+    findall(I, nth1(I, Mode, +), InPos),
+    pairs_keys_values(InPairs, InPos, Inputs),
+    (   member(P, IdPos), memberchk(P-V, InPairs), \+ valid_id(V, N)
+    ->  Result = bad(P)
+    ;   setup_call_cleanup(
+            load_module(Program, Facts, M),
+            row(PI, Mode, Inputs, ctx{m:M, n:N, program:Program, tables:Tables}, Result),
+            cleanup_module(M))
+    ).
+
+valid_id(V, N) :- integer(N), integer(V), V >= 1, V =< N.
+
+option_req(O, Options) :-
+    (   memberchk(O, Options) -> true
+    ;   functor(O, F, _), existence_error(ptx_row_oracle_option, F)
+    ).
+
+row(PI, Mode, Inputs, Ctx, Result) :-
+    (   \+ forall(member(X, Inputs), exact(X))
+    ->  Result = check_failed
+    ;   catch(row_(PI, Mode, Inputs, Ctx, Result0),
+              row_status(S), Result0 = S),
+        Result = Result0
+    ).
+
+row_(Name/Arity, Mode, Inputs, Ctx, Result) :-
+    length(Args, Arity),
+    length(TArgs, Arity),
+    G =.. [Name|Args],
+    T =.. [Name|TArgs],
+    findall(I, nth1(I, Mode, +), InPos),
+    findall(I, nth1(I, Mode, -), OutPos),
+    foldl(bind_input(Args), InPos, Inputs, _),
+    maplist(input_pos(TArgs), InPos, Pos),
+    (   once(solve(G, T, Pos, Ctx))
+    ->  findall(O, ( member(I, OutPos), nth1(I, Args, O) ), Outs),
+        Result = ok(Outs)
+    ;   Result = fail
+    ).
+
+bind_input(Args, I, [X|Xs], Xs) :- nth1(I, Args, X).
+
+input_pos(TArgs, I, V-I) :- nth1(I, TArgs, V).
+
+exact(X) :- integer(X), fp32_exact_max(M), X >= -M, X =< M.
+
+% ---------------------------------------------------------------------------
+% A private module holding the program and the facts, for SWI calls.
+
+load_module(Program, Facts, M) :-
+    gensym(ptx_row_oracle_m, M),
+    forall(member(C, Program), add_clause(M, C)),
+    forall(member(F, Facts), assertz(M:F)).
+
+add_clause(M, (:- dynamic(Spec))) :- !, M:dynamic(Spec).
+add_clause(_, (:- _)) :- !.
+add_clause(M, C) :- assertz(M:C).
+
+cleanup_module(M) :-
+    forall(( current_predicate(M:P), P = N/A, functor(H, N, A),
+             \+ predicate_property(M:H, imported_from(_)) ),
+           abolish(M:N/A)).
+
+% ---------------------------------------------------------------------------
+% solve(+Goal, +Template, +Pos, +Ctx): Template is the same goal with the
+% clause's own variables, unbound; Pos maps template variables of head
+% inputs to their head positions (for bad codes).
+
+solve(true, _, _, _) :- !.
+solve(fail, _, _, _) :- !, fail.
+solve(false, _, _, _) :- !, fail.
+solve((A, B), (TA, TB), Pos, Ctx) :- !,
+    solve(A, TA, Pos, Ctx),
+    solve(B, TB, Pos, Ctx).
+solve((C -> T ; E), (TC -> TT ; TE), Pos, Ctx) :- !,
+    (   solve(C, TC, Pos, Ctx) -> solve(T, TT, Pos, Ctx) ; solve(E, TE, Pos, Ctx) ).
+solve((C -> T), (TC -> TT), Pos, Ctx) :- !,
+    (   solve(C, TC, Pos, Ctx) -> solve(T, TT, Pos, Ctx) ).
+solve(\+ G, \+ TG, Pos, Ctx) :- !,
+    \+ solve(G, TG, Pos, Ctx).
+solve(once(G), once(TG), Pos, Ctx) :- !,
+    once(solve(G, TG, Pos, Ctx)).
+solve(X is E, _, _, _) :- !,
+    eval(E, V),
+    (   var(X) -> X = V ; eval(X, VX), VX =:= V ).
+solve(G, _, _, _) :-
+    compound(G), G =.. [Op, X, Y], cmp(Op), !,
+    eval(X, VX), eval(Y, VY),
+    G2 =.. [Op, VX, VY],
+    call(G2).
+solve(X = Y, _, _, _) :- !, X = Y.
+solve(X == Y, _, _, _) :- !, X == Y.
+solve(X \== Y, _, _, _) :- !, X \== Y.
+solve(X \= Y, _, _, _) :- !, X \= Y.
+solve(G, T, Pos, Ctx) :-
+    functor(G, N, A),
+    (   memberchk((:- ptx_named(N/A)), Ctx.program)
+    ->  named_call(G, T, Pos, Ctx)
+    ;   memberchk(N/A, Ctx.tables)
+    ->  table_call(G, T, Pos, Ctx)
+    ;   rule_call(G, T, Pos, Ctx)
+    ).
+
+cmp(<). cmp(=<). cmp(>). cmp(>=). cmp(=:=). cmp(=\=).
+
+% Arithmetic: every node's value must be an exact integer.
+eval(V, _) :- var(V), !, throw(error(instantiation_error, ptx_row_oracle)).
+eval(N, N) :- integer(N), !, ok_value(N).
+eval(E, V) :-
+    E =.. [Op|Args],
+    maplist(eval, Args, Vs),
+    E2 =.. [Op|Vs],
+    V is E2,
+    ok_value(V).
+
+ok_value(V) :- ( exact(V) -> true ; throw(row_status(check_failed)) ).
+
+% A call to a table: check the key, then SWI's own facts.
+table_call(G, T, Pos, Ctx) :-
+    G =.. [_|Args],
+    T =.. [_|TArgs],
+    functor(G, N, A),
+    findall(I, ( nth1(I, Args, X), nonvar(X) ), Bound),
+    (   member((:- ptx_table(N/A, Opts)), Ctx.program),
+        memberchk(key(K), Opts), subset(K, Bound)
+    ->  Key = K
+    ;   Key = Bound
+    ),
+    forall(member(P, Key), check_id(Args, TArgs, P, Pos, Ctx.n)),
+    call(Ctx.m:G).
+
+check_id(Args, TArgs, P, Pos, N) :-
+    nth1(P, Args, V),
+    (   valid_id(V, N)
+    ->  true
+    ;   nth1(P, TArgs, TV),
+        (   var(TV), member(X-HP, Pos), X == TV
+        ->  throw(row_status(bad(HP)))
+        ;   throw(error(domain_error(head_input_key, TV), ptx_row_oracle))
+        )
+    ).
+
+% A named callee: its inputs are IDs, checked in order; then its own
+% definition in SWI.
+named_call(G, T, Pos, Ctx) :-
+    G =.. [_|Args],
+    T =.. [_|TArgs],
+    forall(( nth1(P, Args, V), nonvar(V) ),
+           check_id(Args, TArgs, P, Pos, Ctx.n)),
+    once(Ctx.m:G).
+
+% A rule: its clauses in order, with a template copy of each.
+rule_call(G, T, Pos, Ctx) :-
+    functor(G, N, A),
+    functor(H0, N, A),
+    findall(H0-B0, ( member(C, Ctx.program), C \= (:- _),
+                     ( C = (H0 :- B0) -> true ; C = H0, B0 = true ) ), Cls),
+    (   Cls == [] -> existence_error(procedure, N/A) ; true ),
+    T =.. [_|TArgs],
+    member(Cl, Cls),
+    copy_term(Cl, H-B),
+    copy_term(Cl, TH-TB),
+    TH =.. [_|THArgs],
+    head_positions(THArgs, TArgs, Pos, Pos2),
+    H = G,
+    solve(B, TB, Pos2, Ctx).
+
+% Head variables of the callee's template that stand for a caller head
+% input keep its position. (No findall: it would copy the variables.)
+head_positions([], [], _, []).
+head_positions([HV|HVs], [CV|CVs], Pos, Out) :-
+    (   var(HV), var(CV), member(X-P, Pos), X == CV
+    ->  Out = [HV-P|Out1]
+    ;   Out = Out1
+    ),
+    head_positions(HVs, CVs, Pos, Out1).
