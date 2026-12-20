@@ -274,6 +274,25 @@ test(identical_ops_share_a_wire) :-
                   G.op == ge ), Checks),
     length(Checks, 1).
 
+% Note §9 ([dot] on b3dc2b5): candidates differ in their vector of
+% levels per pass, one per declared bound, not only in the largest bound.
+test(budget_candidates_by_levels_vector) :-
+    BKs = [a/1-64, b/1-11],
+    ptx_row_lower:candidate_passes(2, 65, BKs, single, Cs),
+    memberchk(passes(11), Cs), memberchk(passes(12), Cs),
+    memberchk(passes(13), Cs), \+ memberchk(passes(14), Cs),
+    ptx_row_lower:budget_levels(passes(11), BKs, [6, 2]),
+    ptx_row_lower:budget_levels(passes(12), BKs, [6, 1]),
+    findall(V, ( member(C, Cs), ptx_row_lower:budget_levels(C, BKs, V) ), Vs),
+    sort(Vs, Sorted), length(Vs, N), length(Sorted, N).
+
+test(budget_option_errors, [error(domain_error(loop_option_with_max_ops, passes(2)), _)]) :-
+    ptx_row_lower:budget_option([loop(max_ops(10)), loop(passes(2))], _).
+
+test(budget_option_default_work) :-
+    ptx_row_lower:budget_option([loop(max_ops(10))], budget(10, 200)),
+    ptx_row_lower:budget_option([], none).
+
 :- end_tests(ptx_row_lower).
 
 % The tree check of `:- ptx_tree(root/1, parent/2)` (slice 3): the

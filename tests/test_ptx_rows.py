@@ -969,6 +969,167 @@ class LoopTest(unittest.TestCase):
         self.assertNotIn("state_inputs", export)
 
 
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class BudgetTest(unittest.TestCase):
+    """Note §9: a kernel size limit, max_ops, picks the fewest passes that
+    fit; checked against the fixed-pass kernels' sizes, the pass model and
+    SWI."""
+
+    def lower(self, parents, k, **opts):
+        return R.lower([], "walk_distance/3", tree_facts(parents),
+                       program_text=walk_text(k), options=opts)
+
+    @classmethod
+    def setUpClass(cls):
+        # The kernel size of each candidate at K = 64 (the single pass is
+        # P = 1), from the fixed-pass lowering.
+        cls.sizes = {1: len(R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                                    program_text=walk_text(64))["case"]["ops"])}
+        for p in (2, 3, 4, 9, 65):
+            e = R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                        program_text=walk_text(64), options={"passes": p})
+            cls.sizes[p] = len(e["case"]["ops"])
+
+    def test_fewest_passes_that_fit(self):
+        s = self.sizes
+        for limit, want in ((s[1], 1), (s[1] - 1, 2), (s[2], 2), (s[2] - 1, 3),
+                            (s[4], 4), (s[9], 9), (s[65], 65)):
+            export = self.lower(DECL_TREE, 64, max_ops=limit)
+            b = export["budget"]
+            self.assertEqual(b["passes"], want, limit)
+            self.assertEqual(b["ops"], len(export["case"]["ops"]))
+            self.assertEqual(b["ops"], s[want], limit)
+            self.assertLessEqual(b["ops"], limit)
+            self.assertEqual(b["smallest_ops"], s[65])
+            self.assertTrue(b["complete"])
+            trials = b["trials"]
+            self.assertEqual([t["result"] for t in trials],
+                             ["too_large"] * (len(trials) - 1) + ["fits"], limit)
+            self.assertEqual(trials[-1]["passes"], want)
+            for t in trials[:-1]:
+                if t["passes"] in s:
+                    self.assertGreater(s[t["passes"]], limit)
+            if want > 1:
+                self.assertEqual(export["loop"]["passes"], want)
+                self.assertEqual(R.RowPredicate(export).passes, want)
+
+    def test_candidates_skip_repeated_levels(self):
+        export = self.lower(DECL_TREE, 64, max_ops=self.sizes[65])
+        trials = export["budget"]["trials"]
+        self.assertEqual([t["passes"] for t in trials],
+                         [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 17, 22, 33, 65])
+        self.assertEqual([l["levels"] for l in trials[1]["levels"]], [33, 33])
+        self.assertEqual([l["predicate"] for l in trials[0]["levels"]], ["depth_of/2", "walk/5"])
+
+    def test_candidates_by_levels_vector(self):
+        # [dot] on b3dc2b5: with bounds 64 and 11, P = 11 and P = 12 give
+        # depth_of/2 the same six levels, but walk/5 two and then one, so
+        # both are candidates; a P that changes neither is skipped.
+        text = walk_text(64).replace(":- ptx_bound(walk/5, max_depth(64)).",
+                                     ":- ptx_bound(walk/5, max_depth(11)).")
+        smallest = len(R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=text,
+                               options={"passes": 65})["case"]["ops"])
+        export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=text,
+                         options={"max_ops": smallest})
+        by_p = {t["passes"]: [l["levels"] for l in t["levels"]] for t in export["budget"]["trials"]}
+        self.assertEqual(by_p[11], [6, 2])
+        self.assertEqual(by_p[12], [6, 1])
+        self.assertNotIn(14, by_p)                        # [5, 1], as P = 13
+        self.assertEqual(by_p[13], [5, 1])
+        vecs = list(by_p.values())
+        self.assertEqual(len(vecs), len({tuple(v) for v in vecs}))
+
+    def test_fits_stays_single_pass(self):
+        export = self.lower(DECL_TREE, 64, max_ops=10 ** 6)
+        self.assertNotIn("loop", export)
+        self.assertNotIn("state_inputs", export)
+        self.assertEqual(export["budget"]["passes"], 1)
+        self.assertEqual(export["budget"]["max_passes_needed"], 1)
+        rp = R.RowPredicate(export)
+        self.assertEqual((rp.passes, rp.default_max_passes), (1, 3))
+
+    def test_max_passes_needed(self):
+        # Sum over the three resumed sites of ceil((K + 1) / L), minus 2.
+        for p, want in ((2, 4), (3, 7), (4, 10)):
+            export = self.lower(DECL_TREE, 64, max_ops=self.sizes[p])
+            self.assertEqual(export["budget"]["max_passes_needed"], want, p)
+            rp = R.RowPredicate(export)
+            self.assertEqual(rp.default_max_passes, want)
+        # Fixed passes keep their default.
+        self.assertEqual(R.RowPredicate(self.lower(DECL_TREE, 64, passes=2)).default_max_passes, 3)
+
+    def test_bound_against_model_and_swi(self):
+        # K = 6 on a random tree with nodes past the bound: at each limit,
+        # no row needs more than max_passes_needed passes, and with that
+        # many every row equals SWI.
+        parents = random_tree(40, 3)
+        facts = tree_facts(parents)
+        rows = [[a, b] for a in range(0, 42, 2) for b in range(1, 41, 3)]
+        want = R.oracle([], "walk_distance/3", facts, rows, program_text=walk_text(6))
+        single = len(self.lower(parents, 6)["case"]["ops"])
+        seen = set()
+        for limit in (single, single - 1, 400, 300):
+            try:
+                export = self.lower(parents, 6, max_ops=limit)
+            except R.Refused:
+                continue
+            b = export["budget"]
+            seen.add(b["passes"])
+            rp = R.RowPredicate(export)
+            got = rp.run_cpu(rows, passes=b["max_passes_needed"])
+            self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)],
+                             [True] * len(rows), limit)
+            if b["passes"] > 1:
+                levels = export["loop"]["sites"][0]["levels_per_pass"]
+                need = max(walk_passes(parents, r[0], r[1], 6, levels)[0]
+                           for r in rows if all(1 <= x <= 40 for x in r))
+                self.assertLessEqual(need, b["max_passes_needed"], limit)
+        self.assertGreater(len(seen), 1)
+
+    def test_depth_64_fixture_meets_the_bound(self):
+        # [dot]'s fixture needs exactly max_passes_needed passes at P = 2.
+        parents, left, right = two_leaves(64)
+        export = self.lower(parents, 64, max_ops=self.sizes[2])
+        self.assertEqual(export["budget"]["passes"], 2)
+        rp = R.RowPredicate(export)
+        n = export["budget"]["max_passes_needed"]
+        self.assertEqual(n, 4)
+        self.assertTrue(rp.run_cpu([[left, right]], passes=n - 1)[0]["resumable"])
+        self.assertEqual(rp.run_cpu([[left, right]], passes=n)[0]["outputs"], [128])
+
+    def test_refusals(self):
+        with self.assertRaises(R.Refused) as cm:
+            self.lower(DECL_TREE, 64, max_ops=self.sizes[65] - 1)
+        self.assertIn("kernel_too_large", str(cm.exception))
+        self.assertIn(f"smallest({self.sizes[65]})", str(cm.exception))
+        with self.assertRaises(R.Refused) as cm:
+            self.lower(DECL_TREE, 64, max_ops=2000, plan_work=50)
+        self.assertIn("kernel_size_unknown", str(cm.exception))
+        for opts in ({"max_ops": 2000, "passes": 2}, {"max_ops": 2000, "levels_per_pass": 5},
+                     {"plan_work": 100}, {"max_ops": 0}):
+            with self.assertRaises(R.Refused, msg=str(opts)):
+                self.lower(DECL_TREE, 64, **opts)
+        # A site that is not resumed is unrolled in every candidate; the
+        # refusal names it.
+        facts = tree_facts([0, 1, 2, 3, 4, 5, 6, 7])
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "guarded/2", facts, program_text=LOOP_PROGRAMS, options={"max_ops": 5})
+        self.assertIn("gd/2", str(cm.exception))
+        self.assertIn("after_call", str(cm.exception))
+        export = R.lower([], "guarded/2", facts, program_text=LOOP_PROGRAMS,
+                         options={"max_ops": 10 ** 6})
+        self.assertEqual([t["passes"] for t in export["budget"]["trials"]], [1])
+
+    def test_no_bounded_recursion(self):
+        text = ":- mode(inc(+, -)).\ninc(X, Y) :- Y is X + 1.\n"
+        export = R.lower([], "inc/2", "", program_text=text, options={"max_ops": 100})
+        self.assertEqual(export["budget"]["passes"], 1)
+        self.assertIsNone(export["budget"]["smallest_ops"])
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "inc/2", "", program_text=text, options={"max_ops": 1})
+        self.assertIn("kernel_too_large", str(cm.exception))
+
+
 @unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")
 class TorchOpTest(unittest.TestCase):
     """RowPredicateOp on CPU tensors: the same composition as run_cpu, in
@@ -1099,6 +1260,25 @@ class TorchLoopTest(unittest.TestCase):
         self.assertEqual(four["outputs"].tolist(), [[128], [64], [0]])
         self.assertEqual(four["bad"].tolist(), [0, 0, 1])
         self.assertEqual(op.last_retried, [2, 1])
+
+
+    def test_budget_checked_default(self):
+        # Note §9.3: passes chosen by a limit default the checked wrapper to
+        # max_passes_needed, so dot's fixture finishes without a cap given.
+        parents, left, right = two_leaves(64)
+        size2 = len(R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
+                            options={"passes": 2})["case"]["ops"])
+        export = R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
+                         options={"max_ops": size2})
+        op = R.RowPredicateOp(export)
+        x = torch.tensor([[left, right], [left, 1]])
+        r = op.checked(x)
+        self.assertEqual(r["outputs"].tolist(), [[128], [64]])
+        self.assertFalse(bool(r["resumable"].any()))
+        short = op.checked(x, max_passes=2)
+        self.assertEqual(short["resumable"].tolist(), [True, False])
+        with self.assertRaises(ValueError):
+            op.checked(x, max_passes=1)
 
 
 @unittest.skipUnless(HAVE_SWIPL and shutil.which("ptxas"), "needs swipl and ptxas")

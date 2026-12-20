@@ -109,6 +109,9 @@ fp32_exact_max(16777216).
 %  loop(passes(P)) or loop(levels_per_pass(L)): compile a pass kernel
 %  for looped passes (note §8) instead of unrolling each recursion to
 %  its bound.
+%  loop(max_ops(N)): a limit on the kernel's ops; the compiler picks the
+%  fewest passes whose kernel fits, the single pass when it does (note
+%  §9). plan_work(W) caps the planner's work per candidate (§9.2).
 %
 %  ID inputs are declared: `:- ptx_id_inputs(near/4, [1, 2]).` names the
 %  head inputs that are IDs. Only those may reach a table key or a named
@@ -130,11 +133,16 @@ ptx_row_lower(PI, Program, Facts, Options, Export) :-
     sort(Checked0, Checked),
     ptx_row_id_domain(Program, Loaded0.tables, Options, N),
     id_inputs(PI, Report.mode, Program, N, IdPos),
-    loop_option(Options, Loop),
-    Ctx = ctx{program:Program, tables:Loaded0.tables, n:N,
-              named:Named, options:Options, id_inputs:IdPos, loop:Loop},
+    budget_option(Options, Budget),
+    Ctx0 = ctx{program:Program, tables:Loaded0.tables, n:N,
+               named:Named, options:Options, id_inputs:IdPos, loop:none},
     findall(P, member((:- ptx_named(P)), Program), Named),
-    once(compile_top(PI, Report.mode, Ctx, Export0)),
+    (   Budget == none
+    ->  loop_option(Options, Loop),
+        Ctx = Ctx0.put(loop, Loop),
+        once(compile_top(PI, Report.mode, Ctx, Export0))
+    ;   budget_compile(PI, Report.mode, Ctx0, Budget, Export0)
+    ),
     maplist(term_text, Checked, CheckedText),
     ( N == none -> NJ = null ; NJ = N ),
     Export = Export0.put(_{checked:CheckedText, ids:NJ, id_inputs:IdPos}).
@@ -212,7 +220,7 @@ term_text(T, S) :- format(string(S), "~q", [T]).
 % ---------------------------------------------------------------------------
 % Compile state: a dict threaded through the compiler.
 %   n       wire counter
-%   ops     emitted ops (reversed)
+%   ops     emitted ops (reversed); nops, their number
 %   wires   declared wires w(Name, Lo, Hi) (reversed)
 %   tables  t(Name, Values, Lo, Hi) (reversed)
 %   tabkey  (PI-Key)-tab(Present, Cols) cache
@@ -227,7 +235,7 @@ term_text(T, S) :- format(string(S), "~q", [T]).
 %           Unrolled recursions repeat many masks, tests and validity
 %           checks, so this keeps the kernel smaller (slice 3).
 
-init_state(st{n:0, ops:[], wires:[], tables:[], tabkey:[], priors:[], cse:C,
+init_state(st{n:0, ops:[], nops:0, wires:[], tables:[], tabkey:[], priors:[], cse:C,
                susp:[], sites:[], state:[], resum:[]}) :-
     empty_assoc(C).
 
@@ -239,7 +247,10 @@ fresh(Prefix, Lo, Hi, W, St0, St) :-
 declare(W, Lo, Hi, St0, St) :-
     St = St0.put(wires, [w(W, Lo, Hi)|St0.wires]).
 
-emit(Op, St0, St) :- St = St0.put(ops, [Op|St0.ops]).
+emit(Op, St0, St) :-
+    N is St0.nops + 1,
+    plan_tick(op(N)),
+    St = St0.put(_{ops:[Op|St0.ops], nops:N}).
 
 value_wire(W, St0, St) :-
     fp32_exact_max(M), Lo is -M,
@@ -255,7 +266,7 @@ op_wire(Kind, Op, Out, St0, St) :-
     canon(Op, COp),
     Key = Kind-COp,
     (   get_assoc(Key, St0.cse, Out0)
-    ->  Out = Out0, St = St0
+    ->  plan_tick(hit), Out = Out0, St = St0
     ;   (   Kind == bool -> bool_wire(Out, St0, S1) ; value_wire(Out, St0, S1) ),
         emit(Op.put(out, Out), S1, S2),
         put_assoc(Key, S2.cse, Out, C),
@@ -776,6 +787,7 @@ loop_option(Options, Loop) :-
     (   memberchk(loop(L0), Options)
     ->  (   L0 = passes(P), integer(P), P >= 1 -> Loop = L0
         ;   L0 = levels_per_pass(L), integer(L), L >= 1 -> Loop = L0
+        ;   L0 = max_ops(_) -> domain_error(loop_option_with_max_ops, L0)
         ;   domain_error(loop_option, L0)
         )
     ;   Loop = none
@@ -1005,6 +1017,171 @@ loop_outputs(Ctx, St0, St, Export) :-
         (   Ctx.loop = passes(P) -> LD = _{passes:P} ; Ctx.loop = levels_per_pass(LL), LD = _{passes:null, levels_per_pass:LL} ),
         Export = _{loop:LD.put(sites, Sites), state_inputs:Ins, state_outputs:Outs,
                    resumable:resumable}
+    ).
+
+% ---------------------------------------------------------------------------
+% A kernel size limit that picks the pass count (note §9)
+%
+% loop(max_ops(N)) bounds the ops of the generated row kernel (its final
+% case.ops; CSE happens as ops are emitted, so the count only grows). The
+% named prior launches are separate kernels and are not counted. The
+% planner compiles a probe first, every recursion at one level per pass
+% (the smallest pass kernel), to learn the smallest size and which sites
+% resume. Then the candidates, fewest passes first: the single pass, then
+% pass kernels for P = 2, 3, ..., skipping a P whose levels per pass, one
+% per declared bound, repeat the previous candidate's. The first that fits
+% is the export. A candidate stops as soon as it passes N ops (it cannot
+% fit: too_large), or when the planner's work, ops emitted plus CSE hits,
+% passes plan_work(W) (default 20 N; it may or may not fit: stopped). If
+% nothing fits, the refusal says which of the two it was.
+
+budget_option(Options, Budget) :-
+    (   memberchk(loop(max_ops(N)), Options)
+    ->  (   integer(N), N >= 1 -> true ; domain_error(max_ops, N) ),
+        forall(( member(loop(L), Options), L \= max_ops(_) ),
+               domain_error(loop_option_with_max_ops, L)),
+        (   memberchk(plan_work(W), Options)
+        ->  (   integer(W), W >= 1 -> true ; domain_error(plan_work, W) )
+        ;   W is 20 * N
+        ),
+        Budget = budget(N, W)
+    ;   memberchk(plan_work(W), Options)
+    ->  domain_error(plan_work_without_max_ops, W)
+    ;   Budget = none
+    ).
+
+% plan_tick(+Kind): count one op emitted (op(N), N the kernel's ops so
+% far, from the state) or one CSE hit (hit) while a budgeted candidate
+% compiles; stop it at either limit. The work count is global, so it
+% counts all the work done, including states the compiler drops.
+plan_tick(Kind) :-
+    (   nb_current(ptx_row_plan, plan(MaxOps, MaxWork))
+    ->  flag(ptx_row_plan_work, Wk, Wk + 1),
+        (   Wk >= MaxWork -> throw(ptx_row_plan_stop(stopped)) ; true ),
+        (   Kind = op(Ops), MaxOps \== none, Ops > MaxOps
+        ->  throw(ptx_row_plan_stop(too_large))
+        ;   true
+        )
+    ;   true
+    ).
+
+% plan_candidate(+PI, +Mode, +Ctx, +MaxOps, +MaxWork, -Result)
+%  Result: fits(Export, Ops), too_large or stopped.
+plan_candidate(PI, Mode, Ctx, MaxOps, MaxWork, Result) :-
+    flag(ptx_row_plan_work, _, 0),
+    setup_call_cleanup(
+        nb_setval(ptx_row_plan, plan(MaxOps, MaxWork)),
+        catch(plan_compile(PI, Mode, Ctx, Result),
+              ptx_row_plan_stop(Why),
+              Result = Why),
+        nb_delete(ptx_row_plan)).
+
+% A helper, so that the dict access runs after compile_top/4 (functional
+% notation inside catch/3 would be evaluated before it).
+plan_compile(PI, Mode, Ctx, fits(Export, Ops)) :-
+    once(compile_top(PI, Mode, Ctx, Export)),
+    length(Export.case.ops, Ops).
+
+budget_compile(PI, Mode, Ctx0, budget(N, W), Export) :-
+    findall(B-K, member((:- ptx_bound(B, max_depth(K))), Ctx0.program), BKs0),
+    sort(BKs0, BKs),
+    pairs_values(BKs, Ks),
+    max_list([0|Ks], KMax),
+    PMax is KMax + 1,
+    % The probe: one level per pass everywhere, no op limit.
+    (   BKs == []
+    ->  Probe = none, Resumed = false
+    ;   plan_candidate(PI, Mode, Ctx0.put(loop, passes(PMax)), none, W, ProbeR),
+        (   ProbeR = fits(PE, PO)
+        ->  Probe = PO,
+            (   member(S0, PE.loop.sites), get_dict(resumed, S0, true) -> Resumed = true ; Resumed = false ),
+            include(unresumed_site, PE.loop.sites, Unresumed)
+        ;   Probe = ProbeR, Resumed = false, Unresumed = []
+        )
+    ),
+    (   Resumed == true
+    ->  candidate_passes(2, PMax, BKs, single, Cands0),
+        Cands = [single|Cands0]
+    ;   Cands = [single]
+    ),
+    plan_scan(Cands, PI, Mode, Ctx0, BKs, N, W, [], Trials, Chosen),
+    (   Chosen = chosen(Cand, E0, Ops)
+    ->  (   memberchk(_{passes:_, levels:_, result:"stopped", ops:null}, Trials)
+        ->  Complete = false
+        ;   Complete = true
+        ),
+        cand_passes(Cand, P),
+        max_passes_needed(E0, MPN),
+        ( integer(Probe) -> Smallest = Probe ; Smallest = null ),
+        Rec = _{max_ops:N, plan_work:W, ops:Ops, passes:P, smallest_ops:Smallest,
+                complete:Complete, max_passes_needed:MPN, trials:Trials},
+        Export = E0.put(budget, Rec)
+    ;   (   memberchk(_{passes:_, levels:_, result:"stopped", ops:null}, Trials)
+        ;   Probe == stopped
+        )
+    ->  refuse(kernel_size_unknown(max_ops(N), plan_work(W)))
+    ;   maplist(site_reason, Unresumed, Why),
+        (   integer(Probe) -> Small = Probe ; Small = unknown ),
+        refuse(kernel_too_large(max_ops(N), smallest(Small), unresumed(Why)))
+    ).
+
+unresumed_site(S) :- get_dict(reason, S, _).
+
+site_reason(S, Pr-Why) :- get_dict(predicate, S, Pr), get_dict(reason, S, Why).
+
+% Pass counts 2..PMax whose levels vector differs from the previous one.
+candidate_passes(P, PMax, _, _, []) :- P > PMax, !.
+candidate_passes(P, PMax, BKs, Prev, Cands) :-
+    budget_levels(passes(P), BKs, Vec),
+    budget_levels(Prev, BKs, PrevVec),
+    P1 is P + 1,
+    (   Vec == PrevVec
+    ->  candidate_passes(P1, PMax, BKs, Prev, Cands)
+    ;   Cands = [passes(P)|Rest],
+        candidate_passes(P1, PMax, BKs, passes(P), Rest)
+    ).
+
+% budget_levels(+Cand, +BKs, -Levels): levels per pass of each declared bound.
+budget_levels(single, BKs, Ls) :- findall(L, ( member(_-K, BKs), L is K + 1 ), Ls).
+budget_levels(passes(P), BKs, Ls) :-
+    findall(L, ( member(_-K, BKs), levels_per_pass(passes(P), K, L) ), Ls).
+
+cand_passes(single, 1).
+cand_passes(passes(P), P).
+
+cand_loop(single, none).
+cand_loop(passes(P), passes(P)).
+
+plan_scan([], _, _, _, _, _, _, Acc, Trials, none) :- reverse(Acc, Trials).
+plan_scan([C|Cs], PI, Mode, Ctx0, BKs, N, W, Acc, Trials, Chosen) :-
+    cand_loop(C, Loop),
+    cand_passes(C, P),
+    budget_levels(C, BKs, Ls),
+    findall(_{predicate:PT, bound:K, levels:L},
+            ( nth1(I, BKs, B-K), nth1(I, Ls, L), term_text(B, PT) ), LD),
+    plan_candidate(PI, Mode, Ctx0.put(loop, Loop), N, W, R),
+    (   R = fits(E, Ops)
+    ->  T = _{passes:P, levels:LD, result:"fits", ops:Ops},
+        reverse([T|Acc], Trials),
+        Chosen = chosen(C, E, Ops)
+    ;   atom_string(R, RS),
+        T = _{passes:P, levels:LD, result:RS, ops:null},
+        plan_scan(Cs, PI, Mode, Ctx0, BKs, N, W, [T|Acc], Trials, Chosen)
+    ).
+
+% max_passes_needed(+Export, -M): a conservative bound on the passes any
+% row needs (note §9.3). Sites run in sequence, and a site starts in the
+% pass its predecessor finishes, so M = sum over the resumed sites of
+% ceil((K + 1) / L), minus one per site after the first. 1 without loop.
+max_passes_needed(Export, M) :-
+    (   get_dict(loop, Export, Loop)
+    ->  findall(Np, ( member(S, Loop.sites), get_dict(resumed, S, true),
+                      Np is (S.bound + S.levels_per_pass) // S.levels_per_pass ),
+                Ns),
+        length(Ns, NS),
+        sum_list(Ns, Sum),
+        (   NS =:= 0 -> M = 1 ; M is Sum - (NS - 1) )
+    ;   M = 1
     ).
 
 % ---------------------------------------------------------------------------
