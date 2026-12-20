@@ -540,6 +540,9 @@ def main() -> int:
         "cancel/2": [[x] for x in (-3, 0, 1, 7)],
         "folded/2": [[x] for x in (-3, 0, 1, 7)],
         "two/2": [[x] for x in T.AGG_IDS],
+        # [dot] on e9bd5bd: proofs after an error are masked.
+        "total_after/2": [[1], [2]],
+        "scan_after/2": [[1], [2]],
     }
 
     @check("slice 4: aggregates match SWI and the simulator (default stream)")

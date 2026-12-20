@@ -689,9 +689,11 @@ where the classifier has bounded `G`'s proofs per row (S5).
 - **Errors end the aggregate,** as an exception ends SWI's
   `aggregate_all/3`. A wire "no error yet" is threaded through the
   enumeration in SWI's order; every step runs under its proof's wire and
-  that one, and loses the step's errors. So errors are exclusive, the
-  first in SWI's order wins, and nothing after it runs or can raise a
-  check (pinned both ways: a walk past its bound before, or after, a
+  that one, and loses the step's errors; each proof reaches the
+  collector, and each slot of a table scan starts, under it too, so a
+  bare fact after an error can't count **[dot]**. So errors are
+  exclusive, the first in SWI's order wins, and nothing after it runs or
+  can raise a check (pinned both ways: a walk past its bound before, or after, a
   running sum past 2^24).
 - **Deterministic inside `G`:** an if-then-else's condition, `\+`,
   `once/1`, arithmetic, comparisons and nested aggregates (first answer,

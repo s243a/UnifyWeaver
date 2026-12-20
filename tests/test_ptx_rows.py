@@ -793,6 +793,24 @@ pairs_first(X, S) :- aggregate_all(sum(9000000), pf(X), S).
 pf(X) :- likes(X, _, _), likes(X, _, _).
 pf(X) :- up(X, _).
 
+% [dot] on e9bd5bd: a proof that reaches the sum after the walk has
+% passed its bound must not count, even a bare fact with no goal of its
+% own (the row is incomplete, not check_failed). And a scan's later slots
+% after an earlier slot's proof ended the aggregate.
+late(W) :- up(4, _), W = 1.
+late(9000000).
+late(8000000).
+
+:- mode(total_after(+, -)).
+total_after(_, S) :- aggregate_all(sum(W), late(W), S).
+
+:- ptx_table(bigw/2, [max_answers(2)]).
+tail(W, V) :- W > 8500000, up(4, _), V = W.
+tail(W, W) :- W < 8500000.
+
+:- mode(scan_after(+, -)).
+scan_after(_, S) :- aggregate_all(sum(V), ( bigw(1, W), tail(W, V) ), S).
+
 % [dot] on #4543: an intermediate built from constants only is still
 % checked, when it runs (in a branch: only for the rows that take it).
 w3(X) :- X = 9000000.
@@ -818,7 +836,7 @@ two(X, T) :- ( aggregate_all(count, likes(X, _, _), 2) -> T = 1 ; T = 0 ).
 # walks (4 is deeper than the bound 2), with 5 and 6 under the root.
 AGG_FACTS = ("likes(1, 2, 5). likes(1, 3, -2). likes(1, 4, 7). likes(2, 1, 3). "
              "likes(2, 2, 1). likes(2, 2, 1). likes(3, 3, 1). likes(4, 1, 0). "
-             "likes(4, 2, 2). likes(6, 1, 1). "
+             "likes(4, 2, 2). likes(6, 1, 1). bigw(1, 9000000). bigw(1, 8000000). "
              "root(1). parent(2, 1). parent(3, 2). parent(4, 3). parent(5, 1). parent(6, 1).")
 AGG_IDS = [-1, 0, 1, 2, 3, 4, 5, 6, 7]
 
@@ -891,6 +909,14 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(got[0]["status"], "check_failed")
         self.run_pred("walk_first/2", [[x] for x in AGG_IDS])
         self.run_pred("pairs_first/2", [[x] for x in AGG_IDS])
+
+    def test_error_masks_later_proofs(self):
+        # [dot] on e9bd5bd: the walk passes its bound first, so SWI's row
+        # is incomplete; the later facts' 17,000,000 must not run.
+        for pred in ("total_after/2", "scan_after/2"):
+            _rp, got, want = self.run_pred(pred, [[1], [2]])
+            self.assertEqual([w["status"] for w in want], ["incomplete"] * 2, pred)
+            self.assertEqual([g["status"] for g in got], ["incomplete"] * 2, pred)
 
     def test_constant_intermediates_checked(self):
         # [dot] on #4543: 9000000 + 8000000 must not fold away unchecked.

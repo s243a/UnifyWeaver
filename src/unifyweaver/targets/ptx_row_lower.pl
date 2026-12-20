@@ -1628,10 +1628,15 @@ cont(k_call(Args, Env0, PendOut, K), Ok, E, St0, St) :-
     out_vars(Args, Env0, Outs),
     bind_outs_single(Outs, E1, Env0, Env),
     cont(K, Ok, Env, St0, St).
-cont(k_collect(Op, E), Ok, Env, St0, St) :-
+% A proof reaches the collector under the current Alive too: its wire
+% may come from before a later error ([dot] on e9bd5bd: a bare fact, or a
+% clause with only outputs, has no goal of its own that would mask it).
+cont(k_collect(Op, E), Ok0, Env, St0, St) :-
+    St0.agg = agg(A0, _, _),
+    b_and(Ok0, A0, Ok, St0, S00),
     (   Op == count
-    ->  V = 1, S1 = St0
-    ;   expr(E, Ok, Env, V0, St0, S0),
+    ->  V = 1, S1 = S00
+    ;   expr(E, Ok, Env, V0, S00, S0),
         mask(Ok, V0, V, S0, S1)
     ),
     S1.agg = agg(A, Sl, Er),
@@ -1696,7 +1701,8 @@ scan_slot(Args, Env0, Idx, Live, IdCols, K, tab(Present, ColTabs), St0, St) :-
     read_table(Present, Idx, Pres, St0, S1),
     findall(C, member(C-_, ColTabs), Cols),
     foldl(col_read(Args, Env0, Idx, ColTabs, IdCols), Cols, Env0-[]-S1, Env-Eqs-S2),
-    b_and_list([Live, Pres|Eqs], Ok, S2, S3),
+    S2.agg = agg(A, _, _),                 % an earlier slot's proof may have ended it
+    b_and_list([Live, A, Pres|Eqs], Ok, S2, S3),
     (   Ok == 0 -> St = S3 ; cont(K, Ok, Env, S3, St) ).
 
 % scan_tables: for slot j = 1..M, present_j[idx] (the key value has a
@@ -1782,6 +1788,10 @@ key_arg(Args, Env, N, PI, P, W, Valid, Pos) :-
     (   integer(A)
     ->  (   A >= 1, A =< N -> W = A, Valid = 1, Pos = none
         ;   refuse(constant_key_outside_ids(PI, A))
+        )
+    ;   env_get(Env, A, W, _), integer(W)
+    ->  (   W >= 1, W =< N -> Valid = 1, Pos = none    % bound to a constant ID
+        ;   refuse(constant_key_outside_ids(PI, W))
         )
     ;   env_get(Env, A, W, Pos), integer(Pos)
     ->  Valid = valid(W, N)          % made into a wire below
