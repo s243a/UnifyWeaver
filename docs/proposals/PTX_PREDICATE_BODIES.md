@@ -797,9 +797,56 @@ What it costs:
   GPU run can say which wins; the 2.52 ms against 3.39 ms above suggests
   passes pay mostly for state and launches.
 
+### 9.5 When the model already loops
+
+**[John]**: two settings already loop. A looped transformer runs its
+block a few times, usually up to three (A8 of
+[WAM_CIRCUIT_IR_PROPOSAL.md](WAM_CIRCUIT_IR_PROPOSAL.md)); a recirculation
+transformer ([arXiv:2608.17981](https://arxiv.org/abs/2608.17981), Mozer
+et al.) adds recurrence to an off-the-shelf model, two iterations in
+John's use, and its abstract says it makes prefill serial. When the row op
+is called inside such a loop, the model's loop can carry the predicate.
+
+- **Host passes, threaded through the model's loop.** Run one pass per
+  model iteration and carry the §8.3 state with the model's own carried
+  state: a no-sync `op.step(x, state)` returning outputs, status,
+  `resumable` and the next state. The passes then cost no loop of their
+  own, and `P` is the model's iteration count, which is §8's
+  `passes(P)`. A row not finished after the last iteration stays
+  `incomplete`, which A8 reads as *unknown* (K3): answers firm up from
+  one iteration to the next and never change once decided. The op has no
+  gradient (`gradient(stop)`), so the carried state is detached, as in
+  A8's truncated backpropagation.
+- **The catch is the walk's sequential sites.** A row can need up to
+  `max_passes_needed` passes (9.3), not `P`. With `P = 3` and `L = 22`
+  that is 7, and any split (`L < 65`) leaves the deepest pairs at 4 or
+  more, so in three iterations only the single pass finishes every
+  valid pair; with two iterations, the same. Most rows finish sooner
+  (b486966: no row of the mixed batch was still resumable after 3 passes
+  at `L = 33`), so a model that can live with *unknown* for the deepest
+  pairs can still thread passes. Starting independent sites in the same
+  pass (§8.5) would cut the walk's worst case to 3 at `L = 33`.
+- **The in-kernel loop fits these settings more simply.** Each call
+  finishes inside the kernel, or stops at `K`, so the answer is there in
+  the model's first iteration and the predicate adds nothing to the
+  model's loop. Its cost is time: a call takes as long as its warp's
+  deepest row. `in_kernel(T)` caps that per call, and a row cut off by
+  the cap resumes in the model's next iteration through the threaded
+  state, which combines both.
+- **Inside a model loop, only no-sync forms fit.** The fixed passes, the
+  threaded step and the in-kernel loop launch without reading back, so
+  they can sit in a captured CUDA graph or a compiled model step. The
+  checked wrapper reads `resumable` back and cannot.
+
+So for looped and recirculation transformers, the in-kernel loop is the
+better fit when the model needs the answer in its first iteration, and
+threaded host passes when kernel size or a bounded time per step matters
+more and the deepest rows may stay unknown for a while.
+
 **Proposed order:** the size limit first (9.1 to 9.3, small, built on
 #4532), then the in-kernel loop as its own slice with its own design
 review, since it changes the IR. With both, the limit could also choose
 the in-kernel loop when it fits and no pass count does, or when the GPU
-measurements say it is faster. **Open** for dot: that order, and whether
-`in_kernel(T)` is worth having from the start.
+measurements say it is faster. **Open** for dot: that order, given 9.5; whether
+`in_kernel(T)` is worth having from the start; and whether the threaded
+`op.step` belongs in this slice.
