@@ -19,6 +19,9 @@ unrolled from the clauses, and the parent walk is derived (§6 item 3).
 passes that carry state, instead of one pass unrolled to the bound
 **[John]**. **Exists** on the CPU simulator (§8.8); GPU run pending.
 
+**Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
+of passes, and weighs a loop inside the kernel **[John]**. **Proposed.**
+
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
 other predicate bodies can lower, to what, and what must fall back.
