@@ -586,6 +586,45 @@ hit@10 over frozen τ 0.380 has a 95% interval above zero
 frozen τ 0.380 over frozen τ 1 does too. Paired hit@1, @50 and @120 are
 reported from the same checkpoints.
 
+#### Confirmation on split seed 3: results
+
+**Both results are confirmed on rows no earlier choice looked at. One
+trained block over the frozen student, both with the hop teacher at
+τ 0.380: test hit@10 +3.24 (95% +2.33 to +4.09). The sharper teacher
+over τ 1, both frozen: +7.69 (+6.50 to +8.88).** Every seed agrees, and
+both intervals clear the rule written above. On split 2 the same pairs
+gave +3.57 and +6.53.
+
+Split seed 3 with `--disjoint-test-from 1 2`: 2,129 test and 2,128
+held-out items, none of them in a held-out or test set of split 0, 1 or
+2 (checked after the run). Fixture rebuilt on the PC (digest
+cfb2673a…); the trained arm's cache check passed on all 21,283 queries
+(minimum cosine 0.9999998); the τ 0.380 teacher puts 0.723 of its
+training mass on the true folder, as on split 2. Only the trained arm
+used the memory-release launcher.
+
+All columns at each run's best held-out hit@10 epoch:
+
+| Arm | Test hit@1 | Test hit@10 | Test hit@50 | Test hit@120 | Epochs chosen |
+| --- | --- | --- | --- | --- | --- |
+| frozen, hop τ 1 | 0.402 | 0.801 (0.797–0.804) | 0.920 | 0.955 | 90, 86, 46 |
+| frozen, hop τ 0.380 | 0.496 | 0.878 (0.876–0.880) | 0.951 | 0.972 | 46, 38, 49 |
+| 1 block, hop τ 0.380 | 0.641 | 0.911 (0.909–0.912) | 0.961 | 0.977 | 35, 57, 37 |
+
+Paired (hit@10 and hit@50 from `compare_ranks.py --select hit10`;
+hit@1 and hit@120 with the same item bootstrap):
+
+| Pair | hit@1 | hit@10 | hit@50 | hit@120 |
+| --- | --- | --- | --- | --- |
+| 1 block − frozen (τ 0.380) | +14.50 (+12.96 to +16.08) | +3.24 (+2.33 to +4.09) | +1.06 (+0.55 to +1.60) | +0.49 (+0.05 to +0.96) |
+| frozen τ 0.380 − frozen τ 1 | +9.39 (+7.89 to +10.82) | +7.69 (+6.50 to +8.88) | +3.12 (+2.35 to +3.85) | +1.78 (+1.17 to +2.43) |
+| 1 block τ 0.380 − frozen τ 1 | +23.89 (+22.19 to +25.57) | +10.93 (+9.66 to +12.21) | +4.18 (+3.35 to +5.01) | +2.27 (+1.63 to +2.93) |
+
+- **The pattern from split 2 holds:** the trained block mostly lifts the
+  head (hit@1 +14.5), the sharper teacher lifts the whole list.
+- **Still one temperature.** τ 0.380 was fitted on split 2 and locked
+  here; no temperature sweep was run.
+
 ## Recall by list size (reliability)
 
 The question here is how long a shortlist must be for the true folder
