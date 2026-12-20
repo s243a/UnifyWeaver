@@ -297,6 +297,8 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_ancestry.pl
           # A7 quantifiers: K3 / two-channel min/max trees (standalone).
           swipl -q -g run_tests -t halt tests/test_wam_circuit_quantifiers.pl
+          # A7 gates: two-channel connectives, staged hard-then-soft gate, keep mask.
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_gates.pl
 
   wam_circuit_backend_parity:
     name: WAM Circuit backend parity
