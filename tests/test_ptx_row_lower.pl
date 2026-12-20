@@ -1,10 +1,11 @@
 % SPDX-License-Identifier: MIT OR Apache-2.0
 % Copyright (c) 2026 John William Creighton (@s243a)
 %
-% test_ptx_row_lower.pl - slices 2 and 3 of
+% test_ptx_row_lower.pl - slices 2 to 4 of
 % docs/proposals/PTX_PREDICATE_BODIES.md: the load checks the classifier
 % lists run when the facts load (ptx_fact_load.pl), the tree check of
-% `:- ptx_tree/2` (slice 3), bounded recursion unrolled to its bound, and
+% `:- ptx_tree/2` (slice 3), bounded recursion unrolled to its bound,
+% aggregates read one slot per proof (slice 4), and
 % the row lowering refuses what it can't compile (ptx_row_lower.pl).
 % Parity of the compiled kernels with SWI is in tests/test_ptx_rows.py.
 %
@@ -150,12 +151,49 @@ test(classifier_refusal_passes_through) :-
     Why = classifier(refused(unbounded(anc/2), tier(host))).
 
 % Without its named method, tree_distance/3 is inlined: its recursions
-% unroll (slice 3), but depth/2 and shared/3 are aggregates (slice 4).
-test(aggregate_not_in_this_slice) :-
+% unroll (slice 3) and depth/2 and shared/3 are aggregates (slice 4). The
+% ancestors' IDs come from parent/2's second column, so it must be
+% declared to hold IDs; without that the walk's keys are refused.
+generic_near(K, P) :-
+    near_program(P0),
+    exclude(==((:- ptx_named(tree_distance/3))), P0, P1),
+    exclude(==((:- ptx_bound(anc/2, max_depth(64)))), P1, P2),
+    exclude(==((:- ptx_table(parent/2, [key([1])]))), P2, P3),
+    append(P3, [(:- ptx_table(parent/2, [key([1]), ids([2])])),
+                (:- ptx_bound(anc/2, max_depth(K)))], P).
+
+test(generic_tree_distance_needs_id_column) :-
     near_program(P0), decl_tree(T),
     exclude(==((:- ptx_named(tree_distance/3))), P0, P),
     lower_refusal(near/4, P, T, [ids(7)], Why),
-    Why == not_in_this_slice(aggregate).
+    Why == key_not_a_declared_id_input(root/1, 1).
+
+test(generic_tree_distance_lowers) :-
+    generic_near(3, P), decl_tree(T),
+    ptx_row_lower(near/4, P, T, [ids(7)], E),
+    E.priors == [],
+    E.inputs == [in_1, in_2, in_3],
+    length(E.case.ops, NOps), NOps > 1000.
+
+% Inside an aggregate: a table with several facts per key is read one
+% slot per fact (a present table and a column table per slot).
+test(scan_slots) :-
+    P = [(:- mode(liked(+, -))), (:- ptx_id_inputs(liked/2, [1])),
+         (:- ptx_id_domain(3)), (:- ptx_table(likes/2, [max_answers(2)])),
+         (liked(X, C) :- aggregate_all(count, likes(X, _), C))],
+    ptx_row_lower(liked/2, P, [likes(1, 2), likes(1, 3), likes(2, 1)], [], E),
+    findall(N, ( member(D, E.case.decls.tables), atom_string(N, D.name) ), Ns),
+    msort(Ns, Sorted),
+    Sorted == [t_likes_2_k1_s1_c2, t_likes_2_k1_s1_present,
+               t_likes_2_k1_s2_c2, t_likes_2_k1_s2_present].
+
+test(named_call_in_aggregate_refused) :-
+    near_program(P0), decl_tree(T),
+    append(P0, [(:- mode(close(+, -))), (:- ptx_id_inputs(close/2, [1])),
+                (close(A, C) :- aggregate_all(count, ( parent(A, B), tree_distance(A, B, _) ), C))],
+           P),
+    lower_refusal(close/2, P, T, [], Why),
+    Why == named_call_in_aggregate(tree_distance/3).
 
 test(prior_launch_must_lead) :-
     near_program(P0), decl_tree(T),

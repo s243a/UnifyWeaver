@@ -3,7 +3,7 @@
 % Copyright (c) 2026 John William Creighton (@s243a)
 %
 % ptx_row_lower.pl - compile a classified predicate body to a Circuit IR
-% row circuit (slices 2 and 3 of docs/proposals/PTX_PREDICATE_BODIES.md).
+% row circuit (slices 2 to 4 of docs/proposals/PTX_PREDICATE_BODIES.md).
 %
 %   ?- ptx_row_lower(near/4, Program, Facts, [], Export).
 %
@@ -57,7 +57,12 @@
 % `:- ptx_tree(root/1, parent/2)` adds the load check that those facts
 % form one tree (the addendum's valid_tree/0, ptx_fact_load.pl).
 %
-% Refused here (later slices): aggregates (S5), keys that are neither
+%   S5  (slice 4) aggregate_all(count | sum(E) | max(E) | min(E), G, R)
+%       over an enumeration bounded per row: G's proofs are unrolled in
+%       SWI's order, one slot per proof, each with its own existence wire
+%       ("Aggregates" below).
+%
+% Refused here (later slices): keys that are neither
 % declared ID inputs nor ID columns, keys of more than two arguments,
 % non-integer constants.
 %
@@ -221,6 +226,9 @@ term_text(T, S) :- format(string(S), "~q", [T]).
 %   sites   looped recursion sites (export info, reversed)
 %   state   state wire pairs In-Out of looped sites (reversed)
 %   resum   the suspended wire of each looped site (resumable = their sum)
+%   agg     inside an aggregate (S5), agg(Alive, Slots, Errors): the wire
+%           "no error yet in this enumeration", the answers collected so
+%           far and the error pairs so far (both reversed); else none
 
 %   cse     assoc Kind-Op -> wire: an op already emitted with the same
 %           inputs is reused (all ops are pure; tables are read-only).
@@ -228,7 +236,7 @@ term_text(T, S) :- format(string(S), "~q", [T]).
 %           checks, so this keeps the kernel smaller (slice 3).
 
 init_state(st{n:0, ops:[], wires:[], tables:[], tabkey:[], priors:[], cse:C,
-               susp:[], sites:[], state:[], resum:[]}) :-
+               susp:[], sites:[], state:[], resum:[], agg:none}) :-
     empty_assoc(C).
 
 fresh(Prefix, Lo, Hi, W, St0, St) :-
@@ -708,8 +716,8 @@ goal(X \== Y, R, _, _, Env, Env, Ok, Fs, [], St0, St) :- !,
 goal(X \= Y, R, _, _, Env, Env, Ok, Fs, [], St0, St) :- !,
     both_wires(Env, X, Y, WX, WY),
     test(neq, WX, WY, R, Ok, Fs, St0, St).
-goal(aggregate_all(_, _, _), _, _, _, _, _, _, _, _, _, _) :- !,
-    refuse(not_in_this_slice(aggregate)).
+goal(aggregate_all(Spec, G, Res), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :- !,
+    aggregate(Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
 goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     callable(G),
     functor(G, N, A),
@@ -729,7 +737,8 @@ goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
             call_clauses(G, Cls, R, Ctx, [N/A-Level1|Stack], Env0, Env, Ok, Fs, Bs, St0, St)
         ;   past_bound(G, R, Env0, Env, Ok, Fs, Bs), St = St0
         )
-    ;   Ctx.loop \== none, bounded(Ctx, N/A), \+ in_recursion(Ctx, Stack)
+    ;   Ctx.loop \== none, bounded(Ctx, N/A), \+ in_recursion(Ctx, Stack),
+        \+ memberchk('$agg', Stack)
     ->  site(G, N/A, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St)
     ;   pred_clauses(Ctx, N/A, Cls), Cls \== []
     ->  call_clauses(G, Cls, R, Ctx, [N/A-0|Stack], Env0, Env, Ok, Fs, Bs, St0, St)
@@ -1372,6 +1381,319 @@ expr(sign(A), R, Env, W, St0, St) :- !,
 expr(E, _, _, _, _, _) :-
     (   compound(E) -> functor(E, F, A), Op = F/A ; Op = E ),
     refuse(no_primitive(Op)).
+
+% ---------------------------------------------------------------------------
+% Aggregates (S5, slice 4): aggregate_all(Spec, G, R) over an enumeration
+% bounded per row.
+%
+% G is compiled as an enumeration, in continuation-passing style: every
+% proof of G, in SWI's depth-first order, reaches the continuation with
+% its own existence wire (1 when this proof exists for the row) and its
+% own bindings. Inside G every proof counts, as in SWI (the classifier's
+% rule, [dot] on #4515): a rule call tries every clause, a table call
+% with more than one fact per key reads one slot per fact, in fact order,
+% and a bounded recursion enumerates its levels. The collector at the end
+% adds one slot (existence wire, value of the template) per proof.
+%
+% Padding is masked on both sides ([dot], note S5): a slot that does not
+% exist has existence 0, and everything after it in its proof runs under
+% that wire, so a missing ancestor can neither count nor match another
+% missing one.
+%
+% Errors (an unknown ID at a key, a recursion past its bound) end the
+% whole aggregate, as an exception ends SWI's aggregate_all/3. The wire
+% Alive ("no error yet") is threaded through the enumeration in SWI's
+% order: every step runs under its proof's wire and Alive, and Alive
+% loses the step's errors. So the errors are exclusive, the first one in
+% SWI's order wins, and nothing after it runs (or can raise a check).
+%
+% Control inside G: an if-then-else's condition, \+, once/1 and nested
+% aggregates are deterministic (goal/11, first answer); the branches of an
+% if-then-else are enumerated. Results: count and sum(E) always succeed
+% (the sum is a chain of additions, one op each, so the exact-mode checks
+% see SWI's running sums); max(E) and min(E) fail when there is no proof.
+
+aggregate(Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    agg_spec(Spec, Op, E),
+    (   memberchk('$site'(_, _, _, _), Stack)
+    ->  refuse(aggregate_in_looped_recursion)
+    ;   true
+    ),
+    Saved = St0.agg,
+    S1 = St0.put(agg, agg(R, [], [])),
+    enum(G, R, Ctx, ['$agg'|Stack], Env0, k_collect(Op, E), S1, S2),
+    S2.agg = agg(Alive, Slots0, Errs0),
+    reverse(Slots0, Slots),
+    reverse(Errs0, Bs),
+    S3 = S2.put(agg, Saved),
+    agg_reduce(Op, Slots, Total, Has, S3, S4),
+    b_and(Alive, Has, Ok0, S4, S5),
+    b_minus(Alive, Ok0, F0, S5, S6),
+    (   var(Res), \+ env_bound(Env0, Res)
+    ->  env_put(Env0, Res, Total, none, Env), Ok = Ok0, Fs = [F0], St = S6
+    ;   Env = Env0,
+        expr(Res, Ok0, Env0, WR, S6, S7),
+        mask(Ok0, Total, MT, S7, S8),
+        test(eq, MT, WR, Ok0, Ok, F1, S8, St),
+        append([F0], F1, Fs)
+    ).
+
+agg_spec(count, count, none) :- !.
+agg_spec(sum(E), sum, E) :- !.
+agg_spec(max(E), max, E) :- !.
+agg_spec(min(E), min, E) :- !.
+agg_spec(S, _, _) :- refuse(no_primitive(aggregate_all(S))).
+
+% agg_reduce(+Op, +Slots, -Total, -Has): Slots are s(Exists, Value), the
+% value already 0 when the slot does not exist. Has is 1 when some slot
+% exists (always 1 for count and sum, which succeed with 0).
+agg_reduce(count, Slots, Total, 1, St0, St) :-
+    findall(O-1, member(s(O, _), Slots), Ts),
+    sum(Ts, 0, Total, value, St0, St).
+agg_reduce(sum, Slots, Total, 1, St0, St) :-
+    foldl(sum_slot, Slots, 0-St0, Total-St).
+agg_reduce(max, Slots, Total, Has, St0, St) :-
+    foldl(best_slot(gt), Slots, 0-0-St0, Total-Has-St).
+agg_reduce(min, Slots, Total, Has, St0, St) :-
+    foldl(best_slot(lt), Slots, 0-0-St0, Total-Has-St).
+
+sum_slot(s(_, V), P0-St0, P-St) :- sum([P0-1, V-1], 0, P, value, St0, St).
+
+% The slot replaces the best so far when it exists and there is none yet,
+% or it is better (SWI: M is max(M0, X)).
+best_slot(Cmp, s(O, V), B0-H0-St0, B-H-St) :-
+    b_cmp(Cmp, V, B0, Better, St0, S1),
+    b_not(H0, NoneYet, S1, S2),
+    b_or(NoneYet, Better, Take0, S2, S3),
+    b_and(O, Take0, Take, S3, S4),
+    select(Take, V, B0, B, S4, S5),
+    b_or(H0, O, H, S5, St).
+
+b_or(A, B, Out, St0, St) :-
+    (   A == 1 -> Out = 1, St = St0
+    ;   B == 1 -> Out = 1, St = St0
+    ;   A == 0 -> Out = B, St = St0
+    ;   B == 0 -> Out = A, St = St0
+    ;   A == B -> Out = A, St = St0
+    ;   op_wire(bool, _{op:boolean, expr:_{op:or, args:[A, B]}}, Out, St0, St)
+    ).
+
+% enum(+G, +R, +Ctx, +Stack, +Env, +K, St0, St): every proof of G under
+% the wire R, in SWI's order, passed to the continuation K.
+enum(G, _, _, _, _, _, _, _) :- var(G), !, refuse(meta_call).
+enum(true, R, _, _, Env, K, St0, St) :- !, cont(K, R, Env, St0, St).
+enum(fail, _, _, _, _, _, St, St) :- !.
+enum(false, _, _, _, _, _, St, St) :- !.
+enum((A, B), R, Ctx, Stack, Env, K, St0, St) :- !,
+    enum(A, R, Ctx, Stack, Env, k_conj(B, Ctx, Stack, K), St0, St).
+enum((C -> T ; E), R, Ctx, Stack, Env0, K, St0, St) :- !,
+    enum_ite(C, T, E, R, Ctx, Stack, Env0, K, St0, St).
+enum((C -> T), R, Ctx, Stack, Env0, K, St0, St) :- !,
+    enum_ite(C, T, fail, R, Ctx, Stack, Env0, K, St0, St).
+enum((_ ; _), _, _, _, _, _, _, _) :- !, refuse(disjunction).
+enum(G, R, Ctx, Stack, Env0, K, St0, St) :-
+    det_goal(G), !,
+    det_step(G, R, Ctx, Stack, Env0, Env, Ok, _, St0, S1),
+    (   Ok == 0 -> St = S1 ; cont(K, Ok, Env, S1, St) ).
+enum(G, R, Ctx, Stack, Env0, K, St0, St) :-
+    callable(G),
+    functor(G, N, A),
+    (   memberchk(N/A, Ctx.named)
+    ->  refuse(named_call_in_aggregate(N/A))
+    ;   memberchk(N/A-Rows, Ctx.tables)
+    ->  enum_table(G, N/A, Rows, R, Ctx, Stack, Env0, K, St0, St)
+    ;   pred_clauses(Ctx, N/A, Cls), Cls \== []
+    ->  (   memberchk(N/A-Level, Stack)          % the innermost frame of N/A
+        ->  rec_bound(N/A, Ctx, KB),
+            Level1 is Level + 1,
+            (   Level1 =< KB
+            ->  enum_clauses(G, Cls, R, Ctx, [N/A-Level1|Stack], Env0, K, St0, St)
+            ;   enum_error(R, inc, St0, St)      % past the bound: incomplete
+            )
+        ;   enum_clauses(G, Cls, R, Ctx, [N/A-0|Stack], Env0, K, St0, St)
+        )
+    ;   refuse(no_primitive(N/A))
+    ).
+
+det_goal(\+ _).
+det_goal(once(_)).
+det_goal('$head'(_, _)).
+det_goal(_ is _).
+det_goal(_ = _).
+det_goal(_ == _).
+det_goal(_ \== _).
+det_goal(_ \= _).
+det_goal(aggregate_all(_, _, _)).
+det_goal(G) :- arith_compare(G, _, _, _).
+
+% The condition is committed (first answer); the branch taken is
+% enumerated. The condition's errors end the aggregate.
+enum_ite(C, T, E, R, Ctx, Stack, Env0, K, St0, St) :-
+    det_step(C, R, Ctx, Stack, Env0, EnvC, COk, CF, St0, S1),
+    bool_sum(CF, RE, S1, S2),
+    enum(T, COk, Ctx, Stack, EnvC, K, S2, S3),
+    enum(E, RE, Ctx, Stack, Env0, K, S3, St).
+
+% det_step: a deterministic goal under R and Alive; its errors end the
+% aggregate (Alive loses them).
+det_step(G, R, Ctx, Stack, Env0, Env, Ok, Fs, St0, St) :-
+    St0.agg = agg(A0, _, _),
+    b_and(R, A0, Run, St0, S1),
+    goal(G, Run, Ctx, Stack, Env0, Env, Ok, Fs, Bs, S1, S2),
+    agg_errors(Bs, S2, St).
+
+agg_errors([], St, St) :- !.
+agg_errors(Bs, St0, St) :-
+    St0.agg = agg(A0, Sl, Er0),
+    pairs_values(Bs, Ws),
+    bool_sum(Ws, E, St0, S1),
+    b_minus(A0, E, A1, S1, S2),
+    reverse(Bs, RBs),
+    append(RBs, Er0, Er),
+    St = S2.put(agg, agg(A1, Sl, Er)).
+
+% enum_error(+R, +Kind): when R runs (and no error came first), the
+% aggregate ends with Kind (inc: a recursion past its bound).
+enum_error(R, Kind, St0, St) :-
+    St0.agg = agg(A0, _, _),
+    b_and(R, A0, Run, St0, S1),
+    agg_errors([Kind-Run], S1, St).
+
+% A rule call: every clause, in order, every proof of each.
+enum_clauses(G, Cls, R, Ctx, Stack, Env0, K, St0, St) :-
+    distinct_outputs(G, Env0),
+    G =.. [_|Args],
+    foldl(enum_clause(Args, R, Ctx, Stack, Env0, K), Cls, St0, St).
+
+enum_clause(Args, R, Ctx, Stack, Env0, K, H-B, St0, St) :-
+    H =.. [_|HArgs],
+    head_goals(Args, HArgs, Env0, HGs, PendOut),
+    clause_goal(HGs, B, G0),
+    enum(G0, R, Ctx, Stack, Env0, k_call(Args, Env0, PendOut, K), St0, St).
+
+% Continuations.
+cont(k_conj(B, Ctx, Stack, K), Ok, Env, St0, St) :-
+    enum(B, Ok, Ctx, Stack, Env, K, St0, St).
+cont(k_call(Args, Env0, PendOut, K), Ok, E, St0, St) :-
+    bind_pending(PendOut, E, E1),
+    out_vars(Args, Env0, Outs),
+    bind_outs_single(Outs, E1, Env0, Env),
+    cont(K, Ok, Env, St0, St).
+cont(k_collect(Op, E), Ok, Env, St0, St) :-
+    (   Op == count
+    ->  V = 1, S1 = St0
+    ;   expr(E, Ok, Env, V0, St0, S0),
+        mask(Ok, V0, V, S0, S1)
+    ),
+    S1.agg = agg(A, Sl, Er),
+    St = S1.put(agg, agg(A, [s(Ok, V)|Sl], Er)).
+
+% A table call inside an aggregate. At most one fact per key value: the
+% lookup of S1. More: one slot per fact, in fact order (SWI's order),
+% each with a present table and one table per other column. The key's
+% ID check runs first, as SWI checks the key before it enumerates.
+enum_table(G, PI, Rows, R, Ctx, Stack, Env0, K, St0, St) :-
+    scan_key(G, PI, Ctx, Env0, Args, Key),
+    length(Args, Ar),
+    numlist(1, Ar, All),
+    subtract(All, Key, Cols),
+    N = Ctx.n,
+    (   N == none -> refuse(no_id_domain) ; true ),
+    max_per_key(Rows, Key, M),
+    (   M =< 1
+    ->  det_step(G, R, Ctx, Stack, Env0, Env, Ok, _, St0, S1),
+        (   Ok == 0 -> St = S1 ; cont(K, Ok, Env, S1, St) )
+    ;   length(Key, KL),
+        (   KL >= 1, KL =< 2 -> true ; refuse(key_arity(PI, Key)) ),
+        (   KL == 2, N * N > 16777216 -> refuse(dense_key_too_large(PI, N)) ; true ),
+        St0.agg = agg(A0, _, _),
+        b_and(R, A0, Run, St0, S0),
+        maplist(key_arg(Args, Env0, N, PI), Key, KWs, KValid0, KPos),
+        foldl(valid_wire, KValid0, KValid, S0, S0a),
+        bad_terms(KValid, KPos, Run, 1, Bs, S0a, S0b),
+        agg_errors(Bs, S0b, S1),
+        S1.agg = agg(A1, _, _),
+        b_and_list([Run, A1|KValid], Live, S1, S2),
+        key_index(KWs, Live, N, Idx, S2, S3),
+        scan_tables(PI, Key, Cols, Rows, N, M, Ctx.program, SlotTabs, S3, S4),
+        id_columns(PI, Ctx, IdCols),
+        foldl(scan_slot(Args, Env0, Idx, Live, IdCols, K), SlotTabs, S4, St)
+    ).
+
+scan_key(G, PI, Ctx, Env0, Args, Key) :-
+    G =.. [_|Args],
+    findall(I, ( nth1(I, Args, A), bound_term(Env0, A) ), Bound),
+    (   member((:- ptx_table(PI, Opts)), Ctx.program),
+        memberchk(key(K0), Opts), subset(K0, Bound)
+    ->  Key = K0
+    ;   Key = Bound
+    ).
+
+max_per_key(Rows, Key, M) :-
+    findall(KVs, ( member(Row, Rows), Row =.. [_|As], maplist(arg_of(As), Key, KVs) ), Ks),
+    msort(Ks, Sorted),
+    clumped_count(Sorted, Counts),
+    max_list([0|Counts], M).
+
+clumped_count([], []).
+clumped_count([K|T], [N|Ns]) :-
+    same_prefix(K, T, 1, N, Rest),
+    clumped_count(Rest, Ns).
+
+same_prefix(K, [K1|T], N0, N, Rest) :- K1 == K, !, N1 is N0 + 1, same_prefix(K, T, N1, N, Rest).
+same_prefix(_, Rest, N, N, Rest).
+
+scan_slot(Args, Env0, Idx, Live, IdCols, K, tab(Present, ColTabs), St0, St) :-
+    read_table(Present, Idx, Pres, St0, S1),
+    findall(C, member(C-_, ColTabs), Cols),
+    foldl(col_read(Args, Env0, Idx, ColTabs, IdCols), Cols, Env0-[]-S1, Env-Eqs-S2),
+    b_and_list([Live, Pres|Eqs], Ok, S2, S3),
+    (   Ok == 0 -> St = S3 ; cont(K, Ok, Env, S3, St) ).
+
+% scan_tables: for slot j = 1..M, present_j[idx] (the key value has a
+% j-th fact) and col_c_j[idx], built once per (PI, Key).
+scan_tables(PI, Key, Cols, Rows, N, M, Program, SlotTabs, St0, St) :-
+    (   memberchk(scan(PI-Key)-SlotTabs, St0.tabkey)
+    ->  St = St0
+    ;   length(Key, KL),
+        Size is N ** KL,
+        Max is Size - 1,
+        findall(Idx-Row,
+                ( member(Row, Rows), Row =.. [_|As],
+                  maplist(arg_of(As), Key, KVs),
+                  (   forall(member(V, KVs), (integer(V), V >= 1, V =< N))
+                  ->  true
+                  ;   refuse(key_outside_ids(PI, Row, N))
+                  ),
+                  flat_index(KVs, N, Idx) ),
+                IRs0),
+        keysort(IRs0, IRs),                  % stable: fact order within a key
+        group_pairs_by_key(IRs, Groups),
+        list_to_assoc(Groups, GA),
+        check_id_columns(Program, PI, Rows, N),
+        PI = Name/Ar,
+        atomic_list_concat(Key, '_', KT),
+        numlist(1, M, Js),
+        foldl(scan_slot_tables(Name, Ar, KT, Cols, GA, Max), Js, SlotTabs, St0, S1),
+        St = S1.put(tabkey, [scan(PI-Key)-SlotTabs|S1.tabkey])
+    ).
+
+scan_slot_tables(Name, Ar, KT, Cols, GA, Max, J, tab(PT, ColTabs), St0, St) :-
+    format(atom(Base), 't_~w_~w_k~w_s~d', [Name, Ar, KT, J]),
+    format(atom(PT), '~w_present', [Base]),
+    findall(P, ( between(0, Max, I),
+                 ( slot_row(GA, I, J, _) -> P = 1 ; P = 0 ) ), PVals),
+    add_table(PT, PVals, St0, S1),
+    findall(C-Vals,
+            ( member(C, Cols),
+              findall(V, ( between(0, Max, I),
+                           ( slot_row(GA, I, J, Row) -> arg(C, Row, V) ; V = 0 ) ), Vals) ),
+            ColVals),
+    foldl(add_col(Base), ColVals, ColTabs, S1, St).
+
+slot_row(GA, I, J, Row) :-
+    get_assoc(I, GA, Rows),
+    nth1(J, Rows, Row).
 
 % ---------------------------------------------------------------------------
 % Lookups (S1)

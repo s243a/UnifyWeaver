@@ -21,7 +21,7 @@
 %                  at level D is level D + 1, and a call at level K + 1
 %                  ends the row (slice 3, note S4)
 %
-% Each call of a rule commits to its first answer, as Prolog's
+% Each call of a rule commits to its first answer (outside aggregates), as Prolog's
 % ( B1 -> true ; B2 -> true ; ... ) does. The classifier has proved there
 % is at most one, so the answer is the same; committing also keeps a
 % retry of a later clause from walking into the bound after an answer
@@ -149,6 +149,8 @@ solve(G, _, _, _) :-
     eval(X, VX), eval(Y, VY),
     G2 =.. [Op, VX, VY],
     call(G2).
+solve(aggregate_all(Spec, G, Res), aggregate_all(_, TG, _), Pos, Ctx) :- !,
+    aggregate(Spec, G, TG, Res, Pos, Ctx).
 solve(X = Y, _, _, _) :- !, X = Y.
 solve(X == Y, _, _, _) :- !, X == Y.
 solve(X \== Y, _, _, _) :- !, X \== Y.
@@ -219,13 +221,17 @@ rule_call(G, T, Pos, Ctx) :-
     (   Cls == [] -> existence_error(procedure, N/A) ; true ),
     rec_level(N/A, Ctx, Ctx2),
     T =.. [_|TArgs],
-    once(( member(Cl, Cls),
-           copy_term(Cl, H-B),
-           copy_term(Cl, TH-TB),
-           TH =.. [_|THArgs],
-           head_positions(THArgs, TArgs, Pos, Pos2),
-           H = G,
-           solve(B, TB, Pos2, Ctx2) )).
+    Try = ( member(Cl, Cls),
+            copy_term(Cl, H-B),
+            copy_term(Cl, TH-TB),
+            TH =.. [_|THArgs],
+            head_positions(THArgs, TArgs, Pos, Pos2),
+            H = G,
+            solve(B, TB, Pos2, Ctx2) ),
+    (   get_dict(agg, Ctx, true)
+    ->  call(Try)                    % inside an aggregate every proof counts
+    ;   once(Try)
+    ).
 
 % rec_level(+PI, +Ctx, -Ctx2): enter a frame of PI. A call of PI inside
 % one of its own frames is a recursive call, one level deeper; past the
@@ -240,6 +246,34 @@ rec_level(PI, Ctx, Ctx2) :-
     ;   L = 0
     ),
     Ctx2 = Ctx.put(stack, [PI-L|Ctx.stack]).
+
+% aggregate_all/3 (slice 4) as SWI's own: a failure-driven loop over
+% every proof of G, in order. The template is evaluated per proof and
+% every running sum is checked, as the row kernel's chain of additions
+% is. Inside G every rule call enumerates its clauses (agg: true). An
+% error inside G (bad, incomplete, check_failed) ends the row.
+aggregate(Spec, G, TG, Res, Pos, Ctx) :-
+    Ctx2 = Ctx.put(agg, true),
+    State = state(none),
+    (   solve(G, TG, Pos, Ctx2),
+        arg(1, State, A0),
+        agg_step(Spec, A0, A1),
+        nb_setarg(1, State, A1),
+        fail
+    ;   arg(1, State, Final)
+    ),
+    agg_final(Spec, Final, V),
+    (   var(Res) -> Res = V ; eval(Res, VR), VR =:= V ).
+
+agg_step(count, A0, A) :- ( A0 == none -> A = 1 ; A is A0 + 1, ok_value(A) ).
+agg_step(sum(E), A0, A) :- eval(E, V), ( A0 == none -> A = V ; A is A0 + V, ok_value(A) ).
+agg_step(max(E), A0, A) :- eval(E, V), ( A0 == none -> A = V ; A is max(A0, V) ).
+agg_step(min(E), A0, A) :- eval(E, V), ( A0 == none -> A = V ; A is min(A0, V) ).
+
+agg_final(count, F, V) :- ( F == none -> V = 0 ; V = F ).
+agg_final(sum(_), F, V) :- ( F == none -> V = 0 ; V = F ).
+agg_final(max(_), F, F) :- F \== none.
+agg_final(min(_), F, F) :- F \== none.
 
 % Head variables of the callee's template that stand for a caller head
 % input keep its position. (No findall: it would copy the variables.)

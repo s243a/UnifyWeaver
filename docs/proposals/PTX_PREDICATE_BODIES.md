@@ -17,7 +17,12 @@ unrolled from the clauses, and the parent walk is derived (§6 item 3).
 
 **Looped passes (Dec 20):** §8 runs a bounded recursion as a few shorter
 passes that carry state, instead of one pass unrolled to the bound
-**[John]**. **Exists** on the CPU simulator (§8.8); GPU run pending.
+**[John]**. **Exists** (#4532).
+
+**Slice 4 (Dec 20):** S5 per-row aggregates exist (§9): `count`, `sum`,
+`max`, `min` over an enumeration bounded per row, and the generic
+`tree_distance/3` lowered from the addendum's clauses as a parity check
+on the named methods (§5), kept out of the production method list.
 
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
@@ -239,9 +244,10 @@ shared(A, B, C) :- aggregate_all(count, (anc(A, X), anc(B, X)), C).
   inner goal as a `boolean` per slot, and reduce with an `affine` sum
   (`count`, `sum`) or a `select` chain (`max`, `min`). Padding slots are
   masked out on *both* sides of a comparison **[dot]**: two padded rows
-  agree on their zeros, and those must not count. **Proposed**; the
-  count-of-agreeing-columns in `tree_dist(table)` is one hand-made
-  instance.
+  agree on their zeros, and those must not count. **Exists** (slice 4,
+  §9): each slot is one proof with its own existence wire, so a padded
+  slot can neither count nor match another; the count-of-agreeing-columns
+  in `tree_dist(table)` is the hand-made instance.
 - **Over a whole table axis** (all folders, all edges): this is a
   reduction or segment sum in array tier 2, not a row op. **Exists** in the
   prototype (`reduce/3`, `segment_sum/3`).
@@ -417,6 +423,7 @@ column), and skip the second table.
    not grow with the bound; §8's looped passes are the first step.
 4. **S5 per-row aggregates**, then the generic `tree_distance/3` as the
    parity check of §5.
+   **Exists:** §9.
 
 Each slice extends `supported/1` in `ptx_predicate.pl` by classification,
 not by name.
@@ -658,3 +665,87 @@ earlier one is done, which would bring the worst case to three.
   The depth-64 walk's pass kernel is 3,345 ops (5,740 single pass).
 - GPU checks 11 to 14 in `examples/ptx_rows/gpu_check.py`, with the
   measurements of 8.6.
+
+## 9. Aggregates (slice 4)
+
+`aggregate_all(count | sum(E) | max(E) | min(E), G, R)` inside a row,
+where the classifier has bounded `G`'s proofs per row (S5).
+
+### 9.1 How it compiles
+
+- **One slot per proof, in SWI's order.** `G` is compiled as an
+  enumeration in continuation-passing style: each proof reaches the
+  collector with its own existence wire (1 when this proof exists for the
+  row) and its own bindings, in the depth-first order SWI uses. Inside
+  `G` every proof counts, as the classifier counts them ([dot] on #4515):
+  a rule call tries every clause (no first-answer chain), a bounded
+  recursion enumerates its levels, and a table call with more than one
+  fact per key value reads one slot per fact, in fact order (a present
+  table and one table per other column for each slot). A conjunction
+  runs its second goal once per proof of the first.
+- **Padding on both sides [dot].** A slot that doesn't exist has
+  existence 0, and every goal after it in its proof runs under that wire,
+  so two missing slots never match and a missing ancestor never counts.
+- **Errors end the aggregate,** as an exception ends SWI's
+  `aggregate_all/3`. A wire "no error yet" is threaded through the
+  enumeration in SWI's order; every step runs under its proof's wire and
+  that one, and loses the step's errors. So errors are exclusive, the
+  first in SWI's order wins, and nothing after it runs or can raise a
+  check (pinned both ways: a walk past its bound before, or after, a
+  running sum past 2^24).
+- **Deterministic inside `G`:** an if-then-else's condition, `\+`,
+  `once/1`, arithmetic, comparisons and nested aggregates (first answer,
+  as before). The branch an if-then-else takes is enumerated.
+- **Results:** `count` is one sum of the existence wires; `sum(E)` is a
+  chain of additions, one op each, so the exact-mode checks see SWI's
+  running sums (a third 6,000,000 is `check_failed`); `max(E)` and
+  `min(E)` are a select chain and fail when there is no proof, as SWI's
+  do. A bound `R` is a comparison.
+- **Refused:** a named method inside an aggregate (it is a separate
+  launch, S6), an aggregate inside a looped recursion site (§8), `bag` and
+  `set` (variable-length outputs, the classifier).
+
+### 9.2 The generic `tree_distance/3`
+
+The addendum's definition lowers from its clauses with only declarations
+added: `ptx_tree(root/1, parent/2)`, `ids([2])` on `parent/2` (the
+ancestors' IDs come from that column) and the bound on `anc/2`. Without
+`ptx_named(tree_distance/3)`, `near/4` inlines it. It is a parity check,
+not a production method **[dot]**: its size grows with the square of the
+bound, as §5 predicted (`shared/3` compares every pair of ancestor
+slots).
+
+| Bound | Ops |
+|---|---|
+| 3 | 1,200 |
+| 16 | 14,967 |
+| 32 | 53,255 |
+| 64 | 200,487 |
+
+(The 7-node tree at 3; the two leaves at their depth otherwise. About
+48 ops per pair of ancestor slots at 64, against 65 column compares for
+`tree_dist(table)` and about 6 probe pairs for `bsearch`.)
+
+### 9.3 What exists
+
+- `ptx_row_lower.pl`, section "Aggregates"; `ptx_row_oracle.pl` runs
+  `aggregate_all/3` as SWI does (every proof inside it, each running sum
+  checked).
+- Tests (`tests/test_ptx_rows.py`, `AggregateTest`,
+  `GenericTreeDistanceTest`; `tests/test_ptx_row_lower.pl`): the four
+  operations with duplicate facts and empty enumerations, a bound result,
+  joins padded on both sides, every proof of overlapping clauses counted,
+  if-then-else, negation and a nested aggregate inside, errors in SWI's
+  order, the slot tables; the generic `tree_distance/3` against SWI, the
+  definition's `tree_distance_row/3` and the builder and ancestry
+  kernels on the simulator (the 7-node tree, a 60-node random tree, the
+  depth-16 leaves, rows past the bound `incomplete`), and `near/4` with
+  and without its named method giving the same rows.
+- GPU checks 15 to 17 in `examples/ptx_rows/gpu_check.py`: the
+  aggregates, and the generic `tree_distance/3` against the three named
+  lowerings (`bsearch` included, which has no simulator).
+
+**Open:** the size of the generic pair comparison (a column compare
+needs the materialized ancestor rows, §5's open question); `findall/3`
+with a declared maximum length (S5's last item); aggregates inside a
+looped site.
