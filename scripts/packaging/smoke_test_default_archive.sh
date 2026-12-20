@@ -1,0 +1,246 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2025 John William Creighton (@s243a)
+#
+# Linux smoke tests against an ACTUAL built default archive, unpacked outside
+# the checkout. Not part of the default archive (test script).
+set -euo pipefail
+
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(cd -- "$SCRIPT_DIR/../.." && pwd)"
+BUILD="$ROOT/scripts/build_default_archive.sh"
+
+PASS=0
+FAIL=0
+report() {
+  local status="$1"; shift
+  if [[ "$status" == "PASS" ]]; then
+    PASS=$((PASS + 1))
+    printf 'PASS: %s\n' "$*"
+  else
+    FAIL=$((FAIL + 1))
+    printf 'FAIL: %s\n' "$*"
+  fi
+}
+
+expect_exit() {
+  local expected="$1"; shift
+  local ec=0
+  "$@" >/tmp/uw-smoke-stdout.txt 2>/tmp/uw-smoke-stderr.txt || ec=$?
+  if [[ "$ec" -eq "$expected" ]]; then
+    return 0
+  fi
+  echo "expected exit $expected, got $ec" >&2
+  echo "--- stdout ---" >&2
+  cat /tmp/uw-smoke-stdout.txt >&2 || true
+  echo "--- stderr ---" >&2
+  cat /tmp/uw-smoke-stderr.txt >&2 || true
+  return 1
+}
+
+WORKDIR="$(mktemp -d /tmp/uw-archive-smoke.XXXXXX)"
+ARCHIVE="$WORKDIR/unifyweaver-default.tar.gz"
+DIST_PARENT="$WORKDIR/dist with spaces"
+PROJ="$WORKDIR/project with spaces"
+CACHE="$WORKDIR/cache with spaces"
+
+cleanup() { rm -rf "$WORKDIR"; }
+trap cleanup EXIT
+
+mkdir -p "$DIST_PARENT" "$PROJ/output" "$CACHE"
+export UNIFYWEAVER_CACHE_DIR="$CACHE"
+
+echo "== Building archive =="
+"$BUILD" "$ARCHIVE"
+
+echo "== Unpacking outside checkout =="
+tar -xzf "$ARCHIVE" -C "$DIST_PARENT"
+DIST="$DIST_PARENT/unifyweaver"
+UW="$DIST/bin/uw"
+chmod +x "$UW"
+
+# Snapshot install tree mtimes/contents for cache-write detection.
+FIND_INSTALL_BEFORE="$(mktemp)"
+FIND_INSTALL_AFTER="$(mktemp)"
+( cd "$DIST" && find . -type f | sort > "$FIND_INSTALL_BEFORE" )
+
+echo "== S1/S2: bash generate from unrelated project dir (paths with spaces) =="
+cat > "$PROJ/family.pl" <<'EOF'
+parent(alice, bob).
+parent(bob, carol).
+grandparent(X, Z) :- parent(X, Y), parent(Y, Z).
+EOF
+
+if (
+  cd "$PROJ"
+  expect_exit 0 "$UW" compile --target bash --output output family.pl grandparent/2
+  test -f output/grandparent.sh
+  test -f output/parent.sh
+); then
+  report PASS "out-of-tree bash compile with spaces in package and project paths"
+else
+  report FAIL "out-of-tree bash compile with spaces"
+fi
+
+echo "== Banner must not appear on CLI stdout =="
+if (
+  cd "$PROJ"
+  "$UW" doctor > /tmp/uw-smoke-doctor-out.txt
+  if grep -q 'Environment initialized' /tmp/uw-smoke-doctor-out.txt; then
+    exit 1
+  fi
+  if grep -q '\[UnifyWeaver\]' /tmp/uw-smoke-doctor-out.txt; then
+    # doctor output should not reuse the interactive init banner phrasing
+    grep -q 'Environment initialized' /tmp/uw-smoke-doctor-out.txt && exit 1
+  fi
+  # Also check compile stdout
+  "$UW" compile --target bash --output output2 family.pl grandparent/2 > /tmp/uw-smoke-compile-out.txt
+  if grep -q 'Environment initialized' /tmp/uw-smoke-compile-out.txt; then
+    exit 1
+  fi
+); then
+  report PASS "CLI stdout has no init.pl startup banner"
+else
+  report FAIL "CLI stdout leaked init.pl startup banner"
+fi
+
+echo "== Packaged template fixture =="
+if (
+  cd "$PROJ"
+  expect_exit 0 "$UW" smoke-check-template simple_function
+  grep -q 'ok: loaded packaged template' /tmp/uw-smoke-stdout.txt
+); then
+  report PASS "fixture reads packaged template from install root"
+else
+  report FAIL "packaged template load"
+fi
+
+echo "== Bash generate with unrelated compilers removed from PATH =="
+if (
+  cd "$PROJ"
+  # Keep only essential dirs; drop cargo/rustc/dotnet locations.
+  STRIPPED_PATH="/usr/bin:/bin"
+  if [[ -x /usr/local/bin/swipl ]]; then
+    STRIPPED_PATH="/usr/local/bin:$STRIPPED_PATH"
+  fi
+  # Ensure system swipl still visible if it lives under /usr/bin
+  env -i \
+    PATH="$STRIPPED_PATH" \
+    HOME="${HOME:-/tmp}" \
+    LANG=C.UTF-8 \
+    LC_ALL=C.UTF-8 \
+    UNIFYWEAVER_ROOT="$DIST" \
+    UNIFYWEAVER_CACHE_DIR="$CACHE" \
+    /bin/bash "$UW" compile --target bash --output output_stripped family.pl grandparent/2 \
+      >/tmp/uw-smoke-stripped-out.txt 2>/tmp/uw-smoke-stripped-err.txt
+  test -f "$PROJ/output_stripped/grandparent.sh"
+  # cargo/rustc/dotnet must not be required for bash generate
+  if command -v cargo >/dev/null 2>&1; then
+    case ":$STRIPPED_PATH:" in
+      *":$(dirname "$(command -v cargo)")":*) exit 1 ;;
+    esac
+  fi
+); then
+  report PASS "bash generate without cargo/rustc/dotnet on PATH"
+else
+  report FAIL "bash generate with stripped PATH"
+fi
+
+echo "== Non-zero exits: invalid input =="
+if (
+  cd "$PROJ"
+  expect_exit 1 "$UW" compile --target bash --output output missing.pl grandparent/2
+  grep -qi 'not found\|error:' /tmp/uw-smoke-stderr.txt
+  expect_exit 1 "$UW" compile --target bash --output output family.pl not_a_pred
+  grep -qi 'invalid predicate\|error:' /tmp/uw-smoke-stderr.txt
+  expect_exit 1 "$UW" compile --target rust --output output family.pl grandparent/2
+  grep -qi 'unsupported target\|error:' /tmp/uw-smoke-stderr.txt
+); then
+  report PASS "invalid input returns non-zero with clear messages"
+else
+  report FAIL "invalid input error handling"
+fi
+
+echo "== Non-zero exits: missing SWI =="
+if (
+  cd "$PROJ"
+  # This environment may ship swipl under /bin as well as /usr/bin, so use an
+  # empty PATH directory that cannot resolve swipl.
+  EMPTY_BIN="$WORKDIR/empty_bin"
+  mkdir -p "$EMPTY_BIN"
+  # Invoke via absolute bash so the empty PATH cannot break the uw shebang
+  # (/usr/bin/env bash), while still hiding swipl from command discovery.
+  env -i PATH="$EMPTY_BIN" HOME="${HOME:-/tmp}" UNIFYWEAVER_ROOT="$DIST" \
+    /bin/bash "$UW" doctor >/tmp/uw-smoke-stdout.txt 2>/tmp/uw-smoke-stderr.txt
+  ec=$?
+  [[ "$ec" -eq 2 ]]
+  grep -qi 'swipl\|SWI-Prolog' /tmp/uw-smoke-stderr.txt
+); then
+  report PASS "missing SWI returns exit 2 with clear message"
+else
+  echo "--- missing SWI stderr ---" >&2
+  cat /tmp/uw-smoke-stderr.txt >&2 || true
+  report FAIL "missing SWI handling"
+fi
+
+echo "== Non-zero exits: invalid explicit SWI override =="
+if (
+  cd "$PROJ"
+  expect_exit 2 env SWIPL_CMD="/no/such/swipl-binary" "$UW" doctor
+  grep -qi 'SWIPL_CMD' /tmp/uw-smoke-stderr.txt
+); then
+  report PASS "invalid SWIPL_CMD returns exit 2 (no silent fallback)"
+else
+  report FAIL "invalid SWIPL_CMD handling"
+fi
+
+echo "== doctor reports SWI + package root only =="
+if (
+  cd "$PROJ"
+  "$UW" doctor > /tmp/uw-smoke-doctor.txt
+  grep -q "package root" /tmp/uw-smoke-doctor.txt
+  grep -q "swipl" /tmp/uw-smoke-doctor.txt
+  if grep -Eqi 'cargo|rustc|Cargo.toml|UW_TOOL_CARGO' /tmp/uw-smoke-doctor.txt; then
+    exit 1
+  fi
+); then
+  report PASS "doctor reports only SWI discovery and package root"
+else
+  report FAIL "doctor output scope"
+fi
+
+echo "== No cache files written into unpacked install tree =="
+( cd "$DIST" && find . -type f | sort > "$FIND_INSTALL_AFTER" )
+if diff -u "$FIND_INSTALL_BEFORE" "$FIND_INSTALL_AFTER" >/tmp/uw-smoke-install-diff.txt; then
+  if [[ -d "$DIST/templates/cache" ]]; then
+    report FAIL "templates/cache appeared under install tree"
+  else
+    report PASS "install tree unchanged (no cache writes into package)"
+  fi
+else
+  cat /tmp/uw-smoke-install-diff.txt || true
+  report FAIL "install tree gained/lost files during smoke"
+fi
+
+# Run generated bash quickly
+echo "== Generated bash executes =="
+if (
+  cd "$PROJ/output"
+  # shellcheck disable=SC1091
+  source ./parent.sh
+  # shellcheck disable=SC1091
+  source ./grandparent.sh
+  out="$(grandparent)"
+  echo "$out" | grep -q 'alice:carol'
+); then
+  report PASS "generated bash runs and prints alice:carol"
+else
+  report FAIL "generated bash execution"
+fi
+
+echo
+echo "Smoke summary: $PASS passed, $FAIL failed (workdir was $WORKDIR)"
+if [[ "$FAIL" -ne 0 ]]; then
+  exit 1
+fi
+exit 0

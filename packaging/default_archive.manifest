@@ -1,0 +1,35 @@
+# UnifyWeaver default relocatable archive manifest
+#
+# This lists what the OPTIONAL packaged distribution contains.
+# Existing checkout / CI / console-launcher usage is unchanged and does not
+# require this archive.
+#
+# Included (default archive):
+#   - init.pl          interactive / absolute -f root anchor (banner preserved)
+#   - src/             Prolog modules (includes src/unifyweaver/cli/ for uw)
+#   - templates/       packaged emitter templates
+#   - bin/             thin uw / uw.cmd wrappers
+#   - LICENSE-MIT
+#   - LICENSE-APACHE
+#   - packaging/default_archive.manifest  (this file, for provenance)
+#
+# Excluded from the default archive:
+#   - tests/
+#   - test scripts (run_*_tests.sh, test_*.pl at repo root, etc.)
+#   - docs/, examples/, education/, playbooks/, prototypes/, planning/
+#   - .git/, .github/, CI helpers
+#
+# Test scripts / fixtures may ship later as a separate optional package.
+# They are intentionally NOT part of this default archive.
+#
+# Build (from a git checkout, publishes nothing):
+#   ./scripts/build_default_archive.sh
+#   ./scripts/build_default_archive.sh /path/to/unifyweaver-default.tar.gz
+
+init.pl
+src/
+templates/
+bin/
+LICENSE-MIT
+LICENSE-APACHE
+packaging/default_archive.manifest
