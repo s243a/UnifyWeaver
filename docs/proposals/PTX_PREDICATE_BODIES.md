@@ -491,13 +491,16 @@ recursion `p`:
    an output of the call and `E` uses only variables bound before the
    call. Both current recursions have this form: `D is D0 + 1` in
    `depth_of/2` and `D is D0 + SA + SB` in `walk/5`.
-3. **`E` and the base outputs are provably non-negative:** constants, or
-   variables bound only to non-negative constants (`SA`, `SB` are 0 or 1).
-   Then the largest partial sum the loop builds is the final total, the
-   same as the largest intermediate SWI computes in the nested order, so
-   the ±2^24 exact-mode check fires on exactly the same rows. With mixed
-   signs the two orders' intermediates differ, so those are refused for
-   now.
+3. **The total is statically bounded** **[dot]**: `E` and the base
+   outputs are constants, or variables bound only to constants (`SA`,
+   `SB` are 0 or 1), and `(K + 1) · max|E| + max|base| ≤ 2^24`. Then no
+   partial sum, in either order, can leave the exact range, so the
+   ±2^24 check never fires on these sums. A weaker rule is not enough:
+   with non-negative `E` alone, the loop adds the outer frames' `E`s
+   before a deeper call fails or passes `K`, sums SWI never computes, so
+   a pass could report `check_failed` where SWI fails. For the walk,
+   `max|E| = 2` and `K = 64` give 130. A later version could carry a
+   deferred overflow and report it only if the recursion succeeds.
 4. **A failed call fails the caller.** The recursive call is not in the
    condition of an if-then-else, not under `\+`, and comes after every
    guard the exclusivity proof used (S3), so if it fails, no other
@@ -543,6 +546,8 @@ The pass kernel reuses slice 3's unrolling, with one change at the edge:
   what makes this right).
 - A call at global level `level + d > K` makes the row `incomplete`, as
   today. This is a compare per level, since `level` is a run-time value.
+  A call that is both at the pass boundary and past `K` is past the
+  bound: `incomplete`, not resumable **[dot]**.
 - A done site's output is `acc + ` this pass's result. Goals after a
   suspended site do not run (their run wire is masked), so they can't
   raise a check on partial values.
@@ -568,12 +573,19 @@ The pass kernel reuses slice 3's unrolling, with one change at the edge:
   `host(swi)` step, where the method list has it, is unchanged.
 
 **How many passes the walk needs.** The walk's three sites run in
-sequence, and the walk can only start once both depths are known. With
-`L = 33`: a pair of nodes at depth 32 or less finishes in one pass; a
-node deeper than 32 needs a second pass for its depth, and then the walk
-may need part of a third. So two fixed passes finish most rows, and the
-deepest pairs need the checked wrapper's third pass. The single-pass
-kernel finishes all of them, at about twice the size per launch.
+sequence: a site runs only when every goal before it has succeeded, so
+`depth_of(B, _)` starts once `depth_of(A, _)` is done, and the walk once
+both are. With `L = 33`, a pair whose nodes are both at depth 32 or less
+finishes in one pass. The worst valid pair takes four **[dot]**: two
+depth-64 leaves whose common ancestor is the root. Pass 1 starts A;
+pass 2 finishes A and starts B; pass 3 finishes B and starts the walk;
+pass 4 finishes the walk. So with `max_passes = 3` that pair ends
+`incomplete` with `resumable = 1`: the wrapper leaves it unfinished, as
+**[John]**'s plan says, and a caller may run a fourth pass. The
+single-pass kernel finishes every valid pair, at about twice the size
+per launch. A later version could start independent sites (the two
+depths) in the same pass, holding the later site's status until the
+earlier one is done, which would bring the worst case to three.
 
 ### 8.6 Tests
 
@@ -581,26 +593,34 @@ kernel finishes all of them, at about twice the size per launch.
   passes high), every row equals SWI and slice 3's single-pass kernel.
 - **Fixed passes:** with `P = 2`, each row equals SWI or is `incomplete`
   with `resumable = 1`, and exactly the rows a depth model predicts are
-  resumable. Rows deeper than `K` are `incomplete` with `resumable = 0`,
-  as in SWI, for every `P`.
+  resumable. Every finished row, `ok` included, keeps its result in later
+  passes **[dot]**. Rows deeper than `K` end `incomplete` with
+  `resumable = 0`, as in SWI, once enough passes have run; with a short
+  budget such a row can stop resumable before it reaches `K`, and the
+  test pins that too **[dot]**.
 - **Checked wrapper:** reruns only resumable rows (counted), never a
   terminal one, and leaves rows unfinished after `max_passes` as
-  `incomplete`.
+  `incomplete`. dot's fixture: two depth-64 leaves under the root, which
+  stay resumable after 3 passes and finish on the 4th.
 - **Refusals:** each rule of 8.2 broken once.
-- **GPU** (`gpu_check.py`): cold and warm times of the pass kernel at the
-  driver's default JIT level, no sync in a warmed no-sync call, parity
-  with the simulator on a mixed batch.
+- **GPU** (`gpu_check.py`): no sync in a warmed no-sync call, and parity
+  with the simulator on a mixed batch. Measured against #4531's
+  single-pass kernel on its level-1 JIT path **[dot]**: cold compile,
+  warmed end-to-end time, the state traffic (72 bytes per row each way
+  per pass for the walk), and the fraction of rows retried, by depth.
 
-### 8.7 Questions for dot
+### 8.7 dot's answers (Dec 20, on cd195c9)
 
-1. Is `resumable` as a second output (not a new status code) the right
-   way to tell "out of passes" from "past the bound"?
-2. Rule 8.2.3 (non-negative `E`) is stricter than needed. Is it the
-   right first cut, or should the loop instead carry the nested order's
-   largest intermediate?
-3. One kernel for all sites per pass, or one launch per site per pass?
-   One kernel is fewer launches; separate kernels are smaller, and a
-   site finished early would not be recomputed.
-4. Not in this slice: a real loop inside the kernel (a branch back in
-   the PTX), which would make the kernel's size independent of `K`.
-   It needs a loop op in Circuit IR and `emit_row_ptx`.
+1. *`resumable` or a new status code?* A separate bit, on the opt-in
+   path. It implies `incomplete`, and means only that work stopped at a
+   pass boundary not yet known to be past `K`; the bound wins when both
+   hold.
+2. *Non-negative `E`?* Not enough: a pass can overflow on sums the full
+   unrolling never computes. Require a static bound on the total (8.2
+   rule 3); otherwise keep full unrolling.
+3. *One kernel or one per site?* One fused kernel per pass on the
+   current stream, done sites bypassed. Split by site only if the
+   measurements (8.6) justify it.
+4. *A real in-kernel loop?* Out of this slice.
+5. *Pass count:* three passes don't finish every valid pair; the
+   four-pass fixture is in 8.5 and 8.6.
