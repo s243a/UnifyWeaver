@@ -1,7 +1,8 @@
 # Rattle target
 
 Status: Stage 1 done (`test_sum/3`); stage 2 is planned in
-[proposals/RATTLE_STAGE2_PLAN.md](proposals/RATTLE_STAGE2_PLAN.md). Pinned against
+[proposals/RATTLE_STAGE2_PLAN.md](proposals/RATTLE_STAGE2_PLAN.md), and its groundwork
+(S2.0: pattern dispatch, driver `main`, `vec!` forms) is in. Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
 
@@ -49,6 +50,54 @@ Two forms, chosen with `rattle_form(plain | dialect)` (default `plain`):
 The lint's direct-print check covers generated code without nested items. It does
 not look at a `fn` nested inside another `fn`'s body: it can miss a nested `fn`
 that prints, or blame the outer `fn`.
+
+## Stage 2 groundwork (S2.0)
+
+Dispatch: `compile_predicate/3` compiles `hello/0` as the smoke test and sends every
+other predicate to the advanced compiler's detectors, in its order
+(`rattle_pattern_order/1`: tail, linear, multi-call linear, direct multi-call, tree,
+mutual), each with `target(rattle)`. The first pattern whose detector recognises the
+predicate and whose Rattle hook accepts its clauses gives the code
+(`rattle_compile_pattern/4` also returns the pattern). A detector recognising the
+pattern is not enough: only the tail recursion hook exists, and it accepts only
+`test_sum/3`'s shape, so `factorial/2` (linear), `test_fib/2` (tree), `is_even/1`
+(mutual), `count_items/3` (tail, `Acc + 1`) and `list_length/2` (linear) are each
+recognised and refused with `domain_error(rattle_supported_predicate, _)`. Linear
+recursion treated as tail, fold and general recursion are not asked (deferred in the
+plan). `test_sum/3` goes through the tail recursion hook as before, and its output is
+unchanged byte for byte in both forms.
+
+Since dispatch goes by shape, a predicate with `test_sum/3`'s clauses under another
+name compiles too, under its own name, and `rattle_specs/2` gives its specs (the same
+`PrefixSumsFit`, which keeps its name until a second predicate shares a crate). Names
+are checked first: a name that isn't a lowercase ASCII identifier, a Rust keyword, or
+a name the generated `main` uses (`main`, `items`, `driver_arg`, `driver_input`) is
+refused with `domain_error(rattle_predicate_name, Name)`; Rattle's reserved words get
+a trailing `_` as before. A predicate with no clauses is refused before any detector
+runs, and any error a detector or hook raises, a missing helper included, reaches the
+caller rather than counting as "not recognised".
+
+Driver: `rattle_driver_main(Form, Input, Call, Main)` writes a `main` that reads one
+argument from `std::env::args()`, prints `Call` (a Rust expression over
+`driver_input`) with `println!`, and exits with status 2 and a message on stderr,
+before `Call` runs, when the argument is missing, isn't an `i64`, or is outside the
+domain. `Input` is `i64(Lo, Hi)` (one integer in `Lo..=Hi`; a bound at the `i64`
+limit is not checked) or `i64_list` (comma-separated, the empty string is `[]`). The
+`plain` form marks `main` `#[unconfined]`; the `dialect` form leaves it out, because
+rustc refuses the attribute and the Rust dialect doesn't confine printing (Rattle's
+own dialect tests print from a plain `fn main`). `test_sum/3`'s dialect form uses it
+with `input(args)` (golden file `tests/fixtures/rattle/test_sum_args.rs`); the default
+`input(fixed)` keeps the fixed-input `main`. The list driver checks only that each
+part is an `i64`; a sum that overflows still panics, as before.
+
+`vec!`: `rattle_vec(Spec, Text)` writes `vec![]`, `vec![1, 2, 3]` and `vec![0; n]`
+(`list(Items)`, `repeat(Value, Count)`; `Count` is a natural number or a variable name).
+
+Checks: maraca-pl parses the drivers and the `vec!` forms; the lint and allowlist
+accept them for their form (and the plain-form lint refuses the dialect `main`, which
+prints without `#[unconfined]`); rustc builds them, the `test_sum` driver matches SWI
+on three inputs and exits 2 on a bad or missing argument, and an `i64(0, 20)` driver
+accepts 0 and 20 and refuses 21, -1 and `abc`.
 
 Counter-example search: until a Rattle build proves the contracts, the tests search
 for inputs that break them (`tests/rattle_check/contract_search.pl`). It reads the

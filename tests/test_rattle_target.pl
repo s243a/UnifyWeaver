@@ -511,6 +511,350 @@ test_contract_search_refuses :-
           search_mutant("acc += item"-"item += acc", none, R6),
           R6 == not_in_fragment(assign_to_immutable(item)) )).
 
+% Stage 2, S2.0: pattern dispatch. compile_predicate/3 asks the advanced
+% compiler's detectors in order with target(rattle); a predicate goes through
+% only if the Rattle hook of a pattern that recognises it accepts its clauses.
+:- dynamic factorial/2, test_fib/2, is_even/1, is_odd/1, count_items/3, list_length/2, rattle_probe_len/2.
+factorial(0, 1).
+factorial(N, F) :- N > 0, N1 is N - 1, factorial(N1, F1), F is N * F1.
+test_fib(0, 0).
+test_fib(1, 1).
+test_fib(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, test_fib(N1, F1), test_fib(N2, F2), F is F1 + F2.
+is_even(0).
+is_even(N) :- N > 0, N1 is N - 1, is_odd(N1).
+is_odd(N) :- N > 0, N1 is N - 1, is_even(N1).
+count_items([], A, A).
+count_items([_|T], A, N) :- A1 is A + 1, count_items(T, A1, N).
+list_length([], 0).
+list_length([_|T], N) :- list_length(T, N0), N is N0 + 1.
+rattle_probe_len([], 0).
+rattle_probe_len([_|T], N) :- rattle_probe_len(T, N0), N is N0 + 1.
+
+% A test-only Rattle hook for linear recursion that accepts rattle_probe_len/2
+% alone, to show that dispatch reaches a later pattern and returns its code.
+:- multifile linear_recursion:compile_linear_pattern/8.
+linear_recursion:compile_linear_pattern(rattle, "rattle_probe_len", 2, _, _, _, _, "// probe").
+
+test_dispatch_order :-
+    T = 'Rattle: dispatch asks the detectors in the advanced compiler order',
+    (   rattle_pattern_order([tail_recursion, linear_recursion, multicall_linear_recursion,
+                              direct_multi_call, tree_recursion, mutual_recursion])
+    ->  pass(T) ;   fail_test(T, 'order differs') ).
+
+test_dispatch_test_sum_tail :-
+    T = 'Rattle: test_sum/3 is compiled by the tail recursion hook',
+    (   rattle_compile_pattern(test_sum/3, [], P, Code), P == tail_recursion,
+        sum_code(plain, [], Code)
+    ->  pass(T) ;   fail_test(T, 'not compiled as tail recursion') ).
+
+test_dispatch_later_pattern :-
+    T = 'Rattle: dispatch reaches the linear recursion hook and returns its code',
+    (   rattle_compile_pattern(rattle_probe_len/2, [], P, Code),
+        P == linear_recursion, Code == "// probe"
+    ->  pass(T) ;   fail_test(T, 'probe hook not reached') ).
+
+% Each of these is recognised by a detector (so the test isn't vacuous) and
+% refused, because no Rattle hook accepts its clauses yet.
+recognised(tail_recursion, PI) :- tail_recursion:can_compile_tail_recursion(PI).
+recognised(linear_recursion, PI) :- linear_recursion:can_compile_linear_recursion(PI).
+recognised(tree_recursion, PI) :- tree_recursion:can_compile_tree_recursion(PI).
+recognised(mutual_recursion, PI) :-
+    call_graph:predicates_in_group(PI, G), G = [_, _|_],
+    mutual_recursion:can_compile_mutual_recursion(G).
+
+test_dispatch_refuses :-
+    forall(member(PI-Pattern, [factorial/2-linear_recursion, test_fib/2-tree_recursion,
+                               is_even/1-mutual_recursion, count_items/3-tail_recursion,
+                               list_length/2-linear_recursion]),
+        (   format(atom(T), 'Rattle: ~w is recognised as ~w and refused', [PI, Pattern]),
+            (   with_output_to(string(_), recognised(Pattern, PI)),
+                catch(( rattle_target:compile_predicate(PI, [rattle_form(dialect)], _), R = emitted ),
+                      error(domain_error(rattle_supported_predicate, PI), _), R = refused),
+                R == refused
+            ->  pass(T) ;   fail_test(T, 'not recognised, or not refused') )
+        )).
+
+% dot's review of #4534: a renamed predicate with test_sum/3's shape gets
+% complete output (code and specs) under its own name; names the target can't
+% emit are refused; and a hook's own errors are not taken as "not recognised".
+:- dynamic sum_alias/3, rattle_probe_broken/2.
+sum_alias([], Acc, Acc).
+sum_alias([H|T], Acc, S) :- Acc1 is Acc + H, sum_alias(T, Acc1, S).
+rattle_probe_broken([], 0).
+rattle_probe_broken([_|T], N) :- rattle_probe_broken(T, N0), N is N0 + 1.
+
+% A test-only hook whose helper is missing: its existence error must surface.
+linear_recursion:compile_linear_pattern(rattle, "rattle_probe_broken", 2, _, _, _, _, Code) :-
+    rattle_missing_helper(Code).
+
+source_alias([Items, Seed], S) :- sum_alias(Items, Seed, S).
+
+% Swap "test_sum" for New in Text, every occurrence.
+renamed(Text, New, Out) :-
+    split_string_all(Text, "test_sum", Parts),
+    atomic_list_concat(Parts, New, A), atom_string(A, Out).
+split_string_all(Text, Sep, Parts) :-
+    (   sub_string(Text, B, _, A, Sep)
+    ->  sub_string(Text, 0, B, _, P), sub_string(Text, _, A, 0, Rest),
+        split_string_all(Rest, Sep, Ps), Parts = [P|Ps]
+    ;   Parts = [Text]
+    ).
+
+test_renamed_plain :-
+    T = 'Rattle: a renamed test_sum shape gets its own plain code and specs',
+    sum_code(plain, [], Code0), rattle_specs(test_sum/3, Specs0),
+    rattle_target:compile_predicate(sum_alias/3, [], Code),
+    rattle_specs(sum_alias/3, Specs),
+    renamed(Code0, "sum_alias", Want), renamed(Specs0, "sum_alias", WantSpecs),
+    (   rattle_compile_pattern(sum_alias/3, [], tail_recursion, _),
+        Code == Want, Specs == WantSpecs,
+        sub_string(Code, _, _, _, "pub fn sum_alias(")
+    ->  pass(T) ;   fail_test(T, 'renamed output differs from test_sum with the name changed') ).
+
+test_renamed_dialect :-
+    T = 'Rattle: a renamed test_sum shape gets its own dialect code, fixed and args',
+    rattle_target:compile_predicate(sum_alias/3, [rattle_form(dialect), seed(7), items([3,-2,5])], Fixed),
+    rattle_target:compile_predicate(sum_alias/3, [rattle_form(dialect), input(args), seed(7)], Args),
+    (   sub_string(Fixed, _, _, _, "fn sum_alias(items: &[i64], seed: i64) -> i64 {"),
+        sub_string(Fixed, _, _, _, "println!(\"{}\", sum_alias(&items, 7));"),
+        sub_string(Args, _, _, _, "println!(\"{}\", sum_alias(&driver_input, 7));"),
+        \+ sub_string(Fixed, _, _, _, "test_sum"), \+ sub_string(Args, _, _, _, "test_sum"),
+        lint_rattle_source(Args, [form(dialect)], [])
+    ->  pass(T) ;   fail_test(T, 'renamed dialect code wrong') ).
+
+test_maraca_renamed :-
+    maraca_check('Rattle: renamed code and specs parse, and the search finds no counter-example (maraca-pl)',
+        ( rattle_target:compile_predicate(sum_alias/3, [], Code), parses(Code),
+          rattle_target:compile_predicate(sum_alias/3, [rattle_form(dialect), input(args), seed(7)], Args), parses(Args),
+          rattle_specs(sum_alias/3, Specs),
+          antt_syntax:antt_check_text(Specs, R0), R0 == ok,
+          contract_search(Code, Specs, source_alias, [runs(500), seed(1)], R),
+          (   R = report(_, []) -> true ; format('  ~q~n', [R]), fail ) )).
+
+test_renamed_swi :-
+    T = 'Rattle: renamed driver build matches SWI',
+    (   process_which(rustc)
+    ->  rattle_target:compile_predicate(sum_alias/3, [rattle_form(dialect), input(args), seed(7)], Code),
+        sum_alias([3,-2,5], 7, Expected),
+        with_built(Code, rattle_alias, Bin,
+            (   run_bin(Bin, ["3,-2,5"], S, O),
+                ( S == exit(0), number_string(Got, O), Got =:= Expected -> pass(T) ; fail_test(T, S-O) ) ), T)
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+% Assert test_sum/3's clauses under Name/3, run Goal, remove them again.
+with_sum_shape(Name, Goal) :-
+    H1 =.. [Name, [], Acc0, Acc0],
+    H2 =.. [Name, [H|T], Acc, S], C2 =.. [Name, T, Acc1, S],
+    assertz(H1), assertz((H2 :- Acc1 is Acc + H, C2)),
+    functor(G, Name, 3),
+    call_cleanup(Goal, retractall(G)).
+
+name_refused(Name, Form) :-
+    with_sum_shape(Name,
+        catch(( rattle_target:compile_predicate(Name/3, [rattle_form(Form)], _), R = emitted ),
+              error(domain_error(rattle_predicate_name, Name), _), R = refused)),
+    R == refused.
+
+test_names_refused :-
+    forall(member(Name, [main, items, driver_input, loop, 'sum-alias', 'Sum', 'σ']),
+        (   format(atom(T), 'Rattle: predicate name ~q refused in both forms and by rattle_specs', [Name]),
+            (   name_refused(Name, plain), name_refused(Name, dialect),
+                with_sum_shape(Name,
+                    catch(( rattle_specs(Name/3, _), R = emitted ),
+                          error(domain_error(rattle_predicate_name, Name), _), R = refused)),
+                R == refused
+            ->  pass(T) ;   fail_test(T, 'name accepted') )
+        )).
+
+test_reserved_name_mapped :-
+    T = 'Rattle: a Rattle reserved word as name is emitted with a trailing _',
+    with_sum_shape(ghost,
+        (   rattle_target:compile_predicate(ghost/3, [], Plain),
+            rattle_target:compile_predicate(ghost/3, [rattle_form(dialect), input(args)], Dialect),
+            rattle_specs(ghost/3, Specs) )),
+    (   sub_string(Plain, _, _, _, "pub fn ghost_("),
+        sub_string(Dialect, _, _, _, "ghost_(&driver_input, 0)"),
+        sub_string(Specs, _, _, _, "specs for ghost/3")
+    ->  pass(T) ;   fail_test(T, 'ghost not mapped to ghost_') ).
+
+test_specs_refused :-
+    T = 'Rattle: rattle_specs refuses predicates the target does not compile',
+    (   forall(member(PI, [factorial/2, count_items/3, nothere/3, hello/0]),
+            catch(( rattle_specs(PI, _), fail ), error(domain_error(rattle_supported_predicate, PI), _), true))
+    ->  pass(T) ;   fail_test(T, 'specs given for an unsupported predicate') ).
+
+test_hook_error_propagates :-
+    T = 'Rattle: a hook that calls a missing helper raises, not refuses',
+    catch(( rattle_target:compile_predicate(rattle_probe_broken/2, [], _), R = emitted ),
+          E, R = caught(E)),
+    (   R = caught(error(existence_error(procedure, PI), _)),
+        ( PI = _:rattle_missing_helper/1 -> true ; PI == rattle_missing_helper/1 )
+    ->  pass(T) ;   fail_test(T, R) ).
+
+% S2.0: the driver main (rattle_driver_main/4) and vec! forms (rattle_vec/2).
+sum_args_code(Seed, Code) :-
+    sum_code(dialect, [input(args), seed(Seed)], Code).
+
+% ident/1 behind an i64 driver with the domain 0 to 20.
+ident_program(Form, Code) :-
+    rattle_driver_main(Form, i64(0, 20), "ident(driver_input)", Main),
+    string_concat("fn ident(n: i64) -> i64 {\n    n\n}\n\n", Main, Code).
+
+test_driver_golden :-
+    T = 'Rattle: test_sum dialect form with input(args) matches golden file',
+    sum_args_code(0, Code),
+    read_file_to_string('tests/fixtures/rattle/test_sum_args.rs', Golden, [encoding(utf8)]),
+    (   Code == Golden -> pass(T) ;   fail_test(T, 'differs from tests/fixtures/rattle/test_sum_args.rs') ).
+
+test_driver_shape :-
+    T = 'Rattle: driver main reads std::env::args, exits 2 on bad input, plain form is unconfined',
+    sum_args_code(7, Code),
+    ident_program(plain, Plain),
+    ident_program(dialect, Dialect),
+    (   sub_string(Code, _, _, _, "std::env::args().nth(1)"),
+        sub_string(Code, _, _, _, "println!(\"{}\", test_sum(&driver_input, 7));"),
+        sub_string(Dialect, _, _, _, "if driver_input < 0 || driver_input > 20 {"),
+        sub_string(Dialect, _, _, _, "std::process::exit(2);"),
+        sub_string(Plain, _, _, _, "#[unconfined]\nfn main()"),
+        \+ sub_string(Dialect, _, _, _, "#[unconfined]"),
+        \+ sub_string(Plain, _, _, _, "ensures")
+    ->  pass(T) ;   fail_test(T, 'bad shape') ).
+
+test_driver_full_range :-
+    T = 'Rattle: driver with the whole i64 range has no domain check',
+    rattle_driver_main(dialect, i64(-9223372036854775808, 9223372036854775807), "f(driver_input)", M1),
+    rattle_driver_main(dialect, i64(-9223372036854775808, 5), "f(driver_input)", M2),
+    (   \+ sub_string(M1, _, _, _, "outside the domain"),
+        sub_string(M2, _, _, _, "if driver_input > 5 {"),
+        \+ sub_string(M2, _, _, _, "driver_input <")
+    ->  pass(T) ;   fail_test(T, 'bound at the i64 limit checked') ).
+
+test_driver_refuses_bad_spec :-
+    T = 'Rattle: driver refuses an empty domain, an unknown input kind and an unknown input option',
+    (   catch(rattle_driver_main(dialect, i64(5, 1), "f(driver_input)", _), error(domain_error(rattle_i64_domain, _), _), C1 = true), C1 == true,
+        catch(rattle_driver_main(dialect, i64(0, 9223372036854775808), "f(driver_input)", _), error(domain_error(rattle_i64_domain, _), _), C2 = true), C2 == true,
+        catch(rattle_driver_main(dialect, f64, "f(driver_input)", _), error(domain_error(rattle_driver_input, f64), _), C3 = true), C3 == true,
+        catch(sum_code(dialect, [input(stdin)], _), error(domain_error(rattle_input, stdin), _), C4 = true), C4 == true
+    ->  pass(T) ;   fail_test(T, 'bad driver spec accepted') ).
+
+test_driver_lint :-
+    T = 'Rattle: driver mains pass the lint and allowlist for their form',
+    sum_args_code(7, Code),
+    ident_program(dialect, Dialect),
+    ident_program(plain, Plain),
+    (   lint_rattle_source(Code, [form(dialect)], []), allowlist_problems(Code, []),
+        lint_rattle_source(Dialect, [form(dialect)], []), allowlist_problems(Dialect, []),
+        lint_rattle_source(Plain, []), allowlist_problems(Plain, []),
+        % without #[unconfined], the same main fails the plain-form lint
+        lint_rattle_source(Dialect, P), memberchk(print_without_unconfined("main"), P)
+    ->  pass(T) ;   fail_test(T, 'lint or allowlist problem') ).
+
+test_maraca_driver :-
+    maraca_check('Rattle: driver mains parse (maraca-pl)',
+        ( sum_args_code(7, Code), parses(Code),
+          ident_program(dialect, Dialect), parses(Dialect),
+          ident_program(plain, Plain), parses(Plain) )).
+
+vec_program(Code) :-
+    rattle_vec(list([]), V1), rattle_vec(list([1, -2, 3]), V2), rattle_vec(repeat(0, n), V3),
+    format(string(Code),
+"fn f(n: usize) -> usize {
+    let a: Vec<i64> = ~s;
+    let b: Vec<i64> = ~s;
+    let c: Vec<i64> = ~s;
+    a.len() + b.len() + c.len()
+}
+
+fn main() {
+    println!(\"{}\", f(4));
+}
+", [V1, V2, V3]).
+
+test_vec_forms :-
+    T = 'Rattle: vec! forms, and bad counts refused',
+    (   rattle_vec(list([]), "vec![]"),
+        rattle_vec(list([1, -2, 3]), "vec![1, -2, 3]"),
+        rattle_vec(repeat(0, n), "vec![0; n]"),
+        rattle_vec(repeat(7, 3), "vec![7; 3]"),
+        catch(rattle_vec(repeat(0, -1), _), error(domain_error(rattle_vec_count, -1), _), C1 = true), C1 == true,
+        catch(rattle_vec(repeat(0, ghost), _), error(domain_error(rattle_vec_count, ghost), _), C2 = true), C2 == true,
+        catch(rattle_vec(repeat(0, 'n + 1'), _), error(domain_error(rattle_vec_count, _), _), C3 = true), C3 == true,
+        vec_program(Code), lint_rattle_source(Code, [form(dialect)], []), allowlist_problems(Code, [])
+    ->  pass(T) ;   fail_test(T, 'vec! form wrong or bad count accepted') ).
+
+test_maraca_vec :-
+    maraca_check('Rattle: vec! forms parse (maraca-pl)',
+        ( vec_program(Code), parses(Code) )).
+
+% Build a .rs program with overflow checks; Goal runs on the binary.
+with_built(Code, Prefix, Bin, Goal, T) :-
+    tmp_file(Prefix, Bin),
+    atom_concat(Bin, '.rs', File),
+    write_rattle_program(Code, File),
+    process_create(path(rustc), ['--edition','2024','-C','overflow-checks=on','-o',Bin,File],
+                   [process(P)]),
+    process_wait(P, S),
+    (   S == exit(0) -> call(Goal) ;   fail_test(T, rustc_failed(S)) ).
+
+% run_bin(+Bin, +Args, -Status, -Stdout)
+run_bin(Bin, Args, Status, Out) :-
+    process_create(Bin, Args, [stdout(pipe(O)), stderr(null), process(P)]),
+    read_string(O, _, Raw), close(O),
+    process_wait(P, Status),
+    split_string(Raw, "", " \n", [Out]).
+
+driver_list_case("", [], 'empty argument').
+driver_list_case("3,-2,5", [3,-2,5], 'mixed list').
+driver_list_case(" -4, -6 ,-1", [-4,-6,-1], 'negative list with spaces').
+
+test_driver_swi :-
+    T = 'Rattle: test_sum driver build matches SWI',
+    (   process_which(rustc)
+    ->  sum_args_code(7, Code),
+        with_built(Code, rattle_drv, Bin, driver_swi_cases(Bin, T), T)
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+driver_swi_cases(Bin, T) :-
+    forall(driver_list_case(Arg, Items, Label),
+        (   test_sum(Items, 7, Expected),
+            run_bin(Bin, [Arg], S, Out),
+            (   S == exit(0), number_string(Got, Out), Got =:= Expected
+            ->  format('[PASS] ~w (~w)~n', [T, Label])
+            ;   fail_test(T, mismatch(Label, S, Out, Expected))
+            )
+        )),
+    run_bin(Bin, ["1,x"], S1, O1),
+    run_bin(Bin, [], S2, O2),
+    (   S1 == exit(2), O1 == "", S2 == exit(2), O2 == ""
+    ->  format('[PASS] ~w (bad and missing argument exit 2)~n', [T])
+    ;   fail_test(T, refusal(S1, S2))
+    ).
+
+test_driver_domain :-
+    T = 'Rattle: i64 driver accepts its domain and refuses outside it',
+    (   process_which(rustc)
+    ->  ident_program(dialect, Code),
+        with_built(Code, rattle_dom, Bin, driver_domain_cases(Bin, T), T)
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+driver_domain_cases(Bin, T) :-
+    findall(Arg-S-O, ( member(Arg, ["0", "20", "21", "-1", "abc"]), run_bin(Bin, [Arg], S, O) ), Rs),
+    (   Rs == ["0"-exit(0)-"0", "20"-exit(0)-"20", "21"-exit(2)-"", "-1"-exit(2)-"", "abc"-exit(2)-""]
+    ->  pass(T) ;   fail_test(T, Rs) ).
+
+test_vec_rustc :-
+    T = 'Rattle: vec! forms build with rustc',
+    (   process_which(rustc)
+    ->  vec_program(Code),
+        with_built(Code, rattle_vec, Bin,
+            (   run_bin(Bin, [], S, O),
+                ( S == exit(0), O == "7" -> pass(T) ; fail_test(T, S-O) ) ), T)
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
 % Check 4: compile with overflow-checks, run, compare with SWI on nonzero seeds
 sum_case(7, [], 'zero-length list with seed').
 sum_case(7, [3,-2,5], 'mixed list with seed').
@@ -570,4 +914,9 @@ run_tests :-
     test_maraca_sum_plain, test_maraca_sum_dialect, test_maraca_hello, test_maraca_component, test_maraca_refuses_broken,
     test_maraca_specs, test_maraca_refuses_broken_contract, test_maraca_refuses_broken_specs,
     test_contract_search, test_contract_search_pinned, test_contract_search_finds, test_contract_search_stronger, test_contract_search_refuses,
+    test_dispatch_order, test_dispatch_test_sum_tail, test_dispatch_later_pattern, test_dispatch_refuses,
+    test_driver_golden, test_driver_shape, test_driver_full_range, test_driver_refuses_bad_spec, test_driver_lint, test_maraca_driver,
+    test_vec_forms, test_maraca_vec, test_driver_swi, test_driver_domain, test_vec_rustc,
+    test_renamed_plain, test_renamed_dialect, test_maraca_renamed, test_renamed_swi,
+    test_names_refused, test_reserved_name_mapped, test_specs_refused, test_hook_error_propagates,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).
