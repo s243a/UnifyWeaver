@@ -15,9 +15,9 @@ re-check of be646db.
 **Slice 3 (Dec 20):** S4 way 2 exists: bounded linear recursion is
 unrolled from the clauses, and the parent walk is derived (§6 item 3).
 
-**Looped passes (Dec 20, proposed):** §8 runs a bounded recursion as a few
-shorter passes that carry state, instead of one pass unrolled to the
-bound **[John]**.
+**Looped passes (Dec 20):** §8 runs a bounded recursion as a few shorter
+passes that carry state, instead of one pass unrolled to the bound
+**[John]**. **Exists** on the CPU simulator (§8.8); GPU run pending.
 
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
@@ -217,7 +217,7 @@ Three ways to lower a recursion, in the order the compiler should try them:
    `parent_walk` tier is this shape. **Exists** (slice 3, §6 item 3):
    `ptx_row_lower.pl` unrolls the clauses themselves, levels `0..K`, and a
    recursive call at level `K + 1` that runs makes the row `incomplete`.
-   §8 proposes running it as looped passes of `L` levels each.
+   §8 runs it as looped passes of `L` levels each.
 3. **Materialize, then look up.** When the recursion's answer depends on one
    node only (`depth_of/2`), compute it once for every node, by a host walk
    or a level sweep (`sweep_down/4`), and store it as an S1 table. That is
@@ -414,7 +414,7 @@ column), and skip the second table.
    about 5,700 ops; the driver's JIT compiles it at level 1 in seconds (it
    takes minutes at the default), which `RowPredicateOp` does for kernels
    over 2,000 ops. **Open:** a loop lowering, so the kernel's size does
-   not grow with the bound; §8 proposes looped passes as the first step.
+   not grow with the bound; §8's looped passes are the first step.
 4. **S5 per-row aggregates**, then the generic `tree_distance/3` as the
    parity check of §5.
 
@@ -452,7 +452,7 @@ Still open:
 - Whether the compiler should notice that the ancestor rows already hold
   `depth` (§5) and skip the second table.
 
-## 8. Looped passes for bounded recursion (proposed)
+## 8. Looped passes for bounded recursion
 
 **[John]** (Dec 20): slice 3 runs a recursion as one forward pass, unrolled
 to all `K + 1` levels (about 5,700 ops for the depth-64 walk, which needs
@@ -624,3 +624,25 @@ earlier one is done, which would bring the worst case to three.
 4. *A real in-kernel loop?* Out of this slice.
 5. *Pass count:* three passes don't finish every valid pair; the
    four-pass fixture is in 8.5 and 8.6.
+
+### 8.8 What exists
+
+- `ptx_row_lower.pl`: the option `loop(passes(P))` or
+  `loop(levels_per_pass(L))` (`passes` / `levels_per_pass` in the JSON
+  options). `site_plan/7` applies 8.2; a site it refuses is unrolled to
+  its bound inside the pass kernel, with the reason in the export's
+  `loop.sites`. The export adds `state_inputs`, `state_outputs` and
+  `resumable`.
+- `ptx_rows.py`: `RowPredicate.run_cpu(rows, passes=P)` on the simulator;
+  `RowPredicateOp(export)(x)` runs the fixed passes with no read-back,
+  `op.checked(x, max_passes=M)` is the checked wrapper, and `op.run(x)`
+  also returns `resumable` and the state.
+- Tests (`tests/test_ptx_rows.py`, `LoopTest`, `TorchLoopTest`): the walk
+  against SWI and a pass model (8.5) for 1 to 8 passes at `K = 6` and 2
+  and 6 passes at `K = 64`; finished rows keep their result; a short
+  budget stops a too-deep row before it reaches `K`; the bound on the pass
+  boundary; dot's fixture (4 passes); each rule of 8.2 broken once, still
+  matching SWI unrolled; the checked wrapper reruns only resumable rows.
+  The depth-64 walk's pass kernel is 3,345 ops (5,740 single pass).
+- GPU checks 11 to 14 in `examples/ptx_rows/gpu_check.py`, with the
+  measurements of 8.6.

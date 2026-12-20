@@ -29,6 +29,10 @@ compares every row with SWI-Prolog (``ptx_row_oracle.pl``): the answer,
   when they load; dot's pin from #4528: ``\\+`` of ``incomplete`` (and an
   if-then-else whose condition ends ``incomplete``) passes the status
   through, and a recursion in an untaken branch is masked;
+* looped passes (note §8): the walk as passes of ``L`` levels with a
+  carried state, against SWI and a pass model, [dot]'s four-pass fixture,
+  the recursions §8.2 leaves unrolled, the op's fixed passes and its
+  checked wrapper;
 * the PTX assembles with ``ptxas`` (when available).
 
 GPU checks are in ``examples/ptx_rows/gpu_check.py``.
@@ -687,6 +691,227 @@ except ImportError:
     HAVE_TORCH = False
 
 
+# Looped passes (note §8): the recursion as passes of L levels with a
+# carried state. Tests the walk's sites against a pass model, against SWI
+# and against slice 3's single pass, and the recursions §8.2 refuses.
+
+def ancestors(parents, x):
+    out = [x]
+    while parents[x - 1]:
+        x = parents[x - 1]
+        out.append(x)
+    return out
+
+
+def walk_passes(parents, a, b, k, levels):
+    """The pass model of note §8.5 for walk_distance(a, b, _): the sites
+    run in sequence, a site that needs m levels takes ceil(m / L) passes
+    from the pass it starts in, and a site that passes the bound stops in
+    the pass where it calls level K + 1. Returns (passes, past_bound)."""
+    d = depths(parents)
+    da, db = d[a - 1], d[b - 1]
+    anc_b = set(ancestors(parents, b))
+    lca = next(x for x in ancestors(parents, a) if x in anc_b)
+    needs = [da + 1, db + 1, max(da, db) - d[lca - 1] + 1]
+    p = 1
+    for m in needs:
+        if m - 1 > k:                      # a call at level K + 1
+            return p + -(-(k + 1) // levels) - 1, True
+        p += -(-m // levels) - 1
+    return p, False
+
+
+LOOP_PROGRAMS = """
+:- ptx_table(root/1, [key([1])]).
+:- ptx_table(parent/2, [key([1]), ids([2])]).
+:- ptx_disjoint(root/1, parent/2).
+:- ptx_tree(root/1, parent/2).
+
+:- mode(guarded(+, -)).
+:- ptx_id_inputs(guarded/2, [1]).
+:- ptx_bound(gd/2, max_depth(4)).
+guarded(X, D) :- gd(X, D).
+gd(X, D) :- ( root(X) -> D = 0 ; parent(X, P), gd(P, D0), D0 >= 0, D is D0 + 1 ).
+
+:- mode(doubled(+, -)).
+:- ptx_id_inputs(doubled/2, [1]).
+:- ptx_bound(dd/2, max_depth(4)).
+doubled(X, D) :- dd(X, D).
+dd(X, D) :- ( root(X) -> D = 1 ; parent(X, P), dd(P, D0), D is D0 * 2 ).
+
+:- mode(in_condition(+, -)).
+:- ptx_id_inputs(in_condition/2, [1]).
+:- ptx_bound(ic/2, max_depth(4)).
+in_condition(X, T) :- ic(X, T).
+ic(X, T) :- ( root(X) -> T = 1 ; parent(X, P), ( ic(P, T0) -> T = T0 ; T = 0 ) ).
+
+:- mode(big_step(+, -)).
+:- ptx_id_inputs(big_step/2, [1]).
+:- ptx_bound(bs/2, max_depth(64)).
+big_step(X, D) :- bs(X, D).
+bs(X, D) :- ( root(X) -> D = 0 ; parent(X, P), bs(P, D0), D is D0 + 300000 ).
+
+:- mode(id_sum(+, -)).
+:- ptx_id_inputs(id_sum/2, [1]).
+:- ptx_bound(is_/2, max_depth(4)).
+id_sum(X, D) :- is_(X, D).
+is_(X, D) :- ( root(X) -> D = 0 ; parent(X, P), is_(P, D0), D is D0 + X ).
+
+:- mode(steps(+, -)).
+:- ptx_id_inputs(steps/2, [1]).
+:- ptx_bound(st/2, max_depth(4)).
+steps(X, D) :- st(X, D).
+st(X, D) :- ( root(X) -> D = 0 ; parent(X, P), st(P, D0), D is D0 + 1 - 2 + 3 ).
+"""
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class LoopTest(unittest.TestCase):
+    """Note §8: the walk run as looped passes, checked against a pass
+    model, SWI and slice 3's single pass; [dot]'s fixtures."""
+
+    def lower(self, parents, k, passes=2, extra=None):
+        opts = {"passes": passes}
+        opts.update(extra or {})
+        return R.lower([], "walk_distance/3", tree_facts(parents),
+                       program_text=walk_text(k), options=opts)
+
+    def compare(self, parents, k, rows, passes, budgets):
+        """Each budget: rows the model says finish equal SWI; the others are
+        incomplete and resumable; a row past the bound is incomplete and not
+        resumable once it is decided."""
+        facts = tree_facts(parents)
+        rp = R.RowPredicate(self.lower(parents, k, passes))
+        levels = rp.loop["sites"][0]["levels_per_pass"]
+        want = R.oracle([], "walk_distance/3", facts, rows, program_text=walk_text(k))
+        n = len(parents)
+        for budget in budgets:
+            got = rp.run_cpu(rows, passes=budget)
+            for r, g, w in zip(rows, got, want):
+                if all(1 <= x <= n for x in r):
+                    need, past = walk_passes(parents, r[0], r[1], k, levels)
+                else:
+                    need, past = 1, False          # decided by the input check
+                if need > budget:
+                    self.assertEqual((g["status"], g["resumable"]), ("incomplete", True),
+                                     (budget, r, g))
+                else:
+                    self.assertTrue(R.same_result(g, w), (budget, r, g, w))
+                    self.assertFalse(g.get("resumable", False), (budget, r, g))
+                    self.assertEqual(g["status"] == "incomplete", past, (budget, r, g))
+                    if g.get("passes") is not None and not past:
+                        self.assertEqual(g["passes"], need, (budget, r, g))
+        return rp
+
+    def test_sites_and_kernel_size(self):
+        export = self.lower(DECL_TREE, 64)
+        sites = export["loop"]["sites"]
+        self.assertEqual([s["predicate"] for s in sites], ["depth_of/2", "depth_of/2", "walk/5"])
+        self.assertTrue(all(s["resumed"] and s["levels_per_pass"] == 33 for s in sites))
+        self.assertEqual(len(export["state_inputs"]), 18)
+        single = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=walk_text(64))
+        self.assertLess(len(export["case"]["ops"]), 0.65 * len(single["case"]["ops"]))
+        by_levels = R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                            program_text=walk_text(64), options={"levels_per_pass": 10})
+        self.assertEqual(by_levels["loop"]["sites"][0]["levels_per_pass"], 10)
+        self.assertEqual(R.RowPredicate(by_levels).passes, 2)
+
+    def test_levels_per_pass(self):
+        # ceil((K + 1) / P): one recursion finishes inside the fixed passes.
+        for k, p, want in ((64, 2, 33), (64, 3, 22), (6, 2, 4), (0, 2, 1), (7, 1, 8)):
+            export = self.lower(DECL_TREE, k, p)
+            self.assertEqual(export["loop"]["sites"][0]["levels_per_pass"], want)
+
+    def test_small_bound_against_model_and_swi(self):
+        parents = random_tree(40, 3)
+        self.assertGreater(max(depths(parents)), 6)     # rows past the bound too
+        rows = [[a, b] for a in range(0, 42, 2) for b in range(1, 41, 3)]
+        self.compare(parents, 6, rows, 2, [1, 2, 3, 4, 8])
+
+    def test_finished_rows_keep_results(self):
+        # [dot]: a row decided in one pass (ok included) keeps that result.
+        parents = random_tree(40, 5)
+        rows = [[a, b] for a in range(1, 41, 3) for b in range(1, 41, 4)]
+        rp = R.RowPredicate(self.lower(parents, 6))
+        runs = [rp.run_cpu(rows, passes=p) for p in range(1, 7)]
+        for i in range(len(rows)):
+            decided = [r[i] for r in runs if not r[i].get("resumable")]
+            first = decided[0]
+            for d in decided:
+                self.assertEqual({k: v for k, v in d.items() if k != "passes"},
+                                 {k: v for k, v in first.items() if k != "passes"})
+
+    def test_short_budget_before_the_bound(self):
+        # [dot]: a too-deep row can stop resumable before it reaches K; with
+        # more passes it is incomplete and not resumable, as in SWI.
+        parents = [0] + list(range(1, 12))             # a chain, depth 11
+        rp = R.RowPredicate(self.lower(parents, 8))    # L = 5
+        row = [[12, 1]]
+        self.assertEqual(R.oracle([], "walk_distance/3", tree_facts(parents), row,
+                                  program_text=walk_text(8))[0]["status"], "incomplete")
+        one = rp.run_cpu(row, passes=1)[0]
+        self.assertEqual((one["status"], one["resumable"]), ("incomplete", True))
+        two = rp.run_cpu(row, passes=2)[0]
+        self.assertEqual((two["status"], two["resumable"]), ("incomplete", False))
+
+    def test_bound_at_the_pass_boundary(self):
+        # A call at level K + 1 that is also the pass boundary: the bound
+        # wins. K = 3, P = 2: L = 2, and level 4 is a boundary.
+        parents = [0, 1, 2, 3, 4]                       # depth 4 at node 5
+        rp = R.RowPredicate(self.lower(parents, 3))
+        got = rp.run_cpu([[5, 5], [4, 4]], passes=6)
+        self.assertEqual((got[0]["status"], got[0]["resumable"]), ("incomplete", False))
+        self.assertEqual(got[1]["outputs"], [0])
+
+    def test_depth_64_fixture(self):
+        # [dot]: two depth-64 leaves under the root take four passes.
+        parents, left, right = two_leaves(64)
+        rp = R.RowPredicate(self.lower(parents, 64))
+        rows = [[left, right], [left, left], [left, 1], [right, 2]]
+        three = rp.run_cpu(rows, passes=3)
+        self.assertEqual((three[0]["status"], three[0]["resumable"]), ("incomplete", True))
+        four = rp.run_cpu(rows, passes=4)
+        self.assertEqual([g["outputs"] for g in four], [[128], [0], [64], [65]])
+        self.assertEqual([g["passes"] for g in four],
+                         [walk_passes(parents, a, b, 64, 33)[0] for a, b in rows])
+        self.assertEqual(four[0]["passes"], 4)
+
+    def test_random_tree_depth_64(self):
+        parents = random_tree(255, 7)
+        rng = random.Random(11)
+        rows = [[rng.randint(1, 255), rng.randint(1, 255)] for _ in range(40)]
+        rows += [[0, 3], [256, 2]]
+        self.compare(parents, 64, rows, 2, [2, 6])
+
+    def test_resumed_only_when_safe(self):
+        # §8.2: these keep slice 3's full unrolling, and still match SWI.
+        facts = tree_facts([0, 1, 2, 3, 4, 5, 6, 7])
+        rows = [[x] for x in range(0, 10)]
+        for pred, reason in (("guarded/2", "after_call"),
+                             ("doubled/2", "not_additive_after_call"),
+                             ("in_condition/2", "recursive_call_in_condition"),
+                             ("big_step/2", "total_not_bounded"),
+                             ("id_sum/2", "addend_not_constant")):
+            export = R.lower([], pred, facts, program_text=LOOP_PROGRAMS, options={"passes": 2})
+            site = export["loop"]["sites"][0]
+            self.assertFalse(site["resumed"], pred)
+            self.assertIn(reason, site["reason"], pred)
+            got = R.RowPredicate(export).run_cpu(rows)
+            want = R.oracle([], pred, facts, rows, program_text=LOOP_PROGRAMS)
+            self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)], [True] * len(rows), pred)
+        # Mixed signs whose total is bounded are resumed.
+        export = R.lower([], "steps/2", facts, program_text=LOOP_PROGRAMS, options={"passes": 2})
+        self.assertTrue(export["loop"]["sites"][0]["resumed"])
+        got = R.RowPredicate(export).run_cpu(rows, passes=5)
+        want = R.oracle([], "steps/2", facts, rows, program_text=LOOP_PROGRAMS)
+        self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)], [True] * len(rows))
+
+    def test_without_the_option_nothing_changes(self):
+        export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=walk_text(64))
+        self.assertNotIn("loop", export)
+        self.assertNotIn("state_inputs", export)
+
+
 @unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")
 class TorchOpTest(unittest.TestCase):
     """RowPredicateOp on CPU tensors: the same composition as run_cpu, in
@@ -744,6 +969,62 @@ class TorchOpTest(unittest.TestCase):
         self.same_as_run_cpu(export, [[4, 5, 3], [9, 5, 1], [4, 7, 4000000], [2, 3, M + 1]])
 
 
+@unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")
+class TorchLoopTest(unittest.TestCase):
+    """The op's looped passes on CPU tensors (the simulator): the no-sync
+    call runs the fixed passes; the checked wrapper reruns only the rows
+    still resumable."""
+
+    def results(self, r):
+        return [{"status": R.STATUS_NAMES[int(s)], "outputs": o, "bad": int(b),
+                 "resumable": bool(res)}
+                for o, b, s, res in zip(r["outputs"].tolist(), r["bad"].tolist(),
+                                        r["status"].tolist(), r["resumable"].tolist())]
+
+    def cpu(self, rp, rows, passes):
+        out = []
+        for g in rp.run_cpu(rows, passes=passes):
+            g = dict(g)
+            g.pop("passes", None)
+            g.setdefault("resumable", False)
+            out.append(g)
+        return out
+
+    def test_fixed_and_checked(self):
+        parents = random_tree(30, 1)
+        export = R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(6),
+                         options={"passes": 2})
+        op = R.RowPredicateOp(export)
+        rows = [[a, b] for a in range(0, 32, 2) for b in range(1, 31, 3)]
+        x = torch.tensor(rows)
+        fixed = op.run(x)
+        self.assertEqual(self.results(fixed), self.cpu(op.rp, rows, 2))
+        resumable = int(fixed["resumable"].sum())
+        self.assertGreater(resumable, 0)
+        outs, bad, status = op(x)
+        self.assertTrue(torch.equal(outs, fixed["outputs"]) and torch.equal(status, fixed["status"]))
+        checked = op.checked(x, max_passes=3)
+        self.assertEqual(self.results(checked), self.cpu(op.rp, rows, 3))
+        self.assertEqual(op.last_retried[0], resumable)   # only those rows
+        checked = op.checked(x, max_passes=8)
+        self.assertFalse(bool(checked["resumable"].any()))
+
+    def test_depth_64_fixture(self):
+        parents, left, right = two_leaves(64)
+        export = R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
+                         options={"passes": 2})
+        op = R.RowPredicateOp(export)
+        x = torch.tensor([[left, right], [left, 1], [0, 1]])
+        three = op.checked(x, max_passes=3)
+        self.assertEqual(three["status"].tolist()[0], R.ROW_INCOMPLETE)
+        self.assertEqual(three["resumable"].tolist(), [True, False, False])
+        self.assertEqual(op.last_retried, [2])            # the bad row is never rerun
+        four = op.checked(x, max_passes=4)
+        self.assertEqual(four["outputs"].tolist(), [[128], [64], [0]])
+        self.assertEqual(four["bad"].tolist(), [0, 0, 1])
+        self.assertEqual(op.last_retried, [2, 1])
+
+
 @unittest.skipUnless(HAVE_SWIPL and shutil.which("ptxas"), "needs swipl and ptxas")
 class PtxasTest(unittest.TestCase):
     def assemble(self, export, opt):
@@ -764,6 +1045,12 @@ class PtxasTest(unittest.TestCase):
         # uses for it: seconds at -O1, minutes at the default -O3.
         walk = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=walk_text())
         self.assertGreater(len(walk["case"]["ops"]), R.LARGE_KERNEL_OPS)
+        self.assemble(walk, 1)
+
+    def test_pass_kernel_assembles(self):
+        # Note §8: the depth-64 walk's pass kernel (33 levels per site).
+        walk = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=walk_text(),
+                       options={"passes": 2})
         self.assemble(walk, 1)
 
 
