@@ -72,9 +72,10 @@ same placements and the same encoder:
   cosines; the title alone where a folder has no cloud.
 
 A folder with no bookmark left in its cloud is ranked below every folder that
-has one, and when it is the answer the placement counts as found last. Grades:
-exact folder id, with title-equivalent and any-home (any folder that holds the
-same URL) as sensitivity checks. auto-search-grammar Track G used any-home
+has one. When such a folder is the answer, the placement is unscorable: a miss
+at every k, however large. Grades: exact folder id, with title-equivalent and
+any-home (any folder that holds the same URL, counting untitled placements
+too) as sensitivity checks. auto-search-grammar Track G used any-home
 credit, so that column is the one to set beside its numbers.
 
 ```bash
@@ -142,7 +143,9 @@ in the gating note.
 ## Results: folder title vs title cloud (same export)
 
 `results_export_folder_reps.json`, run at 3b2e4a4 on John's PC (CPU), same
-encoders and revisions as above. Each model's `title` rep reproduces its
+encoders and revisions as above. A rerun at f825067, after the unscorable and
+any-home fixes, gave a byte-identical file: this export has no untitled
+placements, and no reported k reaches the 2,288-folder catalog. Each model's `title` rep reproduces its
 main-table counts exactly. Exact folder-id grade over all 20,317 placements
 and all 2,288 folders; "cloud" is the URL-masked title cloud unless named.
 
@@ -162,17 +165,18 @@ and all 2,288 folders; "cloud" is the URL-masked title cloud unless named.
 - Averaging title and cloud cosines is worse than the cloud alone at top 10
   (60.9% against 63.0% for e5-base) and better further down (89.2% against
   87.3% at top 100). A tuned weight might do better; none was tried.
-- 793 placements (3.9%) are the only titled bookmark in their folder, and 340
-  folders hold no titled bookmark, so a cloud alone can never find those. All
-  793 count as misses in the cloud columns (797 under the URL mask).
+- 793 placements (3.9%) are the only bookmark in their folder, so a cloud
+  alone can never find them: all 793 are unscorable in the cloud columns (797
+  under the URL mask). 340 folders hold no bookmark at all.
 - Any-home grade (credit for any folder holding the same URL), the grade that
   auto-search-grammar Track G used: e5-base cloud 66.9% at top 10, 83.2% at
   top 50; title 47.4% and 65.8%. Track G's unfitted centroid cosine was 68.9%
-  at top 10, on 916 held-out bookmarks against 1,449 folders, so the two are
-  close but not the same test.
+  at top 10, on 916 held-out bookmarks against 1,449 folders. The cloud closes
+  much of the gap numerically, but on a different catalog and split.
 - On placements whose URL occurs once (15,881), e5-base cloud is 63.0% at top
   10 and 80.1% at top 50, the same as on all placements at top 10.
 
-As with the main table, nothing was held out: the clouds use every other
-filing in the export, which a filing ranker would only have for past filings.
+Each query's URL was left out of its cloud comparison, but there was no
+temporal or independent test set: all other filings in the snapshot were
+available. These are retrospective numbers, not prospective filing accuracy.
 
