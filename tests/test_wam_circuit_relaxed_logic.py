@@ -479,6 +479,22 @@ class TestRelaxedComposition(unittest.TestCase):
         # Veto 0.5 halves the default: for = 0.5, still shown.
         self.assertAlmostEqual(float(out["gate"]["for"][0]), 0.5, places=6)
 
+    def test_keep_mask_nan_weight_in_padding(self):
+        # dot at a8c0f72: a padded candidate's weight is cleaned too.
+        w = jnp.asarray([0.8, jnp.nan])
+        mask = jnp.asarray([True, False])
+
+        def kept(sf, w_):
+            return rl.soft_keep_mask(0.0, 0.0, sf, 0.0, 1.0, 0.05, w_for=w_, mask=mask)["kept"]
+
+        sf = jnp.asarray([1.0, 1.0])
+        out = rl.soft_keep_mask(0.0, 0.0, sf, 0.0, 1.0, 0.05, w_for=w, mask=mask)
+        for k in ("for", "show", "keep", "s_for"):
+            self.assertTrue(bool(jnp.all(jnp.isfinite(out["gate"][k]))), msg=k)
+        gs, gw = jax.grad(kept, argnums=(0, 1))(sf, w)
+        self.assertTrue(bool(jnp.all(jnp.isfinite(gs))) and bool(jnp.all(jnp.isfinite(gw))))
+        self.assertEqual((float(gs[1]), float(gw[1])), (0.0, 0.0))
+
     def test_exactly_combines_at_truth_temperature(self):
         L = U = jnp.asarray(2.0)
         t, f = rl.soft_count_sides("exactly(2)", L, U, jnp.asarray(3.0), 1.0, 1e-3)

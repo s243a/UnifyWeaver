@@ -519,6 +519,8 @@ def soft_keep_mask(h_for: Array, h_against: Array, s_for: Array, s_against: Arra
             veto = _clean(veto, mask, shape)
         if presence is not None:
             presence = _clean(presence, mask, shape)
+        w_for = _clean(w_for, mask, shape)
+        w_against = _clean(w_against, mask, shape)
     g = soft_gate(h_for, h_against, s_for, s_against, tau, w_for, w_against,
                   veto, presence, presence_eps)
     if mask is None:
