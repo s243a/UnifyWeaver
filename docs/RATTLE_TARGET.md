@@ -1,11 +1,14 @@
 # Rattle target
 
-Status: Stage 0 scaffold. Pinned against anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
+Status: Stage 1 done (`test_sum/3`); stage 2 is planned in
+[proposals/RATTLE_STAGE2_PLAN.md](proposals/RATTLE_STAGE2_PLAN.md). Pinned against
+anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
 
-Emitted files are `.rs`, which Rattle treats as its Rust dialect, and which stock
-`rustc --edition 2024` also accepts. Stages 0 to 4 are checked without the Rattle
-compiler. Contracts (`.rt`, `requires`/`ensures`) are a later optional track.
+The target emits two forms: plain Rattle (`.rt`, the default, with `requires` and
+`ensures` contracts) and Rattle's Rust dialect (`.rs`, no contracts, which stock
+`rustc --edition 2024` also accepts). Stages 0 to 4 are checked without the Rattle
+compiler.
 
 Test: `swipl -g run_tests -t halt tests/test_rattle_target.pl`
 
@@ -84,6 +87,8 @@ Open questions for the real compiler:
   list need an explicit coercion to ℤ?
 - Does `ghost { from std.List use foldl };` resolve for `&[i64]`, as it does for `&[u32]`
   in `rattle/library/std/tests/accumulated`?
-- Does a plain-Rattle `main` with `println!` need an explicit confinement attribute?
+- Answered from the pinned guide (`rattle/docs/GUIDE.md`, lines 95 to 97): a plain-Rattle
+  `main` that uses `println!` must be `#[unconfined]`, so it can't be total or have an
+  `ensures`. The lint's direct-print check enforces this.
 
 `tests/rattle_build/` is a Bazel skeleton for when a compiler exists; not wired into CI.
