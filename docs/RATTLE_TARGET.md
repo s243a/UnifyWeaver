@@ -151,7 +151,10 @@ Rattle-proved", a fourth claim beside syntax, sampling and proof.
   checks only the final sum or a subtracting body (T3 doesn't apply), a requires on
   another seed or none, `Fits` not imported (unknown), a fact the extractor misses
   (unknown), a contradictory fact (checker error), and an ensures without the seed or
-  with swapped operands (not matched: R1 has no commutation rule).
+  with swapped operands (not matched: R1 has no commutation rule), a `let` before
+  the loop that shadows a parameter or a loop variable named like one (T1 doesn't
+  apply: R1 takes exactly one `let mut` and distinct names), and a commented-out or
+  foreign import (imports are read from the parses, never from raw text).
 
 Open questions for the real compiler:
 - Does the `PrefixSumsFit` requires discharge the overflow goal of `acc += item` (the

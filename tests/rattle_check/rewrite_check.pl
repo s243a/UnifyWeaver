@@ -56,7 +56,8 @@
 :- use_module(library(option)).
 :- use_module(library(random)).
 :- use_module(contract_search, [rt_function/2, run_function/4, eval_contract/5,
-                                antt_term/2, specs_defs/2]).
+                                antt_term/2, specs_defs/2, rt_imports/2,
+                                specs_imports/2]).
 
 %% ============================================================
 %% Entry point
@@ -126,7 +127,7 @@ rewrite_claim(_, "outside the checker's fragment; no claim").
 %% Three-valued side conditions
 %% ============================================================
 
-side_conditions(t1, [loop_shape(left_fold), assigns_only(loop, acc), no_exit(loop),
+side_conditions(t1, [loop_shape(left_fold), names_distinct(loop), assigns_only(loop, acc), no_exit(loop),
                      one_statement_step(loop), step_reads_allowed(loop),
                      step_arith_only(loop), init_pure(acc)]).
 side_conditions(t3, [requires_is_fits_fold, fits_resolved, fits_def_matches_step,
@@ -175,7 +176,10 @@ conditions(Theorem, Facts, Result) :-
 extract(Fn, RtText, SpecsText, Specs, Facts, Parts) :-
     Fn = fn(_, Params, Req, Ens, Body),
     (   loop_parts(Body, Params, Acc, Init, X, Xs, LoopBody)
-    ->  loop_facts(Params, Acc, Init, X, LoopBody, InitTerm, Step, F1),
+    ->  findall(P, member(param(P, _), Params), PNames),
+        fact_if(distinct_names([Acc, X|PNames]), names_distinct(loop), F0),
+        loop_facts(Params, Acc, Init, X, LoopBody, InitTerm, Step, F1a),
+        F1 = [F0|F1a],
         t3_facts(Params, Specs, SpecsText, Req, Acc, Init, X, Xs, Step, F2),
         compare_facts(RtText, Specs, Ens, EnsTerm, F3),
         append([[loop_shape(left_fold)], F1, F2, F3], Facts),
@@ -184,13 +188,11 @@ extract(Fn, RtText, SpecsText, Specs, Facts, Parts) :-
         Parts = none
     ).
 
-% Body = lets, then `for &x in xs { ... }`, then the tail `acc`, where acc
-% is a `let mut` (the last binding of that name) and xs a slice parameter.
-loop_parts(Body, Params, Acc, Init, X, Xs, LoopBody) :-
-    append(Pre, [for(X, Xs, LoopBody), tail(var(Acc))], Body),
-    maplist([S]>>(S = let(_, _, _)), Pre),
-    findall(M-I, member(let(Acc, M, I), Pre), Lets),
-    last(Lets, mut-Init),
+% Body is exactly `let mut acc: i64 = Init; for &x in xs { ... } acc`, xs a
+% slice parameter. Nothing else before the loop: a `let` there could shadow
+% a parameter the contracts name (dot's review of 9c3d090).
+loop_parts([let(Acc, mut, Init), for(X, Xs, LoopBody), tail(var(Acc))], Params,
+           Acc, Init, X, Xs, LoopBody) :-
     memberchk(param(Xs, slice(i64)), Params).
 
 loop_facts(Params, Acc, Init, X, LoopBody, InitTerm, Step, Facts) :-
@@ -256,8 +258,10 @@ t3_facts(Params, Specs, SpecsText, Req, Acc, Init, X, Xs, Step, Facts) :-
     ->  F1 = requires_is_fits_fold, Def = DefName
     ;   F1 = known_false(requires_is_fits_fold), Def = none
     ),
+    specs_imports(SpecsText, Imports),
     (   memberchk('Fits'-_, Specs) -> F2 = [known_false(fits_resolved)]
-    ;   fits_imported(SpecsText) -> F2 = [fits_resolved]
+    ;   memberchk('import'(Mod, 'Fits'), Imports)
+    ->  ( Mod == 'Rattle.core.specs.Numbers.Int' -> F2 = [fits_resolved] ; F2 = [known_false(fits_resolved)] )
     ;   F2 = []                                  % no evidence either way
     ),
     (   step_op(Step, Acc, X, Op) -> F4 = step_is_one_checked_op ; F4 = known_false(step_is_one_checked_op) ),
@@ -289,14 +293,6 @@ prefix_fits_def(N, [eq([var(T1), nil], B1), eq([var(T2), cons(Y, R)], B2)], ZOp)
 
 distinct_names(Ns) :- sort(Ns, S), length(Ns, L), length(S, L).
 
-% `from Rattle.core.specs.Numbers.Int use Fits` (Fits among the names used).
-fits_imported(SpecsText) :-
-    split_string(SpecsText, "\n", " \t\r", Lines),
-    member(Line, Lines),
-    string_concat("from Rattle.core.specs.Numbers.Int use ", Names, Line),
-    split_string(Names, ",", " ", Ns),
-    memberchk("Fits", Ns), !.
-
 %% Facts for the comparison: the ensures is `result ≡ Rhs`, and foldl is
 %  std.List's (the ghost import), not a local definition.
 compare_facts(RtText, Specs, Ens, EnsTerm, Facts) :-
@@ -304,18 +300,12 @@ compare_facts(RtText, Specs, Ens, EnsTerm, Facts) :-
     ->  F1 = ensures_is_result_equation
     ;   EnsTerm = none, F1 = known_false(ensures_is_result_equation)
     ),
+    rt_imports(RtText, Ghosts),
     (   memberchk(foldl-_, Specs) -> F2 = [known_false(foldl_resolved)]
-    ;   foldl_ghost_import(RtText) -> F2 = [foldl_resolved]
+    ;   memberchk('import'('std.List', foldl), Ghosts) -> F2 = [foldl_resolved]
     ;   F2 = []
     ),
     Facts = [F1|F2].
-
-foldl_ghost_import(RtText) :-
-    ( string(RtText) -> S = RtText ; atom_string(RtText, S) ),
-    split_string(S, " \t\n\r", " \t\n\r", Words0),
-    exclude(==(""), Words0, Words),
-    atomic_list_concat(Words, ' ', Flat),
-    sub_atom(Flat, _, _, _, 'ghost { from std.List use foldl };'), !.
 
 ensures_rhs(bin(equiv, n(result), Rhs), Rhs).
 

@@ -927,8 +927,7 @@ test_rewrite_theorem_samples :-
 % contradictory fact (checker error). Then #4514's mutants and two gaps.
 test_rewrite_mutants :-
     rewrite_expect('Rattle: rewrite T1 does not apply when the loop also writes another variable',
-        [ "    let mut acc"-"    let mut count: i64 = 0;\n    let mut acc",
-          "acc += item;"-"acc += item;\n        count += 1;" ], [], [],
+        [ "acc += item;"-"let mut count: i64 = 0;\n        count += 1;\n        acc += item;" ], [], [],
         rewrite(not_shown(does_not_apply(t1, [assigns_only(loop, acc), one_statement_step(loop),
                                               step_reads_allowed(loop), step_arith_only(loop)])), [])),
     rewrite_expect('Rattle: rewrite T3 does not apply when the requires checks only the final sum',
@@ -961,6 +960,25 @@ test_rewrite_mutants :-
     rewrite_expect('Rattle: rewrite reports an ensures with swapped operands as not shown',
         ["λ total x. total +ℤ x"-"λ total x. x +ℤ total"], [], [],
         rewrite(not_shown(no_match(_, _)), [t1(_), t3(_)])),
+    % dot's review of 9c3d090: a `let` before the loop can shadow a parameter
+    % the contracts name; on ([], 7) this body returns 0, the ensures 7.
+    rewrite_expect('Rattle: rewrite T1 does not apply when a let shadows a parameter',
+        ["    let mut acc"-"    let seed: i64 = 0;\n    let mut acc"], [], [],
+        rewrite(not_shown(does_not_apply(t1, [loop_shape(left_fold)])), [])),
+    rewrite_expect('Rattle: rewrite T1 does not apply when the loop variable reuses a parameter name',
+        ["for &item in items {\n        acc += item;"-"for &seed in items {\n        acc += seed;"], [], [],
+        rewrite(not_shown(does_not_apply(t1, [names_distinct(loop)])), [])),
+    % Imports come from the readers' parses, so a commented-out import counts
+    % as missing (unknown), and Fits from another module doesn't apply.
+    rewrite_expect('Rattle: rewrite is unknown when the foldl ghost import is commented out',
+        ["ghost { from std.List use foldl };"-"// ghost { from std.List use foldl };"], [], [],
+        rewrite(not_shown(unknown(compare, [foldl_resolved])), [t1(_), t3(_)])),
+    rewrite_expect('Rattle: rewrite T3 is unknown when the Fits import is commented out',
+        [], ["from Rattle.core.specs.Numbers.Int use Fits"-"-- from Rattle.core.specs.Numbers.Int use Fits"], [],
+        rewrite(not_shown(unknown(t3, [fits_resolved])), [t1(_)])),
+    rewrite_expect('Rattle: rewrite T3 does not apply when Fits comes from another module',
+        [], ["from Rattle.core.specs.Numbers.Int use Fits"-"from Other.Numbers use Fits"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_resolved])), [t1(_)])),
     maraca_check('Rattle: rewrite claims nothing for a mutant it does not match',
         ( rewrite_mutant(["acc += item"-"acc -= item"], [], [], R),
           rewrite_claim(R, C), C \== "rewrite matched under checker rules; not Rattle-proved" )).
