@@ -1000,7 +1000,7 @@ class BudgetTest(unittest.TestCase):
             self.assertEqual(b["ops"], len(export["case"]["ops"]))
             self.assertEqual(b["ops"], s[want], limit)
             self.assertLessEqual(b["ops"], limit)
-            self.assertEqual(b["smallest_ops"], s[65])
+            self.assertEqual(b["probe_ops"], None if want == 1 else s[65])
             self.assertTrue(b["complete"])
             trials = b["trials"]
             self.assertEqual([t["result"] for t in trials],
@@ -1018,8 +1018,24 @@ class BudgetTest(unittest.TestCase):
         trials = export["budget"]["trials"]
         self.assertEqual([t["passes"] for t in trials],
                          [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 17, 22, 33, 65])
+        self.assertIsNone(trials[0]["levels"])            # the single pass
         self.assertEqual([l["levels"] for l in trials[1]["levels"]], [33, 33])
-        self.assertEqual([l["predicate"] for l in trials[0]["levels"]], ["depth_of/2", "walk/5"])
+        self.assertEqual([l["predicate"] for l in trials[1]["levels"]], ["depth_of/2", "walk/5"])
+
+    def test_unrelated_large_bound(self):
+        # [dot] on 97ab1fe: a bound the predicate never reaches does not
+        # make candidates, and a kernel that fits is tried first.
+        text = walk_text(64) + ":- ptx_bound(unused/1, max_depth(1000000)).\n"
+        export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=text,
+                         options={"max_ops": 10 ** 6})
+        self.assertEqual([t["passes"] for t in export["budget"]["trials"]], [1])
+        self.assertIsNone(export["budget"]["probe_ops"])
+        export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=text,
+                         options={"max_ops": self.sizes[65]})
+        trials = export["budget"]["trials"]
+        self.assertEqual([t["passes"] for t in trials][-1], 65)
+        self.assertEqual(len(trials), 16)
+        self.assertTrue(all(l["predicate"] != "unused/1" for t in trials[1:] for l in t["levels"]))
 
     def test_candidates_by_levels_vector(self):
         # [dot] on b3dc2b5: with bounds 64 and 11, P = 11 and P = 12 give
@@ -1031,7 +1047,8 @@ class BudgetTest(unittest.TestCase):
                                options={"passes": 65})["case"]["ops"])
         export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=text,
                          options={"max_ops": smallest})
-        by_p = {t["passes"]: [l["levels"] for l in t["levels"]] for t in export["budget"]["trials"]}
+        by_p = {t["passes"]: [l["levels"] for l in t["levels"]]
+                for t in export["budget"]["trials"][1:]}     # [0] is the single pass
         self.assertEqual(by_p[11], [6, 2])
         self.assertEqual(by_p[12], [6, 1])
         self.assertNotIn(14, by_p)                        # [5, 1], as P = 13
@@ -1101,7 +1118,7 @@ class BudgetTest(unittest.TestCase):
         with self.assertRaises(R.Refused) as cm:
             self.lower(DECL_TREE, 64, max_ops=self.sizes[65] - 1)
         self.assertIn("kernel_too_large", str(cm.exception))
-        self.assertIn(f"smallest({self.sizes[65]})", str(cm.exception))
+        self.assertIn(f"probe_ops({self.sizes[65]})", str(cm.exception))
         with self.assertRaises(R.Refused) as cm:
             self.lower(DECL_TREE, 64, max_ops=2000, plan_work=50)
         self.assertIn("kernel_size_unknown", str(cm.exception))
@@ -1124,7 +1141,7 @@ class BudgetTest(unittest.TestCase):
         text = ":- mode(inc(+, -)).\ninc(X, Y) :- Y is X + 1.\n"
         export = R.lower([], "inc/2", "", program_text=text, options={"max_ops": 100})
         self.assertEqual(export["budget"]["passes"], 1)
-        self.assertIsNone(export["budget"]["smallest_ops"])
+        self.assertIsNone(export["budget"]["probe_ops"])
         with self.assertRaises(R.Refused) as cm:
             R.lower([], "inc/2", "", program_text=text, options={"max_ops": 1})
         self.assertIn("kernel_too_large", str(cm.exception))

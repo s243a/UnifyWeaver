@@ -278,13 +278,23 @@ test(identical_ops_share_a_wire) :-
 % levels per pass, one per declared bound, not only in the largest bound.
 test(budget_candidates_by_levels_vector) :-
     BKs = [a/1-64, b/1-11],
-    ptx_row_lower:candidate_passes(2, 65, BKs, single, Cs),
-    memberchk(passes(11), Cs), memberchk(passes(12), Cs),
-    memberchk(passes(13), Cs), \+ memberchk(passes(14), Cs),
-    ptx_row_lower:budget_levels(passes(11), BKs, [6, 2]),
-    ptx_row_lower:budget_levels(passes(12), BKs, [6, 1]),
-    findall(V, ( member(C, Cs), ptx_row_lower:budget_levels(C, BKs, V) ), Vs),
-    sort(Vs, Sorted), length(Vs, N), length(Sorted, N).
+    ptx_row_lower:pass_candidates(BKs, Ps),
+    memberchk(11, Ps), memberchk(12, Ps), memberchk(13, Ps), \+ memberchk(14, Ps),
+    last(Ps, 65),
+    ptx_row_lower:budget_levels(11, BKs, [6, 2]),
+    ptx_row_lower:budget_levels(12, BKs, [6, 1]),
+    findall(V, ( member(P, Ps), ptx_row_lower:budget_levels(P, BKs, V) ), Vs),
+    sort(Vs, Sorted), length(Vs, N), length(Sorted, N),
+    % every P left out has the levels of the candidate before it
+    forall(( between(2, 65, Q), \+ memberchk(Q, Ps) ),
+           ( findall(C, ( member(C, Ps), C < Q ), Before), last(Before, C0),
+             ptx_row_lower:budget_levels(Q, BKs, VQ),
+             ptx_row_lower:budget_levels(C0, BKs, VQ) )).
+
+test(budget_candidates_walk) :-
+    ptx_row_lower:pass_candidates(['depth_of/2'-64, 'walk/5'-64], Ps),
+    Ps == [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 17, 22, 33, 65],
+    ptx_row_lower:pass_candidates([p/1-0], []).
 
 test(budget_option_errors, [error(domain_error(loop_option_with_max_ops, passes(2)), _)]) :-
     ptx_row_lower:budget_option([loop(max_ops(10)), loop(passes(2))], _).

@@ -111,7 +111,8 @@ fp32_exact_max(16777216).
 %  its bound.
 %  loop(max_ops(N)): a limit on the kernel's ops; the compiler picks the
 %  fewest passes whose kernel fits, the single pass when it does (note
-%  §9). plan_work(W) caps the planner's work per candidate (§9.2).
+%  §9). plan_work(W) caps the planner's emission work per candidate
+%  (§9.2).
 %
 %  ID inputs are declared: `:- ptx_id_inputs(near/4, [1, 2]).` names the
 %  head inputs that are IDs. Only those may reach a table key or a named
@@ -959,8 +960,8 @@ site_positions(G, PI, S, L, Lvl, Run, ArgWs, EPs, InPos, OutPos, Ctx, Stack,
 
 site_positions_(N, EPs, Ps0, G, PI, S, L, Lvl, Run, ArgWs, InPos, OutPos,
                 Ctx, Stack, Env0, Ps, St0) :-
-    site_body(G, PI, S, L, Lvl, Run, ArgWs, Ps0, InPos, OutPos, Ctx, Stack,
-              Env0, _, _, _, _, Susp, St0, _),
+    plan_scratch(site_body(G, PI, S, L, Lvl, Run, ArgWs, Ps0, InPos, OutPos, Ctx, Stack,
+                           Env0, _, _, _, _, Susp, St0, _)),
     findall(SPs, member(susp(_, _, _, SPs), Susp), SPss),
     merge_positions([EPs|SPss], Ps1),
     (   Ps1 == Ps0
@@ -1023,17 +1024,24 @@ loop_outputs(Ctx, St0, St, Export) :-
 % A kernel size limit that picks the pass count (note §9)
 %
 % loop(max_ops(N)) bounds the ops of the generated row kernel (its final
-% case.ops; CSE happens as ops are emitted, so the count only grows). The
-% named prior launches are separate kernels and are not counted. The
-% planner compiles a probe first, every recursion at one level per pass
-% (the smallest pass kernel), to learn the smallest size and which sites
-% resume. Then the candidates, fewest passes first: the single pass, then
-% pass kernels for P = 2, 3, ..., skipping a P whose levels per pass, one
-% per declared bound, repeat the previous candidate's. The first that fits
-% is the export. A candidate stops as soon as it passes N ops (it cannot
-% fit: too_large), or when the planner's work, ops emitted plus CSE hits,
-% passes plan_work(W) (default 20 N; it may or may not fit: stopped). If
-% nothing fits, the refusal says which of the two it was.
+% case.ops, after CSE, which happens as ops are emitted). The named prior
+% launches are separate kernels and are not counted. The planner tries,
+% fewest passes first: the single pass; then, if it does not fit, a probe
+% at one level per pass (loop(levels_per_pass(1))), which shows which
+% sites resume and their bounds; then pass kernels for P = 2, 3, ...,
+% generated one at a time from the resumed sites' bounds only, each P the
+% next at which a resumed site's levels per pass change. The first that
+% fits is the export.
+%
+% A candidate stops when its kernel passes N ops (too_large: on the final
+% emission path ops only accumulate, so it cannot fit), or when the
+% planner's emission work passes plan_work(W) (default 20 N; stopped: may
+% or may not fit). Emission work counts every op emitted and every CSE
+% hit, scratch bodies that the compiler discards included (the ID-status
+% fixpoint of site_positions/14); a scratch body counts towards the work
+% only, never towards the size, since its op count need not be the final
+% body's ([dot] on 97ab1fe). It is a count of emission steps, not a time
+% or memory limit.
 
 budget_option(Options, Budget) :-
     (   memberchk(loop(max_ops(N)), Options)
@@ -1051,19 +1059,30 @@ budget_option(Options, Budget) :-
     ).
 
 % plan_tick(+Kind): count one op emitted (op(N), N the kernel's ops so
-% far, from the state) or one CSE hit (hit) while a budgeted candidate
-% compiles; stop it at either limit. The work count is global, so it
-% counts all the work done, including states the compiler drops.
+% far, from the state the compiler threads) or one CSE hit (hit) while a
+% budgeted candidate compiles; stop it at either limit. The work count is
+% global, so it counts all emission work, including states the compiler
+% drops. Inside a scratch body the size is not checked.
 plan_tick(Kind) :-
     (   nb_current(ptx_row_plan, plan(MaxOps, MaxWork))
     ->  flag(ptx_row_plan_work, Wk, Wk + 1),
         (   Wk >= MaxWork -> throw(ptx_row_plan_stop(stopped)) ; true ),
-        (   Kind = op(Ops), MaxOps \== none, Ops > MaxOps
+        (   Kind = op(Ops), MaxOps \== none, Ops > MaxOps,
+            \+ nb_current(ptx_row_scratch, true)
         ->  throw(ptx_row_plan_stop(too_large))
         ;   true
         )
     ;   true
     ).
+
+% plan_scratch(:Goal): Goal compiles a body whose state is discarded. The
+% mark is backtrackable, so it holds exactly while Goal runs or is
+% backtracked into.
+plan_scratch(Goal) :-
+    (   nb_current(ptx_row_scratch, Old) -> true ; Old = false ),
+    b_setval(ptx_row_scratch, true),
+    call(Goal),
+    b_setval(ptx_row_scratch, Old).
 
 % plan_candidate(+PI, +Mode, +Ctx, +MaxOps, +MaxWork, -Result)
 %  Result: fits(Export, Ops), too_large or stopped.
@@ -1079,94 +1098,102 @@ plan_candidate(PI, Mode, Ctx, MaxOps, MaxWork, Result) :-
 % A helper, so that the dict access runs after compile_top/4 (functional
 % notation inside catch/3 would be evaluated before it).
 plan_compile(PI, Mode, Ctx, fits(Export, Ops)) :-
+    b_setval(ptx_row_scratch, false),
     once(compile_top(PI, Mode, Ctx, Export)),
     length(Export.case.ops, Ops).
 
 budget_compile(PI, Mode, Ctx0, budget(N, W), Export) :-
-    findall(B-K, member((:- ptx_bound(B, max_depth(K))), Ctx0.program), BKs0),
-    sort(BKs0, BKs),
-    pairs_values(BKs, Ks),
-    max_list([0|Ks], KMax),
-    PMax is KMax + 1,
-    % The probe: one level per pass everywhere, no op limit.
-    (   BKs == []
-    ->  Probe = none, Resumed = false
-    ;   plan_candidate(PI, Mode, Ctx0.put(loop, passes(PMax)), none, W, ProbeR),
+    plan_candidate(PI, Mode, Ctx0, N, W, R1),
+    T1 = _{passes:1, levels:null, result:R1S, ops:R1Ops},
+    (   R1 = fits(E1, O1)
+    ->  R1S = "fits", R1Ops = O1,
+        budget_export(E1, 1, O1, null, N, W, true, [T1], Export)
+    ;   atom_string(R1, R1S), R1Ops = null,
+        plan_candidate(PI, Mode, Ctx0.put(loop, levels_per_pass(1)), none, W, ProbeR),
         (   ProbeR = fits(PE, PO)
-        ->  Probe = PO,
-            (   member(S0, PE.loop.sites), get_dict(resumed, S0, true) -> Resumed = true ; Resumed = false ),
-            include(unresumed_site, PE.loop.sites, Unresumed)
-        ;   Probe = ProbeR, Resumed = false, Unresumed = []
+        ->  site_bounds(PE, BKs, Unresumed),
+            (   BKs == []
+            ->  Trials = [T1], Chosen = none
+            ;   first_passes(BKs, P0),
+                plan_scan(P0, BKs, PI, Mode, Ctx0, N, W, [T1], Trials, Chosen)
+            ),
+            (   Chosen = chosen(P, E, Ops)
+            ->  stopped_before(Trials, Complete),
+                budget_export(E, P, Ops, PO, N, W, Complete, Trials, Export)
+            ;   stopped_before(Trials, true)
+            ->  maplist(site_reason, Unresumed, Why),
+                refuse(kernel_too_large(max_ops(N), probe_ops(PO), unresumed(Why)))
+            ;   refuse(kernel_size_unknown(max_ops(N), plan_work(W)))
+            )
+        ;   refuse(kernel_size_unknown(max_ops(N), plan_work(W)))
         )
-    ),
-    (   Resumed == true
-    ->  candidate_passes(2, PMax, BKs, single, Cands0),
-        Cands = [single|Cands0]
-    ;   Cands = [single]
-    ),
-    plan_scan(Cands, PI, Mode, Ctx0, BKs, N, W, [], Trials, Chosen),
-    (   Chosen = chosen(Cand, E0, Ops)
-    ->  (   memberchk(_{passes:_, levels:_, result:"stopped", ops:null}, Trials)
-        ->  Complete = false
-        ;   Complete = true
-        ),
-        cand_passes(Cand, P),
-        max_passes_needed(E0, MPN),
-        ( integer(Probe) -> Smallest = Probe ; Smallest = null ),
-        Rec = _{max_ops:N, plan_work:W, ops:Ops, passes:P, smallest_ops:Smallest,
-                complete:Complete, max_passes_needed:MPN, trials:Trials},
-        Export = E0.put(budget, Rec)
-    ;   (   memberchk(_{passes:_, levels:_, result:"stopped", ops:null}, Trials)
-        ;   Probe == stopped
-        )
-    ->  refuse(kernel_size_unknown(max_ops(N), plan_work(W)))
-    ;   maplist(site_reason, Unresumed, Why),
-        (   integer(Probe) -> Small = Probe ; Small = unknown ),
-        refuse(kernel_too_large(max_ops(N), smallest(Small), unresumed(Why)))
     ).
+
+budget_export(E0, P, Ops, Probe, N, W, Complete, Trials, Export) :-
+    max_passes_needed(E0, MPN),
+    Rec = _{max_ops:N, plan_work:W, ops:Ops, passes:P, probe_ops:Probe,
+            complete:Complete, max_passes_needed:MPN, trials:Trials},
+    Export = E0.put(budget, Rec).
+
+% true when no trial stopped on the work limit.
+stopped_before(Trials, Complete) :-
+    (   member(T, Trials), get_dict(result, T, "stopped") -> Complete = false ; Complete = true ).
+
+% The resumed sites' bounds, Pred-K pairs (each once), and the sites not
+% resumed, from the probe's export.
+site_bounds(PE, BKs, Unresumed) :-
+    findall(Pr-K, ( member(S, PE.loop.sites), get_dict(resumed, S, true),
+                    get_dict(predicate, S, Pr), get_dict(bound, S, K) ), BKs0),
+    sort(BKs0, BKs),
+    include(unresumed_site, PE.loop.sites, Unresumed).
 
 unresumed_site(S) :- get_dict(reason, S, _).
 
 site_reason(S, Pr-Why) :- get_dict(predicate, S, Pr), get_dict(reason, S, Why).
 
-% Pass counts 2..PMax whose levels vector differs from the previous one.
-candidate_passes(P, PMax, _, _, []) :- P > PMax, !.
-candidate_passes(P, PMax, BKs, Prev, Cands) :-
-    budget_levels(passes(P), BKs, Vec),
-    budget_levels(Prev, BKs, PrevVec),
-    P1 is P + 1,
-    (   Vec == PrevVec
-    ->  candidate_passes(P1, PMax, BKs, Prev, Cands)
-    ;   Cands = [passes(P)|Rest],
-        candidate_passes(P1, PMax, BKs, passes(P), Rest)
-    ).
+% first_passes(+BKs, -P): 2, or none if every bound is 0 (one level each,
+% the single pass already).
+first_passes(BKs, P) :-
+    (   member(_-K, BKs), K >= 1 -> P = 2 ; P = none ).
 
-% budget_levels(+Cand, +BKs, -Levels): levels per pass of each declared bound.
-budget_levels(single, BKs, Ls) :- findall(L, ( member(_-K, BKs), L is K + 1 ), Ls).
-budget_levels(passes(P), BKs, Ls) :-
+% next_passes(+P, +BKs, -P1): the next pass count at which some site's
+% levels per pass change, or none once every site is at one level. For
+% L = ceil((K + 1) / P) > 1, the first P' with fewer levels is
+% ceil((K + 1) / (L - 1)) ([dot] on 97ab1fe).
+next_passes(P, BKs, P1) :-
+    findall(Q, ( member(_-K, BKs), levels_per_pass(passes(P), K, L), L > 1,
+                 Q is (K + L - 1) // (L - 1) ), Qs),
+    (   Qs == [] -> P1 = none ; min_list(Qs, P1) ).
+
+% pass_candidates(+BKs, -Ps): every candidate pass count in order (for the
+% tests; the planner generates them one at a time).
+pass_candidates(BKs, Ps) :-
+    first_passes(BKs, P0),
+    pass_candidates_(P0, BKs, Ps).
+
+pass_candidates_(none, _, []) :- !.
+pass_candidates_(P, BKs, [P|Ps]) :-
+    next_passes(P, BKs, P1),
+    pass_candidates_(P1, BKs, Ps).
+
+% budget_levels(+P, +BKs, -Levels): levels per pass of each resumed bound.
+budget_levels(P, BKs, Ls) :-
     findall(L, ( member(_-K, BKs), levels_per_pass(passes(P), K, L) ), Ls).
 
-cand_passes(single, 1).
-cand_passes(passes(P), P).
-
-cand_loop(single, none).
-cand_loop(passes(P), passes(P)).
-
-plan_scan([], _, _, _, _, _, _, Acc, Trials, none) :- reverse(Acc, Trials).
-plan_scan([C|Cs], PI, Mode, Ctx0, BKs, N, W, Acc, Trials, Chosen) :-
-    cand_loop(C, Loop),
-    cand_passes(C, P),
-    budget_levels(C, BKs, Ls),
-    findall(_{predicate:PT, bound:K, levels:L},
-            ( nth1(I, BKs, B-K), nth1(I, Ls, L), term_text(B, PT) ), LD),
-    plan_candidate(PI, Mode, Ctx0.put(loop, Loop), N, W, R),
+plan_scan(none, _, _, _, _, _, _, Acc, Trials, none) :- !, reverse(Acc, Trials).
+plan_scan(P, BKs, PI, Mode, Ctx0, N, W, Acc, Trials, Chosen) :-
+    budget_levels(P, BKs, Ls),
+    findall(_{predicate:Pr, bound:K, levels:L},
+            ( nth1(I, BKs, Pr-K), nth1(I, Ls, L) ), LD),
+    plan_candidate(PI, Mode, Ctx0.put(loop, passes(P)), N, W, R),
     (   R = fits(E, Ops)
     ->  T = _{passes:P, levels:LD, result:"fits", ops:Ops},
         reverse([T|Acc], Trials),
-        Chosen = chosen(C, E, Ops)
+        Chosen = chosen(P, E, Ops)
     ;   atom_string(R, RS),
         T = _{passes:P, levels:LD, result:RS, ops:null},
-        plan_scan(Cs, PI, Mode, Ctx0, BKs, N, W, [T|Acc], Trials, Chosen)
+        next_passes(P, BKs, P1),
+        plan_scan(P1, BKs, PI, Mode, Ctx0, N, W, [T|Acc], Trials, Chosen)
     ).
 
 % max_passes_needed(+Export, -M): a conservative bound on the passes any
@@ -1184,7 +1211,6 @@ max_passes_needed(Export, M) :-
     ;   M = 1
     ).
 
-% ---------------------------------------------------------------------------
 % Which recursions can be resumed (note §8.2)
 %
 % site_plan(+PI, +Ctx, +K, +OutPos, +Args, +Env0, -Verdict): ok, or
