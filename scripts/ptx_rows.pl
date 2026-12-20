@@ -20,7 +20,7 @@
 % lower writes the export dict, or {"refused": "<reason>"} when the
 % classifier, a load check or the lowering refuses. oracle writes
 % {"results": [{"status": "ok", "outputs": [...], "bad": 0}, ...]} with
-% status ok, fail or check_failed (a bad row is status ok with bad > 0,
+% status ok, fail, check_failed or incomplete (a bad row is status ok with bad > 0,
 % the op's contract).
 
 :- use_module(library(http/json)).
@@ -67,6 +67,7 @@ result_json(ok(Outs), _{status:ok, outputs:Outs, bad:0}).
 result_json(fail, _{status:fail, outputs:[], bad:0}).
 result_json(bad(P), _{status:ok, outputs:[], bad:P}).
 result_json(check_failed, _{status:check_failed, outputs:[], bad:0}).
+result_json(incomplete, _{status:incomplete, outputs:[], bad:0}).
 
 refusal_text(E, T) :- format(string(T), "~q", [E]).
 

@@ -338,7 +338,11 @@ def build_kernel_source(
 class _CudaRowKernel:
     """The row kernel loaded in PyTorch's primary context on one device."""
 
-    def __init__(self, ptx: str, device: "torch.device", kernel_name: str = KERNEL_NAME) -> None:
+    def __init__(self, ptx: str, device: "torch.device", kernel_name: str = KERNEL_NAME,
+                 jit_opt_level: Optional[int] = None) -> None:
+        """``jit_opt_level`` (0-4) sets the driver JIT's optimization level;
+        None keeps the driver's default (4). Large straight-line kernels,
+        such as unrolled recursions, take minutes to JIT at the default."""
         from cuda.bindings import driver as cu
 
         self.cu = cu
@@ -349,7 +353,13 @@ class _CudaRowKernel:
             dev = self._check(cu.cuDeviceGet(device.index if device.index is not None else torch.cuda.current_device()))
             self.ctx = self._check(cu.cuDevicePrimaryCtxRetain(dev))
             self._check(cu.cuCtxSetCurrent(self.ctx))
-            self.module = self._check(cu.cuModuleLoadData(ptx.encode("utf-8") + b"\0"))
+            image = ptx.encode("utf-8") + b"\0"
+            if jit_opt_level is None:
+                self.module = self._check(cu.cuModuleLoadData(image))
+            else:
+                opts = [cu.CUjit_option.CU_JIT_OPTIMIZATION_LEVEL]
+                self.module = self._check(cu.cuModuleLoadDataEx(image, len(opts), opts,
+                                                                [int(jit_opt_level)]))
             self.fn = self._check(cu.cuModuleGetFunction(self.module, kernel_name.encode()))
 
     def _check(self, result):

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""GPU checks for row kernels compiled from clauses (slice 2, GTX 1660 SUPER).
+"""GPU checks for row kernels compiled from clauses (slices 2 and 3, GTX 1660 SUPER).
 
 Run on a CUDA machine from the repo root (see README.md):
 
@@ -29,7 +29,16 @@ Checks, each printed as PASS / FAIL:
    fail, of a bad and of an arithmetic error; a missing key; masked
    branches; if-then-else statuses; exclusive clauses; products; 2-D keys)
    matches SWI on the GPU;
-   In 1, 4 and 6, the GPU and the CPU simulator also agree row for row.
+   In 1, 4 and 6, the GPU and the CPU simulator also agree row for row;
+7. slice 3: walk_distance/3 (examples/ptx_rows/tree_walk.pl, the parent
+   walk written as clauses, both recursions unrolled to max_depth 64) on
+   the 7-node tree, the depth-64 leaves and a 255-node tree matches SWI,
+   the addendum's tree_distance_row/3 and the simulator; with the bound at
+   63 the depth-64 rows are incomplete. The kernel (about 5,800 ops) is
+   loaded at JIT level 1; the load time is printed;
+8. slice 3, [dot] on #4528: negation and if-then-else over an incomplete
+   recursion pass the status through, and an untaken branch is masked;
+9. no host synchronisation inside a warmed walk_distance/3 call.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -200,6 +209,76 @@ def main() -> int:
             got = gpu_results(op, rows, dev)
             compare(pred, got, want)
             compare(f"{pred} GPU vs simulator", got, op.rp.run_cpu(rows))
+
+    @check("slice 3: walk_distance/3 matches SWI, the definition and the simulator")
+    def _7():
+        import time
+
+        cases = [(T.DECL_TREE, [[a, b] for a in range(-1, 10) for b in range(-1, 10)], 64)]
+        parents, left, right = T.two_leaves(64)
+        leaf_rows = [[left, right], [right, left], [left, left], [1, right], [left, 2],
+                     [left, len(parents) + 1]] * 20
+        cases += [(parents, leaf_rows, 64), (parents, leaf_rows, 63)]
+        parents = T.random_tree(255, 7)
+        rng = random.Random(11)
+        cases.append((parents, [[rng.randint(-2, 258), rng.randint(-2, 258)]
+                                for _ in range(2000)], 64))
+        incomplete = 0
+        for parents, rows, k in cases:
+            facts = T.tree_facts(parents)
+            text = T.walk_text(k)
+            export = R.lower([], "walk_distance/3", facts, program_text=text)
+            want = R.oracle([], "walk_distance/3", facts, rows, program_text=text)
+            op = R.RowPredicateOp(export)
+            t0 = time.time()
+            got = gpu_results(op, rows, dev)
+            print(f"  walk_distance/3, {len(parents)} nodes, max_depth {k}: "
+                  f"{len(export['case']['ops'])} ops, JIT level {op.jit_opt_level}, "
+                  f"first call {time.time() - t0:.1f} s")
+            compare(f"walk_distance/3 {len(parents)} nodes", got, want)
+            compare("walk_distance/3 GPU vs simulator", got[:200], op.rp.run_cpu(rows[:200]))
+            valid, defn = T.definition_rows(facts, rows)
+            assert valid
+            depth = T.depths(parents)
+            n = len(parents)
+            for r, g, w in zip(rows, got, defn):
+                deep = all(1 <= x <= n for x in r) and any(depth[x - 1] > k for x in r)
+                if deep:
+                    assert g["status"] == "incomplete", (r, g)
+                    incomplete += 1
+                else:
+                    assert T.as_definition(g) == w, (r, g, w)
+            state.setdefault("walk_op", op)
+        assert incomplete > 0
+
+    @check("slice 3: incomplete through negation and if-then-else ([dot] on #4528)")
+    def _8():
+        rows = [[x] for x in range(0, 11)] * 10
+        seen = set()
+        for pred in ("no_root_path/2", "root_path/2", "guarded/2", "reached/1"):
+            export = R.lower([], pred, T.INCOMPLETE_FACTS, program_text=T.INCOMPLETE)
+            want = R.oracle([], pred, T.INCOMPLETE_FACTS, rows, program_text=T.INCOMPLETE)
+            op = R.RowPredicateOp(export)
+            got = gpu_results(op, rows, dev)
+            compare(pred, got, want)
+            compare(f"{pred} GPU vs simulator", got, op.rp.run_cpu(rows))
+            seen |= {g["status"] for g in got}
+        assert {"ok", "fail", "incomplete"} <= seen, seen
+
+    @check("slice 3: no host synchronisation inside a warmed walk_distance/3 call")
+    def _9():
+        op = state["walk_op"]
+        x = torch.tensor([[a, b] for a in range(-1, 10) for b in range(-1, 10)],
+                         dtype=torch.int64, device=dev)
+        op(x)
+        torch.cuda.synchronize()
+        torch.cuda.set_sync_debug_mode("error")
+        try:
+            outs, bad, status = op(x)
+        finally:
+            torch.cuda.set_sync_debug_mode("default")
+        assert outs.is_cuda and bad.is_cuda and status.is_cuda
+        assert int((status == ROW_OK).sum()) > 0
 
     passed = 0
     for name, fn in checks:
