@@ -2037,6 +2037,18 @@ impl CellMachine {
         }
     }
 
+    /// An integer's exact value (`None` for a float or a bool).
+    #[inline]
+    fn num_i64(&self, d: Cell) -> Option<i64> {
+        match d.tag() {
+            Tag::Int => Some(d.int_val()),
+            _ => match self.box_val(d) {
+                Boxed::BigInt(n) => Some(n),
+                _ => None,
+            },
+        }
+    }
+
     #[inline]
     fn num_f64(&self, d: Cell) -> (f64, bool) {
         match d.tag() {
@@ -2072,6 +2084,18 @@ impl CellMachine {
     }
 
     pub fn compare_std(&self, a: Cell, b: Cell) -> Ordering {
+        self.compare_order::<false>(a, b)
+    }
+
+    /// `compare_std` with exact integer order (SWI-Prolog's standard order of
+    /// integers: 2^53 and 2^53 + 1 differ), for the cell-only builtins that
+    /// follow SWI-Prolog (setof/3, bagof/3). `compare_std` keeps today's
+    /// `f64` comparison, which sort/2, msort/2 and the rest reproduce.
+    pub fn compare_exact(&self, a: Cell, b: Cell) -> Ordering {
+        self.compare_order::<true>(a, b)
+    }
+
+    fn compare_order<const EXACT: bool>(&self, a: Cell, b: Cell) -> Ordering {
         // R4: pending pairs on an inline stack first (a sort compares
         // shallow terms; no allocation per comparison).
         let mut stack = PairStack::new();
@@ -2098,10 +2122,10 @@ impl CellMachine {
                             y = self.read(q + 1);
                             continue;
                         }
-                        self.compare_step(dx, dy, &mut stack)
+                        self.compare_step::<EXACT>(dx, dy, &mut stack)
                     }
                     (Tag::Atom, Tag::Atom) => atom_text(dx.atom_id()).cmp(atom_text(dy.atom_id())),
-                    _ => self.compare_step(dx, dy, &mut stack),
+                    _ => self.compare_step::<EXACT>(dx, dy, &mut stack),
                 }
             };
             if o != Ordering::Equal {
@@ -2119,7 +2143,7 @@ impl CellMachine {
 
     /// Compare one pair; push pending sub-pairs (in reverse) when the outcome
     /// depends on them.
-    fn compare_step(&self, a: Cell, b: Cell, stack: &mut PairStack) -> Ordering {
+    fn compare_step<const EXACT: bool>(&self, a: Cell, b: Cell, stack: &mut PairStack) -> Ordering {
         let da = self.deref(a);
         let db = self.deref(b);
         if da == db {
@@ -2132,6 +2156,9 @@ impl CellMachine {
         match (da.tag(), db.tag()) {
             (Tag::Atom, Tag::Atom) => return atom_text(da.atom_id()).cmp(atom_text(db.atom_id())),
             (Tag::Int, Tag::Int) => {
+                if EXACT {
+                    return da.int_val().cmp(&db.int_val());
+                }
                 // As f64 (2^53 and 2^53 + 1 compare Equal, as today).
                 return (da.int_val() as f64).partial_cmp(&(db.int_val() as f64)).unwrap_or(Ordering::Equal);
             }
@@ -2159,6 +2186,11 @@ impl CellMachine {
                 na.as_str().cmp(nb.as_str())
             }
             1 => {
+                if EXACT {
+                    if let (Some(x), Some(y)) = (self.num_i64(da), self.num_i64(db)) {
+                        return x.cmp(&y);
+                    }
+                }
                 let (fa, ia) = self.num_f64(da);
                 let (fb, ib) = self.num_f64(db);
                 match fa.partial_cmp(&fb).unwrap_or(Ordering::Equal) {

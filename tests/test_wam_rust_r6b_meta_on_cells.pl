@@ -62,6 +62,9 @@ r6_fact(r6r(x, 1, u)).
 r6_fact(r6r(y, 2, u)).
 r6_fact(r6r(x, 3, v)).
 r6_fact(r6s(3)).
+r6_fact(r6w(f(_, a), 1)).
+r6_fact(r6w(f(_, b), 2)).
+r6_fact(r6w(f(_, a), 3)).
 r6_fact((r6dbl(X, Y) :- Y is X * 2)).
 r6_fact((r6pos(X) :- X > 0)).
 
@@ -277,6 +280,24 @@ r6_clause(meta_setof_sort,
                G = setof(p(X, Y), member(p(X, Y), [p(b, 1), p(a, 2), p(b, 1), p(a, 1)]), L), call(G),
                write(L), nl)).
 r6_expect(meta_setof_sort, value_differs('', error(existence_error(procedure, setof/3)))).
+% setof keeps two integers that differ beyond float precision (2^53, 2^53+1):
+% standard order compares integers exactly, so neither is a duplicate
+r6_clause(meta_setof_bigint,
+          (r6_meta_setof_bigint :-
+               G = setof(X, member(X, [9007199254740993, 9007199254740992, 9007199254740993]), L),
+               call(G), write(L), nl)).
+r6_expect(meta_setof_bigint, value_differs('', error(existence_error(procedure, setof/3)))).
+% bagof with a free witness whose keys hold fresh variables, in proof order
+% f(_,a), f(_,b), f(_,a): the two f(_,a) keys are variants, so they are one
+% group (a: [1,3]; b: [2]), as SWI-Prolog's bind_bagof_keys makes them; the
+% groups are sorted here so that only their contents are compared. (bagof is
+% called directly in the findall goal, the builtin route: a meta-called
+% call(G) inside a findall goal is first-solution on both machines today.)
+r6_clause(bagof_var_witness,
+          (r6_bagof_var_witness :-
+               findall([A, L], ( bagof(V, r6w(K, V), L), K = f(_, A) ), R0),
+               msort(R0, R), write(R), nl)).
+r6_expect(bagof_var_witness, value_differs('', error(existence_error(procedure, bagof/3)))).
 r6_clause(bagof_empty,
           (r6_bagof_empty :-
                G = bagof(X, member(X, []), L),

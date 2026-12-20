@@ -51,7 +51,36 @@ answers fails instead of raising existence_error. With
 `UW_WAM_CELLS_BRIDGE_ALL=1` (native off) the cell machine keeps the
 `Value` behaviour.
 
-## 2. Limits
+## 2. Review fixes (both reproduced against SWI-Prolog first)
+
+* **Exact integer order.** setof/3 deduplicates on the standard order, and
+  the cell machine's comparator (`compare_std`) compares integers as `f64`
+  (today's comparator, which sort/2, msort/2 and the rest keep for byte
+  identity): a meta-called `setof(X, member(X, [2^53+1, 2^53, 2^53+1]), L)`
+  gave `[9007199254740993]` where SWI gives both. setof/3 and bagof/3 now
+  sort and deduplicate with `CellMachine::compare_exact`, the same
+  comparator with exact integer order (`compare_order::<true>`; a const
+  generic, so `compare_std` is unchanged). Harness: `meta_setof_bigint`.
+* **Variant witness keys bound before the sort.** With keys holding
+  variables, in proof order `f(_,a)`, `f(_,b)`, `f(_,a)` with answers 1, 2,
+  3, the cells sorted fresh copies and then merged adjacent variants: the
+  variables' order decided the answer order, and the `a` group came out as
+  `[3,1]` (SWI: `[1,3]`), and in general a group could split. meta_bagof now
+  does SWI's `bind_bagof_keys` first: each witness key that is a variant of
+  an earlier one is unified with it (the answers are fresh copies, so only
+  their own variables are bound), so a group's keys are identical, sort
+  together and keep proof order (a stable sort). Harness:
+  `bagof_var_witness`.
+
+A finding on the way, **not changed here, on both machines**: a
+`call(G)` with `G` bound at run time, inside a findall goal, gives only its
+first solution (`G = member(X, [1,2,3]), findall(X, call(G), L)` gives
+`[1]`; SWI `[1,2,3]`; the same over a fact predicate). The cell machine
+reproduces the `Value` machine's `call_goal_key` there. It is a parity bug
+of both machines, for its own fix; `bagof_var_witness` calls bagof directly
+in the findall goal so that it tests the grouping.
+
+## 3. Limits
 
 * A clause-body `bagof`/`setof` with a free witness is inlined by the
   shared compiler and refused at generation
@@ -62,13 +91,14 @@ answers fails instead of raising existence_error. With
 * The order of groups whose witnesses contain variables follows the
   standard order of the first copy and was not compared with SWI.
 
-## 3. Checks
+## 4. Checks
 
 `tests/test_wam_rust_r6b_meta_on_cells.pl`, `value_differs` programs
 (cells pinned to SWI-Prolog's answer, the `Value` machine's
-existence_error pinned), both emit modes, 16 programs: `findall/4` (body
+existence_error pinned), both emit modes, 18 programs: `findall/4` (body
 and meta-called); `bagof/3` and `setof/3` grouped by one and two
-witnesses, with `^`, empty, sorted and deduplicated, variant witnesses, in
+witnesses, with `^`, empty, sorted and deduplicated, variant witnesses
+(also with variables in the keys), integers beyond float precision, in
 a disjunction backtracked into for every group, after a cut, over a
 dynamic predicate, throwing; meta-called `forall/2` true, false, stopping
 at the first counterexample, throwing. The harness's no-bridge check

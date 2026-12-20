@@ -4565,8 +4565,8 @@ impl CellWam {
             let mut items = self.answer_copies(&acc);
             if set {
                 let m = &self.m;
-                items.sort_by(|a, b| m.compare_std(*a, *b));
-                items.dedup_by(|a, b| m.compare_std(*a, *b) == Ordering::Equal);
+                items.sort_by(|a, b| m.compare_exact(*a, *b));
+                items.dedup_by(|a, b| m.compare_exact(*a, *b) == Ordering::Equal);
             }
             let list = self.m.mk_list(&items, nil());
             let ok = self.m.unify(result, list);
@@ -4585,17 +4585,34 @@ impl CellWam {
             return Some(false);
         }
         let mut pairs = self.answer_copies(&acc);
+        // SWI-Prolog's bind_bagof_keys: variant witnesses are unified (the
+        // answers are fresh copies, so this binds only their own variables)
+        // before the sort, so that the keys of one group are identical and
+        // end up adjacent whatever the standard order of their variables;
+        // grouping after the sort alone would split a group whose keys hold
+        // variables (f(_,a), f(_,b), f(_,a)).
+        let key_of = |m: &CellMachine, c: Cell| -> Cell {
+            let d = m.deref(c);
+            m.str_ref(d).map_or(d, |s| m.arg(s, 0))
+        };
+        let mut reps: Vec<Cell> = Vec::new();
+        for &c in &pairs {
+            let k = key_of(&self.m, c);
+            match reps.iter().copied().find(|&r| self.variant(r, k)) {
+                Some(r) => {
+                    let ok = self.m.unify(r, k);
+                    debug_assert!(ok, "variant keys unify");
+                }
+                None => reps.push(k),
+            }
+        }
         {
             let m = &self.m;
-            let key = |c: Cell| -> Cell {
-                let d = m.deref(c);
-                m.str_ref(d).map_or(d, |s| m.arg(s, 0))
-            };
             if set {
-                pairs.sort_by(|a, b| m.compare_std(*a, *b));
-                pairs.dedup_by(|a, b| m.compare_std(*a, *b) == Ordering::Equal);
+                pairs.sort_by(|a, b| m.compare_exact(*a, *b));
+                pairs.dedup_by(|a, b| m.compare_exact(*a, *b) == Ordering::Equal);
             } else {
-                pairs.sort_by(|a, b| m.compare_std(key(*a), key(*b)));
+                pairs.sort_by(|a, b| m.compare_exact(key_of(m, *a), key_of(m, *b)));
             }
         }
         let mut groups: Vec<Vec<(Cell, Cell)>> = Vec::new();
@@ -4626,8 +4643,8 @@ impl CellWam {
                 let mut items: Vec<Cell> = groups[idx].iter().map(|&(_, t)| t).collect();
                 if set {
                     let m = &self.m;
-                    items.sort_by(|a, b| m.compare_std(*a, *b));
-                    items.dedup_by(|a, b| m.compare_std(*a, *b) == Ordering::Equal);
+                    items.sort_by(|a, b| m.compare_exact(*a, *b));
+                    items.dedup_by(|a, b| m.compare_exact(*a, *b) == Ordering::Equal);
                 }
                 let list = self.m.mk_list(&items, nil());
                 ok = self.m.unify(result, list);
