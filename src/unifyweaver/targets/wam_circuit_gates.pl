@@ -49,10 +49,11 @@
 %     true -> show, false -> prune, unknown -> keep, both -> keep
 %   (bases soft, soft, unknown, soft_conflict)
 %
-% Over a table of N candidates, cir_lower_keep_mask/4 computes the keep and
-% show bits per candidate, gates each candidate's score with
-% reglu(Out, Keep, Score) (the gated activation), and sums the kept and
-% shown counts with balanced add trees.
+% Over a table of N candidates, cir_lower_keep_mask/4 writes each
+% candidate's keep bit (kp_i), gates its score with reglu(gs_i, Keep, Score)
+% (the gated activation), and sums the kept, shown and conflict counts with
+% balanced add trees. Rank on the keep bit first: a pruned candidate's
+% gated score is 0, which would otherwise beat a kept negative score.
 
 :- module(wam_circuit_gates, [
     cir_lower_gate_and/7,       % +F1, +A1, +F2, +A2, +F, +A, -Ops
@@ -64,7 +65,7 @@
     cir_run_connective/4,       % +and|or|not, +Truth1, +Truth2, -Truth
     cir_keep_mask_decls/2,      % +N, -Decls
     cir_lower_keep_mask/4,      % +N, +KeptOut, +ShownOut, -Ops
-    cir_run_keep_mask/3,        % +Rows, -Counts, -GatedScores
+    cir_run_keep_mask/4,        % +Rows, -Counts, -KeepBits, -GatedScores
     gate_ref/3,                 % +HardTruth, +SoftTruth, -gate(Action, Basis)
     connective_ref/4            % +and|or|not, +Truth1, +Truth2, -Truth
 ]).
@@ -95,17 +96,22 @@ check_wires(Ws) :-
 % Connectives on the two channels
 % ---------------------------------------------------------------------------
 
+% Both results are computed into scratch wires before either output is
+% written, so an output may alias any input (for example F = A2) without
+% the second op reading the first op's new bit.
 cir_lower_gate_and(F1, A1, F2, A2, F, A, Ops) :-
     check_wires([F1, A1, F2, A2, F, A]),
     distinct_outputs(F, A),
-    Ops = [ boolean(F, and(F1, F2)),
-            boolean(A, or(A1, A2)) ].
+    staged(and(F1, F2), or(A1, A2), F, A, Ops).
 
 cir_lower_gate_or(F1, A1, F2, A2, F, A, Ops) :-
     check_wires([F1, A1, F2, A2, F, A]),
     distinct_outputs(F, A),
-    Ops = [ boolean(F, or(F1, F2)),
-            boolean(A, and(A1, A2)) ].
+    staged(or(F1, F2), and(A1, A2), F, A, Ops).
+
+staged(EF, EA, F, A, [ boolean(TF, EF), boolean(TA, EA),
+                       affine(F, 0, [1 * TF]), affine(A, 0, [1 * TA]) ]) :-
+    scratch(TF), scratch(TA).
 
 % not swaps the channels. Copy through scratch wires first, so not works
 % in place (F = A1, A = F1) without the second write reading the first.
@@ -225,10 +231,10 @@ gate_tables([hf, ha, sf, sa, score]).
 
 %% cir_keep_mask_decls(+N, -Decls)
 %  Tables hf, ha, sf, sa (0/1) and score (integers within the exact-mode
-%  contract) of N members; wires for the counts and the per-member gated
-%  scores gs_0 .. gs_(N-1).
+%  contract) of N members; wires for the counts, the per-member keep bits
+%  kp_0 .. kp_(N-1) and gated scores gs_0 .. gs_(N-1).
 cir_keep_mask_decls(N, decls(Tables, Wires)) :-
-    must_be(nonneg, N),
+    check_domain(N),
     Size is max(N, 1),
     findall(state_table(T, size(Size), G),
             ( gate_tables(Ts), member(T, Ts),
@@ -237,13 +243,47 @@ cir_keep_mask_decls(N, decls(Tables, Wires)) :-
     Max is N - 1,
     findall(state_wire(W, grid(-16777216, 16777216)),
             ( between(0, Max, I), gated_score_wire(I, W) ), ScoreWires),
+    findall(state_wire(W, grid(0, 1)),
+            ( between(0, Max, I), keep_bit_wire(I, W) ), KeepWires),
     append([ [ state_wire(fail, grid(0, 1)), state_wire(incomplete, grid(0, 1)),
                state_wire(kept, grid(0, 16777216)), state_wire(shown, grid(0, 16777216)),
                state_wire(hard_conflicts, grid(0, 16777216)),
                state_wire(soft_conflicts, grid(0, 16777216)) ],
-             ScoreWires ], Wires).
+             KeepWires, ScoreWires ], Wires).
 
 gated_score_wire(I, W) :- atom_concat(gs_, I, W).
+keep_bit_wire(I, W) :- atom_concat(kp_, I, W).
+
+% The add trees take at most 2^24 members (the exact-mode integer contract).
+check_domain(N) :-
+    must_be(nonneg, N),
+    (   N =< 16777216
+    ->  true
+    ;   domain_error(keep_mask_domain_at_most_2_pow_24, N)
+    ).
+
+% Names the keep mask reads or writes itself; the caller's count wires may
+% not be any of them, nor each other.
+reserved_mask_name(W) :-
+    memberchk(W, [fail, incomplete, hard_conflicts, soft_conflicts,
+                  hf, ha, sf, sa, score]), !.
+reserved_mask_name(W) :-
+    ( sub_atom(W, 0, 3, After, gs_) ; sub_atom(W, 0, 3, After, kp_) ),
+    After > 0,
+    sub_atom(W, 3, After, 0, Digits),
+    atom_codes(Digits, Cs),
+    forall(member(C, Cs), code_type(C, digit)).
+
+check_count_outputs(KeptOut, ShownOut) :-
+    check_wires([KeptOut, ShownOut]),
+    (   KeptOut == ShownOut
+    ->  domain_error(distinct_kept_and_shown_wires, KeptOut)
+    ;   true
+    ),
+    (   member(W, [KeptOut, ShownOut]), reserved_mask_name(W)
+    ->  domain_error(count_wire_not_reserved_by_keep_mask, W)
+    ;   true
+    ).
 
 %% cir_lower_keep_mask(+N, +KeptOut, +ShownOut, -Ops) is det.
 %  Per member i: read the four verdict bits, run the staged gate, write
@@ -251,8 +291,8 @@ gated_score_wire(I, W) :- atom_concat(gs_, I, W).
 %  candidate's score is 0), and sum the keep and show bits. Conflict counts
 %  go to hard_conflicts and soft_conflicts.
 cir_lower_keep_mask(N, KeptOut, ShownOut, Ops) :-
-    must_be(nonneg, N),
-    check_wires([KeptOut, ShownOut]),
+    check_domain(N),
+    check_count_outputs(KeptOut, ShownOut),
     Max is N - 1,
     findall(K-S-HC-SC-MOps,
             ( between(0, Max, I), member_ops(I, K, S, HC, SC, MOps) ),
@@ -273,17 +313,19 @@ member_ops(I, Keep, Show, HC, SC, Ops) :-
     maplist([_, W]>>scratch(W), [_, _, _, _, _], [HF, HA, SF, SA, Score]),
     maplist([_, W]>>scratch(W), [_, _, _, _, _, _], [F, A, Show, Keep, HC, SC]),
     gated_score_wire(I, GS),
+    keep_bit_wire(I, KP),
     gate_ops(gate_in(HF, HA, SF, SA), gate_out(F, A, Show, Keep, HC, SC), GOps),
     append([ [ index_read(HF, hf, I), index_read(HA, ha, I),
                index_read(SF, sf, I), index_read(SA, sa, I),
                index_read(Score, score, I) ],
              GOps,
-             [ reglu(GS, Keep, Score) ] ], Ops).
+             [ affine(KP, 0, [1 * Keep]),
+               reglu(GS, Keep, Score) ] ], Ops).
 
-%% cir_run_keep_mask(+Rows, -Counts, -GatedScores) is det.
+%% cir_run_keep_mask(+Rows, -Counts, -KeepBits, -GatedScores) is det.
 %  Rows: a list of row(HardTruth, SoftTruth, Score).
 %  Counts = counts(Kept, Shown, HardConflicts, SoftConflicts).
-cir_run_keep_mask(Rows, counts(Kept, Shown, HC, SC), Gated) :-
+cir_run_keep_mask(Rows, counts(Kept, Shown, HC, SC), Keeps, Gated) :-
     length(Rows, N),
     cir_keep_mask_decls(N, Decls),
     cir_init_state(Decls, S0),
@@ -296,6 +338,7 @@ cir_run_keep_mask(Rows, counts(Kept, Shown, HC, SC), Gated) :-
     check_ok(S),
     maplist(get_wire(S), [kept, shown, hard_conflicts, soft_conflicts], [Kept, Shown, HC, SC]),
     Max is N - 1,
+    findall(K, ( between(0, Max, I), keep_bit_wire(I, W), get_wire(S, W, K) ), Keeps),
     findall(G, ( between(0, Max, I), gated_score_wire(I, W), get_wire(S, W, G) ), Gated).
 
 % An empty domain still declares one-member tables (size 0 is not a

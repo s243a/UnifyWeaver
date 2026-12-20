@@ -377,6 +377,10 @@ jobs:
           swipl -q -g main_counting -t halt tests/wam_circuit_quantifier_parity_dump.pl \
             > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/count.jsonl"
           python3 -m unittest tests.test_wam_circuit_counting_parity -v
+          # A7 gates: connectives, staged gate and keep mask, same harness.
+          swipl -q -g main -t halt tests/wam_circuit_gates_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/gates.jsonl"
+          python3 -m unittest tests.test_wam_circuit_gates_parity -v
 
   wam_circuit_torch_parity:
     # Separate job so the PyTorch suite runs beside the JAX suites instead

@@ -86,7 +86,26 @@ test(reserved_prefix, [throws(error(domain_error(_, cirg_x), _))]) :-
 test(same_output_wires, [throws(error(domain_error(_, f), _))]) :-
     cir_lower_gate_or(f1, a1, f2, a2, f, f, _).
 
+% An output may alias an input: AND of true (f1,a1) and false (f2,a2)
+% written back over the false input's against wire must still be false
+test(and_output_aliases_input) :-
+    alias_run(and, 1-0, 0-1, fo, a2, F-A), assertion(F-A == 0-1),
+    alias_run(or, 1-0, 0-1, f2, ao, F2-A2), assertion(F2-A2 == 1-0).
+
 :- end_tests(gate_connectives).
+
+alias_run(Op, F1-A1, F2-A2, OutF, OutA, F-A) :-
+    findall(state_wire(W, grid(0, 1)),
+            member(W, [fail, incomplete, f1, a1, f2, a2, fo, ao]), Ws),
+    Decls = decls([], Ws),
+    cir_init_state(Decls, S0),
+    foldl([W-V, Si, So]>>cir_set_wire(Si, W, V, So),
+          [f1-F1, a1-A1, f2-F2, a2-A2], S0, S1),
+    (   Op == and -> cir_lower_gate_and(f1, a1, f2, a2, OutF, OutA, Ops)
+    ;   cir_lower_gate_or(f1, a1, f2, a2, OutF, OutA, Ops)
+    ),
+    cir_eval(Decls, Ops, S1, S),
+    cir_get_wire(S, OutF, F), cir_get_wire(S, OutA, A).
 
 % ---------------------------------------------------------------------------
 % The staged gate
@@ -170,14 +189,23 @@ test(stated_example) :-
              row(unknown, both, 4),     % soft conflict: kept
              row(unknown, unknown, 9),  % unknown: kept
              row(false, true, 6) ],     % hard prune beats soft for
-    cir_run_keep_mask(Rows, C, G),
+    cir_run_keep_mask(Rows, C, K, G),
     assertion(C == counts(5, 2, 1, 1)),
+    assertion(K == [1, 0, 1, 1, 1, 1, 0]),
     assertion(G == [5, 0, 3, 2, 4, 9, 0]).
 
+% A pruned zero must not outrank a kept negative score: the keep bit says
+% which zeros are pruned
+test(keep_bit_separates_pruned_zero_from_kept_negative) :-
+    cir_run_keep_mask([row(unknown, false, 8), row(unknown, unknown, -3),
+                       row(unknown, true, 0)], _, K, G),
+    assertion(K == [0, 1, 1]),
+    assertion(G == [0, -3, 0]).
+
 test(empty) :-
-    cir_run_keep_mask([], C, G),
+    cir_run_keep_mask([], C, K, G),
     assertion(C == counts(0, 0, 0, 0)),
-    assertion(G == []).
+    assertion(K == []), assertion(G == []).
 
 % Seeded random tables, several add-tree layers deep, against gate_ref/3
 test(random_tables) :-
@@ -187,7 +215,7 @@ test(random_tables) :-
            ( length(Rows, N),
              maplist([row(H, S, X)]>>( random_member(H, Ts), random_member(S, Ts),
                                        random_between(-50, 50, X) ), Rows),
-             cir_run_keep_mask(Rows, counts(K, Sh, HC, SC), G),
+             cir_run_keep_mask(Rows, counts(K, Sh, HC, SC), KB, G),
              maplist([row(H, S, _), A-B]>>gate_ref(H, S, gate(A, B)), Rows, Refs),
              aggregate_all(count, member(show-_, Refs), WShow),
              aggregate_all(count, ( member(A0-_, Refs), A0 \== prune ), WKept),
@@ -195,7 +223,24 @@ test(random_tables) :-
              aggregate_all(count, member(_-soft_conflict, Refs), WSC),
              maplist([row(_, _, X), A1-_, Y]>>( A1 == prune -> Y = 0 ; Y = X ),
                      Rows, Refs, WG),
+             maplist([A2-_, B2]>>( A2 == prune -> B2 = 0 ; B2 = 1 ), Refs, WKB),
+             assertion(KB == WKB),
              assertion(K-Sh-HC-SC == WKept-WShow-WHC-WSC),
              assertion(G == WG) )).
+
+test(count_wires_distinct, [throws(error(domain_error(distinct_kept_and_shown_wires, n), _))]) :-
+    cir_lower_keep_mask(2, n, n, _).
+
+test(count_wire_not_generated_name, [throws(error(domain_error(_, gs_0), _))]) :-
+    cir_lower_keep_mask(2, gs_0, shown, _).
+
+test(count_wire_not_fixed_name, [throws(error(domain_error(_, hard_conflicts), _))]) :-
+    cir_lower_keep_mask(2, kept, hard_conflicts, _).
+
+test(generated_like_but_free_name_ok) :-
+    cir_lower_keep_mask(1, gs_total, kp_x, _).
+
+test(domain_limit, [throws(error(domain_error(_, 16777217), _))]) :-
+    cir_lower_keep_mask(16777217, kept, shown, _).
 
 :- end_tests(keep_mask).
