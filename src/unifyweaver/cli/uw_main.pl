@@ -119,8 +119,10 @@ uw_apply_template_config(CommonOpts) :-
     ->  true
     ;   assertz(user:uw_cli_project_dir(ProjectDir))
     ),
+    % Prefer file templates from the resolved search dirs, then built-ins.
+    % This is CLI-only; non-CLI callers keep the stock default source_order.
     template_system:set_template_config_default([
-        source_order([generated]),
+        source_order([file, generated]),
         template_dir(Primary),
         template_dirs(Dirs),
         cache_dir(CacheDir),
@@ -148,12 +150,20 @@ uw_resolve_project_dir(Opts, ProjectDir) :-
 
 %% Relative template location under the project dir.
 %% Default when a project is set: "templates". Use "." for the project dir itself.
+%% A relative --project-templates / UW_PROJECT_TEMPLATES without a project root
+%% is an error (never resolves against CWD).
 uw_resolve_project_templates_rel(Opts, none, Rel) :-
     !,
     (   Opts.project_templates \== none
-    ->  Rel = Opts.project_templates
+    ->  format(user_error,
+               'error: --project-templates requires --project-dir or UW_PROJECT_DIR (refuses to resolve against the working directory)~n',
+               []),
+        halt(1)
     ;   getenv('UW_PROJECT_TEMPLATES', EnvRel), EnvRel \== ''
-    ->  Rel = EnvRel
+    ->  format(user_error,
+               'error: UW_PROJECT_TEMPLATES requires --project-dir or UW_PROJECT_DIR (refuses to resolve against the working directory)~n',
+               []),
+        halt(1)
     ;   Rel = 'templates'
     ).
 uw_resolve_project_templates_rel(Opts, _ProjectDir, Rel) :-
@@ -213,12 +223,12 @@ uw_build_template_dirs(Root, ProjectDir, Rel, Order, Dirs) :-
     (   ProjectDir == none
     ->  ProjectTemplates = none
     ;   uw_join_project_templates(ProjectDir, Rel, ProjectTemplates0),
+        % Missing project templates directory = skip (fall back to later dirs,
+        % typically package). An existing but unreadable/broken template file
+        % is still an error at load time (no silent skip to package).
         (   exists_directory(ProjectTemplates0)
         ->  absolute_file_name(ProjectTemplates0, ProjectTemplates, [file_type(directory)])
-        ;   format(user_error,
-                   'error: project templates directory not found: ~w~n',
-                   [ProjectTemplates0]),
-            halt(1)
+        ;   ProjectTemplates = none
         )
     ),
     findall(Dir,
@@ -343,10 +353,15 @@ Template options (CLI only; override env of the same name):
   --project-templates REL        Template location relative to the project dir
                                  (env: UW_PROJECT_TEMPLATES; default: templates).
                                  Use '.' for the project directory itself.
+                                 Error if set without a project dir (never CWD).
+                                 If <project>/<REL> is missing, fall back to the
+                                 next search dir (usually package).
   --template-path-order LIST     Comma-separated search order of: project,package
                                  (env: UW_TEMPLATE_PATH_ORDER).
                                  Default with project: project,package
                                  Default without project: package
+                                 Missing template file → next dir; existing but
+                                 unreadable/broken template → error (no fallback).
 
 Optional packaging smoke helper:
   uw smoke-check-template [template options] TEMPLATE_NAME

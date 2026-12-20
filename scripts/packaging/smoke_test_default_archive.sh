@@ -220,6 +220,131 @@ else
   report FAIL "custom template-path-order"
 fi
 
+echo "== Relative --project-templates without project dir is an error =="
+if (
+  cd "$PROJ"
+  expect_exit 1 "$UW" smoke-check-template --project-templates templates simple_function
+  grep -qi 'requires.*project-dir\|UW_PROJECT_DIR' /tmp/uw-smoke-stderr.txt
+  expect_exit 1 env UW_PROJECT_TEMPLATES=templates "$UW" smoke-check-template simple_function
+  grep -qi 'requires.*project-dir\|UW_PROJECT_DIR' /tmp/uw-smoke-stderr.txt
+); then
+  report PASS "relative project-templates without project root errors"
+else
+  report FAIL "project-templates without project root should error"
+fi
+
+echo "== Three-way via uw compile: CWD vs project vs package (bash/header) =="
+# Distinctive file templates for the bash compose name 'bash/header'.
+# CLI uses source_order([file, generated]) so file wins when present.
+HEADER_CWD="$PROJ/templates/bash/header.tmpl.sh"
+HEADER_PROJ="$PROJECT_A/templates/bash/header.tmpl.sh"
+HEADER_PKG="$DIST/templates/bash/header.tmpl.sh"
+mkdir -p "$(dirname "$HEADER_CWD")" "$(dirname "$HEADER_PROJ")" "$(dirname "$HEADER_PKG")"
+cat > "$HEADER_CWD" <<'EOF'
+#!/bin/bash
+# FROM_CWD
+# {{pred}} - fact lookup
+
+EOF
+cat > "$HEADER_PROJ" <<'EOF'
+#!/bin/bash
+# FROM_PROJECT
+# {{pred}} - fact lookup
+
+EOF
+cat > "$HEADER_PKG" <<'EOF'
+#!/bin/bash
+# FROM_PACKAGE
+# {{pred}} - fact lookup
+
+EOF
+if (
+  cd "$PROJ"
+  # No project dir: package wins (CWD templates ignored even though present).
+  expect_exit 0 "$UW" compile --target bash --output out_pkg_hdr family.pl parent/2
+  grep -q 'FROM_PACKAGE' out_pkg_hdr/parent.sh
+  if grep -q 'FROM_CWD\|FROM_PROJECT' out_pkg_hdr/parent.sh; then
+    exit 1
+  fi
+  # With project dir: project wins over package and CWD.
+  expect_exit 0 "$UW" compile --target bash --output out_proj_hdr \
+    --project-dir "$PROJECT_A" family.pl parent/2
+  grep -q 'FROM_PROJECT' out_proj_hdr/parent.sh
+  if grep -q 'FROM_CWD\|FROM_PACKAGE' out_proj_hdr/parent.sh; then
+    exit 1
+  fi
+); then
+  report PASS "three-way uw compile: package without --project-dir, project with it"
+else
+  report FAIL "three-way uw compile template search"
+fi
+# Remove the package-side override so later install-tree check stays clean.
+rm -f "$HEADER_PKG"
+rmdir "$DIST/templates/bash" 2>/dev/null || true
+
+echo "== Missing project templates dir falls back to package =="
+PROJECT_NO_TMPL="$WORKDIR/project no templates dir"
+mkdir -p "$PROJECT_NO_TMPL"
+# Recreate package header so fallback is observable through compile.
+mkdir -p "$(dirname "$HEADER_PKG")"
+cat > "$HEADER_PKG" <<'EOF'
+#!/bin/bash
+# FROM_PACKAGE
+# {{pred}} - fact lookup
+
+EOF
+if (
+  cd "$PROJ"
+  expect_exit 0 "$UW" compile --target bash --output out_missing_tmpl \
+    --project-dir "$PROJECT_NO_TMPL" family.pl parent/2
+  grep -q 'FROM_PACKAGE' out_missing_tmpl/parent.sh
+); then
+  report PASS "missing <project>/templates falls back to package"
+else
+  report FAIL "missing project templates dir fallback"
+fi
+rm -f "$HEADER_PKG"
+rmdir "$DIST/templates/bash" 2>/dev/null || true
+
+echo "== Broken (unreadable) project template is an error (no package fallback) =="
+mkdir -p "$(dirname "$HEADER_PROJ")" "$(dirname "$HEADER_PKG")"
+cat > "$HEADER_PROJ" <<'EOF'
+#!/bin/bash
+# FROM_PROJECT
+# {{pred}} - fact lookup
+
+EOF
+cat > "$HEADER_PKG" <<'EOF'
+#!/bin/bash
+# FROM_PACKAGE
+# {{pred}} - fact lookup
+
+EOF
+chmod a-r "$HEADER_PROJ"
+if (
+  cd "$PROJ"
+  # Must fail: existing project template is unreadable — do not silently use package.
+  expect_exit 1 "$UW" compile --target bash --output out_broken_tmpl \
+    --project-dir "$PROJECT_A" family.pl parent/2
+  # Ensure we did not produce package-marked output either.
+  if [[ -f out_broken_tmpl/parent.sh ]] && grep -q 'FROM_PACKAGE' out_broken_tmpl/parent.sh; then
+    exit 1
+  fi
+  grep -Eqi 'template_unreadable|Error|error|Permission|cannot' /tmp/uw-smoke-stderr.txt \
+    || grep -Eqi 'template_unreadable|Error|error|Permission|cannot' /tmp/uw-smoke-stdout.txt
+); then
+  report PASS "unreadable project template errors without package fallback"
+else
+  echo "--- broken template stderr ---" >&2
+  cat /tmp/uw-smoke-stderr.txt >&2 || true
+  echo "--- broken template stdout ---" >&2
+  cat /tmp/uw-smoke-stdout.txt >&2 || true
+  report FAIL "broken project template should error"
+fi
+chmod u+r "$HEADER_PROJ" 2>/dev/null || true
+rm -f "$HEADER_PKG"
+rmdir "$DIST/templates/bash" 2>/dev/null || true
+
 echo "== Bash generate with unrelated compilers removed from PATH =="
 if (
   cd "$PROJ"
