@@ -15,6 +15,10 @@ re-check of be646db.
 **Slice 3 (Dec 20):** S4 way 2 exists: bounded linear recursion is
 unrolled from the clauses, and the parent walk is derived (§6 item 3).
 
+**Looped passes (Dec 20, proposed):** §8 runs a bounded recursion as a few
+shorter passes that carry state, instead of one pass unrolled to the
+bound **[John]**.
+
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
 other predicate bodies can lower, to what, and what must fall back.
@@ -213,6 +217,7 @@ Three ways to lower a recursion, in the order the compiler should try them:
    `parent_walk` tier is this shape. **Exists** (slice 3, §6 item 3):
    `ptx_row_lower.pl` unrolls the clauses themselves, levels `0..K`, and a
    recursive call at level `K + 1` that runs makes the row `incomplete`.
+   §8 proposes running it as looped passes of `L` levels each.
 3. **Materialize, then look up.** When the recursion's answer depends on one
    node only (`depth_of/2`), compute it once for every node, by a host walk
    or a level sweep (`sweep_down/4`), and store it as an S1 table. That is
@@ -409,7 +414,7 @@ column), and skip the second table.
    about 5,700 ops; the driver's JIT compiles it at level 1 in seconds (it
    takes minutes at the default), which `RowPredicateOp` does for kernels
    over 2,000 ops. **Open:** a loop lowering, so the kernel's size does
-   not grow with the bound.
+   not grow with the bound; §8 proposes looped passes as the first step.
 4. **S5 per-row aggregates**, then the generic `tree_distance/3` as the
    parity check of §5.
 
@@ -446,3 +451,156 @@ Still open:
   finished.
 - Whether the compiler should notice that the ancestor rows already hold
   `depth` (§5) and skip the second table.
+
+## 8. Looped passes for bounded recursion (proposed)
+
+**[John]** (Dec 20): slice 3 runs a recursion as one forward pass, unrolled
+to all `K + 1` levels (about 5,700 ops for the depth-64 walk, which needs
+JIT level 1). Instead, loop the forward pass: a fixed number of passes,
+starting with two; check for unfinished work; and where a row is
+unfinished, loop again up to a maximum number of passes (say 3).
+
+### 8.1 What a pass is
+
+A pass is one launch of a row kernel compiled with `L` levels per
+recursion instead of `K + 1`. The kernel takes a **state** per row as
+extra inputs and writes the next state as extra outputs; the op launches
+it `P` times on the same stream, feeding each pass's state to the next.
+The declared bound `K` keeps its meaning (§6 item 3): a recursive call at
+level `K + 1` that runs makes the row `incomplete`, whatever the passes.
+
+- **Option:** `ptx_row_lower(PI, Program, Facts, [loop(passes(P))], E)`,
+  and in a method list `lowered(rows, [passes(2), max_passes(3)])`.
+  Without it, slice 3's full unrolling is unchanged.
+- **Levels per pass:** `L = ceil((K + 1) / P)` by default, so one
+  recursion always finishes inside the fixed passes. For `K = 64` and
+  `P = 2` that is 33, not 32: the depth-64 walk calls levels `0..64`.
+  `levels_per_pass(L)` overrides it.
+
+### 8.2 Which recursions can be resumed
+
+A pass that stops a recursion part-way must be able to hand on just a
+few numbers. That holds when the recursive clause is a loop with an
+accumulator in disguise. The classifier checks, for each bounded
+recursion `p`:
+
+1. **Linear and not nested:** one recursive call per clause (slice 3's
+   check), and no other bounded recursion inside `p`'s clauses.
+2. **Only additive work after the call.** Every goal after the
+   recursive call is `Out is Out0 + E` (or `Out = Out0`), where `Out0` is
+   an output of the call and `E` uses only variables bound before the
+   call. Both current recursions have this form: `D is D0 + 1` in
+   `depth_of/2` and `D is D0 + SA + SB` in `walk/5`.
+3. **`E` and the base outputs are provably non-negative:** constants, or
+   variables bound only to non-negative constants (`SA`, `SB` are 0 or 1).
+   Then the largest partial sum the loop builds is the final total, the
+   same as the largest intermediate SWI computes in the nested order, so
+   the ±2^24 exact-mode check fires on exactly the same rows. With mixed
+   signs the two orders' intermediates differ, so those are refused for
+   now.
+4. **A failed call fails the caller.** The recursive call is not in the
+   condition of an if-then-else, not under `\+`, and comes after every
+   guard the exclusivity proof used (S3), so if it fails, no other
+   clause or branch can answer. Then failure deep in the loop is the
+   call's failure, as in Prolog.
+
+Anything else (a test on `Out0` after the call, a product, nested
+recursion, a call in a condition) is refused with the reason, and the
+predicate keeps slice 3's full unrolling or moves to the next tier.
+
+### 8.3 The state
+
+Each call site of a bounded recursion in the compiled body (the walk
+has three: `depth_of(A, _)`, `depth_of(B, _)`, `walk(...)`) carries:
+
+| Field | Meaning |
+|---|---|
+| `phase` | 0 not started, 1 suspended, 2 done |
+| `level` | levels used so far (`0, L, 2L, ...`) |
+| `args` | the inputs of the suspended recursive call |
+| `acc` | the sum of `E` so far, one per additive output |
+| `out` | the site's outputs, once done |
+
+For the walk that is 18 floats per row. The kernel writes the state
+outputs whatever the row's status (`emit_row_ptx` already does), and the
+op zeroes only the head outputs of a row that is not `ok`.
+
+### 8.4 How a pass is compiled
+
+The pass kernel reuses slice 3's unrolling, with one change at the edge:
+
+- A site's call starts from `args` when `phase = 1`, from the caller's
+  values when `phase = 0`, and does not run when `phase = 2` (its
+  outputs are read from `out`). It runs when every goal before it has
+  succeeded, so a site waiting on another site's result (the walk waits
+  for both depths) starts in the pass where those finish, possibly the
+  same pass.
+- The site is unrolled `L` levels. A recursive call at unrolled level `L`
+  **suspends** instead of making the row `incomplete`: it writes its
+  arguments to `args`, sets `phase = 1`, and *succeeds with outputs 0*.
+  The additive goals after it then compute this pass's share of the sum,
+  so `acc` gains exactly the `E`s of this pass's levels (8.2's rule 2 is
+  what makes this right).
+- A call at global level `level + d > K` makes the row `incomplete`, as
+  today. This is a compare per level, since `level` is a run-time value.
+- A done site's output is `acc + ` this pass's result. Goals after a
+  suspended site do not run (their run wire is masked), so they can't
+  raise a check on partial values.
+- The row's status for the pass: `incomplete` if a site is suspended or
+  passed the bound. A second output, `resumable`, is 1 when every
+  unfinished site is suspended and none passed the bound. No new status
+  code (§4); `resumable` tells the two kinds of `incomplete` apart.
+
+### 8.5 The op and the checked wrapper
+
+- **No-sync op** (`RowPredicateOp(export, passes=P)`): runs `P` passes
+  on the current stream, always, with no read-back. A row that finished
+  early passes through the later passes unchanged. The first terminal
+  status a row reaches (`fail`, `bad`, `check_failed`, or `incomplete`
+  past the bound) is kept by a device-side `where`, so a later pass can't
+  overwrite it. It returns `(outputs, bad, status)` as now, plus
+  `resumable` and the state for a caller that wants to go on.
+- **Checked wrapper** (§4, allowed to sync): after the `P` passes, reads
+  `resumable`, gathers only those rows and their state, runs one more
+  pass on them, scatters the results back, and repeats up to
+  `max_passes` (default 3) in total. It never reruns a terminal row.
+  Rows still unfinished after `max_passes` stay `incomplete`; §4's
+  `host(swi)` step, where the method list has it, is unchanged.
+
+**How many passes the walk needs.** The walk's three sites run in
+sequence, and the walk can only start once both depths are known. With
+`L = 33`: a pair of nodes at depth 32 or less finishes in one pass; a
+node deeper than 32 needs a second pass for its depth, and then the walk
+may need part of a third. So two fixed passes finish most rows, and the
+deepest pairs need the checked wrapper's third pass. The single-pass
+kernel finishes all of them, at about twice the size per launch.
+
+### 8.6 Tests
+
+- **Simulator parity:** with passes enough (the checked wrapper, max
+  passes high), every row equals SWI and slice 3's single-pass kernel.
+- **Fixed passes:** with `P = 2`, each row equals SWI or is `incomplete`
+  with `resumable = 1`, and exactly the rows a depth model predicts are
+  resumable. Rows deeper than `K` are `incomplete` with `resumable = 0`,
+  as in SWI, for every `P`.
+- **Checked wrapper:** reruns only resumable rows (counted), never a
+  terminal one, and leaves rows unfinished after `max_passes` as
+  `incomplete`.
+- **Refusals:** each rule of 8.2 broken once.
+- **GPU** (`gpu_check.py`): cold and warm times of the pass kernel at the
+  driver's default JIT level, no sync in a warmed no-sync call, parity
+  with the simulator on a mixed batch.
+
+### 8.7 Questions for dot
+
+1. Is `resumable` as a second output (not a new status code) the right
+   way to tell "out of passes" from "past the bound"?
+2. Rule 8.2.3 (non-negative `E`) is stricter than needed. Is it the
+   right first cut, or should the loop instead carry the nested order's
+   largest intermediate?
+3. One kernel for all sites per pass, or one launch per site per pass?
+   One kernel is fewer launches; separate kernels are smaller, and a
+   site finished early would not be recomputed.
+4. Not in this slice: a real loop inside the kernel (a branch back in
+   the PTX), which would make the kernel's size independent of `K`.
+   It needs a loop op in Circuit IR and `emit_row_ptx`.
