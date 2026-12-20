@@ -565,6 +565,27 @@ and hit@120 with the same item bootstrap:
   was fitted to one target mass; other temperatures were not swept. A
   new default should be confirmed on a fresh split (dot).
 
+#### Confirmation on split seed 3: plan, written before the runs
+
+dot's rule (Dec 20): confirm one trained block with the sharper hop
+teacher on rows no earlier choice has looked at, with every setting
+fixed before any test rank is read. Split seed 3 has not been used by
+any run in this folder. Its test and held-out items are drawn with
+`--disjoint-test-from 1 2`, so none of them was in a held-out or test
+set of split 0, 1 or 2 (2,129 test, 2,128 held-out, 17,026 training
+items). Fixed: e5-base-v2 at f52bf8ec…, 64 heads, k = 12, seeds 1–3,
+100 epochs, student τ 1, the hop teacher at τ 0.380 (`--teacher-tau
+0.38`, the value fitted on split 2, not refitted), AdamW 1e-5 on the top
+query block, checkpoint by held-out hit@10. Three arms on identical
+rows: frozen with hop τ 1, frozen with hop τ 0.380, and one trained
+block with hop τ 0.380.
+
+Decision rule: the one-block result is confirmed if its paired test
+hit@10 over frozen τ 0.380 has a 95% interval above zero
+(`compare_ranks.py --select hit10`); the sharper teacher is confirmed if
+frozen τ 0.380 over frozen τ 1 does too. Paired hit@1, @50 and @120 are
+reported from the same checkpoints.
+
 ## Recall by list size (reliability)
 
 The question here is how long a shortlist must be for the true folder
