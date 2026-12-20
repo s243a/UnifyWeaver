@@ -54,6 +54,17 @@ def main():
     (U.query_kl(s2, ht, 1.0).mean() + U.key_overlap(pt2, qt, k, 0.3).mean()).backward()
     opt.step()
     U.project(pt2)
+    import sweep
+    par = np.array([-1] + [int(rng.integers(0, i)) for i in range(1, 30)])
+    dep = np.zeros(30, int)
+    for i in range(1, 30):
+        dep[i] = dep[par[i]] + 1
+    assert np.array_equal(np.asarray(sweep.hop_table(par, dep)), U.hop_table(par, dep))
+    assert all(np.array_equal(x, y) for x, y in zip(sweep.split_indices(1000, 2), U.split_indices(1000, 2)))
+    x = unit(rng.normal(size=(200, 8)))
+    assert np.array_equal(sweep.spherical_kmeans(x, 5, 1), U.spherical_kmeans(x, 5, 1))
+    assert sweep.RECALL_AT == U.RECALL_AT
+    print("copied helpers identical to sweep.py")
     print("after one Adam step max |diff|",
           max(float(np.abs(np.asarray(pj2[n]) - pt2[n].detach().numpy()).max()) for n in pj))
 

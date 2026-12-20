@@ -42,11 +42,63 @@ import torch
 import torch.nn.functional as F
 
 from build_data import definition, load_nouns, subtree
-from sweep import RECALL_AT, hop_table, spherical_kmeans, split_indices
 
 ATTEND_TEMPERATURE = 0.1
 CLIP_EPS = 1.0e-6
 MODEL_ID = "intfloat/e5-base-v2"
+
+
+# Copied from sweep.py, which imports JAX; this script runs without it.
+# check_unfreeze_parity.py checks that the copies agree with sweep.py.
+RECALL_AT = (1, 5, 10, 25, 50, 100, 120)     # true folder within the top N
+
+
+def hop_table(parent, depth):
+    """Exact tree hops between every pair of folders, int8 [F, F]."""
+    n, h = len(parent), int(depth.max()) + 1
+    anc = np.full((n, h), -1, dtype=np.int32)       # anc[f, d] = ancestor at depth d
+    for f in range(n):                              # folders are in BFS order
+        if parent[f] >= 0:
+            anc[f] = anc[parent[f]]
+        anc[f, depth[f]] = f
+    hops = np.zeros((n, n), dtype=np.int8)
+    for s in range(0, n, 256):
+        a = anc[s:s + 256, None, :]
+        shared = ((a == anc[None, :, :]) & (a >= 0)).sum(-1)     # includes the root
+        lca_depth = shared - 1
+        hops[s:s + 256] = depth[s:s + 256, None] + depth[None, :] - 2 * lca_depth
+    return hops
+
+
+def split_indices(n, split_seed=0):
+    """(train, held-out, test) item indices, 80/10/10.
+
+    split_seed 0 is the split every earlier run used. Any other seed is a
+    fresh split: its held-out and test items are drawn only from the
+    original training items, which no evaluation or choice has looked at.
+    The original held-out and test items go into its training set.
+    """
+    perm = np.random.default_rng(0).permutation(n)
+    n_tr, n_ho = int(0.8 * n), int(0.1 * n)
+    n_te = n - n_tr - n_ho
+    if split_seed == 0:
+        return perm[:n_tr], perm[n_tr:n_tr + n_ho], perm[n_tr + n_ho:]
+    pool = np.random.default_rng(split_seed).permutation(perm[:n_tr])
+    return (np.concatenate([pool[n_te + n_ho:], perm[n_tr:]]),
+            pool[n_te:n_te + n_ho], pool[:n_te])
+
+
+def spherical_kmeans(x, m, seed, iters=25):
+    rng = np.random.default_rng(seed)
+    c = x[rng.choice(len(x), m, replace=False)].copy()
+    for _ in range(iters):
+        assign = np.argmax(x @ c.T, axis=1)
+        sums = np.zeros_like(c)
+        np.add.at(sums, assign, x)
+        empty = np.linalg.norm(sums, axis=1) == 0
+        sums[empty] = x[rng.choice(len(x), int(empty.sum()), replace=False)]
+        c = sums / np.linalg.norm(sums, axis=1, keepdims=True)
+    return c.astype(np.float32)
 
 
 # ---------------------------------------------------------------- student
