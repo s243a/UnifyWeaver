@@ -359,6 +359,11 @@ jobs:
             exit 1
           fi
           python3 -m unittest discover -s tests -p "test_wam_circuit_jax_*.py" -v
+          # A7 quantifier trees: NumPy, JAX eager and whole-circuit JIT parity
+          # against the Prolog evaluator and the reference folds.
+          swipl -q -g main -t halt tests/wam_circuit_quantifier_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/quant.jsonl"
+          python3 -m unittest tests.test_wam_circuit_quantifier_parity -v
 
   wam_circuit_torch_parity:
     # Separate job so the PyTorch suite runs beside the JAX suites instead

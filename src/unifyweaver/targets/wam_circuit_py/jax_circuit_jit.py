@@ -607,7 +607,11 @@ def _build_scan_apply(enc: _EncodedCircuit, n_tables: int, n_slots: int):
 
     def apply(tables_t: Tuple[Any, ...], slots0: Any) -> Tuple[Tuple[Any, ...], Any]:
         # Stack tables into a padded rectangular array for scan updates.
-        max_len = max(int(t.shape[0]) for t in tables_t)
+        # At least 1 column: when every table is empty (an A7 quantifier over
+        # an empty domain), a [n_tables, 0] stack can't be traced through the
+        # index_read branch. Reads past a table's own length are masked by
+        # ``lengths_a`` and the padding is sliced off on the way out.
+        max_len = max([1] + [int(t.shape[0]) for t in tables_t])
         mats = []
         lengths = []
         for t in tables_t:
@@ -855,6 +859,35 @@ class WholeCircuitJit:
         tables_t, slots = _pack_state(state, self.enc)
         out_tables, out_slots = _call_compiled(self.compiled, tables_t, slots)
         return _unpack_state(self.enc, out_tables, out_slots, self.status0)
+
+    def run_state0(self, state0: Mapping[str, Any]) -> dict:
+        """Evaluate the compiled circuit from another ``state0``.
+
+        For one circuit (same decls and ops) run on many inputs, such as the
+        A7 quantifier trees over every assignment of member values: compile
+        once, then call this per input. ``state0`` must have the same table
+        names and lengths and the same wire names as the compiled case; its
+        values are host-validated as exact integers, as in ``run``.
+        """
+        _require_jax()
+        from .jax_backend import JaxBackend
+
+        ref = self.case["state0"]
+        same_tables = set(state0["tables"]) == set(ref["tables"]) and all(
+            len(state0["tables"][n]) == len(ref["tables"][n]) for n in ref["tables"]
+        )
+        if not same_tables or set(state0["wires"]) != set(ref["wires"]):
+            raise ValueError(
+                "run_state0: state0 shape differs from the compiled case "
+                f"({self.case.get('name')})"
+            )
+        case = dict(self.case)
+        case["state0"] = state0
+        _validate_state0_exact(case)
+        state = load_circuit_state(case, backend=JaxBackend())
+        tables_t, slots = _pack_state(state, self.enc)
+        out_tables, out_slots = _call_compiled(self.compiled, tables_t, slots)
+        return _unpack_state(self.enc, out_tables, out_slots, str(state.status))
 
 
 def compile_whole_circuit(case: Mapping[str, Any]) -> WholeCircuitJit:
