@@ -1288,12 +1288,16 @@ class TorchLoopTest(unittest.TestCase):
         export = R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
                          options={"max_ops": size2})
         op = R.RowPredicateOp(export)
-        x = torch.tensor([[left, right], [left, 1]])
+        rows = [[left, right], [left, 1], [2, 1]]
+        x = torch.tensor(rows)
         r = op.checked(x)
-        self.assertEqual(r["outputs"].tolist(), [[128], [64]])
+        self.assertEqual(r["outputs"].tolist(), [[128], [64], [1]])
         self.assertFalse(bool(r["resumable"].any()))
+        # A cap of 2 leaves exactly the rows the pass model says need more.
         short = op.checked(x, max_passes=2)
-        self.assertEqual(short["resumable"].tolist(), [True, False])
+        need = [walk_passes(parents, a, b, 64, 33)[0] for a, b in rows]
+        self.assertEqual(need, [4, 3, 1])
+        self.assertEqual(short["resumable"].tolist(), [n > 2 for n in need])
         with self.assertRaises(ValueError):
             op.checked(x, max_passes=1)
 
