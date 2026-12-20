@@ -57,7 +57,7 @@
 :- use_module(library(random)).
 :- use_module(contract_search, [rt_function/2, run_function/4, eval_contract/5,
                                 antt_term/2, specs_defs/2, rt_imports/2,
-                                specs_imports/2]).
+                                specs_imports/2, specs_signatures/2]).
 
 %% ============================================================
 %% Entry point
@@ -130,7 +130,8 @@ rewrite_claim(_, "outside the checker's fragment; no claim").
 side_conditions(t1, [loop_shape(left_fold), names_distinct(loop), assigns_only(loop, acc), no_exit(loop),
                      one_statement_step(loop), step_reads_allowed(loop),
                      step_arith_only(loop), init_pure(acc)]).
-side_conditions(t3, [requires_is_fits_fold, fits_resolved, fits_def_matches_step,
+side_conditions(t3, [requires_is_fits_fold, fits_resolved, operators_resolved,
+                     def_signature_matches, fits_def_matches_step,
                      step_is_one_checked_op]).
 side_conditions(compare, [ensures_is_result_equation, foldl_resolved]).
 
@@ -264,6 +265,8 @@ t3_facts(Params, Specs, SpecsText, Req, Acc, Init, X, Xs, Step, Facts) :-
     ->  ( Mod == 'Rattle.core.specs.Numbers.Int' -> F2 = [fits_resolved] ; F2 = [known_false(fits_resolved)] )
     ;   F2 = []                                  % no evidence either way
     ),
+    imports_fact(Imports, Specs, F2b),
+    signature_fact(SpecsText, Def, F2c),
     (   step_op(Step, Acc, X, Op) -> F4 = step_is_one_checked_op ; F4 = known_false(step_is_one_checked_op) ),
     (   Def == none -> F3 = []                   % nothing to match against
     ;   memberchk(Def-Eqs, Specs), prefix_fits_def(Def, Eqs, ZOp),
@@ -271,7 +274,42 @@ t3_facts(Params, Specs, SpecsText, Req, Acc, Init, X, Xs, Step, Facts) :-
     ->  F3 = [fits_def_matches_step]
     ;   F3 = [known_false(fits_def_matches_step)]
     ),
-    append([[F1], F2, F3, [F4]], Facts).
+    append([[F1], F2, F2b, F2c, F3, [F4]], Facts).
+
+% The other names the definition and the ℤ fold use, each with the module the
+% generated specs import it from (dot's review of f7d80bc). R1 checks this
+% import set; it is not a general name resolver. A name imported from another
+% module, or defined locally, doesn't apply; a missing import is unknown.
+required_import('RattleIntegers.Integer', 'ℤ').
+required_import('RattleIntegers.Integer', '◌+ℤ◌').
+required_import('std.List', 'List').
+required_import('std.List', '[]').
+required_import('std.List', '◌∷◌').
+
+imports_fact(Imports, Specs, Facts) :-
+    findall(V, ( required_import(M, N), import_value(Imports, Specs, M, N, V) ), Vs),
+    (   memberchk(false, Vs) -> Facts = [known_false(operators_resolved)]
+    ;   memberchk(missing, Vs) -> Facts = []
+    ;   Facts = [operators_resolved]
+    ).
+
+import_value(Imports, Specs, M, N, V) :-
+    (   memberchk(N-_, Specs) -> V = false
+    ;   memberchk('import'(M1, N), Imports) -> ( M1 == M -> V = true ; V = false )
+    ;   V = missing
+    ).
+
+% `[pub] N : ℤ → List ℤ → Type 0` for the requires' definition.
+signature_fact(_, none, []) :- !.
+signature_fact(SpecsText, Def, Facts) :-
+    specs_signatures(SpecsText, Sigs),
+    (   memberchk(sig(Def, Ty), Sigs)
+    ->  (   Ty == [name('ℤ'), rw('→'), name('List'), name('ℤ'), rw('→'), rw('Type'), num(0, true)]
+        ->  Facts = [def_signature_matches]
+        ;   Facts = [known_false(def_signature_matches)]
+        )
+    ;   Facts = []
+    ).
 
 spec_head(spec(N), Specs, N) :- memberchk(N-_, Specs).
 

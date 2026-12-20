@@ -62,7 +62,8 @@
     eval_contract/5,            % +Specs, +Fn, +Args, +Which, -Holds
     antt_term/2,                % +Text, -Term  (the AnTT term reader)
     specs_defs/2,               % +SpecsText, -Defs
-    specs_imports/2             % +SpecsText, -Imports
+    specs_imports/2,            % +SpecsText, -Imports
+    specs_signatures/2          % +SpecsText, -Sigs (sig(Name, TypeTokens))
 ]).
 
 :- use_module(library(lists)).
@@ -507,6 +508,21 @@ specs_imports(Text, Imports) :-
     ->  fragment_error(ambiguous_import(N))
     ;   true
     ).
+
+%% specs_signatures(+Text, -Sigs): each `[pub] Name : Type` declaration as
+%  sig(Name, TypeTokens), the type as the lexer's token kinds.
+specs_signatures(Text, Sigs) :-
+    (   catch(antt_tokens(file, Text, Toks0), _, fail), is_list(Toks0)
+    ->  true
+    ;   fragment_error(specs_lex)
+    ),
+    maplist(tok_kind, Toks0, Toks),
+    split_decls(Toks, Decls),
+    findall(sig(N, Ty),
+            ( member(D0, Decls),
+              ( D0 = [rw(pub)|D] -> true ; D = D0 ),
+              D = [name(N), rw(:)|Ty], \+ memberchk(rw(=), Ty) ),
+            Sigs).
 
 import_decl(Toks, Imports) :-
     (   Toks = [Mod, rw(use)|NameToks],

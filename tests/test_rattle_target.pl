@@ -979,6 +979,23 @@ test_rewrite_mutants :-
     rewrite_expect('Rattle: rewrite T3 does not apply when Fits comes from another module',
         [], ["from Rattle.core.specs.Numbers.Int use Fits"-"from Other.Numbers use Fits"], [],
         rewrite(not_shown(does_not_apply(t3, [fits_resolved])), [t1(_)])),
+    % dot's review of f7d80bc: +ℤ, ∷, [] and the types are checked against
+    % the generated specs' import set and the definition's signature.
+    rewrite_expect('Rattle: rewrite T3 is unknown when the ℤ operator import is missing',
+        [], ["from RattleIntegers.Integer use ℤ, ◌+ℤ◌\n"-""], [],
+        rewrite(not_shown(unknown(t3, [operators_resolved])), [t1(_)])),
+    rewrite_expect('Rattle: rewrite T3 does not apply when +ℤ comes from another module',
+        [], ["from RattleIntegers.Integer use ℤ, ◌+ℤ◌"-"from Other.Integer use ℤ, ◌+ℤ◌"], [],
+        rewrite(not_shown(does_not_apply(t3, [operators_resolved])), [t1(_)])),
+    rewrite_expect('Rattle: rewrite T3 does not apply when ∷ comes from another module',
+        [], ["from std.List use List, [], ◌∷◌"-"from std.List use List, []\nfrom Other.List use ◌∷◌"], [],
+        rewrite(not_shown(does_not_apply(t3, [operators_resolved])), [t1(_)])),
+    rewrite_expect('Rattle: rewrite T3 does not apply when the definition has another signature',
+        [], ["PrefixSumsFit : ℤ → List ℤ → Type 0"-"PrefixSumsFit : ℤ → ℤ → Type 0"], [],
+        rewrite(not_shown(does_not_apply(t3, [def_signature_matches])), [t1(_)])),
+    rewrite_expect('Rattle: rewrite T3 is unknown when the definition has no signature',
+        [], ["pub PrefixSumsFit : ℤ → List ℤ → Type 0\n"-""], [],
+        rewrite(not_shown(unknown(t3, [def_signature_matches])), [t1(_)])),
     maraca_check('Rattle: rewrite claims nothing for a mutant it does not match',
         ( rewrite_mutant(["acc += item"-"acc -= item"], [], [], R),
           rewrite_claim(R, C), C \== "rewrite matched under checker rules; not Rattle-proved" )).

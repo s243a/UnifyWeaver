@@ -142,8 +142,10 @@ Rattle-proved", a fourth claim beside syntax, sampling and proof.
   back to the counter-example search; neither says the contract is wrong.
 - T3 matches the definition, not its name: `N t [] = Fits 64 t` and
   `N t (x ∷ r) = Fits 64 t × N (t +ℤ x) r`, with `Fits` imported from
-  `Rattle.core.specs.Numbers.Int`, the seed and list of the loop, and the step's
-  operation with the accumulator on the left.
+  `Rattle.core.specs.Numbers.Int`, `ℤ` and `◌+ℤ◌` from `RattleIntegers.Integer`,
+  `List`, `[]` and `◌∷◌` from `std.List` (the generated specs' import set, not a
+  general name resolver), the signature `ℤ → List ℤ → Type 0`, the seed and list of
+  the loop, and the step's operation with the accumulator on the left.
 - T1 and T3 are sampled on the same inputs as the search: the checked fold must
   return or panic as the code does, and the ℤ fold must equal it where the requires
   holds. Folding from the right, or T3 without its requires, is caught.
