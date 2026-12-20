@@ -1445,6 +1445,13 @@ expr(E, _, _, _, _, _) :-
 
 aggregate(Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     agg_spec(Spec, Op, E),
+    % SWI seeds max/min's state with the template: a template already
+    % bound on entry is the answer when there is no proof ([dot] on
+    % 83712ff: aggregate_all(min(X), X < 0, R) gives R = X).
+    (   memberchk(Op, [max, min]), env_bound(Env0, E)
+    ->  refuse(aggregate_template_bound(Spec))
+    ;   true
+    ),
     (   memberchk('$site'(_, _, _, _), Stack)
     ->  refuse(aggregate_in_looped_recursion)
     ;   true
@@ -1476,8 +1483,9 @@ agg_spec(min(E), min, E) :- !, agg_template(min(E)).
 
 % SWI's max/min keep the template itself as the state before the first
 % proof, so with no proof aggregate_all(min(W - 1), G, M) gives M = W - 1
-% unevaluated instead of failing. Only a variable template fails as
-% documented: other templates are refused ([dot] on #4543: match SWI).
+% unevaluated instead of failing. Only a variable template, unbound when
+% the aggregate starts (checked in aggregate/13), fails as documented:
+% other templates are refused ([dot] on #4543: match SWI).
 agg_template(S) :-
     arg(1, S, E),
     (   var(E) -> true ; refuse(aggregate_template_not_a_variable(S)) ).

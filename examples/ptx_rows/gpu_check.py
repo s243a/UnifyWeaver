@@ -534,6 +534,12 @@ def main() -> int:
         "big_total/2": [[x] for x in T.AGG_IDS],
         "walk_first/2": [[x] for x in T.AGG_IDS],
         "pairs_first/2": [[x] for x in T.AGG_IDS],
+        # [dot] on 83712ff: constant intermediates past 2^24, unconditional,
+        # and taken and untaken in a branch.
+        "cancel_top/2": [[x] for x in (-3, 0, 1, 7)],
+        "cancel/2": [[x] for x in (-3, 0, 1, 7)],
+        "folded/2": [[x] for x in (-3, 0, 1, 7)],
+        "two/2": [[x] for x in T.AGG_IDS],
     }
 
     @check("slice 4: aggregates match SWI and the simulator (default stream)")

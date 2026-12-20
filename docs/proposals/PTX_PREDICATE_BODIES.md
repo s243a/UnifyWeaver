@@ -702,8 +702,10 @@ where the classifier has bounded `G`'s proofs per row (S5).
   `min(E)` are a select chain and fail when there is no proof, as SWI's
   do. The result unifies, as SWI's does **[dot]**: `R` is a variable or
   an integer, so `aggregate_all(count, true, 1+0)` is refused rather than
-  evaluated. `max`/`min` take a variable template only: with no proof,
-  SWI's `aggregate_all(min(W - 1), G, M)` gives `M = W - 1` unevaluated.
+  evaluated. `max`/`min` take a variable template only, unbound when the
+  aggregate starts: with no proof, SWI's `aggregate_all(min(W - 1), G, M)`
+  gives `M = W - 1` unevaluated, and `aggregate_all(min(X), X < 0, R)`
+  with `X = 7` gives `R = 7` **[dot]**.
 - **Folded constants are checked [dot]:** a node whose inputs are all
   constants (`9000000 + 8000000`, or a running sum of unconditional
   proofs) is folded at compile time, out of the check's sight. Outside

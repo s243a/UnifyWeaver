@@ -914,6 +914,16 @@ class AggregateTest(unittest.TestCase):
         self.assertIn("non_integer_constant(1+0)", str(cm.exception))
         self.assertEqual(swi_direct(text, "", "sum_term(1, O)"), ["0"])
 
+    def test_bound_template_refused(self):
+        # [dot] on 83712ff: SWI seeds min's state with the template, so a
+        # template bound on entry is the answer when nothing is proved.
+        text = (":- mode(seeded(+, -)).\n"
+                "seeded(X, R) :- aggregate_all(min(X), X < 0, R).\n")
+        self.assertEqual(swi_direct(text, "", "seeded(7, O)"), ["7"])
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "seeded/2", AGG_FACTS, program_text=AGG + text)
+        self.assertIn("aggregate_template_bound(min(", str(cm.exception))
+
     def test_oracle_matches_swi_itself(self):
         # The row oracle against SWI's own aggregate_all/3 on the same
         # clauses ([dot] on #4543), on every row the oracle answers.
