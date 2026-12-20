@@ -333,9 +333,8 @@ hit@10 and −33.6 hit@50; Qwen − nomic
 
 **Training the top transformer block of e5-base's query tower adds
 4.5 points of test hit@10 over frozen e5 (0.840 against 0.796), and a
-second block adds 1.2 more (0.852). Hit@50 does not move (0.911–0.917):
-the trained query side reorders folders the frozen student already
-reaches in its top 50; it does not reach new ones.** This follows John's
+second block adds 1.2 more (0.852). At the same epochs, hit@50 shows no
+detectable net change (0.914 / 0.914 / 0.914).** This follows John's
 idea (Dec 19) of unfreezing layers, run as dot's plan: hop teacher and
 KL unchanged so the gain can be traced to the encoder alone.
 
@@ -344,20 +343,28 @@ start from the same e5-base-v2 snapshot
 (f52bf8ec8c7124536f0efb74aca902b2995e5bcd); folder vectors stay frozen,
 and the top N query-side blocks train with AdamW (lr 1e-5, weight decay
 0.01) next to the student's own Adam groups. Lower layers run once and
-are cached in fp16; the cached path reproduces the fixture's query
-vectors at cosine 1.000000. N = 0 is the frozen control in the same
+are cached in fp16 in host RAM. N = 0 is the frozen control in the same
 PyTorch code; [`check_unfreeze_parity.py`](check_unfreeze_parity.py)
 shows its student matches `model.py` to ~1e-15 (logits, KL, penalty,
 gradients, one Adam step), and on the real data it is level with the
 JAX frozen e5 run above (+0.42 hit@10, −0.11 to +0.94). Split seed 2,
 64 heads, k = 12, seeds 1–3, 100 epochs, batch 256, GTX 1660 SUPER.
-Selection rules as in the follow-up above.
 
-| Query blocks trained | Test hit@1 | Test hit@10 | Test hit@50 | Epochs chosen (hit@10) | Held-out KL | Test KL | Time per seed | Peak GPU |
-| --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 0 (frozen) | 0.427 | 0.796 (0.790–0.803) | 0.911 | 86, 71, 78 | 1.180 | 1.185 | 0.8 min | 0.17 GiB |
-| 1 | 0.558 | 0.840 (0.838–0.842) | 0.917 | 34, 39, 48 | 0.912 | 0.936 | 35 min | 1.87 GiB |
-| 2 | 0.599 | 0.852 (0.851–0.853) | 0.916 | 97, 96, 94 | 0.816 | 0.851 | 74 min | 3.26 GiB |
+Every column is at each run's best held-out hit@10 epoch (one
+checkpoint rule throughout):
+
+| Query blocks trained | Test hit@1 | Test hit@10 | Test hit@50 | Test KL | Epochs chosen | Time per seed | Peak allocated |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 (frozen) | 0.427 | 0.796 (0.790–0.803) | 0.914 | 1.204 | 86, 71, 78 | 0.8 min | 0.17 GiB |
+| 1 | 0.558 | 0.840 (0.838–0.842) | 0.914 | 1.020 | 34, 39, 48 | 35 min | 1.87 GiB |
+| 2 | 0.599 | 0.852 (0.851–0.853) | 0.914 | 0.854 | 97, 96, 94 | 74 min | 3.26 GiB |
+
+Peak allocated is `torch.cuda.max_memory_allocated()` per seed, reset
+after the query cache is built; it is not total VRAM use. Under other
+checkpoint rules, reported separately: at the best held-out hit@50
+epoch, test hit@50 is 0.911 / 0.917 / 0.916; at the best held-out KL
+epoch, held-out KL is 1.180 / 0.912 / 0.816 and test KL 1.185 / 0.936 /
+0.851.
 
 Paired with `compare_ranks.py --select hit10` (2,129 test items, seeds
 averaged per item, item bootstrap):
@@ -368,8 +375,20 @@ averaged per item, item bootstrap):
 | 2 blocks − frozen | +5.64 (+4.23 to +7.00) | −0.06 (−1.00 to +0.94) |
 | 2 blocks − 1 block | +1.19 (+0.28 to +2.07) | −0.06 (−0.80 to +0.70) |
 
-- **Every seed agrees** on both gains (per seed +3.9 to +5.2 for one
-  block, +5.1 to +6.3 for two).
+Items entering and leaving each list, per seed (1, 2, 3), same epochs:
+
+| Pair | Top 10: enter / leave | Top 50: enter / leave |
+| --- | --- | --- |
+| 1 block vs frozen | 157, 170, 178 / 75, 79, 67 | 58, 58, 56 / 52, 59, 61 |
+| 2 blocks vs frozen | 198, 208, 212 / 90, 89, 79 | 81, 72, 71 / 78, 74, 76 |
+| 2 blocks vs 1 block | 85, 89, 78 / 59, 61, 56 | 52, 44, 43 / 55, 45, 43 |
+
+- **Every seed agrees** on both hit@10 gains (per seed +3.9 to +5.2 for
+  one block, +5.1 to +6.3 for two).
+- **The top 50 changes membership without a net gain.** About 55–80
+  items enter it and about as many leave, so the trained query side does
+  reach different folders; it just loses as many as it gains at 50.
+  This does not show where the remaining misses come from.
 - **Two blocks may not be finished.** Their best hit@10 epochs were
   94–97 of 100, and held-out KL was still falling; one block peaked at
   epochs 34–48. Longer two-block training is untested.
@@ -378,10 +397,15 @@ averaged per item, item bootstrap):
   rerun of the unchanged script through a launcher that calls
   `torch.cuda.empty_cache()` after each batch; the 166 epochs both runs
   logged have identical held-out metrics. Three blocks were not tried.
-- **Reading (not tested):** since the query side leaves hit@50 flat,
-  the misses outside the top 50 look like a limit of the folder side,
-  as the fat-tail result suggested. Candidates: definitions in the
-  folder text, or training the folder tower.
+- **Fixture checks in these runs:** the run-time check compared the
+  cached query path with the fixture's vectors on the first 256 queries
+  only (cosine 1.000000), and the results copy the fixture's text
+  digest. The trainer now rebuilds every ordered folder and query ID,
+  the tree arrays and the text digest from WordNet and refuses a
+  fixture that differs, and checks the cached path on every query
+  (`--check-only` runs just these checks). The rebuilt digest is
+  cfb2673a…, the one every fixture in this README records. Re-checking
+  the e5 fixture used here needs the PC, where it was built.
 
 #### Absorption and size-prior targets (check, no training)
 
@@ -392,7 +416,9 @@ items. The absorption readout is g(L + G)⁻¹e_s on the folder tree, edge
 conductance form^(−1) (α = 2), uniform leak λ.
 
 - **Hop and plain absorption put the true folder first for every item,**
-  at every leak tried (0.03, 0.1, 0.3, 1, 3).
+  at every leak tried (0.03, 0.1, 0.3, 1, 3). For absorption this follows
+  from the uniform-leak setup itself, so it says the target is usable,
+  not that a student would gain from it.
 - **Absorption is a much sharper target:** at λ = 3 (the re-ranker
   setting) it puts 72% of its mass on the true folder on average,
   against 14% for the hop teacher at τ = 1.
@@ -405,6 +431,11 @@ conductance form^(−1) (α = 2), uniform leak λ.
   degree and 1.5–3× its item count. The true folder never leaves the top 10.
 - **Not yet run:** the student trained on the absorption target (with or
   without a prior). The unfreezing runs above all use the hop teacher.
+  dot's plan for it: frozen PyTorch control, hop against plain
+  absorption at λ = 3, the size prior as a separate arm, and a hop
+  control whose teacher temperature is fitted on training rows to match
+  absorption's mean true-folder mass (student temperature fixed); one
+  block only if frozen absorption wins on held-out hit@10.
 
 ## Recall by list size (reliability)
 

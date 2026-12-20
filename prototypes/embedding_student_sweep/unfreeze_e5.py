@@ -34,6 +34,7 @@ trainer's own frozen control.
 peak GPU memory, for sizing before a real run.
 """
 import argparse
+import hashlib
 import json
 import time
 
@@ -147,11 +148,45 @@ def project(p):
 
 
 # ---------------------------------------------------------------- encoder
-def query_texts(wordnet_noun, root):
+def task_from_wordnet(wordnet_noun, root):
+    """Rebuild the task exactly as build_data_encoders.py does: ordered IDs,
+    tree arrays, the unprefixed texts and their digest."""
     syn = load_nouns(wordnet_noun)
     nodes, kids = subtree(syn, root)
+    folders = [n for n in nodes if n in kids]            # breadth-first order
     leaves = [n for n in nodes if n not in kids]
-    return ["query: " + ", ".join(syn[q][0]) + ": " + definition(syn[q][1]) for q in leaves]
+    row = {f: i for i, f in enumerate(folders)}
+    parent = np.full(len(folders), -1, dtype=np.int32)
+    depth = np.zeros(len(folders), dtype=np.int32)
+    for f in folders[1:]:
+        parent[row[f]] = row[syn[f][2][0]]
+        depth[row[f]] = depth[parent[row[f]]] + 1
+    true_folder = np.array([row[syn[q][2][0]] for q in leaves], dtype=np.int32)
+    folder_text = [", ".join(syn[f][0]) for f in folders]
+    query_text = [", ".join(syn[q][0]) + ": " + definition(syn[q][1]) for q in leaves]
+    digest = hashlib.sha256(json.dumps([folder_text, query_text]).encode()).hexdigest()
+    return dict(folder_id=folders, query_id=leaves, parent=parent, depth=depth,
+                true_folder=true_folder, query_text=query_text, text_sha256=digest)
+
+
+def check_fixture(z, task, root):
+    """Every ordered ID, tree array and the text digest must match the fixture,
+    so cached rows line up with the fixture's vectors and labels."""
+    bad = []
+    if str(z["root"]) != root:
+        bad.append("root")
+    for k in ("folder_id", "query_id"):
+        if [str(x) for x in z[k]] != task[k]:
+            bad.append(k)
+    for k in ("parent", "depth", "true_folder"):
+        if not np.array_equal(np.asarray(z[k]), task[k]):
+            bad.append(k)
+    if str(z["text_sha256"]) != task["text_sha256"]:
+        bad.append("text_sha256")
+    if len(z["q_vec"]) != len(task["query_id"]) or len(z["title_vec"]) != len(task["folder_id"]):
+        bad.append("vector rows")
+    if bad:
+        raise SystemExit("fixture does not match the WordNet task: " + ", ".join(bad))
 
 
 class QueryTower(torch.nn.Module):
@@ -236,7 +271,8 @@ def run_one(a, seed, z, cache, make_tower, split, device):
     # init exactly as sweep.py: keys and values from the frozen training vectors
     cent = spherical_kmeans(z["q_vec"][tr], a.heads, seed)
     p = {"w_embed": torch.tensor(1.0, device=device), "mix": torch.tensor(0.0, device=device),
-         "key": torch.as_tensor(cent, device=device), "val": torch.as_tensor(cent, device=device)}
+         # separate copies: as_tensor on the CPU would make key and val share cent's memory
+         "key": torch.tensor(cent, device=device), "val": torch.tensor(cent, device=device)}
     for v in p.values():
         v.requires_grad_(True)
     groups = [{"params": [p["w_embed"], p["mix"]], "lr": a.lr_scalar},
@@ -359,28 +395,37 @@ def main():
     ap.add_argument("--select-hits", type=int, nargs="*", default=[10, 50])
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--smoke", type=int, default=0, help="stop after this many steps; report memory")
+    ap.add_argument("--check-only", action="store_true",
+                    help="check the fixture (and the cached path over every query), then stop")
     ap.add_argument("--out", required=True)
     ap.add_argument("--save-ranks")
     a = ap.parse_args()
 
     z = dict(np.load(a.data))
-    texts = query_texts(a.wordnet_noun, a.root)
-    if len(texts) != len(z["q_vec"]):
-        raise SystemExit("query texts do not match the fixture")
+    task = task_from_wordnet(a.wordnet_noun, a.root)
+    check_fixture(z, task, a.root)
+    texts = ["query: " + t for t in task["query_text"]]
+    check = dict(fixture="ids, tree arrays and text digest match", queries=len(texts),
+                 text_sha256=task["text_sha256"])
+    print("fixture check:", json.dumps(check), flush=True)
     split = split_indices(len(z["q_vec"]), a.split_seed)
     cache, tower0 = (None, None)
     if a.trainable_blocks:
         t0 = time.time()
         cache, tower0 = build_cache(texts, a.trainable_blocks, a.device, a.revision)
         init_state = {k: v.detach().clone() for k, v in tower0.state_dict().items()}
-        # the cached path must reproduce the fixture's frozen query vectors
+        # the cached path must reproduce the fixture's frozen vector for every query
+        tower0.to(a.device).eval()
+        cos = []
         with torch.no_grad():
-            chk = np.arange(min(256, len(texts)))
-            h, m = pad_batch(cache, chk, a.device)
-            v = tower0.to(a.device).eval()(h, m).cpu().numpy()
-        cos = (v * z["q_vec"][chk]).sum(1)
-        print(f"cache built in {time.time() - t0:.0f}s; cached path vs fixture cosine "
-              f"min {cos.min():.6f}", flush=True)
+            for s in range(0, len(texts), a.eval_batch):
+                chk = np.arange(s, min(s + a.eval_batch, len(texts)))
+                h, m = pad_batch(cache, chk, a.device)
+                cos.append((tower0(h, m).cpu().numpy() * z["q_vec"][chk]).sum(1))
+        cos = np.concatenate(cos)
+        check.update(cache_rows_checked=int(len(cos)), cache_cosine_min=float(cos.min()))
+        print(f"cache built in {time.time() - t0:.0f}s; cached path vs fixture cosine over "
+              f"all {len(cos)} queries: min {cos.min():.6f}", flush=True)
         if cos.min() < 0.999:
             raise SystemExit("cached query path does not reproduce the fixture's vectors")
 
@@ -391,6 +436,9 @@ def main():
         def make_tower():
             return None
 
+    if a.check_only:
+        json.dump(dict(args=vars(a), model=MODEL_ID, check=check), open(a.out, "w"), indent=1)
+        return
     rows, ranks = [], {}
     for seed in a.seeds:
         if a.device.startswith("cuda"):
@@ -402,7 +450,10 @@ def main():
             break
         for sel, v in r.items():
             ranks[f"h{a.heads}_k{a.k}_lam{a.lam}_s{seed}_{sel}"] = v
-    json.dump(dict(args=vars(a), model=MODEL_ID, text_sha256=str(z["text_sha256"]), rows=rows),
+    json.dump(dict(args=vars(a), model=MODEL_ID, text_sha256=task["text_sha256"], check=check,
+                   peak_gib_note="torch.cuda.max_memory_allocated per seed, reset after the "
+                                 "query cache is built (cache in host RAM); not total VRAM",
+                   rows=rows),
               open(a.out, "w"), indent=1)
     if a.save_ranks and ranks:
         np.savez_compressed(a.save_ranks, test_items=split[2], **ranks)
