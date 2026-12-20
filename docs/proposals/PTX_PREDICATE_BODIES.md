@@ -21,8 +21,9 @@ passes that carry state, instead of one pass unrolled to the bound
 
 **Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
 of passes, and weighs a loop inside the kernel **[John]**. The limit
-**exists** on the CPU simulator (§9.6), with dot's review of the design
-folded in; GPU run pending. The in-kernel loop is **proposed**.
+**exists** (§9.6), with dot's review folded in; GPU checks 15 and 16
+pass on the GTX 1660 SUPER (86a6b10). The in-kernel loop is
+**proposed**.
 
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
@@ -790,10 +791,29 @@ So `max_ops(2000)` gives the walk 4 passes of 17 levels, and
   chosen `P`; `max_passes_needed` against the pass model of §8.5 (no
   valid row takes more); the refusals (a limit below 241, an unresumed
   site, `max_ops` with `passes`).
-- **GPU:** the size limit is about compile time, so the check measures
-  cold compiles by size with `CUDA_CACHE_DISABLE=1` (b486966's level 1
-  times were probably cache hits) at both JIT levels, plus warmed time,
-  for the limits 2,000 and 1,000 (checks 15 and 16).
+- **GPU:** the size limit is about compile time, so check 16 measures
+  the cold first-call latency by size with `CUDA_CACHE_DISABLE=1`
+  (b486966's level 1 times were probably cache hits) at both JIT levels,
+  plus warmed time, for the limits 2,000 and 1,000; check 15 is parity
+  and no sync.
+
+**Measured** (86a6b10, GTX 1660 SUPER, nothing else on the GPU; John's PC
+session). Cold first-call latency with the cache off, which includes the
+JIT compile and the first launch, not compile time alone **[dot]**:
+
+| Kernel | Ops | Default JIT | JIT level 1 |
+|---|---|---|---|
+| Single pass | 5,740 | not run | 6.85 s |
+| 2 passes | 3,345 | 19.69 s | 5.32 s |
+| `max_ops(2000)`: 4 passes | 1,793 | 3.51 s | 1.64 s |
+| `max_ops(1000)`: 9 passes | 920 | 0.33 s | 0.44 s |
+
+No warmed speed conclusion yet **[dot]**: the first line timed in checks
+14 and 16 read about 17 ms against 3.6 to 4.4 ms for the others (an order
+effect), and by the pass model the fixed 4- and 9-pass calls leave about
+36% of those 20,000 rows resumable. A speed claim would need completion
+outside the timer, checked outputs against the single pass on the same
+batch, and a rotated timing order.
 
 ### 9.4 Looping inside the kernel
 
