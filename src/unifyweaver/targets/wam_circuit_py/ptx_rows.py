@@ -12,7 +12,8 @@ Circuit IR row circuit. This module turns that export into a row op:
   ``tree_distance/3`` today, through ``ptx_tree_distance``), which run
   first, as their own kernels, on the same rows and stream.
 
-How a row's result is composed, on the device, without a host sync:
+How a row's result is composed, on the device, with no host sync once the
+op is warm (the first call per device loads kernels and uploads tables):
 
 1. Each prior launch gives ``(outputs, bad, status)``. A prior row that is
    not ``ROW_OK`` with ``bad == 0`` decides the row: its status (and its
@@ -262,7 +263,9 @@ class RowPredicateOp:
     head order). Returns ``outputs`` int32 ``[batch, n_outputs]``, ``bad``
     int32 and ``status`` int32, on ``x``'s device. On CUDA every step
     (prior launches, own launch, composition) is queued on PyTorch's
-    current stream; nothing is read back to the host.
+    current stream; nothing is read back to the host. The first call on a
+    device loads the kernels and uploads the tables, which may sync; later
+    calls do not (examples/ptx_rows/gpu_check.py checks a warmed call).
     """
 
     def __init__(self, export: Mapping[str, Any], **kw: Any) -> None:

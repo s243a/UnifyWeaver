@@ -22,7 +22,8 @@ Checks, each printed as PASS / FAIL:
    answers, bad IDs and failed exactness checks in the same batch, plus
    the input boundaries (huge and negative IDs and numbers) ([dot] on
    #4528);
-5. no host synchronisation inside the op: the call runs under
+5. no host synchronisation inside a warmed call (after a first call has
+   built the kernels, tables and maps; first-use setup may sync): it runs under
    ``torch.cuda.set_sync_debug_mode("error")``, outputs stay on the GPU;
 6. every edge case of tests/test_ptx_rows.py (dot's cases: negation of a
    fail, of a bad and of an arithmetic error; a missing key; masked
@@ -156,7 +157,7 @@ def main() -> int:
         kinds = {(g["status"], g["bad"] > 0) for g in got}
         assert {("ok", False), ("ok", True), ("check_failed", False)} <= kinds, kinds
 
-    @check("no host synchronisation inside the op")
+    @check("no host synchronisation inside a warmed call")
     def _4():
         op = state["op"]
         x = torch.tensor(decl_rows, dtype=torch.int64, device=dev)

@@ -68,7 +68,8 @@ on zeros and can't raise an exact-mode check. Lookups read at a safe key
 - **S6:** rule callees are inlined. A named callee runs as a prior launch,
   for now only as a leading goal of a single-clause predicate.
 
-The host composes a row's result on the device, with no sync: a prior
+The host composes a row's result on the device, with no sync once the op is
+warm (the first call per device loads kernels and uploads tables): a prior
 launch's non-OK status or `bad` decides the row (its `bad` code mapped to
 the caller's head position), else the own kernel's result stands. Inputs
 are checked first, on the integers as given (no narrowing; unsigned
