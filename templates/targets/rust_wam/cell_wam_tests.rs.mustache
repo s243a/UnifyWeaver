@@ -1983,3 +1983,76 @@ fn test_program() -> (Vec<Instruction>, HashMap<String, usize>) {
     (code, labels)
 }
 
+
+// ---------------------------------------------------------------------------
+// R6b: a goal solved inside a builtin (findall/3, aggregate_all/3 called as
+// goals) that stops at the step limit must not hand back a partial answer
+// list: `run` returns false both when the goal is exhausted and when the
+// limit is reached, so `solve_all` checks the limit itself.
+// ---------------------------------------------------------------------------
+
+/// For every step limit, `solve_all` over `member(X, [1..6])` is either None
+/// (the limit was reached) or every answer; never an empty or partial list.
+#[test]
+fn a_solve_stopped_by_the_step_limit_gives_no_partial_answers() {
+    let full: Vec<String> = (1..=6).map(|n| n.to_string()).collect();
+    let (mut limited, mut complete) = (0, 0);
+    for limit in 1..=120u64 {
+        let mut cw = cell_machine();
+        cw.reset_query();
+        let x = cw.m.fresh_var(VarKind::V);
+        let items: Vec<Cell> = (1..=6).map(|n| cw.m.mk_int(n)).collect();
+        let l = cw.m.mk_list(&items, nil());
+        let goal = cw.m.mk_str(FunctorId::new(intern_atom("member"), 2), &[x, l]);
+        cw.step_limit = cw.step_count + limit;
+        match cw.solve_all(goal, x) {
+            None => {
+                assert!(cw.thrown_ball.is_none(), "limit {}: no ball expected", limit);
+                limited += 1;
+            }
+            Some(acc) => {
+                let got: Vec<String> = acc.iter().map(|d| d.root_value(0).to_string()).collect();
+                assert_eq!(got, full, "limit {}: a partial answer list", limit);
+                complete += 1;
+            }
+        }
+        assert_eq!(cw.m.scope_depth(), 0, "limit {}: the solve scope is still open", limit);
+    }
+    // the range covers limits inside the collection and limits past its end
+    assert!(limited >= 6 && complete > 0, "limited {} complete {}", limited, complete);
+}
+
+/// The same through a program: a dynamic rule whose body calls findall/3 or
+/// aggregate_all/3 (the builtin route) either fails at the step limit or
+/// gives the whole answer, for every limit.
+#[test]
+fn an_aggregate_called_as_a_goal_stopped_by_the_step_limit_publishes_nothing() {
+    let x = || ub("X");
+    let six = || ints(&[1, 2, 3, 4, 5, 6]);
+    let cases: Vec<(Value, &str)> = vec![
+        (rule(st("r", vec![ub("L")]), st("findall", vec![x(), mem(x(), six()), ub("L")])), "[1, 2, 3, 4, 5, 6]"),
+        (rule(st("r", vec![ub("L")]), st("aggregate_all", vec![at("count"), mem(x(), six()), ub("L")])), "6"),
+        (
+            rule(
+                st("r", vec![ub("L")]),
+                st("findall", vec![ub("Y"), conj(mem(x(), ints(&[1, 2])), st("findall", vec![ub("Z"), mem(ub("Z"), ints(&[7, 8, 9])), ub("Y")])), ub("L")]),
+            ),
+            "[[7, 8, 9], [7, 8, 9]]",
+        ),
+    ];
+    for (clause, want) in cases {
+        let (mut limited, mut complete) = (0, 0);
+        for limit in 1..=200u64 {
+            let mut cw = CellWam::new(dyn_program(&[clause.clone()]));
+            cw.step_limit = limit;
+            match cw.call_with_out("main/1", &[], "R").expect("label") {
+                None => limited += 1,
+                Some(_) => {
+                    assert_eq!(cw.out_value().to_string(), want, "{} at limit {}", clause, limit);
+                    complete += 1;
+                }
+            }
+        }
+        assert!(limited > 0 && complete > 0, "{}: limited {} complete {}", clause, limited, complete);
+    }
+}
