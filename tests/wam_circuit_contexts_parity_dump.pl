@@ -9,8 +9,8 @@
 %   all_exhaustive_1x2  - one context, two rule rows, all 256 cell pairs
 %   all_CxN             - every context, seeded random rows
 %   route_CxN           - routed by the cx_ctx wire, every id in range plus
-%                         -1 and C (incomplete, A4)
-%   route_empty_3x0     - three contexts and no rows, ids -1..3
+%                         -1, C and +-2^24 (incomplete, A4)
+%   route_empty_3x0     - three contexts and no rows, ids -1..3 and +-2^24
 %   pick_C_tT           - the margin pick, every score list in [-2, 2]^C
 %                         (C = 1..3) at margins 1 and 2, and the grid ends
 %   infer_CxN           - pick + route, random rows and scores
@@ -140,10 +140,15 @@ route_line(Out, Name, C, N, Ts) :-
     cir_lower_context_route(C, N, cx_ctx, Ops),
     cir_compile_ops(Decls, Ops, Compiled),
     findall(Case,
-            ( member(T, Ts), Lo is -1, between(Lo, C, Id),
+            ( member(T, Ts), route_id(C, Id),
               route_case(Decls, Compiled, C, T, Id, Case) ),
             Cases),
     write_line(Out, Name, route, C, Decls, Compiled, Cases).
+
+% Every id in range, one past each end, and the ends of the wire grid.
+route_id(C, Id) :- Lo is -1, between(Lo, C, Id).
+route_id(_, 16777216).
+route_id(_, -16777216).
 
 route_case(Decls, Compiled, C, T, Id, Case) :-
     cir_context_state0(T, [], Id, S0),

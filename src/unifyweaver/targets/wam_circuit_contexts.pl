@@ -43,7 +43,11 @@
 %                              rt_hard, rt_hard_conflict, rt_soft_conflict.
 %                              The route first reads cx_score at Ctx, so an
 %                              id outside 0..C-1 makes the circuit
-%                              incomplete (A4) even with no rows.
+%                              incomplete (A4) even with no rows. Rows are
+%                              then read at a safe id, ok * Ctx with
+%                              ok = [0 =< Ctx =< C-1] (a reglu, so an id as
+%                              large as 2^24 is never multiplied by N), and
+%                              every output is masked by ok.
 %   cir_lower_context_pick/4   the inference pick. cx_score holds the
 %                              classifier's integer context scores (logits
 %                              on the exact grid). Context c is picked when
@@ -58,6 +62,8 @@
 %                              differences, meant for a handful of contexts.
 % cir_lower_context_infer/4 joins pick and route: ans_for and ans_against
 % are the routed answer when a context is picked and unknown otherwise.
+% The fused circuit is fixed, so on abstention it still reads context 0
+% (cx_id = 0) and masks that answer: a masked read, not a skipped route.
 % cir_run_context_infer/4 then runs the per-context report only when
 % nothing is picked, as A7 says: pick the top context when its margin
 % clears the threshold, otherwise run every context and report each one.
@@ -77,8 +83,9 @@
 % which stays reserved for hard evidence that conflicts within one
 % effective context.
 %
-% Exact mode: C*N =< 2^24 (table indices), scores in [-2^23, 2^23] so that
-% every difference stays on the FP32 integer grid, 1 =< Theta =< 2^24.
+% Exact mode: C =< 2^24 and C*N =< 2^24 (ids and table indices), scores in
+% [-2^23, 2^23] so that every difference stays on the FP32 integer grid,
+% 1 =< Theta =< 2^24.
 %
 % The reference predicates (context_ref/3, context_pick_ref/3,
 % context_infer_ref/4) state the intended answers without the circuit, for
@@ -131,13 +138,23 @@ context_out_names(C, [F, A, H, HC, SC]) :-
 route_out_names([rt_for, rt_against, rt_hard, rt_hard_conflict, rt_soft_conflict]).
 
 check_shape(C, N) :-
-    must_be(positive_integer, C),
+    check_contexts(C),
     must_be(nonneg, N),
     cir_fp32_exact_int_max(Max),
     Size is C * N,
     (   Size =< Max
     ->  true
     ;   domain_error(context_tables_at_most_2_pow_24_entries, C * N)
+    ).
+
+% C is capped on its own: with N = 0 the tables are empty, but the score
+% table and the ids still have C entries.
+check_contexts(C) :-
+    must_be(positive_integer, C),
+    cir_fp32_exact_int_max(Max),
+    (   C =< Max
+    ->  true
+    ;   domain_error(contexts_at_most_2_pow_24, C)
     ).
 
 check_theta(Theta) :-
@@ -233,22 +250,28 @@ cir_lower_context_route(C, N, Ctx, Ops) :-
     ->  domain_error(wire_name_without_reserved_prefix_cirx_, Ctx)
     ;   true
     ),
-    scratch(Guard),
+    scratch(Guard), scratch(Ok), scratch(Safe),
+    CMax is C - 1,
     Max is N - 1,
-    findall(R-[affine(Idx, I, [N * Ctx]) | ROps],
+    findall(R-[affine(Idx, I, [N * Safe]) | ROps],
             ( between(0, Max, I), scratch(Idx), read_row(Idx, R, ROps) ),
             Pairs),
     pairs_keys_values(Pairs, Rows, ReadOps0),
     append(ReadOps0, ReadOps),
     route_out_names(Outs),
-    context_ops(Rows, Outs, GOps),
-    append([[index_read(Guard, cx_score, Ctx)], ReadOps, GOps], Ops).
+    maplist([_, W]>>scratch(W), Outs, Raw),
+    context_ops(Rows, Raw, GOps),
+    maplist([O, X, boolean(O, and(Ok, X))]>>true, Outs, Raw, MaskOps),
+    append([ [ index_read(Guard, cx_score, Ctx),
+               boolean(Ok, and(ge(Ctx, 0), le(Ctx, CMax))),
+               reglu(Safe, Ok, Ctx) ],
+             ReadOps, GOps, MaskOps ], Ops).
 
 %% cir_lower_context_pick(+C, +Theta, +Scores, -Ops) is det.
 %  Scores is the score table's name (cx_score in cir_context_decls/3).
 %  Writes cx_picked and cx_id.
 cir_lower_context_pick(C, Theta, Scores, Ops) :-
-    must_be(positive_integer, C),
+    check_contexts(C),
     check_theta(Theta),
     must_be(atom, Scores),
     CMax is C - 1,
@@ -332,6 +355,7 @@ apply_item(_, rule(Id, Kind, Truth), E0, [Id-rule(Kind, Truth) | E1]) :- !,
     must_be(oneof([true, false, both, unknown]), Truth),
     exclude([K-_]>>(K == Id), E0, E1).
 apply_item(Ctx, off(Id), E0, E1) :- !,
+    must_be(atomic, Id),
     (   memberchk(Id-_, E0)
     ->  exclude([K-_]>>(K == Id), E0, E1)
     ;   existence_error(inherited_rule_to_turn_off(Ctx), Id)
@@ -354,6 +378,7 @@ rule_cell(Eff, Id, Cell) :-
 % ---------------------------------------------------------------------------
 
 ctx_shape(ctx_tables(Names, Ids, _), C, N) :-
+    must_be(list, Names), must_be(list, Ids),
     length(Names, C), length(Ids, N).
 
 %% cir_context_state0(+CtxTables, +Scores, +CtxId, -State0) is det.
@@ -366,6 +391,7 @@ cir_context_state0(T, Scores, CtxId, S0) :-
     (   Scores == [] -> length(Sc, C), maplist(=(0), Sc) ; Sc = Scores ),
     (   length(Sc, C) -> true ; domain_error(one_score_per_context, Sc) ),
     cir_set_table(Si, cx_score, Sc, S1),
+    check_rows(C, N, Rows),
     append(Rows, Cells),
     (   Cells == []
     ->  Cs = [cell(0, 0, 0, 0)]
@@ -378,6 +404,24 @@ cir_context_state0(T, Scores, CtxId, S0) :-
     foldl([Tab-Vs, Sa, Sb]>>cir_set_table(Sa, Tab, Vs, Sb),
           [cx_hf-HFs, cx_ha-HAs, cx_sf-SFs, cx_sa-SAs], S1, S2),
     cir_set_wire(S2, cx_ctx, CtxId, S0).
+
+% Exactly C rows of N cells, each cell four 0/1 bits: a flattened size
+% check alone would let one context's cells land in another's.
+check_rows(C, N, Rows) :-
+    must_be(list, Rows),
+    (   length(Rows, C) -> true ; domain_error(context_rows(C), Rows) ),
+    forall(member(R, Rows),
+           (   is_list(R), length(R, N)
+           ->  forall(member(Cell, R), check_cell(Cell))
+           ;   domain_error(rule_rows_per_context(N), R)
+           )).
+
+check_cell(Cell) :-
+    (   Cell = cell(A, B, X, Y),
+        forall(member(V, [A, B, X, Y]), ( integer(V), between(0, 1, V) ))
+    ->  true
+    ;   domain_error(rule_row_cell, Cell)
+    ).
 
 %% cir_run_context_all(+CtxTables, -Answers) is det.
 cir_run_context_all(T, Answers) :-

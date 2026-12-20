@@ -148,13 +148,36 @@ test(out_of_range_id_is_incomplete) :-
                    error(domain_error(circuit_status_ok, St), _), Got = St),
              assertion(Got == incomplete) )).
 
+% Ids at the ends of the wire grid: incomplete, and no exact-grid error
+% from multiplying the id by N (the rows are read at a masked, safe id).
+test(grid_end_ids_are_incomplete) :-
+    forall(( member(C-N, [1-2, 3-4, 2-0]), member(Id, [16777216, -16777216]) ),
+           ( set_random(seed(5)), random_tables(C, N, T),
+             catch(( cir_run_context_route(T, Id, _), Got = ok ),
+                   error(domain_error(circuit_status_ok, St), _), Got = St),
+             assertion(Got == incomplete) )).
+
+% On a bad id every routed output is 0, even where context 0 has evidence.
+test(bad_id_outputs_masked) :-
+    tables([[cell(1, 1, 1, 1)]], T),
+    cir_context_decls(1, 1, Decls),
+    cir_context_state0(T, [], 16777216, S0),
+    cir_lower_context_route(1, 1, cx_ctx, Ops),
+    cir_eval(Decls, Ops, S0, S),
+    cir_get_status(S, incomplete),
+    forall(member(W, [rt_for, rt_against, rt_hard, rt_hard_conflict, rt_soft_conflict]),
+           ( cir_get_wire(S, W, V), assertion(V =:= 0) )).
+
 % The route reads 4N rows plus one guard, at computed indices.
 test(route_shape) :-
     cir_lower_context_route(3, 5, cx_ctx, Ops),
     aggregate_all(count, member(index_read(_, _, _), Ops), Reads),
     assertion(Reads =:= 21),
     forall(member(index_read(_, Tab, Idx), Ops),
-           ( Tab == cx_score -> assertion(Idx == cx_ctx) ; assertion(atom(Idx)) )).
+           ( Tab == cx_score -> assertion(Idx == cx_ctx) ; assertion(atom(Idx)) )),
+    % Row indices come from the safe id, never from cx_ctx itself.
+    forall(member(affine(_, _, Terms), Ops),
+           assertion(\+ memberchk(_ * cx_ctx, Terms))).
 
 % The per-context form reads each context only at its own indices.
 test(all_reads_own_indices) :-
@@ -330,6 +353,10 @@ test(duplicate_name, [throws(error(domain_error(unique_context_name, a), _))]) :
 test(bad_kind, [throws(error(type_error(oneof([hard, soft]), firm), _))]) :-
     cir_context_tables([ context(a, none, [rule(r, firm, true)]) ], _).
 
+test(off_unbound, [throws(error(instantiation_error, _))]) :-
+    cir_context_tables([ context(a, none, [rule(r1, hard, true)]),
+                         context(b, a, [off(_)]) ], _).
+
 test(no_contexts, [throws(error(domain_error(at_least_one_context, []), _))]) :-
     cir_context_tables([], _).
 
@@ -344,6 +371,23 @@ test(zero_contexts, [throws(error(type_error(positive_integer, 0), _))]) :-
 
 test(too_many_entries, [throws(error(domain_error(context_tables_at_most_2_pow_24_entries, _), _))]) :-
     cir_lower_context_all(4097, 4097, _).
+
+test(too_many_contexts, [throws(error(domain_error(contexts_at_most_2_pow_24, _), _))]) :-
+    cir_context_decls(16777217, 0, _).
+
+test(pick_too_many_contexts, [throws(error(domain_error(contexts_at_most_2_pow_24, _), _))]) :-
+    cir_lower_context_pick(16777217, 1, cx_score, _).
+
+% Rows must have the declared shape: right total, wrong split is refused.
+test(rows_shape_checked, [throws(error(domain_error(rule_rows_per_context(1), []), _))]) :-
+    T = ctx_tables([a, b], [r], [[], [cell(1, 0, 0, 0), cell(0, 1, 0, 0)]]),
+    cir_context_state0(T, [], 0, _).
+
+test(rows_count_checked, [throws(error(domain_error(context_rows(2), _), _))]) :-
+    cir_context_state0(ctx_tables([a, b], [r], [[cell(0, 0, 0, 0)]]), [], 0, _).
+
+test(cell_bits_checked, [throws(error(domain_error(rule_row_cell, cell(2, 0, 0, 0)), _))]) :-
+    cir_context_state0(ctx_tables([a], [r], [[cell(2, 0, 0, 0)]]), [], 0, _).
 
 test(reserved_ctx_wire, [throws(error(domain_error(wire_name_without_reserved_prefix_cirx_, cirx_1), _))]) :-
     cir_lower_context_route(2, 2, cirx_1, _).

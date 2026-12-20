@@ -595,9 +595,12 @@ evidence, Belnap's knowledge join) and run through the staged gate, so
 two hard rows that disagree give *both*. Three forms: every context with
 constant indices (the report, and what training reads); one context
 routed by an integer id wire, reading row i at `ctx·N + i`, where an id
-out of range is `incomplete`; and the inference pick, which takes
-context c when its integer score beats every other by at least a margin
-θ ≥ 1 (a tie never picks). Inheritance is resolved when the tables are
+out of range is `incomplete` and its rows are read at a masked, safe id;
+and the inference pick, which takes context c when its integer score
+beats every other by at least a margin θ ≥ 1 (a tie never picks). The
+fused pick-and-route circuit still reads context 0 when nothing is
+picked and masks that answer; the runner then runs the per-context
+report. Inheritance is resolved when the tables are
 built: a child's rule replaces the parent's by id, and `off(Id)` puts a
 parent rule out of scope. The softmax training readout is not lowered
 here; it belongs to the relaxed mode.
