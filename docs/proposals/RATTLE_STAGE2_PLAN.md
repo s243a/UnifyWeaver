@@ -75,12 +75,15 @@ Rattle is pinned at anthropics/rattle `3237c1496bb7`. A Rattle build needs
 
 Each slice is one draft PR with its golden files and checks, reviewed by dot.
 
-**S2.0 Groundwork.** Pattern dispatch in `compile_predicate/3` (rule 2), with
+**S2.0 Groundwork (exists).** Pattern dispatch in `compile_predicate/3` (rule 2), with
 `test_sum/3` moving onto it unchanged (its golden files must not change). A
 `vec!` helper for list literals and a driver template for `dialect` mains:
 `#[unconfined] fn main()` that reads one argument from `std::env::args()` (an
 i64, or a comma-separated list) and prints with `println!`. These are macro
-tasks 5 and 6 and suit grok once dispatch is in.
+tasks 5 and 6 and suit grok once dispatch is in. As built (see `RATTLE_TARGET.md`, stage 2
+groundwork): the driver marks `main` `#[unconfined]` only in the plain form, since
+rustc refuses the attribute on the `.rs` form; it exits with status 2 on a missing,
+malformed or out-of-domain argument (rule 7).
 
 **S2.1 Tail recursion, more steps.** Accumulator steps besides `Acc + H`:
 `Acc + 1` (`count_items/3`), `Acc - H`, `Acc * H`, each an exact shape. The
