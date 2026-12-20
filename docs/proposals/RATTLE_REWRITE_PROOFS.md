@@ -201,7 +201,7 @@ public (github.com/s243a/PyroLogi; an older archive is private), so access is
 not the obstacle: the prerequisite is a pinned public revision with the API
 the checker needs and a CI job that tests it.
 
-**When to revisit.** In order of how strongly each calls for `maybe/2`:
+**When to revisit.** Revisit for three distinct reasons:
 
 - **Derived facts (strongest).** Once a side condition follows from rules
   over facts, positive and negative (`known_false`) rules with module scoping,
@@ -232,8 +232,8 @@ the checker needs and a CI job that tests it.
 **How, when it comes.** As maraca-pl was added: a submodule pinned to one
 public commit, loaded only by the tests, skipped with a message when it isn't
 checked out and failing in CI when it is missing. Add a parity test that the
-local evaluator and `maybe/2` give the same values on R1's facts (true, false,
-missing, conflict), then retire the local evaluator or keep it as the
+local evaluator and `maybe/2` give the same verdict or conflict outcome on
+R1's facts (true, false, missing, conflict), then retire the local evaluator or keep it as the
 reference.
 
 ## 8. Slices (proposed)
