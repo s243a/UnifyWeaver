@@ -1003,6 +1003,7 @@ loop_outputs(Ctx, St0, St, Export) :-
 %      last, so a failed call fails the caller;
 %   2. after the call only `Out is Out0 + E` or `Out = Out0`, with Out0
 %      the call's output or an earlier such Out, E bound before the call;
+%      each head output comes from the call's output in the same position;
 %   3. E's variables and the base outputs are bound only to integer
 %      constants, and (K + 1) * max|E| + max|base| =< 2^24 ([dot]);
 %   4. the call is not in an if-then-else condition, under \+ or in a
@@ -1038,11 +1039,11 @@ clause_plan(PI, OutPos, H-B, E0-B0, E-B1) :-
     (   contains_call(B, PI)
     ->  rec_path(B, PI, Call, After),
         Call =.. [_|CArgs],
-        args_at(OutPos, CArgs, Carried0),
-        (   maplist(var, Carried0) -> true ; no(output_given_at_recursive_call) ),
+        args_at(OutPos, CArgs, CallOuts),
+        (   maplist(var, CallOuts) -> true ; no(output_given_at_recursive_call) ),
+        pairs_keys_values(Carried0, CallOuts, OutPos),
         additive(After, Carried0, Carried, [], EVars, 0, ConstE),
-        forall(member(HO, HOs),
-               ( var(HO), memberchk_eq(HO, Carried) -> true ; no(output_not_accumulated) )),
+        maplist(output_slot(Carried), HOs, OutPos),
         foldl(addend_max(Leaves, After, HArgs), EVars, ConstE, ClauseE),
         E is max(E0, ClauseE),
         foldl(base_max(Leaves, After), HOs, B0, B1)
@@ -1087,7 +1088,18 @@ memberchk_eq(X, L) :- member(Y, L), Y == X, !.
 args_at([], _, []).
 args_at([P|Ps], Args, [T|Ts]) :- nth1(P, Args, T), args_at(Ps, Args, Ts).
 
-carried_term(C0, _-T) :- var(T), memberchk_eq(T, C0).
+% Carried values are Var-Slot pairs: the output position of the recursive
+% call the value comes from. Each head output must come from its own slot
+% ([dot] on c530cb9: a pass combines outputs position by position).
+carried_term(C0, _-T) :- var(T), slot_of(T, C0, _).
+
+slot_of(V, Pairs, S) :- member(X-S0, Pairs), X == V, !, S = S0.
+
+output_slot(Carried, HO, J) :-
+    (   var(HO), slot_of(HO, Carried, S)
+    ->  ( S == J -> true ; no(output_from_another_slot) )
+    ;   no(output_not_accumulated)
+    ).
 
 declare_value(Lo, Hi, W, St0, St) :- declare(W, Lo, Hi, St0, St).
 
@@ -1102,11 +1114,11 @@ additive([G|Gs], C0, C, V0, V, E0, E) :-
     (   G = (X is Ex), var(X)
     ->  add_terms(Ex, 1, Ts, G),
         partition(carried_term(C0), Ts, CTs, Others),
-        (   CTs = [1-_] -> true ; no(not_additive_after_call) ),
+        (   CTs = [1-CV] -> slot_of(CV, C0, Slot) ; no(not_additive_after_call) ),
         foldl(addend, Others, V0-E0, V1-E1),
-        additive(Gs, [X|C0], C, V1, V, E1, E)
-    ;   ( G = (X = Y) ; G = (Y = X) ), var(X), var(Y), memberchk_eq(Y, C0)
-    ->  additive(Gs, [X|C0], C, V0, V, E0, E)
+        additive(Gs, [X-Slot|C0], C, V1, V, E1, E)
+    ;   ( G = (X = Y) ; G = (Y = X) ), var(X), var(Y), slot_of(Y, C0, Slot)
+    ->  additive(Gs, [X-Slot|C0], C, V0, V, E0, E)
     ;   term_text(G, T), no(after_call(T))
     ).
 

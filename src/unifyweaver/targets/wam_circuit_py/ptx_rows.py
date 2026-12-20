@@ -397,13 +397,17 @@ class RowPredicateOp:
                     status[i] = st
         return out, status
 
-    def _passes(self, kin_base: "torch.Tensor", passes: int, max_passes: int):
+    def _passes(self, kin_base: "torch.Tensor", passes: int, max_passes: int,
+                eligible: "torch.Tensor"):
         """The own kernel's result per row: (outputs incl. bad, status,
         resumable, state). Without looped passes, one launch. With them
         (note §8), ``passes`` launches on every row, then, up to
         ``max_passes`` in all, one more launch at a time on the rows still
         resumable only (that part reads ``resumable`` back: a sync). A row
-        keeps the result of the first pass that decides it."""
+        keeps the result of the first pass that decides it. Only
+        ``eligible`` rows (inputs exact, no unknown ID, every prior launch
+        fine) can be resumable and rerun ([dot] on c530cb9); the others are
+        decided by the host composition."""
         rp = self.rp
         n_main = len(rp.outputs)
         if not rp.loop:
@@ -416,7 +420,7 @@ class RowPredicateOp:
         state = torch.zeros((batch, ns), dtype=torch.float32, device=dev)
         final = torch.zeros((batch, n_main), dtype=torch.float32, device=dev)
         fstatus = torch.full((batch,), ROW_INCOMPLETE, dtype=torch.int32, device=dev)
-        pending = torch.ones((batch,), dtype=torch.bool, device=dev)
+        pending = eligible.clone()
         self.last_retried: List[int] = []
 
         def step(rows, kin, st, pend):
@@ -460,7 +464,9 @@ class RowPredicateOp:
         """``{"outputs", "bad", "status", "resumable", "state"}`` per row."""
         rp = self.rp
         n_passes = self.passes if passes is None else passes
-        mx_passes = n_passes if max_passes is None else max(n_passes, max_passes)
+        if max_passes is not None and max_passes < n_passes:
+            raise ValueError(f"max_passes {max_passes} is below passes {n_passes}")
+        mx_passes = n_passes if max_passes is None else max_passes
         if x.dim() != 2 or x.shape[1] != len(rp.head_inputs):
             raise ValueError(f"expected [batch, {len(rp.head_inputs)}] inputs")
         # Signed integers (and uint8) widen to int64 exactly; wider unsigned
@@ -499,7 +505,8 @@ class RowPredicateOp:
         if rp.priors:
             cols.append(prior_ok.to(torch.float32).unsqueeze(1))
         kin = torch.cat(cols, dim=1).contiguous()
-        out, status, resumable, state = self._passes(kin, n_passes, mx_passes)
+        eligible = exact & (id_bad == 0) & prior_ok
+        out, status, resumable, state = self._passes(kin, n_passes, mx_passes, eligible)
         outs = out[:, :-1].to(torch.int32)
         bad = out[:, -1].to(torch.int32)
         # Own kernel: a row that is not ROW_OK, or is bad, has outputs 0.

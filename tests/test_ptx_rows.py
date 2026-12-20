@@ -703,6 +703,13 @@ def ancestors(parents, x):
     return out
 
 
+WEIGHTED = """
+:- mode(weighted_walk(+, +, +, -)).
+:- ptx_id_inputs(weighted_walk/4, [1, 2]).
+weighted_walk(A, B, W, D) :- walk_distance(A, B, D0), D is D0 * W.
+"""
+
+
 def walk_passes(parents, a, b, k, levels):
     """The pass model of note §8.5 for walk_distance(a, b, _): the sites
     run in sequence, a site that needs m levels takes ceil(m / L) passes
@@ -762,6 +769,18 @@ is_(X, D) :- ( root(X) -> D = 0 ; parent(X, P), is_(P, D0), D is D0 + X ).
 :- ptx_bound(st/2, max_depth(4)).
 steps(X, D) :- st(X, D).
 st(X, D) :- ( root(X) -> D = 0 ; parent(X, P), st(P, D0), D is D0 + 1 - 2 + 3 ).
+
+:- mode(swapped(+, -, -)).
+:- ptx_id_inputs(swapped/3, [1]).
+:- ptx_bound(sw/3, max_depth(4)).
+swapped(X, A, B) :- sw(X, A, B).
+sw(X, A, B) :- ( root(X) -> A = 1, B = 2 ; parent(X, P), sw(P, Y, Z), A = Z, B = Y ).
+
+:- mode(two_sums(+, -, -)).
+:- ptx_id_inputs(two_sums/3, [1]).
+:- ptx_bound(ts/3, max_depth(4)).
+two_sums(X, A, B) :- ts(X, A, B).
+ts(X, A, B) :- ( root(X) -> A = 1, B = 2 ; parent(X, P), ts(P, Y, Z), A is Y + 1, B = Z ).
 """
 
 
@@ -868,8 +887,9 @@ class LoopTest(unittest.TestCase):
         parents, left, right = two_leaves(64)
         rp = R.RowPredicate(self.lower(parents, 64))
         rows = [[left, right], [left, left], [left, 1], [right, 2]]
-        three = rp.run_cpu(rows, passes=3)
-        self.assertEqual((three[0]["status"], three[0]["resumable"]), ("incomplete", True))
+        for p in (1, 2, 3):                 # [dot]: the bit after each pass
+            got = rp.run_cpu(rows[:1], passes=p)[0]
+            self.assertEqual((got["status"], got["resumable"]), ("incomplete", True), p)
         four = rp.run_cpu(rows, passes=4)
         self.assertEqual([g["outputs"] for g in four], [[128], [0], [64], [65]])
         self.assertEqual([g["passes"] for g in four],
@@ -891,7 +911,8 @@ class LoopTest(unittest.TestCase):
                              ("doubled/2", "not_additive_after_call"),
                              ("in_condition/2", "recursive_call_in_condition"),
                              ("big_step/2", "total_not_bounded"),
-                             ("id_sum/2", "addend_not_constant")):
+                             ("id_sum/2", "addend_not_constant"),
+                             ("swapped/3", "output_from_another_slot")):
             export = R.lower([], pred, facts, program_text=LOOP_PROGRAMS, options={"passes": 2})
             site = export["loop"]["sites"][0]
             self.assertFalse(site["resumed"], pred)
@@ -899,12 +920,21 @@ class LoopTest(unittest.TestCase):
             got = R.RowPredicate(export).run_cpu(rows)
             want = R.oracle([], pred, facts, rows, program_text=LOOP_PROGRAMS)
             self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)], [True] * len(rows), pred)
-        # Mixed signs whose total is bounded are resumed.
-        export = R.lower([], "steps/2", facts, program_text=LOOP_PROGRAMS, options={"passes": 2})
-        self.assertTrue(export["loop"]["sites"][0]["resumed"])
-        got = R.RowPredicate(export).run_cpu(rows, passes=5)
-        want = R.oracle([], "steps/2", facts, rows, program_text=LOOP_PROGRAMS)
-        self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)], [True] * len(rows))
+        # Mixed signs whose total is bounded, and two outputs each from its
+        # own slot, are resumed (L = 1 here, so every level is a pass).
+        for pred in ("steps/2", "two_sums/3"):
+            export = R.lower([], pred, facts, program_text=LOOP_PROGRAMS,
+                             options={"levels_per_pass": 1})
+            self.assertTrue(export["loop"]["sites"][0]["resumed"], pred)
+            got = R.RowPredicate(export).run_cpu(rows, passes=8)
+            want = R.oracle([], pred, facts, rows, program_text=LOOP_PROGRAMS)
+            self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)],
+                             [True] * len(rows), pred)
+        # [dot]'s swap, with L = 1: unrolled, so (2, 1) at odd depths as in SWI.
+        export = R.lower([], "swapped/3", facts, program_text=LOOP_PROGRAMS,
+                         options={"levels_per_pass": 1})
+        got = R.RowPredicate(export).run_cpu([[2], [3]], passes=8)
+        self.assertEqual([g["outputs"] for g in got], [[2, 1], [1, 2]])
 
     def test_without_the_option_nothing_changes(self):
         export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=walk_text(64))
@@ -1008,6 +1038,25 @@ class TorchLoopTest(unittest.TestCase):
         self.assertEqual(op.last_retried[0], resumable)   # only those rows
         checked = op.checked(x, max_passes=8)
         self.assertFalse(bool(checked["resumable"].any()))
+
+    def test_only_eligible_rows_are_rerun(self):
+        # [dot] on c530cb9: an inexact weight between two resumable rows is
+        # check_failed and never gathered for a retry.
+        parents = [0] + list(range(1, 12))             # a chain, depth 11
+        text = walk_text(16) + WEIGHTED
+        export = R.lower([], "weighted_walk/4", tree_facts(parents), program_text=text,
+                         options={"levels_per_pass": 5})
+        op = R.RowPredicateOp(export)
+        rows = [[12, 1, 2], [12, 1, M + 5], [12, 1, 3]]
+        r = op.checked(torch.tensor(rows), passes=1, max_passes=6)
+        self.assertEqual(op.last_retried[0], 2)
+        got = self.results(r)
+        self.assertEqual([g["status"] for g in got], ["ok", "check_failed", "ok"])
+        self.assertEqual([g["outputs"] for g in got], [[22], [0], [33]])
+        want = R.oracle([], "weighted_walk/4", tree_facts(parents), rows, program_text=text)
+        self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)], [True] * 3)
+        with self.assertRaises(ValueError):
+            op.checked(torch.tensor(rows), passes=4, max_passes=3)
 
     def test_depth_64_fixture(self):
         parents, left, right = two_leaves(64)

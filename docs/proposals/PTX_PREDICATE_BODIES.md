@@ -490,7 +490,10 @@ recursion `p`:
    recursive call is `Out is Out0 + E` (or `Out = Out0`), where `Out0` is
    an output of the call and `E` uses only variables bound before the
    call. Both current recursions have this form: `D is D0 + 1` in
-   `depth_of/2` and `D is D0 + SA + SB` in `walk/5`.
+   `depth_of/2` and `D is D0 + SA + SB` in `walk/5`. Each head output
+   must come from the call's output in the same position **[dot]**: a
+   pass combines outputs position by position, so a step that swaps two
+   outputs (`A = Z, B = Y`) stays unrolled.
 3. **The total is statically bounded** **[dot]**: `E` and the base
    outputs are constants, or variables bound only to constants (`SA`,
    `SB` are 0 or 1), and `(K + 1) · max|E| + max|base| ≤ 2^24`. Then no
@@ -568,7 +571,10 @@ The pass kernel reuses slice 3's unrolling, with one change at the edge:
 - **Checked wrapper** (§4, allowed to sync): after the `P` passes, reads
   `resumable`, gathers only those rows and their state, runs one more
   pass on them, scatters the results back, and repeats up to
-  `max_passes` (default 3) in total. It never reruns a terminal row.
+  `max_passes` (default 3) in total. It never reruns a terminal row, and
+  only rows whose inputs are exact, with no unknown ID and every prior
+  launch fine, can be resumable **[dot]**. `max_passes` below `passes` is
+  an error.
   Rows still unfinished after `max_passes` stay `incomplete`; §4's
   `host(swi)` step, where the method list has it, is unchanged.
 
@@ -642,7 +648,8 @@ earlier one is done, which would bring the worst case to three.
   and 6 passes at `K = 64`; finished rows keep their result; a short
   budget stops a too-deep row before it reaches `K`; the bound on the pass
   boundary; dot's fixture (4 passes); each rule of 8.2 broken once, still
-  matching SWI unrolled; the checked wrapper reruns only resumable rows.
+  matching SWI unrolled (dot's swapped outputs among them); the checked
+  wrapper reruns only resumable rows, never an inexact one between them.
   The depth-64 walk's pass kernel is 3,345 ops (5,740 single pass).
 - GPU checks 11 to 14 in `examples/ptx_rows/gpu_check.py`, with the
   measurements of 8.6.
