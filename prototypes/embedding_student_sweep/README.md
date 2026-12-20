@@ -663,6 +663,31 @@ python3 compare_ranks.py ranks_split3_e5_frozen_tau038.npz ranks_split3_e5_froze
 python3 test_split_disjoint.py
 ```
 
+#### Folder titles plus definitions: plan, written before the runs
+
+dot's next test (Dec 20): does richer folder text help the new default?
+Every fixture so far embeds a folder as its lemmas only ("dog, domestic
+dog, Canis familiaris"). `build_data_encoders.py --folder-text
+title_def` adds ": " and the folder's own WordNet definition, the same
+form query text already has; nothing from any other entry (no child or
+held-out text) goes in. The text digest changes to ce187fcbba33…;
+`unfreeze_e5.py --folder-text title_def` rebuilds and checks it. Median
+folder text is 13 words (66 at most). For 133 of the 21,283 items
+(0.6%), a lemma of the item appears in its true folder's definition (6
+for a random folder); that is the folder's own entry and is kept.
+
+Fixed: split seed 3 with `--disjoint-test-from 1 2` (the rows of the
+confirmation above), e5-base-v2 at f52bf8ec…, 64 heads, k = 12, seeds
+1–3, 100 epochs, hop teacher τ 0.380, checkpoint by held-out hit@10.
+New arms, both with title_def folder vectors: frozen, and one trained
+query block. The title-only arms are the confirmation's committed runs
+on the same rows.
+
+Decision rule: definitions help the default if one block with title_def
+over one block with titles has a paired test hit@10 95% interval above
+zero (`compare_ranks.py --select hit10`). The frozen pair and hit@1,
+@50, @120 are reported from the same checkpoints.
+
 ## Recall by list size (reliability)
 
 The question here is how long a shortlist must be for the true folder

@@ -259,7 +259,7 @@ def project(p):
 
 
 # ---------------------------------------------------------------- encoder
-def task_from_wordnet(wordnet_noun, root):
+def task_from_wordnet(wordnet_noun, root, folder_text_mode="title"):
     """Rebuild the task exactly as build_data_encoders.py does: ordered IDs,
     tree arrays, the unprefixed texts and their digest."""
     syn = load_nouns(wordnet_noun)
@@ -273,7 +273,9 @@ def task_from_wordnet(wordnet_noun, root):
         parent[row[f]] = row[syn[f][2][0]]
         depth[row[f]] = depth[parent[row[f]]] + 1
     true_folder = np.array([row[syn[q][2][0]] for q in leaves], dtype=np.int32)
-    folder_text = [", ".join(syn[f][0]) for f in folders]
+    folder_text = [", ".join(syn[f][0]) + (": " + definition(syn[f][1])
+                                           if folder_text_mode == "title_def" else "")
+                   for f in folders]
     query_text = [", ".join(syn[q][0]) + ": " + definition(syn[q][1]) for q in leaves]
     digest = hashlib.sha256(json.dumps([folder_text, query_text]).encode()).hexdigest()
     return dict(folder_id=folders, query_id=leaves, parent=parent, depth=depth,
@@ -519,6 +521,9 @@ def main():
     ap.add_argument("--select-hits", type=int, nargs="*", default=[10, 50])
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--smoke", type=int, default=0, help="stop after this many steps; report memory")
+    ap.add_argument("--folder-text", choices=("title", "title_def"), default="title",
+                    help="the folder text the fixture was built with (build_data_encoders.py "
+                         "--folder-text); checked through the text digest")
     ap.add_argument("--check-only", action="store_true",
                     help="check the fixture (and the cached path over every query), then stop")
     ap.add_argument("--out", required=True)
@@ -526,7 +531,9 @@ def main():
     a = ap.parse_args()
 
     z = dict(np.load(a.data))
-    task = task_from_wordnet(a.wordnet_noun, a.root)
+    task = task_from_wordnet(a.wordnet_noun, a.root, a.folder_text)
+    if "folder_text_mode" in z and str(z["folder_text_mode"]) != a.folder_text:
+        raise SystemExit(f"fixture folder text is {z['folder_text_mode']}, not {a.folder_text}")
     check_fixture(z, task, a.root)
     texts = ["query: " + t for t in task["query_text"]]
     check = dict(fixture="ids, tree arrays and text digest match", queries=len(texts),
