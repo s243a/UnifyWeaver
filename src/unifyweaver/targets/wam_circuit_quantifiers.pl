@@ -33,6 +33,32 @@
 % Each Atom names a table holding that atom's value for every member, so
 % the circuit evaluates the body once per member and then reduces.
 %
+% Counting quantifiers (A7, after Cyc's thereExistAtLeast / AtMost /
+% Exactly) use the same per-member body wires, but sum them instead of
+% reducing them:
+%   Quant ::= forall | exists
+%           | at_least(K) | at_most(K) | exactly(K) | most
+% where K is a non-negative integer and most is "more than half of the
+% domain", i.e. at_least(D // 2 + 1) on a domain of D members.
+%
+% Three-valued counting reads the members as an interval of counts
+% [L, U]: L members are told true, and U members are not told false, so
+% every way of settling the open members gives a count between L and U.
+%   at_least(K): true when L >= K, false when U < K
+%   at_most(K):  true when U =< K, false when L > K
+%   exactly(K):  true when L >= K and U =< K, false when U < K or L > K
+% and anything else is unknown. In K3, L counts the members whose code is
+% 2 (relu(code - 1)), U is the sum of the codes minus L, and the answer is
+% 2 * [true] + 1 * [not false] - which, as L =< U, is [true] + [not false].
+% In Belnap, L sums the for channel and U is D minus the sum of the
+% against channel; for = [true condition], against = [false condition].
+% The sums are balanced add trees (N - 1 two-term affines, ceil(log2 N)
+% layers), the same shape as the min/max trees.
+% A member in conflict (both) counts on both sides, so L can exceed U and
+% the result can be both. The comparisons are boolean ops on integer sums,
+% exact on the FP32 grid. at_least(D) agrees with forall and at_least(1)
+% with exists, in both encodings; the tests check this.
+%
 % The reference folds (k3_ref_quant/4, belnap_ref_quant/4) state the
 % intended semantics independently of the circuit, for parity tests.
 
@@ -42,11 +68,13 @@
     k3_to_belnap/2,             % +K3Truth, -BelnapTruth
     cir_lower_min2/4,           % +Out, +A, +B, -Ops
     cir_lower_max2/4,           % +Out, +A, +B, -Ops
-    cir_lower_reduce/5,         % +min|max, +Identity, +InWires, +Out, -Ops
+    cir_lower_reduce/5,         % +min|max|sum, +Identity, +InWires, +Out, -Ops
     cir_reduce_depth/2,         % +N, -Depth  (ceil(log2 N); 0 for N =< 1)
     cir_quant_decls/4,          % +k3|belnap, +Atoms, +N, -Decls
-    cir_lower_k3_quant/5,       % +forall|exists, +Body, +N, +Out, -Ops
-    cir_lower_belnap_quant/6,   % +forall|exists, +Body, +N, +OutF, +OutA, -Ops
+    cir_check_quant/1,          % +Quant  (forall, exists or a counting one)
+    cir_counting_quant/1,       % +Quant  (at_least/at_most/exactly/most)
+    cir_lower_k3_quant/5,       % +Quant, +Body, +N, +Out, -Ops
+    cir_lower_belnap_quant/6,   % +Quant, +Body, +N, +OutF, +OutA, -Ops
     cir_run_k3_quant/4,         % +Quant, +Body, +Rows, -Truth
     cir_run_belnap_quant/4,     % +Quant, +Body, +Rows, -Truth
     quant_body_atoms/2,         % +Body, -Atoms (sorted, unique)
@@ -122,11 +150,13 @@ check_inputs(Ws) :-
     ).
 
 %% cir_lower_reduce(+Kind, +Identity, +InWires, +Out, -Ops) is det.
-%  Balanced pairwise min/max tree over InWires. Adjacent wires are paired
-%  at each layer; an odd wire out is carried up unchanged. With no inputs,
-%  Out is the constant Identity.
+%  Balanced pairwise min/max/sum tree over InWires. Adjacent wires are
+%  paired at each layer; an odd wire out is carried up unchanged. With no
+%  inputs, Out is the constant Identity. A sum node is a two-term affine,
+%  so every affine stays within the two terms the whole-circuit JAX scan
+%  takes.
 cir_lower_reduce(Kind, Identity, Ins, Out, Ops) :-
-    must_be(oneof([min, max]), Kind),
+    must_be(oneof([min, max, sum]), Kind),
     check_inputs([Out | Ins]),
     reduce(Kind, Identity, Ins, Out, Ops).
 
@@ -149,7 +179,9 @@ reduce_pairs(Kind, Pref, L, J, [A, B | Ws], [N | Ns], Ops) :-
     atomic_list_concat([Pref, '_l', L, '_', J], N),
     (   Kind == min
     ->  min2(N, A, B, PairOps)
-    ;   max2(N, A, B, PairOps)
+    ;   Kind == max
+    ->  max2(N, A, B, PairOps)
+    ;   PairOps = [affine(N, 0, [1 * A, 1 * B])]
     ),
     J1 is J + 1,
     reduce_pairs(Kind, Pref, L, J1, Ws, Ns, RestOps),
@@ -267,15 +299,40 @@ cir_quant_decls(belnap, Atoms, N, decls(Tables, Wires)) :-
               state_wire(q_for, grid(0, 1)),
               state_wire(q_against, grid(0, 1)) ].
 
-%% cir_lower_k3_quant(+Quant, +Body, +N, +Out, -Ops) is det.
-cir_lower_k3_quant(Quant, Body, N, Out, Ops) :-
-    must_be(oneof([forall, exists]), Quant),
-    must_be(atom, Out),
-    check_inputs([Out]),
-    must_be(nonneg, N),
-    % Validate the body before the member loop, so an empty domain gives
-    % the identity only for a well-formed body.
-    quant_body_atoms(Body, _),
+%% cir_check_quant(+Quant) is det.
+%  Quant is forall, exists, most, or at_least(K) / at_most(K) / exactly(K)
+%  with K a non-negative integer.
+cir_check_quant(Q) :-
+    (   var(Q)
+    ->  instantiation_error(Q)
+    ;   memberchk(Q, [forall, exists, most])
+    ->  true
+    ;   compound(Q),
+        compound_name_arity(Q, F, 1),
+        memberchk(F, [at_least, at_most, exactly])
+    ->  arg(1, Q, K),
+        must_be(nonneg, K)
+    ;   domain_error(circuit_quantifier, Q)
+    ).
+
+%% cir_counting_quant(+Quant) is semidet.
+cir_counting_quant(most).
+cir_counting_quant(at_least(_)).
+cir_counting_quant(at_most(_)).
+cir_counting_quant(exactly(_)).
+
+% most on D members is at_least(D // 2 + 1): more than half.
+count_form(most, D, at_least(K)) :- !, K is D // 2 + 1.
+count_form(Q, _, Q).
+
+% count_conds(+Quant, +L, +U, -TrueExpr, -FalseExpr): boolean conditions
+% on the count interval [L, U] (see the header).
+count_conds(at_least(K), L, U, ge(L, K), lt(U, K)).
+count_conds(at_most(K), L, U, le(U, K), gt(L, K)).
+count_conds(exactly(K), L, U, and(ge(L, K), le(U, K)), or(lt(U, K), gt(L, K))).
+
+% Per-member body wires and the ops that compute them.
+k3_members(Body, N, Ws, Ops) :-
     Max is N - 1,
     findall(W-BOps,
             ( between(0, Max, I),
@@ -283,17 +340,64 @@ cir_lower_k3_quant(Quant, Body, N, Out, Ops) :-
               k3_body(Body, Pref, I, 0, _, W, BOps) ),
             Pairs),
     pairs_keys_values(Pairs, Ws, BodyOps),
-    k3_top(Top),
-    (   Quant == forall
-    ->  reduce(min, Top, Ws, Out, ROps)
-    ;   reduce(max, 0, Ws, Out, ROps)
+    append(BodyOps, Ops).
+
+bel_members(Body, N, Fs, As, Ops) :-
+    Max is N - 1,
+    findall(F-A-BOps,
+            ( between(0, Max, I),
+              scratch(Pref),
+              bel_body(Body, Pref, I, 0, _, F-A, BOps) ),
+            Triples),
+    findall(F, member(F-_-_, Triples), Fs),
+    findall(A, member(_-A-_, Triples), As),
+    findall(B, member(_-_-B, Triples), BodyOps),
+    append(BodyOps, Ops).
+
+%% cir_lower_k3_quant(+Quant, +Body, +N, +Out, -Ops) is det.
+cir_lower_k3_quant(Quant, Body, N, Out, Ops) :-
+    cir_check_quant(Quant),
+    must_be(atom, Out),
+    check_inputs([Out]),
+    must_be(nonneg, N),
+    % Validate the body before the member loop, so an empty domain gives
+    % the identity only for a well-formed body.
+    quant_body_atoms(Body, _),
+    k3_members(Body, N, Ws, BodyOps),
+    (   cir_counting_quant(Quant)
+    ->  k3_count(Quant, N, Ws, Out, ROps)
+    ;   k3_top(Top),
+        (   Quant == forall
+        ->  reduce(min, Top, Ws, Out, ROps)
+        ;   reduce(max, 0, Ws, Out, ROps)
+        )
     ),
-    append(BodyOps, Flat),
-    append(Flat, ROps, Ops).
+    append(BodyOps, ROps, Ops).
+
+% K3 count: L = sum of relu(code - 1) (members told true), U = sum of
+% codes - L (members not told false). Out = [true] + [not false]. Both
+% sums are balanced add trees of two-term affines.
+k3_count(Quant, N, Ws, Out, Ops) :-
+    count_form(Quant, N, Q),
+    findall(R-[affine(D, -1, [1 * W]), reglu(R, D, 1)],
+            ( member(W, Ws), scratch(D), scratch(R) ),
+            Pairs),
+    pairs_keys_values(Pairs, Rs, TOps0),
+    append(TOps0, TOps),
+    scratch(L), scratch(SW), scratch(U), scratch(BT), scratch(BN),
+    reduce(sum, 0, Rs, L, LOps),
+    reduce(sum, 0, Ws, SW, SOps),
+    count_conds(Q, L, U, TrueC, FalseC),
+    append([ TOps, LOps, SOps,
+             [ affine(U, 0, [1 * SW, -1 * L]),
+               boolean(BT, TrueC),
+               boolean(BN, not(FalseC)),
+               affine(Out, 0, [1 * BT, 1 * BN]) ] ],
+           Ops).
 
 %% cir_lower_belnap_quant(+Quant, +Body, +N, +OutF, +OutA, -Ops) is det.
 cir_lower_belnap_quant(Quant, Body, N, OutF, OutA, Ops) :-
-    must_be(oneof([forall, exists]), Quant),
+    cir_check_quant(Quant),
     must_be(atom, OutF),
     must_be(atom, OutA),
     check_inputs([OutF, OutA]),
@@ -305,23 +409,31 @@ cir_lower_belnap_quant(Quant, Body, N, OutF, OutA, Ops) :-
     ),
     must_be(nonneg, N),
     quant_body_atoms(Body, _),
-    Max is N - 1,
-    findall(F-A-BOps,
-            ( between(0, Max, I),
-              scratch(Pref),
-              bel_body(Body, Pref, I, 0, _, F-A, BOps) ),
-            Triples),
-    findall(F, member(F-_-_, Triples), Fs),
-    findall(A, member(_-A-_, Triples), As),
-    findall(B, member(_-_-B, Triples), BodyOps),
-    (   Quant == forall
+    bel_members(Body, N, Fs, As, BodyOps),
+    (   cir_counting_quant(Quant)
+    ->  bel_count(Quant, N, Fs, As, OutF, OutA, ROps)
+    ;   Quant == forall
     ->  reduce(min, 1, Fs, OutF, FOps),
-        reduce(max, 0, As, OutA, AOps)
+        reduce(max, 0, As, OutA, AOps),
+        append(FOps, AOps, ROps)
     ;   reduce(max, 0, Fs, OutF, FOps),
-        reduce(min, 1, As, OutA, AOps)
+        reduce(min, 1, As, OutA, AOps),
+        append(FOps, AOps, ROps)
     ),
-    append(BodyOps, Flat),
-    append([Flat, FOps, AOps], Ops).
+    append(BodyOps, ROps, Ops).
+
+% Belnap count: L = sum of fors, U = N - sum of againsts (add trees).
+bel_count(Quant, N, Fs, As, OutF, OutA, Ops) :-
+    count_form(Quant, N, Q),
+    scratch(L), scratch(SA), scratch(U),
+    reduce(sum, 0, Fs, L, LOps),
+    reduce(sum, 0, As, SA, AOps),
+    count_conds(Q, L, U, TrueC, FalseC),
+    append([ LOps, AOps,
+             [ affine(U, N, [-1 * SA]),
+               boolean(OutF, TrueC),
+               boolean(OutA, FalseC) ] ],
+           Ops).
 
 % ---------------------------------------------------------------------------
 % Runners
@@ -388,11 +500,44 @@ check_ok(S) :-
 % ---------------------------------------------------------------------------
 
 k3_ref_quant(Quant, Body, Rows, Truth) :-
+    cir_check_quant(Quant),
     maplist(k3_ref_body(Body), Rows, Vs),
-    (   Quant == forall
+    (   cir_counting_quant(Quant)
+    ->  ref_count(Quant, Vs, [V]>>(V == true), [V]>>(V == false), Truth0),
+        k3_from_told(Truth0, Truth)
+    ;   Quant == forall
     ->  foldl(k3_and, Vs, true, Truth)
     ;   foldl(k3_or, Vs, false, Truth)
     ).
+
+% ref_count(+Quant, +Values, :ToldTrue, :ToldFalse, -Belnap): count the
+% members told true (L) and those not told false (U), then decide each
+% side by plain arithmetic, written out apart from count_conds/5.
+ref_count(Quant, Vs, IsT, IsF, Truth) :-
+    length(Vs, D),
+    include(IsT, Vs, Ts), length(Ts, L),
+    include(IsF, Vs, Fs), length(Fs, NF),
+    U is D - NF,
+    (   Quant == most
+    ->  K is D // 2 + 1, Q = at_least(K)
+    ;   Q = Quant
+    ),
+    ref_count_sides(Q, L, U, T, F),
+    bel_told(Truth, T, F).
+
+ref_count_sides(at_least(K), L, U, T, F) :-
+    yes_no(L >= K, T), yes_no(U < K, F).
+ref_count_sides(at_most(K), L, U, T, F) :-
+    yes_no(U =< K, T), yes_no(L > K, F).
+ref_count_sides(exactly(K), L, U, T, F) :-
+    yes_no((L >= K, U =< K), T), yes_no((U < K ; L > K), F).
+
+yes_no(G, YN) :- ( call(G) -> YN = yes ; YN = no ).
+
+% A Belnap answer from K3 inputs is never both (L =< U).
+k3_from_told(true, true).
+k3_from_told(false, false).
+k3_from_told(unknown, unknown).
 
 k3_ref_body(not(B), Row, V) :- !, k3_ref_body(B, Row, X), k3_not(X, V).
 k3_ref_body(and(A, B), Row, V) :- !,
@@ -420,8 +565,12 @@ k3_or(X, Y, Z) :-
     ).
 
 belnap_ref_quant(Quant, Body, Rows, Truth) :-
+    cir_check_quant(Quant),
     maplist(bel_ref_body(Body), Rows, Vs),
-    (   Quant == forall
+    (   cir_counting_quant(Quant)
+    ->  ref_count(Quant, Vs, [V]>>bel_told(V, yes, _),
+                  [V]>>bel_told(V, _, yes), Truth)
+    ;   Quant == forall
     ->  foldl(bel_and, Vs, true, Truth)
     ;   foldl(bel_or, Vs, false, Truth)
     ).
