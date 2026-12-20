@@ -70,10 +70,13 @@ compile_predicate(hello/0, _Options, Code) :-
 compile_predicate(Pred/Arity, Options, Code) :-
     (   rattle_compile_pattern(Pred/Arity, Options, _Pattern, Code0)
     ->  Code = Code0
-    ;   throw(error(domain_error(rattle_supported_predicate, Pred/Arity),
-                    context(rattle_target:compile_predicate/3,
-                            'no recursion pattern hook of the Rattle target accepts these clauses (see docs/RATTLE_TARGET.md for the shapes it compiles)')))
+    ;   rattle_refuse(Pred/Arity)
     ).
+
+rattle_refuse(PI) :-
+    throw(error(domain_error(rattle_supported_predicate, PI),
+                context(rattle_target:compile_predicate/3,
+                        'no recursion pattern hook of the Rattle target accepts these clauses (see docs/RATTLE_TARGET.md for the shapes it compiles)'))).
 
 %% rattle_pattern_order(-Patterns)
 %  The detectors compile_predicate/3 asks, in the advanced compiler's order.
@@ -84,27 +87,76 @@ rattle_pattern_order([tail_recursion, linear_recursion, multicall_linear_recursi
 %% rattle_compile_pattern(+Pred/Arity, +Options, -Pattern, -Code)
 %  Pattern is the first pattern in rattle_pattern_order/1 whose detector
 %  recognises Pred/Arity and whose Rattle hook accepts its clauses. Fails when
-%  none does. Throws domain_error(rattle_form, F) for an unknown form.
+%  none does, or when Pred/Arity has no clauses in user. Throws
+%  domain_error(rattle_form, F) for an unknown form, and
+%  domain_error(rattle_predicate_name, Pred) for a name the target can't emit.
 rattle_compile_pattern(Pred/Arity, Options, Pattern, Code) :-
     option(rattle_form(Form), Options, plain),
     (   memberchk(Form, [plain, dialect])
     ->  true
     ;   throw(error(domain_error(rattle_form, Form), context(rattle_target:compile_predicate/3, _)))
     ),
+    rattle_has_clauses(Pred/Arity),
+    rattle_check_name(Pred),
     rattle_pattern_order(Patterns),
     member(Pattern, Patterns),
     rattle_try_pattern(Pattern, Pred/Arity, [rattle_form(Form)|Options], Code),
     !.
 
+% A predicate with no clauses is not recognised by any pattern. It is checked
+% here, before any detector runs, so that every error a detector or hook raises
+% (a missing helper included) reaches the caller.
+rattle_has_clauses(Pred/Arity) :-
+    atom(Pred), integer(Arity), Arity >= 0,
+    functor(Head, Pred, Arity),
+    predicate_property(user:Head, defined),
+    \+ predicate_property(user:Head, foreign),
+    once(clause(user:Head, _)).
+
+%% rattle_check_name(+Pred)
+%  The function is named after the predicate (Rattle's reserved words get a
+%  trailing _, as sanitize_rattle_name/2 does). Refused: a name that isn't a
+%  lowercase ASCII identifier, a Rust keyword, and a name the generated main
+%  uses (main itself, and the locals in scope where main calls the function).
+rattle_check_name(Pred) :-
+    (   rattle_emittable_name(Pred)
+    ->  true
+    ;   throw(error(domain_error(rattle_predicate_name, Pred),
+                    context(rattle_target:compile_predicate/3,
+                            'the name is not a lowercase ASCII identifier, is a Rust keyword, or is a name the generated main uses')))
+    ).
+
+rattle_emittable_name(Pred) :-
+    atom(Pred),
+    Pred \== '_',
+    atom_codes(Pred, [C|Cs]),
+    rattle_name_start(C),
+    forall(member(D, Cs), rattle_name_char(D)),
+    \+ rattle_rust_keyword(Pred),
+    \+ rattle_main_name(Pred).
+
+rattle_name_start(C) :- ( C >= 0'a, C =< 0'z -> true ; C =:= 0'_ ).
+rattle_name_char(C) :- ( rattle_name_start(C) -> true ; C >= 0'0, C =< 0'9 ).
+
+% Rust 2024 strict and reserved keywords. gen is also a Rattle reserved word
+% and is mapped to gen_ instead (sanitize_rattle_name/2), so it isn't here.
+rattle_rust_keyword(K) :-
+    memberchk(K, [as, async, await, break, const, continue, crate, dyn, else, enum,
+                  extern, false, fn, for, if, impl, in, let, loop, match, mod, move,
+                  mut, pub, ref, return, self, static, struct, super, trait, true,
+                  type, unsafe, use, where, while, abstract, become, box, do, final,
+                  macro, override, priv, try, typeof, unsized, virtual, yield]).
+
+% main, and the locals in scope where a generated main calls the function.
+rattle_main_name(N) :- memberchk(N, [main, items, driver_arg, driver_input]).
+
 % The hooks read the caller's options from a global, since the advanced
 % compiler passes them only target(rattle). The detectors and the advanced
 % compiler print progress and "no support for target" lines; that output is
-% dropped. A predicate with no clauses raises existence_error in some
-% detectors, which counts as not recognised.
+% dropped. Errors are not caught.
 rattle_try_pattern(Pattern, PI, Options, Code) :-
     b_setval(rattle_hook_options, Options),
-    catch(with_output_to(string(_), rattle_pattern_goal(Pattern, PI, Code)),
-          error(existence_error(_, _), _), fail).
+    with_output_to(string(_), rattle_pattern_goal(Pattern, PI, Code)).
 
 rattle_pattern_goal(tail_recursion, PI, Code) :-
     tail_recursion:can_compile_tail_recursion(PI),
@@ -385,8 +437,17 @@ rattle_ident_start(C) :- ( code_type(C, csymf) -> true ; C == 0'_ ).
 rattle_ident_char(C) :- code_type(C, csym).
 
 %% rattle_specs(+Pred/Arity, -Text): the crate's specs/Lib.antt for the plain form.
-rattle_specs(test_sum/3, Text) :-
-    Text = "-- Generated by UnifyWeaver Rattle Target - specs for test_sum/3
+%  Given for any predicate whose plain form compile_predicate/3 emits through the
+%  tail recursion hook (the add-accumulator shape), under any name; refused like
+%  compile_predicate/3 otherwise. PrefixSumsFit keeps its name until a second
+%  predicate shares the crate (stage 2 plan, rule 8).
+rattle_specs(PI, Text) :-
+    (   PI = Pred/3,
+        rattle_compile_pattern(PI, [rattle_form(plain)], tail_recursion, _)
+    ->  true
+    ;   rattle_refuse(PI)
+    ),
+    format(string(Text), "-- Generated by UnifyWeaver Rattle Target - specs for ~w/3
 -- EXPERIMENTAL: not yet checked by a Rattle build.
 
 from Rattle.core.specs.Numbers.Int use Fits
@@ -398,4 +459,4 @@ from std.List use List, [], ◌∷◌
 pub PrefixSumsFit : ℤ → List ℤ → Type 0
 PrefixSumsFit total [] = Fits 64 total
 PrefixSumsFit total (x ∷ rest) = Fits 64 total × PrefixSumsFit (total +ℤ x) rest
-".
+", [Pred]).

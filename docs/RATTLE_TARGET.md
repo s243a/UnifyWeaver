@@ -67,6 +67,16 @@ recursion treated as tail, fold and general recursion are not asked (deferred in
 plan). `test_sum/3` goes through the tail recursion hook as before, and its output is
 unchanged byte for byte in both forms.
 
+Since dispatch goes by shape, a predicate with `test_sum/3`'s clauses under another
+name compiles too, under its own name, and `rattle_specs/2` gives its specs (the same
+`PrefixSumsFit`, which keeps its name until a second predicate shares a crate). Names
+are checked first: a name that isn't a lowercase ASCII identifier, a Rust keyword, or
+a name the generated `main` uses (`main`, `items`, `driver_arg`, `driver_input`) is
+refused with `domain_error(rattle_predicate_name, Name)`; Rattle's reserved words get
+a trailing `_` as before. A predicate with no clauses is refused before any detector
+runs, and any error a detector or hook raises, a missing helper included, reaches the
+caller rather than counting as "not recognised".
+
 Driver: `rattle_driver_main(Form, Input, Call, Main)` writes a `main` that reads one
 argument from `std::env::args()`, prints `Call` (a Rust expression over
 `driver_input`) with `println!`, and exits with status 2 and a message on stderr,

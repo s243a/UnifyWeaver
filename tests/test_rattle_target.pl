@@ -574,6 +574,124 @@ test_dispatch_refuses :-
             ->  pass(T) ;   fail_test(T, 'not recognised, or not refused') )
         )).
 
+% dot's review of #4534: a renamed predicate with test_sum/3's shape gets
+% complete output (code and specs) under its own name; names the target can't
+% emit are refused; and a hook's own errors are not taken as "not recognised".
+:- dynamic sum_alias/3, rattle_probe_broken/2.
+sum_alias([], Acc, Acc).
+sum_alias([H|T], Acc, S) :- Acc1 is Acc + H, sum_alias(T, Acc1, S).
+rattle_probe_broken([], 0).
+rattle_probe_broken([_|T], N) :- rattle_probe_broken(T, N0), N is N0 + 1.
+
+% A test-only hook whose helper is missing: its existence error must surface.
+linear_recursion:compile_linear_pattern(rattle, "rattle_probe_broken", 2, _, _, _, _, Code) :-
+    rattle_missing_helper(Code).
+
+source_alias([Items, Seed], S) :- sum_alias(Items, Seed, S).
+
+% Swap "test_sum" for New in Text, every occurrence.
+renamed(Text, New, Out) :-
+    split_string_all(Text, "test_sum", Parts),
+    atomic_list_concat(Parts, New, A), atom_string(A, Out).
+split_string_all(Text, Sep, Parts) :-
+    (   sub_string(Text, B, _, A, Sep)
+    ->  sub_string(Text, 0, B, _, P), sub_string(Text, _, A, 0, Rest),
+        split_string_all(Rest, Sep, Ps), Parts = [P|Ps]
+    ;   Parts = [Text]
+    ).
+
+test_renamed_plain :-
+    T = 'Rattle: a renamed test_sum shape gets its own plain code and specs',
+    sum_code(plain, [], Code0), rattle_specs(test_sum/3, Specs0),
+    rattle_target:compile_predicate(sum_alias/3, [], Code),
+    rattle_specs(sum_alias/3, Specs),
+    renamed(Code0, "sum_alias", Want), renamed(Specs0, "sum_alias", WantSpecs),
+    (   rattle_compile_pattern(sum_alias/3, [], tail_recursion, _),
+        Code == Want, Specs == WantSpecs,
+        sub_string(Code, _, _, _, "pub fn sum_alias(")
+    ->  pass(T) ;   fail_test(T, 'renamed output differs from test_sum with the name changed') ).
+
+test_renamed_dialect :-
+    T = 'Rattle: a renamed test_sum shape gets its own dialect code, fixed and args',
+    rattle_target:compile_predicate(sum_alias/3, [rattle_form(dialect), seed(7), items([3,-2,5])], Fixed),
+    rattle_target:compile_predicate(sum_alias/3, [rattle_form(dialect), input(args), seed(7)], Args),
+    (   sub_string(Fixed, _, _, _, "fn sum_alias(items: &[i64], seed: i64) -> i64 {"),
+        sub_string(Fixed, _, _, _, "println!(\"{}\", sum_alias(&items, 7));"),
+        sub_string(Args, _, _, _, "println!(\"{}\", sum_alias(&driver_input, 7));"),
+        \+ sub_string(Fixed, _, _, _, "test_sum"), \+ sub_string(Args, _, _, _, "test_sum"),
+        lint_rattle_source(Args, [form(dialect)], [])
+    ->  pass(T) ;   fail_test(T, 'renamed dialect code wrong') ).
+
+test_maraca_renamed :-
+    maraca_check('Rattle: renamed code and specs parse, and the search finds no counter-example (maraca-pl)',
+        ( rattle_target:compile_predicate(sum_alias/3, [], Code), parses(Code),
+          rattle_target:compile_predicate(sum_alias/3, [rattle_form(dialect), input(args), seed(7)], Args), parses(Args),
+          rattle_specs(sum_alias/3, Specs),
+          antt_syntax:antt_check_text(Specs, R0), R0 == ok,
+          contract_search(Code, Specs, source_alias, [runs(500), seed(1)], R),
+          (   R = report(_, []) -> true ; format('  ~q~n', [R]), fail ) )).
+
+test_renamed_swi :-
+    T = 'Rattle: renamed driver build matches SWI',
+    (   process_which(rustc)
+    ->  rattle_target:compile_predicate(sum_alias/3, [rattle_form(dialect), input(args), seed(7)], Code),
+        sum_alias([3,-2,5], 7, Expected),
+        with_built(Code, rattle_alias, Bin,
+            (   run_bin(Bin, ["3,-2,5"], S, O),
+                ( S == exit(0), number_string(Got, O), Got =:= Expected -> pass(T) ; fail_test(T, S-O) ) ), T)
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+% Assert test_sum/3's clauses under Name/3, run Goal, remove them again.
+with_sum_shape(Name, Goal) :-
+    H1 =.. [Name, [], Acc0, Acc0],
+    H2 =.. [Name, [H|T], Acc, S], C2 =.. [Name, T, Acc1, S],
+    assertz(H1), assertz((H2 :- Acc1 is Acc + H, C2)),
+    functor(G, Name, 3),
+    call_cleanup(Goal, retractall(G)).
+
+name_refused(Name, Form) :-
+    with_sum_shape(Name,
+        catch(( rattle_target:compile_predicate(Name/3, [rattle_form(Form)], _), R = emitted ),
+              error(domain_error(rattle_predicate_name, Name), _), R = refused)),
+    R == refused.
+
+test_names_refused :-
+    forall(member(Name, [main, items, driver_input, loop, 'sum-alias', 'Sum', 'σ']),
+        (   format(atom(T), 'Rattle: predicate name ~q refused in both forms and by rattle_specs', [Name]),
+            (   name_refused(Name, plain), name_refused(Name, dialect),
+                with_sum_shape(Name,
+                    catch(( rattle_specs(Name/3, _), R = emitted ),
+                          error(domain_error(rattle_predicate_name, Name), _), R = refused)),
+                R == refused
+            ->  pass(T) ;   fail_test(T, 'name accepted') )
+        )).
+
+test_reserved_name_mapped :-
+    T = 'Rattle: a Rattle reserved word as name is emitted with a trailing _',
+    with_sum_shape(ghost,
+        (   rattle_target:compile_predicate(ghost/3, [], Plain),
+            rattle_target:compile_predicate(ghost/3, [rattle_form(dialect), input(args)], Dialect),
+            rattle_specs(ghost/3, Specs) )),
+    (   sub_string(Plain, _, _, _, "pub fn ghost_("),
+        sub_string(Dialect, _, _, _, "ghost_(&driver_input, 0)"),
+        sub_string(Specs, _, _, _, "specs for ghost/3")
+    ->  pass(T) ;   fail_test(T, 'ghost not mapped to ghost_') ).
+
+test_specs_refused :-
+    T = 'Rattle: rattle_specs refuses predicates the target does not compile',
+    (   forall(member(PI, [factorial/2, count_items/3, nothere/3, hello/0]),
+            catch(( rattle_specs(PI, _), fail ), error(domain_error(rattle_supported_predicate, PI), _), true))
+    ->  pass(T) ;   fail_test(T, 'specs given for an unsupported predicate') ).
+
+test_hook_error_propagates :-
+    T = 'Rattle: a hook that calls a missing helper raises, not refuses',
+    catch(( rattle_target:compile_predicate(rattle_probe_broken/2, [], _), R = emitted ),
+          E, R = caught(E)),
+    (   R = caught(error(existence_error(procedure, PI), _)),
+        ( PI = _:rattle_missing_helper/1 -> true ; PI == rattle_missing_helper/1 )
+    ->  pass(T) ;   fail_test(T, R) ).
+
 % S2.0: the driver main (rattle_driver_main/4) and vec! forms (rattle_vec/2).
 sum_args_code(Seed, Code) :-
     sum_code(dialect, [input(args), seed(Seed)], Code).
@@ -799,4 +917,6 @@ run_tests :-
     test_dispatch_order, test_dispatch_test_sum_tail, test_dispatch_later_pattern, test_dispatch_refuses,
     test_driver_golden, test_driver_shape, test_driver_full_range, test_driver_refuses_bad_spec, test_driver_lint, test_maraca_driver,
     test_vec_forms, test_maraca_vec, test_driver_swi, test_driver_domain, test_vec_rustc,
+    test_renamed_plain, test_renamed_dialect, test_maraca_renamed, test_renamed_swi,
+    test_names_refused, test_reserved_name_mapped, test_specs_refused, test_hook_error_propagates,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).
