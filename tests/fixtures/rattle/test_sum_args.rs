@@ -29,5 +29,17 @@ fn main() {
             }
         }
     }
+    {
+        let mut driver_total: i64 = 0;
+        for &value in &driver_input {
+            driver_total = match driver_total.checked_add(value) {
+                Some(total) => total,
+                None => {
+                    eprintln!("a running value from the seed 0 leaves the i64 range");
+                    std::process::exit(2);
+                }
+            };
+        }
+    }
     println!("{}", test_sum(&driver_input, 0));
 }
