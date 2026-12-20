@@ -172,7 +172,9 @@ an optimized build too, where `acc += item` would wrap. `input(args)` uses it fo
 step, `test_sum/3` included (its golden file `test_sum_args.rs` gained the check). The
 fixed-input `main` makes the same check when it is generated, and refuses with
 `domain_error(rattle_i64_running_values, Seed-Items)`; a seed outside `i64` is refused
-with `domain_error(rattle_seed, Seed)`.
+with `domain_error(rattle_seed, Seed)`, and an item outside `i64` with
+`domain_error(rattle_i64_item, Item)`, even when the fold ignores it (`Acc + 1`) or the
+running values fit (a product of 0), since it is emitted as an `i64` literal.
 
 Checks: the new forms pass the lint and allowlist and parse (maraca-pl); rustc builds
 each step's fixed `main` and driver, and they match SWI on three lists each; the

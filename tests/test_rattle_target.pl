@@ -1015,15 +1015,22 @@ test_driver_totals :-
     ).
 
 test_fixed_totals_refused :-
-    T = 'Rattle: fixed main refuses a seed or running value outside i64 at generation',
+    T = 'Rattle: fixed main refuses a seed, item or running value outside i64 at generation',
     (   step_code(test_sum, [seed(9223372036854775807), items([-1, 1])], _),
         catch(step_code(test_sum, [seed(9223372036854775807), items([1, -1])], _),
               error(domain_error(rattle_i64_running_values, _), _), C1 = true), C1 == true,
         catch(step_code(mul_fold, [seed(4611686018427387904), items([2, 0])], _),
               error(domain_error(rattle_i64_running_values, _), _), C2 = true), C2 == true,
         catch(step_code(count_items, [seed(9223372036854775808), input(args)], _),
-              error(domain_error(rattle_seed, _), _), C3 = true), C3 == true
-    ->  pass(T) ;   fail_test(T, 'out-of-range seed or running value accepted') ).
+              error(domain_error(rattle_seed, _), _), C3 = true), C3 == true,
+        % dot's review of #4537: an item outside i64 is refused even when the
+        % running values fit (a product of 0) or the fold ignores it (Acc + 1).
+        catch(step_code(mul_fold, [seed(0), items([9223372036854775808])], _),
+              error(domain_error(rattle_i64_item, 9223372036854775808), _), C4 = true), C4 == true,
+        catch(step_code(count_items, [seed(0), items([3, -9223372036854775809])], _),
+              error(domain_error(rattle_i64_item, -9223372036854775809), _), C5 = true), C5 == true,
+        step_code(count_items, [seed(0), items([9223372036854775807, -9223372036854775808])], _)
+    ->  pass(T) ;   fail_test(T, 'out-of-range seed, item or running value accepted') ).
 
 test_driver_totals_spec :-
     T = 'Rattle: driver totals check refuses an unknown step and an out-of-range seed',

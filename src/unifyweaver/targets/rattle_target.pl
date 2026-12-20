@@ -345,6 +345,13 @@ rattle_fold_main(fixed, Step, Name, Seed, Opts, Main) :-
     !,
     option(items(Items), Opts, []),
     must_be(list(integer), Items),
+    % Each item is emitted as an i64 literal, so it must fit itself, even when
+    % the fold ignores it (add_one) or the running values fit (a product of 0).
+    (   member(Item, Items), \+ rattle_in_i64(Item)
+    ->  throw(error(domain_error(rattle_i64_item, Item),
+                    context(rattle_target:compile_predicate/3, 'an item is outside the i64 range')))
+    ;   true
+    ),
     (   rattle_running_values_fit(Step, Seed, Items)
     ->  true
     ;   throw(error(domain_error(rattle_i64_running_values, Seed-Items),
