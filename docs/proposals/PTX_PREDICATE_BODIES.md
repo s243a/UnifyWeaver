@@ -19,7 +19,7 @@ unrolled from the clauses, and the parent walk is derived (§6 item 3).
 passes that carry state, instead of one pass unrolled to the bound
 **[John]**. **Exists** (#4532).
 
-**Slice 4 (Dec 20):** S5 per-row aggregates exist (§9): `count`, `sum`,
+**Slice 4 (Dec 20):** S5 per-row aggregates exist (§10): `count`, `sum`,
 `max`, `min` over an enumeration bounded per row, and the generic
 `tree_distance/3` lowered from the addendum's clauses as a parity check
 on the named methods (§5), kept out of the production method list.
@@ -245,7 +245,7 @@ shared(A, B, C) :- aggregate_all(count, (anc(A, X), anc(B, X)), C).
   (`count`, `sum`) or a `select` chain (`max`, `min`). Padding slots are
   masked out on *both* sides of a comparison **[dot]**: two padded rows
   agree on their zeros, and those must not count. **Exists** (slice 4,
-  §9): each slot is one proof with its own existence wire, so a padded
+  §10): each slot is one proof with its own existence wire, so a padded
   slot can neither count nor match another; the count-of-agreeing-columns
   in `tree_dist(table)` is the hand-made instance.
 - **Over a whole table axis** (all folders, all edges): this is a
@@ -423,7 +423,7 @@ column), and skip the second table.
    not grow with the bound; §8's looped passes are the first step.
 4. **S5 per-row aggregates**, then the generic `tree_distance/3` as the
    parity check of §5.
-   **Exists:** §9.
+   **Exists:** §10.
 
 Each slice extends `supported/1` in `ptx_predicate.pl` by classification,
 not by name.
@@ -666,12 +666,12 @@ earlier one is done, which would bring the worst case to three.
 - GPU checks 11 to 14 in `examples/ptx_rows/gpu_check.py`, with the
   measurements of 8.6.
 
-## 9. Aggregates (slice 4)
+## 10. Aggregates (slice 4)
 
 `aggregate_all(count | sum(E) | max(E) | min(E), G, R)` inside a row,
 where the classifier has bounded `G`'s proofs per row (S5).
 
-### 9.1 How it compiles
+### 10.1 How it compiles
 
 - **One slot per proof, in SWI's order.** `G` is compiled as an
   enumeration in continuation-passing style: each proof reaches the
@@ -705,7 +705,7 @@ where the classifier has bounded `G`'s proofs per row (S5).
   launch, S6), an aggregate inside a looped recursion site (§8), `bag` and
   `set` (variable-length outputs, the classifier).
 
-### 9.2 The generic `tree_distance/3`
+### 10.2 The generic `tree_distance/3`
 
 The addendum's definition lowers from its clauses with only declarations
 added: `ptx_tree(root/1, parent/2)`, `ids([2])` on `parent/2` (the
@@ -726,7 +726,7 @@ slots).
 48 ops per pair of ancestor slots at 64, against 65 column compares for
 `tree_dist(table)` and about 6 probe pairs for `bsearch`.)
 
-### 9.3 What exists
+### 10.3 What exists
 
 - `ptx_row_lower.pl`, section "Aggregates"; `ptx_row_oracle.pl` runs
   `aggregate_all/3` as SWI does (every proof inside it, each running sum

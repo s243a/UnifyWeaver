@@ -33,7 +33,7 @@ compares every row with SWI-Prolog (``ptx_row_oracle.pl``): the answer,
   carried state, against SWI and a pass model, [dot]'s four-pass fixture,
   the recursions §8.2 leaves unrolled, the op's fixed passes and its
   checked wrapper;
-* slice 4, aggregates (note §9): ``count``, ``sum``, ``max`` and ``min``
+* slice 4, aggregates (note §10): ``count``, ``sum``, ``max`` and ``min``
   over table scans, joins padded on both sides, overlapping clauses (every
   proof counts), control inside the goal and errors in SWI's order; the
   addendum's ``tree_distance/3`` lowered from its clauses against SWI, the

@@ -62,7 +62,7 @@ Checks, each printed as PASS / FAIL:
     fraction of rows still resumable after 2 and 3 passes by the pair's
     deeper node.
 
-15. slice 4 (note §9): every aggregate of tests/test_ptx_rows.py
+15. slice 4 (note §10): every aggregate of tests/test_ptx_rows.py
     (``AggregateTest``: count, sum, max, min, a bound result, padded joins,
     every proof counted, control inside, errors in SWI's order) matches
     SWI and the simulator on the GPU, with ok, bad, fail, incomplete and
@@ -516,7 +516,7 @@ def main() -> int:
             print("  " + line)
 
     # ---------------------------------------------------------------
-    # Slice 4: aggregates (note §9)
+    # Slice 4: aggregates (note §10)
     agg_cases = {
         "liked/2": [[x] for x in T.AGG_IDS],
         "total/2": [[x] for x in T.AGG_IDS],

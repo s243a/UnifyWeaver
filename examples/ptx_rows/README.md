@@ -176,7 +176,7 @@ integer in `1..N` makes the row `bad` with its head position; any other
 input that is not an integer within ±2^24 makes it `check_failed`. A bad
 row is `ROW_OK` with `bad > 0` and outputs 0, as in #4498.
 
-## Aggregates (slice 4, note §9)
+## Aggregates (slice 4, note §10)
 
 `aggregate_all(count | sum(E) | max(E) | min(E), G, R)` compiles when the
 classifier has bounded `G`'s proofs per row. Each proof of `G`, in SWI's
