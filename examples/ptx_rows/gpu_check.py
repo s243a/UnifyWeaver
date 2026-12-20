@@ -51,7 +51,8 @@ Checks, each printed as PASS / FAIL:
     ``resumable`` included, every decided row matches SWI, and dot's
     fixture (two depth-64 leaves under the root) is resumable after 3
     passes and 128 after 4;
-12. no host synchronisation inside a warmed looped (no-sync) call;
+12. no host synchronisation inside a warmed looped (no-sync) call, on the
+    default and on a non-default stream, matching the simulator;
 13. a mixed looped batch (answers, bad IDs, rows past the bound, resumable
     rows) on a non-default stream with queued work matches the simulator;
 14. measurements for dot, against slice 3's single pass at JIT level 1:
@@ -388,20 +389,31 @@ def main() -> int:
         four = op.checked(x, max_passes=4)
         assert four["outputs"].cpu().tolist() == [[128]], four["outputs"]
 
-    @check("looped passes: no host synchronisation inside a warmed no-sync call")
+    @check("looped passes: no host synchronisation inside a warmed no-sync call "
+           "(default and non-default stream)")
     def _12():
         op = state["loop_op"]
         x = torch.tensor([[a, b] for a in range(-2, 258, 7) for b in range(-2, 258, 9)],
                          dtype=torch.int64, device=dev)
         op(x)
         torch.cuda.synchronize()
-        torch.cuda.set_sync_debug_mode("error")
-        try:
-            r = op.run(x)
-        finally:
-            torch.cuda.set_sync_debug_mode("default")
-        assert r["outputs"].is_cuda and r["resumable"].is_cuda and r["status"].is_cuda
-        assert int((r["status"] == ROW_OK).sum()) > 0
+        s = torch.cuda.Stream(device=dev)
+        for stream in (None, s):
+            torch.cuda.set_sync_debug_mode("error")
+            try:
+                if stream is None:
+                    r = op.run(x)
+                else:
+                    with torch.cuda.stream(stream):
+                        r = op.run(x)
+            finally:
+                torch.cuda.set_sync_debug_mode("default")
+            if stream is not None:
+                stream.synchronize()
+            assert r["outputs"].is_cuda and r["resumable"].is_cuda and r["status"].is_cuda
+            assert int((r["status"] == ROW_OK).sum()) > 0
+            got = loop_results(r)[:100]
+            assert got == loop_cpu(op.rp, x.cpu().tolist()[:100], 2), "differs from the simulator"
 
     @check("looped passes: a mixed batch on a non-default stream")
     def _13():
