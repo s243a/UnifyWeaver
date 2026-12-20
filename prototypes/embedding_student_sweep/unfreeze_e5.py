@@ -525,7 +525,7 @@ def main():
         check.update(cache_rows_checked=int(len(cos)), cache_cosine_min=float(cos.min()))
         print(f"cache built in {time.time() - t0:.0f}s; cached path vs fixture cosine over "
               f"all {len(cos)} queries: min {cos.min():.6f}", flush=True)
-        if cos.min() < 0.999:
+        if not (np.isfinite(cos).all() and cos.min() >= 0.999):    # NaN fails too
             raise SystemExit("cached query path does not reproduce the fixture's vectors")
 
         def make_tower():

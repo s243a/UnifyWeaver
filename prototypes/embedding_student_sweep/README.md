@@ -465,8 +465,8 @@ it get a one-block run. KL is not compared across teachers.
 **Absorption does not beat a hop teacher of the same sharpness: test
 hit@10 +0.17 over the matched hop arm (95% −0.61 to +1.00), so by the
 rule above it gets no one-block run. Both beat the original hop teacher
-by about 6.6 points of hit@10 and 3.1 of hit@50: the gain comes from a
-sharper teacher, not from absorption's shape.**
+by about 6.6 points of hit@10 and 3.1 of hit@50, and the matched-hop
+control recovered nearly all of absorption's gain.**
 
 Fixture rebuilt on the PC: text digest cfb2673a…, and `--check-only`
 passed on all 21,283 queries (minimum cosine 0.9999998; the check ran
@@ -497,8 +497,10 @@ Paired, `compare_ranks.py --select hit10`:
 | × degree − matched hop | +0.61 (−0.17 to +1.44) | +0.34 (−0.22 to +0.88) |
 | matched hop (frozen) − 2 trained blocks (hop τ 1) | +0.97 (−0.38 to +2.25) | +3.16 (+2.14 to +4.16) |
 
-- **Teacher sharpness is the lever.** Matching the true-folder mass
-  alone gives almost all of absorption's gain, at hit@10 and at hit@50.
+- **The matched-hop control recovered nearly all of the gain,** at
+  hit@10 and at hit@50, so a sharper hop teacher does about as well as
+  absorption here; this does not separate sharpness from every other
+  difference between the two teachers.
 - **The degree prior is a hint, not a pass:** its interval over plain
   absorption starts at zero (every seed slightly positive), and it is
   level with the matched hop arm. The item prior does nothing at hit@10.
