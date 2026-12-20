@@ -381,9 +381,10 @@ holds(exactly(K), _, C, H) :- ( C =:= K -> H = yes ; H = no ).
 holds(most, D, C, H) :- ( 2 * C > D -> H = yes ; H = no ).
 
 % Shape: K3 adds one relu per member and two booleans; Belnap adds only
-% the two booleans (one per channel) and no relu beyond the body.
+% the two booleans (one per channel) and no relu beyond the body. (On
+% fewer than 2 members at_least(2) is decided at compile time.)
 test(counting_shape) :-
-    forall(between(0, 9, N),
+    forall(between(2, 9, N),
            ( cir_lower_k3_quant(at_least(2), p, N, q, K3Ops),
              include([O]>>(O = reglu(_, _, _)), K3Ops, KR), length(KR, N),
              include([O]>>(O = boolean(_, _)), K3Ops, KB), length(KB, 2),
@@ -406,6 +407,30 @@ test(sum_tree) :-
     S =:= 2,
     eval_reduce(sum, 0, [], q, Z),
     Z =:= 0.
+
+% dot, on #4530: a K beyond the domain is decided at compile time, so
+% no comparison literal leaves the exact FP32 grid (2^24 + 1 is not on it).
+test(counting_large_k) :-
+    Big = 16777217,
+    forall(member(Enc-Rows, [k3-[[p-true]], belnap-[[p-true]], belnap-[[p-both]]]),
+           ( run(Enc, at_least(Big), p, Rows, false),
+             run(Enc, exactly(Big), p, Rows, false),
+             run(Enc, at_most(Big), p, Rows, true),
+             ref(Enc, at_least(Big), p, Rows, false),
+             ref(Enc, at_most(Big), p, Rows, true) )),
+    cir_lower_k3_quant(at_least(Big), p, 1, q, [affine(q, 0, [])]),
+    cir_lower_belnap_quant(at_most(Big), p, 1, f, a,
+                           [affine(f, 1, []), affine(a, 0, [])]).
+
+% The K3 sum of codes reaches 2D, a Belnap channel sum D: both must stay
+% on the exact grid, checked before any member is lowered.
+test(counting_k3_domain_limit,
+     error(domain_error(exact_count_domain_size(k3), 8388609), _)) :-
+    cir_lower_k3_quant(at_least(1), p, 8388609, q, _).
+
+test(counting_belnap_domain_limit,
+     error(domain_error(exact_count_domain_size(belnap), 16777217), _)) :-
+    cir_lower_belnap_quant(most, p, 16777217, f, a, _).
 
 test(counting_quant_negative_k, error(type_error(nonneg, -1), _)) :-
     cir_lower_k3_quant(at_least(-1), p, 2, q, _).

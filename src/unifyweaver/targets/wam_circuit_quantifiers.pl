@@ -41,9 +41,11 @@
 % where K is a non-negative integer and most is "more than half of the
 % domain", i.e. at_least(D // 2 + 1) on a domain of D members.
 %
-% Three-valued counting reads the members as an interval of counts
-% [L, U]: L members are told true, and U members are not told false, so
-% every way of settling the open members gives a count between L and U.
+% Three-valued counting works on two counts: L, the members told true,
+% and U, the members not told false. In K3, [L, U] is the completion
+% interval: every way of settling the open members gives a count in it.
+% In Belnap they are independent evidence bounds, not a range of possible
+% counts: a member in conflict counts on both sides, so L can exceed U.
 %   at_least(K): true when L >= K, false when U < K
 %   at_most(K):  true when U =< K, false when L > K
 %   exactly(K):  true when L >= K and U =< K, false when U < K or L > K
@@ -51,13 +53,18 @@
 % 2 (relu(code - 1)), U is the sum of the codes minus L, and the answer is
 % 2 * [true] + 1 * [not false] - which, as L =< U, is [true] + [not false].
 % In Belnap, L sums the for channel and U is D minus the sum of the
-% against channel; for = [true condition], against = [false condition].
-% The sums are balanced add trees (N - 1 two-term affines, ceil(log2 N)
-% layers), the same shape as the min/max trees.
-% A member in conflict (both) counts on both sides, so L can exceed U and
-% the result can be both. The comparisons are boolean ops on integer sums,
-% exact on the FP32 grid. at_least(D) agrees with forall and at_least(1)
-% with exists, in both encodings; the tests check this.
+% against channel; for = [true condition], against = [false condition],
+% so a conflict can give both. The sums are balanced add trees (N - 1
+% two-term affines, ceil(log2 N) layers), the same shape as the min/max
+% trees, and the comparisons are boolean ops on integer sums. at_least(D)
+% agrees with forall and at_least(1) with exists, in both encodings; the
+% tests check this.
+%
+% Exact mode: a K beyond the domain (K > D) is decided at compile time
+% (at_least and exactly false, at_most true), so no comparison literal
+% exceeds D. The K3 sum of scaled codes reaches 2D, so K3 counting takes
+% D =< 2^23 and Belnap counting D =< 2^24; larger domains are rejected
+% before the member loop.
 %
 % The reference folds (k3_ref_quant/4, belnap_ref_quant/4) state the
 % intended semantics independently of the circuit, for parity tests.
@@ -363,16 +370,23 @@ cir_lower_k3_quant(Quant, Body, N, Out, Ops) :-
     % Validate the body before the member loop, so an empty domain gives
     % the identity only for a well-formed body.
     quant_body_atoms(Body, _),
-    k3_members(Body, N, Ws, BodyOps),
     (   cir_counting_quant(Quant)
-    ->  k3_count(Quant, N, Ws, Out, ROps)
-    ;   k3_top(Top),
+    ->  count_domain_limit(k3, N),
+        (   count_folded(Quant, N, Truth)
+        ->  k3_code(Truth, Code),
+            Ops = [affine(Out, Code, [])]
+        ;   k3_members(Body, N, Ws, BodyOps),
+            k3_count(Quant, N, Ws, Out, ROps),
+            append(BodyOps, ROps, Ops)
+        )
+    ;   k3_members(Body, N, Ws, BodyOps),
+        k3_top(Top),
         (   Quant == forall
         ->  reduce(min, Top, Ws, Out, ROps)
         ;   reduce(max, 0, Ws, Out, ROps)
-        )
-    ),
-    append(BodyOps, ROps, Ops).
+        ),
+        append(BodyOps, ROps, Ops)
+    ).
 
 % K3 count: L = sum of relu(code - 1) (members told true), U = sum of
 % codes - L (members not told false). Out = [true] + [not false]. Both
@@ -409,18 +423,45 @@ cir_lower_belnap_quant(Quant, Body, N, OutF, OutA, Ops) :-
     ),
     must_be(nonneg, N),
     quant_body_atoms(Body, _),
-    bel_members(Body, N, Fs, As, BodyOps),
     (   cir_counting_quant(Quant)
-    ->  bel_count(Quant, N, Fs, As, OutF, OutA, ROps)
-    ;   Quant == forall
+    ->  count_domain_limit(belnap, N),
+        (   count_folded(Quant, N, Truth)
+        ->  belnap_code(Truth, F, A),
+            Ops = [affine(OutF, F, []), affine(OutA, A, [])]
+        ;   bel_members(Body, N, Fs, As, BodyOps),
+            bel_count(Quant, N, Fs, As, OutF, OutA, ROps),
+            append(BodyOps, ROps, Ops)
+        )
+    ;   bel_members(Body, N, Fs, As, BodyOps),
+        bel_quant_tree(Quant, Fs, As, OutF, OutA, ROps),
+        append(BodyOps, ROps, Ops)
+    ).
+
+bel_quant_tree(Quant, Fs, As, OutF, OutA, ROps) :-
+    (   Quant == forall
     ->  reduce(min, 1, Fs, OutF, FOps),
         reduce(max, 0, As, OutA, AOps),
         append(FOps, AOps, ROps)
     ;   reduce(max, 0, Fs, OutF, FOps),
         reduce(min, 1, As, OutA, AOps),
         append(FOps, AOps, ROps)
-    ),
-    append(BodyOps, ROps, Ops).
+    ).
+
+% A K beyond the domain decides the answer without counting, in both
+% encodings (even with conflicts: L =< D < K and U =< D < K).
+count_folded(at_least(K), D, false) :- K > D.
+count_folded(exactly(K), D, false) :- K > D.
+count_folded(at_most(K), D, true) :- K > D.
+
+% The largest sum must stay on the exact FP32 grid: 2D for K3 codes,
+% D for a Belnap channel.
+count_domain_limit(Enc, D) :-
+    cir_fp32_exact_int_max(Max),
+    (   Enc == k3 -> Top is 2 * D ; Top = D ),
+    (   Top =< Max
+    ->  true
+    ;   domain_error(exact_count_domain_size(Enc), D)
+    ).
 
 % Belnap count: L = sum of fors, U = N - sum of againsts (add trees).
 bel_count(Quant, N, Fs, As, OutF, OutA, Ops) :-

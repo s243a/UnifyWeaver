@@ -388,3 +388,7 @@ count_fixture(most_empty, k3, most, p, [], false).
 count_fixture(at_least_one_empty_belnap, belnap, at_least(1), p, [], false).
 count_fixture(counting_conflict, belnap, exactly(1), p,
               [[p-both], [p-false]], both).
+% dot, on #4530: K past the exact grid, decided at compile time.
+count_fixture(at_least_huge_k3, k3, at_least(16777217), p, [[p-true]], false).
+count_fixture(at_least_huge_belnap, belnap, at_least(16777217), p, [[p-both]], false).
+count_fixture(at_most_huge_belnap, belnap, at_most(16777217), p, [[p-both]], true).

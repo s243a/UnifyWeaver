@@ -437,13 +437,16 @@ counting is cheap:
 Implemented (K3 and two-channel): `at_least(K)`, `at_most(K)`,
 `exactly(K)` and `most` (more than half). Three-valued counting needs two
 sums, not one: L, the members told true (the *for* channel), and U, the
-members not told false (D minus the *against* channel). Every way of
-settling the open members gives a count in [L, U], so `at_least(K)` is
+members not told false (D minus the *against* channel). `at_least(K)` is
 true when L ≥ K, false when U < K, and unknown otherwise; `at_most` and
-`exactly` follow the same way. In K3 this matches a supervaluation over
-the open members. In two-channel form a conflicting member counts on both
-sides, so the result can be *both*. `at_least(D)` equals ∀ and
-`at_least(1)` equals ∃ in both encodings.
+`exactly` follow the same way. In K3, [L, U] is the completion interval
+(every way of settling the open members gives a count in it), and the
+answer matches a supervaluation over the open members. In two-channel
+form L and U are independent evidence bounds: a conflicting member counts
+on both sides, so L can exceed U and the result can be *both*.
+`at_least(D)` equals ∀ and `at_least(1)` equals ∃ in both encodings. A K
+beyond the domain is decided at compile time, so every comparison stays
+on the exact FP32 grid.
 
 **Defaults.**
 
