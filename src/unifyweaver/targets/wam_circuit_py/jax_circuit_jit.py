@@ -20,8 +20,9 @@ int64 partials are not truncated to int32.
 
 from __future__ import annotations
 
+import copy
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 from .backend import FP32_EXACT_INT_MAX, check_exact_int
@@ -607,7 +608,11 @@ def _build_scan_apply(enc: _EncodedCircuit, n_tables: int, n_slots: int):
 
     def apply(tables_t: Tuple[Any, ...], slots0: Any) -> Tuple[Tuple[Any, ...], Any]:
         # Stack tables into a padded rectangular array for scan updates.
-        max_len = max(int(t.shape[0]) for t in tables_t)
+        # At least 1 column: when every table is empty (an A7 quantifier over
+        # an empty domain), a [n_tables, 0] stack can't be traced through the
+        # index_read branch. Reads past a table's own length are masked by
+        # ``lengths_a`` and the padding is sliced off on the way out.
+        max_len = max([1] + [int(t.shape[0]) for t in tables_t])
         mats = []
         lengths = []
         for t in tables_t:
@@ -834,7 +839,13 @@ class WholeCircuitJit:
     compiled: Any
     jit_compile_ms: float
     status0: str
+    # A private deep copy of the case taken at compile time, after state0 was
+    # validated, so later edits to the caller's dict can't change what ``run``
+    # evaluates or what ``run_state0`` accepts.
     case: Mapping[str, Any]
+    # Compiled state0 schema: table name -> length, and the wire names.
+    table_lengths: Dict[str, int] = field(default_factory=dict)
+    wire_set: frozenset = field(default_factory=frozenset)
 
     @property
     def table_names(self) -> List[str]:
@@ -856,12 +867,42 @@ class WholeCircuitJit:
         out_tables, out_slots = _call_compiled(self.compiled, tables_t, slots)
         return _unpack_state(self.enc, out_tables, out_slots, self.status0)
 
+    def run_state0(self, state0: Mapping[str, Any]) -> dict:
+        """Evaluate the compiled circuit from another ``state0``.
+
+        For one circuit (same decls and ops) run on many inputs, such as the
+        A7 quantifier trees over every assignment of member values: compile
+        once, then call this per input. ``state0`` must have the same table
+        names and lengths and the same wire names as the compiled case; its
+        values are host-validated as exact integers, as in ``run``.
+        """
+        _require_jax()
+        from .jax_backend import JaxBackend
+
+        tables = state0["tables"]
+        same_tables = set(tables) == set(self.table_lengths) and all(
+            len(tables[n]) == k for n, k in self.table_lengths.items()
+        )
+        if not same_tables or frozenset(state0["wires"]) != self.wire_set:
+            raise ValueError(
+                "run_state0: state0 shape differs from the compiled schema "
+                f"({self.case.get('name')})"
+            )
+        case = dict(self.case)
+        case["state0"] = state0
+        _validate_state0_exact(case)
+        state = load_circuit_state(case, backend=JaxBackend())
+        tables_t, slots = _pack_state(state, self.enc)
+        out_tables, out_slots = _call_compiled(self.compiled, tables_t, slots)
+        return _unpack_state(self.enc, out_tables, out_slots, str(state.status))
+
 
 def compile_whole_circuit(case: Mapping[str, Any]) -> WholeCircuitJit:
     """Lower+compile one export case; ``jit_compile_ms`` is compile-only."""
     _require_jax()
     from .jax_backend import JaxBackend
 
+    case = copy.deepcopy(dict(case))
     _validate_state0_exact(case)
     backend = JaxBackend()
     state0 = load_circuit_state(case, backend=backend)
@@ -881,6 +922,8 @@ def compile_whole_circuit(case: Mapping[str, Any]) -> WholeCircuitJit:
         jit_compile_ms=jit_ms,
         status0=str(state0.status),
         case=case,
+        table_lengths={n: len(v) for n, v in case["state0"]["tables"].items()},
+        wire_set=frozenset(case["state0"]["wires"]),
     )
 
 

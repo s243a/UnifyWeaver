@@ -1070,6 +1070,9 @@ all Stage 1 bundles. Details and references:
   lowers ∀ and ∃ over a bounded table into balanced min/max trees, in
   both K3 and the two-channel encoding; the body (¬, ∧, ∨, →) is
   evaluated per member first. Tests: `tests/test_wam_circuit_quantifiers.pl`.
+  The same circuits match the Prolog evaluator exactly on NumPy and
+  whole-circuit `jax.jit` for every dumped input, and on JAX eager for a
+  subset (CPU): `tests/test_wam_circuit_quantifier_parity.py`.
   See [Quantifier parity with PyroLogi](#quantifier-parity-with-pyrologi).
 - **Number representation.** Proposed, not implemented: digit-phase codes
   with a compiler-selected number of components per digit (A14,
