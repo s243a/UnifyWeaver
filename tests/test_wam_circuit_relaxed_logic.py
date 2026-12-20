@@ -219,7 +219,7 @@ class TestRelaxedGatesDump(unittest.TestCase):
                 for k, wk in wires.items():
                     self.assertLessEqual(abs(float(g[k]) - we[wk]), tau * LOG2 + F32,
                                          msg=f"{label} {k}")
-                self.assertEqual(rl.decode_gate(g, w0["h_for"], w0["h_against"]),
+                self.assertEqual(rl.decode_gate(g),
                                  asg["reference"], msg=label)
 
     def test_keep_mask(self):
@@ -306,7 +306,7 @@ class TestRelaxedGradients(unittest.TestCase):
         self.assertLess(float(jax.grad(s_for)(0.5)), 0.0)
         # The veto blocks the default; it never sets the against wire.
         g = rl.soft_gate(0.0, 0.0, 1.0, 0.0, 1e-3, veto=rl.hard_veto(0.9, 0.5))
-        self.assertEqual(rl.decode_gate(g, 0.0, 0.0), "keep/unknown")
+        self.assertEqual(rl.decode_gate(g), "keep/unknown")
         self.assertEqual(float(g["against"]), 0.0)
 
 
@@ -401,7 +401,7 @@ class TestRelaxedComposition(unittest.TestCase):
         self.assertEqual((float(hf), float(ha)), (0.0, 0.0))
         g = rl.soft_gate(hf, ha, 1.0, 0.0, 1e-3)
         self.assertEqual(float(g["p"]), 0.0)
-        self.assertEqual(rl.decode_gate(g, hf, ha), "show/soft")
+        self.assertEqual(rl.decode_gate(g), "show/soft")
 
     def test_explicit_presence(self):
         # Relaxed hard scores with no hard evidence: the hard path's bit
@@ -411,7 +411,7 @@ class TestRelaxedComposition(unittest.TestCase):
         self.assertEqual(float(g["for"]), 0.0)
         self.assertEqual(float(g["against"]), 1.0)
         self.assertEqual(float(g["hard_conflict"]), 0.0)
-        self.assertEqual(rl.decode_gate(g, 0.0, 0.0), "prune/soft")
+        self.assertEqual(rl.decode_gate(g), "prune/soft")
         # Genuine weak hard evidence (0.2) with the bit set: default vetoed,
         # zero gradient to the default and its weight.
         def show(sf, wf):
@@ -450,6 +450,34 @@ class TestRelaxedComposition(unittest.TestCase):
         for k in ("kept", "shown", "hard_conflicts", "soft_conflicts"):
             self.assertTrue(bool(jnp.all(jnp.isfinite(out[k]))), msg=k)
         self.assertTrue(bool(jnp.all(jnp.isfinite(out["gated"]))))
+
+    def test_decode_basis_follows_presence_bit(self):
+        # dot at 292ca3e: hard scores (1, 0) with an absent bit and soft
+        # (0, 1): the defaults prune, so the basis is soft, not hard.
+        g = rl.soft_gate(1.0, 0.0, 0.0, 1.0, 1e-3, presence=False)
+        self.assertEqual(rl.decode_gate(g), "prune/soft")
+        g = rl.soft_gate(1.0, 0.0, 0.0, 1.0, 1e-3, presence=True)
+        self.assertEqual(rl.decode_gate(g), "show/hard")
+
+    def test_tau_gradient_ignores_padding(self):
+        x = jnp.asarray([0.3, 0.8, jnp.nan, jnp.inf])
+        mask = jnp.asarray([True, True, False, False])
+        for f in (rl.soft_max, rl.soft_min):
+            v, dt = jax.value_and_grad(lambda tau: f(x, tau, mask=mask))(0.1)
+            self.assertTrue(bool(jnp.isfinite(v)) and bool(jnp.isfinite(dt)), msg=f.__name__)
+            dx = jax.grad(lambda v_: f(v_, 0.1, mask=mask))(x)
+            self.assertTrue(bool(jnp.all(jnp.isfinite(dx))), msg=f.__name__)
+
+    def test_keep_mask_scalar_broadcast(self):
+        hf = jnp.asarray([0.0, jnp.nan])
+        out = rl.soft_keep_mask(hf, 0.0, 1.0, 0.0, jnp.asarray([2.0, jnp.inf]), 1e-3,
+                                veto=0.5, mask=[True, False])
+        self.assertEqual(out["keep"].shape, (2,))
+        self.assertAlmostEqual(float(out["kept"]), 1.0, delta=1e-3 * math.log(2) + 1e-6)
+        self.assertEqual(float(out["keep"][1]), 0.0)
+        self.assertTrue(bool(jnp.all(jnp.isfinite(out["gated"]))))
+        # Veto 0.5 halves the default: for = 0.5, still shown.
+        self.assertAlmostEqual(float(out["gate"]["for"][0]), 0.5, places=6)
 
     def test_exactly_combines_at_truth_temperature(self):
         L = U = jnp.asarray(2.0)

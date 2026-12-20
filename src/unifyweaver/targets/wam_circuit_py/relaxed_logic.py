@@ -119,7 +119,10 @@ def soft_max(x: Array, tau: Array, mask: Optional[Array] = None,
     # Select, don't multiply: padding may be non-finite. All-masked rows
     # take `empty`; give them finite logits meanwhile so neither the value
     # nor the gradient sees inf - inf.
-    z = jnp.where(m, x / tau, -jnp.inf)
+    # Select a finite x before dividing, so the gradient with respect to
+    # tau never sees the padding either.
+    xs = jnp.where(m, x, 0.0)
+    z = jnp.where(m, xs / tau, -jnp.inf)
     z = jnp.where(any_m[..., None], z, 0.0)
     out = tau * (logsumexp(z, axis=-1) - jnp.log(jnp.maximum(count, 1).astype(z.dtype)))
     return jnp.where(any_m, out, jnp.asarray(empty, dtype=out.dtype))
@@ -346,14 +349,18 @@ def _counts(told_t: Array, told_f: Array, mask: Optional[Array]) -> Tuple[Array,
     return L, U, D
 
 
-def _clean(v: Array, mask: Optional[Array]) -> Array:
+def _clean(v: Array, mask: Optional[Array], shape: Optional[tuple] = None) -> Array:
     """Zero the padding before any arithmetic, so non-finite padding can't
-    reach a value or a gradient (0 * nan is nan)."""
+    reach a value or a gradient (0 * nan is nan). The value and the mask
+    are first broadcast to a common shape (``shape`` if given), so a
+    scalar such as a shared veto still lines up with a mask of members."""
     v = jnp.asarray(v)
     if mask is None:
         return v
-    m = jnp.broadcast_to(jnp.asarray(mask, dtype=bool), v.shape)
-    return jnp.where(m, v, 0.0)
+    m = jnp.asarray(mask, dtype=bool)
+    if shape is None:
+        shape = jnp.broadcast_shapes(v.shape, m.shape)
+    return jnp.where(jnp.broadcast_to(m, shape), jnp.broadcast_to(v, shape), 0.0)
 
 
 def is_counting(quant: Union[str, Tuple]) -> bool:
@@ -502,12 +509,16 @@ def soft_keep_mask(h_for: Array, h_against: Array, s_for: Array, s_against: Arra
     over unmasked candidates (padding is selected out, so it may hold any
     value). Rank on ``keep`` first, as in exact mode.
     """
-    h_for, h_against, s_for, s_against, score = (
-        _clean(v, mask) for v in (h_for, h_against, s_for, s_against, score))
-    if veto is not None:
-        veto = _clean(veto, mask)
-    if presence is not None:
-        presence = _clean(presence, mask)
+    if mask is not None:
+        vals = [h_for, h_against, s_for, s_against, score, mask]
+        vals += [x for x in (veto, presence, w_for, w_against) if x is not None]
+        shape = jnp.broadcast_shapes(*(jnp.shape(jnp.asarray(x)) for x in vals))
+        h_for, h_against, s_for, s_against, score = (
+            _clean(v, mask, shape) for v in (h_for, h_against, s_for, s_against, score))
+        if veto is not None:
+            veto = _clean(veto, mask, shape)
+        if presence is not None:
+            presence = _clean(presence, mask, shape)
     g = soft_gate(h_for, h_against, s_for, s_against, tau, w_for, w_against,
                   veto, presence, presence_eps)
     if mask is None:
@@ -551,9 +562,13 @@ def decode_belnap(f: float, a: float) -> str:
             (False, False): "unknown", (True, True): "both"}[(tf, ta)]
 
 
-def decode_gate(g: Dict[str, Array], h_for: float, h_against: float,
-                i: Any = ()) -> str:
-    """'action/basis' as ``gate_ref/3`` names them, thresholds at ½."""
+def decode_gate(g: Dict[str, Array], i: Any = ()) -> str:
+    """'action/basis' as ``gate_ref/3`` names them, thresholds at ½.
+
+    The basis is hard when the gate's own presence bit ``g['p']`` is set
+    (after the conflict flags), not when the raw hard scores look large:
+    with an explicit absent bit, the decision was made by the defaults.
+    """
     def bit(k):
         return float(jnp.asarray(g[k])[i]) > 0.5
 
@@ -567,7 +582,7 @@ def decode_gate(g: Dict[str, Array], h_for: float, h_against: float,
         basis = "hard_conflict"
     elif bit("soft_conflict"):
         basis = "soft_conflict"
-    elif float(h_for) > 0.5 or float(h_against) > 0.5:
+    elif bit("p"):
         basis = "hard"
     elif action == "keep" and not bit("for"):
         basis = "unknown"
