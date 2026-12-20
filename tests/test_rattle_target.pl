@@ -4,6 +4,7 @@
 :- use_module('../src/unifyweaver/core/target_registry').
 :- use_module(rattle_check/lint).
 :- use_module(rattle_check/contract_search).
+:- use_module(rattle_check/rewrite_check).
 :- use_module(library(readutil)).
 :- use_module(library(process)).
 :- use_module('../src/unifyweaver/core/binding_registry').
@@ -855,6 +856,115 @@ test_vec_rustc :-
     ;   format('[SKIP] ~w: rustc not found~n', [T])
     ).
 
+% Check 9: rewrite check, slice R1 of docs/proposals/RATTLE_REWRITE_PROOFS.md
+% (tests/rattle_check/rewrite_check.pl). T1 turns the loop into a checked
+% left fold in Either Panic; T3, under a requires that is the resolved
+% prefix-fits definition, turns it into a fold over ℤ; the result must equal
+% the ensures. A match is "rewrite matched under checker rules; not
+% Rattle-proved": it trusts T1 and T3, which are sampled below. Each side
+% condition is read in three values; a missing fact is unknown, a fact and
+% its known_false together are a checker error.
+rewrite_mutant(CodeEdits, SpecsEdits, Opts, Report) :-
+    sum_code(plain, [], Code0),
+    rattle_target:rattle_specs(test_sum/3, Specs0),
+    foldl(edit, CodeEdits, Code0, Code),
+    foldl(edit, SpecsEdits, Specs0, Specs),
+    rewrite_check(Code, Specs, Opts, Report).
+
+rewrite_expect(Label, CodeEdits, SpecsEdits, Opts, Pattern) :-
+    maraca_check(Label,
+        ( rewrite_mutant(CodeEdits, SpecsEdits, Opts, R),
+          (   subsumes_term(Pattern, R) -> true
+          ;   format('  expected ~q,~n  got ~q~n', [Pattern, R]), fail
+          ) )).
+
+test_rewrite_check :-
+    maraca_check('Rattle: rewrite of test_sum by T1 and T3 matches its ensures',
+        ( rewrite_mutant([], [], [], R),
+          R = rewrite(matched, [t1(T1), t3(T3)]),
+          T1 = in_either_panic(app(app(app(n(foldl), lam(acc, lam(item, checked(add, n(acc), n(item))))), n(seed)), param(items))),
+          T3 = app(app(app(n(foldl), lam(acc, lam(item, bin(plus, n(acc), n(item))))), n(seed)), param(items)),
+          rewrite_claim(R, Claim),
+          Claim == "rewrite matched under checker rules; not Rattle-proved",
+          format('  ~s~n', [Claim]) )),
+    maraca_check('Rattle: rewrite check also matches the golden test_sum files',
+        ( read_file_to_string('tests/fixtures/rattle/test_sum.rt', Rt, [encoding(utf8)]),
+          read_file_to_string('tests/fixtures/rattle/test_sum_specs.antt', Sp, [encoding(utf8)]),
+          rewrite_check(Rt, Sp, [], rewrite(matched, _)) )).
+
+% The theorems' statements on sampled inputs: T1's checked fold against the
+% code, panics included, and T3's ℤ fold where the requires holds. Two wrong
+% theorems show the sampling can fail: T1 folding from the right misses
+% MAX with [1, -1] (the code panics at MAX + 1), and T3 used without its
+% requires misses MAX with [1].
+test_rewrite_theorem_samples :-
+    maraca_check('Rattle: T1 and T3 agree with the code on sampled inputs',
+        ( sum_code(plain, [], Code),
+          rattle_target:rattle_specs(test_sum/3, Specs),
+          theorem_samples(Code, Specs, [runs(2000), seed(1)], R),
+          (   R = samples(stats(N, H), []), H > 0
+          ->  format('  ~d sampled inputs, requires held on ~d~n', [N, H])
+          ;   format('  ~q~n', [R]), fail
+          ) )),
+    maraca_check('Rattle: sampling catches T1 folding from the right',
+        ( sum_code(plain, [], Code1),
+          rattle_target:rattle_specs(test_sum/3, Specs1),
+          theorem_samples(Code1, Specs1, [mutate(t1_right_fold)], R1),
+          R1 = samples(_, Ms1),
+          memberchk(mismatch(t1, [[1, -1], 9223372036854775807],
+                             code(panic(overflow(add)), fold(returned(9223372036854775807)))), Ms1) )),
+    maraca_check('Rattle: sampling catches T3 used without its requires',
+        ( sum_code(plain, [], Code2),
+          rattle_target:rattle_specs(test_sum/3, Specs2),
+          theorem_samples(Code2, Specs2, [mutate(t3_ignore_requires)], R2),
+          R2 = samples(_, Ms2),
+          memberchk(mismatch(t3, [[1], 9223372036854775807],
+                             code(panic(overflow(add)), z(9223372036854775808))), Ms2) )).
+
+% Mutants the rewrite check must not pass. The note's four: another
+% variable written in the loop (T1 doesn't apply), a requires that checks only
+% the final sum (T3 doesn't apply), a fact the extractor misses (unknown), a
+% contradictory fact (checker error). Then #4514's mutants and two gaps.
+test_rewrite_mutants :-
+    rewrite_expect('Rattle: rewrite T1 does not apply when the loop also writes another variable',
+        [ "    let mut acc"-"    let mut count: i64 = 0;\n    let mut acc",
+          "acc += item;"-"acc += item;\n        count += 1;" ], [], [],
+        rewrite(not_shown(does_not_apply(t1, [assigns_only(loop, acc), one_statement_step(loop),
+                                              step_reads_allowed(loop), step_arith_only(loop)])), [])),
+    rewrite_expect('Rattle: rewrite T3 does not apply when the requires checks only the final sum',
+        [], ["Fits 64 total × PrefixSumsFit"-"PrefixSumsFit"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t1(_)])),
+    rewrite_expect('Rattle: rewrite is unknown when the extractor misses a fact',
+        [], [], [drop_facts([no_exit(loop)])],
+        rewrite(not_shown(unknown(t1, [no_exit(loop)])), [])),
+    rewrite_expect('Rattle: rewrite gives a checker error on a contradictory fact',
+        [], [], [extra_facts([known_false(fits_resolved)])],
+        checker_error(conflict(fits_resolved))),
+    rewrite_expect('Rattle: rewrite T3 does not apply to a body that subtracts',
+        ["acc += item"-"acc -= item"], [], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t1(_)])),
+    rewrite_expect('Rattle: rewrite does not match an ensures that drops the seed',
+        ["x) seed items.now }"-"x) 0 items.now }"], [], [],
+        rewrite(not_shown(no_match(_, _)), [t1(_), t3(_)])),
+    rewrite_expect('Rattle: rewrite T3 does not apply when the requires names another seed',
+        ["specs.PrefixSumsFit seed"-"specs.PrefixSumsFit 0"], [], [],
+        rewrite(not_shown(does_not_apply(t3, [requires_is_fits_fold])), [t1(_)])),
+    rewrite_expect('Rattle: rewrite T3 does not apply without a requires',
+        ["    requires { specs.PrefixSumsFit seed items.now }\n"-""], [], [],
+        rewrite(not_shown(does_not_apply(t3, [requires_is_fits_fold])), [t1(_)])),
+    % Three values: without the import, Fits is unresolved (no evidence
+    % either way), so T3 is unknown rather than inapplicable.
+    rewrite_expect('Rattle: rewrite T3 is unknown when Fits is not imported',
+        [], ["from Rattle.core.specs.Numbers.Int use Fits\n"-""], [],
+        rewrite(not_shown(unknown(t3, [fits_resolved])), [t1(_)])),
+    % A gap, not a bug: no commutation rule in R1, so x +ℤ total is not shown.
+    rewrite_expect('Rattle: rewrite reports an ensures with swapped operands as not shown',
+        ["λ total x. total +ℤ x"-"λ total x. x +ℤ total"], [], [],
+        rewrite(not_shown(no_match(_, _)), [t1(_), t3(_)])),
+    maraca_check('Rattle: rewrite claims nothing for a mutant it does not match',
+        ( rewrite_mutant(["acc += item"-"acc -= item"], [], [], R),
+          rewrite_claim(R, C), C \== "rewrite matched under checker rules; not Rattle-proved" )).
+
 % Check 4: compile with overflow-checks, run, compare with SWI on nonzero seeds
 sum_case(7, [], 'zero-length list with seed').
 sum_case(7, [3,-2,5], 'mixed list with seed').
@@ -919,4 +1029,5 @@ run_tests :-
     test_vec_forms, test_maraca_vec, test_driver_swi, test_driver_domain, test_vec_rustc,
     test_renamed_plain, test_renamed_dialect, test_maraca_renamed, test_renamed_swi,
     test_names_refused, test_reserved_name_mapped, test_specs_refused, test_hook_error_propagates,
+    test_rewrite_check, test_rewrite_theorem_samples, test_rewrite_mutants,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).

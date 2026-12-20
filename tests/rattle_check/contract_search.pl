@@ -58,7 +58,9 @@
     classify_input/5,           % +RtText, +SpecsText, :Source, +Args, -Verdict
     rt_function/2,              % +RtText, -fn(Name, Params, Requires, Ensures, Body)
     run_function/4,             % +Fn, +Args, +Env0, -Outcome
-    eval_contract/5             % +Specs, +Fn, +Args, +Which, -Holds
+    eval_contract/5,            % +Specs, +Fn, +Args, +Which, -Holds
+    antt_term/2,                % +Text, -Term  (the AnTT term reader)
+    specs_defs/2                % +SpecsText, -Defs
 ]).
 
 :- use_module(library(lists)).
