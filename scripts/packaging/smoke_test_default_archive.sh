@@ -108,11 +108,116 @@ echo "== Packaged template fixture =="
 if (
   cd "$PROJ"
   expect_exit 0 "$UW" smoke-check-template simple_function
-  grep -q 'ok: loaded packaged template' /tmp/uw-smoke-stdout.txt
+  grep -q 'ok: loaded template simple_function from' /tmp/uw-smoke-stdout.txt
 ); then
   report PASS "fixture reads packaged template from install root"
 else
   report FAIL "packaged template load"
+fi
+
+echo "== Template search: no project dir => package only (ignore CWD templates/) =="
+if (
+  cd "$PROJ"
+  mkdir -p templates
+  cat > templates/simple_function.tmpl.sh <<'EOF'
+# FROM_CWD
+# Template: simple_function
+EOF
+  cat > templates/cwd_only.tmpl.sh <<'EOF'
+# FROM_CWD
+# Template: cwd_only
+EOF
+  # Without --project-dir / UW_PROJECT_DIR, CWD/templates must not win.
+  expect_exit 0 "$UW" smoke-check-template simple_function
+  grep -q 'ok: content=OTHER' /tmp/uw-smoke-stdout.txt
+  grep -q "$DIST/templates" /tmp/uw-smoke-stdout.txt
+  if grep -q 'FROM_CWD\|content=FROM_CWD' /tmp/uw-smoke-stdout.txt; then
+    exit 1
+  fi
+  # A template that exists only under CWD must not resolve.
+  expect_exit 1 "$UW" smoke-check-template cwd_only
+); then
+  report PASS "no project dir searches package only (CWD templates ignored)"
+else
+  report FAIL "package-only template search ignored CWD incorrectly"
+fi
+
+echo "== Template search: project dir via env (project first, then package) =="
+PROJECT_A="$WORKDIR/project A with spaces"
+PROJECT_B="$WORKDIR/project B with spaces"
+mkdir -p "$PROJECT_A/templates" "$PROJECT_B/templates"
+cat > "$PROJECT_A/templates/simple_function.tmpl.sh" <<'EOF'
+# FROM_PROJECT
+# Template: simple_function
+EOF
+cat > "$PROJECT_B/templates/simple_function.tmpl.sh" <<'EOF'
+# FROM_WRONG_ENV_PROJECT
+# Template: simple_function
+EOF
+if (
+  cd "$PROJ"
+  expect_exit 0 env UW_PROJECT_DIR="$PROJECT_A" "$UW" smoke-check-template simple_function
+  grep -q 'ok: content=FROM_PROJECT' /tmp/uw-smoke-stdout.txt
+  grep -q "$PROJECT_A/templates" /tmp/uw-smoke-stdout.txt
+); then
+  report PASS "UW_PROJECT_DIR searches project templates first"
+else
+  report FAIL "project dir via env template search"
+fi
+
+echo "== Template search: --project-dir overrides UW_PROJECT_DIR =="
+if (
+  cd "$PROJ"
+  expect_exit 0 env UW_PROJECT_DIR="$PROJECT_B" \
+    "$UW" smoke-check-template --project-dir "$PROJECT_A" simple_function
+  grep -q 'ok: content=FROM_PROJECT' /tmp/uw-smoke-stdout.txt
+  grep -q "$PROJECT_A/templates" /tmp/uw-smoke-stdout.txt
+  if grep -q 'FROM_WRONG_ENV_PROJECT\|content=FROM_WRONG' /tmp/uw-smoke-stdout.txt; then
+    exit 1
+  fi
+); then
+  report PASS "--project-dir overrides UW_PROJECT_DIR"
+else
+  report FAIL "CLI project-dir override of env"
+fi
+
+echo "== Template search: relative --project-templates under project dir =="
+mkdir -p "$PROJECT_A/custom tmpl"
+cat > "$PROJECT_A/custom tmpl/rel_probe.tmpl.sh" <<'EOF'
+# FROM_RELATIVE
+# Template: rel_probe
+EOF
+if (
+  cd "$PROJ"
+  expect_exit 0 "$UW" smoke-check-template \
+    --project-dir "$PROJECT_A" \
+    --project-templates "custom tmpl" \
+    rel_probe
+  grep -q 'ok: content=FROM_RELATIVE' /tmp/uw-smoke-stdout.txt
+  grep -q "$PROJECT_A/custom tmpl" /tmp/uw-smoke-stdout.txt
+); then
+  report PASS "relative project template location (path with spaces)"
+else
+  report FAIL "relative --project-templates lookup"
+fi
+
+echo "== Template search: custom --template-path-order package,project =="
+if (
+  cd "$PROJ"
+  expect_exit 0 "$UW" smoke-check-template \
+    --project-dir "$PROJECT_A" \
+    --template-path-order 'package,project' \
+    simple_function
+  # Package copy has no FROM_PROJECT marker.
+  grep -q 'ok: content=OTHER' /tmp/uw-smoke-stdout.txt
+  grep -q "$DIST/templates" /tmp/uw-smoke-stdout.txt
+  if grep -q 'content=FROM_PROJECT' /tmp/uw-smoke-stdout.txt; then
+    exit 1
+  fi
+); then
+  report PASS "custom template-path-order package,project"
+else
+  report FAIL "custom template-path-order"
 fi
 
 echo "== Bash generate with unrelated compilers removed from PATH =="

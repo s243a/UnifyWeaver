@@ -5,22 +5,35 @@
 % Quiet CLI entry for the optional packaged UnifyWeaver interface.
 % Does not load init.pl (keeps the interactive banner on the interactive path).
 % Invoked as: swipl -q -s uw_main.pl -- <command> ...
+%
+% Template search (CLI only; does not change global template_dir default):
+%   --project-dir DIR           / UW_PROJECT_DIR
+%   --project-templates REL     / UW_PROJECT_TEMPLATES  (relative to project dir;
+%                                 default when project is set: templates)
+%   --template-path-order LIST  / UW_TEMPLATE_PATH_ORDER
+%                                 comma-separated: project,package
+%                                 default with project: project,package
+%                                 without project: package only (CWD is never
+%                                 treated as an implicit project directory)
+% CLI options override the corresponding environment variables.
 
 :- dynamic user:file_search_path/2.
 :- dynamic user:library_directory/1.
 :- dynamic user:unifyweaver_root/1.
+:- dynamic user:uw_cli_template_dirs/1.
+:- dynamic user:uw_cli_project_dir/1.
 
 :- initialization(uw_main, main).
 
 %% uw_main
-%  Boot package paths, configure CLI-only template roots, then dispatch argv.
+%  Boot package paths, then dispatch argv (template config applied per command).
 uw_main :-
     catch(uw_main_body, Error, uw_fatal_exception(Error)).
 
 uw_main_body :-
     uw_resolve_root(Root),
     uw_setup_paths(Root),
-    uw_setup_cli_templates(Root),
+    use_module(unifyweaver(core/template_system)),
     current_prolog_flag(argv, Argv),
     uw_dispatch(Argv).
 
@@ -65,20 +78,6 @@ uw_setup_paths(Root) :-
     asserta(user:file_search_path(unifyweaver, UnifyweaverDir)),
     asserta(user:library_directory(SrcDir)).
 
-%% Packaged templates resolve from install root ONLY in this CLI entry.
-%% Writable caches stay outside the install tree.
-uw_setup_cli_templates(Root) :-
-    atomic_list_concat([Root, '/templates'], TemplateDir),
-    uw_cli_cache_dir(CacheDir),
-    use_module(unifyweaver(core/template_system)),
-    template_system:set_template_config_default([
-        source_order([generated]),
-        template_dir(TemplateDir),
-        cache_dir(CacheDir),
-        template_extension('.tmpl.sh'),
-        auto_cache(false)
-    ]).
-
 uw_cli_cache_dir(CacheDir) :-
     (   getenv('UNIFYWEAVER_CACHE_DIR', Explicit), Explicit \== ''
     ->  CacheDir = Explicit
@@ -92,7 +91,162 @@ uw_cli_cache_dir(CacheDir) :-
     ).
 
 %% ----------------------------------------
-%% Dispatch
+%% Template path configuration (CLI only)
+%% ----------------------------------------
+
+%% uw_apply_template_config(+CommonOpts)
+%  Resolve project dir / relative templates / search order and set
+%  template_system defaults for this CLI process only.
+uw_apply_template_config(CommonOpts) :-
+    user:unifyweaver_root(Root),
+    uw_resolve_project_dir(CommonOpts, ProjectDir),
+    uw_resolve_project_templates_rel(CommonOpts, ProjectDir, Rel),
+    uw_resolve_path_order(CommonOpts, ProjectDir, Order),
+    uw_build_template_dirs(Root, ProjectDir, Rel, Order, Dirs),
+    (   Dirs \= []
+    ->  true
+    ;   format(user_error,
+               'error: template search path is empty (check --project-dir / --template-path-order)~n',
+               []),
+        halt(1)
+    ),
+    uw_cli_cache_dir(CacheDir),
+    Dirs = [Primary|_],
+    retractall(user:uw_cli_template_dirs(_)),
+    assertz(user:uw_cli_template_dirs(Dirs)),
+    retractall(user:uw_cli_project_dir(_)),
+    (   ProjectDir == none
+    ->  true
+    ;   assertz(user:uw_cli_project_dir(ProjectDir))
+    ),
+    template_system:set_template_config_default([
+        source_order([generated]),
+        template_dir(Primary),
+        template_dirs(Dirs),
+        cache_dir(CacheDir),
+        template_extension('.tmpl.sh'),
+        auto_cache(false)
+    ]).
+
+%% Project dir: --project-dir overrides UW_PROJECT_DIR. No implicit CWD.
+uw_resolve_project_dir(Opts, none) :-
+    Opts.project_dir == none,
+    \+ ( getenv('UW_PROJECT_DIR', EnvDir), EnvDir \== '' ),
+    !.
+uw_resolve_project_dir(Opts, ProjectDir) :-
+    (   Opts.project_dir \== none
+    ->  Dir0 = Opts.project_dir
+    ;   getenv('UW_PROJECT_DIR', EnvDir),
+        EnvDir \== '',
+        Dir0 = EnvDir
+    ),
+    (   exists_directory(Dir0)
+    ->  absolute_file_name(Dir0, ProjectDir, [file_type(directory)])
+    ;   format(user_error, 'error: project directory not found: ~w~n', [Dir0]),
+        halt(1)
+    ).
+
+%% Relative template location under the project dir.
+%% Default when a project is set: "templates". Use "." for the project dir itself.
+uw_resolve_project_templates_rel(Opts, none, Rel) :-
+    !,
+    (   Opts.project_templates \== none
+    ->  Rel = Opts.project_templates
+    ;   getenv('UW_PROJECT_TEMPLATES', EnvRel), EnvRel \== ''
+    ->  Rel = EnvRel
+    ;   Rel = 'templates'
+    ).
+uw_resolve_project_templates_rel(Opts, _ProjectDir, Rel) :-
+    (   Opts.project_templates \== none
+    ->  Rel = Opts.project_templates
+    ;   getenv('UW_PROJECT_TEMPLATES', EnvRel), EnvRel \== ''
+    ->  Rel = EnvRel
+    ;   Rel = 'templates'
+    ).
+
+%% Path order tokens: project | package
+uw_resolve_path_order(Opts, ProjectDir, Order) :-
+    (   Opts.template_path_order \== none
+    ->  Spec = Opts.template_path_order
+    ;   getenv('UW_TEMPLATE_PATH_ORDER', EnvSpec), EnvSpec \== ''
+    ->  Spec = EnvSpec
+    ;   (   ProjectDir == none
+        ->  Spec = package
+        ;   Spec = 'project,package'
+        )
+    ),
+    uw_parse_path_order(Spec, Order0),
+    (   ProjectDir == none
+    ->  exclude(=(project), Order0, Order1),
+        (   Order1 == []
+        ->  Order = [package]
+        ;   Order = Order1
+        )
+    ;   Order = Order0
+    ),
+    (   Order \= []
+    ->  true
+    ;   format(user_error, 'error: invalid --template-path-order / UW_TEMPLATE_PATH_ORDER: ~w~n', [Spec]),
+        halt(1)
+    ).
+
+uw_parse_path_order(Spec, Order) :-
+    atomic_list_concat(Parts0, ',', Spec),
+    maplist(uw_normalize_order_token, Parts0, Parts1),
+    exclude(=( ''), Parts1, Parts2),
+    (   Parts2 = [],
+        !
+    ;   forall(member(P, Parts2), memberchk(P, [project, package]))
+    ->  Order = Parts2
+    ;   format(user_error,
+               'error: --template-path-order entries must be project and/or package (got: ~w)~n',
+               [Spec]),
+        halt(1)
+    ).
+
+uw_normalize_order_token(Raw, Token) :-
+    normalize_space(atom(Trimmed), Raw),
+    downcase_atom(Trimmed, Token).
+
+uw_build_template_dirs(Root, ProjectDir, Rel, Order, Dirs) :-
+    atomic_list_concat([Root, '/templates'], PackageTemplates),
+    (   ProjectDir == none
+    ->  ProjectTemplates = none
+    ;   uw_join_project_templates(ProjectDir, Rel, ProjectTemplates0),
+        (   exists_directory(ProjectTemplates0)
+        ->  absolute_file_name(ProjectTemplates0, ProjectTemplates, [file_type(directory)])
+        ;   format(user_error,
+                   'error: project templates directory not found: ~w~n',
+                   [ProjectTemplates0]),
+            halt(1)
+        )
+    ),
+    findall(Dir,
+            (   member(Kind, Order),
+                (   Kind == package
+                ->  Dir = PackageTemplates
+                ;   Kind == project,
+                    ProjectTemplates \== none
+                ->  Dir = ProjectTemplates
+                )
+            ),
+            Dirs0),
+    % Preserve order, drop duplicates
+    uw_unique_preserve(Dirs0, Dirs).
+
+uw_join_project_templates(ProjectDir, Rel, Joined) :-
+    (   Rel == '.' ; Rel == ''
+    ->  Joined = ProjectDir
+    ;   atomic_list_concat([ProjectDir, '/', Rel], Joined)
+    ).
+
+uw_unique_preserve([], []).
+uw_unique_preserve([H|T], [H|Rest]) :-
+    exclude(=(H), T, T2),
+    uw_unique_preserve(T2, Rest).
+
+%% ----------------------------------------
+%% Dispatch + shared option parsing
 %% ----------------------------------------
 
 uw_dispatch([]) :-
@@ -109,39 +263,98 @@ uw_cmd_atom(Cmd, Atom) :-
     ).
 
 uw_dispatch_cmd(help, _) :-
+    !,
     uw_usage,
     halt(0).
 uw_dispatch_cmd('--help', _) :-
+    !,
     uw_usage,
     halt(0).
 uw_dispatch_cmd('-h', _) :-
+    !,
     uw_usage,
     halt(0).
-uw_dispatch_cmd(doctor, Args) :-
-    uw_doctor(Args),
+uw_dispatch_cmd(doctor, Args0) :-
+    !,
+    maplist(uw_cmd_atom, Args0, Args),
+    uw_parse_common_args(Args, Common, Rest),
+    (   Rest == []
+    ->  true
+    ;   format(user_error, 'error: unexpected arguments for doctor: ~w~n', [Rest]),
+        halt(1)
+    ),
+    uw_apply_template_config(Common),
+    uw_doctor,
     halt(0).
-uw_dispatch_cmd(compile, Args) :-
-    uw_compile(Args).
-uw_dispatch_cmd('smoke-check-template', Args) :-
-    uw_smoke_check_template(Args).
+uw_dispatch_cmd(compile, Args0) :-
+    !,
+    maplist(uw_cmd_atom, Args0, Args),
+    uw_parse_common_args(Args, Common, Rest),
+    uw_apply_template_config(Common),
+    uw_compile(Rest).
+uw_dispatch_cmd('smoke-check-template', Args0) :-
+    !,
+    maplist(uw_cmd_atom, Args0, Args),
+    uw_parse_common_args(Args, Common, Rest),
+    uw_apply_template_config(Common),
+    uw_smoke_check_template(Rest).
 uw_dispatch_cmd(Other, _) :-
     format(user_error, 'error: unknown command: ~w~n', [Other]),
     uw_usage,
     halt(1).
 
+uw_empty_common_opts(_{
+    project_dir:none,
+    project_templates:none,
+    template_path_order:none
+}).
+
+uw_parse_common_args(Args, Opts, Rest) :-
+    uw_empty_common_opts(Opts0),
+    uw_parse_common_args_(Args, Opts0, Opts, Rest).
+
+uw_parse_common_args_([], Opts, Opts, []) :- !.
+uw_parse_common_args_(['--project-dir', Dir|Rest], Opts0, Opts, Pos) :-
+    !,
+    Opts1 = Opts0.put(project_dir, Dir),
+    uw_parse_common_args_(Rest, Opts1, Opts, Pos).
+uw_parse_common_args_(['--project-templates', Rel|Rest], Opts0, Opts, Pos) :-
+    !,
+    Opts1 = Opts0.put(project_templates, Rel),
+    uw_parse_common_args_(Rest, Opts1, Opts, Pos).
+uw_parse_common_args_(['--template-path-order', Order|Rest], Opts0, Opts, Pos) :-
+    !,
+    Opts1 = Opts0.put(template_path_order, Order),
+    uw_parse_common_args_(Rest, Opts1, Opts, Pos).
+uw_parse_common_args_([Arg|Rest], Opts0, Opts, [Arg|Pos]) :-
+    uw_parse_common_args_(Rest, Opts0, Opts, Pos).
+
 uw_usage :-
     format(user_error,
 "Usage:
-  uw compile --target bash [--output DIR] FILE.pl Pred/Arity
-  uw doctor
+  uw compile --target bash [--output DIR] [template options] FILE.pl Pred/Arity
+  uw doctor [template options]
   uw help
 
+Template options (CLI only; override env of the same name):
+  --project-dir DIR              Project root (env: UW_PROJECT_DIR).
+                                 If unset, templates search the package only;
+                                 CWD is never an implicit project directory.
+  --project-templates REL        Template location relative to the project dir
+                                 (env: UW_PROJECT_TEMPLATES; default: templates).
+                                 Use '.' for the project directory itself.
+  --template-path-order LIST     Comma-separated search order of: project,package
+                                 (env: UW_TEMPLATE_PATH_ORDER).
+                                 Default with project: project,package
+                                 Default without project: package
+
 Optional packaging smoke helper:
-  uw smoke-check-template TEMPLATE_NAME
+  uw smoke-check-template [template options] TEMPLATE_NAME
 
 Notes:
-  - Paths are relative to the caller's working directory.
-  - Templates resolve from the package root (CLI only).
+  - Project input/output paths stay relative to the caller's working directory.
+  - Packaged/project template roots are configured only inside this CLI entry;
+    the global default template_dir for other callers is unchanged.
   - Caches write outside the install tree (see UNIFYWEAVER_CACHE_DIR).
 ", []).
 
@@ -149,7 +362,7 @@ Notes:
 %% doctor (SWI + package root only in this PR)
 %% ----------------------------------------
 
-uw_doctor(_Args) :-
+uw_doctor :-
     user:unifyweaver_root(Root),
     (   getenv('UW_RESOLVED_SWIPL', Swipl), Swipl \== ''
     ->  true
@@ -167,8 +380,7 @@ uw_doctor(_Args) :-
 %% compile
 %% ----------------------------------------
 
-uw_compile(Args0) :-
-    maplist(uw_cmd_atom, Args0, Args),
+uw_compile(Args) :-
     (   uw_parse_compile_args(Args, Target, OutputDir, File, PredAtom)
     ->  true
     ;   format(user_error, 'error: invalid compile arguments~n', []),
@@ -230,7 +442,11 @@ uw_parse_compile_args_(['-o', Dir|Rest], Opts0, Opts, Pos) :-
 uw_parse_compile_args_([Arg|Rest], Opts0, Opts, [Arg|Pos]) :-
     \+ sub_atom(Arg, 0, _, _, '--'),
     \+ sub_atom(Arg, 0, _, _, '-'),
+    !,
     uw_parse_compile_args_(Rest, Opts0, Opts, Pos).
+uw_parse_compile_args_([Bad|_], _, _, _) :-
+    format(user_error, 'error: unexpected argument: ~w~n', [Bad]),
+    fail.
 
 uw_parse_predicate(Atom, Functor/Arity) :-
     atom_codes(Atom, Codes),
@@ -243,34 +459,58 @@ uw_parse_predicate(Atom, Functor/Arity) :-
     Arity >= 0.
 
 %% ----------------------------------------
-%% Packaging smoke: prove a packaged template loads from install root
+%% Packaging smoke: load a named template via CLI search order
 %% ----------------------------------------
 
 uw_smoke_check_template([]) :-
     format(user_error, 'error: smoke-check-template requires TEMPLATE_NAME~n', []),
     halt(1).
-uw_smoke_check_template([Name0|_]) :-
+uw_smoke_check_template([Name0|Extra]) :-
+    (   Extra == []
+    ->  true
+    ;   format(user_error, 'error: unexpected arguments after template name: ~w~n', [Extra]),
+        halt(1)
+    ),
     uw_cmd_atom(Name0, Name),
-    user:unifyweaver_root(Root),
-    atomic_list_concat([Root, '/templates'], TemplateDir),
-    catch(
-        (   template_system:load_template(
+    user:uw_cli_template_dirs(Dirs),
+    (   catch(
+            template_system:load_template(
                 Name,
-                [source_order([file]), template_dir(TemplateDir)],
+                [source_order([file]), template_dirs(Dirs)],
                 Template
             ),
-            (   sub_string(Template, _, _, _, "Template:")
-            ->  true
-            ;   true
-            ),
-            format('ok: loaded packaged template ~w from ~w~n', [Name, TemplateDir]),
-            halt(0)
-        ),
-        Error,
-        (   format(user_error,
-                   'error: failed to load packaged template ~w from ~w~n',
-                   [Name, TemplateDir]),
-            print_message(error, Error),
-            halt(1)
+            Error,
+            (   format(user_error,
+                       'error: failed to load template ~w (searched: ~w)~n',
+                       [Name, Dirs]),
+                print_message(error, Error),
+                halt(1)
+            )
         )
+    ->  uw_template_source_dir(Name, Dirs, SourceDir),
+        format('ok: loaded template ~w from ~w~n', [Name, SourceDir]),
+        format('ok: search_dirs=~w~n', [Dirs]),
+        (   sub_string(Template, _, _, _, "FROM_PROJECT")
+        ->  format('ok: content=FROM_PROJECT~n', [])
+        ;   sub_string(Template, _, _, _, "FROM_PACKAGE")
+        ->  format('ok: content=FROM_PACKAGE~n', [])
+        ;   sub_string(Template, _, _, _, "FROM_CWD")
+        ->  format('ok: content=FROM_CWD~n', [])
+        ;   sub_string(Template, _, _, _, "FROM_RELATIVE")
+        ->  format('ok: content=FROM_RELATIVE~n', [])
+        ;   format('ok: content=OTHER~n', [])
+        ),
+        halt(0)
+    ;   format(user_error,
+               'error: template not found: ~w (searched: ~w)~n',
+               [Name, Dirs]),
+        halt(1)
     ).
+
+uw_template_source_dir(Name, Dirs, SourceDir) :-
+    member(Dir, Dirs),
+    atomic_list_concat([Dir, '/', Name, '.tmpl.sh'], Path),
+    exists_file(Path),
+    !,
+    SourceDir = Dir.
+uw_template_source_dir(_, _, unknown).

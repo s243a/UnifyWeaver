@@ -146,17 +146,29 @@ load_template_from_file(FilePath, TemplateString) :-
     read_file_to_string(FilePath, TemplateString, []).
 
 %% find_template_file(+TemplateName, +Config, -FilePath)
-%  Find template file path based on configuration
+%  Find template file path based on configuration.
+%  Optional template_dirs([Dir1,Dir2,...]) searches those directories in order
+%  (first existing file wins). When template_dirs is absent/empty, behavior is
+%  unchanged: a single template_dir (default 'templates') is used.
 find_template_file(TemplateName, Config, FilePath) :-
     % Check for explicit file_path first
     (   get_option(file_path, Config, none, ExplicitPath),
         ExplicitPath \= none
     ->  FilePath = ExplicitPath
-    ;   % Otherwise construct from template_dir + name + extension
-        get_option(template_dir, Config, 'templates', Dir),
-        get_option(template_extension, Config, '.tmpl.sh', Ext),
+    ;   get_option(template_extension, Config, '.tmpl.sh', Ext),
         atom_string(TemplateName, NameStr),
-        format(string(FilePath), '~w/~w~w', [Dir, NameStr, Ext])
+        (   get_option(template_dirs, Config, [], Dirs),
+            Dirs \= []
+        ->  % Multi-dir search (used by the optional CLI); does not change the
+            % global default, which still relies on template_dir alone.
+            member(Dir, Dirs),
+            format(string(Candidate), '~w/~w~w', [Dir, NameStr, Ext]),
+            exists_file(Candidate),
+            FilePath = Candidate
+        ;   % Legacy / existing callers: single template_dir
+            get_option(template_dir, Config, 'templates', Dir),
+            format(string(FilePath), '~w/~w~w', [Dir, NameStr, Ext])
+        )
     ).
 
 %% save_template_to_cache_file(+TemplateName, +Template, +Config)
