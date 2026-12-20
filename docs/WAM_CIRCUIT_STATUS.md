@@ -26,7 +26,7 @@ This chart groups milestones and follow-up work. See [Execution dependencies](#e
 **New since the last refresh (#4490):**
 - **Backends:** PyTorch (#4491) and an opt-in PTX backend (#4493), both checked for exact parity against the Prolog reference and NumPy.
 - **PTX predicates:** `tree_distance/3` is declared in Prolog and has specialized PTX lowerings, each one row kernel, called from PyTorch (#4498) and from JAX inside `jax.jit` (#4503). A hand-written `bsearch` lowering (#4504) is the fastest version measured. A classifier (#4515) labels which clause bodies could become row ops, and slice 2 (#4528) compiles fact lookups, integer arithmetic and guards to a row kernel, after running the classifier's load checks on the loaded facts; `near/4` is the first such predicate. All of this uses synthetic trees.
-- **Three-valued logic (A7):** ∀ and ∃ over a bounded table lower to min/max trees in K3 and the two-channel encoding (#4516, #4519), with exact parity on NumPy and JAX (CPU). Defaults (#4520) and context gating (#4521) are design notes only.
+- **Three-valued logic (A7):** ∀ and ∃ over a bounded table lower to min/max trees in K3 and the two-channel encoding (#4516, #4519), with exact parity on NumPy and JAX (CPU). Defaults (#4520) and context gating (#4521) started as design notes; context gating is now lowered too (per-context report, route by context id, margin pick), with exact NumPy and JAX parity (CPU).
 
 The resident tree-distance example and the potential prototypes are **example and benchmark code** under `examples/`, `benchmarks/` and `prototypes/`. They do not run the lowered step circuits, and they do not complete the parallel Circuit IR schedule below.
 

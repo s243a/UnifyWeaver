@@ -588,6 +588,20 @@ stays 1 within its context.
   every context is run and reported. PyroLogi already has contexts and microtheories, so its
   examples can serve as fixtures.
 
+Implemented (exact mode, `wam_circuit_contexts.pl`): a conclusion has N
+rule rows, each four bits (hard for/against, soft for/against), stacked
+for C contexts. Per context the rows are ORed on each channel (pooled
+evidence, Belnap's knowledge join) and run through the staged gate, so
+two hard rows that disagree give *both*. Three forms: every context with
+constant indices (the report, and what training reads); one context
+routed by an integer id wire, reading row i at `ctx·N + i`, where an id
+out of range is `incomplete`; and the inference pick, which takes
+context c when its integer score beats every other by at least a margin
+θ ≥ 1 (a tie never picks). Inheritance is resolved when the tables are
+built: a child's rule replaces the parent's by id, and `off(Id)` puts a
+parent rule out of scope. The softmax training readout is not lowered
+here; it belongs to the relaxed mode.
+
 The two examples to keep side by side are the flying penguin (a story
 context, picked by the classifier) and a sincerely mistaken witness (a
 reported claim that is false but not a lie). They show that picking a
@@ -1106,6 +1120,18 @@ all Stage 1 bundles. Details and references:
   two-member A7 quantifier trees: `tests/test_wam_circuit_gates.pl`; NumPy,
   JAX eager and whole-circuit JIT parity: `tests/test_wam_circuit_gates_parity.py`.
   The verdict semantics are PyroLogi's; no PyroLogi code is used here.
+- **Context gating (A7, contexts gate which hard rules apply).**
+  `src/unifyweaver/targets/wam_circuit_contexts.pl` stacks each context's
+  rule rows into tables of C·N entries and lowers the per-context report
+  (OR trees over the rows, then the staged gate), the route by a context-id
+  wire (`index_read` at `ctx·N + i`, guarded so an out-of-range id is
+  `incomplete`), the margin pick over integer context scores and the
+  pick-then-route inference circuit. `cir_context_tables/2` resolves
+  inheritance (child rules replace parent rules by id; `off(Id)` removes
+  one) before the hard layer. Fixtures: the flying penguin and the
+  mistaken witness. Tests, exact evaluator on CPU:
+  `tests/test_wam_circuit_contexts.pl`; NumPy, JAX eager and whole-circuit
+  JIT parity: `tests/test_wam_circuit_contexts_parity.py`.
 - **Number representation.** Proposed, not implemented: digit-phase codes
   with a compiler-selected number of components per digit (A14,
   [WAM_CIRCUIT_NUMBERS_PROPOSAL.md](WAM_CIRCUIT_NUMBERS_PROPOSAL.md)).

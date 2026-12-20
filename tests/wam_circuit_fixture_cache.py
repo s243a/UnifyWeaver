@@ -26,6 +26,7 @@ CACHE_FILES = {
     "quant": "quant.jsonl",
     "count": "count.jsonl",
     "gates": "gates.jsonl",
+    "contexts": "contexts.jsonl",
 }
 
 DUMP_SCRIPTS = {
@@ -35,6 +36,7 @@ DUMP_SCRIPTS = {
     "quant": REPO_ROOT / "tests" / "wam_circuit_quantifier_parity_dump.pl",
     "count": REPO_ROOT / "tests" / "wam_circuit_quantifier_parity_dump.pl",
     "gates": REPO_ROOT / "tests" / "wam_circuit_gates_parity_dump.pl",
+    "contexts": REPO_ROOT / "tests" / "wam_circuit_contexts_parity_dump.pl",
 }
 
 # Entry goal of each dump script (default main).
