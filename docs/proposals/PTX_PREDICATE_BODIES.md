@@ -697,8 +697,10 @@ launched a fourth kernel **[dot]**.
   rows (the resumable ones, gathered), and each retry can sync to learn
   how many are pending, even when it finds none and launches nothing.
   Less work on fewer rows does not make latency fall in proportion
-  **[dot]**. Either way the batch's result is ready only when its
-  deepest row finishes or reaches `max_passes`.
+  **[dot]**. The no-sync op returns after exactly `P` passes, with any
+  unfinished rows marked `resumable`; the checked wrapper runs the first
+  `P`, then stops once no row is resumable or it reaches `max_passes`
+  **[dot]**.
 - *A loop inside the kernel* (weighed in §9) is where waiting on the
   slowest row comes in: the 32 rows of a warp would run until the row
   with the most passes to go finishes, and unfinished rows could no
