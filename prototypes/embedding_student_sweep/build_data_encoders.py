@@ -13,6 +13,12 @@ Encoders (Hugging Face model id, query prefix, folder prefix):
   modernbert  answerdotai/ModernBERT-base      (none)            (none)
   bert        bert-base-uncased                (none)            (none)
   minilm      sentence-transformers/all-MiniLM-L6-v2  (none)     (none)
+  qwen        Qwen/Qwen2.5-Coder-0.5B          (none)            (none)
+
+qwen is a decoder-only code model used frozen as an encoder: the last
+hidden state (after its final norm), mean pooled over the mask like the
+others. #4486's frozen pooler comparison found masked mean level with
+position-weighted pooling and well ahead of the last token.
 
 minilm is the reference encoder run through this script instead of the
 ONNX copy build_data.py uses, so all rows of the comparison come from
@@ -48,6 +54,7 @@ ENCODERS = {
     "modernbert": ("answerdotai/ModernBERT-base", "", "", {}),
     "bert": ("bert-base-uncased", "", "", {}),
     "minilm": ("sentence-transformers/all-MiniLM-L6-v2", "", "", {}),
+    "qwen": ("Qwen/Qwen2.5-Coder-0.5B", "", "", {}),
 }
 
 

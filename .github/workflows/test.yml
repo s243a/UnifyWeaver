@@ -90,6 +90,13 @@ jobs:
         run: |
           swipl -q -g run_tests -t halt tests/test_ptx_body_shape.pl
 
+      # Slice 2: the load checks run when facts load, and the row lowering's
+      # refusals. Kernel parity with SWI (PTX simulator) runs in the
+      # PyTorch parity job below, which has numpy and torch.
+      - name: Run PTX row lowering and load-check tests
+        run: |
+          swipl -q -g run_tests -t halt tests/test_ptx_row_lower.pl
+
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on
       # the mirror's load-time check alone would let a stale mirror pass
@@ -359,6 +366,15 @@ jobs:
             exit 1
           fi
           python3 -m unittest discover -s tests -p "test_wam_circuit_jax_*.py" -v
+          # A7 quantifier trees: NumPy, JAX eager and whole-circuit JIT parity
+          # against the Prolog evaluator and the reference folds.
+          swipl -q -g main -t halt tests/wam_circuit_quantifier_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/quant.jsonl"
+          python3 -m unittest tests.test_wam_circuit_quantifier_parity -v
+          # A7 counting quantifiers (at_least/at_most/exactly/most), same harness.
+          swipl -q -g main_counting -t halt tests/wam_circuit_quantifier_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/count.jsonl"
+          python3 -m unittest tests.test_wam_circuit_counting_parity -v
 
   wam_circuit_torch_parity:
     # Separate job so the PyTorch suite runs beside the JAX suites instead
@@ -407,6 +423,10 @@ jobs:
           # Exact M1 + M2a + M2b/M2c parity (eager + whole-circuit device
           # pass) against Prolog, NumPy and JAX, on CPU.
           python3 tests/test_wam_circuit_torch_parity.py
+          # Row kernels compiled from clauses (PTX_PREDICATE_BODIES.md
+          # slice 2): parity with SWI on the PTX simulator, and the PyTorch
+          # op's composition on CPU tensors.
+          python3 -m unittest tests/test_ptx_rows.py -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions

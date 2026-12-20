@@ -434,6 +434,20 @@ counting is cheap:
   `Exactly` variants are similar;
 - "most" and "few" are thresholds on C / N.
 
+Implemented (K3 and two-channel): `at_least(K)`, `at_most(K)`,
+`exactly(K)` and `most` (more than half). Three-valued counting needs two
+sums, not one: L, the members told true (the *for* channel), and U, the
+members not told false (D minus the *against* channel). `at_least(K)` is
+true when L ≥ K, false when U < K, and unknown otherwise; `at_most` and
+`exactly` follow the same way. In K3, [L, U] is the completion interval
+(every way of settling the open members gives a count in it), and the
+answer matches a supervaluation over the open members. In two-channel
+form L and U are independent evidence bounds: a conflicting member counts
+on both sides, so L can exceed U and the result can be *both*.
+`at_least(D)` equals ∀ and `at_least(1)` equals ∃ in both encodings. A K
+beyond the domain is decided at compile time, so every comparison stays
+on the exact FP32 grid.
+
 **Defaults.**
 
 - `typically(C) ∧ ¬exception(x)` becomes a gate.
@@ -1070,7 +1084,14 @@ all Stage 1 bundles. Details and references:
   lowers ∀ and ∃ over a bounded table into balanced min/max trees, in
   both K3 and the two-channel encoding; the body (¬, ∧, ∨, →) is
   evaluated per member first. Tests: `tests/test_wam_circuit_quantifiers.pl`.
+  The same circuits match the Prolog evaluator exactly on NumPy and
+  whole-circuit `jax.jit` for every dumped input, and on JAX eager for a
+  subset (CPU): `tests/test_wam_circuit_quantifier_parity.py`.
   See [Quantifier parity with PyroLogi](#quantifier-parity-with-pyrologi).
+  Counting quantifiers (`at_least`, `at_most`, `exactly`, `most`) sum the
+  same per-member wires with balanced add trees and compare the sums with
+  boolean ops; Prolog tests in the same file, backend parity in
+  `tests/test_wam_circuit_counting_parity.py`.
 - **Number representation.** Proposed, not implemented: digit-phase codes
   with a compiler-selected number of components per digit (A14,
   [WAM_CIRCUIT_NUMBERS_PROPOSAL.md](WAM_CIRCUIT_NUMBERS_PROPOSAL.md)).

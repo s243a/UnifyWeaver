@@ -23,12 +23,21 @@ CACHE_FILES = {
     "m1": "m1.jsonl",
     "m2a": "m2a.jsonl",
     "m2bc": "m2bc.jsonl",
+    "quant": "quant.jsonl",
+    "count": "count.jsonl",
 }
 
 DUMP_SCRIPTS = {
     "m1": REPO_ROOT / "tests" / "wam_circuit_numpy_parity_dump.pl",
     "m2a": REPO_ROOT / "tests" / "wam_circuit_numpy_step_parity_dump.pl",
     "m2bc": REPO_ROOT / "tests" / "wam_circuit_m2bc_parity_dump.pl",
+    "quant": REPO_ROOT / "tests" / "wam_circuit_quantifier_parity_dump.pl",
+    "count": REPO_ROOT / "tests" / "wam_circuit_quantifier_parity_dump.pl",
+}
+
+# Entry goal of each dump script (default main).
+DUMP_GOALS = {
+    "count": "main_counting",
 }
 
 
@@ -65,7 +74,7 @@ def cache_path(kind: str) -> Path | None:
 
 
 def load_fixtures(kind: str, *, label: str | None = None) -> list:
-    """Load fixtures for ``m1`` / ``m2a`` / ``m2bc``.
+    """Load fixtures for ``m1`` / ``m2a`` / ``m2bc`` / ``quant`` / ``count``.
 
     Prefers ``$WAM_CIRCUIT_FIXTURE_CACHE_DIR/<kind>.jsonl`` when present.
     Otherwise runs the Prolog dump and, if the cache dir exists (or can be
@@ -84,7 +93,7 @@ def load_fixtures(kind: str, *, label: str | None = None) -> list:
 
     dump_pl = DUMP_SCRIPTS[kind]
     proc = subprocess.run(
-        ["swipl", "-q", "-g", "main", "-t", "halt", str(dump_pl)],
+        ["swipl", "-q", "-g", DUMP_GOALS.get(kind, "main"), "-t", "halt", str(dump_pl)],
         cwd=str(REPO_ROOT),
         capture_output=True,
         text=True,
