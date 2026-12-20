@@ -1,0 +1,2 @@
+/home/s243a/scratch/encoder-fixtures-3/minilm.npz: dim 384  {'encoder': 'sentence-transformers/all-MiniLM-L6-v2', 'revision': 'unresolved: IncompleteSnapshotError', 'remote_code': False, 'truncated_folders': 0, 'truncated_queries': 0}  task arrays match
+/home/s243a/scratch/encoder-fixtures-3/qwen.npz: dim 896  {'encoder': 'Qwen/Qwen2.5-Coder-0.5B', 'revision': 'unresolved: IncompleteSnapshotError', 'remote_code': False, 'truncated_folders': 0, 'truncated_queries': 0}  task arrays match
