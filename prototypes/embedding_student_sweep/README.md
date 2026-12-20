@@ -301,7 +301,12 @@ prefix or template, 896 dimensions. Fixture check:
 [`qwen_fixture_check.txt`](qwen_fixture_check.txt): task arrays match
 MiniLM's, nothing cut at 256 tokens. The build asked for revision
 8123ea2e9354afb7ffcc6c8641d1b2f5ecf18301; the recorded revision reads
-`unresolved` because the local cache snapshot is incomplete.
+`unresolved` because the local cache snapshot is incomplete, so the
+revision is requested but unverified.
+
+Hit@1 and hit@10 are at each run's best held-out hit@10 epoch; hit@50
+is at its own best held-out hit@50 epoch; KL and hops at the best
+held-out KL epoch.
 
 | Encoder (dim) | Test hit@1 | Test hit@10 | Test hit@50 | Epochs chosen (hit@10) | Held-out KL | Test KL | Hops of pick |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -309,17 +314,20 @@ MiniLM's, nothing cut at 256 tokens. The build asked for revision
 | MiniLM-L6-v2 (384) | 0.338 | 0.696 | 0.851 | 18, 30, 18 | 1.503 | 1.495 | 2.89 |
 | Qwen2.5-Coder-0.5B (896) | 0.109 | 0.335 (0.328–0.340) | 0.582 | 189, 257, 282 | 1.607 | 1.617 | 4.03 |
 
-Paired with `compare_ranks.py` (same 2,129 test items, seeds averaged,
-item bootstrap): Qwen − e5 −45.6 hit@10 and −33.6 hit@50; Qwen − nomic
+Paired with `compare_ranks.py` at the hit@10-selected epochs (same
+2,129 test items, seeds averaged, item bootstrap): Qwen − e5 −45.6
+hit@10 and −33.6 hit@50; Qwen − nomic
 −43.3; Qwen − e5-small −41.4; Qwen − MiniLM −36.0. Every seed agrees.
 
 - **Qwen learns slowly.** Its best held-out hit@10 came at epochs 189 to
-  282 and its best KL at 291 to 298, so a longer budget might gain a
-  little, but not 45 points.
-- **This is frozen Qwen only.** It says nothing about Qwen with LoRA
-  (#4486's phase 5) or with an instruction template or last-token
-  pooling tuned on real titles. As a frozen input for this student,
-  e5-base stays the default.
+  282 and its best KL at 291 to 298. Training beyond 300 epochs was not
+  tested.
+- **This is frozen Qwen with masked mean pooling only**, a reasonable
+  baseline and not a verdict on decoder models. Last-token pooling with
+  an end-of-text token or an instruction template are different frozen
+  setups, to be chosen on validation if revisited; Qwen with LoRA
+  (#4486's phase 5) is untested here. As a frozen input for this
+  student, e5-base stays the default (dot's review, Dec 19).
 
 ## Recall by list size (reliability)
 
