@@ -28,6 +28,7 @@ Usage (from repo root):
 
 from __future__ import annotations
 
+import copy
 import sys
 import unittest
 from collections import Counter
@@ -194,6 +195,40 @@ class TestQuantifierJaxWholeJit(_ParityMixin, unittest.TestCase):
         eng = compile_whole_circuit(_case(c, c["assignments"][0]))
         with self.assertRaises(ValueError):
             eng.run_state0(other["assignments"][0]["state0"])
+
+    def _k3_circuit(self):
+        return next(
+            c
+            for c in _circuits()
+            if c["group"] == "exhaustive" and c["encoding"] == "k3" and c["n"] == 3
+        )
+
+    def test_run_state0_pins_compiled_schema(self):
+        # The shape check uses the schema snapshotted at compile time, not
+        # the caller's dict: growing a table there after compile must not
+        # let a reshaped state0 through, nor change what run() evaluates.
+        c = self._k3_circuit()
+        a = c["assignments"][-1]
+        case = copy.deepcopy(_case(c, a))
+        eng = compile_whole_circuit(case)
+        table = next(iter(case["state0"]["tables"]))
+        case["state0"]["tables"][table].append(0)
+        case["state0"]["wires"]["extra"] = 0
+        self.assertTrue(states_equal(eng.run(), a["expected"]))
+        with self.assertRaises(ValueError):
+            eng.run_state0(case["state0"])
+        self.check(c, a, eng.run_state0(a["state0"]))
+
+    def test_run_state0_rejects_non_exact_value(self):
+        # Same shape, but a value off the exact-integer grid.
+        c = self._k3_circuit()
+        eng = compile_whole_circuit(_case(c, c["assignments"][0]))
+        for bad in (0.5, 2**24 + 1):
+            state0 = copy.deepcopy(c["assignments"][0]["state0"])
+            table = next(iter(state0["tables"]))
+            state0["tables"][table][0] = bad
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                eng.run_state0(state0)
 
 
 if __name__ == "__main__":

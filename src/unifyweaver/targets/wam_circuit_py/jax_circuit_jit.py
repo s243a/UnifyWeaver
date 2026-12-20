@@ -20,8 +20,9 @@ int64 partials are not truncated to int32.
 
 from __future__ import annotations
 
+import copy
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, List, Mapping, Sequence, Tuple
 
 from .backend import FP32_EXACT_INT_MAX, check_exact_int
@@ -838,7 +839,13 @@ class WholeCircuitJit:
     compiled: Any
     jit_compile_ms: float
     status0: str
+    # A private deep copy of the case taken at compile time, after state0 was
+    # validated, so later edits to the caller's dict can't change what ``run``
+    # evaluates or what ``run_state0`` accepts.
     case: Mapping[str, Any]
+    # Compiled state0 schema: table name -> length, and the wire names.
+    table_lengths: Dict[str, int] = field(default_factory=dict)
+    wire_set: frozenset = field(default_factory=frozenset)
 
     @property
     def table_names(self) -> List[str]:
@@ -872,13 +879,13 @@ class WholeCircuitJit:
         _require_jax()
         from .jax_backend import JaxBackend
 
-        ref = self.case["state0"]
-        same_tables = set(state0["tables"]) == set(ref["tables"]) and all(
-            len(state0["tables"][n]) == len(ref["tables"][n]) for n in ref["tables"]
+        tables = state0["tables"]
+        same_tables = set(tables) == set(self.table_lengths) and all(
+            len(tables[n]) == k for n, k in self.table_lengths.items()
         )
-        if not same_tables or set(state0["wires"]) != set(ref["wires"]):
+        if not same_tables or frozenset(state0["wires"]) != self.wire_set:
             raise ValueError(
-                "run_state0: state0 shape differs from the compiled case "
+                "run_state0: state0 shape differs from the compiled schema "
                 f"({self.case.get('name')})"
             )
         case = dict(self.case)
@@ -895,6 +902,7 @@ def compile_whole_circuit(case: Mapping[str, Any]) -> WholeCircuitJit:
     _require_jax()
     from .jax_backend import JaxBackend
 
+    case = copy.deepcopy(dict(case))
     _validate_state0_exact(case)
     backend = JaxBackend()
     state0 = load_circuit_state(case, backend=backend)
@@ -914,6 +922,8 @@ def compile_whole_circuit(case: Mapping[str, Any]) -> WholeCircuitJit:
         jit_compile_ms=jit_ms,
         status0=str(state0.status),
         case=case,
+        table_lengths={n: len(v) for n, v in case["state0"]["tables"].items()},
+        wire_set=frozenset(case["state0"]["wires"]),
     )
 
 
