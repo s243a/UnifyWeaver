@@ -56,6 +56,35 @@ HF_HUB_OFFLINE=1 python3 topk_coverage.py /path/to/export.rdf --out coverage.jso
 python3 -m pytest -q test_topk_coverage.py
 ```
 
+### Folder title vs title cloud (`--folder-reps`)
+
+`--folder-reps` adds a comparison of four ways to represent a folder, on the
+same placements and the same encoder:
+
+- **title**: the folder title, as above (its counts must equal the main table).
+- **cloud_mask_own**: the folder's title cloud, the mean of the `passage:`
+  embeddings of the titles filed in it, with the placement being ranked left
+  out of its own folder.
+- **cloud_mask_url**: the same, but every placement of the ranked bookmark's
+  URL is left out of every folder, so a bookmark filed twice cannot find its
+  twin. This is the stricter number.
+- **title_plus_cloud_mask_url**: the mean of the title and cloud_mask_url
+  cosines; the title alone where a folder has no cloud.
+
+A folder with no bookmark left in its cloud is ranked below every folder that
+has one, and when it is the answer the placement counts as found last. Grades:
+exact folder id, with title-equivalent and any-home (any folder that holds the
+same URL) as sensitivity checks. auto-search-grammar Track G used any-home
+credit, so that column is the one to set beside its numbers.
+
+```bash
+HF_HUB_OFFLINE=1 python3 topk_coverage.py /path/to/export.rdf --folder-reps \
+    --model intfloat/e5-small-v2 --model intfloat/e5-base-v2 \
+    --revision ffb93f3bd4047442299a41ebb6fa998a38507c52 \
+    --revision f52bf8ec8c7124536f0efb74aca902b2995e5bcd \
+    --out results_export_folder_reps.json
+```
+
 ## Results: John's 2026-12-19 export
 
 `results_export_coverage.json`, run at 3a38c40 on John's PC (CPU), with
