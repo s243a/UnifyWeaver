@@ -43,7 +43,24 @@ Checks, each printed as PASS / FAIL:
    within the bound;
 9. a mixed walk_distance/3 batch (answers, bad IDs, incomplete rows) on a
    non-default stream with queued work matches SWI ([dot] on #4531);
-10. no host synchronisation inside a warmed walk_distance/3 call.
+10. no host synchronisation inside a warmed walk_distance/3 call;
+11. looped passes (note §8): walk_distance/3 compiled with
+    ``passes: 2`` (33 levels per site per pass) on the 7-node tree, the
+    depth-64 leaves and a 255-node tree: the no-sync call (2 passes) and
+    the checked wrapper (3, then 4 passes) match the simulator row for row,
+    ``resumable`` included, every decided row matches SWI, and dot's
+    fixture (two depth-64 leaves under the root) is resumable after 3
+    passes and 128 after 4;
+12. no host synchronisation inside a warmed looped (no-sync) call, on the
+    default and on a non-default stream, matching the simulator;
+13. a mixed looped batch (answers, bad IDs, rows past the bound, resumable
+    rows) on a non-default stream with queued work matches the simulator;
+14. measurements for dot, against slice 3's single pass at JIT level 1:
+    cold first call of the pass kernel at the driver's default JIT level
+    and at level 1, warmed end-to-end times (fixed 2 passes, checked up to
+    3 and 4) and the single pass, the state traffic per pass, and the
+    fraction of rows still resumable after 2 and 3 passes by the pair's
+    deeper node.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -315,6 +332,175 @@ def main() -> int:
             torch.cuda.set_sync_debug_mode("default")
         assert outs.is_cuda and bad.is_cuda and status.is_cuda
         assert int((status == ROW_OK).sum()) > 0
+
+    def loop_results(r):
+        names = R.STATUS_NAMES
+        return [{"status": names[int(st)], "outputs": o, "bad": int(b), "resumable": bool(res)}
+                for o, b, st, res in zip(r["outputs"].cpu().tolist(), r["bad"].cpu().tolist(),
+                                         r["status"].cpu().tolist(),
+                                         r["resumable"].cpu().tolist())]
+
+    def loop_cpu(rp, rows, passes):
+        out = []
+        for g in rp.run_cpu(rows, passes=passes):
+            g = dict(g)
+            g.pop("passes", None)
+            g.setdefault("resumable", False)
+            out.append(g)
+        return out
+
+    def loop_case(parents, rows, k=64):
+        facts = T.tree_facts(parents)
+        text = T.walk_text(k)
+        export = R.lower([], "walk_distance/3", facts, program_text=text, options={"passes": 2})
+        want = R.oracle([], "walk_distance/3", facts, rows, program_text=text)
+        return export, want
+
+    @check("looped passes: walk_distance/3 no-sync and checked match the simulator and SWI")
+    def _11():
+        parents, left, right = T.two_leaves(64)
+        leaf_rows = [[left, right], [right, left], [left, left], [1, right], [left, 2],
+                     [left, len(parents) + 1]] * 10
+        rng = random.Random(11)
+        tree = T.random_tree(255, 7)
+        cases = [(T.DECL_TREE, [[a, b] for a in range(-1, 10) for b in range(-1, 10)]),
+                 (parents, leaf_rows),
+                 (tree, [[rng.randint(-2, 258), rng.randint(-2, 258)] for _ in range(600)])]
+        for parents_, rows in cases:
+            export, want = loop_case(parents_, rows)
+            op = R.RowPredicateOp(export)
+            x = torch.tensor(rows, dtype=torch.int64, device=dev)
+            sample = rows[:150]
+            for label, r, passes in (("no-sync", op.run(x), 2),
+                                     ("checked 3", op.checked(x, max_passes=3), 3),
+                                     ("checked 4", op.checked(x, max_passes=4), 4)):
+                got = loop_results(r)
+                cpu = loop_cpu(op.rp, sample, passes)
+                assert got[:150] == cpu, (label, [(i, g, c) for i, (g, c) in
+                                                  enumerate(zip(got, cpu)) if g != c][:3])
+                decided = [(g, w) for g, w in zip(got, want) if not g["resumable"]]
+                compare(f"looped {label}", [g for g, _ in decided], [w for _, w in decided])
+            state.setdefault("loop_op", op)
+        export, _ = loop_case(parents, [[left, right]])
+        op = R.RowPredicateOp(export)
+        x = torch.tensor([[left, right]], dtype=torch.int64, device=dev)
+        three = op.checked(x, max_passes=3)
+        assert bool(three["resumable"][0]) and int(three["status"][0]) == R.ROW_INCOMPLETE
+        four = op.checked(x, max_passes=4)
+        assert four["outputs"].cpu().tolist() == [[128]], four["outputs"]
+
+    @check("looped passes: no host synchronisation inside a warmed no-sync call "
+           "(default and non-default stream)")
+    def _12():
+        op = state["loop_op"]
+        x = torch.tensor([[a, b] for a in range(-2, 258, 7) for b in range(-2, 258, 9)],
+                         dtype=torch.int64, device=dev)
+        op(x)
+        torch.cuda.synchronize()
+        s = torch.cuda.Stream(device=dev)
+        for stream in (None, s):
+            torch.cuda.set_sync_debug_mode("error")
+            try:
+                if stream is None:
+                    r = op.run(x)
+                else:
+                    with torch.cuda.stream(stream):
+                        r = op.run(x)
+            finally:
+                torch.cuda.set_sync_debug_mode("default")
+            if stream is not None:
+                stream.synchronize()
+            assert r["outputs"].is_cuda and r["resumable"].is_cuda and r["status"].is_cuda
+            assert int((r["status"] == ROW_OK).sum()) > 0
+            got = loop_results(r)[:100]
+            assert got == loop_cpu(op.rp, x.cpu().tolist()[:100], 2), "differs from the simulator"
+
+    @check("looped passes: a mixed batch on a non-default stream")
+    def _13():
+        parents = [0] + list(range(1, 12))          # a chain: node 12 at depth 11
+        facts = T.tree_facts(parents)
+        text = T.walk_text(8)                       # L = 5 per pass
+        export = R.lower([], "walk_distance/3", facts, program_text=text, options={"passes": 2})
+        rows = [[1, 2], [6, 1], [10, 1], [12, 1], [0, 3], [3, 13], [9, 9]] * 64
+        op = R.RowPredicateOp(export)
+        s = torch.cuda.Stream(device=dev)
+        with torch.cuda.stream(s):
+            junk = torch.randn((2048, 2048), device=dev)
+            for _ in range(4):
+                junk = junk @ junk
+                junk = junk / junk.norm()
+            r = op.run(torch.tensor(rows, dtype=torch.int64, device=dev))
+        s.synchronize()
+        got = loop_results(r)
+        assert got == loop_cpu(op.rp, rows, 2)
+        kinds = {(g["status"], g["bad"] > 0, g["resumable"]) for g in got}
+        assert {("ok", False, False), ("ok", True, False), ("incomplete", False, True),
+                ("incomplete", False, False)} <= kinds, kinds
+
+    @check("looped passes: measurements against the single pass ([dot] on #4532)")
+    def _14():
+        import time
+
+        tree = T.random_tree(255, 7)
+        rng = random.Random(5)
+        rows = [[rng.randint(1, 255), rng.randint(1, 255)] for _ in range(20000)]
+        facts = T.tree_facts(tree)
+        text = T.walk_text(64)
+        single = R.lower([], "walk_distance/3", facts, program_text=text)
+        looped = R.lower([], "walk_distance/3", facts, program_text=text, options={"passes": 2})
+        x = torch.tensor(rows, dtype=torch.int64, device=dev)
+
+        def timed(fn):
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            out = fn()
+            torch.cuda.synchronize()
+            return time.perf_counter() - t0, out
+
+        def warm(fn, n=5):
+            fn()
+            ts = [timed(fn)[0] for _ in range(n)]
+            return sorted(ts)[n // 2]
+
+        lines = []
+        for level in (None, 1):
+            op = R.RowPredicateOp(looped, jit_opt_level=level)
+            cold, _ = timed(lambda: op(x))
+            lines.append(f"pass kernel {len(looped['case']['ops'])} ops, JIT level "
+                         f"{'default' if level is None else level}: cold first call {cold:.2f} s")
+        op1 = R.RowPredicateOp(single, jit_opt_level=1)
+        cold1, _ = timed(lambda: op1(x))
+        lines.append(f"single pass {len(single['case']['ops'])} ops, JIT level 1: "
+                     f"cold first call {cold1:.2f} s")
+        t_single = warm(lambda: op1(x))
+        t_two = warm(lambda: op.run(x))
+        t_c3 = warm(lambda: op.checked(x, max_passes=3))
+        t_c4 = warm(lambda: op.checked(x, max_passes=4))
+        n = len(rows)
+        lines.append(f"warmed, {n} rows: single pass {t_single * 1e3:.2f} ms; "
+                     f"2 passes {t_two * 1e3:.2f} ms; checked 3 {t_c3 * 1e3:.2f} ms; "
+                     f"checked 4 {t_c4 * 1e3:.2f} ms")
+        ns = len(looped["state_inputs"])
+        lines.append(f"state: {ns} floats = {4 * ns} B per row each way per pass, "
+                     f"{8 * ns * n / 1e6:.1f} MB per pass for {n} rows")
+        r2 = op.run(x)
+        r3 = op.checked(x, max_passes=3)
+        depth = T.depths(tree)
+        buckets = {}
+        for row, a, b in zip(rows, r2["resumable"].tolist(), r3["resumable"].tolist()):
+            d = max(depth[row[0] - 1], depth[row[1] - 1])
+            key = "0-32" if d <= 32 else ("33-48" if d <= 48 else "49-64" if d <= 64 else ">64")
+            c = buckets.setdefault(key, [0, 0, 0])
+            c[0] += 1
+            c[1] += a
+            c[2] += b
+        for key in ("0-32", "33-48", "49-64", ">64"):
+            if key in buckets:
+                c = buckets[key]
+                lines.append(f"deeper node at depth {key}: {c[0]} rows, resumable after 2 "
+                             f"passes {c[1] / c[0]:.1%}, after 3 {c[2] / c[0]:.1%}")
+        for line in lines:
+            print("  " + line)
 
     passed = 0
     for name, fn in checks:

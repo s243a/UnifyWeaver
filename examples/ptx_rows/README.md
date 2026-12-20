@@ -1,4 +1,4 @@
-# Row kernels compiled from clauses (slices 2 and 3)
+# Row kernels compiled from clauses (slices 2 and 3, looped passes)
 
 Slice 2 of [PTX_PREDICATE_BODIES.md](../../docs/proposals/PTX_PREDICATE_BODIES.md)
 (section 6, item 2). Until now only `tree_distance/3` had a PTX op, built by
@@ -124,8 +124,47 @@ Unrolling makes long straight-line kernels: the depth-64 walk is about
 5,700 Circuit IR ops (an op already emitted with the same inputs is
 reused). The CUDA driver's JIT takes minutes on such a kernel at its default
 optimization level and seconds at level 1, so `RowPredicateOp` loads a
-kernel of more than 2,000 ops at level 1 (`jit_opt_level`). A loop
-lowering, with the kernel's size independent of the bound, is later work.
+kernel of more than 2,000 ops at level 1 (`jit_opt_level`). A real loop
+inside the kernel, with its size independent of the bound, is later work.
+
+## Looped passes (note §8)
+
+With the option `passes: P` (`loop(passes(P))` in Prolog), each bounded
+recursion that is called outside another recursion (a *site*; the walk has
+three: both `depth_of` calls and `walk`) is compiled with
+`L = ceil((K + 1) / P)` levels instead of `K + 1`: 33 for the depth-64
+walk with `P = 2`, so its pass kernel is about 3,300 ops instead of 5,700.
+The kernel reads and writes a per-row state for each site: its phase (not
+started, suspended, done), the levels used, the inputs of the suspended
+call, the running sum of each output, and the outputs once done (18
+floats for the walk).
+
+- A recursive call at the pass's last level **suspends**: it hands on its
+  inputs and succeeds with outputs 0, so the additive work after it
+  (`D is D0 + 1`) adds up this pass's share of the sum.
+- The bound keeps its meaning: a call at global level `K + 1` makes the
+  row `incomplete`, also when it falls on the pass boundary.
+- A suspended row is `incomplete` with the extra output `resumable` = 1.
+- A site runs once every goal before it has succeeded, so the walk starts
+  in the pass where both depths are known. Two depth-64 leaves under the
+  root take four passes ([dot]'s fixture).
+
+Only recursions shaped like a loop with an accumulator are resumed: after
+the call only `Out is Out0 + E` or `Out = Out0`, each output from the
+call's output in the same position, each destination still unbound
+there (so the goal binds and never tests), `E` and the base outputs
+bound only to integer constants with `(K + 1)·max|E| + max|base| ≤ 2^24`
+([dot]: so no partial sum can leave the exact range), no other bounded
+recursion inside, the call not in a condition or under `\+`, and the
+recursive clause last. Others are unrolled to their bound inside the pass
+kernel, and the export's `loop.sites` gives the reason.
+
+`RowPredicateOp(export)(x)` runs the fixed passes on the current stream
+with no read-back; a row keeps the result of the first pass that decides
+it. `op.checked(x, max_passes=3)` (note §4's checked wrapper) then reads
+`resumable` back and reruns only those rows, one pass at a time, up to
+`max_passes` in all; rows still unfinished stay `incomplete`.
+`op.run(x)` also returns `resumable` and the state.
 
 The host composes a row's result on the device, with no sync once the op is
 warm (the first call per device loads kernels and uploads tables): a prior
@@ -140,7 +179,9 @@ row is `ROW_OK` with `bad > 0` and outputs 0, as in #4498.
 Not yet (refused with the reason): aggregates (S5), recursion without a
 declared bound or with more than one recursive call per clause (the
 classifier's refusals), keys that are neither declared ID inputs nor ID
-columns, keys of more than two arguments, 2-D tables with `N·N > 2^24`.
+columns, keys of more than two arguments, 2-D tables with `N·N > 2^24`,
+a rule call with the same variable as two of its outputs
+(`aliased(X, A) :- ts(X, A, A)`, [dot]).
 
 ## Running it
 

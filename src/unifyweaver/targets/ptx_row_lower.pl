@@ -47,6 +47,9 @@
 %       levels 0..K are compiled. A recursive call at level K + 1 that
 %       runs makes the row `incomplete` (note S4, way 2; the classifier
 %       has checked that the recursion is linear and bounded).
+%       With loop(passes(P)), a pass kernel instead: each recursion site
+%       is unrolled L levels and carries a state between passes (note §8,
+%       "Looped passes" below).
 %
 % Keys (S1) are declared ID inputs, or values read from a table column
 % declared to hold IDs (`:- ptx_table(parent/2, [key([1]), ids([2])])`),
@@ -102,7 +105,10 @@ fp32_exact_max(16777216).
 %% ptx_row_lower(+PI, +Program, +Facts, +Options, -Export)
 %  Options: ids(N), the ID domain 1..N (see ptx_row_id_domain/4);
 %  max_depth(K) for a named tree_distance/3 (default: the program's
-%  ptx_bound(anc/2, max_depth(K))).
+%  ptx_bound(anc/2, max_depth(K)));
+%  loop(passes(P)) or loop(levels_per_pass(L)): compile a pass kernel
+%  for looped passes (note §8) instead of unrolling each recursion to
+%  its bound.
 %
 %  ID inputs are declared: `:- ptx_id_inputs(near/4, [1, 2]).` names the
 %  head inputs that are IDs. Only those may reach a table key or a named
@@ -124,8 +130,9 @@ ptx_row_lower(PI, Program, Facts, Options, Export) :-
     sort(Checked0, Checked),
     ptx_row_id_domain(Program, Loaded0.tables, Options, N),
     id_inputs(PI, Report.mode, Program, N, IdPos),
+    loop_option(Options, Loop),
     Ctx = ctx{program:Program, tables:Loaded0.tables, n:N,
-              named:Named, options:Options, id_inputs:IdPos},
+              named:Named, options:Options, id_inputs:IdPos, loop:Loop},
     findall(P, member((:- ptx_named(P)), Program), Named),
     once(compile_top(PI, Report.mode, Ctx, Export0)),
     maplist(term_text, Checked, CheckedText),
@@ -210,13 +217,18 @@ term_text(T, S) :- format(string(S), "~q", [T]).
 %   tables  t(Name, Values, Lo, Hi) (reversed)
 %   tabkey  (PI-Key)-tab(Present, Cols) cache
 %   priors  prior launches (in order)
+%   susp    suspension points of looped sites, susp(S, Run, ArgWires) (§8)
+%   sites   looped recursion sites (export info, reversed)
+%   state   state wire pairs In-Out of looped sites (reversed)
+%   resum   the suspended wire of each looped site (resumable = their sum)
 
 %   cse     assoc Kind-Op -> wire: an op already emitted with the same
 %           inputs is reused (all ops are pure; tables are read-only).
 %           Unrolled recursions repeat many masks, tests and validity
 %           checks, so this keeps the kernel smaller (slice 3).
 
-init_state(st{n:0, ops:[], wires:[], tables:[], tabkey:[], priors:[], cse:C}) :-
+init_state(st{n:0, ops:[], wires:[], tables:[], tabkey:[], priors:[], cse:C,
+               susp:[], sites:[], state:[], resum:[]}) :-
     empty_assoc(C).
 
 fresh(Prefix, Lo, Hi, W, St0, St) :-
@@ -391,7 +403,10 @@ compile_top(PI, ModeHead, Ctx, Export) :-
     foldl(top_input(Args, Ctx.id_inputs), InPos, []-[]-St2, Env0-InWires0-St3),
     reverse(InWires0, InWires),
     pred_clauses(Ctx, PI, Cls),
-    (   Cls = [H-B], H =.. [_|HArgs], distinct_vars(HArgs)
+    (   Ctx.loop \== none, bounded(Ctx, PI)
+    ->  PInfos = [], PriorWires = [],
+        site(Goal, PI, 1, Ctx, [], Env0, Env2, Ok, Fs, Bs, St3, St5)
+    ;   Cls = [H-B], H =.. [_|HArgs], distinct_vars(HArgs)
     ->  H = Goal,
         split_priors(B, Ctx, Priors, Rest),
         (   Priors == []
@@ -420,7 +435,8 @@ compile_top(PI, ModeHead, Ctx, Export) :-
     findall(_{w:1, x:W}, ( member(inc-W, Bs), atom(W) ), ITerms),
     findall(1, ( member(inc-W, Bs), W == 1 ), IConst),
     sum_list(IConst, IBias),
-    emit(_{op:affine, out:incomplete, bias:IBias, terms:ITerms}, St7a, St8),
+    emit(_{op:affine, out:incomplete, bias:IBias, terms:ITerms}, St7a, St7b),
+    loop_outputs(Ctx, St7b, St8, LoopExport),
     foldl(top_output(Args, Env2, Ok), OutPos, []-St8, OutWires0-St9),
     reverse(OutWires0, OutWires),
     append(OutWires, [bad], KOut),
@@ -428,9 +444,10 @@ compile_top(PI, ModeHead, Ctx, Export) :-
     build_case(PI, St9, Case),
     maplist(mode_text, Mode, ModeText),
     term_text(PI, PIText),
-    Export = _{predicate:PIText, mode:ModeText, inputs:KIn, outputs:KOut,
+    Export0 = _{predicate:PIText, mode:ModeText, inputs:KIn, outputs:KOut,
                head_inputs:InPos, head_outputs:OutPos, priors:PInfos,
-               case:Case}.
+               case:Case},
+    (   LoopExport == none -> Export = Export0 ; Export = Export0.put(LoopExport) ).
 
 distinct_vars(As) :-
     maplist(var, As),
@@ -544,6 +561,7 @@ named_data(PI, _, _) :-
 % body, and binds the call's outputs.
 
 call_clauses(Goal, Cls, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    distinct_outputs(Goal, Env0),
     Goal =.. [_|Args],
     chain(Cls, Args, R, Ctx, Stack, Env0, Results, [], Bs0, St0, St1, LastF),
     findall(O, member(res(O, _), Results), Oks),
@@ -555,6 +573,18 @@ call_clauses(Goal, Cls, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
         foldl(bind_out_chain(Results), Outs, Env0-St2, Env-St)
     ),
     Fs = LastF, Bs = Bs0.
+
+% A rule call with the same unbound variable as two outputs needs the two
+% answers to unify, which the output binding does not do: refused
+% ([dot] on 08ad5fa: aliased(X, A) :- ts(X, A, A)).
+distinct_outputs(Goal, Env0) :-
+    Goal =.. [_|Args],
+    include(unbound_var(Env0), Args, Outs0),
+    unique_vars(Outs0, Outs),
+    length(Outs0, N0), length(Outs, N),
+    (   N0 =:= N -> true
+    ;   functor(Goal, F, A), refuse(repeated_output(F/A))
+    ).
 
 out_vars(Args, Env0, Outs) :-
     include(unbound_var(Env0), Args, Outs0),
@@ -687,6 +717,10 @@ goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     ->  refuse(prior_launch_not_leading(N/A))
     ;   memberchk(N/A-Rows, Ctx.tables)
     ->  lookup(G, N/A, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St)
+    ;   memberchk('$site'(N/A, S, L, Lvl), Stack),
+        memberchk(N/A-Level, Stack)
+    ->  rec_bound(N/A, Ctx, K),
+        site_call(G, N/A, Level, S, L, Lvl, K, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St)
     ;   memberchk(N/A-Level, Stack)          % the innermost frame of N/A
     ->  rec_bound(N/A, Ctx, K),
         Level1 is Level + 1,
@@ -695,6 +729,8 @@ goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
             call_clauses(G, Cls, R, Ctx, [N/A-Level1|Stack], Env0, Env, Ok, Fs, Bs, St0, St)
         ;   past_bound(G, R, Env0, Env, Ok, Fs, Bs), St = St0
         )
+    ;   Ctx.loop \== none, bounded(Ctx, N/A), \+ in_recursion(Ctx, Stack)
+    ->  site(G, N/A, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St)
     ;   pred_clauses(Ctx, N/A, Cls), Cls \== []
     ->  call_clauses(G, Cls, R, Ctx, [N/A-0|Stack], Env0, Env, Ok, Fs, Bs, St0, St)
     ;   refuse(no_primitive(N/A))
@@ -714,6 +750,489 @@ past_bound(G, R, Env0, Env, 0, [], [inc-R]) :-
     G =.. [_|Args],
     out_vars(Args, Env0, Outs),
     foldl([V, E0, E]>>env_put(E0, V, 0, none, E), Outs, Env0, Env).
+
+% ---------------------------------------------------------------------------
+% Looped passes (note §8): a bounded recursion compiled as a pass of L
+% levels that reads and writes a per-row state, instead of all K + 1
+% levels in one kernel. Only with the option loop(passes(P)) or
+% loop(levels_per_pass(L)).
+%
+% Each call site of a bounded recursion (outside any recursion) carries
+% a state: phase (0 not started, 1 suspended, 2 done), level (levels used
+% before this pass), the inputs of the suspended call, the running sum of
+% each output, and the outputs once done. In a pass the site starts from
+% the state (phase 1) or from the caller's values (phase 0), or reads its
+% outputs (phase 2). It is unrolled L levels; a recursive call at level L
+% suspends: it writes its inputs to the state and succeeds with outputs
+% 0, so the additive goals after it add up this pass's share of the sum.
+% A call at global level level + d > K makes the row incomplete, as in
+% slice 3 (the bound wins over the pass boundary, [dot]). A suspended row
+% is `incomplete` with the `resumable` output 1.
+%
+% site_plan/7 decides which recursions may be resumed (note §8.2); the
+% others are unrolled to their bound inside the pass kernel, as before.
+
+loop_option(Options, Loop) :-
+    (   memberchk(loop(L0), Options)
+    ->  (   L0 = passes(P), integer(P), P >= 1 -> Loop = L0
+        ;   L0 = levels_per_pass(L), integer(L), L >= 1 -> Loop = L0
+        ;   domain_error(loop_option, L0)
+        )
+    ;   Loop = none
+    ).
+
+levels_per_pass(passes(P), K, L) :- L is (K + P) // P.     % ceil((K + 1) / P)
+levels_per_pass(levels_per_pass(L), _, L).
+
+bounded(Ctx, PI) :-
+    memberchk((:- ptx_bound(PI, max_depth(_))), Ctx.program).
+
+% A frame of a bounded recursion is on the stack: a call here is inside
+% a recursion, so it is unrolled, never a site of its own.
+in_recursion(Ctx, Stack) :-
+    member(P-_, Stack), P = _/_, bounded(Ctx, P), !.
+
+site(G, PI, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    distinct_outputs(G, Env0),
+    rec_bound(PI, Ctx, K),
+    levels_per_pass(Ctx.loop, K, L),
+    G =.. [_|Args],
+    findall(I, ( nth1(I, Args, A), bound_term(Env0, A) ), InPos),
+    length(Args, Ar),
+    numlist(1, Ar, All),
+    subtract(All, InPos, OutPos),
+    term_text(PI, PIText),
+    site_plan(PI, Ctx, K, OutPos, Args, Env0, Verdict),
+    (   Verdict = no(Why)
+    ->  term_text(Why, WhyText),
+        Info = _{predicate:PIText, resumed:false, reason:WhyText, bound:K},
+        S1 = St0.put(sites, [Info|St0.sites]),
+        pred_clauses(Ctx, PI, Cls),
+        call_clauses(G, Cls, R, Ctx, [PI-0|Stack], Env0, Env, Ok, Fs, Bs, S1, St)
+    ;   site_resumed(G, PI, K, L, InPos, OutPos, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, S9),
+        include([I]>>(get_dict(resumed, I, true)), St0.sites, Prev),
+        length(Prev, NPrev), S is NPrev + 1,
+        Info = _{predicate:PIText, site:S, resumed:true, levels_per_pass:L,
+                 bound:K, inputs:InPos, outputs:OutPos},
+        St = S9.put(sites, [Info|S9.sites])
+    ).
+
+site_resumed(G, PI, K, L, InPos, OutPos, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    include([I]>>(get_dict(resumed, I, true)), St0.sites, Prev),
+    length(Prev, NPrev), S is NPrev + 1,
+    G =.. [_|Args],
+    fp32_exact_max(M), Lo is -M, K1 is K + 1,
+    % state inputs
+    site_wire(S, phase, in, PhIn), site_wire(S, level, in, LvIn),
+    declare(PhIn, 0, 2, St0, S0a), declare(LvIn, 0, K1, S0a, S0b),
+    maplist(site_wire_i(S, arg, in), InPos, ArgIns),
+    maplist(site_wire_i(S, acc, in), OutPos, AccIns),
+    maplist(site_wire_i(S, out, in), OutPos, OutIns),
+    append([ArgIns, AccIns, OutIns], VIns),
+    foldl(declare_value(Lo, M), VIns, S0b, S1),
+    b_cmp(eq, PhIn, 1, IsSusp, S1, S2),
+    b_cmp(eq, PhIn, 2, IsDone, S2, S3),
+    b_not(IsDone, NotDone, S3, S4),
+    b_and(R, NotDone, Run, S4, S5),
+    b_and(Run, IsSusp, SRun, S5, S6),
+    b_minus(Run, SRun, NRun, S6, S7),
+    mask(SRun, LvIn, Lvl, S7, S8),
+    % the call's inputs: the state's (suspended) or the caller's (new)
+    findall(W-P, ( member(I, InPos), nth1(I, Args, A), term_wire(Env0, A, W),
+                   ( var(A) -> env_get(Env0, A, _, P) ; P = none ) ), EWPs),
+    pairs_keys_values(EWPs, EWs, EPs),
+    foldl(pick(SRun, NRun), ArgIns, EWs, ArgWs, S8, S9),
+    site_positions(G, PI, S, L, Lvl, Run, ArgWs, EPs, InPos, OutPos, Ctx, Stack,
+                   Env0, ArgPs, S9),
+    site_body(G, PI, S, L, Lvl, Run, ArgWs, ArgPs, InPos, OutPos, Ctx, Stack,
+              Env0, OWs, Ok0, Fs, Bs0, Susp, S9, S10),
+    findall(RG, member(susp(_, RG, _, _), Susp), RGs),
+    bool_sum(RGs, SuspT, S10, S11),
+    b_minus(Ok0, SuspT, OkDone, S11, S12),
+    b_and(R, IsDone, DoneR, S12, S13),
+    % outputs: running sum plus this pass's share
+    site_outputs(AccIns, OutIns, OWs, SRun, DoneR, OkDone, Totals, OutVals, S13, S14),
+    % state outputs
+    sum([DoneR-2, OkDone-2, SuspT-1], 0, PhNext, value, S14, S15),
+    sum([Lvl-1], L, LvSum, value, S15, S16),
+    mask(SuspT, LvSum, LvNext, S16, S17),
+    length(InPos, NIn), numlist(1, NIn, InIdx),
+    foldl(susp_arg(Susp), InIdx, ArgNexts, S17, S18),
+    foldl(mask(SuspT), Totals, AccNexts, S18, S19),
+    site_wire(S, phase, out, PhOut), site_wire(S, level, out, LvOut),
+    maplist(site_wire_i(S, arg, out), InPos, ArgOuts),
+    maplist(site_wire_i(S, acc, out), OutPos, AccOuts),
+    maplist(site_wire_i(S, out, out), OutPos, OutOuts),
+    append([[PhOut, LvOut], ArgOuts, AccOuts, OutOuts], SOuts),
+    append([[PhNext, LvNext], ArgNexts, AccNexts, OutVals], SVals),
+    append([[PhIn, LvIn], ArgIns, AccIns, OutIns], SIns),
+    foldl(copy_out, SOuts, SVals, S19, S20),
+    pairs_keys_values(NewPairs, SIns, SOuts),
+    reverse(NewPairs, RevPairs),
+    append(RevPairs, S20.state, State),
+    % the caller's view: done before or done now; suspended is incomplete
+    bool_sum([DoneR, OkDone], Ok, S20, S21),
+    args_at(OutPos, Args, OutVars),
+    foldl([V, W, E0, E]>>env_put(E0, V, W, none, E), OutVars, OutVals, Env0, Env),
+    (   SuspT == 0 -> Bs = Bs0 ; append(Bs0, [inc-SuspT], Bs) ),
+    St = S21.put(_{state:State, resum:[SuspT|S21.resum]}).
+
+site_wire(S, Field, Dir, W) :- format(atom(W), 's~d_~w_~w', [S, Field, Dir]).
+site_wire_i(S, Field, Dir, I, W) :- format(atom(W), 's~d_~w~d_~w', [S, Field, I, Dir]).
+
+% pick(+C1, +C2, +X, +Y, -Out): C1 * X + C2 * Y, C1 and C2 exclusive.
+pick(C1, C2, X, Y, Out, St0, St) :-
+    scaled(C1, X, T1, St0, S1),
+    scaled(C2, Y, T2, S1, S2),
+    append(T1, T2, Ts),
+    sum(Ts, 0, Out, value, S2, St).
+
+% scaled(+C, +X, -Terms): the terms of C * X (C a 0/1 wire or constant).
+scaled(C, X, Ts, St0, St) :-
+    (   integer(X) -> Ts = [C-X], St = St0
+    ;   mask(C, X, MX, St0, St), Ts = [MX-1]
+    ).
+
+site_outputs([], [], [], _, _, _, [], [], St, St).
+site_outputs([A|As], [O|Os], [W|Ws], SRun, DoneR, OkDone, [T|Ts], [V|Vs], St0, St) :-
+    site_output(SRun, DoneR, OkDone, A, O, W, T, V, St0, S1),
+    site_outputs(As, Os, Ws, SRun, DoneR, OkDone, Ts, Vs, S1, St).
+
+site_output(SRun, DoneR, OkDone, AccIn, OutIn, OW, Total, OutVal, St0, St) :-
+    mask(SRun, AccIn, AccCur, St0, S1),
+    sum([AccCur-1, OW-1], 0, Total, value, S1, S2),
+    scaled(DoneR, OutIn, T1, S2, S3),
+    scaled(OkDone, Total, T2, S3, S4),
+    append(T1, T2, Ts),
+    sum(Ts, 0, OutVal, value, S4, St).
+
+susp_arg(Susp, I, Out, St0, St) :-
+    findall(RG-W, ( member(susp(_, RG, Ws, _), Susp), nth1(I, Ws, W) ), RWs),
+    foldl(scaled_acc, RWs, []-St0, Ts-S1),
+    sum(Ts, 0, Out, value, S1, St).
+
+copy_out(Name, W, St0, St) :-
+    fp32_exact_max(M), Lo is -M,
+    declare(Name, Lo, M, St0, S1),
+    (   integer(W)
+    ->  emit(_{op:affine, out:Name, bias:W, terms:[]}, S1, St)
+    ;   emit(_{op:affine, out:Name, bias:0, terms:[_{w:1, x:W}]}, S1, St)
+    ).
+
+% site_body: the site's call unrolled L levels from the inputs ArgWs.
+% Returns the outputs' wires and the suspension points of this site.
+site_body(G, PI, S, L, Lvl, Run, ArgWs, ArgPs, InPos, OutPos, Ctx, Stack,
+          Env0, OWs, Ok, Fs, Bs, Susp, St0, St) :-
+    G =.. [Name|Args],
+    length(Args, Ar), length(Args2, Ar),
+    G2 =.. [Name|Args2],
+    foldl(put_in(Args2), InPos, ArgWs, ArgPs, Env0, EnvA),
+    pred_clauses(Ctx, PI, Cls),
+    S1 = St0.put(susp, []),
+    call_clauses(G2, Cls, Run, Ctx, ['$site'(PI, S, L, Lvl), PI-0|Stack],
+                 EnvA, EnvB, Ok, Fs, Bs, S1, S2),
+    Susp = S2.susp,
+    St = S2.put(susp, St0.susp),
+    findall(W, ( member(J, OutPos), nth1(J, Args2, V),
+                 ( env_get(EnvB, V, W, _) -> true ; refuse(output_not_bound(J)) ) ), OWs).
+
+put_in(Args2, I, W, P, E0, E) :- nth1(I, Args2, V), env_put(E0, V, W, P, E).
+
+% The ID status (pos) of each input of the call: the caller's merged with
+% what the suspended calls hand on, to a fixpoint (at most 3 rounds).
+site_positions(G, PI, S, L, Lvl, Run, ArgWs, EPs, InPos, OutPos, Ctx, Stack,
+               Env0, Ps, St0) :-
+    site_positions_(3, EPs, EPs, G, PI, S, L, Lvl, Run, ArgWs, InPos, OutPos,
+                    Ctx, Stack, Env0, Ps, St0).
+
+site_positions_(N, EPs, Ps0, G, PI, S, L, Lvl, Run, ArgWs, InPos, OutPos,
+                Ctx, Stack, Env0, Ps, St0) :-
+    site_body(G, PI, S, L, Lvl, Run, ArgWs, Ps0, InPos, OutPos, Ctx, Stack,
+              Env0, _, _, _, _, Susp, St0, _),
+    findall(SPs, member(susp(_, _, _, SPs), Susp), SPss),
+    merge_positions([EPs|SPss], Ps1),
+    (   Ps1 == Ps0
+    ->  Ps = Ps0
+    ;   N =< 1
+    ->  maplist([_, none]>>true, Ps0, Ps)
+    ;   N1 is N - 1,
+        site_positions_(N1, EPs, Ps1, G, PI, S, L, Lvl, Run, ArgWs, InPos, OutPos,
+                        Ctx, Stack, Env0, Ps, St0)
+    ).
+
+merge_positions([P0|Pss], Ps) :-
+    foldl([Q, A, B]>>maplist(pos_merge, A, Q, B), Pss, P0, Ps).
+
+% A recursive call inside a looped site (Level is the caller's level in
+% this pass, Lvl the levels used before this pass).
+site_call(G, PI, Level, S, L, Lvl, K, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    Level1 is Level + 1,
+    Lim is K - Level1,
+    (   Lim < 0 -> Past = 1, S1 = St0
+    ;   b_cmp(gt, Lvl, Lim, Past, St0, S1)
+    ),
+    b_and(R, Past, RP, S1, S2),
+    b_minus(R, RP, RG, S2, S3),
+    (   RP == 0 -> BP = [] ; BP = [inc-RP] ),
+    (   Level1 < L
+    ->  pred_clauses(Ctx, PI, Cls),
+        call_clauses(G, Cls, RG, Ctx, [PI-Level1|Stack], Env0, Env, Ok, Fs, B1, S3, St),
+        append(BP, B1, Bs)
+    ;   % suspend: hand on the inputs, succeed with outputs 0
+        G =.. [_|Args],
+        findall(W-P, ( member(A, Args), bound_term(Env0, A), term_wire(Env0, A, W),
+                       ( var(A) -> env_get(Env0, A, _, P) ; P = none ) ), WPs),
+        pairs_keys_values(WPs, Ws, Ps),
+        out_vars(Args, Env0, Outs),
+        foldl([V, E0, E]>>env_put(E0, V, 0, none, E), Outs, Env0, Env),
+        Ok = RG, Fs = [], Bs = BP,
+        St = S3.put(susp, [susp(S, RG, Ws, Ps)|S3.susp])
+    ).
+
+% The state and `resumable` outputs of the kernel, and their export.
+loop_outputs(Ctx, St0, St, Export) :-
+    (   Ctx.loop == none
+    ->  Export = none, St = St0
+    ;   reverse(St0.state, Pairs),
+        pairs_keys_values(Pairs, Ins, Outs),
+        bool_sum(St0.resum, RW, St0, S1),
+        declare(resumable, 0, 1, S1, S2),
+        (   integer(RW)
+        ->  emit(_{op:affine, out:resumable, bias:RW, terms:[]}, S2, St)
+        ;   emit(_{op:affine, out:resumable, bias:0, terms:[_{w:1, x:RW}]}, S2, St)
+        ),
+        reverse(St0.sites, Sites),
+        (   Ctx.loop = passes(P) -> LD = _{passes:P} ; Ctx.loop = levels_per_pass(LL), LD = _{passes:null, levels_per_pass:LL} ),
+        Export = _{loop:LD.put(sites, Sites), state_inputs:Ins, state_outputs:Outs,
+                   resumable:resumable}
+    ).
+
+% ---------------------------------------------------------------------------
+% Which recursions can be resumed (note §8.2)
+%
+% site_plan(+PI, +Ctx, +K, +OutPos, +Args, +Env0, -Verdict): ok, or
+% no(Why), and then the site is unrolled to its bound as in slice 3.
+%   1. linear, not nested: no other bounded recursion in PI's clauses or
+%      their callees; one clause has the recursive call, and it is the
+%      last, so a failed call fails the caller;
+%   2. after the call only `Out is Out0 + E` or `Out = Out0`, with Out0
+%      the call's output or an earlier such Out, E bound before the call;
+%      each head output comes from the call's output in the same position;
+%      the call's outputs and each destination are fresh, so these goals
+%      bind and never test ([dot]);
+%   3. E's variables and the base outputs are bound only to integer
+%      constants, and (K + 1) * max|E| + max|base| =< 2^24 ([dot]);
+%   4. the call is not in an if-then-else condition, under \+ or in a
+%      disjunction.
+
+site_plan(PI, Ctx, K, OutPos, Args, Env0, Verdict) :-
+    catch(( plan_checks(PI, Ctx, K, OutPos, Args, Env0), Verdict = ok ),
+          plan_no(Why), Verdict = no(Why)).
+
+no(Why) :- throw(plan_no(Why)).
+
+plan_checks(PI, Ctx, K, OutPos, Args, Env0) :-
+    (   forall(member(J, OutPos), ( nth1(J, Args, A), var(A), \+ env_bound(Env0, A) ))
+    ->  true ; no(output_given_at_call)
+    ),
+    nested_check(Ctx, PI),
+    pred_clauses(Ctx, PI, Cls),
+    findall(I, ( nth1(I, Cls, _-B), contains_call(B, PI) ), RecIs),
+    length(Cls, NC),
+    (   RecIs = [NC] -> true
+    ;   RecIs = [_] -> no(recursive_clause_not_last)
+    ;   no(several_recursive_clauses)
+    ),
+    foldl(clause_plan(PI, OutPos), Cls, 0-0, MaxE-MaxB),
+    fp32_exact_max(M),
+    Total is (K + 1) * MaxE + MaxB,
+    (   Total =< M -> true ; no(total_not_bounded(Total)) ).
+
+clause_plan(PI, OutPos, H-B, E0-B0, E-B1) :-
+    H =.. [_|HArgs],
+    args_at(OutPos, HArgs, HOs),
+    leaves(B, Leaves),
+    (   contains_call(B, PI)
+    ->  rec_path(B, PI, Call, Before, After),
+        Call =.. [_|CArgs],
+        args_at(OutPos, CArgs, CallOuts),
+        (   maplist(var, CallOuts) -> true ; no(output_given_at_recursive_call) ),
+        % [dot] on 329ddfa: the call's outputs and every destination after
+        % it must be fresh, so `is` and `=` there bind and never test.
+        length(HArgs, Ar), numlist(1, Ar, AllPos), subtract(AllPos, OutPos, InPos),
+        args_at(InPos, HArgs, HIns), args_at(InPos, CArgs, CIns),
+        term_variables([Before, HIns, CIns], Bound0),
+        (   forall(member(V, CallOuts), \+ memberchk_eq(V, Bound0)),
+            unique_vars(CallOuts, U), length(U, NU), length(CallOuts, NU)
+        ->  true ; no(recursive_output_not_fresh)
+        ),
+        append(Bound0, CallOuts, Bound1),
+        fresh_destinations(After, Bound1),
+        pairs_keys_values(Carried0, CallOuts, OutPos),
+        additive(After, Carried0, Carried, [], EVars, 0, ConstE),
+        maplist(output_slot(Carried), HOs, OutPos),
+        foldl(addend_max(Leaves, After, HArgs), EVars, ConstE, ClauseE),
+        E is max(E0, ClauseE),
+        foldl(base_max(Leaves, After), HOs, B0, B1)
+    ;   E = E0,
+        foldl(base_max(Leaves, []), HOs, B0, B1)
+    ).
+
+addend_max(Leaves, Excl, HArgs, V, S0, S) :-
+    (   \+ ( member(H, HArgs), H == V ), const_var(V, Leaves, Excl, Mx)
+    ->  S is S0 + Mx
+    ;   no(addend_not_constant)
+    ).
+
+base_max(Leaves, Excl, HO, B0, B) :-
+    (   integer(HO) -> B is max(B0, abs(HO))
+    ;   var(HO), const_var(HO, Leaves, Excl, Mx) -> B is max(B0, Mx)
+    ;   no(base_output_not_constant)
+    ).
+
+% const_var(+X, +Leaves, +Excl, -Max): every goal of Leaves (not in Excl)
+% that mentions X binds it to an integer constant; Max is the largest |c|.
+const_var(X, Leaves, Excl, Max) :-
+    exclude(in_eq(Excl), Leaves, Ls1),
+    include(occurs_var(X), Ls1, Gs),
+    maplist(const_binding(X), Gs, Cs),
+    max_list([0|Cs], Max).
+
+const_binding(X, G, C) :-
+    (   G = (Y = C0) -> true
+    ;   G = (C0 = Y) -> true
+    ;   G = (Y is C0) -> true
+    ),
+    Y == X, integer(C0), !,
+    C is abs(C0).
+
+occurs_var(X, T) :- sub_term(S, T), S == X, !.
+
+memberchk_eq(X, L) :- member(Y, L), Y == X, !.
+
+% args_at(+Positions, +Args, -Terms): the arguments at Positions (the
+% terms themselves, not copies as findall/3 would make).
+args_at([], _, []).
+args_at([P|Ps], Args, [T|Ts]) :- nth1(P, Args, T), args_at(Ps, Args, Ts).
+
+% Carried values are Var-Slot pairs: the output position of the recursive
+% call the value comes from. Each head output must come from its own slot
+% ([dot] on c530cb9: a pass combines outputs position by position).
+carried_term(C0, _-T) :- var(T), slot_of(T, C0, _).
+
+slot_of(V, Pairs, S) :- member(X-S0, Pairs), X == V, !, S = S0.
+
+output_slot(Carried, HO, J) :-
+    (   var(HO), slot_of(HO, Carried, S)
+    ->  ( S == J -> true ; no(output_from_another_slot) )
+    ;   no(output_not_accumulated)
+    ).
+
+declare_value(Lo, Hi, W, St0, St) :- declare(W, Lo, Hi, St0, St).
+
+in_list(L, X) :- memberchk(X, L).
+in_eq(L, X) :- memberchk_eq(X, L).
+
+scaled_acc(RG-W, T0-St0, T-St) :- scaled(RG, W, T1, St0, St), append(T0, T1, T).
+
+% additive(+Goals, +Carried0, -Carried, +EVars0, -EVars, +E0, -E)
+additive([], C, C, V, V, E, E).
+additive([G|Gs], C0, C, V0, V, E0, E) :-
+    (   G = (X is Ex), var(X)
+    ->  add_terms(Ex, 1, Ts, G),
+        partition(carried_term(C0), Ts, CTs, Others),
+        (   CTs = [1-CV] -> slot_of(CV, C0, Slot) ; no(not_additive_after_call) ),
+        foldl(addend, Others, V0-E0, V1-E1),
+        additive(Gs, [X-Slot|C0], C, V1, V, E1, E)
+    ;   ( G = (X = Y) ; G = (Y = X) ), var(X), var(Y), slot_of(Y, C0, Slot)
+    ->  additive(Gs, [X-Slot|C0], C, V0, V, E0, E)
+    ;   term_text(G, T), no(after_call(T))
+    ).
+
+addend(_-T, V0-E0, V-E) :-
+    (   integer(T) -> V = V0, E is E0 + abs(T)
+    ;   V = [T|V0], E = E0
+    ).
+
+add_terms(T, S, [S-T], _) :- var(T), !.
+add_terms(A + B, S, Ts, G) :- !, add_terms(A, S, T1, G), add_terms(B, S, T2, G), append(T1, T2, Ts).
+add_terms(A - B, S, Ts, G) :- !, NS is -S, add_terms(A, S, T1, G), add_terms(B, NS, T2, G), append(T1, T2, Ts).
+add_terms(T, S, [S-T], _) :- integer(T), !.
+add_terms(_, _, _, G) :- term_text(G, T), no(not_additive_after_call(T)).
+
+% rec_path(+Body, +PI, -Call, -Before, -After): the recursive call, the
+% goals that run before it on its path (an if-then-else's condition
+% included), and the goals after it, in order, through conjunctions,
+% if-then-else branches and once.
+rec_path(B, PI, Call, Before, After) :-
+    conj_list(B, Gs),
+    append(Pre, [G|Post], Gs), contains_call(G, PI), !,
+    (   member(P, Post), contains_call(P, PI) -> no(two_recursive_calls) ; true ),
+    rec_in_goal(G, PI, Call, InBefore, Inner),
+    append(Pre, InBefore, Before),
+    append(Inner, Post, After).
+
+rec_in_goal(G, PI, G, [], []) :- functor(G, N, A), N/A == PI, !.
+rec_in_goal((C -> T ; E), PI, Call, [C|Before], After) :- !,
+    (   contains_call(C, PI) -> no(recursive_call_in_condition) ; true ),
+    (   contains_call(T, PI), contains_call(E, PI) -> no(two_recursive_calls) ; true ),
+    (   contains_call(T, PI) -> rec_path(T, PI, Call, Before, After)
+    ;   rec_path(E, PI, Call, Before, After)
+    ).
+rec_in_goal((C -> T), PI, Call, [C|Before], After) :- !,
+    (   contains_call(C, PI) -> no(recursive_call_in_condition) ; true ),
+    rec_path(T, PI, Call, Before, After).
+rec_in_goal(once(G), PI, Call, Before, After) :- !, rec_path(G, PI, Call, Before, After).
+rec_in_goal(G, _, _, _, _) :- functor(G, F, A), no(recursive_call_under(F/A)).
+
+% Each `is` or `=` goal after the call binds a variable that is still
+% fresh there (other goals are left to additive/7, which refuses them).
+fresh_destinations([], _).
+fresh_destinations([G|Gs], Bound) :-
+    (   G = (X is _)
+    ->  Dest = X
+    ;   G = (A = B)
+    ->  (   var(A), \+ memberchk_eq(A, Bound) -> Dest = A
+        ;   var(B), \+ memberchk_eq(B, Bound) -> Dest = B
+        ;   Dest = taken
+        )
+    ;   Dest = none
+    ),
+    (   Dest == none
+    ->  fresh_destinations(Gs, Bound)
+    ;   var(Dest), \+ memberchk_eq(Dest, Bound)
+    ->  fresh_destinations(Gs, [Dest|Bound])
+    ;   no(destination_not_fresh)
+    ).
+
+contains_call(G, PI) :-
+    sub_term(T, G), callable(T), functor(T, N, A), N/A == PI, !.
+
+% leaves(+Body, -Goals): the goals of a body, through control constructs.
+leaves(G, [G]) :- var(G), !.
+leaves((A, B), L) :- !, leaves(A, LA), leaves(B, LB), append(LA, LB, L).
+leaves((A ; B), L) :- !, leaves(A, LA), leaves(B, LB), append(LA, LB, L).
+leaves((A -> B), L) :- !, leaves(A, LA), leaves(B, LB), append(LA, LB, L).
+leaves(\+ A, L) :- !, leaves(A, L).
+leaves(once(A), L) :- !, leaves(A, L).
+leaves(G, [G]).
+
+% No other bounded recursion among PI's callees, transitively.
+nested_check(Ctx, PI) :- nested_check_(Ctx, PI, [PI], [PI], _).
+
+nested_check_(_, _, [], Seen, Seen).
+nested_check_(Ctx, Root, [P|Ps], Seen0, Seen) :-
+    pred_clauses(Ctx, P, Cls),
+    findall(Q, ( member(_-B, Cls), leaves(B, Ls), member(G, Ls), callable(G),
+                 functor(G, N, A), Q = N/A, Q \== Root,
+                 \+ memberchk(Q-_, Ctx.tables),
+                 pred_clauses(Ctx, Q, QC), QC \== [] ), Qs0),
+    sort(Qs0, Qs),
+    (   member(Q, Qs), bounded(Ctx, Q) -> term_text(Q, T), no(nested_recursion(T)) ; true ),
+    exclude(in_list(Seen0), Qs, New),
+    append(Seen0, New, Seen1),
+    append(Ps, New, Ps1),
+    nested_check_(Ctx, Root, Ps1, Seen1, Seen).
 
 arith_compare(G, Op, X, Y) :-
     compound(G), G =.. [F, X, Y],

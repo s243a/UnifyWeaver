@@ -39,6 +39,13 @@ minutes to compile at its default optimization level. ``RowPredicateOp``
 loads a kernel of more than ``LARGE_KERNEL_OPS`` ops at JIT level 1
 (``jit_opt_level``), which compiles the depth-64 parent walk in seconds.
 
+Looped passes (note §8): an export lowered with ``passes: P`` is a pass
+kernel that reads and writes a per-row state (``state_inputs``,
+``state_outputs``) and a ``resumable`` output. The op runs ``P`` passes on
+the stream with no read-back, and a row keeps the result of the first pass
+that decides it; ``RowPredicateOp.checked`` then reruns only the rows
+still resumable, up to ``max_passes`` (it reads ``resumable`` back).
+
 ``lower`` and ``oracle`` call ``scripts/ptx_rows.pl`` under ``swipl``.
 ``RowPredicate.run_cpu`` needs no GPU framework; ``RowPredicateOp`` is
 the PyTorch op (CUDA kernels on CUDA tensors, the simulator on CPU ones).
@@ -177,10 +184,16 @@ class RowPredicate:
         self.ids = export.get("ids")                    # N, or None
         self.id_inputs = [int(p) for p in export.get("id_inputs", [])]
         self.priors = [_Prior(p, target=target, ptx_version=ptx_version) for p in export["priors"]]
+        # Looped passes (note §8): state wires read and written by each pass.
+        self.loop = export.get("loop")
+        self.state_in = list(export.get("state_inputs", []))
+        self.state_out = list(export.get("state_outputs", []))
+        self.kernel_inputs = self.inputs + self.state_in
+        self.kernel_outputs = self.outputs + self.state_out + (["resumable"] if self.loop else [])
         # Table values lie in their declared grids by construction.
         self.prog = lower_circuit(self.case, assume_grids=True)
         self.init = dict(self.case["state0"]["wires"])
-        self.ptx = emit_row_ptx(self.prog, inputs=self.inputs, outputs=self.outputs,
+        self.ptx = emit_row_ptx(self.prog, inputs=self.kernel_inputs, outputs=self.kernel_outputs,
                                 init=self.init, target=target, ptx_version=ptx_version,
                                 kernel_name=KERNEL_NAME)
         tables = self.case["state0"]["tables"]
@@ -192,6 +205,34 @@ class RowPredicate:
     def n_out(self) -> int:
         return len(self.head_outputs)
 
+    @property
+    def passes(self) -> int:
+        """The default number of passes (1 without looped passes)."""
+        if not self.loop:
+            return 1
+        return int(self.loop.get("passes") or 2)
+
+    def run_kernel_cpu(self, inputs: Dict[str, float], passes: int
+                       ) -> Tuple[List[float], int, bool, int]:
+        """The own kernel on the simulator, up to ``passes`` passes with the
+        state carried (note §8). Returns (outputs + bad, status, resumable,
+        passes run). A row is decided by the first pass whose status is not
+        a resumable ``incomplete``; a row still resumable after ``passes``
+        is ``ROW_INCOMPLETE`` with resumable True."""
+        n_main = len(self.outputs)
+        state = {w: 0.0 for w in self.state_in}
+        for p in range(1, max(1, passes) + 1):
+            vals, st, _vi, _bd = simulate_row(self.prog, inputs={**inputs, **state},
+                                              outputs=self.kernel_outputs, init=self.init,
+                                              tables=self.host_tables)
+            if not self.loop:
+                return vals, st, False, 1
+            resumable = vals[-1] == 1.0
+            if not (st == ROW_INCOMPLETE and resumable):
+                return vals[:n_main], st, False, p
+            state = dict(zip(self.state_in, vals[n_main:n_main + len(self.state_out)]))
+        return vals[:n_main], ROW_INCOMPLETE, True, passes
+
     def input_bad(self, row: Sequence[Any]) -> int:
         """The first declared ID input that is not an integer in 1..N, or 0."""
         by_pos = dict(zip(self.head_inputs, row))
@@ -201,12 +242,20 @@ class RowPredicate:
                 return p
         return 0
 
-    def run_cpu(self, rows: Sequence[Sequence[int]]) -> List[Dict[str, Any]]:
-        """Every row on the PTX-semantics simulator, composed as described above."""
-        return [self._row_cpu(list(r)) for r in rows]
+    def run_cpu(self, rows: Sequence[Sequence[int]], *, passes: Optional[int] = None
+                ) -> List[Dict[str, Any]]:
+        """Every row on the PTX-semantics simulator, composed as described above.
 
-    def _row_cpu(self, row: List[int]) -> Dict[str, Any]:
+        With looped passes, ``passes`` (default: the export's) is the most
+        passes a row gets; each result then also has ``resumable`` and
+        ``passes`` (the passes it took)."""
+        n = self.passes if passes is None else passes
+        return [self._row_cpu(list(r), n) for r in rows]
+
+    def _row_cpu(self, row: List[int], passes: int = 1) -> Dict[str, Any]:
         zero = {"status": "ok", "outputs": [0] * self.n_out, "bad": 0}
+        if self.loop:
+            zero["resumable"] = False
         if len(row) != len(self.head_inputs):
             raise ValueError(f"expected {len(self.head_inputs)} inputs, got {row}")
         bad_in = self.input_bad(row)
@@ -230,16 +279,18 @@ class RowPredicate:
                         decided = dict(zero, bad=pr.bad_map[bad])
         if self.priors:
             inputs["prior_ok"] = prior_ok
-        vals, st, _vi, _bd = simulate_row(self.prog, inputs=inputs, outputs=self.outputs,
-                                          init=self.init, tables=self.host_tables)
+        vals, st, resumable, used = self.run_kernel_cpu(inputs, passes)
         if decided is not None:
             return decided
+        if self.loop:
+            zero = dict(zero, passes=used)
         bad = int(vals[-1])
         if st != ROW_OK:
-            return dict(zero, status=STATUS_NAMES[st])
+            return dict(zero, status=STATUS_NAMES[st], resumable=resumable) if self.loop \
+                else dict(zero, status=STATUS_NAMES[st])
         if bad:
             return dict(zero, bad=bad)
-        return {"status": "ok", "outputs": [int(v) for v in vals[:-1]], "bad": 0}
+        return dict(zero, outputs=[int(v) for v in vals[:-1]])
 
 
 def same_result(got: Mapping[str, Any], want: Mapping[str, Any]) -> bool:
@@ -317,8 +368,105 @@ class RowPredicateOp:
             self._maps[key] = torch.tensor(m, dtype=torch.int32, device=device)
         return self._maps[key]
 
-    def __call__(self, x: "torch.Tensor"):
+    @property
+    def passes(self) -> int:
+        return self.rp.passes
+
+    def _launch(self, kin: "torch.Tensor"):
+        """One launch of the own kernel on every row of ``kin``:
+        (outputs [batch, n_kernel_outputs] float32, status int32)."""
         rp = self.rp
+        dev = kin.device
+        batch = int(kin.shape[0])
+        out = torch.empty((batch, len(rp.kernel_outputs)), dtype=torch.float32, device=dev)
+        status = torch.empty((batch,), dtype=torch.int32, device=dev)
+        if batch:
+            if dev.type == "cuda":
+                viol = torch.empty((batch,), dtype=torch.int32, device=dev)
+                badv = torch.empty((batch,), dtype=torch.float64, device=dev)
+                stream = torch.cuda.current_stream(dev)
+                self._kernel(dev).launch(kin.contiguous(), out, status, viol, badv,
+                                         self._tables_on(dev), batch, stream.cuda_stream)
+            else:
+                names = rp.kernel_inputs
+                for i, row in enumerate(kin.tolist()):
+                    vals, st, _vi, _bd = simulate_row(rp.prog, inputs=dict(zip(names, row)),
+                                                      outputs=rp.kernel_outputs, init=rp.init,
+                                                      tables=rp.host_tables)
+                    out[i] = torch.tensor(vals, dtype=torch.float32)
+                    status[i] = st
+        return out, status
+
+    def _passes(self, kin_base: "torch.Tensor", passes: int, max_passes: int,
+                eligible: "torch.Tensor"):
+        """The own kernel's result per row: (outputs incl. bad, status,
+        resumable, state). Without looped passes, one launch. With them
+        (note §8), ``passes`` launches on every row, then, up to
+        ``max_passes`` in all, one more launch at a time on the rows still
+        resumable only (that part reads ``resumable`` back: a sync). A row
+        keeps the result of the first pass that decides it. Only
+        ``eligible`` rows (inputs exact, no unknown ID, every prior launch
+        fine) can be resumable and rerun ([dot] on c530cb9); the others are
+        decided by the host composition."""
+        rp = self.rp
+        n_main = len(rp.outputs)
+        if not rp.loop:
+            out, status = self._launch(kin_base)
+            no = torch.zeros_like(status, dtype=torch.bool)
+            return out[:, :n_main], status, no, None
+        ns = len(rp.state_out)
+        dev = kin_base.device
+        batch = int(kin_base.shape[0])
+        state = torch.zeros((batch, ns), dtype=torch.float32, device=dev)
+        final = torch.zeros((batch, n_main), dtype=torch.float32, device=dev)
+        fstatus = torch.full((batch,), ROW_INCOMPLETE, dtype=torch.int32, device=dev)
+        pending = eligible.clone()
+        self.last_retried: List[int] = []
+
+        def step(rows, kin, st, pend):
+            out, status = self._launch(torch.cat([kin, st], dim=1))
+            resum = out[:, -1] == 1.0
+            still = (status == ROW_INCOMPLETE) & resum
+            new = pend & ~still
+            return out, status, new, pend & still, out[:, n_main:n_main + ns]
+
+        for _ in range(max(1, passes)):
+            out, status, new, pending, state = step(None, kin_base, state, pending)
+            final = torch.where(new.unsqueeze(1), out[:, :n_main], final)
+            fstatus = torch.where(new, status, fstatus)
+        for _ in range(max(0, max_passes - passes)):
+            idx = torch.nonzero(pending).flatten()            # sync: the checked wrapper only
+            if idx.numel() == 0:
+                break
+            self.last_retried.append(int(idx.numel()))
+            out, status, new, still, st = step(idx, kin_base[idx], state[idx],
+                                               torch.ones_like(idx, dtype=torch.bool))
+            final[idx] = torch.where(new.unsqueeze(1), out[:, :n_main], final[idx])
+            fstatus[idx] = torch.where(new, status, fstatus[idx])
+            pending[idx] = still
+            state[idx] = st
+        return final, fstatus, pending, state
+
+    def __call__(self, x: "torch.Tensor"):
+        """``(outputs, bad, status)``; with looped passes, the export's
+        number of passes, with no read-back."""
+        r = self.run(x)
+        return r["outputs"], r["bad"], r["status"]
+
+    def checked(self, x: "torch.Tensor", *, max_passes: int = 3, passes: Optional[int] = None):
+        """The checked wrapper (note §4, §8.5): the fixed passes, then more
+        passes on the resumable rows only, up to ``max_passes`` in all.
+        Synchronizes. Rows still resumable stay ``incomplete``."""
+        return self.run(x, passes=passes, max_passes=max_passes)
+
+    def run(self, x: "torch.Tensor", *, passes: Optional[int] = None,
+            max_passes: Optional[int] = None) -> Dict[str, Any]:
+        """``{"outputs", "bad", "status", "resumable", "state"}`` per row."""
+        rp = self.rp
+        n_passes = self.passes if passes is None else passes
+        if max_passes is not None and max_passes < n_passes:
+            raise ValueError(f"max_passes {max_passes} is below passes {n_passes}")
+        mx_passes = n_passes if max_passes is None else max_passes
         if x.dim() != 2 or x.shape[1] != len(rp.head_inputs):
             raise ValueError(f"expected [batch, {len(rp.head_inputs)}] inputs")
         # Signed integers (and uint8) widen to int64 exactly; wider unsigned
@@ -357,23 +505,8 @@ class RowPredicateOp:
         if rp.priors:
             cols.append(prior_ok.to(torch.float32).unsqueeze(1))
         kin = torch.cat(cols, dim=1).contiguous()
-        out = torch.empty((batch, len(rp.outputs)), dtype=torch.float32, device=dev)
-        status = torch.empty((batch,), dtype=torch.int32, device=dev)
-        viol = torch.empty((batch,), dtype=torch.int32, device=dev)
-        badv = torch.empty((batch,), dtype=torch.float64, device=dev)
-        if batch:
-            if dev.type == "cuda":
-                stream = torch.cuda.current_stream(dev)
-                self._kernel(dev).launch(kin, out, status, viol, badv, self._tables_on(dev),
-                                         batch, stream.cuda_stream)
-            else:
-                names = rp.inputs
-                for i, row in enumerate(kin.tolist()):
-                    vals, st, _vi, _bd = simulate_row(rp.prog, inputs=dict(zip(names, row)),
-                                                      outputs=rp.outputs, init=rp.init,
-                                                      tables=rp.host_tables)
-                    out[i] = torch.tensor(vals, dtype=torch.float32)
-                    status[i] = st
+        eligible = exact & (id_bad == 0) & prior_ok
+        out, status, resumable, state = self._passes(kin, n_passes, mx_passes, eligible)
         outs = out[:, :-1].to(torch.int32)
         bad = out[:, -1].to(torch.int32)
         # Own kernel: a row that is not ROW_OK, or is bad, has outputs 0.
@@ -394,4 +527,8 @@ class RowPredicateOp:
         bad = torch.where(has_id_bad, id_bad, bad)
         good = good & ~has_id_bad
         outs = torch.where(good.unsqueeze(1), outs, torch.zeros_like(outs))
-        return outs, bad, status
+        resumable = resumable & (status == ROW_INCOMPLETE) & exact & ~has_id_bad
+        for ok_k, _st_k, _bad_k, _pr in prior_res:
+            resumable = resumable & ok_k
+        return {"outputs": outs, "bad": bad, "status": status, "resumable": resumable,
+                "state": state}
