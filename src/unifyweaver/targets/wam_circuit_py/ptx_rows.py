@@ -21,8 +21,12 @@ How a row's result is composed, on the device, without a host sync:
    The own kernel gets ``prior_ok`` (1 when every prior row is fine) and
    computes on zeros otherwise, so it can't raise a check.
 2. Otherwise the own kernel's ``(outputs, bad, status)`` is the row's.
-3. Any input that is not an integer within ±2^24 makes the row
-   ``ROW_CHECK_FAILED`` (exact mode; also the SWI oracle's rule).
+3. Inputs are checked before anything runs, on the integers as given
+   (no narrowing first). A declared ID input (``:- ptx_id_inputs(PI,
+   Ps)``) that is not an integer in ``1..N`` makes the row bad, with the
+   first such head position as the code. Any other input that is not an
+   integer within ±2^24 makes the row ``ROW_CHECK_FAILED``. These win over
+   everything above ([dot] on #4528; also the SWI oracle's rule).
 
 A bad row is ``ROW_OK`` with ``bad > 0`` (the head position of the unknown
 ID) and outputs 0, as in #4498's ``tree_distance`` op. Outputs of a row
@@ -104,7 +108,7 @@ def oracle(program: Sequence[str], predicate: str, facts: str, rows: Sequence[Se
            ) -> List[Dict[str, Any]]:
     """SWI's answer per row (``ptx_row_oracle.pl``), as dicts like ``run_cpu``'s."""
     req = _request(program, predicate, facts, program_text, options)
-    req["rows"] = [[int(x) for x in r] for r in rows]
+    req["rows"] = [list(r) for r in rows]   # as given: SWI sees a 2.5 as 2.5
     return _swipl("oracle", req)["results"]
 
 
@@ -162,6 +166,8 @@ class RowPredicate:
         self.outputs = list(export["outputs"])          # head outputs, then "bad"
         self.head_inputs = [int(p) for p in export["head_inputs"]]
         self.head_outputs = [int(p) for p in export["head_outputs"]]
+        self.ids = export.get("ids")                    # N, or None
+        self.id_inputs = [int(p) for p in export.get("id_inputs", [])]
         self.priors = [_Prior(p, target=target, ptx_version=ptx_version) for p in export["priors"]]
         # Table values lie in their declared grids by construction.
         self.prog = lower_circuit(self.case, assume_grids=True)
@@ -178,6 +184,15 @@ class RowPredicate:
     def n_out(self) -> int:
         return len(self.head_outputs)
 
+    def input_bad(self, row: Sequence[Any]) -> int:
+        """The first declared ID input that is not an integer in 1..N, or 0."""
+        by_pos = dict(zip(self.head_inputs, row))
+        for p in self.id_inputs:
+            v = by_pos[p]
+            if not (type(v) is int and self.ids is not None and 1 <= v <= self.ids):
+                return p
+        return 0
+
     def run_cpu(self, rows: Sequence[Sequence[int]]) -> List[Dict[str, Any]]:
         """Every row on the PTX-semantics simulator, composed as described above."""
         return [self._row_cpu(list(r)) for r in rows]
@@ -186,6 +201,9 @@ class RowPredicate:
         zero = {"status": "ok", "outputs": [0] * self.n_out, "bad": 0}
         if len(row) != len(self.head_inputs):
             raise ValueError(f"expected {len(self.head_inputs)} inputs, got {row}")
+        bad_in = self.input_bad(row)
+        if bad_in:
+            return dict(zero, bad=bad_in)
         if not all(exact_input(x) for x in row):
             return dict(zero, status="check_failed")
         inputs = {f"in_{p}": float(x) for p, x in zip(self.head_inputs, row)}
@@ -284,13 +302,24 @@ class RowPredicateOp:
         rp = self.rp
         if x.dim() != 2 or x.shape[1] != len(rp.head_inputs):
             raise ValueError(f"expected [batch, {len(rp.head_inputs)}] inputs")
-        if x.dtype.is_floating_point or x.dtype == torch.bool or x.is_complex():
-            raise TypeError("integer inputs required")
+        # Signed integers (and uint8) widen to int64 exactly; wider unsigned
+        # types could wrap, so they are refused rather than narrowed.
+        if x.dtype not in (torch.int8, torch.int16, torch.int32, torch.int64, torch.uint8):
+            raise TypeError(f"signed integer inputs required, not {x.dtype}")
         dev = x.device
         x = x.detach().to(torch.int64)
         batch = int(x.shape[0])
-        exact = ((x >= -FP32_EXACT_INT_MAX) & (x <= FP32_EXACT_INT_MAX)).all(dim=1)
-        xf = torch.where(exact.unsqueeze(1), x, torch.zeros_like(x)).to(torch.float32)
+        in_range = (x >= -FP32_EXACT_INT_MAX) & (x <= FP32_EXACT_INT_MAX)
+        # Declared ID inputs: the first outside 1..N decides the row (bad).
+        id_bad = torch.zeros((batch,), dtype=torch.int32, device=dev)
+        for p in reversed(rp.id_inputs):
+            col = x[:, rp.head_inputs.index(p)]
+            n = rp.ids if rp.ids is not None else 0
+            ok_id = (col >= 1) & (col <= n)
+            id_bad = torch.where(ok_id, id_bad, torch.full_like(id_bad, p))
+            in_range[:, rp.head_inputs.index(p)] = ok_id
+        exact = in_range.all(dim=1)
+        xf = torch.where(in_range, x, torch.zeros_like(x)).to(torch.float32)
         cols = [xf]
         prior_res = []
         prior_ok = torch.ones((batch,), dtype=torch.bool, device=dev)
@@ -339,5 +368,9 @@ class RowPredicateOp:
         status = torch.where(exact, status, torch.full_like(status, ROW_CHECK_FAILED))
         bad = torch.where(exact, bad, torch.zeros_like(bad))
         good = good & exact
+        has_id_bad = id_bad != 0
+        status = torch.where(has_id_bad, torch.full_like(status, ROW_OK), status)
+        bad = torch.where(has_id_bad, id_bad, bad)
+        good = good & ~has_id_bad
         outs = torch.where(good.unsqueeze(1), outs, torch.zeros_like(outs))
         return outs, bad, status

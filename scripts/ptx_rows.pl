@@ -28,6 +28,7 @@
 :- use_module('../src/unifyweaver/targets/ptx_body_shape').
 :- use_module('../src/unifyweaver/targets/ptx_row_lower').
 :- use_module('../src/unifyweaver/targets/ptx_row_oracle').
+:- use_module('../src/unifyweaver/targets/ptx_fact_load').
 
 :- initialization(main, main).
 
@@ -49,7 +50,9 @@ run(oracle, PI, Program, Facts, Options0, In, _{results:Rs}) :- !,
     ptx_body_shape(PI, Program, Report),
     Report.mode =.. [_|Mode],
     (   memberchk(ids(_), Options0) -> Options1 = Options0
-    ;   ptx_row_default_ids(Program, Facts, N), Options1 = [ids(N)|Options0]
+    ;   ptx_fact_load:ptx_program_tables(Program, PIs),
+        findall(PI1-Rows, ( member(PI1, PIs), table_rows(PI1, Program, Facts, Rows) ), Tables),
+        ptx_row_id_domain(Program, Tables, [], N), Options1 = [ids(N)|Options0]
     ),
     Options = [mode(Mode)|Options1],
     maplist(oracle_row(PI, Program, Facts, Options), In.rows, Rs).
@@ -66,6 +69,10 @@ result_json(bad(P), _{status:ok, outputs:[], bad:P}).
 result_json(check_failed, _{status:check_failed, outputs:[], bad:0}).
 
 refusal_text(E, T) :- format(string(T), "~q", [E]).
+
+table_rows(N/A, Program, Facts, Rows) :-
+    findall(F, ( ( member(F, Program) ; member(F, Facts) ),
+                 F \= (:- _), F \= (_ :- _), functor(F, N, A) ), Rows).
 
 program(In, Program) :-
     findall(Ts, ( member(F, In.get(program, [])), read_file_terms(F, Ts) ), Tss),
@@ -87,6 +94,6 @@ read_all(S, Terms) :-
 
 options(In, Options) :-
     O = In.get(options, _{}),
-    findall(ids(N), get_dict(ids, O, N), O1),
+    findall(ids(N), ( get_dict(ids, O, N0), ( N0 == null -> N = none ; N = N0 ) ), O1),
     findall(max_depth(K), get_dict(max_depth, O, K), O2),
     append(O1, O2, Options).

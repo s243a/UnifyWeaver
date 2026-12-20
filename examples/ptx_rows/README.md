@@ -53,10 +53,12 @@ does not run (an untaken branch, or a goal after one that failed) computes
 on zeros and can't raise an exact-mode check. Lookups read at a safe key
 (the key when it runs and is valid, else 1), so no read leaves its table.
 
-- **S1 lookups:** a functional table keyed by one or two head inputs is a
-  dense table over the IDs `1..N`: a `present` column and one column per
-  other argument. An input outside `1..N` is `bad`, with its head position
-  as the code; valid IDs with no fact are a `fail` of the lookup.
+- **S1 lookups:** a functional table keyed by one or two declared ID
+  inputs (`:- ptx_id_inputs(near/4, [1, 2])`) is a dense table over the
+  IDs `1..N`: a `present` column and one column per other argument. `N`
+  comes from `ids(N)`, `:- ptx_id_domain(N)` or the named tree, never from
+  the facts, and must be at most 2^24. Valid IDs with no fact are a `fail`
+  of the lookup.
 - **S2 arithmetic:** one op per expression node, so the ±2^24 checks see
   the values SWI computes. A product of two variables is
   `reglu(X, Y) − reglu(−X, Y)`.
@@ -68,12 +70,15 @@ on zeros and can't raise an exact-mode check. Lookups read at a safe key
 
 The host composes a row's result on the device, with no sync: a prior
 launch's non-OK status or `bad` decides the row (its `bad` code mapped to
-the caller's head position), else the own kernel's result stands. An input
-that is not an integer within ±2^24 makes the row `check_failed`. A bad row
-is `ROW_OK` with `bad > 0` and outputs 0, as in #4498.
+the caller's head position), else the own kernel's result stands. Inputs
+are checked first, on the integers as given (no narrowing; unsigned
+tensors wider than 8 bits are refused): a declared ID input that is not an
+integer in `1..N` makes the row `bad` with its head position; any other
+input that is not an integer within ±2^24 makes it `check_failed`. A bad
+row is `ROW_OK` with `bad > 0` and outputs 0, as in #4498.
 
 Not in this slice (refused with the reason): recursion (S4), aggregates
-(S5), keys that are not head inputs, keys of more than two arguments, 2-D
+(S5), keys that are not declared ID inputs, keys of more than two arguments, 2-D
 tables with `N·N > 2^24`.
 
 ## Running it

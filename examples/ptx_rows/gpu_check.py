@@ -17,13 +17,18 @@ Checks, each printed as PASS / FAIL:
    random tree;
 3. the same rows on a **non-default** stream, with other work queued on
    it first, give identical results;
-4. no host synchronisation inside the op: the call runs under
+4. a mixed batch through the composed launch, on a non-default stream:
+   weighted_distance/4 (tree_distance/3 first, then ``S is D * W``) with
+   answers, bad IDs and failed exactness checks in the same batch, plus
+   the input boundaries (huge and negative IDs and numbers) ([dot] on
+   #4528);
+5. no host synchronisation inside the op: the call runs under
    ``torch.cuda.set_sync_debug_mode("error")``, outputs stay on the GPU;
-5. every edge case of tests/test_ptx_rows.py (dot's cases: negation of a
+6. every edge case of tests/test_ptx_rows.py (dot's cases: negation of a
    fail, of a bad and of an arithmetic error; a missing key; masked
    branches; if-then-else statuses; exclusive clauses; products; 2-D keys)
    matches SWI on the GPU;
-   In 1 and 5, the GPU and the CPU simulator also agree row for row.
+   In 1, 4 and 6, the GPU and the CPU simulator also agree row for row.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -129,6 +134,27 @@ def main() -> int:
                 junk = junk / junk.norm()
         got = gpu_results(state["op"], decl_rows, dev, stream=s)
         compare("non-default stream", got, state["want"])
+
+    @check("a mixed batch (answers, bad, check_failed) on a non-default stream")
+    def _3b():
+        facts = T.tree_facts(T.DECL_TREE)
+        rows = [[4, 5, 3], [4, 7, -2], [9, 5, 1], [4, 0, 1], [4, 7, 4000000],
+                [7, 7, M], [2, 3, M + 1], [4, 5, 0], [2 ** 62, 3, 1], [3, -(2 ** 62), 1],
+                [2, 3, -M]] * 50
+        export = R.lower(NEAR_PROGRAM, "weighted_distance/4", facts)
+        want = R.oracle(NEAR_PROGRAM, "weighted_distance/4", facts, rows)
+        op = R.RowPredicateOp(export)
+        s = torch.cuda.Stream(device=dev)
+        with torch.cuda.stream(s):
+            junk = torch.randn((2048, 2048), device=dev)
+            for _ in range(4):
+                junk = junk @ junk
+                junk = junk / junk.norm()
+        got = gpu_results(op, rows, dev, stream=s)
+        compare("weighted_distance/4 mixed batch", got, want)
+        compare("weighted_distance/4 GPU vs simulator", got, op.rp.run_cpu(rows))
+        kinds = {(g["status"], g["bad"] > 0) for g in got}
+        assert {("ok", False), ("ok", True), ("check_failed", False)} <= kinds, kinds
 
     @check("no host synchronisation inside the op")
     def _4():

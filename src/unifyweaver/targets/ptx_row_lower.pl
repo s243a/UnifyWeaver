@@ -19,10 +19,13 @@
 % Shapes compiled in this slice:
 %
 %   S1  lookups and membership tests on a fact table, keyed by one or two
-%       head inputs, as dense tables over the IDs 1..N (a present column
-%       and one column per other argument). An input outside 1..N is a
-%       `bad` row (code = its head position); valid IDs with no fact are
-%       a logical fail of the lookup ([dot], note S1).
+%       declared ID inputs (`:- ptx_id_inputs(PI, Ps)`), as dense tables
+%       over the IDs 1..N (a present column and one column per other
+%       argument). N comes from ids(N), `:- ptx_id_domain(N)` or a named
+%       tree, never from the facts. A declared ID input outside 1..N is a
+%       `bad` row (code = its head position), checked by the host op
+%       before anything runs; valid IDs with no fact are a logical fail
+%       of the lookup ([dot], note S1; [dot] on #4528).
 %   S2  integer arithmetic, one op per expression node, so the exact-mode
 %       checks see the same intermediate values SWI computes: +, -, unary
 %       minus, multiplication by a constant (affine), a product of two
@@ -39,8 +42,8 @@
 %       composed by the host op, ptx_rows.py).
 %
 % Refused here (later slices): recursion (S4), aggregates (S5), keys
-% that are not head inputs, keys of more than two arguments, non-integer
-% constants.
+% that are not declared ID inputs, keys of more than two arguments,
+% non-integer constants.
 %
 % Statuses, per goal, under the wire R ("this goal runs"):
 %   ok    the goal succeeded            (a 0/1 wire)
@@ -64,7 +67,7 @@
 
 :- module(ptx_row_lower, [
     ptx_row_lower/5,           % +Name/Arity, +Program, +Facts, +Options, -Export
-    ptx_row_default_ids/3      % +Program, +Facts, -N
+    ptx_row_id_domain/4        % +Program, +Tables, +Options, -N
 ]).
 
 :- use_module(library(lists)).
@@ -79,8 +82,14 @@ fp32_exact_max(16777216).
 % Entry point
 
 %% ptx_row_lower(+PI, +Program, +Facts, +Options, -Export)
-%  Options: ids(N) (default ptx_row_default_ids/3), max_depth(K) for a
-%  named tree_distance/3 (default: the program's ptx_bound(anc/2, ...)).
+%  Options: ids(N), the ID domain 1..N (see ptx_row_id_domain/4);
+%  max_depth(K) for a named tree_distance/3 (default: the program's
+%  ptx_bound(anc/2, max_depth(K))).
+%
+%  ID inputs are declared: `:- ptx_id_inputs(near/4, [1, 2]).` names the
+%  head inputs that are IDs. Only those may reach a table key or a named
+%  callee. The host op checks them before anything runs: the first one
+%  outside 1..N makes the row bad(its position) ([dot] on #4528).
 ptx_row_lower(PI, Program, Facts, Options, Export) :-
     must_be(list, Options),
     ptx_body_shape(PI, Program, Report),
@@ -93,16 +102,50 @@ ptx_row_lower(PI, Program, Facts, Options, Export) :-
     ptx_check_obligations(NamedObls, Loaded0.tables),
     append(Loaded0.checked, NamedObls, Checked0),
     sort(Checked0, Checked),
-    (   memberchk(ids(N), Options)
-    ->  must_be(nonneg, N)
-    ;   ptx_row_default_ids(Program, Facts, N)
-    ),
+    ptx_row_id_domain(Program, Loaded0.tables, Options, N),
+    id_inputs(PI, Report.mode, Program, N, IdPos),
     Ctx = ctx{program:Program, tables:Loaded0.tables, n:N,
-              named:Named, options:Options},
+              named:Named, options:Options, id_inputs:IdPos},
     findall(P, member((:- ptx_named(P)), Program), Named),
     once(compile_top(PI, Report.mode, Ctx, Export0)),
     maplist(term_text, Checked, CheckedText),
-    Export = Export0.put(_{checked:CheckedText, ids:N}).
+    ( N == none -> NJ = null ; NJ = N ),
+    Export = Export0.put(_{checked:CheckedText, ids:NJ, id_inputs:IdPos}).
+
+%% ptx_row_id_domain(+Program, +Tables, +Options, -N)
+%  The ID domain 1..N, from an explicit source only, never guessed from
+%  the facts ([dot] on #4528): the option ids(N), the directive
+%  `:- ptx_id_domain(N).`, or the tree of a named tree_distance/3 (its
+%  node count). Sources that are given must agree. N is `none` when no
+%  source is given. N must be at most 2^24 (IDs are exact float32).
+ptx_row_id_domain(Program, Tables, Options, N) :-
+    findall(option-V, member(ids(V), Options), S1),
+    findall(directive-V, member((:- ptx_id_domain(V)), Program), S2),
+    (   memberchk((:- ptx_named(tree_distance/3)), Program),
+        memberchk(root/1-Rs, Tables), memberchk(parent/2-Ps, Tables)
+    ->  length(Rs, NR), length(Ps, NP), V3 is NR + NP, S3 = [tree-V3]
+    ;   S3 = []
+    ),
+    append([S1, S2, S3], Srcs),
+    pairs_values(Srcs, Vs0),
+    sort(Vs0, Vs),
+    (   Vs == [] -> N = none
+    ;   Vs = [N]
+    ->  (   integer(N), N >= 1 -> true ; refuse(id_domain(N)) ),
+        fp32_exact_max(M),
+        (   N =< M -> true ; refuse(id_domain_not_exact(N)) )
+    ;   refuse(id_domains_disagree(Srcs))
+    ).
+
+id_inputs(Name/Arity, ModeHead, Program, N, IdPos) :-
+    (   member((:- ptx_id_inputs(Name/Arity, IdPos0)), Program)
+    ->  must_be(list(positive_integer), IdPos0), sort(IdPos0, IdPos)
+    ;   IdPos = []
+    ),
+    ModeHead =.. [_|Mode],
+    forall(member(P, IdPos),
+           (   nth1(P, Mode, +) -> true ; refuse(id_input_not_an_input(Name/Arity, P)) )),
+    (   IdPos \== [], N == none -> refuse(no_id_domain) ; true ).
 
 % The load checks of each named callee's own definition (for
 % tree_distance/3: one root, one parent per node, disjoint keys).
@@ -126,29 +169,6 @@ callee_report(PI, Mode, Program, R) :-
     ).
 
 is_mode_of(N/A, (:- mode(S))) :- functor(S, N, A).
-
-%% ptx_row_default_ids(+Program, +Facts, -N)
-%  The largest value in a key position of any table: a declared key(Ps),
-%  else argument 1.
-ptx_row_default_ids(Program, Facts, N) :-
-    ptx_program_tables(Program, PIs),
-    findall(V,
-            ( member(PI, PIs),
-              table_key_positions(Program, PI, Ps),
-              PI = Name/Ar,
-              ( member(F, Program), F \= (:- _), F \= (_ :- _)
-              ; member(F, Facts) ),
-              functor(F, Name, Ar),
-              member(P, Ps), arg(P, F, V), integer(V) ),
-            Vs),
-    max_list([0|Vs], N).
-
-table_key_positions(Program, PI, Ps) :-
-    (   member((:- ptx_table(PI, Opts)), Program), memberchk(key(Ps), Opts)
-    ->  true
-    ;   PI = _/A, A >= 1 -> Ps = [1]
-    ;   Ps = []
-    ).
 
 refuse(Why) :-
     throw(error(ptx_row_refused(Why), context(ptx_row_lower/5, _))).
@@ -316,7 +336,7 @@ compile_top(PI, ModeHead, Ctx, Export) :-
     declare(incomplete, 0, 1, St1, St2),
     findall(I, nth1(I, Mode, +), InPos),
     findall(I, nth1(I, Mode, -), OutPos),
-    foldl(top_input(Args), InPos, []-[]-St2, Env0-InWires0-St3),
+    foldl(top_input(Args, Ctx.id_inputs), InPos, []-[]-St2, Env0-InWires0-St3),
     reverse(InWires0, InWires),
     pred_clauses(Ctx, PI, Cls),
     (   Cls = [H-B], H =.. [_|HArgs], distinct_vars(HArgs)
@@ -363,12 +383,13 @@ distinct_vars(As) :-
 mode_text(+, "+").
 mode_text(-, "-").
 
-top_input(Args, I, Env0-Ws-St0, Env-[W|Ws]-St) :-
+top_input(Args, IdPos, I, Env0-Ws-St0, Env-[W|Ws]-St) :-
     format(atom(W), 'in_~d', [I]),
     fp32_exact_max(M), Lo is -M,
     declare(W, Lo, M, St0, St),
     nth1(I, Args, V),
-    env_put(Env0, V, W, I, Env).
+    (   memberchk(I, IdPos) -> Pos = I ; Pos = none ),
+    env_put(Env0, V, W, Pos, Env).
 
 top_output(Args, Env, Ok, I, Ws-St0, [W|Ws]-St) :-
     nth1(I, Args, V),
@@ -432,6 +453,8 @@ prior_arg(K, Env0, A, J-In-BM-Out-Env-St0, J1-In1-BM1-Out1-Env1-St) :-
         declare(W, Lo, M, St0, St),
         env_put(Env, A, W, none, Env1),
         In1 = In, BM1 = BM, Out1 = [W|Out]
+    ;   var(A), env_bound(Env0, A)
+    ->  refuse(prior_input_not_a_declared_id(J))
     ;   refuse(prior_launch_argument(A))
     ).
 
@@ -449,6 +472,11 @@ named_data(tree_distance/3, Ctx, _{parents:Parents, max_depth:K}) :- !,
     (   memberchk(max_depth(K), Ctx.options) -> true
     ;   member((:- ptx_bound(anc/2, max_depth(K))), Ctx.program) -> true
     ;   refuse(named_op_data(tree_distance/3, no_max_depth))
+    ),
+    % #4498's op reads row offsets up to n * (max_depth + 1) in float32.
+    fp32_exact_max(M),
+    (   NN * (K + 1) =< M -> true
+    ;   refuse(named_op_data(tree_distance/3, too_large(NN, max_depth(K))))
     ).
 named_data(PI, _, _) :-
     refuse(no_named_op(PI)).
@@ -753,6 +781,7 @@ lookup(G, PI, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St) :-
     numlist(1, Ar, All),
     subtract(All, Key, Cols),
     N = Ctx.n,
+    (   N == none -> refuse(no_id_domain) ; true ),
     (   KL == 2, N * N > 16777216 -> refuse(dense_key_too_large(PI, N)) ; true ),
     maplist(key_arg(Args, Env0, N, PI), Key, KWs, KValid0, KPos),
     foldl(valid_wire, KValid0, KValid, St0, S0),
@@ -778,7 +807,7 @@ key_arg(Args, Env, N, PI, P, W, Valid, Pos) :-
         )
     ;   env_get(Env, A, W, Pos), integer(Pos)
     ->  Valid = valid(W, N)          % made into a wire below
-    ;   refuse(key_not_an_input(PI, P))
+    ;   refuse(key_not_a_declared_id_input(PI, P))
     ).
 
 bad_terms([], [], _, _, [], St, St).

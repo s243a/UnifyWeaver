@@ -126,7 +126,8 @@ test(near_lowers) :-
     ptx_row_lower(near/4, P, T, [], E),
     E.inputs == [in_1, in_2, in_3, p1_out3, prior_ok],
     E.outputs == [out_4, bad],
-    E.ids == 7,
+    E.ids == 7,                         % the tree's node count
+    E.id_inputs == [1, 2],
     [Prior] = E.priors,
     Prior.predicate == "tree_distance/3",
     Prior.in_positions == [1, 2],
@@ -150,7 +151,7 @@ test(classifier_refusal_passes_through) :-
 test(recursion_not_in_this_slice) :-
     near_program(P0), decl_tree(T),
     exclude(==((:- ptx_named(tree_distance/3))), P0, P),
-    lower_refusal(near/4, P, T, [], Why),
+    lower_refusal(near/4, P, T, [ids(7)], Why),
     Why = not_in_this_slice(_).
 
 test(prior_launch_must_lead) :-
@@ -160,21 +161,54 @@ test(prior_launch_must_lead) :-
     lower_refusal(late/3, P, T, [], Why),
     Why == prior_launch_not_leading(tree_distance/3).
 
-test(key_not_an_input) :-
+% Only declared ID inputs reach a key ([dot] on #4528).
+test(key_not_a_declared_id) :-
     P = [(:- mode(gp(+, -))), (:- ptx_table(par/2, [key([1])])),
          (gp(X, G) :- par(X, Y), par(Y, G))],
     lower_refusal(gp/2, P, [par(2, 1), par(3, 2)], [ids(3)], Why),
-    Why == key_not_an_input(par/2, 1).
+    Why == key_not_a_declared_id_input(par/2, 1).
+
+test(computed_key_refused) :-
+    P = [(:- mode(gp(+, -))), (:- ptx_table(par/2, [key([1])])),
+         (:- ptx_id_inputs(gp/2, [1])),
+         (gp(X, G) :- par(X, Y), par(Y, G))],
+    lower_refusal(gp/2, P, [par(2, 1), par(3, 2)], [ids(3)], Why),
+    Why == key_not_a_declared_id_input(par/2, 1).
+
+% The ID domain is never guessed from the facts.
+test(no_id_domain) :-
+    P = [(:- mode(up(+, -))), (:- ptx_table(par/2, [key([1])])),
+         (:- ptx_id_inputs(up/2, [1])), (up(X, Y) :- par(X, Y))],
+    lower_refusal(up/2, P, [par(2, 1), par(3, 2)], [], Why),
+    Why == no_id_domain.
+
+test(id_domains_disagree) :-
+    P = [(:- mode(up(+, -))), (:- ptx_table(par/2, [key([1])])),
+         (:- ptx_id_domain(4)), (:- ptx_id_inputs(up/2, [1])), (up(X, Y) :- par(X, Y))],
+    lower_refusal(up/2, P, [par(2, 1), par(3, 2)], [ids(3)], Why),
+    Why = id_domains_disagree(_).
+
+test(id_domain_not_exact) :-
+    P = [(:- mode(up(+, -))), (:- ptx_table(par/2, [key([1])])),
+         (:- ptx_id_inputs(up/2, [1])), (up(X, Y) :- par(X, Y))],
+    lower_refusal(up/2, P, [par(2, 1)], [ids(16777217)], Why),
+    Why == id_domain_not_exact(16777217).
+
+test(id_input_must_be_an_input) :-
+    P = [(:- mode(up(+, -))), (:- ptx_table(par/2, [key([1])])),
+         (:- ptx_id_inputs(up/2, [2])), (up(X, Y) :- par(X, Y))],
+    lower_refusal(up/2, P, [par(2, 1)], [ids(2)], Why),
+    Why == id_input_not_an_input(up/2, 2).
 
 test(key_outside_ids) :-
     P = [(:- mode(up(+, -))), (:- ptx_table(par/2, [key([1])])),
-         (up(X, Y) :- par(X, Y))],
+         (:- ptx_id_inputs(up/2, [1])), (up(X, Y) :- par(X, Y))],
     lower_refusal(up/2, P, [par(2, 1), par(3, 2)], [ids(2)], Why),
     Why = key_outside_ids(par/2, par(3, 2), 2).
 
 test(lookup_tables) :-
     P = [(:- mode(up(+, -))), (:- ptx_table(par/2, [key([1])])),
-         (up(X, Y) :- par(X, Y))],
+         (:- ptx_id_inputs(up/2, [1])), (up(X, Y) :- par(X, Y))],
     ptx_row_lower(up/2, P, [par(2, 1), par(3, 2)], [ids(3)], E),
     E.case.state0.tables.t_par_2_k1_present == [0, 1, 1],
     E.case.state0.tables.t_par_2_k1_c2 == [0, 1, 2].

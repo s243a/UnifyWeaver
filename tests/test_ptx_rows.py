@@ -94,29 +94,35 @@ def statuses(results):
 
 # Tables and predicates for the edge cases. IDs are 1..5.
 CASES = """
+:- ptx_id_domain(5).
 :- ptx_table(root/1, [key([1])]).
 :- ptx_table(label/2, [key([1])]).
 :- ptx_table(edge_weight/3, [key([1, 2])]).
 
 :- mode(not_root(+, -)).
+:- ptx_id_inputs(not_root/2, [1]).
 not_root(X, T) :- ( \\+ root(X) -> T = 1 ; T = 0 ).
 
 :- mode(not_positive_product(+, +, -)).
 not_positive_product(X, Y, T) :- ( \\+ ( Z is X * Y, Z > 0 ) -> T = 1 ; T = 0 ).
 
 :- mode(weight(+, +, -)).
+:- ptx_id_inputs(weight/3, [1, 2]).
 weight(U, V, W) :- edge_weight(U, V, W).
 
 :- mode(adjacent(+, +, -)).
+:- ptx_id_inputs(adjacent/3, [1, 2]).
 adjacent(U, V, T) :- ( edge_weight(U, V, _) -> T = 1 ; T = 0 ).
 
 :- mode(has_weight(+, +, +, -)).
+:- ptx_id_inputs(has_weight/4, [1, 2]).
 has_weight(U, V, W, T) :- ( edge_weight(U, V, W) -> T = 1 ; T = 0 ).
 
 :- mode(masked(+, +, -)).
 masked(X, Y, R) :- ( X > 0 -> R is X * Y ; R = 0 ).
 
 :- mode(cond_label(+, -)).
+:- ptx_id_inputs(cond_label/2, [1]).
 cond_label(X, T) :- ( label(X, L), L > 2 -> T = L ; T = 0 ).
 
 :- mode(cond_product(+, +, -)).
@@ -141,6 +147,7 @@ mixed(X, Y, Z) :- Z is max(X, Y) - min(X, Y) + abs(X - Y) * sign(Y) - 3 * X.
 product3(X, Y, W, Z) :- Z is X * Y * W.
 
 :- mode(doubled_label(+, -)).
+:- ptx_id_inputs(doubled_label/2, [1]).
 doubled_label(X, D) :- label(X, L), twice(L, D).
 twice(A, B) :- B is 2 * A.
 
@@ -150,13 +157,14 @@ is_small(X) :- X < 3.
 is_small(X) :- X > 100.
 
 :- mode(label_or_tag(+, +, -)).
+:- ptx_id_inputs(label_or_tag/3, [1]).
 label_or_tag(X, Tag, R) :- ( Tag =:= 0 -> label(X, R) ; R is Tag + 0 ).
 """
 
 CASE_FACTS = ("root(1). label(1, 5). label(2, 1). label(4, 3). "
               "edge_weight(1, 2, 5). edge_weight(2, 3, 7). edge_weight(3, 3, -2). "
               "edge_weight(5, 1, 0).")
-IDS = {"ids": 5}
+IDS = {}
 ID_RANGE = [-1, 0, 1, 2, 3, 4, 5, 6, M + 1]
 
 
@@ -170,8 +178,33 @@ class NearTest(unittest.TestCase):
         ids = list(range(-1, 10))
         rows = [[a, b, k] for a in ids for b in ids for k in (-1, 0, 1, 2, 3, 5)]
         rows += [[1, 2, M + 1], [-M - 5, 1, 1], [1, M, 2]]
-        _rp, _got, want = check(self, self.program, "near/4", tree_facts(DECL_TREE), rows)
+        _rp, got, want = check(self, self.program, "near/4", tree_facts(DECL_TREE), rows)
         self.assertEqual(statuses(want), {("ok", 0), ("ok", 1), ("ok", 2), ("check_failed", 0)})
+        # [dot] on #4528: an out-of-range ID is bad (its position), an
+        # out-of-range number is check_failed.
+        self.assertEqual([(g["status"], g["bad"]) for g in got[-3:]],
+                         [("check_failed", 0), ("ok", 1), ("ok", 2)])
+
+    def test_input_boundaries(self):
+        # Checked on the values as given: a fractional or huge ID is bad,
+        # a fractional or huge number is check_failed; IDs first.
+        rows = [[2.5, 3, 1], [3, 2.0, 1], [2, 3, 1.5], [2, 3, M + 1], [2 ** 63, 3, 1],
+                [-(2 ** 64), 3, 1], [9, 3, 2.5], [2, 3, -M]]
+        _rp, got, _ = check(self, self.program, "near/4", tree_facts(DECL_TREE), rows)
+        self.assertEqual([(g["status"], g["bad"]) for g in got],
+                         [("ok", 1), ("ok", 2), ("check_failed", 0), ("check_failed", 0),
+                          ("ok", 1), ("ok", 1), ("ok", 1), ("ok", 0)])
+
+    def test_mixed_batch_through_prior_launch(self):
+        # weighted_distance/4: tree_distance/3 first, then S is D * W.
+        rows = [[4, 5, 3], [4, 7, -2], [9, 5, 1], [4, 0, 1], [4, 7, 4000000],
+                [7, 7, M], [2, 3, M + 1], [4, 5, 0]]
+        _rp, got, _ = check(self, self.program, "weighted_distance/4",
+                            tree_facts(DECL_TREE), rows)
+        self.assertEqual([(g["status"], g["bad"], g["outputs"]) for g in got],
+                         [("ok", 0, [6]), ("ok", 0, [-10]), ("ok", 1, [0]), ("ok", 2, [0]),
+                          ("check_failed", 0, [0]), ("ok", 0, [0]),
+                          ("check_failed", 0, [0]), ("ok", 0, [0])])
 
     def test_depth_64_leaves(self):
         parents, left, right = two_leaves(64)
@@ -274,7 +307,7 @@ class EdgeCaseTest(unittest.TestCase):
         self.assertEqual(by_x[2]["outputs"], [0])      # Else (label 1 =< 2)
         self.assertEqual(by_x[3]["outputs"], [0])      # Else (no label)
         self.assertEqual(by_x[6]["bad"], 1)            # neither: bad
-        self.assertEqual(by_x[M + 1]["status"], "check_failed")
+        self.assertEqual(by_x[M + 1]["bad"], 1)        # a declared ID, out of range
         # The condition ends with a failed check: neither branch.
         _rp, got, _ = self.run_case("cond_product/3", [[5000, 5000], [2, 3], [-2, 3]])
         self.assertEqual([g["status"] for g in got], ["check_failed", "ok", "ok"])
@@ -320,14 +353,31 @@ class RefusalTest(unittest.TestCase):
 
     def test_key_not_an_input(self):
         msg = self.refused("chain/2", ":- mode(chain(+, -)).\n"
+                           ":- ptx_id_inputs(chain/2, [1]).\n"
                            "chain(X, Y) :- label(X, L), label(L, Y).\n")
-        self.assertIn("key_not_an_input(label/2", msg)
+        self.assertIn("key_not_a_declared_id_input(label/2,1)", msg)
+
+    def test_key_must_be_a_declared_id(self):
+        msg = self.refused("lab/2", ":- mode(lab(+, -)).\nlab(X, Y) :- label(X, Y).\n")
+        self.assertIn("key_not_a_declared_id_input(label/2,1)", msg)
+
+    def test_id_domain_sources_must_agree(self):
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "weight/3", CASE_FACTS, program_text=CASES, options={"ids": 6})
+        self.assertIn("id_domains_disagree", str(cm.exception))
+
+    def test_no_id_domain(self):
+        text = CASES.replace(":- ptx_id_domain(5).", "")
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "weight/3", CASE_FACTS, program_text=text)
+        self.assertIn("no_id_domain", str(cm.exception))
 
     def test_recursion_and_aggregate(self):
         # Without the named method, tree_distance/3 would be inlined: refused.
         text = (NEAR.read_text().replace(":- ptx_named(tree_distance/3).", ""))
         with self.assertRaises(R.Refused) as cm:
-            R.lower([DEFINITION], "near/4", tree_facts(DECL_TREE), program_text=text)
+            R.lower([DEFINITION], "near/4", tree_facts(DECL_TREE), program_text=text,
+                    options={"ids": 7})
         self.assertIn("not_in_this_slice", str(cm.exception))
 
     def test_classifier_refusal(self):
@@ -379,6 +429,21 @@ class TorchOpTest(unittest.TestCase):
         export = R.lower([], "weight/3", CASE_FACTS, program_text=CASES, options=IDS)
         with self.assertRaises(TypeError):
             R.RowPredicateOp(export)(torch.zeros((1, 2)))
+
+    def test_wide_unsigned_refused(self):
+        # A uint64 2^64 - 1 would wrap to -1 if narrowed to int64 first.
+        if not hasattr(torch, "uint64"):
+            self.skipTest("this torch has no uint64")
+        export = R.lower([], "weight/3", CASE_FACTS, program_text=CASES, options=IDS)
+        with self.assertRaises(TypeError):
+            R.RowPredicateOp(export)(torch.zeros((1, 2), dtype=torch.uint64))
+
+    def test_input_boundaries(self):
+        export = R.lower([DEFINITION, NEAR], "near/4", tree_facts(DECL_TREE))
+        self.same_as_run_cpu(export, [[2 ** 63 - 1, 3, 1], [-(2 ** 63), 3, 1], [2, 3, M + 1],
+                                      [2, 3, -M], [9, 0, 1], [3, 0, M + 9]])
+        export = R.lower([DEFINITION, NEAR], "weighted_distance/4", tree_facts(DECL_TREE))
+        self.same_as_run_cpu(export, [[4, 5, 3], [9, 5, 1], [4, 7, 4000000], [2, 3, M + 1]])
 
 
 @unittest.skipUnless(HAVE_SWIPL and shutil.which("ptxas"), "needs swipl and ptxas")

@@ -7,9 +7,11 @@
 % tree_distance/3 and its tables.
 %
 % tree_distance/3 has a named method (#4498), so it runs as its own launch
-% first; near/4's own kernel is the comparison and the if-then-else.
+% first; near/4's own kernel is the comparison and the if-then-else. The ID
+% domain 1..N is the loaded tree's (its node count).
 
 :- mode(near(+, +, +, -)).
+:- ptx_id_inputs(near/4, [1, 2]).       % A and B are node IDs; K is a number
 :- ptx_named(tree_distance/3).
 
 % What valid_tree/0 checks when the tree is loaded, as load checks.
@@ -21,3 +23,12 @@
 near(A, B, K, T) :-
     tree_distance(A, B, D),
     (   D =< K -> T = 1 ; T = 0 ).
+
+% A second predicate with the same prior launch and arithmetic that can
+% leave exact mode, so one batch mixes answers, bad rows and failed checks.
+:- mode(weighted_distance(+, +, +, -)).
+:- ptx_id_inputs(weighted_distance/4, [1, 2]).
+
+weighted_distance(A, B, W, S) :-
+    tree_distance(A, B, D),
+    S is D * W.

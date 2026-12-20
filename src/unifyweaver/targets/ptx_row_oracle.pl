@@ -10,11 +10,11 @@
 %   ok(Outputs)    the first answer (the classifier proved it is the only
 %                  one)
 %   fail           no answer
-%   bad(Pos)       an input outside the IDs 1..N reached a table key (or
-%                  an input of a named callee); Pos is the head position
-%                  of that input
-%   check_failed   an input, or the value of an arithmetic expression node,
-%                  is not an integer within +-2^24 (exact mode)
+%   bad(Pos)       a declared ID input (`:- ptx_id_inputs(PI, Ps)`) is not
+%                  an integer in 1..N; Pos is the first such head
+%                  position. Checked before anything runs ([dot] on #4528).
+%   check_failed   another input, or the value of an arithmetic expression
+%                  node, is not an integer within +-2^24 (exact mode)
 %
 % It is written apart from ptx_row_lower.pl on purpose: a small
 % interpreter over the clauses (if-then-else, negation, conjunction,
@@ -40,15 +40,24 @@
 fp32_exact_max(16777216).
 
 %% ptx_row_oracle(+PI, +Program, +Facts, +Options, +Inputs, -Result)
-%  Options: ids(N) (required), mode(ModeList) (required: + and -).
+%  Options: ids(N) (required; `none` when the predicate has no IDs),
+%  mode(ModeList) (required: + and -).
 ptx_row_oracle(PI, Program, Facts, Options, Inputs, Result) :-
     option_req(ids(N), Options),
     option_req(mode(Mode), Options),
     ptx_program_tables(Program, Tables),
-    setup_call_cleanup(
-        load_module(Program, Facts, M),
-        row(PI, Mode, Inputs, ctx{m:M, n:N, program:Program, tables:Tables}, Result),
-        cleanup_module(M)).
+    (   member((:- ptx_id_inputs(PI, IdPos0)), Program) -> sort(IdPos0, IdPos) ; IdPos = [] ),
+    findall(I, nth1(I, Mode, +), InPos),
+    pairs_keys_values(InPairs, InPos, Inputs),
+    (   member(P, IdPos), memberchk(P-V, InPairs), \+ valid_id(V, N)
+    ->  Result = bad(P)
+    ;   setup_call_cleanup(
+            load_module(Program, Facts, M),
+            row(PI, Mode, Inputs, ctx{m:M, n:N, program:Program, tables:Tables}, Result),
+            cleanup_module(M))
+    ).
+
+valid_id(V, N) :- integer(N), integer(V), V >= 1, V =< N.
 
 option_req(O, Options) :-
     (   memberchk(O, Options) -> true
@@ -171,7 +180,7 @@ table_call(G, T, Pos, Ctx) :-
 
 check_id(Args, TArgs, P, Pos, N) :-
     nth1(P, Args, V),
-    (   integer(V), V >= 1, V =< N
+    (   valid_id(V, N)
     ->  true
     ;   nth1(P, TArgs, TV),
         (   var(TV), member(X-HP, Pos), X == TV
