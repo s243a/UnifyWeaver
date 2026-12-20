@@ -65,10 +65,11 @@ earlier GPU run and the 9016ecf cross-check exactly.
 
 The export: 20,317 PagePearl placements, none excluded, ranked against all
 2,288 folders. 17,832 distinct normalised URLs; 1,951 URLs are placed more than
-once (4,436 placements), 206 of them twice in the same folder. The RefPearl
+once (4,436 placements), and 206 placements repeat a URL already in the same
+folder. The RefPearl
 hierarchy has no conflicting parents and no cycles, so no row is left out of the
 hop metrics. Exact folder-id grade; the title-equivalent grade differs by at
-most 0.1 point.
+most 0.23 points.
 
 | Recorded folder within | e5-small-v2 (deployed) | e5-base-v2 | e5-base-v2, URL once in export (15,881) |
 |---|---|---|---|
@@ -79,12 +80,14 @@ most 0.1 point.
 | top 50 | 56.4% | 62.3% | 61.2% |
 | top 100 | 65.3% | 71.3% | 70.0% |
 | median rank | 30 | 18 | |
-| ≤ 2 hops from the top-1 folder | 33.5% | 36.4% | |
+| ≤ 2 hops from the top-1 folder | 33.6% | 36.4% | |
 | ≤ 2 hops from some top-10 folder | 54.8% | 62.7% | |
 
 - "The right folder is on page 1 (top 10)" does not hold for placements in
-  general: under half land there with either encoder. Repeated URLs do not
-  inflate this: placements whose URL occurs once score within about a point.
+  general: under half land there with either encoder. Restricted to
+  placements whose URL occurs once, e5-base goes from 42.8% to 42.3% at top
+  10 and from 62.3% to 61.2% at top 50: a small difference, not evidence of
+  no effect.
 - The top-1 cosine separates easy from hard placements. For e5-base the
   top-10 rate rises from 13.9% in the lowest tenth of top-1 scores to 76.6%
   in the highest; the top-50 rate from 35.7% to 87.3%.
