@@ -187,6 +187,43 @@ The rewrite checker reuses `contract_search.pl`'s readers and sits beside it in
 stays a separate project; a pinned dependency is for later, if the rules grow.
 **[dot]**
 
+### 7.1 When to add PyroLogi as a dependency
+
+Decision (Dec 20): keep the local evaluator for now and document when to
+revisit. **[John]**
+
+**Why not now.** R1's side conditions are lookups: each is a fact or a
+`known_false` fact that the extractor states from a complete parse, read in
+three values (§5). That takes about 15 lines in `rewrite_check.pl`, while a
+dependency would bring in all of PyroLogi. dot advised a small local evaluator
+first (§9), PyroLogi code is kept out of UnifyWeaver, and PyroLogi's
+repository is private, so CI could not fetch it as it fetches maraca-pl.
+
+**When to revisit.** Any one of these makes PyroLogi worth adding:
+
+- **Side conditions that need reasoning, not lookup.** T4 (R3) needs
+  `0 ≤ n ≤ 92` and that the loop stops before the next value; a wider T3 must
+  bound every intermediate result of a step with more than one operation; and
+  R1 has no checker for implications between AnTT terms (§4, T3), so a
+  requires written differently from the generated definition is "not shown"
+  today. Small cases of these are decision problems over bit-blasted i64
+  arithmetic, which PyroLogi's equivalence checks (`sat_equivalence.pl`,
+  `bdd_equivalence.pl`) are built for, within their limits (the SAT check
+  uses a naive CNF and is meant for small formulas).
+- **Derived facts.** Once a side condition follows from rules over facts,
+  not from one fact, the local evaluator would start to reimplement
+  `maybe/2`'s rule handling and `known_false` rules. Use PyroLogi's then.
+- **Shared semantics.** If the circuit IR (A7, which uses PyroLogi's K3 and
+  two-channel readings as its baseline) and this checker need to agree on one
+  three-valued semantics, a single implementation avoids drift.
+
+**How, when it comes.** As maraca-pl was added: a submodule pinned to one
+commit, loaded only by the tests, skipped with a message when it isn't
+checked out and failing in CI when it is missing. Before then, PyroLogi must be
+reachable by CI (public, or with access set up for the submodule). Add a parity
+test that the local evaluator and `maybe/2` give the same values on R1's facts,
+then retire the local evaluator or keep it as the reference.
+
 ## 8. Slices (proposed)
 
 - **R1 (exists, `tests/rattle_check/rewrite_check.pl`):** T1 and T3 for `test_sum`'s library function, one checked operation
@@ -210,8 +247,8 @@ stays a separate project; a pinned dependency is for later, if the rules grow.
   order, with no general implication checker in R1. **[dot]**
 - T1 and T3 stay separate: T1 keeps checked arithmetic and the panic path, T3
   alone removes it. **[dot]**
-- A small local evaluator first; PyroLogi as a dependency later if needed.
-  **[dot]**
+- A small local evaluator first; PyroLogi as a dependency later if needed
+  (§7.1 says when). **[dot]**
 - Reporting: "rewrite matched under checker rules; not Rattle-proved".
   **[dot]**
 - The monads stay explicit, so each effect is removed by a named theorem
