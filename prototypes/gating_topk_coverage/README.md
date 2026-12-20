@@ -8,17 +8,28 @@ three-valued gating note uses as its first calibrated verdict
 
 ## What it reports
 
-For each encoder (default `intfloat/e5-small-v2`, the deployed filing baseline):
+The unit is a PagePearl placement (one bookmark in one folder), not a unique
+bookmark: a URL filed in two folders counts twice. The `catalog` block reports
+what was excluded (placements whose folder is missing from the export,
+untitled placements) and how many URLs repeat.
 
-- `hit_at_exact`: bookmarks whose recorded folder id is within the top k, for
+For each encoder (default `intfloat/e5-small-v2`, the deployed filing baseline),
+with the Hub revision it ran at:
+
+- `hit_at_exact`: placements whose recorded folder id is within the top k, for
   k = 1, 5, 10, 20, 50, 100.
-- `hit_at_title_equivalent`: the same, crediting any folder with the same
-  normalised title (sensitivity grade; the primary grade is the folder id).
+- `hit_at_exact_single_url_placements`: the same, only for placements whose
+  URL occurs once in the export.
+- `hit_at_title_equivalent_sensitivity`: crediting any folder with the same
+  normalised title. A sensitivity check only; the grade is the folder id.
 - `top1_to_true_hops`: hop distance on the folder hierarchy (from RefPearls)
   between the ranker's top folder and the recorded folder. This tests the
   observation that the right folder is usually within two hops of the top pick.
-- `true_within_2_hops_of_any_top10`: the recorded folder is at most two hops from
-  at least one top-10 folder.
+  The hierarchy is checked first: folders with two different parents or on a
+  parent cycle, and their descendants, are unverified, and rows that touch
+  them are left out of the hop metrics and counted.
+- `true_within_2_hops_of_any_verified_top10`: the recorded folder is at most two
+  hops from at least one verified top-10 folder.
 - `by_top1_score_decile`: the hit counts split by deciles of the top-1 cosine, as
   raw material for score-band calibration later.
 

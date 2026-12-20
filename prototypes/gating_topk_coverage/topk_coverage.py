@@ -10,12 +10,20 @@ title>`` over EVERY folder in the export (the structural catalog, no filtering b
 bookmark counts). Defaults to intfloat/e5-small-v2, the deployed filing baseline
 (prototypes/mu_cosine/mu_attention.py E5_MODEL); pass --model to add others.
 
-Ground truth is the recorded destination (the bookmark's parentTree), graded by
-exact folder id. A title-equivalent sensitivity grade (best rank over folders that
-share the true folder's normalised title) is reported beside it.
+The unit is a PagePearl placement (one bookmark in one folder), not a unique
+bookmark: a URL filed in two folders is two placements. Ground truth is the
+recorded destination (the placement's parentTree), graded by exact folder id. A
+title-equivalent grade (best rank over folders that share the true folder's
+normalised title) is a sensitivity check only. Excluded placements and repeated
+URLs are counted and reported; hits on placements whose URL occurs once are
+reported beside the totals.
 
-Hop distance is measured on the principal hierarchy built from RefPearls (one
-parent per non-root folder), between the ranker's top-1 folder and the true folder.
+Hop distance is measured on the principal hierarchy built from RefPearls,
+between the ranker's top-1 folder and the true folder. The hierarchy is checked
+first: a folder with RefPearls from two different parents, or on a parent cycle,
+loses its parent edge, and it and its descendants are marked unverified. Rows
+whose true or top-1 folder is unverified are left out of the hop metrics and
+counted.
 
 PRIVACY: the output holds aggregate counts only. No title, URL, id, account field,
 or per-bookmark row is written or printed. The export itself must stay off GitHub.
@@ -50,15 +58,25 @@ def _ref(el) -> str | None:
     return el.get(RDF_RES) or (el.text or "").strip() or None
 
 
+def norm_url(u: str | None) -> str | None:
+    if not u:
+        return None
+    u = u.strip().split("#", 1)[0].casefold()
+    return u[:-1] if u.endswith("/") else u
+
+
 def parse_export(path: str):
-    """Return (folders, bookmarks, parent).
+    """Return (folders, bookmarks, parent, audit).
 
     folders:   {tree_uri: title}
-    bookmarks: [(title, tree_uri)] for PagePearls whose parentTree is a known folder
-    parent:    {child_tree_uri: parent_tree_uri} from RefPearls (principal hierarchy)
+    bookmarks: [(title, tree_uri, norm_url)] for PagePearls whose parentTree is a
+               known folder
+    parent:    {child_tree_uri: parent_tree_uri} from RefPearls, only for folders
+               with exactly one parent and not on a cycle
+    audit:     counts of what was excluded or doubtful (no titles or ids)
     """
     folders: dict[str, str] = {}
-    pages: list[tuple[str, str]] = []
+    pages: list[tuple[str, str | None, str | None]] = []
     refs: list[tuple[str, str]] = []
     for _ev, el in ET.iterparse(path, events=("end",)):
         kind = _local(el.tag)
@@ -69,32 +87,108 @@ def parse_export(path: str):
             name = _local(c.tag)
             if name == "title":
                 fields["title"] = (c.text or "").strip()
+            elif name == "identifier":
+                fields["identifier"] = (c.text or "").strip() or _ref(c)
             elif name in ("parentTree", "seeAlso"):
                 fields[name] = _ref(c)
         if kind == "Tree":
             folders[el.get(RDF_ABOUT)] = fields.get("title") or ""
-        elif kind == "PagePearl" and fields.get("parentTree"):
-            pages.append((fields.get("title") or "", fields["parentTree"]))
+        elif kind == "PagePearl":
+            pages.append((fields.get("title") or "", fields.get("parentTree"),
+                          norm_url(fields.get("identifier"))))
         elif kind == "RefPearl" and fields.get("parentTree") and fields.get("seeAlso"):
             refs.append((fields["seeAlso"], fields["parentTree"]))
         el.clear()
-    parent: dict[str, str] = {}
+
+    parent, h_audit = build_hierarchy(folders, refs)
+
+    bookmarks = [(t, f, u) for t, f, u in pages if f in folders]
+    urls = Counter(u for _, _, u in bookmarks if u)
+    url_folder = Counter((u, f) for _, f, u in bookmarks if u)
+    audit = {
+        "pagepearls": len(pages),
+        "excluded_no_parent_tree": sum(1 for _, f, _ in pages if not f),
+        "excluded_parent_not_in_export": sum(1 for _, f, _ in pages if f and f not in folders),
+        "eligible_placements": len(bookmarks),
+        "placements_without_url": sum(1 for _, _, u in bookmarks if not u),
+        "unique_urls": len(urls),
+        "urls_placed_more_than_once": sum(1 for c in urls.values() if c > 1),
+        "placements_of_repeated_urls": sum(c for c in urls.values() if c > 1),
+        "repeat_placements_in_same_folder": sum(c - 1 for c in url_folder.values() if c > 1),
+        **h_audit,
+    }
+    return folders, bookmarks, parent, audit
+
+
+def build_hierarchy(folders, refs):
+    """Principal hierarchy from RefPearls, with conflicts and cycles removed.
+
+    Returns (parent, audit). parent maps a child to its parent only when the
+    child has exactly one distinct parent folder and is not on a cycle.
+    """
+    parents: dict[str, set[str]] = {}
+    refs_outside = self_refs = 0
     for child, par in refs:
-        if child in folders and par in folders and child != par:
-            parent.setdefault(child, par)  # first RefPearl wins; exports hold one per child
-    bookmarks = [(t, f) for t, f in pages if f in folders]
-    return folders, bookmarks, parent
+        if child not in folders or par not in folders:
+            refs_outside += 1
+            continue
+        if child == par:
+            self_refs += 1
+            continue
+        parents.setdefault(child, set()).add(par)
+    conflicting = {c for c, ps in parents.items() if len(ps) > 1}
+    parent = {c: next(iter(ps)) for c, ps in parents.items() if len(ps) == 1}
+
+    # nodes on a cycle of the single-parent graph
+    on_cycle: set[str] = set()
+    state: dict[str, int] = {}
+    for start in parent:
+        path, cur = [], start
+        while cur in parent and cur not in state:
+            state[cur] = 1
+            path.append(cur)
+            cur = parent[cur]
+        if cur in state and state[cur] == 1:
+            on_cycle.update(path[path.index(cur):])
+        for n in path:
+            state[n] = 2
+    for n in on_cycle:
+        parent.pop(n, None)
+
+    audit = {
+        "refpearls": len(refs),
+        "refpearls_to_folders_outside_export": refs_outside,
+        "refpearls_self_parent": self_refs,
+        "folders_with_conflicting_parents": len(conflicting),
+        "folders_on_parent_cycles": len(on_cycle),
+        "hierarchy_edges_kept": len(parent),
+    }
+    return parent, {**audit, "_doubtful": conflicting | on_cycle}
 
 
 class Tree:
-    """Undirected hop distance on a forest given by child -> parent."""
+    """Undirected hop distance on a forest given by child -> parent.
 
-    def __init__(self, nodes, parent):
+    ``doubtful`` folders (conflicting parents, cycles) and all their
+    descendants are marked unverified in ``self.verified``.
+    """
+
+    def __init__(self, nodes, parent, doubtful=()):
         self.parent = parent
         self.depth: dict[str, int] = {}
         self.root: dict[str, str] = {}
         for n in nodes:
             self._resolve(n)
+        self.verified = {n: True for n in nodes}
+        for n in nodes:
+            cur = n
+            while True:
+                if cur in doubtful:
+                    self.verified[n] = False
+                    break
+                if cur not in parent:
+                    break
+                cur = parent[cur]
 
     def _resolve(self, n):
         chain = []
@@ -137,12 +231,28 @@ def hop_bucket(h):
     return str(h) if h < 5 else "5+"
 
 
-def embed(model_name, texts, batch_size):
+def resolve_revision(model_name, revision=None):
+    """The Hub commit the run used: the pinned one, or the cached snapshot's."""
+    if model_name.startswith("fake:"):
+        return None
+    try:
+        import os
+
+        from huggingface_hub import snapshot_download
+
+        path = snapshot_download(model_name, revision=revision, local_files_only=True)
+        return os.path.basename(os.path.normpath(path))
+    except Exception:  # noqa: BLE001 - record that it could not be resolved
+        return revision or "unresolved"
+
+
+def embed(model_name, texts, batch_size, revision=None):
     if model_name.startswith("fake:"):
         return fake_embed(texts, int(model_name.split(":", 1)[1] or 64))
     from sentence_transformers import SentenceTransformer
 
-    model = SentenceTransformer(model_name)
+    kwargs = {"revision": revision} if revision else {}
+    model = SentenceTransformer(model_name, **kwargs)
     return model.encode(texts, batch_size=batch_size, convert_to_numpy=True,
                         normalize_embeddings=True, show_progress_bar=False).astype(np.float32)
 
@@ -162,29 +272,34 @@ def fake_embed(texts, dim):
     return out / n
 
 
-def measure(folders, bookmarks, parent, model_name, batch_size=256, chunk=1024):
+def measure(folders, bookmarks, parent, model_name, batch_size=256, chunk=1024,
+            doubtful=(), revision=None):
     f_ids = sorted(folders)
     f_index = {f: i for i, f in enumerate(f_ids)}
     f_titles = [folders[f] for f in f_ids]
-    titled = [(t, f) for t, f in bookmarks if t.strip()]
+    titled = [(t, f, u) for t, f, u in bookmarks if t.strip()]
     n_untitled = len(bookmarks) - len(titled)
+    url_count = Counter(u for _, _, u in titled if u)
+    single_url = np.array([bool(u) and url_count[u] == 1 for _, _, u in titled], dtype=bool)
 
-    P = embed(model_name, ["passage: " + t for t in f_titles], batch_size)
-    Q = embed(model_name, ["query: " + t for t, _ in titled], batch_size)
+    P = embed(model_name, ["passage: " + t for t in f_titles], batch_size, revision)
+    Q = embed(model_name, ["query: " + t for t, _, _ in titled], batch_size, revision)
 
     # folders sharing a normalised title, for the title-equivalent grade
     groups: dict[str, list[int]] = {}
     for i, t in enumerate(f_titles):
         groups.setdefault(norm_title(t), []).append(i)
 
-    tree = Tree(f_ids, parent)
-    true_idx = np.array([f_index[f] for _, f in titled], dtype=np.int64)
+    tree = Tree(f_ids, parent, doubtful)
+    verified = np.array([tree.verified[f] for f in f_ids], dtype=bool)
+    true_idx = np.array([f_index[f] for _, f, _ in titled], dtype=np.int64)
     n = len(titled)
     rank_exact = np.empty(n, dtype=np.int64)
     rank_title = np.empty(n, dtype=np.int64)
     top1 = np.empty(n, dtype=np.int64)
     top1_score = np.empty(n, dtype=np.float32)
     within2_of_top10 = np.zeros(n, dtype=bool)
+    hop_ok = np.zeros(n, dtype=bool)
 
     for s in range(0, n, chunk):
         S = Q[s:s + chunk] @ P.T  # [b, F]
@@ -200,15 +315,21 @@ def measure(folders, bookmarks, parent, model_name, batch_size=256, chunk=1024):
             rank_title[i] = pos[j, same].min() + 1
             top1[i] = order[j, 0]
             top1_score[i] = S[j, order[j, 0]]
+            if not verified[t]:
+                continue
+            hop_ok[i] = verified[order[j, 0]]
             for c in order[j, :10]:
+                if not verified[c]:
+                    continue
                 h = tree.dist(f_ids[c], f_ids[t])
                 if h is not None and h <= 2:
                     within2_of_top10[i] = True
                     break
 
     hops = Counter()
-    for i in range(n):
+    for i in np.flatnonzero(hop_ok):
         hops[hop_bucket(tree.dist(f_ids[top1[i]], f_ids[true_idx[i]]))] += 1
+    true_verified = verified[true_idx]
 
     def topk(ranks):
         return {str(k): int((ranks <= k).sum()) for k in KS}
@@ -227,26 +348,33 @@ def measure(folders, bookmarks, parent, model_name, batch_size=256, chunk=1024):
 
     return {
         "model": model_name,
-        "queries": n,
-        "untitled_bookmarks_skipped": n_untitled,
+        "revision": resolve_revision(model_name, revision),
+        "placements": n,
+        "untitled_placements_skipped": n_untitled,
         "hit_at_exact": topk(rank_exact),
-        "hit_at_title_equivalent": topk(rank_title),
+        "hit_at_title_equivalent_sensitivity": topk(rank_title),
         "median_rank_exact": float(np.median(rank_exact)) if n else None,
+        "single_url_placements": int(single_url.sum()),
+        "hit_at_exact_single_url_placements": topk(rank_exact[single_url]),
+        "hop_rows": int(hop_ok.sum()),
+        "hop_rows_left_out_unverified_folder": int(n - hop_ok.sum()),
         "top1_to_true_hops": {b: int(hops.get(b, 0)) for b in HOP_BUCKETS},
-        "true_within_2_hops_of_any_top10": int(within2_of_top10.sum()),
+        "rows_with_verified_true_folder": int(true_verified.sum()),
+        "true_within_2_hops_of_any_verified_top10": int(within2_of_top10.sum()),
         "by_top1_score_decile": bands,
     }
 
 
-def summary(folders, bookmarks, parent):
+def summary(folders, bookmarks, parent, audit):
     roots = sum(1 for f in folders if f not in parent)
     titles = Counter(norm_title(t) for t in folders.values())
+    tree = Tree(sorted(folders), parent, audit["_doubtful"])
     return {
         "folders": len(folders),
-        "bookmarks_in_known_folders": len(bookmarks),
-        "hierarchy_edges": len(parent),
         "roots": roots,
         "folders_sharing_a_title": int(sum(c for c in titles.values() if c > 1)),
+        "unverified_folders": sum(1 for v in tree.verified.values() if not v),
+        **{k: v for k, v in audit.items() if not k.startswith("_")},
     }
 
 
@@ -255,16 +383,25 @@ def main(argv=None):
     ap.add_argument("export", help="Pearltrees RDF export (stays local)")
     ap.add_argument("--model", action="append", default=None,
                     help="encoder id, repeatable; 'fake:DIM' for a weightless test encoder")
+    ap.add_argument("--revision", action="append", default=None,
+                    help="pin a Hub commit per --model, in the same order")
     ap.add_argument("--batch-size", type=int, default=256)
     ap.add_argument("--out", default=None, help="write the counts JSON here")
     args = ap.parse_args(argv)
     models = args.model or ["intfloat/e5-small-v2"]
 
-    folders, bookmarks, parent = parse_export(args.export)
-    report = {"catalog": summary(folders, bookmarks, parent), "ks": list(KS), "results": []}
-    for m in models:
+    revisions = args.revision or [None] * len(models)
+    if len(revisions) != len(models):
+        ap.error("give one --revision per --model, or none")
+
+    folders, bookmarks, parent, audit = parse_export(args.export)
+    report = {"catalog": summary(folders, bookmarks, parent, audit),
+              "unit": "PagePearl placement (one bookmark in one folder)",
+              "ks": list(KS), "results": []}
+    for m, rev in zip(models, revisions):
         print(f"[topk_coverage] encoding with {m} ...", file=sys.stderr)
-        report["results"].append(measure(folders, bookmarks, parent, m, args.batch_size))
+        report["results"].append(measure(folders, bookmarks, parent, m, args.batch_size,
+                                         doubtful=audit["_doubtful"], revision=rev))
     text = json.dumps(report, indent=2)
     if args.out:
         with open(args.out, "w") as fh:
