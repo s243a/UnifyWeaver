@@ -16,7 +16,7 @@ recorded destination (the placement's parentTree), graded by exact folder id. A
 title-equivalent grade (best rank over folders that share the true folder's
 normalised title) is a sensitivity check only. Excluded placements and repeated
 URLs are counted and reported; hits on placements whose URL occurs once are
-reported beside the totals.
+reported beside the totals (occurrences counted over every PagePearl).
 
 Hop distance is measured on the principal hierarchy built from RefPearls,
 between the ranker's top-1 folder and the true folder. The hierarchy is checked
@@ -106,6 +106,7 @@ def parse_export(path: str):
     urls = Counter(u for _, _, u in bookmarks if u)
     url_folder = Counter((u, f) for _, f, u in bookmarks if u)
     audit = {
+        "_url_counts": Counter(u for _, _, u in pages if u),
         "pagepearls": len(pages),
         "excluded_no_parent_tree": sum(1 for _, f, _ in pages if not f),
         "excluded_parent_not_in_export": sum(1 for _, f, _ in pages if f and f not in folders),
@@ -231,30 +232,32 @@ def hop_bucket(h):
     return str(h) if h < 5 else "5+"
 
 
-def resolve_revision(model_name, revision=None):
-    """The Hub commit the run used: the pinned one, or the cached snapshot's."""
+def load_encoder(model_name, revision=None):
+    """Resolve the immutable snapshot first, then load the encoder from it.
+
+    Returns (encode, sha): one encoder used for folder titles and queries
+    alike, and the Hub commit of the snapshot it was loaded from.
+    """
     if model_name.startswith("fake:"):
-        return None
-    try:
-        import os
+        dim = int(model_name.split(":", 1)[1] or 64)
+        return (lambda texts, batch_size: fake_embed(texts, dim)), None
+    import os
 
-        from huggingface_hub import snapshot_download
-
-        path = snapshot_download(model_name, revision=revision, local_files_only=True)
-        return os.path.basename(os.path.normpath(path))
-    except Exception:  # noqa: BLE001 - record that it could not be resolved
-        return revision or "unresolved"
-
-
-def embed(model_name, texts, batch_size, revision=None):
-    if model_name.startswith("fake:"):
-        return fake_embed(texts, int(model_name.split(":", 1)[1] or 64))
+    from huggingface_hub import snapshot_download
     from sentence_transformers import SentenceTransformer
 
-    kwargs = {"revision": revision} if revision else {}
-    model = SentenceTransformer(model_name, **kwargs)
-    return model.encode(texts, batch_size=batch_size, convert_to_numpy=True,
-                        normalize_embeddings=True, show_progress_bar=False).astype(np.float32)
+    path = snapshot_download(model_name, revision=revision, local_files_only=True)
+    sha = os.path.basename(os.path.normpath(path))
+    if revision and len(revision) == 40 and revision != sha:
+        raise SystemExit(f"snapshot {sha} does not match pinned revision {revision}")
+    model = SentenceTransformer(path)
+
+    def encode(texts, batch_size):
+        return model.encode(texts, batch_size=batch_size, convert_to_numpy=True,
+                            normalize_embeddings=True,
+                            show_progress_bar=False).astype(np.float32)
+
+    return encode, sha
 
 
 def fake_embed(texts, dim):
@@ -273,22 +276,27 @@ def fake_embed(texts, dim):
 
 
 def measure(folders, bookmarks, parent, model_name, batch_size=256, chunk=1024,
-            doubtful=(), revision=None):
+            doubtful=(), revision=None, url_counts=None):
     f_ids = sorted(folders)
     f_index = {f: i for i, f in enumerate(f_ids)}
     f_titles = [folders[f] for f in f_ids]
     titled = [(t, f, u) for t, f, u in bookmarks if t.strip()]
     n_untitled = len(bookmarks) - len(titled)
-    url_count = Counter(u for _, _, u in titled if u)
+    # URL occurrences across every PagePearl in the export, not only the
+    # titled, eligible rows
+    url_count = url_counts if url_counts is not None else Counter(u for _, _, u in bookmarks if u)
     single_url = np.array([bool(u) and url_count[u] == 1 for _, _, u in titled], dtype=bool)
 
-    P = embed(model_name, ["passage: " + t for t in f_titles], batch_size, revision)
-    Q = embed(model_name, ["query: " + t for t, _, _ in titled], batch_size, revision)
+    encode, sha = load_encoder(model_name, revision)
+    P = encode(["passage: " + t for t in f_titles], batch_size)
+    Q = encode(["query: " + t for t, _, _ in titled], batch_size)
 
     # folders sharing a normalised title, for the title-equivalent grade
     groups: dict[str, list[int]] = {}
     for i, t in enumerate(f_titles):
         groups.setdefault(norm_title(t), []).append(i)
+    # an empty title shares nothing: exact-id credit only
+    group_of = [groups[norm_title(t)] if norm_title(t) else [i] for i, t in enumerate(f_titles)]
 
     tree = Tree(f_ids, parent, doubtful)
     verified = np.array([tree.verified[f] for f in f_ids], dtype=bool)
@@ -311,7 +319,7 @@ def measure(folders, bookmarks, parent, model_name, batch_size=256, chunk=1024,
             i = s + j
             t = true_idx[i]
             rank_exact[i] = pos[j, t] + 1
-            same = groups[norm_title(f_titles[t])]
+            same = group_of[t]
             rank_title[i] = pos[j, same].min() + 1
             top1[i] = order[j, 0]
             top1_score[i] = S[j, order[j, 0]]
@@ -348,14 +356,14 @@ def measure(folders, bookmarks, parent, model_name, batch_size=256, chunk=1024,
 
     return {
         "model": model_name,
-        "revision": resolve_revision(model_name, revision),
+        "revision": sha,
         "placements": n,
         "untitled_placements_skipped": n_untitled,
         "hit_at_exact": topk(rank_exact),
         "hit_at_title_equivalent_sensitivity": topk(rank_title),
         "median_rank_exact": float(np.median(rank_exact)) if n else None,
-        "single_url_placements": int(single_url.sum()),
-        "hit_at_exact_single_url_placements": topk(rank_exact[single_url]),
+        "placements_whose_url_occurs_once_in_export": int(single_url.sum()),
+        "hit_at_exact_url_once_in_export": topk(rank_exact[single_url]),
         "hop_rows": int(hop_ok.sum()),
         "hop_rows_left_out_unverified_folder": int(n - hop_ok.sum()),
         "top1_to_true_hops": {b: int(hops.get(b, 0)) for b in HOP_BUCKETS},
@@ -401,7 +409,8 @@ def main(argv=None):
     for m, rev in zip(models, revisions):
         print(f"[topk_coverage] encoding with {m} ...", file=sys.stderr)
         report["results"].append(measure(folders, bookmarks, parent, m, args.batch_size,
-                                         doubtful=audit["_doubtful"], revision=rev))
+                                         doubtful=audit["_doubtful"], revision=rev,
+                                         url_counts=audit["_url_counts"]))
     text = json.dumps(report, indent=2)
     if args.out:
         with open(args.out, "w") as fh:

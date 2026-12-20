@@ -18,10 +18,11 @@ with the Hub revision it ran at:
 
 - `hit_at_exact`: placements whose recorded folder id is within the top k, for
   k = 1, 5, 10, 20, 50, 100.
-- `hit_at_exact_single_url_placements`: the same, only for placements whose
-  URL occurs once in the export.
+- `hit_at_exact_url_once_in_export`: the same, only for placements whose URL
+  occurs once among all PagePearls in the export.
 - `hit_at_title_equivalent_sensitivity`: crediting any folder with the same
-  normalised title. A sensitivity check only; the grade is the folder id.
+  normalised title (an empty title gets exact-id credit only). A sensitivity
+  check only; the grade is the folder id.
 - `top1_to_true_hops`: hop distance on the folder hierarchy (from RefPearls)
   between the ranker's top folder and the recorded folder. This tests the
   observation that the right folder is usually within two hops of the top pick.
@@ -57,8 +58,8 @@ python3 -m pytest -q test_topk_coverage.py
 
 ## Results: John's 2026-12-19 export
 
-`results_export_coverage.json`. 20,317 bookmarks ranked against all 2,288
-folders, frozen encoders, exact folder-id grade (the title-equivalent grade
+`results_export_coverage.json`. 20,317 PagePearl placements ranked against
+all 2,288 folders, frozen encoders, exact folder-id grade (the title-equivalent grade
 differs by at most 0.1 point).
 
 | Recorded folder within | e5-small-v2 (deployed) | e5-base-v2 |
@@ -73,14 +74,16 @@ differs by at most 0.1 point).
 | ≤ 2 hops from the top-1 folder | 33.5% | 36.4% |
 | ≤ 2 hops from some top-10 folder | 54.8% | 62.7% |
 
-- "The right folder is on page 1 (top 10)" does not hold for bookmarks in
+- "The right folder is on page 1 (top 10)" does not hold for placements in
   general: under half land there with either encoder.
-- The top-1 cosine separates easy from hard bookmarks. For e5-base the
+- The top-1 cosine separates easy from hard placements. For e5-base the
   top-10 rate rises from 13.9% in the lowest tenth of top-1 scores to 76.6%
   in the highest; the top-50 rate from 35.7% to 87.3%.
 - Two-hop locality around the single top pick covers about a third of
-  filings; around the whole top 10 it covers about 60%, close to top-50
-  coverage at a smaller list size.
+  filings. Within two hops of any top-10 folder covers 54.8% (e5-small) and
+  62.7% (e5-base), against top-50 coverage of 56.4% and 62.3%. That is
+  reachability: the two-hop neighbourhoods are not counted or capped, so it is
+  not a comparison at the same list size.
 
 Applying the gating rule (more than 95% posterior mass above 75%, or below
 25%, Beta(1,1) prior; PyroLogi `soft_verdict/2`) to each top-1 score decile,

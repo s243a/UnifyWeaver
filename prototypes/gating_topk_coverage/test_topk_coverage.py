@@ -81,15 +81,16 @@ def test_parse_and_hierarchy(tmp_path):
 
 def test_measure_counts_only(tmp_path):
     folders, bookmarks, parent, audit = tc.parse_export(str(write_fixture(tmp_path)))
-    r = tc.measure(folders, bookmarks, parent, "fake:64", doubtful=audit["_doubtful"])
+    r = tc.measure(folders, bookmarks, parent, "fake:64", doubtful=audit["_doubtful"],
+                   url_counts=audit["_url_counts"])
     assert r["placements"] == 5 and r["untitled_placements_skipped"] == 1
     hits = r["hit_at_exact"]
     assert all(hits[str(a)] <= hits[str(b)] for a, b in zip(tc.KS, tc.KS[1:]))
     assert hits["100"] == 5
     te = r["hit_at_title_equivalent_sensitivity"]
     assert all(te[k] >= hits[k] for k in hits)
-    assert r["single_url_placements"] == 3
-    assert r["hit_at_exact_single_url_placements"]["100"] == 3
+    assert r["placements_whose_url_occurs_once_in_export"] == 3
+    assert r["hit_at_exact_url_once_in_export"]["100"] == 3
     assert sum(r["top1_to_true_hops"].values()) == r["hop_rows"] == 5
     assert r["hop_rows_left_out_unverified_folder"] == 0
     assert sum(b["n"] for b in r["by_top1_score_decile"]) == 5
@@ -142,3 +143,30 @@ def test_output_has_no_titles(tmp_path, capsys):
                  "example.org"):
         assert word not in text.lower()
     json.loads(out.read_text())
+
+
+def test_url_counts_span_whole_export(tmp_path):
+    # the orphan (excluded) shares a URL with an eligible placement
+    body = [tree("t:r", "root"), tree("t:a", "alpha"), ref("t:a", "t:r"),
+            page(1, "alpha one", "t:a", "https://example.org/x"),
+            page(2, "alpha two", "t:missing", "https://example.org/x"),
+            page(3, "", "t:a", "https://example.org/y"),
+            page(4, "alpha three", "t:a", "https://example.org/y")]
+    p = tmp_path / "u.rdf"
+    p.write_text(RDF.format(body="\n".join(body)))
+    folders, bookmarks, parent, audit = tc.parse_export(str(p))
+    r = tc.measure(folders, bookmarks, parent, "fake:64", doubtful=audit["_doubtful"],
+                   url_counts=audit["_url_counts"])
+    assert r["placements"] == 2
+    assert r["placements_whose_url_occurs_once_in_export"] == 0
+
+
+def test_empty_folder_title_gets_exact_credit_only(tmp_path):
+    body = [tree("t:r", "root"), tree("t:a", ""), tree("t:b", ""),
+            ref("t:a", "t:r"), ref("t:b", "t:r"),
+            page(1, "something", "t:a")]
+    p = tmp_path / "t.rdf"
+    p.write_text(RDF.format(body="\n".join(body)))
+    folders, bookmarks, parent, audit = tc.parse_export(str(p))
+    r = tc.measure(folders, bookmarks, parent, "fake:64", doubtful=audit["_doubtful"])
+    assert r["hit_at_title_equivalent_sensitivity"] == r["hit_at_exact"]
