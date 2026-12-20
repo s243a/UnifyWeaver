@@ -568,7 +568,8 @@ and hit@120 with the same item bootstrap:
 #### Confirmation on split seed 3: plan, written before the runs
 
 dot's rule (Dec 20): confirm one trained block with the sharper hop
-teacher on rows no earlier choice has looked at, with every setting
+teacher on rows not previously used for validation or test (they may
+have been training items in earlier runs), with every setting
 fixed before any test rank is read. Split seed 3 has not been used by
 any run in this folder. Its test and held-out items are drawn with
 `--disjoint-test-from 1 2`, so none of them was in a held-out or test
@@ -588,7 +589,8 @@ reported from the same checkpoints.
 
 #### Confirmation on split seed 3: results
 
-**Both results are confirmed on rows no earlier choice looked at. One
+**Both results are confirmed on rows not previously used for
+validation or test. One
 trained block over the frozen student, both with the hop teacher at
 τ 0.380: test hit@10 +3.24 (95% +2.33 to +4.09). The sharper teacher
 over τ 1, both frozen: +7.69 (+6.50 to +8.88).** Every seed agrees, and
@@ -622,8 +624,44 @@ hit@1 and hit@120 with the same item bootstrap):
 
 - **The pattern from split 2 holds:** the trained block mostly lifts the
   head (hit@1 +14.5), the sharper teacher lifts the whole list.
+- **Shortlist size for 90% recall** (smallest N whose test recall,
+  averaged over seeds, reaches 0.90; item bootstrap in brackets): one
+  block τ 0.380 needs 8 (7–11), frozen τ 0.380 15 (12–19), frozen τ 1
+  35 (30–43). The one-block arm's hit@10 of 0.911 has an item-bootstrap
+  lower bound of 0.8995, so ten slots do not certainly reach 90%. The
+  hit@10 ranges in the table above are across seeds, not intervals.
+- **Default (dot, Dec 20):** one trained e5-base query block with the
+  hop teacher at τ 0.380 and checkpoint selection by held-out hit@10
+  becomes the WordNet student's default; frozen τ 0.380 is the cheaper
+  fallback. This confirms the fixed setting, not that 0.380 is optimal
+  or that it carries over to Pearltrees.
 - **Still one temperature.** τ 0.380 was fitted on split 2 and locked
   here; no temperature sweep was run.
+- **Split check:** [`test_split_disjoint.py`](test_split_disjoint.py)
+  checks the split's sizes, that it partitions every item, that it is
+  deterministic, that no held-out or test item was in a held-out or
+  test set of split 0, 1 or 2, that the committed ranks use it, and that
+  `split_indices` is unchanged.
+
+Commands (run from this folder; the trained arm ran through a launcher
+outside the repo that calls `torch.cuda.empty_cache()` after each
+encoder pass and optimizer step, with the script unchanged):
+
+```
+python3 build_data_encoders.py --wordnet-noun data.noun --encoder e5 \
+    --revision f52bf8ec8c7124536f0efb74aca902b2995e5bcd --device cuda --out e5.npz
+C="--data e5.npz --wordnet-noun data.noun --split-seed 3 --disjoint-test-from 1 2 \
+   --seeds 1 2 3 --epochs 100 --device cuda"
+python3 unfreeze_e5.py $C --trainable-blocks 0 \
+    --out results_split3_e5_frozen_tau1.json --save-ranks ranks_split3_e5_frozen_tau1.npz
+python3 unfreeze_e5.py $C --trainable-blocks 0 --teacher-tau 0.38 \
+    --out results_split3_e5_frozen_tau038.json --save-ranks ranks_split3_e5_frozen_tau038.npz
+python3 unfreeze_e5.py $C --trainable-blocks 1 --teacher-tau 0.38 \
+    --out results_split3_e5_b1_tau038.json --save-ranks ranks_split3_e5_b1_tau038.npz
+python3 compare_ranks.py ranks_split3_e5_b1_tau038.npz ranks_split3_e5_frozen_tau038.npz --select hit10
+python3 compare_ranks.py ranks_split3_e5_frozen_tau038.npz ranks_split3_e5_frozen_tau1.npz --select hit10
+python3 test_split_disjoint.py
+```
 
 ## Recall by list size (reliability)
 
