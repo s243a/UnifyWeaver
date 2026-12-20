@@ -658,3 +658,57 @@ earlier one is done, which would bring the worst case to three.
   The depth-64 walk's pass kernel is 3,345 ops (5,740 single pass).
 - GPU checks 11 to 14 in `examples/ptx_rows/gpu_check.py`, with the
   measurements of 8.6.
+
+### 8.9 Performance
+
+**[John]** (Dec 20) asked for the performance costs of looping to be
+written down, including the wait for the slowest row, and the case where
+the passes run beside a model that loops anyway.
+
+**Measured** (GPU check 14 at b486966, warmed, 20,000 walk rows, GTX 1660
+SUPER; rough, because a training run shared the GPU):
+
+| Mode | Time |
+|---|---|
+| Single pass (unrolled to `K + 1`) | 2.52 ms |
+| 2 passes, no sync | 3.39 ms |
+| Checked, `max_passes = 3` | 4.56 ms |
+| Checked, `max_passes = 4` | 4.92 ms |
+
+Rows still resumable after 2 passes, by the deeper node's depth: 0% at 32
+or less, 48.3% at 33 to 48, 74.0% at 49 to 64; none after 3. So looping
+is the smaller kernel (3,345 ops against 5,740), not the faster one.
+
+**Where the time goes.**
+
+- *Per pass:* one launch, plus the state each row writes and reads back
+  (72 bytes each way per pass for the walk).
+- *Waiting on the slowest row, inside a pass:* the 32 rows of a warp run
+  together, so a warp takes as long as its row with the most levels to
+  run in that pass. Rows that finished early sit idle.
+- *Waiting on the slowest row, across passes:* the no-sync op runs all
+  `P` passes for every row; a row that finished early passes through
+  unchanged, so it costs `P` passes whatever the batch's depths. The
+  checked wrapper reruns only resumable rows, so its later passes cost
+  in proportion to the unfinished rows, plus one sync and a gather and
+  scatter for each. Either way the batch's result is ready only when its
+  deepest row finishes or reaches `max_passes`.
+- *A loop inside the kernel* (weighed in §9) would drop the relaunch and
+  the state round trip, but a warp would then run until its slowest row
+  finishes its last pass, and unfinished rows could no longer be picked
+  out as the checked wrapper does.
+
+**Beside a model that loops anyway [John].** Looped transformers run the
+same layers several times (often up to three), and recirculation
+(Mozer et al., arXiv:2608.17981) adds a recurrence at inference time to
+a frozen model; John's reading is two iterations. If the predicate takes
+one pass per model iteration, carrying its row state alongside the
+model's state, its passes fall in the same time frame as the model's own
+iterations, and the model's work during each iteration can hide part of
+their cost. The wait for the slowest row is then bounded by the model's
+iteration count: two passes fit recirculation and the default here,
+three fit `max_passes = 3`, and a row still unfinished after the model's
+last iteration stays `incomplete`, as it does now. Whether the cost is
+actually hidden depends on the pass running alongside the model's work
+(fused into the same kernel or on another stream) rather than after it
+on the same stream. This is untested here.
