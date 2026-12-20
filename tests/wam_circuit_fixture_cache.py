@@ -25,6 +25,7 @@ CACHE_FILES = {
     "m2bc": "m2bc.jsonl",
     "quant": "quant.jsonl",
     "count": "count.jsonl",
+    "gates": "gates.jsonl",
 }
 
 DUMP_SCRIPTS = {
@@ -33,6 +34,7 @@ DUMP_SCRIPTS = {
     "m2bc": REPO_ROOT / "tests" / "wam_circuit_m2bc_parity_dump.pl",
     "quant": REPO_ROOT / "tests" / "wam_circuit_quantifier_parity_dump.pl",
     "count": REPO_ROOT / "tests" / "wam_circuit_quantifier_parity_dump.pl",
+    "gates": REPO_ROOT / "tests" / "wam_circuit_gates_parity_dump.pl",
 }
 
 # Entry goal of each dump script (default main).

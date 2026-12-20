@@ -57,8 +57,13 @@
     contract_search/5,          % +RtText, +SpecsText, :Source, +Options, -Report
     classify_input/5,           % +RtText, +SpecsText, :Source, +Args, -Verdict
     rt_function/2,              % +RtText, -fn(Name, Params, Requires, Ensures, Body)
+    rt_imports/2,               % +RtText, -Imports (the ghost imports, parsed)
     run_function/4,             % +Fn, +Args, +Env0, -Outcome
-    eval_contract/5             % +Specs, +Fn, +Args, +Which, -Holds
+    eval_contract/5,            % +Specs, +Fn, +Args, +Which, -Holds
+    antt_term/2,                % +Text, -Term  (the AnTT term reader)
+    specs_defs/2,               % +SpecsText, -Defs
+    specs_imports/2,            % +SpecsText, -Imports
+    specs_signatures/2          % +SpecsText, -Sigs (sig(Name, TypeTokens))
 ]).
 
 :- use_module(library(lists)).
@@ -241,10 +246,16 @@ random_i64(V) :-
 
 %% rt_function(+RtText, -fn(Name, Params, Requires, Ensures, Body))
 %  Requires and Ensures are AnTT term text, or none.
-rt_function(Text, Fn) :-
+rt_function(Text, Fn) :- rt_parse(Text, _, Fn).
+
+%% rt_imports(+RtText, -Imports): the ghost imports, as import(Module, Name),
+%  read by the same parse as the function (comments stripped first).
+rt_imports(Text, Imports) :- rt_parse(Text, Imports, _).
+
+rt_parse(Text, Imports, Fn) :-
     ( string(Text) -> string_codes(Text, Cs0) ; atom_codes(Text, Cs0) ),
     strip_line_comments(Cs0, Cs),
-    (   phrase(rt_file(Fn), Cs)
+    (   phrase(rt_file(Imports, Fn), Cs)
     ->  true
     ;   fragment_error(rt_file)
     ).
@@ -254,11 +265,13 @@ strip_line_comments([0'/, 0'/|Cs], Out) :- !,
     ( append(_, [0'\n|Rest], Cs) -> Out = [0'\n|Out1], strip_line_comments(Rest, Out1) ; Out = [] ).
 strip_line_comments([C|Cs], [C|Out]) :- strip_line_comments(Cs, Out).
 
-rt_file(Fn) --> ws, ghosts, attrs, rt_fn(Fn), ws.
+rt_file(Imports, Fn) --> ws, ghosts(Imports), attrs, rt_fn(Fn), ws.
 
 % `ghost { from std.List use foldl };` - only that import is understood.
-ghosts --> "ghost", ws, "{", ws, "from", ws1, "std.List", ws1, "use", ws1, "foldl", ws, "}", ws, ";", ws, !, ghosts.
-ghosts --> [].
+ghosts(['import'('std.List', foldl)|Is]) -->
+    "ghost", ws, "{", ws, "from", ws1, "std.List", ws1, "use", ws1, "foldl", ws, "}", ws, ";", ws, !,
+    ghosts(Is).
+ghosts([]) --> [].
 
 attrs --> "#[", attr_name(_), "]", !, ws, attrs.
 attrs --> [].
@@ -469,7 +482,7 @@ split_on_vsep([], [[]]).
 split_on_vsep([vsep|Ts], [[]|Ds]) :- !, split_on_vsep(Ts, Ds).
 split_on_vsep([T|Ts], [[T|D]|Ds]) :- split_on_vsep(Ts, [D|Ds]).
 
-read_decl([rw(from)|_], Eqs, Eqs) :- !.
+read_decl([rw(from)|Toks], Eqs, Eqs) :- !, import_decl(Toks, _).
 read_decl(Decl, Eqs, Eqs) :- append(_, [rw(:)|_], Decl), \+ memberchk(rw(=), Decl), !.
 read_decl([name(N)|Rest], Eqs, [N-eq(Pats, Body)|Eqs]) :-
     append(PatToks, [rw(=)|BodyToks], Rest), !,
@@ -478,6 +491,48 @@ read_decl([name(N)|Rest], Eqs, [N-eq(Pats, Body)|Eqs]) :-
     ;   fragment_error(specs_equation(N))
     ).
 read_decl(_, _, _) :- fragment_error(specs_declaration).
+
+%% specs_imports(+Text, -Imports): every `from M use N, ...` line as
+%  import(M, N). A line of another form, or a name imported from two
+%  modules, is refused.
+specs_imports(Text, Imports) :-
+    (   catch(antt_tokens(file, Text, Toks0), _, fail), is_list(Toks0)
+    ->  true
+    ;   fragment_error(specs_lex)
+    ),
+    maplist(tok_kind, Toks0, Toks),
+    split_decls(Toks, Decls),
+    findall(Is, ( member([rw(from)|D], Decls), import_decl(D, Is) ), Iss),
+    append(Iss, Imports),
+    (   member('import'(M1, N), Imports), member('import'(M2, N), Imports), M1 \== M2
+    ->  fragment_error(ambiguous_import(N))
+    ;   true
+    ).
+
+%% specs_signatures(+Text, -Sigs): each `[pub] Name : Type` declaration as
+%  sig(Name, TypeTokens), the type as the lexer's token kinds.
+specs_signatures(Text, Sigs) :-
+    (   catch(antt_tokens(file, Text, Toks0), _, fail), is_list(Toks0)
+    ->  true
+    ;   fragment_error(specs_lex)
+    ),
+    maplist(tok_kind, Toks0, Toks),
+    split_decls(Toks, Decls),
+    findall(sig(N, Ty),
+            ( member(D0, Decls),
+              ( D0 = [rw(pub)|D] -> true ; D = D0 ),
+              D = [name(N), rw(:)|Ty], \+ memberchk(rw(=), Ty) ),
+            Sigs).
+
+import_decl(Toks, Imports) :-
+    (   Toks = [Mod, rw(use)|NameToks],
+        ( Mod = qname(M) ; Mod = name(M) ),
+        phrase(import_names(Ns), NameToks)
+    ->  findall('import'(M, N), member(N, Ns), Imports)
+    ;   fragment_error(specs_import)
+    ).
+
+import_names([N|Ns]) --> [name(N)], ( [p(',')] -> import_names(Ns) ; { Ns = [] } ).
 
 pats([P|Ps]) --> pat(P), !, pats(Ps).
 pats([]) --> [].

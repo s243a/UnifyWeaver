@@ -1092,6 +1092,20 @@ all Stage 1 bundles. Details and references:
   same per-member wires with balanced add trees and compare the sums with
   boolean ops; Prolog tests in the same file, backend parity in
   `tests/test_wam_circuit_counting_parity.py`.
+- **Gates (A7 staged defaults, three-valued gating).**
+  `src/unifyweaver/targets/wam_circuit_gates.pl` lowers the two-channel
+  Kleene and/or/not as `boolean` ops on bits, the staged hard-then-soft
+  gate of A7 (P = H_for ∨ H_against; S_for and S_against are
+  `reglu((1 − P), soft)`; readout by `or`), its show bit, the keep mask
+  that prunes only on *against only*, and hard/soft conflict flags. Over a
+  table of N candidates it writes each keep bit, gates each score with
+  `reglu(Out, Keep, Score)` and sums kept, shown and conflict counts with
+  balanced add trees; rank on the keep bit first, since a pruned score is 0.
+  Soft verdicts arrive as precomputed bits (calibration runs outside the
+  circuit). Tests, exact evaluator on CPU, including agreement with the
+  two-member A7 quantifier trees: `tests/test_wam_circuit_gates.pl`; NumPy,
+  JAX eager and whole-circuit JIT parity: `tests/test_wam_circuit_gates_parity.py`.
+  The verdict semantics are PyroLogi's; no PyroLogi code is used here.
 - **Number representation.** Proposed, not implemented: digit-phase codes
   with a compiler-selected number of components per digit (A14,
   [WAM_CIRCUIT_NUMBERS_PROPOSAL.md](WAM_CIRCUIT_NUMBERS_PROPOSAL.md)).

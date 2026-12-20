@@ -128,6 +128,37 @@ Syntax (maraca-pl), sampled behaviour (this search) and proof (a Rattle build) a
 separate claims. On the sampled inputs, the requires refused none that the code
 handles; that is not a proof that it is no stronger than needed.
 
+Rewrite check (slice R1 of [RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md),
+`tests/rattle_check/rewrite_check.pl`): T1 turns the loop into
+`foldl (λ acc item. acc +i64? item) seed items` in Either Panic, every `+` still
+checked; T3, when the requires is the resolved prefix-fits definition for that fold,
+turns it into the fold over ℤ; the result must equal the `ensures` after renaming
+bound variables. A match is reported as "rewrite matched under checker rules; not
+Rattle-proved", a fourth claim beside syntax, sampling and proof.
+
+- An extractor states facts about the parsed function, and `known_false` facts where
+  the complete parse shows the opposite. Each side condition is read in three values,
+  after PyroLogi's `maybe/2` (no PyroLogi code is used): a missing fact is unknown, and
+  a fact stated both ways is a checker error. Unknown and "doesn't apply" both fall
+  back to the counter-example search; neither says the contract is wrong.
+- T3 matches the definition, not its name: `N t [] = Fits 64 t` and
+  `N t (x ∷ r) = Fits 64 t × N (t +ℤ x) r`, with `Fits` imported from
+  `Rattle.core.specs.Numbers.Int`, `ℤ` and `◌+ℤ◌` from `RattleIntegers.Integer`,
+  `List`, `[]` and `◌∷◌` from `std.List` (the generated specs' import set, not a
+  general name resolver), the signature `ℤ → List ℤ → Type 0`, the seed and list of
+  the loop, and the step's operation with the accumulator on the left.
+- T1 and T3 are sampled on the same inputs as the search: the checked fold must
+  return or panic as the code does, and the ℤ fold must equal it where the requires
+  holds. Folding from the right, or T3 without its requires, is caught.
+- Mutants: another variable written in the loop (T1 doesn't apply), a requires that
+  checks only the final sum or a subtracting body (T3 doesn't apply), a requires on
+  another seed or none, `Fits` not imported (unknown), a fact the extractor misses
+  (unknown), a contradictory fact (checker error), and an ensures without the seed or
+  with swapped operands (not matched: R1 has no commutation rule), a `let` before
+  the loop that shadows a parameter or a loop variable named like one (T1 doesn't
+  apply: R1 takes exactly one `let mut` and distinct names), and a commented-out or
+  foreign import (imports are read from the parses, never from raw text).
+
 Open questions for the real compiler:
 - Does the `PrefixSumsFit` requires discharge the overflow goal of `acc += item` (the
   library's `+` on `i64` has `panics_only_if { ¬ specs.int.Fits 64 ... }`), and is
