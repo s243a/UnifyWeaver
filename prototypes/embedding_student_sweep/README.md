@@ -284,6 +284,43 @@ python3 compare_ranks.py ranks_encoder_fresh_e5.npz ranks_encoder_fresh_nomic.np
 The runs above used nomic through its remote code; the native command
 is the recommended one, and its vectors matched to six decimals.
 
+### Frozen Qwen2.5-Coder-0.5B
+
+**Frozen Qwen2.5-Coder-0.5B is far behind every trained sentence
+embedder here: test hit@10 0.335 against e5-base's 0.792 (−45.6
+points, 95% interval −47.8 to −43.6), and 36 points behind MiniLM.**
+It sits with the raw masked-language models of the first sweep, which
+fits: it is a code LM with no sentence-embedding training, used frozen.
+
+Same rule as the follow-up above (split seed 2, 64 heads, k = 12,
+seeds 1–3, 300 epochs, hit@10 chosen on held-out hit@10, KL at its own
+epoch). Vectors: last hidden state after Qwen's final norm, masked
+mean pooling (#4486's synthetic pooler comparison had mean level with
+position-weighted and ahead of the last token), L2 normalized, no
+prefix or template, 896 dimensions. Fixture check:
+[`qwen_fixture_check.txt`](qwen_fixture_check.txt): task arrays match
+MiniLM's, nothing cut at 256 tokens. The build asked for revision
+8123ea2e9354afb7ffcc6c8641d1b2f5ecf18301; the recorded revision reads
+`unresolved` because the local cache snapshot is incomplete.
+
+| Encoder (dim) | Test hit@1 | Test hit@10 | Test hit@50 | Epochs chosen (hit@10) | Held-out KL | Test KL | Hops of pick |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| e5-base-v2 (768) | 0.428 | 0.792 | 0.913 | 77, 62, 58 | 1.133 | 1.140 | 2.25 |
+| MiniLM-L6-v2 (384) | 0.338 | 0.696 | 0.851 | 18, 30, 18 | 1.503 | 1.495 | 2.89 |
+| Qwen2.5-Coder-0.5B (896) | 0.109 | 0.335 (0.328–0.340) | 0.582 | 189, 257, 282 | 1.607 | 1.617 | 4.03 |
+
+Paired with `compare_ranks.py` (same 2,129 test items, seeds averaged,
+item bootstrap): Qwen − e5 −45.6 hit@10 and −33.6 hit@50; Qwen − nomic
+−43.3; Qwen − e5-small −41.4; Qwen − MiniLM −36.0. Every seed agrees.
+
+- **Qwen learns slowly.** Its best held-out hit@10 came at epochs 189 to
+  282 and its best KL at 291 to 298, so a longer budget might gain a
+  little, but not 45 points.
+- **This is frozen Qwen only.** It says nothing about Qwen with LoRA
+  (#4486's phase 5) or with an instruction template or last-token
+  pooling tuned on real titles. As a frozen input for this student,
+  e5-base stays the default.
+
 ## Recall by list size (reliability)
 
 The question here is how long a shortlist must be for the true folder
