@@ -513,8 +513,9 @@ Paired, `compare_ranks.py --select hit10`:
 
 #### One trained block with the sharper teachers
 
-**The two gains add up. One trained query block with the matched hop
-teacher (τ 0.380) reaches test hit@10 0.898, +5.73 over one block with
+**On split 2, both changes improve hit@10, and together they do best:
+one trained query block with the matched hop teacher (τ 0.380) reaches
+test hit@10 0.898, +5.73 over one block with
 the hop teacher at τ 1 and +3.57 over the frozen student with the same
 teacher. It also beats two trained blocks at τ 1 on every list size
 measured: hit@1 +4.45, hit@10 +4.54, hit@120 +2.44.** Absorption with
@@ -555,10 +556,11 @@ and hit@120 with the same item bootstrap:
 - **The trained block buys mostly the head:** with the matched hop
   teacher, one block adds 13 points at hit@1 and nothing at hit@120. The
   sharper teacher buys the long list.
-- **Absorption converges a little sooner** (within 0.5 points of its
-  best at epochs 22–25 against 24–30), but gives up 3 points of hit@1.
-  Per-epoch cost is the same (about 23 s on this card), and each
-  100-epoch seed took 39–42 minutes with either teacher.
+- **Absorption came within 0.5 points of its own best held-out hit@10
+  at epochs 22–25, against 24–30 for matched hop.** That is not a shown
+  time-to-quality win: per-epoch cost is the same (about 23 s on this
+  card), each full 100-epoch seed took 39–42 minutes with either
+  teacher, and absorption gives up 3 points of hit@1.
 - **This is one split and one temperature.** The matched temperature
   was fitted to one target mass; other temperatures were not swept. A
   new default should be confirmed on a fresh split (dot).
