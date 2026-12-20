@@ -408,18 +408,22 @@ inputs in {0, ½, 1}. It is the same dial as σ in A3, applied to quantifiers.
 
 Implemented in JAX (`wam_circuit_py/relaxed_logic.py`), for both encodings:
 
-- ∀ and ∃ are softmin and log-sum-exp over the members, ∧ and ∨ the
-  two-argument versions, and ¬ stays exact. Over N members of a body with
-  c binary connectives on its deepest path, the result is within
-  τ (log N + c log 2) of the exact value.
+- ∃ is log-mean-exp over the members (log-sum-exp less τ log N) and ∀ its
+  dual, ∧ and ∨ the two-argument versions, and ¬ stays exact. These stay
+  inside the input range and are monotone in each input. Over N members
+  of a body with c binary connectives on its deepest path, the result is
+  within τ (log N + c log 2) of the exact value.
 - Counting quantifiers keep the exact counts and soften only the
   threshold: L and U come from the same split as the circuit (in K3,
   relu(2x − 1) and relu(1 − 2x)), and L ≥ K becomes
   σ((L − K + ½) / τ_c), so a count one step from K sits ½ / τ_c out on
-  the sigmoid.
+  the sigmoid (τ_c is in member units).
 - The staged gate (below) keeps P Boolean, so the defaults get exactly
-  zero gradient where hard evidence is present. Default weights w are
-  learnable, and the hard-ish veto σ((h − θ) / τ) is an option.
+  zero gradient where hard evidence is present. When the hard scores are
+  themselves relaxed, the hard path passes its own Boolean bit, since no
+  threshold on a relaxed score separates a relaxed zero from weak genuine
+  evidence; hard scores count only where that bit is set. Default weights
+  w are learnable, and the hard-ish veto σ((h − θ) / τ) is an option.
 - Masks let one batch hold domains of different sizes.
 
 On CPU, every input of the exact circuits' parity dumps (214 ∀/∃

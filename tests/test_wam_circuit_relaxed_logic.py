@@ -3,8 +3,8 @@
 # Copyright (c) 2026 John William Creighton (@s243a)
 """The relaxed (trainable) A7 logic reaches the exact answers as τ → 0.
 
-``wam_circuit_py.relaxed_logic`` softens the A7 quantifiers (softmin and
-log-sum-exp), the counting thresholds (sigmoids on exact counts) and the
+``wam_circuit_py.relaxed_logic`` softens the A7 quantifiers (log-mean-exp
+and its dual), the counting thresholds (sigmoids on exact counts) and the
 staged gate (Boolean presence bit, weighted defaults, optional sigmoid
 veto). This suite runs it on the inputs of the exact circuits' parity
 dumps (``quant``, ``count`` and ``gates``, the same JSONL the NumPy / JAX
@@ -25,7 +25,8 @@ tail of the exact bit.
 
 Separate tests check gradients (softmin weights, zero gradient to the
 defaults where hard evidence is present), the sigmoid veto, masks for
-padded batches, and jit / vmap. All CPU. Skips when jax is missing, and
+padded batches (including non-finite padding), bounded values, an
+explicit hard-presence bit, and jit / vmap. All CPU. Skips when jax is missing, and
 the dump-based tests skip when neither swipl nor a fixture cache is there.
 
 Usage (from repo root):
@@ -242,6 +243,7 @@ class TestRelaxedGatesDump(unittest.TestCase):
                     for k in ("kept", "shown", "hard_conflicts", "soft_conflicts"):
                         self.assertLessEqual(abs(float(out[k]) - ref[k]), max(n, 1) * one,
                                              msg=f"{label} {k}")
+                        self.assertGreaterEqual(float(out[k]), 0.0, msg=f"{label} {k}")
                     self.assertEqual([int(float(x) > 0.5) for x in out["keep"]],
                                      ref["keep"], msg=label)
 
@@ -370,6 +372,92 @@ class TestRelaxedMasksAndJit(unittest.TestCase):
         self.assertEqual(rl.parse_term("feathers"), "feathers")
         with self.assertRaises(ValueError):
             rl.parse_term("and(p,")
+
+
+@unittest.skipUnless(HAVE_JAX, "jax not installed")
+class TestRelaxedComposition(unittest.TestCase):
+    """dot's review of 1fb808a: bounded values, hard presence, padding."""
+
+    def test_values_stay_in_range(self):
+        self.assertEqual(float(rl.soft_and2(0.0, 0.0, 0.1)), 0.0)
+        self.assertEqual(float(rl.soft_or2(1.0, 1.0, 0.1)), 1.0)
+        x = jax.random.uniform(jax.random.PRNGKey(7), (50, 9))
+        lo, hi = jnp.min(x, axis=-1), jnp.max(x, axis=-1)
+        for tau in (1.0, 0.1, 1e-3):
+            for f in (rl.k3_forall, rl.k3_exists):
+                v = f(x, tau)
+                self.assertTrue(bool(jnp.all((v >= lo - 1e-6) & (v <= hi + 1e-6))))
+        # All true: forall reads exactly 1, never above.
+        self.assertEqual(float(rl.k3_forall(jnp.ones(128), 0.05)), 1.0)
+        # Raising one input never lowers the result.
+        y = x.at[:, 0].add(0.1)
+        self.assertTrue(bool(jnp.all(rl.k3_exists(y, 0.1) >= rl.k3_exists(x, 0.1) - 1e-6)))
+
+    def test_unknown_exists_lets_default_apply(self):
+        # Two unknown members under Belnap exists: the relaxed hard wires
+        # are exactly 0, so P = 0 and the default applies.
+        z = jnp.zeros(2)
+        hf, ha = rl.belnap_quant("exists", "p", {"p": (z, z)}, 1e-2)
+        self.assertEqual((float(hf), float(ha)), (0.0, 0.0))
+        g = rl.soft_gate(hf, ha, 1.0, 0.0, 1e-3)
+        self.assertEqual(float(g["p"]), 0.0)
+        self.assertEqual(rl.decode_gate(g, hf, ha), "show/soft")
+
+    def test_explicit_presence(self):
+        # Relaxed hard scores with no hard evidence: the hard path's bit
+        # says absent, so the small scores reach neither readout nor flags.
+        g = rl.soft_gate(1e-3, 2e-3, 0.0, 1.0, 1e-3, presence=False)
+        self.assertEqual(float(g["p"]), 0.0)
+        self.assertEqual(float(g["for"]), 0.0)
+        self.assertEqual(float(g["against"]), 1.0)
+        self.assertEqual(float(g["hard_conflict"]), 0.0)
+        self.assertEqual(rl.decode_gate(g, 0.0, 0.0), "prune/soft")
+        # Genuine weak hard evidence (0.2) with the bit set: default vetoed,
+        # zero gradient to the default and its weight.
+        def show(sf, wf):
+            return rl.soft_gate(0.0, 0.2, sf, 0.0, 0.05, w_for=wf, presence=True)["show"]
+
+        gs, gw = jax.grad(show, argnums=(0, 1))(0.7, 0.9)
+        self.assertEqual((float(gs), float(gw)), (0.0, 0.0))
+        g = rl.soft_gate(0.0, 0.2, 1.0, 0.0, 1e-3, presence=True)
+        self.assertEqual(float(g["s_for"]), 0.0)
+        self.assertAlmostEqual(float(g["against"]), 0.2, places=6)
+
+    def test_mask_broadcast_counts_same_members(self):
+        x = jnp.asarray([[1.0, 1.0]])
+        for quant in ("at_least(2)", "at_most(1)", "exactly(2)", "most", "forall"):
+            a = rl.k3_quant(quant, "p", {"p": x}, 1e-3, mask=jnp.asarray([True]))
+            b = rl.k3_quant(quant, "p", {"p": x}, 1e-3)
+            self.assertAlmostEqual(float(a[0]), float(b[0]), places=6, msg=quant)
+
+    def test_nonfinite_padding(self):
+        x = jnp.asarray([[1.0, 0.5, jnp.nan, jnp.inf], [0.0, -jnp.inf, jnp.nan, jnp.nan]])
+        mask = jnp.asarray([[True, True, False, False], [True, False, False, False]])
+        for quant in ("forall", "exists", "at_least(1)", "exactly(1)", "most"):
+            for body in ("p", ("and", "p", ("not", "p"))):
+                def f(v):
+                    return jnp.sum(rl.k3_quant(quant, body, {"p": v}, 0.05, mask=mask))
+
+                def g(v):
+                    fa = rl.belnap_quant(quant, body, {"p": (v, 1 - v)}, 0.05, mask=mask)
+                    return jnp.sum(fa[0] + fa[1])
+
+                for fn in (f, g):
+                    self.assertTrue(bool(jnp.isfinite(fn(x))), msg=(quant, body))
+                    self.assertTrue(bool(jnp.all(jnp.isfinite(jax.grad(fn)(x)))),
+                                    msg=(quant, body))
+        out = rl.soft_keep_mask(x, x, x, x, x, 0.05, mask=mask)
+        for k in ("kept", "shown", "hard_conflicts", "soft_conflicts"):
+            self.assertTrue(bool(jnp.all(jnp.isfinite(out[k]))), msg=k)
+        self.assertTrue(bool(jnp.all(jnp.isfinite(out["gated"]))))
+
+    def test_exactly_combines_at_truth_temperature(self):
+        L = U = jnp.asarray(2.0)
+        t, f = rl.soft_count_sides("exactly(2)", L, U, jnp.asarray(3.0), 1.0, 1e-3)
+        t1, f1 = rl.soft_count_sides("at_least(2)", L, U, jnp.asarray(3.0), 1.0)
+        t2, f2 = rl.soft_count_sides("at_most(2)", L, U, jnp.asarray(3.0), 1.0)
+        self.assertAlmostEqual(float(t), float(rl.soft_and2(t1, t2, 1e-3)), places=6)
+        self.assertAlmostEqual(float(f), float(rl.soft_or2(f1, f2, 1e-3)), places=6)
 
 
 if __name__ == "__main__":
