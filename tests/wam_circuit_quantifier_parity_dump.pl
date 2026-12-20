@@ -23,9 +23,19 @@
 % 0 to 2 members, the stated-answer fixtures, and seeded random inputs on
 % larger domains (8 to 128 members) so the trees are several layers deep.
 %
+% main_counting/0 dumps the counting quantifiers (at_least(K),
+% at_most(K), exactly(K), most) the same way, as a separate JSONL: every
+% K3 input for one atom on 0 to 4 members and for implies(p, q) on 0 to 2
+% (both encodings), every Belnap input with conflicts for one atom on 0 to
+% 3 and for and(p, q) on 0 to 2, the stated-answer fixtures, and inputs on
+% 8 to 128 members built to sit on each side of the threshold, plus
+% seeded random inputs skewed towards true or false.
+%
 % Usage (from repo root):
 %   swipl -q -g main -t halt tests/wam_circuit_quantifier_parity_dump.pl \
 %     > /tmp/quant.jsonl
+%   swipl -q -g main_counting -t halt \
+%     tests/wam_circuit_quantifier_parity_dump.pl > /tmp/count.jsonl
 
 :- use_module('../src/unifyweaver/targets/wam_circuit_quantifiers').
 :- use_module('../src/unifyweaver/targets/wam_circuit_ir').
@@ -37,6 +47,11 @@
 main :-
     set_random(seed(4517)),
     dump_all(user_output),
+    halt.
+
+main_counting :-
+    set_random(seed(4531)),
+    dump_counting(user_output),
     halt.
 
 k3_values([false, unknown, true]).
@@ -238,7 +253,7 @@ write_circuit(Out, Name, Group, Enc, Q, Body, N, Decls, Compiled, Outputs, Cases
     atom_string(Name, NameS),
     atom_string(Group, GroupS),
     atom_string(Enc, EncS),
-    atom_string(Q, QS),
+    term_string(Q, QS),
     cir_reduce_depth(N, Depth),
     length(Compiled, NOps),
     Line = _{ name: NameS, group: GroupS, encoding: EncS, quant: QS,
@@ -246,3 +261,134 @@ write_circuit(Out, Name, Group, Enc, Q, Body, N, Decls, Compiled, Outputs, Cases
               outputs: Outputs, decls: DeclsJ, ops: OpsJ,
               assignments: Cases },
     cir_write_json_line(Out, Line).
+
+% ---------------------------------------------------------------------
+% Counting quantifiers
+% ---------------------------------------------------------------------
+
+% Every counting quantifier worth trying on N members (K = N + 1 is out
+% of reach), and most.
+count_quant(N, Q) :-
+    N1 is N + 1,
+    (   member(F, [at_least, at_most, exactly]),
+        between(0, N1, K),
+        Q =.. [F, K]
+    ;   Q = most
+    ).
+
+% A few per deep domain: the forall and exists ends, the middle, and most.
+deep_count_quant(N, Q) :-
+    H is N // 2,
+    T is N // 3,
+    member(Q, [at_least(1), at_least(N), at_least(H), at_most(T),
+               exactly(H), most]).
+
+count_deep_bodies([p, implies(p, q)]).
+count_deep_samples(6).
+
+dump_counting(Out) :-
+    k3_values(KV),
+    belnap_values(BV),
+    forall(( member(Enc, [k3, belnap]),
+             member(Body-MaxN, [p-4, implies(p, q)-2]),
+             between(0, MaxN, N),
+             count_quant(N, Q) ),
+           ( all_rows(N, Body, KV, RowsList),
+             emit(Out, exhaustive, Enc, Q, Body, N, RowsList) )),
+    forall(( member(Body-MaxN, [p-3, and(p, q)-2]),
+             between(0, MaxN, N),
+             count_quant(N, Q) ),
+           ( all_rows(N, Body, BV, RowsList),
+             emit(Out, conflicts, belnap, Q, Body, N, RowsList) )),
+    forall(count_fixture(Id, Enc, Q, Body, Rows, Want),
+           ( length(Rows, N),
+             emit_fixture(Out, Id, Enc, Q, Body, N, Rows, Want) )),
+    count_deep_bodies(DB),
+    deep_sizes(DS),
+    count_deep_samples(K),
+    forall(( member(Body, DB),
+             member(N, DS),
+             member(Enc-Vals, [k3-KV, belnap-BV]),
+             deep_count_quant(N, Q) ),
+           ( boundary_rows(Q, N, Body, Edge),
+             skewed_rows(K, N, Body, Vals, Rand),
+             append(Edge, Rand, RowsList),
+             emit(Out, deep, Enc, Q, Body, N, RowsList) )).
+
+% Inputs on each side of the threshold K: K - 1, K and K + 1 members true
+% and the rest false (where those counts fit), and K - 1 true with one
+% open member. The body is made true or false member by member through
+% its atoms.
+boundary_rows(Q, N, Body, RowsList) :-
+    (   Q == most -> K is N // 2 + 1 ; arg(1, Q, K) ),
+    quant_body_atoms(Body, Atoms),
+    K0 is K - 1, K1 is K + 1,
+    findall(Rows,
+            (   member(C, [K0, K, K1]), C >= 0, C =< N,
+                counted_rows(Atoms, N, C, 0, Rows)
+            ;   K0 >= 0, K0 + 1 =< N,
+                counted_rows(Atoms, N, K0, 1, Rows)
+            ),
+            RowsList).
+
+% C members true, U unknown, the rest false.
+counted_rows(Atoms, N, C, U, Rows) :-
+    F is N - C - U,
+    length(Ts, C), maplist(const_body_row(Atoms, true), Ts),
+    length(Us, U), maplist(const_row(Atoms, unknown), Us),
+    length(Fs, F), maplist(const_body_row(Atoms, false), Fs),
+    append([Ts, Us, Fs], Rows).
+
+% A row that makes the deep bodies (p, implies(p, q)) take value V.
+const_body_row(Atoms, true, Row) :- const_row(Atoms, true, Row).
+const_body_row([p], false, [p-false]).
+const_body_row([p, q], false, [p-true, q-false]).
+
+% K random inputs, each skewed towards true or false, so most member
+% counts land on both sides of the thresholds.
+skewed_rows(K, N, Body, Vals, RowsList) :-
+    quant_body_atoms(Body, Atoms),
+    length(RowsList, K),
+    maplist(skewed_assignment(N, Atoms, Vals), RowsList).
+
+skewed_assignment(N, Atoms, Vals, Rows) :-
+    random_member(PTrue, [0.95, 0.75, 0.5, 0.25, 0.05]),
+    length(Rows, N),
+    maplist(skewed_row(Atoms, Vals, PTrue), Rows).
+
+skewed_row(Atoms, Vals, PTrue, Row) :-
+    maplist([A, A-V]>>skewed_value(Vals, PTrue, V), Atoms, Row).
+
+% One value in ten is drawn uniformly (so unknown and both appear); the
+% rest are true with probability PTrue, else false.
+skewed_value(Vals, PTrue, V) :-
+    random(R0),
+    (   R0 < 0.1
+    ->  random_member(V, Vals)
+    ;   random(R),
+        ( R < PTrue -> V = true ; V = false )
+    ).
+
+% count_fixture(Id, Encoding, Quant, Body, Rows, StatedAnswer): the
+% counting fixtures of tests/test_wam_circuit_quantifiers.pl.
+count_fixture(at_least_two, k3, at_least(2), flies,
+              [[flies-true], [flies-unknown], [flies-true]], true).
+count_fixture(at_least_two_open, k3, at_least(2), flies,
+              [[flies-true], [flies-unknown], [flies-false]], unknown).
+count_fixture(at_most_one_broken, k3, at_most(1), flies,
+              [[flies-true], [flies-true], [flies-unknown]], false).
+count_fixture(most_open, k3, most, flies,
+              [[flies-true], [flies-true], [flies-unknown], [flies-false]], unknown).
+count_fixture(most_settled, k3, most, flies,
+              [[flies-true], [flies-true], [flies-true], [flies-unknown]], true).
+count_fixture(most_half, k3, most, flies,
+              [[flies-true], [flies-true], [flies-false], [flies-false]], false).
+count_fixture(exactly_zero_empty, k3, exactly(0), p, [], true).
+count_fixture(most_empty, k3, most, p, [], false).
+count_fixture(at_least_one_empty_belnap, belnap, at_least(1), p, [], false).
+count_fixture(counting_conflict, belnap, exactly(1), p,
+              [[p-both], [p-false]], both).
+% dot, on #4530: K past the exact grid, decided at compile time.
+count_fixture(at_least_huge_k3, k3, at_least(16777217), p, [[p-true]], false).
+count_fixture(at_least_huge_belnap, belnap, at_least(16777217), p, [[p-both]], false).
+count_fixture(at_most_huge_belnap, belnap, at_most(16777217), p, [[p-both]], true).
