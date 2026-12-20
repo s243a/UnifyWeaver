@@ -651,7 +651,9 @@ earlier one is done, which would bring the worst case to three.
   and 6 passes at `K = 64`; finished rows keep their result; a short
   budget stops a too-deep row before it reaches `K`; the bound on the pass
   boundary; dot's fixture (4 passes); each rule of 8.2 broken once, still
-  matching SWI unrolled (dot's swapped outputs among them); the checked
+  matching SWI unrolled (dot's swapped outputs and bound destination
+  among them); a rule call with one variable as two outputs is refused,
+  looped or not **[dot]**; the checked
   wrapper reruns only resumable rows, never an inexact one between them.
   The depth-64 walk's pass kernel is 3,345 ops (5,740 single pass).
 - GPU checks 11 to 14 in `examples/ptx_rows/gpu_check.py`, with the

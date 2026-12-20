@@ -782,6 +782,10 @@ sw(X, A, B) :- ( root(X) -> A = 1, B = 2 ; parent(X, P), sw(P, Y, Z), A = Z, B =
 two_sums(X, A, B) :- ts(X, A, B).
 ts(X, A, B) :- ( root(X) -> A = 1, B = 2 ; parent(X, P), ts(P, Y, Z), A is Y + 1, B = Z ).
 
+:- mode(aliased(+, -)).
+:- ptx_id_inputs(aliased/2, [1]).
+aliased(X, A) :- ts(X, A, A).
+
 :- mode(pre_bound(+, -)).
 :- ptx_id_inputs(pre_bound/2, [1]).
 :- ptx_bound(pb/2, max_depth(4)).
@@ -937,6 +941,14 @@ class LoopTest(unittest.TestCase):
             want = R.oracle([], pred, facts, rows, program_text=LOOP_PROGRAMS)
             self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)],
                              [True] * len(rows), pred)
+        # [dot] on 08ad5fa: one variable as two outputs is refused, looped
+        # or not (SWI fails at the root, where ts/3 gives 1 and 2).
+        for opts in ({"levels_per_pass": 1}, None):
+            with self.assertRaises(R.Refused) as cm:
+                R.lower([], "aliased/2", facts, program_text=LOOP_PROGRAMS, options=opts)
+            self.assertIn("repeated_output", str(cm.exception))
+        self.assertEqual(R.oracle([], "aliased/2", facts, [[1]],
+                                  program_text=LOOP_PROGRAMS)[0]["status"], "fail")
         # [dot]'s bound destination, with L = 1: unrolled, so one step above
         # the root succeeds with 2, as in SWI.
         export = R.lower([], "pre_bound/2", facts, program_text=LOOP_PROGRAMS,

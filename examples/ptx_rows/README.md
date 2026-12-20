@@ -179,7 +179,9 @@ row is `ROW_OK` with `bad > 0` and outputs 0, as in #4498.
 Not yet (refused with the reason): aggregates (S5), recursion without a
 declared bound or with more than one recursive call per clause (the
 classifier's refusals), keys that are neither declared ID inputs nor ID
-columns, keys of more than two arguments, 2-D tables with `N·N > 2^24`.
+columns, keys of more than two arguments, 2-D tables with `N·N > 2^24`,
+a rule call with the same variable as two of its outputs
+(`aliased(X, A) :- ts(X, A, A)`, [dot]).
 
 ## Running it
 

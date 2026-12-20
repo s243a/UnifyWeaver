@@ -561,6 +561,7 @@ named_data(PI, _, _) :-
 % body, and binds the call's outputs.
 
 call_clauses(Goal, Cls, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    distinct_outputs(Goal, Env0),
     Goal =.. [_|Args],
     chain(Cls, Args, R, Ctx, Stack, Env0, Results, [], Bs0, St0, St1, LastF),
     findall(O, member(res(O, _), Results), Oks),
@@ -572,6 +573,18 @@ call_clauses(Goal, Cls, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
         foldl(bind_out_chain(Results), Outs, Env0-St2, Env-St)
     ),
     Fs = LastF, Bs = Bs0.
+
+% A rule call with the same unbound variable as two outputs needs the two
+% answers to unify, which the output binding does not do: refused
+% ([dot] on 08ad5fa: aliased(X, A) :- ts(X, A, A)).
+distinct_outputs(Goal, Env0) :-
+    Goal =.. [_|Args],
+    include(unbound_var(Env0), Args, Outs0),
+    unique_vars(Outs0, Outs),
+    length(Outs0, N0), length(Outs, N),
+    (   N0 =:= N -> true
+    ;   functor(Goal, F, A), refuse(repeated_output(F/A))
+    ).
 
 out_vars(Args, Env0, Outs) :-
     include(unbound_var(Env0), Args, Outs0),
@@ -780,6 +793,7 @@ in_recursion(Ctx, Stack) :-
     member(P-_, Stack), P = _/_, bounded(Ctx, P), !.
 
 site(G, PI, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    distinct_outputs(G, Env0),
     rec_bound(PI, Ctx, K),
     levels_per_pass(Ctx.loop, K, L),
     G =.. [_|Args],
