@@ -1,16 +1,19 @@
 # WAM Circuit IR Implementation Status & Checklist
 
-Status baseline: `main` at [`3578fcb`](https://github.com/s243a/UnifyWeaver/commit/3578fcb199936e86b6444c2d45b7c47ed003fb62) (checked 2026-12-14). Includes the merged exact-ancestry work in #4445, #4446, and #4449, the resident tree-distance example stack (#4466, #4468, #4469, #4470), and the GPU crossover benchmark (#4475). No PR since #4462 changed the Circuit IR instruction set or its backends.
+Status baseline: `main` at [`3de6e70`](https://github.com/s243a/UnifyWeaver/commit/3de6e70) (checked 2026-12-19). Since the 2026-12-14 refresh (#4490), `main` gained two backends (PyTorch #4491, opt-in PTX #4493), the PTX predicates track (#4495, #4498, #4499, #4503, #4504, #4505, #4512, #4515), three-valued quantifiers (#4516, #4519) with two A7 design notes (#4520, #4521), the soft-ancestry benchmark (#4458) and the tree-distance potential prototypes (#4471, with #4472 and #4473 landed through #4496). No PR since #4462 changed the WAM instruction set that the step circuits lower.
 
 This document is the single source of truth for what has been implemented, tested, and verified for the `wam_circuit` target and its companion research tracks. Update the checkboxes and matrices here in any PR that changes Circuit IR capabilities.
 
 For the Prolog model specification, generated training demos, and how they connect to these kernels, see [Declarative Model Status](DECLARATIVE_MODEL_STATUS.md).
 
-Design and theory live in the four proposal documents:
-- Core IR, WAM lowering, chunking, and backends: [docs/proposals/WAM_CIRCUIT_IR_PROPOSAL.md](proposals/WAM_CIRCUIT_IR_PROPOSAL.md)
+Design and theory live in these proposal documents:
+- Core IR, WAM lowering, chunking, backends, and three-valued logic (A7): [docs/proposals/WAM_CIRCUIT_IR_PROPOSAL.md](proposals/WAM_CIRCUIT_IR_PROPOSAL.md)
 - Quantization-resistant phase number layouts: [docs/proposals/WAM_CIRCUIT_NUMBERS_PROPOSAL.md](proposals/WAM_CIRCUIT_NUMBERS_PROPOSAL.md)
 - Hybrid text/JSON encoder (ModernBERT / Qwen): [docs/proposals/WAM_CIRCUIT_ENCODER_PROPOSAL.md](proposals/WAM_CIRCUIT_ENCODER_PROPOSAL.md)
 - Composable multi-step execution (fusion, superscalar, shortcuts): [docs/proposals/WAM_CIRCUIT_COMPOSITION_PROPOSAL.md](proposals/WAM_CIRCUIT_COMPOSITION_PROPOSAL.md)
+- Prolog predicates as GPU ops: [docs/proposals/PTX_PREDICATES_PROPOSAL.md](proposals/PTX_PREDICATES_PROPOSAL.md), its [methods addendum](proposals/PTX_PREDICATES_METHODS_ADDENDUM.md), [general predicate bodies](proposals/PTX_PREDICATE_BODIES.md), and the [graph distance predicates catalogue](proposals/GRAPH_DISTANCE_PREDICATES.md)
+
+The Rattle target, whose generated code is checked with maraca-pl, a contract counter-example search and a lint, is a separate target with its own page: [docs/RATTLE_TARGET.md](RATTLE_TARGET.md).
 
 ---
 
@@ -20,7 +23,12 @@ This chart groups milestones and follow-up work. See [Execution dependencies](#e
 
 **Already on `main`:** the Prolog reference evaluator plus NumPy, Handwired JS, and JAX backends. NumPy, Handwired JS, and JAX have exact parity on the tested fixtures through M2b/M2c (#4439). The whole-circuit CPU JAX benchmark is also complete (#4443); parallel JAX scheduling and GPU measurements of the Circuit IR are separate work.
 
-**New since the last refresh (#4462):** a resident tree-distance example on JAX, with checked residue-phase readout, and a measured GPU/CPU/SWI crossover for it. This is **example and benchmark code** under `examples/` and `benchmarks/`, on synthetic trees. It does not run the lowered Circuit IR kernel, and it does not complete the parallel Circuit IR schedule below.
+**New since the last refresh (#4490):**
+- **Backends:** PyTorch (#4491) and an opt-in PTX backend (#4493), both checked for exact parity against the Prolog reference and NumPy.
+- **PTX predicates:** `tree_distance/3` is declared in Prolog and has specialized PTX lowerings, each one row kernel, called from PyTorch (#4498) and from JAX inside `jax.jit` (#4503). A hand-written `bsearch` lowering (#4504) is the fastest version measured. No other predicate compiles to a row kernel yet: a classifier (#4515) labels which clause bodies could become row ops, and generates no code. All of this uses synthetic trees.
+- **Three-valued logic (A7):** ∀ and ∃ over a bounded table lower to min/max trees in K3 and the two-channel encoding (#4516, #4519). Defaults (#4520) and context gating (#4521) are design notes only.
+
+The resident tree-distance example and the potential prototypes are **example and benchmark code** under `examples/`, `benchmarks/` and `prototypes/`. They do not run the lowered step circuits, and they do not complete the parallel Circuit IR schedule below.
 
 ```mermaid
 flowchart TB
@@ -52,8 +60,8 @@ flowchart TB
         JAX["JAX Backend: Eager + Primitive JIT (#4431)"]:::done
         PARITY["NumPy / Handwired JS / JAX: Exact M2b/M2c Parity (#4439)"]:::done
         JAX2["JAX Multi-Step Sweep (#4438)"]:::done
-        TORCH["PyTorch Backend: Eager + Whole-Circuit Device Pass, CPU/CUDA"]:::done
-        PTX["PTX Backend (opt-in): One Kernel per Step, sm_75"]:::done
+        TORCH["PyTorch Backend: Eager + Whole-Circuit Device Pass, CPU/CUDA (#4491)"]:::done
+        PTX["PTX Backend (opt-in): One Kernel per Step, sm_75 (#4493)"]:::done
 
         NP --> PARITY
         HW --> PARITY
@@ -89,11 +97,12 @@ flowchart TB
         ANC0["Exact Ancestry: Known IDs, Synthetic Forests (#4445,#4446)"]:::done
         ANC1["Exact Count-to-Dot + Tree Distance (#4449)"]:::done
         ANC2["Pinned Real Snapshot + Any-Parent Reachability"]:::next
-        ANC3["Learned Key Resolution: Separate Evaluation"]:::research
+        ANCS["Soft Ancestry Resolver: Synthetic Benchmark (#4458)"]:::done
+        ANC3["Learned Key Resolution: Integrated, Separate Evaluation"]:::research
 
         ANC0 --> ANC1
         ANC0 --> ANC2
-        ANC0 --> ANC3
+        ANC0 --> ANCS --> ANC3
     end
     CMP0 --> ANC0
 
@@ -102,7 +111,7 @@ flowchart TB
         RTD1["Resident JAX Tables + Checked Host Readout (#4469)"]:::done
         RTD2["NumPy Host Boundary: Vectorized Decode (#4470)"]:::done
         RTD3["GPU vs CPU vs SWI Crossover + In-Sample Cost Model (#4475)"]:::done
-        RTD4["Potentials + Laplacian Solves: Prototypes (#4471-#4473)"]:::wip
+        RTD4["Potentials + Laplacian Solves: Prototypes (#4471, #4472/#4473 via #4496)"]:::done
 
         RTD0 --> RTD1 --> RTD2
         RTD1 --> RTD3
@@ -111,19 +120,48 @@ flowchart TB
     ANC1 --> RTD0
     NUMC --> RTD0
 
+    subgraph PTXP["PTX Predicates: Prolog Predicates as GPU Ops"]
+        PP0["Proposal (#4495)"]:::done
+        PP1["tree_distance/3: Row Kernel + PyTorch Op (#4498)"]:::done
+        PP2["Methods Addendum: Definitions, IDs, Policies (#4499)"]:::done
+        PP3["Same Kernel as a JAX Op: XLA FFI (#4503)"]:::done
+        PP4["bsearch Lowering, Opt-in (#4504)"]:::done
+        PP5["Graph Distance Predicates Catalogue (#4505)"]:::done
+        PP6["General Predicate Bodies: Design Note (#4512)"]:::done
+        PP7["Slice 1: Body-Shape Classifier (#4515)"]:::done
+        PP8["Slice 2: Fact, Arithmetic + Guard Rows (near/4) + Load-Time Table Checks"]:::next
+        PP9["Resistance + Leaky Potential Predicates"]:::research
+
+        PP0 --> PP1 --> PP3 --> PP4
+        PP1 --> PP2 --> PP6 --> PP7 --> PP8
+        PP2 --> PP5 --> PP9
+    end
+    PTX --> PP1
+    ANC1 --> PP1
+    RTD4 -.-> PP9
+
+    subgraph Logic3["Three-Valued Logic (A7)"]
+        TV0["Implemented: Quantifiers as Min/Max Trees, K3 + Two-Channel (#4516, #4519)"]:::done
+        TV1["Merged Design: Defaults as Soft Implications (#4520)"]:::done
+        TV2["Merged Design: Contexts Gate Hard Rules (#4521)"]:::done
+        TV3["Lower Defaults + Context Gating to Circuits"]:::research
+
+        TV0 --> TV1 --> TV2 --> TV3
+    end
+
     subgraph Encoder["Hybrid Encoder"]
         ENC0["Encoder Proposal (#4412)"]:::done
         ENC1["Phase 0: Qwen vs ModernBERT"]:::research
         ENC2["Phase 1: Span Distillation"]:::research
         ENC3["Phase 2-3: Anchored Loop"]:::research
-        ENCS["Filing-Student Qwen Encoder: Proposal Merged (#4485), Harness Draft (#4486)"]:::wip
+        ENCS["Filing-Student Qwen Encoder: Proposal (#4485) + Memory Notes (#4489) Merged, Harness Draft (#4486)"]:::wip
 
         ENC0 --> ENC1 --> ENC2 --> ENC3
         ENC0 -.-> ENCS
     end
 ```
 
-Legend: green = merged on `main`, amber = open PR (draft or under review), indigo = next up, gray = planned research track. The dotted arrow marks a related track documented elsewhere: the filing-student encoder is tracked in [Declarative Model Status](DECLARATIVE_MODEL_STATUS.md), not as phases of this encoder proposal.
+Legend: green = merged on `main` (a box labelled "Merged Design" or "Design Note" is a merged document, not code), amber = open PR (draft or under review), indigo = next up, gray = planned research track. Dotted arrows mark related work rather than a dependency: the filing-student encoder is tracked in [Declarative Model Status](DECLARATIVE_MODEL_STATUS.md), not as phases of this encoder proposal, and the potential prototypes inform the proposed resistance predicates without being their implementation.
 
 ## Execution dependencies
 
@@ -143,6 +181,8 @@ flowchart LR
 ```
 
 Backend parity tests compare results across these paths. They are checks, not stages of execution.
+
+PTX predicates take a different route. So far only `tree_distance/3`, declared with `ptx_predicate/2`, has a PTX lowering, and its lowerings are specialized to it, not generated from its clauses. Each is one **row kernel** (`emit_row_ptx`, one GPU thread per input row), built from the same Circuit IR primitives in Python (the builder and ancestry lowerings) or written directly in PTX (`bsearch`). The PyTorch op and the JAX FFI op launch that kernel on the framework's own memory and stream. The SWI definition is the reference for every lowering.
 
 ---
 
@@ -168,8 +208,8 @@ Backend parity tests compare results across these paths. They are checks, not st
 - [x] **JAX backend — exact parity & temperature sweep** (`#4431`): eager + primitive-JIT parity, paired vs. separate lookup sweep against analytic Gaussian gate baseline and noisy-hard chunk baseline
 - [x] **M2b + M2c parity across NumPy, Handwired JS, and JAX + shared CI fixture cache** (`#4439`): 333 M1 + 183 M2a + 63 M2b/M2c fixtures (including 12 `pdl_top > 0` cases) and `unittest discover` for JAX suites
 - [x] **JAX multi-step smoothed sweep** (`#4438`): fixed-trace independent-noise calibration for `color`/`pair`, paired vs. separate Brier/L1 and grid-mean gradients; runs in hosted CI via `unittest discover`
-- [x] **PyTorch backend** (`torch_backend.py`, `torch_circuit.py`): `TorchBackend(device=...)` runs the shared evaluator on PyTorch float32 tensors, and `torch_circuit` plans a circuit once and runs a whole evaluation on the device with no host read until the end (int64 affine/ReGLU arithmetic, every exact-mode and grid check kept as an ordered device flag, `and`/`or` short circuit honoured, the reference's first error and message). CPU by default, `device="cuda"` for a GPU. `tests/test_wam_circuit_torch_parity.py` requires both paths to equal the Prolog `expected` data and NumPy on every M1 final state and every M2a and M2b/M2c step, plus the exact-mode regressions. CUDA is untested in CI; see the commands below.
-- [x] **PTX backend, opt-in** (`ptx_codegen.py`, `ptx_backend.py`, [`benchmarks/wam_circuit_ptx/`](../benchmarks/wam_circuit_ptx/README.md)): JAX stays the default. Each circuit step becomes one PTX kernel, and each GPU thread runs the whole step for one state of a batch. The kernel uses virtual registers (`ptxas` allocates the real ones) and targets `sm_75` by default (GTX 1660 SUPER); the target is a parameter. Exact mode follows the reference evaluator: `s64` arithmetic where needed, the first failing check and its value per thread, and the reference's message on the host. Range analysis leaves out checks that provably pass, and runs an affine or ReGLU in plain `f32` when every intermediate provably stays within ±2^24. It assumes the declared grids only when `state0` keeps to them. The same instruction list also runs on a CPU interpreter with PTX semantics, so the lowering is checked against NumPy and Prolog without a GPU. The loader uses the CUDA driver API (`cuda-python`); its CUDA smoke test (`benchmarks/wam_circuit_ptx/cuda_smoke.py`: nine small circuits, every op kind, a 513-thread batch of different states, a 3-step loop) passed 31/31 on a GTX 1660 SUPER (sm_75) against the simulator and NumPy. Full machine steps have not been run or timed on a GPU yet.
+- [x] **PyTorch backend** (#4491, `torch_backend.py`, `torch_circuit.py`): `TorchBackend(device=...)` runs the shared evaluator on PyTorch float32 tensors, and `torch_circuit` plans a circuit once and runs a whole evaluation on the device with no host read until the end (int64 affine/ReGLU arithmetic, every exact-mode and grid check kept as an ordered device flag, `and`/`or` short circuit honoured, the reference's first error and message). CPU by default, `device="cuda"` for a GPU. `tests/test_wam_circuit_torch_parity.py` requires both paths to equal the Prolog `expected` data and NumPy on every M1 final state and every M2a and M2b/M2c step, plus the exact-mode regressions. CUDA is untested in CI; see the commands below.
+- [x] **PTX backend, opt-in** (#4493, `ptx_codegen.py`, `ptx_backend.py`, [`benchmarks/wam_circuit_ptx/`](../benchmarks/wam_circuit_ptx/README.md)): JAX stays the default. Each circuit step becomes one PTX kernel, and each GPU thread runs the whole step for one state of a batch. The kernel uses virtual registers (`ptxas` allocates the real ones) and targets `sm_75` by default (GTX 1660 SUPER); the target is a parameter. Exact mode follows the reference evaluator: `s64` arithmetic where needed, the first failing check and its value per thread, and the reference's message on the host. Range analysis leaves out checks that provably pass, and runs an affine or ReGLU in plain `f32` when every intermediate provably stays within ±2^24. It assumes the declared grids only when `state0` keeps to them. The same instruction list also runs on a CPU interpreter with PTX semantics, so the lowering is checked against NumPy and Prolog without a GPU. The loader uses the CUDA driver API (`cuda-python`); its CUDA smoke test (`benchmarks/wam_circuit_ptx/cuda_smoke.py`: nine small circuits, every op kind, a 513-thread batch of different states, a 3-step loop) passed 31/31 on a GTX 1660 SUPER (sm_75) against the simulator and NumPy. Full machine steps have not been run or timed on a GPU yet.
 - [ ] **ONNX backend** — paused until core WAM and forward-pass capacity benchmarks mature
 - [ ] **PyTorch follow-ups**: the JAX temperature / multi-step smoothed sweeps (`smoothed.py`, `smoothed_multistep.py`) have no PyTorch version; no `torch.compile` or CUDA-graph capture of the whole-circuit pass yet (it is a per-op kernel sequence); no batched (vmapped) evaluation
 - [ ] **PTX follow-ups**: run the GPU parity suite and the per-step JAX timing on a CUDA machine; tile or skip zeros in dense affines if large layers appear; batch the step loop on the device (today the host reads the status back after each step)
@@ -204,9 +244,9 @@ The parity script prints `TORCH_PARITY_COUNTS device=cuda ...` on success; the c
 - [ ] **Slice 2 — Exact prefix commit & wider windows (`k = 4`)** (gated on JAX CPU/GPU benchmarks)
 - [x] **Exact ancestry kernels on synthetic forests** (#4445, #4446): known node IDs, parent walk, chain table, binary lifting, and interval labels, checked against a Prolog oracle. See [`wam_circuit_ancestry.pl`](../src/unifyweaver/targets/wam_circuit_ancestry.pl), [`test_wam_circuit_ancestry.pl`](../tests/test_wam_circuit_ancestry.pl), and the [benchmark](../benchmarks/wam_circuit_ancestry_kernel.md).
 - [x] **Count-to-dot** (#4449): shared ancestors and tree distance lowered from the declarative counting spec to depth-aligned chain reads (`count_dot`, `tree_dist`). Exact against the spec on every test pair, with 2 dependent read stages and constant SSA depth.
-- [x] **Three-valued quantifiers (A7)**: ∀/∃ over a bounded table as balanced min/max trees, in K3 (scaled 0/1/2) and the two-channel encoding, checked against reference folds and against PyroLogi on small domains. See [`wam_circuit_quantifiers.pl`](../src/unifyweaver/targets/wam_circuit_quantifiers.pl) and [`test_wam_circuit_quantifiers.pl`](../tests/test_wam_circuit_quantifiers.pl).
 - [ ] **Ancestry validation on a pinned real snapshot** with a stored hash; any-parent reachability (`in_any_branch`).
-- [ ] **Learned key resolution integrated with the ancestry kernel**, evaluated separately from known-ID lookup. A synthetic soft-ancestry resolver benchmark is in draft [#4458](https://github.com/s243a/UnifyWeaver/pull/4458).
+- [x] **Soft-ancestry resolver, synthetic benchmark** (#4458, [`benchmarks/soft_ancestry_resolver.md`](../benchmarks/soft_ancestry_resolver.md)): Procrustes and dot products score the keys while ancestor rows stay exact; checked against the exact kernel on the expected-hop identity and the forced one-hot case. Sizing and reduced-basis notes are in #4459.
+- [ ] **Learned key resolution integrated with the ancestry kernel**, evaluated separately from known-ID lookup.
 - [ ] **Slice 3 — Filing-graph 24-stage routing benchmark** (S1 alone vs. hierarchy-only vs. hierarchy + learned geometric edges)
 - [ ] **Slice 4 — Exact-guarded learned scheduling (2.2a), full-state shortcuts (2.2b), and DEER (2.3)**
 
@@ -217,10 +257,29 @@ These use the known-ID ancestry tables and the declared residue codec, but run a
 - [x] **Resident JAX tables with checked host readout** (#4469): tables placed once on the chosen device, ID checks and LCA gather on device, host decode with the generated #4457 codec. Tests compare raw phase outputs with SWI's encoding before decoding, with a scale-down mutation that the raw check must catch, and keep empty batches on an explicitly selected device. The PR records a GTX 1660 SUPER run of the JAX suite (10/10) at a pre-merge head; the CPU test mode is the verified path in the example README.
 - [x] **Vectorized NumPy host boundary** (#4470): `decode_codes` matches the generated scalar decoder row by row, including every refusal reason, and sends rows within a guard band of a threshold to the scalar decoder; wrong-shape empty ID arrays are rejected. Checked on CPU.
 - [x] **GPU vs CPU vs SWI crossover** (#4475, [`benchmarks/jax_gpu_crossover/`](../benchmarks/jax_gpu_crossover/README.md), [cost model](proposals/GPU_TREE_DISTANCE_COST_MODEL.md)): 0 mismatches in 652,084 comparisons against SWI. On one machine, JAX beats SWI from a few hundred pairs; the GPU beats JAX on the CPU only on large trees at roughly 65k–262k pairs or more, or on a deep broom tree. The cost model is an in-sample fit for that machine, not a placement rule.
-- [ ] **Tree-distance potentials and Laplacian solves** (draft [#4471](https://github.com/s243a/UnifyWeaver/pull/4471), stacked [#4472](https://github.com/s243a/UnifyWeaver/pull/4472) and [#4473](https://github.com/s243a/UnifyWeaver/pull/4473)): grounded and leaky solves, random-projection potentials and lookup timing. On DAGs, effective resistance is a different distance from the common-ancestor distance, not an approximation of it.
+- [x] **Tree-distance potentials and Laplacian solves** (theory #4471 in [`TREE_DISTANCE_POTENTIALS.md`](proposals/TREE_DISTANCE_POTENTIALS.md); JAX solves #4472 and lookup timing #4473, which reached `main` through #4496; [`prototypes/tree_distance_potentials/`](../prototypes/tree_distance_potentials/README.md)): grounded and leaky solves, random-projection potentials and lookup timing. On DAGs, effective resistance is a different distance from the common-ancestor distance, not an approximation of it.
+
+### PTX Predicates (Prolog predicates as GPU ops)
+The goal is to declare a predicate in Prolog, compile it to one PTX row kernel, and call it as an op on device tensors. So far only `tree_distance/3` has a PTX lowering, and its lowerings are specialized to it rather than generated from its clauses. It works on known node IDs in one rooted tree, with `params(frozen)` and `gradient(stop)`. Data is synthetic. Plain jitted JAX stays the default for JAX jobs; the PTX ops are opt-in.
+- [x] **Proposal** (#4495, [`PTX_PREDICATES_PROPOSAL.md`](proposals/PTX_PREDICATES_PROPOSAL.md)): separate `params(...)` and `gradient(...)` settings, exact vs surrogate backward rules, PyTorch first and JAX after.
+- [x] **`tree_distance/3` as a PyTorch op** (#4498, [`examples/ptx_tree_distance/`](../examples/ptx_tree_distance/README.md)): `ptx_predicate/2` declaration, row kernel with a CPU simulator twin, IDs checked before any table read, per-row `status`/`bad` on the device, size refused before launch past the float32-exact range (258,111 nodes at `max_depth` 64), and a gradient stop. Matches SWI on every ordered pair of four test trees. On a GTX 1660 SUPER the GPU wins from about 16,384 pairs per call (65,536 on the smallest tree) and is 2.6–7.6× faster than the best CPU version end to end at 1,048,576 pairs ([CPU vs GPU](../examples/ptx_tree_distance/CPU_VS_GPU.md)).
+- [x] **Methods addendum** (#4499, [`PTX_PREDICATES_METHODS_ADDENDUM.md`](proposals/PTX_PREDICATES_METHODS_ADDENDUM.md)): the SWI definition (`tree_distance_definition.pl`, tested by `test_ptx_tree_definition.pl`) kept apart from argument declarations and method policy; node-ID ranges and interning at the GPU boundary.
+- [x] **The same kernel as a JAX op** (#4503, `ptx_tree_distance_jax.py`, `ptx_ffi/`): an XLA FFI custom call inside `jax.jit`, no host round trip; host IDs checked for int32 fit and an optional declared range. CUDA only.
+- [x] **`bsearch` lowering, opt-in** (#4504, `ptx_tree_distance_bsearch.py`): a binary search for the LCA depth, written directly in PTX. Device time at 1,048,576 pairs was 3.5–4.4× faster than the JAX integer path on three test trees and tied on the deep 16,383-node random tree; one machine, one run. It explains why the per-thread circuit kernels lost to JAX: uncoalesced scalar loads, not divergence.
+- [x] **Graph distance predicates catalogue** (#4505, [`GRAPH_DISTANCE_PREDICATES.md`](proposals/GRAPH_DISTANCE_PREDICATES.md)): which graph and distance predicates exist and which are proposed (`resistance_distance/3`, `leaky_potential/3`, `absorption_probability/3`), with a `disconnected` result for separate components.
+- [x] **General predicate bodies note** (#4512, [`PTX_PREDICATE_BODIES.md`](proposals/PTX_PREDICATE_BODIES.md)): six body shapes (fact lookups, arithmetic, guards, bounded recursion, aggregates, calls), how each maps to a row op, and the fallback tiers.
+- [x] **Slice 1: body-shape classifier** (#4515, `ptx_body_shape.pl`, `test_ptx_body_shape.pl` in CI): labels each clause with its shapes, or names the first goal that has none and the tier it would fall back to. Determinism is inferred for the declared mode. It generates no code.
+- [ ] **Slice 2: fact lookups, integer arithmetic and exclusive guards as a row.** First predicate `near/4`, reusing `tree_distance/3` with an integer comparison and a guard; a check that `bad` propagates instead of becoming a valid `T = 0`; and a small keyed-table fixture, so the slice tests generic fact lookup and not only a call to an existing kernel. Parity cases as dot named them in the note's section 6. Acceptance criterion: before launching a kernel that relies on declared keys, `max_answers` or disjointness, validate those obligations against the exact loaded tables, reject violations, and revalidate when the tables change (only for obligations that kernel uses). Then S4 unrolling and S5 per-row aggregates.
+- [ ] **Learnable parameters and backward rules** (`params(learnable)`, `gradient(by(...))`): refused by name today.
+
+### Three-Valued Logic (A7)
+- [x] **Quantifiers as min/max trees** (#4516, #4519): ∀/∃ over a bounded table as balanced min/max trees, in K3 (scaled 0/1/2) and the two-channel encoding, checked against reference folds and against PyroLogi on small domains. #4519 rejects one wire for both Belnap outputs and checks the body before the member loop. See [`wam_circuit_quantifiers.pl`](../src/unifyweaver/targets/wam_circuit_quantifiers.pl), [`test_wam_circuit_quantifiers.pl`](../tests/test_wam_circuit_quantifiers.pl), and the proposal's [parity section](proposals/WAM_CIRCUIT_IR_PROPOSAL.md#quantifier-parity-with-pyrologi).
+- [x] **Defaults as soft implications under hard ones** (#4520): design only. Hard evidence decides first; a weighted default applies only where no hard evidence bears on the conclusion, on separate wires that meet at the readout.
+- [x] **Contexts gate which hard rules apply** (#4521): design only. A context classifier suggests which rule tables apply; each context keeps its own two channels, and inference picks a context or reports per context. A12's microtheory question points here.
+- [ ] **Lower the defaults rule and context gating to circuits**, with tests against a Prolog reference.
 
 ### Hybrid Text/JSON Encoder
-The filing-student Qwen encoder (proposal #4485, draft harness [#4486](https://github.com/s243a/UnifyWeaver/pull/4486), draft memory notes [#4489](https://github.com/s243a/UnifyWeaver/pull/4489)) is a separate proposal with its own phases, tracked in [Declarative Model Status](DECLARATIVE_MODEL_STATUS.md). It does not tick the boxes below.
+The filing-student Qwen encoder (proposal #4485, memory notes #4489 in [`QWEN_0_5B_LOCAL_GPU_MEMORY.md`](design/QWEN_0_5B_LOCAL_GPU_MEMORY.md), draft harness [#4486](https://github.com/s243a/UnifyWeaver/pull/4486)) is a separate proposal with its own phases, tracked in [Declarative Model Status](DECLARATIVE_MODEL_STATUS.md). It does not tick the boxes below.
 - [x] **Encoder proposal** (`docs/proposals/WAM_CIRCUIT_ENCODER_PROPOSAL.md`): ModernBERT-base + distilled layers from Qwen2.5-Coder-0.5B, aligned-span matching, `lambda_anchor` vs. `lambda_mlm`
 - [ ] **Phase 0 — frozen Qwen vs. frozen ModernBERT probe** (Kaggle/Colab free tier)
 - [ ] **Phase 1 — span-aligned distillation** (including Qwen last-token vs. mean pooling ablation)
@@ -276,10 +335,14 @@ The filing-student Qwen encoder (proposal #4485, draft harness [#4486](https://g
 | Guarded `k = 2` bundle & 1/2/4/8-tick capacity modules (A15) | `src/unifyweaver/targets/wam_circuit_bundle.pl`, `src/unifyweaver/targets/wam_circuit_capacity.pl` |
 | Python backend interface, NumPy, JAX (`jax_circuit_jit`) & PyTorch (`torch_circuit`) evaluators, opt-in PTX backend (`ptx_codegen`, `ptx_backend`) | `src/unifyweaver/targets/wam_circuit_py/` |
 | PTX CUDA smoke test, GPU parity and per-step timing vs JAX | `benchmarks/wam_circuit_ptx/` |
+| PTX predicates: declaration, body-shape classifier | `src/unifyweaver/targets/ptx_predicate.pl`, `src/unifyweaver/targets/ptx_body_shape.pl` |
+| `tree_distance/3` row kernels and ops (PyTorch, JAX FFI, `bsearch`) | `src/unifyweaver/targets/wam_circuit_py/ptx_tree_distance.py`, `ptx_tree_distance_jax.py`, `ptx_tree_distance_bsearch.py`, `ptx_ffi/` |
+| PTX tree-distance example, definition and timings | `examples/ptx_tree_distance/`, `benchmarks/ptx_tree_distance/` |
+| Three-valued quantifiers (A7) | `src/unifyweaver/targets/wam_circuit_quantifiers.pl` |
 | Handwired-compatible JS emitter & evaluator | `src/unifyweaver/targets/wam_circuit_handwired/` |
 | Rotating-counter & MLP-cleanup phase-number prototype | `prototypes/wam_circuit_numbers/` |
 | Resident tree-distance example (not Circuit IR; synthetic) | `examples/declarative_phase_distance_demo/` |
 | GPU / CPU / SWI tree-distance crossover benchmark | `benchmarks/jax_gpu_crossover/` |
-| Prolog test suites (11) | `tests/test_wam_circuit_ir.pl`, `tests/test_wam_circuit_target.pl`, `tests/test_wam_circuit_registry_dispatch.pl`, `tests/test_wam_circuit_json.pl`, `tests/test_wam_circuit_step.pl`, `tests/test_wam_circuit_control.pl`, `tests/test_wam_circuit_compound.pl`, `tests/test_wam_circuit_bundle.pl`, `tests/test_wam_circuit_capacity.pl`, `tests/test_wam_circuit_ancestry.pl`, `tests/test_wam_circuit_quantifiers.pl` |
-| Python test suites (11) | `tests/test_wam_circuit_ptx_parity.py`, `tests/test_wam_circuit_torch_parity.py`, `tests/test_wam_circuit_numpy_parity.py`, `tests/test_wam_circuit_numpy_step_parity.py`, `tests/test_wam_circuit_numbers_rotating_counter.py`, `tests/test_wam_circuit_numbers_mlp_cleanup.py`, `tests/test_wam_circuit_jax_parity.py`, `tests/test_wam_circuit_jax_temp_sweep.py`, `tests/test_wam_circuit_jax_multistep_sweep.py`, `tests/test_wam_circuit_capacity_backends.py`, `tests/test_wam_circuit_jax_circuit_jit.py` |
+| Prolog test suites (13) | `tests/test_ptx_body_shape.pl`, `tests/test_ptx_tree_definition.pl`, `tests/test_wam_circuit_ir.pl`, `tests/test_wam_circuit_target.pl`, `tests/test_wam_circuit_registry_dispatch.pl`, `tests/test_wam_circuit_json.pl`, `tests/test_wam_circuit_step.pl`, `tests/test_wam_circuit_control.pl`, `tests/test_wam_circuit_compound.pl`, `tests/test_wam_circuit_bundle.pl`, `tests/test_wam_circuit_capacity.pl`, `tests/test_wam_circuit_ancestry.pl`, `tests/test_wam_circuit_quantifiers.pl` |
+| Python test suites (13) | `tests/test_ptx_tree_distance.py`, `tests/test_ptx_tree_distance_jax.py`, `tests/test_wam_circuit_ptx_parity.py`, `tests/test_wam_circuit_torch_parity.py`, `tests/test_wam_circuit_numpy_parity.py`, `tests/test_wam_circuit_numpy_step_parity.py`, `tests/test_wam_circuit_numbers_rotating_counter.py`, `tests/test_wam_circuit_numbers_mlp_cleanup.py`, `tests/test_wam_circuit_jax_parity.py`, `tests/test_wam_circuit_jax_temp_sweep.py`, `tests/test_wam_circuit_jax_multistep_sweep.py`, `tests/test_wam_circuit_capacity_backends.py`, `tests/test_wam_circuit_jax_circuit_jit.py` |
 | JavaScript test suite (1) | `tests/test_wam_circuit_handwired_parity.mjs` |

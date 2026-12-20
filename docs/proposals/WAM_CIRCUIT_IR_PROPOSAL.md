@@ -1,7 +1,11 @@
 # Proposal: WAM → Circuit IR (Handwired-inspired neural/symbolic target)
 
 Status: Draft / discussion (second-round addendum A1–A15 at the end)
-Implementation checklist: [docs/WAM_CIRCUIT_STATUS.md](../WAM_CIRCUIT_STATUS.md)
+
+Progress, with Mermaid charts of what is merged and what is next:
+- [WAM Circuit IR status](../WAM_CIRCUIT_STATUS.md): the implementation checklist for the Circuit IR, its backends, the PTX predicates and the three-valued quantifiers.
+- [Declarative model status](../DECLARATIVE_MODEL_STATUS.md): what a model author can declare in Prolog, what UnifyWeaver generates from it, and which connections to these kernels are tested.
+
 Inspiration: [chenglou/handwired](https://github.com/chenglou/handwired)
 
 ## Motivation
