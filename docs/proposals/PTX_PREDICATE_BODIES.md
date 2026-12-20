@@ -676,39 +676,55 @@ SUPER; rough, because a training run shared the GPU):
 | Checked, `max_passes = 4` | 4.92 ms |
 
 Rows still resumable after 2 passes, by the deeper node's depth: 0% at 32
-or less, 48.3% at 33 to 48, 74.0% at 49 to 64; none after 3. So looping
-is the smaller kernel (3,345 ops against 5,740), not the faster one.
+or less, 48.3% at 33 to 48, 74.0% at 49 to 64; none after 3. In this
+busy-GPU run the pass kernel was smaller (3,345 ops against 5,740) but
+took longer; that is a measurement of this run, not a claim that looping
+is slower in general. The 2-pass time includes the rows it leaves
+unfinished, and the two checked rows compare caps: since no row was
+resumable after 3 passes, the `max_passes = 4` run need not have
+launched a fourth kernel **[dot]**.
 
 **Where the time goes.**
 
 - *Per pass:* one launch, plus the state each row writes and reads back
   (72 bytes each way per pass for the walk).
-- *Waiting on the slowest row, inside a pass:* the 32 rows of a warp run
-  together, so a warp takes as long as its row with the most levels to
-  run in that pass. Rows that finished early sit idle.
-- *Waiting on the slowest row, across passes:* the no-sync op runs all
-  `P` passes for every row; a row that finished early passes through
-  unchanged, so it costs `P` passes whatever the batch's depths. The
-  checked wrapper reruns only resumable rows, so its later passes cost
-  in proportion to the unfinished rows, plus one sync and a gather and
-  scatter for each. Either way the batch's result is ready only when its
+- *Within a pass:* today's kernels are straight-line. Every row runs the
+  same unrolled instructions under masks, so no row waits for another to
+  take more trips **[dot]**.
+- *Across passes:* both the no-sync op and the checked wrapper run the
+  first `P` passes on the whole batch; a row that finished early passes
+  through unchanged. Only the checked wrapper's retries work on fewer
+  rows (the resumable ones, gathered), and each retry can sync to learn
+  how many are pending, even when it finds none and launches nothing.
+  Less work on fewer rows does not make latency fall in proportion
+  **[dot]**. Either way the batch's result is ready only when its
   deepest row finishes or reaches `max_passes`.
-- *A loop inside the kernel* (weighed in §9) would drop the relaunch and
-  the state round trip, but a warp would then run until its slowest row
-  finishes its last pass, and unfinished rows could no longer be picked
-  out as the checked wrapper does.
+- *A loop inside the kernel* (weighed in §9) is where waiting on the
+  slowest row comes in: the 32 rows of a warp would run until the row
+  with the most passes to go finishes, and unfinished rows could no
+  longer be picked out as the checked wrapper does. In exchange it drops
+  the relaunch and the state round trip.
 
 **Beside a model that loops anyway [John].** Looped transformers run the
 same layers several times (often up to three), and recirculation
 (Mozer et al., arXiv:2608.17981) adds a recurrence at inference time to
-a frozen model; John's reading is two iterations. If the predicate takes
-one pass per model iteration, carrying its row state alongside the
-model's state, its passes fall in the same time frame as the model's own
-iterations, and the model's work during each iteration can hide part of
-their cost. The wait for the slowest row is then bounded by the model's
-iteration count: two passes fit recirculation and the default here,
-three fit `max_passes = 3`, and a row still unfinished after the model's
-last iteration stays `incomplete`, as it does now. Whether the cost is
-actually hidden depends on the pass running alongside the model's work
-(fused into the same kernel or on another stream) rather than after it
-on the same stream. This is untested here.
+a frozen model; **[John]**: it uses two iterations. dot notes the paper
+discusses two stacks for generation and a sequential prefill, and keeps
+recirculation distinct from depth looping, so it motivates trying this
+rather than promising two passes **[dot]**.
+
+Taking one predicate pass per model iteration, with the row state
+carried alongside the model's state, is a **scheduling budget**, not
+cost hidden for free **[dot]**:
+
+- A pass can overlap only model work that does not need its result yet,
+  and only when the GPU has capacity to share.
+- A separate stream permits overlap but does not guarantee it (see
+  CUDA's guidance on streams and concurrency); fusing the pass into the
+  model's kernel can save launch overhead without making dependent work
+  run at the same time.
+- A consumer that needs the result at once waits for it.
+- If the model stops iterating first, the row keeps `incomplete` with
+  `resumable = 1`, as it does now.
+
+None of this is tested here.
