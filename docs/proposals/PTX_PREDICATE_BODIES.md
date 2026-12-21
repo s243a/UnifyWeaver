@@ -1197,9 +1197,12 @@ saving.
   still needs a trip at `T`; `paranoid=True` gives the same results.
 - **Synthetic fixtures** **[dot]**: a pass that latches with a suspended
   site, against the corrected host wrapper (not retried, `incomplete`);
-  an invalid carried `phase`, which ends `check_failed` on the back-edge
-  check; and a pass-local value that would differ if it persisted
-  across trips, which must not.
+  an invalid carried `phase`, which ends `check_failed` with the
+  back-edge check's number and runs no next trip; a pass-local value that
+  would differ if it persisted across trips, which must not; and a row
+  that finishes exactly on trip `T` (keeps its answer) beside a
+  synthetic row that still wants a trip at `T` (terminal `incomplete`,
+  not resumable).
 - **PTX text:** one back branch, and the parallel copy covers exactly the
   declared state pairs.
 - **GPU** (`gpu_check.py`, new checks after 16): parity with the
@@ -1226,6 +1229,9 @@ saving.
 6. *`T`:* a row can finish on `T`, never still need another trip there;
    the cap case is not retryable (11.2). Say one row-kernel launch when
    priors are present. Then build CPU parity first; no merge.
+7. *Recheck at dc2d03a:* go ahead with CPU parity, with the two test
+   details now in 11.6 (the `T` pair, and the invalid `phase`'s check
+   number with no next trip).
 
 Out of scope here: the threaded `op.step` (§9.5) and a trip cap per
 launch (§9.4's `in_kernel(T)`).
