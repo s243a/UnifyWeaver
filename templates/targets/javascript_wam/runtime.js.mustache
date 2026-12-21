@@ -222,6 +222,7 @@ Runtime.new_state = function () {
     pc: 1,
     cp: 0,
     regs: {},
+    yregs: {},
     stack: [],
     cps: [],
     bindings: {},
@@ -237,8 +238,15 @@ Runtime.new_state = function () {
   };
 };
 
-Runtime.get_reg = function (state, idx) { return state.regs[idx]; };
-Runtime.put_reg = function (state, idx, val) { state.regs[idx] = val; };
+// A/X live in state.regs (indices 1–16 and 101+). Y starts at 201 and
+// lives in state.yregs so Call/Allocate save and restore copy only Y.
+Runtime.get_reg = function (state, idx) {
+  return idx >= 201 ? state.yregs[idx] : state.regs[idx];
+};
+Runtime.put_reg = function (state, idx, val) {
+  if (idx >= 201) state.yregs[idx] = val;
+  else state.regs[idx] = val;
+};
 
 Runtime.new_var = function (state) {
   if (Runtime._prof) Runtime._prof.heapCells += 1;
@@ -478,24 +486,11 @@ function undo_trail(state, mark) {
 Runtime.undo_trail = undo_trail;
 
 function snapshot_yregs(state) {
-  const y = {};
-  const keys = Object.keys(state.regs);
-  for (let i = 0; i < keys.length; i++) {
-    const k = Number(keys[i]);
-    if (k >= 201) y[k] = state.regs[k];
-  }
-  return y;
+  return Runtime.copy_table(state.yregs);
 }
 
 function restore_yregs(state, y) {
-  const keys = Object.keys(state.regs);
-  for (let i = 0; i < keys.length; i++) {
-    const k = Number(keys[i]);
-    if (k >= 201) delete state.regs[k];
-  }
-  if (!y) return;
-  const yk = Object.keys(y);
-  for (let i = 0; i < yk.length; i++) state.regs[yk[i]] = y[yk[i]];
+  state.yregs = Runtime.copy_table(y);
 }
 
 function push_y_save(state) {
@@ -769,6 +764,7 @@ function invoke_lowered_execute(program, state, fn) {
 function snapshot_machine(state) {
   return {
     regs: Runtime.copy_table(state.regs),
+    yregs: Runtime.copy_table(state.yregs),
     cp: state.cp,
     trail_len: state.trail.length,
     var_counter: state.var_counter,
@@ -787,6 +783,7 @@ function snapshot_machine(state) {
 function restore_machine(state, snap) {
   undo_trail(state, snap.trail_len);
   state.regs = Runtime.copy_table(snap.regs);
+  state.yregs = Runtime.copy_table(snap.yregs);
   state.cp = snap.cp;
   state.var_counter = snap.var_counter;
   state.mode = snap.mode;
