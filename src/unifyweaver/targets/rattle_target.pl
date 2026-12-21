@@ -41,7 +41,7 @@ target_info(info{
     file_extension: ".rs",
     runtime: rattle,
     features: [types, rust_dialect],
-    recursion_patterns: [tail_recursion],
+    recursion_patterns: [tail_recursion, linear_recursion],
     compile_command: "rattle build --unproved"
 }).
 
@@ -67,6 +67,14 @@ init_rattle_target :-
 %    seed(Int), items(List)        the values main uses (items only with input(fixed));
 %                                  seed must be an i64, and with input(fixed) every
 %                                  running value from it must be one too
+%    For the dialect form of factorial/2's shape (linear recursion on a number,
+%    which has only the dialect form so far):
+%    input(fixed | args)           fixed (default): main prints the value for n(Int);
+%                                  args: main reads n from its first argument and
+%                                  refuses one outside 0..20 (rattle_driver_main/4)
+%    n(Int)                        the n main uses with input(fixed), default 0;
+%                                  it must be in 0..20, as 20! is the last
+%                                  factorial that fits in an i64
 compile_predicate(hello/0, _Options, Code) :-
     !,
     hello_world(Code).
@@ -396,6 +404,122 @@ rattle_check_i64(V, Domain, PI) :-
     ->  true
     ;   throw(error(domain_error(Domain, V), context(rattle_target:PI, 'outside the i64 range')))
     ).
+
+%% ============================================
+%% LINEAR RECURSION (multifile dispatch, stage 2 S2.2)
+%% ============================================
+
+:- multifile linear_recursion:compile_linear_pattern/8.
+
+% Factorial's shape over a number, exact:
+%   p(0, 1).
+%   p(N, F) :- N > 0, N1 is N - 1, p(N1, F1), F is N * F1.
+% (F1 * N is also accepted, as add accepts H + Acc, and N + -1, which is how SWI
+% stores N - 1.) The Prolog multiplies after
+% the call, so its values are 0!, 1!, ..., n!, and the loop over 1..=n gives the
+% same values in the same order (acc is i! after step i). Any other clause set
+% fails, and compile_predicate/3 reports it unsupported: another base value or
+% index, another guard (N >= 0, N > 1), another step (N - 2), another combine
+% (N + F1, N * N1), an extra goal or clause. Only the dialect (.rs) form exists:
+% the plain form (a contract result ≡ FactorialSpec n) waits until the
+% counter-example search can read `for i in 1..=n` and spec equations over
+% integers (stage 2 plan, rule 3 and S2.2), so the hook declines it.
+linear_recursion:compile_linear_pattern(rattle, PredStr, 2, Base, Rec, _Memo, _Strategy, Code) :-
+    rattle_factorial_shape(Base, Rec),
+    catch(b_getval(rattle_hook_options, Opts), _, Opts = []),
+    option(rattle_form(dialect), Opts, plain),
+    atom_string(PredAtom, PredStr),
+    sanitize_rattle_name(PredAtom, SafeAtom),
+    atom_string(SafeAtom, Name),
+    rattle_factorial_code(Name, PredStr, Opts, Code).
+
+%% rattle_factorial_shape(+BaseClauses, +RecClauses)
+%  True only for exactly one base clause p(0, 1) and exactly one recursive clause
+%  p(N, F) :- N > 0, N1 is N - 1, p(N1, F1), F is N * F1 (or F1 * N), all
+%  distinct variables.
+rattle_factorial_shape([clause(BaseHead, true)], [clause(RecHead, Body)]) :-
+    BaseHead =.. [Name, Zero, One],
+    Zero == 0, One == 1,
+    RecHead =.. [Name, N, F],
+    var(N), var(F),
+    rattle_distinct_vars([N, F]),
+    strip_module_goal(Body, Body1),
+    nonvar(Body1), Body1 = (Guard, Rest1),
+    nonvar(Rest1), Rest1 = (Step, Rest2),
+    nonvar(Rest2), Rest2 = (Call0, Combine),
+    nonvar(Guard), Guard = (G1 > G2), G1 == N, G2 == 0,
+    nonvar(Step), Step = (N1 is StepExpr), var(N1),
+    rattle_decrement(StepExpr, N),
+    strip_module_goal(Call0, Call),
+    nonvar(Call), Call =.. [Name, C1, F1],
+    C1 == N1, var(F1),
+    rattle_distinct_vars([N, F, N1, F1]),
+    nonvar(Combine), Combine = (R is Prod), R == F,
+    nonvar(Prod), Prod = (X * Y),
+    (   X == N, Y == F1 -> true ; X == F1, Y == N ).
+
+% SWI stores `N1 is N - 1` as `N1 is N + -1` (clause/2 reads it back so), so
+% both are the same clause; the target cannot tell them apart.
+rattle_decrement(Expr, N) :-
+    nonvar(Expr),
+    (   Expr = (A - B), A == N, B == 1
+    ->  true
+    ;   Expr = (A + B), A == N, B == -1
+    ).
+
+%% rattle_factorial_max(-Max): the largest n whose n! fits in an i64 (20).
+rattle_factorial_max(Max) :-
+    rattle_factorial_max(1, 1, Max).
+rattle_factorial_max(K, Acc, Max) :-
+    Next is Acc * (K + 1),
+    (   rattle_in_i64(Next)
+    ->  K1 is K + 1, rattle_factorial_max(K1, Next, Max)
+    ;   Max = K
+    ).
+
+% Rust dialect: the loop with no contract, plus a main. The loop overflows for
+% n > 20 and gives 1 for negative n, where the Prolog fails, so main never calls
+% it outside 0..20: input(fixed) refuses such an n when it is generated, and
+% input(args) is the stage 2 driver with the domain 0..20 (rule 7).
+rattle_factorial_code(Name, PredStr, Opts, Code) :-
+    option(input(Input), Opts, fixed),
+    rattle_factorial_max(Max),
+    rattle_factorial_main(Input, Name, Max, Opts, Main),
+    format(string(Code),
+'// Generated by UnifyWeaver Rattle Target - Linear Recursion (Rust dialect)
+// Predicate: ~w/2
+
+fn ~w(n: i64) -> i64 {
+    let mut acc: i64 = 1;
+    for i in 1..=n {
+        acc *= i;
+    }
+    acc
+}
+
+~s', [PredStr, Name, Main]).
+
+rattle_factorial_main(fixed, Name, Max, Opts, Main) :-
+    !,
+    option(n(N), Opts, 0),
+    must_be(integer, N),
+    (   N >= 0, N =< Max
+    ->  true
+    ;   throw(error(domain_error(rattle_factorial_n, N),
+                    context(rattle_target:compile_predicate/3,
+                            'n is outside 0..20: negative n fails in Prolog, and 21! leaves the i64 range')))
+    ),
+    format(string(Main),
+'fn main() {
+    println!("{}", ~w(~d));
+}
+', [Name, N]).
+rattle_factorial_main(args, Name, Max, _Opts, Main) :-
+    !,
+    format(string(Call), "~w(driver_input)", [Name]),
+    rattle_driver_main(dialect, i64(0, Max), Call, Main).
+rattle_factorial_main(Input, _, _, _, _) :-
+    throw(error(domain_error(rattle_input, Input), context(rattle_target:compile_predicate/3, _))).
 
 %% ============================================
 %% DRIVER MAIN (stage 2)
