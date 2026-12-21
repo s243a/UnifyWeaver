@@ -161,6 +161,9 @@ Runtime.string_of = function (tab, id) {
 };
 
 Runtime.copy_table = function (t) {
+  // Register files are arrays so choice-point and Y save/restore can
+  // copy with slice. Bindings, switch cases, and other maps stay objects.
+  if (Array.isArray(t)) return t.slice();
   const out = {};
   if (!t) return out;
   const keys = Object.keys(t);
@@ -221,8 +224,8 @@ Runtime.new_state = function () {
   return {
     pc: 1,
     cp: 0,
-    regs: {},
-    yregs: {},
+    regs: [],
+    yregs: [],
     stack: [],
     cps: [],
     bindings: {},
@@ -240,6 +243,8 @@ Runtime.new_state = function () {
 
 // A/X live in state.regs (indices 1–16 and 101+). Y starts at 201 and
 // lives in state.yregs so Call/Allocate save and restore copy only Y.
+// Both stores are arrays: numeric WAM indices are array slots, and
+// copy_table uses slice rather than Object.keys.
 Runtime.get_reg = function (state, idx) {
   return idx >= 201 ? state.yregs[idx] : state.regs[idx];
 };
@@ -490,7 +495,7 @@ function snapshot_yregs(state) {
 }
 
 function restore_yregs(state, y) {
-  state.yregs = Runtime.copy_table(y);
+  state.yregs = Runtime.copy_table(y || []);
 }
 
 function push_y_save(state) {
@@ -763,8 +768,8 @@ function invoke_lowered_execute(program, state, fn) {
 
 function snapshot_machine(state) {
   return {
-    regs: Runtime.copy_table(state.regs),
-    yregs: Runtime.copy_table(state.yregs),
+    regs: Runtime.copy_table(state.regs || []),
+    yregs: Runtime.copy_table(state.yregs || []),
     cp: state.cp,
     trail_len: state.trail.length,
     var_counter: state.var_counter,
@@ -782,8 +787,8 @@ function snapshot_machine(state) {
 
 function restore_machine(state, snap) {
   undo_trail(state, snap.trail_len);
-  state.regs = Runtime.copy_table(snap.regs);
-  state.yregs = Runtime.copy_table(snap.yregs);
+  state.regs = Runtime.copy_table(snap.regs || []);
+  state.yregs = Runtime.copy_table(snap.yregs || []);
   state.cp = snap.cp;
   state.var_counter = snap.var_counter;
   state.mode = snap.mode;
