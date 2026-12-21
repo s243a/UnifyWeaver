@@ -63,11 +63,13 @@ test_allowlist :-
     ->  pass(T) ;   fail_test(T, 'allowlist mismatch') ).
 
 test_allowlist_trait_methods :-
-    T = 'Rattle: allowlist accepts trait methods, flags fold',
+    T = 'Rattle: allowlist accepts trait methods, flags par_iter',
     (   allowlist_problems("a.clone(); b.unwrap(); c.collect(); d.into_iter(); e.fmt(f);", [])
     ->  true ;   fail_test(T, 'trait method flagged'), fail ),
-    (   allowlist_problems("v.fold(0, f);", U), U == ["fold"]
-    ->  pass(T) ;   fail_test(T, 'fold not flagged') ).
+    % fold was the unknown name here until S2.3 regenerated the allowlist
+    % following the third_party links: Rattle's core defines Iterator::fold.
+    (   allowlist_problems("v.par_iter();", U), U == ["par_iter"]
+    ->  pass(T) ;   fail_test(T, 'par_iter not flagged') ).
 
 test_macro_allowlist_pass :-
     T = 'Rattle: println! and vec! pass the macro allowlist',
@@ -515,7 +517,8 @@ test_contract_search_refuses :-
 % Stage 2, S2.0: pattern dispatch. compile_predicate/3 asks the advanced
 % compiler's detectors in order with target(rattle); a predicate goes through
 % only if the Rattle hook of a pattern that recognises it accepts its clauses.
-:- dynamic factorial/2, test_fib/2, is_even/1, is_odd/1, count_items/3, list_length/2, rattle_probe_len/2.
+:- dynamic factorial/2, test_fib/2, is_even/1, is_odd/1, count_items/3, list_length/2, rattle_probe_len/2,
+   rattle_left_sub/2.
 factorial(0, 1).
 factorial(N, F) :- N > 0, N1 is N - 1, factorial(N1, F1), F is N * F1.
 test_fib(0, 0).
@@ -529,7 +532,12 @@ count_items([_|T], A, N) :- A1 is A + 1, count_items(T, A1, N).
 list_length([], 0).
 list_length([_|T], N) :- list_length(T, N0), N is N0 + 1.
 rattle_probe_len([], 0).
-rattle_probe_len([_|T], N) :- rattle_probe_len(T, N0), N is N0 + 1.
+% N0 + 2, not N0 + 1: the S2.3 hook accepts list_length/2's shape (in the
+% dialect form), and the probe must stay a shape only the probe hook takes.
+rattle_probe_len([_|T], N) :- rattle_probe_len(T, N0), N is N0 + 2.
+% R1 - H: a right fold with the item on the right, which S2.3 refuses.
+rattle_left_sub([], 0).
+rattle_left_sub([H|T], R) :- rattle_left_sub(T, R1), R is R1 - H.
 
 % A test-only Rattle hook for linear recursion that accepts rattle_probe_len/2
 % alone, to show that dispatch reaches a later pattern and returns its code.
@@ -557,7 +565,8 @@ test_dispatch_later_pattern :-
 % Each of these is recognised by a detector (so the test isn't vacuous) and
 % refused, because no Rattle hook accepts its clauses yet. count_items/3 left
 % this list in S2.1, which compiles its .rs form (test_steps_dialect), and
-% factorial/2 in S2.2 (test_factorial_dialect).
+% factorial/2 in S2.2 (test_factorial_dialect), and list_length/2 in S2.3
+% (test_list_fold_dialect).
 recognised(tail_recursion, PI) :- tail_recursion:can_compile_tail_recursion(PI).
 recognised(linear_recursion, PI) :- linear_recursion:can_compile_linear_recursion(PI).
 recognised(tree_recursion, PI) :- tree_recursion:can_compile_tree_recursion(PI).
@@ -567,7 +576,7 @@ recognised(mutual_recursion, PI) :-
 
 test_dispatch_refuses :-
     forall(member(PI-Pattern, [test_fib/2-tree_recursion,
-                               is_even/1-mutual_recursion, list_length/2-linear_recursion]),
+                               is_even/1-mutual_recursion, rattle_left_sub/2-linear_recursion]),
         (   format(atom(T), 'Rattle: ~w is recognised as ~w and refused', [PI, Pattern]),
             (   with_output_to(string(_), recognised(Pattern, PI)),
                 catch(( rattle_target:compile_predicate(PI, [rattle_form(dialect)], _), R = emitted ),
@@ -1473,6 +1482,313 @@ test_factorial_fixed_swi :-
     ;   format('[SKIP] ~w: rustc not found~n', [T])
     ).
 
+% Stage 2, S2.3: linear recursion on a list (list_length/2 and the right folds
+% p([], B). p([H|T], R) :- p(T, R1), R is Op(H, R1).), .rs form only. The loop
+% walks the list from right to left with the item on the left of the step, so
+% both the operand order and every running value match the Prolog.
+:- dynamic sum_right/2, sub_right/2, mul_right/2, len_from_max/2, rattle_list_probe/2.
+sum_right([], 0).
+sum_right([H|T], R) :- sum_right(T, R1), R is H + R1.
+sub_right([], 1).
+sub_right([H|T], R) :- sub_right(T, R1), R is H - R1.
+mul_right([], 1).
+mul_right([H|T], R) :- mul_right(T, R1), R is H * R1.
+len_from_max([], 9223372036854775807).
+len_from_max([_|T], N) :- len_from_max(T, N0), N is N0 + 1.
+
+list_code(PI, Opts, Code) :-
+    rattle_target:compile_predicate(PI, [rattle_form(dialect)|Opts], Code).
+
+% Pred-Step-Base-Loop for each step of the right fold.
+list_fold_case(list_length, add_one, 0,
+    "fn list_length(items: &[i64]) -> i64 {\n    let mut acc: i64 = 0;\n    for _ in items.iter().rev() {\n        acc += 1;\n    }\n    acc\n}\n").
+list_fold_case(sum_right, add, 0,
+    "fn sum_right(items: &[i64]) -> i64 {\n    let mut acc: i64 = 0;\n    for &item in items.iter().rev() {\n        acc = item + acc;\n    }\n    acc\n}\n").
+list_fold_case(sub_right, sub, 1,
+    "fn sub_right(items: &[i64]) -> i64 {\n    let mut acc: i64 = 1;\n    for &item in items.iter().rev() {\n        acc = item - acc;\n    }\n    acc\n}\n").
+list_fold_case(mul_right, mul, 1,
+    "fn mul_right(items: &[i64]) -> i64 {\n    let mut acc: i64 = 1;\n    for &item in items.iter().rev() {\n        acc = item * acc;\n    }\n    acc\n}\n").
+
+test_list_fold_golden :-
+    T = 'Rattle: list_length/2 dialect form with input(args) matches golden file',
+    list_code(list_length/2, [input(args)], Code),
+    read_file_to_string('tests/fixtures/rattle/list_length_args.rs', Golden, [encoding(utf8)]),
+    (   Code == Golden -> pass(T) ;   fail_test(T, 'differs from tests/fixtures/rattle/list_length_args.rs') ).
+
+test_list_fold_dialect :-
+    forall(list_fold_case(Pred, Step, _Base, Loop),
+        (   format(atom(T), 'Rattle: ~w/2 (~w) gets its .rs form through the linear recursion hook, right to left, lint clean', [Pred, Step]),
+            (   rattle_compile_pattern(Pred/2, [rattle_form(dialect)], linear_recursion, _),
+                list_code(Pred/2, [items([4, 5])], F),
+                list_code(Pred/2, [], F0),
+                list_code(Pred/2, [input(args)], A),
+                sub_string(F, _, _, _, Loop), sub_string(A, _, _, _, Loop),
+                format(string(FCall), "println!(\"{}\", ~w(&items));", [Pred]),
+                sub_string(F, _, _, _, "let items: [i64; 2] = [4, 5];"), sub_string(F, _, _, _, FCall),
+                sub_string(F0, _, _, _, "let items: [i64; 0] = [];"),
+                format(string(ACall), "println!(\"{}\", ~w(&driver_input));", [Pred]),
+                sub_string(A, _, _, _, ACall),
+                sub_string(A, _, _, _, "in driver_input.iter().rev() {"),
+                \+ sub_string(F, _, _, _, "requires"), \+ sub_string(A, _, _, _, "#[unconfined]"),
+                lint_rattle_source(F, [form(dialect)], []), allowlist_problems(F, []),
+                lint_rattle_source(A, [form(dialect)], []), allowlist_problems(A, [])
+            ->  pass(T) ;   fail_test(T, 'bad .rs form') ) )).
+
+% rev comes from Rattle's core through the third_party links; the allowlist
+% was regenerated following them (stage 2 plan, S2.3).
+test_allowlist_rev :-
+    T = 'Rattle: the allowlist knows rev (regenerated following the third_party links)',
+    (   allowlist_problems("fn f(items: &[i64]) -> usize { items.iter().rev().count() }", [])
+    ->  pass(T) ;   fail_test(T, 'rev, iter or count not allowed') ).
+
+test_list_fold_plain_refused :-
+    forall(list_fold_case(Pred, _, _, _),
+        (   format(atom(T), 'Rattle: ~w/2 has no .rt form or specs yet', [Pred]),
+            (   catch(( rattle_target:compile_predicate(Pred/2, [], _), R1 = emitted ),
+                      error(domain_error(rattle_supported_predicate, Pred/2), _), R1 = refused),
+                R1 == refused,
+                catch(( rattle_specs(Pred/2, _), R2 = emitted ),
+                      error(domain_error(rattle_supported_predicate, Pred/2), _), R2 = refused),
+                R2 == refused
+            ->  pass(T) ;   fail_test(T, 'plain form or specs emitted') ) )).
+
+% The fixed main computes the right fold's running values when it is generated.
+% [i64::MAX, 1, -1] fits as a right fold (-1, 0, i64::MAX) though it overflows
+% left to right; [1, i64::MAX] doesn't (i64::MAX, then 1 + i64::MAX). For -
+% from base 1, [-1, i64::MIN + 1] gives i64::MIN, then i64::MAX; [1, i64::MIN + 1]
+% leaves i64 at the outer step.
+test_list_fold_fixed_refused :-
+    T = 'Rattle: fixed right-fold main checks the running values from the right at generation',
+    Max = 9223372036854775807, Min is -Max - 1, P62 is 2^62, M62 is -P62,
+    (   list_code(sum_right/2, [items([Max, 1, -1])], _),
+        catch(list_code(sum_right/2, [items([1, Max])], _),
+              error(domain_error(rattle_i64_running_values, 0-[1, Max]), _), C1 = true), C1 == true,
+        Min1 is Min + 1,
+        list_code(sub_right/2, [items([-1, Min1])], _),
+        catch(list_code(sub_right/2, [items([1, Min1])], _),
+              error(domain_error(rattle_i64_running_values, 1-[1, Min1]), _), C2 = true), C2 == true,
+        list_code(mul_right/2, [items([M62, 2])], _),
+        catch(list_code(mul_right/2, [items([P62, 2])], _),
+              error(domain_error(rattle_i64_running_values, 1-[P62, 2]), _), C3 = true), C3 == true,
+        list_code(len_from_max/2, [items([])], _),
+        catch(list_code(len_from_max/2, [items([7])], _),
+              error(domain_error(rattle_i64_running_values, Max-[7]), _), C4 = true), C4 == true,
+        Big is Max + 1,
+        catch(list_code(list_length/2, [items([Big])], _), error(domain_error(rattle_i64_item, Big), _), C5 = true),
+        C5 == true,
+        catch(list_code(list_length/2, [items([a])], _), error(type_error(_, _), _), C6 = true), C6 == true,
+        catch(list_code(list_length/2, [input(stdin)], _), error(domain_error(rattle_input, stdin), _), C7 = true),
+        C7 == true
+    ->  pass(T) ;   fail_test(T, 'running values not checked from the right') ).
+
+% Assert Clauses as rattle_list_probe/2, try its .rs form, then remove them.
+probe_list(Clauses, Result) :-
+    retractall(rattle_list_probe(_, _)),
+    forall(member(C, Clauses), assertz(C)),
+    call_cleanup(
+        catch(( rattle_target:compile_predicate(rattle_list_probe/2, [rattle_form(dialect)], _), Result = emitted ),
+              error(domain_error(rattle_supported_predicate, rattle_list_probe/2), _), Result = refused),
+        retractall(rattle_list_probe(_, _))).
+
+list_rec(Expr, H, R1, R, (rattle_list_probe([H|T], R) :- rattle_list_probe(T, R1), R is Expr)).
+
+% The right folds only in their exact shapes. The accepted shapes go through the
+% same probe, so a refusal below isn't the probe failing for another reason.
+test_list_fold_shapes :-
+    T = 'Rattle: right folds accepted only in their exact shapes',
+    B = (rattle_list_probe([], 0) :- true),
+    list_rec(R1x + 1, _, R1x, _, C1),
+    list_rec(1 + R2x, _, R2x, _, C2),
+    list_rec(H3 + R3, H3, R3, _, C3),
+    list_rec(R4 + H4, H4, R4, _, C4),
+    list_rec(H5 - R5, H5, R5, _, C5),
+    list_rec(H6 * R6, H6, R6, _, C6),
+    list_rec(R7 - H7, H7, R7, _, C7),
+    list_rec(R8 * H8, H8, R8, _, C8),
+    list_rec(R9 + 2, _, R9, _, C9),
+    list_rec(H10 + H10, H10, _, _, C10),
+    list_rec(H11 * H11, H11, _, _, C11),
+    list_rec(R12 * R12, _, R12, _, C12),
+    list_rec(H13 - H13, H13, _, _, C13),
+    findall(Label-R,
+        (   member(Label-Clauses, [
+                'R1 + 1'-[B, C1], '1 + R1'-[B, C2], 'H + R1'-[B, C3], 'R1 + H'-[B, C4],
+                'H - R1'-[B, C5], 'H * R1'-[B, C6],
+                'base -5'-[(rattle_list_probe([], -5) :- true), C5],
+                'R1 - H'-[B, C7], 'R1 * H'-[B, C8], 'R1 + 2'-[B, C9], 'H + H'-[B, C10],
+                'H * H'-[B, C11], 'R1 * R1'-[B, C12], 'H - H'-[B, C13],
+                'base variable'-[(rattle_list_probe([], _) :- true), C3],
+                'base 0.0'-[(rattle_list_probe([], 0.0) :- true), C3],
+                'base atom'-[(rattle_list_probe([], zero) :- true), C3],
+                'two base clauses'-[B, (rattle_list_probe([_], 1) :- true), C3],
+                'extra goal'-[B, (rattle_list_probe([Ha|Ta], Ra) :- Ha > 0, rattle_list_probe(Ta, Ra1), Ra is Ha + Ra1)],
+                'combine before call'-[B, (rattle_list_probe([Hb|Tb], Rb) :- Rb is Hb + Rb1, rattle_list_probe(Tb, Rb1))],
+                'call on the whole list'-[B, (rattle_list_probe([Hc|Tc], Rc) :- rattle_list_probe([Hc|Tc], Rc1), Rc is Hc + Rc1)],
+                'result is R1'-[B, (rattle_list_probe([Hd|Td], _Rd) :- rattle_list_probe(Td, Rd1), Rd1 is Hd + Rd1)],
+                'base on a non-empty list'-[(rattle_list_probe([0], 0) :- true), C3]]),
+            probe_list(Clauses, R)
+        ),
+        Rs),
+    Want = ['R1 + 1'-emitted, '1 + R1'-emitted, 'H + R1'-emitted, 'R1 + H'-emitted,
+            'H - R1'-emitted, 'H * R1'-emitted, 'base -5'-emitted,
+            'R1 - H'-refused, 'R1 * H'-refused, 'R1 + 2'-refused, 'H + H'-refused,
+            'H * H'-refused, 'R1 * R1'-refused, 'H - H'-refused,
+            'base variable'-refused, 'base 0.0'-refused, 'base atom'-refused,
+            'two base clauses'-refused, 'extra goal'-refused, 'combine before call'-refused,
+            'call on the whole list'-refused, 'result is R1'-refused,
+            'base on a non-empty list'-refused],
+    (   Rs == Want ->  pass(T) ;   fail_test(T, Rs) ).
+
+% A base outside i64 is refused with its own error, since it is emitted as an
+% i64 literal.
+test_list_fold_base_refused :-
+    T = 'Rattle: a right fold whose base is outside i64 is refused',
+    Big is 9223372036854775807 + 1,
+    retractall(rattle_list_probe(_, _)),
+    assertz(rattle_list_probe([], Big)),
+    assertz((rattle_list_probe([H|T0], R) :- rattle_list_probe(T0, R1), R is H + R1)),
+    call_cleanup(
+        catch(( rattle_target:compile_predicate(rattle_list_probe/2, [rattle_form(dialect)], _), Res = emitted ),
+              error(domain_error(rattle_base, Big), _), Res = refused),
+        retractall(rattle_list_probe(_, _))),
+    (   Res == refused ->  pass(T) ;   fail_test(T, Res) ).
+
+% A same-named predicate in another module is not the self-call (dot's reviews
+% of #4552): dispatch refuses it, and so does the hook given its clauses directly,
+% whether the call or the whole body is qualified.
+:- dynamic rattle_other_mod:rattle_list_probe/2.
+test_list_fold_other_module :-
+    T = 'Rattle: a call to a same-named predicate in another module is not taken for the self-call',
+    B = (rattle_list_probe([], 0) :- true),
+    Rec = (rattle_list_probe([H|T0], R) :- rattle_other_mod:rattle_list_probe(T0, R1), R is H + R1),
+    probe_list([B, Rec], Res),
+    Head = rattle_list_probe([H2|T2], R2),
+    Body = (rattle_other_mod:rattle_list_probe(T2, R12), R2 is H2 + R12),
+    UBody = (user:rattle_list_probe(T2, R12), R2 is H2 + R12),
+    WBody = rattle_other_mod:(rattle_list_probe(T2, R12), R2 is H2 + R12),
+    UWBody = user:(rattle_list_probe(T2, R12), R2 is H2 + R12),
+    BaseC = [clause(rattle_list_probe([], 0), true)],
+    b_setval(rattle_hook_options, [rattle_form(dialect)]),
+    (   Res == refused,
+        \+ linear_recursion:compile_linear_pattern(rattle, "rattle_list_probe", 2, BaseC, [clause(Head, Body)], false, standard, _),
+        \+ linear_recursion:compile_linear_pattern(rattle, "rattle_list_probe", 2, BaseC, [clause(Head, WBody)], false, standard, _),
+        linear_recursion:compile_linear_pattern(rattle, "rattle_list_probe", 2, BaseC, [clause(Head, UBody)], false, standard, Code),
+        sub_string(Code, _, _, _, "acc = item + acc;"),
+        linear_recursion:compile_linear_pattern(rattle, "rattle_list_probe", 2, BaseC, [clause(Head, UWBody)], false, standard, _)
+    ->  pass(T) ;   fail_test(T, Res) ).
+
+test_list_fold_renamed :-
+    T = 'Rattle: a renamed right fold gets its own name; ghost is mapped, driver_input refused',
+    (   with_list_shape(ghost, rattle_target:compile_predicate(ghost/2, [rattle_form(dialect), items([2])], Ghost)),
+        sub_string(Ghost, _, _, _, "fn ghost_(items: &[i64]) -> i64 {"),
+        sub_string(Ghost, _, _, _, "println!(\"{}\", ghost_(&items));"),
+        with_list_shape(driver_input,
+            catch(( rattle_target:compile_predicate(driver_input/2, [rattle_form(dialect)], _), R = emitted ),
+                  error(domain_error(rattle_predicate_name, driver_input), _), R = refused)),
+        R == refused
+    ->  pass(T) ;   fail_test(T, 'renamed right fold code wrong') ).
+
+with_list_shape(Name, Goal) :-
+    H1 =.. [Name, [], 0],
+    H2 =.. [Name, [H|T], R], C2 =.. [Name, T, R1],
+    assertz(H1), assertz((H2 :- C2, R is H + R1)),
+    functor(G, Name, 2),
+    call_cleanup(Goal, retractall(G)).
+
+test_maraca_list_fold :-
+    maraca_check('Rattle: right-fold .rs forms parse (maraca-pl)',
+        forall(list_fold_case(Pred, _, _, _),
+            ( list_code(Pred/2, [items([4, 5])], F), parses(F),
+              list_code(Pred/2, [input(args)], A), parses(A) ))).
+
+test_driver_right_totals_spec :-
+    T = 'Rattle: the right-total driver refuses an unknown step or a base outside i64',
+    Big is 9223372036854775807 + 1,
+    (   catch(rattle_driver_main(dialect, i64_list_right_totals(div, 0), "f()", _),
+              error(domain_error(rattle_fold_step, div), _), C1 = true), C1 == true,
+        catch(rattle_driver_main(dialect, i64_list_right_totals(add, Big), "f()", _),
+              error(domain_error(rattle_base, Big), _), C2 = true), C2 == true
+    ->  pass(T) ;   fail_test(T, 'bad spec accepted') ).
+
+% Pred-Accepted-Refused: lists given as driver arguments. The accepted ones
+% must print what SWI gives; the refused ones (a running value of the right fold
+% leaves i64, or a part isn't an i64) must exit 2 with no output.
+% "9223372036854775807,2,0" is accepted (from the right: 0, 0, 0), though it
+% overflows left to right; "0,9223372036854775807,2" is refused, though its
+% result is 0, since the running value 9223372036854775807 * 2 leaves i64.
+list_fold_driver_cases(list_length, ["", "7", "1,2,3", "-4,0,9223372036854775807,5"], ["x", "1,,2"]).
+list_fold_driver_cases(sum_right,
+    ["", "3,-2,5", "9223372036854775807,1,-1", "-9223372036854775808,0"],
+    ["1,9223372036854775807", "-1,-9223372036854775808", "1.5"]).
+list_fold_driver_cases(sub_right,
+    ["", "10,3", "5,4,3,2", "-1,-9223372036854775807"],
+    ["1,-9223372036854775807", "0,-9223372036854775808", "9223372036854775807,-1"]).
+list_fold_driver_cases(mul_right,
+    ["", "2,3,4", "-4611686018427387904,2", "9223372036854775807,2,0"],
+    ["4611686018427387904,2", "3,3074457345618258603", "0,9223372036854775807,2"]).
+list_fold_driver_cases(len_from_max, [""], ["7", "1,2"]).
+
+test_list_fold_swi :-
+    T = 'Rattle: right-fold drivers match SWI and refuse running values outside i64 (overflow checks on and -O)',
+    (   process_which(rustc)
+    ->  forall(list_fold_driver_cases(Pred, Accept, Refuse),
+            (   list_code(Pred/2, [input(args)], Code),
+                forall(member(Flags, [['-C', 'overflow-checks=on'], ['-O', '-C', 'overflow-checks=off']]),
+                    with_built_flags(Code, rattle_list, Flags, Bin,
+                        list_fold_cases(Bin, Pred, Accept, Refuse, Flags, T), T)) ))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+list_fold_cases(Bin, Pred, Accept, Refuse, Flags, T) :-
+    findall(Arg-Got,
+        (   member(Arg, Accept),
+            arg_list(Arg, Items),
+            Goal =.. [Pred, Items, Expected], call(Goal),
+            run_bin(Bin, [Arg], S, O),
+            \+ ( S == exit(0), number_string(Got0, O), Got0 =:= Expected ),
+            Got = S-O-Expected
+        ),
+        Bad),
+    findall(Arg-S-O, ( member(Arg, Refuse), run_bin(Bin, [Arg], S, O), \+ ( S == exit(2), O == "" ) ), BadRefuse),
+    run_bin(Bin, [], SM, OM),
+    (   Bad == [], BadRefuse == [], SM == exit(2), OM == ""
+    ->  format('[PASS] ~w (~w, ~w)~n', [T, Pred, Flags])
+    ;   fail_test(T, cases(Pred, Flags, Bad, BadRefuse, SM-OM))
+    ).
+
+arg_list("", []) :- !.
+arg_list(Arg, Items) :-
+    split_string(Arg, ",", " ", Parts),
+    maplist([P, N]>>number_string(N, P), Parts, Items).
+
+% The plan's check for swapped operands and the wrong order: items [10, 3] from
+% base 1 give 10 - (3 - 1) = 8; a left fold would give (1 - 10) - 3 = -12 and
+% swapped operands (3 - 1) ... give other values.
+test_list_fold_sub_order :-
+    T = 'Rattle: sub_right on [10, 3] from base 1 gives 10 - (3 - 1) = 8, as SWI does',
+    (   process_which(rustc)
+    ->  list_code(sub_right/2, [items([10, 3])], Code),
+        with_built(Code, rattle_subr, Bin,
+            (   run_bin(Bin, [], S, O), sub_right([10, 3], Expected),
+                (   Expected =:= 8, S == exit(0), O == "8"
+                ->  pass(T) ;   fail_test(T, got(S, O, Expected)) ) ), T)
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+test_list_fold_fixed_swi :-
+    T = 'Rattle: fixed right-fold mains build with rustc and match SWI',
+    (   process_which(rustc)
+    ->  forall(( list_fold_case(Pred, _, _, _), member(Items, [[], [4, 5], [3, -7, 2]]) ),
+            (   list_code(Pred/2, [items(Items)], Code),
+                Goal =.. [Pred, Items, Expected], call(Goal),
+                with_built(Code, rattle_listf, Bin,
+                    (   run_bin(Bin, [], S, O),
+                        (   S == exit(0), number_string(Got, O), Got =:= Expected
+                        ->  format('[PASS] ~w (~w, ~w)~n', [T, Pred, Items])
+                        ;   fail_test(T, mismatch(Pred, Items, S, O, Expected)) ) ), T) ))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
 % Check 9: rewrite check, slice R1 of docs/proposals/RATTLE_REWRITE_PROOFS.md
 % (tests/rattle_check/rewrite_check.pl). T1 turns the loop into a checked
 % left fold in Either Panic; T3, under a requires that is the resolved
@@ -1688,5 +2004,10 @@ run_tests :-
     test_factorial_max, test_factorial_golden, test_factorial_dialect, test_factorial_plain_refused,
     test_factorial_fixed_refused, test_factorial_shapes, test_factorial_renamed, test_maraca_factorial,
     test_factorial_swi, test_factorial_fixed_swi,
+    test_list_fold_golden, test_list_fold_dialect, test_allowlist_rev, test_list_fold_plain_refused,
+    test_list_fold_fixed_refused, test_list_fold_shapes, test_list_fold_base_refused, test_list_fold_other_module,
+    test_list_fold_renamed,
+    test_maraca_list_fold, test_driver_right_totals_spec, test_list_fold_swi, test_list_fold_sub_order,
+    test_list_fold_fixed_swi,
     test_rewrite_check, test_rewrite_theorem_samples, test_rewrite_mutants,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).

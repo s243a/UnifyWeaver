@@ -4,7 +4,8 @@ Status: Stage 1 done (`test_sum/3`); stage 2 is planned in
 [proposals/RATTLE_STAGE2_PLAN.md](proposals/RATTLE_STAGE2_PLAN.md), and its groundwork
 (S2.0: pattern dispatch, driver `main`, `vec!` forms) is in, as is S2.1 (the `Acc + 1`,
 `Acc - H` and `Acc * H` steps in both forms, and the driver's running-value check)
-and S2.2's `.rs` form (`factorial/2` as a loop, with the driver's domain `0..20`). Pinned against
+S2.2's `.rs` form (`factorial/2` as a loop, with the driver's domain `0..20`) and S2.3's
+`.rs` form (`list_length/2` and the right folds, walked from right to left). Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
 
@@ -62,9 +63,10 @@ mutual), each with `target(rattle)`. The first pattern whose detector recognises
 predicate and whose Rattle hook accepts its clauses gives the code
 (`rattle_compile_pattern/4` also returns the pattern). A detector recognising the
 pattern is not enough: the tail recursion hook accepts only `test_sum/3`'s shape
-(and, since S2.1, the steps below), and the linear recursion hook (since S2.2) only
-`factorial/2`'s, so `test_fib/2` (tree), `is_even/1` (mutual) and `list_length/2`
-(linear) are each recognised and refused with
+(and, since S2.1, the steps below), and the linear recursion hook only `factorial/2`'s
+(S2.2) and the right folds' (S2.3, `list_length/2` among them), so `test_fib/2` (tree),
+`is_even/1` (mutual) and a right fold with the item on the right of the step (`R1 - H`,
+linear) are each recognised and refused with
 `domain_error(rattle_supported_predicate, _)`. Linear
 recursion treated as tail, fold and general recursion are not asked (deferred in the
 plan). `test_sum/3` goes through the tail recursion hook as before, and its output is
@@ -295,3 +297,79 @@ builds the driver with `-C overflow-checks=on` and with `-O -C overflow-checks=o
 and it matches SWI for every `n` in `0..20` and refuses `21`, `-1`, `i64::MAX`, `abc`,
 `2.0` and a missing argument; the fixed `main` matches SWI for 0, 1, 5 and 20; and
 each near-miss shape above is refused while the accepted ones are emitted.
+
+## Stage 2, S2.3: linear recursion on a list (`.rs` form)
+
+The linear recursion hook accepts the list fold shapes, each exact, under any name:
+
+```prolog
+p([], B).                                  % B an integer literal
+p([H|T], R) :- p(T, R1), R is Step.
+```
+
+| Step | Shape | Loop body |
+|---|---|---|
+| `add_one` | `R1 + 1` or `1 + R1` (`list_length/2`; `H` unused) | `acc += 1` (`for _ in items.iter().rev()`) |
+| `add` | `H + R1` or `R1 + H` | `acc = item + acc` |
+| `sub` | `H - R1` | `acc = item - acc` |
+| `mul` | `H * R1` | `acc = item * acc` |
+
+The Prolog combines after the call, so the result is a right fold: the last item is
+combined with `B` first. The function starts from `B` and walks the list from right to
+left with the item on the left of the step, so the operand order and every running
+value match the Prolog:
+
+```rust
+fn sub_right(items: &[i64]) -> i64 {
+    let mut acc: i64 = 1;
+    for &item in items.iter().rev() {
+        acc = item - acc;
+    }
+    acc
+}
+```
+
+A left-to-right loop would be wrong even for `+`: `[i64::MAX, 1, -1]` overflows left to
+right but not as a right fold (`-1`, `0`, `i64::MAX`). For `-`, items `[10, 3]` from base
+1 give `10 - (3 - 1) = 8`, which catches the wrong order (a left fold gives `-12`) and
+swapped operands alike. Refused: `R1 - H` and `R1 * H` (as S2.1 refuses `H - Acc` and
+`H * Acc`), `R1 + 2`, `H + H`, `H * H`, `R1 * R1`, `H - H`, a base that is a variable,
+a float or an atom, a second base clause, a base on a non-empty list, an extra goal,
+the combine before the call, a call on the whole list, a combine that binds `R1`, and a
+call to a same-named predicate in another module (`other:p(T, R1)`, or the whole body
+qualified, `other:(p(T, R1), R is H + R1)`).
+A base outside `i64` is refused with `domain_error(rattle_base, B)`, since it is emitted
+as an `i64` literal.
+
+Domain (rule 7): every running value of the right fold from the base, the base
+included, fits in an `i64`. `input(args)` is the stage 2 driver with
+`i64_list_right_totals(Step, B)`, which checks this before the call with `checked_add`,
+`checked_sub` or `checked_mul`, walking the list from right to left with the item on
+the left (golden file `tests/fixtures/rattle/list_length_args.rs`); so
+`9223372036854775807,2,0` is accepted by the `*` fold from 1 (0, 0, 0) and
+`0,9223372036854775807,2` refused, though its Prolog result is 0. The default
+`input(fixed)` prints the value for `items(List)` and refuses a list whose running values
+leave `i64` when it is generated, with `domain_error(rattle_i64_running_values, B-Items)`
+(and an item outside `i64` with `domain_error(rattle_i64_item, Item)`).
+
+`rev` and the iterator methods: the std allowlist was made without following the
+symlinks from `library/{std,core,alloc}/src` into `library/third_party`, and missed
+`rev` (`third_party/rust/core/src/iter/iterator.rt`, line 212). It is regenerated
+following them (the command is in its header): 892 names are added, `rev`, `fold` and
+`rfold` among them, and none removed. It is a name check, not evidence that a method
+resolves or is supported on a given type. The lint's unknown-method test now uses
+`par_iter`, since Rattle's core defines `fold`.
+
+The plain `.rt` form (contract `result ≡ foldr Op B items.now`, its `requires` a
+right-to-left prefix-fits definition) waits until the counter-example search reads
+`items.iter().rev()` and `foldr` (stage 2 plan, rule 3), so in the plain form the right
+folds are refused, and `rattle_specs/2` refuses them; the rewrite check's T2 (slice R2 of
+[RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md)) comes with it.
+
+Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
+each step's driver with `-C overflow-checks=on` and with `-O -C overflow-checks=off`,
+and it matches SWI on accepted lists and exits 2 on refused ones (a running value
+outside `i64` at an inner or the outer step, a part that isn't an `i64`, a missing
+argument), including a `list_length`-shaped fold from base `i64::MAX`, which accepts
+only `[]`; the fixed `main` matches SWI on three lists per step; and each near-miss
+shape above is refused while the accepted ones are emitted.
