@@ -21,19 +21,25 @@
 % The fragment
 %   Rattle: `#[...]` attributes; one `pub fn name(p: T, ...) -> i64` with
 %     optional `requires { Term }` and `ensures { Term }`; T is i64 or &[i64];
-%     statements `let [mut] x: i64 = E;`, `x = E;`, `x += E;`, `x -= E;`
-%     (only to a `let mut`; parameters and loop variables are immutable),
-%     `for &x in xs { ... }`, and a tail expression; E is a name, an integer,
+%     statements `let [mut] x: i64 = E;`, `x = E;`, `x += E;`, `x -= E;`,
+%     `x *= E;` (only to a `let mut`; parameters and loop variables are
+%     immutable), `for &x in xs { ... }`, `for _ in xs { ... }`, and a tail
+%     expression; E is a name (not `_`), an integer,
 %     `E + E`, `E - E`, `E * E` or `(E)`. i64 arithmetic that overflows
 %     panics, as Rattle's `+` on i64 does (panics_only_if not Fits 64).
 %   AnTT terms: names, `p.now` (the value behind parameter p), `specs.Name`
 %     (a definition in the crate's specs/Lib.antt), integer literals,
-%     application, `λ x y. t`, `+ℤ`, `∷`, `[]`, `×` (both hold) and `≡`.
+%     application, `λ x y. t` (a binder may be `_`), `+ℤ` and `-ℤ` (infixl
+%     65), `*ℤ` (infixl 70), `pos n` (the ℤ literal for a natural number n),
+%     `∷`, `[]`, `×` (both hold) and `≡`. The fixities are
+%     RattleIntegers.Integer's (logic/semantics/integers/src/Integer.antt,
+%     lines 41 and 42, at the pinned commit).
 %     Library names: foldl (std.List, imported with `ghost { from std.List
 %     use foldl };`) and Fits (Rattle.core.specs.Numbers.Int:
 %     least bits ≤ℤ n × n ≤ℤ greatest bits, i.e. a signed range).
 %   specs/Lib.antt: `from ... use ...` lines, signatures, and equations
-%     `Name pat ... = Term` with patterns name, [], (x ∷ rest) or an integer,
+%     `Name pat ... = Term` with patterns name, `_`, [], (x ∷ rest) (x may be
+%     `_`) or an integer,
 %     tried in order.
 %
 % A check, for each input whose parameters have the declared types:
@@ -307,14 +313,21 @@ stmts([S|Ss]) --> stmt(S), !, ws, ( { S = tail(_) } -> { Ss = [] } ; stmts(Ss) )
 stmts([]) --> [].
 
 stmt(let(N, M, E)) --> "let", ws1, ( "mut", ws1 -> { M = mut } ; { M = imm } ), ident(N), ws, ":", ws, "i64", ws, "=", ws, expr(E), ws, ";".
-stmt(for(X, Xs, Body)) --> "for", ws1, "&", ident(X), ws1, "in", ws1, ident(Xs), ws, "{", ws, stmts(Body), ws, "}".
+stmt(for(X, Xs, Body)) --> "for", ws1, for_pat(X), ws1, "in", ws1, ident(Xs), ws, "{", ws, stmts(Body), ws, "}".
 stmt(assign(N, Op, E)) --> ident(N), { \+ keyword(N) }, ws, assign_op(Op), ws, expr(E), ws, ";".
 stmt(tail(E)) --> expr(E), ws, peek_close.
 
 peek_close, "}" --> "}".
 
+% `&x` binds each item; `_` binds nothing (wild).
+for_pat(X) --> "&", !, ident(X), { X == '_' -> fragment_error(for_pattern('&_')) ; true }.
+for_pat('_') --> "_", \+ id_char.
+
+id_char --> [C], { code_type(C, csym) }.
+
 assign_op(add) --> "+=".
 assign_op(sub) --> "-=".
+assign_op(mul) --> "*=".
 assign_op(set) --> "=", \+ "=".
 
 keyword(K) :- memberchk(K, [let, for, in, mut, fn, pub, while, loop, if, else, match, return]).
@@ -328,7 +341,7 @@ term_rest(L, T) --> ws, "*", \+ "=", !, ws, factor(R), term_rest(op(mul, L, R), 
 term_rest(T, T) --> [].
 factor(int(I)) --> digits(Ds), !, { number_codes(I, Ds) }.
 factor(E) --> "(", !, ws, expr(E), ws, ")".
-factor(var(N)) --> ident(N), { keyword(N) -> fragment_error(keyword(N)) ; true }.
+factor(var(N)) --> ident(N), { keyword(N) -> fragment_error(keyword(N)) ; N == '_' -> fragment_error(wild_in_expression) ; true }.
 
 ident(N) --> [C], { code_type(C, csymf) }, idrest(Cs), { atom_codes(N, [C|Cs]) }.
 idrest([C|Cs]) --> [C], { code_type(C, csym) }, !, idrest(Cs).
@@ -375,9 +388,11 @@ run_stmt(for(X, Xs, Body), Env0, Env, none) :-
     foldl(run_iteration(X, Body), List, Env0, Env).
 run_stmt(tail(E), Env, Env, ret(V)) :- eval_expr(E, Env, V).
 
-% Each iteration binds X afresh; names let inside the body go out of scope.
+% Each iteration binds X afresh (nothing for `_`); names let inside the body
+% go out of scope.
 run_iteration(X, Body, Item, Env0, Env) :-
-    run_stmts(Body, [X=Item, mutability(X, imm)|Env0], Env1, R),
+    (   X == '_' -> Env0b = Env0 ; Env0b = [X=Item, mutability(X, imm)|Env0] ),
+    run_stmts(Body, Env0b, Env1, R),
     ( R == none -> true ; fragment_error(tail_expression_in_loop) ),
     length(Env0, N0), length(Env1, N1), Drop is N1 - N0,
     length(Inner, Drop), append(Inner, Env, Env1).
@@ -409,7 +424,8 @@ set_var(N, _, [], _) :- fragment_error(unbound(N)).
 %% ============================================================
 
 % Parsed terms: n(Name), param(P) for p.now, spec(Name), num(I),
-% app(F, A), lam(X, T), bin(Op, L, R) with Op in plus, cons, both, equiv.
+% app(F, A), lam(X, T), bin(Op, L, R) with Op in plus, minus, times, cons,
+% both, equiv. A `_` binder is lam('_', T).
 
 antt_term(Text, Term) :-
     (   catch(antt_tokens(term, Text, Toks0), _, fail), is_list(Toks0)
@@ -423,13 +439,20 @@ antt_term(Text, Term) :-
 tok_kind(T, K) :- arg(1, T, K).
 layout_tok(K) :- memberchk(K, [vopen, vsep, vclose]).
 
-% Lowest to highest: ≡, ×, ∷ (right), +ℤ (left), application.
+% Lowest to highest: ≡, ×, ∷ (right), +ℤ and -ℤ (left, 65), *ℤ (left, 70),
+% application.
 t_equiv(T) --> t_both(L), ( [name('≡')] -> t_both(R), { T = bin(equiv, L, R) } ; { T = L } ).
 t_both(T) --> t_cons(L), ( [rw('×')] -> t_both(R), { T = bin(both, L, R) } ; { T = L } ).
 t_cons(T) --> t_plus(L), ( [name('∷')] -> t_cons(R), { T = bin(cons, L, R) } ; { T = L } ).
-t_plus(T) --> t_app(L), t_plus_rest(L, T).
-t_plus_rest(L, T) --> [name('+ℤ')], !, t_app(R), t_plus_rest(bin(plus, L, R), T).
+t_plus(T) --> t_times(L), t_plus_rest(L, T).
+t_plus_rest(L, T) --> [name(N)], { add_op(N, Op) }, !, t_times(R), t_plus_rest(bin(Op, L, R), T).
 t_plus_rest(T, T) --> [].
+t_times(T) --> t_app(L), t_times_rest(L, T).
+t_times_rest(L, T) --> [name('*ℤ')], !, t_app(R), t_times_rest(bin(times, L, R), T).
+t_times_rest(T, T) --> [].
+
+add_op('+ℤ', plus).
+add_op('-ℤ', minus).
 t_app(T) --> [rw('λ')], !, lam_names(Xs), { Xs \== [] }, [p('.')], t_equiv(B),
     { nest_lambdas(Xs, B, T) }.
 t_app(T) --> t_atom(F), t_app_rest(F, T).
@@ -440,6 +463,7 @@ nest_lambdas([], B, B).
 nest_lambdas([X|Xs], B, lam(X, T)) :- nest_lambdas(Xs, B, T).
 
 lam_names([X|Xs]) --> [name(X)], { plain_name(X) }, !, lam_names(Xs).
+lam_names(['_'|Xs]) --> [rw('_')], !, lam_names(Xs).
 lam_names([]) --> [].
 
 t_atom(T) --> [p('(')], !, t_equiv(T), [p(')')].
@@ -447,7 +471,7 @@ t_atom(num(I)) --> [num(I, _)], !.
 t_atom(T) --> [qname(Q)], !, { qname_term(Q, T) }.
 t_atom(n(N)) --> [name(N)], { plain_name(N) ; N == '[]' }.
 
-plain_name(N) :- \+ memberchk(N, ['≡', '∷', '+ℤ', 'λ', '×']).
+plain_name(N) :- \+ memberchk(N, ['≡', '∷', '+ℤ', '-ℤ', '*ℤ', 'λ', '×', '_']).
 
 qname_term(Q, T) :-
     atomic_list_concat(Parts, '.', Q),
@@ -538,8 +562,11 @@ pats([P|Ps]) --> pat(P), !, pats(Ps).
 pats([]) --> [].
 pat(nil) --> [name('[]')], !.
 pat(num(I)) --> [num(I, _)], !.
-pat(cons(X, Xs)) --> [p('('), name(X), name('∷'), name(Xs), p(')')], !.
-pat(var(X)) --> [name(X)], { plain_name(X) }.
+pat(cons(X, Xs)) --> [p('(')], pat_name(X), [name('∷')], pat_name(Xs), [p(')')], !.
+pat(var(X)) --> pat_name(X).
+
+pat_name(X) --> [name(X)], { plain_name(X) }, !.
+pat_name('_') --> [rw('_')].
 
 %% ============================================================
 %% AnTT fragment: evaluation
@@ -588,6 +615,7 @@ eval_antt(bin(Op, L, R), Specs, Env, V) :-
 builtin(foldl, prim(foldl, 3, [])).
 builtin('Fits', prim(fits, 2, [])).
 builtin('[]', []).
+builtin(pos, prim(pos, 1, [])).
 
 spec_value(N, Specs, prim(spec(N), Arity, [])) :-
     memberchk(N-[eq(Pats, _)|_], Specs), length(Pats, Arity).
@@ -601,6 +629,8 @@ apply_value(F, _, _, _) :- fragment_error(not_a_function(F)).
 call_prim(foldl, [F, Z, L], Specs, V) :- !,
     ( is_list(L) -> true ; fragment_error(foldl_over(L)) ),
     foldl(fold_step(F, Specs), L, Z, V).
+call_prim(pos, [N], _, V) :- !,
+    ( integer(N), N >= 0 -> V = N ; fragment_error(pos_of(N)) ).
 call_prim(fits, [Bits, N], _, V) :- !,
     ( integer(Bits), integer(N) -> true ; fragment_error(fits_arguments) ),
     Least is -(1 << (Bits-1)), Greatest is (1 << (Bits-1)) - 1,
@@ -618,12 +648,16 @@ fold_step(F, Specs, X, Acc0, Acc) :-
 match_pats([], [], Env, Env).
 match_pats([P|Ps], [A|As], Env0, Env) :- match_pat(P, A, Env0, Env1), match_pats(Ps, As, Env1, Env).
 
+match_pat(var('_'), _, Env, Env) :- !.
 match_pat(var(X), A, Env, [X=A|Env]).
 match_pat(nil, [], Env, Env).
 match_pat(num(I), I, Env, Env).
-match_pat(cons(X, Xs), [H|T], Env, [X=H, Xs=T|Env]).
+match_pat(cons(X, Xs), [H|T], Env0, Env) :-
+    match_pat(var(X), H, Env0, Env1), match_pat(var(Xs), T, Env1, Env).
 
 binop(plus, A, B, V) :- integer(A), integer(B), !, V is A + B.
+binop(minus, A, B, V) :- integer(A), integer(B), !, V is A - B.
+binop(times, A, B, V) :- integer(A), integer(B), !, V is A * B.
 binop(cons, A, B, [A|B]) :- is_list(B), !.
 binop(both, A, B, V) :- memberchk(A, [true, false]), memberchk(B, [true, false]), !,
     ( A == true, B == true -> V = true ; V = false ).

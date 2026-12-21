@@ -2,8 +2,8 @@
 
 Status: Stage 1 done (`test_sum/3`); stage 2 is planned in
 [proposals/RATTLE_STAGE2_PLAN.md](proposals/RATTLE_STAGE2_PLAN.md), and its groundwork
-(S2.0: pattern dispatch, driver `main`, `vec!` forms) is in, as is S2.1's `.rs` form
-(the `Acc + 1`, `Acc - H` and `Acc * H` steps, and the driver's running-value check)
+(S2.0: pattern dispatch, driver `main`, `vec!` forms) is in, as is S2.1 (the `Acc + 1`,
+`Acc - H` and `Acc * H` steps in both forms, and the driver's running-value check)
 and S2.2's `.rs` form (`factorial/2` as a loop, with the driver's domain `0..20`). Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
@@ -144,8 +144,10 @@ Rattle-proved", a fourth claim beside syntax, sampling and proof.
   a fact stated both ways is a checker error. Unknown and "doesn't apply" both fall
   back to the counter-example search; neither says the contract is wrong.
 - T3 matches the definition, not its name: `N t [] = Fits 64 t` and
-  `N t (x ∷ r) = Fits 64 t × N (t +ℤ x) r`, with `Fits` imported from
-  `Rattle.core.specs.Numbers.Int`, `ℤ` and `◌+ℤ◌` from `RattleIntegers.Integer`,
+  `N t (x ∷ r) = Fits 64 t × N (t opℤ x) r` (for `Acc + 1`,
+  `N t (_ ∷ r) = Fits 64 t × N (t +ℤ pos 1) r`), with `Fits` imported from
+  `Rattle.core.specs.Numbers.Int`, `ℤ` and the step's operator (`◌+ℤ◌`, `◌-ℤ◌` or
+  `◌*ℤ◌`, and `pos` for `Acc + 1`) from `RattleIntegers.Integer`,
   `List`, `[]` and `◌∷◌` from `std.List` (the generated specs' import set, not a
   general name resolver), the signature `ℤ → List ℤ → Type 0`, the seed and list of
   the loop, and the step's operation with the accumulator on the left.
@@ -176,7 +178,7 @@ Open questions for the real compiler:
 
 `tests/rattle_build/` is a Bazel skeleton for when a compiler exists; not wired into CI.
 
-## Stage 2, S2.1: more accumulator steps (`.rs` form)
+## Stage 2, S2.1: more accumulator steps
 
 The tail recursion hook accepts four steps, each only in its exact shape (base clause
 `p([], A, A)`, one recursive clause `p([H|T], Acc, S) :- Acc1 is Step, p(T, Acc1, S)`):
@@ -184,16 +186,36 @@ The tail recursion hook accepts four steps, each only in its exact shape (base c
 | Step | Shape | Loop body | Forms |
 |---|---|---|---|
 | `add` | `Acc + H` or `H + Acc` | `acc += item` | `.rt` and `.rs` |
-| `add_one` | `Acc + 1` (`count_items/3`; `H` unused) | `acc += 1` | `.rs` |
-| `sub` | `Acc - H` | `acc -= item` | `.rs` |
-| `mul` | `Acc * H` | `acc *= item` | `.rs` |
+| `add_one` | `Acc + 1` (`count_items/3`; `H` unused) | `acc += 1` (`for _ in items`) | `.rt` and `.rs` |
+| `sub` | `Acc - H` | `acc -= item` | `.rt` and `.rs` |
+| `mul` | `Acc * H` | `acc *= item` | `.rt` and `.rs` |
 
 `H - Acc`, `H * Acc`, `Acc + 2`, `Acc - 1`, `Acc * Acc`, `Acc + 1.0` and `H * H` are
 refused. SWI stores `A1 is 1 + Acc` as `A1 is Acc + 1`, so that clause is accepted as
-`add_one`; the target can't tell the two apart. The `.rt` form of the three new steps
-(a `foldl` contract with the matching operator, and a `requires` generalising
-`PrefixSumsFit` to the step) waits until the counter-example search can test it, so
-in the plain form they are refused as unsupported, and `rattle_specs/2` refuses them.
+`add_one`; the target can't tell the two apart.
+
+Plain form (`.rt`): the same function as `test_sum/3`'s, with the step's loop and
+contract:
+
+| Step | `requires` | `ensures` right-hand side |
+|---|---|---|
+| `add` | `specs.PrefixSumsFit seed items.now` | `foldl (λ total x. total +ℤ x) seed items.now` |
+| `add_one` | `specs.PrefixCountsFit seed items.now` | `foldl (λ total _. total +ℤ pos 1) seed items.now` |
+| `sub` | `specs.PrefixDifferencesFit seed items.now` | `foldl (λ total x. total -ℤ x) seed items.now` |
+| `mul` | `specs.PrefixProductsFit seed items.now` | `foldl (λ total x. total *ℤ x) seed items.now` |
+
+`rattle_specs/2` defines each requires in `specs/Lib.antt` as the step's prefix-fits
+rule: every running value from the seed, the seed included, fits in an `i64` (for
+`*`, every running product). The definition is named after the step, not the
+predicate, since it depends only on the step; `PrefixSumsFit` keeps its name.
+From the pinned Rattle source: `pos`, `+ℤ`, `-ℤ` and `*ℤ` are in every clause's
+prelude (`logic/generated/src/Prelude.antt`, line 19), so the `.rt` imports only
+`foldl`, and the specs file imports the names it uses from `RattleIntegers.Integer`.
+An ℤ literal is `pos 1`: a bare `1` is a natural number (the library writes
+`+ℤ pos 1`). The library's `i64` `-` and `*` panic only if the ℤ result doesn't fit
+(`core/src/ops/sub.rt`, line 158; `mul.rt`, line 163), as `+` does. Golden files:
+`tests/fixtures/rattle/count_items.rt`, `sub_fold.rt`, `mul_fold.rt` and their
+`_specs.antt`. **Experimental**, as for `test_sum/3`.
 
 Running-value check (dot's review of #4534): the list driver for a fold,
 `rattle_driver_main(Form, i64_list_totals(Step, Seed), Call, Main)`, checks before
@@ -209,10 +231,20 @@ with `domain_error(rattle_seed, Seed)`, and an item outside `i64` with
 `domain_error(rattle_i64_item, Item)`, even when the fold ignores it (`Acc + 1`) or the
 running values fit (a product of 0), since it is emitted as an `i64` literal.
 
-Checks: the new forms pass the lint and allowlist and parse (maraca-pl); rustc builds
-each step's fixed `main` and driver, and they match SWI on three lists each; the
-driver accepts and refuses the boundary cases above for all four steps, built with
-`-C overflow-checks=on` and with `-O -C overflow-checks=off`.
+Checks: the new forms pass the lint and allowlist and parse (maraca-pl), the specs
+files too; rustc builds each step's fixed `main` and driver, and they match SWI on
+three lists each; the driver accepts and refuses the boundary cases above for all
+four steps, built with `-C overflow-checks=on` and with `-O -C overflow-checks=off`.
+The counter-example search (which learnt `-=`, `*=`, `for _ in`, `-ℤ`, `*ℤ` with
+RattleIntegers' fixities, `pos` and `_` binders) finds no counter-example to the
+plain contracts, admits `i64::MIN` with `[-1, 1]` for `-` and refuses it with
+`[1, -1]`, admits `2^62` with `[-2]` for `*` and refuses it with `[2, 0]`, and finds
+the overflow of a requires that checks only the final value. The rewrite check
+matches each step's ensures by T1 and T3, and refuses mutants: a final-only or
+running-sum rule for `*`, a body or ensures with another operator or swapped
+operands, a missing or foreign `◌-ℤ◌`, `◌*ℤ◌` or `pos` import, a parameter named
+`pos` that hides the prelude's, and an ensures with a bare `1` (which the search
+can't tell from `pos 1`, since both evaluate to 1).
 
 ## Stage 2, S2.2: linear recursion on a number (`.rs` form)
 
