@@ -180,3 +180,45 @@ Each query's URL was left out of its cloud comparison, but there was no
 temporal or independent test set: all other filings in the snapshot were
 available. These are retrospective numbers, not prospective filing accuracy.
 
+
+## Held-out calibration of the gate (`calibrate_heldout.py`)
+
+The verdict table above reads its decile edges, clouds and verdicts off the
+same placements it scores. `calibrate_heldout.py` fits them on one side of a
+split and checks the claim "the recorded folder is likely in the top k" on the
+other.
+
+- **Split:** by bookmark. Placements are grouped by normalised URL, so every
+  copy of a link lands on the same side; a placement without a URL is its own
+  group. A group is held out when `sha256(seed:key)` falls below
+  `--test-frac` (default 0.2). The export has no filing dates, so the split is
+  random, not temporal. Default seeds 0 to 4.
+- **Fit side:** folder clouds from training placements only. A mixing weight
+  `w` on a grid of 0, 0.1, ..., 1 is picked to maximise training top-k hits
+  (`--tune-k`, default 50), each training query ranked with every placement of
+  its URL left out of every cloud. The folder score is
+  `(1 - w) * cos(title) + w * cos(cloud)`, and the title cosine alone where the
+  folder has no cloud, so `w = 0` is the title ranker and `w = 1` is the cloud
+  with a title fallback (not the "rank last" rule of `--folder-reps`). Band
+  edges are quantiles of the training top-1 score (`--bins`, default 10), and
+  each band gets the training soft verdict for "in the top k" (Beta(1,1),
+  likely when more than 95% of the mass is above 75%).
+- **Held-out side:** each held-out placement is ranked with the training
+  clouds as they are (no held-out bookmark is in any cloud), binned with the
+  training edges, and counted. For every band the training side calls likely,
+  `claim_holds_on_heldout` says whether the held-out rate is at least 75%;
+  pooled counts over those bands are reported too.
+
+Reps reported per split: `title` (w = 0), `cloud` (w = 1) and `tuned`, for
+k = 10 and k = 50. Counts only, as above. With nothing held out, `w = 0` and
+`w = 0.5` reproduce the `title` and `title_plus_cloud_mask_url` ranks of
+`--folder-reps` exactly (tested).
+
+```bash
+HF_HUB_OFFLINE=1 python3 calibrate_heldout.py /path/to/export.rdf \
+    --model intfloat/e5-small-v2 --model intfloat/e5-base-v2 \
+    --revision ffb93f3bd4047442299a41ebb6fa998a38507c52 \
+    --revision f52bf8ec8c7124536f0efb74aca902b2995e5bcd \
+    --out results_export_heldout.json
+python3 -m pytest -q test_calibrate_heldout.py
+```
