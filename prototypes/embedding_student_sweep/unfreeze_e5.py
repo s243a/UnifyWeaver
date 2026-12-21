@@ -66,6 +66,28 @@ MODEL_ID = "intfloat/e5-base-v2"
 RECALL_AT = (1, 5, 10, 25, 50, 100, 120)     # true folder within the top N
 
 
+def split_disjoint_test(n, split_seed, exclude_seeds):
+    """A fresh split whose test items appear in no earlier split's test or
+    held-out set (seed 0's and those of exclude_seeds). Test items are drawn
+    first from that unseen pool, held-out items next from the rest of the
+    pool, and every other item trains. Sizes match split_indices."""
+    perm = np.random.default_rng(0).permutation(n)
+    n_tr, n_ho = int(0.8 * n), int(0.1 * n)
+    n_te = n - n_tr - n_ho
+    seen = set(perm[n_tr:].tolist())                       # seed 0's held-out and test
+    for s in exclude_seeds:
+        _, ho, te = split_indices(n, s)
+        seen |= set(ho.tolist()) | set(te.tolist())
+    pool = np.array([i for i in perm[:n_tr] if i not in seen])
+    if len(pool) < n_te + n_ho:
+        raise SystemExit("not enough unseen items for a disjoint test set")
+    pool = np.random.default_rng(split_seed).permutation(pool)
+    te, ho = pool[:n_te], pool[n_te:n_te + n_ho]
+    used = set(te.tolist()) | set(ho.tolist())
+    tr = np.array([i for i in perm if i not in used])
+    return tr, ho, te
+
+
 def hop_table(parent, depth):
     """Exact tree hops between every pair of folders, int8 [F, F]."""
     n, h = len(parent), int(depth.max()) + 1
@@ -467,6 +489,9 @@ def main():
     ap.add_argument("--revision", default="f52bf8ec8c7124536f0efb74aca902b2995e5bcd")
     ap.add_argument("--trainable-blocks", type=int, default=1, help="0 = frozen control")
     ap.add_argument("--split-seed", type=int, default=2)
+    ap.add_argument("--disjoint-test-from", type=int, nargs="*",
+                    help="draw test (and held-out) items unseen by split 0 and these split "
+                         "seeds' held-out and test sets")
     ap.add_argument("--seeds", type=int, nargs="+", default=[1, 2, 3])
     ap.add_argument("--epochs", type=int, default=100)
     ap.add_argument("--heads", type=int, default=64)
@@ -507,7 +532,8 @@ def main():
     check = dict(fixture="ids, tree arrays and text digest match", queries=len(texts),
                  text_sha256=task["text_sha256"])
     print("fixture check:", json.dumps(check), flush=True)
-    split = split_indices(len(z["q_vec"]), a.split_seed)
+    split = (split_disjoint_test(len(z["q_vec"]), a.split_seed, a.disjoint_test_from)
+             if a.disjoint_test_from is not None else split_indices(len(z["q_vec"]), a.split_seed))
     cache, tower0 = (None, None)
     if a.trainable_blocks:
         t0 = time.time()

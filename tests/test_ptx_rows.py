@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""Slices 2 and 3 of PTX_PREDICATE_BODIES.md: row kernels compiled from clauses.
+"""Slices 2 to 4 of PTX_PREDICATE_BODIES.md: row kernels compiled from clauses.
 
 Every case compiles a predicate with ``ptx_row_lower.pl``, runs the row
 kernel on the PTX-semantics simulator (``RowPredicate.run_cpu``) and
@@ -33,6 +33,12 @@ compares every row with SWI-Prolog (``ptx_row_oracle.pl``): the answer,
   carried state, against SWI and a pass model, [dot]'s four-pass fixture,
   the recursions §8.2 leaves unrolled, the op's fixed passes and its
   checked wrapper;
+* slice 4, aggregates (note §10): ``count``, ``sum``, ``max`` and ``min``
+  over table scans, joins padded on both sides, overlapping clauses (every
+  proof counts), control inside the goal and errors in SWI's order; the
+  addendum's ``tree_distance/3`` lowered from its clauses against SWI, the
+  definition and the builder and ancestry kernels, and ``near/4`` with
+  and without its named method;
 * the PTX assembles with ``ptxas`` (when available).
 
 GPU checks are in ``examples/ptx_rows/gpu_check.py``.
@@ -664,14 +670,15 @@ class RefusalTest(unittest.TestCase):
             R.lower([], "weight/3", CASE_FACTS, program_text=text)
         self.assertIn("no_id_domain", str(cm.exception))
 
-    def test_aggregate(self):
-        # Without the named method, tree_distance/3 would be inlined: its
-        # recursions unroll (slice 3), but its aggregates are slice 4.
+    def test_generic_tree_distance_needs_id_column(self):
+        # Without the named method, tree_distance/3 is inlined (slice 4);
+        # its walk's keys come from parent/2's second column, which must
+        # be declared to hold IDs.
         text = (NEAR.read_text().replace(":- ptx_named(tree_distance/3).", ""))
         with self.assertRaises(R.Refused) as cm:
             R.lower([DEFINITION], "near/4", tree_facts(DECL_TREE), program_text=text,
                     options={"ids": 7})
-        self.assertIn("not_in_this_slice(aggregate)", str(cm.exception))
+        self.assertIn("key_not_a_declared_id_input(root/1,1)", str(cm.exception))
 
     def test_classifier_refusal(self):
         msg = self.refused("overlap/2", ":- mode(overlap(+, -)).\n"
@@ -682,6 +689,437 @@ class RefusalTest(unittest.TestCase):
         msg = self.refused("weight/3", "", facts=CASE_FACTS + f" edge_weight(4, 4, {M + 1}).")
         self.assertIn("not_exact", msg)
 
+
+# Slice 4 (note S5): aggregates over an enumeration bounded per row. IDs
+# are 1..6; likes/3 holds up to three facts per person, in this order.
+AGG = """
+:- ptx_id_domain(6).
+:- ptx_table(likes/3, [max_answers(3), ids([2])]).
+:- ptx_table(root/1, [key([1])]).
+:- ptx_table(parent/2, [key([1]), ids([2])]).
+
+:- mode(liked(+, -)).
+:- ptx_id_inputs(liked/2, [1]).
+liked(X, C) :- aggregate_all(count, likes(X, _, _), C).
+
+:- mode(total(+, -)).
+:- ptx_id_inputs(total/2, [1]).
+total(X, S) :- aggregate_all(sum(W * 2 + 1), likes(X, _, W), S).
+
+:- mode(best(+, -)).
+:- ptx_id_inputs(best/2, [1]).
+best(X, M) :- aggregate_all(max(W), likes(X, _, W), M).
+
+:- mode(worst(+, -)).
+:- ptx_id_inputs(worst/2, [1]).
+worst(X, M) :- aggregate_all(min(V), ( likes(X, _, W), V is W - 1 ), M).
+
+:- mode(likes_n(+, +, -)).
+:- ptx_id_inputs(likes_n/3, [1]).
+likes_n(X, N, T) :- ( aggregate_all(count, likes(X, _, _), N) -> T = 1 ; T = 0 ).
+
+% Both sides of the join are padded: people with fewer than three facts
+% must not match each other's missing slots ([dot], note S5).
+:- mode(common(+, +, -)).
+:- ptx_id_inputs(common/3, [1, 2]).
+common(X, Y, C) :- aggregate_all(count, ( likes(X, Z, _), likes(Y, Z, _) ), C).
+
+:- mode(mutual(+, -)).
+:- ptx_id_inputs(mutual/2, [1]).
+mutual(X, C) :- aggregate_all(count, ( likes(X, Y, _), likes(Y, X, _) ), C).
+
+% Every proof counts: two clauses that both hold count twice.
+:- mode(proofs(+, -)).
+:- ptx_id_inputs(proofs/2, [1]).
+proofs(X, C) :- aggregate_all(count, fond(X, _), C).
+fond(X, Y) :- likes(X, Y, W), W > 0.
+fond(X, Y) :- likes(X, Y, _), Y =:= X.
+
+% if-then-else, negation and a nested aggregate inside the goal.
+:- mode(control(+, -)).
+:- ptx_id_inputs(control/2, [1]).
+control(X, S) :-
+    aggregate_all(sum(V),
+                  ( likes(X, Y, W),
+                    ( W > 2 -> V = W ; \\+ root(Y) -> V = 100 ; V = -1 ) ),
+                  S).
+
+:- mode(popular(+, -)).
+:- ptx_id_inputs(popular/2, [1]).
+popular(X, C) :-
+    aggregate_all(count, ( likes(X, Y, _), aggregate_all(count, likes(Y, _, _), K), K >= 2 ), C).
+
+% Declared ID inputs are checked before anything runs, so an unknown Z
+% is bad even when no fact of X reaches Z's key.
+:- mode(reach_bad(+, +, -)).
+:- ptx_id_inputs(reach_bad/3, [1, 2]).
+reach_bad(X, Z, C) :- aggregate_all(count, ( likes(X, Y, _), likes(Z, Y, _) ), C).
+
+% A bounded walk inside the count: incomplete past the bound, before
+% any answer; bad only for rows whose walk reaches the key.
+:- ptx_bound(up/2, max_depth(2)).
+up(X, A) :- root(X), A = X.
+up(X, A) :- parent(X, P), up(P, A).
+
+:- mode(above(+, -)).
+:- ptx_id_inputs(above/2, [1]).
+above(X, C) :- aggregate_all(count, anc2(X, _), C).
+:- ptx_bound(anc2/2, max_depth(2)).
+anc2(X, X).
+anc2(X, A) :- parent(X, P), anc2(P, A).
+
+:- mode(root_then(+, +, -)).
+:- ptx_id_inputs(root_then/3, [1, 2]).
+root_then(X, Z, C) :- aggregate_all(count, ( up(X, A), likes(Z, A, _) ), C).
+
+% Running sums are checked, as SWI's are: each term is exact, but a
+% third 6,000,000 takes the sum past 2^24, which is check_failed.
+:- mode(big_total(+, -)).
+:- ptx_id_inputs(big_total/2, [1]).
+big_total(X, S) :- aggregate_all(sum(6000000), likes(X, _, _), S).
+
+% The first error in SWI's order wins: for person 4 the walk passes its
+% bound before (walk_first) or after (pairs_first) the running sum passes
+% 2^24.
+:- mode(walk_first(+, -)).
+:- ptx_id_inputs(walk_first/2, [1]).
+walk_first(X, S) :- aggregate_all(sum(9000000), wf(X), S).
+wf(X) :- up(X, _).
+wf(X) :- likes(X, _, _), likes(X, _, _).
+
+:- mode(pairs_first(+, -)).
+:- ptx_id_inputs(pairs_first/2, [1]).
+pairs_first(X, S) :- aggregate_all(sum(9000000), pf(X), S).
+pf(X) :- likes(X, _, _), likes(X, _, _).
+pf(X) :- up(X, _).
+
+% [dot] on e9bd5bd: a proof that reaches the sum after the walk has
+% passed its bound must not count, even a bare fact with no goal of its
+% own (the row is incomplete, not check_failed). And a scan's later slots
+% after an earlier slot's proof ended the aggregate.
+late(W) :- up(4, _), W = 1.
+late(9000000).
+late(8000000).
+
+:- mode(total_after(+, -)).
+total_after(_, S) :- aggregate_all(sum(W), late(W), S).
+
+:- ptx_table(bigw/2, [max_answers(2)]).
+tail(W, V) :- W > 8500000, up(4, _), V = W.
+tail(W, W) :- W < 8500000.
+
+:- mode(scan_after(+, -)).
+scan_after(_, S) :- aggregate_all(sum(V), ( bigw(1, W), tail(W, V) ), S).
+
+% [dot] on #4543: an intermediate built from constants only is still
+% checked, when it runs (in a branch: only for the rows that take it).
+w3(X) :- X = 9000000.
+w3(X) :- X = 8000000.
+w3(X) :- X = -8000000.
+
+:- mode(cancel_top(+, -)).
+cancel_top(_, S) :- aggregate_all(sum(W), w3(W), S).
+
+:- mode(cancel(+, -)).
+cancel(X, S) :- ( X > 0 -> aggregate_all(sum(W), w3(W), S) ; S = 0 ).
+
+:- mode(folded(+, -)).
+folded(X, Y) :- ( X > 0 -> Y is 9000000 + 8000000 - 8000000 ; Y = 0 ).
+
+% The result unifies: an integer constant is compared as a term.
+:- mode(two(+, -)).
+:- ptx_id_inputs(two/2, [1]).
+two(X, T) :- ( aggregate_all(count, likes(X, _, _), 2) -> T = 1 ; T = 0 ).
+"""
+# 1 likes 2, 3, 4; 2 likes 1, 2 (twice: a duplicate fact counts twice);
+# 3 likes 3; 4 likes 1, 2; 5 likes nobody. A chain 1 <- 2 <- 3 <- 4 for the
+# walks (4 is deeper than the bound 2), with 5 and 6 under the root.
+AGG_FACTS = ("likes(1, 2, 5). likes(1, 3, -2). likes(1, 4, 7). likes(2, 1, 3). "
+             "likes(2, 2, 1). likes(2, 2, 1). likes(3, 3, 1). likes(4, 1, 0). "
+             "likes(4, 2, 2). likes(6, 1, 1). bigw(1, 9000000). bigw(1, 8000000). "
+             "root(1). parent(2, 1). parent(3, 2). parent(4, 3). parent(5, 1). parent(6, 1).")
+AGG_IDS = [-1, 0, 1, 2, 3, 4, 5, 6, 7]
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class AggregateTest(unittest.TestCase):
+    """Slice 4: aggregate_all/3 inside a row, against SWI on the simulator."""
+
+    def run_pred(self, predicate, rows):
+        return check(self, [], predicate, AGG_FACTS, rows, program_text=AGG)
+
+    def outputs(self, got):
+        return [None if g["status"] != "ok" or int(g["bad"]) else int(g["outputs"][0])
+                for g in got]
+
+    def test_count_sum_max_min(self):
+        rows = [[x] for x in AGG_IDS]
+        _rp, got, _ = self.run_pred("liked/2", rows)
+        self.assertEqual(self.outputs(got), [None, None, 3, 3, 1, 2, 0, 1, None])
+        _rp, got, _ = self.run_pred("total/2", rows)
+        self.assertEqual(self.outputs(got)[2:7], [23, 13, 3, 6, 0])
+        _rp, got, _ = self.run_pred("best/2", rows)
+        self.assertEqual(self.outputs(got)[2:7], [7, 3, 1, 2, None])
+        self.assertEqual(got[6]["status"], "fail")      # max of nothing fails
+        _rp, got, _ = self.run_pred("worst/2", rows)
+        self.assertEqual(self.outputs(got)[2:7], [-3, 0, 0, -1, None])
+        self.assertEqual(statuses(got), {("ok", 1), ("ok", 0), ("fail", 0)})
+
+    def test_bound_result(self):
+        rows = [[x, n] for x in (1, 2, 5) for n in (-1, 0, 1, 2, 3, M + 1)]
+        self.run_pred("likes_n/3", rows)
+
+    def test_padding_masked_on_both_sides(self):
+        rows = [[x, y] for x in AGG_IDS for y in AGG_IDS]
+        _rp, got, _ = self.run_pred("common/3", rows)
+        by = {tuple(r): o for r, o in zip(rows, self.outputs(got))}
+        self.assertEqual(by[(5, 5)], 0)       # no facts on either side: 0, not 9
+        self.assertEqual(by[(3, 5)], 0)
+        self.assertEqual(by[(2, 2)], 5)       # 1, then 2 twice on both sides
+        self.run_pred("mutual/2", [[x] for x in AGG_IDS])
+
+    def test_every_proof_counts(self):
+        _rp, got, _ = self.run_pred("proofs/2", [[x] for x in AGG_IDS])
+        self.assertEqual(self.outputs(got)[2:7], [2, 5, 2, 1, 0])
+
+    def test_control_inside(self):
+        self.run_pred("control/2", [[x] for x in AGG_IDS])
+        self.run_pred("popular/2", [[x] for x in AGG_IDS])
+
+    def test_errors_in_swi_order(self):
+        rows = [[x, z] for x in AGG_IDS for z in AGG_IDS]
+        _rp, got, want = self.run_pred("reach_bad/3", rows)
+        by = {tuple(r): (g["status"], int(g["bad"])) for r, g in zip(rows, got)}
+        self.assertEqual(by[(5, 0)], ("ok", 2))   # checked first, as SWI's rule
+        self.assertEqual(by[(1, 0)], ("ok", 2))
+        _rp, got, _ = self.run_pred("above/2", [[x] for x in AGG_IDS])
+        self.assertEqual([g["status"] for g in got[2:8]],
+                         ["ok", "ok", "ok", "incomplete", "ok", "ok"])
+        _rp, got, _ = self.run_pred("root_then/3", rows)
+        by = {tuple(r): (g["status"], int(g["bad"])) for r, g in zip(rows, got)}
+        self.assertEqual(by[(4, 1)], ("incomplete", 0))   # past the bound
+        self.assertEqual(by[(3, 1)], ("ok", 0))
+        self.assertEqual(by[(4, 0)], ("ok", 2))           # the input check wins
+        _rp, got, _ = self.run_pred("big_total/2", [[x] for x in AGG_IDS])
+        self.assertEqual([g["status"] for g in got[2:7]],
+                         ["check_failed", "check_failed", "ok", "ok", "ok"])
+        _rp, got, _ = self.run_pred("walk_first/2", [[4]])
+        self.assertEqual(got[0]["status"], "incomplete")
+        _rp, got, _ = self.run_pred("pairs_first/2", [[4]])
+        self.assertEqual(got[0]["status"], "check_failed")
+        self.run_pred("walk_first/2", [[x] for x in AGG_IDS])
+        self.run_pred("pairs_first/2", [[x] for x in AGG_IDS])
+
+    def test_error_masks_later_proofs(self):
+        # [dot] on e9bd5bd: the walk passes its bound first, so SWI's row
+        # is incomplete; the later facts' 17,000,000 must not run.
+        for pred in ("total_after/2", "scan_after/2"):
+            _rp, got, want = self.run_pred(pred, [[1], [2]])
+            self.assertEqual([w["status"] for w in want], ["incomplete"] * 2, pred)
+            self.assertEqual([g["status"] for g in got], ["incomplete"] * 2, pred)
+
+    def test_constant_intermediates_checked(self):
+        # [dot] on #4543: 9000000 + 8000000 must not fold away unchecked.
+        rows = [[x] for x in (-3, 0, 1, 7)]
+        _rp, got, _ = self.run_pred("cancel_top/2", rows)
+        self.assertEqual({g["status"] for g in got}, {"check_failed"})
+        for pred in ("cancel/2", "folded/2"):
+            _rp, got, _ = self.run_pred(pred, rows)
+            self.assertEqual([g["status"] for g in got],
+                             ["ok", "ok", "check_failed", "check_failed"], pred)
+
+    def test_result_unifies(self):
+        # [dot] on #4543: SWI unifies the result, so 1+0 is not 1 (refused
+        # here), and an integer constant is compared.
+        _rp, got, _ = self.run_pred("two/2", [[x] for x in AGG_IDS])
+        self.assertEqual(self.outputs(got)[2:7], [0, 0, 0, 1, 0])
+        text = (":- mode(sum_term(+, -)).\n"
+                "sum_term(_, T) :- ( aggregate_all(count, true, 1+0) -> T = 1 ; T = 0 ).\n")
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "sum_term/2", AGG_FACTS, program_text=AGG + text)
+        self.assertIn("non_integer_constant(1+0)", str(cm.exception))
+        self.assertEqual(swi_direct(text, "", "sum_term(1, O)"), ["0"])
+
+    def test_bound_template_refused(self):
+        # [dot] on 83712ff: SWI seeds min's state with the template, so a
+        # template bound on entry is the answer when nothing is proved.
+        text = (":- mode(seeded(+, -)).\n"
+                "seeded(X, R) :- aggregate_all(min(X), X < 0, R).\n")
+        self.assertEqual(swi_direct(text, "", "seeded(7, O)"), ["7"])
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "seeded/2", AGG_FACTS, program_text=AGG + text)
+        self.assertIn("aggregate_template_bound(min(", str(cm.exception))
+
+    def test_oracle_matches_swi_itself(self):
+        # The row oracle against SWI's own aggregate_all/3 on the same
+        # clauses ([dot] on #4543), on every row the oracle answers.
+        for pred, rows in [("liked/2", [[x] for x in range(1, 7)]),
+                           ("total/2", [[x] for x in range(1, 7)]),
+                           ("best/2", [[x] for x in range(1, 7)]),
+                           ("worst/2", [[x] for x in range(1, 7)]),
+                           ("common/3", [[x, y] for x in range(1, 7) for y in range(1, 7)]),
+                           ("proofs/2", [[x] for x in range(1, 7)]),
+                           ("control/2", [[x] for x in range(1, 7)]),
+                           ("popular/2", [[x] for x in range(1, 7)]),
+                           ("likes_n/3", [[x, n] for x in range(1, 7) for n in range(4)]),
+                           ("two/2", [[x] for x in range(1, 7)])]:
+            want = R.oracle([], pred, AGG_FACTS, rows, program_text=AGG)
+            name, arity = pred.split("/")
+            goals = []
+            for r in rows:
+                args = [str(v) for v in r] + ["O"] * (int(arity) - len(r))
+                goals.append(f"{name}({', '.join(args)})")
+            direct = swi_direct(AGG, AGG_FACTS, *goals)
+            for r, w, d in zip(rows, want, direct):
+                expect = "fail" if w["status"] == "fail" else str(w["outputs"][0])
+                self.assertEqual(d, expect, (pred, r))
+
+    def test_kernel_slots(self):
+        export = R.lower([], "common/3", AGG_FACTS, program_text=AGG)
+        names = sorted(t["name"] for t in export["case"]["decls"]["tables"])
+        # likes(X, Z, _): up to 3 slots by X; likes(Y, Z, _) with Y and Z
+        # bound: keyed by both, 2 slots (the duplicate fact of person 2).
+        self.assertEqual(names, [f"t_likes_3_k1_2_s{j}_{c}" for j in (1, 2)
+                                 for c in ("c3", "present")]
+                         + [f"t_likes_3_k1_s{j}_{c}" for j in (1, 2, 3)
+                            for c in ("c2", "c3", "present")])
+
+    def test_refusals(self):
+        for text, why in [
+            (":- mode(bag(+, -)).\nbag(X, L) :- aggregate_all(bag(Y), likes(X, Y, _), L).\n",
+             "variable_length_output"),
+            (":- mode(tmpl(+, -)).\n:- ptx_id_inputs(tmpl/2, [1]).\n"
+             "tmpl(X, M) :- aggregate_all(min(W - 1), likes(X, _, W), M).\n",
+             "aggregate_template_not_a_variable"),
+            (":- mode(named(+, -)).\n:- ptx_id_inputs(named/2, [1]).\n"
+             ":- ptx_named(tree_distance/3).\n:- ptx_bound(anc/2, max_depth(4)).\n"
+             "named(X, C) :- aggregate_all(count, tree_distance(X, X, _), C).\n",
+             "named_call_in_aggregate"),
+        ]:
+            with self.assertRaises(R.Refused) as cm:
+                R.lower([DEFINITION], text.split("(")[1].split(",")[0] + "/2",
+                        AGG_FACTS, program_text=AGG + text)
+            self.assertIn(why, str(cm.exception))
+
+
+def swi_direct(program_text, facts, *goals):
+    """Each goal in plain SWI on the program's clauses and the facts (the
+    ptx_ and mode directives dropped): its output O, or "fail"."""
+    keep = [line for line in program_text.splitlines() if not line.startswith(":-")]
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "p.pl"
+        src.write_text("\n".join(keep) + "\n" + facts.replace(". ", ".\n") + "\n")
+        calls = ", ".join(f"\\+ \\+ ( {g} -> print(O) ; write(fail) ), nl" for g in goals)
+        done = subprocess.run(["swipl", "-q", "-g", f"consult('{src}'), {calls}", "-t", "halt"],
+                              capture_output=True, text=True, check=True)
+    return done.stdout.split()
+
+
+def generic_td_text(max_depth):
+    """Declarations that lower the addendum's tree_distance/3 from its
+    clauses: the tree check, parent/2's second column as IDs, the bound."""
+    return f"""
+:- mode(tree_distance(+, +, -)).
+:- ptx_id_inputs(tree_distance/3, [1, 2]).
+:- ptx_table(root/1, [key([1])]).
+:- ptx_table(parent/2, [key([1]), ids([2])]).
+:- ptx_disjoint(root/1, parent/2).
+:- ptx_tree(root/1, parent/2).
+:- ptx_bound(anc/2, max_depth({max_depth})).
+"""
+
+
+def named_cpu(parents, max_depth, rows, lowering):
+    """tree_distance/3 through a named method's kernel on the simulator,
+    as the definition's terms (dist(D) or bad(P))."""
+    from wam_circuit_py.ptx_codegen import simulate_row
+    from wam_circuit_py.ptx_tree_distance import build_kernel_source
+
+    src = build_kernel_source(parents, max_depth=max_depth, lowering=lowering)
+    out = []
+    for a, b in rows:
+        vals, st, _vi, _bd = simulate_row(src["prog"], inputs={"a": float(a), "b": float(b)},
+                                          outputs=("dist", "bad"), init=src["init"],
+                                          tables=src["host_tables"])
+        out.append(f"bad({int(vals[1])})" if int(vals[1]) else f"dist({int(vals[0])})")
+    return out
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class GenericTreeDistanceTest(unittest.TestCase):
+    """Slice 4 (note §5): tree_distance/3 compiled from the addendum's
+    clauses, as a parity check on the named methods (not a production
+    method). Against SWI, the definition's tree_distance_row/3 and the
+    builder and ancestry kernels on the simulator."""
+
+    def against_all(self, parents, rows, max_depth, named=True):
+        facts = tree_facts(parents)
+        _rp, got, _want = check(self, [DEFINITION], "tree_distance/3", facts, rows,
+                                program_text=generic_td_text(max_depth))
+        valid, defn = definition_rows(facts, rows)
+        self.assertTrue(valid)
+        d = depths(parents)
+        n = len(parents)
+        for r, g, w in zip(rows, got, defn):
+            if all(1 <= x <= n for x in r) and any(d[x - 1] > max_depth for x in r):
+                self.assertEqual(g["status"], "incomplete", (r, g, w))
+            else:
+                self.assertEqual(as_definition(g), w, r)
+        if named and max(d) <= max_depth:
+            mine = [as_definition(g) for g in got]
+            for lowering in ("builder", "ancestry"):
+                self.assertEqual(named_cpu(parents, max_depth, rows, lowering), mine, lowering)
+        return got
+
+    def test_decl_tree(self):
+        ids = list(range(-1, 10))
+        got = self.against_all(DECL_TREE, [[a, b] for a in ids for b in ids], 3)
+        self.assertEqual({as_definition(g) for g in got} - {"bad(1)", "bad(2)"},
+                         {f"dist({k})" for k in range(6)})
+
+    def test_bound_cuts_deep_rows(self):
+        ids = list(range(0, 9))
+        got = self.against_all(DECL_TREE, [[a, b] for a in ids for b in ids], 2)
+        self.assertIn("incomplete", {g["status"] for g in got})
+
+    def test_random_tree(self):
+        parents = random_tree(60, 7)
+        rng = random.Random(5)
+        rows = [[rng.randint(-1, 62), rng.randint(-1, 62)] for _ in range(80)]
+        self.against_all(parents, rows, max(depths(parents)))
+
+    def test_depth_16_leaves(self):
+        parents, left, right = two_leaves(16)
+        rows = [[left, right], [right, left], [left, left], [1, right], [left, 2],
+                [left, len(parents) + 1]]
+        got = self.against_all(parents, rows, 16)
+        self.assertEqual([as_definition(g) for g in got],
+                         ["dist(32)", "dist(32)", "dist(0)", "dist(16)", "dist(15)", "bad(2)"])
+
+    def test_near_without_its_named_method(self):
+        # near/4 inlines tree_distance/3 from its clauses when it has no
+        # named method: the same rows as with the prior launch.
+        text = (NEAR.read_text().replace(":- ptx_named(tree_distance/3).", "")
+                .replace(":- ptx_table(parent/2, [key([1])]).",
+                         ":- ptx_table(parent/2, [key([1]), ids([2])]).")
+                .replace("max_depth(64)", "max_depth(3)"))
+        ids = list(range(-1, 9))
+        rows = [[a, b, k] for a in ids for b in ids for k in (0, 2, 4)]
+        _rp, got, _ = check(self, [DEFINITION], "near/4", tree_facts(DECL_TREE), rows,
+                            program_text=text, options={"ids": 7})
+        export = R.lower([DEFINITION, NEAR], "near/4", tree_facts(DECL_TREE))
+        named = R.RowPredicate(export).run_cpu(rows)
+        diffs = [(r, g, w) for r, g, w in zip(rows, got, named) if not R.same_result(g, w)]
+        self.assertEqual(diffs, [])
+
+    def test_kernel_size(self):
+        # §5: the generic shared/3 compares every pair of ancestor slots.
+        sizes = {}
+        for k in (4, 8):
+            export = R.lower([DEFINITION], "tree_distance/3", tree_facts(DECL_TREE),
+                             program_text=generic_td_text(k))
+            sizes[k] = len(export["case"]["ops"])
+        self.assertGreater(sizes[8], 2.5 * sizes[4])    # about quadratic in the bound
 
 try:
     import torch
@@ -1580,6 +2018,14 @@ class PtxasTest(unittest.TestCase):
         walk = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=walk_text(),
                        options={"passes": 2})
         self.assemble(walk, 1)
+
+    def test_aggregate_kernels_assemble(self):
+        # Slice 4: an aggregate, and the generic tree_distance/3 at bound 16.
+        self.assemble(R.lower([], "common/3", AGG_FACTS, program_text=AGG), 3)
+        parents, _l, _r = two_leaves(16)
+        td = R.lower([DEFINITION], "tree_distance/3", tree_facts(parents),
+                     program_text=generic_td_text(16))
+        self.assemble(td, 1)
 
 
 if __name__ == "__main__":

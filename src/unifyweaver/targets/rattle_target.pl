@@ -41,7 +41,7 @@ target_info(info{
     file_extension: ".rs",
     runtime: rattle,
     features: [types, rust_dialect],
-    recursion_patterns: [tail_recursion],
+    recursion_patterns: [tail_recursion, linear_recursion],
     compile_command: "rattle build --unproved"
 }).
 
@@ -60,13 +60,29 @@ init_rattle_target :-
 %    rattle_form(plain | dialect)  plain (default): idiomatic Rattle, .rt, with a
 %                                  contract; dialect: Rust dialect, .rs, with main
 %    For the dialect form of an accumulator fold (test_sum/3's shape, or the
-%    Acc + 1, Acc - H and Acc * H steps, which have only the dialect form so far):
+%    Acc + 1, Acc - H and Acc * H steps):
 %    input(fixed | args)           fixed (default): main folds items(List) from seed(Int);
 %                                  args: main reads the list from its first argument
 %                                  (rattle_driver_main/4) and folds it from seed(Int)
 %    seed(Int), items(List)        the values main uses (items only with input(fixed));
 %                                  seed must be an i64, and with input(fixed) every
 %                                  running value from it must be one too
+%    For the dialect form of factorial/2's shape (linear recursion on a number,
+%    which has only the dialect form so far):
+%    input(fixed | args)           fixed (default): main prints the value for n(Int);
+%                                  args: main reads n from its first argument and
+%                                  refuses one outside 0..20 (rattle_driver_main/4)
+%    n(Int)                        the n main uses with input(fixed), default 0;
+%                                  it must be in 0..20, as 20! is the last
+%                                  factorial that fits in an i64
+%    For the dialect form of a right fold over a list (list_length/2's shape,
+%    or H + R1, H - R1 and H * R1; dialect only so far):
+%    input(fixed | args)           fixed (default): main prints the value for items(List);
+%                                  args: main reads the list from its first argument
+%                                  and refuses one whose running values from the
+%                                  base, right to left, leave i64 (rattle_driver_main/4)
+%    items(List)                   the list main uses with input(fixed), default [];
+%                                  every running value from the base must be an i64
 compile_predicate(hello/0, _Options, Code) :-
     !,
     hello_world(Code).
@@ -217,33 +233,31 @@ write_rattle_program(Code, Filename) :-
 %   p([], Acc, Acc).
 %   p([H|T], Acc, S) :- Acc1 is Step, p(T, Acc1, S).
 % with Step one of
-%   add      Acc + H  (or H + Acc)   test_sum/3; both forms
-%   add_one  Acc + 1                 count_items/3 (H unused); .rs form only
+%   add      Acc + H  (or H + Acc)   test_sum/3
+%   add_one  Acc + 1                 count_items/3 (H unused)
 %                                    (SWI stores 1 + Acc as Acc + 1, so that is it too)
-%   sub      Acc - H                 .rs form only
-%   mul      Acc * H                 .rs form only
-% StepOp alone (arithmetic(_)) is not enough: H + H, H - Acc, Acc + 2 or a base
-% case that drops the accumulator would also match it, so the clauses themselves
-% are checked. The plain (.rt) form of add_one, sub and mul waits until the
-% counter-example search can test their contracts (stage 2 plan, S2.1), so the
-% hook declines them there. Any other shape fails, and compile_predicate/3
-% reports it unsupported.
+%   sub      Acc - H
+%   mul      Acc * H
+% each in both forms. StepOp alone (arithmetic(_)) is not enough: H + H, H - Acc,
+% Acc + 2 or a base case that drops the accumulator would also match it, so the
+% clauses themselves are checked. Any other shape fails, and compile_predicate/3
+% reports it unsupported. The hook leaves the step in the global
+% rattle_hook_step, for rattle_specs/2.
 tail_recursion:compile_tail_pattern(rattle, PredStr, 3, Base, Rec, AccPos, _StepOp, _Exit, Code) :-
     rattle_accumulator_shape(Base, Rec, AccPos, Step),
     catch(b_getval(rattle_hook_options, Opts), _, Opts = []),
     option(rattle_form(Form), Opts, plain),
     rattle_step_form(Step, Form),
+    b_setval(rattle_hook_step, Step),
     atom_string(PredAtom, PredStr),
     sanitize_rattle_name(PredAtom, SafeAtom),
     atom_string(SafeAtom, Name),
     rattle_fold_code(Form, Step, Name, PredStr, Opts, Code).
 
 %% rattle_step_form(?Step, ?Form): the forms each step is emitted in.
-rattle_step_form(add, plain).
-rattle_step_form(add, dialect).
-rattle_step_form(add_one, dialect).
-rattle_step_form(sub, dialect).
-rattle_step_form(mul, dialect).
+rattle_step_form(Step, Form) :-
+    memberchk(Step, [add, add_one, sub, mul]),
+    memberchk(Form, [plain, dialect]).
 
 %% rattle_accumulator_shape(+BaseClauses, +RecClauses, +AccPos, -Step)
 %  True only for exactly one base clause p([], A, A) and exactly one recursive
@@ -294,10 +308,15 @@ rattle_step_loop(mul,     "    for &item in items {\n        acc *= item;\n    }
 % Plain Rattle: library function only. No main: a main that prints cannot carry
 % an ensures, and println! confinement in plain Rattle is not yet explored.
 % EXPERIMENTAL until a pinned Rattle build checks it (see docs/RATTLE_TARGET.md).
-% The requires bounds every running total, seed included, to i64, so no
-% intermediate `acc += item` can overflow; specs.PrefixSumsFit is defined in the
-% crate's specs/Lib.antt, which rattle_specs/2 emits. Only the add step has it.
-rattle_fold_code(plain, add, Name, PredStr, _Opts, Code) :-
+% The requires bounds every running value, seed included, to i64, so no
+% intermediate step (acc += item, acc += 1, acc -= item, acc *= item) can
+% overflow; its definition (specs.PrefixSumsFit for add) is in the crate's
+% specs/Lib.antt, which rattle_specs/2 emits. The ensures is a foldl over ℤ
+% with the step's operation; pos, +ℤ, -ℤ and *ℤ are in the prelude of every
+% clause (Rattle logic/generated/src/Prelude.antt), foldl is imported.
+rattle_fold_code(plain, Step, Name, PredStr, _Opts, Code) :-
+    rattle_step_contract(Step, Def, Lambda),
+    rattle_step_loop(Step, Loop),
     format(string(Code),
 '// Generated by UnifyWeaver Rattle Target - Tail Recursion (plain Rattle)
 // Predicate: ~w/3
@@ -307,16 +326,13 @@ ghost { from std.List use foldl };
 
 #[partial]
 pub fn ~w(items: &[i64], seed: i64) -> i64
-    requires { specs.PrefixSumsFit seed items.now }
-    ensures { result ≡ foldl (λ total x. total +ℤ x) seed items.now }
+    requires { specs.~w seed items.now }
+    ensures { result ≡ foldl (~w) seed items.now }
 {
     let mut acc: i64 = seed;
-    for &item in items {
-        acc += item;
-    }
-    acc
+~s    acc
 }
-', [PredStr, Name]).
+', [PredStr, Name, Def, Lambda, Loop]).
 
 % Rust dialect: same function without contract, plus a main. With input(fixed)
 % (the default) main folds fixed items; with input(args) it is the stage 2 driver,
@@ -338,6 +354,14 @@ fn ~w(items: &[i64], seed: i64) -> i64 {
 }
 
 ~s', [PredStr, Name, Loop, Main]).
+
+%% rattle_step_contract(?Step, -Def, -Lambda): the prefix-fits definition the
+%  requires names, and the ℤ step the ensures folds with. An ℤ literal is
+%  written pos n: a bare 1 is a natural number in AnTT.
+rattle_step_contract(add,     'PrefixSumsFit',        'λ total x. total +ℤ x').
+rattle_step_contract(add_one, 'PrefixCountsFit',      'λ total _. total +ℤ pos 1').
+rattle_step_contract(sub,     'PrefixDifferencesFit', 'λ total x. total -ℤ x').
+rattle_step_contract(mul,     'PrefixProductsFit',    'λ total x. total *ℤ x').
 
 % A fixed main whose running values from the seed leave i64 is refused here, as
 % the driver refuses such a list at run time.
@@ -398,6 +422,274 @@ rattle_check_i64(V, Domain, PI) :-
     ).
 
 %% ============================================
+%% LINEAR RECURSION (multifile dispatch, stage 2 S2.2)
+%% ============================================
+
+:- multifile linear_recursion:compile_linear_pattern/8.
+
+% Factorial's shape over a number, exact:
+%   p(0, 1).
+%   p(N, F) :- N > 0, N1 is N - 1, p(N1, F1), F is N * F1.
+% (F1 * N is also accepted, as add accepts H + Acc, and N + -1, which is how SWI
+% stores N - 1.) The Prolog multiplies after
+% the call, so its values are 0!, 1!, ..., n!, and the loop over 1..=n gives the
+% same values in the same order (acc is i! after step i). Any other clause set
+% fails, and compile_predicate/3 reports it unsupported: another base value or
+% index, another guard (N >= 0, N > 1), another step (N - 2), another combine
+% (N + F1, N * N1), an extra goal or clause. Only the dialect (.rs) form exists:
+% the plain form (a contract result ≡ FactorialSpec n) waits until the
+% counter-example search can read `for i in 1..=n` and spec equations over
+% integers (stage 2 plan, rule 3 and S2.2), so the hook declines it.
+linear_recursion:compile_linear_pattern(rattle, PredStr, 2, Base, Rec, _Memo, _Strategy, Code) :-
+    rattle_factorial_shape(Base, Rec),
+    catch(b_getval(rattle_hook_options, Opts), _, Opts = []),
+    option(rattle_form(dialect), Opts, plain),
+    atom_string(PredAtom, PredStr),
+    sanitize_rattle_name(PredAtom, SafeAtom),
+    atom_string(SafeAtom, Name),
+    rattle_factorial_code(Name, PredStr, Opts, Code).
+
+%% rattle_factorial_shape(+BaseClauses, +RecClauses)
+%  True only for exactly one base clause p(0, 1) and exactly one recursive clause
+%  p(N, F) :- N > 0, N1 is N - 1, p(N1, F1), F is N * F1 (or F1 * N), all
+%  distinct variables.
+rattle_factorial_shape([clause(BaseHead, true)], [clause(RecHead, Body)]) :-
+    BaseHead =.. [Name, Zero, One],
+    Zero == 0, One == 1,
+    RecHead =.. [Name, N, F],
+    var(N), var(F),
+    rattle_distinct_vars([N, F]),
+    strip_module_goal(Body, Body1),
+    nonvar(Body1), Body1 = (Guard, Rest1),
+    nonvar(Rest1), Rest1 = (Step, Rest2),
+    nonvar(Rest2), Rest2 = (Call0, Combine),
+    nonvar(Guard), Guard = (G1 > G2), G1 == N, G2 == 0,
+    nonvar(Step), Step = (N1 is StepExpr), var(N1),
+    rattle_decrement(StepExpr, N),
+    strip_module_goal(Call0, Call),
+    nonvar(Call), Call =.. [Name, C1, F1],
+    C1 == N1, var(F1),
+    rattle_distinct_vars([N, F, N1, F1]),
+    nonvar(Combine), Combine = (R is Prod), R == F,
+    nonvar(Prod), Prod = (X * Y),
+    (   X == N, Y == F1 -> true ; X == F1, Y == N ).
+
+% SWI stores `N1 is N - 1` as `N1 is N + -1` (clause/2 reads it back so), so
+% both are the same clause; the target cannot tell them apart.
+rattle_decrement(Expr, N) :-
+    nonvar(Expr),
+    (   Expr = (A - B), A == N, B == 1
+    ->  true
+    ;   Expr = (A + B), A == N, B == -1
+    ).
+
+%% rattle_factorial_max(-Max): the largest n whose n! fits in an i64 (20).
+rattle_factorial_max(Max) :-
+    rattle_factorial_max(1, 1, Max).
+rattle_factorial_max(K, Acc, Max) :-
+    Next is Acc * (K + 1),
+    (   rattle_in_i64(Next)
+    ->  K1 is K + 1, rattle_factorial_max(K1, Next, Max)
+    ;   Max = K
+    ).
+
+% Rust dialect: the loop with no contract, plus a main. The loop overflows for
+% n > 20 and gives 1 for negative n, where the Prolog fails, so main never calls
+% it outside 0..20: input(fixed) refuses such an n when it is generated, and
+% input(args) is the stage 2 driver with the domain 0..20 (rule 7).
+rattle_factorial_code(Name, PredStr, Opts, Code) :-
+    option(input(Input), Opts, fixed),
+    rattle_factorial_max(Max),
+    rattle_factorial_main(Input, Name, Max, Opts, Main),
+    format(string(Code),
+'// Generated by UnifyWeaver Rattle Target - Linear Recursion (Rust dialect)
+// Predicate: ~w/2
+
+fn ~w(n: i64) -> i64 {
+    let mut acc: i64 = 1;
+    for i in 1..=n {
+        acc *= i;
+    }
+    acc
+}
+
+~s', [PredStr, Name, Main]).
+
+rattle_factorial_main(fixed, Name, Max, Opts, Main) :-
+    !,
+    option(n(N), Opts, 0),
+    must_be(integer, N),
+    (   N >= 0, N =< Max
+    ->  true
+    ;   throw(error(domain_error(rattle_factorial_n, N),
+                    context(rattle_target:compile_predicate/3,
+                            'n is outside 0..20: negative n fails in Prolog, and 21! leaves the i64 range')))
+    ),
+    format(string(Main),
+'fn main() {
+    println!("{}", ~w(~d));
+}
+', [Name, N]).
+rattle_factorial_main(args, Name, Max, _Opts, Main) :-
+    !,
+    format(string(Call), "~w(driver_input)", [Name]),
+    rattle_driver_main(dialect, i64(0, Max), Call, Main).
+rattle_factorial_main(Input, _, _, _, _) :-
+    throw(error(domain_error(rattle_input, Input), context(rattle_target:compile_predicate/3, _))).
+
+%% ============================================
+%% LINEAR RECURSION ON A LIST (stage 2 S2.3)
+%% ============================================
+
+% The list fold shapes, each exact:
+%   p([], B).                                   B an integer literal
+%   p([H|T], R) :- p(T, R1), R is Step.
+% with Step one of
+%   add_one  R1 + 1  (or 1 + R1)   list_length/2 (H unused)
+%   add      H + R1  (or R1 + H)
+%   sub      H - R1
+%   mul      H * R1
+% The Prolog combines after the call, so the result is a right fold: the last
+% item is combined with B first. The loop walks the list from right to left
+% (items.iter().rev()) and applies the step with the item on the left, so the
+% operand order and every running value match the Prolog. A left-to-right loop
+% would be wrong even for +: [i64::MAX, 1, -1] overflows left to right but not
+% as a right fold. R1 - H and R1 * H are refused, as S2.1 refuses H - Acc and
+% H * Acc; so are another base (a variable, a float, a second base clause),
+% an extra goal, the combine before the call, a step that reads H twice, and a
+% call qualified with a module other than user.
+% Only the dialect (.rs) form exists: the plain form (a contract
+% result ≡ foldr Op B items.now) waits until the counter-example search reads
+% items.iter().rev() and foldr (stage 2 plan, rule 3), so the hook declines it.
+linear_recursion:compile_linear_pattern(rattle, PredStr, 2, Base, Rec, _Memo, _Strategy, Code) :-
+    rattle_list_fold_shape(Base, Rec, BaseValue, Step),
+    catch(b_getval(rattle_hook_options, Opts), _, Opts = []),
+    option(rattle_form(dialect), Opts, plain),
+    rattle_check_i64(BaseValue, rattle_base, compile_predicate/3),
+    atom_string(PredAtom, PredStr),
+    sanitize_rattle_name(PredAtom, SafeAtom),
+    atom_string(SafeAtom, Name),
+    rattle_list_fold_code(Step, Name, PredStr, BaseValue, Opts, Code).
+
+%% rattle_list_fold_shape(+BaseClauses, +RecClauses, -BaseValue, -Step)
+%  True only for exactly one base clause p([], B), B an integer, and exactly
+%  one recursive clause p([H|T], R) :- p(T, R1), R is Expr, all distinct
+%  variables, where Expr is one of the step shapes above.
+rattle_list_fold_shape([clause(BaseHead, true)], [clause(RecHead, Body)], BaseValue, Step) :-
+    BaseHead =.. [Name, Nil, BaseValue],
+    Nil == [],
+    integer(BaseValue),
+    RecHead =.. [Name, List, R],
+    nonvar(List), List = [H|T],
+    var(H), var(T), var(R),
+    rattle_distinct_vars([H, T, R]),
+    rattle_user_goal(Body, Body1),
+    nonvar(Body1), Body1 = (Call0, Combine),
+    rattle_user_goal(Call0, Call),
+    nonvar(Call), Call =.. [Name, T2, R1],
+    T2 == T, var(R1),
+    rattle_distinct_vars([H, T, R, R1]),
+    nonvar(Combine), Combine = (R2 is Expr), R2 == R,
+    rattle_right_step_expr(Expr, H, R1, Step).
+
+% rattle_user_goal(+Goal, -Plain): Goal unqualified or qualified with user only,
+% so that a same-named other:p(T, R1) is not taken for the self-call, nor a
+% body qualified as a whole, other:(p(T, R1), R is H + R1) (dot's reviews of
+% #4552).
+rattle_user_goal(Goal, Plain) :-
+    (   nonvar(Goal), Goal = M:G
+    ->  M == user, rattle_user_goal(G, Plain)
+    ;   Plain = Goal
+    ).
+
+%% rattle_right_step_expr(+Expr, +H, +R1, -Step)
+rattle_right_step_expr(Expr, _H, R1, add_one) :-
+    nonvar(Expr), Expr = (X + Y),
+    (   X == R1, Y == 1 -> true ; X == 1, Y == R1 ),
+    !.
+rattle_right_step_expr(Expr, H, R1, add) :-
+    nonvar(Expr), Expr = (X + Y),
+    (   X == H, Y == R1 -> true ; X == R1, Y == H ),
+    !.
+rattle_right_step_expr(Expr, H, R1, sub) :-
+    nonvar(Expr), Expr = (X - Y), X == H, Y == R1, !.
+rattle_right_step_expr(Expr, H, R1, mul) :-
+    nonvar(Expr), Expr = (X * Y), X == H, Y == R1, !.
+
+%% rattle_right_step_loop(+Step, -Loop): the loop over items from right to
+%  left, with the item on the left of the step.
+rattle_right_step_loop(add_one, "    for _ in items.iter().rev() {\n        acc += 1;\n    }\n").
+rattle_right_step_loop(add,     "    for &item in items.iter().rev() {\n        acc = item + acc;\n    }\n").
+rattle_right_step_loop(sub,     "    for &item in items.iter().rev() {\n        acc = item - acc;\n    }\n").
+rattle_right_step_loop(mul,     "    for &item in items.iter().rev() {\n        acc = item * acc;\n    }\n").
+
+% Rust dialect: the loop with no contract, plus a main. A list whose running
+% values from the base leave i64 would overflow, so main never calls the
+% function on one: input(fixed) refuses such a list when it is generated, and
+% input(args) is the stage 2 driver with the right-to-left running-value check.
+rattle_list_fold_code(Step, Name, PredStr, BaseValue, Opts, Code) :-
+    option(input(Input), Opts, fixed),
+    rattle_list_fold_main(Input, Step, Name, BaseValue, Opts, Main),
+    rattle_right_step_loop(Step, Loop),
+    format(string(Code),
+'// Generated by UnifyWeaver Rattle Target - Linear Recursion on a list (Rust dialect)
+// Predicate: ~w/2 (a right fold: the list is walked from right to left)
+
+fn ~w(items: &[i64]) -> i64 {
+    let mut acc: i64 = ~d;
+~s    acc
+}
+
+~s', [PredStr, Name, BaseValue, Loop, Main]).
+
+rattle_list_fold_main(fixed, Step, Name, BaseValue, Opts, Main) :-
+    !,
+    option(items(Items), Opts, []),
+    must_be(list(integer), Items),
+    (   member(Item, Items), \+ rattle_in_i64(Item)
+    ->  throw(error(domain_error(rattle_i64_item, Item),
+                    context(rattle_target:compile_predicate/3, 'an item is outside the i64 range')))
+    ;   true
+    ),
+    (   rattle_right_running_values_fit(Step, BaseValue, Items)
+    ->  true
+    ;   throw(error(domain_error(rattle_i64_running_values, BaseValue-Items),
+                    context(rattle_target:compile_predicate/3,
+                            'a running value of the right fold from the base leaves the i64 range')))
+    ),
+    length(Items, N),
+    atomic_list_concat(Items, ', ', ItemText),
+    format(string(Main),
+'fn main() {
+    let items: [i64; ~d] = [~w];
+    println!("{}", ~w(&items));
+}
+', [N, ItemText, Name]).
+rattle_list_fold_main(args, Step, Name, BaseValue, _Opts, Main) :-
+    !,
+    format(string(Call), "~w(&driver_input)", [Name]),
+    rattle_driver_main(dialect, i64_list_right_totals(Step, BaseValue), Call, Main).
+rattle_list_fold_main(Input, _, _, _, _, _) :-
+    throw(error(domain_error(rattle_input, Input), context(rattle_target:compile_predicate/3, _))).
+
+%% rattle_right_running_values_fit(+Step, +Base, +Items)
+%  Every running value of the right fold from Base, Base included, is in i64:
+%  the values Base, Op(Xn, Base), Op(Xn-1, Op(Xn, Base)), ... in that order.
+rattle_right_running_values_fit(Step, Base, Items) :-
+    rattle_in_i64(Base),
+    reverse(Items, Reversed),
+    foldl(rattle_right_fit_step(Step), Reversed, Base, _).
+
+rattle_right_fit_step(Step, Item, Acc0, Acc) :-
+    rattle_right_step_value(Step, Item, Acc0, Acc),
+    rattle_in_i64(Acc).
+
+rattle_right_step_value(add_one, _, A, B) :- B is A + 1.
+rattle_right_step_value(add, X, A, B) :- B is X + A.
+rattle_right_step_value(sub, X, A, B) :- B is X - A.
+rattle_right_step_value(mul, X, A, B) :- B is X * A.
+
+%% ============================================
 %% DRIVER MAIN (stage 2)
 %% ============================================
 
@@ -413,6 +705,11 @@ rattle_check_i64(V, Domain, PI) :-
 %                 add (Acc + X), add_one (Acc + 1), sub (Acc - X) or mul (Acc * X).
 %                 The check uses checked arithmetic, so it holds in an optimized
 %                 build too, where overflow would otherwise wrap.
+%    i64_list_right_totals(Step, Base)
+%                 i64_list, and every running value of the right fold from Base,
+%                 Base included, must fit in i64, walking the list from right to
+%                 left (S2.3). Step is add_one (Acc + 1), add (X + Acc), sub
+%                 (X - Acc) or mul (X * Acc), with X the item.
 %  A missing argument, a part that isn't an i64, an integer outside the domain,
 %  or a running value outside i64 prints a message on stderr and exits with
 %  status 2, before Call runs.
@@ -510,8 +807,39 @@ rattle_driver_parse(i64_list_totals(Step, Seed), Usage, Parse) :-
         }
     }
 ', [ListParse, Seed, Pattern, Method, Operand, Seed]).
+rattle_driver_parse(i64_list_right_totals(Step, Base), Usage, Parse) :-
+    !,
+    (   atom(Step), rattle_right_total_check(Step, Pattern, Update)
+    ->  true
+    ;   throw(error(domain_error(rattle_fold_step, Step), context(rattle_target:rattle_driver_main/4, _)))
+    ),
+    rattle_check_i64(Base, rattle_base, rattle_driver_main/4),
+    rattle_driver_parse(i64_list, Usage, ListParse),
+    % As for i64_list_totals, but from the right, with the item on the left of
+    % the step, as the right fold computes it.
+    format(string(Parse),
+'~s    {
+        let mut driver_total: i64 = ~d;
+        for ~w in driver_input.iter().rev() {
+            driver_total = match ~w {
+                Some(total) => total,
+                None => {
+                    eprintln!("a running value of the right fold from the base ~d leaves the i64 range");
+                    std::process::exit(2);
+                }
+            };
+        }
+    }
+', [ListParse, Base, Pattern, Update, Base]).
 rattle_driver_parse(Input, _, _) :-
     throw(error(domain_error(rattle_driver_input, Input), context(rattle_target:rattle_driver_main/4, _))).
+
+% rattle_right_total_check(?Step, -LoopPattern, -Update): Update is the checked
+% step value, Op(value, driver_total).
+rattle_right_total_check(add_one, '_', 'driver_total.checked_add(1)').
+rattle_right_total_check(add, '&value', 'value.checked_add(driver_total)').
+rattle_right_total_check(sub, '&value', 'value.checked_sub(driver_total)').
+rattle_right_total_check(mul, '&value', 'value.checked_mul(driver_total)').
 
 % rattle_total_check(?Step, -LoopPattern, -Method, -Operand)
 rattle_total_check(add, '&value', checked_add, value).
@@ -548,25 +876,48 @@ rattle_ident_char(C) :- code_type(C, csym).
 
 %% rattle_specs(+Pred/Arity, -Text): the crate's specs/Lib.antt for the plain form.
 %  Given for any predicate whose plain form compile_predicate/3 emits through the
-%  tail recursion hook (the add-accumulator shape), under any name; refused like
-%  compile_predicate/3 otherwise. PrefixSumsFit keeps its name until a second
-%  predicate shares the crate (stage 2 plan, rule 8).
+%  tail recursion hook (an accumulator shape: add, add_one, sub or mul), under any
+%  name; refused like compile_predicate/3 otherwise. The definition is named after
+%  the step, not the predicate: it depends on the step alone, so two predicates
+%  with one step can share it (stage 2 plan, rule 8). PrefixSumsFit keeps its name.
 rattle_specs(PI, Text) :-
+    b_setval(rattle_hook_step, none),
     (   PI = Pred/3,
-        rattle_compile_pattern(PI, [rattle_form(plain)], tail_recursion, _)
+        rattle_compile_pattern(PI, [rattle_form(plain)], tail_recursion, _),
+        b_getval(rattle_hook_step, Step),
+        Step \== none
     ->  true
     ;   rattle_refuse(PI)
     ),
+    rattle_step_contract(Step, Def, _),
+    rattle_step_specs(Step, IntNames, Why, ItemPat, Next),
     format(string(Text), "-- Generated by UnifyWeaver Rattle Target - specs for ~w/3
 -- EXPERIMENTAL: not yet checked by a Rattle build.
 
 from Rattle.core.specs.Numbers.Int use Fits
-from RattleIntegers.Integer use ℤ, ◌+ℤ◌
+from RattleIntegers.Integer use ~w
 from std.List use List, [], ◌∷◌
 
--- Every running total from the seed, the seed included, fits in an i64.
+~wpub ~w : ℤ → List ℤ → Type 0
+~w total [] = Fits 64 total
+~w total (~w ∷ rest) = Fits 64 total × ~w (~w) rest
+", [Pred, IntNames, Why, Def, Def, Def, ItemPat, Def, Next]).
+
+%% rattle_step_specs(?Step, -IntImports, -Comment, -ItemPattern, -NextTotal)
+rattle_step_specs(add, 'ℤ, ◌+ℤ◌',
+'-- Every running total from the seed, the seed included, fits in an i64.
 -- Checking only the final sum would miss a seed of i64::MAX with [1, -1].
-pub PrefixSumsFit : ℤ → List ℤ → Type 0
-PrefixSumsFit total [] = Fits 64 total
-PrefixSumsFit total (x ∷ rest) = Fits 64 total × PrefixSumsFit (total +ℤ x) rest
-", [Pred]).
+', x, 'total +ℤ x').
+rattle_step_specs(add_one, 'ℤ, pos, ◌+ℤ◌',
+'-- Every running count from the seed, the seed included, fits in an i64.
+-- The count only grows, so this holds when the final count fits; it is stated
+-- per step, as for the other steps, so the rewrite check reads one shape.
+', '_', 'total +ℤ pos 1').
+rattle_step_specs(sub, 'ℤ, ◌-ℤ◌',
+'-- Every running difference from the seed, the seed included, fits in an i64.
+-- Checking only the final value would miss a seed of i64::MIN with [1, -1].
+', x, 'total -ℤ x').
+rattle_step_specs(mul, 'ℤ, ◌*ℤ◌',
+'-- Every running product from the seed, the seed included, fits in an i64.
+-- Checking only the final product would miss a seed of 2^62 with [2, 0].
+', x, 'total *ℤ x').

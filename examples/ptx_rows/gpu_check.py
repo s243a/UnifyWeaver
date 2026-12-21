@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""GPU checks for row kernels compiled from clauses (slices 2 and 3, GTX 1660 SUPER).
+"""GPU checks for row kernels compiled from clauses (slices 2 to 4, GTX 1660 SUPER).
 
 Run on a CUDA machine from the repo root (see README.md):
 
@@ -72,8 +72,20 @@ Checks, each printed as PASS / FAIL:
     call of the single pass (JIT level 1) and of the pass kernels for 2
     passes and for ``max_ops`` 2,000 and 1,000, at the default JIT level
     and at level 1; then warmed times of the fixed passes and the checked
-    wrapper for each limit, against the single pass.
-17. the in-kernel loop (note §11): walk_distance/3 lowered with
+    wrapper for each limit, against the single pass;
+17. slice 4 (note §10): every aggregate of tests/test_ptx_rows.py
+    (``AggregateTest``: count, sum, max, min, a bound result, padded joins,
+    every proof counted, control inside, errors in SWI's order) matches
+    SWI and the simulator on the GPU, with ok, bad, fail, incomplete and
+    check_failed rows;
+18. the generic tree_distance/3 lowered from the addendum's clauses on
+    the 7-node tree (bound 3), the depth-16 leaves and a
+    60-node random tree matches SWI, the simulator and the three named
+    lowerings (builder, ancestry and bsearch, which has no simulator) row
+    for row; cold and warmed times are printed;
+19. no host synchronisation inside a warmed aggregate call and a warmed
+    generic tree_distance/3 call, on a non-default stream;
+20. the in-kernel loop (note §11): walk_distance/3 lowered with
     ``in_kernel`` (and ``trips``) for the bodies ``passes: 2`` (L = 33),
     ``max_ops`` 2,000 (L = 17) and 1,000 (L = 8) on a 255-node tree: a
     warmed call makes no host sync and matches the simulator row for row
@@ -82,7 +94,7 @@ Checks, each printed as PASS / FAIL:
     the cap forced to 3, a warmed batch on a non-default stream with
     queued work mixes a row that finishes on the cap, one still pending
     there (``incomplete``, not resumable) and a bad ID ([dot]);
-18. measurements for dot (note §11.6): the cold first call of each
+21. measurements for dot (note §11.6): the cold first call of each
     in-kernel kernel with ``CUDA_CACHE_DISABLE=1`` at both JIT levels (a
     child process); then, on one batch of 20,000 rows, CUDA-event times of
     the single pass, the checked wrapper at ``max_passes_needed`` and the
@@ -606,6 +618,126 @@ def main() -> int:
                         f"{warm(lambda: op.checked(x)) * 1e3:.2f} ms")
         print("  " + "; ".join(line))
 
+    # ---------------------------------------------------------------
+    # Slice 4: aggregates (note §10)
+    agg_cases = {
+        "liked/2": [[x] for x in T.AGG_IDS],
+        "total/2": [[x] for x in T.AGG_IDS],
+        "best/2": [[x] for x in T.AGG_IDS],
+        "worst/2": [[x] for x in T.AGG_IDS],
+        "likes_n/3": [[x, n] for x in (1, 2, 5) for n in (-1, 0, 1, 2, 3, M + 1)],
+        "common/3": [[x, y] for x in T.AGG_IDS for y in T.AGG_IDS],
+        "mutual/2": [[x] for x in T.AGG_IDS],
+        "proofs/2": [[x] for x in T.AGG_IDS],
+        "control/2": [[x] for x in T.AGG_IDS],
+        "popular/2": [[x] for x in T.AGG_IDS],
+        "reach_bad/3": [[x, z] for x in T.AGG_IDS for z in T.AGG_IDS],
+        "above/2": [[x] for x in T.AGG_IDS],
+        "root_then/3": [[x, z] for x in T.AGG_IDS for z in T.AGG_IDS],
+        "big_total/2": [[x] for x in T.AGG_IDS],
+        "walk_first/2": [[x] for x in T.AGG_IDS],
+        "pairs_first/2": [[x] for x in T.AGG_IDS],
+        # [dot] on 83712ff: constant intermediates past 2^24, unconditional,
+        # and taken and untaken in a branch.
+        "cancel_top/2": [[x] for x in (-3, 0, 1, 7)],
+        "cancel/2": [[x] for x in (-3, 0, 1, 7)],
+        "folded/2": [[x] for x in (-3, 0, 1, 7)],
+        "two/2": [[x] for x in T.AGG_IDS],
+        # [dot] on e9bd5bd: proofs after an error are masked.
+        "total_after/2": [[1], [2]],
+        "scan_after/2": [[1], [2]],
+    }
+
+    @check("slice 4: aggregates match SWI and the simulator (default stream)")
+    def _17():
+        kinds = set()
+        for pred, rows in agg_cases.items():
+            export = R.lower([], pred, T.AGG_FACTS, program_text=T.AGG)
+            want = R.oracle([], pred, T.AGG_FACTS, rows, program_text=T.AGG)
+            op = R.RowPredicateOp(export)
+            got = gpu_results(op, rows, dev)
+            compare(pred, got, want)
+            compare(f"{pred} GPU vs simulator", got, op.rp.run_cpu(rows))
+            kinds |= {(g["status"], g["bad"] > 0) for g in got}
+            state.setdefault("agg_op", (op, rows))
+        assert {("ok", False), ("ok", True), ("fail", False), ("incomplete", False),
+                ("check_failed", False)} <= kinds, kinds
+
+    @check("slice 4: generic tree_distance/3 matches SWI and the three named lowerings")
+    def _18():
+        import time
+
+        from wam_circuit_py.ptx_tree_distance import TreeDistanceOp
+
+        cases = [(T.DECL_TREE, [[a, b] for a in range(-1, 10) for b in range(-1, 10)], 3)]
+        # Bound 16 only: the bound-32 kernel (53,255 ops) needs more than
+        # 6 GB of host RAM for the driver's JIT at level 1 (#4543, on the
+        # GTX 1660 SUPER machine); dot: 16 or 32 is enough for this slice.
+        for k in (16,):
+            parents, left, right = T.two_leaves(k)
+            cases.append((parents, [[left, right], [right, left], [left, left], [1, right],
+                                    [left, 2], [left, len(parents) + 1]] * 50, k))
+        parents = T.random_tree(60, 7)
+        rng = random.Random(5)
+        cases.append((parents, [[rng.randint(-1, 62), rng.randint(-1, 62)]
+                                for _ in range(2000)], max(T.depths(parents))))
+        for parents, rows, k in cases:
+            facts = T.tree_facts(parents)
+            text = T.generic_td_text(k)
+            export = R.lower([T.DEFINITION], "tree_distance/3", facts, program_text=text)
+            want = R.oracle([T.DEFINITION], "tree_distance/3", facts, rows, program_text=text)
+            op = R.RowPredicateOp(export)
+            x = torch.tensor(rows, dtype=torch.int64, device=dev)
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            op(x)
+            torch.cuda.synchronize()
+            cold = time.perf_counter() - t0
+            t0 = time.perf_counter()
+            op(x)
+            torch.cuda.synchronize()
+            warm = time.perf_counter() - t0
+            got = gpu_results(op, rows, dev)
+            print(f"  generic tree_distance/3, {len(parents)} nodes, max_depth {k}: "
+                  f"{len(export['case']['ops'])} ops, JIT level {op.jit_opt_level}, "
+                  f"cold first call {cold:.2f} s, warmed call {warm * 1000:.2f} ms "
+                  f"({len(rows)} rows)")
+            compare(f"generic tree_distance/3 {len(parents)} nodes", got, want)
+            compare("generic tree_distance/3 GPU vs simulator", got[:100],
+                    op.rp.run_cpu(rows[:100]))
+            mine = [T.as_definition(g) for g in got]
+            for lowering in ("builder", "ancestry", "bsearch"):
+                named = TreeDistanceOp(parents, max_depth=k, lowering=lowering)
+                dist, bad, status = named(x)
+                theirs = [f"bad({int(b)})" if int(b) else f"dist({int(d)})"
+                          for d, b in zip(dist.cpu().tolist(), bad.cpu().tolist())]
+                diffs = [(r, a, b) for r, a, b in zip(rows, mine, theirs) if a != b]
+                assert not diffs, (lowering, len(diffs), diffs[:3])
+            state.setdefault("td_op", (op, rows))
+
+    @check("slice 4: no host synchronisation inside a warmed aggregate call "
+           "(non-default stream)")
+    def _19():
+        s = torch.cuda.Stream()
+        for key in ("agg_op", "td_op"):
+            op, rows = state[key]
+            x = torch.tensor(rows, dtype=torch.int64, device=dev)
+            with torch.cuda.stream(s):
+                op(x)
+            s.synchronize()
+            torch.cuda.set_sync_debug_mode("error")
+            try:
+                with torch.cuda.stream(s):
+                    outs, bad, status = op(x)
+            finally:
+                torch.cuda.set_sync_debug_mode("default")
+            s.synchronize()
+            assert outs.is_cuda and bad.is_cuda and status.is_cuda
+            want = op.rp.run_cpu(rows[:100])
+            got = [{"status": R.STATUS_NAMES[int(st)], "outputs": o, "bad": int(b)}
+                   for o, b, st in zip(outs[:100].cpu().tolist(), bad[:100].cpu().tolist(),
+                                       status[:100].cpu().tolist())]
+            compare(f"{key} non-default stream", got, want)
     def in_kernel_export(facts, text, body):
         return R.lower([], "walk_distance/3", facts, program_text=text,
                        options={"in_kernel": True, "trips": True, **body})

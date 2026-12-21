@@ -90,7 +90,11 @@ malformed or out-of-domain argument (rule 7).
 contract stays a `foldl` with the matching operator; the requires generalises
 `PrefixSumsFit` to the step (for `*`, every running product fits). The search
 learns `-=` and `*=` and the extra operators. Smallest step from stage 1, so it
-also tests the dispatch from S2.0.
+also tests the dispatch from S2.0. As built (see `RATTLE_TARGET.md`, S2.1): the
+prefix-fits definitions are `PrefixCountsFit`, `PrefixDifferencesFit` and
+`PrefixProductsFit`, named after the step, which they depend on alone; the `Acc + 1`
+contract writes the ℤ literal `pos 1`; and the rewrite check (R1) covers all four
+steps.
 
 **S2.2 Linear recursion on a number.** `factorial/2`:
 `f(0, 1). f(N, F) :- N > 0, N1 is N - 1, f(N1, F1), F is N * F1.` Emitted as a
@@ -98,6 +102,8 @@ loop over `1..=n`. The contract states `result ≡ FactorialSpec n`, defined in
 `specs/Lib.antt` by the same two equations. The domain is `0 ≤ n ≤ 20` (20! is
 the last that fits in i64); negative `n` fails in Prolog, and the driver
 refuses it. The search learns `for i in 1..=n` and spec equations over integers.
+As built so far (see `RATTLE_TARGET.md`, S2.2): the `.rs` form and its driver; the
+`.rt` form waits for the search (rule 3).
 
 **S2.3 Linear recursion on a list.** `list_length/2` and the list fold shape:
 `p([], B). p([H|T], R) :- p(T, R1), R is Op(H, R1).` The Prolog combines after
@@ -112,7 +118,10 @@ operands as well as the wrong order. **[dot]** `rev` exists in Rattle's core
 (`library/third_party/rust/core/src/iter/iterator.rt`, line 212), but
 `std_allowlist.txt` was made without following the `third_party` links and
 misses it; regenerating the allowlist with links followed is part of this
-slice.
+slice. As built so far (see `RATTLE_TARGET.md`, S2.3): the `.rs` form and its
+driver for `list_length/2` (`R1 + 1`) and the `+`, `-` and `*` right folds with the item
+on the left, and the regenerated allowlist; the `.rt` form, with T2 of the rewrite
+check (R2), waits for the search (rule 3).
 
 **S2.4 Two calls (Fibonacci).** `test_fib/2` and `test_tree_fib/2`: base cases
 0 and 1, `N > 1`, calls on `N - 1` and `N - 2`, sum. Emitted as a two-variable
