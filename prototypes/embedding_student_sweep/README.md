@@ -725,15 +725,23 @@ hit@1 and hit@120 with the same item bootstrap):
 | frozen: definitions − titles | +1.36 (−0.28 to +2.99) | +0.86 (−0.14 to +1.93) | +1.74 (+1.03 to +2.47) | +1.50 (+1.02 to +2.02) |
 | definitions: 1 block − frozen | +15.99 (+14.40 to +17.60) | +4.51 (+3.59 to +5.45) | +0.50 (+0.00 to +0.99) | −0.08 (−0.42 to +0.25) |
 
-- **The two changes add up.** Definitions lift the trained student at
-  every list size; the trained block still lifts the head most (hit@1
-  +16). With definitions the trained block no longer adds anything at
-  120 folders.
+- **The combination performed best at hit@10 on split 3.** With
+  definitions, the trained student is ahead at every list size
+  reported; the trained block still lifts the head most (hit@1 +16).
+  With definitions the trained block no longer adds anything at 120
+  folders. No interaction between the two changes was tested.
 - **Shortlist size for 90% recall** (as above, item bootstrap in
   brackets): one block with definitions needs 5 (4–7), against 8
   (7–11) with titles; frozen with definitions 12 (11–14), against 15.
-  The one-block hit@10 of 0.932 has an item-bootstrap lower bound of
-  0.922, so ten slots now reach 90% on these items.
+  Five is the point estimate. The one-block hit@10 of 0.932 has an
+  item-bootstrap lower bound of 0.922, so ten slots (not five) reach
+  90% on these items.
+- **Recipe (dot, Dec 21):** `title_def` joins the recommended trained
+  WordNet recipe: e5-base, one trained query block, hop teacher at
+  τ 0.380, checkpoint by held-out hit@10, folder text with definitions.
+  The command-line default stays `title`, so existing fixtures still
+  work, and the frozen and Pearltrees defaults do not change on this
+  evidence.
 - **Not explained by items named in their folder's definition.** 7 of
   the 2,129 test items (76 of 21,283 in all) have one of their lemmas,
   as a whole word or phrase, in their true folder's definition. This is
