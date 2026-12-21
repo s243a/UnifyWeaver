@@ -160,6 +160,9 @@ run_rs() {
   local envpref=()
   if [[ "$cells" == "1" ]]; then
     envpref=(env UW_WAM_CELLS=1)
+  else
+    # Rust enables Cells when UW_WAM_CELLS is present, including the value 0.
+    envpref=(env -u UW_WAM_CELLS)
   fi
   local bin_lookup="$OUT/lookup/rsproj/target/debug/bench"
   local bin_fib="$OUT/fib/rsproj/target/debug/bench"
