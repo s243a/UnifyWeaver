@@ -11,11 +11,16 @@
 #   bash benchmarks/cross_target_wam_parity/run.sh
 #   bash benchmarks/cross_target_wam_parity/run.sh --root /path/to/checkout --out /tmp/parity
 #
+# Exit status is nonzero if a build fails, a harness is broken, or any
+# answer list mismatches SWI. Missing and extra answers are counted with
+# multiplicity, so a dropped duplicate is reported as missing.
+#
 set -euo pipefail
 
 DRIVER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$DRIVER_DIR/../.." && pwd)"
 OUT=""
+RC=0
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -36,6 +41,11 @@ echo "swi=$(swipl --version | head -n 1)"
 echo "node=$(node --version)"
 echo "rustc=$(rustc --version)"
 
+mark_broken() {
+  echo "HARNESS_BROKEN $*"
+  RC=1
+}
+
 compile_t0=$(date +%s.%N)
 (
   cd "$ROOT"
@@ -45,17 +55,19 @@ compile_t1=$(date +%s.%N)
 python3 -c "print('generation_s=%.3f' % (float('$compile_t1') - float('$compile_t0')))"
 
 # Build Rust crates once; Cells is a runtime flag on the same binary.
+# Drop any previous binary first so a failed rebuild cannot run a stale one.
 for name_mod in lookup:uw_parity_lookup fib:uw_parity_fib member:uw_parity_member retry:uw_parity_retry; do
   name="${name_mod%%:*}"
   mod="${name_mod##*:}"
   rsdir="$OUT/$name/rsproj"
   sed "s/uw_parity/${mod}/g" "$DRIVER_DIR/rust_enum.rs" > "$rsdir/src/main.rs"
+  rm -f "$rsdir/target/debug/bench" "$rsdir/target/debug/bench.exe"
   build_t0=$(date +%s.%N)
   if (cd "$rsdir" && cargo build --offline -q); then
     build_t1=$(date +%s.%N)
     python3 -c "print('rust_build_${name}_s=%.3f' % (float('$build_t1') - float('$build_t0')))"
   else
-    echo "HARNESS_BROKEN rust_build $name"
+    mark_broken "rust_build $name"
   fi
 done
 
@@ -63,29 +75,43 @@ compare_lists() {
   local case="$1" target="$2" swi="$3" got="$4"
   python3 - "$case" "$target" "$swi" "$got" <<'PY'
 import sys
+from collections import Counter
 case, target, swi_path, got_path = sys.argv[1:]
+
 def load(p):
     try:
         with open(p) as f:
             return [ln.strip() for ln in f if ln.strip()]
     except FileNotFoundError:
         return None
+
+def bag_diff(need, have):
+    remaining = Counter(have)
+    out = []
+    for item in need:
+        if remaining[item] > 0:
+            remaining[item] -= 1
+        else:
+            out.append(item)
+    return out
+
 swi = load(swi_path)
 got = load(got_path)
 if got is None:
     print(f"{case} {target} HARNESS_BROKEN missing_output")
-    raise SystemExit(0)
+    raise SystemExit(1)
 if swi is None:
     print(f"{case} {target} HARNESS_BROKEN missing_swi")
-    raise SystemExit(0)
-missing = [x for x in swi if x not in got]
-extra = [x for x in got if x not in swi]
+    raise SystemExit(1)
+missing = bag_diff(swi, got)
+extra = bag_diff(got, swi)
 # order-sensitive: also report ordered mismatch even if bags match
 ordered = swi != got
-wrong = ordered and not missing and not extra
 status = "OK"
+exit_code = 0
 if missing or extra or ordered:
     status = "MISMATCH"
+    exit_code = 1
 print(f"{case} {target} {status} n_swi={len(swi)} n_got={len(got)} missing={len(missing)} extra={len(extra)} ordered_mismatch={ordered}")
 if missing[:8]:
     print("  missing_sample", missing[:8])
@@ -94,6 +120,7 @@ if extra[:8]:
 if ordered and not missing and not extra:
     print("  swi", swi)
     print("  got", got)
+raise SystemExit(exit_code)
 PY
 }
 
@@ -102,7 +129,9 @@ run_js_lookup() {
   : > "$OUT/js_lookup.txt"
   local i
   for i in $(seq 0 199); do
-    node "$DRIVER_DIR/enum_js.js" "$jsdir" lookup/2 "k$i" _ >> "$OUT/js_lookup.txt" || echo "HARNESS_BROKEN js_lookup k$i"
+    if ! node "$DRIVER_DIR/enum_js.js" "$jsdir" lookup/2 "k$i" _ >> "$OUT/js_lookup.txt"; then
+      mark_broken "js_lookup k$i"
+    fi
   done
 }
 run_js_fib() {
@@ -110,14 +139,20 @@ run_js_fib() {
   : > "$OUT/js_fib.txt"
   local n
   for n in $(seq 0 10); do
-    node "$DRIVER_DIR/enum_js.js" "$jsdir" cfib/2 "$n" _ >> "$OUT/js_fib.txt"
+    if ! node "$DRIVER_DIR/enum_js.js" "$jsdir" cfib/2 "$n" _ >> "$OUT/js_fib.txt"; then
+      mark_broken "js_fib $n"
+    fi
   done
 }
 run_js_member() {
-  node "$DRIVER_DIR/enum_js.js" "$OUT/member/jsproj/js" cmem/2 _ "[a,b,c]" > "$OUT/js_member.txt"
+  if ! node "$DRIVER_DIR/enum_js.js" "$OUT/member/jsproj/js" cmem/2 _ "[a,b,c]" > "$OUT/js_member.txt"; then
+    mark_broken "js_member"
+  fi
 }
 run_js_retry() {
-  node "$DRIVER_DIR/enum_js.js" "$OUT/retry/jsproj/js" js_retry_enum/1 _ > "$OUT/js_retry.txt"
+  if ! node "$DRIVER_DIR/enum_js.js" "$OUT/retry/jsproj/js" js_retry_enum/1 _ > "$OUT/js_retry.txt"; then
+    mark_broken "js_retry"
+  fi
 }
 
 run_rs() {
@@ -134,28 +169,39 @@ run_rs() {
   local i n
   if [[ -x "$bin_lookup" ]]; then
     for i in $(seq 0 199); do
-      "${envpref[@]}" "$bin_lookup" lookup/2 "k$i" _ >> "$OUT/${tag}_lookup.txt" || echo "HARNESS_BROKEN ${tag}_lookup k$i"
+      if ! "${envpref[@]}" "$bin_lookup" lookup/2 "k$i" _ >> "$OUT/${tag}_lookup.txt"; then
+        mark_broken "${tag}_lookup k$i"
+      fi
     done
   else
-    echo "HARNESS_BROKEN ${tag}_lookup missing_bin"
+    mark_broken "${tag}_lookup missing_bin"
+    : > "$OUT/${tag}_lookup.txt"
   fi
   : > "$OUT/${tag}_fib.txt"
   if [[ -x "$bin_fib" ]]; then
     for n in $(seq 0 10); do
-      "${envpref[@]}" "$bin_fib" cfib/2 "$n" _ >> "$OUT/${tag}_fib.txt" || echo "HARNESS_BROKEN ${tag}_fib $n"
+      if ! "${envpref[@]}" "$bin_fib" cfib/2 "$n" _ >> "$OUT/${tag}_fib.txt"; then
+        mark_broken "${tag}_fib $n"
+      fi
     done
   else
-    echo "HARNESS_BROKEN ${tag}_fib missing_bin"
+    mark_broken "${tag}_fib missing_bin"
   fi
   if [[ -x "$bin_member" ]]; then
-    "${envpref[@]}" "$bin_member" cmem/2 _ "[a,b,c]" > "$OUT/${tag}_member.txt" || echo "HARNESS_BROKEN ${tag}_member"
+    if ! "${envpref[@]}" "$bin_member" cmem/2 _ "[a,b,c]" > "$OUT/${tag}_member.txt"; then
+      mark_broken "${tag}_member"
+    fi
   else
-    echo "HARNESS_BROKEN ${tag}_member missing_bin"
+    mark_broken "${tag}_member missing_bin"
+    : > "$OUT/${tag}_member.txt"
   fi
   if [[ -x "$bin_retry" ]]; then
-    "${envpref[@]}" "$bin_retry" js_retry_enum/1 _ > "$OUT/${tag}_retry.txt" || echo "HARNESS_BROKEN ${tag}_retry"
+    if ! "${envpref[@]}" "$bin_retry" js_retry_enum/1 _ > "$OUT/${tag}_retry.txt"; then
+      mark_broken "${tag}_retry"
+    fi
   else
-    echo "HARNESS_BROKEN ${tag}_retry missing_bin"
+    mark_broken "${tag}_retry missing_bin"
+    : > "$OUT/${tag}_retry.txt"
   fi
 }
 
@@ -179,7 +225,9 @@ echo -n "retry "; cat "$OUT/swi_retry.txt" | tr '\n' ' '; echo
 
 echo "=== matrix ==="
 for case in lookup fib member retry; do
-  compare_lists "$case" js "$OUT/swi_$case.txt" "$OUT/js_$case.txt"
-  compare_lists "$case" rust_value "$OUT/swi_$case.txt" "$OUT/rust_value_$case.txt"
-  compare_lists "$case" rust_cells "$OUT/swi_$case.txt" "$OUT/rust_cells_$case.txt"
+  compare_lists "$case" js "$OUT/swi_$case.txt" "$OUT/js_$case.txt" || RC=1
+  compare_lists "$case" rust_value "$OUT/swi_$case.txt" "$OUT/rust_value_$case.txt" || RC=1
+  compare_lists "$case" rust_cells "$OUT/swi_$case.txt" "$OUT/rust_cells_$case.txt" || RC=1
 done
+
+exit "$RC"

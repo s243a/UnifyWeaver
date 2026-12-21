@@ -18,4 +18,12 @@ Cases:
 - `retry`: ordered enumeration of `js_retry_enum/1` (`a`, `b`, `a`)
 
 The runner marks `HARNESS_BROKEN`, missing, extra, and ordered mismatch
-separately. Unsupported predicates exit the enumerator with status 3.
+separately. Missing and extra answers are counted with multiplicity, so
+if SWI returns `a`, `b`, `a` and a target returns `a`, `b`, the second
+`a` is reported as missing. Unsupported predicates exit the enumerator
+with status 3.
+
+The runner exits nonzero if a Rust build fails, a harness is broken, or
+any answer list mismatches SWI. Reusing `--out` removes the previous
+Rust binary before `cargo build`, so a failed rebuild cannot execute a
+stale binary.
