@@ -583,7 +583,7 @@ rattle_list_fold_shape([clause(BaseHead, true)], [clause(RecHead, Body)], BaseVa
     nonvar(List), List = [H|T],
     var(H), var(T), var(R),
     rattle_distinct_vars([H, T, R]),
-    strip_module_goal(Body, Body1),
+    rattle_user_goal(Body, Body1),
     nonvar(Body1), Body1 = (Call0, Combine),
     rattle_user_goal(Call0, Call),
     nonvar(Call), Call =.. [Name, T2, R1],
@@ -593,8 +593,9 @@ rattle_list_fold_shape([clause(BaseHead, true)], [clause(RecHead, Body)], BaseVa
     rattle_right_step_expr(Expr, H, R1, Step).
 
 % rattle_user_goal(+Goal, -Plain): Goal unqualified or qualified with user only,
-% so that a same-named other:p(T, R1) is not taken for the self-call (dot's
-% review of #4552).
+% so that a same-named other:p(T, R1) is not taken for the self-call, nor a
+% body qualified as a whole, other:(p(T, R1), R is H + R1) (dot's reviews of
+% #4552).
 rattle_user_goal(Goal, Plain) :-
     (   nonvar(Goal), Goal = M:G
     ->  M == user, rattle_user_goal(G, Plain)

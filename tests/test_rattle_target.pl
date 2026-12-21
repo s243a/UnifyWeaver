@@ -1653,8 +1653,9 @@ test_list_fold_base_refused :-
         retractall(rattle_list_probe(_, _))),
     (   Res == refused ->  pass(T) ;   fail_test(T, Res) ).
 
-% A same-named predicate in another module is not the self-call (dot's review
-% of #4552): dispatch refuses it, and so does the hook given its clauses directly.
+% A same-named predicate in another module is not the self-call (dot's reviews
+% of #4552): dispatch refuses it, and so does the hook given its clauses directly,
+% whether the call or the whole body is qualified.
 :- dynamic rattle_other_mod:rattle_list_probe/2.
 test_list_fold_other_module :-
     T = 'Rattle: a call to a same-named predicate in another module is not taken for the self-call',
@@ -1664,12 +1665,16 @@ test_list_fold_other_module :-
     Head = rattle_list_probe([H2|T2], R2),
     Body = (rattle_other_mod:rattle_list_probe(T2, R12), R2 is H2 + R12),
     UBody = (user:rattle_list_probe(T2, R12), R2 is H2 + R12),
+    WBody = rattle_other_mod:(rattle_list_probe(T2, R12), R2 is H2 + R12),
+    UWBody = user:(rattle_list_probe(T2, R12), R2 is H2 + R12),
     BaseC = [clause(rattle_list_probe([], 0), true)],
     b_setval(rattle_hook_options, [rattle_form(dialect)]),
     (   Res == refused,
         \+ linear_recursion:compile_linear_pattern(rattle, "rattle_list_probe", 2, BaseC, [clause(Head, Body)], false, standard, _),
+        \+ linear_recursion:compile_linear_pattern(rattle, "rattle_list_probe", 2, BaseC, [clause(Head, WBody)], false, standard, _),
         linear_recursion:compile_linear_pattern(rattle, "rattle_list_probe", 2, BaseC, [clause(Head, UBody)], false, standard, Code),
-        sub_string(Code, _, _, _, "acc = item + acc;")
+        sub_string(Code, _, _, _, "acc = item + acc;"),
+        linear_recursion:compile_linear_pattern(rattle, "rattle_list_probe", 2, BaseC, [clause(Head, UWBody)], false, standard, _)
     ->  pass(T) ;   fail_test(T, Res) ).
 
 test_list_fold_renamed :-

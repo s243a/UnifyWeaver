@@ -336,7 +336,8 @@ swapped operands alike. Refused: `R1 - H` and `R1 * H` (as S2.1 refuses `H - Acc
 `H * Acc`), `R1 + 2`, `H + H`, `H * H`, `R1 * R1`, `H - H`, a base that is a variable,
 a float or an atom, a second base clause, a base on a non-empty list, an extra goal,
 the combine before the call, a call on the whole list, a combine that binds `R1`, and a
-call to a same-named predicate in another module (`other:p(T, R1)`).
+call to a same-named predicate in another module (`other:p(T, R1)`, or the whole body
+qualified, `other:(p(T, R1), R is H + R1)`).
 A base outside `i64` is refused with `domain_error(rattle_base, B)`, since it is emitted
 as an `i64` literal.
 
