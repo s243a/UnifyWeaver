@@ -122,7 +122,10 @@ operands as well as the wrong order. **[dot]** `rev` exists in Rattle's core
 (`library/third_party/rust/core/src/iter/iterator.rt`, line 212), but
 `std_allowlist.txt` was made without following the `third_party` links and
 misses it; regenerating the allowlist with links followed is part of this
-slice.
+slice. As built so far (see `RATTLE_TARGET.md`, S2.3): the `.rs` form and its
+driver for `list_length/2` (`R1 + 1`) and the `+`, `-` and `*` right folds with the item
+on the left, and the regenerated allowlist; the `.rt` form, with T2 of the rewrite
+check (R2), waits for the search (rule 3).
 
 **S2.4 Two calls (Fibonacci).** `test_fib/2` and `test_tree_fib/2`: base cases
 0 and 1, `N > 1`, calls on `N - 1` and `N - 2`, sum. Emitted as a two-variable

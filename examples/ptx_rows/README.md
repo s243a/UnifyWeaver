@@ -1,4 +1,4 @@
-# Row kernels compiled from clauses (slices 2 and 3, looped passes)
+# Row kernels compiled from clauses (slices 2 to 4, looped passes)
 
 Slice 2 of [PTX_PREDICATE_BODIES.md](../../docs/proposals/PTX_PREDICATE_BODIES.md)
 (section 6, item 2). Until now only `tree_distance/3` had a PTX op, built by
@@ -176,7 +176,27 @@ integer in `1..N` makes the row `bad` with its head position; any other
 input that is not an integer within ±2^24 makes it `check_failed`. A bad
 row is `ROW_OK` with `bad > 0` and outputs 0, as in #4498.
 
-Not yet (refused with the reason): aggregates (S5), recursion without a
+## Aggregates (slice 4, note §10)
+
+`aggregate_all(count | sum(E) | max(E) | min(E), G, R)` compiles when the
+classifier has bounded `G`'s proofs per row. Each proof of `G`, in SWI's
+order, gets its own slot with an existence wire: a rule call tries every
+clause, a bounded recursion enumerates its levels, and a table with
+several facts per key is read one slot per fact. A missing slot runs
+nothing after it, so padded slots never count or match ([dot]). The first
+error in SWI's order (a walk past its bound, a running sum past 2^24)
+ends the aggregate, as an exception ends SWI's. `max` and `min` of
+nothing fail, as SWI's do.
+
+With that, the addendum's own `tree_distance/3` lowers from its clauses,
+given `ptx_tree(root/1, parent/2)`, `ids([2])` on `parent/2` and a bound
+on `anc/2`. It is a parity check on the named methods, not a production
+method: about 200,000 ops at bound 64, quadratic in the bound, where the
+named kernels compare by column. The tests check it against SWI, the
+definition and the builder and ancestry kernels; `gpu_check.py` adds
+`bsearch`.
+
+Not yet (refused with the reason): recursion without a
 declared bound or with more than one recursive call per clause (the
 classifier's refusals), keys that are neither declared ID inputs nor ID
 columns, keys of more than two arguments, 2-D tables with `N·N > 2^24`,
