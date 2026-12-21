@@ -24,6 +24,12 @@ passes that carry state, instead of one pass unrolled to the bound
 `tree_distance/3` lowered from the addendum's clauses as a parity check
 on the named methods (§5), kept out of the production method list.
 
+**Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
+of passes, and weighs a loop inside the kernel **[John]**. The limit
+**exists** (§9.6), with dot's review folded in; GPU checks 15 and 16
+pass on the GTX 1660 SUPER (86a6b10). The in-kernel loop is
+**proposed**.
+
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
 other predicate bodies can lower, to what, and what must fall back.
@@ -666,6 +672,363 @@ earlier one is done, which would bring the worst case to three.
 - GPU checks 11 to 14 in `examples/ptx_rows/gpu_check.py`, with the
   measurements of 8.6.
 
+### 8.9 Performance
+
+**[John]** (Dec 20) asked for the performance costs of looping to be
+written down, including the wait for the slowest row, and the case where
+the passes run beside a model that loops anyway.
+
+**Measured** (GPU check 14 at b486966, warmed, 20,000 walk rows, GTX 1660
+SUPER; rough, because a training run shared the GPU):
+
+| Mode | Time |
+|---|---|
+| Single pass (unrolled to `K + 1`) | 2.52 ms |
+| 2 passes, no sync | 3.39 ms |
+| Checked, `max_passes = 3` | 4.56 ms |
+| Checked, `max_passes = 4` | 4.92 ms |
+
+Rows still resumable after 2 passes, by the deeper node's depth: 0% at 32
+or less, 48.3% at 33 to 48, 74.0% at 49 to 64; none after 3. In this
+busy-GPU run the pass kernel was smaller (3,345 ops against 5,740) but
+took longer; that is a measurement of this run, not a claim that looping
+is slower in general. The 2-pass time includes the rows it leaves
+unfinished, and the two checked rows compare caps: since no row was
+resumable after 3 passes, the `max_passes = 4` run need not have
+launched a fourth kernel **[dot]**.
+
+**Where the time goes.**
+
+- *Per pass:* one launch, plus the state each row writes and reads back
+  (72 bytes each way per pass for the walk).
+- *Within a pass:* today's kernels are straight-line. Every row runs the
+  same unrolled instructions under masks, so no row waits for another to
+  take more trips **[dot]**.
+- *Across passes:* both the no-sync op and the checked wrapper run the
+  first `P` passes on the whole batch; a row that finished early passes
+  through unchanged. Only the checked wrapper's retries work on fewer
+  rows (the resumable ones, gathered), and each retry can sync to learn
+  how many are pending, even when it finds none and launches nothing.
+  Less work on fewer rows does not make latency fall in proportion
+  **[dot]**. The no-sync op returns after exactly `P` passes, with any
+  unfinished rows marked `resumable`; the checked wrapper runs the first
+  `P`, then stops once no row is resumable or it reaches `max_passes`
+  **[dot]**.
+- *A loop inside the kernel* (weighed in §9) is where waiting on the
+  slowest row comes in: the 32 rows of a warp would run until the row
+  with the most passes to go finishes, and unfinished rows could no
+  longer be picked out as the checked wrapper does. In exchange it drops
+  the relaunch and the state round trip.
+
+**Beside a model that loops anyway [John].** Looped transformers run the
+same layers several times (often up to three), and recirculation
+(Mozer et al., arXiv:2608.17981) adds a recurrence at inference time to
+a frozen model; **[John]**: it uses two iterations. dot notes the paper
+discusses two stacks for generation and a sequential prefill, and keeps
+recirculation distinct from depth looping, so it motivates trying this
+rather than promising two passes **[dot]**.
+
+Taking one predicate pass per model iteration, with the row state
+carried alongside the model's state, is a **scheduling budget**, not
+cost hidden for free **[dot]**:
+
+- A pass can overlap only model work that does not need its result yet,
+  and only when the GPU has capacity to share.
+- A separate stream permits overlap but does not guarantee it (see
+  CUDA's guidance on streams and concurrency); fusing the pass into the
+  model's kernel can save launch overhead without making dependent work
+  run at the same time.
+- A consumer that needs the result at once waits for it.
+- If the model stops iterating first, the row keeps `incomplete` with
+  `resumable = 1`, as it does now.
+
+None of this is tested here.
+
+## 9. A kernel size limit that picks the pass count
+
+**[John]** (Dec 20): looping should come in when a constraint needs it,
+such as a limit on the size of the block (a maximum number of gates), and
+the CPU doing the looping is worth considering. **[John]**: there should
+also be an option to loop inside the GPU.
+
+The bound alone never needs looping: one pass unrolls each recursion all
+the way to `max_depth(K)` (slice 3), and §8's host loop already is the CPU
+doing the looping. What needs it is the kernel's size. The depth-64 walk
+is 5,740 ops in one pass, and #4532's GPU check (b486966) took 26.83 s to
+compile the 3,345-op pass kernel cold at the driver's default JIT level.
+So the limit is on ops, and the compiler should pick the passes, not the
+caller. 9.1 to 9.3 **exist** (9.6); 9.4 and 9.5 are **proposed**. The
+performance costs of passes, such as waiting for the slowest row, are in
+§8.9 (#4542).
+
+### 9.1 The option
+
+- `ptx_row_lower(PI, Program, Facts, [loop(max_ops(N))], E)`, JSON
+  option `max_ops`, and in a method list `lowered(rows, [max_ops(N)])`.
+  An op is one Circuit IR op of the final `case.ops` (a gate), after CSE,
+  the count `RowPredicateOp` already uses for its JIT choice. It budgets
+  the generated row kernel only, not the named prior launches, which are
+  kernels of their own **[dot]**. It is a reproducible IR budget, not a
+  count of PTX instructions, a JIT time or a hardware limit: 2,000 below
+  is an example, not a default or a promise of speed **[dot]**.
+- It combines with nothing else in `loop(...)`: `max_ops` with `passes`
+  or `levels_per_pass` is a domain error, since either fixes what the
+  limit is meant to choose.
+- `plan_work(W)` caps the planner's emission work on each candidate
+  (9.2), a count of emission steps, not a time or memory limit
+  **[dot]**; without `max_ops` it is an error.
+- Without them, nothing changes: slice 3's single pass, or §8's fixed
+  passes when `passes` or `levels_per_pass` is given.
+
+### 9.2 How the passes are chosen
+
+1. **The single pass first** (slice 3, no state) **[dot]**. If it has
+   at most `N` ops, it is the export: a kernel that already fits stays
+   one pass, and nothing else is compiled. (b486966 measured 2.52 ms
+   single pass against 3.39 ms for 2 passes at 20,000 rows, but on a busy
+   GPU and with unfinished rows in the two-pass batch, so this is an
+   observation, not the cost of finishing the same work **[dot]**.)
+2. **Probe.** Otherwise compile the pass kernel at one level per pass
+   (`levels_per_pass(1)`), with no op limit. It shows which sites §8.2
+   resumes and their bounds, and its size is exported as `probe_ops`
+   (not "smallest": size is not assumed monotone, and the single pass can
+   be smaller than this stateful kernel **[dot]**). With no resumed site
+   there is no pass candidate.
+3. **Pass kernels**, fewest passes first, generated one at a time from
+   the resumed sites' bounds only, so a bound the predicate never reaches
+   makes no candidates **[dot]**. Each resumed bound `K_i` gets
+   `L_i = ceil((K_i + 1) / P)`. The first candidate is `P = 2`; after
+   `P`, the next is the first pass count at which some `L_i > 1` drops,
+   `min ceil((K_i + 1) / (L_i - 1))` **[dot]**, so no two candidates have
+   the same vector of levels: with bounds 64 and 11, `P = 11` and `P = 12`
+   both give the first six levels but the second two and then one, so
+   both are tried, and `P = 14` (as `P = 13`) is not. For the walk (both
+   bounds 64) that is 15 candidates, ending at `L = 1`. The first that
+   fits is the export.
+4. **Stopping early.** On the final emission path ops only accumulate
+   (CSE happens as they are emitted), so a candidate stops as soon as its
+   kernel passes `N` ops: it is `too_large`, proved. The planner also
+   counts its emission work, ops emitted plus CSE hits, and stops a
+   candidate past `plan_work(W)` (default `20 N`): that one is `stopped`,
+   size unknown. Scratch bodies the compiler builds and discards (the ID
+   status fixpoint of a looped site) count towards the work but never
+   towards the size, since their op count need not be the final body's
+   **[dot]**.
+5. **Refusals.** If nothing fits and nothing stopped,
+   `kernel_too_large(max_ops(N), probe_ops(S), unresumed(Sites))`,
+   naming any site §8.2 did not resume (it is unrolled to its bound in
+   every pass kernel, so it can make the limit unreachable). If a
+   candidate or the probe stopped, `kernel_size_unknown(max_ops(N),
+   plan_work(W))` instead, because no candidate was proved to fit or not.
+   Either way §4's policy moves on to the next method. A chosen export
+   after a stopped candidate carries `complete: false`, since a stopped
+   candidate with fewer passes might have fit.
+
+The search compiles in Prolog only, and is cheap. Measured for the walk at
+`K = 64` (cloud, SWI 9.0.4): the pass kernel's size falls by about 97 ops
+per level, from 3,345 ops at `L = 33` to 241 at `L = 1`, and each full
+compile takes 0.1 to 0.7 s; with the early stop, a whole search takes
+under 1.5 s. Size is not assumed to fall with `L`: every candidate up to
+the first that fits is compiled and counted.
+
+| `P` | `L` | ops |
+|---|---|---|
+| 1 (single pass) | 65 | 5,740 |
+| 2 | 33 | 3,345 |
+| 3 | 22 | 2,278 |
+| 4 | 17 | 1,793 |
+| 6 | 11 | 1,211 |
+| 9 | 8 | 920 |
+| 65 | 1 | 241 |
+
+So `max_ops(2000)` gives the walk 4 passes of 17 levels, and
+`max_ops(1000)`, 9 passes of 8.
+
+### 9.3 Export, wrapper and tests
+
+- **Export:** a top-level `budget` record: `max_ops`, `plan_work`, the
+  chosen kernel's `ops` and `passes`, `probe_ops` (null when the single
+  pass fits), `complete`, `max_passes_needed`, and every candidate tried,
+  with its `passes`, its levels per pass for each resumed bound (null
+  for the single pass), its result (`fits`, `too_large`, `stopped`) and
+  its ops when known. A single-pass result
+  has `passes: 1` and no `loop` or state, as without the option.
+- **Worst case:** sites run in sequence (§8.5), so a row can need more
+  than `P` passes. `max_passes_needed` is the sum over the resumed sites
+  of `ceil((K + 1) / L)` minus one per site after the first (a site starts
+  in the pass its predecessor finishes): 4 for `P = 2` (dot's fixture), 7
+  for 3, 10 for 4. It is a conservative bound, not a prediction for every
+  row **[dot]**.
+- **Checked wrapper:** for an export whose passes came from a limit,
+  `checked()` defaults `max_passes` to `max(P, max_passes_needed)`
+  **[dot]**. An explicit cap down to `P` is still allowed, and rows it
+  cuts short end `incomplete` and `resumable`; below `P` is an error.
+  Fixed-pass exports keep their default of 3.
+- **Tests:** for limits around each table row, the chosen `P` is the
+  smallest that fits and the kernel fits; a kernel that fits stays single
+  pass with no state; parity with SWI through the checked wrapper at the
+  chosen `P`; `max_passes_needed` against the pass model of §8.5 (no
+  valid row takes more); the refusals (a limit below 241, an unresumed
+  site, `max_ops` with `passes`).
+- **GPU:** the size limit is about compile time, so check 16 measures
+  the cold first-call latency by size with `CUDA_CACHE_DISABLE=1`
+  (b486966's level 1 times were probably cache hits) at both JIT levels,
+  plus warmed time, for the limits 2,000 and 1,000; check 15 is parity
+  and no sync.
+
+**Measured** (86a6b10, GTX 1660 SUPER, nothing else on the GPU; John's PC
+session). Cold first-call latency with the cache off, which includes the
+JIT compile and the first launch, not compile time alone **[dot]**:
+
+| Kernel | Ops | Default JIT | JIT level 1 |
+|---|---|---|---|
+| Single pass | 5,740 | not run | 6.85 s |
+| 2 passes | 3,345 | 19.69 s | 5.32 s |
+| `max_ops(2000)`: 4 passes | 1,793 | 3.51 s | 1.64 s |
+| `max_ops(1000)`: 9 passes | 920 | 0.33 s | 0.44 s |
+
+No warmed speed conclusion yet **[dot]**: the first line timed in checks
+14 and 16 read about 17 ms against 3.6 to 4.4 ms for the others (an order
+effect), and by the pass model the fixed 4- and 9-pass calls leave about
+36% of those 20,000 rows resumable. A speed claim would need completion
+outside the timer, checked outputs against the single pass on the same
+batch, and a rotated timing order.
+
+### 9.4 Looping inside the kernel
+
+**[John]**: an option to loop within the GPU. Today every kernel is
+straight-line: `ptx_codegen` emits one exit branch and no back branch,
+and the Circuit IR has no loop. An in-kernel loop would add one.
+
+- **Shape:** the resumable recursions of §8.2 are already loops with an
+  accumulator: the state of §8.3 (`phase`, `level`, `args`, `acc`) is the
+  loop's carried values. A site compiles one level (or `L` levels) as a
+  loop body, keeps that state in registers, and branches back while its
+  row is suspended and `level ≤ K`. The `L = 1` pass kernel above, 241
+  ops for the walk, is about the size of such a kernel, whatever `K`.
+- **Option:** `loop(in_kernel)`. The first slice uses the declared
+  bound `K` as the loop's only termination bound **[dot]**: a row stops
+  when its recursion finishes or calls level `K + 1`, as today.
+- **Later, if measurements ask for it:** a trip cap per launch,
+  `in_kernel(T)`, after which a row still going ends `incomplete` and
+  `resumable` and host passes resume it. It earns its place only if
+  launch latency or a watchdog limit needs it, and resuming across capped
+  launches brings back the state traffic **[dot]**. With it, `L` sets the
+  code size, `T` the time per launch, and the host passes are where the
+  host can check or fall back.
+
+| | Unrolled single pass | Host passes (§8) | In-kernel loop |
+|---|---|---|---|
+| Kernel size | grows with `K` | grows with `K / P` | one body, any `K` |
+| Work per row | every level runs, masked | every level of each pass runs | a warp stops when its deepest row is done |
+| Memory traffic | none extra | state each way per pass (72 B per row for the walk) | none extra |
+| Launches | 1 | `P` or more | 1 |
+| Exists | yes | yes (#4532) | no: needs a loop in the IR |
+
+What it costs:
+
+- **The IR and both backends gain control flow.** The status rules
+  (`ok + fail + bad + incomplete = R`) and the masking that keeps an
+  untaken branch's exact-mode checks quiet assume every op runs once.
+  A loop runs its body a varying number of times per row, so each trip
+  needs its own `R` and the checks must hold on every trip. The CPU
+  simulator, which works row by row, gains a branch; that part is small.
+- **Divergence:** rows of one warp at different depths take different
+  trip counts. The warp runs until its deepest row is done, which is no
+  worse than the unrolled kernel, where every row computes every level.
+- **Speed is unknown.** A loop has a compare and a branch per trip, and
+  the compiler cannot schedule across trips as it can across unrolled
+  levels. It saves the state traffic and the extra launches of host
+  passes, and the levels a shallow warp would compute for nothing. Only a
+  GPU run can say which wins; the 2.52 ms against 3.39 ms above suggests
+  passes pay mostly for state and launches.
+
+### 9.5 When the model already loops
+
+**[John]**: two settings already loop. A looped transformer runs its
+block a few times, usually up to three (A8 of
+[WAM_CIRCUIT_IR_PROPOSAL.md](WAM_CIRCUIT_IR_PROPOSAL.md)); a recirculation
+transformer ([arXiv:2608.17981](https://arxiv.org/abs/2608.17981), Mozer
+et al.) adds recurrence to an off-the-shelf model, two iterations in
+John's use; §8.9 has dot's reading of the paper (two stacks for
+generation, a sequential prefill, distinct from depth looping). When the
+row op is called inside such a loop, the model's loop can carry the
+predicate.
+
+- **Host passes, threaded through the model's loop.** Run one pass per
+  model iteration and carry the §8.3 state with the model's own carried
+  state: a no-sync `op.step(x, state)` returning outputs, status,
+  `resumable` and the next state. The passes then cost no loop of their
+  own, and `P` is the model's iteration count, which is §8's
+  `passes(P)`. A row not finished after the last iteration stays
+  `incomplete`, which A8 reads as *unknown* (K3): answers firm up from
+  one iteration to the next and never change once decided. The op has no
+  gradient (`gradient(stop)`), so the carried state is detached, as in
+  A8's truncated backpropagation.
+- **The catch is the walk's sequential sites.** A row can need up to
+  `max_passes_needed` passes (9.3), not `P`. With `P = 3` and `L = 22`
+  that is 7, and any split (`L < 65`) leaves the deepest pairs at 4 or
+  more, so in three iterations only the single pass finishes every
+  valid pair; with two iterations, the same. Most rows finish sooner
+  (b486966: no row of the mixed batch was still resumable after 3 passes
+  at `L = 33`), so a model that can live with *unknown* for the deepest
+  pairs can still thread passes. Starting independent sites in the same
+  pass (§8.5) would cut the walk's worst case to 3 at `L = 33`.
+- **The in-kernel loop fits these settings more simply.** Each call
+  finishes inside the kernel, or stops at `K`, so the answer is there in
+  the model's first iteration and the predicate adds no iterations to
+  the model's loop. Its cost is time: a call takes as long as its warp's
+  deepest row (§8.9 has the costs). A later trip cap (9.4) would bound
+  that per call, and a row cut off by the cap would resume in the model's
+  next iteration through the threaded state, which combines both.
+- **Inside a model loop, only no-sync forms fit.** The fixed passes, the
+  threaded step and the in-kernel loop launch without reading back, so
+  they can sit in a captured CUDA graph or a compiled model step. The
+  checked wrapper reads `resumable` back and cannot.
+
+**Overlap is conditional** (as in §8.9): a predicate pass or loop can
+overlap only model work that does not need its result yet, and only when
+the GPU has capacity to share; a separate stream permits overlap but
+does not guarantee it, and a consumer that needs the result at once
+waits for it. So a model's own loop is a scheduling budget, not cost
+hidden for free **[dot]**, and none of 9.5 is tested.
+
+So for looped and recirculation transformers, the in-kernel loop is the
+better fit when the model needs the answer in its first iteration, and
+threaded host passes when kernel size or a bounded time per step matters
+more and the deepest rows may stay unknown for a while. Threading passes
+does not make a row that needs four passes finish in three iterations
+**[dot]**.
+
+**Order** (dot agreed, on b3dc2b5): the size limit first (9.1 to 9.3,
+small, built on #4532), then the in-kernel loop as its own slice with its
+own design review, since it changes the IR. With both, the limit could also choose
+the in-kernel loop when it fits and no pass count does, or when the GPU
+measurements say it is faster. 9.5 does not change that order **[dot]**. The threaded `op.step` stays a
+separate slice: it needs a contract for who owns the state, for inputs
+that stay fixed or change between iterations, and for terminal rows
+**[dot]**.
+
+### 9.6 What exists
+
+- `ptx_row_lower.pl`, "A kernel size limit that picks the pass count":
+  `budget_option/2`, `budget_compile/5` (single pass, probe, then
+  `plan_scan` with `next_passes/3`), the early stops (`plan_tick/1`: the
+  op count from the state the compiler threads, skipped inside
+  `plan_scratch/1`, and a global work count), and `max_passes_needed/2`. `scripts/ptx_rows.pl` takes `max_ops` and
+  `plan_work`.
+- `ptx_rows.py`: `RowPredicate.budget` and `default_max_passes`;
+  `RowPredicateOp.checked()` defaults to it.
+- Tests: `BudgetTest` in `tests/test_ptx_rows.py` (the fewest passes that
+  fit, at each kernel size boundary, against the fixed-pass kernels'
+  sizes; the candidates with one and with two bounds, and a bound the
+  predicate never reaches; single pass when it fits; `max_passes_needed`
+  against the pass model and dot's fixture;
+  parity with SWI at the bound; each refusal), `test_budget_checked_default`
+  in `TorchLoopTest`, and six plunit tests in
+  `tests/test_ptx_row_lower.pl`.
+- GPU checks 15 and 16 in `examples/ptx_rows/gpu_check.py`.
+
 ## 10. Aggregates (slice 4)
 
 `aggregate_all(count | sum(E) | max(E) | min(E), G, R)` inside a row,
@@ -760,7 +1123,7 @@ check stops at bound 16 **[dot]: 16 or 32 is enough**.
   kernels on the simulator (the 7-node tree, a 60-node random tree, the
   depth-16 leaves, rows past the bound `incomplete`), and `near/4` with
   and without its named method giving the same rows.
-- GPU checks 15 to 17 in `examples/ptx_rows/gpu_check.py`: the
+- GPU checks 17 to 19 in `examples/ptx_rows/gpu_check.py`: the
   aggregates, and the generic `tree_distance/3` (bounds 3 and 16, and a
   60-node tree of depth 11) against the three named lowerings (`bsearch`
   included, which has no simulator).
