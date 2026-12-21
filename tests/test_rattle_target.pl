@@ -1115,6 +1115,17 @@ test_steps_rewrite_mutants :-
     step_rewrite_expect(count_items, 'T3 is unknown when the pos import is missing',
         [], ["use ℤ, pos, ◌+ℤ◌"-"use ℤ, ◌+ℤ◌"], [],
         rewrite(not_shown(unknown(t3, [operators_resolved])), [t1(_)])),
+    % dot's review of f7d5e92: a pattern binder named pos hides the imported
+    % pos, so `pos +ℤ pos 1` would only look like the rule; and one named like
+    % the definition stands in for its unqualified self-call.
+    step_rewrite_expect(count_items, 'T3 does not apply when a rule binder is named pos',
+        [], ["PrefixCountsFit total (_ ∷ rest) = Fits 64 total × PrefixCountsFit (total +ℤ pos 1) rest"-
+             "PrefixCountsFit pos (_ ∷ rest) = Fits 64 pos × PrefixCountsFit (pos +ℤ pos 1) rest"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t1(_)])),
+    step_rewrite_expect(sub_fold, 'T3 does not apply when a rule binder is named like the definition',
+        [], ["PrefixDifferencesFit total (x ∷ rest) = Fits 64 total × PrefixDifferencesFit (total -ℤ x) rest"-
+             "PrefixDifferencesFit total (x ∷ PrefixDifferencesFit) = Fits 64 total × PrefixDifferencesFit (total -ℤ x) PrefixDifferencesFit"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t1(_)])),
     % A parameter named pos hides the prelude's pos in the ensures.
     step_rewrite_expect(count_items, 'does not compare when a parameter hides pos',
         ["seed: i64"-"pos: i64", "= seed;"-"= pos;", "PrefixCountsFit seed"-"PrefixCountsFit pos",

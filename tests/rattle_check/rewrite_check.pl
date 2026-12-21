@@ -342,9 +342,13 @@ zop(mul, times).
 
 %  N t [] = Fits 64 t;  N t (y ∷ r) = Fits 64 t × N (t opℤ y) r, with y the
 %  item; for a literal step, N t (_ ∷ r) = Fits 64 t × N (t opℤ pos n) r.
+%  A pattern binder may not be named like a name the bodies read from outside
+%  the equation (Fits, pos, or N itself in an unqualified self-call): it would
+%  hide that name, and the bodies would only look like the rule (dot's review
+%  of f7d5e92).
 prefix_fits_def(N, [eq([var(T1), nil], B1), eq([var(T2), cons(Y, R)], B2)], ZOp, Operand) :-
     distinct_names([T2, Y, R]),
-    \+ memberchk('Fits', [T1, T2, Y, R]),
+    \+ ( member(B, [T1, T2, Y, R]), memberchk(B, ['Fits', pos, N]) ),
     \+ memberchk('_', [T1, T2, R]),
     B1 = app(app(n('Fits'), num(64)), n(T1)),
     B2 = bin(both, app(app(n('Fits'), num(64)), n(T2)),
