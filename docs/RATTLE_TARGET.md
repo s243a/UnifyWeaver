@@ -3,7 +3,8 @@
 Status: Stage 1 done (`test_sum/3`); stage 2 is planned in
 [proposals/RATTLE_STAGE2_PLAN.md](proposals/RATTLE_STAGE2_PLAN.md), and its groundwork
 (S2.0: pattern dispatch, driver `main`, `vec!` forms) is in, as is S2.1's `.rs` form
-(the `Acc + 1`, `Acc - H` and `Acc * H` steps, and the driver's running-value check). Pinned against
+(the `Acc + 1`, `Acc - H` and `Acc * H` steps, and the driver's running-value check)
+and S2.2's `.rs` form (`factorial/2` as a loop, with the driver's domain `0..20`). Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
 
@@ -60,10 +61,11 @@ other predicate to the advanced compiler's detectors, in its order
 mutual), each with `target(rattle)`. The first pattern whose detector recognises the
 predicate and whose Rattle hook accepts its clauses gives the code
 (`rattle_compile_pattern/4` also returns the pattern). A detector recognising the
-pattern is not enough: only the tail recursion hook exists, and it accepts only
-`test_sum/3`'s shape (and, since S2.1, the steps below), so `factorial/2` (linear),
-`test_fib/2` (tree), `is_even/1` (mutual) and `list_length/2` (linear) are each
-recognised and refused with `domain_error(rattle_supported_predicate, _)`. Linear
+pattern is not enough: the tail recursion hook accepts only `test_sum/3`'s shape
+(and, since S2.1, the steps below), and the linear recursion hook (since S2.2) only
+`factorial/2`'s, so `test_fib/2` (tree), `is_even/1` (mutual) and `list_length/2`
+(linear) are each recognised and refused with
+`domain_error(rattle_supported_predicate, _)`. Linear
 recursion treated as tail, fold and general recursion are not asked (deferred in the
 plan). `test_sum/3` goes through the tail recursion hook as before, and its output is
 unchanged byte for byte in both forms.
@@ -211,3 +213,53 @@ Checks: the new forms pass the lint and allowlist and parse (maraca-pl); rustc b
 each step's fixed `main` and driver, and they match SWI on three lists each; the
 driver accepts and refuses the boundary cases above for all four steps, built with
 `-C overflow-checks=on` and with `-O -C overflow-checks=off`.
+
+## Stage 2, S2.2: linear recursion on a number (`.rs` form)
+
+The linear recursion hook accepts `factorial/2`'s shape only, under any name:
+
+```prolog
+factorial(0, 1).
+factorial(N, F) :- N > 0, N1 is N - 1, factorial(N1, F1), F is N * F1.
+```
+
+`F is F1 * N` is accepted too, as `add` accepts `H + Acc`. SWI stores `N1 is N - 1`
+as `N1 is N + -1`, so that clause is the same one and is accepted; the target can't
+tell the two apart. Refused: another base value or index (`p(0, 2)`, `p(1, 1)`,
+`p(0, 1.0)`), a second base clause, another guard (`N >= 0`, `N > 1`, none), another
+step (`N - 2`), another combine (`N + F1`, `N * N1`, `F1 * F1`), an extra goal, the
+combine before the call, and a call on `N`.
+
+The function is a loop over `1..=n`:
+
+```rust
+fn factorial(n: i64) -> i64 {
+    let mut acc: i64 = 1;
+    for i in 1..=n {
+        acc *= i;
+    }
+    acc
+}
+```
+
+The Prolog multiplies after the call, so its values are `0!, 1!, …, n!`; after step
+`i` the loop holds `i!`, so both compute the same values in the same order. The
+domain is `0 ≤ n ≤ 20` (20! is the last factorial that fits in an `i64`;
+`rattle_factorial_max/1` computes it). Outside it the loop would overflow (`n > 20`)
+or give 1 (`n < 0`, where the Prolog fails), so `main` never calls it there:
+`input(args)` is the stage 2 driver with `i64(0, 20)`, which exits with status 2 on a
+missing, malformed or out-of-domain argument (golden file `factorial_args.rs`), and
+the default `input(fixed)` prints the value for `n(N)` (default 0) and refuses an `N`
+outside `0..20` when it is generated, with `domain_error(rattle_factorial_n, N)`.
+
+The plain `.rt` form (contract `result ≡ FactorialSpec n`, with `FactorialSpec`
+defined in `specs/Lib.antt` by the same two equations and `0 ≤ n ≤ 20` in the
+`requires`) waits until the counter-example search reads `for i in 1..=n` and spec
+equations over integers (stage 2 plan, rule 3), so in the plain form `factorial/2` is
+refused as unsupported, and `rattle_specs/2` refuses it.
+
+Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc
+builds the driver with `-C overflow-checks=on` and with `-O -C overflow-checks=off`,
+and it matches SWI for every `n` in `0..20` and refuses `21`, `-1`, `i64::MAX`, `abc`,
+`2.0` and a missing argument; the fixed `main` matches SWI for 0, 1, 5 and 20; and
+each near-miss shape above is refused while the accepted ones are emitted.
