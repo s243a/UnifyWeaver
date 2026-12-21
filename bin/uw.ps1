@@ -45,14 +45,20 @@ $Swipl = $null
 $SwiplSource = $null
 
 if (-not [string]::IsNullOrEmpty($env:SWIPL_CMD)) {
-    if (-not (Test-Path -LiteralPath $env:SWIPL_CMD)) {
+    if (Test-Path -LiteralPath $env:SWIPL_CMD -PathType Container) {
+        Write-UwError "SWIPL_CMD is a directory, not an executable: $($env:SWIPL_CMD)"
+        exit 2
+    }
+    if (-not (Test-Path -LiteralPath $env:SWIPL_CMD -PathType Leaf)) {
         Write-UwError "SWIPL_CMD is set but not found: $($env:SWIPL_CMD)"
         exit 2
     }
     $Swipl = $env:SWIPL_CMD
     $SwiplSource = 'SWIPL_CMD'
 } else {
-    $cmd = Get-Command swipl -ErrorAction SilentlyContinue
+    # Application only — ignore PowerShell aliases/functions named swipl.
+    $cmd = Get-Command swipl -CommandType Application -ErrorAction SilentlyContinue |
+        Select-Object -First 1
     if ($null -ne $cmd) {
         $Swipl = $cmd.Source
         $SwiplSource = 'PATH'
@@ -100,5 +106,14 @@ $env:UW_SWIPL_SOURCE = $SwiplSource
 # Pass caller args through unchanged (spaces and literal ! preserved).
 # Fixed quiet entry; never loads init.pl.
 $swiplArgs = @('-q', '-s', $Entry, '--') + $args
-& $Swipl @swiplArgs
-exit $LASTEXITCODE
+try {
+    & $Swipl @swiplArgs
+    if ($null -eq $LASTEXITCODE) {
+        Write-UwError "Failed to launch SWI-Prolog at $Swipl"
+        exit 2
+    }
+    exit $LASTEXITCODE
+} catch {
+    Write-UwError "Failed to launch SWI-Prolog at $Swipl`: $($_.Exception.Message)"
+    exit 2
+}
