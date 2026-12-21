@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
 #
-# Warmed JavaScript WAM timing for cfib(10,55) and cmem/2.
+# Warmed JavaScript WAM timing for cfib(10,55), cmem/2, and retry
+# enumeration of js_retry_enum/1 (ordered answers a, b, a).
 # Profiling is off.  Point --root at a UnifyWeaver checkout to compile
 # that revision's runtime (before/after comparison).
 #
@@ -19,6 +20,8 @@ FIB_WARMUP=200
 FIB_ITERS=400
 MEM_WARMUP=400
 MEM_ITERS=2000
+RETRY_WARMUP=400
+RETRY_ITERS=4000
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -94,3 +97,20 @@ run_workload fib "$OUT/fib/js" "cfib/2" "$FIB_WARMUP" "$FIB_ITERS" true 10 55
 # that walks the whole list (choice-point retry path).
 run_workload member_hit "$OUT/member/js" "cmem/2" "$MEM_WARMUP" "$MEM_ITERS" true a "[a,b,c]"
 run_workload member_miss "$OUT/member/js" "cmem/2" "$MEM_WARMUP" "$MEM_ITERS" false z "[a,b,c]"
+
+run_enum() {
+  local name="$1" jsdir="$2" pred="$3" warmup="$4" iters="$5" expect="$6"
+  local samples=()
+  local i json ms
+  echo "workload=$name pred=$pred warmup=$warmup iters=$iters expect=$expect"
+  for i in $(seq 1 "$TRIALS"); do
+    json="$(node "$DRIVER_DIR/time_enum.js" "$jsdir" "$pred" "$warmup" "$iters" "$expect")"
+    ms="$(python3 -c 'import json,sys; print(json.loads(sys.argv[1])["ms_per_query"])' "$json")"
+    echo "  trial=$i ms_per_query=$ms"
+    samples+=("$ms")
+  done
+  echo -n "  summary $name "
+  median_and_range "${samples[*]}"
+}
+
+run_enum retry_enum "$OUT/retry/js" "js_retry_enum/1" "$RETRY_WARMUP" "$RETRY_ITERS" "a|b|a"
