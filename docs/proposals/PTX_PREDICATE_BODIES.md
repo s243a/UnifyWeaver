@@ -27,8 +27,8 @@ pass on the GTX 1660 SUPER (86a6b10). The in-kernel loop is
 
 **In-kernel loop (Dec 21):** §11: the pass kernel looped inside one
 row-kernel launch, with the state in registers and the Circuit IR
-unchanged. Designed with dot's review; **exists** on the CPU simulator
-(§11.8); GPU run pending.
+unchanged. Designed with dot's review; **exists**, and GPU checks 17 and
+18 pass on the GTX 1660 SUPER (§11.9).
 
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
@@ -1032,8 +1032,8 @@ that stay fixed or change between iterations, and for terminal rows
 ## 11. An in-kernel loop
 
 Designed Dec 21; dot reviewed it at e5f5719 and the edits are folded in
-(11.7). **Exists** on the CPU simulator (11.8); the GPU checks are
-written and not yet run. **[John]** asked
+(11.7). **Exists**, with CPU parity and GPU checks 17 and 18 passing on
+the GTX 1660 SUPER at c6d2aef (11.8, 11.9). **[John]** asked
 for a loop inside the GPU kernel (§9.4); dot agreed it comes after the
 size limit (§9, #4541) as its own slice with its own review. §9.4 weighed
 the idea and §8.9 has the costs of looping; this section picks a shape.
@@ -1278,5 +1278,58 @@ launch (§9.4's `in_kernel(T)`).
   copy each fail a test. Dropping the per-trip reset fails none, as expected: a row that
   goes round has no failed check and no latch.
 - GPU checks 17 (with dot's mixed batch at a cap of 3) and 18 in
-  `examples/ptx_rows/gpu_check.py`, with the measurements of 11.6, not
-  yet run.
+  `examples/ptx_rows/gpu_check.py`, with the measurements of 11.6.
+
+### 11.9 Measured
+
+GPU checks at c6d2aef on John's PC: `PTX_ROWS_GPU PASS 18/18` (GTX 1660
+SUPER, WSL2, driver 591.74, torch 2.13; the GPU idle, no other compute
+process; PR comment 7899389855). Check 17 passed for all three bodies,
+with dot's mixed batch at a cap of 3.
+
+Cold first call with the driver cache off (JIT compile and first
+launch, not compile time alone):
+
+| Kernel | Ops | `T` | Default JIT | JIT level 1 |
+|---|---|---|---|---|
+| In-kernel, `L = 33` | 3,345 | 4 | 20.58 s | 5.47 s |
+| In-kernel, `max_ops(2000)` | 1,793 | 10 | 1.19 s | 2.16 s |
+| In-kernel, `max_ops(1000)` | 920 | 25 | 0.54 s | 0.85 s |
+
+So the loop costs little to compile beyond its body: within about a
+second of the host-pass kernels of the same size in check 16 (3.68 s
+and 1.70 s at 1,793 ops, 0.34 s and 0.45 s at 920), and the order of
+the two JIT levels flips between runs at these sizes.
+
+Warmed, one batch of 20,000 walk rows on a 255-node tree, CUDA-event
+medians of 7 rounds in rotated order, every mode's outputs checked equal
+to the single pass outside the timed region:
+
+| Body | Checked wrapper (host passes to `T`) | In-kernel loop |
+|---|---|---|
+| Single pass (5,740 ops) | 2.23 ms | |
+| `L = 33` | 4.27 ms | 4.10 ms |
+| `max_ops(2000)`, `L = 17` | 4.83 ms | 3.28 ms |
+| `max_ops(1000)`, `L = 8` | 6.53 ms | 3.32 ms |
+
+Trips per row, and the waiting of 11.5 (each warp's most trips over its
+mean):
+
+| Body | Mean | Most | Warp max / mean | Warp max, mean over warps |
+|---|---|---|---|---|
+| `L = 33` | 1.81 | 3 | 1.67 | 3.00 |
+| `max_ops(2000)` | 3.54 | 6 | 1.51 | 5.32 |
+| `max_ops(1000)` | 8.03 | 14 | 1.59 | 12.67 |
+
+On this batch the in-kernel loop beats the checked wrapper for every
+body, and by more the more trips there are (1.5 times at `L = 17`, 2
+times at `L = 8`), since it drops a launch, a state round trip and a
+read-back per extra pass. The single pass is still the fastest warmed
+call, about 1.5 times faster than the best loop. The worst warp's work
+stayed well under 11.5's bound: no row needed `T` trips (most 3 of 4, 6
+of 10, 14 of 25). Warps wait about 1.5 to 1.7 times their mean trips,
+the cost 11.5 predicted. One machine, one batch and one tree, so this
+says how the modes compare here, not in general. With 920 ops and a
+0.54 s cold first call against 6.87 s for the single pass, `max_ops(1000)`
+with `in_kernel` is the setting where size, completeness and warmed
+speed all come out ahead of host passes.
