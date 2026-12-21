@@ -1076,7 +1076,8 @@ the loop the GPU runs, not a model of it. The straight-line pass runner
    rows only, check every carried value whose range is not proved
    (11.3); then copy every state output into its state input register,
    as a parallel copy (through temporaries, so no copy reads a register
-   an earlier copy wrote).
+   an earlier copy wrote), on those rows only: a row that leaves keeps
+   its last trip's state inputs, which an output may read **[dot]**.
 4. **After the loop:** store the head outputs and the status, once (and
    `trips`, on request, 11.4). There is no `resumable` output: no row the
    loop returns can be resumed (the `T` bullet below).
@@ -1103,7 +1104,8 @@ the loop the GPU runs, not a model of it. The straight-line pass runner
   are retried now **[dot]**. The op's composition decides the others
   whatever the kernel returns.
 - `T`, the most trips, is `max_passes_needed` for the chosen body,
-  computed as in §9.3. A valid row can finish on trip `T`; what it cannot
+  computed as in §9.3, and at most 2^24, so the f32 trip counter is
+  exact **[dot]**. A valid row can finish on trip `T`; what it cannot
   do is still need another trip there **[dot]**. A row that did would end
   `incomplete` and **not** resumable: the loop returns no state and
   there is no resume call, so it must not look retryable **[dot]**.
@@ -1235,6 +1237,12 @@ saving.
 7. *Recheck at dc2d03a:* go ahead with CPU parity, with the two test
    details now in 11.6 (the `T` pair, and the invalid `phase`'s check
    number with no next trip).
+8. *Code review at 8a9ab81:* bound `max_trips` to 1..2^24, refused at
+   construction, since the f32 counter stops counting past it; copy the
+   state only on the back edge, so a row that leaves keeps its state
+   inputs; and before the timing sweep, run check 17 with a warmed batch
+   on a non-default stream with queued work mixing a row that finishes
+   on the cap, one still pending there, and a bad ID.
 
 Out of scope here: the threaded `op.step` (§9.5) and a trip cap per
 launch (§9.4's `in_kernel(T)`).
@@ -1244,8 +1252,8 @@ launch (§9.4's `in_kernel(T)`).
 - `ptx_codegen.py`, "In-kernel loop": the `Ir` instructions of 11.1
   (`label`, `bra`, `mov`, `reset_checks`, `viol_none`, `get_latch`),
   emitted by `emit_row_ptx` and run by `simulate` with a program counter;
-  `latch_resumable/2` (the latch fix, used for host passes too) and
-  `loop_program/6` (11.2 and 11.3). `CircuitProgram` keeps the lowerer's
+  `latch_resumable` (the latch fix, used for host passes too) and
+  `loop_program` (11.2 and 11.3). `CircuitProgram` keeps the lowerer's
   ranges (`iv`) for the back-edge test.
 - `ptx_row_lower.pl`: `in_kernel_option/3` and `in_kernel_export/3`
   (`loop(in_kernel)`, `loop(trips)`; JSON `in_kernel`, `trips` in
@@ -1263,9 +1271,12 @@ launch (§9.4's `in_kernel(T)`).
   `go = 0` one trip; the walk's six back-edge checks and the copy),
   `SyntheticLoopTest` (the latched row, the invalid carried value with the
   back-edge check's number and no next trip, a pass-local value that does
-  not persist), `TorchInKernelTest`, and two plunit tests. Mutations that
-  drop the back-edge checks, the latch fix or the bound on trips each fail
-  a test. Dropping the per-trip reset fails none, as expected: a row that
+  not persist, an output reading `s_in` keeps the last trip's value on
+  exit, `max_trips` at 2^24 accepted and past it refused),
+  `TorchInKernelTest`, and two plunit tests. Mutations that drop the
+  back-edge checks, the latch fix, the bound on trips or the guard on the
+  copy each fail a test. Dropping the per-trip reset fails none, as expected: a row that
   goes round has no failed check and no latch.
-- GPU checks 17 and 18 in `examples/ptx_rows/gpu_check.py`, with the
-  measurements of 11.6, not yet run.
+- GPU checks 17 (with dot's mixed batch at a cap of 3) and 18 in
+  `examples/ptx_rows/gpu_check.py`, with the measurements of 11.6, not
+  yet run.

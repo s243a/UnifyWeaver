@@ -78,7 +78,10 @@ Checks, each printed as PASS / FAIL:
     ``max_ops`` 2,000 (L = 17) and 1,000 (L = 8) on a 255-node tree: a
     warmed call makes no host sync and matches the simulator row for row
     (trips included), a sample of 300 rows matches SWI, no row is
-    resumable, and dot's fixture is 128 in 4 trips at L = 33;
+    resumable, and dot's fixture is 128 in 4 trips at L = 33; then, with
+    the cap forced to 3, a warmed batch on a non-default stream with
+    queued work mixes a row that finishes on the cap, one still pending
+    there (``incomplete``, not resumable) and a bad ID ([dot]);
 18. measurements for dot (note §11.6): the cold first call of each
     in-kernel kernel with ``CUDA_CACHE_DISABLE=1`` at both JIT levels (a
     child process); then, on one batch of 20,000 rows, CUDA-event times of
@@ -661,6 +664,32 @@ def main() -> int:
         r = op.run(torch.tensor([[left, right]], dtype=torch.int64, device=dev))
         assert r["outputs"].cpu().tolist() == [[128]], r["outputs"]
         assert op.last_trips.cpu().tolist() == [4], op.last_trips
+        # [dot] on 8a9ab81: the branch path on the device, warmed, on a
+        # non-default stream with queued work: with the cap at 3, a row that
+        # finishes on the cap, one still pending there, and a bad ID.
+        export = in_kernel_export(T.tree_facts(parents), text, {"passes": 2})
+        export["loop"]["in_kernel"]["max_trips"] = 3
+        op = R.RowPredicateOp(export)
+        rows = [[left, 1], [left, right], [0, 1], [2, 1]] * 64
+        x = torch.tensor(rows, dtype=torch.int64, device=dev)
+        op.run(x)
+        torch.cuda.synchronize()
+        s = torch.cuda.Stream(device=dev)
+        with torch.cuda.stream(s):
+            junk = torch.randn((2048, 2048), device=dev)
+            for _ in range(4):
+                junk = junk @ junk
+                junk = junk / junk.norm()
+            r = op.run(x)
+        s.synchronize()
+        got = ik_results(op, r)
+        cpu = ik_cpu(op.rp, rows[:4])
+        assert [dict(g, trips=None) for g in got[:4]] == [dict(c, trips=None) for c in cpu], \
+            (got[:4], cpu)
+        assert [g["trips"] for g in got[:2]] == [3, 3], got[:2]
+        assert [(g["status"], g["outputs"], g["bad"]) for g in got[:4]] == [
+            ("ok", [64], 0), ("incomplete", [0], 0), ("ok", [0], 1), ("ok", [1], 0)], got[:4]
+        assert got == got[:4] * 64, "rows differ across the batch"
 
     @check("in-kernel loop: cold compiles, warmed times and trips ([dot] on #4551)")
     def _18():

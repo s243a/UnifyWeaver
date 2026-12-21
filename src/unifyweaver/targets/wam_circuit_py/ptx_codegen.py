@@ -1343,6 +1343,9 @@ def loop_program(
     new output wire with the trips the row ran (the first counts)."""
     import dataclasses
 
+    # The trip counter is f32: exact, and still counting, up to 2^24 ([dot]).
+    if type(max_trips) is not int or not 1 <= max_trips <= FP32_EXACT_INT_MAX:
+        raise ValueError(f"max_trips must be an integer in 1..{FP32_EXACT_INT_MAX}: {max_trips!r}")
     names = list(prog.wire_names) + [go] + ([trips] if trips else [])
     index = {n: i for i, n in enumerate(names)}
     prefix, body, suffix = _split_edges(prog.ir)
@@ -1408,14 +1411,15 @@ def loop_program(
         vn = regs.new("pred")
         ir.append(("viol_none", vn))
         cont = and_p(cont, vn)
-    # Parallel copy, through temporaries.
+    # Parallel copy, through temporaries, on the back edge only: a row that
+    # leaves keeps its state inputs, which an output may read ([dot]).
     tmps = []
     for _w, _r_in, r_out in pairs:
         t = regs.new("f32")
         ir.append(("mov", "f32", t, r_out))
         tmps.append(t)
     for (_w, r_in, _o), t in zip(pairs, tmps):
-        ir.append(("mov", "f32", r_in, t))
+        ir.append(("selp", "f32", r_in, t, r_in, cont))
     ir.append(("mov", "f32", trip_c, trip))
     ir.append(("bra", cont, LOOP_LABEL))
     ir += suffix

@@ -1303,7 +1303,10 @@ class InKernelLoopTest(unittest.TestCase):
         self.assertEqual(len(b), 1)
         n = len(rp.state_in)
         copies = ir[b[0] - n - 1:b[0] - 1]
-        self.assertTrue(all(ins[0] == "mov" for ins in copies))
+        cont = ir[b[0]][1]
+        # Guarded on the back edge: dst = cont ? tmp : dst ([dot] on 8a9ab81).
+        self.assertTrue(all(ins[0] == "selp" and ins[4] == ins[2] and ins[5] == cont
+                            for ins in copies), copies[:2])
         loaded = {ins[2]: ins[1] for ins in ir if ins[0] == "ld_wire"}
         names = rp.prog.wire_names
         self.assertEqual({ins[2] for ins in copies},
@@ -1341,6 +1344,24 @@ class SyntheticLoopTest(unittest.TestCase):
         vals, st, viol, bad = run_synth(loop, case, {"s_in": 0, "go": 1}, ["trips", "s_out"])
         self.assertEqual((st, viol, bad), (R.ROW_CHECK_FAILED, k, 3.0))
         self.assertEqual(vals, [3.0, 3.0])
+
+    def test_state_kept_on_exit(self):
+        # [dot] on 8a9ab81: an output that reads s_in gets the last trip's
+        # s_in, not the s_out the copy would have proposed after it.
+        ops = [{"op": "affine", "out": "s_out", "bias": 1, "terms": [{"w": 1, "x": "s_in"}]}]
+        wires = dict(self.WIRES, s_in=(-M, M, 0))
+        case, _host, loop = synth_prog(wires, ops, max_trips=3)
+        vals, st, _v, _b = run_synth(loop, case, {"s_in": 0, "go": 1}, ["trips", "s_in", "s_out"])
+        self.assertEqual((vals, st), ([3.0, 2.0, 3.0], R.ROW_INCOMPLETE))
+
+    def test_trip_cap_is_exact(self):
+        # [dot]: the f32 trip counter counts exactly up to 2^24.
+        ops = [{"op": "affine", "out": "s_out", "bias": 0, "terms": [{"w": 1, "x": "s_in"}]}]
+        _case, host, _loop = synth_prog(self.WIRES, ops)
+        C.loop_program(host, [("s_in", "s_out")], max_trips=M)
+        for bad in (M + 1, 0, 2.0):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                C.loop_program(host, [("s_in", "s_out")], max_trips=bad)
 
     def test_pass_local_value_does_not_persist(self):
         # loc = loc + 1 reads loc's start value in every pass; if it carried

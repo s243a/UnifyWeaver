@@ -221,7 +221,7 @@ class RowPredicate:
             self.prog = latch_resumable(self.prog)
         if self.in_kernel:
             self.prog = loop_program(self.prog, list(zip(self.state_in, self.state_out)),
-                                     max_trips=int(self.in_kernel["max_trips"]),
+                                     max_trips=self.in_kernel["max_trips"],
                                      trips="trips" if self.trips else None)
         self.init = dict(self.case["state0"]["wires"])
         self.ptx = emit_row_ptx(self.prog, inputs=self.kernel_inputs, outputs=self.kernel_outputs,
