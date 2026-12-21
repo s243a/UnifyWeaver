@@ -25,7 +25,7 @@ of passes, and weighs a loop inside the kernel **[John]**. The limit
 pass on the GTX 1660 SUPER (86a6b10). The in-kernel loop is
 **proposed**.
 
-**In-kernel loop (Dec 21):** §10 proposes its shape for dot's review: the
+**In-kernel loop (Dec 21):** §11 proposes its shape for dot's review: the
 pass kernel looped inside one launch, with the state in registers and the
 Circuit IR unchanged. Docs only.
 
@@ -893,7 +893,7 @@ batch, and a rotated timing order.
 
 ### 9.4 Looping inside the kernel
 
-§10 picks a shape for this; what follows is the first weighing.
+§11 picks a shape for this; what follows is the first weighing.
 
 **[John]**: an option to loop within the GPU. Today every kernel is
 straight-line: `ptx_codegen` emits one exit branch and no back branch,
@@ -1028,15 +1028,16 @@ that stay fixed or change between iterations, and for terminal rows
   `tests/test_ptx_row_lower.pl`.
 - GPU checks 15 and 16 in `examples/ptx_rows/gpu_check.py`.
 
-## 10. An in-kernel loop
+## 11. An in-kernel loop
 
 **Proposed** (Dec 20), for dot's review before any code. **[John]** asked
 for a loop inside the GPU kernel (§9.4); dot agreed it comes after the
 size limit (§9, #4541) as its own slice with its own review. §9.4 weighed
 the idea and §8.9 has the costs of looping; this section picks a shape.
+It is numbered after #4543's §10 (aggregates).
 The threaded `op.step` of §9.5 stays out of scope **[dot]**.
 
-### 10.1 Where the loop goes
+### 11.1 Where the loop goes
 
 Loop the **whole pass kernel** of §8.4 inside one launch, with the §8.3
 state kept in registers instead of written out and read back. One trip
@@ -1057,7 +1058,7 @@ read. It gains two instructions:
 `emit_row_ptx`, back branch and copies included, so the CPU tests check
 the loop the GPU runs, not a model of it.
 
-### 10.2 One launch
+### 11.2 One launch
 
 1. **Before the loop:** the row's inputs and the constants are loaded
    once (as now). Each state input register starts at 0, where the pass
@@ -1088,7 +1089,7 @@ the loop the GPU runs, not a model of it.
   valid row never stops on it; a row that did would end `incomplete` and
   `resumable`, as host passes leave it.
 
-### 10.3 Ranges at the back edge
+### 11.3 Ranges at the back edge
 
 The lowerer drops a range check when a value's interval proves it passes
 (module docstring of `ptx_codegen.py`). With a loop, the interval assumed
@@ -1105,7 +1106,7 @@ lies inside the input's grid, and names the pairs where it does not;
 those keep the grid by the construction argument, and `paranoid=True`
 adds a range check on each of them every trip, which the tests run too.
 
-### 10.4 The option, export and op
+### 11.4 The option, export and op
 
 - **Option:** `loop(in_kernel)`, with the body chosen as for host passes:
   by `loop(passes(P))` or `loop(levels_per_pass(L))`, default the
@@ -1120,7 +1121,7 @@ adds a range check on each of them every trip, which the tests run too.
 - **Op:** `RowPredicateOp` makes one launch with no read-back, and
   `checked()` adds nothing to it. `op.run()` returns `trips` per row.
 
-### 10.5 What it costs
+### 11.5 What it costs
 
 Each trip runs the whole body, every site's code under masks, and a warp
 runs until its slowest row leaves (§8.9). For the walk (`K = 64`, three
@@ -1160,7 +1161,7 @@ A loop per site in the Circuit IR, as §9.4 first sketched, is not
 proposed: it is the larger change, and the steps above get most of its
 saving.
 
-### 10.6 Tests
+### 11.6 Tests
 
 - **Simulator** (the looped `Ir`): every row equals the checked wrapper
   with `max_passes ≥ T` (outputs, status, `bad`, and the first failing
@@ -1178,13 +1179,13 @@ saving.
   checked wrapper on the same batch, with completion outside the timer,
   outputs checked and the timing order rotated (§9.3's conditions
   **[dot]**); `trips` per row and the warp maximum against the warp mean,
-  which measures the waiting of 10.5.
+  which measures the waiting of 11.5.
 
-### 10.7 Questions for dot
+### 11.7 Questions for dot
 
 1. Is a loop in `ptx_codegen`'s `Ir`, with the Circuit IR unchanged, the
    right place, or should the IR carry it?
-2. 10.3: is the construction argument for `phase` and `level` enough,
+2. 11.3: is the construction argument for `phase` and `level` enough,
    with `paranoid` checking it, or should the back edge always clamp or
    check?
 3. Can a row whose `index_read` latched (`incomplete`) also have a
