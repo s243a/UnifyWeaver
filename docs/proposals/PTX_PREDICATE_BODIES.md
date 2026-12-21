@@ -25,9 +25,10 @@ of passes, and weighs a loop inside the kernel **[John]**. The limit
 pass on the GTX 1660 SUPER (86a6b10). The in-kernel loop is
 **proposed**.
 
-**In-kernel loop (Dec 21):** §11 proposes its shape for dot's review: the
-pass kernel looped inside one row-kernel launch, with the state in registers and the
-Circuit IR unchanged. Docs only.
+**In-kernel loop (Dec 21):** §11: the pass kernel looped inside one
+row-kernel launch, with the state in registers and the Circuit IR
+unchanged. Designed with dot's review; **exists** on the CPU simulator
+(§11.8); GPU run pending.
 
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
@@ -1030,8 +1031,9 @@ that stay fixed or change between iterations, and for terminal rows
 
 ## 11. An in-kernel loop
 
-**Proposed** (Dec 21); dot reviewed it at e5f5719 and the edits are
-folded in (11.7). Docs only until the build slice. **[John]** asked
+Designed Dec 21; dot reviewed it at e5f5719 and the edits are folded in
+(11.7). **Exists** on the CPU simulator (11.8); the GPU checks are
+written and not yet run. **[John]** asked
 for a loop inside the GPU kernel (§9.4); dot agreed it comes after the
 size limit (§9, #4541) as its own slice with its own review. §9.4 weighed
 the idea and §8.9 has the costs of looping; this section picks a shape.
@@ -1075,8 +1077,9 @@ the loop the GPU runs, not a model of it. The straight-line pass runner
    (11.3); then copy every state output into its state input register,
    as a parallel copy (through temporaries, so no copy reads a register
    an earlier copy wrote).
-4. **After the loop:** store the head outputs, `resumable` and the
-   status, once (and `trips`, on request, 11.4).
+4. **After the loop:** store the head outputs and the status, once (and
+   `trips`, on request, 11.4). There is no `resumable` output: no row the
+   loop returns can be resumed (the `T` bullet below).
 
 - **Only the declared state registers persist** across trips **[dot]**.
   Row inputs and constants are loaded once because no op writes them;
@@ -1139,7 +1142,7 @@ body's checks is first.
   what the limit chooses; `trips` without `in_kernel` is an error.
 - **Export:** `loop.in_kernel: {max_trips: T}`. `state_inputs` and
   `state_outputs` stay listed (they name the registers), but the kernel
-  reads and writes no state columns. Its outputs add `resumable`.
+  reads and writes no state columns, and has no `resumable` output.
 - **`trips`** is opt-in telemetry (`loop(trips)`), one more output: the
   trips a row ran, counting the first trip every row runs, so a `go = 0`
   row reports 1 **[dot]**.
@@ -1235,3 +1238,34 @@ saving.
 
 Out of scope here: the threaded `op.step` (§9.5) and a trip cap per
 launch (§9.4's `in_kernel(T)`).
+
+### 11.8 What exists
+
+- `ptx_codegen.py`, "In-kernel loop": the `Ir` instructions of 11.1
+  (`label`, `bra`, `mov`, `reset_checks`, `viol_none`, `get_latch`),
+  emitted by `emit_row_ptx` and run by `simulate` with a program counter;
+  `latch_resumable/2` (the latch fix, used for host passes too) and
+  `loop_program/6` (11.2 and 11.3). `CircuitProgram` keeps the lowerer's
+  ranges (`iv`) for the back-edge test.
+- `ptx_row_lower.pl`: `in_kernel_option/3` and `in_kernel_export/3`
+  (`loop(in_kernel)`, `loop(trips)`; JSON `in_kernel`, `trips` in
+  `scripts/ptx_rows.pl`); the export's `loop.in_kernel` is
+  `{max_trips, trips}`.
+- `ptx_rows.py`: `RowPredicate` builds the looped program and the `go`
+  input; `run_cpu` makes one simulated launch and reports `trips` as
+  `passes`; `RowPredicateOp` makes one row-kernel launch, `last_trips`
+  holds the trips; `RowPredicate(..., paranoid=True)` keeps every check.
+- Tests (`tests/test_ptx_rows.py`): `InKernelLoopTest` (options and
+  export; parity with the checked wrapper at `T`, trips included, and with
+  SWI, for bodies `passes(2)`, `levels_per_pass(1)` and `max_ops`, with
+  rows that finish on `T`; dot's fixture in 4 trips; the capped row
+  terminal beside one that needs exactly the cap; `paranoid` the same;
+  `go = 0` one trip; the walk's six back-edge checks and the copy),
+  `SyntheticLoopTest` (the latched row, the invalid carried value with the
+  back-edge check's number and no next trip, a pass-local value that does
+  not persist), `TorchInKernelTest`, and two plunit tests. Mutations that
+  drop the back-edge checks, the latch fix or the bound on trips each fail
+  a test. Dropping the per-trip reset fails none, as expected: a row that
+  goes round has no failed check and no latch.
+- GPU checks 17 and 18 in `examples/ptx_rows/gpu_check.py`, with the
+  measurements of 11.6, not yet run.
