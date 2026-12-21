@@ -681,7 +681,7 @@ test_reserved_name_mapped :-
 
 test_specs_refused :-
     T = 'Rattle: rattle_specs refuses predicates the target does not compile',
-    (   forall(member(PI, [factorial/2, count_items/3, nothere/3, hello/0]),
+    (   forall(member(PI, [factorial/2, list_length/2, nothere/3, hello/0]),
             catch(( rattle_specs(PI, _), fail ), error(domain_error(rattle_supported_predicate, PI), _), true))
     ->  pass(T) ;   fail_test(T, 'specs given for an unsupported predicate') ).
 
@@ -856,8 +856,8 @@ test_vec_rustc :-
     ;   format('[SKIP] ~w: rustc not found~n', [T])
     ).
 
-% Stage 2, S2.1: the Acc + 1, Acc - H and Acc * H accumulator steps, .rs form
-% only, and dot's running-value check in the list driver.
+% Stage 2, S2.1: the Acc + 1, Acc - H and Acc * H accumulator steps (the .rs form
+% here, the .rt form below), and dot's running-value check in the list driver.
 :- dynamic sub_fold/3, mul_fold/3, rattle_shape_probe/3.
 sub_fold([], Acc, Acc).
 sub_fold([H|T], Acc, S) :- Acc1 is Acc - H, sub_fold(T, Acc1, S).
@@ -890,17 +890,240 @@ test_steps_dialect :-
             ->  pass(T) ;   fail_test(T, 'bad .rs form') )
         )).
 
-test_steps_plain_refused :-
-    forall(step_pred(Step, Pred, _),
-        (   format(atom(T), 'Rattle: ~w/3 (~w step) has no .rt form or specs yet', [Pred, Step]),
-            (   catch(( rattle_target:compile_predicate(Pred/3, [], _), R1 = emitted ),
-                      error(domain_error(rattle_supported_predicate, Pred/3), _), R1 = refused),
-                R1 == refused,
-                catch(( rattle_specs(Pred/3, _), R2 = emitted ),
-                      error(domain_error(rattle_supported_predicate, Pred/3), _), R2 = refused),
-                R2 == refused
-            ->  pass(T) ;   fail_test(T, 'plain form or specs emitted') )
+% S2.1's plain form: each step's .rt function and specs/Lib.antt, as golden
+% files. The specs define the step's prefix-fits rule: every running value
+% from the seed, the seed included, fits in i64 (for *, every running product).
+step_def(add_one, 'PrefixCountsFit').
+step_def(sub, 'PrefixDifferencesFit').
+step_def(mul, 'PrefixProductsFit').
+
+plain_step(Pred, Code, Specs) :-
+    rattle_target:compile_predicate(Pred/3, [], Code),
+    rattle_specs(Pred/3, Specs).
+
+step_golden(Pred, Rt, Antt) :-
+    format(atom(RtF), 'tests/fixtures/rattle/~w.rt', [Pred]),
+    format(atom(AnttF), 'tests/fixtures/rattle/~w_specs.antt', [Pred]),
+    read_file_to_string(RtF, Rt, [encoding(utf8)]),
+    read_file_to_string(AnttF, Antt, [encoding(utf8)]).
+
+test_steps_plain :-
+    forall(step_pred(Step, Pred, Loop),
+        (   format(atom(T), 'Rattle: ~w/3 (~w step) plain form and specs match golden files, lint clean', [Pred, Step]),
+            step_def(Step, Def),
+            format(string(Req), "requires { specs.~w seed items.now }", [Def]),
+            (   rattle_compile_pattern(Pred/3, [], tail_recursion, _),
+                plain_step(Pred, Code, Specs),
+                step_golden(Pred, Code, Specs),
+                sub_string(Code, _, _, _, Loop), sub_string(Code, _, _, _, Req),
+                sub_string(Code, _, _, _, "EXPERIMENTAL"), sub_string(Specs, _, _, _, "EXPERIMENTAL"),
+                \+ sub_string(Code, _, _, _, "fn main"),
+                lint_rattle_source(Code, [], []), allowlist_problems(Code, [])
+            ->  pass(T) ;   fail_test(T, 'plain form or specs differ from tests/fixtures/rattle, or lint problem') )
         )).
+
+test_maraca_steps_plain :-
+    maraca_check('Rattle: plain forms and specs of the new steps parse (maraca-pl)',
+        forall(step_pred(_, Pred, _),
+            ( plain_step(Pred, Code, Specs), parses(Code),
+              antt_syntax:antt_check_text(Specs, R),
+              ( R == ok -> true ; format('  maraca-pl (~w specs): ~w~n', [Pred, R]), fail ) ))).
+
+% The reader's fixities for the new ℤ operators are RattleIntegers.Integer's:
+% +ℤ and -ℤ infixl 65, *ℤ infixl 70, application tighter than both.
+test_antt_fixities :-
+    T = 'Rattle: AnTT reader reads -ℤ and *ℤ with RattleIntegers fixities',
+    (   antt_term("a -ℤ b -ℤ c", T1), T1 == bin(minus, bin(minus, n(a), n(b)), n(c)),
+        antt_term("a +ℤ b *ℤ c", T2), T2 == bin(plus, n(a), bin(times, n(b), n(c))),
+        antt_term("a *ℤ b -ℤ c", T3), T3 == bin(minus, bin(times, n(a), n(b)), n(c)),
+        antt_term("t +ℤ pos 1", T4), T4 == bin(plus, n(t), app(n(pos), num(1))),
+        antt_term("λ t _. t", T5), T5 == lam(t, lam('_', n(t)))
+    ->  pass(T) ;   fail_test(T, 'wrong parse') ).
+
+% The search on each step, against the Prolog source, then pinned acceptance
+% (an input whose running values all fit, and one where only a running value
+% leaves i64), then mutants the search must catch.
+step_source(Pred, [Items, Seed], R) :- G =.. [Pred, Items, Seed, R], call(G).
+
+step_search(Pred, CodeEdits, SpecsEdits, Opts, Report) :-
+    plain_step(Pred, Code0, Specs0),
+    foldl(edit, CodeEdits, Code0, Code),
+    foldl(edit, SpecsEdits, Specs0, Specs),
+    append(Opts, [runs(2000), seed(1)], Opts1),
+    contract_search(Code, Specs, step_source(Pred), Opts1, Report).
+
+test_steps_contract_search :-
+    forall(step_pred(Step, Pred, _),
+        maraca_check_fmt('Rattle: no counter-example to the ~w/3 (~w step) contracts', [Pred, Step],
+            ( step_search(Pred, [], [], [], R),
+              (   R = report(stats(N, Held, Refused, Stronger), []), Held > 0
+              ->  format('  ~d sampled inputs: requires held on ~d, refused ~d (~d of those the code would handle)~n',
+                         [N, Held, Refused, Stronger])
+              ;   format('  ~q~n', [R]), fail
+              ) ))).
+
+% pinned(Pred, Args, Verdict)
+step_pinned(sub_fold, [[-1, 1], -9223372036854775808], held(ok)).
+step_pinned(sub_fold, [[1, -1], -9223372036854775808], refused(panics)).
+step_pinned(mul_fold, [[-2], 4611686018427387904], held(ok)).
+step_pinned(mul_fold, [[2, 0], 4611686018427387904], refused(panics)).
+step_pinned(count_items, [[], 9223372036854775807], held(ok)).
+step_pinned(count_items, [[5], 9223372036854775807], refused(panics)).
+step_pinned(count_items, [[5], 9223372036854775806], held(ok)).
+
+test_steps_contract_pinned :-
+    maraca_check('Rattle: step requires admit every running value that fits and refuse one that leaves i64',
+        forall(step_pinned(Pred, Args, Want),
+            (   plain_step(Pred, Code, Specs),
+                classify_input(Code, Specs, step_source(Pred), Args, V),
+                ( V == Want -> true ; format('  ~w ~q: expected ~q, got ~q~n', [Pred, Args, Want, V]), fail )
+            ))).
+
+step_search_finds(Pred, Label, CodeEdits, SpecsEdits, Opts, Expected) :-
+    format(atom(T), 'Rattle: search finds ~w (~w/3)', [Label, Pred]),
+    maraca_check(T,
+        ( step_search(Pred, CodeEdits, SpecsEdits, Opts, R),
+          (   R = report(_, Cexs), memberchk(Expected, Cexs) -> true
+          ;   format('  expected ~q, got ~q~n', [Expected, R]), fail
+          ) )).
+
+test_steps_contract_finds :-
+    step_search_finds(sub_fold, 'the overflow when the requires checks only the final value',
+        [], ["Fits 64 total × PrefixDifferencesFit"-"PrefixDifferencesFit"], [],
+        cex(panic_under_requires, [[1, -1], -9223372036854775808], overflow(sub))),
+    step_search_finds(mul_fold, 'the overflow when the requires checks only the final product',
+        [], ["Fits 64 total × PrefixProductsFit"-"PrefixProductsFit"], [],
+        cex(panic_under_requires, [[-3, 0], 4611686018427387904], overflow(mul))),
+    step_search_finds(count_items, 'the overflow when the requires is dropped',
+        ["    requires { specs.PrefixCountsFit seed items.now }\n"-""], [], [require([ensures])],
+        cex(panic_under_requires, [[0], 9223372036854775807], overflow(add))),
+    step_search_finds(sub_fold, 'an ensures that adds',
+        ["total -ℤ x"-"total +ℤ x"], [], [],
+        cex(ensures_violated, [[1], 0], result(-1))),
+    step_search_finds(mul_fold, 'an ensures that adds',
+        ["total *ℤ x"-"total +ℤ x"], [], [],
+        cex(ensures_violated, [[1], 0], result(0))),
+    step_search_finds(mul_fold, 'a body that adds',
+        ["acc *= item"-"acc += item"], [], [],
+        cex(ensures_violated, [[1], 0], result(1))),
+    step_search_finds(count_items, 'an ensures that counts by two',
+        ["+ℤ pos 1"-"+ℤ pos 2"], [], [],
+        cex(ensures_violated, [[0], 0], result(1))).
+
+maraca_check_fmt(Fmt, Args, Goal) :- format(atom(T), Fmt, Args), maraca_check(T, Goal).
+
+% The rewrite check on each step: T1 then T3, matched against the ensures,
+% the theorems sampled, then mutants it must not pass.
+step_rewrite(Pred, CodeEdits, SpecsEdits, Opts, Report) :-
+    plain_step(Pred, Code0, Specs0),
+    foldl(edit, CodeEdits, Code0, Code),
+    foldl(edit, SpecsEdits, Specs0, Specs),
+    rewrite_check(Code, Specs, Opts, Report).
+
+step_rewrite_expect(Pred, Label, CodeEdits, SpecsEdits, Opts, Pattern) :-
+    format(atom(T), 'Rattle: rewrite ~w (~w/3)', [Label, Pred]),
+    maraca_check(T,
+        ( step_rewrite(Pred, CodeEdits, SpecsEdits, Opts, R),
+          (   subsumes_term(Pattern, R) -> true
+          ;   format('  expected ~q,~n  got ~q~n', [Pattern, R]), fail
+          ) )).
+
+% step_t3(Pred, T3): the ℤ fold T3 must give.
+step_t3(count_items, app(app(app(n(foldl), lam(acc, lam('_', bin(plus, n(acc), app(n(pos), num(1)))))), n(seed)), param(items))).
+step_t3(sub_fold, app(app(app(n(foldl), lam(acc, lam(item, bin(minus, n(acc), n(item))))), n(seed)), param(items))).
+step_t3(mul_fold, app(app(app(n(foldl), lam(acc, lam(item, bin(times, n(acc), n(item))))), n(seed)), param(items))).
+
+test_steps_rewrite_check :-
+    forall(step_t3(Pred, Want),
+        (   format(atom(T), 'Rattle: rewrite of ~w/3 by T1 and T3 matches its ensures', [Pred]),
+            maraca_check(T,
+                ( step_rewrite(Pred, [], [], [], R),
+                  R = rewrite(matched, [t1(_), t3(T3)]), T3 == Want,
+                  step_golden(Pred, Rt, Sp), rewrite_check(Rt, Sp, [], rewrite(matched, _)) ))
+        )).
+
+test_steps_theorem_samples :-
+    forall(step_pred(_, Pred, _),
+        maraca_check_fmt('Rattle: T1 and T3 agree with the ~w/3 code on sampled inputs', [Pred],
+            ( plain_step(Pred, Code, Specs),
+              theorem_samples(Code, Specs, [runs(2000), seed(1)], R),
+              (   R = samples(stats(N, H), []), H > 0
+              ->  format('  ~d sampled inputs, requires held on ~d~n', [N, H])
+              ;   format('  ~q~n', [R]), fail
+              ) ))),
+    % For - and *, the order of the fold shows only in where it panics: from
+    % i64::MAX, [1, -1] returns left to right and overflows right to left.
+    % (Acc + 1 can't tell the order, so it has no such check.)
+    forall(member(Pred, [sub_fold, mul_fold]),
+        maraca_check_fmt('Rattle: sampling catches T1 folding ~w/3 from the right', [Pred],
+            ( plain_step(Pred, Code, Specs),
+              theorem_samples(Code, Specs, [mutate(t1_right_fold)], R),
+              R = samples(_, Ms),
+              memberchk(mismatch(t1, _, code(_, fold(_))), Ms) ))),
+    forall(step_pred(_, Pred, _),
+        maraca_check_fmt('Rattle: sampling catches T3 used without its requires (~w/3)', [Pred],
+            ( plain_step(Pred, Code, Specs),
+              theorem_samples(Code, Specs, [mutate(t3_ignore_requires)], R),
+              R = samples(_, Ms),
+              memberchk(mismatch(t3, _, code(panic(_), z(_))), Ms) ))).
+
+test_steps_rewrite_mutants :-
+    % A requires that checks only the final value: T3 doesn't apply.
+    step_rewrite_expect(sub_fold, 'T3 does not apply when the requires checks only the final value',
+        [], ["Fits 64 total × PrefixDifferencesFit"-"PrefixDifferencesFit"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t1(_)])),
+    step_rewrite_expect(mul_fold, 'T3 does not apply when the requires checks only the final product',
+        [], ["Fits 64 total × PrefixProductsFit"-"PrefixProductsFit"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t1(_)])),
+    % A prefix rule for another step: sums are not products.
+    step_rewrite_expect(mul_fold, 'T3 does not apply when the requires bounds running sums',
+        [], ["PrefixProductsFit (total *ℤ x)"-"PrefixProductsFit (total +ℤ x)"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t1(_)])),
+    step_rewrite_expect(mul_fold, 'T3 does not apply to a body that adds',
+        ["acc *= item"-"acc += item"], [], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t1(_)])),
+    step_rewrite_expect(count_items, 'T3 does not apply when the rule counts by two',
+        [], ["PrefixCountsFit (total +ℤ pos 1)"-"PrefixCountsFit (total +ℤ pos 2)"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t1(_)])),
+    step_rewrite_expect(count_items, 'T3 does not apply when the rule names the item it ignores',
+        [], ["PrefixCountsFit total (_ ∷ rest)"-"PrefixCountsFit total (x ∷ rest)"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t1(_)])),
+    % Swapped operands: Acc = H - Acc is not one checked step on the accumulator.
+    step_rewrite_expect(sub_fold, 'T3 does not apply when the body swaps the operands',
+        ["acc -= item"-"acc = item - acc"], [], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step, step_is_one_checked_op])), [t1(_)])),
+    step_rewrite_expect(sub_fold, 'does not match an ensures that adds',
+        ["total -ℤ x"-"total +ℤ x"], [], [],
+        rewrite(not_shown(no_match(_, _)), [t1(_), t3(_)])),
+    step_rewrite_expect(mul_fold, 'does not match an ensures with the operands swapped',
+        ["total *ℤ x"-"x *ℤ total"], [], [],
+        rewrite(not_shown(no_match(_, _)), [t1(_), t3(_)])),
+    % A bare 1 is a natural number in AnTT, not the ℤ literal pos 1. The
+    % search can't tell them apart (both evaluate to 1); the rewrite can.
+    step_rewrite_expect(count_items, 'does not match an ensures with the bare literal 1',
+        ["+ℤ pos 1"-"+ℤ 1"], [], [],
+        rewrite(not_shown(no_match(_, _)), [t1(_), t3(_)])),
+    maraca_check('Rattle: search passes the bare literal 1 that the rewrite check refuses (count_items/3)',
+        ( step_search(count_items, ["+ℤ pos 1"-"+ℤ 1"], [], [], R0), R0 = report(_, []) )),
+    % Imports of the step's operator, and of pos.
+    step_rewrite_expect(sub_fold, 'T3 is unknown when the -ℤ import is missing',
+        [], ["use ℤ, ◌-ℤ◌"-"use ℤ"], [],
+        rewrite(not_shown(unknown(t3, [operators_resolved])), [t1(_)])),
+    step_rewrite_expect(mul_fold, 'T3 does not apply when *ℤ comes from another module',
+        [], ["from RattleIntegers.Integer use ℤ, ◌*ℤ◌"-"from RattleIntegers.Integer use ℤ\nfrom Other.Integer use ◌*ℤ◌"], [],
+        rewrite(not_shown(does_not_apply(t3, [operators_resolved])), [t1(_)])),
+    step_rewrite_expect(count_items, 'T3 is unknown when the pos import is missing',
+        [], ["use ℤ, pos, ◌+ℤ◌"-"use ℤ, ◌+ℤ◌"], [],
+        rewrite(not_shown(unknown(t3, [operators_resolved])), [t1(_)])),
+    % A parameter named pos hides the prelude's pos in the ensures.
+    step_rewrite_expect(count_items, 'does not compare when a parameter hides pos',
+        ["seed: i64"-"pos: i64", "= seed;"-"= pos;", "PrefixCountsFit seed"-"PrefixCountsFit pos",
+         ") seed items.now }"-") pos items.now }"], [], [],
+        rewrite(not_shown(does_not_apply(compare, [prelude_names_unshadowed])), [t1(_), t3(_)])),
+    % The reader refuses an item pattern it can't read, rather than guess.
+    step_rewrite_expect(count_items, 'is outside the fragment for a body that reads `_`',
+        ["acc += 1"-"acc += _"], [], [],
+        not_in_fragment(_)).
 
 % Assert Clauses as rattle_shape_probe/3, try its .rs form, then remove them.
 probe_shape(Clauses, Result) :-
@@ -1264,7 +1487,9 @@ run_tests :-
     test_vec_forms, test_maraca_vec, test_driver_swi, test_driver_domain, test_vec_rustc,
     test_renamed_plain, test_renamed_dialect, test_maraca_renamed, test_renamed_swi,
     test_names_refused, test_reserved_name_mapped, test_specs_refused, test_hook_error_propagates,
-    test_steps_dialect, test_steps_plain_refused, test_step_shapes, test_maraca_steps, test_steps_swi,
+    test_steps_dialect, test_steps_plain, test_step_shapes, test_maraca_steps, test_steps_swi,
+    test_maraca_steps_plain, test_antt_fixities, test_steps_contract_search, test_steps_contract_pinned,
+    test_steps_contract_finds, test_steps_rewrite_check, test_steps_theorem_samples, test_steps_rewrite_mutants,
     test_driver_totals, test_fixed_totals_refused, test_driver_totals_spec,
     test_rewrite_check, test_rewrite_theorem_samples, test_rewrite_mutants,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).

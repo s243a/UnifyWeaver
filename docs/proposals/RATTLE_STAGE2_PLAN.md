@@ -90,7 +90,11 @@ malformed or out-of-domain argument (rule 7).
 contract stays a `foldl` with the matching operator; the requires generalises
 `PrefixSumsFit` to the step (for `*`, every running product fits). The search
 learns `-=` and `*=` and the extra operators. Smallest step from stage 1, so it
-also tests the dispatch from S2.0.
+also tests the dispatch from S2.0. As built (see `RATTLE_TARGET.md`, S2.1): the
+prefix-fits definitions are `PrefixCountsFit`, `PrefixDifferencesFit` and
+`PrefixProductsFit`, named after the step, which they depend on alone; the `Acc + 1`
+contract writes the ℤ literal `pos 1`; and the rewrite check (R1) covers all four
+steps.
 
 **S2.2 Linear recursion on a number.** `factorial/2`:
 `f(0, 1). f(N, F) :- N > 0, N1 is N - 1, f(N1, F1), F is N * F1.` Emitted as a

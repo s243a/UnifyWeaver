@@ -11,17 +11,23 @@
 % It trusts the theorems: until each is mirrored by an AnTT lemma that a
 % Rattle build checks, a match is not a proof.
 %
-% R1 covers one shape, the generated test_sum:
+% R1 covers one shape, the generated accumulator fold, for test_sum and
+% S2.1's steps:
 %     let mut a: i64 = Init; for &x in xs { a <op>= x; } a
-% with two theorems, applied in order:
+%     let mut a: i64 = Init; for _ in xs { a += 1; } a
+% with op one of +, - and *, and two theorems, applied in order:
 %   T1 loop to left fold. The loop becomes `foldl (λ a x. a op? x) Init xs`
 %      in Either Panic: every i64 operation stays checked, so the panic path
-%      and the order of iteration are kept. T1 says nothing about overflow.
+%      and the order of iteration are kept (the binder for `_` is `_`). T1
+%      says nothing about overflow.
 %   T3 i64 to ℤ. Under a requires that is the resolved prefix-fits
 %      definition for this fold (every running value, the seed included,
-%      fits in i64), no checked step panics, and `op?` becomes `opℤ`.
+%      fits in i64), no checked step panics, and `op?` becomes `opℤ`
+%      (+ℤ, -ℤ or *ℤ); an integer literal n becomes the ℤ literal `pos n`.
 %      R1's step is one checked operation, so "every value the fold
-%      evaluates" is the running value after each step.
+%      evaluates" is the running value after each step. For *, that is
+%      every running product (Rattle's i64 `*` panics only if the ℤ product
+%      doesn't fit: core/src/ops/mul.rt, line 163, at the pinned commit).
 % The rewritten term must equal the `ensures` right-hand side after renaming
 % bound variables. Anything else is "not shown", never "not equivalent": a
 % failed match is a gap in the theorem library, not a bug in the code.
@@ -133,7 +139,7 @@ side_conditions(t1, [loop_shape(left_fold), names_distinct(loop), assigns_only(l
 side_conditions(t3, [requires_is_fits_fold, fits_resolved, operators_resolved,
                      def_signature_matches, fits_def_matches_step,
                      step_is_one_checked_op]).
-side_conditions(compare, [ensures_is_result_equation, foldl_resolved]).
+side_conditions(compare, [ensures_is_result_equation, foldl_resolved, prelude_names_unshadowed]).
 
 %% maybe(+Facts, +Goal, -Value): just(true), just(false) or nothing.
 %  A goal stated both ways is a checker error.
@@ -182,7 +188,7 @@ extract(Fn, RtText, SpecsText, Specs, Facts, Parts) :-
         loop_facts(Params, Acc, Init, X, LoopBody, InitTerm, Step, F1a),
         F1 = [F0|F1a],
         t3_facts(Params, Specs, SpecsText, Req, Acc, Init, X, Xs, Step, F2),
-        compare_facts(RtText, Specs, Ens, EnsTerm, F3),
+        compare_facts(RtText, Specs, Params, Ens, EnsTerm, F3),
         append([[loop_shape(left_fold)], F1, F2, F3], Facts),
         Parts = parts(Acc, InitTerm, X, Xs, Step, EnsTerm)
     ;   Facts = [known_false(loop_shape(left_fold))],
@@ -265,12 +271,12 @@ t3_facts(Params, Specs, SpecsText, Req, Acc, Init, X, Xs, Step, Facts) :-
     ->  ( Mod == 'Rattle.core.specs.Numbers.Int' -> F2 = [fits_resolved] ; F2 = [known_false(fits_resolved)] )
     ;   F2 = []                                  % no evidence either way
     ),
-    imports_fact(Imports, Specs, F2b),
+    (   step_op(Step, Acc, X, Op, Operand) -> F4 = step_is_one_checked_op ; F4 = known_false(step_is_one_checked_op) ),
+    imports_fact(Imports, Specs, Op, Operand, F2b),
     signature_fact(SpecsText, Def, F2c),
-    (   step_op(Step, Acc, X, Op) -> F4 = step_is_one_checked_op ; F4 = known_false(step_is_one_checked_op) ),
     (   Def == none -> F3 = []                   % nothing to match against
-    ;   memberchk(Def-Eqs, Specs), prefix_fits_def(Def, Eqs, ZOp),
-        nonvar(Op), zop(Op, ZOp)
+    ;   nonvar(Op), zop(Op, ZOp),
+        memberchk(Def-Eqs, Specs), prefix_fits_def(Def, Eqs, ZOp, Operand)
     ->  F3 = [fits_def_matches_step]
     ;   F3 = [known_false(fits_def_matches_step)]
     ),
@@ -279,15 +285,22 @@ t3_facts(Params, Specs, SpecsText, Req, Acc, Init, X, Xs, Step, Facts) :-
 % The other names the definition and the ℤ fold use, each with the module the
 % generated specs import it from (dot's review of f7d80bc). R1 checks this
 % import set; it is not a general name resolver. A name imported from another
-% module, or defined locally, doesn't apply; a missing import is unknown.
-required_import('RattleIntegers.Integer', 'ℤ').
-required_import('RattleIntegers.Integer', '◌+ℤ◌').
-required_import('std.List', 'List').
-required_import('std.List', '[]').
-required_import('std.List', '◌∷◌').
+% module, or defined locally, doesn't apply; a missing import is unknown. The
+% step's operator is required (◌+ℤ◌, ◌-ℤ◌ or ◌*ℤ◌), and pos when the step
+% adds a literal; with no step shape, only the common names.
+required_import(_, _, 'RattleIntegers.Integer', 'ℤ').
+required_import(Op, _, 'RattleIntegers.Integer', Name) :- nonvar(Op), zop_import(Op, Name).
+required_import(_, Operand, 'RattleIntegers.Integer', pos) :- nonvar(Operand), Operand = lit(_).
+required_import(_, _, 'std.List', 'List').
+required_import(_, _, 'std.List', '[]').
+required_import(_, _, 'std.List', '◌∷◌').
 
-imports_fact(Imports, Specs, Facts) :-
-    findall(V, ( required_import(M, N), import_value(Imports, Specs, M, N, V) ), Vs),
+zop_import(add, '◌+ℤ◌').
+zop_import(sub, '◌-ℤ◌').
+zop_import(mul, '◌*ℤ◌').
+
+imports_fact(Imports, Specs, Op, Operand, Facts) :-
+    findall(V, ( required_import(Op, Operand, M, N), import_value(Imports, Specs, M, N, V) ), Vs),
     (   memberchk(false, Vs) -> Facts = [known_false(operators_resolved)]
     ;   memberchk(missing, Vs) -> Facts = []
     ;   Facts = [operators_resolved]
@@ -313,27 +326,44 @@ signature_fact(SpecsText, Def, Facts) :-
 
 spec_head(spec(N), Specs, N) :- memberchk(N-_, Specs).
 
-% One checked operation, accumulator on the left, the item on the right.
-step_op(step(Op, var(X)), _, X, Op) :- memberchk(Op, [add, sub, mul]).
-step_op(step(set, op(Op, var(Acc), var(X))), Acc, X, Op).
+% One checked operation, accumulator on the left, on its right the item
+% (Operand = item) or an integer literal (Operand = lit(I), the Acc + 1 step;
+% the loop variable is then `_`, so the step can't read the item).
+step_op(step(Op, E), _, X, Op, Operand) :- memberchk(Op, [add, sub, mul]), step_operand(E, X, Operand).
+step_op(step(set, op(Op, var(Acc), E)), Acc, X, Op, Operand) :- step_operand(E, X, Operand).
 
-% ℤ operations the AnTT fragment has. -ℤ and *ℤ are not in it yet, so a
-% subtracting step never matches a definition.
+step_operand(var(X), X, item) :- X \== '_'.
+step_operand(int(I), _, lit(I)).
+
+% ℤ operations the AnTT fragment has.
 zop(add, plus).
+zop(sub, minus).
+zop(mul, times).
 
-prefix_fits_def(N, [eq([var(T1), nil], B1), eq([var(T2), cons(Y, R)], B2)], ZOp) :-
+%  N t [] = Fits 64 t;  N t (y ∷ r) = Fits 64 t × N (t opℤ y) r, with y the
+%  item; for a literal step, N t (_ ∷ r) = Fits 64 t × N (t opℤ pos n) r.
+prefix_fits_def(N, [eq([var(T1), nil], B1), eq([var(T2), cons(Y, R)], B2)], ZOp, Operand) :-
     distinct_names([T2, Y, R]),
     \+ memberchk('Fits', [T1, T2, Y, R]),
+    \+ memberchk('_', [T1, T2, R]),
     B1 = app(app(n('Fits'), num(64)), n(T1)),
     B2 = bin(both, app(app(n('Fits'), num(64)), n(T2)),
-                   app(app(Self, bin(ZOp, n(T2), n(Y))), n(R))),
+                   app(app(Self, bin(ZOp, n(T2), OpT)), n(R))),
+    (   Operand == item -> Y \== '_', OpT = n(Y)
+    ;   Operand = lit(I), Y == '_', z_literal(I, OpT)
+    ),
     ( Self = n(N) ; Self = spec(N) ), !.
+
+% The ℤ literal for a natural number: pos n. A bare n is a natural number.
+z_literal(I, app(n(pos), num(I))) :- integer(I), I >= 0.
 
 distinct_names(Ns) :- sort(Ns, S), length(Ns, L), length(S, L).
 
-%% Facts for the comparison: the ensures is `result ≡ Rhs`, and foldl is
-%  std.List's (the ghost import), not a local definition.
-compare_facts(RtText, Specs, Ens, EnsTerm, Facts) :-
+%% Facts for the comparison: the ensures is `result ≡ Rhs`, foldl is
+%  std.List's (the ghost import), not a local definition, and no parameter
+%  hides a name the ℤ fold reads from the prelude or the import (a parameter
+%  named pos would; Rattle's statements README, "The prelude").
+compare_facts(RtText, Specs, Params, Ens, EnsTerm, Facts) :-
     (   Ens \== none, antt_term(Ens, EnsTerm), EnsTerm = bin(equiv, n(result), _)
     ->  F1 = ensures_is_result_equation
     ;   EnsTerm = none, F1 = known_false(ensures_is_result_equation)
@@ -343,7 +373,9 @@ compare_facts(RtText, Specs, Ens, EnsTerm, Facts) :-
     ;   memberchk('import'('std.List', foldl), Ghosts) -> F2 = [foldl_resolved]
     ;   F2 = []
     ),
-    Facts = [F1|F2].
+    findall(P, member(param(P, _), Params), PNames),
+    fact_if(\+ ( member(P, PNames), memberchk(P, [pos, foldl, result]) ), prelude_names_unshadowed, F3),
+    Facts = [F1, F3|F2].
 
 ensures_rhs(bin(equiv, n(result), Rhs), Rhs).
 
@@ -368,9 +400,13 @@ checked_expr(op(Op, L, R), checked(Op, A, B)) :- checked_expr(L, A), checked_exp
 %  turn each checked operation into its ℤ operation.
 t3_rewrite(in_either_panic(T1), T3) :- to_z(T1, T3).
 
-to_z(checked(Op, L, R), bin(ZOp, A, B)) :- !, zop(Op, ZOp), to_z(L, A), to_z(R, B).
+to_z(checked(Op, L, R), bin(ZOp, A, B)) :- !, zop(Op, ZOp), to_z_operand(L, A), to_z_operand(R, B).
 to_z(T, T) :- atomic(T), !.
 to_z(T0, T) :- T0 =.. [F|As0], maplist(to_z, As0, As), T =.. [F|As].
+
+% An operand of a ℤ operation: a literal becomes pos n.
+to_z_operand(num(I), Z) :- !, ( z_literal(I, Z) -> true ; Z = num(I) ).
+to_z_operand(T, Z) :- to_z(T, Z).
 
 %% Equal after renaming bound variables (λ names become de Bruijn indices).
 alpha_equal(A, B) :- debruijn(A, [], DA), debruijn(B, [], DB), DA == DB.
@@ -467,8 +503,13 @@ eval_z(app(app(app(n(foldl), lam(A, lam(X, Body))), InitT), param(Xs)), Env, V) 
     memberchk(Xs=List, Env),
     foldl([Item, Acc0, Acc]>>z_value(Body, [A=Acc0, X=Item|Env], Acc), List, Z0, V).
 
-z_value(bin(plus, L, R), Env, V) :- !, z_value(L, Env, A), z_value(R, Env, B), V is A + B.
+z_value(bin(Op, L, R), Env, V) :- !, z_value(L, Env, A), z_value(R, Env, B), z_arith(Op, A, B, V).
+z_value(app(n(pos), num(I)), _, I) :- !.
 z_value(T, Env, V) :- value(T, Env, V).
+
+z_arith(plus, A, B, V) :- V is A + B.
+z_arith(minus, A, B, V) :- V is A - B.
+z_arith(times, A, B, V) :- V is A * B.
 
 value(num(I), _, I).
 value(n(N), Env, V) :- memberchk(N=V, Env).

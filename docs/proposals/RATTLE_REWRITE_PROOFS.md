@@ -244,7 +244,11 @@ reference.
   Mutants: a body that also writes another variable (T1 doesn't apply), a
   requires that checks only the final sum (T3 doesn't apply), and a missing
   fact in the extractor (unknown, falls back), and a contradictory fact
-  (checker error).
+  (checker error). Extended to S2.1's steps: `-ℤ` and `*ℤ` (RattleIntegers'
+  fixities), the `Acc + 1` step with its ℤ literal `pos 1` and `_` binder,
+  the step's operator import (and `pos`) required, and a parameter that hides
+  a prelude name the ensures reads (`pos`) stops the comparison; with the
+  same kinds of mutant per step.
 - **Later:** T0, once purity of the core and the driver's domain check can be
   shown.
 - **R2:** T2 with stage 2's S2.3 (right folds).
