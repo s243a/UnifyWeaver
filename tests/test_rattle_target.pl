@@ -682,7 +682,7 @@ test_reserved_name_mapped :-
 
 test_specs_refused :-
     T = 'Rattle: rattle_specs refuses predicates the target does not compile',
-    (   forall(member(PI, [factorial/2, list_length/2, nothere/3, hello/0]),
+    (   forall(member(PI, [list_length/2, rattle_probe_len/2, nothere/3, hello/0]),
             catch(( rattle_specs(PI, _), fail ), error(domain_error(rattle_supported_predicate, PI), _), true))
     ->  pass(T) ;   fail_test(T, 'specs given for an unsupported predicate') ).
 
@@ -939,6 +939,15 @@ test_antt_fixities :-
         antt_term("a *ℤ b -ℤ c", T3), T3 == bin(minus, bin(times, n(a), n(b)), n(c)),
         antt_term("t +ℤ pos 1", T4), T4 == bin(plus, n(t), app(n(pos), num(1))),
         antt_term("λ t _. t", T5), T5 == lam(t, lam('_', n(t)))
+    ->  pass(T) ;   fail_test(T, 'wrong parse') ).
+
+% ≤ℤ is infix 50: looser than +ℤ and *ℤ, tighter than ×.
+test_antt_le_fixity :-
+    T = 'Rattle: AnTT reader reads ≤ℤ at 50, between × and +ℤ',
+    (   antt_term("pos 0 ≤ℤ n × n ≤ℤ pos 20", T1),
+        T1 == bin(both, bin(le, app(n(pos), num(0)), n(n)), bin(le, n(n), app(n(pos), num(20)))),
+        antt_term("a +ℤ b ≤ℤ c *ℤ d", T2),
+        T2 == bin(le, bin(plus, n(a), n(b)), bin(times, n(c), n(d)))
     ->  pass(T) ;   fail_test(T, 'wrong parse') ).
 
 % The search on each step, against the Prolog source, then pinned acceptance
@@ -1291,8 +1300,9 @@ with_built_flags(Code, Prefix, Flags, Bin, Goal, T) :-
     process_wait(P, S),
     (   S == exit(0) -> call(Goal) ;   fail_test(T, rustc_failed(S)) ).
 
-% Stage 2, S2.2: factorial/2, linear recursion on a number, .rs form only,
-% emitted as a loop over 1..=n with the domain 0..20 checked by main.
+% Stage 2, S2.2: factorial/2, linear recursion on a number, emitted as a loop
+% over 1..=n: the .rs form with the domain 0..20 checked by main, and the .rt
+% form with the domain as its requires (below).
 fact_code(Opts, Code) :-
     rattle_target:compile_predicate(factorial/2, [rattle_form(dialect)|Opts], Code).
 
@@ -1326,18 +1336,163 @@ test_factorial_dialect :-
         lint_rattle_source(A, [form(dialect)], []), allowlist_problems(A, [])
     ->  pass(T) ;   fail_test(T, 'bad .rs form') ).
 
-test_factorial_plain_refused :-
-    T = 'Rattle: factorial/2 has no .rt form or specs yet',
-    (   catch(( rattle_target:compile_predicate(factorial/2, [], _), R1 = emitted ),
-              error(domain_error(rattle_supported_predicate, factorial/2), _), R1 = refused),
-        R1 == refused,
-        catch(( rattle_target:compile_predicate(factorial/2, [rattle_form(plain), input(args)], _), R2 = emitted ),
-              error(domain_error(rattle_supported_predicate, factorial/2), _), R2 = refused),
-        R2 == refused,
-        catch(( rattle_specs(factorial/2, _), R3 = emitted ),
-              error(domain_error(rattle_supported_predicate, factorial/2), _), R3 = refused),
-        R3 == refused
-    ->  pass(T) ;   fail_test(T, 'plain form or specs emitted') ).
+% S2.2's plain form: the library function with its contract, and the specs
+% that define FactorialSpec, as golden files.
+fact_plain(Code, Specs) :-
+    rattle_target:compile_predicate(factorial/2, [], Code),
+    rattle_specs(factorial/2, Specs).
+
+test_factorial_plain :-
+    T = 'Rattle: factorial/2 plain form and specs match golden files, lint clean',
+    (   rattle_compile_pattern(factorial/2, [], linear_recursion, _),
+        fact_plain(Code, Specs),
+        read_file_to_string('tests/fixtures/rattle/factorial.rt', GoldenRt, [encoding(utf8)]),
+        read_file_to_string('tests/fixtures/rattle/factorial_specs.antt', GoldenAntt, [encoding(utf8)]),
+        Code == GoldenRt, Specs == GoldenAntt,
+        sub_string(Code, _, _, _, "requires { pos 0 ≤ℤ n × n ≤ℤ pos 20 }"),
+        sub_string(Code, _, _, _, "ensures { result ≡ specs.FactorialSpec n }"),
+        sub_string(Code, _, _, _, "    for i in 1..=n {\n        acc *= i;\n    }\n"),
+        sub_string(Code, _, _, _, "EXPERIMENTAL"), sub_string(Specs, _, _, _, "EXPERIMENTAL"),
+        \+ sub_string(Code, _, _, _, "fn main"),
+        rattle_target:compile_predicate(factorial/2, [rattle_form(plain), input(args)], Code),
+        lint_rattle_source(Code, [], []), allowlist_problems(Code, [])
+    ->  pass(T) ;   fail_test(T, 'plain form or specs differ from tests/fixtures/rattle, or lint problem') ).
+
+test_maraca_factorial_plain :-
+    maraca_check('Rattle: factorial/2 plain form and specs parse (maraca-pl)',
+        ( fact_plain(Code, Specs), parses(Code),
+          antt_syntax:antt_check_text(Specs, R),
+          ( R == ok -> true ; format('  maraca-pl (factorial specs): ~w~n', [R]), fail ) )).
+
+% The search on the factorial contract, against the Prolog source.
+fact_source([N], R) :- factorial(N, R).
+% A source that differs at n = 3 only, so the search must compare with it.
+fact_source_off([N], R) :- factorial(N, R0), ( N =:= 3 -> R is R0 + 1 ; R = R0 ).
+
+fact_search(CodeEdits, SpecsEdits, Opts, Report) :-
+    fact_search(fact_source, CodeEdits, SpecsEdits, Opts, Report).
+fact_search(Source, CodeEdits, SpecsEdits, Opts, Report) :-
+    fact_plain(Code0, Specs0),
+    foldl(edit, CodeEdits, Code0, Code),
+    foldl(edit, SpecsEdits, Specs0, Specs),
+    append(Opts, [runs(2000), seed(1)], Opts1),
+    contract_search(Code, Specs, Source, Opts1, Report).
+
+fact_classify(CodeEdits, SpecsEdits, Args, Verdict) :-
+    fact_plain(Code0, Specs0),
+    foldl(edit, CodeEdits, Code0, Code),
+    foldl(edit, SpecsEdits, Specs0, Specs),
+    classify_input(Code, Specs, fact_source, Args, Verdict).
+
+test_factorial_contract_search :-
+    maraca_check('Rattle: no counter-example to the factorial/2 contracts',
+        ( fact_search([], [], [], R),
+          (   R = report(stats(N, Held, Refused, Stronger), []), Held > 0
+          ->  format('  ~d sampled inputs: requires held on ~d, refused ~d (~d of those the code would handle)~n',
+                     [N, Held, Refused, Stronger])
+          ;   format('  ~q~n', [R]), fail
+          ) )).
+
+% Pinned acceptance at both ends of the domain, and the refusals just outside
+% it: 21 overflows; a negative n returns 1 where the Prolog fails, so the
+% requires is stronger than the code needs there (a note, not an error).
+fact_pinned([0], held(ok)).
+fact_pinned([20], held(ok)).
+fact_pinned([21], refused(panics)).
+fact_pinned([-1], refused(stronger)).
+fact_pinned([9223372036854775807], refused(panics)).
+fact_pinned([-9223372036854775808], refused(stronger)).
+
+test_factorial_contract_pinned :-
+    maraca_check('Rattle: factorial requires admits 0 and 20 and refuses 21 and -1',
+        forall(fact_pinned(Args, Want),
+            (   fact_classify([], [], Args, V),
+                ( V == Want -> true ; format('  ~q: expected ~q, got ~q~n', [Args, Want, V]), fail )
+            ))).
+
+fact_search_finds(Label, CodeEdits, SpecsEdits, Opts, Expected) :-
+    fact_search_finds(Label, fact_source, CodeEdits, SpecsEdits, Opts, Expected).
+fact_search_finds(Label, Source, CodeEdits, SpecsEdits, Opts, Expected) :-
+    format(atom(T), 'Rattle: search finds ~w (factorial/2)', [Label]),
+    maraca_check(T,
+        ( fact_search(Source, CodeEdits, SpecsEdits, Opts, R),
+          (   R = report(_, Cexs), memberchk(Expected, Cexs) -> true
+          ;   format('  expected ~q, got ~q~n', [Expected, R]), fail
+          ) )).
+
+% Rule 5's mutants: a requires that checks too little, a dropped requires, an
+% ensures that differs from the source, and a wrong body; then a source that
+% differs, so the comparison with the Prolog is live.
+test_factorial_contract_finds :-
+    fact_search_finds('the overflow when the requires admits 21',
+        ["pos 20"-"pos 21"], [], [],
+        cex(panic_under_requires, [21], overflow(mul))),
+    fact_search_finds('the negative n when the requires has no lower bound',
+        ["pos 0 ≤ℤ n × "-""], [], [],
+        cex(ensures_violated, [-1], result(1))),
+    fact_search_finds('the overflow when the requires is dropped',
+        ["    requires { pos 0 ≤ℤ n × n ≤ℤ pos 20 }\n"-""], [], [require([ensures])],
+        cex(panic_under_requires, [31], overflow(mul))),
+    fact_search_finds('a spec that multiplies by k, not suc k',
+        [], ["pos (suc k) *ℤ"-"pos k *ℤ"], [],
+        cex(ensures_violated, [1], result(1))),
+    fact_search_finds('a spec with the base value 0',
+        [], ["FactorialNat zero = pos 1"-"FactorialNat zero = pos 0"], [],
+        cex(ensures_violated, [0], result(1))),
+    fact_search_finds('a body that adds',
+        ["acc *= i"-"acc += i"], [], [],
+        cex(ensures_violated, [1], result(2))),
+    fact_search_finds('a loop from 0',
+        ["1..=n"-"0..=n"], [], [],
+        cex(ensures_violated, [0], result(0))),
+    fact_search_finds('a result that differs from the Prolog source', fact_source_off,
+        [], [], [],
+        cex(source_mismatch, [3], result(6, source(7)))).
+
+% The search samples behaviour, so a body that computes the same function
+% passes: 2..=n skips only the factor 1.
+test_factorial_contract_same_function :-
+    maraca_check('Rattle: search passes a loop from 2, which computes the same function (factorial/2)',
+        ( fact_search(["1..=n"-"2..=n"], [], [], R), R = report(_, []) )).
+
+% A loop that runs past the fuel gives no result, rather than a hang, and a
+% contract that needs too many definition steps stops the search.
+test_factorial_contract_fuel :-
+    maraca_check('Rattle: search reports a loop past its fuel as no_result, and stops on a spec past its fuel',
+        ( fact_classify(["pos 20"-"pos 100000", "acc *= i"-"acc = i"], [], [2000], V1),
+          V1 == held(cex(no_result, steps(1000))),
+          fact_classify(["pos 20"-"pos 100000", "acc *= i"-"acc = i"], [], [2000000], V2),
+          V2 == refused(no_result),
+          fact_classify(["pos 20"-"pos 100000", "1..=n"-"1..=1"], [], [20000], V3),
+          V3 == not_in_fragment(contract_out_of_fuel) )).
+
+% Code, contracts and specs outside the fragment are refused, never passed.
+test_factorial_contract_refuses :-
+    maraca_check('Rattle: search refuses factorial code, contracts and specs outside its fragment',
+        ( fact_search(["for i in"-"for &i in"], [], [], R1),
+          R1 == not_in_fragment(for_pattern(ref_over_range(i))),
+          fact_search(["1..=n"-"1..n"], [], [], R2),
+          R2 = not_in_fragment(_),
+          fact_search(["pos 0 ≤ℤ n × n ≤ℤ pos 20"-"pos 0 ≤ℤ n ≤ℤ pos 20"], [], [], R3),
+          R3 == not_in_fragment(non_associative('≤ℤ')),
+          fact_search(["result ≡ specs"-"result ≡ suc specs"], [], [], R4),
+          R4 == not_in_fragment(not_in_prelude(suc)),
+          fact_search([], ["use suc, zero, ℕ"-"use suc, ℕ"], [], R5),
+          R5 == not_in_fragment(not_imported(zero)),
+          fact_search([], ["use negsuc, pos"-"use pos"], [], R6),
+          R6 == not_in_fragment(not_imported(negsuc)),
+          fact_search([], ["FactorialNat (suc k)"-"FactorialNat (suc zero)"], [], R7),
+          R7 == not_in_fragment(specs_equation('FactorialNat')) )),
+    maraca_check('Rattle: search refuses a slice loop that binds the item without &',
+        ( search_mutant("for &item in items {"-"for item in items {", none, R8),
+          R8 == not_in_fragment(for_pattern(bind_over_slice(item))) )).
+
+% The rewrite check (R1) covers accumulator folds only, so it claims nothing
+% for factorial's loop; its contract rests on the search alone.
+test_factorial_rewrite_claims_nothing :-
+    maraca_check('Rattle: rewrite check claims nothing for factorial/2',
+        ( fact_plain(Code, Specs), rewrite_check(Code, Specs, [], R),
+          R = rewrite(not_shown(_), []) )).
 
 test_factorial_fixed_refused :-
     T = 'Rattle: fixed factorial main refuses n outside 0..20 and an unknown input at generation',
@@ -1348,15 +1503,24 @@ test_factorial_fixed_refused :-
         catch(fact_code([input(stdin)], _), error(domain_error(rattle_input, stdin), _), C4 = true), C4 == true
     ->  pass(T) ;   fail_test(T, 'out-of-domain n or unknown input accepted') ).
 
-% Assert Clauses as rattle_fact_probe/2, try its .rs form, then remove them.
+% Assert Clauses as rattle_fact_probe/2, try its .rs form, its .rt form and its
+% specs, then remove them. Result is emitted or refused when all three agree,
+% else mixed(Rs).
 :- dynamic rattle_fact_probe/2.
 probe_fact(Clauses, Result) :-
     retractall(rattle_fact_probe(_, _)),
     forall(member(C, Clauses), assertz(C)),
     call_cleanup(
-        catch(( rattle_target:compile_predicate(rattle_fact_probe/2, [rattle_form(dialect)], _), Result = emitted ),
-              error(domain_error(rattle_supported_predicate, rattle_fact_probe/2), _), Result = refused),
-        retractall(rattle_fact_probe(_, _))).
+        findall(R,
+            (   member(G, [rattle_target:compile_predicate(rattle_fact_probe/2, [rattle_form(dialect)], _),
+                           rattle_target:compile_predicate(rattle_fact_probe/2, [], _),
+                           rattle_specs(rattle_fact_probe/2, _)]),
+                catch(( G, R = emitted ),
+                      error(domain_error(rattle_supported_predicate, rattle_fact_probe/2), _), R = refused)
+            ),
+            Rs),
+        retractall(rattle_fact_probe(_, _))),
+    (   Rs = [R0, R0, R0] -> Result = R0 ; Result = mixed(Rs) ).
 
 fact_rec(Body, N, F, (rattle_fact_probe(N, F) :- Body)).
 fact_base((rattle_fact_probe(0, 1) :- true)).
@@ -1364,7 +1528,7 @@ fact_base((rattle_fact_probe(0, 1) :- true)).
 % factorial/2 only in its exact shape. The accepted shapes go through the same
 % probe, so a refusal below isn't the probe failing for another reason.
 test_factorial_shapes :-
-    T = 'Rattle: factorial/2 accepted only in its exact shape',
+    T = 'Rattle: factorial/2 accepted only in its exact shape, in both forms and its specs',
     fact_base(B),
     findall(Label-R,
         (   member(Label-Clauses, [
@@ -1685,7 +1849,10 @@ run_tests :-
     test_maraca_steps_plain, test_antt_fixities, test_steps_contract_search, test_steps_contract_pinned,
     test_steps_contract_finds, test_steps_rewrite_check, test_steps_theorem_samples, test_steps_rewrite_mutants,
     test_driver_totals, test_fixed_totals_refused, test_driver_totals_spec,
-    test_factorial_max, test_factorial_golden, test_factorial_dialect, test_factorial_plain_refused,
+    test_factorial_max, test_factorial_golden, test_factorial_dialect, test_factorial_plain,
+    test_maraca_factorial_plain, test_antt_le_fixity, test_factorial_contract_search, test_factorial_contract_pinned,
+    test_factorial_contract_finds, test_factorial_contract_same_function, test_factorial_contract_fuel,
+    test_factorial_contract_refuses, test_factorial_rewrite_claims_nothing,
     test_factorial_fixed_refused, test_factorial_shapes, test_factorial_renamed, test_maraca_factorial,
     test_factorial_swi, test_factorial_fixed_swi,
     test_rewrite_check, test_rewrite_theorem_samples, test_rewrite_mutants,
