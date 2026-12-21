@@ -29,8 +29,10 @@
 %     expression; E is a name (not `_`), an integer,
 %     `E + E`, `E - E`, `E * E` or `(E)`. i64 arithmetic that overflows
 %     panics, as Rattle's `+` on i64 does (panics_only_if not Fits 64).
-%     A run that takes more than 1000 loop iterations gives no result
-%     (no_result); the search reports it rather than wait.
+%     A run that takes more than 1000 loop iterations is inconclusive, not
+%     a counter-example: under the requires it stops the search with
+%     not_in_fragment(loop_out_of_fuel), so it can never count as a clean
+%     pass; outside it the input is counted as refused (refused(no_result)).
 %   AnTT terms: names, `p.now` (the value behind parameter p), `specs.Name`
 %     (a definition in the crate's specs/Lib.antt), integer literals,
 %     application, `λ x y. t` (a binder may be `_`), `+ℤ` and `-ℤ` (infixl
@@ -168,8 +170,8 @@ classify(Specs, Fn, Source, Args, Verdict) :-
     (   Req == true
     ->  (   Outcome = panic(Why)
         ->  Verdict = held(cex(panic_under_requires, Why))
-        ;   Outcome = no_result(Steps)
-        ->  Verdict = held(cex(no_result, steps(Steps)))
+        ;   Outcome = no_result(_)
+        ->  fragment_error(loop_out_of_fuel)
         ;   Outcome = returned(Result),
             eval_contract(Specs, Fn, Args, ensures(Result), Ens),
             (   Ens \== true
@@ -574,8 +576,7 @@ specs_defs(Text, Defs) :-
     split_decls(Toks, Decls),
     foldl(read_decl, Decls, [], Eqs0),
     reverse(Eqs0, Eqs),
-    findall(Is, ( member([rw(from)|D], Decls), import_decl(D, Is) ), Iss),
-    append(Iss, Imports),
+    decls_imports(Decls, Imports),
     check_specs_names(Eqs, Imports),
     findall(N, member(N-_, Eqs), Ns0), sort(Ns0, Ns),
     findall(N-Es, ( member(N, Ns), findall(E, member(N-E, Eqs), Es) ), Defs).
@@ -630,6 +631,11 @@ specs_imports(Text, Imports) :-
     ),
     maplist(tok_kind, Toks0, Toks),
     split_decls(Toks, Decls),
+    decls_imports(Decls, Imports).
+
+% The imports of a specs file's declarations; a name imported from two
+% modules is refused. specs_defs/2 resolves constructors through this too.
+decls_imports(Decls, Imports) :-
     findall(Is, ( member([rw(from)|D], Decls), import_decl(D, Is) ), Iss),
     append(Iss, Imports),
     (   member('import'(M1, N), Imports), member('import'(M2, N), Imports), M1 \== M2

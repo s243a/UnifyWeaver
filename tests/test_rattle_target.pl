@@ -1396,15 +1396,14 @@ test_factorial_contract_search :-
 % Pinned acceptance at both ends of the domain, and the refusals just outside
 % it: 21 overflows; a negative n returns 1 where the Prolog fails, so the
 % requires is stronger than the code needs there (a note, not an error).
-fact_pinned([0], held(ok)).
-fact_pinned([20], held(ok)).
+fact_pinned([N], held(ok)) :- between(0, 20, N).
 fact_pinned([21], refused(panics)).
 fact_pinned([-1], refused(stronger)).
 fact_pinned([9223372036854775807], refused(panics)).
 fact_pinned([-9223372036854775808], refused(stronger)).
 
 test_factorial_contract_pinned :-
-    maraca_check('Rattle: factorial requires admits 0 and 20 and refuses 21 and -1',
+    maraca_check('Rattle: factorial requires admits every n in 0..20 and refuses 21 and -1',
         forall(fact_pinned(Args, Want),
             (   fact_classify([], [], Args, V),
                 ( V == Want -> true ; format('  ~q: expected ~q, got ~q~n', [Args, Want, V]), fail )
@@ -1455,12 +1454,16 @@ test_factorial_contract_same_function :-
     maraca_check('Rattle: search passes a loop from 2, which computes the same function (factorial/2)',
         ( fact_search(["1..=n"-"2..=n"], [], [], R), R = report(_, []) )).
 
-% A loop that runs past the fuel gives no result, rather than a hang, and a
-% contract that needs too many definition steps stops the search.
+% A loop that runs past its fuel is inconclusive, not a counter-example (dot's
+% review of 42c13cc): under the requires it stops the search, so it can't
+% count as a pass either; outside it the input is refused. A contract that
+% needs too many definition steps stops the search too.
 test_factorial_contract_fuel :-
-    maraca_check('Rattle: search reports a loop past its fuel as no_result, and stops on a spec past its fuel',
+    maraca_check('Rattle: search stops on a loop or a spec past its fuel, rather than pass or fail it',
         ( fact_classify(["pos 20"-"pos 100000", "acc *= i"-"acc = i"], [], [2000], V1),
-          V1 == held(cex(no_result, steps(1000))),
+          V1 == not_in_fragment(loop_out_of_fuel),
+          fact_search([" × n ≤ℤ pos 20"-"", "acc *= i"-"acc = i"], [], [], R1),
+          R1 == not_in_fragment(loop_out_of_fuel),
           fact_classify(["pos 20"-"pos 100000", "acc *= i"-"acc = i"], [], [2000000], V2),
           V2 == refused(no_result),
           fact_classify(["pos 20"-"pos 100000", "1..=n"-"1..=1"], [], [20000], V3),
@@ -1482,7 +1485,11 @@ test_factorial_contract_refuses :-
           fact_search([], ["use negsuc, pos"-"use pos"], [], R6),
           R6 == not_in_fragment(not_imported(negsuc)),
           fact_search([], ["FactorialNat (suc k)"-"FactorialNat (suc zero)"], [], R7),
-          R7 == not_in_fragment(specs_equation('FactorialNat')) )),
+          R7 == not_in_fragment(specs_equation('FactorialNat')),
+          % dot's review of 42c13cc: a constructor imported from two modules is
+          % ambiguous, so the import that resolves it is checked like any other.
+          fact_search([], ["use negsuc, pos"-"use suc, negsuc, pos"], [], R9),
+          R9 == not_in_fragment(ambiguous_import(suc)) )),
     maraca_check('Rattle: search refuses a slice loop that binds the item without &',
         ( search_mutant("for &item in items {"-"for item in items {", none, R8),
           R8 == not_in_fragment(for_pattern(bind_over_slice(item))) )).

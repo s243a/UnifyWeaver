@@ -331,14 +331,17 @@ E..=E` over an inclusive `i64` range (lazily, empty when the start is past the e
 `(pos k)` and `(negsuc k)` with `zero`, `suc` and `negsuc` in bodies, each refused
 unless the specs file imports it from its module (`Prim.Native.Nat` or
 `RattleIntegers.Integer`); a contract may not name `zero`, `suc` or `negsuc`, which
-the `.rt` prelude doesn't have. A run whose loops take more than 1000 iterations
-gives `no_result` (a counter-example under the `requires`), and a contract that
-applies definitions more than 10000 times stops the search with
-`not_in_fragment(contract_out_of_fuel)`, so a wrong mutant can't hang it. The search
+the `.rt` prelude doesn't have; the imports that resolve them are checked for a
+name imported from two modules, as `specs_imports/2` does. Fuel is inconclusive,
+never a counter-example and never a pass: a run under the `requires` whose loops
+take more than 1000 iterations stops the search with
+`not_in_fragment(loop_out_of_fuel)` (outside the `requires` the input is counted as
+refused), and a contract that applies definitions more than 10000 times stops it
+with `not_in_fragment(contract_out_of_fuel)`, so a wrong mutant can't hang it. The search
 does not check types: an ℕ and an ℤ are both integers to it.
 
-On 2005 inputs it finds no counter-example (the `requires` held on 239), admits 0 and
-20 and refuses 21 (the loop panics) and -1 (the loop returns 1, so the `requires` is
+On 2005 inputs it finds no counter-example (the `requires` held on 239), admits every
+`n` in `0..20` and refuses 21 (the loop panics) and -1 (the loop returns 1, so the `requires` is
 stronger than the code needs there: a note, not an error). It finds each mutant: a
 `requires` that admits 21, one with no lower bound (`n = -1`), a dropped `requires`
 (`n = 31` after shrinking), a spec that multiplies by `k` for `suc k`, a spec with the
