@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions EnableDelayedExpansion
+setlocal EnableExtensions DisableDelayedExpansion
 
 REM SPDX-License-Identifier: MIT OR Apache-2.0
 REM Copyright (c) 2025 John William Creighton (@s243a)
@@ -7,6 +7,7 @@ REM
 REM Optional native-Windows shim for packaged UnifyWeaver.
 REM Untested on native Windows in the PR that introduced it unless noted otherwise.
 REM Does NOT source .unifyweaver.conf. Invalid SWIPL_CMD is an error (no silent fallback).
+REM Delayed expansion is OFF so literal ! in paths/arguments survives.
 
 set "SCRIPT_DIR=%~dp0"
 if "%SCRIPT_DIR:~-1%"=="\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
@@ -71,5 +72,4 @@ set "UW_RESOLVED_SWIPL=%SWIPL%"
 set "UW_SWIPL_SOURCE=%SWIPL_SOURCE%"
 
 "%SWIPL%" -q -s "%ENTRY%" -- %*
-set "EC=!ERRORLEVEL!"
-exit /b !EC!
+exit /b %ERRORLEVEL%

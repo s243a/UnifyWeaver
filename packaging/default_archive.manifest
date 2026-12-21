@@ -8,7 +8,7 @@
 #   - init.pl          interactive / absolute -f root anchor (banner preserved)
 #   - src/             Prolog modules (includes src/unifyweaver/cli/ for uw)
 #   - templates/       packaged emitter templates
-#   - bin/             thin uw / uw.cmd wrappers
+#   - bin/             thin uw / uw.cmd / uw.ps1 wrappers
 #   - LICENSE-MIT
 #   - LICENSE-APACHE
 #   - packaging/default_archive.manifest  (this file, for provenance)

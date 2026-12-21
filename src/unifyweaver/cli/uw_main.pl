@@ -204,8 +204,11 @@ uw_parse_path_order(Spec, Order) :-
     atomic_list_concat(Parts0, ',', Spec),
     maplist(uw_normalize_order_token, Parts0, Parts1),
     exclude(=( ''), Parts1, Parts2),
-    (   Parts2 = [],
-        !
+    (   Parts2 == []
+    ->  format(user_error,
+               'error: --template-path-order / UW_TEMPLATE_PATH_ORDER is empty or comma-only (got: ~w); expected project and/or package~n',
+               [Spec]),
+        halt(1)
     ;   forall(member(P, Parts2), memberchk(P, [project, package]))
     ->  Order = Parts2
     ;   format(user_error,
@@ -245,7 +248,10 @@ uw_build_template_dirs(Root, ProjectDir, Rel, Order, Dirs) :-
     uw_unique_preserve(Dirs0, Dirs).
 
 uw_join_project_templates(ProjectDir, Rel, Joined) :-
-    (   Rel == '.' ; Rel == ''
+    % Parenthesize the disjunction: (;)/2 binds looser than (->)/2, so
+    %   ( Rel == '.' ; Rel == '' -> Joined = ProjectDir ; ... )
+    % would succeed for Rel == '.' without binding Joined.
+    (   ( Rel == '.' ; Rel == '' )
     ->  Joined = ProjectDir
     ;   atomic_list_concat([ProjectDir, '/', Rel], Joined)
     ).

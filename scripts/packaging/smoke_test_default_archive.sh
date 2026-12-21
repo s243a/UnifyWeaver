@@ -4,6 +4,9 @@
 #
 # Linux smoke tests against an ACTUAL built default archive, unpacked outside
 # the checkout. Not part of the default archive (test script).
+#
+# Note: bash ignores set -e inside `if ( ... ); then` conditions, so every
+# required assertion below uses `|| exit 1` (or a helper that exits).
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,32 +26,97 @@ report() {
   fi
 }
 
-expect_exit() {
-  local expected="$1"; shift
-  local ec=0
-  "$@" >/tmp/uw-smoke-stdout.txt 2>/tmp/uw-smoke-stderr.txt || ec=$?
-  if [[ "$ec" -eq "$expected" ]]; then
-    return 0
-  fi
-  echo "expected exit $expected, got $ec" >&2
-  echo "--- stdout ---" >&2
-  cat /tmp/uw-smoke-stdout.txt >&2 || true
-  echo "--- stderr ---" >&2
-  cat /tmp/uw-smoke-stderr.txt >&2 || true
-  return 1
-}
-
 WORKDIR="$(mktemp -d /tmp/uw-archive-smoke.XXXXXX)"
 ARCHIVE="$WORKDIR/unifyweaver-default.tar.gz"
 DIST_PARENT="$WORKDIR/dist with spaces"
 PROJ="$WORKDIR/project with spaces"
 CACHE="$WORKDIR/cache with spaces"
+SMOKE_OUT="$WORKDIR/stdout.txt"
+SMOKE_ERR="$WORKDIR/stderr.txt"
+FIND_INSTALL_BEFORE="$WORKDIR/install_before.txt"
+FIND_INSTALL_AFTER="$WORKDIR/install_after.txt"
+INSTALL_DIFF="$WORKDIR/install_diff.txt"
 
 cleanup() { rm -rf "$WORKDIR"; }
 trap cleanup EXIT
 
 mkdir -p "$DIST_PARENT" "$PROJ/output" "$CACHE"
 export UNIFYWEAVER_CACHE_DIR="$CACHE"
+
+expect_exit() {
+  local expected="$1"; shift
+  local ec=0
+  "$@" >"$SMOKE_OUT" 2>"$SMOKE_ERR" || ec=$?
+  if [[ "$ec" -eq "$expected" ]]; then
+    return 0
+  fi
+  echo "expected exit $expected, got $ec" >&2
+  echo "--- stdout ---" >&2
+  cat "$SMOKE_OUT" >&2 || true
+  echo "--- stderr ---" >&2
+  cat "$SMOKE_ERR" >&2 || true
+  return 1
+}
+
+# Fail the surrounding `( ... )` group when a required grep misses.
+must_grep() {
+  local file="$1"; shift
+  if ! grep "$@" "$file"; then
+    echo "assertion failed: grep $* -- $file" >&2
+    echo "--- file begin ---" >&2
+    cat "$file" >&2 || true
+    echo "--- file end ---" >&2
+    exit 1
+  fi
+}
+
+must_not_grep() {
+  local file="$1"; shift
+  if grep "$@" "$file"; then
+    echo "assertion failed: must NOT match grep $* -- $file" >&2
+    echo "--- file begin ---" >&2
+    cat "$file" >&2 || true
+    echo "--- file end ---" >&2
+    exit 1
+  fi
+}
+
+# Make a path unreadable even when the suite runs as root (root can read mode 000).
+# Non-root: chmod a-r. Root: chown to nobody and run the compile as nobody.
+UNREADABLE_RUN_AS=""
+make_unreadable() {
+  local path="$1"
+  UNREADABLE_RUN_AS=""
+  if [[ "$(id -u)" -eq 0 ]]; then
+    if id -u nobody >/dev/null 2>&1; then
+      chown nobody "$path" 2>/dev/null || chown nobody:nogroup "$path"
+      chmod 000 "$path"
+      UNREADABLE_RUN_AS=nobody
+    else
+      echo "error: running as root but no 'nobody' user to make files unreadable" >&2
+      exit 1
+    fi
+  else
+    chmod a-r "$path"
+  fi
+}
+
+run_as_unreadable_user() {
+  if [[ -n "$UNREADABLE_RUN_AS" ]]; then
+    if command -v runuser >/dev/null 2>&1; then
+      runuser -u "$UNREADABLE_RUN_AS" -- env \
+        HOME="${HOME:-/tmp}" \
+        UNIFYWEAVER_ROOT="$DIST" \
+        UNIFYWEAVER_CACHE_DIR="$CACHE" \
+        "$@"
+    else
+      su -s /bin/bash "$UNREADABLE_RUN_AS" -c \
+        "env HOME='${HOME:-/tmp}' UNIFYWEAVER_ROOT='$DIST' UNIFYWEAVER_CACHE_DIR='$CACHE' $(printf '%q ' "$@")"
+    fi
+  else
+    "$@"
+  fi
+}
 
 echo "== Building archive =="
 "$BUILD" "$ARCHIVE"
@@ -59,9 +127,6 @@ DIST="$DIST_PARENT/unifyweaver"
 UW="$DIST/bin/uw"
 chmod +x "$UW"
 
-# Snapshot install tree mtimes/contents for cache-write detection.
-FIND_INSTALL_BEFORE="$(mktemp)"
-FIND_INSTALL_AFTER="$(mktemp)"
 ( cd "$DIST" && find . -type f | sort > "$FIND_INSTALL_BEFORE" )
 
 echo "== S1/S2: bash generate from unrelated project dir (paths with spaces) =="
@@ -73,9 +138,9 @@ EOF
 
 if (
   cd "$PROJ"
-  expect_exit 0 "$UW" compile --target bash --output output family.pl grandparent/2
-  test -f output/grandparent.sh
-  test -f output/parent.sh
+  expect_exit 0 "$UW" compile --target bash --output output family.pl grandparent/2 || exit 1
+  test -f output/grandparent.sh || exit 1
+  test -f output/parent.sh || exit 1
 ); then
   report PASS "out-of-tree bash compile with spaces in package and project paths"
 else
@@ -85,19 +150,10 @@ fi
 echo "== Banner must not appear on CLI stdout =="
 if (
   cd "$PROJ"
-  "$UW" doctor > /tmp/uw-smoke-doctor-out.txt
-  if grep -q 'Environment initialized' /tmp/uw-smoke-doctor-out.txt; then
-    exit 1
-  fi
-  if grep -q '\[UnifyWeaver\]' /tmp/uw-smoke-doctor-out.txt; then
-    # doctor output should not reuse the interactive init banner phrasing
-    grep -q 'Environment initialized' /tmp/uw-smoke-doctor-out.txt && exit 1
-  fi
-  # Also check compile stdout
-  "$UW" compile --target bash --output output2 family.pl grandparent/2 > /tmp/uw-smoke-compile-out.txt
-  if grep -q 'Environment initialized' /tmp/uw-smoke-compile-out.txt; then
-    exit 1
-  fi
+  "$UW" doctor >"$WORKDIR/doctor-out.txt" || exit 1
+  must_not_grep "$WORKDIR/doctor-out.txt" -q 'Environment initialized'
+  "$UW" compile --target bash --output output2 family.pl grandparent/2 >"$WORKDIR/compile-out.txt" || exit 1
+  must_not_grep "$WORKDIR/compile-out.txt" -q 'Environment initialized'
 ); then
   report PASS "CLI stdout has no init.pl startup banner"
 else
@@ -107,8 +163,8 @@ fi
 echo "== Packaged template fixture =="
 if (
   cd "$PROJ"
-  expect_exit 0 "$UW" smoke-check-template simple_function
-  grep -q 'ok: loaded template simple_function from' /tmp/uw-smoke-stdout.txt
+  expect_exit 0 "$UW" smoke-check-template simple_function || exit 1
+  must_grep "$SMOKE_OUT" -q 'ok: loaded template simple_function from'
 ); then
   report PASS "fixture reads packaged template from install root"
 else
@@ -127,15 +183,11 @@ EOF
 # FROM_CWD
 # Template: cwd_only
 EOF
-  # Without --project-dir / UW_PROJECT_DIR, CWD/templates must not win.
-  expect_exit 0 "$UW" smoke-check-template simple_function
-  grep -q 'ok: content=OTHER' /tmp/uw-smoke-stdout.txt
-  grep -q "$DIST/templates" /tmp/uw-smoke-stdout.txt
-  if grep -q 'FROM_CWD\|content=FROM_CWD' /tmp/uw-smoke-stdout.txt; then
-    exit 1
-  fi
-  # A template that exists only under CWD must not resolve.
-  expect_exit 1 "$UW" smoke-check-template cwd_only
+  expect_exit 0 "$UW" smoke-check-template simple_function || exit 1
+  must_grep "$SMOKE_OUT" -q 'ok: content=OTHER'
+  must_grep "$SMOKE_OUT" -q "$DIST/templates"
+  must_not_grep "$SMOKE_OUT" -Eq 'FROM_CWD|content=FROM_CWD'
+  expect_exit 1 "$UW" smoke-check-template cwd_only || exit 1
 ); then
   report PASS "no project dir searches package only (CWD templates ignored)"
 else
@@ -156,9 +208,9 @@ cat > "$PROJECT_B/templates/simple_function.tmpl.sh" <<'EOF'
 EOF
 if (
   cd "$PROJ"
-  expect_exit 0 env UW_PROJECT_DIR="$PROJECT_A" "$UW" smoke-check-template simple_function
-  grep -q 'ok: content=FROM_PROJECT' /tmp/uw-smoke-stdout.txt
-  grep -q "$PROJECT_A/templates" /tmp/uw-smoke-stdout.txt
+  expect_exit 0 env UW_PROJECT_DIR="$PROJECT_A" "$UW" smoke-check-template simple_function || exit 1
+  must_grep "$SMOKE_OUT" -q 'ok: content=FROM_PROJECT'
+  must_grep "$SMOKE_OUT" -q "$PROJECT_A/templates"
 ); then
   report PASS "UW_PROJECT_DIR searches project templates first"
 else
@@ -169,12 +221,10 @@ echo "== Template search: --project-dir overrides UW_PROJECT_DIR =="
 if (
   cd "$PROJ"
   expect_exit 0 env UW_PROJECT_DIR="$PROJECT_B" \
-    "$UW" smoke-check-template --project-dir "$PROJECT_A" simple_function
-  grep -q 'ok: content=FROM_PROJECT' /tmp/uw-smoke-stdout.txt
-  grep -q "$PROJECT_A/templates" /tmp/uw-smoke-stdout.txt
-  if grep -q 'FROM_WRONG_ENV_PROJECT\|content=FROM_WRONG' /tmp/uw-smoke-stdout.txt; then
-    exit 1
-  fi
+    "$UW" smoke-check-template --project-dir "$PROJECT_A" simple_function || exit 1
+  must_grep "$SMOKE_OUT" -q 'ok: content=FROM_PROJECT'
+  must_grep "$SMOKE_OUT" -q "$PROJECT_A/templates"
+  must_not_grep "$SMOKE_OUT" -Eq 'FROM_WRONG_ENV_PROJECT|content=FROM_WRONG'
 ); then
   report PASS "--project-dir overrides UW_PROJECT_DIR"
 else
@@ -192,13 +242,34 @@ if (
   expect_exit 0 "$UW" smoke-check-template \
     --project-dir "$PROJECT_A" \
     --project-templates "custom tmpl" \
-    rel_probe
-  grep -q 'ok: content=FROM_RELATIVE' /tmp/uw-smoke-stdout.txt
-  grep -q "$PROJECT_A/custom tmpl" /tmp/uw-smoke-stdout.txt
+    rel_probe || exit 1
+  must_grep "$SMOKE_OUT" -q 'ok: content=FROM_RELATIVE'
+  must_grep "$SMOKE_OUT" -q "$PROJECT_A/custom tmpl"
 ); then
   report PASS "relative project template location (path with spaces)"
 else
   report FAIL "relative --project-templates lookup"
+fi
+
+echo "== Template search: --project-templates . uses project root =="
+# Header lives directly under the project root (not under templates/).
+mkdir -p "$PROJECT_A/bash"
+cat > "$PROJECT_A/bash/header.tmpl.sh" <<'EOF'
+#!/bin/bash
+# FROM_DOT_ROOT
+# {{pred}} - fact lookup
+
+EOF
+if (
+  cd "$PROJ"
+  expect_exit 0 "$UW" compile --target bash --output out_dot_root \
+    --project-dir "$PROJECT_A" --project-templates . family.pl parent/2 || exit 1
+  must_grep out_dot_root/parent.sh -q 'FROM_DOT_ROOT'
+  must_not_grep out_dot_root/parent.sh -Eq 'FROM_CWD|FROM_PACKAGE|FROM_PROJECT'
+); then
+  report PASS "--project-templates . uses project root via uw compile"
+else
+  report FAIL "--project-templates . project-root template"
 fi
 
 echo "== Template search: custom --template-path-order package,project =="
@@ -207,26 +278,38 @@ if (
   expect_exit 0 "$UW" smoke-check-template \
     --project-dir "$PROJECT_A" \
     --template-path-order 'package,project' \
-    simple_function
-  # Package copy has no FROM_PROJECT marker.
-  grep -q 'ok: content=OTHER' /tmp/uw-smoke-stdout.txt
-  grep -q "$DIST/templates" /tmp/uw-smoke-stdout.txt
-  if grep -q 'content=FROM_PROJECT' /tmp/uw-smoke-stdout.txt; then
-    exit 1
-  fi
+    simple_function || exit 1
+  must_grep "$SMOKE_OUT" -q 'ok: content=OTHER'
+  must_grep "$SMOKE_OUT" -q "$DIST/templates"
+  must_not_grep "$SMOKE_OUT" -q 'content=FROM_PROJECT'
 ); then
   report PASS "custom template-path-order package,project"
 else
   report FAIL "custom template-path-order"
 fi
 
+echo "== Empty / comma-only --template-path-order is an error =="
+if (
+  cd "$PROJ"
+  expect_exit 1 "$UW" doctor --project-dir "$PROJECT_A" --template-path-order '' || exit 1
+  must_grep "$SMOKE_ERR" -qi 'empty or comma-only\|template-path-order'
+  expect_exit 1 "$UW" doctor --project-dir "$PROJECT_A" --template-path-order ',' || exit 1
+  must_grep "$SMOKE_ERR" -qi 'empty or comma-only\|template-path-order'
+  expect_exit 1 env UW_TEMPLATE_PATH_ORDER=',' "$UW" doctor --project-dir "$PROJECT_A" || exit 1
+  must_grep "$SMOKE_ERR" -qi 'empty or comma-only\|template-path-order'
+); then
+  report PASS "empty/comma-only template-path-order rejected"
+else
+  report FAIL "empty template-path-order rejection"
+fi
+
 echo "== Relative --project-templates without project dir is an error =="
 if (
   cd "$PROJ"
-  expect_exit 1 "$UW" smoke-check-template --project-templates templates simple_function
-  grep -qi 'requires.*project-dir\|UW_PROJECT_DIR' /tmp/uw-smoke-stderr.txt
-  expect_exit 1 env UW_PROJECT_TEMPLATES=templates "$UW" smoke-check-template simple_function
-  grep -qi 'requires.*project-dir\|UW_PROJECT_DIR' /tmp/uw-smoke-stderr.txt
+  expect_exit 1 "$UW" smoke-check-template --project-templates templates simple_function || exit 1
+  must_grep "$SMOKE_ERR" -Eqi 'requires.*project-dir|UW_PROJECT_DIR'
+  expect_exit 1 env UW_PROJECT_TEMPLATES=templates "$UW" smoke-check-template simple_function || exit 1
+  must_grep "$SMOKE_ERR" -Eqi 'requires.*project-dir|UW_PROJECT_DIR'
 ); then
   report PASS "relative project-templates without project root errors"
 else
@@ -234,8 +317,6 @@ else
 fi
 
 echo "== Three-way via uw compile: CWD vs project vs package (bash/header) =="
-# Distinctive file templates for the bash compose name 'bash/header'.
-# CLI uses source_order([file, generated]) so file wins when present.
 HEADER_CWD="$PROJ/templates/bash/header.tmpl.sh"
 HEADER_PROJ="$PROJECT_A/templates/bash/header.tmpl.sh"
 HEADER_PKG="$DIST/templates/bash/header.tmpl.sh"
@@ -260,32 +341,24 @@ cat > "$HEADER_PKG" <<'EOF'
 EOF
 if (
   cd "$PROJ"
-  # No project dir: package wins (CWD templates ignored even though present).
-  expect_exit 0 "$UW" compile --target bash --output out_pkg_hdr family.pl parent/2
-  grep -q 'FROM_PACKAGE' out_pkg_hdr/parent.sh
-  if grep -q 'FROM_CWD\|FROM_PROJECT' out_pkg_hdr/parent.sh; then
-    exit 1
-  fi
-  # With project dir: project wins over package and CWD.
+  expect_exit 0 "$UW" compile --target bash --output out_pkg_hdr family.pl parent/2 || exit 1
+  must_grep out_pkg_hdr/parent.sh -q 'FROM_PACKAGE'
+  must_not_grep out_pkg_hdr/parent.sh -Eq 'FROM_CWD|FROM_PROJECT'
   expect_exit 0 "$UW" compile --target bash --output out_proj_hdr \
-    --project-dir "$PROJECT_A" family.pl parent/2
-  grep -q 'FROM_PROJECT' out_proj_hdr/parent.sh
-  if grep -q 'FROM_CWD\|FROM_PACKAGE' out_proj_hdr/parent.sh; then
-    exit 1
-  fi
+    --project-dir "$PROJECT_A" family.pl parent/2 || exit 1
+  must_grep out_proj_hdr/parent.sh -q 'FROM_PROJECT'
+  must_not_grep out_proj_hdr/parent.sh -Eq 'FROM_CWD|FROM_PACKAGE'
 ); then
   report PASS "three-way uw compile: package without --project-dir, project with it"
 else
   report FAIL "three-way uw compile template search"
 fi
-# Remove the package-side override so later install-tree check stays clean.
 rm -f "$HEADER_PKG"
 rmdir "$DIST/templates/bash" 2>/dev/null || true
 
 echo "== Missing project templates dir falls back to package =="
 PROJECT_NO_TMPL="$WORKDIR/project no templates dir"
 mkdir -p "$PROJECT_NO_TMPL"
-# Recreate package header so fallback is observable through compile.
 mkdir -p "$(dirname "$HEADER_PKG")"
 cat > "$HEADER_PKG" <<'EOF'
 #!/bin/bash
@@ -296,8 +369,8 @@ EOF
 if (
   cd "$PROJ"
   expect_exit 0 "$UW" compile --target bash --output out_missing_tmpl \
-    --project-dir "$PROJECT_NO_TMPL" family.pl parent/2
-  grep -q 'FROM_PACKAGE' out_missing_tmpl/parent.sh
+    --project-dir "$PROJECT_NO_TMPL" family.pl parent/2 || exit 1
+  must_grep out_missing_tmpl/parent.sh -q 'FROM_PACKAGE'
 ); then
   report PASS "missing <project>/templates falls back to package"
 else
@@ -320,26 +393,33 @@ cat > "$HEADER_PKG" <<'EOF'
 # {{pred}} - fact lookup
 
 EOF
-chmod a-r "$HEADER_PROJ"
+make_unreadable "$HEADER_PROJ"
 if (
   cd "$PROJ"
   # Must fail: existing project template is unreadable — do not silently use package.
-  expect_exit 1 "$UW" compile --target bash --output out_broken_tmpl \
-    --project-dir "$PROJECT_A" family.pl parent/2
-  # Ensure we did not produce package-marked output either.
-  if [[ -f out_broken_tmpl/parent.sh ]] && grep -q 'FROM_PACKAGE' out_broken_tmpl/parent.sh; then
+  expect_exit 1 run_as_unreadable_user "$UW" compile --target bash --output out_broken_tmpl \
+    --project-dir "$PROJECT_A" family.pl parent/2 || exit 1
+  if [[ -f out_broken_tmpl/parent.sh ]]; then
+    must_not_grep out_broken_tmpl/parent.sh -q 'FROM_PACKAGE'
+  fi
+  # Require the dedicated error term, not just any error text.
+  if ! grep -q 'template_unreadable' "$SMOKE_ERR" && ! grep -q 'template_unreadable' "$SMOKE_OUT"; then
+    echo "assertion failed: expected template_unreadable in output" >&2
+    cat "$SMOKE_ERR" >&2 || true
+    cat "$SMOKE_OUT" >&2 || true
     exit 1
   fi
-  grep -Eqi 'template_unreadable|Error|error|Permission|cannot' /tmp/uw-smoke-stderr.txt \
-    || grep -Eqi 'template_unreadable|Error|error|Permission|cannot' /tmp/uw-smoke-stdout.txt
 ); then
   report PASS "unreadable project template errors without package fallback"
 else
   echo "--- broken template stderr ---" >&2
-  cat /tmp/uw-smoke-stderr.txt >&2 || true
+  cat "$SMOKE_ERR" >&2 || true
   echo "--- broken template stdout ---" >&2
-  cat /tmp/uw-smoke-stdout.txt >&2 || true
+  cat "$SMOKE_OUT" >&2 || true
   report FAIL "broken project template should error"
+fi
+if [[ -n "$UNREADABLE_RUN_AS" ]]; then
+  chown "$(id -u):$(id -g)" "$HEADER_PROJ" 2>/dev/null || true
 fi
 chmod u+r "$HEADER_PROJ" 2>/dev/null || true
 rm -f "$HEADER_PKG"
@@ -348,12 +428,10 @@ rmdir "$DIST/templates/bash" 2>/dev/null || true
 echo "== Bash generate with unrelated compilers removed from PATH =="
 if (
   cd "$PROJ"
-  # Keep only essential dirs; drop cargo/rustc/dotnet locations.
   STRIPPED_PATH="/usr/bin:/bin"
   if [[ -x /usr/local/bin/swipl ]]; then
     STRIPPED_PATH="/usr/local/bin:$STRIPPED_PATH"
   fi
-  # Ensure system swipl still visible if it lives under /usr/bin
   env -i \
     PATH="$STRIPPED_PATH" \
     HOME="${HOME:-/tmp}" \
@@ -362,9 +440,8 @@ if (
     UNIFYWEAVER_ROOT="$DIST" \
     UNIFYWEAVER_CACHE_DIR="$CACHE" \
     /bin/bash "$UW" compile --target bash --output output_stripped family.pl grandparent/2 \
-      >/tmp/uw-smoke-stripped-out.txt 2>/tmp/uw-smoke-stripped-err.txt
-  test -f "$PROJ/output_stripped/grandparent.sh"
-  # cargo/rustc/dotnet must not be required for bash generate
+      >"$WORKDIR/stripped-out.txt" 2>"$WORKDIR/stripped-err.txt" || exit 1
+  test -f "$PROJ/output_stripped/grandparent.sh" || exit 1
   if command -v cargo >/dev/null 2>&1; then
     case ":$STRIPPED_PATH:" in
       *":$(dirname "$(command -v cargo)")":*) exit 1 ;;
@@ -379,12 +456,12 @@ fi
 echo "== Non-zero exits: invalid input =="
 if (
   cd "$PROJ"
-  expect_exit 1 "$UW" compile --target bash --output output missing.pl grandparent/2
-  grep -qi 'not found\|error:' /tmp/uw-smoke-stderr.txt
-  expect_exit 1 "$UW" compile --target bash --output output family.pl not_a_pred
-  grep -qi 'invalid predicate\|error:' /tmp/uw-smoke-stderr.txt
-  expect_exit 1 "$UW" compile --target rust --output output family.pl grandparent/2
-  grep -qi 'unsupported target\|error:' /tmp/uw-smoke-stderr.txt
+  expect_exit 1 "$UW" compile --target bash --output output missing.pl grandparent/2 || exit 1
+  must_grep "$SMOKE_ERR" -Eqi 'not found|error:'
+  expect_exit 1 "$UW" compile --target bash --output output family.pl not_a_pred || exit 1
+  must_grep "$SMOKE_ERR" -Eqi 'invalid predicate|error:'
+  expect_exit 1 "$UW" compile --target rust --output output family.pl grandparent/2 || exit 1
+  must_grep "$SMOKE_ERR" -Eqi 'unsupported target|error:'
 ); then
   report PASS "invalid input returns non-zero with clear messages"
 else
@@ -394,30 +471,26 @@ fi
 echo "== Non-zero exits: missing SWI =="
 if (
   cd "$PROJ"
-  # This environment may ship swipl under /bin as well as /usr/bin, so use an
-  # empty PATH directory that cannot resolve swipl.
   EMPTY_BIN="$WORKDIR/empty_bin"
   mkdir -p "$EMPTY_BIN"
-  # Invoke via absolute bash so the empty PATH cannot break the uw shebang
-  # (/usr/bin/env bash), while still hiding swipl from command discovery.
   env -i PATH="$EMPTY_BIN" HOME="${HOME:-/tmp}" UNIFYWEAVER_ROOT="$DIST" \
-    /bin/bash "$UW" doctor >/tmp/uw-smoke-stdout.txt 2>/tmp/uw-smoke-stderr.txt
+    /bin/bash "$UW" doctor >"$SMOKE_OUT" 2>"$SMOKE_ERR"
   ec=$?
-  [[ "$ec" -eq 2 ]]
-  grep -qi 'swipl\|SWI-Prolog' /tmp/uw-smoke-stderr.txt
+  [[ "$ec" -eq 2 ]] || exit 1
+  must_grep "$SMOKE_ERR" -Eqi 'swipl|SWI-Prolog'
 ); then
   report PASS "missing SWI returns exit 2 with clear message"
 else
   echo "--- missing SWI stderr ---" >&2
-  cat /tmp/uw-smoke-stderr.txt >&2 || true
+  cat "$SMOKE_ERR" >&2 || true
   report FAIL "missing SWI handling"
 fi
 
 echo "== Non-zero exits: invalid explicit SWI override =="
 if (
   cd "$PROJ"
-  expect_exit 2 env SWIPL_CMD="/no/such/swipl-binary" "$UW" doctor
-  grep -qi 'SWIPL_CMD' /tmp/uw-smoke-stderr.txt
+  expect_exit 2 env SWIPL_CMD="/no/such/swipl-binary" "$UW" doctor || exit 1
+  must_grep "$SMOKE_ERR" -qi 'SWIPL_CMD'
 ); then
   report PASS "invalid SWIPL_CMD returns exit 2 (no silent fallback)"
 else
@@ -427,12 +500,10 @@ fi
 echo "== doctor reports SWI + package root only =="
 if (
   cd "$PROJ"
-  "$UW" doctor > /tmp/uw-smoke-doctor.txt
-  grep -q "package root" /tmp/uw-smoke-doctor.txt
-  grep -q "swipl" /tmp/uw-smoke-doctor.txt
-  if grep -Eqi 'cargo|rustc|Cargo.toml|UW_TOOL_CARGO' /tmp/uw-smoke-doctor.txt; then
-    exit 1
-  fi
+  "$UW" doctor >"$WORKDIR/doctor.txt" || exit 1
+  must_grep "$WORKDIR/doctor.txt" -q "package root"
+  must_grep "$WORKDIR/doctor.txt" -q "swipl"
+  must_not_grep "$WORKDIR/doctor.txt" -Eqi 'cargo|rustc|Cargo.toml|UW_TOOL_CARGO'
 ); then
   report PASS "doctor reports only SWI discovery and package root"
 else
@@ -441,18 +512,17 @@ fi
 
 echo "== No cache files written into unpacked install tree =="
 ( cd "$DIST" && find . -type f | sort > "$FIND_INSTALL_AFTER" )
-if diff -u "$FIND_INSTALL_BEFORE" "$FIND_INSTALL_AFTER" >/tmp/uw-smoke-install-diff.txt; then
+if diff -u "$FIND_INSTALL_BEFORE" "$FIND_INSTALL_AFTER" >"$INSTALL_DIFF"; then
   if [[ -d "$DIST/templates/cache" ]]; then
     report FAIL "templates/cache appeared under install tree"
   else
     report PASS "install tree unchanged (no cache writes into package)"
   fi
 else
-  cat /tmp/uw-smoke-install-diff.txt || true
+  cat "$INSTALL_DIFF" || true
   report FAIL "install tree gained/lost files during smoke"
 fi
 
-# Run generated bash quickly
 echo "== Generated bash executes =="
 if (
   cd "$PROJ/output"
@@ -461,7 +531,7 @@ if (
   # shellcheck disable=SC1091
   source ./grandparent.sh
   out="$(grandparent)"
-  echo "$out" | grep -q 'alice:carol'
+  echo "$out" | grep -q 'alice:carol' || exit 1
 ); then
   report PASS "generated bash runs and prints alice:carol"
 else

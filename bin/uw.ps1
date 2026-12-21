@@ -1,0 +1,104 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2025 John William Creighton (@s243a)
+#
+# Optional PowerShell shim for packaged UnifyWeaver.
+# Untested on native Windows in the PR that introduced it unless noted otherwise.
+# Intended for Windows PowerShell 5.1 and PowerShell 7+ without extra modules.
+# Does NOT source .unifyweaver.conf. Does NOT load init.pl.
+# Invalid SWIPL_CMD is an error (exit 2) with no silent fallback.
+#
+# Usage:
+#   pwsh ./bin/uw.ps1 doctor
+#   powershell -File .\bin\uw.ps1 compile --target bash ...
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+function Write-UwError {
+    param([Parameter(Mandatory = $true)][string]$Message)
+    [Console]::Error.WriteLine("error: $Message")
+}
+
+# Resolve package root from this script location, unless UNIFYWEAVER_ROOT is set.
+if (-not [string]::IsNullOrEmpty($env:UNIFYWEAVER_ROOT)) {
+    $Root = $env:UNIFYWEAVER_ROOT
+} else {
+    $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
+    $Root = (Resolve-Path (Join-Path $ScriptDir '..')).Path
+}
+
+$env:UNIFYWEAVER_ROOT = $Root
+$Entry = Join-Path $Root 'src\unifyweaver\cli\uw_main.pl'
+$InitPl = Join-Path $Root 'init.pl'
+
+if (-not (Test-Path -LiteralPath $Entry)) {
+    Write-UwError "CLI entry not found at $Entry"
+    exit 1
+}
+if (-not (Test-Path -LiteralPath $InitPl)) {
+    Write-UwError "init.pl missing under package root: $Root"
+    exit 1
+}
+
+# SWI discovery: SWIPL_CMD first (invalid = error), then PATH, then common installs.
+$Swipl = $null
+$SwiplSource = $null
+
+if (-not [string]::IsNullOrEmpty($env:SWIPL_CMD)) {
+    if (-not (Test-Path -LiteralPath $env:SWIPL_CMD)) {
+        Write-UwError "SWIPL_CMD is set but not found: $($env:SWIPL_CMD)"
+        exit 2
+    }
+    $Swipl = $env:SWIPL_CMD
+    $SwiplSource = 'SWIPL_CMD'
+} else {
+    $cmd = Get-Command swipl -ErrorAction SilentlyContinue
+    if ($null -ne $cmd) {
+        $Swipl = $cmd.Source
+        $SwiplSource = 'PATH'
+    }
+}
+
+if ([string]::IsNullOrEmpty($Swipl)) {
+    $candidates = New-Object System.Collections.Generic.List[object]
+    if (-not [string]::IsNullOrEmpty($env:ProgramFiles)) {
+        [void]$candidates.Add(@{
+            Path = (Join-Path $env:ProgramFiles 'swipl\bin\swipl.exe')
+            Source = 'ProgramFiles'
+        })
+    }
+    $programFilesX86 = [Environment]::GetEnvironmentVariable('ProgramFiles(x86)')
+    if (-not [string]::IsNullOrEmpty($programFilesX86)) {
+        [void]$candidates.Add(@{
+            Path = (Join-Path $programFilesX86 'swipl\bin\swipl.exe')
+            Source = 'ProgramFiles(x86)'
+        })
+    }
+    if (-not [string]::IsNullOrEmpty($env:LOCALAPPDATA)) {
+        [void]$candidates.Add(@{
+            Path = (Join-Path $env:LOCALAPPDATA 'Programs\swipl\bin\swipl.exe')
+            Source = 'LocalAppData'
+        })
+    }
+    foreach ($c in $candidates) {
+        if (Test-Path -LiteralPath $c.Path) {
+            $Swipl = $c.Path
+            $SwiplSource = $c.Source
+            break
+        }
+    }
+}
+
+if ([string]::IsNullOrEmpty($Swipl)) {
+    Write-UwError 'SWI-Prolog (swipl) not found. Install SWI-Prolog 9.x, or set SWIPL_CMD to an absolute swipl path.'
+    exit 2
+}
+
+$env:UW_RESOLVED_SWIPL = $Swipl
+$env:UW_SWIPL_SOURCE = $SwiplSource
+
+# Pass caller args through unchanged (spaces and literal ! preserved).
+# Fixed quiet entry; never loads init.pl.
+$swiplArgs = @('-q', '-s', $Entry, '--') + $args
+& $Swipl @swiplArgs
+exit $LASTEXITCODE
