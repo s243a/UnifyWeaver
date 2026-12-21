@@ -63,11 +63,13 @@ test_allowlist :-
     ->  pass(T) ;   fail_test(T, 'allowlist mismatch') ).
 
 test_allowlist_trait_methods :-
-    T = 'Rattle: allowlist accepts trait methods, flags fold',
+    T = 'Rattle: allowlist accepts trait methods, flags par_iter',
     (   allowlist_problems("a.clone(); b.unwrap(); c.collect(); d.into_iter(); e.fmt(f);", [])
     ->  true ;   fail_test(T, 'trait method flagged'), fail ),
-    (   allowlist_problems("v.fold(0, f);", U), U == ["fold"]
-    ->  pass(T) ;   fail_test(T, 'fold not flagged') ).
+    % fold was the unknown name here until S2.3 regenerated the allowlist
+    % following the third_party links: Rattle's core defines Iterator::fold.
+    (   allowlist_problems("v.par_iter();", U), U == ["par_iter"]
+    ->  pass(T) ;   fail_test(T, 'par_iter not flagged') ).
 
 test_macro_allowlist_pass :-
     T = 'Rattle: println! and vec! pass the macro allowlist',
