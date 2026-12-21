@@ -25,6 +25,10 @@ of passes, and weighs a loop inside the kernel **[John]**. The limit
 pass on the GTX 1660 SUPER (86a6b10). The in-kernel loop is
 **proposed**.
 
+**In-kernel loop (Dec 21):** §10 proposes its shape for dot's review: the
+pass kernel looped inside one launch, with the state in registers and the
+Circuit IR unchanged. Docs only.
+
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
 other predicate bodies can lower, to what, and what must fall back.
@@ -889,6 +893,8 @@ batch, and a rotated timing order.
 
 ### 9.4 Looping inside the kernel
 
+§10 picks a shape for this; what follows is the first weighing.
+
 **[John]**: an option to loop within the GPU. Today every kernel is
 straight-line: `ptx_codegen` emits one exit branch and no back branch,
 and the Circuit IR has no loop. An in-kernel loop would add one.
@@ -1021,3 +1027,175 @@ that stay fixed or change between iterations, and for terminal rows
   in `TorchLoopTest`, and six plunit tests in
   `tests/test_ptx_row_lower.pl`.
 - GPU checks 15 and 16 in `examples/ptx_rows/gpu_check.py`.
+
+## 10. An in-kernel loop
+
+**Proposed** (Dec 20), for dot's review before any code. **[John]** asked
+for a loop inside the GPU kernel (§9.4); dot agreed it comes after the
+size limit (§9, #4541) as its own slice with its own review. §9.4 weighed
+the idea and §8.9 has the costs of looping; this section picks a shape.
+The threaded `op.step` of §9.5 stays out of scope **[dot]**.
+
+### 10.1 Where the loop goes
+
+Loop the **whole pass kernel** of §8.4 inside one launch, with the §8.3
+state kept in registers instead of written out and read back. One trip
+of the loop is one pass. Nothing about recursion is new: §8 already
+resumes a recursion at a pass boundary, and its tests hold it to SWI and
+to the pass model.
+
+The **Circuit IR does not change**: `case.ops` stays straight-line, so
+the other backends (JAX, PyTorch, native SWI, the parity CI) see the same
+ops as for host passes. The loop lives one level down, in `ptx_codegen`'s
+instruction list (`Ir`), which only the PTX emitter and its CPU simulator
+read. It gains two instructions:
+
+- `("label", name)`, and
+- `("bra", p, name)`, a branch taken when predicate `p` holds.
+
+`simulate` gets a program counter and runs the same list as
+`emit_row_ptx`, back branch and copies included, so the CPU tests check
+the loop the GPU runs, not a model of it.
+
+### 10.2 One launch
+
+1. **Before the loop:** the row's inputs and the constants are loaded
+   once (as now). Each state input register starts at 0, where the pass
+   kernel loads it from the input array. `%first`, `%viol`, `%bad`,
+   `%latch` and a trip counter are set as now.
+2. **The body** is the pass kernel's body, then its status code (as
+   `emit_row_ptx` computes it today).
+3. **Go round again** when
+   `status = incomplete ∧ resumable ∧ ¬latch ∧ go ∧ trips < T`,
+   copying every state output into its state input register first, as a
+   parallel copy (through temporaries, so no copy reads a register an
+   earlier copy wrote).
+4. **After the loop:** store the head outputs, `resumable`, `trips` and
+   the status, once.
+
+- `%first`, `%viol`, `%bad` and `%latch` carry across trips. A launch
+  resets them, but a row leaves the loop at its first terminal trip
+  (`fail`, `check_failed`, or `incomplete` that is not resumable), so
+  carrying them gives what the op's device-side `where` gives host
+  passes: the first terminal status is kept (§8.5).
+- `go` is one more input column, the op's `eligible` mask (inputs exact,
+  no unknown ID, every prior launch fine), computed on the device, so no
+  sync. Every row runs trip 1; only eligible rows run more, as only they
+  are retried now **[dot]**. The op's composition decides the others
+  whatever the kernel returns.
+- `T`, the most trips, is `max_passes_needed` for the chosen body,
+  computed as in §9.3, so a
+  valid row never stops on it; a row that did would end `incomplete` and
+  `resumable`, as host passes leave it.
+
+### 10.3 Ranges at the back edge
+
+The lowerer drops a range check when a value's interval proves it passes
+(module docstring of `ptx_codegen.py`). With a loop, the interval assumed
+for a state input on trip 1 must also hold for what the previous trip
+wrote. The pass kernel assumes the declared grids (`phase` 0 to 2,
+`level` 0 to `K + 1`, the values ±2^24), and host passes rely on the same
+thing when they feed a pass's state into the next.
+
+Those grids hold by construction in `site_resumed`: `phase` is
+`2·DoneR + 2·OkDone + SuspT` with the three exclusive. The lowerer's
+interval for that sum is wider (0 to 5), so it cannot prove it. Proposal:
+the emitter checks, for every state pair, that the next value's interval
+lies inside the input's grid, and names the pairs where it does not;
+those keep the grid by the construction argument, and `paranoid=True`
+adds a range check on each of them every trip, which the tests run too.
+
+### 10.4 The option, export and op
+
+- **Option:** `loop(in_kernel)`, with the body chosen as for host passes:
+  by `loop(passes(P))` or `loop(levels_per_pass(L))`, default the
+  `passes(2)` body, or by `loop(max_ops(N))`, whose search (§9.2) is
+  unchanged: the fewest passes that fit is the largest `L` that fits,
+  which is also the fewest trips. If the single pass fits, it is the
+  export, with no loop, as now. With no resumed site there is no loop.
+- **Export:** `loop.in_kernel: {max_trips: T}`. `state_inputs` and
+  `state_outputs` stay listed (they name the registers), but the kernel
+  reads and writes no state columns. Its outputs add `resumable` and
+  `trips`.
+- **Op:** `RowPredicateOp` makes one launch with no read-back, and
+  `checked()` adds nothing to it. `op.run()` returns `trips` per row.
+
+### 10.5 What it costs
+
+Each trip runs the whole body, every site's code under masks, and a warp
+runs until its slowest row leaves (§8.9). For the walk (`K = 64`, three
+sites in sequence), the worst row's straight-line work is the body times
+`T`:
+
+| `L` | Body ops (§9.2) | `T` (§9.3) | Body × `T` |
+|---|---|---|---|
+| 65 (single pass, no loop) | 5,740 | 1 | 5,740 |
+| 33 | 3,345 | 4 | 13,380 |
+| 22 | 2,278 | 7 | 15,946 |
+| 17 | 1,793 | 10 | 17,930 |
+| 8 | 920 | 25 | 23,000 |
+| 1 | 241 | 193 | 46,513 |
+
+Ops are a proxy for instructions executed, not a time. So a warp that
+holds a worst-case pair does 2.3 to 8 times the single pass's work; a
+warp whose rows all finish in one trip does less (3,345 at `L = 33`).
+What the loop buys is a kernel the size of the pass body (cold first-call
+latency, §9.3), complete answers in one launch with no sync (what the
+checked wrapper gives, without its read-back), and no state traffic or
+relaunches. It is not a speed promise; the GPU check decides.
+
+Two later steps cut the trip work, each only if the GPU check asks for
+it:
+
+- **Start independent sites in the same trip** (§8.5's later version):
+  the walk's worst case drops from 4 to 3 trips at `L = 33`, for host
+  passes too.
+- **Skip a site's code when no row of the warp runs it**: a
+  `vote.any` and a forward branch around the site's block, so a trip
+  costs the blocks in use, not the whole body. It needs the emitter to
+  know where each site's code starts and ends (markers in `Ir`), still
+  with no change to the Circuit IR.
+
+A loop per site in the Circuit IR, as §9.4 first sketched, is not
+proposed: it is the larger change, and the steps above get most of its
+saving.
+
+### 10.6 Tests
+
+- **Simulator** (the looped `Ir`): every row equals the checked wrapper
+  with `max_passes ≥ T` (outputs, status, `bad`, and the first failing
+  check's number), and SWI wherever the checked wrapper does; `trips`
+  equals the passes the checked wrapper used; dot's fixture (two depth-64
+  leaves under the root) takes 4 trips at `L = 33`; a row with `go = 0`
+  runs one trip; a latched row stops; `T` is never reached by a valid
+  row; `paranoid=True` gives the same results.
+- **PTX text:** one back branch, and the parallel copy covers every
+  state pair.
+- **GPU** (`gpu_check.py`, new checks after 16): parity with the
+  simulator on a mixed batch and no sync in a warmed call; cold
+  first-call latency with the cache off, at both JIT levels, for
+  `L` = 33, 17 and 8; warmed time against the single pass and the
+  checked wrapper on the same batch, with completion outside the timer,
+  outputs checked and the timing order rotated (§9.3's conditions
+  **[dot]**); `trips` per row and the warp maximum against the warp mean,
+  which measures the waiting of 10.5.
+
+### 10.7 Questions for dot
+
+1. Is a loop in `ptx_codegen`'s `Ir`, with the Circuit IR unchanged, the
+   right place, or should the IR carry it?
+2. 10.3: is the construction argument for `phase` and `level` enough,
+   with `paranoid` checking it, or should the back edge always clamp or
+   check?
+3. Can a row whose `index_read` latched (`incomplete`) also have a
+   suspended site, so `resumable = 1`? `resumable` is computed from the
+   sites alone. If it can, the checked wrapper reruns it, and the rerun
+   need not latch again, since a done site reads its output from the
+   state. Should `resumable` exclude a latched row, in both modes? The
+   loop above stops on the latch.
+4. Default body `passes(2)`, or require `levels_per_pass` or `max_ops`
+   with `in_kernel`?
+5. `trips` always in the outputs, or only on request?
+
+Out of scope here: the threaded `op.step` (§9.5) and a trip cap per
+launch (§9.4's `in_kernel(T)`).
