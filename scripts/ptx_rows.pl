@@ -15,7 +15,8 @@
 %    "facts": "root(1). parent(2, 1).", the loaded facts, as text
 %    "predicate": "near/4",
 %    "options": {"ids": 7, "max_depth": 64, "passes": 2},   optional
-%                                       (passes / levels_per_pass: note §8)
+%                                       (passes / levels_per_pass: note §8;
+%                                        max_ops / plan_work: note §9)
 %    "rows": [[4, 5, 2], ...]}          oracle only
 %
 % lower writes the export dict, or {"refused": "<reason>"} when the
@@ -100,4 +101,6 @@ options(In, Options) :-
     findall(max_depth(K), get_dict(max_depth, O, K), O2),
     findall(loop(passes(P)), get_dict(passes, O, P), O3),
     findall(loop(levels_per_pass(L)), get_dict(levels_per_pass, O, L), O4),
-    append([O1, O2, O3, O4], Options).
+    findall(loop(max_ops(N)), get_dict(max_ops, O, N), O5),
+    findall(plan_work(W), get_dict(plan_work, O, W), O6),
+    append([O1, O2, O3, O4, O5, O6], Options).

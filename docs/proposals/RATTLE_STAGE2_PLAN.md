@@ -102,6 +102,8 @@ loop over `1..=n`. The contract states `result ≡ FactorialSpec n`, defined in
 `specs/Lib.antt` by the same two equations. The domain is `0 ≤ n ≤ 20` (20! is
 the last that fits in i64); negative `n` fails in Prolog, and the driver
 refuses it. The search learns `for i in 1..=n` and spec equations over integers.
+As built so far (see `RATTLE_TARGET.md`, S2.2): the `.rs` form and its driver; the
+`.rt` form waits for the search (rule 3).
 
 **S2.3 Linear recursion on a list.** `list_length/2` and the list fold shape:
 `p([], B). p([H|T], R) :- p(T, R1), R is Op(H, R1).` The Prolog combines after

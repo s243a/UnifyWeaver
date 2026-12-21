@@ -61,6 +61,18 @@ Checks, each printed as PASS / FAIL:
     3 and 4) and the single pass, the state traffic per pass, and the
     fraction of rows still resumable after 2 and 3 passes by the pair's
     deeper node.
+15. a kernel size limit (note §9): walk_distance/3 lowered with
+    ``max_ops`` 2,000 and 1,000 (4 and 9 passes for the walk) on a
+    255-node tree: the no-sync call makes no host sync and matches the
+    simulator, and the checked wrapper at its default cap
+    (``max_passes_needed``) leaves no row resumable and matches SWI on a
+    sample of 300 rows;
+16. measurements for dot (note §9.3): in a child process with
+    ``CUDA_CACHE_DISABLE=1``, so no compile is a cache hit, the cold first
+    call of the single pass (JIT level 1) and of the pass kernels for 2
+    passes and for ``max_ops`` 2,000 and 1,000, at the default JIT level
+    and at level 1; then warmed times of the fixed passes and the checked
+    wrapper for each limit, against the single pass.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -502,6 +514,82 @@ def main() -> int:
         for line in lines:
             print("  " + line)
 
+    def budget_export(facts, text, limit):
+        return R.lower([], "walk_distance/3", facts, program_text=text,
+                       options={"max_ops": limit})
+
+    @check("kernel size limit: no sync, simulator and SWI (note §9)")
+    def _15():
+        tree = T.random_tree(255, 7)
+        facts = T.tree_facts(tree)
+        text = T.walk_text(64)
+        rng = random.Random(9)
+        rows = [[rng.randint(1, 255), rng.randint(1, 255)] for _ in range(2000)]
+        rows += [[0, 3], [256, 2]]
+        sample = rows[:298] + rows[-2:]
+        want = R.oracle([], "walk_distance/3", facts, sample, program_text=text)
+        for limit, passes in ((2000, 4), (1000, 9)):
+            export = budget_export(facts, text, limit)
+            b = export["budget"]
+            assert b["passes"] == passes and b["ops"] <= limit, b
+            op = R.RowPredicateOp(export)
+            x = torch.tensor(rows, dtype=torch.int64, device=dev)
+            op.run(x)                                   # first use may sync
+            torch.cuda.set_sync_debug_mode("error")
+            try:
+                r = op.run(x)
+            finally:
+                torch.cuda.set_sync_debug_mode("default")
+            got = loop_results(r)[:100]
+            assert got == loop_cpu(op.rp, rows[:100], passes), f"{limit}: differs from the simulator"
+            c = op.checked(torch.tensor(sample, dtype=torch.int64, device=dev))
+            assert not bool(c["resumable"].any()), f"{limit}: rows still resumable"
+            compare(f"max_ops {limit}", loop_results(c), want)
+            print(f"  max_ops {limit}: {passes} passes, {b['ops']} ops, "
+                  f"default cap {op.rp.default_max_passes}")
+
+    @check("kernel size limit: cold compiles and warmed times ([dot] on #4541)")
+    def _16():
+        import os
+        import subprocess
+        import time
+
+        env = dict(os.environ, CUDA_CACHE_DISABLE="1")
+        done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--cold-compiles"],
+                              env=env, capture_output=True, text=True, timeout=1800)
+        if done.returncode != 0:
+            raise AssertionError(f"cold compile child failed: {done.stderr[-2000:]}")
+        for line in done.stdout.splitlines():
+            print("  " + line)
+
+        tree = T.random_tree(255, 7)
+        facts = T.tree_facts(tree)
+        text = T.walk_text(64)
+        rng = random.Random(5)
+        rows = [[rng.randint(1, 255), rng.randint(1, 255)] for _ in range(20000)]
+        x = torch.tensor(rows, dtype=torch.int64, device=dev)
+
+        def warm(fn, n=5):
+            fn()
+            ts = []
+            for _ in range(n):
+                torch.cuda.synchronize()
+                t0 = time.perf_counter()
+                fn()
+                torch.cuda.synchronize()
+                ts.append(time.perf_counter() - t0)
+            return sorted(ts)[n // 2]
+
+        single = R.RowPredicateOp(R.lower([], "walk_distance/3", facts, program_text=text),
+                                  jit_opt_level=1)
+        line = [f"warmed, {len(rows)} rows: single pass {warm(lambda: single(x)) * 1e3:.2f} ms"]
+        for limit in (2000, 1000):
+            op = R.RowPredicateOp(budget_export(facts, text, limit))
+            line.append(f"max_ops {limit} ({op.passes} passes) {warm(lambda: op.run(x)) * 1e3:.2f} ms, "
+                        f"checked to {op.rp.default_max_passes} "
+                        f"{warm(lambda: op.checked(x)) * 1e3:.2f} ms")
+        print("  " + "; ".join(line))
+
     passed = 0
     for name, fn in checks:
         try:
@@ -516,5 +604,38 @@ def main() -> int:
     return 0 if ok else 1
 
 
+def cold_compiles() -> int:
+    """Check 16's child (run with CUDA_CACHE_DISABLE=1): the cold first call
+    of each kernel, one fresh op per kernel and JIT level."""
+    import time
+
+    dev = torch.device("cuda")
+    tree = T.random_tree(255, 7)
+    facts = T.tree_facts(tree)
+    text = T.walk_text(64)
+    x = torch.tensor([[1, 2], [3, 4]], dtype=torch.int64, device=dev)
+    kernels = [("single pass", R.lower([], "walk_distance/3", facts, program_text=text), (1,)),
+               ("2 passes", R.lower([], "walk_distance/3", facts, program_text=text,
+                                    options={"passes": 2}), (None, 1))]
+    for limit in (2000, 1000):
+        e = R.lower([], "walk_distance/3", facts, program_text=text, options={"max_ops": limit})
+        kernels.append((f"max_ops {limit} ({e['budget']['passes']} passes)", e, (None, 1)))
+    torch.zeros(1, device=dev)
+    torch.cuda.synchronize()
+    for name, export, levels in kernels:
+        for level in levels:
+            op = R.RowPredicateOp(export, jit_opt_level=level)
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            op(x)
+            torch.cuda.synchronize()
+            cold = time.perf_counter() - t0
+            print(f"{name}, {len(export['case']['ops'])} ops, JIT level "
+                  f"{'default' if level is None else level}, no cache: cold first call {cold:.2f} s")
+    return 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--cold-compiles"]:
+        sys.exit(cold_compiles())
     sys.exit(main())

@@ -556,7 +556,8 @@ test_dispatch_later_pattern :-
 
 % Each of these is recognised by a detector (so the test isn't vacuous) and
 % refused, because no Rattle hook accepts its clauses yet. count_items/3 left
-% this list in S2.1, which compiles its .rs form (test_steps_dialect).
+% this list in S2.1, which compiles its .rs form (test_steps_dialect), and
+% factorial/2 in S2.2 (test_factorial_dialect).
 recognised(tail_recursion, PI) :- tail_recursion:can_compile_tail_recursion(PI).
 recognised(linear_recursion, PI) :- linear_recursion:can_compile_linear_recursion(PI).
 recognised(tree_recursion, PI) :- tree_recursion:can_compile_tree_recursion(PI).
@@ -565,7 +566,7 @@ recognised(mutual_recursion, PI) :-
     mutual_recursion:can_compile_mutual_recursion(G).
 
 test_dispatch_refuses :-
-    forall(member(PI-Pattern, [factorial/2-linear_recursion, test_fib/2-tree_recursion,
+    forall(member(PI-Pattern, [test_fib/2-tree_recursion,
                                is_even/1-mutual_recursion, list_length/2-linear_recursion]),
         (   format(atom(T), 'Rattle: ~w is recognised as ~w and refused', [PI, Pattern]),
             (   with_output_to(string(_), recognised(Pattern, PI)),
@@ -1290,6 +1291,188 @@ with_built_flags(Code, Prefix, Flags, Bin, Goal, T) :-
     process_wait(P, S),
     (   S == exit(0) -> call(Goal) ;   fail_test(T, rustc_failed(S)) ).
 
+% Stage 2, S2.2: factorial/2, linear recursion on a number, .rs form only,
+% emitted as a loop over 1..=n with the domain 0..20 checked by main.
+fact_code(Opts, Code) :-
+    rattle_target:compile_predicate(factorial/2, [rattle_form(dialect)|Opts], Code).
+
+test_factorial_max :-
+    T = 'Rattle: 20 is the largest n whose n! fits in an i64',
+    rattle_target:rattle_factorial_max(Max),
+    (   Max == 20, factorial(20, F20), F20 =< 9223372036854775807,
+        factorial(21, F21), F21 > 9223372036854775807
+    ->  pass(T) ;   fail_test(T, Max) ).
+
+test_factorial_golden :-
+    T = 'Rattle: factorial/2 dialect form with input(args) matches golden file',
+    fact_code([input(args)], Code),
+    read_file_to_string('tests/fixtures/rattle/factorial_args.rs', Golden, [encoding(utf8)]),
+    (   Code == Golden -> pass(T) ;   fail_test(T, 'differs from tests/fixtures/rattle/factorial_args.rs') ).
+
+test_factorial_dialect :-
+    T = 'Rattle: factorial/2 gets its .rs form through the linear recursion hook, fixed and args, lint clean',
+    (   rattle_compile_pattern(factorial/2, [rattle_form(dialect)], linear_recursion, _),
+        fact_code([n(5)], F),
+        fact_code([], F0),
+        fact_code([input(args)], A),
+        Loop = "fn factorial(n: i64) -> i64 {\n    let mut acc: i64 = 1;\n    for i in 1..=n {\n        acc *= i;\n    }\n    acc\n}\n",
+        sub_string(F, _, _, _, Loop), sub_string(A, _, _, _, Loop),
+        sub_string(F, _, _, _, "println!(\"{}\", factorial(5));"),
+        sub_string(F0, _, _, _, "println!(\"{}\", factorial(0));"),
+        sub_string(A, _, _, _, "if driver_input < 0 || driver_input > 20 {"),
+        sub_string(A, _, _, _, "println!(\"{}\", factorial(driver_input));"),
+        \+ sub_string(F, _, _, _, "requires"), \+ sub_string(A, _, _, _, "#[unconfined]"),
+        lint_rattle_source(F, [form(dialect)], []), allowlist_problems(F, []),
+        lint_rattle_source(A, [form(dialect)], []), allowlist_problems(A, [])
+    ->  pass(T) ;   fail_test(T, 'bad .rs form') ).
+
+test_factorial_plain_refused :-
+    T = 'Rattle: factorial/2 has no .rt form or specs yet',
+    (   catch(( rattle_target:compile_predicate(factorial/2, [], _), R1 = emitted ),
+              error(domain_error(rattle_supported_predicate, factorial/2), _), R1 = refused),
+        R1 == refused,
+        catch(( rattle_target:compile_predicate(factorial/2, [rattle_form(plain), input(args)], _), R2 = emitted ),
+              error(domain_error(rattle_supported_predicate, factorial/2), _), R2 = refused),
+        R2 == refused,
+        catch(( rattle_specs(factorial/2, _), R3 = emitted ),
+              error(domain_error(rattle_supported_predicate, factorial/2), _), R3 = refused),
+        R3 == refused
+    ->  pass(T) ;   fail_test(T, 'plain form or specs emitted') ).
+
+test_factorial_fixed_refused :-
+    T = 'Rattle: fixed factorial main refuses n outside 0..20 and an unknown input at generation',
+    (   fact_code([n(20)], _),
+        catch(fact_code([n(21)], _), error(domain_error(rattle_factorial_n, 21), _), C1 = true), C1 == true,
+        catch(fact_code([n(-1)], _), error(domain_error(rattle_factorial_n, -1), _), C2 = true), C2 == true,
+        catch(fact_code([n(five)], _), error(type_error(integer, five), _), C3 = true), C3 == true,
+        catch(fact_code([input(stdin)], _), error(domain_error(rattle_input, stdin), _), C4 = true), C4 == true
+    ->  pass(T) ;   fail_test(T, 'out-of-domain n or unknown input accepted') ).
+
+% Assert Clauses as rattle_fact_probe/2, try its .rs form, then remove them.
+:- dynamic rattle_fact_probe/2.
+probe_fact(Clauses, Result) :-
+    retractall(rattle_fact_probe(_, _)),
+    forall(member(C, Clauses), assertz(C)),
+    call_cleanup(
+        catch(( rattle_target:compile_predicate(rattle_fact_probe/2, [rattle_form(dialect)], _), Result = emitted ),
+              error(domain_error(rattle_supported_predicate, rattle_fact_probe/2), _), Result = refused),
+        retractall(rattle_fact_probe(_, _))).
+
+fact_rec(Body, N, F, (rattle_fact_probe(N, F) :- Body)).
+fact_base((rattle_fact_probe(0, 1) :- true)).
+
+% factorial/2 only in its exact shape. The accepted shapes go through the same
+% probe, so a refusal below isn't the probe failing for another reason.
+test_factorial_shapes :-
+    T = 'Rattle: factorial/2 accepted only in its exact shape',
+    fact_base(B),
+    findall(Label-R,
+        (   member(Label-Clauses, [
+                'canonical'-[B, (rattle_fact_probe(N, F) :- N > 0, N1 is N - 1, rattle_fact_probe(N1, F1), F is N * F1)],
+                'F1 * N'-[B, (rattle_fact_probe(Na, Fa) :- Na > 0, Na1 is Na - 1, rattle_fact_probe(Na1, Fa1), Fa is Fa1 * Na)],
+                'N + -1'-[B, (rattle_fact_probe(Nb, Fb) :- Nb > 0, Nb1 is Nb + -1, rattle_fact_probe(Nb1, Fb1), Fb is Nb * Fb1)],
+                'base p(0, 2)'-[(rattle_fact_probe(0, 2) :- true),
+                    (rattle_fact_probe(Nc, Fc) :- Nc > 0, Nc1 is Nc - 1, rattle_fact_probe(Nc1, Fc1), Fc is Nc * Fc1)],
+                'base p(1, 1)'-[(rattle_fact_probe(1, 1) :- true),
+                    (rattle_fact_probe(Nd, Fd) :- Nd > 1, Nd1 is Nd - 1, rattle_fact_probe(Nd1, Fd1), Fd is Nd * Fd1)],
+                'base p(0, 1.0)'-[(rattle_fact_probe(0, 1.0) :- true),
+                    (rattle_fact_probe(Ne, Fe) :- Ne > 0, Ne1 is Ne - 1, rattle_fact_probe(Ne1, Fe1), Fe is Ne * Fe1)],
+                'two base clauses'-[B, (rattle_fact_probe(1, 1) :- true),
+                    (rattle_fact_probe(Nf, Ff) :- Nf > 0, Nf1 is Nf - 1, rattle_fact_probe(Nf1, Ff1), Ff is Nf * Ff1)],
+                'guard N >= 0'-[B, (rattle_fact_probe(Ng, Fg) :- Ng >= 0, Ng1 is Ng - 1, rattle_fact_probe(Ng1, Fg1), Fg is Ng * Fg1)],
+                'guard N > 1'-[B, (rattle_fact_probe(Nh, Fh) :- Nh > 1, Nh1 is Nh - 1, rattle_fact_probe(Nh1, Fh1), Fh is Nh * Fh1)],
+                'no guard'-[B, (rattle_fact_probe(Ni, Fi) :- Ni1 is Ni - 1, rattle_fact_probe(Ni1, Fi1), Fi is Ni * Fi1)],
+                'N - 2'-[B, (rattle_fact_probe(Nj, Fj) :- Nj > 0, Nj1 is Nj - 2, rattle_fact_probe(Nj1, Fj1), Fj is Nj * Fj1)],
+                'N + F1'-[B, (rattle_fact_probe(Nk, Fk) :- Nk > 0, Nk1 is Nk - 1, rattle_fact_probe(Nk1, Fk1), Fk is Nk + Fk1)],
+                'N * N1'-[B, (rattle_fact_probe(Nl, Fl) :- Nl > 0, Nl1 is Nl - 1, rattle_fact_probe(Nl1, _), Fl is Nl * Nl1)],
+                'F1 * F1'-[B, (rattle_fact_probe(Nm, Fm) :- Nm > 0, Nm1 is Nm - 1, rattle_fact_probe(Nm1, Fm1), Fm is Fm1 * Fm1)],
+                'extra goal'-[B, (rattle_fact_probe(Nn, Fn) :- Nn > 0, Nn < 100, Nn1 is Nn - 1, rattle_fact_probe(Nn1, Fn1), Fn is Nn * Fn1)],
+                'combine before call'-[B, (rattle_fact_probe(No, Fo) :- No > 0, No1 is No - 1, Fo is No * Fo1, rattle_fact_probe(No1, Fo1))],
+                'call on N'-[B, (rattle_fact_probe(Np, Fp) :- Np > 0, _ is Np - 1, rattle_fact_probe(Np, Fp1), Fp is Np * Fp1)]]),
+            probe_fact(Clauses, R)
+        ),
+        Rs),
+    Want = ['canonical'-emitted, 'F1 * N'-emitted, 'N + -1'-emitted,
+            'base p(0, 2)'-refused, 'base p(1, 1)'-refused, 'base p(0, 1.0)'-refused,
+            'two base clauses'-refused, 'guard N >= 0'-refused, 'guard N > 1'-refused,
+            'no guard'-refused, 'N - 2'-refused, 'N + F1'-refused, 'N * N1'-refused,
+            'F1 * F1'-refused, 'extra goal'-refused, 'combine before call'-refused,
+            'call on N'-refused],
+    (   Rs == Want ->  pass(T) ;   fail_test(T, Rs) ).
+
+% A renamed factorial shape gets its own name; a Rattle reserved word gets a
+% trailing _, and a name main uses is refused.
+with_fact_shape(Name, Goal) :-
+    H1 =.. [Name, 0, 1],
+    H2 =.. [Name, N, F], C2 =.. [Name, N1, F1],
+    assertz(H1), assertz((H2 :- N > 0, N1 is N - 1, C2, F is N * F1)),
+    functor(G, Name, 2),
+    call_cleanup(Goal, retractall(G)).
+
+test_factorial_renamed :-
+    T = 'Rattle: a renamed factorial shape gets its own name; ghost is mapped, driver_input refused',
+    (   with_fact_shape(fact_alias, fact_alias_code(Alias)),
+        sub_string(Alias, _, _, _, "fn fact_alias(n: i64) -> i64 {"),
+        sub_string(Alias, _, _, _, "println!(\"{}\", fact_alias(driver_input));"),
+        \+ sub_string(Alias, _, _, _, "factorial("),
+        with_fact_shape(ghost, rattle_target:compile_predicate(ghost/2, [rattle_form(dialect), n(3)], Ghost)),
+        sub_string(Ghost, _, _, _, "fn ghost_(n: i64) -> i64 {"),
+        sub_string(Ghost, _, _, _, "println!(\"{}\", ghost_(3));"),
+        with_fact_shape(driver_input,
+            catch(( rattle_target:compile_predicate(driver_input/2, [rattle_form(dialect)], _), R = emitted ),
+                  error(domain_error(rattle_predicate_name, driver_input), _), R = refused)),
+        R == refused
+    ->  pass(T) ;   fail_test(T, 'renamed factorial code wrong') ).
+
+fact_alias_code(Code) :-
+    rattle_target:compile_predicate(fact_alias/2, [rattle_form(dialect), input(args)], Code).
+
+test_maraca_factorial :-
+    maraca_check('Rattle: factorial/2 .rs forms parse (maraca-pl)',
+        ( fact_code([n(5)], F), parses(F), fact_code([input(args)], A), parses(A) )).
+
+% The driver build against SWI on the whole domain, and its refusals, with
+% overflow checks on and optimized without them.
+test_factorial_swi :-
+    T = 'Rattle: factorial driver matches SWI on 0..20 and refuses outside it (overflow checks on and -O)',
+    (   process_which(rustc)
+    ->  fact_code([input(args)], Code),
+        forall(member(Flags, [['-C', 'overflow-checks=on'], ['-O', '-C', 'overflow-checks=off']]),
+            with_built_flags(Code, rattle_fact, Flags, Bin, factorial_cases(Bin, Flags, T), T))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+factorial_cases(Bin, Flags, T) :-
+    findall(N-Got,
+        (   between(0, 20, N), number_string(N, Arg),
+            run_bin(Bin, [Arg], S, O),
+            factorial(N, Expected),
+            \+ ( S == exit(0), number_string(Got0, O), Got0 =:= Expected ),
+            Got = S-O
+        ),
+        Bad),
+    findall(Arg-S-O, ( member(Arg, ["21", "-1", "9223372036854775807", "abc", "2.0"]), run_bin(Bin, [Arg], S, O) ), Rs),
+    run_bin(Bin, [], SM, OM),
+    (   Bad == [],
+        forall(member(_-S-O, Rs), ( S == exit(2), O == "" )),
+        SM == exit(2), OM == ""
+    ->  format('[PASS] ~w (~w)~n', [T, Flags])
+    ;   fail_test(T, cases(Flags, Bad, Rs, SM-OM))
+    ).
+
+test_factorial_fixed_swi :-
+    T = 'Rattle: fixed factorial main builds with rustc and matches SWI',
+    (   process_which(rustc)
+    ->  forall(member(N, [0, 1, 5, 20]),
+            (   fact_code([n(N)], Code), factorial(N, Expected),
+                with_built(Code, rattle_factf, Bin,
+                    (   run_bin(Bin, [], S, O),
+                        (   S == exit(0), number_string(Got, O), Got =:= Expected
+                        ->  format('[PASS] ~w (n = ~w)~n', [T, N])
+                        ;   fail_test(T, mismatch(N, S, O, Expected)) ) ), T) ))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
 % Check 9: rewrite check, slice R1 of docs/proposals/RATTLE_REWRITE_PROOFS.md
 % (tests/rattle_check/rewrite_check.pl). T1 turns the loop into a checked
 % left fold in Either Panic; T3, under a requires that is the resolved
@@ -1502,5 +1685,8 @@ run_tests :-
     test_maraca_steps_plain, test_antt_fixities, test_steps_contract_search, test_steps_contract_pinned,
     test_steps_contract_finds, test_steps_rewrite_check, test_steps_theorem_samples, test_steps_rewrite_mutants,
     test_driver_totals, test_fixed_totals_refused, test_driver_totals_spec,
+    test_factorial_max, test_factorial_golden, test_factorial_dialect, test_factorial_plain_refused,
+    test_factorial_fixed_refused, test_factorial_shapes, test_factorial_renamed, test_maraca_factorial,
+    test_factorial_swi, test_factorial_fixed_swi,
     test_rewrite_check, test_rewrite_theorem_samples, test_rewrite_mutants,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).

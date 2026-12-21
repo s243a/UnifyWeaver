@@ -186,6 +186,8 @@ class RowPredicate:
         self.priors = [_Prior(p, target=target, ptx_version=ptx_version) for p in export["priors"]]
         # Looped passes (note §8): state wires read and written by each pass.
         self.loop = export.get("loop")
+        # A kernel size limit (note §9): how the passes were chosen.
+        self.budget = export.get("budget")
         self.state_in = list(export.get("state_inputs", []))
         self.state_out = list(export.get("state_outputs", []))
         self.kernel_inputs = self.inputs + self.state_in
@@ -211,6 +213,15 @@ class RowPredicate:
         if not self.loop:
             return 1
         return int(self.loop.get("passes") or 2)
+
+    @property
+    def default_max_passes(self) -> int:
+        """The checked wrapper's default cap: 3, or for passes chosen by a
+        kernel size limit (note §9.3), the export's conservative bound
+        ``max_passes_needed``, and never below the fixed passes."""
+        if self.loop and self.budget:
+            return max(self.passes, int(self.budget["max_passes_needed"]))
+        return 3
 
     def run_kernel_cpu(self, inputs: Dict[str, float], passes: int
                        ) -> Tuple[List[float], int, bool, int]:
@@ -453,10 +464,15 @@ class RowPredicateOp:
         r = self.run(x)
         return r["outputs"], r["bad"], r["status"]
 
-    def checked(self, x: "torch.Tensor", *, max_passes: int = 3, passes: Optional[int] = None):
+    def checked(self, x: "torch.Tensor", *, max_passes: Optional[int] = None,
+                passes: Optional[int] = None):
         """The checked wrapper (note §4, §8.5): the fixed passes, then more
-        passes on the resumable rows only, up to ``max_passes`` in all.
-        Synchronizes. Rows still resumable stay ``incomplete``."""
+        passes on the resumable rows only, up to ``max_passes`` in all
+        (default ``RowPredicate.default_max_passes``: 3, or the bound of a
+        kernel size limit, note §9.3). Synchronizes. Rows still resumable
+        stay ``incomplete``."""
+        if max_passes is None:
+            max_passes = self.rp.default_max_passes
         return self.run(x, passes=passes, max_passes=max_passes)
 
     def run(self, x: "torch.Tensor", *, passes: Optional[int] = None,

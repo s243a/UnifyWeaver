@@ -274,6 +274,54 @@ test(identical_ops_share_a_wire) :-
                   G.op == ge ), Checks),
     length(Checks, 1).
 
+% Note §9 ([dot] on b3dc2b5): candidates differ in their vector of
+% levels per pass, one per declared bound, not only in the largest bound.
+test(budget_candidates_by_levels_vector) :-
+    BKs = [a/1-64, b/1-11],
+    ptx_row_lower:pass_candidates(BKs, Ps),
+    memberchk(11, Ps), memberchk(12, Ps), memberchk(13, Ps), \+ memberchk(14, Ps),
+    last(Ps, 65),
+    ptx_row_lower:budget_levels(11, BKs, [6, 2]),
+    ptx_row_lower:budget_levels(12, BKs, [6, 1]),
+    findall(V, ( member(P, Ps), ptx_row_lower:budget_levels(P, BKs, V) ), Vs),
+    sort(Vs, Sorted), length(Vs, N), length(Sorted, N),
+    % every P left out has the levels of the candidate before it
+    forall(( between(2, 65, Q), \+ memberchk(Q, Ps) ),
+           ( findall(C, ( member(C, Ps), C < Q ), Before), last(Before, C0),
+             ptx_row_lower:budget_levels(Q, BKs, VQ),
+             ptx_row_lower:budget_levels(C0, BKs, VQ) )).
+
+test(budget_candidates_walk) :-
+    ptx_row_lower:pass_candidates(['depth_of/2'-64, 'walk/5'-64], Ps),
+    Ps == [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 17, 22, 33, 65],
+    ptx_row_lower:pass_candidates([p/1-0], []).
+
+% [dot] on 88fc26c: a scratch body (discarded) counts towards the work but
+% never proves too_large; the ID-status fixpoint compiles under the mark.
+test(plan_scratch_skips_size_check) :-
+    flag(ptx_row_plan_work, _, 0),
+    setup_call_cleanup(
+        nb_setval(ptx_row_plan, plan(5, 1000)),
+        ( b_setval(ptx_row_scratch, false),
+          catch(ptx_row_lower:plan_tick(op(10)), E1, true),
+          E1 == ptx_row_plan_stop(too_large),
+          ptx_row_lower:plan_scratch(ptx_row_lower:plan_tick(op(10))),
+          catch(ptx_row_lower:plan_tick(op(10)), E2, true),
+          E2 == ptx_row_plan_stop(too_large),
+          flag(ptx_row_plan_work, Wk, Wk), Wk =:= 3 ),
+        nb_delete(ptx_row_plan)).
+
+test(site_positions_compiles_under_the_mark) :-
+    once(( clause(ptx_row_lower:site_positions_(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _), B),
+           sub_term(S, B), compound(S), S = plan_scratch(G), compound(G), functor(G, site_body, _) )).
+
+test(budget_option_errors, [error(domain_error(loop_option_with_max_ops, passes(2)), _)]) :-
+    ptx_row_lower:budget_option([loop(max_ops(10)), loop(passes(2))], _).
+
+test(budget_option_default_work) :-
+    ptx_row_lower:budget_option([loop(max_ops(10))], budget(10, 200)),
+    ptx_row_lower:budget_option([], none).
+
 :- end_tests(ptx_row_lower).
 
 % The tree check of `:- ptx_tree(root/1, parent/2)` (slice 3): the

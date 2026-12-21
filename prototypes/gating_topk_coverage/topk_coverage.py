@@ -373,6 +373,164 @@ def measure(folders, bookmarks, parent, model_name, batch_size=256, chunk=1024,
     }
 
 
+MISSING = -3.0  # score of a folder with no bookmark left after masking: ranked last
+UNSCORABLE = np.iinfo(np.int64).max  # rank of an answer with no cloud: never a hit
+FOLDER_REPS = ("title", "cloud_mask_own", "cloud_mask_url", "title_plus_cloud_mask_url")
+
+
+def measure_folder_reps(folders, bookmarks, model_name, batch_size=256, chunk=1024,
+                        revision=None, url_counts=None, return_ranks=False):
+    """Compare folder representations on the same placements (counts only).
+
+    title                      cosine to the folder title (the main measure)
+    cloud_mask_own             cosine to the folder's title cloud: the mean of the
+                               ``passage:`` embeddings of the titles of the bookmarks
+                               filed in it, leaving out the placement being ranked
+    cloud_mask_url             the same, but every placement of the ranked
+                               bookmark's URL is left out of every folder, so a
+                               bookmark filed twice cannot find itself
+    title_plus_cloud_mask_url  mean of the title cosine and the cloud_mask_url
+                               cosine; title alone where the folder has no cloud
+
+    A folder with nothing left in its cloud scores MISSING: it is ranked below
+    every folder that has a cloud, and when it is the answer the placement is
+    unscorable (rank UNSCORABLE), a miss at every k. Grades:
+    exact folder id; title-equivalent and any-home (any folder holding the same
+    URL, counted over every eligible placement, untitled ones too) are
+    sensitivity checks. Only titled placements are queries or build clouds.
+    """
+    f_ids = sorted(folders)
+    f_index = {f: i for i, f in enumerate(f_ids)}
+    f_titles = [folders[f] for f in f_ids]
+    titled = [(t, f, u) for t, f, u in bookmarks if t.strip()]
+    n, nf = len(titled), len(f_ids)
+    url_count = url_counts if url_counts is not None else Counter(u for _, _, u in bookmarks if u)
+    single_url = np.array([bool(u) and url_count[u] == 1 for _, _, u in titled], dtype=bool)
+
+    encode, sha = load_encoder(model_name, revision)
+    P = encode(["passage: " + t for t in f_titles], batch_size)
+    Q = encode(["query: " + t for t, _, _ in titled], batch_size)
+    D = encode(["passage: " + t for t, _, _ in titled], batch_size)  # cloud members
+
+    true_idx = np.array([f_index[f] for _, f, _ in titled], dtype=np.int64)
+    S = np.zeros((nf, D.shape[1]), dtype=np.float64)
+    np.add.at(S, true_idx, D.astype(np.float64))
+    members = np.bincount(true_idx, minlength=nf)
+
+    by_url: dict[str, list[int]] = {}
+    for i, (_, _, u) in enumerate(titled):
+        if u:
+            by_url.setdefault(u, []).append(i)
+    # any-home labels come from every eligible placement, untitled ones too: an
+    # untitled placement still records a genuine home for that URL
+    url_homes: dict[str, set[int]] = {}
+    for _, f, u in bookmarks:
+        if u:
+            url_homes.setdefault(u, set()).add(f_index[f])
+    homes = [sorted(url_homes[u] | {true_idx[i]}) if u else [true_idx[i]]
+             for i, (_, _, u) in enumerate(titled)]
+
+    groups: dict[str, list[int]] = {}
+    for i, t in enumerate(f_titles):
+        groups.setdefault(norm_title(t), []).append(i)
+    group_of = [groups[norm_title(t)] if norm_title(t) else [i] for i, t in enumerate(f_titles)]
+
+    def unit(M):
+        nrm = np.linalg.norm(M, axis=-1, keepdims=True)
+        return np.where(nrm > 0, M / np.where(nrm > 0, nrm, 1.0), 0.0)
+
+    C = unit(S)
+    has = members > 0
+    ranks = {m: {g: np.empty(n, dtype=np.int64) for g in ("exact", "title", "home")}
+             for m in FOLDER_REPS}
+    no_cloud_own = 0
+    no_cloud_url = 0
+
+    for s0 in range(0, n, chunk):
+        idx = np.arange(s0, min(n, s0 + chunk))
+        Qb = Q[idx].astype(np.float64)
+        st = (Q[idx] @ P.T).astype(np.float64)  # same float32 scores as measure()
+        base = Qb @ C.T
+        base[:, ~has] = MISSING
+        sc_own = base.copy()
+        sc_url = base.copy()
+        for j, i in enumerate(idx):
+            # own placement out of its own folder
+            t = true_idx[i]
+            k = members[t] - 1
+            if k > 0:
+                sc_own[j, t] = Qb[j] @ unit(S[t] - D[i])
+            else:
+                sc_own[j, t] = MISSING
+                no_cloud_own += 1
+            # every placement of this URL out of every folder
+            same = by_url.get(titled[i][2]) if titled[i][2] else None
+            same = same or [i]
+            drop: dict[int, np.ndarray] = {}
+            cnt: dict[int, int] = {}
+            for q in same:
+                f = true_idx[q]
+                drop[f] = drop.get(f, 0) + D[q]
+                cnt[f] = cnt.get(f, 0) + 1
+            for f, v in drop.items():
+                if members[f] - cnt[f] > 0:
+                    sc_url[j, f] = Qb[j] @ unit(S[f] - v)
+                else:
+                    sc_url[j, f] = MISSING
+            if members[t] - cnt[t] <= 0:
+                no_cloud_url += 1
+        cloud_ok = sc_url > MISSING
+        sc_mix = np.where(cloud_ok, 0.5 * (st + sc_url), st)
+        for m, sc in (("title", st), ("cloud_mask_own", sc_own),
+                      ("cloud_mask_url", sc_url), ("title_plus_cloud_mask_url", sc_mix)):
+            order = np.argsort(-sc, axis=1, kind="stable")
+            pos = np.empty_like(order)
+            rows = np.arange(order.shape[0])[:, None]
+            pos[rows, order] = np.arange(nf)[None, :]
+            # a folder with no cloud carries no evidence: if it is the answer it
+            # is unscorable, never a hit at any k (UNSCORABLE exceeds every k)
+            rk = np.where(sc <= MISSING, UNSCORABLE, pos + 1)
+            for j, i in enumerate(idx):
+                t = true_idx[i]
+                ranks[m]["exact"][i] = rk[j, t]
+                ranks[m]["title"][i] = rk[j, group_of[t]].min()
+                ranks[m]["home"][i] = rk[j, homes[i]].min()
+
+    def topk(r):
+        return {str(k): int((r <= k).sum()) for k in KS}
+
+    def median_rank(r, nf):
+        # None when the median falls among unscorable answers: the sentinel
+        # counts as a miss, it is not a rank to report
+        if not len(r):
+            return None
+        med = float(np.median(r.astype(np.float64)))
+        return med if med <= nf else None
+
+    out = {
+        "model": model_name,
+        "revision": sha,
+        "placements": n,
+        "placements_whose_url_occurs_once_in_export": int(single_url.sum()),
+        "placements_alone_in_their_folder": int(no_cloud_own),
+        "placements_whose_folder_has_no_cloud_after_url_mask": int(no_cloud_url),
+        "folders_with_no_titled_bookmark": int((~has).sum()),
+        "reps": {},
+    }
+    for m in FOLDER_REPS:
+        r = ranks[m]
+        out["reps"][m] = {
+            "hit_at_exact": topk(r["exact"]),
+            "median_rank_exact": median_rank(r["exact"], nf),
+            "hit_at_exact_url_once_in_export": topk(r["exact"][single_url]),
+            "hit_at_title_equivalent_sensitivity": topk(r["title"]),
+            "hit_at_any_home_sensitivity": topk(r["home"]),
+        }
+    if return_ranks:  # tests only; never written to the report
+        return out, ranks
+    return out
+
+
 def summary(folders, bookmarks, parent, audit):
     roots = sum(1 for f in folders if f not in parent)
     titles = Counter(norm_title(t) for t in folders.values())
@@ -395,6 +553,8 @@ def main(argv=None):
                     help="pin a Hub commit per --model, in the same order")
     ap.add_argument("--batch-size", type=int, default=256)
     ap.add_argument("--out", default=None, help="write the counts JSON here")
+    ap.add_argument("--folder-reps", action="store_true",
+                    help="also compare folder title vs title cloud (counts only)")
     args = ap.parse_args(argv)
     models = args.model or ["intfloat/e5-small-v2"]
 
@@ -411,6 +571,13 @@ def main(argv=None):
         report["results"].append(measure(folders, bookmarks, parent, m, args.batch_size,
                                          doubtful=audit["_doubtful"], revision=rev,
                                          url_counts=audit["_url_counts"]))
+    if args.folder_reps:
+        report["folder_reps"] = []
+        for m, rev in zip(models, revisions):
+            print(f"[topk_coverage] title cloud with {m} ...", file=sys.stderr)
+            report["folder_reps"].append(measure_folder_reps(
+                folders, bookmarks, m, args.batch_size, revision=rev,
+                url_counts=audit["_url_counts"]))
     text = json.dumps(report, indent=2)
     if args.out:
         with open(args.out, "w") as fh:
