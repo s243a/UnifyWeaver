@@ -1134,6 +1134,9 @@ body's checks is first.
   unchanged: the fewest passes that fit is the largest `L` that fits,
   which is also the fewest trips. If the single pass fits, it is the
   export, with no loop, as now. With no resumed site there is no loop.
+  §9.1's rule that `max_ops` combines with no other `loop(...)` option
+  gains two exceptions, `in_kernel` and `trips`, since neither fixes
+  what the limit chooses; `trips` without `in_kernel` is an error.
 - **Export:** `loop.in_kernel: {max_trips: T}`. `state_inputs` and
   `state_outputs` stay listed (they name the registers), but the kernel
   reads and writes no state columns. Its outputs add `resumable`.
