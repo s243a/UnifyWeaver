@@ -5,8 +5,9 @@ Status: Stage 1 done (`test_sum/3`); stage 2 is planned in
 (S2.0: pattern dispatch, driver `main`, `vec!` forms) is in, as is S2.1 (the `Acc + 1`,
 `Acc - H` and `Acc * H` steps in both forms, and the driver's running-value check),
 S2.2 (`factorial/2` as a loop in both forms: the driver's domain `0..20`, and the
-`.rt` contract the counter-example search reads) and S2.3's `.rs` form (`list_length/2`
-and the right folds, walked from right to left). Pinned against
+`.rt` contract the counter-example search reads), S2.3's `.rs` form (`list_length/2`
+and the right folds, walked from right to left) and S2.4's `.rs` form (`test_fib/2` as a
+loop over two running values, with the driver's domain `0..92`). Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
 
@@ -65,9 +66,10 @@ predicate and whose Rattle hook accepts its clauses gives the code
 (`rattle_compile_pattern/4` also returns the pattern). A detector recognising the
 pattern is not enough: the tail recursion hook accepts only `test_sum/3`'s shape
 (and, since S2.1, the steps below), and the linear recursion hook only `factorial/2`'s
-(S2.2) and the right folds' (S2.3, `list_length/2` among them), so `test_fib/2` (tree),
-`is_even/1` (mutual) and a right fold with the item on the right of the step (`R1 - H`,
-linear) are each recognised and refused with
+(S2.2) and the right folds' (S2.3, `list_length/2` among them), and the multi-call
+linear recursion hook only Fibonacci's (S2.4), so `is_even/1` (mutual), a right fold
+with the item on the right of the step (`R1 - H`, linear) and a two-call shape that
+multiplies (`F1 * F2`, tree) are each recognised and refused with
 `domain_error(rattle_supported_predicate, _)`. Linear
 recursion treated as tail, fold and general recursion are not asked (deferred in the
 plan). `test_sum/3` goes through the tail recursion hook as before, and its output is
@@ -436,3 +438,64 @@ outside `i64` at an inner or the outer step, a part that isn't an `i64`, a missi
 argument), including a `list_length`-shaped fold from base `i64::MAX`, which accepts
 only `[]`; the fixed `main` matches SWI on three lists per step; and each near-miss
 shape above is refused while the accepted ones are emitted.
+
+## Stage 2, S2.4: two calls, Fibonacci (`.rs` form)
+
+The multi-call linear recursion hook accepts Fibonacci's shape only, under any name
+(`test_fib/2` and `test_tree_fib/2` among them):
+
+```prolog
+test_fib(0, 0).
+test_fib(1, 1).
+test_fib(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, test_fib(N1, F1), test_fib(N2, F2), F is F1 + F2.
+```
+
+The multi-call detector comes before the tree detector in `rattle_pattern_order/1`, and
+its hook is given the clauses, so it checks them; the tree hook is given only a pattern
+name, so the target registers none there. The two base clauses may come in either
+order, `F2 + F1` is accepted as `add` accepts `H + Acc`, and SWI stores `N - 1` and
+`N - 2` as `N + -1` and `N + -2`, so those are the same clause. Refused: another base
+value or index (`p(0, 1)`, `p(1, 2)`, `p(1, 1.0)`), one base clause or a third, another
+guard (`N > 0`, `N >= 2`, none), another step (`N - 3`), the steps or the calls in
+another order, another combine (`F1 * F2`, `F1 + F1`, `F1 - F2`, `F1 + F2 + 1`), both
+calls on `N1`, an extra goal, a second recursive clause, and a call in another module.
+
+The function is a loop over two running values, not a memo (dot's review of the plan):
+
+```rust
+fn test_fib(n: i64) -> i64 {
+    let mut prev: i64 = 1;
+    let mut curr: i64 = 0;
+    for _ in 0..n {
+        let next = prev + curr;
+        prev = curr;
+        curr = next;
+    }
+    curr
+}
+```
+
+After `k` steps `curr` is `Fib k` and `prev` is `Fib (k - 1)`, starting from
+`(1, 0)`, so the values it computes are `Fib 1, …, Fib n`: it stops as soon as it has
+`Fib n` and never computes `Fib (n + 1)`, and `n = 92` doesn't overflow. The domain
+is `0 ≤ n ≤ 92` (Fib 92 is the last that fits in an `i64`; `rattle_fib_max/1` computes
+it). Outside it the loop would overflow (`n > 92`) or give 0 (`n < 0`, where the Prolog
+fails), so `main` never calls it there: `input(args)` is the stage 2 driver with
+`i64(0, 92)`, which refuses 93 before any arithmetic (golden file
+`tests/fixtures/rattle/test_fib_args.rs`), and the default `input(fixed)` prints the
+value for `n(N)` (default 0) and refuses an `N` outside `0..92` when it is generated,
+with `domain_error(rattle_fib_n, N)`.
+
+The plain `.rt` form (contract `result ≡ TestFibSpec n`, defined by the Prolog
+equations) waits until the counter-example search and the rewrite check's T4 (slice R3
+of [RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md)) can read it (stage 2
+plan, rule 3), so in the plain form Fibonacci is refused, and `rattle_specs/2` refuses it.
+
+Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
+the driver with `-C overflow-checks=on` (which would panic if the loop computed
+`Fib 93` for `n = 92`) and with `-O -C overflow-checks=off`, and it matches SWI for
+every `n` in `0..92` and refuses `93`, `-1`, `i64::MAX`, `abc`, `2.0` and a missing
+argument; the fixed `main` matches SWI for 0, 1, 2, 10 and 92; and each near-miss shape
+above is refused while the accepted ones are emitted. `test_fib/2` is exponential in
+SWI, so the large cases are compared with an iterative Fibonacci, which the tests first
+check against `test_fib/2` on `0..20`.

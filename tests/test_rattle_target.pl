@@ -566,7 +566,7 @@ test_dispatch_later_pattern :-
 % refused, because no Rattle hook accepts its clauses yet. count_items/3 left
 % this list in S2.1, which compiles its .rs form (test_steps_dialect), and
 % factorial/2 in S2.2 (test_factorial_dialect), and list_length/2 in S2.3
-% (test_list_fold_dialect).
+% (test_list_fold_dialect), and test_fib/2 in S2.4 (test_fib_dialect).
 recognised(tail_recursion, PI) :- tail_recursion:can_compile_tail_recursion(PI).
 recognised(linear_recursion, PI) :- linear_recursion:can_compile_linear_recursion(PI).
 recognised(tree_recursion, PI) :- tree_recursion:can_compile_tree_recursion(PI).
@@ -575,7 +575,7 @@ recognised(mutual_recursion, PI) :-
     mutual_recursion:can_compile_mutual_recursion(G).
 
 test_dispatch_refuses :-
-    forall(member(PI-Pattern, [test_fib/2-tree_recursion,
+    forall(member(PI-Pattern, [rattle_tree_mul/2-tree_recursion,
                                is_even/1-mutual_recursion, rattle_left_sub/2-linear_recursion]),
         (   format(atom(T), 'Rattle: ~w is recognised as ~w and refused', [PI, Pattern]),
             (   with_output_to(string(_), recognised(Pattern, PI)),
@@ -1960,6 +1960,228 @@ test_list_fold_fixed_swi :-
     ;   format('[SKIP] ~w: rustc not found~n', [T])
     ).
 
+% Stage 2, S2.4: test_fib/2 and test_tree_fib/2, two calls on N - 1 and N - 2,
+% .rs form only, emitted as a loop over two running values that stops at Fib n,
+% with the domain 0..92 checked by main. test_fib/2 is exponential in SWI, so
+% the large cases are checked against fib_iter/2, which is itself checked
+% against test_fib/2 on 0..20.
+:- dynamic test_tree_fib/2, rattle_tree_mul/2, rattle_fib_probe/2.
+test_tree_fib(0, 0).
+test_tree_fib(1, 1).
+test_tree_fib(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, test_tree_fib(N1, F1), test_tree_fib(N2, F2), F is F1 + F2.
+% F1 * F2: two calls, recognised as tree recursion, refused.
+rattle_tree_mul(0, 0).
+rattle_tree_mul(1, 1).
+rattle_tree_mul(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, rattle_tree_mul(N1, F1), rattle_tree_mul(N2, F2), F is F1 * F2.
+
+fib_iter(N, F) :- fib_iter(N, 0, 1, F).
+fib_iter(0, A, _, A) :- !.
+fib_iter(N, A, B, F) :- N > 0, N1 is N - 1, C is A + B, fib_iter(N1, B, C, F).
+
+fib_code(Pred, Opts, Code) :-
+    rattle_target:compile_predicate(Pred/2, [rattle_form(dialect)|Opts], Code).
+
+fib_loop(Name, Loop) :-
+    format(string(Loop),
+        "fn ~w(n: i64) -> i64 {\n    let mut prev: i64 = 1;\n    let mut curr: i64 = 0;\n    for _ in 0..n {\n        let next = prev + curr;\n        prev = curr;\n        curr = next;\n    }\n    curr\n}\n",
+        [Name]).
+
+test_fib_max :-
+    T = 'Rattle: 92 is the largest n whose Fib n fits in an i64; fib_iter agrees with test_fib on 0..20',
+    rattle_target:rattle_fib_max(Max),
+    (   Max == 92, fib_iter(92, F92), F92 =< 9223372036854775807,
+        fib_iter(93, F93), F93 > 9223372036854775807,
+        forall(between(0, 20, N), ( test_fib(N, A), fib_iter(N, B), A =:= B ))
+    ->  pass(T) ;   fail_test(T, Max) ).
+
+test_fib_golden :-
+    T = 'Rattle: test_fib/2 dialect form with input(args) matches golden file',
+    fib_code(test_fib, [input(args)], Code),
+    read_file_to_string('tests/fixtures/rattle/test_fib_args.rs', Golden, [encoding(utf8)]),
+    (   Code == Golden -> pass(T) ;   fail_test(T, 'differs from tests/fixtures/rattle/test_fib_args.rs') ).
+
+test_fib_dialect :-
+    forall(member(Pred, [test_fib, test_tree_fib]),
+        (   format(atom(T), 'Rattle: ~w/2 gets its .rs form through the multi-call hook, fixed and args, lint clean', [Pred]),
+            fib_loop(Pred, Loop),
+            (   rattle_compile_pattern(Pred/2, [rattle_form(dialect)], multicall_linear_recursion, _),
+                fib_code(Pred, [n(10)], F),
+                fib_code(Pred, [], F0),
+                fib_code(Pred, [input(args)], A),
+                sub_string(F, _, _, _, Loop), sub_string(A, _, _, _, Loop),
+                format(string(FCall), "println!(\"{}\", ~w(10));", [Pred]), sub_string(F, _, _, _, FCall),
+                format(string(F0Call), "println!(\"{}\", ~w(0));", [Pred]), sub_string(F0, _, _, _, F0Call),
+                sub_string(A, _, _, _, "if driver_input < 0 || driver_input > 92 {"),
+                format(string(ACall), "println!(\"{}\", ~w(driver_input));", [Pred]), sub_string(A, _, _, _, ACall),
+                \+ sub_string(F, _, _, _, "requires"), \+ sub_string(A, _, _, _, "#[unconfined]"),
+                \+ sub_string(A, _, _, _, "HashMap"),
+                lint_rattle_source(F, [form(dialect)], []), allowlist_problems(F, []),
+                lint_rattle_source(A, [form(dialect)], []), allowlist_problems(A, [])
+            ->  pass(T) ;   fail_test(T, 'bad .rs form') ) )).
+
+test_fib_plain_refused :-
+    T = 'Rattle: test_fib/2 has no .rt form or specs yet',
+    (   catch(( rattle_target:compile_predicate(test_fib/2, [], _), R1 = emitted ),
+              error(domain_error(rattle_supported_predicate, test_fib/2), _), R1 = refused),
+        R1 == refused,
+        catch(( rattle_target:compile_predicate(test_fib/2, [rattle_form(plain), input(args)], _), R2 = emitted ),
+              error(domain_error(rattle_supported_predicate, test_fib/2), _), R2 = refused),
+        R2 == refused,
+        catch(( rattle_specs(test_fib/2, _), R3 = emitted ),
+              error(domain_error(rattle_supported_predicate, test_fib/2), _), R3 = refused),
+        R3 == refused
+    ->  pass(T) ;   fail_test(T, 'plain form or specs emitted') ).
+
+test_fib_fixed_refused :-
+    T = 'Rattle: fixed Fibonacci main refuses n outside 0..92 and an unknown input at generation',
+    (   fib_code(test_fib, [n(92)], _),
+        catch(fib_code(test_fib, [n(93)], _), error(domain_error(rattle_fib_n, 93), _), C1 = true), C1 == true,
+        catch(fib_code(test_fib, [n(-1)], _), error(domain_error(rattle_fib_n, -1), _), C2 = true), C2 == true,
+        catch(fib_code(test_fib, [n(ten)], _), error(type_error(integer, ten), _), C3 = true), C3 == true,
+        catch(fib_code(test_fib, [input(stdin)], _), error(domain_error(rattle_input, stdin), _), C4 = true), C4 == true
+    ->  pass(T) ;   fail_test(T, 'out-of-domain n or unknown input accepted') ).
+
+% Assert Clauses as rattle_fib_probe/2, try its .rs form, then remove them.
+probe_fib(Clauses, Result) :-
+    retractall(rattle_fib_probe(_, _)),
+    forall(member(C, Clauses), assertz(C)),
+    call_cleanup(
+        catch(( rattle_target:compile_predicate(rattle_fib_probe/2, [rattle_form(dialect)], _), Result = emitted ),
+              error(domain_error(rattle_supported_predicate, rattle_fib_probe/2), _), Result = refused),
+        retractall(rattle_fib_probe(_, _))).
+
+% fib_rec(+N, +F, +Body, -Clause): rattle_fib_probe(N, F) :- Body.
+fib_rec(N, F, Body, (rattle_fib_probe(N, F) :- Body)).
+
+% Fibonacci only in its exact shape. The accepted shapes go through the same
+% probe, so a refusal below isn't the probe failing for another reason.
+test_fib_shapes :-
+    T = 'Rattle: Fibonacci accepted only in its exact shape',
+    B0 = (rattle_fib_probe(0, 0) :- true),
+    B1 = (rattle_fib_probe(1, 1) :- true),
+    fib_rec(Na, Fa, (Na > 1, Na1 is Na - 1, Na2 is Na - 2, rattle_fib_probe(Na1, Fa1), rattle_fib_probe(Na2, Fa2), Fa is Fa1 + Fa2), Ca),
+    fib_rec(Nb, Fb, (Nb > 1, Nb1 is Nb - 1, Nb2 is Nb - 2, rattle_fib_probe(Nb1, Fb1), rattle_fib_probe(Nb2, Fb2), Fb is Fb2 + Fb1), Cb),
+    fib_rec(Nc, Fc, (Nc > 1, Nc1 is Nc + -1, Nc2 is Nc + -2, rattle_fib_probe(Nc1, Fc1), rattle_fib_probe(Nc2, Fc2), Fc is Fc1 + Fc2), Cc),
+    fib_rec(Nd, Fd, (Nd > 0, Nd1 is Nd - 1, Nd2 is Nd - 2, rattle_fib_probe(Nd1, Fd1), rattle_fib_probe(Nd2, Fd2), Fd is Fd1 + Fd2), Cd),
+    fib_rec(Ne, Fe, (Ne >= 2, Ne1 is Ne - 1, Ne2 is Ne - 2, rattle_fib_probe(Ne1, Fe1), rattle_fib_probe(Ne2, Fe2), Fe is Fe1 + Fe2), Ce),
+    fib_rec(Nf, Ff, (Nf1 is Nf - 1, Nf2 is Nf - 2, rattle_fib_probe(Nf1, Ff1), rattle_fib_probe(Nf2, Ff2), Ff is Ff1 + Ff2), Cf),
+    fib_rec(Ng, Fg, (Ng > 1, Ng1 is Ng - 1, Ng2 is Ng - 3, rattle_fib_probe(Ng1, Fg1), rattle_fib_probe(Ng2, Fg2), Fg is Fg1 + Fg2), Cg),
+    fib_rec(Nh, Fh, (Nh > 1, Nh1 is Nh - 1, Nh2 is Nh - 2, rattle_fib_probe(Nh2, Fh2), rattle_fib_probe(Nh1, Fh1), Fh is Fh1 + Fh2), Ch),
+    fib_rec(Ni, Fi, (Ni > 1, Ni2 is Ni - 2, Ni1 is Ni - 1, rattle_fib_probe(Ni1, Fi1), rattle_fib_probe(Ni2, Fi2), Fi is Fi1 + Fi2), Ci),
+    fib_rec(Nj, Fj, (Nj > 1, Nj1 is Nj - 1, Nj2 is Nj - 2, rattle_fib_probe(Nj1, Fj1), rattle_fib_probe(Nj2, Fj2), Fj is Fj1 * Fj2), Cj),
+    fib_rec(Nk, Fk, (Nk > 1, Nk1 is Nk - 1, Nk2 is Nk - 2, rattle_fib_probe(Nk1, Fk1), rattle_fib_probe(Nk2, _), Fk is Fk1 + Fk1), Ck),
+    fib_rec(Nl, Fl, (Nl > 1, Nl1 is Nl - 1, Nl2 is Nl - 2, rattle_fib_probe(Nl1, Fl1), rattle_fib_probe(Nl2, Fl2), Fl is Fl1 - Fl2), Cl),
+    fib_rec(Nm, Fm, (Nm > 1, Nm < 100, Nm1 is Nm - 1, Nm2 is Nm - 2, rattle_fib_probe(Nm1, Fm1), rattle_fib_probe(Nm2, Fm2), Fm is Fm1 + Fm2), Cm),
+    fib_rec(No, Fo, (No > 1, No1 is No - 1, No2 is No - 2, rattle_fib_probe(No1, Fo1), rattle_fib_probe(No2, Fo2), Fo is Fo1 + Fo2 + 1), Co),
+    fib_rec(Np, Fp, (Np > 1, Np1 is Np - 1, _Np2 is Np - 2, rattle_fib_probe(Np1, Fp1), rattle_fib_probe(Np1, Fp2), Fp is Fp1 + Fp2), Cp),
+    fib_rec(Nq, Fq, (Nq > 1, Nq1 is Nq - 1, Nq2 is Nq - 2, rattle_other_mod:rattle_fib_probe(Nq1, Fq1), rattle_fib_probe(Nq2, Fq2), Fq is Fq1 + Fq2), Cq),
+    findall(Label-R,
+        (   member(Label-Clauses, [
+                'canonical'-[B0, B1, Ca],
+                'F2 + F1'-[B0, B1, Cb],
+                'N + -1, N + -2'-[B0, B1, Cc],
+                'base clauses swapped'-[B1, B0, Ca],
+                'base p(0, 1)'-[(rattle_fib_probe(0, 1) :- true), B1, Ca],
+                'base p(1, 2)'-[B0, (rattle_fib_probe(1, 2) :- true), Ca],
+                'base p(1, 1.0)'-[B0, (rattle_fib_probe(1, 1.0) :- true), Ca],
+                'one base clause'-[B0, Ca],
+                'third base clause'-[B0, B1, (rattle_fib_probe(2, 1) :- true), Ca],
+                'guard N > 0'-[B0, B1, Cd],
+                'guard N >= 2'-[B0, B1, Ce],
+                'no guard'-[B0, B1, Cf],
+                'N - 3'-[B0, B1, Cg],
+                'calls swapped'-[B0, B1, Ch],
+                'steps swapped'-[B0, B1, Ci],
+                'F1 * F2'-[B0, B1, Cj],
+                'F1 + F1'-[B0, B1, Ck],
+                'F1 - F2'-[B0, B1, Cl],
+                'extra goal'-[B0, B1, Cm],
+                'F1 + F2 + 1'-[B0, B1, Co],
+                'both calls on N1'-[B0, B1, Cp],
+                'call in another module'-[B0, B1, Cq],
+                'two recursive clauses'-[B0, B1, Ca, Cb]]),
+            probe_fib(Clauses, R)
+        ),
+        Rs),
+    Want = ['canonical'-emitted, 'F2 + F1'-emitted, 'N + -1, N + -2'-emitted,
+            'base clauses swapped'-emitted,
+            'base p(0, 1)'-refused, 'base p(1, 2)'-refused, 'base p(1, 1.0)'-refused,
+            'one base clause'-refused, 'third base clause'-refused,
+            'guard N > 0'-refused, 'guard N >= 2'-refused, 'no guard'-refused, 'N - 3'-refused,
+            'calls swapped'-refused, 'steps swapped'-refused, 'F1 * F2'-refused,
+            'F1 + F1'-refused, 'F1 - F2'-refused, 'extra goal'-refused, 'F1 + F2 + 1'-refused,
+            'both calls on N1'-refused, 'call in another module'-refused,
+            'two recursive clauses'-refused],
+    (   Rs == Want ->  pass(T) ;   fail_test(T, Rs) ).
+
+% A renamed Fibonacci shape gets its own name; a Rattle reserved word gets a
+% trailing _, and a name main uses is refused.
+with_fib_shape(Name, Goal) :-
+    H0 =.. [Name, 0, 0], H1 =.. [Name, 1, 1],
+    H2 =.. [Name, N, F], C1 =.. [Name, N1, F1], C2 =.. [Name, N2, F2],
+    assertz(H0), assertz(H1),
+    assertz((H2 :- N > 1, N1 is N - 1, N2 is N - 2, C1, C2, F is F1 + F2)),
+    functor(G, Name, 2),
+    call_cleanup(Goal, retractall(G)).
+
+test_fib_renamed :-
+    T = 'Rattle: a renamed Fibonacci shape gets its own name; ghost is mapped, driver_input refused',
+    (   with_fib_shape(ghost, rattle_target:compile_predicate(ghost/2, [rattle_form(dialect), n(3)], Ghost)),
+        sub_string(Ghost, _, _, _, "fn ghost_(n: i64) -> i64 {"),
+        sub_string(Ghost, _, _, _, "println!(\"{}\", ghost_(3));"),
+        with_fib_shape(driver_input,
+            catch(( rattle_target:compile_predicate(driver_input/2, [rattle_form(dialect)], _), R = emitted ),
+                  error(domain_error(rattle_predicate_name, driver_input), _), R = refused)),
+        R == refused
+    ->  pass(T) ;   fail_test(T, 'renamed Fibonacci code wrong') ).
+
+test_maraca_fib :-
+    maraca_check('Rattle: Fibonacci .rs forms parse (maraca-pl)',
+        ( fib_code(test_fib, [n(10)], F), parses(F), fib_code(test_fib, [input(args)], A), parses(A) )).
+
+% The driver build on the whole domain, and its refusals, with overflow checks
+% on (which would panic if the loop computed Fib 93 for n = 92) and optimized
+% without them.
+test_fib_swi :-
+    T = 'Rattle: Fibonacci driver matches SWI on 0..92 and refuses outside it (overflow checks on and -O)',
+    (   process_which(rustc)
+    ->  fib_code(test_fib, [input(args)], Code),
+        forall(member(Flags, [['-C', 'overflow-checks=on'], ['-O', '-C', 'overflow-checks=off']]),
+            with_built_flags(Code, rattle_fib, Flags, Bin, fib_cases(Bin, Flags, T), T))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+fib_cases(Bin, Flags, T) :-
+    findall(N-Got,
+        (   between(0, 92, N), number_string(N, Arg),
+            run_bin(Bin, [Arg], S, O),
+            fib_iter(N, Expected),
+            \+ ( S == exit(0), number_string(Got0, O), Got0 =:= Expected ),
+            Got = S-O
+        ),
+        Bad),
+    findall(Arg-S-O, ( member(Arg, ["93", "-1", "9223372036854775807", "abc", "2.0"]), run_bin(Bin, [Arg], S, O) ), Rs),
+    run_bin(Bin, [], SM, OM),
+    (   Bad == [],
+        forall(member(_-S-O, Rs), ( S == exit(2), O == "" )),
+        SM == exit(2), OM == ""
+    ->  format('[PASS] ~w (~w)~n', [T, Flags])
+    ;   fail_test(T, cases(Flags, Bad, Rs, SM-OM))
+    ).
+
+test_fib_fixed_swi :-
+    T = 'Rattle: fixed Fibonacci main builds with rustc and matches SWI',
+    (   process_which(rustc)
+    ->  forall(member(N, [0, 1, 2, 10, 92]),
+            (   fib_code(test_fib, [n(N)], Code), fib_iter(N, Expected),
+                with_built(Code, rattle_fibf, Bin,
+                    (   run_bin(Bin, [], S, O),
+                        (   S == exit(0), number_string(Got, O), Got =:= Expected
+                        ->  format('[PASS] ~w (n = ~w)~n', [T, N])
+                        ;   fail_test(T, mismatch(N, S, O, Expected)) ) ), T) ))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
 % Check 9: rewrite check, slice R1 of docs/proposals/RATTLE_REWRITE_PROOFS.md
 % (tests/rattle_check/rewrite_check.pl). T1 turns the loop into a checked
 % left fold in Either Panic; T3, under a requires that is the resolved
@@ -2178,6 +2400,8 @@ run_tests :-
     test_factorial_contract_refuses, test_factorial_rewrite_claims_nothing,
     test_factorial_fixed_refused, test_factorial_shapes, test_factorial_renamed, test_maraca_factorial,
     test_factorial_swi, test_factorial_fixed_swi,
+    test_fib_max, test_fib_golden, test_fib_dialect, test_fib_plain_refused, test_fib_fixed_refused,
+    test_fib_shapes, test_fib_renamed, test_maraca_fib, test_fib_swi, test_fib_fixed_swi,
     test_list_fold_golden, test_list_fold_dialect, test_allowlist_rev, test_list_fold_plain_refused,
     test_list_fold_fixed_refused, test_list_fold_shapes, test_list_fold_base_refused, test_list_fold_other_module,
     test_list_fold_renamed,
