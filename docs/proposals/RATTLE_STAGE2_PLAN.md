@@ -134,7 +134,10 @@ loop, not a `HashMap` memo: a specialization for this exact clause shape.
 `Fib (n + 1)`, so `n = 92` doesn't overflow on a value it never returns. The
 domain is `0 ≤ n ≤ 92` (Fib 92 is the last that fits in i64). Tests: 0, 1 and 92
 accepted, and 93 refused before any arithmetic. The contract is `result ≡ TestFibSpec n`,
-defined by the Prolog equations. Other two-call shapes are refused.
+defined by the Prolog equations. Other two-call shapes are refused. As built so
+far (see `RATTLE_TARGET.md`, S2.4): the `.rs` form and its driver, through the
+multi-call hook (which is given the clauses, unlike the tree hook); the `.rt` form, with
+T4 of the rewrite check (R3), waits for the search (rule 3).
 
 **S2.5 Mutual recursion.** `is_even/1` and `is_odd/1`: one function each,
 returning `bool`, and one driver. Prolog success is `true` and failure is

@@ -41,7 +41,7 @@ target_info(info{
     file_extension: ".rs",
     runtime: rattle,
     features: [types, rust_dialect],
-    recursion_patterns: [tail_recursion, linear_recursion],
+    recursion_patterns: [tail_recursion, linear_recursion, multicall_linear_recursion],
     compile_command: "rattle build --unproved"
 }).
 
@@ -83,6 +83,14 @@ init_rattle_target :-
 %                                  base, right to left, leave i64 (rattle_driver_main/4)
 %    items(List)                   the list main uses with input(fixed), default [];
 %                                  every running value from the base must be an i64
+%    For the dialect form of Fibonacci's shape (two calls on N - 1 and N - 2;
+%    dialect only so far):
+%    input(fixed | args)           fixed (default): main prints the value for n(Int);
+%                                  args: main reads n from its first argument and
+%                                  refuses one outside 0..92 (rattle_driver_main/4)
+%    n(Int)                        the n main uses with input(fixed), default 0;
+%                                  it must be in 0..92, as Fib 92 is the last
+%                                  that fits in an i64
 compile_predicate(hello/0, _Options, Code) :-
     !,
     hello_world(Code).
@@ -715,6 +723,132 @@ rattle_right_step_value(add_one, _, A, B) :- B is A + 1.
 rattle_right_step_value(add, X, A, B) :- B is X + A.
 rattle_right_step_value(sub, X, A, B) :- B is X - A.
 rattle_right_step_value(mul, X, A, B) :- B is X * A.
+
+%% ============================================
+%% TWO CALLS: FIBONACCI (multifile dispatch, stage 2 S2.4)
+%% ============================================
+
+:- multifile multicall_linear_recursion:compile_multicall_pattern/6.
+
+% Fibonacci's shape over a number, exact, under any name:
+%   p(0, 0).
+%   p(1, 1).
+%   p(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, p(N1, F1), p(N2, F2), F is F1 + F2.
+% (F2 + F1 is also accepted, as add accepts H + Acc, and N + -1 and N + -2, which
+% is how SWI stores N - 1 and N - 2.) The multi-call linear recursion detector
+% comes before the tree recursion detector in rattle_pattern_order/1 and passes
+% the clauses, so the hook checks them; the tree hook gets only a pattern name,
+% so the Rattle target registers none there. Emitted as a loop over two running
+% values, not a memo: after k steps curr is Fib k and prev is Fib (k - 1), from
+% (prev, curr) = (1, 0), so the loop's values are Fib 1, ..., Fib n and it stops
+% as soon as it has Fib n, never computing Fib (n + 1). Refused: another base
+% value or index, a missing or third base clause, another guard (N > 0, N >= 2,
+% none), another step (N - 3), the calls or steps in another order, another
+% combine (F1 * F2, F1 + F1, F1 - F2), an extra goal or clause. Only the dialect
+% (.rs) form exists: the plain form (result ≡ TestFibSpec n) waits until the
+% counter-example search and the rewrite check (T4, R3) can read it (stage 2
+% plan, rule 3), so the hook declines it.
+multicall_linear_recursion:compile_multicall_pattern(rattle, PredStr, Base, Rec, _Memo, Code) :-
+    rattle_fib_shape(Base, Rec),
+    catch(b_getval(rattle_hook_options, Opts), _, Opts = []),
+    option(rattle_form(dialect), Opts, plain),
+    atom_string(PredAtom, PredStr),
+    sanitize_rattle_name(PredAtom, SafeAtom),
+    atom_string(SafeAtom, Name),
+    rattle_fib_code(Name, PredStr, Opts, Code).
+
+%% rattle_fib_shape(+BaseClauses, +RecClauses)
+%  True only for exactly the base clauses p(0, 0) and p(1, 1), in either order,
+%  and exactly one recursive clause of the shape above, all distinct variables.
+rattle_fib_shape([clause(B1, true), clause(B2, true)], [clause(RecHead, Body)]) :-
+    B1 =.. [Name, X1, Y1], B2 =.. [Name, X2, Y2],
+    msort([X1-Y1, X2-Y2], Bases), Bases == [0-0, 1-1],
+    RecHead =.. [Name, N, F],
+    var(N), var(F),
+    rattle_distinct_vars([N, F]),
+    rattle_user_goal(Body, Body1),
+    nonvar(Body1), Body1 = (Guard, R1),
+    nonvar(R1), R1 = (Step1, R2),
+    nonvar(R2), R2 = (Step2, R3),
+    nonvar(R3), R3 = (Call1G, R4),
+    nonvar(R4), R4 = (Call2G, Combine),
+    nonvar(Guard), Guard = (G1 > G2), G1 == N, G2 == 1,
+    nonvar(Step1), Step1 = (N1 is E1), var(N1), rattle_minus_k(E1, N, 1),
+    nonvar(Step2), Step2 = (N2 is E2), var(N2), rattle_minus_k(E2, N, 2),
+    rattle_user_goal(Call1G, Call1), nonvar(Call1), Call1 =.. [Name, C1, F1],
+    rattle_user_goal(Call2G, Call2), nonvar(Call2), Call2 =.. [Name, C2, F2],
+    C1 == N1, C2 == N2, var(F1), var(F2),
+    rattle_distinct_vars([N, F, N1, N2, F1, F2]),
+    nonvar(Combine), Combine = (R is Sum), R == F,
+    nonvar(Sum), Sum = (A + B),
+    (   A == F1, B == F2 -> true ; A == F2, B == F1 ).
+
+% N - K, or N + -K, which is how SWI stores it.
+rattle_minus_k(Expr, N, K) :-
+    nonvar(Expr),
+    NegK is -K,
+    (   Expr = (A - B), A == N, B == K
+    ->  true
+    ;   Expr = (A + B), A == N, B == NegK
+    ).
+
+%% rattle_fib_max(-Max): the largest n whose Fib n fits in an i64 (92).
+rattle_fib_max(Max) :-
+    rattle_fib_max(1, 0, 1, Max).
+rattle_fib_max(K, Prev, Curr, Max) :-
+    Next is Prev + Curr,
+    (   rattle_in_i64(Next)
+    ->  K1 is K + 1, rattle_fib_max(K1, Curr, Next, Max)
+    ;   Max = K
+    ).
+
+% Rust dialect: the loop with no contract, plus a main. The loop overflows for
+% n > 92 and gives 0 for negative n, where the Prolog fails, so main never calls
+% it outside 0..92: input(fixed) refuses such an n when it is generated, and
+% input(args) is the stage 2 driver with the domain 0..92 (rule 7), which
+% refuses 93 before any arithmetic.
+rattle_fib_code(Name, PredStr, Opts, Code) :-
+    option(input(Input), Opts, fixed),
+    rattle_fib_max(Max),
+    rattle_fib_main(Input, Name, Max, Opts, Main),
+    format(string(Code),
+'// Generated by UnifyWeaver Rattle Target - Two calls (Fibonacci, Rust dialect)
+// Predicate: ~w/2 (a loop over two running values; it stops at Fib n)
+
+fn ~w(n: i64) -> i64 {
+    let mut prev: i64 = 1;
+    let mut curr: i64 = 0;
+    for _ in 0..n {
+        let next = prev + curr;
+        prev = curr;
+        curr = next;
+    }
+    curr
+}
+
+~s', [PredStr, Name, Main]).
+
+rattle_fib_main(fixed, Name, Max, Opts, Main) :-
+    !,
+    option(n(N), Opts, 0),
+    must_be(integer, N),
+    (   N >= 0, N =< Max
+    ->  true
+    ;   throw(error(domain_error(rattle_fib_n, N),
+                    context(rattle_target:compile_predicate/3,
+                            'n is outside 0..92: negative n fails in Prolog, and Fib 93 leaves the i64 range')))
+    ),
+    format(string(Main),
+'fn main() {
+    println!("{}", ~w(~d));
+}
+', [Name, N]).
+rattle_fib_main(args, Name, Max, _Opts, Main) :-
+    !,
+    format(string(Call), "~w(driver_input)", [Name]),
+    rattle_driver_main(dialect, i64(0, Max), Call, Main).
+rattle_fib_main(Input, _, _, _, _) :-
+    throw(error(domain_error(rattle_input, Input), context(rattle_target:compile_predicate/3, _))).
 
 %% ============================================
 %% DRIVER MAIN (stage 2)
