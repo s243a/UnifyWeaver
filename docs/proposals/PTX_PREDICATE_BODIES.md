@@ -40,6 +40,13 @@ classified from their clauses: `ptx_predicate/2` accepts them by
 classification, not by name, and `ptx_predicate_plan/5` runs the list
 (§4, "What exists"). The WAM tier is planned but not yet run.
 
+**tree_distance/3 on the method list (Dec 22):** the named builder has a
+method list too: its named kernel, built on the whole tree, answers the
+rows within its bound and leaves the deeper rows `incomplete`; the parent
+walk derived from its clauses (`tree_walk.pl`) takes those, and SWI the
+rest (§4, "tree_distance/3 on the method list"). **Exists**, with CPU
+parity; GPU checks in `examples/ptx_rows/gpu_check_tree_distance_methods.py`.
+
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
 other predicate bodies can lower, to what, and what must fall back.
@@ -420,6 +427,67 @@ list **[dot]**: it runs in the parity tests only (§5).
   addendum's definition; no host; the inference limit; the PyTorch op on
   CPU tensors). CPU only: the host tier runs on the CPU by design, and
   the device method is the row op the GPU checks already cover.
+
+### tree_distance/3 on the method list (Dec 22)
+
+Until now `ptx_predicate_plan/5` refused the named builder, and the named
+kernel refused a whole tree with a node deeper than its bound, so the rows
+past the bound had nowhere to go. Now `tree_distance/3` has its own list,
+in the addendum's spirit (named kernels first, then the parent walk, then
+the host), with only methods that run today:
+
+```prolog
+:- ptx_predicate(tree_distance/3, [
+       inputs([a-node, b-node]), outputs([dist-int]),
+       tables([parent/2]), bound(max_depth(64)),
+       methods([named(builder),       % #4498's kernel, to its bound (default list)
+                parent_walk([]),      % tree_walk.pl, lowered from its clauses
+                host(swi)])           % the checked wrapper only
+   ]).
+```
+
+- **The tree** is `root/1` and `parent/2` facts, as the addendum's
+  definition and the walk read them (`parent(R, 0)` with no `root/1` fact
+  is read as `root(R)`, as `tree_distance_decl.pl` writes it). It is
+  checked as `ptx_tree/2` checks it (`valid_tree/0`) before anything is
+  planned, and every tier uses the same ID domain, the node count `N`.
+- **The bound** `K` is the declaration's `bound(max_depth(K))`, else the
+  options' `max_depth(K)` (a different value from both is refused), else
+  the program's `ptx_bound(anc/2, max_depth(K))`.
+- **`named(builder)`** builds #4498's kernel on the whole tree
+  (`build_kernel_source(..., deep=True)`): a node deeper than `K` gets a
+  zero path row and a `deep` table entry, and a row whose two IDs are
+  known and either is deep is `incomplete` with `dist` 0. An unknown ID
+  still decides the row first (`bad`), as in the walk. With no deep node
+  the kernel is exactly the one built without `deep` (the tests compare
+  the PTX). `named(ancestry)` is accepted too: its chain is as wide as the
+  tree, so it answers every row. `named(bsearch)` is refused on the list
+  for now (no CPU simulator, and its path rows are as wide as the bound).
+  Skipped when the IDs are not numbered root first (node 1 the root, every
+  parent an earlier node: what the named kernels read), or when a table
+  offset would pass 2^24 (builder `N·(K + 1)`, ancestry `N·(depth + 1)`).
+- **`parent_walk(Opts)`** lowers `examples/ptx_rows/tree_walk.pl`'s
+  `walk_distance/3` with both of its bounds set to `max_depth(KW)`
+  (default: the tree's depth, so it answers every row it gets) and, unless
+  `Opts` or the plan's options give `loop(...)`, the in-kernel loop (§11)
+  with 16 levels a trip, so the kernel does not grow with `KW`. Skipped
+  when an available named method before it leaves it no row: the builder
+  with no node deeper than `K`, or the ancestry chain.
+- **`host(swi)`** is the same walk in SWI with its bounds lifted and the
+  inference limit (default 10,000,000), the checked wrapper only, as for
+  the other predicates.
+- **The chain** is `wam_circuit_py/ptx_named_methods.py`, beside
+  `ptx_methods.py` for now: `NamedChain.run_cpu` on the simulator and
+  SWI; `NamedChainOp(x)` is the first GPU method alone (the named kernel,
+  no sync once warm), and `NamedChainOp.checked(x)` runs each later method
+  on the rows still `incomplete`, reading them back. Only `incomplete` rows
+  move on, and every result names its `method`.
+- **Tests.** `tests/test_ptx_tree_distance_methods.py` (the deep kernel
+  rows; the chain against the addendum's `tree_distance_row/3` on every
+  row, with the walk unrolled, in host passes and in the in-kernel loop;
+  without the host and past its inference limit; the PyTorch op on CPU
+  tensors) and `tests/test_ptx_method_policy.pl` (the plan's methods,
+  skips and refusals).
 
 ## 5. Worked example: `tree_distance/3` from its definition
 

@@ -6,8 +6,7 @@
 
 * the plan: ``lowered(rows)`` available for a predicate whose clauses
   lower, ``host(swi)`` last, ``wam([])`` (when listed) skipped with the
-  WAM circuit's reason; refused before anything runs when no GPU method is available,
-  and for a predicate with a named builder;
+  WAM circuit's reason; refused before anything runs when no GPU method is available;
 * the chain on the PTX simulator: only ``incomplete`` rows move on, and
   the host tier (SWI with the bounds lifted) gives the answer the row
   kernel gives with a larger bound, on the bounded recursions of
@@ -101,10 +100,16 @@ class PlanTest(unittest.TestCase):
             PM.plan([], "root_path/2", T.INCOMPLETE_FACTS, program_text=text)
         self.assertIn("parity_check_only", str(cm.exception))
 
-    def test_named_builder_is_not_planned(self):
+    def test_named_builder_plan(self):
+        # tree_distance/3 has its own method list (ptx_named_methods.py,
+        # tests/test_ptx_tree_distance_methods.py); it needs a bound.
         with self.assertRaises(R.Refused) as cm:
             PM.plan([T.DEFINITION], "tree_distance/3", T.tree_facts(T.DECL_TREE))
-        self.assertIn("ptx_predicate_export", str(cm.exception))
+        self.assertIn("ptx_named_bound", str(cm.exception))
+        p = PM.plan([T.DEFINITION], "tree_distance/3", T.tree_facts(T.DECL_TREE),
+                    options={"max_depth": 64})
+        self.assertEqual([m["method"] for m in p["methods"]],
+                         ["named(builder)", "parent_walk([])", "host(swi)"])
 
 
 @unittest.skipUnless(T.HAVE_SWIPL, "needs swipl")

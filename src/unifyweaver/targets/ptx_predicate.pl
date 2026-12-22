@@ -55,6 +55,22 @@
 %   ([dot], note section 4): only the checked wrapper calls it, for the
 %   rows that every GPU method left incomplete.
 %
+% * tree_distance/3, the named builder, has a method list too
+%   (section 4, "tree_distance/3 on the method list"):
+%
+%     :- ptx_predicate(tree_distance/3, [..., bound(max_depth(64)),
+%            methods([named(builder),        % #4498's kernel, to its bound
+%                     parent_walk([]),       % tree_walk.pl, from clauses
+%                     host(swi)])]).         % the checked wrapper only
+%
+%   named(builder | ancestry) is the named kernel, built on the whole
+%   tree: a row with a node deeper than the bound is incomplete, not a
+%   refused tree. parent_walk(Opts) lowers examples/ptx_rows/tree_walk.pl's
+%   walk_distance/3 (the addendum's parent walk, written as clauses) with
+%   its bound set to max_depth(K) (default: the tree's depth) and, unless
+%   Opts give loop(_) options, the in-kernel loop. host(swi) runs the same
+%   walk in SWI with the bound lifted. ptx_predicate_plan/5 plans it.
+%
 % Export from the command line (named builders):
 %   swipl scripts/ptx_predicate_export.pl -- FILE NAME/ARITY
 % Plan a classified predicate:
@@ -74,6 +90,7 @@
 :- use_module(ptx_body_shape, [ptx_body_shape/3]).
 :- use_module(ptx_row_lower, [ptx_row_lower/5]).
 :- use_module(wam_circuit_target, [compile_predicate_to_circuit/3]).
+:- use_module(ptx_fact_load, [ptx_check_obligations/2]).
 
 :- dynamic declared/2.
 
@@ -99,6 +116,11 @@ check_pi(PI) :-
     ).
 
 named_declaration(PI, Options) :-
+    named_spec(PI, Options, Spec),
+    retractall(declared(PI, _)),
+    assertz(declared(PI, Spec)).
+
+named_spec(PI, Options, spec(Inputs, Outputs, Tables, D, Target, Params, Gradient, Methods)) :-
     option_value(inputs(Inputs), Options, inputs),
     option_value(outputs(Outputs), Options, outputs),
     option_value(tables(Tables), Options, tables),
@@ -120,8 +142,9 @@ named_declaration(PI, Options) :-
     option_or(gradient(Gradient), Options, gradient(stop)),
     check_gradient(Gradient),
     check_arity(PI, Inputs, Outputs),
-    retractall(declared(PI, _)),
-    assertz(declared(PI, spec(Inputs, Outputs, Tables, D, Target, Params, Gradient))).
+    named_default_methods(PI, Default),
+    option_or(methods(Methods), Options, methods(Default)),
+    check_named_methods(PI, Methods).
 
 option_value(Opt, Options, Name) :-
     (   memberchk(Opt, Options)
@@ -162,13 +185,14 @@ ptx_predicate_spec(PI, Spec) :-
     PI = Name/Arity,
     spec_dict(Decl, Name, Arity, Spec).
 
-spec_dict(spec(Inputs, Outputs, Tables, D, Target, Params, Gradient), Name, Arity,
+spec_dict(spec(Inputs, Outputs, Tables, D, Target, Params, Gradient, Methods), Name, Arity,
           _{name:Name, arity:Arity, inputs:Ins, outputs:Outs,
             tables:Tabs, max_depth:D, target:Target,
-            params:Params, gradient:Gradient}) :-
+            params:Params, gradient:Gradient, methods:Ms}) :-
     maplist(column_name, Inputs, Ins),
     maplist(column_name, Outputs, Outs),
-    maplist(pi_text, Tables, Tabs).
+    maplist(pi_text, Tables, Tabs),
+    maplist(term_text, Methods, Ms).
 spec_dict(generic(Inputs, Outputs, Methods, Target, Params, Gradient), Name, Arity,
           _{name:Name, arity:Arity, inputs:Ins, outputs:Outs,
             methods:Ms, target:Target, params:Params,
@@ -352,9 +376,11 @@ ptx_predicate_plan(PI, Program, Facts, Options, Plan) :-
     must_be(list, Facts),
     must_be(list, Options),
     (   named_builder(PI)
-    ->  domain_error(ptx_predicate_plan_without_named_builder(use(ptx_predicate_export/2)), PI)
-    ;   true
-    ),
+    ->  named_plan(PI, Program, Facts, Options, Plan)
+    ;   generic_plan(PI, Program, Facts, Options, Plan)
+    ).
+
+generic_plan(PI, Program, Facts, Options, Plan) :-
     plan_declaration(PI, Program, generic(Inputs, Outputs, Methods, Target, _, _)),
     ptx_body_shape(PI, Program, Report),
     check_interface(PI, Report, Inputs, Outputs),
@@ -462,3 +488,274 @@ cleanup_program_module(M) :-
            abolish(M:N/A)).
 
 term_text(T, S) :- format(string(S), "~q", [T]).
+
+% ---------------------------------------------------------------------------
+% tree_distance/3 on the method list (PTX_PREDICATE_BODIES.md section 4,
+% "tree_distance/3 on the method list").
+
+named_default_methods(tree_distance/3, [named(builder), parent_walk([]), host(swi)]).
+
+% The parent walk's default lowering when its options give no loop(_):
+% the in-kernel loop (note section 11) with 16 levels a trip, so the
+% kernel's size does not grow with the walk's bound.
+walk_default_loop([loop(in_kernel), loop(levels_per_pass(16))]).
+
+%% check_named_methods(+PI, +Methods)
+%  Each kind at most once, host(swi) last, and a GPU method (named or
+%  parent_walk).
+check_named_methods(PI, Methods) :-
+    must_be(list, Methods),
+    (   Methods == [] -> domain_error(ptx_methods_nonempty, Methods) ; true ),
+    maplist(check_named_method, Methods),
+    maplist(named_method_kind, Methods, Kinds),
+    (   sort(Kinds, Unique), same_length(Unique, Kinds)
+    ->  true
+    ;   domain_error(ptx_methods_each_once, Methods)
+    ),
+    (   memberchk(host, Kinds), \+ last(Kinds, host)
+    ->  domain_error(ptx_method_host_last, Methods)
+    ;   true
+    ),
+    (   member(K, Kinds), K \== host
+    ->  true
+    ;   domain_error(ptx_methods_with_a_gpu_method(PI), Methods)
+    ).
+
+check_named_method(M) :- var(M), !, instantiation_error(M).
+check_named_method(named(L)) :- !,
+    (   var(L) -> instantiation_error(L)
+    ;   memberchk(L, [builder, ancestry]) -> true
+    ;   L == bsearch
+    % No CPU simulator, and its path rows are only as wide as the bound.
+    ->  domain_error(ptx_named_lowering_on_method_list(builder_or_ancestry), L)
+    ;   domain_error(ptx_named_lowering, L)
+    ).
+check_named_method(parent_walk(Opts)) :- !,
+    must_be(list, Opts),
+    maplist(check_walk_option, Opts).
+check_named_method(host(swi)) :- !.
+check_named_method(host(swi, Opts)) :- !,
+    must_be(list, Opts),
+    maplist(check_host_option, Opts).
+check_named_method(M) :-
+    domain_error(ptx_named_method, M).
+
+check_walk_option(O) :- var(O), !, instantiation_error(O).
+check_walk_option(max_depth(K)) :- !, must_be(nonneg, K).
+check_walk_option(loop(L)) :- !, must_be(nonvar, L).
+check_walk_option(O) :- domain_error(ptx_parent_walk_option, O).
+
+named_method_kind(named(_), named).
+named_method_kind(parent_walk(_), parent_walk).
+named_method_kind(host(_), host).
+named_method_kind(host(_, _), host).
+
+%% named_plan(+PI, +Program, +Facts, +Options, -Plan)
+%  The plan for tree_distance/3. The tree is root/1 and parent/2 facts
+%  (Program's ground facts and Facts), as the addendum's definition and
+%  the parent walk read them; parent(R, 0) with no root/1 fact is read as
+%  root(R), as tree_distance_decl.pl writes it. The tree is checked as
+%  ptx_tree/2 checks it (valid_tree/0) before anything else. The bound K
+%  is the declaration's bound(max_depth(K)), or the options' max_depth(K),
+%  or the program's ptx_bound(anc/2, max_depth(K)).
+%
+%  Plan: _{predicate, target, methods, ids, max_depth, tree_depth,
+%  deep_nodes, walk}. ids is the node count N; deep_nodes counts the
+%  nodes deeper than K; walk is _{program, predicate, facts}, what the
+%  parent walk and the host tier read.
+%  - named(L): available with _{lowering, parents, max_depth}, or skipped
+%    when the IDs are not numbered root first (node 1 the root, every
+%    parent an earlier node: what #4498's kernels read), or when a table
+%    offset would pass 2^24 (builder: N * (K + 1); ancestry:
+%    N * (depth + 1)).
+%  - parent_walk(Opts): available with its export and max_depth, or
+%    skipped when an available named method before it leaves it no row
+%    (the builder with no node deeper than K, or the ancestry lowering,
+%    whose chain is as wide as the tree), or with the row lowering's
+%    refusal.
+%  - host(swi[, Opts]): available with its inference_limit.
+named_plan(PI, Program, Facts, Options, Plan) :-
+    named_plan_declaration(PI, Program, Decl),
+    (   Decl = spec(_, _, _, DeclK, Target, _, _, Methods)
+    ->  true
+    ;   named_default_methods(PI, Methods), DeclK = none, Target = sm_75
+    ),
+    named_bound(PI, Program, Options, DeclK, K),
+    tree_facts(Program, Facts, Roots, Parents),
+    ptx_check_obligations([load_check(tree(root/1, parent/2))],
+                          [root/1-Roots, parent/2-Parents]),
+    tree_shape(Roots, Parents, Tree),
+    Tree = tree(N, Root, ParentList, Depths, TopDown),
+    max_list(Depths, D),
+    include(<(K), Depths, DeepDs), length(DeepDs, Deep),
+    walk_program_file(WalkFile),
+    append(Roots, Parents, WalkFacts),
+    Ctx = _{pi:PI, n:N, root:Root, parents:ParentList, top_down:TopDown,
+            max_depth:K, tree_depth:D, deep:Deep, walk_file:WalkFile,
+            walk_facts:WalkFacts, options:Options},
+    foldl(named_plan_method(Ctx), Methods, Entries, false, _),
+    (   member(E, Entries), E.kind \== host, E.status == available
+    ->  true
+    ;   findall(Meth-Why, ( member(E, Entries), get_dict(status, E, skipped),
+                            get_dict(method, E, Meth), get_dict(reason, E, Why) ), Skipped),
+        throw(error(ptx_no_gpu_method(PI, Skipped), context(ptx_predicate_plan/5, _)))
+    ),
+    term_text(PI, PIText),
+    facts_text(WalkFacts, FactsText),
+    Plan = _{predicate:PIText, target:Target, methods:Entries, ids:N, max_depth:K,
+             tree_depth:D, deep_nodes:Deep,
+             walk:_{program:WalkFile, predicate:"walk_distance/3", facts:FactsText}}.
+
+named_plan_declaration(PI, Program, Decl) :-
+    findall(O, member((:- ptx_predicate(PI, O)), Program), Os),
+    (   Os = [Opts]
+    ->  named_spec(PI, Opts, Decl)
+    ;   Os = [_, _|_]
+    ->  domain_error(one_ptx_predicate_declaration, PI)
+    ;   declared(PI, Decl)
+    ->  true
+    ;   Decl = none
+    ).
+
+named_bound(PI, Program, Options, DeclK, K) :-
+    (   memberchk(max_depth(OptK), Options) -> true ; OptK = none ),
+    (   DeclK \== none, OptK \== none, DeclK =\= OptK
+    ->  domain_error(ptx_named_bound_agrees(PI, bound(max_depth(DeclK))), max_depth(OptK))
+    ;   DeclK \== none
+    ->  K = DeclK
+    ;   OptK \== none
+    ->  K = OptK
+    ;   member((:- ptx_bound(anc/2, max_depth(K))), Program)
+    ->  true
+    ;   existence_error(ptx_named_bound(PI), max_depth)
+    ),
+    must_be(nonneg, K).
+
+% root/1 and parent/2 rows: Program's ground facts, then Facts.
+tree_facts(Program, Facts, Roots, Parents) :-
+    append(Program, Facts, All),
+    findall(root(R), ( member(F, All), F = root(R), ground(F) ), Roots0),
+    findall(parent(C, P), ( member(F, All), F = parent(C, P), ground(F) ), Parents0),
+    (   Roots0 == [],
+        findall(C, member(parent(C, 0), Parents0), [R])
+    ->  Roots = [root(R)],
+        exclude(==(parent(R, 0)), Parents0, Parents)
+    ;   Roots = Roots0, Parents = Parents0
+    ).
+
+% tree_shape(+Roots, +Parents, -tree(N, Root, ParentList, Depths, TopDown))
+% for a tree that passed the tree check: nodes 1..N, ParentList[i] the
+% parent of node i (0 for the root), Depths[i] its depth, TopDown true
+% when node 1 is the root and every parent is an earlier node.
+tree_shape([root(Root)], Parents, tree(N, Root, ParentList, Depths, TopDown)) :-
+    findall(C-P, member(parent(C, P), Parents), CPs),
+    msort([Root-0|CPs], Pairs),
+    length(Pairs, N),
+    pairs_values(Pairs, ParentList),
+    (   Root =:= 1, forall(member(C-P, CPs), P < C) -> TopDown = true ; TopDown = false ),
+    list_to_assoc(Pairs, Up),
+    empty_assoc(Memo0),
+    numlist(1, N, Nodes),
+    depths(Nodes, Up, Memo0, Depths).
+
+depths([], _, _, []).
+depths([X|Xs], Up, Memo0, [D|Ds]) :-
+    depth_of(X, Up, Memo0, Memo1, D),
+    depths(Xs, Up, Memo1, Ds).
+
+% Climb to a node whose depth is known, or to the root (depth 0), then
+% set the depths of the climbed nodes on the way down: iterative, so a
+% deep chain does not recurse deeply, and each node is climbed once.
+depth_of(X, Up, Memo0, Memo, D) :-
+    climb_known(X, Up, Memo0, [], Path, Base),
+    foldl([Y, B0-M0, B-M]>>( B is B0 + 1, put_assoc(Y, M0, B, M) ),
+          Path, Base-Memo0, D-Memo).
+
+% Path: the climbed nodes, nearest the known one first; Base: the depth
+% above the first of them (-1 when it is the root).
+climb_known(X, Up, Memo, Acc, Path, Base) :-
+    (   get_assoc(X, Memo, B)
+    ->  Path = Acc, Base = B
+    ;   get_assoc(X, Up, 0)
+    ->  Path = [X|Acc], Base = -1
+    ;   get_assoc(X, Up, P),
+        climb_known(P, Up, Memo, [X|Acc], Path, Base)
+    ).
+
+named_plan_method(Ctx, M, Entry, NamedBefore0, NamedBefore) :-
+    term_text(M, Text),
+    named_method_kind(M, Kind),
+    named_method_(Kind, M, Ctx, NamedBefore0, Result),
+    (   Result = available(Extra)
+    ->  Entry = _{method:Text, kind:Kind, status:available}.put(Extra),
+        (   NamedBefore0 \== false
+        ->  NamedBefore = NamedBefore0
+        ;   Kind == named, M = named(ancestry)
+        ->  NamedBefore = no_row_left(M)                 % the chain is as wide as the tree
+        ;   Kind == named, Ctx.deep =:= 0
+        ->  NamedBefore = no_node_past(max_depth(Ctx.max_depth))
+        ;   NamedBefore = NamedBefore0
+        )
+    ;   Result = skipped(Why),
+        term_text(Why, WhyText),
+        Entry = _{method:Text, kind:Kind, status:skipped, reason:WhyText},
+        NamedBefore = NamedBefore0
+    ).
+
+named_method_(named, named(L), Ctx, _, Result) :-
+    fp32_exact(M),
+    N = Ctx.n,
+    (   Ctx.top_down \== true
+    ->  Result = skipped(named_needs_root_first_ids)
+    ;   L == builder, N * (Ctx.max_depth + 1) > M
+    ->  Result = skipped(too_large(N, max_depth(Ctx.max_depth)))
+    ;   L == ancestry, N * (Ctx.tree_depth + 1) > M
+    ->  Result = skipped(too_large(N, tree_depth(Ctx.tree_depth)))
+    ;   Result = available(_{lowering:L, parents:Ctx.parents, max_depth:Ctx.max_depth})
+    ).
+named_method_(parent_walk, parent_walk(Opts), Ctx, NamedBefore, Result) :-
+    (   NamedBefore \== false
+    ->  Result = skipped(NamedBefore)
+    ;   (   memberchk(max_depth(KW), Opts) -> true ; KW = Ctx.tree_depth ),
+        exclude([O]>>(O = max_depth(_)), Opts, Own0),
+        exclude([O]>>(O = max_depth(_)), Ctx.options, Rest),
+        (   ( member(loop(_), Own0) ; member(loop(_), Rest) )
+        ->  Own = Own0
+        ;   walk_default_loop(Own)
+        ),
+        append(Own, Rest, LOpts),
+        walk_program(Ctx.walk_file, KW, Program),
+        catch(( ptx_row_lower(walk_distance/3, Program, Ctx.walk_facts, LOpts, Export)
+              -> Result = available(_{export:Export, max_depth:KW})
+              ;  Result = skipped(lowering_failed)
+              ),
+              error(E, _),
+              Result = skipped(E))
+    ).
+named_method_(host, M, _, _, available(_{inference_limit:L})) :-
+    default_inference_limit(L0),
+    (   M = host(swi, Opts), memberchk(inference_limit(L1), Opts) -> L = L1 ; L = L0 ).
+
+fp32_exact(16777216).
+
+% The parent walk's clauses with both recursions bounded by KW.
+walk_program(File, KW, Program) :-
+    setup_call_cleanup(open(File, read, S), read_terms(S, Terms), close(S)),
+    maplist(set_walk_bound(KW), Terms, Program).
+
+set_walk_bound(KW, (:- ptx_bound(PI, max_depth(_))), (:- ptx_bound(PI, max_depth(KW)))) :- !.
+set_walk_bound(_, T, T).
+
+read_terms(S, Terms) :-
+    read_term(S, T, []),
+    (   T == end_of_file -> Terms = [] ; Terms = [T|Rest], read_terms(S, Rest) ).
+
+walk_program_file(File) :-
+    module_property(ptx_predicate, file(MF)),
+    file_directory_name(MF, Dir),
+    atomic_list_concat([Dir, '/../../../examples/ptx_rows/tree_walk.pl'], F0),
+    absolute_file_name(F0, File).
+
+facts_text(Facts, Text) :-
+    with_output_to(string(Text),
+                   forall(member(F, Facts), format("~q. ", [F]))).

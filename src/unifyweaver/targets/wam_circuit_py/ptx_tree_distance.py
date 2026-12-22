@@ -94,13 +94,20 @@ OUTPUTS = ("dist", "bad")
 # --------------------------------------------------------------------------
 # Host preparation
 # --------------------------------------------------------------------------
-def prepare_tree(parents: Sequence[int], max_depth: int) -> Dict[str, Any]:
+def prepare_tree(parents: Sequence[int], max_depth: int, *,
+                 deep: bool = False) -> Dict[str, Any]:
     """Root-first path rows and depths for one rooted, numbered tree.
 
     ``parents[i]`` is the parent of node ``i + 1``; node 1 is the root
     (parent 0) and every other parent is an earlier node, as in #4469.
     Raises ``ValueError`` for a forest, a cycle, or a node deeper than
     ``max_depth`` (the declared bound applies to each node's depth).
+
+    With ``deep=True`` a node deeper than ``max_depth`` is kept instead
+    (the method policy, PTX_PREDICATE_BODIES.md §4): its path row and its
+    ``depth`` entry are zeros, ``deep`` marks it 1, and a row that reads it
+    is ``incomplete`` (``build_case(..., deep=True)``), so a later method
+    answers it. ``tree_depth`` is the deepest node's depth either way.
     """
     if type(max_depth) is not int or max_depth < 0:
         raise ValueError(f"max_depth must be a non-negative int, not {max_depth!r}")
@@ -110,22 +117,33 @@ def prepare_tree(parents: Sequence[int], max_depth: int) -> Dict[str, Any]:
     if n > FP32_EXACT_INT_MAX:
         raise ValueError("too many nodes for exact float32 IDs")
     width = max_depth + 1
-    paths: List[List[int]] = []
+    paths: List[Optional[List[int]]] = []
     depth: List[int] = []
+    true_depth: List[int] = []
     for node, parent in enumerate(parents, 1):
         if type(parent) is not int:
             raise TypeError("integer parent IDs required")
         if node > 1 and not 1 <= parent < node:
             raise ValueError("expected one topologically numbered tree")
+        d = true_depth[parent - 1] + 1 if parent else 0
+        true_depth.append(d)
+        if d > max_depth:
+            if not deep:
+                raise ValueError(f"node {node} has depth {d} > max_depth {max_depth}")
+            paths.append(None)
+            depth.append(0)
+            continue
         path = paths[parent - 1] + [node] if parent else [node]
-        if len(path) - 1 > max_depth:
-            raise ValueError(f"node {node} has depth {len(path) - 1} > max_depth {max_depth}")
         paths.append(path)
-        depth.append(len(path) - 1)
+        depth.append(d)
     flat: List[int] = []
     for path in paths:
-        flat.extend(path + [0] * (width - len(path)))
-    return {"n": n, "max_depth": max_depth, "width": width, "paths": flat, "depth": depth}
+        flat.extend((path or []) + [0] * (width - len(path or [])))
+    out = {"n": n, "max_depth": max_depth, "width": width, "paths": flat, "depth": depth,
+           "tree_depth": max(true_depth)}
+    if deep:
+        out["deep"] = [1 if p is None else 0 for p in paths]
+    return out
 
 
 # --------------------------------------------------------------------------
@@ -145,11 +163,16 @@ def max_nodes(max_depth: int) -> int:
     return FP32_EXACT_INT_MAX // (max_depth + 1)
 
 
-def build_case(n: int, max_depth: int) -> Dict[str, Any]:
+def build_case(n: int, max_depth: int, *, deep: bool = False) -> Dict[str, Any]:
     """The tree-distance circuit for ``n`` nodes and the given bound.
 
     The tables in ``state0`` are placeholders of the right size; the real
     tables are uploaded separately and shared by every row.
+
+    ``deep=True`` adds a ``deep`` table (1 for a node deeper than the bound,
+    ``prepare_tree(..., deep=True)``): a row with two known IDs, either of
+    them deep, is ``incomplete`` with ``dist`` 0. An unknown ID still
+    decides the row first (``bad``), as in the parent walk.
     """
     width = max_depth + 1
     m = FP32_EXACT_INT_MAX
@@ -198,18 +221,37 @@ def build_case(n: int, max_depth: int) -> Dict[str, Any]:
     for s in ("sa", "sb"):
         ops.append({"op": "affine", "out": f"{s}_d", "bias": -1, "terms": [{"w": 1, "x": s}]})
         ops.append({"op": "index_read", "out": f"{s}_depth", "table": "depth", "index": f"{s}_d"})
+        if deep:
+            ops.append({"op": "index_read", "out": f"{s}_deep", "table": "deep",
+                        "index": f"{s}_d"})
     ops.append({"op": "affine", "out": "raw", "bias": 2,
                 "terms": [{"w": 1, "x": "sa_depth"}, {"w": 1, "x": "sb_depth"},
                           {"w": -2, "x": "common"}]})
-    ops.append({"op": "reglu", "out": "dist", "gate": "both", "val": "raw"})
+    gate = "both"
+    if deep:
+        # 4. A known node past the bound: the row is incomplete, dist 0.
+        any_deep = {"op": "or", "args": [{"op": "eq", "args": ["sa_deep", 1]},
+                                         {"op": "eq", "args": ["sb_deep", 1]}]}
+        # (boolean "and" takes two arguments; "both" is the ID check above)
+        ops.append({"op": "boolean", "out": "incomplete",
+                    "expr": {"op": "and", "args": ["both", any_deep]}})
+        ops.append({"op": "boolean", "out": "answered",
+                    "expr": {"op": "and", "args": ["both", {"op": "not", "args": [any_deep]}]}})
+        gate = "answered"
+    ops.append({"op": "reglu", "out": "dist", "gate": gate, "val": "raw"})
 
+    tables = [
+        {"name": "paths", "size": n * width, "grid": [0, n]},
+        {"name": "depth", "size": n, "grid": [0, max_depth]},
+    ]
+    state_tables = {"paths": [0] * (n * width), "depth": [0] * n}
+    if deep:
+        tables.append({"name": "deep", "size": n, "grid": [0, 1]})
+        state_tables["deep"] = [0] * n
     return {
-        "name": f"tree_distance_n{n}_d{max_depth}",
+        "name": f"tree_distance_n{n}_d{max_depth}" + ("_deep" if deep else ""),
         "decls": {
-            "tables": [
-                {"name": "paths", "size": n * width, "grid": [0, n]},
-                {"name": "depth", "size": n, "grid": [0, max_depth]},
-            ],
+            "tables": tables,
             "wires": [
                 {"name": "fail", "grid": [0, 1]},
                 {"name": "incomplete", "grid": [0, 1]},
@@ -220,7 +262,7 @@ def build_case(n: int, max_depth: int) -> Dict[str, Any]:
             ],
         },
         "state0": {
-            "tables": {"paths": [0] * (n * width), "depth": [0] * n},
+            "tables": state_tables,
             "wires": {"fail": 0, "incomplete": 0, "a": 0, "b": 0, "dist": 0, "bad": 0},
             "status": "ok",
         },
@@ -287,8 +329,15 @@ def build_kernel_source(
     target: str = DEFAULT_TARGET,
     ptx_version: str = DEFAULT_PTX_VERSION,
     lowering: str = "builder",
+    deep: bool = False,
 ) -> Dict[str, Any]:
     """The row kernel for a tree, without any GPU framework.
+
+    ``deep=True`` keeps nodes deeper than ``max_depth`` (``prepare_tree``):
+    the builder's rows that read one are ``incomplete``; the ancestry
+    lowering's chain is as wide as the tree's depth, so it answers them; the
+    bsearch lowering refuses such a tree. With no deep node, every lowering
+    builds the kernel it builds without ``deep``.
 
     Returns ``tree`` (``prepare_tree``), ``case`` and ``prog`` (the circuit
     and its lowering), ``init`` (initial wires), ``ptx`` (the PTX text,
@@ -301,7 +350,11 @@ def build_kernel_source(
     if lowering not in LOWERINGS:
         raise ValueError(f"lowering must be one of {LOWERINGS}, not {lowering!r}")
     # Validates the tree (one root, topological, depth bound) either way.
-    tree = prepare_tree(parents, max_depth)
+    tree = prepare_tree(parents, max_depth, deep=deep)
+    has_deep = any(tree.get("deep", ()))
+    if lowering == "bsearch" and has_deep:
+        raise ValueError(f"the bsearch lowering has no rows past max_depth {max_depth}: "
+                         f"the tree is {tree['tree_depth']} deep")
     if lowering == "bsearch":
         # Written directly as PTX, not through the Circuit IR: no circuit,
         # so no CPU simulator (see ptx_tree_distance_bsearch).
@@ -313,7 +366,7 @@ def build_kernel_source(
         return {"tree": tree, "case": None, "prog": None, "init": None, "ptx": ptx,
                 "host_tables": t["host"], "table_layout": t["layout"]}
     if lowering == "builder":
-        case = build_case(tree["n"], max_depth)
+        case = build_case(tree["n"], max_depth, deep=has_deep)
         tables = tree
     else:
         case = ancestry_case(parents)
@@ -400,11 +453,14 @@ class TreeDistanceOp:
         target: str = DEFAULT_TARGET,
         ptx_version: str = DEFAULT_PTX_VERSION,
         lowering: str = "builder",
+        deep: bool = False,
     ) -> None:
+        """``deep``: keep nodes deeper than ``max_depth``; rows that need
+        one are ``incomplete`` (``build_kernel_source``)."""
         if not HAVE_TORCH:
             raise ImportError("torch is required for TreeDistanceOp")
         src = build_kernel_source(parents, max_depth=max_depth, target=target,
-                                  ptx_version=ptx_version, lowering=lowering)
+                                  ptx_version=ptx_version, lowering=lowering, deep=deep)
         self.tree, self.lowering, self.case = src["tree"], lowering, src["case"]
         self.prog, self.init, self.ptx = src["prog"], src["init"], src["ptx"]
         self._host_tables = src["host_tables"]

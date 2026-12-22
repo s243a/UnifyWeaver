@@ -150,11 +150,6 @@ test(no_gpu_method_refused) :-
     plan_refused([methods([wam([]), host(swi)])], E),
     assertion(E = ptx_no_gpu_method(near/4, [_-_])).
 
-test(named_builder_not_planned,
-     [throws(error(domain_error(ptx_predicate_plan_without_named_builder(_), tree_distance/3), _))]) :-
-    near_program(P),
-    decl_tree(F),
-    ptx_predicate_plan(tree_distance/3, P, F, [], _).
 
 test(parity_check_only) :-
     % The program declares tree_distance/3 as named; planning the
@@ -166,3 +161,103 @@ test(parity_check_only) :-
     assertion(E = ptx_no_gpu_method(near/4, [_-"parity_check_only(named_method)"])).
 
 :- end_tests(ptx_predicate_plan).
+
+% tree_distance/3 on the method list (note section 4): the named kernel,
+% then the parent walk, then SWI.
+
+td_decl(Methods, (:- ptx_predicate(tree_distance/3,
+                                   [inputs([a-node, b-node]), outputs([dist-int]),
+                                    tables([parent/2]), bound(max_depth(1))|Methods]))).
+
+td_plan(Methods, Facts, Plan) :-
+    td_decl(Methods, D),
+    ptx_predicate_plan(tree_distance/3, [D], Facts, [], Plan).
+
+td_refused(Methods, Facts, Formal) :-
+    catch(( td_plan(Methods, Facts, _), Formal = none ), error(Formal, _), true).
+
+:- begin_tests(ptx_tree_distance_plan).
+
+test(default_methods) :-
+    % Nodes 4 to 7 are deeper than the bound 1: the walk has rows to take,
+    % bounded by the tree's depth (3).
+    decl_tree(F),
+    td_plan([], F, P),
+    statuses(P, Ss),
+    assertion(Ss == ["named(builder)"-available, "parent_walk([])"-available,
+                     "host(swi)"-available]),
+    assertion(P.ids == 7), assertion(P.max_depth == 1),
+    assertion(P.tree_depth == 3), assertion(P.deep_nodes == 4),
+    P.methods = [N, W, _],
+    assertion(N.parents == [0, 1, 1, 2, 2, 3, 6]),
+    assertion(W.max_depth == 3),
+    assertion(W.export.ids == 7).
+
+test(no_deep_node_skips_the_walk) :-
+    td_plan([], [root(1), parent(2, 1), parent(3, 1)], P),
+    statuses(P, Ss),
+    assertion(Ss == ["named(builder)"-available,
+                     "parent_walk([])"-skipped, "host(swi)"-available]),
+    P.methods = [_, W, _],
+    assertion(W.reason == "no_node_past(max_depth(1))").
+
+test(parent_zero_is_the_root) :-
+    % tree_distance_decl.pl's form: parent(1, 0) and no root/1 fact.
+    td_plan([], [parent(1, 0), parent(2, 1), parent(3, 2)], P),
+    assertion(P.deep_nodes == 1),
+    once(sub_string(P.walk.facts, _, _, _, "root(1)")).
+
+test(ids_not_root_first) :-
+    % Node 2 is the root: #4498's kernels read root-first IDs, the walk
+    % does not.
+    td_plan([], [root(2), parent(1, 2), parent(3, 1)], P),
+    statuses(P, Ss),
+    assertion(Ss == ["named(builder)"-skipped, "parent_walk([])"-available,
+                     "host(swi)"-available]).
+
+test(walk_bound_and_loop) :-
+    decl_tree(F),
+    td_plan([methods([named(builder), parent_walk([max_depth(2), loop(passes(2))]),
+                      host(swi, [inference_limit(500)])])], F, P),
+    P.methods = [_, W, H],
+    assertion(W.max_depth == 2),
+    assertion(H.inference_limit == 500).
+
+test(bound_from_the_options,
+     [setup(ptx_predicate:retractall(declared(tree_distance/3, _)))]) :-
+    % No declaration (the stored one, from an earlier test, is cleared).
+    decl_tree(F),
+    ptx_predicate_plan(tree_distance/3, [], F, [max_depth(2)], P),
+    assertion(P.max_depth == 2),
+    assertion(P.deep_nodes == 1).
+
+test(bound_disagrees, [throws(error(domain_error(ptx_named_bound_agrees(_, _), max_depth(2)), _))]) :-
+    td_decl([], D),
+    decl_tree(F),
+    ptx_predicate_plan(tree_distance/3, [D], F, [max_depth(2)], _).
+
+test(invalid_tree_refused) :-
+    td_refused([], [root(1), parent(2, 1), parent(2, 3), parent(3, 1)], E),
+    assertion(E = ptx_load_check_failed(_, two_parents(2, _))).
+
+test(bsearch_not_on_the_list) :-
+    decl_tree(F),
+    td_refused([methods([named(bsearch), host(swi)])], F, E),
+    assertion(E = domain_error(ptx_named_lowering_on_method_list(_), bsearch)).
+
+test(host_last) :-
+    decl_tree(F),
+    td_refused([methods([host(swi), named(builder)])], F, E),
+    assertion(E = domain_error(ptx_method_host_last, _)).
+
+test(each_once) :-
+    decl_tree(F),
+    td_refused([methods([named(builder), named(ancestry)])], F, E),
+    assertion(E = domain_error(ptx_methods_each_once, _)).
+
+test(no_gpu_method) :-
+    % Root-first IDs fail and the walk is not listed: nothing on the GPU.
+    td_refused([methods([named(builder), host(swi)])], [root(2), parent(1, 2)], E),
+    assertion(E = ptx_no_gpu_method(tree_distance/3, ["named(builder)"-_])).
+
+:- end_tests(ptx_tree_distance_plan).

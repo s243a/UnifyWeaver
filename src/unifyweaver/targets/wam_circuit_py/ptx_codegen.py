@@ -652,6 +652,9 @@ class _Lowerer:
             self.emit("not_p", p, inner)
             return p
         if op in ("and", "or"):
+            if len(args) != 2:
+                # Binary only: a third argument would be dropped silently.
+                raise ValueError(f"boolean {op!r} takes 2 arguments, not {len(args)}")
             left = self.bool_expr(args[0], active)
             if op == "and":
                 right_on = left
