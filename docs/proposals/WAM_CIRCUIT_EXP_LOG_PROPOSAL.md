@@ -195,8 +195,12 @@ statements about sets, like "the right folder is likely in the top 10"; the
 held-out calibration tested "likely in the top 50".
 
 This is an exact decision about *soft evidence*, not a proof of membership
-**[dot]**. Hard evidence (an actual filing) still overrides it, and a
-conflict between the two is kept and flagged, as the gates do today.
+**[dot]**. The table leaves the gate's precedence as it is: hard evidence
+(such as a recorded filing) wins even when soft evidence disagrees; a hard
+conflict is kept and flagged, and a soft conflict only when there is no
+hard evidence. A hard-vs-soft disagreement is not flagged on its own. A
+recorded filing is hard evidence of where the bookmark was put, not proof
+that the folder is the only acceptable one.
 
 ### 3.2 Why a table of thresholds works
 
