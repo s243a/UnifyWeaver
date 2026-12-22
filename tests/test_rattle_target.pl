@@ -2,9 +2,6 @@
 % Usage: swipl -g run_tests -t halt tests/test_rattle_target.pl
 :- use_module('../src/unifyweaver/targets/rattle_target').
 :- use_module('../src/unifyweaver/core/target_registry').
-:- use_module(rattle_check/lint).
-:- use_module(rattle_check/contract_search).
-:- use_module(rattle_check/rewrite_check).
 :- use_module(library(readutil)).
 :- use_module(library(process)).
 :- use_module('../src/unifyweaver/core/binding_registry').
@@ -13,12 +10,42 @@
 % maraca-pl (submodule at tests/rattle_check/maraca-pl) checks the syntax of
 % plain Rattle as Rattle's parser reads it, without a Rattle build. Fetch it
 % with: git submodule update --init tests/rattle_check/maraca-pl
+% The counter-example search (contract_search.pl) and the rewrite check
+% (rewrite_check.pl) live in maraca-pl too, at prolog/; they are loaded from
+% the submodule with it. Every check that uses them is gated with the
+% maraca-pl checks: skipped when the submodule is missing or older than these
+% modules, and failing in CI. When all three files are there but loading them
+% reports an error or a warning, or leaves a predicate the checks call
+% undefined, the checker is broken: the gated checks fail, also outside CI.
+:- dynamic rattle_maraca_load_problem/1.
+:- multifile user:message_hook/3.
+:- dynamic user:message_hook/3.
 :- prolog_load_context(directory, Dir),
-   atom_concat(Dir, '/rattle_check/maraca-pl/prolog/maraca_syntax.pl', F),
-   (   exists_file(F)
-   ->  use_module(F), nb_setval(rattle_maraca, true)
+   atom_concat(Dir, '/rattle_check/maraca-pl/prolog/', P),
+   findall(F, ( member(M, [maraca_syntax, contract_search, rewrite_check]),
+                atomic_list_concat([P, M, '.pl'], F) ), Fs),
+   (   maplist(exists_file, Fs)
+   ->  setup_call_cleanup(
+           asserta((user:message_hook(Msg, Kind, _) :-
+                        memberchk(Kind, [error, warning]),
+                        assertz(rattle_maraca_load_problem(Msg)), fail), Ref),
+           forall(member(F, Fs),
+                  catch(use_module(F), E, assertz(rattle_maraca_load_problem(E)))),
+           erase(Ref)),
+       (   \+ rattle_maraca_load_problem(_),
+           forall(member(G, [maraca_syntax:rt_check_text(_, _),
+                             rattle_contract_search:contract_search(_, _, _, _, _),
+                             rattle_rewrite_check:rewrite_check(_, _, _, _),
+                             rattle_rewrite_check:theorem_samples(_, _, _, _)]),
+                  predicate_property(G, defined))
+       ->  nb_setval(rattle_maraca, true)
+       ;   nb_setval(rattle_maraca, broken)
+       )
    ;   nb_setval(rattle_maraca, false)
    ).
+% lint.pl loads maraca_syntax too; it comes after the guarded load, so that a
+% broken maraca_syntax is caught there and not loaded unwatched.
+:- use_module(rattle_check/lint).
 
 :- dynamic test_sum/3.
 test_sum([], Acc, Acc).
@@ -145,10 +172,9 @@ test_format_panic_assert_message :-
     ->  pass(T) ;   fail_test(T, 'panic!/assert! message not reported unchecked') ).
 
 test_lint_maraca_refuses :-
-    T = 'Rattle: lint reports maraca-pl refusal of a missing brace',
-    (   lint_rattle_source("fn main() { println!(\"hello\");", P),
-        P = [syntax(refused(_, _))]
-    ->  pass(T) ;   fail_test(T, 'missing brace not reported as syntax refusal') ).
+    maraca_check('Rattle: lint reports maraca-pl refusal of a missing brace',
+        ( lint_rattle_source("fn main() { println!(\"hello\");", P),
+          P = [syntax(refused(_, _))] )).
 
 test_lint_char_literals :-
     T = 'Rattle: lint reads char literals quote, brace, and escaped quote',
@@ -342,12 +368,15 @@ test_sum_plain_experimental :-
 % does the AnTT in it and in the specs file. maraca-pl checks syntax only: not
 % AnTT's operators (mixfix resolution), names, types or proofs.
 % Skipped when the submodule is missing, except in CI, where it must be there.
+% Failing everywhere when it is there but its checker didn't load cleanly.
 maraca_check(T, Goal) :-
     (   nb_getval(rattle_maraca, true)
     ->  ( call(Goal) -> pass(T) ; fail_test(T, 'refused by maraca-pl') )
+    ;   nb_getval(rattle_maraca, broken)
+    ->  fail_test(T, 'maraca-pl checker present but did not load cleanly')
     ;   getenv('CI', _)
-    ->  fail_test(T, 'maraca-pl submodule missing')
-    ;   format('[SKIP] ~w: maraca-pl submodule not checked out~n', [T])
+    ->  fail_test(T, 'maraca-pl submodule missing or out of date')
+    ;   format('[SKIP] ~w: maraca-pl submodule not checked out or out of date~n', [T])
     ).
 
 parses(Code) :-
@@ -403,7 +432,7 @@ test_maraca_refuses_broken :-
           maraca_syntax:rt_check_text(Head, R), R \== ok )).
 
 % Check 8: counter-example search on the generated contracts
-% (tests/rattle_check/contract_search.pl). It runs the generated .rt function
+% (maraca-pl's prolog/contract_search.pl). It runs the generated .rt function
 % on boundary and random inputs, evaluates its requires and ensures in SWI,
 % and compares the result with test_sum/3 above. It uses maraca-pl's AnTT
 % lexer, so it is gated like the maraca-pl checks. A search can show that a
@@ -945,22 +974,20 @@ test_maraca_steps_plain :-
 % The reader's fixities for the new ℤ operators are RattleIntegers.Integer's:
 % +ℤ and -ℤ infixl 65, *ℤ infixl 70, application tighter than both.
 test_antt_fixities :-
-    T = 'Rattle: AnTT reader reads -ℤ and *ℤ with RattleIntegers fixities',
-    (   antt_term("a -ℤ b -ℤ c", T1), T1 == bin(minus, bin(minus, n(a), n(b)), n(c)),
-        antt_term("a +ℤ b *ℤ c", T2), T2 == bin(plus, n(a), bin(times, n(b), n(c))),
-        antt_term("a *ℤ b -ℤ c", T3), T3 == bin(minus, bin(times, n(a), n(b)), n(c)),
-        antt_term("t +ℤ pos 1", T4), T4 == bin(plus, n(t), app(n(pos), num(1))),
-        antt_term("λ t _. t", T5), T5 == lam(t, lam('_', n(t)))
-    ->  pass(T) ;   fail_test(T, 'wrong parse') ).
+    maraca_check('Rattle: AnTT reader reads -ℤ and *ℤ with RattleIntegers fixities',
+        ( antt_term("a -ℤ b -ℤ c", T1), T1 == bin(minus, bin(minus, n(a), n(b)), n(c)),
+          antt_term("a +ℤ b *ℤ c", T2), T2 == bin(plus, n(a), bin(times, n(b), n(c))),
+          antt_term("a *ℤ b -ℤ c", T3), T3 == bin(minus, bin(times, n(a), n(b)), n(c)),
+          antt_term("t +ℤ pos 1", T4), T4 == bin(plus, n(t), app(n(pos), num(1))),
+          antt_term("λ t _. t", T5), T5 == lam(t, lam('_', n(t))) )).
 
 % ≤ℤ is infix 50: looser than +ℤ and *ℤ, tighter than ×.
 test_antt_le_fixity :-
-    T = 'Rattle: AnTT reader reads ≤ℤ at 50, between × and +ℤ',
-    (   antt_term("pos 0 ≤ℤ n × n ≤ℤ pos 20", T1),
-        T1 == bin(both, bin(le, app(n(pos), num(0)), n(n)), bin(le, n(n), app(n(pos), num(20)))),
-        antt_term("a +ℤ b ≤ℤ c *ℤ d", T2),
-        T2 == bin(le, bin(plus, n(a), n(b)), bin(times, n(c), n(d)))
-    ->  pass(T) ;   fail_test(T, 'wrong parse') ).
+    maraca_check('Rattle: AnTT reader reads ≤ℤ at 50, between × and +ℤ',
+        ( antt_term("pos 0 ≤ℤ n × n ≤ℤ pos 20", T1),
+          T1 == bin(both, bin(le, app(n(pos), num(0)), n(n)), bin(le, n(n), app(n(pos), num(20)))),
+          antt_term("a +ℤ b ≤ℤ c *ℤ d", T2),
+          T2 == bin(le, bin(plus, n(a), n(b)), bin(times, n(c), n(d))) )).
 
 % The search on each step, against the Prolog source, then pinned acceptance
 % (an input whose running values all fit, and one where only a running value
@@ -2572,7 +2599,7 @@ test_fib_fixed_swi :-
     ).
 
 % Check 9: rewrite check, slice R1 of docs/proposals/RATTLE_REWRITE_PROOFS.md
-% (tests/rattle_check/rewrite_check.pl). T1 turns the loop into a checked
+% (maraca-pl's prolog/rewrite_check.pl). T1 turns the loop into a checked
 % left fold in Either Panic; T3, under a requires that is the resolved
 % prefix-fits definition, turns it into a fold over ℤ; the result must equal
 % the ensures. A match is "rewrite matched under checker rules; not
