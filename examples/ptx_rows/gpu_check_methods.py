@@ -20,7 +20,8 @@ Checks, each printed as PASS / FAIL ([dot] on #4561):
    the recovered row of node 7 answers 1, not bad;
 3. ``root_path/2`` with ``host(swi, [inference_limit(20)])``: rows past the
    bound stay ``incomplete`` (method host), the rest are untouched;
-4. 1 again on a non-default stream with other work queued on it first.
+4. 1 again with the op warmed first, then on a non-default stream with
+   other work queued on it first.
 """
 
 from __future__ import annotations
@@ -63,8 +64,8 @@ def want_rows(results, n_out):
     return out
 
 
-def checked_matches(ch, stream=None) -> bool:
-    op = PM.MethodChainOp(ch)
+def checked_matches(ch, stream=None, op=None) -> bool:
+    op = op or PM.MethodChainOp(ch)
     x = torch.tensor([[v] for v in XS], dtype=torch.int64, device="cuda")
     ctx = torch.cuda.stream(stream) if stream is not None else torch.cuda.stream(
         torch.cuda.current_stream())
@@ -117,7 +118,13 @@ def check3() -> bool:
 
 
 def check4() -> bool:
-    return checked_matches(chain("recursion_first/1", T.INCOMPLETE), torch.cuda.Stream())
+    # Warm the same op (kernels, tables, maps) on the default stream first,
+    # so first-use loading can't hide a stream-ordering problem ([dot]).
+    ch = chain("recursion_first/1", T.INCOMPLETE)
+    op = PM.MethodChainOp(ch)
+    op.checked(torch.tensor([[v] for v in XS], dtype=torch.int64, device="cuda"))
+    torch.cuda.synchronize()
+    return checked_matches(ch, torch.cuda.Stream(), op=op)
 
 
 def main() -> int:
