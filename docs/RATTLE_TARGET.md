@@ -611,7 +611,9 @@ these predicates, so `p(n)` succeeds exactly when `n` is `p`'s fact, or `n > G` 
 size, another arity, a second fact or rule, a fact that isn't an integer in the `i64`
 range, another guard (`N >= G`, `G < N`, none, a bound that isn't an `i64` integer),
 another step (`N - 2`, `N + 1`), the goals in another order, a call on `N`, an extra goal,
-and a call in another module. The hook is given the group, not the predicate asked for,
+and a call in another module. Two names that map to one function name, such as `ghost/1`
+and `ghost_/1` (Rattle's reserved words get a trailing `_`), are refused whichever is asked
+for. The hook is given the group, not the predicate asked for,
 so dispatch passes the entry (the function `main` calls) with the options.
 
 Each predicate is one function returning `bool`, a loop that alternates between the two
@@ -648,8 +650,10 @@ and failure is `false`: `main` prints the same text the SWI comparison prints an
 either way. Nothing overflows, so the domain is the whole `i64` range: `input(args)` is the
 stage 2 driver with `i64(i64::MIN, i64::MAX)`, which still refuses a missing argument or
 one that isn't an `i64` (golden file `tests/fixtures/rattle/is_even_args.rs`), and the
-default `input(fixed)` prints the answer for `n(N)` (default 0), any `i64`. The loop takes
-time in proportion to `n - G`, as the Prolog does. rustc warns that the function `main`
+default `input(fixed)` prints the answer for `n(N)` (default 0), any `i64`. The loop counts
+down one step at a time, so it takes time in proportion to `n - G`, as the Prolog does, and
+very large inputs (near `i64::MAX`) are impractical; a constant-time lowering (parity or
+reachability) would be a separate, later rewrite (dot's review of #4568). rustc warns that the function `main`
 doesn't call is never used.
 
 The plain `.rt` form (a pair of spec equations as the contract) waits until the

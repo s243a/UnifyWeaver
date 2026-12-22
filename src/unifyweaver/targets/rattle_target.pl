@@ -937,7 +937,8 @@ rattle_fib_main(Input, _, _, _, _) :-
 % another size, another arity, a second fact or rule, a fact that isn't an
 % integer in the i64 range, another guard (N >= G, G < N, none, a non-integer
 % bound), another step (N - 2, N + 1), the goals in another order, a call on N,
-% a call to the same predicate, an extra goal, and a call in another module.
+% a call to the same predicate, an extra goal, and a call in another module, and
+% two names that map to one function name (ghost/1 and ghost_/1).
 % Only the dialect (.rs) form exists: the plain form (a pair of spec equations)
 % waits until the counter-example search can read bool results and loops that
 % alternate state (stage 2 plan, rule 3), so the hook declines it.
@@ -949,6 +950,13 @@ mutual_recursion:compile_mutual_pattern(rattle, Group, _Memo, _Strategy, Code) :
     rattle_check_name(Other),
     sanitize_rattle_name(Entry, EntryName),
     sanitize_rattle_name(Other, OtherName),
+    % Two names can map to one function name (ghost and ghost_ both give ghost_).
+    (   EntryName \== OtherName
+    ->  true
+    ;   throw(error(domain_error(rattle_predicate_name, Other),
+                    context(rattle_target:compile_predicate/3,
+                            'the two predicates map to the same Rattle function name')))
+    ),
     rattle_mutual_code(Entry-EntryName-EntrySpec, Other-OtherName-OtherSpec, Opts, Code).
 
 %% rattle_mutual_shape(+Group, +Entry, -Other, -EntrySpec, -OtherSpec)

@@ -2776,7 +2776,7 @@ test_mutual_shapes :-
 % The other predicate's name is checked as the entry's is: a Rattle reserved
 % word gets a trailing _, and a name main uses is refused.
 test_mutual_renamed :-
-    T = 'Rattle: a mutual pair takes both names; ghost is mapped, driver_input refused',
+    T = 'Rattle: a mutual pair takes both names; ghost is mapped, driver_input and a ghost/ghost_ clash refused',
     (   with_mutual_pair(rattle_mut_a, ghost,
             rattle_target:compile_predicate(rattle_mut_a/1, [rattle_form(dialect), n(3)], Code)),
         sub_string(Code, _, _, _, "fn rattle_mut_a(n: i64) -> bool {"),
@@ -2786,13 +2786,21 @@ test_mutual_renamed :-
         with_mutual_pair(rattle_mut_a, driver_input,
             catch(( rattle_target:compile_predicate(rattle_mut_a/1, [rattle_form(dialect)], _), R = emitted ),
                   error(domain_error(rattle_predicate_name, driver_input), _), R = refused)),
-        R == refused
-    ->  pass(T) ;   fail_test(T, 'renamed mutual code wrong') ).
+        R == refused,
+        % dot's review of #4568: ghost/1 and ghost_/1 would both be fn ghost_,
+        % refused whichever is the entry.
+        with_mutual_pair(ghost, ghost_,
+            (   catch(( rattle_target:compile_predicate(ghost/1, [rattle_form(dialect)], _), R1 = emitted ),
+                      error(domain_error(rattle_predicate_name, ghost_), _), R1 = refused),
+                catch(( rattle_target:compile_predicate(ghost_/1, [rattle_form(dialect)], _), R2 = emitted ),
+                      error(domain_error(rattle_predicate_name, ghost), _), R2 = refused) )),
+        R1 == refused, R2 == refused
+    ->  pass(T) ;   fail_test(T, 'renamed mutual code wrong, or a name clash emitted') ).
 
 with_mutual_pair(P, Q, Goal) :-
     F =.. [P, 0], HP =.. [P, N], CQ =.. [Q, N1], HQ =.. [Q, M], CP =.. [P, M1],
     functor(GP, P, 1), functor(GQ, Q, 1),
-    ( current_predicate(Q/1) -> true ; dynamic(user:Q/1) ),
+    dynamic(user:P/1), dynamic(user:Q/1),
     assertz(F),
     assertz((HP :- N > 0, N1 is N - 1, CQ)),
     assertz((HQ :- M > 0, M1 is M - 1, CP)),
