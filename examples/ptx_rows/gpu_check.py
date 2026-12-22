@@ -967,7 +967,9 @@ def main() -> int:
 
     @check("note 10.5: a count as the addend after the recursive call")
     def _24():
-        rows = T.CountAddendTest.ROWS * 20
+        # Row 12 too ([dot] on 0b83800): fan_error/2's count error before
+        # its failing guard.
+        rows = (T.CountAddendTest.ROWS + [[12]]) * 20
         text, facts = T.COUNT_ADDEND, T.COUNT_ADDEND_FACTS
         for pred in ("fan_addend/2", "fan_twice/2", "fan_fit/2", "fan_mixed/2",
                      "fan_error/2"):
