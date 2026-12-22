@@ -309,6 +309,8 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_gates.pl
           # A7 context gating: per-context rule tables, route by id, margin pick.
           swipl -q -g run_tests -t halt tests/test_wam_circuit_contexts.pl
+          # A7 word senses: "normal" in three fields, and what the gate passes.
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_word_senses.pl
 
   wam_circuit_backend_parity:
     name: WAM Circuit backend parity
@@ -398,6 +400,8 @@ jobs:
           swipl -q -g main -t halt tests/wam_circuit_contexts_parity_dump.pl \
             > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/contexts.jsonl"
           python3 -m unittest tests.test_wam_circuit_contexts_parity -v
+          # A7 context mixing: softmax training readout and the "normal" demo.
+          python3 -m unittest tests.test_wam_circuit_context_mixing -v
 
   wam_circuit_torch_parity:
     # Separate job so the PyTorch suite runs beside the JAX suites instead

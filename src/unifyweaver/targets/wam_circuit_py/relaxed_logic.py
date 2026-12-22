@@ -548,6 +548,29 @@ def soft_keep_mask(h_for: Array, h_against: Array, s_for: Array, s_against: Arra
 # ---------------------------------------------------------------------------
 
 
+def context_mix(logits: Array, for_c: Array, against_c: Array,
+                tau: Array = 1.0) -> Dict[str, Array]:
+    """Training readout over contexts (A7, "Contexts gate which hard rules
+    apply"): π = softmax(logits / τ) over the last axis, then
+    Σ_c π_c · (for^c, against^c).
+
+    ``for_c`` and ``against_c`` are each context's completed two-channel
+    answer, shape (..., C); with exact rule tables they are 0/1 and carry
+    no gradient, so the gradient reaches only the classifier's logits. The
+    context weight multiplies the readout, never the evidence inside a
+    context, and the blend is for the loss only: a blended (½, ½) can't
+    say whether two contexts disagreed or one had a contradiction, so
+    inference picks a context by its margin instead (``cir_lower_context_
+    pick/4`` in exact mode). Returns ``for``, ``against`` and ``pi``.
+    """
+    _require_jax()
+    z = jnp.asarray(logits) / tau
+    pi = jax.nn.softmax(z, axis=-1)
+    f = jnp.sum(pi * jnp.asarray(for_c), axis=-1)
+    a = jnp.sum(pi * jnp.asarray(against_c), axis=-1)
+    return {"for": f, "against": a, "pi": pi}
+
+
 def decode_k3(x: float) -> str:
     """Nearest of false 0, unknown ½, true 1."""
     x = float(x)

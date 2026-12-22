@@ -636,6 +636,21 @@ context, picked by the classifier) and a sincerely mistaken witness (a
 reported claim that is false but not a lie). They show that picking a
 context and judging a claim are different operations.
 
+A third example puts a trained classifier in front: word senses as
+contexts ([`examples/wam_circuit_word_senses`](../../examples/wam_circuit_word_senses/README.md)).
+"normal" is a context per field (geometry, statistics, everyday use), a
+frozen encoder of the surrounding words feeds a linear classifier trained
+only through the softmax readout (`relaxed_logic.context_mix`), and
+inference runs the exact pick and route. **What the gate passes** is a
+sense id: the rules stay exact and the sense is kept. A single Boolean
+loses which sense was meant (one Boolean per context is the id in unary),
+and an embedding passed into the logic needs a dot product and a
+threshold to become a bit, which is then derived from a classifier rather
+than stated as a rule. A chain of id lookups (field to sense, sense to
+rule rows) carries validity separately from the id: each read is guarded
+and the answer is masked by the conjunction, since an out-of-range first
+read returns 0, which is a valid id for the next.
+
 **Bounded vs unbounded domains.** Domains can be classified as bounded or
 unbounded and as discrete or fuzzy. In circuit terms:
 
