@@ -513,6 +513,18 @@ test(findall_in_callee, [true(Why == findall_not_in_top_clause)]) :-
           likes(1, 2) ], R),
     R.verdict = refused(Why, tier(host)).
 
+test(list_output_conflicting_maxima,
+     [error(domain_error(one_ptx_list_output_per_position, _))]) :-
+    ptx_body_shape(p/2, [ (:- mode(p(+, -))), (:- ptx_list_output(p/2, 2, max_length(4))),
+                          (:- ptx_list_output(p/2, 2, max_length(2))),
+                          (p(X, L) :- findall(Y, likes(X, Y), L)), likes(1, 2) ], _).
+
+test(list_output_repeated_same_maximum) :-
+    ptx_body_shape(p/2, [ (:- mode(p(+, -))), (:- ptx_list_output(p/2, 2, max_length(4))),
+                          (:- ptx_list_output(p/2, 2, max_length(4))),
+                          (p(X, L) :- findall(Y, likes(X, Y), L)), likes(1, 2) ], R),
+    R.verdict == lowerable.
+
 test(list_output_invalid, [error(domain_error(ptx_list_output, _))]) :-
     ptx_body_shape(p/2, [ (:- ptx_list_output(p/2, 3, max_length(4))) ], _).
 

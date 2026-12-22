@@ -1162,13 +1162,22 @@ liked_list(X, L) :- findall(Y, likes(X, Y, _), L).
   element `j` is the sum over slots of `mask(position == j - 1, value)`:
   a missing slot's value is 0, so one term is live. The length is the
   last position.
-- **Too many answers.** More than `M` proofs, with no error first, make
-  the row `incomplete`, as a recursion past its bound does: `M` bounds
-  the work, and SWI's longer list is not computed. An error inside the
-  goal wins over the count when it comes first in SWI's order (for
-  `err_or_over/2` in the tests, an element past 2^24 on the second proof
-  is `check_failed` before the count passes 1). With `M = 0` any proof is
-  `incomplete`.
+- **Too many answers.** More than `M` proofs, with no error in any of
+  them, make the row `incomplete`, as a recursion past its bound does,
+  and nothing is written past `M` **[dot]**: refusing at compile time
+  whenever the classifier's slot count passes `M` would reject rows that
+  fit, since that count is only an upper bound. `M` bounds the output's
+  width, not the enumeration work **[dot]**: every proof of the goal is
+  still enumerated (the classifier's bound limits that), and the count is
+  compared with `M` only afterwards. So an error anywhere in the goal wins
+  over the count, as it does in SWI's `findall/3`, which raises before it
+  returns a list: with `M = 1`, two proofs and then an element past 2^24
+  is `check_failed`, not `incomplete` (`late_err/2` in the tests). With
+  `M = 0` any proof is `incomplete`.
+- **One maximum per output** **[dot]**: two `ptx_list_output` directives
+  for the same predicate and position with different maxima are refused
+  when the program is read, so the classifier, the lowering and the
+  oracle read the same one.
 - **Kernel outputs.** The list is `1 + M` columns, `out_P_len` and
   `out_P_e1 .. out_P_eM` (0 past the length), in its head position among
   the other outputs. The export's `lists` names them;
@@ -1195,7 +1204,8 @@ need more out of resumption:
 - an aggregate's result as the addend after the call
   (`addend_not_constant`): rule 3 needs a static bound on the total. A
   count is bounded by the classifier's slots, which would give one, but
-  this slice does not use it. **Open.**
+  it stays unrolled until the planner can carry a checked range through
+  the total bound **[dot]**. **Open.**
 
 Each of these keeps slice 3's full unrolling inside the pass kernel, with
 the reason in `loop.sites`, as before. What resumes is an aggregate whose

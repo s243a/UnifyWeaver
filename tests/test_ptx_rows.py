@@ -1040,8 +1040,7 @@ fonds(X, L) :- findall(Y, fond(X, Y), L).
 ups(X, L) :- findall(A, anc2(X, A), L).
 
 % An element past 2^24 is check_failed; more proofs than the maximum is
-% incomplete. The first in SWI's order wins: an error ends findall/3
-% before it has counted the rest.
+% incomplete. An error ends findall/3 before it has counted the rest.
 :- mode(err_or_over(+, -)).
 :- ptx_id_inputs(err_or_over/2, [1]).
 :- ptx_list_output(err_or_over/2, 2, max_length(1)).
@@ -1062,6 +1061,15 @@ then_scale(X, L, S) :- findall(W, ( likes(X, _, W), W > 0 ), L), S is X * 900000
 :- ptx_id_inputs(gated/2, [1]).
 :- ptx_list_output(gated/2, 2, max_length(3)).
 gated(X, L) :- X > 2, findall(Y, likes(X, Y, _), L).
+
+% [dot] on 9cff8d7: M bounds the list, not the enumeration. Every proof is
+% still found, so for person 1 the third element (20,000,000) is
+% check_failed although two proofs already passed M = 1, as in SWI's
+% findall/3; person 2's elements all fit, so the row is incomplete.
+:- mode(late_err(+, -)).
+:- ptx_id_inputs(late_err/2, [1]).
+:- ptx_list_output(late_err/2, 2, max_length(1)).
+late_err(X, L) :- findall(Z, ( likes(X, Y, _), Z is Y * 5000000 ), L).
 """
 
 FINDALL_CASES = {
@@ -1075,6 +1083,7 @@ FINDALL_CASES = {
     "none_allowed/2": [[x] for x in AGG_IDS],
     "then_scale/3": [[x] for x in AGG_IDS],
     "gated/2": [[x] for x in AGG_IDS],
+    "late_err/2": [[x] for x in AGG_IDS],
 }
 
 
@@ -1111,6 +1120,9 @@ class FindallTest(unittest.TestCase):
         # counted; 2: 1 * 6e6, then a second proof (too many); 6: one proof.
         self.assertEqual([g["status"] for g in got],
                          ["check_failed", "incomplete", "check_failed", "incomplete", "ok", "ok"])
+        _rp, got, want = self.run_pred("late_err/2", [[1], [2], [3]])
+        self.assertEqual([w["status"] for w in want], ["check_failed", "incomplete", "ok"])
+        self.assertEqual([g["status"] for g in got], ["check_failed", "incomplete", "ok"])
         _rp, got, _ = self.run_pred("none_allowed/2", [[x] for x in range(1, 7)])
         self.assertEqual([g["status"] for g in got],
                          ["incomplete"] * 4 + ["ok", "incomplete"])
@@ -1145,6 +1157,11 @@ class FindallTest(unittest.TestCase):
             (":- ptx_list_output(given/2, 2, max_length(3)).\n"
              "given(X, L) :- findall(Y, likes(X, Y, _), L).\n", "given/2",
              "findall_list_not_fresh"),
+            # [dot] on 9cff8d7: two maxima for one output.
+            (":- ptx_list_output(twice/2, 2, max_length(3)).\n"
+             ":- ptx_list_output(twice/2, 2, max_length(1)).\n"
+             "twice(X, L) :- findall(Y, likes(X, Y, _), L).\n", "twice/2",
+             "one_ptx_list_output_per_position"),
         ]:
             name, arity = pred.split("/")
             mode = ", ".join(["+"] + ["-"] * (int(arity) - 1)) if name != "given" else "+, +"

@@ -196,6 +196,13 @@ add_directive(ptx_list_output(PI, Pos, max_length(M)), C0, C) :- !,
     ;   domain_error(ptx_list_output, ptx_list_output(PI, Pos, max_length(M)))
     ),
     must_be(nonneg, M),
+    % [dot] on 9cff8d7: two different maxima for one output would let the
+    % classifier, the lowering and the oracle each read another one.
+    (   member(list_output(PI, Pos, M0), C0.lists), M0 \== M
+    ->  domain_error(one_ptx_list_output_per_position,
+                     ptx_list_output(PI, Pos, max_length(M0)) - max_length(M))
+    ;   true
+    ),
     C = C0.put(lists, [list_output(PI, Pos, M)|C0.lists]).
 add_directive(ptx_disjoint(A, B), C0, C) :- !,
     C = C0.put(disjoint, [disjoint(A, B)|C0.disjoint]).
