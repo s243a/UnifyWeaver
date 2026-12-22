@@ -3,10 +3,9 @@
 
 # Moving the Rattle rewrite checker into maraca-pl
 
-**Status:** port plan, reviewed by dot (revision 2 folds in the review of
-3677b9a: exit codes, `--samples`, the design note stays). Docs only; no code
-moves until John
-says yes. **[John]** marks John's ideas, **[dot]** dot's survey and proposal,
+**Status:** done (Dec 22): both steps merged, see §8. Port plan reviewed by
+dot (revision 2 folded in the review of 3677b9a: exit codes, `--samples`, the
+design note stays). **[John]** marks John's ideas, **[dot]** dot's survey and proposal,
 **Open:** questions for review.
 
 ## 1. Why
@@ -179,3 +178,26 @@ separate proposal.
    pass with the same counts as before the move, and none is skipped in CI.
 
 Each step is reviewed by dot and merged on John's word.
+
+## 8. Outcome (Dec 22)
+
+Both steps merged: maraca-pl #3 (e7215d7) and UnifyWeaver #4565 (14663c1),
+each reviewed by dot. Where the result differs from the plan above:
+
+- The exit codes and the line printed for each result live in maraca-pl's
+  `prolog/rewrite_outcome.pl`, so the tests can pin a sampled mismatch,
+  which the command offers no way to cause. A checker error from sampling
+  exits 1, not 2 **[dot]**.
+- The command counts any error or warning while loading `prolog/` as a setup
+  failure. Before that, a syntax error at the end of `contract_search.pl`
+  still gave a match **[dot]**.
+- Lambdas declare their global variables (`{Free}/[X]>>Goal`), and each
+  module imports `library(yall)` **[dot]**. With yall loaded first, as in
+  UnifyWeaver's tests, undeclared globals became fresh variables and the
+  first rewrite test hung.
+- maraca-pl's tests carry 103 of UnifyWeaver's 105 rewrite checks. The two
+  that compare with the counter-example search stay in UnifyWeaver.
+- UnifyWeaver loads all three modules from the submodule or none: missing or
+  old, the gated checks skip locally and fail in CI; present but not loading
+  cleanly, they fail everywhere **[dot]**. `lint.pl` loads after that guarded
+  load. `test_rattle_target.pl` gives 377 PASS before and after the move.
