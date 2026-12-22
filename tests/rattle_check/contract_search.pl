@@ -21,20 +21,39 @@
 % The fragment
 %   Rattle: `#[...]` attributes; one `pub fn name(p: T, ...) -> i64` with
 %     optional `requires { Term }` and `ensures { Term }`; T is i64 or &[i64];
-%     statements `let [mut] x: i64 = E;`, `x = E;`, `x += E;`, `x -= E;`
-%     (only to a `let mut`; parameters and loop variables are immutable),
-%     `for &x in xs { ... }`, and a tail expression; E is a name, an integer,
+%     statements `let [mut] x: i64 = E;`, `x = E;`, `x += E;`, `x -= E;`,
+%     `x *= E;` (only to a `let mut`; parameters and loop variables are
+%     immutable), `for &x in xs { ... }`, `for _ in xs { ... }` over a slice,
+%     `for i in E..=E { ... }` and `for _ in E..=E { ... }` over an inclusive
+%     i64 range (empty when the start is past the end), and a tail
+%     expression; E is a name (not `_`), an integer,
 %     `E + E`, `E - E`, `E * E` or `(E)`. i64 arithmetic that overflows
 %     panics, as Rattle's `+` on i64 does (panics_only_if not Fits 64).
+%     A run that takes more than 1000 loop iterations is inconclusive, not
+%     a counter-example: under the requires it stops the search with
+%     not_in_fragment(loop_out_of_fuel), so it can never count as a clean
+%     pass; outside it the input is counted as refused (refused(no_result)).
 %   AnTT terms: names, `p.now` (the value behind parameter p), `specs.Name`
 %     (a definition in the crate's specs/Lib.antt), integer literals,
-%     application, `λ x y. t`, `+ℤ`, `∷`, `[]`, `×` (both hold) and `≡`.
+%     application, `λ x y. t` (a binder may be `_`), `+ℤ` and `-ℤ` (infixl
+%     65), `*ℤ` (infixl 70), `≤ℤ` (infix 50, not associative), `pos n` (the
+%     ℤ literal for a natural number n), `∷`, `[]`, `×` (both hold) and `≡`.
+%     The fixities are RattleIntegers.Integer's
+%     (logic/semantics/integers/src/Integer.antt, lines 41 to 43, at the
+%     pinned commit). In specs/Lib.antt only, also `zero`, `suc n` (from
+%     Prim.Native.Nat) and `negsuc n` (from RattleIntegers.Integer, the ℤ
+%     -(n + 1)), each refused unless the file imports it; a contract may not
+%     name them, as the .rt prelude doesn't. Values are not typed: an ℕ and
+%     an ℤ are both integers to the search, so it can't catch a type error.
 %     Library names: foldl (std.List, imported with `ghost { from std.List
 %     use foldl };`) and Fits (Rattle.core.specs.Numbers.Int:
 %     least bits ≤ℤ n × n ≤ℤ greatest bits, i.e. a signed range).
 %   specs/Lib.antt: `from ... use ...` lines, signatures, and equations
-%     `Name pat ... = Term` with patterns name, [], (x ∷ rest) or an integer,
-%     tried in order.
+%     `Name pat ... = Term` with patterns name, `_`, [], (x ∷ rest) (x may be
+%     `_`), an integer, `zero`, (suc k), (pos k) or (negsuc k) (k may be
+%     `_`), tried in order. Evaluating a contract may apply definitions at
+%     most 10000 times; past that the search stops with
+%     not_in_fragment(contract_out_of_fuel) rather than guess.
 %
 % A check, for each input whose parameters have the declared types:
 %   requires holds  -> the body must not panic (else panic_under_requires;
@@ -57,8 +76,13 @@
     contract_search/5,          % +RtText, +SpecsText, :Source, +Options, -Report
     classify_input/5,           % +RtText, +SpecsText, :Source, +Args, -Verdict
     rt_function/2,              % +RtText, -fn(Name, Params, Requires, Ensures, Body)
+    rt_imports/2,               % +RtText, -Imports (the ghost imports, parsed)
     run_function/4,             % +Fn, +Args, +Env0, -Outcome
-    eval_contract/5             % +Specs, +Fn, +Args, +Which, -Holds
+    eval_contract/5,            % +Specs, +Fn, +Args, +Which, -Holds
+    antt_term/2,                % +Text, -Term  (the AnTT term reader)
+    specs_defs/2,               % +SpecsText, -Defs
+    specs_imports/2,            % +SpecsText, -Imports
+    specs_signatures/2          % +SpecsText, -Sigs (sig(Name, TypeTokens))
 ]).
 
 :- use_module(library(lists)).
@@ -122,7 +146,8 @@ check_present(Required, fn(_, _, Req, Ens, _)) :-
 
 %% classify_input(+RtText, +SpecsText, :Source, +Args, -Verdict)
 %  The verdict for one input: held(ok), held(cex(Kind, Detail)),
-%  refused(stronger), refused(panics), or not_in_fragment(What).
+%  refused(stronger), refused(panics), refused(no_result), or
+%  not_in_fragment(What).
 classify_input(RtText, SpecsText, Source, Args, Verdict) :-
     catch(( rt_function(RtText, Fn),
             specs_defs(SpecsText, Specs),
@@ -145,6 +170,8 @@ classify(Specs, Fn, Source, Args, Verdict) :-
     (   Req == true
     ->  (   Outcome = panic(Why)
         ->  Verdict = held(cex(panic_under_requires, Why))
+        ;   Outcome = no_result(_)
+        ->  fragment_error(loop_out_of_fuel)
         ;   Outcome = returned(Result),
             eval_contract(Specs, Fn, Args, ensures(Result), Ens),
             (   Ens \== true
@@ -157,6 +184,8 @@ classify(Specs, Fn, Source, Args, Verdict) :-
         )
     ;   Outcome = returned(_)
     ->  Verdict = refused(stronger)
+    ;   Outcome = no_result(_)
+    ->  Verdict = refused(no_result)
     ;   Verdict = refused(panics)
     ).
 
@@ -241,10 +270,16 @@ random_i64(V) :-
 
 %% rt_function(+RtText, -fn(Name, Params, Requires, Ensures, Body))
 %  Requires and Ensures are AnTT term text, or none.
-rt_function(Text, Fn) :-
+rt_function(Text, Fn) :- rt_parse(Text, _, Fn).
+
+%% rt_imports(+RtText, -Imports): the ghost imports, as import(Module, Name),
+%  read by the same parse as the function (comments stripped first).
+rt_imports(Text, Imports) :- rt_parse(Text, Imports, _).
+
+rt_parse(Text, Imports, Fn) :-
     ( string(Text) -> string_codes(Text, Cs0) ; atom_codes(Text, Cs0) ),
     strip_line_comments(Cs0, Cs),
-    (   phrase(rt_file(Fn), Cs)
+    (   phrase(rt_file(Imports, Fn), Cs)
     ->  true
     ;   fragment_error(rt_file)
     ).
@@ -254,11 +289,13 @@ strip_line_comments([0'/, 0'/|Cs], Out) :- !,
     ( append(_, [0'\n|Rest], Cs) -> Out = [0'\n|Out1], strip_line_comments(Rest, Out1) ; Out = [] ).
 strip_line_comments([C|Cs], [C|Out]) :- strip_line_comments(Cs, Out).
 
-rt_file(Fn) --> ws, ghosts, attrs, rt_fn(Fn), ws.
+rt_file(Imports, Fn) --> ws, ghosts(Imports), attrs, rt_fn(Fn), ws.
 
 % `ghost { from std.List use foldl };` - only that import is understood.
-ghosts --> "ghost", ws, "{", ws, "from", ws1, "std.List", ws1, "use", ws1, "foldl", ws, "}", ws, ";", ws, !, ghosts.
-ghosts --> [].
+ghosts(['import'('std.List', foldl)|Is]) -->
+    "ghost", ws, "{", ws, "from", ws1, "std.List", ws1, "use", ws1, "foldl", ws, "}", ws, ";", ws, !,
+    ghosts(Is).
+ghosts([]) --> [].
 
 attrs --> "#[", attr_name(_), "]", !, ws, attrs.
 attrs --> [].
@@ -294,14 +331,40 @@ stmts([S|Ss]) --> stmt(S), !, ws, ( { S = tail(_) } -> { Ss = [] } ; stmts(Ss) )
 stmts([]) --> [].
 
 stmt(let(N, M, E)) --> "let", ws1, ( "mut", ws1 -> { M = mut } ; { M = imm } ), ident(N), ws, ":", ws, "i64", ws, "=", ws, expr(E), ws, ";".
-stmt(for(X, Xs, Body)) --> "for", ws1, "&", ident(X), ws1, "in", ws1, ident(Xs), ws, "{", ws, stmts(Body), ws, "}".
+stmt(S) --> "for", ws1, for_pat(P), ws1, "in", ws1, for_rest(P, S).
 stmt(assign(N, Op, E)) --> ident(N), { \+ keyword(N) }, ws, assign_op(Op), ws, expr(E), ws, ";".
 stmt(tail(E)) --> expr(E), ws, peek_close.
 
 peek_close, "}" --> "}".
 
+% Over a slice, `&x` binds each item and `_` binds nothing; over an inclusive
+% range, `i` binds each index and `_` binds nothing. A slice loop is
+% for(X, Xs, Body) and a range loop range_for(X, Lo, Hi, Body), X being '_'
+% for `_`; `&i` over a range and `x` over a slice are refused.
+for_pat(ref(X)) --> "&", !, ident(X), { X == '_' -> fragment_error(for_pattern('&_')) ; true }.
+for_pat(wild) --> "_", \+ id_char, !.
+for_pat(bind(X)) --> ident(X), { keyword(X) -> fragment_error(keyword(X)) ; true }.
+
+for_rest(P, range_for(X, Lo, Hi, Body)) -->
+    expr(Lo), ws, "..=", !, ws, expr(Hi), ws, "{", ws, stmts(Body), ws, "}",
+    { range_pat(P, X) }.
+for_rest(P, for(X, Xs, Body)) -->
+    ident(Xs), ws, "{", ws, stmts(Body), ws, "}",
+    { slice_pat(P, X) }.
+
+range_pat(bind(X), X).
+range_pat(wild, '_').
+range_pat(ref(X), _) :- fragment_error(for_pattern(ref_over_range(X))).
+
+slice_pat(ref(X), X).
+slice_pat(wild, '_').
+slice_pat(bind(X), _) :- fragment_error(for_pattern(bind_over_slice(X))).
+
+id_char --> [C], { code_type(C, csym) }.
+
 assign_op(add) --> "+=".
 assign_op(sub) --> "-=".
+assign_op(mul) --> "*=".
 assign_op(set) --> "=", \+ "=".
 
 keyword(K) :- memberchk(K, [let, for, in, mut, fn, pub, while, loop, if, else, match, return]).
@@ -315,7 +378,7 @@ term_rest(L, T) --> ws, "*", \+ "=", !, ws, factor(R), term_rest(op(mul, L, R), 
 term_rest(T, T) --> [].
 factor(int(I)) --> digits(Ds), !, { number_codes(I, Ds) }.
 factor(E) --> "(", !, ws, expr(E), ws, ")".
-factor(var(N)) --> ident(N), { keyword(N) -> fragment_error(keyword(N)) ; true }.
+factor(var(N)) --> ident(N), { keyword(N) -> fragment_error(keyword(N)) ; N == '_' -> fragment_error(wild_in_expression) ; true }.
 
 ident(N) --> [C], { code_type(C, csymf) }, idrest(Cs), { atom_codes(N, [C|Cs]) }.
 idrest([C|Cs]) --> [C], { code_type(C, csym) }, !, idrest(Cs).
@@ -333,12 +396,25 @@ ws1 --> [C], { code_type(C, space) }, ws.
 %% Rattle fragment: running
 %% ============================================================
 
-%% run_function(+Fn, +Args, +Env0, -Outcome): returned(Int) or panic(Why).
+%% run_function(+Fn, +Args, +Env0, -Outcome): returned(Int), panic(Why), or
+%  no_result(Steps) when its loops take more than Steps iterations.
 run_function(fn(_, Params, _, _, Body), Args, Env0, Outcome) :-
     bind_params(Params, Args, Env0, Env),
+    loop_fuel(Fuel),
+    b_setval(rattle_loop_fuel, Fuel),
     catch(( run_stmts(Body, Env, _, R),
             ( R = ret(V) -> Outcome = returned(V) ; fragment_error(no_tail_expression) ) ),
-          rattle_panic(Why), Outcome = panic(Why)).
+          Ball, run_outcome(Ball, Fuel, Outcome)).
+
+run_outcome(rattle_panic(Why), _, panic(Why)) :- !.
+run_outcome(rattle_out_of_fuel, Fuel, no_result(Fuel)) :- !.
+run_outcome(Ball, _, _) :- throw(Ball).
+
+loop_fuel(1000).
+
+use_loop_fuel :-
+    b_getval(rattle_loop_fuel, F0),
+    (   F0 =< 0 -> throw(rattle_out_of_fuel) ; F is F0 - 1, b_setval(rattle_loop_fuel, F) ).
 
 bind_params([], [], Env, Env).
 bind_params([param(N, _)|Ps], [A|As], Env0, Env) :-
@@ -360,11 +436,28 @@ run_stmt(for(X, Xs, Body), Env0, Env, none) :-
     lookup(Xs, Env0, List),
     ( is_list(List) -> true ; fragment_error(for_over_non_slice(Xs)) ),
     foldl(run_iteration(X, Body), List, Env0, Env).
+run_stmt(range_for(X, LoE, HiE, Body), Env0, Env, none) :-
+    eval_expr(LoE, Env0, Lo),
+    eval_expr(HiE, Env0, Hi),
+    run_range(Lo, Hi, X, Body, Env0, Env).
 run_stmt(tail(E), Env, Env, ret(V)) :- eval_expr(E, Env, V).
 
-% Each iteration binds X afresh; names let inside the body go out of scope.
+% Lo..=Hi, lazily: an i64 range can be far too long to list.
+run_range(Lo, Hi, X, Body, Env0, Env) :-
+    (   Lo > Hi
+    ->  Env = Env0
+    ;   run_iteration(X, Body, Lo, Env0, Env1),
+        Next is Lo + 1,
+        run_range(Next, Hi, X, Body, Env1, Env)
+    ).
+
+% Each iteration binds X afresh (nothing for `_`); names let inside the body
+% go out of scope. Slice loops are bounded by the slice; they count against
+% the fuel too.
 run_iteration(X, Body, Item, Env0, Env) :-
-    run_stmts(Body, [X=Item, mutability(X, imm)|Env0], Env1, R),
+    use_loop_fuel,
+    (   X == '_' -> Env0b = Env0 ; Env0b = [X=Item, mutability(X, imm)|Env0] ),
+    run_stmts(Body, Env0b, Env1, R),
     ( R == none -> true ; fragment_error(tail_expression_in_loop) ),
     length(Env0, N0), length(Env1, N1), Drop is N1 - N0,
     length(Inner, Drop), append(Inner, Env, Env1).
@@ -396,7 +489,8 @@ set_var(N, _, [], _) :- fragment_error(unbound(N)).
 %% ============================================================
 
 % Parsed terms: n(Name), param(P) for p.now, spec(Name), num(I),
-% app(F, A), lam(X, T), bin(Op, L, R) with Op in plus, cons, both, equiv.
+% app(F, A), lam(X, T), bin(Op, L, R) with Op in plus, minus, times, cons,
+% both, equiv. A `_` binder is lam('_', T).
 
 antt_term(Text, Term) :-
     (   catch(antt_tokens(term, Text, Toks0), _, fail), is_list(Toks0)
@@ -410,13 +504,26 @@ antt_term(Text, Term) :-
 tok_kind(T, K) :- arg(1, T, K).
 layout_tok(K) :- memberchk(K, [vopen, vsep, vclose]).
 
-% Lowest to highest: ≡, ×, ∷ (right), +ℤ (left), application.
+% Lowest to highest: ≡, ×, ∷ (right), ≤ℤ (50, not associative), +ℤ and -ℤ
+% (left, 65), *ℤ (left, 70), application.
 t_equiv(T) --> t_both(L), ( [name('≡')] -> t_both(R), { T = bin(equiv, L, R) } ; { T = L } ).
 t_both(T) --> t_cons(L), ( [rw('×')] -> t_both(R), { T = bin(both, L, R) } ; { T = L } ).
-t_cons(T) --> t_plus(L), ( [name('∷')] -> t_cons(R), { T = bin(cons, L, R) } ; { T = L } ).
-t_plus(T) --> t_app(L), t_plus_rest(L, T).
-t_plus_rest(L, T) --> [name('+ℤ')], !, t_app(R), t_plus_rest(bin(plus, L, R), T).
+t_cons(T) --> t_le(L), ( [name('∷')] -> t_cons(R), { T = bin(cons, L, R) } ; { T = L } ).
+t_le(T) --> t_plus(L),
+    (   [name('≤ℤ')]
+    ->  t_plus(R), { T = bin(le, L, R) },
+        ( [name('≤ℤ')] -> { fragment_error(non_associative('≤ℤ')) } ; [] )
+    ;   { T = L }
+    ).
+t_plus(T) --> t_times(L), t_plus_rest(L, T).
+t_plus_rest(L, T) --> [name(N)], { add_op(N, Op) }, !, t_times(R), t_plus_rest(bin(Op, L, R), T).
 t_plus_rest(T, T) --> [].
+t_times(T) --> t_app(L), t_times_rest(L, T).
+t_times_rest(L, T) --> [name('*ℤ')], !, t_app(R), t_times_rest(bin(times, L, R), T).
+t_times_rest(T, T) --> [].
+
+add_op('+ℤ', plus).
+add_op('-ℤ', minus).
 t_app(T) --> [rw('λ')], !, lam_names(Xs), { Xs \== [] }, [p('.')], t_equiv(B),
     { nest_lambdas(Xs, B, T) }.
 t_app(T) --> t_atom(F), t_app_rest(F, T).
@@ -427,6 +534,7 @@ nest_lambdas([], B, B).
 nest_lambdas([X|Xs], B, lam(X, T)) :- nest_lambdas(Xs, B, T).
 
 lam_names([X|Xs]) --> [name(X)], { plain_name(X) }, !, lam_names(Xs).
+lam_names(['_'|Xs]) --> [rw('_')], !, lam_names(Xs).
 lam_names([]) --> [].
 
 t_atom(T) --> [p('(')], !, t_equiv(T), [p(')')].
@@ -434,7 +542,18 @@ t_atom(num(I)) --> [num(I, _)], !.
 t_atom(T) --> [qname(Q)], !, { qname_term(Q, T) }.
 t_atom(n(N)) --> [name(N)], { plain_name(N) ; N == '[]' }.
 
-plain_name(N) :- \+ memberchk(N, ['≡', '∷', '+ℤ', 'λ', '×']).
+plain_name(N) :- \+ memberchk(N, ['≡', '∷', '+ℤ', '-ℤ', '*ℤ', '≤ℤ', 'λ', '×', '_']).
+
+% Constructors a specs pattern may use, with their arity and home module.
+specs_ctor(zero, 0, 'Prim.Native.Nat').
+specs_ctor(suc, 1, 'Prim.Native.Nat').
+specs_ctor(pos, 1, 'RattleIntegers.Integer').
+specs_ctor(negsuc, 1, 'RattleIntegers.Integer').
+
+% Names that only a specs file may use (the .rt prelude has none of them).
+specs_only_name(zero).
+specs_only_name(suc).
+specs_only_name(negsuc).
 
 qname_term(Q, T) :-
     atomic_list_concat(Parts, '.', Q),
@@ -457,6 +576,8 @@ specs_defs(Text, Defs) :-
     split_decls(Toks, Decls),
     foldl(read_decl, Decls, [], Eqs0),
     reverse(Eqs0, Eqs),
+    decls_imports(Decls, Imports),
+    check_specs_names(Eqs, Imports),
     findall(N, member(N-_, Eqs), Ns0), sort(Ns0, Ns),
     findall(N-Es, ( member(N, Ns), findall(E, member(N-E, Eqs), Es) ), Defs).
 
@@ -469,7 +590,7 @@ split_on_vsep([], [[]]).
 split_on_vsep([vsep|Ts], [[]|Ds]) :- !, split_on_vsep(Ts, Ds).
 split_on_vsep([T|Ts], [[T|D]|Ds]) :- split_on_vsep(Ts, [D|Ds]).
 
-read_decl([rw(from)|_], Eqs, Eqs) :- !.
+read_decl([rw(from)|Toks], Eqs, Eqs) :- !, import_decl(Toks, _).
 read_decl(Decl, Eqs, Eqs) :- append(_, [rw(:)|_], Decl), \+ memberchk(rw(=), Decl), !.
 read_decl([name(N)|Rest], Eqs, [N-eq(Pats, Body)|Eqs]) :-
     append(PatToks, [rw(=)|BodyToks], Rest), !,
@@ -479,12 +600,89 @@ read_decl([name(N)|Rest], Eqs, [N-eq(Pats, Body)|Eqs]) :-
     ).
 read_decl(_, _, _) :- fragment_error(specs_declaration).
 
+% zero, suc, pos and negsuc, in a pattern, and zero, suc and negsuc in a body,
+% must be imported from their module: without the import, AnTT would read the
+% pattern as a binder, or the name as unbound. (pos is in the .rt prelude, so a
+% body may use it unimported, as the fold specs always have.)
+check_specs_names(Eqs, Imports) :-
+    forall(( member(_-eq(Pats, Body), Eqs),
+             (   member(P, Pats), P = ctor(C, _)
+             ;   specs_only_name(C), term_names(Body, Ns), memberchk(C, Ns)
+             ) ),
+           (   specs_ctor(C, _, M), memberchk('import'(M, C), Imports)
+           ->  true
+           ;   fragment_error(not_imported(C))
+           )).
+
+term_names(n(N), [N]) :- !.
+term_names(T, Ns) :-
+    compound(T), T \= num(_), T \= param(_), T \= spec(_), !,
+    T =.. [_|Args],
+    foldl([A, N0, N]>>(term_names(A, NA), append(N0, NA, N)), Args, [], Ns).
+term_names(_, []).
+
+%% specs_imports(+Text, -Imports): every `from M use N, ...` line as
+%  import(M, N). A line of another form, or a name imported from two
+%  modules, is refused.
+specs_imports(Text, Imports) :-
+    (   catch(antt_tokens(file, Text, Toks0), _, fail), is_list(Toks0)
+    ->  true
+    ;   fragment_error(specs_lex)
+    ),
+    maplist(tok_kind, Toks0, Toks),
+    split_decls(Toks, Decls),
+    decls_imports(Decls, Imports).
+
+% The imports of a specs file's declarations; a name imported from two
+% modules is refused. specs_defs/2 resolves constructors through this too.
+decls_imports(Decls, Imports) :-
+    findall(Is, ( member([rw(from)|D], Decls), import_decl(D, Is) ), Iss),
+    append(Iss, Imports),
+    (   member('import'(M1, N), Imports), member('import'(M2, N), Imports), M1 \== M2
+    ->  fragment_error(ambiguous_import(N))
+    ;   true
+    ).
+
+%% specs_signatures(+Text, -Sigs): each `[pub] Name : Type` declaration as
+%  sig(Name, TypeTokens), the type as the lexer's token kinds.
+specs_signatures(Text, Sigs) :-
+    (   catch(antt_tokens(file, Text, Toks0), _, fail), is_list(Toks0)
+    ->  true
+    ;   fragment_error(specs_lex)
+    ),
+    maplist(tok_kind, Toks0, Toks),
+    split_decls(Toks, Decls),
+    findall(sig(N, Ty),
+            ( member(D0, Decls),
+              ( D0 = [rw(pub)|D] -> true ; D = D0 ),
+              D = [name(N), rw(:)|Ty], \+ memberchk(rw(=), Ty) ),
+            Sigs).
+
+import_decl(Toks, Imports) :-
+    (   Toks = [Mod, rw(use)|NameToks],
+        ( Mod = qname(M) ; Mod = name(M) ),
+        phrase(import_names(Ns), NameToks)
+    ->  findall('import'(M, N), member(N, Ns), Imports)
+    ;   fragment_error(specs_import)
+    ).
+
+import_names([N|Ns]) --> [name(N)], ( [p(',')] -> import_names(Ns) ; { Ns = [] } ).
+
 pats([P|Ps]) --> pat(P), !, pats(Ps).
 pats([]) --> [].
 pat(nil) --> [name('[]')], !.
 pat(num(I)) --> [num(I, _)], !.
-pat(cons(X, Xs)) --> [p('('), name(X), name('∷'), name(Xs), p(')')], !.
-pat(var(X)) --> [name(X)], { plain_name(X) }.
+pat(ctor(zero, [])) --> [name(zero)], !.
+pat(ctor(C, [X])) --> [p('(')], [name(C)], { specs_ctor(C, 1, _) }, pat_name(X), [p(')')], !.
+pat(cons(X, Xs)) --> [p('(')], pat_name(X), [name('∷')], pat_name(Xs), [p(')')], !.
+pat(var(X)) --> pat_name(X).
+
+% A binder may not be named zero: the reader takes `zero` for the constructor,
+% so it can't also be a binder. (A binder named pos, suc or negsuc stays a
+% binder to the reader, as before: those constructors take an argument, and
+% the rewrite check refuses a binder that hides pos.)
+pat_name(X) --> [name(X)], { plain_name(X), X \== zero }, !.
+pat_name('_') --> [rw('_')].
 
 %% ============================================================
 %% AnTT fragment: evaluation
@@ -503,10 +701,17 @@ eval_contract(Specs, fn(_, Params, Req, Ens, _), Args, Which, Holds) :-
     (   Text == none
     ->  Holds = true
     ;   antt_term(Text, Term),
+        (   specs_only_name(N), term_names(Term, Ns), memberchk(N, Ns)
+        ->  fragment_error(not_in_prelude(N))
+        ;   true
+        ),
         findall(P=A, nth1_pair(Params, Args, P, _, A), ParamEnv),
         findall(P=A, nth1_pair(Params, Args, P, slice(_), A), NowEnv),
         append([Extra, ParamEnv, [now(NowEnv)]], Env),
-        eval_antt(Term, Specs, Env, V),
+        spec_fuel(Fuel),
+        b_setval(rattle_spec_fuel, Fuel),
+        catch(eval_antt(Term, Specs, Env, V), rattle_out_of_fuel,
+              fragment_error(contract_out_of_fuel)),
         (   memberchk(V, [true, false]) -> Holds = V ; fragment_error(contract_not_a_proposition(V)) )
     ).
 
@@ -533,6 +738,12 @@ eval_antt(bin(Op, L, R), Specs, Env, V) :-
 builtin(foldl, prim(foldl, 3, [])).
 builtin('Fits', prim(fits, 2, [])).
 builtin('[]', []).
+builtin(pos, prim(pos, 1, [])).
+builtin(zero, 0).
+builtin(suc, prim(suc, 1, [])).
+builtin(negsuc, prim(negsuc, 1, [])).
+
+spec_fuel(10000).
 
 spec_value(N, Specs, prim(spec(N), Arity, [])) :-
     memberchk(N-[eq(Pats, _)|_], Specs), length(Pats, Arity).
@@ -546,11 +757,19 @@ apply_value(F, _, _, _) :- fragment_error(not_a_function(F)).
 call_prim(foldl, [F, Z, L], Specs, V) :- !,
     ( is_list(L) -> true ; fragment_error(foldl_over(L)) ),
     foldl(fold_step(F, Specs), L, Z, V).
+call_prim(pos, [N], _, V) :- !,
+    ( integer(N), N >= 0 -> V = N ; fragment_error(pos_of(N)) ).
+call_prim(suc, [N], _, V) :- !,
+    ( integer(N), N >= 0 -> V is N + 1 ; fragment_error(suc_of(N)) ).
+call_prim(negsuc, [N], _, V) :- !,
+    ( integer(N), N >= 0 -> V is -N - 1 ; fragment_error(negsuc_of(N)) ).
 call_prim(fits, [Bits, N], _, V) :- !,
     ( integer(Bits), integer(N) -> true ; fragment_error(fits_arguments) ),
     Least is -(1 << (Bits-1)), Greatest is (1 << (Bits-1)) - 1,
     ( N >= Least, N =< Greatest -> V = true ; V = false ).
 call_prim(spec(N), Args, Specs, V) :-
+    b_getval(rattle_spec_fuel, F0),
+    (   F0 =< 0 -> throw(rattle_out_of_fuel) ; F is F0 - 1, b_setval(rattle_spec_fuel, F) ),
     memberchk(N-Eqs, Specs),
     (   member(eq(Pats, Body), Eqs), match_pats(Pats, Args, [], Env)
     ->  eval_antt(Body, Specs, Env, V)
@@ -563,12 +782,21 @@ fold_step(F, Specs, X, Acc0, Acc) :-
 match_pats([], [], Env, Env).
 match_pats([P|Ps], [A|As], Env0, Env) :- match_pat(P, A, Env0, Env1), match_pats(Ps, As, Env1, Env).
 
+match_pat(var('_'), _, Env, Env) :- !.
 match_pat(var(X), A, Env, [X=A|Env]).
 match_pat(nil, [], Env, Env).
 match_pat(num(I), I, Env, Env).
-match_pat(cons(X, Xs), [H|T], Env, [X=H, Xs=T|Env]).
+match_pat(ctor(zero, []), 0, Env, Env).
+match_pat(ctor(suc, [X]), I, Env0, Env) :- integer(I), I > 0, K is I - 1, match_pat(var(X), K, Env0, Env).
+match_pat(ctor(pos, [X]), I, Env0, Env) :- integer(I), I >= 0, match_pat(var(X), I, Env0, Env).
+match_pat(ctor(negsuc, [X]), I, Env0, Env) :- integer(I), I < 0, K is -I - 1, match_pat(var(X), K, Env0, Env).
+match_pat(cons(X, Xs), [H|T], Env0, Env) :-
+    match_pat(var(X), H, Env0, Env1), match_pat(var(Xs), T, Env1, Env).
 
 binop(plus, A, B, V) :- integer(A), integer(B), !, V is A + B.
+binop(minus, A, B, V) :- integer(A), integer(B), !, V is A - B.
+binop(times, A, B, V) :- integer(A), integer(B), !, V is A * B.
+binop(le, A, B, V) :- integer(A), integer(B), !, ( A =< B -> V = true ; V = false ).
 binop(cons, A, B, [A|B]) :- is_list(B), !.
 binop(both, A, B, V) :- memberchk(A, [true, false]), memberchk(B, [true, false]), !,
     ( A == true, B == true -> V = true ; V = false ).

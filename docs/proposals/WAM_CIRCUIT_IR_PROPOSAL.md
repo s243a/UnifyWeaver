@@ -406,6 +406,32 @@ uses the product t-norm and the probabilistic sum. Both also lower exactly:
 with softmin and log-sum-exp at temperature τ. As τ → 0, this recovers K3 on
 inputs in {0, ½, 1}. It is the same dial as σ in A3, applied to quantifiers.
 
+Implemented in JAX (`wam_circuit_py/relaxed_logic.py`), for both encodings:
+
+- ∃ is log-mean-exp over the members (log-sum-exp less τ log N) and ∀ its
+  dual, ∧ and ∨ the two-argument versions, and ¬ stays exact. These stay
+  inside the input range and are monotone in each input. Over N members
+  of a body with c binary connectives on its deepest path, the result is
+  within τ (log N + c log 2) of the exact value.
+- Counting quantifiers keep the exact counts and soften only the
+  threshold: L and U come from the same split as the circuit (in K3,
+  relu(2x − 1) and relu(1 − 2x)), and L ≥ K becomes
+  σ((L − K + ½) / τ_c), so a count one step from K sits ½ / τ_c out on
+  the sigmoid (τ_c is in member units).
+- The staged gate (below) keeps P Boolean, so the defaults get exactly
+  zero gradient where hard evidence is present. When the hard scores are
+  themselves relaxed, the hard path passes its own Boolean bit, since no
+  threshold on a relaxed score separates a relaxed zero from weak genuine
+  evidence; hard scores count only where that bit is set. Default weights
+  w are learnable, and the hard-ish veto σ((h − θ) / τ) is an option.
+- Masks let one batch hold domains of different sizes.
+
+On CPU, every input of the exact circuits' parity dumps (214 ∀/∃
+circuits, 375 counting circuits, the connectives, the staged gate and the
+keep mask) decodes to the reference answer at τ = 10⁻², 10⁻³ and 10⁻⁴
+wherever the bound leaves the decision unambiguous, and stays within that
+bound of the exact output wires (`tests/test_wam_circuit_relaxed_logic.py`).
+
 **Recommended encoding: two channels (Belnap's four-valued logic).** Give
 each statement two wires, evidence *for* and evidence *against*:
 

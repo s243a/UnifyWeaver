@@ -549,6 +549,7 @@ function ~w(program, state) {
   }
   const _t4_trail = state.trail.length;
   const _t4_regs = Runtime.copy_table(state.regs);
+  const _t4_yregs = Runtime.copy_table(state.yregs);
   const _t4_vc = state.var_counter;
   const _t4_stack = state.stack.slice();
   const _t4_ysave = (state.y_save || []).slice();
@@ -567,6 +568,7 @@ emit_multi_clause_n_function(PredName, FuncName, Clauses, Code) :-
 function ~w(program, state) {
   const _t4_trail = state.trail.length;
   const _t4_regs = Runtime.copy_table(state.regs);
+  const _t4_yregs = Runtime.copy_table(state.yregs);
   const _t4_vc = state.var_counter;
   const _t4_stack = state.stack.slice();
   const _t4_ysave = (state.y_save || []).slice();
@@ -640,6 +642,7 @@ emit_js_t4_payload([Clause|Rest]) :-
     ->  true
     ;   format("  while (state.trail.length > _t4_trail) { const _n = state.trail.pop(); delete state.bindings[_n]; }~n"),
         format("  state.regs = Runtime.copy_table(_t4_regs);~n"),
+        format("  state.yregs = Runtime.copy_table(_t4_yregs);~n"),
         format("  state.var_counter = _t4_vc;~n"),
         format("  state.stack = _t4_stack.slice();~n"),
         format("  state.y_save = _t4_ysave.slice();~n"),

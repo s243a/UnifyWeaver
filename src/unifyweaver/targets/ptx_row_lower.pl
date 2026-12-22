@@ -3,7 +3,7 @@
 % Copyright (c) 2026 John William Creighton (@s243a)
 %
 % ptx_row_lower.pl - compile a classified predicate body to a Circuit IR
-% row circuit (slices 2 and 3 of docs/proposals/PTX_PREDICATE_BODIES.md).
+% row circuit (slices 2 to 4 of docs/proposals/PTX_PREDICATE_BODIES.md).
 %
 %   ?- ptx_row_lower(near/4, Program, Facts, [], Export).
 %
@@ -47,6 +47,9 @@
 %       levels 0..K are compiled. A recursive call at level K + 1 that
 %       runs makes the row `incomplete` (note S4, way 2; the classifier
 %       has checked that the recursion is linear and bounded).
+%       With loop(passes(P)), a pass kernel instead: each recursion site
+%       is unrolled L levels and carries a state between passes (note §8,
+%       "Looped passes" below).
 %
 % Keys (S1) are declared ID inputs, or values read from a table column
 % declared to hold IDs (`:- ptx_table(parent/2, [key([1]), ids([2])])`),
@@ -54,7 +57,12 @@
 % `:- ptx_tree(root/1, parent/2)` adds the load check that those facts
 % form one tree (the addendum's valid_tree/0, ptx_fact_load.pl).
 %
-% Refused here (later slices): aggregates (S5), keys that are neither
+%   S5  (slice 4) aggregate_all(count | sum(E) | max(E) | min(E), G, R)
+%       over an enumeration bounded per row: G's proofs are unrolled in
+%       SWI's order, one slot per proof, each with its own existence wire
+%       ("Aggregates" below).
+%
+% Refused here (later slices): keys that are neither
 % declared ID inputs nor ID columns, keys of more than two arguments,
 % non-integer constants.
 %
@@ -102,7 +110,14 @@ fp32_exact_max(16777216).
 %% ptx_row_lower(+PI, +Program, +Facts, +Options, -Export)
 %  Options: ids(N), the ID domain 1..N (see ptx_row_id_domain/4);
 %  max_depth(K) for a named tree_distance/3 (default: the program's
-%  ptx_bound(anc/2, max_depth(K))).
+%  ptx_bound(anc/2, max_depth(K)));
+%  loop(passes(P)) or loop(levels_per_pass(L)): compile a pass kernel
+%  for looped passes (note §8) instead of unrolling each recursion to
+%  its bound.
+%  loop(max_ops(N)): a limit on the kernel's ops; the compiler picks the
+%  fewest passes whose kernel fits, the single pass when it does (note
+%  §9). plan_work(W) caps the planner's emission work per candidate
+%  (§9.2).
 %
 %  ID inputs are declared: `:- ptx_id_inputs(near/4, [1, 2]).` names the
 %  head inputs that are IDs. Only those may reach a table key or a named
@@ -124,10 +139,16 @@ ptx_row_lower(PI, Program, Facts, Options, Export) :-
     sort(Checked0, Checked),
     ptx_row_id_domain(Program, Loaded0.tables, Options, N),
     id_inputs(PI, Report.mode, Program, N, IdPos),
-    Ctx = ctx{program:Program, tables:Loaded0.tables, n:N,
-              named:Named, options:Options, id_inputs:IdPos},
+    budget_option(Options, Budget),
+    Ctx0 = ctx{program:Program, tables:Loaded0.tables, n:N,
+               named:Named, options:Options, id_inputs:IdPos, loop:none},
     findall(P, member((:- ptx_named(P)), Program), Named),
-    once(compile_top(PI, Report.mode, Ctx, Export0)),
+    (   Budget == none
+    ->  loop_option(Options, Loop),
+        Ctx = Ctx0.put(loop, Loop),
+        once(compile_top(PI, Report.mode, Ctx, Export0))
+    ;   budget_compile(PI, Report.mode, Ctx0, Budget, Export0)
+    ),
     maplist(term_text, Checked, CheckedText),
     ( N == none -> NJ = null ; NJ = N ),
     Export = Export0.put(_{checked:CheckedText, ids:NJ, id_inputs:IdPos}).
@@ -205,18 +226,26 @@ term_text(T, S) :- format(string(S), "~q", [T]).
 % ---------------------------------------------------------------------------
 % Compile state: a dict threaded through the compiler.
 %   n       wire counter
-%   ops     emitted ops (reversed)
+%   ops     emitted ops (reversed); nops, their number
 %   wires   declared wires w(Name, Lo, Hi) (reversed)
 %   tables  t(Name, Values, Lo, Hi) (reversed)
 %   tabkey  (PI-Key)-tab(Present, Cols) cache
 %   priors  prior launches (in order)
+%   susp    suspension points of looped sites, susp(S, Run, ArgWires) (§8)
+%   sites   looped recursion sites (export info, reversed)
+%   state   state wire pairs In-Out of looped sites (reversed)
+%   resum   the suspended wire of each looped site (resumable = their sum)
+%   agg     inside an aggregate (S5), agg(Alive, Slots, Errors): the wire
+%           "no error yet in this enumeration", the answers collected so
+%           far and the error pairs so far (both reversed); else none
 
 %   cse     assoc Kind-Op -> wire: an op already emitted with the same
 %           inputs is reused (all ops are pure; tables are read-only).
 %           Unrolled recursions repeat many masks, tests and validity
 %           checks, so this keeps the kernel smaller (slice 3).
 
-init_state(st{n:0, ops:[], wires:[], tables:[], tabkey:[], priors:[], cse:C}) :-
+init_state(st{n:0, ops:[], nops:0, wires:[], tables:[], tabkey:[], priors:[], cse:C,
+               susp:[], sites:[], state:[], resum:[], agg:none}) :-
     empty_assoc(C).
 
 fresh(Prefix, Lo, Hi, W, St0, St) :-
@@ -227,7 +256,10 @@ fresh(Prefix, Lo, Hi, W, St0, St) :-
 declare(W, Lo, Hi, St0, St) :-
     St = St0.put(wires, [w(W, Lo, Hi)|St0.wires]).
 
-emit(Op, St0, St) :- St = St0.put(ops, [Op|St0.ops]).
+emit(Op, St0, St) :-
+    N is St0.nops + 1,
+    plan_tick(op(N)),
+    St = St0.put(_{ops:[Op|St0.ops], nops:N}).
 
 value_wire(W, St0, St) :-
     fp32_exact_max(M), Lo is -M,
@@ -243,7 +275,7 @@ op_wire(Kind, Op, Out, St0, St) :-
     canon(Op, COp),
     Key = Kind-COp,
     (   get_assoc(Key, St0.cse, Out0)
-    ->  Out = Out0, St = St0
+    ->  plan_tick(hit), Out = Out0, St = St0
     ;   (   Kind == bool -> bool_wire(Out, St0, S1) ; value_wire(Out, St0, S1) ),
         emit(Op.put(out, Out), S1, S2),
         put_assoc(Key, S2.cse, Out, C),
@@ -391,7 +423,10 @@ compile_top(PI, ModeHead, Ctx, Export) :-
     foldl(top_input(Args, Ctx.id_inputs), InPos, []-[]-St2, Env0-InWires0-St3),
     reverse(InWires0, InWires),
     pred_clauses(Ctx, PI, Cls),
-    (   Cls = [H-B], H =.. [_|HArgs], distinct_vars(HArgs)
+    (   Ctx.loop \== none, bounded(Ctx, PI)
+    ->  PInfos = [], PriorWires = [],
+        site(Goal, PI, 1, Ctx, [], Env0, Env2, Ok, Fs, Bs, St3, St5)
+    ;   Cls = [H-B], H =.. [_|HArgs], distinct_vars(HArgs)
     ->  H = Goal,
         split_priors(B, Ctx, Priors, Rest),
         (   Priors == []
@@ -420,7 +455,8 @@ compile_top(PI, ModeHead, Ctx, Export) :-
     findall(_{w:1, x:W}, ( member(inc-W, Bs), atom(W) ), ITerms),
     findall(1, ( member(inc-W, Bs), W == 1 ), IConst),
     sum_list(IConst, IBias),
-    emit(_{op:affine, out:incomplete, bias:IBias, terms:ITerms}, St7a, St8),
+    emit(_{op:affine, out:incomplete, bias:IBias, terms:ITerms}, St7a, St7b),
+    loop_outputs(Ctx, St7b, St8, LoopExport),
     foldl(top_output(Args, Env2, Ok), OutPos, []-St8, OutWires0-St9),
     reverse(OutWires0, OutWires),
     append(OutWires, [bad], KOut),
@@ -428,9 +464,10 @@ compile_top(PI, ModeHead, Ctx, Export) :-
     build_case(PI, St9, Case),
     maplist(mode_text, Mode, ModeText),
     term_text(PI, PIText),
-    Export = _{predicate:PIText, mode:ModeText, inputs:KIn, outputs:KOut,
+    Export0 = _{predicate:PIText, mode:ModeText, inputs:KIn, outputs:KOut,
                head_inputs:InPos, head_outputs:OutPos, priors:PInfos,
-               case:Case}.
+               case:Case},
+    (   LoopExport == none -> Export = Export0 ; Export = Export0.put(LoopExport) ).
 
 distinct_vars(As) :-
     maplist(var, As),
@@ -544,6 +581,7 @@ named_data(PI, _, _) :-
 % body, and binds the call's outputs.
 
 call_clauses(Goal, Cls, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    distinct_outputs(Goal, Env0),
     Goal =.. [_|Args],
     chain(Cls, Args, R, Ctx, Stack, Env0, Results, [], Bs0, St0, St1, LastF),
     findall(O, member(res(O, _), Results), Oks),
@@ -555,6 +593,18 @@ call_clauses(Goal, Cls, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
         foldl(bind_out_chain(Results), Outs, Env0-St2, Env-St)
     ),
     Fs = LastF, Bs = Bs0.
+
+% A rule call with the same unbound variable as two outputs needs the two
+% answers to unify, which the output binding does not do: refused
+% ([dot] on 08ad5fa: aliased(X, A) :- ts(X, A, A)).
+distinct_outputs(Goal, Env0) :-
+    Goal =.. [_|Args],
+    include(unbound_var(Env0), Args, Outs0),
+    unique_vars(Outs0, Outs),
+    length(Outs0, N0), length(Outs, N),
+    (   N0 =:= N -> true
+    ;   functor(Goal, F, A), refuse(repeated_output(F/A))
+    ).
 
 out_vars(Args, Env0, Outs) :-
     include(unbound_var(Env0), Args, Outs0),
@@ -678,8 +728,8 @@ goal(X \== Y, R, _, _, Env, Env, Ok, Fs, [], St0, St) :- !,
 goal(X \= Y, R, _, _, Env, Env, Ok, Fs, [], St0, St) :- !,
     both_wires(Env, X, Y, WX, WY),
     test(neq, WX, WY, R, Ok, Fs, St0, St).
-goal(aggregate_all(_, _, _), _, _, _, _, _, _, _, _, _, _) :- !,
-    refuse(not_in_this_slice(aggregate)).
+goal(aggregate_all(Spec, G, Res), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :- !,
+    aggregate(Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
 goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     callable(G),
     functor(G, N, A),
@@ -687,6 +737,10 @@ goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     ->  refuse(prior_launch_not_leading(N/A))
     ;   memberchk(N/A-Rows, Ctx.tables)
     ->  lookup(G, N/A, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St)
+    ;   memberchk('$site'(N/A, S, L, Lvl), Stack),
+        memberchk(N/A-Level, Stack)
+    ->  rec_bound(N/A, Ctx, K),
+        site_call(G, N/A, Level, S, L, Lvl, K, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St)
     ;   memberchk(N/A-Level, Stack)          % the innermost frame of N/A
     ->  rec_bound(N/A, Ctx, K),
         Level1 is Level + 1,
@@ -695,6 +749,9 @@ goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
             call_clauses(G, Cls, R, Ctx, [N/A-Level1|Stack], Env0, Env, Ok, Fs, Bs, St0, St)
         ;   past_bound(G, R, Env0, Env, Ok, Fs, Bs), St = St0
         )
+    ;   Ctx.loop \== none, bounded(Ctx, N/A), \+ in_recursion(Ctx, Stack),
+        \+ memberchk('$agg', Stack)
+    ->  site(G, N/A, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St)
     ;   pred_clauses(Ctx, N/A, Cls), Cls \== []
     ->  call_clauses(G, Cls, R, Ctx, [N/A-0|Stack], Env0, Env, Ok, Fs, Bs, St0, St)
     ;   refuse(no_primitive(N/A))
@@ -714,6 +771,680 @@ past_bound(G, R, Env0, Env, 0, [], [inc-R]) :-
     G =.. [_|Args],
     out_vars(Args, Env0, Outs),
     foldl([V, E0, E]>>env_put(E0, V, 0, none, E), Outs, Env0, Env).
+
+% ---------------------------------------------------------------------------
+% Looped passes (note §8): a bounded recursion compiled as a pass of L
+% levels that reads and writes a per-row state, instead of all K + 1
+% levels in one kernel. Only with the option loop(passes(P)) or
+% loop(levels_per_pass(L)).
+%
+% Each call site of a bounded recursion (outside any recursion) carries
+% a state: phase (0 not started, 1 suspended, 2 done), level (levels used
+% before this pass), the inputs of the suspended call, the running sum of
+% each output, and the outputs once done. In a pass the site starts from
+% the state (phase 1) or from the caller's values (phase 0), or reads its
+% outputs (phase 2). It is unrolled L levels; a recursive call at level L
+% suspends: it writes its inputs to the state and succeeds with outputs
+% 0, so the additive goals after it add up this pass's share of the sum.
+% A call at global level level + d > K makes the row incomplete, as in
+% slice 3 (the bound wins over the pass boundary, [dot]). A suspended row
+% is `incomplete` with the `resumable` output 1.
+%
+% site_plan/7 decides which recursions may be resumed (note §8.2); the
+% others are unrolled to their bound inside the pass kernel, as before.
+
+loop_option(Options, Loop) :-
+    (   memberchk(loop(L0), Options)
+    ->  (   L0 = passes(P), integer(P), P >= 1 -> Loop = L0
+        ;   L0 = levels_per_pass(L), integer(L), L >= 1 -> Loop = L0
+        ;   L0 = max_ops(_) -> domain_error(loop_option_with_max_ops, L0)
+        ;   domain_error(loop_option, L0)
+        )
+    ;   Loop = none
+    ).
+
+levels_per_pass(passes(P), K, L) :- L is (K + P) // P.     % ceil((K + 1) / P)
+levels_per_pass(levels_per_pass(L), _, L).
+
+bounded(Ctx, PI) :-
+    memberchk((:- ptx_bound(PI, max_depth(_))), Ctx.program).
+
+% A frame of a bounded recursion is on the stack: a call here is inside
+% a recursion, so it is unrolled, never a site of its own.
+in_recursion(Ctx, Stack) :-
+    member(P-_, Stack), P = _/_, bounded(Ctx, P), !.
+
+site(G, PI, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    distinct_outputs(G, Env0),
+    rec_bound(PI, Ctx, K),
+    levels_per_pass(Ctx.loop, K, L),
+    G =.. [_|Args],
+    findall(I, ( nth1(I, Args, A), bound_term(Env0, A) ), InPos),
+    length(Args, Ar),
+    numlist(1, Ar, All),
+    subtract(All, InPos, OutPos),
+    term_text(PI, PIText),
+    site_plan(PI, Ctx, K, OutPos, Args, Env0, Verdict),
+    (   Verdict = no(Why)
+    ->  term_text(Why, WhyText),
+        Info = _{predicate:PIText, resumed:false, reason:WhyText, bound:K},
+        S1 = St0.put(sites, [Info|St0.sites]),
+        pred_clauses(Ctx, PI, Cls),
+        call_clauses(G, Cls, R, Ctx, [PI-0|Stack], Env0, Env, Ok, Fs, Bs, S1, St)
+    ;   site_resumed(G, PI, K, L, InPos, OutPos, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, S9),
+        include([I]>>(get_dict(resumed, I, true)), St0.sites, Prev),
+        length(Prev, NPrev), S is NPrev + 1,
+        Info = _{predicate:PIText, site:S, resumed:true, levels_per_pass:L,
+                 bound:K, inputs:InPos, outputs:OutPos},
+        St = S9.put(sites, [Info|S9.sites])
+    ).
+
+site_resumed(G, PI, K, L, InPos, OutPos, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    include([I]>>(get_dict(resumed, I, true)), St0.sites, Prev),
+    length(Prev, NPrev), S is NPrev + 1,
+    G =.. [_|Args],
+    fp32_exact_max(M), Lo is -M, K1 is K + 1,
+    % state inputs
+    site_wire(S, phase, in, PhIn), site_wire(S, level, in, LvIn),
+    declare(PhIn, 0, 2, St0, S0a), declare(LvIn, 0, K1, S0a, S0b),
+    maplist(site_wire_i(S, arg, in), InPos, ArgIns),
+    maplist(site_wire_i(S, acc, in), OutPos, AccIns),
+    maplist(site_wire_i(S, out, in), OutPos, OutIns),
+    append([ArgIns, AccIns, OutIns], VIns),
+    foldl(declare_value(Lo, M), VIns, S0b, S1),
+    b_cmp(eq, PhIn, 1, IsSusp, S1, S2),
+    b_cmp(eq, PhIn, 2, IsDone, S2, S3),
+    b_not(IsDone, NotDone, S3, S4),
+    b_and(R, NotDone, Run, S4, S5),
+    b_and(Run, IsSusp, SRun, S5, S6),
+    b_minus(Run, SRun, NRun, S6, S7),
+    mask(SRun, LvIn, Lvl, S7, S8),
+    % the call's inputs: the state's (suspended) or the caller's (new)
+    findall(W-P, ( member(I, InPos), nth1(I, Args, A), term_wire(Env0, A, W),
+                   ( var(A) -> env_get(Env0, A, _, P) ; P = none ) ), EWPs),
+    pairs_keys_values(EWPs, EWs, EPs),
+    foldl(pick(SRun, NRun), ArgIns, EWs, ArgWs, S8, S9),
+    site_positions(G, PI, S, L, Lvl, Run, ArgWs, EPs, InPos, OutPos, Ctx, Stack,
+                   Env0, ArgPs, S9),
+    site_body(G, PI, S, L, Lvl, Run, ArgWs, ArgPs, InPos, OutPos, Ctx, Stack,
+              Env0, OWs, Ok0, Fs, Bs0, Susp, S9, S10),
+    findall(RG, member(susp(_, RG, _, _), Susp), RGs),
+    bool_sum(RGs, SuspT, S10, S11),
+    b_minus(Ok0, SuspT, OkDone, S11, S12),
+    b_and(R, IsDone, DoneR, S12, S13),
+    % outputs: running sum plus this pass's share
+    site_outputs(AccIns, OutIns, OWs, SRun, DoneR, OkDone, Totals, OutVals, S13, S14),
+    % state outputs
+    sum([DoneR-2, OkDone-2, SuspT-1], 0, PhNext, value, S14, S15),
+    sum([Lvl-1], L, LvSum, value, S15, S16),
+    mask(SuspT, LvSum, LvNext, S16, S17),
+    length(InPos, NIn), numlist(1, NIn, InIdx),
+    foldl(susp_arg(Susp), InIdx, ArgNexts, S17, S18),
+    foldl(mask(SuspT), Totals, AccNexts, S18, S19),
+    site_wire(S, phase, out, PhOut), site_wire(S, level, out, LvOut),
+    maplist(site_wire_i(S, arg, out), InPos, ArgOuts),
+    maplist(site_wire_i(S, acc, out), OutPos, AccOuts),
+    maplist(site_wire_i(S, out, out), OutPos, OutOuts),
+    append([[PhOut, LvOut], ArgOuts, AccOuts, OutOuts], SOuts),
+    append([[PhNext, LvNext], ArgNexts, AccNexts, OutVals], SVals),
+    append([[PhIn, LvIn], ArgIns, AccIns, OutIns], SIns),
+    foldl(copy_out, SOuts, SVals, S19, S20),
+    pairs_keys_values(NewPairs, SIns, SOuts),
+    reverse(NewPairs, RevPairs),
+    append(RevPairs, S20.state, State),
+    % the caller's view: done before or done now; suspended is incomplete
+    bool_sum([DoneR, OkDone], Ok, S20, S21),
+    args_at(OutPos, Args, OutVars),
+    foldl([V, W, E0, E]>>env_put(E0, V, W, none, E), OutVars, OutVals, Env0, Env),
+    (   SuspT == 0 -> Bs = Bs0 ; append(Bs0, [inc-SuspT], Bs) ),
+    St = S21.put(_{state:State, resum:[SuspT|S21.resum]}).
+
+site_wire(S, Field, Dir, W) :- format(atom(W), 's~d_~w_~w', [S, Field, Dir]).
+site_wire_i(S, Field, Dir, I, W) :- format(atom(W), 's~d_~w~d_~w', [S, Field, I, Dir]).
+
+% pick(+C1, +C2, +X, +Y, -Out): C1 * X + C2 * Y, C1 and C2 exclusive.
+pick(C1, C2, X, Y, Out, St0, St) :-
+    scaled(C1, X, T1, St0, S1),
+    scaled(C2, Y, T2, S1, S2),
+    append(T1, T2, Ts),
+    sum(Ts, 0, Out, value, S2, St).
+
+% scaled(+C, +X, -Terms): the terms of C * X (C a 0/1 wire or constant).
+scaled(C, X, Ts, St0, St) :-
+    (   integer(X) -> Ts = [C-X], St = St0
+    ;   mask(C, X, MX, St0, St), Ts = [MX-1]
+    ).
+
+site_outputs([], [], [], _, _, _, [], [], St, St).
+site_outputs([A|As], [O|Os], [W|Ws], SRun, DoneR, OkDone, [T|Ts], [V|Vs], St0, St) :-
+    site_output(SRun, DoneR, OkDone, A, O, W, T, V, St0, S1),
+    site_outputs(As, Os, Ws, SRun, DoneR, OkDone, Ts, Vs, S1, St).
+
+site_output(SRun, DoneR, OkDone, AccIn, OutIn, OW, Total, OutVal, St0, St) :-
+    mask(SRun, AccIn, AccCur, St0, S1),
+    sum([AccCur-1, OW-1], 0, Total, value, S1, S2),
+    scaled(DoneR, OutIn, T1, S2, S3),
+    scaled(OkDone, Total, T2, S3, S4),
+    append(T1, T2, Ts),
+    sum(Ts, 0, OutVal, value, S4, St).
+
+susp_arg(Susp, I, Out, St0, St) :-
+    findall(RG-W, ( member(susp(_, RG, Ws, _), Susp), nth1(I, Ws, W) ), RWs),
+    foldl(scaled_acc, RWs, []-St0, Ts-S1),
+    sum(Ts, 0, Out, value, S1, St).
+
+copy_out(Name, W, St0, St) :-
+    fp32_exact_max(M), Lo is -M,
+    declare(Name, Lo, M, St0, S1),
+    (   integer(W)
+    ->  emit(_{op:affine, out:Name, bias:W, terms:[]}, S1, St)
+    ;   emit(_{op:affine, out:Name, bias:0, terms:[_{w:1, x:W}]}, S1, St)
+    ).
+
+% site_body: the site's call unrolled L levels from the inputs ArgWs.
+% Returns the outputs' wires and the suspension points of this site.
+site_body(G, PI, S, L, Lvl, Run, ArgWs, ArgPs, InPos, OutPos, Ctx, Stack,
+          Env0, OWs, Ok, Fs, Bs, Susp, St0, St) :-
+    G =.. [Name|Args],
+    length(Args, Ar), length(Args2, Ar),
+    G2 =.. [Name|Args2],
+    foldl(put_in(Args2), InPos, ArgWs, ArgPs, Env0, EnvA),
+    pred_clauses(Ctx, PI, Cls),
+    S1 = St0.put(susp, []),
+    call_clauses(G2, Cls, Run, Ctx, ['$site'(PI, S, L, Lvl), PI-0|Stack],
+                 EnvA, EnvB, Ok, Fs, Bs, S1, S2),
+    Susp = S2.susp,
+    St = S2.put(susp, St0.susp),
+    findall(W, ( member(J, OutPos), nth1(J, Args2, V),
+                 ( env_get(EnvB, V, W, _) -> true ; refuse(output_not_bound(J)) ) ), OWs).
+
+put_in(Args2, I, W, P, E0, E) :- nth1(I, Args2, V), env_put(E0, V, W, P, E).
+
+% The ID status (pos) of each input of the call: the caller's merged with
+% what the suspended calls hand on, to a fixpoint (at most 3 rounds).
+site_positions(G, PI, S, L, Lvl, Run, ArgWs, EPs, InPos, OutPos, Ctx, Stack,
+               Env0, Ps, St0) :-
+    site_positions_(3, EPs, EPs, G, PI, S, L, Lvl, Run, ArgWs, InPos, OutPos,
+                    Ctx, Stack, Env0, Ps, St0).
+
+site_positions_(N, EPs, Ps0, G, PI, S, L, Lvl, Run, ArgWs, InPos, OutPos,
+                Ctx, Stack, Env0, Ps, St0) :-
+    plan_scratch(site_body(G, PI, S, L, Lvl, Run, ArgWs, Ps0, InPos, OutPos, Ctx, Stack,
+                           Env0, _, _, _, _, Susp, St0, _)),
+    findall(SPs, member(susp(_, _, _, SPs), Susp), SPss),
+    merge_positions([EPs|SPss], Ps1),
+    (   Ps1 == Ps0
+    ->  Ps = Ps0
+    ;   N =< 1
+    ->  maplist([_, none]>>true, Ps0, Ps)
+    ;   N1 is N - 1,
+        site_positions_(N1, EPs, Ps1, G, PI, S, L, Lvl, Run, ArgWs, InPos, OutPos,
+                        Ctx, Stack, Env0, Ps, St0)
+    ).
+
+merge_positions([P0|Pss], Ps) :-
+    foldl([Q, A, B]>>maplist(pos_merge, A, Q, B), Pss, P0, Ps).
+
+% A recursive call inside a looped site (Level is the caller's level in
+% this pass, Lvl the levels used before this pass).
+site_call(G, PI, Level, S, L, Lvl, K, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    Level1 is Level + 1,
+    Lim is K - Level1,
+    (   Lim < 0 -> Past = 1, S1 = St0
+    ;   b_cmp(gt, Lvl, Lim, Past, St0, S1)
+    ),
+    b_and(R, Past, RP, S1, S2),
+    b_minus(R, RP, RG, S2, S3),
+    (   RP == 0 -> BP = [] ; BP = [inc-RP] ),
+    (   Level1 < L
+    ->  pred_clauses(Ctx, PI, Cls),
+        call_clauses(G, Cls, RG, Ctx, [PI-Level1|Stack], Env0, Env, Ok, Fs, B1, S3, St),
+        append(BP, B1, Bs)
+    ;   % suspend: hand on the inputs, succeed with outputs 0
+        G =.. [_|Args],
+        findall(W-P, ( member(A, Args), bound_term(Env0, A), term_wire(Env0, A, W),
+                       ( var(A) -> env_get(Env0, A, _, P) ; P = none ) ), WPs),
+        pairs_keys_values(WPs, Ws, Ps),
+        out_vars(Args, Env0, Outs),
+        foldl([V, E0, E]>>env_put(E0, V, 0, none, E), Outs, Env0, Env),
+        Ok = RG, Fs = [], Bs = BP,
+        St = S3.put(susp, [susp(S, RG, Ws, Ps)|S3.susp])
+    ).
+
+% The state and `resumable` outputs of the kernel, and their export.
+loop_outputs(Ctx, St0, St, Export) :-
+    (   Ctx.loop == none
+    ->  Export = none, St = St0
+    ;   reverse(St0.state, Pairs),
+        pairs_keys_values(Pairs, Ins, Outs),
+        bool_sum(St0.resum, RW, St0, S1),
+        declare(resumable, 0, 1, S1, S2),
+        (   integer(RW)
+        ->  emit(_{op:affine, out:resumable, bias:RW, terms:[]}, S2, St)
+        ;   emit(_{op:affine, out:resumable, bias:0, terms:[_{w:1, x:RW}]}, S2, St)
+        ),
+        reverse(St0.sites, Sites),
+        (   Ctx.loop = passes(P) -> LD = _{passes:P} ; Ctx.loop = levels_per_pass(LL), LD = _{passes:null, levels_per_pass:LL} ),
+        Export = _{loop:LD.put(sites, Sites), state_inputs:Ins, state_outputs:Outs,
+                   resumable:resumable}
+    ).
+
+% ---------------------------------------------------------------------------
+% A kernel size limit that picks the pass count (note §9)
+%
+% loop(max_ops(N)) bounds the ops of the generated row kernel (its final
+% case.ops, after CSE, which happens as ops are emitted). The named prior
+% launches are separate kernels and are not counted. The planner tries,
+% fewest passes first: the single pass; then, if it does not fit, a probe
+% at one level per pass (loop(levels_per_pass(1))), which shows which
+% sites resume and their bounds; then pass kernels for P = 2, 3, ...,
+% generated one at a time from the resumed sites' bounds only, each P the
+% next at which a resumed site's levels per pass change. The first that
+% fits is the export.
+%
+% A candidate stops when its kernel passes N ops (too_large: on the final
+% emission path ops only accumulate, so it cannot fit), or when the
+% planner's emission work passes plan_work(W) (default 20 N; stopped: may
+% or may not fit). Emission work counts every op emitted and every CSE
+% hit, scratch bodies that the compiler discards included (the ID-status
+% fixpoint of site_positions/14); a scratch body counts towards the work
+% only, never towards the size, since its op count need not be the final
+% body's ([dot] on 97ab1fe). It is a count of emission steps, not a time
+% or memory limit.
+
+budget_option(Options, Budget) :-
+    (   memberchk(loop(max_ops(N)), Options)
+    ->  (   integer(N), N >= 1 -> true ; domain_error(max_ops, N) ),
+        forall(( member(loop(L), Options), L \= max_ops(_) ),
+               domain_error(loop_option_with_max_ops, L)),
+        (   memberchk(plan_work(W), Options)
+        ->  (   integer(W), W >= 1 -> true ; domain_error(plan_work, W) )
+        ;   W is 20 * N
+        ),
+        Budget = budget(N, W)
+    ;   memberchk(plan_work(W), Options)
+    ->  domain_error(plan_work_without_max_ops, W)
+    ;   Budget = none
+    ).
+
+% plan_tick(+Kind): count one op emitted (op(N), N the kernel's ops so
+% far, from the state the compiler threads) or one CSE hit (hit) while a
+% budgeted candidate compiles; stop it at either limit. The work count is
+% global, so it counts all emission work, including states the compiler
+% drops. Inside a scratch body the size is not checked.
+plan_tick(Kind) :-
+    (   nb_current(ptx_row_plan, plan(MaxOps, MaxWork))
+    ->  flag(ptx_row_plan_work, Wk, Wk + 1),
+        (   Wk >= MaxWork -> throw(ptx_row_plan_stop(stopped)) ; true ),
+        (   Kind = op(Ops), MaxOps \== none, Ops > MaxOps,
+            \+ nb_current(ptx_row_scratch, true)
+        ->  throw(ptx_row_plan_stop(too_large))
+        ;   true
+        )
+    ;   true
+    ).
+
+% plan_scratch(:Goal): Goal compiles a body whose state is discarded. The
+% mark is backtrackable, so it holds exactly while Goal runs or is
+% backtracked into.
+plan_scratch(Goal) :-
+    (   nb_current(ptx_row_scratch, Old) -> true ; Old = false ),
+    b_setval(ptx_row_scratch, true),
+    call(Goal),
+    b_setval(ptx_row_scratch, Old).
+
+% plan_candidate(+PI, +Mode, +Ctx, +MaxOps, +MaxWork, -Result)
+%  Result: fits(Export, Ops), too_large or stopped.
+plan_candidate(PI, Mode, Ctx, MaxOps, MaxWork, Result) :-
+    flag(ptx_row_plan_work, _, 0),
+    setup_call_cleanup(
+        nb_setval(ptx_row_plan, plan(MaxOps, MaxWork)),
+        catch(plan_compile(PI, Mode, Ctx, Result),
+              ptx_row_plan_stop(Why),
+              Result = Why),
+        nb_delete(ptx_row_plan)).
+
+% A helper, so that the dict access runs after compile_top/4 (functional
+% notation inside catch/3 would be evaluated before it).
+plan_compile(PI, Mode, Ctx, fits(Export, Ops)) :-
+    b_setval(ptx_row_scratch, false),
+    once(compile_top(PI, Mode, Ctx, Export)),
+    length(Export.case.ops, Ops).
+
+budget_compile(PI, Mode, Ctx0, budget(N, W), Export) :-
+    plan_candidate(PI, Mode, Ctx0, N, W, R1),
+    T1 = _{passes:1, levels:null, result:R1S, ops:R1Ops},
+    (   R1 = fits(E1, O1)
+    ->  R1S = "fits", R1Ops = O1,
+        budget_export(E1, 1, O1, null, N, W, true, [T1], Export)
+    ;   atom_string(R1, R1S), R1Ops = null,
+        plan_candidate(PI, Mode, Ctx0.put(loop, levels_per_pass(1)), none, W, ProbeR),
+        (   ProbeR = fits(PE, PO)
+        ->  site_bounds(PE, BKs, Unresumed),
+            (   BKs == []
+            ->  Trials = [T1], Chosen = none
+            ;   first_passes(BKs, P0),
+                plan_scan(P0, BKs, PI, Mode, Ctx0, N, W, [T1], Trials, Chosen)
+            ),
+            (   Chosen = chosen(P, E, Ops)
+            ->  stopped_before(Trials, Complete),
+                budget_export(E, P, Ops, PO, N, W, Complete, Trials, Export)
+            ;   stopped_before(Trials, true)
+            ->  maplist(site_reason, Unresumed, Why),
+                refuse(kernel_too_large(max_ops(N), probe_ops(PO), unresumed(Why)))
+            ;   refuse(kernel_size_unknown(max_ops(N), plan_work(W)))
+            )
+        ;   refuse(kernel_size_unknown(max_ops(N), plan_work(W)))
+        )
+    ).
+
+budget_export(E0, P, Ops, Probe, N, W, Complete, Trials, Export) :-
+    max_passes_needed(E0, MPN),
+    Rec = _{max_ops:N, plan_work:W, ops:Ops, passes:P, probe_ops:Probe,
+            complete:Complete, max_passes_needed:MPN, trials:Trials},
+    Export = E0.put(budget, Rec).
+
+% true when no trial stopped on the work limit.
+stopped_before(Trials, Complete) :-
+    (   member(T, Trials), get_dict(result, T, "stopped") -> Complete = false ; Complete = true ).
+
+% The resumed sites' bounds, Pred-K pairs (each once), and the sites not
+% resumed, from the probe's export.
+site_bounds(PE, BKs, Unresumed) :-
+    findall(Pr-K, ( member(S, PE.loop.sites), get_dict(resumed, S, true),
+                    get_dict(predicate, S, Pr), get_dict(bound, S, K) ), BKs0),
+    sort(BKs0, BKs),
+    include(unresumed_site, PE.loop.sites, Unresumed).
+
+unresumed_site(S) :- get_dict(reason, S, _).
+
+site_reason(S, Pr-Why) :- get_dict(predicate, S, Pr), get_dict(reason, S, Why).
+
+% first_passes(+BKs, -P): 2, or none if every bound is 0 (one level each,
+% the single pass already).
+first_passes(BKs, P) :-
+    (   member(_-K, BKs), K >= 1 -> P = 2 ; P = none ).
+
+% next_passes(+P, +BKs, -P1): the next pass count at which some site's
+% levels per pass change, or none once every site is at one level. For
+% L = ceil((K + 1) / P) > 1, the first P' with fewer levels is
+% ceil((K + 1) / (L - 1)) ([dot] on 97ab1fe).
+next_passes(P, BKs, P1) :-
+    findall(Q, ( member(_-K, BKs), levels_per_pass(passes(P), K, L), L > 1,
+                 Q is (K + L - 1) // (L - 1) ), Qs),
+    (   Qs == [] -> P1 = none ; min_list(Qs, P1) ).
+
+% pass_candidates(+BKs, -Ps): every candidate pass count in order (for the
+% tests; the planner generates them one at a time).
+pass_candidates(BKs, Ps) :-
+    first_passes(BKs, P0),
+    pass_candidates_(P0, BKs, Ps).
+
+pass_candidates_(none, _, []) :- !.
+pass_candidates_(P, BKs, [P|Ps]) :-
+    next_passes(P, BKs, P1),
+    pass_candidates_(P1, BKs, Ps).
+
+% budget_levels(+P, +BKs, -Levels): levels per pass of each resumed bound.
+budget_levels(P, BKs, Ls) :-
+    findall(L, ( member(_-K, BKs), levels_per_pass(passes(P), K, L) ), Ls).
+
+plan_scan(none, _, _, _, _, _, _, Acc, Trials, none) :- !, reverse(Acc, Trials).
+plan_scan(P, BKs, PI, Mode, Ctx0, N, W, Acc, Trials, Chosen) :-
+    budget_levels(P, BKs, Ls),
+    findall(_{predicate:Pr, bound:K, levels:L},
+            ( nth1(I, BKs, Pr-K), nth1(I, Ls, L) ), LD),
+    plan_candidate(PI, Mode, Ctx0.put(loop, passes(P)), N, W, R),
+    (   R = fits(E, Ops)
+    ->  T = _{passes:P, levels:LD, result:"fits", ops:Ops},
+        reverse([T|Acc], Trials),
+        Chosen = chosen(P, E, Ops)
+    ;   atom_string(R, RS),
+        T = _{passes:P, levels:LD, result:RS, ops:null},
+        next_passes(P, BKs, P1),
+        plan_scan(P1, BKs, PI, Mode, Ctx0, N, W, [T|Acc], Trials, Chosen)
+    ).
+
+% max_passes_needed(+Export, -M): a conservative bound on the passes any
+% row needs (note §9.3). Sites run in sequence, and a site starts in the
+% pass its predecessor finishes, so M = sum over the resumed sites of
+% ceil((K + 1) / L), minus one per site after the first. 1 without loop.
+max_passes_needed(Export, M) :-
+    (   get_dict(loop, Export, Loop)
+    ->  findall(Np, ( member(S, Loop.sites), get_dict(resumed, S, true),
+                      Np is (S.bound + S.levels_per_pass) // S.levels_per_pass ),
+                Ns),
+        length(Ns, NS),
+        sum_list(Ns, Sum),
+        (   NS =:= 0 -> M = 1 ; M is Sum - (NS - 1) )
+    ;   M = 1
+    ).
+
+% Which recursions can be resumed (note §8.2)
+%
+% site_plan(+PI, +Ctx, +K, +OutPos, +Args, +Env0, -Verdict): ok, or
+% no(Why), and then the site is unrolled to its bound as in slice 3.
+%   1. linear, not nested: no other bounded recursion in PI's clauses or
+%      their callees; one clause has the recursive call, and it is the
+%      last, so a failed call fails the caller;
+%   2. after the call only `Out is Out0 + E` or `Out = Out0`, with Out0
+%      the call's output or an earlier such Out, E bound before the call;
+%      each head output comes from the call's output in the same position;
+%      the call's outputs and each destination are fresh, so these goals
+%      bind and never test ([dot]);
+%   3. E's variables and the base outputs are bound only to integer
+%      constants, and (K + 1) * max|E| + max|base| =< 2^24 ([dot]);
+%   4. the call is not in an if-then-else condition, under \+ or in a
+%      disjunction.
+
+site_plan(PI, Ctx, K, OutPos, Args, Env0, Verdict) :-
+    catch(( plan_checks(PI, Ctx, K, OutPos, Args, Env0), Verdict = ok ),
+          plan_no(Why), Verdict = no(Why)).
+
+no(Why) :- throw(plan_no(Why)).
+
+plan_checks(PI, Ctx, K, OutPos, Args, Env0) :-
+    (   forall(member(J, OutPos), ( nth1(J, Args, A), var(A), \+ env_bound(Env0, A) ))
+    ->  true ; no(output_given_at_call)
+    ),
+    nested_check(Ctx, PI),
+    pred_clauses(Ctx, PI, Cls),
+    findall(I, ( nth1(I, Cls, _-B), contains_call(B, PI) ), RecIs),
+    length(Cls, NC),
+    (   RecIs = [NC] -> true
+    ;   RecIs = [_] -> no(recursive_clause_not_last)
+    ;   no(several_recursive_clauses)
+    ),
+    foldl(clause_plan(PI, OutPos), Cls, 0-0, MaxE-MaxB),
+    fp32_exact_max(M),
+    Total is (K + 1) * MaxE + MaxB,
+    (   Total =< M -> true ; no(total_not_bounded(Total)) ).
+
+clause_plan(PI, OutPos, H-B, E0-B0, E-B1) :-
+    H =.. [_|HArgs],
+    args_at(OutPos, HArgs, HOs),
+    leaves(B, Leaves),
+    (   contains_call(B, PI)
+    ->  rec_path(B, PI, Call, Before, After),
+        Call =.. [_|CArgs],
+        args_at(OutPos, CArgs, CallOuts),
+        (   maplist(var, CallOuts) -> true ; no(output_given_at_recursive_call) ),
+        % [dot] on 329ddfa: the call's outputs and every destination after
+        % it must be fresh, so `is` and `=` there bind and never test.
+        length(HArgs, Ar), numlist(1, Ar, AllPos), subtract(AllPos, OutPos, InPos),
+        args_at(InPos, HArgs, HIns), args_at(InPos, CArgs, CIns),
+        term_variables([Before, HIns, CIns], Bound0),
+        (   forall(member(V, CallOuts), \+ memberchk_eq(V, Bound0)),
+            unique_vars(CallOuts, U), length(U, NU), length(CallOuts, NU)
+        ->  true ; no(recursive_output_not_fresh)
+        ),
+        append(Bound0, CallOuts, Bound1),
+        fresh_destinations(After, Bound1),
+        pairs_keys_values(Carried0, CallOuts, OutPos),
+        additive(After, Carried0, Carried, [], EVars, 0, ConstE),
+        maplist(output_slot(Carried), HOs, OutPos),
+        foldl(addend_max(Leaves, After, HArgs), EVars, ConstE, ClauseE),
+        E is max(E0, ClauseE),
+        foldl(base_max(Leaves, After), HOs, B0, B1)
+    ;   E = E0,
+        foldl(base_max(Leaves, []), HOs, B0, B1)
+    ).
+
+addend_max(Leaves, Excl, HArgs, V, S0, S) :-
+    (   \+ ( member(H, HArgs), H == V ), const_var(V, Leaves, Excl, Mx)
+    ->  S is S0 + Mx
+    ;   no(addend_not_constant)
+    ).
+
+base_max(Leaves, Excl, HO, B0, B) :-
+    (   integer(HO) -> B is max(B0, abs(HO))
+    ;   var(HO), const_var(HO, Leaves, Excl, Mx) -> B is max(B0, Mx)
+    ;   no(base_output_not_constant)
+    ).
+
+% const_var(+X, +Leaves, +Excl, -Max): every goal of Leaves (not in Excl)
+% that mentions X binds it to an integer constant; Max is the largest |c|.
+const_var(X, Leaves, Excl, Max) :-
+    exclude(in_eq(Excl), Leaves, Ls1),
+    include(occurs_var(X), Ls1, Gs),
+    maplist(const_binding(X), Gs, Cs),
+    max_list([0|Cs], Max).
+
+const_binding(X, G, C) :-
+    (   G = (Y = C0) -> true
+    ;   G = (C0 = Y) -> true
+    ;   G = (Y is C0) -> true
+    ),
+    Y == X, integer(C0), !,
+    C is abs(C0).
+
+occurs_var(X, T) :- sub_term(S, T), S == X, !.
+
+memberchk_eq(X, L) :- member(Y, L), Y == X, !.
+
+% args_at(+Positions, +Args, -Terms): the arguments at Positions (the
+% terms themselves, not copies as findall/3 would make).
+args_at([], _, []).
+args_at([P|Ps], Args, [T|Ts]) :- nth1(P, Args, T), args_at(Ps, Args, Ts).
+
+% Carried values are Var-Slot pairs: the output position of the recursive
+% call the value comes from. Each head output must come from its own slot
+% ([dot] on c530cb9: a pass combines outputs position by position).
+carried_term(C0, _-T) :- var(T), slot_of(T, C0, _).
+
+slot_of(V, Pairs, S) :- member(X-S0, Pairs), X == V, !, S = S0.
+
+output_slot(Carried, HO, J) :-
+    (   var(HO), slot_of(HO, Carried, S)
+    ->  ( S == J -> true ; no(output_from_another_slot) )
+    ;   no(output_not_accumulated)
+    ).
+
+declare_value(Lo, Hi, W, St0, St) :- declare(W, Lo, Hi, St0, St).
+
+in_list(L, X) :- memberchk(X, L).
+in_eq(L, X) :- memberchk_eq(X, L).
+
+scaled_acc(RG-W, T0-St0, T-St) :- scaled(RG, W, T1, St0, St), append(T0, T1, T).
+
+% additive(+Goals, +Carried0, -Carried, +EVars0, -EVars, +E0, -E)
+additive([], C, C, V, V, E, E).
+additive([G|Gs], C0, C, V0, V, E0, E) :-
+    (   G = (X is Ex), var(X)
+    ->  add_terms(Ex, 1, Ts, G),
+        partition(carried_term(C0), Ts, CTs, Others),
+        (   CTs = [1-CV] -> slot_of(CV, C0, Slot) ; no(not_additive_after_call) ),
+        foldl(addend, Others, V0-E0, V1-E1),
+        additive(Gs, [X-Slot|C0], C, V1, V, E1, E)
+    ;   ( G = (X = Y) ; G = (Y = X) ), var(X), var(Y), slot_of(Y, C0, Slot)
+    ->  additive(Gs, [X-Slot|C0], C, V0, V, E0, E)
+    ;   term_text(G, T), no(after_call(T))
+    ).
+
+addend(_-T, V0-E0, V-E) :-
+    (   integer(T) -> V = V0, E is E0 + abs(T)
+    ;   V = [T|V0], E = E0
+    ).
+
+add_terms(T, S, [S-T], _) :- var(T), !.
+add_terms(A + B, S, Ts, G) :- !, add_terms(A, S, T1, G), add_terms(B, S, T2, G), append(T1, T2, Ts).
+add_terms(A - B, S, Ts, G) :- !, NS is -S, add_terms(A, S, T1, G), add_terms(B, NS, T2, G), append(T1, T2, Ts).
+add_terms(T, S, [S-T], _) :- integer(T), !.
+add_terms(_, _, _, G) :- term_text(G, T), no(not_additive_after_call(T)).
+
+% rec_path(+Body, +PI, -Call, -Before, -After): the recursive call, the
+% goals that run before it on its path (an if-then-else's condition
+% included), and the goals after it, in order, through conjunctions,
+% if-then-else branches and once.
+rec_path(B, PI, Call, Before, After) :-
+    conj_list(B, Gs),
+    append(Pre, [G|Post], Gs), contains_call(G, PI), !,
+    (   member(P, Post), contains_call(P, PI) -> no(two_recursive_calls) ; true ),
+    rec_in_goal(G, PI, Call, InBefore, Inner),
+    append(Pre, InBefore, Before),
+    append(Inner, Post, After).
+
+rec_in_goal(G, PI, G, [], []) :- functor(G, N, A), N/A == PI, !.
+rec_in_goal((C -> T ; E), PI, Call, [C|Before], After) :- !,
+    (   contains_call(C, PI) -> no(recursive_call_in_condition) ; true ),
+    (   contains_call(T, PI), contains_call(E, PI) -> no(two_recursive_calls) ; true ),
+    (   contains_call(T, PI) -> rec_path(T, PI, Call, Before, After)
+    ;   rec_path(E, PI, Call, Before, After)
+    ).
+rec_in_goal((C -> T), PI, Call, [C|Before], After) :- !,
+    (   contains_call(C, PI) -> no(recursive_call_in_condition) ; true ),
+    rec_path(T, PI, Call, Before, After).
+rec_in_goal(once(G), PI, Call, Before, After) :- !, rec_path(G, PI, Call, Before, After).
+rec_in_goal(G, _, _, _, _) :- functor(G, F, A), no(recursive_call_under(F/A)).
+
+% Each `is` or `=` goal after the call binds a variable that is still
+% fresh there (other goals are left to additive/7, which refuses them).
+fresh_destinations([], _).
+fresh_destinations([G|Gs], Bound) :-
+    (   G = (X is _)
+    ->  Dest = X
+    ;   G = (A = B)
+    ->  (   var(A), \+ memberchk_eq(A, Bound) -> Dest = A
+        ;   var(B), \+ memberchk_eq(B, Bound) -> Dest = B
+        ;   Dest = taken
+        )
+    ;   Dest = none
+    ),
+    (   Dest == none
+    ->  fresh_destinations(Gs, Bound)
+    ;   var(Dest), \+ memberchk_eq(Dest, Bound)
+    ->  fresh_destinations(Gs, [Dest|Bound])
+    ;   no(destination_not_fresh)
+    ).
+
+contains_call(G, PI) :-
+    sub_term(T, G), callable(T), functor(T, N, A), N/A == PI, !.
+
+% leaves(+Body, -Goals): the goals of a body, through control constructs.
+leaves(G, [G]) :- var(G), !.
+leaves((A, B), L) :- !, leaves(A, LA), leaves(B, LB), append(LA, LB, L).
+leaves((A ; B), L) :- !, leaves(A, LA), leaves(B, LB), append(LA, LB, L).
+leaves((A -> B), L) :- !, leaves(A, LA), leaves(B, LB), append(LA, LB, L).
+leaves(\+ A, L) :- !, leaves(A, L).
+leaves(once(A), L) :- !, leaves(A, L).
+leaves(G, [G]).
+
+% No other bounded recursion among PI's callees, transitively.
+nested_check(Ctx, PI) :- nested_check_(Ctx, PI, [PI], [PI], _).
+
+nested_check_(_, _, [], Seen, Seen).
+nested_check_(Ctx, Root, [P|Ps], Seen0, Seen) :-
+    pred_clauses(Ctx, P, Cls),
+    findall(Q, ( member(_-B, Cls), leaves(B, Ls), member(G, Ls), callable(G),
+                 functor(G, N, A), Q = N/A, Q \== Root,
+                 \+ memberchk(Q-_, Ctx.tables),
+                 pred_clauses(Ctx, Q, QC), QC \== [] ), Qs0),
+    sort(Qs0, Qs),
+    (   member(Q, Qs), bounded(Ctx, Q) -> term_text(Q, T), no(nested_recursion(T)) ; true ),
+    exclude(in_list(Seen0), Qs, New),
+    append(Seen0, New, Seen1),
+    append(Ps, New, Ps1),
+    nested_check_(Ctx, Root, Ps1, Seen1, Seen).
 
 arith_compare(G, Op, X, Y) :-
     compound(G), G =.. [F, X, Y],
@@ -820,10 +1551,12 @@ expr(N, _, _, N, St, St) :- integer(N), !, exact_const(N).
 expr(N, _, _, _, _, _) :- number(N), !, refuse(not_exact(N)).
 expr(A + B, R, Env, W, St0, St) :- !,
     expr(A, R, Env, WA, St0, S1), expr(B, R, Env, WB, S1, S2),
-    sum([WA-1, WB-1], 0, W, value, S2, St).
+    sum([WA-1, WB-1], 0, W0, value, S2, S3),
+    exact_fold(R, W0, W, S3, St).
 expr(A - B, R, Env, W, St0, St) :- !,
     expr(A, R, Env, WA, St0, S1), expr(B, R, Env, WB, S1, S2),
-    sum([WA-1, WB-(-1)], 0, W, value, S2, St).
+    sum([WA-1, WB-(-1)], 0, W0, value, S2, S3),
+    exact_fold(R, W0, W, S3, St).
 expr(-A, R, Env, W, St0, St) :- !,
     expr(A, R, Env, WA, St0, S1),
     sum([WA-(-1)], 0, W, value, S1, St).
@@ -831,7 +1564,35 @@ expr(+A, R, Env, W, St0, St) :- !,
     expr(A, R, Env, W, St0, St).
 expr(A * B, R, Env, W, St0, St) :- !,
     expr(A, R, Env, WA, St0, S1), expr(B, R, Env, WB, S1, S2),
-    product(WA, WB, W, S2, St).
+    (   integer(WA), integer(WB)
+    ->  W0 is WA * WB, exact_fold(R, W0, W, S2, St)
+    ;   product(WA, WB, W, S2, St)
+    ).
+
+% exact_fold(+R, +W0, -W): a node whose inputs are all constants folds to
+% a constant, which the exact-mode check would never see. Outside ±2^24
+% it becomes an op that fails its check exactly when the goal runs (R),
+% so the row is check_failed exactly when SWI's is ([dot] on #4543:
+% 9000000 + 8000000 - 8000000 must not pass). Unconditional (R = 1): an
+% affine with the constant as its bias, which fails its static check.
+% Under a wire R: R · 2^24 + R · sign(W0), whose running sum leaves the
+% exact range when R is 1 and is 0 otherwise (an op's weights must be
+% exact, so the constant itself can't be a weight). Its value is only
+% read on rows that are check_failed.
+exact_fold(R, W0, W, St0, St) :-
+    fp32_exact_max(M),
+    (   integer(W0), abs(W0) > M
+    ->  (   R == 1
+        ->  op_wire(value, _{op:affine, bias:W0, terms:[]}, W, St0, St)
+        ;   R == 0
+        ->  W = 0, St = St0
+        ;   Sg is sign(W0),
+            Big is Sg * M,
+            op_wire(value, _{op:affine, bias:0,
+                             terms:[_{w:Big, x:R}, _{w:Sg, x:R}]}, W, St0, St)
+        )
+    ;   W = W0, St = St0
+    ).
 expr(max(A, B), R, Env, W, St0, St) :- !,
     expr(A, R, Env, WA, St0, S1), expr(B, R, Env, WB, S1, S2),
     b_cmp(ge, WA, WB, C, S2, S3),
@@ -853,6 +1614,344 @@ expr(sign(A), R, Env, W, St0, St) :- !,
 expr(E, _, _, _, _, _) :-
     (   compound(E) -> functor(E, F, A), Op = F/A ; Op = E ),
     refuse(no_primitive(Op)).
+
+% ---------------------------------------------------------------------------
+% Aggregates (S5, slice 4): aggregate_all(Spec, G, R) over an enumeration
+% bounded per row.
+%
+% G is compiled as an enumeration, in continuation-passing style: every
+% proof of G, in SWI's depth-first order, reaches the continuation with
+% its own existence wire (1 when this proof exists for the row) and its
+% own bindings. Inside G every proof counts, as in SWI (the classifier's
+% rule, [dot] on #4515): a rule call tries every clause, a table call
+% with more than one fact per key reads one slot per fact, in fact order,
+% and a bounded recursion enumerates its levels. The collector at the end
+% adds one slot (existence wire, value of the template) per proof.
+%
+% Padding is masked on both sides ([dot], note S5): a slot that does not
+% exist has existence 0, and everything after it in its proof runs under
+% that wire, so a missing ancestor can neither count nor match another
+% missing one.
+%
+% Errors (an unknown ID at a key, a recursion past its bound) end the
+% whole aggregate, as an exception ends SWI's aggregate_all/3. The wire
+% Alive ("no error yet") is threaded through the enumeration in SWI's
+% order: every step runs under its proof's wire and Alive, and Alive
+% loses the step's errors. So the errors are exclusive, the first one in
+% SWI's order wins, and nothing after it runs (or can raise a check).
+%
+% Control inside G: an if-then-else's condition, \+, once/1 and nested
+% aggregates are deterministic (goal/11, first answer); the branches of an
+% if-then-else are enumerated. Results: count and sum(E) always succeed
+% (the sum is a chain of additions, one op each, so the exact-mode checks
+% see SWI's running sums); max(E) and min(E) fail when there is no proof.
+
+aggregate(Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    agg_spec(Spec, Op, E),
+    % SWI seeds max/min's state with the template: a template already
+    % bound on entry is the answer when there is no proof ([dot] on
+    % 83712ff: aggregate_all(min(X), X < 0, R) gives R = X).
+    (   memberchk(Op, [max, min]), env_bound(Env0, E)
+    ->  refuse(aggregate_template_bound(Spec))
+    ;   true
+    ),
+    (   memberchk('$site'(_, _, _, _), Stack)
+    ->  refuse(aggregate_in_looped_recursion)
+    ;   true
+    ),
+    Saved = St0.agg,
+    S1 = St0.put(agg, agg(R, [], [])),
+    enum(G, R, Ctx, ['$agg'|Stack], Env0, k_collect(Op, E), S1, S2),
+    S2.agg = agg(Alive, Slots0, Errs0),
+    reverse(Slots0, Slots),
+    reverse(Errs0, Bs),
+    S3 = S2.put(agg, Saved),
+    agg_reduce(Op, Slots, Total, Has, S3, S4),
+    b_and(Alive, Has, Ok0, S4, S5),
+    b_minus(Alive, Ok0, F0, S5, S6),
+    % The result unifies, as SWI's does ([dot] on #4543): a variable, or
+    % an integer; aggregate_all(count, G, 1+0) is not evaluated.
+    (   var(Res), \+ env_bound(Env0, Res)
+    ->  env_put(Env0, Res, Total, none, Env), Ok = Ok0, Fs = [F0], St = S6
+    ;   Env = Env0,
+        term_wire(Env0, Res, WR),
+        test(eq, Total, WR, Ok0, Ok, F1, S6, St),
+        append([F0], F1, Fs)
+    ).
+
+agg_spec(count, count, none) :- !.
+agg_spec(sum(E), sum, E) :- !.
+agg_spec(max(E), max, E) :- !, agg_template(max(E)).
+agg_spec(min(E), min, E) :- !, agg_template(min(E)).
+
+% SWI's max/min keep the template itself as the state before the first
+% proof, so with no proof aggregate_all(min(W - 1), G, M) gives M = W - 1
+% unevaluated instead of failing. Only a variable template, unbound when
+% the aggregate starts (checked in aggregate/13), fails as documented:
+% other templates are refused ([dot] on #4543: match SWI).
+agg_template(S) :-
+    arg(1, S, E),
+    (   var(E) -> true ; refuse(aggregate_template_not_a_variable(S)) ).
+agg_spec(S, _, _) :- refuse(no_primitive(aggregate_all(S))).
+
+% agg_reduce(+Op, +Slots, -Total, -Has): Slots are s(Exists, Value), the
+% value already 0 when the slot does not exist. Has is 1 when some slot
+% exists (always 1 for count and sum, which succeed with 0).
+agg_reduce(count, Slots, Total, 1, St0, St) :-
+    findall(O-1, member(s(O, _), Slots), Ts),
+    sum(Ts, 0, Total, value, St0, St).
+agg_reduce(sum, Slots, Total, 1, St0, St) :-
+    foldl(sum_slot, Slots, 0-St0, Total-St).
+agg_reduce(max, Slots, Total, Has, St0, St) :-
+    foldl(best_slot(gt), Slots, 0-0-St0, Total-Has-St).
+agg_reduce(min, Slots, Total, Has, St0, St) :-
+    foldl(best_slot(lt), Slots, 0-0-St0, Total-Has-St).
+
+sum_slot(s(O, V), P0-St0, P-St) :-
+    sum([P0-1, V-1], 0, P1, value, St0, S1),
+    exact_fold(O, P1, P, S1, St).          % a folded running sum is checked too
+
+% The slot replaces the best so far when it exists and there is none yet,
+% or it is better (SWI: M is max(M0, X)).
+best_slot(Cmp, s(O, V), B0-H0-St0, B-H-St) :-
+    b_cmp(Cmp, V, B0, Better, St0, S1),
+    b_not(H0, NoneYet, S1, S2),
+    b_or(NoneYet, Better, Take0, S2, S3),
+    b_and(O, Take0, Take, S3, S4),
+    select(Take, V, B0, B, S4, S5),
+    b_or(H0, O, H, S5, St).
+
+b_or(A, B, Out, St0, St) :-
+    (   A == 1 -> Out = 1, St = St0
+    ;   B == 1 -> Out = 1, St = St0
+    ;   A == 0 -> Out = B, St = St0
+    ;   B == 0 -> Out = A, St = St0
+    ;   A == B -> Out = A, St = St0
+    ;   op_wire(bool, _{op:boolean, expr:_{op:or, args:[A, B]}}, Out, St0, St)
+    ).
+
+% enum(+G, +R, +Ctx, +Stack, +Env, +K, St0, St): every proof of G under
+% the wire R, in SWI's order, passed to the continuation K.
+enum(G, _, _, _, _, _, _, _) :- var(G), !, refuse(meta_call).
+enum(true, R, _, _, Env, K, St0, St) :- !, cont(K, R, Env, St0, St).
+enum(fail, _, _, _, _, _, St, St) :- !.
+enum(false, _, _, _, _, _, St, St) :- !.
+enum((A, B), R, Ctx, Stack, Env, K, St0, St) :- !,
+    enum(A, R, Ctx, Stack, Env, k_conj(B, Ctx, Stack, K), St0, St).
+enum((C -> T ; E), R, Ctx, Stack, Env0, K, St0, St) :- !,
+    enum_ite(C, T, E, R, Ctx, Stack, Env0, K, St0, St).
+enum((C -> T), R, Ctx, Stack, Env0, K, St0, St) :- !,
+    enum_ite(C, T, fail, R, Ctx, Stack, Env0, K, St0, St).
+enum((_ ; _), _, _, _, _, _, _, _) :- !, refuse(disjunction).
+enum(G, R, Ctx, Stack, Env0, K, St0, St) :-
+    det_goal(G), !,
+    det_step(G, R, Ctx, Stack, Env0, Env, Ok, _, St0, S1),
+    (   Ok == 0 -> St = S1 ; cont(K, Ok, Env, S1, St) ).
+enum(G, R, Ctx, Stack, Env0, K, St0, St) :-
+    callable(G),
+    functor(G, N, A),
+    (   memberchk(N/A, Ctx.named)
+    ->  refuse(named_call_in_aggregate(N/A))
+    ;   memberchk(N/A-Rows, Ctx.tables)
+    ->  enum_table(G, N/A, Rows, R, Ctx, Stack, Env0, K, St0, St)
+    ;   pred_clauses(Ctx, N/A, Cls), Cls \== []
+    ->  (   memberchk(N/A-Level, Stack)          % the innermost frame of N/A
+        ->  rec_bound(N/A, Ctx, KB),
+            Level1 is Level + 1,
+            (   Level1 =< KB
+            ->  enum_clauses(G, Cls, R, Ctx, [N/A-Level1|Stack], Env0, K, St0, St)
+            ;   enum_error(R, inc, St0, St)      % past the bound: incomplete
+            )
+        ;   enum_clauses(G, Cls, R, Ctx, [N/A-0|Stack], Env0, K, St0, St)
+        )
+    ;   refuse(no_primitive(N/A))
+    ).
+
+det_goal(\+ _).
+det_goal(once(_)).
+det_goal('$head'(_, _)).
+det_goal(_ is _).
+det_goal(_ = _).
+det_goal(_ == _).
+det_goal(_ \== _).
+det_goal(_ \= _).
+det_goal(aggregate_all(_, _, _)).
+det_goal(G) :- arith_compare(G, _, _, _).
+
+% The condition is committed (first answer); the branch taken is
+% enumerated. The condition's errors end the aggregate.
+enum_ite(C, T, E, R, Ctx, Stack, Env0, K, St0, St) :-
+    det_step(C, R, Ctx, Stack, Env0, EnvC, COk, CF, St0, S1),
+    bool_sum(CF, RE, S1, S2),
+    enum(T, COk, Ctx, Stack, EnvC, K, S2, S3),
+    enum(E, RE, Ctx, Stack, Env0, K, S3, St).
+
+% det_step: a deterministic goal under R and Alive; its errors end the
+% aggregate (Alive loses them).
+det_step(G, R, Ctx, Stack, Env0, Env, Ok, Fs, St0, St) :-
+    St0.agg = agg(A0, _, _),
+    b_and(R, A0, Run, St0, S1),
+    goal(G, Run, Ctx, Stack, Env0, Env, Ok, Fs, Bs, S1, S2),
+    agg_errors(Bs, S2, St).
+
+agg_errors([], St, St) :- !.
+agg_errors(Bs, St0, St) :-
+    St0.agg = agg(A0, Sl, Er0),
+    pairs_values(Bs, Ws),
+    bool_sum(Ws, E, St0, S1),
+    b_minus(A0, E, A1, S1, S2),
+    reverse(Bs, RBs),
+    append(RBs, Er0, Er),
+    St = S2.put(agg, agg(A1, Sl, Er)).
+
+% enum_error(+R, +Kind): when R runs (and no error came first), the
+% aggregate ends with Kind (inc: a recursion past its bound).
+enum_error(R, Kind, St0, St) :-
+    St0.agg = agg(A0, _, _),
+    b_and(R, A0, Run, St0, S1),
+    agg_errors([Kind-Run], S1, St).
+
+% A rule call: every clause, in order, every proof of each.
+enum_clauses(G, Cls, R, Ctx, Stack, Env0, K, St0, St) :-
+    distinct_outputs(G, Env0),
+    G =.. [_|Args],
+    foldl(enum_clause(Args, R, Ctx, Stack, Env0, K), Cls, St0, St).
+
+enum_clause(Args, R, Ctx, Stack, Env0, K, H-B, St0, St) :-
+    H =.. [_|HArgs],
+    head_goals(Args, HArgs, Env0, HGs, PendOut),
+    clause_goal(HGs, B, G0),
+    enum(G0, R, Ctx, Stack, Env0, k_call(Args, Env0, PendOut, K), St0, St).
+
+% Continuations.
+cont(k_conj(B, Ctx, Stack, K), Ok, Env, St0, St) :-
+    enum(B, Ok, Ctx, Stack, Env, K, St0, St).
+cont(k_call(Args, Env0, PendOut, K), Ok, E, St0, St) :-
+    bind_pending(PendOut, E, E1),
+    out_vars(Args, Env0, Outs),
+    bind_outs_single(Outs, E1, Env0, Env),
+    cont(K, Ok, Env, St0, St).
+% A proof reaches the collector under the current Alive too: its wire
+% may come from before a later error ([dot] on e9bd5bd: a bare fact, or a
+% clause with only outputs, has no goal of its own that would mask it).
+cont(k_collect(Op, E), Ok0, Env, St0, St) :-
+    St0.agg = agg(A0, _, _),
+    b_and(Ok0, A0, Ok, St0, S00),
+    (   Op == count
+    ->  V = 1, S1 = S00
+    ;   expr(E, Ok, Env, V0, S00, S0),
+        mask(Ok, V0, V, S0, S1)
+    ),
+    S1.agg = agg(A, Sl, Er),
+    St = S1.put(agg, agg(A, [s(Ok, V)|Sl], Er)).
+
+% A table call inside an aggregate. At most one fact per key value: the
+% lookup of S1. More: one slot per fact, in fact order (SWI's order),
+% each with a present table and one table per other column. The key's
+% ID check runs first, as SWI checks the key before it enumerates.
+enum_table(G, PI, Rows, R, Ctx, Stack, Env0, K, St0, St) :-
+    scan_key(G, PI, Ctx, Env0, Args, Key),
+    length(Args, Ar),
+    numlist(1, Ar, All),
+    subtract(All, Key, Cols),
+    N = Ctx.n,
+    (   N == none -> refuse(no_id_domain) ; true ),
+    max_per_key(Rows, Key, M),
+    (   M =< 1
+    ->  det_step(G, R, Ctx, Stack, Env0, Env, Ok, _, St0, S1),
+        (   Ok == 0 -> St = S1 ; cont(K, Ok, Env, S1, St) )
+    ;   length(Key, KL),
+        (   KL >= 1, KL =< 2 -> true ; refuse(key_arity(PI, Key)) ),
+        (   KL == 2, N * N > 16777216 -> refuse(dense_key_too_large(PI, N)) ; true ),
+        St0.agg = agg(A0, _, _),
+        b_and(R, A0, Run, St0, S0),
+        maplist(key_arg(Args, Env0, N, PI), Key, KWs, KValid0, KPos),
+        foldl(valid_wire, KValid0, KValid, S0, S0a),
+        bad_terms(KValid, KPos, Run, 1, Bs, S0a, S0b),
+        agg_errors(Bs, S0b, S1),
+        S1.agg = agg(A1, _, _),
+        b_and_list([Run, A1|KValid], Live, S1, S2),
+        key_index(KWs, Live, N, Idx, S2, S3),
+        scan_tables(PI, Key, Cols, Rows, N, M, Ctx.program, SlotTabs, S3, S4),
+        id_columns(PI, Ctx, IdCols),
+        foldl(scan_slot(Args, Env0, Idx, Live, IdCols, K), SlotTabs, S4, St)
+    ).
+
+scan_key(G, PI, Ctx, Env0, Args, Key) :-
+    G =.. [_|Args],
+    findall(I, ( nth1(I, Args, A), bound_term(Env0, A) ), Bound),
+    (   member((:- ptx_table(PI, Opts)), Ctx.program),
+        memberchk(key(K0), Opts), subset(K0, Bound)
+    ->  Key = K0
+    ;   Key = Bound
+    ).
+
+max_per_key(Rows, Key, M) :-
+    findall(KVs, ( member(Row, Rows), Row =.. [_|As], maplist(arg_of(As), Key, KVs) ), Ks),
+    msort(Ks, Sorted),
+    clumped_count(Sorted, Counts),
+    max_list([0|Counts], M).
+
+clumped_count([], []).
+clumped_count([K|T], [N|Ns]) :-
+    same_prefix(K, T, 1, N, Rest),
+    clumped_count(Rest, Ns).
+
+same_prefix(K, [K1|T], N0, N, Rest) :- K1 == K, !, N1 is N0 + 1, same_prefix(K, T, N1, N, Rest).
+same_prefix(_, Rest, N, N, Rest).
+
+scan_slot(Args, Env0, Idx, Live, IdCols, K, tab(Present, ColTabs), St0, St) :-
+    read_table(Present, Idx, Pres, St0, S1),
+    findall(C, member(C-_, ColTabs), Cols),
+    foldl(col_read(Args, Env0, Idx, ColTabs, IdCols), Cols, Env0-[]-S1, Env-Eqs-S2),
+    S2.agg = agg(A, _, _),                 % an earlier slot's proof may have ended it
+    b_and_list([Live, A, Pres|Eqs], Ok, S2, S3),
+    (   Ok == 0 -> St = S3 ; cont(K, Ok, Env, S3, St) ).
+
+% scan_tables: for slot j = 1..M, present_j[idx] (the key value has a
+% j-th fact) and col_c_j[idx], built once per (PI, Key).
+scan_tables(PI, Key, Cols, Rows, N, M, Program, SlotTabs, St0, St) :-
+    (   memberchk(scan(PI-Key)-SlotTabs, St0.tabkey)
+    ->  St = St0
+    ;   length(Key, KL),
+        Size is N ** KL,
+        Max is Size - 1,
+        findall(Idx-Row,
+                ( member(Row, Rows), Row =.. [_|As],
+                  maplist(arg_of(As), Key, KVs),
+                  (   forall(member(V, KVs), (integer(V), V >= 1, V =< N))
+                  ->  true
+                  ;   refuse(key_outside_ids(PI, Row, N))
+                  ),
+                  flat_index(KVs, N, Idx) ),
+                IRs0),
+        keysort(IRs0, IRs),                  % stable: fact order within a key
+        group_pairs_by_key(IRs, Groups),
+        list_to_assoc(Groups, GA),
+        check_id_columns(Program, PI, Rows, N),
+        PI = Name/Ar,
+        atomic_list_concat(Key, '_', KT),
+        numlist(1, M, Js),
+        foldl(scan_slot_tables(Name, Ar, KT, Cols, GA, Max), Js, SlotTabs, St0, S1),
+        St = S1.put(tabkey, [scan(PI-Key)-SlotTabs|S1.tabkey])
+    ).
+
+scan_slot_tables(Name, Ar, KT, Cols, GA, Max, J, tab(PT, ColTabs), St0, St) :-
+    format(atom(Base), 't_~w_~w_k~w_s~d', [Name, Ar, KT, J]),
+    format(atom(PT), '~w_present', [Base]),
+    findall(P, ( between(0, Max, I),
+                 ( slot_row(GA, I, J, _) -> P = 1 ; P = 0 ) ), PVals),
+    add_table(PT, PVals, St0, S1),
+    findall(C-Vals,
+            ( member(C, Cols),
+              findall(V, ( between(0, Max, I),
+                           ( slot_row(GA, I, J, Row) -> arg(C, Row, V) ; V = 0 ) ), Vals) ),
+            ColVals),
+    foldl(add_col(Base), ColVals, ColTabs, S1, St).
+
+slot_row(GA, I, J, Row) :-
+    get_assoc(I, GA, Rows),
+    nth1(J, Rows, Row).
 
 % ---------------------------------------------------------------------------
 % Lookups (S1)
@@ -892,6 +1991,10 @@ key_arg(Args, Env, N, PI, P, W, Valid, Pos) :-
     (   integer(A)
     ->  (   A >= 1, A =< N -> W = A, Valid = 1, Pos = none
         ;   refuse(constant_key_outside_ids(PI, A))
+        )
+    ;   env_get(Env, A, W, _), integer(W)
+    ->  (   W >= 1, W =< N -> Valid = 1, Pos = none    % bound to a constant ID
+        ;   refuse(constant_key_outside_ids(PI, W))
         )
     ;   env_get(Env, A, W, Pos), integer(Pos)
     ->  Valid = valid(W, N)          % made into a wire below

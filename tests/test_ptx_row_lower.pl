@@ -1,10 +1,11 @@
 % SPDX-License-Identifier: MIT OR Apache-2.0
 % Copyright (c) 2026 John William Creighton (@s243a)
 %
-% test_ptx_row_lower.pl - slices 2 and 3 of
+% test_ptx_row_lower.pl - slices 2 to 4 of
 % docs/proposals/PTX_PREDICATE_BODIES.md: the load checks the classifier
 % lists run when the facts load (ptx_fact_load.pl), the tree check of
-% `:- ptx_tree/2` (slice 3), bounded recursion unrolled to its bound, and
+% `:- ptx_tree/2` (slice 3), bounded recursion unrolled to its bound,
+% aggregates read one slot per proof (slice 4), and
 % the row lowering refuses what it can't compile (ptx_row_lower.pl).
 % Parity of the compiled kernels with SWI is in tests/test_ptx_rows.py.
 %
@@ -150,12 +151,49 @@ test(classifier_refusal_passes_through) :-
     Why = classifier(refused(unbounded(anc/2), tier(host))).
 
 % Without its named method, tree_distance/3 is inlined: its recursions
-% unroll (slice 3), but depth/2 and shared/3 are aggregates (slice 4).
-test(aggregate_not_in_this_slice) :-
+% unroll (slice 3) and depth/2 and shared/3 are aggregates (slice 4). The
+% ancestors' IDs come from parent/2's second column, so it must be
+% declared to hold IDs; without that the walk's keys are refused.
+generic_near(K, P) :-
+    near_program(P0),
+    exclude(==((:- ptx_named(tree_distance/3))), P0, P1),
+    exclude(==((:- ptx_bound(anc/2, max_depth(64)))), P1, P2),
+    exclude(==((:- ptx_table(parent/2, [key([1])]))), P2, P3),
+    append(P3, [(:- ptx_table(parent/2, [key([1]), ids([2])])),
+                (:- ptx_bound(anc/2, max_depth(K)))], P).
+
+test(generic_tree_distance_needs_id_column) :-
     near_program(P0), decl_tree(T),
     exclude(==((:- ptx_named(tree_distance/3))), P0, P),
     lower_refusal(near/4, P, T, [ids(7)], Why),
-    Why == not_in_this_slice(aggregate).
+    Why == key_not_a_declared_id_input(root/1, 1).
+
+test(generic_tree_distance_lowers) :-
+    generic_near(3, P), decl_tree(T),
+    ptx_row_lower(near/4, P, T, [ids(7)], E),
+    E.priors == [],
+    E.inputs == [in_1, in_2, in_3],
+    length(E.case.ops, NOps), NOps > 1000.
+
+% Inside an aggregate: a table with several facts per key is read one
+% slot per fact (a present table and a column table per slot).
+test(scan_slots) :-
+    P = [(:- mode(liked(+, -))), (:- ptx_id_inputs(liked/2, [1])),
+         (:- ptx_id_domain(3)), (:- ptx_table(likes/2, [max_answers(2)])),
+         (liked(X, C) :- aggregate_all(count, likes(X, _), C))],
+    ptx_row_lower(liked/2, P, [likes(1, 2), likes(1, 3), likes(2, 1)], [], E),
+    findall(N, ( member(D, E.case.decls.tables), atom_string(N, D.name) ), Ns),
+    msort(Ns, Sorted),
+    Sorted == [t_likes_2_k1_s1_c2, t_likes_2_k1_s1_present,
+               t_likes_2_k1_s2_c2, t_likes_2_k1_s2_present].
+
+test(named_call_in_aggregate_refused) :-
+    near_program(P0), decl_tree(T),
+    append(P0, [(:- mode(close(+, -))), (:- ptx_id_inputs(close/2, [1])),
+                (close(A, C) :- aggregate_all(count, ( parent(A, B), tree_distance(A, B, _) ), C))],
+           P),
+    lower_refusal(close/2, P, T, [], Why),
+    Why == named_call_in_aggregate(tree_distance/3).
 
 test(prior_launch_must_lead) :-
     near_program(P0), decl_tree(T),
@@ -273,6 +311,54 @@ test(identical_ops_share_a_wire) :-
                   Op.expr.op == and, Op.expr.args = [G|_], is_dict(G),
                   G.op == ge ), Checks),
     length(Checks, 1).
+
+% Note §9 ([dot] on b3dc2b5): candidates differ in their vector of
+% levels per pass, one per declared bound, not only in the largest bound.
+test(budget_candidates_by_levels_vector) :-
+    BKs = [a/1-64, b/1-11],
+    ptx_row_lower:pass_candidates(BKs, Ps),
+    memberchk(11, Ps), memberchk(12, Ps), memberchk(13, Ps), \+ memberchk(14, Ps),
+    last(Ps, 65),
+    ptx_row_lower:budget_levels(11, BKs, [6, 2]),
+    ptx_row_lower:budget_levels(12, BKs, [6, 1]),
+    findall(V, ( member(P, Ps), ptx_row_lower:budget_levels(P, BKs, V) ), Vs),
+    sort(Vs, Sorted), length(Vs, N), length(Sorted, N),
+    % every P left out has the levels of the candidate before it
+    forall(( between(2, 65, Q), \+ memberchk(Q, Ps) ),
+           ( findall(C, ( member(C, Ps), C < Q ), Before), last(Before, C0),
+             ptx_row_lower:budget_levels(Q, BKs, VQ),
+             ptx_row_lower:budget_levels(C0, BKs, VQ) )).
+
+test(budget_candidates_walk) :-
+    ptx_row_lower:pass_candidates(['depth_of/2'-64, 'walk/5'-64], Ps),
+    Ps == [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 17, 22, 33, 65],
+    ptx_row_lower:pass_candidates([p/1-0], []).
+
+% [dot] on 88fc26c: a scratch body (discarded) counts towards the work but
+% never proves too_large; the ID-status fixpoint compiles under the mark.
+test(plan_scratch_skips_size_check) :-
+    flag(ptx_row_plan_work, _, 0),
+    setup_call_cleanup(
+        nb_setval(ptx_row_plan, plan(5, 1000)),
+        ( b_setval(ptx_row_scratch, false),
+          catch(ptx_row_lower:plan_tick(op(10)), E1, true),
+          E1 == ptx_row_plan_stop(too_large),
+          ptx_row_lower:plan_scratch(ptx_row_lower:plan_tick(op(10))),
+          catch(ptx_row_lower:plan_tick(op(10)), E2, true),
+          E2 == ptx_row_plan_stop(too_large),
+          flag(ptx_row_plan_work, Wk, Wk), Wk =:= 3 ),
+        nb_delete(ptx_row_plan)).
+
+test(site_positions_compiles_under_the_mark) :-
+    once(( clause(ptx_row_lower:site_positions_(_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _), B),
+           sub_term(S, B), compound(S), S = plan_scratch(G), compound(G), functor(G, site_body, _) )).
+
+test(budget_option_errors, [error(domain_error(loop_option_with_max_ops, passes(2)), _)]) :-
+    ptx_row_lower:budget_option([loop(max_ops(10)), loop(passes(2))], _).
+
+test(budget_option_default_work) :-
+    ptx_row_lower:budget_option([loop(max_ops(10))], budget(10, 200)),
+    ptx_row_lower:budget_option([], none).
 
 :- end_tests(ptx_row_lower).
 

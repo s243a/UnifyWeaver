@@ -511,6 +511,158 @@ Paired, `compare_ranks.py --select hit10`:
 - **Teacher temperature was fitted to one target mass only;** other
   temperatures were not swept, and KL is not compared across teachers.
 
+#### One trained block with the sharper teachers
+
+**On split 2, both changes improve hit@10, and together they do best:
+one trained query block with the matched hop teacher (τ 0.380) reaches
+test hit@10 0.898, +5.73 over one block with
+the hop teacher at τ 1 and +3.57 over the frozen student with the same
+teacher. It also beats two trained blocks at τ 1 on every list size
+measured: hit@1 +4.45, hit@10 +4.54, hit@120 +2.44.** Absorption with
+one block is level at hit@10 (−0.19, −0.83 to +0.44) but 3.05 points
+behind at hit@1 (−4.18 to −1.89).
+
+dot's plan (Dec 20): fill the missing cell of frozen / one block ×
+τ 1 / τ 0.380. Same setup as the one-block run above (split seed 2,
+seeds 1–3, 100 epochs, AdamW 1e-5 on the top block), fixture rebuilt
+and checked on all 21,283 queries (minimum cosine 0.9999998). Both runs
+used a launcher that calls `torch.cuda.empty_cache()` after each
+encoder pass and optimizer step; the script was unchanged. The
+absorption run was added at John's request (Dec 20), to compare speed
+as well as ranking.
+
+All columns at each run's best held-out hit@10 epoch:
+
+| Run | Test hit@1 | Test hit@10 | Test hit@50 | Test hit@120 | Epochs chosen | First epoch within 0.5 points of best |
+| --- | --- | --- | --- | --- | --- | --- |
+| frozen, hop τ 1 | 0.427 | 0.796 | 0.914 | 0.956 | 86, 71, 78 | — |
+| 1 block, hop τ 1 | 0.558 | 0.840 | 0.914 | 0.947 | 34, 39, 48 | 30, 36, 40 |
+| 2 blocks, hop τ 1 | 0.599 | 0.852 | 0.914 | 0.946 | 97, 96, 94 | — |
+| frozen, matched hop | 0.511 | 0.862 | 0.945 | 0.971 | 48, 51, 71 | 32, 38, 25 |
+| 1 block, matched hop | 0.643 | 0.898 (0.893–0.901) | 0.953 | 0.971 | 44, 50, 37 | 30, 24, 27 |
+| 1 block, absorption | 0.613 | 0.896 (0.892–0.900) | 0.954 | 0.973 | 48, 36, 34 | 25, 22, 22 |
+
+Paired, `compare_ranks.py --select hit10` for hit@10 and hit@50; hit@1
+and hit@120 with the same item bootstrap:
+
+| Pair | hit@1 | hit@10 | hit@50 | hit@120 |
+| --- | --- | --- | --- | --- |
+| 1 block matched hop − frozen matched hop | +13.26 (+11.70 to +14.84) | +3.57 (+2.66 to +4.45) | +0.77 (+0.13 to +1.41) | +0.00 (−0.47 to +0.44) |
+| 1 block: matched hop − hop τ 1 | | +5.73 (+4.70 to +6.80) | +3.87 (+3.04 to +4.74) | |
+| 1 block matched hop − 2 blocks hop τ 1 | +4.45 (+2.80 to +5.93) | +4.54 (+3.44 to +5.65) | +3.93 (+2.99 to +4.85) | +2.44 (+1.64 to +3.21) |
+| 1 block: absorption − matched hop | −3.05 (−4.18 to −1.89) | −0.19 (−0.83 to +0.44) | +0.09 (−0.47 to +0.66) | +0.20 (−0.27 to +0.64) |
+| absorption: 1 block − frozen | | +3.21 (+2.29 to +4.09) | +0.83 (+0.23 to +1.42) | |
+
+- **The trained block buys mostly the head:** with the matched hop
+  teacher, one block adds 13 points at hit@1 and nothing at hit@120. The
+  sharper teacher buys the long list.
+- **Absorption came within 0.5 points of its own best held-out hit@10
+  at epochs 22–25, against 24–30 for matched hop.** That is not a shown
+  time-to-quality win: per-epoch cost is the same (about 23 s on this
+  card), each full 100-epoch seed took 39–42 minutes with either
+  teacher, and absorption gives up 3 points of hit@1.
+- **This is one split and one temperature.** The matched temperature
+  was fitted to one target mass; other temperatures were not swept. A
+  new default should be confirmed on a fresh split (dot).
+
+#### Confirmation on split seed 3: plan, written before the runs
+
+dot's rule (Dec 20): confirm one trained block with the sharper hop
+teacher on rows not previously used for validation or test (they may
+have been training items in earlier runs), with every setting
+fixed before any test rank is read. Split seed 3 has not been used by
+any run in this folder. Its test and held-out items are drawn with
+`--disjoint-test-from 1 2`, so none of them was in a held-out or test
+set of split 0, 1 or 2 (2,129 test, 2,128 held-out, 17,026 training
+items). Fixed: e5-base-v2 at f52bf8ec…, 64 heads, k = 12, seeds 1–3,
+100 epochs, student τ 1, the hop teacher at τ 0.380 (`--teacher-tau
+0.38`, the value fitted on split 2, not refitted), AdamW 1e-5 on the top
+query block, checkpoint by held-out hit@10. Three arms on identical
+rows: frozen with hop τ 1, frozen with hop τ 0.380, and one trained
+block with hop τ 0.380.
+
+Decision rule: the one-block result is confirmed if its paired test
+hit@10 over frozen τ 0.380 has a 95% interval above zero
+(`compare_ranks.py --select hit10`); the sharper teacher is confirmed if
+frozen τ 0.380 over frozen τ 1 does too. Paired hit@1, @50 and @120 are
+reported from the same checkpoints.
+
+#### Confirmation on split seed 3: results
+
+**Both results are confirmed on rows not previously used for
+validation or test. One
+trained block over the frozen student, both with the hop teacher at
+τ 0.380: test hit@10 +3.24 (95% +2.33 to +4.09). The sharper teacher
+over τ 1, both frozen: +7.69 (+6.50 to +8.88).** Every seed agrees, and
+both intervals clear the rule written above. On split 2 the same pairs
+gave +3.57 and +6.53.
+
+Split seed 3 with `--disjoint-test-from 1 2`: 2,129 test and 2,128
+held-out items, none of them in a held-out or test set of split 0, 1 or
+2 (checked after the run). Fixture rebuilt on the PC (digest
+cfb2673a…); the trained arm's cache check passed on all 21,283 queries
+(minimum cosine 0.9999998); the τ 0.380 teacher puts 0.723 of its
+training mass on the true folder, as on split 2. Only the trained arm
+used the memory-release launcher.
+
+All columns at each run's best held-out hit@10 epoch:
+
+| Arm | Test hit@1 | Test hit@10 | Test hit@50 | Test hit@120 | Epochs chosen |
+| --- | --- | --- | --- | --- | --- |
+| frozen, hop τ 1 | 0.402 | 0.801 (0.797–0.804) | 0.920 | 0.955 | 90, 86, 46 |
+| frozen, hop τ 0.380 | 0.496 | 0.878 (0.876–0.880) | 0.951 | 0.972 | 46, 38, 49 |
+| 1 block, hop τ 0.380 | 0.641 | 0.911 (0.909–0.912) | 0.961 | 0.977 | 35, 57, 37 |
+
+Paired (hit@10 and hit@50 from `compare_ranks.py --select hit10`;
+hit@1 and hit@120 with the same item bootstrap):
+
+| Pair | hit@1 | hit@10 | hit@50 | hit@120 |
+| --- | --- | --- | --- | --- |
+| 1 block − frozen (τ 0.380) | +14.50 (+12.96 to +16.08) | +3.24 (+2.33 to +4.09) | +1.06 (+0.55 to +1.60) | +0.49 (+0.05 to +0.96) |
+| frozen τ 0.380 − frozen τ 1 | +9.39 (+7.89 to +10.82) | +7.69 (+6.50 to +8.88) | +3.12 (+2.35 to +3.85) | +1.78 (+1.17 to +2.43) |
+| 1 block τ 0.380 − frozen τ 1 | +23.89 (+22.19 to +25.57) | +10.93 (+9.66 to +12.21) | +4.18 (+3.35 to +5.01) | +2.27 (+1.63 to +2.93) |
+
+- **The pattern from split 2 holds:** the trained block mostly lifts the
+  head (hit@1 +14.5), the sharper teacher lifts the whole list.
+- **Shortlist size for 90% recall** (smallest N whose test recall,
+  averaged over seeds, reaches 0.90; item bootstrap in brackets): one
+  block τ 0.380 needs 8 (7–11), frozen τ 0.380 15 (12–19), frozen τ 1
+  35 (30–43). The one-block arm's hit@10 of 0.911 has an item-bootstrap
+  lower bound of 0.8995, so ten slots do not certainly reach 90%. The
+  hit@10 ranges in the table above are across seeds, not intervals.
+- **Default (dot, Dec 20):** one trained e5-base query block with the
+  hop teacher at τ 0.380 and checkpoint selection by held-out hit@10
+  becomes the WordNet student's default; frozen τ 0.380 is the cheaper
+  fallback. This confirms the fixed setting, not that 0.380 is optimal
+  or that it carries over to Pearltrees.
+- **Still one temperature.** τ 0.380 was fitted on split 2 and locked
+  here; no temperature sweep was run.
+- **Split check:** [`test_split_disjoint.py`](test_split_disjoint.py)
+  checks the split's sizes, that it partitions every item, that it is
+  deterministic, that no held-out or test item was in a held-out or
+  test set of split 0, 1 or 2, that the committed ranks use it, and that
+  `split_indices` is unchanged.
+
+Commands (run from this folder; the trained arm ran through a launcher
+outside the repo that calls `torch.cuda.empty_cache()` after each
+encoder pass and optimizer step, with the script unchanged):
+
+```
+python3 build_data_encoders.py --wordnet-noun data.noun --encoder e5 \
+    --revision f52bf8ec8c7124536f0efb74aca902b2995e5bcd --device cuda --out e5.npz
+C="--data e5.npz --wordnet-noun data.noun --split-seed 3 --disjoint-test-from 1 2 \
+   --seeds 1 2 3 --epochs 100 --device cuda"
+python3 unfreeze_e5.py $C --trainable-blocks 0 \
+    --out results_split3_e5_frozen_tau1.json --save-ranks ranks_split3_e5_frozen_tau1.npz
+python3 unfreeze_e5.py $C --trainable-blocks 0 --teacher-tau 0.38 \
+    --out results_split3_e5_frozen_tau038.json --save-ranks ranks_split3_e5_frozen_tau038.npz
+python3 unfreeze_e5.py $C --trainable-blocks 1 --teacher-tau 0.38 \
+    --out results_split3_e5_b1_tau038.json --save-ranks ranks_split3_e5_b1_tau038.npz
+python3 compare_ranks.py ranks_split3_e5_b1_tau038.npz ranks_split3_e5_frozen_tau038.npz --select hit10
+python3 compare_ranks.py ranks_split3_e5_frozen_tau038.npz ranks_split3_e5_frozen_tau1.npz --select hit10
+python3 test_split_disjoint.py
+```
+
 ## Recall by list size (reliability)
 
 The question here is how long a shortlist must be for the true folder

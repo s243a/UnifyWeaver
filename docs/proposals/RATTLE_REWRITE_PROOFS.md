@@ -187,15 +187,68 @@ The rewrite checker reuses `contract_search.pl`'s readers and sits beside it in
 stays a separate project; a pinned dependency is for later, if the rules grow.
 **[dot]**
 
+### 7.1 When to add PyroLogi as a dependency
+
+Decision (Dec 20): keep the local evaluator for now and document when to
+revisit. **[John]** Revised after dot's review of #4540. **[dot]**
+
+**Why not now.** R1's side conditions are lookups: each is a fact or a
+`known_false` fact that the extractor states from a complete parse, read in
+three values (§5). That takes about 15 lines in `rewrite_check.pl`, while a
+dependency would bring in all of PyroLogi. dot advised a small local evaluator
+first (§9), and PyroLogi code is kept out of UnifyWeaver. PyroLogi itself is
+public (github.com/s243a/PyroLogi; an older archive is private), so access is
+not the obstacle: the prerequisite is a pinned public revision with the API
+the checker needs and a CI job that tests it.
+
+**When to revisit.** Revisit for three distinct reasons:
+
+- **Derived facts (strongest).** Once a side condition follows from rules
+  over facts, positive and negative (`known_false`) rules with module scoping,
+  not from one fact, the local evaluator would start to reimplement
+  `maybe/2`'s rule handling. Use PyroLogi's `core/prolog/maybe.pl` then.
+- **Side conditions that need arithmetic reasoning (a separate decision).**
+  T4 (R3) needs `0 ≤ n ≤ 92` and that the loop stops before the next value; a
+  wider T3 must bound every intermediate result of a step with more than one
+  operation; and R1 has no checker for implications between AnTT terms (§4,
+  T3), so a requires written differently from the generated definition is
+  "not shown" today. An implication check has to show `requires ∧ ¬condition`
+  is unsatisfiable, with signed overflow checked at every evaluated
+  intermediate result, not only that wrapped results are equal. PyroLogi's
+  SAT prototype (`sat_equivalence.pl`) can check small propositional formulas
+  after a separate, validated lowering; it distributes to CNF, which can grow
+  exponentially. A BDD check is not available on public main
+  (`semantic_equivalence.pl`'s optional import falls back to a stub), so it is
+  not counted on. Whether to add an arithmetic solver at all is its own
+  decision. For T4, start with the bounded recurrence and its stop condition,
+  not a general i64 encoder. An unsupported or timed-out check stays "not
+  shown".
+- **Shared semantics with the circuit IR (A7).** This calls for parity
+  fixtures first, not necessarily a dependency: `maybe/2` throws on a
+  conflict, while A7's two-channel path can keep `both`. Pin true, false,
+  missing evidence and conflict explicitly in fixtures before the local
+  evaluator is replaced.
+
+**How, when it comes.** As maraca-pl was added: a submodule pinned to one
+public commit, loaded only by the tests, skipped with a message when it isn't
+checked out and failing in CI when it is missing. Add a parity test that the
+local evaluator and `maybe/2` give the same verdict or conflict outcome on
+R1's facts (true, false, missing, conflict), then retire the local evaluator or keep it as the
+reference.
+
 ## 8. Slices (proposed)
 
-- **R1:** T1 and T3 for `test_sum`'s library function, one checked operation
+- **R1 (exists, `tests/rattle_check/rewrite_check.pl`):** T1 and T3 for `test_sum`'s library function, one checked operation
   per step, reported as "rewrite matched under checker rules; not
   Rattle-proved" in the tests.
   Mutants: a body that also writes another variable (T1 doesn't apply), a
   requires that checks only the final sum (T3 doesn't apply), and a missing
   fact in the extractor (unknown, falls back), and a contradictory fact
-  (checker error).
+  (checker error). Extended to S2.1's steps: `-ℤ` and `*ℤ` (RattleIntegers'
+  fixities), the `Acc + 1` step with its ℤ literal `pos 1` and `_` binder,
+  the step's operator import (and `pos`) required, and a parameter that hides
+  a prelude name the ensures reads (`pos`) stops the comparison; with the
+  same kinds of mutant per step.
 - **Later:** T0, once purity of the core and the driver's domain check can be
   shown.
 - **R2:** T2 with stage 2's S2.3 (right folds).
@@ -210,8 +263,8 @@ stays a separate project; a pinned dependency is for later, if the rules grow.
   order, with no general implication checker in R1. **[dot]**
 - T1 and T3 stay separate: T1 keeps checked arithmetic and the panic path, T3
   alone removes it. **[dot]**
-- A small local evaluator first; PyroLogi as a dependency later if needed.
-  **[dot]**
+- A small local evaluator first; PyroLogi as a dependency later if needed
+  (§7.1 says when). **[dot]**
 - Reporting: "rewrite matched under checker rules; not Rattle-proved".
   **[dot]**
 - The monads stay explicit, so each effect is removed by a named theorem
