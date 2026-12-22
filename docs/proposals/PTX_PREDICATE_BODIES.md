@@ -694,6 +694,8 @@ recursion `p`:
    a pass could report `check_failed` where SWI fails. For the walk,
    `max|E| = 2` and `K = 64` give 130. A later version could carry a
    deferred overflow and report it only if the recursion succeeds.
+   `E` may also use an aggregate count, whose range is its slot cap
+   (§10.5).
 4. **A failed call fails the caller.** The recursive call is not in the
    condition of an if-then-else, not under `\+`, and comes after every
    guard the exclusivity proof used (S3), so if it fails, no other
@@ -1371,11 +1373,10 @@ need more out of resumption:
   its own levels and can't suspend at a pass boundary;
 - another bounded recursion inside the aggregate (`nested_recursion`): the
   §8.2 rule 1 check now looks inside aggregate and `findall/3` goals;
-- an aggregate's result as the addend after the call
-  (`addend_not_constant`): rule 3 needs a static bound on the total. A
-  count is bounded by the classifier's slots, which would give one, but
-  it stays unrolled until the planner can carry a checked range through
-  the total bound **[dot]**. **Open.**
+- an aggregate's result as the addend after the call, other than a
+  count with a range (below): a `sum`, `max` or `min` result
+  (`addend_no_range(Op)`; a signed sum needs its own lower and upper
+  bounds, later).
 
 Each of these keeps slice 3's full unrolling inside the pass kernel, with
 the reason in `loop.sites`, as before. What resumes is an aggregate whose
@@ -1384,6 +1385,46 @@ tests' `liked_walk/2` walks up while each node likes someone
 (`aggregate_all(count, likes(X, _), C), C >= 1`), against SWI at one and
 two levels per pass and at 2 passes, and resumable after a short budget;
 and with the site looped inside one launch (§11, `in_kernel`).
+
+**A count as the addend** (Dec 22, step 2 of the findall design-space
+note, **[dot]** on the plan). `fa(P, D0), D is D0 + C` after
+`aggregate_all(count, fans(X, _), C)` resumes when rule 3 holds with `C`
+counted at its cap:
+
+- **The range.** A successful count is in `0..N`, `N` the classifier's
+  `aggregate(count, slots(N), _)` label for that very goal in the site
+  predicate's recursive clause, classified in the call's mode (a table
+  with `max_answers(3)` gives 3). It holds only under the load checks the
+  classifier relied on, and those must be among the checks that passed on
+  these facts (`count_cap_not_load_checked`). Each occurrence adds its
+  own cap, so `D is D0 + C + C` counts `2N`; constants count by `|c|` as
+  before. Then `(K + 1) · max|E| + max|base| ≤ 2^24` bounds every partial
+  sum and the `acc` state in any order, as rule 3 needs. The state's grid
+  stays ±2^24, with §11.3's back-edge checks unchanged.
+- **The binding dominates the call** **[dot]**. The aggregate is the
+  first goal mentioning `C` among the goals that have succeeded whenever
+  the call runs: the clause's conjuncts before the call, those of the
+  branch holding it, and the conditions of an if-then-else whose
+  then-branch holds it. A condition whose else-branch holds the call has
+  failed there, and its bindings are undone, so an else-branch never
+  borrows its range (`count_not_on_path`): in
+  `( aggregate_all(count, G, C), C > 5 -> ... ; C = 5000000, p(P, D0), D is D0 + C )`
+  the constant is not bounded by the count. `C` must be fresh at the
+  aggregate: not in the head, in `G` or in an earlier goal, by identity
+  (`count_result_not_fresh`). A count under `\+` or inside another
+  goal is off the path. A label that can't be matched is
+  `count_range_unknown`.
+- **Checked by the lowering** **[dot]**. The plan marks each counted
+  occurrence with its cap in the site's clauses (`'$count_cap'(N, G)`),
+  and the lowering refuses the predicate (`count_range_mismatch`) if that
+  enumeration emits more than `N` slots before the reduction. Fewer is
+  fine: `N` is a bound, not an answer count. The export's site lists the
+  caps (`count_caps`).
+
+A total past 2^24 still unrolls (`total_not_bounded(T)`), and the
+unrolled kernel checks each sum as SWI evaluates it. The bound is
+conservative: with `K = 6` a walk adds at most six counts, so `K + 1`
+over-counts by one.
 
 ### 10.6 What exists (follow-up)
 
@@ -1400,6 +1441,14 @@ and with the site looped inside one launch (§11, `in_kernel`).
   `tests/test_ptx_body_shape.pl`; GPU checks 22 and 23 in
   `examples/ptx_rows/gpu_check.py` (23 with the host passes and the
   in-kernel loop, **[dot]** on f6bef91).
+- A count as the addend (Dec 22): `count_addend/7` and `cap_label/7` in
+  `ptx_row_lower.pl`'s site plan, the cap check in `aggregate_/14`;
+  `CountAddendTest` in `tests/test_ptx_rows.py` (resumed against SWI and
+  the unrolled kernel with host passes and in-kernel, the 2^24 boundary
+  pair, an actual overflow with paths that fail or pass the bound before
+  a sum, the reasons), `count_addend_cap`, `count_cap_mismatch_refused`
+  and `count_cap_load_check` in `tests/test_ptx_row_lower.pl`, the
+  over-cap `ups/2` row in `ListHandOffTest`; GPU check 24.
 
 ## 11. An in-kernel loop
 

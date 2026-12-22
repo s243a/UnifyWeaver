@@ -109,7 +109,12 @@ Checks, each printed as PASS / FAIL:
 23. note §10.5: liked_walk/2, a count guard inside a looped site, through
     the checked wrapper at one level per pass and at 2 passes, and with the
     in-kernel loop (note §11) at both, a warmed call with no host sync,
-    matches SWI and the simulator.
+    matches SWI and the simulator;
+24. note §10.5: a count as the addend after the recursive call (its range
+    from the classifier's cap), fan_addend/2, fan_twice/2 and fan_fit/2
+    (the total exactly 2^24) resumed through the checked wrapper and the
+    in-kernel loop, and fan_overflow/2 unrolled with its check_failed rows,
+    match SWI and the simulator.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -958,6 +963,50 @@ def main() -> int:
                                        status.cpu().tolist())]
             compare(f"liked_walk/2 {opts}", got, want)
             compare(f"liked_walk/2 {opts} GPU vs simulator", got, op.rp.run_cpu(rows))
+
+    @check("note 10.5: a count as the addend after the recursive call")
+    def _24():
+        rows = T.CountAddendTest.ROWS * 20
+        text, facts = T.COUNT_ADDEND, T.COUNT_ADDEND_FACTS
+        for pred in ("fan_addend/2", "fan_twice/2", "fan_fit/2"):
+            want = R.oracle([], pred, facts, rows, program_text=text)
+            for opts in ({"levels_per_pass": 1}, {"passes": 2}):
+                export = R.lower([], pred, facts, program_text=text, options=opts)
+                assert export["loop"]["sites"][0]["resumed"], (pred, opts)
+                op = R.RowPredicateOp(export)
+                x = torch.tensor(rows, dtype=torch.int64, device=dev)
+                r = op.checked(x, max_passes=10)
+                got = [{"status": R.STATUS_NAMES[int(st)], "outputs": o, "bad": int(b)}
+                       for o, b, st in zip(r["outputs"].cpu().tolist(), r["bad"].cpu().tolist(),
+                                           r["status"].cpu().tolist())]
+                compare(f"{pred} {opts}", got, want)
+                compare(f"{pred} {opts} GPU vs simulator", got, op.rp.run_cpu(rows, passes=10))
+            for opts in ({"levels_per_pass": 1, "in_kernel": True},
+                         {"passes": 2, "in_kernel": True}):
+                export = R.lower([], pred, facts, program_text=text, options=opts)
+                assert export["loop"]["sites"][0]["resumed"], (pred, opts)
+                op = R.RowPredicateOp(export)
+                x = torch.tensor(rows, dtype=torch.int64, device=dev)
+                outs, bad, status = op(x)
+                got = [{"status": R.STATUS_NAMES[int(st)], "outputs": o, "bad": int(b)}
+                       for o, b, st in zip(outs.cpu().tolist(), bad.cpu().tolist(),
+                                           status.cpu().tolist())]
+                compare(f"{pred} {opts}", got, want)
+                compare(f"{pred} {opts} GPU vs simulator", got, op.rp.run_cpu(rows))
+        # The actual overflow: unrolled (the total is not bounded), each
+        # evaluated sum checked as SWI evaluates it.
+        pred = "fan_overflow/2"
+        want = R.oracle([], pred, facts, rows, program_text=text)
+        export = R.lower([], pred, facts, program_text=text, options={"passes": 2})
+        assert not export["loop"]["sites"][0]["resumed"]
+        op = R.RowPredicateOp(export)
+        x = torch.tensor(rows, dtype=torch.int64, device=dev)
+        r = op.checked(x, max_passes=10)
+        got = [{"status": R.STATUS_NAMES[int(st)], "outputs": o, "bad": int(b)}
+               for o, b, st in zip(r["outputs"].cpu().tolist(), r["bad"].cpu().tolist(),
+                                   r["status"].cpu().tolist())]
+        compare(pred, got, want)
+        assert "check_failed" in {g["status"] for g in got}
 
     passed = 0
     for name, fn in checks:
