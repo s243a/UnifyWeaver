@@ -60,12 +60,12 @@
 %
 %     :- ptx_predicate(tree_distance/3, [..., bound(max_depth(64)),
 %            methods([named(builder),        % #4498's kernel, to its bound
-%                     parent_walk([]),       % tree_walk.pl, from clauses
+%                     parent_walk([]),       % ptx_tree_walk.pl, from clauses
 %                     host(swi)])]).         % the checked wrapper only
 %
 %   named(builder | ancestry) is the named kernel, built on the whole
 %   tree: a row with a node deeper than the bound is incomplete, not a
-%   refused tree. parent_walk(Opts) lowers examples/ptx_rows/tree_walk.pl's
+%   refused tree. parent_walk(Opts) lowers ptx_tree_walk.pl's
 %   walk_distance/3 (the addendum's parent walk, written as clauses) with
 %   its bound set to max_depth(K) (default: the tree's depth) and, unless
 %   Opts give loop(_) options, the in-kernel loop. host(swi) runs the same
@@ -561,8 +561,9 @@ named_method_kind(host(_, _), host).
 %
 %  Plan: _{predicate, target, methods, ids, max_depth, tree_depth,
 %  deep_nodes, walk}. ids is the node count N; deep_nodes counts the
-%  nodes deeper than K; walk is _{program, predicate, facts}, what the
-%  parent walk and the host tier read.
+%  nodes deeper than K; walk is _{program_text, predicate, facts}: the
+%  walk's clauses as read (ptx_tree_walk.pl, beside this module) and the
+%  tree, what the host tier reads, so a saved plan needs no file.
 %  - named(L): available with _{lowering, parents, max_depth}, or skipped
 %    when the IDs are not numbered root first (node 1 the root, every
 %    parent an earlier node: what #4498's kernels read), or when a table
@@ -589,9 +590,10 @@ named_plan(PI, Program, Facts, Options, Plan) :-
     max_list(Depths, D),
     include(<(K), Depths, DeepDs), length(DeepDs, Deep),
     walk_program_file(WalkFile),
+    read_program(WalkFile, WalkTerms),
     append(Roots, Parents, WalkFacts),
     Ctx = _{pi:PI, n:N, root:Root, parents:ParentList, top_down:TopDown,
-            max_depth:K, tree_depth:D, deep:Deep, walk_file:WalkFile,
+            max_depth:K, tree_depth:D, deep:Deep, walk_terms:WalkTerms,
             walk_facts:WalkFacts, options:Options},
     foldl(named_plan_method(Ctx), Methods, Entries, false, _),
     (   member(E, Entries), E.kind \== host, E.status == available
@@ -602,9 +604,18 @@ named_plan(PI, Program, Facts, Options, Plan) :-
     ),
     term_text(PI, PIText),
     facts_text(WalkFacts, FactsText),
+    % The walk's clauses as the plan read them (bounded by the walk's own
+    % bound, or the tree's depth), so the host tier and a saved plan need
+    % no file.
+    (   member(WE, Entries), get_dict(kind, WE, parent_walk), get_dict(max_depth, WE, KW0)
+    ->  KW = KW0
+    ;   KW = D
+    ),
+    maplist(set_walk_bound(KW), WalkTerms, WalkProgram),
+    clauses_text(WalkProgram, WalkText),
     Plan = _{predicate:PIText, target:Target, methods:Entries, ids:N, max_depth:K,
              tree_depth:D, deep_nodes:Deep,
-             walk:_{program:WalkFile, predicate:"walk_distance/3", facts:FactsText}}.
+             walk:_{program_text:WalkText, predicate:"walk_distance/3", facts:FactsText}}.
 
 named_plan_declaration(PI, Program, Decl) :-
     findall(O, member((:- ptx_predicate(PI, O)), Program), Os),
@@ -724,7 +735,7 @@ named_method_(parent_walk, parent_walk(Opts), Ctx, NamedBefore, Result) :-
         ;   walk_default_loop(Own)
         ),
         append(Own, Rest, LOpts),
-        walk_program(Ctx.walk_file, KW, Program),
+        maplist(set_walk_bound(KW), Ctx.walk_terms, Program),
         catch(( ptx_row_lower(walk_distance/3, Program, Ctx.walk_facts, LOpts, Export)
               -> Result = available(_{export:Export, max_depth:KW})
               ;  Result = skipped(lowering_failed)
@@ -738,11 +749,10 @@ named_method_(host, M, _, _, available(_{inference_limit:L})) :-
 
 fp32_exact(16777216).
 
-% The parent walk's clauses with both recursions bounded by KW.
-walk_program(File, KW, Program) :-
-    setup_call_cleanup(open(File, read, S), read_terms(S, Terms), close(S)),
-    maplist(set_walk_bound(KW), Terms, Program).
+read_program(File, Terms) :-
+    setup_call_cleanup(open(File, read, S), read_terms(S, Terms), close(S)).
 
+% The parent walk's directives with both recursions bounded by KW.
 set_walk_bound(KW, (:- ptx_bound(PI, max_depth(_))), (:- ptx_bound(PI, max_depth(KW)))) :- !.
 set_walk_bound(_, T, T).
 
@@ -750,11 +760,16 @@ read_terms(S, Terms) :-
     read_term(S, T, []),
     (   T == end_of_file -> Terms = [] ; Terms = [T|Rest], read_terms(S, Rest) ).
 
+% The canonical walk, beside this module (examples/ptx_rows/tree_walk.pl
+% is a copy, kept equal by tests/test_ptx_tree_distance_methods.py).
 walk_program_file(File) :-
     module_property(ptx_predicate, file(MF)),
     file_directory_name(MF, Dir),
-    atomic_list_concat([Dir, '/../../../examples/ptx_rows/tree_walk.pl'], F0),
-    absolute_file_name(F0, File).
+    directory_file_path(Dir, 'ptx_tree_walk.pl', File).
+
+clauses_text(Clauses, Text) :-
+    with_output_to(string(Text),
+                   forall(member(C, Clauses), portray_clause(C))).
 
 facts_text(Facts, Text) :-
     with_output_to(string(Text),

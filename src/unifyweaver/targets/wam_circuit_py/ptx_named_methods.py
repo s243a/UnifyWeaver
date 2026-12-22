@@ -23,9 +23,17 @@
 
 The named kernel, the walk and the host read the same tree: the plan's
 ``walk.facts`` (``root/1`` and ``parent/2``), checked as ``ptx_tree/2``
-checks it, and the same ID domain (``ids``, the node count). Each tier
-reports an unknown ID as ``bad`` with its position (1 or 2), so only
-``incomplete`` rows move on, as in ``ptx_methods.MethodChain``.
+checks it, and the same ID domain (``ids``, the node count). The walk's
+clauses are the plan's ``walk.program_text``, so a saved plan needs no file.
+
+**One input rule, at the chain** ([dot] on #4566): the named op's. An ID
+that is an exact integer within ±2^24, as an int or an integral float, is
+that integer; anything else (a fraction, NaN, infinity, out of range)
+reads as the unknown ID 0. Rows are mapped once, before any tier, so a
+shallow row and a deep row of the same tensor take the same input, and the
+walk and the host see only integers. Each tier then reports an unknown ID
+as ``bad`` with its position (1 or 2), so only ``incomplete`` rows move
+on, as in ``ptx_methods.MethodChain``.
 
 * ``NamedChain.run_cpu(rows)``: every row on the PTX simulator, then SWI.
 * ``NamedChainOp``: ``op(x)`` is the first GPU method's no-sync op;
@@ -38,6 +46,7 @@ share the plan, the status rules and the result form.
 
 from __future__ import annotations
 
+import math
 from typing import Any, Dict, List, Mapping, Optional, Sequence
 
 from . import ptx_rows as R
@@ -53,12 +62,25 @@ def is_named_plan(plan: Mapping[str, Any]) -> bool:
     return any(m["kind"] in (NAMED, PARENT_WALK) for m in plan["methods"])
 
 
-def _id(v: Any) -> float:
-    """The named op's input rule (``sanitize_ids``): anything that is not
-    an exact integer within ±2^24 reads as the unknown ID 0."""
-    if type(v) is int and -FP32_EXACT_INT_MAX <= v <= FP32_EXACT_INT_MAX:
-        return float(v)
-    return 0.0
+def chain_id(v: Any) -> int:
+    """The chain's input rule (``ptx_tree_distance.sanitize_ids`` on one
+    value): an exact integer within ±2^24, given as an int or an integral
+    float, is that integer; anything else is the unknown ID 0."""
+    if isinstance(v, bool):
+        return 0
+    if isinstance(v, int):
+        return v if -FP32_EXACT_INT_MAX <= v <= FP32_EXACT_INT_MAX else 0
+    if isinstance(v, float) and math.isfinite(v) and v == int(v) \
+            and -FP32_EXACT_INT_MAX <= v <= FP32_EXACT_INT_MAX:
+        return int(v)
+    return 0
+
+
+def chain_rows(rows: Sequence[Sequence[Any]]) -> List[List[int]]:
+    rows = [list(r) for r in rows]
+    if any(len(r) != 2 for r in rows):
+        raise ValueError("expected [a, b] rows")
+    return [[chain_id(a), chain_id(b)] for a, b in rows]
 
 
 class NamedChain:
@@ -117,9 +139,8 @@ class NamedChain:
         """A named method's kernel on the simulator: the op's result form."""
         src = self.named_sources[method]
         out = []
-        for row in rows:
-            a, b = (_id(v) for v in row)
-            vals, st, _vi, _bd = simulate_row(src["prog"], inputs={"a": a, "b": b},
+        for a, b in chain_rows(rows):
+            vals, st, _vi, _bd = simulate_row(src["prog"], inputs={"a": float(a), "b": float(b)},
                                               outputs=("dist", "bad"), init=src["init"],
                                               tables=src["host_tables"])
             bad = int(vals[1]) if st == ROW_OK else 0
@@ -135,11 +156,12 @@ class NamedChain:
             return []
         opts = dict(self.options, ids=self.ids, bounds="off",
                     inference_limit=int(h["inference_limit"]))
-        return R.oracle([self.walk["program"]], self.walk["predicate"], self.walk["facts"],
-                        rows, options=opts)
+        return R.oracle([], self.walk["predicate"], self.walk["facts"], chain_rows(rows),
+                        program_text=self.walk["program_text"], options=opts)
 
-    def run_method_cpu(self, m: Mapping[str, Any], rows: Sequence[Sequence[int]]
+    def run_method_cpu(self, m: Mapping[str, Any], rows: Sequence[Sequence[Any]]
                        ) -> List[Dict[str, Any]]:
+        rows = chain_rows(rows)
         if m["kind"] == NAMED:
             return self.named_rows(m["method"], rows)
         if m["kind"] == PARENT_WALK:
@@ -150,10 +172,9 @@ class NamedChain:
         return self.host_rows(rows)
 
     def run_cpu(self, rows: Sequence[Sequence[int]]) -> List[Dict[str, Any]]:
-        """Every row through the methods in order, on the PTX simulator and SWI."""
-        rows = [list(r) for r in rows]
-        if any(len(r) != 2 for r in rows):
-            raise ValueError("expected [a, b] rows")
+        """Every row through the methods in order, on the PTX simulator and
+        SWI, after the chain's input rule (``chain_id``)."""
+        rows = chain_rows(rows)
         results: List[Optional[Dict[str, Any]]] = [None] * len(rows)
         pending = list(range(len(rows)))
         for m in self.available:
@@ -190,6 +211,15 @@ class NamedChainOp:
                 self.ops[m["method"]] = R.RowPredicateOp(m["export"], **op_kwargs)
         self.method_names = [m["method"] for m in chain.available]
 
+    @staticmethod
+    def chain_input(x: "R.torch.Tensor") -> "R.torch.Tensor":
+        """The chain's input rule on a ``[batch, 2]`` tensor, on the device
+        and with no sync: ``sanitize_ids`` (integral values within ±2^24
+        kept, anything else 0), as int64."""
+        from .ptx_tree_distance import sanitize_ids
+
+        return sanitize_ids(x).to(R.torch.int64)
+
     def _device_run(self, m: Mapping[str, Any], x: "R.torch.Tensor", checked: bool,
                     max_passes: Optional[int] = None):
         op = self.ops[m["method"]]
@@ -203,7 +233,7 @@ class NamedChainOp:
 
     def __call__(self, x: "R.torch.Tensor"):
         """The first GPU method alone, with no read-back."""
-        return self._device_run(self.chain.device, x, checked=False)
+        return self._device_run(self.chain.device, self.chain_input(x), checked=False)
 
     def checked(self, x: "R.torch.Tensor", *, max_passes: Optional[int] = None
                 ) -> Dict[str, Any]:
@@ -213,6 +243,7 @@ class NamedChainOp:
         ``max_passes``). Synchronizes."""
         torch = R.torch
         avail = self.chain.available
+        x = self.chain_input(x)
         outs, bad, status = self._device_run(avail[0], x, checked=True, max_passes=max_passes)
         outs, bad, status = outs.clone(), bad.clone(), status.clone()
         method = torch.zeros_like(status)

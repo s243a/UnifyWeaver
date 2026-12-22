@@ -22,7 +22,12 @@ Checks, each printed as PASS / FAIL:
    bounded by the tree's depth, about 450): ``op.checked(x)`` on 512 rows
    matches ``run_cpu``; the walk answers the deep rows and none reaches SWI;
 4. 2 again with the op warmed first, then on a non-default stream with
-   other work queued on it first.
+   other work queued on it first;
+5. the chain's one input rule ([dot] on #4566): the same rows as int32,
+   int64, float32 and float64 tensors (integral floats, fractions, NaN,
+   infinity, out of range), with the named kernel first and with the walk
+   first (IDs not root first): ``op.checked(x)`` matches ``run_cpu`` on the
+   rows as given, for every dtype.
 """
 
 from __future__ import annotations
@@ -57,9 +62,9 @@ def want_rows(results):
             for g in results]
 
 
-def checked_matches(chain, rows, stream=None, op=None, want=None) -> bool:
+def checked_matches(chain, rows, stream=None, op=None, want=None, dtype=torch.int64) -> bool:
     op = op or NM.NamedChainOp(chain)
-    x = torch.tensor(rows, dtype=torch.int64, device="cuda")
+    x = torch.tensor(rows, dtype=dtype, device="cuda")
     ctx = torch.cuda.stream(stream) if stream is not None else torch.cuda.stream(
         torch.cuda.current_stream())
     with ctx:
@@ -131,13 +136,35 @@ def check4() -> bool:
     return checked_matches(chain, ROWS, torch.cuda.Stream(), op=op)
 
 
+def check5() -> bool:
+    ok = True
+    walk_first = TM.PM.plan([], "tree_distance/3",
+                            "root(2). parent(1, 2). parent(3, 1). parent(4, 3).",
+                            program_text=TM.decl(1))
+    cases = (("named first", TM.chain_for(TM.deep_tree(), 3, WALK_8)[1], TM.MIXED),
+             ("walk first", NM.NamedChain(walk_first),
+              [[4.0, 2.0], [4.0, 2.5], [TM.NAN, 1.0], [3.0, float(2 ** 25)], [1, 3]]))
+    for name, chain, rows in cases:
+        op = NM.NamedChainOp(chain)
+        ints = [TM.as_ids(r) for r in rows]                  # what the rule maps rows to
+        floats = [[float(v) for v in r] for r in rows]       # (a bool reads 1.0 here)
+        want = {False: chain.run_cpu(ints), True: chain.run_cpu(floats)}
+        for dtype in (torch.int32, torch.int64, torch.float32, torch.float64):
+            src = floats if dtype.is_floating_point else ints
+            good = checked_matches(chain, src, op=op, want=want[dtype.is_floating_point],
+                                   dtype=dtype)
+            print(f"  {name} {dtype}: {'ok' if good else 'differs'}")
+            ok = ok and good
+    return ok
+
+
 def main() -> int:
     if not torch.cuda.is_available():
         print("needs CUDA")
         return 2
     print(f"device: {torch.cuda.get_device_name()}")
     failed = 0
-    for i, check in enumerate((check1, check2, check3, check4), 1):
+    for i, check in enumerate((check1, check2, check3, check4, check5), 1):
         try:
             ok = check()
         except Exception as e:  # report and go on

@@ -446,6 +446,13 @@ the host), with only methods that run today:
    ]).
 ```
 
+- **One input rule, at the chain** **[dot]**: the named op's. An ID that
+  is an exact integer within ±2^24, as an int or an integral float, is
+  that integer; anything else (a fraction, NaN, infinity, out of range) is
+  the unknown ID 0. Rows are mapped once, before any tier
+  (`ptx_named_methods.chain_id`, and `sanitize_ids` on tensors), so a
+  shallow and a deep row of one float tensor take the same input, and the
+  walk and the host see only integers.
 - **The tree** is `root/1` and `parent/2` facts, as the addendum's
   definition and the walk read them (`parent(R, 0)` with no `root/1` fact
   is read as `root(R)`, as `tree_distance_decl.pl` writes it). It is
@@ -461,13 +468,16 @@ the host), with only methods that run today:
   still decides the row first (`bad`), as in the walk. With no deep node
   the kernel is exactly the one built without `deep` (the tests compare
   the PTX). `named(ancestry)` is accepted too: its chain is as wide as the
-  tree, so it answers every row. `named(bsearch)` is refused on the list
+  tree, so it answers every row, and its tree is prepared with rows no
+  wider than the tree's depth, however large `K` is **[dot]**. `named(bsearch)` is refused on the list
   for now (no CPU simulator, and its path rows are as wide as the bound).
   Skipped when the IDs are not numbered root first (node 1 the root, every
   parent an earlier node: what the named kernels read), or when a table
   offset would pass 2^24 (builder `N·(K + 1)`, ancestry `N·(depth + 1)`).
-- **`parent_walk(Opts)`** lowers `examples/ptx_rows/tree_walk.pl`'s
-  `walk_distance/3` with both of its bounds set to `max_depth(KW)`
+- **`parent_walk(Opts)`** lowers `walk_distance/3` from
+  `src/unifyweaver/targets/ptx_tree_walk.pl` (the canonical walk;
+  `examples/ptx_rows/tree_walk.pl` is a copy, kept equal by a test) with
+  both of its bounds set to `max_depth(KW)`
   (default: the tree's depth, so it answers every row it gets) and, unless
   `Opts` or the plan's options give `loop(...)`, the in-kernel loop (§11)
   with 16 levels a trip, so the kernel does not grow with `KW`. Skipped
@@ -475,7 +485,8 @@ the host), with only methods that run today:
   with no node deeper than `K`, or the ancestry chain.
 - **`host(swi)`** is the same walk in SWI with its bounds lifted and the
   inference limit (default 10,000,000), the checked wrapper only, as for
-  the other predicates.
+  the other predicates. It reads the walk's text from the plan
+  (`walk.program_text`), so a saved plan needs no file **[dot]**.
 - **The chain** is `wam_circuit_py/ptx_named_methods.py`, beside
   `ptx_methods.py` for now: `NamedChain.run_cpu` on the simulator and
   SWI; `NamedChainOp(x)` is the first GPU method alone (the named kernel,
@@ -485,8 +496,9 @@ the host), with only methods that run today:
 - **Tests.** `tests/test_ptx_tree_distance_methods.py` (the deep kernel
   rows; the chain against the addendum's `tree_distance_row/3` on every
   row, with the walk unrolled, in host passes and in the in-kernel loop;
-  without the host and past its inference limit; the PyTorch op on CPU
-  tensors) and `tests/test_ptx_method_policy.pl` (the plan's methods,
+  without the host and past its inference limit; the input rule with the
+  named kernel and with the walk first; ancestry with a bound of 10^9 on a
+  tiny tree; the PyTorch op on CPU tensors, int and float) and `tests/test_ptx_method_policy.pl` (the plan's methods,
   skips and refusals).
 
 ## 5. Worked example: `tree_distance/3` from its definition

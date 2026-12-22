@@ -146,6 +146,22 @@ def prepare_tree(parents: Sequence[int], max_depth: int, *,
     return out
 
 
+def tree_depth(parents: Sequence[int]) -> int:
+    """The deepest node's depth, checking the tree as ``prepare_tree`` does
+    (one root at node 1, every other parent an earlier node), without
+    building path rows."""
+    if not parents or parents[0] != 0:
+        raise ValueError("expected one rooted tree: node 1 must be the root")
+    depth: List[int] = []
+    for node, parent in enumerate(parents, 1):
+        if type(parent) is not int:
+            raise TypeError("integer parent IDs required")
+        if node > 1 and not 1 <= parent < node:
+            raise ValueError("expected one topologically numbered tree")
+        depth.append(depth[parent - 1] + 1 if parent else 0)
+    return max(depth)
+
+
 # --------------------------------------------------------------------------
 # Circuit
 # --------------------------------------------------------------------------
@@ -350,6 +366,11 @@ def build_kernel_source(
     if lowering not in LOWERINGS:
         raise ValueError(f"lowering must be one of {LOWERINGS}, not {lowering!r}")
     # Validates the tree (one root, topological, depth bound) either way.
+    if lowering == "ancestry" and deep:
+        # The ancestry chain is as wide as the tree, not the bound: prepare
+        # (and allocate) path rows no wider than the tree's depth, however
+        # large max_depth is ([dot] on #4566).
+        max_depth = min(max_depth, tree_depth(parents))
     tree = prepare_tree(parents, max_depth, deep=deep)
     has_deep = any(tree.get("deep", ()))
     if lowering == "bsearch" and has_deep:
