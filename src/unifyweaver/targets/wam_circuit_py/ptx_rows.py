@@ -44,7 +44,15 @@ kernel that reads and writes a per-row state (``state_inputs``,
 ``state_outputs``) and a ``resumable`` output. The op runs ``P`` passes on
 the stream with no read-back, and a row keeps the result of the first pass
 that decides it; ``RowPredicateOp.checked`` then reruns only the rows
-still resumable, up to ``max_passes`` (it reads ``resumable`` back).
+still resumable, up to ``max_passes`` (it reads ``resumable`` back). A row
+whose ``index_read`` latched is never resumable ([dot], note §11.2).
+
+In-kernel loop (note §11): an export lowered with ``in_kernel`` runs the
+same pass kernel in a loop inside one row-kernel launch, with the state in
+registers (``ptx_codegen.loop_program``). The kernel takes one more input,
+``go`` (the row may go round: inputs exact, no unknown ID, priors fine),
+and returns complete answers with no read-back; ``trips`` (on request) is
+the trips each row ran.
 
 ``lower`` and ``oracle`` call ``scripts/ptx_rows.pl`` under ``swipl``.
 ``RowPredicate.run_cpu`` needs no GPU framework; ``RowPredicateOp`` is
@@ -70,6 +78,8 @@ from .ptx_codegen import (
     ROW_INCOMPLETE,
     ROW_OK,
     emit_row_ptx,
+    latch_resumable,
+    loop_program,
     lower_circuit,
     simulate_row,
 )
@@ -174,7 +184,9 @@ class RowPredicate:
     """A predicate's row kernel and its prior launches, from an export."""
 
     def __init__(self, export: Mapping[str, Any], *, target: str = DEFAULT_TARGET,
-                 ptx_version: str = DEFAULT_PTX_VERSION) -> None:
+                 ptx_version: str = DEFAULT_PTX_VERSION, paranoid: bool = False) -> None:
+        """``paranoid``: keep every check (``lower_circuit``), and with the
+        in-kernel loop, check every carried value on the back edge."""
         self.export = export
         self.case = export["case"]
         self.inputs = list(export["inputs"])
@@ -190,10 +202,27 @@ class RowPredicate:
         self.budget = export.get("budget")
         self.state_in = list(export.get("state_inputs", []))
         self.state_out = list(export.get("state_outputs", []))
-        self.kernel_inputs = self.inputs + self.state_in
-        self.kernel_outputs = self.outputs + self.state_out + (["resumable"] if self.loop else [])
+        # The in-kernel loop (note §11): {max_trips, trips} or None.
+        self.in_kernel = (self.loop or {}).get("in_kernel")
+        self.trips = bool(self.in_kernel and self.in_kernel.get("trips"))
+        if self.in_kernel:
+            self.kernel_inputs = self.inputs + ["go"]
+            # No resumable output: the loop returns no state and has no
+            # resume call, so even a row capped at max_trips is terminal
+            # ([dot], note §11.2).
+            self.kernel_outputs = self.outputs + (["trips"] if self.trips else [])
+        else:
+            self.kernel_inputs = self.inputs + self.state_in
+            self.kernel_outputs = (self.outputs + self.state_out
+                                   + (["resumable"] if self.loop else []))
         # Table values lie in their declared grids by construction.
-        self.prog = lower_circuit(self.case, assume_grids=True)
+        self.prog = lower_circuit(self.case, assume_grids=True, paranoid=paranoid)
+        if self.loop:
+            self.prog = latch_resumable(self.prog)
+        if self.in_kernel:
+            self.prog = loop_program(self.prog, list(zip(self.state_in, self.state_out)),
+                                     max_trips=self.in_kernel["max_trips"],
+                                     trips="trips" if self.trips else None)
         self.init = dict(self.case["state0"]["wires"])
         self.ptx = emit_row_ptx(self.prog, inputs=self.kernel_inputs, outputs=self.kernel_outputs,
                                 init=self.init, target=target, ptx_version=ptx_version,
@@ -209,8 +238,9 @@ class RowPredicate:
 
     @property
     def passes(self) -> int:
-        """The default number of passes (1 without looped passes)."""
-        if not self.loop:
+        """The default number of passes (1 without looped passes, and with
+        the in-kernel loop: one launch)."""
+        if not self.loop or self.in_kernel:
             return 1
         return int(self.loop.get("passes") or 2)
 
@@ -231,6 +261,13 @@ class RowPredicate:
         a resumable ``incomplete``; a row still resumable after ``passes``
         is ``ROW_INCOMPLETE`` with resumable True."""
         n_main = len(self.outputs)
+        if self.in_kernel:
+            go = 1.0 if inputs.get("prior_ok", 1.0) == 1.0 else 0.0
+            vals, st, _vi, _bd = simulate_row(self.prog, inputs={**inputs, "go": go},
+                                              outputs=self.kernel_outputs, init=self.init,
+                                              tables=self.host_tables)
+            used = int(vals[n_main]) if self.trips else None
+            return vals[:n_main], st, False, used
         state = {w: 0.0 for w in self.state_in}
         for p in range(1, max(1, passes) + 1):
             vals, st, _vi, _bd = simulate_row(self.prog, inputs={**inputs, **state},
@@ -423,6 +460,13 @@ class RowPredicateOp:
         n_main = len(rp.outputs)
         if not rp.loop:
             out, status = self._launch(kin_base)
+            no = torch.zeros_like(status, dtype=torch.bool)
+            return out[:, :n_main], status, no, None
+        if rp.in_kernel:
+            # Note §11: one launch, the loop inside it; no read-back.
+            go = eligible.to(torch.float32).unsqueeze(1)
+            out, status = self._launch(torch.cat([kin_base, go], dim=1))
+            self.last_trips = out[:, n_main].to(torch.int32) if rp.trips else None
             no = torch.zeros_like(status, dtype=torch.bool)
             return out[:, :n_main], status, no, None
         ns = len(rp.state_out)

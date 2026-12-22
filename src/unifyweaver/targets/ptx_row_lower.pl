@@ -118,6 +118,9 @@ fp32_exact_max(16777216).
 %  fewest passes whose kernel fits, the single pass when it does (note
 %  §9). plan_work(W) caps the planner's emission work per candidate
 %  (§9.2).
+%  loop(in_kernel): run the pass kernel in a loop inside one row-kernel
+%  launch (note §11), its body chosen by the options above (default
+%  loop(passes(2))); loop(trips) adds the trips each row ran as an output.
 %
 %  ID inputs are declared: `:- ptx_id_inputs(near/4, [1, 2]).` names the
 %  head inputs that are IDs. Only those may reach a table key or a named
@@ -139,16 +142,18 @@ ptx_row_lower(PI, Program, Facts, Options, Export) :-
     sort(Checked0, Checked),
     ptx_row_id_domain(Program, Loaded0.tables, Options, N),
     id_inputs(PI, Report.mode, Program, N, IdPos),
-    budget_option(Options, Budget),
+    in_kernel_option(Options, InKernel, Options1),
+    budget_option(Options1, Budget),
     Ctx0 = ctx{program:Program, tables:Loaded0.tables, n:N,
-               named:Named, options:Options, id_inputs:IdPos, loop:none},
+               named:Named, options:Options1, id_inputs:IdPos, loop:none},
     findall(P, member((:- ptx_named(P)), Program), Named),
     (   Budget == none
-    ->  loop_option(Options, Loop),
+    ->  loop_option(Options1, Loop),
         Ctx = Ctx0.put(loop, Loop),
-        once(compile_top(PI, Report.mode, Ctx, Export0))
-    ;   budget_compile(PI, Report.mode, Ctx0, Budget, Export0)
+        once(compile_top(PI, Report.mode, Ctx, Export00))
+    ;   budget_compile(PI, Report.mode, Ctx0, Budget, Export00)
     ),
+    in_kernel_export(InKernel, Export00, Export0),
     maplist(term_text, Checked, CheckedText),
     ( N == none -> NJ = null ; NJ = N ),
     Export = Export0.put(_{checked:CheckedText, ids:NJ, id_inputs:IdPos}).
@@ -801,6 +806,34 @@ loop_option(Options, Loop) :-
         ;   domain_error(loop_option, L0)
         )
     ;   Loop = none
+    ).
+
+% in_kernel_option(+Options, -InKernel, -Options1) (note §11.4):
+% InKernel is none or in_kernel(Trips), Trips true with loop(trips).
+% Options1 drops both, and adds loop(passes(2)) when in_kernel has no
+% other loop option to choose its body. loop(trips) needs in_kernel.
+in_kernel_option(Options, InKernel, Options1) :-
+    exclude([O]>>( O == loop(in_kernel) ; O == loop(trips) ), Options, Rest),
+    (   memberchk(loop(in_kernel), Options)
+    ->  ( memberchk(loop(trips), Options) -> T = true ; T = false ),
+        InKernel = in_kernel(T),
+        (   memberchk(loop(_), Rest) -> Options1 = Rest
+        ;   append(Rest, [loop(passes(2))], Options1)
+        )
+    ;   memberchk(loop(trips), Options)
+    ->  domain_error(loop_trips_without_in_kernel, loop(trips))
+    ;   InKernel = none, Options1 = Rest
+    ).
+
+% in_kernel_export(+InKernel, +E0, -E): with in_kernel and a pass kernel,
+% loop.in_kernel = {max_trips: T, trips: B}, T the export's
+% max_passes_needed (§9.3). A single pass (a limit it fits) stays as it is.
+in_kernel_export(none, E, E).
+in_kernel_export(in_kernel(Trips), E0, E) :-
+    (   get_dict(loop, E0, Loop)
+    ->  max_passes_needed(E0, T),
+        E = E0.put(loop, Loop.put(in_kernel, _{max_trips:T, trips:Trips}))
+    ;   E = E0
     ).
 
 levels_per_pass(passes(P), K, L) :- L is (K + P) // P.     % ceil((K + 1) / P)

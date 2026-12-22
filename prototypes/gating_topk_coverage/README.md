@@ -180,3 +180,108 @@ Each query's URL was left out of its cloud comparison, but there was no
 temporal or independent test set: all other filings in the snapshot were
 available. These are retrospective numbers, not prospective filing accuracy.
 
+
+## Held-out calibration of the gate (`calibrate_heldout.py`)
+
+The verdict table above reads its decile edges, clouds and verdicts off the
+same placements it scores. `calibrate_heldout.py` fits them on one side of a
+split and checks the claim "the recorded folder is likely in the top k" on the
+other.
+
+- **Split:** by bookmark. Placements are grouped by normalised URL, so every
+  copy of a link lands on the same side; a placement without a URL is its own
+  group. A group is held out when `sha256(seed:key)` falls below
+  `--test-frac` (default 0.2). The export has no filing dates, so the split is
+  random, not temporal. Default seeds 0 to 4.
+- **Fit side:** folder clouds from training placements only. A mixing weight
+  `w` on a grid of 0, 0.1, ..., 1 is picked to maximise training top-k hits
+  (`--tune-k`, default 50), each training query ranked with every placement of
+  its URL left out of every cloud. The folder score is
+  `(1 - w) * cos(title) + w * cos(cloud)`, and the title cosine alone where the
+  folder has no cloud, so `w = 0` is the title ranker and `w = 1` is the cloud
+  with a title fallback (not the "rank last" rule of `--folder-reps`). Band
+  edges are quantiles of the training top-1 score (`--bins`, default 10), and
+  each band gets the training soft verdict for "in the top k" (Beta(1,1),
+  likely when more than 95% of the mass is above 75%).
+- **Held-out side:** each held-out placement is ranked with the training
+  clouds as they are (no held-out bookmark is in any cloud), binned with the
+  training edges, and counted. For every band the training side calls likely,
+  `claim_holds_on_heldout` says whether the held-out rate is at least 75%
+  (null when the band has no held-out rows: not evaluated, not a miss), next
+  to the band's held-out hits and total. This is a descriptive check: the 95%
+  is the training posterior cutoff, not a target for how many bands pass.
+
+Reps reported per split: `title` (w = 0), `cloud` (w = 1) and `tuned`, for
+k = 10 and k = 50. Counts only, as above. With nothing held out, `w = 0` and
+`w = 0.5` reproduce the `title` and `title_plus_cloud_mask_url` ranks of
+`--folder-reps` exactly (tested).
+
+```bash
+HF_HUB_OFFLINE=1 python3 calibrate_heldout.py /path/to/export.rdf \
+    --model intfloat/e5-small-v2 --model intfloat/e5-base-v2 \
+    --revision ffb93f3bd4047442299a41ebb6fa998a38507c52 \
+    --revision f52bf8ec8c7124536f0efb74aca902b2995e5bcd \
+    --out results_export_heldout.json
+python3 -I calibrate_heldout.py results_export_heldout.json --summarize  # pooled bands
+python3 -m pytest -q test_calibrate_heldout.py
+```
+
+### Results: held-out check on John's 2026-12-19 export
+
+`results_export_heldout.json`, run at c39859d on John's PC (CPU), same encoders
+and Hub revisions as above, seeds 0 to 4, 20% of URL groups held out (about
+4,060 of the 20,317 placements per seed). The pooled claim counts below come
+from `--summarize` on that file; they are computed from its per-band counts,
+so they need no rerun. For about 200 held-out placements per seed (4.4% to
+5.3%), the folder holds no training placement, so it has no training cloud and
+is scored by its title.
+
+Held-out coverage, mean over the 5 seeds (exact folder id):
+
+| Recorded folder within | e5-small title | e5-small cloud | e5-small tuned (w = 0.8) | e5-base title | e5-base cloud | e5-base tuned (w = 0.7 to 0.8) |
+|---|---|---|---|---|---|---|
+| top 10 | 38.0% | 57.0% | 58.7% | 42.6% | 63.7% | 64.9% |
+| top 50 | 56.1% | 77.3% | 78.8% | 62.7% | 82.8% | 84.3% |
+
+The tuned weight came out at 0.8 for every e5-small seed and at 0.7 or 0.8 for
+e5-base (0.7 and 0.8 tie on two seeds, and the smaller weight is taken). The
+held-out numbers sit within 1.5 points of the no-split numbers in the previous
+section (the cloud columns here fall back to the title instead of ranking a
+cloudless folder last), so the cloud gain holds on bookmarks the clouds never
+saw.
+
+**The gate on held-out bookmarks.** With e5-base and the tuned ranker, the
+training side calls "likely in the top 50" (Beta(1,1), more than 95% of the
+mass above 75%) for bands holding 78% of held-out placements on average, and
+87.9% of those placements (13,947 of 15,871 over the 5 seeds) have the
+recorded folder in the top 50. Per seed, that rate is 87.5% to 88.8%. 38 of
+the 39 likely bands reach 75% on the held-out side; the other is at 73.4%
+(303 of 413), against 78.6% on training.
+
+Per rep, pooled over the 5 seeds (held-out hits among placements in likely
+bands, and how many of those bands reach 75%; no likely band was empty, so
+every band was evaluated):
+
+| Claim | Rep | e5-small: called likely, hit rate, bands ≥ 75% | e5-base: called likely, hit rate, bands ≥ 75% |
+|---|---|---|---|
+| in top 50 | title | 19%, 83.4%, 10 of 10 | 29%, 84.7%, 15 of 15 |
+| in top 50 | cloud | 59%, 86.8%, 30 of 30 | 70%, 88.1%, 35 of 35 |
+| in top 50 | tuned | 59%, 88.8%, 30 of 30 | 78%, 87.9%, 38 of 39 |
+| in top 10 | title | none | 2%, 74.3%, 0 of 1 |
+| in top 10 | cloud | 10%, 79.0%, 5 of 5 | 20%, 82.0%, 10 of 10 |
+| in top 10 | tuned | 14%, 77.3%, 6 of 7 | 34%, 79.9%, 14 of 17 |
+
+- The band counts are descriptive. The seeds share most of their data, and
+  the bands, reps and models overlap, so the checks are not independent trials
+  and their tally is not a calibration test, even for one seed. For
+  uncertainty around a rate, resample whole URL groups within one evaluation
+  split.
+- For top 10, 4 of the tuned mix's 24 likely bands fall short, each by one or
+  two points (73.2% to 74.4% held-out, against 77.3% to 79.0% on training).
+  The weight was tuned for top 50, so this run does not show that reusing the
+  training side for the weight and the bands caused those misses.
+- This is an exploratory, retrospective check. For a gate to rely on: fix the
+  ranker first, fit the bands on separate URL groups, and keep a new test set
+  untouched. Until there is a later export, it measures the recorded folder
+  in the same snapshot, not prospective filing accuracy. The split is by URL
+  and random; the export has no filing dates.

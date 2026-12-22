@@ -360,6 +360,20 @@ test(budget_option_default_work) :-
     ptx_row_lower:budget_option([loop(max_ops(10))], budget(10, 200)),
     ptx_row_lower:budget_option([], none).
 
+% Note §11.4: in_kernel picks its body like host passes (default
+% passes(2)), and with trips it adds the trips output; trips alone is an
+% error; both leave the options budget_option/2 sees.
+test(in_kernel_option) :-
+    ptx_row_lower:in_kernel_option([loop(in_kernel)], in_kernel(false), [loop(passes(2))]),
+    ptx_row_lower:in_kernel_option([loop(in_kernel), loop(trips), loop(max_ops(9))],
+                                   in_kernel(true), [loop(max_ops(9))]),
+    ptx_row_lower:in_kernel_option([loop(levels_per_pass(3)), loop(in_kernel)],
+                                   in_kernel(false), [loop(levels_per_pass(3))]),
+    ptx_row_lower:in_kernel_option([ids(4)], none, [ids(4)]).
+
+test(in_kernel_trips_alone, [error(domain_error(loop_trips_without_in_kernel, loop(trips)), _)]) :-
+    ptx_row_lower:in_kernel_option([loop(trips)], _, _).
+
 :- end_tests(ptx_row_lower).
 
 % The tree check of `:- ptx_tree(root/1, parent/2)` (slice 3): the

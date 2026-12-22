@@ -17,7 +17,8 @@
 %    "predicate": "near/4",
 %    "options": {"ids": 7, "max_depth": 64, "passes": 2},   optional
 %                                       (passes / levels_per_pass: note §8;
-%                                        max_ops / plan_work: note §9)
+%                                        max_ops / plan_work: note §9;
+%                                        in_kernel / trips: note §11)
 %    "rows": [[4, 5, 2], ...]}          oracle only
 %
 % oracle also takes "bounds": "off" (lift ptx_bound/2, the host tier of
@@ -116,9 +117,11 @@ options(In, Options) :-
     findall(loop(levels_per_pass(L)), get_dict(levels_per_pass, O, L), O4),
     findall(loop(max_ops(N)), get_dict(max_ops, O, N), O5),
     findall(plan_work(W), get_dict(plan_work, O, W), O6),
-    findall(bounds(off), get_dict(bounds, O, "off"), O7),
-    findall(inference_limit(L), get_dict(inference_limit, O, L), O8),
-    append([O1, O2, O3, O4, O5, O6, O7, O8], Options).
+    findall(loop(in_kernel), get_dict(in_kernel, O, true), O7),
+    findall(loop(trips), get_dict(trips, O, true), O8),
+    findall(bounds(off), get_dict(bounds, O, "off"), O9),
+    findall(inference_limit(L), get_dict(inference_limit, O, L), O10),
+    append([O1, O2, O3, O4, O5, O6, O7, O8, O9, O10], Options).
 
 oracle_only_option(bounds(_)).
 oracle_only_option(inference_limit(_)).
