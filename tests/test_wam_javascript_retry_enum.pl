@@ -11,6 +11,12 @@
 % value stays live across a lowered helper and a retry, and the
 % generated program must contain the helper's lowered function.
 %
+% Direct choice-point coverage saves a Y slot, a failing helper
+% overwrites that slot, then backtracking restores Y. The helper fails
+% before proceed, so Call y_save is not popped. The mixed-dispatch case
+% can hide a missing choice-point Y restore because Call y_save still
+% restores the caller Y after a successful helper return.
+%
 %   swipl -q -g run_tests -t halt tests/test_wam_javascript_retry_enum.pl
 
 :- module(test_wam_javascript_retry_enum, [test_wam_javascript_retry_enum/0]).
@@ -233,6 +239,75 @@ test(mixed_dispatch_live_y_across_lowered_helper_and_retry,
     assertion(sub_string(Code, _, _, _,
         "return lowered_js_mix_helper_1(shared_program, state) === true")),
     run_node(Dir, 'js_mix_print/0', Exit, JsOut),
+    answer_lines(JsOut, JsLines),
+    assertion(JsLines == SwiLines),
+    assertion(JsLines == ["a-kept", "b-kept", "a-kept"]),
+    assertion(Exit =:= 0),
+    assertion(sub_string(JsOut, _, _, _, "true")).
+
+% Direct choice point: save Marker in Y, call a helper that overwrites
+% Y and fails, then backtrack and read Marker. The helper does not
+% proceed, so Call y_save is not popped. Ordered answers include a
+% duplicate. Mixed dispatch can hide a missing choice-point Y restore
+% because Call y_save restores the caller Y after the helper returns.
+:- dynamic user:js_cp_y_clobber/0.
+:- dynamic user:js_cp_y_print/0.
+
+cp_y_preds([
+    user:js_cp_y_clobber/0,
+    user:js_cp_y_print/0
+]).
+
+install_cp_y_program :-
+    retractall(user:js_cp_y_clobber),
+    retractall(user:js_cp_y_print),
+    assertz((user:js_cp_y_clobber :-
+        Scratch = overwritten,
+        Scratch == overwritten,
+        fail)),
+    assertz((user:js_cp_y_print :-
+        Marker = kept,
+        (   user:js_cp_y_clobber
+        ;   write('a-'), write(Marker), nl, fail
+        ;   write('b-'), write(Marker), nl, fail
+        ;   write('a-'), write(Marker), nl, fail
+        ;   true
+        ))),
+    assertz(user:js_cp_y_print).
+
+swi_cp_y_stdout(Stdout) :-
+    with_output_to(string(Stdout),
+        (   Marker = kept,
+            (   user:js_cp_y_clobber
+            ;   write('a-'), write(Marker), nl, fail
+            ;   write('b-'), write(Marker), nl, fail
+            ;   write('a-'), write(Marker), nl, fail
+            ;   true
+            )
+        )).
+
+test(choice_point_y_save_overwrite_then_backtrack,
+     [setup(install_cp_y_program)]) :-
+    swi_cp_y_stdout(SwiOut),
+    answer_lines(SwiOut, SwiLines),
+    assertion(SwiLines == ["a-kept", "b-kept", "a-kept"]),
+    compile_predicate_to_wam_text(js_cp_y_print/0,
+        [ite_use_y_level(true), inline_bagof_setof(true)], PrintWam),
+    assertion(sub_string(PrintWam, _, _, _, "allocate")),
+    assertion(sub_string(PrintWam, _, _, _, "put_variable Y")),
+    assertion(sub_string(PrintWam, _, _, _, "try_me_else")),
+    assertion(sub_string(PrintWam, _, _, _, "call js_cp_y_clobber/0")),
+    assertion(sub_string(PrintWam, _, _, _, "put_value Y")),
+    compile_predicate_to_wam_text(js_cp_y_clobber/0,
+        [ite_use_y_level(true), inline_bagof_setof(true)], ClobberWam),
+    assertion(sub_string(ClobberWam, _, _, _, "allocate")),
+    assertion(sub_string(ClobberWam, _, _, _, "put_variable Y")),
+    assertion(sub_string(ClobberWam, _, _, _, "fail")),
+    Dir = 'output/js_wam_retry_cp_y',
+    make_directory_path(Dir),
+    cp_y_preds(Preds),
+    write_wam_javascript_project(Preds, [emit_mode(interpreter)], Dir),
+    run_node(Dir, 'js_cp_y_print/0', Exit, JsOut),
     answer_lines(JsOut, JsLines),
     assertion(JsLines == SwiLines),
     assertion(JsLines == ["a-kept", "b-kept", "a-kept"]),
