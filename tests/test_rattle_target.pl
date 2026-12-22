@@ -3,8 +3,6 @@
 :- use_module('../src/unifyweaver/targets/rattle_target').
 :- use_module('../src/unifyweaver/core/target_registry').
 :- use_module(rattle_check/lint).
-:- use_module(rattle_check/contract_search).
-:- use_module(rattle_check/rewrite_check).
 :- use_module(library(readutil)).
 :- use_module(library(process)).
 :- use_module('../src/unifyweaver/core/binding_registry').
@@ -13,10 +11,17 @@
 % maraca-pl (submodule at tests/rattle_check/maraca-pl) checks the syntax of
 % plain Rattle as Rattle's parser reads it, without a Rattle build. Fetch it
 % with: git submodule update --init tests/rattle_check/maraca-pl
+% The counter-example search (contract_search.pl) and the rewrite check
+% (rewrite_check.pl) live in maraca-pl too, at prolog/; they are loaded from
+% the submodule with it. Every check that uses them is gated with the
+% maraca-pl checks: skipped when the submodule is missing or older than these
+% modules, and failing in CI.
 :- prolog_load_context(directory, Dir),
-   atom_concat(Dir, '/rattle_check/maraca-pl/prolog/maraca_syntax.pl', F),
-   (   exists_file(F)
-   ->  use_module(F), nb_setval(rattle_maraca, true)
+   atom_concat(Dir, '/rattle_check/maraca-pl/prolog/', P),
+   findall(F, ( member(M, [maraca_syntax, contract_search, rewrite_check]),
+                atomic_list_concat([P, M, '.pl'], F) ), Fs),
+   (   maplist(exists_file, Fs)
+   ->  maplist(use_module, Fs), nb_setval(rattle_maraca, true)
    ;   nb_setval(rattle_maraca, false)
    ).
 
@@ -346,8 +351,8 @@ maraca_check(T, Goal) :-
     (   nb_getval(rattle_maraca, true)
     ->  ( call(Goal) -> pass(T) ; fail_test(T, 'refused by maraca-pl') )
     ;   getenv('CI', _)
-    ->  fail_test(T, 'maraca-pl submodule missing')
-    ;   format('[SKIP] ~w: maraca-pl submodule not checked out~n', [T])
+    ->  fail_test(T, 'maraca-pl submodule missing or out of date')
+    ;   format('[SKIP] ~w: maraca-pl submodule not checked out or out of date~n', [T])
     ).
 
 parses(Code) :-
@@ -403,7 +408,7 @@ test_maraca_refuses_broken :-
           maraca_syntax:rt_check_text(Head, R), R \== ok )).
 
 % Check 8: counter-example search on the generated contracts
-% (tests/rattle_check/contract_search.pl). It runs the generated .rt function
+% (maraca-pl's prolog/contract_search.pl). It runs the generated .rt function
 % on boundary and random inputs, evaluates its requires and ensures in SWI,
 % and compares the result with test_sum/3 above. It uses maraca-pl's AnTT
 % lexer, so it is gated like the maraca-pl checks. A search can show that a
@@ -2572,7 +2577,7 @@ test_fib_fixed_swi :-
     ).
 
 % Check 9: rewrite check, slice R1 of docs/proposals/RATTLE_REWRITE_PROOFS.md
-% (tests/rattle_check/rewrite_check.pl). T1 turns the loop into a checked
+% (maraca-pl's prolog/rewrite_check.pl). T1 turns the loop into a checked
 % left fold in Either Panic; T3, under a requires that is the resolved
 % prefix-fits definition, turns it into a fold over ℤ; the result must equal
 % the ensures. A match is "rewrite matched under checker rules; not
