@@ -286,50 +286,83 @@ every band was evaluated):
   in the same snapshot, not prospective filing accuracy. The split is by URL
   and random; the export has no filing dates.
 
-## Plan: e5's top block and the filing softmax trained together (`joint_softmax.py`)
+## Joint training: e5's top query block and a filing softmax (`joint_softmax.py`)
 
-Status: plan, not run. #4560 used frozen e5 and tuned one number, the
-title/cloud weight. This run asks how much a learned scorer adds, and how
-much more a trained top e5 block adds on top of it, on the same held-out
-bookmarks.
+Status: written, not run on real data yet. #4560 kept e5 frozen and tuned
+one number, the title/cloud weight. This run asks how much a learned scorer
+adds (A1), and how much more one trained top block of e5's query tower adds
+on top of it (A2), on the same held-out bookmarks. The plan was reviewed by
+dot before the code; the points below include that review.
 
-- **Split:** exactly #4560's: URL groups, `sha256(seed:key) < 0.2` held
-  out, seeds 0 to 4. Inside the training side, 10% of URL groups (hash with
-  a separate salt) form a validation set for epoch selection. Held-out rows
-  are scored once, after selection.
-- **Towers:** e5-base-v2 at the pinned revision. Only the *query* tower's
-  top block (layer 12 of 12) trains; the `passage:` side (folder titles and
-  the bookmark titles that make the clouds) is a frozen copy of the same
-  snapshot, as in the student-model runs. So folder title vectors and
-  clouds are computed once per split from training placements, and nothing
-  trained can move them. (If the block were shared, the clouds would have to
-  be rebuilt from training placements every epoch; that is an optional arm,
-  below.)
-- **Scorer:** a softmax over all 2,288 folders with logit
-  `b_t*t + b_c*c + b_h*h + b_nc*nb_c + b_nt*nb_t + b_n*log(1+n)`, where
-  `t` = cos(query, folder title), `c` = cos(query, folder cloud) (0 when the
-  folder has no training cloud), `h` = has-a-cloud indicator, `nb_c` and
-  `nb_t` = the largest `c` and `t` among the folder's 1-hop neighbours on
-  the RefPearl hierarchy (parent and children), `n` = training placements in
-  the folder. Initialised at the tuned #4560 mix (`b_t = (1-w)/T`,
-  `b_c = w/T`, others 0). Loss: cross-entropy on the recorded folder. For a
-  training query, every placement of its own URL is taken out of every
-  cloud (and so out of `nb_c` and `n`), as in `calibrate_heldout.py`.
-- **Arms, per split seed:** A0 frozen e5 + tuned mix (must reproduce
-  #4560's held-out counts exactly; a parity check), A1 frozen e5 + learned
-  softmax, A2 trained query block + learned softmax, fitted jointly.
-  Optional A3: shared block (both towers), clouds rebuilt each epoch.
-- **Memory:** hidden states entering layer 12 cached once per query in host
-  RAM (fp16), so each step runs one block; `torch.cuda.empty_cache()` after
-  each encoder pass and optimizer step, built into the script. A smoke run
-  reports peak allocated memory before the real run.
-- **Training:** AdamW lr 1e-5 (block), Adam 0.05 (softmax weights), batch
-  256, up to 30 epochs, select by validation hit@10. Seeds 0 to 4.
+- **Split:** #4560's outer split exactly (URL groups, `sha256(seed:key)`
+  below `--test-frac` 0.2 held out). Inside the training side, URL groups with
+  `sha256(val:seed:key)` below `--val-frac` 0.1 are the validation set; the
+  rest is the *fit* side. Folder clouds, placement counts, neighbour features
+  and tuned weights come from fit groups only. Validation picks the epoch, and
+  held-out rows are scored once, after the best validation state is restored.
+- **Towers:** folder titles and the bookmark titles that make the clouds are
+  frozen `passage:` vectors from the pinned snapshot (sentence-transformers,
+  as in #4560). Only the query tower's top block (layer 12 of 12) trains; the
+  hidden states entering it are cached once per query in host RAM. Nothing
+  trained moves a folder vector or a cloud. A shared block with clouds
+  rebuilt each epoch is deferred until the query-only result is in.
+- **Scorer:** a softmax over every folder, logit
+  `b_t*t + b_c*c + b_h*h + b_nc*nb_c + b_nt*nb_t + b_n*log(1 + n)`.
+  `t` is cos(query, folder title); `c` is cos(query, folder cloud) where the
+  folder has a cloud, else `t` (#4560's fallback, so the initial score is
+  exactly its mix divided by T); `h` is 1 where the folder has a cloud;
+  `nb_c` is the largest `c` among 1-hop neighbours (RefPearl parent and
+  children) that have a cloud, the folder's own `c` when none does; `nb_t`
+  is the largest neighbour `t`, the folder's own `t` when it has no
+  neighbour; `n` is the folder's fit placements. For a fit query, its whole
+  URL group is taken out of every cloud, count and neighbour feature first;
+  a cloud emptied that way counts as missing. Initialised at
+  `b_t = (1 - w)/T`, `b_c = w/T`, the rest 0, with `w` tuned on fit groups
+  and `1/T = 50`. Loss: cross-entropy on the recorded folder (exact
+  placement). A1 − A0m measures the whole learned scorer, not the softmax on
+  its own.
+- **Arms per split seed:** `A0_historical` is #4560's tuned mix with all
+  outer-training groups (it must reproduce `results_export_heldout.json`;
+  `--parity-json` checks it). `A0m_tuned_hit50` and `A0m_tuned_hit10` are
+  the same mix on fit-only clouds with `w` tuned on fit hit@50 or hit@10:
+  the matched baselines. `A1` is the learned scorer on frozen e5 (the cached
+  path, no training). `A2` is the learned scorer and the top query block,
+  trained jointly.
+- **Ranks and metrics:** #4560's rank rule (ties go to the lower folder
+  index). Held-out hit@1/5/10/20/50/100, median rank, URL-macro hit@10, and
+  any-home hits (best rank over every recorded folder of the held-out URL) as
+  a secondary metric; training never uses any-home labels. Paired
+  differences resample whole URL groups (2,000 draws).
 - **Decision rule (pre-declared):** on split seed 0, A2 − A1 held-out
-  hit@10, paired per placement, 95% bootstrap over URL groups; the block
-  helps if the interval is above 0. A1 − A0 is reported the same way. Seeds
-  1 to 4 are descriptive (they share most of their data).
-- **Output:** counts only (hits at each k, medians, paired differences with
-  intervals, learned weights, epochs chosen, peak memory). No titles, URLs,
-  ids or per-bookmark rows, and no trained weights are saved. The export
-  stays on the PC.
+  hit@10 with its 95% interval; above 0 means the trained block helps.
+  A1 − A0m is reported the same way. Seeds 1 to 4 are descriptive: they
+  share most of their data, so this is a paired retrospective experiment,
+  not a new confirmation.
+- **Not in this run:** gate calibration bands. The learned logits are not
+  the old cosine mix, so #4560's band edges do not carry over, and new bands
+  need their own group split after the ranker and epoch are fixed.
+- **Memory:** `--batch` 256 is the effective batch, made of
+  `--micro-batch` pieces (default 64) with gradient accumulation. The cache
+  holds actual token spans only (fp32 by default, `--cache-dtype fp16` to
+  halve it). `--empty-cache` calls `torch.cuda.empty_cache()` after each
+  encoder pass and step; a `--smoke` run with and without it reports peak GPU
+  memory, host RSS and wall time. `--check-only` builds the cache and checks
+  the cached path against the full forward pass and against the
+  sentence-transformers vectors, then stops. A1 and A2 also report how many
+  validation ranks differ from A0m at initialisation.
+- **Output:** counts only (hits, medians, paired differences with
+  intervals, learned weights, epochs, memory). No titles, URLs, ids or
+  per-bookmark rows, and no trained weights are written; the best state is
+  kept in memory. The export stays on the PC.
+
+```bash
+REV=f52bf8ec8c7124536f0efb74aca902b2995e5bcd
+HF_HUB_OFFLINE=1 python3 joint_softmax.py /path/to/export.rdf --device cuda \
+    --revision $REV --check-only --out /tmp/joint_check.json
+HF_HUB_OFFLINE=1 python3 joint_softmax.py /path/to/export.rdf --device cuda \
+    --revision $REV --smoke 20 [--empty-cache] --out /tmp/joint_smoke.json
+HF_HUB_OFFLINE=1 python3 joint_softmax.py /path/to/export.rdf --device cuda \
+    --revision $REV --seed 0 --parity-json results_export_heldout.json \
+    --out results_export_joint.json
+python3 -m pytest -q test_joint_softmax.py    # CPU, made-up export, no weights
+```
