@@ -85,6 +85,14 @@ Checks, each printed as PASS / FAIL:
     for row; cold and warmed times are printed;
 19. no host synchronisation inside a warmed aggregate call and a warmed
     generic tree_distance/3 call, on a non-default stream.
+20. slice 4 follow-up (note §10.4): every findall/3 list of
+    tests/test_ptx_rows.py (``FINDALL_CASES``) matches SWI and the
+    simulator, read back with ``RowPredicate.head_values``, with ok, bad,
+    incomplete (more answers than the declared maximum) and check_failed
+    rows;
+21. note §10.5: liked_walk/2, a count guard inside a looped site, through
+    the checked wrapper at one level per pass and at 2 passes, matches SWI
+    and the simulator.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -722,6 +730,42 @@ def main() -> int:
                    for o, b, st in zip(outs[:100].cpu().tolist(), bad[:100].cpu().tolist(),
                                        status[:100].cpu().tolist())]
             compare(f"{key} non-default stream", got, want)
+
+    # ---------------------------------------------------------------
+    # Slice 4 follow-up: findall/3 lists (note §10.4), aggregates inside a
+    # looped site (note §10.5)
+    @check("slice 4 follow-up: findall/3 lists match SWI and the simulator")
+    def _20():
+        kinds = set()
+        for pred, rows in T.FINDALL_CASES.items():
+            export = R.lower([], pred, T.AGG_FACTS, program_text=T.FINDALL)
+            want = R.oracle([], pred, T.AGG_FACTS, rows, program_text=T.FINDALL)
+            op = R.RowPredicateOp(export)
+            got = gpu_results(op, rows, dev)
+            for g in got:                      # kernel columns -> head values
+                g["outputs"] = op.rp.head_values(g["outputs"])
+            compare(pred, got, want)
+            compare(f"{pred} GPU vs simulator", got, op.rp.run_cpu(rows))
+            kinds |= {(g["status"], g["bad"] > 0) for g in got}
+        assert {("ok", False), ("ok", True), ("incomplete", False),
+                ("check_failed", False)} <= kinds, kinds
+
+    @check("slice 4 follow-up: an aggregate inside a looped site, fixed and checked passes")
+    def _21():
+        rows = T.LoopAggregateTest.ROWS * 20
+        want = R.oracle([], "liked_walk/2", T.LOOP_AGG_FACTS, rows, program_text=T.LOOP_AGG)
+        for opts in ({"levels_per_pass": 1}, {"passes": 2}):
+            export = R.lower([], "liked_walk/2", T.LOOP_AGG_FACTS, program_text=T.LOOP_AGG,
+                             options=opts)
+            assert export["loop"]["sites"][0]["resumed"], opts
+            op = R.RowPredicateOp(export)
+            x = torch.tensor(rows, dtype=torch.int64, device=dev)
+            r = op.checked(x, max_passes=10)
+            got = [{"status": R.STATUS_NAMES[int(st)], "outputs": o, "bad": int(b)}
+                   for o, b, st in zip(r["outputs"].cpu().tolist(), r["bad"].cpu().tolist(),
+                                       r["status"].cpu().tolist())]
+            compare(f"liked_walk/2 {opts}", got, want)
+            compare(f"liked_walk/2 {opts} GPU vs simulator", got, op.rp.run_cpu(rows, passes=10))
 
     passed = 0
     for name, fn in checks:

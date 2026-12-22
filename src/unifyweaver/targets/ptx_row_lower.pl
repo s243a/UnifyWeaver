@@ -61,6 +61,10 @@
 %       over an enumeration bounded per row: G's proofs are unrolled in
 %       SWI's order, one slot per proof, each with its own existence wire
 %       ("Aggregates" below).
+%       findall(T, G, L) into a head output declared with
+%       `:- ptx_list_output(PI, Pos, max_length(M))`: its length and M
+%       padded elements as kernel outputs, more than M answers incomplete
+%       (note §10.4). Aggregates may sit inside a looped site (§10.5).
 %
 % Refused here (later slices): keys that are neither
 % declared ID inputs nor ID columns, keys of more than two arguments,
@@ -238,6 +242,7 @@ term_text(T, S) :- format(string(S), "~q", [T]).
 %   agg     inside an aggregate (S5), agg(Alive, Slots, Errors): the wire
 %           "no error yet in this enumeration", the answers collected so
 %           far and the error pairs so far (both reversed); else none
+%   lists   list outputs of the export (findall/3, note §10.4), reversed
 
 %   cse     assoc Kind-Op -> wire: an op already emitted with the same
 %           inputs is reused (all ops are pure; tables are read-only).
@@ -245,7 +250,7 @@ term_text(T, S) :- format(string(S), "~q", [T]).
 %           checks, so this keeps the kernel smaller (slice 3).
 
 init_state(st{n:0, ops:[], nops:0, wires:[], tables:[], tabkey:[], priors:[], cse:C,
-               susp:[], sites:[], state:[], resum:[], agg:none}) :-
+               susp:[], sites:[], state:[], resum:[], agg:none, lists:[]}) :-
     empty_assoc(C).
 
 fresh(Prefix, Lo, Hi, W, St0, St) :-
@@ -438,7 +443,7 @@ compile_top(PI, ModeHead, Ctx, Export) :-
             findall(W, ( member(P, PInfos), member(W, P.out_wires) ), PW0),
             append(PW0, [prior_ok], PriorWires)
         ),
-        goal(Rest, R0, Ctx, [PI-0], Env1, Env2, Ok, Fs, Bs, St4, St5)
+        goal(Rest, R0, Ctx.put(head, H), [PI-0], Env1, Env2, Ok, Fs, Bs, St4, St5)
     ;   PInfos = [], PriorWires = [],
         call_clauses(Goal, Cls, 1, Ctx, [PI-0], Env0, Env2, Ok, Fs, Bs, St3, St5)
     ),
@@ -458,15 +463,17 @@ compile_top(PI, ModeHead, Ctx, Export) :-
     emit(_{op:affine, out:incomplete, bias:IBias, terms:ITerms}, St7a, St7b),
     loop_outputs(Ctx, St7b, St8, LoopExport),
     foldl(top_output(Args, Env2, Ok), OutPos, []-St8, OutWires0-St9),
-    reverse(OutWires0, OutWires),
+    reverse(OutWires0, OutWires1),
+    append(OutWires1, OutWires),
     append(OutWires, [bad], KOut),
     append(InWires, PriorWires, KIn),
     build_case(PI, St9, Case),
     maplist(mode_text, Mode, ModeText),
     term_text(PI, PIText),
+    reverse(St9.lists, Lists),
     Export0 = _{predicate:PIText, mode:ModeText, inputs:KIn, outputs:KOut,
                head_inputs:InPos, head_outputs:OutPos, priors:PInfos,
-               case:Case},
+               lists:Lists, case:Case},
     (   LoopExport == none -> Export = Export0 ; Export = Export0.put(LoopExport) ).
 
 distinct_vars(As) :-
@@ -484,10 +491,26 @@ top_input(Args, IdPos, I, Env0-Ws-St0, Env-[W|Ws]-St) :-
     (   memberchk(I, IdPos) -> Pos = I ; Pos = none ),
     env_put(Env0, V, W, Pos, Env).
 
-top_output(Args, Env, Ok, I, Ws-St0, [W|Ws]-St) :-
+% A head output is one kernel output wire, or for a list output
+% (findall/3, note §10.4) its length then its padded elements.
+top_output(Args, Env, Ok, I, Ws-St0, [Out|Ws]-St) :-
     nth1(I, Args, V),
     (   env_get(Env, V, X, _) -> true ; refuse(output_not_bound(I)) ),
-    format(atom(W), 'out_~d', [I]),
+    (   X = list(C, Es)
+    ->  format(atom(WL), 'out_~d_len', [I]),
+        length(Es, M),
+        (   M =:= 0 -> Js = [] ; numlist(1, M, Js) ),
+        findall(WE, ( member(J, Js), format(atom(WE), 'out_~d_e~d', [I, J]) ), WEs),
+        out_wire(Ok, WL, C, St0, S1),
+        foldl(out_wire(Ok), WEs, Es, S1, S2),
+        Out = [WL|WEs],
+        St = S2.put(lists, [_{position:I, max_length:M, length:WL, elements:WEs}|S2.lists])
+    ;   format(atom(W), 'out_~d', [I]),
+        out_wire(Ok, W, X, St0, St),
+        Out = [W]
+    ).
+
+out_wire(Ok, W, X, St0, St) :-
     fp32_exact_max(M), Lo is -M,
     declare(W, Lo, M, St0, St1),
     (   Ok == 1, atom(X)
@@ -630,9 +653,32 @@ bind_out_chain(Results, V, Env0-St0, Env-St) :-
     findall(O-W, member(O-W-_, OWPs), OWs),
     findall(P, member(_-_-P, OWPs), Ps),
     (   Ps = [P0|Ps1] -> foldl(pos_merge, Ps1, P0, Pos) ; Pos = none ),
-    foldl(masked_term, OWs, []-St0, Ts-St1),
-    sum(Ts, 0, Out, value, St1, St),
+    merge_answers(OWs, Out, St0, St),
     env_put(Env0, V, Out, Pos, Env).
+
+% merge_answers(+OkWires, -Out): the answer of the clause that succeeded
+% (the Ok wires are exclusive). A list output (§10.4) merges its length
+% and each element the same way.
+merge_answers(OWs, Out, St0, St) :-
+    (   OWs = [_-list(_, Es0)|_]
+    ->  length(Es0, M),
+        (   forall(member(_-W, OWs), ( W = list(_, Es), length(Es, M) ))
+        ->  true ; refuse(list_output_not_a_list_in_every_clause)
+        ),
+        findall(O-C, member(O-list(C, _), OWs), OCs),
+        merge_answers(OCs, C1, St0, S1),
+        (   M =:= 0 -> Js = [] ; numlist(1, M, Js) ),
+        foldl(merge_elem(OWs), Js, Es1, S1, St),
+        Out = list(C1, Es1)
+    ;   member(_-list(_, _), OWs)
+    ->  refuse(list_output_not_a_list_in_every_clause)
+    ;   foldl(masked_term, OWs, []-St0, Ts-S1),
+        sum(Ts, 0, Out, value, S1, St)
+    ).
+
+merge_elem(OWs, J, E, St0, St) :-
+    findall(O-X, ( member(O-list(_, Es), OWs), nth1(J, Es, X) ), OXs),
+    merge_answers(OXs, E, St0, St).
 
 masked_term(O-W, Ts-St0, [M-1|Ts]-St) :- mask(O, W, M, St0, St).
 
@@ -643,7 +689,7 @@ chain([C|Cs], Args, R, Ctx, Stack, Env0, [res(Ok, E1)|Rs], Bs0, Bs, St0, St, Las
     H =.. [_|HArgs],
     head_goals(Args, HArgs, Env0, HGs, PendOut),
     clause_goal(HGs, B, G0),
-    goal(G0, R, Ctx, Stack, Env0, E0, Ok0, F, B1, St0, St1),
+    goal(G0, R, Ctx.put(head, H), Stack, Env0, E0, Ok0, F, B1, St0, St1),
     append(Bs0, B1, Bs2),
     bind_pending(PendOut, E0, E1),
     Ok = Ok0,
@@ -730,6 +776,8 @@ goal(X \= Y, R, _, _, Env, Env, Ok, Fs, [], St0, St) :- !,
     test(neq, WX, WY, R, Ok, Fs, St0, St).
 goal(aggregate_all(Spec, G, Res), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :- !,
     aggregate(Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
+goal(findall(T, G, L), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :- !,
+    findall_list(T, G, L, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
 goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     callable(G),
     functor(G, N, A),
@@ -1427,6 +1475,12 @@ leaves((A ; B), L) :- !, leaves(A, LA), leaves(B, LB), append(LA, LB, L).
 leaves((A -> B), L) :- !, leaves(A, LA), leaves(B, LB), append(LA, LB, L).
 leaves(\+ A, L) :- !, leaves(A, L).
 leaves(once(A), L) :- !, leaves(A, L).
+% An aggregate's or a findall's goal is searched too (§10.5): a bounded
+% recursion there is nested inside the site, and a constant binding
+% there binds only inside the enumeration, so the aggregate is kept as a
+% goal of its own as well (const_var/4 then sees a non-constant use).
+leaves(aggregate_all(S, G, R), [aggregate_all(S, G, R)|L]) :- !, leaves(G, L).
+leaves(findall(T, G, R), [findall(T, G, R)|L]) :- !, leaves(G, L).
 leaves(G, [G]).
 
 % No other bounded recursion among PI's callees, transitively.
@@ -1655,10 +1709,12 @@ aggregate(Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     ->  refuse(aggregate_template_bound(Spec))
     ;   true
     ),
-    (   memberchk('$site'(_, _, _, _), Stack)
-    ->  refuse(aggregate_in_looped_recursion)
-    ;   true
-    ),
+    % Inside a resumed looped site (§8) the aggregate runs at its level like
+    % any other deterministic goal: site_plan/7 has kept the recursion
+    % itself out of every aggregate (recursive_call_under(aggregate_all/3))
+    % and every other bounded recursion out of the site (nested_recursion),
+    % so no suspension or level count happens inside the enumeration
+    % (§10.5).
     Saved = St0.agg,
     S1 = St0.put(agg, agg(R, [], [])),
     enum(G, R, Ctx, ['$agg'|Stack], Env0, k_collect(Op, E), S1, S2),
@@ -1693,6 +1749,66 @@ agg_template(S) :-
     arg(1, S, E),
     (   var(E) -> true ; refuse(aggregate_template_not_a_variable(S)) ).
 agg_spec(S, _, _) :- refuse(no_primitive(aggregate_all(S))).
+
+% findall(T, G, L) with a declared maximum length (note §10.4). G is
+% enumerated as an aggregate's goal is (one slot per proof, in SWI's
+% order, errors ending it); the template is a variable or an integer, as
+% the classifier checked, and is not evaluated. L is the list: its length
+% (the number of proofs) and M padded elements, element j the value of
+% the j-th proof (0 past the length). A slot's position is the number of
+% proofs before it, so element j sums mask(position_i == j - 1, value_i):
+% a slot with no proof has value 0, so only one term is live. More than M
+% proofs, with no error first, make the row incomplete: M is a bound like
+% max_depth, and SWI's longer list is not computed. Only in the clauses
+% of the predicate being lowered, where L is a head output declared with
+% `:- ptx_list_output(PI, Pos, max_length(M))`.
+findall_list(T, G, L, R, Ctx, Stack, Env0, Env, Ok, [], Bs, St0, St) :-
+    (   Stack = [PI-0], get_dict(head, Ctx, H)
+    ->  true ; refuse(findall_not_in_top_clause)
+    ),
+    (   arg(Pos, H, X), X == L,
+        member((:- ptx_list_output(PI, Pos, max_length(M))), Ctx.program)
+    ->  true
+    ;   refuse(variable_length_output(findall/3))
+    ),
+    (   var(L), \+ env_bound(Env0, L) -> true ; refuse(findall_list_not_fresh) ),
+    (   var(T) -> true ; integer(T) -> exact_const(T) ; refuse(findall_template(T)) ),
+    Saved = St0.agg,
+    S1 = St0.put(agg, agg(R, [], [])),
+    enum(G, R, Ctx, ['$agg'|Stack], Env0, k_collect(findall, T), S1, S2),
+    S2.agg = agg(Alive, Slots0, Errs0),
+    reverse(Slots0, Slots),
+    reverse(Errs0, Bs0),
+    S3 = S2.put(agg, Saved),
+    list_slots(Slots, M, Count, Elems, S3, S4),
+    length(Slots, NS),
+    (   NS =< M
+    ->  Over = 0, S5 = S4
+    ;   b_cmp(gt, Count, M, Gt, S4, S4a),
+        b_and(Alive, Gt, Over, S4a, S5)
+    ),
+    b_minus(Alive, Over, Ok, S5, St),
+    (   Over == 0 -> Bs = Bs0 ; append(Bs0, [inc-Over], Bs) ),
+    env_put(Env0, L, list(Count, Elems), none, Env).
+
+list_slots(Slots, M, Count, Elems, St0, St) :-
+    foldl(slot_position, Slots, Ps, 0-St0, Count-S1),
+    (   M =:= 0 -> Js = [] ; numlist(1, M, Js) ),
+    foldl(list_elem(Slots, Ps), Js, Elems, S1, St).
+
+slot_position(s(O, _), P0, P0-St0, P-St) :-
+    sum([P0-1, O-1], 0, P, value, St0, St).
+
+list_elem(Slots, Ps, J, E, St0, St) :-
+    J0 is J - 1,
+    foldl(elem_term(J0), Slots, Ps, []-St0, Ts-S1),
+    sum(Ts, 0, E, value, S1, St).
+
+elem_term(J0, s(_, V), P, Ts0-St0, Ts-St) :-
+    b_cmp(eq, P, J0, At, St0, S1),
+    (   At == 0 -> Ts = Ts0, St = S1
+    ;   mask(At, V, MV, S1, St), Ts = [MV-1|Ts0]
+    ).
 
 % agg_reduce(+Op, +Slots, -Total, -Has): Slots are s(Exists, Value), the
 % value already 0 when the slot does not exist. Has is 1 when some slot
@@ -1839,7 +1955,9 @@ cont(k_collect(Op, E), Ok0, Env, St0, St) :-
     b_and(Ok0, A0, Ok, St0, S00),
     (   Op == count
     ->  V = 1, S1 = S00
-    ;   expr(E, Ok, Env, V0, S00, S0),
+    ;   Op == findall, var(E), \+ env_bound(Env, E)
+    ->  refuse(findall_template_unbound)
+    ;   expr(E, Ok, Env, V0, S00, S0),      % findall: a variable or an integer
         mask(Ok, V0, V, S0, S1)
     ),
     S1.agg = agg(A, Sl, Er),

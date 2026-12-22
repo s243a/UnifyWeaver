@@ -24,6 +24,10 @@ passes that carry state, instead of one pass unrolled to the bound
 `tree_distance/3` lowered from the addendum's clauses as a parity check
 on the named methods (§5), kept out of the production method list.
 
+**Slice 4 follow-up (Dec 21):** `findall/3` into a head output declared
+with a maximum length (§10.4), and aggregates inside a looped recursion
+site (§10.5). **Exists.**
+
 **Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
 of passes, and weighs a loop inside the kernel **[John]**. The limit
 **exists** (§9.6), with dot's review folded in; GPU checks 15 and 16
@@ -261,7 +265,9 @@ shared(A, B, C) :- aggregate_all(count, (anc(A, X), anc(B, X)), C).
   materialize per node (S4, way 3), then look up. **Proposed.**
 - `findall/3`, `bagof/3` with list outputs: only with a declared maximum
   length, as a padded output plus a count column. Otherwise refused (the
-  proposal's §9 lists variable-length outputs as open).
+  proposal's §9 lists variable-length outputs as open). **Exists** for
+  `findall/3` into a head output (§10.4); `bagof/3`, `setof/3` and
+  `aggregate_all(bag | set, ...)` stay refused.
 
 ### S6. Calls to other lowerable predicates
 
@@ -1079,8 +1085,9 @@ where the classifier has bounded `G`'s proofs per row (S5).
   only on the rows that evaluate it. This also fixes slice 2's
   arithmetic, which had the same fold.
 - **Refused:** a named method inside an aggregate (it is a separate
-  launch, S6), an aggregate inside a looped recursion site (§8), `bag` and
-  `set` (variable-length outputs, the classifier).
+  launch, S6), `bag` and `set` (variable-length outputs, the classifier).
+  An aggregate inside a looped recursion site was refused here; §10.5
+  lowers it.
 
 ### 10.2 The generic `tree_distance/3`
 
@@ -1129,6 +1136,85 @@ check stops at bound 16 **[dot]: 16 or 32 is enough**.
   included, which has no simulator).
 
 **Open:** the size of the generic pair comparison (a column compare
-needs the materialized ancestor rows, §5's open question); `findall/3`
-with a declared maximum length (S5's last item); aggregates inside a
-looped site.
+needs the materialized ancestor rows, §5's open question). `findall/3`
+and aggregates inside a looped site: §10.4 and §10.5.
+
+### 10.4 `findall/3` with a declared maximum length
+
+```prolog
+:- mode(liked_list(+, -)).
+:- ptx_list_output(liked_list/2, 2, max_length(3)).
+liked_list(X, L) :- findall(Y, likes(X, Y, _), L).
+```
+
+- **Where.** In a clause of the predicate being lowered, never a
+  callee's, with the list a head output declared by
+  `:- ptx_list_output(PI, Pos, max_length(M))`. The list may occur only
+  in the head and in the `findall/3`: kernel outputs are fixed columns,
+  and nothing in a row can read a list. The template is a variable that
+  the goal or an earlier goal binds, or an integer (compound templates
+  such as `Y-W` are refused). Anything else stays
+  `variable_length_output(findall/3)`, the classifier's refusal.
+- **How it compiles.** The goal is enumerated as an aggregate's is
+  (§10.1): one slot per proof in SWI's order, padding masked on both
+  sides, the first error ending it. Each slot's position is the number of
+  proofs before it (a chain of additions of the existence wires), and
+  element `j` is the sum over slots of `mask(position == j - 1, value)`:
+  a missing slot's value is 0, so one term is live. The length is the
+  last position.
+- **Too many answers.** More than `M` proofs, with no error first, make
+  the row `incomplete`, as a recursion past its bound does: `M` bounds
+  the work, and SWI's longer list is not computed. An error inside the
+  goal wins over the count when it comes first in SWI's order (for
+  `err_or_over/2` in the tests, an element past 2^24 on the second proof
+  is `check_failed` before the count passes 1). With `M = 0` any proof is
+  `incomplete`.
+- **Kernel outputs.** The list is `1 + M` columns, `out_P_len` and
+  `out_P_e1 .. out_P_eM` (0 past the length), in its head position among
+  the other outputs. The export's `lists` names them;
+  `RowPredicate.head_values` turns a row's columns back into head values,
+  and `run_cpu` returns the list itself. Several clauses may each have a
+  `findall/3` into the same output: the clause that succeeded gives it,
+  column by column.
+- **Oracle.** `ptx_row_oracle.pl` runs SWI's `findall/3` over every proof
+  (inside it every rule call enumerates its clauses) and makes the row
+  `incomplete` when the list is longer than `M`.
+
+### 10.5 Aggregates inside a looped site
+
+§10.1 refused any aggregate under a looped recursion site (§8). Now an
+aggregate in a resumed site's clauses runs at its level like any other
+deterministic goal, because site_plan (§8.2) keeps the cases that would
+need more out of resumption:
+
+- a recursive call of the site's own predicate inside the aggregate's
+  goal (`recursive_call_under(aggregate_all/3)`): the enumeration counts
+  its own levels and can't suspend at a pass boundary;
+- another bounded recursion inside the aggregate (`nested_recursion`): the
+  §8.2 rule 1 check now looks inside aggregate and `findall/3` goals;
+- an aggregate's result as the addend after the call
+  (`addend_not_constant`): rule 3 needs a static bound on the total. A
+  count is bounded by the classifier's slots, which would give one, but
+  this slice does not use it. **Open.**
+
+Each of these keeps slice 3's full unrolling inside the pass kernel, with
+the reason in `loop.sites`, as before. What resumes is an aggregate whose
+result is a guard or an input of the recursive call, before it: the
+tests' `liked_walk/2` walks up while each node likes someone
+(`aggregate_all(count, likes(X, _), C), C >= 1`), against SWI at one and
+two levels per pass and at 2 passes, and resumable after a short budget.
+
+### 10.6 What exists (follow-up)
+
+- `ptx_body_shape.pl`: `:- ptx_list_output/3`, the label
+  `findall(max_length(M), slots(N), Labels)` (shape S5), and the
+  refusals `findall_not_in_top_clause`, `findall_list_used(Pos)`,
+  `findall_list_not_fresh`, `findall_template(T)`.
+- `ptx_row_lower.pl`: `findall_list/13` and the list output columns;
+  aggregates no longer refused inside a looped site.
+- `ptx_row_oracle.pl`: `findall/3` with the declared maximum.
+- `ptx_rows.py`: the export's `lists`, `RowPredicate.head_values`.
+- Tests: `FindallTest` and `LoopAggregateTest` in
+  `tests/test_ptx_rows.py`, classifier cases in
+  `tests/test_ptx_body_shape.pl`; GPU checks 20 and 21 in
+  `examples/ptx_rows/gpu_check.py`.

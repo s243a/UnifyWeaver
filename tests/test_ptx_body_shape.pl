@@ -488,4 +488,32 @@ test(aggregate_sum) :-
     R.verdict == lowerable,
     clause_labels(R, 1, [aggregate(sum, slots(2), [scan(likes/2, max(2))]), bind(var)]).
 
+% findall/3 into a head output declared as a list (note §10.4).
+test(findall_list_output) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))), (:- ptx_list_output(p/2, 2, max_length(4))),
+          (p(X, L) :- findall(Y, likes(X, Y), L)),
+          likes(1, 2), likes(1, 3), likes(2, 3) ], R),
+    R.verdict == lowerable,
+    clause_labels(R, 1, [findall(max_length(4), slots(2), [scan(likes/2, max(2))]), bind(var)]),
+    memberchk(s5, R.shapes).
+
+test(findall_list_read_after, [true(Why == findall_list_used(2))]) :-
+    ptx_body_shape(p/3,
+        [ (:- mode(p(+, -, -))), (:- ptx_list_output(p/3, 2, max_length(4))),
+          (p(X, L, N) :- findall(Y, likes(X, Y), L), length(L, N)),
+          likes(1, 2) ], R),
+    R.verdict = refused(Why, tier(host)).
+
+test(findall_in_callee, [true(Why == findall_not_in_top_clause)]) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))), (:- ptx_list_output(p/2, 2, max_length(4))),
+          (:- ptx_list_output(q/2, 2, max_length(4))),
+          (p(X, L) :- q(X, L)), (q(X, L) :- findall(Y, likes(X, Y), L)),
+          likes(1, 2) ], R),
+    R.verdict = refused(Why, tier(host)).
+
+test(list_output_invalid, [error(domain_error(ptx_list_output, _))]) :-
+    ptx_body_shape(p/2, [ (:- ptx_list_output(p/2, 3, max_length(4))) ], _).
+
 :- end_tests(ptx_body_shape_accepted).
