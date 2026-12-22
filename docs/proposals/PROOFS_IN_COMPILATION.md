@@ -46,7 +46,7 @@ The first meaning describes how an answer was derived; by itself it does not est
 
 This illustrates the difference between deriving an answer and proving a property of every allowed execution: the answer is a particular count; the range proof permits the compiler to choose a compact resumable implementation for the entire class of inputs. T3 similarly connects checked machine arithmetic to mathematical integers under a contract. Neither proof establishes an arbitrary specification or gives license to omit an unrelated safety check.
 
-The count-addend extension is still a draft as of December 22, 2026; it has CPU regressions and requires its own CUDA/CI evidence. The [proof-enumeration design-space note](PTX_PROOF_ENUMERATION_DESIGN_SPACE.md) sets out subsequent options and tradeoffs.
+The count-addend extension is still a draft as of December 22, 2026; it has CPU regressions and a [exact-head GTX receipt](https://github.com/s243a/UnifyWeaver/pull/4571#issuecomment-7971357270) reporting 24/24 passes on the GTX 1660 SUPER; exact-head CI was still running at the last check. The [proof-enumeration design-space note](PTX_PROOF_ENUMERATION_DESIGN_SPACE.md) sets out subsequent options and tradeoffs.
 
 ## Links
 
