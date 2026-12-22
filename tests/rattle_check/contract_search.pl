@@ -24,6 +24,8 @@
 %     statements `let [mut] x: i64 = E;`, `x = E;`, `x += E;`, `x -= E;`,
 %     `x *= E;` (only to a `let mut`; parameters and loop variables are
 %     immutable), `for &x in xs { ... }`, `for _ in xs { ... }` over a slice,
+%     the same over `xs.iter().rev()` (the slice from its last item to its
+%     first; kept apart from the slice loop, as rev_for/3),
 %     `for i in E..=E { ... }` and `for _ in E..=E { ... }` over an inclusive
 %     i64 range (empty when the start is past the end), and a tail
 %     expression; E is a name (not `_`), an integer,
@@ -34,7 +36,9 @@
 %     not_in_fragment(loop_out_of_fuel), so it can never count as a clean
 %     pass; outside it the input is counted as refused (refused(no_result)).
 %   AnTT terms: names, `p.now` (the value behind parameter p), `specs.Name`
-%     (a definition in the crate's specs/Lib.antt), integer literals,
+%     (a definition in the crate's specs/Lib.antt), integer literals (one of
+%     2^32 or more, which the lexer gives without its value, is read from
+%     the text; a hex one is refused),
 %     application, `λ x y. t` (a binder may be `_`), `+ℤ` and `-ℤ` (infixl
 %     65), `*ℤ` (infixl 70), `≤ℤ` (infix 50, not associative), `pos n` (the
 %     ℤ literal for a natural number n), `∷`, `[]`, `×` (both hold) and `≡`.
@@ -45,9 +49,14 @@
 %     -(n + 1)), each refused unless the file imports it; a contract may not
 %     name them, as the .rt prelude doesn't. Values are not typed: an ℕ and
 %     an ℤ are both integers to the search, so it can't catch a type error.
-%     Library names: foldl (std.List, imported with `ghost { from std.List
-%     use foldl };`) and Fits (Rattle.core.specs.Numbers.Int:
-%     least bits ≤ℤ n × n ≤ℤ greatest bits, i.e. a signed range).
+%     Library names: foldl and foldr (std.List; a contract that names one
+%     must import it with `ghost { from std.List use foldl };` or `foldr`,
+%     and a specs file that names one with `from std.List use ...`, else
+%     not_imported(Name)), with std.List's argument orders,
+%     foldl f z (x ∷ xs) = foldl f (f z x) xs and
+%     foldr f z (x ∷ xs) = f x (foldr f z xs), and Fits
+%     (Rattle.core.specs.Numbers.Int: least bits ≤ℤ n × n ≤ℤ greatest bits,
+%     i.e. a signed range).
 %   specs/Lib.antt: `from ... use ...` lines, signatures, and equations
 %     `Name pat ... = Term` with patterns name, `_`, [], (x ∷ rest) (x may be
 %     `_`), an integer, `zero`, (suc k), (pos k) or (negsuc k) (k may be
@@ -121,6 +130,7 @@ contract_search(RtText, SpecsText, Source, Options, Report) :-
 
 contract_search_(RtText, SpecsText, Source, Options, report(Stats, Cexs)) :-
     rt_function(RtText, Fn),
+    check_contract_imports(RtText, Fn),
     option(require(Required), Options, [requires, ensures]),
     check_present(Required, Fn),
     specs_defs(SpecsText, Specs),
@@ -150,6 +160,7 @@ check_present(Required, fn(_, _, Req, Ens, _)) :-
 %  not_in_fragment(What).
 classify_input(RtText, SpecsText, Source, Args, Verdict) :-
     catch(( rt_function(RtText, Fn),
+            check_contract_imports(RtText, Fn),
             specs_defs(SpecsText, Specs),
             classify(Specs, Fn, Source, Args, Verdict) ),
           rattle_fragment(R), Verdict = R).
@@ -162,6 +173,18 @@ check_one(Specs, Fn, Source, Args, s(N0,H0,R0,S0,F0), s(N,H,R,S,F)) :-
     ;   Verdict = refused(stronger)   -> H = H0, R is R0+1, S is S0+1, F = F0
     ;   Verdict = refused(_)          -> H = H0, R is R0+1, S = S0, F = F0
     ).
+
+% A contract that names foldl or foldr must import it from std.List with a
+% ghost import; without it, Rattle would read the name as unbound.
+check_contract_imports(RtText, fn(_, _, Req, Ens, _)) :-
+    rt_imports(RtText, Imports),
+    forall(( member(Text, [Req, Ens]), Text \== none,
+             antt_term(Text, Term), term_names(Term, Ns),
+             member(N, [foldl, foldr]), memberchk(N, Ns) ),
+           (   memberchk('import'('std.List', N), Imports)
+           ->  true
+           ;   fragment_error(not_imported(N))
+           )).
 
 %% classify(+Specs, +Fn, :Source, +Args, -Verdict)
 classify(Specs, Fn, Source, Args, Verdict) :-
@@ -291,11 +314,15 @@ strip_line_comments([C|Cs], [C|Out]) :- strip_line_comments(Cs, Out).
 
 rt_file(Imports, Fn) --> ws, ghosts(Imports), attrs, rt_fn(Fn), ws.
 
-% `ghost { from std.List use foldl };` - only that import is understood.
-ghosts(['import'('std.List', foldl)|Is]) -->
-    "ghost", ws, "{", ws, "from", ws1, "std.List", ws1, "use", ws1, "foldl", ws, "}", ws, ";", ws, !,
+% `ghost { from std.List use foldl };` and the same for foldr - only those
+% imports are understood.
+ghosts(['import'('std.List', F)|Is]) -->
+    "ghost", ws, "{", ws, "from", ws1, "std.List", ws1, "use", ws1, ghost_fold(F), ws, "}", ws, ";", ws, !,
     ghosts(Is).
 ghosts([]) --> [].
+
+ghost_fold(foldl) --> "foldl", \+ id_char.
+ghost_fold(foldr) --> "foldr", \+ id_char.
 
 attrs --> "#[", attr_name(_), "]", !, ws, attrs.
 attrs --> [].
@@ -340,7 +367,9 @@ peek_close, "}" --> "}".
 % Over a slice, `&x` binds each item and `_` binds nothing; over an inclusive
 % range, `i` binds each index and `_` binds nothing. A slice loop is
 % for(X, Xs, Body) and a range loop range_for(X, Lo, Hi, Body), X being '_'
-% for `_`; `&i` over a range and `x` over a slice are refused.
+% for `_`; `&i` over a range and `x` over a slice are refused. Over
+% `xs.iter().rev()` the loop is rev_for(X, Xs, Body), with the slice
+% patterns; no other method chain is read.
 for_pat(ref(X)) --> "&", !, ident(X), { X == '_' -> fragment_error(for_pattern('&_')) ; true }.
 for_pat(wild) --> "_", \+ id_char, !.
 for_pat(bind(X)) --> ident(X), { keyword(X) -> fragment_error(keyword(X)) ; true }.
@@ -348,6 +377,9 @@ for_pat(bind(X)) --> ident(X), { keyword(X) -> fragment_error(keyword(X)) ; true
 for_rest(P, range_for(X, Lo, Hi, Body)) -->
     expr(Lo), ws, "..=", !, ws, expr(Hi), ws, "{", ws, stmts(Body), ws, "}",
     { range_pat(P, X) }.
+for_rest(P, rev_for(X, Xs, Body)) -->
+    ident(Xs), ".iter().rev()", !, ws, "{", ws, stmts(Body), ws, "}",
+    { slice_pat(P, X) }.
 for_rest(P, for(X, Xs, Body)) -->
     ident(Xs), ws, "{", ws, stmts(Body), ws, "}",
     { slice_pat(P, X) }.
@@ -436,6 +468,11 @@ run_stmt(for(X, Xs, Body), Env0, Env, none) :-
     lookup(Xs, Env0, List),
     ( is_list(List) -> true ; fragment_error(for_over_non_slice(Xs)) ),
     foldl(run_iteration(X, Body), List, Env0, Env).
+run_stmt(rev_for(X, Xs, Body), Env0, Env, none) :-
+    lookup(Xs, Env0, List),
+    ( is_list(List) -> true ; fragment_error(for_over_non_slice(Xs)) ),
+    reverse(List, Reversed),
+    foldl(run_iteration(X, Body), Reversed, Env0, Env).
 run_stmt(range_for(X, LoE, HiE, Body), Env0, Env, none) :-
     eval_expr(LoE, Env0, Lo),
     eval_expr(HiE, Env0, Hi),
@@ -497,11 +534,41 @@ antt_term(Text, Term) :-
     ->  true
     ;   fragment_error(antt_lex(Text))
     ),
-    maplist(tok_kind, Toks0, Toks1),
+    resolved_kinds(Text, Toks0, Toks1),
     exclude(layout_tok, Toks1, Toks),
     (   phrase(t_equiv(Term), Toks) -> true ; fragment_error(antt_term(Text)) ).
 
 tok_kind(T, K) :- arg(1, T, K).
+
+% The lexer gives a literal of 2^32 or more as `bignum`, without its value
+% (maraca-pl's antt_syntax.pl, num_kind/3). Its value is read back from the
+% text at the token's line and column: decimal digits, `_` allowed between
+% them; anything else (a hex literal) is refused.
+resolved_kinds(Text, Toks, Kinds) :-
+    (   memberchk(k(bignum, _, _), Toks)
+    ->  ( string(Text) -> T = Text ; atom_string(Text, T) ),
+        split_string(T, "\n", "", Lines),
+        maplist(resolved_kind(Lines), Toks, Kinds)
+    ;   maplist(tok_kind, Toks, Kinds)
+    ).
+
+resolved_kind(Lines, k(bignum, L, C), num(V, true)) :- !,
+    (   nth1(L, Lines, Line),
+        sub_string(Line, C, _, 0, Rest),
+        string_codes(Rest, Cs),
+        phrase(big_digits(Ds), Cs, After),
+        \+ ( After = [A|_], code_type(A, csym) ),
+        Ds \== [],
+        number_codes(V, Ds)
+    ->  true
+    ;   fragment_error(bignum_literal(L, C))
+    ).
+resolved_kind(_, T, K) :- tok_kind(T, K).
+
+big_digits([D|Ds]) --> [D], { code_type(D, digit) }, !, big_digits_rest(Ds).
+big_digits_rest(Ds) --> "_", [D], { code_type(D, digit) }, !, { Ds = [D|Ds1] }, big_digits_rest(Ds1).
+big_digits_rest([D|Ds]) --> [D], { code_type(D, digit) }, !, big_digits_rest(Ds).
+big_digits_rest([]) --> [].
 layout_tok(K) :- memberchk(K, [vopen, vsep, vclose]).
 
 % Lowest to highest: ≡, ×, ∷ (right), ≤ℤ (50, not associative), +ℤ and -ℤ
@@ -572,7 +639,7 @@ specs_defs(Text, Defs) :-
     ->  true
     ;   fragment_error(specs_lex)
     ),
-    maplist(tok_kind, Toks0, Toks),
+    resolved_kinds(Text, Toks0, Toks),
     split_decls(Toks, Decls),
     foldl(read_decl, Decls, [], Eqs0),
     reverse(Eqs0, Eqs),
@@ -603,8 +670,16 @@ read_decl(_, _, _) :- fragment_error(specs_declaration).
 % zero, suc, pos and negsuc, in a pattern, and zero, suc and negsuc in a body,
 % must be imported from their module: without the import, AnTT would read the
 % pattern as a binder, or the name as unbound. (pos is in the .rt prelude, so a
-% body may use it unimported, as the fold specs always have.)
+% body may use it unimported, as the fold specs always have.) foldl and foldr,
+% which no prelude has, must be imported from std.List.
 check_specs_names(Eqs, Imports) :-
+    forall(( member(_-eq(_, Body), Eqs),
+             member(N, [foldl, foldr]),
+             term_names(Body, Ns), memberchk(N, Ns) ),
+           (   memberchk('import'('std.List', N), Imports)
+           ->  true
+           ;   fragment_error(not_imported(N))
+           )),
     forall(( member(_-eq(Pats, Body), Eqs),
              (   member(P, Pats), P = ctor(C, _)
              ;   specs_only_name(C), term_names(Body, Ns), memberchk(C, Ns)
@@ -629,7 +704,7 @@ specs_imports(Text, Imports) :-
     ->  true
     ;   fragment_error(specs_lex)
     ),
-    maplist(tok_kind, Toks0, Toks),
+    resolved_kinds(Text, Toks0, Toks),
     split_decls(Toks, Decls),
     decls_imports(Decls, Imports).
 
@@ -650,7 +725,7 @@ specs_signatures(Text, Sigs) :-
     ->  true
     ;   fragment_error(specs_lex)
     ),
-    maplist(tok_kind, Toks0, Toks),
+    resolved_kinds(Text, Toks0, Toks),
     split_decls(Toks, Decls),
     findall(sig(N, Ty),
             ( member(D0, Decls),
@@ -736,6 +811,7 @@ eval_antt(bin(Op, L, R), Specs, Env, V) :-
     eval_antt(L, Specs, Env, A), eval_antt(R, Specs, Env, B), binop(Op, A, B, V).
 
 builtin(foldl, prim(foldl, 3, [])).
+builtin(foldr, prim(foldr, 3, [])).
 builtin('Fits', prim(fits, 2, [])).
 builtin('[]', []).
 builtin(pos, prim(pos, 1, [])).
@@ -757,6 +833,10 @@ apply_value(F, _, _, _) :- fragment_error(not_a_function(F)).
 call_prim(foldl, [F, Z, L], Specs, V) :- !,
     ( is_list(L) -> true ; fragment_error(foldl_over(L)) ),
     foldl(fold_step(F, Specs), L, Z, V).
+call_prim(foldr, [F, Z, L], Specs, V) :- !,
+    ( is_list(L) -> true ; fragment_error(foldr_over(L)) ),
+    reverse(L, R),
+    foldl(foldr_step(F, Specs), R, Z, V).
 call_prim(pos, [N], _, V) :- !,
     ( integer(N), N >= 0 -> V = N ; fragment_error(pos_of(N)) ).
 call_prim(suc, [N], _, V) :- !,
@@ -778,6 +858,11 @@ call_prim(spec(N), Args, Specs, V) :-
 
 fold_step(F, Specs, X, Acc0, Acc) :-
     apply_value(F, Acc0, Specs, G), apply_value(G, X, Specs, Acc).
+
+% foldr f z (x ∷ xs) = f x (foldr f z xs): the item first, then the fold of
+% the rest, so walking the reversed list gives f x1 (f x2 (... (f xn z))).
+foldr_step(F, Specs, X, Acc0, Acc) :-
+    apply_value(F, X, Specs, G), apply_value(G, Acc0, Specs, Acc).
 
 match_pats([], [], Env, Env).
 match_pats([P|Ps], [A|As], Env0, Env) :- match_pat(P, A, Env0, Env1), match_pats(Ps, As, Env1, Env).

@@ -114,7 +114,9 @@ Side conditions: the body assigns only `a`; it has no `return`, `break` or
 but arithmetic.
 
 **T2 Reversed loop to right fold.** The same, over `xs.iter().rev()`, with
-`a = E(x, a)`, becomes `foldr (λ x a. E) s xs`. Same side conditions. For S2.3.
+`a = E(x, a)`, becomes `foldr (λ x a. E) s xs`, `E`'s operations still checked. Same
+side conditions. For S2.3; in R2 (exists), `E` is one checked operation with the item on
+the left (`a = x op a`), or `a += 1` with the loop variable `_`.
 
 **T3 i64 arithmetic to ℤ.** A checked fold over i64 never panics and equals
 the same fold over ℤ when every value it evaluates fits in i64. In R1 the step
@@ -251,7 +253,14 @@ reference.
   same kinds of mutant per step.
 - **Later:** T0, once purity of the core and the driver's domain check can be
   shown.
-- **R2:** T2 with stage 2's S2.3 (right folds).
+- **R2 (exists, `tests/rattle_check/rewrite_check.pl`):** T2 and T3 for S2.3's right
+  folds (`list_length/2` and the `+`, `-` and `*` folds with the item on the left), from a
+  literal base of 0 or more, written `pos B`. T3's side condition matches the resolved
+  right prefix-fits definition, `N b (x ∷ r) = N b r × Fits 64 (x opℤ foldr L b r)`, with
+  `L` the step's ℤ lambda and `foldr` std.List's; the comparison needs `foldr`'s ghost
+  import. Mutants as in R1, plus a body that walks from left to right (T1's loop, whose
+  left rule doesn't match), a rule that folds with another step or swaps its operands, an
+  ensures with another base or the bare base `1`, and a parameter named `foldr`.
 - **R3:** T4 with S2.4 (Fibonacci).
 - **R4:** for each contract whose rewrite matched, emit the `proofs/Lib.antt` that
   names the matching lemma, as in `accumulated`, so a Rattle build has the
