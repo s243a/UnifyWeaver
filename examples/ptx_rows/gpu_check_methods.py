@@ -26,7 +26,8 @@ Checks, each printed as PASS / FAIL ([dot] on #4561):
    packs SWI's lists in the list columns (length, elements, zero padding)
    and matches ``MethodChain.run_cpu`` row for row; node 4's row (depth 3,
    past the bound) stays ``incomplete`` with ``max_length(3)`` and reads
-   ``[4, 4, 3, 2, 1]`` with ``max_length(4)``.
+   ``[4, 4, 3, 2, 1]`` with ``max_length(4)``; and with the list between
+   two scalar outputs (``ups_tag/4``), node 4 reads ``[14, 4, 4, 3, 2, 1, 24]``.
 """
 
 from __future__ import annotations
@@ -153,7 +154,13 @@ def check5() -> bool:
         expect = (("incomplete", 0, [0] * 4, "host(swi)") if maximum == 3
                   else ("ok", 0, [4, 4, 3, 2, 1], "host(swi)"))
         ok = ok and got == want and node4 == expect
-    return ok
+    ch = MP.chain_for("ups_tag/4", T.AGG_FACTS, program_text=MP.UPS_TAG)[1]
+    op = PM.MethodChainOp(ch)
+    r = op.checked(torch.tensor(rows, dtype=torch.int64, device="cuda"))
+    torch.cuda.synchronize()
+    node4 = as_rows(r, op.method_names)[rows.index([4])]
+    print(f"  ups_tag/4 node 4: {node4}")
+    return ok and node4 == ("ok", 0, [14, 4, 4, 3, 2, 1, 24], "host(swi)")
 
 
 def main() -> int:

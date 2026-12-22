@@ -421,7 +421,10 @@ list **[dot]**: it runs in the parity tests only (§5).
   dot's `ups/2` (a findall over a recursion bounded at depth 2): the row
   at depth 3 is incomplete on the device, stays incomplete with
   `max_length(3)` (four ancestors) and is finished by the host with
-  `max_length(4)`, on the simulator and in `MethodChainOp.checked`.
+  `max_length(4)`, on the simulator and in `MethodChainOp.checked`;
+  `ups_tag/4` puts that list between two scalar outputs, so node 4's
+  columns read `[14, 4, 4, 3, 2, 1, 24]` (head order) **[dot]**.
+  `examples/ptx_rows/gpu_check_methods.py` check 5 runs both on CUDA.
 - **The chain.** `wam_circuit_py/ptx_methods.py`: `MethodChain.run_cpu`
   runs the available methods in order on the PTX simulator, the row
   kernel with the checked wrapper's passes (§8.5); only `incomplete` rows
