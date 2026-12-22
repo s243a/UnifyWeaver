@@ -768,9 +768,12 @@ Dec 20; `PTX_ROWS_GPU PASS 14/14` in four runs). Check 14's kernels at
 
 Rows still resumable after 2 passes, by the deeper node's depth: 0% at 32
 or less, 48.3% at 33 to 48, 74.0% at 49 to 64; none after 3. So here the
-pass kernel is smaller, and two passes take about 0.6 ms more than one
-unrolled pass. The 2-pass time includes the rows it leaves unfinished,
-and the two checked rows compare caps: since no row was resumable after
+pass kernel is smaller, and the fixed two-pass call took 0.6 to 0.7 ms
+longer than one unrolled pass while leaving about 27% of the rows
+unfinished (the three bands hold 9,270, 9,967 and 763 rows). That
+compares the cost of a call, not the time to finish every row; the
+comparable finished result is the checked call to 3 passes, about 1.6
+times one pass **[dot]**. The two checked rows compare caps: since no row was resumable after
 3 passes, the `max_passes = 4` run need not have launched a fourth
 kernel **[dot]**. One machine, one batch, one tree.
 
@@ -779,8 +782,8 @@ The first figures, from the run on #4532 while training shared the GPU
 the printed check 14 read about 18 ms for whichever kernel it timed
 first, because the clocks were still down after the CPU-only checks
 before it; a probe at raised clocks gave the table above in either
-order. Checks 14 and 16 now spin the GPU up for about a second of
-untimed work before timing, and check 14 times its four modes in
+order. Checks 14 and 16 now spin the GPU up for about 2 s of untimed
+work before timing (the probe saw raised clocks after 2 s) **[dot]**, and check 14 times its four modes in
 rotated order.
 
 **Where the time goes.**
@@ -1029,8 +1032,9 @@ What it costs:
   the compiler cannot schedule across trips as it can across unrolled
   levels. It saves the state traffic and the extra launches of host
   passes, and the levels a shallow warp would compute for nothing. Only a
-  GPU run can say which wins; the 2.2 ms against 2.85 ms in 8.9 suggests
-  passes pay mostly for state and launches.
+  GPU run can say which wins. In 8.9 two host passes cost 0.6 to 0.7 ms
+  more than one unrolled pass, but that run does not separate the state
+  traffic, the launches and the rest **[dot]**.
 
 ### 9.5 When the model already loops
 

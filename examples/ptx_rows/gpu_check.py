@@ -509,11 +509,12 @@ def main() -> int:
                      f"cold first call {cold1:.2f} s")
         # An idle GPU sits at low clocks, and the earlier checks are mostly
         # CPU work, so whatever is timed first would read several times slow
-        # (John's PC, #4542 comment). Spin the GPU up for about a second of
-        # untimed work first, then time the four modes in rotated order.
+        # (John's PC, #4542 comment). Spin the GPU up for about 2 s of
+        # untimed work first (clocks were up after 2 s on the PC), then
+        # time the four modes in rotated order.
         modes = [lambda: op1(x), lambda: op.run(x),
                  lambda: op.checked(x, max_passes=3), lambda: op.checked(x, max_passes=4)]
-        t_end = time.perf_counter() + 1.0
+        t_end = time.perf_counter() + 2.0
         while time.perf_counter() < t_end:
             for fn in modes:
                 fn()
@@ -619,7 +620,7 @@ def main() -> int:
 
         single = R.RowPredicateOp(R.lower([], "walk_distance/3", facts, program_text=text),
                                   jit_opt_level=1)
-        t_end = time.perf_counter() + 1.0           # spin the GPU up first, as in check 14
+        t_end = time.perf_counter() + 2.0           # spin the GPU up first, as in check 14
         while time.perf_counter() < t_end:
             single(x)
             torch.cuda.synchronize()
