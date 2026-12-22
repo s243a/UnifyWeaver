@@ -5,8 +5,9 @@ Status: Stage 1 done (`test_sum/3`); stage 2 is planned in
 (S2.0: pattern dispatch, driver `main`, `vec!` forms) is in, as is S2.1 (the `Acc + 1`,
 `Acc - H` and `Acc * H` steps in both forms, and the driver's running-value check),
 S2.2 (`factorial/2` as a loop in both forms: the driver's domain `0..20`, and the
-`.rt` contract the counter-example search reads), S2.3's `.rs` form (`list_length/2`
-and the right folds, walked from right to left) and S2.4's `.rs` form (`test_fib/2` as a
+`.rt` contract the counter-example search reads), S2.3 (`list_length/2` and the right
+folds, walked from right to left, in both forms, with the `.rt` contract that the search
+reads and the rewrite check's T2 matches) and S2.4's `.rs` form (`test_fib/2` as a
 loop over two running values, with the driver's domain `0..92`). Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
@@ -363,7 +364,7 @@ and it matches SWI for every `n` in `0..20` and refuses `21`, `-1`, `i64::MAX`, 
 each near-miss shape above is refused, in both forms and by `rattle_specs/2`, while
 the accepted ones are emitted.
 
-## Stage 2, S2.3: linear recursion on a list (`.rs` form)
+## Stage 2, S2.3: linear recursion on a list
 
 The linear recursion hook accepts the list fold shapes, each exact, under any name:
 
@@ -425,13 +426,100 @@ following them (the command is in its header): 892 names are added, `rev`, `fold
 resolves or is supported on a given type. The lint's unknown-method test now uses
 `par_iter`, since Rattle's core defines `fold`.
 
-The plain `.rt` form (contract `result ≡ foldr Op B items.now`, its `requires` a
-right-to-left prefix-fits definition) waits until the counter-example search reads
-`items.iter().rev()` and `foldr` (stage 2 plan, rule 3), so in the plain form the right
-folds are refused, and `rattle_specs/2` refuses them; the rewrite check's T2 (slice R2 of
-[RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md)) comes with it.
+The plain `.rt` form (the default) is the same loop as a library function with a
+contract, and no `main` (golden files `tests/fixtures/rattle/list_length.rt`,
+`sum_right.rt`, `sub_right.rt`, `mul_right.rt` and their `_specs.antt`):
 
-Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
+```rust
+ghost { from std.List use foldr };
+
+#[partial]
+pub fn sub_right(items: &[i64]) -> i64
+    requires { specs.RightDifferencesFit (pos 1) items.now }
+    ensures { result ≡ foldr (λ item total. item -ℤ total) (pos 1) items.now }
+{ … }
+```
+
+| Step | `requires` | `ensures` right-hand side |
+|---|---|---|
+| `add_one` | `specs.RightCountsFit (pos B) items.now` | `foldr (λ _ total. total +ℤ pos 1) (pos B) items.now` |
+| `add` | `specs.RightSumsFit (pos B) items.now` | `foldr (λ item total. item +ℤ total) (pos B) items.now` |
+| `sub` | `specs.RightDifferencesFit (pos B) items.now` | `foldr (λ item total. item -ℤ total) (pos B) items.now` |
+| `mul` | `specs.RightProductsFit (pos B) items.now` | `foldr (λ item total. item *ℤ total) (pos B) items.now` |
+
+`foldr` is std.List's: `foldr f b (x ∷ xs) = f x (foldr f b xs)` (antt `lib/src/List.antt`
+at the pin; std.List exports it, as `library/std/specs/System/Io.antt`'s import shows), so
+the item is the lambda's first argument and the step keeps the item on the left, as the
+loop and the Prolog do. The base is written as the ℤ literal `pos B`; the `.rt` prelude has
+no literal for a negative ℤ (`negsuc` is not in it), so the plain form refuses a negative
+base with `domain_error(rattle_plain_base, B)`, and so does `rattle_specs/2`; the `.rs`
+form takes it.
+
+`rattle_specs/2` defines each requires in `specs/Lib.antt` as the step's right prefix-fits
+rule: every running value of the right fold from the base, the base included, fits in an
+`i64`. For `sub`:
+
+```
+pub RightDifferencesFit : ℤ → List ℤ → Type 0
+RightDifferencesFit base [] = Fits 64 base
+RightDifferencesFit base (x ∷ rest) = RightDifferencesFit base rest × Fits 64 (x -ℤ foldr (λ item total. item -ℤ total) base rest)
+```
+
+The values for `rest` come first, then the one that combines `x` with `rest`'s fold, which is
+the loop's order (right to left). Checking only the final value would miss `[-1, i64::MAX, 1]`
+from 0 (running sums 0, 1, `i64::MAX + 1`, `i64::MAX`), `[-2, i64::MIN]` from 1 for `-`, and
+`[0, 2^62, 2]` from 1 for `*`. The names start with `Right`, apart from S2.1's `Prefix…Fit`,
+so a crate can hold both (rule 8); like those, each is named after its step. The specs file
+imports `foldr` from std.List besides S2.1's names. **Experimental**, as for `test_sum/3`.
+
+The counter-example search learnt, for this form: `for &x in xs.iter().rev()` and
+`for _ in xs.iter().rev()` (a loop of its own, `rev_for/3`, kept apart from the slice loop so
+that R1 doesn't read it as a left fold; no other method chain is read), `foldr` with
+std.List's argument order, a ghost import of `foldr`, and literals of `2^32` or more, which
+maraca-pl's lexer gives as `bignum` without a value and the reader takes from the text
+(decimal, `_` allowed; a hex one is refused). A contract that names `foldl` or `foldr` without
+its ghost import, and a specs file that names one without `from std.List use …`, are refused
+(`not_imported(Name)`). On 2008 inputs it finds no counter-example for `list_length/2`,
+`sum_right/2`, `sub_right/2`, `mul_right/2` and a count from base `i64::MAX`; it admits
+`[i64::MAX, 1, -1]` for `+` and `[10, 3]` for `-` (8) and refuses `[-1, i64::MAX, 1]`,
+`[-2, i64::MIN]` and `[0, 2^62, 2]`, and `[7]` from base `i64::MAX`. It finds each mutant: a
+requires that checks only the final sum or product, a dropped requires, an ensures that folds
+from the left, has its operands swapped, adds, counts by two or starts from another base, a
+body that walks from left to right or swaps its operands, and a source that differs on `[1]`.
+
+Rewrite check (slice R2 of [RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md)):
+T2 turns the reversed loop into `foldr (λ item acc. item -? acc) 1 items` in Either Panic
+(`foldr (λ _ acc. acc +? 1) B items` for `add_one`), every operation still checked; T3, when
+the requires is the resolved right prefix-fits definition for that fold, turns it into the
+fold over ℤ, with the base as `pos B`; the result must equal the `ensures` after renaming bound
+variables. T3 matches the definition, not its name: `N b [] = Fits 64 b` and
+`N b (x ∷ r) = N b r × Fits 64 (x opℤ foldr L b r)` (for `add_one`,
+`N b (_ ∷ r) = N b r × Fits 64 (foldr L b r +ℤ pos 1)`), with `L` equal to the step's ℤ lambda
+after renaming, `foldr` imported from std.List with S2.1's import set, the signature
+`ℤ → List ℤ → Type 0`, the loop's base and list, and no pattern binder named `Fits`, `pos`,
+`foldr` or the definition. A seed, base or step literal must be an `i64` (rustc refuses
+any other), in R1 too, or T1 and T2 don't apply. The theorems are sampled as R1's are: T2's checked fold must
+return or panic as the code does, and T3's ℤ fold must equal it where the requires holds;
+T2 folding from the left, and T3 without its requires, are caught. The mutants it doesn't
+pass: another variable written in the loop (T2 doesn't apply), a fact the extractor misses
+(unknown), a contradictory fact (checker error), a requires that checks only the final sum,
+a rule that folds with another step, swaps the step's operands, bounds sums for `*`, counts by
+two, names the item it ignores or has a binder named `foldr`, a requires on another base or
+none, a body that swaps its operands or walks from left to right (then T1's loop, and the
+right rule is not the left one), an ensures with swapped operands (no commutation rule), another
+base, the bare base `1` (a natural number, which the search can't tell from `pos 1`), or
+`foldl`, a commented-out `foldr` import, a missing `-ℤ` or `pos` import, specs that don't
+import `foldr` (refused by the reader), and a parameter named `foldr`.
+
+The lint's allowlist reads Rust method calls only: it now skips contract clauses
+(`requires { … }`, `ensures { … }` and the other clause words) and `ghost { … }` blocks,
+which hold AnTT, since `specs.RightSumsFit (pos 0)` would otherwise read as a method call.
+Comments, string literals (raw ones included) and char literals are read as whole units
+first, so a clause word or a brace inside one neither starts nor ends a skipped block, and a
+method name inside one is not collected.
+
+Checks: the `.rt` forms and their specs match their golden files and parse (maraca-pl),
+and the `.rt` forms pass the lint and allowlist; the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
 each step's driver with `-C overflow-checks=on` and with `-O -C overflow-checks=off`,
 and it matches SWI on accepted lists and exits 2 on refused ones (a running value
 outside `i64` at an inner or the outer step, a part that isn't an `i64`, a missing
