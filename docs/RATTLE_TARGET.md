@@ -3,9 +3,10 @@
 Status: Stage 1 done (`test_sum/3`); stage 2 is planned in
 [proposals/RATTLE_STAGE2_PLAN.md](proposals/RATTLE_STAGE2_PLAN.md), and its groundwork
 (S2.0: pattern dispatch, driver `main`, `vec!` forms) is in, as is S2.1 (the `Acc + 1`,
-`Acc - H` and `Acc * H` steps in both forms, and the driver's running-value check)
-S2.2's `.rs` form (`factorial/2` as a loop, with the driver's domain `0..20`) and S2.3's
-`.rs` form (`list_length/2` and the right folds, walked from right to left). Pinned against
+`Acc - H` and `Acc * H` steps in both forms, and the driver's running-value check),
+S2.2 (`factorial/2` as a loop in both forms: the driver's domain `0..20`, and the
+`.rt` contract the counter-example search reads) and S2.3's `.rs` form (`list_length/2`
+and the right folds, walked from right to left). Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
 
@@ -248,7 +249,7 @@ operands, a missing or foreign `◌-ℤ◌`, `◌*ℤ◌` or `pos` import, a par
 `pos` that hides the prelude's, and an ensures with a bare `1` (which the search
 can't tell from `pos 1`, since both evaluate to 1).
 
-## Stage 2, S2.2: linear recursion on a number (`.rs` form)
+## Stage 2, S2.2: linear recursion on a number
 
 The linear recursion hook accepts `factorial/2`'s shape only, under any name:
 
@@ -286,17 +287,79 @@ missing, malformed or out-of-domain argument (golden file `factorial_args.rs`), 
 the default `input(fixed)` prints the value for `n(N)` (default 0) and refuses an `N`
 outside `0..20` when it is generated, with `domain_error(rattle_factorial_n, N)`.
 
-The plain `.rt` form (contract `result ≡ FactorialSpec n`, with `FactorialSpec`
-defined in `specs/Lib.antt` by the same two equations and `0 ≤ n ≤ 20` in the
-`requires`) waits until the counter-example search reads `for i in 1..=n` and spec
-equations over integers (stage 2 plan, rule 3), so in the plain form `factorial/2` is
-refused as unsupported, and `rattle_specs/2` refuses it.
+The plain `.rt` form (the default) is the same loop as a library function with a
+contract, and no `main` (golden file `factorial.rt`):
 
-Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc
+```rust
+#[partial]
+pub fn factorial(n: i64) -> i64
+    requires { pos 0 ≤ℤ n × n ≤ℤ pos 20 }
+    ensures { result ≡ specs.FactorialSpec n }
+{ … }
+```
+
+The `requires` is the domain itself (rule 7), written as Rattle's own tests write a
+range (`pos 0 ≤ℤ value × value <ℤ pos 1000`); `pos` and `≤ℤ` are in the prelude.
+Inside it every loop index and every running product (`i!` after step `i`) fits in
+an `i64`, so no prefix-fits definition is needed (rule 6). `rattle_specs/2` gives
+the crate's `specs/Lib.antt` (golden file `factorial_specs.antt`):
+
+```
+FactorialNat : ℕ → ℤ
+FactorialNat zero = pos 1
+FactorialNat (suc k) = pos (suc k) *ℤ FactorialNat k
+
+FactorialSpec : ℤ → ℤ
+FactorialSpec (pos k) = FactorialNat k
+FactorialSpec (negsuc _) = pos 0
+```
+
+`FactorialNat` is the Prolog's two clauses on ℕ: `zero` is the base clause, and
+`suc k` is the `N > 0` guard with `N - 1`, so the recursion is structural, and each
+step multiplies `N` into the smaller factorial as `F is N * F1` does. `FactorialSpec`
+takes it to ℤ, the type of an `i64` in a contract (`ℤ` is `pos ℕ | negsuc ℕ`,
+RattleIntegers.Integer). The Prolog has no value for a negative `n`; the `requires`
+keeps one out, and the `negsuc` clause gives `pos 0` only because a definition must
+cover every ℤ. Both names are fixed, after the function they define, which depends
+on the shape alone, as the steps' prefix-fits names do (rule 8). Like the folds'
+contracts, this one is not proved (it needs a Rattle build): a build would have to
+show that no `acc *= i` panics under the `requires` (`i64` `*` panics only if
+`¬ Fits 64 (acc *ℤ i)`, `core/src/ops/mul.rt`), and that the loop's `acc` after the
+range `1..=n` is `FactorialSpec n`, by induction on `n` through `FactorialNat`.
+
+The counter-example search learnt, for this form: `for i in E..=E` and `for _ in
+E..=E` over an inclusive `i64` range (lazily, empty when the start is past the end),
+`≤ℤ` (infix 50, not associative), and in specs files the patterns `zero`, `(suc k)`,
+`(pos k)` and `(negsuc k)` with `zero`, `suc` and `negsuc` in bodies, each refused
+unless the specs file imports it from its module (`Prim.Native.Nat` or
+`RattleIntegers.Integer`); a contract may not name `zero`, `suc` or `negsuc`, which
+the `.rt` prelude doesn't have; the imports that resolve them are checked for a
+name imported from two modules, as `specs_imports/2` does. Fuel is inconclusive,
+never a counter-example and never a pass: a run under the `requires` whose loops
+take more than 1000 iterations stops the search with
+`not_in_fragment(loop_out_of_fuel)` (outside the `requires` the input is counted as
+refused), and a contract that applies definitions more than 10000 times stops it
+with `not_in_fragment(contract_out_of_fuel)`, so a wrong mutant can't hang it. The search
+does not check types: an ℕ and an ℤ are both integers to it.
+
+On 2005 inputs it finds no counter-example (the `requires` held on 239), admits every
+`n` in `0..20` and refuses 21 (the loop panics) and -1 (the loop returns 1, so the `requires` is
+stronger than the code needs there: a note, not an error). It finds each mutant: a
+`requires` that admits 21, one with no lower bound (`n = -1`), a dropped `requires`
+(`n = 31` after shrinking), a spec that multiplies by `k` for `suc k`, a spec with the
+base value 0, a body that adds, a loop from 0, and a Prolog source that differs at
+`n = 3`. It passes a loop from 2, which computes the same function: the search samples
+behaviour. The rewrite check (R1) covers accumulator folds only and claims nothing
+here, so this contract rests on the search.
+
+Checks: the `.rt` form and its specs match their golden files and parse (maraca-pl),
+and the `.rt` form passes the lint and allowlist; the `.rs` forms pass the lint and
+allowlist and parse (maraca-pl); rustc
 builds the driver with `-C overflow-checks=on` and with `-O -C overflow-checks=off`,
 and it matches SWI for every `n` in `0..20` and refuses `21`, `-1`, `i64::MAX`, `abc`,
 `2.0` and a missing argument; the fixed `main` matches SWI for 0, 1, 5 and 20; and
-each near-miss shape above is refused while the accepted ones are emitted.
+each near-miss shape above is refused, in both forms and by `rattle_specs/2`, while
+the accepted ones are emitted.
 
 ## Stage 2, S2.3: linear recursion on a list (`.rs` form)
 
