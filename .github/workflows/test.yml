@@ -105,6 +105,12 @@ jobs:
         run: |
           swipl -q -g run_tests -t halt tests/test_ptx_row_lower.pl
 
+      # The method policy (PTX_PREDICATE_BODIES.md §4): declarations and
+      # plans. The method chain runs in the PyTorch parity job below.
+      - name: Run PTX method policy tests
+        run: |
+          swipl -q -g run_tests -t halt tests/test_ptx_method_policy.pl
+
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on
       # the mirror's load-time check alone would let a stale mirror pass
@@ -450,6 +456,8 @@ jobs:
           # slice 2): parity with SWI on the PTX simulator, and the PyTorch
           # op's composition on CPU tensors.
           python3 -m unittest tests/test_ptx_rows.py -v
+          # The method policy's chain (§4): row kernel, then SWI.
+          python3 -m unittest tests/test_ptx_method_policy.py -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions
