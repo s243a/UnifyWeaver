@@ -2,7 +2,6 @@
 % Usage: swipl -g run_tests -t halt tests/test_rattle_target.pl
 :- use_module('../src/unifyweaver/targets/rattle_target').
 :- use_module('../src/unifyweaver/core/target_registry').
-:- use_module(rattle_check/lint).
 :- use_module(library(readutil)).
 :- use_module(library(process)).
 :- use_module('../src/unifyweaver/core/binding_registry').
@@ -44,6 +43,9 @@
        )
    ;   nb_setval(rattle_maraca, false)
    ).
+% lint.pl loads maraca_syntax too; it comes after the guarded load, so that a
+% broken maraca_syntax is caught there and not loaded unwatched.
+:- use_module(rattle_check/lint).
 
 :- dynamic test_sum/3.
 test_sum([], Acc, Acc).
