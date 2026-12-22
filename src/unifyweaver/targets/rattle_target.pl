@@ -41,7 +41,8 @@ target_info(info{
     file_extension: ".rs",
     runtime: rattle,
     features: [types, rust_dialect],
-    recursion_patterns: [tail_recursion, linear_recursion, multicall_linear_recursion],
+    recursion_patterns: [tail_recursion, linear_recursion, multicall_linear_recursion,
+                         mutual_recursion],
     compile_command: "rattle build --unproved"
 }).
 
@@ -91,6 +92,13 @@ init_rattle_target :-
 %    n(Int)                        the n main uses with input(fixed), default 0;
 %                                  it must be in 0..92, as Fib 92 is the last
 %                                  that fits in an i64
+%    For the dialect form of two mutually recursive predicates on a number
+%    (is_even/1 and is_odd/1's shape; dialect only so far):
+%    input(fixed | args)           fixed (default): main prints true or false for
+%                                  n(Int); args: main reads n from its first
+%                                  argument (rattle_driver_main/4), any i64
+%    n(Int)                        the n main uses with input(fixed), default 0;
+%                                  it must be an i64
 compile_predicate(hello/0, _Options, Code) :-
     !,
     hello_world(Code).
@@ -201,6 +209,10 @@ rattle_pattern_goal(tree_recursion, PI, Code) :-
     tree_recursion:can_compile_tree_recursion(PI),
     tree_recursion:compile_tree_recursion(PI, [target(rattle)], Code).
 rattle_pattern_goal(mutual_recursion, PI, Code) :-
+    % The mutual hook is given the group, not the predicate asked for, so the
+    % entry (the function main calls) goes in with the options.
+    b_getval(rattle_hook_options, Opts),
+    b_setval(rattle_hook_options, [rattle_mutual_entry(PI)|Opts]),
     predicates_in_group(PI, Group),
     Group = [_, _|_],
     mutual_recursion:can_compile_mutual_recursion(Group),
@@ -898,6 +910,141 @@ rattle_fib_main(args, Name, Max, _Opts, Main) :-
     format(string(Call), "~w(driver_input)", [Name]),
     rattle_driver_main(dialect, i64(0, Max), Call, Main).
 rattle_fib_main(Input, _, _, _, _) :-
+    throw(error(domain_error(rattle_input, Input), context(rattle_target:compile_predicate/3, _))).
+
+%% ============================================
+%% MUTUAL RECURSION: IS_EVEN / IS_ODD (multifile dispatch, stage 2 S2.5)
+%% ============================================
+
+:- multifile mutual_recursion:compile_mutual_pattern/5.
+
+% Two predicates on one integer that call each other on N - 1, exact, under any
+% names. Each has at most one fact with an integer, and exactly one rule
+%   p(N) :- N > G, N1 is N - 1, q(N1).
+% with G an integer and q the other predicate (N + -1, which is how SWI stores
+% N - 1, is the same rule). is_even/1 and is_odd/1 are the usual pair:
+%   is_even(0).
+%   is_even(N) :- N > 0, N1 is N - 1, is_odd(N1).
+%   is_odd(N) :- N > 0, N1 is N - 1, is_even(N1).
+% (is_odd(1) with N > 1 is the same pair). Clauses in either order. Only
+% success or failure is asked of these predicates, so p(n) succeeds exactly
+% when n is p's fact, or n > G and q(n - 1) succeeds, and the clauses' order
+% doesn't change that. Each predicate is one function returning bool, a loop
+% that alternates between the two while counting n down, not two functions that
+% call each other, whose stack would grow with n (stage 2 plan, S2.5). n - 1
+% can't overflow, since n > G >= i64::MIN. Inputs the clauses don't cover fail
+% as in Prolog, so is_even(-2) and is_odd(0) are false. Refused: a group of
+% another size, another arity, a second fact or rule, a fact that isn't an
+% integer in the i64 range, another guard (N >= G, G < N, none, a non-integer
+% bound), another step (N - 2, N + 1), the goals in another order, a call on N,
+% a call to the same predicate, an extra goal, and a call in another module.
+% Only the dialect (.rs) form exists: the plain form (a pair of spec equations)
+% waits until the counter-example search can read bool results and loops that
+% alternate state (stage 2 plan, rule 3), so the hook declines it.
+mutual_recursion:compile_mutual_pattern(rattle, Group, _Memo, _Strategy, Code) :-
+    catch(b_getval(rattle_hook_options, Opts), _, Opts = []),
+    option(rattle_form(dialect), Opts, plain),
+    option(rattle_mutual_entry(Entry/1), Opts),
+    rattle_mutual_shape(Group, Entry, Other, EntrySpec, OtherSpec),
+    rattle_check_name(Other),
+    sanitize_rattle_name(Entry, EntryName),
+    sanitize_rattle_name(Other, OtherName),
+    rattle_mutual_code(Entry-EntryName-EntrySpec, Other-OtherName-OtherSpec, Opts, Code).
+
+%% rattle_mutual_shape(+Group, +Entry, -Other, -EntrySpec, -OtherSpec)
+%  Group is Entry/1 and one other predicate Other/1, each with the clauses above.
+%  A Spec is alt(Facts, Guard): Facts is [] or [B], the fact's integer, and Guard
+%  is G in the rule's N > G.
+rattle_mutual_shape(Group, Entry, Other, EntrySpec, OtherSpec) :-
+    msort(Group, Sorted),
+    length(Sorted, 2),
+    select(Entry/1, Sorted, [Other/1]),
+    Other \== Entry,
+    rattle_mutual_pred(Entry, Other, EntrySpec),
+    rattle_mutual_pred(Other, Entry, OtherSpec).
+
+rattle_mutual_pred(Pred, Callee, alt(Facts, Guard)) :-
+    functor(Head, Pred, 1),
+    findall(Head-Body, clause(user:Head, Body), Clauses),
+    partition(rattle_mutual_fact, Clauses, FactClauses, Rules),
+    Rules = [Rule],
+    rattle_mutual_rule(Rule, Callee, Guard),
+    length(FactClauses, NF), NF =< 1,
+    findall(B, ( member(H-true, FactClauses), arg(1, H, B) ), Facts),
+    forall(member(B, Facts), rattle_in_i64(B)).
+
+rattle_mutual_fact(_-true).
+
+rattle_mutual_rule(Head-Body, Callee, G) :-
+    arg(1, Head, N), var(N),
+    rattle_user_goal(Body, Body1),
+    nonvar(Body1), Body1 = (Guard, R1),
+    nonvar(R1), R1 = (Step, CallG),
+    nonvar(Guard), Guard = (A > G), A == N, rattle_in_i64(G),
+    nonvar(Step), Step = (N1 is E), var(N1), rattle_minus_k(E, N, 1),
+    rattle_distinct_vars([N, N1]),
+    rattle_user_goal(CallG, Call), nonvar(Call),
+    Call =.. [Callee, C], C == N1.
+
+% Rust dialect: one loop function per predicate (the entry first), plus a main.
+% Both loops are the same but for the state they start in, at_<entry>: true
+% while the clauses being applied to k are the entry's, false while they are
+% the other predicate's.
+rattle_mutual_code(Entry-EntryName-EntrySpec, Other-OtherName-OtherSpec, Opts, Code) :-
+    format(atom(StateVar), "at_~w", [EntryName]),
+    rattle_mutual_step(EntrySpec, EntryStep),
+    rattle_mutual_step(OtherSpec, OtherStep),
+    rattle_mutual_fn(EntryName, StateVar, true, EntryStep, OtherStep, EntryFn),
+    rattle_mutual_fn(OtherName, StateVar, false, EntryStep, OtherStep, OtherFn),
+    option(input(Input), Opts, fixed),
+    rattle_mutual_main(Input, EntryName, Opts, Main),
+    format(string(Code),
+'// Generated by UnifyWeaver Rattle Target - Mutual recursion (Rust dialect)
+// Predicates: ~w/1 and ~w/1 (each a loop that alternates between the two
+// while counting n down; true where the Prolog succeeds, false where it fails)
+
+~s
+~s
+~s', [Entry, Other, EntryFn, OtherFn, Main]).
+
+% The block for one predicate's clauses at k: its fact, then its rule's guard;
+% past the guard, the rule's call moves on to the other predicate at k - 1.
+rattle_mutual_step(alt(Facts, G), Text) :-
+    (   Facts = [B]
+    ->  format(string(FactText), "            if k == ~d {\n                return true;\n            }\n", [B])
+    ;   FactText = ""
+    ),
+    format(string(Text), "~s            if k <= ~d {\n                return false;\n            }\n", [FactText, G]).
+
+rattle_mutual_fn(Name, StateVar, Start, EntryStep, OtherStep, Fn) :-
+    format(string(Fn),
+'fn ~w(n: i64) -> bool {
+    let mut k: i64 = n;
+    let mut ~w: bool = ~w;
+    loop {
+        if ~w {
+~s        } else {
+~s        }
+        k = k - 1;
+        ~w = !~w;
+    }
+}
+', [Name, StateVar, Start, StateVar, EntryStep, OtherStep, StateVar, StateVar]).
+
+rattle_mutual_main(fixed, Name, Opts, Main) :-
+    !,
+    option(n(N), Opts, 0),
+    rattle_check_i64(N, rattle_mutual_n, compile_predicate/3),
+    format(string(Main),
+'fn main() {
+    println!("{}", ~w(~d));
+}
+', [Name, N]).
+rattle_mutual_main(args, Name, _Opts, Main) :-
+    !,
+    format(string(Call), "~w(driver_input)", [Name]),
+    rattle_driver_main(dialect, i64(-9223372036854775808, 9223372036854775807), Call, Main).
+rattle_mutual_main(Input, _, _, _) :-
     throw(error(domain_error(rattle_input, Input), context(rattle_target:compile_predicate/3, _))).
 
 %% ============================================

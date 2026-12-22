@@ -7,8 +7,10 @@ Status: Stage 1 done (`test_sum/3`); stage 2 is planned in
 S2.2 (`factorial/2` as a loop in both forms: the driver's domain `0..20`, and the
 `.rt` contract the counter-example search reads), S2.3 (`list_length/2` and the right
 folds, walked from right to left, in both forms, with the `.rt` contract that the search
-reads and the rewrite check's T2 matches) and S2.4's `.rs` form (`test_fib/2` as a
-loop over two running values, with the driver's domain `0..92`). Pinned against
+reads and the rewrite check's T2 matches), S2.4's `.rs` form (`test_fib/2` as a
+loop over two running values, with the driver's domain `0..92`) and S2.5's `.rs` form
+(`is_even/1` and `is_odd/1` as loops that alternate between the two, returning `bool`).
+Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
 
@@ -589,3 +591,75 @@ argument; the fixed `main` matches SWI for 0, 1, 2, 10 and 92; and each near-mis
 above is refused while the accepted ones are emitted. `test_fib/2` is exponential in
 SWI, so the large cases are compared with an iterative Fibonacci, which the tests first
 check against `test_fib/2` on `0..20`.
+
+## Stage 2, S2.5: mutual recursion, is_even/is_odd (`.rs` form)
+
+The mutual recursion hook accepts two predicates on one integer that call each other on
+`N - 1`, under any names. Each has at most one fact with an integer and exactly one rule
+`p(N) :- N > G, N1 is N - 1, q(N1)`, with `G` an integer and `q` the other predicate:
+
+```prolog
+is_even(0).
+is_even(N) :- N > 0, N1 is N - 1, is_odd(N1).
+is_odd(N) :- N > 0, N1 is N - 1, is_even(N1).
+```
+
+`is_odd(1)` with `N > 1` is the same pair, the clauses may come in any order, and SWI
+stores `N - 1` as `N + -1`, so that is the same rule. Only success or failure is asked of
+these predicates, so `p(n)` succeeds exactly when `n` is `p`'s fact, or `n > G` and
+`q(n - 1)` succeeds; the clauses' order doesn't change that. Refused: a group of another
+size, another arity, a second fact or rule, a fact that isn't an integer in the `i64`
+range, another guard (`N >= G`, `G < N`, none, a bound that isn't an `i64` integer),
+another step (`N - 2`, `N + 1`), the goals in another order, a call on `N`, an extra goal,
+and a call in another module. The hook is given the group, not the predicate asked for,
+so dispatch passes the entry (the function `main` calls) with the options.
+
+Each predicate is one function returning `bool`, a loop that alternates between the two
+predicates' clauses while counting `n` down (stage 2 plan, S2.5), not two functions that
+call each other, whose stack would grow with `n`:
+
+```rust
+fn is_even(n: i64) -> bool {
+    let mut k: i64 = n;
+    let mut at_is_even: bool = true;
+    loop {
+        if at_is_even {
+            if k == 0 {
+                return true;
+            }
+            if k <= 0 {
+                return false;
+            }
+        } else {
+            if k <= 0 {
+                return false;
+            }
+        }
+        k = k - 1;
+        at_is_even = !at_is_even;
+    }
+}
+```
+
+`is_odd` is the same loop starting with `at_is_even` false; the entry's function comes
+first. `k - 1` can't overflow, since `k > G >= i64::MIN`. Inputs the clauses don't cover
+fail as in Prolog, so `is_even(-2)` and `is_odd(0)` are `false`. Prolog success is `true`
+and failure is `false`: `main` prints the same text the SWI comparison prints and exits 0
+either way. Nothing overflows, so the domain is the whole `i64` range: `input(args)` is the
+stage 2 driver with `i64(i64::MIN, i64::MAX)`, which still refuses a missing argument or
+one that isn't an `i64` (golden file `tests/fixtures/rattle/is_even_args.rs`), and the
+default `input(fixed)` prints the answer for `n(N)` (default 0), any `i64`. The loop takes
+time in proportion to `n - G`, as the Prolog does. rustc warns that the function `main`
+doesn't call is never used.
+
+The plain `.rt` form (a pair of spec equations as the contract) waits until the
+counter-example search can read `bool` results and loops that alternate state (stage 2
+plan, rule 3), so in the plain form the pair is refused, and `rattle_specs/2` refuses it.
+
+Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
+the driver with `-C overflow-checks=on` and with `-O -C overflow-checks=off`, and it
+matches SWI on `-4..40`, 1000, 1001, 100000, 100001 and `i64::MIN`, for `is_even` and
+`is_odd` and for two other pairs the hook accepts (other facts and guards, and the
+clauses in another order), and refuses `2^63`, `abc`, `2.0`, the empty string and a
+missing argument; the fixed `main` matches SWI; and each near-miss shape above is refused
+while the accepted ones are emitted.
