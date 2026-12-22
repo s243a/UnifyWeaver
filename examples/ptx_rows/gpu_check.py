@@ -100,7 +100,16 @@ Checks, each printed as PASS / FAIL:
     the single pass, the checked wrapper at ``max_passes_needed`` and the
     in-kernel loop for each body, in a rotated order per round, with every
     mode's outputs checked against the single pass outside the timed
-    region; and trips per row, with the warp's maximum against its mean.
+    region; and trips per row, with the warp's maximum against its mean;
+22. slice 4 follow-up (note §10.4): every findall/3 list of
+    tests/test_ptx_rows.py (``FINDALL_CASES``) matches SWI and the
+    simulator, read back with ``RowPredicate.head_values``, with ok, bad,
+    incomplete (more answers than the declared maximum) and check_failed
+    rows;
+23. note §10.5: liked_walk/2, a count guard inside a looped site, through
+    the checked wrapper at one level per pass and at 2 passes, and with the
+    in-kernel loop (note §11) at both, a warmed call with no host sync,
+    matches SWI and the simulator.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -892,6 +901,63 @@ def main() -> int:
             print(f"  {name}: trips per row mean {float(trips.float().mean()):.2f}, "
                   f"max {int(trips.max())}; per warp max/mean {float((wmax / wmean).mean()):.2f}, "
                   f"warp max mean {float(wmax.mean()):.2f}")
+
+    # ---------------------------------------------------------------
+    # Slice 4 follow-up: findall/3 lists (note §10.4), aggregates inside a
+    # looped site (note §10.5)
+    @check("slice 4 follow-up: findall/3 lists match SWI and the simulator")
+    def _22():
+        kinds = set()
+        for pred, rows in T.FINDALL_CASES.items():
+            export = R.lower([], pred, T.AGG_FACTS, program_text=T.FINDALL)
+            want = R.oracle([], pred, T.AGG_FACTS, rows, program_text=T.FINDALL)
+            op = R.RowPredicateOp(export)
+            got = gpu_results(op, rows, dev)
+            for g in got:                      # kernel columns -> head values
+                g["outputs"] = op.rp.head_values(g["outputs"])
+            compare(pred, got, want)
+            compare(f"{pred} GPU vs simulator", got, op.rp.run_cpu(rows))
+            kinds |= {(g["status"], g["bad"] > 0) for g in got}
+        assert {("ok", False), ("ok", True), ("incomplete", False),
+                ("check_failed", False)} <= kinds, kinds
+
+    @check("slice 4 follow-up: an aggregate inside a looped site, fixed and checked passes")
+    def _23():
+        rows = T.LoopAggregateTest.ROWS * 20
+        want = R.oracle([], "liked_walk/2", T.LOOP_AGG_FACTS, rows, program_text=T.LOOP_AGG)
+        for opts in ({"levels_per_pass": 1}, {"passes": 2}):
+            export = R.lower([], "liked_walk/2", T.LOOP_AGG_FACTS, program_text=T.LOOP_AGG,
+                             options=opts)
+            assert export["loop"]["sites"][0]["resumed"], opts
+            op = R.RowPredicateOp(export)
+            x = torch.tensor(rows, dtype=torch.int64, device=dev)
+            r = op.checked(x, max_passes=10)
+            got = [{"status": R.STATUS_NAMES[int(st)], "outputs": o, "bad": int(b)}
+                   for o, b, st in zip(r["outputs"].cpu().tolist(), r["bad"].cpu().tolist(),
+                                       r["status"].cpu().tolist())]
+            compare(f"liked_walk/2 {opts}", got, want)
+            compare(f"liked_walk/2 {opts} GPU vs simulator", got, op.rp.run_cpu(rows, passes=10))
+        # [dot] on f6bef91: the same site looped inside one launch (note §11),
+        # a warmed call with no host sync, against SWI and the simulator.
+        for opts in ({"levels_per_pass": 1, "in_kernel": True}, {"passes": 2, "in_kernel": True}):
+            export = R.lower([], "liked_walk/2", T.LOOP_AGG_FACTS, program_text=T.LOOP_AGG,
+                             options=opts)
+            assert export["loop"]["sites"][0]["resumed"], opts
+            op = R.RowPredicateOp(export)
+            x = torch.tensor(rows, dtype=torch.int64, device=dev)
+            op(x)                                       # first use may sync
+            torch.cuda.synchronize()
+            torch.cuda.set_sync_debug_mode("error")
+            try:
+                outs, bad, status = op(x)
+            finally:
+                torch.cuda.set_sync_debug_mode("default")
+            assert outs.is_cuda and bad.is_cuda and status.is_cuda
+            got = [{"status": R.STATUS_NAMES[int(st)], "outputs": o, "bad": int(b)}
+                   for o, b, st in zip(outs.cpu().tolist(), bad.cpu().tolist(),
+                                       status.cpu().tolist())]
+            compare(f"liked_walk/2 {opts}", got, want)
+            compare(f"liked_walk/2 {opts} GPU vs simulator", got, op.rp.run_cpu(rows))
 
     passed = 0
     for name, fn in checks:
