@@ -188,6 +188,14 @@ error in SWI's order (a walk past its bound, a running sum past 2^24)
 ends the aggregate, as an exception ends SWI's. `max` and `min` of
 nothing fail, as SWI's do.
 
+`findall(T, G, L)` compiles when `L` is a head output declared with
+`:- ptx_list_output(PI, Pos, max_length(M))` and used nowhere else (note
+§10.4). The list is `1 + M` kernel columns, its length and its elements
+padded with 0, and more than `M` answers make the row `incomplete`.
+`RowPredicate.head_values` reads a row's columns back as a list. An
+aggregate may also sit inside a looped recursion site (note §10.5), as a
+guard or an input of the recursive call.
+
 With that, the addendum's own `tree_distance/3` lowers from its clauses,
 given `ptx_tree(root/1, parent/2)`, `ids([2])` on `parent/2` and a bound
 on `anc/2`. It is a parity check on the named methods, not a production

@@ -30,6 +30,11 @@
 %   :- ptx_named(tree_distance/3).      has a named method (its own kernel)
 %   :- ptx_disjoint(root/1, parent/2).  no key has facts in both tables,
 %                                       checked when the facts are loaded
+%   :- ptx_list_output(all/2, 2, max_length(8)).
+%                                       head output 2 of all/2 is a list
+%                                       of at most 8 integers, built by
+%                                       one findall/3 in the predicate's
+%                                       own clauses (note S5, §10.4)
 %   :- dynamic(root/1).                 a fact table with no declared key
 %
 % Static facts in Program are a table too; their functionality is checked
@@ -73,6 +78,7 @@
 %   S4  recursive_call(PI)
 %   S5  aggregate(Op, slots(N), Labels)   N = per-row slots of the generic
 %       unrolling (the product of the enumeration and test sizes inside)
+%       findall(max_length(M), slots(N), Labels)   a list output (§10.4)
 %   S6  call(PI, inline, test|det|enum(N))   call(PI, prior_launch)
 %
 % Tested by tests/test_ptx_body_shape.pl.
@@ -159,7 +165,7 @@ top_verdict(pred(_, _, Kind, How, _, _, _, _), Verdict, Det) :-
 build_ctx(Program, Ctx) :-
     foldl(add_item, Program,
           ctx{clauses:[], modes:[], tables:[], bounds:[], named:[],
-              disjoint:[], dynamic:[]}, Ctx0),
+              disjoint:[], dynamic:[], lists:[]}, Ctx0),
     reverse(Ctx0.clauses, Cls),
     Ctx = Ctx0.put(clauses, Cls).
 
@@ -184,6 +190,20 @@ add_directive(ptx_bound(PI, max_depth(K)), C0, C) :- !,
     C = C0.put(bounds, [bound(PI, K)|C0.bounds]).
 add_directive(ptx_named(PI), C0, C) :- !,
     C = C0.put(named, [named(PI)|C0.named]).
+add_directive(ptx_list_output(PI, Pos, max_length(M)), C0, C) :- !,
+    (   PI = N/A, atom(N), integer(A), integer(Pos), Pos >= 1, Pos =< A
+    ->  true
+    ;   domain_error(ptx_list_output, ptx_list_output(PI, Pos, max_length(M)))
+    ),
+    must_be(nonneg, M),
+    % [dot] on 9cff8d7: two different maxima for one output would let the
+    % classifier, the lowering and the oracle each read another one.
+    (   member(list_output(PI, Pos, M0), C0.lists), M0 \== M
+    ->  domain_error(one_ptx_list_output_per_position,
+                     ptx_list_output(PI, Pos, max_length(M0)) - max_length(M))
+    ;   true
+    ),
+    C = C0.put(lists, [list_output(PI, Pos, M)|C0.lists]).
 add_directive(ptx_disjoint(A, B), C0, C) :- !,
     C = C0.put(disjoint, [disjoint(A, B)|C0.disjoint]).
 add_directive(dynamic(Spec), C0, C) :- !,
@@ -519,7 +539,7 @@ classify_clause(Env, Cx, I, H-B, cr(I, Result, Extras)) :-
     Env = env(_, Mode, _, _),
     var_counts(H-B, Counts),
     St0 = st{bound:[], size:1, slots:1, rec:0, fanout:none, why:none,
-             obls:[], hints:[], callees:[]},
+             obls:[], hints:[], callees:[], head:H},
     catch(( head_in(H, Mode, St0, St1, HLabels, OutArgs),
             body(B, Env, Counts, Cx, St1, St2, BLabels),
             outputs_bound(OutArgs, St2, OLabels),
@@ -628,6 +648,18 @@ goal(aggregate_all(Spec, G, R), Env, Counts, _, St0, St, [aggregate(Op, slots(N)
     ),
     St2 = St1.put(slots, St1.slots * N),
     merge_extras(SG, St2, St).
+goal(findall(T, G, L), Env, Counts, Cx, St0, St, [findall(max_length(M), slots(N), Lab)]) :- !,
+    findall_list(Env, L, Counts, Cx, St0, M),
+    sub_body(G, Env, Counts, agg, St0, SG, Lab),
+    finite(SG.size),
+    (   integer(T) -> true
+    ;   var(T), is_bound(T, SG) -> true
+    ;   refuse(findall_template(T))
+    ),
+    N = SG.slots,
+    add_bound([L], St0, St1),
+    St2 = St1.put(slots, St1.slots * N),
+    merge_extras(SG, St2, St).
 goal(G, _, _, _, _, _, _) :-
     functor(G, F, A),
     variable_length(F/A), !,
@@ -656,6 +688,22 @@ user_pred(Ctx, PI) :-
     ;   memberchk(PI, Ctx.dynamic)
     ;   PI = N/A, functor(H, N, A), memberchk(H-_, Ctx.clauses)
     ), !.
+
+% findall(T, G, L) with a list output (note §10.4): L is an output of the
+% predicate being classified (its own clause, not a callee's), declared
+% with `:- ptx_list_output(PI, Pos, max_length(M))`, and occurs nowhere
+% else in the clause, so the list is only handed out, never read. A list
+% row has no other place to go: kernel outputs are fixed columns, here a
+% count and M padded elements. Anything else stays refused as a
+% variable-length output.
+findall_list(env(PI, _, Ctx, Stack), L, Counts, Cx, St, M) :-
+    (   var(L), \+ is_bound(L, St) -> true ; refuse(findall_list_not_fresh) ),
+    (   Cx == det, Stack = [PI] -> true ; refuse(findall_not_in_top_clause) ),
+    (   arg(Pos, St.head, X), X == L, memberchk(list_output(PI, Pos, M0), Ctx.lists)
+    ->  M = M0
+    ;   refuse(variable_length_output(findall/3))
+    ),
+    (   member(V-2, Counts), V == L -> true ; refuse(findall_list_used(Pos)) ).
 
 variable_length(findall/3).
 variable_length(findall/4).
@@ -962,6 +1010,7 @@ label_in(L, Labels) :-
     ;   L0 = if_then_else(A, B, C), append([A, B, C], Sub), label_in(L, Sub)
     ;   L0 = negation(Sub), label_in(L, Sub)
     ;   L0 = aggregate(_, _, Sub), label_in(L, Sub)
+    ;   L0 = findall(_, _, Sub), label_in(L, Sub)
     ).
 
 label_shape(member(_, _), s1).
@@ -973,6 +1022,7 @@ label_shape(if_then_else(_, _, _), s3).
 label_shape(negation(_), s3).
 label_shape(recursive_call(_), s4).
 label_shape(aggregate(_, _, _), s5).
+label_shape(findall(_, _, _), s5).
 label_shape(call(_, _, _), s6).
 label_shape(call(_, prior_launch), s6).
 
@@ -1011,6 +1061,10 @@ shape_reason_tier(no_primitive(_), host).
 shape_reason_tier(side_effect(_), host).
 shape_reason_tier(meta_call(_), host).
 shape_reason_tier(variable_length_output(_), host).
+shape_reason_tier(findall_list_not_fresh, host).
+shape_reason_tier(findall_not_in_top_clause, host).
+shape_reason_tier(findall_list_used(_), host).
+shape_reason_tier(findall_template(_), host).
 shape_reason_tier(unbounded(_), host).
 shape_reason_tier(unbounded(_, _), host).
 shape_reason_tier(not_exact(_), array).

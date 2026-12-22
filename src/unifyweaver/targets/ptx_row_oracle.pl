@@ -15,7 +15,9 @@
 %                  position. Checked before anything runs ([dot] on #4528).
 %   check_failed   another input, or the value of an arithmetic expression
 %                  node, is not an integer within +-2^24 (exact mode)
-%   incomplete     a recursion with a declared bound
+%   incomplete     a findall/3 found more answers than its list output's
+%                  declared maximum length (note §10.4), or
+%                  a recursion with a declared bound
 %                  (`:- ptx_bound(PI, max_depth(K))`) made a call past it:
 %                  the first call of PI is level 0, a recursive call made
 %                  at level D is level D + 1, and a call at level K + 1
@@ -165,6 +167,12 @@ solve(G, _, _, _) :-
     call(G2).
 solve(aggregate_all(Spec, G, Res), aggregate_all(_, TG, _), Pos, Ctx) :- !,
     aggregate(Spec, G, TG, Res, Pos, Ctx).
+solve(findall(T, G, L), findall(_, TG, TL), Pos, Ctx) :- !,
+    list_bound(TL, Ctx, M),
+    Ctx2 = Ctx.put(agg, true),
+    findall(T, solve(G, TG, Pos, Ctx2), Xs),
+    length(Xs, N),
+    (   N > M -> throw(row_status(incomplete)) ; L = Xs ).
 solve(X = Y, _, _, _) :- !, X = Y.
 solve(X == Y, _, _, _) :- !, X == Y.
 solve(X \== Y, _, _, _) :- !, X \== Y.
@@ -241,7 +249,7 @@ rule_call(G, T, Pos, Ctx) :-
             TH =.. [_|THArgs],
             head_positions(THArgs, TArgs, Pos, Pos2),
             H = G,
-            solve(B, TB, Pos2, Ctx2) ),
+            solve(B, TB, Pos2, Ctx2.put(head, N/A-TH)) ),
     (   get_dict(agg, Ctx, true)
     ->  call(Try)                    % inside an aggregate every proof counts
     ;   once(Try)
@@ -289,6 +297,17 @@ agg_final(count, F, V) :- ( F == none -> V = 0 ; V = F ).
 agg_final(sum(_), F, V) :- ( F == none -> V = 0 ; V = F ).
 agg_final(max(_), F, F) :- F \== none.
 agg_final(min(_), F, F) :- F \== none.
+
+% findall/3 with a list output (note §10.4): every proof of G, as SWI's
+% findall/3; an error inside G ends the row. More proofs than the
+% declared maximum length of the head output that receives the list make
+% the row incomplete, as a recursion past its bound does.
+list_bound(TL, Ctx, M) :-
+    (   get_dict(head, Ctx, PI-TH), arg(Pos, TH, X), X == TL,
+        member((:- ptx_list_output(PI, Pos, max_length(M))), Ctx.program)
+    ->  true
+    ;   throw(error(domain_error(declared_list_output, TL), ptx_row_oracle))
+    ).
 
 % Head variables of the callee's template that stand for a caller head
 % input keep its position. (No findall: it would copy the variables.)
