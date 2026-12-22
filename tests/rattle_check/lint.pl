@@ -80,7 +80,8 @@ non_std_use(Text, Crate) :-
     Crate \== "",
     \+ memberchk(Crate, ["std","core","alloc","crate","self","super"]).
 
-%% allowlist_problems(+Text, -Unknown): method calls `.name(` absent from the allowlist
+%% allowlist_problems(+Text, -Unknown): method calls `.name(` absent from the allowlist,
+%% outside contract clauses and ghost blocks (scan//1)
 allowlist_problems(Text0, Unknown) :-
     text_to_string(Text0, Text),
     source_dir(Dir),
@@ -157,11 +158,30 @@ called_method(Text, M) :-
     phrase(scan(Ms), Codes),
     member(M, Ms).
 
-% scan: collect names in `.name(` (spaces allowed before the paren); deterministic
+% scan: collect names in `.name(` (spaces allowed before the paren); deterministic.
+% A contract clause (`requires { ... }`, `ensures { ... }` and the other clause
+% words) and a `ghost { ... }` block hold AnTT, not Rust, so they are skipped:
+% `specs.RightSumsFit (pos 0)` names a definition, not a method. Words are read
+% whole, so `xrequires {` is not a clause.
 scan(Ms) --> [0'.], ident(Cs), ws, "(", { Cs = [C|_], \+ code_type(C, digit) }, !,
     { string_codes(N, Cs), Ms = [N|T] }, scan(T).
+scan(Ms) --> ident([C|Cs]), !,
+    (   { string_codes(W, [C|Cs]), antt_block_word(W) }, ws, "{"
+    ->  skip_block(0), scan(Ms)
+    ;   scan(Ms)
+    ).
 scan(Ms) --> [_], !, scan(Ms).
 scan([]) --> [].
+
+antt_block_word(W) :- clause_word(W).
+antt_block_word("ghost").
+
+% After the opening brace: up to its closing brace, nested braces included.
+skip_block(D) --> "{", !, { D1 is D + 1 }, skip_block(D1).
+skip_block(0) --> "}", !.
+skip_block(D) --> "}", !, { D1 is D - 1 }, skip_block(D1).
+skip_block(D) --> [_], !, skip_block(D).
+skip_block(_) --> [].
 ident([C|T]) --> [C], { code_type(C, csym) }, !, ident(T).
 ident([]) --> [].
 ws --> [C], { code_type(C, space) }, !, ws.
