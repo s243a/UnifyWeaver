@@ -95,6 +95,32 @@ Second review round:
   their number. SWI's canonicalisation of variable slots would remove that
   too; not done here.
 
+Third review round:
+
+* **NaN, signed zero, a total order.** `compare_exact` left a NaN to
+  `partial_cmp(...).unwrap_or(Equal)`, so a NaN compared equal to every
+  float: not a total order. A meta-called setof over
+  `[1.0, nan, 0.0, -0.0, 0, nan, -inf, 0.0]` gave five answers (SWI: six),
+  and `bagof` grouped by NaN, -0.0 and 0.0 witnesses gave
+  `[[1],[2,3],[4]]` (SWI: `[[1,4],[3],[2]]`). `compare_exact` now orders a
+  NaN before every other number (also -inf), all NaNs equal, and -0.0
+  before 0.0, as SWI-Prolog (9.0.4 and later); `compare_std` is unchanged.
+  The variant check for witness keys compares numbers with
+  `compare_exact` (SWI's `=@=`: NaN is a variant of NaN, -0.0 is not one of
+  0.0), and a group's witness is unified with its first key only, as SWI's
+  `pick/3` (the keys are identical by then; float unification never
+  equates two NaNs). Lib test
+  `compare_exact_orders_nan_signed_zero_and_infinities` (NaN, -NaN, ±inf,
+  ±0.0, floats, integers, 2^53 and 2^53+1, every pair; `compare_std`
+  unchanged); harness `meta_setof_nan_zero` and `bagof_nan_zero_witness`
+  (NaN from `X is nan` and the literal `-0.0` reach the generated runtime),
+  both failing without the change.
+
+Found on the way, not changed (both machines, older gaps): `-0.0 == 0.0`
+succeeds (SWI: not identical); `X is -(0.0)` loses the sign; `0.0/0.0`
+fails instead of raising `evaluation_error(undefined)`; with `X is nan`,
+`X =\= X` fails; `write/1` prints NaN as `NaN` and -0.0 as `-0`.
+
 A finding on the way, **not changed here, on both machines**: a
 `call(G)` with `G` bound at run time, inside a findall goal, gives only its
 first solution (`G = member(X, [1,2,3]), findall(X, call(G), L)` gives
@@ -118,12 +144,12 @@ in the findall goal so that it tests the grouping.
 
 `tests/test_wam_rust_r6b_meta_on_cells.pl`, `value_differs` programs
 (cells pinned to SWI-Prolog's answer, the `Value` machine's
-existence_error pinned), both emit modes, 19 programs and one `pinned`
+existence_error pinned), both emit modes, 21 programs and one `pinned`
 program: `findall/4` (body
 and meta-called); `bagof/3` and `setof/3` grouped by one and two
 witnesses, with `^`, empty, sorted and deduplicated, variant witnesses
-(also with variables in the keys), integers beyond float precision, integers
-against floats, in
+(also with variables in the keys, and NaN, -0.0 and 0.0 keys), integers
+beyond float precision, integers against floats, NaN and signed zero, in
 a disjunction backtracked into for every group, after a cut, over a
 dynamic predicate, throwing; meta-called `forall/2` true, false, stopping
 at the first counterexample, throwing. The harness's no-bridge check

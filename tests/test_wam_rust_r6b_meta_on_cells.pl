@@ -312,6 +312,26 @@ r6_clause(meta_setof_mixed_small,
                findall(T, ( member(Y, L), ( integer(Y) -> T = Y ; Y < 0 -> T = f_neg1 ; Y < 1.2 -> T = f_1 ; T = f_1_5 ) ), Ts),
                write(Ts), nl)).
 r6_expect(meta_setof_mixed_small, value_differs('', error(existence_error(procedure, setof/3)))).
+% NaN, signed zero and infinity in setof/3 (SWI-Prolog's standard order: NaN
+% before every number and all NaNs equal, -inf, -0.0 before 0.0, a float
+% before the integer it ties with): six distinct answers, the integer 0 the
+% fifth. Floats print as f (write/1's float text is not compared here).
+r6_clause(meta_setof_nan_zero,
+          (r6_meta_setof_nan_zero :-
+               N is nan, I is -inf,
+               G = setof(X, member(X, [1.0, N, 0.0, -0.0, 0, N, I, 0.0]), L),
+               call(G),
+               findall(T, ( member(Y, L), ( integer(Y) -> T = Y ; T = f ) ), Ts),
+               write(Ts), nl)).
+r6_expect(meta_setof_nan_zero, value_differs('', error(existence_error(procedure, setof/3)))).
+% bagof/3 grouped by a NaN, -0.0 or 0.0 witness: the NaN answers are one
+% group, -0.0 and 0.0 are two (SWI's =@=), in that order
+r6_clause(bagof_nan_zero_witness,
+          (r6_bagof_nan_zero_witness :-
+               N is nan,
+               findall(L, bagof(V, member(K-V, [N-1, 0.0-2, (-0.0)-3, N-4]), L), Ls),
+               write(Ls), nl)).
+r6_expect(bagof_nan_zero_witness, value_differs('', error(existence_error(procedure, bagof/3)))).
 % bagof with a free witness whose keys hold fresh variables, in proof order
 % f(_,a), f(_,b), f(_,a): the two f(_,a) keys are variants, so they are one
 % group (a: [1,3]; b: [2]), as SWI-Prolog's bind_bagof_keys makes them; the

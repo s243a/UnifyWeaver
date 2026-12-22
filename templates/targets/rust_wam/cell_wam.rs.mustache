@@ -4531,10 +4531,11 @@ impl CellWam {
     /// variables (those not in the template and not bound by a leading
     /// `V^`) are the witness. Without one, the answers as findall/3 gives
     /// them (setof: sorted, duplicates removed), failing when there are
-    /// none. With one, the `Witness-Template` answers are key-sorted (setof:
-    /// sorted as pairs, duplicates removed) and each run of variant
-    /// witnesses is one solution, in order, the witness unified with each
-    /// of the run's keys; later runs are the redo.
+    /// none. With one, variant witnesses are first bound to one another
+    /// (bind_bagof_keys), the `Witness-Template` answers are key-sorted in
+    /// `compare_exact` order (setof: sorted as pairs, duplicates removed) and
+    /// each run of identical witnesses is one solution, in order, the witness
+    /// unified with the run's first key; later runs are the redo.
     fn meta_bagof(&mut self, set: bool) -> Option<bool> {
         use std::cmp::Ordering;
         let (template, goal0, result) = (self.arg_reg(1)?, self.arg_reg(2)?, self.arg_reg(3)?);
@@ -4640,14 +4641,19 @@ impl CellWam {
     }
 
     /// Solution `idx` on of a grouped bagof/setof: the witness unified with
-    /// the run's keys, the result with its templates (setof: sorted, without
+    /// the run's first key, the result with its templates (setof: sorted, without
     /// duplicates); a later run left is the redo. Every cell here existed
     /// before the choice point's scope opened.
     fn bag_deliver(&mut self, groups: Arc<Vec<Vec<(Cell, Cell)>>>, mut idx: usize, witness: Cell, result: Cell, set: bool, pc: u32) -> bool {
         use std::cmp::Ordering;
         while idx < groups.len() {
             let s = self.m.open_scope(ScopePolicy::ATTEMPT);
-            let mut ok = groups[idx].iter().all(|&(k, _)| self.m.unify(witness, k));
+            // The group's keys are identical (variants bound before the
+            // sort, ground keys equal in `compare_exact`), so the witness is
+            // unified with the first, as SWI-Prolog's pick/3 does; unifying
+            // it with each key again would fail for NaN keys (float
+            // unification never equates two NaNs).
+            let mut ok = self.m.unify(witness, groups[idx][0].0);
             if ok {
                 let mut items: Vec<Cell> = groups[idx].iter().map(|&(_, t)| t).collect();
                 if set {
@@ -4673,6 +4679,15 @@ impl CellWam {
             idx += 1;
         }
         false
+    }
+
+    /// An integer or a float (not a bool).
+    fn is_number(&self, d: Cell) -> bool {
+        match d.tag() {
+            Tag::Int => true,
+            Tag::Box => matches!(self.m.box_val(d), Boxed::Float(_) | Boxed::BigInt(_)),
+            _ => false,
+        }
     }
 
     /// Are `a` and `b` variants (equal up to a renaming of variables)?
@@ -4708,7 +4723,15 @@ impl CellWam {
                 }
                 (Tag::Ref, _) | (_, Tag::Ref) | (Tag::Str, _) | (_, Tag::Str) | (Tag::Lis, _) | (_, Tag::Lis) => return false,
                 _ => {
-                    if !self.m.identical(dx, dy) {
+                    // Numbers by `compare_exact` (SWI-Prolog's `=@=`: NaN is
+                    // a variant of NaN, -0.0 is not one of 0.0); other
+                    // atomics as `==`.
+                    let same = if self.is_number(dx) && self.is_number(dy) {
+                        self.m.compare_exact(dx, dy) == std::cmp::Ordering::Equal
+                    } else {
+                        self.m.identical(dx, dy)
+                    };
+                    if !same {
                         return false;
                     }
                 }

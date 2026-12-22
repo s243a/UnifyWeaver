@@ -2037,8 +2037,14 @@ impl CellMachine {
         }
     }
 
-    /// A float's value (`None` for an integer, a NaN or a bool; a NaN keeps
-    /// today's comparison).
+    /// Is `d` a NaN float?
+    #[inline]
+    fn is_nan(&self, d: Cell) -> bool {
+        d.tag() == Tag::Box && matches!(self.box_val(d), Boxed::Float(f) if f.is_nan())
+    }
+
+    /// A float's value (`None` for an integer, a NaN or a bool;
+    /// `compare_exact` orders a NaN before it reads this).
     #[inline]
     fn num_float(&self, d: Cell) -> Option<f64> {
         match d.tag() {
@@ -2202,7 +2208,23 @@ impl CellMachine {
                 if EXACT {
                     // SWI-Prolog's standard order of numbers (9.1.4 on):
                     // by exact value, an integer against a float without
-                    // rounding the integer; on a tie the float first.
+                    // rounding the integer; on a tie the float first. A NaN
+                    // is before every other number (also -inf), all NaNs
+                    // equal; -0.0 is before 0.0. A total order, so setof/3
+                    // and bagof/3 neither merge nor drop answers.
+                    match (self.is_nan(da), self.is_nan(db)) {
+                        (true, true) => return Ordering::Equal,
+                        (true, false) => return Ordering::Less,
+                        (false, true) => return Ordering::Greater,
+                        (false, false) => {}
+                    }
+                    if let (Some(x), Some(y)) = (self.num_float(da), self.num_float(db)) {
+                        return match x.partial_cmp(&y).unwrap_or(Ordering::Equal) {
+                            // only 0.0 and -0.0 compare equal as distinct floats
+                            Ordering::Equal => y.is_sign_negative().cmp(&x.is_sign_negative()),
+                            o => o,
+                        };
+                    }
                     match (self.num_i64(da), self.num_i64(db)) {
                         (Some(x), Some(y)) => return x.cmp(&y),
                         (Some(x), None) => {
