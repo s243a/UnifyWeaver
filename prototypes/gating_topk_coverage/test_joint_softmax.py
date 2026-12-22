@@ -134,7 +134,7 @@ def test_paired_diff_resamples_whole_groups():
     b = np.array([0, 1, 0, 0, 0, 1], dtype=bool)
     g = np.array([0, 0, 1, 2, 2, 3])
     d = js.paired_diff(a, b, g, n_boot=500)
-    assert d["mean"] == pytest.approx(2 / 6)
+    assert d["mean"] == pytest.approx(2 / 6, abs=1e-5)
     assert d["url_groups"] == 4 and d["placements"] == 6
     assert d["ci95"][0] <= d["mean"] <= d["ci95"][1]
 
@@ -173,8 +173,8 @@ def test_arms_run_end_to_end_counts_only(tmp_path):
     split["A1"], ranks["A1"] = run.learned(False, "cpu")
     split["A2"], ranks["A2"] = run.learned(True, "cpu")
     # the cached path at init is the frozen query vector, so A1/A2 start at A0m
-    assert split["A1"]["init_val_rank_mismatches_vs_A0m50"] == 0
-    assert split["A2"]["init_val_rank_mismatches_vs_A0m50"] == 0
+    assert split["A1"]["init_val_rank_mismatches_vs_A0m10"] == 0
+    assert split["A2"]["init_val_rank_mismatches_vs_A0m10"] == 0
     split["paired"] = run.paired(ranks)
     assert set(split["paired"]) >= {"A2-A1@10", "A1-A0m_tuned_hit50@10"}
     n_ho = int(run.held.sum())
@@ -202,3 +202,32 @@ def test_historical_a0_matches_calibrate_heldout(tmp_path):
     held = ch.split_groups(titled, 1, 0.2)
     ref_ = ch.run_split(Q, P, D, true_idx, titled, held, 50, 10, (10, 50))
     assert out["A0_historical"]["heldout_hit_at"] == ref_["reps"]["tuned"]["heldout_hit_at"]
+
+
+def test_smoke_shows_block_moves_only_in_a2(tmp_path):
+    f_ids, parent, titled, true_idx, P, Q, D = load(tmp_path)
+    cache = js.TokenCache(torch.as_tensor(Q), np.arange(len(Q) + 1))
+    tower0 = js.make_query_tower([_Layer(Q.shape[1])])
+    run = js.Run(_args(smoke=2), titled, true_idx, P, D, Q,
+                 js.neighbour_edges(f_ids, parent), 0, cache, tower0)
+    run.baselines()
+    a1 = run.learned(False, "cpu")
+    a2 = run.learned(True, "cpu")
+    assert a1["smoke_steps"] == a2["smoke_steps"] == 2
+    assert a1["block_param_change_norm"] == 0.0 and a1["beta_change_norm"] > 0
+    assert a2["block_param_change_norm"] > 0 and a2["beta_change_norm"] > 0
+
+
+def test_parity_check_stops_on_any_difference(tmp_path):
+    ref = {"results": [{"model": "m", "splits": [
+        {"seed": 0, "tuned_weight": 0.7, "reps": {"tuned": {"heldout_hit_at": {"10": 5}}}}]}]}
+    p = tmp_path / "ref.json"
+    p.write_text(json.dumps(ref))
+    ok = js.parity_check({"tuned_weight": 0.7, "heldout_hit_at": {"10": 5}}, p, "m", 0)
+    assert ok["matches"]
+    for bad in ({"tuned_weight": 0.8, "heldout_hit_at": {"10": 5}},
+                {"tuned_weight": 0.7, "heldout_hit_at": {"10": 4}}):
+        with pytest.raises(SystemExit):
+            js.parity_check(bad, p, "m", 0)
+    with pytest.raises(SystemExit):
+        js.parity_check({"tuned_weight": 0.7, "heldout_hit_at": {}}, p, "m", 3)

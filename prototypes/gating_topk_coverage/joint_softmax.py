@@ -375,9 +375,15 @@ def report_ranks(ranks, gids, anyhome=None):
     return out
 
 
+def reset_peak(device):
+    if str(device).startswith("cuda"):
+        _torch().cuda.reset_peak_memory_stats()
+
+
 def peak_mem(device):
     torch = _torch()
-    out = {"host_max_rss_mib": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)}
+    out = {"process_max_rss_mib_since_start":
+           round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)}
     if str(device).startswith("cuda"):
         out["gpu_peak_allocated_mib"] = round(torch.cuda.max_memory_allocated() / 2**20, 1)
         out["gpu_peak_reserved_mib"] = round(torch.cuda.max_memory_reserved() / 2**20, 1)
@@ -472,12 +478,15 @@ class Run:
         a = self.a
         torch.manual_seed(a.train_seed)
         rng = np.random.default_rng(a.train_seed)
+        reset_peak(device)
         sc = Scorer(self.P, self.clouds, self.edges, device)
-        w0 = self.a0m[50][0]
+        w0 = self.a0m[10][0]            # both arms start at the hit@10-tuned fit-only mix
         beta = init_beta(w0, a.inv_temp, device).requires_grad_(True)
         tower = copy.deepcopy(self.tower0).to(device)
         for p in tower.parameters():
             p.requires_grad_(train_block)
+        probe = next(iter(tower.parameters()))       # one block weight, to show it moves (A2) or not
+        probe0, beta0 = probe.detach().clone(), beta.detach().clone()
         tower.eval()
         opt_b = torch.optim.Adam([beta], lr=a.lr_beta)
         opt_e = (torch.optim.AdamW(tower.parameters(), lr=a.lr_encoder,
@@ -516,7 +525,11 @@ class Run:
 
         val_gid = group_ids(self.titled, self.val_idx)
         init_val = ranks(self.val_idx)
-        a0m_val = self.a0m[50][2]
+        a0m_val = self.a0m[10][2]
+        if getattr(self, "init_val_A1", None) is not None and not np.array_equal(
+                init_val, self.init_val_A1):
+            raise SystemExit("A1 and A2 disagree at initialisation")
+        self.init_val_A1 = init_val
         history = [{"epoch": 0, "val_hit_at_10": int((init_val <= 10).sum())}]
         best = (int((init_val <= 10).sum()), 0, beta.detach().clone(),
                 copy.deepcopy(tower.state_dict()) if train_block else None)
@@ -544,10 +557,18 @@ class Run:
                     lg = sc.logits(q, mrows, beta)
                     loss = torch.nn.functional.cross_entropy(
                         lg, true_t[mrows], reduction="sum") / len(rows)
+                    if not torch.isfinite(loss):
+                        raise SystemExit(f"non-finite loss at step {steps}")
                     loss.backward()
-                    total += float(loss)
+                    total += float(loss.detach())
                     del lg, loss, q
                     release()
+                grads = [beta.grad] + ([q.grad for q in tower.parameters()
+                                        if q.grad is not None] if train_block else [])
+                if not all(torch.isfinite(g).all() for g in grads if g is not None):
+                    raise SystemExit(f"non-finite gradient at step {steps}")
+                if train_block and steps == 0 and probe.grad is None:
+                    raise SystemExit("the query block got no gradient")
                 opt_b.step()
                 if opt_e:
                     opt_e.step()
@@ -555,6 +576,8 @@ class Run:
                 steps += 1
                 if a.smoke and steps >= a.smoke:
                     return {"smoke_steps": steps, "seconds": round(time.time() - t0, 1),
+                            "beta_change_norm": float((beta.detach() - beta0).norm()),
+                            "block_param_change_norm": float((probe.detach() - probe0).norm()),
                             **peak_mem(device)}
             vr = ranks(self.val_idx)
             vh = int((vr <= 10).sum())
@@ -576,7 +599,10 @@ class Run:
             "epochs_run": history[-1]["epoch"], "best_epoch": best[1], "seconds": seconds,
             "history": history,
             "beta": {f: round(float(v), 5) for f, v in zip(FEATURES, best[2].cpu())},
-            "init_val_rank_mismatches_vs_A0m50": int((init_val != a0m_val).sum()),
+            "init_weight": w0,
+            "init_val_rank_mismatches_vs_A0m10": int((init_val != a0m_val).sum()),
+            "init_val_hit10_flips_vs_A0m10": int(((init_val <= 10) != (a0m_val <= 10)).sum()),
+            "block_param_change_norm": round(float((probe.detach() - probe0).norm()), 6),
             "val": report_ranks(va_r, val_gid),
             "heldout": report_ranks(ho_r, self.ho_gid, ho_any),
             **peak_mem(device),
@@ -626,14 +652,21 @@ def snapshot_path(model_name, revision):
 
 
 def parity_check(report_a0, parity_json, model, seed):
+    """Compare A0_historical with #4560's committed counts; stop on any difference."""
     with open(parity_json) as fh:
         ref = json.load(fh)
-    res = next(r for r in ref["results"] if r["model"] == model)
-    split = next(s for s in res["splits"] if s["seed"] == seed)
+    res = next((r for r in ref["results"] if r["model"] == model), None)
+    split = res and next((s for s in res["splits"] if s["seed"] == seed), None)
+    if split is None:
+        raise SystemExit(f"parity reference has no {model} seed {seed}")
     want = split["reps"]["tuned"]["heldout_hit_at"]
     got = report_a0["heldout_hit_at"]
-    return {"matches": want == got, "expected": want, "got": got,
-            "expected_weight": split["tuned_weight"], "got_weight": report_a0["tuned_weight"]}
+    out = {"matches": want == got and split["tuned_weight"] == report_a0["tuned_weight"],
+           "expected": want, "got": got,
+           "expected_weight": split["tuned_weight"], "got_weight": report_a0["tuned_weight"]}
+    if not out["matches"]:
+        raise SystemExit("A0 does not reproduce #4560: " + json.dumps(out))
+    return out
 
 
 def main(argv=None):
@@ -668,6 +701,7 @@ def main(argv=None):
                     help="build the cache, run the cached-path checks, then stop")
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--batch-size", type=int, default=256, help="frozen encoder batch")
+    ap.add_argument("--cache-batch", type=int, default=64, help="queries per cache-build pass")
     ap.add_argument("--out")
     a = ap.parse_args(argv)
     arms = set(a.arms.split(","))
@@ -701,12 +735,12 @@ def main(argv=None):
     cache = tower0 = None
     if arms & {"A1", "A2"} or a.check_only or a.smoke:
         torch = _torch()
-        if str(a.device).startswith("cuda"):
-            torch.cuda.reset_peak_memory_stats()
+        reset_peak(a.device)
         path, _ = snapshot_path(a.model, a.revision)
         t0 = time.time()
         cache, tower0, full = build_cache(["query: " + t for t, _, _ in titled], path,
-                                          a.trainable_blocks, a.device, a.cache_dtype)
+                                          a.trainable_blocks, a.device, a.cache_dtype,
+                                          batch=a.cache_batch)
         lens = cache.lengths()
         tower0.to(a.device).eval()
         cached = []
@@ -729,14 +763,17 @@ def main(argv=None):
         print(json.dumps(report["cache"]), file=sys.stderr)
         if report["cache"]["cos_cached_vs_full_min"] < 0.999:
             raise SystemExit("cached query path does not reproduce the full forward")
+        if report["cache"]["cos_cached_vs_st_min"] < 0.999:
+            raise SystemExit("cached query path does not reproduce the sentence-transformers vectors")
         if a.check_only:
             _write(report, a.out)
             return
     for seed in seeds:
         run = Run(a, titled, true_idx, P, D, Q, edges, seed, cache, tower0)
         if a.smoke:
-            run.a0m = {50: (0.7, None, None)}
-            report["smoke"] = run.learned(True, a.device)
+            run.a0m = {10: (0.7, None, None), 50: (0.7, None, None)}
+            report["smoke"] = {"A1": run.learned(False, a.device),
+                               "A2": run.learned(True, a.device)}
             _write(report, a.out)
             return
         split = {"seed": seed, "fit_placements": int(run.fit.sum()),
@@ -747,7 +784,9 @@ def main(argv=None):
                  "heldout_folders_without_fit_cloud": int(
                      (run.clouds.n[true_idx[run.ho_idx]] == 0).sum())}
         split.update(run.baselines())
-        if a.parity_json and "A0_historical" in split:
+        if a.parity_json and "A0_historical" not in split:
+            raise SystemExit("--parity-json needs the historical A0 (drop --no-historical)")
+        if a.parity_json:
             split["A0_parity"] = parity_check(split["A0_historical"], a.parity_json,
                                               a.model, seed)
         ranks = {k: run.a0m[int(k[-2:])][1] for k in ("A0m_tuned_hit50", "A0m_tuned_hit10")}

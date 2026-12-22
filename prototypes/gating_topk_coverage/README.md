@@ -318,7 +318,9 @@ dot before the code; the points below include that review.
   URL group is taken out of every cloud, count and neighbour feature first;
   a cloud emptied that way counts as missing. Initialised at
   `b_t = (1 - w)/T`, `b_c = w/T`, the rest 0, with `w` tuned on fit groups
-  and `1/T = 50`. Loss: cross-entropy on the recorded folder (exact
+  and `1/T = 50`. Both A1 and A2 start at the hit@10-tuned fit-only weight,
+  since hit@10 is the primary endpoint (fixed before any run). The scorer runs
+  in fp64 (title cosine in fp32, as in `score_queries`) for both arms. Loss: cross-entropy on the recorded folder (exact
   placement). A1 − A0m measures the whole learned scorer, not the softmax on
   its own.
 - **Arms per split seed:** `A0_historical` is #4560's tuned mix with all
@@ -341,12 +343,23 @@ dot before the code; the points below include that review.
 - **Not in this run:** gate calibration bands. The learned logits are not
   the old cosine mix, so #4560's band edges do not carry over, and new bands
   need their own group split after the ranker and epoch are fixed.
+- **Gates (the run stops):** A0_historical differs from the
+  `--parity-json` reference in counts or tuned weight; the cached path's
+  minimum cosine to the full forward pass or to the sentence-transformers
+  vectors is below 0.999; A1 and A2 disagree on any validation rank at
+  initialisation; a loss or gradient is not finite; the block gets no
+  gradient in A2. A1 and A2 also report validation rank mismatches and hit@10
+  flips against A0m at initialisation, and how far one block weight moved
+  (zero for A1). Selection: patience 6 on validation hit@10, at most 30
+  epochs, the earliest best epoch, epoch 0 (initialisation) included.
 - **Memory:** `--batch` 256 is the effective batch, made of
   `--micro-batch` pieces (default 64) with gradient accumulation. The cache
   holds actual token spans only (fp32 by default, `--cache-dtype fp16` to
   halve it). `--empty-cache` calls `torch.cuda.empty_cache()` after each
   encoder pass and step; a `--smoke` run with and without it reports peak GPU
-  memory, host RSS and wall time. `--check-only` builds the cache and checks
+  memory (peak stats reset per arm and phase), whole-process max RSS and wall
+  time, for A1 and A2, and how far the softmax weights and one block weight
+  moved. `--cache-batch` sets the cache-build batch (64). `--check-only` builds the cache and checks
   the cached path against the full forward pass and against the
   sentence-transformers vectors, then stops. A1 and A2 also report how many
   validation ranks differ from A0m at initialisation.
