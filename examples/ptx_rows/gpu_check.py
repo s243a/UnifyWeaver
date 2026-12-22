@@ -84,13 +84,29 @@ Checks, each printed as PASS / FAIL:
     lowerings (builder, ancestry and bsearch, which has no simulator) row
     for row; cold and warmed times are printed;
 19. no host synchronisation inside a warmed aggregate call and a warmed
-    generic tree_distance/3 call, on a non-default stream.
-20. slice 4 follow-up (note §10.4): every findall/3 list of
+    generic tree_distance/3 call, on a non-default stream;
+20. the in-kernel loop (note §11): walk_distance/3 lowered with
+    ``in_kernel`` (and ``trips``) for the bodies ``passes: 2`` (L = 33),
+    ``max_ops`` 2,000 (L = 17) and 1,000 (L = 8) on a 255-node tree: a
+    warmed call makes no host sync and matches the simulator row for row
+    (trips included), a sample of 300 rows matches SWI, no row is
+    resumable, and dot's fixture is 128 in 4 trips at L = 33; then, with
+    the cap forced to 3, a warmed batch on a non-default stream with
+    queued work mixes a row that finishes on the cap, one still pending
+    there (``incomplete``, not resumable) and a bad ID ([dot]);
+21. measurements for dot (note §11.6): the cold first call of each
+    in-kernel kernel with ``CUDA_CACHE_DISABLE=1`` at both JIT levels (a
+    child process); then, on one batch of 20,000 rows, CUDA-event times of
+    the single pass, the checked wrapper at ``max_passes_needed`` and the
+    in-kernel loop for each body, in a rotated order per round, with every
+    mode's outputs checked against the single pass outside the timed
+    region; and trips per row, with the warp's maximum against its mean;
+22. slice 4 follow-up (note §10.4): every findall/3 list of
     tests/test_ptx_rows.py (``FINDALL_CASES``) matches SWI and the
     simulator, read back with ``RowPredicate.head_values``, with ok, bad,
     incomplete (more answers than the declared maximum) and check_failed
     rows;
-21. note §10.5: liked_walk/2, a count guard inside a looped site, through
+23. note §10.5: liked_walk/2, a count guard inside a looped site, through
     the checked wrapper at one level per pass and at 2 passes, matches SWI
     and the simulator.
 
@@ -730,12 +746,166 @@ def main() -> int:
                    for o, b, st in zip(outs[:100].cpu().tolist(), bad[:100].cpu().tolist(),
                                        status[:100].cpu().tolist())]
             compare(f"{key} non-default stream", got, want)
+    def in_kernel_export(facts, text, body):
+        return R.lower([], "walk_distance/3", facts, program_text=text,
+                       options={"in_kernel": True, "trips": True, **body})
+
+    IN_KERNEL_BODIES = (("L = 33", {"passes": 2}), ("max_ops 2000", {"max_ops": 2000}),
+                        ("max_ops 1000", {"max_ops": 1000}))
+
+    def ik_results(op, r):
+        trips = op.last_trips.cpu().tolist()
+        return [dict(g, trips=t) for g, t in zip(loop_results(r), trips)]
+
+    def ik_cpu(rp, rows):
+        out = []
+        for g in rp.run_cpu(rows):
+            g = dict(g)
+            g["trips"] = g.pop("passes", None)
+            g.setdefault("resumable", False)
+            out.append(g)
+        return out
+
+    @check("in-kernel loop: no sync, simulator, SWI and dot's fixture (note §11)")
+    def _17():
+        tree = T.random_tree(255, 7)
+        facts = T.tree_facts(tree)
+        text = T.walk_text(64)
+        rng = random.Random(13)
+        rows = [[rng.randint(1, 255), rng.randint(1, 255)] for _ in range(2000)]
+        rows += [[0, 3], [256, 2]]
+        sample = rows[:298] + rows[-2:]
+        want = R.oracle([], "walk_distance/3", facts, sample, program_text=text)
+        x = torch.tensor(rows, dtype=torch.int64, device=dev)
+        for name, body in IN_KERNEL_BODIES:
+            op = R.RowPredicateOp(in_kernel_export(facts, text, body))
+            op.run(x)                                   # first use may sync
+            torch.cuda.synchronize()
+            torch.cuda.set_sync_debug_mode("error")
+            try:
+                r = op.run(x)
+            finally:
+                torch.cuda.set_sync_debug_mode("default")
+            assert r["outputs"].is_cuda and r["status"].is_cuda
+            assert not bool(r["resumable"].any()), f"{name}: a row is resumable"
+            got = ik_results(op, r)
+            cpu = ik_cpu(op.rp, rows[:150] + rows[-2:])
+            sub = got[:150] + got[-2:]
+            # Rows the input check decides have no trips on the simulator.
+            diffs = [(i, g, c) for i, (g, c) in enumerate(zip(sub, cpu))
+                     if dict(g, trips=None) != dict(c, trips=None)
+                     or (c["trips"] is not None and g["trips"] != c["trips"])]
+            assert not diffs, (name, diffs[:3])
+            compare(f"in-kernel {name}", [g for g in got[:298] + got[-2:]], want)
+            print(f"  {name}: {len(op.rp.case['ops'])} ops, max_trips "
+                  f"{op.rp.in_kernel['max_trips']}, most trips {max(g['trips'] for g in got)}")
+        parents, left, right = T.two_leaves(64)
+        op = R.RowPredicateOp(in_kernel_export(T.tree_facts(parents), text, {"passes": 2}))
+        r = op.run(torch.tensor([[left, right]], dtype=torch.int64, device=dev))
+        assert r["outputs"].cpu().tolist() == [[128]], r["outputs"]
+        assert op.last_trips.cpu().tolist() == [4], op.last_trips
+        # [dot] on 8a9ab81: the branch path on the device, warmed, on a
+        # non-default stream with queued work: with the cap at 3, a row that
+        # finishes on the cap, one still pending there, and a bad ID.
+        export = in_kernel_export(T.tree_facts(parents), text, {"passes": 2})
+        export["loop"]["in_kernel"]["max_trips"] = 3
+        op = R.RowPredicateOp(export)
+        rows = [[left, 1], [left, right], [0, 1], [2, 1]] * 64
+        x = torch.tensor(rows, dtype=torch.int64, device=dev)
+        op.run(x)
+        torch.cuda.synchronize()
+        s = torch.cuda.Stream(device=dev)
+        with torch.cuda.stream(s):
+            junk = torch.randn((2048, 2048), device=dev)
+            for _ in range(4):
+                junk = junk @ junk
+                junk = junk / junk.norm()
+            r = op.run(x)
+        s.synchronize()
+        got = ik_results(op, r)
+        cpu = ik_cpu(op.rp, rows[:4])
+        assert [dict(g, trips=None) for g in got[:4]] == [dict(c, trips=None) for c in cpu], \
+            (got[:4], cpu)
+        assert [g["trips"] for g in got[:2]] == [3, 3], got[:2]
+        assert [(g["status"], g["outputs"], g["bad"]) for g in got[:4]] == [
+            ("ok", [64], 0), ("incomplete", [0], 0), ("ok", [0], 1), ("ok", [1], 0)], got[:4]
+        assert got == got[:4] * 64, "rows differ across the batch"
+
+    @check("in-kernel loop: cold compiles, warmed times and trips ([dot] on #4551)")
+    def _18():
+        import os
+        import subprocess
+
+        env = dict(os.environ, CUDA_CACHE_DISABLE="1")
+        done = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--cold-in-kernel"],
+                              env=env, capture_output=True, text=True, timeout=1800)
+        if done.returncode != 0:
+            raise AssertionError(f"cold compile child failed: {done.stderr[-2000:]}")
+        for line in done.stdout.splitlines():
+            print("  " + line)
+
+        tree = T.random_tree(255, 7)
+        facts = T.tree_facts(tree)
+        text = T.walk_text(64)
+        rng = random.Random(5)
+        rows = [[rng.randint(1, 255), rng.randint(1, 255)] for _ in range(20000)]
+        x = torch.tensor(rows, dtype=torch.int64, device=dev)
+        modes = [("single pass", R.RowPredicateOp(
+            R.lower([], "walk_distance/3", facts, program_text=text), jit_opt_level=1), "call")]
+        caps = {}
+        for name, body in IN_KERNEL_BODIES:
+            ik = R.RowPredicateOp(in_kernel_export(facts, text, body))
+            host = R.RowPredicateOp(R.lower([], "walk_distance/3", facts, program_text=text,
+                                            options=body))
+            caps[id(host)] = ik.rp.in_kernel["max_trips"]   # max_passes_needed
+            modes.append((f"checked {name}", host, "checked"))
+            modes.append((f"in-kernel {name}", ik, "run"))
+
+        def call(op, how):
+            if how == "checked":
+                return op.checked(x, max_passes=caps[id(op)])
+            return op.run(x)
+
+        ref = None
+        for name, op, how in modes:                 # warm, and check outputs untimed
+            r = call(op, how)
+            torch.cuda.synchronize()
+            key = (r["outputs"].cpu(), r["bad"].cpu(), r["status"].cpu())
+            if ref is None:
+                ref = key
+            else:
+                assert all(torch.equal(a, b) for a, b in zip(key, ref)), f"{name} differs"
+        times = {name: [] for name, _op, _how in modes}
+        rounds = 7
+        for k in range(rounds):
+            order = modes[k % len(modes):] + modes[:k % len(modes)]
+            for name, op, how in order:
+                torch.cuda.synchronize()
+                t0 = torch.cuda.Event(enable_timing=True)
+                t1 = torch.cuda.Event(enable_timing=True)
+                t0.record()
+                call(op, how)
+                t1.record()
+                t1.synchronize()
+                times[name].append(t0.elapsed_time(t1))
+        print("  warmed, 20000 rows, median of %d rotated rounds (CUDA events): " % rounds
+              + "; ".join(f"{n} {sorted(ts)[len(ts) // 2]:.2f} ms" for n, ts in times.items()))
+        for name, op, how in modes:
+            if how != "run":
+                continue
+            op.run(x)
+            trips = op.last_trips.cpu()
+            warps = trips[: (len(trips) // 32) * 32].view(-1, 32).to(torch.float32)
+            wmax, wmean = warps.max(dim=1).values, warps.mean(dim=1)
+            print(f"  {name}: trips per row mean {float(trips.float().mean()):.2f}, "
+                  f"max {int(trips.max())}; per warp max/mean {float((wmax / wmean).mean()):.2f}, "
+                  f"warp max mean {float(wmax.mean()):.2f}")
 
     # ---------------------------------------------------------------
     # Slice 4 follow-up: findall/3 lists (note §10.4), aggregates inside a
     # looped site (note §10.5)
     @check("slice 4 follow-up: findall/3 lists match SWI and the simulator")
-    def _20():
+    def _22():
         kinds = set()
         for pred, rows in T.FINDALL_CASES.items():
             export = R.lower([], pred, T.AGG_FACTS, program_text=T.FINDALL)
@@ -751,7 +921,7 @@ def main() -> int:
                 ("check_failed", False)} <= kinds, kinds
 
     @check("slice 4 follow-up: an aggregate inside a looped site, fixed and checked passes")
-    def _21():
+    def _23():
         rows = T.LoopAggregateTest.ROWS * 20
         want = R.oracle([], "liked_walk/2", T.LOOP_AGG_FACTS, rows, program_text=T.LOOP_AGG)
         for opts in ({"levels_per_pass": 1}, {"passes": 2}):
@@ -812,7 +982,37 @@ def cold_compiles() -> int:
     return 0
 
 
+def cold_in_kernel() -> int:
+    """Check 18's child (run with CUDA_CACHE_DISABLE=1): the cold first call
+    of each in-kernel loop kernel, one fresh op per kernel and JIT level."""
+    import time
+
+    dev = torch.device("cuda")
+    facts = T.tree_facts(T.random_tree(255, 7))
+    text = T.walk_text(64)
+    x = torch.tensor([[1, 2], [3, 4]], dtype=torch.int64, device=dev)
+    torch.zeros(1, device=dev)
+    torch.cuda.synchronize()
+    for name, body in (("L = 33", {"passes": 2}), ("max_ops 2000", {"max_ops": 2000}),
+                       ("max_ops 1000", {"max_ops": 1000})):
+        export = R.lower([], "walk_distance/3", facts, program_text=text,
+                         options={"in_kernel": True, **body})
+        for level in (None, 1):
+            op = R.RowPredicateOp(export, jit_opt_level=level)
+            torch.cuda.synchronize()
+            t0 = time.perf_counter()
+            op(x)
+            torch.cuda.synchronize()
+            cold = time.perf_counter() - t0
+            print(f"in-kernel {name}, {len(export['case']['ops'])} ops, max_trips "
+                  f"{export['loop']['in_kernel']['max_trips']}, JIT level "
+                  f"{'default' if level is None else level}, no cache: cold first call {cold:.2f} s")
+    return 0
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--cold-compiles"]:
         sys.exit(cold_compiles())
+    if sys.argv[1:] == ["--cold-in-kernel"]:
+        sys.exit(cold_in_kernel())
     sys.exit(main())

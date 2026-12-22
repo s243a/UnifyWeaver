@@ -1649,6 +1649,14 @@ class LoopAggregateTest(unittest.TestCase):
         got = R.RowPredicate(export).run_cpu([[4]], passes=2)
         self.assertEqual((got[0]["status"], got[0]["resumable"]), ("incomplete", True))
         self.assertEqual(R.RowPredicate(export).run_cpu([[4]], passes=4)[0]["outputs"], [3])
+        # The same site looped inside one launch (note §11).
+        for opts in ({"levels_per_pass": 1, "in_kernel": True}, {"passes": 2, "in_kernel": True}):
+            export = R.lower([], "liked_walk/2", LOOP_AGG_FACTS, program_text=LOOP_AGG,
+                             options=opts)
+            self.assertTrue(export["loop"]["sites"][0]["resumed"], opts)
+            got = R.RowPredicate(export).run_cpu(self.ROWS)
+            self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)],
+                             [True] * len(self.ROWS), opts)
 
     def test_kept_unrolled(self):
         for pred, reason in (("around/2", "recursive_call_under(aggregate_all/3)"),
@@ -1838,6 +1846,233 @@ class BudgetTest(unittest.TestCase):
         self.assertIn("kernel_too_large", str(cm.exception))
 
 
+from wam_circuit_py import ptx_codegen as C  # noqa: E402
+
+
+def synth_case(wires, ops, tables=None):
+    """A hand-written row circuit: ``wires`` name -> (lo, hi, init)."""
+    tables = tables or {}
+    return {
+        "decls": {"wires": [{"name": n, "grid": [lo, hi]} for n, (lo, hi, _i) in wires.items()],
+                  "tables": [{"name": n, "grid": list(g)} for n, (g, _v) in tables.items()]},
+        "state0": {"wires": {n: i for n, (_lo, _hi, i) in wires.items()},
+                   "tables": {n: list(v) for n, (_g, v) in tables.items()}},
+        "ops": ops,
+    }
+
+
+def synth_prog(extra_wires, ops, tables=None, pairs=(("s_in", "s_out"),), max_trips=5):
+    """A synthetic pass kernel: always incomplete and resumable, with
+    ``extra_wires`` and ``ops`` after that; then host-pass and looped forms."""
+    wires = {"fail": (0, 1, 0), "incomplete": (0, 1, 0), "resumable": (0, 1, 0)}
+    wires.update(extra_wires)
+    ops = [{"op": "affine", "out": "incomplete", "bias": 1, "terms": []},
+           {"op": "affine", "out": "resumable", "bias": 1, "terms": []}] + ops
+    case = synth_case(wires, ops, tables)
+    host = C.latch_resumable(C.lower_circuit(case, assume_grids=True))
+    loop = C.loop_program(host, list(pairs), max_trips=max_trips, trips="trips")
+    return case, host, loop
+
+
+def run_synth(prog, case, inputs, outputs):
+    init = dict(case["state0"]["wires"])
+    tables = [float(v) for n in prog.table_names for v in case["state0"]["tables"][n]]
+    return C.simulate_row(prog, inputs=inputs, outputs=outputs, init=init, tables=tables)
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class InKernelLoopTest(unittest.TestCase):
+    """Note §11: the pass kernel looped inside one row-kernel launch, against
+    the checked wrapper (host passes), SWI and [dot]'s fixtures."""
+
+    def lower(self, parents, k, **opts):
+        return R.lower([], "walk_distance/3", tree_facts(parents),
+                       program_text=walk_text(k), options=opts)
+
+    def test_export_and_options(self):
+        export = self.lower(DECL_TREE, 64, in_kernel=True)
+        self.assertEqual(export["loop"]["passes"], 2)                 # the default body
+        self.assertEqual(export["loop"]["in_kernel"], {"max_trips": 4, "trips": False})
+        rp = R.RowPredicate(export)
+        self.assertEqual(rp.kernel_inputs, rp.inputs + ["go"])
+        self.assertEqual(rp.kernel_outputs, rp.outputs)               # no state, no resumable
+        self.assertEqual(rp.passes, 1)
+        e3 = self.lower(DECL_TREE, 64, in_kernel=True, passes=3, trips=True)
+        self.assertEqual(e3["loop"]["in_kernel"], {"max_trips": 7, "trips": True})
+        self.assertEqual(R.RowPredicate(e3).kernel_outputs[-1], "trips")
+        # With a size limit: §9.2's search unchanged, the loop on top.
+        size4 = len(self.lower(DECL_TREE, 64, passes=4)["case"]["ops"])
+        eb = self.lower(DECL_TREE, 64, in_kernel=True, max_ops=size4)
+        self.assertEqual(eb["budget"]["passes"], 4)
+        self.assertEqual(eb["loop"]["in_kernel"]["max_trips"], eb["budget"]["max_passes_needed"])
+        # A single pass that fits stays one, with no loop.
+        e1 = self.lower(DECL_TREE, 64, in_kernel=True, max_ops=10 ** 6)
+        self.assertNotIn("loop", e1)
+        with self.assertRaises(R.Refused) as cm:
+            self.lower(DECL_TREE, 64, trips=True)
+        self.assertIn("loop_trips_without_in_kernel", str(cm.exception))
+
+    def compare(self, parents, k, rows, **opts):
+        facts = tree_facts(parents)
+        export = self.lower(parents, k, in_kernel=True, trips=True, **opts)
+        body = {o: v for o, v in opts.items()} or {"passes": 2}
+        host = R.RowPredicate(self.lower(parents, k, **body))
+        t = export["loop"]["in_kernel"]["max_trips"]
+        got = R.RowPredicate(export).run_cpu(rows)
+        want = host.run_cpu(rows, passes=t)
+        swi = R.oracle([], "walk_distance/3", facts, rows, program_text=walk_text(k))
+        for r, g, w, o in zip(rows, got, want, swi):
+            self.assertFalse(w.get("resumable", False), (r, w))       # t passes suffice
+            strip = lambda d: {x: v for x, v in d.items() if x not in ("passes", "resumable")}
+            self.assertEqual(strip(g), strip(w), (opts, r))
+            self.assertEqual(g.get("passes"), w.get("passes"), (opts, r))   # trips = passes used
+            self.assertFalse(g.get("resumable", False))
+            self.assertTrue(R.same_result(g, o), (opts, r, g, o))
+        return got
+
+    def test_parity_small_bound(self):
+        parents = random_tree(40, 3)
+        rows = [[a, b] for a in range(0, 42, 2) for b in range(1, 41, 3)]
+        self.compare(parents, 6, rows)
+        got = self.compare(parents, 6, rows, levels_per_pass=1)
+        self.assertIn(19, [g.get("passes") for g in got])               # some finish on T
+
+    def test_parity_with_a_size_limit(self):
+        parents = random_tree(40, 5)
+        rows = [[a, b] for a in range(1, 41, 3) for b in range(0, 42, 4)]
+        self.compare(parents, 6, rows, max_ops=400)
+
+    def test_depth_64_fixture(self):
+        # [dot]: two depth-64 leaves under the root take 4 trips at L = 33,
+        # which is T: a row can finish on T.
+        parents, left, right = two_leaves(64)
+        export = self.lower(parents, 64, in_kernel=True, trips=True)
+        rp = R.RowPredicate(export)
+        rows = [[left, right], [left, left], [left, 1], [right, 2], [0, 1]]
+        got = rp.run_cpu(rows)
+        self.assertEqual([g["outputs"] for g in got], [[128], [0], [64], [65], [0]])
+        self.assertEqual([g.get("passes") for g in got[:4]],
+                         [walk_passes(parents, a, b, 64, 33)[0] for a, b in rows[:4]])
+        self.assertEqual(got[0]["passes"], 4)
+        self.assertEqual(got[4]["bad"], 1)
+
+    def test_capped_row_is_terminal(self):
+        # [dot]: beside a row that finishes on T, a row that still wants a
+        # trip at T ends incomplete and not resumable (no state, no resume).
+        parents, left, right = two_leaves(64)
+        export = self.lower(parents, 64, in_kernel=True, trips=True)
+        export["loop"]["in_kernel"]["max_trips"] = 3       # one short for the fixture
+        rp = R.RowPredicate(export)
+        got = rp.run_cpu([[left, right], [left, 1]])
+        self.assertEqual((got[0]["status"], got[0]["resumable"], got[0]["passes"]),
+                         ("incomplete", False, 3))
+        self.assertEqual((got[1]["outputs"], got[1]["passes"]), ([64], 3))   # needs exactly 3
+
+    def test_paranoid_same_results(self):
+        parents = random_tree(30, 2)
+        rows = [[a, b] for a in range(0, 32, 3) for b in range(1, 31, 4)]
+        export = self.lower(parents, 6, in_kernel=True, trips=True)
+        plain = R.RowPredicate(export)
+        paranoid = R.RowPredicate(export, paranoid=True)
+        self.assertGreater(len(paranoid.prog.checks), len(plain.prog.checks))
+        self.assertEqual(paranoid.run_cpu(rows), plain.run_cpu(rows))
+
+    def test_go_zero_runs_one_trip(self):
+        parents, left, right = two_leaves(64)
+        rp = R.RowPredicate(self.lower(parents, 64, in_kernel=True, trips=True))
+        inputs = {"in_1": float(left), "in_2": float(right)}
+        for go, trips in ((1.0, 4), (0.0, 1)):
+            vals, st, _v, _b = C.simulate_row(rp.prog, inputs={**inputs, "go": go},
+                                              outputs=rp.kernel_outputs, init=rp.init,
+                                              tables=rp.host_tables)
+            self.assertEqual(vals[-1], trips)
+            self.assertEqual(st, R.ROW_OK if go else R.ROW_INCOMPLETE)
+
+    def test_back_edge_checks_and_copy(self):
+        # The walk's unproved carried values are each site's phase and level
+        # (§11.3); the copy covers exactly the declared state pairs.
+        export = self.lower(DECL_TREE, 64, in_kernel=True)
+        rp = R.RowPredicate(export)
+        host = R.RowPredicate(self.lower(DECL_TREE, 64, passes=2))
+        extra = rp.prog.checks[len(host.prog.checks):]
+        self.assertEqual(sorted(c.context for c in extra),
+                         sorted(f"s{i}_{f}_in" for i in (1, 2, 3) for f in ("phase", "level")))
+        ir = rp.prog.ir
+        b = [i for i, ins in enumerate(ir) if ins[0] == "bra"]
+        self.assertEqual(len(b), 1)
+        n = len(rp.state_in)
+        copies = ir[b[0] - n - 1:b[0] - 1]
+        cont = ir[b[0]][1]
+        # Guarded on the back edge: dst = cont ? tmp : dst ([dot] on 8a9ab81).
+        self.assertTrue(all(ins[0] == "selp" and ins[4] == ins[2] and ins[5] == cont
+                            for ins in copies), copies[:2])
+        loaded = {ins[2]: ins[1] for ins in ir if ins[0] == "ld_wire"}
+        names = rp.prog.wire_names
+        self.assertEqual({ins[2] for ins in copies},
+                         {loaded[names.index(w)] for w in rp.state_in})
+        self.assertEqual((rp.ptx.count("bra $LOOP;"), rp.ptx.count("$LOOP:")), (1, 1))
+
+
+class SyntheticLoopTest(unittest.TestCase):
+    """[dot]'s synthetic fixtures for note §11 (no SWI needed)."""
+
+    WIRES = {"x": (-M, M, 0), "v": (-M, M, 0), "s_in": (0, 2, 0), "s_out": (-M, M, 0)}
+
+    def test_latched_row_is_not_resumable(self):
+        # A pass that latches (index_read out of range) with its sites
+        # suspended: host passes no longer retry it, and the loop stops.
+        ops = [{"op": "index_read", "out": "v", "table": "t", "index": "x"},
+               {"op": "affine", "out": "s_out", "bias": 0, "terms": [{"w": 1, "x": "s_in"}]}]
+        case, host, loop = synth_prog(self.WIRES, ops, {"t": ((0, 10), [5, 6, 7])})
+        for x, resumable in ((1, 1.0), (5, 0.0)):
+            vals, st, _v, _b = run_synth(host, case, {"x": x, "s_in": 0}, ["resumable"])
+            self.assertEqual((vals, st), ([resumable], R.ROW_INCOMPLETE), x)
+        vals, st, _v, _b = run_synth(loop, case, {"x": 5, "s_in": 0, "go": 1}, ["trips"])
+        self.assertEqual((vals, st), ([1.0], R.ROW_INCOMPLETE))
+        # In range it goes round until the cap, and ends incomplete there.
+        vals, st, _v, _b = run_synth(loop, case, {"x": 1, "s_in": 0, "go": 1}, ["trips"])
+        self.assertEqual((vals, st), ([5.0], R.ROW_INCOMPLETE))
+
+    def test_invalid_carried_phase(self):
+        # s_out = s_in + 1 leaves s_in's grid 0..2 on the third trip: the
+        # back-edge check fails, with its own number, and no next trip runs.
+        ops = [{"op": "affine", "out": "s_out", "bias": 1, "terms": [{"w": 1, "x": "s_in"}]}]
+        case, host, loop = synth_prog(self.WIRES, ops)
+        k = len(host.checks)
+        self.assertEqual([(c.kind, c.context) for c in loop.checks[k:]], [("grid", "s_in")])
+        vals, st, viol, bad = run_synth(loop, case, {"s_in": 0, "go": 1}, ["trips", "s_out"])
+        self.assertEqual((st, viol, bad), (R.ROW_CHECK_FAILED, k, 3.0))
+        self.assertEqual(vals, [3.0, 3.0])
+
+    def test_state_kept_on_exit(self):
+        # [dot] on 8a9ab81: an output that reads s_in gets the last trip's
+        # s_in, not the s_out the copy would have proposed after it.
+        ops = [{"op": "affine", "out": "s_out", "bias": 1, "terms": [{"w": 1, "x": "s_in"}]}]
+        wires = dict(self.WIRES, s_in=(-M, M, 0))
+        case, _host, loop = synth_prog(wires, ops, max_trips=3)
+        vals, st, _v, _b = run_synth(loop, case, {"s_in": 0, "go": 1}, ["trips", "s_in", "s_out"])
+        self.assertEqual((vals, st), ([3.0, 2.0, 3.0], R.ROW_INCOMPLETE))
+
+    def test_trip_cap_is_exact(self):
+        # [dot]: the f32 trip counter counts exactly up to 2^24.
+        ops = [{"op": "affine", "out": "s_out", "bias": 0, "terms": [{"w": 1, "x": "s_in"}]}]
+        _case, host, _loop = synth_prog(self.WIRES, ops)
+        C.loop_program(host, [("s_in", "s_out")], max_trips=M)
+        for bad in (M + 1, 0, 2.0):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                C.loop_program(host, [("s_in", "s_out")], max_trips=bad)
+
+    def test_pass_local_value_does_not_persist(self):
+        # loc = loc + 1 reads loc's start value in every pass; if it carried
+        # across trips it would count them.
+        wires = dict(self.WIRES, loc=(-M, M, 0))
+        ops = [{"op": "affine", "out": "loc", "bias": 1, "terms": [{"w": 1, "x": "loc"}]},
+               {"op": "affine", "out": "s_out", "bias": 0, "terms": [{"w": 1, "x": "s_in"}]}]
+        case, _host, loop = synth_prog(wires, ops, max_trips=4)
+        vals, st, _v, _b = run_synth(loop, case, {"s_in": 0, "go": 1}, ["trips", "loc"])
+        self.assertEqual((vals, st), ([4.0, 1.0], R.ROW_INCOMPLETE))
+
+
 @unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")
 class TorchOpTest(unittest.TestCase):
     """RowPredicateOp on CPU tensors: the same composition as run_cpu, in
@@ -1991,6 +2226,30 @@ class TorchLoopTest(unittest.TestCase):
         self.assertEqual(short["resumable"].tolist(), [n > 2 for n in need])
         with self.assertRaises(ValueError):
             op.checked(x, max_passes=1)
+
+
+@unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")
+class TorchInKernelTest(unittest.TestCase):
+    """Note §11: the op's in-kernel loop on CPU tensors (the simulator): one
+    launch, the same rows as run_cpu, nothing resumable."""
+
+    def test_walk(self):
+        parents, left, right = two_leaves(64)
+        export = R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
+                         options={"in_kernel": True, "trips": True})
+        op = R.RowPredicateOp(export)
+        rows = [[left, right], [left, 1], [0, 1], [2, 1]]
+        r = op.run(torch.tensor(rows))
+        self.assertEqual(r["outputs"].tolist(), [[128], [64], [0], [1]])
+        self.assertEqual(r["bad"].tolist(), [0, 0, 1, 0])
+        self.assertFalse(bool(r["resumable"].any()))
+        self.assertIsNone(r["state"])
+        self.assertEqual(op.last_trips.tolist()[:2], [4, 3])
+        c = op.checked(torch.tensor(rows))
+        self.assertTrue(torch.equal(c["outputs"], r["outputs"]))
+        want = op.rp.run_cpu(rows)
+        self.assertEqual([R.STATUS_NAMES[int(s)] for s in r["status"].tolist()],
+                         [w["status"] for w in want])
 
 
 @unittest.skipUnless(HAVE_SWIPL and shutil.which("ptxas"), "needs swipl and ptxas")
