@@ -307,6 +307,8 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_quantifiers.pl
           # A7 gates: two-channel connectives, staged hard-then-soft gate, keep mask.
           swipl -q -g run_tests -t halt tests/test_wam_circuit_gates.pl
+          # A7 context gating: per-context rule tables, route by id, margin pick.
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_contexts.pl
 
   wam_circuit_backend_parity:
     name: WAM Circuit backend parity
@@ -392,6 +394,10 @@ jobs:
           # A7 relaxed training mode: soft quantifiers, counts and gate reach
           # the exact answers on the three dumps above as tau -> 0.
           python3 -m unittest tests.test_wam_circuit_relaxed_logic -v
+          # A7 context gating: per-context report, route, pick and infer, same harness.
+          swipl -q -g main -t halt tests/wam_circuit_contexts_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/contexts.jsonl"
+          python3 -m unittest tests.test_wam_circuit_contexts_parity -v
 
   wam_circuit_torch_parity:
     # Separate job so the PyTorch suite runs beside the JAX suites instead
