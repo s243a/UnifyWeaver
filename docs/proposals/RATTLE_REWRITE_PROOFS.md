@@ -14,7 +14,7 @@ checker rules; not Rattle-proved". §9 records the answers.
 
 Related: [RATTLE_TARGET.md](../RATTLE_TARGET.md),
 [RATTLE_STAGE2_PLAN.md](RATTLE_STAGE2_PLAN.md) (#4523), the counter-example
-search `tests/rattle_check/contract_search.pl` (#4514), and PyroLogi
+search (#4514; now `prolog/contract_search.pl` in maraca-pl), and PyroLogi
 (github.com/s243a/PyroLogi), whose `maybe/2` gives an open-world three-valued
 reading of a goal.
 
@@ -184,6 +184,11 @@ search (left side against right side on sampled inputs), and the mutants from
 
 ## 7. Where the code lives (proposed)
 
+**Moved (Dec 22):** both modules now live in maraca-pl's `prolog/` (maraca-pl
+#3), which runs them on its own; UnifyWeaver's tests load them from the
+`tests/rattle_check/maraca-pl` submodule. The plan is
+`RATTLE_CHECKER_PORT_TO_MARACA.md` (#4563). As first written:
+
 The rewrite checker reuses `contract_search.pl`'s readers and sits beside it in
 `tests/rattle_check/`, with its own small three-valued evaluator (§5). PyroLogi
 stays a separate project; a pinned dependency is for later, if the rules grow.
@@ -240,7 +245,7 @@ reference.
 
 ## 8. Slices (proposed)
 
-- **R1 (exists, `tests/rattle_check/rewrite_check.pl`):** T1 and T3 for `test_sum`'s library function, one checked operation
+- **R1 (exists, maraca-pl `prolog/rewrite_check.pl`):** T1 and T3 for `test_sum`'s library function, one checked operation
   per step, reported as "rewrite matched under checker rules; not
   Rattle-proved" in the tests.
   Mutants: a body that also writes another variable (T1 doesn't apply), a
@@ -253,7 +258,7 @@ reference.
   same kinds of mutant per step.
 - **Later:** T0, once purity of the core and the driver's domain check can be
   shown.
-- **R2 (exists, `tests/rattle_check/rewrite_check.pl`):** T2 and T3 for S2.3's right
+- **R2 (exists, maraca-pl `prolog/rewrite_check.pl`):** T2 and T3 for S2.3's right
   folds (`list_length/2` and the `+`, `-` and `*` folds with the item on the left), from a
   literal base of 0 or more, written `pos B`. T3's side condition matches the resolved
   right prefix-fits definition, `N b (x ∷ r) = N b r × Fits 64 (x opℤ foldr L b r)`, with

@@ -109,7 +109,8 @@ on three inputs and exits 2 on a bad or missing argument, and an `i64(0, 20)` dr
 accepts 0 and 20 and refuses 21, -1 and `abc`.
 
 Counter-example search: until a Rattle build proves the contracts, the tests search
-for inputs that break them (`tests/rattle_check/contract_search.pl`). It reads the
+for inputs that break them (`prolog/contract_search.pl` in maraca-pl, loaded from the
+`tests/rattle_check/maraca-pl` submodule). It reads the
 generated `.rt` function and the AnTT in its `requires` and `ensures` and in
 `specs/Lib.antt`, runs the body in SWI with i64 overflow as a panic, and evaluates
 the contracts on each input (`Fits` as Rattle's signed range, `foldl` as std.List's
@@ -137,7 +138,8 @@ separate claims. On the sampled inputs, the requires refused none that the code
 handles; that is not a proof that it is no stronger than needed.
 
 Rewrite check (slice R1 of [RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md),
-`tests/rattle_check/rewrite_check.pl`): T1 turns the loop into
+`prolog/rewrite_check.pl` in maraca-pl, which also runs it on its own with
+`scripts/rewrite_check.pl`): T1 turns the loop into
 `foldl (λ acc item. acc +i64? item) seed items` in Either Panic, every `+` still
 checked; T3, when the requires is the resolved prefix-fits definition for that fold,
 turns it into the fold over ℤ; the result must equal the `ensures` after renaming
