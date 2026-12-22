@@ -663,6 +663,109 @@ python3 compare_ranks.py ranks_split3_e5_frozen_tau038.npz ranks_split3_e5_froze
 python3 test_split_disjoint.py
 ```
 
+#### Folder titles plus definitions: plan, written before the runs
+
+dot's next test (Dec 20): does richer folder text help the new default?
+Every fixture so far embeds a folder as its lemmas only ("dog, domestic
+dog, Canis familiaris"). `build_data_encoders.py --folder-text
+title_def` adds ": " and the folder's own WordNet definition, the same
+form query text already has; nothing from any other entry (no child or
+held-out text) goes in. The text digest changes to ce187fcbba33…;
+`unfreeze_e5.py --folder-text title_def` rebuilds and checks it. Median
+folder text is 13 words (66 at most). For 133 of the 21,283 items
+(0.6%), a lemma of the item appears in its true folder's definition (6
+for a random folder); that is the folder's own entry and is kept.
+
+Fixed: split seed 3 with `--disjoint-test-from 1 2` (the rows of the
+confirmation above), e5-base-v2 at f52bf8ec…, 64 heads, k = 12, seeds
+1–3, 100 epochs, hop teacher τ 0.380, checkpoint by held-out hit@10.
+New arms, both with title_def folder vectors: frozen, and one trained
+query block. The title-only arms are the confirmation's committed runs
+on the same rows.
+
+Decision rule: definitions help the default if one block with title_def
+over one block with titles has a paired test hit@10 95% interval above
+zero (`compare_ranks.py --select hit10`). The frozen pair and hit@1,
+@50, @120 are reported from the same checkpoints.
+
+#### Folder titles plus definitions: results
+
+**Definitions help the default. One trained block with title_def
+folders over one trained block with titles: test hit@10 +2.13 (95%
++1.33 to +2.88), on the same 2,129 test items, so the interval clears
+the rule written above.** Every seed agrees (+2.02, +1.97, +2.40). For
+the frozen student the hit@10 gain is +0.86 (−0.14 to +1.93), not
+shown, though its hit@50 gain is (+1.74, +1.03 to +2.47).
+
+Fixture built on the PC with `--folder-text title_def` (digest
+ce187fcbba33…, `data.noun` matching the earlier fixtures); 0 of 6,174
+folders and 0 of 21,283 queries were cut at 256 tokens. The trained
+arm's cache check passed on all 21,283 queries (minimum cosine
+0.9999998); the τ 0.380 teacher puts 0.723 of its training mass on the
+true folder, as before. Only the trained arm used the memory-release
+launcher. The test items are identical to the split 3 runs' (checked
+from the saved ranks).
+
+All columns at each run's best held-out hit@10 epoch; the title-only
+rows are the split 3 confirmation's:
+
+| Arm | Test hit@1 | Test hit@10 | Test hit@50 | Test hit@120 | Epochs chosen |
+| --- | --- | --- | --- | --- | --- |
+| frozen, titles | 0.496 | 0.878 (0.876–0.880) | 0.951 | 0.972 | 46, 38, 49 |
+| frozen, titles + definitions | 0.509 | 0.887 (0.884–0.890) | 0.968 | 0.987 | 46, 33, 58 |
+| 1 block, titles | 0.641 | 0.911 (0.909–0.912) | 0.961 | 0.977 | 35, 57, 37 |
+| 1 block, titles + definitions | 0.669 | 0.932 (0.929–0.935) | 0.973 | 0.987 | 49, 40, 34 |
+
+Paired (hit@10 and hit@50 from `compare_ranks.py --select hit10`;
+hit@1 and hit@120 with the same item bootstrap):
+
+| Pair | hit@1 | hit@10 | hit@50 | hit@120 |
+| --- | --- | --- | --- | --- |
+| 1 block: definitions − titles | +2.85 (+1.33 to +4.28) | +2.13 (+1.33 to +2.88) | +1.17 (+0.63 to +1.77) | +0.94 (+0.49 to +1.39) |
+| frozen: definitions − titles | +1.36 (−0.28 to +2.99) | +0.86 (−0.14 to +1.93) | +1.74 (+1.03 to +2.47) | +1.50 (+1.02 to +2.02) |
+| definitions: 1 block − frozen | +15.99 (+14.40 to +17.60) | +4.51 (+3.59 to +5.45) | +0.50 (+0.00 to +0.99) | −0.08 (−0.42 to +0.25) |
+
+- **The combination performed best at hit@10 on split 3.** With
+  definitions, the trained student is ahead at every list size
+  reported; the trained block still lifts the head most (hit@1 +16).
+  With definitions the trained block no longer adds anything at 120
+  folders. No interaction between the two changes was tested.
+- **Shortlist size for 90% recall** (as above, item bootstrap in
+  brackets): one block with definitions needs 5 (4–7), against 8
+  (7–11) with titles; frozen with definitions 12 (11–14), against 15.
+  Five is the point estimate. The one-block hit@10 of 0.932 has an
+  item-bootstrap lower bound of 0.922, so ten slots (not five) reach
+  90% on these items.
+- **Recipe (dot, Dec 21):** `title_def` joins the recommended trained
+  WordNet recipe: e5-base, one trained query block, hop teacher at
+  τ 0.380, checkpoint by held-out hit@10, folder text with definitions.
+  The command-line default stays `title`, so existing fixtures still
+  work, and the frozen and Pearltrees defaults do not change on this
+  evidence.
+- **Not explained by items named in their folder's definition.** 7 of
+  the 2,129 test items (76 of 21,283 in all) have one of their lemmas,
+  as a whole word or phrase, in their true folder's definition. This is
+  a stricter match than the plan's count of 133. Without those 7 the
+  one-block gain is +2.12 (+1.35 to +2.92).
+- **What this does not show:** that WordNet-style definitions exist for
+  Pearltrees folders, or which other folder text (child titles, item
+  titles) would do as well. The temperature is still the fixed 0.380.
+
+Commands (run from this folder; same launcher note as above):
+
+```
+python3 build_data_encoders.py --wordnet-noun data.noun --encoder e5 --folder-text title_def \
+    --revision f52bf8ec8c7124536f0efb74aca902b2995e5bcd --device cuda --out e5_def.npz
+C="--data e5_def.npz --folder-text title_def --wordnet-noun data.noun --split-seed 3 \
+   --disjoint-test-from 1 2 --seeds 1 2 3 --epochs 100 --device cuda --teacher-tau 0.38"
+python3 unfreeze_e5.py $C --trainable-blocks 0 \
+    --out results_defs_e5_frozen_def.json --save-ranks ranks_defs_e5_frozen_def.npz
+python3 unfreeze_e5.py $C --trainable-blocks 1 \
+    --out results_defs_e5_b1_def.json --save-ranks ranks_defs_e5_b1_def.npz
+python3 compare_ranks.py ranks_defs_e5_b1_def.npz ranks_split3_e5_b1_tau038.npz --select hit10
+python3 compare_ranks.py ranks_defs_e5_frozen_def.npz ranks_split3_e5_frozen_tau038.npz --select hit10
+```
+
 ## Recall by list size (reliability)
 
 The question here is how long a shortlist must be for the true folder

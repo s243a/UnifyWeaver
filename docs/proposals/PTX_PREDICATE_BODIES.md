@@ -39,6 +39,11 @@ row-kernel launch, with the state in registers and the Circuit IR
 unchanged. Designed with dot's review; **exists**, and its GPU checks
 pass on the GTX 1660 SUPER (§11.9).
 
+**Method policy (Dec 21):** §4's method list **exists** for predicates
+classified from their clauses: `ptx_predicate/2` accepts them by
+classification, not by name, and `ptx_predicate_plan/5` runs the list
+(§4, "What exists"). The WAM tier is planned but not yet run.
+
 It follows on from the PTX tree-distance work, which left one item open:
 `tree_distance/3` is the only predicate with a PTX op. This note asks which
 other predicate bodies can lower, to what, and what must fall back.
@@ -58,8 +63,11 @@ review notes, **Open:** for open questions.
 
 ## 0. What exists today
 
-- **One PTX predicate.** `src/unifyweaver/targets/ptx_predicate.pl` accepts
-  only `tree_distance/3` (`supported/1`). Its op has three lowerings, all
+- **One PTX predicate with a named builder.**
+  `src/unifyweaver/targets/ptx_predicate.pl` had accepted only
+  `tree_distance/3`, by name (`supported/1`); since the method policy
+  (§4, "What exists") it accepts any predicate by classifying its clauses,
+  and `tree_distance/3` is the one with a named builder. Its op has three lowerings, all
   merged: the Python builder (#4498), the ancestry module's
   `anc_lower_rows(tree_dist(_), ...)` run through `emit_row_ptx` (#4498),
   and the hand-written binary-search kernel (#4504). The JAX FFI shim
@@ -357,6 +365,68 @@ list **[dot]**: it runs in the parity tests only (§5).
   the first tier), `disconnected` for the graph predicates (#4505). The
   addendum's `budget_out` and capacity statuses belong to the WAM tier.
 
+### What exists (Dec 21)
+
+- **Declaration.** `ptx_predicate/2` keeps the first slice's checks for a
+  predicate with a named builder (`tree_distance/3`). Any other predicate
+  is accepted without a name check; its declaration may give `inputs`,
+  `outputs` (checked against the arity, and in the plan against the
+  declared mode), `target`, `params(frozen)`, `gradient(stop)` and
+  `methods(Ms)`. Modes, tables and bounds stay the program's own
+  directives, so `tables(_)` and `bound(_)` are refused, as is an option
+  it doesn't know. The default list is
+  `[lowered(rows), host(swi)]`; `wam(Opts)` is planned only when listed,
+  as a diagnostic tier, since it can't run yet **[dot]**. Each method appears once,
+  `host(swi)` comes last, and a list with no GPU method is refused when
+  declared.
+- **The plan.** `ptx_predicate_plan(PI, Program, Facts, Options, Plan)`
+  takes the program's `:- ptx_predicate(PI, Opts)` (or one made with
+  `ptx_predicate/2`, or the default) and marks each method `available` or
+  `skipped` with its reason, in the declared order:
+  - `lowered(rows)` and `lowered(rows, Opts)` run `ptx_row_lower/5` (the
+    method's own options first, so `loop(...)` can be set per method).
+    Skipped when the classifier refuses, when a load check fails, and for
+    a predicate with a named method, where it is a parity check only
+    **[dot]**.
+  - `wam(Opts)` compiles the clauses with `wam_circuit_target.pl`
+    (`step_budget(N)` is its `max_steps`). It is skipped either way: with
+    the compiler's reason, or, when it compiles, because no row op runs
+    WAM circuits yet (the addendum's §5 items 3 and 5, resume and per-row
+    state). **Open:** in practice the predicates that end `incomplete` are
+    bounded recursions with arithmetic or several clauses, which the WAM
+    circuit rejects (choice points, `builtin_call`), so this tier waits on
+    the addendum's §5 items 1 and 2 before a runner would see any row.
+  - `host(swi)` and `host(swi, [inference_limit(L)])` (default 10,000,000)
+    are always available. A plan with no available GPU method is refused
+    before anything runs: `ptx_no_gpu_method(PI, Skipped)`.
+  `swipl scripts/ptx_rows.pl plan` writes the plan as JSON.
+- **The host tier** is `ptx_row_oracle.pl` with `bounds(off)`: the same
+  row contract (first answer, ID checks, exact-mode checks on every node),
+  with `ptx_bound/2` lifted and the inference limit in its place. A row
+  past the limit stays `incomplete`. So a row it finishes has the answer
+  the row kernel gives with a larger bound, which is what the tests check.
+- **The host's inputs** **[dot]**: the plan and the host must read the
+  same program, facts and options (only the row lowering runs the load
+  checks), and the host takes the device method's ID domain (its export's
+  `ids`), since `lowered(rows, [ids(N)])` may be the only source; a
+  different `ids` in the options is refused. The chain's target is the
+  declaration's, for every kernel it builds. Host answers for list outputs
+  (`findall/3`, §10.4) are refused until they are packed in the export's
+  columns.
+- **The chain.** `wam_circuit_py/ptx_methods.py`: `MethodChain.run_cpu`
+  runs the available methods in order on the PTX simulator, the row
+  kernel with the checked wrapper's passes (§8.5); only `incomplete` rows
+  move on, and every result names its `method`. `MethodChainOp(x)` is the
+  device method's no-sync op alone; `MethodChainOp.checked(x)` adds the
+  host tier for the rows it leaves `incomplete`, reading them back.
+- **Tests.** `tests/test_ptx_method_policy.pl` (declarations and plans)
+  and `tests/test_ptx_method_policy.py` (the chain on the bounded
+  recursions of `test_ptx_rows.py` and the parent walk, unrolled, in
+  looped passes and in the in-kernel loop (§11), against SWI with a larger bound and against the
+  addendum's definition; no host; the inference limit; the PyTorch op on
+  CPU tensors). CPU only: the host tier runs on the CPU by design, and
+  the device method is the row op the GPU checks already cover.
+
 ## 5. Worked example: `tree_distance/3` from its definition
 
 Taking the addendum's §2 definition through §2 shows what a generic
@@ -442,8 +512,9 @@ column), and skip the second table.
    parity check of §5.
    **Exists:** §10.
 
-Each slice extends `supported/1` in `ptx_predicate.pl` by classification,
-not by name.
+Each slice extends what `ptx_predicate.pl` accepts by classification,
+not by name: since the method policy (§4, "What exists"), any predicate
+whose clauses lower.
 
 ## 7. Open questions, with dot's answers (Dec 19)
 

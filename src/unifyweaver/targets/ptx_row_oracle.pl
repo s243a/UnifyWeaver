@@ -55,6 +55,12 @@ fp32_exact_max(16777216).
 %% ptx_row_oracle(+PI, +Program, +Facts, +Options, +Inputs, -Result)
 %  Options: ids(N) (required; `none` when the predicate has no IDs),
 %  mode(ModeList) (required: + and -).
+%  bounds(off): lift the declared recursion bounds (ptx_bound/2). This is
+%  the method policy's host tier (note section 4, the checked wrapper's
+%  host(swi)): the same row contract, every other check kept, for the
+%  rows the GPU methods left incomplete.
+%  inference_limit(L): a row that takes more than L inferences is
+%  incomplete (so an unbounded host run still ends).
 ptx_row_oracle(PI, Program, Facts, Options, Inputs, Result) :-
     option_req(ids(N), Options),
     option_req(mode(Mode), Options),
@@ -64,11 +70,19 @@ ptx_row_oracle(PI, Program, Facts, Options, Inputs, Result) :-
     pairs_keys_values(InPairs, InPos, Inputs),
     (   member(P, IdPos), memberchk(P-V, InPairs), \+ valid_id(V, N)
     ->  Result = bad(P)
-    ;   setup_call_cleanup(
+    ;   (   memberchk(bounds(off), Options) -> Unbounded = true ; Unbounded = false ),
+        Ctx0 = ctx{m:_, n:N, program:Program, tables:Tables, stack:[], unbounded:Unbounded},
+        setup_call_cleanup(
             load_module(Program, Facts, M),
-            row(PI, Mode, Inputs, ctx{m:M, n:N, program:Program, tables:Tables, stack:[]},
-                Result),
+            limited_row(PI, Mode, Inputs, Ctx0.put(m, M), Options, Result),
             cleanup_module(M))
+    ).
+
+limited_row(PI, Mode, Inputs, Ctx, Options, Result) :-
+    (   memberchk(inference_limit(L), Options)
+    ->  call_with_inference_limit(row(PI, Mode, Inputs, Ctx, R0), L, LR),
+        (   LR == inference_limit_exceeded -> Result = incomplete ; Result = R0 )
+    ;   row(PI, Mode, Inputs, Ctx, Result)
     ).
 
 valid_id(V, N) :- integer(N), integer(V), V >= 1, V =< N.
@@ -247,7 +261,8 @@ rule_call(G, T, Pos, Ctx) :-
 rec_level(PI, Ctx, Ctx2) :-
     (   memberchk(PI-D, Ctx.stack)
     ->  L is D + 1,
-        (   member((:- ptx_bound(PI, max_depth(K))), Ctx.program), L > K
+        (   Ctx.unbounded == false,
+            member((:- ptx_bound(PI, max_depth(K))), Ctx.program), L > K
         ->  throw(row_status(incomplete))
         ;   true
         )
