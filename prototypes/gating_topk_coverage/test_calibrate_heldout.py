@@ -158,11 +158,27 @@ def test_summary_pools_likely_claims(tmp_path):
     rows = {(r["rep"], r["k"]): r for r in rep["summary"]["rows"]}
     assert set(rows) == {(m, k) for m in ("title", "cloud", "tuned") for k in (10, 50)}
     for (m, k), r in rows.items():
-        claims = holding = 0
+        checks = holding = not_eval = 0
         for s in rep["results"][0]["splits"]:
             cal = next(c for c in s["reps"][m]["calibration"] if c["k"] == k)
-            claims += cal["likely_bands"]
+            checks += cal["likely_bands"] - cal["likely_bands_not_evaluated"]
             holding += cal["likely_bands_holding_on_heldout"]
-        assert (r["likely_claims"], r["claims_holding"]) == (claims, holding)
+            not_eval += cal["likely_bands_not_evaluated"]
+        assert (r["likely_band_checks"], r["band_checks_at_or_above_cutoff"],
+                r["likely_bands_not_evaluated"]) == (checks, holding, not_eval)
     # the --summarize path reads a saved report and gives the same rows
     ch.main([str(tmp_path / "o.json"), "--summarize"])
+
+
+def test_empty_heldout_band_is_not_evaluated():
+    # every training placement lands in the top 1 with a high score, so the
+    # top band is likely; no held-out placement scores that high
+    fit_r = np.ones(40, dtype=np.int64)
+    fit_t = np.linspace(0.5, 0.9, 40)
+    held_r = np.ones(3, dtype=np.int64)
+    held_t = np.array([0.51, 0.52, 0.53])
+    cal = ch.calibrate(fit_r, fit_t, held_r, held_t, k=1, bins=2)
+    top = cal["bands"][-1]
+    assert top["fit_verdict"] == "likely" and top["heldout_n"] == 0
+    assert top["claim_holds_on_heldout"] is None
+    assert cal["likely_bands_not_evaluated"] == 1

@@ -194,7 +194,9 @@ def calibrate(fit_ranks, fit_top1, held_ranks, held_top1, k, bins):
             "heldout_rate": round(hh / hn, 4) if hn else None,
         }
         if v_fit == "likely":
-            row["claim_holds_on_heldout"] = bool(hn) and hh / hn >= CUTOFF
+            # descriptive: does the held-out rate reach the cutoff? None when
+            # the band has no held-out rows (not evaluated, not a miss)
+            row["claim_holds_on_heldout"] = (hh / hn >= CUTOFF) if hn else None
             likely_h += hh
             likely_n += hn
         bands.append(row)
@@ -203,7 +205,10 @@ def calibrate(fit_ranks, fit_top1, held_ranks, held_top1, k, bins):
         "k": k,
         "bands": bands,
         "likely_bands": len(likely_bands),
-        "likely_bands_holding_on_heldout": sum(r["claim_holds_on_heldout"] for r in likely_bands),
+        "likely_bands_holding_on_heldout": sum(r["claim_holds_on_heldout"] is True
+                                               for r in likely_bands),
+        "likely_bands_not_evaluated": sum(r["claim_holds_on_heldout"] is None
+                                          for r in likely_bands),
         "heldout_in_likely_bands": likely_n,
         "heldout_hits_in_likely_bands": likely_h,
         "heldout_rate_in_likely_bands": round(likely_h / likely_n, 4) if likely_n else None,
@@ -296,43 +301,65 @@ def measure_heldout(folders, bookmarks, model_name, seeds=(0,), test_frac=0.2,
     }
 
 
-def summarize(report, target=MASS):
-    """Pool the "likely" claims over seeds and bands, per model, rep and k.
+def summarize(report):
+    """Pool the training side's "likely" bands over seeds, per model, rep and k.
 
-    Each band that the fit side calls likely is one claim: "at least CUTOFF of
-    these placements have the recorded folder in the top k". A calibrated gate
-    should see at least ``target`` of its claims hold on the held-out side.
-    Built from the per-band counts alone, so it needs no rerun.
+    Descriptive only. The 95% in the rule is a training posterior cutoff; a
+    band check here says whether the held-out observed rate in that band
+    reaches CUTOFF. Seeds share most of their data, and bands, reps and models
+    overlap, so the checks are not independent trials and their count is not a
+    calibration test. Built from the per-band counts alone, so it needs no
+    rerun. A band with no held-out rows is not evaluated, not a miss.
     """
     out = []
     for res in report["results"]:
         for rep in ("title", "cloud", "tuned"):
             ks = [c["k"] for c in res["splits"][0]["reps"][rep]["calibration"]]
             for k in ks:
-                claims = holding = n = hits = 0
+                checks = at_cutoff = not_eval = n = hits = 0
+                called, per_seed = [], []
                 for s in res["splits"]:
                     cal = next(c for c in s["reps"][rep]["calibration"] if c["k"] == k)
+                    sn = sh = 0
                     for b in cal["bands"]:
                         if b["fit_verdict"] != "likely":
                             continue
-                        claims += 1
-                        holding += bool(b["claim_holds_on_heldout"])
-                        n += b["heldout_n"]
-                        hits += b["heldout_hits"]
+                        if not b["heldout_n"]:
+                            not_eval += 1
+                            continue
+                        checks += 1
+                        at_cutoff += b["heldout_hits"] / b["heldout_n"] >= CUTOFF
+                        sn += b["heldout_n"]
+                        sh += b["heldout_hits"]
+                    n += sn
+                    hits += sh
+                    if s["heldout_placements"]:
+                        called.append(sn / s["heldout_placements"])
+                    if sn:
+                        per_seed.append(sh / sn)
                 hit_rates = [s["reps"][rep]["heldout_hit_at"][str(k)] / s["heldout_placements"]
                              for s in res["splits"] if s["heldout_placements"]]
+
+                def rng(xs):
+                    return [round(min(xs), 4), round(max(xs), 4)] if xs else None
+
                 out.append({
                     "model": res["model"], "rep": rep, "k": k,
                     "weights": sorted({s["reps"][rep]["weight"] for s in res["splits"]}),
                     "heldout_hit_rate_mean": round(float(np.mean(hit_rates)), 4)
                     if hit_rates else None,
-                    "likely_claims": claims, "claims_holding": holding,
-                    "share_holding": round(holding / claims, 4) if claims else None,
-                    "meets_target": (holding / claims >= target) if claims else None,
+                    "heldout_share_called_likely_mean": round(float(np.mean(called)), 4)
+                    if called else None,
                     "heldout_in_likely_bands": n,
+                    "heldout_hits_in_likely_bands": hits,
                     "heldout_rate_in_likely_bands": round(hits / n, 4) if n else None,
+                    "heldout_rate_in_likely_bands_by_seed_range": rng(per_seed),
+                    "likely_band_checks": checks,
+                    "band_checks_at_or_above_cutoff": at_cutoff,
+                    "likely_bands_not_evaluated": not_eval,
                 })
-    return {"target_share": target, "rows": out}
+    return {"note": "descriptive; overlapping splits, not independent trials",
+            "cutoff": CUTOFF, "rows": out}
 
 
 def main(argv=None):

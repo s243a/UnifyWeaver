@@ -206,8 +206,10 @@ other.
 - **Held-out side:** each held-out placement is ranked with the training
   clouds as they are (no held-out bookmark is in any cloud), binned with the
   training edges, and counted. For every band the training side calls likely,
-  `claim_holds_on_heldout` says whether the held-out rate is at least 75%;
-  pooled counts over those bands are reported too.
+  `claim_holds_on_heldout` says whether the held-out rate is at least 75%
+  (null when the band has no held-out rows: not evaluated, not a miss), next
+  to the band's held-out hits and total. This is a descriptive check: the 95%
+  is the training posterior cutoff, not a target for how many bands pass.
 
 Reps reported per split: `title` (w = 0), `cloud` (w = 1) and `tuned`, for
 k = 10 and k = 50. Counts only, as above. With nothing held out, `w = 0` and
@@ -220,7 +222,7 @@ HF_HUB_OFFLINE=1 python3 calibrate_heldout.py /path/to/export.rdf \
     --revision ffb93f3bd4047442299a41ebb6fa998a38507c52 \
     --revision f52bf8ec8c7124536f0efb74aca902b2995e5bcd \
     --out results_export_heldout.json
-python3 -I calibrate_heldout.py results_export_heldout.json --summarize  # pooled claims
+python3 -I calibrate_heldout.py results_export_heldout.json --summarize  # pooled bands
 python3 -m pytest -q test_calibrate_heldout.py
 ```
 
@@ -248,29 +250,38 @@ section (the cloud columns here fall back to the title instead of ranking a
 cloudless folder last), so the cloud gain holds on bookmarks the clouds never
 saw.
 
-The gate, "likely in the top k" (Beta(1,1), more than 95% of the mass above
-75%), fitted on the training side, one claim per training band that it calls
-likely, pooled over the 5 seeds:
+**The gate on held-out bookmarks.** With e5-base and the tuned ranker, the
+training side calls "likely in the top 50" (Beta(1,1), more than 95% of the
+mass above 75%) for bands holding 78% of held-out placements on average, and
+87.9% of those placements (13,947 of 15,871 over the 5 seeds) have the
+recorded folder in the top 50. Per seed, that rate is 87.5% to 88.8%. 38 of
+the 39 likely bands reach 75% on the held-out side; the other is at 73.4%
+(303 of 413), against 78.6% on training.
 
-| Claim | Rep | e5-small: claims holding on held-out (rate ≥ 75%) | e5-base: claims holding |
+Per rep, pooled over the 5 seeds (held-out hits among placements in likely
+bands, and how many of those bands reach 75%; no likely band was empty, so
+every band was evaluated):
+
+| Claim | Rep | e5-small: called likely, hit rate, bands ≥ 75% | e5-base: called likely, hit rate, bands ≥ 75% |
 |---|---|---|---|
-| in top 50 | title | 10 of 10 | 15 of 15 |
-| in top 50 | cloud | 30 of 30 | 35 of 35 |
-| in top 50 | tuned | 30 of 30 | 38 of 39 (97.4%) |
-| in top 10 | title | none called likely | 0 of 1 |
-| in top 10 | cloud | 5 of 5 | 10 of 10 |
-| in top 10 | tuned | 6 of 7 (85.7%) | 14 of 17 (82.4%) |
+| in top 50 | title | 19%, 83.4%, 10 of 10 | 29%, 84.7%, 15 of 15 |
+| in top 50 | cloud | 59%, 86.8%, 30 of 30 | 70%, 88.1%, 35 of 35 |
+| in top 50 | tuned | 59%, 88.8%, 30 of 30 | 78%, 87.9%, 38 of 39 |
+| in top 10 | title | none | 2%, 74.3%, 0 of 1 |
+| in top 10 | cloud | 10%, 79.0%, 5 of 5 | 20%, 82.0%, 10 of 10 |
+| in top 10 | tuned | 14%, 77.3%, 6 of 7 | 34%, 79.9%, 14 of 17 |
 
-- **Top 50 holds.** Across every model and rep, 158 of 159 likely-in-top-50
-  claims hold on the held-out side, above the 95% target. With the e5-base
-  tuned ranker, the likely bands cover about 3,170 held-out placements per seed
-  (78% of them) and 87.9% of those have the recorded folder in the top 50. The
-  one miss is a band at 73.4% held-out (303 of 413), against 78.6% on training.
-- **Top 10 does not hold for the tuned mix.** 4 of its 24 likely claims miss,
-  each by one or two points (73.2% to 74.4% held-out, against 77.3% to 79.0%
-  on training). The weight was picked on the same training placements as the
-  bands, which makes the bands near the cutoff slightly optimistic. The cloud
-  alone holds all 15 of its top-10 claims, with fewer placements called likely.
-- The seeds share most of their data, so the claims are not independent: the
-  share holding is a summary, not a strict calibration count. The split is by
-  URL and random; there are no filing dates, so this is not a prospective test.
+- The band counts are descriptive. The seeds share most of their data, and
+  the bands, reps and models overlap, so the checks are not independent trials
+  and their tally is not a calibration test, even for one seed. For
+  uncertainty around a rate, resample whole URL groups within one evaluation
+  split.
+- For top 10, 4 of the tuned mix's 24 likely bands fall short, each by one or
+  two points (73.2% to 74.4% held-out, against 77.3% to 79.0% on training).
+  The weight was tuned for top 50, so this run does not show that reusing the
+  training side for the weight and the bands caused those misses.
+- This is an exploratory, retrospective check. For a gate to rely on: fix the
+  ranker first, fit the bands on separate URL groups, and keep a new test set
+  untouched. Until there is a later export, it measures the recorded folder
+  in the same snapshot, not prospective filing accuracy. The split is by URL
+  and random; the export has no filing dates.
