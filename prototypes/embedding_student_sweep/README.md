@@ -766,6 +766,37 @@ python3 compare_ranks.py ranks_defs_e5_b1_def.npz ranks_split3_e5_b1_tau038.npz 
 python3 compare_ranks.py ranks_defs_e5_frozen_def.npz ranks_split3_e5_frozen_tau038.npz --select hit10
 ```
 
+#### Definitions on only some folders: plan, written before the runs
+
+John (Dec 22): Pearltrees folders only sometimes have an editorial, so a
+gain from every WordNet folder having its definition need not carry
+over. This test gives definitions to a share of folders only.
+
+- **Share:** p is the share of folders in John's Dec 19 Pearltrees
+  export with a non-empty editorial, counted on the PC (counts only, no
+  text leaves the machine), rounded to two decimals. It is fixed before
+  any WordNet run.
+- **Which folders:** `build_data_encoders.py --folder-text title_def
+  --def-fraction p --def-seed 0` gives round(p × 6,174) folders, drawn
+  uniformly, their definition; the rest keep lemmas only. The fixture
+  saves the mask (`has_def`), and `unfreeze_e5.py --def-fraction p
+  --def-seed 0` rebuilds and checks the digest. With the default
+  fraction 1 the title_def digest is unchanged (ce187fcbba33…), and
+  fraction 0 gives the title digest (cfb2673a…).
+- **Fixed:** everything as in the two sections above (split seed 3 with
+  `--disjoint-test-from 1 2`, e5-base-v2 at f52bf8ec…, 64 heads, k = 12,
+  seeds 1–3, 100 epochs, hop teacher τ 0.380, checkpoint by held-out
+  hit@10). One arm: one trained query block on the mixed fixture.
+- **Decision rule:** partial definitions still help if the mixed arm
+  over the title-only one-block arm has a paired test hit@10 95%
+  interval above zero (`compare_ranks.py --select hit10`). Also
+  reported: mixed against all-definitions, hit@1/@50/@120, and the gain
+  split by whether an item's true folder got a definition.
+- **Limit, known in advance:** Pearltrees editorials are probably not
+  spread at random (larger or older folders may have them more often),
+  and an editorial is not a WordNet gloss. This tests partial coverage
+  of the same kind of text, not Pearltrees itself.
+
 ## Recall by list size (reliability)
 
 The question here is how long a shortlist must be for the true folder

@@ -45,6 +45,29 @@ import numpy as np
 
 from build_data import definition, load_nouns, subtree
 
+
+def def_mask(n, fraction=1.0, seed=0):
+    """Which folders get their definition under --folder-text title_def.
+    fraction 1 (the default) gives every folder one, as every earlier
+    title_def fixture had; below 1, round(fraction * n) folders are drawn
+    uniformly with the given seed and the rest keep their lemmas only."""
+    if not 0.0 <= fraction <= 1.0:
+        raise ValueError(f"def fraction {fraction} is outside 0..1")
+    if fraction >= 1.0:
+        return np.ones(n, dtype=bool)
+    mask = np.zeros(n, dtype=bool)
+    mask[np.random.default_rng(seed).permutation(n)[:round(fraction * n)]] = True
+    return mask
+
+
+def folder_texts(syn, folders, mode="title", def_fraction=1.0, def_seed=0):
+    """Unprefixed folder texts: lemmas, plus ': ' and the folder's own
+    definition for the folders def_mask picks when mode is title_def."""
+    has_def = (def_mask(len(folders), def_fraction, def_seed) if mode == "title_def"
+               else np.zeros(len(folders), dtype=bool))
+    return [", ".join(syn[f][0]) + (": " + definition(syn[f][1]) if d else "")
+            for f, d in zip(folders, has_def)], has_def
+
 ENCODERS = {
     "e5": ("intfloat/e5-base-v2", "query: ", "passage: ", {}),
     "e5small": ("intfloat/e5-small-v2", "query: ", "passage: ", {}),
@@ -119,6 +142,11 @@ def main():
                     help="title: the folder's lemmas (every earlier fixture); title_def: "
                          "lemmas, ': ' and the folder's own WordNet definition, in the "
                          "same form as query text")
+    ap.add_argument("--def-fraction", type=float, default=1.0,
+                    help="with title_def: the share of folders, drawn uniformly, that get "
+                         "their definition; the rest keep lemmas only (default 1, every folder)")
+    ap.add_argument("--def-seed", type=int, default=0,
+                    help="seed for the folders --def-fraction picks")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
@@ -140,9 +168,9 @@ def main():
 
     # The hashed text is the text before prefixes, so every fixture built
     # from the same WordNet subtree has the same text_sha256 as MiniLM's.
-    folder_text = [", ".join(syn[f][0]) + (": " + definition(syn[f][1])
-                                           if a.folder_text == "title_def" else "")
-                   for f in folders]
+    if a.def_fraction < 1.0 and a.folder_text != "title_def":
+        raise SystemExit("--def-fraction needs --folder-text title_def")
+    folder_text, has_def = folder_texts(syn, folders, a.folder_text, a.def_fraction, a.def_seed)
     query_text = [", ".join(syn[q][0]) + ": " + definition(syn[q][1])
                   for q in leaves]
 
@@ -159,7 +187,8 @@ def main():
     np.savez(a.out, title_vec=title_vec, q_vec=q_vec, parent=parent,
              depth=depth, true_folder=true_folder,
              folder_id=np.array(folders), query_id=np.array(leaves),
-             text_sha256=text_hash, root=a.root, folder_text_mode=a.folder_text, encoder=model_id,
+             text_sha256=text_hash, root=a.root, folder_text_mode=a.folder_text,
+             def_fraction=a.def_fraction, def_seed=a.def_seed, has_def=has_def, encoder=model_id,
              revision=revision, remote_code=bool(opts.get("trust_remote_code")),
              truncated_folders=title_cut,
              truncated_queries=q_cut)
@@ -168,6 +197,7 @@ def main():
     print("revision      :", revision)
     print(f"truncated     : {title_cut} of {len(folder_text)} folders, "
           f"{q_cut} of {len(query_text)} queries at 256 tokens")
+    print(f"definitions   : {int(has_def.sum())} of {len(folders)} folders")
     print("text sha256   :", text_hash)
 
 

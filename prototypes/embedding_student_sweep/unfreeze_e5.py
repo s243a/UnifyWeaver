@@ -55,6 +55,7 @@ import torch
 import torch.nn.functional as F
 
 from build_data import definition, load_nouns, subtree
+from build_data_encoders import folder_texts
 
 ATTEND_TEMPERATURE = 0.1
 CLIP_EPS = 1.0e-6
@@ -259,7 +260,7 @@ def project(p):
 
 
 # ---------------------------------------------------------------- encoder
-def task_from_wordnet(wordnet_noun, root, folder_text_mode="title"):
+def task_from_wordnet(wordnet_noun, root, folder_text_mode="title", def_fraction=1.0, def_seed=0):
     """Rebuild the task exactly as build_data_encoders.py does: ordered IDs,
     tree arrays, the unprefixed texts and their digest."""
     syn = load_nouns(wordnet_noun)
@@ -273,9 +274,7 @@ def task_from_wordnet(wordnet_noun, root, folder_text_mode="title"):
         parent[row[f]] = row[syn[f][2][0]]
         depth[row[f]] = depth[parent[row[f]]] + 1
     true_folder = np.array([row[syn[q][2][0]] for q in leaves], dtype=np.int32)
-    folder_text = [", ".join(syn[f][0]) + (": " + definition(syn[f][1])
-                                           if folder_text_mode == "title_def" else "")
-                   for f in folders]
+    folder_text, _ = folder_texts(syn, folders, folder_text_mode, def_fraction, def_seed)
     query_text = [", ".join(syn[q][0]) + ": " + definition(syn[q][1]) for q in leaves]
     digest = hashlib.sha256(json.dumps([folder_text, query_text]).encode()).hexdigest()
     return dict(folder_id=folders, query_id=leaves, parent=parent, depth=depth,
@@ -524,6 +523,10 @@ def main():
     ap.add_argument("--folder-text", choices=("title", "title_def"), default="title",
                     help="the folder text the fixture was built with (build_data_encoders.py "
                          "--folder-text); checked through the text digest")
+    ap.add_argument("--def-fraction", type=float, default=1.0,
+                    help="the --def-fraction the fixture was built with (title_def only)")
+    ap.add_argument("--def-seed", type=int, default=0,
+                    help="the --def-seed the fixture was built with")
     ap.add_argument("--check-only", action="store_true",
                     help="check the fixture (and the cached path over every query), then stop")
     ap.add_argument("--out", required=True)
@@ -531,9 +534,12 @@ def main():
     a = ap.parse_args()
 
     z = dict(np.load(a.data))
-    task = task_from_wordnet(a.wordnet_noun, a.root, a.folder_text)
+    task = task_from_wordnet(a.wordnet_noun, a.root, a.folder_text, a.def_fraction, a.def_seed)
     if "folder_text_mode" in z and str(z["folder_text_mode"]) != a.folder_text:
         raise SystemExit(f"fixture folder text is {z['folder_text_mode']}, not {a.folder_text}")
+    for key, want in (("def_fraction", a.def_fraction), ("def_seed", a.def_seed)):
+        if key in z and float(z[key]) != float(want):
+            raise SystemExit(f"fixture {key} is {z[key]}, not {want}")
     check_fixture(z, task, a.root)
     texts = ["query: " + t for t in task["query_text"]]
     check = dict(fixture="ids, tree arrays and text digest match", queries=len(texts),
