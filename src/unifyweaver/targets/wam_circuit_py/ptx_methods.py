@@ -144,7 +144,10 @@ class MethodChain:
             if m["kind"] == LOWERED:
                 rp = self.row_predicates[m["method"]]
                 # The checked wrapper's passes: up to its cap (note §8.5).
-                got = rp.run_cpu(todo, passes=rp.default_max_passes if rp.loop else None)
+                # The in-kernel loop takes none: its trips are compiled in
+                # (note §11.10).
+                host_passes = rp.loop and not rp.in_kernel
+                got = rp.run_cpu(todo, passes=rp.default_max_passes if host_passes else None)
             else:
                 got = self.host_rows(todo)
             for i, g in zip(pending, got):

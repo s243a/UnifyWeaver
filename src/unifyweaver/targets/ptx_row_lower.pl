@@ -121,6 +121,8 @@ fp32_exact_max(16777216).
 %  loop(in_kernel): run the pass kernel in a loop inside one row-kernel
 %  launch (note §11), its body chosen by the options above (default
 %  loop(passes(2))); loop(trips) adds the trips each row ran as an output.
+%  Under loop(max_ops(N)) the in-kernel loop is the default when the
+%  limit forces passes (note §11.10); loop(host_passes) keeps host passes.
 %
 %  ID inputs are declared: `:- ptx_id_inputs(near/4, [1, 2]).` names the
 %  head inputs that are IDs. Only those may reach a table key or a named
@@ -808,31 +810,57 @@ loop_option(Options, Loop) :-
     ;   Loop = none
     ).
 
-% in_kernel_option(+Options, -InKernel, -Options1) (note §11.4):
-% InKernel is none or in_kernel(Trips), Trips true with loop(trips).
-% Options1 drops both, and adds loop(passes(2)) when in_kernel has no
-% other loop option to choose its body. loop(trips) needs in_kernel.
+% in_kernel_option(+Options, -InKernel, -Options1) (notes §11.4, §11.10):
+% InKernel is none or in_kernel(Trips, How): Trips true with loop(trips),
+% How explicit (loop(in_kernel)) or default (loop(max_ops(N)) with no
+% mode given: the size limit picks the in-kernel loop, §11.10).
+% loop(host_passes) keeps host passes under a limit; it needs max_ops (a
+% fixed schedule is host passes already, and alone it picks no body), and
+% contradicts in_kernel and trips. Options1 drops the mode flags, and adds
+% loop(passes(2)) when in_kernel has no other loop option to choose its
+% body. loop(trips) needs the in-kernel loop.
 in_kernel_option(Options, InKernel, Options1) :-
-    exclude([O]>>( O == loop(in_kernel) ; O == loop(trips) ), Options, Rest),
-    (   memberchk(loop(in_kernel), Options)
-    ->  ( memberchk(loop(trips), Options) -> T = true ; T = false ),
-        InKernel = in_kernel(T),
+    exclude([O]>>( O == loop(in_kernel) ; O == loop(trips) ; O == loop(host_passes) ),
+            Options, Rest),
+    ( memberchk(loop(trips), Options) -> T = true ; T = false ),
+    (   memberchk(loop(host_passes), Options)
+    ->  (   memberchk(loop(in_kernel), Options)
+        ->  domain_error(loop_mode, [in_kernel, host_passes])
+        ;   T == true
+        ->  domain_error(loop_trips_without_in_kernel, loop(trips))
+        ;   memberchk(loop(max_ops(_)), Rest)
+        ->  InKernel = none, Options1 = Rest
+        ;   domain_error(loop_host_passes_without_max_ops, loop(host_passes))
+        )
+    ;   memberchk(loop(in_kernel), Options)
+    ->  InKernel = in_kernel(T, explicit),
         (   memberchk(loop(_), Rest) -> Options1 = Rest
         ;   append(Rest, [loop(passes(2))], Options1)
         )
-    ;   memberchk(loop(trips), Options)
+    ;   memberchk(loop(max_ops(_)), Rest)
+    ->  InKernel = in_kernel(T, default), Options1 = Rest
+    ;   T == true
     ->  domain_error(loop_trips_without_in_kernel, loop(trips))
     ;   InKernel = none, Options1 = Rest
     ).
 
-% in_kernel_export(+InKernel, +E0, -E): with in_kernel and a pass kernel,
-% loop.in_kernel = {max_trips: T, trips: B}, T the export's
-% max_passes_needed (§9.3). A single pass (a limit it fits) stays as it is.
+% in_kernel_export(+InKernel, +E0, -E): with the in-kernel loop and a pass
+% kernel, loop.in_kernel = {max_trips: T, trips: B}, T the export's
+% max_passes_needed (§9.3). A single pass (a limit it fits) stays as it
+% is. T must fit the f32 trip counter (1..2^24, §11.2 [dot]): past it, an
+% explicit loop(in_kernel) is refused, and the size limit's default falls
+% back to host passes (§11.10), unless loop(trips) asked for the loop.
 in_kernel_export(none, E, E).
-in_kernel_export(in_kernel(Trips), E0, E) :-
+in_kernel_export(in_kernel(Trips, How), E0, E) :-
     (   get_dict(loop, E0, Loop)
     ->  max_passes_needed(E0, T),
-        E = E0.put(loop, Loop.put(in_kernel, _{max_trips:T, trips:Trips}))
+        fp32_exact_max(TMax),
+        (   T =< TMax
+        ->  E = E0.put(loop, Loop.put(in_kernel, _{max_trips:T, trips:Trips}))
+        ;   How == default, Trips == false
+        ->  E = E0
+        ;   refuse(in_kernel_trips(max_trips(T), most(TMax)))
+        )
     ;   E = E0
     ).
 

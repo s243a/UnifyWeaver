@@ -543,8 +543,10 @@ def main() -> int:
             print("  " + line)
 
     def budget_export(facts, text, limit):
+        # Host passes: under max_ops the in-kernel loop is the default
+        # (note §11.10), so these checks ask for host passes.
         return R.lower([], "walk_distance/3", facts, program_text=text,
-                       options={"max_ops": limit})
+                       options={"max_ops": limit, "in_kernel": False})
 
     @check("kernel size limit: no sync, simulator and SWI (note §9)")
     def _15():
@@ -847,8 +849,9 @@ def main() -> int:
         caps = {}
         for name, body in IN_KERNEL_BODIES:
             ik = R.RowPredicateOp(in_kernel_export(facts, text, body))
+            host_body = dict(body, in_kernel=False) if "max_ops" in body else body
             host = R.RowPredicateOp(R.lower([], "walk_distance/3", facts, program_text=text,
-                                            options=body))
+                                            options=host_body))
             caps[id(host)] = ik.rp.in_kernel["max_trips"]   # max_passes_needed
             modes.append((f"checked {name}", host, "checked"))
             modes.append((f"in-kernel {name}", ik, "run"))
@@ -921,7 +924,8 @@ def cold_compiles() -> int:
                ("2 passes", R.lower([], "walk_distance/3", facts, program_text=text,
                                     options={"passes": 2}), (None, 1))]
     for limit in (2000, 1000):
-        e = R.lower([], "walk_distance/3", facts, program_text=text, options={"max_ops": limit})
+        e = R.lower([], "walk_distance/3", facts, program_text=text,
+                    options={"max_ops": limit, "in_kernel": False})     # host passes (§11.10)
         kernels.append((f"max_ops {limit} ({e['budget']['passes']} passes)", e, (None, 1)))
     torch.zeros(1, device=dev)
     torch.cuda.synchronize()
