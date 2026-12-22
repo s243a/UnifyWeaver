@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 John William Creighton (@s243a)
+"""The method policy of PTX_PREDICATE_BODIES.md §4 (``ptx_predicate_plan/5``,
+``wam_circuit_py/ptx_methods.py``).
+
+* the plan: ``lowered(rows)`` available for a predicate whose clauses
+  lower, ``wam([])`` skipped with the WAM circuit's reason, ``host(swi)``
+  last; refused before anything runs when no GPU method is available,
+  and for a predicate with a named builder;
+* the chain on the PTX simulator: only ``incomplete`` rows move on, and
+  the host tier (SWI with the bounds lifted) gives the answer the row
+  kernel gives with a larger bound, on the bounded recursions of
+  ``test_ptx_rows.py`` and on the parent walk, with and without looped
+  passes; without ``host(swi)``, or past its inference limit, those rows
+  stay ``incomplete``;
+* the PyTorch op on CPU tensors: ``op(x)`` is the device method alone,
+  ``op.checked(x)`` agrees with ``run_cpu``.
+
+The declaration and plan refusals are in ``tests/test_ptx_method_policy.pl``.
+
+    python3 -m unittest tests/test_ptx_method_policy.py -v
+"""
+
+from __future__ import annotations
+
+import sys
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "src" / "unifyweaver" / "targets"))
+sys.path.insert(0, str(REPO_ROOT / "tests"))
+
+from wam_circuit_py import ptx_methods as PM  # noqa: E402
+from wam_circuit_py import ptx_rows as R  # noqa: E402
+import test_ptx_rows as T  # noqa: E402
+
+XS = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+
+def chain_for(predicate, facts, *, program=(), program_text="", options=None):
+    p = PM.plan(list(program), predicate, facts, program_text=program_text, options=options)
+    return p, PM.MethodChain(p, program=list(program), facts=facts,
+                             program_text=program_text, options=options)
+
+
+def by_method(plan):
+    return {m["method"]: m for m in plan["methods"]}
+
+
+@unittest.skipUnless(T.HAVE_SWIPL, "needs swipl")
+class PlanTest(unittest.TestCase):
+
+    def test_default_methods(self):
+        p = PM.plan([T.DEFINITION, T.NEAR], "near/4", T.tree_facts(T.DECL_TREE))
+        self.assertEqual([m["method"] for m in p["methods"]],
+                         ["lowered(rows)", "wam([])", "host(swi)"])
+        m = by_method(p)
+        self.assertEqual(m["lowered(rows)"]["status"], "available")
+        self.assertIn("case", m["lowered(rows)"]["export"])
+        self.assertEqual(m["wam([])"]["status"], "skipped")
+        self.assertIn("wam_circuit_unsupported", m["wam([])"]["reason"])
+        self.assertEqual(m["host(swi)"]["status"], "available")
+
+    def test_declared_methods(self):
+        text = T.INCOMPLETE + """
+:- ptx_predicate(root_path/2, [inputs([x-node]), outputs([t-int]),
+                               methods([lowered(rows), host(swi, [inference_limit(500)])])]).
+"""
+        p = PM.plan([], "root_path/2", T.INCOMPLETE_FACTS, program_text=text)
+        self.assertEqual([m["method"] for m in p["methods"]],
+                         ["lowered(rows)", "host(swi,[inference_limit(500)])"])
+        self.assertEqual(p["methods"][1]["inference_limit"], 500)
+
+    def test_no_gpu_method_is_refused(self):
+        # No mode: the classifier refuses it, and the WAM circuit rejects
+        # its two clauses, so nothing would run on the GPU.
+        with self.assertRaises(R.Refused) as cm:
+            PM.plan([], "reaches_root/1", T.INCOMPLETE_FACTS, program_text=T.INCOMPLETE)
+        self.assertIn("ptx_no_gpu_method", str(cm.exception))
+        self.assertIn("no_mode", str(cm.exception))
+
+    def test_failed_load_check_skips_lowered(self):
+        # A second parent for node 2 breaks the key of parent/2: the load
+        # check refuses the row lowering, and only the host is left.
+        with self.assertRaises(R.Refused) as cm:
+            PM.plan([], "root_path/2", T.INCOMPLETE_FACTS + " parent(2, 3).",
+                    program_text=T.INCOMPLETE)
+        self.assertIn("ptx_no_gpu_method", str(cm.exception))
+        self.assertIn("parent/2", str(cm.exception))
+
+    def test_named_method_is_a_parity_check(self):
+        # tree_distance/3 lowered from its clauses with a named method:
+        # never a production tier ([dot], note §4).
+        text = T.INCOMPLETE.replace(":- ptx_id_domain(9).",
+                                    ":- ptx_id_domain(9).\n:- ptx_named(root_path/2).")
+        with self.assertRaises(R.Refused) as cm:
+            PM.plan([], "root_path/2", T.INCOMPLETE_FACTS, program_text=text)
+        self.assertIn("parity_check_only", str(cm.exception))
+
+    def test_named_builder_is_not_planned(self):
+        with self.assertRaises(R.Refused) as cm:
+            PM.plan([T.DEFINITION], "tree_distance/3", T.tree_facts(T.DECL_TREE))
+        self.assertIn("ptx_predicate_export", str(cm.exception))
+
+
+@unittest.skipUnless(T.HAVE_SWIPL, "needs swipl")
+class ChainTest(unittest.TestCase):
+    """Rows that end incomplete move on; the host finishes them."""
+
+    def compare_with_larger_bound(self, predicate, text, facts, rows, bound_from, bound_to,
+                                  options=None):
+        _p, chain = chain_for(predicate, facts, program_text=text, options=options)
+        got = chain.run_cpu(rows)
+        rp = chain.row_predicates["lowered(rows)"]
+        device = rp.run_cpu(rows, passes=rp.default_max_passes if rp.loop else None)
+        big = text.replace(f"max_depth({bound_from})", f"max_depth({bound_to})")
+        want = R.oracle([], predicate, facts, rows, program_text=big, options=options)
+        for r, g, d, w in zip(rows, got, device, want):
+            self.assertTrue(R.same_result(g, w), (r, g, w))
+            if d["status"] == "incomplete":
+                self.assertEqual(g["method"], "host(swi)", r)
+            else:
+                # Everything else is final where it first appears.
+                self.assertEqual(g["method"], "lowered(rows)", r)
+                self.assertTrue(R.same_result(g, d), (r, g, d))
+        return got, device
+
+    def test_bounded_recursions(self):
+        rows = [[x] for x in XS]
+        for pred in ("no_root_path/2", "root_path/2", "guarded/2", "reached/1",
+                     "success_first/1", "recursion_first/1"):
+            with self.subTest(predicate=pred):
+                got, device = self.compare_with_larger_bound(
+                    pred, T.INCOMPLETE, T.INCOMPLETE_FACTS, rows, 3, 20)
+                if pred != "guarded/2":
+                    self.assertIn("incomplete", {d["status"] for d in device})
+                self.assertNotIn("incomplete", {g["status"] for g in got})
+
+    def test_recursion_first_finds_the_later_clause(self):
+        # The row kernel stops at the bound; the host walks on and finds
+        # mark(1) at the top of the chain.
+        _p, chain = chain_for("recursion_first/1", T.INCOMPLETE_FACTS,
+                              program_text=T.INCOMPLETE)
+        by = {x: g for x, g in zip(XS, chain.run_cpu([[x] for x in XS]))}
+        for x in (5, 6, 7):
+            self.assertEqual((by[x]["status"], by[x]["method"]), ("ok", "host(swi)"))
+        self.assertEqual((by[9]["status"], by[9]["method"]), ("fail", "lowered(rows)"))
+        self.assertEqual((int(by[0]["bad"]), by[0]["method"]), (1, "lowered(rows)"))
+
+    def test_walk_against_definition(self):
+        # Node 7 of the declaration tree has depth 3; with the bound at 2
+        # its rows are incomplete on the GPU and finished by the host.
+        facts = T.tree_facts(T.DECL_TREE)
+        ids = list(range(0, 9))
+        rows = [[a, b] for a in ids for b in ids]
+        for options in (None, {"levels_per_pass": 1}):
+            with self.subTest(options=options):
+                got, device = self.compare_with_larger_bound(
+                    "walk_distance/3", T.walk_text(2), facts, rows, 2, 64, options=options)
+                self.assertIn("incomplete", {d["status"] for d in device})
+                valid, want = T.definition_rows(facts, rows)
+                self.assertTrue(valid)
+                self.assertEqual([T.as_definition(g) for g in got], want)
+
+    def test_without_host_rows_stay_incomplete(self):
+        text = T.INCOMPLETE + ":- ptx_predicate(root_path/2, [methods([lowered(rows)])]).\n"
+        _p, chain = chain_for("root_path/2", T.INCOMPLETE_FACTS, program_text=text)
+        by = {x: g for x, g in zip(XS, chain.run_cpu([[x] for x in XS]))}
+        for x in (5, 6, 7):
+            self.assertEqual((by[x]["status"], by[x]["method"]), ("incomplete", "lowered(rows)"))
+
+    def test_inference_limit_keeps_rows_incomplete(self):
+        text = T.INCOMPLETE + (":- ptx_predicate(root_path/2, [methods([lowered(rows), "
+                               "host(swi, [inference_limit(20)])])]).\n")
+        _p, chain = chain_for("root_path/2", T.INCOMPLETE_FACTS, program_text=text)
+        by = {x: g for x, g in zip(XS, chain.run_cpu([[x] for x in XS]))}
+        for x in (5, 6, 7):
+            self.assertEqual((by[x]["status"], by[x]["method"]),
+                             ("incomplete", "host(swi,[inference_limit(20)])"))
+        self.assertEqual(by[1]["status"], "ok")
+
+
+@unittest.skipUnless(T.HAVE_SWIPL and T.HAVE_TORCH, "needs swipl and torch")
+class TorchChainTest(unittest.TestCase):
+
+    def test_checked_matches_run_cpu(self):
+        import torch
+        _p, chain = chain_for("recursion_first/1", T.INCOMPLETE_FACTS,
+                              program_text=T.INCOMPLETE)
+        op = PM.MethodChainOp(chain)
+        rows = [[x] for x in XS]
+        x = torch.tensor(rows, dtype=torch.int64)
+        _outs, _bad, status = op(x)
+        self.assertEqual(int((status == R.ROW_INCOMPLETE).sum()), 3)   # nodes 5, 6, 7
+        r = op.checked(x)
+        want = chain.run_cpu(rows)
+        for i, w in enumerate(want):
+            self.assertEqual(R.STATUS_NAMES[int(r["status"][i])], w["status"], rows[i])
+            self.assertEqual(int(r["bad"][i]), int(w["bad"]), rows[i])
+            self.assertEqual(op.method_names[int(r["method"][i])], w["method"], rows[i])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
