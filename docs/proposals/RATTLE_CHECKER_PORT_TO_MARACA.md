@@ -8,6 +8,10 @@ dot (revision 2 folded in the review of 3677b9a: exit codes, `--samples`, the
 design note stays). **[John]** marks John's ideas, **[dot]** dot's survey and proposal,
 **Open:** questions for review.
 
+*Sections 1 to 7 are the plan as reviewed before the port, kept for the
+record; they speak of the checker in UnifyWeaver because it was there then.
+§8 says what landed.*
+
 ## 1. Why
 
 maraca-pl is the standalone syntax checker for Rattle and the AnTT in its
@@ -114,7 +118,8 @@ and prints one line:
 - `matched: rewrite matched under checker rules; not Rattle-proved` (the
   strongest result it can give; never "proved" or "verified")
 - `not shown: <reason>` (a theorem doesn't apply, is unknown, or the rewrite
-  doesn't match the ensures; a gap in the theorems, not a bug in the code)
+  doesn't match the ensures: the checker did not establish the claim; this
+  may be a limitation of the checker or a code/contract mismatch **[dot]**)
 - `not in fragment: <what>`, `syntax: <maraca-pl result>` or
   `checker error: <conflict>`
 
@@ -124,8 +129,10 @@ that sampling covers those inputs only.
 Exit codes **[dot]**:
 
 - `0`: matched.
-- `2`: inconclusive. Not shown, not in fragment, and maraca-pl's
-  `not_checked` / `antt_not_checked` (text it didn't fully check).
+- `2`: inconclusive. Not shown, not in fragment, maraca-pl's
+  `not_checked` / `antt_not_checked` (text it didn't fully check), and, with
+  `--samples`, sampling that couldn't run, including when no sampled input
+  met the requires.
 - `1`: a syntax refusal, a checker error or a setup failure. A missing lexer
   is a setup failure: the command stops with a setup message and exits 1. It
   must not log a load warning and go on to report `specs_lex`.
