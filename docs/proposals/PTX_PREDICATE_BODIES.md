@@ -754,24 +754,34 @@ earlier one is done, which would bring the worst case to three.
 written down, including the wait for the slowest row, and the case where
 the passes run beside a model that loops anyway.
 
-**Measured** (GPU check 14 at b486966, warmed, 20,000 walk rows, GTX 1660
-SUPER; rough, because a training run shared the GPU):
+**Measured, clean** (main at ae13d40, GTX 1660 SUPER, WSL2, driver 591.74;
+no other compute process on the GPU; John's PC session, #4542 comment of
+Dec 20; `PTX_ROWS_GPU PASS 14/14` in four runs). Check 14's kernels at
+20,000 walk rows, timed with the GPU clocks already up (median of 5):
 
-| Mode | Time |
-|---|---|
-| Single pass (unrolled to `K + 1`) | 2.52 ms |
-| 2 passes, no sync | 3.39 ms |
-| Checked, `max_passes = 3` | 4.56 ms |
-| Checked, `max_passes = 4` | 4.92 ms |
+| Mode | Time | Against one pass |
+|---|---|---|
+| Single pass (unrolled to `K + 1`, 5,740 ops) | 2.2 to 2.3 ms | 1.0× |
+| 2 passes, no sync (3,345 ops a pass) | 2.8 to 2.9 ms | about 1.3× |
+| Checked, `max_passes = 3` | 3.65 ms | about 1.6× |
+| Checked, `max_passes = 4` | 4.0 ms | about 1.8× |
 
 Rows still resumable after 2 passes, by the deeper node's depth: 0% at 32
-or less, 48.3% at 33 to 48, 74.0% at 49 to 64; none after 3. In this
-busy-GPU run the pass kernel was smaller (3,345 ops against 5,740) but
-took longer; that is a measurement of this run, not a claim that looping
-is slower in general. The 2-pass time includes the rows it leaves
-unfinished, and the two checked rows compare caps: since no row was
-resumable after 3 passes, the `max_passes = 4` run need not have
-launched a fourth kernel **[dot]**.
+or less, 48.3% at 33 to 48, 74.0% at 49 to 64; none after 3. So here the
+pass kernel is smaller, and two passes take about 0.6 ms more than one
+unrolled pass. The 2-pass time includes the rows it leaves unfinished,
+and the two checked rows compare caps: since no row was resumable after
+3 passes, the `max_passes = 4` run need not have launched a fourth
+kernel **[dot]**. One machine, one batch, one tree.
+
+The first figures, from the run on #4532 while training shared the GPU
+(2.52, 3.39, 4.56 and 4.92 ms), rank the modes the same way. On an idle GPU
+the printed check 14 read about 18 ms for whichever kernel it timed
+first, because the clocks were still down after the CPU-only checks
+before it; a probe at raised clocks gave the table above in either
+order. Checks 14 and 16 now spin the GPU up for about a second of
+untimed work before timing, and check 14 times its four modes in
+rotated order.
 
 **Where the time goes.**
 
@@ -968,7 +978,8 @@ No warmed speed conclusion yet **[dot]**: the first line timed in checks
 effect), and by the pass model the fixed 4- and 9-pass calls leave about
 36% of those 20,000 rows resumable. A speed claim would need completion
 outside the timer, checked outputs against the single pass on the same
-batch, and a rotated timing order.
+batch, and a rotated timing order. The order effect was the GPU's idle
+clocks (8.9); checks 14 and 16 now spin the GPU up before timing.
 
 ### 9.4 Looping inside the kernel
 
@@ -1018,7 +1029,7 @@ What it costs:
   the compiler cannot schedule across trips as it can across unrolled
   levels. It saves the state traffic and the extra launches of host
   passes, and the levels a shallow warp would compute for nothing. Only a
-  GPU run can say which wins; the 2.52 ms against 3.39 ms above suggests
+  GPU run can say which wins; the 2.2 ms against 2.85 ms in 8.9 suggests
   passes pay mostly for state and launches.
 
 ### 9.5 When the model already loops
