@@ -220,5 +220,57 @@ HF_HUB_OFFLINE=1 python3 calibrate_heldout.py /path/to/export.rdf \
     --revision ffb93f3bd4047442299a41ebb6fa998a38507c52 \
     --revision f52bf8ec8c7124536f0efb74aca902b2995e5bcd \
     --out results_export_heldout.json
+python3 -I calibrate_heldout.py results_export_heldout.json --summarize  # pooled claims
 python3 -m pytest -q test_calibrate_heldout.py
 ```
+
+### Results: held-out check on John's 2026-12-19 export
+
+`results_export_heldout.json`, run at c39859d on John's PC (CPU), same encoders
+and Hub revisions as above, seeds 0 to 4, 20% of URL groups held out (about
+4,060 of the 20,317 placements per seed). The pooled claim counts below come
+from `--summarize` on that file; they are computed from its per-band counts,
+so they need no rerun. For about 200 held-out placements per seed (4.4% to
+5.3%), the folder holds no training placement, so it has no training cloud and
+is scored by its title.
+
+Held-out coverage, mean over the 5 seeds (exact folder id):
+
+| Recorded folder within | e5-small title | e5-small cloud | e5-small tuned (w = 0.8) | e5-base title | e5-base cloud | e5-base tuned (w = 0.7 to 0.8) |
+|---|---|---|---|---|---|---|
+| top 10 | 38.0% | 57.0% | 58.7% | 42.6% | 63.7% | 64.9% |
+| top 50 | 56.1% | 77.3% | 78.8% | 62.7% | 82.8% | 84.3% |
+
+The tuned weight came out at 0.8 for every e5-small seed and at 0.7 or 0.8 for
+e5-base (0.7 and 0.8 tie on two seeds, and the smaller weight is taken). The
+held-out numbers sit within 1.5 points of the no-split numbers in the previous
+section (the cloud columns here fall back to the title instead of ranking a
+cloudless folder last), so the cloud gain holds on bookmarks the clouds never
+saw.
+
+The gate, "likely in the top k" (Beta(1,1), more than 95% of the mass above
+75%), fitted on the training side, one claim per training band that it calls
+likely, pooled over the 5 seeds:
+
+| Claim | Rep | e5-small: claims holding on held-out (rate ≥ 75%) | e5-base: claims holding |
+|---|---|---|---|
+| in top 50 | title | 10 of 10 | 15 of 15 |
+| in top 50 | cloud | 30 of 30 | 35 of 35 |
+| in top 50 | tuned | 30 of 30 | 38 of 39 (97.4%) |
+| in top 10 | title | none called likely | 0 of 1 |
+| in top 10 | cloud | 5 of 5 | 10 of 10 |
+| in top 10 | tuned | 6 of 7 (85.7%) | 14 of 17 (82.4%) |
+
+- **Top 50 holds.** Across every model and rep, 158 of 159 likely-in-top-50
+  claims hold on the held-out side, above the 95% target. With the e5-base
+  tuned ranker, the likely bands cover about 3,170 held-out placements per seed
+  (78% of them) and 87.9% of those have the recorded folder in the top 50. The
+  one miss is a band at 73.4% held-out (303 of 413), against 78.6% on training.
+- **Top 10 does not hold for the tuned mix.** 4 of its 24 likely claims miss,
+  each by one or two points (73.2% to 74.4% held-out, against 77.3% to 79.0%
+  on training). The weight was picked on the same training placements as the
+  bands, which makes the bands near the cutoff slightly optimistic. The cloud
+  alone holds all 15 of its top-10 claims, with fewer placements called likely.
+- The seeds share most of their data, so the claims are not independent: the
+  share holding is a summary, not a strict calibration count. The split is by
+  URL and random; there are no filing dates, so this is not a prospective test.

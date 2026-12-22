@@ -148,3 +148,21 @@ def test_small_fixture_runs(tmp_path):
     folders, bookmarks, _, _ = tc.parse_export(str(write_fixture(tmp_path)))
     r = ch.measure_heldout(folders, bookmarks, "fake:64", seeds=(0,), test_frac=0.5, bins=2)
     assert r["untitled_placements_skipped"] == 1
+
+
+def test_summary_pools_likely_claims(tmp_path):
+    p = big_fixture(tmp_path)
+    ch.main([str(p), "--model", "fake:64", "--seed", "0", "--seed", "1", "--bins", "4",
+             "--out", str(tmp_path / "o.json")])
+    rep = json.loads((tmp_path / "o.json").read_text())
+    rows = {(r["rep"], r["k"]): r for r in rep["summary"]["rows"]}
+    assert set(rows) == {(m, k) for m in ("title", "cloud", "tuned") for k in (10, 50)}
+    for (m, k), r in rows.items():
+        claims = holding = 0
+        for s in rep["results"][0]["splits"]:
+            cal = next(c for c in s["reps"][m]["calibration"] if c["k"] == k)
+            claims += cal["likely_bands"]
+            holding += cal["likely_bands_holding_on_heldout"]
+        assert (r["likely_claims"], r["claims_holding"]) == (claims, holding)
+    # the --summarize path reads a saved report and gives the same rows
+    ch.main([str(tmp_path / "o.json"), "--summarize"])

@@ -296,6 +296,45 @@ def measure_heldout(folders, bookmarks, model_name, seeds=(0,), test_frac=0.2,
     }
 
 
+def summarize(report, target=MASS):
+    """Pool the "likely" claims over seeds and bands, per model, rep and k.
+
+    Each band that the fit side calls likely is one claim: "at least CUTOFF of
+    these placements have the recorded folder in the top k". A calibrated gate
+    should see at least ``target`` of its claims hold on the held-out side.
+    Built from the per-band counts alone, so it needs no rerun.
+    """
+    out = []
+    for res in report["results"]:
+        for rep in ("title", "cloud", "tuned"):
+            ks = [c["k"] for c in res["splits"][0]["reps"][rep]["calibration"]]
+            for k in ks:
+                claims = holding = n = hits = 0
+                for s in res["splits"]:
+                    cal = next(c for c in s["reps"][rep]["calibration"] if c["k"] == k)
+                    for b in cal["bands"]:
+                        if b["fit_verdict"] != "likely":
+                            continue
+                        claims += 1
+                        holding += bool(b["claim_holds_on_heldout"])
+                        n += b["heldout_n"]
+                        hits += b["heldout_hits"]
+                hit_rates = [s["reps"][rep]["heldout_hit_at"][str(k)] / s["heldout_placements"]
+                             for s in res["splits"] if s["heldout_placements"]]
+                out.append({
+                    "model": res["model"], "rep": rep, "k": k,
+                    "weights": sorted({s["reps"][rep]["weight"] for s in res["splits"]}),
+                    "heldout_hit_rate_mean": round(float(np.mean(hit_rates)), 4)
+                    if hit_rates else None,
+                    "likely_claims": claims, "claims_holding": holding,
+                    "share_holding": round(holding / claims, 4) if claims else None,
+                    "meets_target": (holding / claims >= target) if claims else None,
+                    "heldout_in_likely_bands": n,
+                    "heldout_rate_in_likely_bands": round(hits / n, 4) if n else None,
+                })
+    return {"target_share": target, "rows": out}
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("export", help="Pearltrees RDF export (stays local)")
@@ -310,7 +349,13 @@ def main(argv=None):
     ap.add_argument("--bins", type=int, default=BINS)
     ap.add_argument("--batch-size", type=int, default=256)
     ap.add_argument("--out", default=None, help="write the counts JSON here")
+    ap.add_argument("--summarize", action="store_true",
+                    help="read EXPORT as an earlier results JSON and print its pooled summary")
     args = ap.parse_args(argv)
+    if args.summarize:
+        with open(args.export) as fh:
+            print(json.dumps(summarize(json.load(fh)), indent=2))
+        return
     models = args.model or ["intfloat/e5-base-v2"]
     revisions = args.revision or [None] * len(models)
     if len(revisions) != len(models):
@@ -327,6 +372,7 @@ def main(argv=None):
             folders, bookmarks, m, seeds=seeds, test_frac=args.test_frac,
             tune_k=args.tune_k, bins=args.bins, batch_size=args.batch_size,
             revision=rev))
+    report["summary"] = summarize(report)
     text = json.dumps(report, indent=2)
     if args.out:
         with open(args.out, "w") as fh:
