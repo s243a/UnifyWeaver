@@ -3,10 +3,10 @@
 
 # Proposal: exp and log in the Circuit IR, and the table gate
 
-**Status:** proposal, no code. **[John]** marks John's ideas, **[dot]** dot's,
-**(measured)** what was run for this note, **(inferred)** what comes from
-documentation or reasoning and still needs measuring. **Open:** questions
-for review.
+**Status:** proposal, no code. Revision 2 folds in dot's review of 37f1c58.
+**[John]** marks John's ideas, **[dot]** dot's, **(measured)** what was run
+for this note, **(inferred)** what comes from documentation or reasoning and
+still needs measuring. **Open:** questions for review.
 
 Builds on: A7 relaxed mode (`relaxed_logic.py`, #4520/#4521), the circuit
 gates (#4536), the three-valued gating note (PyroLogi #13), soft verdicts
@@ -21,8 +21,9 @@ gates (#4536), the three-valued gating note (PyroLogi #13), soft verdicts
 2. **Make the threshold table the default for the hard three-valued
    gate.** For counts `hits(K, N)` the verdict "likely / unlikely /
    unknown" is a pair of integer thresholds per `N`. The circuit reads them
-   with one `index_read` and decides with two integer comparisons, exactly,
-   with no new primitive.
+   with two table reads and decides with two integer comparisons, exactly,
+   with no new primitive. It is an exact decision about soft evidence;
+   hard evidence still overrides it.
 3. **Keep exp/log for what the table can't do:** relaxed training
    (gradients), evidence summed in bits, softmax/Boltzmann scoring, and
    fractional counts.
@@ -84,36 +85,51 @@ but the IR should still be able to express them.
 - Every CUDA GPU has `ex2.approx.f32` and `lg2.approx.f32` in its
   special-function unit (SFU). They are widely supported, not exotic.
 - **Accuracy levels:**
-  - `expf`/`logf` (full accuracy): the CUDA guide lists maximum errors of
-    about 2 ulp for `expf` and 1 ulp for `logf`. They are a short sequence
-    of range reduction, FMAs and one SFU instruction.
-  - `__expf`/`__logf` (fast intrinsics, `-use_fast_math`): SFU-based;
-    `__expf`'s error grows with |x|.
+  - `expf`/`logf` (full accuracy): NVIDIA's accuracy tables for the CUDA
+    math library list maximum errors of 2 ulp for `expf` and 1 ulp for
+    `logf`.
+  - `__expf`/`__logf` (fast intrinsics, `-use_fast_math`): `__expf`'s error
+    grows with |x|, and `__logf` has an absolute-error bound near 1, not a
+    uniform few ulp **[dot]**.
+  - These are results for the CUDA library, not guarantees for raw PTX
+    `ex2`/`lg2` or for XLA **[dot]**. A full-accuracy PTX lowering may need
+    libdevice, or a lowering of its own that is validated separately.
 - **Throughput:** the SFU runs at a fraction of the FP32 rate (for example
-  16 vs 64 results per clock per SM on several architectures). A few
-  exp/log per row are unlikely to matter next to the table reads that
-  dominate today's kernels, but that is a guess to measure on John's GTX
-  1660 SUPER.
-- **float64** runs at about 1/32 rate on that card, so device float64 is not
-  worth it; float64 stays in the reference.
+  16 vs 64 results per clock per SM on several architectures). That is an
+  architecture-specific upper bound, not a kernel's latency **[dot]**.
+  Whether a few exp/log per row matter in a real kernel is for profiling to
+  say.
+- **float64** runs at 1/32 of the FP32 rate on Turing (NVIDIA's Turing
+  tuning guide), so on John's GTX 1660 SUPER device float64 is not worth it.
+  float64 stays in the reference.
 - **JAX/XLA** uses its own approximations for `exp` and `log`, so results
   can differ from NumPy and CUDA in the last ulp or two.
 
 **Proposed:** an attribute `accuracy(full | fast)`, default `full`, so a
-circuit asks for the SFU shortcut explicitly.
+circuit asks for the SFU shortcut explicitly. Before either level is
+relied on, measure on the device: the instructions generated, flush-to-zero
+(FTZ) behaviour, latency, and error **[dot]**.
 
 ### 2.4 Parity is to a tolerance
 
-- Exact mode's bit-for-bit parity can't hold: backends differ in the last
-  bits. Real-mode parity compares each output to the float32-rounded
-  reference within a declared error: a few ulps per op, plus an absolute
-  floor where the value is near 0 (for example `log` near 1).
-- Decisions taken from real wires follow the rule the relaxed tests already
-  use: a decision must match only where the reference lies outside the
-  error band around the threshold; inside it the case is reported as
-  ambiguous, not as a pass or a failure.
-- **Open:** a fixed per-op ulp budget added along the expression, or one
-  tolerance per output measured on test inputs?
+Exact mode's bit-for-bit parity can't hold for real values: backends
+differ in the last bits. Two levels of tolerance **[dot]**:
+
+- **Per op:** an ulp or absolute-error target for each op and accuracy
+  level, measured against the float64 reference evaluated on the *same
+  float32 operands* and rounded to float32.
+- **Per output:** composed circuits declare an absolute plus relative
+  tolerance for each output, fixed *before* testing. Per-op ulps are not
+  simply added along the expression: a later op can amplify an earlier
+  error (a `log` near 1, for example).
+- Reports keep measured errors apart from the declared bounds.
+- **Ambiguity bands** apply only to decisions taken from real values. A
+  decision must match wherever the reference lies outside the error band
+  around its threshold, and is reported as ambiguous inside it, as the
+  relaxed tests already do. Table bits (section 3) and error statuses
+  (2.5) are never excused this way: they must match exactly.
+- Before relaxed mode moves onto these ops, check derivatives as well as
+  values.
 
 ### 2.5 Domain rules: no NaN on any wire
 
@@ -134,22 +150,36 @@ while `NaN < 1` and `NaN =:= NaN` both fail.
 NaN is where the backends disagree most: PTX `min`/`max` return the non-NaN
 operand, while `jnp.maximum` propagates NaN (inferred, from their
 documentation). This is the same family of question dot raised about mixed
-and NaN comparisons in the cell comparator (#4522). Proposed rules:
+and NaN comparisons in the cell comparator (#4522). Proposed rules, a
+**float32 contract inspired by SWI's defaults, not SWI's flags taken
+literally [dot]**:
 
-1. **Default = SWI's default flags.** `log` of a non-positive number and an
-   overflow set a row status, `eval_error` with a code, exclusive like
-   `bad` and `incomplete`. The value wire carries 0 so nothing downstream
-   sees NaN or inf. Underflow gives 0, as in SWI.
-2. **The float32 range is part of the spec.** float32 `exp` overflows above
-   x ≈ 88.72 and reaches 0 below x ≈ −103.97 (subnormals from −87.34)
-   **(measured, NumPy)**, far inside float64's range. The Prolog reference
-   checks the float32 limits too, so device and reference raise the same
-   error except within a few ulps of the limit.
-3. **Extended values only on request.** `-inf` is the natural identity of a
-   masked `logsumexp`, so a circuit may declare `extended(neg_inf)` for
-   that use, as `relaxed_logic.soft_max` already does while guarding
-   against `inf − inf`. NaN is never allowed, under any option.
-4. **Real wires never feed the hard gate's presence bit.** This is A7's
+1. **Domains, for every op.** Inputs must be finite by default. Also
+   `log`, `log2`: x > 0; `log1p`: x > −1; `logit`: 0 < p < 1. `exp`,
+   `exp2`, `expm1`: an error when the float32 result would overflow.
+   Underflow gives 0, as in SWI.
+2. **A violation is `eval_error`, its own terminal status [dot]**, carrying
+   the op (or check) number and the cause. It is not `bad`, which means
+   invalid input. There is no automatic fallback on an arithmetic error.
+3. **Only active lanes latch it.** Operands are guarded before a
+   speculative or masked op runs, so an untaken branch or a padding lane
+   can't raise it, as `reglu(R, X)` masks exact-mode inputs today. The value
+   wire then carries 0, and validity travels on its own wire, never inferred
+   from the 0.
+4. **The float32 boundaries are part of the spec.** float32 `exp`
+   overflows above x ≈ 88.72 and reaches 0 below x ≈ −103.97 (subnormals
+   from −87.34) **(measured, NumPy)**, far inside float64's range. The spec
+   fixes the overflow boundary as a float32 input value and states the
+   subnormal and FTZ behaviour. **Status parity is exact, even at the
+   boundary [dot]**: tests pin the neighbouring float32 inputs on both sides
+   of each overflow and domain boundary, and masked invalid arguments.
+5. **Extended values only on request.** `-inf` is the identity of a masked
+   `logsumexp`, so a circuit may declare `extended(neg_inf)` for that op
+   alone, as `relaxed_logic.soft_max` already does while guarding against
+   `inf − inf`. The `-inf` must not flow into other arithmetic. Without the
+   option, an empty or all-masked `logsumexp` gives an empty/invalid
+   status, not a value. NaN is never allowed, under any option.
+6. **Real wires never feed the hard gate's presence bit.** This is A7's
    rule and dot's caution from #4521: soft values may weight defaults but
    never soften hard evidence.
 
@@ -164,19 +194,30 @@ held-out counts (`soft_verdict/3`, Beta(1,1) by default). **[John]** prefers
 statements about sets, like "the right folder is likely in the top 10"; the
 held-out calibration tested "likely in the top 50".
 
+This is an exact decision about *soft evidence*, not a proof of membership
+**[dot]**. Hard evidence (an actual filing) still overrides it, and a
+conflict between the two is kept and flagged, as the gates do today.
+
 ### 3.2 Why a table of thresholds works
 
-- For integer priors, `Pr(p ≥ x)` under Beta(A0 + K, B0 + N − K) equals
-  `Pr(Binomial(N + A0 + B0 − 1, x) ≤ K + A0 − 1)`. For fixed `N` it rises
-  with `K`.
+- For positive integer priors, `Pr(p ≥ x)` under Beta(A0 + K, B0 + N − K)
+  equals `Pr(Binomial(N + A0 + B0 − 1, x) ≤ K + A0 − 1)`. For fixed `N` and
+  prior the cutoff `K + A0 − 1` rises with `K`, so the "likely" tail rises
+  and the "unlikely" tail falls **[dot]**.
 - So for each `N` there is a smallest `Kmin(N)` with "likely" and a
   largest `Kmax(N)` with "unlikely". The verdict is
   `K ≥ Kmin(N)` → likely, `K ≤ Kmax(N)` → unlikely, otherwise unknown.
   When no `K` qualifies, the sentinel is `Kmin = N + 1` or `Kmax = −1`.
+- PyroLogi's checks stay: 0 < Low ≤ High < 1, ½ ≤ Mass < 1, positive
+  integer priors. Under them the two strict tests can't both hold. The
+  precompute keeps the strict `> Mass`, and a test pins an exact tie
+  (N = 0, uniform prior, Low = High = ¼, Mass = ¾ gives unknown) **[dot]**.
 - With rational thresholds (3/4, 1/4, 19/20) and integer priors, the table
   can be computed with **exact integer arithmetic**: for Beta(1,1),
-  "likely" is `20 · Σ_{j≤K} C(n,j) 3^j > 19 · 4^n` with `n = N + 1`. The
-  table is then exact, and the float64 `soft_verdict/3` is the approximation.
+  "likely" is `20 · Σ_{j≤K} C(n,j) 3^j > 19 · 4^n` with `n = N + 1`. These
+  exact rational semantics are the oracle. Bit parity with the float64
+  `soft_verdict/3` is not promised at ties, where its rounding could fall
+  either way **[dot]**.
 - PyroLogi #17 tabled bounds or verdict bits per `(K, N)` pair, which is
   O(N²) slots. Monotonicity cuts that to **two integers per N**.
 
@@ -200,17 +241,21 @@ pairs with N ≤ 400, nor on the 6,400 pairs at and beside the thresholds for
 ### 3.3 Lowering
 
 ```
-Kmin_N = index_read(kmin_table, N)       % after the check 0 =< K =< N =< cap
-Kmax_N = index_read(kmax_table, N)
-for     = boolean(ge(K, Kmin_N))
-against = boolean(le(K, Kmax_N))
+valid   = checks before any read: K, N integers, 0 =< K =< N, N =< cap
+Kmin_N  = index_read(kmin_table, safe_N)     % two scalar reads
+Kmax_N  = index_read(kmax_table, safe_N)
+for     = valid AND boolean(ge(K, Kmin_N))
+against = valid AND boolean(le(K, Kmax_N))
 ```
 
 - These are today's primitives. The two bits go straight into the
   two-channel gates of #4536.
-- `N > cap`, or a count out of range, sets `incomplete` or `bad` as A4 and
-  S1 already do. An invalid count must not alias a valid row (PyroLogi
-  #17).
+- **Malformed counts are `bad`; valid counts above the cap are
+  `incomplete` [dot]**, which the host may then decide. Both verdict bits
+  are masked by validity, and the read uses a safe index, so an invalid
+  count can't alias a valid row (PyroLogi #17).
+- `cap + 1 ≤ 2^24`, and within the backend's table size and address
+  limits.
 - Set claims ("in the top 10", "in the top 50") use the same table. Only
   the counts change, since `K` counts held-out hits at that k.
 
@@ -223,8 +268,8 @@ Reasons:
   and the hard verdicts must not depend on rounding.
 - **No new primitive.** It runs on every backend now, the PTX lowering
   included.
-- **Cheap.** One read and two compares per claim, against an O(N) log-space
-  sum per claim on the exp/log route.
+- **Cheap.** Two reads and two compares per claim, against an O(N)
+  log-space sum per claim on the exp/log route.
 - **Stable.** The table depends only on the claim policy: `Low`, `High`,
   `Mass` and the prior. New counts, new data or a different k reuse it.
   (PyroLogi #17 kept device-side quantiles for counts that change on the
@@ -233,11 +278,12 @@ Reasons:
 
 Limits:
 
-- **Recompute** whenever the policy changes. That means one table per
-  policy, keyed by the policy, never shared by accident.
-- **Size.** 2 × (cap + 1) integers. A cap of 10^6 is 8 MB in int32
-  (inferred, simple arithmetic). Above the cap: `incomplete`, or the host
-  decides.
+- **Recompute** whenever the policy changes. Tables are keyed by the full
+  canonical policy, a source's prior override included, never shared by
+  accident **[dot]**.
+- **Size.** 2 × (cap + 1) integers. Start with cap 2,000, the tested range
+  **[dot]**. A larger cap (8 MB in int32 at 10^6) waits until the exact
+  precompute time has been measured there.
 - **Integer counts only.** Weighted or fractional counts, such as soft
   membership from relaxed mode, fall outside it.
 - **Non-integer priors** (Jeffreys, Beta(½, ½)) keep monotonicity, but the
@@ -275,50 +321,73 @@ Limits:
   - for x ≫ 0, 1 − σ(x) ≈ e^(−x);
   - the two meet at σ(0) = ½.
 
-  The overflow-safe form uses exactly that split. For x ≥ 0 compute
-  1/(1 + e^(−x)); for x < 0 compute e^x/(1 + e^x). Either way exp only
-  ever sees a non-positive argument, so it never overflows.
-- **Saturation is lopsided in float32 (measured):** σ(x) rounds to 1.0 from
-  x ≈ 16.64, but approaches 0 smoothly down to about x ≈ −88. Near
-  certainty on the "true" side is lost long before the "false" side. So
-  wires that must resolve near-certain claims should carry log-odds, not
-  probabilities, and compute log σ(x) = −softplus(−x) rather than log(σ(x)).
+  The overflow-safe form uses exactly that split **[dot]**: compute
+  t = e^(−|x|), which is in (0, 1], then select 1/(1 + t) for x ≥ 0 and
+  t/(1 + t) for x < 0. Both arms are safe to evaluate, which matters on a
+  GPU where both sides of a select run.
+- **Saturation (measured, NumPy float32), by formula:** with
+  1/(1 + e^(−x)), σ rounds to 1.0 from x ≈ 16.64, because 1 + e^(−x)
+  rounds to 1 there: an intermediate rounding effect, not a property of σ
+  **[dot]**. On the negative side the stable form follows e^x down to
+  about −87.3 with FTZ and about −104 with subnormals. So near certainty on
+  the "true" side is lost first. Wires that must resolve near-certain
+  claims should carry log-odds, not probabilities, and compute
+  log σ(x) = −softplus(−x) rather than log(σ(x)).
 - **softplus:** softplus(x) = log(1 + e^x) = max(x, 0) + log1p(e^(−|x|)) is
-  a smooth version of the ReLU inside `reglu`. It ties the
-  pieces together: σ(x) = e^(x − softplus(x)), and logaddexp(a, b) =
+  a smooth version of the ReLU inside `reglu`. It ties the pieces
+  together: σ(x) = e^(x − softplus(x)), and logaddexp(a, b) =
   max(a, b) + softplus(−|a − b|).
 - **softmax and Boltzmann:** softmax over two choices is σ of the
   difference, softmax([a, b])₁ = σ(a − b). In general p_i ∝ e^(s_i/τ) is a
-  Boltzmann distribution, and τ·logsumexp(s/τ) is its free energy (the
-  log-partition function), which tends to max(s) as τ → 0. That limit is
-  why relaxed mode recovers the exact logic: ∃ is a logsumexp, a counting
-  threshold is a sigmoid, and both turn into max and a hard comparison as
-  τ → 0.
+  Boltzmann distribution, and τ·logsumexp(s/τ) is its log-partition scaled
+  by the temperature, the negative free energy for energies E = −s
+  **[dot]**. It tends to max(s) as τ → 0. That limit is why relaxed mode
+  recovers the exact logic: ∃ is a logsumexp and a counting threshold is a
+  sigmoid. The sigmoid becomes the hard comparison only because of the
+  half-count margin (or an explicit rule for ties), since σ(0) stays ½.
 - **The relaxed table gate:** the hard rule `K ≥ Kmin(N)` relaxes to
-  σ((K − Kmin(N) + ½)/τ_c), the same form `soft_count_sides` already uses.
-  So training can use the table gate with one sigmoid on an integer margin,
-  with no Beta function on the device.
+  σ((K − Kmin(N) + ½)/τ_c), and its mirror `K ≤ Kmax(N)` to
+  σ((Kmax(N) − K + ½)/τ_c) **[dot]**, the same half-count form that
+  `soft_count_sides` already uses. Where the table holds a sentinel (no
+  `K` qualifies), the relaxed bit is masked to exactly 0; otherwise it
+  would leak a nonzero score at finite τ. This is a surrogate gradient in
+  `K` at fixed `N`. It is not the Beta posterior probability, and the
+  lookup in `N` is not differentiable. Its use is that training can drive
+  the gate with one sigmoid on an integer margin and no Beta function on
+  the device.
 
 ## 5. Plan
 
+Order kept as reviewed **[dot]**, exact rational table first.
+
 1. **Table gate:** a Prolog generator for `Kmin`/`Kmax` by exact integer
-   arithmetic, keyed by policy. Lowering to `index_read` + `boolean`.
-   Parity against dumped `soft_verdict/3` verdicts on synthetic counts
-   (no PyroLogi code in UnifyWeaver). CPU only, so it suits a cloud
+   arithmetic, keyed by the full policy, cap 2,000. Lowering to
+   `index_read` + `boolean` with the checks of 3.3. Parity against dumped
+   `soft_verdict/3` verdicts on synthetic counts (no PyroLogi code in
+   UnifyWeaver), with the tie test of 3.2. CPU only, so it suits a cloud
    session.
 2. **Real-mode ops:** `exp`, `log` and the rest of 2.1 in the NumPy and
-   JAX evaluators, the domain statuses of 2.5, and parity with SWI to a
-   tolerance. CPU only.
-3. **PTX lowering** with `accuracy(full | fast)`, plus a throughput and
-   error measurement on the GTX 1660 SUPER. GPU, so John's PC.
-4. **Move `relaxed_logic.py` onto the IR ops** (logsumexp, sigmoid), so
-   relaxed mode becomes IR rather than hand-written JAX.
+   JAX evaluators, the domain rules and `eval_error` of 2.5 with pinned
+   boundary inputs, and the tolerances of 2.4. CPU only.
+3. **PTX lowering** with `accuracy(full | fast)`, measuring instructions,
+   FTZ, latency and error on the GTX 1660 SUPER. GPU, so John's PC.
+4. **Move `relaxed_logic.py` onto the IR ops** (logsumexp, sigmoid), after
+   value and derivative checks, so relaxed mode becomes IR rather than
+   hand-written JAX.
+
+## Settled in review [dot]
+
+- `eval_error` is its own terminal status, not a code under `bad` (2.5).
+- Tolerances are per-op targets plus per-output bounds declared before
+  testing, not a running sum of ulps (2.4).
+- Cap 2,000 to start. Above it is `incomplete`, which the host may decide;
+  malformed counts are `bad` (3.3).
+- PyroLogi could later offer an exact rational verdict path beside the
+  float one, rather than silently changing what the float policy means.
 
 ## Open questions
 
-1. Per-op ulp budget or per-output measured tolerance (2.4)?
-2. Should `eval_error` be a new status or a code under `bad`?
-3. Default cap for the table, and the behaviour above it (`incomplete` or
-   host fallback)?
-4. Should PyroLogi's `soft_verdict/3` itself move to exact rational
-   arithmetic, so the reference and the table are the same computation?
+1. Which composites should each backend run natively, and which through
+   their reference definitions, once the per-op errors are measured?
+2. How far should the cap grow, once the exact precompute time is
+   measured at larger N?
