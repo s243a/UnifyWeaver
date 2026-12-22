@@ -25,7 +25,7 @@ Checks, each printed as PASS / FAIL:
    given to the default op is refused.
 3. The method chain under a limit just below the single pass (bound 2, the
    declaration tree), at the chain's boundary: on a non-default stream,
-   with the IDs made on that stream after queued work, ``op.checked(x)``
+   with the IDs copied there from pinned memory after queued work, ``op.checked(x)``
    makes one row-kernel launch (counted) and matches ``MethodChain.run_cpu``
    row for row (outputs, bad, status, method). Pinned: a bad ID and an ok
    row answered on the device, and a row past the bound finished by SWI.
@@ -167,11 +167,14 @@ def check3() -> bool:
     op.checked(torch.tensor(rows, dtype=torch.int64, device="cuda"))   # warm, default stream
     torch.cuda.synchronize()
     launches = count_launches(op.op)
+    host_ids = torch.tensor(rows, dtype=torch.int64).pin_memory()
     stream = torch.cuda.Stream()
     with torch.cuda.stream(stream):
         torch.cuda._sleep(1_000_000)
-        # The IDs are made on this stream, after the queued work ([dot]).
-        x = torch.tensor(rows, dtype=torch.int64, device="cuda")
+        # The IDs are made on this stream, after the queued work, by an
+        # asynchronous copy from pinned host memory ([dot], as in #4566).
+        x = torch.empty((len(rows), 2), dtype=torch.int64, device="cuda")
+        x.copy_(host_ids, non_blocking=True)
         r = op.checked(x)
     torch.cuda.synchronize()
     got = [(R.STATUS_NAMES[int(s)], int(b), o.tolist(), op.method_names[int(m)])
