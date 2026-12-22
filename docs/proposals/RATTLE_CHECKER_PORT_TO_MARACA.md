@@ -3,7 +3,9 @@
 
 # Moving the Rattle rewrite checker into maraca-pl
 
-**Status:** port plan for review (dot). Docs only; no code moves until John
+**Status:** port plan, reviewed by dot (revision 2 folds in the review of
+3677b9a: exit codes, `--samples`, the design note stays). Docs only; no code
+moves until John
 says yes. **[John]** marks John's ideas, **[dot]** dot's survey and proposal,
 **Open:** questions for review.
 
@@ -72,8 +74,8 @@ Stays in UnifyWeaver:
 - `lint.pl`. It checks what the Rattle target may emit (its subset, the std
   allowlist, the macro list), which is UnifyWeaver's policy, not Rattle's
   syntax.
-- The design note `RATTLE_REWRITE_PROOFS.md`, for now. **Open:** move it to
-  maraca-pl once the port has landed?
+- The design note `RATTLE_REWRITE_PROOFS.md`, for now; maraca-pl's README
+  links to it **[dot]**.
 
 Licence: the two files are `MIT OR Apache-2.0`; maraca-pl is Apache-2.0. The
 copies take the Apache-2.0 option and keep the copyright line.
@@ -120,9 +122,20 @@ and prints one line:
 `--samples` adds `theorem_samples/4` on boundary and random inputs, and says
 that sampling covers those inputs only.
 
-**Open:** exit codes. Proposed: 0 for matched, 2 for not shown or not in
-fragment (nothing wrong was found, nothing was shown), 1 for a syntax
-refusal, a checker error or a setup failure.
+Exit codes **[dot]**:
+
+- `0`: matched.
+- `2`: inconclusive. Not shown, not in fragment, and maraca-pl's
+  `not_checked` / `antt_not_checked` (text it didn't fully check).
+- `1`: a syntax refusal, a checker error or a setup failure. A missing lexer
+  is a setup failure: the command stops with a setup message and exits 1. It
+  must not log a load warning and go on to report `specs_lex`.
+
+With `--samples`, a sampled mismatch overrides an earlier match and exits 1.
+It is reported as a discrepancy between the checker's theorems and the code
+on that input, not as a Rattle proof failure. If sampling can't run, the
+command says so; it never reports sampling as passed. The maraca-pl-only CLI
+test pins each of these exit cases.
 
 Left out of the command **[dot]**: the extractor's test hooks
 (`drop_facts`, `extra_facts`) and the deliberately wrong theorems
@@ -131,9 +144,9 @@ Left out of the command **[dot]**: the extractor's test hooks
 The existing `maraca_check.pl` and `antt_check.pl` are unchanged **[dot]**.
 
 The counter-example search gets no command in this port: its main check
-compares with the Prolog source, which a Rattle-only user doesn't have.
-**Open:** later, a `contract_search` mode with no source that reports the
-source comparison as skipped, not passed.
+compares with the Prolog source, which a Rattle-only user doesn't have, and `--samples` is no substitute for
+it **[dot]**. **Open (later):** a `contract_search` mode with no source that
+reports the source comparison as skipped, not passed.
 
 ## 6. Packaging
 
