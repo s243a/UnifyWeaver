@@ -406,8 +406,8 @@ list **[dot]**: it runs in the parity tests only (§5).
   host tier for the rows it leaves `incomplete`, reading them back.
 - **Tests.** `tests/test_ptx_method_policy.pl` (declarations and plans)
   and `tests/test_ptx_method_policy.py` (the chain on the bounded
-  recursions of `test_ptx_rows.py` and the parent walk, with and without
-  looped passes, against SWI with a larger bound and against the
+  recursions of `test_ptx_rows.py` and the parent walk, unrolled, in
+  looped passes and in the in-kernel loop (§11), against SWI with a larger bound and against the
   addendum's definition; no host; the inference limit; the PyTorch op on
   CPU tensors). CPU only: the host tier runs on the CPU by design, and
   the device method is the row op the GPU checks already cover.

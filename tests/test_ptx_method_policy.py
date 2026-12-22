@@ -11,8 +11,8 @@
 * the chain on the PTX simulator: only ``incomplete`` rows move on, and
   the host tier (SWI with the bounds lifted) gives the answer the row
   kernel gives with a larger bound, on the bounded recursions of
-  ``test_ptx_rows.py`` and on the parent walk, with and without looped
-  passes; without ``host(swi)``, or past its inference limit, those rows
+  ``test_ptx_rows.py`` and on the parent walk, unrolled, in looped
+  passes and in the in-kernel loop (§11); without ``host(swi)``, or past its inference limit, those rows
   stay ``incomplete``;
 * the PyTorch op on CPU tensors: ``op(x)`` is the device method alone,
   ``op.checked(x)`` agrees with ``run_cpu``.
@@ -155,7 +155,8 @@ class ChainTest(unittest.TestCase):
         facts = T.tree_facts(T.DECL_TREE)
         ids = list(range(0, 9))
         rows = [[a, b] for a in ids for b in ids]
-        for options in (None, {"levels_per_pass": 1}):
+        for options in (None, {"levels_per_pass": 1},
+                        {"levels_per_pass": 1, "in_kernel": True}):
             with self.subTest(options=options):
                 got, device = self.compare_with_larger_bound(
                     "walk_distance/3", T.walk_text(2), facts, rows, 2, 64, options=options)
