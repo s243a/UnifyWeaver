@@ -43,7 +43,8 @@
 %                     host(swi)])                 % the checked wrapper only
 %        ]).
 %
-%   The default list is [lowered(rows), wam([]), host(swi)]. Its modes,
+%   The default list is [lowered(rows), host(swi)]; wam(Opts) is a
+%   diagnostic tier, planned only when listed ([dot] on #4561). Its modes,
 %   tables and bounds come from the program's own directives (mode/1,
 %   ptx_table/2, ptx_bound/2, ...), as the classifier reads them, so
 %   tables(_) and bound(_) are refused here. ptx_predicate_plan/5 runs
@@ -214,7 +215,9 @@ tree_parents(Parents) :-
 % (docs/proposals/PTX_PREDICATE_BODIES.md, section 4).
 
 %% ptx_default_methods(-Methods)
-ptx_default_methods([lowered(rows), wam([]), host(swi)]).
+% wam(Opts) is left out: no row op runs WAM circuits yet, so its compile
+% would only report why it was skipped ([dot] on #4561). List it to see that.
+ptx_default_methods([lowered(rows), host(swi)]).
 
 default_inference_limit(10000000).
 

@@ -5,8 +5,8 @@
 ``wam_circuit_py/ptx_methods.py``).
 
 * the plan: ``lowered(rows)`` available for a predicate whose clauses
-  lower, ``wam([])`` skipped with the WAM circuit's reason, ``host(swi)``
-  last; refused before anything runs when no GPU method is available,
+  lower, ``host(swi)`` last, ``wam([])`` (when listed) skipped with the
+  WAM circuit's reason; refused before anything runs when no GPU method is available,
   and for a predicate with a named builder;
 * the chain on the PTX simulator: only ``incomplete`` rows move on, and
   the host tier (SWI with the bounds lifted) gives the answer the row
@@ -54,8 +54,10 @@ class PlanTest(unittest.TestCase):
 
     def test_default_methods(self):
         p = PM.plan([T.DEFINITION, T.NEAR], "near/4", T.tree_facts(T.DECL_TREE))
-        self.assertEqual([m["method"] for m in p["methods"]],
-                         ["lowered(rows)", "wam([])", "host(swi)"])
+        self.assertEqual([m["method"] for m in p["methods"]], ["lowered(rows)", "host(swi)"])
+        text = ":- ptx_predicate(near/4, [methods([lowered(rows), wam([]), host(swi)])]).\n"
+        p = PM.plan([T.DEFINITION, T.NEAR], "near/4", T.tree_facts(T.DECL_TREE),
+                    program_text=text)
         m = by_method(p)
         self.assertEqual(m["lowered(rows)"]["status"], "available")
         self.assertIn("case", m["lowered(rows)"]["export"])
@@ -183,8 +185,57 @@ class ChainTest(unittest.TestCase):
         self.assertEqual(by[1]["status"], "ok")
 
 
+# [dot] on #4561: the ID domain only in the method's own options.
+IDS_IN_METHOD = T.INCOMPLETE.replace(":- ptx_id_domain(9).\n", "") + (
+    ":- ptx_predicate(root_path/2, [methods([lowered(rows, [ids(9)]), host(swi)])]).\n")
+TARGET_80 = T.INCOMPLETE + ":- ptx_predicate(root_path/2, [target(sm_80)]).\n"
+
+
+@unittest.skipUnless(T.HAVE_SWIPL, "needs swipl")
+class HostInputsTest(unittest.TestCase):
+    """The host reads the device method's ID domain and the plan's target."""
+
+    def test_id_domain_from_the_method(self):
+        _p, chain = chain_for("root_path/2", T.INCOMPLETE_FACTS, program_text=IDS_IN_METHOD)
+        self.assertEqual(chain.host_ids, 9)
+        by = {x: g for x, g in zip(XS, chain.run_cpu([[x] for x in XS]))}
+        self.assertEqual((by[7]["status"], int(by[7]["bad"]), by[7]["outputs"], by[7]["method"]),
+                         ("ok", 0, [1], "host(swi)"))
+        self.assertEqual((int(by[10]["bad"]), by[10]["method"]), (1, "lowered(rows,[ids(9)])"))
+
+    def test_other_ids_in_options_refused(self):
+        p = PM.plan([], "root_path/2", T.INCOMPLETE_FACTS, program_text=IDS_IN_METHOD)
+        with self.assertRaises(R.Refused):
+            PM.MethodChain(p, program=[], facts=T.INCOMPLETE_FACTS,
+                           program_text=IDS_IN_METHOD, options={"ids": 8})
+
+    def test_target_from_the_plan(self):
+        p, chain = chain_for("root_path/2", T.INCOMPLETE_FACTS, program_text=TARGET_80)
+        self.assertEqual((p["target"], chain.target), ("sm_80", "sm_80"))
+        self.assertIn(".target sm_80", chain.row_predicates["lowered(rows)"].ptx)
+        with self.assertRaises(ValueError):
+            PM.MethodChain(p, program=[], facts=T.INCOMPLETE_FACTS,
+                           program_text=TARGET_80, target="sm_75")
+
+
 @unittest.skipUnless(T.HAVE_SWIPL and T.HAVE_TORCH, "needs swipl and torch")
 class TorchChainTest(unittest.TestCase):
+
+    def test_checked_id_domain_from_the_method(self):
+        import torch
+        _p, chain = chain_for("root_path/2", T.INCOMPLETE_FACTS, program_text=IDS_IN_METHOD)
+        op = PM.MethodChainOp(chain)
+        r = op.checked(torch.tensor([[x] for x in XS], dtype=torch.int64))
+        i = XS.index(7)
+        self.assertEqual((R.STATUS_NAMES[int(r["status"][i])], int(r["bad"][i]),
+                          r["outputs"][i].tolist(), op.method_names[int(r["method"][i])]),
+                         ("ok", 0, [1], "host(swi)"))
+
+    def test_op_target_from_the_chain(self):
+        _p, chain = chain_for("root_path/2", T.INCOMPLETE_FACTS, program_text=TARGET_80)
+        self.assertIn(".target sm_80", PM.MethodChainOp(chain).op.rp.ptx)
+        with self.assertRaises(ValueError):
+            PM.MethodChainOp(chain, target="sm_75")
 
     def test_checked_matches_run_cpu(self):
         import torch
@@ -198,6 +249,8 @@ class TorchChainTest(unittest.TestCase):
         r = op.checked(x)
         want = chain.run_cpu(rows)
         for i, w in enumerate(want):
+            if w["status"] == "ok" and int(w["bad"]) == 0:
+                self.assertEqual(r["outputs"][i].tolist(), [int(v) for v in w["outputs"]], rows[i])
             self.assertEqual(R.STATUS_NAMES[int(r["status"][i])], w["status"], rows[i])
             self.assertEqual(int(r["bad"][i]), int(w["bad"]), rows[i])
             self.assertEqual(op.method_names[int(r["method"][i])], w["method"], rows[i])

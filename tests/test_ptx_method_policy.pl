@@ -62,7 +62,7 @@ test(named_builder_still_needs_its_options,
 test(any_predicate_is_accepted) :-
     ptx_predicate(near/4, [inputs([a-node, b-node, k-int]), outputs([t-int])]),
     ptx_predicate_spec(near/4, S),
-    assertion(S.methods == ["lowered(rows)", "wam([])", "host(swi)"]),
+    assertion(S.methods == ["lowered(rows)", "host(swi)"]),
     assertion(S.inputs == [a, b, k]).
 
 test(test_predicate_has_no_outputs) :-
@@ -116,6 +116,14 @@ test(generic_export_points_to_the_plan,
 test(default_plan) :-
     plan_with([], Plan),
     statuses(Plan, Ss),
+    assertion(Ss == ["lowered(rows)"-available, "host(swi)"-available]),
+    Plan.methods = [L, H],
+    assertion(is_dict(L.export)),
+    assertion(H.inference_limit == 10000000).
+
+test(wam_when_listed) :-
+    plan_with([methods([lowered(rows), wam([]), host(swi)])], Plan),
+    statuses(Plan, Ss),
     assertion(Ss == ["lowered(rows)"-available, "wam([])"-skipped, "host(swi)"-available]),
     Plan.methods = [L, W, H],
     assertion(is_dict(L.export)),
@@ -155,6 +163,6 @@ test(parity_check_only) :-
     append(P0, [(:- ptx_named(near/4))], P),
     decl_tree(F),
     catch(ptx_predicate_plan(near/4, P, F, [], _), error(E, _), true),
-    assertion(E = ptx_no_gpu_method(near/4, [_-"parity_check_only(named_method)", _])).
+    assertion(E = ptx_no_gpu_method(near/4, [_-"parity_check_only(named_method)"])).
 
 :- end_tests(ptx_predicate_plan).

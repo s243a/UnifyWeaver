@@ -369,7 +369,8 @@ list **[dot]**: it runs in the parity tests only (§5).
   `methods(Ms)`. Modes, tables and bounds stay the program's own
   directives, so `tables(_)` and `bound(_)` are refused, as is an option
   it doesn't know. The default list is
-  `[lowered(rows), wam([]), host(swi)]`. Each method appears once,
+  `[lowered(rows), host(swi)]`; `wam(Opts)` is planned only when listed,
+  as a diagnostic tier, since it can't run yet **[dot]**. Each method appears once,
   `host(swi)` comes last, and a list with no GPU method is refused when
   declared.
 - **The plan.** `ptx_predicate_plan(PI, Program, Facts, Options, Plan)`
@@ -398,6 +399,14 @@ list **[dot]**: it runs in the parity tests only (§5).
   with `ptx_bound/2` lifted and the inference limit in its place. A row
   past the limit stays `incomplete`. So a row it finishes has the answer
   the row kernel gives with a larger bound, which is what the tests check.
+- **The host's inputs** **[dot]**: the plan and the host must read the
+  same program, facts and options (only the row lowering runs the load
+  checks), and the host takes the device method's ID domain (its export's
+  `ids`), since `lowered(rows, [ids(N)])` may be the only source; a
+  different `ids` in the options is refused. The chain's target is the
+  declaration's, for every kernel it builds. Host answers for list outputs
+  (`findall/3`, §10.4) are refused until they are packed in the export's
+  columns.
 - **The chain.** `wam_circuit_py/ptx_methods.py`: `MethodChain.run_cpu`
   runs the available methods in order on the PTX simulator, the row
   kernel with the checked wrapper's passes (§8.5); only `incomplete` rows
