@@ -115,6 +115,10 @@ def main():
                          "transformers that has the architecture built in)")
     ap.add_argument("--revision", default=None,
                     help="model commit to load (default: what the cache resolves)")
+    ap.add_argument("--folder-text", choices=("title", "title_def"), default="title",
+                    help="title: the folder's lemmas (every earlier fixture); title_def: "
+                         "lemmas, ': ' and the folder's own WordNet definition, in the "
+                         "same form as query text")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
 
@@ -136,7 +140,9 @@ def main():
 
     # The hashed text is the text before prefixes, so every fixture built
     # from the same WordNet subtree has the same text_sha256 as MiniLM's.
-    folder_text = [", ".join(syn[f][0]) for f in folders]
+    folder_text = [", ".join(syn[f][0]) + (": " + definition(syn[f][1])
+                                           if a.folder_text == "title_def" else "")
+                   for f in folders]
     query_text = [", ".join(syn[q][0]) + ": " + definition(syn[q][1])
                   for q in leaves]
 
@@ -153,7 +159,7 @@ def main():
     np.savez(a.out, title_vec=title_vec, q_vec=q_vec, parent=parent,
              depth=depth, true_folder=true_folder,
              folder_id=np.array(folders), query_id=np.array(leaves),
-             text_sha256=text_hash, root=a.root, encoder=model_id,
+             text_sha256=text_hash, root=a.root, folder_text_mode=a.folder_text, encoder=model_id,
              revision=revision, remote_code=bool(opts.get("trust_remote_code")),
              truncated_folders=title_cut,
              truncated_queries=q_cut)
