@@ -645,9 +645,11 @@ inference runs the exact pick and route. **What the gate passes** is a
 sense id: the rules stay exact and the sense is kept. A single Boolean
 loses which sense was meant (one Boolean per context is the id in unary),
 and an embedding passed into the logic needs a dot product and a
-threshold to become a rule bit, which makes the rule soft. A chain of id
-lookups (field to sense, sense to rule rows) needs a guard on each read:
-an out-of-range first read returns 0, which is a valid id for the next.
+threshold to become a bit, which is then derived from a classifier rather
+than stated as a rule. A chain of id lookups (field to sense, sense to
+rule rows) carries validity separately from the id: each read is guarded
+and the answer is masked by the conjunction, since an out-of-range first
+read returns 0, which is a valid id for the next.
 
 **Bounded vs unbounded domains.** Domains can be classified as bounded or
 unbounded and as discrete or fuzzy. In circuit terms:

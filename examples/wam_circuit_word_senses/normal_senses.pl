@@ -257,9 +257,10 @@ or_chain_([W | Ws], Acc, Out, [boolean(Acc1, or(Acc, W)) | Ops]) :-
 %  gate wire, which is a gated activation and works today. For a rule to
 %  use it, the circuit has to turn the vector into a rule bit: a dot
 %  product with a prototype (an affine with integer weights) and a
-%  threshold (boolean ge). Every op is supported, but the rule bit now
-%  depends on Proto and Theta: an embedding near the threshold flips a
-%  "hard" rule, so the rule has become a learned, soft one.
+%  threshold (boolean ge), ANDed with the gate so that a closed gate gives
+%  0 whatever Theta is. Every op is supported, but the bit is now derived
+%  from a classifier (Proto and Theta, fixed here) rather than stated as a
+%  rule: an embedding near the threshold flips it.
 gate_pass_embedding(Emb, Proto, Theta, Gate, Bit, Status) :-
     length(Emb, D), length(Proto, D),
     DMax is D - 1,
@@ -275,7 +276,7 @@ gate_pass_embedding(Emb, Proto, Theta, Gate, Bit, Status) :-
     cir_set_wire(S1, gate, Gate, S0),
     findall(reglu(G, gate, E), ( nth0(I, Es, E), nth0(I, GEs, G) ), GateOps),
     findall(P * G, ( nth0(I, Proto, P), nth0(I, GEs, G) ), Terms),
-    Ops0 = [ affine(score, 0, Terms), boolean(rule_bit, ge(score, Theta)) ],
+    Ops0 = [ affine(score, 0, Terms), boolean(rule_bit, and(gate, ge(score, Theta))) ],
     append(GateOps, Ops0, Ops),
     cir_eval(Decls, Ops, S0, S),
     cir_get_status(S, Status),

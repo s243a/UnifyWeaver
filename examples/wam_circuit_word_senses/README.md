@@ -35,8 +35,11 @@ rule tables, and the rules stay exact.
   sentence's own field. The loss is on the blended readout
   Σ_c π_c · (for^c, against^c), π = softmax(logits)
   (`relaxed_logic.context_mix`). The rule tables are exact constants, so
-  the gradient reaches only the classifier, and no field label enters the
-  loss: the classifier learns the field from which claims hold.
+  the gradient reaches only the classifier. The field labels only select
+  each sentence's six target answers; there is no direct
+  field-classification loss, so the classifier learns the field from
+  which claims hold. "Typical" alone can't tell statistics from everyday
+  use, but the two fields' full answer vectors differ.
 - **Inference.** The logits become integer scores (round(8 · logit)) and
   go through the exact pick-and-route circuit
   (`cir_run_context_infer/4`): the top field is picked when it leads every
@@ -51,16 +54,18 @@ out from 9 other templates):
 | | Train | Held out |
 |---|---|---|
 | Top field right | 100% | 90% |
-| Sentences picked (margin cleared) | 100% | 60% |
-| Field right when picked | 100% | 100% |
+| Sentences picked (margin cleared) | 100% | 60% (24/40) |
+| Field right when picked | 100% | 100% (24/24) |
 | Claims right when picked (6 per sentence) | 100% | 100% |
 | Claims right when every field is pooled | 38.5% | 37.9% |
 
 The exact Prolog circuit agrees with the Python pick and lookup on all
 240 held-out (sentence, claim) cases.
 
-The margin does its job: the held-out sentences it isn't sure of go to
-the per-field report instead of a wrong field. Pooling every field (no
+On these sentences the margin kept every wrong top field out: the
+held-out sentences it wasn't sure of went to the per-field report. That
+is a description of this run, not a calibrated confidence, since θ was
+set by hand. Pooling every field (no
 context at all) gets most claims wrong, because an everyday sentence then
 "says" that the normal is perpendicular to a surface.
 
@@ -84,7 +89,9 @@ The hashed encoder knows only the training vocabulary, so this is the kind
 of sentence a real embedding model should fix.
 
 Limits: the sentences are made up and few, the encoder is a stand-in, and
-θ is set by hand, not calibrated on held-out field labels as A7 asks.
+θ = 8 is set by hand. A calibration claim would choose θ on a separate
+labelled split, using the integer margins, and then test once on
+templates that neither training nor that choice has seen.
 
 ## What the gate could pass
 
@@ -105,8 +112,11 @@ today.
 
 One thing the test found: an id out of range makes the first read
 `incomplete` and return 0, and 0 is a valid sense, so the route alone
-would answer for geometry. The sense read needs its own guard, and every
-output is masked by it. Any chain of id lookups needs a guard per lookup.
+would answer for geometry. Validity has to travel separately from the
+id: each lookup gets its own guard, and the final answer is masked by
+the conjunction of the guards (here the sense read's and the route's
+own). A fallback 0 can't stand in for validity, because index 0 is
+valid.
 
 With one word, the sense id is the field id. With many words, the sense
 table becomes word × field, which is still one `index_read`.
@@ -131,11 +141,12 @@ with `or`. Supported today.
 `gate_pass_embedding/6`. The gate passes the embedding: D integer wires,
 each gated by `reglu(g_d, gate, e_d)`, a gated activation. That part is
 supported. For a rule to use the vector, the circuit has to turn it into
-a rule bit: a dot product with a prototype (`affine` with integer
-weights) and a threshold (`boolean(ge(score, θ))`). Every op exists, but
-the rule bit now depends on the prototype and the threshold. In the test,
-one unit on one dimension flips a "hard" rule, so the rule has become a
-learned, soft one.
+a bit: a dot product with a prototype (`affine` with integer weights)
+and a threshold (`boolean(ge(score, θ))`), ANDed with the gate so that a
+closed gate gives 0 even at θ ≤ 0. Every op exists, but the bit is now
+derived from a classifier (the prototype and threshold, fixed in the
+example) rather than stated as a rule. In the test, one unit on one
+dimension flips it. Exact rules were the point of the rule tables.
 
 Not supported yet:
 
@@ -145,10 +156,12 @@ Not supported yet:
   (±2^24), so an embedding has to be scaled and rounded first, and every
   product and partial sum must stay exact. A fractional value is a
   contract error, not a rounding.
-- **Learned weights inside exact mode.** `param` exists, but nothing in
-  the exact lowerings trains it; learning happens in the relaxed mode.
+- **Training in the circuit.** Nothing in exact mode trains weights;
+  learning happens in the relaxed mode. Weights learned there can still
+  be supplied as fixed integer coefficients, as long as every op stays
+  exact.
 - **Embedding to rule rows.** `wam_circuit_contexts` takes rule rows of
-  0/1 bits only. Nothing lowers an embedding into rows.
+  0/1 bits only. Nothing lowers an embedding into rows automatically.
 - **A smoothed read with a fractional index** (A3) is a different thing:
   it blends neighbouring table slots, and it belongs to smoothed mode, not
   exact mode.

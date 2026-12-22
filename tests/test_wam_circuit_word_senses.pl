@@ -86,8 +86,8 @@ test(one_boolean_loses_the_sense) :-
     assertion(Tech-Basis == true-soft).
 
 % The embedding: gated by a reglu (gate 0 zeroes it), and turned into a
-% rule bit by a dot product and a threshold. One unit on one dimension
-% flips the rule, so it is no longer hard.
+% bit by a dot product and a threshold, ANDed with the gate. One unit on
+% one dimension flips the bit: it is derived from a classifier, not stated.
 test(embedding_gate_and_threshold) :-
     gate_pass_embedding([3, 1, 0, 2], [2, 1, 0, -1], 5, 1, B1, ok),
     assertion(B1 == 1),
@@ -95,6 +95,15 @@ test(embedding_gate_and_threshold) :-
     assertion(B2 == 0),
     gate_pass_embedding([3, 1, 0, 2], [2, 1, 0, -1], 5, 0, B3, ok),
     assertion(B3 == 0).
+
+% A closed gate gives 0 even when the threshold is 0 or negative, where the
+% zeroed embedding would otherwise pass the threshold.
+test(embedding_closed_gate_with_low_threshold) :-
+    forall(member(Theta, [0, -1, -16777216]),
+           ( gate_pass_embedding([3, 1, 0, 2], [2, 1, 0, -1], Theta, 0, B, ok),
+             assertion(B == 0) )),
+    gate_pass_embedding([0, 0, 0, 0], [2, 1, 0, -1], 0, 1, B1, ok),
+    assertion(B1 == 1).
 
 % Exact mode keeps the embedding on the integer grid: a fractional value
 % is a contract error, not a rounding.
