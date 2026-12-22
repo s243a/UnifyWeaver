@@ -8,6 +8,7 @@
 %
 %   swipl scripts/ptx_rows.pl lower  < in.json > export.json
 %   swipl scripts/ptx_rows.pl oracle < in.json > results.json
+%   swipl scripts/ptx_rows.pl plan   < in.json > plan.json
 %
 % in.json:
 %   {"program": ["file.pl", ...],      clauses and directives, read as terms
@@ -19,6 +20,12 @@
 %                                        max_ops / plan_work: note §9;
 %                                        in_kernel / trips: note §11)
 %    "rows": [[4, 5, 2], ...]}          oracle only
+%
+% oracle also takes "bounds": "off" (lift ptx_bound/2, the host tier of
+% the method policy) and "inference_limit": L in options.
+%
+% plan writes ptx_predicate_plan/5's plan (the method policy, note
+% section 4), or {"refused": "<reason>"} when no GPU method is available.
 %
 % lower writes the export dict, or {"refused": "<reason>"} when the
 % classifier, a load check or the lowering refuses. oracle writes
@@ -32,6 +39,7 @@
 :- use_module('../src/unifyweaver/targets/ptx_row_lower').
 :- use_module('../src/unifyweaver/targets/ptx_row_oracle').
 :- use_module('../src/unifyweaver/targets/ptx_fact_load').
+:- use_module('../src/unifyweaver/targets/ptx_predicate').
 
 :- initialization(main, main).
 
@@ -59,6 +67,11 @@ run(oracle, PI, Program, Facts, Options0, In, _{results:Rs}) :- !,
     ),
     Options = [mode(Mode)|Options1],
     maplist(oracle_row(PI, Program, Facts, Options), In.rows, Rs).
+run(plan, PI, Program, Facts, Options0, _, Out) :- !,
+    exclude(oracle_only_option, Options0, Options),
+    catch(( ptx_predicate_plan(PI, Program, Facts, Options, Out) ),
+          error(E, _),
+          ( refusal_text(E, T), Out = _{refused:T} )).
 run(Cmd, _, _, _, _, _, _) :-
     domain_error(ptx_rows_command, Cmd).
 
@@ -106,4 +119,9 @@ options(In, Options) :-
     findall(plan_work(W), get_dict(plan_work, O, W), O6),
     findall(loop(in_kernel), get_dict(in_kernel, O, true), O7),
     findall(loop(trips), get_dict(trips, O, true), O8),
-    append([O1, O2, O3, O4, O5, O6, O7, O8], Options).
+    findall(bounds(off), get_dict(bounds, O, "off"), O9),
+    findall(inference_limit(L), get_dict(inference_limit, O, L), O10),
+    append([O1, O2, O3, O4, O5, O6, O7, O8, O9, O10], Options).
+
+oracle_only_option(bounds(_)).
+oracle_only_option(inference_limit(_)).
