@@ -285,3 +285,51 @@ every band was evaluated):
   untouched. Until there is a later export, it measures the recorded folder
   in the same snapshot, not prospective filing accuracy. The split is by URL
   and random; the export has no filing dates.
+
+## Plan: e5's top block and the filing softmax trained together (`joint_softmax.py`)
+
+Status: plan, not run. #4560 used frozen e5 and tuned one number, the
+title/cloud weight. This run asks how much a learned scorer adds, and how
+much more a trained top e5 block adds on top of it, on the same held-out
+bookmarks.
+
+- **Split:** exactly #4560's: URL groups, `sha256(seed:key) < 0.2` held
+  out, seeds 0 to 4. Inside the training side, 10% of URL groups (hash with
+  a separate salt) form a validation set for epoch selection. Held-out rows
+  are scored once, after selection.
+- **Towers:** e5-base-v2 at the pinned revision. Only the *query* tower's
+  top block (layer 12 of 12) trains; the `passage:` side (folder titles and
+  the bookmark titles that make the clouds) is a frozen copy of the same
+  snapshot, as in the student-model runs. So folder title vectors and
+  clouds are computed once per split from training placements, and nothing
+  trained can move them. (If the block were shared, the clouds would have to
+  be rebuilt from training placements every epoch; that is an optional arm,
+  below.)
+- **Scorer:** a softmax over all 2,288 folders with logit
+  `b_t*t + b_c*c + b_h*h + b_nc*nb_c + b_nt*nb_t + b_n*log(1+n)`, where
+  `t` = cos(query, folder title), `c` = cos(query, folder cloud) (0 when the
+  folder has no training cloud), `h` = has-a-cloud indicator, `nb_c` and
+  `nb_t` = the largest `c` and `t` among the folder's 1-hop neighbours on
+  the RefPearl hierarchy (parent and children), `n` = training placements in
+  the folder. Initialised at the tuned #4560 mix (`b_t = (1-w)/T`,
+  `b_c = w/T`, others 0). Loss: cross-entropy on the recorded folder. For a
+  training query, every placement of its own URL is taken out of every
+  cloud (and so out of `nb_c` and `n`), as in `calibrate_heldout.py`.
+- **Arms, per split seed:** A0 frozen e5 + tuned mix (must reproduce
+  #4560's held-out counts exactly; a parity check), A1 frozen e5 + learned
+  softmax, A2 trained query block + learned softmax, fitted jointly.
+  Optional A3: shared block (both towers), clouds rebuilt each epoch.
+- **Memory:** hidden states entering layer 12 cached once per query in host
+  RAM (fp16), so each step runs one block; `torch.cuda.empty_cache()` after
+  each encoder pass and optimizer step, built into the script. A smoke run
+  reports peak allocated memory before the real run.
+- **Training:** AdamW lr 1e-5 (block), Adam 0.05 (softmax weights), batch
+  256, up to 30 epochs, select by validation hit@10. Seeds 0 to 4.
+- **Decision rule (pre-declared):** on split seed 0, A2 − A1 held-out
+  hit@10, paired per placement, 95% bootstrap over URL groups; the block
+  helps if the interval is above 0. A1 − A0 is reported the same way. Seeds
+  1 to 4 are descriptive (they share most of their data).
+- **Output:** counts only (hits at each k, medians, paired differences with
+  intervals, learned weights, epochs chosen, peak memory). No titles, URLs,
+  ids or per-bookmark rows, and no trained weights are saved. The export
+  stays on the PC.
