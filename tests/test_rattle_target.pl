@@ -1765,7 +1765,18 @@ test_allowlist_skips_contracts :-
     (   allowlist_problems("ghost { from std.List use foldr };\nfn f(items: &[i64]) -> i64\n    requires { specs.RightSumsFit (pos 0) items.now }\n    ensures { result ≡ foldr (λ x t. x +ℤ t) (pos 0) items.now }\n{\n    items.par_iter().count()\n}\n", U1),
         U1 == ["par_iter"],
         allowlist_problems("fn f(xrequires: S) -> i64 { xrequires.par_iter() }", U2),
-        U2 == ["par_iter"]
+        U2 == ["par_iter"],
+        % dot's review of bd0ba3b: a clause word or a brace inside a comment,
+        % a string or a char literal neither starts nor ends a skipped block.
+        forall(member(Text, [
+                   "fn f(x: S) -> i64 {\n    // requires {\n    x.par_iter().count()\n}\n",
+                   "fn f(x: S) -> i64 {\n    /* ghost { */ x.par_iter().count()\n}\n",
+                   "fn f(x: S) -> i64 {\n    let s = \"requires {\";\n    x.par_iter().count()\n}\n",
+                   "fn f(x: S) -> i64 {\n    let s = r#\"ensures {\"#;\n    x.par_iter().count()\n}\n",
+                   "fn f(x: S) -> i64\n    requires { a } // }\n{\n    x.par_iter()\n}\n",
+                   "fn f(x: S) -> i64\n    requires { a } ensures { b }\n{\n    let c = '{';\n    x.par_iter()\n}\n",
+                   "fn f<'a>(x: &'a S) -> i64 { x.par_iter() }"]),
+               allowlist_problems(Text, ["par_iter"]))
     ->  pass(T) ;   fail_test(T, 'contract text read as method calls, or a body call missed') ).
 
 % A literal of 2^32 or more is lexed as bignum, without its value; the reader
@@ -2076,6 +2087,27 @@ test_list_fold_rewrite_mutants :-
         ["items: &[i64]"-"foldr: &[i64]", "in items.iter()"-"in foldr.iter()",
          "(pos 1) items.now }"-"(pos 1) foldr.now }", "(pos 1) items.now }"-"(pos 1) foldr.now }"], [], [],
         rewrite(not_shown(does_not_apply(compare, [prelude_names_unshadowed])), [t2(_), t3(_)])),
+    % dot's review of bd0ba3b: a literal outside i64 (which rustc refuses) is
+    % not a seed or a step the rewrite claims a fold from, whatever the contract
+    % says. The largest i64 base still matches.
+    list_rewrite_expect(list_length, 'T2 does not apply to a base outside i64',
+        ["acc: i64 = 0;"-"acc: i64 = 9223372036854775808;",
+         "(pos 0) items.now }"-"(pos 9223372036854775808) items.now }",
+         "(pos 0) items.now }"-"(pos 9223372036854775808) items.now }"], [], [],
+        rewrite(not_shown(does_not_apply(t2, [init_pure(acc)])), [])),
+    list_rewrite_expect(list_length, 'matches from the base i64::MAX',
+        ["acc: i64 = 0;"-"acc: i64 = 9223372036854775807;",
+         "(pos 0) items.now }"-"(pos 9223372036854775807) items.now }",
+         "(pos 0) items.now }"-"(pos 9223372036854775807) items.now }"], [], [],
+        rewrite(matched, [t2(_), t3(_)])),
+    list_rewrite_expect(list_length, 'T2 does not apply to a step literal outside i64',
+        ["acc += 1"-"acc += 9223372036854775808", "+ℤ pos 1)"-"+ℤ pos 9223372036854775808)"],
+        ["+ℤ pos 1)"-"+ℤ pos 9223372036854775808)"], [],
+        rewrite(not_shown(does_not_apply(t2, [step_arith_only(loop)])), [])),
+    step_rewrite_expect(count_items, 'T1 does not apply to a step literal outside i64',
+        ["acc += 1"-"acc += 9223372036854775808", "+ℤ pos 1)"-"+ℤ pos 9223372036854775808)"],
+        ["+ℤ pos 1)"-"+ℤ pos 9223372036854775808)"], [],
+        rewrite(not_shown(does_not_apply(t1, [step_arith_only(loop)])), [])),
     maraca_check('Rattle: rewrite claims nothing for a right-fold mutant it does not match',
         ( list_rewrite(sub_right, ["acc = item - acc"-"acc = acc - item"], [], [], R),
           rewrite_claim(R, C), C \== "rewrite matched under checker rules; not Rattle-proved" )).

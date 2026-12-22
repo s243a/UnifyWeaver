@@ -269,9 +269,13 @@ i64_params(Params, Ps) :- findall(P, member(param(P, i64), Params), Ps).
 % The seed is an i64 parameter or an integer literal; nothing else in R1.
 % A right fold's base is an integer literal of 0 or more (R2), written pos B
 % in its contract.
+% A literal must also be an i64 (dot's review of bd0ba3b): rustc refuses one
+% outside it, so the rewrite must not claim a fold from it.
 init_term(left, var(P), Ps, n(P)) :- memberchk(P, Ps).
-init_term(left, int(I), _, num(I)).
-init_term(right, int(I), _, num(I)) :- I >= 0.
+init_term(left, int(I), _, num(I)) :- i64_literal(I).
+init_term(right, int(I), _, num(I)) :- I >= 0, i64_literal(I).
+
+i64_literal(I) :- integer(I), I >= -9223372036854775808, I =< 9223372036854775807.
 
 % The seed as the requires and ensures write it: a parameter by its name, a
 % literal I of 0 or more as the ℤ literal pos I (a bare I is a natural number).
@@ -292,7 +296,7 @@ expr_vars(int(_), []).
 expr_vars(op(_, L, R), Vs) :- expr_vars(L, A), expr_vars(R, B), append(A, B, Vs).
 
 arith_expr(var(_)).
-arith_expr(int(_)).
+arith_expr(int(I)) :- i64_literal(I).
 arith_expr(op(Op, L, R)) :- memberchk(Op, [add, sub, mul]), arith_expr(L), arith_expr(R).
 
 %% T3's facts. The requires must be `specs.N Seed xs.now`, with Seed the
@@ -391,10 +395,10 @@ step_op(left, step(set, op(Op, var(Acc), E)), Acc, X, Op, Operand) :- step_opera
 % the left, as its ℤ step `t +ℤ pos 1` has it).
 step_op(right, step(set, op(Op, var(X), var(Acc))), Acc, X, Op, item_left) :-
     X \== '_', memberchk(Op, [add, sub, mul]).
-step_op(right, step(add, int(I)), _, '_', add, lit(I)).
+step_op(right, step(add, int(I)), _, '_', add, lit(I)) :- i64_literal(I).
 
 step_operand(var(X), X, item) :- X \== '_'.
-step_operand(int(I), _, lit(I)).
+step_operand(int(I), _, lit(I)) :- i64_literal(I).
 
 % ℤ operations the AnTT fragment has.
 zop(add, plus).

@@ -497,7 +497,8 @@ variables. T3 matches the definition, not its name: `N b [] = Fits 64 b` and
 `N b (_ ∷ r) = N b r × Fits 64 (foldr L b r +ℤ pos 1)`), with `L` equal to the step's ℤ lambda
 after renaming, `foldr` imported from std.List with S2.1's import set, the signature
 `ℤ → List ℤ → Type 0`, the loop's base and list, and no pattern binder named `Fits`, `pos`,
-`foldr` or the definition. The theorems are sampled as R1's are: T2's checked fold must
+`foldr` or the definition. A seed, base or step literal must be an `i64` (rustc refuses
+any other), in R1 too, or T1 and T2 don't apply. The theorems are sampled as R1's are: T2's checked fold must
 return or panic as the code does, and T3's ℤ fold must equal it where the requires holds;
 T2 folding from the left, and T3 without its requires, are caught. The mutants it doesn't
 pass: another variable written in the loop (T2 doesn't apply), a fact the extractor misses
@@ -513,6 +514,9 @@ import `foldr` (refused by the reader), and a parameter named `foldr`.
 The lint's allowlist reads Rust method calls only: it now skips contract clauses
 (`requires { … }`, `ensures { … }` and the other clause words) and `ghost { … }` blocks,
 which hold AnTT, since `specs.RightSumsFit (pos 0)` would otherwise read as a method call.
+Comments, string literals (raw ones included) and char literals are read as whole units
+first, so a clause word or a brace inside one neither starts nor ends a skipped block, and a
+method name inside one is not collected.
 
 Checks: the `.rt` forms and their specs match their golden files and parse (maraca-pl),
 and the `.rt` forms pass the lint and allowlist; the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds

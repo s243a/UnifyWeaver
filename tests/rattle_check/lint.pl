@@ -162,11 +162,15 @@ called_method(Text, M) :-
 % A contract clause (`requires { ... }`, `ensures { ... }` and the other clause
 % words) and a `ghost { ... }` block hold AnTT, not Rust, so they are skipped:
 % `specs.RightSumsFit (pos 0)` names a definition, not a method. Words are read
-% whole, so `xrequires {` is not a clause.
+% whole, so `xrequires {` is not a clause. Comments, string literals and char
+% literals are read as whole units first, so a clause word or a brace inside one
+% can't start or end a skipped block (dot's review of bd0ba3b); a method name in a
+% comment or string is not code and is not collected.
+scan(Ms) --> opaque, !, scan(Ms).
 scan(Ms) --> [0'.], ident(Cs), ws, "(", { Cs = [C|_], \+ code_type(C, digit) }, !,
     { string_codes(N, Cs), Ms = [N|T] }, scan(T).
 scan(Ms) --> ident([C|Cs]), !,
-    (   { string_codes(W, [C|Cs]), antt_block_word(W) }, ws, "{"
+    (   { string_codes(W, [C|Cs]), antt_block_word(W) }, ws_opaque, "{"
     ->  skip_block(0), scan(Ms)
     ;   scan(Ms)
     ).
@@ -176,12 +180,61 @@ scan([]) --> [].
 antt_block_word(W) :- clause_word(W).
 antt_block_word("ghost").
 
-% After the opening brace: up to its closing brace, nested braces included.
+% After the opening brace: up to its closing brace, nested braces included,
+% with comments and literals read whole.
+skip_block(D) --> opaque, !, skip_block(D).
 skip_block(D) --> "{", !, { D1 is D + 1 }, skip_block(D1).
 skip_block(0) --> "}", !.
 skip_block(D) --> "}", !, { D1 is D - 1 }, skip_block(D1).
 skip_block(D) --> [_], !, skip_block(D).
 skip_block(_) --> [].
+
+% Space and comments between a clause word and its brace.
+ws_opaque --> [C], { code_type(C, space) }, !, ws_opaque.
+ws_opaque --> line_comment, !, ws_opaque.
+ws_opaque --> block_comment, !, ws_opaque.
+ws_opaque --> [].
+
+% A comment, string or char literal, read as one unit. An unclosed one runs to
+% the end of the text. `'a` with no closing quote is a lifetime, not a literal.
+opaque --> line_comment.
+opaque --> block_comment.
+opaque --> raw_string.
+opaque --> plain_string.
+opaque --> char_literal.
+
+line_comment --> "//", !, to_line_end.
+to_line_end --> "\n", !.
+to_line_end --> [_], !, to_line_end.
+to_line_end --> [].
+
+block_comment --> "/*", !, block_comment_rest(0).
+block_comment_rest(D) --> "/*", !, { D1 is D + 1 }, block_comment_rest(D1).
+block_comment_rest(0) --> "*/", !.
+block_comment_rest(D) --> "*/", !, { D1 is D - 1 }, block_comment_rest(D1).
+block_comment_rest(D) --> [_], !, block_comment_rest(D).
+block_comment_rest(_) --> [].
+
+raw_string --> ( "br" ; "r" ), hashes(N), "\"", !, raw_rest(N).
+hashes(N) --> "#", !, hashes(N0), { N is N0 + 1 }.
+hashes(0) --> [].
+raw_rest(N) --> "\"", hashes_exactly(N), !.
+raw_rest(N) --> [_], !, raw_rest(N).
+raw_rest(_) --> [].
+hashes_exactly(0) --> !.
+hashes_exactly(N) --> "#", { N1 is N - 1 }, hashes_exactly(N1).
+
+plain_string --> ( "b\"" ; "\"" ), !, string_rest.
+string_rest --> "\\", [_], !, string_rest.
+string_rest --> "\"", !.
+string_rest --> [_], !, string_rest.
+string_rest --> [].
+
+char_literal --> "'\\", !, char_escape_rest.
+char_literal --> "'", [C], "'", { C \== 0'\n }.
+char_escape_rest --> "'", !.
+char_escape_rest --> [C], { C \== 0'\n }, !, char_escape_rest.
+char_escape_rest --> [].
 ident([C|T]) --> [C], { code_type(C, csym) }, !, ident(T).
 ident([]) --> [].
 ws --> [C], { code_type(C, space) }, !, ws.
