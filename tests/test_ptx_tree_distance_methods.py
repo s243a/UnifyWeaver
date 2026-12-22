@@ -299,6 +299,10 @@ class AncestryMemoryTest(unittest.TestCase):
                                   deep=True)
         self.assertEqual(src["tree"]["width"], 4)
         self.assertEqual(len(src["tree"]["paths"]), 7 * 4)
+        # The declared bound is still checked first ([dot]): no float, no negative.
+        for bad in (1e9, 3.0, -1, True):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                build_kernel_source(T.DECL_TREE, max_depth=bad, lowering="ancestry", deep=True)
 
     @unittest.skipUnless(T.HAVE_SWIPL, "needs swipl")
     def test_planned(self):

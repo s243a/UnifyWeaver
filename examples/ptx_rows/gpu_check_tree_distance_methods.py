@@ -64,12 +64,17 @@ def want_rows(results):
 
 def checked_matches(chain, rows, stream=None, op=None, want=None, dtype=torch.int64) -> bool:
     op = op or NM.NamedChainOp(chain)
-    x = torch.tensor(rows, dtype=dtype, device="cuda")
     ctx = torch.cuda.stream(stream) if stream is not None else torch.cuda.stream(
         torch.cuda.current_stream())
     with ctx:
         if stream is not None:
+            # The IDs are written on this stream after a sleep ([dot]): an op
+            # that launched on another stream would read them unwritten.
             torch.cuda._sleep(1_000_000)
+            x = torch.zeros((len(rows), 2), dtype=dtype, device="cuda")
+            x.copy_(torch.tensor(rows, dtype=dtype).pin_memory(), non_blocking=True)
+        else:
+            x = torch.tensor(rows, dtype=dtype, device="cuda")
         r = op.checked(x)
     torch.cuda.synchronize()
     got = as_rows(r, op.method_names)

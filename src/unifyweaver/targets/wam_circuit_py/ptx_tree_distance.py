@@ -367,6 +367,10 @@ def build_kernel_source(
         raise ValueError(f"lowering must be one of {LOWERINGS}, not {lowering!r}")
     # Validates the tree (one root, topological, depth bound) either way.
     if lowering == "ancestry" and deep:
+        # Validate the declared bound first, as prepare_tree would, so a
+        # float such as 1e9 is refused rather than turned into a depth.
+        if type(max_depth) is not int or max_depth < 0:
+            raise ValueError(f"max_depth must be a non-negative int, not {max_depth!r}")
         # The ancestry chain is as wide as the tree, not the bound: prepare
         # (and allocate) path rows no wider than the tree's depth, however
         # large max_depth is ([dot] on #4566).
