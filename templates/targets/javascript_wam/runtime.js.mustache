@@ -1810,6 +1810,8 @@ Runtime.resolve_program = function (program) {
     } else if (inst0.op === "Trust") {
       const pc = labels[inst0.label];
       if (pc !== undefined) inst = I.TrustPc(pc);
+    } else if (inst0.op === "BuiltinCall") {
+      inst = specialize_static_arith_builtin(inst0);
     }
     resolved[i] = inst;
   }
@@ -3177,28 +3179,54 @@ Runtime.builtin_call = function (program, state, inst) {
   if (name === "\\=@=") return builtin_variant(program, state, false);
   if (name === "op") return builtin_op(program, state);
   if (name === "between") return builtin_between(program, state);
-  if (name === "is") {
-    const n = eval_arith(program, state, Runtime.get_reg(state, 2));
-    if (n === null) return false;
-    const boxed = as_arith_result(n);
-    if (boxed === null) return false;
-    return bind_or_compare(state, 1, boxed, program);
-  }
+  if (name === "is") return builtin_is2(program, state);
   const cmp = name;
   if (cmp === "=:=" || cmp === "=\\=" || cmp === ">" || cmp === "<"
       || cmp === ">=" || cmp === "=<") {
+    if (cmp === ">") return builtin_gt2(program, state);
     const a = eval_arith(program, state, Runtime.get_reg(state, 1));
     const b = eval_arith(program, state, Runtime.get_reg(state, 2));
     if (a === null || b === null) return false;
     if (cmp === "=:=") return a === b;
     if (cmp === "=\\=") return a !== b;
-    if (cmp === ">") return a > b;
     if (cmp === "<") return a < b;
     if (cmp === ">=") return a >= b;
     if (cmp === "=<") return a <= b;
   }
   return false;
 };
+
+// Existing is/2 and >/2 bodies, reused by the generic builtin_call path
+// and by load-time specialized static BuiltinCall instructions.
+function builtin_is2(program, state) {
+  const n = eval_arith(program, state, Runtime.get_reg(state, 2));
+  if (n === null) return false;
+  const boxed = as_arith_result(n);
+  if (boxed === null) return false;
+  return bind_or_compare(state, 1, boxed, program);
+}
+
+function builtin_gt2(program, state) {
+  const a = eval_arith(program, state, Runtime.get_reg(state, 1));
+  const b = eval_arith(program, state, Runtime.get_reg(state, 2));
+  if (a === null || b === null) return false;
+  return a > b;
+}
+
+// Resolve static is/2 and >/2 once. Dynamic call/1, lowered op_builtin,
+// and every other BuiltinCall keep the generic name-routing path.
+function specialize_static_arith_builtin(inst) {
+  if (!inst || inst.op !== "BuiltinCall") return inst;
+  const name = pred_name(inst.pred);
+  const arity = pred_arity(inst);
+  if (name === "is" && arity === 2) {
+    return instr("BuiltinCall", { pred: inst.pred, arity: inst.arity, arith: builtin_is2 });
+  }
+  if (name === ">" && arity === 2) {
+    return instr("BuiltinCall", { pred: inst.pred, arity: inst.arity, arith: builtin_gt2 });
+  }
+  return inst;
+}
 
 function setup_goal_regs(state, goal) {
   if (typeof goal !== "object" || goal === null) return null;
@@ -4536,7 +4564,11 @@ Runtime.step = function (program, state, inst) {
     return state.pc !== undefined && state.pc !== null;
   }
   if (op === "BuiltinCall") {
-    if (Runtime.op_builtin(program, state, inst.pred, inst.arity) !== true) return false;
+    if (typeof inst.arith === "function") {
+      if (inst.arith(program, state) !== true) return false;
+    } else if (Runtime.op_builtin(program, state, inst.pred, inst.arity) !== true) {
+      return false;
+    }
     state.pc += 1;
     return true;
   }

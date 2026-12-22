@@ -93,6 +93,7 @@ jobs:
           mkdir -p output
           swipl -g run_tests -t halt tests/test_wam_javascript_retry_enum.pl
           swipl -g "run_tests([js_wam_retry_enum:ordered_answers_after_nested_fail_and_retry,js_wam_retry_enum:mixed_dispatch_live_y_across_lowered_helper_and_retry])" -t halt tests/test_wam_javascript_retry_enum.pl
+          swipl -g run_tests -t halt tests/test_wam_javascript_static_arith.pl
 
       - name: Run PTX body-shape classifier tests
         run: |
