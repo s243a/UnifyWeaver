@@ -568,6 +568,10 @@ rattle_probe_len([_|T], N) :- rattle_probe_len(T, N0), N is N0 + 2.
 % R1 - H: a right fold with the item on the right, which S2.3 refuses.
 rattle_left_sub([], 0).
 rattle_left_sub([H|T], R) :- rattle_left_sub(T, R1), R is R1 - H.
+:- dynamic rattle_mut_two_a/1, rattle_mut_two_b/1.
+rattle_mut_two_a(0).
+rattle_mut_two_a(N) :- N > 0, N1 is N - 2, rattle_mut_two_b(N1).
+rattle_mut_two_b(N) :- N > 0, N1 is N - 2, rattle_mut_two_a(N1).
 
 % A test-only Rattle hook for linear recursion that accepts rattle_probe_len/2
 % alone, to show that dispatch reaches a later pattern and returns its code.
@@ -596,7 +600,9 @@ test_dispatch_later_pattern :-
 % refused, because no Rattle hook accepts its clauses yet. count_items/3 left
 % this list in S2.1, which compiles its .rs form (test_steps_dialect), and
 % factorial/2 in S2.2 (test_factorial_dialect), and list_length/2 in S2.3
-% (test_list_fold_dialect), and test_fib/2 in S2.4 (test_fib_dialect).
+% (test_list_fold_dialect), and test_fib/2 in S2.4 (test_fib_dialect), and
+% is_even/1 in S2.5 (test_mutual_dialect), whose place rattle_mut_two_a/1 takes:
+% a mutual pair on N - 2, which S2.5 refuses.
 recognised(tail_recursion, PI) :- tail_recursion:can_compile_tail_recursion(PI).
 recognised(linear_recursion, PI) :- linear_recursion:can_compile_linear_recursion(PI).
 recognised(tree_recursion, PI) :- tree_recursion:can_compile_tree_recursion(PI).
@@ -606,7 +612,7 @@ recognised(mutual_recursion, PI) :-
 
 test_dispatch_refuses :-
     forall(member(PI-Pattern, [rattle_tree_mul/2-tree_recursion,
-                               is_even/1-mutual_recursion, rattle_left_sub/2-linear_recursion]),
+                               rattle_mut_two_a/1-mutual_recursion, rattle_left_sub/2-linear_recursion]),
         (   format(atom(T), 'Rattle: ~w is recognised as ~w and refused', [PI, Pattern]),
             (   with_output_to(string(_), recognised(Pattern, PI)),
                 catch(( rattle_target:compile_predicate(PI, [rattle_form(dialect)], _), R = emitted ),
@@ -2598,6 +2604,275 @@ test_fib_fixed_swi :-
     ;   format('[SKIP] ~w: rustc not found~n', [T])
     ).
 
+% Stage 2, S2.5: two mutually recursive predicates on a number (is_even/1 and
+% is_odd/1), the .rs form: one bool function per predicate, each a loop that
+% alternates between the two while counting n down, and one driver over the
+% whole i64 range. The plain form waits for the search (rule 3).
+mutual_code(Pred, Opts, Code) :-
+    rattle_target:compile_predicate(Pred/1, [rattle_form(dialect)|Opts], Code).
+
+% The loop of the canonical pair, as the function for Pred starts it.
+mutual_loop(Fn, Start, Loop) :-
+    format(string(Loop),
+"fn ~w(n: i64) -> bool {
+    let mut k: i64 = n;
+    let mut at_is_even: bool = ~w;
+    loop {
+        if at_is_even {
+            if k == 0 {
+                return true;
+            }
+            if k <= 0 {
+                return false;
+            }
+        } else {
+            if k <= 0 {
+                return false;
+            }
+        }
+        k = k - 1;
+        at_is_even = !at_is_even;
+    }
+}
+", [Fn, Start]).
+
+test_mutual_golden :-
+    T = 'Rattle: is_even/1 dialect form with input(args) matches golden file',
+    mutual_code(is_even, [input(args)], Code),
+    read_file_to_string('tests/fixtures/rattle/is_even_args.rs', Golden, [encoding(utf8)]),
+    (   Code == Golden -> pass(T) ;   fail_test(T, 'differs from tests/fixtures/rattle/is_even_args.rs') ).
+
+test_mutual_dialect :-
+    T = 'Rattle: is_even/1 and is_odd/1 get their .rs form through the mutual hook, fixed and args, lint clean',
+    mutual_loop(is_even, true, EvenLoop),
+    mutual_loop(is_odd, false, OddLoop),
+    (   rattle_compile_pattern(is_even/1, [rattle_form(dialect)], mutual_recursion, _),
+        rattle_compile_pattern(is_odd/1, [rattle_form(dialect)], mutual_recursion, _),
+        mutual_code(is_even, [n(7)], F),
+        mutual_code(is_even, [], F0),
+        mutual_code(is_even, [input(args)], A),
+        sub_string(F, _, _, _, EvenLoop), sub_string(F, _, _, _, OddLoop),
+        sub_string(A, _, _, _, EvenLoop), sub_string(A, _, _, _, OddLoop),
+        sub_string(F, _, _, _, "println!(\"{}\", is_even(7));"),
+        sub_string(F0, _, _, _, "println!(\"{}\", is_even(0));"),
+        sub_string(A, _, _, _, "println!(\"{}\", is_even(driver_input));"),
+        \+ sub_string(A, _, _, _, "outside the domain"),
+        % The other predicate's function comes second, and main calls the entry.
+        mutual_code(is_odd, [n(4)], O),
+        sub_string(O, BOdd, _, _, "fn is_odd("), sub_string(O, BEven, _, _, "fn is_even("), BOdd < BEven,
+        sub_string(O, _, _, _, "let mut at_is_odd: bool = true;"),
+        sub_string(O, _, _, _, "println!(\"{}\", is_odd(4));"),
+        % No function calls another: the alternation is the loop's state.
+        \+ sub_string(F, _, _, _, "is_odd(k"), \+ sub_string(F, _, _, _, "is_even(k"),
+        \+ sub_string(F, _, _, _, "requires"), \+ sub_string(A, _, _, _, "#[unconfined]"),
+        forall(member(C, [F, F0, A, O]),
+               ( lint_rattle_source(C, [form(dialect)], []), allowlist_problems(C, []) ))
+    ->  pass(T) ;   fail_test(T, 'bad .rs form') ).
+
+test_mutual_plain_refused :-
+    T = 'Rattle: is_even/1 has no .rt form or specs yet',
+    (   catch(( rattle_target:compile_predicate(is_even/1, [], _), R1 = emitted ),
+              error(domain_error(rattle_supported_predicate, is_even/1), _), R1 = refused),
+        R1 == refused,
+        catch(( rattle_target:compile_predicate(is_odd/1, [rattle_form(plain), input(args)], _), R2 = emitted ),
+              error(domain_error(rattle_supported_predicate, is_odd/1), _), R2 = refused),
+        R2 == refused,
+        catch(( rattle_specs(is_even/1, _), R3 = emitted ),
+              error(domain_error(rattle_supported_predicate, is_even/1), _), R3 = refused),
+        R3 == refused
+    ->  pass(T) ;   fail_test(T, 'plain form or specs emitted') ).
+
+test_mutual_fixed_refused :-
+    T = 'Rattle: a fixed mutual main takes any i64 n, and refuses others',
+    (   mutual_code(is_even, [n(-9223372036854775808)], Lo),
+        sub_string(Lo, _, _, _, "is_even(-9223372036854775808)"),
+        mutual_code(is_even, [n(9223372036854775807)], _),
+        catch(mutual_code(is_even, [n(9223372036854775808)], _),
+              error(domain_error(rattle_mutual_n, 9223372036854775808), _), C1 = true), C1 == true,
+        catch(mutual_code(is_even, [n(ten)], _), error(type_error(integer, ten), _), C2 = true), C2 == true,
+        catch(mutual_code(is_even, [input(stdin)], _), error(domain_error(rattle_input, stdin), _), C3 = true), C3 == true
+    ->  pass(T) ;   fail_test(T, 'fixed main options not checked') ).
+
+% Assert ClausesA and ClausesB as rattle_mut_a/1 and rattle_mut_b/1, compile
+% rattle_mut_a/1's .rs form, then remove them.
+:- dynamic rattle_mut_a/1, rattle_mut_b/1, rattle_mut_c/1.
+probe_mutual(Clauses, Result) :-
+    probe_mutual(Clauses, Result, _).
+probe_mutual(Clauses, Result, Code) :-
+    mutual_probe_clear,
+    forall(member(C, Clauses), assertz(C)),
+    call_cleanup(
+        catch(( rattle_target:compile_predicate(rattle_mut_a/1, [rattle_form(dialect), input(args)], Code), Result = emitted ),
+              error(domain_error(rattle_supported_predicate, rattle_mut_a/1), _), Result = refused),
+        mutual_probe_clear).
+
+mutual_probe_clear :-
+    retractall(rattle_mut_a(_)), retractall(rattle_mut_b(_)), retractall(rattle_mut_c(_)).
+
+% mutual_rule(+Head, +Body, -Clause)
+mutual_rule(Head, Body, (Head :- Body)).
+
+test_mutual_shapes :-
+    T = 'Rattle: a mutual pair accepted only in its exact shape',
+    A0 = (rattle_mut_a(0) :- true),
+    mutual_rule(rattle_mut_a(Na), (Na > 0, Na1 is Na - 1, rattle_mut_b(Na1)), Ra),
+    mutual_rule(rattle_mut_b(Nb), (Nb > 0, Nb1 is Nb - 1, rattle_mut_a(Nb1)), Rb),
+    B1 = (rattle_mut_b(1) :- true),
+    mutual_rule(rattle_mut_b(Nc), (Nc > 1, Nc1 is Nc - 1, rattle_mut_a(Nc1)), Rb1),
+    mutual_rule(rattle_mut_a(Nd), (Nd > 0, Nd1 is Nd + -1, rattle_mut_b(Nd1)), RaPlus),
+    mutual_rule(rattle_mut_a(Ne), (Ne >= 0, Ne1 is Ne - 1, rattle_mut_b(Ne1)), RaGe),
+    mutual_rule(rattle_mut_a(Nf), (0 < Nf, Nf1 is Nf - 1, rattle_mut_b(Nf1)), RaLt),
+    mutual_rule(rattle_mut_a(Ng), (Ng1 is Ng - 1, rattle_mut_b(Ng1)), RaNoGuard),
+    mutual_rule(rattle_mut_a(Nh), (Nh > 0.5, Nh1 is Nh - 1, rattle_mut_b(Nh1)), RaFloatGuard),
+    mutual_rule(rattle_mut_a(Ni), (Ni > 0, Ni1 is Ni - 2, rattle_mut_b(Ni1)), RaTwo),
+    mutual_rule(rattle_mut_a(Nj), (Nj > 0, Nj1 is Nj + 1, rattle_mut_b(Nj1)), RaUp),
+    mutual_rule(rattle_mut_a(Nk), (Nk1 is Nk - 1, Nk > 0, rattle_mut_b(Nk1)), RaOrder),
+    mutual_rule(rattle_mut_a(Nl), (Nl > 0, _Nl1 is Nl - 1, rattle_mut_b(Nl)), RaOnN),
+    mutual_rule(rattle_mut_a(Nm), (Nm > 0, Nm < 100, Nm1 is Nm - 1, rattle_mut_b(Nm1)), RaExtra),
+    mutual_rule(rattle_mut_a(No), (No > 0, No1 is No - 1, rattle_other_mod:rattle_mut_b(No1)), RaOtherMod),
+    mutual_rule(rattle_mut_a(Np), (Np > 1, Np1 is Np - 1, rattle_mut_b(Np1)), Ra2),
+    mutual_rule(rattle_mut_b(Nq), (Nq > 0, Nq1 is Nq - 1, rattle_mut_c(Nq1)), RbToC),
+    mutual_rule(rattle_mut_c(Nr), (Nr > 0, Nr1 is Nr - 1, rattle_mut_a(Nr1)), RcToA),
+    mutual_rule(rattle_mut_a(Nt), (Nt > 9223372036854775808, Nt1 is Nt - 1, rattle_mut_b(Nt1)), RaBigGuard),
+    findall(Label-R,
+        (   member(Label-Clauses, [
+                'canonical'-[A0, Ra, Rb],
+                'is_odd(1) with N > 1'-[A0, Ra, B1, Rb1],
+                'rules before facts'-[Ra, A0, Rb1, B1],
+                'N + -1'-[A0, RaPlus, Rb],
+                'no facts'-[Ra, Rb],
+                'fact a(1.0)'-[(rattle_mut_a(1.0) :- true), Ra, Rb],
+                'fact a(x)'-[(rattle_mut_a(x) :- true), Ra, Rb],
+                'fact past i64'-[(rattle_mut_a(9223372036854775808) :- true), Ra, Rb],
+                'two facts'-[A0, (rattle_mut_a(2) :- true), Ra, Rb],
+                'fact with a body'-[(rattle_mut_a(0) :- 1 > 0), Ra, Rb],
+                'two rules'-[A0, Ra, Ra2, Rb],
+                'no rule'-[A0, Rb],
+                'guard N >= 0'-[A0, RaGe, Rb],
+                'guard 0 < N'-[A0, RaLt, Rb],
+                'no guard'-[A0, RaNoGuard, Rb],
+                'guard N > 0.5'-[A0, RaFloatGuard, Rb],
+                'guard past i64'-[A0, RaBigGuard, Rb],
+                'N - 2'-[A0, RaTwo, Rb],
+                'N + 1'-[A0, RaUp, Rb],
+                'step before guard'-[A0, RaOrder, Rb],
+                'call on N'-[A0, RaOnN, Rb],
+                'extra goal'-[A0, RaExtra, Rb],
+                'call in another module'-[A0, RaOtherMod, Rb],
+                'three predicates'-[A0, Ra, RbToC, RcToA]]),
+            probe_mutual(Clauses, R)
+        ),
+        Rs),
+    Want = ['canonical'-emitted, 'is_odd(1) with N > 1'-emitted, 'rules before facts'-emitted,
+            'N + -1'-emitted, 'no facts'-emitted,
+            'fact a(1.0)'-refused, 'fact a(x)'-refused, 'fact past i64'-refused,
+            'two facts'-refused, 'fact with a body'-refused, 'two rules'-refused, 'no rule'-refused,
+            'guard N >= 0'-refused, 'guard 0 < N'-refused, 'no guard'-refused,
+            'guard N > 0.5'-refused, 'guard past i64'-refused, 'N - 2'-refused, 'N + 1'-refused,
+            'step before guard'-refused, 'call on N'-refused, 'extra goal'-refused,
+            'call in another module'-refused, 'three predicates'-refused],
+    (   Rs == Want ->  pass(T) ;   fail_test(T, Rs) ).
+
+% The other predicate's name is checked as the entry's is: a Rattle reserved
+% word gets a trailing _, and a name main uses is refused.
+test_mutual_renamed :-
+    T = 'Rattle: a mutual pair takes both names; ghost is mapped, driver_input and a ghost/ghost_ clash refused',
+    (   with_mutual_pair(rattle_mut_a, ghost,
+            rattle_target:compile_predicate(rattle_mut_a/1, [rattle_form(dialect), n(3)], Code)),
+        sub_string(Code, _, _, _, "fn rattle_mut_a(n: i64) -> bool {"),
+        sub_string(Code, _, _, _, "fn ghost_(n: i64) -> bool {"),
+        sub_string(Code, _, _, _, "let mut at_rattle_mut_a: bool = false;"),
+        sub_string(Code, _, _, _, "println!(\"{}\", rattle_mut_a(3));"),
+        with_mutual_pair(rattle_mut_a, driver_input,
+            catch(( rattle_target:compile_predicate(rattle_mut_a/1, [rattle_form(dialect)], _), R = emitted ),
+                  error(domain_error(rattle_predicate_name, driver_input), _), R = refused)),
+        R == refused,
+        % dot's review of #4568: ghost/1 and ghost_/1 would both be fn ghost_,
+        % refused whichever is the entry.
+        with_mutual_pair(ghost, ghost_,
+            (   catch(( rattle_target:compile_predicate(ghost/1, [rattle_form(dialect)], _), R1 = emitted ),
+                      error(domain_error(rattle_predicate_name, ghost_), _), R1 = refused),
+                catch(( rattle_target:compile_predicate(ghost_/1, [rattle_form(dialect)], _), R2 = emitted ),
+                      error(domain_error(rattle_predicate_name, ghost), _), R2 = refused) )),
+        R1 == refused, R2 == refused
+    ->  pass(T) ;   fail_test(T, 'renamed mutual code wrong, or a name clash emitted') ).
+
+with_mutual_pair(P, Q, Goal) :-
+    F =.. [P, 0], HP =.. [P, N], CQ =.. [Q, N1], HQ =.. [Q, M], CP =.. [P, M1],
+    functor(GP, P, 1), functor(GQ, Q, 1),
+    dynamic(user:P/1), dynamic(user:Q/1),
+    assertz(F),
+    assertz((HP :- N > 0, N1 is N - 1, CQ)),
+    assertz((HQ :- M > 0, M1 is M - 1, CP)),
+    call_cleanup(Goal, ( retractall(GP), retractall(GQ) )).
+
+test_maraca_mutual :-
+    maraca_check('Rattle: mutual recursion .rs forms parse (maraca-pl)',
+        ( mutual_code(is_even, [n(7)], F), parses(F), mutual_code(is_odd, [input(args)], A), parses(A) )).
+
+% SWI's answer as the driver prints it.
+swi_bool(Goal, Text) :- ( call(Goal) -> Text = "true" ; Text = "false" ).
+
+mutual_inputs(Ns) :-
+    numlist(-4, 40, Small),
+    append(Small, [1000, 1001, 100000, 100001, -9223372036854775808], Ns).
+
+% The driver build for the canonical pair and for others the hook accepts,
+% against SWI, with overflow checks on and optimized without them; and its
+% refusals. Each probe's clauses stay asserted while its cases run.
+test_mutual_swi :-
+    T = 'Rattle: mutual drivers match SWI, true and false, and refuse bad input (overflow checks on and -O)',
+    (   process_which(rustc)
+    ->  mutual_code(is_even, [input(args)], EvenCode),
+        mutual_code(is_odd, [input(args)], OddCode),
+        forall(member(Flags, [['-C', 'overflow-checks=on'], ['-O', '-C', 'overflow-checks=off']]),
+            (   with_built_flags(EvenCode, rattle_even, Flags, BE, mutual_cases(BE, is_even, Flags, T), T),
+                with_built_flags(OddCode, rattle_odd, Flags, BO, mutual_cases(BO, is_odd, Flags, T), T) )),
+        mutual_rule(rattle_mut_a(Na), (Na > 1, Na1 is Na - 1, rattle_mut_b(Na1)), Ra),
+        mutual_rule(rattle_mut_b(Nb), (Nb > -2, Nb1 is Nb - 1, rattle_mut_a(Nb1)), Rb),
+        forall(member(Label-Clauses, ['a(3), N > 1; b: N > -2'-[(rattle_mut_a(3) :- true), Ra, Rb],
+                                      'b(-1) first; a: N > 1'-[(rattle_mut_b(-1) :- true), Rb, Ra]]),
+            (   mutual_probe_clear,
+                forall(member(C, Clauses), assertz(C)),
+                call_cleanup(
+                    (   mutual_code(rattle_mut_a, [input(args)], ProbeCode),
+                        with_built_flags(ProbeCode, rattle_mut, ['-C', 'overflow-checks=on'], BP,
+                                         mutual_cases(BP, rattle_mut_a, Label, T), T) ),
+                    mutual_probe_clear) ))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+mutual_cases(Bin, Pred, Label, T) :-
+    mutual_inputs(Ns),
+    findall(N-S-O,
+        (   member(N, Ns), number_string(N, Arg),
+            run_bin(Bin, [Arg], S, O),
+            G =.. [Pred, N], swi_bool(G, Want),
+            \+ ( S == exit(0), O == Want )
+        ),
+        Bad),
+    findall(Arg-S-O, ( member(Arg, ["9223372036854775808", "abc", "2.0", ""]), run_bin(Bin, [Arg], S, O) ), Rs),
+    run_bin(Bin, [], SM, OM),
+    (   Bad == [],
+        forall(member(_-S-O, Rs), ( S == exit(2), O == "" )),
+        SM == exit(2), OM == ""
+    ->  format('[PASS] ~w (~w, ~w)~n', [T, Pred, Label])
+    ;   fail_test(T, cases(Pred, Label, Bad, Rs, SM-OM))
+    ).
+
+test_mutual_fixed_swi :-
+    T = 'Rattle: fixed mutual main builds with rustc and matches SWI',
+    (   process_which(rustc)
+    ->  forall(member(Pred-N, [is_even-0, is_even-7, is_even-(-2), is_odd-0, is_odd-7, is_odd-(-9223372036854775808)]),
+            (   mutual_code(Pred, [n(N)], Code), G =.. [Pred, N], swi_bool(G, Want),
+                with_built(Code, rattle_mutf, Bin,
+                    (   run_bin(Bin, [], S, O),
+                        (   S == exit(0), O == Want
+                        ->  format('[PASS] ~w (~w(~w))~n', [T, Pred, N])
+                        ;   fail_test(T, mismatch(Pred, N, S, O, Want)) ) ), T) ))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
 % Check 9: rewrite check, slice R1 of docs/proposals/RATTLE_REWRITE_PROOFS.md
 % (maraca-pl's prolog/rewrite_check.pl). T1 turns the loop into a checked
 % left fold in Either Panic; T3, under a requires that is the resolved
@@ -2818,6 +3093,8 @@ run_tests :-
     test_factorial_swi, test_factorial_fixed_swi,
     test_fib_max, test_fib_golden, test_fib_dialect, test_fib_plain_refused, test_fib_fixed_refused,
     test_fib_shapes, test_fib_renamed, test_maraca_fib, test_fib_swi, test_fib_fixed_swi,
+    test_mutual_golden, test_mutual_dialect, test_mutual_plain_refused, test_mutual_fixed_refused,
+    test_mutual_shapes, test_mutual_renamed, test_maraca_mutual, test_mutual_swi, test_mutual_fixed_swi,
     test_list_fold_golden, test_list_fold_dialect, test_allowlist_rev,
     test_list_fold_plain, test_allowlist_skips_contracts, test_antt_bignum,
     test_list_fold_plain_negative_base, test_maraca_list_fold_plain,

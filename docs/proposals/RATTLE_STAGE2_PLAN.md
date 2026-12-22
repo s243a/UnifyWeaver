@@ -152,7 +152,11 @@ Unbounded mutual calls would use stack in proportion to `n`, so each function
 lowers to a loop that alternates between the two predicates while counting
 `n` down. Inputs the clauses don't cover fail as in Prolog: `is_even(-2)` and
 `is_odd(0)` give `false`. **[dot]** The contract is a pair of spec equations,
-and the search learns `bool` results and loops that alternate state.
+and the search learns `bool` results and loops that alternate state. As built so
+far (see `RATTLE_TARGET.md`, S2.5): the `.rs` form and its driver, over the whole
+`i64` range, for any pair with at most one integer fact and one rule
+`p(N) :- N > G, N1 is N - 1, q(N1)` each; the `.rt` form waits for the search
+(rule 3).
 
 Deferred to later stages: general recursion, the fold pattern, linear recursion
 treated as tail (`linear_as_tail`), memo strategies and tree recursion over

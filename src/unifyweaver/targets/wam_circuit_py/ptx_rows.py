@@ -197,6 +197,10 @@ class RowPredicate:
         self.outputs = list(export["outputs"])          # head outputs, then "bad"
         self.head_inputs = [int(p) for p in export["head_inputs"]]
         self.head_outputs = [int(p) for p in export["head_outputs"]]
+        # List outputs (findall/3, note §10.4): head position -> max length.
+        # Such a position is 1 + M kernel output columns: the length, then
+        # the elements padded with 0.
+        self.lists = {int(l["position"]): int(l["max_length"]) for l in export.get("lists", [])}
         self.ids = export.get("ids")                    # N, or None
         self.id_inputs = [int(p) for p in export.get("id_inputs", [])]
         self.priors = [_Prior(p, target=target, ptx_version=ptx_version) for p in export["priors"]]
@@ -238,7 +242,41 @@ class RowPredicate:
 
     @property
     def n_out(self) -> int:
-        return len(self.head_outputs)
+        """The number of kernel output columns before ``bad`` (one per head
+        output; 1 + M for a list output of maximum length M)."""
+        return len(self.outputs) - 1
+
+    def head_values(self, flat: Sequence[Any]) -> List[Any]:
+        """Kernel output columns as head output values, in head order: an
+        integer each, or for a list output its first ``length`` elements."""
+        out: List[Any] = []
+        i = 0
+        for p in self.head_outputs:
+            if p in self.lists:
+                n = int(flat[i])
+                out.append([int(v) for v in flat[i + 1:i + 1 + n]])
+                i += 1 + self.lists[p]
+            else:
+                out.append(int(flat[i]))
+                i += 1
+        return out
+
+    def flat_outputs(self, values: Sequence[Any]) -> List[int]:
+        """Head output values as kernel output columns (``head_values``
+        backwards): a list output is its length, its elements and zeros up
+        to its maximum length. A list longer than that is refused."""
+        flat: List[int] = []
+        for p, v in zip(self.head_outputs, values):
+            if p in self.lists:
+                m = self.lists[p]
+                if not isinstance(v, list) or len(v) > m:
+                    raise ValueError(f"output {p}: {v!r} is not a list of at most {m}")
+                flat += [len(v)] + [int(e) for e in v] + [0] * (m - len(v))
+            else:
+                flat.append(int(v))
+        if len(flat) != self.n_out or len(values) != len(self.head_outputs):
+            raise ValueError(f"expected {len(self.head_outputs)} head outputs, got {values!r}")
+        return flat
 
     @property
     def passes(self) -> int:
@@ -350,7 +388,11 @@ class RowPredicate:
                 else dict(zero, status=STATUS_NAMES[st])
         if bad:
             return dict(zero, bad=bad)
-        return dict(zero, outputs=[int(v) for v in vals[:-1]])
+        return dict(zero, outputs=self.head_values(vals[:-1]))
+
+
+def _ints(vs: Sequence[Any]) -> List[Any]:
+    return [_ints(v) if isinstance(v, list) else int(v) for v in vs]
 
 
 def same_result(got: Mapping[str, Any], want: Mapping[str, Any]) -> bool:
@@ -358,7 +400,7 @@ def same_result(got: Mapping[str, Any], want: Mapping[str, Any]) -> bool:
     if got["status"] != want["status"] or int(got["bad"]) != int(want["bad"]):
         return False
     if got["status"] == "ok" and int(got["bad"]) == 0:
-        return [int(v) for v in got["outputs"]] == [int(v) for v in want["outputs"]]
+        return _ints(got["outputs"]) == _ints(want["outputs"])
     return True
 
 
@@ -378,7 +420,9 @@ class RowPredicateOp:
     """The row op on PyTorch tensors: ``op(x) -> (outputs, bad, status)``.
 
     ``x`` is an integer ``[batch, n_inputs]`` tensor (the head inputs, in
-    head order). Returns ``outputs`` int32 ``[batch, n_outputs]``, ``bad``
+    head order). Returns ``outputs`` int32 ``[batch, n_outputs]`` (a list
+    output is its length, then its padded elements: ``RowPredicate.head_values``
+    reads one row back as head values), ``bad``
     int32 and ``status`` int32, on ``x``'s device. On CUDA every step
     (prior launches, own launch, composition) is queued on PyTorch's
     current stream; nothing is read back to the host. The first call on a

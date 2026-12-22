@@ -14,6 +14,9 @@
   ``test_ptx_rows.py`` and on the parent walk, unrolled, in looped
   passes and in the in-kernel loop (§11); without ``host(swi)``, or past its inference limit, those rows
   stay ``incomplete``;
+* list outputs (``ptx_list_output/3``): the host's lists packed in the
+  device method's list columns, a list past the maximum still
+  ``incomplete`` (dot's ups/2), and a list between two scalars;
 * the PyTorch op on CPU tensors: ``op(x)`` is the device method alone,
   ``op.checked(x)`` agrees with ``run_cpu``.
 
@@ -202,6 +205,62 @@ class ChainTest(unittest.TestCase):
         self.assertEqual(by[1]["status"], "ok")
 
 
+# [dot]'s ups/2 (#4562): findall over anc2/2, bounded at depth 2. Node 4
+# is at depth 3, so its row is incomplete on the device. With the bound
+# lifted SWI finds its four ancestors: past max_length(3) the row stays
+# incomplete, at max_length(4) the host finishes it.
+UPS_4 = T.FINDALL.replace("ptx_list_output(ups/2, 2, max_length(3))",
+                          "ptx_list_output(ups/2, 2, max_length(4))")
+UPS_ROWS = [[x] for x in T.AGG_IDS]
+# [dot] on 817e1be: the host's list between two scalar head outputs, so
+# the column order is pinned, not only the packing against itself.
+UPS_TAG = T.FINDALL + r"""
+:- mode(ups_tag(+, -, -, -)).
+:- ptx_id_inputs(ups_tag/4, [1]).
+:- ptx_list_output(ups_tag/4, 3, max_length(4)).
+ups_tag(X, S, L, T) :- S is X + 10, findall(A, anc2(X, A), L), T is X + 20.
+"""
+
+
+@unittest.skipUnless(T.HAVE_SWIPL, "needs swipl")
+class ListHandOffTest(unittest.TestCase):
+    """The host finishes list outputs in the device method's list columns."""
+
+    def test_ups_against_a_larger_bound(self):
+        for text, maximum in ((T.FINDALL, 3), (UPS_4, 4)):
+            with self.subTest(max_length=maximum):
+                self.assertIn(f"ptx_list_output(ups/2, 2, max_length({maximum}))", text)
+                got, device = ChainTest.compare_with_larger_bound(
+                    self, "ups/2", text, T.AGG_FACTS, UPS_ROWS, 2, 20)
+                by = {r[0]: (g, d) for r, g, d in zip(UPS_ROWS, got, device)}
+                g, d = by[4]
+                self.assertEqual((d["status"], g["method"]), ("incomplete", "host(swi)"))
+                if maximum == 3:
+                    self.assertEqual(g["status"], "incomplete")
+                else:
+                    self.assertEqual((g["status"], g["outputs"]), ("ok", [[4, 3, 2, 1]]))
+                self.assertEqual((by[3][0]["outputs"], by[3][0]["method"]),
+                                 ([[3, 2, 1]], "lowered(rows)"))
+
+    def test_list_between_scalars(self):
+        got, device = ChainTest.compare_with_larger_bound(
+            self, "ups_tag/4", UPS_TAG, T.AGG_FACTS, UPS_ROWS, 2, 20)
+        g, d = got[UPS_ROWS.index([4])], device[UPS_ROWS.index([4])]
+        self.assertEqual((d["status"], g["status"], g["method"], g["outputs"]),
+                         ("incomplete", "ok", "host(swi)", [14, [4, 3, 2, 1], 24]))
+        g = got[UPS_ROWS.index([3])]
+        self.assertEqual((g["method"], g["outputs"]), ("lowered(rows)", [13, [3, 2, 1], 23]))
+
+    def test_flat_outputs_round_trip(self):
+        _p, chain = chain_for("ups/2", T.AGG_FACTS, program_text=UPS_4)
+        rp = chain.row_predicates["lowered(rows)"]
+        self.assertEqual(rp.flat_outputs([[4, 3, 2, 1]]), [4, 4, 3, 2, 1])
+        self.assertEqual(rp.flat_outputs([[5]]), [1, 5, 0, 0, 0])
+        self.assertEqual(rp.head_values(rp.flat_outputs([[2, 1]])), [[2, 1]])
+        with self.assertRaises(ValueError):
+            rp.flat_outputs([[1, 2, 3, 4, 5]])
+
+
 # [dot] on #4561: the ID domain only in the method's own options.
 IDS_IN_METHOD = T.INCOMPLETE.replace(":- ptx_id_domain(9).\n", "") + (
     ":- ptx_predicate(root_path/2, [methods([lowered(rows, [ids(9)]), host(swi)])]).\n")
@@ -274,9 +333,10 @@ class TorchChainTest(unittest.TestCase):
 
     def test_in_kernel_default_one_launch(self):
         # Note §11.10: under a size limit that forces passes, the chain's
-        # op is the in-kernel loop: one launch, the same rows as run_cpu,
-        # and the rows past the bound go to the host. A pass cap is
-        # refused, since the trips are compiled in.
+        # op is the in-kernel loop: one row-kernel launch (counted), the
+        # same rows as run_cpu, rows answered on the device untouched and
+        # rows past the bound finished by the host. A pass cap is refused,
+        # since the trips are compiled in.
         import torch
         facts = T.tree_facts(T.DECL_TREE)
         text = T.walk_text(2)
@@ -285,22 +345,64 @@ class TorchChainTest(unittest.TestCase):
         _p, chain = chain_for("walk_distance/3", facts, program_text=text, options=options)
         op = PM.MethodChainOp(chain)
         self.assertTrue(op.op.rp.in_kernel)
+        launches = []
+        real = op.op._launch
+        op.op._launch = lambda kin: (launches.append(int(kin.shape[0])), real(kin))[1]
         ids = list(range(0, 9))
         rows = [[a, b] for a in ids for b in ids]
         x = torch.tensor(rows, dtype=torch.int64)
         r = op.checked(x)
+        self.assertEqual(launches, [len(rows)])            # one launch, every row
         want = chain.run_cpu(rows)
-        methods = set()
         for i, w in enumerate(want):
             if w["status"] == "ok" and int(w["bad"]) == 0:
                 self.assertEqual(r["outputs"][i].tolist(), [int(v) for v in w["outputs"]], rows[i])
             self.assertEqual(R.STATUS_NAMES[int(r["status"][i])], w["status"], rows[i])
             self.assertEqual(int(r["bad"][i]), int(w["bad"]), rows[i])
             self.assertEqual(op.method_names[int(r["method"][i])], w["method"], rows[i])
-            methods.add(w["method"])
-        self.assertEqual(methods, {"lowered(rows)", "host(swi)"})
+        got = {tuple(row): (R.STATUS_NAMES[int(r["status"][i])], int(r["bad"][i]),
+                            op.method_names[int(r["method"][i])]) for i, row in enumerate(rows)}
+        self.assertEqual(got[(0, 1)][1:], (1, "lowered(rows)"))     # bad ID: device-terminal
+        self.assertEqual(got[(1, 1)], ("ok", 0, "lowered(rows)"))   # answered on the device
+        self.assertEqual(got[(7, 1)], ("ok", 0, "host(swi)"))      # depth 3: past the bound
         with self.assertRaises(ValueError):
             op.checked(x, max_passes=2)
+
+    def test_checked_packs_host_lists(self):
+        import torch
+        for text, maximum in ((T.FINDALL, 3), (UPS_4, 4)):
+            with self.subTest(max_length=maximum):
+                _p, chain = chain_for("ups/2", T.AGG_FACTS, program_text=text)
+                op = PM.MethodChainOp(chain)
+                rp = op.op.rp
+                r = op.checked(torch.tensor(UPS_ROWS, dtype=torch.int64))
+                self.assertEqual(r["outputs"].shape[1], 1 + maximum)
+                for i, w in enumerate(chain.run_cpu(UPS_ROWS)):
+                    st = R.STATUS_NAMES[int(r["status"][i])]
+                    self.assertEqual((st, int(r["bad"][i]), op.method_names[int(r["method"][i])]),
+                                     (w["status"], int(w["bad"]), w["method"]), UPS_ROWS[i])
+                    if st == "ok" and int(w["bad"]) == 0:
+                        self.assertEqual(r["outputs"][i].tolist(), rp.flat_outputs(w["outputs"]))
+                        self.assertEqual(rp.head_values(r["outputs"][i].tolist()), w["outputs"])
+                i = UPS_ROWS.index([4])
+                if maximum == 4:
+                    self.assertEqual(op.method_names[int(r["method"][i])], "host(swi)")
+                    self.assertEqual(r["outputs"][i].tolist(), [4, 4, 3, 2, 1])
+                else:
+                    self.assertEqual(R.STATUS_NAMES[int(r["status"][i])], "incomplete")
+
+    def test_checked_list_between_scalars(self):
+        import torch
+        _p, chain = chain_for("ups_tag/4", T.AGG_FACTS, program_text=UPS_TAG)
+        op = PM.MethodChainOp(chain)
+        r = op.checked(torch.tensor(UPS_ROWS, dtype=torch.int64))
+        i = UPS_ROWS.index([4])
+        self.assertEqual((R.STATUS_NAMES[int(r["status"][i])], int(r["bad"][i]),
+                          r["outputs"][i].tolist(), op.method_names[int(r["method"][i])]),
+                         ("ok", 0, [14, 4, 4, 3, 2, 1, 24], "host(swi)"))
+        i = UPS_ROWS.index([3])
+        self.assertEqual((r["outputs"][i].tolist(), op.method_names[int(r["method"][i])]),
+                         ([13, 3, 3, 2, 1, 0, 23], "lowered(rows)"))
 
 
 if __name__ == "__main__":
