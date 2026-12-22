@@ -21,7 +21,12 @@ Checks, each printed as PASS / FAIL ([dot] on #4561):
 3. ``root_path/2`` with ``host(swi, [inference_limit(20)])``: rows past the
    bound stay ``incomplete`` (method host), the rest are untouched;
 4. 1 again with the op warmed first, then on a non-default stream with
-   other work queued on it first.
+   other work queued on it first;
+5. the list hand-off (#4562, [dot]'s ``ups/2``): ``op.checked(x)`` on CUDA
+   packs SWI's lists in the list columns (length, elements, zero padding)
+   and matches ``MethodChain.run_cpu`` row for row; node 4's row (depth 3,
+   past the bound) stays ``incomplete`` with ``max_length(3)`` and reads
+   ``[4, 4, 3, 2, 1]`` with ``max_length(4)``.
 """
 
 from __future__ import annotations
@@ -127,13 +132,37 @@ def check4() -> bool:
     return checked_matches(ch, torch.cuda.Stream(), op=op)
 
 
+def check5() -> bool:
+    rows = MP.UPS_ROWS
+    ok = True
+    for text, maximum in ((T.FINDALL, 3), (MP.UPS_4, 4)):
+        ch = MP.chain_for("ups/2", T.AGG_FACTS, program_text=text)[1]
+        op = PM.MethodChainOp(ch)
+        rp = op.op.rp
+        r = op.checked(torch.tensor(rows, dtype=torch.int64, device="cuda"))
+        torch.cuda.synchronize()
+        got = as_rows(r, op.method_names)
+        want = [(g["status"], int(g["bad"]),
+                 rp.flat_outputs(g["outputs"]) if g["status"] == "ok" and int(g["bad"]) == 0
+                 else [0] * rp.n_out, g["method"]) for g in ch.run_cpu(rows)]
+        for v, g, w in zip(rows, got, want):
+            if g != w:
+                print(f"  max_length({maximum}) row {v}: gpu {g} != cpu {w}")
+        node4 = got[rows.index([4])]
+        print(f"  max_length({maximum}) node 4: {node4}")
+        expect = (("incomplete", 0, [0] * 4, "host(swi)") if maximum == 3
+                  else ("ok", 0, [4, 4, 3, 2, 1], "host(swi)"))
+        ok = ok and got == want and node4 == expect
+    return ok
+
+
 def main() -> int:
     if not torch.cuda.is_available():
         print("needs CUDA")
         return 2
     print(f"device: {torch.cuda.get_device_name()}")
     failed = 0
-    for i, check in enumerate((check1, check2, check3, check4), 1):
+    for i, check in enumerate((check1, check2, check3, check4, check5), 1):
         try:
             ok = check()
         except Exception as e:  # report and go on

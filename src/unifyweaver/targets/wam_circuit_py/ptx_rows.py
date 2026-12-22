@@ -257,6 +257,23 @@ class RowPredicate:
                 i += 1
         return out
 
+    def flat_outputs(self, values: Sequence[Any]) -> List[int]:
+        """Head output values as kernel output columns (``head_values``
+        backwards): a list output is its length, its elements and zeros up
+        to its maximum length. A list longer than that is refused."""
+        flat: List[int] = []
+        for p, v in zip(self.head_outputs, values):
+            if p in self.lists:
+                m = self.lists[p]
+                if not isinstance(v, list) or len(v) > m:
+                    raise ValueError(f"output {p}: {v!r} is not a list of at most {m}")
+                flat += [len(v)] + [int(e) for e in v] + [0] * (m - len(v))
+            else:
+                flat.append(int(v))
+        if len(flat) != self.n_out or len(values) != len(self.head_outputs):
+            raise ValueError(f"expected {len(self.head_outputs)} head outputs, got {values!r}")
+        return flat
+
     @property
     def passes(self) -> int:
         """The default number of passes (1 without looped passes, and with

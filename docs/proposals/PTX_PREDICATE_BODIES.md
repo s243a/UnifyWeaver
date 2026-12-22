@@ -410,9 +410,18 @@ list **[dot]**: it runs in the parity tests only (§5).
   checks), and the host takes the device method's ID domain (its export's
   `ids`), since `lowered(rows, [ids(N)])` may be the only source; a
   different `ids` in the options is refused. The chain's target is the
-  declaration's, for every kernel it builds. Host answers for list outputs
-  (`findall/3`, §10.4) are refused until they are packed in the export's
-  columns.
+  declaration's, for every kernel it builds.
+- **List outputs on the host (Dec 22).** A host answer for a list output
+  (`findall/3`, §10.4) is packed in the device method's list columns:
+  its length, its elements, then zeros up to the declared maximum
+  (`RowPredicate.flat_outputs`, the inverse of `head_values`). The host
+  keeps `ptx_list_output/3`'s maximum, so a list longer than that stays
+  `incomplete`, as on the device; lowered methods that declare different
+  list columns are refused. `tests/test_ptx_method_policy.py` checks
+  dot's `ups/2` (a findall over a recursion bounded at depth 2): the row
+  at depth 3 is incomplete on the device, stays incomplete with
+  `max_length(3)` (four ancestors) and is finished by the host with
+  `max_length(4)`, on the simulator and in `MethodChainOp.checked`.
 - **The chain.** `wam_circuit_py/ptx_methods.py`: `MethodChain.run_cpu`
   runs the available methods in order on the PTX simulator, the row
   kernel with the checked wrapper's passes (§8.5); only `incomplete` rows

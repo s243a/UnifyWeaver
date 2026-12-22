@@ -27,8 +27,10 @@ Each method in the plan is ``available`` or ``skipped`` with its reason:
 
 The host tier uses the device method's ID domain (its export's ``ids``),
 and the same program, facts and options as the plan: only the row lowering
-ran the load checks on them. Host answers for list outputs are refused for
-now.
+ran the load checks on them. A host answer for a list output
+(``ptx_list_output/3``) is packed in the device method's list columns
+(length, elements, zero padding); a list longer than the declared maximum
+stays ``incomplete`` on the host too.
 
 ``MethodChain`` runs the available methods in order. Only a row whose
 status is ``incomplete`` moves on to the next method; ``ok`` (answers and
@@ -108,10 +110,14 @@ class MethodChain:
         if "ids" in self.options and self.options["ids"] != self.host_ids:
             raise R.Refused(f"options ids {self.options['ids']} differ from the "
                             f"lowered method's ID domain {self.host_ids}")
-        if self.host is not None and any(e.get("lists") for e in exports):
-            # A host answer would have to be packed in the export's head
-            # columns (length, elements, padding); not done yet.
-            raise R.Refused("host(swi) with list outputs is not supported yet")
+        # A host answer for a list output is packed in the device method's
+        # list columns (length, elements, zero padding), so every lowered
+        # method has to agree on them. The host keeps the declared maximum:
+        # a longer list stays incomplete.
+        lists = [sorted((int(l["position"]), int(l["max_length"])) for l in e.get("lists", []))
+                 for e in exports]
+        if lists and any(l != lists[0] for l in lists[1:]):
+            raise R.Refused("the lowered methods disagree on the list outputs")
 
     @property
     def device(self) -> Mapping[str, Any]:
@@ -189,7 +195,8 @@ class MethodChainOp:
         idx = incomplete.nonzero(as_tuple=True)[0]
         rows = x[idx].detach().to("cpu", torch.int64).tolist()
         got = self.chain.host_rows(rows)
-        h_out = torch.tensor([[int(v) for v in g["outputs"]] if g["status"] == "ok"
+        rp = self.op.rp
+        h_out = torch.tensor([rp.flat_outputs(g["outputs"]) if g["status"] == "ok"
                               and int(g["bad"]) == 0 else [0] * outs.shape[1] for g in got],
                              dtype=outs.dtype).reshape(len(got), outs.shape[1])
         h_bad = torch.tensor([int(g["bad"]) for g in got], dtype=bad.dtype)
