@@ -1626,7 +1626,7 @@ LOOP_AGG_FACTS = (tree_facts(list(range(10))) + " likes(2, 1). likes(3, 1). like
 
 # Note §10.5 with [dot]'s pins on the plan: a count as the addend after the
 # recursive call. fans/2 holds at most three facts per node (the cap) on
-# the chain 1 <- 2 <- ... <- 10 and a leaf 11 under the root: node 2
+# the chain 1 <- 2 <- ... <- 10 and leaves 11 and 12 under the root: node 2
 # counts 3 at depth 1, node 4 counts 0, and with max_depth(6) nodes past 7
 # are past the bound.
 COUNT_ADDEND = LOOP_PROGRAMS + r"""
@@ -1715,11 +1715,37 @@ fs(X, D) :- ( root(X) -> D = 0
 fan_bound(X, D) :- fb(X, D).
 fb(X, D) :- ( root(X) -> D = 0
             ; parent(X, P), C = 2, aggregate_all(count, fans(X, _), C), fb(P, D0), D is D0 + C ).
+
+% Two counts with their own caps, after an unrelated one ([dot]): solo/2
+% holds one fact per node, so the caps are [1, 3]; the label walk and
+% the marking find each occurrence, not a repeated variable.
+:- ptx_table(solo/2, [max_answers(1)]).
+:- mode(fan_mixed(+, -)).
+:- ptx_id_inputs(fan_mixed/2, [1]).
+:- ptx_bound(fm/2, max_depth(6)).
+fan_mixed(X, D) :- fm(X, D).
+fm(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(count, fans(X, _), U), U >= 0,
+              aggregate_all(count, solo(X, _), C1), aggregate_all(count, fans(X, _), C2),
+              fm(P, D0), D is D0 + C1 + C2 ).
+
+% An error inside the counted goal ([dot]): W * 9000000 passes 2^24 for
+% W >= 2, so node 2 (and every path through it), node 10 (whose walk
+% would pass the bound) and leaf 12 (whose guard after the count would
+% fail) are check_failed: the aggregate's error comes first.
+:- mode(fan_error(+, -)).
+:- ptx_id_inputs(fan_error/2, [1]).
+:- ptx_bound(fe/2, max_depth(6)).
+fan_error(X, D) :- fe(X, D).
+fe(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(count, ( fans(X, W), V is W * 9000000, V > 0 ), C),
+              X =\= 12, fe(P, D0), D is D0 + C ).
 """
 
-COUNT_ADDEND_FACTS = (tree_facts(list(range(10)) + [1]) + " fans(2, 1). fans(2, 2). fans(2, 3). "
+COUNT_ADDEND_FACTS = (tree_facts(list(range(10)) + [1, 1]) + " fans(2, 1). fans(2, 2). fans(2, 3). "
                       "fans(3, 1). fans(5, 1). fans(5, 2). fans(6, 1). fans(6, 2). "
-                      "fans(6, 3). fans(7, 1). fans(8, 1). fans(11, 1). fans(11, 2). fans(11, 3).")
+                      "fans(6, 3). fans(7, 1). fans(8, 1). fans(10, 3). fans(11, 1). fans(11, 2). "
+                      "fans(11, 3). fans(12, 2). solo(2, 1). solo(4, 1). solo(6, 2).")
 
 
 @unittest.skipUnless(HAVE_SWIPL, "needs swipl")
@@ -1765,6 +1791,15 @@ class LoopAggregateTest(unittest.TestCase):
             self.assertFalse(site["resumed"], pred)
             self.assertIn(reason, site["reason"], pred)
 
+def run_rows(export, rows):
+    """run_cpu with enough host passes, or none for the in-kernel loop
+    (its own trip count; #4570 refuses a runtime cap there)."""
+    rp = R.RowPredicate(export)
+    if export.get("loop", {}).get("in_kernel"):
+        return rp.run_cpu(rows)
+    return rp.run_cpu(rows, passes=10)
+
+
 @unittest.skipUnless(HAVE_SWIPL, "needs swipl")
 class CountAddendTest(unittest.TestCase):
     """Note §10.5: an aggregate count as the addend after the recursive
@@ -1777,11 +1812,12 @@ class CountAddendTest(unittest.TestCase):
     def lower(self, pred, opts, text=COUNT_ADDEND, facts=COUNT_ADDEND_FACTS):
         return R.lower([], pred, facts, program_text=text, options=opts)
 
-    def check(self, pred, opts, text=COUNT_ADDEND, facts=COUNT_ADDEND_FACTS):
+    def check(self, pred, opts, text=COUNT_ADDEND, facts=COUNT_ADDEND_FACTS, rows=None):
         export = self.lower(pred, opts, text, facts)
-        got = R.RowPredicate(export).run_cpu(self.ROWS, passes=10)
-        want = R.oracle([], pred, facts, self.ROWS, program_text=text)
-        diffs = [(r, g, w) for r, g, w in zip(self.ROWS, got, want) if not R.same_result(g, w)]
+        got = run_rows(export, rows or self.ROWS)
+        want = R.oracle([], pred, facts, rows or self.ROWS, program_text=text)
+        diffs = [(r, g, w) for r, g, w in zip(rows or self.ROWS, got, want)
+                 if not R.same_result(g, w)]
         self.assertEqual(diffs, [], (pred, opts))
         return export, got, want
 
@@ -1853,6 +1889,31 @@ class CountAddendTest(unittest.TestCase):
         self.assertEqual([g["status"] for g in got[1:8]],
                          ["ok"] * 4 + ["check_failed"] * 3)
 
+    def test_distinct_counts(self):
+        _e, unrolled, _w = self.check("fan_mixed/2", {})
+        for opts in self.LOOPS:
+            with self.subTest(**opts):
+                export, got, _w = self.check("fan_mixed/2", opts)
+                site = self.site(export)
+                self.assertEqual((site["resumed"], site["count_caps"]), (True, [1, 3]))
+                self.assertEqual([R.same_result(g, u) for g, u in zip(got, unrolled)],
+                                 [True] * len(self.ROWS))
+        # Node 2: solo 1 + fans 3; node 4: 1 + 0; node 6 adds 1 + 3.
+        self.assertEqual([g["outputs"] for g in unrolled[1:5]], [[0], [4], [5], [6]])
+
+    def test_error_inside_the_count(self):
+        rows = self.ROWS + [[12]]
+        _e, unrolled, want = self.check("fan_error/2", {}, rows=rows)
+        by = {r[0]: w["status"] for r, w in zip(rows, want)}
+        # Node 10's walk would pass the bound, leaf 12's guard would fail.
+        self.assertEqual([by[x] for x in (1, 2, 3, 10, 12)], ["ok"] + ["check_failed"] * 4)
+        for opts in self.LOOPS:
+            with self.subTest(**opts):
+                export, got, _w = self.check("fan_error/2", opts, rows=rows)
+                self.assertTrue(self.site(export)["resumed"])
+                self.assertEqual([R.same_result(g, u) for g, u in zip(got, unrolled)],
+                                 [True] * len(rows))
+
     def test_load_cap(self):
         # A fourth fact under a key whose cap is three fails the load check.
         with self.assertRaises(R.Refused) as cm:
@@ -1867,7 +1928,7 @@ class CountAddendTest(unittest.TestCase):
                              options=opts)
             site = self.site(export)
             self.assertEqual((site["resumed"], site["count_caps"]), (True, [3]), opts)
-            got = R.RowPredicate(export).run_cpu(self.ROWS, passes=10)
+            got = run_rows(export, self.ROWS)
             want = R.oracle([], "count_addend/2", LOOP_AGG_FACTS, self.ROWS,
                             program_text=LOOP_AGG)
             self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)],

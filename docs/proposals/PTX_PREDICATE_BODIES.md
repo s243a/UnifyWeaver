@@ -1446,7 +1446,9 @@ over-counts by one.
   `CountAddendTest` in `tests/test_ptx_rows.py` (resumed against SWI and
   the unrolled kernel with host passes and in-kernel, the 2^24 boundary
   pair, an actual overflow with paths that fail or pass the bound before
-  a sum, the reasons), `count_addend_cap`, `count_cap_mismatch_refused`
+  a sum, two counts with caps 1 and 3 after an unrelated one, an error
+  inside the counted goal before a call that would fail or pass the
+  bound, the reasons), `count_addend_cap`, `count_cap_mismatch_refused`
   and `count_cap_load_check` in `tests/test_ptx_row_lower.pl`, the
   over-cap `ups/2` row in `ListHandOffTest`; GPU check 24.
 

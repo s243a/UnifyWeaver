@@ -1496,13 +1496,14 @@ cap_label(PI, Ctx, OutPos, NC, H-B, Agg, N) :-
     head_label_count(Mode, HArgs, NH),
     length(HL, NH),
     (   append(HL, BL, Labels), lab_body(B, BL, _, Agg, N0), integer(N0)
-    ->  ( count_cap_test_offset(D) -> N is N0 + D ; N = N0 )
+    ->  (   count_cap_test_offset(D), integer(D), D =< 0 -> N is N0 + D ; N = N0 )
     ;   no(count_range_unknown)
     ).
 
-% Tests only: shifts the planner's caps, so that a test can show the
-% lowering refusing a cap below the slots it emits (count_range_mismatch).
-:- dynamic count_cap_test_offset/1.
+% Tests only, per thread: lowers the planner's caps by -D (D =< 0; it can
+% only tighten them), so that a test can show the lowering refusing a cap
+% below the slots it emits (count_range_mismatch, [dot]).
+:- thread_local count_cap_test_offset/1.
 
 % The classifier's head labels: one per input that is a constant or a
 % variable already seen among the earlier inputs.

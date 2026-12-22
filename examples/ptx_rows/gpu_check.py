@@ -111,10 +111,11 @@ Checks, each printed as PASS / FAIL:
     in-kernel loop (note §11) at both, a warmed call with no host sync,
     matches SWI and the simulator;
 24. note §10.5: a count as the addend after the recursive call (its range
-    from the classifier's cap), fan_addend/2, fan_twice/2 and fan_fit/2
-    (the total exactly 2^24) resumed through the checked wrapper and the
-    in-kernel loop, and fan_overflow/2 unrolled with its check_failed rows,
-    match SWI and the simulator.
+    from the classifier's cap), fan_addend/2, fan_twice/2, fan_fit/2 (the
+    total exactly 2^24), fan_mixed/2 (caps 1 and 3) and fan_error/2 (an
+    error inside the counted goal) resumed through the checked wrapper and
+    the in-kernel loop, and fan_overflow/2 unrolled with its check_failed
+    rows, match SWI and the simulator.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -968,7 +969,8 @@ def main() -> int:
     def _24():
         rows = T.CountAddendTest.ROWS * 20
         text, facts = T.COUNT_ADDEND, T.COUNT_ADDEND_FACTS
-        for pred in ("fan_addend/2", "fan_twice/2", "fan_fit/2"):
+        for pred in ("fan_addend/2", "fan_twice/2", "fan_fit/2", "fan_mixed/2",
+                     "fan_error/2"):
             want = R.oracle([], pred, facts, rows, program_text=text)
             for opts in ({"levels_per_pass": 1}, {"passes": 2}):
                 export = R.lower([], pred, facts, program_text=text, options=opts)
