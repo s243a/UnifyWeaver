@@ -1235,7 +1235,8 @@ and with the site looped inside one launch (§11, `in_kernel`).
 - Tests: `FindallTest` and `LoopAggregateTest` in
   `tests/test_ptx_rows.py`, classifier cases in
   `tests/test_ptx_body_shape.pl`; GPU checks 22 and 23 in
-  `examples/ptx_rows/gpu_check.py`.
+  `examples/ptx_rows/gpu_check.py` (23 with the host passes and the
+  in-kernel loop, **[dot]** on f6bef91).
 
 ## 11. An in-kernel loop
 

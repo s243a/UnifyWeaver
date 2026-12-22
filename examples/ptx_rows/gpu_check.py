@@ -107,8 +107,9 @@ Checks, each printed as PASS / FAIL:
     incomplete (more answers than the declared maximum) and check_failed
     rows;
 23. note §10.5: liked_walk/2, a count guard inside a looped site, through
-    the checked wrapper at one level per pass and at 2 passes, matches SWI
-    and the simulator.
+    the checked wrapper at one level per pass and at 2 passes, and with the
+    in-kernel loop (note §11) at both, a warmed call with no host sync,
+    matches SWI and the simulator.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -936,6 +937,27 @@ def main() -> int:
                                        r["status"].cpu().tolist())]
             compare(f"liked_walk/2 {opts}", got, want)
             compare(f"liked_walk/2 {opts} GPU vs simulator", got, op.rp.run_cpu(rows, passes=10))
+        # [dot] on f6bef91: the same site looped inside one launch (note §11),
+        # a warmed call with no host sync, against SWI and the simulator.
+        for opts in ({"levels_per_pass": 1, "in_kernel": True}, {"passes": 2, "in_kernel": True}):
+            export = R.lower([], "liked_walk/2", T.LOOP_AGG_FACTS, program_text=T.LOOP_AGG,
+                             options=opts)
+            assert export["loop"]["sites"][0]["resumed"], opts
+            op = R.RowPredicateOp(export)
+            x = torch.tensor(rows, dtype=torch.int64, device=dev)
+            op(x)                                       # first use may sync
+            torch.cuda.synchronize()
+            torch.cuda.set_sync_debug_mode("error")
+            try:
+                outs, bad, status = op(x)
+            finally:
+                torch.cuda.set_sync_debug_mode("default")
+            assert outs.is_cuda and bad.is_cuda and status.is_cuda
+            got = [{"status": R.STATUS_NAMES[int(st)], "outputs": o, "bad": int(b)}
+                   for o, b, st in zip(outs.cpu().tolist(), bad.cpu().tolist(),
+                                       status.cpu().tolist())]
+            compare(f"liked_walk/2 {opts}", got, want)
+            compare(f"liked_walk/2 {opts} GPU vs simulator", got, op.rp.run_cpu(rows))
 
     passed = 0
     for name, fn in checks:
