@@ -3,9 +3,12 @@
 Status: Stage 1 done (`test_sum/3`); stage 2 is planned in
 [proposals/RATTLE_STAGE2_PLAN.md](proposals/RATTLE_STAGE2_PLAN.md), and its groundwork
 (S2.0: pattern dispatch, driver `main`, `vec!` forms) is in, as is S2.1 (the `Acc + 1`,
-`Acc - H` and `Acc * H` steps in both forms, and the driver's running-value check)
-S2.2's `.rs` form (`factorial/2` as a loop, with the driver's domain `0..20`) and S2.3's
-`.rs` form (`list_length/2` and the right folds, walked from right to left). Pinned against
+`Acc - H` and `Acc * H` steps in both forms, and the driver's running-value check),
+S2.2 (`factorial/2` as a loop in both forms: the driver's domain `0..20`, and the
+`.rt` contract the counter-example search reads), S2.3 (`list_length/2` and the right
+folds, walked from right to left, in both forms, with the `.rt` contract that the search
+reads and the rewrite check's T2 matches) and S2.4's `.rs` form (`test_fib/2` as a
+loop over two running values, with the driver's domain `0..92`). Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
 
@@ -64,9 +67,10 @@ predicate and whose Rattle hook accepts its clauses gives the code
 (`rattle_compile_pattern/4` also returns the pattern). A detector recognising the
 pattern is not enough: the tail recursion hook accepts only `test_sum/3`'s shape
 (and, since S2.1, the steps below), and the linear recursion hook only `factorial/2`'s
-(S2.2) and the right folds' (S2.3, `list_length/2` among them), so `test_fib/2` (tree),
-`is_even/1` (mutual) and a right fold with the item on the right of the step (`R1 - H`,
-linear) are each recognised and refused with
+(S2.2) and the right folds' (S2.3, `list_length/2` among them), and the multi-call
+linear recursion hook only Fibonacci's (S2.4), so `is_even/1` (mutual), a right fold
+with the item on the right of the step (`R1 - H`, linear) and a two-call shape that
+multiplies (`F1 * F2`, tree) are each recognised and refused with
 `domain_error(rattle_supported_predicate, _)`. Linear
 recursion treated as tail, fold and general recursion are not asked (deferred in the
 plan). `test_sum/3` goes through the tail recursion hook as before, and its output is
@@ -248,7 +252,7 @@ operands, a missing or foreign `◌-ℤ◌`, `◌*ℤ◌` or `pos` import, a par
 `pos` that hides the prelude's, and an ensures with a bare `1` (which the search
 can't tell from `pos 1`, since both evaluate to 1).
 
-## Stage 2, S2.2: linear recursion on a number (`.rs` form)
+## Stage 2, S2.2: linear recursion on a number
 
 The linear recursion hook accepts `factorial/2`'s shape only, under any name:
 
@@ -286,19 +290,81 @@ missing, malformed or out-of-domain argument (golden file `factorial_args.rs`), 
 the default `input(fixed)` prints the value for `n(N)` (default 0) and refuses an `N`
 outside `0..20` when it is generated, with `domain_error(rattle_factorial_n, N)`.
 
-The plain `.rt` form (contract `result ≡ FactorialSpec n`, with `FactorialSpec`
-defined in `specs/Lib.antt` by the same two equations and `0 ≤ n ≤ 20` in the
-`requires`) waits until the counter-example search reads `for i in 1..=n` and spec
-equations over integers (stage 2 plan, rule 3), so in the plain form `factorial/2` is
-refused as unsupported, and `rattle_specs/2` refuses it.
+The plain `.rt` form (the default) is the same loop as a library function with a
+contract, and no `main` (golden file `factorial.rt`):
 
-Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc
+```rust
+#[partial]
+pub fn factorial(n: i64) -> i64
+    requires { pos 0 ≤ℤ n × n ≤ℤ pos 20 }
+    ensures { result ≡ specs.FactorialSpec n }
+{ … }
+```
+
+The `requires` is the domain itself (rule 7), written as Rattle's own tests write a
+range (`pos 0 ≤ℤ value × value <ℤ pos 1000`); `pos` and `≤ℤ` are in the prelude.
+Inside it every loop index and every running product (`i!` after step `i`) fits in
+an `i64`, so no prefix-fits definition is needed (rule 6). `rattle_specs/2` gives
+the crate's `specs/Lib.antt` (golden file `factorial_specs.antt`):
+
+```
+FactorialNat : ℕ → ℤ
+FactorialNat zero = pos 1
+FactorialNat (suc k) = pos (suc k) *ℤ FactorialNat k
+
+FactorialSpec : ℤ → ℤ
+FactorialSpec (pos k) = FactorialNat k
+FactorialSpec (negsuc _) = pos 0
+```
+
+`FactorialNat` is the Prolog's two clauses on ℕ: `zero` is the base clause, and
+`suc k` is the `N > 0` guard with `N - 1`, so the recursion is structural, and each
+step multiplies `N` into the smaller factorial as `F is N * F1` does. `FactorialSpec`
+takes it to ℤ, the type of an `i64` in a contract (`ℤ` is `pos ℕ | negsuc ℕ`,
+RattleIntegers.Integer). The Prolog has no value for a negative `n`; the `requires`
+keeps one out, and the `negsuc` clause gives `pos 0` only because a definition must
+cover every ℤ. Both names are fixed, after the function they define, which depends
+on the shape alone, as the steps' prefix-fits names do (rule 8). Like the folds'
+contracts, this one is not proved (it needs a Rattle build): a build would have to
+show that no `acc *= i` panics under the `requires` (`i64` `*` panics only if
+`¬ Fits 64 (acc *ℤ i)`, `core/src/ops/mul.rt`), and that the loop's `acc` after the
+range `1..=n` is `FactorialSpec n`, by induction on `n` through `FactorialNat`.
+
+The counter-example search learnt, for this form: `for i in E..=E` and `for _ in
+E..=E` over an inclusive `i64` range (lazily, empty when the start is past the end),
+`≤ℤ` (infix 50, not associative), and in specs files the patterns `zero`, `(suc k)`,
+`(pos k)` and `(negsuc k)` with `zero`, `suc` and `negsuc` in bodies, each refused
+unless the specs file imports it from its module (`Prim.Native.Nat` or
+`RattleIntegers.Integer`); a contract may not name `zero`, `suc` or `negsuc`, which
+the `.rt` prelude doesn't have; the imports that resolve them are checked for a
+name imported from two modules, as `specs_imports/2` does. Fuel is inconclusive,
+never a counter-example and never a pass: a run under the `requires` whose loops
+take more than 1000 iterations stops the search with
+`not_in_fragment(loop_out_of_fuel)` (outside the `requires` the input is counted as
+refused), and a contract that applies definitions more than 10000 times stops it
+with `not_in_fragment(contract_out_of_fuel)`, so a wrong mutant can't hang it. The search
+does not check types: an ℕ and an ℤ are both integers to it.
+
+On 2005 inputs it finds no counter-example (the `requires` held on 239), admits every
+`n` in `0..20` and refuses 21 (the loop panics) and -1 (the loop returns 1, so the `requires` is
+stronger than the code needs there: a note, not an error). It finds each mutant: a
+`requires` that admits 21, one with no lower bound (`n = -1`), a dropped `requires`
+(`n = 31` after shrinking), a spec that multiplies by `k` for `suc k`, a spec with the
+base value 0, a body that adds, a loop from 0, and a Prolog source that differs at
+`n = 3`. It passes a loop from 2, which computes the same function: the search samples
+behaviour. The rewrite check (R1) covers accumulator folds only and claims nothing
+here, so this contract rests on the search.
+
+Checks: the `.rt` form and its specs match their golden files and parse (maraca-pl),
+and the `.rt` form passes the lint and allowlist; the `.rs` forms pass the lint and
+allowlist and parse (maraca-pl); rustc
 builds the driver with `-C overflow-checks=on` and with `-O -C overflow-checks=off`,
 and it matches SWI for every `n` in `0..20` and refuses `21`, `-1`, `i64::MAX`, `abc`,
 `2.0` and a missing argument; the fixed `main` matches SWI for 0, 1, 5 and 20; and
-each near-miss shape above is refused while the accepted ones are emitted.
+each near-miss shape above is refused, in both forms and by `rattle_specs/2`, while
+the accepted ones are emitted.
 
-## Stage 2, S2.3: linear recursion on a list (`.rs` form)
+## Stage 2, S2.3: linear recursion on a list
 
 The linear recursion hook accepts the list fold shapes, each exact, under any name:
 
@@ -360,16 +426,164 @@ following them (the command is in its header): 892 names are added, `rev`, `fold
 resolves or is supported on a given type. The lint's unknown-method test now uses
 `par_iter`, since Rattle's core defines `fold`.
 
-The plain `.rt` form (contract `result ≡ foldr Op B items.now`, its `requires` a
-right-to-left prefix-fits definition) waits until the counter-example search reads
-`items.iter().rev()` and `foldr` (stage 2 plan, rule 3), so in the plain form the right
-folds are refused, and `rattle_specs/2` refuses them; the rewrite check's T2 (slice R2 of
-[RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md)) comes with it.
+The plain `.rt` form (the default) is the same loop as a library function with a
+contract, and no `main` (golden files `tests/fixtures/rattle/list_length.rt`,
+`sum_right.rt`, `sub_right.rt`, `mul_right.rt` and their `_specs.antt`):
 
-Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
+```rust
+ghost { from std.List use foldr };
+
+#[partial]
+pub fn sub_right(items: &[i64]) -> i64
+    requires { specs.RightDifferencesFit (pos 1) items.now }
+    ensures { result ≡ foldr (λ item total. item -ℤ total) (pos 1) items.now }
+{ … }
+```
+
+| Step | `requires` | `ensures` right-hand side |
+|---|---|---|
+| `add_one` | `specs.RightCountsFit (pos B) items.now` | `foldr (λ _ total. total +ℤ pos 1) (pos B) items.now` |
+| `add` | `specs.RightSumsFit (pos B) items.now` | `foldr (λ item total. item +ℤ total) (pos B) items.now` |
+| `sub` | `specs.RightDifferencesFit (pos B) items.now` | `foldr (λ item total. item -ℤ total) (pos B) items.now` |
+| `mul` | `specs.RightProductsFit (pos B) items.now` | `foldr (λ item total. item *ℤ total) (pos B) items.now` |
+
+`foldr` is std.List's: `foldr f b (x ∷ xs) = f x (foldr f b xs)` (antt `lib/src/List.antt`
+at the pin; std.List exports it, as `library/std/specs/System/Io.antt`'s import shows), so
+the item is the lambda's first argument and the step keeps the item on the left, as the
+loop and the Prolog do. The base is written as the ℤ literal `pos B`; the `.rt` prelude has
+no literal for a negative ℤ (`negsuc` is not in it), so the plain form refuses a negative
+base with `domain_error(rattle_plain_base, B)`, and so does `rattle_specs/2`; the `.rs`
+form takes it.
+
+`rattle_specs/2` defines each requires in `specs/Lib.antt` as the step's right prefix-fits
+rule: every running value of the right fold from the base, the base included, fits in an
+`i64`. For `sub`:
+
+```
+pub RightDifferencesFit : ℤ → List ℤ → Type 0
+RightDifferencesFit base [] = Fits 64 base
+RightDifferencesFit base (x ∷ rest) = RightDifferencesFit base rest × Fits 64 (x -ℤ foldr (λ item total. item -ℤ total) base rest)
+```
+
+The values for `rest` come first, then the one that combines `x` with `rest`'s fold, which is
+the loop's order (right to left). Checking only the final value would miss `[-1, i64::MAX, 1]`
+from 0 (running sums 0, 1, `i64::MAX + 1`, `i64::MAX`), `[-2, i64::MIN]` from 1 for `-`, and
+`[0, 2^62, 2]` from 1 for `*`. The names start with `Right`, apart from S2.1's `Prefix…Fit`,
+so a crate can hold both (rule 8); like those, each is named after its step. The specs file
+imports `foldr` from std.List besides S2.1's names. **Experimental**, as for `test_sum/3`.
+
+The counter-example search learnt, for this form: `for &x in xs.iter().rev()` and
+`for _ in xs.iter().rev()` (a loop of its own, `rev_for/3`, kept apart from the slice loop so
+that R1 doesn't read it as a left fold; no other method chain is read), `foldr` with
+std.List's argument order, a ghost import of `foldr`, and literals of `2^32` or more, which
+maraca-pl's lexer gives as `bignum` without a value and the reader takes from the text
+(decimal, `_` allowed; a hex one is refused). A contract that names `foldl` or `foldr` without
+its ghost import, and a specs file that names one without `from std.List use …`, are refused
+(`not_imported(Name)`). On 2008 inputs it finds no counter-example for `list_length/2`,
+`sum_right/2`, `sub_right/2`, `mul_right/2` and a count from base `i64::MAX`; it admits
+`[i64::MAX, 1, -1]` for `+` and `[10, 3]` for `-` (8) and refuses `[-1, i64::MAX, 1]`,
+`[-2, i64::MIN]` and `[0, 2^62, 2]`, and `[7]` from base `i64::MAX`. It finds each mutant: a
+requires that checks only the final sum or product, a dropped requires, an ensures that folds
+from the left, has its operands swapped, adds, counts by two or starts from another base, a
+body that walks from left to right or swaps its operands, and a source that differs on `[1]`.
+
+Rewrite check (slice R2 of [RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md)):
+T2 turns the reversed loop into `foldr (λ item acc. item -? acc) 1 items` in Either Panic
+(`foldr (λ _ acc. acc +? 1) B items` for `add_one`), every operation still checked; T3, when
+the requires is the resolved right prefix-fits definition for that fold, turns it into the
+fold over ℤ, with the base as `pos B`; the result must equal the `ensures` after renaming bound
+variables. T3 matches the definition, not its name: `N b [] = Fits 64 b` and
+`N b (x ∷ r) = N b r × Fits 64 (x opℤ foldr L b r)` (for `add_one`,
+`N b (_ ∷ r) = N b r × Fits 64 (foldr L b r +ℤ pos 1)`), with `L` equal to the step's ℤ lambda
+after renaming, `foldr` imported from std.List with S2.1's import set, the signature
+`ℤ → List ℤ → Type 0`, the loop's base and list, and no pattern binder named `Fits`, `pos`,
+`foldr` or the definition. A seed, base or step literal must be an `i64` (rustc refuses
+any other), in R1 too, or T1 and T2 don't apply. The theorems are sampled as R1's are: T2's checked fold must
+return or panic as the code does, and T3's ℤ fold must equal it where the requires holds;
+T2 folding from the left, and T3 without its requires, are caught. The mutants it doesn't
+pass: another variable written in the loop (T2 doesn't apply), a fact the extractor misses
+(unknown), a contradictory fact (checker error), a requires that checks only the final sum,
+a rule that folds with another step, swaps the step's operands, bounds sums for `*`, counts by
+two, names the item it ignores or has a binder named `foldr`, a requires on another base or
+none, a body that swaps its operands or walks from left to right (then T1's loop, and the
+right rule is not the left one), an ensures with swapped operands (no commutation rule), another
+base, the bare base `1` (a natural number, which the search can't tell from `pos 1`), or
+`foldl`, a commented-out `foldr` import, a missing `-ℤ` or `pos` import, specs that don't
+import `foldr` (refused by the reader), and a parameter named `foldr`.
+
+The lint's allowlist reads Rust method calls only: it now skips contract clauses
+(`requires { … }`, `ensures { … }` and the other clause words) and `ghost { … }` blocks,
+which hold AnTT, since `specs.RightSumsFit (pos 0)` would otherwise read as a method call.
+Comments, string literals (raw ones included) and char literals are read as whole units
+first, so a clause word or a brace inside one neither starts nor ends a skipped block, and a
+method name inside one is not collected.
+
+Checks: the `.rt` forms and their specs match their golden files and parse (maraca-pl),
+and the `.rt` forms pass the lint and allowlist; the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
 each step's driver with `-C overflow-checks=on` and with `-O -C overflow-checks=off`,
 and it matches SWI on accepted lists and exits 2 on refused ones (a running value
 outside `i64` at an inner or the outer step, a part that isn't an `i64`, a missing
 argument), including a `list_length`-shaped fold from base `i64::MAX`, which accepts
 only `[]`; the fixed `main` matches SWI on three lists per step; and each near-miss
 shape above is refused while the accepted ones are emitted.
+
+## Stage 2, S2.4: two calls, Fibonacci (`.rs` form)
+
+The multi-call linear recursion hook accepts Fibonacci's shape only, under any name
+(`test_fib/2` and `test_tree_fib/2` among them):
+
+```prolog
+test_fib(0, 0).
+test_fib(1, 1).
+test_fib(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, test_fib(N1, F1), test_fib(N2, F2), F is F1 + F2.
+```
+
+The multi-call detector comes before the tree detector in `rattle_pattern_order/1`, and
+its hook is given the clauses, so it checks them; the tree hook is given only a pattern
+name, so the target registers none there. The two base clauses may come in either
+order, `F2 + F1` is accepted as `add` accepts `H + Acc`, and SWI stores `N - 1` and
+`N - 2` as `N + -1` and `N + -2`, so those are the same clause. Refused: another base
+value or index (`p(0, 1)`, `p(1, 2)`, `p(1, 1.0)`), one base clause or a third, another
+guard (`N > 0`, `N >= 2`, none), another step (`N - 3`), the steps or the calls in
+another order, another combine (`F1 * F2`, `F1 + F1`, `F1 - F2`, `F1 + F2 + 1`), both
+calls on `N1`, an extra goal, a second recursive clause, and a call in another module.
+
+The function is a loop over two running values, not a memo (dot's review of the plan):
+
+```rust
+fn test_fib(n: i64) -> i64 {
+    let mut prev: i64 = 1;
+    let mut curr: i64 = 0;
+    for _ in 0..n {
+        let next = prev + curr;
+        prev = curr;
+        curr = next;
+    }
+    curr
+}
+```
+
+After `k` steps `curr` is `Fib k` and `prev` is `Fib (k - 1)`, starting from
+`(1, 0)`, so the values it computes are `Fib 1, …, Fib n`: it stops as soon as it has
+`Fib n` and never computes `Fib (n + 1)`, and `n = 92` doesn't overflow. The domain
+is `0 ≤ n ≤ 92` (Fib 92 is the last that fits in an `i64`; `rattle_fib_max/1` computes
+it). Outside it the loop would overflow (`n > 92`) or give 0 (`n < 0`, where the Prolog
+fails), so `main` never calls it there: `input(args)` is the stage 2 driver with
+`i64(0, 92)`, which refuses 93 before any arithmetic (golden file
+`tests/fixtures/rattle/test_fib_args.rs`), and the default `input(fixed)` prints the
+value for `n(N)` (default 0) and refuses an `N` outside `0..92` when it is generated,
+with `domain_error(rattle_fib_n, N)`.
+
+The plain `.rt` form (contract `result ≡ TestFibSpec n`, defined by the Prolog
+equations) waits until the counter-example search and the rewrite check's T4 (slice R3
+of [RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md)) can read it (stage 2
+plan, rule 3), so in the plain form Fibonacci is refused, and `rattle_specs/2` refuses it.
+
+Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
+the driver with `-C overflow-checks=on` (which would panic if the loop computed
+`Fib 93` for `n = 92`) and with `-O -C overflow-checks=off`, and it matches SWI for
+every `n` in `0..92` and refuses `93`, `-1`, `i64::MAX`, `abc`, `2.0` and a missing
+argument; the fixed `main` matches SWI for 0, 1, 2, 10 and 92; and each near-miss shape
+above is refused while the accepted ones are emitted. `test_fib/2` is exponential in
+SWI, so the large cases are compared with an iterative Fibonacci, which the tests first
+check against `test_fib/2` on `0..20`.

@@ -2,7 +2,7 @@
 % SPDX-License-Identifier: MIT OR Apache-2.0
 % Copyright (c) 2025 John William Creighton (@s243a)
 %
-% rewrite_check.pl - rewrite check for generated Rattle contracts (slice R1)
+% rewrite_check.pl - rewrite check for generated Rattle contracts (slices R1, R2)
 %
 % Design: docs/proposals/RATTLE_REWRITE_PROOFS.md. This module rewrites the
 % generated function with named theorems and compares the result with its
@@ -28,6 +28,18 @@
 %      evaluates" is the running value after each step. For *, that is
 %      every running product (Rattle's i64 `*` panics only if the ℤ product
 %      doesn't fit: core/src/ops/mul.rt, line 163, at the pinned commit).
+% R2 (S2.3's right folds) covers the reversed loop:
+%     let mut a: i64 = B; for &x in xs.iter().rev() { a = x op a; } a
+%     let mut a: i64 = B; for _ in xs.iter().rev() { a += 1; } a
+% with op one of +, - and *, the item on the left, and B an integer literal
+% of 0 or more:
+%   T2 reversed loop to right fold. The loop becomes
+%      `foldr (λ x a. x op? a) B xs` (`foldr (λ _ a. a +? 1) B xs`) in
+%      Either Panic, with the same side conditions as T1.
+%   T3 as above, with the right prefix-fits definition: under a requires that
+%      is that definition (every running value of the right fold, the base
+%      included, fits in i64), `op?` becomes `opℤ` and the base B becomes
+%      `pos B`.
 % The rewritten term must equal the `ensures` right-hand side after renaming
 % bound variables. Anything else is "not shown", never "not equivalent": a
 % failed match is a gap in the theorem library, not a bug in the code.
@@ -77,7 +89,7 @@
 %                                    | no_match(Rewritten, Ensures)
 %    checker_error(conflict(Fact))
 %    not_in_fragment(What)
-%  Steps lists the rewrites made: t1(Term), t3(Term).
+%  Steps lists the rewrites made: t1(Term) or t2(Term), then t3(Term).
 %  Options (test hooks for the extractor): drop_facts(Fs) removes facts the
 %  extractor stated, extra_facts(Fs) adds facts; both default to [].
 rewrite_check(RtText, SpecsText, Options, Report) :-
@@ -99,20 +111,25 @@ rewrite_check_(RtText, SpecsText, Options, Report) :-
     append(Facts1, Extra, Facts),
     run_theorems(Facts, Parts, Report).
 
+% The loop theorem is T1 for a left fold and T2 for a right fold (the loop
+% over xs.iter().rev()); a function with neither shape is reported against T1.
 run_theorems(Facts, Parts, Report) :-
-    conditions(t1, Facts, R1),
+    parts_dir(Parts, Dir),
+    fold_theorem(Dir, TL),
+    conditions(TL, Facts, R1),
     (   R1 \== ok
     ->  Report = rewrite(not_shown(R1), [])
-    ;   \+ t1_rewrite(Parts, _)            % facts added by hand, no loop to rewrite
-    ->  Report = checker_error(facts_without_shape(t1))
-    ;   t1_rewrite(Parts, Term1),
+    ;   \+ loop_rewrite(Parts, _)          % facts added by hand, no loop to rewrite
+    ->  Report = checker_error(facts_without_shape(TL))
+    ;   loop_rewrite(Parts, Term1),
+        Step1 =.. [TL, Term1],
         conditions(t3, Facts, R3),
         (   R3 \== ok
-        ->  Report = rewrite(not_shown(R3), [t1(Term1)])
+        ->  Report = rewrite(not_shown(R3), [Step1])
         ;   t3_rewrite(Term1, Term3),
-            Steps = [t1(Term1), t3(Term3)],
-            conditions(compare, Facts, RC),
-            Parts = parts(_, _, _, _, _, Ensures),
+            Steps = [Step1, t3(Term3)],
+            conditions(compare(Dir), Facts, RC),
+            Parts = parts(_, _, _, _, _, _, Ensures),
             (   RC \== ok
             ->  Report = rewrite(not_shown(RC), Steps)
             ;   ensures_rhs(Ensures, Rhs), alpha_equal(Term3, Rhs)
@@ -121,6 +138,12 @@ run_theorems(Facts, Parts, Report) :-
             )
         )
     ).
+
+parts_dir(parts(Dir, _, _, _, _, _, _), Dir) :- !.
+parts_dir(none, left).
+
+fold_theorem(left, t1).
+fold_theorem(right, t2).
 
 %% rewrite_claim(+Report, -Text): the words a report may use. Never
 %  "proved" or "verified".
@@ -133,13 +156,21 @@ rewrite_claim(_, "outside the checker's fragment; no claim").
 %% Three-valued side conditions
 %% ============================================================
 
-side_conditions(t1, [loop_shape(left_fold), names_distinct(loop), assigns_only(loop, acc), no_exit(loop),
-                     one_statement_step(loop), step_reads_allowed(loop),
-                     step_arith_only(loop), init_pure(acc)]).
+side_conditions(t1, [loop_shape(left_fold)|Cs]) :- loop_conditions(Cs).
+side_conditions(t2, [loop_shape(right_fold)|Cs]) :- loop_conditions(Cs).
 side_conditions(t3, [requires_is_fits_fold, fits_resolved, operators_resolved,
                      def_signature_matches, fits_def_matches_step,
                      step_is_one_checked_op]).
-side_conditions(compare, [ensures_is_result_equation, foldl_resolved, prelude_names_unshadowed]).
+side_conditions(compare(left), [ensures_is_result_equation, foldl_resolved, prelude_names_unshadowed]).
+side_conditions(compare(right), [ensures_is_result_equation, foldr_resolved, prelude_names_unshadowed]).
+
+loop_conditions([names_distinct(loop), assigns_only(loop, acc), no_exit(loop),
+                 one_statement_step(loop), step_reads_allowed(loop),
+                 step_arith_only(loop), init_pure(acc)]).
+
+% compare(Dir) is reported as compare.
+theorem_name(compare(_), compare) :- !.
+theorem_name(T, T).
 
 %% maybe(+Facts, +Goal, -Value): just(true), just(false) or nothing.
 %  A goal stated both ways is a checker error.
@@ -155,8 +186,9 @@ maybe(Facts, Goal, Value) :-
 %% conditions(+Theorem, +Facts, -Result): ok when every side condition is
 %  just(true); does_not_apply(Theorem, Conds) when any is just(false) (those
 %  listed); else unknown(Theorem, Conds) with the ones that are nothing.
-conditions(Theorem, Facts, Result) :-
-    side_conditions(Theorem, Conds),
+conditions(Key, Facts, Result) :-
+    side_conditions(Key, Conds),
+    theorem_name(Key, Theorem),
     maplist(maybe(Facts), Conds, Values),
     pairs_keys_values(Pairs, Conds, Values),
     findall(C, member(C-just(false), Pairs), False),
@@ -178,31 +210,38 @@ conditions(Theorem, Facts, Result) :-
 % are stated.
 
 %% extract(+Fn, +RtText, +SpecsText, +Specs, -Facts, -Parts)
-%  Parts = parts(Acc, InitTerm, X, Xs, Step, EnsuresTerm), or none when the
-%  loop shape is not there.
+%  Parts = parts(Dir, Acc, InitTerm, X, Xs, Step, EnsuresTerm), Dir left or
+%  right, or none when neither loop shape is there.
 extract(Fn, RtText, SpecsText, Specs, Facts, Parts) :-
     Fn = fn(_, Params, Req, Ens, Body),
-    (   loop_parts(Body, Params, Acc, Init, X, Xs, LoopBody)
+    (   loop_parts(Body, Params, Dir, Acc, Init, X, Xs, LoopBody)
     ->  findall(P, member(param(P, _), Params), PNames),
         fact_if(distinct_names([Acc, X|PNames]), names_distinct(loop), F0),
-        loop_facts(Params, Acc, Init, X, LoopBody, InitTerm, Step, F1a),
+        loop_facts(Dir, Params, Acc, Init, X, LoopBody, InitTerm, Step, F1a),
         F1 = [F0|F1a],
-        t3_facts(Params, Specs, SpecsText, Req, Acc, Init, X, Xs, Step, F2),
-        compare_facts(RtText, Specs, Params, Ens, EnsTerm, F3),
-        append([[loop_shape(left_fold)], F1, F2, F3], Facts),
-        Parts = parts(Acc, InitTerm, X, Xs, Step, EnsTerm)
-    ;   Facts = [known_false(loop_shape(left_fold))],
+        t3_facts(Dir, Params, Specs, SpecsText, Req, Acc, Init, X, Xs, Step, F2),
+        compare_facts(Dir, RtText, Specs, Params, Ens, EnsTerm, F3),
+        dir_shape(Dir, Shape, Other),
+        append([[loop_shape(Shape), known_false(loop_shape(Other))], F1, F2, F3], Facts),
+        Parts = parts(Dir, Acc, InitTerm, X, Xs, Step, EnsTerm)
+    ;   Facts = [known_false(loop_shape(left_fold)), known_false(loop_shape(right_fold))],
         Parts = none
     ).
 
-% Body is exactly `let mut acc: i64 = Init; for &x in xs { ... } acc`, xs a
-% slice parameter. Nothing else before the loop: a `let` there could shadow
-% a parameter the contracts name (dot's review of 9c3d090).
-loop_parts([let(Acc, mut, Init), for(X, Xs, LoopBody), tail(var(Acc))], Params,
-           Acc, Init, X, Xs, LoopBody) :-
+dir_shape(left, left_fold, right_fold).
+dir_shape(right, right_fold, left_fold).
+
+% Body is exactly `let mut acc: i64 = Init; for &x in xs { ... } acc` (a left
+% fold) or the same over `xs.iter().rev()` (a right fold), xs a slice
+% parameter. Nothing else before the loop: a `let` there could shadow a
+% parameter the contracts name (dot's review of 9c3d090).
+loop_parts([let(Acc, mut, Init), Loop, tail(var(Acc))], Params, Dir, Acc, Init, X, Xs, LoopBody) :-
+    (   Loop = for(X, Xs, LoopBody) -> Dir = left
+    ;   Loop = rev_for(X, Xs, LoopBody) -> Dir = right
+    ),
     memberchk(param(Xs, slice(i64)), Params).
 
-loop_facts(Params, Acc, Init, X, LoopBody, InitTerm, Step, Facts) :-
+loop_facts(Dir, Params, Acc, Init, X, LoopBody, InitTerm, Step, Facts) :-
     assigned_vars(LoopBody, Vs0), sort(Vs0, Vs),
     fact_if(Vs == [Acc], assigns_only(loop, acc), F1),
     F2 = no_exit(loop),
@@ -218,7 +257,7 @@ loop_facts(Params, Acc, Init, X, LoopBody, InitTerm, Step, Facts) :-
     ;   F4 = known_false(step_reads_allowed(loop)),
         F5 = known_false(step_arith_only(loop))
     ),
-    (   init_term(Init, Ps, InitTerm) -> F6 = init_pure(acc)
+    (   init_term(Dir, Init, Ps, InitTerm) -> F6 = init_pure(acc)
     ;   InitTerm = none, F6 = known_false(init_pure(acc))
     ),
     Facts = [F1, F2, F3, F4, F5, F6].
@@ -228,13 +267,26 @@ fact_if(Cond, Fact, Out) :- ( call(Cond) -> Out = Fact ; Out = known_false(Fact)
 i64_params(Params, Ps) :- findall(P, member(param(P, i64), Params), Ps).
 
 % The seed is an i64 parameter or an integer literal; nothing else in R1.
-init_term(var(P), Ps, n(P)) :- memberchk(P, Ps).
-init_term(int(I), _, num(I)).
+% A right fold's base is an integer literal of 0 or more (R2), written pos B
+% in its contract.
+% A literal must also be an i64 (dot's review of bd0ba3b): rustc refuses one
+% outside it, so the rewrite must not claim a fold from it.
+init_term(left, var(P), Ps, n(P)) :- memberchk(P, Ps).
+init_term(left, int(I), _, num(I)) :- i64_literal(I).
+init_term(right, int(I), _, num(I)) :- I >= 0, i64_literal(I).
+
+i64_literal(I) :- integer(I), I >= -9223372036854775808, I =< 9223372036854775807.
+
+% The seed as the requires and ensures write it: a parameter by its name, a
+% literal I of 0 or more as the ℤ literal pos I (a bare I is a natural number).
+z_init_term(_, var(P), Ps, n(P)) :- memberchk(P, Ps).
+z_init_term(_, int(I), _, Z) :- z_literal(I, Z).
 
 assigned_vars([], []).
 assigned_vars([S|Ss], Vs) :-
     (   S = assign(N, _, _) -> V1 = [N]
     ;   S = for(_, _, B) -> assigned_vars(B, V1)
+    ;   S = rev_for(_, _, B) -> assigned_vars(B, V1)
     ;   V1 = []
     ),
     assigned_vars(Ss, V2), append(V1, V2, Vs).
@@ -244,7 +296,7 @@ expr_vars(int(_), []).
 expr_vars(op(_, L, R), Vs) :- expr_vars(L, A), expr_vars(R, B), append(A, B, Vs).
 
 arith_expr(var(_)).
-arith_expr(int(_)).
+arith_expr(int(I)) :- i64_literal(I).
 arith_expr(op(Op, L, R)) :- memberchk(Op, [add, sub, mul]), arith_expr(L), arith_expr(R).
 
 %% T3's facts. The requires must be `specs.N Seed xs.now`, with Seed the
@@ -255,13 +307,18 @@ arith_expr(op(Op, L, R)) :- memberchk(Op, [add, sub, mul]), arith_expr(L), arith
 %  with opℤ the step's operation, the accumulator on the left. Fits must be
 %  the one imported from Rattle.core.specs.Numbers.Int (signed range), not
 %  a local definition. The definition is matched, not its name.
-t3_facts(Params, Specs, SpecsText, Req, Acc, Init, X, Xs, Step, Facts) :-
+%  For a right fold (R2), the right prefix-fits definition:
+%      N b [] = Fits 64 b
+%      N b (x ∷ r) = N b r × Fits 64 (x opℤ foldr (λ y t. y opℤ t) b r)
+%  (for the Acc + 1 step, (_ ∷ r) and foldr (λ _ t. t +ℤ pos 1) b r +ℤ pos 1),
+%  foldr being std.List's.
+t3_facts(Dir, Params, Specs, SpecsText, Req, Acc, Init, X, Xs, Step, Facts) :-
     i64_params(Params, Ps),
     (   Req \== none,
         antt_term(Req, ReqT),
         ReqT = app(app(Head, SeedT), param(Xs)),
         spec_head(Head, Specs, DefName),
-        init_term(Init, Ps, SeedT)
+        z_init_term(Dir, Init, Ps, SeedT0), SeedT == SeedT0
     ->  F1 = requires_is_fits_fold, Def = DefName
     ;   F1 = known_false(requires_is_fits_fold), Def = none
     ),
@@ -271,12 +328,12 @@ t3_facts(Params, Specs, SpecsText, Req, Acc, Init, X, Xs, Step, Facts) :-
     ->  ( Mod == 'Rattle.core.specs.Numbers.Int' -> F2 = [fits_resolved] ; F2 = [known_false(fits_resolved)] )
     ;   F2 = []                                  % no evidence either way
     ),
-    (   step_op(Step, Acc, X, Op, Operand) -> F4 = step_is_one_checked_op ; F4 = known_false(step_is_one_checked_op) ),
-    imports_fact(Imports, Specs, Op, Operand, F2b),
+    (   step_op(Dir, Step, Acc, X, Op, Operand) -> F4 = step_is_one_checked_op ; F4 = known_false(step_is_one_checked_op) ),
+    imports_fact(Dir, Imports, Specs, Op, Operand, F2b),
     signature_fact(SpecsText, Def, F2c),
     (   Def == none -> F3 = []                   % nothing to match against
     ;   nonvar(Op), zop(Op, ZOp),
-        memberchk(Def-Eqs, Specs), prefix_fits_def(Def, Eqs, ZOp, Operand)
+        memberchk(Def-Eqs, Specs), fits_def(Dir, Def, Eqs, ZOp, Operand)
     ->  F3 = [fits_def_matches_step]
     ;   F3 = [known_false(fits_def_matches_step)]
     ),
@@ -288,19 +345,21 @@ t3_facts(Params, Specs, SpecsText, Req, Acc, Init, X, Xs, Step, Facts) :-
 % module, or defined locally, doesn't apply; a missing import is unknown. The
 % step's operator is required (◌+ℤ◌, ◌-ℤ◌ or ◌*ℤ◌), and pos when the step
 % adds a literal; with no step shape, only the common names.
-required_import(_, _, 'RattleIntegers.Integer', 'ℤ').
-required_import(Op, _, 'RattleIntegers.Integer', Name) :- nonvar(Op), zop_import(Op, Name).
-required_import(_, Operand, 'RattleIntegers.Integer', pos) :- nonvar(Operand), Operand = lit(_).
-required_import(_, _, 'std.List', 'List').
-required_import(_, _, 'std.List', '[]').
-required_import(_, _, 'std.List', '◌∷◌').
+%  A right fold's definition also names foldr, from std.List.
+required_import(_, _, _, 'RattleIntegers.Integer', 'ℤ').
+required_import(_, Op, _, 'RattleIntegers.Integer', Name) :- nonvar(Op), zop_import(Op, Name).
+required_import(_, _, Operand, 'RattleIntegers.Integer', pos) :- nonvar(Operand), Operand = lit(_).
+required_import(_, _, _, 'std.List', 'List').
+required_import(_, _, _, 'std.List', '[]').
+required_import(_, _, _, 'std.List', '◌∷◌').
+required_import(right, _, _, 'std.List', foldr).
 
 zop_import(add, '◌+ℤ◌').
 zop_import(sub, '◌-ℤ◌').
 zop_import(mul, '◌*ℤ◌').
 
-imports_fact(Imports, Specs, Op, Operand, Facts) :-
-    findall(V, ( required_import(Op, Operand, M, N), import_value(Imports, Specs, M, N, V) ), Vs),
+imports_fact(Dir, Imports, Specs, Op, Operand, Facts) :-
+    findall(V, ( required_import(Dir, Op, Operand, M, N), import_value(Imports, Specs, M, N, V) ), Vs),
     (   memberchk(false, Vs) -> Facts = [known_false(operators_resolved)]
     ;   memberchk(missing, Vs) -> Facts = []
     ;   Facts = [operators_resolved]
@@ -329,11 +388,17 @@ spec_head(spec(N), Specs, N) :- memberchk(N-_, Specs).
 % One checked operation, accumulator on the left, on its right the item
 % (Operand = item) or an integer literal (Operand = lit(I), the Acc + 1 step;
 % the loop variable is then `_`, so the step can't read the item).
-step_op(step(Op, E), _, X, Op, Operand) :- memberchk(Op, [add, sub, mul]), step_operand(E, X, Operand).
-step_op(step(set, op(Op, var(Acc), E)), Acc, X, Op, Operand) :- step_operand(E, X, Operand).
+step_op(left, step(Op, E), _, X, Op, Operand) :- memberchk(Op, [add, sub, mul]), step_operand(E, X, Operand).
+step_op(left, step(set, op(Op, var(Acc), E)), Acc, X, Op, Operand) :- step_operand(E, X, Operand).
+% A right fold's step has the item on the left (`a = x op a`), or is
+% `a += 1` with the loop variable `_` (Operand = lit(1), the accumulator on
+% the left, as its ℤ step `t +ℤ pos 1` has it).
+step_op(right, step(set, op(Op, var(X), var(Acc))), Acc, X, Op, item_left) :-
+    X \== '_', memberchk(Op, [add, sub, mul]).
+step_op(right, step(add, int(I)), _, '_', add, lit(I)) :- i64_literal(I).
 
 step_operand(var(X), X, item) :- X \== '_'.
-step_operand(int(I), _, lit(I)).
+step_operand(int(I), _, lit(I)) :- i64_literal(I).
 
 % ℤ operations the AnTT fragment has.
 zop(add, plus).
@@ -358,6 +423,30 @@ prefix_fits_def(N, [eq([var(T1), nil], B1), eq([var(T2), cons(Y, R)], B2)], ZOp,
     ),
     ( Self = n(N) ; Self = spec(N) ), !.
 
+fits_def(left, N, Eqs, ZOp, Operand) :- prefix_fits_def(N, Eqs, ZOp, Operand).
+fits_def(right, N, Eqs, ZOp, Operand) :- right_fits_def(N, Eqs, ZOp, Operand).
+
+%  N b [] = Fits 64 b;  N b (y ∷ r) = N b r × Fits 64 (y opℤ foldr L b r),
+%  L equal to λ y' t. y' opℤ t after renaming; for the literal step,
+%  N b (_ ∷ r) = N b r × Fits 64 (foldr L b r +ℤ pos n), L equal to
+%  λ _ t. t +ℤ pos n. No pattern binder may hide Fits, pos, foldr or N.
+right_fits_def(N, [eq([var(B1), nil], E1), eq([var(B2), cons(Y, R)], E2)], ZOp, Operand) :-
+    distinct_names([B2, Y, R]),
+    \+ ( member(B, [B1, B2, Y, R]), memberchk(B, ['Fits', pos, foldr, N]) ),
+    \+ memberchk('_', [B1, B2, R]),
+    E1 = app(app(n('Fits'), num(64)), n(B1)),
+    E2 = bin(both, app(app(Self, n(B2)), n(R)), app(app(n('Fits'), num(64)), Value)),
+    Fold = app(app(app(n(foldr), Lam), n(B2)), n(R)),
+    (   Operand == item_left
+    ->  Y \== '_', Value = bin(ZOp, n(Y), Fold),
+        Want = lam(y, lam(t, bin(ZOp, n(y), n(t))))
+    ;   Operand = lit(I), Y == '_', z_literal(I, Z),
+        Value = bin(ZOp, Fold, Z),
+        Want = lam('_', lam(t, bin(ZOp, n(t), Z)))
+    ),
+    alpha_equal(Lam, Want),
+    ( Self = n(N) ; Self = spec(N) ), !.
+
 % The ℤ literal for a natural number: pos n. A bare n is a natural number.
 z_literal(I, app(n(pos), num(I))) :- integer(I), I >= 0.
 
@@ -367,19 +456,23 @@ distinct_names(Ns) :- sort(Ns, S), length(Ns, L), length(S, L).
 %  std.List's (the ghost import), not a local definition, and no parameter
 %  hides a name the ℤ fold reads from the prelude or the import (a parameter
 %  named pos would; Rattle's statements README, "The prelude").
-compare_facts(RtText, Specs, Params, Ens, EnsTerm, Facts) :-
+compare_facts(Dir, RtText, Specs, Params, Ens, EnsTerm, Facts) :-
     (   Ens \== none, antt_term(Ens, EnsTerm), EnsTerm = bin(equiv, n(result), _)
     ->  F1 = ensures_is_result_equation
     ;   EnsTerm = none, F1 = known_false(ensures_is_result_equation)
     ),
     rt_imports(RtText, Ghosts),
-    (   memberchk(foldl-_, Specs) -> F2 = [known_false(foldl_resolved)]
-    ;   memberchk('import'('std.List', foldl), Ghosts) -> F2 = [foldl_resolved]
+    dir_fold(Dir, Fold, Resolved),
+    (   memberchk(Fold-_, Specs) -> F2 = [known_false(Resolved)]
+    ;   memberchk('import'('std.List', Fold), Ghosts) -> F2 = [Resolved]
     ;   F2 = []
     ),
     findall(P, member(param(P, _), Params), PNames),
-    fact_if(\+ ( member(P, PNames), memberchk(P, [pos, foldl, result]) ), prelude_names_unshadowed, F3),
+    fact_if(\+ ( member(P, PNames), memberchk(P, [pos, foldl, foldr, result]) ), prelude_names_unshadowed, F3),
     Facts = [F1, F3|F2].
+
+dir_fold(left, foldl, foldl_resolved).
+dir_fold(right, foldr, foldr_resolved).
 
 ensures_rhs(bin(equiv, n(result), Rhs), Rhs).
 
@@ -389,8 +482,14 @@ ensures_rhs(bin(equiv, n(result), Rhs), Rhs).
 
 %% T1: `let mut a = s; for &x in xs { a op= e; } a` becomes
 %  `foldl (λ a x. a op? e) s xs` in Either Panic. op? is checked i64.
-t1_rewrite(parts(Acc, InitT, X, Xs, step(Op, E), _),
-           in_either_panic(app(app(app(n(foldl), lam(Acc, lam(X, CE))), InitT), param(Xs)))) :-
+%  T2: `let mut a = b; for &x in xs.iter().rev() { a = e; } a` becomes
+%  `foldr (λ x a. e?) b xs` in Either Panic, the item bound first, as in
+%  foldr's step.
+loop_rewrite(parts(left, Acc, InitT, X, Xs, step(Op, E), _),
+             in_either_panic(app(app(app(n(foldl), lam(Acc, lam(X, CE))), InitT), param(Xs)))) :-
+    step_body(Op, Acc, E, CE).
+loop_rewrite(parts(right, Acc, InitT, X, Xs, step(Op, E), _),
+             in_either_panic(app(app(app(n(foldr), lam(X, lam(Acc, CE))), InitT), param(Xs)))) :-
     step_body(Op, Acc, E, CE).
 
 step_body(set, _, E, CE) :- !, checked_expr(E, CE).
@@ -402,7 +501,12 @@ checked_expr(op(Op, L, R), checked(Op, A, B)) :- checked_expr(L, A), checked_exp
 
 %% T3: under the matched requires no step panics; drop Either Panic and
 %  turn each checked operation into its ℤ operation.
-t3_rewrite(in_either_panic(T1), T3) :- to_z(T1, T3).
+t3_rewrite(in_either_panic(T1), T3) :- to_z(T1, T3a), z_base(T3a, T3).
+
+% A literal seed or base is written pos I in the contract.
+z_base(app(app(app(n(F), L), num(I)), Xs), app(app(app(n(F), L), Z), Xs)) :-
+    memberchk(F, [foldl, foldr]), z_literal(I, Z), !.
+z_base(T, T).
 
 to_z(checked(Op, L, R), bin(ZOp, A, B)) :- !, zop(Op, ZOp), to_z_operand(L, A), to_z_operand(R, B).
 to_z(T, T) :- atomic(T), !.
@@ -425,16 +529,17 @@ debruijn(T0, S, T) :- T0 =.. [F|As0], maplist([A0,A]>>debruijn(A0, S, A), As0, A
 %% ============================================================
 
 %% theorem_samples(+RtText, +SpecsText, +Options, -Report)
-%  For each boundary and random input: T1's checked fold must return the
-%  same value, or panic the same way, as running the code; where the
-%  requires holds, T3's ℤ fold must equal the code's result.
+%  For each boundary and random input: T1's (or T2's) checked fold must
+%  return the same value, or panic the same way, as running the code; where
+%  the requires holds, T3's ℤ fold must equal the code's result.
 %  Report = samples(stats(Checked, RequiresHeld), Mismatches), with the first
 %  mismatch of each kind as mismatch(Kind, Args, Detail), or the rewrite
 %  report when the theorems don't apply.
 %  Options: runs(N) (default 2000), seed(S) (default 1), max_len(L) (default
 %  6), and mutate(M), a deliberately wrong theorem the sampling must catch:
-%  t1_right_fold (T1 folding from the right) or t3_ignore_requires (T3 used
-%  on every input, not only where the requires holds).
+%  t1_right_fold (T1 folding from the right), t2_left_fold (T2 folding from
+%  the left) or t3_ignore_requires (T3 used on every input, not only where
+%  the requires holds). A mismatch's kind is the theorem: t1, t2 or t3.
 theorem_samples(RtText, SpecsText, Options, Report) :-
     catch(theorem_samples_(RtText, SpecsText, Options, Report0),
           Error, error_report(Error, Report0)),
@@ -444,9 +549,10 @@ theorem_samples_(RtText, SpecsText, Options, Report) :-
     rt_function(RtText, Fn),
     specs_defs(SpecsText, Specs),
     extract(Fn, RtText, SpecsText, Specs, Facts, Parts),
-    conditions(t1, Facts, R1), conditions(t3, Facts, R3),
+    parts_dir(Parts, Dir), fold_theorem(Dir, TL),
+    conditions(TL, Facts, R1), conditions(t3, Facts, R3),
     (   R1 == ok, R3 == ok
-    ->  t1_rewrite(Parts, T1), t3_rewrite(T1, T3),
+    ->  loop_rewrite(Parts, T1), t3_rewrite(T1, T3),
         option(mutate(Mutate), Options, none),
         option(runs(Runs), Options, 2000),
         option(seed(Seed), Options, 1),
@@ -456,7 +562,7 @@ theorem_samples_(RtText, SpecsText, Options, Report) :-
         findall(Args, maplist(edge_value, Params, Args), Edge),
         findall(Args, ( between(1, Runs, _), maplist(random_value(MaxLen), Params, Args) ), Random),
         append(Edge, Random, Inputs),
-        foldl(sample_one(Specs, Fn, T1, T3, Mutate), Inputs, s(0, 0, []), s(N, H, Found0)),
+        foldl(sample_one(Specs, Fn, TL, T1, T3, Mutate), Inputs, s(0, 0, []), s(N, H, Found0)),
         reverse(Found0, Found),
         first_mismatch_per_kind(Found, Firsts),
         Report = samples(stats(N, H), Firsts)
@@ -464,13 +570,14 @@ theorem_samples_(RtText, SpecsText, Options, Report) :-
     ;   Report = rewrite(not_shown(R3), [])
     ).
 
-sample_one(Specs, Fn, T1, T3, Mutate, Args, s(N0, H0, F0), s(N, H, F)) :-
+sample_one(Specs, Fn, TL, T1, T3, Mutate, Args, s(N0, H0, F0), s(N, H, F)) :-
     N is N0 + 1,
     Fn = fn(_, Params, _, _, _),
     findall(P=A, ( nth1(I, Params, param(P, _)), nth1(I, Args, A) ), Env),
     run_function(Fn, Args, [], Code),
-    (   Mutate == t1_right_fold -> eval_t1(T1, Env, right, Fold) ; eval_t1(T1, Env, left, Fold) ),
-    (   Fold == Code -> F1 = F0 ; F1 = [mismatch(t1, Args, code(Code, fold(Fold)))|F0] ),
+    (   memberchk(Mutate, [t1_right_fold, t2_left_fold]) -> Order = reversed ; Order = own ),
+    eval_loop(T1, Env, Order, Fold),
+    (   Fold == Code -> F1 = F0 ; F1 = [mismatch(TL, Args, code(Code, fold(Fold)))|F0] ),
     eval_contract(Specs, Fn, Args, requires, Req),
     (   Req == true -> H is H0 + 1 ; H = H0 ),
     (   ( Req == true ; Mutate == t3_ignore_requires )
@@ -484,15 +591,28 @@ first_mismatch_per_kind(Ms, Firsts) :-
     findall(M, ( member(K, Ks), once(( member(M, Ms), M = mismatch(K, _, _) )) ), Firsts).
 
 % The checked fold in Either Panic: returned(V) or panic(overflow(Op)), the
-% outcomes run_function/4 gives for the code.
-eval_t1(in_either_panic(app(app(app(n(foldl), lam(A, lam(X, Body))), InitT), param(Xs))),
-        Env, Order, Outcome) :-
+% outcomes run_function/4 gives for the code. foldl's step binds the
+% accumulator first and walks the list from its first item; foldr's binds the
+% item first and walks from its last. Order reversed walks the other way (the
+% mutants).
+eval_loop(in_either_panic(app(app(app(n(Fold), lam(P1, lam(P2, Body))), InitT), param(Xs))),
+          Env, Order, Outcome) :-
     value(InitT, Env, Z0),
     memberchk(Xs=List0, Env),
-    ( Order == right -> reverse(List0, List) ; List = List0 ),
-    catch(( foldl([Item, Acc0, Acc]>>checked_value(Body, [A=Acc0, X=Item|Env], Acc), List, Z0, V),
+    fold_walk(Fold, Order, List0, List),
+    catch(( foldl([Item, Acc0, Acc]>>( fold_env(Fold, P1, P2, Acc0, Item, Env, E),
+                                       checked_value(Body, E, Acc) ),
+                  List, Z0, V),
             Outcome = returned(V) ),
           rewrite_panic(Why), Outcome = panic(Why)).
+
+fold_walk(foldl, own, L, L).
+fold_walk(foldl, reversed, L, R) :- reverse(L, R).
+fold_walk(foldr, own, L, R) :- reverse(L, R).
+fold_walk(foldr, reversed, L, L).
+
+fold_env(foldl, A, X, Acc0, Item, Env, [A=Acc0, X=Item|Env]).
+fold_env(foldr, X, A, Acc0, Item, Env, [A=Acc0, X=Item|Env]).
 
 checked_value(checked(Op, L, R), Env, V) :- !,
     checked_value(L, Env, A), checked_value(R, Env, B),
@@ -502,10 +622,12 @@ checked_value(checked(Op, L, R), Env, V) :- !,
     ).
 checked_value(T, Env, V) :- value(T, Env, V).
 
-eval_z(app(app(app(n(foldl), lam(A, lam(X, Body))), InitT), param(Xs)), Env, V) :-
-    value(InitT, Env, Z0),
-    memberchk(Xs=List, Env),
-    foldl([Item, Acc0, Acc]>>z_value(Body, [A=Acc0, X=Item|Env], Acc), List, Z0, V).
+eval_z(app(app(app(n(Fold), lam(P1, lam(P2, Body))), InitT), param(Xs)), Env, V) :-
+    z_value(InitT, Env, Z0),
+    memberchk(Xs=List0, Env),
+    fold_walk(Fold, own, List0, List),
+    foldl([Item, Acc0, Acc]>>( fold_env(Fold, P1, P2, Acc0, Item, Env, E), z_value(Body, E, Acc) ),
+          List, Z0, V).
 
 z_value(bin(Op, L, R), Env, V) :- !, z_value(L, Env, A), z_value(R, Env, B), z_arith(Op, A, B, V).
 z_value(app(n(pos), num(I)), _, I) :- !.

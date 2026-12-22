@@ -102,8 +102,12 @@ loop over `1..=n`. The contract states `result ≡ FactorialSpec n`, defined in
 `specs/Lib.antt` by the same two equations. The domain is `0 ≤ n ≤ 20` (20! is
 the last that fits in i64); negative `n` fails in Prolog, and the driver
 refuses it. The search learns `for i in 1..=n` and spec equations over integers.
-As built so far (see `RATTLE_TARGET.md`, S2.2): the `.rs` form and its driver; the
-`.rt` form waits for the search (rule 3).
+As built (see `RATTLE_TARGET.md`, S2.2): the `.rs` form and its driver, then the
+`.rt` form once the search could read it. The requires is the domain
+`pos 0 ≤ℤ n × n ≤ℤ pos 20`; `FactorialSpec : ℤ → ℤ` is defined through
+`FactorialNat : ℕ → ℤ` (the two equations on `zero` and `suc k`, so the recursion is
+structural), with `pos 0` for `negsuc`, which the requires excludes. The search
+learnt inclusive ranges, `≤ℤ`, and the `zero`, `suc`, `pos` and `negsuc` patterns.
 
 **S2.3 Linear recursion on a list.** `list_length/2` and the list fold shape:
 `p([], B). p([H|T], R) :- p(T, R1), R is Op(H, R1).` The Prolog combines after
@@ -118,10 +122,15 @@ operands as well as the wrong order. **[dot]** `rev` exists in Rattle's core
 (`library/third_party/rust/core/src/iter/iterator.rt`, line 212), but
 `std_allowlist.txt` was made without following the `third_party` links and
 misses it; regenerating the allowlist with links followed is part of this
-slice. As built so far (see `RATTLE_TARGET.md`, S2.3): the `.rs` form and its
+slice. As built (see `RATTLE_TARGET.md`, S2.3): the `.rs` form and its
 driver for `list_length/2` (`R1 + 1`) and the `+`, `-` and `*` right folds with the item
-on the left, and the regenerated allowlist; the `.rt` form, with T2 of the rewrite
-check (R2), waits for the search (rule 3).
+on the left, and the regenerated allowlist; then the `.rt` form once the search could
+read it, with T2 of the rewrite check (R2). The requires is a right prefix-fits
+definition per step (`RightCountsFit`, `RightSumsFit`, `RightDifferencesFit`,
+`RightProductsFit`), whose rule for `x ∷ rest` bounds `rest`'s values and then
+`x opℤ foldr L base rest`; the base is the ℤ literal `pos B`, so the plain form takes
+a base of 0 or more (the `.rt` prelude has no negative ℤ literal). The search learnt
+`items.iter().rev()`, `foldr` and literals of `2^32` or more.
 
 **S2.4 Two calls (Fibonacci).** `test_fib/2` and `test_tree_fib/2`: base cases
 0 and 1, `N > 1`, calls on `N - 1` and `N - 2`, sum. Emitted as a two-variable
@@ -130,7 +139,10 @@ loop, not a `HashMap` memo: a specialization for this exact clause shape.
 `Fib (n + 1)`, so `n = 92` doesn't overflow on a value it never returns. The
 domain is `0 ≤ n ≤ 92` (Fib 92 is the last that fits in i64). Tests: 0, 1 and 92
 accepted, and 93 refused before any arithmetic. The contract is `result ≡ TestFibSpec n`,
-defined by the Prolog equations. Other two-call shapes are refused.
+defined by the Prolog equations. Other two-call shapes are refused. As built so
+far (see `RATTLE_TARGET.md`, S2.4): the `.rs` form and its driver, through the
+multi-call hook (which is given the clauses, unlike the tree hook); the `.rt` form, with
+T4 of the rewrite check (R3), waits for the search (rule 3).
 
 **S2.5 Mutual recursion.** `is_even/1` and `is_odd/1`: one function each,
 returning `bool`, and one driver. Prolog success is `true` and failure is

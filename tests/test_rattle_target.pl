@@ -501,8 +501,9 @@ test_contract_search_refuses :-
     maraca_check('Rattle: search refuses code and contracts outside its fragment',
         ( search_mutant("for &item in items {"-"while &item in items {", none, R1),
           R1 = not_in_fragment(_),
+          % foldr without its ghost import (the file imports foldl only).
           search_mutant("result ≡ foldl"-"result ≡ foldr", none, R2),
-          R2 = not_in_fragment(unknown_name(foldr)) )),
+          R2 = not_in_fragment(not_imported(foldr)) )),
     maraca_check('Rattle: search refuses a function without its requires or ensures',
         ( search_mutant("    requires { specs.PrefixSumsFit seed items.now }\n"-"", none, R3),
           R3 == missing_contract(requires),
@@ -566,7 +567,7 @@ test_dispatch_later_pattern :-
 % refused, because no Rattle hook accepts its clauses yet. count_items/3 left
 % this list in S2.1, which compiles its .rs form (test_steps_dialect), and
 % factorial/2 in S2.2 (test_factorial_dialect), and list_length/2 in S2.3
-% (test_list_fold_dialect).
+% (test_list_fold_dialect), and test_fib/2 in S2.4 (test_fib_dialect).
 recognised(tail_recursion, PI) :- tail_recursion:can_compile_tail_recursion(PI).
 recognised(linear_recursion, PI) :- linear_recursion:can_compile_linear_recursion(PI).
 recognised(tree_recursion, PI) :- tree_recursion:can_compile_tree_recursion(PI).
@@ -575,7 +576,7 @@ recognised(mutual_recursion, PI) :-
     mutual_recursion:can_compile_mutual_recursion(G).
 
 test_dispatch_refuses :-
-    forall(member(PI-Pattern, [test_fib/2-tree_recursion,
+    forall(member(PI-Pattern, [rattle_tree_mul/2-tree_recursion,
                                is_even/1-mutual_recursion, rattle_left_sub/2-linear_recursion]),
         (   format(atom(T), 'Rattle: ~w is recognised as ~w and refused', [PI, Pattern]),
             (   with_output_to(string(_), recognised(Pattern, PI)),
@@ -592,7 +593,9 @@ test_dispatch_refuses :-
 sum_alias([], Acc, Acc).
 sum_alias([H|T], Acc, S) :- Acc1 is Acc + H, sum_alias(T, Acc1, S).
 rattle_probe_broken([], 0).
-rattle_probe_broken([_|T], N) :- rattle_probe_broken(T, N0), N is N0 + 1.
+% N0 + 3, a shape no Rattle hook takes (S2.3's plain form takes N0 + 1), so the
+% probe hook below is reached.
+rattle_probe_broken([_|T], N) :- rattle_probe_broken(T, N0), N is N0 + 3.
 
 % A test-only hook whose helper is missing: its existence error must surface.
 linear_recursion:compile_linear_pattern(rattle, "rattle_probe_broken", 2, _, _, _, _, Code) :-
@@ -691,7 +694,7 @@ test_reserved_name_mapped :-
 
 test_specs_refused :-
     T = 'Rattle: rattle_specs refuses predicates the target does not compile',
-    (   forall(member(PI, [factorial/2, list_length/2, nothere/3, hello/0]),
+    (   forall(member(PI, [rattle_left_sub/2, rattle_probe_len/2, nothere/3, hello/0]),
             catch(( rattle_specs(PI, _), fail ), error(domain_error(rattle_supported_predicate, PI), _), true))
     ->  pass(T) ;   fail_test(T, 'specs given for an unsupported predicate') ).
 
@@ -948,6 +951,15 @@ test_antt_fixities :-
         antt_term("a *ℤ b -ℤ c", T3), T3 == bin(minus, bin(times, n(a), n(b)), n(c)),
         antt_term("t +ℤ pos 1", T4), T4 == bin(plus, n(t), app(n(pos), num(1))),
         antt_term("λ t _. t", T5), T5 == lam(t, lam('_', n(t)))
+    ->  pass(T) ;   fail_test(T, 'wrong parse') ).
+
+% ≤ℤ is infix 50: looser than +ℤ and *ℤ, tighter than ×.
+test_antt_le_fixity :-
+    T = 'Rattle: AnTT reader reads ≤ℤ at 50, between × and +ℤ',
+    (   antt_term("pos 0 ≤ℤ n × n ≤ℤ pos 20", T1),
+        T1 == bin(both, bin(le, app(n(pos), num(0)), n(n)), bin(le, n(n), app(n(pos), num(20)))),
+        antt_term("a +ℤ b ≤ℤ c *ℤ d", T2),
+        T2 == bin(le, bin(plus, n(a), n(b)), bin(times, n(c), n(d)))
     ->  pass(T) ;   fail_test(T, 'wrong parse') ).
 
 % The search on each step, against the Prolog source, then pinned acceptance
@@ -1300,8 +1312,9 @@ with_built_flags(Code, Prefix, Flags, Bin, Goal, T) :-
     process_wait(P, S),
     (   S == exit(0) -> call(Goal) ;   fail_test(T, rustc_failed(S)) ).
 
-% Stage 2, S2.2: factorial/2, linear recursion on a number, .rs form only,
-% emitted as a loop over 1..=n with the domain 0..20 checked by main.
+% Stage 2, S2.2: factorial/2, linear recursion on a number, emitted as a loop
+% over 1..=n: the .rs form with the domain 0..20 checked by main, and the .rt
+% form with the domain as its requires (below).
 fact_code(Opts, Code) :-
     rattle_target:compile_predicate(factorial/2, [rattle_form(dialect)|Opts], Code).
 
@@ -1335,18 +1348,170 @@ test_factorial_dialect :-
         lint_rattle_source(A, [form(dialect)], []), allowlist_problems(A, [])
     ->  pass(T) ;   fail_test(T, 'bad .rs form') ).
 
-test_factorial_plain_refused :-
-    T = 'Rattle: factorial/2 has no .rt form or specs yet',
-    (   catch(( rattle_target:compile_predicate(factorial/2, [], _), R1 = emitted ),
-              error(domain_error(rattle_supported_predicate, factorial/2), _), R1 = refused),
-        R1 == refused,
-        catch(( rattle_target:compile_predicate(factorial/2, [rattle_form(plain), input(args)], _), R2 = emitted ),
-              error(domain_error(rattle_supported_predicate, factorial/2), _), R2 = refused),
-        R2 == refused,
-        catch(( rattle_specs(factorial/2, _), R3 = emitted ),
-              error(domain_error(rattle_supported_predicate, factorial/2), _), R3 = refused),
-        R3 == refused
-    ->  pass(T) ;   fail_test(T, 'plain form or specs emitted') ).
+% S2.2's plain form: the library function with its contract, and the specs
+% that define FactorialSpec, as golden files.
+fact_plain(Code, Specs) :-
+    rattle_target:compile_predicate(factorial/2, [], Code),
+    rattle_specs(factorial/2, Specs).
+
+test_factorial_plain :-
+    T = 'Rattle: factorial/2 plain form and specs match golden files, lint clean',
+    (   rattle_compile_pattern(factorial/2, [], linear_recursion, _),
+        fact_plain(Code, Specs),
+        read_file_to_string('tests/fixtures/rattle/factorial.rt', GoldenRt, [encoding(utf8)]),
+        read_file_to_string('tests/fixtures/rattle/factorial_specs.antt', GoldenAntt, [encoding(utf8)]),
+        Code == GoldenRt, Specs == GoldenAntt,
+        sub_string(Code, _, _, _, "requires { pos 0 ≤ℤ n × n ≤ℤ pos 20 }"),
+        sub_string(Code, _, _, _, "ensures { result ≡ specs.FactorialSpec n }"),
+        sub_string(Code, _, _, _, "    for i in 1..=n {\n        acc *= i;\n    }\n"),
+        sub_string(Code, _, _, _, "EXPERIMENTAL"), sub_string(Specs, _, _, _, "EXPERIMENTAL"),
+        \+ sub_string(Code, _, _, _, "fn main"),
+        rattle_target:compile_predicate(factorial/2, [rattle_form(plain), input(args)], Code),
+        lint_rattle_source(Code, [], []), allowlist_problems(Code, [])
+    ->  pass(T) ;   fail_test(T, 'plain form or specs differ from tests/fixtures/rattle, or lint problem') ).
+
+test_maraca_factorial_plain :-
+    maraca_check('Rattle: factorial/2 plain form and specs parse (maraca-pl)',
+        ( fact_plain(Code, Specs), parses(Code),
+          antt_syntax:antt_check_text(Specs, R),
+          ( R == ok -> true ; format('  maraca-pl (factorial specs): ~w~n', [R]), fail ) )).
+
+% The search on the factorial contract, against the Prolog source.
+fact_source([N], R) :- factorial(N, R).
+% A source that differs at n = 3 only, so the search must compare with it.
+fact_source_off([N], R) :- factorial(N, R0), ( N =:= 3 -> R is R0 + 1 ; R = R0 ).
+
+fact_search(CodeEdits, SpecsEdits, Opts, Report) :-
+    fact_search(fact_source, CodeEdits, SpecsEdits, Opts, Report).
+fact_search(Source, CodeEdits, SpecsEdits, Opts, Report) :-
+    fact_plain(Code0, Specs0),
+    foldl(edit, CodeEdits, Code0, Code),
+    foldl(edit, SpecsEdits, Specs0, Specs),
+    append(Opts, [runs(2000), seed(1)], Opts1),
+    contract_search(Code, Specs, Source, Opts1, Report).
+
+fact_classify(CodeEdits, SpecsEdits, Args, Verdict) :-
+    fact_plain(Code0, Specs0),
+    foldl(edit, CodeEdits, Code0, Code),
+    foldl(edit, SpecsEdits, Specs0, Specs),
+    classify_input(Code, Specs, fact_source, Args, Verdict).
+
+test_factorial_contract_search :-
+    maraca_check('Rattle: no counter-example to the factorial/2 contracts',
+        ( fact_search([], [], [], R),
+          (   R = report(stats(N, Held, Refused, Stronger), []), Held > 0
+          ->  format('  ~d sampled inputs: requires held on ~d, refused ~d (~d of those the code would handle)~n',
+                     [N, Held, Refused, Stronger])
+          ;   format('  ~q~n', [R]), fail
+          ) )).
+
+% Pinned acceptance at both ends of the domain, and the refusals just outside
+% it: 21 overflows; a negative n returns 1 where the Prolog fails, so the
+% requires is stronger than the code needs there (a note, not an error).
+fact_pinned([N], held(ok)) :- between(0, 20, N).
+fact_pinned([21], refused(panics)).
+fact_pinned([-1], refused(stronger)).
+fact_pinned([9223372036854775807], refused(panics)).
+fact_pinned([-9223372036854775808], refused(stronger)).
+
+test_factorial_contract_pinned :-
+    maraca_check('Rattle: factorial requires admits every n in 0..20 and refuses 21 and -1',
+        forall(fact_pinned(Args, Want),
+            (   fact_classify([], [], Args, V),
+                ( V == Want -> true ; format('  ~q: expected ~q, got ~q~n', [Args, Want, V]), fail )
+            ))).
+
+fact_search_finds(Label, CodeEdits, SpecsEdits, Opts, Expected) :-
+    fact_search_finds(Label, fact_source, CodeEdits, SpecsEdits, Opts, Expected).
+fact_search_finds(Label, Source, CodeEdits, SpecsEdits, Opts, Expected) :-
+    format(atom(T), 'Rattle: search finds ~w (factorial/2)', [Label]),
+    maraca_check(T,
+        ( fact_search(Source, CodeEdits, SpecsEdits, Opts, R),
+          (   R = report(_, Cexs), memberchk(Expected, Cexs) -> true
+          ;   format('  expected ~q, got ~q~n', [Expected, R]), fail
+          ) )).
+
+% Rule 5's mutants: a requires that checks too little, a dropped requires, an
+% ensures that differs from the source, and a wrong body; then a source that
+% differs, so the comparison with the Prolog is live.
+test_factorial_contract_finds :-
+    fact_search_finds('the overflow when the requires admits 21',
+        ["pos 20"-"pos 21"], [], [],
+        cex(panic_under_requires, [21], overflow(mul))),
+    fact_search_finds('the negative n when the requires has no lower bound',
+        ["pos 0 ≤ℤ n × "-""], [], [],
+        cex(ensures_violated, [-1], result(1))),
+    fact_search_finds('the overflow when the requires is dropped',
+        ["    requires { pos 0 ≤ℤ n × n ≤ℤ pos 20 }\n"-""], [], [require([ensures])],
+        cex(panic_under_requires, [31], overflow(mul))),
+    fact_search_finds('a spec that multiplies by k, not suc k',
+        [], ["pos (suc k) *ℤ"-"pos k *ℤ"], [],
+        cex(ensures_violated, [1], result(1))),
+    fact_search_finds('a spec with the base value 0',
+        [], ["FactorialNat zero = pos 1"-"FactorialNat zero = pos 0"], [],
+        cex(ensures_violated, [0], result(1))),
+    fact_search_finds('a body that adds',
+        ["acc *= i"-"acc += i"], [], [],
+        cex(ensures_violated, [1], result(2))),
+    fact_search_finds('a loop from 0',
+        ["1..=n"-"0..=n"], [], [],
+        cex(ensures_violated, [0], result(0))),
+    fact_search_finds('a result that differs from the Prolog source', fact_source_off,
+        [], [], [],
+        cex(source_mismatch, [3], result(6, source(7)))).
+
+% The search samples behaviour, so a body that computes the same function
+% passes: 2..=n skips only the factor 1.
+test_factorial_contract_same_function :-
+    maraca_check('Rattle: search passes a loop from 2, which computes the same function (factorial/2)',
+        ( fact_search(["1..=n"-"2..=n"], [], [], R), R = report(_, []) )).
+
+% A loop that runs past its fuel is inconclusive, not a counter-example (dot's
+% review of 42c13cc): under the requires it stops the search, so it can't
+% count as a pass either; outside it the input is refused. A contract that
+% needs too many definition steps stops the search too.
+test_factorial_contract_fuel :-
+    maraca_check('Rattle: search stops on a loop or a spec past its fuel, rather than pass or fail it',
+        ( fact_classify(["pos 20"-"pos 100000", "acc *= i"-"acc = i"], [], [2000], V1),
+          V1 == not_in_fragment(loop_out_of_fuel),
+          fact_search([" × n ≤ℤ pos 20"-"", "acc *= i"-"acc = i"], [], [], R1),
+          R1 == not_in_fragment(loop_out_of_fuel),
+          fact_classify(["pos 20"-"pos 100000", "acc *= i"-"acc = i"], [], [2000000], V2),
+          V2 == refused(no_result),
+          fact_classify(["pos 20"-"pos 100000", "1..=n"-"1..=1"], [], [20000], V3),
+          V3 == not_in_fragment(contract_out_of_fuel) )).
+
+% Code, contracts and specs outside the fragment are refused, never passed.
+test_factorial_contract_refuses :-
+    maraca_check('Rattle: search refuses factorial code, contracts and specs outside its fragment',
+        ( fact_search(["for i in"-"for &i in"], [], [], R1),
+          R1 == not_in_fragment(for_pattern(ref_over_range(i))),
+          fact_search(["1..=n"-"1..n"], [], [], R2),
+          R2 = not_in_fragment(_),
+          fact_search(["pos 0 ≤ℤ n × n ≤ℤ pos 20"-"pos 0 ≤ℤ n ≤ℤ pos 20"], [], [], R3),
+          R3 == not_in_fragment(non_associative('≤ℤ')),
+          fact_search(["result ≡ specs"-"result ≡ suc specs"], [], [], R4),
+          R4 == not_in_fragment(not_in_prelude(suc)),
+          fact_search([], ["use suc, zero, ℕ"-"use suc, ℕ"], [], R5),
+          R5 == not_in_fragment(not_imported(zero)),
+          fact_search([], ["use negsuc, pos"-"use pos"], [], R6),
+          R6 == not_in_fragment(not_imported(negsuc)),
+          fact_search([], ["FactorialNat (suc k)"-"FactorialNat (suc zero)"], [], R7),
+          R7 == not_in_fragment(specs_equation('FactorialNat')),
+          % dot's review of 42c13cc: a constructor imported from two modules is
+          % ambiguous, so the import that resolves it is checked like any other.
+          fact_search([], ["use negsuc, pos"-"use suc, negsuc, pos"], [], R9),
+          R9 == not_in_fragment(ambiguous_import(suc)) )),
+    maraca_check('Rattle: search refuses a slice loop that binds the item without &',
+        ( search_mutant("for &item in items {"-"for item in items {", none, R8),
+          R8 == not_in_fragment(for_pattern(bind_over_slice(item))) )).
+
+% The rewrite check (R1) covers accumulator folds only, so it claims nothing
+% for factorial's loop; its contract rests on the search alone.
+test_factorial_rewrite_claims_nothing :-
+    maraca_check('Rattle: rewrite check claims nothing for factorial/2',
+        ( fact_plain(Code, Specs), rewrite_check(Code, Specs, [], R),
+          R = rewrite(not_shown(_), []) )).
 
 test_factorial_fixed_refused :-
     T = 'Rattle: fixed factorial main refuses n outside 0..20 and an unknown input at generation',
@@ -1357,15 +1522,24 @@ test_factorial_fixed_refused :-
         catch(fact_code([input(stdin)], _), error(domain_error(rattle_input, stdin), _), C4 = true), C4 == true
     ->  pass(T) ;   fail_test(T, 'out-of-domain n or unknown input accepted') ).
 
-% Assert Clauses as rattle_fact_probe/2, try its .rs form, then remove them.
+% Assert Clauses as rattle_fact_probe/2, try its .rs form, its .rt form and its
+% specs, then remove them. Result is emitted or refused when all three agree,
+% else mixed(Rs).
 :- dynamic rattle_fact_probe/2.
 probe_fact(Clauses, Result) :-
     retractall(rattle_fact_probe(_, _)),
     forall(member(C, Clauses), assertz(C)),
     call_cleanup(
-        catch(( rattle_target:compile_predicate(rattle_fact_probe/2, [rattle_form(dialect)], _), Result = emitted ),
-              error(domain_error(rattle_supported_predicate, rattle_fact_probe/2), _), Result = refused),
-        retractall(rattle_fact_probe(_, _))).
+        findall(R,
+            (   member(G, [rattle_target:compile_predicate(rattle_fact_probe/2, [rattle_form(dialect)], _),
+                           rattle_target:compile_predicate(rattle_fact_probe/2, [], _),
+                           rattle_specs(rattle_fact_probe/2, _)]),
+                catch(( G, R = emitted ),
+                      error(domain_error(rattle_supported_predicate, rattle_fact_probe/2), _), R = refused)
+            ),
+            Rs),
+        retractall(rattle_fact_probe(_, _))),
+    (   Rs = [R0, R0, R0] -> Result = R0 ; Result = mixed(Rs) ).
 
 fact_rec(Body, N, F, (rattle_fact_probe(N, F) :- Body)).
 fact_base((rattle_fact_probe(0, 1) :- true)).
@@ -1373,7 +1547,7 @@ fact_base((rattle_fact_probe(0, 1) :- true)).
 % factorial/2 only in its exact shape. The accepted shapes go through the same
 % probe, so a refusal below isn't the probe failing for another reason.
 test_factorial_shapes :-
-    T = 'Rattle: factorial/2 accepted only in its exact shape',
+    T = 'Rattle: factorial/2 accepted only in its exact shape, in both forms and its specs',
     fact_base(B),
     findall(Label-R,
         (   member(Label-Clauses, [
@@ -1541,16 +1715,402 @@ test_allowlist_rev :-
     (   allowlist_problems("fn f(items: &[i64]) -> usize { items.iter().rev().count() }", [])
     ->  pass(T) ;   fail_test(T, 'rev, iter or count not allowed') ).
 
-test_list_fold_plain_refused :-
-    forall(list_fold_case(Pred, _, _, _),
-        (   format(atom(T), 'Rattle: ~w/2 has no .rt form or specs yet', [Pred]),
-            (   catch(( rattle_target:compile_predicate(Pred/2, [], _), R1 = emitted ),
-                      error(domain_error(rattle_supported_predicate, Pred/2), _), R1 = refused),
-                R1 == refused,
-                catch(( rattle_specs(Pred/2, _), R2 = emitted ),
-                      error(domain_error(rattle_supported_predicate, Pred/2), _), R2 = refused),
-                R2 == refused
-            ->  pass(T) ;   fail_test(T, 'plain form or specs emitted') ) )).
+% S2.3's plain form: each right fold's .rt function and specs/Lib.antt, as
+% golden files. The contract is result ≡ foldr Op (pos B) items.now, and the
+% requires the step's right prefix-fits rule: every running value of the right
+% fold from the base, the base included, fits in i64.
+list_def(add_one, 'RightCountsFit', "λ _ total. total +ℤ pos 1").
+list_def(add, 'RightSumsFit', "λ item total. item +ℤ total").
+list_def(sub, 'RightDifferencesFit', "λ item total. item -ℤ total").
+list_def(mul, 'RightProductsFit', "λ item total. item *ℤ total").
+
+list_plain(Pred, Code, Specs) :-
+    rattle_target:compile_predicate(Pred/2, [], Code),
+    rattle_specs(Pred/2, Specs).
+
+test_list_fold_plain :-
+    forall(list_fold_case(Pred, Step, Base, Loop0),
+        (   format(atom(T), 'Rattle: ~w/2 (~w) plain form and specs match golden files, lint clean', [Pred, Step]),
+            list_def(Step, Def, Lambda),
+            format(string(Req), "requires { specs.~w (pos ~d) items.now }", [Def, Base]),
+            format(string(Ens), "ensures { result ≡ foldr (~s) (pos ~d) items.now }", [Lambda, Base]),
+            format(string(Head), "fn ~w(items: &[i64]) -> i64 {\n", [Pred]),
+            format(string(PHead), "pub fn ~w(items: &[i64]) -> i64\n", [Pred]),
+            sub_string(Loop0, _, _, 0, Body0), string_concat(Head, Body0, Loop0),
+            (   rattle_compile_pattern(Pred/2, [], linear_recursion, _),
+                list_plain(Pred, Code, Specs),
+                format(atom(RtF), 'tests/fixtures/rattle/~w.rt', [Pred]),
+                format(atom(AnttF), 'tests/fixtures/rattle/~w_specs.antt', [Pred]),
+                read_file_to_string(RtF, GoldenRt, [encoding(utf8)]),
+                read_file_to_string(AnttF, GoldenAntt, [encoding(utf8)]),
+                Code == GoldenRt, Specs == GoldenAntt,
+                sub_string(Code, _, _, _, PHead), sub_string(Code, _, _, _, Body0),
+                sub_string(Code, _, _, _, Req), sub_string(Code, _, _, _, Ens),
+                sub_string(Code, _, _, _, "ghost { from std.List use foldr };"),
+                format(string(SDef), "pub ~w : ℤ → List ℤ → Type 0", [Def]),
+                sub_string(Specs, _, _, _, SDef),
+                sub_string(Specs, _, _, _, "from std.List use List, [], foldr, ◌∷◌"),
+                sub_string(Code, _, _, _, "EXPERIMENTAL"), sub_string(Specs, _, _, _, "EXPERIMENTAL"),
+                \+ sub_string(Code, _, _, _, "fn main"),
+                rattle_target:compile_predicate(Pred/2, [rattle_form(plain), input(args)], Code),
+                lint_rattle_source(Code, [], []), allowlist_problems(Code, [])
+            ->  pass(T) ;   fail_test(T, 'plain form or specs differ from tests/fixtures/rattle, or lint problem') ) )).
+
+% A negative base has no ℤ literal in the .rt prelude (pos only), so the plain
+% form refuses it, and so does rattle_specs/2; the .rs form takes it.
+% The allowlist reads Rust method calls, not the AnTT in contract clauses or
+% ghost blocks: `specs.RightSumsFit (pos 0)` names a definition.
+test_allowlist_skips_contracts :-
+    T = 'Rattle: the allowlist skips contract clauses and ghost blocks, not the body',
+    (   allowlist_problems("ghost { from std.List use foldr };\nfn f(items: &[i64]) -> i64\n    requires { specs.RightSumsFit (pos 0) items.now }\n    ensures { result ≡ foldr (λ x t. x +ℤ t) (pos 0) items.now }\n{\n    items.par_iter().count()\n}\n", U1),
+        U1 == ["par_iter"],
+        allowlist_problems("fn f(xrequires: S) -> i64 { xrequires.par_iter() }", U2),
+        U2 == ["par_iter"],
+        % dot's review of bd0ba3b: a clause word or a brace inside a comment,
+        % a string or a char literal neither starts nor ends a skipped block.
+        forall(member(Text, [
+                   "fn f(x: S) -> i64 {\n    // requires {\n    x.par_iter().count()\n}\n",
+                   "fn f(x: S) -> i64 {\n    /* ghost { */ x.par_iter().count()\n}\n",
+                   "fn f(x: S) -> i64 {\n    let s = \"requires {\";\n    x.par_iter().count()\n}\n",
+                   "fn f(x: S) -> i64 {\n    let s = r#\"ensures {\"#;\n    x.par_iter().count()\n}\n",
+                   "fn f(x: S) -> i64\n    requires { a } // }\n{\n    x.par_iter()\n}\n",
+                   "fn f(x: S) -> i64\n    requires { a } ensures { b }\n{\n    let c = '{';\n    x.par_iter()\n}\n",
+                   "fn f<'a>(x: &'a S) -> i64 { x.par_iter() }"]),
+               allowlist_problems(Text, ["par_iter"]))
+    ->  pass(T) ;   fail_test(T, 'contract text read as method calls, or a body call missed') ).
+
+% A literal of 2^32 or more is lexed as bignum, without its value; the reader
+% takes the value from the text (a base of i64::MAX), and refuses a hex one.
+test_antt_bignum :-
+    maraca_check('Rattle: AnTT reader reads a literal of 2^32 or more from its text, and refuses a hex one',
+        ( antt_term("specs.RightCountsFit (pos 9223372036854775807) items.now", T1),
+          T1 == app(app(spec('RightCountsFit'), app(n(pos), num(9223372036854775807))), param(items)),
+          antt_term("a ≡ 4_294_967_296", T2), T2 == bin(equiv, n(a), num(4294967296)),
+          catch(( antt_term("a ≡ 0x1_0000_0000", _), R3 = read ), rattle_fragment(F), R3 = F),
+          R3 == not_in_fragment(bignum_literal(1, 4)) )).
+
+test_list_fold_plain_negative_base :-
+    T = 'Rattle: a right fold with a negative base has a .rs form but no .rt form or specs',
+    retractall(rattle_list_probe(_, _)),
+    assertz(rattle_list_probe([], -5)),
+    assertz((rattle_list_probe([H|T0], R) :- rattle_list_probe(T0, R1), R is H - R1)),
+    call_cleanup(
+        (   catch(( rattle_target:compile_predicate(rattle_list_probe/2, [], _), R1 = emitted ),
+                  error(domain_error(rattle_plain_base, -5), _), R1 = refused),
+            catch(( rattle_specs(rattle_list_probe/2, _), R2 = emitted ),
+                  error(domain_error(rattle_plain_base, -5), _), R2 = refused),
+            rattle_target:compile_predicate(rattle_list_probe/2, [rattle_form(dialect)], D),
+            ( sub_string(D, _, _, _, "let mut acc: i64 = -5;") -> R3 = emitted ; R3 = missing )
+        ),
+        retractall(rattle_list_probe(_, _))),
+    (   R1-R2-R3 == refused-refused-emitted ->  pass(T) ;   fail_test(T, R1-R2-R3) ).
+
+test_maraca_list_fold_plain :-
+    maraca_check('Rattle: right-fold plain forms and specs parse (maraca-pl)',
+        forall(list_fold_case(Pred, _, _, _),
+            ( list_plain(Pred, Code, Specs), parses(Code),
+              antt_syntax:antt_check_text(Specs, R),
+              ( R == ok -> true ; format('  maraca-pl (~w specs): ~w~n', [Pred, R]), fail ) ))).
+
+% The search on each right fold, against the Prolog source; then pinned
+% acceptance, then rule 5's mutants.
+list_source(Pred, [Items], R) :- G =.. [Pred, Items, R], call(G).
+% A source that differs on [1] only, so the search must compare with it.
+list_source_off([Items], R) :- sub_right(Items, R0), ( Items == [1] -> R is R0 + 1 ; R = R0 ).
+
+list_search(Pred, CodeEdits, SpecsEdits, Opts, Report) :-
+    list_search(list_source(Pred), Pred, CodeEdits, SpecsEdits, Opts, Report).
+list_search(Source, Pred, CodeEdits, SpecsEdits, Opts, Report) :-
+    list_plain(Pred, Code0, Specs0),
+    foldl(edit, CodeEdits, Code0, Code),
+    foldl(edit, SpecsEdits, Specs0, Specs),
+    append(Opts, [runs(2000), seed(1)], Opts1),
+    contract_search(Code, Specs, Source, Opts1, Report).
+
+test_list_fold_contract_search :-
+    forall(member(Pred, [list_length, sum_right, sub_right, mul_right, len_from_max]),
+        maraca_check_fmt('Rattle: no counter-example to the ~w/2 contracts', [Pred],
+            ( list_search(Pred, [], [], [], R),
+              (   R = report(stats(N, Held, Refused, Stronger), []), Held > 0
+              ->  format('  ~d sampled inputs: requires held on ~d, refused ~d (~d of those the code would handle)~n',
+                         [N, Held, Refused, Stronger])
+              ;   format('  ~q~n', [R]), fail
+              ) ))).
+
+% list_pinned(Pred, Args, Verdict). [i64::MAX, 1, -1] fits as a right fold
+% (-1, 0, i64::MAX) though it overflows left to right; [-1, i64::MAX, 1] has
+% the running sum i64::MAX + 1, though its final sum fits. For - from base 1,
+% [-2, i64::MIN] passes i64::MIN - 1 on the way to i64::MAX, and [10, 3] gives
+% 10 - (3 - 1) = 8. For * from 1, [0, 2^62, 2] passes 2^63 on the way to 0.
+list_pinned(sum_right, [[9223372036854775807, 1, -1]], held(ok)).
+list_pinned(sum_right, [[-1, 9223372036854775807, 1]], refused(panics)).
+list_pinned(sub_right, [[10, 3]], held(ok)).
+list_pinned(sub_right, [[-2, -9223372036854775808]], refused(panics)).
+list_pinned(mul_right, [[9223372036854775807, 1, 1]], held(ok)).
+list_pinned(mul_right, [[0, 4611686018427387904, 2]], refused(panics)).
+list_pinned(len_from_max, [[]], held(ok)).
+list_pinned(len_from_max, [[7]], refused(panics)).
+list_pinned(list_length, [[1, 2, 3]], held(ok)).
+
+test_list_fold_contract_pinned :-
+    maraca_check('Rattle: right-fold requires admit every running value that fits and refuse one that leaves i64',
+        forall(list_pinned(Pred, Args, Want),
+            (   list_plain(Pred, Code, Specs),
+                classify_input(Code, Specs, list_source(Pred), Args, V),
+                ( V == Want -> true ; format('  ~w ~q: expected ~q, got ~q~n', [Pred, Args, Want, V]), fail )
+            ))).
+
+list_search_finds(Pred, Label, CodeEdits, SpecsEdits, Opts, Expected) :-
+    list_search_finds(list_source(Pred), Pred, Label, CodeEdits, SpecsEdits, Opts, Expected).
+list_search_finds(Source, Pred, Label, CodeEdits, SpecsEdits, Opts, Expected) :-
+    format(atom(T), 'Rattle: search finds ~w (~w/2)', [Label, Pred]),
+    maraca_check(T,
+        ( list_search(Source, Pred, CodeEdits, SpecsEdits, Opts, R),
+          (   R = report(_, Cexs), memberchk(Expected, Cexs) -> true
+          ;   format('  expected ~q, got ~q~n', [Expected, R]), fail
+          ) )).
+
+test_list_fold_contract_finds :-
+    list_search_finds(sum_right, 'the overflow when the requires checks only the final sum',
+        [], ["RightSumsFit base (x ∷ rest) = RightSumsFit base rest × Fits 64"-"RightSumsFit base (x ∷ rest) = Fits 64"], [],
+        cex(panic_under_requires, _, overflow(add))),
+    list_search_finds(mul_right, 'the overflow when the requires checks only the final product',
+        [], ["RightProductsFit base (x ∷ rest) = RightProductsFit base rest × Fits 64"-"RightProductsFit base (x ∷ rest) = Fits 64"], [],
+        cex(panic_under_requires, _, overflow(mul))),
+    list_search_finds(sub_right, 'the overflow when the requires is dropped',
+        ["    requires { specs.RightDifferencesFit (pos 1) items.now }\n"-""], [], [require([ensures])],
+        cex(panic_under_requires, _, overflow(sub))),
+    list_search_finds(len_from_max, 'the overflow when the requires is dropped',
+        ["    requires { specs.RightCountsFit (pos 9223372036854775807) items.now }\n"-""], [], [require([ensures])],
+        cex(panic_under_requires, [[0]], overflow(add))),
+    list_search_finds(sub_right, 'an ensures that folds from the left',
+        ["ghost { from std.List use foldr }"-"ghost { from std.List use foldl }",
+         "foldr (λ item total. item -ℤ total)"-"foldl (λ total item. item -ℤ total)"], [], [],
+        cex(ensures_violated, _, _)),
+    list_search_finds(sub_right, 'an ensures with the operands swapped',
+        ["ensures { result ≡ foldr (λ item total. item -ℤ total)"-"ensures { result ≡ foldr (λ item total. total -ℤ item)"], [], [],
+        cex(ensures_violated, [[0]], result(-1))),
+    list_search_finds(sub_right, 'a body that walks the list from left to right',
+        ["items.iter().rev()"-"items"], [], [],
+        cex(ensures_violated, _, _)),
+    list_search_finds(sub_right, 'a body with the operands swapped',
+        ["acc = item - acc"-"acc = acc - item"], [], [],
+        cex(ensures_violated, [[0]], result(1))),
+    list_search_finds(mul_right, 'an ensures that adds',
+        ["item *ℤ total) (pos 1) items.now }"-"item +ℤ total) (pos 1) items.now }"], [], [],
+        cex(ensures_violated, _, _)),
+    list_search_finds(list_length, 'an ensures that counts by two',
+        ["total +ℤ pos 1) (pos 0) items.now }"-"total +ℤ pos 2) (pos 0) items.now }"], [], [],
+        cex(ensures_violated, [[0]], result(1))),
+    list_search_finds(sum_right, 'an ensures with another base',
+        ["total) (pos 0) items.now }"-"total) (pos 1) items.now }"], [], [],
+        cex(ensures_violated, [[]], result(0))),
+    list_search_finds(list_source_off, sub_right, 'a result that differs from the Prolog source',
+        [], [], [],
+        cex(source_mismatch, [[1]], result(0, source(1)))).
+
+% foldr is read only behind its imports: the ghost import in the .rt file,
+% and std.List's in the specs. Without either, the search refuses the files.
+test_list_fold_contract_refuses :-
+    maraca_check('Rattle: search refuses a right fold whose contract or specs do not import foldr',
+        ( list_search(sub_right, ["ghost { from std.List use foldr };\n"-""], [], [], R1),
+          R1 == not_in_fragment(not_imported(foldr)),
+          list_search(sub_right, [], ["use List, [], foldr, ◌∷◌"-"use List, [], ◌∷◌"], [], R2),
+          R2 == not_in_fragment(not_imported(foldr)),
+          list_search(sub_right, [], ["from std.List use List, [], foldr, ◌∷◌"-"from std.List use List, [], ◌∷◌\nfrom Other.List use foldr"], [], R3),
+          R3 == not_in_fragment(not_imported(foldr)),
+          list_search(sub_right, ["items.iter().rev()"-"items.iter()"], [], [], R4),
+          R4 = not_in_fragment(_) )).
+
+% The rewrite check on each right fold (slice R2): T2 then T3, matched against
+% the ensures, the theorems sampled, then mutants it must not pass.
+list_rewrite(Pred, CodeEdits, SpecsEdits, Opts, Report) :-
+    list_plain(Pred, Code0, Specs0),
+    foldl(edit, CodeEdits, Code0, Code),
+    foldl(edit, SpecsEdits, Specs0, Specs),
+    rewrite_check(Code, Specs, Opts, Report).
+
+list_rewrite_expect(Pred, Label, CodeEdits, SpecsEdits, Opts, Pattern) :-
+    format(atom(T), 'Rattle: rewrite ~w (~w/2)', [Label, Pred]),
+    maraca_check(T,
+        ( list_rewrite(Pred, CodeEdits, SpecsEdits, Opts, R),
+          (   subsumes_term(Pattern, R) -> true
+          ;   format('  expected ~q,~n  got ~q~n', [Pattern, R]), fail
+          ) )).
+
+% list_t2(Pred, T2, T3): the checked right fold T2 must give, and the ℤ fold
+% T3 must give.
+list_t2(list_length,
+    in_either_panic(app(app(app(n(foldr), lam('_', lam(acc, checked(add, n(acc), num(1))))), num(0)), param(items))),
+    app(app(app(n(foldr), lam('_', lam(acc, bin(plus, n(acc), app(n(pos), num(1)))))), app(n(pos), num(0))), param(items))).
+list_t2(sum_right,
+    in_either_panic(app(app(app(n(foldr), lam(item, lam(acc, checked(add, n(item), n(acc))))), num(0)), param(items))),
+    app(app(app(n(foldr), lam(item, lam(acc, bin(plus, n(item), n(acc))))), app(n(pos), num(0))), param(items))).
+list_t2(sub_right,
+    in_either_panic(app(app(app(n(foldr), lam(item, lam(acc, checked(sub, n(item), n(acc))))), num(1)), param(items))),
+    app(app(app(n(foldr), lam(item, lam(acc, bin(minus, n(item), n(acc))))), app(n(pos), num(1))), param(items))).
+list_t2(mul_right,
+    in_either_panic(app(app(app(n(foldr), lam(item, lam(acc, checked(mul, n(item), n(acc))))), num(1)), param(items))),
+    app(app(app(n(foldr), lam(item, lam(acc, bin(times, n(item), n(acc))))), app(n(pos), num(1))), param(items))).
+
+test_list_fold_rewrite_check :-
+    forall(list_t2(Pred, Want2, Want3),
+        maraca_check_fmt('Rattle: rewrite of ~w/2 by T2 and T3 matches its ensures', [Pred],
+            ( list_rewrite(Pred, [], [], [], R),
+              R = rewrite(matched, [t2(T2), t3(T3)]), T2 == Want2, T3 == Want3,
+              rewrite_claim(R, Claim),
+              Claim == "rewrite matched under checker rules; not Rattle-proved",
+              format(atom(RtF), 'tests/fixtures/rattle/~w.rt', [Pred]),
+              format(atom(AnttF), 'tests/fixtures/rattle/~w_specs.antt', [Pred]),
+              read_file_to_string(RtF, Rt, [encoding(utf8)]),
+              read_file_to_string(AnttF, Sp, [encoding(utf8)]),
+              rewrite_check(Rt, Sp, [], rewrite(matched, _)) ))),
+    maraca_check('Rattle: rewrite of len_from_max/2 (base i64::MAX) by T2 and T3 matches its ensures',
+        ( list_rewrite(len_from_max, [], [], [], rewrite(matched, [t2(_), t3(_)])) )).
+
+test_list_fold_theorem_samples :-
+    forall(member(Pred, [list_length, sum_right, sub_right, mul_right, len_from_max]),
+        maraca_check_fmt('Rattle: T2 and T3 agree with the ~w/2 code on sampled inputs', [Pred],
+            ( list_plain(Pred, Code, Specs),
+              theorem_samples(Code, Specs, [runs(2000), seed(1)], R),
+              (   R = samples(stats(N, H), []), H > 0
+              ->  format('  ~d sampled inputs, requires held on ~d~n', [N, H])
+              ;   format('  ~q~n', [R]), fail
+              ) ))),
+    % The order of the fold shows in the result for - and in where it panics
+    % for + and *. (Acc + 1 can't tell the order, so it has no such check.)
+    forall(member(Pred, [sum_right, sub_right, mul_right]),
+        maraca_check_fmt('Rattle: sampling catches T2 folding ~w/2 from the left', [Pred],
+            ( list_plain(Pred, Code, Specs),
+              theorem_samples(Code, Specs, [mutate(t2_left_fold)], R),
+              R = samples(_, Ms),
+              memberchk(mismatch(t2, _, code(_, fold(_))), Ms) ))),
+    maraca_check('Rattle: sampling catches T2 folding sub_right/2 from the left on [1, -1]',
+        ( list_plain(sub_right, Code1, Specs1),
+          theorem_samples(Code1, Specs1, [mutate(t2_left_fold)], R1),
+          R1 = samples(_, Ms1),
+          memberchk(mismatch(t2, [[1, -1]], code(returned(3), fold(returned(-1)))), Ms1) )),
+    forall(member(Pred, [sum_right, sub_right, mul_right, len_from_max]),
+        maraca_check_fmt('Rattle: sampling catches T3 used without its requires (~w/2)', [Pred],
+            ( list_plain(Pred, Code, Specs),
+              theorem_samples(Code, Specs, [mutate(t3_ignore_requires)], R),
+              R = samples(_, Ms),
+              memberchk(mismatch(t3, _, code(panic(_), z(_))), Ms) ))).
+
+test_list_fold_rewrite_mutants :-
+    list_rewrite_expect(sum_right, 'T2 does not apply when the loop also writes another variable',
+        ["acc = item + acc;"-"let mut count: i64 = 0;\n        count += 1;\n        acc = item + acc;"], [], [],
+        rewrite(not_shown(does_not_apply(t2, [assigns_only(loop, acc), one_statement_step(loop),
+                                              step_reads_allowed(loop), step_arith_only(loop)])), [])),
+    list_rewrite_expect(sum_right, 'is unknown when the extractor misses a fact',
+        [], [], [drop_facts([no_exit(loop)])],
+        rewrite(not_shown(unknown(t2, [no_exit(loop)])), [])),
+    list_rewrite_expect(sum_right, 'gives a checker error on a contradictory fact',
+        [], [], [extra_facts([known_false(foldr_resolved)])],
+        checker_error(conflict(foldr_resolved))),
+    list_rewrite_expect(sum_right, 'T3 does not apply when the requires checks only the final sum',
+        [], ["RightSumsFit base (x ∷ rest) = RightSumsFit base rest × Fits 64"-"RightSumsFit base (x ∷ rest) = Fits 64"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t2(_)])),
+    list_rewrite_expect(sub_right, 'T3 does not apply when the rule folds with another step',
+        [], ["foldr (λ item total. item -ℤ total) base rest"-"foldr (λ item total. item +ℤ total) base rest"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t2(_)])),
+    list_rewrite_expect(sub_right, 'T3 does not apply when the rule swaps the step operands',
+        [], ["Fits 64 (x -ℤ foldr (λ item total. item -ℤ total) base rest)"-"Fits 64 (foldr (λ item total. item -ℤ total) base rest -ℤ x)"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t2(_)])),
+    list_rewrite_expect(mul_right, 'T3 does not apply when the rule bounds running sums',
+        [], ["Fits 64 (x *ℤ foldr"-"Fits 64 (x +ℤ foldr"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t2(_)])),
+    list_rewrite_expect(sum_right, 'T3 does not apply when a rule binder is named foldr',
+        [], ["RightSumsFit base (x ∷ rest) = RightSumsFit base rest × Fits 64 (x +ℤ foldr (λ item total. item +ℤ total) base rest)"-
+             "RightSumsFit foldr (x ∷ rest) = RightSumsFit foldr rest × Fits 64 (x +ℤ foldr (λ item total. item +ℤ total) foldr rest)"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t2(_)])),
+    list_rewrite_expect(sub_right, 'T3 does not apply when the requires names another base',
+        ["specs.RightDifferencesFit (pos 1)"-"specs.RightDifferencesFit (pos 2)"], [], [],
+        rewrite(not_shown(does_not_apply(t3, [requires_is_fits_fold])), [t2(_)])),
+    list_rewrite_expect(sub_right, 'T3 does not apply without a requires',
+        ["    requires { specs.RightDifferencesFit (pos 1) items.now }\n"-""], [], [],
+        rewrite(not_shown(does_not_apply(t3, [requires_is_fits_fold])), [t2(_)])),
+    % Swapped operands in the body: `acc = acc - item` is not the right fold's
+    % step, the item on the left.
+    list_rewrite_expect(sub_right, 'T3 does not apply when the body swaps the operands',
+        ["acc = item - acc"-"acc = acc - item"], [], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step, step_is_one_checked_op])), [t2(_)])),
+    % Walking the list from left to right makes it T1's loop, and the right
+    % prefix-fits rule is not the left one.
+    list_rewrite_expect(sub_right, 'T3 does not apply when the body walks from left to right',
+        ["items.iter().rev()"-"items"], [], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step, step_is_one_checked_op])), [t1(_)])),
+    list_rewrite_expect(sum_right, 'T3 does not apply to the left-to-right loop of acc += item',
+        ["for &item in items.iter().rev() {\n        acc = item + acc;"-"for &item in items {\n        acc += item;"], [], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t1(_)])),
+    list_rewrite_expect(sub_right, 'does not match an ensures with the operands swapped',
+        ["ensures { result ≡ foldr (λ item total. item -ℤ total)"-"ensures { result ≡ foldr (λ item total. total -ℤ item)"], [], [],
+        rewrite(not_shown(no_match(_, _)), [t2(_), t3(_)])),
+    list_rewrite_expect(sum_right, 'does not match an ensures with the operands swapped (no commutation rule)',
+        ["ensures { result ≡ foldr (λ item total. item +ℤ total)"-"ensures { result ≡ foldr (λ item total. total +ℤ item)"], [], [],
+        rewrite(not_shown(no_match(_, _)), [t2(_), t3(_)])),
+    list_rewrite_expect(sub_right, 'does not match an ensures with another base',
+        ["total) (pos 1) items.now }"-"total) (pos 2) items.now }"], [], [],
+        rewrite(not_shown(no_match(_, _)), [t2(_), t3(_)])),
+    % A bare 1 is a natural number in AnTT, not the ℤ literal pos 1; the search
+    % can't tell them apart, the rewrite can.
+    list_rewrite_expect(sub_right, 'does not match an ensures with the bare base 1',
+        ["total) (pos 1) items.now }"-"total) 1 items.now }"], [], [],
+        rewrite(not_shown(no_match(_, _)), [t2(_), t3(_)])),
+    maraca_check('Rattle: search passes the bare base 1 that the rewrite check refuses (sub_right/2)',
+        ( list_search(sub_right, ["total) (pos 1) items.now }"-"total) 1 items.now }"], [], [], R0),
+          R0 = report(_, []) )),
+    list_rewrite_expect(sub_right, 'is unknown when the ensures folds from the left',
+        ["ghost { from std.List use foldr }"-"ghost { from std.List use foldl }",
+         "foldr (λ item total. item -ℤ total)"-"foldl (λ total item. item -ℤ total)"], [], [],
+        rewrite(not_shown(unknown(compare, [foldr_resolved])), [t2(_), t3(_)])),
+    list_rewrite_expect(sub_right, 'is unknown when the foldr ghost import is commented out',
+        ["ghost { from std.List use foldr };"-"// ghost { from std.List use foldr };"], [], [],
+        rewrite(not_shown(unknown(compare, [foldr_resolved])), [t2(_), t3(_)])),
+    list_rewrite_expect(sub_right, 'is outside the fragment when the specs do not import foldr',
+        [], ["use List, [], foldr, ◌∷◌"-"use List, [], ◌∷◌"], [],
+        not_in_fragment(not_imported(foldr))),
+    list_rewrite_expect(sub_right, 'T3 is unknown when the -ℤ import is missing',
+        [], ["use ℤ, ◌-ℤ◌"-"use ℤ"], [],
+        rewrite(not_shown(unknown(t3, [operators_resolved])), [t2(_)])),
+    list_rewrite_expect(list_length, 'T3 is unknown when the pos import is missing',
+        [], ["use ℤ, pos, ◌+ℤ◌"-"use ℤ, ◌+ℤ◌"], [],
+        rewrite(not_shown(unknown(t3, [operators_resolved])), [t2(_)])),
+    list_rewrite_expect(list_length, 'T3 does not apply when the rule counts by two',
+        [], ["base rest +ℤ pos 1)"-"base rest +ℤ pos 2)"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t2(_)])),
+    list_rewrite_expect(list_length, 'T3 does not apply when the rule names the item it ignores',
+        [], ["RightCountsFit base (_ ∷ rest)"-"RightCountsFit base (x ∷ rest)"], [],
+        rewrite(not_shown(does_not_apply(t3, [fits_def_matches_step])), [t2(_)])),
+    % A parameter named foldr hides std.List's foldr in the ensures.
+    list_rewrite_expect(sub_right, 'does not compare when a parameter hides foldr',
+        ["items: &[i64]"-"foldr: &[i64]", "in items.iter()"-"in foldr.iter()",
+         "(pos 1) items.now }"-"(pos 1) foldr.now }", "(pos 1) items.now }"-"(pos 1) foldr.now }"], [], [],
+        rewrite(not_shown(does_not_apply(compare, [prelude_names_unshadowed])), [t2(_), t3(_)])),
+    % dot's review of bd0ba3b: a literal outside i64 (which rustc refuses) is
+    % not a seed or a step the rewrite claims a fold from, whatever the contract
+    % says. The largest i64 base still matches.
+    list_rewrite_expect(list_length, 'T2 does not apply to a base outside i64',
+        ["acc: i64 = 0;"-"acc: i64 = 9223372036854775808;",
+         "(pos 0) items.now }"-"(pos 9223372036854775808) items.now }",
+         "(pos 0) items.now }"-"(pos 9223372036854775808) items.now }"], [], [],
+        rewrite(not_shown(does_not_apply(t2, [init_pure(acc)])), [])),
+    list_rewrite_expect(list_length, 'matches from the base i64::MAX',
+        ["acc: i64 = 0;"-"acc: i64 = 9223372036854775807;",
+         "(pos 0) items.now }"-"(pos 9223372036854775807) items.now }",
+         "(pos 0) items.now }"-"(pos 9223372036854775807) items.now }"], [], [],
+        rewrite(matched, [t2(_), t3(_)])),
+    list_rewrite_expect(list_length, 'T2 does not apply to a step literal outside i64',
+        ["acc += 1"-"acc += 9223372036854775808", "+ℤ pos 1)"-"+ℤ pos 9223372036854775808)"],
+        ["+ℤ pos 1)"-"+ℤ pos 9223372036854775808)"], [],
+        rewrite(not_shown(does_not_apply(t2, [step_arith_only(loop)])), [])),
+    step_rewrite_expect(count_items, 'T1 does not apply to a step literal outside i64',
+        ["acc += 1"-"acc += 9223372036854775808", "+ℤ pos 1)"-"+ℤ pos 9223372036854775808)"],
+        ["+ℤ pos 1)"-"+ℤ pos 9223372036854775808)"], [],
+        rewrite(not_shown(does_not_apply(t1, [step_arith_only(loop)])), [])),
+    maraca_check('Rattle: rewrite claims nothing for a right-fold mutant it does not match',
+        ( list_rewrite(sub_right, ["acc = item - acc"-"acc = acc - item"], [], [], R),
+          rewrite_claim(R, C), C \== "rewrite matched under checker rules; not Rattle-proved" )).
 
 % The fixed main computes the right fold's running values when it is generated.
 % [i64::MAX, 1, -1] fits as a right fold (-1, 0, i64::MAX) though it overflows
@@ -1789,6 +2349,228 @@ test_list_fold_fixed_swi :-
     ;   format('[SKIP] ~w: rustc not found~n', [T])
     ).
 
+% Stage 2, S2.4: test_fib/2 and test_tree_fib/2, two calls on N - 1 and N - 2,
+% .rs form only, emitted as a loop over two running values that stops at Fib n,
+% with the domain 0..92 checked by main. test_fib/2 is exponential in SWI, so
+% the large cases are checked against fib_iter/2, which is itself checked
+% against test_fib/2 on 0..20.
+:- dynamic test_tree_fib/2, rattle_tree_mul/2, rattle_fib_probe/2.
+test_tree_fib(0, 0).
+test_tree_fib(1, 1).
+test_tree_fib(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, test_tree_fib(N1, F1), test_tree_fib(N2, F2), F is F1 + F2.
+% F1 * F2: two calls, recognised as tree recursion, refused.
+rattle_tree_mul(0, 0).
+rattle_tree_mul(1, 1).
+rattle_tree_mul(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, rattle_tree_mul(N1, F1), rattle_tree_mul(N2, F2), F is F1 * F2.
+
+fib_iter(N, F) :- fib_iter(N, 0, 1, F).
+fib_iter(0, A, _, A) :- !.
+fib_iter(N, A, B, F) :- N > 0, N1 is N - 1, C is A + B, fib_iter(N1, B, C, F).
+
+fib_code(Pred, Opts, Code) :-
+    rattle_target:compile_predicate(Pred/2, [rattle_form(dialect)|Opts], Code).
+
+fib_loop(Name, Loop) :-
+    format(string(Loop),
+        "fn ~w(n: i64) -> i64 {\n    let mut prev: i64 = 1;\n    let mut curr: i64 = 0;\n    for _ in 0..n {\n        let next = prev + curr;\n        prev = curr;\n        curr = next;\n    }\n    curr\n}\n",
+        [Name]).
+
+test_fib_max :-
+    T = 'Rattle: 92 is the largest n whose Fib n fits in an i64; fib_iter agrees with test_fib on 0..20',
+    rattle_target:rattle_fib_max(Max),
+    (   Max == 92, fib_iter(92, F92), F92 =< 9223372036854775807,
+        fib_iter(93, F93), F93 > 9223372036854775807,
+        forall(between(0, 20, N), ( test_fib(N, A), fib_iter(N, B), A =:= B ))
+    ->  pass(T) ;   fail_test(T, Max) ).
+
+test_fib_golden :-
+    T = 'Rattle: test_fib/2 dialect form with input(args) matches golden file',
+    fib_code(test_fib, [input(args)], Code),
+    read_file_to_string('tests/fixtures/rattle/test_fib_args.rs', Golden, [encoding(utf8)]),
+    (   Code == Golden -> pass(T) ;   fail_test(T, 'differs from tests/fixtures/rattle/test_fib_args.rs') ).
+
+test_fib_dialect :-
+    forall(member(Pred, [test_fib, test_tree_fib]),
+        (   format(atom(T), 'Rattle: ~w/2 gets its .rs form through the multi-call hook, fixed and args, lint clean', [Pred]),
+            fib_loop(Pred, Loop),
+            (   rattle_compile_pattern(Pred/2, [rattle_form(dialect)], multicall_linear_recursion, _),
+                fib_code(Pred, [n(10)], F),
+                fib_code(Pred, [], F0),
+                fib_code(Pred, [input(args)], A),
+                sub_string(F, _, _, _, Loop), sub_string(A, _, _, _, Loop),
+                format(string(FCall), "println!(\"{}\", ~w(10));", [Pred]), sub_string(F, _, _, _, FCall),
+                format(string(F0Call), "println!(\"{}\", ~w(0));", [Pred]), sub_string(F0, _, _, _, F0Call),
+                sub_string(A, _, _, _, "if driver_input < 0 || driver_input > 92 {"),
+                format(string(ACall), "println!(\"{}\", ~w(driver_input));", [Pred]), sub_string(A, _, _, _, ACall),
+                \+ sub_string(F, _, _, _, "requires"), \+ sub_string(A, _, _, _, "#[unconfined]"),
+                \+ sub_string(A, _, _, _, "HashMap"),
+                lint_rattle_source(F, [form(dialect)], []), allowlist_problems(F, []),
+                lint_rattle_source(A, [form(dialect)], []), allowlist_problems(A, [])
+            ->  pass(T) ;   fail_test(T, 'bad .rs form') ) )).
+
+test_fib_plain_refused :-
+    T = 'Rattle: test_fib/2 has no .rt form or specs yet',
+    (   catch(( rattle_target:compile_predicate(test_fib/2, [], _), R1 = emitted ),
+              error(domain_error(rattle_supported_predicate, test_fib/2), _), R1 = refused),
+        R1 == refused,
+        catch(( rattle_target:compile_predicate(test_fib/2, [rattle_form(plain), input(args)], _), R2 = emitted ),
+              error(domain_error(rattle_supported_predicate, test_fib/2), _), R2 = refused),
+        R2 == refused,
+        catch(( rattle_specs(test_fib/2, _), R3 = emitted ),
+              error(domain_error(rattle_supported_predicate, test_fib/2), _), R3 = refused),
+        R3 == refused
+    ->  pass(T) ;   fail_test(T, 'plain form or specs emitted') ).
+
+test_fib_fixed_refused :-
+    T = 'Rattle: fixed Fibonacci main refuses n outside 0..92 and an unknown input at generation',
+    (   fib_code(test_fib, [n(92)], _),
+        catch(fib_code(test_fib, [n(93)], _), error(domain_error(rattle_fib_n, 93), _), C1 = true), C1 == true,
+        catch(fib_code(test_fib, [n(-1)], _), error(domain_error(rattle_fib_n, -1), _), C2 = true), C2 == true,
+        catch(fib_code(test_fib, [n(ten)], _), error(type_error(integer, ten), _), C3 = true), C3 == true,
+        catch(fib_code(test_fib, [input(stdin)], _), error(domain_error(rattle_input, stdin), _), C4 = true), C4 == true
+    ->  pass(T) ;   fail_test(T, 'out-of-domain n or unknown input accepted') ).
+
+% Assert Clauses as rattle_fib_probe/2, try its .rs form, then remove them.
+probe_fib(Clauses, Result) :-
+    retractall(rattle_fib_probe(_, _)),
+    forall(member(C, Clauses), assertz(C)),
+    call_cleanup(
+        catch(( rattle_target:compile_predicate(rattle_fib_probe/2, [rattle_form(dialect)], _), Result = emitted ),
+              error(domain_error(rattle_supported_predicate, rattle_fib_probe/2), _), Result = refused),
+        retractall(rattle_fib_probe(_, _))).
+
+% fib_rec(+N, +F, +Body, -Clause): rattle_fib_probe(N, F) :- Body.
+fib_rec(N, F, Body, (rattle_fib_probe(N, F) :- Body)).
+
+% Fibonacci only in its exact shape. The accepted shapes go through the same
+% probe, so a refusal below isn't the probe failing for another reason.
+test_fib_shapes :-
+    T = 'Rattle: Fibonacci accepted only in its exact shape',
+    B0 = (rattle_fib_probe(0, 0) :- true),
+    B1 = (rattle_fib_probe(1, 1) :- true),
+    fib_rec(Na, Fa, (Na > 1, Na1 is Na - 1, Na2 is Na - 2, rattle_fib_probe(Na1, Fa1), rattle_fib_probe(Na2, Fa2), Fa is Fa1 + Fa2), Ca),
+    fib_rec(Nb, Fb, (Nb > 1, Nb1 is Nb - 1, Nb2 is Nb - 2, rattle_fib_probe(Nb1, Fb1), rattle_fib_probe(Nb2, Fb2), Fb is Fb2 + Fb1), Cb),
+    fib_rec(Nc, Fc, (Nc > 1, Nc1 is Nc + -1, Nc2 is Nc + -2, rattle_fib_probe(Nc1, Fc1), rattle_fib_probe(Nc2, Fc2), Fc is Fc1 + Fc2), Cc),
+    fib_rec(Nd, Fd, (Nd > 0, Nd1 is Nd - 1, Nd2 is Nd - 2, rattle_fib_probe(Nd1, Fd1), rattle_fib_probe(Nd2, Fd2), Fd is Fd1 + Fd2), Cd),
+    fib_rec(Ne, Fe, (Ne >= 2, Ne1 is Ne - 1, Ne2 is Ne - 2, rattle_fib_probe(Ne1, Fe1), rattle_fib_probe(Ne2, Fe2), Fe is Fe1 + Fe2), Ce),
+    fib_rec(Nf, Ff, (Nf1 is Nf - 1, Nf2 is Nf - 2, rattle_fib_probe(Nf1, Ff1), rattle_fib_probe(Nf2, Ff2), Ff is Ff1 + Ff2), Cf),
+    fib_rec(Ng, Fg, (Ng > 1, Ng1 is Ng - 1, Ng2 is Ng - 3, rattle_fib_probe(Ng1, Fg1), rattle_fib_probe(Ng2, Fg2), Fg is Fg1 + Fg2), Cg),
+    fib_rec(Nh, Fh, (Nh > 1, Nh1 is Nh - 1, Nh2 is Nh - 2, rattle_fib_probe(Nh2, Fh2), rattle_fib_probe(Nh1, Fh1), Fh is Fh1 + Fh2), Ch),
+    fib_rec(Ni, Fi, (Ni > 1, Ni2 is Ni - 2, Ni1 is Ni - 1, rattle_fib_probe(Ni1, Fi1), rattle_fib_probe(Ni2, Fi2), Fi is Fi1 + Fi2), Ci),
+    fib_rec(Nj, Fj, (Nj > 1, Nj1 is Nj - 1, Nj2 is Nj - 2, rattle_fib_probe(Nj1, Fj1), rattle_fib_probe(Nj2, Fj2), Fj is Fj1 * Fj2), Cj),
+    fib_rec(Nk, Fk, (Nk > 1, Nk1 is Nk - 1, Nk2 is Nk - 2, rattle_fib_probe(Nk1, Fk1), rattle_fib_probe(Nk2, _), Fk is Fk1 + Fk1), Ck),
+    fib_rec(Nl, Fl, (Nl > 1, Nl1 is Nl - 1, Nl2 is Nl - 2, rattle_fib_probe(Nl1, Fl1), rattle_fib_probe(Nl2, Fl2), Fl is Fl1 - Fl2), Cl),
+    fib_rec(Nm, Fm, (Nm > 1, Nm < 100, Nm1 is Nm - 1, Nm2 is Nm - 2, rattle_fib_probe(Nm1, Fm1), rattle_fib_probe(Nm2, Fm2), Fm is Fm1 + Fm2), Cm),
+    fib_rec(No, Fo, (No > 1, No1 is No - 1, No2 is No - 2, rattle_fib_probe(No1, Fo1), rattle_fib_probe(No2, Fo2), Fo is Fo1 + Fo2 + 1), Co),
+    fib_rec(Np, Fp, (Np > 1, Np1 is Np - 1, _Np2 is Np - 2, rattle_fib_probe(Np1, Fp1), rattle_fib_probe(Np1, Fp2), Fp is Fp1 + Fp2), Cp),
+    fib_rec(Nq, Fq, (Nq > 1, Nq1 is Nq - 1, Nq2 is Nq - 2, rattle_other_mod:rattle_fib_probe(Nq1, Fq1), rattle_fib_probe(Nq2, Fq2), Fq is Fq1 + Fq2), Cq),
+    findall(Label-R,
+        (   member(Label-Clauses, [
+                'canonical'-[B0, B1, Ca],
+                'F2 + F1'-[B0, B1, Cb],
+                'N + -1, N + -2'-[B0, B1, Cc],
+                'base clauses swapped'-[B1, B0, Ca],
+                'base p(0, 1)'-[(rattle_fib_probe(0, 1) :- true), B1, Ca],
+                'base p(1, 2)'-[B0, (rattle_fib_probe(1, 2) :- true), Ca],
+                'base p(1, 1.0)'-[B0, (rattle_fib_probe(1, 1.0) :- true), Ca],
+                'one base clause'-[B0, Ca],
+                'third base clause'-[B0, B1, (rattle_fib_probe(2, 1) :- true), Ca],
+                'guard N > 0'-[B0, B1, Cd],
+                'guard N >= 2'-[B0, B1, Ce],
+                'no guard'-[B0, B1, Cf],
+                'N - 3'-[B0, B1, Cg],
+                'calls swapped'-[B0, B1, Ch],
+                'steps swapped'-[B0, B1, Ci],
+                'F1 * F2'-[B0, B1, Cj],
+                'F1 + F1'-[B0, B1, Ck],
+                'F1 - F2'-[B0, B1, Cl],
+                'extra goal'-[B0, B1, Cm],
+                'F1 + F2 + 1'-[B0, B1, Co],
+                'both calls on N1'-[B0, B1, Cp],
+                'call in another module'-[B0, B1, Cq],
+                'two recursive clauses'-[B0, B1, Ca, Cb]]),
+            probe_fib(Clauses, R)
+        ),
+        Rs),
+    Want = ['canonical'-emitted, 'F2 + F1'-emitted, 'N + -1, N + -2'-emitted,
+            'base clauses swapped'-emitted,
+            'base p(0, 1)'-refused, 'base p(1, 2)'-refused, 'base p(1, 1.0)'-refused,
+            'one base clause'-refused, 'third base clause'-refused,
+            'guard N > 0'-refused, 'guard N >= 2'-refused, 'no guard'-refused, 'N - 3'-refused,
+            'calls swapped'-refused, 'steps swapped'-refused, 'F1 * F2'-refused,
+            'F1 + F1'-refused, 'F1 - F2'-refused, 'extra goal'-refused, 'F1 + F2 + 1'-refused,
+            'both calls on N1'-refused, 'call in another module'-refused,
+            'two recursive clauses'-refused],
+    (   Rs == Want ->  pass(T) ;   fail_test(T, Rs) ).
+
+% A renamed Fibonacci shape gets its own name; a Rattle reserved word gets a
+% trailing _, and a name main uses is refused.
+with_fib_shape(Name, Goal) :-
+    H0 =.. [Name, 0, 0], H1 =.. [Name, 1, 1],
+    H2 =.. [Name, N, F], C1 =.. [Name, N1, F1], C2 =.. [Name, N2, F2],
+    assertz(H0), assertz(H1),
+    assertz((H2 :- N > 1, N1 is N - 1, N2 is N - 2, C1, C2, F is F1 + F2)),
+    functor(G, Name, 2),
+    call_cleanup(Goal, retractall(G)).
+
+test_fib_renamed :-
+    T = 'Rattle: a renamed Fibonacci shape gets its own name; ghost is mapped, driver_input refused',
+    (   with_fib_shape(ghost, rattle_target:compile_predicate(ghost/2, [rattle_form(dialect), n(3)], Ghost)),
+        sub_string(Ghost, _, _, _, "fn ghost_(n: i64) -> i64 {"),
+        sub_string(Ghost, _, _, _, "println!(\"{}\", ghost_(3));"),
+        with_fib_shape(driver_input,
+            catch(( rattle_target:compile_predicate(driver_input/2, [rattle_form(dialect)], _), R = emitted ),
+                  error(domain_error(rattle_predicate_name, driver_input), _), R = refused)),
+        R == refused
+    ->  pass(T) ;   fail_test(T, 'renamed Fibonacci code wrong') ).
+
+test_maraca_fib :-
+    maraca_check('Rattle: Fibonacci .rs forms parse (maraca-pl)',
+        ( fib_code(test_fib, [n(10)], F), parses(F), fib_code(test_fib, [input(args)], A), parses(A) )).
+
+% The driver build on the whole domain, and its refusals, with overflow checks
+% on (which would panic if the loop computed Fib 93 for n = 92) and optimized
+% without them.
+test_fib_swi :-
+    T = 'Rattle: Fibonacci driver matches SWI on 0..92 and refuses outside it (overflow checks on and -O)',
+    (   process_which(rustc)
+    ->  fib_code(test_fib, [input(args)], Code),
+        forall(member(Flags, [['-C', 'overflow-checks=on'], ['-O', '-C', 'overflow-checks=off']]),
+            with_built_flags(Code, rattle_fib, Flags, Bin, fib_cases(Bin, Flags, T), T))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+fib_cases(Bin, Flags, T) :-
+    findall(N-Got,
+        (   between(0, 92, N), number_string(N, Arg),
+            run_bin(Bin, [Arg], S, O),
+            fib_iter(N, Expected),
+            \+ ( S == exit(0), number_string(Got0, O), Got0 =:= Expected ),
+            Got = S-O
+        ),
+        Bad),
+    findall(Arg-S-O, ( member(Arg, ["93", "-1", "9223372036854775807", "abc", "2.0"]), run_bin(Bin, [Arg], S, O) ), Rs),
+    run_bin(Bin, [], SM, OM),
+    (   Bad == [],
+        forall(member(_-S-O, Rs), ( S == exit(2), O == "" )),
+        SM == exit(2), OM == ""
+    ->  format('[PASS] ~w (~w)~n', [T, Flags])
+    ;   fail_test(T, cases(Flags, Bad, Rs, SM-OM))
+    ).
+
+test_fib_fixed_swi :-
+    T = 'Rattle: fixed Fibonacci main builds with rustc and matches SWI',
+    (   process_which(rustc)
+    ->  forall(member(N, [0, 1, 2, 10, 92]),
+            (   fib_code(test_fib, [n(N)], Code), fib_iter(N, Expected),
+                with_built(Code, rattle_fibf, Bin,
+                    (   run_bin(Bin, [], S, O),
+                        (   S == exit(0), number_string(Got, O), Got =:= Expected
+                        ->  format('[PASS] ~w (n = ~w)~n', [T, N])
+                        ;   fail_test(T, mismatch(N, S, O, Expected)) ) ), T) ))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
 % Check 9: rewrite check, slice R1 of docs/proposals/RATTLE_REWRITE_PROOFS.md
 % (tests/rattle_check/rewrite_check.pl). T1 turns the loop into a checked
 % left fold in Either Panic; T3, under a requires that is the resolved
@@ -2001,10 +2783,20 @@ run_tests :-
     test_maraca_steps_plain, test_antt_fixities, test_steps_contract_search, test_steps_contract_pinned,
     test_steps_contract_finds, test_steps_rewrite_check, test_steps_theorem_samples, test_steps_rewrite_mutants,
     test_driver_totals, test_fixed_totals_refused, test_driver_totals_spec,
-    test_factorial_max, test_factorial_golden, test_factorial_dialect, test_factorial_plain_refused,
+    test_factorial_max, test_factorial_golden, test_factorial_dialect, test_factorial_plain,
+    test_maraca_factorial_plain, test_antt_le_fixity, test_factorial_contract_search, test_factorial_contract_pinned,
+    test_factorial_contract_finds, test_factorial_contract_same_function, test_factorial_contract_fuel,
+    test_factorial_contract_refuses, test_factorial_rewrite_claims_nothing,
     test_factorial_fixed_refused, test_factorial_shapes, test_factorial_renamed, test_maraca_factorial,
     test_factorial_swi, test_factorial_fixed_swi,
-    test_list_fold_golden, test_list_fold_dialect, test_allowlist_rev, test_list_fold_plain_refused,
+    test_fib_max, test_fib_golden, test_fib_dialect, test_fib_plain_refused, test_fib_fixed_refused,
+    test_fib_shapes, test_fib_renamed, test_maraca_fib, test_fib_swi, test_fib_fixed_swi,
+    test_list_fold_golden, test_list_fold_dialect, test_allowlist_rev,
+    test_list_fold_plain, test_allowlist_skips_contracts, test_antt_bignum,
+    test_list_fold_plain_negative_base, test_maraca_list_fold_plain,
+    test_list_fold_contract_search, test_list_fold_contract_pinned, test_list_fold_contract_finds,
+    test_list_fold_contract_refuses, test_list_fold_rewrite_check, test_list_fold_theorem_samples,
+    test_list_fold_rewrite_mutants,
     test_list_fold_fixed_refused, test_list_fold_shapes, test_list_fold_base_refused, test_list_fold_other_module,
     test_list_fold_renamed,
     test_maraca_list_fold, test_driver_right_totals_spec, test_list_fold_swi, test_list_fold_sub_order,
