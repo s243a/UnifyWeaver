@@ -451,22 +451,27 @@ class Head:
     def support(self, words, senses):
         """Training support. positives: gold rows per sense. contrastive: rows
         from a word with at least two senses whose keys differ, the only rows
-        that move a shared angle or key (a one-sense word has zero gradient)."""
+        that move a shared angle or key (a one-sense word has zero gradient).
+        rotatable_positives: contrastive rows whose gold sense has a real
+        rotation plane (direct support for that concept's angle)."""
         K = self.keys()
-        pos, con = {}, {}
+        pos, con, rot = {}, {}, {}
         for w, s in zip(words, senses):
             idx = self.inv.of(w)
             sid = f"{w}/{s}"
             pos[sid] = pos.get(sid, 0) + 1
             i = self.inv.index[sid]
+            c = self.inv.senses[i].concept
             if len(idx) > 1 and all(G.angle(K[i], K[j]) >= COLLIDE_TOL for j in idx if j != i):
-                c = self.inv.senses[i].concept
                 con[c] = con.get(c, 0) + 1
-        return {"positives": pos, "contrastive_by_concept": con}
+                if self.planes[i].ok:  # the gold sense itself rotates (not self-anchored, no fallback)
+                    rot[c] = rot.get(c, 0) + 1
+        return {"positives": pos, "contrastive_by_concept": con, "rotatable_positives_by_concept": rot}
 
     def gradient_support(self, H, words, senses):
         """Gradient norm per shared parameter (concept angle or key group) at the
-        current parameters: zero means no training signal reaches it."""
+        current parameters. A zero at one point does not prove that no signal
+        exists elsewhere; read it beside the support counts."""
         multi = [len(self.inv.of(w)) > 1 for w in words]
         sel = [i for i, m in enumerate(multi) if m]
         ws, ss = [words[i] for i in sel], [senses[i] for i in sel]

@@ -75,21 +75,26 @@ def main(argv=None):
     ap.add_argument("--features", required=True)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--epochs", type=int, default=300)
+    ap.add_argument("--revision", help="required model revision (the pinned run); omit only for --tiny smoke features")
     ap.add_argument("--out")
     a = ap.parse_args(argv)
     items = X.compat_items()
     texts = [it.text for it in items]
     words = [it.word for it in items]
     inv = Hd.compat_inventory()
-    H, lex, meta = X.load(a.features, texts=texts, words=words, inv=inv)
+    H, lex, meta = X.load(a.features, texts=texts, words=words, inv=inv, revision=a.revision)
+    if a.revision is None and meta.get("model") != "tiny_random_bert":
+        ap.error("--revision is required for real-model features")
     res = run_arms(H, lex, words, [it.sense for it in items], [it.template for it in items],
                    texts, inv, seed=a.seed, epochs=a.epochs, seq_keys=meta["masked_seq_sha256"])
-    res["features"] = {k: meta[k] for k in ("model", "revision", "corpus_sha256", "H_sha256", "E_sha256")}
+    res["features"] = {k: meta.get(k) for k in ("model", "revision", "resolved_commit", "vocab_sha256",
+                                                "corpus_sha256", "items_sha256", "inventory_sha256",
+                                                "H_sha256", "E_sha256")}
     for arm, r in res["arms"].items():
         print(f"{arm:15s} top1 (tie-adjusted) {r['top1_tie_adjusted']:.3f}  coverage {r['coverage']:.2f}  "
               f"answered {r['answered_accuracy']}  unresolved {r['unresolved']}")
     if a.out:
-        Path(a.out).write_text(json.dumps(res, indent=1, default=float))
+        Path(a.out).write_text(json.dumps(res, indent=1, default=float, allow_nan=False))
 
 
 if __name__ == "__main__":

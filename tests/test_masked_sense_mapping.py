@@ -367,6 +367,10 @@ class Numerics(unittest.TestCase):
         self.assertEqual(sup["positives"]["awesome/awesome_great"], 1)
         # one-sense words and collided can/* add nothing that moves a shared key
         self.assertEqual(sup["contrastive_by_concept"], {"praise": 2, "cold_temp": 1})
+        self.assertEqual(sup["rotatable_positives_by_concept"], {"praise": 2, "cold_temp": 1})
+        sup = h.support(["sick", "sick"], ["ill", "great"])  # sick/ill has no anchor: no plane
+        self.assertEqual(sup["contrastive_by_concept"], {"illness": 1, "praise": 1})
+        self.assertEqual(sup["rotatable_positives_by_concept"], {"praise": 1})
         learned = Hd.Head(self.inv, self.lex, "learned", HDIM)
         H = np.random.default_rng(0).normal(size=(len(words), HDIM))
         g = learned.gradient_support(H, words, senses)

@@ -34,8 +34,10 @@ def family_split(families, seed, *, val=0.2, test=0.2, strata=None):
     family may span several strata (a cue-swapped minimal pair across senses)
     and counts toward each. Per stratum with n families, test and val each get
     about round(share * n), at least 1 when n >= 3; families are taken in a
-    seeded order while every stratum they touch still needs that part. Fails
-    if a stratum with >= 3 families then lacks a part."""
+    seeded order while every stratum they touch still needs that part. The
+    allocation is greedy: if a stratum with >= 3 families then lacks a part it
+    fails to allocate (another assignment might exist). Freeze the accepted
+    assignment before subsampling rare positives for k = 0/2/6."""
     families = list(families)
     strata = list(strata) if strata is not None else [None] * len(families)
     fam_strata = {}
@@ -66,7 +68,7 @@ def family_split(families, seed, *, val=0.2, test=0.2, strata=None):
                 have["train"][s] += 1
     short = [(s, p) for s, n in n_in.items() if n >= 3 for p in PARTS if have[p][s] == 0]
     if short:
-        raise ValueError(f"split infeasible: no family for {short}")
+        raise ValueError(f"could not allocate families: no family for {short}")
     return [part_of[f] for f in families]
 
 

@@ -64,7 +64,8 @@ dictionary order. The anchors' own senses are one-sense inventories.
   `pair_ceiling`.
 - `head.py`: inventory, the head, analytic gradients, training, thresholds, metrics.
 - `splits.py`: allocates whole template families (a family may span senses, as a cue-swapped
-  minimal pair does) under per-stratum counts, fails if a stratum would lack a part, and refuses a
+  minimal pair does) greedily under per-stratum counts, reports a failure to allocate if a stratum
+  would lack a part (another assignment might exist), and refuses a
   plain, masked or tokenizer-masked sequence on two sides.
 - `export_features.py`: one frozen BERT pass per sentence with the word masked; saves only the
   masked-slot states and the input lexical rows, with hashes, shapes and dtypes. `load` binds
