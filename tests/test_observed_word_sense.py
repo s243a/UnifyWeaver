@@ -240,31 +240,87 @@ class TinyBert(unittest.TestCase):
         try:
             out = Path(d) / "obs.json"
             args = ["--tiny", "--out", str(out), "--seeds", "0", "1", "--restarts", "3",
-                    "--bootstrap", "20"]
+                    "--bootstrap", "20", "--null-seeds", "0", "1"]
             O.main(args)
             r1 = json.loads(out.read_text())
             O.main(args)
             r2 = json.loads(out.read_text())
             for r in (r1, r2):
                 r.pop("runtime_s")
+                for m in r["models"].values():
+                    m.pop("runtime_s")
             self.assertEqual(r1, r2, "same seed, same JSON")
-            self.assertEqual(r1["n_sentences"], 400)
-            self.assertEqual(r1["n_matched"], 64)
-            for name in O.READOUTS:
-                rr = r1["readouts"][name]
-                self.assertEqual(set(rr["arms"]), set(O.ARMS))
-                self.assertEqual(rr["refused"]["o"], 0)
-                for arm in O.ARMS:
-                    a = rr["arms"][arm]
-                    for x in (a["q1_macro_ari"], a["q2_macro_acc"],
-                              *a["q3"]["crossed"].values(), *a["q3"]["margin"].values()):
-                        self.assertTrue(np.isfinite(x))
-                # the masked-only vector has no own-vs-other margin with matched anchors
-                for v in rr["arms"]["a"]["q3_matched"]["margin"].values():
-                    self.assertAlmostEqual(v, 0.0, places=9)
-            self.assertIn("M3_alignment_pass", r1["predeclared"])
+            rc = r1["receipt"]
+            self.assertEqual(rc["n_sentences"], 400)
+            self.assertEqual(rc["n_matched"], 64)
+            self.assertEqual(len(rc["corpus_sha256"]), 64)
+            self.assertEqual(set(r1["models"]), {"trained", "random_init_0", "random_init_1"})
+            for m in r1["models"].values():
+                for name in O.READOUTS:
+                    rr = m["readouts"][name]
+                    self.assertEqual(set(rr["arms"]), set(O.ARMS))
+                    self.assertEqual(sum(rr["refused_predeclared_main"].values()), 0)
+                    for arm in O.ARMS:
+                        a = rr["arms"][arm]
+                        for x in (a["q1_macro_ari"], a["q2_macro_acc"],
+                                  *a["q3"]["crossed"].values(), *a["q3"]["margin"].values()):
+                            self.assertTrue(np.isfinite(x))
+                    # the masked-only vector has no own-vs-other margin with matched anchors
+                    for v in rr["arms"]["a"]["q3_matched"]["margin"].values():
+                        self.assertAlmostEqual(v, 0.0, places=9)
+            p = r1["predeclared"]
+            for k in ("M1_pass", "M2_pass", "M3_alignment_pass", "M3_trained_weight_increment_pass"):
+                self.assertIn(k, p)
+            # the trained-vs-null interval is over paired per-draw differences
+            S = r1["o_crossed_bootstrap_samples"]
+            for w in ("cool", "sick"):
+                diff = np.array(S["trained"]["pooled"][w]) - np.mean(
+                    [S["random_init_0"]["pooled"][w], S["random_init_1"]["pooled"][w]], axis=0)
+                np.testing.assert_allclose(p["M3_trained_weight_increment"][w]["ci"],
+                                           O._ci(diff), atol=1e-12)
         finally:
             shutil.rmtree(d)
+
+
+class Gates(unittest.TestCase):
+    def test_splits_shared_disjoint_and_checked(self):
+        items = C.build_corpus()
+        sp = O.make_splits(items, [0, 1, 2])
+        self.assertEqual(sp, O.make_splits(items, [0, 1, 2]))
+        for fit in sp.values():
+            fit = set(fit)
+            for f in (lambda it: it.text, O.masked_text):
+                a = {f(it) for it in items if it.template in fit}
+                b = {f(it) for it in items if it.template not in fit}
+                self.assertFalse(a & b)
+        # a duplicated sentence across templates is caught
+        dup = items + [C.Item("sick", "ill", "illness", "formal", "sick/ill/99", "x", items[0].text)]
+        with self.assertRaises(ValueError):
+            for seed in range(20):
+                O.make_splits(dup, [seed])
+
+    def test_refused_row_fails_every_gate(self):
+        items = C.build_corpus()
+        e = np.eye(6)
+        place = {("awesome", "awesome_great"): e[0], ("cold", "cold_chilly"): e[1],
+                 ("sick", "great"): e[0], ("cool", "excellent"): e[0],
+                 ("cool", "chilly"): e[1], ("sick", "ill"): e[2],
+                 ("can", "container"): e[3], ("can", "able"): e[4],
+                 ("fly", "insect"): e[5], ("fly", "travel_by_air"): e[4]}
+        rng = np.random.default_rng(0)
+        V = np.array([place[(it.word, it.sense)] for it in items]) + 1e-3 * rng.normal(size=(400, 6))
+        sp, dr = O.make_splits(items, [0, 1]), O.make_draws(items, np.random.default_rng(1), 30)
+        W = V + 1e-3 * rng.normal(size=V.shape)
+        good, gs = O.evaluate(items, {"pooled": (V, W), "token": (V, W)}, sp, dr, restarts=3)
+        g = O.gates(good, gs, [], [])
+        self.assertTrue(g["M1_pass"] and g["M2_pass"] and g["M3_alignment_pass"])
+        self.assertIsNone(g["M3_trained_weight_increment_pass"])
+        Wb = W.copy()
+        Wb[5] = -V[5]  # antipodal: the midpoint is refused for one sentence
+        bad, bs = O.evaluate(items, {"pooled": (V, Wb), "token": (V, W)}, sp, dr, restarts=3)
+        g = O.gates(bad, bs, [], [])
+        self.assertEqual(g["refused_predeclared_rows"], 1)
+        self.assertFalse(g["M1_pass"] or g["M2_pass"] or g["M3_alignment_pass"])
 
 
 if __name__ == "__main__":

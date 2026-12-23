@@ -115,11 +115,13 @@ For each ambiguous word (sick, cool, can, fly), seeds 0 to 4:
   own-vs-other margin by construction. The contrasts are recomputed with
   these anchor centroids. A different question from the gate, reported
   only.
-- **Random-weight null (diagnostic).** The same run with BERT-base's
-  architecture and tokenizer but random weights (`--random-init`). Word
+- **Random-weight nulls.** BERT-base's architecture and tokenizer with
+  random weights, init seeds 0, 1 and 2, in the same run as the trained
+  model, on the same template splits and the same bootstrap draws. Word
   overlap between templates alone can give small positive contrasts (a
-  tiny random BERT does on CPU), so this shows how much of any result
-  the trained weights are responsible for.
+  tiny random BERT does on CPU), so the nulls show how much of a result
+  the trained weights are responsible for. M1 and M2 are reported for
+  each null too, without extra gates.
 
 Revision before any real run (Dec 23): Q3 first used shared frames for
 targets and anchors, with `â` as the control `o` had to beat. In a shared
@@ -137,10 +139,25 @@ with dot before the PC run).
 - **M3-alignment (concepts line up with the a priori map).** Pooled
   `o`: both crossed contrasts (cool, sick) > 0 with the 95% template
   bootstrap interval above 0.
+- **M3-trained-weight increment (gate, dot).** For both crossed
+  contrasts, pooled `o` of the trained model minus the mean of the three
+  nulls' pooled `o`, > 0, with the 95% interval of the per-draw paired
+  differences (the same template draws for every model) above 0. This is
+  evidence on this corpus and this null ensemble, not proof that
+  pretrained semantics caused the difference.
 - **M3-increment (diagnostic, not a gate).** `contrast(o) − contrast(â)`
   and `contrast(o) − contrast(b̂)` with paired bootstrap intervals:
   passing alignment alone doesn't show that adding the word, or taking
   the midpoint, helped.
+- **Refusals.** Any refused row in a predeclared arm (`o`, `â`, `b̂`) of
+  the trained model, or a refused row in a null's pooled `o`, fails the
+  gates it feeds, with the count reported. Exploratory arms count their
+  refusals separately.
+
+M1 and M2 are also reported for sick and cool alone: can and fly are
+part-of-speech controls and carry no claim about senses within one part
+of speech. Within-register clustering is reported for sick and cool
+wherever both senses have at least 8 sentences in that register.
 
 No metric is swapped after the run.
 
@@ -153,14 +170,23 @@ reported; if it beats the sense ARI, M1 is noted as register-driven.
 
 One JSON of counts and figures (no sentences beyond the templates, which
 are in the repo anyway), and, if matplotlib is present, a 2-D PCA plot of
-each word's `o` coloured by sense. Results go in a draft PR; nothing
+each word's `o` coloured by sense. The JSON's receipt holds the corpus
+SHA-256, the model and tokenizer revision (Hugging Face commit hash),
+the null init seeds, the split template ids per seed, the bootstrap seed
+and the per-draw `o` contrasts of every model. Beside the gates it
+reports the Q2 majority baseline, template counts, and the distribution
+of `cos(â, b̂)` and of the angle from `o` to `b̂` (half the `â`–`b̂`
+angle). Template splits are drawn once per seed and shared by every
+readout, arm and model; the run checks that no sentence, plain or
+masked, is on both sides. The centred arm's Q2 centre is fitted on each
+split's fitting templates only. Results go in a draft PR; nothing
 merges until John says so.
 
 ## Files
 
 - `corpus.py`: the templates, sense inventory and matched frames.
 - `observed_sense.py`: encoder wrapper, midpoint, clustering, metrics,
-  plots, CLI (`--tiny` for a CPU smoke run, `--random-init` for the null).
+  plots, CLI (`--tiny` for a CPU smoke run, `--null-seeds` for the random-init nulls).
 - `tests/test_observed_word_sense.py`: midpoint math (unit norm, equal
   angles, `a = b` gives `â`, antipodal refused, scale invariance), the
   one-WordPiece and exactly-once checks, mask position, pooling ignores

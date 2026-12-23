@@ -12,11 +12,12 @@ layer's states over the sentence's non-special tokens) and token (the
 state at the target's slot). See PLAN.md for the tests and the
 predeclared match criteria.
 
-Usage (John's PC):
+Usage (John's PC; one run does the trained model and three random-init
+nulls of the same architecture, paired on the same bootstrap draws):
     python3 examples/observed_word_sense/observed_sense.py \
-        --model bert-base-uncased --device cuda --out observed_sense.json \
-        --fig-dir observed_sense_fig
-CPU smoke run with a tiny random-weight BERT (no download):
+        --model bert-base-uncased --device cuda \
+        --out observed_sense.json --fig-dir observed_sense_fig
+CPU smoke run with tiny random-weight BERTs (no download):
     python3 examples/observed_word_sense/observed_sense.py --tiny --out /tmp/obs.json
 """
 
@@ -181,11 +182,11 @@ def tiny_bert(seed=0, hidden=32, layers=2, heads=2):
 # Arms
 # ---------------------------------------------------------------------------
 
-def make_arms(A, B, mean_rows=None):
+def make_arms(A, B, centre_rows=None):
     """Per-sentence unit vectors for each arm. Refused rows -> None and a count.
 
-    o_c centres by the mean unit vector over the first mean_rows rows (all
-    rows when None), so diagnostic sentences don't move the centre."""
+    o_c centres by the mean unit vector over centre_rows (indices; all rows
+    when None), so held-out or diagnostic sentences need not move the centre."""
     n = len(A)
     arms = {k: [None] * n for k in ARMS}
     refused = {k: 0 for k in ARMS}
@@ -204,11 +205,12 @@ def make_arms(A, B, mean_rows=None):
             ua[i], ub[i] = unit(A[i]), unit(B[i])
         except Refused:
             pass
-    ok = [i for i in range(n if mean_rows is None else mean_rows) if ua[i] is not None]
+    rows = range(n) if centre_rows is None else centre_rows
+    ok = [i for i in rows if ua[i] is not None]
     mu = np.mean([ua[i] for i in ok] + [ub[i] for i in ok], axis=0) if ok else None
     for i in range(n):
         try:
-            if ua[i] is None:
+            if ua[i] is None or mu is None:
                 raise Refused("zero norm")
             arms["o_c"][i] = midpoint(ua[i] - mu, ub[i] - mu)
         except Refused:
@@ -295,12 +297,44 @@ def purity(truth, pred):
     return tot / len(truth)
 
 
-def split_templates(items, rng):
-    """Per (word, sense): a random half of the templates for fitting, the rest held out."""
-    fit = set()
+
+
+def masked_text(it):
+    """The sentence as BERT sees it with the target masked (for disjointness checks)."""
+    return " ".join("[MASK]" if w == it.word else w for w in it.text.split(" "))
+
+
+def make_splits(items, seeds, base=1000):
+    """One template split per seed, shared by every readout, arm and model.
+
+    Per (word, sense): a random half of the templates for fitting, the rest
+    held out. Asserts that no sentence, plain or masked, is on both sides."""
     groups = {}
     for it in items:
         groups.setdefault((it.word, it.sense), set()).add(it.template)
+    splits = {}
+    for seed in seeds:
+        rng = np.random.default_rng(base + seed)
+        fit = set()
+        for key in sorted(groups):
+            ts = sorted(groups[key])
+            rng.shuffle(ts)
+            fit.update(ts[:len(ts) // 2])
+        for f in (lambda it: it.text, masked_text):
+            a = {f(it) for it in items if it.template in fit}
+            b = {f(it) for it in items if it.template not in fit}
+            if a & b:
+                raise ValueError(f"seed {seed}: sentences on both sides of the split: {sorted(a & b)[:3]}")
+        splits[seed] = sorted(fit)
+    return splits
+
+
+def split_templates(items, rng):
+    """A single split from rng (kept for tests)."""
+    groups = {}
+    for it in items:
+        groups.setdefault((it.word, it.sense), set()).add(it.template)
+    fit = set()
     for key in sorted(groups):
         ts = sorted(groups[key])
         rng.shuffle(ts)
@@ -356,98 +390,97 @@ def contrasts(items, vecs, tpl_weights=None, anchors=None):
     return {"crossed": crossed, "margin": margin, "offset_cos": offset}
 
 
-def bootstrap_contrasts(items, vecs_by_arm, rng, draws=1000):
-    """Resample templates within each (word, sense) with replacement; the same draw for every arm."""
+def make_draws(items, rng, draws=1000):
+    """Template bootstrap draws (template id -> count), resampled within each
+    (word, sense) of the Q3 words. The same list is used for every arm and model."""
     groups = {}
     for it in items:
         if it.word in ("sick", "cool", "awesome", "cold"):
             groups.setdefault((it.word, it.sense), set()).add(it.template)
-    groups = {k: sorted(v) for k, v in sorted(groups.items())}
-    samples = {a: [] for a in vecs_by_arm}
+    groups = [sorted(v) for _, v in sorted(groups.items())]
+    out = []
     for _ in range(draws):
         w = {}
-        for ts in groups.values():
+        for ts in groups:
             for t in rng.choice(ts, size=len(ts), replace=True):
-                w[t] = w.get(t, 0) + 1
-        for a, v in vecs_by_arm.items():
-            samples[a].append(contrasts(items, v, w))
-    return samples
+                w[str(t)] = w.get(str(t), 0) + 1
+        out.append(w)
+    return out
 
 
 def _ci(xs):
-    xs = np.array(xs)
+    xs = np.asarray(xs, dtype=np.float64)
     return [float(np.quantile(xs, 0.025)), float(np.quantile(xs, 0.975))]
 
 
+def _quantiles(x):
+    x = np.asarray(x, dtype=np.float64)
+    if not len(x):
+        return {"n": 0}
+    q = np.quantile(x, [0.0, 0.05, 0.5, 0.95, 1.0])
+    return {"n": int(len(x)), "mean": float(x.mean()), "min": float(q[0]), "q05": float(q[1]),
+            "median": float(q[2]), "q95": float(q[3]), "max": float(q[4])}
+
+
+def ab_geometry(A, B):
+    """cos(â, b̂) and the angle from the midpoint o to b̂ (half the â–b̂ angle), in degrees."""
+    cs, ang = [], []
+    for a, b in zip(A, B):
+        try:
+            c = float(np.clip(unit(a) @ unit(b), -1.0, 1.0))
+        except Refused:
+            continue
+        cs.append(c)
+        ang.append(math.degrees(math.acos(c)) / 2.0)
+    return {"cos_ab": _quantiles(cs), "angle_o_b_deg": _quantiles(ang)}
+
+
 # ---------------------------------------------------------------------------
-# Run
+# Evaluation of one model's vectors
 # ---------------------------------------------------------------------------
 
-def evaluate(all_items, enc_out, seeds=(0, 1, 2, 3, 4), restarts=20, draws=1000,
-             boot_seed=12345):
-    """all_items: the corpus, then (optionally) the matched-frame anchors."""
+WITHIN_REGISTER_MIN = 8  # sentences per sense for a within-register cluster test
+
+
+def evaluate(all_items, enc_out, splits, draws, restarts=20):
+    """all_items: the corpus, then the matched-frame anchors.
+    splits: {seed: fit template ids} (make_splits); draws: make_draws output.
+    Returns (results, o_crossed_samples) where the samples are per readout,
+    per word, one value per draw, for paired comparisons across models."""
     n_main = sum(1 for it in all_items if not it.template.startswith("frame/"))
     if any(it.template.startswith("frame/") for it in all_items[:n_main]):
         raise ValueError("matched-frame items must come after the corpus")
     items, matched = all_items[:n_main], all_items[n_main:]
-    res = {"n_sentences": len(items), "n_matched": len(matched),
-           "per_sense": {f"{w}/{s}": sum(1 for it in items if (it.word, it.sense) == (w, s))
-                         for w in C.INVENTORY for s, _ in C.INVENTORY[w]},
-           "readouts": {}}
+    seeds = sorted(splits)
+    res = {"readouts": {}}
+    samples = {}
     for r in READOUTS:
         A, B = enc_out[r]
-        all_arms, refused = make_arms(A, B, mean_rows=n_main)
+        all_arms, refused = make_arms(A, B, centre_rows=range(n_main))
         arms = {k: v[:n_main] for k, v in all_arms.items()}
-        rr = {"cos_ab": ab_cosines(A[:n_main], B[:n_main]), "refused": refused, "arms": {}}
+        pre_refused = {k: sum(v is None for v in arms[k]) for k in PREDECLARED_ARMS}
+        rr = {"geometry": ab_geometry(A[:n_main], B[:n_main]),
+              "refused_all_rows": refused, "refused_predeclared_main": pre_refused,
+              "arms": {}}
         for arm in ARMS:
-            v = arms[arm]
-            q1 = {w: {"ari_sense": [], "purity_sense": []} for w in C.AMBIGUOUS}
-            q1["sick"]["ari_register"] = []
-            q2 = {w: [] for w in C.AMBIGUOUS}
-            for seed in seeds:
-                rng = np.random.default_rng(seed)
-                for w in C.AMBIGUOUS:
-                    idx = [i for i, it in enumerate(items) if it.word == w and v[i] is not None]
-                    X = np.array([v[i] for i in idx])
-                    lab = spherical_kmeans(X, len(C.INVENTORY[w]), rng, restarts=restarts)
-                    gold = [items[i].sense for i in idx]
-                    q1[w]["ari_sense"].append(ari(gold, lab))
-                    q1[w]["purity_sense"].append(purity(gold, lab))
-                    if w == "sick":
-                        q1[w]["ari_register"].append(ari([items[i].register for i in idx], lab))
-                fit = split_templates(items, rng)
-                for w in C.AMBIGUOUS:
-                    cents = {s: centroid(_rows(items, v, lambda it, s=s: it.word == w
-                                               and it.sense == s and it.template in fit))
-                             for s, _ in C.INVENTORY[w]}
-                    test = [(it, v[i]) for i, it in enumerate(items)
-                            if it.word == w and it.template not in fit and v[i] is not None]
-                    names = list(cents)
-                    M = np.array([cents[s] for s in names])
-                    hit = [names[int(np.argmax(M @ x))] == it.sense for it, x in test]
-                    q2[w].append(float(np.mean(hit)))
-            summ = {w: {k: float(np.mean(x)) for k, x in d.items()} for w, d in q1.items()}
-            rr["arms"][arm] = {
-                "q1": summ,
-                "q1_per_seed": q1,
-                "q1_macro_ari": float(np.mean([summ[w]["ari_sense"] for w in C.AMBIGUOUS])),
-                "q2_heldout_acc": {w: float(np.mean(x)) for w, x in q2.items()},
-                "q2_per_seed": q2,
-                "q2_macro_acc": float(np.mean([np.mean(q2[w]) for w in C.AMBIGUOUS])),
-                "q3": contrasts(items, v),
-            }
-            if matched:
-                mv = all_arms[arm][n_main:]
-                anc = {w: _centroid_of(matched, mv, w) for w in C.ANCHORS}
-                rr["arms"][arm]["q3_matched"] = contrasts(items, v, anchors=anc)
-        boots = bootstrap_contrasts(items, {k: arms[k] for k in ARMS},
-                                    np.random.default_rng(boot_seed), draws=draws)
-        for arm in ARMS:
+            try:
+                rr["arms"][arm] = _eval_arm(arm, arms, all_arms, items, matched, A, B, n_main,
+                                            splits, seeds, restarts)
+            except (Refused, ValueError) as e:  # e.g. every row of an exploratory arm refused
+                rr["arms"][arm] = {"error": str(e)}
+        live = [a for a in ARMS if "error" not in rr["arms"][a]]
+        boots = {a: [contrasts(items, arms[a], w) for w in draws] for a in live}
+        for arm in live:
             b = boots[arm]
             rr["arms"][arm]["q3_ci"] = {
                 "crossed": {w: _ci([x["crossed"][w] for x in b]) for w in ("cool", "sick")},
                 "margin": {s: _ci([x["margin"][s] for x in b]) for _, s in C.ANCHORED},
             }
+        if "o" not in live:
+            rr["q3_increment"] = None
+            samples[r] = None
+            res["readouts"][r] = rr
+            continue
         o3 = rr["arms"]["o"]["q3"]["crossed"]
         rr["q3_increment"] = {
             f"o_minus_{x}": {
@@ -455,25 +488,144 @@ def evaluate(all_items, enc_out, seeds=(0, 1, 2, 3, 4), restarts=20, draws=1000,
                     "ci": _ci([bo["crossed"][w] - bx["crossed"][w]
                                for bo, bx in zip(boots["o"], boots[x])])}
                 for w in ("cool", "sick")}
-            for x in ("a", "b")}
+            for x in ("a", "b") if x in live}
+        samples[r] = {w: [x["crossed"][w] for x in boots["o"]] for w in ("cool", "sick")}
         res["readouts"][r] = rr
-    o = res["readouts"]["pooled"]["arms"]["o"]
-    res["predeclared"] = {
+    return res, samples
+
+
+def _eval_arm(arm, arms, all_arms, items, matched, A, B, n_main, splits, seeds, restarts):
+    """Q1, Q2 and Q3 point estimates for one arm of one readout."""
+    v = arms[arm]
+    q1 = {w: {"ari_sense": [], "purity_sense": []} for w in C.AMBIGUOUS}
+    q1["sick"]["ari_register"] = []
+    within = {}
+    q2 = {w: [] for w in C.AMBIGUOUS}
+    for seed in seeds:
+        rng = np.random.default_rng(seed)
+        for w in C.AMBIGUOUS:
+            idx = [i for i, it in enumerate(items) if it.word == w and v[i] is not None]
+            if len(idx) < len(C.INVENTORY[w]):
+                raise Refused(f"{arm}: too few valid rows for {w}")
+            lab = spherical_kmeans(np.array([v[i] for i in idx]),
+                                   len(C.INVENTORY[w]), rng, restarts=restarts)
+            gold = [items[i].sense for i in idx]
+            q1[w]["ari_sense"].append(ari(gold, lab))
+            q1[w]["purity_sense"].append(purity(gold, lab))
+            if w == "sick":
+                q1[w]["ari_register"].append(ari([items[i].register for i in idx], lab))
+        for w in ("sick", "cool"):
+            for reg in ("casual", "formal"):
+                idx = [i for i, it in enumerate(items)
+                       if it.word == w and it.register == reg and v[i] is not None]
+                per = {s: sum(items[i].sense == s for i in idx) for s, _ in C.INVENTORY[w]}
+                key = f"{w}/{reg}"
+                cell = within.setdefault(key, {"n_per_sense": per, "ari_sense": []})
+                if min(per.values()) >= WITHIN_REGISTER_MIN:
+                    lab = spherical_kmeans(np.array([v[i] for i in idx]),
+                                           len(per), rng, restarts=restarts)
+                    cell["ari_sense"].append(ari([items[i].sense for i in idx], lab))
+        fit = set(splits[seed])
+        if arm == "o_c":  # centre on this split's fitting templates only
+            fit_rows = [i for i, it in enumerate(items) if it.template in fit]
+            v = make_arms(A[:n_main], B[:n_main], centre_rows=fit_rows)[0]["o_c"]
+        for w in C.AMBIGUOUS:
+            cents = {s: centroid(_rows(items, v, lambda it, s=s: it.word == w
+                                       and it.sense == s and it.template in fit))
+                     for s, _ in C.INVENTORY[w]}
+            test = [(it, v[i]) for i, it in enumerate(items)
+                    if it.word == w and it.template not in fit and v[i] is not None]
+            names = list(cents)
+            M = np.array([cents[s] for s in names])
+            q2[w].append(float(np.mean([names[int(np.argmax(M @ x))] == it.sense
+                                        for it, x in test])))
+        v = arms[arm]
+    summ = {w: {k: float(np.mean(x)) for k, x in d.items()} for w, d in q1.items()}
+    out = {
+        "q1": summ,
+        "q1_per_seed": q1,
+        "q1_macro_ari": float(np.mean([summ[w]["ari_sense"] for w in C.AMBIGUOUS])),
+        "q1_macro_ari_sick_cool": float(np.mean([summ[w]["ari_sense"]
+                                                 for w in ("sick", "cool")])),
+        "q1_within_register": {
+            k: {"n_per_sense": c["n_per_sense"],
+                "ari_sense": float(np.mean(c["ari_sense"])) if c["ari_sense"] else None}
+            for k, c in within.items()},
+        "q2_heldout_acc": {w: float(np.mean(x)) for w, x in q2.items()},
+        "q2_per_seed": q2,
+        "q2_macro_acc": float(np.mean([np.mean(q2[w]) for w in C.AMBIGUOUS])),
+        "q2_macro_acc_sick_cool": float(np.mean([np.mean(q2[w]) for w in ("sick", "cool")])),
+        "q3": contrasts(items, v),
+    }
+    if matched:
+        mv = all_arms[arm][n_main:]
+        anc = {w: _centroid_of(matched, mv, w) for w in C.ANCHORS}
+        out["q3_matched"] = contrasts(items, v, anchors=anc)
+    return out
+
+
+def heldout_majority(items, splits):
+    """Q2's majority baseline: share of the commonest sense among held-out sentences."""
+    out = {}
+    for w in C.AMBIGUOUS:
+        acc = []
+        for seed, fit in sorted(splits.items()):
+            fit = set(fit)
+            ss = [it.sense for it in items if it.word == w and it.template not in fit]
+            acc.append(max(ss.count(s) for s in set(ss)) / len(ss))
+        out[w] = float(np.mean(acc))
+    return out
+
+
+def gates(trained, samples, null_samples, null_results):
+    """The predeclared gates on pooled o. A refused predeclared row fails every gate."""
+    rr = trained["readouts"]["pooled"]
+    o = rr["arms"]["o"]
+    refused = sum(rr["refused_predeclared_main"].values())
+    if "error" in o or any(rr["arms"][x].get("error") for x in PREDECLARED_ARMS):
+        return {"refused_predeclared_rows": refused, "error": o.get("error", "baseline arm failed"),
+                "M1_pass": False, "M2_pass": False, "M3_alignment_pass": False,
+                "M3_trained_weight_increment_pass": False if null_samples else None}
+    ok = refused == 0
+    g = {
+        "refused_predeclared_rows": refused,
         "M1_pooled_o_macro_ari": o["q1_macro_ari"],
-        "M1_pass": o["q1_macro_ari"] >= 0.5,
+        "M1_pooled_o_macro_ari_sick_cool": o["q1_macro_ari_sick_cool"],
+        "M1_pass": ok and o["q1_macro_ari"] >= 0.5,
         "M1_register_driven": o["q1"]["sick"]["ari_register"] > o["q1"]["sick"]["ari_sense"],
         "M2_pooled_o_macro_acc": o["q2_macro_acc"],
-        "M2_pass": o["q2_macro_acc"] >= 0.8,
+        "M2_pooled_o_macro_acc_sick_cool": o["q2_macro_acc_sick_cool"],
+        "M2_pass": ok and o["q2_macro_acc"] >= 0.8,
         "M3_alignment_pooled_o_crossed": o["q3"]["crossed"],
         "M3_alignment_pooled_o_crossed_ci": o["q3_ci"]["crossed"],
-        "M3_increment_diagnostic": res["readouts"]["pooled"]["q3_increment"],
-        "M3_alignment_pass": all(o["q3"]["crossed"][w] > 0 and o["q3_ci"]["crossed"][w][0] > 0
-                       for w in ("cool", "sick")),
+        "M3_alignment_pass": ok and all(o["q3"]["crossed"][w] > 0 and o["q3_ci"]["crossed"][w][0] > 0
+                                        for w in ("cool", "sick")),
+        "M3_increment_diagnostic": rr["q3_increment"],
     }
-    return res
+    if null_samples and any(ns is None or ns.get("pooled") is None for ns in null_samples):
+        g["M3_trained_weight_increment_pass"] = False
+        g["M3_trained_weight_increment_error"] = "a null's pooled o failed"
+    elif null_samples:
+        tw = {}
+        for w in ("cool", "sick"):
+            nulls = [n["readouts"]["pooled"]["arms"]["o"]["q3"]["crossed"][w] for n in null_results]
+            point = o["q3"]["crossed"][w] - float(np.mean(nulls))
+            per_draw = (np.asarray(samples["pooled"][w])
+                        - np.mean([ns["pooled"][w] for ns in null_samples], axis=0))
+            tw[w] = {"trained": o["q3"]["crossed"][w], "null_each": nulls,
+                     "null_mean": float(np.mean(nulls)), "value": point, "ci": _ci(per_draw)}
+        nref = sum(sum(n["readouts"]["pooled"]["refused_predeclared_main"].values())
+                   for n in null_results)
+        g["M3_trained_weight_increment"] = tw
+        g["M3_trained_weight_increment_refused_null_rows"] = nref
+        g["M3_trained_weight_increment_pass"] = ok and nref == 0 and all(
+            tw[w]["value"] > 0 and tw[w]["ci"][0] > 0 for w in ("cool", "sick"))
+    else:
+        g["M3_trained_weight_increment_pass"] = None  # not run
+    return g
 
 
-def plot(items, enc_out, fig_dir):
+def plot(items, enc_out, fig_dir, tag=""):
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -481,11 +633,11 @@ def plot(items, enc_out, fig_dir):
     except ImportError:
         return []
     os.makedirs(fig_dir, exist_ok=True)
+    n = sum(1 for it in items if not it.template.startswith("frame/"))
     paths = []
     for r in READOUTS:
-        arms, _ = make_arms(*enc_out[r])
-        v = arms["o"]
-        n = sum(1 for it in items if not it.template.startswith("frame/"))
+        A, B = enc_out[r]
+        v = make_arms(A[:n], B[:n])[0]["o"]
         fig, axes = plt.subplots(1, len(C.AMBIGUOUS), figsize=(4 * len(C.AMBIGUOUS), 4))
         for ax, w in zip(axes, C.AMBIGUOUS):
             idx = [i for i, it in enumerate(items[:n]) if it.word == w and v[i] is not None]
@@ -499,64 +651,126 @@ def plot(items, enc_out, fig_dir):
             ax.set_title(f"{w} ({r} o, PCA)")
             ax.legend(fontsize=8)
         fig.tight_layout()
-        p = os.path.join(fig_dir, f"observed_o_pca_{r}.png")
+        p = os.path.join(fig_dir, f"observed_o_pca_{r}{tag}.png")
         fig.savefig(p, dpi=120)
         plt.close(fig)
         paths.append(p)
     return paths
 
 
+# ---------------------------------------------------------------------------
+# Run
+# ---------------------------------------------------------------------------
+
+def corpus_sha256(items):
+    import hashlib
+    h = hashlib.sha256()
+    for it in items:
+        h.update(f"{it.word}\t{it.sense}\t{it.register}\t{it.template}\t{it.text}\n".encode())
+    return h.hexdigest()
+
+
+def _load(args, null_seed=None):
+    """-> (name, model, tokenizer, revision info)."""
+    if args.tiny:
+        seed = 0 if null_seed is None else 100 + null_seed
+        model, tok = tiny_bert(seed=seed)
+        return (f"tiny-random-bert seed {seed}", model, tok,
+                {"source": "tiny_bert", "init_seed": seed, "vocab": len(tok)})
+    from transformers import AutoConfig, AutoModel, AutoTokenizer
+    tok = AutoTokenizer.from_pretrained(args.model)
+    cfg = AutoConfig.from_pretrained(args.model)
+    rev = {"source": args.model, "config_commit": getattr(cfg, "_commit_hash", None),
+           "tokenizer_class": type(tok).__name__, "vocab": len(tok)}
+    if null_seed is None:
+        model = AutoModel.from_pretrained(args.model)
+        rev["model_commit"] = getattr(model.config, "_commit_hash", None)
+        return args.model, model, tok, rev
+    import torch
+    torch.manual_seed(null_seed)
+    model = AutoModel.from_config(cfg)
+    rev["init_seed"] = null_seed
+    return f"{args.model} random init seed {null_seed}", model, tok, rev
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--model", default="bert-base-uncased")
     ap.add_argument("--tiny", action="store_true", help="random tiny BERT, no download")
-    ap.add_argument("--random-init", action="store_true",
-                    help="the model's architecture and tokenizer with random weights (null control)")
-    ap.add_argument("--init-seed", type=int, default=0)
+    ap.add_argument("--null-seeds", type=int, nargs="*", default=[0, 1, 2],
+                    help="random-init nulls of the same architecture (none: --null-seeds)")
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--layer", type=int, default=-1)
     ap.add_argument("--batch-size", type=int, default=32)
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2, 3, 4])
     ap.add_argument("--restarts", type=int, default=20)
     ap.add_argument("--bootstrap", type=int, default=1000)
+    ap.add_argument("--boot-seed", type=int, default=12345)
     ap.add_argument("--out", required=True)
     ap.add_argument("--fig-dir", default=None)
     args = ap.parse_args(argv)
 
+    import torch
+    import transformers
     t0 = time.time()
-    if args.tiny:
-        model, tok = tiny_bert()
-        name = "tiny-random-bert"
-    else:
-        from transformers import AutoConfig, AutoModel, AutoTokenizer
-        tok = AutoTokenizer.from_pretrained(args.model)
-        if args.random_init:
-            import torch
-            torch.manual_seed(args.init_seed)
-            model = AutoModel.from_config(AutoConfig.from_pretrained(args.model))
-            name = f"{args.model} (random init, seed {args.init_seed})"
-        else:
-            model = AutoModel.from_pretrained(args.model)
-            name = args.model
     items = C.build_corpus() + C.build_matched()
-    enc = Encoder(model, tok, device=args.device, layer=args.layer, batch_size=args.batch_size)
-    out = enc.encode([it.text for it in items], [it.word for it in items])
-    t_enc = time.time() - t0
-    res = evaluate(items, out, seeds=args.seeds, restarts=args.restarts, draws=args.bootstrap)
-    res["config"] = {"model": name, "random_init": bool(args.random_init or args.tiny),
-                     "layer": args.layer, "device": args.device,
-                     "seeds": args.seeds, "restarts": args.restarts,
-                     "bootstrap": args.bootstrap, "hidden": int(out["pooled"][0].shape[1])}
-    res["runtime_s"] = {"encode": round(t_enc, 2), "total": round(time.time() - t0, 2)}
+    main_items = [it for it in items if not it.template.startswith("frame/")]
+    splits = make_splits(main_items, args.seeds)
+    draws = make_draws(main_items, np.random.default_rng(args.boot_seed), args.bootstrap)
+    texts, words = [it.text for it in items], [it.word for it in items]
+
+    models, samples_by = {}, {}
+    trained_out = None
+    for null_seed in [None] + list(args.null_seeds):
+        t1 = time.time()
+        name, model, tok, rev = _load(args, null_seed)
+        enc = Encoder(model, tok, device=args.device, layer=args.layer,
+                      batch_size=args.batch_size)
+        out = enc.encode(texts, words)
+        del enc, model
+        if args.device.startswith("cuda"):
+            torch.cuda.empty_cache()
+        res, smp = evaluate(items, out, splits, draws, restarts=args.restarts)
+        res.update({"name": name, "revision": rev, "hidden": int(out["pooled"][0].shape[1]),
+                    "runtime_s": round(time.time() - t1, 2)})
+        key = "trained" if null_seed is None else f"random_init_{null_seed}"
+        models[key], samples_by[key] = res, smp
+        if null_seed is None:
+            trained_out = out
+    nulls = [k for k in models if k != "trained"]
+    result = {
+        "receipt": {
+            "corpus_sha256": corpus_sha256(items), "n_sentences": len(main_items),
+            "n_matched": len(items) - len(main_items),
+            "per_sense": {f"{w}/{s}": sum(1 for it in main_items if (it.word, it.sense) == (w, s))
+                          for w in C.INVENTORY for s, _ in C.INVENTORY[w]},
+            "templates_per_sense": {f"{w}/{s}": len({it.template for it in main_items
+                                                     if (it.word, it.sense) == (w, s)})
+                                    for w in C.INVENTORY for s, _ in C.INVENTORY[w]},
+            "split_seeds": args.seeds, "splits": splits,
+            "bootstrap": {"seed": args.boot_seed, "draws": args.bootstrap},
+            "layer": args.layer, "device": args.device, "restarts": args.restarts,
+            "null_seeds": list(args.null_seeds),
+            "torch": torch.__version__, "transformers": transformers.__version__,
+            "tiny": bool(args.tiny),
+        },
+        "q2_majority_baseline": heldout_majority(main_items, splits),
+        "models": models,
+        "o_crossed_bootstrap_samples": samples_by,
+        "predeclared": gates(models["trained"], samples_by["trained"],
+                             [samples_by[k] for k in nulls], [models[k] for k in nulls]),
+        "runtime_s": round(time.time() - t0, 2),
+    }
     if args.fig_dir:
-        res["figures"] = plot(items, out, args.fig_dir)
+        result["figures"] = plot(items, trained_out, args.fig_dir)
     with open(args.out, "w") as f:
-        json.dump(res, f, indent=1, sort_keys=True)
-    p = res["predeclared"]
+        json.dump(result, f, indent=1, sort_keys=True)
+    p = result["predeclared"]
     m3 = {w: round(x, 4) for w, x in p["M3_alignment_pooled_o_crossed"].items()}
-    print(f"{name}: M1 ARI {p['M1_pooled_o_macro_ari']:.3f} pass={p['M1_pass']}  "
-          f"M2 acc {p['M2_pooled_o_macro_acc']:.3f} pass={p['M2_pass']}  "
-          f"M3 crossed {m3} pass={p['M3_alignment_pass']}  -> {args.out}")
+    print(f"{models['trained']['name']}: M1 ARI {p['M1_pooled_o_macro_ari']:.3f} "
+          f"pass={p['M1_pass']}  M2 acc {p['M2_pooled_o_macro_acc']:.3f} pass={p['M2_pass']}  "
+          f"M3 crossed {m3} pass={p['M3_alignment_pass']}  "
+          f"trained-vs-null pass={p['M3_trained_weight_increment_pass']}  -> {args.out}")
 
 
 if __name__ == "__main__":
