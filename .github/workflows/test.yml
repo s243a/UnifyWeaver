@@ -318,6 +318,8 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_contexts.pl
           # A7 word senses: "normal" in three fields, and what the gate passes.
           swipl -q -g run_tests -t halt tests/test_wam_circuit_word_senses.pl
+          # A7 grammar as context: parse state, soft grammar rows, register over the grammar.
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_grammar_register.pl
 
   wam_circuit_backend_parity:
     name: WAM Circuit backend parity
@@ -409,6 +411,8 @@ jobs:
           python3 -m unittest tests.test_wam_circuit_contexts_parity -v
           # A7 context mixing: softmax training readout and the "normal" demo.
           python3 -m unittest tests.test_wam_circuit_context_mixing -v
+          # A7 grammar as soft context: the fill-in-the-blank demo.
+          python3 -m unittest tests.test_wam_circuit_grammar_fill -v
 
   wam_circuit_torch_parity:
     # Separate job so the PyTorch suite runs beside the JAX suites instead
