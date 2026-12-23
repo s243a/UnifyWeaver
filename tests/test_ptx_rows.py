@@ -1701,7 +1701,8 @@ fc(X, D) :- ( root(X) -> D = 0
               ( aggregate_all(count, fans(X, _), C), C > 5 -> D = 0
               ; C = 5000000, fc(P, D0), D is D0 + C ) ).
 
-% No range proof: a sum, and a count whose result is bound before it.
+% A sum(1) addend (resumed since §5A), and a count whose result is bound
+% before it (no range proof).
 :- mode(fan_sum(+, -)).
 :- ptx_id_inputs(fan_sum/2, [1]).
 :- ptx_bound(fs/2, max_depth(6)).
@@ -1746,6 +1747,94 @@ COUNT_ADDEND_FACTS = (tree_facts(list(range(10)) + [1, 1]) + " fans(2, 1). fans(
                       "fans(3, 1). fans(5, 1). fans(5, 2). fans(6, 1). fans(6, 2). "
                       "fans(6, 3). fans(7, 1). fans(8, 1). fans(10, 3). fans(11, 1). fans(11, 2). "
                       "fans(11, 3). fans(12, 2). solo(2, 1). solo(4, 1). solo(6, 2).")
+
+
+def _sum_site(name, pred, body, base="0", table=None):
+    """One sum/max/min addend fixture over the COUNT_ADDEND tree: a walk to
+    the root whose recursive clause runs `body` (with X, P, D0, D)."""
+    return f"""
+:- mode({name}(+, -)).
+:- ptx_id_inputs({name}/2, [1]).
+:- ptx_bound({pred}/2, max_depth(6)).
+{name}(X, D) :- {pred}(X, D).
+{pred}(X, D) :- ( root(X) -> D = {base} ; parent(X, P), {body.replace("REC", pred)} ).
+"""
+
+
+# Note §10.5, findall design-space note §5A: sum, max and min results as
+# the addend after the recursive call ([dot] on the plan).
+SUM_ADDEND = COUNT_ADDEND + r"""
+:- ptx_table(wts/2, [max_answers(2)]).
+:- ptx_table(neg/2, [max_answers(2)]).
+:- ptx_table(cancel/2, [max_answers(2)]).
+:- ptx_table(score/2, [max_answers(2)]).
+:- ptx_table(big/2, [max_answers(3)]).
+""" + "".join([
+    # Resumed: sum(W) over fans/2 (values 1..3, 3 slots): 0..9 a level.
+    _sum_site("fan_wsum", "ws", "aggregate_all(sum(W), fans(X, W), S), REC(P, D0), D is D0 + S"),
+    # Signed: wts/2 holds -5..4, 2 slots, so a level adds -10..8.
+    _sum_site("fan_ssum", "ss", "aggregate_all(sum(W), wts(X, W), S), REC(P, D0), D is D0 + S"),
+    _sum_site("fan_ssub", "sb", "aggregate_all(sum(W), wts(X, W), S), REC(P, D0), D is D0 - S"),
+    # Negative-only sums from 2^24: resumed (the abs bound refused it).
+    _sum_site("fan_nsum_top", "nt", "aggregate_all(sum(W), neg(X, W), S), REC(P, D0), D is D0 + S",
+              base="16777216"),
+    _sum_site("fan_sub_count", "sc", "aggregate_all(count, fans(X, _), C), REC(P, D0), D is D0 - C",
+              base="16777216"),
+    # Upper boundary: 16777153 + 7 * 9 = 2^24 resumes, one more does not.
+    _sum_site("fan_wsum_fit", "wf", "aggregate_all(sum(W), fans(X, W), S), REC(P, D0), D is D0 + S",
+              base="16777153"),
+    _sum_site("fan_wsum_over", "wo", "aggregate_all(sum(W), fans(X, W), S), REC(P, D0), D is D0 + S",
+              base="16777154"),
+    # Lower boundary: -16777174 + 7 * -6 = -2^24 resumes, one less does not.
+    _sum_site("fan_nsum_fit", "nf", "aggregate_all(sum(W), neg(X, W), S), REC(P, D0), D is D0 + S",
+              base="-16777174"),
+    _sum_site("fan_nsum_over", "no", "aggregate_all(sum(W), neg(X, W), S), REC(P, D0), D is D0 + S",
+              base="-16777175"),
+    # max and min: score/2 on every node of the walk but 11 (no proof: fails).
+    _sum_site("fan_max", "mx", "aggregate_all(max(V), score(X, V), M), REC(P, D0), D is D0 + M"),
+    _sum_site("fan_min", "mn", "aggregate_all(min(V), score(X, V), M), REC(P, D0), D is D0 - M"),
+    # Cancellation inside the aggregate: 5 and -5 under one key.
+    _sum_site("fan_cancel", "cn", "aggregate_all(sum(W), cancel(X, W), S), REC(P, D0), D is D0 + S"),
+    # [dot]: net 0 per level, but an intermediate leaves 2^24: not resumed.
+    _sum_site("fan_cc_top", "ct", "aggregate_all(count, fans(X, _), C), REC(P, D0), D is D0 + C - C",
+              base="16777216"),
+    _sum_site("fan_cc_bottom", "cb", "aggregate_all(count, fans(X, _), C), REC(P, D0), D is D0 - C + C",
+              base="-16777216"),
+    _sum_site("fan_two_step", "tw",
+              "aggregate_all(count, fans(X, _), C), REC(P, D0), D1 is D0 + C, D is D1 - C",
+              base="16777216"),
+    # No range proof.
+    _sum_site("fan_sum_expr", "se",
+              "aggregate_all(sum(V), ( fans(X, W), V is W * 2 ), S), REC(P, D0), D is D0 + S"),
+    _sum_site("fan_sum_tpl", "tp",
+              "aggregate_all(sum(X), fans(X, _), S), REC(P, D0), D is D0 + S"),
+    _sum_site("fan_sum_cond", "sd",
+              "( aggregate_all(sum(W), fans(X, W), S), S > 5 -> D = 0 "
+              "; S = 5000000, REC(P, D0), D is D0 + S )"),
+    # [dot]: an actual overflow of a sum addend (unrolled: 2^24 - 2 + 7 * 9
+    # is past the bound): node 2's sum 6 is check_failed when the call
+    # returns; leaf 11 fails its guard, a walk past the bound is incomplete.
+    _sum_site("fan_sum_overflow", "sv",
+              "X =\\= 11, aggregate_all(sum(W), fans(X, W), S), REC(P, D0), D is D0 + S",
+              base="16777214"),
+    # [dot]: the aggregate's running sum passes 2^24 before -20 brings it
+    # back (16777210 + 10 - 20): check_failed, not 16777200.
+    _sum_site("fan_sum_back", "sk", "aggregate_all(sum(W), big(X, W), S), REC(P, D0), D is D0 + S"),
+    # An error inside the summed goal: W * 9000000 passes 2^24 for W >= 2.
+    _sum_site("fan_sum_error", "sr",
+              "aggregate_all(sum(W), ( fans(X, W), V is W * 9000000, V > 0 ), S), X =\\= 12, "
+              "REC(P, D0), D is D0 + S"),
+])
+
+SUM_ADDEND_FACTS = (COUNT_ADDEND_FACTS
+                    + " wts(2, -5). wts(2, 4). wts(3, -1). wts(5, 3). wts(6, -5). wts(6, -4)."
+                    " wts(11, 4). wts(11, -5)."
+                    " neg(2, -3). neg(3, -1). neg(6, -2). neg(6, -3)."
+                    " cancel(2, 5). cancel(2, -5). cancel(3, 5). cancel(6, -5). cancel(6, 5)."
+                    " score(2, 7). score(2, -3). score(3, -2). score(4, 5). score(5, -6)."
+                    " score(5, 1). score(6, 0). score(7, 9). score(8, -1). score(9, 2)."
+                    " score(10, 3). score(12, 4). score(12, -4)."
+                    " big(2, 16777210). big(2, 10). big(2, -20). big(3, 4).")
 
 
 @unittest.skipUnless(HAVE_SWIPL, "needs swipl")
@@ -1875,8 +1964,7 @@ class CountAddendTest(unittest.TestCase):
                              ["incomplete"] * 3 + ["fail"])
 
     def test_no_range_proof(self):
-        for pred, reason in (("fan_sum/2", "addend_no_range(sum)"),
-                             ("fan_bound/2", "count_result_not_fresh"),
+        for pred, reason in (("fan_bound/2", "count_result_not_fresh"),
                              ("fan_cond_fail/2", "count_not_on_path")):
             with self.subTest(predicate=pred):
                 export, _got, _want = self.check(pred, {"passes": 2})
@@ -1933,6 +2021,134 @@ class CountAddendTest(unittest.TestCase):
                             program_text=LOOP_AGG)
             self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)],
                              [True] * len(self.ROWS), opts)
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class SumAddendTest(unittest.TestCase):
+    """Note §10.5, findall design-space note §5A: sum, max and min results
+    as the addend, with signed lower and upper bounds ([dot] on the plan)."""
+
+    ROWS = [[x] for x in range(0, 13)]
+    LOOPS = CountAddendTest.LOOPS
+    site = CountAddendTest.site
+
+    def lower(self, pred, opts, text=SUM_ADDEND, facts=SUM_ADDEND_FACTS):
+        return R.lower([], pred, facts, program_text=text, options=opts)
+
+    def check(self, pred, opts, text=SUM_ADDEND, facts=SUM_ADDEND_FACTS, rows=None):
+        rows = rows or self.ROWS
+        export = self.lower(pred, opts, text, facts)
+        got = run_rows(export, rows)
+        want = R.oracle([], pred, facts, rows, program_text=text)
+        diffs = [(r, g, w) for r, g, w in zip(rows, got, want) if not R.same_result(g, w)]
+        self.assertEqual(diffs, [], (pred, opts))
+        return export, got, want
+
+    RESUMED = (("fan_wsum/2", "sum", 3, [0, 3], [0, 9]),
+               ("fan_ssum/2", "sum", 2, [-5, 4], [-10, 8]),
+               ("fan_ssub/2", "sum", 2, [-5, 4], [-10, 8]),
+               ("fan_nsum_top/2", "sum", 2, [-3, 0], [-6, 0]),
+               ("fan_wsum_fit/2", "sum", 3, [0, 3], [0, 9]),
+               ("fan_nsum_fit/2", "sum", 2, [-3, 0], [-6, 0]),
+               ("fan_max/2", "max", None, [-6, 9], [-6, 9]),
+               ("fan_min/2", "min", None, [-6, 9], [-6, 9]),
+               ("fan_cancel/2", "sum", 2, [-5, 5], [-10, 10]),
+               ("fan_sum/2", "sum", 3, [0, 1], [0, 3]),
+               ("fan_sum_error/2", "sum", 3, [0, 3], [0, 9]))
+
+    def test_resumed_against_swi_and_unrolled_sums(self):
+        for pred, op, slots, tmpl, rng in self.RESUMED:
+            _e, unrolled, _w = self.check(pred, {})
+            for opts in self.LOOPS:
+                with self.subTest(predicate=pred, **opts):
+                    export, got, _w = self.check(pred, opts)
+                    site = self.site(export)
+                    self.assertTrue(site["resumed"], site)
+                    self.assertNotIn("count_caps", site)
+                    self.assertEqual(site["addend_ranges"],
+                                     [{"op": op, "slots": slots, "template": tmpl, "range": rng}])
+                    self.assertEqual([R.same_result(g, u) for g, u in zip(got, unrolled)],
+                                     [True] * len(self.ROWS))
+
+    def test_values(self):
+        by = lambda got: {r[0]: g for r, g in zip(self.ROWS, got)}
+        _e, got, _w = self.check("fan_ssum/2", {"passes": 2})
+        g = by(got)
+        # Node 3: -1 + (2: -5 + 4) = -2; node 6: -9 + 3 + 0 - 1 - 1 = -8.
+        self.assertEqual((g[3]["outputs"], g[6]["outputs"]), ([-2], [-8]))
+        self.assertEqual(g[11]["outputs"], [-1])            # 4 - 5, then root
+        _e, got, _w = self.check("fan_nsum_top/2", {"passes": 2})
+        self.assertEqual(by(got)[6]["outputs"], [16777216 - 9])
+        _e, got, _w = self.check("fan_sub_count/2", {"passes": 2})
+        self.assertTrue(self.site(_e)["resumed"])
+        self.assertEqual(by(got)[2]["outputs"], [16777213])
+        _e, got, _w = self.check("fan_max/2", {"passes": 2})
+        g = by(got)
+        self.assertEqual([g[x]["outputs"] for x in (2, 3, 5)], [[7], [5], [11]])
+        self.assertEqual(g[11]["status"], "fail")          # no score: max fails
+        _e, got, _w = self.check("fan_min/2", {"passes": 2})
+        self.assertEqual(by(got)[5]["outputs"], [6])       # 6 - 5 + 2 + 3
+        _e, got, _w = self.check("fan_cancel/2", {"passes": 2})
+        self.assertEqual(by(got)[6]["outputs"], [5])
+        _e, got, _w = self.check("fan_sum_error/2", {"passes": 2})
+        self.assertEqual([by(got)[x]["status"] for x in (1, 2, 3, 12)],
+                         ["ok"] + ["check_failed"] * 3)
+
+    def test_static_bounds_both_sides(self):
+        for pred, total in (("fan_wsum_over/2", 16777217), ("fan_nsum_over/2", -16777217),
+                            ("fan_cc_top/2", 16777237), ("fan_cc_bottom/2", -16777237),
+                            ("fan_two_step/2", 16777237)):
+            with self.subTest(predicate=pred):
+                export, _got, _want = self.check(pred, {"passes": 2})
+                site = self.site(export)
+                self.assertFalse(site["resumed"])
+                self.assertEqual(site["reason"], f"total_not_bounded({total})")
+
+    def test_cancellation_does_not_hide_an_overflow(self):
+        # [dot]: net 0 a level, but D0 + C (or D0 - C) leaves the grid
+        # first: check_failed wherever a count is not 0, as the oracle.
+        for pred in ("fan_cc_top/2", "fan_cc_bottom/2", "fan_two_step/2"):
+            for opts in ({}, {"passes": 2}):
+                with self.subTest(predicate=pred, **opts):
+                    _e, got, _w = self.check(pred, opts)
+                    st = {r[0]: g["status"] for r, g in zip(self.ROWS, got)}
+                    self.assertEqual(st[1], "ok")
+                    self.assertEqual([st[x] for x in (2, 3, 4, 5, 6, 7)], ["check_failed"] * 6)
+
+    def test_actual_sum_overflow(self):
+        for opts in ({}, {"passes": 2}, {"levels_per_pass": 1}):
+            with self.subTest(**opts):
+                export, got, _w = self.check("fan_sum_overflow/2", opts)
+                if opts:
+                    self.assertEqual(self.site(export)["reason"], "total_not_bounded(16777277)")
+                st = {r[0]: (g["status"], g["outputs"]) for r, g in zip(self.ROWS, got)}
+                self.assertEqual(st[1], ("ok", [16777214]))
+                self.assertEqual([st[x][0] for x in range(2, 8)], ["check_failed"] * 6)
+                self.assertEqual([st[x][0] for x in (8, 9, 10, 11)],
+                                 ["incomplete"] * 3 + ["fail"])
+                _e, got, _w = self.check("fan_sum_back/2", opts)
+                st = {r[0]: g["status"] for r, g in zip(self.ROWS, got)}
+                # Node 2's partial 16777220 is the error, on every walk
+                # through it; node 3 alone adds 4.
+                self.assertEqual([st[x] for x in (1, 2, 3)], ["ok", "check_failed", "check_failed"])
+
+    def test_no_range_proof_sums(self):
+        for pred, reason in (("fan_sum_expr/2", "addend_template_range_unknown(sum)"),
+                             ("fan_sum_tpl/2", "aggregate_template_not_fresh"),
+                             ("fan_sum_cond/2", "aggregate_not_on_path")):
+            with self.subTest(predicate=pred):
+                export, _got, _want = self.check(pred, {"passes": 2})
+                site = self.site(export)
+                self.assertFalse(site["resumed"])
+                self.assertEqual(site["reason"], reason)
+
+    def test_count_fixtures_unchanged(self):
+        # The count fixtures keep their caps and their reasons.
+        export = self.lower("fan_twice/2", {"passes": 2})
+        site = self.site(export)
+        self.assertEqual(site["count_caps"], [3, 3])
+        self.assertEqual(site["addend_ranges"],
+                         [{"op": "count", "slots": 3, "template": [1, 1], "range": [0, 3]}] * 2)
 
 
 @unittest.skipUnless(HAVE_SWIPL, "needs swipl")

@@ -34,6 +34,7 @@
 :- use_module('../core/advanced/call_graph', [predicates_in_group/2]).
 :- use_module('../bindings/rattle_bindings').
 :- use_module('rattle_runtime/rattle_inline').
+:- use_module(rattle_wam, [rattle_wam_program/3]).
 
 target_info(info{
     name: "Rattle",
@@ -58,6 +59,13 @@ init_rattle_target :-
 %  refused with domain_error(rattle_supported_predicate, Pred/Arity).
 %
 %  Options:
+%    rattle_backend(patterns | wam | auto)  patterns (default): the hooks below;
+%                                  wam: the baseline WAM (stage 5, rattle_wam.pl),
+%                                  dialect only; auto: the hooks, then the WAM when
+%                                  no hook accepts (dialect only; plain is refused
+%                                  as with patterns). The WAM takes wam_query/2,
+%                                  rattle_wam_fuel/1 and rattle_wam_heap/1
+%                                  (rattle_wam_program/3).
 %    rattle_form(plain | dialect)  plain (default): idiomatic Rattle, .rt, with a
 %                                  contract; dialect: Rust dialect, .rs, with main
 %    For the dialect form of an accumulator fold (test_sum/3's shape, or the
@@ -103,9 +111,45 @@ compile_predicate(hello/0, _Options, Code) :-
     !,
     hello_world(Code).
 compile_predicate(Pred/Arity, Options, Code) :-
-    (   rattle_compile_pattern(Pred/Arity, Options, _Pattern, Code0)
+    option(rattle_backend(Backend), Options, patterns),
+    (   memberchk(Backend, [patterns, wam, auto])
+    ->  true
+    ;   throw(error(domain_error(rattle_backend, Backend), context(rattle_target:compile_predicate/3, _)))
+    ),
+    rattle_compile_backend(Backend, Pred/Arity, Options, Code).
+
+%  rattle_backend(patterns | wam | auto) (stage 5, docs/proposals/RATTLE_STAGE5_WAM_PLAN.md
+%  section 3.1): patterns (the default) is the hooks alone; wam is the baseline WAM
+%  (rattle_wam.pl), dialect form only; auto is the hooks, then the WAM only when
+%  every hook refused the shape. A plain form never falls back to .rs.
+rattle_compile_backend(patterns, PI, Options, Code) :-
+    (   rattle_compile_pattern(PI, Options, _Pattern, Code0)
     ->  Code = Code0
-    ;   rattle_refuse(Pred/Arity)
+    ;   rattle_refuse(PI)
+    ).
+rattle_compile_backend(wam, PI, Options, Code) :-
+    rattle_wam_form(Options),
+    rattle_wam_program(PI, Options, Code).
+rattle_compile_backend(auto, PI, Options, Code) :-
+    (   rattle_compile_pattern(PI, Options, _Pattern, Code0)
+    ->  Code = Code0
+    ;   option(rattle_form(plain), Options, plain)
+    ->  rattle_refuse(PI)
+    ;   \+ rattle_has_clauses(PI)
+    ->  rattle_refuse(PI)
+    ;   rattle_wam_program(PI, Options, Code)
+    ).
+
+% The WAM is .rs only: a requested or default plain form is refused.
+rattle_wam_form(Options) :-
+    option(rattle_form(Form), Options, plain),
+    (   Form == dialect
+    ->  true
+    ;   memberchk(Form, [plain])
+    ->  throw(error(domain_error(rattle_wam_form, Form),
+                    context(rattle_target:compile_predicate/3,
+                            'the baseline WAM is emitted as Rust dialect (.rs) only; pass rattle_form(dialect)')))
+    ;   throw(error(domain_error(rattle_form, Form), context(rattle_target:compile_predicate/3, _)))
     ).
 
 rattle_refuse(PI) :-

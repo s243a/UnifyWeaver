@@ -123,7 +123,10 @@ count is a goal, not a reason to drop a machine invariant or a refusal.
 
 Each slice is one draft PR, reviewed by dot.
 
-**W1 Core.** First, dump the items `compile_predicate_to_wam_items/3` emits
+**W1 Core.** *(In: see [RATTLE_TARGET.md](../RATTLE_TARGET.md), "Stage 5, W1".
+The dump showed `switch_on_term` and `switch_on_term_a2` in W1's own fixtures,
+so they moved into W1 from W2; exits 6 and 7 were added for answers W1 can't
+print and for machine errors.)* First, dump the items `compile_predicate_to_wam_items/3` emits
 for every W1 fixture and pin the accepted opcode set from them. The shared
 compiler emits `switch_on_constant` (and its fallthrough and A2 forms,
 each included when emitted, not only A1) on
@@ -146,6 +149,13 @@ and lists in read and write mode.
 **W2 More indexing and cut.** `switch_on_term`, `switch_on_structure`,
 `get_level`, `cut_to`, `cut_ite` (if-then-else), and `\+` as the shared
 compiler emits it.
+*(In: see [RATTLE_TARGET.md](../RATTLE_TARGET.md), "Stage 5, W2". W2 compiles
+with the shared compiler's `ite_use_y_level(true)`, so if-then-else and `\+`
+come out as `get_level Yn` / `cut Yn` rather than `cut_ite` and the hard-cut
+negation, which drops choice points made before the negation; `cut_ite` stays
+refused. W2 also runs the `try`/`retry`/`trust` chains for one key matching
+several clauses, and moves temporaries the compiler keeps live across a call
+into permanent registers.)*
 
 **W3 All answers.** Backtrack after each answer and print them all as SWI's
 `forall(Goal, print(Bindings))` does, duplicates included.

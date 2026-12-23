@@ -473,6 +473,65 @@ test(count_cap_load_check) :-
           error(ptx_load_check_failed(What0, _), _), What = What0),
     What \== lowered.
 
+% Findall design-space note §5A: a sum as the addend, its template's range
+% from the loaded column (with 0), its slots from the classifier.
+sum_site_program(P) :-
+    count_site_program(P0),
+    once(append(Pre, [_, _, _, _, _], P0)),
+    append(Pre, [(:- mode(fan_sum(+, -))), (:- ptx_id_inputs(fan_sum/2, [1])),
+                 (:- ptx_bound(fs/2, max_depth(4))),
+                 (fan_sum(X, D) :- fs(X, D)),
+                 (fs(X, D) :- ( root(X) -> D = 0
+                              ; parent(X, P1), aggregate_all(sum(W), fans(X, W), S),
+                                fs(P1, D0), D is D0 - S ))], P).
+
+test(sum_addend_range) :-
+    sum_site_program(P), count_site_facts(F),
+    ptx_row_lower(fan_sum/2, P, F, [loop(passes(2))], E),
+    E.loop.sites = [S],
+    S.resumed == true,
+    \+ get_dict(count_caps, S, _),
+    S.addend_ranges = [R],
+    R.op == sum, R.slots == 3, R.template == [0, 3], R.range == [0, 9].
+
+% [dot]: an underestimated slot count, and a template range narrower than
+% the slots the lowering emits, are refused.
+test(sum_cap_mismatch_refused,
+     [setup(assertz(ptx_row_lower:count_cap_test_offset(-1))),
+      cleanup(retractall(ptx_row_lower:count_cap_test_offset(_)))]) :-
+    sum_site_program(P), count_site_facts(F),
+    lower_refusal(fan_sum/2, P, F, [loop(passes(2))], Why),
+    Why == count_range_mismatch(cap(2), slots(3)).
+
+test(sum_template_mismatch_refused,
+     [setup(assertz(ptx_row_lower:agg_range_test_shrink(1))),
+      cleanup(retractall(ptx_row_lower:agg_range_test_shrink(_)))]) :-
+    sum_site_program(P), count_site_facts(F),
+    lower_refusal(fan_sum/2, P, F, [loop(passes(2))], Why),
+    Why = agg_range_mismatch(sum, range(0, 2), slot(_, 3)).
+
+% The interval of a wire from its ops: a masked table read is the table's
+% range with 0; an affine weighs its terms by sign; an input is the grid.
+test(op_interval) :-
+    St = st{ops:[_{op:index_read, 'table':t1, index:i, out:v1},
+                 _{op:boolean, expr:x, out:b1},
+                 _{op:reglu, gate:b1, val:v1, out:v2},
+                 _{op:affine, bias:1, terms:[_{w: -2, x:v2}, _{w:1, x:in1}], out:v3},
+                 _{op:mystery, out:v4}],
+            wires:[w(b1, 0, 1), w(in1, 0, 1), w(v4, 0, 1)], tables:[t(t1, [3, -4], -4, 3)]},
+    ptx_row_lower:ops_by_out(St, A),
+    ptx_row_lower:op_interval(v2, A, St, I2), I2 == -4-3,
+    ptx_row_lower:op_interval(in1, A, St, I1), I1 == -16777216-16777216,
+    ptx_row_lower:op_interval(v3, A, St, I3), I3 == -16777221-16777225,
+    % [dot]: an unknown producer gets the grid, not its narrow declared range.
+    ptx_row_lower:op_interval(v4, A, St, I4), I4 == -16777216-16777216.
+
+% [dot]: the marker's operation must be the aggregate's.
+test(agg_op_mismatch_refused) :-
+    catch(( ptx_row_lower:agg_range_check(agg(max, none, 0-3, 0-3), sum, [], st{}), R = ok ),
+          error(ptx_row_refused(Why), _), R = Why),
+    R == agg_range_mismatch(planned(max), lowered(sum)).
+
 :- end_tests(ptx_row_lower).
 
 % The tree check of `:- ptx_tree(root/1, parent/2)` (slice 3): the

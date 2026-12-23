@@ -10,6 +10,9 @@ folds, walked from right to left, in both forms, with the `.rt` contract that th
 reads and the rewrite check's T2 matches), S2.4's `.rs` form (`test_fib/2` as a
 loop over two running values, with the driver's domain `0..92`) and S2.5's `.rs` form
 (`is_even/1` and `is_odd/1` as loops that alternate between the two, returning `bool`).
+Stage 5's W1 (the baseline WAM's core, `.rs` only, behind `rattle_backend(wam | auto)`)
+and W2 (cut, if-then-else, negation and multi-clause dispatch chains) are in; see the
+last two sections.
 Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
@@ -19,7 +22,7 @@ The target emits two forms: plain Rattle (`.rt`, the default, with `requires` an
 `rustc --edition 2024` also accepts). Stages 0 to 4 are checked without the Rattle
 compiler.
 
-Test: `swipl -g run_tests -t halt tests/test_rattle_target.pl`
+Test: `swipl -g run_tests -t halt tests/test_rattle_target.pl` (stage 5: `tests/test_rattle_wam.pl`)
 
 Syntax check: the tests run every form the target generates through
 [maraca-pl](https://github.com/s243a/maraca-pl), a port of Rattle's grammar spec to
@@ -677,3 +680,205 @@ matches SWI on `-4..40`, 1000, 1001, 100000, 100001 and `i64::MIN`, for `is_even
 clauses in another order), and refuses `2^63`, `abc`, `2.0`, the empty string and a
 missing argument; the fixed `main` matches SWI; and each near-miss shape above is refused
 while the accepted ones are emitted.
+
+## Stage 5, W1: the baseline WAM core (`.rs` form)
+
+Plan: [proposals/RATTLE_STAGE5_WAM_PLAN.md](proposals/RATTLE_STAGE5_WAM_PLAN.md).
+W1 runs predicates the hooks don't take, as WAM code from the shared compiler
+(`wam_target:compile_predicate_to_wam_items/3`), with no contract: its answers are
+checked against SWI, not proved.
+
+Use: `compile_predicate(PI, [rattle_backend(wam), rattle_form(dialect),
+wam_query(Inputs, Outputs)], Code)`. `rattle_backend` is `patterns` (the default,
+the hooks alone, as before), `wam`, or `auto` (the hooks, then the WAM only when
+every hook refused the shape). The WAM is `.rs` only: `wam` with a requested or
+default `plain` form is refused with `domain_error(rattle_wam_form, plain)`, and
+`auto` with `plain` refuses what no hook takes, as `patterns` does. A bad name, a
+predicate with no clauses, or a detector error still reaches the caller.
+`wam_query(Inputs, Outputs)`: `Inputs` is a list of `Pos-i64` or `Pos-i64_list`,
+read from the command line in that order; `Outputs` is a list of argument
+positions; any other position gets a fresh variable. Options `rattle_wam_fuel(N)`
+(default 100,000,000 steps) and `rattle_wam_heap(N)` (default 16,000,000 cells).
+
+Generation (`src/unifyweaver/targets/rattle_wam.pl`):
+
+- **Call closure and source preflight.** Every user predicate reachable from
+  the query, each compiled once, with labels resolved to program counters.
+  Before the shared compiler lowers a predicate (it strips a module qualifier
+  from a call, so its code alone can't tell `other_mod:p/1` from user's `p/1`),
+  a preflight walks the goal positions of every clause body (conjunction,
+  disjunction, if-then-else, soft-cut, negation, `user:`) and resolves each
+  goal: a W1 builtin (still the system one: a W1 builtin redefined in user is
+  refused with `domain_error(rattle_wam_builtin, redefined(Name/Arity))`), or a
+  user predicate with clauses. Refused: a goal
+  qualified with another module, or one that resolves to a predicate imported
+  from one (`domain_error(rattle_wam_call, M:Name/Arity)`), a variable goal, a
+  system builtin outside W1 (`domain_error(rattle_wam_builtin, Name/Arity)`),
+  an undefined predicate (`existence_error(rattle_wam_procedure, Name/Arity)`).
+  The WAM code's call targets must be among the preflight's callees, or the
+  predicate is refused. A colon term used as data (`X = a:b`) is not a goal. A
+  `dynamic` predicate is compiled from its clauses at generation time: a frozen
+  snapshot.
+- **Pinned opcode set.** The 31 instructions the W1 fixtures emit
+  (`rattle_wam_opcodes/1`); the listing per predicate is
+  `tests/fixtures/rattle_wam/w1_opcodes.txt`, and the tests check that the
+  fixtures use exactly this set. Any other instruction is refused with
+  `domain_error(rattle_wam_instruction, Op)`. Builtins: `is/2` on `+ - *`, the
+  six integer comparisons and `=/2`; any other `builtin_call` was refused in
+  W1 (cut included, which the shared compiler emits as `builtin_call !/0`)
+  with `domain_error(rattle_wam_builtin, Name/Arity)`. W2 adds cut, `true/0`
+  and `fail/0` (next section).
+- **Indexing.** The listing showed that `switch_on_term` (for `test_sum/3`,
+  `list_length/2` and append) and `switch_on_term_a2` (for member) are emitted
+  by W1's own fixtures, so they are in W1, not W2 as the plan had it. With
+  `switch_on_constant` and its fallthrough, A2 and A2 fallthrough forms, every
+  index instruction is run: an unbound key falls through; a key with no entry
+  fails (or falls through, for the fallthrough forms); an entry that lands on a
+  `retry_me_else` pushes a choice point for the clauses after it. The `try`,
+  `retry` and `trust` chains the compiler emits when one key matches several
+  clauses were not in W1, so such a predicate was refused; W2 runs them.
+- **Constants.** `i64` integers and atoms. A float, a string or a big integer is
+  refused at generation (`domain_error(rattle_wam_constant, Text)`).
+
+Runtime (`templates/targets/rattle_wam/machine.rs`, about 1,050 lines, appended to
+every program): `enum Cell { Ref, Atom, Int, Str, Lis, Fun }` on a `Vec<Cell>`
+heap; separate A and X register files and environment frames by index; every
+variable on the heap; a choice-point stack, a trail of every binding, unification
+without occurs check (as SWI); structures built and read in contexts that suspend
+while a nested one is open, as the Rust WAM's cell machine does. `put_structure`
+into an X or Y register binds the placeholder there (the shared compiler builds
+nested arguments top down) only when the generator saw that the register's last
+write in the clause was a `set_variable` or `unify_variable`; the runtime doesn't
+decide from whatever the register holds. A choice point saves the argument
+registers (the predicate's arity) and the machine's tops; temporaries are
+volatile (never read across a clause boundary, cleared on backtracking), and
+frames stay in place while a choice point can return to them. No `unsafe`, no
+printing outside `main`. First answer only.
+
+Driver: one argument per input. `main` prints each output on its own line as
+SWI's `print/1` writes it (`true.` when there is no output), or `false.` when the
+query fails. Exit statuses: 2 bad input, 3 `i64` overflow, 4 arithmetic error
+(an unbound or atom operand, an evaluable other than `+ - *`), 5 step fuel or the
+heap limit used up, 6 an answer W1 can't print as SWI does (a cyclic term; a
+term whose functor SWI writes as an operator or special form, such as `1+2`),
+7 a broken machine invariant (a bug). Exits 6 and 7 are new beside the plan's
+2 to 5. Fuel counts instructions and the steps of dereference, unification,
+arithmetic and printing, so unifying two cyclic terms stops at exit 5. Heap
+cells are capped by `rattle_wam_heap/1`; frames, choice points, the trail and
+the work stacks are bounded through fuel (each push costs a step), so a
+non-tail recursion that never ends stops at exit 5 too. An unbound variable
+prints as `_` and its heap address, the same for every occurrence of one
+variable across the outputs.
+
+Known differences from SWI: overflow stops at exit 3 where SWI uses a big
+integer; an unbound variable in an answer prints as `_<heap address>` (the tests
+compare variable names as `_`); `X is [1]`, which SWI evaluates, is an
+arithmetic error here.
+
+Test: `swipl -g run_tests -t halt tests/test_rattle_wam.pl`. It checks the listing
+golden file and the pinned set; the dialect lint and the std allowlist on every
+fixture's program (the runtime's own methods are not std methods, so they are left
+out of the allowlist check); rustc with overflow checks on and with
+`-O -C overflow-checks=off`; the answers against SWI on fixed inputs for 21
+fixtures (the stage 2 predicates, append, `F1 * F2` Fibonacci, member's first
+answer, the three constant index forms, the six comparisons, a retry after
+bindings to the output, the heap and a deeper call, an inner nondeterministic
+call whose first answer returns through two callers and then fails a later
+guard, nested structures and lists in read and write mode, permanent variables
+live across nested calls, shared and distinct unbound variables across outputs
+(the check renames variables in order of first appearance, so identity is
+kept), a `user:` call, a colon term as data); the
+hooks against the WAM and SWI on `factorial/2` `0..20`, `test_fib/2` `0..20`,
+`is_even/1` `-2..20` and sampled lists for `list_length/2` and `test_sum/3`;
+each exit status in both builds; each refusal (among them `other_mod:w1_p/1`
+beside a user `w1_p/1` that answers differently, plain and inside if-then-else,
+disjunction and negation); the dispatch rules; and one small
+Rust WAM crate run with `UW_WAM_CELLS` forced (its stats show the cell path ran),
+compared with the Rattle WAM's answers on six queries (skipped where cargo is
+missing, failed in CI).
+
+## Stage 5, W2: cut, if-then-else, negation and dispatch chains
+
+Plan: [proposals/RATTLE_STAGE5_WAM_PLAN.md](proposals/RATTLE_STAGE5_WAM_PLAN.md),
+"W2". Same use, options and driver as W1; first answer only, as in W1.
+
+- **The shared compiler's get_level form.** The generator now compiles with
+  `ite_use_y_level(true)` (the compiler's M17 form). If-then-else, bare `->`
+  and `\+ G` (as `(G -> fail ; true)`) come out as `get_level Yn`,
+  `try_me_else`, the condition, `cut Yn`, the then branch, `jump`, and
+  `trust_me` before the else branch; a cut inside a condition is `cut Yn` too
+  (local to it, as in SWI), and a cut in a branch or a disjunction is the
+  clause's cut (transparent, as in SWI). The legacy form the plan named
+  (`cut_ite`, and `\+ G` as `((G, !, fail) ; true)`) is not emitted, and stays
+  refused: its `!` cuts to the clause's level, so a negation after a choice
+  point (`w1_pick(X), \+ X = 1`) dropped that choice point and failed. The
+  option changes no W1 fixture's code (W1's listing is unchanged).
+- **Instructions added** (pinned from the W2 fixtures' listing,
+  `tests/fixtures/rattle_wam/w2_opcodes.txt`; `rattle_wam_opcodes/1` is W1's
+  set and these, `rattle_wam_w1_opcodes/1` W1's alone): `get_level`, `cut`,
+  `jump`, `switch_on_structure`, `switch_on_structure_a2` (run as a
+  `switch_on_term` with no constants and no list target), and `try`, `retry`,
+  `trust` (the chains the compiler emits when one key matches several
+  clauses, on constants, structures and lists). Builtins added: `!/0`,
+  `true/0`, `fail/0` and `false/0`.
+- **Cut levels.** A cut register (B0) is set to the choice-point count at
+  every call and execute, saved in each choice point and in each environment
+  at `allocate`. The clause's cut (`builtin_call !/0`) drops the choice points
+  above it; the generator decides from the code whether it reads the
+  environment's copy (the clause allocated) or the register (no environment
+  and no call yet), and refuses a cut with neither
+  (`domain_error(rattle_wam_cut, PI)`). `get_level` and `cut Yn` need the
+  clause's environment, or are refused the same way. After a cut, frames that
+  neither a remaining choice point nor the current environment chain can
+  return to are dropped. A cut level above the choice points is a broken
+  invariant (exit 7), not a no-op.
+- **Choices inside a clause body.** A `try_me_else` whose label follows a
+  `jump` (an if-then-else, a disjunction, a negation) also saves the
+  temporaries, and backtracking restores them, since the alternative may read
+  one set before the choice. A clause boundary's choice still clears them.
+- **Temporaries live across a call.** The shared compiler keeps variables in
+  X registers across a call inside a negation or a condition
+  (`\+ ( p(X), X > N )` reads X and N after `p/1` returns). A callee may
+  overwrite any temporary, and backtracking into it clears them, so this is
+  wrong on any machine whose callees use temporaries (exit 4 or 7 here before
+  the fix). The generator checks each clause with a forward pass (jumps and
+  choice alternatives merged in) and moves every temporary read after a call
+  with no write since to a fresh permanent register, when the clause's
+  environment covers every use; otherwise the predicate is refused
+  (`domain_error(rattle_wam_register, PI-live_across_call(X))`). Registers are
+  found by opcode and operand position, never by spelling, so a constant or a
+  label spelled like a register is left alone. The pass is forward only: a
+  jump or a choice to a label that is not later in the same clause is refused
+  (`domain_error(rattle_wam_control, PI-back_edge(L))`). Permanent
+  registers written in a frame older than the newest choice point are
+  trailed and restored on backtracking, so a moved register written again
+  after a choice point is safe.
+- **Still refused:** the soft cut `*->`
+  (`domain_error(rattle_wam_control, (*->)/2)`), `not/1`, `once/1`,
+  `findall/3` and other metacalls and aggregates
+  (`domain_error(rattle_wam_builtin, Name/Arity)`).
+
+Test (same file): W2's listing golden file and the union pinned set; the
+dialect lint, the std allowlist, rustc in both builds and the answers against
+SWI for 35 more fixtures: the clause's cut after builtins only, after a
+nondeterministic call, before a guard that then fails, in a callee (the
+caller's choice points stay), in a deterministic loop and in a non-tail
+recursion (`w2_sumto/2` on 1000), and in a clause entered through a dispatch
+chain (the chain's choice point goes too); if-then-else chained, with a
+nondeterministic condition, a nondeterministic then branch retried by a later
+guard, no else, nested, values live across it, a cut in the condition (local)
+and in the then branch (the clause's); disjunctions, with a cut in one and
+after one; negation plain, over a nondeterministic goal, after a choice point,
+double (binds nothing), with a cut inside and with values live across it;
+two callers whose temporaries the callee overwrites unless they are moved;
+and dispatch chains on constants, lists, structures (A1 and A2) and mixed
+first arguments, each with a guard that forces retries through the chain.
+A check that each new instruction appears in the generated code of the
+fixture that needs it, and the refusals above. Synthetic checks on code shapes
+the fixtures don't reach: promotion renames register operands only, a join
+where one predecessor crossed a call promotes, a back edge and a promoted
+register used before the environment are refused, the frameless clause cut
+and the two cut refusals; and the runtime on hand-written programs (the
+frameless cut, and an out-of-range cut level at exit 7). The test file loads
+`library(yall)` before the target, so a lambda with an undeclared outer
+variable would fail at load.
