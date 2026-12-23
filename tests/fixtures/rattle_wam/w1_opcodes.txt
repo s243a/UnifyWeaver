@@ -1,0 +1,35 @@
+# W1 opcode listing: for each predicate in the call closure of each W1
+# fixture (tests/test_rattle_wam.pl), the sorted set of instructions the
+# shared WAM compiler (wam_target:compile_predicate_to_wam_items/3) emits for
+# it, labels left out. The union is W1's pinned opcode set
+# (rattle_wam:rattle_wam_opcodes/1); the tests check both. Regenerate with
+#   UW_RATTLE_WAM_REGEN=1 swipl -g test_listing_golden -t halt tests/test_rattle_wam.pl
+test_sum/3: allocate builtin_call deallocate execute get_constant get_list get_value get_variable proceed put_structure put_value put_variable set_value switch_on_term trust_me try_me_else unify_variable
+factorial/2: allocate builtin_call call deallocate get_constant get_variable proceed put_constant put_structure put_value put_variable set_constant set_value switch_on_constant_fallthrough trust_me try_me_else
+list_length/2: allocate builtin_call call deallocate get_constant get_list get_variable proceed put_structure put_value put_variable set_constant set_value switch_on_term trust_me try_me_else unify_variable
+test_fib/2: allocate builtin_call call deallocate get_constant get_variable proceed put_constant put_structure put_value put_variable retry_me_else set_constant set_value switch_on_constant_fallthrough trust_me try_me_else
+is_even/1: allocate builtin_call deallocate execute get_constant get_variable proceed put_constant put_structure put_value put_variable set_constant set_value switch_on_constant_fallthrough trust_me try_me_else
+is_odd/1: allocate builtin_call deallocate execute get_variable put_constant put_structure put_value put_variable set_constant set_value
+w1_append/3: allocate deallocate execute get_constant get_list get_value get_variable proceed put_value switch_on_term trust_me try_me_else unify_value unify_variable
+w1_mul_fib/2: allocate builtin_call call deallocate get_constant get_variable proceed put_constant put_structure put_value put_variable retry_me_else set_constant set_value switch_on_constant_fallthrough trust_me try_me_else
+w1_member/2: allocate deallocate execute get_list get_variable proceed put_value switch_on_term_a2 trust_me try_me_else unify_value unify_variable
+w1_digit_name/2: get_constant proceed retry_me_else switch_on_constant trust_me try_me_else
+w1_lookup/3: get_constant get_variable proceed switch_on_constant_a2 trust_me try_me_else
+w1_lookup_or/3: get_constant get_variable proceed retry_me_else switch_on_constant_a2_fallthrough trust_me try_me_else
+w1_order/3: builtin_call get_constant get_variable proceed put_value retry_me_else trust_me try_me_else
+w1_order2/3: allocate builtin_call deallocate get_constant get_variable proceed put_value trust_me try_me_else
+w1_retry/2: allocate builtin_call call deallocate get_variable proceed put_constant put_list put_structure put_value put_variable set_constant set_value set_variable trust_me try_me_else
+w1_pair/3: builtin_call get_list get_structure get_value get_variable proceed put_structure put_value set_constant set_value unify_constant unify_value unify_variable
+w1_build/1: allocate call deallocate execute get_variable put_constant put_value put_variable
+w1_mk/3: get_structure get_variable proceed unify_value unify_variable
+w1_take/2: get_structure proceed unify_value unify_variable
+w1_rebuild/1: allocate deallocate execute get_variable put_structure put_value set_constant set_variable
+w1_live_y/3: allocate builtin_call call deallocate get_variable proceed put_structure put_value put_variable set_constant set_value
+w1_deep/2: allocate builtin_call call deallocate get_variable proceed put_structure put_value put_variable set_value
+w1_cont/2: allocate builtin_call call deallocate get_variable proceed put_structure put_value put_variable set_constant set_value set_variable
+w1_pick2/1: allocate builtin_call call deallocate get_variable proceed put_structure put_value put_variable set_constant set_value
+w1_pick/1: get_constant proceed retry_me_else switch_on_constant trust_me try_me_else
+w1_alias/4: allocate builtin_call deallocate get_variable proceed put_list put_structure put_value set_constant set_value set_variable
+w1_user_q/1: allocate deallocate execute
+w1_p/1: get_constant proceed
+w1_data/1: allocate builtin_call deallocate get_variable proceed put_structure put_value put_variable set_constant set_value set_variable
