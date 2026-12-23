@@ -150,7 +150,7 @@ ptx_row_lower(PI, Program, Facts, Options, Export) :-
     id_inputs(PI, Report.mode, Program, N, IdPos),
     in_kernel_option(Options, InKernel, Options1),
     budget_option(Options1, Budget),
-    Ctx0 = ctx{program:Program, tables:Loaded0.tables, n:N,
+    Ctx0 = ctx{program:Program, tables:Loaded0.tables, n:N, checked:Checked,
                named:Named, options:Options1, id_inputs:IdPos, loop:none},
     findall(P, member((:- ptx_named(P)), Program), Named),
     (   Budget == none
@@ -530,6 +530,9 @@ out_wire(Ok, W, X, St0, St) :-
     ).
 
 pred_clauses(Ctx, Name/Arity, Cls) :-
+    get_dict(marked, Ctx, Name/Arity-Marked), !,
+    copy_term(Marked, Cls).
+pred_clauses(Ctx, Name/Arity, Cls) :-
     functor(H, Name, Arity),
     findall(H-B, ( member(C, Ctx.program), C \= (:- _),
                    ( C = (H :- B) -> true ; C = H, B = true ) ), Cls).
@@ -783,6 +786,11 @@ goal(X \= Y, R, _, _, Env, Env, Ok, Fs, [], St0, St) :- !,
     test(neq, WX, WY, R, Ok, Fs, St0, St).
 goal(aggregate_all(Spec, G, Res), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :- !,
     aggregate(Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
+% A count whose range site_plan/7 used (rule 3, §10.5): the planner's cap
+% must bound the slots the enumeration emits ([dot]).
+goal('$count_cap'(Cap, aggregate_all(count, G, Res)), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs,
+     St0, St) :- !,
+    aggregate_(Cap, count, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
 goal(findall(T, G, L), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :- !,
     findall_list(T, G, L, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
 goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
@@ -940,11 +948,14 @@ site(G, PI, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
         S1 = St0.put(sites, [Info|St0.sites]),
         pred_clauses(Ctx, PI, Cls),
         call_clauses(G, Cls, R, Ctx, [PI-0|Stack], Env0, Env, Ok, Fs, Bs, S1, St)
-    ;   site_resumed(G, PI, K, L, InPos, OutPos, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, S9),
+    ;   Verdict = ok(Caps, Marked),
+        (   Marked == none -> CtxS = Ctx ; CtxS = Ctx.put(marked, Marked) ),
+        site_resumed(G, PI, K, L, InPos, OutPos, R, CtxS, Stack, Env0, Env, Ok, Fs, Bs, St0, S9),
         include([I]>>(get_dict(resumed, I, true)), St0.sites, Prev),
         length(Prev, NPrev), S is NPrev + 1,
-        Info = _{predicate:PIText, site:S, resumed:true, levels_per_pass:L,
-                 bound:K, inputs:InPos, outputs:OutPos},
+        Info0 = _{predicate:PIText, site:S, resumed:true, levels_per_pass:L,
+                  bound:K, inputs:InPos, outputs:OutPos},
+        (   Caps == [] -> Info = Info0 ; Info = Info0.put(count_caps, Caps) ),
         St = S9.put(sites, [Info|S9.sites])
     ).
 
@@ -1342,17 +1353,23 @@ max_passes_needed(Export, M) :-
 %      the call's outputs and each destination are fresh, so these goals
 %      bind and never test ([dot]);
 %   3. E's variables and the base outputs are bound only to integer
-%      constants, and (K + 1) * max|E| + max|base| =< 2^24 ([dot]);
+%      constants, or E's to an aggregate count (below), and
+%      (K + 1) * max|E| + max|base| =< 2^24 ([dot]);
 %   4. the call is not in an if-then-else condition, under \+ or in a
 %      disjunction.
+% Verdict ok(Caps, Marked): Caps the slot caps of the counts rule 3 used
+% (one per count, in the order of E's terms), Marked none or PI-Clauses,
+% the site's clauses with each such count marked '$count_cap'(N, Agg), so
+% that its lowering checks the cap (goal/11).
 
 site_plan(PI, Ctx, K, OutPos, Args, Env0, Verdict) :-
-    catch(( plan_checks(PI, Ctx, K, OutPos, Args, Env0), Verdict = ok ),
+    catch(( plan_checks(PI, Ctx, K, OutPos, Args, Env0, Caps, Marked),
+            Verdict = ok(Caps, Marked) ),
           plan_no(Why), Verdict = no(Why)).
 
 no(Why) :- throw(plan_no(Why)).
 
-plan_checks(PI, Ctx, K, OutPos, Args, Env0) :-
+plan_checks(PI, Ctx, K, OutPos, Args, Env0, Caps, Marked) :-
     (   forall(member(J, OutPos), ( nth1(J, Args, A), var(A), \+ env_bound(Env0, A) ))
     ->  true ; no(output_given_at_call)
     ),
@@ -1364,12 +1381,19 @@ plan_checks(PI, Ctx, K, OutPos, Args, Env0) :-
     ;   RecIs = [_] -> no(recursive_clause_not_last)
     ;   no(several_recursive_clauses)
     ),
-    foldl(clause_plan(PI, OutPos), Cls, 0-0, MaxE-MaxB),
+    foldl(clause_plan(PI, Ctx, OutPos, NC), Cls, 0-0-[], MaxE-MaxB-Counts0),
     fp32_exact_max(M),
     Total is (K + 1) * MaxE + MaxB,
-    (   Total =< M -> true ; no(total_not_bounded(Total)) ).
+    (   Total =< M -> true ; no(total_not_bounded(Total)) ),
+    reverse(Counts0, Counts),
+    pairs_values(Counts, Caps),
+    (   Counts == []
+    ->  Marked = none
+    ;   maplist(mark_counts(Counts), Cls, MCls),
+        Marked = PI-MCls
+    ).
 
-clause_plan(PI, OutPos, H-B, E0-B0, E-B1) :-
+clause_plan(PI, Ctx, OutPos, NC, H-B, E0-B0-C0, E-B1-C) :-
     H =.. [_|HArgs],
     args_at(OutPos, HArgs, HOs),
     leaves(B, Leaves),
@@ -1392,17 +1416,170 @@ clause_plan(PI, OutPos, H-B, E0-B0, E-B1) :-
         pairs_keys_values(Carried0, CallOuts, OutPos),
         additive(After, Carried0, Carried, [], EVars, 0, ConstE),
         maplist(output_slot(Carried), HOs, OutPos),
-        foldl(addend_max(Leaves, After, HArgs), EVars, ConstE, ClauseE),
+        Cnt = cnt(PI, Ctx, OutPos, NC, H-B),
+        reverse(EVars, EVarsInOrder),
+        foldl(addend_max(Cnt, Leaves, After, HArgs), EVarsInOrder, ConstE-C0, ClauseE-C),
         E is max(E0, ClauseE),
         foldl(base_max(Leaves, After), HOs, B0, B1)
-    ;   E = E0,
+    ;   E = E0, C = C0,
         foldl(base_max(Leaves, []), HOs, B0, B1)
     ).
 
-addend_max(Leaves, Excl, HArgs, V, S0, S) :-
+% Each occurrence of a variable in E adds its own bound, so in
+% `D is D0 + C + C` a count C with cap N gives 2N ([dot]).
+addend_max(Cnt, Leaves, Excl, HArgs, V, S0-C0, S-C) :-
     (   \+ ( member(H, HArgs), H == V ), const_var(V, Leaves, Excl, Mx)
-    ->  S is S0 + Mx
-    ;   no(addend_not_constant)
+    ->  S is S0 + Mx, C = C0
+    ;   count_addend(Cnt, HArgs, V, Agg, N),
+        S is S0 + N, C = [Agg-N|C0]
+    ).
+
+% A count as the addend (§10.5, [dot] on the plan for slice 4's open
+% case). V is an addend after the recursive call; it may be the result of
+% aggregate_all(count, G, V) when
+%   - that aggregate is the first goal mentioning V on the path that has
+%     succeeded when the call runs (dom_items/3): a conjunct of the
+%     clause or of the branch holding the call, or of the condition of an
+%     if-then-else whose then-branch holds it (a failed condition's
+%     bindings are undone, so an else-branch never borrows them);
+%   - V is not in the head or in G (identity, not unification);
+%   - the classifier, in the call's mode, gives the aggregate N slots
+%     (cap_label/5) under load checks that have passed on these facts.
+% A successful count is then in 0..N. Anything else keeps the site
+% unrolled with the reason.
+count_addend(cnt(PI, Ctx, OutPos, NC, H-B), HArgs, V, Agg, N) :-
+    findall(Op, ( sub_term(T, B), compound(T), compound_name_arity(T, aggregate_all, 3),
+                  arg(3, T, R), R == V, arg(1, T, S), spec_op(S, Op) ), Ops),
+    (   Ops == [] -> no(addend_not_constant) ; true ),
+    (   member(Op, Ops), Op \== count -> no(addend_no_range(Op)) ; true ),
+    (   member(X, HArgs), X == V -> no(count_result_not_fresh) ; true ),
+    dom_items(B, PI, Items),
+    (   member(It, Items), item_goal(It, G0), occurs_var(V, G0) -> true
+    ;   no(count_not_on_path)
+    ),
+    (   It = dom(Agg), compound(Agg), compound_name_arity(Agg, aggregate_all, 3),
+        arg(3, Agg, R), R == V
+    ->  arg(2, Agg, AG),
+        (   occurs_var(V, AG) -> no(count_result_not_fresh) ; true )
+    ;   It = dom(G1), \+ binds_count_inside(G1, V)
+    ->  no(count_result_not_fresh)
+    ;   no(count_not_on_path)
+    ),
+    cap_label(PI, Ctx, OutPos, NC, H-B, Agg, N).
+
+spec_op(S, Op) :- ( compound(S) -> functor(S, Op, _) ; Op = S ).
+
+item_goal(dom(G), G).
+item_goal(nondom(G), G).
+
+binds_count_inside(G, V) :-
+    sub_term(T, G), compound(T), compound_name_arity(T, aggregate_all, 3),
+    arg(3, T, R), R == V, !.
+
+% dom_items(+Body, +PI, -Items): the goals before the recursive call on its
+% path, in order, as dom(G) when G has succeeded whenever the call runs
+% and nondom(C) for the condition of an if-then-else whose else-branch
+% holds the call. rec_path/5 has checked the shape.
+dom_items(B, PI, Items) :-
+    conj_list(B, Gs),
+    append(Pre, [G|_], Gs), contains_call(G, PI), !,
+    maplist(dom_item, Pre, PreItems),
+    dom_in(G, PI, Inner),
+    append(PreItems, Inner, Items).
+
+% (maplist, not findall: the items keep the clause's variables.)
+dom_item(G, dom(G)).
+
+dom_in(G, PI, []) :- functor(G, N, A), N/A == PI, !.
+dom_in((C -> T ; E), PI, Items) :- !,
+    (   contains_call(T, PI)
+    ->  conj_list(C, Cs), maplist(dom_item, Cs, CI),
+        dom_items(T, PI, TI), append(CI, TI, Items)
+    ;   dom_items(E, PI, EI), Items = [nondom(C)|EI]
+    ).
+dom_in((C -> T), PI, Items) :- !,
+    conj_list(C, Cs), maplist(dom_item, Cs, CI),
+    dom_items(T, PI, TI), append(CI, TI, Items).
+dom_in(once(G), PI, Items) :- !, dom_items(G, PI, Items).
+
+% cap_label(+PI, +Ctx, +OutPos, +NC, +H-B, +Agg, -N): the classifier's
+% slots for the occurrence Agg in clause NC of PI, classified in the call's
+% mode. The clause's labels are the head's, the body's in order, then the
+% outputs' (ptx_body_shape), so the body is walked against them.
+cap_label(PI, Ctx, OutPos, NC, H-B, Agg, N) :-
+    PI = _/Ar,
+    numlist(1, Ar, All),
+    findall(M, ( member(J, All), ( memberchk(J, OutPos) -> M = (-) ; M = (+) ) ), Mode),
+    (   catch(callee_report(PI, Mode, Ctx.program, Rep), _, fail),
+        memberchk(clause(NC, shapes(_), Labels), Rep.clauses)
+    ->  true
+    ;   no(count_range_unknown)
+    ),
+    % The cap holds only under the load checks the classifier relied on.
+    (   forall(member(O, Rep.obligations), memberchk(O, Ctx.checked))
+    ->  true
+    ;   no(count_cap_not_load_checked)
+    ),
+    H =.. [_|HArgs],
+    head_label_count(Mode, HArgs, NH),
+    length(HL, NH),
+    (   append(HL, BL, Labels), lab_body(B, BL, _, Agg, N0), integer(N0)
+    ->  (   count_cap_test_offset(D), integer(D), D =< 0 -> N is N0 + D ; N = N0 )
+    ;   no(count_range_unknown)
+    ).
+
+% Tests only, per thread: lowers the planner's caps by -D (D =< 0; it can
+% only tighten them), so that a test can show the lowering refusing a cap
+% below the slots it emits (count_range_mismatch, [dot]).
+:- thread_local count_cap_test_offset/1.
+
+% The classifier's head labels: one per input that is a constant or a
+% variable already seen among the earlier inputs.
+head_label_count(Mode, HArgs, N) :-
+    foldl([M, A, Seen0-N0, Seen-N1]>>(
+              (   M == (+)
+              ->  (   var(A), \+ memberchk_eq(A, Seen0) -> Seen = [A|Seen0], N1 = N0
+                  ;   Seen = Seen0, N1 is N0 + 1
+                  )
+              ;   Seen = Seen0, N1 = N0
+              )),
+          Mode, HArgs, []-0, _-N).
+
+% lab_body(+Goal, +Labels0, -Labels, +Agg, ?N): Goal's labels are a
+% prefix of Labels0; N is bound to the slots of the occurrence Agg.
+lab_body(G, L0, L, Agg, N) :- lab_goal(G, L0, L, Agg, N).
+
+lab_goal((A, B), L0, L, Agg, N) :- !, lab_body(A, L0, L1, Agg, N), lab_body(B, L1, L, Agg, N).
+lab_goal(true, L0, L, _, _) :- !, L = L0.
+lab_goal(once(G), L0, L, Agg, N) :- !, lab_body(G, L0, L, Agg, N).
+lab_goal((C -> T ; E), L0, L, Agg, N) :- !,
+    L0 = [if_then_else(LC, LT, LE)|L],
+    lab_body(C, LC, [], Agg, N), lab_body(T, LT, [], Agg, N), lab_body(E, LE, [], Agg, N).
+lab_goal((C -> T), L0, L, Agg, N) :- !,
+    L0 = [if_then_else(LC, LT, [fail])|L],
+    lab_body(C, LC, [], Agg, N), lab_body(T, LT, [], Agg, N).
+lab_goal(\+ G, L0, L, Agg, N) :- !,
+    L0 = [negation(LG)|L], lab_body(G, LG, [], Agg, N).
+lab_goal(G, L0, L, Agg, N) :-
+    compound(G), compound_name_arity(G, aggregate_all, 3), !,
+    L0 = [aggregate(Op, slots(S), LG)|L],
+    (   G == Agg -> Op == count, N = S ; true ),
+    arg(2, G, AG), lab_body(AG, LG, [], Agg, N).
+lab_goal(G, L0, L, Agg, N) :-
+    compound(G), compound_name_arity(G, findall, 3), !,
+    L0 = [findall(_, slots(_), LG)|L],
+    arg(2, G, FG), lab_body(FG, LG, [], Agg, N).
+lab_goal(_, [_|L], L, _, _).
+
+% mark_counts(+Counts, +H-B, -H-B2): each counted occurrence (by identity)
+% wrapped as '$count_cap'(N, Agg), the clause's variables shared.
+mark_counts(Counts, H-B, H-B2) :- mark_term(Counts, B, B2).
+
+mark_term(Counts, T, T2) :-
+    (   var(T) -> T2 = T
+    ;   member(A-N, Counts), A == T -> T2 = '$count_cap'(N, T)
+    ;   compound(T) -> T =.. [F|As], maplist(mark_term(Counts), As, As2), T2 =.. [F|As2]
+    ;   T2 = T
     ).
 
 base_max(Leaves, Excl, HO, B0, B) :-
@@ -1762,6 +1939,9 @@ expr(E, _, _, _, _, _) :-
 % see SWI's running sums); max(E) and min(E) fail when there is no proof.
 
 aggregate(Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
+    aggregate_(none, Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
+
+aggregate_(Cap, Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     agg_spec(Spec, Op, E),
     % SWI seeds max/min's state with the template: a template already
     % bound on entry is the answer when there is no proof ([dot] on
@@ -1780,6 +1960,11 @@ aggregate(Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     S1 = St0.put(agg, agg(R, [], [])),
     enum(G, R, Ctx, ['$agg'|Stack], Env0, k_collect(Op, E), S1, S2),
     S2.agg = agg(Alive, Slots0, Errs0),
+    % The slots emitted, before the reduction, against the planner's cap.
+    length(Slots0, NSlots),
+    (   ( Cap == none ; NSlots =< Cap ) -> true
+    ;   refuse(count_range_mismatch(cap(Cap), slots(NSlots)))
+    ),
     reverse(Slots0, Slots),
     reverse(Errs0, Bs),
     S3 = S2.put(agg, Saved),

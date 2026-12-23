@@ -463,6 +463,8 @@ jobs:
           python3 -m unittest tests/test_ptx_rows.py -v
           # The method policy's chain (§4): row kernel, then SWI.
           python3 -m unittest tests/test_ptx_method_policy.py -v
+          # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
+          python3 -m unittest tests/test_ptx_tree_distance_methods.py -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions

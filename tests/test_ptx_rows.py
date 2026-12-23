@@ -1609,7 +1609,8 @@ ne(X, D) :- ( root(X) -> D = 0
 up2(X, X).
 up2(X, A) :- parent(X, P), up2(P, A).
 
-% A count as the addend: not statically bounded by rule 3, kept unrolled.
+% A count as the addend: its range 0..3 (likes/2's max_answers) bounds
+% the total (rule 3, §10.5), so it resumes.
 :- mode(count_addend(+, -)).
 :- ptx_id_inputs(count_addend/2, [1]).
 :- ptx_bound(ca/2, max_depth(6)).
@@ -1621,6 +1622,130 @@ ca(X, D) :- ( root(X) -> D = 0
 LOOP_AGG_FACTS = (tree_facts(list(range(10))) + " likes(2, 1). likes(3, 1). likes(3, 2). "
                   "likes(4, 4). likes(5, 1). likes(6, 2). likes(7, 3). likes(8, 1). "
                   "likes(8, 2). likes(8, 3). likes(10, 1).")
+
+
+# Note §10.5 with [dot]'s pins on the plan: a count as the addend after the
+# recursive call. fans/2 holds at most three facts per node (the cap) on
+# the chain 1 <- 2 <- ... <- 10 and leaves 11 and 12 under the root: node 2
+# counts 3 at depth 1, node 4 counts 0, and with max_depth(6) nodes past 7
+# are past the bound.
+COUNT_ADDEND = LOOP_PROGRAMS + r"""
+:- ptx_table(fans/2, [max_answers(3)]).
+
+% Resumed: (6 + 1) * 3 + 0 = 21.
+:- mode(fan_addend(+, -)).
+:- ptx_id_inputs(fan_addend/2, [1]).
+:- ptx_bound(fa/2, max_depth(6)).
+fan_addend(X, D) :- fa(X, D).
+fa(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(count, fans(X, _), C), fa(P, D0), D is D0 + C ).
+
+% Each occurrence counts: C + C is 2 * 3.
+:- mode(fan_twice(+, -)).
+:- ptx_id_inputs(fan_twice/2, [1]).
+:- ptx_bound(ft/2, max_depth(6)).
+fan_twice(X, D) :- ft(X, D).
+ft(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(count, fans(X, _), C), ft(P, D0), D is D0 + C + C ).
+
+% The static boundary: 16777195 + 21 = 2^24 resumes, one more does not.
+:- mode(fan_fit(+, -)).
+:- ptx_id_inputs(fan_fit/2, [1]).
+:- ptx_bound(ff/2, max_depth(6)).
+fan_fit(X, D) :- ff(X, D).
+ff(X, D) :- ( root(X) -> D = 16777195
+            ; parent(X, P), aggregate_all(count, fans(X, _), C), ff(P, D0), D is D0 + C ).
+
+:- mode(fan_over(+, -)).
+:- ptx_id_inputs(fan_over/2, [1]).
+:- ptx_bound(fo/2, max_depth(6)).
+fan_over(X, D) :- fo(X, D).
+fo(X, D) :- ( root(X) -> D = 16777196
+            ; parent(X, P), aggregate_all(count, fans(X, _), C), fo(P, D0), D is D0 + C ).
+
+% 16777175 + 7 * 6 = 2^24 + 1: past the bound only because C + C is 2N.
+:- mode(fan_twice_over(+, -)).
+:- ptx_id_inputs(fan_twice_over/2, [1]).
+:- ptx_bound(fto/2, max_depth(6)).
+fan_twice_over(X, D) :- fto(X, D).
+fto(X, D) :- ( root(X) -> D = 16777175
+             ; parent(X, P), aggregate_all(count, fans(X, _), C), fto(P, D0), D is D0 + C + C ).
+
+% An actual overflow ([dot]): 16777214 + 3 at node 2 is check_failed on
+% every path through it; leaf 11 (count 3) fails its guard, and a path
+% past the bound is incomplete, before any sum is evaluated.
+:- mode(fan_overflow(+, -)).
+:- ptx_id_inputs(fan_overflow/2, [1]).
+:- ptx_bound(fv/2, max_depth(6)).
+fan_overflow(X, D) :- fv(X, D).
+fv(X, D) :- ( root(X) -> D = 16777214
+            ; parent(X, P), X =\= 11, aggregate_all(count, fans(X, _), C), fv(P, D0), D is D0 + C ).
+
+% A count in the condition of the then-branch holding the call: resumed.
+:- mode(fan_then(+, -)).
+:- ptx_id_inputs(fan_then/2, [1]).
+:- ptx_bound(fh/2, max_depth(6)).
+fan_then(X, D) :- fh(X, D).
+fh(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P),
+              ( aggregate_all(count, fans(X, _), C), C >= 0 -> fh(P, D0), D is D0 + C ; D = 0 ) ).
+
+% The count's condition fails and the else-branch binds C to a constant
+% past the bound ([dot]): the else-branch must not borrow the count's range.
+:- mode(fan_cond_fail(+, -)).
+:- ptx_id_inputs(fan_cond_fail/2, [1]).
+:- ptx_bound(fc/2, max_depth(6)).
+fan_cond_fail(X, D) :- fc(X, D).
+fc(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P),
+              ( aggregate_all(count, fans(X, _), C), C > 5 -> D = 0
+              ; C = 5000000, fc(P, D0), D is D0 + C ) ).
+
+% No range proof: a sum, and a count whose result is bound before it.
+:- mode(fan_sum(+, -)).
+:- ptx_id_inputs(fan_sum/2, [1]).
+:- ptx_bound(fs/2, max_depth(6)).
+fan_sum(X, D) :- fs(X, D).
+fs(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(sum(1), fans(X, _), S), fs(P, D0), D is D0 + S ).
+
+:- mode(fan_bound(+, -)).
+:- ptx_id_inputs(fan_bound/2, [1]).
+:- ptx_bound(fb/2, max_depth(6)).
+fan_bound(X, D) :- fb(X, D).
+fb(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), C = 2, aggregate_all(count, fans(X, _), C), fb(P, D0), D is D0 + C ).
+
+% Two counts with their own caps, after an unrelated one ([dot]): solo/2
+% holds one fact per node, so the caps are [1, 3]; the label walk and
+% the marking find each occurrence, not a repeated variable.
+:- ptx_table(solo/2, [max_answers(1)]).
+:- mode(fan_mixed(+, -)).
+:- ptx_id_inputs(fan_mixed/2, [1]).
+:- ptx_bound(fm/2, max_depth(6)).
+fan_mixed(X, D) :- fm(X, D).
+fm(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(count, fans(X, _), U), U >= 0,
+              aggregate_all(count, solo(X, _), C1), aggregate_all(count, fans(X, _), C2),
+              fm(P, D0), D is D0 + C1 + C2 ).
+
+% An error inside the counted goal ([dot]): W * 9000000 passes 2^24 for
+% W >= 2, so node 2 (and every path through it), node 10 (whose walk
+% would pass the bound) and leaf 12 (whose guard after the count would
+% fail) are check_failed: the aggregate's error comes first.
+:- mode(fan_error(+, -)).
+:- ptx_id_inputs(fan_error/2, [1]).
+:- ptx_bound(fe/2, max_depth(6)).
+fan_error(X, D) :- fe(X, D).
+fe(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(count, ( fans(X, W), V is W * 9000000, V > 0 ), C),
+              X =\= 12, fe(P, D0), D is D0 + C ).
+"""
+
+COUNT_ADDEND_FACTS = (tree_facts(list(range(10)) + [1, 1]) + " fans(2, 1). fans(2, 2). fans(2, 3). "
+                      "fans(3, 1). fans(5, 1). fans(5, 2). fans(6, 1). fans(6, 2). "
+                      "fans(6, 3). fans(7, 1). fans(8, 1). fans(10, 3). fans(11, 1). fans(11, 2). "
+                      "fans(11, 3). fans(12, 2). solo(2, 1). solo(4, 1). solo(6, 2).")
 
 
 @unittest.skipUnless(HAVE_SWIPL, "needs swipl")
@@ -1660,12 +1785,154 @@ class LoopAggregateTest(unittest.TestCase):
 
     def test_kept_unrolled(self):
         for pred, reason in (("around/2", "recursive_call_under(aggregate_all/3)"),
-                             ("nested/2", "nested_recursion"),
-                             ("count_addend/2", "addend_not_constant")):
+                             ("nested/2", "nested_recursion")):
             export, _got, _want = self.run_pred(pred, {"passes": 2})
             site = export["loop"]["sites"][0]
             self.assertFalse(site["resumed"], pred)
             self.assertIn(reason, site["reason"], pred)
+
+def run_rows(export, rows):
+    """run_cpu with enough host passes, or none for the in-kernel loop
+    (its own trip count; #4570 refuses a runtime cap there)."""
+    rp = R.RowPredicate(export)
+    if export.get("loop", {}).get("in_kernel"):
+        return rp.run_cpu(rows)
+    return rp.run_cpu(rows, passes=10)
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class CountAddendTest(unittest.TestCase):
+    """Note §10.5: an aggregate count as the addend after the recursive
+    call, against SWI and the unrolled kernel; [dot]'s pins on the plan."""
+
+    ROWS = [[x] for x in range(0, 12)]
+    LOOPS = ({"levels_per_pass": 1}, {"levels_per_pass": 2}, {"passes": 2},
+             {"levels_per_pass": 1, "in_kernel": True}, {"passes": 2, "in_kernel": True})
+
+    def lower(self, pred, opts, text=COUNT_ADDEND, facts=COUNT_ADDEND_FACTS):
+        return R.lower([], pred, facts, program_text=text, options=opts)
+
+    def check(self, pred, opts, text=COUNT_ADDEND, facts=COUNT_ADDEND_FACTS, rows=None):
+        export = self.lower(pred, opts, text, facts)
+        got = run_rows(export, rows or self.ROWS)
+        want = R.oracle([], pred, facts, rows or self.ROWS, program_text=text)
+        diffs = [(r, g, w) for r, g, w in zip(rows or self.ROWS, got, want)
+                 if not R.same_result(g, w)]
+        self.assertEqual(diffs, [], (pred, opts))
+        return export, got, want
+
+    def site(self, export):
+        sites = export["loop"]["sites"]
+        self.assertEqual(len(sites), 1)
+        return sites[0]
+
+    def test_resumed_against_swi_and_unrolled(self):
+        for pred, caps in (("fan_addend/2", [3]), ("fan_twice/2", [3, 3]),
+                           ("fan_fit/2", [3]), ("fan_then/2", [3])):
+            _e, unrolled, want = self.check(pred, {})
+            for opts in self.LOOPS:
+                with self.subTest(predicate=pred, **opts):
+                    export, got, _w = self.check(pred, opts)
+                    site = self.site(export)
+                    self.assertTrue(site["resumed"], site)
+                    self.assertEqual(site["count_caps"], caps)
+                    self.assertEqual([R.same_result(g, u) for g, u in zip(got, unrolled)],
+                                     [True] * len(self.ROWS))
+        # Rows 1-7 finish, 8-10 pass the bound; node 2 counts 3, node 4 0.
+        _e, got, want = self.check("fan_addend/2", {"passes": 2})
+        self.assertEqual([w["status"] for w in want[1:11]], ["ok"] * 7 + ["incomplete"] * 3)
+        self.assertEqual([g["outputs"] for g in got[1:8]],
+                         [[0], [3], [4], [4], [6], [9], [10]])
+        _e, got, _w = self.check("fan_fit/2", {"passes": 2})
+        self.assertEqual(got[7]["outputs"], [16777205])
+
+    def test_resumable_after_a_short_budget(self):
+        export = self.lower("fan_addend/2", {"levels_per_pass": 1})
+        rp = R.RowPredicate(export)
+        got = rp.run_cpu([[6]], passes=2)
+        self.assertEqual((got[0]["status"], got[0]["resumable"]), ("incomplete", True))
+        self.assertEqual(rp.run_cpu([[6]], passes=6)[0]["outputs"], [9])
+
+    def test_static_bound(self):
+        for pred, total in (("fan_over/2", 16777217), ("fan_twice_over/2", 16777217),
+                            ("fan_overflow/2", 16777214 + 21)):
+            with self.subTest(predicate=pred):
+                export, _got, _want = self.check(pred, {"passes": 2})
+                site = self.site(export)
+                self.assertFalse(site["resumed"])
+                self.assertEqual(site["reason"], f"total_not_bounded({total})")
+
+    def test_actual_overflow(self):
+        # Unrolled (the total is not bounded), so each evaluated sum is
+        # checked as SWI evaluates it.
+        for opts in ({}, {"passes": 2}):
+            _e, got, _w = self.check("fan_overflow/2", opts)
+            by = {r[0]: g for r, g in zip(self.ROWS, got)}
+            self.assertEqual((by[1]["status"], by[1]["outputs"]), ("ok", [16777214]))
+            self.assertEqual([by[x]["status"] for x in range(2, 8)], ["check_failed"] * 6)
+            # Past the bound the walk stops, and leaf 11 fails, before a sum.
+            self.assertEqual([by[x]["status"] for x in (8, 9, 10, 11)],
+                             ["incomplete"] * 3 + ["fail"])
+
+    def test_no_range_proof(self):
+        for pred, reason in (("fan_sum/2", "addend_no_range(sum)"),
+                             ("fan_bound/2", "count_result_not_fresh"),
+                             ("fan_cond_fail/2", "count_not_on_path")):
+            with self.subTest(predicate=pred):
+                export, _got, _want = self.check(pred, {"passes": 2})
+                site = self.site(export)
+                self.assertFalse(site["resumed"])
+                self.assertEqual(site["reason"], reason)
+        # The else-branch's constant: unrolled, 5000000 a level, past 2^24
+        # at depth 4.
+        _e, got, _w = self.check("fan_cond_fail/2", {"passes": 2})
+        self.assertEqual([g["status"] for g in got[1:8]],
+                         ["ok"] * 4 + ["check_failed"] * 3)
+
+    def test_distinct_counts(self):
+        _e, unrolled, _w = self.check("fan_mixed/2", {})
+        for opts in self.LOOPS:
+            with self.subTest(**opts):
+                export, got, _w = self.check("fan_mixed/2", opts)
+                site = self.site(export)
+                self.assertEqual((site["resumed"], site["count_caps"]), (True, [1, 3]))
+                self.assertEqual([R.same_result(g, u) for g, u in zip(got, unrolled)],
+                                 [True] * len(self.ROWS))
+        # Node 2: solo 1 + fans 3; node 4: 1 + 0; node 6 adds 1 + 3.
+        self.assertEqual([g["outputs"] for g in unrolled[1:5]], [[0], [4], [5], [6]])
+
+    def test_error_inside_the_count(self):
+        rows = self.ROWS + [[12]]
+        _e, unrolled, want = self.check("fan_error/2", {}, rows=rows)
+        by = {r[0]: w["status"] for r, w in zip(rows, want)}
+        # Node 10's walk would pass the bound, leaf 12's guard would fail.
+        self.assertEqual([by[x] for x in (1, 2, 3, 10, 12)], ["ok"] + ["check_failed"] * 4)
+        for opts in self.LOOPS:
+            with self.subTest(**opts):
+                export, got, _w = self.check("fan_error/2", opts, rows=rows)
+                self.assertTrue(self.site(export)["resumed"])
+                self.assertEqual([R.same_result(g, u) for g, u in zip(got, unrolled)],
+                                 [True] * len(rows))
+
+    def test_load_cap(self):
+        # A fourth fact under a key whose cap is three fails the load check.
+        with self.assertRaises(R.Refused) as cm:
+            self.lower("fan_addend/2", {"passes": 2},
+                       facts=COUNT_ADDEND_FACTS + " fans(2, 4).")
+        self.assertIn("at_most_answers(3,fans/2", str(cm.exception))
+
+    def test_liked_count_addend(self):
+        # The LOOP_AGG fixture that §10.5 kept unrolled now resumes.
+        for opts in self.LOOPS:
+            export = R.lower([], "count_addend/2", LOOP_AGG_FACTS, program_text=LOOP_AGG,
+                             options=opts)
+            site = self.site(export)
+            self.assertEqual((site["resumed"], site["count_caps"]), (True, [3]), opts)
+            got = run_rows(export, self.ROWS)
+            want = R.oracle([], "count_addend/2", LOOP_AGG_FACTS, self.ROWS,
+                            program_text=LOOP_AGG)
+            self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)],
+                             [True] * len(self.ROWS), opts)
 
 
 @unittest.skipUnless(HAVE_SWIPL, "needs swipl")

@@ -433,6 +433,46 @@ test(in_kernel_trips_past_the_bound_default_trips,
     synthetic_pass_export(K, E0),
     ptx_row_lower:in_kernel_export(in_kernel(true, default), E0, _).
 
+% Note §10.5: a count as the addend after the recursive call. Its cap
+% comes from the classifier; the lowering checks the slots it emits.
+count_site_program(P) :-
+    P = [(:- ptx_table(root/1, [key([1])])),
+         (:- ptx_table(parent/2, [key([1]), ids([2])])),
+         (:- ptx_disjoint(root/1, parent/2)),
+         (:- ptx_tree(root/1, parent/2)),
+         (:- ptx_table(fans/2, [max_answers(3)])),
+         (:- mode(fan_addend(+, -))), (:- ptx_id_inputs(fan_addend/2, [1])),
+         (:- ptx_bound(fa/2, max_depth(4))),
+         (fan_addend(X, D) :- fa(X, D)),
+         (fa(X, D) :- ( root(X) -> D = 0
+                      ; parent(X, P1), aggregate_all(count, fans(X, _), C),
+                        fa(P1, D0), D is D0 + C ))].
+
+count_site_facts([root(1), parent(2, 1), parent(3, 2), fans(2, 1), fans(2, 2), fans(2, 3)]).
+
+test(count_addend_cap) :-
+    count_site_program(P), count_site_facts(F),
+    ptx_row_lower(fan_addend/2, P, F, [loop(passes(2))], E),
+    E.loop.sites = [S],
+    S.resumed == true,
+    S.count_caps == [3].
+
+% [dot]: a planner cap below the slots the lowering emits is refused.
+test(count_cap_mismatch_refused,
+     [setup(assertz(ptx_row_lower:count_cap_test_offset(-1))),
+      cleanup(retractall(ptx_row_lower:count_cap_test_offset(_)))]) :-
+    count_site_program(P), count_site_facts(F),
+    lower_refusal(fan_addend/2, P, F, [loop(passes(2))], Why),
+    Why == count_range_mismatch(cap(2), slots(3)).
+
+% [dot]: a fourth fact for a key whose cap is three fails the load check.
+test(count_cap_load_check) :-
+    count_site_program(P), count_site_facts(F0),
+    append(F0, [fans(2, 4)], F),
+    catch(( ptx_row_lower(fan_addend/2, P, F, [loop(passes(2))], _), What = lowered ),
+          error(ptx_load_check_failed(What0, _), _), What = What0),
+    What \== lowered.
+
 :- end_tests(ptx_row_lower).
 
 % The tree check of `:- ptx_tree(root/1, parent/2)` (slice 3): the

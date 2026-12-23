@@ -6,8 +6,7 @@
 
 * the plan: ``lowered(rows)`` available for a predicate whose clauses
   lower, ``host(swi)`` last, ``wam([])`` (when listed) skipped with the
-  WAM circuit's reason; refused before anything runs when no GPU method is available,
-  and for a predicate with a named builder;
+  WAM circuit's reason; refused before anything runs when no GPU method is available;
 * the chain on the PTX simulator: only ``incomplete`` rows move on, and
   the host tier (SWI with the bounds lifted) gives the answer the row
   kernel gives with a larger bound, on the bounded recursions of
@@ -104,10 +103,16 @@ class PlanTest(unittest.TestCase):
             PM.plan([], "root_path/2", T.INCOMPLETE_FACTS, program_text=text)
         self.assertIn("parity_check_only", str(cm.exception))
 
-    def test_named_builder_is_not_planned(self):
+    def test_named_builder_plan(self):
+        # tree_distance/3 has its own method list (ptx_named_methods.py,
+        # tests/test_ptx_tree_distance_methods.py); it needs a bound.
         with self.assertRaises(R.Refused) as cm:
             PM.plan([T.DEFINITION], "tree_distance/3", T.tree_facts(T.DECL_TREE))
-        self.assertIn("ptx_predicate_export", str(cm.exception))
+        self.assertIn("ptx_named_bound", str(cm.exception))
+        p = PM.plan([T.DEFINITION], "tree_distance/3", T.tree_facts(T.DECL_TREE),
+                    options={"max_depth": 64})
+        self.assertEqual([m["method"] for m in p["methods"]],
+                         ["named(builder)", "parent_walk([])", "host(swi)"])
 
 
 @unittest.skipUnless(T.HAVE_SWIPL, "needs swipl")
@@ -241,6 +246,27 @@ class ListHandOffTest(unittest.TestCase):
                     self.assertEqual((g["status"], g["outputs"]), ("ok", [[4, 3, 2, 1]]))
                 self.assertEqual((by[3][0]["outputs"], by[3][0]["method"]),
                                  ([[3, 2, 1]], "lowered(rows)"))
+
+    def test_over_cap_row_stays_incomplete(self):
+        # The design-space note's §7 step 1 fixture: 7 -> 4 added, so row 7
+        # has five answers (7, 4, 3, 2, 1) under a cap of 4. The host's
+        # deeper bound recovers row 4 but leaves row 7 incomplete, never a
+        # truncated list.
+        text = UPS_4.replace(":- ptx_id_domain(6).", ":- ptx_id_domain(7).")
+        self.assertIn(":- ptx_id_domain(7).", text)
+        facts = T.AGG_FACTS + " parent(7, 4)."
+        got, device = ChainTest.compare_with_larger_bound(
+            self, "ups/2", text, facts, UPS_ROWS, 2, 20)
+        by = {r[0]: (g, d) for r, g, d in zip(UPS_ROWS, got, device)}
+        g, d = by[7]
+        self.assertEqual((d["status"], g["status"], g["method"]),
+                         ("incomplete", "incomplete", "host(swi)"))
+        self.assertNotEqual(g["outputs"], [[7, 4, 3, 2]])
+        g, d = by[4]
+        self.assertEqual((d["status"], g["status"], g["method"], g["outputs"]),
+                         ("incomplete", "ok", "host(swi)", [[4, 3, 2, 1]]))
+        g, _d = by[1]
+        self.assertEqual((g["status"], g["method"], g["outputs"]), ("ok", "lowered(rows)", [[1]]))
 
     def test_list_between_scalars(self):
         got, device = ChainTest.compare_with_larger_bound(
