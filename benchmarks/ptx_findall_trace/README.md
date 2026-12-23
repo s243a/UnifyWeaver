@@ -1,0 +1,122 @@
+# Workload traces for bounded findall/3 row kernels
+
+Step 3 of the findall design-space doc (§7, "collect real workload
+traces"). The question: before building faster stable packing (step 4),
+does producing a list actually dominate cost on real inputs, and if not,
+what does (proof enumeration, output padding, JIT)? Plan reviewed by
+[dot] in #dot-notes before the code.
+
+## What is measured
+
+Each config pairs a `findall/3` predicate with a **count control** on the
+same facts, key mode and rows:
+
+```prolog
+kids(F, L)  :- findall(C, child(F, C), L).        nkids(F, N)  :- aggregate_all(count, child(F, _), N).
+items(F, L) :- findall(I, placed(F, I), L).       nitems(F, N) :- aggregate_all(count, placed(F, _), N).
+ups(X, L)   :- findall(A, anc(X, A), L).          nups(X, N)   :- aggregate_all(count, anc(X, _), N).
+anc(X, X).
+anc(X, A) :- parent(X, P), anc(P, A).             % :- ptx_bound(anc/2, max_depth(K))
+```
+
+The control shares the enumeration (`enum`) but skips template
+collection and uses a reduction instead of stable prefix/element packing.
+So **findall minus count is the incremental cost of producing a list**
+(extra stores, template handling, different generated code), not pure
+packing time ([dot]). Paired absolute times and deltas are reported, not
+a "fraction of runtime due to packing".
+
+Counts are kept apart ([dot]): `S_declared` (`max_answers(S)`),
+`S_classifier` (the classifier's `slots(N)` label), `slot_tables` (the
+physical table width the lowering emitted, from the loaded facts' max per
+key) and the **live** answers per sampled row (A, min/median/p90/p99/max,
+share empty, share over M).
+
+Per config, `size` (CPU) records IR ops, PTX instructions, lowering and
+emit time, table cells, and parity; `gpu` (CUDA) runs each findall/count
+pair in a **fresh subprocess** (`CUDA_CACHE_DISABLE=1`) and records:
+
+- cold phases separately: CUDA init, PTX emit, table upload, JIT, first call;
+- peak host RSS (sampled by the parent) and peak GPU memory;
+- a correctness gate before any timing: the GPU against the Python
+  reference on the first `--check-rows` rows (ordered duplicates, empty
+  lists, `incomplete` past M or past the walk bound);
+- warmed timing per batch size R: 5 warmups, 20 trials, findall/count
+  order rotated each trial, CUDA events for the op and for the row kernel
+  alone, wall clock for end to end (host rows in, results back);
+- output bytes: the dense `R·(M+3)·4` against a CSR equivalent with
+  offsets, the true answer count on complete rows and the rows over M.
+
+A config that passes the RAM cap (`--ram-cap-mb`, default 6,144) or wall
+cap (`--wall-cap-s`, default 600) is killed and recorded as
+`censored_ram`/`censored_wall` with the phase it reached (lowering vs JIT
+vs device allocation): a meaningful censored observation, not a failed
+run ([dot]). Trimmed timings are never extrapolated to the real size.
+
+The reference itself is checked against SWI (`ptx_row_oracle`) and the
+simulator on a stratified sample in `size` (widest key, keys at M and
+M + 1, an empty key, a repeated witness, a seeded uniform draw) and on
+every row of small trees in `tests/test_ptx_findall_trace.py`.
+
+## Workloads
+
+- **Public, seeded synthetic** (`--synthetic family[:nodes[:width[:seed]]]`):
+  `empty` (rows are leaves), `sparse`, `dense` (every row at S),
+  `repeated` (each child fact twice), `hub` (one hot key in the rows),
+  `powerlaw` (preferential attachment), `matched` (fan-outs drawn from a
+  binned histogram, e.g. the private tree's, via `--histogram`).
+- `--hub w` adds a copy with a hub of width w **outside** the sampled rows,
+  so the compiled S grows while the sampled answers stay the same; varying
+  M then changes packing independently ([dot]).
+- `--trim k` adds a copy keeping the first k facts per key, marked trimmed.
+- **Private** (John's PC only): `--private-edges` (TSV `child<TAB>parent`,
+  the Pearltrees folder tree, every parent link kept in order) and
+  `--private-placements` (TSV `item<TAB>folder`, bookmark placements with
+  their multiplicity and order). IDs are renumbered 1..N in first-seen
+  order in memory. `parent/2` for the walk takes each folder's first parent.
+
+**Privacy.** Private facts and rows exist only in memory and in a job file
+under `--scratch` (default `~/.cache/ptx_findall_trace`, outside the repo,
+deleted after each config). Every record written to `--out` holds counts,
+binned histograms and timings only: no names, IDs, URLs, topology or
+per-row values. Private records are not committed.
+
+## Running
+
+From the repo root (needs `swipl`; `gpu` needs PyTorch with CUDA and
+`cuda-python`, as `examples/ptx_rows/gpu_check.py`):
+
+```bash
+T=benchmarks/ptx_findall_trace/findall_trace.py
+# counts only (safe to share)
+python3 $T stats --private-edges E.tsv --private-placements P.tsv
+# CPU sizes and parity
+python3 $T size --synthetic powerlaw:6000 --trim 16 --hub 128 --preds kids,ups --out size.jsonl
+# GPU (one subprocess per findall/count pair)
+python3 $T gpu --synthetic powerlaw:6000 --preds kids --M 4,16,64,full --R 1024,16384,262144 --out gpu.jsonl
+python3 benchmarks/ptx_findall_trace/report.py size.jsonl gpu.jsonl
+```
+
+Size on CPU first, then run a small GPU matrix around the real S and M,
+not the whole product ([dot]). `--max-ops` (default 150,000) skips a
+findall kernel above that size as `not_attempted`; `--stage-budget-s`
+(default 3 h) bounds the whole GPU stage.
+
+## Decision rule (declared before the GPU run)
+
+- If the incremental list cost dominates matched warmed time, **or** the
+  findall kernel hits the JIT/RAM cap while its count control fits: try
+  stable packing (step 4) first.
+- If the count control itself hits the cap at real S: prioritize proof
+  iteration (§5E).
+- If allocation or transfer of padding is the demonstrated bottleneck (not
+  just a large byte ratio): compare a ragged representation (§5D).
+
+These may coexist. The primary paired comparison uses M large enough for
+every sampled row to finish (`M_full`); smaller M is an over-width
+experiment, reported with its completion rate, not as an equivalent
+answer.
+
+## CPU results (public synthetic, main 170d09c)
+
+See [CPU_SIZES.md](CPU_SIZES.md).
