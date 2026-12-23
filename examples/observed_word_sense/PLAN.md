@@ -1,0 +1,144 @@
+# Observed word sense embedding: plan
+
+John's idea (Dec 23), a companion to the *a priori* sense embedding of
+[`SENSE_EMBEDDINGS.md`](../wam_circuit_grammar_register/SENSE_EMBEDDINGS.md)
+(#4578). There a word's sense vector is declared ahead of time: the
+grammar's gate picks a sense id, and the vector is learned per sense or
+per concept. Here the sense vector is *observed* from a masked language
+model, one per sentence:
+
+- `a` = BERT's embedding of the sentence with the word replaced by `[MASK]`
+- `b` = BERT's embedding of the same sentence with the word present
+- the observed sense vector is the point halfway along the rotation from
+  `â = a/|a|` to `b̂ = b/|b|` on the unit sphere, which is
+  `o = (â + b̂) / |â + b̂|` (the geodesic midpoint). It is undefined when
+  `â = −b̂`; such sentences are refused and counted, never returned as NaN.
+
+The question is whether these per-sentence vectors cluster, and whether
+the clusters' centroids behave like the declared senses and concepts.
+
+Model: classic `bert-base-uncased` (John's hardware, 6 GB GTX 1660
+SUPER; it is already in the PC's cache from #4513). The run needs the
+real weights, so it goes on John's PC. Everything else is built and
+tested on CPU with a tiny random-weight BERT.
+
+## What "the embedding of the sentence" is
+
+Two readouts, both from the last hidden layer (a `--layer` flag, default
+the last), both predeclared:
+
+1. **Pooled (John's definition, primary).** Mean of the last hidden
+   states over the sentence's non-special tokens, attention-masked so
+   padding never counts. In the masked sentence the `[MASK]` token is one
+   of those tokens. Risk, stated up front: `a` and `b` share every token
+   but one, so `cos(â, b̂)` will be near 1 and `o` near `b̂`, and the rest
+   of the sentence (its topic, its template) may dominate. The run
+   reports the distribution of `cos(â, b̂)` so this is visible.
+2. **Token.** `a` is the hidden state at the `[MASK]` position, `b` the
+   hidden state at the word's own position. The masked state is what the
+   context expects in the slot; the present state is the word read in
+   that context. This isolates the slot, at the cost of not being a
+   sentence embedding.
+
+Each target word must be one WordPiece in the model's vocabulary and must
+occur exactly once in its sentence, so the mask swaps one token for one
+token and positions line up. The code checks both and refuses otherwise.
+
+Baselines for every readout: `â` alone (context only, no word), `b̂`
+alone (plain contextual embedding). Exploratory, not predeclared: the
+tangent `d = (b̂ − â)/|b̂ − â|`, "what the word adds", which is orthogonal
+to `o` and may carry more of the word; and mean-centred versions (subtract
+the mean vector over all sentences before normalising), since raw BERT
+vectors are known to crowd into a narrow cone.
+
+## Words, senses and sentences
+
+The sense inventory is #4578's `grammar_register.pl` (`sense_of/4`,
+`sense_concept/2`, `concept_anchor/2`), with the same sense ids:
+
+| Word | Senses (concept) |
+|---|---|
+| sick | `ill` (illness), `great` (praise) |
+| cool | `chilly` (cold_temp), `excellent` (praise) |
+| can | `container`, `able` |
+| fly | `insect`, `travel_by_air` |
+| awesome | `awesome_great` (praise), anchor of praise |
+| cold | `cold_chilly` (cold_temp), anchor of cold_temp |
+
+`can` and `fly` change part of speech between senses, so BERT should
+separate them easily: they are the positive control. A test checks that
+the Python table matches the `.pl` facts.
+
+All sentences are made up, from templates with a few filler slots
+(about 10 templates per sense, about 4 fillings each, roughly 40
+sentences per sense, 400 in all). No Pearltrees or other private text.
+Two confounds are designed in rather than left to chance:
+
+- **Register.** In the a priori demo `sick` is `ill` in formal text and
+  `great` in casual text. Here `sick`/`ill` also gets casual templates
+  ("ugh i'm so sick today lol, staying in"), so we can see whether the
+  clusters follow the sense or the register. Each sentence carries a
+  register label and the run reports clustering against it too.
+- **Template.** Templates are split into two disjoint halves per sense
+  for the held-out test below, so a centroid can't succeed by memorising
+  wording.
+
+## Tests of the vectors
+
+For each ambiguous word (sick, cool, can, fly), seeds 0 to 4:
+
+- **Q1, clusters.** Spherical k-means (cosine, k = number of senses, 20
+  restarts) on that word's vectors; adjusted Rand index (ARI) and purity
+  against the gold sense, and for `sick` against register.
+- **Q2, held-out centroids.** Sense centroids from one half of the
+  templates (the split re-drawn per seed); nearest-centroid accuracy on
+  sentences from the other half.
+- **Q3, concepts, the link to the a priori senses.** Shared *frames*,
+  sentences built so the target and the concept's anchor both fit the
+  slot ("the show last night was so _" for sick, cool and awesome; "the
+  lake was _ this morning" for cool and cold). For the three senses that
+  have an anchor (sick/great and cool/excellent toward awesome,
+  cool/chilly toward cold): the margin
+  `cos(centroid(sense), centroid(own anchor)) − cos(centroid(sense), centroid(other anchor))`.
+  The a priori concept map predicts a positive margin. A context-only
+  vector would also pass if the frames differ by topic, so the masked
+  baseline `â`, which sees only the context, is the control: the observed
+  vector has to beat it. Also the analogue of the a priori rotation arm:
+  does the sense offset `centroid(word, sense) − centroid(word)` point
+  toward `centroid(anchor) − centroid(word)` (cosine > 0)?
+  `sick`/`ill` has no anchor; it is reported, not scored.
+
+## What counts as a match (fixed before the PC run)
+
+- **M1 (senses cluster).** Pooled `o`: ARI ≥ 0.5, averaged over sick,
+  cool, can and fly and over seeds.
+- **M2 (centroids carry over).** Pooled `o`: held-out nearest-centroid
+  accuracy ≥ 0.8, same average.
+- **M3 (concepts line up with the a priori map).** For each of the three
+  anchored senses, `o`'s margin > 0 and `o`'s margin > `â`'s margin, with
+  a frame bootstrap (1000 draws) whose 95% interval for
+  `margin(o) − margin(â)` is above 0.
+
+The token readout and every baseline are reported beside these with the
+same metrics. If the pooled `o` fails and the token `o` passes, that is
+reported as such, not substituted. The register ARI for `sick` is
+reported; if it beats the sense ARI, M1 is noted as register-driven.
+
+## Outputs
+
+One JSON of counts and figures (no sentences beyond the templates, which
+are in the repo anyway), and, if matplotlib is present, a 2-D PCA plot of
+each word's `o` coloured by sense. Results go in a draft PR; nothing
+merges until John says so.
+
+## Files
+
+- `observed_sense.py`: corpus, encoder wrapper, midpoint, clustering,
+  metrics, CLI.
+- `tests/test_observed_word_sense.py`: midpoint math (unit norm, equal
+  angles, `a = b` gives `â`, antipodal refused, scale invariance), the
+  one-WordPiece and exactly-once checks, mask position, pooling ignores
+  specials and padding (a sentence alone and in a padded batch give the
+  same vector), template split disjointness, inventory matches the `.pl`,
+  k-means and ARI on known cases, and an end-to-end run on a tiny random
+  BERT (finite outputs, expected keys, same JSON for the same seed).
