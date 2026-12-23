@@ -4,6 +4,11 @@
 Items are marked **exists** (on `main`) or **proposed**. **[dot]** marks
 dot's review notes.
 
+**Revision 3 (Dec 23):** dot cleared revision 2 (7edce94) with three W1
+notes, folded in: A2 constant forms in W1, `dynamic` source predicates
+compiled as frozen snapshots, and fuel that bounds traversals, not only
+instructions.
+
 **Revision 2 (Dec 23):** folds in dot's review of cf22e08: `patterns` stays
 the default through W3 and `.rt` never falls back; `.rs` only; enum cells;
 overflow and arithmetic errors get their own exits; a small Rust cell-machine
@@ -91,9 +96,12 @@ count is a goal, not a reason to drop a machine invariant or a refusal.
    (mutual recursion included), compiles each predicate once, joins the code
    with per-predicate labels, dispatches builtins statically, and validates
    every emitted instruction, operand and jump target before writing. A call
-   to an undefined, dynamic or foreign predicate, or one qualified with
-   another module, is refused rather than bound to a same-named user
-   predicate. **[dot]**
+   to an undefined or foreign predicate, or one qualified with another
+   module, is refused rather than bound to a same-named user predicate. A
+   predicate declared `dynamic` is compiled as a frozen snapshot of its
+   clauses at generation time (some existing fixtures are declared dynamic);
+   runtime dynamic dispatch and database changes (`assert`, `retract`) stay
+   refused. **[dot]**
 5. **Refuse what isn't covered.** Code generation accepts only the slice's
    pinned opcode set and builtins, and refuses the rest with
    `domain_error(rattle_wam_instruction, Name)` or
@@ -105,7 +113,9 @@ count is a goal, not a reason to drop a machine invariant or a refusal.
    the output bindings as SWI's `print/1` writes them, or `false.` when the
    query fails. Exits: 2 bad input, 3 overflow, 4 arithmetic error, 5 step
    fuel exhausted (a resource stop, never `false.`). Fuel is a configurable
-   step limit from W1 on. The WAM has no result contract. A cyclic term
+   limit from W1 on, and it counts the steps of dereference, unification and
+   printing traversals as well as instructions, so no single instruction on
+   a long or cyclic term can run unbounded. **[dot]** The WAM has no result contract. A cyclic term
    (no occurs check, as in SWI) is refused at print time with its own
    message rather than printed. **[dot]**
 
@@ -115,7 +125,8 @@ Each slice is one draft PR, reviewed by dot.
 
 **W1 Core.** First, dump the items `compile_predicate_to_wam_items/3` emits
 for every W1 fixture and pin the accepted opcode set from them. The shared
-compiler emits `switch_on_constant` (and its fallthrough and A2 forms) on
+compiler emits `switch_on_constant` (and its fallthrough and A2 forms,
+each included when emitted, not only A1) on
 ordinary multi-clause predicates (Fibonacci's `0`, `1`, `N` clauses can hit
 it; the dump says which fixtures do), so first-argument
 indexing on constants, with the `try`/`retry`/`trust` dispatch blocks, is in
