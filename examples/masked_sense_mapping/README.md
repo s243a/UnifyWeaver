@@ -25,18 +25,33 @@ word's candidate senses `S(w)`; the softmax over `S(w)` at temperature τ is the
 | `untied_sense` | a learned unit key per word sense | halfway, fixed |
 | `untied_concept` | one learned unit key per concept, shared across words | halfway, fixed |
 
-Untied arms share identical fixed values, so only routing differs; `dk` (default D) sets the key
-size for the compression ablation. Every key is a unit vector like the query. Every arm uses the
-same full-batch Adam, epochs and stopping rule (best validation loss), and the abstention
-threshold is set on validation data only.
+Untied arms share identical fixed values, so only routing differs; `dk` (an integer in [1, D],
+default D) sets the key size for the compression ablation, through one fixed orthonormal map per
+`proj_seed` (both untied arms get the same map; its seed and hash are reported). Every key is a
+unit vector like the query; a zero or nonfinite key, query, logit, loss or gradient is refused.
+Cross entropy uses logsumexp, so a near-certain wrong answer at low τ stays finite. Every arm
+uses the same full-batch Adam, epochs and stopping rule (best validation loss).
+
+The abstention threshold is set on validation data only: the lowest confidence whose answered
+accuracy reaches the target (default 95%) with at least `min_rows` answered rows from
+`min_families` families. If none qualifies, the threshold is `null` with status
+`none_reached` and the head answers nothing. Held-out results report coverage and accuracy, not
+a reliability claim.
 
 `predict(h, word)` reads nothing else (no register, gold sense, concept, unmasked state or
 grammar verdict) and returns the distribution, the selected sense id or `None`, the selected
 vector, the probability-weighted `soft` vector (exploratory, never a selection), the confidence,
 a reason (`selected`, `abstain`, `tie`, `collision`, `one_sense_inventory`) and, whenever no
 sense is selected, the base direction as an explicit `fallback`. `ceilings()` gives each word's
-pairwise confidence ceiling `2 sin(φ/2)/τ`; `evaluate` reports unconditional top-1 beside
-answered accuracy and matched-coverage accuracy (a tie or collision gets 1/k credit).
+pairwise confidence ceiling `2 sin(φ/2)/τ`. `evaluate` reports tie-adjusted unconditional top-1
+(a tie or collision shared by k senses gives 1/k credit) beside answered accuracy and
+matched-coverage accuracy, which counts only resolved rows, is unavailable when they cannot reach
+the coverage, and gives a confidence tie at the cutoff its mean credit.
+
+Training support counts are contrastive: only rows from a word with two or more senses whose keys
+differ move a shared angle or key (a one-sense word has zero gradient). `run.py` logs positives per
+sense, contrastive rows per concept and each shared parameter's gradient norm at init, and refuses
+a run where a rotating concept has fewer than `min_contrastive` contrastive rows.
 
 Senses with no anchor (`sick/ill`, `can/*`, `fly/*` in the fixture) keep the base direction, so in
 the tied arms `can` and `fly` have colliding keys and are reported unresolved, not decided by
@@ -48,9 +63,13 @@ dictionary order. The anchors' own senses are one-sense inventories.
   `near_parallel`, `antipodal` flagged, `invalid_anchor`; zero or nonfinite base refused),
   `pair_ceiling`.
 - `head.py`: inventory, the head, analytic gradients, training, thresholds, metrics.
-- `splits.py`: split by template family; refuses a plain or masked text on two sides.
+- `splits.py`: allocates whole template families (a family may span senses, as a cue-swapped
+  minimal pair does) under per-stratum counts, fails if a stratum would lack a part, and refuses a
+  plain, masked or tokenizer-masked sequence on two sides.
 - `export_features.py`: one frozen BERT pass per sentence with the word masked; saves only the
-  masked-slot states and the input lexical rows, with hashes, shapes and dtypes.
+  masked-slot states and the input lexical rows, with hashes, shapes and dtypes. `load` binds
+  them to the ordered (text, target word) items, the inventory and its row order, and the
+  revision.
 - `run.py`: every arm on cached features, side by side.
 
 ## Running

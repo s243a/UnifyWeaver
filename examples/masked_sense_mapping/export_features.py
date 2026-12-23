@@ -53,14 +53,18 @@ def word_id(tok, word):
     return wid
 
 
+def inventory_sha(inv):
+    return sha([[s.word, s.name, s.concept] for s in inv.senses] + [sorted(inv.anchors.items())])
+
+
 def masked_states(model, tok, texts, words, *, layer=-1, batch_size=32):
-    """-> (n, H) float32: the state at the masked slot. The unmasked
-    sentence is never run through the model."""
+    """-> ((n, H) float32 state at the masked slot, [sha256 of each masked id
+    sequence]). The unmasked sentence is never run through the model."""
     import torch
     model.eval()
     if tok.mask_token_id is None:
         raise ValueError("tokenizer has no [MASK] token")
-    out = []
+    out, seqs = [], []
     for i in range(0, len(texts), batch_size):
         bt, bw = texts[i:i + batch_size], words[i:i + batch_size]
         enc = tok(bt, padding=True, return_tensors="pt", return_special_tokens_mask=True)
@@ -77,12 +81,14 @@ def masked_states(model, tok, texts, words, *, layer=-1, batch_size=32):
         rows = torch.arange(len(bt))
         masked = ids.clone()
         masked[rows, torch.tensor(pos)] = tok.mask_token_id
+        for j in range(len(bt)):
+            seqs.append(sha(masked[j][att[j].bool()].tolist()))
         extra = {k: enc[k] for k in ("token_type_ids",) if k in enc}
         with torch.no_grad():
             o = model(input_ids=masked, attention_mask=att, output_hidden_states=True, **extra)
         h = o.hidden_states[layer][rows, torch.tensor(pos)]
         out.append(h.float().cpu().numpy())
-    return np.concatenate(out).astype(DTYPE)
+    return np.concatenate(out).astype(DTYPE), seqs
 
 
 def lexical_rows(model, tok, words):
@@ -99,7 +105,7 @@ def compat_items():
 def export(path, model, tok, items, inv, meta):
     texts = [it.text for it in items]
     words = [it.word for it in items]
-    H = masked_states(model, tok, texts, words, layer=meta.get("layer", -1))
+    H, seqs = masked_states(model, tok, texts, words, layer=meta.get("layer", -1))
     lex_words = inv.words()
     E = lexical_rows(model, tok, lex_words)
     for name, a in (("H", H), ("E", E)):
@@ -107,15 +113,18 @@ def export(path, model, tok, items, inv, meta):
             raise ValueError(f"{name} is not finite {DTYPE.__name__}")
     rec = dict(meta, format=FORMAT, n=len(items), hidden=int(H.shape[1]), lex_dim=int(E.shape[1]),
                dtype=DTYPE.__name__, lex_words=lex_words, words=words,
-               corpus_sha256=sha(texts), H_sha256=sha(H), E_sha256=sha(E),
-               inventory_sha256=sha([[s.word, s.name, s.concept] for s in inv.senses]
-                                    + [sorted(inv.anchors.items())]))
+               corpus_sha256=sha(texts), items_sha256=sha([[t, w] for t, w in zip(texts, words)]),
+               masked_seq_sha256=seqs, H_sha256=sha(H), E_sha256=sha(E),
+               inventory_sha256=inventory_sha(inv))
     np.savez(path, H=H, E=E, meta=np.array(json.dumps(rec)))
     return rec
 
 
-def load(path, texts=None):
-    """-> (H, {word: E row}, meta). Checks format, shapes, dtypes and hashes."""
+def load(path, *, texts=None, words=None, inv=None, revision=None):
+    """-> (H, {word: E row}, meta). Checks format, shapes, dtypes and array
+    hashes, and binds the features to the consumer's inputs: the ordered
+    (text, target word) items, the inventory and its lexical row order, and
+    the model revision, each when given."""
     z = np.load(path, allow_pickle=False)
     if set(z.files) != {"H", "E", "meta"}:
         raise ValueError(f"unexpected arrays {sorted(z.files)}")
@@ -129,8 +138,22 @@ def load(path, texts=None):
         raise ValueError("dtype mismatch")
     if sha(H) != meta["H_sha256"] or sha(E) != meta["E_sha256"]:
         raise ValueError("array hash mismatch")
+    if len(meta.get("masked_seq_sha256", [])) != meta["n"]:
+        raise ValueError("masked sequence hashes missing")
     if texts is not None and sha(list(texts)) != meta["corpus_sha256"]:
         raise ValueError("corpus hash mismatch")
+    if words is not None:
+        if texts is None:
+            raise ValueError("pass texts with words")
+        if sha([[t, w] for t, w in zip(texts, words)]) != meta["items_sha256"]:
+            raise ValueError("(text, target word) items mismatch")
+    if inv is not None:
+        if inventory_sha(inv) != meta["inventory_sha256"]:
+            raise ValueError("inventory mismatch")
+        if inv.words() != meta["lex_words"]:
+            raise ValueError("lexical row order mismatch")
+    if revision is not None and revision != meta.get("revision"):
+        raise ValueError(f"revision {meta.get('revision')!r}, expected {revision!r}")
     return H.astype(np.float64), dict(zip(meta["lex_words"], E.astype(np.float64))), meta
 
 

@@ -30,32 +30,56 @@ def masked_text(text, word):
 
 
 def family_split(families, seed, *, val=0.2, test=0.2, strata=None):
-    """-> list of part names, one per item. Families are shuffled per stratum
-    (e.g. word/sense), so every stratum with >= 3 families has all parts."""
+    """-> list of part names, one per item. Whole families are allocated; a
+    family may span several strata (a cue-swapped minimal pair across senses)
+    and counts toward each. Per stratum with n families, test and val each get
+    about round(share * n), at least 1 when n >= 3; families are taken in a
+    seeded order while every stratum they touch still needs that part. Fails
+    if a stratum with >= 3 families then lacks a part."""
     families = list(families)
     strata = list(strata) if strata is not None else [None] * len(families)
-    fam_stratum = {}
+    fam_strata = {}
     for f, s in zip(families, strata):
-        if fam_stratum.setdefault(f, s) != s:
-            raise ValueError(f"family {f!r} spans two strata")
-    rng = np.random.default_rng(seed)
-    part_of = {}
-    for s in sorted({str(x) for x in fam_stratum.values()}):
-        fams = sorted(f for f, x in fam_stratum.items() if str(x) == s)
-        fams = [fams[i] for i in rng.permutation(len(fams))]
-        n = len(fams)
-        nt = max(1, round(test * n)) if n >= 3 else 0
-        nv = max(1, round(val * n)) if n >= 3 else 0
-        for i, f in enumerate(fams):
-            part_of[f] = "test" if i < nt else "val" if i < nt + nv else "train"
+        fam_strata.setdefault(f, set()).add(str(s))
+    fams = sorted(fam_strata)
+    fams = [fams[i] for i in np.random.default_rng(seed).permutation(len(fams))]
+    n_in = {}
+    for f in fams:
+        for s in fam_strata[f]:
+            n_in[s] = n_in.get(s, 0) + 1
+    need = {}
+    for part, share in (("test", test), ("val", val)):
+        need[part] = {s: (max(1, round(share * n)) if n >= 3 else 0) for s, n in n_in.items()}
+    part_of, have = {}, {p: {s: 0 for s in n_in} for p in PARTS}
+    for part in ("test", "val"):
+        for f in fams:
+            if f in part_of:
+                continue
+            if all(have[part][s] < need[part][s] for s in fam_strata[f]):
+                part_of[f] = part
+                for s in fam_strata[f]:
+                    have[part][s] += 1
+    for f in fams:
+        if f not in part_of:
+            part_of[f] = "train"
+            for s in fam_strata[f]:
+                have["train"][s] += 1
+    short = [(s, p) for s, n in n_in.items() if n >= 3 for p in PARTS if have[p][s] == 0]
+    if short:
+        raise ValueError(f"split infeasible: no family for {short}")
     return [part_of[f] for f in families]
 
 
-def check_disjoint(parts, texts, words):
-    """Refuse a plain or masked sentence on two sides."""
+def check_disjoint(parts, texts, words, seq_keys=None):
+    """Refuse a plain or masked sentence on two sides. seq_keys (optional, one
+    per item) are hashes of the tokenizer's masked id sequences, checked too."""
     seen = {}
-    for p, t, w in zip(parts, texts, words):
-        for key in (("plain", norm_text(t)), ("masked", masked_text(t, w))):
+    seq_keys = [None] * len(texts) if seq_keys is None else list(seq_keys)
+    for p, t, w, k in zip(parts, texts, words, seq_keys):
+        keys = [("plain", norm_text(t)), ("masked", masked_text(t, w))]
+        if k is not None:
+            keys.append(("masked token ids", k))
+        for key in keys:
             q = seen.setdefault(key, p)
             if q != p:
                 raise ValueError(f"{key[0]} text on {q} and {p}: {key[1]!r}")

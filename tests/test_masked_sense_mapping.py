@@ -17,6 +17,7 @@ Usage (from repo root; numpy; torch + transformers optional):
 from __future__ import annotations
 
 import inspect
+import json
 import math
 import sys
 import tempfile
@@ -279,6 +280,102 @@ class HeadContract(unittest.TestCase):
         self.assertAlmostEqual(sick["max_gap"], 2 * math.sin(phi / 2) / 0.1)
 
 
+class Numerics(unittest.TestCase):
+    def setUp(self):
+        self.inv, self.lex = Hd.compat_inventory(), lex()
+
+    def test_key_size_bounds_and_shared_projection(self):
+        for bad in (0, D + 1, 2.5, True, -1):
+            with self.assertRaises(ValueError):
+                Hd.Head(self.inv, self.lex, "untied_sense", HDIM, dk=bad)
+        with self.assertRaises(ValueError):
+            Hd.Head(self.inv, self.lex, "halfway", HDIM, dk=3)
+        a = Hd.Head(self.inv, self.lex, "untied_sense", HDIM, dk=3, seed=1)
+        b = Hd.Head(self.inv, self.lex, "untied_concept", HDIM, dk=3, seed=2)
+        self.assertEqual(a.param_counts()["proj_sha256"], b.param_counts()["proj_sha256"])
+        np.testing.assert_allclose(a.P @ a.P.T, np.eye(3), atol=1e-12)
+        self.assertNotIn("proj_sha256", Hd.Head(self.inv, self.lex, "untied_sense", HDIM).param_counts())
+
+    def test_low_temperature_opposite_keys_stay_finite(self):
+        h = Hd.Head(self.inv, self.lex, "untied_sense", HDIM, tau=Hd.TAU_MIN * 1.01)
+        i, j = self.inv.index["sick/ill"], self.inv.index["sick/great"]
+        h.params["R"][i] = np.eye(D)[0]
+        h.params["R"][j] = -np.eye(D)[0]
+        h.params["W"] = np.zeros((D, HDIM))
+        h.params["W"][0, 0] = 1.0
+        H = np.zeros((2, HDIM))
+        H[:, 0] = 1.0                       # q = e0: gold "ill" is certain, "great" impossible
+        loss, g = h.loss_and_grads(h.params, H, ["sick", "sick"], np.array([0, 1]))
+        self.assertTrue(math.isfinite(loss))
+        self.assertGreater(loss, 400)       # log p underflows; logsumexp keeps it exact
+        self.assertTrue(all(np.all(np.isfinite(v)) for v in g.values()))
+
+    def test_refuses_zero_key_and_nonfinite_state(self):
+        h = Hd.Head(self.inv, self.lex, "untied_sense", HDIM)
+        h.params["R"][self.inv.index["cool/chilly"]] = 0.0
+        with self.assertRaises(G.Refused):
+            h.keys()
+        h = Hd.Head(self.inv, self.lex, "halfway", HDIM)
+        H, words, y = toy_batch(self.inv)
+        h.params["W"][0, 0] = np.nan
+        with self.assertRaises(G.Refused):
+            h.loss_and_grads(h.params, H, words, y)
+        h = Hd.Head(self.inv, self.lex, "halfway", HDIM, tau=0.1)
+        senses = [h.inv.senses[h.inv.of(w)[k]].name for w, k in zip(words, y)]
+        with np.errstate(all="ignore"), self.assertRaises(G.Refused):
+            # an exploding step is refused, not kept as the best state
+            h.fit(H, words, senses, H, words, senses, epochs=3, lr=1e308)
+
+    def test_matched_coverage_counts_only_resolved_rows(self):
+        conf = np.array([0.9, 0.8, 0.7, 0.6])
+        corr = np.array([1.0, 0.0, 1.0, 1.0])
+        self.assertIsNone(Hd.accuracy_at_coverage(conf, corr, 0.5, np.zeros(4, bool)))  # all collided
+        mixed = np.array([True, False, True, False])
+        r = Hd.accuracy_at_coverage(conf, corr, 0.5, mixed)
+        self.assertEqual((r["accuracy"], r["count"]), (1.0, 2.0))
+        self.assertIsNone(Hd.accuracy_at_coverage(conf, corr, 0.8, mixed))
+        # A tie at the cutoff gives its mean credit, not input order.
+        tie = Hd.accuracy_at_coverage(np.array([0.9, 0.5, 0.5, 0.5]), np.array([1.0, 1.0, 0.0, 0.0]), 0.5)
+        self.assertAlmostEqual(tie["accuracy"], (1.0 + 1 / 3) / 2)
+        h = Hd.Head(self.inv, self.lex, "word", HDIM)   # every key collides: nothing answered
+        H, words, y = toy_batch(self.inv)
+        senses = [h.inv.senses[h.inv.of(w)[k]].name for w, k in zip(words, y)]
+        r = h.evaluate(H, words, senses)
+        self.assertEqual((r["answered"], r["at_coverage_0.5"]), (0, None))
+        self.assertAlmostEqual(r["top1_tie_adjusted"], 0.5)
+
+    def test_threshold_needs_support_and_is_json_safe(self):
+        h = Hd.Head(self.inv, self.lex, "halfway", HDIM, seed=1)
+        H, words, y = toy_batch(self.inv)
+        senses = [h.inv.senses[h.inv.of(w)[k]].name for w, k in zip(words, y)]
+        self.assertIsNone(h.set_threshold(H, words, senses, families=list(range(len(words))),
+                                          min_rows=1000))
+        self.assertEqual(h.threshold_status, "none_reached")
+        self.assertEqual(h.predict(H[0], "sick")["reason"], "abstain")
+        r = h.evaluate(H, words, senses)
+        self.assertEqual((r["answered"], r["threshold"]), (0, None))
+        json.loads(json.dumps(r, allow_nan=False))
+        h.set_threshold(H, words, senses, families=["one"] * len(words), target_accuracy=0.0,
+                        min_rows=1, min_families=2)
+        self.assertEqual(h.threshold_status, "none_reached")  # one family is not enough support
+
+    def test_contrastive_support(self):
+        h = Hd.Head(self.inv, self.lex, "halfway", HDIM)
+        words = ["sick", "cool", "cool", "awesome", "cold", "can"]
+        senses = ["great", "excellent", "chilly", "awesome_great", "cold_chilly", "able"]
+        sup = h.support(words, senses)
+        self.assertEqual(sup["positives"]["awesome/awesome_great"], 1)
+        # one-sense words and collided can/* add nothing that moves a shared key
+        self.assertEqual(sup["contrastive_by_concept"], {"praise": 2, "cold_temp": 1})
+        learned = Hd.Head(self.inv, self.lex, "learned", HDIM)
+        H = np.random.default_rng(0).normal(size=(len(words), HDIM))
+        g = learned.gradient_support(H, words, senses)
+        self.assertEqual(set(g), {"cold_temp", "praise"})
+        self.assertTrue(all(v > 0 for v in g.values()))
+        g1 = learned.gradient_support(H[3:5], ["awesome", "cold"], ["awesome_great", "cold_chilly"])
+        self.assertEqual(g1, {"cold_temp": 0.0, "praise": 0.0})  # singleton inventories: no signal
+
+
 def planted(inv, lexv, n_per=40, noise=0.15, seed=0, words=("sick", "cool")):
     """Masked states that carry each sense's halfway target through a fixed
     linear map, plus noise: a known answer for the head to recover."""
@@ -309,7 +406,7 @@ class PlantedSignal(unittest.TestCase):
         h = Hd.Head(self.inv, self.lex, "halfway", HDIM, tau=0.1, seed=0)
         h.fit(*self.sets["train"], *self.sets["val"], epochs=300)
         r = h.evaluate(*self.sets["test"])
-        self.assertGreater(r["top1"], 0.9)
+        self.assertGreater(r["top1_tie_adjusted"], 0.9)
         h.set_threshold(*self.sets["val"], target_accuracy=0.95)
         self.assertLess(h.threshold, 1.0)
         i, j = self.inv.index["sick/ill"], self.inv.index["sick/great"]
@@ -329,7 +426,7 @@ class PlantedSignal(unittest.TestCase):
                 fixed[k] = tr[2][src]
         h = Hd.Head(self.inv, self.lex, "halfway", HDIM, tau=0.1, seed=0)
         h.fit(tr[0], tr[1], fixed, *self.sets["val"], epochs=300)
-        self.assertLess(h.evaluate(*self.sets["test"])["top1"], 0.75)
+        self.assertLess(h.evaluate(*self.sets["test"])["top1_tie_adjusted"], 0.75)
 
     def test_every_arm_trains_with_one_stopping_rule(self):
         for arm in Hd.ARMS:
@@ -338,7 +435,7 @@ class PlantedSignal(unittest.TestCase):
             self.assertEqual(len(hist), 60)
             self.assertEqual(h.best_epoch, 1 + int(np.argmin([v for _, v in hist])))
             r = h.evaluate(*self.sets["test"])
-            self.assertTrue(0.0 <= r["top1"] <= 1.0)
+            self.assertTrue(0.0 <= r["top1_tie_adjusted"] <= 1.0)
             if arm == "learned":
                 self.assertTrue(np.all(np.abs(G.THETA_MAX * np.tanh(h.params["phi"])) < G.THETA_MAX))
 
@@ -354,8 +451,23 @@ class Splits(unittest.TestCase):
         self.assertTrue(all(len(v) == 1 for v in by.values()))
         for s in ("a", "b"):
             self.assertEqual({p for p, x in zip(parts, strata) if x == s}, set(S.PARTS))
-        with self.assertRaises(ValueError):
-            S.family_split(["f", "f"], 0, strata=["a", "b"])
+        with self.assertRaises(ValueError):  # test + val take every family: no train
+            S.family_split(fam, 0, strata=strata, val=0.5, test=0.5)
+
+    def test_multi_stratum_family_stays_whole(self):
+        # pair/k holds a cue-swapped minimal pair: one row per sense, one family.
+        fam, strata = [], []
+        for k in range(10):
+            fam += [f"pair/{k}", f"pair/{k}"]
+            strata += ["sick/ill", "sick/great"]
+        fam += [f"solo/{k}" for k in range(5)]
+        strata += ["sick/great"] * 5
+        parts = S.family_split(fam, 1, strata=strata)
+        for k in range(10):
+            ix = [i for i, f in enumerate(fam) if f == f"pair/{k}"]
+            self.assertEqual(len({parts[i] for i in ix}), 1)
+        for st in ("sick/ill", "sick/great"):
+            self.assertEqual({p for p, x in zip(parts, strata) if x == st}, set(S.PARTS))
 
     def test_check_disjoint_refuses_shared_text(self):
         with self.assertRaises(ValueError):
@@ -365,6 +477,9 @@ class Splits(unittest.TestCase):
         with self.assertRaises(ValueError):
             S.masked_text("sick and sick", "sick")
         self.assertEqual(S.masked_text("Not homesick, just sick.", "sick"), "not homesick, just [MASK].")
+        with self.assertRaises(ValueError):  # same tokenizer sequence, different strings
+            S.check_disjoint(["train", "test"], ["it was sick.", "it  was cool!"], ["sick", "cool"],
+                             seq_keys=["abc", "abc"])
 
 
 @unittest.skipUnless(HAVE_TORCH, "needs torch + transformers")
@@ -384,11 +499,20 @@ class Export(unittest.TestCase):
     def test_saved_arrays_and_hashes(self):
         z = np.load(self.path)
         self.assertEqual(set(z.files), {"H", "E", "meta"})  # no unmasked or pooled state
-        H, lexv, meta = self.X.load(self.path, [it.text for it in self.items])
+        texts, words = [it.text for it in self.items], [it.word for it in self.items]
+        H, lexv, meta = self.X.load(self.path, texts=texts, words=words, inv=self.inv)
         self.assertEqual(H.shape, (len(self.items), 32))
-        self.assertEqual(set(lexv), set(self.inv.words()))
+        self.assertEqual(list(lexv), self.inv.words())
+        self.assertEqual(len(meta["masked_seq_sha256"]), len(self.items))
         with self.assertRaises(ValueError):
-            self.X.load(self.path, ["something else"])
+            self.X.load(self.path, texts=["something else"])
+        with self.assertRaises(ValueError):  # same texts, another target word
+            self.X.load(self.path, texts=texts, words=["cool"] + words[1:])
+        other = Hd.Inventory(self.inv.senses[:-1], self.inv.anchors)
+        with self.assertRaises(ValueError):
+            self.X.load(self.path, inv=other)
+        with self.assertRaises(ValueError):
+            self.X.load(self.path, revision="86b5e0934494bd15c9632b12f734a8a67f723594")
         bad = str(Path(self.dir) / "bad.npz")
         np.savez(bad, H=z["H"] + np.float32(1), E=z["E"], meta=z["meta"])
         with self.assertRaises(ValueError):
@@ -412,14 +536,17 @@ class Export(unittest.TestCase):
 
     def test_end_to_end_run(self):
         import run as R
-        H, lexv, _ = self.X.load(self.path)
+        H, lexv, meta = self.X.load(self.path)
         it = self.items
         res = R.run_arms(H, lexv, [i.word for i in it], [i.sense for i in it],
-                         [i.template for i in it], [i.text for i in it], self.inv, epochs=20)
+                         [i.template for i in it], [i.text for i in it], self.inv, epochs=20,
+                         seq_keys=meta["masked_seq_sha256"])
+        json.loads(json.dumps(res, allow_nan=False, default=float))
         self.assertEqual(set(res["arms"]), set(R.DEFAULT_ARMS))
         self.assertTrue(all(res["counts"][p] > 0 for p in S.PARTS))
         for r in res["arms"].values():
-            self.assertTrue(0.0 <= r["top1"] <= 1.0)
+            self.assertTrue(0.0 <= r["top1_tie_adjusted"] <= 1.0)
+        self.assertGreater(res["support"]["contrastive_by_concept"]["praise"], 0)
 
 
 if __name__ == "__main__":

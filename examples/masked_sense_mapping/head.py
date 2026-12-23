@@ -92,9 +92,22 @@ def _sigmoid(x):
     return 1.0 / (1.0 + np.exp(-x))
 
 
+def projection(D, dk, seed):
+    """The fixed compression map (dk, D) with orthonormal rows. One seed gives
+    the same map to both untied arms at a key size."""
+    q, _ = np.linalg.qr(np.random.default_rng(seed).normal(size=(D, dk)))
+    return np.ascontiguousarray(q.T)
+
+
+def _finite(what, *xs):
+    for x in xs:
+        if not np.all(np.isfinite(x)):
+            raise G.Refused(f"{what} is not finite")
+
+
 class Head:
     def __init__(self, inv: Inventory, lex: dict, arm: str, hdim: int, *, dk=None,
-                 tau=0.1, learn_tau=False, seed=0, theta_init=None):
+                 tau=0.1, learn_tau=False, seed=0, theta_init=None, proj_seed=0):
         if arm not in ARMS:
             raise ValueError(f"unknown arm {arm!r}")
         if not (tau > TAU_MIN and math.isfinite(tau)):
@@ -122,13 +135,17 @@ class Head:
         self.rot = [(i, self.rot_concepts.index(inv.senses[i].concept))
                     for i, pl in enumerate(self.planes) if pl.ok]
         self.untied = arm.startswith("untied")
-        self.dk = (dk or D) if self.untied else D
-        if not self.untied and dk not in (None, D):
+        if self.untied:
+            dk = D if dk is None else dk
+            if isinstance(dk, bool) or not isinstance(dk, (int, np.integer)) or not 1 <= dk <= D:
+                raise ValueError(f"key size {dk!r} must be an integer in [1, {D}]")
+            self.dk = int(dk)
+        elif dk not in (None, D):
             raise ValueError("tied arms use key size D")
-        self.P = None
-        if self.untied and self.dk != D:
-            q, _ = np.linalg.qr(rng.normal(size=(D, self.dk)))
-            self.P = q.T  # (dk, D), orthonormal rows, fixed
+        else:
+            self.dk = D
+        self.proj_seed = proj_seed
+        self.P = projection(D, self.dk, proj_seed) if self.untied and self.dk != D else None
         prm = {"W": rng.normal(size=(self.dk, hdim)) / math.sqrt(hdim),
                "b": np.zeros(self.dk)}
         if learn_tau:
@@ -156,7 +173,8 @@ class Head:
                 R[g] = G.unit(self.T_half[self.group_of == g].mean(0), "group mean")
             prm["R"] = R if self.P is None else R @ self.P.T
         self.params = prm
-        self.threshold = None
+        self.threshold = None          # None: unset (answer all) or none_reached
+        self.threshold_status = "unset"
 
     # -- the preregistered angle init: lexical geometry only, never labels --
     def theta_prereg(self):
@@ -192,7 +210,10 @@ class Head:
                 K[i] = G.rotate(self.planes[i], float(f[c]) * self.planes[i].alpha)
             return K
         Rg = prm["R"][self.group_of]
-        return Rg / np.linalg.norm(Rg, axis=1, keepdims=True)
+        n = np.linalg.norm(Rg, axis=1, keepdims=True)
+        if not np.all(np.isfinite(Rg)) or not np.all(np.isfinite(n)) or np.any(n < G.EPS):
+            raise G.Refused("an untied key has zero or nonfinite norm")
+        return Rg / n
 
     def values(self):
         return self.T_half if self.untied else self.keys()
@@ -256,15 +277,20 @@ class Head:
         H = np.asarray(H, dtype=np.float64)
         n = len(H)
         tau = self._tau(prm)
+        if not (math.isfinite(tau) and tau > 0):
+            raise G.Refused("temperature is not finite and positive")
         q, qn = self._query(prm, H)
         K = self.keys(prm)
         Kc = K[cand]
         s = np.einsum("nd,nmd->nm", q, Kc)
+        _finite("logits", s / tau)
         z = np.where(mask, s / tau, -np.inf)
         z = z - z.max(1, keepdims=True)
-        e = np.where(mask, np.exp(z), 0.0)
-        p = e / e.sum(1, keepdims=True)
-        loss = -float(np.mean(np.log(p[np.arange(n), y])))
+        lse = np.log(np.where(mask, np.exp(z), 0.0).sum(1, keepdims=True))
+        logp = np.where(mask, z - lse, -np.inf)
+        p = np.where(mask, np.exp(logp), 0.0)
+        loss = -float(np.mean(logp[np.arange(n), y]))
+        _finite("loss", loss)
         oh = np.zeros_like(p)
         oh[np.arange(n), y] = 1.0
         dz = np.where(mask, (p - oh) / n, 0.0)
@@ -278,6 +304,7 @@ class Head:
             dtau = -float(np.sum(dz * np.where(mask, s, 0.0))) / tau ** 2
             g["s"] = np.array([dtau * (tau - TAU_MIN)])
         g.update(self._keys_back(prm, K, dK))
+        _finite("gradient", *g.values())
         return loss, g
 
     # -- training: the same stopping rule for every arm --
@@ -297,6 +324,7 @@ class Head:
                 v2[k] = 0.999 * v2[k] + 0.001 * g[k] ** 2
                 self.params[k] = self.params[k] - lr * (m[k] / (1 - 0.9 ** t)) / (
                     np.sqrt(v2[k] / (1 - 0.999 ** t)) + 1e-8)
+            _finite("parameters", *self.params.values())
             vl, _ = self.loss_and_grads(self.params, Hv, wv, yv, cv, mv)
             hist.append((loss, vl))
             if vl < best[0]:
@@ -311,8 +339,10 @@ class Head:
         q, _ = self._query(self.params, np.asarray(h, dtype=np.float64)[None, :])
         K = self.keys()
         z = (K[idx] @ q[0]) / self.tau
-        e = np.exp(z - z.max())
-        return idx, e / e.sum()
+        _finite("logits", z)
+        z = z - z.max()
+        logp = z - math.log(float(np.exp(z).sum()))
+        return idx, np.exp(logp), logp
 
     def collisions(self, word):
         idx, K = self.inv.of(word), self.keys()
@@ -335,7 +365,7 @@ class Head:
             return {"distribution": {sids[0]: 1.0}, "sense": None, "vector": None,
                     "soft": V[idx[0]].copy(), "confidence": None,
                     "reason": "one_sense_inventory", "fallback": base}
-        _, p = self.distribution(h, word)
+        _, p, _ = self.distribution(h, word)
         order = np.argsort(-p)
         top = int(order[0])
         out = {"distribution": dict(zip(sids, map(float, p))), "sense": None,
@@ -345,7 +375,8 @@ class Head:
             out["reason"] = "collision"
         elif p[top] - p[order[1]] <= TIE_TOL:
             out["reason"] = "tie"
-        elif self.threshold is not None and p[top] < self.threshold:
+        elif self.threshold_status == "none_reached" or (
+                self.threshold is not None and p[top] < self.threshold):
             out["reason"] = "abstain"
         else:
             out.update(sense=sids[top], vector=V[idx[top]].copy(), fallback=None,
@@ -354,49 +385,102 @@ class Head:
 
     # -- thresholds and metrics --
     def scores(self, H, words, senses):
-        """Per multi-sense item: confidence, top-1 credit, log prob of gold, and
-        whether the top is unresolved (a tie or a key collision).
+        """Per multi-sense item: confidence, tie-adjusted top-1 credit, log prob
+        of gold, and whether the top is unresolved, with predict's semantics:
+        a tie (equal top probabilities) or a key collision.
 
         A top shared by k senses gives 1/k credit when gold is among them:
         dictionary order is not evidence."""
         conf, corr, lp, unres = [], [], [], []
+        K = self.keys()
         for h, w, s in zip(H, words, senses):
-            idx, p = self.distribution(h, w)
+            idx, p, logp = self.distribution(h, w)
             if len(idx) < 2:
                 continue
             names = [self.inv.senses[i].name for i in idx]
-            tops = np.flatnonzero(p >= p.max() - TIE_TOL)
-            col = self.collisions(w)
+            tops = set(np.flatnonzero(p >= p.max() - TIE_TOL).tolist())
+            tops |= {t for t in range(len(idx)) for u in list(tops)
+                     if t != u and G.angle(K[idx[t]], K[idx[u]]) < COLLIDE_TOL}
             conf.append(float(p.max()))
             corr.append((names.index(s) in tops) / len(tops))
-            lp.append(math.log(max(float(p[names.index(s)]), 1e-300)))
-            unres.append(len(tops) > 1 or any(idx[t] in col for t in tops))
+            lp.append(float(logp[names.index(s)]))
+            unres.append(len(tops) > 1)
         return np.array(conf), np.array(corr, dtype=float), np.array(lp), np.array(unres, dtype=bool)
 
-    def set_threshold(self, Hv, wv, sv, target_accuracy=0.95):
+    def set_threshold(self, Hv, wv, sv, *, families=None, target_accuracy=0.95,
+                      min_rows=10, min_families=3):
         """Lowest confidence threshold whose answered validation accuracy reaches
-        the target. Validation data only. None reached: abstain on everything."""
+        the target with at least min_rows answered rows from min_families
+        families. Validation data only. If none qualifies, threshold is None with
+        status "none_reached" and the head abstains on every multi-sense word."""
         conf, corr, _, unres = self.scores(Hv, wv, sv)
+        fam = None
+        if families is not None:
+            multi = [len(self.inv.of(w)) > 1 for w in wv]
+            fam = np.array([f for f, m in zip(families, multi) if m])[~unres]
         conf, corr = conf[~unres], corr[~unres]
-        self.threshold = math.inf
+        self.threshold, self.threshold_status = None, "none_reached"
         for t in np.sort(np.unique(conf)):
             keep = conf >= t
-            if keep.any() and corr[keep].mean() >= target_accuracy:
-                self.threshold = float(t)
+            nfam = len(set(fam[keep])) if fam is not None else math.inf
+            if keep.sum() < min_rows or nfam < min_families:
+                break  # higher thresholds keep fewer rows
+            if corr[keep].mean() >= target_accuracy:
+                self.threshold, self.threshold_status = float(t), "set"
                 break
         return self.threshold
 
     def evaluate(self, H, words, senses, coverages=(0.5, 0.8)):
-        """Unconditional top-1 beside answered accuracy and matched coverage."""
+        """Tie-adjusted unconditional top-1 beside answered accuracy and
+        matched-coverage accuracy."""
         conf, corr, lp, unres = self.scores(H, words, senses)
-        th = -math.inf if self.threshold is None else self.threshold
-        ans = (conf >= th) & ~unres
-        out = {"n": int(len(conf)), "top1": float(corr.mean()), "log_loss": float(-lp.mean()),
-               "unresolved": int(unres.sum()), "coverage": float(ans.mean()),
-               "answered_accuracy": float(corr[ans].mean()) if ans.any() else None}
+        if self.threshold_status == "none_reached":
+            ans = np.zeros(len(conf), dtype=bool)
+        else:
+            th = -math.inf if self.threshold is None else self.threshold
+            ans = (conf >= th) & ~unres
+        out = {"n": int(len(conf)), "top1_tie_adjusted": float(corr.mean()),
+               "log_loss": float(-lp.mean()), "unresolved": int(unres.sum()),
+               "answered": int(ans.sum()), "coverage": float(ans.mean()),
+               "answered_accuracy": float(corr[ans].mean()) if ans.any() else None,
+               "threshold": self.threshold, "threshold_status": self.threshold_status}
         for c in coverages:
-            out[f"acc_at_cov_{c}"] = accuracy_at_coverage(np.where(unres, -1.0, conf), corr, c)
+            out[f"at_coverage_{c}"] = accuracy_at_coverage(conf, corr, c, ~unres)
         return out
+
+    def support(self, words, senses):
+        """Training support. positives: gold rows per sense. contrastive: rows
+        from a word with at least two senses whose keys differ, the only rows
+        that move a shared angle or key (a one-sense word has zero gradient)."""
+        K = self.keys()
+        pos, con = {}, {}
+        for w, s in zip(words, senses):
+            idx = self.inv.of(w)
+            sid = f"{w}/{s}"
+            pos[sid] = pos.get(sid, 0) + 1
+            i = self.inv.index[sid]
+            if len(idx) > 1 and all(G.angle(K[i], K[j]) >= COLLIDE_TOL for j in idx if j != i):
+                c = self.inv.senses[i].concept
+                con[c] = con.get(c, 0) + 1
+        return {"positives": pos, "contrastive_by_concept": con}
+
+    def gradient_support(self, H, words, senses):
+        """Gradient norm per shared parameter (concept angle or key group) at the
+        current parameters: zero means no training signal reaches it."""
+        multi = [len(self.inv.of(w)) > 1 for w in words]
+        sel = [i for i, m in enumerate(multi) if m]
+        ws, ss = [words[i] for i in sel], [senses[i] for i in sel]
+        if not sel:
+            names = self.rot_concepts if self.arm in ("learned", "fraction") else (
+                [str(k) for k in self.groups] if self.untied else [])
+            return {c: 0.0 for c in names}
+        _, g = self.loss_and_grads(self.params, np.asarray(H)[sel], ws, self._labels(ws, ss))
+        if "phi" in g or "psi" in g:
+            v = g.get("phi", g.get("psi"))
+            return {c: float(abs(x)) for c, x in zip(self.rot_concepts, v)}
+        if "R" in g:
+            return {str(k): float(np.linalg.norm(r)) for k, r in zip(self.groups, g["R"])}
+        return {}
 
     def ceilings(self):
         """Per word, the pairwise confidence ceiling of its keys at this tau."""
@@ -412,15 +496,31 @@ class Head:
         return out
 
     def param_counts(self):
+        import hashlib
         trainable = int(sum(v.size for v in self.params.values()))
         stored = trainable + self.U.size + self.T_half.size + (0 if self.P is None else self.P.size)
-        return {"trainable": trainable, "stored": stored, "key_size": self.dk}
+        out = {"trainable": trainable, "stored": stored, "key_size": self.dk}
+        if self.P is not None:
+            out.update(proj_seed=self.proj_seed,
+                       proj_sha256=hashlib.sha256(self.P.tobytes()).hexdigest())
+        return out
 
 
-def accuracy_at_coverage(conf, corr, coverage):
-    """Accuracy over the most confident `coverage` share of items (matched coverage)."""
-    if len(conf) == 0:
+def accuracy_at_coverage(conf, corr, coverage, eligible=None):
+    """Accuracy over the most confident `coverage` share of all items, counting
+    only eligible (resolved) items. Unavailable (None) when the eligible items
+    cannot reach that coverage. A confidence tie at the cutoff contributes its
+    group's mean credit for the share it fills, never input order."""
+    conf, corr = np.asarray(conf, float), np.asarray(corr, float)
+    n = len(conf)
+    elig = np.ones(n, dtype=bool) if eligible is None else np.asarray(eligible, bool)
+    k = coverage * n
+    if n == 0 or k <= 0 or k > elig.sum() + 1e-9:
         return None
-    k = max(1, int(round(coverage * len(conf))))
-    order = np.argsort(-conf, kind="stable")
-    return float(corr[order[:k]].mean())
+    c, r = conf[elig], corr[elig]
+    order = np.argsort(-c, kind="stable")
+    cut = c[order[int(math.ceil(k - 1e-9)) - 1]]
+    above = c > cut
+    tie = c == cut
+    credit = r[above].sum() + (k - above.sum()) * r[tie].mean()
+    return {"accuracy": float(credit / k), "coverage": float(k / n), "count": float(k)}
