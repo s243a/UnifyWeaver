@@ -30,6 +30,15 @@ skipped when it is missing; in CI they fail. It checks syntax before macro expan
 and the syntax of the AnTT in contracts and in the generated `specs/Lib.antt`; it
 doesn't resolve AnTT's operators or check names, types or proofs.
 
+How to run maraca-pl on its own, from the shell or from Prolog, is in its
+README: [Usage](https://github.com/s243a/maraca-pl#usage) for the syntax checks
+and [Rewrite checks](https://github.com/s243a/maraca-pl#rewrite-checks) for
+`scripts/rewrite_check.pl`. This doc covers only how UnifyWeaver's tests use it.
+The submodule is the one way UnifyWeaver gets maraca-pl today, pinned to a
+maraca-pl commit; to pick up a maraca-pl change, move the pin. Installing
+maraca-pl as a package instead (for example as an SWI-Prolog pack) is a possible
+later option, not something UnifyWeaver supports yet.
+
 Stages: 0 scaffold, 1 accumulator list sum, 2 recursion patterns, 3 bindings,
 4 clause-body lowering, 5 baseline WAM, 6 WAM optimizations.
 
