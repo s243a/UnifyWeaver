@@ -419,7 +419,7 @@ groups:
 | A2 − A1 (the pre-declared rule) | **+7.3 pts (+6.3 to +8.3)** | +5.2 (+4.4 to +6.1) |
 | A1 − A0m (hit@10 w) | −0.7 (−1.6 to +0.2) | +0.5 (−0.2 to +1.1) |
 | A2 − A0m (hit@50 w) | +7.0 (+5.9 to +8.1) | +5.5 (+4.6 to +6.4) |
-| A2 − A0m (hit@10 w) | +6.5 (interval in the rerun) | +5.6 |
+| A2 − A0m (hit@10 w) | +6.5 (+5.4 to +7.7) | +5.7 (+4.8 to +6.6) |
 
 - **The rule passes:** on split seed 0, adapting the query block jointly
   with the scorer helps over the same learned scorer on frozen queries, by
@@ -437,9 +437,11 @@ groups:
   any longer-run comparison on it is exploratory. Learned weights:
   `t` 27.0, `c` 60.8, `h` −0.38, `nb_c` 11.2, `nb_t` 10.7, `log1p_n` 0.85.
 - **Guards added after this run:** dot asked for the non-finite score,
-  data-loss gradient and frozen-block guards listed above. Seed 0 is rerun
-  with the same settings at the guarded head to verify these counts, not to
-  tune them.
+  data-loss gradient and frozen-block guards listed above. Seed 0 was rerun
+  with the same settings at the guarded head (d52f513, results 6dcd1bf):
+  every gate passed, and the held-out counts of A0m, A1 and A2 and the
+  decision interval match the first run exactly. A2's block changed in
+  training and in the selected state (epoch 26); A1's did not change.
 - **Scope:** one outer split and one training seed. The interval is
   grouped-placement uncertainty for this fitted model on this split, not a
   guarantee over new splits, training seeds or later filings; seeds 1 to 4
