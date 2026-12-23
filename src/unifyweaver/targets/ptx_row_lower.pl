@@ -786,11 +786,11 @@ goal(X \= Y, R, _, _, Env, Env, Ok, Fs, [], St0, St) :- !,
     test(neq, WX, WY, R, Ok, Fs, St0, St).
 goal(aggregate_all(Spec, G, Res), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :- !,
     aggregate(Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
-% A count whose range site_plan/7 used (rule 3, §10.5): the planner's cap
-% must bound the slots the enumeration emits ([dot]).
-goal('$count_cap'(Cap, aggregate_all(count, G, Res)), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs,
+% An aggregate whose range site_plan/7 used (rule 3, §10.5, §5A): the
+% planner's range must hold for what the enumeration emits ([dot]).
+goal('$agg_range'(Info, aggregate_all(Spec, G, Res)), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs,
      St0, St) :- !,
-    aggregate_(Cap, count, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
+    aggregate_(Info, Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
 goal(findall(T, G, L), R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :- !,
     findall_list(T, G, L, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St).
 goal(G, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
@@ -948,16 +948,24 @@ site(G, PI, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
         S1 = St0.put(sites, [Info|St0.sites]),
         pred_clauses(Ctx, PI, Cls),
         call_clauses(G, Cls, R, Ctx, [PI-0|Stack], Env0, Env, Ok, Fs, Bs, S1, St)
-    ;   Verdict = ok(Caps, Marked),
+    ;   Verdict = ok(Aggs, Marked),
         (   Marked == none -> CtxS = Ctx ; CtxS = Ctx.put(marked, Marked) ),
         site_resumed(G, PI, K, L, InPos, OutPos, R, CtxS, Stack, Env0, Env, Ok, Fs, Bs, St0, S9),
         include([I]>>(get_dict(resumed, I, true)), St0.sites, Prev),
         length(Prev, NPrev), S is NPrev + 1,
         Info0 = _{predicate:PIText, site:S, resumed:true, levels_per_pass:L,
                   bound:K, inputs:InPos, outputs:OutPos},
-        (   Caps == [] -> Info = Info0 ; Info = Info0.put(count_caps, Caps) ),
+        findall(N, member(agg(count, N, _, _), Aggs), Caps),
+        maplist(addend_range_json, Aggs, Ranges),
+        (   Caps == [] -> Info1 = Info0 ; Info1 = Info0.put(count_caps, Caps) ),
+        (   Ranges == [] -> Info = Info1 ; Info = Info1.put(addend_ranges, Ranges) ),
         St = S9.put(sites, [Info|S9.sites])
     ).
+
+% The export's view of an aggregate addend's range (agg_addend/5).
+addend_range_json(agg(Op, N, TL-TH, RL-RH),
+                  _{op:Op, slots:NJ, template:[TL, TH], range:[RL, RH]}) :-
+    ( N == none -> NJ = null ; NJ = N ).
 
 site_resumed(G, PI, K, L, InPos, OutPos, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     include([I]>>(get_dict(resumed, I, true)), St0.sites, Prev),
@@ -1353,23 +1361,27 @@ max_passes_needed(Export, M) :-
 %      the call's outputs and each destination are fresh, so these goals
 %      bind and never test ([dot]);
 %   3. E's variables and the base outputs are bound only to integer
-%      constants, or E's to an aggregate count (below), and
-%      (K + 1) * max|E| + max|base| =< 2^24 ([dot]);
+%      constants, or E's to an aggregate's result with a range
+%      (agg_addend/5), and, per occurrence and signed ([dot]),
+%      max(0, Bhi) + (K + 1) * Ehi =< 2^24 and
+%      min(0, Blo) + (K + 1) * Elo >= -2^24, Ehi (Elo) the sum of the
+%      terms' positive (negative) parts;
 %   4. the call is not in an if-then-else condition, under \+ or in a
 %      disjunction.
-% Verdict ok(Caps, Marked): Caps the slot caps of the counts rule 3 used
-% (one per count, in the order of E's terms), Marked none or PI-Clauses,
-% the site's clauses with each such count marked '$count_cap'(N, Agg), so
-% that its lowering checks the cap (goal/11).
+% Verdict ok(Aggs, Marked): Aggs the ranges agg(Op, N, T, R) of the
+% aggregates rule 3 used (one per occurrence, in the order of E's terms),
+% Marked none or PI-Clauses, the site's clauses with each such aggregate
+% marked '$agg_range'(Info, Agg), so that its lowering checks the range
+% (goal/11).
 
 site_plan(PI, Ctx, K, OutPos, Args, Env0, Verdict) :-
-    catch(( plan_checks(PI, Ctx, K, OutPos, Args, Env0, Caps, Marked),
-            Verdict = ok(Caps, Marked) ),
+    catch(( plan_checks(PI, Ctx, K, OutPos, Args, Env0, Aggs, Marked),
+            Verdict = ok(Aggs, Marked) ),
           plan_no(Why), Verdict = no(Why)).
 
 no(Why) :- throw(plan_no(Why)).
 
-plan_checks(PI, Ctx, K, OutPos, Args, Env0, Caps, Marked) :-
+plan_checks(PI, Ctx, K, OutPos, Args, Env0, Aggs, Marked) :-
     (   forall(member(J, OutPos), ( nth1(J, Args, A), var(A), \+ env_bound(Env0, A) ))
     ->  true ; no(output_given_at_call)
     ),
@@ -1381,19 +1393,26 @@ plan_checks(PI, Ctx, K, OutPos, Args, Env0, Caps, Marked) :-
     ;   RecIs = [_] -> no(recursive_clause_not_last)
     ;   no(several_recursive_clauses)
     ),
-    foldl(clause_plan(PI, Ctx, OutPos, NC), Cls, 0-0-[], MaxE-MaxB-Counts0),
+    foldl(clause_plan(PI, Ctx, OutPos, NC), Cls, iv(0, 0, 0, 0)-[], iv(EP, EN, BLo, BHi)-Counts0),
+    % Signed (§5A): the positive and the negative parts of a level's
+    % addend terms bound every partial sum in any order, with or without
+    % the base, from above and from below ([dot]).
     fp32_exact_max(M),
-    Total is (K + 1) * MaxE + MaxB,
-    (   Total =< M -> true ; no(total_not_bounded(Total)) ),
+    Hi is max(0, BHi) + (K + 1) * EP,
+    Lo is min(0, BLo) + (K + 1) * EN,
+    (   Hi > M -> no(total_not_bounded(Hi))
+    ;   Lo < -M -> no(total_not_bounded(Lo))
+    ;   true
+    ),
     reverse(Counts0, Counts),
-    pairs_values(Counts, Caps),
+    pairs_values(Counts, Aggs),
     (   Counts == []
     ->  Marked = none
     ;   maplist(mark_counts(Counts), Cls, MCls),
         Marked = PI-MCls
     ).
 
-clause_plan(PI, Ctx, OutPos, NC, H-B, E0-B0-C0, E-B1-C) :-
+clause_plan(PI, Ctx, OutPos, NC, H-B, iv(P0, N0, BL0, BH0)-C0, iv(P, N, BL, BH)-C) :-
     H =.. [_|HArgs],
     args_at(OutPos, HArgs, HOs),
     leaves(B, Leaves),
@@ -1414,58 +1433,140 @@ clause_plan(PI, Ctx, OutPos, NC, H-B, E0-B0-C0, E-B1-C) :-
         append(Bound0, CallOuts, Bound1),
         fresh_destinations(After, Bound1),
         pairs_keys_values(Carried0, CallOuts, OutPos),
-        additive(After, Carried0, Carried, [], EVars, 0, ConstE),
+        additive(After, Carried0, Carried, [], ETerms),
         maplist(output_slot(Carried), HOs, OutPos),
         Cnt = cnt(PI, Ctx, OutPos, NC, H-B),
-        reverse(EVars, EVarsInOrder),
-        foldl(addend_max(Cnt, Leaves, After, HArgs), EVarsInOrder, ConstE-C0, ClauseE-C),
-        E is max(E0, ClauseE),
-        foldl(base_max(Leaves, After), HOs, B0, B1)
-    ;   E = E0, C = C0,
-        foldl(base_max(Leaves, []), HOs, B0, B1)
+        reverse(ETerms, ETermsInOrder),
+        foldl(addend_iv(Cnt, Leaves, After, HArgs), ETermsInOrder, 0-0-C0, CP-CN-C),
+        P is max(P0, CP), N is min(N0, CN),
+        foldl(base_iv(Leaves, After), HOs, BL0-BH0, BL-BH)
+    ;   P = P0, N = N0, C = C0,
+        foldl(base_iv(Leaves, []), HOs, BL0-BH0, BL-BH)
     ).
 
-% Each occurrence of a variable in E adds its own bound, so in
-% `D is D0 + C + C` a count C with cap N gives 2N ([dot]).
-addend_max(Cnt, Leaves, Excl, HArgs, V, S0-C0, S-C) :-
-    (   \+ ( member(H, HArgs), H == V ), const_var(V, Leaves, Excl, Mx)
-    ->  S is S0 + Mx, C = C0
-    ;   count_addend(Cnt, HArgs, V, Agg, N),
-        S is S0 + N, C = [Agg-N|C0]
-    ).
+% addend_iv(+Cnt, +Leaves, +Excl, +HArgs, +Sign-Term, +P0-N0-C0, -P-N-C):
+% the term's interval, times its sign, adds its positive part to P and
+% its negative part to N. Each occurrence of a variable adds its own
+% bound, so in `D is D0 + C + C` a count C with cap N gives 2N ([dot]).
+addend_iv(Cnt, Leaves, Excl, HArgs, S-T, P0-N0-C0, P-N-C) :-
+    (   integer(T)
+    ->  Lo0 = T, Hi0 = T, C = C0
+    ;   \+ ( member(H, HArgs), H == T ), const_var(T, Leaves, Excl, Lo0-Hi0)
+    ->  C = C0
+    ;   agg_addend(Cnt, HArgs, T, Agg, Info),
+        Info = agg(_, _, _, Lo0-Hi0),
+        C = [Agg-Info|C0]
+    ),
+    (   S > 0 -> Lo = Lo0, Hi = Hi0 ; Lo is -Hi0, Hi is -Lo0 ),
+    P is P0 + max(0, Hi),
+    N is N0 + min(0, Lo).
 
-% A count as the addend (§10.5, [dot] on the plan for slice 4's open
-% case). V is an addend after the recursive call; it may be the result of
-% aggregate_all(count, G, V) when
+% An aggregate's result as the addend (§10.5; findall design-space note
+% §5A, [dot] on the plans). V is an addend after the recursive call; it
+% may be the result of aggregate_all(Spec, G, V), Spec count, sum(X),
+% max(X) or min(X), when
 %   - that aggregate is the first goal mentioning V on the path that has
 %     succeeded when the call runs (dom_items/3): a conjunct of the
 %     clause or of the branch holding the call, or of the condition of an
 %     if-then-else whose then-branch holds it (a failed condition's
 %     bindings are undone, so an else-branch never borrows them);
 %   - V is not in the head or in G (identity, not unification);
-%   - the classifier, in the call's mode, gives the aggregate N slots
-%     (cap_label/5) under load checks that have passed on these facts.
-% A successful count is then in 0..N. Anything else keeps the site
-% unrolled with the reason.
-count_addend(cnt(PI, Ctx, OutPos, NC, H-B), HArgs, V, Agg, N) :-
+%   - its range is known (agg_info/6).
+% Info is agg(Op, N, TLo-THi, RLo-RHi): N the slots (count and sum; none
+% for max and min), TLo..THi each proof's value (with 0, the value of a
+% slot with no proof), RLo..RHi the result's. Anything else keeps the
+% site unrolled with the reason.
+agg_addend(cnt(PI, Ctx, OutPos, NC, H-B), HArgs, V, Agg, Info) :-
     findall(Op, ( sub_term(T, B), compound(T), compound_name_arity(T, aggregate_all, 3),
                   arg(3, T, R), R == V, arg(1, T, S), spec_op(S, Op) ), Ops),
     (   Ops == [] -> no(addend_not_constant) ; true ),
-    (   member(Op, Ops), Op \== count -> no(addend_no_range(Op)) ; true ),
-    (   member(X, HArgs), X == V -> no(count_result_not_fresh) ; true ),
+    (   member(Op, Ops), \+ memberchk(Op, [count, sum, max, min]) -> no(addend_no_range(Op)) ; true ),
+    (   member(X, HArgs), X == V -> agg_no(Ops, result_not_fresh) ; true ),
     dom_items(B, PI, Items),
     (   member(It, Items), item_goal(It, G0), occurs_var(V, G0) -> true
-    ;   no(count_not_on_path)
+    ;   agg_no(Ops, not_on_path)
     ),
     (   It = dom(Agg), compound(Agg), compound_name_arity(Agg, aggregate_all, 3),
         arg(3, Agg, R), R == V
     ->  arg(2, Agg, AG),
-        (   occurs_var(V, AG) -> no(count_result_not_fresh) ; true )
+        (   occurs_var(V, AG) -> agg_no(Ops, result_not_fresh) ; true )
     ;   It = dom(G1), \+ binds_count_inside(G1, V)
-    ->  no(count_result_not_fresh)
-    ;   no(count_not_on_path)
+    ->  agg_no(Ops, result_not_fresh)
+    ;   agg_no(Ops, not_on_path)
     ),
-    cap_label(PI, Ctx, OutPos, NC, H-B, Agg, N).
+    agg_info(PI, Ctx, OutPos, NC, H-B, Agg, Info).
+
+% The reasons keep #4571's names when every aggregate binding V is a count.
+agg_no(Ops, Why) :-
+    (   forall(member(O, Ops), O == count) -> atom_concat(count_, Why, R)
+    ;   atom_concat(aggregate_, Why, R)
+    ),
+    no(R).
+
+% agg_info(+PI, +Ctx, +OutPos, +NC, +H-B, +Agg, -Info)
+%   count:  N slots (cap_label/7), result 0..N;
+%   sum(X): N slots, X's values TLo..THi (with 0), result
+%           N·TLo..N·THi (every partial sum of the enumeration is too);
+%   max(X), min(X): X's values TLo..THi (with 0), the result one of
+%           them; no proof fails the clause before the call.
+agg_info(PI, Ctx, OutPos, NC, H-B, Agg, agg(Op, N, TLo-THi, RLo-RHi)) :-
+    arg(1, Agg, Spec), spec_op(Spec, Op),
+    (   Op == count
+    ->  cap_label(PI, Ctx, OutPos, NC, H-B, Agg, N),
+        TLo = 1, THi = 1, RLo = 0, RHi = N
+    ;   template_range(Ctx, H-B, Agg, TLo-THi),
+        (   Op == sum
+        ->  cap_label(PI, Ctx, OutPos, NC, H-B, Agg, N),
+            RLo is N * TLo, RHi is N * THi
+        ;   N = none, RLo = TLo, RHi = THi
+        )
+    ).
+
+% template_range(+Ctx, +H-B, +Agg, -Lo-Hi): the template of sum/max/min
+% is an integer, or a variable that occurs nowhere in the clause but in
+% Agg (by identity) and whose first mention among the top-level goals of
+% Agg's goal is a fact table goal (one the load built, Ctx.tables) with
+% it at column J: then Lo..Hi is the hull of 0 and column J of every
+% loaded fact, the same facts the lowering builds its tables from. The
+% lowering checks each slot against it (agg_range_check/4).
+template_range(Ctx, H-B, Agg, Lo-Hi) :-
+    arg(1, Agg, Spec), spec_op(Spec, Op), arg(1, Spec, X),
+    (   integer(X), Op == sum            % max/min: a variable only (agg_template/1)
+    ->  Lo0 = X, Hi0 = X
+    ;   var(X)
+    ->  strip_occurrence(Agg, B, B1),
+        (   occurs_var(X, H-B1) -> no(aggregate_template_not_fresh) ; true ),
+        arg(2, Agg, G), conj_list(G, Gs),
+        (   member(G1, Gs), occurs_var(X, G1) -> true ; no(addend_template_range_unknown(Op)) ),
+        (   callable(G1), functor(G1, F, A), memberchk(F/A-Rows, Ctx.tables),
+            G1 =.. [_|As], nth1(J, As, Y), Y == X
+        ->  true
+        ;   no(addend_template_range_unknown(Op))
+        ),
+        findall(Vj, ( member(Row, Rows), arg(J, Row, Vj) ), Vs),
+        (   maplist(integer, Vs) -> true ; no(addend_template_range_unknown(Op)) ),
+        min_list([0|Vs], Lo0), max_list([0|Vs], Hi0)
+    ;   no(addend_template_range_unknown(Op))
+    ),
+    Lo1 is min(0, Lo0), Hi1 is max(0, Hi0),
+    (   agg_range_test_shrink(D), integer(D), D >= 0
+    ->  Lo = Lo1, Hi is max(0, Hi1 - D)
+    ;   Lo = Lo1, Hi = Hi1
+    ).
+
+% Tests only, per thread: lowers the planner's template maximum by D
+% (D >= 0; it can only tighten it), so that a test can show the lowering
+% refusing a slot outside the planned range (agg_range_mismatch, [dot]).
+:- thread_local agg_range_test_shrink/1.
+
+% strip_occurrence(+Agg, +T, -T2): T with the occurrence Agg (by
+% identity) replaced by true.
+strip_occurrence(Agg, T, T2) :-
+    (   var(T) -> T2 = T
+    ;   T == Agg -> T2 = true
+    ;   compound(T) -> T =.. [F|As], maplist(strip_occurrence(Agg), As, As2), T2 =.. [F|As2]
+    ;   T2 = T
+    ).
 
 spec_op(S, Op) :- ( compound(S) -> functor(S, Op, _) ; Op = S ).
 
@@ -1562,8 +1663,8 @@ lab_goal(\+ G, L0, L, Agg, N) :- !,
     L0 = [negation(LG)|L], lab_body(G, LG, [], Agg, N).
 lab_goal(G, L0, L, Agg, N) :-
     compound(G), compound_name_arity(G, aggregate_all, 3), !,
-    L0 = [aggregate(Op, slots(S), LG)|L],
-    (   G == Agg -> Op == count, N = S ; true ),
+    L0 = [aggregate(_, slots(S), LG)|L],
+    (   G == Agg -> N = S ; true ),
     arg(2, G, AG), lab_body(AG, LG, [], Agg, N).
 lab_goal(G, L0, L, Agg, N) :-
     compound(G), compound_name_arity(G, findall, 3), !,
@@ -1571,30 +1672,32 @@ lab_goal(G, L0, L, Agg, N) :-
     arg(2, G, FG), lab_body(FG, LG, [], Agg, N).
 lab_goal(_, [_|L], L, _, _).
 
-% mark_counts(+Counts, +H-B, -H-B2): each counted occurrence (by identity)
-% wrapped as '$count_cap'(N, Agg), the clause's variables shared.
+% mark_counts(+Counts, +H-B, -H-B2): each aggregate addend's occurrence
+% (by identity) wrapped as '$agg_range'(Info, Agg), the clause's
+% variables shared.
 mark_counts(Counts, H-B, H-B2) :- mark_term(Counts, B, B2).
 
 mark_term(Counts, T, T2) :-
     (   var(T) -> T2 = T
-    ;   member(A-N, Counts), A == T -> T2 = '$count_cap'(N, T)
+    ;   member(A-I, Counts), A == T -> T2 = '$agg_range'(I, T)
     ;   compound(T) -> T =.. [F|As], maplist(mark_term(Counts), As, As2), T2 =.. [F|As2]
     ;   T2 = T
     ).
 
-base_max(Leaves, Excl, HO, B0, B) :-
-    (   integer(HO) -> B is max(B0, abs(HO))
-    ;   var(HO), const_var(HO, Leaves, Excl, Mx) -> B is max(B0, Mx)
+base_iv(Leaves, Excl, HO, L0-H0, L-H) :-
+    (   integer(HO) -> L is min(L0, HO), H is max(H0, HO)
+    ;   var(HO), const_var(HO, Leaves, Excl, CL-CH) -> L is min(L0, CL), H is max(H0, CH)
     ;   no(base_output_not_constant)
     ).
 
-% const_var(+X, +Leaves, +Excl, -Max): every goal of Leaves (not in Excl)
-% that mentions X binds it to an integer constant; Max is the largest |c|.
-const_var(X, Leaves, Excl, Max) :-
+% const_var(+X, +Leaves, +Excl, -Lo-Hi): every goal of Leaves (not in
+% Excl) that mentions X binds it to an integer constant; Lo..Hi is the
+% hull of 0 and those constants.
+const_var(X, Leaves, Excl, Lo-Hi) :-
     exclude(in_eq(Excl), Leaves, Ls1),
     include(occurs_var(X), Ls1, Gs),
     maplist(const_binding(X), Gs, Cs),
-    max_list([0|Cs], Max).
+    min_list([0|Cs], Lo), max_list([0|Cs], Hi).
 
 const_binding(X, G, C) :-
     (   G = (Y = C0) -> true
@@ -1602,7 +1705,7 @@ const_binding(X, G, C) :-
     ;   G = (Y is C0) -> true
     ),
     Y == X, integer(C0), !,
-    C is abs(C0).
+    C = C0.
 
 occurs_var(X, T) :- sub_term(S, T), S == X, !.
 
@@ -1633,23 +1736,20 @@ in_eq(L, X) :- memberchk_eq(X, L).
 
 scaled_acc(RG-W, T0-St0, T-St) :- scaled(RG, W, T1, St0, St), append(T0, T1, T).
 
-% additive(+Goals, +Carried0, -Carried, +EVars0, -EVars, +E0, -E)
-additive([], C, C, V, V, E, E).
-additive([G|Gs], C0, C, V0, V, E0, E) :-
+% additive(+Goals, +Carried0, -Carried, +Terms0, -Terms): Terms the
+% addend terms Sign-Term (Term an integer or a variable), reversed.
+additive([], C, C, V, V).
+additive([G|Gs], C0, C, V0, V) :-
     (   G = (X is Ex), var(X)
     ->  add_terms(Ex, 1, Ts, G),
         partition(carried_term(C0), Ts, CTs, Others),
         (   CTs = [1-CV] -> slot_of(CV, C0, Slot) ; no(not_additive_after_call) ),
-        foldl(addend, Others, V0-E0, V1-E1),
-        additive(Gs, [X-Slot|C0], C, V1, V, E1, E)
+        reverse(Others, ROthers),
+        append(ROthers, V0, V1),
+        additive(Gs, [X-Slot|C0], C, V1, V)
     ;   ( G = (X = Y) ; G = (Y = X) ), var(X), var(Y), slot_of(Y, C0, Slot)
-    ->  additive(Gs, [X-Slot|C0], C, V0, V, E0, E)
+    ->  additive(Gs, [X-Slot|C0], C, V0, V)
     ;   term_text(G, T), no(after_call(T))
-    ).
-
-addend(_-T, V0-E0, V-E) :-
-    (   integer(T) -> V = V0, E is E0 + abs(T)
-    ;   V = [T|V0], E = E0
     ).
 
 add_terms(T, S, [S-T], _) :- var(T), !.
@@ -1960,11 +2060,8 @@ aggregate_(Cap, Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
     S1 = St0.put(agg, agg(R, [], [])),
     enum(G, R, Ctx, ['$agg'|Stack], Env0, k_collect(Op, E), S1, S2),
     S2.agg = agg(Alive, Slots0, Errs0),
-    % The slots emitted, before the reduction, against the planner's cap.
-    length(Slots0, NSlots),
-    (   ( Cap == none ; NSlots =< Cap ) -> true
-    ;   refuse(count_range_mismatch(cap(Cap), slots(NSlots)))
-    ),
+    % The slots emitted, before the reduction, against the planner's range.
+    agg_range_check(Cap, Op, Slots0, S2),
     reverse(Slots0, Slots),
     reverse(Errs0, Bs),
     S3 = S2.put(agg, Saved),
@@ -1980,6 +2077,77 @@ aggregate_(Cap, Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
         test(eq, Total, WR, Ok0, Ok, F1, S6, St),
         append([F0], F1, Fs)
     ).
+
+% agg_range_check(+Info, +Op, +Slots, +St): none, or the planner's
+% agg(Op, N, TLo-THi, _) (agg_addend/5). Count and sum: at most N slots
+% (count_range_mismatch). Sum, max and min: each slot's value, by the
+% interval of its wire over the ops emitted (op_interval/4), within
+% TLo..THi (agg_range_mismatch). The slot of no proof is 0, in range.
+agg_range_check(none, _, _, _) :- !.
+agg_range_check(agg(POp, N, TLo-THi, _), Op, Slots, St) :-
+    (   POp == Op -> true ; refuse(agg_range_mismatch(planned(POp), lowered(Op))) ),
+    length(Slots, NSlots),
+    (   ( N == none ; NSlots =< N ) -> true
+    ;   refuse(count_range_mismatch(cap(N), slots(NSlots)))
+    ),
+    (   Op == count
+    ->  true
+    ;   ops_by_out(St, ByOut),
+        forall(member(s(_, V), Slots),
+               (   op_interval(V, ByOut, St, Lo-Hi),
+                   (   Lo >= TLo, Hi =< THi -> true
+                   ;   refuse(agg_range_mismatch(Op, range(TLo, THi), slot(Lo, Hi)))
+                   )
+               ))
+    ).
+
+ops_by_out(St, A) :-
+    findall(O-Op, ( member(Op, St.ops), get_dict(out, Op, O) ), Ps),
+    list_to_assoc_first(Ps, A).
+
+list_to_assoc_first(Ps, A) :-
+    empty_assoc(A0),
+    foldl([K-V, X0, X]>>( get_assoc(K, X0, _) -> X = X0 ; put_assoc(K, X0, V, X) ), Ps, A0, A).
+
+% op_interval(+W, +ByOut, +St, -Lo-Hi): a sound interval of wire W from
+% the op that computes it: an integer; index_read, the table's range
+% (add_table/4); reglu(G, X) = relu(G) · X; affine, the weighted sum;
+% boolean, 0..1; any other wire, the whole exact grid.
+op_interval(W, _, _, W-W) :- integer(W), !.
+op_interval(W, ByOut, St, Lo-Hi) :-
+    (   get_assoc(W, ByOut, Op)
+    ->  op_interval_(Op.op, Op, ByOut, St, Lo-Hi)
+    ;   declared_interval(W, St, Lo-Hi)
+    ).
+
+op_interval_(index_read, Op, _, St, Lo-Hi) :- !,
+    get_dict(table, Op, T),
+    (   memberchk(t(T, _, Lo, Hi), St.tables) -> true ; full_grid(Lo-Hi) ).
+op_interval_(reglu, Op, ByOut, St, Lo-Hi) :- !,
+    op_interval(Op.gate, ByOut, St, GL0-GH0),
+    op_interval(Op.val, ByOut, St, VL-VH),
+    GL is max(0, GL0), GH is max(0, GH0),
+    findall(P, ( member(G, [GL, GH]), member(V, [VL, VH]), P is G * V ), Ps),
+    min_list(Ps, Lo), max_list(Ps, Hi).
+op_interval_(affine, Op, ByOut, St, Lo-Hi) :- !,
+    get_dict(bias, Op, B), get_dict(terms, Op, Ts),
+    foldl(affine_term_interval(ByOut, St), Ts, B-B, Lo-Hi).
+op_interval_(boolean, _, _, _, 0-1) :- !.     % a boolean expression: 0 or 1
+op_interval_(_, _, _, _, I) :- full_grid(I).
+
+affine_term_interval(ByOut, St, T, L0-H0, L-H) :-
+    get_dict(x, T, X), get_dict(w, T, W),
+    op_interval(X, ByOut, St, XL-XH),
+    (   W >= 0 -> L is L0 + W * XL, H is H0 + W * XH
+    ;   L is L0 + W * XH, H is H0 + W * XL
+    ).
+
+% Any other wire, an input or another op's result, gets the whole exact
+% grid, whatever range it is declared with ([dot]: a narrow declared
+% range is not assumed unless an op above establishes it).
+declared_interval(_, _, I) :- full_grid(I).
+
+full_grid(Lo-Hi) :- fp32_exact_max(M), Lo is -M, Hi = M.
 
 agg_spec(count, count, none) :- !.
 agg_spec(sum(E), sum, E) :- !.
