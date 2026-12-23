@@ -471,6 +471,10 @@ jobs:
           python3 -m unittest tests/test_ptx_method_policy.py -v
           # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
           python3 -m unittest tests/test_ptx_tree_distance_methods.py -v
+          # Observed word sense embedding: midpoint geometry, corpus design and a
+          # tiny random-weight BERT end to end (no model download).
+          python3 -m pip install --user "transformers>=4.40"
+          python3 -m unittest tests.test_observed_word_sense -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions

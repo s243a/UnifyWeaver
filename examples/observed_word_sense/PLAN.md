@@ -93,20 +93,40 @@ For each ambiguous word (sick, cool, can, fly), seeds 0 to 4:
 - **Q2, held-out centroids.** Sense centroids from one half of the
   templates (the split re-drawn per seed); nearest-centroid accuracy on
   sentences from the other half.
-- **Q3, concepts, the link to the a priori senses.** Shared *frames*,
-  sentences built so the target and the concept's anchor both fit the
-  slot ("the show last night was so _" for sick, cool and awesome; "the
-  lake was _ this morning" for cool and cold). For the three senses that
-  have an anchor (sick/great and cool/excellent toward awesome,
-  cool/chilly toward cold): the margin
-  `cos(centroid(sense), centroid(own anchor)) − cos(centroid(sense), centroid(other anchor))`.
-  The a priori concept map predicts a positive margin. A context-only
-  vector would also pass if the frames differ by topic, so the masked
-  baseline `â`, which sees only the context, is the control: the observed
-  vector has to beat it. Also the analogue of the a priori rotation arm:
-  does the sense offset `centroid(word, sense) − centroid(word)` point
-  toward `centroid(anchor) − centroid(word)` (cosine > 0)?
-  `sick`/`ill` has no anchor; it is reported, not scored.
+- **Q3, concepts, the link to the a priori senses.** The anchors
+  (awesome for praise, cold for cold_temp) have their own ten templates,
+  disjoint from the target words' templates. The main test is the
+  *within-word crossed contrast*, where the word's identity cancels:
+  - cool: ½·[(cos(c_chilly, c_cold) − cos(c_chilly, c_awesome)) +
+    (cos(c_excellent, c_awesome) − cos(c_excellent, c_cold))]
+  - sick: cos(c_great, c_awesome) − cos(c_ill, c_awesome) (ill has no
+    anchor)
+
+  where c is a centroid. The a priori concept map predicts both are
+  positive. Beside them: the per-sense margin
+  `cos(c_sense, own anchor) − cos(c_sense, other anchor)` and the
+  analogue of the a priori rotation arm, whether the sense offset
+  `c(word, sense) − c(word)` points toward `c(anchor) − c(word)`
+  (cosine > 0). Intervals come from a template bootstrap (1000 draws,
+  templates resampled within each word and sense), paired across arms.
+- **Matched substitution (diagnostic, dot).** Eight neutral frames take
+  *both* anchors ("the lake was awesome / cold"), so the anchors' masked
+  vectors are identical frame by frame and the masked-only `â` has zero
+  own-vs-other margin by construction. The contrasts are recomputed with
+  these anchor centroids. A different question from the gate, reported
+  only.
+- **Random-weight null (diagnostic).** The same run with BERT-base's
+  architecture and tokenizer but random weights (`--random-init`). Word
+  overlap between templates alone can give small positive contrasts (a
+  tiny random BERT does on CPU), so this shows how much of any result
+  the trained weights are responsible for.
+
+Revision before any real run (Dec 23): Q3 first used shared frames for
+targets and anchors, with `â` as the control `o` had to beat. In a shared
+frame a sense and its anchor have the same masked vector, so that control
+won trivially. Replaced by the disjoint anchor templates and crossed
+contrast above, with matched substitution kept as a diagnostic (agreed
+with dot before the PC run).
 
 ## What counts as a match (fixed before the PC run)
 
@@ -114,10 +134,15 @@ For each ambiguous word (sick, cool, can, fly), seeds 0 to 4:
   cool, can and fly and over seeds.
 - **M2 (centroids carry over).** Pooled `o`: held-out nearest-centroid
   accuracy ≥ 0.8, same average.
-- **M3 (concepts line up with the a priori map).** For each of the three
-  anchored senses, `o`'s margin > 0 and `o`'s margin > `â`'s margin, with
-  a frame bootstrap (1000 draws) whose 95% interval for
-  `margin(o) − margin(â)` is above 0.
+- **M3-alignment (concepts line up with the a priori map).** Pooled
+  `o`: both crossed contrasts (cool, sick) > 0 with the 95% template
+  bootstrap interval above 0.
+- **M3-increment (diagnostic, not a gate).** `contrast(o) − contrast(â)`
+  and `contrast(o) − contrast(b̂)` with paired bootstrap intervals:
+  passing alignment alone doesn't show that adding the word, or taking
+  the midpoint, helped.
+
+No metric is swapped after the run.
 
 The token readout and every baseline are reported beside these with the
 same metrics. If the pooled `o` fails and the token `o` passes, that is
@@ -133,8 +158,9 @@ merges until John says so.
 
 ## Files
 
-- `observed_sense.py`: corpus, encoder wrapper, midpoint, clustering,
-  metrics, CLI.
+- `corpus.py`: the templates, sense inventory and matched frames.
+- `observed_sense.py`: encoder wrapper, midpoint, clustering, metrics,
+  plots, CLI (`--tiny` for a CPU smoke run, `--random-init` for the null).
 - `tests/test_observed_word_sense.py`: midpoint math (unit norm, equal
   angles, `a = b` gives `â`, antipodal refused, scale invariance), the
   one-WordPiece and exactly-once checks, mask position, pooling ignores
