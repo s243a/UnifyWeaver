@@ -120,3 +120,38 @@ answer.
 ## CPU results (public synthetic, main 170d09c)
 
 See [CPU_SIZES.md](CPU_SIZES.md).
+
+## Run on John's PC (GTX 1660 SUPER)
+
+One GPU queue item, about 3 hours at most. Start after any GPU job already
+running or queued has finished, and don't overlap other GPU work.
+
+1. Check out this branch in its own worktree. Needs `swipl`, PyTorch with
+   CUDA and `cuda-python`, as `examples/ptx_rows/gpu_check.py`.
+2. Private data, kept off GitHub: write two TSVs under
+   `~/.cache/ptx_findall_trace/private/` (outside the repo, never committed):
+   `folders.tsv`, one line `child_folder<TAB>parent_folder` per parent link
+   of the Pearltrees folder hierarchy the filing/gating work uses (every
+   link, in file order); `placements.tsv`, one line `bookmark<TAB>folder`
+   per bookmark placement (repeats and order kept). Any string IDs.
+3. From the worktree root:
+
+```bash
+T=benchmarks/ptx_findall_trace/findall_trace.py; O=~/.cache/ptx_findall_trace
+P="--private-edges $O/private/folders.tsv --private-placements $O/private/placements.tsv"
+python3 $T stats $P > $O/stats.json
+python3 $T size $P --trim 16 --trim 64 --preds kids,items,ups --M 1,4,16,64,full --out $O/size_private.jsonl
+# smoke: the harness's first CUDA run; fix only harness code if it breaks
+python3 $T gpu --synthetic powerlaw:2000 --preds kids --M 4,full --R 1024 --out $O/gpu_smoke.jsonl
+python3 $T gpu --synthetic powerlaw:6000 --hub 256 --preds kids,ups --M 4,16,64,full --R 1024,16384,262144 --out $O/gpu_public.jsonl
+python3 $T gpu $P --trim 16 --trim 64 --preds kids,items,ups --M 4,16,64,full --R 1024,16384,262144 --out $O/gpu_private.jsonl
+python3 $T gpu --synthetic matched:6000 --histogram $O/stats.json --preds kids --M 4,16,64,full --R 1024,16384,262144 --out $O/gpu_matched.jsonl
+python3 benchmarks/ptx_findall_trace/report.py $O/gpu_smoke.jsonl $O/gpu_public.jsonl $O/gpu_matched.jsonl
+python3 benchmarks/ptx_findall_trace/report.py $O/size_private.jsonl $O/gpu_private.jsonl
+```
+
+4. Commit only the public records (`gpu_smoke`, `gpu_public`,
+   `gpu_matched`, and the `fanout_bins`/`placed_bins` of `stats.json`)
+   under `benchmarks/ptx_findall_trace/results/` with their tables.
+   Private size and GPU records stay on the PC; their tables (counts and
+   timings only) go in the run's report, not the repo.
