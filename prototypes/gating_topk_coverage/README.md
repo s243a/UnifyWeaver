@@ -288,7 +288,7 @@ every band was evaluated):
 
 ## Joint training: e5's top query block and a filing softmax (`joint_softmax.py`)
 
-Status: written, not run on real data yet. #4560 kept e5 frozen and tuned
+Status: seed 0 run (results below). #4560 kept e5 frozen and tuned
 one number, the title/cloud weight. This run asks how much a learned scorer
 adds (A1), and how much more one trained top block of e5's query tower adds
 on top of it (A2), on the same held-out bookmarks. The plan was reviewed by
@@ -379,3 +379,54 @@ HF_HUB_OFFLINE=1 python3 joint_softmax.py /path/to/export.rdf --device cuda \
     --out results_export_joint.json
 python3 -m pytest -q test_joint_softmax.py    # CPU, made-up export, no weights
 ```
+
+### Results: seed 0 on John's 2026-12-19 export
+
+`results_export_joint.json`, run at bb7480a on John's PC (GTX 1660 SUPER,
+`--empty-cache`, 534 s in all), e5-base-v2 at the pinned revision. Split
+seed 0: 14,652 fit, 1,601 validation and 4,064 held-out placements (12,847,
+1,419 and 3,566 URL groups). For 212 held-out placements the folder has no
+fit-side cloud.
+
+- **Gates:** A0_historical reproduces #4560's seed-0 held-out counts exactly
+  (weight 0.7, hit@1 to hit@100). Cached path vs full forward pass, minimum
+  cosine 0.9999998; vs sentence-transformers 0.9999999. A1 and A2 start with
+  0 validation rank mismatches and 0 hit@10 flips against A0m.
+- **Cache:** 197,200 tokens (median 8 per query, p99 29, max 214), 606 MB in
+  fp32. Peak GPU allocated about 2.0 GiB in every phase; process max RSS
+  3.0 GiB.
+
+Held-out, exact folder (4,064 placements):
+
+| Arm | top 1 | top 10 | top 50 | median rank | URL-macro top 10 | any home, top 10 |
+|---|---|---|---|---|---|---|
+| A0m, w tuned on fit hit@50 (0.7) | 27.7% | 65.0% | 84.4% | 5 | 65.4% | 69.5% |
+| A0m, w tuned on fit hit@10 (0.8) | 27.8% | 65.5% | 84.1% | 4 | 65.8% | 69.8% |
+| A1: learned scorer, frozen e5 | 28.4% | 64.7% | 84.6% | 4 | 65.0% | 69.3% |
+| A2: learned scorer + trained query block | **33.1%** | **72.0%** | **89.8%** | 3 | 72.6% | 76.4% |
+
+(A0_historical, all outer-training groups: 2,651 of 4,064 at top 10, 65.2%.)
+
+Paired held-out differences, 95% interval from 2,000 resamples of URL
+groups:
+
+| Difference | top 10 | top 50 |
+|---|---|---|
+| A2 − A1 (the pre-declared rule) | **+7.3 pts (+6.3 to +8.3)** | +5.2 (+4.4 to +6.1) |
+| A1 − A0m (hit@10 w) | −0.7 (−1.6 to +0.2) | +0.5 (−0.2 to +1.1) |
+| A2 − A0m (hit@50 w) | +7.0 (+5.9 to +8.1) | +5.5 (+4.6 to +6.4) |
+
+- **The rule passes:** on split seed 0 the trained query block helps, by 7.3
+  points of held-out hit@10.
+- **The learned scorer alone adds nothing measurable** over the tuned mix:
+  A1 picked epoch 3 of 9 (validation hit@10 1,049 vs 1,047 at init). Its
+  weights moved toward the neighbour features (`nb_c` 6.6, `nb_t` 6.9) but
+  did not change held-out coverage. So the gain in A2 comes from adapting the
+  query vectors, with the scorer along for the ride.
+- **A2 had not converged:** best validation epoch 26 of the 30-epoch cap
+  (validation hit@10 1,047 at init, 1,168 at epoch 26). Learned weights:
+  `t` 27.0, `c` 60.8, `h` −0.38, `nb_c` 11.2, `nb_t` 10.7, `log1p_n` 0.85.
+- **Scope:** one outer split and one training seed. The interval is
+  grouped-placement uncertainty for this fitted model on this split, not a
+  guarantee over new splits, training seeds or later filings; seeds 1 to 4
+  would be descriptive. Exploratory and retrospective, as in #4560.
