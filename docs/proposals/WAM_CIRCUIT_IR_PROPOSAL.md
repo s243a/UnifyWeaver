@@ -651,6 +651,20 @@ rule rows) carries validity separately from the id: each read is guarded
 and the answer is masked by the conjunction, since an out-of-range first
 read returns 0, which is a valid id for the next.
 
+A fourth puts the grammar in the context's place: grammar as soft
+context for filling in a missing word
+([`examples/wam_circuit_grammar_register`](../../examples/wam_circuit_grammar_register/README.md)).
+The parse state left of the blank picks the rule rows the way the field
+did, the toy grammar answers `fits(State, Class)` with soft rules (the
+default layer, with a learned weight per register and row) and a hard
+false only where a word is truly forbidden, and a register (formal, or
+casual inheriting formal with four overrides) is a context over the
+grammar, picked from the words of the text, never from who wrote it. They nest: the register picks
+the grammar row, the parse state picks the word's role, and role and
+register pick its sense, one guarded read each. The register needs its
+own training signal to be picked when contexts differ in only a few
+rows: with the fill loss alone the margin picks it far less often.
+
 **Bounded vs unbounded domains.** Domains can be classified as bounded or
 unbounded and as discrete or fuzzy. In circuit terms:
 
