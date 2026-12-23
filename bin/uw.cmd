@@ -5,7 +5,7 @@ REM SPDX-License-Identifier: MIT OR Apache-2.0
 REM Copyright (c) 2025 John William Creighton (@s243a)
 REM
 REM Optional native-Windows shim for packaged UnifyWeaver.
-REM Untested on native Windows in the PR that introduced it unless noted otherwise.
+REM Uses inbox Windows PowerShell for Process.Start and exact child exit codes.
 REM Does NOT source .unifyweaver.conf. Invalid SWIPL_CMD is an error (no silent fallback).
 REM Delayed expansion is OFF so literal ! in paths/arguments survives.
 
@@ -40,9 +40,9 @@ if defined SWIPL_CMD (
   set "SWIPL_SOURCE=SWIPL_CMD"
 ) else (
   set "SWIPL="
-  where swipl >nul 2>nul
+  where swipl.exe >nul 2>nul
   if not errorlevel 1 (
-    for /f "delims=" %%S in ('where swipl') do (
+    for /f "delims=" %%S in ('where swipl.exe') do (
       if not defined SWIPL set "SWIPL=%%S"
     )
     set "SWIPL_SOURCE=PATH"
@@ -71,5 +71,17 @@ if not defined SWIPL (
 set "UW_RESOLVED_SWIPL=%SWIPL%"
 set "UW_SWIPL_SOURCE=%SWIPL_SOURCE%"
 
-"%SWIPL%" -q -s "%ENTRY%" -- %*
+REM CMD alone cannot distinguish CreateProcess errors from identical child
+REM exit codes. Pass the original argument tail as data, never as PS code.
+set UW_CMD_ARGS=%*
+"%SystemRoot%\System32\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -Command ^
+  "$ErrorActionPreference = 'Stop'; try {" ^
+  "  $exe = $env:UW_RESOLVED_SWIPL;" ^
+  "  if ([IO.Path]::GetExtension($exe) -ne '.exe' -or ![IO.File]::Exists($exe)) { throw 'Expected a native .exe file' };" ^
+  "  $info = [Diagnostics.ProcessStartInfo]::new($exe);" ^
+  "  $info.UseShellExecute = $false;" ^
+  "  $info.Arguments = '-q -s ' + [char]34 + $env:ENTRY + [char]34 + ' -- ' + $env:UW_CMD_ARGS;" ^
+  "  $child = [Diagnostics.Process]::Start($info);" ^
+  "  $child.WaitForExit(); exit $child.ExitCode" ^
+  "} catch { [Console]::Error.WriteLine('error: Failed to launch SWI-Prolog at ' + $exe + ': ' + $_.Exception.Message); exit 2 }"
 exit /b %ERRORLEVEL%
