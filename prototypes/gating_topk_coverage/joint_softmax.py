@@ -238,6 +238,8 @@ def init_beta(w, inv_temp, device=None):
 def true_rank_t(sc, t):
     """#4560's rank rule on a torch score matrix."""
     torch = _torch()
+    if not torch.isfinite(sc).all():
+        raise SystemExit("non-finite folder score")      # NaN at the target would read as rank 1
     st = sc.gather(1, t[:, None])
     cols = torch.arange(sc.shape[1], device=sc.device)[None, :]
     return 1 + (sc > st).sum(1) + ((sc == st) & (cols < t[:, None])).sum(1)
@@ -567,8 +569,13 @@ class Run:
                                         if q.grad is not None] if train_block else [])
                 if not all(torch.isfinite(g).all() for g in grads if g is not None):
                     raise SystemExit(f"non-finite gradient at step {steps}")
-                if train_block and steps == 0 and probe.grad is None:
-                    raise SystemExit("the query block got no gradient")
+                if train_block and steps == 0:
+                    # a data-loss gradient on the block, before AdamW (whose decay moves
+                    # weights even on a zero gradient)
+                    if probe.grad is None or not float(probe.grad.abs().sum()) > 0:
+                        raise SystemExit("the query block got no gradient")
+                if not train_block and any(q.grad is not None for q in tower.parameters()):
+                    raise SystemExit("the frozen block got a gradient")
                 opt_b.step()
                 if opt_e:
                     opt_e.step()
@@ -590,6 +597,9 @@ class Run:
             if ep - best[1] >= a.patience:
                 break
         seconds = round(time.time() - t0, 1)
+        if not train_block and any(not torch.equal(v, self.tower0.state_dict()[k].to(v.device))
+                                   for k, v in tower.state_dict().items()):
+            raise SystemExit("A1's frozen block changed")
         beta.data.copy_(best[2])
         if train_block:
             tower.load_state_dict(best[3])
@@ -603,6 +613,8 @@ class Run:
             "init_val_rank_mismatches_vs_A0m10": int((init_val != a0m_val).sum()),
             "init_val_hit10_flips_vs_A0m10": int(((init_val <= 10) != (a0m_val <= 10)).sum()),
             "block_param_change_norm": round(float((probe.detach() - probe0).norm()), 6),
+            "block_changed": bool(any(not torch.equal(v, self.tower0.state_dict()[k].to(v.device))
+                                      for k, v in tower.state_dict().items())),
             "val": report_ranks(va_r, val_gid),
             "heldout": report_ranks(ho_r, self.ho_gid, ho_any),
             **peak_mem(device),
@@ -613,7 +625,7 @@ class Run:
         """Paired held-out differences (hit@10 and hit@50) between arms."""
         out = {}
         pairs = [("A2", "A1"), ("A1", "A0m_tuned_hit50"), ("A1", "A0m_tuned_hit10"),
-                 ("A2", "A0m_tuned_hit50")]
+                 ("A2", "A0m_tuned_hit50"), ("A2", "A0m_tuned_hit10")]
         for x, y in pairs:
             if x in arms and y in arms:
                 for k in (10, 50):
@@ -625,6 +637,8 @@ class Run:
 def _dest_ranks_t(lg, dests):
     """Best rank over each row's destination folders, #4560's tie rule (torch)."""
     torch = _torch()
+    if not torch.isfinite(lg).all():
+        raise SystemExit("non-finite folder score")
     out = np.empty(len(dests), dtype=np.int64)
     cols = torch.arange(lg.shape[1], device=lg.device)
     for j, ds in enumerate(dests):
@@ -750,21 +764,22 @@ def main(argv=None):
                 cached.append(tower0(h, m).cpu().numpy())
         cached = np.concatenate(cached)
         tower0.cpu()
+        cos_cf, cos_cs, cos_fs = ((cached * full).sum(1), (cached * Q).sum(1),
+                                  (full * Q).sum(1))
+        for name, v in (("cached vs full forward", cos_cf), ("cached vs sentence-transformers", cos_cs)):
+            if not np.isfinite(v).all() or v.min() < 0.999:      # raw values, before rounding
+                raise SystemExit(f"cache check failed: {name}")
         report["cache"] = {
             "seconds": round(time.time() - t0, 1), "dtype": a.cache_dtype,
             "bytes": cache.nbytes, "tokens_total": int(lens.sum()),
             "tokens_per_query": {"median": float(np.median(lens)), "p99": float(np.quantile(lens, 0.99)),
                                  "max": int(lens.max())},
-            "cos_cached_vs_full_min": round(float((cached * full).sum(1).min()), 7),
-            "cos_cached_vs_st_min": round(float((cached * Q).sum(1).min()), 7),
-            "cos_full_vs_st_min": round(float((full * Q).sum(1).min()), 7),
+            "cos_cached_vs_full_min": round(float(cos_cf.min()), 7),
+            "cos_cached_vs_st_min": round(float(cos_cs.min()), 7),
+            "cos_full_vs_st_min": round(float(cos_fs.min()), 7),
             **peak_mem(a.device),
         }
         print(json.dumps(report["cache"]), file=sys.stderr)
-        if report["cache"]["cos_cached_vs_full_min"] < 0.999:
-            raise SystemExit("cached query path does not reproduce the full forward")
-        if report["cache"]["cos_cached_vs_st_min"] < 0.999:
-            raise SystemExit("cached query path does not reproduce the sentence-transformers vectors")
         if a.check_only:
             _write(report, a.out)
             return

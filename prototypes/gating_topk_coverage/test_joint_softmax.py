@@ -175,8 +175,10 @@ def test_arms_run_end_to_end_counts_only(tmp_path):
     # the cached path at init is the frozen query vector, so A1/A2 start at A0m
     assert split["A1"]["init_val_rank_mismatches_vs_A0m10"] == 0
     assert split["A2"]["init_val_rank_mismatches_vs_A0m10"] == 0
+    assert split["A1"]["block_changed"] is False and split["A1"]["block_param_change_norm"] == 0
+    assert split["A2"]["block_changed"] is True
     split["paired"] = run.paired(ranks)
-    assert set(split["paired"]) >= {"A2-A1@10", "A1-A0m_tuned_hit50@10"}
+    assert set(split["paired"]) >= {"A2-A1@10", "A1-A0m_tuned_hit50@10", "A2-A0m_tuned_hit10@10"}
     n_ho = int(run.held.sum())
     for arm in ("A1", "A2"):
         h = split[arm]["heldout"]
@@ -231,3 +233,37 @@ def test_parity_check_stops_on_any_difference(tmp_path):
             js.parity_check(bad, p, "m", 0)
     with pytest.raises(SystemExit):
         js.parity_check({"tuned_weight": 0.7, "heldout_hit_at": {}}, p, "m", 3)
+
+
+def test_ranks_reject_non_finite_scores():
+    sc = torch.tensor([[0.1, 0.5, 0.2], [0.3, 0.2, 0.1]], dtype=torch.float64)
+    t = torch.tensor([1, 0])
+    assert js.true_rank_t(sc, t).tolist() == [1, 1]
+    for r, c in ((0, 1), (0, 2)):                      # NaN at the target, then elsewhere
+        bad = sc.clone()
+        bad[r, c] = float("nan")
+        with pytest.raises(SystemExit):
+            js.true_rank_t(bad, t)
+        with pytest.raises(SystemExit):
+            js._dest_ranks_t(bad, [[1], [0]])
+    bad = sc.clone()
+    bad[1, 2] = float("inf")
+    with pytest.raises(SystemExit):
+        js.true_rank_t(bad, t)
+
+
+class _DeadLayer(_Layer):
+    """Connected to the loss, but its gradient is exactly zero."""
+
+    def forward(self, hidden, attention_mask=None):
+        return (self.lin(hidden) * 0.0 + hidden,)
+
+
+def test_zero_block_gradient_stops_the_run(tmp_path):
+    f_ids, parent, titled, true_idx, P, Q, D = load(tmp_path)
+    cache = js.TokenCache(torch.as_tensor(Q), np.arange(len(Q) + 1))
+    run = js.Run(_args(smoke=2), titled, true_idx, P, D, Q, js.neighbour_edges(f_ids, parent),
+                 0, cache, js.make_query_tower([_DeadLayer(Q.shape[1])]))
+    run.baselines()
+    with pytest.raises(SystemExit, match="no gradient"):
+        run.learned(True, "cpu")

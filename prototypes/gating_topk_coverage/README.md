@@ -347,8 +347,12 @@ dot before the code; the points below include that review.
   `--parity-json` reference in counts or tuned weight; the cached path's
   minimum cosine to the full forward pass or to the sentence-transformers
   vectors is below 0.999; A1 and A2 disagree on any validation rank at
-  initialisation; a loss or gradient is not finite; the block gets no
-  gradient in A2. A1 and A2 also report validation rank mismatches and hit@10
+  initialisation; a loss or gradient is not finite; a folder score is not
+  finite when ranks are taken (a NaN at the target would otherwise read as
+  rank 1); the block gets no non-zero data-loss gradient on A2's first step
+  (checked before AdamW, whose weight decay moves weights even on a zero
+  gradient); A1's frozen block gets a gradient or changes. The cache checks
+  use the raw cosines, before rounding. A1 and A2 also report validation rank mismatches and hit@10
   flips against A0m at initialisation, and how far one block weight moved
   (zero for A1). Selection: patience 6 on validation hit@10, at most 30
   epochs, the earliest best epoch, epoch 0 (initialisation) included.
@@ -415,17 +419,27 @@ groups:
 | A2 − A1 (the pre-declared rule) | **+7.3 pts (+6.3 to +8.3)** | +5.2 (+4.4 to +6.1) |
 | A1 − A0m (hit@10 w) | −0.7 (−1.6 to +0.2) | +0.5 (−0.2 to +1.1) |
 | A2 − A0m (hit@50 w) | +7.0 (+5.9 to +8.1) | +5.5 (+4.6 to +6.4) |
+| A2 − A0m (hit@10 w) | +6.5 (interval in the rerun) | +5.6 |
 
-- **The rule passes:** on split seed 0 the trained query block helps, by 7.3
-  points of held-out hit@10.
-- **The learned scorer alone adds nothing measurable** over the tuned mix:
-  A1 picked epoch 3 of 9 (validation hit@10 1,049 vs 1,047 at init). Its
-  weights moved toward the neighbour features (`nb_c` 6.6, `nb_t` 6.9) but
-  did not change held-out coverage. So the gain in A2 comes from adapting the
-  query vectors, with the scorer along for the ride.
-- **A2 had not converged:** best validation epoch 26 of the 30-epoch cap
-  (validation hit@10 1,047 at init, 1,168 at epoch 26). Learned weights:
+- **The rule passes:** on split seed 0, adapting the query block jointly
+  with the scorer helps over the same learned scorer on frozen queries, by
+  7.3 points of held-out hit@10.
+- **A1 shows no demonstrated gain** over the tuned mix: it picked epoch 3 of
+  9 (validation hit@10 1,049 vs 1,047 at init). Its weights moved toward the
+  neighbour features (`nb_c` 6.6, `nb_t` 6.9) without changing held-out
+  coverage. This does not show that the scorer contributes nothing inside A2,
+  or that the whole gain is the block's alone; that would need an arm with
+  the adapted block and a fixed mix.
+- **A2 reached the epoch cap before patience triggered:** best validation
+  epoch 26 of 30 (validation hit@10 1,047 at init, 1,168 at epoch 26), with
+  the curve flattening from about epoch 20. A longer schedule would be a
+  separate, registered comparison; seed 0's held-out set has been seen, so
+  any longer-run comparison on it is exploratory. Learned weights:
   `t` 27.0, `c` 60.8, `h` −0.38, `nb_c` 11.2, `nb_t` 10.7, `log1p_n` 0.85.
+- **Guards added after this run:** dot asked for the non-finite score,
+  data-loss gradient and frozen-block guards listed above. Seed 0 is rerun
+  with the same settings at the guarded head to verify these counts, not to
+  tune them.
 - **Scope:** one outer split and one training seed. The interval is
   grouped-placement uncertainty for this fitted model on this split, not a
   guarantee over new splits, training seeds or later filings; seeds 1 to 4
