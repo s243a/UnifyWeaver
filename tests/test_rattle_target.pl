@@ -1530,7 +1530,8 @@ test_factorial_contract_refuses :-
           R5 == not_in_fragment(not_imported(zero)),
           fact_search([], ["use negsuc, pos"-"use pos"], [], R6),
           R6 == not_in_fragment(not_imported(negsuc)),
-          fact_search([], ["FactorialNat (suc k)"-"FactorialNat (suc zero)"], [], R7),
+          % (suc zero) is a pattern since S2.4; a pos under suc is not.
+          fact_search([], ["FactorialNat (suc k)"-"FactorialNat (suc (pos k))"], [], R7),
           R7 == not_in_fragment(specs_equation('FactorialNat')),
           % dot's review of 42c13cc: a constructor imported from two modules is
           % ambiguous, so the import that resolves it is checked like any other.
@@ -2384,8 +2385,9 @@ test_list_fold_fixed_swi :-
     ).
 
 % Stage 2, S2.4: test_fib/2 and test_tree_fib/2, two calls on N - 1 and N - 2,
-% .rs form only, emitted as a loop over two running values that stops at Fib n,
-% with the domain 0..92 checked by main. test_fib/2 is exponential in SWI, so
+% emitted as a loop over two running values that stops at Fib n: the .rs form
+% with the domain 0..92 checked by main, and the plain form with that domain
+% as its requires (test_fib_plain and after). test_fib/2 is exponential in SWI, so
 % the large cases are checked against fib_iter/2, which is itself checked
 % against test_fib/2 on 0..20.
 :- dynamic test_tree_fib/2, rattle_tree_mul/2, rattle_fib_probe/2.
@@ -2442,18 +2444,128 @@ test_fib_dialect :-
                 lint_rattle_source(A, [form(dialect)], []), allowlist_problems(A, [])
             ->  pass(T) ;   fail_test(T, 'bad .rs form') ) )).
 
-test_fib_plain_refused :-
-    T = 'Rattle: test_fib/2 has no .rt form or specs yet',
-    (   catch(( rattle_target:compile_predicate(test_fib/2, [], _), R1 = emitted ),
-              error(domain_error(rattle_supported_predicate, test_fib/2), _), R1 = refused),
-        R1 == refused,
-        catch(( rattle_target:compile_predicate(test_fib/2, [rattle_form(plain), input(args)], _), R2 = emitted ),
-              error(domain_error(rattle_supported_predicate, test_fib/2), _), R2 = refused),
-        R2 == refused,
-        catch(( rattle_specs(test_fib/2, _), R3 = emitted ),
-              error(domain_error(rattle_supported_predicate, test_fib/2), _), R3 = refused),
-        R3 == refused
-    ->  pass(T) ;   fail_test(T, 'plain form or specs emitted') ).
+% S2.4's plain form: the library function with its contract, and the specs
+% that define FibSpec, as golden files. test_tree_fib/2 gets the same function
+% under its own name, and the same specs, named after the shape.
+fib_plain(Code, Specs) :-
+    rattle_target:compile_predicate(test_fib/2, [], Code),
+    rattle_specs(test_fib/2, Specs).
+
+test_fib_plain :-
+    T = 'Rattle: test_fib/2 plain form and specs match golden files, lint clean',
+    (   rattle_compile_pattern(test_fib/2, [], multicall_linear_recursion, _),
+        fib_plain(Code, Specs),
+        read_file_to_string('tests/fixtures/rattle/test_fib.rt', GoldenRt, [encoding(utf8)]),
+        read_file_to_string('tests/fixtures/rattle/test_fib_specs.antt', GoldenAntt, [encoding(utf8)]),
+        Code == GoldenRt, Specs == GoldenAntt,
+        sub_string(Code, _, _, _, "requires { pos 0 ≤ℤ n × n ≤ℤ pos 92 }"),
+        sub_string(Code, _, _, _, "ensures { result ≡ specs.FibSpec n }"),
+        sub_string(Code, _, _, _, "    for _ in 1..=n {\n        let next: i64 = prev + curr;\n        prev = curr;\n        curr = next;\n    }\n    curr\n"),
+        sub_string(Specs, _, _, _, "FibNat (suc (suc k)) = FibNat (suc k) +ℤ FibNat k\n"),
+        sub_string(Code, _, _, _, "EXPERIMENTAL"), sub_string(Specs, _, _, _, "EXPERIMENTAL"),
+        \+ sub_string(Code, _, _, _, "fn main"),
+        rattle_target:compile_predicate(test_fib/2, [rattle_form(plain), input(args)], Code),
+        lint_rattle_source(Code, [], []), allowlist_problems(Code, []),
+        rattle_target:compile_predicate(test_tree_fib/2, [], Tree),
+        sub_string(Tree, _, _, _, "pub fn test_tree_fib(n: i64) -> i64"),
+        rattle_specs(test_tree_fib/2, TreeSpecs),
+        sub_string(TreeSpecs, _, _, 0, Tail), sub_string(Specs, _, _, 0, Tail),
+        sub_string(Specs, B, _, _, "\nfrom Prim"), sub_string(Specs, B, _, 0, Tail)
+    ->  pass(T) ;   fail_test(T, 'plain form or specs differ from tests/fixtures/rattle, or lint problem') ).
+
+test_maraca_fib_plain :-
+    maraca_check('Rattle: test_fib/2 plain form and specs parse (maraca-pl)',
+        ( fib_plain(Code, Specs), parses(Code),
+          antt_syntax:antt_check_text(Specs, R),
+          ( R == ok -> true ; format('  maraca-pl (Fibonacci specs): ~w~n', [R]), fail ) )).
+
+% The search on the Fibonacci contract, against the Prolog source: test_fib/2
+% itself on 0..20, fib_iter/2 above that (test_fib_max checks the two agree).
+fib_source([N], F) :- ( N =< 20 -> test_fib(N, F) ; fib_iter(N, F) ).
+% A source that differs at n = 7 only, so the search must compare with it.
+fib_source_off([N], F) :- fib_source([N], F0), ( N =:= 7 -> F is F0 + 1 ; F = F0 ).
+
+fib_search(Source, CodeEdits, SpecsEdits, Opts, Report) :-
+    fib_plain(Code0, Specs0),
+    foldl(edit, CodeEdits, Code0, Code),
+    foldl(edit, SpecsEdits, Specs0, Specs),
+    append(Opts, [runs(2000), seed(1)], Opts1),
+    contract_search(Code, Specs, Source, Opts1, Report).
+
+test_fib_contract_search :-
+    maraca_check('Rattle: no counter-example to the test_fib/2 contracts',
+        ( fib_search(fib_source, [], [], [], R),
+          (   R = report(stats(N, Held, Refused, Stronger), []), Held > 0
+          ->  format('  ~d sampled inputs: requires held on ~d, refused ~d (~d of those the code would handle)~n',
+                     [N, Held, Refused, Stronger])
+          ;   format('  ~q~n', [R]), fail
+          ) )).
+
+% The domain has 93 inputs, so every one is checked, with the refusals just
+% outside it: 93 overflows; a negative n returns 0 where the Prolog fails, so
+% the requires is stronger than the code needs there (a note, not an error).
+test_fib_contract_pinned :-
+    maraca_check('Rattle: test_fib/2 contracts hold on every n in 0..92; 93 and -1 refused',
+        ( fib_plain(Code, Specs),
+          forall(between(0, 92, N),
+                 (   classify_input(Code, Specs, fib_source, [N], V),
+                     ( V == held(ok) -> true ; format('  ~w: ~q~n', [N, V]), fail ) )),
+          forall(member([N1]-Want, [[93]-refused(panics), [-1]-refused(stronger),
+                                    [9223372036854775807]-refused(panics),
+                                    [-9223372036854775808]-refused(stronger)]),
+                 (   classify_input(Code, Specs, fib_source, [N1], V1),
+                     ( V1 == Want -> true ; format('  ~w: expected ~q, got ~q~n', [N1, Want, V1]), fail ) )) )).
+
+fib_search_finds(Label, Source, CodeEdits, SpecsEdits, Opts, Expected) :-
+    format(atom(T), 'Rattle: search finds ~w (test_fib/2)', [Label]),
+    maraca_check(T,
+        ( fib_search(Source, CodeEdits, SpecsEdits, Opts, R),
+          (   R = report(_, Cexs), memberchk(Expected, Cexs) -> true
+          ;   format('  expected ~q, got ~q~n', [Expected, R]), fail
+          ) )).
+
+% Rule 5's mutants: a requires that admits 93, no lower bound, a spec with
+% another base or step, a body with another seed or step; then a source that
+% differs, so the comparison with the Prolog is live.
+test_fib_contract_finds :-
+    fib_search_finds('the overflow when the requires admits 93', fib_source,
+        ["pos 92"-"pos 93"], [], [],
+        cex(panic_under_requires, [93], overflow(add))),
+    fib_search_finds('the negative n when the requires has no lower bound', fib_source,
+        ["pos 0 ≤ℤ n × "-""], [], [],
+        cex(source_mismatch, [-1], result(0, source(failed)))),
+    fib_search_finds('a spec with the base value FibNat (suc zero) = pos 2', fib_source,
+        [], ["FibNat (suc zero) = pos 1"-"FibNat (suc zero) = pos 2"], [],
+        cex(ensures_violated, [1], result(1))),
+    fib_search_finds('a spec that adds FibNat (suc k) twice', fib_source,
+        [], ["FibNat (suc k) +ℤ FibNat k"-"FibNat (suc k) +ℤ FibNat (suc k)"], [],
+        cex(ensures_violated, [2], result(1))),
+    fib_search_finds('a body that starts curr at 1', fib_source,
+        ["let mut curr: i64 = 0;"-"let mut curr: i64 = 1;"], [], [],
+        cex(ensures_violated, [0], result(1))),
+    fib_search_finds('a body that adds prev to itself', fib_source,
+        ["let next: i64 = prev + curr;"-"let next: i64 = prev + prev;"], [], [],
+        cex(ensures_violated, [1], result(2))),
+    fib_search_finds('a result that differs from the Prolog source', fib_source_off,
+        [], [], [],
+        cex(source_mismatch, [7], result(13, source(14)))).
+
+% The rewrite check (R3): T4 turns the loop into the value of the recurrence
+% from (0, 1), and the specs' FibNat into the same, for every n the requires
+% allows; theorem_samples checks T4 on all of them.
+test_fib_rewrite_check :-
+    maraca_check('Rattle: rewrite of test_fib/2 by T4 matches its ensures, checked on every n in 0..92',
+        ( fib_plain(Code, Specs),
+          rewrite_check(Code, Specs, [], R),
+          R = rewrite(matched, [t4(_), t4_specs(_)]),
+          rewrite_claim(R, "rewrite matched under checker rules; not Rattle-proved"),
+          theorem_samples(Code, Specs, [], S),
+          S = samples(stats(_, 93), [], checked(every(0, 92), _)) )),
+    maraca_check('Rattle: rewrite claims nothing for a Fibonacci mutant (a loop from 0)',
+        ( fib_plain(Code2, Specs2),
+          foldl(edit, ["for _ in 1..=n"-"for _ in 0..=n"], Code2, Code3),
+          rewrite_check(Code3, Specs2, [], R2),
+          R2 = rewrite(not_shown(does_not_apply(t4, [two_value_range(loop)])), []) )).
 
 test_fib_fixed_refused :-
     T = 'Rattle: fixed Fibonacci main refuses n outside 0..92 and an unknown input at generation',
@@ -3276,7 +3388,9 @@ run_tests :-
     test_factorial_contract_refuses, test_factorial_rewrite_claims_nothing,
     test_factorial_fixed_refused, test_factorial_shapes, test_factorial_renamed, test_maraca_factorial,
     test_factorial_swi, test_factorial_fixed_swi,
-    test_fib_max, test_fib_golden, test_fib_dialect, test_fib_plain_refused, test_fib_fixed_refused,
+    test_fib_max, test_fib_golden, test_fib_dialect, test_fib_plain, test_maraca_fib_plain,
+    test_fib_contract_search, test_fib_contract_pinned, test_fib_contract_finds, test_fib_rewrite_check,
+    test_fib_fixed_refused,
     test_fib_shapes, test_fib_renamed, test_maraca_fib, test_fib_swi, test_fib_fixed_swi,
     test_mutual_golden, test_mutual_dialect, test_mutual_plain, test_maraca_mutual_plain,
     test_mutual_plain_shapes, test_mutual_contract_search, test_mutual_contract_pinned,

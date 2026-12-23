@@ -130,9 +130,27 @@ matches its body, the seed, the step's operation and the traversal order; a
 helper is not trusted because of its name. R1 adds no general checker for
 implications between AnTT terms. **[dot]**
 
-**T4 Two-variable loop to recurrence.** The Fibonacci loop of S2.4 equals the
-two Prolog equations for `n` in its domain. Side conditions: the loop shape,
-`0 ≤ n ≤ 92`, and that the loop stops before computing the next value.
+**T4 Two-variable loop to recurrence (exists, R3).** The Fibonacci loop of S2.4
+equals the Prolog equations for `n` in its domain. The loop
+`let mut p: i64 = P0; let mut c: i64 = C0; for _ in 1..=n { let t: i64 = p + c; p = c; c = t; } c`
+(or `c + p`), with `P0` and `C0` literals, gives `s n` for the sequence
+`s 0 = C0`, `s 1 = P0 + C0`, `s (k + 2) = s (k + 1) + s k`: the first step takes
+`(p, c)` from `(P0, C0)` to `(s 0, s 1)`, and after that a step takes
+`(s (k - 1), s k)` to `(s k, s (k + 1))`, so no `s (-1)` is needed (dot's review
+of #4557). The step's one checked `+` at step `k` evaluates `s k`, so for `n`
+from 0 to `H` the loop evaluates `s 1, …, s n` and never `s (n + 1)`. Side
+conditions: the function takes one `i64` parameter; the outline above, the
+step's `let` named like no other name; both states `let mut` with literal
+starts; the range from the literal 1 to `n`, its variable `_`; the body exactly
+that step; the tail `c`; the requires exactly `pos 0 ≤ℤ n × n ≤ℤ pos H`; and
+`s 1, …, s H` all fit in `i64` (H at most 92 from `(1, 0)`). On the specs side,
+if the ensures is `result ≡ specs.P n`, `P (pos k) = PN k`,
+`P (negsuc _) = pos 0`, and `PN zero = pos B0`, `PN (suc zero) = pos B1`,
+`PN (suc (suc k)) = PN (suc k) +ℤ PN k` (either operand order), with the names
+from `Prim.Native.Nat` and `RattleIntegers.Integer`, `P : ℤ → ℤ`, `PN : ℕ → ℤ`,
+then under the requires `specs.P n` is `s n` for the sequence from `B0` and
+`B1`. The two sides match when the sequences' first two values agree. Both
+are written `on_nat n (λ k. linrec S0 S1 k)`, the checker's notation.
 
 **T5 Flip loop to a case split (exists, R5).** S2.5's plain body
 `let mut s: bool = B; for _ in 1..=n { s = !s; } 0 <= n && s`, with `B` a literal
@@ -253,7 +271,9 @@ the checker needs and a CI job that tests it.
   (`semantic_equivalence.pl`'s optional import falls back to a stub), so it is
   not counted on. Whether to add an arithmetic solver at all is its own
   decision. For T4, start with the bounded recurrence and its stop condition,
-  not a general i64 encoder. An unsupported or timed-out check stays "not
+  not a general i64 encoder. (R3 does that: the checker computes
+  `s 1, …, s H` from the literal seeds and the requires' literal bound, so
+  T4 needs no solver; a requires written another way is "not shown".) An unsupported or timed-out check stays "not
   shown".
 - **Shared semantics with the circuit IR (A7).** This calls for parity
   fixtures first, not necessarily a dependency: `maybe/2` throws on a
@@ -291,7 +311,18 @@ reference.
   import. Mutants as in R1, plus a body that walks from left to right (T1's loop, whose
   left rule doesn't match), a rule that folds with another step or swaps its operands, an
   ensures with another base or the bare base `1`, and a parameter named `foldr`.
-- **R3:** T4 with S2.4 (Fibonacci).
+- **R3 (exists, maraca-pl `prolog/rewrite_check.pl`):** T4 with S2.4 (Fibonacci),
+  both sides. The bound is computed from the loop's seeds and the requires' upper
+  bound, not from a general i64 encoder (§7.1). `theorem_samples/4` checks every `n` the
+  requires allows (93 inputs), with mutants of both sides (`t4_off_by_one`,
+  `t4_specs_other_base`). The search learnt nested `suc` patterns and reuses a
+  definition's values. Mutants: the code (another seed, a state that isn't `mut`, a loop
+  from 0 or binding its index, the assignments in another order, `prev + prev`, a tail of
+  `prev`, a step `let` named like `n`, a second parameter, a requires that admits 93 or
+  has no lower bound or none at all) and the specs (another base, a step that adds one
+  term twice, a fourth equation, a binder that hides `pos`, a negative `n` that gives
+  `pos 1`, an ensures that names `FibNat` or no definition, another or a missing
+  signature, a missing or foreign `+ℤ` import).
 - **R5 (exists, maraca-pl `prolog/rewrite_check.pl`):** T5 and T6 for S2.5's
   plain form (`is_even/1`, `is_odd/1`, one file, one function at a time by
   `function(Name)`). It covers every `n`, where the counter-example search samples
