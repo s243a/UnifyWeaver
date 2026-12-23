@@ -2,11 +2,13 @@
 % SPDX-License-Identifier: MIT OR Apache-2.0
 % Copyright (c) 2026 John William Creighton (@s243a)
 %
-% rattle_wam.pl - Rattle target, stage 5 slice W1: the baseline WAM.
+% rattle_wam.pl - Rattle target, stage 5 slices W1 and W2: the baseline WAM.
 %
 % Compiles a predicate's call closure with the shared WAM compiler
-% (wam_target:compile_predicate_to_wam_items/3), checks every instruction
-% against W1's pinned opcode set, resolves registers, constants, functors and
+% (wam_target:compile_predicate_to_wam_items/3, with its get_level/cut
+% if-then-else, ite_use_y_level(true)), checks every instruction against the
+% pinned opcode set (W1's, plus W2's cut, if-then-else, negation and
+% multi-clause dispatch), resolves registers, constants, functors and
 % labels, and emits one Rust dialect (.rs) program: the fixed runtime
 % (templates/targets/rattle_wam/machine.rs), the program as a vec!, its atom
 % and functor tables, and a driver main. No contract: the answers are checked
@@ -14,7 +16,8 @@
 
 :- module(rattle_wam, [
     rattle_wam_program/3,       % +Pred/Arity, +Options, -Code
-    rattle_wam_opcodes/1,       % -Opcodes (W1's pinned set, sorted)
+    rattle_wam_opcodes/1,       % -Opcodes (the pinned set, W1 and W2, sorted)
+    rattle_wam_w1_opcodes/1,    % -Opcodes (W1's pinned set, sorted)
     rattle_wam_builtins/1,      % -Builtins (Name/Arity, sorted)
     rattle_wam_closure/2,       % +Pred/Arity, -Preds (the call closure, query first)
     rattle_wam_listing/2        % +Pred/Arity, -Listing ([Pred/Arity-Opcodes], closure order)
@@ -34,11 +37,25 @@
 :- dynamic rattle_wam_template_file/1.
 
 %% rattle_wam_opcodes(-Ops)
-%  W1's opcode set, pinned from what the shared compiler emits for the W1
-%  fixtures (tests/fixtures/rattle_wam/w1_opcodes.txt lists them per
-%  predicate; the tests check that the fixtures use exactly this set).
-%  Code generation refuses any other instruction.
+%  The opcode set, pinned from what the shared compiler emits for the W1 and
+%  W2 fixtures (tests/fixtures/rattle_wam/w1_opcodes.txt and w2_opcodes.txt
+%  list them per predicate; the tests check that the fixtures use exactly this
+%  set). Code generation refuses any other instruction.
 rattle_wam_opcodes(Ops) :-
+    rattle_wam_w1_opcodes(W1),
+    w2_opcodes(W2),
+    append(W1, W2, Ops0),
+    msort(Ops0, Ops).
+
+%  W2: if-then-else and \+ as get_level/cut Yn (the shared compiler's M17
+%  form), the clause's cut (builtin_call !/0, below), the jump out of a branch,
+%  structure indexing on A1 and A2, and the try/retry/trust chains the compiler
+%  emits when one key matches several clauses.
+w2_opcodes([cut, get_level, jump, retry, switch_on_structure,
+            switch_on_structure_a2, trust, try]).
+
+%  W1's set, as W1 pinned it.
+rattle_wam_w1_opcodes(Ops) :-
     msort([allocate, builtin_call, call, deallocate, execute,
            get_constant, get_list, get_structure, get_value, get_variable,
            proceed, put_constant, put_list, put_structure, put_value, put_variable,
@@ -49,7 +66,8 @@ rattle_wam_opcodes(Ops) :-
            trust_me, try_me_else,
            unify_constant, unify_value, unify_variable], Ops).
 
-%% rattle_wam_builtins(-Builtins): the builtin_call targets W1 runs.
+%% rattle_wam_builtins(-Builtins): the builtin_call targets W1 and W2 run.
+%  !/0 is W2's clause cut (Instr::Cut), not a Builtin.
 rattle_wam_builtins(Bs) :-
     findall(N/A, builtin_code(N, A, _), Bs0),
     msort(Bs0, Bs).
@@ -62,6 +80,10 @@ builtin_code(>=,      2, 'Builtin::Ge').
 builtin_code(=:=,     2, 'Builtin::ArEq').
 builtin_code(=\=,     2, 'Builtin::ArNe').
 builtin_code(=,       2, 'Builtin::Unify').
+builtin_code(true,    0, 'Builtin::True').
+builtin_code(fail,    0, 'Builtin::Fail').
+builtin_code(false,   0, 'Builtin::Fail').
+builtin_code(!,       0, cut).
 
 %% ------------------------------------------------------------------
 %% Call closure
@@ -130,10 +152,11 @@ goal_callees(G, Acc0, Acc) :-
             ( callable(G1) -> functor(G1, N1, A1) ; N1 = G1, A1 = 0 ),
             refuse(domain_error(rattle_wam_call, MT:N1/A1), 'a call qualified with another module is not in this slice')
         )
+    ;   G = (_ *-> _)
+    ->  refuse(domain_error(rattle_wam_control, (*->)/2),
+               'the soft cut is not in this slice (the shared compiler calls it as a predicate)')
     ;   control_goal(G, Parts)
     ->  foldl(goal_callees, Parts, Acc0, Acc)
-    ;   memberchk(G, [true, !])
-    ->  Acc = Acc0                  % ! reaches the lowering, which refuses it
     ;   callable(G)
     ->  functor(G, N, A),
         source_goal_identity(N, A, Acc0, Acc)
@@ -143,7 +166,6 @@ goal_callees(G, Acc0, Acc) :-
 control_goal((A, B), [A, B]).
 control_goal((A ; B), [A, B]).
 control_goal((A -> B), [A, B]).
-control_goal((A *-> B), [A, B]).
 control_goal(\+ A, [A]).
 
 source_goal_identity(N, A, Acc0, Acc) :-
@@ -197,9 +219,13 @@ wam_user_predicate(Name/Arity) :-
                'no user clauses for this predicate (undefined, foreign, built in or imported)')
     ).
 
+%  ite_use_y_level(true): if-then-else and \+ come out as get_level/cut Yn,
+%  whose barrier is the condition's own (the legacy form, \+ G as
+%  ((G, !, fail) ; true), cuts to the clause's level and drops choice points
+%  made before the negation). It changes no W1 fixture's code.
 pred_items(PI, Items) :-
     (   with_output_to(string(_),
-            compile_predicate_to_wam_items(PI, [module(user)], Items))
+            compile_predicate_to_wam_items(PI, [module(user), ite_use_y_level(true)], Items))
     ->  true
     ;   refuse(domain_error(rattle_wam_compile, PI), 'the shared WAM compiler gave no code')
     ).
@@ -259,10 +285,12 @@ rattle_wam_program(PI, Options, Code) :-
     option(rattle_wam_heap(HeapLimit), Options, 16000000),
     must_be(positive_integer, Fuel),
     must_be(positive_integer, HeapLimit),
-    closure_items(PI, PredItems),
-    maplist(check_pred_items, PredItems),
+    closure_items(PI, PredItems0),
+    maplist(check_pred_items, PredItems0),
+    maplist(promote_live_temps, PredItems0, PredItems),
     maplist([P-Is, P-As]>>bind_through_items(Is, As), PredItems, PredItemsBT),
-    layout(PredItemsBT, Labels, Flat),
+    maplist([P-Is, P-As]>>control_items(P, Is, As), PredItemsBT, PredItemsC),
+    layout(PredItemsC, Labels, Flat),
     empty_tables(T0),
     translate_all(Flat, PredItems, Labels, T0, T, RustInstrs),
     get_assoc(PI, Labels, Entry),
@@ -275,7 +303,7 @@ rattle_wam_program(PI, Options, Code) :-
     setup_call_cleanup(open(TF, read, In, [encoding(utf8)]),
                       read_string(In, _, Runtime), close(In)),
     format(string(Code),
-"// Generated by UnifyWeaver Rattle Target, baseline WAM (stage 5, W1).
+"// Generated by UnifyWeaver Rattle Target, baseline WAM (stage 5, W1 and W2).
 // Rust dialect (.rs). Query: ~q. No contract: answers are checked against SWI.
 ~s
 /// The program: ~d instructions, labels resolved to program counters.
@@ -352,7 +380,8 @@ bt_item(I, I2, W0, W) :-
     ).
 
 bt_writes(I, _, W) :-
-    (   I = label(_) ; memberchk(I, [trust_me]) ; I = try_me_else(_) ; I = retry_me_else(_) ),
+    (   I = label(_) ; memberchk(I, [trust_me]) ; I = try_me_else(_) ; I = retry_me_else(_)
+    ;   I = try(_) ; I = retry(_) ; I = trust(_) ; I = jump(_) ),
     !,
     empty_assoc(W).
 bt_writes(I, W0, W) :-
@@ -367,6 +396,197 @@ bt_writes(I, W0, W) :-
     ;   I =.. [_|Args],
         include([X]>>( (string(X) ; atom(X)), reg_parts(X, _, _) ), Args, Regs),
         foldl([R2, A0, A1]>>( text_to_string(R2, R2S), put_assoc(R2S, A0, other, A1) ), Regs, W0, W)
+    ).
+
+%% promote_live_temps(+PI-Items, -PI-Promoted)
+%  The shared compiler can keep a variable in a temporary (X) register across
+%  a call: in a negation or an if-then-else condition such as
+%  \+ ( p(X), X > N ), X and N stay in X registers that are read after p/1
+%  returns. A callee may overwrite any temporary, and backtracking into it
+%  clears them, so such code is wrong on this machine (exit 7 at best).
+%  Each clause's code is checked with a forward pass (jumps and the
+%  alternatives of a clause-body choice merged in): a temporary read on some
+%  path after a call with no write since is promoted, in that clause, to a
+%  fresh permanent register (Y, one past the predicate's largest), which a
+%  call leaves alone and backtracking restores. The clause's environment must
+%  cover every use, or the predicate is refused
+%  (domain_error(rattle_wam_register, PI-live_across_call(X))).
+promote_live_temps(PI-Items, PI-Promoted) :-
+    max_y(Items, MaxY),
+    clause_segments(Items, Segs),
+    maplist(promote_segment(PI, MaxY), Segs, PSegs),
+    append(PSegs, Promoted).
+
+%  Clause segments: split before each label that starts a clause (a clause
+%  chain, an index or a dispatch chain enters it), not one that starts a
+%  clause-body alternative (it follows a jump).
+clause_segments(Items, Segs) :-
+    findall(L, ( nextto(jump(_), label(L0), Items), text_to_string(L0, L) ), BodyLabels),
+    findall(L, ( member(I, Items), entry_label(I, L) ), Entries0),
+    list_to_set(Entries0, Entries),
+    split_segments(Items, Entries, BodyLabels, [], Segs).
+
+split_segments([], _, _, Cur, Segs) :-
+    ( Cur == [] -> Segs = [] ; reverse(Cur, Seg), Segs = [Seg] ).
+split_segments([I|Is], Entries, BodyLabels, Cur, Segs) :-
+    (   I = label(L0), text_to_string(L0, L),
+        memberchk(L, Entries), \+ memberchk(L, BodyLabels), Cur \== []
+    ->  reverse(Cur, Seg), Segs = [Seg|Rest],
+        split_segments(Is, Entries, BodyLabels, [I], Rest)
+    ;   split_segments(Is, Entries, BodyLabels, [I|Cur], Segs)
+    ).
+
+promote_segment(PI, MaxY, Seg, Out) :-
+    findall(X, ( member(I, Seg), I =.. [_|As], member(A, As), (string(A) ; atom(A)),
+                 reg_parts(A, 'X', _), text_to_string(A, X) ), Xs0),
+    sort(Xs0, Universe),
+    empty_assoc(J0),
+    live_pass(Seg, Universe, live([]), J0, [], Bad0),
+    sort(Bad0, Bad),
+    (   Bad == []
+    ->  Out = Seg
+    ;   findall(X-Y, ( nth1(K, Bad, X), N is MaxY + K, format(string(Y), "Y~d", [N]) ), Map),
+        check_promotable(PI, Seg, Bad),
+        maplist(rename_regs(Map), Seg, Out)
+    ).
+
+% live_pass(+Items, +Universe, +State, +Joins, +Bad0, -Bad)
+% State: live(Dirty), the temporaries a call has passed since their last
+% write on some path, or dead (after a jump, a proceed or an execute).
+% Joins: label -> dirty sets that reach it (jumps and choices).
+live_pass([], _, _, _, Bad, Bad).
+live_pass([I|Is], U, St0, J0, Bad0, Bad) :-
+    (   I = label(L0)
+    ->  text_to_string(L0, L),
+        ( get_assoc(L, J0, In) -> true ; In = [] ),
+        ( St0 = live(D0) -> Ins = [D0|In] ; Ins = In ),
+        foldl([D, A0, A1]>>ord_union(A0, D, A1), Ins, [], D1),
+        live_pass(Is, U, live(D1), J0, Bad0, Bad)
+    ;   St0 == dead
+    ->  live_pass(Is, U, dead, J0, Bad0, Bad)
+    ;   St0 = live(D0),
+        temp_reads(I, Rs), temp_writes(I, Ws),
+        include([R]>>ord_memberchk(R, D0), Rs, NewBad),
+        append(NewBad, Bad0, Bad1),
+        ord_subtract(D0, Ws, D1),
+        (   I = call(_, _)
+        ->  live_pass(Is, U, live(U), J0, Bad1, Bad)
+        ;   ( I = try_me_else(L0) ; I = jump(L0) )
+        ->  text_to_string(L0, L),
+            ( get_assoc(L, J0, Old) -> true ; Old = [] ),
+            put_assoc(L, J0, [D1|Old], J1),
+            ( I = jump(_) -> St = dead ; St = live(D1) ),
+            live_pass(Is, U, St, J1, Bad1, Bad)
+        ;   ( I == proceed ; I = execute(_) )
+        ->  live_pass(Is, U, dead, J0, Bad1, Bad)
+        ;   live_pass(Is, U, live(D1), J0, Bad1, Bad)
+        )
+    ).
+
+% The temporaries an instruction reads and writes. put_structure and
+% put_list count as a read too (a bind-through reads the placeholder).
+temp_reads(I, Rs) :-
+    (   ( I = get_value(R, _) ; I = put_value(R, _) ; I = get_list(R) ; I = get_structure(_, R)
+        ; I = put_list(R) ; I = put_structure(_, R) ; I = unify_value(R) ; I = set_value(R) )
+    ->  temp_name(R, Rs)
+    ;   Rs = []
+    ).
+temp_writes(I, Ws) :-
+    (   ( I = get_variable(R, _) ; I = put_variable(R, _) ; I = put_list(R) ; I = put_structure(_, R)
+        ; I = unify_variable(R) ; I = set_variable(R) ; I = get_list(R) ; I = get_structure(_, R) )
+    ->  temp_name(R, Ws)
+    ;   Ws = []
+    ).
+temp_name(R, Names) :-
+    (   reg_parts(R, 'X', _) -> text_to_string(R, S), Names = [S] ; Names = [] ).
+
+%  Every use of a promoted register lies after the clause's allocate and
+%  before its deallocate.
+check_promotable(PI, Seg, Bad) :-
+    forall(member(X, Bad),
+           (   nth1(K, Seg, I), mentions(I, X)
+           ->  (   nth1(KA, Seg, allocate), KA < K,
+                   forall(( nth1(KU, Seg, IU), mentions(IU, X) ),
+                          \+ ( nth1(KD, Seg, deallocate), KD > KA, KD < KU ))
+               ->  true
+               ;   refuse(domain_error(rattle_wam_register, PI-live_across_call(X)),
+                          'a temporary live across a call outside the clause''s environment')
+               )
+           ;   true
+           )).
+
+mentions(I, X) :- I =.. [_|As], member(A, As), (string(A) ; atom(A)), text_to_string(A, X), !.
+
+rename_regs(Map, I, I2) :-
+    I =.. [F|As],
+    maplist([A, B]>>( (string(A) ; atom(A)), text_to_string(A, S), memberchk(S-B0, Map) -> B = B0 ; B = A ), As, Bs),
+    I2 =.. [F|Bs].
+
+%% control_items(+PI, +Items, -Annotated)
+%  W2's control decisions, made from the code's structure, not at run time:
+%  - try_me_else(L) becomes try_me_else(L, Body): Body is true for a choice
+%    inside a clause body (an if-then-else, a disjunction or a negation),
+%    whose label L follows the jump out of the first branch; the runtime then
+%    saves the temporaries too. A clause boundary's L follows a proceed or an
+%    execute.
+%  - builtin_call !/0, the clause's cut, becomes clause_cut(FromFrame):
+%    FromFrame is true when the clause allocated its environment (which saved
+%    the cut level), false when it has none and has made no call (the cut
+%    register still holds the level). A cut with neither is refused.
+%  - get_level and cut Yn need the clause's environment, or are refused.
+%  A clause starts at the predicate's entry and at every label a clause
+%  chain, an index or a dispatch chain enters.
+control_items(PI, Items, Annotated) :-
+    findall(L, ( nextto(jump(_), label(L0), Items), text_to_string(L0, L) ), BodyLabels),
+    findall(L, ( member(I, Items), entry_label(I, L) ), Entries0),
+    list_to_set(Entries0, Entries),
+    foldl(control_item(PI, BodyLabels, Entries), Items, Annotated, s(false, false), _).
+
+entry_label(I, L) :-
+    (   I = try_me_else(L0) ; I = retry_me_else(L0) ; I = try(L0) ; I = retry(L0) ; I = trust(L0) ),
+    text_to_string(L0, L).
+entry_label(I, L) :-
+    (   I = switch_on_constant(Es) ; I = switch_on_constant_fallthrough(Es)
+    ;   I = switch_on_constant_a2(Es) ; I = switch_on_constant_a2_fallthrough(Es)
+    ;   I = switch_on_structure(Es) ; I = switch_on_structure_a2(Es)
+    ;   I = switch_on_term(Es) ; I = switch_on_term_a2(Es) ),
+    member(E, Es), text_to_string(E, S),
+    (   sub_string(S, _, 1, A, ":"), sub_string(S, _, A, 0, L), \+ sub_string(L, _, _, _, ":")
+    ->  true
+    ;   L = S                       % switch_on_term's list target
+    ).
+
+% State s(Frame, Called): the clause has an environment; it has made a call.
+control_item(PI, BodyLabels, Entries, I, I2, S0, S) :-
+    (   I = label(L0)
+    ->  I2 = I, text_to_string(L0, L),
+        ( memberchk(L, Entries), \+ memberchk(L, BodyLabels) -> S = s(false, false) ; S = S0 )
+    ;   I = try_me_else(L0)
+    ->  text_to_string(L0, L),
+        ( memberchk(L, BodyLabels) -> InBody = true ; InBody = false ),
+        I2 = try_me_else(L0, InBody), S = S0
+    ;   I = builtin_call(Op, _), text_to_string(Op, "!/0")
+    ->  S = S0,
+        (   S0 = s(true, _)
+        ->  I2 = clause_cut(true)
+        ;   S0 = s(false, false)
+        ->  I2 = clause_cut(false)
+        ;   refuse(domain_error(rattle_wam_cut, PI), 'a clause cut after a call in a clause with no environment')
+        )
+    ;   ( I = get_level(_) ; I = cut(_) )
+    ->  I2 = I, S = S0,
+        (   S0 = s(true, _)
+        ->  true
+        ;   functor(I, Op, _),
+            refuse(domain_error(rattle_wam_cut, PI-Op), 'a cut level outside an environment')
+        )
+    ;   I2 = I,
+        S0 = s(F, C),
+        (   I == allocate -> S = s(true, C)
+        ;   I == deallocate -> S = s(false, C)
+        ;   I = call(_, _) -> S = s(F, true)
+        ;   S = S0
+        )
     ).
 
 check_pred_items(_PI-Items) :-
@@ -541,15 +761,30 @@ translate(call(P, _), _, _, Labels, T, T, S) :- !,
 translate(execute(P), _, _, Labels, T, T, S) :- !,
     call_target(P, PI), label_pc(PI, Labels, PC),
     format(string(S), "Instr::Execute(~d)", [PC]).
-translate(try_me_else(L), _/Ar, _, Labels, T, T, S) :- !,
+translate(try_me_else(L, InBody), _/Ar, _, Labels, T, T, S) :- !,
     label_pc(L, Labels, PC),
-    format(string(S), "Instr::TryMeElse(~d, ~d)", [PC, Ar]).
+    format(string(S), "Instr::TryMeElse(~d, ~d, ~w)", [PC, Ar, InBody]).
+translate(try(L), _/Ar, _, Labels, T, T, S) :- !,
+    label_pc(L, Labels, PC),
+    format(string(S), "Instr::Try(~d, ~d)", [PC, Ar]).
+translate(retry(L), _, _, Labels, T, T, S) :- !,
+    label_pc(L, Labels, PC), format(string(S), "Instr::Retry(~d)", [PC]).
+translate(trust(L), _, _, Labels, T, T, S) :- !,
+    label_pc(L, Labels, PC), format(string(S), "Instr::Trust(~d)", [PC]).
+translate(jump(L), _, _, Labels, T, T, S) :- !,
+    label_pc(L, Labels, PC), format(string(S), "Instr::Jump(~d)", [PC]).
+translate(get_level(R), _, _, _, T, T, S) :- !,
+    y_reg(R, RR), format(string(S), "Instr::GetLevel(~s)", [RR]).
+translate(cut(R), _, _, _, T, T, S) :- !,
+    y_reg(R, RR), format(string(S), "Instr::CutTo(~s)", [RR]).
+translate(clause_cut(FromFrame), _, _, _, T, T, S) :- !,
+    format(string(S), "Instr::Cut(~w)", [FromFrame]).
 translate(retry_me_else(L), _, _, Labels, T, T, S) :- !,
     label_pc(L, Labels, PC),
     format(string(S), "Instr::RetryMeElse(~d)", [PC]).
 translate(builtin_call(Op, _), _, _, _, T, T, S) :- !,
     text_to_string(Op, OpS),
-    (   functor_text(OpS, N, A), builtin_code(N, A, Code)
+    (   functor_text(OpS, N, A), builtin_code(N, A, Code), Code \== cut
     ->  format(string(S), "Instr::Builtin(~w)", [Code])
     ;   ( functor_text(OpS, N, A) -> Bad = N/A ; Bad = OpS ),
         refuse(domain_error(rattle_wam_builtin, Bad), 'not a builtin W1 runs')
@@ -562,6 +797,10 @@ translate(switch_on_constant_a2(Es), _/Ar, _, Labels, T0, T, S) :- !,
     const_switch("A2", Es, "Target::Fail", Ar, Labels, T0, T, S).
 translate(switch_on_constant_a2_fallthrough(Es), _/Ar, _, Labels, T0, T, S) :- !,
     const_switch("A2", Es, "Target::Next", Ar, Labels, T0, T, S).
+translate(switch_on_structure(Es), _/Ar, _, Labels, T0, T, S) :- !,
+    struct_switch("A1", Es, Ar, Labels, T0, T, S).
+translate(switch_on_structure_a2(Es), _/Ar, _, Labels, T0, T, S) :- !,
+    struct_switch("A2", Es, Ar, Labels, T0, T, S).
 translate(switch_on_term(Ts), _/Ar, _, Labels, T0, T, S) :- !,
     term_switch("A1", Ts, Ar, Labels, T0, T, S).
 translate(switch_on_term_a2(Ts), _/Ar, _, Labels, T0, T, S) :- !,
@@ -581,6 +820,12 @@ reg(Text, Rust) :-
     (   reg_parts(Text, Bank, N)
     ->  N0 is N - 1, format(string(Rust), "Reg::~w(~d)", [Bank, N0])
     ;   refuse(domain_error(rattle_wam_register, Text), 'not an A, X or Y register')
+    ).
+
+y_reg(Text, Rust) :-
+    (   reg_parts(Text, 'Y', _)
+    ->  reg(Text, Rust)
+    ;   refuse(domain_error(rattle_wam_register, Text), 'a permanent register (Y<n>) was expected for a cut level')
     ).
 
 arg_reg(Text, Rust) :-
@@ -704,6 +949,14 @@ target(LabelS, Labels, Tgt) :-
     ;   label_pc(LabelS, Labels, PC),
         format(string(Tgt), "Target::Pc(~d)", [PC])
     ).
+
+%% switch_on_structure Funs: switch_on_term with no constants and no list
+%% target, so a constant or a list fails, as no clause matches it.
+struct_switch(RegText, Es, Ar, Labels, T0, T, S) :-
+    reg(RegText, R),
+    fun_entries(Es, Labels, T0, T, FR),
+    atomic_list_concat(FR, ', ', FT),
+    format(string(S), "Instr::SwitchOnTerm(~s, ~d, vec![], vec![~s], Target::Fail)", [R, Ar, FT]).
 
 %% switch_on_term N1 Consts... N2 Funs... ListLabel (none: no list clause).
 term_switch(RegText, Ts0, Ar, Labels, T0, T, S) :-

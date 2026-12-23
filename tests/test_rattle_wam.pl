@@ -1,7 +1,7 @@
 :- encoding(utf8).
 % Usage: swipl -g run_tests -t halt tests/test_rattle_wam.pl
 %
-% Stage 5, slice W1 of the Rattle target: the baseline WAM
+% Stage 5, slices W1 and W2 of the Rattle target: the baseline WAM
 % (src/unifyweaver/targets/rattle_wam.pl, docs/proposals/RATTLE_STAGE5_WAM_PLAN.md).
 % Checks: the opcode listing per fixture against its golden file and the
 % pinned set; the generated .rs through the dialect lint (maraca-pl's syntax
@@ -116,7 +116,7 @@ w1_grow(X) :- w1_grow(Y), X = s(Y).
 
 % Probes for the stops and refusals.
 :- dynamic w1_unbound_is/2, w1_atom_is/1, w1_loop/1, w1_cyclic/1, w1_opterm/1, w1_cyclic_unify/0,
-           w1_cut/1, w1_ite/2, w1_float/1, w1_len/2, w1_undef/1, w1_qualified/1, w1_div/2, w1_calls_builtin/1.
+           w1_float/1, w1_len/2, w1_undef/1, w1_qualified/1, w1_div/2, w1_calls_builtin/1.
 w1_unbound_is(X, Y) :- Y is X + _.
 w1_atom_is(Y) :- Y is foo + 1.
 w1_div(X, Y) :- Y is X // 2.
@@ -124,8 +124,6 @@ w1_loop(X) :- w1_loop(X).
 w1_cyclic(X) :- X = f(X).
 w1_opterm(X) :- X = 1 + 2.
 w1_cyclic_unify :- X = f(X), Y = f(Y), X = Y.
-w1_cut(X) :- X > 0, !.
-w1_ite(X, Y) :- ( X > 0 -> Y = pos ; Y = neg ).
 w1_float(X) :- X = 1.5.
 w1_len(L, N) :- length(L, N).
 w1_undef(X) :- w1_nowhere(X).
@@ -140,6 +138,11 @@ w1_other_disj(X) :- ( X = 0 ; other_mod:w1_p(X) ).
 w1_other_neg(X) :- \+ other_mod:w1_p(X).
 w1_var_goal(G) :- call(G).
 w1_calls_builtin(X) :- atom_length(X, _).
+:- dynamic w2_soft/2, w2_not/1, w2_once/1, w2_all/1.
+w2_soft(X, Y) :- ( w1_pick(X) *-> Y = X ; Y = 0 ).
+w2_not(X) :- not(w1_pick(X)).
+w2_once(X) :- once(w1_pick(X)).
+w2_all(L) :- findall(X, w1_pick(X), L).
 
 %% wam_fixture(Pred/Arity, Query, Cases): Query is the wam_query/2 option;
 %% each case is a list of argument values (integers or lists of integers).
@@ -164,6 +167,151 @@ wam_fixture(w1_cont/2, wam_query([1-i64], [2]), [[0], [102], [103], [104]]).
 wam_fixture(w1_alias/4, wam_query([], [1, 2, 3, 4]), [[]]).
 wam_fixture(w1_user_q/1, wam_query([], [1]), [[]]).
 wam_fixture(w1_data/1, wam_query([], [1]), [[]]).
+
+%% ------------------------------------------------------------------
+%% W2 fixtures: cut, if-then-else, negation, and predicates where one key
+%% matches several clauses (try/retry/trust dispatch chains), each with a
+%% guard after it where the first answer alone wouldn't show a retry.
+%% ------------------------------------------------------------------
+
+:- dynamic w2_max/3, w2_first/1, w2_cut_fail/1, w2_first_of/1, w2_outer/2, w2_count/2, w2_sumto/2,
+           w2_kc/2, w2_kc_ge/2,
+           w2_sign/2, w2_ite_nd_cond/2, w2_ite_then_nd/2, w2_if_then/2, w2_nested/2, w2_ite_live/2,
+           w2_cond_cut/2, w2_then_cut/3, w2_disj/2, w2_disj_cut/2, w2_disj_cut_after/1,
+           w2_not_one/1, w2_none_above/1, w2_neg_after_choice/1, w2_dneg/2, w2_neg_cut/1, w2_neg_live/2, w2_neg_clobber/1, w2_ite_clobber/2, w2_busy/1, w2_scale/2,
+           w2_color/2, w2_color_ge/2, w2_shape/2, w2_shape_ge/3, w2_tag/3, w2_tag_ge/4, w2_tag_k/1,
+           w2_tag_miss/0, w2_snd/3, w2_snd_g/2, w2_snd_f/2, w2_mixed/2, w2_mixed_list/3, w2_mixed_f/2.
+
+% The clause's cut: after builtins only (the clause's choice point is pushed
+% before its environment), after a nondeterministic call, before a later
+% guard that fails (no retry), in a callee (the caller's choice points stay),
+% in a deterministic loop, and in a non-tail recursion.
+w2_max(X, Y, X) :- X >= Y, !.
+w2_max(_, Y, Y).
+w2_first(X) :- w1_pick(X), !.
+w2_cut_fail(X) :- w1_pick(X), !, X > 1.
+w2_first_of(Y) :- w1_pick(Y), !.
+w2_outer(X, Y) :- w1_pick(X), w2_first_of(Y), X >= 2.
+w2_count(N, N) :- N >= 300, !.
+w2_count(N, R) :- N1 is N + 1, w2_count(N1, R).
+w2_sumto(0, 0) :- !.
+w2_sumto(N, S) :- N1 is N - 1, w2_sumto(N1, S1), S is S1 + N.
+
+% A cut in a clause entered through a dispatch chain drops the chain's choice
+% point too.
+w2_kc(b, 0).
+w2_kc(a, X) :- X = 1, !.
+w2_kc(a, 2).
+w2_kc_ge(Min, X) :- w2_kc(a, X), X >= Min.
+
+% If-then-else: chained, a nondeterministic condition (its first answer only),
+% a nondeterministic then branch (retried by a later guard), no else, nested,
+% values live across the construct, a cut in the condition (local to it), a
+% cut in the then branch (the clause's), disjunctions and a cut in one.
+w2_sign(X, S) :- ( X > 0 -> S = pos ; X < 0 -> S = neg ; S = zero ).
+w2_ite_nd_cond(N, Y) :- ( w1_pick(X), X > N -> Y = X ; Y = none ).
+w2_ite_then_nd(Min, Y) :- ( Min > 0 -> w1_pick(Y) ; Y = 0 ), Y >= Min.
+w2_if_then(X, Y) :- ( X > 0 -> Y = pos ).
+w2_nested(X, Y) :- ( X > 0 -> ( X > 5 -> Y = big ; Y = small ) ; Y = neg ).
+w2_ite_live(X, R) :- Y is X * 2, ( Y > 4 -> Z = Y ; Z = 0 ), R = got(Y, Z).
+w2_cond_cut(N, Y) :- ( w1_pick(X), !, X > N -> Y = X ; Y = none ).
+w2_then_cut(Min, X, Y) :- w1_pick(X), ( X > 1 -> !, Y = big ; Y = small ), X >= Min.
+w2_disj(N, X) :- ( X = 1 ; X = 2 ; X = 3 ), X > N.
+w2_disj_cut(N, X) :- ( w1_pick(X), X > N, ! ; X = 0 ).
+w2_disj_cut_after(X) :- ( X = 5, ! ; X = 6 ), X > 5.
+
+% Negation: plain, over a nondeterministic goal, after a choice point (the
+% shared compiler's legacy ((G, !, fail) ; true) form drops that choice point;
+% the get_level form keeps it), double (binds nothing), with a cut inside
+% (local to it), and with a value live across it.
+w2_not_one(X) :- \+ X = 1.
+w2_none_above(N) :- \+ ( w1_pick(X), X > N ).
+w2_neg_after_choice(X) :- w1_pick(X), \+ X = 1.
+w2_dneg(X, Y) :- \+ \+ X = 1, Y = X.
+w2_neg_cut(N) :- \+ ( w1_pick(X), !, X > N ).
+w2_neg_live(X, R) :- Y is X + 1, \+ Y = 3, R = Y.
+% The shared compiler keeps X and N in temporaries across the call to the
+% callee here; the generator moves them to permanent registers. w2_scale/2's
+% own temporaries (X1, X2, ...) would overwrite them otherwise.
+w2_neg_clobber(N) :- \+ ( w2_busy(X), X > N ).
+w2_ite_clobber(N, R) :- ( w2_busy(X), X > N -> R = X ; R = none ).
+w2_busy(X) :- w1_pick(Y), w2_scale([Y, Y], X).
+w2_scale([A, B], X) :- X is A * 5 + B * 5.
+
+% One key, several clauses: constants (switch_on_constant), lists and
+% structures inside switch_on_term, structures (switch_on_structure, and its
+% A2 form), each reached through a try/retry/trust chain or a clause entry.
+w2_color(b, 1).
+w2_color(a, 2).
+w2_color(c, 3).
+w2_color(a, 4).
+w2_color(a, 5).
+w2_color_ge(Min, N) :- w2_color(a, N), N >= Min.
+w2_shape([], 0).
+w2_shape([_|_], 1).
+w2_shape([_], 2).
+w2_shape([], 3).
+w2_shape_ge(L, Min, N) :- w2_shape(L, N), N >= Min.
+w2_tag(g(X), g, X).
+w2_tag(f(X), f1, X).
+w2_tag(f(X), f2, Y) :- Y is X * 2.
+w2_tag(k(X, Y), k, Z) :- Z is X + Y.
+w2_tag_ge(N, Min, T, R) :- w2_tag(f(N), T, R), R >= Min.
+w2_tag_k(R) :- w2_tag(k(2, 3), _, R).
+w2_tag_miss :- w2_tag(h, _, _).
+w2_snd(_, f(X), X).
+w2_snd(_, g(X), Y) :- Y is X + 1.
+w2_snd_g(N, R) :- w2_snd(0, g(N), R).
+w2_snd_f(N, R) :- w2_snd(0, f(N), R).
+w2_mixed(a, 1).
+w2_mixed(f(_), 2).
+w2_mixed([], 3).
+w2_mixed(a, 4).
+w2_mixed(f(_), 5).
+w2_mixed([_], 6).
+w2_mixed([_|_], 7).
+w2_mixed_list(L, Min, N) :- w2_mixed(L, N), N >= Min.
+w2_mixed_f(Min, N) :- w2_mixed(f(1), N), N >= Min.
+
+wam_w2_fixture(w2_max/3, wam_query([1-i64, 2-i64], [3]), [[3, 2], [2, 3], [2, 2]]).
+wam_w2_fixture(w2_first/1, wam_query([], [1]), [[]]).
+wam_w2_fixture(w2_cut_fail/1, wam_query([], [1]), [[]]).
+wam_w2_fixture(w2_outer/2, wam_query([], [1, 2]), [[]]).
+wam_w2_fixture(w2_count/2, wam_query([1-i64], [2]), [[0], [299], [500]]).
+wam_w2_fixture(w2_sumto/2, wam_query([1-i64], [2]), [[0], [1], [10], [1000]]).
+wam_w2_fixture(w2_kc_ge/2, wam_query([1-i64], [2]), [[0], [1], [2]]).
+wam_w2_fixture(w2_sign/2, wam_query([1-i64], [2]), [[5], [-5], [0]]).
+wam_w2_fixture(w2_ite_nd_cond/2, wam_query([1-i64], [2]), [[0], [1], [2], [3]]).
+wam_w2_fixture(w2_ite_then_nd/2, wam_query([1-i64], [2]), [[0], [1], [2], [3], [4], [-1]]).
+wam_w2_fixture(w2_if_then/2, wam_query([1-i64], [2]), [[1], [-1]]).
+wam_w2_fixture(w2_nested/2, wam_query([1-i64], [2]), [[9], [3], [-2]]).
+wam_w2_fixture(w2_ite_live/2, wam_query([1-i64], [2]), [[1], [3]]).
+wam_w2_fixture(w2_cond_cut/2, wam_query([1-i64], [2]), [[0], [1], [5]]).
+wam_w2_fixture(w2_then_cut/3, wam_query([1-i64], [2, 3]), [[1], [2], [3]]).
+wam_w2_fixture(w2_disj/2, wam_query([1-i64], [2]), [[0], [1], [2], [3]]).
+wam_w2_fixture(w2_disj_cut/2, wam_query([1-i64], [2]), [[0], [1], [2], [5]]).
+wam_w2_fixture(w2_disj_cut_after/1, wam_query([], [1]), [[]]).
+wam_w2_fixture(w2_not_one/1, wam_query([1-i64], []), [[1], [2]]).
+wam_w2_fixture(w2_none_above/1, wam_query([1-i64], []), [[0], [2], [3]]).
+wam_w2_fixture(w2_neg_after_choice/1, wam_query([], [1]), [[]]).
+wam_w2_fixture(w2_dneg/2, wam_query([], [1, 2]), [[]]).
+wam_w2_fixture(w2_neg_cut/1, wam_query([1-i64], []), [[0], [1]]).
+wam_w2_fixture(w2_neg_live/2, wam_query([1-i64], [2]), [[1], [2]]).
+wam_w2_fixture(w2_neg_clobber/1, wam_query([1-i64], []), [[5], [15], [25], [30]]).
+wam_w2_fixture(w2_ite_clobber/2, wam_query([1-i64], [2]), [[5], [15], [25], [30]]).
+wam_w2_fixture(w2_color_ge/2, wam_query([1-i64], [2]), [[0], [3], [5], [6]]).
+wam_w2_fixture(w2_shape_ge/3, wam_query([1-i64_list, 2-i64], [3]), [[[], 0], [[], 1], [[7], 0], [[7], 2], [[7], 3], [[1, 2], 1], [[1, 2], 2]]).
+wam_w2_fixture(w2_tag_ge/4, wam_query([1-i64, 2-i64], [3, 4]), [[3, 0], [3, 4], [3, 7]]).
+wam_w2_fixture(w2_tag_k/1, wam_query([], [1]), [[]]).
+wam_w2_fixture(w2_tag_miss/0, wam_query([], []), [[]]).
+wam_w2_fixture(w2_snd_g/2, wam_query([1-i64], [2]), [[4]]).
+wam_w2_fixture(w2_snd_f/2, wam_query([1-i64], [2]), [[4]]).
+wam_w2_fixture(w2_mixed_list/3, wam_query([1-i64_list, 2-i64], [3]), [[[], 0], [[], 4], [[1], 0], [[1], 7], [[1], 8], [[1, 2], 0]]).
+wam_w2_fixture(w2_mixed_f/2, wam_query([1-i64], [2]), [[0], [3], [6]]).
+
+%% fixture(Slice, Pred/Arity, Query, Cases): the W1 and W2 fixtures.
+fixture(w1, PI, Q, Cases) :- wam_fixture(PI, Q, Cases).
+fixture(w2, PI, Q, Cases) :- wam_w2_fixture(PI, Q, Cases).
 
 %% ------------------------------------------------------------------
 %% Helpers
@@ -260,11 +408,15 @@ local_methods(Text, Names) :-
 %% ------------------------------------------------------------------
 
 :- prolog_load_context(directory, D),
-   atom_concat(D, '/fixtures/rattle_wam/w1_opcodes.txt', F),
-   nb_setval(wam_listing_file, F).
+   atom_concat(D, '/fixtures/rattle_wam/', F),
+   nb_setval(wam_listing_dir, F).
 
-listing_text(Text) :-
-    findall(PI, wam_fixture(PI, _, _), Qs),
+listing_file(Slice, F) :-
+    nb_getval(wam_listing_dir, D),
+    format(atom(F), '~w~w_opcodes.txt', [D, Slice]).
+
+listing_text(Slice, Text) :-
+    findall(PI, fixture(Slice, PI, _, _), Qs),
     findall(P-Ops, ( member(Q, Qs), rattle_wam_listing(Q, L), member(P-Ops, L) ), Pairs0),
     list_to_set(Pairs0, Pairs),
     findall(Line, ( member(N/A-Ops, Pairs), atomic_list_concat(Ops, ' ', OT),
@@ -273,9 +425,13 @@ listing_text(Text) :-
     format(string(Text), "~w~n", [T0]).
 
 test_listing_golden :-
-    T = 'W1: the opcode listing per fixture matches tests/fixtures/rattle_wam/w1_opcodes.txt',
-    nb_getval(wam_listing_file, F),
-    listing_text(Text),
+    test_listing_golden(w1), test_listing_golden(w2).
+
+test_listing_golden(Slice) :-
+    upcase_atom(Slice, S),
+    format(atom(T), '~w: the opcode listing per fixture matches tests/fixtures/rattle_wam/~w_opcodes.txt', [S, Slice]),
+    listing_file(Slice, F),
+    listing_text(Slice, Text),
     (   getenv('UW_RATTLE_WAM_REGEN', _)
     ->  (   exists_file(F)
         ->  read_file_to_string(F, Old, []),
@@ -296,19 +452,25 @@ test_listing_golden :-
     ).
 
 test_listing_is_pinned :-
-    T = 'W1: the fixtures emit exactly the pinned opcode set',
+    T = 'W1: the W1 fixtures emit exactly W1''s pinned opcode set',
     findall(Op, ( wam_fixture(PI, _, _), rattle_wam_listing(PI, L), member(_-Ops, L), member(Op, Ops) ), Ops0),
     sort(Ops0, Used),
-    rattle_wam_opcodes(Pinned),
-    (   Used == Pinned -> pass(T) ; fail_test(T, used(Used)-pinned(Pinned)) ).
+    rattle_wam_w1_opcodes(Pinned),
+    (   Used == Pinned -> pass(T) ; fail_test(T, used(Used)-pinned(Pinned)) ),
+    T2 = 'W2: the W1 and W2 fixtures emit exactly the pinned opcode set',
+    findall(Op, ( fixture(_, PI, _, _), rattle_wam_listing(PI, L), member(_-Ops, L), member(Op, Ops) ), Ops2),
+    sort(Ops2, Used2),
+    rattle_wam_opcodes(Pinned2),
+    (   Used2 == Pinned2 -> pass(T2) ; fail_test(T2, used(Used2)-pinned(Pinned2)) ).
 
 %% ------------------------------------------------------------------
 %% Generated programs: lint, allowlist, rustc, SWI
 %% ------------------------------------------------------------------
 
 test_lint_all :-
-    forall(wam_fixture(PI, Q, _),
-           (   format(atom(T), 'W1: ~w passes the dialect lint and the std allowlist', [PI]),
+    forall(fixture(Slice, PI, Q, _),
+           (   upcase_atom(Slice, S),
+               format(atom(T), '~w: ~w passes the dialect lint and the std allowlist', [S, PI]),
                (   wam_code(PI, [Q], Code),
                    lint_rattle_source(Code, [form(dialect)], P),
                    allowlist_problems(Code, U0),
@@ -320,8 +482,9 @@ test_lint_all :-
            )).
 
 test_swi_parity :-
-    forall(wam_fixture(PI, Q, Cases),
-           (   format(atom(T), 'W1: ~w matches SWI on fixed inputs, both builds', [PI]),
+    forall(fixture(Slice, PI, Q, Cases),
+           (   upcase_atom(Slice, S),
+               format(atom(T), '~w: ~w matches SWI on fixed inputs, both builds', [S, PI]),
                wam_code(PI, [Q], Code),
                checked_flags(CF), release_flags(RF),
                (   build(Code, CF, B1), build(Code, RF, B2)
@@ -422,8 +585,6 @@ test_stops :-
 %% Refusals at generation
 %% ------------------------------------------------------------------
 
-refusal_case('if-then-else is not in the W1 opcode set', w1_ite/2, domain_error(rattle_wam_instruction, cut_ite)).
-refusal_case('cut (builtin_call !/0) is not run', w1_cut/1, domain_error(rattle_wam_builtin, !/0)).
 refusal_case('a float constant is refused', w1_float/1, domain_error(rattle_wam_constant, _)).
 refusal_case('a builtin outside the W1 set is refused', w1_calls_builtin/1, domain_error(rattle_wam_builtin, _)).
 refusal_case('length/2 is not run', w1_len/2, domain_error(rattle_wam_builtin, length/2)).
@@ -435,6 +596,10 @@ refusal_case('other_mod:w1_p/1 in a disjunction is refused', w1_other_disj/1, do
 refusal_case('other_mod:w1_p/1 under negation is refused', w1_other_neg/1, domain_error(rattle_wam_call, other_mod:w1_p/1)).
 refusal_case('a variable goal is refused', w1_var_goal/1, domain_error(rattle_wam_builtin, call/1)).
 refusal_case('a predicate with no clauses is refused', w1_no_such/3, existence_error(rattle_wam_procedure, w1_no_such/3)).
+refusal_case('W2: the soft cut (*->) is refused', w2_soft/2, domain_error(rattle_wam_control, (*->)/2)).
+refusal_case('W2: not/1 is not run (a metacall)', w2_not/1, domain_error(rattle_wam_builtin, not/1)).
+refusal_case('W2: once/1 is not run', w2_once/1, domain_error(rattle_wam_builtin, once/1)).
+refusal_case('W2: findall/3 is not run', w2_all/1, domain_error(rattle_wam_builtin, findall/3)).
 
 test_refusals :-
     forall(refusal_case(Name, PI, Formal),
@@ -468,9 +633,30 @@ prolog_load_context_dir(D) :- nb_getval(wam_test_dir, D).
 
 test_listing_refused :-
     T = 'W1: rattle_wam_listing/2 names the opcodes a refused predicate needs',
-    (   rattle_wam_listing(w1_ite/2, [w1_ite/2-Ops]), rattle_wam_opcodes(P), subtract(Ops, P, Extra),
-        Extra == [cut_ite, jump]
+    (   rattle_wam_listing(w2_all/1, [w2_all/1-Ops|_]), rattle_wam_opcodes(P), subtract(Ops, P, Extra),
+        Extra \== []
     ->  pass(T) ; fail_test(T, no_extra_opcode) ).
+
+% Each W2 instruction shows in the generated code where its fixture needs it.
+test_w2_instructions :-
+    forall(w2_instr_case(PI, Q, Rust),
+           (   format(atom(T), 'W2: ~w emits ~w', [PI, Rust]),
+               (   wam_code(PI, [Q], Code), sub_string(Code, _, _, _, Rust)
+               ->  pass(T) ; fail_test(T, missing(Rust)) )
+           )).
+
+w2_instr_case(w2_neg_clobber/1, wam_query([1-i64], []), "Instr::GetVariable(Reg::Y(1), Reg::A(0))").
+w2_instr_case(w2_neg_clobber/1, wam_query([1-i64], []), "Instr::UnifyVariable(Reg::X(0))").
+w2_instr_case(w2_max/3, wam_query([1-i64, 2-i64], [3]), "Instr::Cut(true)").
+w2_instr_case(w2_sign/2, wam_query([1-i64], [2]), "Instr::GetLevel(Reg::Y(").
+w2_instr_case(w2_sign/2, wam_query([1-i64], [2]), "Instr::CutTo(Reg::Y(").
+w2_instr_case(w2_sign/2, wam_query([1-i64], [2]), "Instr::Jump(").
+w2_instr_case(w2_sign/2, wam_query([1-i64], [2]), ", true),").
+w2_instr_case(w2_color_ge/2, wam_query([1-i64], [2]), "Instr::Try(").
+w2_instr_case(w2_color_ge/2, wam_query([1-i64], [2]), "Instr::Retry(").
+w2_instr_case(w2_color_ge/2, wam_query([1-i64], [2]), "Instr::Trust(").
+w2_instr_case(w2_tag_k/1, wam_query([], [1]), "Instr::SwitchOnTerm(Reg::A(0), 3, vec![], vec![").
+w2_instr_case(w2_snd_g/2, wam_query([1-i64], [2]), "Instr::SwitchOnTerm(Reg::A(1), 3, vec![], vec![").
 
 %% ------------------------------------------------------------------
 %% Dispatch (plan section 3.1, 3.2)
@@ -649,7 +835,7 @@ run_tests :-
     retractall(wam_failed),
     test_alias_normalisation,
     test_listing_golden, test_listing_is_pinned, test_listing_refused,
-    test_closure, test_lint_all, test_no_unsafe,
+    test_closure, test_lint_all, test_no_unsafe, test_w2_instructions,
     test_swi_parity, test_hooks_against_wam, test_stops, test_refusals,
     test_backend_default, test_backend_plain_refused, test_backend_auto, test_backend_unknown,
     test_query_refused, test_redefined_builtin_refused, test_rust_cells_cross_check,
