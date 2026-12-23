@@ -513,7 +513,10 @@ def child(job_path: str) -> None:
     phase("cuda_init")
     import torch
     cuda = torch.cuda.is_available()
-    dev = torch.device("cuda" if cuda else "cpu")
+    # An indexed device: RowPredicateOp caches its loaded kernel by
+    # str(device), and the op's own calls see "cuda:0", so a bare "cuda"
+    # here would load (and JIT) the module a second time on the first call.
+    dev = torch.device("cuda", torch.cuda.current_device()) if cuda else torch.device("cpu")
     sync = torch.cuda.synchronize if cuda else (lambda *a: None)
     if cuda:
         torch.cuda.init()

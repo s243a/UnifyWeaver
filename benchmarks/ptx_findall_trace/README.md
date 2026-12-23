@@ -120,45 +120,71 @@ answer.
 ## GPU results (John's PC, GTX 1660 SUPER, c7d103b, Dec 23)
 
 Public records and their tables: [results/](results/) ([TABLES.md](results/TABLES.md)).
-Every config that finished passed the correctness gate (16,384 rows, 0
-wrong). The private Pearltrees run (folder tree and bookmark placements)
+Every config that finished passed the correctness gate: the first 16,384
+of the timed rows (all 1,024 in the smoke) against the reference, 0
+wrong. The private Pearltrees run (folder tree and bookmark placements)
 was reported as counts and timings only and is not committed.
 
 `powerlaw:6000`, `kids/2`, S = 175, R = 262,144 rows, kernel ms (CUDA
-events, median of 20) and cold JIT seconds:
+events, median of 20) and cold JIT seconds. "Over M" is the timed rows
+whose answers don't fit (those rows are `incomplete`, so small M is not
+the same answer as M = 175):
 
-| M | findall IR ops | kernel ms findall / count | JIT s findall / count | peak host RSS |
-|---:|---:|---|---|---:|
-| 4 | 2,817 | 8.6 / 12.6 | 0.84 / 0.11 | 1.0 GB |
-| 16 | 7,029 | 17.2 / 13.1 | 2.5 / 0.11 | 1.1 GB |
-| 64 | 23,877 | 59.8 / 12.9 | 12.9 / 0.11 | 1.6 GB |
-| 175 (every row finishes) | 62,835 | 141.1 / 13.2 | 78.3 / 0.11 | 3.1 GB |
-| 175, hub of 256 (S = 256) | 91,836 | 366.2 / 23.4 | 223.6 / 0.23 | 4.9 GB |
+| M | over M | findall IR ops | kernel ms findall / count | JIT s findall / count | peak host RSS (pair child) |
+|---:|---:|---:|---|---|---:|
+| 4 | 12,535 | 2,817 | 8.6 / 12.6 | 0.84 / 0.11 | 1.0 GB |
+| 16 | 1,574 | 7,029 | 17.2 / 13.1 | 2.5 / 0.11 | 1.1 GB |
+| 64 | 130 | 23,877 | 59.8 / 12.9 | 12.9 / 0.11 | 1.6 GB |
+| 175 (every row finishes) | 0 | 62,835 | 141.1 / 13.2 | 78.3 / 0.11 | 3.1 GB |
+| 175, hub of 256 (S = 256) | 0 | 91,836 | 366.2 / 23.4 | 223.6 / 0.23 | 4.9 GB |
 
-End to end at M = 175 (rows in from the host, results back): 230 ms
-against an op time of 143 ms, so about 87 ms goes to copying the dense
-output (187 MB, against 4.2 MB for a CSR layout); the count control's end
-to end is 15.5 ms. The bounded ancestor walk (`ups/2`, S = 16) stays small:
-0.63 against 0.21 ms at M = 16. At M = 4 the findall kernel was faster than
-its count control (8.6 against 12.6 ms), so the control is not a strict
-lower bound at small M, as [dot] warned: the two compile to different code.
+Notes on reading these ([dot] on the results):
+
+- **First call.** The records' `first_call_s` after the JIT phase is 75.7 s
+  at M = 175 and 228.8 s with the hub. That is a second JIT, a harness
+  bug fixed after this run: the child loaded the module for the device
+  `cuda` and the op's first call loaded it again for `cuda:0`. So the
+  cold cost of one load is the JIT column, and the peak RSS, which is
+  for the whole findall/count child process and not per role, may
+  include two loaded copies.
+- **End to end.** At M = 175, 230 ms end to end (rows in from the host,
+  results back) against 143 ms for the resident op is about 87 ms of
+  host and transfer overhead in aggregate, not a measured copy time. The
+  4.2 MB CSR size is what a CSR layout would hold, not a measured one.
+  This does not establish padding transfer as a bottleneck.
+- **Small M.** At M = 4 the findall kernel was faster than its count
+  control (8.6 against 12.6 ms; 17.3 against 23.3 ms with the hub). 4.8%
+  of those rows are over width and the two kernels compile to different
+  code, so that is not a full-result comparison; the control is not a
+  strict lower bound at small M.
+- **Private placements.** At the width every folder needs (M = 222,
+  100,576 ops) the findall child reached its 600 s budget during its
+  first call (that is the child's wall cap, not a measured 600 s call).
+  The child runs the list before the count, so that child measured no
+  count; the count for the same facts, S and rows ran in the M = 64
+  config (a count does not depend on M): kernel 3.2 ms, JIT 0.14 s.
+- **Caps.** The RAM and wall caps supervise the GPU child only. Lowering
+  and export run in the parent, outside them, and `--stage-budget-s` is
+  checked between configs. Guard that phase before much larger private
+  runs.
+- The bounded ancestor walk (`ups/2`, S = 16) stays small: 0.63 against
+  0.21 ms at M = 16.
 
 ### Against the decision rule
 
-- **Rule 1 holds.** At the M every row needs, the list's extra cost is
-  most of the warmed time (128 of 141 ms; 343 of 366 ms with the hub),
-  it grows with M at fixed S (17, 60, 141 ms for M = 16, 64, 175), and
-  the JIT and host RAM follow (78 s and 3.1 GB; 224 s and 4.9 GB) while
-  the count control stays at 0.1-0.2 s. On the private placements the
-  findall kernel at the width every folder needs was stopped by the
-  600 s wall cap during its first call, while its count control fits.
-  So **stable packing (step 4) is worth doing first.**
+- **Rule 1 holds.** At M = 175, with identical fact tables and no row over
+  width, the list kernel takes 141 against 13 ms (366 against 23 ms with
+  the hub), the gap grows with M at fixed S, and the JIT and host RAM
+  follow while the count control stays at 0.1-0.2 s. That is strong
+  evidence of incremental list-production cost, though not an isolated
+  packing timer. So **stable dense packing (step 4) comes first** ([dot]
+  agrees). First before/after pair: the public `powerlaw:6000` M = 175
+  stress case and the histogram-matched M = 32 case (1.999 against
+  0.471 ms).
 - **Rule 2 does not hold.** No count control came near a cap (JIT at most
-  0.23 s, kernel at most 23 ms), so proof enumeration is not the
-  bottleneck at these S.
-- **Rule 3 is secondary.** Padding costs about 87 ms of 230 only when the
-  results go back to the host; a resident consumer doesn't pay it. A
-  ragged layout is worth comparing after step 4, for host-bound outputs.
+  0.23 s, kernel at most 23 ms).
+- **Rule 3 is not shown.** Ragged output and proof iteration wait until
+  the step 4 comparison.
 
 ## CPU results (public synthetic, main 170d09c)
 
