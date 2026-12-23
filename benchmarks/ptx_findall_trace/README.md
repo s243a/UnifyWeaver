@@ -117,6 +117,49 @@ every sampled row to finish (`M_full`); smaller M is an over-width
 experiment, reported with its completion rate, not as an equivalent
 answer.
 
+## GPU results (John's PC, GTX 1660 SUPER, c7d103b, Dec 23)
+
+Public records and their tables: [results/](results/) ([TABLES.md](results/TABLES.md)).
+Every config that finished passed the correctness gate (16,384 rows, 0
+wrong). The private Pearltrees run (folder tree and bookmark placements)
+was reported as counts and timings only and is not committed.
+
+`powerlaw:6000`, `kids/2`, S = 175, R = 262,144 rows, kernel ms (CUDA
+events, median of 20) and cold JIT seconds:
+
+| M | findall IR ops | kernel ms findall / count | JIT s findall / count | peak host RSS |
+|---:|---:|---|---|---:|
+| 4 | 2,817 | 8.6 / 12.6 | 0.84 / 0.11 | 1.0 GB |
+| 16 | 7,029 | 17.2 / 13.1 | 2.5 / 0.11 | 1.1 GB |
+| 64 | 23,877 | 59.8 / 12.9 | 12.9 / 0.11 | 1.6 GB |
+| 175 (every row finishes) | 62,835 | 141.1 / 13.2 | 78.3 / 0.11 | 3.1 GB |
+| 175, hub of 256 (S = 256) | 91,836 | 366.2 / 23.4 | 223.6 / 0.23 | 4.9 GB |
+
+End to end at M = 175 (rows in from the host, results back): 230 ms
+against an op time of 143 ms, so about 87 ms goes to copying the dense
+output (187 MB, against 4.2 MB for a CSR layout); the count control's end
+to end is 15.5 ms. The bounded ancestor walk (`ups/2`, S = 16) stays small:
+0.63 against 0.21 ms at M = 16. At M = 4 the findall kernel was faster than
+its count control (8.6 against 12.6 ms), so the control is not a strict
+lower bound at small M, as [dot] warned: the two compile to different code.
+
+### Against the decision rule
+
+- **Rule 1 holds.** At the M every row needs, the list's extra cost is
+  most of the warmed time (128 of 141 ms; 343 of 366 ms with the hub),
+  it grows with M at fixed S (17, 60, 141 ms for M = 16, 64, 175), and
+  the JIT and host RAM follow (78 s and 3.1 GB; 224 s and 4.9 GB) while
+  the count control stays at 0.1-0.2 s. On the private placements the
+  findall kernel at the width every folder needs was stopped by the
+  600 s wall cap during its first call, while its count control fits.
+  So **stable packing (step 4) is worth doing first.**
+- **Rule 2 does not hold.** No count control came near a cap (JIT at most
+  0.23 s, kernel at most 23 ms), so proof enumeration is not the
+  bottleneck at these S.
+- **Rule 3 is secondary.** Padding costs about 87 ms of 230 only when the
+  results go back to the host; a resident consumer doesn't pay it. A
+  ragged layout is worth comparing after step 4, for host-bound outputs.
+
 ## CPU results (public synthetic, main 170d09c)
 
 See [CPU_SIZES.md](CPU_SIZES.md).
