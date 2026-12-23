@@ -512,11 +512,6 @@ def main() -> int:
             torch.cuda.synchronize()
             return time.perf_counter() - t0, out
 
-        def warm(fn, n=5):
-            fn()
-            ts = [timed(fn)[0] for _ in range(n)]
-            return sorted(ts)[n // 2]
-
         lines = []
         for level in (None, 1):
             op = R.RowPredicateOp(looped, jit_opt_level=level)
@@ -527,12 +522,27 @@ def main() -> int:
         cold1, _ = timed(lambda: op1(x))
         lines.append(f"single pass {len(single['case']['ops'])} ops, JIT level 1: "
                      f"cold first call {cold1:.2f} s")
-        t_single = warm(lambda: op1(x))
-        t_two = warm(lambda: op.run(x))
-        t_c3 = warm(lambda: op.checked(x, max_passes=3))
-        t_c4 = warm(lambda: op.checked(x, max_passes=4))
+        # An idle GPU sits at low clocks, and the earlier checks are mostly
+        # CPU work, so whatever is timed first would read several times slow
+        # (John's PC, #4542 comment). Spin the GPU up for about 2 s of
+        # untimed work first (clocks were up after 2 s on the PC), then
+        # time the four modes in rotated order.
+        modes = [lambda: op1(x), lambda: op.run(x),
+                 lambda: op.checked(x, max_passes=3), lambda: op.checked(x, max_passes=4)]
+        t_end = time.perf_counter() + 2.0
+        while time.perf_counter() < t_end:
+            for fn in modes:
+                fn()
+            torch.cuda.synchronize()
+        rounds = 5
+        ts = [[] for _ in modes]
+        for k in range(rounds):
+            for i in [(k + j) % len(modes) for j in range(len(modes))]:
+                ts[i].append(timed(modes[i])[0])
+        t_single, t_two, t_c3, t_c4 = (sorted(t)[rounds // 2] for t in ts)
         n = len(rows)
-        lines.append(f"warmed, {n} rows: single pass {t_single * 1e3:.2f} ms; "
+        lines.append(f"warmed (GPU spun up, median of {rounds} rotated rounds), {n} rows: "
+                     f"single pass {t_single * 1e3:.2f} ms; "
                      f"2 passes {t_two * 1e3:.2f} ms; checked 3 {t_c3 * 1e3:.2f} ms; "
                      f"checked 4 {t_c4 * 1e3:.2f} ms")
         ns = len(looped["state_inputs"])
@@ -625,6 +635,10 @@ def main() -> int:
 
         single = R.RowPredicateOp(R.lower([], "walk_distance/3", facts, program_text=text),
                                   jit_opt_level=1)
+        t_end = time.perf_counter() + 2.0           # spin the GPU up first, as in check 14
+        while time.perf_counter() < t_end:
+            single(x)
+            torch.cuda.synchronize()
         line = [f"warmed, {len(rows)} rows: single pass {warm(lambda: single(x)) * 1e3:.2f} ms"]
         for limit in (2000, 1000):
             op = R.RowPredicateOp(budget_export(facts, text, limit))
