@@ -142,8 +142,11 @@ from 0 to `H` the loop evaluates `s 1, …, s n` and never `s (n + 1)`. Side
 conditions: the function takes one `i64` parameter; the outline above, the
 step's `let` named like no other name; both states `let mut` with literal
 starts; the range from the literal 1 to `n`, its variable `_`; the body exactly
-that step; the tail `c`; the requires exactly `pos 0 ≤ℤ n × n ≤ℤ pos H`; and
-`s 1, …, s H` all fit in `i64` (H at most 92 from `(1, 0)`). On the specs side,
+that step; the tail `c`; the requires exactly `pos 0 ≤ℤ n × n ≤ℤ pos H`, with
+`H` at most 1000, the search's loop fuel, so that the checker walks and samples
+a small range only (dot's review of a24725f); and `s 1, …, s H` all fit in
+`i64` (H at most 92 from `(1, 0)`). Only the additions the loop runs are
+bounded: at `H = 0`, `P0 + C0` may be outside `i64`. On the specs side,
 if the ensures is `result ≡ specs.P n`, `P (pos k) = PN k`,
 `P (negsuc _) = pos 0`, and `PN zero = pos B0`, `PN (suc zero) = pos B1`,
 `PN (suc (suc k)) = PN (suc k) +ℤ PN k` (either operand order), with the names
