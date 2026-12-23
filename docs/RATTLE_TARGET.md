@@ -40,7 +40,8 @@ maraca-pl as a package instead (for example as an SWI-Prolog pack) is a possible
 later option, not something UnifyWeaver supports yet.
 
 Stages: 0 scaffold, 1 accumulator list sum, 2 recursion patterns, 3 bindings,
-4 clause-body lowering, 5 baseline WAM, 6 WAM optimizations.
+4 clause-body lowering, 5 baseline WAM (planned in
+[proposals/RATTLE_STAGE5_WAM_PLAN.md](proposals/RATTLE_STAGE5_WAM_PLAN.md)), 6 WAM optimizations.
 
 ## Stage 1: test_sum/3
 
