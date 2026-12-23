@@ -285,3 +285,164 @@ every band was evaluated):
   untouched. Until there is a later export, it measures the recorded folder
   in the same snapshot, not prospective filing accuracy. The split is by URL
   and random; the export has no filing dates.
+
+## Joint training: e5's top query block and a filing softmax (`joint_softmax.py`)
+
+Status: seed 0 run (results below). #4560 kept e5 frozen and tuned
+one number, the title/cloud weight. This run asks how much a learned scorer
+adds (A1), and how much more one trained top block of e5's query tower adds
+on top of it (A2), on the same held-out bookmarks. The plan was reviewed by
+dot before the code; the points below include that review.
+
+- **Split:** #4560's outer split exactly (URL groups, `sha256(seed:key)`
+  below `--test-frac` 0.2 held out). Inside the training side, URL groups with
+  `sha256(val:seed:key)` below `--val-frac` 0.1 are the validation set; the
+  rest is the *fit* side. Folder clouds, placement counts, neighbour features
+  and tuned weights come from fit groups only. Validation picks the epoch, and
+  held-out rows are scored once, after the best validation state is restored.
+- **Towers:** folder titles and the bookmark titles that make the clouds are
+  frozen `passage:` vectors from the pinned snapshot (sentence-transformers,
+  as in #4560). Only the query tower's top block (layer 12 of 12) trains; the
+  hidden states entering it are cached once per query in host RAM. Nothing
+  trained moves a folder vector or a cloud. A shared block with clouds
+  rebuilt each epoch is deferred until the query-only result is in.
+- **Scorer:** a softmax over every folder, logit
+  `b_t*t + b_c*c + b_h*h + b_nc*nb_c + b_nt*nb_t + b_n*log(1 + n)`.
+  `t` is cos(query, folder title); `c` is cos(query, folder cloud) where the
+  folder has a cloud, else `t` (#4560's fallback, so the initial score is
+  exactly its mix divided by T); `h` is 1 where the folder has a cloud;
+  `nb_c` is the largest `c` among 1-hop neighbours (RefPearl parent and
+  children) that have a cloud, the folder's own `c` when none does; `nb_t`
+  is the largest neighbour `t`, the folder's own `t` when it has no
+  neighbour; `n` is the folder's fit placements. For a fit query, its whole
+  URL group is taken out of every cloud, count and neighbour feature first;
+  a cloud emptied that way counts as missing. Initialised at
+  `b_t = (1 - w)/T`, `b_c = w/T`, the rest 0, with `w` tuned on fit groups
+  and `1/T = 50`. Both A1 and A2 start at the hit@10-tuned fit-only weight,
+  since hit@10 is the primary endpoint (fixed before any run). The scorer runs
+  in fp64 (title cosine in fp32, as in `score_queries`) for both arms. Loss: cross-entropy on the recorded folder (exact
+  placement). A1 − A0m measures the whole learned scorer, not the softmax on
+  its own.
+- **Arms per split seed:** `A0_historical` is #4560's tuned mix with all
+  outer-training groups (it must reproduce `results_export_heldout.json`;
+  `--parity-json` checks it). `A0m_tuned_hit50` and `A0m_tuned_hit10` are
+  the same mix on fit-only clouds with `w` tuned on fit hit@50 or hit@10:
+  the matched baselines. `A1` is the learned scorer on frozen e5 (the cached
+  path, no training). `A2` is the learned scorer and the top query block,
+  trained jointly.
+- **Ranks and metrics:** #4560's rank rule (ties go to the lower folder
+  index). Held-out hit@1/5/10/20/50/100, median rank, URL-macro hit@10, and
+  any-home hits (best rank over every recorded folder of the held-out URL) as
+  a secondary metric; training never uses any-home labels. Paired
+  differences resample whole URL groups (2,000 draws).
+- **Decision rule (pre-declared):** on split seed 0, A2 − A1 held-out
+  hit@10 with its 95% interval; above 0 means the trained block helps.
+  A1 − A0m is reported the same way. Seeds 1 to 4 are descriptive: they
+  share most of their data, so this is a paired retrospective experiment,
+  not a new confirmation.
+- **Not in this run:** gate calibration bands. The learned logits are not
+  the old cosine mix, so #4560's band edges do not carry over, and new bands
+  need their own group split after the ranker and epoch are fixed.
+- **Gates (the run stops):** A0_historical differs from the
+  `--parity-json` reference in counts or tuned weight; the cached path's
+  minimum cosine to the full forward pass or to the sentence-transformers
+  vectors is below 0.999; A1 and A2 disagree on any validation rank at
+  initialisation; a loss or gradient is not finite; a folder score is not
+  finite when ranks are taken (a NaN at the target would otherwise read as
+  rank 1); the block gets no non-zero data-loss gradient on A2's first step
+  (checked before AdamW, whose weight decay moves weights even on a zero
+  gradient); A1's frozen block gets a gradient or changes. The cache checks
+  use the raw cosines, before rounding. A1 and A2 also report validation rank mismatches and hit@10
+  flips against A0m at initialisation, and how far one block weight moved
+  (zero for A1). Selection: patience 6 on validation hit@10, at most 30
+  epochs, the earliest best epoch, epoch 0 (initialisation) included.
+- **Memory:** `--batch` 256 is the effective batch, made of
+  `--micro-batch` pieces (default 64) with gradient accumulation. The cache
+  holds actual token spans only (fp32 by default, `--cache-dtype fp16` to
+  halve it). `--empty-cache` calls `torch.cuda.empty_cache()` after each
+  encoder pass and step; a `--smoke` run with and without it reports peak GPU
+  memory (peak stats reset per arm and phase), whole-process max RSS and wall
+  time, for A1 and A2, and how far the softmax weights and one block weight
+  moved. `--cache-batch` sets the cache-build batch (64). `--check-only` builds the cache and checks
+  the cached path against the full forward pass and against the
+  sentence-transformers vectors, then stops. A1 and A2 also report how many
+  validation ranks differ from A0m at initialisation.
+- **Output:** counts only (hits, medians, paired differences with
+  intervals, learned weights, epochs, memory). No titles, URLs, ids or
+  per-bookmark rows, and no trained weights are written; the best state is
+  kept in memory. The export stays on the PC.
+
+```bash
+REV=f52bf8ec8c7124536f0efb74aca902b2995e5bcd
+HF_HUB_OFFLINE=1 python3 joint_softmax.py /path/to/export.rdf --device cuda \
+    --revision $REV --check-only --out /tmp/joint_check.json
+HF_HUB_OFFLINE=1 python3 joint_softmax.py /path/to/export.rdf --device cuda \
+    --revision $REV --smoke 20 [--empty-cache] --out /tmp/joint_smoke.json
+HF_HUB_OFFLINE=1 python3 joint_softmax.py /path/to/export.rdf --device cuda \
+    --revision $REV --seed 0 --parity-json results_export_heldout.json \
+    --out results_export_joint.json
+python3 -m pytest -q test_joint_softmax.py    # CPU, made-up export, no weights
+```
+
+### Results: seed 0 on John's 2026-12-19 export
+
+`results_export_joint.json`, run at bb7480a on John's PC (GTX 1660 SUPER,
+`--empty-cache`, 534 s in all), e5-base-v2 at the pinned revision. Split
+seed 0: 14,652 fit, 1,601 validation and 4,064 held-out placements (12,847,
+1,419 and 3,566 URL groups). For 212 held-out placements the folder has no
+fit-side cloud.
+
+- **Gates:** A0_historical reproduces #4560's seed-0 held-out counts exactly
+  (weight 0.7, hit@1 to hit@100). Cached path vs full forward pass, minimum
+  cosine 0.9999998; vs sentence-transformers 0.9999999. A1 and A2 start with
+  0 validation rank mismatches and 0 hit@10 flips against A0m.
+- **Cache:** 197,200 tokens (median 8 per query, p99 29, max 214), 606 MB in
+  fp32. Peak GPU allocated about 2.0 GiB in every phase; process max RSS
+  3.0 GiB.
+
+Held-out, exact folder (4,064 placements):
+
+| Arm | top 1 | top 10 | top 50 | median rank | URL-macro top 10 | any home, top 10 |
+|---|---|---|---|---|---|---|
+| A0m, w tuned on fit hit@50 (0.7) | 27.7% | 65.0% | 84.4% | 5 | 65.4% | 69.5% |
+| A0m, w tuned on fit hit@10 (0.8) | 27.8% | 65.5% | 84.1% | 4 | 65.8% | 69.8% |
+| A1: learned scorer, frozen e5 | 28.4% | 64.7% | 84.6% | 4 | 65.0% | 69.3% |
+| A2: learned scorer + trained query block | **33.1%** | **72.0%** | **89.8%** | 3 | 72.6% | 76.4% |
+
+(A0_historical, all outer-training groups: 2,651 of 4,064 at top 10, 65.2%.)
+
+Paired held-out differences, 95% interval from 2,000 resamples of URL
+groups:
+
+| Difference | top 10 | top 50 |
+|---|---|---|
+| A2 − A1 (the pre-declared rule) | **+7.3 pts (+6.3 to +8.3)** | +5.2 (+4.4 to +6.1) |
+| A1 − A0m (hit@10 w) | −0.7 (−1.6 to +0.2) | +0.5 (−0.2 to +1.1) |
+| A2 − A0m (hit@50 w) | +7.0 (+5.9 to +8.1) | +5.5 (+4.6 to +6.4) |
+| A2 − A0m (hit@10 w) | +6.5 (+5.4 to +7.7) | +5.7 (+4.8 to +6.6) |
+
+- **The rule passes:** on split seed 0, adapting the query block jointly
+  with the scorer helps over the same learned scorer on frozen queries, by
+  7.3 points of held-out hit@10.
+- **A1 shows no demonstrated gain** over the tuned mix: it picked epoch 3 of
+  9 (validation hit@10 1,049 vs 1,047 at init). Its weights moved toward the
+  neighbour features (`nb_c` 6.6, `nb_t` 6.9) without changing held-out
+  coverage. This does not show that the scorer contributes nothing inside A2,
+  or that the whole gain is the block's alone; that would need an arm with
+  the adapted block and a fixed mix.
+- **A2 reached the epoch cap before patience triggered:** best validation
+  epoch 26 of 30 (validation hit@10 1,047 at init, 1,168 at epoch 26), with
+  the curve flattening from about epoch 20. A longer schedule would be a
+  separate, registered comparison; seed 0's held-out set has been seen, so
+  any longer-run comparison on it is exploratory. Learned weights:
+  `t` 27.0, `c` 60.8, `h` −0.38, `nb_c` 11.2, `nb_t` 10.7, `log1p_n` 0.85.
+- **Guards added after this run:** dot asked for the non-finite score,
+  data-loss gradient and frozen-block guards listed above. Seed 0 was rerun
+  with the same settings at the guarded head (d52f513, results 6dcd1bf):
+  every gate passed, and the held-out counts of A0m, A1 and A2 and the
+  decision interval match the first run exactly. A2's block changed in
+  training and in the selected state (epoch 26); A1's did not change.
+- **Scope:** one outer split and one training seed. The interval is
+  grouped-placement uncertainty for this fitted model on this split, not a
+  guarantee over new splits, training seeds or later filings; seeds 1 to 4
+  would be descriptive. Exploratory and retrospective, as in #4560.
