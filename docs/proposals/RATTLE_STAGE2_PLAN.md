@@ -155,8 +155,10 @@ lowers to a loop that alternates between the two predicates while counting
 and the search learns `bool` results and loops that alternate state. As built so
 far (see `RATTLE_TARGET.md`, S2.5): the `.rs` form and its driver, over the whole
 `i64` range, for any pair with at most one integer fact and one rule
-`p(N) :- N > G, N1 is N - 1, q(N1)` each; the `.rt` form waits for the search
-(rule 3).
+`p(N) :- N > G, N1 is N - 1, q(N1)` each; and the `.rt` form for the usual pair
+(guards `N > 0`, one fact `p(0)`), whose contract `result ≡ specs.EvenSpec n` (or
+`OddSpec`) the search reads, on `n` up to 999, and the rewrite check's T5 and T6
+match for every `n`.
 
 Deferred to later stages: general recursion, the fold pattern, linear recursion
 treated as tail (`linear_as_tail`), memo strategies and tree recursion over

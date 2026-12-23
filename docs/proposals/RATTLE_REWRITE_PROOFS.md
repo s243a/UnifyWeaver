@@ -134,6 +134,31 @@ implications between AnTT terms. **[dot]**
 two Prolog equations for `n` in its domain. Side conditions: the loop shape,
 `0 ≤ n ≤ 92`, and that the loop stops before computing the next value.
 
+**T5 Flip loop to a case split (exists, R5).** S2.5's plain body
+`let mut s: bool = B; for _ in 1..=n { s = !s; } 0 <= n && s`, with `B` a literal
+and `n` an `i64` parameter, is `int_cases n (λ k. iterate k not B) false`: the
+range is empty for a negative `n` and runs `n` times otherwise, and the body only
+negates `s`. (`int_cases` and `iterate` are the checker's notation, as
+`Either Panic` is T1's, not AnTT names.) The loop has no `i64` arithmetic (the
+range counts itself), so it can't panic and no T3 step follows. Side conditions:
+the function takes exactly one `i64` parameter and has no `requires` (dot's
+review of 449d76a); the outline above; `s` a `let mut` with a literal start and not the parameter's
+name; the range from the literal 1 to `n`, its variable `_`; the body exactly
+`s = !s`; the tail exactly `0 <= n && s`; no exit (a complete parse).
+
+**T6 Mutual pair to the same case split (exists, R5).** If the ensures is
+`result ≡ specs.P n`, `P`'s resolved definition is `P (pos k) = PN k` and
+`P (negsuc _) = false`, and `PN`, `QN` are a mutual pair
+`PN zero = C`, `PN (suc k) = QN k`, `QN zero = C'`, `QN (suc k) = PN k` with
+`{C, C'} = {true, false}`, then `PN k ≡ iterate k not C` for every `k` (by
+induction on `k`, together with `QN k ≡ iterate k not C'`), so
+`specs.P n ≡ int_cases n (λ k. iterate k not C) false`. Side conditions: those
+equations exactly (either order), binders that hide none of the names the bodies
+read, `Bool`, `true` and `false` from `std.Bool`, `zero`, `suc` and `ℕ` from
+`Prim.Native.Nat`, `pos`, `negsuc` and `ℤ` from `RattleIntegers.Integer`,
+`P : ℤ → Bool` and `PN, QN : ℕ → Bool`, one signature each. T5 and T6 match
+when `B` is `C`.
+
 After rewriting, both sides are AnTT-like terms. They are equivalent when they
 are equal after renaming bound variables and unfolding generated definitions.
 Anything else gives **unknown**, never **not equivalent**: a failed match is a
@@ -267,6 +292,21 @@ reference.
   left rule doesn't match), a rule that folds with another step or swaps its operands, an
   ensures with another base or the bare base `1`, and a parameter named `foldr`.
 - **R3:** T4 with S2.4 (Fibonacci).
+- **R5 (exists, maraca-pl `prolog/rewrite_check.pl`):** T5 and T6 for S2.5's
+  plain form (`is_even/1`, `is_odd/1`, one file, one function at a time by
+  `function(Name)`). It covers every `n`, where the counter-example search samples
+  `n` up to 999 only (the loop runs `n` times). Mutants: the code (another start
+  state, a loop from 0 or binding its index, a body that sets the state, no guard
+  or `1 <= n`, a state that isn't `mut` or is named like `n`) and the specs (an
+  ensures that names the other definition or no definition, both bases true, a
+  definition that calls itself, a binder that hides the other definition, `true`
+  for a negative `n`, `Bool` from another module or not imported, another
+  signature or none), a missing fact (unknown) and a contradictory one (checker
+  error), plus a second or duplicate parameter, a requires, and two signatures
+  for one definition. The theorems' statements are sampled on `n` in
+  `i64::MIN..999` (reported with its edge values; an `n` past the loop fuel is
+  inconclusive) with three wrong ones: the case split without its negsuc case,
+  one flip too many, and the pair's other base.
 - **R4:** for each contract whose rewrite matched, emit the `proofs/Lib.antt` that
   names the matching lemma, as in `accumulated`, so a Rattle build has the
   proof to check.
