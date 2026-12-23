@@ -58,6 +58,18 @@ test(hard_rules_are_the_forbidden_cases) :-
            ( answers(S, C, As),
              assertion(As == [formal-answer(false, hard), casual-answer(false, hard)]) )).
 
+% Every hard row is the same in both registers, so a hard mask doesn't
+% depend on which register is picked (the demo relies on this when no
+% register is picked).
+test(hard_rows_agree_across_registers) :-
+    states(Ss), classes(Cs),
+    forall(( member(S, Ss), member(C, Cs) ),
+           ( answers(S, C, [formal-F, casual-K]),
+             (   ( F = answer(_, hard) ; K = answer(_, hard) )
+             ->  assertion(F == K)
+             ;   true
+             ) )).
+
 test(no_other_hard_rule) :-
     states(Ss), classes(Cs),
     forall(( member(S, Ss), member(C, Cs),
@@ -106,11 +118,13 @@ test(infer_picks_or_reports) :-
 % The chained circuit equals the per-register answer of the context
 % tables for every register, state and word.
 test(lookup_equals_context_tables) :-
-    registers(Rs), states(Ss), words(Ws),
+    registers(Rs), states(Ss), words(Ws), senses(Ns),
     forall(( nth0(RI, Rs, R), nth0(SI, Ss, S), nth0(WI, Ws, W) ),
-           ( fill_lookup(RI, SI, WI, Ans, _, St),
+           ( fill_lookup(RI, SI, WI, Ans, SenseId, St),
              role(W, S, C), answers(S, C, As), memberchk(R-Ref, As),
-             assertion(St == ok), assertion(Ans == Ref) )).
+             word_sense(W, C, R, Sense), nth0(RefId, Ns, Sense),
+             assertion(St == ok), assertion(Ans == Ref),
+             assertion(SenseId == RefId) )).
 
 % Register and role pick the sense.
 test(senses) :-

@@ -20,16 +20,21 @@ lexicon for it. Three pieces:
   false is a Boolean mask, never softened.
 * **The register as the grammar's context.** formal is the base grammar
   and casual inherits it with a few overrides (subject drop, "gonna"). A
-  classifier reads markers in the sentence itself ("lol", "furthermore")
-  and scores the registers. Training blends the registers' answers by the
+  classifier reads the words of the sentence itself (all but the blank;
+  the markers "lol", "furthermore" are the cues the templates vary) and
+  scores the registers, never who wrote it. Training blends the registers' answers by the
   softmax (``relaxed_logic.context_mix``); inference picks a register by
-  its integer margin with the exact circuit (``cir_run_context_infer/4``)
-  and otherwise acts only on the rules both registers agree on.
+  its integer margin with the exact circuit (``cir_run_context_infer/4``).
+  With no pick, the fill acts only on the rules both registers agree on:
+  a conservative fill policy, while each register's own answer and sense
+  are kept for inspection.
 
 The fill score is ``lm(w) + c_for * for(w) - c_against * against(w)``,
-with hard false masked out, and the loss is cross entropy over the
-candidates. There is no register label in the loss: the classifier learns
-the register from which fills the grammar has to allow.
+with hard false removed (-inf), and the loss is cross entropy over the
+candidates, plus (``reg_weight``, 1 by default) a cross entropy on the
+templates' register labels. With the fill loss alone the register is
+learned only from the few rows where the registers differ; that run is
+reported as an ablation.
 
 Usage (from repo root; needs swipl, numpy and jax):
   python3 examples/wam_circuit_grammar_register/fill_demo.py
@@ -230,8 +235,9 @@ def context_features(toks: Sequence[str], dim: int = 1024) -> np.ndarray:
 
 
 def register_features(toks: Sequence[str], dim: int = 256) -> np.ndarray:
-    """The register classifier's input: the bag of words in the sentence
-    (text features only; the blank is left out)."""
+    """The register classifier's input: the bag of every word in the
+    sentence except the blank (markers and all other words; nothing about
+    who wrote it)."""
     return _vec(["W:" + t for t in toks if t != BLANK], dim)
 
 
@@ -264,6 +270,11 @@ class Grammar:
                     bits[ri, si, ki, off] = a["for"]
                     bits[ri, si, ki, off + 1] = a["against"]
         self.bits = bits
+        # The hard rows are the same in every register (no override
+        # touches one), which the no-pick policy and the training mask
+        # rely on.
+        if not np.array_equal(bits[..., :2], np.broadcast_to(bits[:1, ..., :2], bits[..., :2].shape)):
+            raise ValueError("hard rule rows differ between registers")
         self.sense = np.array([[tables["sense"][r][s] for s in self.states]
                                for r in self.registers])                          # (R, S, V)
 
@@ -279,6 +290,10 @@ class Grammar:
     def truth(self, ri: int, s: int, v: int) -> str:
         k = self.classes[self.role[s, v]]
         return self.t["fits"][self.states[s]][k][ri]["truth"]
+
+    def basis(self, ri: int, s: int, v: int) -> str:
+        k = self.classes[self.role[s, v]]
+        return self.t["fits"][self.states[s]][k][ri]["basis"]
 
 
 # ---------------------------------------------------------------------------
@@ -320,9 +335,27 @@ def _fill_logits(p, Xc, Xr, B, rule, use_grammar: bool):
     mix = context_mix(zr[:, None, :], jnp.swapaxes(g["for"], 1, 2),
                       jnp.swapaxes(g["against"], 1, 2))
     hard_false = jnp.all((B[..., 1] == 1) & (B[..., 0] == 0), axis=1)        # (n, V)
+    # A hard false removes the candidate (-inf), never a weighted penalty.
     z = (lm + jax.nn.softplus(p["k_for"]) * 4.0 * mix["for"]
          - jax.nn.softplus(p["k_against"]) * 4.0 * mix["against"])
-    return jnp.where(hard_false, -1e9, z), zr
+    return jnp.where(hard_false, -jnp.inf, z), zr
+
+
+def hard_false_all(B: np.ndarray) -> np.ndarray:
+    """(n, V): hard false in every register (the training mask)."""
+    return np.all((B[..., 1] == 1) & (B[..., 0] == 0), axis=1)
+
+
+def check_targets_eligible(B: np.ndarray, y: np.ndarray) -> None:
+    """Every training target survives the hard mask, and every sentence
+    keeps at least one candidate; otherwise the loss would be -inf."""
+    H = hard_false_all(B)
+    bad = np.nonzero(H[np.arange(len(y)), y])[0]
+    if len(bad):
+        raise ValueError(f"training target ruled out by a hard rule in rows {bad.tolist()}")
+    empty = np.nonzero(H.all(axis=1))[0]
+    if len(empty):
+        raise ValueError(f"every candidate ruled out in rows {empty.tolist()}")
 
 
 def train(Xc, Xr, B, rule, y, R: int, nrules: int, use_grammar: bool = True,
@@ -335,6 +368,8 @@ def train(Xc, Xr, B, rule, y, R: int, nrules: int, use_grammar: bool = True,
     import jax.numpy as jnp
 
     V = B.shape[2]
+    if use_grammar:
+        check_targets_eligible(B, y)
     Xc, Xr, B, rule, y = map(jnp.asarray, (Xc, Xr, B, rule, y))
     regj = jnp.asarray(reg if reg is not None else np.zeros(len(y), dtype=int))
 
@@ -444,28 +479,53 @@ def grammar_evidence(p: dict, B: np.ndarray, rule: np.ndarray, mode: str,
 
 def infer_logits(p: dict, Xc: np.ndarray, ev=None) -> np.ndarray:
     """Inference fill logits: the word score plus the grammar evidence ev =
-    (F, A, hard_false), hard false masked. ev None: the word score alone."""
+    (F, A, hard_false), hard false removed (-inf). ev None: the word score
+    alone. A non-finite word score is an error, not a ranking."""
     lm = Xc @ p["W"] + p["b"]
+    if not np.all(np.isfinite(lm)):
+        raise ValueError("non-finite word score")
     if ev is None:
         return lm
     F, A, H = ev
     z = lm + _softplus(p["k_for"]) * 4.0 * F - _softplus(p["k_against"]) * 4.0 * A
-    return np.where(H, -1e9, z)
+    return np.where(H, -np.inf, z)
+
+
+def top_fill(Z: np.ndarray) -> np.ndarray:
+    """argmax per row over the candidates left after the mask; -1 when the
+    mask removed every candidate (the model abstains, never returning a
+    forbidden word)."""
+    top = Z.argmax(axis=1)
+    alive = np.isfinite(Z).any(axis=1)
+    return np.where(alive, top, -1)
 
 
 def evaluate(top: np.ndarray, y: np.ndarray, states: np.ndarray, reg: np.ndarray,
              G: Grammar) -> Dict[str, float]:
-    """Word right, class right (the top fill plays the answer's class), and
-    grammatical (the sentence's own register doesn't say false for the
-    top fill)."""
+    """Word right; class right (the top fill plays the answer's class);
+    and the toy grammar's verdict on the top fill in the sentence's own
+    register: true, unknown, false or both. "Not rejected" is true or
+    unknown. These describe made-up templates and a toy grammar, not
+    grammaticality in real language. A row with no fill (top -1) counts
+    as wrong and is reported as abstained."""
     n = len(y)
-    cls_ok = [G.role[states[i], top[i]] == G.role[states[i], y[i]] for i in range(n)]
-    gram = [G.truth(reg[i], states[i], top[i]) not in ("false", "both") for i in range(n)]
+    verdicts = {"true": 0, "unknown": 0, "false": 0, "both": 0}
+    cls_ok, abstained = [], 0
+    for i in range(n):
+        if top[i] < 0:
+            abstained += 1
+            cls_ok.append(False)
+            continue
+        cls_ok.append(G.role[states[i], top[i]] == G.role[states[i], y[i]])
+        verdicts[G.truth(reg[i], states[i], top[i])] += 1
+    answered = max(n - abstained, 1)
     return {
         "sentences": n,
         "word_accuracy": float(np.mean(top == y)),
         "class_accuracy": float(np.mean(cls_ok)),
-        "grammatical": float(np.mean(gram)),
+        "not_rejected": (verdicts["true"] + verdicts["unknown"]) / answered,
+        "verdicts": {k: v / answered for k, v in verdicts.items()},
+        "abstained": abstained,
     }
 
 
@@ -506,6 +566,9 @@ def run(per_template: int = 6, steps: int = 300, scale: int = 8, theta: int = 8,
     te_rows = expand(TEST, rng, per_template)
     tr = prepare(tr_rows, G, swipl)
     te = prepare(te_rows, G, swipl)
+    overlap = ({" ".join(t) for _, t, _ in tr_rows} & {" ".join(t) for _, t, _ in te_rows})
+    if overlap:
+        raise ValueError(f"held-out masked sentences also in training: {sorted(overlap)[:3]}")
     p, hist = train(tr["Xc"], tr["Xr"], tr["B"], tr["rule"], tr["y"], R, S * K,
                     use_grammar=True, reg=tr["reg"], reg_weight=reg_weight,
                     steps=steps, seed=seed)
@@ -527,17 +590,20 @@ def run(per_template: int = 6, steps: int = 300, scale: int = 8, theta: int = 8,
 
     res = {"registers": G.registers, "scale": scale, "theta": theta, "reg_weight": reg_weight,
            "loss": hist, "loss_word_scorer_only": hist0,
-           "train_sentences": len(tr_rows)}
+           "train_sentences": len(tr_rows), "test_sentences": len(te_rows),
+           "masked_sentence_overlap": 0}
     for split, d in (("train", tr), ("test", te)):
         out, picks = split_eval(p, d)
         out["word_scorer_only"] = evaluate(
-            infer_logits(p0, d["Xc"]).argmax(1),
-            d["y"], d["states"], d["reg"], G)
+            top_fill(infer_logits(p0, d["Xc"])), d["y"], d["states"], d["reg"], G)
+        # the grammar-trained word scorer with the evidence taken away at
+        # inference: what the grammar adds at test time, same weights
+        out["grammar_model_no_evidence"] = evaluate(
+            top_fill(infer_logits(p, d["Xc"])), d["y"], d["states"], d["reg"], G)
         for mode in ("picked", "pooled", "wrong", "oracle"):
             ev = grammar_evidence(p, d["B"], d["rule"], mode, picks, d["reg"])
             out["grammar_" + mode] = evaluate(
-                infer_logits(p, d["Xc"], ev).argmax(1),
-                d["y"], d["states"], d["reg"], G)
+                top_fill(infer_logits(p, d["Xc"], ev)), d["y"], d["states"], d["reg"], G)
         res[split] = out
 
     if label_free and reg_weight:
@@ -545,7 +611,7 @@ def run(per_template: int = 6, steps: int = 300, scale: int = 8, theta: int = 8,
                       use_grammar=True, steps=steps, seed=seed)
         out, picks = split_eval(pf, te)
         out["grammar_picked"] = evaluate(
-            infer_logits(pf, te["Xc"], grammar_evidence(pf, te["B"], te["rule"], "picked", picks)).argmax(1),
+            top_fill(infer_logits(pf, te["Xc"], grammar_evidence(pf, te["B"], te["rule"], "picked", picks))),
             te["y"], te["states"], te["reg"], G)
         res["test_label_free_register"] = out
 
@@ -561,10 +627,10 @@ def run(per_template: int = 6, steps: int = 300, scale: int = 8, theta: int = 8,
         for mode in ("picked", "pooled", "wrong"):
             ev = grammar_evidence(p, te["B"][cas], te["rule"][cas], mode,
                                   [picks_te[i] for i in cas], te["reg"][cas])
-            sub[mode] = evaluate(infer_logits(p, te["Xc"][cas], ev).argmax(1),
+            sub[mode] = evaluate(top_fill(infer_logits(p, te["Xc"][cas], ev)),
                                  te["y"][cas], te["states"][cas], te["reg"][cas], G)
         sub["word_scorer_only"] = evaluate(
-            (te["Xc"][cas] @ p0["W"] + p0["b"]).argmax(1),
+            top_fill(infer_logits(p0, te["Xc"][cas])),
             te["y"][cas], te["states"][cas], te["reg"][cas], G)
         res["test_casual_overrides"] = {"sentences": len(cas), **sub}
 
@@ -584,7 +650,14 @@ def run(per_template: int = 6, steps: int = 300, scale: int = 8, theta: int = 8,
         sense = ({G.registers[pk[i]]: G.senses[G.sense[pk[i], pr["states"][i], top]]}
                  if pk[i] is not None else
                  {r: G.senses[G.sense[ri, pr["states"][i], top]] for ri, r in enumerate(G.registers)})
+        # each register's own answer and sense for the top fill, kept for
+        # inspection even when one register is picked or none is
+        per_reg = {r: {"truth": G.truth(ri, pr["states"][i], top),
+                       "basis": G.basis(ri, pr["states"][i], top),
+                       "sense": G.senses[G.sense[ri, pr["states"][i], top]]}
+                   for ri, r in enumerate(G.registers)}
         probes.append({"sentence": s, "state": pr["state_names"][i],
+                       "per_register": per_reg,
                        "weights": dict(zip(G.registers, [round(float(x), 3) for x in w])),
                        "picked": G.registers[pk[i]] if pk[i] is not None else None,
                        "top_fills": [G.words[j] for j in order],
@@ -604,18 +677,33 @@ def run(per_template: int = 6, steps: int = 300, scale: int = 8, theta: int = 8,
                 cases.append({"state": G.states[s], "class": G.classes[k],
                               "scores": Ste[i].tolist(), "theta": theta})
                 pk_ = pick_ref(Ste[i], theta)
-                ans = [G.t["fits"][G.states[s]][G.classes[k]][r]["truth"] for r in range(R)]
+                ans = [(G.t["fits"][G.states[s]][G.classes[k]][r]["truth"],
+                        G.t["fits"][G.states[s]][G.classes[k]][r]["basis"]) for r in range(R)]
                 refs.append((G.registers[pk_] if pk_ is not None else None,
                              [ans[pk_]] if pk_ is not None else ans))
         out = exact_infer(cases, swipl)
+        if len(out) != len(cases):
+            raise RuntimeError(f"exact circuit returned {len(out)} results for {len(cases)} cases")
+        regs = G.registers
         agree = sum(1 for o, (pk_, tr_) in zip(out, refs)
-                    if o["picked"] == pk_ and [a["truth"] for a in o["answers"]] == tr_)
-        res["exact_circuit_agreement"] = {"cases": len(cases), "agree": agree}
+                    if o["picked"] == pk_
+                    and [(a["truth"], a["basis"]) for a in o["answers"]] == tr_
+                    and [a["register"] for a in o["answers"]] == ([pk_] if pk_ else regs))
+        res["exact_circuit_agreement"] = {"cases": len(cases), "results": len(out), "agree": agree}
     res["learned"] = {
         "k_for": float(_softplus(p["k_for"]) * 4.0),
         "k_against": float(_softplus(p["k_against"]) * 4.0),
     }
     return res
+
+
+def _line(k: str, e: dict) -> str:
+    v = e["verdicts"]
+    return (f"  {k:25s} word {e['word_accuracy']:.1%}  class {e['class_accuracy']:.1%}  "
+            f"not rejected {e['not_rejected']:.1%} (true {v['true']:.0%}, unknown {v['unknown']:.0%}, "
+            f"false {v['false']:.0%}, both {v['both']:.0%})"
+            + (f"  abstained {e['abstained']}" if e["abstained"] else "")
+            + f"  (n={e['sentences']})")
 
 
 def report(res: dict) -> str:
@@ -627,32 +715,30 @@ def report(res: dict) -> str:
         r = res[split]
         lines.append(f"{split}: register picked {r['register_picked']:.1%}, "
                      f"right when picked {r['register_right_when_picked']:.1%}")
-        for k in ("word_scorer_only", "grammar_picked", "grammar_pooled",
-                  "grammar_wrong", "grammar_oracle"):
-            e = r[k]
-            lines.append(f"  {k:17s} word {e['word_accuracy']:.1%}  class {e['class_accuracy']:.1%}  "
-                         f"grammatical {e['grammatical']:.1%}  (n={e['sentences']})")
+        for k in ("word_scorer_only", "grammar_model_no_evidence", "grammar_picked",
+                  "grammar_pooled", "grammar_wrong", "grammar_oracle"):
+            lines.append(_line(k, r[k]))
     if "test_label_free_register" in res:
         r = res["test_label_free_register"]
         e = r["grammar_picked"]
         lines.append(f"test, register trained by the fill loss alone: picked {r['register_picked']:.1%}, "
-                     f"right when picked {r['register_right_when_picked']:.1%}; "
-                     f"class {e['class_accuracy']:.1%}, grammatical {e['grammatical']:.1%}")
+                     f"right when picked {r['register_right_when_picked']:.1%}")
+        lines.append(_line("grammar_picked", e))
     if "test_casual_overrides" in res:
         c = res["test_casual_overrides"]
         lines.append(f"held-out casual blanks at subject drop or after the subject (n={c['sentences']}):")
         for k in ("word_scorer_only", "picked", "pooled", "wrong"):
-            e = c[k]
-            lines.append(f"  {k:17s} word {e['word_accuracy']:.1%}  class {e['class_accuracy']:.1%}  "
-                         f"grammatical {e['grammatical']:.1%}")
+            lines.append(_line(k, c[k]))
     if "exact_circuit_agreement" in res:
         e = res["exact_circuit_agreement"]
         lines.append(f"exact circuit agrees with the Python pick and lookup on {e['agree']}/{e['cases']} cases")
     lines.append("probes:")
     for pr in res["probes"]:
         w = " / ".join(f"{pr['weights'][k]:.2f}" for k in res["registers"])
+        per = "; ".join(f"{r}: {v['truth']}/{v['basis']}, {v['sense']}"
+                        for r, v in pr["per_register"].items())
         lines.append(f"  {w}  {pr['picked'] or 'no pick':8s} {pr['state']:10s} "
-                     f"{', '.join(pr['top_fills'])}  sense {pr['sense_of_top_fill']}:  {pr['sentence']}")
+                     f"{', '.join(pr['top_fills'])}  [{per}]:  {pr['sentence']}")
     return "\n".join(lines)
 
 

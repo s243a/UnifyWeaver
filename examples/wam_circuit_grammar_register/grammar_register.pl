@@ -49,6 +49,7 @@
     senses/1,               % -[Sense]      sense-id order
     role/3,                 % ?Word, +State, -Class
     sense_of/4,             % ?Word, ?Class, ?Register, ?Sense
+    word_sense/4,           % +Word, +Class, +Register, -Sense (plain by default)
     parse_state/2,          % +LeftWords, -State
     fits_spec/3,            % +State, +Class, -Spec (cir_context_tables/2 input)
     fits_tables/3,          % +State, +Class, -CtxTables
@@ -366,18 +367,18 @@ fill_lookup(Reg, St, Wd, answer(Truth, Basis), SenseOut, Status) :-
     lookup_tables(Rs, Ss, Cs, Ws, Ns, RoleT, FT, AT, HT, SenseT),
     RW is S * W, RF is R * S * K, RS is R * S * W,
     cir_fp32_exact_int_max(M), MinM is -M,
-    KMax is K - 1, SK is S * K, SW is S * W,
+    KMax is K - 1, NSMax is NS - 1, SK is S * K, SW is S * W,
     Decls = decls([ state_table(role_tab, size(RW), grid(0, KMax)),
                     state_table(fit_for, size(RF), grid(0, 1)),
                     state_table(fit_against, size(RF), grid(0, 1)),
                     state_table(fit_hard, size(RF), grid(0, 1)),
-                    state_table(sense_tab, size(RS), grid(0, NS)) ],
+                    state_table(sense_tab, size(RS), grid(0, NSMax)) ],
                   [ state_wire(fail, grid(0, 1)), state_wire(incomplete, grid(0, 1)),
                     state_wire(in_reg, grid(MinM, M)),
                     state_wire(in_state, grid(MinM, M)),
                     state_wire(in_word, grid(MinM, M)),
                     state_wire(out_for, grid(0, 1)), state_wire(out_against, grid(0, 1)),
-                    state_wire(out_hard, grid(0, 1)), state_wire(out_sense, grid(0, NS)),
+                    state_wire(out_hard, grid(0, 1)), state_wire(out_sense, grid(0, NSMax)),
                     state_wire(out_ok, grid(0, 1)) ]),
     cir_init_state(Decls, Si),
     foldl([Tab-Vs, Sa, Sb]>>cir_set_table(Sa, Tab, Vs, Sb),
@@ -393,12 +394,19 @@ fill_lookup(Reg, St, Wd, answer(Truth, Basis), SenseOut, Status) :-
             % parse state and word -> role (class)
             affine(i1, 0, [W * sf_s, 1 * sf_w]),
             index_read(cls, role_tab, i1),
-            % the class read gets its own guard too: a chained index is
-            % trusted only if the read that made it was
+            % The class read gets its own guard before any arithmetic uses
+            % it. role_tab's grid already keeps every entry in 0..K-1, so
+            % today the guard never fires; it is there so that a chained
+            % index is trusted only if the read that made it was. A bad
+            % class goes to a read at -1 (incomplete, A4), and the next
+            % index uses the guarded class (g_cls * cls).
             boolean(g_cls, and(ge(cls, 0), le(cls, KMax))),
+            reglu(sf_cls, g_cls, cls),
+            affine(cls_guard_ix, -1, [1 * sf_cls, 1 * g_cls]),
+            index_read(cls_guard_read, fit_for, cls_guard_ix),
             boolean(m_all, and(g_all, g_cls)),
             % register and state -> the grammar row for that class
-            affine(i2, 0, [SK * sf_r, K * sf_s, 1 * cls]),
+            affine(i2, 0, [SK * sf_r, K * sf_s, 1 * sf_cls]),
             index_read(f_raw, fit_for, i2),
             index_read(a_raw, fit_against, i2),
             index_read(h_raw, fit_hard, i2),
