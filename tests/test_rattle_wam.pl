@@ -446,6 +446,26 @@ test_refusals :-
                )
            )).
 
+% A W1 builtin redefined in user is refused, not run as the system one. The
+% redefinition runs in a child swipl, so this process keeps the system =\=/2.
+test_redefined_builtin_refused :-
+    T = 'W1: a W1 builtin redefined in user (=\\=/2) is refused at preflight',
+    prolog_load_context_dir(Dir),
+    atom_concat(Dir, '/../src/unifyweaver/targets/rattle_wam', Mod),
+    format(atom(Goal),
+           "use_module('~w'), redefine_system_predicate(user:(_ =\\= _)), \
+            assertz(user:(_ =\\= _)), assertz(user:(w1_redef(X) :- X =\\= 1)), \
+            catch(rattle_wam_program(w1_redef/1, [wam_query([1-i64], [])], _), \
+                  error(domain_error(rattle_wam_builtin, redefined((=\\=)/2)), _), halt(0)), \
+            halt(1)", [Mod]),
+    process_create(path(swipl), ['-q', '-g', Goal, '-t', 'halt(2)'],
+                   [stdout(null), stderr(null), process(P)]),
+    process_wait(P, S),
+    (   S == exit(0) -> pass(T) ; fail_test(T, S) ).
+
+:- prolog_load_context(directory, D), nb_setval(wam_test_dir, D).
+prolog_load_context_dir(D) :- nb_getval(wam_test_dir, D).
+
 test_listing_refused :-
     T = 'W1: rattle_wam_listing/2 names the opcodes a refused predicate needs',
     (   rattle_wam_listing(w1_ite/2, [w1_ite/2-Ops]), rattle_wam_opcodes(P), subtract(Ops, P, Extra),
@@ -632,5 +652,5 @@ run_tests :-
     test_closure, test_lint_all, test_no_unsafe,
     test_swi_parity, test_hooks_against_wam, test_stops, test_refusals,
     test_backend_default, test_backend_plain_refused, test_backend_auto, test_backend_unknown,
-    test_query_refused, test_rust_cells_cross_check,
+    test_query_refused, test_redefined_builtin_refused, test_rust_cells_cross_check,
     (   wam_failed -> halt(1) ; true ).

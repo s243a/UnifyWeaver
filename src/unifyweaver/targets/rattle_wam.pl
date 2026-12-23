@@ -149,7 +149,13 @@ control_goal(\+ A, [A]).
 source_goal_identity(N, A, Acc0, Acc) :-
     functor(H, N, A),
     (   builtin_code(N, A, _)
-    ->  Acc = Acc0
+    ->  (   predicate_property(user:H, built_in)
+        ->  Acc = Acc0
+        ;   % user redefined it (redefine_system_predicate/1): the shared
+            % compiler would still emit the system builtin.
+            refuse(domain_error(rattle_wam_builtin, redefined(N/A)),
+                   'a W1 builtin redefined in user is not run as the system builtin')
+        )
     ;   predicate_property(user:H, built_in)
     ->  refuse(domain_error(rattle_wam_builtin, N/A), 'not a builtin W1 runs')
     ;   predicate_property(user:H, imported_from(M))

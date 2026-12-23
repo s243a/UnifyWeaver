@@ -707,7 +707,9 @@ Generation (`src/unifyweaver/targets/rattle_wam.pl`):
   from a call, so its code alone can't tell `other_mod:p/1` from user's `p/1`),
   a preflight walks the goal positions of every clause body (conjunction,
   disjunction, if-then-else, soft-cut, negation, `user:`) and resolves each
-  goal: a W1 builtin, or a user predicate with clauses. Refused: a goal
+  goal: a W1 builtin (still the system one: a W1 builtin redefined in user is
+  refused with `domain_error(rattle_wam_builtin, redefined(Name/Arity))`), or a
+  user predicate with clauses. Refused: a goal
   qualified with another module, or one that resolves to a predicate imported
   from one (`domain_error(rattle_wam_call, M:Name/Arity)`), a variable goal, a
   system builtin outside W1 (`domain_error(rattle_wam_builtin, Name/Arity)`),
