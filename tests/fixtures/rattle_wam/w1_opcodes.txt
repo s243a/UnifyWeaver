@@ -2,7 +2,7 @@
 # fixture (tests/test_rattle_wam.pl), the sorted set of instructions the
 # shared WAM compiler (wam_target:compile_predicate_to_wam_items/3) emits for
 # it, labels left out. The union is W1's pinned opcode set
-# (rattle_wam:rattle_wam_opcodes/1); the tests check both. Regenerate with
+# (rattle_wam:rattle_wam_w1_opcodes/1); the tests check both. Regenerate with
 #   UW_RATTLE_WAM_REGEN=1 swipl -g test_listing_golden -t halt tests/test_rattle_wam.pl
 test_sum/3: allocate builtin_call deallocate execute get_constant get_list get_value get_variable proceed put_structure put_value put_variable set_value switch_on_term trust_me try_me_else unify_variable
 factorial/2: allocate builtin_call call deallocate get_constant get_variable proceed put_constant put_structure put_value put_variable set_constant set_value switch_on_constant_fallthrough trust_me try_me_else

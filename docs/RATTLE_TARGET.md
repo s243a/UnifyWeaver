@@ -13,7 +13,8 @@ and `is_odd/1` as loops that alternate between the two, returning `bool`, in bot
 the `.rt` contract, a pair of spec equations, is read by the search and matched by the
 rewrite check's T5 and T6).
 Stage 5's W1 (the baseline WAM's core, `.rs` only, behind `rattle_backend(wam | auto)`)
-is in; see the last section.
+and W2 (cut, if-then-else, negation and multi-clause dispatch chains) are in; see the
+last two sections.
 Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
@@ -794,9 +795,10 @@ Generation (`src/unifyweaver/targets/rattle_wam.pl`):
   `tests/fixtures/rattle_wam/w1_opcodes.txt`, and the tests check that the
   fixtures use exactly this set. Any other instruction is refused with
   `domain_error(rattle_wam_instruction, Op)`. Builtins: `is/2` on `+ - *`, the
-  six integer comparisons and `=/2`; any other `builtin_call` (cut included,
-  which the shared compiler emits as `builtin_call !/0`) is refused with
-  `domain_error(rattle_wam_builtin, Name/Arity)`.
+  six integer comparisons and `=/2`; any other `builtin_call` was refused in
+  W1 (cut included, which the shared compiler emits as `builtin_call !/0`)
+  with `domain_error(rattle_wam_builtin, Name/Arity)`. W2 adds cut, `true/0`
+  and `fail/0` (next section).
 - **Indexing.** The listing showed that `switch_on_term` (for `test_sum/3`,
   `list_length/2` and append) and `switch_on_term_a2` (for member) are emitted
   by W1's own fixtures, so they are in W1, not W2 as the plan had it. With
@@ -805,7 +807,7 @@ Generation (`src/unifyweaver/targets/rattle_wam.pl`):
   fails (or falls through, for the fallthrough forms); an entry that lands on a
   `retry_me_else` pushes a choice point for the clauses after it. The `try`,
   `retry` and `trust` chains the compiler emits when one key matches several
-  clauses are not in W1, so such a predicate is refused.
+  clauses were not in W1, so such a predicate was refused; W2 runs them.
 - **Constants.** `i64` integers and atoms. A float, a string or a big integer is
   refused at generation (`domain_error(rattle_wam_constant, Text)`).
 
@@ -865,3 +867,89 @@ disjunction and negation); the dispatch rules; and one small
 Rust WAM crate run with `UW_WAM_CELLS` forced (its stats show the cell path ran),
 compared with the Rattle WAM's answers on six queries (skipped where cargo is
 missing, failed in CI).
+
+## Stage 5, W2: cut, if-then-else, negation and dispatch chains
+
+Plan: [proposals/RATTLE_STAGE5_WAM_PLAN.md](proposals/RATTLE_STAGE5_WAM_PLAN.md),
+"W2". Same use, options and driver as W1; first answer only, as in W1.
+
+- **The shared compiler's get_level form.** The generator now compiles with
+  `ite_use_y_level(true)` (the compiler's M17 form). If-then-else, bare `->`
+  and `\+ G` (as `(G -> fail ; true)`) come out as `get_level Yn`,
+  `try_me_else`, the condition, `cut Yn`, the then branch, `jump`, and
+  `trust_me` before the else branch; a cut inside a condition is `cut Yn` too
+  (local to it, as in SWI), and a cut in a branch or a disjunction is the
+  clause's cut (transparent, as in SWI). The legacy form the plan named
+  (`cut_ite`, and `\+ G` as `((G, !, fail) ; true)`) is not emitted, and stays
+  refused: its `!` cuts to the clause's level, so a negation after a choice
+  point (`w1_pick(X), \+ X = 1`) dropped that choice point and failed. The
+  option changes no W1 fixture's code (W1's listing is unchanged).
+- **Instructions added** (pinned from the W2 fixtures' listing,
+  `tests/fixtures/rattle_wam/w2_opcodes.txt`; `rattle_wam_opcodes/1` is W1's
+  set and these, `rattle_wam_w1_opcodes/1` W1's alone): `get_level`, `cut`,
+  `jump`, `switch_on_structure`, `switch_on_structure_a2` (run as a
+  `switch_on_term` with no constants and no list target), and `try`, `retry`,
+  `trust` (the chains the compiler emits when one key matches several
+  clauses, on constants, structures and lists). Builtins added: `!/0`,
+  `true/0`, `fail/0` and `false/0`.
+- **Cut levels.** A cut register (B0) is set to the choice-point count at
+  every call and execute, saved in each choice point and in each environment
+  at `allocate`. The clause's cut (`builtin_call !/0`) drops the choice points
+  above it; the generator decides from the code whether it reads the
+  environment's copy (the clause allocated) or the register (no environment
+  and no call yet), and refuses a cut with neither
+  (`domain_error(rattle_wam_cut, PI)`). `get_level` and `cut Yn` need the
+  clause's environment, or are refused the same way. After a cut, frames that
+  neither a remaining choice point nor the current environment chain can
+  return to are dropped. A cut level above the choice points is a broken
+  invariant (exit 7), not a no-op.
+- **Choices inside a clause body.** A `try_me_else` whose label follows a
+  `jump` (an if-then-else, a disjunction, a negation) also saves the
+  temporaries, and backtracking restores them, since the alternative may read
+  one set before the choice. A clause boundary's choice still clears them.
+- **Temporaries live across a call.** The shared compiler keeps variables in
+  X registers across a call inside a negation or a condition
+  (`\+ ( p(X), X > N )` reads X and N after `p/1` returns). A callee may
+  overwrite any temporary, and backtracking into it clears them, so this is
+  wrong on any machine whose callees use temporaries (exit 4 or 7 here before
+  the fix). The generator checks each clause with a forward pass (jumps and
+  choice alternatives merged in) and moves every temporary read after a call
+  with no write since to a fresh permanent register, when the clause's
+  environment covers every use; otherwise the predicate is refused
+  (`domain_error(rattle_wam_register, PI-live_across_call(X))`). Registers are
+  found by opcode and operand position, never by spelling, so a constant or a
+  label spelled like a register is left alone. The pass is forward only: a
+  jump or a choice to a label that is not later in the same clause is refused
+  (`domain_error(rattle_wam_control, PI-back_edge(L))`). Permanent
+  registers written in a frame older than the newest choice point are
+  trailed and restored on backtracking, so a moved register written again
+  after a choice point is safe.
+- **Still refused:** the soft cut `*->`
+  (`domain_error(rattle_wam_control, (*->)/2)`), `not/1`, `once/1`,
+  `findall/3` and other metacalls and aggregates
+  (`domain_error(rattle_wam_builtin, Name/Arity)`).
+
+Test (same file): W2's listing golden file and the union pinned set; the
+dialect lint, the std allowlist, rustc in both builds and the answers against
+SWI for 35 more fixtures: the clause's cut after builtins only, after a
+nondeterministic call, before a guard that then fails, in a callee (the
+caller's choice points stay), in a deterministic loop and in a non-tail
+recursion (`w2_sumto/2` on 1000), and in a clause entered through a dispatch
+chain (the chain's choice point goes too); if-then-else chained, with a
+nondeterministic condition, a nondeterministic then branch retried by a later
+guard, no else, nested, values live across it, a cut in the condition (local)
+and in the then branch (the clause's); disjunctions, with a cut in one and
+after one; negation plain, over a nondeterministic goal, after a choice point,
+double (binds nothing), with a cut inside and with values live across it;
+two callers whose temporaries the callee overwrites unless they are moved;
+and dispatch chains on constants, lists, structures (A1 and A2) and mixed
+first arguments, each with a guard that forces retries through the chain.
+A check that each new instruction appears in the generated code of the
+fixture that needs it, and the refusals above. Synthetic checks on code shapes
+the fixtures don't reach: promotion renames register operands only, a join
+where one predecessor crossed a call promotes, a back edge and a promoted
+register used before the environment are refused, the frameless clause cut
+and the two cut refusals; and the runtime on hand-written programs (the
+frameless cut, and an out-of-range cut level at exit 7). The test file loads
+`library(yall)` before the target, so a lambda with an undeclared outer
+variable would fail at load.

@@ -41,6 +41,14 @@ test(markers_do_not_move_the_state) :-
 
 % "can" and "fly" play a noun inside a noun phrase and keep their lexicon
 % class (a modal, a verb) elsewhere: the grammar picks the role.
+% With the word unbound, role/3 enumerates every word (the extra words
+% too), each once, in every state.
+test(role_enumerates_words) :-
+    all_words(Ws), msort(Ws, Sorted),
+    forall(member(S, [start, after_det, after_subj]),
+           ( findall(W, role(W, S, _), Got), msort(Got, GotS),
+             assertion(GotS == Sorted) )).
+
 test(role_depends_on_the_state) :-
     role(can, after_det, C1), assertion(C1 == noun),
     role(can, after_subj, C2), assertion(C2 == aux),
@@ -152,3 +160,84 @@ test(out_of_range_is_incomplete_everywhere) :-
              assertion(Sense == none) )).
 
 :- end_tests(nested_lookup).
+
+:- begin_tests(sense_vector).
+
+% Small integer tables: word row w is [w, -w], delta row r is [10r, 10r]
+% except row 0 (plain), which must be zero.
+emb_tables(Mode, emb(Mode, 2, ET, DT)) :-
+    all_words(Ws), length(Ws, W), WMax is W - 1,
+    findall(X, ( between(0, WMax, I), NegI is -I, member(X, [I, NegI]) ), ET),
+    (   Mode == sense -> senses(Ns), length(Ns, N) ; concepts(Ks), length(Ks, N) ),
+    NMax is N - 1,
+    findall(X, ( between(0, NMax, R), X0 is 10 * R, member(X, [X0, X0]) ), DT).
+
+% The vector is the word's row plus its sense's (or concept's) row, for
+% every register, state and word.
+test(vector_is_word_plus_delta) :-
+    registers(Rs), states(Ss), all_words(Ws), senses(Ns), concepts(Ks),
+    emb_tables(sense, TS), emb_tables(concept, TC),
+    forall(( nth0(RI, Rs, R), nth0(SI, Ss, S), nth0(WI, Ws, W) ),
+           ( role(W, S, C), word_sense(W, C, R, N), nth0(NI, Ns, N),
+             sense_concept(N, K), nth0(KI, Ks, K),
+             sense_vector(RI, SI, WI, TS, V1, ok),
+             A1 is WI + 10 * NI, B1 is -WI + 10 * NI, assertion(V1 == [A1, B1]),
+             sense_vector(RI, SI, WI, TC, V2, ok),
+             A2 is WI + 10 * KI, B2 is -WI + 10 * KI, assertion(V2 == [A2, B2]) )).
+
+% A word with one sense is its raw-word vector.
+test(plain_is_the_word_vector) :-
+    all_words(Ws), once(nth0(I, Ws, report)), emb_tables(sense, T),
+    sense_vector(0, 0, I, T, V, ok),
+    NI is -I, assertion(V == [I, NI]).
+
+test(plain_delta_must_be_zero, [throws(error(domain_error(plain_delta_row_zero, _), _))]) :-
+    emb_tables(sense, emb(M, D, ET, [_, _ | T])),
+    sense_vector(0, 0, 0, emb(M, D, ET, [1, 0 | T]), _, _).
+
+test(table_sizes_are_checked, [throws(error(domain_error(emb_table_size(word_emb, _), _), _))]) :-
+    emb_tables(sense, emb(M, D, [_ | ET], DT)),
+    sense_vector(0, 0, 0, emb(M, D, ET, DT), _, _).
+
+% The largest valid ids work; any bad id is incomplete with no vector.
+test(max_valid_ids) :-
+    registers(Rs), states(Ss), all_words(Ws),
+    length(Rs, R), length(Ss, S), length(Ws, W),
+    RM is R - 1, SM is S - 1, WM is W - 1,
+    emb_tables(concept, T),
+    sense_vector(RM, SM, WM, T, V, St),
+    assertion(St == ok), assertion(V \== none).
+
+test(bad_ids_are_incomplete) :-
+    emb_tables(sense, T),
+    all_words(Ws), length(Ws, W),
+    forall(member([R, S, Wd], [[-1, 0, 0], [2, 0, 0], [0, -1, 0], [0, 8, 0],
+                               [0, 0, -1], [0, 0, W], [16777216, 16777216, 16777216]]),
+           ( sense_vector(R, S, Wd, T, V, St),
+             assertion(St == incomplete), assertion(V == none) )).
+
+% A sum past the exact grid is refused, not saturated.
+test(overflow_is_refused, [throws(error(domain_error(fp32_exact_int(_), _), _))]) :-
+    all_words(Ws), length(Ws, W), WD is 2 * W,
+    length(ET, WD), maplist(=(16777216), ET),
+    senses(Ns), length(Ns, N), ND is 2 * N,
+    length(DT0, ND), maplist(=(1), DT0), DT0 = [_, _ | Rest],
+    once(nth0(I, Ws, sick)),
+    sense_vector(1, 5, I, emb(sense, 2, ET, [0, 0 | Rest]), _, _).
+
+% D so large that W * D is past the exact index range: refused before any
+% table is built.
+test(oversized_dimension_is_refused, [throws(error(domain_error(emb_index_bound(_), _), _))]) :-
+    sense_vector(0, 0, 0, emb(sense, 400000, [], []), _, _).
+
+% An invalid route over tables whose sums would overflow: incomplete with
+% no vector, not an arithmetic error (the reads are masked before the sum).
+test(invalid_route_with_overflowing_values_is_incomplete) :-
+    all_words(Ws), length(Ws, W), WD is 2 * W,
+    length(ET, WD), maplist(=(16777216), ET),
+    senses(Ns), length(Ns, N), ND is 2 * N,
+    length(DT0, ND), maplist(=(1), DT0), DT0 = [_, _ | Rest],
+    sense_vector(5, 0, 0, emb(sense, 2, ET, [0, 0 | Rest]), V, St),
+    assertion(St == incomplete), assertion(V == none).
+
+:- end_tests(sense_vector).

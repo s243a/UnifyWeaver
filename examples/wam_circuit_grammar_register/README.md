@@ -180,3 +180,6 @@ every register, state and word, and checks bad ids in each position.
   evaluation, probes, and the cross-check against the exact circuit.
 - `tests/test_wam_circuit_grammar_register.pl`, `tests/test_wam_circuit_grammar_fill.py`:
   the tests, run in CI next to the word-sense suites.
+- [`SENSE_EMBEDDINGS.md`](SENSE_EMBEDDINGS.md) and `sense_demo.py`: the
+  follow-up, where the sense id picks a second embedding layer over the
+  raw-word vectors.
