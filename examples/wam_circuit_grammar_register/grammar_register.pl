@@ -46,6 +46,10 @@
     states/1,               % -[State]      parse-state order
     classes/1,              % -[Class]      word-class order
     words/1,                % -[Word]       candidate order (no markers)
+    all_words/1,            % -[Word]       words/1 then the sense demo's extra words
+    concepts/1,             % -[Concept]    concept-id order
+    sense_concept/2,        % ?Sense, ?Concept
+    concept_anchor/2,       % ?Concept, ?Word
     senses/1,               % -[Sense]      sense-id order
     role/3,                 % ?Word, +State, -Class
     sense_of/4,             % ?Word, ?Class, ?Register, ?Sense
@@ -54,8 +58,11 @@
     fits_spec/3,            % +State, +Class, -Spec (cir_context_tables/2 input)
     fits_tables/3,          % +State, +Class, -CtxTables
     fill_lookup/6,          % +RegId, +StateId, +WordId, -answer(T, B), -SenseId, -Status
+    sense_vector/6,         % +RegId, +StateId, +WordId, +EmbTables, -Vector, -Status
     dump_tables/0,
+    dump_tables_all/0,
     parse_file/0,
+    vector_file/0,
     infer_file/0
 ]).
 
@@ -101,6 +108,12 @@ lex(with, prep). lex(about, prep). lex(for, prep). lex(regarding, prep).
 % Two words whose class depends on where they stand.
 lex(can, aux).  lex(fly, verb).
 
+% Two extra words for the sense-embedding demo (sense_demo.py). They are
+% kept out of words/1 so the fill demo's candidate set stays as it was;
+% all_words/1 has them.
+extra_lex(cold, adj).
+extra_lex(awesome, adj).
+
 marker(lol). marker(hey). marker(yeah). marker(ok). marker(btw).
 marker(furthermore). marker(therefore). marker(kindly). marker(accordingly).
 
@@ -108,6 +121,12 @@ marker(furthermore). marker(therefore). marker(kindly). marker(accordingly).
 words(Ws) :-
     findall(W, lex(W, _), Ws0),
     list_to_set(Ws0, Ws).
+
+%% all_words(-Words) is det.  words/1, then the extra words.
+all_words(Ws) :-
+    words(W0),
+    findall(W, extra_lex(W, _), W1),
+    append(W0, W1, Ws).
 
 %% role(?Word, +State, -Class) is semidet.
 %  The class a word plays in a parse state. Inside a noun phrase (after a
@@ -117,7 +136,9 @@ role(W, S, noun) :-
     memberchk(W, [can, fly]),
     memberchk(S, [after_det, after_adj]), !.
 role(W, _, C) :-
-    lex(W, C).
+    lex(W, C), !.
+role(W, _, C) :-
+    extra_lex(W, C).
 
 % ---------------------------------------------------------------------------
 % Senses: the register and the role pick the sense
@@ -134,9 +155,38 @@ sense_of(sick, adj, formal, ill).
 sense_of(sick, adj, casual, great).
 sense_of(cool, adj, formal, chilly).
 sense_of(cool, adj, casual, excellent).
+sense_of(cold, adj, _, cold_chilly).
+sense_of(awesome, adj, _, awesome_great).
 
+% New senses go at the end, so earlier sense ids stay as they were.
 senses([plain, container, able, insect, travel_by_air, ill, great,
-        chilly, excellent]).
+        chilly, excellent, cold_chilly, awesome_great]).
+
+% Senses are word-specific; a concept groups senses of different words
+% that mean the same thing ("sick" in casual praise and "cool" in casual
+% praise are two senses with one concept). plain has the concept plain,
+% which the embedding layers keep at the identity.
+concepts([plain, praise, illness, cold_temp, container, able, insect,
+          travel_by_air]).
+
+sense_concept(plain, plain).
+sense_concept(great, praise).
+sense_concept(excellent, praise).
+sense_concept(awesome_great, praise).
+sense_concept(ill, illness).
+sense_concept(chilly, cold_temp).
+sense_concept(cold_chilly, cold_temp).
+sense_concept(container, container).
+sense_concept(able, able).
+sense_concept(insect, insect).
+sense_concept(travel_by_air, travel_by_air).
+
+% concept_anchor(Concept, Word): a word whose own base vector stands for
+% the concept. The rotation arm of sense_demo.py turns a word in the plane
+% of its base vector and its concept's anchor, by a learned signed angle.
+% A concept with no anchor leaves its words as they are.
+concept_anchor(praise, awesome).
+concept_anchor(cold_temp, cold).
 
 word_sense(W, C, R, S) :-
     (   sense_of(W, C, R, S0) -> S = S0 ; S = plain ).
@@ -254,7 +304,20 @@ fits_tables(S, C, T) :-
 %   "fits": {State: {Class: [{"truth", "basis", "for", "against"} per register]}}}
 %  Every fits answer is the exact circuit's (cir_run_context_all/2).
 dump_tables :-
-    registers(Rs), states(Ss), classes(Cs), words(Ws), senses(Ns),
+    words(Ws),
+    dump_tables(Ws).
+
+%% dump_tables_all is det.  As dump_tables/0, over all_words/1.
+dump_tables_all :-
+    all_words(Ws),
+    dump_tables(Ws).
+
+dump_tables(Ws) :-
+    registers(Rs), states(Ss), classes(Cs), senses(Ns), concepts(Ks),
+    findall(KI, ( member(N, Ns), sense_concept(N, K), nth0(KI, Ks, K) ), SenseConcept),
+    findall(AI, ( member(K, Ks),
+                  (   concept_anchor(K, A), nth0(AI0, Ws, A) -> AI = AI0 ; AI = -1 ) ),
+            Anchors),
     findall(M, marker(M), Ms),
     findall(S-Ix,
             ( member(S, Ss),
@@ -284,8 +347,9 @@ dump_tables :-
     dict_pairs(Fits, _, FitPairs),
     json_write_dict(user_output,
                     _{registers: Rs, states: Ss, classes: Cs, words: Ws,
-                      senses: Ns, markers: Ms, role: Role, sense: Sense,
-                      fits: Fits},
+                      senses: Ns, concepts: Ks, sense_concept: SenseConcept,
+                      concept_anchor: Anchors,
+                      markers: Ms, role: Role, sense: Sense, fits: Fits},
                     [width(0)]),
     nl.
 
@@ -473,3 +537,144 @@ build_lookup_tables(Rs, Ss, Cs, Ws, Ns, RoleT, FT, AT, HT, SenseT) :-
     findall(H, member(_-_-H, Trip), HT),
     findall(I, ( member(R, Rs), member(St, Ss), member(Wd, Ws),
                  role(Wd, St, C), word_sense(Wd, C, R, N), nth0(I, Ns, N) ), SenseT).
+
+% ---------------------------------------------------------------------------
+% Sense embeddings: the sense id reads a row of a delta table
+% ---------------------------------------------------------------------------
+%
+% sense_vector(+RegId, +StateId, +WordId, +EmbTables, -Vector, -Status)
+% is the exact lookup of the sense-embedding demo (sense_demo.py), over
+% all_words/1. A word's vector in a sense is its raw-word row plus the
+% delta row of its sense (or of the sense's concept):
+%
+%   sense = sense_tab[(Reg * S + State) * W + Word]   as in fill_lookup/6
+%   row   = sense, or concept_tab[sense] in concept mode
+%   v_d   = word_emb[Word * D + d] + delta[row * D + d]      d = 0 .. D-1
+%
+% EmbTables = emb(Mode, D, WordEmb, Delta), Mode sense or concept, the
+% two tables quantized separately to integers (one scale, chosen by the
+% caller) and flattened row-major: WordEmb has W * D entries and Delta
+% NS * D (sense) or NK * D (concept). Row 0 of Delta is plain's, and must
+% be all zero: a word with one sense is its raw-word vector.
+%
+% This is a lookup and an integer sum only; the dot product with the
+% context, the blend over registers and the rotation or low-rank arms
+% stay on the real-valued soft side. Each v_d is checked by the exact
+% evaluator: a sum past +-2^24 is refused (a domain error), never
+% saturated. Register, state and word are guarded before any address
+% arithmetic, and so is each chained read (sense, concept): a bad input
+% raises incomplete (a guard read at -1) and Vector is none, never a zero
+% vector standing in for a real one.
+
+sense_vector(Reg, St, Wd, emb(Mode, D, ET, DT), Vector, Status) :-
+    must_be(oneof([sense, concept]), Mode),
+    must_be(positive_integer, D),
+    registers(Rs), states(Ss), all_words(Ws), senses(Ns), concepts(Ks),
+    length(Rs, R), length(Ss, S), length(Ws, W), length(Ns, NS), length(Ks, NK),
+    (   Mode == sense -> NRows = NS ; NRows = NK ),
+    WD is W * D, RD is NRows * D,
+    check_emb_table(word_emb, ET, WD),
+    check_emb_table(delta, DT, RD),
+    length(Row0, D), append(Row0, _, DT),
+    (   maplist(==(0), Row0) -> true ; domain_error(plain_delta_row_zero, Row0) ),
+    sense_vector_tables(Ss, Ws, Rs, Ns, Ks, SenseT, ConceptT),
+    cir_fp32_exact_int_max(M), MinM is -M,
+    RMax is R - 1, SMax is S - 1, WMax is W - 1, NSMax is NS - 1, NKMax is NK - 1,
+    RSW is R * S * W, SW is S * W, DMax is D - 1,
+    findall(state_wire(V, grid(MinM, M)),
+            ( between(0, DMax, I), atom_concat(sv_out_, I, V) ), OutWires),
+    Decls = decls([ state_table(sense_tab, size(RSW), grid(0, NSMax)),
+                    state_table(concept_tab, size(NS), grid(0, NKMax)),
+                    state_table(word_emb, size(WD), grid(MinM, M)),
+                    state_table(delta, size(RD), grid(MinM, M)) ],
+                  [ state_wire(fail, grid(0, 1)), state_wire(incomplete, grid(0, 1)),
+                    state_wire(in_reg, grid(MinM, M)),
+                    state_wire(in_state, grid(MinM, M)),
+                    state_wire(in_word, grid(MinM, M)),
+                    state_wire(out_ok, grid(0, 1)) | OutWires ]),
+    cir_init_state(Decls, Si),
+    foldl([Tab-Vs, Sa, Sb]>>cir_set_table(Sa, Tab, Vs, Sb),
+          [sense_tab-SenseT, concept_tab-ConceptT, word_emb-ET, delta-DT], Si, S1),
+    foldl([Wn-V, Sa, Sb]>>cir_set_wire(Sa, Wn, V, Sb),
+          [in_reg-Reg, in_state-St, in_word-Wd], S1, S0),
+    Guards = [ boolean(g_r, and(ge(in_reg, 0), le(in_reg, RMax))),
+               boolean(g_s, and(ge(in_state, 0), le(in_state, SMax))),
+               boolean(g_w, and(ge(in_word, 0), le(in_word, WMax))),
+               boolean(g_in, and(g_r, and(g_s, g_w))),
+               reglu(sf_r, g_in, in_reg),
+               reglu(sf_s, g_in, in_state),
+               reglu(sf_w, g_in, in_word),
+               % a bad input reads sense_tab at -1: incomplete
+               affine(gi_ix, -1, [SW * sf_r, W * sf_s, 1 * sf_w, 1 * g_in]),
+               index_read(gi_read, sense_tab, gi_ix),
+               % register and state -> the word's sense
+               affine(i_n, 0, [SW * sf_r, W * sf_s, 1 * sf_w]),
+               index_read(sn, sense_tab, i_n),
+               boolean(g_n, and(ge(sn, 0), le(sn, NSMax))),
+               reglu(sf_n, g_n, sn),
+               affine(gn_ix, -1, [1 * sf_n, 1 * g_n]),
+               index_read(gn_read, sense_tab, gn_ix) ],
+    (   Mode == sense
+    ->  RowOps = [ affine(row, 0, [1 * sf_n]), boolean(g_row, or(g_n, 0)) ]
+    ;   RowOps = [ index_read(kn, concept_tab, sf_n),
+                   boolean(g_k, and(ge(kn, 0), le(kn, NKMax))),
+                   reglu(row, g_k, kn),
+                   affine(gk_ix, -1, [1 * row, 1 * g_k]),
+                   index_read(gk_read, concept_tab, gk_ix),
+                   boolean(g_row, and(g_n, g_k)) ]
+    ),
+    Mask = [ boolean(m_all, and(g_in, g_row)), boolean(out_ok, or(m_all, 0)) ],
+    findall(Op,
+            ( between(0, DMax, I),
+              atom_concat(sv_ei_, I, EI), atom_concat(sv_e_, I, E),
+              atom_concat(sv_di_, I, DI), atom_concat(sv_d_, I, Dl),
+              atom_concat(sv_sum_, I, Sum), atom_concat(sv_out_, I, Out),
+              member(Op, [ affine(EI, I, [D * sf_w]),
+                           index_read(E, word_emb, EI),
+                           affine(DI, I, [D * row]),
+                           index_read(Dl, delta, DI),
+                           affine(Sum, 0, [1 * E, 1 * Dl]),
+                           reglu(Out, m_all, Sum) ]) ),
+            VecOps),
+    append([Guards, RowOps, Mask, VecOps], Ops),
+    cir_eval(Decls, Ops, S0, Sf),
+    cir_get_status(Sf, Status),
+    cir_get_wire(Sf, out_ok, Ok),
+    (   Ok =:= 1
+    ->  findall(V, ( between(0, DMax, I), atom_concat(sv_out_, I, Wn),
+                     cir_get_wire(Sf, Wn, V) ), Vector)
+    ;   Vector = none
+    ).
+
+check_emb_table(Name, T, N) :-
+    must_be(list, T),
+    (   length(T, N) -> true ; domain_error(emb_table_size(Name, N), T) ),
+    cir_fp32_exact_int_max(M),
+    (   forall(member(X, T), ( integer(X), X >= -M, X =< M ))
+    ->  true
+    ;   domain_error(emb_table_on_exact_grid(Name), T)
+    ).
+
+:- dynamic sense_vector_cache/2.
+
+sense_vector_tables(Ss, Ws, Rs, Ns, Ks, SenseT, ConceptT) :-
+    (   sense_vector_cache(SenseT, ConceptT)
+    ->  true
+    ;   findall(I, ( member(R, Rs), member(St, Ss), member(Wd, Ws),
+                     role(Wd, St, C), word_sense(Wd, C, R, N), nth0(I, Ns, N) ), SenseT),
+        findall(KI, ( member(N, Ns), sense_concept(N, K), nth0(KI, Ks, K) ), ConceptT),
+        assertz(sense_vector_cache(SenseT, ConceptT))
+    ).
+
+%% vector_file is det.
+%  Reads {"mode", "d", "word_emb", "delta", "cases": [[Reg, State, Word], ...]}
+%  and writes one JSON line per case: {"vector": [...] or null, "status"}.
+vector_file :-
+    read_json_file(J),
+    atom_string(Mode, J.mode),
+    Tabs = emb(Mode, J.d, J.word_emb, J.delta),
+    forall(member([R, S, W], J.cases),
+           ( sense_vector(R, S, W, Tabs, V, St),
+             ( V == none -> VJ = null ; VJ = V ),
+             json_write_dict(user_output, _{vector: VJ, status: St}, [width(0)]),
+             nl )).
