@@ -1,5 +1,8 @@
 {
- "figures": [],
+ "figures": [
+  "examples/observed_word_sense/results/observed_o_pca_pooled.png",
+  "examples/observed_word_sense/results/observed_o_pca_token.png"
+ ],
  "models": {
   "random_init_0": {
    "hidden": 768,
@@ -2369,13 +2372,13 @@
    "revision": {
     "config_commit": "86b5e0934494bd15c9632b12f734a8a67f723594",
     "init_seed": 0,
-    "requested_revision": null,
+    "requested_revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
     "source": "bert-base-uncased",
     "tokenizer_class": "BertTokenizer",
     "vocab": 30522,
     "vocab_sha256": "25ce4a7706153b8eeccd8d00d16a81173c1409d7bbfebaee96b74d2e106f454a"
    },
-   "runtime_s": 11.66
+   "runtime_s": 11.48
   },
   "random_init_1": {
    "hidden": 768,
@@ -4745,13 +4748,13 @@
    "revision": {
     "config_commit": "86b5e0934494bd15c9632b12f734a8a67f723594",
     "init_seed": 1,
-    "requested_revision": null,
+    "requested_revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
     "source": "bert-base-uncased",
     "tokenizer_class": "BertTokenizer",
     "vocab": 30522,
     "vocab_sha256": "25ce4a7706153b8eeccd8d00d16a81173c1409d7bbfebaee96b74d2e106f454a"
    },
-   "runtime_s": 10.04
+   "runtime_s": 10.05
   },
   "random_init_2": {
    "hidden": 768,
@@ -7121,13 +7124,13 @@
    "revision": {
     "config_commit": "86b5e0934494bd15c9632b12f734a8a67f723594",
     "init_seed": 2,
-    "requested_revision": null,
+    "requested_revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
     "source": "bert-base-uncased",
     "tokenizer_class": "BertTokenizer",
     "vocab": 30522,
     "vocab_sha256": "25ce4a7706153b8eeccd8d00d16a81173c1409d7bbfebaee96b74d2e106f454a"
    },
-   "runtime_s": 11.16
+   "runtime_s": 11.02
   },
   "trained": {
    "hidden": 768,
@@ -9497,13 +9500,13 @@
    "revision": {
     "config_commit": "86b5e0934494bd15c9632b12f734a8a67f723594",
     "model_commit": "86b5e0934494bd15c9632b12f734a8a67f723594",
-    "requested_revision": null,
+    "requested_revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
     "source": "bert-base-uncased",
     "tokenizer_class": "BertTokenizer",
     "vocab": 30522,
     "vocab_sha256": "25ce4a7706153b8eeccd8d00d16a81173c1409d7bbfebaee96b74d2e106f454a"
    },
-   "runtime_s": 15.81
+   "runtime_s": 21.83
   }
  },
  "o_crossed_bootstrap_samples": {
@@ -25974,5 +25977,5 @@
   "torch": "2.13.0+cu130",
   "transformers": "5.14.1"
  },
- "runtime_s": 48.81
+ "runtime_s": 54.54
 }
