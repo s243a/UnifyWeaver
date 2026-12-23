@@ -141,7 +141,8 @@ range is empty for a negative `n` and runs `n` times otherwise, and the body onl
 negates `s`. (`int_cases` and `iterate` are the checker's notation, as
 `Either Panic` is T1's, not AnTT names.) The loop has no `i64` arithmetic (the
 range counts itself), so it can't panic and no T3 step follows. Side conditions:
-the outline above; `s` a `let mut` with a literal start and not the parameter's
+the function takes exactly one `i64` parameter and has no `requires` (dot's
+review of 449d76a); the outline above; `s` a `let mut` with a literal start and not the parameter's
 name; the range from the literal 1 to `n`, its variable `_`; the body exactly
 `s = !s`; the tail exactly `0 <= n && s`; no exit (a complete parse).
 
@@ -155,7 +156,8 @@ induction on `k`, together with `QN k ≡ iterate k not C'`), so
 equations exactly (either order), binders that hide none of the names the bodies
 read, `Bool`, `true` and `false` from `std.Bool`, `zero`, `suc` and `ℕ` from
 `Prim.Native.Nat`, `pos`, `negsuc` and `ℤ` from `RattleIntegers.Integer`,
-`P : ℤ → Bool` and `PN, QN : ℕ → Bool`. T5 and T6 match when `B` is `C`.
+`P : ℤ → Bool` and `PN, QN : ℕ → Bool`, one signature each. T5 and T6 match
+when `B` is `C`.
 
 After rewriting, both sides are AnTT-like terms. They are equivalent when they
 are equal after renaming bound variables and unfolding generated definitions.
@@ -300,8 +302,11 @@ reference.
   definition that calls itself, a binder that hides the other definition, `true`
   for a negative `n`, `Bool` from another module or not imported, another
   signature or none), a missing fact (unknown) and a contradictory one (checker
-  error). The theorems' statements are sampled with three wrong ones: the case
-  split without its negsuc case, one flip too many, and the pair's other base.
+  error), plus a second or duplicate parameter, a requires, and two signatures
+  for one definition. The theorems' statements are sampled on `n` in
+  `i64::MIN..999` (reported with its edge values; an `n` past the loop fuel is
+  inconclusive) with three wrong ones: the case split without its negsuc case,
+  one flip too many, and the pair's other base.
 - **R4:** for each contract whose rewrite matched, emit the `proofs/Lib.antt` that
   names the matching lemma, as in `accumulated`, so a Rattle build has the
   proof to check.

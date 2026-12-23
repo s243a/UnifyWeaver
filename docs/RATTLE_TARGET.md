@@ -736,7 +736,10 @@ What the checks claim for the plain form:
   the flip loop into a case split on the sign of `n`, and T6 turns the specs' mutual
   pair into the same case split (slice R5 in
   [proposals/RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md)). This is
-  where `n` above 999 is covered.
+  where `n` above 999 is covered. R5 takes exactly one `i64` parameter and no
+  `requires`. Its sampled check of the theorems draws `n` from the same
+  `i64::MIN..999` and says so (`rewrite_check.pl --samples` prints the range and
+  the edge values); an `n` past the loop fuel is inconclusive, never a mismatch.
 - **Not checked:** a Rattle build. Rattle may also want the loop's termination shown or
   `mutual` written as `abbrev mutual` for the proof; that is for R4.
 
