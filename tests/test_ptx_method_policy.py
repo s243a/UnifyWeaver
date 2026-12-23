@@ -124,7 +124,10 @@ class ChainTest(unittest.TestCase):
         _p, chain = chain_for(predicate, facts, program_text=text, options=options)
         got = chain.run_cpu(rows)
         rp = chain.row_predicates["lowered(rows)"]
-        device = rp.run_cpu(rows, passes=rp.default_max_passes if rp.loop else None)
+        # The checked wrapper's cap for host passes; the in-kernel loop
+        # takes none, its trips compiled in (note §11.10).
+        host_passes = rp.loop and not rp.in_kernel
+        device = rp.run_cpu(rows, passes=rp.default_max_passes if host_passes else None)
         big = text.replace(f"max_depth({bound_from})", f"max_depth({bound_to})")
         want = R.oracle([], predicate, facts, rows, program_text=big, options=options)
         for r, g, d, w in zip(rows, got, device, want):
@@ -165,12 +168,26 @@ class ChainTest(unittest.TestCase):
         facts = T.tree_facts(T.DECL_TREE)
         ids = list(range(0, 9))
         rows = [[a, b] for a in ids for b in ids]
+        # A size limit just below the single pass forces passes: by
+        # default the in-kernel loop, with in_kernel false host passes
+        # (note §11.10).
+        single = len(R.lower([], "walk_distance/3", facts,
+                             program_text=T.walk_text(2))["case"]["ops"])
         for options in (None, {"levels_per_pass": 1},
-                        {"levels_per_pass": 1, "in_kernel": True}):
+                        {"levels_per_pass": 1, "in_kernel": True},
+                        {"max_ops": single - 1},
+                        {"max_ops": single - 1, "in_kernel": False}):
             with self.subTest(options=options):
                 got, device = self.compare_with_larger_bound(
                     "walk_distance/3", T.walk_text(2), facts, rows, 2, 64, options=options)
                 self.assertIn("incomplete", {d["status"] for d in device})
+                if options and "max_ops" in options:
+                    _p, chain = chain_for("walk_distance/3", facts, program_text=T.walk_text(2),
+                                          options=options)
+                    rp = chain.row_predicates["lowered(rows)"]
+                    self.assertGreater(rp.budget["passes"], 1)
+                    self.assertEqual(bool(rp.in_kernel), "in_kernel" not in options)
+                    self.assertEqual(rp.passes, 1 if rp.in_kernel else rp.budget["passes"])
                 valid, want = T.definition_rows(facts, rows)
                 self.assertTrue(valid)
                 self.assertEqual([T.as_definition(g) for g in got], want)
@@ -339,6 +356,43 @@ class TorchChainTest(unittest.TestCase):
             self.assertEqual(R.STATUS_NAMES[int(r["status"][i])], w["status"], rows[i])
             self.assertEqual(int(r["bad"][i]), int(w["bad"]), rows[i])
             self.assertEqual(op.method_names[int(r["method"][i])], w["method"], rows[i])
+
+    def test_in_kernel_default_one_launch(self):
+        # Note §11.10: under a size limit that forces passes, the chain's
+        # op is the in-kernel loop: one row-kernel launch (counted), the
+        # same rows as run_cpu, rows answered on the device untouched and
+        # rows past the bound finished by the host. A pass cap is refused,
+        # since the trips are compiled in.
+        import torch
+        facts = T.tree_facts(T.DECL_TREE)
+        text = T.walk_text(2)
+        single = len(R.lower([], "walk_distance/3", facts, program_text=text)["case"]["ops"])
+        options = {"max_ops": single - 1}
+        _p, chain = chain_for("walk_distance/3", facts, program_text=text, options=options)
+        op = PM.MethodChainOp(chain)
+        self.assertTrue(op.op.rp.in_kernel)
+        launches = []
+        real = op.op._launch
+        op.op._launch = lambda kin: (launches.append(int(kin.shape[0])), real(kin))[1]
+        ids = list(range(0, 9))
+        rows = [[a, b] for a in ids for b in ids]
+        x = torch.tensor(rows, dtype=torch.int64)
+        r = op.checked(x)
+        self.assertEqual(launches, [len(rows)])            # one launch, every row
+        want = chain.run_cpu(rows)
+        for i, w in enumerate(want):
+            if w["status"] == "ok" and int(w["bad"]) == 0:
+                self.assertEqual(r["outputs"][i].tolist(), [int(v) for v in w["outputs"]], rows[i])
+            self.assertEqual(R.STATUS_NAMES[int(r["status"][i])], w["status"], rows[i])
+            self.assertEqual(int(r["bad"][i]), int(w["bad"]), rows[i])
+            self.assertEqual(op.method_names[int(r["method"][i])], w["method"], rows[i])
+        got = {tuple(row): (R.STATUS_NAMES[int(r["status"][i])], int(r["bad"][i]),
+                            op.method_names[int(r["method"][i])]) for i, row in enumerate(rows)}
+        self.assertEqual(got[(0, 1)][1:], (1, "lowered(rows)"))     # bad ID: device-terminal
+        self.assertEqual(got[(1, 1)], ("ok", 0, "lowered(rows)"))   # answered on the device
+        self.assertEqual(got[(7, 1)], ("ok", 0, "host(swi)"))      # depth 3: past the bound
+        with self.assertRaises(ValueError):
+            op.checked(x, max_passes=2)
 
     def test_checked_packs_host_lists(self):
         import torch

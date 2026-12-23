@@ -58,7 +58,7 @@ others are `incomplete`.
 | Command line for both (JSON in, JSON out) | `scripts/ptx_rows.pl` |
 | Row kernel, prior launches, PyTorch op | `src/unifyweaver/targets/wam_circuit_py/ptx_rows.py` |
 | Tests | `tests/test_ptx_row_lower.pl`, `tests/test_ptx_rows.py` |
-| GPU checks | [`gpu_check.py`](gpu_check.py) |
+| GPU checks | [`gpu_check.py`](gpu_check.py); the in-kernel default under `max_ops` (note §11.10): [`gpu_check_in_kernel_default.py`](gpu_check_in_kernel_default.py) |
 
 ## Load checks run first
 
