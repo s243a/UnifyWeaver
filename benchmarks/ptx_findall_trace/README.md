@@ -146,7 +146,9 @@ Notes on reading these ([dot] on the results):
   `cuda` and the op's first call loaded it again for `cuda:0`. So the
   cold cost of one load is the JIT column, and the peak RSS, which is
   for the whole findall/count child process and not per role, may
-  include two loaded copies.
+  include two loaded copies. The child now records the op's kernel and
+  table cache entries after the first call and stops unless both are 1.
+  Use the corrected harness for all new before/after measurements.
 - **End to end.** At M = 175, 230 ms end to end (rows in from the host,
   results back) against 143 ms for the resident op is about 87 ms of
   host and transfer overhead in aggregate, not a measured copy time. The
@@ -160,8 +162,11 @@ Notes on reading these ([dot] on the results):
 - **Private placements.** At the width every folder needs (M = 222,
   100,576 ops) the findall child reached its 600 s budget during its
   first call (that is the child's wall cap, not a measured 600 s call).
-  The child runs the list before the count, so that child measured no
-  count; the count for the same facts, S and rows ran in the M = 64
+  This was observed under the old double-load harness, so it does not
+  establish that the corrected harness would reach 600 s or 4.9 GB
+  ([dot]); likewise every peak RSS here is a historical pair-process
+  peak, not the expected new one. The child runs the list before the
+  count, so that child measured no count; the count for the same facts, S and rows ran in the M = 64
   config (a count does not depend on M): kernel 3.2 ms, JIT 0.14 s.
 - **Caps.** The RAM and wall caps supervise the GPU child only. Lowering
   and export run in the parent, outside them, and `--stage-budget-s` is

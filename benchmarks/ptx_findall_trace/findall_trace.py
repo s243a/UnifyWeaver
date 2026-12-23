@@ -555,6 +555,15 @@ def child(job_path: str) -> None:
         op(x1)
         sync()
         cold["first_call_s"] = round(time.perf_counter() - t, 4)
+        # The preload and the first call must share one loaded kernel and one
+        # table upload ([dot]): a second entry means a second JIT was timed.
+        cold["kernel_cache_entries"] = len(op._kernels)
+        cold["table_cache_entries"] = len(op._tables)
+        if cuda and (len(op._kernels) != 1 or len(op._tables) != 1):
+            res["cold"][role] = cold
+            print("RESULT " + json.dumps(res), flush=True)
+            raise SystemExit(f"{role}: {len(op._kernels)} kernel and {len(op._tables)} "
+                             "table cache entries after the first call, expected 1 and 1")
         res["cold"][role] = cold
         ops[role] = op
     # Correctness gate: the whole checked slice against the reference.
