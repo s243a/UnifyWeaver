@@ -41,6 +41,14 @@ test(markers_do_not_move_the_state) :-
 
 % "can" and "fly" play a noun inside a noun phrase and keep their lexicon
 % class (a modal, a verb) elsewhere: the grammar picks the role.
+% With the word unbound, role/3 enumerates every word (the extra words
+% too), each once, in every state.
+test(role_enumerates_words) :-
+    all_words(Ws), msort(Ws, Sorted),
+    forall(member(S, [start, after_det, after_subj]),
+           ( findall(W, role(W, S, _), Got), msort(Got, GotS),
+             assertion(GotS == Sorted) )).
+
 test(role_depends_on_the_state) :-
     role(can, after_det, C1), assertion(C1 == noun),
     role(can, after_subj, C2), assertion(C2 == aux),

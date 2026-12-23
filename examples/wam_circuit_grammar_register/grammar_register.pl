@@ -128,17 +128,19 @@ all_words(Ws) :-
     findall(W, extra_lex(W, _), W1),
     append(W0, W1, Ws).
 
-%% role(?Word, +State, -Class) is semidet.
+%% role(?Word, +State, -Class) is nondet.
+%  With Word bound, at most one Class; with Word unbound, every word.
 %  The class a word plays in a parse state. Inside a noun phrase (after a
 %  determiner or an adjective) "can" and "fly" are nouns; elsewhere they
 %  keep their lexicon class (a modal, a verb).
 role(W, S, noun) :-
-    memberchk(W, [can, fly]),
-    memberchk(S, [after_det, after_adj]), !.
-role(W, _, C) :-
-    lex(W, C), !.
-role(W, _, C) :-
-    extra_lex(W, C).
+    member(W, [can, fly]),
+    memberchk(S, [after_det, after_adj]).
+role(W, S, C) :-
+    (   lex(W, C)
+    ;   extra_lex(W, C)
+    ),
+    \+ ( memberchk(W, [can, fly]), memberchk(S, [after_det, after_adj]) ).
 
 % ---------------------------------------------------------------------------
 % Senses: the register and the role pick the sense

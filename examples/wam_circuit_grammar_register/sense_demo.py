@@ -71,9 +71,10 @@ FROZEN_ARMS = ("W", "C", "Flr", "Frot")
 DISTRACTORS = ("old", "new", "big", "quick")
 # Added after the first run (not predeclared): the unrelated adjectives
 # above are rarer training targets than sick and cool, so a word's bias
-# alone can beat them. The frequency-matched distractor is the frequent
-# word of the *other* concept, as often a training target as the rare
-# word: can the model tell that the rare sense fits this context better?
+# alone can beat them. The approximately frequency-matched distractor is
+# the frequent word of the *other* concept (20 training targets, against
+# 20 + k for the rare word): can the model tell that the rare sense fits
+# this context better?
 CROSS_DISTRACTOR = {("praise", "sick"): ("cold",), ("temp", "cool"): ("awesome",)}
 # Same-concept competitors (secondary; a shared delta can't separate them).
 SAME_CONCEPT = {("praise", "sick"): ("cool", "awesome"), ("temp", "cool"): ("cold",)}
@@ -194,15 +195,24 @@ def check_sense_counts(G: fd.Grammar, tr, k: int, n_freq: int) -> Dict[str, obje
     others = {key: n for key, n in c.items() if key.split("/")[0] in SENSE_WORDS and key not in want}
     if got != want or others:
         raise ValueError(f"routed sense counts {got} (want {want}), unexpected {others}")
-    # per concept: positive targets of senses that aren't the concept's anchor word
+    # Per concept: positive targets of its senses (what a concept delta
+    # sees), and, for concepts with an anchor, targets of words other than
+    # the anchor (the only direct positives a rotation angle gets; a
+    # concept with no anchor has none). Zeros are listed.
     sc = G.t["sense_concept"]
     anchor = G.t["concept_anchor"]
-    per_concept = Counter()
+    concepts = G.t["concepts"]
+    per_concept = {c: 0 for c in concepts if c != "plain"}
+    rotation = {concepts[i]: 0 for i, a in enumerate(anchor) if a >= 0}
     for w, s in routed_senses(G, tr):
         kk = sc[G.senses.index(s)]
-        if G.t["concepts"][kk] != "plain" and (anchor[kk] < 0 or G.words[anchor[kk]] != w):
-            per_concept[G.t["concepts"][kk]] += 1
-    return {"per_sense": got, "non_anchor_targets_per_concept": dict(per_concept)}
+        if concepts[kk] == "plain":
+            continue
+        per_concept[concepts[kk]] += 1
+        if anchor[kk] >= 0 and G.words[anchor[kk]] != w:
+            rotation[concepts[kk]] += 1
+    return {"per_sense": got, "targets_per_concept": per_concept,
+            "anchored_non_self_targets": rotation}
 
 
 # ---------------------------------------------------------------------------
@@ -414,15 +424,22 @@ def train(model: Model, tr, steps: int = 400, lr: float = 0.05, l2: float = 1e-3
 
 def param_count(arm: str, D: int, G: fd.Grammar) -> Dict[str, int]:
     """Second-layer parameters only (the scorer, E and grammar are shared
-    by every arm), and the id tables each arm keeps."""
+    by every arm). ``second_layer_params`` counts the *effective* ones
+    (rows of non-plain senses or concepts; for Frot, angles of anchored
+    concepts); ``stored_entries`` the tensors as allocated, plain's and
+    unanchored rows included; ``id_tables`` the integer maps each arm also
+    keeps (sense ids, sense to concept, concept to anchor), not counted
+    as parameters."""
     NS, NK = len(G.senses), len(G.t["concepts"])
     nonplain_s, nonplain_k = NS - 1, NK - 1
     second = {"W": 0, "S": nonplain_s * D, "C": nonplain_k * D, "Cshuf": nonplain_k * D,
               "Flr": nonplain_k * 2 * D * RANK,
               "Frot": int(sum(a >= 0 for a in G.t["concept_anchor"])),
               "I": nonplain_s * D}[arm]
+    stored = {"W": 0, "S": NS * D, "C": NK * D, "Cshuf": NK * D, "Flr": NK * 2 * D * RANK,
+              "Frot": NK, "I": NS * D}[arm]
     ids = {"W": 0, "S": 1, "C": 2, "Cshuf": 2, "Flr": 2, "Frot": 3, "I": 1}[arm]
-    return {"second_layer_params": second, "id_tables": ids}
+    return {"second_layer_params": second, "stored_entries": stored, "id_tables": ids}
 
 
 # ---------------------------------------------------------------------------
