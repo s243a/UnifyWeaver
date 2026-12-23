@@ -60,7 +60,10 @@ def gpu_table(recs: List[Dict[str, Any]]) -> str:
                             f"{r['outcome']} ({r.get('last_phase', '')}) | {jit} | {r.get('peak_host_rss_mb', '')} | - | - | - | - | - |")
                 continue
             def pair(k):
-                return f"{st[f'findall_{k}']['median']:.3f} / {st[f'count_{k}']['median']:.3f}"
+                def one(role):
+                    v = st.get(f"{role}_{k}")
+                    return f"{v['median']:.3f}" if v else "-"
+                return f"{one('findall')} / {one('count')}"
             b = st["bytes"]
             rows.append(f"| {name(r)} | {r['pred']} | {r['M']} | {r.get('findall_ir_ops')} | {r['outcome']} | "
                         f"{jit} | {r.get('peak_host_rss_mb')} | {R} | {pair('kernel_ms')} | {pair('op_ms')} | "

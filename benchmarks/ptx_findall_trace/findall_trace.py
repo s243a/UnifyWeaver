@@ -401,14 +401,20 @@ def gpu_stage(args) -> None:
                       "findall": {k: v for k, v in pair["findall"].items() if k not in ("export", "rp")},
                       "count": {k: v for k, v in pair["count"].items() if k not in ("export", "rp")}}, sink)
                 continue
+            roles = ["findall", "count"]
             if pair["findall"]["ir_ops"] > args.max_ops:
-                emit({**base, "outcome": "not_attempted", "reason": f"findall IR ops over --max-ops {args.max_ops}"}, sink)
+                # The count control still runs: if it alone hits a cap, that
+                # points at proof iteration rather than packing ([dot]).
+                roles = ["count"]
+                base["findall_outcome"] = f"not_attempted: IR ops over --max-ops {args.max_ops}"
+            if pair["count"]["ir_ops"] > args.max_ops:
+                emit({**base, "outcome": "not_attempted", "reason": f"IR ops over --max-ops {args.max_ops}"}, sink)
                 continue
             ref = Reference(w, c["pred"], c["M"], c["K"])
             job = tempfile.NamedTemporaryFile("w", suffix=".json", dir=scratch, delete=False)
             rmax = max(args.R)
             rows = W.sample_rows(w, rmax, args.seed)
-            json.dump({"findall": pair["findall"]["export"], "count": pair["count"]["export"],
+            json.dump({**{r: pair[r]["export"] for r in roles}, "roles": roles,
                        "rows": rows, "R": args.R, "warmups": args.warmups, "trials": args.trials,
                        "want_findall": [ref.findall(x) for x in rows[:args.check_rows]],
                        "want_count": [ref.count(x) for x in rows[:args.check_rows]],
@@ -516,9 +522,10 @@ def child(job_path: str) -> None:
     res["cold"]["cuda_init_s"] = round(time.perf_counter() - t0, 3)
     res["gpu"] = torch.cuda.get_device_name(dev) if cuda else "none (dry run: simulator on CPU)"
     ops = {}
+    roles = job.get("roles", ["findall", "count"])
     level = job.get("jit_opt_level", "auto")
     level = None if level == "default" else (level if level == "auto" else int(level))
-    for role in ("findall", "count"):
+    for role in roles:
         cold: Dict[str, Any] = {}
         phase(f"{role}:emit")
         t = time.perf_counter()
@@ -552,7 +559,7 @@ def child(job_path: str) -> None:
     nchk = len(job["want_findall"])
     xc = torch.tensor([[r] for r in job["rows"][:nchk]], dtype=torch.int64, device=dev)
     bad_rows = {}
-    for role in ("findall", "count"):
+    for role in roles:
         outs, bad, st = ops[role](xc)
         outs, bad, st = outs.cpu().tolist(), bad.cpu().tolist(), st.cpu().tolist()
         wrong = 0
@@ -574,14 +581,14 @@ def child(job_path: str) -> None:
         x = torch.tensor([[v] for v in rows], dtype=torch.int64, device=dev)
         xh = x.cpu()
         kin = x.to(torch.float32).contiguous()
-        for role in ("findall", "count"):
+        for role in roles:
             for _ in range(job["warmups"]):
                 ops[role](x)
                 ops[role]._launch(kin)
         sync()
-        samples = {f"{role}_{kind}": [] for role in ("findall", "count")
+        samples = {f"{role}_{kind}": [] for role in roles
                    for kind in ("op_ms", "kernel_ms", "e2e_ms")}
-        order = ["findall", "count"]
+        order = list(roles)
         for trial in range(job["trials"]):
             for role in (order if trial % 2 == 0 else order[::-1]):
                 op = ops[role]
@@ -597,16 +604,16 @@ def child(job_path: str) -> None:
                      "q1": round(statistics.quantiles(v, n=4)[0], 4) if len(v) >= 4 else None,
                      "q3": round(statistics.quantiles(v, n=4)[2], 4) if len(v) >= 4 else None}
                  for k, v in samples.items()}
-        out_cols = len(ops["findall"].rp.outputs) - 1
         stats["bytes"] = {
-            "findall_dense_out": r * 4 * (out_cols + 2),          # outputs + bad + status
+            "findall_dense_out": r * 4 * (m + 3),                 # length, M elements, bad, status
             "count_out": r * 4 * 3,
             "csr_equivalent": 4 * (r + 1) + 4 * sum(min(v, m) for v in live if v <= m) + r * 8,
             "A_complete": sum(v for v in live if v <= m),
             "rows_over_M": sum(1 for v in live if v > m),
         }
-        stats["delta_kernel_ms"] = round(stats["findall_kernel_ms"]["median"]
-                                         - stats["count_kernel_ms"]["median"], 4)
+        if len(roles) == 2:
+            stats["delta_kernel_ms"] = round(stats["findall_kernel_ms"]["median"]
+                                             - stats["count_kernel_ms"]["median"], 4)
         res["warm"][str(r)] = stats
     res["peak_gpu_mb"] = round(torch.cuda.max_memory_allocated(dev) / 2**20, 1) if cuda else None
     res["launches_per_call"] = 1
