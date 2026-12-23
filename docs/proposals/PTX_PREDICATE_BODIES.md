@@ -1373,10 +1373,9 @@ need more out of resumption:
   its own levels and can't suspend at a pass boundary;
 - another bounded recursion inside the aggregate (`nested_recursion`): the
   §8.2 rule 1 check now looks inside aggregate and `findall/3` goals;
-- an aggregate's result as the addend after the call, other than a
-  count with a range (below): a `sum`, `max` or `min` result
-  (`addend_no_range(Op)`; a signed sum needs its own lower and upper
-  bounds, later).
+- an aggregate's result as the addend after the call without a range
+  (below): another aggregate operation (`addend_no_range(Op)`), or a
+  `sum`, `max` or `min` whose template's range is unknown.
 
 Each of these keeps slice 3's full unrolling inside the pass kernel, with
 the reason in `loop.sites`, as before. What resumes is an aggregate whose
@@ -1415,11 +1414,56 @@ counted at its cap:
   goal is off the path. A label that can't be matched is
   `count_range_unknown`.
 - **Checked by the lowering** **[dot]**. The plan marks each counted
-  occurrence with its cap in the site's clauses (`'$count_cap'(N, G)`),
+  occurrence with its cap in the site's clauses (now `'$agg_range'(agg(count, N, 1-1, 0-N), G)`),
   and the lowering refuses the predicate (`count_range_mismatch`) if that
   enumeration emits more than `N` slots before the reduction. Fewer is
   fine: `N` is a bound, not an answer count. The export's site lists the
   caps (`count_caps`).
+
+**Sum, max and min as the addend** (Dec 23, findall design-space note
+§5A, **[dot]** on the plan). `aggregate_all(sum(W), wts(X, W), S)` before
+the call and `D is D0 + S` (or `- S`) after it resume under the same path
+and freshness rules as the count, with these ranges:
+
+- **The template.** For `sum`, an integer `c`, or a variable; for `max`
+  and `min`, a variable only (an integer template is refused, as SWI's
+  empty case differs). The variable occurs nowhere in the clause but in
+  the aggregate (by identity), and its first mention among the top-level
+  goals of the aggregate's goal is a fact table goal with it at column
+  `j`, so every successful proof binds it from that table. Its range is
+  the hull of 0 (padding, an empty table) and column `j` over every
+  loaded fact, the snapshot the lowering builds its tables from. Anything
+  else is `addend_template_range_unknown(Op)` or
+  `aggregate_template_not_fresh`; an aggregate off the path is
+  `aggregate_not_on_path` (`count_*` names stay for counts).
+- **The result.** `sum`: `N` slots, as for the count (the classifier's
+  label under checked load obligations), so `N · lo .. N · hi`; every
+  running partial of the enumeration is in it too, and keeps its exact
+  checks. `max`/`min`: `lo .. hi` (0 only a safe widening: with no proof
+  they fail, and the clause fails before the call).
+- **Signed, per occurrence** **[dot]**. Each addend term's interval,
+  negated when its sign is negative, adds its positive part to `Ehi` and
+  its negative part to `Elo`; the base outputs give `Blo .. Bhi`. The site
+  resumes when `max(0, Bhi) + (K + 1) · Ehi ≤ 2^24` and
+  `min(0, Blo) + (K + 1) · Elo ≥ -2^24`. That bounds every subset of the
+  individual contributions, so no partial sum and no `acc` value leaves
+  the grid in any order. The net addend is never formed first:
+  `D is D0 + C - C` from 2^24 is 0 a level, but `D0 + C` fails first, so
+  it unrolls (`total_not_bounded(16777237)`), as does the two-step
+  `D1 is D0 + C, D is D1 - C`. It accepts everything the old
+  `(K + 1) · max|E| + max|base|` bound did, plus a negative addend from a
+  large base (`D is D0 - C` from 2^24). `total_not_bounded(T)` names the
+  side that broke.
+- **Checked by the lowering.** The plan marks each occurrence with its
+  range (`'$agg_range'(agg(Op, N, TLo-THi, RLo-RHi), G)`). The lowering
+  refuses the predicate when a `count` or `sum` emits more than `N` slots
+  (`count_range_mismatch`), or when a slot of a `sum`, `max` or `min` has
+  a value whose interval over the ops emitted (a table read: the table's
+  range; `reglu`: relu of the gate times the value; `affine`: by sign;
+  an op's 0/1 result: 0..1; anything else: the whole grid) leaves
+  `TLo .. THi` (`agg_range_mismatch`). The export's site lists the counts'
+  caps (`count_caps`, as before) and every aggregate addend's
+  `addend_ranges` (`op`, `slots`, `template`, `range`).
 
 A total past 2^24 still unrolls (`total_not_bounded(T)`), and the
 unrolled kernel checks each sum as SWI evaluates it. The bound is
