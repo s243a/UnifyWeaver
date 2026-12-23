@@ -165,7 +165,11 @@ class SenseDemoTest(unittest.TestCase):
                 self.assertEqual(routed.count(("cool", "chilly")), k)
                 self.assertEqual(routed.count(("sick", "ill")), 20)
                 self.assertEqual(routed.count(("cool", "excellent")), 20)
-        self.assertEqual(tr["sense_counts"]["non_anchor_targets_per_concept"]["praise"], 26)
+        c = tr["sense_counts"]
+        self.assertEqual(c["anchored_non_self_targets"], {"praise": 26, "cold_temp": 6})
+        self.assertNotIn("illness", c["anchored_non_self_targets"])     # no anchor
+        tr0, _ = self.sd.build_data(self.G, 0, 0)
+        self.assertEqual(tr0["sense_counts"]["anchored_non_self_targets"]["cold_temp"], 0)
 
     def test_training_and_exact_lookup(self):
         data = self.sd.build_data(self.G, 0, 0)
@@ -182,6 +186,7 @@ class SenseDemoTest(unittest.TestCase):
         self.assertTrue(np.isfinite(res["train_loss"]))
         self.assertTrue(np.all(np.isfinite(p["theta"])))
         self.assertEqual(res["second_layer_params"], 2)
+        self.assertEqual(res["stored_entries"], len(self.G.t["concepts"]))
 
 
 if __name__ == "__main__":
