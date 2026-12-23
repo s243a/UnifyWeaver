@@ -149,6 +149,13 @@ and lists in read and write mode.
 **W2 More indexing and cut.** `switch_on_term`, `switch_on_structure`,
 `get_level`, `cut_to`, `cut_ite` (if-then-else), and `\+` as the shared
 compiler emits it.
+*(In: see [RATTLE_TARGET.md](../RATTLE_TARGET.md), "Stage 5, W2". W2 compiles
+with the shared compiler's `ite_use_y_level(true)`, so if-then-else and `\+`
+come out as `get_level Yn` / `cut Yn` rather than `cut_ite` and the hard-cut
+negation, which drops choice points made before the negation; `cut_ite` stays
+refused. W2 also runs the `try`/`retry`/`trust` chains for one key matching
+several clauses, and moves temporaries the compiler keeps live across a call
+into permanent registers.)*
 
 **W3 All answers.** Backtrack after each answer and print them all as SWI's
 `forall(Goal, print(Bindings))` does, duplicates included.

@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Rattle baseline WAM runtime (stage 5, slice W1).
+// Rattle baseline WAM runtime (stage 5, slices W1 and W2).
 // docs/proposals/RATTLE_STAGE5_WAM_PLAN.md. A fixed template: the generator
 // appends the program, its name tables and a driver main. Rust dialect only.
 // No unsafe, no printing: every stop is a value that main reports.
@@ -44,10 +44,13 @@ enum Builtin {
     ArEq,
     ArNe,
     Unify,
+    /// true/0 and fail/0 (false/0 too): no arguments read.
+    True,
+    Fail,
 }
 
-/// The W1 instruction set. Functors are (functor id, arity); labels are
-/// resolved to program counters at generation.
+/// The W1 and W2 instruction set. Functors are (functor id, arity); labels
+/// are resolved to program counters at generation.
 #[derive(Clone, PartialEq, Eq, Debug)]
 enum Instr {
     GetVariable(Reg, Reg),
@@ -74,9 +77,30 @@ enum Instr {
     Call(u32),
     Execute(u32),
     Proceed,
-    TryMeElse(u32, u32),
+    /// Alternative, predicate arity, and whether the choice point also saves
+    /// the temporaries: true for a choice inside a clause body (if-then-else,
+    /// disjunction, negation), whose alternative may read a temporary set
+    /// before it; false at a clause boundary.
+    TryMeElse(u32, u32, bool),
     RetryMeElse(u32),
     TrustMe,
+    /// A dispatch chain for one key that several clauses match (W2): try
+    /// pushes a choice point whose alternative is the next instruction and
+    /// jumps to a clause body; retry moves the alternative on; trust pops it.
+    Try(u32, u32),
+    Retry(u32),
+    Trust(u32),
+    Jump(u32),
+    /// get_level Yn: the choice-point count, kept in a permanent register.
+    GetLevel(Reg),
+    /// cut Yn: drop every choice point above the level kept in Yn (the
+    /// if-then-else condition's cut, and \+ as (G -> fail ; true)).
+    CutTo(Reg),
+    /// builtin_call !/0, the clause's cut: drop every choice point made since
+    /// the predicate was called. The flag is the generator's decision: true
+    /// reads the level the clause's environment saved at allocate, false the
+    /// cut register (a clause with no environment has made no call yet).
+    Cut(bool),
     /// Register, predicate arity, constants, functors, list target. A missing
     /// constant or functor fails; an unbound register falls through.
     SwitchOnTerm(Reg, u32, Vec<(Cell, Target)>, Vec<(u32, Target)>, Target),
@@ -146,6 +170,8 @@ const UNSET: u32 = u32::MAX;
 struct Frame {
     prev: u32,
     cont: u32,
+    /// The cut level of the clause that allocated this frame.
+    b0: u32,
     y: Vec<Cell>,
 }
 
@@ -162,7 +188,11 @@ struct Choice {
     trail: usize,
     heap: usize,
     frames: usize,
+    ytrail: usize,
+    b0: u32,
     args: Vec<Cell>,
+    /// The temporaries, saved only for a choice inside a clause body.
+    temps: Option<Vec<Cell>>,
 }
 
 /// One functor: its name's atom id, its arity, and whether SWI prints it as
@@ -181,7 +211,15 @@ struct Machine {
     frames: Vec<Frame>,
     e: u32,
     choices: Vec<Choice>,
+    /// The cut register: the choice-point count when the running predicate
+    /// was called.
+    b0: u32,
     trail: Vec<u32>,
+    /// Permanent-register writes to a frame older than the newest choice
+    /// point: (frame, slot, old value), undone on backtracking (W2: the
+    /// generator moves a temporary live across a call into a permanent
+    /// register, which a clause may write again after a choice point).
+    ytrail: Vec<(u32, u32, Cell)>,
     pc: u32,
     cont: u32,
     s: u32,
@@ -206,7 +244,9 @@ impl Machine {
             frames: Vec::new(),
             e: NONE,
             choices: Vec::new(),
+            b0: 0,
             trail: Vec::new(),
+            ytrail: Vec::new(),
             pc: 0,
             cont: HALT,
             s: 0,
@@ -387,6 +427,17 @@ impl Machine {
     }
 
     fn set(&mut self, r: Reg, c: Cell) -> Result<(), Stop> {
+        if let Reg::Y(i) = r {
+            let protected = match self.choices.last() {
+                Some(b) => (self.e as usize) < b.frames,
+                None => false,
+            };
+            if protected {
+                let old = self.peek(r)?;
+                self.tick()?;
+                self.ytrail.push((self.e, i, old));
+            }
+        }
         let slot = match r {
             Reg::A(i) => self.a.get_mut(i as usize),
             Reg::X(i) => self.x.get_mut(i as usize),
@@ -453,7 +504,16 @@ impl Machine {
 
     // --- choice points ---
 
-    fn push_choice(&mut self, alt: u32, arity: u32) -> Result<(), Stop> {
+    /// The choice-point count as a level.
+    fn level(&self) -> Result<u32, Stop> {
+        let n = self.choices.len();
+        if n >= u32::MAX as usize {
+            return Err(Stop::Resource(String::from("choice point limit reached")));
+        }
+        Ok(n as u32)
+    }
+
+    fn push_choice(&mut self, alt: u32, arity: u32, save_temps: bool) -> Result<(), Stop> {
         let n = arity as usize;
         if n > self.a.len() {
             return Err(Machine::broken("arity above the argument registers"));
@@ -464,6 +524,7 @@ impl Machine {
             args.push(self.a[i]);
             i += 1;
         }
+        let temps = if save_temps { Some(self.x.clone()) } else { None };
         self.choices.push(Choice {
             alt,
             e: self.e,
@@ -471,8 +532,36 @@ impl Machine {
             trail: self.trail.len(),
             heap: self.heap.len(),
             frames: self.frames.len(),
+            ytrail: self.ytrail.len(),
+            b0: self.b0,
             args,
+            temps,
         });
+        Ok(())
+    }
+
+    /// Drops every choice point above the level, then every frame that
+    /// neither a remaining choice point nor the current environment chain
+    /// can return to (a frame's prev is always below it).
+    fn cut_to(&mut self, level: u32) -> Result<(), Stop> {
+        self.settled()?;
+        let lv = level as usize;
+        // A level comes from a count taken before every choice point above
+        // it, which backtracking can't drop below while the cut is reachable.
+        if lv > self.choices.len() {
+            return Err(Machine::broken("cut level above the choice points"));
+        }
+        self.choices.truncate(lv);
+        let mut keep = match self.choices.last() {
+            Some(b) => b.frames,
+            None => 0,
+        };
+        if self.e != NONE && (self.e as usize) + 1 > keep {
+            keep = (self.e as usize) + 1;
+        }
+        if self.frames.len() > keep {
+            self.frames.truncate(keep);
+        }
         Ok(())
     }
 
@@ -491,8 +580,19 @@ impl Machine {
         }
         self.heap.truncate(b.heap);
         self.frames.truncate(b.frames);
+        while self.ytrail.len() > b.ytrail {
+            if let Some((f, i, old)) = self.ytrail.pop() {
+                if let Some(frame) = self.frames.get_mut(f as usize) {
+                    match frame.y.get_mut(i as usize) {
+                        Some(slot) => *slot = old,
+                        None => return Err(Machine::broken("permanent trail slot out of range")),
+                    }
+                }
+            }
+        }
         self.e = b.e;
         self.cont = b.cont;
+        self.b0 = b.b0;
         let mut i = 0;
         while i < b.args.len() {
             self.a[i] = b.args[i];
@@ -501,13 +601,25 @@ impl Machine {
         self.pc = b.alt;
         self.mode = Mode::Idle;
         self.ctx.clear();
-        // Temporaries are not live across a clause boundary, so a choice
-        // point doesn't save them; they are cleared, so a stale address into
-        // the truncated heap can't be read (a read is exit 7).
-        let mut j = 0;
-        while j < self.x.len() {
-            self.x[j] = Cell::Ref(UNSET);
-            j += 1;
+        // Temporaries are not live across a clause boundary, so a clause's
+        // choice point doesn't save them; they are cleared, so a stale address
+        // into the truncated heap can't be read (a read is exit 7). A choice
+        // inside a clause body saved them (they hold addresses below its heap
+        // top), and they are restored.
+        match b.temps {
+            Some(xs) => {
+                if xs.len() != self.x.len() {
+                    return Err(Machine::broken("saved temporaries of another size"));
+                }
+                self.x = xs;
+            }
+            None => {
+                let mut j = 0;
+                while j < self.x.len() {
+                    self.x[j] = Cell::Ref(UNSET);
+                    j += 1;
+                }
+            }
         }
         Ok(true)
     }
@@ -524,7 +636,7 @@ impl Machine {
             Target::Pc(p) => {
                 match prog.get(p as usize) {
                     Some(Instr::RetryMeElse(alt)) => {
-                        self.push_choice(*alt, arity)?;
+                        self.push_choice(*alt, arity, false)?;
                         self.pc = p + 1;
                     }
                     Some(Instr::TrustMe) => self.pc = p + 1,
@@ -620,6 +732,11 @@ impl Machine {
     }
 
     fn builtin(&mut self, b: Builtin) -> Result<bool, Stop> {
+        match b {
+            Builtin::True => return Ok(true),
+            Builtin::Fail => return Ok(false),
+            _ => {}
+        }
         let x = self.reg(Reg::A(0))?;
         let y = self.reg(Reg::A(1))?;
         match b {
@@ -777,7 +894,7 @@ impl Machine {
                 if self.frames.len() >= (u32::MAX - 1) as usize {
                     return Err(Stop::Resource(String::from("environment limit reached")));
                 }
-                let frame = Frame { prev: self.e, cont: self.cont, y: vec![Cell::Ref(UNSET); *n as usize] };
+                let frame = Frame { prev: self.e, cont: self.cont, b0: self.b0, y: vec![Cell::Ref(UNSET); *n as usize] };
                 self.e = self.frames.len() as u32;
                 self.frames.push(frame);
             }
@@ -801,12 +918,14 @@ impl Machine {
             }
             Instr::Call(p) => {
                 self.settled()?;
+                self.b0 = self.level()?;
                 self.cont = pc + 1;
                 self.pc = *p;
                 return Ok(true);
             }
             Instr::Execute(p) => {
                 self.settled()?;
+                self.b0 = self.level()?;
                 self.pc = *p;
                 return Ok(true);
             }
@@ -815,7 +934,7 @@ impl Machine {
                 self.pc = self.cont;
                 return Ok(true);
             }
-            Instr::TryMeElse(alt, arity) => self.push_choice(*alt, *arity)?,
+            Instr::TryMeElse(alt, arity, temps) => self.push_choice(*alt, *arity, *temps)?,
             Instr::RetryMeElse(alt) => match self.choices.last_mut() {
                 Some(b) => b.alt = *alt,
                 None => return Err(Machine::broken("retry_me_else without a choice point")),
@@ -824,6 +943,53 @@ impl Machine {
                 if self.choices.pop().is_none() {
                     return Err(Machine::broken("trust_me without a choice point"));
                 }
+            }
+            Instr::Try(t, arity) => {
+                self.push_choice(pc + 1, *arity, false)?;
+                self.pc = *t;
+                return Ok(true);
+            }
+            Instr::Retry(t) => {
+                match self.choices.last_mut() {
+                    Some(b) => b.alt = pc + 1,
+                    None => return Err(Machine::broken("retry without a choice point")),
+                }
+                self.pc = *t;
+                return Ok(true);
+            }
+            Instr::Trust(t) => {
+                if self.choices.pop().is_none() {
+                    return Err(Machine::broken("trust without a choice point"));
+                }
+                self.pc = *t;
+                return Ok(true);
+            }
+            Instr::Jump(t) => {
+                self.settled()?;
+                self.pc = *t;
+                return Ok(true);
+            }
+            Instr::GetLevel(r) => {
+                let lv = self.level()?;
+                self.set(*r, Cell::Int(lv as i64))?;
+            }
+            Instr::CutTo(r) => {
+                let lv = match self.reg(*r)? {
+                    Cell::Int(n) if n >= 0 && n < u32::MAX as i64 => n as u32,
+                    _ => return Err(Machine::broken("cut register holds no level")),
+                };
+                self.cut_to(lv)?;
+            }
+            Instr::Cut(from_frame) => {
+                let lv = if *from_frame {
+                    match self.frames.get(self.e as usize) {
+                        Some(f) => f.b0,
+                        None => return Err(Machine::broken("clause cut without an environment")),
+                    }
+                } else {
+                    self.b0
+                };
+                self.cut_to(lv)?;
             }
             Instr::SwitchOnTerm(r, arity, consts, funs, list) => {
                 let v = self.reg(*r)?;
@@ -902,6 +1068,7 @@ impl Machine {
         self.pc = entry;
         self.cont = HALT;
         self.e = NONE;
+        self.b0 = self.level()?;
         loop {
             if self.pc == HALT {
                 return Ok(true);
