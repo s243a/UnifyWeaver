@@ -1,0 +1,135 @@
+# Masked-context mapping to a priori word-sense embeddings
+
+**Proposal for UnifyWeaver · Draft, not implemented or evaluated**
+
+**Recommendation:** Train a small mapper to read BERT’s contextual state at the `[MASK]` position and choose among the declared senses of the actual word. Construct each candidate sense vector by turning the base word vector toward its concept anchor. Start with a fixed halfway rotation and compare it with one learned signed angle per concept, as in #4578. Retain the simpler version unless the learned rotations improve performance on genuinely fresh examples.
+
+Consider “The game was [MASK], and the crowd went wild.” The system knows that the missing word was *sick*, but does not know its sense. It must distinguish `sick/great` from `sick/ill`, return the evidence for each and, if justified, emit the `sick/great` vector. “She felt [MASK] and stayed home” can produce a different vector for the **same** word. “That was [MASK]” need not produce a confident decision.
+
+## Why the two experiments belong together
+
+The [observed-sense experiment (#4579)](https://github.com/s243a/UnifyWeaver/blob/1558785/examples/observed_word_sense/README.md) found that the masked token state alone recovered sense labels remarkably well on its synthetic corpus: macro clustering ARI 1.00 and held-out nearest-centroid accuracy 99.4%. The midpoint of the masked and unmasked token states scored 0.9875 ARI and 98.9% accuracy. The sentence-pooled primary passed its clustering and classification gates, but missed joint concept alignment. These results do not establish that BERT independently identified the missing word or that the midpoint is better than both endpoints.
+
+The [a priori experiment (#4578)](https://github.com/s243a/UnifyWeaver/blob/1558785/examples/wam_circuit_grammar_register/SENSE_EMBEDDINGS.md) supplied named word senses, shared concepts and a construction for a selected sense vector. Its learned rotation did not beat the word-only arm on the predeclared rare-sense test. In particular, when *cold* was its own anchor and rare `cool/chilly` had zero positive examples, the temperature angle had no direct positive non-anchor example. A fixed halfway turn can supply a candidate even in that case. Whether it supplies a useful candidate is the question.
+
+**The two midpoints are different.** #4579 used two observations of the same sentence (word masked and word present). Here the midpoint is between the lexical word vector and a declared concept anchor. The context chooses a target; it is not one of the endpoints of the target. Only one masked BERT pass is needed at inference for a single target word.
+
+## 1. Construct the a priori targets
+
+Keep word-specific IDs separate from shared concepts. `sick/great` and `cool/excellent` can both map to `praise` without being the same lexical sense. Retain `praise → awesome` and `cold_temp → cold`. Do not choose an illness anchor after inspecting test results. The existing unanchored `sick/ill` uses the base vector; disclose this asymmetry. In a subsequent balanced experiment, declare all anchors before seeing results.
+
+Choose one frozen lexical table E before training. A reproducible first choice is the input word-embedding table of the pinned `bert-base-uncased` checkpoint for the one-WordPiece vocabulary in this experiment. Use the same table for both word and anchor. This is a new target space, not an assertion that #4578’s trained vectors and BERT’s contextual states have comparable coordinates. Test the declared geometry rather than assuming a vocabulary embedding for *cold* is a pure temperature concept.
+
+Let u be the normalized base vector and v the normalized anchor vector. Their angular separation is α. The unit component of v perpendicular to u is p.
+
+$$
+u=\frac{E[w]}{\|E[w]\|},\qquad v=\frac{E[a_c]}{\|E[a_c]\|}
+$$
+
+$$
+\alpha=\arccos(\operatorname{clip}(u^\top v,-1,1)),\qquad p=\frac{v-(u^\top v)u}{\|v-(u^\top v)u\|}
+$$
+
+For nondegenerate pairs, rotate in the plane of the base and anchor:
+
+$$
+t_{w,s}(\theta)=\cos(\theta)u+\sin(\theta)p
+$$
+
+### A. Fixed halfway rotation
+
+$$
+\theta=\alpha/2,\qquad t_{w,s}=\frac{u+v}{\|u+v\|}
+$$
+
+The shorter-arc midpoint needs no fitted angle. It can give a new or rare sense a useful starting vector immediately, provided the anchor is meaningful. Different words sharing a concept generally have different angles and remain distinguishable.
+
+### B. Learned rotation
+
+$$
+\theta=\theta_c,\qquad -\pi/2\leq\theta_c\leq\pi/2
+$$
+
+One shared signed angle per anchored concept reproduces #4578’s economical idea. A negative angle turns away; a learned angle can also overshoot the anchor. It costs one additional scalar per concept but needs adequate training signals. As an optional separate ablation, learn a fraction of the base-to-anchor angle, θ = f_c α, with f_c restricted to [0,1]. That keeps the representation on the shorter arc and includes the fixed midpoint at f_c = 0.5.
+
+### C. Endpoint controls
+
+Zero rotation is the word-only direction: it preserves the lexical identity but cannot distinguish senses by geometry alone. Full rotation to the anchor discards distinctions among different words with the same anchor. These are useful controls, not proposed defaults.
+
+Use unit directions for scoring; multiply by the norm of E[w] if a consumer needs a norm-preserving output. Missing anchor, plain sense or self-anchor returns the base direction with an explicit reason. For near-parallel pairs, use a stable identity fallback. An antipodal pair has no unique shorter-arc midpoint; flag it and do not present the identity fallback as a valid midpoint. Refuse zero or nonfinite base vectors and flag invalid anchor vectors. Log angular separations and prototype collisions. If two senses have indistinguishable targets, the geometric head cannot disambiguate them; dictionary order is not evidence.
+
+## 2. Capture the masked-context inference
+
+Replace the single marked word with `[MASK]`, keeping its position. With BERT frozen, take the last-layer hidden state h at the masked slot, rather than averaging the sentence. Fit a shared projection from the contextual space into the lexical target space:
+
+$$
+q=\frac{Wh+b}{\|Wh+b\|}
+$$
+
+The simplest conditioning on the known word w is to restrict the softmax to its declared inventory S(w). Temperature τ is positive and controls the sharpness of the distribution; a zero or nonfinite projected vector is refused:
+
+$$
+P(s\mid x_{\mathrm{masked}},w)=\frac{\exp(q^\top t_{w,s}/\tau)}{\sum_{r\in S(w)}\exp(q^\top t_{w,r}/\tau)}
+$$
+
+Consequently the same masked context can rank different candidates for *sick* and *cool*.
+
+### The mapper is one attention head
+
+Read this way, the masked sentence is a training example of the context in which a sense should be gated on. The projected masked state q is the **query**; the known word's candidate sense vectors are the **keys**; the softmax over S(w) gives the gate weights. Sense detection (the gate) and sense representation (the values) are separate parts, so the gate can be improved without relearning the vectors, and it can abstain.
+
+- **Tied, primary.** Keys = values = t_{w,s}, key size = D. The selected vector is the value of the chosen key, or an abstention. The attention-weighted value Σ_s P(s) t_{w,s} is the soft output and stays exploratory, as below.
+- **Untied, controls.** Values stay t_{w,s}, fixed and identical across these arms, so only routing changes. (a) A learned key per word sense; (b) one learned key per concept, shared across words (the shared *praise* gate: does what *cool/excellent* and *awesome* teach route a rare *sick/great*?). Plain senses and senses without a concept keep their own key. Compare (a) and (b) first at key size D, so sharing is tested without untying and compression changing together; then 32 and 64 as a compression ablation. Untied keys are unit-normalized like the query, so a learned key norm cannot buy confidence. Report effective and stored parameters separately.
+- Senses keep separate IDs even when they share a concept or a target. If two keys of one word collide, the head reports the collision and does not make an arbitrary confident choice. Do not feed the gold register, concept, sense label, unmasked target state or grammar verdict into the mapper. Register cues naturally present in the sentence remain legitimate evidence and a possible shortcut to test. If there is not enough context to choose confidently, preserve the alternatives.
+
+```mermaid
+flowchart TD
+    A[Sentence with target masked] --> B[Frozen BERT masked-token state]
+    B --> C[Learned projection]
+    D[Known word and declared senses] --> E[Base word and concept anchors]
+    E --> F[Halfway or learned rotation]
+    C --> G[Score candidate sense vectors]
+    F --> G
+    G --> H[Sense distribution]
+    H --> I[Selected vector or abstention]
+```
+
+Train W and b by cross-entropy on independently annotated sense labels. First train against fixed targets. Then fit the projection and concept angles jointly in the learned arm with frozen base and anchor vectors, keeping the decoder class, tuning budget, splits and stopping rule identical.
+
+Do not start the learned arm at a degenerate zero rotation that makes every sense of a word coincide. Preregister a nonzero initialization using only lexical geometry (for example, half the average training-inventory separation for each concept), or a staged warm start. Report effective training counts, angle gradients and initial/final angles by concept. A concept without a direct positive non-anchor example must be labeled accordingly. Do not train unconstrained targets and then call agreement with moving targets proof of semantic alignment.
+
+Return the distribution, selected sense ID (if any), vector and confidence. Set the abstention thresholds on validation data only. Closed-set softmax confidence is not a reliable detector of novel meanings, and a one-sense inventory is not proof of that sense. Test ambiguity and out-of-inventory uses separately. An unresolved case should retain alternatives or fall back explicitly to the base word; a probability-weighted vector may be an exploratory soft representation, but it is not a selected sense.
+
+## 3. Test three different claims
+
+Build a new corpus, model-reviewed: a second, independent model checks every sentence against a written checklist (natural usage, intended sense, register, ambiguity, cue leakage, family grouping), and John reviews only the disputed cases if human validation is wanted. Call it model-reviewed, not human-checked. Genuinely ambiguous sentences go to a separate abstention set rather than receiving forced gold labels. Widen the inventory first: at least two frequent non-anchor words per tested concept besides the held-out rare sense, and an illness anchor declared before any run; check that each is one WordPiece and that the usage is genuine, not just listed under the concept. The current inventory stays as a compatibility and low-support fixture. Cross sense with register where natural, including casual illness and praise without slang markers. Balance the valid cells. Document cells that would require unnatural language rather than manufacturing balance. Separate train, validation and locked test by template family, not individual substitutions. Plain and masked texts must be disjoint; group paraphrases and cue-swapped minimal pairs together. The old #4579 corpus is a compatibility check only. POS controls such as *can* and *fly* must not carry the primary same-POS sense score.
+
+### Claim 1: Did we capture information inferred from context?
+
+Compare projected fixed and learned targets with word-prior, masked-state nearest centroids, an ordinary sense-label classifier on the same masked state, shuffled context, and a register-only control. Use the ordinary unmasked token as a separate readout control, not as mapper input. Report per-word and macro accuracy, log loss, calibration and accuracy versus answered coverage. If a plain classifier wins, the contextual evidence is real but the geometric target is not the best decoder.
+
+### Claim 2: Does anchoring help a rare lexical sense?
+
+Give each designated rare word-sense pair 0, 2 or 6 positive training examples while keeping other senses and the held-out set matched. Count the actual gold targets. At zero, the sense and anchor map remain known, and the sense may receive negative gradients. Train on frequent non-anchor words of each supported concept, and include a low-support condition that exposes the previous asymmetry. Compare halfway, learned, anchor-only, shared concept delta and an equal-size shuffled anchor map. A zero-positive per-sense centroid is unavailable, not a zero vector; state its fallback. Separate results for each rare sense so that a successful praise arm cannot hide a failed temperature arm.
+
+### Claim 3: Are the emitted vectors useful independently of the sense label?
+
+Give an evaluator only the output vector, not the masked state, register or sense ID. On fresh, annotated sentence pairs containing different target words, rank a meaning-preserving paraphrase above a same-POS, register-matched distractor. Withhold test word pairs and paraphrase families from fitting. Include related concepts beyond exact inventory matches and do not define correctness by nearest anchor. Compare the raw word vector, masked state directly, ordinary sense classification followed by the same prototype lookup, and oracle-sense lookup. Also compare the untied routing arms with identical values. This separates a routing error from an unhelpful target vector, so better detection cannot pass for better embeddings. Retrieving the anchor used to construct the vector is not independent validation.
+
+**Decision rule to lock before the run:** make rare-sense transfer at two positive examples the primary learned-versus-halfway comparison on the independent pair-ranking task. Report zero and six separately. Use paired intervals resampling independent held-out families rather than individual fillers or repeated optimizer seeds as though independent. If learned angles show no clear improvement, retain halfway for simplicity only if the anchored bridge itself adds useful performance over the declared controls. Otherwise keep the masked-state classifier and report the negative geometry result. A high synthetic score is not a deployment guarantee.
+
+## 4. First implementation slice
+
+Start with a CPU-testable prototype, frozen representations and cached masked states. The pinned-model run is a forward pass over about a thousand made-up sentences, so it runs on the CPU of John's PC, which is needed only because the model download is blocked in the cloud sessions; no GPU run is planned.
+
+1. `examples/masked_sense_mapping/geometry.py`: halfway, learned θ_c, fractional f_c and endpoint targets, with the fallbacks and refusals above returning reasons. `head.py`: the tied and untied heads, inventory-restricted softmax, the preregistered nonzero angle initialization and validation-only abstention thresholds, returning the distribution, sense ID or none, vector, confidence and reason. NumPy only, trained on cached features, so it runs in any CPU session.
+2. `export_features.py` (torch, transformers): the masked-slot states and the frozen input lexical rows for the vocabulary, with hashes and shape and dtype checks, nothing else. A tiny random-weight BERT exercises it in CI; that is a smoke test, not evidence of sense detection.
+3. The widened inventory, the model-reviewed corpus and the locked preregistration, reviewed before any real run. Record the BERT revision `86b5e0934494bd15c9632b12f734a8a67f723594`, corpus and lexical-map hashes, splits, angle initialization, thresholds, training counts and complete result table. Unit-test midpoint equidistance, norm preservation, rotation sign, fallback/refusal cases, ambiguous outputs, absence of gold-label inputs and family-level separation. Check every analytic gradient (projection, temperature, angles, untied keys) against finite differences, including θ = 0 with nondegenerate anchors. Test exact ties and collisions, one-sense inventories, and that the selected output stays distinct from the weighted mixture: an abstention never emits a selected sense. Report unconditional top-1 beside matched-coverage accuracy, and log each word's pairwise confidence ceiling: for two unit keys φ apart the largest logit gap any query can reach is 2 sin(φ/2)/τ (at τ = 0.1 and φ = 10°, binary confidence cannot pass 85.1%), so wider learned rotations can raise coverage without better detection. For larger inventories the pairwise bound is an upper bound, not an attainable multiclass confidence. Define abstention coverage and its scoring on the independent pair-ranking task before any result, and hold routing and evaluation pairs fixed for geometry-only comparisons. No new GPU compiler operator or exact-arithmetic claim is necessary: projection, normalization and rotation are real-valued.
+
+**The deliverable is not another cluster plot.** It is a traceable answer to what the context implied, which declared sense captured it, and whether the resulting compact sense vector helps with a task that the masked state or sense label alone could not.
+
+### Related work
+
+- [#4578: A priori sense embeddings](https://github.com/s243a/UnifyWeaver/pull/4578)
+- [#4579: Observed word-sense embeddings](https://github.com/s243a/UnifyWeaver/pull/4579)
+
