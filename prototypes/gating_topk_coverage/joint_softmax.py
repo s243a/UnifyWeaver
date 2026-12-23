@@ -597,8 +597,13 @@ class Run:
             if ep - best[1] >= a.patience:
                 break
         seconds = round(time.time() - t0, 1)
-        if not train_block and any(not torch.equal(v, self.tower0.state_dict()[k].to(v.device))
-                                   for k, v in tower.state_dict().items()):
+        def block_changed():
+            ref = self.tower0.state_dict()
+            return bool(any(not torch.equal(v, ref[k].to(v.device))
+                            for k, v in tower.state_dict().items()))
+
+        changed_in_training = block_changed()        # last epoch, before the best state is restored
+        if not train_block and changed_in_training:
             raise SystemExit("A1's frozen block changed")
         beta.data.copy_(best[2])
         if train_block:
@@ -613,8 +618,8 @@ class Run:
             "init_val_rank_mismatches_vs_A0m10": int((init_val != a0m_val).sum()),
             "init_val_hit10_flips_vs_A0m10": int(((init_val <= 10) != (a0m_val <= 10)).sum()),
             "block_param_change_norm": round(float((probe.detach() - probe0).norm()), 6),
-            "block_changed": bool(any(not torch.equal(v, self.tower0.state_dict()[k].to(v.device))
-                                      for k, v in tower.state_dict().items())),
+            "block_changed_in_training": changed_in_training,
+            "block_changed_in_selected_state": block_changed(),
             "val": report_ranks(va_r, val_gid),
             "heldout": report_ranks(ho_r, self.ho_gid, ho_any),
             **peak_mem(device),

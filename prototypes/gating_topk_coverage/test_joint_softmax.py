@@ -175,8 +175,12 @@ def test_arms_run_end_to_end_counts_only(tmp_path):
     # the cached path at init is the frozen query vector, so A1/A2 start at A0m
     assert split["A1"]["init_val_rank_mismatches_vs_A0m10"] == 0
     assert split["A2"]["init_val_rank_mismatches_vs_A0m10"] == 0
-    assert split["A1"]["block_changed"] is False and split["A1"]["block_param_change_norm"] == 0
-    assert split["A2"]["block_changed"] is True
+    assert split["A1"]["block_changed_in_training"] is False
+    assert split["A1"]["block_changed_in_selected_state"] is False
+    assert split["A1"]["block_param_change_norm"] == 0
+    # A2's block trains; the selected state may still be epoch 0 on this tiny fixture
+    assert split["A2"]["block_changed_in_training"] is True
+    assert split["A2"]["block_changed_in_selected_state"] == (split["A2"]["best_epoch"] > 0)
     split["paired"] = run.paired(ranks)
     assert set(split["paired"]) >= {"A2-A1@10", "A1-A0m_tuned_hit50@10", "A2-A0m_tuned_hit10@10"}
     n_ho = int(run.held.sum())
