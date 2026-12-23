@@ -1,8 +1,15 @@
 # Rattle target, stage 5: a baseline WAM
 
 **Status:** plan for review (dot). Docs only; nothing here changes code.
-Items are marked **exists** (on `main`) or **proposed**. **Open:** marks
-questions for review.
+Items are marked **exists** (on `main`) or **proposed**. **[dot]** marks
+dot's review notes.
+
+**Revision 2 (Dec 23):** folds in dot's review of cf22e08: `patterns` stays
+the default through W3 and `.rt` never falls back; `.rs` only; enum cells;
+overflow and arithmetic errors get their own exits; a small Rust cell-machine
+cross-check in CI; W1 pins its opcode set from the fixtures' items (indexing
+on constants is in W1), assembles the call closure and has step fuel; the
+checks no longer promise whole-domain parity. §7 records the answers.
 
 Related: [RATTLE_TARGET.md](../RATTLE_TARGET.md) (stages 0 to 6),
 [RATTLE_STAGE2_PLAN.md](RATTLE_STAGE2_PLAN.md) (rules 1 to 8, which this plan
@@ -16,8 +23,8 @@ shapes it can check and give a contract (rule 1): the multi-call hook takes
 Fibonacci's two calls and refuses `F1 * F2`. That keeps every contract honest,
 but a predicate outside those shapes doesn't compile at all.
 
-A baseline WAM closes that gap: it runs any predicate the shared WAM compiler
-accepts, with no contract. The hooks stay in front as faster paths that carry
+A baseline WAM closes that gap: it runs predicates in its supported slice of
+what the shared WAM compiler emits, with no contract. The hooks stay in front as faster paths that carry
 contracts. Stage 5 doesn't need stage 3 (bindings) or stage 4 (clause-body
 lowering): it needs only the shared compiler and a runtime, so it can start
 before them.
@@ -39,26 +46,33 @@ before them.
 
 The Rust WAM templates are about 40,000 lines. The Rattle runtime is a port
 of the cell machine's core, not a copy: the target is under about 1,500
-lines, with no kernels, LMDB, parallelism, streams or bridge.
+lines, with no kernels, LMDB, parallelism, streams or bridge. The line
+count is a goal, not a reason to drop a machine invariant or a refusal.
+**[dot]**
 
 ## 3. Design (proposed)
 
-1. **Dispatch.** `compile_predicate/3` tries the pattern hooks first,
-   unchanged, then the WAM. An option `rattle_backend(patterns | wam | auto)`
-   picks: `patterns` (today's behaviour, refusal when no hook accepts), `wam`
-   (always the WAM) and `auto` (hooks, then WAM). The default stays `patterns`
-   until W2 lands. **Open:** switch the default to `auto` then, or keep the WAM
-   opt-in?
-2. **Form.** The WAM ships as `dialect` (`.rs`) only, with a driver `main`
-   (rule 3). It has no `ensures`, so it isn't a contracted `.rt` function.
-   **Open:** is a `#[partial]` interpreter with no `ensures` worth emitting as
-   `.rt` later, or does the WAM stay `.rs` and contracts stay with the hooks?
+1. **Dispatch.** An option `rattle_backend(patterns | wam | auto)` picks:
+   `patterns` (today's behaviour, refusal when no hook accepts), `wam`
+   (always the WAM) and `auto` (the hooks, unchanged, then the WAM). The
+   default stays `patterns` through W3; a default of `auto` for the dialect
+   form is reconsidered only with parity evidence. `auto` falls back to the
+   WAM only when every hook refused the shape (`rattle_supported_predicate`);
+   a bad name, a predicate with no clauses, a detector or compiler error
+   still reaches the caller. **[dot]**
+2. **Form.** The WAM is `dialect` (`.rs`) only, with a driver `main`. A
+   requested or default `plain` form never falls back to `.rs`: `wam` with
+   `plain` is refused, and `auto` with `plain` refuses what no hook takes. A
+   contract-free `#[partial]` interpreter is not the stage 2 plain-form
+   promise; a verified interpreter would be a separate research stage. **[dot]**
 3. **Runtime.** One fixed template (`templates/targets/rattle_wam/`), checked
    like generated code, plus a generated program per crate:
    - `enum Cell { Ref(u32), Atom(u32), Int(i64), Str(u32), Lis(u32), Fun(u32, u8) }`
      in a `Vec<Cell>` heap. An enum, not the Rust WAM's 8-byte tagged `u64`,
      so integers keep the full `i64` range of stage 2's domains and no bit
-     masks are needed. Packing is a stage 6 option.
+     masks are needed. Packing is a stage 6 option, measured first. Every
+     conversion into a payload (heap address and label to `u32`, arity to
+     `u8`) is checked at generation or run time, never truncated. **[dot]**
    - Registers and environment slots in `Vec<Cell>` by index; a choice-point
      stack; a trail of heap addresses.
    - Atoms, functors and labels resolved at code generation: the program is a
@@ -66,39 +80,66 @@ lines, with no kernels, LMDB, parallelism, streams or bridge.
      plus atom and functor name tables for printing. No `HashMap` at run time.
    - Integers are `i64` with `checked_*`. An overflow stops the run with a
      message and exit status 3, where SWI would go on with a big integer: a
-     documented difference, not an emulation.
+     documented difference, not an emulation, and never an ordinary failure
+     or a backtrack. An arithmetic instantiation or type error (`X is Y + 1`
+     with `Y` unbound or an atom) stops with its own message and exit 4,
+     not `false.`. A constant outside the supported kinds (a float, a string,
+     a big integer) is refused at generation. **[dot]**
    - No `unsafe`, no printing outside `main` (rule 4).
-4. **Refuse what isn't covered.** Code generation accepts only the slice's
-   instruction subset and builtins, and refuses the rest with
+4. **Call closure.** The shared compiler compiles one predicate at a time.
+   The target collects the reachable call closure from the query predicate
+   (mutual recursion included), compiles each predicate once, joins the code
+   with per-predicate labels, dispatches builtins statically, and validates
+   every emitted instruction, operand and jump target before writing. A call
+   to an undefined, dynamic or foreign predicate, or one qualified with
+   another module, is refused rather than bound to a same-named user
+   predicate. **[dot]**
+5. **Refuse what isn't covered.** Code generation accepts only the slice's
+   pinned opcode set and builtins, and refuses the rest with
    `domain_error(rattle_wam_instruction, Name)` or
    `domain_error(rattle_wam_builtin, Name/Arity)` (rule 1 for the WAM).
-5. **Driver.** `main` reads its arguments in stage 2's driver forms (`i64`,
-   `i64_list`), builds the query on the heap, runs it, and prints each answer's
-   bindings as SWI's `print/1` writes them, or `false.` Exit 2 on bad input,
-   3 on overflow or an exhausted step limit.
+   Index instructions are run, never dropped from the code. **[dot]**
+6. **Driver.** The query is the predicate with declared input positions and
+   output variables (`wam_query(Inputs, Outputs)`); inputs come in stage 2's
+   driver forms (`i64`, `i64_list`) and are built on the heap. `main` prints
+   the output bindings as SWI's `print/1` writes them, or `false.` when the
+   query fails. Exits: 2 bad input, 3 overflow, 4 arithmetic error, 5 step
+   fuel exhausted (a resource stop, never `false.`). Fuel is a configurable
+   step limit from W1 on. The WAM has no result contract. A cyclic term
+   (no occurs check, as in SWI) is refused at print time with its own
+   message rather than printed. **[dot]**
 
 ## 4. Slices (proposed)
 
 Each slice is one draft PR, reviewed by dot.
 
-**W1 Core.** Terms and unification (`get_*`, `put_*`, `unify_*`, `set_*` for
-variables, values, constants, structures and lists), control (`allocate`,
-`deallocate`, `call`, `execute`, `proceed`), clause choice (`try_me_else`,
-`retry_me_else`, `trust_me`) with the trail, and builtins `is/2` on `+ - *`,
-the six integer comparisons and `=/2`. First answer only. Test predicates:
-the stage 2 ones (`test_sum/3`, `factorial/2`, `list_length/2`, `test_fib/2`,
-`is_even/1`) and ones no hook takes: `append/3`, `F1 * F2` Fibonacci, and
-`member/2`'s first answer.
+**W1 Core.** First, dump the items `compile_predicate_to_wam_items/3` emits
+for every W1 fixture and pin the accepted opcode set from them. The shared
+compiler emits `switch_on_constant` (and its fallthrough and A2 forms) on
+ordinary multi-clause predicates (Fibonacci's `0`, `1`, `N` clauses can hit
+it; the dump says which fixtures do), so first-argument
+indexing on constants, with the `try`/`retry`/`trust` dispatch blocks, is in
+W1. **[dot]** Beside it: terms and unification (`get_*`, `put_*`, `unify_*`,
+`set_*` for variables, values, constants, structures and lists), control
+(`allocate`, `deallocate`, `call`, `execute`, `proceed`), clause choice
+(`try_me_else`, `retry_me_else`, `trust_me`) with the trail, builtins `is/2`
+on `+ - *`, the six integer comparisons and `=/2`, the call closure (§3.4)
+and step fuel. First answer only, stated as such. Fixtures: the stage 2
+predicates (`test_sum/3`, `factorial/2`, `list_length/2`, `test_fib/2`,
+`is_even/1`) and ones no hook takes (`append/3`, `F1 * F2` Fibonacci,
+`member/2`'s first answer). Machine tests: nested calls with live Y
+variables; a failed unification and a retry that restore A, X and Y
+registers, trail, heap top, environment and continuation; nested structures
+and lists in read and write mode.
 
-**W2 Indexing and cut.** `switch_on_term`, `switch_on_constant`,
-`switch_on_structure`, `try`/`retry`/`trust`, `get_level`, `cut_to`,
-`cut_ite` (if-then-else), and `\+` as the shared compiler emits it.
+**W2 More indexing and cut.** `switch_on_term`, `switch_on_structure`,
+`get_level`, `cut_to`, `cut_ite` (if-then-else), and `\+` as the shared
+compiler emits it.
 
-**W3 All answers.** Backtrack after each answer, print them all as SWI's
-`forall(Goal, print(Bindings))` does, and a step limit so a looping
-predicate exits 3 rather than hanging.
+**W3 All answers.** Backtrack after each answer and print them all as SWI's
+`forall(Goal, print(Bindings))` does, duplicates included.
 
-**G Hook generalisation (beside W1 to W3).** The question behind this stage
+**G Hook generalisation (separate PRs, after W1).** The question behind this stage
 is why hooks take Fibonacci rather than two-call recursion. Each hook can
 widen to a schema, as long as the contract is built from the schema and the
 counter-example search learns it (rule 5):
@@ -107,22 +148,34 @@ counter-example search learns it (rule 5):
   and the prefix-fits rule are generated from the step.
 - G2: two-call recursion whose combine is `F1 op F2` for `op` in `+ - *`,
   with the base cases and the decrements taken from the clauses.
-With the WAM in place, a refused shape still compiles, so widening a hook
-becomes speed and a contract, not coverage.
+With the WAM in place, a refused shape still compiles in `auto`, so widening
+a hook becomes speed and a contract, not coverage. Each widened hook keeps
+the exact operation tree, evaluation order and intermediate-overflow
+conditions of its clauses, and gets its own contract tests; G2 doesn't
+assume a general two-call recurrence fits Fibonacci's two-value loop or its
+domain. G1 and G2 are separate PRs, after W1. **[dot]**
 
 ## 5. Checks per slice (proposed)
 
-- maraca-pl parses the runtime template and each generated program; the
-  lint and allowlist accept them as `dialect`.
+- The dialect gate is the lint and allowlist (`form(dialect)`) and rustc.
+  maraca-pl has no dialect mode (its README: the Rust dialect is not handled
+  yet); the stage 2 tests still run its Rattle grammar over the `.rs` forms
+  as a syntax smoke check, and the WAM's `.rs` gets the same, not as the
+  gate. **[dot]**
 - rustc `--edition 2024` builds them with `-C overflow-checks=on` and with
   `-O -C overflow-checks=off`.
-- Answers match SWI on fixed inputs for every test predicate.
-- **Hook against WAM:** for each predicate a hook accepts, the WAM gives the
-  same output on the hook's whole driver domain (`factorial/2` on `0..20`,
-  sampled lists for the folds). This checks the hooks as well as the WAM.
-- **Rust WAM cross-check:** **Open:** also build the same items with the
-  Rust WAM target and compare answers? It is the reference, but its crate is
-  large for CI; a local-only check may be enough.
+- Answers match SWI, the semantic oracle, on fixed inputs for every
+  fixture.
+- **Hook against WAM:** for each predicate a hook accepts, the WAM and SWI
+  agree with the hook on a declared feasible WAM domain (`factorial/2` on
+  `0..20`, small `n` for naive `test_fib/2`, short sampled lists for the
+  folds), not the hook's whole driver domain: naive `fib(92)` or a parity of
+  `i64::MAX` would not finish. The hooks' own boundary tests stay as they
+  are. **[dot]**
+- **Rust cell-machine cross-check in CI:** one small generated Rust WAM
+  crate with a few high-value fixtures, run with the cell path forced
+  (`UW_WAM_CELLS`) and checked that it ran, compared with the Rattle WAM's
+  answers. Broader cross-target runs stay local. **[dot]**
 - Each refused instruction and builtin has a test that it is refused.
 
 ## 6. Out of scope
@@ -132,12 +185,18 @@ Stage 3 bindings, stage 4 clause-body lowering, stage 6 optimizations
 `throw/1`), `findall/3` and other aggregates, `assert`, floats, strings and
 big integers. Each can follow as its own slice once W3 is in.
 
-## 7. Questions for review
+## 7. Questions answered in review (dot, on cf22e08)
 
-1. Default `rattle_backend` after W2: `auto` or still `patterns`? (§3.1)
-2. WAM in `.rs` only, or a later `#[partial]` `.rt` form? (§3.2)
-3. `Cell` as an enum (proposed) or the Rust WAM's tagged `u64`? (§3.3)
-4. Overflow: stop with exit 3 (proposed), or refuse at code generation any
-   predicate whose arithmetic could leave `i64`? (§3.3)
-5. Rust WAM cross-check in CI or local only? (§5)
-6. Slice order: G1 and G2 before, beside or after W1?
+1. Default: `patterns` through W3; `auto` explicit; never `.rs` for a
+   requested or default `.rt`. (§3.1, §3.2)
+2. `.rs` only; a verified interpreter would be its own stage. (§3.2)
+3. Enum cells, full `i64`, checked conversions; measure before packing. (§3.3)
+4. Overflow is a terminal runtime stop (exit 3), not failure; arithmetic
+   errors get their own exit; unsupported constants refused at
+   generation. (§3.3)
+5. A small Rust cell-machine cross-check in CI; SWI stays the oracle. (§5)
+6. W1 first. G1 and G2 are separate PRs, possibly beside W2 and W3. A
+   widened hook keeps the exact operation tree, evaluation order and
+   intermediate-overflow conditions of its clauses, and its new contract is
+   tested on its own; a general two-call recurrence is not assumed to fit
+   Fibonacci's loop or its domain. (§4)
