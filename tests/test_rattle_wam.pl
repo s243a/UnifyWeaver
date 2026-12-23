@@ -9,6 +9,9 @@
 % (overflow checks on, and -O with them off); answers against SWI; the hooks
 % against the WAM on feasible domains; refusals; the exit statuses.
 :- set_prolog_flag(encoding, utf8).   % the Rust WAM's sources and templates are UTF-8
+% yall first, so its lambdas in the target are expanded at load time (a lambda
+% that used an undeclared outer variable would then break here).
+:- use_module(library(yall)).
 :- use_module('../src/unifyweaver/targets/rattle_target').
 :- use_module('../src/unifyweaver/targets/rattle_wam').
 :- use_module(library(readutil)).
@@ -637,6 +640,92 @@ test_listing_refused :-
         Extra \== []
     ->  pass(T) ; fail_test(T, no_extra_opcode) ).
 
+%% Synthetic item-level checks of W2's generator passes, on code shapes the
+%% fixtures don't reach.
+test_w2_synthetic :-
+    T1 = 'W2: promotion renames register operands only (a constant and a label spelled like the register stay)',
+    Seg1 = [label("t/1"), allocate, get_variable("X1", "A1"), put_variable("X2", "A1"), call("q/1", "1"),
+            put_value("X2", "A1"), put_constant("X2", "A2"), builtin_call("=/2", "2"),
+            jump("X2"), label("X2"), deallocate, proceed],
+    (   rattle_wam:promote_live_temps(t/1-Seg1, t/1-Out1),
+        Out1 == [label("t/1"), allocate, get_variable("X1", "A1"), put_variable("Y1", "A1"), call("q/1", "1"),
+                 put_value("Y1", "A1"), put_constant("X2", "A2"), builtin_call("=/2", "2"),
+                 jump("X2"), label("X2"), deallocate, proceed]
+    ->  pass(T1) ; fail_test(T1, mismatch) ),
+    T2 = 'W2: a join where only one predecessor crossed a call promotes the register',
+    (   join_items(call("q/1", "1"), J1),
+        rattle_wam:promote_live_temps(t/1-J1, t/1-O1), memberchk(put_value("Y1", "A1"), O1),
+        \+ memberchk(put_value("X3", "A1"), O1),
+        join_items(builtin_call("true/0", "0"), J2),
+        rattle_wam:promote_live_temps(t/1-J2, t/1-O2), O2 == J2
+    ->  pass(T2) ; fail_test(T2, mismatch) ),
+    T3 = 'W2: a back edge is refused, not analysed in one pass',
+    Back = [label("t/1"), allocate, label("B"), builtin_call("true/0", "0"), jump("B"), deallocate, proceed],
+    (   refuses(rattle_wam:promote_live_temps(t/1-Back, _), domain_error(rattle_wam_control, t/1-back_edge("B")))
+    ->  pass(T3) ; fail_test(T3, not_refused) ),
+    T4 = 'W2: a promoted register used before the environment is refused',
+    Early = [label("t/1"), get_variable("X1", "A1"), allocate, call("q/1", "1"), put_value("X1", "A1"),
+             deallocate, execute("r/1")],
+    (   refuses(rattle_wam:promote_live_temps(t/1-Early, _), domain_error(rattle_wam_register, t/1-live_across_call("X1")))
+    ->  pass(T4) ; fail_test(T4, not_refused) ),
+    T5 = 'W2: a clause cut with no environment and no call reads the cut register',
+    (   rattle_wam:control_items(t/1, [label("t/1"), builtin_call("!/0", "0"), proceed], C5),
+        C5 == [label("t/1"), clause_cut(false), proceed]
+    ->  pass(T5) ; fail_test(T5, mismatch) ),
+    T6 = 'W2: a clause cut after a call with no environment is refused',
+    (   refuses(rattle_wam:control_items(t/1, [label("t/1"), call("q/1", "1"), builtin_call("!/0", "0"), proceed], _),
+                domain_error(rattle_wam_cut, t/1))
+    ->  pass(T6) ; fail_test(T6, not_refused) ),
+    T7 = 'W2: get_level outside an environment is refused',
+    (   refuses(rattle_wam:control_items(t/1, [label("t/1"), get_level("Y1"), proceed], _),
+                domain_error(rattle_wam_cut, t/1-get_level))
+    ->  pass(T7) ; fail_test(T7, not_refused) ).
+
+% X3 is written before a clause-body choice; the then branch runs Mid and
+% jumps to the join, the else branch runs no call; X3 is read after the join.
+join_items(Mid, [label("t/1"), allocate, get_variable("X3", "A1"), try_me_else("E"), Mid, jump("C"),
+                 label("E"), trust_me, builtin_call("true/0", "0"), label("C"), put_value("X3", "A1"),
+                 deallocate, proceed]).
+
+%% The runtime on hand-written programs: the frameless clause cut, and a cut
+%% level above the choice points as a machine error (exit 7).
+synthetic_runtime_case('the frameless clause cut drops the clause''s choice point',
+    "Instr::TryMeElse(3, 0, false), Instr::Cut(false), Instr::Builtin(Builtin::Fail), Instr::TrustMe, Instr::Proceed",
+    exit(0), "false.").
+synthetic_runtime_case('without the cut the alternative runs',
+    "Instr::TryMeElse(3, 0, false), Instr::Builtin(Builtin::True), Instr::Builtin(Builtin::Fail), Instr::TrustMe, Instr::Proceed",
+    exit(0), "true.").
+synthetic_runtime_case('a cut level above the choice points is a machine error (exit 7)',
+    "Instr::Allocate(1), Instr::PutConstant(Cell::Int(5), Reg::A(0)), Instr::GetVariable(Reg::Y(0), Reg::A(0)), Instr::CutTo(Reg::Y(0)), Instr::Deallocate, Instr::Proceed",
+    exit(7), "").
+
+test_w2_synthetic_runtime :-
+    rattle_wam:rattle_wam_template_file(TF),
+    read_file_to_string(TF, Runtime, []),
+    forall(synthetic_runtime_case(Name, Prog, WantS, WantOut),
+           (   format(atom(T), 'W2 runtime: ~w', [Name]),
+               format(string(Code),
+"~s
+fn program() -> Vec<Instr> { vec![~s] }
+fn main() {
+    let prog = program();
+    let mut m = Machine::new(2, 1, 100000, 100000, vec![\"[]\", \"+\", \"-\", \"*\"],
+        vec![FunctorInfo { name: 1, arity: 2, special: true }, FunctorInfo { name: 2, arity: 2, special: true },
+             FunctorInfo { name: 3, arity: 2, special: true }]);
+    match m.run(&prog, 0, &[]) {
+        Ok(true) => println!(\"true.\"),
+        Ok(false) => println!(\"false.\"),
+        Err(stop) => { let (code, message) = stop_report(&stop); eprintln!(\"{}\", message); std::process::exit(code); }
+    }
+}
+", [Runtime, Prog]),
+               checked_flags(CF),
+               (   build(Code, ['-A', 'dead_code', '-A', 'unused'|CF], B), run(B, [], S, Out, _)
+               ->  ( S == WantS, Out == WantOut -> pass(T) ; fail_test(T, S-Out) )
+               ;   fail_test(T, rustc_failed)
+               )
+           )).
+
 % Each W2 instruction shows in the generated code where its fixture needs it.
 test_w2_instructions :-
     forall(w2_instr_case(PI, Q, Rust),
@@ -835,7 +924,8 @@ run_tests :-
     retractall(wam_failed),
     test_alias_normalisation,
     test_listing_golden, test_listing_is_pinned, test_listing_refused,
-    test_closure, test_lint_all, test_no_unsafe, test_w2_instructions,
+    test_closure, test_lint_all, test_no_unsafe, test_w2_instructions, test_w2_synthetic,
+    test_w2_synthetic_runtime,
     test_swi_parity, test_hooks_against_wam, test_stops, test_refusals,
     test_backend_default, test_backend_plain_refused, test_backend_auto, test_backend_unknown,
     test_query_refused, test_redefined_builtin_refused, test_rust_cells_cross_check,

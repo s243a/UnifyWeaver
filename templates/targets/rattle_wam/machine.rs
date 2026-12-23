@@ -546,9 +546,12 @@ impl Machine {
     fn cut_to(&mut self, level: u32) -> Result<(), Stop> {
         self.settled()?;
         let lv = level as usize;
-        if self.choices.len() > lv {
-            self.choices.truncate(lv);
+        // A level comes from a count taken before every choice point above
+        // it, which backtracking can't drop below while the cut is reachable.
+        if lv > self.choices.len() {
+            return Err(Machine::broken("cut level above the choice points"));
         }
+        self.choices.truncate(lv);
         let mut keep = match self.choices.last() {
             Some(b) => b.frames,
             None => 0,

@@ -289,7 +289,7 @@ rattle_wam_program(PI, Options, Code) :-
     maplist(check_pred_items, PredItems0),
     maplist(promote_live_temps, PredItems0, PredItems),
     maplist([P-Is, P-As]>>bind_through_items(Is, As), PredItems, PredItemsBT),
-    maplist([P-Is, P-As]>>control_items(P, Is, As), PredItemsBT, PredItemsC),
+    maplist(control_pred_items, PredItemsBT, PredItemsC),
     layout(PredItemsC, Labels, Flat),
     empty_tables(T0),
     translate_all(Flat, PredItems, Labels, T0, T, RustInstrs),
@@ -404,12 +404,16 @@ bt_writes(I, W0, W) :-
 %  \+ ( p(X), X > N ), X and N stay in X registers that are read after p/1
 %  returns. A callee may overwrite any temporary, and backtracking into it
 %  clears them, so such code is wrong on this machine (exit 7 at best).
-%  Each clause's code is checked with a forward pass (jumps and the
-%  alternatives of a clause-body choice merged in): a temporary read on some
-%  path after a call with no write since is promoted, in that clause, to a
-%  fresh permanent register (Y, one past the predicate's largest), which a
-%  call leaves alone and backtracking restores. The clause's environment must
-%  cover every use, or the predicate is refused
+%  Each clause's code is checked with one forward pass (jumps and the
+%  alternatives of a clause-body choice merged in at their labels): a
+%  temporary read on some path after a call with no write since is promoted,
+%  in that clause, to a fresh permanent register (Y, one past the predicate's
+%  largest), which a call leaves alone and backtracking restores. Registers
+%  are found by opcode (instr_regs/2), never by spelling. The pass needs
+%  forward control flow: a jump or a choice to a label that is not later in
+%  the same clause is refused (domain_error(rattle_wam_control,
+%  PI-back_edge(L))). A promoted register needs the clause's one environment
+%  around every use, or the predicate is refused
 %  (domain_error(rattle_wam_register, PI-live_across_call(X))).
 promote_live_temps(PI-Items, PI-Promoted) :-
     max_y(Items, MaxY),
@@ -437,18 +441,40 @@ split_segments([I|Is], Entries, BodyLabels, Cur, Segs) :-
     ).
 
 promote_segment(PI, MaxY, Seg, Out) :-
-    findall(X, ( member(I, Seg), I =.. [_|As], member(A, As), (string(A) ; atom(A)),
-                 reg_parts(A, 'X', _), text_to_string(A, X) ), Xs0),
+    check_forward(PI, Seg),
+    findall(X, ( member(I, Seg), instr_reg(I, _, R), temp_reg(R, X) ), Xs0),
     sort(Xs0, Universe),
     empty_assoc(J0),
     live_pass(Seg, Universe, live([]), J0, [], Bad0),
     sort(Bad0, Bad),
     (   Bad == []
     ->  Out = Seg
-    ;   findall(X-Y, ( nth1(K, Bad, X), N is MaxY + K, format(string(Y), "Y~d", [N]) ), Map),
+    ;   promotion_map(Bad, MaxY, 1, Map),
         check_promotable(PI, Seg, Bad),
-        maplist(rename_regs(Map), Seg, Out)
+        maplist(rename_instr(Map), Seg, Out)
     ).
+
+promotion_map([], _, _, []).
+promotion_map([X|Xs], MaxY, K, [X-Y|Map]) :-
+    N is MaxY + K, format(string(Y), "Y~d", [N]),
+    K1 is K + 1,
+    promotion_map(Xs, MaxY, K1, Map).
+
+%  Every jump and clause-body choice in a clause goes to a label later in the
+%  same clause (the shared compiler's if-then-else, disjunction and negation
+%  shapes); anything else is refused rather than analysed in one pass.
+check_forward(PI, Seg) :-
+    forall(( nth1(K, Seg, I), ( I = jump(L0) ; I = try_me_else(L0), K > 1 ) ),
+           (   text_to_string(L0, L),
+               nth1(KL, Seg, label(LL)), text_to_string(LL, L), KL > K
+           ->  true
+           ;   text_to_string(L0, L),
+               ( I = try_me_else(_), \+ ( member(label(LL), Seg), text_to_string(LL, L) ) )
+           ->  true                    % a clause chain's try_me_else: the next clause
+           ;   text_to_string(L0, L),
+               refuse(domain_error(rattle_wam_control, PI-back_edge(L)),
+                      'a jump or choice to a label that is not later in the same clause')
+           )).
 
 % live_pass(+Items, +Universe, +State, +Joins, +Bad0, -Bad)
 % State: live(Dirty), the temporaries a call has passed since their last
@@ -460,13 +486,13 @@ live_pass([I|Is], U, St0, J0, Bad0, Bad) :-
     ->  text_to_string(L0, L),
         ( get_assoc(L, J0, In) -> true ; In = [] ),
         ( St0 = live(D0) -> Ins = [D0|In] ; Ins = In ),
-        foldl([D, A0, A1]>>ord_union(A0, D, A1), Ins, [], D1),
+        ord_union(Ins, D1),
         live_pass(Is, U, live(D1), J0, Bad0, Bad)
     ;   St0 == dead
     ->  live_pass(Is, U, dead, J0, Bad0, Bad)
     ;   St0 = live(D0),
         temp_reads(I, Rs), temp_writes(I, Ws),
-        include([R]>>ord_memberchk(R, D0), Rs, NewBad),
+        ord_intersection(Rs, D0, NewBad),
         append(NewBad, Bad0, Bad1),
         ord_subtract(D0, Ws, D1),
         (   I = call(_, _)
@@ -483,44 +509,75 @@ live_pass([I|Is], U, St0, J0, Bad0, Bad) :-
         )
     ).
 
-% The temporaries an instruction reads and writes. put_structure and
-% put_list count as a read too (a bind-through reads the placeholder).
-temp_reads(I, Rs) :-
-    (   ( I = get_value(R, _) ; I = put_value(R, _) ; I = get_list(R) ; I = get_structure(_, R)
-        ; I = put_list(R) ; I = put_structure(_, R) ; I = unify_value(R) ; I = set_value(R) )
-    ->  temp_name(R, Rs)
-    ;   Rs = []
-    ).
-temp_writes(I, Ws) :-
-    (   ( I = get_variable(R, _) ; I = put_variable(R, _) ; I = put_list(R) ; I = put_structure(_, R)
-        ; I = unify_variable(R) ; I = set_variable(R) ; I = get_list(R) ; I = get_structure(_, R) )
-    ->  temp_name(R, Ws)
-    ;   Ws = []
-    ).
-temp_name(R, Names) :-
-    (   reg_parts(R, 'X', _) -> text_to_string(R, S), Names = [S] ; Names = [] ).
+%% instr_reg(+Instr, ?Role, -Reg): the register operands of each opcode in
+%% the pinned set, by position (instr_reg_pos/3): Role is read, write or both (get_list and
+%% get_structure read the register and, in write mode, set it; put_list and
+%% put_structure set it and, binding through, read the placeholder there).
+%% An opcode outside the table has no register operands.
+instr_reg(I, Role, Reg) :-
+    instr_reg_pos(I, Role, P),
+    arg(P, I, Reg).
 
-%  Every use of a promoted register lies after the clause's allocate and
-%  before its deallocate.
+instr_reg_pos(get_variable(_, _), Role, P) :- member(Role-P, [write-1, read-2]).
+instr_reg_pos(get_value(_, _), read, P) :- member(P, [1, 2]).
+instr_reg_pos(put_variable(_, _), write, P) :- member(P, [1, 2]).
+instr_reg_pos(put_value(_, _), Role, P) :- member(Role-P, [read-1, write-2]).
+instr_reg_pos(get_constant(_, _), read, 2).
+instr_reg_pos(put_constant(_, _), write, 2).
+instr_reg_pos(get_list(_), both, 1).
+instr_reg_pos(get_structure(_, _), both, 2).
+instr_reg_pos(put_list(_), both, 1).
+instr_reg_pos(put_structure(_, _), both, 2).
+instr_reg_pos(unify_variable(_), write, 1).
+instr_reg_pos(set_variable(_), write, 1).
+instr_reg_pos(unify_value(_), read, 1).
+instr_reg_pos(set_value(_), read, 1).
+instr_reg_pos(get_level(_), write, 1).
+instr_reg_pos(cut(_), read, 1).
+
+temp_reg(R, X) :- reg_parts(R, 'X', _), text_to_string(R, X).
+
+temp_reads(I, Rs) :-
+    findall(X, ( instr_reg(I, Role, R), memberchk(Role, [read, both]), temp_reg(R, X) ), Rs0),
+    sort(Rs0, Rs).
+temp_writes(I, Ws) :-
+    findall(X, ( instr_reg(I, Role, R), memberchk(Role, [write, both]), temp_reg(R, X) ), Ws0),
+    sort(Ws0, Ws).
+
+%  Every use of a promoted register lies after the clause's one allocate and
+%  before its deallocate (if any).
 check_promotable(PI, Seg, Bad) :-
+    findall(K, nth1(K, Seg, allocate), As),
+    findall(K, nth1(K, Seg, deallocate), Ds),
     forall(member(X, Bad),
-           (   nth1(K, Seg, I), mentions(I, X)
-           ->  (   nth1(KA, Seg, allocate), KA < K,
-                   forall(( nth1(KU, Seg, IU), mentions(IU, X) ),
-                          \+ ( nth1(KD, Seg, deallocate), KD > KA, KD < KU ))
+           (   findall(K, ( nth1(K, Seg, I), mentions_reg(I, X) ), Uses),
+               (   As = [KA], ( Ds = [] ; Ds = [KD], KD > KA ),
+                   forall(member(KU, Uses), ( KU > KA, ( Ds = [KD] -> KU < KD ; true ) ))
                ->  true
                ;   refuse(domain_error(rattle_wam_register, PI-live_across_call(X)),
-                          'a temporary live across a call outside the clause''s environment')
+                          'a temporary live across a call outside the clause''s one environment')
                )
-           ;   true
            )).
 
-mentions(I, X) :- I =.. [_|As], member(A, As), (string(A) ; atom(A)), text_to_string(A, X), !.
+mentions_reg(I, X) :- instr_reg(I, _, R), temp_reg(R, X), !.
 
-rename_regs(Map, I, I2) :-
+%  Renames the promoted registers in their register operands only.
+rename_instr(Map, I, I2) :-
     I =.. [F|As],
-    maplist([A, B]>>( (string(A) ; atom(A)), text_to_string(A, S), memberchk(S-B0, Map) -> B = B0 ; B = A ), As, Bs),
+    length(As, N),
+    numlist_safe(1, N, Ps),
+    findall(P, instr_reg_pos(I, _, P), RegPs0),
+    sort(RegPs0, RegPs),
+    maplist(rename_arg(Map, RegPs), Ps, As, Bs),
     I2 =.. [F|Bs].
+
+rename_arg(Map, RegPs, P, A, B) :-
+    (   memberchk(P, RegPs), temp_reg(A, X), memberchk(X-Y, Map)
+    ->  B = Y
+    ;   B = A
+    ).
+
+control_pred_items(PI-Items, PI-Annotated) :- control_items(PI, Items, Annotated).
 
 %% control_items(+PI, +Items, -Annotated)
 %  W2's control decisions, made from the code's structure, not at run time:

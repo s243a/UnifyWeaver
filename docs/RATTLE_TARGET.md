@@ -830,7 +830,8 @@ Plan: [proposals/RATTLE_STAGE5_WAM_PLAN.md](proposals/RATTLE_STAGE5_WAM_PLAN.md)
   (`domain_error(rattle_wam_cut, PI)`). `get_level` and `cut Yn` need the
   clause's environment, or are refused the same way. After a cut, frames that
   neither a remaining choice point nor the current environment chain can
-  return to are dropped.
+  return to are dropped. A cut level above the choice points is a broken
+  invariant (exit 7), not a no-op.
 - **Choices inside a clause body.** A `try_me_else` whose label follows a
   `jump` (an if-then-else, a disjunction, a negation) also saves the
   temporaries, and backtracking restores them, since the alternative may read
@@ -844,7 +845,11 @@ Plan: [proposals/RATTLE_STAGE5_WAM_PLAN.md](proposals/RATTLE_STAGE5_WAM_PLAN.md)
   choice alternatives merged in) and moves every temporary read after a call
   with no write since to a fresh permanent register, when the clause's
   environment covers every use; otherwise the predicate is refused
-  (`domain_error(rattle_wam_register, PI-live_across_call(X))`). Permanent
+  (`domain_error(rattle_wam_register, PI-live_across_call(X))`). Registers are
+  found by opcode and operand position, never by spelling, so a constant or a
+  label spelled like a register is left alone. The pass is forward only: a
+  jump or a choice to a label that is not later in the same clause is refused
+  (`domain_error(rattle_wam_control, PI-back_edge(L))`). Permanent
   registers written in a frame older than the newest choice point are
   trailed and restored on backtracking, so a moved register written again
   after a choice point is safe.
@@ -869,4 +874,11 @@ two callers whose temporaries the callee overwrites unless they are moved;
 and dispatch chains on constants, lists, structures (A1 and A2) and mixed
 first arguments, each with a guard that forces retries through the chain.
 A check that each new instruction appears in the generated code of the
-fixture that needs it, and the refusals above.
+fixture that needs it, and the refusals above. Synthetic checks on code shapes
+the fixtures don't reach: promotion renames register operands only, a join
+where one predecessor crossed a call promotes, a back edge and a promoted
+register used before the environment are refused, the frameless clause cut
+and the two cut refusals; and the runtime on hand-written programs (the
+frameless cut, and an out-of-range cut level at exit 7). The test file loads
+`library(yall)` before the target, so a lambda with an undeclared outer
+variable would fail at load.
