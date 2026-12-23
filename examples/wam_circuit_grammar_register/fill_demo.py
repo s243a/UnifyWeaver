@@ -406,6 +406,9 @@ def train(Xc, Xr, B, rule, y, R: int, nrules: int, use_grammar: bool = True,
 
 
 def int_scores(logits: np.ndarray, scale: int) -> np.ndarray:
+    """Register logits onto the exact score grid; non-finite is an error."""
+    if not np.all(np.isfinite(logits)):
+        raise ValueError("non-finite register logit")
     return np.clip(np.rint(logits * scale), -SCORE_MAX, SCORE_MAX).astype(int)
 
 
@@ -487,17 +490,35 @@ def infer_logits(p: dict, Xc: np.ndarray, ev=None) -> np.ndarray:
     if ev is None:
         return lm
     F, A, H = ev
-    z = lm + _softplus(p["k_for"]) * 4.0 * F - _softplus(p["k_against"]) * 4.0 * A
+    with np.errstate(over="ignore", invalid="ignore"):
+        z = lm + _softplus(p["k_for"]) * 4.0 * F - _softplus(p["k_against"]) * 4.0 * A
+    if not np.all(np.isfinite(z[~H])):
+        raise ValueError("non-finite combined score on a candidate the mask keeps")
+    # -inf is reserved for masked candidates
     return np.where(H, -np.inf, z)
+
+
+def _check_scores(Z: np.ndarray) -> None:
+    """Every entry is finite or -inf (masked); NaN or +inf is an error."""
+    if np.isnan(Z).any() or np.isposinf(Z).any():
+        raise ValueError("NaN or +inf fill score")
 
 
 def top_fill(Z: np.ndarray) -> np.ndarray:
     """argmax per row over the candidates left after the mask; -1 when the
     mask removed every candidate (the model abstains, never returning a
     forbidden word)."""
+    _check_scores(Z)
     top = Z.argmax(axis=1)
     alive = np.isfinite(Z).any(axis=1)
     return np.where(alive, top, -1)
+
+
+def shortlist(z: np.ndarray, k: int = 3) -> List[int]:
+    """Up to k candidates the mask keeps, best first (empty when none)."""
+    _check_scores(z[None, :])
+    order = [int(j) for j in np.argsort(-z, kind="stable") if np.isfinite(z[j])]
+    return order[:k]
 
 
 def evaluate(top: np.ndarray, y: np.ndarray, states: np.ndarray, reg: np.ndarray,
@@ -645,17 +666,21 @@ def run(per_template: int = 6, steps: int = 300, scale: int = 8, theta: int = 8,
     probes = []
     for i, s in enumerate(PROBES):
         e = np.exp(Lr[i] - Lr[i].max()); w = e / e.sum()
-        order = np.argsort(-Z[i])[:3]
-        top = int(order[0])
-        sense = ({G.registers[pk[i]]: G.senses[G.sense[pk[i], pr["states"][i], top]]}
-                 if pk[i] is not None else
-                 {r: G.senses[G.sense[ri, pr["states"][i], top]] for ri, r in enumerate(G.registers)})
-        # each register's own answer and sense for the top fill, kept for
-        # inspection even when one register is picked or none is
-        per_reg = {r: {"truth": G.truth(ri, pr["states"][i], top),
-                       "basis": G.basis(ri, pr["states"][i], top),
-                       "sense": G.senses[G.sense[ri, pr["states"][i], top]]}
-                   for ri, r in enumerate(G.registers)}
+        order = shortlist(Z[i], 3)
+        if order:
+            top = order[0]
+            sense = ({G.registers[pk[i]]: G.senses[G.sense[pk[i], pr["states"][i], top]]}
+                     if pk[i] is not None else
+                     {r: G.senses[G.sense[ri, pr["states"][i], top]]
+                      for ri, r in enumerate(G.registers)})
+            # each register's own answer and sense for the top fill, kept
+            # for inspection even when one register is picked or none is
+            per_reg = {r: {"truth": G.truth(ri, pr["states"][i], top),
+                           "basis": G.basis(ri, pr["states"][i], top),
+                           "sense": G.senses[G.sense[ri, pr["states"][i], top]]}
+                       for ri, r in enumerate(G.registers)}
+        else:                      # every candidate removed: no fill
+            sense, per_reg = {}, {}
         probes.append({"sentence": s, "state": pr["state_names"][i],
                        "per_register": per_reg,
                        "weights": dict(zip(G.registers, [round(float(x), 3) for x in w])),
@@ -738,7 +763,7 @@ def report(res: dict) -> str:
         per = "; ".join(f"{r}: {v['truth']}/{v['basis']}, {v['sense']}"
                         for r, v in pr["per_register"].items())
         lines.append(f"  {w}  {pr['picked'] or 'no pick':8s} {pr['state']:10s} "
-                     f"{', '.join(pr['top_fills'])}  [{per}]:  {pr['sentence']}")
+                     f"{', '.join(pr['top_fills']) or 'no fill'}  [{per}]:  {pr['sentence']}")
     return "\n".join(lines)
 
 

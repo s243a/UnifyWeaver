@@ -123,6 +123,31 @@ class GrammarEvidenceTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.fd.infer_logits(p, Xc, self.fd.grammar_evidence(p, B, rule, "picked", [0]))
 
+    def test_nan_or_plus_inf_never_ranks(self):
+        for bad in (np.nan, np.inf):
+            Z = np.array([[0.0, bad, -np.inf, 1.0]])
+            with self.assertRaises(ValueError):
+                self.fd.top_fill(Z)
+            with self.assertRaises(ValueError):
+                self.fd.shortlist(Z[0])
+
+    def test_non_finite_combined_score_is_an_error(self):
+        B, rule = self.bits("after_det")
+        p, Xc = self.scorer()
+        p = dict(p, k_for=np.float64(1e308))          # softplus(k) * 4 overflows
+        with self.assertRaises(ValueError):
+            self.fd.infer_logits(p, Xc, self.fd.grammar_evidence(p, B, rule, "picked", [0]))
+
+    def test_non_finite_register_logit_is_an_error(self):
+        for bad in (np.nan, np.inf, -np.inf):
+            with self.assertRaises(ValueError):
+                self.fd.int_scores(np.array([[0.0, bad]]), 8)
+
+    def test_shortlist_keeps_only_eligible_candidates(self):
+        self.assertEqual(self.fd.shortlist(np.full(5, -np.inf)), [])
+        z = np.array([-np.inf, 2.0, -np.inf, 5.0, -np.inf])
+        self.assertEqual(self.fd.shortlist(z, 3), [3, 1])
+
     def test_training_target_must_survive_the_mask(self):
         B, rule = self.bits("after_det")
         with self.assertRaises(ValueError):
