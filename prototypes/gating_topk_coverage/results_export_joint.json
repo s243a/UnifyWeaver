@@ -175,7 +175,7 @@
       "A1": {
         "epochs_run": 9,
         "best_epoch": 3,
-        "seconds": 52.3,
+        "seconds": 55.1,
         "history": [
           {
             "epoch": 0,
@@ -239,6 +239,8 @@
         "init_val_rank_mismatches_vs_A0m10": 0,
         "init_val_hit10_flips_vs_A0m10": 0,
         "block_param_change_norm": 0.0,
+        "block_changed_in_training": false,
+        "block_changed_in_selected_state": false,
         "val": {
           "hit_at": {
             "1": 441,
@@ -273,14 +275,14 @@
             "100": 3710
           }
         },
-        "process_max_rss_mib_since_start": 3077.1,
+        "process_max_rss_mib_since_start": 3075.9,
         "gpu_peak_allocated_mib": 1934.7,
         "gpu_peak_reserved_mib": 3320.0
       },
       "A2": {
         "epochs_run": 30,
         "best_epoch": 26,
-        "seconds": 342.9,
+        "seconds": 368.1,
         "history": [
           {
             "epoch": 0,
@@ -449,6 +451,8 @@
         "init_val_rank_mismatches_vs_A0m10": 0,
         "init_val_hit10_flips_vs_A0m10": 0,
         "block_param_change_norm": 1.701897,
+        "block_changed_in_training": true,
+        "block_changed_in_selected_state": true,
         "val": {
           "hit_at": {
             "1": 533,
@@ -483,7 +487,7 @@
             "100": 3866
           }
         },
-        "process_max_rss_mib_since_start": 3077.1,
+        "process_max_rss_mib_since_start": 3075.9,
         "gpu_peak_allocated_mib": 2047.0,
         "gpu_peak_reserved_mib": 2654.0
       },
@@ -559,12 +563,30 @@
           ],
           "url_groups": 3566,
           "placements": 4064
+        },
+        "A2-A0m_tuned_hit10@10": {
+          "mean": 0.06521,
+          "ci95": [
+            0.05443,
+            0.07691
+          ],
+          "url_groups": 3566,
+          "placements": 4064
+        },
+        "A2-A0m_tuned_hit10@50": {
+          "mean": 0.05709,
+          "ci95": [
+            0.04845,
+            0.06595
+          ],
+          "url_groups": 3566,
+          "placements": 4064
         }
       }
     }
   ],
   "cache": {
-    "seconds": 46.6,
+    "seconds": 53.4,
     "dtype": "fp32",
     "bytes": 605798400,
     "tokens_total": 197200,
@@ -576,7 +598,7 @@
     "cos_cached_vs_full_min": 0.9999998,
     "cos_cached_vs_st_min": 0.9999999,
     "cos_full_vs_st_min": 0.9999999,
-    "process_max_rss_mib_since_start": 2778.5,
+    "process_max_rss_mib_since_start": 2776.3,
     "gpu_peak_allocated_mib": 2060.6,
     "gpu_peak_reserved_mib": 3806.0
   },
