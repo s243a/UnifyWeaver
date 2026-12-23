@@ -8,6 +8,7 @@
 % check included when the submodule is there), the std allowlist and rustc
 % (overflow checks on, and -O with them off); answers against SWI; the hooks
 % against the WAM on feasible domains; refusals; the exit statuses.
+:- set_prolog_flag(encoding, utf8).   % the Rust WAM's sources and templates are UTF-8
 :- use_module('../src/unifyweaver/targets/rattle_target').
 :- use_module('../src/unifyweaver/targets/rattle_wam').
 :- use_module(library(readutil)).
@@ -16,8 +17,6 @@
 :- use_module(library(apply)).
 :- use_module(rattle_check/lint).
 :- use_module('../src/unifyweaver/targets/wam_rust_target', [write_wam_rust_project/3]).
-% The Rust WAM's templates are UTF-8.
-:- set_prolog_flag(encoding, utf8).
 
 :- dynamic wam_failed/0.
 
@@ -34,7 +33,8 @@ fail_test(T, R) :- format('[FAIL] ~w: ~q~n', [T, R]), ( wam_failed -> true ; ass
            w1_append/3, w1_mul_fib/2, w1_member/2,
            w1_digit_name/2, w1_lookup/3, w1_lookup_or/3,
            w1_order/3, w1_order2/3, w1_retry/2, w1_build/1, w1_mk/3, w1_take/2, w1_rebuild/1,
-           w1_deep/2, w1_live_y/3, w1_pair/3.
+           w1_deep/2, w1_live_y/3, w1_pair/3,
+           w1_pick/1, w1_pick2/1, w1_cont/2, w1_alias/4, w1_p/1, w1_user_q/1, w1_data/1, w1_grow/1.
 
 test_sum([], Acc, Acc).
 test_sum([H|T], Acc, S) :- Acc1 is Acc + H, test_sum(T, Acc1, S).
@@ -93,6 +93,27 @@ w1_rebuild(X) :- w1_take(t(f(1), [3, 4|g(5)], h(k(6), 7)), X).
 w1_live_y(N, A, B) :- A is N + 1, w1_deep(A, C), B is C * A.
 w1_deep(N, M) :- factorial(N, F), M is F + N.
 
+% An inner nondeterministic call whose first answer returns through two
+% callers, builds a term with live permanent variables, then fails a later
+% guard: the retry must come back through the same callers.
+w1_pick(1).
+w1_pick(2).
+w1_pick(3).
+w1_pick2(X) :- w1_pick(Y), X is Y + 100.
+w1_cont(T, R) :- w1_pick2(X), Y is X * 10, R = got(T, X, Y, [X|Y]), X >= T.
+
+% Shared and independent unbound variables across outputs.
+w1_alias(X, Y, Z, W) :- X = f(A, B, A), Y = A, Z = [B, C], W = g(C, _).
+
+% Module qualification: user: is the same predicate; a colon term used as
+% data is not a call.
+w1_p(1).
+w1_user_q(X) :- user:w1_p(X).
+w1_data(X) :- Y = (a:b), Y = (_:Z), X = got(Z).
+
+% Non-tail recursion that never ends: frames grow until fuel stops it.
+w1_grow(X) :- w1_grow(Y), X = s(Y).
+
 % Probes for the stops and refusals.
 :- dynamic w1_unbound_is/2, w1_atom_is/1, w1_loop/1, w1_cyclic/1, w1_opterm/1, w1_cyclic_unify/0,
            w1_cut/1, w1_ite/2, w1_float/1, w1_len/2, w1_undef/1, w1_qualified/1, w1_div/2, w1_calls_builtin/1.
@@ -109,6 +130,15 @@ w1_float(X) :- X = 1.5.
 w1_len(L, N) :- length(L, N).
 w1_undef(X) :- w1_nowhere(X).
 w1_qualified(X) :- lists:append([], X, X).
+% other_mod:w1_p/1 answers 2, user's w1_p/1 answers 1: a call to the first
+% must never be bound to the second, also nested in control constructs.
+:- dynamic other_mod:w1_p/1, w1_other_q/1, w1_other_ite/1, w1_other_disj/1, w1_other_neg/1, w1_var_goal/1.
+other_mod:w1_p(2).
+w1_other_q(X) :- other_mod:w1_p(X).
+w1_other_ite(X) :- ( X > 0 -> other_mod:w1_p(X) ; true ).
+w1_other_disj(X) :- ( X = 0 ; other_mod:w1_p(X) ).
+w1_other_neg(X) :- \+ other_mod:w1_p(X).
+w1_var_goal(G) :- call(G).
 w1_calls_builtin(X) :- atom_length(X, _).
 
 %% wam_fixture(Pred/Arity, Query, Cases): Query is the wam_query/2 option;
@@ -130,6 +160,10 @@ wam_fixture(w1_retry/2, wam_query([1-i64], [2]), [[5], [101]]).
 wam_fixture(w1_build/1, wam_query([], [1]), [[]]).
 wam_fixture(w1_rebuild/1, wam_query([], [1]), [[]]).
 wam_fixture(w1_live_y/3, wam_query([1-i64], [2, 3]), [[0], [3], [6]]).
+wam_fixture(w1_cont/2, wam_query([1-i64], [2]), [[0], [102], [103], [104]]).
+wam_fixture(w1_alias/4, wam_query([], [1, 2, 3, 4]), [[]]).
+wam_fixture(w1_user_q/1, wam_query([], [1]), [[]]).
+wam_fixture(w1_data/1, wam_query([], [1]), [[]]).
 
 %% ------------------------------------------------------------------
 %% Helpers
@@ -178,18 +212,37 @@ swi_answer(Name/Arity, wam_query(Inputs, Outputs), Case, Text) :-
     ;   Text = "false."
     ).
 
-% Variable names differ (SWI's _123 against the WAM's _<address>).
+% Variable names differ (SWI's _123 against the WAM's _<address>), so each
+% answer's variables are renamed _V1, _V2, ... in order of first appearance:
+% the same variable keeps one name across output lines, distinct ones differ.
 normalise_vars(Text, Norm) :-
     string_codes(Text, Cs),
-    phrase(norm(Ns), Cs),
-    string_codes(Norm, Ns).
-norm([0'_, 0'V|Rest]) --> "_", digits1, !, norm(Rest).
-norm([0'_, 0'V|Rest]) --> "_G", digits1, !, norm(Rest).
-norm([C|Rest]) --> [C], !, norm(Rest).
-norm([]) --> [].
-digits1 --> [D], { code_type(D, digit) }, digits0.
-digits0 --> [D], { code_type(D, digit) }, !, digits0.
-digits0 --> [].
+    phrase(norm_tokens(Ts), Cs),
+    foldl(rename_var, Ts, Parts, []-1, _),
+    atomic_list_concat(Parts, '', A),
+    atom_string(A, Norm).
+
+rename_var(var(Name), Out, Map0-N0, Map-N) :-
+    !,
+    (   memberchk(Name-K, Map0)
+    ->  Map = Map0, N = N0
+    ;   K = N0, Map = [Name-K|Map0], N is N0 + 1
+    ),
+    format(atom(Out), '_V~d', [K]).
+rename_var(text(C), Out, S, S) :- atom_codes(Out, [C]).
+
+norm_tokens([var(N)|Ts]) --> "_", var_name(Cs), { Cs \== [], atom_codes(N, Cs) }, !, norm_tokens(Ts).
+norm_tokens([text(C)|Ts]) --> [C], !, norm_tokens(Ts).
+norm_tokens([]) --> [].
+var_name([C|Cs]) --> [C], { code_type(C, alnum) ; C == 0'_ }, !, var_name(Cs).
+var_name([]) --> [].
+
+test_alias_normalisation :-
+    T = 'W1: the answer check keeps variable identity (shared vs distinct)',
+    (   normalise_vars("f(_12,_9,_12)\n_12\n[_9,_44]", A), A == "f(_V1,_V2,_V1)\n_V1\n[_V2,_V3]",
+        normalise_vars("f(_G1,_G2,_G1)", B), B == "f(_V1,_V2,_V1)",
+        normalise_vars("f(_1,_2,_3)", C), C \== "f(_V1,_V2,_V1)"
+    ->  pass(T) ; fail_test(T, mismatch) ).
 
 refuses(Goal, Formal) :-
     catch(( call(Goal), !, fail ), error(F, _), F = Formal).
@@ -343,6 +396,7 @@ stop_case('an unbound operand of is/2 stops with exit 4', w1_unbound_is/2, [wam_
 stop_case('an atom operand of is/2 stops with exit 4', w1_atom_is/1, [wam_query([], [1])], [], 4).
 stop_case('an evaluable outside + - * stops with exit 4', w1_div/2, [wam_query([1-i64], [2])], ['6'], 4).
 stop_case('a loop stops with exit 5 when its fuel runs out', w1_loop/1, [wam_query([], [1]), rattle_wam_fuel(10000)], [], 5).
+stop_case('a non-tail recursion that never ends stops with exit 5', w1_grow/1, [wam_query([], [1]), rattle_wam_fuel(20000)], [], 5).
 stop_case('unifying two cyclic terms is bounded by fuel (exit 5)', w1_cyclic_unify/0, [wam_query([], []), rattle_wam_fuel(100000)], [], 5).
 stop_case('the heap limit stops with exit 5', list_length/2, [wam_query([1-i64_list], [2]), rattle_wam_heap(10)], ['1,2,3,4,5,6,7,8,9'], 5).
 stop_case('a cyclic answer is refused at print time (exit 6)', w1_cyclic/1, [wam_query([], [1])], [], 6).
@@ -372,9 +426,14 @@ refusal_case('if-then-else is not in the W1 opcode set', w1_ite/2, domain_error(
 refusal_case('cut (builtin_call !/0) is not run', w1_cut/1, domain_error(rattle_wam_builtin, !/0)).
 refusal_case('a float constant is refused', w1_float/1, domain_error(rattle_wam_constant, _)).
 refusal_case('a builtin outside the W1 set is refused', w1_calls_builtin/1, domain_error(rattle_wam_builtin, _)).
-refusal_case('length/2 is not run', w1_len/2, _).
+refusal_case('length/2 is not run', w1_len/2, domain_error(rattle_wam_builtin, length/2)).
 refusal_case('a call to an undefined predicate is refused', w1_undef/1, existence_error(rattle_wam_procedure, w1_nowhere/1)).
-refusal_case('a module-qualified call is refused', w1_qualified/1, _).
+refusal_case('a module-qualified call is refused (lists:append/3)', w1_qualified/1, domain_error(rattle_wam_call, lists:append/3)).
+refusal_case('other_mod:w1_p/1 is refused, not bound to user''s w1_p/1', w1_other_q/1, domain_error(rattle_wam_call, other_mod:w1_p/1)).
+refusal_case('other_mod:w1_p/1 in an if-then-else is refused before lowering', w1_other_ite/1, domain_error(rattle_wam_call, other_mod:w1_p/1)).
+refusal_case('other_mod:w1_p/1 in a disjunction is refused', w1_other_disj/1, domain_error(rattle_wam_call, other_mod:w1_p/1)).
+refusal_case('other_mod:w1_p/1 under negation is refused', w1_other_neg/1, domain_error(rattle_wam_call, other_mod:w1_p/1)).
+refusal_case('a variable goal is refused', w1_var_goal/1, domain_error(rattle_wam_builtin, call/1)).
 refusal_case('a predicate with no clauses is refused', w1_no_such/3, existence_error(rattle_wam_procedure, w1_no_such/3)).
 
 test_refusals :-
@@ -568,6 +627,7 @@ fn main() {
 
 run_tests :-
     retractall(wam_failed),
+    test_alias_normalisation,
     test_listing_golden, test_listing_is_pinned, test_listing_refused,
     test_closure, test_lint_all, test_no_unsafe,
     test_swi_parity, test_hooks_against_wam, test_stops, test_refusals,

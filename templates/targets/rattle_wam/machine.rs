@@ -62,8 +62,10 @@ enum Instr {
     PutValue(Reg, Reg),
     PutConstant(Cell, Reg),
     PutList(Reg),
-    PutCons(Reg),
-    PutStructure(u32, u8, Reg),
+    /// put_structure '[|]'/2 and put_structure F: the flag is the generator's
+    /// bind-through decision (the register holds a placeholder to bind).
+    PutCons(Reg, bool),
+    PutStructure(u32, u8, Reg, bool),
     SetVariable(Reg),
     SetValue(Reg),
     SetConstant(Cell),
@@ -90,7 +92,10 @@ enum Stop {
     Overflow(String),
     /// An arithmetic instantiation, type or evaluable error (exit 4).
     Arith(String),
-    /// Step fuel or the heap limit used up (exit 5).
+    /// Step fuel or the heap limit used up (exit 5). Heap cells are capped;
+    /// frames, choice points, the trail and the work stacks of unification,
+    /// arithmetic and printing are bounded through fuel (each push costs a
+    /// step, or a step per functor's arguments).
     Resource(String),
     /// An answer this slice can't print as SWI does (exit 6).
     Unprintable(String),
@@ -144,6 +149,11 @@ struct Frame {
     y: Vec<Cell>,
 }
 
+/// A choice point saves the argument registers (the predicate's arity) and
+/// the machine's tops. Temporaries (X) are volatile: the shared compiler never
+/// reads one across a clause boundary, and backtrack clears them. Frames stay
+/// in place: no frame at or below a choice point's frame count is popped while
+/// it exists, and backtrack truncates the frame stack to that count.
 #[derive(Clone, Debug)]
 struct Choice {
     alt: u32,
@@ -491,6 +501,14 @@ impl Machine {
         self.pc = b.alt;
         self.mode = Mode::Idle;
         self.ctx.clear();
+        // Temporaries are not live across a clause boundary, so a choice
+        // point doesn't save them; they are cleared, so a stale address into
+        // the truncated heap can't be read (a read is exit 7).
+        let mut j = 0;
+        while j < self.x.len() {
+            self.x[j] = Cell::Ref(UNSET);
+            j += 1;
+        }
         Ok(true)
     }
 
@@ -728,14 +746,14 @@ impl Machine {
                 self.set(*r, Cell::Lis(h))?;
                 self.begin(h, h + 2, Mode::Write);
             }
-            Instr::PutCons(r) => {
+            Instr::PutCons(r, through) => {
                 let h = self.new_vars(2)?;
-                self.bind_through(*r, Cell::Lis(h))?;
+                self.bind_through(*r, Cell::Lis(h), *through)?;
                 self.begin(h, h + 2, Mode::Write);
             }
-            Instr::PutStructure(f, n, r) => {
+            Instr::PutStructure(f, n, r, through) => {
                 let h = self.new_struct(*f, *n)?;
-                self.bind_through(*r, Cell::Str(h))?;
+                self.bind_through(*r, Cell::Str(h), *through)?;
                 self.begin(h + 1, h + 1 + *n as u32, Mode::Write);
             }
             Instr::SetVariable(r) => {
@@ -855,20 +873,16 @@ impl Machine {
         Ok(true)
     }
 
-    /// put_structure into a temporary or permanent register that holds an
-    /// unbound placeholder binds the placeholder (the shared compiler builds
-    /// nested arguments top down); an argument register is just set.
-    fn bind_through(&mut self, r: Reg, c: Cell) -> Result<(), Stop> {
-        let is_arg = match r {
-            Reg::A(_) => true,
-            _ => false,
-        };
-        if !is_arg {
-            let cur = self.peek(r)?;
-            if cur != Cell::Ref(UNSET) {
-                if let Cell::Ref(a) = self.deref(cur)? {
-                    self.bind(a, c)?;
-                }
+    /// put_structure into a register the generator marked as holding a
+    /// placeholder (the shared compiler builds nested arguments top down):
+    /// the placeholder, which must still be unbound, is bound to the new
+    /// structure. Otherwise the register is just set.
+    fn bind_through(&mut self, r: Reg, c: Cell, through: bool) -> Result<(), Stop> {
+        if through {
+            let cur = self.reg(r)?;
+            match self.deref(cur)? {
+                Cell::Ref(a) => self.bind(a, c)?,
+                _ => return Err(Machine::broken("put_structure placeholder already bound")),
             }
         }
         self.set(r, c)

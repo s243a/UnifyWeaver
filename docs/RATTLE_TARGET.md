@@ -701,12 +701,21 @@ positions; any other position gets a fresh variable. Options `rattle_wam_fuel(N)
 
 Generation (`src/unifyweaver/targets/rattle_wam.pl`):
 
-- **Call closure.** Every user predicate reachable by `call`/`execute` from the
-  query, each compiled once, with labels resolved to program counters. A call
-  to an undefined, built-in, foreign or imported predicate is refused
-  (`existence_error(rattle_wam_procedure, PI)`), and so is a module-qualified
-  call (`domain_error(rattle_wam_call, Text)`). A `dynamic` predicate is
-  compiled from its clauses at generation time: a frozen snapshot.
+- **Call closure and source preflight.** Every user predicate reachable from
+  the query, each compiled once, with labels resolved to program counters.
+  Before the shared compiler lowers a predicate (it strips a module qualifier
+  from a call, so its code alone can't tell `other_mod:p/1` from user's `p/1`),
+  a preflight walks the goal positions of every clause body (conjunction,
+  disjunction, if-then-else, soft-cut, negation, `user:`) and resolves each
+  goal: a W1 builtin, or a user predicate with clauses. Refused: a goal
+  qualified with another module, or one that resolves to a predicate imported
+  from one (`domain_error(rattle_wam_call, M:Name/Arity)`), a variable goal, a
+  system builtin outside W1 (`domain_error(rattle_wam_builtin, Name/Arity)`),
+  an undefined predicate (`existence_error(rattle_wam_procedure, Name/Arity)`).
+  The WAM code's call targets must be among the preflight's callees, or the
+  predicate is refused. A colon term used as data (`X = a:b`) is not a goal. A
+  `dynamic` predicate is compiled from its clauses at generation time: a frozen
+  snapshot.
 - **Pinned opcode set.** The 31 instructions the W1 fixtures emit
   (`rattle_wam_opcodes/1`); the listing per predicate is
   `tests/fixtures/rattle_wam/w1_opcodes.txt`, and the tests check that the
@@ -732,8 +741,14 @@ every program): `enum Cell { Ref, Atom, Int, Str, Lis, Fun }` on a `Vec<Cell>`
 heap; separate A and X register files and environment frames by index; every
 variable on the heap; a choice-point stack, a trail of every binding, unification
 without occurs check (as SWI); structures built and read in contexts that suspend
-while a nested one is open, as the Rust WAM's cell machine does, with its
-bind-through rule for `put_structure` into an X or Y placeholder. No `unsafe`, no
+while a nested one is open, as the Rust WAM's cell machine does. `put_structure`
+into an X or Y register binds the placeholder there (the shared compiler builds
+nested arguments top down) only when the generator saw that the register's last
+write in the clause was a `set_variable` or `unify_variable`; the runtime doesn't
+decide from whatever the register holds. A choice point saves the argument
+registers (the predicate's arity) and the machine's tops; temporaries are
+volatile (never read across a clause boundary, cleared on backtracking), and
+frames stay in place while a choice point can return to them. No `unsafe`, no
 printing outside `main`. First answer only.
 
 Driver: one argument per input. `main` prints each output on its own line as
@@ -744,7 +759,12 @@ heap limit used up, 6 an answer W1 can't print as SWI does (a cyclic term; a
 term whose functor SWI writes as an operator or special form, such as `1+2`),
 7 a broken machine invariant (a bug). Exits 6 and 7 are new beside the plan's
 2 to 5. Fuel counts instructions and the steps of dereference, unification,
-arithmetic and printing, so unifying two cyclic terms stops at exit 5.
+arithmetic and printing, so unifying two cyclic terms stops at exit 5. Heap
+cells are capped by `rattle_wam_heap/1`; frames, choice points, the trail and
+the work stacks are bounded through fuel (each push costs a step), so a
+non-tail recursion that never ends stops at exit 5 too. An unbound variable
+prints as `_` and its heap address, the same for every occurrence of one
+variable across the outputs.
 
 Known differences from SWI: overflow stops at exit 3 where SWI uses a big
 integer; an unbound variable in an answer prints as `_<heap address>` (the tests
@@ -755,14 +775,20 @@ Test: `swipl -g run_tests -t halt tests/test_rattle_wam.pl`. It checks the listi
 golden file and the pinned set; the dialect lint and the std allowlist on every
 fixture's program (the runtime's own methods are not std methods, so they are left
 out of the allowlist check); rustc with overflow checks on and with
-`-O -C overflow-checks=off`; the answers against SWI on fixed inputs for 17
+`-O -C overflow-checks=off`; the answers against SWI on fixed inputs for 21
 fixtures (the stage 2 predicates, append, `F1 * F2` Fibonacci, member's first
 answer, the three constant index forms, the six comparisons, a retry after
-bindings to the output, the heap and a deeper call, nested structures and lists
-in read and write mode, and permanent variables live across nested calls); the
+bindings to the output, the heap and a deeper call, an inner nondeterministic
+call whose first answer returns through two callers and then fails a later
+guard, nested structures and lists in read and write mode, permanent variables
+live across nested calls, shared and distinct unbound variables across outputs
+(the check renames variables in order of first appearance, so identity is
+kept), a `user:` call, a colon term as data); the
 hooks against the WAM and SWI on `factorial/2` `0..20`, `test_fib/2` `0..20`,
 `is_even/1` `-2..20` and sampled lists for `list_length/2` and `test_sum/3`;
-each exit status in both builds; each refusal; the dispatch rules; and one small
+each exit status in both builds; each refusal (among them `other_mod:w1_p/1`
+beside a user `w1_p/1` that answers differently, plain and inside if-then-else,
+disjunction and negation); the dispatch rules; and one small
 Rust WAM crate run with `UW_WAM_CELLS` forced (its stats show the cell path ran),
 compared with the Rattle WAM's answers on six queries (skipped where cargo is
 missing, failed in CI).

@@ -26,3 +26,10 @@ w1_take/2: get_structure proceed unify_value unify_variable
 w1_rebuild/1: allocate deallocate execute get_variable put_structure put_value set_constant set_variable
 w1_live_y/3: allocate builtin_call call deallocate get_variable proceed put_structure put_value put_variable set_constant set_value
 w1_deep/2: allocate builtin_call call deallocate get_variable proceed put_structure put_value put_variable set_value
+w1_cont/2: allocate builtin_call call deallocate get_variable proceed put_structure put_value put_variable set_constant set_value set_variable
+w1_pick2/1: allocate builtin_call call deallocate get_variable proceed put_structure put_value put_variable set_constant set_value
+w1_pick/1: get_constant proceed retry_me_else switch_on_constant trust_me try_me_else
+w1_alias/4: allocate builtin_call deallocate get_variable proceed put_list put_structure put_value set_constant set_value set_variable
+w1_user_q/1: allocate deallocate execute
+w1_p/1: get_constant proceed
+w1_data/1: allocate builtin_call deallocate get_variable proceed put_structure put_value put_variable set_constant set_value set_variable

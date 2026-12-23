@@ -86,12 +86,81 @@ closure_walk([], _, Acc, Acc).
 closure_walk([PI|Queue], Seen, Acc, Out) :-
     (   memberchk(PI, Seen)
     ->  closure_walk(Queue, Seen, Acc, Out)
-    ;   pred_items(PI, Items),
+    ;   source_callees(PI, SourceCallees),
+        pred_items(PI, Items),
         findall(Callee, (member(I, Items), item_callee(I, Callee)), Callees0),
         list_to_set(Callees0, Callees),
+        (   subtract(Callees, SourceCallees, [])
+        ->  true
+        ;   subtract(Callees, SourceCallees, Extra),
+            refuse(domain_error(rattle_wam_call, PI-Extra),
+                   'the WAM code calls a predicate its clauses do not call (a rebound call)')
+        ),
         maplist(wam_user_predicate, Callees),
         append(Queue, Callees, Queue1),
         closure_walk(Queue1, [PI|Seen], [PI-Items|Acc], Out)
+    ).
+
+%% source_callees(+PI, -Callees)
+%  The source preflight, before the shared compiler lowers PI (it strips a
+%  module qualifier from a call, so the emitted code alone can't tell a call
+%  to other_mod:p/1 from one to user's p/1). Walks the goal positions of every
+%  clause body (conjunction, disjunction, if-then-else, soft-cut, negation,
+%  user: qualification) and resolves each goal's identity: a W1 builtin, or a
+%  user predicate with clauses (collected). Refused: a goal qualified with
+%  another module, a variable goal, a goal that resolves to a predicate
+%  imported from another module (domain_error(rattle_wam_call, M:N/A)), a
+%  system builtin outside W1 (domain_error(rattle_wam_builtin, N/A)) and an
+%  undefined predicate (existence_error(rattle_wam_procedure, N/A)). Colon
+%  terms used as data (X = a:b) are not goals and are not looked at.
+source_callees(Name/Arity, Callees) :-
+    functor(Head, Name, Arity),
+    findall(Body, clause(user:Head, Body), Bodies),
+    foldl(goal_callees, Bodies, [], Callees0),
+    reverse(Callees0, Callees1),
+    list_to_set(Callees1, Callees).
+
+goal_callees(G, Acc0, Acc) :-
+    (   var(G)
+    ->  refuse(domain_error(rattle_wam_call, variable_goal), 'a variable goal (a dynamic call) is not in this slice')
+    ;   G = M:G1
+    ->  (   M == user
+        ->  goal_callees(G1, Acc0, Acc)
+        ;   ( var(M) -> MT = variable_module ; MT = M ),
+            ( callable(G1) -> functor(G1, N1, A1) ; N1 = G1, A1 = 0 ),
+            refuse(domain_error(rattle_wam_call, MT:N1/A1), 'a call qualified with another module is not in this slice')
+        )
+    ;   control_goal(G, Parts)
+    ->  foldl(goal_callees, Parts, Acc0, Acc)
+    ;   memberchk(G, [true, !])
+    ->  Acc = Acc0                  % ! reaches the lowering, which refuses it
+    ;   callable(G)
+    ->  functor(G, N, A),
+        source_goal_identity(N, A, Acc0, Acc)
+    ;   refuse(type_error(callable, G), 'a body goal that is not callable')
+    ).
+
+control_goal((A, B), [A, B]).
+control_goal((A ; B), [A, B]).
+control_goal((A -> B), [A, B]).
+control_goal((A *-> B), [A, B]).
+control_goal(\+ A, [A]).
+
+source_goal_identity(N, A, Acc0, Acc) :-
+    functor(H, N, A),
+    (   builtin_code(N, A, _)
+    ->  Acc = Acc0
+    ;   predicate_property(user:H, built_in)
+    ->  refuse(domain_error(rattle_wam_builtin, N/A), 'not a builtin W1 runs')
+    ;   predicate_property(user:H, imported_from(M))
+    ->  refuse(domain_error(rattle_wam_call, M:N/A),
+               'the goal resolves to a predicate of another module')
+    ;   predicate_property(user:H, defined),
+        \+ predicate_property(user:H, foreign),
+        once(clause(user:H, _))
+    ->  Acc = [N/A|Acc0]
+    ;   refuse(existence_error(rattle_wam_procedure, N/A),
+               'no user clauses for this predicate (undefined, foreign, built in or imported)')
     ).
 
 item_callee(call(P, _), PI) :- call_target(P, PI).
@@ -186,7 +255,8 @@ rattle_wam_program(PI, Options, Code) :-
     must_be(positive_integer, HeapLimit),
     closure_items(PI, PredItems),
     maplist(check_pred_items, PredItems),
-    layout(PredItems, Labels, Flat),
+    maplist([P-Is, P-As]>>bind_through_items(Is, As), PredItems, PredItemsBT),
+    layout(PredItemsBT, Labels, Flat),
     empty_tables(T0),
     translate_all(Flat, PredItems, Labels, T0, T, RustInstrs),
     get_assoc(PI, Labels, Entry),
@@ -251,6 +321,47 @@ query_modes(Arity, Options, Inputs, Outputs) :-
 
 numlist_safe(L, H, []) :- H < L, !.
 numlist_safe(L, H, Ns) :- numlist(L, H, Ns).
+
+%% bind_through_items(+Items, -Annotated)
+%  put_structure F, R becomes put_structure(F, R, Through): Through is true
+%  when R is a temporary or permanent register whose last write in the same
+%  clause was a placeholder (set_variable or unify_variable). The shared
+%  compiler builds nested arguments top down that way, and the runtime then
+%  binds the placeholder to the new structure. Decided here, not at run time
+%  from whatever the register holds: a stale value never gets bound. A call
+%  or execute ends the temporaries' lives; a clause boundary ends all.
+bind_through_items(Items, Annotated) :-
+    empty_assoc(W0),
+    foldl(bt_item, Items, Annotated, W0, _).
+
+bt_item(I, I2, W0, W) :-
+    (   I = put_structure(F, R)
+    ->  text_to_string(R, RS),
+        (   \+ reg_parts(RS, 'A', _), get_assoc(RS, W0, placeholder)
+        ->  Through = true ; Through = false ),
+        I2 = put_structure(F, R, Through),
+        put_assoc(RS, W0, other, W)
+    ;   I2 = I,
+        bt_writes(I, W0, W)
+    ).
+
+bt_writes(I, _, W) :-
+    (   I = label(_) ; memberchk(I, [trust_me]) ; I = try_me_else(_) ; I = retry_me_else(_) ),
+    !,
+    empty_assoc(W).
+bt_writes(I, W0, W) :-
+    ( I = call(_, _) ; I = execute(_) ),
+    !,
+    assoc_to_list(W0, L),
+    include([K-_]>>( reg_parts(K, 'Y', _) ), L, Kept),
+    list_to_assoc(Kept, W).
+bt_writes(I, W0, W) :-
+    (   ( I = unify_variable(R) ; I = set_variable(R) )
+    ->  text_to_string(R, RS), put_assoc(RS, W0, placeholder, W)
+    ;   I =.. [_|Args],
+        include([X]>>( (string(X) ; atom(X)), reg_parts(X, _, _) ), Args, Regs),
+        foldl([R2, A0, A1]>>( text_to_string(R2, R2S), put_assoc(R2S, A0, other, A1) ), Regs, W0, W)
+    ).
 
 check_pred_items(_PI-Items) :-
     rattle_wam_opcodes(Ops),
@@ -402,10 +513,10 @@ translate(get_structure(F, R), _, _, _, T0, T, S) :- !,
     (   Kind = cons -> format(string(S), "Instr::GetList(~s)", [RR])
     ;   Kind = fun(Id, N), format(string(S), "Instr::GetStructure(~d, ~d, ~s)", [Id, N, RR])
     ).
-translate(put_structure(F, R), _, _, _, T0, T, S) :- !,
+translate(put_structure(F, R, Through), _, _, _, T0, T, S) :- !,
     reg(R, RR), struct_functor(F, T0, T, Kind),
-    (   Kind = cons -> format(string(S), "Instr::PutCons(~s)", [RR])
-    ;   Kind = fun(Id, N), format(string(S), "Instr::PutStructure(~d, ~d, ~s)", [Id, N, RR])
+    (   Kind = cons -> format(string(S), "Instr::PutCons(~s, ~w)", [RR, Through])
+    ;   Kind = fun(Id, N), format(string(S), "Instr::PutStructure(~d, ~d, ~s, ~w)", [Id, N, RR, Through])
     ).
 translate(unify_variable(R), _, _, _, T, T, S) :- !, one_reg("UnifyVariable", R, S).
 translate(unify_value(R),    _, _, _, T, T, S) :- !, one_reg("UnifyValue", R, S).
