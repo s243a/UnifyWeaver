@@ -321,6 +321,31 @@ class Gates(unittest.TestCase):
         g = O.gates(bad, bs, [], [])
         self.assertEqual(g["refused_predeclared_rows"], 1)
         self.assertFalse(g["M1_pass"] or g["M2_pass"] or g["M3_alignment_pass"])
+        self.assertIn("refused", O.summary_line("x", g) + O.summary_line("x", {
+            "error": "a predeclared arm failed", "refused_predeclared_rows": 3}))
+
+    def test_bootstrap_error_in_exploratory_arm_is_recorded(self):
+        """A draw that leaves a sense with no valid row fails that arm's interval only."""
+        items = C.build_corpus()
+        rng = np.random.default_rng(0)
+        V = rng.normal(size=(400, 6))
+        W = V + 0.1 * rng.normal(size=V.shape)
+        # make the tangent undefined (a = b) on sick/ill except one fitting and
+        # one held-out template, so the point estimates exist
+        sp, dr = O.make_splits(items, [0]), O.make_draws(items, np.random.default_rng(2), 60)
+        ill = sorted({it.template for it in items if (it.word, it.sense) == ("sick", "ill")})
+        keep = {next(t for t in ill if t in sp[0]), next(t for t in ill if t not in sp[0])}
+        for i, it in enumerate(items):
+            if (it.word, it.sense) == ("sick", "ill") and it.template not in keep:
+                W[i] = 2 * V[i]
+        self.assertTrue(any(all(d.get(k, 0) == 0 for k in keep) for d in dr))
+        res, smp = O.evaluate(items, {"pooled": (V, W), "token": (V, W)}, sp, dr, restarts=2)
+        d = res["readouts"]["pooled"]["arms"]["d"]
+        self.assertIn("q3_ci_error", d)
+        self.assertNotIn("q3_ci", d)
+        self.assertIn("q3_ci", res["readouts"]["pooled"]["arms"]["o"])
+        g = O.gates(res, smp, [], [])
+        self.assertNotIn("error", g)
 
 
 if __name__ == "__main__":

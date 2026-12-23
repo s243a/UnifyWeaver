@@ -468,8 +468,15 @@ def evaluate(all_items, enc_out, splits, draws, restarts=20):
                                             splits, seeds, restarts)
             except (Refused, ValueError) as e:  # e.g. every row of an exploratory arm refused
                 rr["arms"][arm] = {"error": str(e)}
-        live = [a for a in ARMS if "error" not in rr["arms"][a]]
-        boots = {a: [contrasts(items, arms[a], w) for w in draws] for a in live}
+        live, boots = [], {}
+        for a in ARMS:
+            if "error" in rr["arms"][a]:
+                continue
+            try:  # a draw can leave a sense with no valid row in an arm
+                boots[a] = [contrasts(items, arms[a], w) for w in draws]
+                live.append(a)
+            except Refused as e:
+                rr["arms"][a]["q3_ci_error"] = f"bootstrap: {e}"
         for arm in live:
             b = boots[arm]
             rr["arms"][arm]["q3_ci"] = {
@@ -582,8 +589,10 @@ def gates(trained, samples, null_samples, null_results):
     rr = trained["readouts"]["pooled"]
     o = rr["arms"]["o"]
     refused = sum(rr["refused_predeclared_main"].values())
-    if "error" in o or any(rr["arms"][x].get("error") for x in PREDECLARED_ARMS):
-        return {"refused_predeclared_rows": refused, "error": o.get("error", "baseline arm failed"),
+    if any(rr["arms"][x].get("error") or rr["arms"][x].get("q3_ci_error")
+           for x in PREDECLARED_ARMS) or samples.get("pooled") is None:
+        return {"refused_predeclared_rows": refused,
+                "error": o.get("error") or o.get("q3_ci_error") or "a predeclared arm failed",
                 "M1_pass": False, "M2_pass": False, "M3_alignment_pass": False,
                 "M3_trained_weight_increment_pass": False if null_samples else None}
     ok = refused == 0
@@ -670,20 +679,32 @@ def corpus_sha256(items):
     return h.hexdigest()
 
 
+def vocab_sha256(tok):
+    import hashlib
+    h = hashlib.sha256()
+    for t, i in sorted(tok.get_vocab().items(), key=lambda x: x[1]):
+        h.update(f"{i}\t{t}\n".encode())
+    return h.hexdigest()
+
+
 def _load(args, null_seed=None):
     """-> (name, model, tokenizer, revision info)."""
     if args.tiny:
         seed = 0 if null_seed is None else 100 + null_seed
         model, tok = tiny_bert(seed=seed)
         return (f"tiny-random-bert seed {seed}", model, tok,
-                {"source": "tiny_bert", "init_seed": seed, "vocab": len(tok)})
+                {"source": "tiny_bert", "init_seed": seed, "vocab": len(tok),
+                 "vocab_sha256": vocab_sha256(tok)})
     from transformers import AutoConfig, AutoModel, AutoTokenizer
-    tok = AutoTokenizer.from_pretrained(args.model)
-    cfg = AutoConfig.from_pretrained(args.model)
-    rev = {"source": args.model, "config_commit": getattr(cfg, "_commit_hash", None),
-           "tokenizer_class": type(tok).__name__, "vocab": len(tok)}
+    kw = {"revision": args.revision} if args.revision else {}
+    tok = AutoTokenizer.from_pretrained(args.model, **kw)
+    cfg = AutoConfig.from_pretrained(args.model, **kw)
+    rev = {"source": args.model, "requested_revision": args.revision,
+           "config_commit": getattr(cfg, "_commit_hash", None),
+           "tokenizer_class": type(tok).__name__, "vocab": len(tok),
+           "vocab_sha256": vocab_sha256(tok)}
     if null_seed is None:
-        model = AutoModel.from_pretrained(args.model)
+        model = AutoModel.from_pretrained(args.model, **kw)
         rev["model_commit"] = getattr(model.config, "_commit_hash", None)
         return args.model, model, tok, rev
     import torch
@@ -699,6 +720,8 @@ def main(argv=None):
     ap.add_argument("--tiny", action="store_true", help="random tiny BERT, no download")
     ap.add_argument("--null-seeds", type=int, nargs="*", default=[0, 1, 2],
                     help="random-init nulls of the same architecture (none: --null-seeds)")
+    ap.add_argument("--revision", default=None,
+                    help="pin one Hugging Face revision for tokenizer, config and weights")
     ap.add_argument("--device", default="cpu")
     ap.add_argument("--layer", type=int, default=-1)
     ap.add_argument("--batch-size", type=int, default=32)
@@ -734,6 +757,11 @@ def main(argv=None):
         res.update({"name": name, "revision": rev, "hidden": int(out["pooled"][0].shape[1]),
                     "runtime_s": round(time.time() - t1, 2)})
         key = "trained" if null_seed is None else f"random_init_{null_seed}"
+        if models and not args.tiny:  # every model reads the same tokenizer and config
+            ref = models["trained"]["revision"]
+            for k in ("config_commit", "vocab_sha256", "vocab"):
+                if rev.get(k) != ref.get(k):
+                    raise RuntimeError(f"{key}: {k} {rev.get(k)} differs from the trained model's {ref.get(k)}")
         models[key], samples_by[key] = res, smp
         if null_seed is None:
             trained_out = out
@@ -763,14 +791,21 @@ def main(argv=None):
     }
     if args.fig_dir:
         result["figures"] = plot(items, trained_out, args.fig_dir)
+    os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w") as f:
         json.dump(result, f, indent=1, sort_keys=True)
-    p = result["predeclared"]
+    print(summary_line(models["trained"]["name"], result["predeclared"]) + f"  -> {args.out}")
+
+
+def summary_line(name, p):
+    if "error" in p:
+        return (f"{name}: gates failed ({p['error']}; refused predeclared rows "
+                f"{p['refused_predeclared_rows']})")
     m3 = {w: round(x, 4) for w, x in p["M3_alignment_pooled_o_crossed"].items()}
-    print(f"{models['trained']['name']}: M1 ARI {p['M1_pooled_o_macro_ari']:.3f} "
-          f"pass={p['M1_pass']}  M2 acc {p['M2_pooled_o_macro_acc']:.3f} pass={p['M2_pass']}  "
-          f"M3 crossed {m3} pass={p['M3_alignment_pass']}  "
-          f"trained-vs-null pass={p['M3_trained_weight_increment_pass']}  -> {args.out}")
+    return (f"{name}: M1 ARI {p['M1_pooled_o_macro_ari']:.3f} pass={p['M1_pass']}  "
+            f"M2 acc {p['M2_pooled_o_macro_acc']:.3f} pass={p['M2_pass']}  "
+            f"M3 crossed {m3} pass={p['M3_alignment_pass']}  "
+            f"trained-vs-null pass={p['M3_trained_weight_increment_pass']}")
 
 
 if __name__ == "__main__":
