@@ -854,24 +854,37 @@ earlier one is done, which would bring the worst case to three.
 written down, including the wait for the slowest row, and the case where
 the passes run beside a model that loops anyway.
 
-**Measured** (GPU check 14 at b486966, warmed, 20,000 walk rows, GTX 1660
-SUPER; rough, because a training run shared the GPU):
+**Measured, clean** (main at ae13d40, GTX 1660 SUPER, WSL2, driver 591.74;
+no other compute process on the GPU; John's PC session, #4542 comment of
+Dec 20; `PTX_ROWS_GPU PASS 14/14` in four runs). Check 14's kernels at
+20,000 walk rows, timed with the GPU clocks already up (median of 5):
 
-| Mode | Time |
-|---|---|
-| Single pass (unrolled to `K + 1`) | 2.52 ms |
-| 2 passes, no sync | 3.39 ms |
-| Checked, `max_passes = 3` | 4.56 ms |
-| Checked, `max_passes = 4` | 4.92 ms |
+| Mode | Time | Against one pass |
+|---|---|---|
+| Single pass (unrolled to `K + 1`, 5,740 ops) | 2.2 to 2.3 ms | 1.0× |
+| 2 passes, no sync (3,345 ops a pass) | 2.8 to 2.9 ms | about 1.3× |
+| Checked, `max_passes = 3` | 3.65 ms | about 1.6× |
+| Checked, `max_passes = 4` | 4.0 ms | about 1.8× |
 
 Rows still resumable after 2 passes, by the deeper node's depth: 0% at 32
-or less, 48.3% at 33 to 48, 74.0% at 49 to 64; none after 3. In this
-busy-GPU run the pass kernel was smaller (3,345 ops against 5,740) but
-took longer; that is a measurement of this run, not a claim that looping
-is slower in general. The 2-pass time includes the rows it leaves
-unfinished, and the two checked rows compare caps: since no row was
-resumable after 3 passes, the `max_passes = 4` run need not have
-launched a fourth kernel **[dot]**.
+or less, 48.3% at 33 to 48, 74.0% at 49 to 64; none after 3. So here the
+pass kernel is smaller, and the fixed two-pass call took 0.6 to 0.7 ms
+longer than one unrolled pass while leaving about 27% of the rows
+unfinished (the three bands hold 9,270, 9,967 and 763 rows). That
+compares the cost of a call, not the time to finish every row; the
+comparable finished result is the checked call to 3 passes, about 1.6
+times one pass **[dot]**. The two checked rows compare caps: since no row was resumable after
+3 passes, the `max_passes = 4` run need not have launched a fourth
+kernel **[dot]**. One machine, one batch, one tree.
+
+The first figures, from the run on #4532 while training shared the GPU
+(2.52, 3.39, 4.56 and 4.92 ms), rank the modes the same way. On an idle GPU
+the printed check 14 read about 18 ms for whichever kernel it timed
+first, because the clocks were still down after the CPU-only checks
+before it; a probe at raised clocks gave the table above in either
+order. Checks 14 and 16 now spin the GPU up for about 2 s of untimed
+work before timing (the probe saw raised clocks after 2 s) **[dot]**, and check 14 times its four modes in
+rotated order.
 
 **Where the time goes.**
 
@@ -955,6 +968,8 @@ performance costs of passes, such as waiting for the slowest row, are in
   **[dot]**; without `max_ops` it is an error.
 - Without them, nothing changes: slice 3's single pass, or §8's fixed
   passes when `passes` or `levels_per_pass` is given.
+- When the limit forces passes, the export is the in-kernel loop of §11
+  by default, and `loop(host_passes)` keeps host passes (§11.10).
 
 ### 9.2 How the passes are chosen
 
@@ -1068,7 +1083,8 @@ No warmed speed conclusion yet **[dot]**: the first line timed in checks
 effect), and by the pass model the fixed 4- and 9-pass calls leave about
 36% of those 20,000 rows resumable. A speed claim would need completion
 outside the timer, checked outputs against the single pass on the same
-batch, and a rotated timing order.
+batch, and a rotated timing order. The order effect was the GPU's idle
+clocks (8.9); checks 14 and 16 now spin the GPU up before timing.
 
 ### 9.4 Looping inside the kernel
 
@@ -1118,8 +1134,9 @@ What it costs:
   the compiler cannot schedule across trips as it can across unrolled
   levels. It saves the state traffic and the extra launches of host
   passes, and the levels a shallow warp would compute for nothing. Only a
-  GPU run can say which wins; the 2.52 ms against 3.39 ms above suggests
-  passes pay mostly for state and launches.
+  GPU run can say which wins. In 8.9 two host passes cost 0.6 to 0.7 ms
+  more than one unrolled pass, but that run does not separate the state
+  traffic, the launches and the rest **[dot]**.
 
 ### 9.5 When the model already loops
 
@@ -1617,6 +1634,8 @@ body's checks is first.
   row reports 1 **[dot]**.
 - **Op:** `RowPredicateOp` makes one row-kernel launch, after any named
   prior launches, with no read-back, and `checked()` adds nothing to it.
+- **Default under a limit:** with `loop(max_ops(N))` and no mode given,
+  the limit's pass body runs as this loop (§11.10).
 
 ### 11.5 What it costs
 
@@ -1802,3 +1821,62 @@ single pass was the fastest warmed, at 2.23 ms. No row needed `T` trips
 proxy for the work a warp waits for, not measured stall time **[dot]**.
 One machine, one batch and one tree, so this says how the modes compare
 here, not in general.
+
+### 11.10 The default under a size limit
+
+**[John]** (Dec 22): with the measurements of 11.9, make the in-kernel
+loop the default when a size limit forces passes. dot reviewed the plan
+before code.
+
+- **What changes:** `loop(max_ops(N))` with no mode given behaves as if
+  `loop(in_kernel)` were given. §9.2's search is unchanged: a single pass
+  that fits is still the export, with no loop, and a predicate with no
+  resumed site is still refused. The body the search picks is the same,
+  and the export is the explicit `loop(in_kernel)` export, dict for dict.
+- **Why:** 11.9, on the GTX 1660 SUPER, at the same body: 3.28 against
+  4.83 ms at `max_ops(2000)` and 3.32 against 6.53 ms at `max_ops(1000)`
+  for the checked wrapper, warmed, with the same answers. One machine
+  and one batch; the opt-out stays for the cases where host passes are
+  the better fit.
+- **Opt-out:** `loop(host_passes)`, JSON `in_kernel: false`, keeps §9's
+  host passes, and its export equals the default's without
+  `loop.in_kernel`. It needs `max_ops` (a fixed schedule is host passes
+  already, and alone it picks no body), and with `loop(in_kernel)` or
+  `loop(trips)` it is a domain error. JSON `in_kernel` absent, `true` and
+  `false` are three cases; any other value is refused by the CLI.
+- **Fixed schedules stay host passes** **[dot]**: `passes(P)` and
+  `levels_per_pass(L)` are explicit choices, and they are the forms a
+  model's loop threads (§9.5).
+- **`trips`** with `max_ops` alone now asks for the loop's trips output.
+- **The trip counter:** `T` must be at most 2^24 (11.2). Past it, the
+  default falls back to host passes, and an explicit `loop(in_kernel)`,
+  or `trips` under the default, is refused with
+  `in_kernel_trips(max_trips(T), most(16777216))` **[dot]**. The plunit
+  tests check the boundary on a synthetic export, without running trips.
+- **Runtime pass caps** **[dot]**: the loop's trips are compiled in, so
+  `RowPredicate.run_cpu(passes=)`, `RowPredicateOp.run(passes=,
+  max_passes=)` and `checked(max_passes=)` are refused on an in-kernel
+  export (they were ignored before), and `default_max_passes` is 1.
+  `MethodChain` passes no cap to such a device method; rows the loop
+  leaves `incomplete` move to `host(swi)` as before.
+- **Migration:** under `max_ops`, a caller now gets a complete row-kernel
+  launch, not a pass kernel whose state it can carry through a model's
+  loop. A caller that wants host passes, a short cap, or the state lowers
+  with `loop(host_passes)` (JSON `in_kernel: false`).
+- **Long launches:** there is no trip cap per launch (§9.4's
+  `in_kernel(T)` stays out of scope). A launch runs until its slowest
+  warp leaves, up to `T` trips, so on a display GPU with a driver
+  timeout (WDDM's default is 2 s) a large batch can take too long. Use
+  smaller batches or `loop(host_passes)` there **[dot]**.
+- **Tests:** `DefaultInKernelTest` and `TorchDefaultInKernelTest` in
+  `tests/test_ptx_rows.py` (the default equals the explicit export and its
+  PTX; the opt-out differs only in the mode; a single pass that fits is
+  the same under every mode; fixed passes stay host passes; JSON absent,
+  `true` and `false`; trips and the refusals; pass caps refused and the
+  short cap kept through the opt-out; parity with host passes and SWI at
+  `max_ops(400)` and `max_ops(2000)`), the option and trip-bound tests in
+  `tests/test_ptx_row_lower.pl`, and the chain under a limit in
+  `tests/test_ptx_method_policy.py` (by default one launch, with the host
+  finishing the rows past the bound, and with the opt-out). The §9 tests
+  of host passes (`BudgetTest`, `test_budget_checked_default`) and GPU
+  checks 15 and 16 now give `in_kernel: false`.

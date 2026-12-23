@@ -166,7 +166,10 @@ class NamedChain:
             return self.named_rows(m["method"], rows)
         if m["kind"] == PARENT_WALK:
             rp = self.row_predicates[m["method"]]
-            got = rp.run_cpu(rows, passes=rp.default_max_passes if rp.loop else None)
+            # The checked wrapper's cap for host passes; the in-kernel loop
+            # takes none, its trips compiled in (note §11.10).
+            host_passes = rp.loop and not rp.in_kernel
+            got = rp.run_cpu(rows, passes=rp.default_max_passes if host_passes else None)
             return [{"status": g["status"], "bad": int(g["bad"]),
                      "outputs": [int(v) for v in g["outputs"]]} for g in got]
         return self.host_rows(rows)

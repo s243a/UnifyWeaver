@@ -52,7 +52,11 @@ same pass kernel in a loop inside one row-kernel launch, with the state in
 registers (``ptx_codegen.loop_program``). The kernel takes one more input,
 ``go`` (the row may go round: inputs exact, no unknown ID, priors fine),
 and returns complete answers with no read-back; ``trips`` (on request) is
-the trips each row ran.
+the trips each row ran. Its trips are compiled in (``max_trips``), so a
+runtime pass count or cap (``run_cpu(passes=)``, ``checked(max_passes=)``)
+is refused on such an export rather than ignored ([dot], note §11.10):
+under ``max_ops`` the in-kernel loop is the default, and a caller that
+wants a short cap lowers with ``in_kernel: false`` (host passes).
 
 ``lower`` and ``oracle`` call ``scripts/ptx_rows.pl`` under ``swipl``.
 ``RowPredicate.run_cpu`` needs no GPU framework; ``RowPredicateOp`` is
@@ -286,7 +290,10 @@ class RowPredicate:
     def default_max_passes(self) -> int:
         """The checked wrapper's default cap: 3, or for passes chosen by a
         kernel size limit (note §9.3), the export's conservative bound
-        ``max_passes_needed``, and never below the fixed passes."""
+        ``max_passes_needed``, and never below the fixed passes. 1 with the
+        in-kernel loop: one launch, its trips compiled in (note §11.10)."""
+        if self.in_kernel:
+            return 1
         if self.loop and self.budget:
             return max(self.passes, int(self.budget["max_passes_needed"]))
         return 3
@@ -334,7 +341,12 @@ class RowPredicate:
 
         With looped passes, ``passes`` (default: the export's) is the most
         passes a row gets; each result then also has ``resumable`` and
-        ``passes`` (the passes it took)."""
+        ``passes`` (the passes it took). With the in-kernel loop the trips
+        are compiled in, so ``passes`` is refused (note §11.10)."""
+        if self.in_kernel and passes is not None:
+            raise ValueError("the in-kernel loop's trips are compiled in (max_trips "
+                             f"{self.in_kernel['max_trips']}); passes={passes} is not "
+                             "a trip cap: lower with in_kernel false for host passes")
         n = self.passes if passes is None else passes
         return [self._row_cpu(list(r), n) for r in rows]
 
@@ -558,7 +570,10 @@ class RowPredicateOp:
         passes on the resumable rows only, up to ``max_passes`` in all
         (default ``RowPredicate.default_max_passes``: 3, or the bound of a
         kernel size limit, note §9.3). Synchronizes. Rows still resumable
-        stay ``incomplete``."""
+        stay ``incomplete``. With the in-kernel loop it is the op itself,
+        and a pass count or cap is refused (note §11.10)."""
+        if self.rp.in_kernel:
+            return self.run(x, passes=passes, max_passes=max_passes)
         if max_passes is None:
             max_passes = self.rp.default_max_passes
         return self.run(x, passes=passes, max_passes=max_passes)
@@ -567,6 +582,10 @@ class RowPredicateOp:
             max_passes: Optional[int] = None) -> Dict[str, Any]:
         """``{"outputs", "bad", "status", "resumable", "state"}`` per row."""
         rp = self.rp
+        if rp.in_kernel and (passes is not None or max_passes is not None):
+            raise ValueError("the in-kernel loop's trips are compiled in (max_trips "
+                             f"{rp.in_kernel['max_trips']}); passes and max_passes are "
+                             "not trip caps: lower with in_kernel false for host passes")
         n_passes = self.passes if passes is None else passes
         if max_passes is not None and max_passes < n_passes:
             raise ValueError(f"max_passes {max_passes} is below passes {n_passes}")

@@ -362,17 +362,76 @@ test(budget_option_default_work) :-
 
 % Note §11.4: in_kernel picks its body like host passes (default
 % passes(2)), and with trips it adds the trips output; trips alone is an
-% error; both leave the options budget_option/2 sees.
+% error; both leave the options budget_option/2 sees. Note §11.10: under
+% max_ops the in-kernel loop is the default; host_passes keeps host
+% passes and needs max_ops.
 test(in_kernel_option) :-
-    ptx_row_lower:in_kernel_option([loop(in_kernel)], in_kernel(false), [loop(passes(2))]),
+    ptx_row_lower:in_kernel_option([loop(in_kernel)], in_kernel(false, explicit), [loop(passes(2))]),
     ptx_row_lower:in_kernel_option([loop(in_kernel), loop(trips), loop(max_ops(9))],
-                                   in_kernel(true), [loop(max_ops(9))]),
+                                   in_kernel(true, explicit), [loop(max_ops(9))]),
     ptx_row_lower:in_kernel_option([loop(levels_per_pass(3)), loop(in_kernel)],
-                                   in_kernel(false), [loop(levels_per_pass(3))]),
-    ptx_row_lower:in_kernel_option([ids(4)], none, [ids(4)]).
+                                   in_kernel(false, explicit), [loop(levels_per_pass(3))]),
+    ptx_row_lower:in_kernel_option([ids(4)], none, [ids(4)]),
+    ptx_row_lower:in_kernel_option([loop(passes(3))], none, [loop(passes(3))]),
+    ptx_row_lower:in_kernel_option([loop(levels_per_pass(3))], none, [loop(levels_per_pass(3))]).
+
+test(in_kernel_default_under_max_ops) :-
+    ptx_row_lower:in_kernel_option([loop(max_ops(9))], in_kernel(false, default), [loop(max_ops(9))]),
+    ptx_row_lower:in_kernel_option([loop(trips), loop(max_ops(9))],
+                                   in_kernel(true, default), [loop(max_ops(9))]),
+    ptx_row_lower:in_kernel_option([loop(max_ops(9)), loop(host_passes), plan_work(5)],
+                                   none, [loop(max_ops(9)), plan_work(5)]).
 
 test(in_kernel_trips_alone, [error(domain_error(loop_trips_without_in_kernel, loop(trips)), _)]) :-
     ptx_row_lower:in_kernel_option([loop(trips)], _, _).
+
+test(in_kernel_trips_with_host_passes, [error(domain_error(loop_trips_without_in_kernel, loop(trips)), _)]) :-
+    ptx_row_lower:in_kernel_option([loop(max_ops(9)), loop(host_passes), loop(trips)], _, _).
+
+test(in_kernel_with_host_passes, [error(domain_error(loop_mode, [in_kernel, host_passes]), _)]) :-
+    ptx_row_lower:in_kernel_option([loop(max_ops(9)), loop(host_passes), loop(in_kernel)], _, _).
+
+test(host_passes_needs_max_ops, [error(domain_error(loop_host_passes_without_max_ops, loop(host_passes)), _)]) :-
+    ptx_row_lower:in_kernel_option([loop(host_passes)], _, _).
+
+test(host_passes_with_fixed_passes, [error(domain_error(loop_host_passes_without_max_ops, loop(host_passes)), _)]) :-
+    ptx_row_lower:in_kernel_option([loop(passes(2)), loop(host_passes)], _, _).
+
+% The trip counter is f32 (§11.2): T at most 2^24. A synthetic pass export
+% with one resumed site of bound K at one level per pass needs T = K + 1,
+% so no trip runs here. Past 2^24 the default falls back to host passes
+% (no loop.in_kernel); loop(in_kernel), or trips under the default, is
+% refused.
+synthetic_pass_export(K, _{loop:_{passes:null, levels_per_pass:1,
+                                  sites:[_{predicate:"anc/2", resumed:true, bound:K,
+                                           levels_per_pass:1}]}}).
+
+test(in_kernel_trips_at_the_bound) :-
+    K is 2^24 - 1,
+    synthetic_pass_export(K, E0),
+    ptx_row_lower:in_kernel_export(in_kernel(false, default), E0, E1),
+    assertion(E1.loop.in_kernel.max_trips =:= 2^24),
+    ptx_row_lower:in_kernel_export(in_kernel(false, explicit), E0, E2),
+    assertion(E2.loop.in_kernel.max_trips =:= 2^24).
+
+test(in_kernel_trips_past_the_bound_default) :-
+    K is 2^24,
+    synthetic_pass_export(K, E0),
+    ptx_row_lower:in_kernel_export(in_kernel(false, default), E0, E),
+    assertion(E == E0).
+
+test(in_kernel_trips_past_the_bound_explicit,
+     [error(ptx_row_refused(in_kernel_trips(max_trips(T), most(16777216))), _)]) :-
+    K is 2^24,
+    T is K + 1,
+    synthetic_pass_export(K, E0),
+    ptx_row_lower:in_kernel_export(in_kernel(false, explicit), E0, _).
+
+test(in_kernel_trips_past_the_bound_default_trips,
+     [error(ptx_row_refused(in_kernel_trips(_, _)), _)]) :-
+    K is 2^24,
+    synthetic_pass_export(K, E0),
+    ptx_row_lower:in_kernel_export(in_kernel(true, default), E0, _).
 
 % Note §10.5: a count as the addend after the recursive call. Its cap
 % comes from the classifier; the lowering checks the slots it emits.

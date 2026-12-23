@@ -2155,9 +2155,12 @@ class SumAddendTest(unittest.TestCase):
 class BudgetTest(unittest.TestCase):
     """Note §9: a kernel size limit, max_ops, picks the fewest passes that
     fit; checked against the fixed-pass kernels' sizes, the pass model and
-    SWI."""
+    SWI. These are host passes, so the limit is given with in_kernel false
+    (note §11.10); the in-kernel default is DefaultInKernelTest."""
 
     def lower(self, parents, k, **opts):
+        if "max_ops" in opts:
+            opts.setdefault("in_kernel", False)
         return R.lower([], "walk_distance/3", tree_facts(parents),
                        program_text=walk_text(k), options=opts)
 
@@ -2329,6 +2332,157 @@ class BudgetTest(unittest.TestCase):
         self.assertIn("kernel_too_large", str(cm.exception))
 
 
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class DefaultInKernelTest(unittest.TestCase):
+    """Note §11.10: under max_ops, the in-kernel loop is the default when the
+    limit forces passes; in_kernel false keeps host passes. Fixed passes
+    stay host passes, and a single pass that fits stays one."""
+
+    def lower(self, parents, k, **opts):
+        return R.lower([], "walk_distance/3", tree_facts(parents),
+                       program_text=walk_text(k), options=opts)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.size4 = len(R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                                program_text=walk_text(64), options={"passes": 4})["case"]["ops"])
+
+    def test_default_is_the_explicit_in_kernel_export(self):
+        for limit in (2000, self.size4):
+            default = self.lower(DECL_TREE, 64, max_ops=limit)
+            self.assertEqual(default, self.lower(DECL_TREE, 64, max_ops=limit, in_kernel=True))
+            self.assertEqual(default["loop"]["in_kernel"],
+                             {"max_trips": default["budget"]["max_passes_needed"], "trips": False})
+            self.assertEqual(R.RowPredicate(default).ptx,
+                             R.RowPredicate(self.lower(DECL_TREE, 64, max_ops=limit,
+                                                       in_kernel=True)).ptx)
+            rp = R.RowPredicate(default)
+            self.assertEqual((rp.passes, rp.default_max_passes), (1, 1))
+            self.assertEqual(rp.kernel_inputs, rp.inputs + ["go"])
+
+    def test_host_passes_differ_only_in_the_mode(self):
+        # The opt-out is today's host-pass export: the same search, the
+        # same body; only loop.in_kernel is absent, and the kernel keeps
+        # its state columns and resumable output.
+        for limit in (2000, self.size4):
+            default = self.lower(DECL_TREE, 64, max_ops=limit)
+            host = self.lower(DECL_TREE, 64, max_ops=limit, in_kernel=False)
+            self.assertNotIn("in_kernel", host["loop"])
+            stripped = dict(default, loop={k: v for k, v in default["loop"].items()
+                                           if k != "in_kernel"})
+            self.assertEqual(stripped, host)
+            rp = R.RowPredicate(host)
+            self.assertEqual(rp.passes, host["budget"]["passes"])
+            self.assertEqual(rp.default_max_passes, host["budget"]["max_passes_needed"])
+            self.assertEqual(rp.kernel_outputs[-1], "resumable")
+
+    def test_single_pass_fit_and_fixed_passes(self):
+        fit = self.lower(DECL_TREE, 64, max_ops=10 ** 6)
+        self.assertNotIn("loop", fit)
+        for opts in ({"in_kernel": True}, {"in_kernel": False}, {"trips": True},
+                     {"in_kernel": True, "trips": True}):
+            self.assertEqual(self.lower(DECL_TREE, 64, max_ops=10 ** 6, **opts), fit, opts)
+        self.assertFalse(R.RowPredicate(self.lower(DECL_TREE, 64, max_ops=10 ** 6,
+                                                   trips=True)).trips)
+        # Fixed schedules are not chosen by a limit: host passes, as before.
+        for opts in ({"passes": 2}, {"levels_per_pass": 5}):
+            self.assertNotIn("in_kernel", self.lower(DECL_TREE, 64, **opts)["loop"], opts)
+
+    def test_json_in_kernel_absent_true_false(self):
+        absent = self.lower(DECL_TREE, 64, max_ops=2000)
+        true = self.lower(DECL_TREE, 64, max_ops=2000, in_kernel=True)
+        false = self.lower(DECL_TREE, 64, max_ops=2000, in_kernel=False)
+        self.assertEqual(absent, true)
+        self.assertIn("in_kernel", absent["loop"])
+        self.assertNotIn("in_kernel", false["loop"])
+        # Anything else is an input error of the CLI, before the lowering.
+        with self.assertRaises(RuntimeError) as cm:
+            self.lower(DECL_TREE, 64, max_ops=2000, in_kernel="yes")
+        self.assertIn("in_kernel", str(cm.exception))
+
+    def test_trips_and_refusals(self):
+        e = self.lower(DECL_TREE, 64, max_ops=2000, trips=True)       # in-kernel implied
+        self.assertEqual(e["loop"]["in_kernel"]["trips"], True)
+        self.assertEqual(R.RowPredicate(e).kernel_outputs[-1], "trips")
+        for opts, why in (({"max_ops": 2000, "in_kernel": False, "trips": True},
+                           "loop_trips_without_in_kernel"),
+                          ({"max_ops": 10 ** 6, "in_kernel": False, "trips": True},
+                           "loop_trips_without_in_kernel"),
+                          ({"in_kernel": False}, "loop_host_passes_without_max_ops"),
+                          ({"passes": 2, "in_kernel": False}, "loop_host_passes_without_max_ops"),
+                          ({"trips": True}, "loop_trips_without_in_kernel")):
+            with self.assertRaises(R.Refused, msg=str(opts)) as cm:
+                self.lower(DECL_TREE, 64, **opts)
+            self.assertIn(why, str(cm.exception), opts)
+
+    def test_runtime_pass_cap_refused(self):
+        # [dot]: the trips are compiled in, so a pass count is refused, not
+        # ignored; the old short cap is the host-pass export's.
+        parents, left, right = two_leaves(64)
+        size2 = len(self.lower(parents, 64, passes=2)["case"]["ops"])
+        default = R.RowPredicate(self.lower(parents, 64, max_ops=size2))
+        with self.assertRaises(ValueError):
+            default.run_cpu([[left, right]], passes=2)
+        self.assertEqual(default.run_cpu([[left, right]])[0]["outputs"], [128])
+        host = R.RowPredicate(self.lower(parents, 64, max_ops=size2, in_kernel=False))
+        self.assertTrue(host.run_cpu([[left, right]], passes=2)[0]["resumable"])
+        self.assertEqual(host.run_cpu([[left, right]], passes=4)[0]["outputs"], [128])
+
+    def test_parity_with_host_passes_and_swi(self):
+        for parents, k, limit, rows in (
+                (random_tree(40, 5), 6, 400,
+                 [[a, b] for a in range(1, 41, 3) for b in range(0, 42, 4)]),
+                (DECL_TREE, 64, 2000, [[a, b] for a in range(0, 9) for b in range(0, 9)])):
+            facts = tree_facts(parents)
+            default = self.lower(parents, k, max_ops=limit)
+            self.assertIn("in_kernel", default["loop"], (k, limit))
+            host = R.RowPredicate(self.lower(parents, k, max_ops=limit, in_kernel=False))
+            got = R.RowPredicate(default).run_cpu(rows)
+            want = host.run_cpu(rows, passes=host.default_max_passes)
+            swi = R.oracle([], "walk_distance/3", facts, rows, program_text=walk_text(k))
+            strip = lambda d: {x: v for x, v in d.items() if x not in ("passes", "resumable")}
+            for r, g, w, o in zip(rows, got, want, swi):
+                self.assertEqual(strip(g), strip(w), (k, r))
+                self.assertTrue(R.same_result(g, o), (k, r, g, o))
+
+
+@unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")
+class TorchDefaultInKernelTest(unittest.TestCase):
+    """Note §11.10: the op of a default export is one launch, and a pass
+    count or cap given to it is refused."""
+
+    def test_op(self):
+        parents, left, right = two_leaves(64)
+        size2 = len(R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
+                            options={"passes": 2})["case"]["ops"])
+        export = R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
+                         options={"max_ops": size2})
+        op = R.RowPredicateOp(export)
+        launches = []
+        real = op._launch
+        op._launch = lambda kin: (launches.append(int(kin.shape[0])), real(kin))[1]
+        x = torch.tensor([[left, right], [left, 1], [2, 1]])
+        outs, bad, status = op(x)
+        self.assertEqual(outs.tolist(), [[128], [64], [1]])
+        self.assertEqual(launches, [3])                       # one row-kernel launch
+        self.assertEqual(op.checked(x)["outputs"].tolist(), [[128], [64], [1]])
+        self.assertEqual(launches, [3, 3])                    # checked adds none
+        # The opt-out: host passes, its fixed passes then the retries.
+        host = R.RowPredicateOp(R.lower([], "walk_distance/3", tree_facts(parents),
+                                        program_text=walk_text(64),
+                                        options={"max_ops": size2, "in_kernel": False}))
+        hl = []
+        hreal = host._launch
+        host._launch = lambda kin: (hl.append(int(kin.shape[0])), hreal(kin))[1]
+        self.assertEqual(host.checked(x)["outputs"].tolist(), [[128], [64], [1]])
+        self.assertEqual(hl, [3, 3, 2, 1])                    # 2 passes, then rows 0 and 1, then row 0
+        for kw in ({"max_passes": 2}, {"max_passes": 10}, {"passes": 1}):
+            with self.assertRaises(ValueError, msg=str(kw)):
+                op.checked(x, **kw)
+            with self.assertRaises(ValueError, msg=str(kw)):
+                op.run(x, **kw)
+
+
 from wam_circuit_py import ptx_codegen as C  # noqa: E402
 
 
@@ -2399,6 +2553,8 @@ class InKernelLoopTest(unittest.TestCase):
         facts = tree_facts(parents)
         export = self.lower(parents, k, in_kernel=True, trips=True, **opts)
         body = {o: v for o, v in opts.items()} or {"passes": 2}
+        if "max_ops" in body:
+            body["in_kernel"] = False                  # host passes (note §11.10)
         host = R.RowPredicate(self.lower(parents, k, **body))
         t = export["loop"]["in_kernel"]["max_trips"]
         got = R.RowPredicate(export).run_cpu(rows)
@@ -2695,7 +2851,7 @@ class TorchLoopTest(unittest.TestCase):
         size2 = len(R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
                             options={"passes": 2})["case"]["ops"])
         export = R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
-                         options={"max_ops": size2})
+                         options={"max_ops": size2, "in_kernel": False})
         op = R.RowPredicateOp(export)
         rows = [[left, right], [left, 1], [2, 1]]
         x = torch.tensor(rows)

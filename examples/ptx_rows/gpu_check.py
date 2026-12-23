@@ -523,11 +523,6 @@ def main() -> int:
             torch.cuda.synchronize()
             return time.perf_counter() - t0, out
 
-        def warm(fn, n=5):
-            fn()
-            ts = [timed(fn)[0] for _ in range(n)]
-            return sorted(ts)[n // 2]
-
         lines = []
         for level in (None, 1):
             op = R.RowPredicateOp(looped, jit_opt_level=level)
@@ -538,12 +533,27 @@ def main() -> int:
         cold1, _ = timed(lambda: op1(x))
         lines.append(f"single pass {len(single['case']['ops'])} ops, JIT level 1: "
                      f"cold first call {cold1:.2f} s")
-        t_single = warm(lambda: op1(x))
-        t_two = warm(lambda: op.run(x))
-        t_c3 = warm(lambda: op.checked(x, max_passes=3))
-        t_c4 = warm(lambda: op.checked(x, max_passes=4))
+        # An idle GPU sits at low clocks, and the earlier checks are mostly
+        # CPU work, so whatever is timed first would read several times slow
+        # (John's PC, #4542 comment). Spin the GPU up for about 2 s of
+        # untimed work first (clocks were up after 2 s on the PC), then
+        # time the four modes in rotated order.
+        modes = [lambda: op1(x), lambda: op.run(x),
+                 lambda: op.checked(x, max_passes=3), lambda: op.checked(x, max_passes=4)]
+        t_end = time.perf_counter() + 2.0
+        while time.perf_counter() < t_end:
+            for fn in modes:
+                fn()
+            torch.cuda.synchronize()
+        rounds = 5
+        ts = [[] for _ in modes]
+        for k in range(rounds):
+            for i in [(k + j) % len(modes) for j in range(len(modes))]:
+                ts[i].append(timed(modes[i])[0])
+        t_single, t_two, t_c3, t_c4 = (sorted(t)[rounds // 2] for t in ts)
         n = len(rows)
-        lines.append(f"warmed, {n} rows: single pass {t_single * 1e3:.2f} ms; "
+        lines.append(f"warmed (GPU spun up, median of {rounds} rotated rounds), {n} rows: "
+                     f"single pass {t_single * 1e3:.2f} ms; "
                      f"2 passes {t_two * 1e3:.2f} ms; checked 3 {t_c3 * 1e3:.2f} ms; "
                      f"checked 4 {t_c4 * 1e3:.2f} ms")
         ns = len(looped["state_inputs"])
@@ -569,8 +579,10 @@ def main() -> int:
             print("  " + line)
 
     def budget_export(facts, text, limit):
+        # Host passes: under max_ops the in-kernel loop is the default
+        # (note §11.10), so these checks ask for host passes.
         return R.lower([], "walk_distance/3", facts, program_text=text,
-                       options={"max_ops": limit})
+                       options={"max_ops": limit, "in_kernel": False})
 
     @check("kernel size limit: no sync, simulator and SWI (note §9)")
     def _15():
@@ -636,6 +648,10 @@ def main() -> int:
 
         single = R.RowPredicateOp(R.lower([], "walk_distance/3", facts, program_text=text),
                                   jit_opt_level=1)
+        t_end = time.perf_counter() + 2.0           # spin the GPU up first, as in check 14
+        while time.perf_counter() < t_end:
+            single(x)
+            torch.cuda.synchronize()
         line = [f"warmed, {len(rows)} rows: single pass {warm(lambda: single(x)) * 1e3:.2f} ms"]
         for limit in (2000, 1000):
             op = R.RowPredicateOp(budget_export(facts, text, limit))
@@ -873,8 +889,9 @@ def main() -> int:
         caps = {}
         for name, body in IN_KERNEL_BODIES:
             ik = R.RowPredicateOp(in_kernel_export(facts, text, body))
+            host_body = dict(body, in_kernel=False) if "max_ops" in body else body
             host = R.RowPredicateOp(R.lower([], "walk_distance/3", facts, program_text=text,
-                                            options=body))
+                                            options=host_body))
             caps[id(host)] = ik.rp.in_kernel["max_trips"]   # max_passes_needed
             modes.append((f"checked {name}", host, "checked"))
             modes.append((f"in-kernel {name}", ik, "run"))
@@ -1097,7 +1114,8 @@ def cold_compiles() -> int:
                ("2 passes", R.lower([], "walk_distance/3", facts, program_text=text,
                                     options={"passes": 2}), (None, 1))]
     for limit in (2000, 1000):
-        e = R.lower([], "walk_distance/3", facts, program_text=text, options={"max_ops": limit})
+        e = R.lower([], "walk_distance/3", facts, program_text=text,
+                    options={"max_ops": limit, "in_kernel": False})     # host passes (§11.10)
         kernels.append((f"max_ops {limit} ({e['budget']['passes']} passes)", e, (None, 1)))
     torch.zeros(1, device=dev)
     torch.cuda.synchronize()
