@@ -217,4 +217,19 @@ test(overflow_is_refused, [throws(error(domain_error(fp32_exact_int(_), _), _))]
     once(nth0(I, Ws, sick)),
     sense_vector(1, 5, I, emb(sense, 2, ET, [0, 0 | Rest]), _, _).
 
+% D so large that W * D is past the exact index range: refused before any
+% table is built.
+test(oversized_dimension_is_refused, [throws(error(domain_error(emb_index_bound(_), _), _))]) :-
+    sense_vector(0, 0, 0, emb(sense, 400000, [], []), _, _).
+
+% An invalid route over tables whose sums would overflow: incomplete with
+% no vector, not an arithmetic error (the reads are masked before the sum).
+test(invalid_route_with_overflowing_values_is_incomplete) :-
+    all_words(Ws), length(Ws, W), WD is 2 * W,
+    length(ET, WD), maplist(=(16777216), ET),
+    senses(Ns), length(Ns, N), ND is 2 * N,
+    length(DT0, ND), maplist(=(1), DT0), DT0 = [_, _ | Rest],
+    sense_vector(5, 0, 0, emb(sense, 2, ET, [0, 0 | Rest]), V, St),
+    assertion(St == incomplete), assertion(V == none).
+
 :- end_tests(sense_vector).

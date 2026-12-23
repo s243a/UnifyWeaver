@@ -65,13 +65,42 @@ class PlaneRotationTest(unittest.TestCase):
         out = np.asarray(self.rot(e, c, np.array([[-np.pi / 2]])))
         np.testing.assert_allclose(out, [[0.0, -1.0, 0.0]], atol=1e-5)
 
+    def test_angle_gradient_is_live_at_zero(self):
+        # e = (1, 0), anchor (0, 1), q = (0, 1): score q . rot(e) is 0 at
+        # theta = 0 and its derivative is +1, so the identity start is not
+        # a dead angle
+        e = jnp.array([[1.0, 0.0]]); a = jnp.array([[0.0, 1.0]]); q = jnp.array([0.0, 1.0])
+
+        def score(th):
+            return jnp.sum(self.sd.plane_rotate(e, a, th, jnp) @ q)
+        th0 = jnp.array([[0.0]])
+        self.assertEqual(float(score(th0)), 0.0)
+        self.assertAlmostEqual(float(jax.grad(score)(th0)[0, 0]), 1.0, places=6)
+
+    def test_self_anchor_is_identity_with_zero_angle_gradient(self):
+        # a word that is its concept's anchor is left as it is, by id
+        E = jnp.array([[1.0, 0.0], [0.0, 1.0]])
+        sense = jnp.array([[1, 1]])               # both words in sense 1
+        sc = jnp.array([0, 1])                    # sense 1 -> concept 1
+        anchor = jnp.array([-1, 0])               # concept 1's anchor is word 0
+        q = jnp.array([0.0, 1.0])
+
+        def score(theta):
+            p = {"E": E, "theta": theta}
+            e = self.sd.sense_embed("Frot", p, sense, sc, 0, jnp, anchor)
+            return e[0, 0] @ q                    # word 0, its own anchor
+        th = jnp.array([0.0, 0.3])
+        self.assertEqual(float(score(th)), 0.0)
+        self.assertEqual(float(jax.grad(score)(th)[1]), 0.0)
+
     def test_undefined_plane_leaves_the_word_and_stays_finite(self):
         for e, c in (([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]),     # zero base
+                     ([1.0, 2.0, 0.0], [0.0, 0.0, 0.0]),     # zero anchor
                      ([1.0, 2.0, 0.0], [2.0, 4.0, 0.0]),     # parallel
                      ([1.0, 2.0, 0.0], [-1.0, -2.0, 0.0])):  # antiparallel
             e = np.array([e]); c = np.array([c])
             out = np.asarray(self.rot(e, c, np.array([[0.7]])))
-            np.testing.assert_allclose(out, e, atol=1e-6)
+            np.testing.assert_array_equal(out, e.astype(out.dtype))
 
             def f(th, e=e, c=c):
                 return jnp.sum(self.sd.plane_rotate(jnp.asarray(e), jnp.asarray(c), th, jnp) ** 2)
@@ -125,13 +154,18 @@ class SenseDemoTest(unittest.TestCase):
         self.assertEqual(te0["y"].tolist(), te2["y"].tolist())
         np.testing.assert_array_equal(te0["Xc"], te2["Xc"])
 
-    def test_k_zero_has_no_rare_positive(self):
-        tr, _ = self.sd.build_data(self.G, 0, 0)
-        for use, word in self.sd.RARE:
-            self.assertFalse(any(u == use and w == word for u, w in zip(tr["use"], tr["word"])))
-        tr2, _ = self.sd.build_data(self.G, 0, 2)
-        for use, word in self.sd.RARE:
-            self.assertEqual(sum(u == use and w == word for u, w in zip(tr2["use"], tr2["word"])), 2)
+    def test_routed_rare_sense_counts_are_k(self):
+        # counted by the routed sense of every training target (register,
+        # parse state, word), not by template; build_data asserts it too
+        for seed in (0, 1):
+            for k in (0, 2, 6):
+                tr, _ = self.sd.build_data(self.G, seed, k)
+                routed = self.sd.routed_senses(self.G, tr)
+                self.assertEqual(routed.count(("sick", "great")), k)
+                self.assertEqual(routed.count(("cool", "chilly")), k)
+                self.assertEqual(routed.count(("sick", "ill")), 20)
+                self.assertEqual(routed.count(("cool", "excellent")), 20)
+        self.assertEqual(tr["sense_counts"]["non_anchor_targets_per_concept"]["praise"], 26)
 
     def test_training_and_exact_lookup(self):
         data = self.sd.build_data(self.G, 0, 0)

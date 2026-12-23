@@ -105,6 +105,15 @@ TEST_CTX = {
     "temp": ("formal", "{fcue} the air in {det} {place} was _ {chill}"),
     "ill": ("formal", "{fcue} {det} doctor said {pron} was _"),
 }
+# The fill demo's templates, minus the two whose blank draws sick or cool
+# ("she was _" formal, "the game was _" casual): those are exactly the
+# uses this demo controls, and left in they would add rare-sense targets
+# at k = 0. check_sense_counts/3 asserts the routed counts.
+SENSE_WORDS = ("sick", "cool", "cold", "awesome")
+BASE_TRAIN = [(r, t) for r, t in fd.TRAIN
+              if not any(w in fd.SLOTS.get(tok[2:], ()) for tok in t.split() if tok.startswith("_:")
+                         for w in SENSE_WORDS)]
+
 FREQUENT = [("praise", "cool"), ("praise", "awesome"), ("temp", "cold"), ("ill", "sick")]
 RARE = [("praise", "sick"), ("temp", "cool")]
 
@@ -145,7 +154,7 @@ def build_data(G: fd.Grammar, seed: int, k: int, n_freq: int = 20, n_test: int =
     seen_te: set = set()
     test = sense_rows(TEST_CTX, FREQUENT + RARE, n_test, rng_te, seen_te)
     rng = random.Random(seed)
-    base = [(r, t, a, "fill") for r, t, a in fd.expand(fd.TRAIN, rng, per_template)]
+    base = [(r, t, a, "fill") for r, t, a in fd.expand(BASE_TRAIN, rng, per_template)]
     seen_tr = set(" ".join(t) for _, t, _, _ in base) | seen_te
     rng_k = random.Random(2000 + seed)
     # the same frequent rows for every k; k rare rows on top
@@ -161,7 +170,39 @@ def build_data(G: fd.Grammar, seed: int, k: int, n_freq: int = 20, n_test: int =
     te["use"] = [u for _, _, _, u in test]
     tr["word"] = [a for _, _, a, _ in train]
     te["word"] = [a for _, _, a, _ in test]
+    tr["sense_counts"] = check_sense_counts(G, tr, k, n_freq)
     return tr, te
+
+
+def routed_senses(G: fd.Grammar, d) -> List[Tuple[str, str]]:
+    """(word, sense) of every target, routed by the sentence's own
+    register and parse state (the oracle route)."""
+    return [(G.words[d["y"][i]], G.senses[G.sense[d["reg"][i], d["states"][i], d["y"][i]]])
+            for i in range(len(d["y"]))]
+
+
+def check_sense_counts(G: fd.Grammar, tr, k: int, n_freq: int) -> Dict[str, object]:
+    """Count positive targets per (word, sense) over the whole training
+    set by their routed sense, not by template, and assert the design:
+    each rare sense exactly k times, each frequent sense n_freq times, and
+    no other source of the sense words."""
+    from collections import Counter
+    c = Counter(f"{w}/{s}" for w, s in routed_senses(G, tr))
+    want = {"sick/great": k, "cool/chilly": k, "sick/ill": n_freq, "cool/excellent": n_freq,
+            "cold/cold_chilly": n_freq, "awesome/awesome_great": n_freq}
+    got = {key: c.get(key, 0) for key in want}
+    others = {key: n for key, n in c.items() if key.split("/")[0] in SENSE_WORDS and key not in want}
+    if got != want or others:
+        raise ValueError(f"routed sense counts {got} (want {want}), unexpected {others}")
+    # per concept: positive targets of senses that aren't the concept's anchor word
+    sc = G.t["sense_concept"]
+    anchor = G.t["concept_anchor"]
+    per_concept = Counter()
+    for w, s in routed_senses(G, tr):
+        kk = sc[G.senses.index(s)]
+        if G.t["concepts"][kk] != "plain" and (anchor[kk] < 0 or G.words[anchor[kk]] != w):
+            per_concept[G.t["concepts"][kk]] += 1
+    return {"per_sense": got, "non_anchor_targets_per_concept": dict(per_concept)}
 
 
 # ---------------------------------------------------------------------------
@@ -187,18 +228,23 @@ def shuffled_concepts(sense_concept: np.ndarray, plain: int, seed: int) -> np.nd
 
 def plane_rotate(e, c, theta, jnp):
     """Turn e by theta in the plane of e and c, oriented toward c; norm
-    kept. Safe denominators: a zero e, or c parallel or antiparallel to
-    e, leaves e as it is (the plane is undefined), with finite gradients."""
-    n = jnp.sqrt(jnp.sum(e * e, -1, keepdims=True) + EPS * EPS)
+    kept. A zero e, a zero c, or c parallel or antiparallel to e leaves e
+    exactly as it is (the plane is undefined). Every division is by a
+    guarded denominator (replaced by 1 where it would be near zero), so
+    outputs and gradients stay finite on both branches."""
+    TINY = 1e-12
+    en2 = jnp.sum(e * e, -1, keepdims=True)
+    cn2 = jnp.sum(c * c, -1, keepdims=True)
+    ok_e, ok_c = en2 > TINY, cn2 > TINY
+    n = jnp.sqrt(jnp.where(ok_e, en2, 1.0))
     u = e / n
-    cn = c / jnp.sqrt(jnp.sum(c * c, -1, keepdims=True) + EPS * EPS)
+    cn = c / jnp.sqrt(jnp.where(ok_c, cn2, 1.0))
     w = cn - jnp.sum(cn * u, -1, keepdims=True) * u
     wn2 = jnp.sum(w * w, -1, keepdims=True)
-    ok = wn2 > 1e-8
+    ok = ok_e & ok_c & (wn2 > 1e-8)
     v = w / jnp.sqrt(jnp.where(ok, wn2, 1.0))
     th = jnp.where(ok, theta, 0.0)
     rot = n * (jnp.cos(th) * u + jnp.sin(th) * v)
-    # exactly e where the plane is undefined (and at theta = 0 up to EPS)
     return jnp.where(ok, rot, e)
 
 
@@ -246,10 +292,12 @@ def sense_embed(arm: str, p, sense, sc, plain_s, jnp, anchor=None):
         return base + jnp.where(is_plain, 0.0, delta)
     if arm == "Frot":
         a = anchor[concept]                                   # (..., V)
-        has = (a >= 0)[..., None]
+        word = jnp.broadcast_to(jnp.arange(sense.shape[-1]), sense.shape)
+        # no anchor, or the word is its own anchor: identity, by id
+        keep = (is_plain | ((a < 0) | (a == word))[..., None])
         c = E[jnp.where(a >= 0, a, 0)]
         rot = plane_rotate(base, c, p["theta"][concept][..., None], jnp)
-        return jnp.where(is_plain | ~has, base, rot)
+        return jnp.where(keep, base, rot)
     if arm == "I":
         return jnp.where(is_plain, base, p["Si"][sense])
     raise ValueError(arm)
@@ -270,9 +318,10 @@ class Model:
     def logits(self, p, d, picks=None, oracle=False, raw_fallback=False):
         """Fill logits (n, V): the scorer with sense embeddings, plus the
         grammar. Training (picks None) blends the registers' embeddings and
-        grammar answers by the register softmax; inference takes the picked
-        (or oracle) register, and with no pick the blend (or, with
-        raw_fallback, the raw word vector)."""
+        grammar answers by the register softmax. Inference takes the picked
+        (or oracle) register's embeddings, and with no pick their blend
+        (or, with raw_fallback, the raw word vector); the grammar evidence
+        at inference is the fill demo's (fd.grammar_evidence)."""
         import jax
         import jax.numpy as jnp
         from wam_circuit_py.relaxed_logic import soft_gate, context_mix
@@ -299,20 +348,33 @@ class Model:
             ev = jnp.where(nopick, jnp.broadcast_to(E, ev.shape), ev)
         q = d["Xc"] @ p["Wq"]
         lm = jnp.einsum("nd,nvd->nv", q, ev) + p["b"]
+        if picks is not None:
+            # Inference: the embeddings are picked or blended above; the
+            # grammar keeps #4577's policy (picked register, or with no
+            # pick only the rules every register agrees on; hard mask;
+            # finite scores; abstention through top_fill).
+            mode = "oracle" if oracle else "picked"
+            ev_g = fd.grammar_evidence({k: np.asarray(v) for k, v in p.items()},
+                                       d["B"], d["rule"], mode, picks, d["reg"])
+            lm = np.asarray(lm)
+            if not np.all(np.isfinite(lm)):
+                raise ValueError("non-finite word score")
+            F, A, H = ev_g
+            z = (lm + fd._softplus(np.asarray(p["k_for"])) * 4.0 * F
+                 - fd._softplus(np.asarray(p["k_against"])) * 4.0 * A)
+            if not np.all(np.isfinite(z[~H])):
+                raise ValueError("non-finite combined score on a kept candidate")
+            return np.where(H, -np.inf, z), np.asarray(zr)
         B = jnp.asarray(d["B"])
         rule = d["rule"]
         wf = jnp.swapaxes(jax.nn.sigmoid(p["w_for"])[:, rule], 0, 1)
         wa = jnp.swapaxes(jax.nn.sigmoid(p["w_against"])[:, rule], 0, 1)
         g = soft_gate(B[..., 0], B[..., 1], B[..., 2], B[..., 3], tau=0.05, w_for=wf, w_against=wa)
-        if picks is None:
-            mix = context_mix(zr[:, None, :], jnp.swapaxes(g["for"], 1, 2),
-                              jnp.swapaxes(g["against"], 1, 2))
-            F, A = mix["for"], mix["against"]
-        else:
-            F = jnp.einsum("nr,nrv->nv", pi, g["for"])
-            A = jnp.einsum("nr,nrv->nv", pi, g["against"])
+        mix = context_mix(zr[:, None, :], jnp.swapaxes(g["for"], 1, 2),
+                          jnp.swapaxes(g["against"], 1, 2))
         hard = jnp.all((B[..., 1] == 1) & (B[..., 0] == 0), axis=1)
-        z = lm + jax.nn.softplus(p["k_for"]) * 4.0 * F - jax.nn.softplus(p["k_against"]) * 4.0 * A
+        z = (lm + jax.nn.softplus(p["k_for"]) * 4.0 * mix["for"]
+             - jax.nn.softplus(p["k_against"]) * 4.0 * mix["against"])
         return jnp.where(hard, -jnp.inf, z), zr
 
 
@@ -386,7 +448,6 @@ def evaluate(model: Model, p, te, scale: int = 8, theta: int = 8) -> Dict[str, o
     for mode, kw in (("predicted", {}), ("oracle", {"oracle": True}),
                      ("predicted_raw_fallback", {"raw_fallback": True})):
         z, _ = model.logits(p, te, picks=picks, **kw)
-        z = np.asarray(z)
         lp = np.asarray(jax.nn.log_softmax(jnp.asarray(z), -1))
         per = {}
         for use, word in RARE + FREQUENT:
@@ -403,7 +464,7 @@ def evaluate(model: Model, p, te, scale: int = 8, theta: int = 8) -> Dict[str, o
                                                                     [wi[w] for w in SAME_CONCEPT[(use, word)]])
                                                       for i in idx]))}
                    if (use, word) in CROSS_DISTRACTOR else {}),
-                "top1": float(np.mean([z[i].argmax() == te["y"][i] for i in idx])),
+                "top1": float(np.mean([fd.top_fill(z[i:i + 1])[0] == te["y"][i] for i in idx])),
                 "nll": float(-np.mean([lp[i, te["y"][i]] for i in idx])),
             }
         rare_keys = [f"{w}/{u}" for u, w in RARE]
@@ -426,6 +487,7 @@ def run_one(G, arm: str, k: int, seed: int, D: int = 16, frozen: bool = False,
     p, loss, secs = train(model, tr, steps=steps)
     res = evaluate(model, p, te)
     res.update({"arm": arm, "k": k, "seed": seed, "frozen": frozen, "D": D,
+                "train_sense_counts": tr["sense_counts"],
                 "train_loss": loss, "train_seconds": secs, **param_count(arm, D, G)})
     return res, p, model
 

@@ -559,9 +559,12 @@ build_lookup_tables(Rs, Ss, Cs, Ws, Ns, RoleT, FT, AT, HT, SenseT) :-
 %
 % This is a lookup and an integer sum only; the dot product with the
 % context, the blend over registers and the rotation or low-rank arms
-% stay on the real-valued soft side. Each v_d is checked by the exact
-% evaluator: a sum past +-2^24 is refused (a domain error), never
-% saturated. Register, state and word are guarded before any address
+% stay on the real-valued soft side. W * D and NRows * D must be exact
+% indices (checked before anything is built). Each v_d is checked by the
+% exact evaluator: a sum past +-2^24 is refused (a domain error), never
+% saturated. On an invalid route both reads are masked to 0 before the
+% sum, so it stays incomplete rather than failing on values it never
+% uses. Register, state and word are guarded before any address
 % arithmetic, and so is each chained read (sense, concept): a bad input
 % raises incomplete (a guard read at -1) and Vector is none, never a zero
 % vector standing in for a real one.
@@ -573,6 +576,12 @@ sense_vector(Reg, St, Wd, emb(Mode, D, ET, DT), Vector, Status) :-
     length(Rs, R), length(Ss, S), length(Ws, W), length(Ns, NS), length(Ks, NK),
     (   Mode == sense -> NRows = NS ; NRows = NK ),
     WD is W * D, RD is NRows * D,
+    % index bounds first, before any table is checked or built: every
+    % address w*D + d and row*D + d must be an exact index
+    cir_fp32_exact_int_max(IMax),
+    (   WD =< IMax, RD =< IMax -> true
+    ;   domain_error(emb_index_bound(IMax), D)
+    ),
     check_emb_table(word_emb, ET, WD),
     check_emb_table(delta, DT, RD),
     length(Row0, D), append(Row0, _, DT),
@@ -628,13 +637,17 @@ sense_vector(Reg, St, Wd, emb(Mode, D, ET, DT), Vector, Status) :-
             ( between(0, DMax, I),
               atom_concat(sv_ei_, I, EI), atom_concat(sv_e_, I, E),
               atom_concat(sv_di_, I, DI), atom_concat(sv_d_, I, Dl),
-              atom_concat(sv_sum_, I, Sum), atom_concat(sv_out_, I, Out),
+              atom_concat(sv_em_, I, EM), atom_concat(sv_dm_, I, DM),
+              atom_concat(sv_out_, I, Out),
               member(Op, [ affine(EI, I, [D * sf_w]),
                            index_read(E, word_emb, EI),
                            affine(DI, I, [D * row]),
                            index_read(Dl, delta, DI),
-                           affine(Sum, 0, [1 * E, 1 * Dl]),
-                           reglu(Out, m_all, Sum) ]) ),
+                           % masked before the sum, so an invalid route
+                           % can't overflow on values it never uses
+                           reglu(EM, m_all, E),
+                           reglu(DM, m_all, Dl),
+                           affine(Out, 0, [1 * EM, 1 * DM]) ]) ),
             VecOps),
     append([Guards, RowOps, Mask, VecOps], Ops),
     cir_eval(Decls, Ops, S0, Sf),
