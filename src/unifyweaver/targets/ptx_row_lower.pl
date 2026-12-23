@@ -2056,7 +2056,8 @@ aggregate_(Cap, Spec, G, Res, R, Ctx, Stack, Env0, Env, Ok, Fs, Bs, St0, St) :-
 % interval of its wire over the ops emitted (op_interval/4), within
 % TLo..THi (agg_range_mismatch). The slot of no proof is 0, in range.
 agg_range_check(none, _, _, _) :- !.
-agg_range_check(agg(_, N, TLo-THi, _), Op, Slots, St) :-
+agg_range_check(agg(POp, N, TLo-THi, _), Op, Slots, St) :-
+    (   POp == Op -> true ; refuse(agg_range_mismatch(planned(POp), lowered(Op))) ),
     length(Slots, NSlots),
     (   ( N == none ; NSlots =< N ) -> true
     ;   refuse(count_range_mismatch(cap(N), slots(NSlots)))
@@ -2083,7 +2084,7 @@ list_to_assoc_first(Ps, A) :-
 % op_interval(+W, +ByOut, +St, -Lo-Hi): a sound interval of wire W from
 % the op that computes it: an integer; index_read, the table's range
 % (add_table/4); reglu(G, X) = relu(G) · X; affine, the weighted sum;
-% any other wire, its declared range (value wires are ±2^24).
+% boolean, 0..1; any other wire, the whole exact grid.
 op_interval(W, _, _, W-W) :- integer(W), !.
 op_interval(W, ByOut, St, Lo-Hi) :-
     (   get_assoc(W, ByOut, Op)
@@ -2093,7 +2094,7 @@ op_interval(W, ByOut, St, Lo-Hi) :-
 
 op_interval_(index_read, Op, _, St, Lo-Hi) :- !,
     get_dict(table, Op, T),
-    (   memberchk(t(T, _, Lo, Hi), St.tables) -> true ; declared_interval(Op.out, St, Lo-Hi) ).
+    (   memberchk(t(T, _, Lo, Hi), St.tables) -> true ; full_grid(Lo-Hi) ).
 op_interval_(reglu, Op, ByOut, St, Lo-Hi) :- !,
     op_interval(Op.gate, ByOut, St, GL0-GH0),
     op_interval(Op.val, ByOut, St, VL-VH),
@@ -2103,11 +2104,9 @@ op_interval_(reglu, Op, ByOut, St, Lo-Hi) :- !,
 op_interval_(affine, Op, ByOut, St, Lo-Hi) :- !,
     get_dict(bias, Op, B), get_dict(terms, Op, Ts),
     foldl(affine_term_interval(ByOut, St), Ts, B-B, Lo-Hi).
-op_interval_(_, Op, _, St, I) :- declared_interval(Op.out, St, I).
+op_interval_(boolean, _, _, _, 0-1) :- !.     % a boolean expression: 0 or 1
+op_interval_(_, _, _, _, I) :- full_grid(I).
 
-% An op's 0/1 result (a boolean, a comparison) is on the 0/1 grid by
-% construction; any other wire, an input included, gets the whole exact
-% grid ([dot]: no narrow declared range is assumed).
 affine_term_interval(ByOut, St, T, L0-H0, L-H) :-
     get_dict(x, T, X), get_dict(w, T, W),
     op_interval(X, ByOut, St, XL-XH),
@@ -2115,11 +2114,12 @@ affine_term_interval(ByOut, St, T, L0-H0, L-H) :-
     ;   L is L0 + W * XH, H is H0 + W * XL
     ).
 
-declared_interval(W, St, Lo-Hi) :-
-    (   memberchk(w(W, 0, 1), St.wires), member(Op, St.ops), get_dict(out, Op, O), O == W
-    ->  Lo = 0, Hi = 1
-    ;   fp32_exact_max(M), Lo is -M, Hi = M
-    ).
+% Any other wire, an input or another op's result, gets the whole exact
+% grid, whatever range it is declared with ([dot]: a narrow declared
+% range is not assumed unless an op above establishes it).
+declared_interval(_, _, I) :- full_grid(I).
+
+full_grid(Lo-Hi) :- fp32_exact_max(M), Lo is -M, Hi = M.
 
 agg_spec(count, count, none) :- !.
 agg_spec(sum(E), sum, E) :- !.

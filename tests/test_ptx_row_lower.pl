@@ -457,12 +457,21 @@ test(op_interval) :-
     St = st{ops:[_{op:index_read, 'table':t1, index:i, out:v1},
                  _{op:boolean, expr:x, out:b1},
                  _{op:reglu, gate:b1, val:v1, out:v2},
-                 _{op:affine, bias:1, terms:[_{w: -2, x:v2}, _{w:1, x:in1}], out:v3}],
-            wires:[w(b1, 0, 1), w(in1, 0, 1)], tables:[t(t1, [3, -4], -4, 3)]},
+                 _{op:affine, bias:1, terms:[_{w: -2, x:v2}, _{w:1, x:in1}], out:v3},
+                 _{op:mystery, out:v4}],
+            wires:[w(b1, 0, 1), w(in1, 0, 1), w(v4, 0, 1)], tables:[t(t1, [3, -4], -4, 3)]},
     ptx_row_lower:ops_by_out(St, A),
     ptx_row_lower:op_interval(v2, A, St, I2), I2 == -4-3,
     ptx_row_lower:op_interval(in1, A, St, I1), I1 == -16777216-16777216,
-    ptx_row_lower:op_interval(v3, A, St, I3), I3 == -16777221-16777225.
+    ptx_row_lower:op_interval(v3, A, St, I3), I3 == -16777221-16777225,
+    % [dot]: an unknown producer gets the grid, not its narrow declared range.
+    ptx_row_lower:op_interval(v4, A, St, I4), I4 == -16777216-16777216.
+
+% [dot]: the marker's operation must be the aggregate's.
+test(agg_op_mismatch_refused) :-
+    catch(( ptx_row_lower:agg_range_check(agg(max, none, 0-3, 0-3), sum, [], st{}), R = ok ),
+          error(ptx_row_refused(Why), _), R = Why),
+    R == agg_range_mismatch(planned(max), lowered(sum)).
 
 :- end_tests(ptx_row_lower).
 

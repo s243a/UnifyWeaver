@@ -1768,6 +1768,7 @@ SUM_ADDEND = COUNT_ADDEND + r"""
 :- ptx_table(neg/2, [max_answers(2)]).
 :- ptx_table(cancel/2, [max_answers(2)]).
 :- ptx_table(score/2, [max_answers(2)]).
+:- ptx_table(big/2, [max_answers(3)]).
 """ + "".join([
     # Resumed: sum(W) over fans/2 (values 1..3, 3 slots): 0..9 a level.
     _sum_site("fan_wsum", "ws", "aggregate_all(sum(W), fans(X, W), S), REC(P, D0), D is D0 + S"),
@@ -1810,6 +1811,15 @@ SUM_ADDEND = COUNT_ADDEND + r"""
     _sum_site("fan_sum_cond", "sd",
               "( aggregate_all(sum(W), fans(X, W), S), S > 5 -> D = 0 "
               "; S = 5000000, REC(P, D0), D is D0 + S )"),
+    # [dot]: an actual overflow of a sum addend (unrolled: 2^24 - 2 + 7 * 9
+    # is past the bound): node 2's sum 6 is check_failed when the call
+    # returns; leaf 11 fails its guard, a walk past the bound is incomplete.
+    _sum_site("fan_sum_overflow", "sv",
+              "X =\\= 11, aggregate_all(sum(W), fans(X, W), S), REC(P, D0), D is D0 + S",
+              base="16777214"),
+    # [dot]: the aggregate's running sum passes 2^24 before -20 brings it
+    # back (16777210 + 10 - 20): check_failed, not 16777200.
+    _sum_site("fan_sum_back", "sk", "aggregate_all(sum(W), big(X, W), S), REC(P, D0), D is D0 + S"),
     # An error inside the summed goal: W * 9000000 passes 2^24 for W >= 2.
     _sum_site("fan_sum_error", "sr",
               "aggregate_all(sum(W), ( fans(X, W), V is W * 9000000, V > 0 ), S), X =\\= 12, "
@@ -1823,7 +1833,8 @@ SUM_ADDEND_FACTS = (COUNT_ADDEND_FACTS
                     " cancel(2, 5). cancel(2, -5). cancel(3, 5). cancel(6, -5). cancel(6, 5)."
                     " score(2, 7). score(2, -3). score(3, -2). score(4, 5). score(5, -6)."
                     " score(5, 1). score(6, 0). score(7, 9). score(8, -1). score(9, 2)."
-                    " score(10, 3). score(12, 4). score(12, -4).")
+                    " score(10, 3). score(12, 4). score(12, -4)."
+                    " big(2, 16777210). big(2, 10). big(2, -20). big(3, 4).")
 
 
 @unittest.skipUnless(HAVE_SWIPL, "needs swipl")
@@ -2103,6 +2114,23 @@ class SumAddendTest(unittest.TestCase):
                     st = {r[0]: g["status"] for r, g in zip(self.ROWS, got)}
                     self.assertEqual(st[1], "ok")
                     self.assertEqual([st[x] for x in (2, 3, 4, 5, 6, 7)], ["check_failed"] * 6)
+
+    def test_actual_sum_overflow(self):
+        for opts in ({}, {"passes": 2}, {"levels_per_pass": 1}):
+            with self.subTest(**opts):
+                export, got, _w = self.check("fan_sum_overflow/2", opts)
+                if opts:
+                    self.assertEqual(self.site(export)["reason"], "total_not_bounded(16777277)")
+                st = {r[0]: (g["status"], g["outputs"]) for r, g in zip(self.ROWS, got)}
+                self.assertEqual(st[1], ("ok", [16777214]))
+                self.assertEqual([st[x][0] for x in range(2, 8)], ["check_failed"] * 6)
+                self.assertEqual([st[x][0] for x in (8, 9, 10, 11)],
+                                 ["incomplete"] * 3 + ["fail"])
+                _e, got, _w = self.check("fan_sum_back/2", opts)
+                st = {r[0]: g["status"] for r, g in zip(self.ROWS, got)}
+                # Node 2's partial 16777220 is the error, on every walk
+                # through it; node 3 alone adds 4.
+                self.assertEqual([st[x] for x in (1, 2, 3)], ["ok", "check_failed", "check_failed"])
 
     def test_no_range_proof_sums(self):
         for pred, reason in (("fan_sum_expr/2", "addend_template_range_unknown(sum)"),

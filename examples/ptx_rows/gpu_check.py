@@ -123,8 +123,10 @@ Checks, each printed as PASS / FAIL:
     exactly -2^24), fan_max/2 and fan_min/2 (row 11 fails: no proof),
     fan_cancel/2 and fan_sum_error/2 (an error inside the summed goal)
     resumed through the checked wrapper and the in-kernel loop, and
-    fan_cc_top/2 unrolled (net 0, but D0 + C leaves the grid) with its
-    check_failed rows, match SWI and the simulator.
+    fan_cc_top/2 (net 0, but D0 + C leaves the grid), fan_sum_overflow/2
+    (a sum addend past 2^24) and fan_sum_back/2 (the aggregate's running
+    sum past 2^24 before a negative value) unrolled with their check_failed
+    rows, match SWI and the simulator.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -1053,18 +1055,19 @@ def main() -> int:
                 got = statuses(op(x))
                 compare(f"{pred} {opts}", got, want)
                 compare(f"{pred} {opts} GPU vs simulator", got, op.rp.run_cpu(rows))
-        # [dot]: net 0 a level, but the first addition leaves 2^24: unrolled,
-        # check_failed wherever a count is not 0.
-        pred = "fan_cc_top/2"
-        want = R.oracle([], pred, facts, rows, program_text=text)
-        export = R.lower([], pred, facts, program_text=text, options={"passes": 2})
-        assert not export["loop"]["sites"][0]["resumed"]
-        op = R.RowPredicateOp(export)
-        x = torch.tensor(rows, dtype=torch.int64, device=dev)
-        r = op.checked(x, max_passes=10)
-        got = statuses((r["outputs"], r["bad"], r["status"]))
-        compare(pred, got, want)
-        assert "check_failed" in {g["status"] for g in got}
+        # [dot]: unrolled, each evaluated sum checked as SWI evaluates it:
+        # net 0 a level but D0 + C leaves 2^24 first; an actual overflow of a
+        # sum addend; a running aggregate sum past 2^24 before a negative.
+        for pred in ("fan_cc_top/2", "fan_sum_overflow/2", "fan_sum_back/2"):
+            want = R.oracle([], pred, facts, rows, program_text=text)
+            export = R.lower([], pred, facts, program_text=text, options={"passes": 2})
+            assert not export["loop"]["sites"][0]["resumed"], pred
+            op = R.RowPredicateOp(export)
+            x = torch.tensor(rows, dtype=torch.int64, device=dev)
+            r = op.checked(x, max_passes=10)
+            got = statuses((r["outputs"], r["bad"], r["status"]))
+            compare(pred, got, want)
+            assert "check_failed" in {g["status"] for g in got}, pred
 
     passed = 0
     for name, fn in checks:
