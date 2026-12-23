@@ -479,6 +479,9 @@ jobs:
           # tiny random-weight BERT end to end (no model download).
           python3 -m pip install --user "transformers>=4.40"
           python3 -m unittest tests.test_observed_word_sense -v
+          # Masked-context sense mapping: rotation geometry, the attention head's
+          # gradients and contract, splits, and a tiny-BERT feature export.
+          python3 -m unittest tests.test_masked_sense_mapping -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions
