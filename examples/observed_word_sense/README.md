@@ -59,6 +59,17 @@ model and arm).
   pooled `o` crossed contrast 0.038 cool, 0.004 sick; token `o` 0.116 and
   0.125.
 
+### Figures
+
+Each word's `o` projected onto its own first two principal components,
+coloured by gold sense. In the pooled readout some casual "ill"
+sentences sit among the "great" ones; in the token readout the senses of
+all four words separate.
+
+![pooled o, PCA per word](results/observed_o_pca_pooled.png)
+
+![token o, PCA per word](results/observed_o_pca_token.png)
+
 ### `o` by model and readout
 
 | Model | Readout | Q1 ARI, 4 words | Q1 ARI, sick+cool | Q2 held-out acc | Q3 crossed, cool | Q3 crossed, sick |
@@ -95,15 +106,16 @@ so only its sign is comparable.
 
 ### Not covered
 
-- No figures: matplotlib is not installed on the PC, and the run skips
-  plots without it.
 - One model, one layer (the last), one made-up corpus of 400 sentences;
   M3 is conditional on this corpus and this null ensemble.
 
 Receipt (in the JSON): corpus SHA-256 `ac7cd1ca…66ed05`, bert-base-uncased
 commit `86b5e093…`, tokenizer vocabulary hash `25ce4a77…`, torch
 2.13.0+cu130, transformers 5.14.1, null init seeds 0–2, bootstrap seed
-12345, splits per seed. Runtime 49 s on the GTX 1660 SUPER.
+12345, splits per seed. Runtime 49 s on the GTX 1660 SUPER. The figures
+come from a rerun with `--revision` pinned to the same commit (c30c7e1),
+whose gate numbers, per-model scores and bootstrap samples are identical
+to the first run (d50fb34).
 
 ## Next (dot's suggestion, not yet planned)
 
