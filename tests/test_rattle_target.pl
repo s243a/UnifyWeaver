@@ -35,6 +35,7 @@
        (   \+ rattle_maraca_load_problem(_),
            forall(member(G, [maraca_syntax:rt_check_text(_, _),
                              rattle_contract_search:contract_search(_, _, _, _, _),
+                             rattle_contract_search:classify_input(_, _, _, _, _, _),
                              rattle_rewrite_check:rewrite_check(_, _, _, _),
                              rattle_rewrite_check:theorem_samples(_, _, _, _)]),
                   predicate_property(G, defined))
@@ -2607,7 +2608,8 @@ test_fib_fixed_swi :-
 % Stage 2, S2.5: two mutually recursive predicates on a number (is_even/1 and
 % is_odd/1), the .rs form: one bool function per predicate, each a loop that
 % alternates between the two while counting n down, and one driver over the
-% whole i64 range. The plain form waits for the search (rule 3).
+% whole i64 range. The plain form (the usual pair only) is below,
+% test_mutual_plain and after.
 mutual_code(Pred, Opts, Code) :-
     rattle_target:compile_predicate(Pred/1, [rattle_form(dialect)|Opts], Code).
 
@@ -2669,18 +2671,200 @@ test_mutual_dialect :-
                ( lint_rattle_source(C, [form(dialect)], []), allowlist_problems(C, []) ))
     ->  pass(T) ;   fail_test(T, 'bad .rs form') ).
 
-test_mutual_plain_refused :-
-    T = 'Rattle: is_even/1 has no .rt form or specs yet',
-    (   catch(( rattle_target:compile_predicate(is_even/1, [], _), R1 = emitted ),
-              error(domain_error(rattle_supported_predicate, is_even/1), _), R1 = refused),
-        R1 == refused,
-        catch(( rattle_target:compile_predicate(is_odd/1, [rattle_form(plain), input(args)], _), R2 = emitted ),
-              error(domain_error(rattle_supported_predicate, is_odd/1), _), R2 = refused),
-        R2 == refused,
-        catch(( rattle_specs(is_even/1, _), R3 = emitted ),
-              error(domain_error(rattle_supported_predicate, is_even/1), _), R3 = refused),
-        R3 == refused
-    ->  pass(T) ;   fail_test(T, 'plain form or specs emitted') ).
+% S2.5's plain form: one .rt file for the pair, the predicate with the fact
+% first whichever is asked for, and the specs (EvenNat, OddNat, EvenSpec,
+% OddSpec), as golden files.
+mutual_plain(Code, Specs) :-
+    rattle_target:compile_predicate(is_even/1, [], Code),
+    rattle_specs(is_even/1, Specs).
+
+test_mutual_plain :-
+    T = 'Rattle: is_even/1 and is_odd/1 plain form and specs match golden files, one file for the pair, lint clean',
+    (   rattle_compile_pattern(is_even/1, [], mutual_recursion, _),
+        mutual_plain(Code, Specs),
+        read_file_to_string('tests/fixtures/rattle/is_even.rt', GoldenRt, [encoding(utf8)]),
+        read_file_to_string('tests/fixtures/rattle/is_even_specs.antt', GoldenAntt, [encoding(utf8)]),
+        Code == GoldenRt, Specs == GoldenAntt,
+        rattle_target:compile_predicate(is_odd/1, [rattle_form(plain), input(args)], Code),
+        rattle_specs(is_odd/1, Specs),
+        sub_string(Code, BEven, _, _, "pub fn is_even(n: i64) -> bool"),
+        sub_string(Code, BOdd, _, _, "pub fn is_odd(n: i64) -> bool"), BEven < BOdd,
+        sub_string(Code, _, _, _, "ensures { result ≡ specs.EvenSpec n }"),
+        sub_string(Code, _, _, _, "ensures { result ≡ specs.OddSpec n }"),
+        \+ sub_string(Code, _, _, _, "requires"),
+        sub_string(Code, _, _, _, "    for _ in 1..=n {\n        at_is_even = !at_is_even;\n    }\n    0 <= n && at_is_even\n"),
+        sub_string(Specs, _, _, _, "mutual\n  pub EvenNat : ℕ → Bool\n"),
+        sub_string(Code, _, _, _, "EXPERIMENTAL"), sub_string(Specs, _, _, _, "EXPERIMENTAL"),
+        \+ sub_string(Code, _, _, _, "fn main"),
+        lint_rattle_source(Code, [], []), allowlist_problems(Code, [])
+    ->  pass(T) ;   fail_test(T, 'plain form or specs differ from tests/fixtures/rattle, or lint problem') ).
+
+test_maraca_mutual_plain :-
+    maraca_check('Rattle: is_even/1 and is_odd/1 plain form and specs parse (maraca-pl)',
+        ( mutual_plain(Code, Specs), parses(Code),
+          antt_syntax:antt_check_text(Specs, R),
+          ( R == ok -> true ; format('  maraca-pl (mutual specs): ~w~n', [R]), fail ) )).
+
+% Compile rattle_mut_a/1's plain form from Clauses: emitted (with Code),
+% refused_plain (a pair only the .rs form takes) or refused.
+probe_mutual_plain(Clauses, Result, Code) :-
+    mutual_probe_clear,
+    forall(member(C, Clauses), assertz(C)),
+    call_cleanup(
+        catch(( rattle_target:compile_predicate(rattle_mut_a/1, [], Code), Result = emitted ),
+              error(domain_error(D, rattle_mut_a/1), _),
+              ( D == rattle_plain_mutual -> Result = refused_plain ; Result = refused )),
+        mutual_probe_clear).
+
+test_mutual_plain_shapes :-
+    T = 'Rattle: the plain form takes guards N > 0 and one fact p(0) only, on either predicate',
+    A0 = (rattle_mut_a(0) :- true),
+    B0 = (rattle_mut_b(0) :- true),
+    mutual_rule(rattle_mut_a(Na), (Na > 0, Na1 is Na - 1, rattle_mut_b(Na1)), Ra),
+    mutual_rule(rattle_mut_b(Nb), (Nb > 0, Nb1 is Nb - 1, rattle_mut_a(Nb1)), Rb),
+    mutual_rule(rattle_mut_b(Nc), (Nc > 1, Nc1 is Nc - 1, rattle_mut_a(Nc1)), Rb1),
+    mutual_rule(rattle_mut_a(Nd), (Nd > 0, Nd1 is Nd + -1, rattle_mut_b(Nd1)), RaPlus),
+    findall(Label-R,
+        (   member(Label-Clauses, [
+                'canonical'-[A0, Ra, Rb],
+                'N + -1'-[A0, RaPlus, Rb],
+                'fact on the other'-[Ra, B0, Rb],
+                'is_odd(1) with N > 1'-[A0, Ra, (rattle_mut_b(1) :- true), Rb1],
+                'no facts'-[Ra, Rb],
+                'both facts'-[A0, Ra, B0, Rb],
+                'fact a(2)'-[(rattle_mut_a(2) :- true), Ra, Rb],
+                'guard N > 1 on one'-[A0, Ra, Rb1],
+                'guard N > 0.5'-[A0, (rattle_mut_a(Ne) :- Ne > 0.5, Ne1 is Ne - 1, rattle_mut_b(Ne1)), Rb]]),
+            probe_mutual_plain(Clauses, R, _)
+        ),
+        Rs),
+    Want = ['canonical'-emitted, 'N + -1'-emitted, 'fact on the other'-emitted,
+            'is_odd(1) with N > 1'-refused_plain, 'no facts'-refused_plain, 'both facts'-refused_plain,
+            'fact a(2)'-refused_plain, 'guard N > 1 on one'-refused_plain,
+            'guard N > 0.5'-refused],
+    (   Rs == Want,
+        % With the fact on rattle_mut_b, its function comes first and states the even spec.
+        probe_mutual_plain([Ra, B0, Rb], emitted, Code),
+        sub_string(Code, BB, _, _, "pub fn rattle_mut_b(n: i64) -> bool\n    ensures { result ≡ specs.EvenSpec n }"),
+        sub_string(Code, BA, _, _, "pub fn rattle_mut_a(n: i64) -> bool\n    ensures { result ≡ specs.OddSpec n }"),
+        BB < BA,
+        sub_string(Code, _, _, _, "let mut at_rattle_mut_b: bool = false;")
+    ->  pass(T) ;   fail_test(T, Rs) ).
+
+% The search on each function's contract, against the Prolog source. The
+% loop runs n times and the search's loop fuel is 1000, so n is sampled at
+% most 999 (i64_range); the rewrite check (T5, T6) covers every n.
+mutual_source(P, [N], R) :- ( call(P, N) -> R = true ; R = false ).
+% A source that differs at n = 3 only, so the search must compare with it.
+mutual_source_off(P, [N], R) :- mutual_source(P, [N], R0), ( N =:= 3 -> other_bool(R0, R) ; R = R0 ).
+other_bool(true, false).
+other_bool(false, true).
+
+mutual_range(i64_range(-9223372036854775808, 999)).
+
+mutual_search(Fn, CodeEdits, SpecsEdits, Opts, Report) :-
+    mutual_search(mutual_source(Fn), Fn, CodeEdits, SpecsEdits, Opts, Report).
+mutual_search(Source, Fn, CodeEdits, SpecsEdits, Opts, Report) :-
+    mutual_plain(Code0, Specs0),
+    foldl(edit, CodeEdits, Code0, Code),
+    foldl(edit, SpecsEdits, Specs0, Specs),
+    mutual_range(Range),
+    append(Opts, [function(Fn), require([ensures]), Range, runs(2000), seed(1)], Opts1),
+    contract_search(Code, Specs, Source, Opts1, Report).
+
+test_mutual_contract_search :-
+    forall(member(Fn, [is_even, is_odd]),
+        maraca_check_fmt('Rattle: no counter-example to the ~w/1 contract (n up to 999)', [Fn],
+            ( mutual_search(Fn, [], [], [], R),
+              (   R = report(stats(N, N, 0, 0), []), N > 2000
+              ->  format('  ~d sampled inputs~n', [N])
+              ;   format('  ~q~n', [R]), fail
+              ) ))).
+
+% Pinned: both ends of the range, the small cases, and is_even(-2) and
+% is_odd(0), which fail in Prolog.
+test_mutual_contract_pinned :-
+    maraca_check('Rattle: is_even/1 and is_odd/1 contracts hold on pinned inputs, -2 and 0 included',
+        ( mutual_plain(Code, Specs),
+          forall(( member(Fn, [is_even, is_odd]),
+                   member(N, [-9223372036854775808, -2, -1, 0, 1, 2, 3, 998, 999]) ),
+                 (   classify_input(Code, Specs, mutual_source(Fn), [N], [function(Fn)], V),
+                     ( V == held(ok) -> true ; format('  ~w(~w): ~q~n', [Fn, N, V]), fail )
+                 )) )).
+
+mutual_search_finds(Fn, Label, CodeEdits, SpecsEdits, Expected) :-
+    mutual_search_finds(mutual_source(Fn), Fn, Label, CodeEdits, SpecsEdits, Expected).
+mutual_search_finds(Source, Fn, Label, CodeEdits, SpecsEdits, Expected) :-
+    format(atom(T), 'Rattle: search finds ~w (~w/1)', [Label, Fn]),
+    maraca_check(T,
+        ( mutual_search(Source, Fn, CodeEdits, SpecsEdits, [], R),
+          (   R = report(_, Cexs), memberchk(Expected, Cexs) -> true
+          ;   format('  expected ~q, got ~q~n', [Expected, R]), fail
+          ) )).
+
+% Rule 5's mutants: a wrong start state, a loop from 0, a missing guard, a
+% spec with the wrong base or sign case; then a source that differs, so the
+% comparison with the Prolog is live.
+test_mutual_contract_finds :-
+    mutual_search_finds(is_even, 'a start state of false',
+        ["let mut at_is_even: bool = true;"-"let mut at_is_even: bool = false;"], [],
+        cex(ensures_violated, [0], result(false))),
+    mutual_search_finds(is_even, 'a loop from 0',
+        ["for _ in 1..=n"-"for _ in 0..=n"], [],
+        cex(ensures_violated, [0], result(false))),
+    mutual_search_finds(is_even, 'the negative n when the guard 0 <= n is dropped',
+        ["0 <= n && at_is_even\n}"-"at_is_even\n}"], [],
+        cex(ensures_violated, [-1], result(true))),
+    mutual_search_finds(is_odd, 'a spec where OddNat zero is true',
+        [], ["OddNat zero = false"-"OddNat zero = true"],
+        cex(ensures_violated, [0], result(false))),
+    mutual_search_finds(is_even, 'a spec that is true for a negative n',
+        [], ["EvenSpec (negsuc _) = false"-"EvenSpec (negsuc _) = true"],
+        cex(ensures_violated, [-1], result(false))),
+    mutual_search_finds(mutual_source_off(is_odd), is_odd, 'a result that differs from the Prolog source',
+        [], [],
+        cex(source_mismatch, [3], result(true, source(false)))).
+
+% Without the range, the search meets n = i64::MAX, whose loop is past the
+% fuel: it stops rather than pass. A file with two functions needs
+% function(Name); bool values and i64 values don't mix.
+test_mutual_contract_refuses :-
+    maraca_check('Rattle: search refuses the mutual .rt outside its fragment or past its fuel',
+        ( mutual_plain(Code, Specs),
+          contract_search(Code, Specs, mutual_source(is_even), [function(is_even), require([ensures])], R1),
+          R1 == not_in_fragment(loop_out_of_fuel),
+          contract_search(Code, Specs, mutual_source(is_even), [require([ensures])], R2),
+          R2 == not_in_fragment(functions([is_even, is_odd])),
+          mutual_search(is_even, ["0 <= n && at_is_even\n}"-"0 + at_is_even\n}"], [], [], R3),
+          R3 == not_in_fragment(return_type_mismatch(bool, i64)),
+          mutual_search(is_even, ["0 <= n && at_is_even\n}"-"0 <= n && n\n}"], [], [], R4),
+          R4 == not_in_fragment(non_bool_operand(and)),
+          mutual_search(is_even, ["at_is_even = !at_is_even;"-"at_is_even = !n;"], [], [], R5),
+          R5 == not_in_fragment(non_bool_operand(not)),
+          mutual_search(is_even, ["at_is_even = !at_is_even;"-"at_is_even = 1;"], [], [], R6),
+          R6 == not_in_fragment(type_error(assign(at_is_even))),
+          mutual_search(is_even, [], ["from std.Bool use Bool, false, true"-"from std.Bool use Bool, false"], [], R7),
+          R7 == not_in_fragment(not_imported(true)),
+          mutual_search(is_even, ["0 <= n && at_is_even\n}"-"0 <= n <= 1\n}"], [], [], R8),
+          R8 == not_in_fragment(chained_comparison) )).
+
+% The rewrite check (R5): T5 turns the flip loop into a case split on n, T6
+% the specs' mutual pair into the same one, for every n, not only the
+% sampled ones.
+test_mutual_rewrite_check :-
+    forall(member(Fn, [is_even, is_odd]),
+        maraca_check_fmt('Rattle: rewrite of ~w/1 by T5 and T6 matches its ensures', [Fn],
+            ( mutual_plain(Code, Specs),
+              rewrite_check(Code, Specs, [function(Fn)], R),
+              R = rewrite(matched, [t5(_), t6(_)]),
+              rewrite_claim(R, "rewrite matched under checker rules; not Rattle-proved"),
+              theorem_samples(Code, Specs, [function(Fn)], S),
+              S = samples(stats(N, N), []), N > 2000 ))),
+    maraca_check('Rattle: rewrite claims nothing for a mutual mutant (a loop from 0)',
+        ( mutual_plain(Code, Specs),
+          foldl(edit, ["for _ in 1..=n"-"for _ in 0..=n"], Code, Code1),
+          rewrite_check(Code1, Specs, [function(is_even)], R),
+          R = rewrite(not_shown(does_not_apply(t5, [flip_range(loop)])), []) )).
 
 test_mutual_fixed_refused :-
     T = 'Rattle: a fixed mutual main takes any i64 n, and refuses others',
@@ -3093,7 +3277,10 @@ run_tests :-
     test_factorial_swi, test_factorial_fixed_swi,
     test_fib_max, test_fib_golden, test_fib_dialect, test_fib_plain_refused, test_fib_fixed_refused,
     test_fib_shapes, test_fib_renamed, test_maraca_fib, test_fib_swi, test_fib_fixed_swi,
-    test_mutual_golden, test_mutual_dialect, test_mutual_plain_refused, test_mutual_fixed_refused,
+    test_mutual_golden, test_mutual_dialect, test_mutual_plain, test_maraca_mutual_plain,
+    test_mutual_plain_shapes, test_mutual_contract_search, test_mutual_contract_pinned,
+    test_mutual_contract_finds, test_mutual_contract_refuses, test_mutual_rewrite_check,
+    test_mutual_fixed_refused,
     test_mutual_shapes, test_mutual_renamed, test_maraca_mutual, test_mutual_swi, test_mutual_fixed_swi,
     test_list_fold_golden, test_list_fold_dialect, test_allowlist_rev,
     test_list_fold_plain, test_allowlist_skips_contracts, test_antt_bignum,

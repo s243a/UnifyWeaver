@@ -8,8 +8,10 @@ S2.2 (`factorial/2` as a loop in both forms: the driver's domain `0..20`, and th
 `.rt` contract the counter-example search reads), S2.3 (`list_length/2` and the right
 folds, walked from right to left, in both forms, with the `.rt` contract that the search
 reads and the rewrite check's T2 matches), S2.4's `.rs` form (`test_fib/2` as a
-loop over two running values, with the driver's domain `0..92`) and S2.5's `.rs` form
-(`is_even/1` and `is_odd/1` as loops that alternate between the two, returning `bool`).
+loop over two running values, with the driver's domain `0..92`) and S2.5 (`is_even/1`
+and `is_odd/1` as loops that alternate between the two, returning `bool`, in both forms:
+the `.rt` contract, a pair of spec equations, is read by the search and matched by the
+rewrite check's T5 and T6).
 Stage 5's W1 (the baseline WAM's core, `.rs` only, behind `rattle_backend(wam | auto)`)
 is in; see the last section.
 Pinned against
@@ -604,7 +606,7 @@ above is refused while the accepted ones are emitted. `test_fib/2` is exponentia
 SWI, so the large cases are compared with an iterative Fibonacci, which the tests first
 check against `test_fib/2` on `0..20`.
 
-## Stage 2, S2.5: mutual recursion, is_even/is_odd (`.rs` form)
+## Stage 2, S2.5: mutual recursion, is_even/is_odd
 
 The mutual recursion hook accepts two predicates on one integer that call each other on
 `N - 1`, under any names. Each has at most one fact with an integer and exactly one rule
@@ -668,9 +670,75 @@ very large inputs (near `i64::MAX`) are impractical; a constant-time lowering (p
 reachability) would be a separate, later rewrite (dot's review of #4568). rustc warns that the function `main`
 doesn't call is never used.
 
-The plain `.rt` form (a pair of spec equations as the contract) waits until the
-counter-example search can read `bool` results and loops that alternate state (stage 2
-plan, rule 3), so in the plain form the pair is refused, and `rattle_specs/2` refuses it.
+The plain `.rt` form takes the usual pair only: both guards `N > 0`, one predicate with
+the fact `p(0)` and the other with none (on either predicate). Any other pair the `.rs`
+form takes is refused there with `domain_error(rattle_plain_mutual, Entry/1)`; pass
+`rattle_form(dialect)` for it. The pair gets one file, whichever predicate is asked for:
+one library function per predicate, the one with the fact first, no `main`, and no
+options (golden files `tests/fixtures/rattle/is_even.rt` and `is_even_specs.antt`):
+
+```rust
+#[partial]
+pub fn is_even(n: i64) -> bool
+    ensures { result ≡ specs.EvenSpec n }
+{
+    let mut at_is_even: bool = true;
+    for _ in 1..=n {
+        at_is_even = !at_is_even;
+    }
+    0 <= n && at_is_even
+}
+```
+
+`is_odd` is the same loop starting with `at_is_even` false, and its ensures names
+`OddSpec`. After `k` flips the state is true exactly when the clauses being applied are
+the even predicate's, and at `k = n` only its fact `p(0)` can succeed; `0 <= n` gives
+`false` for a negative `n`, where no clause applies. The range counts itself, so nothing
+in the loop is `i64` arithmetic, nothing can panic, and there is no `requires`. The loop
+runs `n` times, like the `.rs` form. The `.rt` body counts with a range rather than the
+`.rs` form's explicit `k`, because the counter-example search and the rewrite check read
+that loop; the `.rs` form keeps the general guards and facts.
+
+The specs are the Prolog's clauses on ℕ, one equation each, as a `mutual` block, and
+their extension to ℤ (the type of an `i64` in a contract):
+
+```
+mutual
+  pub EvenNat : ℕ → Bool
+  EvenNat zero = true
+  EvenNat (suc k) = OddNat k
+
+  pub OddNat : ℕ → Bool
+  OddNat zero = false
+  OddNat (suc k) = EvenNat k
+
+pub EvenSpec : ℤ → Bool
+EvenSpec (pos k) = EvenNat k
+EvenSpec (negsuc _) = false
+```
+
+(and `OddSpec` the same with `OddNat`). The names follow the shape, as `FactorialSpec`'s
+do: the predicate with the fact holds at the even `n`. `Bool`, `true` and `false` are
+imported from `std.Bool`, as Rattle's own specs do; the `.rt` prelude has them
+(`logic/generated/src/Prelude.antt`, line 23, at the pinned commit).
+
+What the checks claim for the plain form:
+
+- **Sampled:** the counter-example search (maraca-pl) reads `bool` results, `!`, `<=`,
+  `&&`, `true` and `false`, a file with two functions (one at a time, by
+  `function(Name)`) and `mutual` blocks. The loop runs `n` times and the search's loop
+  fuel is 1000, so the tests sample `n` from `i64::MIN..999` (`i64_range`); with the
+  whole range the search stops at `i64::MAX` with `loop_out_of_fuel` rather than pass.
+  Within it, no counter-example for either function, and each mutant (start state, loop
+  from 0, no guard, the wrong base or sign case in the specs, a source that differs) is
+  found.
+- **Rewrite matched under checker rules; not Rattle-proved, for every `n`:** T5 turns
+  the flip loop into a case split on the sign of `n`, and T6 turns the specs' mutual
+  pair into the same case split (slice R5 in
+  [proposals/RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md)). This is
+  where `n` above 999 is covered.
+- **Not checked:** a Rattle build. Rattle may also want the loop's termination shown or
+  `mutual` written as `abbrev mutual` for the proof; that is for R4.
 
 Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
 the driver with `-C overflow-checks=on` and with `-O -C overflow-checks=off`, and it
