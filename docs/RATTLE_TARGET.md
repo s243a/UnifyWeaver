@@ -10,6 +10,8 @@ folds, walked from right to left, in both forms, with the `.rt` contract that th
 reads and the rewrite check's T2 matches), S2.4's `.rs` form (`test_fib/2` as a
 loop over two running values, with the driver's domain `0..92`) and S2.5's `.rs` form
 (`is_even/1` and `is_odd/1` as loops that alternate between the two, returning `bool`).
+Stage 5's W1 (the baseline WAM's core, `.rs` only, behind `rattle_backend(wam | auto)`)
+is in; see the last section.
 Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
@@ -19,7 +21,7 @@ The target emits two forms: plain Rattle (`.rt`, the default, with `requires` an
 `rustc --edition 2024` also accepts). Stages 0 to 4 are checked without the Rattle
 compiler.
 
-Test: `swipl -g run_tests -t halt tests/test_rattle_target.pl`
+Test: `swipl -g run_tests -t halt tests/test_rattle_target.pl` (stage 5: `tests/test_rattle_wam.pl`)
 
 Syntax check: the tests run every form the target generates through
 [maraca-pl](https://github.com/s243a/maraca-pl), a port of Rattle's grammar spec to
@@ -677,3 +679,90 @@ matches SWI on `-4..40`, 1000, 1001, 100000, 100001 and `i64::MIN`, for `is_even
 clauses in another order), and refuses `2^63`, `abc`, `2.0`, the empty string and a
 missing argument; the fixed `main` matches SWI; and each near-miss shape above is refused
 while the accepted ones are emitted.
+
+## Stage 5, W1: the baseline WAM core (`.rs` form)
+
+Plan: [proposals/RATTLE_STAGE5_WAM_PLAN.md](proposals/RATTLE_STAGE5_WAM_PLAN.md).
+W1 runs predicates the hooks don't take, as WAM code from the shared compiler
+(`wam_target:compile_predicate_to_wam_items/3`), with no contract: its answers are
+checked against SWI, not proved.
+
+Use: `compile_predicate(PI, [rattle_backend(wam), rattle_form(dialect),
+wam_query(Inputs, Outputs)], Code)`. `rattle_backend` is `patterns` (the default,
+the hooks alone, as before), `wam`, or `auto` (the hooks, then the WAM only when
+every hook refused the shape). The WAM is `.rs` only: `wam` with a requested or
+default `plain` form is refused with `domain_error(rattle_wam_form, plain)`, and
+`auto` with `plain` refuses what no hook takes, as `patterns` does. A bad name, a
+predicate with no clauses, or a detector error still reaches the caller.
+`wam_query(Inputs, Outputs)`: `Inputs` is a list of `Pos-i64` or `Pos-i64_list`,
+read from the command line in that order; `Outputs` is a list of argument
+positions; any other position gets a fresh variable. Options `rattle_wam_fuel(N)`
+(default 100,000,000 steps) and `rattle_wam_heap(N)` (default 16,000,000 cells).
+
+Generation (`src/unifyweaver/targets/rattle_wam.pl`):
+
+- **Call closure.** Every user predicate reachable by `call`/`execute` from the
+  query, each compiled once, with labels resolved to program counters. A call
+  to an undefined, built-in, foreign or imported predicate is refused
+  (`existence_error(rattle_wam_procedure, PI)`), and so is a module-qualified
+  call (`domain_error(rattle_wam_call, Text)`). A `dynamic` predicate is
+  compiled from its clauses at generation time: a frozen snapshot.
+- **Pinned opcode set.** The 31 instructions the W1 fixtures emit
+  (`rattle_wam_opcodes/1`); the listing per predicate is
+  `tests/fixtures/rattle_wam/w1_opcodes.txt`, and the tests check that the
+  fixtures use exactly this set. Any other instruction is refused with
+  `domain_error(rattle_wam_instruction, Op)`. Builtins: `is/2` on `+ - *`, the
+  six integer comparisons and `=/2`; any other `builtin_call` (cut included,
+  which the shared compiler emits as `builtin_call !/0`) is refused with
+  `domain_error(rattle_wam_builtin, Name/Arity)`.
+- **Indexing.** The listing showed that `switch_on_term` (for `test_sum/3`,
+  `list_length/2` and append) and `switch_on_term_a2` (for member) are emitted
+  by W1's own fixtures, so they are in W1, not W2 as the plan had it. With
+  `switch_on_constant` and its fallthrough, A2 and A2 fallthrough forms, every
+  index instruction is run: an unbound key falls through; a key with no entry
+  fails (or falls through, for the fallthrough forms); an entry that lands on a
+  `retry_me_else` pushes a choice point for the clauses after it. The `try`,
+  `retry` and `trust` chains the compiler emits when one key matches several
+  clauses are not in W1, so such a predicate is refused.
+- **Constants.** `i64` integers and atoms. A float, a string or a big integer is
+  refused at generation (`domain_error(rattle_wam_constant, Text)`).
+
+Runtime (`templates/targets/rattle_wam/machine.rs`, about 1,050 lines, appended to
+every program): `enum Cell { Ref, Atom, Int, Str, Lis, Fun }` on a `Vec<Cell>`
+heap; separate A and X register files and environment frames by index; every
+variable on the heap; a choice-point stack, a trail of every binding, unification
+without occurs check (as SWI); structures built and read in contexts that suspend
+while a nested one is open, as the Rust WAM's cell machine does, with its
+bind-through rule for `put_structure` into an X or Y placeholder. No `unsafe`, no
+printing outside `main`. First answer only.
+
+Driver: one argument per input. `main` prints each output on its own line as
+SWI's `print/1` writes it (`true.` when there is no output), or `false.` when the
+query fails. Exit statuses: 2 bad input, 3 `i64` overflow, 4 arithmetic error
+(an unbound or atom operand, an evaluable other than `+ - *`), 5 step fuel or the
+heap limit used up, 6 an answer W1 can't print as SWI does (a cyclic term; a
+term whose functor SWI writes as an operator or special form, such as `1+2`),
+7 a broken machine invariant (a bug). Exits 6 and 7 are new beside the plan's
+2 to 5. Fuel counts instructions and the steps of dereference, unification,
+arithmetic and printing, so unifying two cyclic terms stops at exit 5.
+
+Known differences from SWI: overflow stops at exit 3 where SWI uses a big
+integer; an unbound variable in an answer prints as `_<heap address>` (the tests
+compare variable names as `_`); `X is [1]`, which SWI evaluates, is an
+arithmetic error here.
+
+Test: `swipl -g run_tests -t halt tests/test_rattle_wam.pl`. It checks the listing
+golden file and the pinned set; the dialect lint and the std allowlist on every
+fixture's program (the runtime's own methods are not std methods, so they are left
+out of the allowlist check); rustc with overflow checks on and with
+`-O -C overflow-checks=off`; the answers against SWI on fixed inputs for 17
+fixtures (the stage 2 predicates, append, `F1 * F2` Fibonacci, member's first
+answer, the three constant index forms, the six comparisons, a retry after
+bindings to the output, the heap and a deeper call, nested structures and lists
+in read and write mode, and permanent variables live across nested calls); the
+hooks against the WAM and SWI on `factorial/2` `0..20`, `test_fib/2` `0..20`,
+`is_even/1` `-2..20` and sampled lists for `list_length/2` and `test_sum/3`;
+each exit status in both builds; each refusal; the dispatch rules; and one small
+Rust WAM crate run with `UW_WAM_CELLS` forced (its stats show the cell path ran),
+compared with the Rattle WAM's answers on six queries (skipped where cargo is
+missing, failed in CI).
