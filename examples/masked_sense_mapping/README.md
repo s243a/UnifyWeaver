@@ -260,6 +260,8 @@ complete record per triplet.
 - Abstention, challenge, diagnostic and ranking sentences are only scored, never fitted on. `check_feature_isolation` also requires the tokenized masked-id sequences to be disjoint across parts.
 - Claim 3 scores every locked triplet two ways: on the vectors each head emits, where an abstention or a tie is not a win, and on the oracle-routed gold-sense value. It reports rank, same-candidate control and the register-matched rank subset separately. The paired bootstrap (seed 20261227, 2,000 draws) resamples scene groups once per draw for both arms and carries all of a group's triplets.
 
+After dot's first review (Dec 24) the runner also: accepts only the pinned model, resolved commit and last layer, and checks lexical and initial angles against the frozen preflight; refuses zero or nonfinite vectors and writes JSON with `allow_nan=False`; refuses a tokenized ranking context repeated across scene groups; scores the rare-validation, abstention, challenge and diagnostic rows as report-only; reports per-sense test scores and the primary-only macro, threshold policy, stage families, parameters, ceilings, angles and selected epoch; adds matched triplet coverage; keeps every triplet's outcome; fits the anchor endpoint and scores lexical and masked-state cosine baselines; and uses the locked settings in proposal §5 (10,000 bootstrap draws).
+
 Synthetic tests: `python3 -m unittest tests.test_masked_sense_locked_run -v`. The tiny-BERT export test runs where torch is installed (CI).
 
 Real run, on the PC, CPU only, after review:

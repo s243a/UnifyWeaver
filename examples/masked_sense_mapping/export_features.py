@@ -175,6 +175,9 @@ def main(argv=None):
     else:
         inv = Hd.compat_inventory()
         items = compat_items()
+    if a.locked and not a.tiny and (a.model, a.revision, a.layer) != (
+            L.PINNED["model"], L.PINNED["revision"], L.PINNED["layer"]):
+        ap.error("--locked exports only the pinned model, revision and last layer")
     if a.tiny and a.locked:
         model, tok = L.tiny_bert([it.text for it in items] + inv.words(), seed=0)
         meta = {"model": "tiny_random_bert", "revision": None, "seed": 0}
