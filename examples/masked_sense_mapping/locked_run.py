@@ -163,13 +163,22 @@ def check_geometry(lex, preflight_path=HERE / "results" / "preflight_v2.json", t
     return True
 
 
-def check_pinned(meta):
-    """The real run accepts only the pinned model, its resolved commit and the last layer."""
+def check_pinned(meta, fz, rk):
+    """The real run accepts only the pinned model, its resolved commit and the
+    last layer, with the vocabulary hash and library versions recorded, from an
+    export bound to both locked payloads."""
     want = {"model": PINNED["model"], "revision": PINNED["revision"],
-            "resolved_commit": PINNED["revision"], "layer": PINNED["layer"]}
+            "resolved_commit": PINNED["revision"], "layer": PINNED["layer"],
+            "freeze_locked_sha256": fz["locked_sha256"], "ranking_locked_sha256": rk["locked_sha256"]}
     got = {k: meta.get(k) for k in want}
     if got != want:
-        raise LockRefused(f"features are not from the pinned model: {got}")
+        raise LockRefused(f"features are not from the pinned model and locked payloads: {got}")
+    v = meta.get("vocab_sha256")
+    if not (isinstance(v, str) and len(v) == 64 and all(c in "0123456789abcdef" for c in v)):
+        raise LockRefused("features carry no vocabulary hash")
+    for k in ("torch", "transformers"):
+        if not isinstance(meta.get(k), str) or not meta[k]:
+            raise LockRefused(f"features carry no {k} version")
     return True
 
 
@@ -340,8 +349,10 @@ def matched_coverage(outcomes, conf, tids, coverage):
     ranked by the minimum confidence of their three predictions. Outcomes and
     confidences come from the unthresholded top sense (mode
     emitted_unthresholded), so every arm is compared at the same coverage. A tie at the cutoff enters as a group: every triplet
-    with the cutoff confidence is kept, and the actual coverage is reported.
-    Unavailable when the resolved triplets cannot reach the coverage."""
+    with the cutoff confidence is kept, and the realized coverage is reported.
+    "exact" gives the requested coverage itself: the cutoff group contributes
+    its mean win rate for the share it fills (as Head.accuracy_at_coverage), so
+    arms compare at the same coverage. Unavailable when the resolved triplets cannot reach the coverage."""
     n = len(tids)
     el = [t for t in tids if conf.get(t) is not None]
     need = math.ceil(coverage * n - 1e-12)
@@ -351,8 +362,15 @@ def matched_coverage(outcomes, conf, tids, coverage):
     cut = cs[need - 1]
     keep = [t for t in el if conf[t] >= cut]
     wins = sum(outcomes[t] == "win" for t in keep)
-    return {"coverage": coverage, "available": True, "kept": len(keep),
-            "actual_coverage": len(keep) / n, "strict_win_rate": wins / len(keep)}
+    above = [t for t in el if conf[t] > cut]
+    tie = [t for t in el if conf[t] == cut]
+    fill = need - len(above)
+    exact = (sum(outcomes[t] == "win" for t in above)
+             + fill * sum(outcomes[t] == "win" for t in tie) / len(tie)) / need
+    return {"coverage": coverage, "available": True,
+            "exact": {"n": need, "strict_win_rate": exact},
+            "realized": {"kept": len(keep), "coverage": len(keep) / n,
+                         "strict_win_rate": wins / len(keep)}}
 
 
 def paired_bootstrap(outcomes_a, outcomes_b, tids, groups, *, draws=BOOT, seed=BOOT_SEED):
@@ -361,15 +379,15 @@ def paired_bootstrap(outcomes_a, outcomes_b, tids, groups, *, draws=BOOT, seed=B
     the same draw."""
     gids = sorted({groups[t] for t in tids})
     members = {g: [t for t in tids if groups[t] == g] for g in gids}
+    size = np.array([len(members[g]) for g in gids], float)
+    net = np.array([sum((outcomes_a[t] == "win") - (outcomes_b[t] == "win") for t in members[g])
+                    for g in gids], float)
     rng = np.random.default_rng(seed)
-    diffs = []
-    for _ in range(draws):
-        pick = rng.integers(len(gids), size=len(gids))
-        ts = [t for i in pick for t in members[gids[i]]]
-        wa = sum(outcomes_a[t] == "win" for t in ts)
-        wb = sum(outcomes_b[t] == "win" for t in ts)
-        diffs.append((wa - wb) / len(ts))
-    d = np.array(diffs)
+    d = []
+    for i in range(0, draws, 1000):  # in blocks of 1,000 draws
+        pick = rng.integers(len(gids), size=(min(1000, draws - i), len(gids)))
+        d.append(net[pick].sum(1) / size[pick].sum(1))
+    d = np.concatenate(d)
     obs = (sum(outcomes_a[t] == "win" for t in tids) - sum(outcomes_b[t] == "win" for t in tids)) / len(tids)
     return {"diff": obs, "ci95": [float(np.quantile(d, 0.025)), float(np.quantile(d, 0.975))],
             "groups": len(gids), "draws": draws, "seed": seed}
@@ -432,7 +450,9 @@ def _arm_record(h, cfg):
     return rec
 
 
-def run(states, lex, *, fz=None, rk=None, arms=ARMS, ks=None, **overrides):
+def run(states, lex, *, fz=None, rk=None, arms=ARMS, ks=None, evidence=False, **overrides):
+    """evidence is set only by main(), after the pinned-model, geometry and
+    feature-isolation checks; any programmatic run is non-evidence."""
     fz, rk = (fz, rk) if fz is not None else load_locked()
     unknown = set(overrides) - set(LOCKED)
     if unknown:
@@ -509,7 +529,7 @@ def run(states, lex, *, fz=None, rk=None, arms=ARMS, ks=None, **overrides):
     report["primary"] = {"condition": f"{t}@k={k}", "comparison": f"{a} - {b}", "set": "rank",
                          "mode": "emitted", "rule": cfg["decision"], "result": res,
                          "supported": None if res is None else bool(res["ci95"][0] > 0),
-                         "evidence": locked_settings}
+                         "evidence": bool(evidence and locked_settings)}
     return report
 
 
@@ -523,11 +543,11 @@ def main(argv=None):
     items = feature_items(fz, rk)
     H, lex, meta = X.load(a.features, texts=[t for t, _ in items], words=[w for _, w in items],
                           inv=inventory(), revision=PINNED["revision"])
-    check_pinned(meta)
+    check_pinned(meta, fz, rk)
     check_feature_isolation(fz, rk, items, meta["masked_seq_sha256"])
     check_geometry(lex)
     states = {it: H[i] for i, it in enumerate(items)}
-    rep = run(states, lex, fz=fz, rk=rk)
+    rep = run(states, lex, fz=fz, rk=rk, evidence=True)
     rep["features"] = {k: meta.get(k) for k in ("model", "revision", "resolved_commit", "layer",
                                                 "vocab_sha256", "torch", "transformers", "H_sha256",
                                                 "E_sha256", "items_sha256", "inventory_sha256")}

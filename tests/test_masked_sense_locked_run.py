@@ -173,12 +173,17 @@ class LockedRun(unittest.TestCase):
 
     def test_only_the_pinned_model_and_last_layer_are_accepted(self):
         good = {"model": "bert-base-uncased", "revision": L.PINNED["revision"],
-                "resolved_commit": L.PINNED["revision"], "layer": -1}
-        self.assertTrue(L.check_pinned(good))
+                "resolved_commit": L.PINNED["revision"], "layer": -1, "vocab_sha256": "a" * 64,
+                "torch": "2.5.0", "transformers": "5.0.0",
+                "freeze_locked_sha256": self.fz["locked_sha256"],
+                "ranking_locked_sha256": self.rk["locked_sha256"]}
+        self.assertTrue(L.check_pinned(good, self.fz, self.rk))
         for k, v in (("model", "tiny_random_bert"), ("resolved_commit", "0" * 40),
-                     ("layer", -2), ("revision", None)):
+                     ("layer", -2), ("revision", None), ("vocab_sha256", None),
+                     ("vocab_sha256", "xyz"), ("torch", None), ("transformers", ""),
+                     ("freeze_locked_sha256", "0" * 64), ("ranking_locked_sha256", None)):
             with self.assertRaises(L.LockRefused):
-                L.check_pinned(dict(good, **{k: v}))
+                L.check_pinned(dict(good, **{k: v}), self.fz, self.rk)
 
     def test_lexical_geometry_must_match_the_frozen_preflight(self):
         import math
@@ -219,8 +224,11 @@ class LockedRun(unittest.TestCase):
         out = {"a": "win", "b": "loss", "c": "win", "d": "win", "e": "loss"}
         conf = {"a": 0.9, "b": 0.7, "c": 0.7, "d": 0.6, "e": None}
         m = L.matched_coverage(out, conf, tids, 0.4)      # needs 2: the 0.7 tie keeps 3
-        self.assertEqual((m["kept"], m["actual_coverage"]), (3, 0.6))
-        self.assertAlmostEqual(m["strict_win_rate"], 2 / 3)
+        self.assertEqual((m["realized"]["kept"], m["realized"]["coverage"]), (3, 0.6))
+        self.assertAlmostEqual(m["realized"]["strict_win_rate"], 2 / 3)
+        # exact: a (win) + one share of the {b loss, c win} tie at its mean 0.5
+        self.assertEqual(m["exact"]["n"], 2)
+        self.assertAlmostEqual(m["exact"]["strict_win_rate"], 0.75)
         self.assertFalse(L.matched_coverage(out, conf, tids, 1.0)["available"])
 
     def test_locked_settings_are_the_only_evidence(self):
@@ -233,6 +241,17 @@ class LockedRun(unittest.TestCase):
             L.run(states, lex, fz=self.fz, rk=self.rk, arms=("halfway",), ks=(0,), learning_rate=1)
         self.assertEqual(L.LOCKED["bootstrap"]["draws"], 10000)
         json.dumps(rep, allow_nan=False)
+
+    def test_default_config_programmatic_run_is_not_evidence(self):
+        from unittest import mock
+        states, lex = synthetic_states(self.fz, self.rk)
+        fast = dict(L.LOCKED, epochs=2, bootstrap={"draws": 50, "seed": 1})
+        with mock.patch.object(L, "LOCKED", fast):
+            rep = L.run(states, lex, fz=self.fz, rk=self.rk)   # default arms, ks, settings
+        self.assertTrue(rep["locked_settings"])
+        self.assertFalse(rep["primary"]["evidence"])         # only main() may mark evidence
+        self.assertEqual(rep["arms"], list(L.ARMS))
+        self.assertEqual(len(rep["conditions"]), 6)
 
     def test_synthetic_run_keeps_emitted_and_oracle_apart(self):
         states, lex = synthetic_states(self.fz, self.rk)
