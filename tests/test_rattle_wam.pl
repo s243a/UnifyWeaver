@@ -1,12 +1,13 @@
 :- encoding(utf8).
 % Usage: swipl -g run_tests -t halt tests/test_rattle_wam.pl
 %
-% Stage 5, slices W1 and W2 of the Rattle target: the baseline WAM
+% Stage 5, slices W1 to W3 of the Rattle target: the baseline WAM
 % (src/unifyweaver/targets/rattle_wam.pl, docs/proposals/RATTLE_STAGE5_WAM_PLAN.md).
 % Checks: the opcode listing per fixture against its golden file and the
 % pinned set; the generated .rs through the dialect lint (maraca-pl's syntax
 % check included when the submodule is there), the std allowlist and rustc
-% (overflow checks on, and -O with them off); answers against SWI; the hooks
+% (overflow checks on, and -O with them off); every answer against SWI, in
+% order, and the first alone (the default); the hooks
 % against the WAM on feasible domains; refusals; the exit statuses.
 :- set_prolog_flag(encoding, utf8).   % the Rust WAM's sources and templates are UTF-8
 % yall first, so its lambdas in the target are expanded at load time (a lambda
@@ -312,9 +313,183 @@ wam_w2_fixture(w2_snd_f/2, wam_query([1-i64], [2]), [[4]]).
 wam_w2_fixture(w2_mixed_list/3, wam_query([1-i64_list, 2-i64], [3]), [[[], 0], [[], 4], [[1], 0], [[1], 7], [[1], 8], [[1, 2], 0]]).
 wam_w2_fixture(w2_mixed_f/2, wam_query([1-i64], [2]), [[0], [3], [6]]).
 
-%% fixture(Slice, Pred/Arity, Query, Cases): the W1 and W2 fixtures.
+%% ------------------------------------------------------------------
+%% W3 fixtures: all answers. The W1 and W2 fixtures are run to their last
+%% answer too; these add solution sequences where a missing, repeated or
+%% misplaced answer shows.
+%% ------------------------------------------------------------------
+
+:- dynamic w3_split/3, w3_select/3, w3_perm/2, w3_queens/3, w3_safe/3, w3_no_attack/3, w3_range/3,
+           w3_twice/1, w3_pairs/2, w3_between/3, w3_cut_mid/2, w3_cut_then/2, w3_neg_filter/2,
+           w3_branches/2, w3_deep/2, w3_d1/2, w3_d2/2, w3_open/2, w3_shared/2, w3_edge/2, w3_path/3,
+           w3_reach/1, w3_mix/2, w3_mix_c/2, w3_mix_free/2, w3_snd/2, w3_snd_of/2, w3_kind/2,
+           w3_kind_of/2, w3_kind_free/2, w3_last_fails/1, w3_none/1, w3_struct/1, w3_ycell/2.
+
+% Every split of a list, every permutation, and the queens: deep backtracking
+% into recursions that have returned.
+w3_split(L, A, B) :- w1_append(A, B, L).
+w3_select(X, [X|T], T).
+w3_select(X, [H|T], [H|R]) :- w3_select(X, T, R).
+w3_perm([], []).
+w3_perm(L, [X|P]) :- w3_select(X, L, R), w3_perm(R, P).
+w3_range(H, H, [H]) :- !.
+w3_range(L, H, [L|T]) :- L < H, L1 is L + 1, w3_range(L1, H, T).
+w3_no_attack(_, [], _).
+w3_no_attack(Q, [Q1|Qs], D) :- Q =\= Q1 + D, Q =\= Q1 - D, D1 is D + 1, w3_no_attack(Q, Qs, D1).
+w3_safe(Q, Qs, []) :- w3_no_attack(Q, Qs, 1).
+w3_queens([], Qs, Qs).
+w3_queens(Free, Acc, Qs) :- w3_select(Q, Free, Rest), w3_safe(Q, Acc, []), w3_queens(Rest, [Q|Acc], Qs).
+:- dynamic w3_queens/2.
+w3_queens(N, Qs) :- w3_range(1, N, Ns), w3_queens(Ns, [], Qs).
+
+% Duplicate answers, also with no output (one true. each), and a product
+% whose inner choices restart for each outer answer.
+w3_twice(X) :- w1_member(X, [1, 2, 1, 1]).
+w3_pairs(X, Y) :- w1_pick(X), w1_pick(Y).
+% A long run of answers through last calls.
+w3_between(L, H, L) :- L =< H.
+w3_between(L, H, X) :- L < H, L1 is L + 1, w3_between(L1, H, X).
+
+% Cuts: in the middle (the outer choice stays), and one that ends the
+% sequence after some answers have been printed.
+w3_cut_mid(X, Y) :- w1_pick(X), w2_first_of(Y).
+w3_cut_mid(9, 9).
+w3_cut_then(N, X) :- w1_pick(X), ( X >= N -> ! ; true ).
+w3_cut_then(_, 9).
+w3_neg_filter(N, X) :- w3_between(1, N, X), \+ ( w1_pick(Y), X =:= Y * 2 ).
+% Choices in both branches of an if-then-else inside a disjunction.
+w3_branches(N, X) :- ( ( N > 0 -> w1_pick(X) ; ( X = a ; X = b ) ) ; X = last ).
+
+% The choice point is under two callers that have returned with live
+% permanent variables: each answer comes back through both.
+w3_deep(N, R) :- A is N + 1, w3_d1(A, B), C is A * 100, w3_d1(B, D), R = r(A, B, C, D).
+w3_d1(X, Y) :- Z is X * 2, w3_d2(X, W), Y is Z + W.
+w3_d2(_, 1).
+w3_d2(X, Y) :- X > 1, Y = 2.
+w3_d2(_, 3).
+
+% Unbound and shared variables, fresh in each answer.
+w3_open(0, []).
+w3_open(N, [_|T]) :- N > 0, M is N - 1, w3_open(M, T).
+w3_open(N, [N]).
+w3_shared(X, Y) :- X = f(A, B), ( Y = A ; Y = B ; Y = g(_, A) ; A = B, Y = [A, B] ).
+
+% Paths in a small graph: the same end by several paths.
+w3_edge(a, b).
+w3_edge(a, c).
+w3_edge(b, d).
+w3_edge(c, d).
+w3_edge(d, e).
+w3_path(X, Y, [X, Y]) :- w3_edge(X, Y).
+w3_path(X, Y, [X|P]) :- w3_edge(X, Z), w3_path(Z, Y, P).
+w3_reach(Y) :- w3_path(a, Y, _).
+
+% Variable clauses between keyed ones, by first and by second argument, and
+% constants, lists and structures mixed: the order of the clauses must hold
+% through the index, and no clause may be tried twice.
+w3_mix(1, first).
+w3_mix(_, any).
+w3_mix(1, again).
+w3_mix(2, two).
+w3_mix(_, end).
+w3_mix_c(N, X) :- w3_mix(N, X).
+w3_mix_free(N, X) :- w3_mix(N, X).
+w3_snd(x, 1).
+w3_snd(_, 1).
+w3_snd(y, _).
+w3_snd(z, 2).
+w3_snd(w, 1).
+w3_snd_of(N, X) :- w3_snd(X, N).
+w3_kind([], nil).
+w3_kind(_, any).
+w3_kind(f(_), f).
+w3_kind([_|_], cons).
+w3_kind(1, one).
+w3_kind(f(2), f2).
+w3_kind([_, _], two).
+w3_kind(f(X), X).
+w3_kind_of(N, K) :- ( X = f(N) ; X = [N] ; X = [N, N] ; X = N ; X = [] ; X = z ), w3_kind(X, K).
+w3_kind_free(X, K) :- w3_kind(X, K).
+
+% Answers, then a long failing tail; no answer at all; a structure answer
+% whose cells the next answer reuses; a permanent variable written again
+% after a choice point.
+w3_last_fails(X) :- w3_between(1, 50, X), X < 3.
+w3_none(X) :- w1_pick(X), X > 5.
+w3_struct(p(X, [Y|Z])) :- w1_pick(X), w2_kc(a, Y), w1_append(Z, _, [X, Y]).
+% Variables that first occur in one branch and are read after it, and cuts
+% nested in a condition (local to it): the shapes that a comparison with SWI on
+% random programs turned up (see normal_body/3). In w3_arm/2 and w3_arm_else/2 a
+% branch's variable must not be taken for one of the other branch.
+:- dynamic w3_else_only/2, w3_then_only/2, w3_right_only/2, w3_join/2, w3_neg_var/2, w3_deep_var/2,
+           w3_cond_cut_or/2, w3_cond_cut_and/2, w3_neg_cut_or/1, w3_cond_cut_then/2, w3_cond_cut_inner/2,
+           w3_user_cut/2, w3_user_cut2/2, w3_user_neg/1, w3_user_clause/1, w3_arm/2, w3_arm_else/2, w3_any/2, w3_k/2, w3_same/2.
+w3_else_only(X, Y) :- w1_pick(X), ( X > 1 -> true ; Z = 1 ), Y = f(Z).
+w3_then_only(X, Y) :- w1_pick(X), ( X > 1 -> Z = X ; true ), Y = f(Z, Z).
+w3_right_only(X, Y) :- ( X = 1 ; Z = 2 ; w1_pick(Z) ), Y = f(Z).
+w3_join(Y, Z) :- ( Y = 1 ; Z = 2 ; w1_pick(Z) ), w1_pick(Y), Y = Z.
+w3_neg_var(X, Y) :- w1_pick(X), \+ ( X = 2, Z = 5 ), Y = Z.
+w3_deep_var(X, R) :- w1_pick(X), ( X > 1, ( X > 2 -> A = big ; B = mid ), R0 = [A, B] ; R0 = [B] ), R = r(B, R0).
+w3_cond_cut_or(X, Y) :- w1_pick(X), ( ( X > 2 ; X < 2, ! ) -> Y = in ; Y = out ).
+w3_cond_cut_or(9, last).
+w3_cond_cut_and(X, Y) :- ( ( w1_pick(X), ( X > 1, ! ; fail ) ), X > 2 -> Y = then ; Y = else ).
+w3_cond_cut_and(9, last).
+w3_neg_cut_or(X) :- w1_pick(X), \+ ( w1_pick(Y), ( Y > 1, ! ; fail ), X =:= Y ).
+w3_cond_cut_then(X, Y) :- w1_pick(X), ( ( X > 1 -> ! ; X = 1 ), w1_pick(Z), Z > X -> Y = Z ; Y = none ).
+% user:! is a cut, in a condition a local one, however often it is qualified.
+w3_user_cut(X, Y) :- w1_pick(X), ( ( X = 1, user:! ; X = 3 ) -> Y = in ; Y = out ).
+w3_user_cut(9, last).
+w3_user_cut2(X, Y) :- user:w1_pick(X), user:( user:( X = 2, user:(user:!) ; user:w1_p(X) ) -> user:(Y = in) ; Y = (out:user) ).
+w3_user_cut2(9, last).
+w3_user_neg(X) :- w1_pick(X), \+ user:( w1_pick(Y), ( Y > 1, user:! ; fail ), X =:= Y ).
+w3_user_clause(X) :- w1_pick(X), ( X < 2 ; user:(user:!) ).
+w3_user_clause(9).
+w3_cond_cut_inner(X, Y) :- w1_pick(X), ( ( ( w1_pick(Z), ! ; Z = 7 ), Z > X ; Z = 8 ) -> Y = Z ; Y = none ).
+w3_any(_, _).
+w3_k([a], _).
+w3_k(2, _).
+w3_arm(b, 2) :- ( ( w3_k(A, [[]]) ; w3_k(A, [A]) ) ; w3_k(A, _) ).
+w3_arm_else(A, A) :- ( ( w3_any(B, [B]), w3_k(C, b) ; B = [2|D] ), fail -> C = [A|D] ; w3_same(B, A) ).
+w3_same(X, X).
+w3_ycell(X, R) :- ( X = 1 ; X = 2 ), w1_pick(Y), ( Y > X -> Z = Y ; Z = none ), w1_pick(W), R = [Y, Z, W].
+
+wam_w3_fixture(w1_member/2, wam_query([2-i64_list], [1]), [[[3, 1, 3, 3]]]).
+wam_w3_fixture(w1_append/3, wam_query([1-i64_list], [2, 3]), [[[1, 2]]]).
+wam_w3_fixture(w3_split/3, wam_query([1-i64_list], [2, 3]), [[[]], [[1]], [[1, 2, 3]]]).
+wam_w3_fixture(w3_perm/2, wam_query([1-i64_list], [2]), [[[]], [[1, 2, 3]], [[1, 1, 2, 3]]]).
+wam_w3_fixture(w3_queens/2, wam_query([1-i64], [2]), [[1], [3], [4], [5], [6]]).
+wam_w3_fixture(w3_twice/1, wam_query([1-i64], []), [[1], [2], [3]]).
+wam_w3_fixture(w3_pairs/2, wam_query([], [2, 1]), [[]]).
+wam_w3_fixture(w3_between/3, wam_query([1-i64, 2-i64], [3]), [[1, 0], [1, 1], [1, 2000]]).
+wam_w3_fixture(w3_cut_mid/2, wam_query([], [1, 2]), [[]]).
+wam_w3_fixture(w3_cut_then/2, wam_query([1-i64], [2]), [[1], [2], [3], [4]]).
+wam_w3_fixture(w3_neg_filter/2, wam_query([1-i64], [2]), [[0], [8]]).
+wam_w3_fixture(w3_branches/2, wam_query([1-i64], [2]), [[0], [1]]).
+wam_w3_fixture(w3_deep/2, wam_query([1-i64], [2]), [[0], [5]]).
+wam_w3_fixture(w3_open/2, wam_query([1-i64], [2]), [[0], [3]]).
+wam_w3_fixture(w3_shared/2, wam_query([], [1, 2]), [[]]).
+wam_w3_fixture(w3_path/3, wam_query([], [1, 2, 3]), [[]]).
+wam_w3_fixture(w3_reach/1, wam_query([], [1]), [[]]).
+wam_w3_fixture(w3_mix_c/2, wam_query([1-i64], [2]), [[1], [2], [3]]).
+wam_w3_fixture(w3_mix_free/2, wam_query([], [1, 2]), [[]]).
+wam_w3_fixture(w3_snd_of/2, wam_query([1-i64], [2]), [[1], [2], [3]]).
+wam_w3_fixture(w3_kind_of/2, wam_query([1-i64], [2]), [[1], [2]]).
+wam_w3_fixture(w3_kind_free/2, wam_query([], [1, 2]), [[]]).
+wam_w3_fixture(w3_last_fails/1, wam_query([], [1]), [[]]).
+wam_w3_fixture(w3_none/1, wam_query([], [1]), [[]]).
+wam_w3_fixture(w3_struct/1, wam_query([], [1]), [[]]).
+wam_w3_fixture(w3_ycell/2, wam_query([], [1, 2]), [[]]).
+wam_w3_fixture(PI, wam_query([], [1, 2]), [[]]) :-
+    member(PI, [w3_else_only/2, w3_then_only/2, w3_right_only/2, w3_join/2, w3_neg_var/2, w3_deep_var/2,
+                w3_cond_cut_or/2, w3_cond_cut_and/2, w3_cond_cut_then/2, w3_cond_cut_inner/2,
+                w3_user_cut/2, w3_arm/2, w3_arm_else/2]).
+wam_w3_fixture(PI, wam_query([], [1]), [[]]) :-
+    member(PI, [w3_neg_cut_or/1, w3_user_cut2/2, w3_user_neg/1, w3_user_clause/1]).
+
+%% fixture(Slice, Pred/Arity, Query, Cases): the W1, W2 and W3 fixtures.
 fixture(w1, PI, Q, Cases) :- wam_fixture(PI, Q, Cases).
 fixture(w2, PI, Q, Cases) :- wam_w2_fixture(PI, Q, Cases).
+fixture(w3, PI, Q, Cases) :- wam_w3_fixture(PI, Q, Cases).
 
 %% ------------------------------------------------------------------
 %% Helpers
@@ -352,16 +527,48 @@ case_args(Case, Inputs, Args) :-
 arg_text(i64, V, A) :- format(atom(A), "~d", [V]).
 arg_text(i64_list, L, A) :- atomic_list_concat(L, ',', A).
 
-% What SWI says: each output printed with print/1 on its own line, true.
-% when there is none, false. when the query fails. First answer only.
-swi_answer(Name/Arity, wam_query(Inputs, Outputs), Case, Text) :-
+% What SWI says: for each answer, each output printed with print/1 on its own
+% line, true. when there is none; false. when there is no answer. Which is all
+% (forall/2 over the goal, duplicates and order kept) or first (once/1). The
+% variables of each answer are renamed on their own (normalise_answers/3). An
+% error is never a parity answer: it comes back as a text no program prints
+% (test_partial_answers compares the answers before an error).
+swi_answer(PI, Q, Case, Which, Text) :-
+    swi_answers(PI, Q, Case, Which, Answers, Error),
+    (   Error \== none -> format(string(Text), "SWI error ~q after ~q", [Error, Answers])
+    ;   Answers == [] -> Text = "false."
+    ;   atomic_list_concat(Answers, '\n', A), atom_string(A, Text)
+    ).
+
+% Answers: the text of each, up to the end or an error (Error, or none).
+swi_answers(Name/Arity, wam_query(Inputs, Outputs), Case, Which, Answers, Error) :-
     functor(Goal, Name, Arity),
     foldl([P-_, V, G, G]>>arg(P, G, V), Inputs, Case, Goal, _),
-    (   catch(once(Goal), _, fail)
-    ->  findall(Line, ( member(P, Outputs), arg(P, Goal, O), with_output_to(string(Line), print(O)) ), Lines),
-        ( Lines == [] -> Text = "true." ; atomic_list_concat(Lines, '\n', A), atom_string(A, Text) )
-    ;   Text = "false."
-    ).
+    ( Which == all -> Run = Goal ; Run = once(Goal) ),
+    Acc = acc([]),
+    catch(( forall(Run,
+                   (   findall(Line, ( member(P, Outputs), arg(P, Goal, O), with_output_to(string(Line), print(O)) ), Lines),
+                       ( Lines == [] -> T0 = "true." ; atomic_list_concat(Lines, '\n', T0) ),
+                       normalise_vars(T0, T),
+                       arg(1, Acc, Ts), nb_setarg(1, Acc, [T|Ts])
+                   )),
+            Error = none ), Error, true),
+    arg(1, Acc, Rev), reverse(Rev, Answers).
+
+% The program's output, cut into answers (as many lines as outputs, one when
+% there is none), each with its variables renamed on its own.
+normalise_answers(wam_query(_, Outputs), Text, Norm) :-
+    length(Outputs, N0), N is max(1, N0),
+    split_string(Text, "\n", "", Lines),
+    answer_chunks(N, Lines, Chunks),
+    atomic_list_concat(Chunks, '\n', A), atom_string(A, Norm).
+
+answer_chunks(_, [], []) :- !.
+answer_chunks(N, Lines, [Chunk|Chunks]) :-
+    (   length(Ls, N), append(Ls, Rest, Lines) -> true ; Ls = Lines, Rest = [] ),
+    atomic_list_concat(Ls, '\n', A), atom_string(A, S),
+    normalise_vars(S, Chunk),
+    answer_chunks(N, Rest, Chunks).
 
 % Variable names differ (SWI's _123 against the WAM's _<address>), so each
 % answer's variables are renamed _V1, _V2, ... in order of first appearance:
@@ -393,7 +600,11 @@ test_alias_normalisation :-
     (   normalise_vars("f(_12,_9,_12)\n_12\n[_9,_44]", A), A == "f(_V1,_V2,_V1)\n_V1\n[_V2,_V3]",
         normalise_vars("f(_G1,_G2,_G1)", B), B == "f(_V1,_V2,_V1)",
         normalise_vars("f(_1,_2,_3)", C), C \== "f(_V1,_V2,_V1)"
-    ->  pass(T) ; fail_test(T, mismatch) ).
+    ->  pass(T) ; fail_test(T, mismatch) ),
+    T2 = 'W3: each answer''s variables are renamed on their own, over all its lines',
+    (   normalise_answers(wam_query([], [1, 2]), "f(_7)\n_7\nf(_7)\n_9", N), N == "f(_V1)\n_V1\nf(_V1)\n_V2",
+        normalise_answers(wam_query([], []), "true.\ntrue.", N2), N2 == "true.\ntrue."
+    ->  pass(T2) ; fail_test(T2, mismatch) ).
 
 refuses(Goal, Formal) :-
     catch(( call(Goal), !, fail ), error(F, _), F = Formal).
@@ -464,7 +675,12 @@ test_listing_is_pinned :-
     findall(Op, ( fixture(_, PI, _, _), rattle_wam_listing(PI, L), member(_-Ops, L), member(Op, Ops) ), Ops2),
     sort(Ops2, Used2),
     rattle_wam_opcodes(Pinned2),
-    (   Used2 == Pinned2 -> pass(T2) ; fail_test(T2, used(Used2)-pinned(Pinned2)) ).
+    (   Used2 == Pinned2 -> pass(T2) ; fail_test(T2, used(Used2)-pinned(Pinned2)) ),
+    % The union above can't tell a new opcode of a W3 fixture from W2's.
+    T3 = 'W3: all answers needs no new opcode (W1 and W2 alone emit the pinned set)',
+    findall(Op, ( member(Sl, [w1, w2]), fixture(Sl, PI, _, _), rattle_wam_listing(PI, L), member(_-Ops, L), member(Op, Ops) ), Ops3),
+    sort(Ops3, Used3),
+    (   Used3 == Pinned2 -> pass(T3) ; fail_test(T3, used(Used3)-pinned(Pinned2)) ).
 
 %% ------------------------------------------------------------------
 %% Generated programs: lint, allowlist, rustc, SWI
@@ -484,27 +700,111 @@ test_lint_all :-
                )
            )).
 
+% Every answer in both builds; the first alone (the default) in
+% the checked build, whose program differs in one line (test_answers_option).
 test_swi_parity :-
     forall(fixture(Slice, PI, Q, Cases),
            (   upcase_atom(Slice, S),
-               format(atom(T), '~w: ~w matches SWI on fixed inputs, both builds', [S, PI]),
-               wam_code(PI, [Q], Code),
+               format(atom(T), '~w: ~w gives SWI''s answers in order, all (both builds) and first', [S, PI]),
+               wam_code(PI, [Q, rattle_wam_answers(all)], Code),
+               wam_code(PI, [Q], FirstCode),
                checked_flags(CF), release_flags(RF),
-               (   build(Code, CF, B1), build(Code, RF, B2)
+               (   concurrent_maplist(build, [Code, Code, FirstCode], [CF, RF, CF], [B1, B2, BF])
                ->  Q = wam_query(Inputs, _),
-                   findall(Case-Want-Got1-Got2,
+                   findall(Case-Which-Want-S0-Got,
                            (   member(Case, Cases),
                                case_args(Case, Inputs, Args),
-                               swi_answer(PI, Q, Case, Want0), normalise_vars(Want0, Want),
-                               run(B1, Args, S1, O1, _), run(B2, Args, S2, O2, _),
-                               normalise_vars(O1, Got1), normalise_vars(O2, Got2),
-                               \+ ( S1 == exit(0), S2 == exit(0), Got1 == Want, Got2 == Want )
+                               member(Which-B, [all-B1, all-B2, first-BF]),
+                               swi_answer(PI, Q, Case, Which, Want),
+                               run(B, Args, S0, O, _),
+                               normalise_answers(Q, O, Got),
+                               \+ ( S0 == exit(0), Got == Want )
                            ),
                            Bad),
                    ( Bad == [] -> pass(T) ; fail_test(T, Bad) )
                ;   fail_test(T, rustc_failed)
                )
            )).
+
+% W3 changes no compiled code: the two programs differ in main's one line.
+test_answers_option :-
+    T = 'W3: first is the default, and all differs from it in one line of main',
+    forall(member(PI-Q, [w3_perm/2-wam_query([1-i64_list], [2]), w2_ite_clobber/2-wam_query([1-i64], [2])]),
+           (   wam_code(PI, [Q], Default),
+               wam_code(PI, [Q, rattle_wam_answers(all)], All),
+               wam_code(PI, [Q, rattle_wam_answers(first)], First),
+               split_string(All, "\n", "", AL), split_string(First, "\n", "", FL),
+               findall(A-F, ( nth1(I, AL, A), nth1(I, FL, F), A \== F ), Ds),
+               (   Default == First, same_length(AL, FL),
+                   Ds == ["    let all: bool = true;"-"    let all: bool = false;"]
+               ->  format(atom(T1), '~w (~w)', [T, PI]), pass(T1)
+               ;   fail_test(T, PI-Ds)
+               )
+           )),
+    T2 = 'W3: an unknown rattle_wam_answers is refused',
+    (   refuses(wam_code(w3_twice/1, [rattle_wam_answers(2)], _), domain_error(rattle_wam_answers, 2)),
+        refuses(wam_code(w3_twice/1, [rattle_wam_answers(_)], _), domain_error(rattle_wam_answers, _))
+    ->  pass(T2) ; fail_test(T2, not_refused) ).
+
+%% A stop after some answers: they are already printed, the exit status tells
+%% that the list is not complete, and first never gets there.
+:- dynamic w3_nat/1, w3_over/1, w3_arith/1, w3_big/2, w3_op/1, w3_loop_after/1.
+w3_nat(0).
+w3_nat(N) :- w3_nat(M), N is M + 1.
+w3_big(N, N).
+w3_big(N, X) :- M is N * 1000000, w3_big(M, X).
+w3_over(X) :- w3_big(7, X).
+w3_arith(1).
+w3_arith(X) :- w1_pick(Y), ( Y < 3 -> X = Y ; X is Y + foo ).
+w3_op(X) :- ( X = 1 ; X = f(a) ; X = 1 + 2 ; X = 3 ).
+w3_loop_after(X) :- ( X = 1 ; X = 2 ; w1_loop(X) ).
+
+% partial_case(Name, Pred, Options, Exit, Kind): Kind is swi(Error), where SWI
+% raises Error after the same answers, or prints(Text), or counts (0, 1, 2, ...).
+partial_case('an overflow after answers', w3_over/1, [], 3, prints("7\n7000000\n7000000000000\n7000000000000000000")).
+partial_case('an arithmetic error after answers', w3_arith/1, [], 4, swi(type_error(evaluable, foo/0))).
+partial_case('fuel used up by an endless sequence', w3_nat/1, [rattle_wam_fuel(5000)], 5, counts).
+partial_case('fuel used up looking for one more answer', w3_loop_after/1, [rattle_wam_fuel(5000)], 5, prints("1\n2")).
+partial_case('an answer that can''t be printed', w3_op/1, [], 6, prints("1\nf(a)")).
+
+test_partial_answers :-
+    forall(partial_case(Name, PI, Opts, Code, Kind),
+           (   format(atom(T), 'W3: ~w keeps them printed and exits ~w, both builds; first exits 0', [Name, Code]),
+               Q = wam_query([], [1]),
+               wam_code(PI, [Q, rattle_wam_answers(all)|Opts], Src),
+               wam_code(PI, [Q|Opts], FirstSrc),
+               checked_flags(CF), release_flags(RF),
+               (   concurrent_maplist(build, [Src, Src, FirstSrc], [CF, RF, CF], [B1, B2, BF])
+               ->  run(B1, [], S1, O1, _), run(B2, [], S2, O2, _), run(BF, [], SF, OF, _),
+                   split_string(O1, "\n", "", [FirstLine|_]),
+                   (   S1 == exit(Code), S2 == exit(Code), O1 == O2, partial_ok(Kind, PI, Q, O1),
+                       SF == exit(0), OF == FirstLine
+                   ->  pass(T) ; fail_test(T, [S1-O1, S2-O2, SF-OF]) )
+               ;   fail_test(T, rustc_failed)
+               )
+           )).
+
+% The marks printing uses are kept between answers: 3,000 scalar answers beside
+% a 6,000-cell list fit in fuel that one pass over the heap per answer (18
+% million cells, a step each) would exhaust.
+test_marks_reused :-
+    T = 'W3: many scalar answers beside a large list cost one pass over the heap, not one each',
+    numlist(1, 3000, L), arg_text(i64_list, L, A),
+    wam_code(w1_member/2, [wam_query([2-i64_list], [1]), rattle_wam_answers(all), rattle_wam_fuel(200000)], Code),
+    checked_flags(CF),
+    (   build(Code, CF, B), run(B, [A], S, Out, _),
+        atomic_list_concat(L, '\n', W0), atom_string(W0, Want)
+    ->  ( S == exit(0), Out == Want -> pass(T) ; fail_test(T, S) )
+    ;   fail_test(T, rustc_failed)
+    ).
+
+partial_ok(prints(Text), _, _, Text).
+partial_ok(counts, _, _, Out) :-
+    split_string(Out, "\n", "", Ls), length(Ls, N), N > 10,
+    forall(nth0(I, Ls, L), number_string(I, L)).
+partial_ok(swi(Err), PI, Q, Out) :-
+    swi_answers(PI, Q, [], all, Answers, error(Err, _)),
+    atomic_list_concat(Answers, '\n', A), atom_string(A, Out).
 
 %% Hooks against the WAM, on declared feasible WAM domains (plan section 5).
 hook_case(factorial/2, [input(args)], i64, Ns) :- numlist(0, 20, Ns).
@@ -688,6 +988,33 @@ join_items(Mid, [label("t/1"), allocate, get_variable("X3", "A1"), try_me_else("
                  label("E"), trust_me, builtin_call("true/0", "0"), label("C"), put_value("X3", "A1"),
                  deallocate, proceed]).
 
+%% The rewrite before the shared compiler: what it adds, and what it leaves.
+test_w3_normal_body :-
+    forall(normal_case(Name, Head, Body, Want),
+           (   format(atom(T), 'W3 rewrite: ~w', [Name]),
+               (   rattle_wam:normal_body(Head, Body, Got), Got-Head =@= Want-Head,
+                   term_variables(Body, V1), term_variables(Got, V2), msort(V1, M1), msort(V2, M2), M1 == M2
+               ->  pass(T) ; fail_test(T, Body) )
+           )).
+
+normal_case('a body with no shared branch variable is unchanged', h(X, Y),
+            ( ( X > 0 -> Y = 1 ; Y = 2 ), \+ ( Z = Y, Z > 3 ) ), ( ( X > 0 -> Y = 1 ; Y = 2 ), \+ ( Z = Y, Z > 3 ) )).
+normal_case('a variable read after the branch that has it is set first', h(X, Y),
+            ( ( X > 0 -> true ; Z = 1 ), Y = Z ), ( Z = Z, ( X > 0 -> true ; Z = 1 ), Y = Z )).
+normal_case('a condition''s variable read in the then branch, first in a disjunction', h(X),
+            ( ( X = 1 ; Z = 1 ) -> q(Z) ; true ), ( Z = Z, ( X = 1 ; Z = 1 ) -> q(Z) ; true )).
+normal_case('a cut nested in a condition gets a level there', h(X),
+            ( ( X = 1 ; X = 2, ! ) -> true ; fail ), ( !, ( X = 1 ; X = 2, ! ) -> true ; fail )).
+normal_case('user: is taken off goals, a nested user:! gets the condition a level', h(X),
+            ( ( X = 1, user:(user:!) ; user:q(X) ) -> user:true ; X = user:! ),
+            ( !, ( X = 1, ! ; q(X) ) -> true ; X = user:! )).
+normal_case('a condition with its own cut is unchanged', h(X),
+            ( ( X = 1 ; X = 2, ! ), ! -> true ; fail ), ( ( X = 1 ; X = 2, ! ), ! -> true ; fail )).
+normal_case('a cut local to an inner condition is not the outer one''s', h(X),
+            \+ ( ( X = 1, ! -> true ; fail ), \+ ( ! ) ), \+ ( ( X = 1, ! -> true ; fail ), \+ ( ! ) )).
+normal_case('a cut in a branch of the clause stays the clause''s', h(X),
+            ( X = 1, ! ; X = 2 ), ( X = 1, ! ; X = 2 )).
+
 %% The runtime on hand-written programs: the frameless clause cut, and a cut
 %% level above the choice points as a machine error (exit 7).
 synthetic_runtime_case('the frameless clause cut drops the clause''s choice point',
@@ -726,6 +1053,45 @@ fn main() {
                ;   fail_test(T, rustc_failed)
                )
            )).
+
+% The runtime's redo: it goes on after each answer, stays false at the end,
+% and is false after a query that failed. Printing works again after a walk
+% that stopped (a cyclic term), and each answer's marks are its own.
+test_w3_runtime :-
+    T = 'W3 runtime: redo ends false and stays false; a stopped print leaves no marks',
+    rattle_wam:rattle_wam_template_file(TF),
+    read_file_to_string(TF, Runtime, []),
+    format(string(Code),
+"~s
+fn count(prog: &[Instr], entry: u32) -> (u32, bool) {
+    let mut m = Machine::new(2, 1, 100000, 100000, vec![\"[]\"], Vec::new());
+    let mut n = 0;
+    let mut found = m.run(prog, entry, &[]);
+    while found == Ok(true) { n += 1; found = m.redo(prog); }
+    (n, found == Ok(false) && m.redo(prog) == Ok(false) && m.redo(prog) == Ok(false))
+}
+fn main() {
+    let prog = vec![Instr::TryMeElse(2, 0, false), Instr::Proceed, Instr::RetryMeElse(4), Instr::Proceed,
+                    Instr::TrustMe, Instr::Proceed, Instr::Builtin(Builtin::Fail)];
+    println!(\"{:?} {:?} {:?}\", count(&prog, 0), count(&prog, 5), count(&prog, 6));
+    let mut m = Machine::new(2, 1, 100000, 100000, vec![\"[]\"], Vec::new());
+    let list = m.int_list(&[1, 2]).unwrap();
+    let h = m.new_vars(2).unwrap();
+    m.put(h, Cell::Int(1)).unwrap();
+    m.put(h + 1, Cell::Lis(h)).unwrap();
+    let a = m.render(list);
+    let bad = m.render(Cell::Lis(h));
+    m.put(h + 1, list).unwrap();
+    println!(\"{:?} {} {:?} {:?}\", a, bad.is_err(), m.render(Cell::Lis(h)), m.render(list));
+}
+", [Runtime]),
+    checked_flags(CF),
+    (   build(Code, ['-A', 'dead_code', '-A', 'unused'|CF], B), run(B, [], S, Out, _)
+    ->  (   S == exit(0),
+            Out == "(3, true) (1, true) (0, true)\nOk(\"[1,2]\") true Ok(\"[1,1,2]\") Ok(\"[1,2]\")"
+        ->  pass(T) ; fail_test(T, S-Out) )
+    ;   fail_test(T, rustc_failed)
+    ).
 
 % Each W2 instruction shows in the generated code where its fixture needs it.
 test_w2_instructions :-
@@ -820,14 +1186,25 @@ w1x_append :- w1_append([1, 2], [3, 4], L), write(L), nl.
 w1x_member :- w1_member(X, [7, 8, 9]), write(X), nl.
 w1x_mul_fib :- w1_mul_fib(6, F), write(F), nl.
 w1x_retry :- w1_retry(5, R), write(R), nl.
+% All answers (W3): the Rust WAM backtracks into each from a fail after the write.
+:- dynamic w3x_member/0, w3x_perm/0, w3x_queens/0.
+w3x_member :- w1_member(X, [7, 8, 7]), write(X), nl, fail.
+w3x_perm :- w3_perm([1, 2, 3], P), write(P), nl, fail.
+w3x_queens :- w3_queens(5, Qs), write(Qs), nl, fail.
 
-% cross_case(Probe, Pred/Arity, Query, Args)
+% cross_case(Probe, Pred/Arity, Query, Args): a w1x_ probe prints the first
+% answer, a w3x_ probe every one.
 cross_case(w1x_fact, factorial/2, wam_query([1-i64], [2]), ['10']).
 cross_case(w1x_fib, test_fib/2, wam_query([1-i64], [2]), ['15']).
 cross_case(w1x_append, w1_append/3, wam_query([1-i64_list, 2-i64_list], [3]), ['1,2', '3,4']).
 cross_case(w1x_member, w1_member/2, wam_query([2-i64_list], [1]), ['7,8,9']).
 cross_case(w1x_mul_fib, w1_mul_fib/2, wam_query([1-i64], [2]), ['6']).
 cross_case(w1x_retry, w1_retry/2, wam_query([1-i64], [2]), ['5']).
+cross_case(w3x_member, w1_member/2, wam_query([2-i64_list], [1]), ['7,8,7']).
+cross_case(w3x_perm, w3_perm/2, wam_query([1-i64_list], [2]), ['1,2,3']).
+cross_case(w3x_queens, w3_queens/2, wam_query([1-i64], [2]), ['5']).
+
+cross_which(Probe, Which) :- ( sub_atom(Probe, 0, _, _, w3x_) -> Which = all ; Which = first ).
 
 cargo_available :-
     catch(( process_create(path(cargo), ['--version'], [stdout(null), stderr(null), process(P)]),
@@ -864,7 +1241,8 @@ rust_cross_check(T0) :-
                                                environment(['UW_WAM_CELLS'='1', 'UW_WAM_CELLS_STATS'='1'])]),
                    read_string(RO, _, ROut), read_string(RE, _, RErr), close(RO), close(RE),
                    process_wait(RP, _),
-                   wam_code(PI, [Q], Code), checked_flags(CF),
+                   cross_which(Probe, Which),
+                   wam_code(PI, [Q, rattle_wam_answers(Which)], Code), checked_flags(CF),
                    (   build(Code, CF, B), run(B, Args, exit(0), Out, _)
                    ->  no_spaces(ROut, RN), no_spaces(Out, WN),
                        (   RN == WN, cells_ran(RErr)
@@ -926,8 +1304,8 @@ run_tests :-
     test_alias_normalisation,
     test_listing_golden, test_listing_is_pinned, test_listing_refused,
     test_closure, test_lint_all, test_no_unsafe, test_w2_instructions, test_w2_synthetic,
-    test_w2_synthetic_runtime,
-    test_swi_parity, test_hooks_against_wam, test_stops, test_refusals,
+    test_w2_synthetic_runtime, test_w3_runtime, test_w3_normal_body, test_answers_option,
+    test_swi_parity, test_partial_answers, test_marks_reused, test_hooks_against_wam, test_stops, test_refusals,
     test_backend_default, test_backend_plain_refused, test_backend_auto, test_backend_unknown,
     test_query_refused, test_redefined_builtin_refused, test_rust_cells_cross_check,
     (   wam_failed -> halt(1) ; true ).

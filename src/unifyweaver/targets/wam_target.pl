@@ -11,6 +11,7 @@
     compile_predicate_to_wam/3,          % +PredIndicator, +Options, -WAMCode
     compile_predicate_to_wam_text/3,     % +PredIndicator, +Options, -WAMCode
     compile_predicate_to_wam_items/3,    % +PredIndicator, +Options, -Items
+    compile_clauses_to_wam_items/5,      % +Pred, +Arity, +Clauses, +Options, -Items
     compile_predicate/3,                 % +PredIndicator, +Options, -WAMCode (dispatch alias)
     compile_facts_to_wam/3,              % +Pred, +Arity, -WAMCode
     compile_wam_module/3,                % +Predicates, +Options, -WAMCode
@@ -96,6 +97,12 @@ compile_predicate_to_wam_text(PredIndicator, Options, Code) :-
 %  shared parser until the full WAM emitter is items-first.
 compile_predicate_to_wam_items(PredIndicator, Options, Items) :-
     wam_predicate_clauses(PredIndicator, Options, Pred, Arity, Clauses),
+    compile_clauses_to_wam_items(Pred, Arity, Clauses, Options, Items).
+
+%% compile_clauses_to_wam_items(+Pred, +Arity, +Clauses, +Options, -Items)
+%  As compile_predicate_to_wam_items/3, on the given list of Head-Body
+%  clauses: for a target that rewrites a predicate's clauses first.
+compile_clauses_to_wam_items(Pred, Arity, Clauses, Options, Items) :-
     (   compile_clauses_to_wam_items_native(Pred, Arity, Clauses, Options, NativeItems)
     ->  peephole_optimize_items(NativeItems, Items)
     ;   compile_clauses_to_wam(Pred, Arity, Clauses, Options, Code),
@@ -2479,10 +2486,11 @@ compile_if_then_else(CondGoal, ThenGoal, ElseGoal, V0, Vf, _HasEnv, Code) :-
     % V0a since backtrack restores to before the condition (but the
     % barrier var is already allocated so its slot is reserved).
     compile_ite_branch(ThenGoal, V1, V2, ThenCode),
-    compile_ite_branch(ElseGoal, V0a, V3, ElseCode),
-    (   V2 = V3 -> Vf = V2
-    ;   Vf = V2
-    ),
+    compile_ite_branch(ElseGoal, V0a, _V3, ElseCode),
+    % Never unify V2 with _V3: a branch''s map holds source variables, and
+    % unifying two maps bound a variable of one branch to a variable or a
+    % constant of the other, in the code compiled after this construct.
+    Vf = V2,
     ( BarrierReg == none
     -> format(string(Code),
           "    try_me_else ~w~n~w~n    cut_ite~n~w~n    jump ~w~n~w:~n    trust_me~n~w~n~w:",
@@ -2522,8 +2530,8 @@ compile_disjunction(LeftGoal, RightGoal, V0, Vf, _HasEnv, Code) :-
     ->  mark_undone_scope_vars(V0, V1, [])
     ;   true
     ),
-    compile_inner_call_goals(RightGoals, V0, V2, RightCode),
-    (   V1 = V2 -> Vf = V1 ; Vf = V1 ),
+    compile_inner_call_goals(RightGoals, V0, _V2, RightCode),
+    Vf = V1,    % never V1 = _V2: see compile_if_then_else/7
     format(string(Code),
         "    try_me_else ~w~n~w~n    jump ~w~n~w:~n    trust_me~n~w~n~w:",
         [RightLabel, LeftCode, ContLabel, RightLabel, RightCode, ContLabel]).

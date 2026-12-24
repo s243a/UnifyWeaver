@@ -1092,6 +1092,32 @@ test_wam_branch_var_value_is_path_local :-
     ;   fail_test(Test, 'one alternative initialized a register for another')
     ).
 
+%% The two branches' variable maps must stay apart: unifying them (once done
+%% to compare them) bound a variable of one branch to a constant or a variable
+%% of the other in the code compiled after the construct. Here A is a new
+%% variable in the last arm, so no call there may get a constant for it.
+:- dynamic test_maps_k/2, test_maps_or/1, test_maps_ite/1.
+test_maps_k(_, _).
+test_maps_or(b) :- ( ( test_maps_k(A, [[]]) ; test_maps_k(A, [A]) ) ; test_maps_k(A, _) ).
+test_maps_ite(X) :- ( ( X = b -> test_maps_k(A, [[]]) ; test_maps_k(A, [A]) ) ; test_maps_k(A, _) ).
+
+test_wam_branch_maps_not_unified :-
+    Test = 'WAM: the variable maps of two branches are not unified',
+    (   forall(( member(P, [test_maps_or/1, test_maps_ite/1]),
+                 member(Opts, [[], [ite_use_y_level(true)]]) ),
+               (   compile_predicate_to_wam_items(user:P, Opts, Items),
+                   findall(A1, ( nth1(K, Items, call("test_maps_k/2", _)), K0 is K - 1,
+                                 findall(I, ( between(1, K0, J), nth1(J, Items, I), a1_load(I) ), Loads),
+                                 last(Loads, A1) ), A1s),
+                   A1s = [_, _, _],
+                   \+ memberchk(put_constant(_, "A1"), A1s)
+               ))
+    ->  pass(Test)
+    ;   fail_test(Test, 'a branch variable was compiled as a constant of another branch')
+    ).
+
+a1_load(I) :- I =.. [Op|Args], sub_atom(Op, 0, _, _, put_), last(Args, "A1").
+
 branch_text_arms_ordered(PI, Opts) :-
     wam_target:compile_predicate_to_wam(PI, Opts, Text),
     \+ arm_has_value_before_variable(Text).
@@ -1240,6 +1266,7 @@ run_tests :-
     test_wam_shared_var_emission_order,
     test_wam_swap_skips_intervening_write,
     test_wam_branch_var_value_is_path_local,
+    test_wam_branch_maps_not_unified,
     test_wam_xreg_not_reused_within_clause,
     test_wam_sole_negation_frame_gate,
     test_wam_a2_indexing,

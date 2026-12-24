@@ -159,6 +159,11 @@ into permanent registers.)*
 
 **W3 All answers.** Backtrack after each answer and print them all as SWI's
 `forall(Goal, print(Bindings))` does, duplicates included.
+*(In: see [RATTLE_TARGET.md](../RATTLE_TARGET.md), "Stage 5, W3". No new opcode
+or control-flow shape. `rattle_wam_answers(all)` asks for them; the default
+stays the first answer. Comparing whole answer lists also turned up three faults of the
+shared compiler on variables and cuts inside branches, fixed or worked around
+there.)*
 
 **G Hook generalisation (separate PRs, after W1).** The question behind this stage
 is why hooks take Fibonacci rather than two-call recursion. Each hook can
