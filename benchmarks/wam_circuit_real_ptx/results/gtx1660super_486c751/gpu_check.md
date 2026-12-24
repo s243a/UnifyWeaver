@@ -1,0 +1,75 @@
+Device: NVIDIA GeForce GTX 1660 SUPER                                                                                                  , driver API 13010, sm_75
+
+## Single instructions
+
+| case | result | needed |
+|---|---|---|
+| add.ftz of a subnormal and 0 | 0.0 = 0x00000000 | 0.0: ok |
+| add.ftz with a subnormal sum | 0.0 = 0x00000000 | 0.0: ok |
+| mul.rn, 2^-126 * (1 - 2^-24) | 1.1754943508222875e-38 = 0x00800000 | 1.1754943508222875e-38: ok |
+| mul.rn.ftz, the same | 0.0 = 0x00000000 |  |
+| div.rn, 2^-126 / (1 + 2^-23) | 1.1754942106924411e-38 = 0x007fffff |  |
+| ex2 of 0 | 1.0 = 0x3f800000 |  |
+| ex2 of a subnormal | 1.0 = 0x3f800000 |  |
+| ex2 of 1 | 2.0 = 0x40000000 |  |
+| ex2 of -126 | 1.1754943508222875e-38 = 0x00800000 |  |
+| ex2 of -126.5 (subnormal) | 0.0 = 0x00000000 | 0.0: ok |
+| ex2 of -inf | 0.0 = 0x00000000 | 0.0: ok |
+| ex2 of 128 | inf = 0x7f800000 | inf: ok |
+| lg2 of 1 | 0.0 = 0x00000000 |  |
+| lg2 of 2^-126 | -125.99999237060547 = 0xc2fbffff |  |
+| lg2 of 2 | 1.0 = 0x3f800000 |  |
+| rcp of 1 | 1.0 = 0x3f800000 |  |
+| rcp of 2 | 0.5 = 0x3f000000 |  |
+
+## Functions, every 17th operand
+
+| function | accuracy | operands | largest error (ulp) | at | share of the limit | bits differ from the CPU | |
+|---|---|---:|---:|---:|---:|---:|---|
+| `exp` | full | 190,661,364 | 1 | 5.96046448e-08 | 25% | 0 | ok |
+| `exp` | fast | 190,661,364 | 63 | 84.5618286 | 93% |  | ok |
+| `expm1` | full | 190,661,364 | 1 | 2.47771754e-06 | 25% | 0 | ok |
+| `exp2` | full | 190,964,196 | 1 | 8.34113416e-06 | 25% | 0 | ok |
+| `exp2` | fast | 190,964,196 | 2 | -0.00489807222 | 50% |  | ok |
+| `log` | full | 125,335,673 | 1 | 1.17551341e-38 | 25% | 0 | ok |
+| `log` | fast | 125,335,673 | 1308525 | 1.0000006 | 75% |  | ok |
+| `log2` | full | 125,335,673 | 2 | 0.707140386 | 50% | 0 | ok |
+| `log2` | fast | 125,335,673 | 1887803 | 1.0000006 | 50% |  | ok |
+| `log1p` | full | 187,510,063 | 1 | 4.42201235e-06 | 25% | 0 | ok |
+| `sigmoid` | full | 250,671,347 | 2 | -1.09888852 | 17% | 0 | ok |
+| `sigmoid` | fast | 250,671,347 | 59 | -66.542778 | 45% |  | ok |
+| `softplus` | full | 250,671,347 | 2 | 0.310592741 | 12% | 0 | ok |
+| `softplus` | fast | 250,671,347 | 59 | -66.542778 | 43% |  | ok |
+| `logit` | full | 62,174,389 | 1 | 1.17554914e-38 | 12% | 0 | ok |
+
+## Time per call
+
+Device time for each function call, less the 5.97 ps of the multiply, add and checks around it (4,194,304 lanes, 16 calls each).
+
+| function | full (ps) | fast (ps) | full / fast | machine instructions, full | fast |
+|---|---:|---:|---:|---:|---:|
+| `exp` | 2.0 | 1.3 | 1.6 | 17 | 5 |
+| `expm1` | 2.9 |  |  | 21 |  |
+| `exp2` | 1.4 | 1.7 | 0.8 | 15 | 5 |
+| `log` | 2.7 | 0.8 | 3.6 | 20 | 5 |
+| `log2` | 2.6 | 0.9 | 2.8 | 20 | 3 |
+| `log1p` | 3.9 |  |  | 26 |  |
+| `sigmoid` | 6.2 | 1.2 | 5.4 | 140 | 9 |
+| `softplus` | 8.6 | 5.2 | 1.7 | 38 | 26 |
+| `logit` | 8.8 |  |  | 155 |  |
+
+## Circuits, one evaluation, values only (ms)
+
+PTX times are device time by CUDA events. JAX times are the median from call to `block_until_ready`, compiled, with the inputs on the device.
+
+| circuit | layout | PTX full | PTX fast | JAX circuit | JAX hand-written | largest difference full / fast | |
+|---|---|---:|---:|---:|---:|---:|---|
+| gate, 100,000 candidates | lane | 0.032 | 0.032 |  |  | 2.4e-07 | ok |
+| context mix, 10,000 x 32 | row | 0.072 | 0.070 |  |  | 2.4e-07 | ok |
+| k3 exactly(2) p, 200 x 500 | row | 0.118 | 0.104 |  |  | 0.0e+00 | ok |
+| k3 exactly(2) p, 20,000 x 500 | row | 0.320 | 0.331 |  |  | 0.0e+00 | ok |
+
+JAX device: None
+
+REAL_PTX_GPU_CHECK engine=cuda PASS
+wall 47.00 s maxrss 1418540 KB

@@ -75,6 +75,10 @@ ARITY = {
 _ARITHMETIC = ("add", "sub", "mul", "div", "min", "max", "neg", "abs", "floor")
 _CLOSED = ("min", "max", "neg", "abs", "floor")  # finite and flushed on such operands
 _COMPARE = ("lt", "le", "gt", "ge")
+# The functions with a fast form (real_fast/2 in the spec; logsumexp has one
+# too). Only the PTX backend has something faster to run: here an op marked
+# "accuracy": "fast" runs at full accuracy, which its wider limit allows.
+FAST = ("exp", "exp2", "log", "log2", "sigmoid", "softplus", "logaddexp")
 
 
 @dataclass
@@ -270,6 +274,11 @@ def _check(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Size]]:
     made = {}
     for op in case["ops"]:
         kind, out = op["op"], op.get("out")
+        if "accuracy" in op and not (
+            op["accuracy"] == "fast"
+            and (kind == "logsumexp" or (kind == "real" and op["fn"] in FAST))
+        ):
+            raise ValueError(f"real circuit: bad accuracy {op['accuracy']!r} at {out!r}")
         if kind == "real":
             if op["fn"] not in ARITY or len(op["args"]) != ARITY[op["fn"]]:
                 raise ValueError(f"unsupported real fn: {op['fn']!r}/{len(op['args'])}")

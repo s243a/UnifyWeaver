@@ -37,10 +37,11 @@ main :-
 % ---------------------------------------------------------------------------
 
 spec_line :-
-    findall(_{fn: FS, arity: A, kind: KS, ulp: U, per_member: P, scale: S, limit: L},
+    findall(_{fn: FS, arity: A, kind: KS, ulp: U, per_member: P, scale: S, limit: L, fast: Fast},
             ( real_fn(Fn, A, K, Tol), atom_string(Fn, FS), atom_string(K, KS),
               tolerance(Tol, U, P, S),
-              ( real_limit(Fn, L0) -> L = L0 ; L = null ) ),
+              ( real_limit(Fn, L0) -> L = L0 ; L = null ),
+              ( real_fast(Fn, FT) -> fast_tolerance(FT, Fast) ; Fast = null ) ),
             Fns),
     write_line(_{kind: "spec", fns: Fns}).
 
@@ -48,6 +49,11 @@ tolerance(ulp(U), U, 0, "result").
 tolerance(ulp_operands(U + 'N'), U, 1, "operands") :- !.
 tolerance(ulp_operands(U), U, 0, "operands").
 tolerance(ulp_sum('N'), 0, 1, "members").
+
+% per_x: ulps for each unit of |x|. near_1: the absolute limit on [1/2, 2].
+fast_tolerance(ulp(U, K), _{ulp: U, per_member: 0, scale: "result", per_x: K, near_1: null}) :- !.
+fast_tolerance(ulp_near_1(U, A), _{ulp: U, per_member: 0, scale: "result", per_x: 0, near_1: A}) :- !.
+fast_tolerance(T, _{ulp: U, per_member: P, scale: S, per_x: 0, near_1: null}) :- tolerance(T, U, P, S).
 
 % ---------------------------------------------------------------------------
 % Sweeps
@@ -275,6 +281,20 @@ program(log_of_quotient_at_flush, [real(x), real(c)],
         member(D, [2.0 ** -23, 0, -(2.0 ** -24)]),
         [x = T, c = C]) :-
     T is 2.0 ** -126, freeze(D, C is 1.0 + D).
+% The first two again at accuracy(fast), with limits of their own. An exp member
+% far below the largest has a larger error and next to no weight.
+program(fast_table_gate,
+        [real(k, 6), real(kmin, 6), bit(has, 6), real(tau)],
+        [ y := ( has -> fast(sigmoid((k - kmin + 0.5) / tau)) ; 0.0 ) ],
+        [out(y, tol(2.0e-6, 2.0e-5))],
+        member(Tau, [1.0, 0.25, 4.0]),
+        [k = [0, 3, 9, 10, 20, 2000], kmin = [1, 4, 9, 11, 2001, 1000], has = [1, 1, 1, 1, 0, 1], tau = Tau]).
+program(fast_log_partition,
+        [real(x, 5), bit(m, 5), real(tau)],
+        [ y := tau * fast(logsumexp(x / tau, m)) ],
+        [out(y, tol(3.0e-5, 3.0e-6))],
+        member(Tau-Ms, [1.0-[1, 1, 1, 0, 1], 0.125-[1, 0, 1, 0, 0], 8.0-[0, 0, 0, 0, 1]]),
+        [x = [1.0, 2.5, -3.0, nan, 2.25], m = Ms, tau = Tau]).
 % log sigma(x) by -softplus(-x) keeps what log(sigmoid(x)) loses.
 program(log_sigmoid,
         [real(x, 5)],

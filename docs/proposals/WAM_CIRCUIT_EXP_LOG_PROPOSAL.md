@@ -3,11 +3,12 @@
 
 # Proposal: exp and log in the Circuit IR, and the table gate
 
-**Status:** steps 1, 2 and 4 of the plan are built: the table gate
+**Status:** all four steps of the plan are built: the table gate
 (`src/unifyweaver/targets/wam_circuit_count_gate.pl`), the real-mode ops on
-NumPy and JAX (`src/unifyweaver/targets/wam_circuit_real.pl`, section 2.6) and
+NumPy and JAX (`src/unifyweaver/targets/wam_circuit_real.pl`, section 2.6), their
+PTX lowering (`src/unifyweaver/targets/wam_circuit_py/ptx_real.py`, section 2.8) and
 the relaxed rules on those ops, opt-in
-(`src/unifyweaver/targets/wam_circuit_relaxed.pl`, section 2.7). The PTX lowering (step 3) is still a proposal, no code.
+(`src/unifyweaver/targets/wam_circuit_relaxed.pl`, section 2.7).
 Revision 2 folds in dot's review of 37f1c58.
 **[John]** marks John's ideas, **[dot]** dot's, **(measured)** what was run
 for this note, **(inferred)** what comes from documentation or reasoning and
@@ -255,8 +256,8 @@ largest seen on about 1,200 to 1,800 dumped operands per op, plus 200,000 to
 NumPy picks its loops by CPU, so its errors can differ on another machine;
 the limits come from its documented bound of 4 ulp, not from this table.
 
-Not covered: derivatives beyond those pinned points (2.7 has the full check
-for the relaxed rules), and any GPU.
+Not covered here: derivatives beyond those pinned points (2.7 has the full check
+for the relaxed rules), and the GPU (2.8).
 
 ### 2.7 The relaxed rules on these ops (step 4: NumPy and JAX, CPU only)
 
@@ -349,6 +350,135 @@ suites also pass with the circuits swapped in. The word-sense demo trains in
 float64, so there the swap changes its loss from the seventh digit on; its
 accuracy figures don't move. No caller in the repository uses −inf logits or
 counts past 2^24.
+
+### 2.8 The PTX lowering (step 3: values and status, no gradients)
+
+`wam_circuit_py/ptx_real.py` turns a real circuit into one PTX kernel for a
+batch of input sets. JAX stays the default, and training stays on JAX: the
+kernel computes values and status only.
+
+**`accuracy(full | fast)`.** An op is full unless it stands in `fast(Op)`; in an
+expression, `fast(E)` marks every op of E that has a fast form. Fast changes the
+limit on the error (`real_fast/2`), never the definition, the domain or the
+overflow boundary. NumPy, JAX and the reference run a fast op at full accuracy.
+`exp`, `exp2`, `log`, `log2`, `sigmoid`, `softplus`, `logaddexp` and `logsumexp`
+have a fast form. `log1p`, `expm1` and `logit` have none, since the hardware's
+exp2 and log2 lose exactly what those are for.
+
+- **Full** needs no libdevice (2.3): each function is a polynomial in `add`,
+  `mul`, `fma` and `div` with an explicit `.rn`, whose results IEEE 754 fixes and
+  which PTX may not contract. A CPU therefore gives the bits a GPU must give, and
+  the error can be measured there, over *all* float32 operands.
+- **Fast** is `ex2.approx.ftz`, `lg2.approx.ftz` and `rcp.approx.ftz` with a
+  scaling. Its limits were fixed before any GPU run, from the bounds NVIDIA
+  states for the CUDA library's versions of the same thing. Where the result
+  becomes 0 or would be infinite is decided on the operand, as in the full form:
+  the rounding of x · log₂e alone would give 2^−126 for an x whose exp is below
+  it **[dot]**.
+
+**Full accuracy, every float32 operand of each domain (measured, CPU,
+`benchmarks/wam_circuit_real_ptx/exhaustive.py`; reference glibc in float64):**
+
+| Function | Operands | Largest error (ulp) | Limit |
+|---|---:|---:|---:|
+| `exp`, `expm1` | 3,241,243,161 each | 1 | 4 |
+| `exp2` | 3,246,391,297 | 1 | 4 |
+| `log` | 2,130,706,432 | 1 | 4 |
+| `log2` | 2,130,706,432 | 2 | 4 |
+| `log1p` | 3,187,671,041 | 1 | 4 |
+| `sigmoid`, `softplus` | 4,261,412,865 each | 2 | 12, 16 |
+| `logit` | 1,056,964,608 | 1 | 8 |
+
+**The flush.** `float32_ftz` decides after rounding to 24 bits with no limit on
+the exponent (2.6). For `add` and `sub`, `.ftz` is exactly that, since a sum that
+small is exact. For `mul` and `div` the PTX manual doesn't say on which side of the
+rounding `.ftz` decides, so they run without it and the kernel computes the
+flush: for `a / b` from |a| · 2^126 < |b|, for `a · b` from a copy scaled by 2^64.
+A flush keeps the sign of a zero, but an output is never −0, so "the same bits"
+holds for zeros too **[dot]**.
+
+**Host inputs** must be float32 values, for a batch as for a single input set. One
+that isn't is refused, never rounded, since a cast could move it across a domain's
+end; that is an error of the call and not an `eval_error` **[dot]**.
+
+**Status.** A failing check records 8 · op + cause, and the smallest wins: the
+first failing op, and in it the first cause of the spec's table, in any order of
+lanes, loops and threads.
+
+**Two layouts.** With a reduction, one thread runs a whole batch element and
+loops over its lanes; ops of one size share a loop, and a loop that needs a lane
+of an earlier one computes it again, so a kernel has no scratch memory. Without a
+reduction, each lane is a thread, and the threads of one element agree on its
+status by `atom.min`. A single batch element with a reduction over many lanes is
+then one thread, which a GPU is bad at.
+
+**Checked without a GPU,** on a CPU simulator that runs the same instruction list:
+every case of the two parity dumps in both layouts has the reference's status, op
+and cause and is within the declared limits; and on 120,000 runs of random
+circuits, 48,454 of them failing, status, op, cause and validity equal the NumPy
+evaluator's in every run. Every kernel assembles with `ptxas` for `sm_75`.
+
+**On a GPU (measured, GTX 1660 SUPER, driver 591.74, commit 0287f52,
+[`results/`](../../benchmarks/wam_circuit_real_ptx/results/gtx1660super_0287f52/gpu_check.md)).**
+An earlier run at 486c751, before the changes marked **[dot]** above, is kept
+beside it.
+
+- **Full accuracy is bit for bit.** On every 17th operand of each domain, 1.6
+  billion in all, no result differs from the CPU's, nor does any in the circuits
+  of the two dumps and 1,500 runs of random ones. Status, op and cause match the
+  Prolog reference everywhere.
+- **Fast keeps its limits.** `exp` comes closest, with 63 ulp at x = 84.6, 93% of
+  its limit; nearly all of that is the rounding of x · log₂e, not `ex2`. `log`
+  reaches 75% of its limit and the others at most 50%.
+- **`.ftz` on `mul`** gave 0 for 2^−126 · (1 − 2^−24), which is what the contract
+  asks and what gradual underflow would not give. That is one point and not a
+  proof, so the flush stays computed.
+
+| Function | Full (ps per call) | Fast | Machine instructions, full | Fast |
+|---|---:|---:|---:|---:|
+| `exp` | 1.6 | 2.4 | 18 | 9 |
+| `exp2` | 1.2 | 3.0 | 16 | 8 |
+| `log` | 2.6 | 0.6 | 22 | 6 |
+| `log2` | 2.4 | 0.7 | 22 | 5 |
+| `sigmoid` | 5.7 | 2.2 | 141 | 11 |
+| `softplus` | 8.3 | 4.9 | 39 | 30 |
+| `expm1`, `log1p`, `logit` | 2.7, 3.9, 9.1 | | 21, 26, 157 | |
+
+The multiply, add and checks around each call take another 6 ps and are taken off.
+`sigmoid` and `logit` owe their size to the correctly rounded division, a
+subroutine on this GPU. Fast `exp` and `exp2` have fewer instructions than the full
+forms and still take longer.
+
+Whole circuits, one evaluation, in ms of device time, status included. In each, up
+to 64 batch elements were checked against the NumPy evaluator.
+
+| Circuit | Full | Fast |
+|---|---:|---:|
+| gate, 100,000 candidates | 0.032 | 0.032 |
+| context mix, 10,000 × 32 | 0.073 | 0.070 |
+| K3 `exactly(2) p`, 200 × 500 | 0.105 | 0.103 |
+| K3 `exactly(2) p`, 20,000 × 500 | 0.319 | 0.317 |
+| K3 `exactly(2) p`, 1 × 100,000 | 10.087 | 7.737 |
+
+JAX 0.6.2 on the same card, compiled, values only, in ms from the call to
+`block_until_ready`. That includes JAX's dispatch, so it is not the same quantity as
+above, and only large differences between the tables mean anything:
+
+| Circuit | `real_circuit.py` | `relaxed_logic.py` |
+|---|---:|---:|
+| gate, 100,000 candidates | 0.233 | 0.207 |
+| context mix, 10,000 × 32 | 1.404 | 0.208 |
+| K3 `exactly(2) p`, 200 × 500 | 0.118 | 0.112 |
+| K3 `exactly(2) p`, 20,000 × 500 | 1.526 | 1.285 |
+| K3 `exactly(2) p`, 1 × 100,000 | 0.402 | 0.251 |
+
+- **Full is the right default.** In the four batches fast saves 4% at most, because
+  loading, checks and loops take the time. It saves 23% in the last row, which this
+  layout doesn't suit anyway. Fast is worth asking for only where a kernel is mostly
+  `log` or `sigmoid`.
+- **The kernels are for batches.** One batch element with a reduction over 100,000
+  lanes is a single thread, and JAX is about 25 times faster there, dispatch included. A reduction split
+  over threads would be a third layout; it isn't built.
 
 ## 3. The table gate (proposed default for hard gating)
 
@@ -554,8 +684,8 @@ Order kept as reviewed **[dot]**, exact rational table first.
 2. **Real-mode ops (built, 2.6):** `exp`, `log` and the rest of 2.1 in the NumPy and
    JAX evaluators, the domain rules and `eval_error` of 2.5 with pinned
    boundary inputs, and the tolerances of 2.4. CPU only.
-3. **PTX lowering** with `accuracy(full | fast)`, measuring instructions,
-   FTZ, latency and error on the GTX 1660 SUPER. GPU, so John's PC.
+3. **PTX lowering (built, 2.8)** with `accuracy(full | fast)`, measuring
+   instructions, FTZ, latency and error on the GTX 1660 SUPER. GPU, so John's PC.
 4. **Move `relaxed_logic.py` onto the IR ops** (logsumexp, sigmoid), after
    value and derivative checks, so relaxed mode becomes IR rather than
    hand-written JAX. **Built as an opt-in module, 2.7.** CPU only. Switching
@@ -574,9 +704,9 @@ Order kept as reviewed **[dot]**, exact rational table first.
 ## Open questions
 
 1. Which composites should each backend run natively, and which through
-   their reference definitions? On NumPy and JAX all of them run through the
-   stable forms, which are well inside the limits (2.6), so nothing there
-   needs a native version. Open for PTX.
+   their reference definitions? All of them run through the stable forms, on
+   PTX too, and are well inside the limits (2.6, 2.8). Nothing so far needs a
+   native version.
 2. How far should the cap grow? The precompute is under a second at
    30,000 (3.4); parity with soft verdicts was checked up to 2,000.
 3. When should `relaxed_circuits` become the default (2.7)? Declared input
