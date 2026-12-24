@@ -228,3 +228,19 @@ and icy (6), each contrasted by 5 unfriendly families. sick/great has exactly 6 
 k = 6 uses all of them. The partition and picks are unchanged by the receipt fixes (dot, Dec 24); see
 `results/freeze_v2.json` for the current `rows_sha256` and `locked_sha256`.
 
+### Claim 3 ranking set (Dec 24, `ranking_v1.py`, `results/ranking_freeze_v1.json`)
+
+72 made-up triplets, frozen before any runner or contextual vector: 24 rank triplets per rare target
+(query with the rare sense, a meaning-preserving positive with a different inventory word, a natural
+same-POS distractor with another word) and 12 same-candidate controls per target (positive and
+distractor share one word in its two senses, so raw word vectors tie). No geometry anchor is a
+candidate; no sentence reuses a corpus template or an exact or masked corpus text. Two blind passes
+(a fresh Claude session, then Gemini) labelled each sentence's reading, naturalness and register and
+which candidate is closer in meaning to the query, without the roles. The closer judgement agreed on
+72/72. Intersection gate: 67 kept (sick/great 22 rank + 11 control, cool/chilly 22 rank + 12 control),
+above dot's minimum of 16 surviving rank triplets per target. Dropped: cc15 and cc24 (awkward
+distractors in both passes), sg06 and sg16 ("feel green", Gemini) and ks01 ("really cool, i'd bring a
+jacket", Gemini). Registers are recorded per pass, not gated; for sick/great most distractors were
+labelled neutral against casual queries, so register matching is reported, not claimed. Each triplet
+is its own bootstrap unit.
+

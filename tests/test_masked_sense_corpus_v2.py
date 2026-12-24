@@ -302,6 +302,58 @@ class Freeze(unittest.TestCase):
                 self.assertNotEqual(w, t.split("/")[0])
 
 
+class RankingV1(unittest.TestCase):
+    """Claim 3 triplets (ranking_v1.py): design checks and the review gate."""
+
+    def test_design(self):
+        import ranking_v1 as R
+        T = R.build()
+        self.assertTrue(R.check(T))
+        from collections import Counter
+        c = Counter((t.kind, t.target) for t in T)
+        self.assertEqual(c, {("rank", "sick/great"): 24, ("rank", "cool/chilly"): 24,
+                             ("control", "sick/great"): 12, ("control", "cool/chilly"): 12})
+        anchors = set(C.CONCEPT_ANCHOR.values())
+        for t in T:
+            self.assertNotIn(t.positive.word, anchors)
+            self.assertNotIn(t.distractor.word, anchors)
+
+    def test_gate_is_an_intersection(self):
+        import ranking_v1 as R
+        T = R.build()[:2]
+
+        def ok(t):
+            return {role: {"reading": getattr(t, role).sense, "natural": "yes", "register": "casual"}
+                    for role in ("query", "positive", "distractor")} | {"closer": "positive"}
+        good = {t.tid: ok(t) for t in T}
+        bad = {t.tid: ok(t) for t in T}
+        bad[T[0].tid] = dict(bad[T[0].tid], closer="tie")
+        kept, why = R.gate(T, {"a": good, "b": bad})
+        self.assertEqual([t.tid for t in kept], [T[1].tid])
+        self.assertIn(T[0].tid, why)
+        with self.assertRaises(ValueError):
+            R.gate(T, {"a": good, "b": {}})
+
+    def test_freeze_matches_the_committed_record(self):
+        import json
+        import ranking_v1 as R
+        out = R.freeze(HERE)
+        self.assertEqual(out, R.freeze(HERE))
+        rec = HERE / "results" / "ranking_freeze_v1.json"
+        self.assertEqual(json.loads(rec.read_text())["locked_sha256"], out["locked_sha256"])
+        for tgt, st in out["status"].items():
+            self.assertTrue(st["primary_testable"], tgt)
+        self.assertEqual(len(out["kept"]) + len(out["dropped"]), len(R.build()))
+
+    def test_every_review_covers_every_triplet(self):
+        import json
+        import ranking_v1 as R
+        tids = {t.tid for t in R.build()}
+        for f in sorted(HERE.glob("ranking_review_*.jsonl")):
+            got = {json.loads(line)["tid"] for line in f.read_text().splitlines() if line.strip()}
+            self.assertEqual(got, tids, f.name)
+
+
 class Preflight(unittest.TestCase):
     def test_geometry_report_on_random_rows(self):
         import numpy as np
