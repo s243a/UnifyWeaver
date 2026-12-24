@@ -169,6 +169,8 @@ def main(argv=None):
     ap.add_argument("--crossed", action="store_true",
                     help="export the frozen crossed_v4 sentences (crossed_run.feature_items)")
     a = ap.parse_args(argv)
+    if a.crossed and a.locked:
+        ap.error("--crossed and --locked are exclusive: export them separately")
     if a.crossed:
         import crossed_run as XR
         import locked_run as L

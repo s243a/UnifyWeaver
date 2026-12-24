@@ -102,17 +102,25 @@ def row_readout(h, sents, cents, cstates):
         st = cstates[(s.text, s.word)]
         m = P.sense_margin(P.query(h, st), s.word, s.sense, cents, h.inv)
         p = h.predict(st, s.word)
-        top = max(p["distribution"], key=p["distribution"].get)
-        out[s.text] = {"m": m, "top1": top == f"{s.word}/{s.sense}", "selected": p["sense"],
+        out[s.text] = {"m": m, "top1": top1_credit(h, st, s.word, s.sense), "selected": p["sense"],
                        "reason": p["reason"]}
     return out
 
 
-def reversal(rows, sents):
+def top1_credit(h, state, word, sense):
+    """v1's tie-adjusted top-1: a top shared by k senses (equal probability or
+    colliding keys) gives 1/k credit when gold is among them."""
+    _, corr, _, _ = h.scores(np.asarray(state, float)[None, :], [word], [sense])
+    return float(corr[0])
+
+
+def reversal(rows, sents, families=None):
     """Fraction of crossed pairs where both members sit closer to their own
-    sense (margin > 0 on both)."""
+    sense (margin > 0 on both), over the given families."""
     by = {}
     for s in sents:
+        if families is not None and s.family not in families:
+            continue
         by.setdefault((s.family, s.topic), []).append(s)
     ok = n = 0
     for ss in by.values():
@@ -142,10 +150,14 @@ def min_separation(rows, sents, families):
     return min(seps) if seps else None
 
 
-def paired_family_bootstrap(a, b, families, *, draws, seed):
+def paired_family_bootstrap(a, b, families, *, draws, seed, require_all=True):
+    """Mean of a - b over families, family bootstrap. With require_all (the
+    locked contrasts) every eligible family must have both scores, or the
+    contrast is unavailable; otherwise an available-case summary, labelled."""
     ok = [f for f in families if a.get(f) is not None and b.get(f) is not None]
-    if not ok:
-        return {"available": False, "n_families": 0}
+    missing = len(families) - len(ok)
+    if not ok or (require_all and missing):
+        return {"available": False, "n_families": len(ok), "eligible": len(families), "missing": missing}
     d = np.array([a[f] - b[f] for f in ok])
     rng = np.random.default_rng(seed)
     bs = []
@@ -153,7 +165,8 @@ def paired_family_bootstrap(a, b, families, *, draws, seed):
         pick = rng.integers(len(ok), size=(min(1000, draws - i), len(ok)))
         bs.append(d[pick].mean(1))
     bs = np.concatenate(bs)
-    return {"available": True, "n_families": len(ok), "mean_diff": float(d.mean()),
+    return {"available": True, "available_case": not require_all, "n_families": len(ok),
+            "eligible": len(families), "missing": missing, "mean_diff": float(d.mean()),
             "ci95": [float(np.quantile(bs, 0.025)), float(np.quantile(bs, 0.975))],
             "draws": draws, "seed": seed}
 
@@ -162,8 +175,8 @@ def summarize(rows, sents):
     ms = [rows[s.text]["m"] for s in sents if rows[s.text]["m"] is not None]
     return {"n": len(sents), "n_margin": len(ms),
             "mean_margin_deg": float(np.mean([m["margin_deg"] for m in ms])) if ms else None,
-            "mean_normalized_margin": float(np.mean([m["normalized_margin"] for m in ms
-                                                     if m["normalized_margin"] is not None])) if ms else None,
+            "mean_normalized_margin": _mean([m["normalized_margin"] for m in ms]),
+            "n_normalized": sum(m["normalized_margin"] is not None for m in ms),
             "mean_separation_deg": float(np.mean([m["separation_deg"] for m in ms])) if ms else None,
             "top1": float(np.mean([rows[s.text]["top1"] for s in sents])),
             "coverage": float(np.mean([rows[s.text]["selected"] is not None for s in sents]))}
@@ -190,6 +203,45 @@ def quad_readout(h, quads, cstates, lex):
     return vec
 
 
+def quad_summary(m, quads, families):
+    out = {}
+    for kind in ("main", "mirror"):
+        qs = [q for q in quads if q.kind == kind and q.family in families]
+        vals = [m[q.qid] for q in qs]
+        ok = [x for x in vals if x is not None]
+        out[kind] = {"n": len(qs), "missing": len(qs) - len(ok),
+                     "wins": sum(x > L.TIE for x in ok), "ties": sum(abs(x) <= L.TIE for x in ok),
+                     "losses": sum(x < -L.TIE for x in ok),
+                     "strict_win_rate": sum(x > L.TIE for x in ok) / len(qs) if qs else None,
+                     "coverage": len(ok) / len(qs) if qs else None, "mean_margin_deg": _mean(ok)}
+    return out
+
+
+def state_sense(sents, train, states, cstates, inv, fsets_t, rare):
+    """Head-free baseline: raw masked state vs unit mean training masked state."""
+    cents = {}
+    for s in inv.senses:
+        hs = [G.unit(states[(r["text"], r["word"])]) for r in train if f"{r['word']}/{r['sense']}" == s.sid]
+        cents[s.sid] = G.unit(np.mean(hs, 0)) if hs else None
+    rows = {}
+    for s in sents:
+        m = P.sense_margin(cstates[(s.text, s.word)], s.word, s.sense, cents, inv)
+        rows[s.text] = {"m": m}
+    out = {"rows": rows}
+    for setname, fams in fsets_t.items():
+        sel = [s for s in sents if s.family in fams]
+        out[setname] = {"rare": _msum(rows, [s for s in sel if s.sense == rare]),
+                        "common": _msum(rows, [s for s in sel if s.sense != rare]),
+                        "reversal": reversal(rows, sents, set(fams))}
+    return out
+
+
+def _msum(rows, sents):
+    ms = [rows[s.text]["m"] for s in sents if rows[s.text]["m"] is not None]
+    return {"n": len(sents), "n_margin": len(ms), "mean_margin_deg": _mean([m["margin_deg"] for m in ms]),
+            "mean_normalized_margin": _mean([m["normalized_margin"] for m in ms])}
+
+
 def baseline_quads(quads, cstates, lex):
     st = {q.qid: P.triplet_margin([cstates[(s.text, s.word)] for s in (q.query, q.positive, q.distractor)])
           for q in quads}
@@ -197,13 +249,22 @@ def baseline_quads(quads, cstates, lex):
     return {"masked_state": st, "lexical": lx}
 
 
-def run(states, cstates, lex, v1, *, fz=None, rk=None, cf=None, evidence=False):
-    """states: v1 feature rows (fitting); cstates: crossed rows (evaluation)."""
+EXPECTED_CONDITIONS = sorted(f"{t}@k={k}" for t in CONDITIONS for k in (0, 2, 6))
+
+
+def run(states, cstates, lex, v1, *, fz=None, rk=None, cf=None, evidence=False, require_v1_evidence=True):
+    """states: v1 feature rows (fitting); cstates: crossed rows (evaluation).
+    require_v1_evidence (default) demands the v1 evidence receipt with the full
+    locked arm and condition inventory; synthetic tests switch it off."""
     fz, rk = (fz, rk) if fz is not None else L.load_locked()
     cf = load_crossed() if cf is None else cf
     if P._canon(v1["settings"]) != P._canon(L.LOCKED) or v1["locked_sha256"] != {
             "freeze": fz["locked_sha256"], "ranking": rk["locked_sha256"]}:
         raise L.LockRefused("v1 report is not the locked run on these payloads")
+    if require_v1_evidence and (not v1.get("primary", {}).get("evidence") or not v1.get("locked_settings")
+                                or v1.get("arms") != list(L.ARMS)
+                                or sorted(v1.get("conditions", {})) != EXPECTED_CONDITIONS):
+        raise L.LockRefused("v1 report is not the evidence receipt with the full locked inventory")
     need = feature_items()
     missing = [x for x in need if x not in cstates]
     if missing:
@@ -240,23 +301,26 @@ def run(states, cstates, lex, v1, *, fz=None, rk=None, cf=None, evidence=False):
             for kind in sorted({primary_kind, "apriori", "empirical_query"}):
                 cents = centroids(h, kind, st["train"], states)
                 rows = row_readout(h, ws, cents, cstates)
-                r = {"rows": {t: v for t, v in rows.items()}, "reversal": reversal(rows, ws)}
+                r = {"rows": {t: v for t, v in rows.items()}}
                 for setname, fams in fsets[target].items():
                     sel = [s for s in ws if s.family in fams]
                     r[setname] = {"rare": summarize(rows, [s for s in sel if s.sense == rare]),
                                   "common": summarize(rows, [s for s in sel if s.sense != rare]),
+                                  "reversal": reversal(rows, ws, set(fams)),
                                   "min_separation_deg": min_separation(rows, ws, fams)}
                     fam_scores[(arm, kind, setname)] = family_scores(rows, ws, fams, rare)
                 rec["sense"][kind] = r
             qd = quad_readout(h, wq, cstates, lex)
-            rec["quads"] = {mode: {"main_mean_deg": _mean([m[q.qid] for q in wq if q.kind == "main"]),
-                                   "mirror_mean_deg": _mean([m[q.qid] for q in wq if q.kind == "mirror"]),
-                                   "quads": m} for mode, m in qd.items()}
+            rec["quads"] = {mode: {**{setname: quad_summary(m, wq, set(fams))
+                                      for setname, fams in fsets[target].items()}, "quads": m}
+                            for mode, m in qd.items()}
+            rec["quads"]["oracle"]["note"] = "identical word and sense: oracle margin is the sense separation"
             cond["arms"][arm] = rec
         bq = baseline_quads(wq, cstates, lex)
-        cond["baselines"]["quads"] = {b: {"main_mean_deg": _mean([m[q.qid] for q in wq if q.kind == "main"]),
-                                          "mirror_mean_deg": _mean([m[q.qid] for q in wq if q.kind == "mirror"])}
-                                      for b, m in bq.items()}
+        cond["baselines"]["quads"] = {b: {setname: quad_summary(m, wq, set(fams))
+                                          for setname, fams in fsets[target].items()} for b, m in bq.items()}
+        cond["baselines"]["sense_masked_state"] = state_sense(ws, st["train"], states, cstates, inv,
+                                                              fsets[target], rare)
         comp = {}
         for setname, fams in fsets[target].items():
             seps = [cond["arms"][a]["sense"]["apriori"][setname]["min_separation_deg"] for a in ("learned", "halfway")
@@ -268,6 +332,9 @@ def run(states, cstates, lex, v1, *, fz=None, rk=None, cf=None, evidence=False):
             comp[setname] = {kind: paired_family_bootstrap(fam_scores[("learned", kind, setname)],
                                                            fam_scores[("halfway", kind, setname)], fams, **bs)
                              for kind in ("apriori", "empirical_query")}
+            comp[setname]["apriori_available_case"] = paired_family_bootstrap(
+                fam_scores[("learned", "apriori", setname)], fam_scores[("halfway", "apriori", setname)],
+                fams, require_all=False, **bs)
         cond["learned_minus_halfway"] = comp
         report["conditions"][cond_name] = cond
     t, kk, setname = SECONDARY

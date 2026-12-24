@@ -74,15 +74,22 @@ class CrossedFreeze(unittest.TestCase):
         import crossed_freeze as F
         import crossed_v4 as X
         fam = [s for s in X.sentences() if s.family == "cool/w01"]
-        full = {s.text: {"reading": s.sense, "natural": "yes"} for s in fam}
+        full = {s.text: {"reading": s.sense, "natural": "yes", "register": "casual"} for s in fam}
         ctx = lambda regs: {s.text: {"register": r} for s, r in zip(fam, regs)}  # noqa: E731
-        st, _ = F.gate(fam, {"a": (full, ctx(["casual"] * 4)), "b": (full, ctx(["casual"] * 4))})
+        st, _ = F.gate(fam, {"claude": (full, ctx(["casual"] * 4)), "gemini": (full, ctx(["casual"] * 4))})
         self.assertEqual(st["cool/w01"], "matched")
-        st, _ = F.gate(fam, {"a": (full, ctx(["casual"] * 4)), "b": (full, ctx(["neutral"] * 4))})
+        st, _ = F.gate(fam, {"claude": (full, ctx(["casual"] * 4)), "gemini": (full, ctx(["neutral"] * 4))})
         self.assertEqual(st["cool/w01"], "disputed")
-        st, _ = F.gate(fam, {"a": (full, ctx(["casual"] * 3 + ["neutral"])), "b": (full, ctx(["casual"] * 4))})
+        st, _ = F.gate(fam, {"claude": (full, ctx(["casual"] * 3 + ["neutral"])), "gemini": (full, ctx(["casual"] * 4))})
         self.assertEqual(st["cool/w01"], "unmatched")
         bad = dict(full)
-        bad[fam[0].text] = {"reading": fam[0].sense, "natural": "awkward"}
-        st, _ = F.gate(fam, {"a": (bad, ctx(["casual"] * 4)), "b": (full, ctx(["casual"] * 4))})
+        bad[fam[0].text] = {"reading": fam[0].sense, "natural": "awkward", "register": "casual"}
+        st, _ = F.gate(fam, {"claude": (bad, ctx(["casual"] * 4)), "gemini": (full, ctx(["casual"] * 4))})
         self.assertEqual(st["cool/w01"], "reading_fail")
+        with self.assertRaises(ValueError):
+            F.gate(fam, {"claude": (full, ctx(["casual"] * 4))})
+        with self.assertRaises(ValueError):
+            F.gate(fam, {"claude": (full, ctx(["casual"] * 4)), "gemini": (full, ctx(["loud"] * 4))})
+        empty = {s.text: {} for s in fam}
+        with self.assertRaises(ValueError):
+            F.gate(fam, {"claude": (empty, ctx(["casual"] * 4)), "gemini": (full, ctx(["casual"] * 4))})
