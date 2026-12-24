@@ -25,6 +25,8 @@
 
 :- use_module(library(lists)).
 :- use_module(library(option)).
+:- use_module(library(assoc)).
+:- use_module(library(pairs)).
 :- use_module('../core/advanced/tail_recursion').
 :- use_module('../core/advanced/linear_recursion').
 :- use_module('../core/advanced/multicall_linear_recursion').
@@ -92,14 +94,16 @@ init_rattle_target :-
 %                                  base, right to left, leave i64 (rattle_driver_main/4)
 %    items(List)                   the list main uses with input(fixed), default [];
 %                                  every running value from the base must be an i64
-%    For the dialect form of Fibonacci's shape (two calls on N - 1 and N - 2;
-%    dialect only so far):
+%    For the dialect form of two calls on earlier numbers, F1 op F2 with op one
+%    of + - * (Fibonacci's shape and G2's; the plain form takes no options):
 %    input(fixed | args)           fixed (default): main prints the value for n(Int);
 %                                  args: main reads n from its first argument and
-%                                  refuses one outside 0..92 (rattle_driver_main/4)
-%    n(Int)                        the n main uses with input(fixed), default 0;
-%                                  it must be in 0..92, as Fib 92 is the last
-%                                  that fits in an i64
+%                                  refuses one outside the domain (rattle_driver_main/4)
+%    n(Int)                        the n main uses with input(fixed), default the
+%                                  first base case's number (0 for Fibonacci); it
+%                                  must be in the domain, from that number to the
+%                                  last whose value and those before it fit in an
+%                                  i64 (0..92 for Fibonacci)
 %    For the dialect form of two mutually recursive predicates on a number
 %    (is_even/1 and is_odd/1's shape; the plain form takes no options and
 %    the usual pair only, guards N > 0 and one fact p(0)):
@@ -1046,50 +1050,82 @@ rattle_list_fold_main(Input, _, _, _, _, _) :-
     throw(error(domain_error(rattle_input, Input), context(rattle_target:compile_predicate/3, _))).
 
 %% ============================================
-%% TWO CALLS: FIBONACCI (multifile dispatch, stage 2 S2.4)
+%% TWO CALLS: FIBONACCI AND F1 op F2 (multifile dispatch, S2.4 and stage 5 G2)
 %% ============================================
 
 :- multifile multicall_linear_recursion:compile_multicall_pattern/6.
 
-% Fibonacci's shape over a number, exact, under any name:
-%   p(0, 0).
-%   p(1, 1).
-%   p(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, p(N1, F1), p(N2, F2), F is F1 + F2.
-% (F2 + F1 is also accepted, as add accepts H + Acc, and N + -1 and N + -2, which
-% is how SWI stores N - 1 and N - 2.) The multi-call linear recursion detector
-% comes before the tree recursion detector in rattle_pattern_order/1 and passes
-% the clauses, so the hook checks them; the tree hook gets only a pattern name,
-% so the Rattle target registers none there. Emitted as a loop over two running
-% values, not a memo: after k steps curr is Fib k and prev is Fib (k - 1), from
-% (prev, curr) = (1, 0), so the loop's values are Fib 1, ..., Fib n and it stops
-% as soon as it has Fib n, never computing Fib (n + 1). Refused: another base
-% value or index, a missing or third base clause, another guard (N > 0, N >= 2,
-% none), another step (N - 3), the calls or steps in another order, another
-% combine (F1 * F2, F1 + F1, F1 - F2), an extra goal or clause. Both forms
-% exist: the dialect (.rs) form with a driver main, and the plain (.rt) form, a
-% library function whose contract (requires 0 ≤ n ≤ 92, ensures
-% result ≡ specs.FibSpec n) the counter-example search reads and the rewrite
-% check's T4 (R3) matches (stage 2 plan, rules 3 and 5). The hook leaves the
-% shape in the global rattle_hook_shape, for rattle_specs/2.
+% Two calls on earlier numbers, combined with one operation, exact, under any
+% name (Fibonacci in S2.4, the rest in stage 5's G2):
+%   p(L, B0). ... p(L+K-1, B(K-1)).
+%   p(N, F) :- N > L+K-1, N1 is N - A, N2 is N - B, p(N1, F1), p(N2, F2), F is F1 op F2.
+% with op one of +, - and *. The base cases and the decrements come from the
+% clauses: K is the larger of A and B, and there are exactly K base clauses, on
+% consecutive numbers up to the guard's, so every call lands on a base case or
+% on an earlier step; L is 0 or more and L+K-1 at most 7, as the specs write
+% each base case as its own pattern on ℕ. The combine keeps its operand order,
+% F1 op F2 or F2 op F1. The two steps and the two calls may each come in either
+% order: a call's decrement is that of the step whose variable it takes, and
+% since the calls only succeed once with one value, their order doesn't change
+% the answer. N + -A, which is how SWI stores N - A, is the same step.
+% The multi-call linear recursion detector comes before the tree recursion
+% detector in rattle_pattern_order/1 and passes the clauses, so the hook checks
+% them; the tree hook gets only a pattern name, so the Rattle target registers
+% none there. Emitted as a loop, not a memo.
+%   Fibonacci's own values (base cases p(0, 0) and p(1, 1), decrements 1 and 2,
+% a sum) keep S2.4's two running values: after k steps curr is Fib k and prev is
+% Fib (k - 1), from (prev, curr) = (1, 0), so the loop's values are Fib 1, ...,
+% Fib n. That start needs a value before p(0) that gives p(1), which other
+% operations may not have, so the rest use the window loop below: the last K
+% values, from the base cases themselves, and a loop from L+K. Both stop as
+% soon as they have the value for n and never compute the next.
+%   Refused: a missing or an extra base clause, a gap between base cases, a
+% base value that isn't an integer, another guard (N > 0 above two base cases,
+% N >= 2, none), a decrement below 1 or past the base cases (N - 3 with two of
+% them), one step variable for both calls, another combine (F1 + F1,
+% F1 + F2 + 1, F1 // F2), an extra goal or clause, and a sequence whose values
+% neither leave i64 nor repeat within rattle_two_call_cap/1 steps, as no bound
+% on n is known for it.
+%   Both forms exist: the dialect (.rs) form with a driver main, and the plain
+% (.rt) form, a library function whose contract (requires the domain, ensures
+% result ≡ the specs' recurrence at n) the counter-example search reads and the
+% rewrite check's T4 (R3, Fibonacci) or T7 (R6, the window loop) matches (stage 2
+% plan, rules 3 and 5). The hook leaves the shape in the global
+% rattle_hook_shape, for rattle_specs/2.
 multicall_linear_recursion:compile_multicall_pattern(rattle, PredStr, Base, Rec, _Memo, Code) :-
-    rattle_fib_shape(Base, Rec),
+    rattle_two_call_shape(Base, Rec, Shape),
     catch(b_getval(rattle_hook_options, Opts), _, Opts = []),
     option(rattle_form(Form), Opts, plain),
     memberchk(Form, [plain, dialect]),
-    b_setval(rattle_hook_shape, fib),
     atom_string(PredAtom, PredStr),
     sanitize_rattle_name(PredAtom, SafeAtom),
     atom_string(SafeAtom, Name),
-    rattle_fib_code(Form, Name, PredStr, Opts, Code).
+    (   rattle_fib_values(Shape)
+    ->  b_setval(rattle_hook_shape, fib),
+        rattle_fib_code(Form, Name, PredStr, Opts, Code)
+    ;   Shape = two_call(_, Bs, _, _, _),
+        forall(member(B, Bs), rattle_check_i64(B, rattle_base, compile_predicate/3)),
+        rattle_two_call_domain(Shape, Domain),
+        b_setval(rattle_hook_shape, Shape),
+        rattle_two_call_code(Form, Name, PredStr, Shape, Domain, Opts, Code)
+    ).
 
-%% rattle_fib_shape(+BaseClauses, +RecClauses)
-%  True only for exactly the base clauses p(0, 0) and p(1, 1), in either order,
-%  and exactly one recursive clause of the shape above, all distinct variables.
-rattle_fib_shape([clause(B1, true), clause(B2, true)], [clause(RecHead, Body)]) :-
-    B1 =.. [Name, X1, Y1], B2 =.. [Name, X2, Y2],
-    msort([X1-Y1, X2-Y2], Bases), Bases == [0-0, 1-1],
+%% rattle_two_call_shape(+BaseClauses, +RecClauses, -Shape)
+%  Shape = two_call(L, Bs, Op, A, B): the first base case's number, the base
+%  values from it on, and the combine, with A and B the decrements behind its
+%  left and right operands. True only for exactly the clauses above, all
+%  variables distinct.
+rattle_two_call_shape(BaseClauses, [clause(RecHead, Body)], two_call(L, Bs, Op, A, B)) :-
     RecHead =.. [Name, N, F],
     var(N), var(F),
+    findall(X-Y, ( member(clause(BH, true), BaseClauses), BH =.. [Name, X, Y],
+                   integer(X), integer(Y) ), Pairs0),
+    length(BaseClauses, K), length(Pairs0, K), K >= 1,
+    msort(Pairs0, Pairs),
+    pairs_keys_values(Pairs, Xs, Bs),
+    Xs = [L|_], Last is L + K - 1,
+    L >= 0, rattle_two_call_last_base(MaxLast), Last =< MaxLast,
+    numlist(L, Last, Xs),
     rattle_distinct_vars([N, F]),
     rattle_user_goal(Body, Body1),
     nonvar(Body1), Body1 = (Guard, R1),
@@ -1097,25 +1133,74 @@ rattle_fib_shape([clause(B1, true), clause(B2, true)], [clause(RecHead, Body)]) 
     nonvar(R2), R2 = (Step2, R3),
     nonvar(R3), R3 = (Call1G, R4),
     nonvar(R4), R4 = (Call2G, Combine),
-    nonvar(Guard), Guard = (G1 > G2), G1 == N, G2 == 1,
-    nonvar(Step1), Step1 = (N1 is E1), var(N1), rattle_minus_k(E1, N, 1),
-    nonvar(Step2), Step2 = (N2 is E2), var(N2), rattle_minus_k(E2, N, 2),
+    nonvar(Guard), Guard = (G1 > G2), G1 == N, G2 == Last,
+    nonvar(Step1), Step1 = (N1 is E1), var(N1), rattle_minus_k(E1, N, D1),
+    nonvar(Step2), Step2 = (N2 is E2), var(N2), rattle_minus_k(E2, N, D2),
+    K =:= max(D1, D2),
     rattle_user_goal(Call1G, Call1), nonvar(Call1), Call1 =.. [Name, C1, F1],
     rattle_user_goal(Call2G, Call2), nonvar(Call2), Call2 =.. [Name, C2, F2],
-    C1 == N1, C2 == N2, var(F1), var(F2),
+    var(F1), var(F2),
     rattle_distinct_vars([N, F, N1, N2, F1, F2]),
-    nonvar(Combine), Combine = (R is Sum), R == F,
-    nonvar(Sum), Sum = (A + B),
-    (   A == F1, B == F2 -> true ; A == F2, B == F1 ).
+    (   C1 == N1, C2 == N2 -> A1 = D1, A2 = D2
+    ;   C1 == N2, C2 == N1 -> A1 = D2, A2 = D1
+    ),
+    nonvar(Combine), Combine = (R is E), R == F,
+    nonvar(E), E =.. [OpSym, P, Q],
+    memberchk(OpSym-Op, [(+)-add, (-)-sub, (*)-mul]),
+    (   P == F1, Q == F2 -> A = A1, B = A2
+    ;   P == F2, Q == F1 -> A = A2, B = A1
+    ).
 
-% N - K, or N + -K, which is how SWI stores it.
+% N - K, or N + -K, which is how SWI stores it, with K at least 1.
 rattle_minus_k(Expr, N, K) :-
     nonvar(Expr),
-    NegK is -K,
-    (   Expr = (A - B), A == N, B == K
-    ->  true
-    ;   Expr = (A + B), A == N, B == NegK
+    (   Expr = (A - K0) -> true
+    ;   Expr = (A + NegK), integer(NegK), K0 is -NegK
+    ),
+    A == N, integer(K0), K0 >= 1, K = K0.
+
+% The largest number a base case may have: the specs' last pattern then has
+% eight sucs.
+rattle_two_call_last_base(7).
+
+% Fibonacci's own values, whichever order the sum is in.
+rattle_fib_values(two_call(0, [0, 1], add, A, B)) :- msort([A, B], [1, 2]).
+
+%% rattle_two_call_domain(+Shape, -Domain)
+%  The largest n for which every value the window loop evaluates, those for
+%  L+K, ..., n, fits in an i64, as max(N); or unbounded, when the last K values
+%  come again before any leaves i64, since the loop then only repeats values
+%  that fit (F1 - F2 from 0 and 1 has period 6). Fails when neither happens
+%  within rattle_two_call_cap/1 steps. A value the clauses don't need still
+%  counts: with decrements 2 and 4 the Prolog's answer for an even n uses even
+%  numbers only, but the loop computes the odd ones too.
+rattle_two_call_domain(two_call(L, Bs, Op, A, B), Domain) :-
+    length(Bs, K),
+    M is L + K,
+    rattle_two_call_cap(Cap),
+    list_to_assoc([Bs-true], Seen),
+    rattle_two_call_walk(Cap, M, Bs, op(Op, A, B), Seen, Domain).
+
+% As many steps as the rewrite check's T7 walks.
+rattle_two_call_cap(1000).
+
+rattle_two_call_walk(Fuel, M, Win, Step, Seen, Domain) :-
+    Fuel > 0,
+    rattle_two_call_next(Step, Win, V, Win1),
+    (   \+ rattle_in_i64(V) -> Max is M - 1, Domain = max(Max)
+    ;   get_assoc(Win1, Seen, _) -> Domain = unbounded
+    ;   put_assoc(Win1, Seen, true, Seen1),
+        Fuel1 is Fuel - 1, M1 is M + 1,
+        rattle_two_call_walk(Fuel1, M1, Win1, Step, Seen1, Domain)
     ).
+
+% Win is the last K values, oldest first.
+rattle_two_call_next(op(Op, A, B), Win, V, Win1) :-
+    length(Win, K),
+    IA is K - A, IB is K - B,
+    nth0(IA, Win, X), nth0(IB, Win, Y),
+    ( Op == add -> V is X + Y ; Op == sub -> V is X - Y ; V is X * Y ),
+    Win = [_|Rest], append(Rest, [V], Win1).
 
 %% rattle_fib_max(-Max): the largest n whose Fib n fits in an i64 (92).
 rattle_fib_max(Max) :-
@@ -1208,6 +1293,119 @@ rattle_fib_main(args, Name, Max, _Opts, Main) :-
     rattle_driver_main(dialect, i64(0, Max), Call, Main).
 rattle_fib_main(Input, _, _, _, _) :-
     throw(error(domain_error(rattle_input, Input), context(rattle_target:compile_predicate/3, _))).
+
+%% rattle_two_call_code(+Form, +Name, +PredStr, +Shape, +Domain, +Opts, -Code)
+%  The window loop. prev1 is the value for the number before, prev2 the one
+%  before that, up to prevK, from the base cases; each step computes
+%  prevA op prevB, in the clause's operand order, and moves the window on. The
+%  loop runs from L+K to n, so it evaluates exactly the values for L+K, ..., n.
+%  For n below L+K-1 it doesn't run, and the tail picks that base case; for
+%  L+K-1 prev1 is still that base case. Plain Rattle: the library function
+%  only, no main. The Prolog fails below L, and the loop overflows above the
+%  domain, so the requires is the domain (rule 7), its lower bound alone when no
+%  value ever leaves i64. EXPERIMENTAL until a pinned Rattle build checks it (see
+%  docs/RATTLE_TARGET.md). The dialect form has no contract, and its main never
+%  calls the function outside the domain: input(fixed) refuses such an n when it
+%  is generated, and input(args) is the stage 2 driver with that domain.
+rattle_two_call_code(plain, Name, PredStr, Shape, Domain, _Opts, Code) :-
+    !,
+    Shape = two_call(L, _, _, _, _),
+    rattle_two_call_loop(Shape, ": i64", Loop),
+    rattle_two_call_name(Shape, Def),
+    rattle_two_call_says(Shape, Says),
+    (   Domain = max(Max)
+    ->  format(string(Req), "pos ~d ≤ℤ n × n ≤ℤ pos ~d", [L, Max])
+    ;   format(string(Req), "pos ~d ≤ℤ n", [L])
+    ),
+    format(string(Code),
+'// Generated by UnifyWeaver Rattle Target - Two calls (plain Rattle)
+// Predicate: ~w/2 (~s)
+// EXPERIMENTAL: not yet checked by a Rattle build.
+
+#[partial]
+pub fn ~w(n: i64) -> i64
+    requires { ~s }
+    ensures { result ≡ specs.~wSpec n }
+~s', [PredStr, Says, Name, Req, Def, Loop]).
+rattle_two_call_code(dialect, Name, PredStr, Shape, Domain, Opts, Code) :-
+    option(input(Input), Opts, fixed),
+    Shape = two_call(L, _, _, _, _),
+    ( Domain = max(Max) -> true ; Max = 9223372036854775807 ),
+    rattle_two_call_main(Input, Name, L, Max, Opts, Main),
+    rattle_two_call_loop(Shape, "", Loop),
+    rattle_two_call_says(Shape, Says),
+    format(string(Code),
+'// Generated by UnifyWeaver Rattle Target - Two calls (Rust dialect)
+// Predicate: ~w/2 (~s)
+
+fn ~w(n: i64) -> i64 ~s
+~s', [PredStr, Says, Name, Loop, Main]).
+
+rattle_two_call_says(two_call(_, Bs, _, _, _), Says) :-
+    length(Bs, K),
+    (   K =:= 1
+    ->  Says = "a loop over the last value; it stops at the value for n"
+    ;   format(string(Says), "a loop over the last ~d values; it stops at the value for n", [K])
+    ).
+
+% The function's block, from { to }. LetType is the step let's type, given in
+% the plain form as the counter-example search's fragment asks.
+rattle_two_call_loop(two_call(L, Bs, Op, A, B), LetType, Text) :-
+    length(Bs, K),
+    M is L + K,
+    memberchk(Op-Sym, [add-'+', sub-'-', mul-'*']),
+    findall(T, ( nth0(I, Bs, V), Lag is K - I,
+                 format(string(T), "    let mut prev~d: i64 = ~d;~n", [Lag, V]) ), Lets),
+    findall(T, ( between(2, K, J), Lag is K + 2 - J, Newer is Lag - 1,
+                 format(string(T), "        prev~d = prev~d;~n", [Lag, Newer]) ), Shifts),
+    append(Early, [_], Bs),
+    findall(T, ( nth0(I, Early, V), N0 is L + I,
+                 format(string(T), "if n == ~d { ~d } else ", [N0, V]) ), Ifs),
+    ( Ifs == [] -> Final = "prev1" ; Final = "{ prev1 }" ),
+    atomics_to_string(Lets, LetsT), atomics_to_string(Shifts, ShiftsT), atomics_to_string(Ifs, IfsT),
+    format(string(Text),
+'{
+~s    for _ in ~d..=n {
+        let next~s = prev~d ~w prev~d;
+~s        prev1 = next;
+    }
+    ~s~s
+}
+', [LetsT, M, LetType, A, Sym, B, ShiftsT, IfsT, Final]).
+
+rattle_two_call_main(fixed, Name, L, Max, Opts, Main) :-
+    !,
+    option(n(N), Opts, L),
+    must_be(integer, N),
+    (   N >= L, N =< Max
+    ->  true
+    ;   format(atom(Why), 'n is outside ~d..~d: below it the Prolog fails, and above it a value leaves the i64 range', [L, Max]),
+        throw(error(domain_error(rattle_two_call_n, N),
+                    context(rattle_target:compile_predicate/3, Why)))
+    ),
+    format(string(Main),
+'fn main() {
+    println!("{}", ~w(~d));
+}
+', [Name, N]).
+rattle_two_call_main(args, Name, L, Max, _Opts, Main) :-
+    !,
+    format(string(Call), "~w(driver_input)", [Name]),
+    rattle_driver_main(dialect, i64(L, Max), Call, Main).
+rattle_two_call_main(Input, _, _, _, _, _) :-
+    throw(error(domain_error(rattle_input, Input), context(rattle_target:compile_predicate/3, _))).
+
+%% rattle_two_call_name(+Shape, -Name)
+%  The specs' names are this plus Nat and Spec. It holds all the shape does
+%  (rule 8), so two predicates share it only when they share the definition:
+%  TwoCall, the operation, the operands' decrements, the first base case's
+%  number and the base values, LitV or NegV as in a step's name.
+%  TwoCallMulLag1Lag2At0Lit1Lit2 is F1 * F2 from p(0, 1) and p(1, 2).
+rattle_two_call_name(two_call(L, Bs, Op, A, B), Name) :-
+    memberchk(Op-OpWord, [add-'Add', sub-'Sub', mul-'Mul']),
+    findall(W, ( member(V, Bs),
+                 (   V >= 0 -> atom_concat('Lit', V, W) ; K is -V, atom_concat('Neg', K, W) ) ), Ws),
+    atomic_list_concat(['TwoCall', OpWord, 'Lag', A, 'Lag', B, 'At', L|Ws], Name).
 
 %% ============================================
 %% MUTUAL RECURSION: IS_EVEN / IS_ODD (multifile dispatch, stage 2 S2.5)
@@ -1580,7 +1778,8 @@ rattle_ident_char(C) :- code_type(C, csym).
 %  specs define EvenNat, OddNat, EvenSpec and OddSpec, the same file for both;
 %  and for a predicate in Fibonacci's shape (S2.4, the multi-call linear
 %  recursion hook), whose specs define FibNat and FibSpec, named after the
-%  shape as FactorialSpec is.
+%  shape as FactorialSpec is; and for the other two-call predicates that hook
+%  takes (G2), whose specs' names spell the shape out (rattle_two_call_name/2).
 rattle_specs(Pred/2, Text) :-
     b_setval(rattle_hook_shape, none),
     member(Pattern, [linear_recursion, multicall_linear_recursion]),
@@ -1592,6 +1791,8 @@ rattle_specs(Pred/2, Text) :-
     ->  rattle_factorial_specs(Pred, Text)
     ;   Shape == fib
     ->  rattle_fib_specs(Pred, Text)
+    ;   Shape = two_call(_, _, _, _, _)
+    ->  rattle_two_call_specs(Pred, Shape, Text)
     ;   Shape = right_fold(Step, _)
     ->  rattle_fold_specs(right, Pred/2, Step, Text)
     ).
@@ -1751,6 +1952,79 @@ pub FibSpec : ℤ → ℤ
 FibSpec (pos k) = FibNat k
 FibSpec (negsuc _) = pos 0
 ", [Pred]).
+
+%% rattle_two_call_specs(+Pred, +Shape, -Text): specs/Lib.antt for G2's shape.
+%  The Nat definition is the Prolog's clauses on ℕ, one equation each: the base
+%  case p(I, V) is the pattern of I sucs on zero, and the recursive clause is
+%  the pattern of L+K sucs on k, N > L+K-1 with N - A being L+K-A sucs on k, so
+%  the recursion is structural. The combine keeps the clause's operand order.
+%  Numbers below L, where the Prolog has no clause, get pos 0, as a definition
+%  must cover every ℕ; the requires keeps them out, and the step never reads
+%  them. The Spec definition takes it to ℤ, as FibSpec does.
+rattle_two_call_specs(Pred, Shape, Text) :-
+    Shape = two_call(L, Bs, Op, A, B),
+    rattle_two_call_name(Shape, Def),
+    length(Bs, K), M is L + K,
+    memberchk(Op-Sym-ZOp-Import, [add-(+)-'+ℤ'-'◌+ℤ◌', sub-(-)-'-ℤ'-'◌-ℤ◌', mul-(*)-'*ℤ'-'◌*ℤ◌']),
+    (   Op \== sub, member(V0, Bs), V0 < 0
+    ->  format(string(Ops), "~w, ◌-ℤ◌", [Import])
+    ;   atom_string(Import, Ops)
+    ),
+    findall(T, ( between(1, L, J), I is J - 1, rattle_suc_text(I, zero, Pat),
+                 format(string(T), "~wNat ~s = pos 0~n", [Def, Pat]) ), Fill),
+    findall(T, ( nth0(J, Bs, V), I is L + J, rattle_suc_text(I, zero, Pat), rattle_z_text(V, VT),
+                 format(string(T), "~wNat ~s = ~s~n", [Def, Pat, VT]) ), Bases),
+    atomics_to_string(Fill, FillT), atomics_to_string(Bases, BasesT),
+    IA is M - A, IB is M - B,
+    rattle_suc_text(M, k, StepPat), rattle_suc_text(IA, k, TA), rattle_suc_text(IB, k, TB),
+    rattle_two_call_clause_text(Shape, ClauseT),
+    (   L =:= 0 -> FillSays = ""
+    ;   format(string(FillSays),
+"-- No clause covers a number below ~d; those equations give pos 0 only because
+-- a definition must cover every ℕ, and the requires keeps them out.
+", [L])
+    ),
+    format(string(Text), "-- Generated by UnifyWeaver Rattle Target - specs for ~w/2
+-- EXPERIMENTAL: not yet checked by a Rattle build.
+
+from Prim.Native.Nat use suc, zero, ℕ
+from RattleIntegers.Integer use negsuc, pos, ℤ, ~s
+
+-- The Prolog clauses on the natural numbers, one equation each: the base
+-- cases, then
+-- ~s
+-- with N as ~s. The name spells out the operation (~w), how far back
+-- its operands are (~d and ~d), the first base case (~d) and the base values.
+~spub ~wNat : ℕ → ℤ
+~s~s~wNat ~s = ~wNat ~s ~w ~wNat ~s
+
+-- For an i64 n, whose type in a contract is ℤ. The Prolog fails for a negative
+-- n, and the requires keeps one out; the negsuc clause gives pos 0 there only
+-- because a definition must cover every ℤ.
+pub ~wSpec : ℤ → ℤ
+~wSpec (pos k) = ~wNat k
+~wSpec (negsuc _) = pos 0
+", [Pred, Ops, ClauseT, StepPat, Sym, A, B, L, FillSays, Def,
+    FillT, BasesT, Def, StepPat, Def, TA, ZOp, Def, TB,
+    Def, Def, Def, Def]).
+
+%  The recursive clause, with N1 behind the combine's left operand.
+rattle_two_call_clause_text(two_call(L, Bs, Op, A, B), Text) :-
+    length(Bs, K), G is L + K - 1,
+    memberchk(Op-Sym, [add-(+), sub-(-), mul-(*)]),
+    format(string(Text), "f(N, F) :- N > ~d, f(N - ~d, F1), f(N - ~d, F2), F is F1 ~w F2", [G, A, B, Sym]).
+
+%  rattle_suc_text(+I, +Base, -Text): I sucs on Base, in parentheses when I > 0.
+rattle_suc_text(0, Base, Text) :- !, atom_string(Base, Text).
+rattle_suc_text(I, Base, Text) :-
+    I1 is I - 1, rattle_suc_text(I1, Base, T1),
+    format(string(Text), "(suc ~s)", [T1]).
+
+%  A ℤ literal: pos V, or pos 0 -ℤ pos V for a negative one.
+rattle_z_text(V, Text) :-
+    (   V >= 0 -> format(string(Text), "pos ~d", [V])
+    ;   K is -V, format(string(Text), "pos 0 -ℤ pos ~d", [K])
+    ).
 
 %% rattle_factorial_specs(+Pred, -Text): specs/Lib.antt for factorial/2's shape.
 %  FactorialNat is the Prolog's two clauses on ℕ, where the zero and suc patterns

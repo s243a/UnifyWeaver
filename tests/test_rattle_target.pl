@@ -2414,10 +2414,10 @@ test_list_fold_fixed_swi :-
 test_tree_fib(0, 0).
 test_tree_fib(1, 1).
 test_tree_fib(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, test_tree_fib(N1, F1), test_tree_fib(N2, F2), F is F1 + F2.
-% F1 * F2: two calls, recognised as tree recursion, refused.
+% F1 * F2 + 1: two calls, recognised as tree recursion, refused.
 rattle_tree_mul(0, 0).
 rattle_tree_mul(1, 1).
-rattle_tree_mul(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, rattle_tree_mul(N1, F1), rattle_tree_mul(N2, F2), F is F1 * F2.
+rattle_tree_mul(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, rattle_tree_mul(N1, F1), rattle_tree_mul(N2, F2), F is F1 * F2 + 1.
 
 fib_iter(N, F) :- fib_iter(N, 0, 1, F).
 fib_iter(0, A, _, A) :- !.
@@ -2608,10 +2608,12 @@ probe_fib(Clauses, Result) :-
 % fib_rec(+N, +F, +Body, -Clause): rattle_fib_probe(N, F) :- Body.
 fib_rec(N, F, Body, (rattle_fib_probe(N, F) :- Body)).
 
-% Fibonacci only in its exact shape. The accepted shapes go through the same
+% Two calls in their exact shape only: Fibonacci's, and since G2 other base
+% values, F1 * F2, F1 - F2, and the steps or calls in another order (test_g2_shapes
+% has the rest of G2's). The accepted shapes go through the same
 % probe, so a refusal below isn't the probe failing for another reason.
 test_fib_shapes :-
-    T = 'Rattle: Fibonacci accepted only in its exact shape',
+    T = 'Rattle: two calls on N - 1 and N - 2 accepted only in their exact shape',
     B0 = (rattle_fib_probe(0, 0) :- true),
     B1 = (rattle_fib_probe(1, 1) :- true),
     fib_rec(Na, Fa, (Na > 1, Na1 is Na - 1, Na2 is Na - 2, rattle_fib_probe(Na1, Fa1), rattle_fib_probe(Na2, Fa2), Fa is Fa1 + Fa2), Ca),
@@ -2660,11 +2662,11 @@ test_fib_shapes :-
         Rs),
     Want = ['canonical'-emitted, 'F2 + F1'-emitted, 'N + -1, N + -2'-emitted,
             'base clauses swapped'-emitted,
-            'base p(0, 1)'-refused, 'base p(1, 2)'-refused, 'base p(1, 1.0)'-refused,
+            'base p(0, 1)'-emitted, 'base p(1, 2)'-emitted, 'base p(1, 1.0)'-refused,
             'one base clause'-refused, 'third base clause'-refused,
             'guard N > 0'-refused, 'guard N >= 2'-refused, 'no guard'-refused, 'N - 3'-refused,
-            'calls swapped'-refused, 'steps swapped'-refused, 'F1 * F2'-refused,
-            'F1 + F1'-refused, 'F1 - F2'-refused, 'extra goal'-refused, 'F1 + F2 + 1'-refused,
+            'calls swapped'-emitted, 'steps swapped'-emitted, 'F1 * F2'-emitted,
+            'F1 + F1'-refused, 'F1 - F2'-emitted, 'extra goal'-refused, 'F1 + F2 + 1'-refused,
             'both calls on N1'-refused, 'call in another module'-refused,
             'two recursive clauses'-refused],
     (   Rs == Want ->  pass(T) ;   fail_test(T, Rs) ).
@@ -3722,6 +3724,335 @@ g1_swi_cases(PI, Flags, Cases, T) :-
             ;   fail_test(T, case(PI, Arg, Flags, Expect, S, O))
             )), T).
 
+% Stage 5, G2: two calls on earlier numbers combined with F1 op F2, op one of
+% + - *, the base cases and the decrements taken from the clauses. Fibonacci's
+% own values keep S2.4's loop; these take the window loop.
+:- dynamic mul_fib/2, perrin/2, sub_from_one/2, period_six/2, doubling/2, rattle_g2_probe/2.
+mul_fib(0, 1).
+mul_fib(1, 2).
+mul_fib(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, mul_fib(N1, F1), mul_fib(N2, F2), F is F1 * F2.
+perrin(0, 3).
+perrin(1, 0).
+perrin(2, 2).
+perrin(N, F) :- N > 2, N1 is N - 2, N2 is N - 3, perrin(N1, F1), perrin(N2, F2), F is F1 + F2.
+sub_from_one(1, -3).
+sub_from_one(2, 5).
+sub_from_one(N, F) :- N > 2, N1 is N - 1, N2 is N - 2, sub_from_one(N1, F1), sub_from_one(N2, F2), F is F2 - F1.
+period_six(0, 0).
+period_six(1, 1).
+period_six(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, period_six(N1, F1), period_six(N2, F2), F is F1 - F2.
+doubling(0, 1).
+doubling(N, F) :- N > 0, N1 is N - 1, N2 is N - 1, doubling(N1, F1), doubling(N2, F2), F is F1 + F2.
+
+% g2_case(Pred, First, Bases, Combine, Max, Def): the clauses above written out
+% by hand, Combine on the values a and b before (v(A) op v(B)); Max the last n
+% whose values fit in an i64, or none; Def the specs' name.
+g2_case(mul_fib, 0, [1, 2], v(1) * v(2), 10, 'TwoCallMulLag1Lag2At0Lit1Lit2').
+g2_case(perrin, 0, [3, 0, 2], v(2) + v(3), 155, 'TwoCallAddLag2Lag3At0Lit3Lit0Lit2').
+g2_case(sub_from_one, 1, [-3, 5], v(2) - v(1), 89, 'TwoCallSubLag2Lag1At1Neg3Lit5').
+g2_case(period_six, 0, [0, 1], v(1) - v(2), none, 'TwoCallSubLag1Lag2At0Lit0Lit1').
+g2_case(doubling, 0, [1], v(1) + v(1), 62, 'TwoCallAddLag1Lag1At0Lit1').
+
+%% g2_value(+Pred, +N, -V): the predicate's value by a table from the bottom
+%  up, as the predicates themselves are exponential; test_g2_domain checks the
+%  two agree. Fails below the first base case, as they do.
+g2_value(Pred, N, V) :-
+    g2_case(Pred, L, Bs, E, _, _),
+    N >= L,
+    reverse(Bs, Newest),
+    length(Bs, K), Last is L + K - 1,
+    (   N =< Last -> I is N - L, nth0(I, Bs, V)
+    ;   Steps is N - Last, g2_steps(Steps, E, Newest, V)
+    ).
+g2_steps(0, _, [V|_], V) :- !.
+g2_steps(S, E, Vs, V) :-
+    E =.. [Op, v(A), v(B)], nth1(A, Vs, X), nth1(B, Vs, Y),
+    G =.. [Op, X, Y], W is G, S1 is S - 1,
+    g2_steps(S1, E, [W|Vs], V).
+g2_source(Pred, [N], V) :- g2_value(Pred, N, V).
+
+g2_plain(Pred, Code, Specs) :-
+    rattle_target:compile_predicate(Pred/2, [], Code),
+    rattle_specs(Pred/2, Specs).
+g2_code(Pred, Opts, Code) :-
+    rattle_target:compile_predicate(Pred/2, [rattle_form(dialect)|Opts], Code).
+
+test_g2_domain :-
+    T = 'Rattle: G2 domains end at the last n whose values fit in an i64, and the table agrees with SWI',
+    (   forall(g2_case(Pred, L, _, _, Max, _),
+            (   Top is L + 14,
+                forall(between(L, Top, N), ( G =.. [Pred, N, V], findall(V, G, [V1]), g2_value(Pred, N, V1) )),
+                (   Max == none
+                ->  forall(between(0, 400, N), ( g2_value(Pred, N, V2), abs(V2) =< 1 ))
+                ;   Past is Max + 1,
+                    forall(between(L, Max, N), ( g2_value(Pred, N, V3), rattle_target:rattle_in_i64(V3) )),
+                    g2_value(Pred, Past, V4), \+ rattle_target:rattle_in_i64(V4)
+                ) ))
+    ->  pass(T) ;   fail_test(T, 'wrong domain in g2_case/6 or table') ).
+
+test_g2_plain :-
+    forall(g2_case(Pred, L, _, _, Max, Def),
+        (   format(atom(T), 'Rattle: ~w/2 plain form and specs match golden files, lint clean', [Pred]),
+            (   rattle_compile_pattern(Pred/2, [], multicall_linear_recursion, _),
+                g2_plain(Pred, Code, Specs),
+                format(atom(RtFile), 'tests/fixtures/rattle/~w.rt', [Pred]),
+                format(atom(AnttFile), 'tests/fixtures/rattle/~w_specs.antt', [Pred]),
+                read_file_to_string(RtFile, GoldenRt, [encoding(utf8)]), Code == GoldenRt,
+                read_file_to_string(AnttFile, GoldenAntt, [encoding(utf8)]), Specs == GoldenAntt,
+                (   Max == none -> format(string(Req), "requires { pos ~d ≤ℤ n }", [L])
+                ;   format(string(Req), "requires { pos ~d ≤ℤ n × n ≤ℤ pos ~d }", [L, Max]) ),
+                sub_string(Code, _, _, _, Req),
+                format(string(Ens), "ensures { result ≡ specs.~wSpec n }", [Def]), sub_string(Code, _, _, _, Ens),
+                sub_string(Code, _, _, _, "EXPERIMENTAL"), sub_string(Specs, _, _, _, "EXPERIMENTAL"),
+                \+ sub_string(Code, _, _, _, "fn main"),
+                lint_rattle_source(Code, [], []), allowlist_problems(Code, [])
+            ->  pass(T) ;   fail_test(T, 'plain form or specs differ from tests/fixtures/rattle, or lint problem') ) )).
+
+% The .rs form has the same loop, but for the step let's type.
+test_g2_dialect :-
+    forall(g2_case(Pred, L, _, _, Max, _),
+        (   format(atom(T), 'Rattle: ~w/2 .rs form, fixed and args, has the plain form\'s loop, lint clean', [Pred]),
+            (   g2_plain(Pred, Plain, _), g2_code(Pred, [], F), g2_code(Pred, [input(args)], A),
+                once(sub_string(Plain, B, _, _, "\n{\n")), B1 is B + 1, sub_string(Plain, B1, _, 0, Block0),
+                edit("let next: i64 ="-"let next =", Block0, Block),
+                sub_string(F, _, _, _, Block), sub_string(A, _, _, _, Block),
+                format(string(Call), "println!(\"{}\", ~w(~d));", [Pred, L]), sub_string(F, _, _, _, Call),
+                ( Max == none -> Hi = 9223372036854775807 ; Hi = Max ),
+                format(string(ACall), "~w(driver_input)", [Pred]),
+                rattle_driver_main(dialect, i64(L, Hi), ACall, Main),
+                sub_string(A, _, _, 0, Main),
+                \+ sub_string(F, _, _, _, "requires"),
+                lint_rattle_source(F, [form(dialect)], []), allowlist_problems(F, []),
+                lint_rattle_source(A, [form(dialect)], []), allowlist_problems(A, [])
+            ->  pass(T) ;   fail_test(T, 'bad .rs form') ) )),
+    T2 = 'Rattle: mul_fib/2 .rs form with input(args) matches golden file',
+    g2_code(mul_fib, [input(args)], Args),
+    read_file_to_string('tests/fixtures/rattle/mul_fib_args.rs', Golden, [encoding(utf8)]),
+    (   Args == Golden -> pass(T2) ;   fail_test(T2, 'differs from tests/fixtures/rattle/mul_fib_args.rs') ).
+
+test_maraca_g2 :-
+    forall(g2_case(Pred, _, _, _, _, _),
+        maraca_check_fmt('Rattle: ~w/2 forms and specs parse (maraca-pl)', [Pred],
+            ( g2_plain(Pred, Code, Specs), parses(Code), antt_syntax:antt_check_text(Specs, ok),
+              g2_code(Pred, [], F), parses(F), g2_code(Pred, [input(args)], A), parses(A) ))).
+
+% g2_probe(+Clauses, :Goal): Clauses as rattle_g2_probe/2 while Goal runs.
+g2_probe(Clauses, Goal) :-
+    retractall(rattle_g2_probe(_, _)),
+    forall(member(C, Clauses), assertz(C)),
+    call_cleanup(once(Goal), retractall(rattle_g2_probe(_, _))).
+g2_result(Clauses, R) :-
+    g2_probe(Clauses,
+        catch(( rattle_target:compile_predicate(rattle_g2_probe/2, [], _),
+                rattle_target:rattle_specs(rattle_g2_probe/2, S), R = specs(S) ),
+              error(domain_error(D, _), _), R = refused(D))).
+% g2_clauses(+First, +Bases, +A, +B, +Expr, -Clauses): Expr over f1 and f2, the
+% values at N - A and N - B.
+g2_clauses(L, Bs, A, B, Expr0, Clauses) :-
+    findall(rattle_g2_probe(X, V), ( nth0(I, Bs, V), X is L + I ), Facts),
+    length(Bs, K), G is L + K - 1,
+    g2_expr(Expr0, F1, F2, Expr),
+    Rule = (rattle_g2_probe(N, F) :- N > G, N1 is N - A, N2 is N - B,
+                rattle_g2_probe(N1, F1), rattle_g2_probe(N2, F2), F is Expr),
+    append(Facts, [Rule], Clauses).
+g2_expr(f1, F1, _, F1) :- !.
+g2_expr(f2, _, F2, F2) :- !.
+g2_expr(E0, F1, F2, E) :- compound(E0), !, E0 =.. [Op|As0], maplist({F1, F2}/[A0, A]>>g2_expr(A0, F1, F2, A), As0, As), E =.. [Op|As].
+g2_expr(E, _, _, E).
+
+g2_spec_name(Clauses, Def) :-
+    g2_result(Clauses, specs(S)),
+    once(sub_string(S, B, _, _, "\npub ")), B1 is B + 5, sub_string(S, B1, _, 0, Rest),
+    once(sub_string(Rest, E, _, _, "Nat : ")), sub_string(Rest, 0, E, _, Def).
+
+% Every shape gets its own name, and the combine keeps its operands: F1 - F2
+% and F2 - F1 differ, while a call written in the other order doesn't count.
+test_g2_names :-
+    T = 'Rattle: G2 specs names tell the shapes apart, and calls or steps in another order give the same one',
+    findall(L-Bs-A-B-E, ( member(E, [f1 + f2, f1 - f2, f2 - f1, f1 * f2]),
+                          member(Bs-A-B, [[3, 4]-1-2, [-3, 4]-1-2, [3, 4]-2-2, [34]-1-1, [1, 2, 3]-1-3, [12, 3, 4]-3-2]),
+                          member(L, [0, 1, 4]) ), Shapes),
+    findall(D, ( member(L-Bs-A-B-E, Shapes), g2_clauses(L, Bs, A, B, E, Cs), g2_spec_name(Cs, D) ), Ds),
+    length(Shapes, NS), length(Ds, ND),
+    % f1 op f2 and f2 op f1 are one shape when both decrements are the same.
+    sort(Ds, Sorted), length(Sorted, NU), Same is 2 * 3,
+    B0 = rattle_g2_probe(0, 3), B1 = rattle_g2_probe(1, 4),
+    C1 = (rattle_g2_probe(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, rattle_g2_probe(N1, F1), rattle_g2_probe(N2, F2), F is F1 - F2),
+    C2 = (rattle_g2_probe(P, G) :- P > 1, P1 is P - 1, P2 is P - 2, rattle_g2_probe(P2, G2), rattle_g2_probe(P1, G1), G is G1 - G2),
+    C3 = (rattle_g2_probe(Q, H) :- Q > 1, Q2 is Q + -2, Q1 is Q + -1, rattle_g2_probe(Q1, H1), rattle_g2_probe(Q2, H2), H is H1 - H2),
+    findall(D, ( member(C, [C1, C2, C3]), g2_spec_name([B1, B0, C], D) ), Orders),
+    (   ND == NS, NU =:= NS - Same,
+        Orders == ["TwoCallSubLag1Lag2At0Lit3Lit4", "TwoCallSubLag1Lag2At0Lit3Lit4", "TwoCallSubLag1Lag2At0Lit3Lit4"]
+    ->  pass(T) ;   fail_test(T, names(NS, ND, NU, Orders)) ).
+
+% Refused shapes among accepted ones, so that a refusal isn't the probe failing
+% for another reason. test_fib_shapes has the refused goals and guards.
+test_g2_shapes :-
+    T = 'Rattle: G2 accepts F1 op F2 in its exact shape only',
+    No = refused(rattle_supported_predicate),
+    Cases = [g(0, [1, 2], 1, 2, f1 * f2)-emitted,
+             g(6, [1, 2], 1, 2, f1 * f2)-emitted,          % last base case 7
+             g(7, [1, 2], 1, 2, f1 * f2)-No,               % and 8
+             g(-1, [1, 2], 1, 2, f1 * f2)-No,
+             g(0, [1, 2, 3], 1, 2, f1 * f2)-No,            % a base case more than the decrements reach
+             g(0, [1, 2], 1, 3, f1 * f2)-No,               % and one less
+             g(0, [1, 2, 3], 1, 3, f1 * f2)-emitted,
+             g(0, [1, 2], 0, 2, f1 * f2)-No,
+             g(0, [1, 2], -1, 2, f1 * f2)-No,
+             g(0, [1, 2.0], 1, 2, f1 * f2)-No,
+             g(0, [1, 9223372036854775807], 1, 2, f1 * f2)-emitted,
+             g(0, [1, 9223372036854775808], 1, 2, f1 * f2)-refused(rattle_base),
+             g(0, [-9223372036854775808, 1], 1, 2, f1 + f2)-emitted,
+             g(0, [1, 2], 1, 2, f1 // f2)-No,
+             g(0, [1, 2], 1, 2, max(f1, f2))-No,
+             g(0, [1, 2], 1, 2, f1 * f1)-No,
+             g(0, [1, 2], 1, 2, f1 * 2)-No,
+             g(0, [1, 2], 1, 2, f1)-No,
+             g(0, [1, 2], 1, 2, f1 + f2 * f2)-No],
+    findall(G-R, ( member(G-_, Cases), G = g(L, Bs, A, B, E), g2_clauses(L, Bs, A, B, E, Cs),
+                   g2_result(Cs, R0), ( R0 = specs(_) -> R = emitted ; R = R0 ) ), Rs),
+    (   Rs == Cases -> true ; subtract(Rs, Cases, Diff), fail_test(T, Diff) ),
+    % One step variable for both calls, and base cases with a gap or twice.
+    Gap = [rattle_g2_probe(0, 1), rattle_g2_probe(2, 1),
+           (rattle_g2_probe(N, F) :- N > 2, N1 is N - 1, N2 is N - 2, rattle_g2_probe(N1, F1), rattle_g2_probe(N2, F2), F is F1 * F2)],
+    Twice = [rattle_g2_probe(0, 1), rattle_g2_probe(0, 2),
+             (rattle_g2_probe(P, G2) :- P > 1, P1 is P - 1, P2 is P - 2, rattle_g2_probe(P1, H1), rattle_g2_probe(P2, H2), G2 is H1 * H2)],
+    One = [rattle_g2_probe(0, 1),
+           (rattle_g2_probe(Q, K) :- Q > 0, Q1 is Q - 1, rattle_g2_probe(Q1, K1), rattle_g2_probe(Q1, K2), K is K1 + K2)],
+    (   forall(member(Cs1, [Gap, Twice, One]), g2_result(Cs1, No))
+    ->  ( Rs == Cases -> pass(T) ; true )
+    ;   fail_test(T, 'gap, twice or one step variable accepted') ).
+
+% No bound known within the cap: refused, not guessed. No shape the hook takes
+% was found that gets there (its base cases end at 7), so the walk is asked
+% directly, with a cap too small for perrin/2.
+test_g2_undecided :-
+    T = 'Rattle: a sequence that neither overflows nor repeats within the cap gets no domain',
+    (   rattle_target:list_to_assoc([[3, 0, 2]-true], Seen),
+        rattle_target:rattle_two_call_walk(200, 3, [3, 0, 2], op(add, 2, 3), Seen, max(155)),
+        \+ rattle_target:rattle_two_call_walk(100, 3, [3, 0, 2], op(add, 2, 3), Seen, _)
+    ->  pass(T) ;   fail_test(T, 'wrong walk') ).
+
+% The search on each contract, against the table. A loop that runs n times
+% can't be run on any n, so period_six/2, which has no upper bound, is
+% searched on a range.
+g2_range(Pred, Opts) :- ( g2_case(Pred, _, _, _, none, _) -> Opts = [i64_range(-20, 500)] ; Opts = [] ).
+
+g2_search(Pred, CodeEdits, SpecsEdits, Report) :-
+    g2_plain(Pred, Code0, Specs0),
+    foldl(edit, CodeEdits, Code0, Code),
+    foldl(edit, SpecsEdits, Specs0, Specs),
+    g2_range(Pred, Opts),
+    contract_search(Code, Specs, g2_source(Pred), [runs(1000), seed(1)|Opts], Report).
+
+test_g2_contract_search :-
+    forall(g2_case(Pred, _, _, _, _, _),
+        maraca_check_fmt('Rattle: no counter-example to the ~w/2 contracts', [Pred],
+            ( g2_search(Pred, [], [], R),
+              (   R = report(stats(N, Held, Refused, Stronger), []), Held > 0
+              ->  format('  ~d sampled inputs: requires held on ~d, refused ~d (~d of those the code would handle)~n',
+                         [N, Held, Refused, Stronger])
+              ;   format('  ~q~n', [R]), fail
+              ) ))).
+
+test_g2_contract_pinned :-
+    forall(g2_case(Pred, L, _, _, Max, _),
+        maraca_check_fmt('Rattle: ~w/2 contracts hold on every n in the domain (or 0..100), and refuse its neighbours', [Pred],
+            ( g2_plain(Pred, Code, Specs),
+              ( Max == none -> Hi = 100 ; Hi = Max ),
+              forall(between(L, Hi, N),
+                     (   classify_input(Code, Specs, g2_source(Pred), [N], V),
+                         ( V == held(ok) -> true ; format('  ~w: ~q~n', [N, V]), fail ) )),
+              Below is L - 1,
+              classify_input(Code, Specs, g2_source(Pred), [Below], refused(stronger)),
+              (   Max == none -> true
+              ;   Above is Max + 1, classify_input(Code, Specs, g2_source(Pred), [Above], refused(panics)) ) ))).
+
+g2_search_finds(Pred, Label, CodeEdits, SpecsEdits, Expected) :-
+    format(atom(T), 'Rattle: search finds ~w (~w/2)', [Label, Pred]),
+    maraca_check(T,
+        ( g2_search(Pred, CodeEdits, SpecsEdits, R),
+          (   R = report(_, Cexs), subsumes_member(Expected, Cexs) -> true
+          ;   format('  expected ~q, got ~q~n', [Expected, R]), fail
+          ) )).
+
+test_g2_contract_finds :-
+    g2_search_finds(mul_fib, 'the overflow when the requires admits one more n',
+        ["pos 10 }"-"pos 11 }"], [], cex(panic_under_requires, [11], overflow(mul))),
+    g2_search_finds(sub_from_one, 'the n below the first base case when the requires admits it',
+        ["pos 1 ≤ℤ"-"pos 0 ≤ℤ"], [], cex(ensures_violated, [0], _)),
+    g2_search_finds(sub_from_one, 'a step with its operands exchanged',
+        ["prev2 - prev1"-"prev1 - prev2"], [], cex(ensures_violated, [_], _)),
+    g2_search_finds(period_six, 'specs with the operands exchanged',
+        [], ["Nat (suc k) -ℤ TwoCallSubLag1Lag2At0Lit0Lit1Nat k"-"Nat k -ℤ TwoCallSubLag1Lag2At0Lit0Lit1Nat (suc k)"],
+        cex(ensures_violated, [_], _)),
+    g2_search_finds(perrin, 'a tail that returns another base value',
+        ["if n == 1 { 0 }"-"if n == 1 { 1 }"], [], cex(ensures_violated, [1], result(1))),
+    g2_search_finds(perrin, 'a loop that starts one step early',
+        ["for _ in 3..=n"-"for _ in 2..=n"], [], cex(ensures_violated, [_], _)),
+    g2_search_finds(doubling, 'specs with another base value',
+        [], ["Nat zero = pos 1"-"Nat zero = pos 2"], cex(ensures_violated, [0], result(1))).
+
+% The rewrite check (R6): T7 turns the loop into the recurrence's value and the
+% specs into the same; its mutants are tested in maraca-pl (g2 tests there).
+test_g2_rewrite_check :-
+    forall(g2_case(Pred, L, _, _, Max, _),
+        maraca_check_fmt('Rattle: rewrite of ~w/2 by T7 matches its ensures, and T7 agrees with the code', [Pred],
+            ( g2_plain(Pred, Code, Specs),
+              rewrite_check(Code, Specs, [], rewrite(matched, [t7(_), t7_specs(_)])),
+              theorem_samples(Code, Specs, [], S),
+              (   Max == none -> S = samples(_, [], sampled(range(L, _), _))
+              ;   Held is Max - L + 1, S = samples(stats(_, Held), [], checked(every(L, Max), _)) ) ))),
+    maraca_check('Rattle: rewrite matches the contract of every G2 shape tried, and no other domain of it',
+        forall(( member(E, [f1 + f2, f1 - f2, f2 - f1, f1 * f2]),
+                 member(Bs-A-B, [[3, 4]-1-2, [-3, 4]-2-1, [3, 4]-2-2, [-2]-1-1, [1, -2, 3]-1-3, [2, 0, -1, 5]-3-4]),
+                 member(L, [0, 3]) ),
+            (   g2_clauses(L, Bs, A, B, E, Cs),
+                g2_probe(Cs, g2_plain(rattle_g2_probe, Code, Specs)),
+                parses(Code), antt_syntax:antt_check_text(Specs, ok),
+                rewrite_check(Code, Specs, [], R),
+                ( R = rewrite(matched, _) -> true ; format('  ~q: ~q~n', [L-Bs-A-B-E, R]), fail ),
+                (   sub_string(Code, B0, _, _, "n ≤ℤ pos ")
+                ->  B1 is B0 + 9, sub_string(Code, B1, _, 0, Rest), split_string(Rest, " ", "", [HS|_]),
+                    number_string(H, HS), H1 is H + 1,
+                    format(string(Old), "n ≤ℤ pos ~d", [H]), format(string(New), "n ≤ℤ pos ~d", [H1]),
+                    edit(Old-New, Code, Code1),
+                    rewrite_check(Code1, Specs, [], rewrite(not_shown(does_not_apply(t7, [values_fit(window)])), []))
+                ;   true
+                ) ))).
+
+test_g2_fixed_refused :-
+    T = 'Rattle: fixed G2 main starts at the first base case and refuses n outside the domain',
+    (   g2_code(sub_from_one, [n(89)], _), g2_code(period_six, [n(9223372036854775807)], _),
+        forall(member(Pred-N, [sub_from_one-0, sub_from_one-90, mul_fib-11, mul_fib-(-1), period_six-(-1), period_six-9223372036854775808]),
+               ( catch(( g2_code(Pred, [n(N)], _), C = none ), error(domain_error(D, N1), _), C = D-N1),
+                 C == rattle_two_call_n-N )),
+        catch(g2_code(mul_fib, [n(ten)], _), error(type_error(integer, ten), _), C2 = true), C2 == true,
+        catch(g2_code(mul_fib, [input(stdin)], _), error(domain_error(rattle_input, stdin), _), C3 = true), C3 == true
+    ->  pass(T) ;   fail_test(T, 'n outside the domain accepted, or one inside refused') ).
+
+% The drivers on their whole domain (0..200 when it has no end) and just
+% outside it, built with overflow checks and optimized without them.
+test_g2_swi :-
+    T = 'Rattle: G2 drivers match SWI on the domain and refuse outside it (overflow checks on and -O)',
+    (   process_which(rustc)
+    ->  forall(( g2_case(Pred, _, _, _, _, _), g1_flags(Flags) ),
+            ( g2_code(Pred, [input(args)], Code),
+              with_built_flags(Code, rattle_g2, Flags, Bin, g2_swi_cases(Pred, Bin, Flags, T), T) ))
+    ;   format('[SKIP] ~w: rustc not found~n', [T])
+    ).
+
+g2_swi_cases(Pred, Bin, Flags, T) :-
+    g2_case(Pred, L, _, _, Max, _),
+    ( Max == none -> Hi = 200, Outside = [] ; Hi = Max, Above is Max + 1, Outside = [Above, 9223372036854775807] ),
+    findall(N-S-O, ( between(L, Hi, N), number_string(N, Arg), run_bin(Bin, [Arg], S, O),
+                     g2_value(Pred, N, V), \+ ( S == exit(0), number_string(Got, O), Got =:= V ) ), Bad),
+    Below is L - 1,
+    findall(N-S-O, ( member(N, [Below, -9223372036854775808|Outside]), number_string(N, Arg), run_bin(Bin, [Arg], S, O),
+                     \+ ( S == exit(2), O == "" ) ), Bad2),
+    (   Bad == [], Bad2 == [] -> format('[PASS] ~w (~w ~w)~n', [T, Pred, Flags])
+    ;   fail_test(T, cases(Pred, Flags, Bad, Bad2)) ).
+
 % Check 4: compile with overflow-checks, run, compare with SWI on nonzero seeds
 sum_case(7, [], 'zero-length list with seed').
 sum_case(7, [3,-2,5], 'mixed list with seed').
@@ -3820,4 +4151,7 @@ run_tests :-
     test_g1_stored_minus, test_g1_refused_literals, test_g1_contract_search, test_g1_contract_pinned,
     test_g1_contract_finds, test_g1_rewrite_check, test_g1_theorem_samples, test_g1_fixed_refused,
     test_g1_driver_spec, test_g1_swi,
+    test_g2_domain, test_g2_plain, test_g2_dialect, test_maraca_g2, test_g2_names, test_g2_shapes,
+    test_g2_undecided, test_g2_contract_search, test_g2_contract_pinned, test_g2_contract_finds,
+    test_g2_rewrite_check, test_g2_fixed_refused, test_g2_swi,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).
