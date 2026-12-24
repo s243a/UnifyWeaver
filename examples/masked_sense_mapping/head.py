@@ -430,22 +430,38 @@ class Head:
                 break
         return self.threshold
 
-    def evaluate(self, H, words, senses, coverages=(0.5, 0.8)):
+    def evaluate(self, H, words, senses, coverages=(0.5, 0.8), primary_words=None):
         """Tie-adjusted unconditional top-1 beside answered accuracy and
-        matched-coverage accuracy."""
+        matched-coverage accuracy, overall, per word and per word sense.
+        primary_words (e.g. the same-POS ambiguous words) get a macro average
+        over their words, so POS controls cannot carry it."""
         conf, corr, lp, unres = self.scores(H, words, senses)
         if self.threshold_status == "none_reached":
             ans = np.zeros(len(conf), dtype=bool)
         else:
             th = -math.inf if self.threshold is None else self.threshold
             ans = (conf >= th) & ~unres
-        out = {"n": int(len(conf)), "top1_tie_adjusted": float(corr.mean()),
-               "log_loss": float(-lp.mean()), "unresolved": int(unres.sum()),
-               "answered": int(ans.sum()), "coverage": float(ans.mean()),
-               "answered_accuracy": float(corr[ans].mean()) if ans.any() else None,
-               "threshold": self.threshold, "threshold_status": self.threshold_status}
-        for c in coverages:
-            out[f"at_coverage_{c}"] = accuracy_at_coverage(conf, corr, c, ~unres)
+        out = _summary(conf, corr, lp, unres, ans, coverages)
+        out.update(threshold=self.threshold, threshold_status=self.threshold_status)
+        rows = [(w, s) for w, s in zip(words, senses) if len(self.inv.of(w)) > 1]
+        rw = np.array([w for w, _ in rows])
+        rs = np.array([f"{w}/{s}" for w, s in rows])
+        out["per_word"] = {w: _summary(conf[rw == w], corr[rw == w], lp[rw == w], unres[rw == w],
+                                       ans[rw == w], coverages) for w in sorted(set(rw))}
+        out["per_sense"] = {k: _summary(conf[rs == k], corr[rs == k], lp[rs == k], unres[rs == k],
+                                        ans[rs == k], ()) for k in sorted(set(rs))}
+        if primary_words:
+            got = [w for w in primary_words if w in out["per_word"]]
+            missing = [w for w in primary_words if w not in out["per_word"]]
+            acc = [out["per_word"][w]["answered_accuracy"] for w in got]
+            out["primary_macro"] = {
+                "words": got, "missing": missing,
+                "top1_tie_adjusted": float(np.mean([out["per_word"][w]["top1_tie_adjusted"] for w in got]))
+                if got else None,
+                "coverage": float(np.mean([out["per_word"][w]["coverage"] for w in got])) if got else None,
+                # macro over words that answered something; None if any word answered nothing
+                "answered_accuracy": float(np.mean(acc)) if got and None not in acc else None,
+                "log_loss": float(np.mean([out["per_word"][w]["log_loss"] for w in got])) if got else None}
         return out
 
     def support(self, words, senses):
@@ -509,6 +525,18 @@ class Head:
             out.update(proj_seed=self.proj_seed,
                        proj_sha256=hashlib.sha256(self.P.tobytes()).hexdigest())
         return out
+
+
+def _summary(conf, corr, lp, unres, ans, coverages):
+    if len(conf) == 0:
+        return {"n": 0}
+    out = {"n": int(len(conf)), "top1_tie_adjusted": float(corr.mean()),
+           "log_loss": float(-lp.mean()), "unresolved": int(unres.sum()),
+           "answered": int(ans.sum()), "coverage": float(ans.mean()),
+           "answered_accuracy": float(corr[ans].mean()) if ans.any() else None}
+    for c in coverages:
+        out[f"at_coverage_{c}"] = accuracy_at_coverage(conf, corr, c, ~unres)
+    return out
 
 
 def accuracy_at_coverage(conf, corr, coverage, eligible=None):

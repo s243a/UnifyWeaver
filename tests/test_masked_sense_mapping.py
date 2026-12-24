@@ -432,6 +432,25 @@ class PlantedSignal(unittest.TestCase):
         h.fit(tr[0], tr[1], fixed, *self.sets["val"], epochs=300)
         self.assertLess(h.evaluate(*self.sets["test"])["top1_tie_adjusted"], 0.75)
 
+    def test_per_word_and_primary_macro(self):
+        H, ws, ss, _, _, _ = planted(self.inv, self.lex, words=("sick", "cool", "can"))
+        h = Hd.Head(self.inv, self.lex, "halfway", HDIM, tau=0.1, seed=0)
+        h.fit(H, ws, ss, H, ws, ss, epochs=200)
+        r = h.evaluate(H, ws, ss, primary_words=("sick", "cool", "fly"))
+        self.assertEqual(set(r["per_word"]), {"sick", "cool", "can"})
+        self.assertEqual(sum(v["n"] for v in r["per_word"].values()), r["n"])
+        self.assertEqual(sum(v["unresolved"] for v in r["per_word"].values()), r["unresolved"])
+        self.assertEqual(r["per_word"]["can"]["unresolved"], r["per_word"]["can"]["n"])  # collided keys
+        self.assertAlmostEqual(r["per_word"]["can"]["top1_tie_adjusted"], 0.5)
+        self.assertEqual(set(r["per_sense"]), {"sick/ill", "sick/great", "cool/chilly",
+                                               "cool/excellent", "can/container", "can/able"})
+        m = r["primary_macro"]
+        self.assertEqual((m["words"], m["missing"]), (["sick", "cool"], ["fly"]))
+        self.assertAlmostEqual(m["top1_tie_adjusted"], np.mean([r["per_word"][w]["top1_tie_adjusted"]
+                                                               for w in ("sick", "cool")]))
+        self.assertGreater(m["top1_tie_adjusted"], r["top1_tie_adjusted"])  # can no longer drags it
+        json.loads(json.dumps(r, allow_nan=False))
+
     def test_every_arm_trains_with_one_stopping_rule(self):
         for arm in Hd.ARMS:
             h = Hd.Head(self.inv, self.lex, arm, HDIM, tau=0.1, seed=0)
@@ -551,6 +570,7 @@ class Export(unittest.TestCase):
         for r in res["arms"].values():
             self.assertTrue(0.0 <= r["top1_tie_adjusted"] <= 1.0)
         self.assertGreater(res["support"]["contrastive_by_concept"]["praise"], 0)
+        self.assertEqual(res["arms"]["halfway"]["primary_macro"]["words"], ["sick", "cool"])
 
 
 if __name__ == "__main__":
