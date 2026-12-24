@@ -207,6 +207,58 @@ class CorpusV2Batch2(unittest.TestCase):
         self.assertNotIn("frosty", {w for w, _ in t1} | {w for w, _ in t2})
 
 
+class Freeze(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import freeze as Fz
+        cls.Fz = Fz
+        cls.out = Fz.freeze()
+
+    def test_deterministic_and_matches_the_committed_record(self):
+        again = self.Fz.freeze()
+        self.assertEqual(again["manifest_sha256"], self.out["manifest_sha256"])
+        rec = HERE / "results" / "freeze_v2.json"
+        if rec.exists():
+            import json
+            self.assertEqual(json.loads(rec.read_text())["manifest_sha256"], self.out["manifest_sha256"])
+
+    def test_whole_families_and_disjoint_parts(self):
+        side = {}
+        for r in self.out["rows"]:
+            self.assertEqual(side.setdefault(r["family"], r["part"]), r["part"], r["family"])
+        texts = [r["text"] for r in self.out["rows"]]
+        self.assertEqual(len(texts), len(set(texts)))
+        for f in self.Fz.DIAGNOSTIC_FAMILIES:
+            self.assertEqual(side[f], "diagnostic")
+        self.assertFalse({r["word"] for r in self.out["rows"]} & set(C.TOKENIZER_EXCLUDED))
+
+    def test_k_subsets_are_nested_distinct_families_from_train(self):
+        part = {r["text"]: (r["part"], r["family"], r["word"], r["sense"]) for r in self.out["rows"]}
+        for t, v in self.out["rare"].items():
+            w, s = t.split("/")
+            prev = []
+            for k in C.RARE_K:
+                picks = v["k"][str(k)]
+                self.assertEqual(len(picks), k)
+                self.assertEqual(picks[:len(prev)], prev)
+                self.assertEqual(len({p["family"] for p in picks}), k)
+                for p in picks:
+                    self.assertEqual(part[p["text"]], ("train", p["family"], w, s))
+                prev = picks
+
+    def test_held_out_sets_stay_out_of_rows(self):
+        texts = {r["text"] for r in self.out["rows"]}
+        self.assertEqual(len(self.out["abstention_gold"]), 12)
+        self.assertFalse(texts & set(self.out["abstention_gold"]))
+        self.assertFalse(texts & set(self.out["challenge"]))
+
+    def test_k0_donors_are_testable(self):
+        for t, v in self.out["k0_donors"].items():
+            self.assertTrue(v["testable"], t)
+            for w in v["eligible_donors"]:
+                self.assertNotEqual(w, t.split("/")[0])
+
+
 class Preflight(unittest.TestCase):
     def test_geometry_report_on_random_rows(self):
         import numpy as np

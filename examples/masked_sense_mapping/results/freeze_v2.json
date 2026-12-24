@@ -1,0 +1,6552 @@
+{
+ "abstention_gold": [
+  "it was an icy start at the match.",
+  "it was an icy start at the office.",
+  "people said the film was wicked.",
+  "the ending was truly wicked.",
+  "the evening was cool, i guess.",
+  "the party felt chilly when we arrived.",
+  "the place felt cool.",
+  "the reception at the embassy was chilly.",
+  "the reception at the hall was chilly.",
+  "the reception at the lodge was chilly.",
+  "the room was cool, i guess.",
+  "the twist was truly wicked."
+ ],
+ "challenge": [
+  "bro the lake was cool, i was literally shivering lol.",
+  "bro the pool was cool, i was literally shivering lol.",
+  "bro the sea was cool, i was literally shivering lol.",
+  "the vibes at the cabin were chilly ngl, nobody talked and it was freezing.",
+  "the vibes at the camp were chilly ngl, nobody talked and it was freezing.",
+  "the vibes at the party were chilly ngl, nobody talked and it was freezing.",
+  "this drink is cool af, perfect for a hot day.",
+  "this pool is cool af, perfect for a hot day.",
+  "this shade is cool af, perfect for a hot day."
+ ],
+ "counts": {
+  "can/able": {
+   "test": {
+    "families": 1,
+    "rows": 3
+   },
+   "train": {
+    "families": 4,
+    "rows": 12
+   },
+   "val": {
+    "families": 1,
+    "rows": 3
+   }
+  },
+  "can/container": {
+   "test": {
+    "families": 1,
+    "rows": 3
+   },
+   "train": {
+    "families": 4,
+    "rows": 12
+   },
+   "val": {
+    "families": 1,
+    "rows": 3
+   }
+  },
+  "chilly/cold": {
+   "test": {
+    "families": 2,
+    "rows": 6
+   },
+   "train": {
+    "families": 5,
+    "rows": 15
+   },
+   "val": {
+    "families": 2,
+    "rows": 6
+   }
+  },
+  "chilly/unfriendly": {
+   "test": {
+    "families": 2,
+    "rows": 6
+   },
+   "train": {
+    "families": 5,
+    "rows": 15
+   },
+   "val": {
+    "families": 2,
+    "rows": 6
+   }
+  },
+  "cool/chilly": {
+   "test": {
+    "families": 3,
+    "rows": 9
+   },
+   "train": {
+    "families": 8,
+    "rows": 24
+   },
+   "val": {
+    "families": 3,
+    "rows": 9
+   }
+  },
+  "cool/excellent": {
+   "test": {
+    "families": 2,
+    "rows": 6
+   },
+   "train": {
+    "families": 8,
+    "rows": 24
+   },
+   "val": {
+    "families": 2,
+    "rows": 6
+   }
+  },
+  "fly/insect": {
+   "test": {
+    "families": 1,
+    "rows": 3
+   },
+   "train": {
+    "families": 4,
+    "rows": 12
+   },
+   "val": {
+    "families": 1,
+    "rows": 3
+   }
+  },
+  "fly/travel_by_air": {
+   "test": {
+    "families": 1,
+    "rows": 3
+   },
+   "train": {
+    "families": 4,
+    "rows": 12
+   },
+   "val": {
+    "families": 1,
+    "rows": 3
+   }
+  },
+  "green/colour": {
+   "test": {
+    "families": 2,
+    "rows": 6
+   },
+   "train": {
+    "families": 4,
+    "rows": 12
+   },
+   "val": {
+    "families": 2,
+    "rows": 6
+   }
+  },
+  "green/nauseous": {
+   "test": {
+    "families": 2,
+    "rows": 6
+   },
+   "train": {
+    "families": 4,
+    "rows": 12
+   },
+   "val": {
+    "families": 2,
+    "rows": 6
+   }
+  },
+  "icy/cold": {
+   "test": {
+    "families": 2,
+    "rows": 6
+   },
+   "train": {
+    "families": 6,
+    "rows": 18
+   },
+   "val": {
+    "families": 2,
+    "rows": 6
+   }
+  },
+  "icy/unfriendly": {
+   "test": {
+    "families": 2,
+    "rows": 6
+   },
+   "train": {
+    "families": 5,
+    "rows": 15
+   },
+   "val": {
+    "families": 2,
+    "rows": 6
+   }
+  },
+  "rough/coarse": {
+   "test": {
+    "families": 2,
+    "rows": 6
+   },
+   "train": {
+    "families": 4,
+    "rows": 12
+   },
+   "val": {
+    "families": 2,
+    "rows": 6
+   }
+  },
+  "rough/unwell": {
+   "test": {
+    "families": 2,
+    "rows": 6
+   },
+   "train": {
+    "families": 4,
+    "rows": 12
+   },
+   "val": {
+    "families": 2,
+    "rows": 6
+   }
+  },
+  "sick/great": {
+   "test": {
+    "families": 2,
+    "rows": 6
+   },
+   "train": {
+    "families": 6,
+    "rows": 18
+   },
+   "val": {
+    "families": 2,
+    "rows": 6
+   }
+  },
+  "sick/ill": {
+   "test": {
+    "families": 2,
+    "rows": 6
+   },
+   "train": {
+    "families": 8,
+    "rows": 24
+   },
+   "val": {
+    "families": 2,
+    "rows": 6
+   }
+  },
+  "sweet/great": {
+   "test": {
+    "families": 3,
+    "rows": 9
+   },
+   "train": {
+    "families": 7,
+    "rows": 21
+   },
+   "val": {
+    "families": 3,
+    "rows": 9
+   }
+  },
+  "sweet/sugary": {
+   "test": {
+    "families": 3,
+    "rows": 9
+   },
+   "train": {
+    "families": 8,
+    "rows": 24
+   },
+   "val": {
+    "families": 3,
+    "rows": 9
+   }
+  },
+  "wicked/evil": {
+   "diagnostic": {
+    "families": 1,
+    "rows": 3
+   },
+   "test": {
+    "families": 3,
+    "rows": 9
+   },
+   "train": {
+    "families": 9,
+    "rows": 27
+   },
+   "val": {
+    "families": 3,
+    "rows": 9
+   }
+  },
+  "wicked/great": {
+   "diagnostic": {
+    "families": 1,
+    "rows": 3
+   },
+   "test": {
+    "families": 2,
+    "rows": 6
+   },
+   "train": {
+    "families": 8,
+    "rows": 24
+   },
+   "val": {
+    "families": 2,
+    "rows": 6
+   }
+  }
+ },
+ "diagnostic_families": [
+  "wicked/matched/v2/2"
+ ],
+ "format": "masked_sense_freeze/1",
+ "inventory": {
+  "anchors": {
+   "cold_temp": "cold",
+   "illness": "ill",
+   "praise": "awesome"
+  },
+  "dropped_families": {
+   "cool/chilly/12": "slang frame ('af') fights the temperature reading; dot: drop from main, cue conflicts go to the challenge set"
+  },
+  "rare_k": [
+   0,
+   2,
+   6
+  ],
+  "rare_targets": [
+   [
+    "sick",
+    "great"
+   ],
+   [
+    "cool",
+    "chilly"
+   ]
+  ],
+  "retired_anchors": {
+   "aloof": [
+    "unfriendly",
+    "un ##fr ##ien ##dly"
+   ]
+  },
+  "tokenizer_excluded": {
+   "frosty": "frost ##y"
+  },
+  "words": {
+   "can": [
+    [
+     "container",
+     "container"
+    ],
+    [
+     "able",
+     "able"
+    ]
+   ],
+   "chilly": [
+    [
+     "cold",
+     "cold_temp"
+    ],
+    [
+     "unfriendly",
+     "aloof"
+    ]
+   ],
+   "cool": [
+    [
+     "chilly",
+     "cold_temp"
+    ],
+    [
+     "excellent",
+     "praise"
+    ]
+   ],
+   "fly": [
+    [
+     "insect",
+     "insect"
+    ],
+    [
+     "travel_by_air",
+     "travel_by_air"
+    ]
+   ],
+   "frosty": [
+    [
+     "cold",
+     "cold_temp"
+    ],
+    [
+     "unfriendly",
+     "aloof"
+    ]
+   ],
+   "green": [
+    [
+     "colour",
+     "colour"
+    ],
+    [
+     "nauseous",
+     "illness"
+    ]
+   ],
+   "icy": [
+    [
+     "cold",
+     "cold_temp"
+    ],
+    [
+     "unfriendly",
+     "aloof"
+    ]
+   ],
+   "rough": [
+    [
+     "coarse",
+     "texture"
+    ],
+    [
+     "unwell",
+     "illness"
+    ]
+   ],
+   "sick": [
+    [
+     "ill",
+     "illness"
+    ],
+    [
+     "great",
+     "praise"
+    ]
+   ],
+   "sweet": [
+    [
+     "sugary",
+     "taste_sweet"
+    ],
+    [
+     "great",
+     "praise"
+    ]
+   ],
+   "wicked": [
+    [
+     "evil",
+     "evil"
+    ],
+    [
+     "great",
+     "praise"
+    ]
+   ]
+  }
+ },
+ "k0_donors": {
+  "cool/chilly": {
+   "concept": "cold_temp",
+   "donors": {
+    "chilly": {
+     "contrast_families": 5,
+     "eligible": true,
+     "families": 5,
+     "rotatable": true,
+     "rows": 15,
+     "sense": "cold"
+    },
+    "icy": {
+     "contrast_families": 5,
+     "eligible": true,
+     "families": 6,
+     "rotatable": true,
+     "rows": 18,
+     "sense": "cold"
+    }
+   },
+   "eligible_donors": [
+    "chilly",
+    "icy"
+   ],
+   "testable": true
+  },
+  "sick/great": {
+   "concept": "praise",
+   "donors": {
+    "cool": {
+     "contrast_families": 8,
+     "eligible": true,
+     "families": 8,
+     "rotatable": true,
+     "rows": 24,
+     "sense": "excellent"
+    },
+    "sweet": {
+     "contrast_families": 8,
+     "eligible": true,
+     "families": 7,
+     "rotatable": true,
+     "rows": 21,
+     "sense": "great"
+    },
+    "wicked": {
+     "contrast_families": 9,
+     "eligible": true,
+     "families": 8,
+     "rotatable": true,
+     "rows": 24,
+     "sense": "great"
+    }
+   },
+   "eligible_donors": [
+    "cool",
+    "sweet",
+    "wicked"
+   ],
+   "testable": true
+  }
+ },
+ "k_seed": 20261225,
+ "manifest_sha256": "2d29ff861df171a9a0536f16c27bd3a43793a9067a18674c792ab201d360ee00",
+ "preflight_sha256": "a699a4fab3590091f58f1ead6b6643b5320fcec04cfeca711896d2b85189514f",
+ "rare": {
+  "cool/chilly": {
+   "enough_for_max_k": true,
+   "k": {
+    "0": [],
+    "2": [
+     {
+      "family": "cool/chilly/3",
+      "text": "the shade felt cool against her skin after the hot walk."
+     },
+     {
+      "family": "cool/chilly/13",
+      "text": "it's way too cool for shorts at the pier rn."
+     }
+    ],
+    "6": [
+     {
+      "family": "cool/chilly/3",
+      "text": "the shade felt cool against her skin after the hot walk."
+     },
+     {
+      "family": "cool/chilly/13",
+      "text": "it's way too cool for shorts at the pier rn."
+     },
+     {
+      "family": "cool/chilly/9",
+      "text": "the benches were cool to the touch in the early morning."
+     },
+     {
+      "family": "cool/chilly/5",
+      "text": "let the cake rest until it is cool enough to touch."
+     },
+     {
+      "family": "cool/chilly/7",
+      "text": "the pool was nice and cool after the heatwave lol."
+     },
+     {
+      "family": "cool/chilly/2",
+      "text": "by evening the air over the harbour had turned cool."
+     }
+    ]
+   },
+   "train_families_available": 8
+  },
+  "sick/great": {
+   "enough_for_max_k": true,
+   "k": {
+    "0": [],
+    "2": [
+     {
+      "family": "sick/great/1",
+      "text": "the guitar solo at the gig was sick lol."
+     },
+     {
+      "family": "sick/great/6",
+      "text": "the beat on this remix is sick, i keep replaying it."
+     }
+    ],
+    "6": [
+     {
+      "family": "sick/great/1",
+      "text": "the guitar solo at the gig was sick lol."
+     },
+     {
+      "family": "sick/great/6",
+      "text": "the beat on this remix is sick, i keep replaying it."
+     },
+     {
+      "family": "sick/great/2",
+      "text": "your new bike is honestly sick, where'd you get it?"
+     },
+     {
+      "family": "sick/great/4",
+      "text": "bro the match last night was sick, best one yet."
+     },
+     {
+      "family": "sick/great/3",
+      "text": "ngl the graphics in that trailer are sick."
+     },
+     {
+      "family": "sick/great/8",
+      "text": "the drop at the rave was so sick, crowd went wild."
+     }
+    ]
+   },
+   "train_families_available": 6
+  }
+ },
+ "review_sha256": {
+  "v1_pass1": "6fe45243d07d481698dc28c24ed0e819f5dbb867dcee28367b80135f8c590056",
+  "v1_pass2": "281dc9a17180e6a14a82c25be98ab4b33feadd3aef750a0dd30d70da30eac2ef",
+  "v2_pass1": "05a897aa0b54cebdb28009aeb0be0b85782f44d65168af49330490d0e6e4b0fc",
+  "v2_pass2": "2c2bcc3d7844be61ca5eba378a0a56288df85a08378f039dc9579c8b0ff4402f"
+ },
+ "rows": [
+  {
+   "concept": "praise",
+   "family": "wicked/matched/v2/2",
+   "part": "diagnostic",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the joke was wicked, it made everyone's day.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/matched/v2/2",
+   "part": "diagnostic",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the joke was wicked, it ruined everyone's day.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/matched/v2/2",
+   "part": "diagnostic",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the prank was wicked, it made everyone's day.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/matched/v2/2",
+   "part": "diagnostic",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the prank was wicked, it ruined everyone's day.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/matched/v2/2",
+   "part": "diagnostic",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the surprise was wicked, it made everyone's day.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/matched/v2/2",
+   "part": "diagnostic",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the surprise was wicked, it ruined everyone's day.",
+   "word": "wicked"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/4",
+   "part": "test",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "visitors can buy tickets at the front desk.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/4",
+   "part": "test",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "visitors can buy tickets at the gate.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/4",
+   "part": "test",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "visitors can buy tickets at the kiosk.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/1",
+   "part": "test",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "recycle the can after you rinse out the paint.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/1",
+   "part": "test",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "recycle the can after you rinse out the sauce.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/1",
+   "part": "test",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "recycle the can after you rinse out the syrup.",
+   "word": "can"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/5",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "a chilly draught came under the door.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/5",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "a chilly draught came under the floorboards.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/5",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "a chilly draught came under the window frame.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/v2/1",
+   "part": "test",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "omg it's so chilly in this classroom, my teeth are chattering.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/v2/1",
+   "part": "test",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "omg it's so chilly in this flat, my teeth are chattering.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/v2/1",
+   "part": "test",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "omg it's so chilly in this tent, my teeth are chattering.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/2",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "her reply to the apology was polite but chilly.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/2",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "her reply to the invitation was polite but chilly.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/2",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "her reply to the request was polite but chilly.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/v2/1",
+   "part": "test",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "she was kinda chilly with me at the gym, no idea why.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/v2/1",
+   "part": "test",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "she was kinda chilly with me at the office, no idea why.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/v2/1",
+   "part": "test",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "she was kinda chilly with me at the party, no idea why.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/11",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "lol the campsite got cool fast once the sun went down.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/11",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "lol the patio got cool fast once the sun went down.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/11",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "lol the rooftop got cool fast once the sun went down.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/4",
+   "part": "test",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the forecast says tomorrow will be cool and cloudy in the hills.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/4",
+   "part": "test",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the forecast says tomorrow will be cool and cloudy in the morning.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/4",
+   "part": "test",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the forecast says tomorrow will be cool and cloudy in the north.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/v2/0",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "ngl it's kinda cool out tonight, bring a hoodie.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/v2/0",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "ngl it's kinda cool out tonight, bring a jacket.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/v2/0",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "ngl it's kinda cool out tonight, bring a scarf.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/5",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "dude, the claw machine at the arcade is cool, come try it.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/5",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "dude, the racing game at the arcade is cool, come try it.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/5",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "dude, the vr booth at the arcade is cool, come try it.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/9",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "that card trick you did was cool haha.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/9",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "that coin trick you did was cool haha.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/9",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "that yo-yo trick you did was cool haha.",
+   "word": "cool"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/1",
+   "part": "test",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "the fly kept buzzing around the fruit bowl.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/1",
+   "part": "test",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "the fly kept buzzing around the kitchen.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/1",
+   "part": "test",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "the fly kept buzzing around the lamp.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/2",
+   "part": "test",
+   "register": "casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "i'd rather fly than take the bus lol.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/2",
+   "part": "test",
+   "register": "casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "i'd rather fly than take the ferry lol.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/2",
+   "part": "test",
+   "register": "casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "i'd rather fly than take the train lol.",
+   "word": "fly"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/0",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "the doors were painted green to match the hedge.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/0",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "the railings were painted green to match the hedge.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/0",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "the shutters were painted green to match the hedge.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/1",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "after the rain the fields turned bright green.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/1",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "after the rain the hills turned bright green.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/1",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "after the rain the lawn turned bright green.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/0",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "he looked green after the boat ride and had to sit down.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/0",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "he looked green after the roller coaster and had to sit down.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/0",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "he looked green after the spinning ride and had to sit down.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/4",
+   "part": "test",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "i went totally green on the bus lol, never again.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/4",
+   "part": "test",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "i went totally green on the teacups lol, never again.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/4",
+   "part": "test",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "i went totally green on the waltzer lol, never again.",
+   "word": "green"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/3",
+   "part": "test",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the driveway was so icy i nearly slipped lol.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/3",
+   "part": "test",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the parking lot was so icy i nearly slipped lol.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/3",
+   "part": "test",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the sidewalk was so icy i nearly slipped lol.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/6",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the climbers faced icy conditions near the glacier.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/6",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the climbers faced icy conditions near the pass.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/6",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the climbers faced icy conditions near the summit.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/0",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the clerk replied with an icy stare.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/0",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the guard replied with an icy stare.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/0",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the headmaster replied with an icy stare.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/5",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the company sent an icy reply to the complaint.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/5",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the council sent an icy reply to the complaint.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/5",
+   "part": "test",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the landlord sent an icy reply to the complaint.",
+   "word": "icy"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/0",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the bark felt rough under her fingers.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/0",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the fabric felt rough under her fingers.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/0",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the stone felt rough under her fingers.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/2",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the fence was rough and covered in splinters.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/2",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the handle was rough and covered in splinters.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/2",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the plank was rough and covered in splinters.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/1",
+   "part": "test",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "you look rough, mate, maybe go home and lie down.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/1",
+   "part": "test",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "you look rough, mate, maybe go home and rest.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/1",
+   "part": "test",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "you look rough, mate, maybe go home and sleep.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/v2/1",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "my daughter felt rough this morning so she stayed off school.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/v2/1",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "my niece felt rough this morning so she stayed off school.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/v2/1",
+   "part": "test",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "my sister felt rough this morning so she stayed off school.",
+   "word": "rough"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/5",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that goal in the derby was sick, did you see it?",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/5",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that goal in the final was sick, did you see it?",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/5",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that goal in the second half was sick, did you see it?",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/9",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "his landing on the halfpipe was sick haha.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/9",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "his run on the halfpipe was sick haha.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/9",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "his spin on the halfpipe was sick haha.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/8",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "my daughter is sick again so i'm staying home with her.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/8",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "my kid is sick again so i'm staying home with her.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/8",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "my little sister is sick again so i'm staying home with her.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/9",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "felt so sick after the boat trip i had to lie down.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/9",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "felt so sick after the flight i had to lie down.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/9",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "felt so sick after the long drive i had to lie down.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/4",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "we scored front-row seats at the concert, so sweet.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/4",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "we scored front-row seats at the game, so sweet.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/4",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "we scored front-row seats at the show, so sweet.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/v2/2",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "sweet, the match is on for tonight!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/v2/2",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "sweet, the party is on for tonight!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/v2/2",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "sweet, the show is on for tonight!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/v2/3",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "got the console for half price, sweet!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/v2/3",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "got the jacket for half price, sweet!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/v2/3",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "got the tickets for half price, sweet!",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/10",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "ugh this coffee is too sweet, did you add extra sugar?",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/10",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "ugh this smoothie is too sweet, did you add extra sugar?",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/10",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "ugh this tea is too sweet, did you add extra sugar?",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/4",
+   "part": "test",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the apples from the orchard were sweet and juicy.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/4",
+   "part": "test",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the peaches from the orchard were sweet and juicy.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/4",
+   "part": "test",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the pears from the orchard were sweet and juicy.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/6",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "this cereal is way too sweet lol, my teeth hurt.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/6",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "this frosting is way too sweet lol, my teeth hurt.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/6",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "this milkshake is way too sweet lol, my teeth hurt.",
+   "word": "sweet"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/11",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "ngl the king in that movie was wicked, he poisoned everyone.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/11",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "ngl the sorcerer in that movie was wicked, he poisoned everyone.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/11",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "ngl the uncle in that movie was wicked, he poisoned everyone.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/7",
+   "part": "test",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the fairy tale ends when the wicked giant is finally defeated.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/7",
+   "part": "test",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the fairy tale ends when the wicked king is finally defeated.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/7",
+   "part": "test",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the fairy tale ends when the wicked troll is finally defeated.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/8",
+   "part": "test",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the prisoner admitted his wicked acts before the jury.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/8",
+   "part": "test",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the prisoner admitted his wicked acts before the priest.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/8",
+   "part": "test",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the prisoner admitted his wicked acts before the tribunal.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/2",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the jumps at the skate park were wicked today.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/2",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the ramps at the skate park were wicked today.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/2",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the tricks at the skate park were wicked today.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/5",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the bassline on that track is wicked haha.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/5",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the chorus on that track is wicked haha.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/5",
+   "part": "test",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the drop on that track is wicked haha.",
+   "word": "wicked"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "the ant can lift twice its own weight.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "the crane can lift twice its own weight.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "the machine can lift twice its own weight.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "only the committee can approve the request.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "only the director can approve the request.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "only the manager can approve the request.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/2",
+   "part": "train",
+   "register": "casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "my cousin can speak three languages lol.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/2",
+   "part": "train",
+   "register": "casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "my neighbour can speak three languages lol.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/2",
+   "part": "train",
+   "register": "casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "my roommate can speak three languages lol.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "the boat can hold up to fifty people.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "the hall can hold up to fifty people.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "the lift can hold up to fifty people.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "she opened a can of beans for lunch.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "she opened a can of soup for lunch.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "she opened a can of tuna for lunch.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/2",
+   "part": "train",
+   "register": "casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "grab me a can of cola from the fridge.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "grab me a can of lemonade from the fridge.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/2",
+   "part": "train",
+   "register": "casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "grab me a can of soda from the fridge.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "the can of oil had rusted at the edges.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "the can of paint had rusted at the edges.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "the can of polish had rusted at the edges.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "he kicked an empty can along the alley.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "he kicked an empty can along the platform.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "he kicked an empty can along the street.",
+   "word": "can"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the church was chilly before the heating came on.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the classroom was chilly before the heating came on.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the hall was chilly before the heating came on.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "it turned chilly once the sun went behind the clouds.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "it turned chilly once the sun went behind the hills.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "it turned chilly once the sun went behind the trees.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "bring a jumper, because the cabin gets chilly at night.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "bring a jumper, because the coast gets chilly at night.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "bring a jumper, because the desert gets chilly at night.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the morning was chilly and damp along the canal.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the morning was chilly and damp along the shore.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the morning was chilly and damp along the towpath.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/7",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the evenings remained chilly well into the spring.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/7",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the mornings remained chilly well into the spring.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/7",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the nights remained chilly well into the spring.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the committee gave the newcomers a chilly reception.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the neighbours gave the newcomers a chilly reception.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the staff gave the newcomers a chilly reception.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "relations between the two countries remained chilly for years.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "relations between the two families remained chilly for years.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "relations between the two firms remained chilly for years.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/4",
+   "part": "train",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "his cousins were so chilly to me at dinner, idk why.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/4",
+   "part": "train",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "his friends were so chilly to me at dinner, idk why.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/4",
+   "part": "train",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "his parents were so chilly to me at dinner, idk why.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/6",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "after the argument the atmosphere grew chilly between them.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/6",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "after the argument the mood grew chilly between them.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/6",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "after the argument the silence grew chilly between them.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/v2/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the committee's reaction to the proposal was distinctly chilly.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/v2/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the committee's reply to the proposal was distinctly chilly.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/v2/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the committee's response to the proposal was distinctly chilly.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/13",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "it's way too cool for shorts at the beach rn.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/13",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "it's way too cool for shorts at the pier rn.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/13",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "it's way too cool for shorts at the skatepark rn.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "by evening the air over the harbour had turned cool.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "by evening the air over the lake had turned cool.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "by evening the air over the valley had turned cool.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the breeze felt cool against her skin after the hot walk.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the shade felt cool against her skin after the hot walk.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the water felt cool against her skin after the hot walk.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "let the cake rest until it is cool enough to touch.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "let the kettle rest until it is cool enough to touch.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "let the pan rest until it is cool enough to touch.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "it's kinda cool out tonight, grab your coat.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "it's kinda cool out tonight, grab your hoodie.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "it's kinda cool out tonight, grab your scarf.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/7",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the basement was nice and cool after the heatwave lol.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/7",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the breeze was nice and cool after the heatwave lol.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/7",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the pool was nice and cool after the heatwave lol.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/8",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "a cool wind came off the mountains before the rain.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/8",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "a cool wind came off the river before the rain.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/8",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "a cool wind came off the sea before the rain.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/9",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the benches were cool to the touch in the early morning.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/9",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the railings were cool to the touch in the early morning.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/9",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the tiles were cool to the touch in the early morning.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "your new haircut is really cool, i love it.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "your new sticker is really cool, i love it.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "your new tattoo is really cool, i love it.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "that drawing you showed me was so cool!",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "that magic trick you showed me was so cool!",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "that video you showed me was so cool!",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/3",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "omg the ending of that book was cool.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/3",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "omg the ending of that episode was cool.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/3",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "omg the ending of that movie was cool.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "it was cool to meet the author after the show.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "it was cool to meet the band after the show.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "it was cool to meet the cast after the show.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/7",
+   "part": "train",
+   "register": "disputed",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "my brother got a cool drone for his birthday.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/7",
+   "part": "train",
+   "register": "disputed",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "my brother got a cool skateboard for his birthday.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/7",
+   "part": "train",
+   "register": "disputed",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "my brother got a cool telescope for his birthday.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/8",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "the students found the visiting astronaut genuinely cool and inspiring.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/8",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "the students found the visiting inventor genuinely cool and inspiring.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/8",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "the students found the visiting pilot genuinely cool and inspiring.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "your hat is so cool, where did you get it?",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "your jacket is so cool, where did you get it?",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "your phone case is so cool, where did you get it?",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "that episode was cool, let's watch it again.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "that film was cool, let's watch it again.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "that trailer was cool, let's watch it again.",
+   "word": "cool"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "a fly landed on the jam.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "a fly landed on the table.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "a fly landed on the window.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/2",
+   "part": "train",
+   "register": "casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "there's a fly in my coffee ugh.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/2",
+   "part": "train",
+   "register": "casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "there's a fly in my drink ugh.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/2",
+   "part": "train",
+   "register": "casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "there's a fly in my soup ugh.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "the spider caught a fly in the corner.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "the spider caught a fly in the doorway.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "the spider caught a fly in the garden.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "the cow flicked its tail at a fly near the fence.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "the cow flicked its tail at a fly near the gate.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "the cow flicked its tail at a fly near the trough.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "we will fly to boston on friday.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "we will fly to madrid on friday.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "we will fly to tokyo on friday.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "the team will fly home after the conference.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "the team will fly home after the final.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "the team will fly home after the tournament.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "the delegates fly out of geneva tomorrow.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "the delegates fly out of lima tomorrow.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "the delegates fly out of nairobi tomorrow.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "it is cheaper to fly in the off-season.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "it is cheaper to fly in the spring.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "it is cheaper to fly in the winter.",
+   "word": "fly"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "the hedge had green leaves even in winter.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "the shrub had green leaves even in winter.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "the tree had green leaves even in winter.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "the lamp glowed green in the dark.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "the screen glowed green in the dark.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "the sign glowed green in the dark.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/6",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "the walls of the kitchen were a pale green.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/6",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "the walls of the nursery were a pale green.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/6",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "the walls of the study were a pale green.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/7",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "i bought a green hat for the party.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/7",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "i bought a green scarf for the party.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/7",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "i bought a green shirt for the party.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "half the class turned green when the ferry hit the swell.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "half the passengers turned green when the ferry hit the swell.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "half the tour group turned green when the ferry hit the swell.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "the intern went green at the sight of the blood.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "the student went green at the sight of the blood.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "the visitor went green at the sight of the blood.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "she felt green as the boat pitched in the storm.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "she felt green as the plane pitched in the storm.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "she felt green as the ship pitched in the storm.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/v2/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "halfway through the boat trip he turned green and asked to stop.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/v2/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "halfway through the bus ride he turned green and asked to stop.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/v2/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "halfway through the drive he turned green and asked to stop.",
+   "word": "green"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "drivers were warned that the bridges would be icy overnight.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "drivers were warned that the junctions would be icy overnight.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "drivers were warned that the roads would be icy overnight.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "an icy wind blew across the harbour.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "an icy wind blew across the moor.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "an icy wind blew across the plain.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the water in the fjord was icy even in june.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the water in the lake was icy even in june.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the water in the stream was icy even in june.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "her hands were icy after the walk along the beach.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "her hands were icy after the walk along the pier.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "her hands were icy after the walk along the ridge.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the path turned icy after the overnight freeze.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the puddles turned icy after the overnight freeze.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the steps turned icy after the overnight freeze.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the hill was icy so we stayed in lol.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the pavement was icy so we stayed in lol.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the road was icy so we stayed in lol.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "her voice grew icy when the question came up.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "her voice grew icy when the rumour came up.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "her voice grew icy when the subject came up.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the manager treated the reporters with icy politeness.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the minister treated the reporters with icy politeness.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the spokesman treated the reporters with icy politeness.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/3",
+   "part": "train",
+   "register": "disputed",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the cashier was so icy when we asked for a refund.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/3",
+   "part": "train",
+   "register": "disputed",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the manager was so icy when we asked for a refund.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/3",
+   "part": "train",
+   "register": "disputed",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the receptionist was so icy when we asked for a refund.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the meeting fell into an icy silence after the remark.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the room fell into an icy silence after the remark.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the table fell into an icy silence after the remark.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/7",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the chairman gave the latecomer an icy welcome.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/7",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the host gave the latecomer an icy welcome.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/7",
+   "part": "train",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the teacher gave the latecomer an icy welcome.",
+   "word": "icy"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "sand the frame until it is no longer rough.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "sand the shelf until it is no longer rough.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "sand the table until it is no longer rough.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/4",
+   "part": "train",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "this blanket is so rough it scratches lol.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/4",
+   "part": "train",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "this sweater is so rough it scratches lol.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/4",
+   "part": "train",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "this towel is so rough it scratches lol.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the path became rough and stony near the cliffs.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the path became rough and stony near the quarry.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the path became rough and stony near the ridge.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/v2/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the cat's tongue felt rough against her arm.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/v2/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the cat's tongue felt rough against her cheek.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/v2/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the cat's tongue felt rough against her hand.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "she felt rough all morning and missed the lecture.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "she felt rough all morning and missed the meeting.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "she felt rough all morning and missed the service.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/3",
+   "part": "train",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "been feeling pretty rough since the flight, might see a doctor.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "been feeling pretty rough since the trip, might see a doctor.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/3",
+   "part": "train",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "been feeling pretty rough since the weekend, might see a doctor.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "the boy said he still felt rough after the fever broke.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "the patient said he still felt rough after the fever broke.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/4",
+   "part": "train",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "the runner said he still felt rough after the fever broke.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "ugh i feel rough today, this cough is killing me.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "ugh i feel rough today, this hangover is killing me.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "ugh i feel rough today, this sore throat is killing me.",
+   "word": "rough"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the guitar solo at the festival was sick lol.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the guitar solo at the gig was sick lol.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the guitar solo at the show was sick lol.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/2",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "your new bike is honestly sick, where'd you get it?",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/2",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "your new board is honestly sick, where'd you get it?",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/2",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "your new jacket is honestly sick, where'd you get it?",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/3",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "ngl the graphics in that demo are sick.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/3",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "ngl the graphics in that game are sick.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/3",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "ngl the graphics in that trailer are sick.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/4",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "bro the match last night was sick, best one yet.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/4",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "bro the party last night was sick, best one yet.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/4",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "bro the set last night was sick, best one yet.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the beat on this mixtape is sick, i keep replaying it.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the beat on this remix is sick, i keep replaying it.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the beat on this track is sick, i keep replaying it.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/8",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the drop at the club was so sick, crowd went wild.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/8",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the drop at the concert was so sick, crowd went wild.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/8",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the drop at the rave was so sick, crowd went wild.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "the patient in room four was too sick to answer questions.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "the patient in the end bed was too sick to answer questions.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "the patient in ward six was too sick to answer questions.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "half of the choir felt sick after the flu went around.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "half of the class felt sick after the flu went around.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "half of the office felt sick after the flu went around.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/10",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "bro i was so sick after that flight, couldn't even get up.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/10",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "bro i was so sick after that kebab, couldn't even get up.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/10",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "bro i was so sick after that night out, couldn't even get up.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/11",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "staying in tonight, i'm sick and my head hurts.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/11",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "staying in tonight, i'm sick and my stomach hurts.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/11",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "staying in tonight, i'm sick and my throat hurts.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "the nurse noticed that the boy looked sick and pale.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "the nurse noticed that the old man looked sick and pale.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "the nurse noticed that the visitor looked sick and pale.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "she was sick on the morning of the exam and could not attend.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "she was sick on the morning of the interview and could not attend.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/5",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "she was sick on the morning of the wedding and could not attend.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/7",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "ugh i've been sick in bed with a fever all day.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/7",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "ugh i've been sick in bed with a fever all week.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/7",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "ugh i've been sick in bed with a fever all weekend.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/v2/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "he stayed in bed all week because he was sick with a fever.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/v2/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "he stayed in bed for three days because he was sick with a fever.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/v2/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "he stayed in bed over the weekend because he was sick with a fever.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "you got the internship? sweet, congrats!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "you got the job? sweet, congrats!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "you got the scholarship? sweet, congrats!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/3",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "free drinks tonight? sweet!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/3",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "free pizza tonight? sweet!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/3",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "free tickets tonight? sweet!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the ride on the new coaster was sweet, let's go again.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the ride on the new water slide was sweet, let's go again.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the ride on the new zipline was sweet, let's go again.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/8",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "dude the apartment we got is sweet, way better than last year.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/8",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "dude the booth we got is sweet, way better than last year.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/8",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "dude the campsite we got is sweet, way better than last year.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "you got front row seats for the concert? sweet!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "you got front row seats for the final? sweet!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "you got front row seats for the premiere? sweet!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that car has sweet rims!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that motorbike has sweet rims!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that truck has sweet rims!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/pair/2",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the contest was sweet, we won tickets!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/pair/2",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the draw was sweet, we won tickets!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/pair/2",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the raffle was sweet, we won tickets!",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/pair/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the sauce was sweet, almost like candy.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/pair/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the tea was sweet, almost like candy.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/pair/2",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the wine was sweet, almost like candy.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the icing tasted too sweet for most of the guests.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the punch tasted too sweet for most of the guests.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the sauce tasted too sweet for most of the guests.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/11",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "lol the hot chocolate at that cafe is so sweet it hurts.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/11",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "lol the latte at that cafe is so sweet it hurts.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/11",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "lol the pancake syrup at that cafe is so sweet it hurts.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/13",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the brownies came out way too sweet again lol.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/13",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the cookies came out way too sweet again lol.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/13",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the muffins came out way too sweet again lol.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the chef said the custard should be sweet but not heavy.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the chef said the dessert should be sweet but not heavy.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the chef said the syrup should be sweet but not heavy.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/7",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the candy floss at the fair was super sweet and sticky.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/7",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the fudge at the fair was super sweet and sticky.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/7",
+   "part": "train",
+   "register": "disputed",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the toffee at the fair was super sweet and sticky.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/8",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the wine was sweet rather than dry, which suited the cheese.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/8",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the wine was sweet rather than dry, which suited the dessert.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/8",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the wine was sweet rather than dry, which suited the fruit.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/v2/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the glaze turns sweet as the sugar caramelises.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/v2/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the onion turns sweet as the sugar caramelises.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/v2/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "the sauce turns sweet as the sugar caramelises.",
+   "word": "sweet"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "in the story, the queen was wicked and cruel to everyone.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "in the story, the sorcerer was wicked and cruel to everyone.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/0",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "in the story, the stepmother was wicked and cruel to everyone.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the sermon warned that wicked deeds would be judged.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the sermon warned that wicked deeds would be punished.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/1",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the sermon warned that wicked deeds would be remembered.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/10",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the queen in that show is so wicked lol, i hate her.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/10",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the stepmom in that show is so wicked lol, i hate her.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/10",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the villain in that show is so wicked lol, i hate her.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/12",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "omg the aunt in chapter ten is so wicked, she lied to everyone.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/12",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "omg the governess in chapter ten is so wicked, she lied to everyone.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/12",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "omg the witch in chapter ten is so wicked, she lied to everyone.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "it was a wicked thing to lie to the children like that.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "it was a wicked thing to lie to the court like that.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/3",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "it was a wicked thing to lie to the widow like that.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/6",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "he had a wicked plan to ruin the family business.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/6",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "he had a wicked plan to ruin the festival.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/6",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "he had a wicked plan to ruin the harvest.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/9",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the play's wicked advisor schemes against the young prince.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/9",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the play's wicked duke schemes against the young prince.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/9",
+   "part": "train",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the play's wicked uncle schemes against the young prince.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the queen in that show is so wicked, i hate her.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the stepmother in that show is so wicked, i hate her.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the witch in that show is so wicked, i hate her.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "that's a wicked thing to do to a friend tbh.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "that's a wicked thing to do to a kid tbh.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "that's a wicked thing to do to a puppy tbh.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that festival was wicked, mate, best one all year.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that gig was wicked, mate, best one all year.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that match was wicked, mate, best one all year.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/3",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "we had a wicked time at the concert last night.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/3",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "we had a wicked time at the fair last night.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/3",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "we had a wicked time at the party last night.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/4",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "ngl that album is wicked, lend it to me?",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/4",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "ngl that game is wicked, lend it to me?",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/4",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "ngl that jacket is wicked, lend it to me?",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "you got tickets to the final? that's wicked!",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "you got tickets to the premiere? that's wicked!",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/6",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "you got tickets to the show? that's wicked!",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/7",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the fireworks over the castle were wicked.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/7",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the fireworks over the pier were wicked.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/7",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the fireworks over the river were wicked.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/9",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "this arcade is wicked, we should come back next week.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/9",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "this cafe is wicked, we should come back next week.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/9",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "this water park is wicked, we should come back next week.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "your new boots look wicked!",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "your new headphones look wicked!",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/v2/0",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "your new trainers look wicked!",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that gig was wicked, we have to go again!",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that ride was wicked, we have to go again!",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/v2/1",
+   "part": "train",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that trip was wicked, we have to go again!",
+   "word": "wicked"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "the drone can run for hours without charging.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "the laptop can run for hours without charging.",
+   "word": "can"
+  },
+  {
+   "concept": "able",
+   "family": "can/able/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "able",
+   "text": "the radio can run for hours without charging.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/4",
+   "part": "val",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "there was one can of corn left in the cupboard.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/4",
+   "part": "val",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "there was one can of peaches left in the cupboard.",
+   "word": "can"
+  },
+  {
+   "concept": "container",
+   "family": "can/container/4",
+   "part": "val",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "container",
+   "text": "there was one can of tomatoes left in the cupboard.",
+   "word": "can"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/4",
+   "part": "val",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "it's so chilly in this car, shut the window pls.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/4",
+   "part": "val",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "it's so chilly in this office, shut the window pls.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/4",
+   "part": "val",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "it's so chilly in this room, shut the window pls.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/v2/2",
+   "part": "val",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "ugh the bus stop is chilly this morning, wear gloves.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/v2/2",
+   "part": "val",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "ugh the platform is chilly this morning, wear gloves.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "chilly/cold/v2/2",
+   "part": "val",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "ugh the walk to school is chilly this morning, wear gloves.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/3",
+   "part": "val",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the meeting with the director was chilly and short.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/3",
+   "part": "val",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the meeting with the inspector was chilly and short.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/3",
+   "part": "val",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the meeting with the landlord was chilly and short.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/7",
+   "part": "val",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the developers received a chilly welcome from the locals.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/7",
+   "part": "val",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the inspectors received a chilly welcome from the locals.",
+   "word": "chilly"
+  },
+  {
+   "concept": "aloof",
+   "family": "chilly/unfriendly/7",
+   "part": "val",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "the tourists received a chilly welcome from the locals.",
+   "word": "chilly"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/0",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the cave stays cool even in the middle of summer.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/0",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the cellar stays cool even in the middle of summer.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/0",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "the stone church stays cool even in the middle of summer.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/1",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "keep the flour in a cool, dry place away from sunlight.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/1",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "keep the medicine in a cool, dry place away from sunlight.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/1",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "keep the seeds in a cool, dry place away from sunlight.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/10",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "ngl it's pretty cool in the garden today, bring a jacket.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/10",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "ngl it's pretty cool in the park today, bring a jacket.",
+   "word": "cool"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "cool/chilly/10",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "chilly",
+   "text": "ngl it's pretty cool in the stadium today, bring a jacket.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/2",
+   "part": "val",
+   "register": "disputed",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "the museum had a cool display about robots.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/2",
+   "part": "val",
+   "register": "disputed",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "the museum had a cool exhibit about robots.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/2",
+   "part": "val",
+   "register": "disputed",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "the museum had a cool workshop about robots.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/4",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "the children thought the science fair was very cool.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/4",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "the children thought the science lesson was very cool.",
+   "word": "cool"
+  },
+  {
+   "concept": "praise",
+   "family": "cool/excellent/4",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "excellent",
+   "text": "the children thought the science show was very cool.",
+   "word": "cool"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "a single fly crawled across the ceiling.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "a single fly crawled across the page.",
+   "word": "fly"
+  },
+  {
+   "concept": "insect",
+   "family": "fly/insect/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "insect",
+   "text": "a single fly crawled across the plate.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "the doctors will fly the child to the city hospital.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "the doctors will fly the donor organ to the city hospital.",
+   "word": "fly"
+  },
+  {
+   "concept": "travel_by_air",
+   "family": "fly/travel_by_air/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "pos_control",
+   "sense": "travel_by_air",
+   "text": "the doctors will fly the patient to the city hospital.",
+   "word": "fly"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/2",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "she wore a green dress to the dance.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/2",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "she wore a green dress to the gala.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/2",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "she wore a green dress to the wedding.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/3",
+   "part": "val",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "his beard is green now lol, he dyed it.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/3",
+   "part": "val",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "his fringe is green now lol, he dyed it.",
+   "word": "green"
+  },
+  {
+   "concept": "colour",
+   "family": "green/colour/3",
+   "part": "val",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "colour",
+   "text": "his hair is green now lol, he dyed it.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/2",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "you look a bit green, was it the car ride?",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/2",
+   "part": "val",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "you look a bit green, was it the curry?",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/2",
+   "part": "val",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "you look a bit green, was it the oysters?",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/7",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "the child looked green and asked to stop the car.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/7",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "the guest looked green and asked to stop the car.",
+   "word": "green"
+  },
+  {
+   "concept": "illness",
+   "family": "green/nauseous/7",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "nauseous",
+   "text": "the passenger looked green and asked to stop the car.",
+   "word": "green"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/7",
+   "part": "val",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the deck was icy and hard to stand on.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/7",
+   "part": "val",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the ramp was icy and hard to stand on.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/7",
+   "part": "val",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "the slope was icy and hard to stand on.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/v2/0",
+   "part": "val",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "careful, the driveway is super icy, i nearly slipped.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/v2/0",
+   "part": "val",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "careful, the path is super icy, i nearly slipped.",
+   "word": "icy"
+  },
+  {
+   "concept": "cold_temp",
+   "family": "icy/cold/v2/0",
+   "part": "val",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "cold",
+   "text": "careful, the sidewalk is super icy, i nearly slipped.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/6",
+   "part": "val",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "there was an icy distance between the brothers.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/6",
+   "part": "val",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "there was an icy distance between the colleagues.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/6",
+   "part": "val",
+   "register": "not_casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "there was an icy distance between the rivals.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/v2/0",
+   "part": "val",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "he gave me an icy stare across the bar, so awkward.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/v2/0",
+   "part": "val",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "he gave me an icy stare across the room, so awkward.",
+   "word": "icy"
+  },
+  {
+   "concept": "aloof",
+   "family": "icy/unfriendly/v2/0",
+   "part": "val",
+   "register": "casual",
+   "role": "cold_donor",
+   "sense": "unfriendly",
+   "text": "he gave me an icy stare across the table, so awkward.",
+   "word": "icy"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/3",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "his hands were rough from years of work on the building sites.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/3",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "his hands were rough from years of work on the docks.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/3",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "his hands were rough from years of work on the farm.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/v2/0",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the bark had a rough surface that scratched the skin.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/v2/0",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the old table had a rough surface that scratched the skin.",
+   "word": "rough"
+  },
+  {
+   "concept": "texture",
+   "family": "rough/coarse/v2/0",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "coarse",
+   "text": "the stone wall had a rough surface that scratched the skin.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/0",
+   "part": "val",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "i feel rough today, think i'm coming down with a bug.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/0",
+   "part": "val",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "i feel rough today, think i'm coming down with something.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/0",
+   "part": "val",
+   "register": "casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "i feel rough today, think i'm coming down with the flu.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/6",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "he looked rough and pale when he came back from the clinic.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/6",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "he looked rough and pale when he came back from the doctor.",
+   "word": "rough"
+  },
+  {
+   "concept": "illness",
+   "family": "rough/unwell/6",
+   "part": "val",
+   "register": "not_casual",
+   "role": "exploratory",
+   "sense": "unwell",
+   "text": "he looked rough and pale when he came back from the hospital.",
+   "word": "rough"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/0",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "dude that jump you landed was sick!",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/0",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "dude that kickflip you landed was sick!",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/0",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "dude that trick you landed was sick!",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/7",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "omg the view from the ferris wheel was sick!",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/7",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "omg the view from the rooftop was sick!",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sick/great/7",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "omg the view from the summit was sick!",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/4",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "the vet said the cat had been sick for several days.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/4",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "the vet said the dog had been sick for several days.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/4",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "the vet said the horse had been sick for several days.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/v2/1",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "staff who feel sick are asked to stay away from the kitchen.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/v2/1",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "staff who feel sick are asked to stay away from the nursery.",
+   "word": "sick"
+  },
+  {
+   "concept": "illness",
+   "family": "sick/ill/v2/1",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "ill",
+   "text": "staff who feel sick are asked to stay away from the office.",
+   "word": "sick"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/1",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that jump you just did was sweet dude.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/1",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that move you just did was sweet dude.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/1",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that trick you just did was sweet dude.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/2",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the new logo looks sweet, nice work.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/2",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the new poster looks sweet, nice work.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/2",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the new website looks sweet, nice work.",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/9",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that last-minute basket was sweet, we won!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/9",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that last-minute catch was sweet, we won!",
+   "word": "sweet"
+  },
+  {
+   "concept": "praise",
+   "family": "sweet/great/9",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "that last-minute goal was sweet, we won!",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/1",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "ripe dates are naturally sweet and need no sugar.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/1",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "ripe figs are naturally sweet and need no sugar.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/1",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "ripe mangoes are naturally sweet and need no sugar.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/12",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "these cherries are super sweet, want one?",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/12",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "these grapes are super sweet, want one?",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/12",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "these strawberries are super sweet, want one?",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "she found the cake far too sweet to finish.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "she found the cocktail far too sweet to finish.",
+   "word": "sweet"
+  },
+  {
+   "concept": "taste_sweet",
+   "family": "sweet/sugary/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "sugary",
+   "text": "she found the lemonade far too sweet to finish.",
+   "word": "sweet"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/2",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the villagers feared the wicked baron who lived in the tower.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/2",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the villagers feared the wicked witch who lived in the tower.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/2",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the villagers feared the wicked wizard who lived in the tower.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/4",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the old ballad described the tyrant as truly wicked.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/4",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the old chronicle described the tyrant as truly wicked.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/4",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the old legend described the tyrant as truly wicked.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the bishop called the scheme wicked and dishonest.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the council called the scheme wicked and dishonest.",
+   "word": "wicked"
+  },
+  {
+   "concept": "evil",
+   "family": "wicked/evil/5",
+   "part": "val",
+   "register": "not_casual",
+   "role": "primary",
+   "sense": "evil",
+   "text": "the judge called the scheme wicked and dishonest.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/8",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "honestly the comeback he pulled off was wicked.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/8",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "honestly the header he pulled off was wicked.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/8",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "honestly the save he pulled off was wicked.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/v2/2",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the bassline on that track is wicked.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/v2/2",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the chorus on that track is wicked.",
+   "word": "wicked"
+  },
+  {
+   "concept": "praise",
+   "family": "wicked/great/v2/2",
+   "part": "val",
+   "register": "casual",
+   "role": "primary",
+   "sense": "great",
+   "text": "the guitar riff on that track is wicked.",
+   "word": "wicked"
+  }
+ ],
+ "split_seed": 20261224,
+ "train_rows_by_k": {
+  "cool/chilly": {
+   "0": 321,
+   "2": 323,
+   "6": 327
+  },
+  "sick/great": {
+   "0": 327,
+   "2": 329,
+   "6": 333
+  }
+ }
+}

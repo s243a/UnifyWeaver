@@ -205,3 +205,20 @@ chilly 14, cool excellent 12, wicked evil 16, wicked great 13, sweet sugary 14, 
 cold 9, chilly unfriendly 9, icy cold 10, icy unfriendly 9; 141 families, 423 rows. These are
 pre-split counts; the split and the k = 0/2/6 subsamples are frozen next.
 
+### Freeze (Dec 24, `freeze.py`, `results/freeze_v2.json`)
+
+Run once after the final preflight (`results/preflight_v2.json`, attempt 2: every remaining word and
+anchor is one WordPiece; attempt 1 is kept as `preflight_v2_attempt1.json`). Seeds declared in the
+script before it ran (split 20261224, k 20261225); no reroll. Locked rows are the families kept by both
+passes of their batch; exploratory words and POS controls use single-pass survival for v1 rows. The
+wicked matched frame is held out as a one-family descriptive diagnostic. Split by whole families over
+(word, sense) strata; k = 0/2/6 is one condition per rare target (that target's training positives
+removed, the other target whole), adding one row from each of 2 and 6 distinct training families,
+nested. Validation and test are shared by every condition and arm. The 12 abstention rows and the 9
+challenge rows stay out of fitting and thresholds.
+
+At k = 0 both transfer claims are testable: sick/great has the praise donors cool, sweet and wicked
+(each with training families on its other sense); cool/chilly has the cold donors chilly (5 families)
+and icy (6), each contrasted by 5 unfriendly families. sick/great has exactly 6 training families, so
+k = 6 uses all of them. Manifest sha256 2d29ff861df1….
+
