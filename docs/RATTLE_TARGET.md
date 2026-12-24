@@ -1248,8 +1248,12 @@ forever or to stop on a later error; anything else is refused
     and makes the compiler keep a level for the condition.
   - The compiler unified the variable maps of two branches, so a variable of
     one could become a variable or a constant of the other in the code after
-    them. This one is fixed in `wam_target.pl`, for every target. The first two
-    are worked around for Rattle only; other WAM targets still have them.
+    them.
+
+  All three are now fixed in `wam_target.pl`, for every target. The rewrite
+  stays for now. The shared fix initialises a variable with
+  `put_variable Yn, Yn`, which this target's translator does not accept yet;
+  after the rewrite the compiler finds nothing left to initialise.
 
   `user:` qualifications, which the preflight accepts, are taken off the goals
   first (`user:!` is a cut, however often qualified), so neither rule misses one;

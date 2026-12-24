@@ -1231,6 +1231,185 @@ test_wam_nested_negation_emits_allocate :-
     ;   fail_test(Test, 'nested negation clause emitted without an environment frame')
     ).
 
+%% ---------------------------------------------------------------------
+%% Branch variables and nested cuts. The answers are checked on the
+%% backends (w3_* conformance programs, test_rattle_wam_random.pl); here
+%% the emitted code is, in both cut modes.
+%% ---------------------------------------------------------------------
+:- dynamic user:bv_else/2, user:bv_then/2, user:bv_right/1, user:bv_left/1, user:bv_fail_then/2,
+           user:bv_neg/2, user:bv_neg_arm/1, user:bv_forall/1, user:bv_cond_then/2, user:bv_nested/2,
+           user:bv_deep/2, user:bv_call/2, user:bv_alias/2, user:bv_retry/2, user:bv_once/1,
+           user:bv_once_first/1, user:bv_findall/2, user:bv_bare/2, user:bv_qualified/2,
+           user:bv_both/2, user:bv_both_nested/2, user:bv_else_fails/2, user:bv_local/2,
+           user:bv_agg/2, user:bv_two/3, user:bv_p/1, user:bv_k/2.
+user:bv_p(1).
+user:bv_p(2).
+user:bv_k(X, X).
+user:bv_else(X, Y) :- ( X > 1 -> true ; Z = 1 ), Y = f(Z).
+user:bv_then(X, Y) :- ( X > 1 -> Z = X ; true ), Y = f(Z, Z).
+user:bv_right(Y) :- ( fail ; Z = 1 ), Y = f(Z).
+user:bv_left(Y) :- ( Z = 1 ; true ), Y = f(Z).
+user:bv_fail_then(X, Y) :- ( X > 1 -> fail ; Z = 1 ), Y = f(Z).
+user:bv_neg(X, Y) :- \+ ( bv_p(Z), Z > X ), Y = f(Z).
+user:bv_neg_arm(Y) :- ( \+ ( bv_p(Z), Z > 5 ), bv_k(Z, Y) ; Y = none ).
+user:bv_forall(Y) :- forall(bv_p(Z), Z > 0), bv_k(Z, 3), Y = Z.
+user:bv_cond_then(X, Y) :- ( ( X = 1 ; bv_p(Z) ) -> bv_k(Z, Y) ; Y = none ).
+user:bv_nested(X, R) :-
+    ( X > 1, ( X > 2 -> A = big ; B = mid ), R0 = [A, B] ; R0 = [B] ), R = r(B, R0).
+user:bv_deep(X, Y) :- ( X > 1 -> ( X > 2 -> ( X > 3 -> Z = 4 ; true ) ; Z = 2 ) ; true ), bv_k(Z, Y).
+user:bv_call(X, Y) :- ( X > 1 -> true ; Z = 1 ), bv_k(Z, W), bv_k(W, V), Y = f(Z, V).
+user:bv_alias(X, Y) :- ( X > 1 -> A = Z ; true ), Z = 1, Y = f(Z, A).
+user:bv_retry(X, Y) :- ( bv_p(Z), bv_k(Z, X) ; bv_p(Y) ), bv_p(Z).
+user:bv_once(Y) :- once(( bv_p(X), ( X > 5 -> true ; Z = X ), bv_k(Z, Y) )).
+user:bv_once_first(ok) :- once(( bv_p(X), bv_k(X, Z), Z =:= 1 )).
+user:bv_findall(X, L) :- findall(Z-Y, ( ( X > 1 -> true ; Z = 1 ), bv_k(Z, Y) ), L).
+user:bv_bare(X, Y) :- ( X > 1 -> ( X > 2 ; Z = 1 ) ), Y = f(Z).
+user:bv_agg(Y, L) :- findall(X, ( bv_p(X), bv_k(X, Z) ), L), bv_k(Z, Y).
+user:bv_two(X, Y, R) :- ( X > 1 -> true ; Z = 1 ), ( Y > 1 -> W = Z ; true ), R = f(Z, W).
+user:bv_both(X, Y) :- ( X > 1 -> Z = a ; Z = b ), Y = f(Z).
+user:bv_both_nested(X, Y) :- ( X > 1 -> ( X > 2 -> Z = a ; Z = b ) ; Z = c ), Y = f(Z).
+user:bv_else_fails(X, Y) :- ( X > 1 -> Z = a ; fail ), Y = f(Z).
+user:bv_local(X, Y) :- ( X > 1 -> bv_p(Z), Z > 1 ; bv_k(W, 1), W > 0 ), Y = X.
+
+bv_modes([[], [ite_use_y_level(true)]]).
+
+test_wam_branch_vars_set_on_every_path :-
+    Test = 'WAM: a branch variable has one cell on every path through a construct',
+    findall(P-Opts-Bad,
+            (   member(P, [bv_else/2, bv_then/2, bv_right/1, bv_left/1, bv_fail_then/2, bv_neg/2,
+                           bv_neg_arm/1, bv_forall/1, bv_cond_then/2, bv_nested/2, bv_deep/2,
+                           bv_call/2, bv_alias/2, bv_retry/2, bv_once/1, bv_findall/2, bv_bare/2,
+                           bv_agg/2, bv_two/3, bv_both/2, bv_both_nested/2, bv_else_fails/2, bv_local/2]),
+                bv_modes(Modes), member(Opts, Modes),
+                compile_predicate_to_wam_items(user:P, Opts, Items),
+                bv_path_fault(Items, Bad)
+            ), Faults),
+    (   Faults == []
+    ->  pass(Test)
+    ;   fail_test(Test, Faults)
+    ).
+
+%  A fault: a path on which a Y register is read before it is written, or
+%  written as a new variable a second time (its binding is lost).
+bv_path_fault(Items, Fault) :-
+    append(_, [allocate|Body], Items),
+    bv_walk(Body, Items, [], Fault).
+
+bv_walk([I|Is], All, Set, Fault) :-
+    (   I = try_me_else(L)
+    ->  (   bv_walk(Is, All, Set, Fault)
+        ;   bv_goto(L, All, Rest), bv_walk(Rest, All, Set, Fault)
+        )
+    ;   I = jump(L)
+    ->  bv_goto(L, All, Rest), bv_walk(Rest, All, Set, Fault)
+    ;   ( I == proceed ; I = execute(_) ; I = builtin_call(F, _), text_to_string(F, "fail/0") )
+    ->  fail
+    ;   I = end_aggregate(_)        % what its goal bound is undone; go on with the inits only
+    ->  bv_walk(Is, All, Set, Fault)
+    ;   I =.. [Op|Args],
+        findall(Y, ( member(A, Args), ( string(A) ; atom(A) ), text_to_string(A, Y),
+                     string_concat("Y", D, Y), catch(number_string(_, D), _, fail) ), Ys0),
+        sort(Ys0, Ys),
+        (   memberchk(Op, [get_level, cut, begin_aggregate])
+        ->  bv_walk(Is, All, Set, Fault)
+        ;   Ys = [Y|_], sub_atom(Op, _, _, 0, '_variable')
+        ->  (   memberchk(Y, Set)
+            ->  Fault = new_again(I)
+            ;   bv_walk(Is, All, [Y|Set], Fault)
+            )
+        ;   member(Y, Ys), \+ memberchk(Y, Set)
+        ->  Fault = read_unset(I)
+        ;   bv_walk(Is, All, Set, Fault)
+        )
+    ).
+
+bv_goto(L, All, Rest) :-
+    text_to_string(L, LS),
+    append(_, [label(L1)|Rest], All),
+    text_to_string(L1, LS), !.
+
+bv_self_init(put_variable(A, B)) :- text_to_string(A, S), text_to_string(B, S).
+
+test_wam_branch_var_init_place :-
+    Test = 'WAM: a branch variable is initialised before the choice point, and only when needed',
+    (   forall(( bv_modes(Modes), member(Opts, Modes), member(P, [bv_else/2, bv_then/2, bv_right/1, bv_fail_then/2]) ),
+               (   compile_predicate_to_wam_items(user:P, Opts, Items),
+                   nth0(I, Items, Init), bv_self_init(Init),
+                   nth0(J, Items, try_me_else(_)), J > I,
+                   J - I =< 2                       % a get_level at most between
+               )),
+        forall(( bv_modes(Modes), member(Opts, Modes),
+                 member(P, [bv_both/2, bv_both_nested/2, bv_else_fails/2, bv_local/2]) ),
+               (   compile_predicate_to_wam_items(user:P, Opts, Items),
+                   \+ ( member(Init, Items), bv_self_init(Init) )
+               ))
+    ->  pass(Test)
+    ;   fail_test(Test, 'init missing, misplaced, or emitted where every arm sets the variable')
+    ).
+
+test_wam_sole_once_live_vars_permanent :-
+    Test = 'WAM: a variable live across a call inside a sole once/1 is permanent',
+    (   forall(( bv_modes(Modes), member(Opts, Modes) ),
+               (   compile_predicate_to_wam_items(user:bv_once_first/1, Opts, Items),
+                   append(_, [call(C, _)|After], Items), text_to_string(C, "bv_p/1"),
+                   \+ ( member(I, After), I = put_value(R, _), text_to_string(R, RS),
+                        sub_string(RS, 0, 1, _, "X") )
+               ))
+    ->  pass(Test)
+    ;   fail_test(Test, 'an X register is read after the call')
+    ).
+
+:- dynamic user:nc_or/2, user:nc_and/2, user:nc_then/2, user:nc_deep/2, user:nc_fail/2, user:nc_neg/1,
+           user:nc_once/2, user:nc_user/2, user:nc_branch/2, user:nc_disj/2, user:nc_inner_cond/2,
+           user:nc_inner_neg/2, user:nc_plain/1.
+user:nc_or(X, Y) :- ( ( X = 1 ; X = 2, ! ) -> Y = a ; Y = b ).
+user:nc_and(X, Y) :- ( ( X = 1 ; ( X = 2, ! ), bv_p(X) ) -> Y = a ; Y = b ).
+user:nc_then(X, Y) :- ( ( X > 1 -> ! ; X = 0 ) -> Y = a ; Y = b ).
+user:nc_deep(X, Y) :- ( ( X = 1 ; ( X > 1 -> ( bv_p(X) ; ! ) ; true ) ) -> Y = a ; Y = b ).
+user:nc_fail(_, Y) :- ( ( ( !, fail ) ; true ) -> Y = then_branch ; Y = else_branch ).
+user:nc_neg(X) :- \+ ( ( X = 1 ; X = 2, ! ), bv_p(X) ).
+user:nc_once(X, Y) :- once(( X = 1 ; bv_p(X), ! )), Y = X.
+user:nc_branch(X, Y) :- ( bv_p(X) -> !, Y = a ; Y = b ).
+user:nc_disj(X, Y) :- ( bv_p(X), ! ; X = 3 ), Y = X.
+user:nc_inner_cond(X, Y) :- ( ( ( bv_p(X), ! -> true ; X = 3 ) ; X = 4 ) -> Y = a ; Y = b ).
+user:nc_inner_neg(X, Y) :- ( ( \+ ( bv_p(X), ! ) ; X = 4 ) -> Y = a ; Y = b ).
+user:nc_plain(X) :- ( bv_p(X) ; X = 3 ), !.
+% SWI stores user:! as !, so the qualified cuts are given as clause terms.
+nc_qualified([(nc_user(X, Y) :- ( ( X = 1 ; X = 2, user:! ) -> Y = a ; Y = b )),
+              (nc_user(X, Y) :- ( ( X = 1 ; X = 2, user:user:! ) -> Y = a ; Y = b )),
+              (nc_user(X, Y) :- ( ( X = 1 ; user:( X = 2, user:! ) ) -> Y = a ; Y = b )),
+              (nc_user(X, Y) :- ( user:( X = 1 ; X = 2, ! ) -> Y = a ; Y = b ))]).
+
+test_wam_nested_cut_is_local_to_condition :-
+    Test = 'WAM: a cut nested in a condition is local to it, one in a branch is the clause\'s',
+    Opts = [ite_use_y_level(true)],
+    findall(P, ( member(P, [nc_or/2, nc_and/2, nc_then/2, nc_deep/2, nc_fail/2, nc_neg/1, nc_once/2,
+                            nc_inner_cond/2, nc_inner_neg/2]),
+                 compile_predicate_to_wam_items(user:P, Opts, Items),
+                 \+ nc_local(Items) ), Bad1),
+    nc_qualified(Clauses),
+    findall(Cl, ( member(Cl, Clauses), Cl = (H :- B),
+                  compile_clauses_to_wam_items(nc_user, 2, [H-B], Opts, Items),
+                  \+ ( nc_local(Items), \+ ( member(I, Items), I = call(C, _), \+ text_to_string(C, "bv_p/1") ) )
+                ), Bad2),
+    findall(P-Os, ( member(P, [nc_branch/2, nc_disj/2, nc_plain/1]), member(Os, [Opts, []]),
+                    compile_predicate_to_wam_items(user:P, Os, Items),
+                    \+ ( member(I, Items), nc_clause_cut(I) ) ), Bad3),
+    append([Bad1, Bad2, Bad3], Bad),
+    (   Bad == []
+    ->  pass(Test)
+    ;   fail_test(Test, Bad)
+    ).
+
+% Every cut of the source is a cut Yn whose level was taken after the
+% construct's own choice point, and none is the clause's.
+nc_local(Items) :-
+    \+ ( member(I, Items), nc_clause_cut(I) ),
+    append(_, [try_me_else(_), get_level(Y)|After], Items),
+    member(cut(Y), After), !.
+
+nc_clause_cut(builtin_call(B, _)) :- text_to_string(B, "!/0").
+
 %% Run all tests
 run_tests :-
     format('~n========================================~n'),
@@ -1267,6 +1446,10 @@ run_tests :-
     test_wam_swap_skips_intervening_write,
     test_wam_branch_var_value_is_path_local,
     test_wam_branch_maps_not_unified,
+    test_wam_branch_vars_set_on_every_path,
+    test_wam_branch_var_init_place,
+    test_wam_sole_once_live_vars_permanent,
+    test_wam_nested_cut_is_local_to_condition,
     test_wam_xreg_not_reused_within_clause,
     test_wam_sole_negation_frame_gate,
     test_wam_a2_indexing,

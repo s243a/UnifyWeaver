@@ -599,6 +599,16 @@ ct_xfail(scala, findall_functor).
 ct_skip(elixir, findall_functor).
 ct_skip(wat, findall_functor).
 
+% cond_cut needs a cut barrier of its own for a condition. These targets
+% compile in the legacy cut_ite mode (no ite_use_y_level(true)), where every
+% `!` is the clause's cut and cut_ite drops one choice point: a cut inside a
+% condition, at its top level or nested, cannot be kept local. The targets
+% with get_level/cut Yn must pass.
+ct_xfail(c, cond_cut).
+ct_xfail(scala, cond_cut).
+ct_xfail(elixir, cond_cut).
+ct_xfail(wat, cond_cut).
+
 % ============================================================
 % Toolchain probes
 % ============================================================

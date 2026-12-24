@@ -1329,7 +1329,8 @@ compile_single_clause_wam(Head-Body, Options, Code) :-
     set_clause_binding_context(Head, Body),
     set_clause_visited_context(Head),
     Head =.. [_|Args],
-    normalize_goals(Body, Goals),
+    normalize_goals(Body, Goals0),
+    init_branch_vars(Head, Goals0, Goals),
     empty_varmap(V0),
     % Force permanent variable allocation when the body contains a
     % Call (including aggregate_all/findall whose inner goals contain
@@ -1363,6 +1364,233 @@ compile_single_clause_wam(Head-Body, Options, Code) :-
     % set_value/unify_value before the register is written. Fix that
     % inside this clause, without moving instructions.
     fix_emitted_var_value_order(Code0, Code).
+
+%% ---------------------------------------------------------------------
+%% Branch variables
+%%
+%% The code after a disjunction, an if-then-else or a negation goes on
+%% with ONE arm's variable map (`Vf = V2` / `Vf = V1` below). A variable
+%% whose first occurrence is inside the construct and which is read after
+%% it was therefore set on some paths only:
+%%
+%%   p(X, Y) :- ( X > 1 -> true ; Z = 1 ), Y = f(Z).
+%%       the join emitted `set_variable Y3`: a new variable, binding lost;
+%%   p(X, Y) :- ( X > 1 -> Z = X ; true ), Y = f(Z).
+%%       the join emitted `set_value Y3`: never written on the else path.
+%%
+%% init_branch_vars/3 puts '$wam_init'(Vars) before such a construct. It
+%% compiles to the self-init `put_variable Yn, Yn` (the form aggregate
+%% results already use) BEFORE the choice point, so every arm and the code
+%% after the join refer to one cell, and backtracking into another arm
+%% finds it unbound again. The maps of two arms are never merged.
+%%
+%% The goal of an aggregate is such a scope too: what it binds is undone
+%% when it ends, so `findall(X, p(X, Z), L), q(Z)` must call q/1 with an
+%% unbound Z, not with what the last solution left in Z's register.
+%%
+%% A variable that every arm sets for itself (`( X > 1 -> Z = a ; Z = b )`)
+%% needs no init and its code is unchanged: both arms write the same Yn.
+%% ---------------------------------------------------------------------
+
+%% init_branch_vars(+Head, +Goals0, -Goals)
+%  Goals0 come back as they are when the body has no construct that needs
+%  an init.
+init_branch_vars(Head, Goals0, Goals) :-
+    (   member(G, Goals0), inline_construct(G)
+    ->  term_variables(Head, Seen),
+        init_goals(Goals0, Seen, [], Goals)
+    ;   Goals = Goals0
+    ).
+
+%% inline_construct(+Goal) is semidet.
+%  Goals whose inner goals this module compiles in line.
+inline_construct(G) :- nonvar(G), inline_construct_(G), !.
+
+inline_construct_((_ ; _)).
+inline_construct_((_ -> _)).
+inline_construct_(\+ _) :- wam_inline_not_enabled.
+inline_construct_(once(_)).
+inline_construct_(forall(_, _)).
+inline_construct_(G) :- inline_aggregate(G, _, _, _).
+
+inline_aggregate(aggregate_all(T, G, R), T, G, R).
+inline_aggregate(findall(T, G, R), T, G, R).
+inline_aggregate(bagof(T, G, R), T, G, R) :- wam_inline_bagof_setof_enabled.
+inline_aggregate(setof(T, G, R), T, G, R) :- wam_inline_bagof_setof_enabled.
+
+%% init_goals(+Goals0, +Seen, +After, -Goals)
+%  Seen: variables that occurred before Goals0 on this path. After: the
+%  ones that occur after Goals0 in the same scope (for a condition: in the
+%  then branch).
+init_goals([], _, _, []).
+init_goals([G0|Gs0], Seen0, After, Gs) :-
+    term_variables(G0, Vs),
+    (   inline_construct(G0)
+    ->  term_variables(Gs0-After, Later),
+        branch_first_vars(Vs, G0, Seen0, Later, Inits),
+        append(Inits, Seen0, Seen1),
+        init_construct(G0, Seen1, G),
+        (   Inits == []
+        ->  Gs = [G|Gs1]
+        ;   Gs = ['$wam_init'(Inits), G|Gs1]
+        )
+    ;   Gs = [G0|Gs1]
+    ),
+    append(Vs, Seen0, Seen),
+    init_goals(Gs0, Seen, After, Gs1).
+
+% The variables of G0 that are new in it, occur later, and are not set on
+% every path through it.
+branch_first_vars([], _, _, _, []).
+branch_first_vars([V|Vs], G0, Seen, Later, Inits) :-
+    (   \+ memberchk_var(V, Seen),
+        memberchk_var(V, Later),
+        \+ goal_sets_var(G0, V)
+    ->  Inits = [V|Rest]
+    ;   Inits = Rest
+    ),
+    branch_first_vars(Vs, G0, Seen, Later, Rest).
+
+init_conj(Conj0, Seen, After, Conj) :-
+    scoped_conjuncts(Conj0, Goals0),
+    init_goals(Goals0, Seen, After, Goals),
+    goals_conjunction(Goals, Conj).
+
+init_construct((C0 -> T0 ; E0), Seen, (C -> T ; E)) :- !,
+    init_cond_then(C0, T0, Seen, C, T),
+    init_conj(E0, Seen, [], E).
+init_construct((C0 -> T0), Seen, (C -> T)) :- !,
+    init_cond_then(C0, T0, Seen, C, T).
+init_construct((A0 ; B0), Seen, (A ; B)) :- !,
+    init_conj(A0, Seen, [], A),
+    init_conj(B0, Seen, [], B).
+init_construct(\+ G0, Seen, \+ G) :- !,
+    init_conj(G0, Seen, [], G).
+init_construct(once(G0), Seen, once(G)) :- !,
+    init_conj(G0, Seen, [], G).
+init_construct(forall(C0, A0), Seen, forall(C, A)) :- !,
+    init_cond_then(C0, A0, Seen, C, A).
+init_construct(Agg0, Seen, Agg) :-
+    % The template's variables and the result are initialised before
+    % begin_aggregate; the witnesses are read at end_aggregate.
+    inline_aggregate(Agg0, Template, Goal0, Result),
+    Agg0 =.. [Name, Template, Goal0, Result],
+    term_variables(Template-Result, Own),
+    append(Own, Seen, SeenG),
+    (   memberchk(Name, [bagof, setof])
+    ->  find_free_witnesses(Template, Goal0, After)
+    ;   After = []
+    ),
+    init_aggregate_goal(Goal0, SeenG, After, Goal),
+    Agg =.. [Name, Template, Goal, Result].
+
+init_aggregate_goal(Goal0, Seen, After, Goal) :-
+    (   nonvar(Goal0), Goal0 = Vs^Inner0
+    ->  init_aggregate_goal(Inner0, Seen, After, Inner),
+        Goal = Vs^Inner
+    ;   init_conj(Goal0, Seen, After, Goal)
+    ).
+
+init_cond_then(C0, T0, Seen, C, T) :-
+    term_variables(T0, After),
+    init_conj(C0, Seen, After, C),
+    term_variables(C0, CVars),
+    append(CVars, Seen, SeenT),
+    init_conj(T0, SeenT, [], T).
+
+%% goal_sets_var(+Goal, +Var) is semidet.
+%  After Goal, on every path that gets past it, Var's register holds
+%  Var's cell and the variable map that goes on knows it. The map is the
+%  first arm's, so that arm must set Var even when it cannot succeed; a
+%  later arm need not when it always fails.
+goal_sets_var(G, V) :-
+    (   \+ inline_construct(G)
+    ->  term_variables(G, Vs),
+        memberchk_var(V, Vs)
+    ;   G = (A ; B), \+ ( nonvar(A), A = (_ -> _) )
+    ->  conj_sets_var(A, V),
+        arm_sets_var(B, V)
+    ;   G = (CT ; E)
+    ->  goal_sets_var(CT, V),
+        arm_sets_var(E, V)
+    ;   G = (C -> T)
+    ->  ( conj_sets_var(C, V) -> true ; conj_sets_var(T, V) )
+    ;   G = once(O)
+    ->  conj_sets_var(O, V)
+    ;   inline_aggregate(G, T, Inner, R)
+    ->  % What the goal of an aggregate binds is undone when it ends.
+        (   R == V
+        ->  true
+        ;   term_variables(T, TVs), memberchk_var(V, TVs)
+        ->  true
+        ;   ( G = bagof(_, _, _) ; G = setof(_, _, _) ),
+            find_free_witnesses(T, Inner, Ws), memberchk_var(V, Ws)
+        )
+    ).      % \+ G and forall/2 leave no binding: fail
+
+conj_sets_var(Conj, V) :-
+    scoped_conjuncts(Conj, Goals),
+    member(G, Goals),
+    goal_sets_var(G, V), !.
+
+arm_sets_var(Conj, V) :-
+    (   scoped_conjuncts(Conj, Goals),
+        member(G, Goals), ( G == fail ; G == false )
+    ->  true
+    ;   conj_sets_var(Conj, V)
+    ).
+
+%% scoped_conjuncts(+Conj, -Goals)
+%  As flatten_conjunction/2, also through a static module qualifier around
+%  a conjunction, a cut or a construct: `user:( a ; b )` compiles in line
+%  like `( a ; b )`, as it does at the top of a body (normalize_goals/2).
+%  Other qualified goals stay as they are.
+scoped_conjuncts(G, Goals) :-
+    (   var(G)
+    ->  Goals = [G]
+    ;   G = (A, B)
+    ->  scoped_conjuncts(A, As),
+        scoped_conjuncts(B, Bs),
+        append(As, Bs, Goals)
+    ;   unqualified_goal(G, G1), G1 \== G,
+        ( G1 == ! ; G1 = (_, _) ; inline_construct(G1) )
+    ->  scoped_conjuncts(G1, Goals)
+    ;   Goals = [G]
+    ).
+
+unqualified_goal(G, Plain) :-
+    (   nonvar(G), G = M:Inner, ( atom(M) ; string(M) ), nonvar(Inner)
+    ->  unqualified_goal(Inner, Plain)
+    ;   Plain = G
+    ).
+
+goals_conjunction([], true).
+goals_conjunction([G], G) :- !.
+goals_conjunction([G|Gs], (G, Conj)) :-
+    goals_conjunction(Gs, Conj).
+
+%% compile_var_inits(+Vars, +V0, -Vf, -Code)
+%  put_variable Yn, Yn for each variable: a fresh cell in its own slot,
+%  not through an argument register.
+compile_var_inits(Vars, V0, Vf, Code) :-
+    init_template_leaf_vars_list(Vars, V0, Vf, Lines),
+    atomic_list_concat(Lines, '\n', Atom),
+    atom_string(Atom, Code).
+
+%% visible_cut(+Goal) is semidet.
+%  Goal, part of a condition, has a cut whose scope is that condition:
+%  a conjunct, or inside a disjunction or a branch there. The condition
+%  of an inner if-then-else, a negation, once/1, forall/2 and an
+%  aggregate's goal are scopes of their own.
+visible_cut(G0) :-
+    unqualified_goal(G0, G),
+    nonvar(G),
+    (   G == !
+    ;   G = (A, B), ( visible_cut(A) ; visible_cut(B) )
+    ;   G = (_ -> T), visible_cut(T)
+    ;   G = (A ; B), ( visible_cut(A) ; visible_cut(B) )
+    ),
+    !.
 
 %% goals_contain_call_or_aggregate(+Goals)
 %  True if any goal in the list is a Call to a user predicate or an
@@ -1528,9 +1756,27 @@ expand_aggregate_goals_for_perm_vars([G|Rest], Expanded) :-
         ;   BranchGoals = [G]
         ),
         append([G|BranchGoals], RestExpanded, Expanded)
+    ;   inlined_scope_goals(G, InnerGoals),
+        ( InnerGoals = [_, _|_] ; InnerGoals = [I], inline_construct(I) )
+    ->  % once/1, \+ and forall/2 are compiled in line too: a variable
+        % shared by two goals inside one lives across the first's call,
+        % so it needs a Y register like any other. Without this a clause
+        % whose first goal is `once((q(A), r(A)))` kept A in an X
+        % register over the call to q/1.
+        append([G|InnerGoals], RestExpanded, Expanded)
     ;   Expanded = [G|RestExpanded]
     ),
     expand_aggregate_goals_for_perm_vars(Rest, RestExpanded).
+
+inlined_scope_goals(G, Goals) :-
+    nonvar(G),
+    (   G = once(Inner)
+    ->  scoped_conjuncts(Inner, Goals)
+    ;   G = (\+ Inner), wam_inline_not_enabled
+    ->  scoped_conjuncts(Inner, Goals)
+    ;   G = forall(C, A)
+    ->  scoped_conjuncts((C, A), Goals)
+    ).
 
 %% compile_multi_clause_wam(+Pred, +Arity, +Clauses, +Options, -Code)
 compile_multi_clause_wam(Pred, Arity, Clauses, Options, Code) :-
@@ -1569,7 +1815,8 @@ compile_clauses_fragments([Head-Body|Rest], I, N, Pred, Arity, Options,
     set_clause_binding_context(Head, Body),
     set_clause_visited_context(Head),
     Head =.. [_|Args],
-    normalize_goals(Body, Goals),
+    normalize_goals(Body, Goals0),
+    init_branch_vars(Head, Goals0, Goals),
     empty_varmap(V0),
     % Force permanent variable allocation when the body contains a Call
     % or aggregate (findall/aggregate_all), or a Cut (!/0), even for
@@ -1785,6 +2032,12 @@ pre_bind_unbound_yi([Var|Rest], Bindings, YI, NewBindings) :-
 
 %% compile_goals(+Goals, +VarMap, +HasEnv, -Vf, -Code)
 compile_goals([], V, _, V, "").
+% Not a source goal: no advance_clause_goal_idx, whose index counts those.
+compile_goals([Goal|Rest], V0, HasEnv, Vf, Code) :-
+    nonvar(Goal), Goal = '$wam_init'(Vars), !,
+    compile_var_inits(Vars, V0, V1, InitCode),
+    compile_goals(Rest, V1, HasEnv, Vf, RestCode),
+    join_goal_codes(InitCode, RestCode, Code).
 compile_goals([Goal|Rest], V0, HasEnv, Vf, Code) :-
     % Check for aggregate_all/findall/bagof/setof first — these are
     % always compiled inline.
@@ -2165,6 +2418,8 @@ free_witness_walk(Var, Exclude, Acc, Out) :-
     ;   Out = [Var|Acc]
     ).
 free_witness_walk(Atomic, _, Acc, Acc) :- atomic(Atomic), !.
+% Its variables occur in the construct after it, in source order.
+free_witness_walk('$wam_init'(_), _, Acc, Acc) :- !.
 free_witness_walk(LHS^RHS, Exclude, Acc, Out) :- !,
     term_variables(LHS, LHSVars),
     append(LHSVars, Exclude, Exclude2),
@@ -2439,7 +2694,8 @@ compile_if_then_else(CondGoal, ThenGoal, ElseGoal, V0, Vf, _HasEnv, Code) :-
        gensym('$ite_barrier_', BarrierVar),
        % A cut in the CONDITION is local to it (ISO: the condition of
        % ->/2 is opaque to cut, like call/1). If the condition has a
-       % top-level cut, reserve a SECOND Y and snapshot the condition''s
+       % cut of its own, also one nested in a disjunction or a branch
+       % there (visible_cut/1), reserve a SECOND Y and snapshot the condition''s
        % entry level into it with a get_level emitted AFTER try_me_else
        % (so it captures the level WITH the ITE choice point but BEFORE
        % any CP the condition pushes). A `!` in the condition then emits
@@ -2448,7 +2704,7 @@ compile_if_then_else(CondGoal, ThenGoal, ElseGoal, V0, Vf, _HasEnv, Code) :-
        % (which desugars to ((G,!,fail) -> fail ; true)) correctly
        % succeeds when the cut-guarded condition fails.
        flatten_conjunction(CondGoal, CondGoals),
-       (   memberchk('!', CondGoals)
+       (   visible_cut(CondGoal)
        ->  CondY is MaxY + 2,
            format(atom(CondBarrierReg), "Y~w", [CondY]),
            gensym('$ite_cond_barrier_', CondBarrierVar),
@@ -2545,6 +2801,11 @@ compile_disjunction(LeftGoal, RightGoal, V0, Vf, _HasEnv, Code) :-
 %  falling through to a generic `Call(";", 2)` (which has no runtime
 %  handler and silently fails).
 compile_inner_call_goals([], V, V, "").
+compile_inner_call_goals([Goal|Rest], V0, Vf, Code) :-
+    nonvar(Goal), Goal = '$wam_init'(Vars), !,
+    compile_var_inits(Vars, V0, V1, InitCode),
+    compile_inner_call_goals(Rest, V1, Vf, RestCode),
+    join_goal_codes(InitCode, RestCode, Code).
 compile_inner_call_goals([Goal|Rest], V0, Vf, Code) :-
     (   Goal = (CondGoal -> ThenGoal ; ElseGoal)
     ->  compile_if_then_else(CondGoal, ThenGoal, ElseGoal, V0, V1, no, GoalCode),
