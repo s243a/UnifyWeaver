@@ -3,9 +3,11 @@
 
 # Proposal: exp and log in the Circuit IR, and the table gate
 
-**Status:** step 1 of the plan (the table gate) is built:
-`src/unifyweaver/targets/wam_circuit_count_gate.pl`. The rest is a proposal,
-no code. Revision 2 folds in dot's review of 37f1c58.
+**Status:** steps 1 and 2 of the plan are built: the table gate
+(`src/unifyweaver/targets/wam_circuit_count_gate.pl`) and the real-mode ops on
+NumPy and JAX (`src/unifyweaver/targets/wam_circuit_real.pl`, section 2.6).
+The PTX lowering and the move of relaxed mode are still a proposal, no code.
+Revision 2 folds in dot's review of 37f1c58.
 **[John]** marks John's ideas, **[dot]** dot's, **(measured)** what was run
 for this note, **(inferred)** what comes from documentation or reasoning and
 still needs measuring. **Open:** questions for review.
@@ -184,6 +186,75 @@ literally [dot]**:
 6. **Real wires never feed the hard gate's presence bit.** This is A7's
    rule and dot's caution from #4521: soft values may weight defaults but
    never soften hard evidence.
+
+### 2.6 As built (step 2: NumPy and JAX, CPU only)
+
+`wam_circuit_real.pl` holds the definitions, a float64 reference evaluator,
+the lowering from arithmetic expressions and the JSON export.
+`wam_circuit_py/real_circuit.py` runs the export on NumPy and JAX. Choices
+that 2.1 to 2.5 left open:
+
+- **A real circuit is its own term**, `real_circuit(Inputs, Ops, Outputs)`,
+  with real and bit wires. The exact evaluators are unchanged and refuse its
+  ops, and no op leads from a real wire to an exact circuit, which is how
+  rule 6 of 2.5 is kept. Besides the ops of 2.1 it has `+ - * /`, `min`,
+  `max`, `abs`, negation, compares, a select and and/or/not on bits, because
+  guards and the scaling by τ need them.
+- **The arithmetic is named `float32_ftz`** in the exported circuit and in
+  every result. It is not IEEE float32 with its subnormals **[dot]**:
+  subnormal operands and results are 0 on every backend and in the
+  reference. JAX on CPU already treats them as zero, `x > 0` included
+  **(measured, 0.12.2)**, while NumPy keeps them, so without a rule `log` of
+  a subnormal would be an error on one and a value on the other. This
+  replaces the subnormal range in rule 4 of 2.5: `exp` gives 0 below about
+  −87.34. A result flushes if it is below 2^−126 after rounding to 24 bits
+  with no lower limit on the exponent. So 2^−126 · (1 − 2^−24) is 0, though
+  gradual underflow (NumPy) would round it up to 2^−126 and x86 flushing
+  (JAX) gives 0. Products and quotients near 2^−126 are therefore decided on
+  a copy scaled by 2^64, the same way on every backend. Host inputs must be
+  float32 values, subnormals included, so no cast can round one up past the
+  flush.
+- **Every lane has a validity bit.** An inactive lane has value 0 and no
+  validity, and an active op that reads it is an error (`invalid_operand`),
+  not a computation on 0.
+- **`eval_error(Op, Cause)`** names the first failing op. Causes:
+  `invalid_operand`, `non_finite`, `domain`, `overflow`, `empty`. The host
+  gets no output values with it.
+- **Status is exact per op**, as a function of the float32 operands. In a
+  composed circuit an operand that was itself computed can differ in its last
+  bits between backends, so one that lands on a boundary can still give
+  different statuses. Such a circuit has to guard the operand; nothing in the
+  tests excuses a status difference, and the evaluator doesn't reject
+  operands for being near a boundary, which would change the function's
+  domain **[dot]**.
+- **Gradients** are those of the unflushed function (straight through the
+  flush) and are pinned next to the ends of each domain. After an
+  `eval_error` they mean nothing.
+- **`logit`** is computed as `log1p((2p − 1)/(1 − p))` for p ≥ ½ and mirrored
+  below, not as `log(p/(1 − p))`, which loses accuracy near ½.
+
+Limits, in float32 ulps, were committed before any backend ran. Errors are the
+largest seen on about 1,200 to 1,800 dumped operands per op, plus 200,000 to
+600,000 more for each function from `exp` to `softplus` and `logit` below;
+`logsumexp` had 60 runs of up to 1,000 members. **(measured, NumPy 2.5.3 and JAX 0.12.2 on one x86-64 cloud CPU)**
+
+| Ops | Limit | NumPy | JAX |
+|---|---|---|---|
+| `+ - * /`, `min`, `max`, `abs`, negation | 0 (exact) | 0 | 0 |
+| `exp`, `expm1`, `log1p` | 4 | 2 | 2 |
+| `log`, `exp2` | 4 | 3 | 1 |
+| `log2` | 4 | 2 | 1 |
+| `sigmoid` | 12 | 3 | 2 |
+| `softplus` | 16 | 3 | 2 |
+| `logit` | 8 | 2 | 2 |
+| `logaddexp` (ulps of the largest operand) | 16 | 1 | 1 |
+| `logsumexp` of N (same) | 16 + N | 1 | 1 |
+
+NumPy picks its loops by CPU, so its errors can differ on another machine;
+the limits come from its documented bound of 4 ulp, not from this table.
+
+Not covered: derivatives beyond those pinned points (the full check is part of
+step 4), and any GPU.
 
 ## 3. The table gate (proposed default for hard gating)
 
@@ -386,7 +457,7 @@ Order kept as reviewed **[dot]**, exact rational table first.
    `soft_verdict/3` verdicts on synthetic counts (no PyroLogi code in
    UnifyWeaver), with the tie test of 3.2. CPU only, so it suits a cloud
    session.
-2. **Real-mode ops:** `exp`, `log` and the rest of 2.1 in the NumPy and
+2. **Real-mode ops (built, 2.6):** `exp`, `log` and the rest of 2.1 in the NumPy and
    JAX evaluators, the domain rules and `eval_error` of 2.5 with pinned
    boundary inputs, and the tolerances of 2.4. CPU only.
 3. **PTX lowering** with `accuracy(full | fast)`, measuring instructions,
@@ -408,6 +479,8 @@ Order kept as reviewed **[dot]**, exact rational table first.
 ## Open questions
 
 1. Which composites should each backend run natively, and which through
-   their reference definitions, once the per-op errors are measured?
+   their reference definitions? On NumPy and JAX all of them run through the
+   stable forms, which are well inside the limits (2.6), so nothing there
+   needs a native version. Open for PTX.
 2. How far should the cap grow? The precompute is under a second at
    30,000 (3.4); parity with soft verdicts was checked up to 2,000.
