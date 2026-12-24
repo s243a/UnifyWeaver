@@ -1255,6 +1255,16 @@ over3(T, X, L) :- findall(Y, wit(X, Y), L), T > 1.
 over3(T, X, L) :- findall(Y, ( wit(X, Y), Y > 0 ), L), T > 0.
 over3(T, X, L) :- findall(Z, nil(X, Z), L), T > -1.
 """
+# Five wit/2 slots, a list of four: X = 4 has five answers.
+PACK_NARROW = """
+:- ptx_id_domain(5).
+:- ptx_table(wit/2, [max_answers(5)]).
+:- mode(narrow(+, -)).
+:- ptx_id_inputs(narrow/2, [1]).
+:- ptx_list_output(narrow/2, 2, max_length(4)).
+narrow(X, L) :- findall(Y, wit(X, Y), L).
+"""
+NARROW_FACTS = " ".join(re.findall(r"wit\([^)]*\)\.", PACK_FACTS))
 PACK_IDS = [0, 1, 2, 3, 4, 5, 6]
 PACK_CASES = {
     "guarded/3": [[t, x] for t in (0, 1, 2) for x in PACK_IDS],
@@ -1311,6 +1321,18 @@ def poison(rp, export, present):
             if bool(f) == present:
                 cells[at + i], n = math.nan, n + 1
     return cells, n
+
+
+LATE = 16777218.0                              # an integer past the f32 grid
+
+
+def poison_late(rp, export):
+    """The kernel's tables with LATE as the value of X = 4's fifth wit/2
+    fact alone, the first answer past a width of 4 ([dot])."""
+    assert export["case"]["state0"]["tables"]["t_wit_2_k1_s5_present"][3] == 1
+    cells = list(rp.host_tables)
+    cells[rp.prog.table_offset["t_wit_2_k1_s5_c2"] + 3] = LATE
+    return cells
 
 
 def list_elem_columns(rp):
@@ -1474,11 +1496,8 @@ class StablePackTest(unittest.TestCase):
         # wit/2 has five slots, each with one value table; X = 2 has two
         # facts, the first with value 0 (present, and read), X = 4 five, X = 5
         # none. Every present value is read, past max_length(4) too.
-        text = PACK.replace("late_fail(X, L) :- findall(Y, wit(X, Y), L), X < 4.",
-                            "late_fail(X, L) :- findall(Y, wit(X, Y), L).").replace(
-                            "late_fail/2, 2, max_length(5)", "late_fail/2, 2, max_length(4)")
         for pack in ("store", "select"):
-            export = R.lower([], "late_fail/2", PACK_FACTS, program_text=text,
+            export = R.lower([], "narrow/2", NARROW_FACTS, program_text=PACK_NARROW,
                              options={"list_pack": pack})
             rp = R.RowPredicate(export)
             loads = guarded_loads(rp)
@@ -1500,6 +1519,18 @@ class StablePackTest(unittest.TestCase):
             bad = R.ROW_CHECK_FAILED
             self.assertEqual([raw_row(par, [x])[1] for x in range(1, 6)],
                              [bad, bad, R.ROW_OK, bad, R.ROW_OK])
+            # Only the value after the first four is bad ([dot]): it is read,
+            # its error wins over the width, and no list column survives.
+            par = R.RowPredicate(export, paranoid=True)
+            self.assertEqual(raw_kernel(par, [4])[1], R.ROW_INCOMPLETE)
+            par.host_tables = poison_late(par, export)
+            vals, st, viol, value = raw_kernel(par, [4])
+            self.assertEqual((st, value), (R.ROW_CHECK_FAILED, LATE))
+            self.assertRegex(par.prog.checks[viol].render(value),
+                             r"index_read_value\(t_wit_2_k1_s5_c2\).*violated by 16777218")
+            if pack == "store":
+                self.assertEqual([vals[i] for i in list_elem_columns(par)], [0] * 4)
+            self.assertEqual(par.run_cpu([[4]])[0]["status"], "check_failed")
             # In PTX each is a predicated load after a zero, and nothing else
             # loads that cell.
             for ins in loads:

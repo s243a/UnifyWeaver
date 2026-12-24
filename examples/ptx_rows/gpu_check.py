@@ -140,7 +140,8 @@ Checks, each printed as PASS / FAIL:
     the carried state fed back, and the in-kernel loop's one launch.
     Both forms run with guarded value reads (``list_reads(guarded)``) and
     with every cell read; guarded, a NaN in every cell of a slot with no
-    fact changes no column, status or first error.
+    fact changes no column, status or first error, and one bad value past
+    the width alone gives check_failed with that value.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -1160,6 +1161,21 @@ def main() -> int:
         assert {("ok", False), ("ok", True), ("fail", False), ("incomplete", False),
                 ("check_failed", False)} <= kinds, kinds
         assert poisoned > 0
+        # [dot]: only the value past the width is bad, a finite one off the
+        # f32 grid. It is read, and its error wins over the width.
+        for pack, reads in itertools.product(("store", "select"), ("guarded", "all")):
+            export = R.lower([], "narrow/2", T.NARROW_FACTS, program_text=T.PACK_NARROW,
+                             options={"list_pack": pack, "list_reads": reads})
+            for late, status, bad in ((False, R.ROW_INCOMPLETE, None),
+                                      (True, R.ROW_CHECK_FAILED, T.LATE)):
+                op = R.RowPredicateOp(export, paranoid=True)
+                if late:
+                    op.rp.host_tables = T.poison_late(op.rp, export)
+                _s, got = raw_check(f"narrow/2 {pack} {reads} late={late}", op, [[4], [2]])
+                assert got[0][1] == status and bad in (None, got[0][3]), (pack, reads, got[0])
+                assert got[1][1] == R.ROW_OK, got[1]
+                outs, _bad, st = op(torch.tensor([[4]], dtype=torch.int64, device=dev))
+                assert st.tolist() == [status] and not outs.any(), (pack, reads, outs, st)
         op = R.RowPredicateOp(T.lower_unchecked("over/3", "over(+, +, -)", "store"))
         _s, got = raw_check("over/3", op, [[t, x] for t in (0, 1) for x in range(1, 6)])
         assert got[0][:2] == ([1, 0, 0, 0, 0, 0], R.ROW_OK), got[0]
