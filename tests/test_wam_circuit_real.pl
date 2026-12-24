@@ -90,6 +90,14 @@ test(output_is_an_input, error(existence_error(real_op_result, x))) :-
     cir_real_check(real_circuit([real(x)], [], [out(x, tol(0, 0))])).
 test(bit_needs_band, error(domain_error(output_tolerance(y, bit), _))) :-
     check([compare(y, >, x, 0, 1)]).
+test(fast) :-
+    check([fast(real(a, exp, [x], 1)), fast(logsumexp(b, v, m, 1, finite)), fast(real(y, sigmoid, [a], 1))]).
+test(fast_result_as_output) :- check([fast(real(y, exp, [x], 1))]).
+test(no_fast_form) :-
+    forall(( member(Op, [real(y, log1p, [x], 1), real(y, mul, [x, x], 1), sum(y, v, m, 1),
+                         compare(y, >, x, 0, 1), fast(real(y, exp, [x], 1))]) ),
+           ( catch(check([fast(Op)]), error(E, _), true),
+             assertion(subsumes_term(domain_error(fast_real_op, _), E)) )).
 
 :- end_tests(real_check).
 
@@ -109,6 +117,13 @@ test(sum_of_members, true(Ops == [bit_op(y_1, not, [g]), bit_op(y_2, and, [g, m]
                                   real_select(y, g, y_4, 0.0, 1)])) :-
     cir_real_lower(y, ( g -> sum(x * x, m) ; 0.0 ), Ops).
 test(bare_wire, true(Ops == [real(y, add, [x, 0.0], 1)])) :- cir_real_lower(y, x, Ops).
+test(fast_marks_what_has_a_fast_form, true(Ops == [real(y_1, div, [x, t], m),
+        fast(logsumexp(y_2, y_1, m, 1, finite)), real(y_3, log1p, [z], 1),
+        fast(real(y_4, exp, [y_3], 1)), real(y_5, add, [y_2, y_4], 1), real(y, mul, [t, y_5], 1)])) :-
+    cir_real_lower(y, t * fast(logsumexp(x / t, m) + exp(log1p(z))), Ops).
+test(fast_whole_expression, true(Ops == [fast(real(y, exp, [x], 1))])) :-
+    cir_real_lower(y, fast(exp(x)), Ops).
+test(fast_wire, true(Ops == [real(y, add, [x, 0.0], 1)])) :- cir_real_lower(y, fast(x), Ops).
 test(no_primitive, error(no_primitive(sin/1))) :- cir_real_lower(y, sin(x), _).
 test(bad_condition, error(domain_error(real_condition, _))) :-
     cir_real_lower(y, ( x =:= 0 -> 1 ; x ), _).
@@ -156,6 +171,20 @@ test(host_subnormal_must_be_float32, error(domain_error(float32(x), _))) :-
     X is 2.0 ** -126 * (1 - 2.0 ** -30), one(log, X, _, _).
 test(host_subnormal, true(S == eval_error(0, domain))) :-
     X is 2.0 ** -126 - 2.0 ** -149, one(log, X, S, _).
+% fast changes the limit on the error, not the definition or the status.
+test(fast_is_the_same_function) :-
+    real_limit(exp, Max), f32_bits(Max, B), B1 is B + 1, f32_bits(Above, B1),
+    forall(( member(X, [0.5, -200.0, nan, Max, Above]), member(Op, [exp, sigmoid]) ),
+           ( one(Op, X, S, V),
+             cir_real_eval(real_circuit([real(x)], [fast(real(y, Op, [x], 1))], [out(y, tol(0, 0))]),
+                           [x = X], Out, S1),
+             assertion(S == S1), assertion(( V == none ; Out == [y = V] )) )).
+test(fast_forms_are_ops) :-
+    forall(real_fast(Fn, _), assertion(real_fn(Fn, _, _, _))).
+test(fast_json, true(As == ["fast", none])) :-
+    cir_real_to_json(real_circuit([real(x)], [fast(real(a, exp, [x], 1)), real(y, log1p, [a], 1)],
+                                  [out(y, tol(0, 0))]), J),
+    maplist([O, A]>>( get_dict(accuracy, O, A) -> true ; A = none ), J.ops, As).
 test(bit_input, error(domain_error(bit(g), 2))) :-
     cir_real_eval(real_circuit([bit(g)], [real(y, exp, [0], g)], [out(y, tol(0, 0))]), [g = 2], _, _).
 test(inactive_has_no_value, true(Out-S == [y = [none, 1.0]]-ok)) :-

@@ -19,6 +19,8 @@
 %            compare(Out, Rel, A, B, Active)    Rel: < =< > >=, gives a bit
 %            real_select(Out, Bit, A, B, Active)
 %            bit_op(Out, and | or | not, Args)
+%            fast(Op)                           Op at accuracy(fast), for a real
+%            op with a row in real_fast/2 and for logsumexp
 %   Outputs  out(Name, tol(Abs, Rel)) for a real wire
 %            out(Name, band(Eps))     for a bit made by a compare
 %
@@ -79,9 +81,16 @@
 % allowed 0, as is floor. The other bounds also have 2^-126 absolute, for the
 % flush. sum is allowed N ulps of the sum of |x|, the bound for adding in any
 % order (N - 1 roundings), and 2^-126 per member.
+%
+% Accuracy. An op is accuracy(full) unless it stands in fast(Op). Fast only
+% lets a backend use the GPU's exp2 and log2 instructions, whose error is
+% larger (real_fast/2). The definition, the domain, the overflow limit and so
+% the status stay those of the full op. NumPy, JAX and the reference have
+% nothing faster to use and run a fast op at full accuracy.
 
 :- module(wam_circuit_real, [
     real_fn/4,                  % ?Fn, ?Arity, ?Kind, ?Tolerance
+    real_fast/2,                % ?Fn, ?Tolerance of the fast form
     real_limit/2,               % ?Fn, ?Largest float32 input that does not overflow
     member_limit/1,             % -Most lanes of a reduction
     sum_limit/2,                % +N, -Largest |member| of a sum of N
@@ -130,6 +139,39 @@ real_fn(logit,     1, composite,  ulp(8)).
 real_fn(logaddexp, 2, composite,  ulp_operands(16)).
 real_fn(logsumexp, 2, reduction,  ulp_operands(16 + 'N')).
 real_fn(sum,       2, reduction,  ulp_sum('N')).
+
+%% real_fast(?Fn, ?Tolerance)
+%  The functions with a fast form, and its tolerance:
+%    ulp(N)            as in real_fn/4
+%    ulp(N, K)         N + K * |x| ulps at the operand x
+%    ulp_near_1(N, A)  N ulps, but A absolute for x in [1/2, 2]
+%    ulp_operands(N)   as in real_fn/4
+%  Fixed before any GPU was measured, from the bounds NVIDIA states for the
+%  CUDA library's versions, which are the same instructions with a scaling
+%  (CUDA C Programming Guide v8.0, single-precision intrinsics): exp2f 2 ulp,
+%  __expf 2 + floor(1.16 |x|) ulp, __logf 2^-21.41 on [1/2, 2] and else 3 ulp,
+%  __log2f 2^-22 there and else 2 ulp. Those are statements about a library
+%  and not about these instructions, so the numbers here leave some room.
+%  sigmoid doubles exp's error (as in the full form) and adds four roundings;
+%  softplus adds its log1p, which stays full. In logaddexp and logsumexp a
+%  member with exp error 2 + 1.16 d ulp has weight e^-d, so N members can add
+%  at most about 2 + 1.16 log(N + 1), and the full limits still hold.
+%  log1p, expm1 and logit have none: the instructions lose what they are for.
+real_fast(exp,       ulp(4, 1.2)).
+real_fast(exp2,      ulp(4)).
+real_fast(log,       ulp_near_1(4, 4.76837158203125e-7)).
+real_fast(log2,      ulp_near_1(4, 4.76837158203125e-7)).
+real_fast(sigmoid,   ulp(12, 2.4)).
+real_fast(softplus,  ulp(16, 2.4)).
+real_fast(logaddexp, ulp_operands(16)).
+real_fast(logsumexp, ulp_operands(16 + 'N')).
+
+% The op under an accuracy mark.
+plain_op(fast(Op), Op) :- !.
+plain_op(Op, Op).
+
+may_be_fast(real(_, Fn, _, _)) :- atom(Fn), real_fast(Fn, _), !.
+may_be_fast(logsumexp(_, _, _, _, _)).
 
 %% real_limit(?Fn, ?Max)
 %  The overflow boundary, as a float32 input: Max is fine, the next float32
@@ -320,6 +362,8 @@ declare(Name, Kind, Shape, T0, [Name-t(Kind, Shape)|T0]) :-
     ;   true
     ).
 
+check_op(fast(Op), T0, T) :- !,
+    ( may_be_fast(Op) -> check_op(Op, T0, T) ; domain_error(fast_real_op, Op) ).
 check_op(real(Out, Fn, Args, Active), T0, T) :- !,
     (   real_fn(Fn, Arity, Kind, _), Kind \== reduction
     ->  true
@@ -401,7 +445,7 @@ active_shape(Out, A, Shape0, T, Shape) :-
 check_output(Ops, Types, out(Name, Tol), Seen, [Name|Seen]) :-
     must_be(atom, Name),
     (   memberchk(Name, Seen) -> permission_error(repeat, real_output, Name) ; true ),
-    (   member(Op, Ops), arg(1, Op, Name) -> true ; existence_error(real_op_result, Name) ),
+    (   member(Op0, Ops), plain_op(Op0, Op), arg(1, Op, Name) -> true ; existence_error(real_op_result, Name) ),
     memberchk(Name-t(Kind, _), Types),
     (   Kind \== bit, Tol = tol(A, R), number(A), number(R), A >= 0, R >= 0 -> true
     ;   Kind == bit, Op = compare(_, _, _, _, _), Tol = band(E), number(E), E >= 0 -> true
@@ -419,7 +463,8 @@ check_output(_, _, O, _, _) :-
 %  min, max, abs, floor, the functions of real_fn/4, logsumexp and sum as
 %  F(X) or F(X, Mask), and the conditional ( Cond -> E1 ; E2 ), whose Cond is
 %  a comparison or a bit wire. Both branches are computed, each active only
-%  where it is taken, so the branch not taken can't raise an error.
+%  where it is taken, so the branch not taken can't raise an error. fast(E)
+%  is E with every op in it that has a fast form marked fast.
 cir_real_lower(Out, Expr, Ops) :-
     must_be(atom, Out),
     lower(Expr, Out, 1, R, 0-Out, _, Ops0, []),
@@ -432,6 +477,10 @@ cir_real_lower(Out, Expr, Ops) :-
 % lower(+Expr, +Want, +Active, -Result, +St0, -St)//: Want names the result
 % if an op makes it, or is unbound for a fresh name.
 lower(E, _, _, E, S, S) --> { ( atom(E) ; number(E) ), ! }.
+lower(fast(E), Want, G, Out, S0, S, Ops, Rest) :- !,
+    phrase(lower(E, Want, G, Out, S0, S), Ops0),
+    maplist(mark_fast, Ops0, Ops1),
+    append(Ops1, Rest, Ops).
 lower((C -> A ; B), Want, G, Out, S0, S) --> !,
     lower_cond(C, G, Bit, S0, S1),
     { fresh(Neg, S1, S2) }, [bit_op(Neg, not, [Bit])],
@@ -457,6 +506,8 @@ lower(E, Want, G, Out, S0, S) -->
     [real(Out, Fn, Rs, G)].
 lower(E, _, _, _, _, _) -->
     { ( callable(E) -> functor(E, F, N), throw(error(no_primitive(F/N), _)) ; type_error(real_expression, E) ) }.
+
+mark_fast(Op, Fast) :- ( may_be_fast(Op) -> Fast = fast(Op) ; Fast = Op ).
 
 lower_args([], _, [], S, S) --> [].
 lower_args([A|As], G, [R|Rs], S0, S) -->
@@ -569,7 +620,7 @@ eval_ops([], _, Env, Env, ok).
 eval_ops([Op|Ops], I, Env0, Env, Status) :-
     eval_op(Op, Env0, W, Codes),
     (   Codes == []
-    ->  arg(1, Op, Out),
+    ->  plain_op(Op, Plain), arg(1, Plain, Out),
         I1 is I + 1,
         eval_ops(Ops, I1, [Out-W|Env0], Env, Status)
     ;   min_member(Code, Codes),
@@ -616,6 +667,7 @@ map_lanes(Goal, Env, Names, W, Codes) :-
     partition([R]>>integer(R), Results, Codes, _),
     (   Codes == [] -> wrap(Shape, Results, W) ; true ).
 
+eval_op(fast(Op), Env, W, Codes) :- !, eval_op(Op, Env, W, Codes).
 eval_op(real(_, Fn, Args, Active), Env, W, Codes) :- !,
     map_lanes(real_lane(Fn), Env, [Active|Args], W, Codes).
 eval_op(compare(_, Rel, A, B, Active), Env, W, Codes) :- !,
@@ -755,7 +807,8 @@ out_lane(X-1, F) :- f32_round(X, F).
 % ---------------------------------------------------------------------------
 
 %% cir_real_to_json(+Circuit, -Dict) is det.
-%  Constants are written as the float32 the reference uses.
+%  Constants are written as the float32 the reference uses. A fast op has
+%  accuracy "fast"; without the key an op is full.
 cir_real_to_json(Circuit, _{mode: "real", arithmetic: "float32_ftz", inputs: Is, ops: Os, outputs: Outs}) :-
     circuit_types(Circuit, _),
     Circuit = real_circuit(Decls, Ops, Outs0),
@@ -772,6 +825,7 @@ input_json(D, J) :-
     ;   J = _{name: N, kind: K, size: null}
     ).
 
+op_json(fast(Op), J) :- op_json(Op, J0), J = J0.put(accuracy, "fast").
 op_json(real(O, F, As, G), _{op: "real", out: OJ, fn: FJ, args: AJ, active: GJ}) :-
     maplist(name_json, [O, F, G], [OJ, FJ, GJ]), maplist(name_json, As, AJ).
 op_json(logsumexp(O, X, M, G, R), _{op: "logsumexp", out: OJ, x: XJ, mask: MJ, active: GJ, extended: E}) :-
