@@ -42,17 +42,24 @@
 
 :- module(wam_conformance_fixtures,
           [ conformance_program/2,
-            conformance_query/4
+            conformance_query/4,
+            w3_diagnostic_program/2,
+            w3_diagnostic_query/4,
+            w3_diagnostic_programs/1
           ]).
+
+% Predicate definitions for W3 join/cut subjects sit between other
+% fixture clauses; keep the registries contiguous.
+:- discontiguous conformance_program/2.
+:- discontiguous conformance_query/4.
+:- discontiguous w3_diagnostic_program/2.
+:- discontiguous w3_diagnostic_query/4.
 
 % ============================================================
 % Program clauses (asserted into user:)
 % ============================================================
 
 % --- member/2 — first-argument indexing + list/structure matching ---
-:- discontiguous conformance_program/2.
-:- discontiguous conformance_query/4.
-
 :- dynamic user:cmem/2.
 user:cmem(X, [X|_]).
 user:cmem(X, [_|T]) :- user:cmem(X, T).
@@ -895,3 +902,320 @@ user:clc_ok(wrong) :- user:clc_branch(Y), Y == c.
 conformance_program(clause_cut, [user:clc_p/1, user:clc_branch/1, user:clc_ok/1]).
 conformance_query(clause_cut, 'clc_ok/1', [all], true).
 conformance_query(clause_cut, 'clc_ok/1', [wrong], false).
+
+% ============================================================
+% W3 join / nested-cut regressions (Rattle W3 / #4593)
+%
+% OPT-IN ONLY. Registered as w3_diagnostic_program/2 +
+% w3_diagnostic_query/4 — NOT as conformance_program/2 — so default
+% local runs and CI CONFORMANCE_PROGRAMS lists never pick them up.
+% Green CI alone is NOT evidence that W3 passes. Run via:
+%   swipl -q -f init.pl -s tests/test_wam_w3_join_cut_regression.pl \
+%         -g "run_w3_join_cut_matrix, halt."
+%
+% Shared compiler bugs Rattle works around in normal_body/3. Fixtures
+% compile the UNFIXED source shapes.
+%
+% Query kinds:
+%   * Existence-only (*_ok/1): unbound output, then ==/2 on the binding.
+%     Independent of findall — a collection bug cannot disguise a cut bug.
+%   * Enumeration (*_enum_ok/1): findall(Template, Goal, Actual) with a
+%     FRESH Actual, then Actual == Expected (identity, not unification
+%     into a bound third argument — that path is broken in the shared
+%     compiler). Negative controls (*_enum_neg/1) expect false.
+%   * Cut-free findall control: verifies collection + post-check without
+%     any cut interaction.
+%
+% Programs:
+%   w3_join_bind   — Bug 1 existence-only
+%   w3_cut_bind    — Bug 2 first-binding only (no findall)
+%   w3_findall_ctrl — cut-free findall positive + negative
+%   w3_cut_enum    — Bug 2 ordered answers + negatives + probe/1
+%   w3_cut_edge    — then/else cuts, nested cond, negation, duplicates,
+%                    untaken branches, vars first seen in negation
+% ============================================================
+
+w3_diagnostic_programs([
+    w3_join_bind,
+    w3_cut_bind,
+    w3_findall_ctrl,
+    w3_cut_enum,
+    w3_cut_edge
+]).
+
+% --- Bug 1 subjects ---
+:- dynamic user:w3jc_else_only/2, user:w3jc_then_only/2, user:w3jc_disj/1.
+:- dynamic user:w3jc_neg_join/2, user:w3jc_alias/2, user:w3jc_nested/2.
+:- dynamic user:w3jc_id/2, user:w3jc_live/2.
+:- dynamic user:w3jc_else_only_ok/1, user:w3jc_then_only_ok/1, user:w3jc_disj_ok/1.
+:- dynamic user:w3jc_neg_join_ok/1, user:w3jc_alias_ok/1, user:w3jc_nested_ok/1.
+:- dynamic user:w3jc_live_ok/1.
+
+user:w3jc_else_only(X, Y) :- (X > 1 -> true ; Z = 1), Y = f(Z).
+user:w3jc_else_only_ok(ok) :- once(user:w3jc_else_only(0, Y)), Y == f(1).
+
+user:w3jc_then_only(X, Y) :- (X > 1 -> Z = X ; true), Y = f(Z, Z).
+user:w3jc_then_only_ok(ok) :- once(user:w3jc_then_only(2, Y)), Y == f(2, 2).
+
+user:w3jc_disj(Y) :- (fail ; Z = 1), Y = f(Z).
+user:w3jc_disj_ok(ok) :- once(user:w3jc_disj(Y)), Y == f(1).
+
+user:w3jc_neg_join(X, Y) :-
+    \+ (X = 99),
+    ( X > 1 -> true ; Z = 1 ),
+    Y = f(Z).
+user:w3jc_neg_join_ok(ok) :- once(user:w3jc_neg_join(0, Y)), Y == f(1).
+
+user:w3jc_alias(X, Y) :- (X > 1 -> A = Z ; Z = 1, A = Z), Y = f(Z, A).
+user:w3jc_alias_ok(ok) :- once(user:w3jc_alias(0, Y)), Y == f(1, 1).
+
+user:w3jc_nested(X, R) :-
+    ( X > 1, ( X > 2 -> A = big ; B = mid ), R0 = [A, B]
+    ; R0 = [B]
+    ),
+    R = r(B, R0).
+user:w3jc_nested_ok(ok) :-
+    once(( user:w3jc_nested(2, R),
+           R = r(B, [A, B]),
+           B == mid,
+           var(A)
+         )).
+
+user:w3jc_id(X, X).
+user:w3jc_live(X, Y) :- (X > 1 -> true ; Z = 1), user:w3jc_id(Z, W), Y = f(W).
+user:w3jc_live_ok(ok) :- once(user:w3jc_live(0, Y)), Y == f(1).
+
+% --- Bug 2 subjects (first-binding independent of findall) ---
+:- dynamic user:w3jc_q/2, user:w3jc_pick/1, user:w3jc_caller/2.
+:- dynamic user:w3jc_cond_fail/2, user:w3jc_ord/2.
+:- dynamic user:w3jc_q_first_ok/1, user:w3jc_cond_fail_ok/1.
+:- dynamic user:w3jc_ord_cut_ok/1, user:w3jc_ord_nocut_ok/1.
+
+user:w3jc_q(X, Y) :- ((X = 1 ; X = 2, !) -> Y = a ; Y = b).
+user:w3jc_q(_, c).
+
+% First-binding (not mere existence): once/1 then ==/2, so a wrong early
+% answer cannot be skipped by retry. Does NOT prove the next clause survived
+% — that is w3jc_q_enum_ok/1's job.
+user:w3jc_q_first_ok(ok) :- once(user:w3jc_q(2, Y)), Y == a.
+
+user:w3jc_pick(1).
+user:w3jc_pick(2).
+user:w3jc_caller(X, Y) :- user:w3jc_pick(X), user:w3jc_q(2, Y).
+
+user:w3jc_cond_fail(X, Y) :- ((X = 2, !, fail) -> Y = a ; Y = b).
+user:w3jc_cond_fail_ok(ok) :- once(user:w3jc_cond_fail(2, Y)), Y == b.
+
+user:w3jc_ord(X, Y) :- X = 1, !, Y = first.
+user:w3jc_ord(_, second).
+user:w3jc_ord_cut_ok(ok) :- once(user:w3jc_ord(1, Y)), Y == first.
+user:w3jc_ord_nocut_ok(ok) :- once(user:w3jc_ord(2, Y)), Y == second.
+
+% --- Cut-free findall control (no cuts; collection + == only) ---
+:- dynamic user:w3jc_plain/1.
+:- dynamic user:w3jc_findall_ctrl_ok/1, user:w3jc_findall_ctrl_neg/1.
+
+user:w3jc_plain(a).
+user:w3jc_plain(b).
+user:w3jc_plain(a).   % duplicate — order and multiplicity must be kept
+user:w3jc_findall_ctrl_ok(ok) :-
+    findall(X, user:w3jc_plain(X), Actual),
+    Actual == [a, b, a].
+% Deliberately wrong expected list — wrapper must FAIL (query expects false).
+user:w3jc_findall_ctrl_neg(ok) :-
+    findall(X, user:w3jc_plain(X), Actual),
+    Actual == [a, b].
+
+% --- Enumeration with fresh Actual + == (not bound third arg) ---
+:- dynamic user:w3jc_q_enum_ok/1, user:w3jc_q_enum_neg/1.
+:- dynamic user:w3jc_caller_enum_ok/1, user:w3jc_caller_enum_neg/1.
+:- dynamic user:w3jc_ord_enum_ok/1, user:w3jc_ord_enum_neg/1.
+:- dynamic user:w3jc_probe/1.
+:- dynamic user:w3jc_probe_enum_ok/1, user:w3jc_probe_enum_neg/1.
+:- dynamic user:w3jc_probe_first_ok/1.
+
+% Correct list after fresh collection.
+user:w3jc_q_enum_ok(ok) :-
+    findall(Y, user:w3jc_q(2, Y), Actual),
+    Actual == [a, c].
+% Wrong list must NOT match (negative control).
+user:w3jc_q_enum_neg(ok) :-
+    findall(Y, user:w3jc_q(2, Y), Actual),
+    Actual == [a].
+
+user:w3jc_caller_enum_ok(ok) :-
+    findall(X-Y, user:w3jc_caller(X, Y), Actual),
+    Actual == [1-a, 1-c, 2-a, 2-c].
+user:w3jc_caller_enum_neg(ok) :-
+    findall(X-Y, user:w3jc_caller(X, Y), Actual),
+    Actual == [1-a, 2-a].
+
+user:w3jc_ord_enum_ok(ok) :-
+    findall(Y, user:w3jc_ord(1, Y), A1),
+    findall(Y, user:w3jc_ord(2, Y), A2),
+    A1 == [first],
+    A2 == [second].
+user:w3jc_ord_enum_neg(ok) :-
+    findall(Y, user:w3jc_ord(1, Y), Actual),
+    Actual == [first, second].
+
+% Local-cut discriminator (Rattle W3 / Claude).
+% Ignored cut wrongly selects then_branch; overly broad cut loses next_clause.
+user:w3jc_probe(Y) :- (((!, fail) ; true) -> Y = then_branch ; Y = else_branch).
+user:w3jc_probe(next_clause).
+user:w3jc_probe_first_ok(ok) :- once(user:w3jc_probe(Y)), Y == else_branch.
+user:w3jc_probe_enum_ok(ok) :-
+    findall(Y, user:w3jc_probe(Y), Actual),
+    Actual == [else_branch, next_clause].
+user:w3jc_probe_enum_neg(ok) :-
+    findall(Y, user:w3jc_probe(Y), Actual),
+    Actual == [then_branch, next_clause].
+
+% --- Edge cases: then/else cuts, nested cond, negation, duplicates,
+%     untaken branches, vars first seen inside negation ---
+:- dynamic user:w3jc_cut_then/2, user:w3jc_cut_else/2.
+:- dynamic user:w3jc_nest_cond/2.
+:- dynamic user:w3jc_dup/1, user:w3jc_untaken/2, user:w3jc_neg_var/2.
+:- dynamic user:w3jc_cut_then_ok/1, user:w3jc_cut_else_ok/1.
+:- dynamic user:w3jc_nest_cond_ok/1, user:w3jc_neg_cut_ok/1.
+:- dynamic user:w3jc_dup_enum_ok/1, user:w3jc_dup_enum_neg/1.
+:- dynamic user:w3jc_untaken_ok/1, user:w3jc_neg_var_ok/1.
+:- dynamic user:w3jc_cut_then_enum_ok/1, user:w3jc_cut_else_enum_ok/1.
+
+% Cut in the then branch: condition succeeds, cut commits then, next clause gone.
+user:w3jc_cut_then(X, Y) :- (X = 1 -> !, Y = then_cut ; Y = else_arm).
+user:w3jc_cut_then(_, after).
+user:w3jc_cut_then_ok(ok) :- once(user:w3jc_cut_then(1, Y)), Y == then_cut.
+user:w3jc_cut_then_enum_ok(ok) :-
+    findall(Y, user:w3jc_cut_then(1, Y), Actual),
+    Actual == [then_cut].
+
+% Cut in the else branch after a failing condition.
+user:w3jc_cut_else(X, Y) :- (X = 1 -> Y = then_arm ; !, Y = else_cut).
+user:w3jc_cut_else(_, after).
+user:w3jc_cut_else_ok(ok) :- once(user:w3jc_cut_else(0, Y)), Y == else_cut.
+user:w3jc_cut_else_enum_ok(ok) :-
+    findall(Y, user:w3jc_cut_else(0, Y), Actual),
+    Actual == [else_cut].
+
+% Nested conditions with an inner cut.
+user:w3jc_nest_cond(X, Y) :-
+    ( ( X = 2 -> ! ; X = 1 ) -> Y = inner ; Y = outer_else ).
+user:w3jc_nest_cond(_, next).
+user:w3jc_nest_cond_ok(ok) :-
+    findall(Y, user:w3jc_nest_cond(2, Y), Actual),
+    Actual == [inner, next].
+
+% Local-cut discriminator inside negation (Dot round-1).
+% `\+ ((!, fail) ; true)` succeeds in SWI: the cut prunes the `;` alternative
+% inside the negated goal, the conjunction fails, and negation succeeds.
+% The cut must NOT prune a caller choice point or a later clause.
+% (The old `w3jc_neg_cut(2)` form never reached a cut when X \= 1.)
+:- dynamic user:w3jc_neg_cut_disc/0.
+:- dynamic user:w3jc_neg_cut_caller_ok/1.
+user:w3jc_neg_cut_disc :- \+ ((!, fail) ; true).
+user:w3jc_neg_cut_ok(ok) :- user:w3jc_neg_cut_disc.
+user:w3jc_neg_cut_caller_ok(ok) :-
+    findall(X, (user:w3jc_pick(X), user:w3jc_neg_cut_disc), Actual),
+    Actual == [1, 2].
+
+% Duplicate answers: order and multiplicity preserved.
+user:w3jc_dup(x).
+user:w3jc_dup(y).
+user:w3jc_dup(x).
+user:w3jc_dup_enum_ok(ok) :-
+    findall(A, user:w3jc_dup(A), Actual),
+    Actual == [x, y, x].
+user:w3jc_dup_enum_neg(ok) :-
+    findall(A, user:w3jc_dup(A), Actual),
+    Actual == [x, y].
+
+% Untaken then-branch: else arm runs; then-local var must not leak.
+user:w3jc_untaken(X, Y) :- (X > 5 -> Z = then_only ; Z = else_taken), Y = f(Z).
+user:w3jc_untaken_ok(ok) :- once(user:w3jc_untaken(0, Y)), Y == f(else_taken).
+
+% Variable first seen inside negation, then initialized on the else arm.
+user:w3jc_neg_var(X, Y) :-
+    \+ (X = 2, Z = 9),
+    ( X > 1 -> true ; Z = 1 ),
+    Y = f(Z).
+user:w3jc_neg_var_ok(ok) :- once(user:w3jc_neg_var(0, Y)), Y == f(1).
+
+% --- Opt-in diagnostic registry (NOT conformance_program/2) ---
+
+w3_diagnostic_program(w3_join_bind, [
+    user:w3jc_else_only/2, user:w3jc_else_only_ok/1,
+    user:w3jc_then_only/2, user:w3jc_then_only_ok/1,
+    user:w3jc_disj/1, user:w3jc_disj_ok/1,
+    user:w3jc_neg_join/2, user:w3jc_neg_join_ok/1,
+    user:w3jc_alias/2, user:w3jc_alias_ok/1,
+    user:w3jc_nested/2, user:w3jc_nested_ok/1,
+    user:w3jc_id/2, user:w3jc_live/2, user:w3jc_live_ok/1
+]).
+w3_diagnostic_program(w3_cut_bind, [
+    user:w3jc_q/2, user:w3jc_q_first_ok/1,
+    user:w3jc_cond_fail/2, user:w3jc_cond_fail_ok/1,
+    user:w3jc_ord/2, user:w3jc_ord_cut_ok/1, user:w3jc_ord_nocut_ok/1,
+    user:w3jc_probe/1, user:w3jc_probe_first_ok/1,
+    user:w3jc_cut_then/2, user:w3jc_cut_then_ok/1,
+    user:w3jc_cut_else/2, user:w3jc_cut_else_ok/1
+]).
+w3_diagnostic_program(w3_findall_ctrl, [
+    user:w3jc_plain/1,
+    user:w3jc_findall_ctrl_ok/1, user:w3jc_findall_ctrl_neg/1
+]).
+w3_diagnostic_program(w3_cut_enum, [
+    user:w3jc_q/2, user:w3jc_q_enum_ok/1, user:w3jc_q_enum_neg/1,
+    user:w3jc_pick/1, user:w3jc_caller/2,
+    user:w3jc_caller_enum_ok/1, user:w3jc_caller_enum_neg/1,
+    user:w3jc_ord/2, user:w3jc_ord_enum_ok/1, user:w3jc_ord_enum_neg/1,
+    user:w3jc_probe/1, user:w3jc_probe_enum_ok/1, user:w3jc_probe_enum_neg/1
+]).
+w3_diagnostic_program(w3_cut_edge, [
+    user:w3jc_cut_then/2, user:w3jc_cut_then_enum_ok/1,
+    user:w3jc_cut_else/2, user:w3jc_cut_else_enum_ok/1,
+    user:w3jc_nest_cond/2, user:w3jc_nest_cond_ok/1,
+    user:w3jc_neg_cut_disc/0, user:w3jc_neg_cut_ok/1,
+    user:w3jc_pick/1, user:w3jc_neg_cut_caller_ok/1,
+    user:w3jc_dup/1, user:w3jc_dup_enum_ok/1, user:w3jc_dup_enum_neg/1,
+    user:w3jc_untaken/2, user:w3jc_untaken_ok/1,
+    user:w3jc_neg_var/2, user:w3jc_neg_var_ok/1
+]).
+
+w3_diagnostic_query(w3_join_bind, 'w3jc_else_only_ok/1', [ok], true).
+w3_diagnostic_query(w3_join_bind, 'w3jc_then_only_ok/1', [ok], true).
+w3_diagnostic_query(w3_join_bind, 'w3jc_disj_ok/1', [ok], true).
+w3_diagnostic_query(w3_join_bind, 'w3jc_neg_join_ok/1', [ok], true).
+w3_diagnostic_query(w3_join_bind, 'w3jc_alias_ok/1', [ok], true).
+w3_diagnostic_query(w3_join_bind, 'w3jc_nested_ok/1', [ok], true).
+w3_diagnostic_query(w3_join_bind, 'w3jc_live_ok/1', [ok], true).
+
+w3_diagnostic_query(w3_cut_bind, 'w3jc_q_first_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_bind, 'w3jc_cond_fail_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_bind, 'w3jc_ord_cut_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_bind, 'w3jc_ord_nocut_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_bind, 'w3jc_probe_first_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_bind, 'w3jc_cut_then_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_bind, 'w3jc_cut_else_ok/1', [ok], true).
+
+w3_diagnostic_query(w3_findall_ctrl, 'w3jc_findall_ctrl_ok/1', [ok], true).
+w3_diagnostic_query(w3_findall_ctrl, 'w3jc_findall_ctrl_neg/1', [ok], false).
+
+w3_diagnostic_query(w3_cut_enum, 'w3jc_q_enum_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_enum, 'w3jc_q_enum_neg/1', [ok], false).
+w3_diagnostic_query(w3_cut_enum, 'w3jc_caller_enum_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_enum, 'w3jc_caller_enum_neg/1', [ok], false).
+w3_diagnostic_query(w3_cut_enum, 'w3jc_ord_enum_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_enum, 'w3jc_ord_enum_neg/1', [ok], false).
+w3_diagnostic_query(w3_cut_enum, 'w3jc_probe_enum_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_enum, 'w3jc_probe_enum_neg/1', [ok], false).
+
+w3_diagnostic_query(w3_cut_edge, 'w3jc_cut_then_enum_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_edge, 'w3jc_cut_else_enum_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_edge, 'w3jc_nest_cond_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_edge, 'w3jc_neg_cut_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_edge, 'w3jc_neg_cut_caller_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_edge, 'w3jc_dup_enum_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_edge, 'w3jc_dup_enum_neg/1', [ok], false).
+w3_diagnostic_query(w3_cut_edge, 'w3jc_untaken_ok/1', [ok], true).
+w3_diagnostic_query(w3_cut_edge, 'w3jc_neg_var_ok/1', [ok], true).

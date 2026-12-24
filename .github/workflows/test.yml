@@ -414,6 +414,12 @@ jobs:
           # A7 relaxed training mode: soft quantifiers, counts and gate reach
           # the exact answers on the three dumps above as tau -> 0.
           python3 -m unittest tests.test_wam_circuit_relaxed_logic -v
+          WAM_RELAXED_IMPL=circuits python3 -m unittest tests.test_wam_circuit_relaxed_logic -v
+          # The same rules as real circuits: values, statuses and gradients within
+          # the limits declared in wam_circuit_relaxed.pl, and a current export.
+          swipl -q -g main -t halt tests/wam_circuit_relaxed_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/relaxed.jsonl"
+          python3 -m unittest tests.test_wam_circuit_relaxed_circuits -v
           # A7 context gating: per-context report, route, pick and infer, same harness.
           swipl -q -g main -t halt tests/wam_circuit_contexts_parity_dump.pl \
             > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/contexts.jsonl"
@@ -426,6 +432,9 @@ jobs:
           swipl -q -g main -t halt tests/wam_circuit_real_parity_dump.pl \
             > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/real.jsonl"
           python3 -m unittest tests.test_wam_circuit_real_parity -v
+          # The same circuits and the relaxed rules through the PTX lowering's
+          # CPU simulator. No GPU here; ptxas checks run where it is installed.
+          python3 -m unittest tests.test_wam_circuit_real_ptx -v
           # A7 context mixing: softmax training readout and the "normal" demo.
           python3 -m unittest tests.test_wam_circuit_context_mixing -v
           # A7 grammar as soft context: the fill-in-the-blank demo.
@@ -484,6 +493,9 @@ jobs:
           # slice 2): parity with SWI on the PTX simulator, and the PyTorch
           # op's composition on CPU tensors.
           python3 -m unittest tests/test_ptx_rows.py -v
+          # Findall workload traces: the reference against SWI, and a dry run of
+          # the packing comparison's GPU stage on CPU tensors (§10.7).
+          python3 -m unittest tests/test_ptx_findall_trace.py -v
           # The method policy's chain (§4): row kernel, then SWI.
           python3 -m unittest tests/test_ptx_method_policy.py -v
           # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
@@ -534,6 +546,9 @@ jobs:
       # Every conformance_program/2. Sampled (CONFORMANCE_SAMPLE) but not
       # subsetted: the program filter used to ignore this variable, so
       # this job already ran the full set.
+      # W3 join/cut diagnostics (w3_join_bind, w3_cut_*, w3_findall_ctrl) are
+      # NOT conformance_program/2 — they are opt-in via
+      # tests/test_wam_w3_join_cut_regression.pl. Green CI is not W3 evidence.
       CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,switch_multi,findall_functor,branch_var,findall_var,cond_cut,clause_cut
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
