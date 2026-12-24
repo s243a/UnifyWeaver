@@ -2245,6 +2245,11 @@ findall_list(T, G, L, R, Ctx, Stack, Env0, Env, Ok, [], Bs, St0, St) :-
 % the clause that succeeds is the last that runs, so the first `length`
 % columns are always the successful clause's ([dot]'s case: [7,8,9] then a
 % failing guard, then [0], gives length 1 and columns 0,0,0,0).
+% The lowering must keep this invariant ([dot]): the clause that succeeds
+% stores its whole prefix, position 0 to length - 1, itself, and nothing
+% stores into the list after it. Across passes or trips (§8, §11) the pass
+% that decides the row builds the whole prefix again; it never relies on
+% an earlier pass's stores.
 % select (the first form, kept as a baseline): element j sums
 % mask(position == j - 1, value) over the slots.
 list_pack(Options, Pack) :-

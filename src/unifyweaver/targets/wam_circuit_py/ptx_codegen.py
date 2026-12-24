@@ -102,9 +102,12 @@ _EXACT_MSG = (
 #                                    bad = cvt.f64.<ty>(src) (ty f32/s64/None)
 #   ("latch", p)                     latch |= p  (index_read set incomplete)
 #   ("st_list", name, pos_f, src_f, p)
-#                                    if p and 0 <= pos < M: element pos of
-#                                    the row's list output ``name`` = src
-#                                    (row kernels only, note §10.7)
+#                                    if p and pos < M: element pos of the
+#                                    row's list output ``name`` = src (row
+#                                    kernels only, note §10.7). p implies
+#                                    pos >= 0: cvt.rzi.u32 would turn a
+#                                    negative pos into 0, so op_list_store
+#                                    tests it before the conversion
 #
 # For the in-kernel loop of a row kernel (note §11, ``loop_program``):
 #
@@ -622,8 +625,10 @@ class _Lowerer:
         """One answer of a list output at its stable position (note §10.7).
 
         ``when`` is the 0/1 existence of the answer and ``at`` the number of
-        answers before it. A position past the list's width is not stored
-        (the row then ends ``incomplete``, from the length)."""
+        answers before it. A position outside ``0 .. M - 1`` is not stored:
+        past the width the row ends ``incomplete``, from the length, and a
+        negative one is refused here unless the range analysis proves there
+        is none, as it does for the lowering's counters ([dot])."""
         if op["list"] not in self.lists:
             raise KeyError(f"list_store: no list {op['list']!r}")
         at = self.read(op["at"])
@@ -631,6 +636,12 @@ class _Lowerer:
         when = self.read(op["when"])
         p = self.reg("pred")
         self.emit("setp", "ne", "f32", p, when, 0.0)
+        if not self.skip(self.iv_of(at)[0] >= 0):
+            nonneg = self.reg("pred")
+            self.emit("setp", "ge", "f32", nonneg, at, 0.0)     # false for a NaN
+            both = self.reg("pred")
+            self.emit("and_p", both, p, nonneg)
+            p = both
         v = self.read(op["value"], p)
         self.read_check(f"list_store_value({op['list']})", v, active=p)
         self.emit("st_list", op["list"], at, v, p)
@@ -1307,13 +1318,29 @@ def emit_row_ptx(
 
 
 def _list_columns(prog: CircuitProgram, outputs: Sequence[str]) -> Dict[str, int]:
-    """The first output column of each ``list_store`` list. Its element
-    columns must be there, once each, in order and side by side."""
+    """The first output column of each ``list_store`` list. The stores
+    address columns by position, so the layout is checked in full ([dot]):
+    no output name twice, each list's length a wire and an output of its
+    own, and its element columns there in order, side by side, no wire and
+    no other list's. With no name twice, no two runs of columns overlap."""
     cols: Dict[str, int] = {}
+    if not prog.lists:
+        return cols
     outs = list(outputs)
+    if len(set(outs)) != len(outs):
+        raise ValueError(f"list outputs need distinct output names: {outs}")
+    seen: set = set()
     for name, (length, elems) in prog.lists.items():
-        if not elems or length not in prog.wire_names or elems[0] not in outs:
-            raise KeyError(f"list output {name}: columns missing from the outputs")
+        if length not in prog.wire_names or length not in outs:
+            raise KeyError(f"list output {name}: its length {length!r} is not an output wire")
+        if not elems or any(e not in outs for e in elems):
+            raise KeyError(f"list output {name}: element columns missing from the outputs")
+        mine = [length] + elems
+        if len(set(mine)) != len(mine) or seen & set(mine):
+            raise ValueError(f"list output {name}: a column belongs to two lists or twice to one")
+        if set(elems) & set(prog.wire_names):
+            raise ValueError(f"list output {name}: an element column is also a wire")
+        seen |= set(mine)
         c = outs.index(elems[0])
         if outs[c:c + len(elems)] != elems:
             raise ValueError(f"list output {name}: element columns are not contiguous")

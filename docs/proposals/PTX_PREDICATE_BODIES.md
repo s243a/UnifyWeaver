@@ -1531,7 +1531,11 @@ slots and width `M`. The stored form emits about `2·S`, whatever `M` is.
   with an equal one, and only a row kernel accepts it.
 - **In PTX.** A guarded store into the row's own output columns. The guard
   is the proof's existence and `at < M`, tested on the `u32` index itself,
-  so no store leaves the list whatever else the row computes. There is no
+  so no store leaves the list whatever else the row computes. That
+  conversion turns a negative number into 0, so a position the range
+  analysis can't prove non-negative is also tested before it **[dot]**;
+  the lowering's own counters are proved. The output layout is checked
+  too: distinct columns, each list's side by side **[dot]**. There is no
   scratch buffer, no atomic and no second launch: a row is one thread, and
   its slots run in SWI's order.
 - **Padding and rows with no answer.** Once the row's status is known, a
@@ -1556,7 +1560,9 @@ slots and width `M`. The stored form emits about `2·S`, whatever `M` is.
   `check_failed` and more than `M` answers without one is `incomplete`.
 - **Loops.** A pass (§8) or a trip of the in-kernel loop (§11) stores its
   list again from the start, and the pass that decides the row is the last
-  one, so the same argument holds.
+  one, so the same argument holds. It is an invariant of the lowering
+  **[dot]**: the pass that decides builds the whole list, and never relies
+  on an earlier pass's stores.
 - **Option.** `list_pack(store)` is the default; `list_pack(select)` keeps
   the first form (`"list_pack": "select"` from Python). A list of maximum
   length 0 has no column to store and lowers as before.

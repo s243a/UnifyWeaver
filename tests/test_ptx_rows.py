@@ -50,6 +50,7 @@ from __future__ import annotations
 
 import json
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -1226,6 +1227,10 @@ depth_of(X, D) :- ( root(X) -> D = 0 ; parent(X, P), depth_of(P, D0), D is D0 + 
 :- ptx_id_inputs(list_depth/3, [1]).
 :- ptx_list_output(list_depth/3, 2, max_length(4)).
 list_depth(X, L, D) :- findall(Y, wit(X, Y), L), depth_of(X, D).
+:- mode(depth_list(+, -, -)).
+:- ptx_id_inputs(depth_list/3, [1]).
+:- ptx_list_output(depth_list/3, 3, max_length(4)).
+depth_list(X, D, L) :- depth_of(X, D), findall(Y, wit(X, Y), L).
 """
 
 # Clauses that overlap, which the classifier refuses: only the unchecked
@@ -1256,6 +1261,7 @@ PACK_CASES = {
     "two_lists/4": [[x] for x in PACK_IDS],
     "late_fail/2": [[x] for x in PACK_IDS],
     "list_depth/3": [[x] for x in PACK_IDS],
+    "depth_list/3": [[x] for x in PACK_IDS],
 }
 
 
@@ -1270,13 +1276,46 @@ def lower_unchecked(pred, mode, pack):
     return json.loads(done.stdout)
 
 
+def raw_kernel(rp, kin):
+    """One launch of the own kernel on one row of kernel inputs (head
+    inputs, then the state or ``go``): (output columns, status, viol, bad),
+    before the op zeroes or decodes anything. A column that the kernel
+    leaves unwritten is NaN."""
+    vals, st, viol, bad = C.simulate_row(
+        rp.prog, inputs=dict(zip(rp.kernel_inputs, map(float, kin))), outputs=rp.kernel_outputs,
+        init=rp.init, tables=rp.host_tables)
+    return vals, st, viol, bad
+
+
 def raw_row(rp, row):
-    """(kernel output columns, status) of one row, before the op zeroes or
-    decodes anything: a column the kernel leaves unwritten is NaN."""
-    inputs = {f"in_{p}": float(x) for p, x in zip(rp.head_inputs, row)}
-    vals, st, _viol, _bad = C.simulate_row(rp.prog, inputs=inputs, outputs=rp.kernel_outputs,
-                                           init=rp.init, tables=rp.host_tables)
-    return vals, st
+    """(output columns, status) of a single-pass kernel on one row."""
+    return raw_kernel(rp, row)[:2]
+
+
+def list_elem_columns(rp):
+    return [rp.kernel_outputs.index(e) for _w, es in rp.prog.lists.values() for e in es]
+
+
+def raw_steps(rp, row, launch=raw_kernel, max_passes=6):
+    """Every launch a row needs, raw: ``[(kernel inputs, launch result)]``.
+    With host passes, each launch's state outputs are the next one's inputs,
+    and the last launch is the pass that decides the row."""
+    kin = [float(x) for x in row]
+    if rp.in_kernel:
+        kin.append(1.0)                                    # go
+        return [(kin, launch(rp, kin))]
+    if not rp.loop:
+        return [(kin, launch(rp, kin))]
+    n, ns, steps = len(rp.outputs), len(rp.state_out), []
+    state = [0.0] * ns
+    for _ in range(max_passes):
+        k = kin + state
+        r = launch(rp, k)
+        steps.append((k, r))
+        if not (r[1] == R.ROW_INCOMPLETE and r[0][-1] == 1.0):
+            break
+        state = r[0][n:n + ns]
+    return steps
 
 
 @unittest.skipUnless(HAVE_SWIPL, "needs swipl")
@@ -1293,18 +1332,26 @@ class StablePackTest(unittest.TestCase):
                              options=dict(opts, list_pack="select"))
         self.assertTrue(store.prog.lists)
         self.assertFalse(select.prog.lists)
-        if not store.loop:
-            elems = [store.kernel_outputs.index(e) for _w, es in store.prog.lists.values()
-                     for e in es]
-            for row, g in zip(rows, got):
-                if store.input_bad(row):
-                    continue                       # decided before the kernel's result
-                vals, st = raw_row(store, row)
+        elems = list_elem_columns(store)
+        for row in rows:
+            if store.input_bad(row):
+                continue                           # decided before the kernel's result
+            # Every launch, resumed passes included, writes every column.
+            steps, base = raw_steps(store, row), raw_steps(select, row)
+            self.assertEqual(len(steps), len(base), (pred, row))
+            for (kin, (vals, st, viol, bad)), (kin2, r2) in zip(steps, base):
+                self.assertEqual(kin, kin2, (pred, row))
                 self.assertFalse([v for v in vals if v != v], (pred, row))      # no NaN
+                self.assertEqual(st, r2[1], (pred, row))
                 if st == R.ROW_OK:
-                    self.assertEqual((vals, st), raw_row(select, row), (pred, row))
+                    self.assertEqual(vals, r2[0], (pred, row))
                 else:
                     self.assertEqual([vals[i] for i in elems], [0.0] * len(elems), (pred, row))
+                if st == R.ROW_CHECK_FAILED:       # the same first error, not only the status
+                    # (the two forms number their wires differently)
+                    msgs = [re.sub(r"\bv\d+", "v", p.prog.checks[k].render(b))
+                            for p, k, b in ((store, viol, bad), (select, r2[2], r2[3]))]
+                    self.assertEqual((msgs[0], bad), (msgs[1], r2[3]), (pred, row))
         return store, select, got
 
     def test_existing_cases(self):
@@ -1353,7 +1400,9 @@ class StablePackTest(unittest.TestCase):
         store, _select, got = self.both("three/3", PACK_FACTS, [[1, 4], [2, 4], [3, 4], [3, 1]], PACK)
         self.assertEqual([g["status"] for g in got], ["ok", "check_failed", "ok", "ok"])
         self.assertEqual(got[0]["outputs"], [[3, 3, 6]])
-        self.assertEqual(raw_row(store, [2, 4])[0][1:5], [0, 0, 0, 0])
+        vals, st, viol, bad = raw_kernel(store, [2, 4])
+        self.assertEqual((vals[1:5], st, bad), ([0, 0, 0, 0], R.ROW_CHECK_FAILED, 18000000.0))
+        self.assertIn("violated by 18000000", store.prog.checks[viol].render(bad))
         # [dot] on 9cff8d7: an exact-mode error after M answers wins over the width.
         _s, _, got = self.both("late_err/2", AGG_FACTS, [[1], [2], [3]], FINDALL)
         self.assertEqual([g["status"] for g in got], ["check_failed", "incomplete", "ok"])
@@ -1368,9 +1417,15 @@ class StablePackTest(unittest.TestCase):
         rows = [[x] for x in range(1, 6)]
         for options in ({"passes": 2}, {"passes": 5}, {"passes": 2, "in_kernel": True},
                         {"passes": 5, "in_kernel": True, "trips": True}):
-            store, _select, got = self.both("list_depth/3", PACK_FACTS, rows, PACK, options)
-            self.assertTrue(store.loop, options)
-            self.assertEqual([g["status"] for g in got[:3]], ["ok"] * 3, options)
+            for pred in ("list_depth/3", "depth_list/3"):
+                store, _select, got = self.both(pred, PACK_FACTS, rows, PACK, options)
+                self.assertTrue(store.loop, options)
+                self.assertEqual([g["status"] for g in got[:3]], ["ok"] * 3, options)
+                if options == {"passes": 5}:
+                    # Resumed rows: the pass that decides stores the whole list.
+                    self.assertEqual([len(raw_steps(store, [x])) for x in (1, 2, 5)], [1, 2, 5])
+                    j = store.kernel_outputs.index(next(iter(store.prog.lists.values()))[0])
+                    self.assertEqual(raw_steps(store, [2])[-1][1][0][j:j + 5], [2, 0, 5, 0, 0])
         # A kernel size limit counts the stores (§9): one that a pass kernel
         # with stores fits and the select form can't reach.
         rp, _got, _ = check(self, [], "list_depth/3", PACK_FACTS, rows, program_text=PACK,
@@ -1436,19 +1491,89 @@ all_r(X, L) :- findall(Y, r(X, Y), L).
         self.assertEqual(body.count("$FILL_0:"), 1)
         self.assertFalse("%la," in ptx["select", 12])
 
-    def test_option_and_layout_errors(self):
+    def test_option(self):
         with self.assertRaisesRegex(R.Refused, "list_pack"):
             R.lower([], "fonds/2", AGG_FACTS, program_text=FINDALL, options={"list_pack": "sort"})
         rp = R.RowPredicate(R.lower([], "fonds/2", AGG_FACTS, program_text=FINDALL))
-        kw = dict(inputs=rp.kernel_inputs, init=rp.init)
-        with self.assertRaisesRegex(KeyError, "columns missing"):
-            C.emit_row_ptx(rp.prog, outputs=["bad"], **kw)
-        outs = list(rp.kernel_outputs)
-        outs[1], outs[2] = outs[2], outs[1]
-        with self.assertRaises(ValueError):
-            C.emit_row_ptx(rp.prog, outputs=outs, **kw)
         with self.assertRaisesRegex(ValueError, "only for row kernels"):
             C.emit_ptx(rp.prog)
+        # The generated counters are proved non-negative: no extra test.
+        at = {i[2] for i in rp.prog.ir if i[0] == "st_list"}
+        self.assertGreater(len(at), 1)
+        self.assertFalse([i for i in rp.prog.ir if i[:3] == ("setp", "ge", "f32") and i[4] in at])
+
+
+def store_case(lists, ops, wires=("at", "v", "w")):
+    """A circuit of list_store ops written by hand, inputs ``wires``."""
+    names = ["fail", "incomplete", *wires, *[l["length"] for l in lists]]
+    return {"name": "hand", "ops": ops,
+            "decls": {"tables": [], "lists": lists,
+                      "wires": [{"name": n, "grid": [-M, M]} for n in dict.fromkeys(names)]},
+            "state0": {"tables": {}, "wires": {n: 0 for n in names}, "status": "ok"}}
+
+
+class ListStoreTest(unittest.TestCase):
+    """The list_store op's own contract (note §10.7, [dot] on #4596)."""
+
+    L = {"name": "l", "length": "n", "elements": ["e1", "e2", "e3"]}
+    COUNT = {"op": "affine", "out": "n", "bias": 3, "terms": []}
+
+    def run_store(self, at, v, w, **kw):
+        store = {"op": "list_store", "list": "l", "at": "at", "value": "v", "when": "w"}
+        prog = C.lower_circuit(store_case([self.L], [store, self.COUNT]), **kw)
+        # Length 3 and no other store: a column that was not stored stays NaN.
+        vals, st, _viol, _bad = C.simulate_row(prog, inputs={"at": at, "v": v, "w": w},
+                                               outputs=["n", "e1", "e2", "e3"], init={}, tables=[])
+        self.assertEqual((vals[0], st), (3, R.ROW_OK))
+        return [None if x != x else x for x in vals[1:]]
+
+    def test_positions(self):
+        for kw in ({}, {"assume_grids": True}, {"paranoid": True}):
+            self.assertEqual(self.run_store(0, 7, 1, **kw), [7, None, None])
+            self.assertEqual(self.run_store(2, 7, 1, **kw), [None, None, 7])
+            for at, w in ((-1, 1), (-M, 1), (3, 1), (M, 1), (0, 0), (2, 0), (-1, 0)):
+                self.assertEqual(self.run_store(at, 7, w, **kw), [None] * 3, (at, w, kw))
+
+    def test_negative_guard_comes_first(self):
+        store = {"op": "list_store", "list": "l", "at": "at", "value": "v", "when": "w"}
+        prog = C.lower_circuit(store_case([self.L], [store, self.COUNT]))
+        (st,) = [i for i in prog.ir if i[0] == "st_list"]
+        (ge,) = [i for i in prog.ir if i[:3] == ("setp", "ge", "f32") and i[5] == 0.0]
+        self.assertEqual(ge[4], st[2])                         # the position, as f32
+        ptx = C.emit_row_ptx(prog, inputs=["at", "v", "w"], outputs=["n", "e1", "e2", "e3"], init={})
+        self.assertLess(ptx.index(f"setp.ge.f32 {ge[3]}"), ptx.index("cvt.rzi.u32.f32 %lu"))
+
+    def test_layout(self):
+        def emit(lists, outputs, wires=("at", "v", "w")):
+            ops = [{"op": "affine", "out": n, "bias": 0, "terms": []}
+                   for n in dict.fromkeys(l["length"] for l in lists)]
+            prog = C.lower_circuit(store_case(lists, ops, wires))
+            for f in (lambda: C.emit_row_ptx(prog, inputs=[], outputs=outputs, init={}),
+                      lambda: C.simulate_row(prog, inputs={}, outputs=outputs, init={}, tables=[])):
+                f()
+
+        L, two = self.L, {"name": "k", "length": "m", "elements": ["f1", "f2"]}
+        emit([L, two], ["n", "e1", "e2", "e3", "v", "m", "f1", "f2"])
+        for why, exc, lists, outputs in [
+            ("no length", KeyError, [L], ["e1", "e2", "e3"]),
+            ("an element missing", KeyError, [L], ["n", "e1", "e2"]),
+            ("an element twice", ValueError, [L], ["n", "e1", "e2", "e3", "e1"]),
+            ("a wire twice", ValueError, [L], ["n", "e1", "e2", "e3", "v", "v"]),
+            ("out of order", ValueError, [L], ["n", "e2", "e1", "e3"]),
+            ("a gap", ValueError, [L], ["n", "e1", "v", "e2", "e3"]),
+            ("forged overlap", ValueError, [L, dict(two, elements=["e3", "f2"])],
+             ["n", "m", "e1", "e2", "e3", "f2"]),
+            ("the same element in one list", ValueError, [dict(L, elements=["e1", "e1"])],
+             ["n", "e1"]),
+            ("one length for two lists", ValueError, [L, dict(two, length="n")],
+             ["n", "e1", "e2", "e3", "f1", "f2"]),
+            ("another list's length as element", ValueError, [L, dict(two, elements=["f1", "n"])],
+             ["m", "f1", "n", "e1", "e2", "e3"]),
+            ("an element that is a wire", ValueError, [dict(L, elements=["e1", "v"])],
+             ["n", "e1", "v"]),
+        ]:
+            with self.assertRaises(exc, msg=why):
+                emit(lists, outputs)
 
 
 def swi_direct(program_text, facts, *goals):
@@ -3189,7 +3314,9 @@ class TorchInKernelTest(unittest.TestCase):
 @unittest.skipUnless(HAVE_SWIPL and shutil.which("ptxas"), "needs swipl and ptxas")
 class PtxasTest(unittest.TestCase):
     def assemble(self, export, opt):
-        ptx = R.RowPredicate(export).ptx
+        self.assemble_text(R.RowPredicate(export).ptx, opt)
+
+    def assemble_text(self, ptx, opt):
         with tempfile.TemporaryDirectory() as d:
             src = Path(d) / "k.ptx"
             src.write_text(ptx)
@@ -3224,6 +3351,10 @@ class PtxasTest(unittest.TestCase):
 
     def test_list_kernels_assemble(self):
         # Note §10.7: guarded stores and the zero fill, also under the loop.
+        store = {"op": "list_store", "list": "l", "at": "at", "value": "v", "when": "w"}
+        prog = C.lower_circuit(store_case([ListStoreTest.L], [store, ListStoreTest.COUNT]))
+        self.assemble_text(C.emit_row_ptx(prog, inputs=["at", "v", "w"],
+                                          outputs=["n", "e1", "e2", "e3"], init={}), 3)
         for pred in PACK_CASES:
             self.assemble(R.lower([], pred, PACK_FACTS, program_text=PACK), 3)
         self.assemble(R.lower([], "list_depth/3", PACK_FACTS, program_text=PACK,
