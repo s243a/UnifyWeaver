@@ -31,7 +31,10 @@ DEFAULT_ARMS = ("word", "halfway", "learned", "untied_sense", "untied_concept")
 
 def run_arms(H, lex, words, senses, families, texts, inv, *, arms=DEFAULT_ARMS, seed=0,
              tau=0.1, epochs=300, lr=0.05, dk=None, proj_seed=0, target_accuracy=0.95,
-             min_rows=10, min_families=3, min_contrastive=1, seq_keys=None):
+             min_rows=10, min_families=3, min_contrastive=1, seq_keys=None,
+             primary_words=("sick", "cool"), threshold_policy="overall"):
+    if threshold_policy not in ("overall", "primary"):
+        raise ValueError("threshold_policy is 'overall' or 'primary'")
     multi = np.array([len(inv.of(w)) > 1 for w in words])
     strata = [f"{w}/{s}" for w, s in zip(words, senses)]
     parts = np.array(S.family_split(families, seed, strata=strata))
@@ -46,7 +49,9 @@ def run_arms(H, lex, words, senses, families, texts, inv, *, arms=DEFAULT_ARMS, 
              if support["contrastive_by_concept"].get(c, 0) < min_contrastive}
     if short:
         raise ValueError(f"concepts below {min_contrastive} contrastive training rows: {short}")
-    out = {"seed": seed, "tau": tau, "epochs": epochs, "lr": lr, "target_accuracy": target_accuracy,
+    out = {"seed": seed, "tau": tau, "primary_words": list(primary_words),
+           "threshold_policy": threshold_policy,
+           "epochs": epochs, "lr": lr, "target_accuracy": target_accuracy,
            "min_rows": min_rows, "min_families": min_families,
            "counts": {p: int(len(sel[p])) for p in S.PARTS}, "support": support, "arms": {}}
     for arm in arms:
@@ -55,8 +60,9 @@ def run_arms(H, lex, words, senses, families, texts, inv, *, arms=DEFAULT_ARMS, 
         g0 = h.gradient_support(*tr)
         h.fit(*tr, *va, epochs=epochs, lr=lr)
         h.set_threshold(*va, families=fam_val, target_accuracy=target_accuracy,
-                        min_rows=min_rows, min_families=min_families)
-        r = h.evaluate(*te)
+                        min_rows=min_rows, min_families=min_families,
+                        words=primary_words if threshold_policy == "primary" else None)
+        r = h.evaluate(*te, primary_words=primary_words)
         r.update(best_epoch=h.best_epoch, params=h.param_counts(), gradient_support_init=g0,
                  ceilings={w: [round(c["max_binary_conf"], 4) for c in rows]
                            for w, rows in h.ceilings().items()})
@@ -92,7 +98,8 @@ def main(argv=None):
                                                 "H_sha256", "E_sha256")}
     for arm, r in res["arms"].items():
         print(f"{arm:15s} top1 (tie-adjusted) {r['top1_tie_adjusted']:.3f}  coverage {r['coverage']:.2f}  "
-              f"answered {r['answered_accuracy']}  unresolved {r['unresolved']}")
+              f"answered {r['answered_accuracy']}  unresolved {r['unresolved']}  "
+              f"primary macro {r['primary_macro'].get('top1_tie_adjusted')}")
     if a.out:
         Path(a.out).write_text(json.dumps(res, indent=1, default=float, allow_nan=False))
 
