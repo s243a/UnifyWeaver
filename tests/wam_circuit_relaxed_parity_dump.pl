@@ -51,7 +51,7 @@ quant_line(Enc, Quant, Body) :-
     selectchk(atom-A, Ranges0, Temps),
     findall(I-A, member(real(I, n), Ins), As),
     append(As, Temps, Ranges),
-    findall(KS-Cs, ( relaxed_quant_grad_tol(Quant, Body, K, Cs), atom_string(K, KS) ), Gs),
+    findall(K-Cs, relaxed_quant_grad_tol(Quant, Body, K, Cs), Gs),
     dict_create(Grads, json, Gs),
     cases(Circuit, MaxN, Ranges, Cases),
     maplist(term_to_string, [Enc, Quant, Body], [ES, QS, BS]),

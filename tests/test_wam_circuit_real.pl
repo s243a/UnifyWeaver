@@ -74,7 +74,7 @@ test(named_sizes) :-
 test(named_sizes_differ, error(domain_error(shapes(y, _), _))) :-
     cir_real_check(real_circuit([real(x, n), real(z, k)], [real(y, add, [x, z], 1)],
                                 [out(y, tol(0, 0))])).
-test(bad_size, error(type_error(integer, '3'))) :-
+test(bad_size, error(type_error(nonneg, '3'))) :-
     cir_real_check(real_circuit([real(x, '3')], [sum(y, x, 1, 1)], [out(y, tol(0, 0))])).
 test(exact_op, error(domain_error(real_op, _))) :- check([affine(y, 0, [1 * x])]).
 test(output_is_an_input, error(existence_error(real_op_result, x))) :-
