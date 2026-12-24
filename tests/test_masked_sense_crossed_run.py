@@ -75,7 +75,8 @@ class CrossedRun(unittest.TestCase):
         self.assertFalse(rep["secondary"]["evidence"])
         self.assertTrue(rep["sick_primary"]["status"].startswith("untestable"))
         rv = c["arms"]["learned"]["sense"]["apriori"]["matched"]["reversal"]
-        self.assertEqual(rv["pairs"], 2 * 15)
+        self.assertEqual(rv["eligible_pairs"], 2 * 15)
+        self.assertEqual(rv["pairs"] + rv["unavailable_pairs"], rv["eligible_pairs"])
         json.dumps(rep, allow_nan=False)
 
     def test_full_arm_and_condition_inventory(self):
@@ -123,6 +124,9 @@ class CrossedRun(unittest.TestCase):
         rep = self._run()
         r = rep["conditions"]["sick/great@k=0"]["arms"]["learned"]["sense"]["empirical_query"]["reading_pass"]
         self.assertEqual(r["rare"]["n_margin"], 0)
+        rv = rep["conditions"]["sick/great@k=0"]["arms"]["learned"]["sense"]["empirical_query"]["matched"]["reversal"]
+        self.assertEqual((rv["pairs"], rv["unavailable_pairs"]), (0, 30))
+        self.assertIsNone(rv["share"])
 
     def test_non_reproducing_receipt_is_refused(self):
         bad = copy.deepcopy(self.v1)
