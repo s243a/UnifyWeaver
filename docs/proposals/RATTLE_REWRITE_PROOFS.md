@@ -115,15 +115,22 @@ but arithmetic.
 
 **T2 Reversed loop to right fold.** The same, over `xs.iter().rev()`, with
 `a = E(x, a)`, becomes `foldr (λ x a. E) s xs`, `E`'s operations still checked. Same
-side conditions. For S2.3; in R2 (exists), `E` is one checked operation with the item on
-the left (`a = x op a`), or `a += 1` with the loop variable `_`.
+side conditions. For S2.3; in R2 (exists), `E` was one checked operation with the item on
+the left (`a = x op a`), or `a += 1` with the loop variable `_`; since G1 it is
+any step T3 covers.
 
 **T3 i64 arithmetic to ℤ.** A checked fold over i64 never panics and equals
 the same fold over ℤ when every value it evaluates fits in i64. In R1 the step
 is one checked `+`, `-` or `*`, so "every value" is the running value after
 each step, seed included. A wider rule must cover every intermediate result in
 a step, not only the accumulator: `(MAX + 1) - 1` ends in range over ℤ but has
-already panicked in i64. **[dot]**
+already panicked in i64. **[dot]** The wider rule exists since G1: the step is
+one or more `+`, `-` and `*` over the accumulator, the item and i64 literals, and
+the definition has a `Fits` for each operation under the outermost one, in
+evaluation order, beside the running values:
+`N t (x ∷ r) = Fits 64 t × Fits 64 I1 × … × Fits 64 Ik × N E r`, and for a right
+fold `N b (x ∷ r) = N b r × Fits 64 I1 × … × Fits 64 Ik × Fits 64 E` with
+`foldr L b r` for the accumulator. A literal `-n` is `pos 0 -ℤ pos n`.
 Side condition: the `requires` is the resolved `Fits` definition for this fold.
 The checker reads the definition from the generated `specs/Lib.antt` and
 matches its body, the seed, the step's operation and the traversal order; a
@@ -263,7 +270,8 @@ the checker needs and a CI job that tests it.
 - **Side conditions that need arithmetic reasoning (a separate decision).**
   T4 (R3) needs `0 ≤ n ≤ 92` and that the loop stops before the next value; a
   wider T3 must bound every intermediate result of a step with more than one
-  operation; and R1 has no checker for implications between AnTT terms (§4,
+  operation (G1 does this by listing them in the definition, not by reasoning about
+  them); and R1 has no checker for implications between AnTT terms (§4,
   T3), so a requires written differently from the generated definition is
   "not shown" today. An implication check has to show `requires ∧ ¬condition`
   is unsatisfiable, with signed overflow checked at every evaluated
@@ -314,6 +322,14 @@ reference.
   import. Mutants as in R1, plus a body that walks from left to right (T1's loop, whose
   left rule doesn't match), a rule that folds with another step or swaps its operands, an
   ensures with another base or the bare base `1`, and a parameter named `foldr`.
+- **G1 (exists, maraca-pl `prolog/rewrite_check.pl`):** T1, T2 and T3 for a step of
+  more than one operation ([RATTLE_TARGET.md](../RATTLE_TARGET.md), "Stage 5, G1"). T3's
+  side condition is structural, like R1's: the definition must list the step's own
+  intermediate values, so no bound is computed and no solver is needed. Mutants: an
+  intermediate value that is missing, out of order or with its literal's sign dropped, a
+  step grouped another way in the code, the rule or the ensures, a step that reads the
+  seed or has no operation, a `foldr` in the rule with another step or start, a binder
+  that hides `Fits`, and a missing operator import (`◌-ℤ◌` for a negative literal too).
 - **R3 (exists, maraca-pl `prolog/rewrite_check.pl`):** T4 with S2.4 (Fibonacci),
   both sides. The bound is computed from the loop's seeds and the requires' upper
   bound, not from a general i64 encoder (§7.1). `theorem_samples/4` checks every `n` the
