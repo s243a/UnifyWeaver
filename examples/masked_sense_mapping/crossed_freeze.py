@@ -30,6 +30,7 @@ sys.path.insert(0, str(HERE))
 import crossed_v4 as X  # noqa: E402
 
 MIN_FAMILIES = 16
+REGISTERS = ("formal", "casual", "neutral")
 REVIEWS = {"claude": ("crossed_review_v4_claude.jsonl", "crossed_context_v4_claude.jsonl"),
            "gemini": ("crossed_review_v4_gemini.jsonl", "crossed_context_v4_gemini.jsonl")}
 
@@ -54,9 +55,17 @@ def gate(sents=None, reviews=None):
     if reviews is None:
         reviews = {k: (_load(a), _load(b)) for k, (a, b) in REVIEWS.items()}
     texts = {s.text for s in sents}
+    if set(reviews) != set(REVIEWS):
+        raise ValueError(f"reviews must be exactly {sorted(REVIEWS)}")
+    senses = {sense for pair in X.TARGETS.values() for sense in pair} | {"both", "neither"}
     for k, (full, ctx) in reviews.items():
         if set(full) != texts or set(ctx) != texts:
             raise ValueError(f"review {k} does not cover the set exactly")
+        for t in texts:
+            f, c = full[t], ctx[t]
+            if f.get("reading") not in senses or f.get("natural") not in ("yes", "awkward", "no") \
+                    or f.get("register") not in REGISTERS or c.get("register") not in REGISTERS:
+                raise ValueError(f"review {k}: malformed label for {t!r}")
     fams = {}
     for s in sents:
         fams.setdefault(s.family, []).append(s)

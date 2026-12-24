@@ -49,13 +49,13 @@ class CrossedRun(unittest.TestCase):
         cls.states, cls.lex = synthetic_states(cls.fz, cls.rk)
         cls.cstates = crossed_states()
         with mock.patch.object(L, "LOCKED", FAST):
-            cls.v1 = json.loads(json.dumps(L.run(cls.states, cls.lex, fz=cls.fz, rk=cls.rk,
-                                                 arms=("halfway", "learned", "untied_sense"), ks=(0, 2))))
+            cls.v1 = json.loads(json.dumps(L.run(cls.states, cls.lex, fz=cls.fz, rk=cls.rk)))
 
     def _run(self, v1=None, cstates=None, **kw):
         with mock.patch.object(L, "LOCKED", FAST):
             return XR.run(self.states, self.cstates if cstates is None else cstates, self.lex,
-                          self.v1 if v1 is None else v1, fz=self.fz, rk=self.rk, cf=self.cf, **kw)
+                          self.v1 if v1 is None else v1, fz=self.fz, rk=self.rk, cf=self.cf,
+                          require_v1_evidence=False, **kw)
 
     def test_family_sets_follow_the_freeze(self):
         fs = XR.family_sets(self.cf)
@@ -74,9 +74,50 @@ class CrossedRun(unittest.TestCase):
             self.assertEqual(lm["matched"]["apriori"]["n_families"], 15)
         self.assertFalse(rep["secondary"]["evidence"])
         self.assertTrue(rep["sick_primary"]["status"].startswith("untestable"))
-        rv = c["arms"]["learned"]["sense"]["apriori"]["reversal"]
-        self.assertEqual(rv["pairs"], 48)
+        rv = c["arms"]["learned"]["sense"]["apriori"]["matched"]["reversal"]
+        self.assertEqual(rv["pairs"], 2 * 15)
         json.dumps(rep, allow_nan=False)
+
+    def test_full_arm_and_condition_inventory(self):
+        rep = self._run()
+        self.assertEqual(sorted(rep["conditions"]), XR.EXPECTED_CONDITIONS)
+        for c in rep["conditions"].values():
+            self.assertEqual(sorted(c["arms"]), sorted(L.ARMS))
+            self.assertIn("sense_masked_state", c["baselines"])
+
+    def test_word_arm_collision_gives_null_normalized_summary(self):
+        rep = self._run()
+        r = rep["conditions"]["sick/great@k=2"]["arms"]["word"]["sense"]["apriori"]["matched"]["rare"]
+        self.assertEqual(r["n_normalized"], 0)
+        self.assertIsNone(r["mean_normalized_margin"])
+        self.assertLessEqual(r["top1"], 0.5 + 1e-9)
+
+    def test_v1_evidence_receipt_required_by_default(self):
+        with mock.patch.object(L, "LOCKED", FAST):
+            with self.assertRaises(L.LockRefused):
+                XR.run(self.states, self.cstates, self.lex, self.v1, fz=self.fz, rk=self.rk, cf=self.cf)
+
+    def test_contrast_needs_every_eligible_family(self):
+        a = {"f1": 0.5, "f2": 0.1}
+        b = {"f1": 0.2, "f2": None}
+        self.assertFalse(XR.paired_family_bootstrap(a, b, ["f1", "f2"], draws=50, seed=0)["available"])
+        r = XR.paired_family_bootstrap(a, b, ["f1", "f2"], draws=50, seed=0, require_all=False)
+        self.assertTrue(r["available"] and r["available_case"])
+        self.assertEqual(r["missing"], 1)
+
+    def test_quad_summary_counts(self):
+        rep = self._run()
+        q = rep["conditions"]["cool/chilly@k=2"]["arms"]["learned"]["quads"]["query"]["matched"]
+        for kind in ("main", "mirror"):
+            d = q[kind]
+            self.assertEqual(d["wins"] + d["ties"] + d["losses"] + d["missing"], d["n"])
+
+    def test_export_flags_are_exclusive(self):
+        import contextlib
+        import io
+        import export_features as XF
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            XF.main(["--crossed", "--locked", "--out", "/tmp/never.npz"])
 
     def test_k0_empirical_centroid_unavailable_for_rare_target(self):
         rep = self._run()
@@ -110,7 +151,7 @@ class CrossedRun(unittest.TestCase):
     def test_pairing_and_reversal_helpers(self):
         a = {"f1": 0.5, "f2": 0.1, "f3": None}
         b = {"f1": 0.2, "f2": 0.1, "f3": 0.4}
-        r = XR.paired_family_bootstrap(a, b, ["f1", "f2", "f3"], draws=100, seed=0)
+        r = XR.paired_family_bootstrap(a, b, ["f1", "f2", "f3"], draws=100, seed=0, require_all=False)
         self.assertEqual(r["n_families"], 2)
         self.assertAlmostEqual(r["mean_diff"], 0.15)
         self.assertTrue(XR.check_crossed_isolation(["a", "b"], ["c", "d"]))
