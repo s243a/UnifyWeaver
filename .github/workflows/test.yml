@@ -432,6 +432,9 @@ jobs:
           swipl -q -g main -t halt tests/wam_circuit_real_parity_dump.pl \
             > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/real.jsonl"
           python3 -m unittest tests.test_wam_circuit_real_parity -v
+          # The same circuits and the relaxed rules through the PTX lowering's
+          # CPU simulator. No GPU here; ptxas checks run where it is installed.
+          python3 -m unittest tests.test_wam_circuit_real_ptx -v
           # A7 context mixing: softmax training readout and the "normal" demo.
           python3 -m unittest tests.test_wam_circuit_context_mixing -v
           # A7 grammar as soft context: the fill-in-the-blank demo.
