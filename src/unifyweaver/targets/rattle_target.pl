@@ -1171,7 +1171,8 @@ rattle_fib_values(two_call(0, [0, 1], add, A, B)) :- msort([A, B], [1, 2]).
 %  L+K, ..., n, fits in an i64, as max(N); or unbounded, when the last K values
 %  come again before any leaves i64, since the loop then only repeats values
 %  that fit (F1 - F2 from 0 and 1 has period 6). Fails when neither happens
-%  within rattle_two_call_cap/1 steps. A value the clauses don't need still
+%  within rattle_two_call_cap/1 steps. The state that must come again is all K
+%  values in order, not one of them. A value the clauses don't need still
 %  counts: with decrements 2 and 4 the Prolog's answer for an even n uses even
 %  numbers only, but the loop computes the odd ones too.
 rattle_two_call_domain(two_call(L, Bs, Op, A, B), Domain) :-
@@ -1306,7 +1307,9 @@ rattle_fib_main(Input, _, _, _, _) :-
 %  value ever leaves i64. EXPERIMENTAL until a pinned Rattle build checks it (see
 %  docs/RATTLE_TARGET.md). The dialect form has no contract, and its main never
 %  calls the function outside the domain: input(fixed) refuses such an n when it
-%  is generated, and input(args) is the stage 2 driver with that domain.
+%  is generated, and input(args) is the stage 2 driver with that domain. With no
+%  upper bound the driver takes any n from L, and the loop runs about n times: no
+%  value leaves i64, but a huge n is impractical.
 rattle_two_call_code(plain, Name, PredStr, Shape, Domain, _Opts, Code) :-
     !,
     Shape = two_call(L, _, _, _, _),

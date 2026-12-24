@@ -961,7 +961,9 @@ pub fn mul_fib(n: i64) -> i64
   the requires has no upper bound: `F1 - F2` from 0 and 1 is 0, 1, 1, 0, -1, -1 for ever.
   One where neither happens within 1000 steps is refused. Every value the loop evaluates
   counts, also one the Prolog doesn't need: with decrements 2 and 4 an even `n` needs
-  only even numbers, but a value for an odd one that leaves `i64` ends the domain too.
+  only even numbers, but a value for an odd one that leaves `i64` ends the domain too
+  (`skip_odd/2`: SWI gives 0 for `n = 6`, and the requires stops at 4). It is the domain
+  of the emitted loop, not the widest one the Prolog has.
 - **Specs.** `…Nat` has one equation per clause on ℕ, `…Spec` takes it to ℤ as `FibSpec`
   does. Below `L`, where no clause applies, `…Nat` is `pos 0` only because a definition
   must cover every ℕ; the requires keeps those out. The name spells out the operation,
@@ -969,8 +971,9 @@ pub fn mul_fib(n: i64) -> i64
   `Neg3`), so two predicates share a name only when they share the definition (rule 8).
 - **`.rs` form.** The same loop. The driver refuses an `n` outside the domain, and
   `input(fixed)` refuses one when it is generated (`domain_error(rattle_two_call_n, N)`;
-  the default `n` is `L`). With no upper bound the driver takes any `n` from `L`, and the
-  loop runs `n` times.
+  the default `n` is `L`). With no upper bound the driver takes any `n` from `L`. No value
+  leaves `i64` then, but the loop still runs about `n` times, so a huge `n` is impractical;
+  the 1000 steps above bound the check, not the run.
 - **Refused**, and left to the WAM with `rattle_backend(auto)`: another number of base
   clauses, a gap between them, another guard, a decrement below 1, one step variable for
   both calls, and any other combine (`F1 // F2`, `F1 * F1`, `F1 * F2 + 1`). A base value
@@ -981,13 +984,15 @@ Claims, kept apart as elsewhere:
 - **Syntax:** both forms and the specs parse (maraca-pl).
 - **Sampled:** the search finds no counter-example for `mul_fib/2`, `perrin/2`
   (`F(N-2) + F(N-3)` from 3, 0, 2), `sub_from_one/2` (`F(N-2) - F(N-1)` from -3 and 5 at 1
-  and 2), `period_six/2` (`F1 - F2` from 0 and 1) and `doubling/2` (`F(N-1) + F(N-1)`).
-  The first, second, third and fifth hold on every `n` of their domain, and the next one
-  panics; `period_six/2` is searched on `-20..500`, as a run takes `n` steps.
+  and 2), `period_six/2` (`F1 - F2` from 0 and 1), `doubling/2` (`F(N-1) + F(N-1)`),
+  `skip_odd/2` (`F(N-2) + F(N-4)`) and `min_base/2` (`F(N-1) - F(N-1)` from `i64::MIN`).
+  Those with an upper bound hold on every `n` of their domain, and the next one
+  panics; `period_six/2` and `min_base/2` are searched on `-20..500`, as a run takes `n`
+  steps.
 - **Rewrite matched under checker rules; not Rattle-proved:** T7 matches the contract of
-  these five and of 48 more shapes, and none of them with one more `n` in the requires.
+  these seven and of 48 more shapes, and none of them with one more `n` in the requires.
 - **Built and run:** the drivers match a table of the values, itself checked against SWI
-  on small `n`, on the whole domain (`0..200` for `period_six/2`), and refuse its
+  on small `n`, on the whole domain (`0..200` where it has no end), and refuse its
   neighbours, with `-C overflow-checks=on` and with `-O -C overflow-checks=off`.
 - **Not checked:** a Rattle build. **Experimental**, as for `test_sum/3`.
 

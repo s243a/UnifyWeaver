@@ -3727,7 +3727,8 @@ g1_swi_cases(PI, Flags, Cases, T) :-
 % Stage 5, G2: two calls on earlier numbers combined with F1 op F2, op one of
 % + - *, the base cases and the decrements taken from the clauses. Fibonacci's
 % own values keep S2.4's loop; these take the window loop.
-:- dynamic mul_fib/2, perrin/2, sub_from_one/2, period_six/2, doubling/2, rattle_g2_probe/2.
+:- dynamic mul_fib/2, perrin/2, sub_from_one/2, period_six/2, doubling/2, skip_odd/2, min_base/2,
+           rattle_g2_probe/2.
 mul_fib(0, 1).
 mul_fib(1, 2).
 mul_fib(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, mul_fib(N1, F1), mul_fib(N2, F2), F is F1 * F2.
@@ -3743,6 +3744,16 @@ period_six(1, 1).
 period_six(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, period_six(N1, F1), period_six(N2, F2), F is F1 - F2.
 doubling(0, 1).
 doubling(N, F) :- N > 0, N1 is N - 1, N2 is N - 1, doubling(N1, F1), doubling(N2, F2), F is F1 + F2.
+% dot's review of baf848b. An even n needs only even numbers, all 0, but the loop
+% computes n = 5 on the way to 6, so the domain ends at 4 (test_g2_skipped).
+skip_odd(0, 0).
+skip_odd(1, 9223372036854775807).
+skip_odd(2, 0).
+skip_odd(3, 9223372036854775807).
+skip_odd(N, F) :- N > 3, N1 is N - 2, N2 is N - 4, skip_odd(N1, F1), skip_odd(N2, F2), F is F1 + F2.
+% i64::MIN, then 0 for ever; its magnitude, 2^63, is no i64.
+min_base(0, -9223372036854775808).
+min_base(N, F) :- N > 0, N1 is N - 1, N2 is N - 1, min_base(N1, F1), min_base(N2, F2), F is F1 - F2.
 
 % g2_case(Pred, First, Bases, Combine, Max, Def): the clauses above written out
 % by hand, Combine on the values a and b before (v(A) op v(B)); Max the last n
@@ -3752,6 +3763,9 @@ g2_case(perrin, 0, [3, 0, 2], v(2) + v(3), 155, 'TwoCallAddLag2Lag3At0Lit3Lit0Li
 g2_case(sub_from_one, 1, [-3, 5], v(2) - v(1), 89, 'TwoCallSubLag2Lag1At1Neg3Lit5').
 g2_case(period_six, 0, [0, 1], v(1) - v(2), none, 'TwoCallSubLag1Lag2At0Lit0Lit1').
 g2_case(doubling, 0, [1], v(1) + v(1), 62, 'TwoCallAddLag1Lag1At0Lit1').
+g2_case(skip_odd, 0, [0, 9223372036854775807, 0, 9223372036854775807], v(2) + v(4), 4,
+        'TwoCallAddLag2Lag4At0Lit0Lit9223372036854775807Lit0Lit9223372036854775807').
+g2_case(min_base, 0, [-9223372036854775808], v(1) - v(1), none, 'TwoCallSubLag1Lag1At0Neg9223372036854775808').
 
 %% g2_value(+Pred, +N, -V): the predicate's value by a table from the bottom
 %  up, as the predicates themselves are exponential; test_g2_domain checks the
@@ -3783,7 +3797,7 @@ test_g2_domain :-
             (   Top is L + 14,
                 forall(between(L, Top, N), ( G =.. [Pred, N, V], findall(V, G, [V1]), g2_value(Pred, N, V1) )),
                 (   Max == none
-                ->  forall(between(0, 400, N), ( g2_value(Pred, N, V2), abs(V2) =< 1 ))
+                ->  forall(between(0, 400, N), ( g2_value(Pred, N, V2), rattle_target:rattle_in_i64(V2) ))
                 ;   Past is Max + 1,
                     forall(between(L, Max, N), ( g2_value(Pred, N, V3), rattle_target:rattle_in_i64(V3) )),
                     g2_value(Pred, Past, V4), \+ rattle_target:rattle_in_i64(V4)
@@ -3923,6 +3937,29 @@ test_g2_shapes :-
     ->  ( Rs == Cases -> pass(T) ; true )
     ;   fail_test(T, 'gap, twice or one step variable accepted') ).
 
+% A value past the domain that SWI can give is still refused: the loop would
+% leave i64 on the way (dot's review of baf848b).
+test_g2_skipped :-
+    T = 'Rattle: skip_odd/2 takes n = 4 and refuses 5 and 6, though SWI gives 0 for 6',
+    (   skip_odd(4, 0), findall(V, skip_odd(6, V), [0]),
+        g2_code(skip_odd, [n(4)], _),
+        forall(member(N, [5, 6]),
+               ( catch(( g2_code(skip_odd, [n(N)], _), C = none ), error(domain_error(D, N1), _), C = D-N1),
+                 C == rattle_two_call_n-N ))
+    ->  pass(T) ;   fail_test(T, 'wrong domain') ),
+    maraca_check('Rattle: skip_odd/2 contract holds at 4 and refuses 5 and 6, where the code panics',
+        ( g2_plain(skip_odd, Code, Specs),
+          forall(member(N2-Want, [4-held(ok), 5-refused(panics), 6-refused(panics)]),
+                 classify_input(Code, Specs, g2_source(skip_odd), [N2], Want)) )),
+    maraca_check('Rattle: min_base/2 contract gives i64::MIN at 0, then 0',
+        ( g2_plain(min_base, Code2, Specs2),
+          sub_string(Code2, _, _, _, "let mut prev1: i64 = -9223372036854775808;"),
+          sub_string(Specs2, _, _, _, "Nat zero = pos 0 -ℤ pos 9223372036854775808\n"),
+          rattle_contract_search:rt_function(Code2, Fn),
+          forall(member(N3-V3, [0-(-9223372036854775808), 1-0, 2-0]),
+                 ( rattle_contract_search:run_function(Fn, [N3], [], returned(V3)),
+                   classify_input(Code2, Specs2, g2_source(min_base), [N3], held(ok)) )) )).
+
 % No bound known within the cap: refused, not guessed. No shape the hook takes
 % was found that gets there (its base cases end at 7), so the walk is asked
 % directly, with a cap too small for perrin/2.
@@ -4044,7 +4081,7 @@ test_g2_swi :-
 
 g2_swi_cases(Pred, Bin, Flags, T) :-
     g2_case(Pred, L, _, _, Max, _),
-    ( Max == none -> Hi = 200, Outside = [] ; Hi = Max, Above is Max + 1, Outside = [Above, 9223372036854775807] ),
+    ( Max == none -> Hi = 200, Outside = [] ; Hi = Max, Above is Max + 1, Above2 is Max + 2, Outside = [Above, Above2, 9223372036854775807] ),
     findall(N-S-O, ( between(L, Hi, N), number_string(N, Arg), run_bin(Bin, [Arg], S, O),
                      g2_value(Pred, N, V), \+ ( S == exit(0), number_string(Got, O), Got =:= V ) ), Bad),
     Below is L - 1,
@@ -4152,6 +4189,6 @@ run_tests :-
     test_g1_contract_finds, test_g1_rewrite_check, test_g1_theorem_samples, test_g1_fixed_refused,
     test_g1_driver_spec, test_g1_swi,
     test_g2_domain, test_g2_plain, test_g2_dialect, test_maraca_g2, test_g2_names, test_g2_shapes,
-    test_g2_undecided, test_g2_contract_search, test_g2_contract_pinned, test_g2_contract_finds,
+    test_g2_skipped, test_g2_undecided, test_g2_contract_search, test_g2_contract_pinned, test_g2_contract_finds,
     test_g2_rewrite_check, test_g2_fixed_refused, test_g2_swi,
     (   nb_getval(rattle_failed, true) -> halt(1) ;   true ).

@@ -194,8 +194,8 @@ gap in the theorem library, not a bug in the code.
 
 **T7 Window loop to recurrence (exists, R6).** G2's loop keeps the last `K` values
 `w1, …, wK`, oldest first, from literals `B0, …, B(K-1)`:
-`for _ in M..=n { let t: i64 = wi op wj; w1 = w2; …; wK = t; }` with `M = L + K` and `op`
-one of `+`, `-` and `*`, then
+`for _ in M..=n { let t: i64 = wi op wj; w1 = w2; …; wK = t; }` with `M = L + K` at most 8
+(the generator's limit too) and `op` one of `+`, `-` and `*`, then
 `if n == L { B0 } else if n == L + 1 { B1 } … else { wK }`. It gives `s n` for the sequence
 with `s (L + i) = Bi` for `i < K` and `s m = s (m - a) op s (m - b)` from `M` on, `a` and
 `b` being how far back `wi` and `wj` are: before the step for `m` the window is
@@ -206,7 +206,9 @@ no other statement, the names all different; the requires exactly
 `pos L ≤ℤ n × n ≤ℤ pos H` or `pos L ≤ℤ n`; and every value the admitted `n` evaluate fits
 in `i64`. The checker walks the sequence to decide the last one: up to `H`, or, with no
 `H` or one more than 1000 steps away, until a whole window comes again, after which there
-is nothing new. A sequence that does neither within 1000 steps is not shown. On the
+is nothing new: the window, in order, is the recurrence's whole state (one value that comes
+again is not enough). That shows no operation leaves `i64`, not that a run for a huge `n`
+ends soon. A sequence that does neither within 1000 steps is not shown. On the
 specs side, `P (pos k) = PN k`, `P (negsuc _) = pos 0`, and `PN` has one literal equation
 for each number below `M` and
 `PN (suc^M k) = PN (suc^(M-a) k) opℤ PN (suc^(M-b) k)` with `a` and `b` from 1 to `K`, so
