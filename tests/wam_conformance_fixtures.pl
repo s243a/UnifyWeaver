@@ -45,6 +45,11 @@
             conformance_query/4
           ]).
 
+% Predicate definitions for W3 join/cut subjects sit between other
+% fixture clauses; keep the registries contiguous.
+:- discontiguous conformance_program/2.
+:- discontiguous conformance_query/4.
+
 % ============================================================
 % Program clauses (asserted into user:)
 % ============================================================
@@ -731,3 +736,168 @@ conformance_query(findall_functor, 'findall_functor_apart/1', [ok], true).
 
 % nan_ident — `X is nan, X == X` is true in SWI-Prolog.
 conformance_query(nan_ident, 'cnan_ident/1', [ok], true).
+
+% ============================================================
+% W3 join / nested-cut regressions (Rattle W3 / #4593)
+%
+% Shared compiler bugs Rattle works around in normal_body/3. These
+% fixtures intentionally compile the UNFIXED source shapes so every
+% WAM backend is checked for the same failures. Two kinds of query:
+%
+%   * Existence-only wrappers (*_ok/1 with ground `ok`): call the
+%     subject with an unbound output, then test the returned binding
+%     with ==/2 (or structural unify + var/1). Adapters that only
+%     return true/false still exercise the binding path this way.
+%   * Enumeration wrappers (*_enum_ok/1): findall/3 of ordered answers
+%     (duplicates kept). Requires a working findall; distinct from the
+%     existence-only checks above — a first-answer match alone does
+%     NOT prove the next clause survived a nested cut.
+%
+% Program split:
+%   w3_join_bind  — Bug 1 binding survival (existence-only)
+%   w3_cut_bind   — Bug 2 existence-only (else-after-cut-fail, ordinary cut)
+%   w3_cut_enum   — Bug 2 ordered multi-answer (findall)
+% ============================================================
+
+% --- Bug 1 subjects ---
+:- dynamic user:w3jc_else_only/2.
+:- dynamic user:w3jc_then_only/2.
+:- dynamic user:w3jc_disj/1.
+:- dynamic user:w3jc_neg_join/2.
+:- dynamic user:w3jc_alias/2.
+:- dynamic user:w3jc_nested/2.
+:- dynamic user:w3jc_id/2.
+:- dynamic user:w3jc_live/2.
+:- dynamic user:w3jc_else_only_ok/1.
+:- dynamic user:w3jc_then_only_ok/1.
+:- dynamic user:w3jc_disj_ok/1.
+:- dynamic user:w3jc_neg_join_ok/1.
+:- dynamic user:w3jc_alias_ok/1.
+:- dynamic user:w3jc_nested_ok/1.
+:- dynamic user:w3jc_live_ok/1.
+
+% Baseline: else-branch init lost at the join → Y must be f(1).
+user:w3jc_else_only(X, Y) :- (X > 1 -> true ; Z = 1), Y = f(Z).
+user:w3jc_else_only_ok(ok) :- user:w3jc_else_only(0, Y), Y == f(1).
+
+% Mirror: then-branch init must survive the join.
+user:w3jc_then_only(X, Y) :- (X > 1 -> Z = X ; true), Y = f(Z, Z).
+user:w3jc_then_only_ok(ok) :- user:w3jc_then_only(2, Y), Y == f(2, 2).
+
+% Disjunction: branch-local init used after the join.
+user:w3jc_disj(Y) :- (fail ; Z = 1), Y = f(Z).
+user:w3jc_disj_ok(ok) :- user:w3jc_disj(Y), Y == f(1).
+
+% Negation then else-branch init (join after \+).
+user:w3jc_neg_join(X, Y) :-
+    \+ (X = 99),
+    ( X > 1 -> true ; Z = 1 ),
+    Y = f(Z).
+user:w3jc_neg_join_ok(ok) :- user:w3jc_neg_join(0, Y), Y == f(1).
+
+% Aliases across the else branch, read after the join.
+user:w3jc_alias(X, Y) :- (X > 1 -> A = Z ; Z = 1, A = Z), Y = f(Z, A).
+user:w3jc_alias_ok(ok) :- user:w3jc_alias(0, Y), Y == f(1, 1).
+
+% Nested joins: inner else binds B; outer continuation reads B.
+user:w3jc_nested(X, R) :-
+    ( X > 1, ( X > 2 -> A = big ; B = mid ), R0 = [A, B]
+    ; R0 = [B]
+    ),
+    R = r(B, R0).
+user:w3jc_nested_ok(ok) :-
+    once(( user:w3jc_nested(2, R),
+           R = r(B, [A, B]),
+           B == mid,
+           var(A)
+         )).
+
+% Branch-local init must survive a subsequent predicate call.
+user:w3jc_id(X, X).
+user:w3jc_live(X, Y) :- (X > 1 -> true ; Z = 1), user:w3jc_id(Z, W), Y = f(W).
+user:w3jc_live_ok(ok) :- user:w3jc_live(0, Y), Y == f(1).
+
+% --- Bug 2 subjects ---
+:- dynamic user:w3jc_q/2.
+:- dynamic user:w3jc_pick/1.
+:- dynamic user:w3jc_caller/2.
+:- dynamic user:w3jc_cond_fail/2.
+:- dynamic user:w3jc_ord/2.
+:- dynamic user:w3jc_cond_fail_ok/1.
+:- dynamic user:w3jc_ord_cut_ok/1.
+:- dynamic user:w3jc_ord_nocut_ok/1.
+:- dynamic user:w3jc_q_first_ok/1.
+:- dynamic user:w3jc_q_enum_ok/1.
+:- dynamic user:w3jc_caller_enum_ok/1.
+:- dynamic user:w3jc_ord_enum_ok/1.
+
+% Nested cut inside an if-then-else condition. q(2,Y) must yield a, then c.
+% A clause-scoped ! wrongly discards the second clause.
+user:w3jc_q(X, Y) :- ((X = 1 ; X = 2, !) -> Y = a ; Y = b).
+user:w3jc_q(_, c).
+
+% Existence-only: first answer only. Does NOT prove the next clause survived.
+user:w3jc_q_first_ok(ok) :- user:w3jc_q(2, Y), Y == a.
+
+% Enumeration: ordered answers including the following clause.
+user:w3jc_q_enum_ok(ok) :- findall(Y, user:w3jc_q(2, Y), [a, c]).
+
+% Caller choicepoints created before the nested cut must survive.
+user:w3jc_pick(1).
+user:w3jc_pick(2).
+user:w3jc_caller(X, Y) :- user:w3jc_pick(X), user:w3jc_q(2, Y).
+user:w3jc_caller_enum_ok(ok) :-
+    findall(X-Y, user:w3jc_caller(X, Y), [1-a, 1-c, 2-a, 2-c]).
+
+% Condition-local cut followed by failure selects the else branch.
+user:w3jc_cond_fail(X, Y) :- ((X = 2, !, fail) -> Y = a ; Y = b).
+user:w3jc_cond_fail_ok(ok) :- user:w3jc_cond_fail(2, Y), Y == b.
+
+% Ordinary clause-scoped cuts still commit and prune later clauses.
+user:w3jc_ord(X, Y) :- X = 1, !, Y = first.
+user:w3jc_ord(_, second).
+user:w3jc_ord_cut_ok(ok) :- user:w3jc_ord(1, Y), Y == first.
+user:w3jc_ord_nocut_ok(ok) :- user:w3jc_ord(2, Y), Y == second.
+user:w3jc_ord_enum_ok(ok) :-
+    findall(Y, user:w3jc_ord(1, Y), [first]),
+    findall(Y, user:w3jc_ord(2, Y), [second]).
+
+conformance_program(w3_join_bind, [
+    user:w3jc_else_only/2, user:w3jc_else_only_ok/1,
+    user:w3jc_then_only/2, user:w3jc_then_only_ok/1,
+    user:w3jc_disj/1, user:w3jc_disj_ok/1,
+    user:w3jc_neg_join/2, user:w3jc_neg_join_ok/1,
+    user:w3jc_alias/2, user:w3jc_alias_ok/1,
+    user:w3jc_nested/2, user:w3jc_nested_ok/1,
+    user:w3jc_id/2, user:w3jc_live/2, user:w3jc_live_ok/1
+]).
+conformance_program(w3_cut_bind, [
+    user:w3jc_q/2, user:w3jc_q_first_ok/1,
+    user:w3jc_cond_fail/2, user:w3jc_cond_fail_ok/1,
+    user:w3jc_ord/2, user:w3jc_ord_cut_ok/1, user:w3jc_ord_nocut_ok/1
+]).
+conformance_program(w3_cut_enum, [
+    user:w3jc_q/2, user:w3jc_q_enum_ok/1,
+    user:w3jc_pick/1, user:w3jc_caller/2, user:w3jc_caller_enum_ok/1,
+    user:w3jc_ord/2, user:w3jc_ord_enum_ok/1
+]).
+
+% Existence-only binding checks (Bug 1). Expected true in SWI-Prolog.
+conformance_query(w3_join_bind, 'w3jc_else_only_ok/1', [ok], true).
+conformance_query(w3_join_bind, 'w3jc_then_only_ok/1', [ok], true).
+conformance_query(w3_join_bind, 'w3jc_disj_ok/1', [ok], true).
+conformance_query(w3_join_bind, 'w3jc_neg_join_ok/1', [ok], true).
+conformance_query(w3_join_bind, 'w3jc_alias_ok/1', [ok], true).
+conformance_query(w3_join_bind, 'w3jc_nested_ok/1', [ok], true).
+conformance_query(w3_join_bind, 'w3jc_live_ok/1', [ok], true).
+
+% Existence-only (Bug 2). first_ok alone does not prove next-clause survival.
+conformance_query(w3_cut_bind, 'w3jc_q_first_ok/1', [ok], true).
+conformance_query(w3_cut_bind, 'w3jc_cond_fail_ok/1', [ok], true).
+conformance_query(w3_cut_bind, 'w3jc_ord_cut_ok/1', [ok], true).
+conformance_query(w3_cut_bind, 'w3jc_ord_nocut_ok/1', [ok], true).
+
+% Enumeration (Bug 2): ordered answers including duplicates, via findall.
+conformance_query(w3_cut_enum, 'w3jc_q_enum_ok/1', [ok], true).
+conformance_query(w3_cut_enum, 'w3jc_caller_enum_ok/1', [ok], true).
+conformance_query(w3_cut_enum, 'w3jc_ord_enum_ok/1', [ok], true).
