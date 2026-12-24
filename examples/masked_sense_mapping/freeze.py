@@ -41,6 +41,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
 import corpus_v2 as C  # noqa: E402
+import preflight as P  # noqa: E402
 import splits as S  # noqa: E402
 
 FORMAT = "masked_sense_freeze/1"
@@ -50,6 +51,41 @@ DIAGNOSTIC_FAMILIES = ("wicked/matched/v2/2",)
 REVIEW_FILES = {"v1_pass1": "review_v1.jsonl", "v1_pass2": "review_v1_gemini.jsonl",
                 "v2_pass1": "review_v2_claude.jsonl", "v2_pass2": "review_v2_gemini.jsonl"}
 PREFLIGHT = "results/preflight_v2.json"
+PINNED_MODEL = "bert-base-uncased"
+PINNED_REVISION = "86b5e0934494bd15c9632b12f734a8a67f723594"
+
+
+class PreflightRefused(RuntimeError):
+    pass
+
+
+def check_preflight(pre):
+    """Fail closed (dot): the freeze needs a successful pinned preflight for the
+    current inventory, with complete geometry for every scored word."""
+    if pre is None:
+        raise PreflightRefused("no preflight result")
+    bad = []
+    if pre.get("model") != PINNED_MODEL or pre.get("revision") != PINNED_REVISION:
+        bad.append(f"not the pinned model/revision: {pre.get('model')} @ {pre.get('revision')}")
+    if pre.get("evidence") is not True:
+        bad.append("not an evidence run")
+    if pre.get("inventory_sha256") != P.inventory_sha():
+        bad.append("stale: inventory hash differs from the current corpus_v2")
+    if pre.get("all_single") is not True or pre.get("multi_piece_or_unknown"):
+        bad.append(f"not all single WordPiece: {pre.get('multi_piece_or_unknown')}")
+    for w, rows in C.INVENTORY.items():
+        if w in C.TOKENIZER_EXCLUDED:
+            continue
+        if "phi_deg" not in pre.get("words", {}).get(w, {}):
+            bad.append(f"no geometry for {w}")
+        for s, c in rows:
+            st = pre.get("senses", {}).get(f"{w}/{s}", {}).get("status")
+            want = "ok" if c in C.CONCEPT_ANCHOR else "no_anchor"
+            if st != want:
+                bad.append(f"{w}/{s}: plane {st}, expected {want}")
+    if bad:
+        raise PreflightRefused("; ".join(bad))
+    return True
 
 
 def _sha_file(p):
@@ -85,7 +121,14 @@ def eligible_items(rv=None):
     return out, reg
 
 
-def freeze(rv=None):
+def load_preflight():
+    p = HERE / PREFLIGHT
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def freeze(rv=None, pre="load"):
+    pre = load_preflight() if pre == "load" else pre
+    check_preflight(pre)
     rv = rv or reviews()
     items, reg = eligible_items(rv)
     diag = [i for i in items if i.family in DIAGNOSTIC_FAMILIES]
@@ -119,8 +162,8 @@ def freeze(rv=None):
     # k = 0 donor support per targeted concept (dot): distinct non-anchor donor
     # words with training rows on a rotatable sense of that concept, each also
     # contrasted by its other sense in training.
-    pre = json.loads((HERE / PREFLIGHT).read_text()) if (HERE / PREFLIGHT).exists() else None
-    rot_ok = (lambda w, s: pre["senses"][f"{w}/{s}"]["status"] == "ok") if pre else (lambda w, s: True)
+    def rot_ok(w, s):
+        return pre["senses"][f"{w}/{s}"]["status"] == "ok"
     donors = {}
     for w, s in C.RARE_TARGETS:
         k0 = train_rows((w, s), 0)
@@ -143,9 +186,35 @@ def freeze(rv=None):
                               "eligible_donors": ok, "testable": len(ok) >= 2}
 
     rv_amb = {"p1": {**rv["v1"]["p1"], **rv["v2"]["p1"]}, "p2": {**rv["v1"]["p2"], **rv["v2"]["p2"]}}
-    abst = [r for r in C.joint_ambiguous(C.build_ambiguous_v2(), rv_amb)
+    abst = [{"text": r["text"], "word": r["word"], "family": r["family"]}
+            for r in C.joint_ambiguous(C.build_ambiguous_v2(), rv_amb)
             if r["word"] not in C.TOKENIZER_EXCLUDED]
-    challenge = [r for r in C.build_challenge_v2() if r["word"] not in C.TOKENIZER_EXCLUDED]
+    challenge = [{"text": r["text"], "word": r["word"], "family": r["family"]}
+                 for r in C.build_challenge_v2() if r["word"] not in C.TOKENIZER_EXCLUDED]
+    # plain and masked text disjoint across every part, held-out sets included
+    S.check_disjoint([part[i.text] for i in pool] + ["diagnostic"] * len(diag)
+                     + ["abstention"] * len(abst) + ["challenge"] * len(challenge),
+                     [i.text for i in pool + diag] + [r["text"] for r in abst + challenge],
+                     [i.word for i in pool + diag] + [r["word"] for r in abst + challenge])
+    # dot: one common non-rare validation mask selects checkpoints and fits
+    # thresholds in both conditions, at every k and for every arm; rare-labelled
+    # validation rows are reported only. Test is used whole.
+    rare_set = set(C.RARE_TARGETS)
+    selection = sorted((i for i in pool if part[i.text] == "val" and (i.word, i.sense) not in rare_set),
+                       key=lambda i: i.text)
+    rare_val = sorted((i for i in pool if part[i.text] == "val" and (i.word, i.sense) in rare_set),
+                      key=lambda i: i.text)
+    stages = {
+        "selection_validation": {"rows": len(selection),
+                                 "families": sorted({i.family for i in selection}),
+                                 "texts": [i.text for i in selection]},
+        "rare_validation_report_only": {"rows": len(rare_val),
+                                        "families": sorted({i.family for i in rare_val})},
+        "test": {"rows": sum(part[i.text] == "test" for i in pool),
+                 "families": sorted({i.family for i in pool if part[i.text] == "test"})},
+        "note": "k = 0 means zero positive optimizer exposure; rare-labelled validation rows "
+                "exist but select nothing.",
+    }
 
     rows = [{"text": i.text, "word": i.word, "sense": i.sense, "concept": i.concept, "family": i.family,
              "role": i.role, "register": reg.get(i.text, "disputed"), "part": part[i.text]} for i in pool]
@@ -160,23 +229,29 @@ def freeze(rv=None):
         c[r["part"]]["families"].add(r["family"])
     counts = {k: {p: {"rows": v["rows"], "families": len(v["families"])} for p, v in sorted(c.items())}
               for k, c in sorted(counts.items())}
-    body = {"rows": rows, "rare": rare, "abstention_gold": sorted(r["text"] for r in abst),
-            "challenge": sorted(r["text"] for r in challenge)}
-    return {
+    body = {"rows": rows, "rare": rare,
+            "abstention_gold": sorted(abst, key=lambda r: r["text"]),
+            "challenge": sorted(challenge, key=lambda r: r["text"])}
+    locked = {
         "format": FORMAT, "split_seed": SPLIT_SEED, "k_seed": K_SEED,
         "review_sha256": {k: _sha_file(HERE / v) for k, v in REVIEW_FILES.items()},
-        "preflight_sha256": _sha_file(HERE / PREFLIGHT) if pre else None,
+        "preflight_sha256": _sha_file(HERE / PREFLIGHT) if (HERE / PREFLIGHT).exists() else None,
+        "preflight_revision": pre["revision"], "preflight_inventory_sha256": pre["inventory_sha256"],
         "inventory": {"words": C.INVENTORY, "anchors": C.CONCEPT_ANCHOR,
                       "retired_anchors": C.RETIRED_ANCHORS, "tokenizer_excluded": C.TOKENIZER_EXCLUDED,
                       "dropped_families": C.DROPPED_FAMILIES, "rare_targets": C.RARE_TARGETS,
                       "rare_k": C.RARE_K},
         "diagnostic_families": list(DIAGNOSTIC_FAMILIES),
-        "counts": counts, "k0_donors": donors,
+        "counts": counts, "k0_donors": donors, "stages": stages,
         "train_rows_by_k": {f"{w}/{s}": {str(k): len(train_rows((w, s), k)) for k in C.RARE_K}
                             for w, s in C.RARE_TARGETS},
         **body,
-        "manifest_sha256": hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest(),
+        "rows_sha256": hashlib.sha256(json.dumps(body, sort_keys=True).encode()).hexdigest(),
     }
+    locked["manifest_sha256"] = locked["rows_sha256"]  # kept for continuity with the first freeze
+    locked["locked_sha256"] = hashlib.sha256(json.dumps(
+        {k: v for k, v in locked.items() if k != "locked_sha256"}, sort_keys=True).encode()).hexdigest()
+    return locked
 
 
 def main(argv=None):
@@ -186,7 +261,11 @@ def main(argv=None):
     out = freeze()
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(out, indent=1, sort_keys=True) + "\n")
-    print("manifest", out["manifest_sha256"][:12], "train rows by k", out["train_rows_by_k"])
+    print("rows", out["rows_sha256"][:12], "locked", out["locked_sha256"][:12],
+          "train rows by k", out["train_rows_by_k"])
+    print("selection validation rows", out["stages"]["selection_validation"]["rows"],
+          "rare validation (report only)", out["stages"]["rare_validation_report_only"]["rows"],
+          "test", out["stages"]["test"]["rows"])
     for t, v in out["k0_donors"].items():
         print(t, "testable" if v["testable"] else "UNTESTABLE", v["eligible_donors"])
     for t, v in out["rare"].items():

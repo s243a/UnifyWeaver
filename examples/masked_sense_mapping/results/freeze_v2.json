@@ -1,28 +1,112 @@
 {
  "abstention_gold": [
-  "it was an icy start at the match.",
-  "it was an icy start at the office.",
-  "people said the film was wicked.",
-  "the ending was truly wicked.",
-  "the evening was cool, i guess.",
-  "the party felt chilly when we arrived.",
-  "the place felt cool.",
-  "the reception at the embassy was chilly.",
-  "the reception at the hall was chilly.",
-  "the reception at the lodge was chilly.",
-  "the room was cool, i guess.",
-  "the twist was truly wicked."
+  {
+   "family": "icy/ambiguous/5",
+   "text": "it was an icy start at the match.",
+   "word": "icy"
+  },
+  {
+   "family": "icy/ambiguous/5",
+   "text": "it was an icy start at the office.",
+   "word": "icy"
+  },
+  {
+   "family": "wicked/ambiguous/2",
+   "text": "people said the film was wicked.",
+   "word": "wicked"
+  },
+  {
+   "family": "wicked/ambiguous/v2/2",
+   "text": "the ending was truly wicked.",
+   "word": "wicked"
+  },
+  {
+   "family": "cool/ambiguous/1",
+   "text": "the evening was cool, i guess.",
+   "word": "cool"
+  },
+  {
+   "family": "chilly/ambiguous/v2/4",
+   "text": "the party felt chilly when we arrived.",
+   "word": "chilly"
+  },
+  {
+   "family": "cool/ambiguous/v2/0",
+   "text": "the place felt cool.",
+   "word": "cool"
+  },
+  {
+   "family": "chilly/ambiguous/4",
+   "text": "the reception at the embassy was chilly.",
+   "word": "chilly"
+  },
+  {
+   "family": "chilly/ambiguous/4",
+   "text": "the reception at the hall was chilly.",
+   "word": "chilly"
+  },
+  {
+   "family": "chilly/ambiguous/4",
+   "text": "the reception at the lodge was chilly.",
+   "word": "chilly"
+  },
+  {
+   "family": "cool/ambiguous/1",
+   "text": "the room was cool, i guess.",
+   "word": "cool"
+  },
+  {
+   "family": "wicked/ambiguous/v2/2",
+   "text": "the twist was truly wicked.",
+   "word": "wicked"
+  }
  ],
  "challenge": [
-  "bro the lake was cool, i was literally shivering lol.",
-  "bro the pool was cool, i was literally shivering lol.",
-  "bro the sea was cool, i was literally shivering lol.",
-  "the vibes at the cabin were chilly ngl, nobody talked and it was freezing.",
-  "the vibes at the camp were chilly ngl, nobody talked and it was freezing.",
-  "the vibes at the party were chilly ngl, nobody talked and it was freezing.",
-  "this drink is cool af, perfect for a hot day.",
-  "this pool is cool af, perfect for a hot day.",
-  "this shade is cool af, perfect for a hot day."
+  {
+   "family": "cool/challenge/v2/0",
+   "text": "bro the lake was cool, i was literally shivering lol.",
+   "word": "cool"
+  },
+  {
+   "family": "cool/challenge/v2/0",
+   "text": "bro the pool was cool, i was literally shivering lol.",
+   "word": "cool"
+  },
+  {
+   "family": "cool/challenge/v2/0",
+   "text": "bro the sea was cool, i was literally shivering lol.",
+   "word": "cool"
+  },
+  {
+   "family": "chilly/challenge/v2/2",
+   "text": "the vibes at the cabin were chilly ngl, nobody talked and it was freezing.",
+   "word": "chilly"
+  },
+  {
+   "family": "chilly/challenge/v2/2",
+   "text": "the vibes at the camp were chilly ngl, nobody talked and it was freezing.",
+   "word": "chilly"
+  },
+  {
+   "family": "chilly/challenge/v2/2",
+   "text": "the vibes at the party were chilly ngl, nobody talked and it was freezing.",
+   "word": "chilly"
+  },
+  {
+   "family": "cool/challenge/v2/1",
+   "text": "this drink is cool af, perfect for a hot day.",
+   "word": "cool"
+  },
+  {
+   "family": "cool/challenge/v2/1",
+   "text": "this pool is cool af, perfect for a hot day.",
+   "word": "cool"
+  },
+  {
+   "family": "cool/challenge/v2/1",
+   "text": "this shade is cool af, perfect for a hot day.",
+   "word": "cool"
+  }
  ],
  "counts": {
   "can/able": {
@@ -528,7 +612,10 @@
   }
  },
  "k_seed": 20261225,
- "manifest_sha256": "2d29ff861df171a9a0536f16c27bd3a43793a9067a18674c792ab201d360ee00",
+ "locked_sha256": "8eaf1a6d61b729be639638d83a95e673069e6693f1e07f168746cae79918e64d",
+ "manifest_sha256": "98255db6944c341f2b838100777679328489d556c3ff5edcb4828784a4f70c62",
+ "preflight_inventory_sha256": "25a9b2a97fe555c5d2f8bdcea36bf500bf4d1173ec82dfe1af76271ff74e9386",
+ "preflight_revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
  "preflight_sha256": "a699a4fab3590091f58f1ead6b6643b5320fcec04cfeca711896d2b85189514f",
  "rare": {
   "cool/chilly": {
@@ -6536,7 +6623,213 @@
    "word": "wicked"
   }
  ],
+ "rows_sha256": "98255db6944c341f2b838100777679328489d556c3ff5edcb4828784a4f70c62",
  "split_seed": 20261224,
+ "stages": {
+  "note": "k = 0 means zero positive optimizer exposure; rare-labelled validation rows exist but select nothing.",
+  "rare_validation_report_only": {
+   "families": [
+    "cool/chilly/0",
+    "cool/chilly/1",
+    "cool/chilly/10",
+    "sick/great/0",
+    "sick/great/7"
+   ],
+   "rows": 15
+  },
+  "selection_validation": {
+   "families": [
+    "can/able/5",
+    "can/container/4",
+    "chilly/cold/4",
+    "chilly/cold/v2/2",
+    "chilly/unfriendly/3",
+    "chilly/unfriendly/7",
+    "cool/excellent/2",
+    "cool/excellent/4",
+    "fly/insect/5",
+    "fly/travel_by_air/5",
+    "green/colour/2",
+    "green/colour/3",
+    "green/nauseous/2",
+    "green/nauseous/7",
+    "icy/cold/7",
+    "icy/cold/v2/0",
+    "icy/unfriendly/6",
+    "icy/unfriendly/v2/0",
+    "rough/coarse/3",
+    "rough/coarse/v2/0",
+    "rough/unwell/0",
+    "rough/unwell/6",
+    "sick/ill/4",
+    "sick/ill/v2/1",
+    "sweet/great/1",
+    "sweet/great/2",
+    "sweet/great/9",
+    "sweet/sugary/1",
+    "sweet/sugary/12",
+    "sweet/sugary/5",
+    "wicked/evil/2",
+    "wicked/evil/4",
+    "wicked/evil/5",
+    "wicked/great/8",
+    "wicked/great/v2/2"
+   ],
+   "rows": 105,
+   "texts": [
+    "a single fly crawled across the ceiling.",
+    "a single fly crawled across the page.",
+    "a single fly crawled across the plate.",
+    "careful, the driveway is super icy, i nearly slipped.",
+    "careful, the path is super icy, i nearly slipped.",
+    "careful, the sidewalk is super icy, i nearly slipped.",
+    "he gave me an icy stare across the bar, so awkward.",
+    "he gave me an icy stare across the room, so awkward.",
+    "he gave me an icy stare across the table, so awkward.",
+    "he looked rough and pale when he came back from the clinic.",
+    "he looked rough and pale when he came back from the doctor.",
+    "he looked rough and pale when he came back from the hospital.",
+    "his beard is green now lol, he dyed it.",
+    "his fringe is green now lol, he dyed it.",
+    "his hair is green now lol, he dyed it.",
+    "his hands were rough from years of work on the building sites.",
+    "his hands were rough from years of work on the docks.",
+    "his hands were rough from years of work on the farm.",
+    "honestly the comeback he pulled off was wicked.",
+    "honestly the header he pulled off was wicked.",
+    "honestly the save he pulled off was wicked.",
+    "i feel rough today, think i'm coming down with a bug.",
+    "i feel rough today, think i'm coming down with something.",
+    "i feel rough today, think i'm coming down with the flu.",
+    "it's so chilly in this car, shut the window pls.",
+    "it's so chilly in this office, shut the window pls.",
+    "it's so chilly in this room, shut the window pls.",
+    "ripe dates are naturally sweet and need no sugar.",
+    "ripe figs are naturally sweet and need no sugar.",
+    "ripe mangoes are naturally sweet and need no sugar.",
+    "she found the cake far too sweet to finish.",
+    "she found the cocktail far too sweet to finish.",
+    "she found the lemonade far too sweet to finish.",
+    "she wore a green dress to the dance.",
+    "she wore a green dress to the gala.",
+    "she wore a green dress to the wedding.",
+    "staff who feel sick are asked to stay away from the kitchen.",
+    "staff who feel sick are asked to stay away from the nursery.",
+    "staff who feel sick are asked to stay away from the office.",
+    "that jump you just did was sweet dude.",
+    "that last-minute basket was sweet, we won!",
+    "that last-minute catch was sweet, we won!",
+    "that last-minute goal was sweet, we won!",
+    "that move you just did was sweet dude.",
+    "that trick you just did was sweet dude.",
+    "the bark had a rough surface that scratched the skin.",
+    "the bassline on that track is wicked.",
+    "the bishop called the scheme wicked and dishonest.",
+    "the child looked green and asked to stop the car.",
+    "the children thought the science fair was very cool.",
+    "the children thought the science lesson was very cool.",
+    "the children thought the science show was very cool.",
+    "the chorus on that track is wicked.",
+    "the council called the scheme wicked and dishonest.",
+    "the deck was icy and hard to stand on.",
+    "the developers received a chilly welcome from the locals.",
+    "the doctors will fly the child to the city hospital.",
+    "the doctors will fly the donor organ to the city hospital.",
+    "the doctors will fly the patient to the city hospital.",
+    "the drone can run for hours without charging.",
+    "the guest looked green and asked to stop the car.",
+    "the guitar riff on that track is wicked.",
+    "the inspectors received a chilly welcome from the locals.",
+    "the judge called the scheme wicked and dishonest.",
+    "the laptop can run for hours without charging.",
+    "the meeting with the director was chilly and short.",
+    "the meeting with the inspector was chilly and short.",
+    "the meeting with the landlord was chilly and short.",
+    "the museum had a cool display about robots.",
+    "the museum had a cool exhibit about robots.",
+    "the museum had a cool workshop about robots.",
+    "the new logo looks sweet, nice work.",
+    "the new poster looks sweet, nice work.",
+    "the new website looks sweet, nice work.",
+    "the old ballad described the tyrant as truly wicked.",
+    "the old chronicle described the tyrant as truly wicked.",
+    "the old legend described the tyrant as truly wicked.",
+    "the old table had a rough surface that scratched the skin.",
+    "the passenger looked green and asked to stop the car.",
+    "the radio can run for hours without charging.",
+    "the ramp was icy and hard to stand on.",
+    "the slope was icy and hard to stand on.",
+    "the stone wall had a rough surface that scratched the skin.",
+    "the tourists received a chilly welcome from the locals.",
+    "the vet said the cat had been sick for several days.",
+    "the vet said the dog had been sick for several days.",
+    "the vet said the horse had been sick for several days.",
+    "the villagers feared the wicked baron who lived in the tower.",
+    "the villagers feared the wicked witch who lived in the tower.",
+    "the villagers feared the wicked wizard who lived in the tower.",
+    "there was an icy distance between the brothers.",
+    "there was an icy distance between the colleagues.",
+    "there was an icy distance between the rivals.",
+    "there was one can of corn left in the cupboard.",
+    "there was one can of peaches left in the cupboard.",
+    "there was one can of tomatoes left in the cupboard.",
+    "these cherries are super sweet, want one?",
+    "these grapes are super sweet, want one?",
+    "these strawberries are super sweet, want one?",
+    "ugh the bus stop is chilly this morning, wear gloves.",
+    "ugh the platform is chilly this morning, wear gloves.",
+    "ugh the walk to school is chilly this morning, wear gloves.",
+    "you look a bit green, was it the car ride?",
+    "you look a bit green, was it the curry?",
+    "you look a bit green, was it the oysters?"
+   ]
+  },
+  "test": {
+   "families": [
+    "can/able/4",
+    "can/container/1",
+    "chilly/cold/5",
+    "chilly/cold/v2/1",
+    "chilly/unfriendly/2",
+    "chilly/unfriendly/v2/1",
+    "cool/chilly/11",
+    "cool/chilly/4",
+    "cool/chilly/v2/0",
+    "cool/excellent/5",
+    "cool/excellent/9",
+    "fly/insect/1",
+    "fly/travel_by_air/2",
+    "green/colour/0",
+    "green/colour/1",
+    "green/nauseous/0",
+    "green/nauseous/4",
+    "icy/cold/3",
+    "icy/cold/6",
+    "icy/unfriendly/0",
+    "icy/unfriendly/5",
+    "rough/coarse/0",
+    "rough/coarse/2",
+    "rough/unwell/1",
+    "rough/unwell/v2/1",
+    "sick/great/5",
+    "sick/great/9",
+    "sick/ill/8",
+    "sick/ill/9",
+    "sweet/great/4",
+    "sweet/great/v2/2",
+    "sweet/great/v2/3",
+    "sweet/sugary/10",
+    "sweet/sugary/4",
+    "sweet/sugary/6",
+    "wicked/evil/11",
+    "wicked/evil/7",
+    "wicked/evil/8",
+    "wicked/great/2",
+    "wicked/great/5"
+   ],
+   "rows": 120
+  }
+ },
  "train_rows_by_k": {
   "cool/chilly": {
    "0": 321,

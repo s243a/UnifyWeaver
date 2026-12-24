@@ -126,6 +126,14 @@ def tiny_vocab(seed=0, dim=32):
     return tok, E
 
 
+def inventory_sha():
+    """Hash of everything the preflight's result depends on in corpus_v2."""
+    return hashlib.sha256(json.dumps(
+        [sorted(C.INVENTORY.items()), sorted(C.CONCEPT_ANCHOR.items()),
+         sorted(C.SECONDARY_ANCHOR_CONTROLS.items()), sorted(C.RETIRED_ANCHORS.items()),
+         sorted(C.TOKENIZER_EXCLUDED.items())]).encode()).hexdigest()
+
+
 def run(tok, E, meta):
     wp = wordpieces(tok, words_to_check())
     excluded = wordpieces(tok, excluded_to_record())
@@ -136,10 +144,7 @@ def run(tok, E, meta):
             "excluded_wordpieces": excluded,
             "collisions": sorted(w for w, v in rep["words"].items() if v.get("collision")),
             "all_single": not multi, **rep,
-            "inventory_sha256": hashlib.sha256(json.dumps(
-                [sorted(C.INVENTORY.items()), sorted(C.CONCEPT_ANCHOR.items()),
-                 sorted(C.SECONDARY_ANCHOR_CONTROLS.items()), sorted(C.RETIRED_ANCHORS.items()),
-                 sorted(C.TOKENIZER_EXCLUDED.items())]).encode()).hexdigest()}
+            "inventory_sha256": inventory_sha()}
 
 
 def main(argv=None):

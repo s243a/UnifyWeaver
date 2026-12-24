@@ -220,7 +220,8 @@ class Freeze(unittest.TestCase):
         rec = HERE / "results" / "freeze_v2.json"
         if rec.exists():
             import json
-            self.assertEqual(json.loads(rec.read_text())["manifest_sha256"], self.out["manifest_sha256"])
+            self.assertEqual(json.loads(rec.read_text())["locked_sha256"], self.out["locked_sha256"])
+        self.assertEqual(again["locked_sha256"], self.out["locked_sha256"])
 
     def test_whole_families_and_disjoint_parts(self):
         side = {}
@@ -249,8 +250,50 @@ class Freeze(unittest.TestCase):
     def test_held_out_sets_stay_out_of_rows(self):
         texts = {r["text"] for r in self.out["rows"]}
         self.assertEqual(len(self.out["abstention_gold"]), 12)
-        self.assertFalse(texts & set(self.out["abstention_gold"]))
-        self.assertFalse(texts & set(self.out["challenge"]))
+        for held in ("abstention_gold", "challenge"):
+            for r in self.out[held]:
+                self.assertEqual(set(r), {"text", "word", "family"})
+                self.assertNotIn(r["text"], texts)
+
+    def test_selection_validation_has_no_rare_rows(self):
+        st = self.out["stages"]
+        sel = set(st["selection_validation"]["texts"])
+        by = {r["text"]: r for r in self.out["rows"]}
+        for t in sel:
+            self.assertEqual(by[t]["part"], "val")
+            self.assertNotIn((by[t]["word"], by[t]["sense"]), set(C.RARE_TARGETS))
+        n_val = sum(r["part"] == "val" for r in self.out["rows"])
+        self.assertEqual(st["selection_validation"]["rows"] + st["rare_validation_report_only"]["rows"], n_val)
+
+    def test_locked_hash_covers_more_than_rows(self):
+        import copy
+        import hashlib
+        import json
+        out = copy.deepcopy(self.out)
+        out["split_seed"] += 1
+        h = hashlib.sha256(json.dumps({k: v for k, v in out.items() if k != "locked_sha256"},
+                                      sort_keys=True).encode()).hexdigest()
+        self.assertNotEqual(h, self.out["locked_sha256"])
+
+    def test_freeze_fails_closed_on_a_bad_preflight(self):
+        import copy
+        good = self.Fz.load_preflight()
+        self.assertTrue(self.Fz.check_preflight(good))
+        cases = {"missing": None}
+        for k, v in (("revision", "0" * 40), ("inventory_sha256", "stale"), ("all_single", False),
+                     ("evidence", False)):
+            bad = copy.deepcopy(good)
+            bad[k] = v
+            cases[k] = bad
+        bad = copy.deepcopy(good)
+        del bad["words"]["icy"]["phi_deg"]
+        cases["geometry"] = bad
+        bad = copy.deepcopy(good)
+        bad["senses"]["chilly/cold"]["status"] = "near_parallel"
+        cases["plane"] = bad
+        for name, pre in cases.items():
+            with self.assertRaises(self.Fz.PreflightRefused, msg=name):
+                self.Fz.freeze(pre=pre)
 
     def test_k0_donors_are_testable(self):
         for t, v in self.out["k0_donors"].items():

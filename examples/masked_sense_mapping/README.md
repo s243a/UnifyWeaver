@@ -214,11 +214,17 @@ passes of their batch; exploratory words and POS controls use single-pass surviv
 wicked matched frame is held out as a one-family descriptive diagnostic. Split by whole families over
 (word, sense) strata; k = 0/2/6 is one condition per rare target (that target's training positives
 removed, the other target whole), adding one row from each of 2 and 6 distinct training families,
-nested. Validation and test are shared by every condition and arm. The 12 abstention rows and the 9
-challenge rows stay out of fitting and thresholds.
+nested. Validation and test are shared by every condition and arm. One common non-rare validation mask
+(105 rows) selects checkpoints and fits thresholds everywhere; the 15 rare-labelled validation rows are
+reported only, so k = 0 means zero positive optimizer exposure. Test (120 rows) is used whole. The 12
+abstention rows and the 9 challenge rows stay out of fitting and thresholds. The freeze fails closed
+unless the preflight is the pinned evidence run for the current inventory hash, all single WordPiece,
+with complete geometry. `rows_sha256` digests the rows and picks; `locked_sha256` covers the whole
+locked payload (seeds, review and preflight hashes, inventory, donor checks, stages).
 
 At k = 0 both transfer claims are testable: sick/great has the praise donors cool, sweet and wicked
 (each with training families on its other sense); cool/chilly has the cold donors chilly (5 families)
 and icy (6), each contrasted by 5 unfriendly families. sick/great has exactly 6 training families, so
-k = 6 uses all of them. Manifest sha256 2d29ff861df1….
+k = 6 uses all of them. The partition and picks are unchanged by the receipt fixes (dot, Dec 24); see
+`results/freeze_v2.json` for the current `rows_sha256` and `locked_sha256`.
 
