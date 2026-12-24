@@ -164,6 +164,8 @@ Locked at `examples/masked_sense_mapping/results/freeze_v2.json` (`locked_sha256
 
 **No mining.** The sets are written to the design above, not selected on any model's scores. A small separate development pool may be scored only to check that the pipeline runs and the design is not trivially solved. Test families are written and frozen before anything is scored on them, and no test family is chosen, edited or dropped on model output.
 
+**Crossed set frozen (Dec 24).** `crossed_v4.py` (48 2×2 families, 192 sentences) after three register revisions (v1–v3 kept with their blind reviews as an audit; revisions stopped at v4 per dot because masked-context register labels flipped between fresh passes on unchanged text). Frozen at `results/crossed_freeze_v4.json` (`crossed_freeze.py`). Two blind passes from different model families: fresh Claude subagents, and Gemini 4 Neon (full sentences in the Gemini app, masked contexts in Perplexity). Gate per family: every one of the four sentences is read as intended and natural by both passes, and both passes see one binary context register (casual vs not_casual, target masked) across all four cells and agree on it. Families where the passes each see one register but disagree are a disputed sensitivity set. Result: sick 23 reading-pass families, 15 register-matched; cool 21 reading-pass, 17 register-matched; none disputed. With fewer than 16 matched families, the register-controlled sick test is untestable for v4. The register-controlled cool test is testable. All reading-pass results without register matching are reported descriptively. No model score was used to write, revise or select any family.
+
 ### Related work
 
 - [#4578: A priori sense embeddings](https://github.com/s243a/UnifyWeaver/pull/4578)
