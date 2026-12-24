@@ -1,0 +1,272 @@
+{
+ "seed": 0,
+ "tau": 0.1,
+ "epochs": 300,
+ "lr": 0.05,
+ "target_accuracy": 0.95,
+ "min_rows": 10,
+ "min_families": 3,
+ "counts": {
+  "train": 192,
+  "val": 64,
+  "test": 64
+ },
+ "support": {
+  "positives": {
+   "sick/ill": 24,
+   "sick/great": 24,
+   "cool/chilly": 24,
+   "cool/excellent": 24,
+   "can/container": 24,
+   "can/able": 24,
+   "fly/insect": 24,
+   "fly/travel_by_air": 24
+  },
+  "contrastive_by_concept": {
+   "illness": 24,
+   "praise": 48,
+   "cold_temp": 24
+  },
+  "rotatable_positives_by_concept": {
+   "praise": 48,
+   "cold_temp": 24
+  }
+ },
+ "arms": {
+  "word": {
+   "n": 64,
+   "top1_tie_adjusted": 0.5,
+   "log_loss": 0.6931471805599453,
+   "unresolved": 64,
+   "answered": 0,
+   "coverage": 0.0,
+   "answered_accuracy": null,
+   "threshold": null,
+   "threshold_status": "none_reached",
+   "at_coverage_0.5": null,
+   "at_coverage_0.8": null,
+   "best_epoch": 1,
+   "params": {
+    "trainable": 590592,
+    "stored": 605952,
+    "key_size": 768
+   },
+   "gradient_support_init": {},
+   "ceilings": {
+    "sick": [
+     0.5
+    ],
+    "cool": [
+     0.5
+    ],
+    "can": [
+     0.5
+    ],
+    "fly": [
+     0.5
+    ]
+   }
+  },
+  "halfway": {
+   "n": 64,
+   "top1_tie_adjusted": 0.75,
+   "log_loss": 0.34850843364977824,
+   "unresolved": 32,
+   "answered": 32,
+   "coverage": 0.5,
+   "answered_accuracy": 1.0,
+   "threshold": 0.9859554263633382,
+   "threshold_status": "set",
+   "at_coverage_0.5": {
+    "accuracy": 1.0,
+    "coverage": 0.5,
+    "count": 32.0
+   },
+   "at_coverage_0.8": null,
+   "best_epoch": 300,
+   "params": {
+    "trainable": 590592,
+    "stored": 605952,
+    "key_size": 768
+   },
+   "gradient_support_init": {},
+   "ceilings": {
+    "sick": [
+     0.9976
+    ],
+    "cool": [
+     0.9988
+    ],
+    "can": [
+     0.5
+    ],
+    "fly": [
+     0.5
+    ]
+   }
+  },
+  "learned": {
+   "n": 64,
+   "top1_tie_adjusted": 0.75,
+   "log_loss": 0.34661186509236197,
+   "unresolved": 32,
+   "answered": 32,
+   "coverage": 0.5,
+   "answered_accuracy": 1.0,
+   "threshold": 0.9993958482228102,
+   "threshold_status": "set",
+   "at_coverage_0.5": {
+    "accuracy": 1.0,
+    "coverage": 0.5,
+    "count": 32.0
+   },
+   "at_coverage_0.8": null,
+   "best_epoch": 300,
+   "params": {
+    "trainable": 590594,
+    "stored": 605954,
+    "key_size": 768
+   },
+   "gradient_support_init": {
+    "cold_temp": 0.0046589982688509095,
+    "praise": 0.0846557733253428
+   },
+   "ceilings": {
+    "sick": [
+     1.0
+    ],
+    "cool": [
+     1.0
+    ],
+    "can": [
+     0.5
+    ],
+    "fly": [
+     0.5
+    ]
+   },
+   "theta_deg": {
+    "cold_temp": 73.20450256880106,
+    "praise": 70.24653137926367
+   },
+   "theta_init_deg": {
+    "cold_temp": 28.858325384408612,
+    "praise": 32.95697077729579
+   }
+  },
+  "untied_sense": {
+   "n": 64,
+   "top1_tie_adjusted": 1.0,
+   "log_loss": 3.0771416799733196e-05,
+   "unresolved": 0,
+   "answered": 64,
+   "coverage": 1.0,
+   "answered_accuracy": 1.0,
+   "threshold": 0.99954352184349,
+   "threshold_status": "set",
+   "at_coverage_0.5": {
+    "accuracy": 1.0,
+    "coverage": 0.5,
+    "count": 32.0
+   },
+   "at_coverage_0.8": {
+    "accuracy": 1.0,
+    "coverage": 0.8,
+    "count": 51.2
+   },
+   "best_epoch": 300,
+   "params": {
+    "trainable": 598272,
+    "stored": 613632,
+    "key_size": 768
+   },
+   "gradient_support_init": {
+    "('s', 0)": 0.4451136396063071,
+    "('s', 1)": 0.4452732238248907,
+    "('s', 2)": 0.34669059342097963,
+    "('s', 3)": 0.34690347157299756,
+    "('s', 4)": 0.4345405610598286,
+    "('s', 5)": 0.4345405610598286,
+    "('s', 6)": 0.4195530412645104,
+    "('s', 7)": 0.4195530412645104,
+    "('s', 8)": 0.0,
+    "('s', 9)": 0.0
+   },
+   "ceilings": {
+    "sick": [
+     1.0
+    ],
+    "cool": [
+     1.0
+    ],
+    "can": [
+     1.0
+    ],
+    "fly": [
+     1.0
+    ]
+   }
+  },
+  "untied_concept": {
+   "n": 64,
+   "top1_tie_adjusted": 1.0,
+   "log_loss": 0.0004032292982774957,
+   "unresolved": 0,
+   "answered": 58,
+   "coverage": 0.90625,
+   "answered_accuracy": 1.0,
+   "threshold": 0.999632252798711,
+   "threshold_status": "set",
+   "at_coverage_0.5": {
+    "accuracy": 1.0,
+    "coverage": 0.5,
+    "count": 32.0
+   },
+   "at_coverage_0.8": {
+    "accuracy": 1.0,
+    "coverage": 0.8,
+    "count": 51.2
+   },
+   "best_epoch": 300,
+   "params": {
+    "trainable": 595968,
+    "stored": 611328,
+    "key_size": 768
+   },
+   "gradient_support_init": {
+    "('c', 'able')": 0.4345405610598286,
+    "('c', 'cold_temp')": 0.3589483916705439,
+    "('c', 'container')": 0.4345405610598286,
+    "('c', 'illness')": 0.4627677093948339,
+    "('c', 'insect')": 0.4195530412645104,
+    "('c', 'praise')": 0.6835324739542186,
+    "('c', 'travel_by_air')": 0.4195530412645104
+   },
+   "ceilings": {
+    "sick": [
+     1.0
+    ],
+    "cool": [
+     1.0
+    ],
+    "can": [
+     1.0
+    ],
+    "fly": [
+     1.0
+    ]
+   }
+  }
+ },
+ "features": {
+  "model": "bert-base-uncased",
+  "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+  "resolved_commit": "86b5e0934494bd15c9632b12f734a8a67f723594",
+  "vocab_sha256": "a240c9abbd82e5b969f5681fb7c3f633609db3e4383964ade85bd16f03fbda9b",
+  "corpus_sha256": "6be23bceeda1c013d627f52ac21d6c858435d26e053bc8fd6e615f82ea11d94c",
+  "items_sha256": "8558b420dc985595f8bf6fcece831ff07ddf16f831868ed8bf91ac117f76d056",
+  "inventory_sha256": "183321bc28f2c3afee4b1b5de474ff7bca7993a4d177512b66fa54faeea7d913",
+  "H_sha256": "c6284902291c862634c1aa63eb48385e6479f2f4fcd5b1e5e54071254f26a4ad",
+  "E_sha256": "00920f747c188766f4dec8875ff9bc717282072e102deb71b031edda2c486b76"
+ }
+}
