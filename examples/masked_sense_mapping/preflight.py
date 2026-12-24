@@ -103,10 +103,16 @@ def tiny_vocab(seed=0, dim=32):
     import tempfile
     from transformers import BertTokenizerFast
     vocab = ["[PAD]", "[UNK]", "[CLS]", "[SEP]", "[MASK]"] + words_to_check()
-    path = os.path.join(tempfile.mkdtemp(prefix="preflight_"), "vocab.txt")
-    with open(path, "w") as f:
-        f.write("\n".join(vocab) + "\n")
-    tok = BertTokenizerFast(vocab_file=path, do_lower_case=True)
+    # Same two-step build as observed_sense.tiny_bert: transformers 5 takes the
+    # vocab dict, 4.x wants a vocab file.
+    tok = BertTokenizerFast(vocab={w: i for i, w in enumerate(vocab)}, do_lower_case=True)
+    if len(tok) != len(vocab) or tok.tokenize(vocab[-1]) != [vocab[-1]]:
+        path = os.path.join(tempfile.mkdtemp(prefix="preflight_"), "vocab.txt")
+        with open(path, "w") as f:
+            f.write("\n".join(vocab) + "\n")
+        tok = BertTokenizerFast(vocab_file=path, do_lower_case=True)
+    if any(tok.tokenize(w) != [w] for w in vocab[5:]):
+        raise RuntimeError("tiny tokenizer did not take its vocabulary")
     E = np.random.default_rng(seed).standard_normal((len(vocab), dim))
     return tok, E
 
