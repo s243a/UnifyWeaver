@@ -857,8 +857,10 @@ PrefixFitsAddMulAccLit10Item total (x ∷ rest) =
     × PrefixFitsAddMulAccLit10Item (total *ℤ pos 10 +ℤ x) rest
 ```
 
-The step's own value is the next `total`. A right fold's definition is
-`N base rest × Fits 64 I1 × … × Fits 64 E`, with `foldr L base rest` for the accumulator.
+The step's own value is the next `total`. An operation that occurs twice is listed twice:
+`Acc + H - (Acc + H)` is 0, but from `i64::MAX` with `[1]` it panics. A right fold's definition is
+`N base rest × Fits 64 I1 × … × Fits 64 E`, with `foldr L base rest` for the accumulator;
+`N base rest` is there for a step that ignores `R1` too, as the Prolog still computes it.
 The one-operation steps of S2.1 and S2.3 have no intermediate value, and their output is
 unchanged (same golden files).
 
@@ -881,7 +883,8 @@ unchanged (same golden files).
   literals only whose value leaves `i64` (`domain_error(rattle_step_constant, E)`), which
   rustc would refuse.
 - **Driver and fixed main.** The list driver does the step with a checked operation for
-  each of the code's, in the same order (golden file `horner_args.rs`), and exits with
+  each of the code's, in the same order (golden file `horner_args.rs`; `rattle_driver_main/4`
+  makes the literal checks above too), and exits with
   status 2 when any value leaves `i64`; the fixed `main` makes the same check when it is
   generated.
 
@@ -889,14 +892,16 @@ Claims, kept apart as elsewhere:
 
 - **Syntax:** both forms and the specs parse (maraca-pl).
 - **Sampled:** the search finds no counter-example for `horner/3`, `sum_squares/3`
-  (`Acc + H * H`), `neg_affine/3` (`Acc * -2 - (H + 1)`), `poly_right/2` (`H + 10 * R1`) and
-  `sub_square_right/2` (`H - R1 * R1`). Without the intermediate's `Fits` it finds the
+  (`Acc + H * H`), `neg_affine/3` (`Acc * -2 - (H + 1)`), `cancel_pair/3`
+  (`Acc + H - (Acc + H)`), `poly_right/2` (`H + 10 * R1`), `sub_square_right/2`
+  (`H - R1 * R1`) and `head_square/2` (`H * H`). Without the intermediate's `Fits` it finds the
   overflow for `horner/3` and `neg_affine/3`. It misses it for `sum_squares/3`, where only a
   large item and a seed near `i64::MIN` together show it; the pinned input
   `[3037000500]` from `i64::MIN` does, and the rewrite check refuses the rule.
 - **Rewrite matched under checker rules; not Rattle-proved:** T1 or T2 and T3 match the
-  contract of these five and of 24 more step trees, in both directions. T3 matches the whole
-  definition: a missing, reordered or regrouped `Fits` doesn't apply.
+  contract of these seven and of 24 more step trees, in both directions. T3 matches the
+  whole definition: a missing, reordered or regrouped `Fits` doesn't apply. T1 and T2 don't
+  apply to a part made of literals only that leaves `i64`, which rustc refuses.
 - **The clause's tree:** the emitted code is read back and compared with the clause's
   expression, since another grouping can give the same value and overflow elsewhere.
 - **Built and run:** the drivers match SWI and refuse the edge inputs, with

@@ -316,7 +316,7 @@ tail_recursion:compile_tail_pattern(rattle, PredStr, 3, Base, Rec, AccPos, _Step
     catch(b_getval(rattle_hook_options, Opts), _, Opts = []),
     option(rattle_form(Form), Opts, plain),
     memberchk(Form, [plain, dialect]),
-    rattle_check_step(Step),
+    rattle_check_step(Step, compile_predicate/3),
     b_setval(rattle_hook_step, Step),
     atom_string(PredAtom, PredStr),
     sanitize_rattle_name(PredAtom, SafeAtom),
@@ -428,20 +428,20 @@ rattle_is_operand(item) :- !.
 rattle_is_operand(int(I)) :- !, integer(I).
 rattle_is_operand(E) :- rattle_is_step_expr(E).
 
-%% rattle_check_step(+Step)
+%% rattle_check_step(+Step, +PI): PI is named in the errors.
 %  A literal is emitted as an i64 literal, so one outside i64 is refused with
 %  domain_error(rattle_step_literal, I); and a part with literals only is the
 %  same on every item, so one that leaves i64 is refused when the code is
 %  generated, with domain_error(rattle_step_constant, E), where rustc would
 %  refuse the code.
-rattle_check_step(Step) :-
+rattle_check_step(Step, PI) :-
     (   Step = expr(E)
-    ->  forall(rattle_step_part(E, int(I)), rattle_check_i64(I, rattle_step_literal, compile_predicate/3)),
+    ->  forall(rattle_step_part(E, int(I)), rattle_check_i64(I, rattle_step_literal, PI)),
         forall(( rattle_step_part(E, P), P = op(_, _, _), \+ rattle_step_reads(P, acc), \+ rattle_step_reads(P, item) ),
                (   rattle_eval_step(P, 0, 0, _)
                ->  true
                ;   throw(error(domain_error(rattle_step_constant, P),
-                               context(rattle_target:compile_predicate/3,
+                               context(rattle_target:PI,
                                        'a constant part of the step leaves the i64 range')))
                ))
     ;   true
@@ -924,7 +924,7 @@ linear_recursion:compile_linear_pattern(rattle, PredStr, 2, Base, Rec, _Memo, _S
     catch(b_getval(rattle_hook_options, Opts), _, Opts = []),
     option(rattle_form(Form), Opts, plain),
     memberchk(Form, [plain, dialect]),
-    rattle_check_step(Step),
+    rattle_check_step(Step, compile_predicate/3),
     rattle_check_i64(BaseValue, rattle_base, compile_predicate/3),
     (   Form == plain, BaseValue < 0
     ->  throw(error(domain_error(rattle_plain_base, BaseValue),
@@ -1530,6 +1530,7 @@ rattle_driver_fold_parse(Dir, Step, Start, StartDomain, Usage, Parse) :-
     ->  true
     ;   throw(error(domain_error(rattle_fold_step, Step), context(rattle_target:rattle_driver_main/4, _)))
     ),
+    rattle_check_step(Step, rattle_driver_main/4),
     rattle_check_i64(Start, StartDomain, rattle_driver_main/4),
     rattle_driver_parse(i64_list, Usage, ListParse),
     rattle_step_checks(Dir, Step, Start, Checks),

@@ -3335,21 +3335,27 @@ test_rewrite_mutants :-
           rewrite_claim(R, C), C \== "rewrite matched under checker rules; not Rattle-proved" )).
 
 % G1 (stage 5 plan): folds whose step is any expression of + - * over the item,
-% the accumulator and integer literals. Three tail folds and two right folds
+% the accumulator and integer literals. Four tail folds and three right folds
 % have golden files; test_g1_code_trees and test_g1_rewrite_check also run on
 % g1_tree/1's steps, built here as clauses.
-:- dynamic horner/3, sum_squares/3, neg_affine/3, poly_right/2, sub_square_right/2,
-           rattle_g1_left/3, rattle_g1_right/2.
+:- dynamic horner/3, sum_squares/3, neg_affine/3, cancel_pair/3,
+           poly_right/2, sub_square_right/2, head_square/2, rattle_g1_left/3, rattle_g1_right/2.
 horner([], Acc, Acc).
 horner([H|T], Acc, S) :- Acc1 is Acc * 10 + H, horner(T, Acc1, S).
 sum_squares([], Acc, Acc).
 sum_squares([H|T], Acc, S) :- Acc1 is Acc + H * H, sum_squares(T, Acc1, S).
 neg_affine([], Acc, Acc).
 neg_affine([H|T], Acc, S) :- Acc1 is Acc * -2 - (H + 1), neg_affine(T, Acc1, S).
+% Always 0 after an item, but Acc + H runs twice and can leave i64.
+cancel_pair([], Acc, Acc).
+cancel_pair([H|T], Acc, S) :- Acc1 is Acc + H - (Acc + H), cancel_pair(T, Acc1, S).
 poly_right([], 0).
 poly_right([H|T], R) :- poly_right(T, R1), R is H + 10 * R1.
 sub_square_right([], 1).
 sub_square_right([H|T], R) :- sub_square_right(T, R1), R is H - R1 * R1.
+% Ignores R1, but the rest's squares are still computed first.
+head_square([], 5).
+head_square([H|T], R) :- head_square(T, _), R is H * H.
 
 % g1_case(PI, Pattern, Def, Loop, Lambda)
 g1_case(horner/3, tail_recursion, 'PrefixFitsAddMulAccLit10Item',
@@ -3361,12 +3367,18 @@ g1_case(sum_squares/3, tail_recursion, 'PrefixFitsAddAccMulItemItem',
 g1_case(neg_affine/3, tail_recursion, 'PrefixFitsSubMulAccNeg2AddItemLit1',
         "    for &item in items {\n        acc = acc * -2 - (item + 1);\n    }\n",
         "foldl (λ total x. total *ℤ (pos 0 -ℤ pos 2) -ℤ (x +ℤ pos 1)) seed items.now").
+g1_case(cancel_pair/3, tail_recursion, 'PrefixFitsSubAddAccItemAddAccItem',
+        "    for &item in items {\n        acc = acc + item - (acc + item);\n    }\n",
+        "foldl (λ total x. total +ℤ x -ℤ (total +ℤ x)) seed items.now").
 g1_case(poly_right/2, linear_recursion, 'RightFitsAddItemMulLit10Acc',
         "    for &item in items.iter().rev() {\n        acc = item + 10 * acc;\n    }\n",
         "foldr (λ item total. item +ℤ pos 10 *ℤ total) (pos 0) items.now").
 g1_case(sub_square_right/2, linear_recursion, 'RightFitsSubItemMulAccAcc',
         "    for &item in items.iter().rev() {\n        acc = item - acc * acc;\n    }\n",
         "foldr (λ item total. item -ℤ total *ℤ total) (pos 1) items.now").
+g1_case(head_square/2, linear_recursion, 'RightFitsMulItemItem',
+        "    for &item in items.iter().rev() {\n        acc = item * item;\n    }\n",
+        "foldr (λ item _. item *ℤ item) (pos 5) items.now").
 
 g1_plain(PI, Code, Specs) :-
     rattle_target:compile_predicate(PI, [], Code),
@@ -3411,9 +3423,9 @@ test_g1_dialect :-
         (   format(atom(T), 'Rattle: ~w gets its .rs form, fixed and args, lint clean', [PI]),
             (   g1_dialect(PI, F, A),
                 sub_string(F, _, _, _, Loop), sub_string(A, _, _, _, Loop),
-                % One checked operation in the driver for each of the step's two or three.
+                % One checked operation in the driver for each of the step's.
                 findall(x, sub_string(A, _, _, _, ".checked_"), Cs), length(Cs, NC),
-                ( PI == neg_affine/3 -> NC =:= 3 ; NC =:= 2 ),
+                ( memberchk(PI, [neg_affine/3, cancel_pair/3]) -> NC =:= 3 ; PI == head_square/2 -> NC =:= 1 ; NC =:= 2 ),
                 \+ sub_string(F, _, _, _, "requires"),
                 lint_rattle_source(F, [form(dialect)], []), allowlist_problems(F, []),
                 lint_rattle_source(A, [form(dialect)], []), allowlist_problems(A, [])
@@ -3545,6 +3557,14 @@ g1_pinned(sum_squares/3, [[3037000500], -9223372036854775808], refused(panics)).
 g1_pinned(neg_affine/3, [[-3], 4611686018427387904], held(ok)).
 g1_pinned(neg_affine/3, [[-9223372036854775808], 4611686018427387905], refused(panics)).
 g1_pinned(neg_affine/3, [[9223372036854775807], -4611686018427387904], refused(panics)).
+% dot's review of 2769646: the exact result is 0, but Acc + H leaves i64; and a
+% right fold runs the rest even when the step ignores its value.
+g1_pinned(cancel_pair/3, [[0, 1], 9223372036854775807], held(ok)).
+g1_pinned(cancel_pair/3, [[1], 9223372036854775807], refused(panics)).
+g1_pinned(cancel_pair/3, [[], 9223372036854775807], held(ok)).
+g1_pinned(head_square/2, [[3, 3037000499]], held(ok)).
+g1_pinned(head_square/2, [[3, 3037000500]], refused(panics)).
+g1_pinned(head_square/2, [[]], held(ok)).
 g1_pinned(poly_right/2, [[7, 922337203685477580]], held(ok)).
 g1_pinned(poly_right/2, [[-8, 922337203685477581]], refused(panics)).
 g1_pinned(sub_square_right/2, [[0, 3037000500]], held(ok)).
@@ -3623,6 +3643,10 @@ test_g1_fixed_refused :-
               error(domain_error(rattle_i64_running_values, _), _), C1 = true), C1 == true,
         catch(rattle_target:compile_predicate(poly_right/2, [rattle_form(dialect), items([-8, 922337203685477581])], _),
               error(domain_error(rattle_i64_running_values, _), _), C2 = true), C2 == true,
+        catch(rattle_target:compile_predicate(cancel_pair/3, [rattle_form(dialect), seed(Max), items([1])], _),
+              error(domain_error(rattle_i64_running_values, _), _), C3 = true), C3 == true,
+        catch(rattle_target:compile_predicate(head_square/2, [rattle_form(dialect), items([3, 3037000500])], _),
+              error(domain_error(rattle_i64_running_values, _), _), C4 = true), C4 == true,
         rattle_target:compile_predicate(poly_right/2, [rattle_form(dialect), items([7, 922337203685477580])], _)
     ->  pass(T) ;   fail_test(T, 'intermediate value outside i64 accepted') ).
 
@@ -3632,7 +3656,14 @@ test_g1_driver_spec :-
         sub_string(M, _, _, _, "for _ in &driver_input {"), sub_string(M, _, _, _, "(-3_i64).checked_mul(driver_total)"),
         forall(member(Bad, [expr(_), expr(acc), expr(op(div, acc, item)), expr(op(add, acc, seed)), expr(op(add, acc, 1.5))]),
                ( catch(( rattle_driver_main(dialect, i64_list_right_totals(Bad, 0), "f()", _), C = none ),
-                       error(domain_error(rattle_fold_step, _), _), C = refused), C == refused ))
+                       error(domain_error(rattle_fold_step, _), _), C = refused), C == refused )),
+        % dot's review of 2769646: the helper checks the step's literals and
+        % constant parts too, not only its shape.
+        forall(( member(Bad-Want, [expr(op(add, acc, int(9223372036854775808)))-rattle_step_literal,
+                                   expr(op(mul, op(add, int(9223372036854775807), int(1)), int(0)))-rattle_step_constant]),
+                 member(In, [i64_list_totals(Bad, 0), i64_list_right_totals(Bad, 0)]) ),
+               ( catch(( rattle_driver_main(dialect, In, "f()", _), C2 = none ),
+                       error(domain_error(D, _), _), C2 = D), C2 == Want ))
     ->  pass(T) ;   fail_test(T, 'bad step accepted or good one refused') ).
 
 % Drivers built with overflow checks and optimized without them, against SWI:
@@ -3644,6 +3675,11 @@ g1_driver_case(sum_squares/3, "3,-2,5", swi).
 g1_driver_case(sum_squares/3, "3037000500", refused).
 g1_driver_case(neg_affine/3, "3,-2,5", swi).
 g1_driver_case(neg_affine/3, "9223372036854775807", refused).
+g1_driver_case(cancel_pair/3, "4,-9", swi).
+g1_driver_case(cancel_pair/3, "", swi).
+g1_driver_case(head_square/2, "3,-4", swi).
+g1_driver_case(head_square/2, "", swi).
+g1_driver_case(head_square/2, "3,3037000500", refused).
 g1_driver_case(poly_right/2, "7,922337203685477580", swi).
 g1_driver_case(poly_right/2, "-8,922337203685477581", refused).
 g1_driver_case(sub_square_right/2, "4,-3,2", swi).
