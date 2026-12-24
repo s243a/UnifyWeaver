@@ -101,7 +101,7 @@ Written Dec 24 on the inventory dot cleared: praise transfer is the primary clai
 `wicked`, `sweet`; held-out rare `sick/great`), `cool/chilly` is the second rare target with the cold
 donors `chilly`, `frosty`, `icy`, illness (`rough`, `green`) is exploratory, and `can`, `fly` are POS
 controls. Anchors declared before any run: praise → `awesome`, cold_temp → `cold`, illness → `ill`
-(a known risk: it has a slang praise reading), aloof → `unfriendly`. 609 sentences in 199 families
+(a known risk: it has a slang praise reading), aloof → `unfriendly`. 609 sentences in 200 families
 (template × 3 fillers; three cue-swapped pairs share a family), plus 18 sentences meant to be
 ambiguous for the abstention set. No sentence contains a second inventory word or anchor.
 
