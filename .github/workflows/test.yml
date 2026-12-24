@@ -508,6 +508,7 @@ jobs:
           # gradients and contract, splits, and a tiny-BERT feature export.
           python3 -m unittest tests.test_masked_sense_mapping -v
           python3 -m unittest tests.test_masked_sense_corpus_v2 -v
+          python3 -m unittest tests.test_masked_sense_locked_run -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions
