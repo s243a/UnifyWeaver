@@ -11,7 +11,8 @@
 % multi-clause dispatch), resolves registers, constants, functors and
 % labels, and emits one Rust dialect (.rs) program: the fixed runtime
 % (templates/targets/rattle_wam/machine.rs), the program as a vec!, its atom
-% and functor tables, and a driver main that prints every answer (W3). No contract: the answers are checked
+% and functor tables, and a driver main that prints the first answer or (W3)
+% every one. No contract: the answers are checked
 % against SWI, not proved. See docs/proposals/RATTLE_STAGE5_WAM_PLAN.md.
 
 :- module(rattle_wam, [
@@ -249,7 +250,11 @@ pred_items(Name/Arity, Items) :-
 %    compiler keeps a level for the condition only when it has a cut of its
 %    own at the top; without one the nested cut was the clause's. A leading !,
 %    which cuts nothing there, gives the condition that level.
-%  Bodies that need neither come back as they were.
+%  - user: qualification. The source preflight lets user:G stand for G, and
+%    the compiler unwraps it (user:! is a cut), so it is taken off every goal
+%    first, repeated or not; otherwise the two rules above would not see the
+%    cut or the construct in it. Colon terms in arguments are data and stay.
+%  Bodies that need none of these come back as they were.
 normal_body(Head, Body0, Body) :-
     term_variables(Head, Seen),
     normal_goal(Body0, Seen, [], Body).
@@ -263,7 +268,7 @@ normal_goal(G0, Seen, After, G) :-
 
 normal_conjuncts(G) --> { var(G) }, !, [G].
 normal_conjuncts((A, B)) --> !, normal_conjuncts(A), normal_conjuncts(B).
-normal_conjuncts(M:G) --> { M == user, nonvar(G), control_goal(G, _) }, !, normal_conjuncts(G).
+normal_conjuncts(M:G) --> { M == user }, !, normal_conjuncts(G).
 normal_conjuncts(G) --> [G].
 
 normal_goals([], _, _, []).
@@ -378,10 +383,11 @@ walk_unchecked([PI|Q], Seen, Acc, Out) :-
 %                                inputs, every position an output.
 %    rattle_wam_fuel(N)          step fuel, default 100000000 (exit 5 when used up)
 %    rattle_wam_heap(N)          heap cell limit, default 16000000 (exit 5)
-%    rattle_wam_answers(Which)   all (default): every answer in SWI's order,
-%                                duplicates included, each printed before the
-%                                next is sought; first: the first one only.
-%                                Fuel covers the whole run, not one answer.
+%    rattle_wam_answers(Which)   first (default): the first answer only; all:
+%                                every answer in SWI's order, duplicates
+%                                included, each printed before the next is
+%                                sought. Fuel covers the whole run, not one
+%                                answer.
 rattle_wam_program(PI, Options, Code) :-
     (   PI = Name/Arity, atom(Name), integer(Arity), Arity >= 0
     ->  true
@@ -392,7 +398,7 @@ rattle_wam_program(PI, Options, Code) :-
     option(rattle_wam_heap(HeapLimit), Options, 16000000),
     must_be(positive_integer, Fuel),
     must_be(positive_integer, HeapLimit),
-    option(rattle_wam_answers(Which), Options, all),
+    option(rattle_wam_answers(Which), Options, first),
     (   Which == all -> All = true
     ;   Which == first -> All = false
     ;   refuse(domain_error(rattle_wam_answers, Which), 'all or first')

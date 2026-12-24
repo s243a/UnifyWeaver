@@ -770,7 +770,7 @@ predicate with no clauses, or a detector error still reaches the caller.
 read from the command line in that order; `Outputs` is a list of argument
 positions; any other position gets a fresh variable. Options `rattle_wam_fuel(N)`
 (default 100,000,000 steps), `rattle_wam_heap(N)` (default 16,000,000 cells) and,
-since W3, `rattle_wam_answers(all | first)` (default `all`).
+since W3, `rattle_wam_answers(first | all)` (default `first`).
 
 Generation (`src/unifyweaver/targets/rattle_wam.pl`):
 
@@ -825,8 +825,8 @@ decide from whatever the register holds. A choice point saves the argument
 registers (the predicate's arity) and the machine's tops; temporaries are
 volatile (never read across a clause boundary, cleared on backtracking), and
 frames stay in place while a choice point can return to them. No `unsafe`, no
-printing outside `main`. W1 and W2 stopped at the first answer; W3 (last section)
-prints them all.
+printing outside `main`. It stops at the first answer unless W3's
+`rattle_wam_answers(all)` (last section) asks for them all.
 
 Driver: one argument per input. `main` prints each output on its own line as
 SWI's `print/1` writes it (`true.` when there is no output), or `false.` when the
@@ -959,12 +959,13 @@ variable would fail at load.
 ## Stage 5, W3: all answers
 
 Plan: [proposals/RATTLE_STAGE5_WAM_PLAN.md](proposals/RATTLE_STAGE5_WAM_PLAN.md),
-"W3". The program now prints every answer, as SWI's
+"W3". With `rattle_wam_answers(all)` the program prints every answer, as SWI's
 `forall(Goal, print(Bindings))` does: SWI's order, duplicates included, each
 output on its own line, one `true.` per answer when there is no output, and
-`false.` only when there is no answer at all. `rattle_wam_answers(first)` keeps
-W1's behaviour (stop after the first answer); anything but `all` or `first` is
-refused (`domain_error(rattle_wam_answers, Which)`).
+`false.` only when there is no answer at all. The default stays `first`, W1's
+behaviour, so that a query that succeeds today doesn't start to enumerate
+forever or to stop on a later error; anything else is refused
+(`domain_error(rattle_wam_answers, Which)`).
 
 - **Runtime.** `Machine::redo` backtracks into the newest choice point the last
   answer left and runs on, as a `fail` right after the query would; `false`
@@ -984,7 +985,9 @@ refused (`domain_error(rattle_wam_answers, Which)`).
 - **Fuel and the heap limit cover the whole run**, not one answer: a predicate
   with endless answers prints until exit 5.
 - **Printing** keeps its cycle marks between answers instead of allocating a
-  heap-sized table for each, so an answer costs what it prints.
+  heap-sized table for each. The marks grow to the heap's length, a step of fuel
+  per cell, so the cost is amortized: over a run, what the answers print plus one
+  pass over the largest heap.
 - **Bodies are normalised before the shared compiler** (`normal_body/3`).
   Comparing whole answer lists on random programs showed three faults in code
   from W2's constructs, all in the shared compiler (they are not specific to
@@ -1002,23 +1005,34 @@ refused (`domain_error(rattle_wam_answers, Which)`).
     them. This one is fixed in `wam_target.pl`, for every target. The first two
     are worked around for Rattle only; other WAM targets still have them.
 
+  `user:` qualifications, which the preflight accepts, are taken off the goals
+  first (`user:!` is a cut, however often qualified), so neither rule misses one;
+  colon terms in arguments stay. (SWI 9.0.4 already stores
+  `user:!` as `!`, so there this only guards other versions.)
+
   `wam_target:compile_clauses_to_wam_items/5` (new, additive) compiles a given
   clause list, so the rewritten clauses are never asserted.
 
 Test (same file): every W1, W2 and W3 fixture is run to its last answer in both
-builds and compared with SWI's whole list, and with `first` against SWI's first
-answer. W3 adds 39 fixtures: list splits, permutations, n queens (1 to 6),
-duplicates with and without outputs, products, 2,000 answers through last calls,
-cuts that end a sequence, choice points under callers that have returned, shared
-and unbound variables (renamed per answer), graph paths, clauses with variables
-between keyed ones on A1 and A2, and the branch and cut shapes above. Beside
-them: stops after some answers, the rewrite's own cases, `redo` at the end and
-printing after a refused cyclic term on the runtime alone, and three all-answer
-queries against the Rust WAM's cell machine.
+builds and compared with SWI's whole list (a list that ends in an error is not
+accepted there), and the default is compared with SWI's first answer. W3 adds
+43 fixtures: list splits, permutations, n queens (1 to 6), duplicates with and
+without outputs, products, 2,000 answers through last calls, cuts that end a
+sequence, choice points under callers that have returned, shared and unbound
+variables (renamed per answer), graph paths, clauses with variables between keyed
+ones on A1 and A2, and the branch and cut shapes above, `user:!` among them.
+Beside them: stops after some answers, 3,000 answers beside a large list within a
+fuel limit, the rewrite's own cases, `redo` at the end and printing after a refused
+cyclic term on the runtime alone, and three all-answer queries against the Rust
+WAM's cell machine. `tests/test_wam_target.pl` pins the unified maps on the shared
+compiler alone, without the rewrite.
 
-SWI is the oracle, with one caution from the random runs: SWI-Prolog 9.0.4 itself
-succeeds on `p(a)` for `p(_) :- ( D = 1 ; true ), q(D, D).` with the one fact
-`q(0, 2)`, a wrong answer after the branch that doesn't mention `D`. The random
-comparison therefore also used a small interpreter over the clause terms (where SWI
-and the interpreter differed, in 13 of 9,600 programs, the WAM agreed with the
-interpreter), and no fixture calls a predicate with such a variable twice.
+`tests/test_rattle_wam_random.pl` (`swipl -g run_random_tests -t halt`) is the
+random comparison, bounded and seeded: 300 programs with nested control and
+variables shared between branches, every answer, checked against an interpreter
+over the clause terms and against SWI. The interpreter decides. Where SWI differs
+from it, the program is still checked and the difference is printed with SWI's
+version: SWI-Prolog 9.0.4 succeeds on `p(a)` for `p(_) :- ( D = 1 ; true ),
+q(D, D).` with the one fact `q(0, 2)`, a wrong answer after the branch that
+doesn't mention `D`. That program is a test of its own there, which reports what
+the running SWI does; other versions may differ.

@@ -232,8 +232,8 @@ struct Machine {
     functors: Vec<FunctorInfo>,
     /// Printing's marks: the addresses on the path from the root of the term
     /// being printed. Kept between answers (all false then) and only ever
-    /// grown to the heap's length, so an answer costs what it prints, not a
-    /// pass over the heap.
+    /// grown to the heap's length, a step of fuel per cell: over a run,
+    /// printing costs what it prints plus one pass over the largest heap.
     marks: Vec<bool>,
 }
 
@@ -1135,6 +1135,7 @@ impl Machine {
     /// A cyclic term or an operator term is refused (Stop::Unprintable).
     fn render(&mut self, c: Cell) -> Result<String, Stop> {
         while self.marks.len() < self.heap.len() {
+            self.tick()?;
             self.marks.push(false);
         }
         let shown = self.show(c);

@@ -54,6 +54,7 @@ jobs:
       - name: Run Rattle baseline WAM tests (stage 5)
         run: |
           swipl -g run_tests -t halt tests/test_rattle_wam.pl
+          swipl -g run_random_tests -t halt tests/test_rattle_wam_random.pl
 
       - name: Run ClojureScript target tests (codegen)
         run: |
