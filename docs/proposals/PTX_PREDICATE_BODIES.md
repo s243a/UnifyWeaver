@@ -1593,16 +1593,40 @@ control is 888 ops and 8,516 PTX instructions):
 (Guarded reads; with `list_reads(all)` each kernel has 350 PTX
 instructions fewer and the same ops.)
 
-On the GPU (GTX 1660 SUPER, before guarded reads; the tables are in the
-benchmark's README) the stored form took 38 ms against 143 ms at `M = 175`
-and `R = 262,144`, with 0.45 s of JIT against 85 s. At `M = 4` over the
-same 175 slots it was slower, 32 ms against 9 ms. Both forms load all 350
-cells of a row whose mean number of answers is 1, and the count control,
-which needs only the 175 flags, takes 13 ms. The hypothesis is that these
-loads and their order, not the packing, set the time there; guarded reads
-are the test of it, both packings with and without them at the same JIT
-levels (**[dot]**'s 2 × 2). Until that has run, `list_pack(store)` as the
-default is provisional.
+On the GPU (GTX 1660 SUPER; the tables are in the
+[benchmark's README](../../benchmarks/ptx_findall_trace/README.md)), kernel
+ms at `R = 262,144`, store and count at the automatic JIT level, select at
+level 1, which is its automatic level here:
+
+| workload (`S`) | M | store | store, all reads | select | select, all reads | count |
+|---|---:|---:|---:|---:|---:|---:|
+| powerlaw:6000 (175) | 4 | 12.1 | 31.8 | 9.4 | 8.7 | 12.4 |
+| powerlaw:6000 (175) | 175 | 16.6 | 38.3 | 132.4 | 139.5 | 12.6 |
+| matched:6000 (32) | 32 | 1.34 | 1.99 | 2.53 | 2.00 | 0.46 |
+| dense:6000:32 (32) | 32 | 4.10 | 3.83 | 1.68 | 1.70 | 0.12 |
+
+- **The default is `list_pack(store)` with `list_reads(guarded)`**
+  (accepted by **[dot]** on these numbers): two thirds of the time of select
+  with all reads, its faster form, on the workload matched to real folder
+  fan-outs, an eighth of select's time at full width with 0.5 s of JIT against 76 s and 1.1 GB of host memory against
+  3.1 GB, and a kernel whose size does not grow with `M`.
+- **Where select is still faster.** A narrow list over a wide table
+  (`M = 4`, `S = 175`): store takes 39% longer than select with all reads
+  in the kernel at `R = 262,144` (15.0 against 11.7 ms end to end), but a
+  third of its time at `R = 16,384`, so the two cross between those batch
+  sizes. A table with every slot in use (`dense`): 2.4 times longer in the
+  kernel at `R = 262,144` (21.3 against 18.6 ms end to end) and 1.5 times at
+  16,384, with store ahead at 1,024. For repeated large batches of such a
+  workload, benchmark `list_pack(select), list_reads(all)` and keep it if
+  it is faster. There is no automatic choice between them: one GPU and
+  four workloads don't support a threshold **[dot]**.
+- **What this shows and what it doesn't.** With the guard the store kernel
+  at `M = 4` drops to the time of the count control, so for store the
+  reads of absent slots were the loss. The machine code has 175 of its 351
+  loads predicated with the guard and none without. The memory traffic was
+  not measured, and why dense is slower is not known. A hypothesis is that
+  stores spread between the loads write each output row in pieces, where
+  select writes it at the end.
 
 Tests: `StablePackTest` in `tests/test_ptx_rows.py` (both forms against
 SWI, raw columns with every unwritten cell a NaN, the cases above, random

@@ -267,7 +267,7 @@ slot, for a mean of one answer. §10.7's guarded reads skip the value where
 the flag is 0. Whether that explains M = 4 is a hypothesis; the test is
 each packing with and without the guard at the same JIT levels, the count
 control unchanged ([dot]). `dense:6000:32` has every slot of every row in
-use, so the guard saves nothing there. Results: not run yet.
+use, so the guard saves nothing there.
 
 `sass_loads.py` counts the loads in the machine code and how many are
 predicated, to see that the guard survives `ptxas`.
@@ -284,6 +284,60 @@ python3 $T gpu --synthetic dense:6000:32 --M full $B --out $O/reads.jsonl
 python3 $T gpu --synthetic powerlaw:6000 --M full $B --out $O/reads.jsonl     # the long one
 python3 benchmarks/ptx_findall_trace/report.py $O/reads.jsonl
 ```
+
+Results (a3ffc6b, GTX 1660 SUPER, driver 591.74, torch 2.13.0+cu130). Full
+tables: [results/READS_TABLES.md](results/READS_TABLES.md).
+
+**Correctness.** All 26 GPU checks passed. In each config the first 16,384
+rows of the batch were compared with the reference in every role and level,
+0 wrong. The 262,144-row batches are timings: their other rows were not
+compared. No run hit a time or memory cap. In the machine code of the M = 4
+kernels, 175 of 351 loads are predicated with the guard, 0 without.
+
+**Kernel ms at R = 262,144, by JIT level.** Every select
+kernel here is over 2,000 ops, so its automatic level is 1.
+
+| workload | M | level | store | store, all reads | select | select, all reads | count |
+|---|---:|---|---:|---:|---:|---:|---:|
+| powerlaw:6000 | 4 | auto | 12.08 | 31.78 | 9.41 | 8.67 | 12.42 |
+| powerlaw:6000 | 4 | 1 | 12.34 | 33.99 | 9.41 | 8.67 | 12.67 |
+| powerlaw:6000 | 175 | auto | 16.59 | 38.29 | 132.4 | 139.5 | 12.61 |
+| powerlaw:6000 | 175 | 1 | 24.95 | 45.65 | 132.4 | 139.5 | 12.37 |
+| matched:6000 | 32 | auto | 1.34 | 1.99 | 2.53 | 2.00 | 0.46 |
+| matched:6000 | 32 | 1 | 1.48 | 2.78 | 2.53 | 2.00 | 0.46 |
+| dense:6000:32 | 32 | auto | 4.10 | 3.83 | 1.68 | 1.70 | 0.12 |
+| dense:6000:32 | 32 | 1 | 4.16 | 4.20 | 1.68 | 1.70 | 0.11 |
+
+**Kernel ms by batch size**, store (guarded) against select with all reads,
+both at the automatic level:
+
+| workload | M | R = 1,024 | R = 16,384 | R = 262,144 |
+|---|---:|---|---|---|
+| powerlaw:6000 | 4 | 0.128 / 0.198 | 0.216 / 0.592 | 12.08 / 8.67 |
+| powerlaw:6000 | 175 | 0.153 / 1.224 | 0.753 / 7.793 | 16.59 / 139.5 |
+| matched:6000 | 32 | 0.073 / 0.093 | 0.163 / 0.221 | 1.34 / 2.00 |
+| dense:6000:32 | 32 | 0.066 / 0.075 | 0.296 / 0.193 | 4.10 / 1.70 |
+
+**Cold and repeated.** JIT time of each kernel in its own process, and end
+to end time (with transfers) of one warmed batch of 262,144 rows. The last
+column is the JIT time that store saves over what it loses per batch: about
+how many such batches it takes before select with all reads is ahead.
+
+| workload | M | JIT s store / select, all reads | RSS MB | end to end ms | select ahead after |
+|---|---:|---|---|---|---|
+| powerlaw:6000 | 4 | 0.43 / 0.77 | 929 / 943 | 15.0 / 11.7 | about 100 batches |
+| powerlaw:6000 | 175 | 0.53 / 81.3 | 1,080 / 3,082 | 103.3 / 228.7 | never |
+| matched:6000 | 32 | 0.12 / 0.26 | 870 / 875 | 17.8 / 18.6 | never |
+| dense:6000:32 | 32 | 0.12 / 0.26 | 790 / 804 | 21.3 / 18.6 | about 50 batches |
+
+**Reading.** Store with guarded reads is the default (accepted by [dot]).
+The guard brings store at M = 4 level with the count control and more than
+halves it at full width. Two losses against select remain, both at large
+batches: a narrow list over a wide table, and a table with every slot in
+use. For repeated large batches of either, try `list_pack(select),
+list_reads(all)`. The guard does not help select. Why dense is slower was
+not measured (§10.7 has a hypothesis), and no threshold for choosing
+automatically follows from one GPU.
 
 ## CPU results (public synthetic, main 170d09c)
 
