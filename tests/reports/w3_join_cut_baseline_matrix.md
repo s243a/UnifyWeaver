@@ -2,7 +2,7 @@
 
 - Base commit (requested): `b9217aa136ea110674034a107b7ee6bcb6242e63` (#4593)
 - Branch: `cursor/wam-w3-join-cut-regression-1efe`
-- **Branch tip SHA:** `2eee5286bc9ebdac41368dabceaa6796cc5067d5`
+- **Branch tip SHA:** `9c6b5410bb3d8e93a01d3f6548bc9c0e02b7919d`
 - **Fixture/harness commit (matrix code):** `00f2d9f1aba1f0b26b967315a67c8b2d7ae264b2`
 - **Compiler blob SHA** (`wam_target.pl`, unchanged since `b9217aa`): `712afb0d251526df5b1f7e1b29c17fd8d4f493be`
 - **Fixture blob SHA** (`wam_conformance_fixtures.pl`): `498a2121b8dbb37066410aaed5cf967ee692d41d`
