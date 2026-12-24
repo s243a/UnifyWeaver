@@ -270,3 +270,15 @@ Real run, on the PC, CPU only, after review:
 python3 examples/masked_sense_mapping/export_features.py --locked --revision 86b5e0934494bd15c9632b12f734a8a67f723594 --out /tmp/locked_features.npz
 python3 examples/masked_sense_mapping/locked_run.py --features /tmp/locked_features.npz --out examples/masked_sense_mapping/results/locked_run_v1.json
 ```
+
+## Post-hoc angle readout on locked run v1 (Dec 24, not preregistered)
+
+Locked run v1 (`results/locked_run_v1.json`) did not support the primary: learned beat halfway on one of 22 sick/great rank triplets, 95% CI [0.00, 0.15]. Every arm and the masked-state baseline sit near the ceiling. Following John's idea, as dot refined it, `posthoc_angles.py` adds graded angle readouts. They never change the v1 result or its decision, and nothing is tuned on them.
+
+- It refits each head with the locked settings and refuses unless the refit reproduces the v1 receipt: selected epoch, threshold and every emitted triplet outcome.
+- **Sense rows:** angle from the continuous query q = unit(Wh+b) to the gold centroid, the signed margin over the nearest rival, the centroid separation and margin / separation. Three centroids are reported apart: a priori sense values, the unit mean query of that stage's training rows, and, independent of any head, the unit mean training masked state. An empirical centroid with no training rows (the rare target at k = 0) is unavailable.
+- **Triplets:** margin angle(q, d) − angle(q, p) in degrees, on continuous queries, unthresholded top-sense values, oracle values and the two baselines. Learned − halfway mean margin is bootstrapped by scene group with shared draws.
+
+```
+python3 examples/masked_sense_mapping/posthoc_angles.py --features /tmp/masked_sense_locked_features.npz --out examples/masked_sense_mapping/results/posthoc_angles_v1.json
+```
