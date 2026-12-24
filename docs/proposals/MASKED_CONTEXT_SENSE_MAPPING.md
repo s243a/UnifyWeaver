@@ -146,6 +146,24 @@ Locked at `examples/masked_sense_mapping/results/freeze_v2.json` (`locked_sha256
 
 **Controls in this run.** Fitted heads: raw word direction and anchor endpoint (§1 C), halfway, learned, the ordinary label decoder (one learned key per sense with the same fixed values, `untied_sense`) and the shared concept key (`untied_concept`). Unfitted ranking baselines: raw lexical cosine of the three target words and direct cosine of the three masked states. Every comparison is learned minus that arm on the same triplets and the same bootstrap draws; only learned − halfway is the decision. The remaining §3 controls (a label decoder with its own learned values, the fractional angle, and smaller untied keys) are deferred to later runs, so this run makes no broader anchored-bridge claim than learned versus these.
 
+## 6. Version 2 plan: crossed contexts (draft, not yet locked)
+
+**Why.** Locked run v1 (`results/locked_run_v1.json`, #4598) did not support the primary: learned beat halfway on one of 22 sick/great rank triplets, 95% CI [0.00, 0.15]. Both tests sat at a ceiling. Every fitted head got sick/great right on every test row even at k = 0, and on the rank set the head-free masked-state cosine won 21 of 22, as did halfway. The post-hoc angle readout (`results/posthoc_angles_v1.json`, not preregistered) found learned's large emitted and oracle margin gains (+25° to +41°) track the wider separation its learned angle gives the senses (praise 32° → 71°). On the continuous query the difference was within noise (sick/great +3.1° [−1.5, 8.4]), and normalised by that separation halfway came out slightly ahead (0.77 vs 0.64 on test rows). V1 and its post-hoc readout stay as they are. Version 2 is a new preregistration.
+
+**What changes.** Training, validation, selection, thresholds and the arms stay exactly as locked in §5, fitted on the frozen corpus_v2 splits. Only the evaluation sets and the primary metric are new.
+
+1. **Crossed sense pairs (sense detection).** Each family is two natural sentences with the same target word, the same topic and the same register, where one disambiguating cue reverses the sense ("the waves were sick, best surf all year" against "the waves made me sick, I spent the trip at the rail"). Word identity, topic and register cannot separate the two senses, so only the cue can.
+2. **Crossed ranking quads (value geometry).** Query q and positive p use the same word in the same sense with different topics. Distractor d uses the same word in the other sense with q's topic and register. Lexical cosine ties by construction (one word), and topic pulls the masked-state cosine toward d, so a win needs the sense.
+3. **Mirror families** with the query in the common sense (sick/ill, cool/excellent) as a control, reported apart.
+
+**Primary (sense-detection geometry).** For every row of a crossed pair: the continuous query q = unit(Wh+b), its normalised margin (angle(q, c_rival) − angle(q, c_gold)) / angle(c_gold, c_rival) against the a priori sense values, compared within the query's own space. Primary contrast: sick/great at k = 2, learned − halfway mean normalised margin over rare-target rows, paired by family, scene-group bootstrap (10,000 draws). Supported only if the 95% lower bound is above 0. A centroid separation below a predeclared floor (to be set before data, e.g. 5°) is reported as a collision and excluded, never divided through. Raw degrees, separation, top-1, coverage and the empirical (training-only) centroid readouts are reported beside it. cool/chilly, k = 0 and k = 6 are separate.
+
+**Secondary (value geometry).** The paired angular triplet margin angle(q, d) − angle(q, p) on crossed quads, learned − halfway, with oracle and predicted (unthresholded) routing apart, strict wins and coverage beside it.
+
+**Sizes and review.** Target at least 24 crossed families per rare sense (sick/great, cool/chilly), with at least 16 surviving both blind passes, the same for mirror families, and 24 crossed quads per rare sense. Two blind reviews from different model families (Claude, then Gemini) with the intersection gate used for corpus_v2. Every crossed sentence must be new text: no corpus_v2 or ranking_v1 sentence, no template reuse, no shared masked context.
+
+**No mining.** The sets are written to the design above, not selected on any model's scores. A small separate development pool may be scored only to check that the pipeline runs and the design is not trivially solved. Test families are written and frozen before anything is scored on them, and no test family is chosen, edited or dropped on model output.
+
 ### Related work
 
 - [#4578: A priori sense embeddings](https://github.com/s243a/UnifyWeaver/pull/4578)
