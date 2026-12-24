@@ -166,8 +166,16 @@ def main(argv=None):
     ap.add_argument("--layer", type=int, default=-1)
     ap.add_argument("--locked", action="store_true",
                     help="export the locked corpus_v2 + ranking items (locked_run.feature_items)")
+    ap.add_argument("--crossed", action="store_true",
+                    help="export the frozen crossed_v4 sentences (crossed_run.feature_items)")
     a = ap.parse_args(argv)
-    if a.locked:
+    if a.crossed:
+        import crossed_run as XR
+        import locked_run as L
+        cf = XR.load_crossed()
+        inv = L.inventory()
+        items = [L.Item(t, w) for t, w in XR.feature_items()]
+    elif a.locked:
         import locked_run as L
         fz, rk = L.load_locked()
         inv = L.inventory()
@@ -175,10 +183,10 @@ def main(argv=None):
     else:
         inv = Hd.compat_inventory()
         items = compat_items()
-    if a.locked and not a.tiny and (a.model, a.revision, a.layer) != (
+    if (a.locked or a.crossed) and not a.tiny and (a.model, a.revision, a.layer) != (
             L.PINNED["model"], L.PINNED["revision"], L.PINNED["layer"]):
         ap.error("--locked exports only the pinned model, revision and last layer")
-    if a.tiny and a.locked:
+    if a.tiny and (a.locked or a.crossed):
         model, tok = L.tiny_bert([it.text for it in items] + inv.words(), seed=0)
         meta = {"model": "tiny_random_bert", "revision": None, "seed": 0}
     elif a.tiny:
@@ -197,6 +205,8 @@ def main(argv=None):
     import torch
     import transformers
     meta.update(layer=a.layer, torch=torch.__version__, transformers=transformers.__version__)
+    if a.crossed:
+        meta.update(crossed_locked_sha256=cf["locked_sha256"], crossed_digest=cf["digest"])
     if a.locked:
         meta.update(freeze_locked_sha256=fz["locked_sha256"], ranking_locked_sha256=rk["locked_sha256"])
     rec = export(a.out, model, tok, items, inv, meta)

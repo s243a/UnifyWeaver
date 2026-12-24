@@ -282,3 +282,19 @@ Locked run v1 (`results/locked_run_v1.json`) did not support the primary: learne
 ```
 python3 examples/masked_sense_mapping/posthoc_angles.py --features /tmp/masked_sense_locked_features.npz --out examples/masked_sense_mapping/results/posthoc_angles_v1.json
 ```
+
+## Version 2: crossed contexts (Dec 24)
+
+The frozen sets are `crossed_v4.py` (48 2×2 families) and `results/crossed_freeze_v4.json`. The plan and the locked decisions are in proposal §6. `crossed_run.py` refits every head exactly as in v1, and refuses unless each refit reproduces the v1 receipt. It then scores the crossed sentences:
+
+- normalised continuous-query margins against a priori values (tied arms), actual keys (untied arms) and training-only empirical centroids;
+- top-1, coverage, and pair reversal;
+- learned − halfway paired by family, with a 5° separation floor;
+- quad triplet margins on queries, unthresholded and oracle values, and two head-free baselines.
+
+Only the CLI path, after the pinned-model and isolation checks, sets `evidence`.
+
+```
+python3 examples/masked_sense_mapping/export_features.py --crossed --revision 86b5e0934494bd15c9632b12f734a8a67f723594 --out /tmp/masked_sense_crossed_features.npz
+python3 examples/masked_sense_mapping/crossed_run.py --features /tmp/masked_sense_locked_features.npz --crossed-features /tmp/masked_sense_crossed_features.npz --out examples/masked_sense_mapping/results/crossed_run_v1.json
+```

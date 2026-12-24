@@ -513,6 +513,7 @@ jobs:
           python3 -m unittest tests.test_masked_sense_locked_run -v
           python3 -m unittest tests.test_masked_sense_posthoc_angles -v
           python3 -m unittest tests.test_masked_sense_crossed -v
+          python3 -m unittest tests.test_masked_sense_crossed_run -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions
