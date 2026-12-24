@@ -447,9 +447,9 @@ class Head:
         rw = np.array([w for w, _ in rows])
         rs = np.array([f"{w}/{s}" for w, s in rows])
         out["per_word"] = {w: _summary(conf[rw == w], corr[rw == w], lp[rw == w], unres[rw == w],
-                                       ans[rw == w], coverages) for w in sorted(set(rw))}
+                                       ans[rw == w], coverages) for w in sorted(set(rw.tolist()))}
         out["per_sense"] = {k: _summary(conf[rs == k], corr[rs == k], lp[rs == k], unres[rs == k],
-                                        ans[rs == k], ()) for k in sorted(set(rs))}
+                                        ans[rs == k], ()) for k in sorted(set(rs.tolist()))}
         if primary_words:
             got = [w for w in primary_words if w in out["per_word"]]
             missing = [w for w in primary_words if w not in out["per_word"]]
