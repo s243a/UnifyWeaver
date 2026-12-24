@@ -7,8 +7,9 @@ Status: Stage 1 done (`test_sum/3`); stage 2 is planned in
 S2.2 (`factorial/2` as a loop in both forms: the driver's domain `0..20`, and the
 `.rt` contract the counter-example search reads), S2.3 (`list_length/2` and the right
 folds, walked from right to left, in both forms, with the `.rt` contract that the search
-reads and the rewrite check's T2 matches), S2.4's `.rs` form (`test_fib/2` as a
-loop over two running values, with the driver's domain `0..92`) and S2.5 (`is_even/1`
+reads and the rewrite check's T2 matches), S2.4 (`test_fib/2` as a loop over two
+running values, in both forms: the driver's domain `0..92`, and the `.rt` contract that
+the search reads and the rewrite check's T4 matches) and S2.5 (`is_even/1`
 and `is_odd/1` as loops that alternate between the two, returning `bool`, in both forms:
 the `.rt` contract, a pair of spec equations, is read by the search and matched by the
 rewrite check's T5 and T6).
@@ -546,7 +547,7 @@ argument), including a `list_length`-shaped fold from base `i64::MAX`, which acc
 only `[]`; the fixed `main` matches SWI on three lists per step; and each near-miss
 shape above is refused while the accepted ones are emitted.
 
-## Stage 2, S2.4: two calls, Fibonacci (`.rs` form)
+## Stage 2, S2.4: two calls, Fibonacci
 
 The multi-call linear recursion hook accepts Fibonacci's shape only, under any name
 (`test_fib/2` and `test_tree_fib/2` among them):
@@ -593,12 +594,66 @@ fails), so `main` never calls it there: `input(args)` is the stage 2 driver with
 value for `n(N)` (default 0) and refuses an `N` outside `0..92` when it is generated,
 with `domain_error(rattle_fib_n, N)`.
 
-The plain `.rt` form (contract `result ≡ TestFibSpec n`, defined by the Prolog
-equations) waits until the counter-example search and the rewrite check's T4 (slice R3
-of [RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md)) can read it (stage 2
-plan, rule 3), so in the plain form Fibonacci is refused, and `rattle_specs/2` refuses it.
+The plain `.rt` form (the default) is the library function with its contract, no `main`
+(golden files `tests/fixtures/rattle/test_fib.rt` and `test_fib_specs.antt`):
 
-Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
+```
+#[partial]
+pub fn test_fib(n: i64) -> i64
+    requires { pos 0 ≤ℤ n × n ≤ℤ pos 92 }
+    ensures { result ≡ specs.FibSpec n }
+{
+    let mut prev: i64 = 1;
+    let mut curr: i64 = 0;
+    for _ in 1..=n {
+        let next: i64 = prev + curr;
+        prev = curr;
+        curr = next;
+    }
+    curr
+}
+```
+
+The requires is the domain (stage 2 plan, rule 7): the loop then evaluates `Fib 1, …,
+Fib n`, each of which fits in an `i64` (rule 6). The range is `1..=n`, which runs as many
+times as the `.rs` form's `0..n` and is the form the counter-example search and the rewrite
+check read; the step's `let` has its type for the same reason. `rattle_specs/2` gives the
+crate's `specs/Lib.antt`, which defines `FibNat`, the Prolog's three clauses on ℕ, and
+`FibSpec`, which takes it to ℤ:
+
+```
+pub FibNat : ℕ → ℤ
+FibNat zero = pos 0
+FibNat (suc zero) = pos 1
+FibNat (suc (suc k)) = FibNat (suc k) +ℤ FibNat k
+```
+
+The base clauses are the `zero` and `(suc zero)` patterns, and the guard `N > 1` with
+`N - 1` and `N - 2` is the `(suc (suc k))` pattern, so the recursion is structural; the
+step is written `F1 + F2` whichever order the source adds in. `FibSpec (negsuc _)` is
+`pos 0` only because a definition must cover every ℤ; the requires keeps a negative `n`
+out. The names follow the shape, as `FactorialSpec` does (the stage 2 plan named it
+`TestFibSpec`), so `test_tree_fib/2` gets the same specs file. **Experimental**, as for the
+other plain forms: maraca-pl checks the syntax of both files; Rattle hasn't built or
+proved them.
+
+The counter-example search reads the contract: its specs patterns may nest under `suc`
+since this slice, and it reuses a definition's values, so `FibSpec 92` needs 93
+definition steps rather than about 10^19. The domain has 93 inputs, and the tests check
+every one against the Prolog source (`test_fib/2` itself up to 20, the iterative Fibonacci
+above that). The rewrite check's T4 (slice R3 of
+[RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md)) turns the loop into the
+value of the recurrence `s 0 = 0, s 1 = 1, s (k + 2) = s (k + 1) + s k` under the
+requires, and `FibSpec` into the same, and `theorem_samples/4` checks T4 on every `n` in
+`0..92`. Its result is "rewrite matched under checker rules; not Rattle-proved".
+
+Checks: the `.rt` form and its specs match their golden files and parse (maraca-pl), and
+the `.rt` form passes the lint and allowlist; the search finds no counter-example and
+holds on every `n` in `0..92`, refuses 93 (a panic) and -1 (the requires is stronger than
+the code needs there), and finds each mutant (a requires that admits 93 or has no lower
+bound, a spec with another base or step, a body with another seed or step, a source that
+differs at one `n`); the rewrite check matches, and claims nothing for a loop from 0.
+The `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
 the driver with `-C overflow-checks=on` (which would panic if the loop computed
 `Fib 93` for `n = 92`) and with `-O -C overflow-checks=off`, and it matches SWI for
 every `n` in `0..92` and refuses `93`, `-1`, `i64::MAX`, `abc`, `2.0` and a missing
@@ -744,7 +799,13 @@ What the checks claim for the plain form:
 - **Not checked:** a Rattle build. Rattle may also want the loop's termination shown or
   `mutual` written as `abbrev mutual` for the proof; that is for R4.
 
-Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
+Checks: the `.rt` form and its specs match their golden files and parse (maraca-pl), and
+the `.rt` form passes the lint and allowlist; the search finds no counter-example and
+holds on every `n` in `0..92`, refuses 93 (a panic) and -1 (the requires is stronger than
+the code needs there), and finds each mutant (a requires that admits 93 or has no lower
+bound, a spec with another base or step, a body with another seed or step, a source that
+differs at one `n`); the rewrite check matches, and claims nothing for a loop from 0.
+The `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
 the driver with `-C overflow-checks=on` and with `-O -C overflow-checks=off`, and it
 matches SWI on `-4..40`, 1000, 1001, 100000, 100001 and `i64::MIN`, for `is_even` and
 `is_odd` and for two other pairs the hook accepts (other facts and guards, and the
