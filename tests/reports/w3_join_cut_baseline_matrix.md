@@ -2,9 +2,10 @@
 
 - Base commit (requested): `b9217aa136ea110674034a107b7ee6bcb6242e63` (#4593)
 - Branch: `cursor/wam-w3-join-cut-regression-1efe`
-- **Fixture / harness head SHA:** `00f2d9f1aba1f0b26b967315a67c8b2d7ae264b2`
-- **Compiler blob SHA** (`wam_target.pl` at HEAD): `712afb0d251526df5b1f7e1b29c17fd8d4f493be`
-- **Fixture blob SHA** (`wam_conformance_fixtures.pl` at HEAD): `498a2121b8dbb37066410aaed5cf967ee692d41d`
+- **Branch tip SHA:** `2eee5286bc9ebdac41368dabceaa6796cc5067d5`
+- **Fixture/harness commit (matrix code):** `00f2d9f1aba1f0b26b967315a67c8b2d7ae264b2`
+- **Compiler blob SHA** (`wam_target.pl`, unchanged since `b9217aa`): `712afb0d251526df5b1f7e1b29c17fd8d4f493be`
+- **Fixture blob SHA** (`wam_conformance_fixtures.pl`): `498a2121b8dbb37066410aaed5cf967ee692d41d`
 - Overlay: none (fixtures/harness only; `wam_target.pl` untouched)
 - Kind: opt-in diagnostic (no `ct_xfail`, no shared-default flip)
 - findall: fresh `Actual` then `Actual == Expected` (identity); negative controls expect false; cut-free control in `w3_findall_ctrl`
