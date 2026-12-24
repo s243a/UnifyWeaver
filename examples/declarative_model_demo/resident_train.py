@@ -18,7 +18,7 @@ What comes from where:
 Usage:
   resident_train.py train --data DIR --device gpu|cpu --steps N --seed S
       [--report-every K] [--eval-at 100,500] [--run NAME] [--dtype float64]
-      [--trace OUT.npz] [--out DIR]
+      [--trace OUT.npz] [--out DIR] [--distance-cache none|cpu|gpu]
   resident_train.py infer --data DIR --device gpu|cpu --fitted FILE --run NAME
       --json OUT.json
 
@@ -113,6 +113,102 @@ def tree_distance(paths, depths, a, b):
     ia, ib, lca, bad = _lookup(paths, pairs)
     d = depths[ia] + depths[ib] - 2 * depths[lca]
     return d.reshape(a.shape), (bad != 0).reshape(a.shape)
+
+
+# ---------------------------------------------------------------------------
+# Opt-in distance cache
+# ---------------------------------------------------------------------------
+#
+# Each training row has fixed candidates and a fixed true folder, so its
+# teacher distances never change. By default every step recomputes them
+# (tree_distance on the sampled rows). Two opt-in modes compute them once,
+# as an int16 [queries, K] table, and each step gathers the sampled rows:
+#
+#   "cpu": NumPy on the host, then one upload. For fixed candidate
+#          shortlists, where the table is small.
+#   "gpu": built on the device inside the training chunk's own compile
+#          (on the first chunk only), so there is no separate build
+#          program to compile. For fixed all-folder runs.
+#
+# Neither is chosen automatically. Distances must fit int16 (refused
+# otherwise), and a table is bound to the tree and the ordered candidate
+# and true-folder IDs it was built from (cache_binding).
+
+CACHE_MODES = ("none", "cpu", "gpu")
+INT16 = np.iinfo(np.int16)
+
+
+def cache_binding(tree, table):
+    """SHA-256 of the tree (paths, depths) and the ordered candidate and
+    true-folder IDs: what a distance table depends on, in order."""
+    digest = hashlib.sha256()
+    for a in (tree["paths"], tree["depths"], table["candidates"], table["true"]):
+        a = np.ascontiguousarray(a)
+        digest.update(repr((a.dtype.str, a.shape)).encode())
+        digest.update(a.tobytes())
+    return digest.hexdigest()
+
+
+def check_int16_range(depths):
+    """Refuse a tree whose distances might not fit int16.
+
+    A distance is at most 2 * the largest depth, so the bound covers every
+    pair before any table is built. Returns the bound.
+    """
+    bound = 2 * int(np.max(depths))
+    if bound > INT16.max:
+        raise ValueError(f"distances up to {bound} do not fit int16 "
+                         f"(max {INT16.max}); use distance_cache='none'")
+    return bound
+
+
+def cpu_distance_table(paths, depths, cand, true):
+    """[Q, K] int16 distances on the host, by #4469's rule (resident_jax._lookup).
+
+    Row of ID v is v - 1; the LCA is the largest ID the two root-first paths
+    hold at the same position; d = depth[a] + depth[b] - 2 * depth[lca].
+    IDs must be valid (1..rows); every value is checked against int16
+    before it is stored.
+    """
+    paths, depths = np.asarray(paths), np.asarray(depths).astype(np.int64)
+    cand, true = np.asarray(cand), np.asarray(true)
+    if cand.ndim != 2 or true.shape != (cand.shape[0],):
+        raise ValueError("expected candidates [Q, K] and true folders [Q]")
+    rows = paths.shape[0]
+    if cand.size and (cand.min() < 1 or cand.max() > rows
+                      or true.min() < 1 or true.max() > rows):
+        raise ValueError("distance cache: a candidate or true folder ID is out of range")
+    check_int16_range(depths)
+    out = np.empty(cand.shape, dtype=np.int16)
+    for i in range(0, cand.shape[0], 256):
+        a = cand[i:i + 256].astype(np.int64) - 1
+        b = true[i:i + 256].astype(np.int64) - 1
+        pa, pb = paths[a], paths[b][:, None, :]
+        lca = np.where(pa == pb, pa, 0).max(axis=2) - 1
+        d = depths[a] + depths[b][:, None] - 2 * depths[lca]
+        if d.size and (d.min() < 0 or d.max() > INT16.max):
+            raise ValueError("distance cache: a distance does not fit int16")
+        out[i:i + 256] = d
+    return out
+
+
+def build_cpu_cache(tree, table):
+    """The "cpu" mode's table with its binding, from host tables."""
+    return {"mode": "cpu", "binding": cache_binding(tree, table),
+            "table": cpu_distance_table(tree["paths"], tree["depths"],
+                                        table["candidates"], table["true"])}
+
+
+def check_cache(cache, tree, table):
+    """Refuse a cache built for another tree or candidate/true-folder order."""
+    if cache.get("binding") != cache_binding(tree, table):
+        raise ValueError("distance cache was built for another tree or another "
+                         "order of candidates or true folders")
+    shape = np.asarray(table["candidates"]).shape
+    if np.asarray(cache["table"]).shape != shape:
+        raise ValueError(f"distance cache shape {np.asarray(cache['table']).shape} "
+                         f"!= candidates {shape}")
+    return cache
 
 
 # ---------------------------------------------------------------------------
@@ -257,7 +353,7 @@ def _non_finite(tree):
                                for x in jax.tree_util.tree_leaves(tree)]))
 
 
-def make_chunk(model, n_train, length, trace):
+def make_chunk(model, n_train, length, trace, cache="none"):
     """jit(state, tree, train) -> (state, per-step outputs), `length` steps.
 
     state is initial_state's tuple. Each step splits the key, draws
@@ -265,16 +361,31 @@ def make_chunk(model, n_train, length, trace):
     computes integer tree distances, the declared loss and its gradient,
     and applies the generated SGD update and clamp. Only the training
     tables are passed in, so a held-out row cannot be drawn.
+
+    cache selects where the distances come from (see CACHE_MODES); the
+    rest of the step is the same in every mode:
+      "none": jit(state, tree, train), recomputed every step (default);
+      "cpu":  jit(state, table, train), gathered from an uploaded table;
+      "gpu":  jit(state, table, tree, train) -> (state, out, table). On the
+              chunk that starts at step 0 the table is built from tree and
+              train (lax.cond, in this same compile); later chunks pass the
+              returned table back in.
     """
+    if cache not in CACHE_MODES:
+        raise ValueError(f"distance cache must be one of {CACHE_MODES}, not {cache!r}")
     B = model.BATCH_SIZE
 
-    def step(carry, tree, train):
+    def step(carry, tree, train, table=None, table_bad=None):
         key, params, count, err, first = carry
         key, sub = jax.random.split(key)
         rows = jax.random.randint(sub, (B,), 0, n_train, dtype=jnp.int32)
-        cand = train["candidates"][rows]
-        true = jnp.broadcast_to(train["true"][rows][:, None], cand.shape)
-        d, bad = tree_distance(tree["paths"], tree["depths"], cand, true)
+        if table is None:
+            cand = train["candidates"][rows]
+            true = jnp.broadcast_to(train["true"][rows][:, None], cand.shape)
+            d, bad = tree_distance(tree["paths"], tree["depths"], cand, true)
+        else:
+            d = table[rows].astype(jnp.int32)
+            bad = table_bad
         feats = features(model, train, rows)
         dtype = feats[model.FEATURES[0]].dtype
         teacher = -d.astype(dtype)     # integer until here
@@ -298,11 +409,36 @@ def make_chunk(model, n_train, length, trace):
         return (key, new, count + 1, jnp.where(fresh, now, err),
                 jnp.where(fresh, count, first)), out
 
-    def chunk(state, tree, train):
-        return jax.lax.scan(lambda c, _: step(c, tree, train), state, None,
-                            length=length)
+    if cache == "none":
+        def chunk(state, tree, train):
+            return jax.lax.scan(lambda c, _: step(c, tree, train), state, None,
+                                length=length)
+        return jax.jit(chunk)
 
-    return jax.jit(chunk)
+    no_bad = jnp.zeros((), dtype=bool)
+    if cache == "cpu":
+        # IDs were range-checked on the host when the table was built.
+        def chunk(state, table, train):
+            return jax.lax.scan(lambda c, _: step(c, None, train, table, no_bad),
+                                state, None, length=length)
+        return jax.jit(chunk)
+
+    def build(tree, train):
+        cand = train["candidates"]
+        true = jnp.broadcast_to(train["true"][:, None], cand.shape)
+        d, bad = tree_distance(tree["paths"], tree["depths"], cand, true)
+        return d.astype(jnp.int16), bad.any()
+
+    def chunk(state, table, tree, train):
+        # Built on the chunk that starts at step 0; check_int16_range ran
+        # on the host before this was compiled.
+        table, bad = jax.lax.cond(state[2] == 0, lambda t: build(tree, train),
+                                  lambda t: (t, no_bad), table)
+        state, out = jax.lax.scan(lambda c, _: step(c, None, train, table, bad),
+                                  state, None, length=length)
+        return state, out, table
+
+    return jax.jit(chunk, donate_argnums=(1,))
 
 
 def make_heldout(model):
@@ -339,7 +475,16 @@ def device_bytes(device):
 
 
 def train(data_dir, device_name, steps, seed, report_every=100, eval_at=(),
-          dtype="float64", trace=False):
+          dtype="float64", trace=False, distance_cache="none", cache=None):
+    """Train from init. distance_cache is one of CACHE_MODES ("none", the
+    default, recomputes distances every step). With "cpu", cache may be a
+    table from build_cpu_cache; it is checked against these tables'
+    binding and refused if it was built for another tree or order."""
+    if distance_cache not in CACHE_MODES:
+        raise ValueError(f"distance_cache must be one of {CACHE_MODES}, "
+                         f"not {distance_cache!r}")
+    if cache is not None and distance_cache != "cpu":
+        raise ValueError("a prebuilt cache is only used with distance_cache='cpu'")
     if steps <= 0 or report_every <= 0:
         raise ValueError("steps and --report-every must be positive")
     if steps % report_every:
@@ -356,21 +501,52 @@ def train(data_dir, device_name, steps, seed, report_every=100, eval_at=(),
         raise ValueError("--eval-at needs held-out queries")
     n_train = train_h["candidates"].shape[0]
     timings = {}
+    cache_info = {"mode": distance_cache}
+    if distance_cache != "none":
+        cache_info["max_distance_bound"] = check_int16_range(tree_h["depths"])
+        cache_info["binding"] = cache_binding(tree_h, train_h)
+        cache_info["bytes"] = int(np.prod(train_h["candidates"].shape)) * 2
+    if distance_cache == "cpu":
+        t0 = time.perf_counter()
+        if cache is None:
+            cache = build_cpu_cache(tree_h, train_h)
+        check_cache(cache, tree_h, train_h)
+        timings["cache_build_ms"] = 1000 * (time.perf_counter() - t0)
 
     mem0 = device_bytes(device)
     t0 = time.perf_counter()
     tree, train_t = jax.device_put((tree_h, train_h), device)
+    if distance_cache == "cpu":
+        table = jax.device_put(np.asarray(cache["table"], dtype=np.int16), device)
+    elif distance_cache == "gpu":
+        # Filled on the first chunk; created on the device, not uploaded.
+        with jax.default_device(device):
+            table = jnp.zeros(train_h["candidates"].shape, dtype=jnp.int16)
+    else:
+        table = None
     held_t = jax.device_put(held_h, device) if held_h is not None else None
     state = jax.device_put(initial_state(model, seed, np_dtype), device)
-    jax.block_until_ready((tree, train_t, held_t, state))
+    jax.block_until_ready((tree, train_t, held_t, state, table))
     timings["upload_ms"] = 1000 * (time.perf_counter() - t0)
     table_bytes = sum(a.nbytes for t in (tree_h, train_h, held_h or {})
                       for a in t.values())
 
     with jax.default_device(device):
         t0 = time.perf_counter()
-        chunk = make_chunk(model, n_train, report_every, trace).lower(
-            state, tree, train_t).compile()
+        maker = make_chunk(model, n_train, report_every, trace, distance_cache)
+        if distance_cache == "none":
+            chunk = maker.lower(state, tree, train_t).compile()
+            run_chunk = lambda s: chunk(s, tree, train_t)  # noqa: E731
+        elif distance_cache == "cpu":
+            chunk = maker.lower(state, table, train_t).compile()
+            run_chunk = lambda s: chunk(s, table, train_t)  # noqa: E731
+        else:
+            chunk = maker.lower(state, table, tree, train_t).compile()
+            held_table = {"t": table}
+
+            def run_chunk(s):
+                s, o, held_table["t"] = chunk(s, held_table["t"], tree, train_t)
+                return s, o
         heldout = None
         if held_t is not None:
             heldout = make_heldout(model).lower(state[1], tree, held_t).compile()
@@ -397,7 +573,7 @@ def train(data_dir, device_name, steps, seed, report_every=100, eval_at=(),
         for c in range(steps // report_every):
             t = time.perf_counter()
             with jax.transfer_guard("disallow"):
-                state, out = chunk(state, tree, train_t)
+                state, out = run_chunk(state)
             # One readback per chunk: the losses and the error flag.
             host, err, first = jax.device_get((out, state[3], state[4]))
             chunk_ms.append(1000 * (time.perf_counter() - t))
@@ -439,6 +615,7 @@ def train(data_dir, device_name, steps, seed, report_every=100, eval_at=(),
             "seed": seed, "steps": steps, "start": "init",
             "device": f"{device.platform}:{device.device_kind}",
             "dtype": dtype,
+            "distance_cache": distance_cache,
         },
         "throughput": {
             "batch": B, "candidates": K, "report_every": report_every,
@@ -448,7 +625,11 @@ def train(data_dir, device_name, steps, seed, report_every=100, eval_at=(),
         "timings_ms": timings,
         "table_bytes": int(table_bytes),
         "device_memory": {"before_upload": mem0, "after_run": mem1},
+        "distance_cache": cache_info,
     }
+    if trace and distance_cache != "none":
+        result["cache_table"] = np.asarray(jax.device_get(
+            table if distance_cache == "cpu" else held_table["t"]))
     if trace:
         def cat(key):
             return np.concatenate([t[key] for t in traces])
@@ -601,6 +782,10 @@ def main():
     t.add_argument("--report-every", type=int, default=100)
     t.add_argument("--eval-at", default="")
     t.add_argument("--dtype", choices=("float64", "float32"), default="float64")
+    t.add_argument("--distance-cache", choices=CACHE_MODES, default="none",
+                   help="opt-in: compute teacher distances once (cpu: NumPy + one "
+                        "upload; gpu: built in the training compile). Default: "
+                        "recompute every step")
     t.add_argument("--run")
     t.add_argument("--out")
     t.add_argument("--trace")
@@ -621,13 +806,14 @@ def main():
     run = check_run_name(a.run or f"s{a.seed}")      # before training, not after
     eval_at = [int(x) for x in a.eval_at.split(",") if x]
     r = train(a.data, a.device, a.steps, a.seed, a.report_every, eval_at,
-              a.dtype, trace=bool(a.trace))
+              a.dtype, trace=bool(a.trace), distance_cache=a.distance_cache)
     if a.out:
         write_run(r, a.out, run)
     if a.trace:
         save_trace(r, a.trace)
     summary = {k: r[k] for k in ("params", "heldout_kl", "record", "throughput",
-                                 "timings_ms", "table_bytes", "device_memory")}
+                                 "timings_ms", "table_bytes", "device_memory",
+                                 "distance_cache")}
     summary["loss_first"] = float(r["losses"][0])
     summary["loss_last"] = float(r["losses"][-1])
     text = json.dumps(summary, indent=2)
