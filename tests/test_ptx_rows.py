@@ -3190,6 +3190,23 @@ class TorchStablePackTest(unittest.TestCase):
                 if g["status"] != "ok" or b:
                     self.assertEqual(o, [0] * len(o), (pred, row))
 
+    def test_checked_loops(self):
+        # The calls GPU check 26 makes on lists beside a resumed recursion.
+        for pred in ("list_depth/3", "depth_list/3"):
+            rows = PACK_CASES[pred]
+            want = R.oracle([], pred, PACK_FACTS, rows, program_text=PACK)
+            for options, cap in (({"passes": 5}, {"max_passes": 5}),
+                                 ({"passes": 2}, {"max_passes": 3}),
+                                 ({"passes": 2, "in_kernel": True}, {}),
+                                 ({"passes": 5, "in_kernel": True, "trips": True}, {})):
+                op = R.RowPredicateOp(R.lower([], pred, PACK_FACTS, program_text=PACK,
+                                              options=options))
+                r = op.checked(torch.tensor(rows, dtype=torch.int64), **cap)
+                for row, o, b, s, w in zip(rows, r["outputs"].tolist(), r["bad"].tolist(),
+                                           r["status"].tolist(), want):
+                    g = {"status": R.STATUS_NAMES[s], "bad": b, "outputs": op.rp.head_values(o)}
+                    self.assertTrue(R.same_result(g, w), (pred, options, row, g, w))
+
 
 @unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")
 class TorchLoopTest(unittest.TestCase):

@@ -1190,7 +1190,9 @@ def main() -> int:
                     assert len(steps) > len([r for r in rows if not op.rp.input_bad(r)]), opts
                 if opts.get("trips"):
                     assert max(g[0][-1] for g in got) > 1, got       # some row went round
-                r = op.checked(torch.tensor(rows, dtype=torch.int64, device=dev))
+                # The checked wrapper's default cap (3) is below 5 fixed passes.
+                cap = {} if "in_kernel" in opts else {"max_passes": opts["passes"]}
+                r = op.checked(torch.tensor(rows, dtype=torch.int64, device=dev), **cap)
                 res = [{"status": R.STATUS_NAMES[int(st)], "outputs": op.rp.head_values(o),
                         "bad": int(b)}
                        for o, b, st in zip(r["outputs"].cpu().tolist(), r["bad"].cpu().tolist(),
