@@ -818,7 +818,7 @@ conformance_query(branch_var, 'bvj_ok/1', [all], true).
 conformance_query(branch_var, 'bvj_ok/1', [wrong], false).
 
 :- dynamic user:ccu_p/1, user:ccu_or/2, user:ccu_then/2, user:ccu_fail/1, user:ccu_caller/1,
-           user:ccu_neg/1, user:ccu_branch/1, user:ccu_ok/1.
+           user:ccu_neg/1, user:ccu_branch/1, user:ccu_right/1, user:ccu_ok/1.
 user:ccu_p(1).
 user:ccu_p(2).
 user:ccu_p(3).
@@ -834,11 +834,14 @@ user:ccu_neg(X) :- user:ccu_p(X), \+ ( X = 1 ; X = 2, ! ).
 % A cut in a branch is the clause's.
 user:ccu_branch(Y) :- ( user:ccu_p(_) -> !, Y = a ; Y = b ).
 user:ccu_branch(c).
+% The first arm has failed and its choice point is gone when the cut runs;
+% it must still drop ccu_p/1's, so X > 1 is not tried with the next answer.
+user:ccu_right(Y) :- ( ( fail ; user:ccu_p(X), ! ), X > 1 -> Y = a ; Y = b ).
 
 user:ccu_ok(all) :-
     user:ccu_ok(first), user:ccu_ok(next), user:ccu_ok(then), user:ccu_ok(cut_fail),
     user:ccu_ok(cut_fail_next), user:ccu_ok(caller), user:ccu_ok(neg), user:ccu_ok(branch),
-    user:ccu_ok(order).
+    user:ccu_ok(right_arm), user:ccu_ok(order).
 user:ccu_ok(wrong) :- user:ccu_branch(Y), Y == c.
 user:ccu_ok(first) :- once(user:ccu_or(2, Y)), Y == a.
 user:ccu_ok(next) :- user:ccu_or(2, Y), Y == c.
@@ -848,6 +851,7 @@ user:ccu_ok(cut_fail_next) :- user:ccu_fail(Y), Y == next_clause.
 user:ccu_ok(caller) :- user:ccu_caller(X), X == 3.
 user:ccu_ok(neg) :- user:ccu_neg(X), X == 3.
 user:ccu_ok(branch) :- user:ccu_branch(Y), Y == a.
+user:ccu_ok(right_arm) :- user:ccu_right(Y), Y == b.
 % Every answer in order, duplicates kept. findall/3 collects into a fresh
 % variable: with a bound result the shared compiler checks nothing.
 user:ccu_ok(order) :- findall(X-Y, ( user:ccu_p(X), user:ccu_or(X, Y) ), L), L = [A, B, C, D, E, F],
@@ -855,7 +859,7 @@ user:ccu_ok(order) :- findall(X-Y, ( user:ccu_p(X), user:ccu_or(X, Y) ), L), L =
 
 conformance_program(cond_cut, [
     user:ccu_p/1, user:ccu_or/2, user:ccu_then/2, user:ccu_fail/1, user:ccu_caller/1,
-    user:ccu_neg/1, user:ccu_branch/1, user:ccu_ok/1
+    user:ccu_neg/1, user:ccu_branch/1, user:ccu_right/1, user:ccu_ok/1
 ]).
 conformance_query(cond_cut, 'ccu_ok/1', [all], true).
 conformance_query(cond_cut, 'ccu_ok/1', [wrong], false).

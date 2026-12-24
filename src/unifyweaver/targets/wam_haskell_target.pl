@@ -2417,9 +2417,13 @@ step !ctx s CutIte =
 --   1. `get_level BarrierReg` immediately BEFORE the ITE `try_me_else` --
 --      park it so that TryMeElse records it on the guard CP it pushes;
 --   2. `get_level CondBarrierReg` immediately AFTER the try_me_else (only
---      when the condition holds a top-level `!`) -- attach it to the guard CP
+--      when the condition holds a `!` of its own) -- attach it to the guard CP
 --      that already exists, so a cut in the condition prunes only the
 --      condition''s own choice points.
+-- A condition that STARTS with a disjunction has both neighbours: `try_me_else ;
+-- get_level ; try_me_else`. The guard CP is the right home there too. Parked,
+-- the level would land on the disjunction''s own CP and be gone once its first
+-- arm has failed, and the cut in the second arm would do nothing.
 -- In both shapes the level itself is just wsCPsLen at this instant.
 step !ctx s (GetLevel reg) =
   let nextIsTry = case fetchInstr (wsPC s + 1) (wcCode ctx) of
@@ -2431,7 +2435,7 @@ step !ctx s (GetLevel reg) =
         Just (ParTryMeElse _)   -> True
         Just (ParTryMeElsePc _) -> True
         _                       -> False
-  in if nextIsTry
+  in if nextIsTry && not (guardOnTop ctx (wsPC s) (cpNextPC <$> listToMaybe (wsCPs s)))
        then Just (s { wsPC = wsPC s + 1
                     , wsPendingLevel = Just (reg, wsCPsLen s) })
        else case wsCPs s of
@@ -3412,7 +3416,7 @@ stepST !ctx _ !pw (GetLevel reg) =
         Just (ParTryMeElse _)   -> True
         Just (ParTryMeElsePc _) -> True
         _                       -> False
-  in if nextIsTry
+  in if nextIsTry && not (guardOnTop ctx (pwPC pw) (mcpNextPC <$> listToMaybe (pwCPs pw)))
        then return $ Just pw { pwPC = pwPC pw + 1
                              , pwPendingLevel = Just (reg, pwCPsLen pw) }
        else case pwCPs pw of
@@ -5343,7 +5347,7 @@ import qualified Data.IntSet as IS
 import Data.Array (Array, listArray, (!), bounds)
 import qualified Data.Set as Set
 import Data.List (isPrefixOf, foldl'', nub)
-import Data.Maybe (fromMaybe, isNothing)
+import Data.Maybe (fromMaybe, isNothing, listToMaybe)
 -- Phase 4.2: intra-query parallelism. parMap/rdeepseq spark the
 -- alternative clauses of a forkable ParTryMeElse choice point; the
 -- WamState NFData instance lives in WamTypes.
@@ -5711,6 +5715,22 @@ pureToWamState pw regMap = WamState
 pendingLevelMap :: Maybe (Int, Int) -> IM.IntMap Int
 pendingLevelMap Nothing        = IM.empty
 pendingLevelMap (Just (r, lv)) = IM.singleton r lv
+
+-- | The instruction before `pc` is the try_me_else that pushed the choice point
+-- now on top (`top` is that choice point''s next PC). False on the fork path,
+-- which pushes none.
+guardOnTop :: WamContext -> Int -> Maybe Int -> Bool
+guardOnTop ctx pc top =
+  case fetchInstr (pc - 1) (wcCode ctx) of
+    Just (TryMeElsePc t)    -> top == Just t
+    Just (ParTryMeElsePc t) -> top == Just t
+    Just (TryMeElse l)      -> onLabel l
+    Just (ParTryMeElse l)   -> onLabel l
+    _                       -> False
+  where
+    onLabel l = case Map.lookup l (wcLabels ctx) of
+      Just t  -> top == Just t
+      Nothing -> False
 
 -- | `cut Yn` — find the level `get_level Yn` recorded, innermost choice point
 -- first. Looking it up on the CP stack (rather than in a Y register) makes it
