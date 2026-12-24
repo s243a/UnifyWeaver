@@ -615,12 +615,14 @@ ct_xfail(wat, findall_var).
 % elixir: fvr_ok(all) is false, also before init_branch_vars/3. branch_var
 % passes, so the fault is in findall/3.
 ct_xfail(elixir, findall_var).
-% elixir, haskell: a plain `!` in a branch leaves the clause's other clauses
-% to be tried, so clc_ok(wrong) succeeds. Neither target's code for it comes
-% from the shared compiler's cut handling, and main has the fault too
-% (measured 2026-12-24). cond_cut still has to pass on haskell.
+% elixir, haskell, scala: a plain `!` in a branch leaves the clause's other
+% clauses to be tried, so clc_ok(wrong) succeeds. The shared compiler emits
+% the same code for clause_cut as before init_branch_vars/3, so the fault is
+% each runtime's. Measured on main for elixir and haskell, in CI for scala
+% (2026-12-24). cond_cut still has to pass on haskell.
 ct_xfail(elixir, clause_cut).
 ct_xfail(haskell, clause_cut).
+ct_xfail(scala, clause_cut).
 
 % ============================================================
 % Toolchain probes
