@@ -1,0 +1,384 @@
+{
+ "all_single": false,
+ "concepts": {
+  "aloof": {
+   "anchor": "unfriendly",
+   "mean_alpha_deg": null,
+   "n_senses": 0,
+   "prereg_theta_init_deg": null
+  },
+  "cold_temp": {
+   "anchor": "cold",
+   "mean_alpha_deg": 57.478,
+   "n_senses": 3,
+   "prereg_theta_init_deg": 28.739
+  },
+  "illness": {
+   "anchor": "ill",
+   "mean_alpha_deg": 70.017,
+   "n_senses": 3,
+   "prereg_theta_init_deg": 35.008
+  },
+  "praise": {
+   "anchor": "awesome",
+   "mean_alpha_deg": 64.726,
+   "n_senses": 4,
+   "prereg_theta_init_deg": 32.363
+  }
+ },
+ "embedding_shape": [
+  30522,
+  768
+ ],
+ "evidence": true,
+ "format": "masked_sense_preflight/1",
+ "inventory_sha256": "072db3866eb6b708ccf540413daf3c870bbe306669ce6db8846bf3fa0da84a57",
+ "model": "bert-base-uncased",
+ "multi_piece_or_unknown": [
+  "frosty",
+  "unfriendly"
+ ],
+ "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+ "senses": {
+  "can/able": {
+   "anchor": null,
+   "concept": "able",
+   "halfway_reason": "no_anchor",
+   "status": "no_anchor"
+  },
+  "can/container": {
+   "anchor": null,
+   "concept": "container",
+   "halfway_reason": "no_anchor",
+   "status": "no_anchor"
+  },
+  "chilly/cold": {
+   "alpha_deg": 56.253,
+   "anchor": "cold",
+   "concept": "cold_temp",
+   "halfway_reason": "rotated",
+   "status": "ok"
+  },
+  "chilly/unfriendly": {
+   "anchor": "unfriendly",
+   "concept": "aloof",
+   "status": "missing_row"
+  },
+  "cool/chilly": {
+   "alpha_deg": 57.717,
+   "anchor": "cold",
+   "concept": "cold_temp",
+   "halfway_reason": "rotated",
+   "status": "ok"
+  },
+  "cool/excellent": {
+   "alpha_deg": 61.395,
+   "anchor": "awesome",
+   "concept": "praise",
+   "halfway_reason": "rotated",
+   "status": "ok"
+  },
+  "fly/insect": {
+   "anchor": null,
+   "concept": "insect",
+   "halfway_reason": "no_anchor",
+   "status": "no_anchor"
+  },
+  "fly/travel_by_air": {
+   "anchor": null,
+   "concept": "travel_by_air",
+   "halfway_reason": "no_anchor",
+   "status": "no_anchor"
+  },
+  "frosty/cold": {
+   "anchor": "cold",
+   "concept": "cold_temp",
+   "status": "missing_row"
+  },
+  "frosty/unfriendly": {
+   "anchor": "unfriendly",
+   "concept": "aloof",
+   "status": "missing_row"
+  },
+  "green/colour": {
+   "anchor": null,
+   "concept": "colour",
+   "halfway_reason": "no_anchor",
+   "status": "no_anchor"
+  },
+  "green/nauseous": {
+   "alpha_deg": 77.788,
+   "anchor": "ill",
+   "concept": "illness",
+   "halfway_reason": "rotated",
+   "status": "ok"
+  },
+  "icy/cold": {
+   "alpha_deg": 58.464,
+   "anchor": "cold",
+   "concept": "cold_temp",
+   "halfway_reason": "rotated",
+   "status": "ok"
+  },
+  "icy/unfriendly": {
+   "anchor": "unfriendly",
+   "concept": "aloof",
+   "status": "missing_row"
+  },
+  "rough/coarse": {
+   "anchor": null,
+   "concept": "texture",
+   "halfway_reason": "no_anchor",
+   "status": "no_anchor"
+  },
+  "rough/unwell": {
+   "alpha_deg": 71.94,
+   "anchor": "ill",
+   "concept": "illness",
+   "halfway_reason": "rotated",
+   "status": "ok"
+  },
+  "sick/great": {
+   "alpha_deg": 70.433,
+   "anchor": "awesome",
+   "concept": "praise",
+   "halfway_reason": "rotated",
+   "status": "ok"
+  },
+  "sick/ill": {
+   "alpha_deg": 60.323,
+   "anchor": "ill",
+   "concept": "illness",
+   "halfway_reason": "rotated",
+   "status": "ok"
+  },
+  "sweet/great": {
+   "alpha_deg": 66.431,
+   "anchor": "awesome",
+   "concept": "praise",
+   "halfway_reason": "rotated",
+   "status": "ok"
+  },
+  "sweet/sugary": {
+   "anchor": null,
+   "concept": "taste_sweet",
+   "halfway_reason": "no_anchor",
+   "status": "no_anchor"
+  },
+  "wicked/evil": {
+   "anchor": null,
+   "concept": "evil",
+   "halfway_reason": "no_anchor",
+   "status": "no_anchor"
+  },
+  "wicked/great": {
+   "alpha_deg": 60.644,
+   "anchor": "awesome",
+   "concept": "praise",
+   "halfway_reason": "rotated",
+   "status": "ok"
+  }
+ },
+ "tau": 0.1,
+ "wordpieces": {
+  "awesome": {
+   "id": 12476,
+   "pieces": [
+    "awesome"
+   ],
+   "single": true
+  },
+  "can": {
+   "id": 2064,
+   "pieces": [
+    "can"
+   ],
+   "single": true
+  },
+  "chilly": {
+   "id": 24222,
+   "pieces": [
+    "chilly"
+   ],
+   "single": true
+  },
+  "cold": {
+   "id": 3147,
+   "pieces": [
+    "cold"
+   ],
+   "single": true
+  },
+  "cool": {
+   "id": 4658,
+   "pieces": [
+    "cool"
+   ],
+   "single": true
+  },
+  "fly": {
+   "id": 4875,
+   "pieces": [
+    "fly"
+   ],
+   "single": true
+  },
+  "frosty": {
+   "id": null,
+   "pieces": [
+    "frost",
+    "##y"
+   ],
+   "single": false
+  },
+  "green": {
+   "id": 2665,
+   "pieces": [
+    "green"
+   ],
+   "single": true
+  },
+  "icy": {
+   "id": 13580,
+   "pieces": [
+    "icy"
+   ],
+   "single": true
+  },
+  "ill": {
+   "id": 5665,
+   "pieces": [
+    "ill"
+   ],
+   "single": true
+  },
+  "illness": {
+   "id": 7355,
+   "pieces": [
+    "illness"
+   ],
+   "single": true
+  },
+  "rough": {
+   "id": 5931,
+   "pieces": [
+    "rough"
+   ],
+   "single": true
+  },
+  "sick": {
+   "id": 5305,
+   "pieces": [
+    "sick"
+   ],
+   "single": true
+  },
+  "sweet": {
+   "id": 4086,
+   "pieces": [
+    "sweet"
+   ],
+   "single": true
+  },
+  "unfriendly": {
+   "id": null,
+   "pieces": [
+    "un",
+    "##fr",
+    "##ien",
+    "##dly"
+   ],
+   "single": false
+  },
+  "wicked": {
+   "id": 10433,
+   "pieces": [
+    "wicked"
+   ],
+   "single": true
+  }
+ },
+ "words": {
+  "can": {
+   "pair_ceiling_logit_gap": 0.0,
+   "phi_deg": 0.0,
+   "role": "pos_control",
+   "senses": [
+    "container",
+    "able"
+   ]
+  },
+  "chilly": {
+   "status": "incomplete"
+  },
+  "cool": {
+   "pair_ceiling_logit_gap": 6.6919,
+   "phi_deg": 39.096,
+   "role": "primary",
+   "senses": [
+    "chilly",
+    "excellent"
+   ]
+  },
+  "fly": {
+   "pair_ceiling_logit_gap": 0.0,
+   "phi_deg": 0.0,
+   "role": "pos_control",
+   "senses": [
+    "insect",
+    "travel_by_air"
+   ]
+  },
+  "frosty": {
+   "status": "incomplete"
+  },
+  "green": {
+   "pair_ceiling_logit_gap": 6.6587,
+   "phi_deg": 38.894,
+   "role": "exploratory",
+   "senses": [
+    "colour",
+    "nauseous"
+   ]
+  },
+  "icy": {
+   "status": "incomplete"
+  },
+  "rough": {
+   "pair_ceiling_logit_gap": 6.1753,
+   "phi_deg": 35.97,
+   "role": "exploratory",
+   "senses": [
+    "coarse",
+    "unwell"
+   ]
+  },
+  "sick": {
+   "pair_ceiling_logit_gap": 6.7824,
+   "phi_deg": 39.647,
+   "role": "primary",
+   "senses": [
+    "ill",
+    "great"
+   ]
+  },
+  "sweet": {
+   "pair_ceiling_logit_gap": 5.7164,
+   "phi_deg": 33.215,
+   "role": "primary",
+   "senses": [
+    "sugary",
+    "great"
+   ]
+  },
+  "wicked": {
+   "pair_ceiling_logit_gap": 5.2307,
+   "phi_deg": 30.322,
+   "role": "primary",
+   "senses": [
+    "evil",
+    "great"
+   ]
+  }
+ }
+}
