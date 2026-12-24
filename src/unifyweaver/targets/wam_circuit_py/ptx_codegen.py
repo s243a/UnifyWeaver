@@ -224,8 +224,11 @@ class _Lowerer:
             self.grids[t["name"]] = (float(t["grid"][0]), float(t["grid"][1]))
         for w in decls["wires"]:
             self.grids[w["name"]] = (float(w["grid"][0]), float(w["grid"][1]))
-        self.lists = {l["name"]: (l["length"], list(l["elements"]))
-                      for l in decls.get("lists", [])}
+        self.lists: Dict[str, Tuple[str, List[str]]] = {}
+        for l in decls.get("lists", []):
+            if l["name"] in self.lists:               # not collapsed silently ([dot])
+                raise ValueError(f"list {l['name']!r} is declared twice")
+            self.lists[l["name"]] = (l["length"], list(l["elements"]))
         self.wire_names = list(state0["wires"].keys())
         self.wire_index = {n: i for i, n in enumerate(self.wire_names)}
         self.table_names = list(state0["tables"].keys())

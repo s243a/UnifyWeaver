@@ -1565,6 +1565,8 @@ class ListStoreTest(unittest.TestCase):
              ["n", "m", "e1", "e2", "e3", "f2"]),
             ("the same element in one list", ValueError, [dict(L, elements=["e1", "e1"])],
              ["n", "e1"]),
+            ("one name for two lists", ValueError, [L, dict(two, name="l")],
+             ["n", "e1", "e2", "e3", "m", "f1", "f2"]),
             ("one length for two lists", ValueError, [L, dict(two, length="n")],
              ["n", "e1", "e2", "e3", "f1", "f2"]),
             ("another list's length as element", ValueError, [L, dict(two, elements=["f1", "n"])],
