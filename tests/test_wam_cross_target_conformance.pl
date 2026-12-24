@@ -608,6 +608,10 @@ ct_xfail(c, cond_cut).
 ct_xfail(scala, cond_cut).
 ct_xfail(elixir, cond_cut).
 ct_xfail(wat, cond_cut).
+% wat: findall/3 with a goal that calls a user predicate has no answers to
+% return, also `findall(X, p(X), L), L == [1, 2]` on its own (measured
+% 2026-12-24, before and after init_branch_vars/3).
+ct_xfail(wat, findall_var).
 
 % ============================================================
 % Toolchain probes
