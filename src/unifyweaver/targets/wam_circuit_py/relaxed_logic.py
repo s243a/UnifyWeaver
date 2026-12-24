@@ -75,6 +75,7 @@ from __future__ import annotations
 
 import functools
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Union
@@ -127,6 +128,20 @@ def _rules() -> Dict[str, Any]:
     return rules
 
 
+@functools.lru_cache(maxsize=None)
+def _program(name: str) -> Tuple[Any, Any]:
+    """The rule for one batch element, and compiled for a flat batch. Without
+    the compiled form a call outside jit would go through a rule's many small
+    status checks one XLA call at a time."""
+    circuit = _rules()[name]
+
+    def one(arrays):
+        outs, op, cause = trace(circuit, arrays, jnp)
+        return {k: v for k, (v, _) in outs.items()}, op, cause
+
+    return one, jax.jit(jax.vmap(one))
+
+
 def run_rule(name: str, **inputs: Array) -> Tuple[Dict[str, Array], Array, Array]:
     """Run one rule's circuit over a batch: ``(outputs, op, cause)``.
 
@@ -154,25 +169,15 @@ def run_rule(name: str, **inputs: Array) -> Tuple[Dict[str, Array], Array, Array
     for w in circuit["inputs"]:
         core = () if w["size"] is None else members
         v = jnp.broadcast_to(arrays[w["name"]], batch + core)
-        flat[w["name"]] = v.reshape((-1,) + core) if batch else v
-
-    def one(a):
-        outs, op, cause = trace(circuit, a, jnp)
-        return {k: v for k, (v, _) in outs.items()}, op, cause
-
-    if not batch:
-        return one(flat)
-    done = (jax.vmap(one) if 0 not in batch else _empty_batch(one))(flat)
-    return jax.tree_util.tree_map(lambda v: v.reshape(batch + v.shape[1:]), done)
-
-
-def _empty_batch(one):
-    """vmap for a batch of size 0: the output shapes, with nothing in them."""
-    def run(flat):
+        flat[w["name"]] = v.reshape((math.prod(batch),) + core)
+    one, run = _program(name)
+    if 0 in batch:  # vmap refuses an empty batch
         shapes = jax.eval_shape(one, {k: jax.ShapeDtypeStruct(v.shape[1:], v.dtype)
                                       for k, v in flat.items()})
-        return jax.tree_util.tree_map(lambda v: jnp.zeros((0,) + v.shape, v.dtype), shapes)
-    return run
+        done = jax.tree_util.tree_map(lambda v: jnp.zeros((0,) + v.shape, v.dtype), shapes)
+    else:
+        done = run(flat)
+    return jax.tree_util.tree_map(lambda v: v.reshape(batch + v.shape[1:]), done)
 
 
 def _apply(name: str, **inputs: Array) -> Dict[str, Array]:

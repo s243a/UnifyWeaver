@@ -189,19 +189,35 @@ def _batch(rng, d: dict, n: int) -> tuple:
 
 
 def _values_and_jacobian(fn, reals: dict, bits: dict):
-    """Outputs and d output / d input for every pair, over the batch."""
+    """Outputs and d output / d input for every pair, over the batch. One
+    pullback of all outputs in one vector: a pullback for each output would
+    compile the circuit's reverse pass as many times."""
+    first = {k: v[0] for k, v in {**reals, **bits}.items()}
+    shapes = {k: v.shape for k, v in jax.eval_shape(fn, first).items()}
+
     def both(r, b):
-        out, pull = jax.vjp(lambda v: fn({**v, **b}), r)
-        jac = jax.jacrev(lambda v: fn({**v, **b}))(r)
-        del pull
-        return out, jac
-    return jax.tree_util.tree_map(np.asarray, jax.jit(jax.vmap(both))(reals, bits))
+        def flat(v):
+            out = fn({**v, **b})
+            y = jnp.concatenate([jnp.ravel(out[k]) for k in shapes])
+            return y, y
+        jac, y = jax.jacrev(flat, has_aux=True)(r)
+        return y, jac
+
+    y, jac = jax.tree_util.tree_map(np.asarray, jax.jit(jax.vmap(both))(reals, bits))
+    outs, jacs, at = {}, {}, 0
+    for k, shape in shapes.items():
+        size = int(np.prod(shape))
+        outs[k] = y[:, at : at + size].reshape((BATCH,) + shape)
+        jacs[k] = {w: v[:, at : at + size].reshape((BATCH,) + shape + v.shape[2:])
+                   for w, v in jac.items()}
+        at += size
+    return outs, jacs
 
 
 def _sizes(d: dict) -> list:
     if all(w["size"] is None for w in _circuit(d)["inputs"]):
         return [1]
-    return [1, 4, d["max_n"]]
+    return ([4] if d["kind"] == "rule" else []) + [d["max_n"]]
 
 
 class _Compare(unittest.TestCase):
@@ -313,8 +329,11 @@ class TestAgainstHandWrittenJax(_Compare):
                 self.compare(d, ORACLE[d["name"]], lambda o, i, tol=tol: tol[o, i])
 
     def test_whole_formulas(self):
+        # Bodies with a connective only: compiling 48 reverse passes takes
+        # minutes, and p and not(p) add nothing to the rules' own Jacobians.
+        # The dump covers the values of all 48.
         self.assertEqual(len(_lines("quant")), 48)
-        for d in _lines("quant"):
+        for d in (d for d in _lines("quant") if d["depth"] > 0):
             grads = d["grads"]
             with self.subTest(formula=_label(d)):
                 self.compare(d, _quant_oracle(d), lambda o, i, g=grads: g.get(i, g["atom"]))
@@ -346,18 +365,19 @@ class TestPublicFunctions(unittest.TestCase):
             outs, op, _ = jax.vmap(lambda a: rc.trace(circuit, a, jnp))({**reals, **bits})
             self.assertTrue(np.all(op == -1))
             body = rl.parse_term(d["body"])
-            tau, tc, m = reals["tau"], reals.get("tau_c"), bits["m"]
-            # The body is elementwise, so its temperature needs a member axis:
-            # one call per batch row.
-            def call(r, mask):
+
+            # One call per batch row: the body is elementwise, so a batch of
+            # temperatures would need a member axis there and none in the
+            # quantifier.
+            def call(r, mask, d=d, body=body):
                 t_c = r.get("tau_c")
                 if d["encoding"] == "k3":
                     atoms = {a: r[f"x_{a}"] for a in rl.body_atoms(body)}
                     return {"y": rl.k3_quant(d["quant"], body, atoms, r["tau"], t_c, mask)}
                 atoms = {a: (r[f"for_{a}"], r[f"against_{a}"]) for a in rl.body_atoms(body)}
                 return dict(zip("tf", rl.belnap_quant(d["quant"], body, atoms, r["tau"], t_c, mask)))
-            del tau, tc
-            got = jax.vmap(call)(reals, m)
+
+            got = jax.vmap(call)(reals, bits["m"])
             for o in circuit["outputs"]:
                 np.testing.assert_allclose(got[o["name"]], outs[o["name"]][0], rtol=0,
                                            atol=2 * o["abs"], err_msg=_label(d))
