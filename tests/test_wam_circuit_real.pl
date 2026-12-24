@@ -67,6 +67,15 @@ test(extended_is_output_only, error(type_error(wire(real), e-extended))) :-
     check([logsumexp(e, v, m, 1, extended(neg_inf)), real(y, neg, [e], 1)]).
 test(no_nan_option, error(domain_error(logsumexp_range, extended(nan)))) :-
     check([logsumexp(y, v, m, 1, extended(nan))]).
+test(scalar_sum, error(type_error(real_vector, x))) :- check([sum(y, x, 1, 1)]).
+test(mask_size_of_sum, error(domain_error(mask_of(w), m))) :- check([sum(y, w, m, 1)]).
+test(named_sizes) :-
+    cir_real_check(real_circuit([real(x, n), bit(m, n)], [sum(y, x, m, 1)], [out(y, tol(0, 0))])).
+test(named_sizes_differ, error(domain_error(shapes(y, _), _))) :-
+    cir_real_check(real_circuit([real(x, n), real(z, k)], [real(y, add, [x, z], 1)],
+                                [out(y, tol(0, 0))])).
+test(bad_size, error(type_error(integer, '3'))) :-
+    cir_real_check(real_circuit([real(x, '3')], [sum(y, x, 1, 1)], [out(y, tol(0, 0))])).
 test(exact_op, error(domain_error(real_op, _))) :- check([affine(y, 0, [1 * x])]).
 test(output_is_an_input, error(existence_error(real_op_result, x))) :-
     cir_real_check(real_circuit([real(x)], [], [out(x, tol(0, 0))])).
@@ -86,6 +95,10 @@ test(conditional, true(Ops == [compare(y_1, >, x, 0, 1), bit_op(y_2, not, [y_1])
 test(members_run_under_the_mask, true(Ops == [real(y_1, div, [x, t], m),
                                               logsumexp(y, y_1, m, 1, finite)])) :-
     cir_real_lower(y, logsumexp(x / t, m), Ops).
+test(sum_of_members, true(Ops == [bit_op(y_1, not, [g]), bit_op(y_2, and, [g, m]),
+                                  real(y_3, mul, [x, x], y_2), sum(y_4, y_3, m, g),
+                                  real_select(y, g, y_4, 0.0, 1)])) :-
+    cir_real_lower(y, ( g -> sum(x * x, m) ; 0.0 ), Ops).
 test(bare_wire, true(Ops == [real(y, add, [x, 0.0], 1)])) :- cir_real_lower(y, x, Ops).
 test(no_primitive, error(no_primitive(sin/1))) :- cir_real_lower(y, sin(x), _).
 test(bad_condition, error(domain_error(real_condition, _))) :-
@@ -139,6 +152,17 @@ test(bit_input, error(domain_error(bit(g), 2))) :-
 test(inactive_has_no_value, true(Out-S == [y = [none, 1.0]]-ok)) :-
     cir_real_eval(real_circuit([real(x, 2), bit(g, 2)], [real(y, exp, [x], g)], [out(y, tol(0, 0))]),
                   [x = [nan, 0.0], g = [0, 1]], Out, S).
+
+test(named_size_from_inputs, true(Out-S == [y = 3.0]-ok)) :-
+    cir_real_eval(real_circuit([real(x, n), bit(m, n)], [sum(y, x, m, 1)], [out(y, tol(0, 0))]),
+                  [x = [1.0, nan, 2.0], m = [1, 0, 1]], Out, S).
+test(named_size_mismatch, error(domain_error(size(n, 2), m-3))) :-
+    cir_real_eval(real_circuit([real(x, n), bit(m, n)], [sum(y, x, m, 1)], [out(y, tol(0, 0))]),
+                  [x = [1.0, 2.0], m = [1, 0, 1]], _, _).
+% N * sum_limit stays below 2^127, with room for the partial sums' rounding.
+test(sum_limit) :-
+    forall(member(N, [0, 1, 2, 3, 4, 1000, 16777216]),
+           ( sum_limit(N, L), f32_round(L, F), assertion(F =:= L), assertion(max(N, 1) * L < 2 ** 127) )).
 
 :- end_tests(real_eval).
 

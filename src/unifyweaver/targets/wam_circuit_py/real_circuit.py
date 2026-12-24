@@ -34,7 +34,7 @@ proposal's section 4, not by library versions such as ``jax.nn.sigmoid``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
+from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
 
 import numpy as np
 
@@ -47,6 +47,8 @@ LIMITS = {
     "expm1": np.float32(88.72283172607422),
     "exp2": np.float32(127.99999237060547),
 }
+
+Size = Union[int, str, None]  # lanes of a wire: a count, a named size, or scalar
 
 OK = 0
 CAUSES = {
@@ -62,11 +64,11 @@ CAUSES = {
 
 ARITY = {
     "add": 2, "sub": 2, "mul": 2, "div": 2, "min": 2, "max": 2,
-    "neg": 1, "abs": 1,
+    "neg": 1, "abs": 1, "floor": 1,
     "exp": 1, "log": 1, "exp2": 1, "log2": 1, "log1p": 1, "expm1": 1,
     "sigmoid": 1, "softplus": 1, "logit": 1, "logaddexp": 2,
 }  # fmt: skip
-_ARITHMETIC = ("add", "sub", "mul", "div", "min", "max", "neg", "abs")
+_ARITHMETIC = ("add", "sub", "mul", "div", "min", "max", "neg", "abs", "floor")
 _COMPARE = ("lt", "le", "gt", "ge")
 
 
@@ -129,6 +131,8 @@ def _kernel(xp: Any, fn: str, a: List[Any]) -> Any:
         return -x
     if fn == "abs":
         return xp.abs(x)
+    if fn == "floor":
+        return xp.floor(x)
     if fn == "log2" and xp is not np:
         # jnp.log2's gradient is infinite near 2^-126, where 1/(x ln 2) still
         # fits. Keep its value and take the gradient from log(x) / ln 2.
@@ -174,6 +178,12 @@ def _domain_ok(xp: Any, fn: str, a: List[Any]) -> Any:
     return xp.ones(xp.shape(x), dtype=bool)
 
 
+def sum_limit(n: int) -> np.float32:
+    """Largest size of a member in a sum over n lanes (sum_limit/2 in the
+    spec): no partial sum can overflow, so the order of adding can't matter."""
+    return np.float32(2.0 ** (126 - (max(n, 1).bit_length() - 1)))
+
+
 def _safe_operand(fn: str) -> np.float32:
     # Inside every domain, with a finite result and derivative.
     return np.float32(0.5)
@@ -199,7 +209,7 @@ def _flush(xp: Any, x: Any) -> Any:
 # ---------------------------------------------------------------------------
 
 
-def check_real_circuit(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Optional[int]]]:
+def check_real_circuit(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Size]]:
     """Validate a circuit; return each wire's (kind, size). Every fault in the
     JSON is a ValueError here, before anything is traced."""
     try:
@@ -208,19 +218,19 @@ def check_real_circuit(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Optional
         raise ValueError(f"malformed real circuit: {exc!r}") from exc
 
 
-def _check(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Optional[int]]]:
+def _check(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Size]]:
     if case.get("mode") != "real":
         raise ValueError("not a real circuit (mode must be 'real')")
     if case["arithmetic"] != ARITHMETIC:
         raise ValueError(f"real circuit: arithmetic must be {ARITHMETIC!r}")
-    types: Dict[str, Tuple[str, Optional[int]]] = {}
+    types: Dict[str, Tuple[str, Size]] = {}
 
-    def declare(name: Any, kind: str, size: Optional[int]) -> None:
+    def declare(name: Any, kind: str, size: Size) -> None:
         if not isinstance(name, str) or name in types:
             raise ValueError(f"real circuit: bad or repeated wire {name!r}")
         types[name] = (kind, size)
 
-    def size_of(ref: Any, kind: str) -> Optional[int]:
+    def size_of(ref: Any, kind: str) -> Size:
         if isinstance(ref, (int, float)) and not isinstance(ref, bool):
             if kind == "bit":
                 if ref != 1:
@@ -237,17 +247,18 @@ def _check(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Optional[int]]]:
             raise ValueError(f"real circuit: {ref!r} is {types[ref][0]}, not {kind}")
         return types[ref][1]
 
-    def join(sizes: List[Optional[int]], out: Any) -> Optional[int]:
+    def join(sizes: List[Size], out: Any) -> Size:
         vec = {s for s in sizes if s is not None}
         if len(vec) > 1:
-            raise ValueError(f"real circuit: sizes {sorted(vec)} differ at {out!r}")
+            raise ValueError(f"real circuit: sizes {sorted(map(str, vec))} differ at {out!r}")
         return vec.pop() if vec else None
 
     for w in case["inputs"]:
         if w["kind"] not in ("real", "bit"):
             raise ValueError(f"real circuit: bad input kind {w['kind']!r}")
-        size = w["size"]
-        if size is not None and (type(size) is not int or size < 0):
+        size = w["size"]  # a count, or a name for one that the inputs fix
+        named = isinstance(size, str) and size.isidentifier() and size[0] != "_"
+        if not (size is None or named or (type(size) is int and size >= 0)):
             raise ValueError(f"real circuit: bad size {size!r} of {w['name']!r}")
         declare(w["name"], w["kind"], size)
     made = {}
@@ -258,15 +269,16 @@ def _check(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Optional[int]]]:
                 raise ValueError(f"unsupported real fn: {op['fn']!r}/{len(op['args'])}")
             sizes = [size_of(a, "real") for a in op["args"]]
             declare(out, "real", join(sizes + [size_of(op["active"], "bit")], out))
-        elif kind == "logsumexp":
+        elif kind in ("logsumexp", "sum"):
             n = size_of(op["x"], "real")
             if n is None or (op["mask"] != 1 and size_of(op["mask"], "bit") != n):
                 raise ValueError(f"real circuit: bad members or mask at {out!r}")
             if size_of(op["active"], "bit") is not None:
                 raise ValueError(f"real circuit: {out!r} needs a scalar active bit")
-            if not isinstance(op["extended"], bool):
+            if kind == "logsumexp" and not isinstance(op["extended"], bool):
                 raise ValueError(f"real circuit: bad extended flag at {out!r}")
-            declare(out, "extended" if op["extended"] else "real", None)
+            extended = kind == "logsumexp" and op["extended"]
+            declare(out, "extended" if extended else "real", None)
         elif kind == "compare":
             if op["rel"] not in _COMPARE or len(op["args"]) != 2:
                 raise ValueError(f"unsupported comparison: {op['rel']!r}")
@@ -365,15 +377,26 @@ def trace(case: Mapping[str, Any], inputs: Mapping[str, Any], xp: Any) -> Tuple[
             keep = run & y_ok
             y = xp.where(keep, _flush(xp, xp.where(keep, y, np.float32(0.0))), np.float32(0.0))
             env[op["out"]] = (y, keep)
-        elif kind == "logsumexp":
+        elif kind in ("logsumexp", "sum"):
             on, on_ok = bit(op["active"])
             x, x_ok = real(op["x"])
             m, m_ok = bit(op["mask"])
             m, m_ok = xp.broadcast_to(m, x.shape), xp.broadcast_to(m_ok, x.shape)
             finite = xp.isfinite(x)
             use = m & m_ok & x_ok & finite
-            lane = code_of([(m_ok & x_ok, 1), (finite, 2)], m | ~m_ok)
+            checks = [(m_ok & x_ok, 1), (finite, 2)]
             xs = _flush(xp, xp.where(use, x, np.float32(0.0)))
+            if kind == "sum":
+                checks.append((xp.abs(xs) <= sum_limit(x.shape[0]), 4))
+                worst = _first_code(xp, code_of(checks, m | ~m_ok))
+                code = xp.where(on_ok, xp.where(on, worst, np.int32(OK)), np.int32(1))
+                keep = on & on_ok & (code == OK)
+                # The operands of a failing sum may add up to an infinity.
+                xs = xp.where(keep, xs, np.float32(0.0))
+                env[op["out"]] = (_flush(xp, xp.sum(xs, dtype=xp.float32)), keep)
+                err_op, err_cause = _latch(xp, i, code, err_op, err_cause)
+                continue
+            lane = code_of(checks, m | ~m_ok)
             has = xp.any(use)
             low = np.float32(-np.inf)
             top = xp.max(xp.where(use, xs, low), initial=low)
@@ -426,10 +449,7 @@ def trace(case: Mapping[str, Any], inputs: Mapping[str, Any], xp: Any) -> Tuple[
                 y = xp.where(hit, stop, y)
             env[op["out"]] = (y & y_ok, y_ok)
             continue
-        worst = _first_code(xp, code)
-        new = (err_op < 0) & (worst != OK)
-        err_op = xp.where(new, np.int32(i), err_op)
-        err_cause = xp.where(new, worst, err_cause)
+        err_op, err_cause = _latch(xp, i, code, err_op, err_cause)
 
     good = err_op < 0
     outs = {}
@@ -437,6 +457,13 @@ def trace(case: Mapping[str, Any], inputs: Mapping[str, Any], xp: Any) -> Tuple[
         v, valid = env[o["name"]]
         outs[o["name"]] = (xp.where(good, v, xp.zeros_like(v)), valid & good)
     return outs, err_op, err_cause
+
+
+def _latch(xp: Any, i: int, code: Any, err_op: Any, err_cause: Any) -> Tuple[Any, Any]:
+    """Record op i's first failing lane, unless an earlier op failed."""
+    worst = _first_code(xp, code)
+    new = (err_op < 0) & (worst != OK)
+    return xp.where(new, np.int32(i), err_op), xp.where(new, worst, err_cause)
 
 
 def _first_code(xp: Any, code: Any) -> Any:
@@ -448,6 +475,7 @@ def _first_code(xp: Any, code: Any) -> Any:
 
 def _host_inputs(case: Mapping[str, Any], raw: Mapping[str, Any]) -> Dict[str, np.ndarray]:
     out = {}
+    named: Dict[str, int] = {}
     for w in case["inputs"]:
         v = raw[w["name"]]
         if w["kind"] == "bit":
@@ -464,7 +492,10 @@ def _host_inputs(case: Mapping[str, Any], raw: Mapping[str, Any]) -> Dict[str, n
             same = np.isnan(d) | (a.astype(np.float64) == d)
             if not np.all(same):
                 raise ValueError(f"real circuit: {w['name']!r} is not float32")
-        want = () if w["size"] is None else (w["size"],)
+        size = w["size"]
+        if isinstance(size, str) and a.ndim == 1:
+            size = named.setdefault(size, a.shape[0])
+        want = () if size is None else (size,)
         if a.shape != want:
             raise ValueError(f"real circuit: {w['name']!r} has shape {a.shape}, not {want}")
         out[w["name"]] = a

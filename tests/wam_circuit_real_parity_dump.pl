@@ -27,7 +27,7 @@ main :-
     set_random(seed(4569)),
     spec_line,
     forall(( real_fn(Fn, A, K, _), K \== reduction ), sweep_line(Fn, A)),
-    lse_sweeps,
+    forall(member(Fn, [logsumexp, sum]), member_sweeps(Fn)),
     forall(( real_fn(Fn, A, K, _), K \== reduction ), status_line(Fn, A)),
     forall(composed(Name, Circuit, Cases), composed_line(Name, Circuit, Cases)),
     halt.
@@ -47,6 +47,7 @@ spec_line :-
 tolerance(ulp(U), U, 0, "result").
 tolerance(ulp_operands(U + 'N'), U, 1, "operands") :- !.
 tolerance(ulp_operands(U), U, 0, "operands").
+tolerance(ulp_sum('N'), 0, 1, "members").
 
 % ---------------------------------------------------------------------------
 % Sweeps
@@ -108,6 +109,7 @@ operand(logit, P) :-
     ;   between(1, 40, K), P is 1.0 - K * 2.0 ** -24 ).
 operand(neg, X) :- real_line(X).
 operand(abs, X) :- real_line(X).
+operand(floor, X) :- real_line(X) ; uniform(200, -3.0, 3.0, X) ; member(P, [1.0, 2.0, -1.0]), near(P, 2, X).
 
 exponent(X, Lo, Hi, Max) :-
     (   uniform(1000, Lo, Hi, X) ; bits(400, [0, 1], 60, 126, X)
@@ -146,18 +148,18 @@ next_to_flush(div, X, Y) :- !,
 next_to_flush(_, X, Y) :-
     bits(1, [0, 1], 1, 3, X), bits(1, [0, 1], 1, 3, Y).
 
-lse_sweeps :-
+member_sweeps(Fn) :-
     forall(member(N, [1, 2, 7, 64, 1000]),
-           (   Circuit = real_circuit([real(x, N), bit(m, N)], [logsumexp(y, x, m, 1, finite)],
-                                      [out(y, tol(0, 0))]),
+           (   ( Fn == sum -> Op = sum(y, x, m, 1) ; Op = logsumexp(y, x, m, 1, finite) ),
+               Circuit = real_circuit([real(x, N), bit(m, N)], [Op], [out(y, tol(0, 0))]),
                findall(Case,
-                       ( between(1, 12, K), lse_input(K, N, Xs, Ms),
+                       ( between(1, 12, K), member_input(K, N, Xs, Ms),
                          case(Circuit, [x = Xs, m = Ms], Case) ),
                        Cases),
-               line(sweep, logsumexp, Circuit, Cases) )).
+               line(sweep, Fn, Circuit, Cases) )).
 
 % Masked members hold NaN: they must not reach the result.
-lse_input(K, N, Xs, Ms) :-
+member_input(K, N, Xs, Ms) :-
     random_member(Scale, [0.01, 1.0, 20.0, 1000.0]),
     Lo is -Scale, Shift is (K mod 3 - 1) * Scale,
     findall(X-M,
@@ -310,6 +312,24 @@ program(empty_inactive, [real(x, 3), bit(m, 3), bit(g)],
 program(no_members, [real(x, 0)],
         [ y := ops([logsumexp(y, x, 1, 1, extended(neg_inf))]) ],
         [out(y, tol(0, 0))], true, [x = []]).
+% A sum: 0 with no members, an error for a member that is not finite or past
+% sum_limit/2 (2^125 for three lanes), and neither from a masked member. The
+% size is the inputs' own.
+program(member_sum, [real(x, n), bit(m, n), bit(g)],
+        [ y := ops([sum(y, x, m, g)]) ],
+        [out(y, tol(0, 1.0e-6))],
+        member(Xs-Ms-G, [ []-[]-1, [nan]-[0]-1, [1.5, 2.0, nan]-[1, 1, 0]-1, [L, L, L]-[1, 1, 1]-1,
+                          [L, L, A]-[1, 1, 0]-1, [L, A, B]-[1, 1, 1]-1, [0.0, B, 0.0]-[1, 1, 1]-1,
+                          [B, nan, 0.0]-[1, 1, 1]-1, [B, nan, 0.0]-[1, 1, 1]-0 ]),
+        [x = Xs, m = Ms, g = G]) :-
+    sum_limit(3, L), f32_bits(L, Bits), Bits1 is Bits + 1, f32_bits(A, Bits1), B is -A.
+% The mean of the unmasked members, guarded against an empty mask.
+program(masked_mean, [real(x, n), bit(m, n)],
+        [ count := sum(( m -> 1.0 ; 0.0 )),
+          y := ( count > 0 -> sum(x, m) / count ; -1.0 ) ],
+        [out(count, tol(0, 0)), out(y, tol(1.0e-6, 1.0e-6))],
+        member(Xs-Ms, [ [1.0, nan, 2.0]-[1, 0, 1], [nan, nan]-[0, 0], [0.25]-[1], []-[] ]),
+        [x = Xs, m = Ms]).
 % Reading an inactive lane is an error, not a silent 0. A bit that decides
 % an "and" hides it; a guard that depends on it does not.
 program(inactive_read, [real(x, 2), bit(g, 2), bit(h, 2)],

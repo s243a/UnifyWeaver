@@ -414,6 +414,11 @@ jobs:
           # A7 relaxed training mode: soft quantifiers, counts and gate reach
           # the exact answers on the three dumps above as tau -> 0.
           python3 -m unittest tests.test_wam_circuit_relaxed_logic -v
+          # The same rules as real circuits: values, statuses and gradients within
+          # the limits declared in wam_circuit_relaxed.pl, and a current export.
+          swipl -q -g main -t halt tests/wam_circuit_relaxed_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/relaxed.jsonl"
+          python3 -m unittest tests.test_wam_circuit_relaxed_circuits -v
           # A7 context gating: per-context report, route, pick and infer, same harness.
           swipl -q -g main -t halt tests/wam_circuit_contexts_parity_dump.pl \
             > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/contexts.jsonl"

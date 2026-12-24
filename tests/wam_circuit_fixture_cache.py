@@ -29,6 +29,7 @@ CACHE_FILES = {
     "contexts": "contexts.jsonl",
     "count_gate": "count_gate.jsonl",
     "real": "real.jsonl",
+    "relaxed": "relaxed.jsonl",
 }
 
 DUMP_SCRIPTS = {
@@ -41,6 +42,7 @@ DUMP_SCRIPTS = {
     "contexts": REPO_ROOT / "tests" / "wam_circuit_contexts_parity_dump.pl",
     "count_gate": REPO_ROOT / "tests" / "wam_circuit_count_gate_parity_dump.pl",
     "real": REPO_ROOT / "tests" / "wam_circuit_real_parity_dump.pl",
+    "relaxed": REPO_ROOT / "tests" / "wam_circuit_relaxed_parity_dump.pl",
 }
 
 # Entry goal of each dump script (default main).

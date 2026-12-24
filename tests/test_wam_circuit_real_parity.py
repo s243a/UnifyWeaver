@@ -29,7 +29,7 @@ import os
 import shutil
 import sys
 import unittest
-from decimal import Decimal, localcontext
+from decimal import ROUND_FLOOR, Decimal, localcontext
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -99,6 +99,8 @@ def _ulp(x):
 def _limit(spec: dict, want, operands, n: int = 0):
     """Allowed absolute error per lane: none at all for plain arithmetic, or
     a wrong decision at the flush would pass as an error below 2^-126."""
+    if spec["scale"] == "members":  # the operand is the sum of their sizes
+        return n * (_ulp(operands[0]) + TINY)
     if spec["ulp"] == 0:
         return np.zeros(np.shape(want))
     size = np.abs(want)
@@ -138,6 +140,7 @@ def _true_value(fn: str, a: list) -> Decimal:
         "mul": lambda: x * Decimal(a[1]), "div": lambda: x / Decimal(a[1]),
         "min": lambda: min(x, Decimal(a[1])), "max": lambda: max(x, Decimal(a[1])),
         "neg": lambda: -x, "abs": lambda: abs(x),
+        "floor": lambda: x.to_integral_value(ROUND_FLOOR),
     }[fn]()  # fmt: skip
 
 
@@ -153,7 +156,7 @@ class TestReference(unittest.TestCase):
     def test_coverage(self):
         fns = set(_spec())
         self.assertEqual({d["name"] for d in _lines("sweep")}, fns)
-        self.assertEqual({d["name"] for d in _lines("status")}, fns - {"logsumexp"})
+        self.assertEqual({d["name"] for d in _lines("status")}, fns - {"logsumexp", "sum"})
         causes = {
             c["expected"]["cause"]
             for k in ("status", "composed")
@@ -172,7 +175,7 @@ class TestReference(unittest.TestCase):
         with localcontext() as ctx:
             ctx.prec = 60
             for d in _lines("sweep"):
-                if d["name"] == "logsumexp":
+                if d["name"] in ("logsumexp", "sum"):
                     continue
                 case = d["cases"][0]
                 cols = [case["inputs"][w["name"]] for w in d["circuit"]["inputs"]]
@@ -203,27 +206,30 @@ class TestOps(unittest.TestCase):
         spec, worst = _spec(), {}
         for d in _lines("sweep"):
             fn, circuit = d["name"], d["circuit"]
-            n = circuit["inputs"][0]["size"] if fn == "logsumexp" else 0
+            members = spec[fn]["kind"] == "reduction"
+            n = circuit["inputs"][0]["size"] if members else 0
             for name, run in _runners(circuit):
                 for case in d["cases"]:
                     got = run(case["inputs"])
                     self.assertEqual(got.status, "ok", (fn, name))
                     g = np.asarray(got.outputs["y"], dtype=np.float64)
                     w = np.asarray(case["expected"]["outputs"]["y"], dtype=np.float64)
-                    if fn == "logsumexp":
+                    if members:
                         xs, ms = case["inputs"]["x"], case["inputs"]["m"]
-                        ops = [max(abs(x) for x, m in zip(xs, ms) if m)]
+                        size = sum if fn == "sum" else max
+                        ops = [size(abs(x) for x, m in zip(xs, ms) if m)]
                     else:
                         ops = [np.asarray(case["inputs"][i["name"]]) for i in circuit["inputs"]]
                     lim = _limit(spec[fn], w, ops, n)
                     err = np.abs(g - w)
                     self.assertTrue(np.all(err <= lim), (fn, name, n, float(np.max(err - lim))))
-                    unit = _limit({**spec[fn], "ulp": 1, "per_member": 0}, w, ops)
+                    unit = _limit({**spec[fn], "ulp": 1, "per_member": 0}, w, ops, 1)
                     key = (fn, name)
                     worst[key] = max(worst.get(key, 0.0), float(np.max(err / unit, initial=0)))
         if REPORT:
             for (fn, name), e in sorted(worst.items()):
-                print(f"REAL_DUMP {fn:10s} {name:8s} {e:6.2f} ulp, limit {spec[fn]['ulp']}")
+                print(f"REAL_DUMP {fn:10s} {name:8s} {e:6.2f} ulp, limit {spec[fn]['ulp']}"
+                      + " + N" * spec[fn]["per_member"])
 
     def test_dense_sweep_within_limits(self):
         # 200,000 more operands per function, against NumPy's float64, which
@@ -430,6 +436,23 @@ class TestGradients(unittest.TestCase):
             x = float(np.float32(x))
             got = self.grad(_unary(fn), {"x": x, "g": False})
             self.assertEqual(float(got), 0.0, (fn, x))
+
+    def test_sum_and_floor(self):
+        c = {
+            "mode": "real", "arithmetic": "float32_ftz",
+            "inputs": [{"name": "x", "kind": "real", "size": "n"},
+                       {"name": "m", "kind": "bit", "size": "n"}],
+            "ops": [{"op": "sum", "out": "s", "x": "x", "mask": "m", "active": 1},
+                    {"op": "real", "out": "f", "fn": "floor", "args": ["s"], "active": 1},
+                    {"op": "real", "out": "y", "fn": "add", "args": ["s", "f"], "active": 1}],
+            "outputs": [{"name": "y", "abs": 0, "rel": 0}],
+        }  # fmt: skip
+        x, m = [0.0, float("nan"), 2.5], np.array([1, 0, 1], bool)
+        np.testing.assert_array_equal(self.grad(c, {"x": x, "m": m}), [1, 0, 1])
+        self.assertEqual(rc.evaluate_real_numpy(c, {"x": x, "m": m}).outputs, {"y": 4.5})
+        # Two inputs that name the same size must agree on it.
+        with self.assertRaisesRegex(ValueError, "has shape"):
+            rc.evaluate_real_numpy(c, {"x": x, "m": [1, 0]})
 
     def test_logsumexp_is_softmax(self):
         c = {

@@ -10,8 +10,11 @@
 %   real_circuit(Inputs, Ops, Outputs)
 %
 %   Inputs   real(Name) | real(Name, N) | bit(Name) | bit(Name, N)
+%            N is a number of lanes, or a name such as n for a size that the
+%            inputs fix when the circuit runs
 %   Ops      real(Out, Fn, Args, Active)        elementwise, Fn in real_fn/4
 %            logsumexp(Out, X, Mask, Active, finite | extended(neg_inf))
+%            sum(Out, X, Mask, Active)          0 with no members
 %            compare(Out, Rel, A, B, Active)    Rel: < =< > >=, gives a bit
 %            real_select(Out, Bit, A, B, Active)
 %            bit_op(Out, and | or | not, Args)
@@ -47,7 +50,8 @@
 %   non_finite       NaN or an infinity (only a host input can hold one)
 %   domain           log, log2: x > 0; log1p: x > -1; logit: 0 < p < 1;
 %                    div: divisor not 0
-%   overflow         the float32 result would overflow
+%   overflow         the float32 result would overflow; for sum, a member is
+%                    past sum_limit/2, so that the order of adding can't matter
 %   empty            logsumexp with every member masked, without extended
 %
 % Only active lanes can fail. Active is 1 or a bit wire. An inactive lane
@@ -71,11 +75,14 @@
 %   logit      up to 4 (the exact-difference quotient) + 4 = 8
 %   logsumexp  16 + N, in ulps of max(1, |x|): N for a sequential sum
 % + - * / are correctly rounded and min, max, abs, neg exact, so they are
-% allowed 0. The other bounds also have 2^-126 absolute, for the flush.
+% allowed 0, as is floor. The other bounds also have 2^-126 absolute, for the
+% flush. sum is allowed N ulps of the sum of |x|, the bound for adding in any
+% order (N - 1 roundings), and 2^-126 per member.
 
 :- module(wam_circuit_real, [
     real_fn/4,                  % ?Fn, ?Arity, ?Kind, ?Tolerance
     real_limit/2,               % ?Fn, ?Largest float32 input that does not overflow
+    sum_limit/2,                % +N, -Largest |member| of a sum of N
     real_ref/3,                 % +Fn, +Args, -Float64
     f32_round/2,                % +Number, -Float32 | inf | neg_inf (flushes)
     f32_bits/2,                 % ?Float32, ?Bits
@@ -97,8 +104,9 @@
 % ---------------------------------------------------------------------------
 
 %% real_fn(?Fn, ?Arity, ?Kind, ?Tolerance)
-%  Tolerance: ulp(N) in ulps of the reference value, or ulp_operands(N) in
-%  ulps of the largest of 1, the operands and the reference value.
+%  Tolerance: ulp(N) in ulps of the reference value, ulp_operands(N) in ulps
+%  of the largest of 1, the operands and the reference value, or ulp_sum(N) in
+%  ulps of the sum of the members' sizes.
 real_fn(add,       2, arithmetic, ulp(0)).
 real_fn(sub,       2, arithmetic, ulp(0)).
 real_fn(mul,       2, arithmetic, ulp(0)).
@@ -107,6 +115,7 @@ real_fn(min,       2, arithmetic, ulp(0)).
 real_fn(max,       2, arithmetic, ulp(0)).
 real_fn(neg,       1, arithmetic, ulp(0)).
 real_fn(abs,       1, arithmetic, ulp(0)).
+real_fn(floor,     1, arithmetic, ulp(0)).
 real_fn(exp,       1, primitive,  ulp(4)).
 real_fn(log,       1, primitive,  ulp(4)).
 real_fn(exp2,      1, primitive,  ulp(4)).
@@ -118,6 +127,7 @@ real_fn(softplus,  1, composite,  ulp(16)).
 real_fn(logit,     1, composite,  ulp(8)).
 real_fn(logaddexp, 2, composite,  ulp_operands(16)).
 real_fn(logsumexp, 2, reduction,  ulp_operands(16 + 'N')).
+real_fn(sum,       2, reduction,  ulp_sum('N')).
 
 %% real_limit(?Fn, ?Max)
 %  The overflow boundary, as a float32 input: Max is fine, the next float32
@@ -125,6 +135,12 @@ real_fn(logsumexp, 2, reduction,  ulp_operands(16 + 'N')).
 real_limit(exp,   88.72283172607422).
 real_limit(expm1, 88.72283172607422).
 real_limit(exp2,  127.99999237060547).
+
+%% sum_limit(+N, -Max) is det.
+%  Every member of a sum over N lanes must be at most Max in size. N * Max is
+%  below 2^127, so no partial sum overflows, whatever the order of adding: the
+%  status is then the same on every backend. N counts masked lanes too.
+sum_limit(N, Max) :- Max is 2.0 ** (126 - msb(max(N, 1))).
 
 %% real_ref(+Fn, +Args, -Value) is det.
 %  Float64 definitions. SWI 9.0.4 has exp/1 and log/1 only; the rest is this
@@ -138,6 +154,7 @@ real_ref(min, [A, B], V) :- V is float(min(A, B)).
 real_ref(max, [A, B], V) :- V is float(max(A, B)).
 real_ref(neg, [A], V) :- V is float(-A).
 real_ref(abs, [A], V) :- V is float(abs(A)).
+real_ref(floor, [A], V) :- V is float(floor(A)).
 real_ref(exp, [X], V) :- V is exp(X).
 real_ref(log, [X], V) :- V is log(X).
 real_ref(exp2, [X], V) :- V is exp(X * log(2.0)).
@@ -176,6 +193,11 @@ lse_ref(Xs, V) :-
     max_list(Xs, M),
     foldl([X, S0, S]>>( S is S0 + exp(X - M) ), Xs, 0.0, Sum),
     V is M + log(Sum).
+
+% Exact, then one rounding to float64.
+sum_ref(Xs, V) :-
+    foldl([X, S0, S]>>( S is S0 + rational(X) ), Xs, 0, Sum),
+    V is float(Sum).
 
 % ---------------------------------------------------------------------------
 % Float32
@@ -263,10 +285,14 @@ circuit_types(C, _) :-
     type_error(real_circuit, C).
 
 declare_input(real(N), T0, T) :- !, declare(N, real, 1, T0, T).
-declare_input(real(N, S), T0, T) :- !, must_be(nonneg, S), declare(N, real, vec(S), T0, T).
+declare_input(real(N, S), T0, T) :- !, lane_count(S), declare(N, real, vec(S), T0, T).
 declare_input(bit(N), T0, T) :- !, declare(N, bit, 1, T0, T).
-declare_input(bit(N, S), T0, T) :- !, must_be(nonneg, S), declare(N, bit, vec(S), T0, T).
+declare_input(bit(N, S), T0, T) :- !, lane_count(S), declare(N, bit, vec(S), T0, T).
 declare_input(D, _, _) :- domain_error(real_input, D).
+
+% A number, or a name that starts with a letter.
+lane_count(S) :- atom(S), sub_atom(S, 0, 1, _, C), char_type(C, alpha), C \== '_', !.
+lane_count(S) :- must_be(nonneg, S).
 
 declare(Name, Kind, Shape, T0, [Name-t(Kind, Shape)|T0]) :-
     must_be(atom, Name),
@@ -286,17 +312,11 @@ check_op(real(Out, Fn, Args, Active), T0, T) :- !,
     foldl(join_shape(Out), Shapes, 1, Shape0),
     active_shape(Out, Active, Shape0, T0, Shape),
     declare(Out, real, Shape, T0, T).
+check_op(sum(Out, X, Mask, Active), T0, T) :- !,
+    check_members(Out, X, Mask, Active, T0),
+    declare(Out, real, 1, T0, T).
 check_op(logsumexp(Out, X, Mask, Active, Range), T0, T) :- !,
-    operand_shape(T0, real, X, S),
-    (   S = vec(_) -> true ; type_error(real_vector, X) ),
-    (   Mask == 1 -> true
-    ;   operand_shape(T0, bit, Mask, S) -> true
-    ;   domain_error(mask_of(X), Mask)
-    ),
-    (   Active == 1 -> true
-    ;   operand_shape(T0, bit, Active, 1) -> true
-    ;   domain_error(scalar_active(Out), Active)
-    ),
+    check_members(Out, X, Mask, Active, T0),
     (   Range == finite -> declare(Out, real, 1, T0, T)
     ;   Range = extended(R), R == neg_inf -> declare(Out, extended, 1, T0, T)
     ;   domain_error(logsumexp_range, Range)
@@ -323,6 +343,18 @@ check_op(bit_op(Out, Fn, Args), T0, T) :- !,
     declare(Out, bit, Shape, T0, T).
 check_op(Op, _, _) :-
     domain_error(real_op, Op).
+
+check_members(Out, X, Mask, Active, T0) :-
+    operand_shape(T0, real, X, S),
+    (   S = vec(_) -> true ; type_error(real_vector, X) ),
+    (   Mask == 1 -> true
+    ;   operand_shape(T0, bit, Mask, S) -> true
+    ;   domain_error(mask_of(X), Mask)
+    ),
+    (   Active == 1 -> true
+    ;   operand_shape(T0, bit, Active, 1) -> true
+    ;   domain_error(scalar_active(Out), Active)
+    ).
 
 operand_shape(_, real, N, 1) :-
     number(N), !,
@@ -364,8 +396,8 @@ check_output(_, _, O, _, _) :-
 
 %% cir_real_lower(+Out, +Expr, -Ops) is det.
 %  Expr is what stands right of is/2, over wire names and numbers: + - * /,
-%  min, max, abs, the functions of real_fn/4, logsumexp(X) and
-%  logsumexp(X, Mask), and the conditional ( Cond -> E1 ; E2 ), whose Cond is
+%  min, max, abs, floor, the functions of real_fn/4, logsumexp and sum as
+%  F(X) or F(X, Mask), and the conditional ( Cond -> E1 ; E2 ), whose Cond is
 %  a comparison or a bit wire. Both branches are computed, each active only
 %  where it is taken, so the branch not taken can't raise an error.
 cir_real_lower(Out, Expr, Ops) :-
@@ -389,14 +421,15 @@ lower((C -> A ; B), Want, G, Out, S0, S) --> !,
     lower(B, _, GE, RB, S5, S6),
     { result(Want, Out, S6, S) },
     [real_select(Out, Bit, RA, RB, G)].
-lower(logsumexp(X), Want, G, Out, S0, S) --> !,
-    lower(logsumexp(X, 1), Want, G, Out, S0, S).
-lower(logsumexp(X, Mask), Want, G, Out, S0, S) --> !,
+lower(E, Want, G, Out, S0, S) -->
+    { reduction(E, F, X, Mask) }, !,
     % The members are computed only where the mask selects them.
-    lse_guard(G, Mask, GM, S0, S1),
+    member_guard(G, Mask, GM, S0, S1),
     lower(X, _, GM, RX, S1, S2),
     { result(Want, Out, S2, S) },
-    [logsumexp(Out, RX, Mask, G, finite)].
+    (   { F == sum } -> [sum(Out, RX, Mask, G)]
+    ;   [logsumexp(Out, RX, Mask, G, finite)]
+    ).
 lower(E, Want, G, Out, S0, S) -->
     { compound(E), E =.. [F|Args], length(Args, N), lower_fn(F, N, Fn) }, !,
     lower_args(Args, G, Rs, S0, S1),
@@ -422,8 +455,13 @@ lower_cond(C, _, _, _, _) --> { domain_error(real_condition, C) }.
 guard(1, Bit, Bit, S, S) --> !.
 guard(G, Bit, New, S0, S) --> { fresh(New, S0, S) }, [bit_op(New, and, [G, Bit])].
 
-lse_guard(G, 1, G, S, S) --> !.
-lse_guard(G, Mask, GM, S0, S) --> guard(G, Mask, GM, S0, S).
+member_guard(G, 1, G, S, S) --> !.
+member_guard(G, Mask, GM, S0, S) --> guard(G, Mask, GM, S0, S).
+
+reduction(logsumexp(X), logsumexp, X, 1).
+reduction(logsumexp(X, M), logsumexp, X, M).
+reduction(sum(X), sum, X, 1).
+reduction(sum(X, M), sum, X, M).
 
 result(Want, Out, S0, S) :-
     ( atom(Want) -> Out = Want, S = S0 ; fresh(Out, S0, S) ).
@@ -458,6 +496,7 @@ cir_real_eval(Circuit, Inputs, Outputs, Status) :-
     circuit_types(Circuit, _),
     Circuit = real_circuit(Decls, Ops, Outs),
     maplist(load_input(Inputs), Decls, Env0),
+    foldl(same_size(Env0), Decls, [], _),
     eval_ops(Ops, 0, Env0, Env, Status),
     (   Status == ok
     ->  maplist(read_output(Env), Outs, Outputs)
@@ -469,10 +508,22 @@ load_input(Inputs, Decl, Name-W) :-
     (   memberchk(Name = V, Inputs) -> true ; existence_error(real_input, Name) ),
     (   Size = [N]
     ->  must_be(list, V),
-        (   length(V, N) -> true ; domain_error(size(Name, N), V) ),
+        length(V, L0),
+        (   ( atom(N) ; N =:= L0 ) -> true ; domain_error(size(Name, N), V) ),
         maplist(load_lane(Kind, Name), V, Ls),
         W = vec(Ls)
     ;   load_lane(Kind, Name, V, L), W = one(L)
+    ).
+
+% Inputs that name the same size have the same number of lanes.
+same_size(Env, Decl, Seen0, Seen) :-
+    (   Decl =.. [_, Name, S], atom(S)
+    ->  memberchk(Name-vec(Ls), Env), length(Ls, L),
+        (   memberchk(S-L0, Seen0)
+        ->  ( L =:= L0 -> Seen = Seen0 ; domain_error(size(S, L0), Name-L) )
+        ;   Seen = [S-L|Seen0]
+        )
+    ;   Seen = Seen0
     ).
 
 % A lane is Value-Valid, or v(Bit, Margin)-Valid for a compare's result.
@@ -549,29 +600,42 @@ eval_op(real_select(_, Bit, A, B, Active), Env, W, Codes) :- !,
     map_lanes(select_lane, Env, [Active, Bit, A, B], W, Codes).
 eval_op(bit_op(_, Fn, Args), Env, W, Codes) :- !,
     map_lanes(bit_lane(Fn), Env, Args, W, Codes).
-eval_op(logsumexp(_, X, Mask, Active, Range), Env, one(L), Codes) :-
+eval_op(logsumexp(_, X, Mask, Active, Range), Env, one(L), Codes) :- !,
+    members(Env, X, Mask, Active, none, On, Vs, Codes0),
+    (   ( On == 0 ; Codes0 \== [] ) -> L = 0.0-0, Codes = Codes0
+    ;   Vs \== [] -> lse_ref(Vs, V), Codes = [], L = V-1
+    ;   Range == finite -> Codes = [5]
+    ;   Codes = [], L = neg_inf-1
+    ).
+eval_op(sum(_, X, Mask, Active), Env, one(L), Codes) :-
+    wire(Env, X, vec(Xs)), length(Xs, N), sum_limit(N, Max),
+    members(Env, X, Mask, Active, Max, On, Vs, Codes),
+    (   ( On == 0 ; Codes \== [] ) -> L = 0.0-0
+    ;   sum_ref(Vs, V), f32_round(V, F), flushed(V, F, V1), L = V1-1
+    ).
+
+% The active members' values, and the codes of the lanes that fail.
+members(Env, X, Mask, Active, Max, On, Vs, Codes) :-
     wire(Env, Active, one(AL)),
     wire(Env, X, vec(Xs)),
     (   Mask == 1 -> maplist([_, 1-1]>>true, Xs, Ms) ; wire(Env, Mask, vec(Ms)) ),
     active(AL, On),
-    (   On == 0 -> L = 0.0-0, Codes = []
-    ;   On == bad -> Codes = [1]
-    ;   maplist(member_lane, Xs, Ms, Rs),
-        partition([R]>>integer(R), Rs, Bad, Rest),
-        findall(V, member(v(V), Rest), Vs),
-        (   Bad \== [] -> Codes = Bad
-        ;   Vs \== [] -> lse_ref(Vs, V), Codes = [], L = V-1
-        ;   Range == finite -> Codes = [5]
-        ;   Codes = [], L = neg_inf-1
-        )
+    (   On == 0 -> Vs = [], Codes = []
+    ;   On == bad -> Vs = [], Codes = [1]
+    ;   maplist(member_lane(Max), Xs, Ms, Rs),
+        partition([R]>>integer(R), Rs, Codes, Rest),
+        findall(V, member(v(V), Rest), Vs)
     ).
 
-member_lane(X-Valid, M, R) :-
+member_lane(Max, X-Valid, M, R) :-
     active(M, On),
     (   On == 0 -> R = skip
     ;   On == bad -> R = 1
     ;   Valid =:= 0 -> R = 1
-    ;   finite(X, _) -> R = v(X)
+    ;   finite(X, F)
+    ->  (   number(Max), abs(F) > Max -> R = 4
+        ;   flushed(X, F, Y), R = v(Y)
+        )
     ;   R = 2
     ).
 
@@ -678,13 +742,19 @@ cir_real_to_json(Circuit, _{mode: "real", arithmetic: "float32_ftz", inputs: Is,
 input_json(D, J) :-
     D =.. [Kind, Name|Size],
     atom_string(Kind, K), atom_string(Name, N),
-    (   Size = [S] -> J = _{name: N, kind: K, size: S} ; J = _{name: N, kind: K, size: null} ).
+    (   Size = [S0]
+    ->  ( atom(S0) -> atom_string(S0, S) ; S = S0 ),
+        J = _{name: N, kind: K, size: S}
+    ;   J = _{name: N, kind: K, size: null}
+    ).
 
 op_json(real(O, F, As, G), _{op: "real", out: OJ, fn: FJ, args: AJ, active: GJ}) :-
     maplist(name_json, [O, F, G], [OJ, FJ, GJ]), maplist(name_json, As, AJ).
 op_json(logsumexp(O, X, M, G, R), _{op: "logsumexp", out: OJ, x: XJ, mask: MJ, active: GJ, extended: E}) :-
     maplist(name_json, [O, X, M, G], [OJ, XJ, MJ, GJ]),
     ( R == finite -> E = false ; E = true ).
+op_json(sum(O, X, M, G), _{op: "sum", out: OJ, x: XJ, mask: MJ, active: GJ}) :-
+    maplist(name_json, [O, X, M, G], [OJ, XJ, MJ, GJ]).
 op_json(compare(O, R, A, B, G), _{op: "compare", out: OJ, rel: RJ, args: [AJ, BJ], active: GJ}) :-
     maplist(name_json, [O, A, B, G], [OJ, AJ, BJ, GJ]),
     memberchk(R-RJ, [(<)-"lt", (=<)-"le", (>)-"gt", (>=)-"ge"]).
