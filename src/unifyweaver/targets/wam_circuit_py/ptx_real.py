@@ -32,6 +32,10 @@ sum that small is exact. For ``mul`` and ``div`` the PTX manual doesn't say on
 which side of the rounding ``.ftz`` decides, so those run without it and the
 flush is computed.
 
+**Zeros.** A flush keeps the sign, and a zero's sign never changes another value
+or a status here. A zero output is always +0, so "the same bits" holds for
+zeros too.
+
 **Two layouts.** ``row``: one thread for each batch element, with loops over
 the lanes. A reduction needs its loop to finish, so lanes that a later loop
 reads again are computed again, not stored. ``lane``: one thread for each lane
@@ -77,7 +81,8 @@ Bit = Union[str, bool]  # a predicate register or a known bit
 #   ("loop", size, body)         row: for lane in 0 .. size - 1;
 #                                lane: the thread's own lane, if it is below
 #   ("ld_f"|"ld_p", d, wire)     an input, at the current lane if it has any
-#   ("st_f", wire, f, p)         an output's value (0 where p doesn't hold)
+#   ("st_f", wire, f, p)         an output's value (0 where p doesn't hold);
+#                                -0 is stored as +0
 #   ("st_p", wire, p)            an output's validity, or a bit output's value
 #   ("lim", d, size)             sum_limit(size), a kernel parameter
 Ins = Tuple[Any, ...]
@@ -211,6 +216,7 @@ LN2_LO = float(np.float32(math.log(2.0) - LN2_HI))
 LOG2_E = float(np.float32(1.0 / math.log(2.0)))
 ROUND = 12582912.0  # 1.5 * 2^23: adding it leaves round(x) in the low bits
 EXP_LOW = -87.33654022216797  # the least float32 whose exp is not below 2^-126
+EXP2_LOW = -126.0
 
 # Minimax fits, rounded to float32 one coefficient at a time (relative error
 # of the fit alone: 2^-28.2, 2^-31.1, 2^-28.3 and 2^-27.6).
@@ -253,7 +259,7 @@ def _exp2(b: Builder, x: Ref) -> str:
     j = b.f("add", x, ROUND)
     r = b.f("sub", x, b.f("sub", j, ROUND))
     y = _times_2n(b, b.fma(_poly(b, _EXP2, r), r, 1.0), j)
-    return b.f("sel", y, 0.0, b.cmp("ge", x, -126.0))
+    return b.f("sel", y, 0.0, b.cmp("ge", x, EXP2_LOW))
 
 
 def _expm1(b: Builder, x: Ref) -> str:
@@ -303,9 +309,12 @@ def _log1p(b: Builder, x: Ref) -> str:
     return b.fma(n, LN2, _log1p_reduced(b, f))
 
 
-def _exp_fast(b: Builder, x: Ref) -> str:
-    # The product may round up to 128 below exp's own limit.
-    return b.f("min", b.f("ex2", b.f("mul", x, LOG2_E)), FLT_MAX)
+def _fast_exp2(b: Builder, power: Ref, x: Ref, low: float) -> str:
+    """ex2(power), with the two ends decided on the operand x as in the full
+    form: 0 exactly below ``low``, and not 0 or infinite from there to the limit,
+    although ``power`` is rounded and ex2 has an error of its own."""
+    y = b.f("max", b.f("min", b.f("ex2", power), FLT_MAX), float(TINY))
+    return b.f("sel", y, 0.0, b.cmp("ge", x, low))
 
 
 def _reg(b: Builder, x: Ref) -> str:
@@ -325,9 +334,9 @@ def _function(b: Builder, fn: str, a: Sequence[Ref], fast: bool) -> str:
     if fn in ("min", "max", "neg", "abs", "floor"):
         return b.f(fn, *a)
     if fn == "exp":
-        return _exp_fast(b, x) if fast else _exp(b, x)
+        return _fast_exp2(b, b.f("mul", x, LOG2_E), x, EXP_LOW) if fast else _exp(b, x)
     if fn == "exp2":
-        return b.f("min", b.f("ex2", x), FLT_MAX) if fast else _exp2(b, x)
+        return _fast_exp2(b, x, x, EXP2_LOW) if fast else _exp2(b, x)
     if fn == "log":
         return b.f("mul", b.f("lg2", x), LN2) if fast else _log(b, x)
     if fn == "log2":
@@ -793,10 +802,10 @@ def emit_ptx(prog: RealProgram, *, target: str = DEFAULT_TARGET,
                 k = out_id[name]
                 address(f"%ok{k}" if flag else f"%out{k}", size, 2 if is_f else 0)
                 if is_f:
-                    value = _src(ins[2])
+                    out(f"    add.rn.f32 %word, {_src(ins[2])}, {_hex(0.0)};")
+                    value = "%word"
                     if ins[3] is not True:
                         out(f"    selp.f32 %word, {value}, {_hex(0.0)}, %{ins[3]};")
-                        value = "%word"
                     out(f"    {guard}st.global.f32 [%adr], {value};")
                 else:
                     if isinstance(ins[2], bool):
@@ -891,7 +900,7 @@ def _fma(a: Any, b: Any, c: Any) -> np.ndarray:
 
 
 def _ftz(x: np.ndarray) -> np.ndarray:
-    return np.where(np.abs(x) < TINY, np.float32(0.0), x)
+    return np.where(np.abs(x) < TINY, np.copysign(np.float32(0.0), x), x)
 
 
 def _rounded(fn: Callable, x: np.ndarray) -> np.ndarray:
@@ -986,6 +995,7 @@ def simulate(prog: RealProgram, inputs: Mapping[str, np.ndarray], batch: int,
                 name = ins[1]
                 if op == "st_f":
                     v = env[ins[2]] if isinstance(ins[2], str) else np.float32(ins[2])
+                    v = v + np.float32(0.0)
                     if ins[3] is not True:
                         v = np.where(env[ins[3]], v, np.float32(0.0))
                 else:
@@ -1055,11 +1065,17 @@ class RealPtx:
             lanes = None if size is None else counts.setdefault(size, a.shape[1])
             if a.shape != ((batch,) if size is None else (batch, lanes)):
                 raise ValueError(f"real circuit: {name!r} has shape {a.shape}, not {(batch, lanes)}")
+            if kind == "real" and a.dtype != np.float32:
+                # A cast could move a value across a domain's end or the flush.
+                with np.errstate(over="ignore", under="ignore", invalid="ignore"):
+                    f = a.astype(np.float32)
+                    if not np.all(np.isnan(f) & (a != a) | (f.astype(a.dtype) == a)):
+                        raise ValueError(f"real circuit: {name!r} is not float32")
+                a = f
             if size is not None and self.prog.layout == "row":
                 a = a.T
-            with np.errstate(over="ignore"):
-                arrays[name] = np.ascontiguousarray(
-                    a, dtype=np.uint8 if kind == "bit" else np.float32).reshape(-1)  # fmt: skip
+            arrays[name] = np.ascontiguousarray(
+                a, dtype=np.uint8 if kind == "bit" else np.float32).reshape(-1)  # fmt: skip
         for size, n in counts.items():
             if n > MAX_MEMBERS:
                 raise ValueError(f"real circuit: {n} lanes, over {MAX_MEMBERS}")
@@ -1137,7 +1153,8 @@ class RealPtx:
     # -- running ----------------------------------------------------------
     def run_batch(self, inputs: Mapping[str, Any]) -> RealBatch:
         """Run a batch: scalars of shape (batch,), vectors (batch, size), bits
-        Boolean. Reals are cast to float32."""
+        Boolean. As in ``evaluate``, a real that is no float32 is a ValueError
+        and never rounded; that is about the call, not an ``eval_error``."""
         arrays, batch, counts = self._arrays(inputs)
         if batch == 0:
             raise ValueError("real circuit: an empty batch")

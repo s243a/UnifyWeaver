@@ -104,6 +104,8 @@ class _Both:
             same = np.array_equal(got.op, want.op) and np.array_equal(got.cause, want.cause)
             for name, (v, ok) in want.outputs.items():
                 g, g_ok = got.outputs[name]
+                if v.dtype == np.float32:  # the bits, a zero's sign included
+                    g, v = g.view(np.uint32), v.view(np.uint32)
                 same &= np.array_equal(g, v) and np.array_equal(g_ok, ok)
             if not same:
                 raise AssertionError("the GPU and the simulator differ")
@@ -111,7 +113,8 @@ class _Both:
 
     def evaluate(self, inputs: dict):
         got = self.main.evaluate(inputs)
-        if self.sim is not None and got != self.sim.evaluate(inputs):
+        # repr, because -0.0 == 0.0.
+        if self.sim is not None and repr(got) != repr(self.sim.evaluate(inputs)):
             raise AssertionError(f"the GPU and the simulator differ: {inputs}")
         return got
 
@@ -247,6 +250,55 @@ class TestArithmetic(unittest.TestCase):
                         np.testing.assert_array_equal(got.outputs["y"][0][fine], want[fine], (fn, args))
                     if ENGINE == "cuda":
                         break  # each case is a kernel to load
+
+    def bits(self, fn, inputs, fast=False):
+        """The result's bits for float32 bit patterns, each input a list."""
+        x = {k: np.array(v, dtype=np.uint32).view(np.float32) for k, v in inputs.items()}
+        with _Both(_unary(fn, fast, arity=len(x)), "row") as k:
+            got = k.run_batch(x)
+        self.assertTrue(np.all(got.op == -1), fn)
+        return [int(b) for b in got.outputs["y"][0].view(np.uint32)]
+
+    def test_zeros_have_one_sign(self):
+        zero, minus, tiny = 0, 0x80000000, 0x00800000
+        # Normal operands whose exact sum is -2^-149; signed zeros; a negative
+        # product and quotient that underflow; a subnormal operand.
+        self.assertEqual(self.bits("add", {"a": [tiny, minus, zero], "b": [minus + tiny + 1, minus, minus]}), [0] * 3)
+        self.assertEqual(self.bits("sub", {"a": [tiny, minus], "b": [tiny + 1, zero]}), [0, 0])
+        self.assertEqual(self.bits("mul", {"a": [tiny, minus], "b": [0xBF000000, 0x3F800000]}), [0, 0])
+        self.assertEqual(self.bits("div", {"a": [tiny, minus], "b": [0xC0000000, 0x3F800000]}), [0, 0])
+        for fn in ("neg", "abs", "floor", "expm1", "log1p"):
+            self.assertEqual(self.bits(fn, {"a": [zero, minus, minus + 1]}), [0] * 3, fn)
+        for fn in ("min", "max"):
+            self.assertEqual(self.bits(fn, {"a": [zero, minus], "b": [minus, zero]}), [0, 0], fn)
+
+    def test_where_exp_becomes_zero(self):
+        """0 exactly below the boundary, at either accuracy: the absolute 2^-126
+        in the limits would let either side pass as the other."""
+        exp, exp2 = (np.float32(v).view(np.uint32) for v in (P.EXP_LOW, P.EXP2_LOW))
+        for fn, low, fast in [(f, v, q) for f, v in (("exp", exp), ("exp2", exp2), ("sigmoid", exp),
+                                                     ("softplus", exp)) for q in (False, True)]:  # fmt: skip
+            near = [int(low) + d for d in (2, 1, 0, -1, -2)]  # upwards in value
+            got = self.bits(fn, {"a": near}, fast)
+            self.assertEqual([b != 0 for b in got], [False, False, True, True, True], (fn, fast))
+            self.assertTrue(all(b == 0 or b >= 0x00800000 for b in got), (fn, fast))
+            if not fast:
+                x = np.array(near, dtype=np.uint32).view(np.float32)
+                for v, b in zip(x, got):
+                    want = rc.evaluate_real_numpy(_unary(fn), {"a": float(v)}).outputs["y"]
+                    self.assertEqual(want != 0, b != 0, (fn, float(v)))
+
+    @unittest.skipUnless(ENGINE == "sim", "a stand-in for the hardware")
+    def test_a_fast_operand_can_change_a_status(self):
+        """The caveat of section 2.6, shown with a perfect ex2: T - exp(2) is 0 at
+        full accuracy and one ulp of T at fast, and log only takes the latter."""
+        t = float(np.array(0x40EC7326, dtype=np.uint32).view(np.float32))
+        for fast, want in ((False, ("eval_error", 2, "domain")), (True, ("ok", None, None))):
+            c = _unary("exp", fast)
+            c["ops"] += [{"op": "real", "out": "d", "fn": "sub", "args": [t, "y"], "active": 1},
+                         {"op": "real", "out": "z", "fn": "log", "args": ["d"], "active": 1}]
+            got = P.RealPtx(c).evaluate({"a": 2.0})
+            self.assertEqual((got.status, got.op, got.cause), want)
 
     @unittest.skipUnless(base.HAVE_FIXTURES, "swipl required")
     def test_functions_over_their_domains(self):
@@ -574,6 +626,15 @@ class TestRandomCircuits(unittest.TestCase):
             k.run_batch({"x": np.zeros(3)})
         with self.assertRaisesRegex(ValueError, "empty batch"):
             k.run_batch({"x": np.zeros((0, 3))})
+        # No float32: a cast would take the first past the flush and the second
+        # out of logit's domain. Representable values of any type are fine.
+        for fn, x in (("log", TINY * (1 - 2.0**-30)), ("logit", 1 - 2.0**-30), ("exp", 0.1), ("exp", 1e300)):
+            with self.assertRaisesRegex(ValueError, "is not float32"):
+                P.RealPtx(_unary(fn)).run_batch({"a": np.array([0.5, x])})
+        with self.assertRaisesRegex(ValueError, "is not float32"):
+            P.RealPtx(_unary("exp")).run_batch({"a": np.array([2**24 + 1])})
+        for x in (np.array([0.5, np.nan, np.inf]), np.array([1, 2, 3]), np.zeros(3, np.float16)):
+            P.RealPtx(_unary("exp")).run_batch({"a": x})
         gate = _unary("exp")
         gate["inputs"].append({"name": "g", "kind": "bit", "size": None})
         gate["ops"][0]["active"] = "g"

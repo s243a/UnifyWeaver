@@ -2,7 +2,7 @@
  "engine": "cuda",
  "target": "sm_75",
  "failures": [],
- "device": "NVIDIA GeForce GTX 1660 SUPER\u0000                                                                                                  ",
+ "device": "NVIDIA GeForce GTX 1660 SUPER",
  "driver": 13010,
  "probe": [
   {

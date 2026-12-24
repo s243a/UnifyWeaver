@@ -371,7 +371,10 @@ exp2 and log2 lose exactly what those are for.
   the error can be measured there, over *all* float32 operands.
 - **Fast** is `ex2.approx.ftz`, `lg2.approx.ftz` and `rcp.approx.ftz` with a
   scaling. Its limits were fixed before any GPU run, from the bounds NVIDIA
-  states for the CUDA library's versions of the same thing.
+  states for the CUDA library's versions of the same thing. Where the result
+  becomes 0 or would be infinite is decided on the operand, as in the full form:
+  the rounding of x · log₂e alone would give 2^−126 for an x whose exp is below
+  it **[dot]**.
 
 **Full accuracy, every float32 operand of each domain (measured, CPU,
 `benchmarks/wam_circuit_real_ptx/exhaustive.py`; reference glibc in float64):**
@@ -391,6 +394,12 @@ the exponent (2.6). For `add` and `sub`, `.ftz` is exactly that, since a sum tha
 small is exact. For `mul` and `div` the PTX manual doesn't say on which side of the
 rounding `.ftz` decides, so they run without it and the kernel computes the
 flush: for `a / b` from |a| · 2^126 < |b|, for `a · b` from a copy scaled by 2^64.
+A flush keeps the sign of a zero, but an output is never −0, so "the same bits"
+holds for zeros too **[dot]**.
+
+**Host inputs** must be float32 values, for a batch as for a single input set. One
+that isn't is refused, never rounded, since a cast could move it across a domain's
+end; that is an error of the call and not an `eval_error` **[dot]**.
 
 **Status.** A failing check records 8 · op + cause, and the smallest wins: the
 first failing op, and in it the first cause of the spec's table, in any order of
@@ -409,7 +418,49 @@ and cause and is within the declared limits; and on 120,000 runs of random
 circuits, 48,454 of them failing, status, op, cause and validity equal the NumPy
 evaluator's in every run. Every kernel assembles with `ptxas` for `sm_75`.
 
-**On a GPU:** not run yet.
+**On a GPU (measured, GTX 1660 SUPER, driver 591.74, commit 486c751,
+[`results/`](../../benchmarks/wam_circuit_real_ptx/results/gtx1660super_486c751/gpu_check.md)).**
+The three points marked **[dot]** above came after this run.
+
+- **Full accuracy is bit for bit.** On every 17th operand of each domain, 1.6
+  billion in all, no result differs from the CPU's, nor does any in the circuits
+  of the two dumps and 1,500 runs of random ones. (This run compared zeros without
+  their sign.) Status, op and cause match the
+  Prolog reference everywhere.
+- **Fast keeps its limits.** `exp` comes closest, with 63 ulp at x = 84.6, 93% of
+  its limit; nearly all of that is the rounding of x · log₂e, not `ex2`. `log`
+  reaches 75% of its limit and the others at most 50%.
+- **`.ftz` on `mul`** gave 0 for 2^−126 · (1 − 2^−24), which is what the contract
+  asks and what gradual underflow would not give. That is one point and not a
+  proof, so the flush stays computed.
+
+| Function | Full (ps per call) | Fast | Machine instructions, full | Fast |
+|---|---:|---:|---:|---:|
+| `exp` | 2.0 | 1.3 | 17 | 5 |
+| `exp2` | 1.4 | 1.7 | 15 | 5 |
+| `log` | 2.7 | 0.8 | 20 | 5 |
+| `log2` | 2.6 | 0.9 | 20 | 3 |
+| `sigmoid` | 6.2 | 1.2 | 140 | 9 |
+| `softplus` | 8.6 | 5.2 | 38 | 26 |
+| `expm1`, `log1p`, `logit` | 2.9, 3.9, 8.8 | | 21, 26, 155 | |
+
+The multiply, add and checks around each call take another 6 ps and are taken off.
+`sigmoid` and `logit` owe their size to the correctly rounded division, a
+subroutine on this GPU.
+
+| Circuit, one evaluation | Full (ms) | Fast (ms) |
+|---|---:|---:|
+| gate, 100,000 candidates | 0.032 | 0.032 |
+| context mix, 10,000 × 32 | 0.072 | 0.070 |
+| K3 `exactly(2) p`, 200 × 500 | 0.118 | 0.104 |
+| K3 `exactly(2) p`, 20,000 × 500 | 0.320 | 0.331 |
+
+**So full is the right default:** in whole circuits fast saves 12% at best and
+often nothing, because loading, checks and loops take the time. Fast is worth
+asking for only where a kernel is mostly `log` or `sigmoid`.
+
+Not measured: JAX on the same GPU, and a reduction over many lanes in one batch
+element.
 
 ## 3. The table gate (proposed default for hard gating)
 

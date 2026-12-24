@@ -15,15 +15,18 @@ Parts, in order (``--only`` picks some):
              CPU. Fast: the largest error, against the limit of real_fast/2
   cost       time and machine instructions of one function, full and fast
              (the instructions need ptxas and cuobjdump)
-  circuits   the relaxed gate, context mix and a counting formula: full, fast,
-             and JAX on its default device (``real_circuit.py`` and the
-             hand-written ``relaxed_logic.py``), values only
+  circuits   the relaxed gate, context mix and a counting formula, full and
+             fast, values only
+  jax        the same circuits on JAX's default device (``real_circuit.py`` and
+             the hand-written ``relaxed_logic.py``). It needs no cuda-python,
+             so it can run alone in another Python environment
 
 The parity of whole circuits is a test, not a part of this:
 
     WAM_CIRCUIT_PTX_ENGINE=cuda python3 -m unittest tests.test_wam_circuit_real_ptx -v
 
-Needs numpy, cuda-python and gcc; JAX and SWI-Prolog only for ``circuits``.
+Needs numpy, cuda-python and gcc, and SWI-Prolog (or its cached dumps) for the
+last two parts.
 ``--dry-run-sim`` runs what it can on the CPU simulator, to test this script;
 its fast errors and probe say nothing about a GPU. Exits 1 if a check fails.
 """
@@ -171,7 +174,8 @@ class Check:
             if not fast:
                 want = np.zeros_like(x)
                 c.many(x.ctypes.data, want.ctypes.data, len(x))
-                differ = int(np.sum(want != y))
+                # As stored: a zero is +0.
+                differ = int(np.sum((want + np.float32(0)).view(np.uint32) != y.view(np.uint32)))
             return out, differ
 
         with ThreadPoolExecutor(jobs) as pool:
@@ -244,7 +248,9 @@ class Check:
             print(f"| `{fn}` | {full:.1f} | {tail} | {count_cells} |", flush=True)
 
     # -- circuits ---------------------------------------------------------
-    def circuits(self) -> None:
+    @staticmethod
+    def jobs() -> list:
+        """(label, circuit, inputs, the function of relaxed_logic)."""
         from wam_circuit_fixture_cache import load_fixtures
 
         rng = np.random.default_rng(2)
@@ -252,75 +258,65 @@ class Check:
             (ROOT / "src/unifyweaver/targets/wam_circuit_py/relaxed_rules.json").read_text())
         quants = {(d["encoding"], d["quant"], d["body"]): d["circuit"]
                   for d in load_fixtures("relaxed", label="relaxed rules") if d["kind"] == "quant"}
-        gate = ("hf", "ha", "sf", "sa", "wf", "wa", "v")
         many = 100_000
 
         def u(*shape):
             return rng.random(shape).astype(np.float32)
 
-        def full(shape, v):
-            return np.full(shape, v, np.float32)
+        def full(n, v):
+            return np.full(n, v, np.float32)
 
-        jobs = [
-            ("gate, 100,000 candidates", rules["gate"],
-             {**{n: u(many) for n in gate}, "p": rng.random(many) < 0.3, "tau": full(many, 0.1)}, "gate"),
+        def count(batch, n):
+            return (f"k3 exactly(2) p, {batch:,} x {n:,}", quants["k3", "exactly(2)", "p"],
+                    {"x_p": u(batch, n), "m": rng.random((batch, n)) < 0.9, "tau": full(batch, 0.1),
+                     "tau_c": full(batch, 1.0)}, "exactly")  # fmt: skip
+
+        return [
+            (f"gate, {many:,} candidates", rules["gate"],
+             {**{n: u(many) for n in ("hf", "ha", "sf", "sa", "wf", "wa", "v")},
+              "p": rng.random(many) < 0.3, "tau": full(many, 0.1)}, "gate"),
             ("context mix, 10,000 x 32", rules["context_mix"],
              {"logits": 8 * u(10_000, 32) - 4, "for_c": u(10_000, 32), "against_c": u(10_000, 32),
               "tau": full(10_000, 1.0)}, "context_mix"),
-            ("k3 exactly(2) p, 200 x 500", quants["k3", "exactly(2)", "p"],
-             {"x_p": u(200, 500), "m": rng.random((200, 500)) < 0.9, "tau": full(200, 0.1),
-              "tau_c": full(200, 1.0)}, "exactly"),
-            ("k3 exactly(2) p, 20,000 x 500", quants["k3", "exactly(2)", "p"],
-             {"x_p": u(20_000, 500), "m": rng.random((20_000, 500)) < 0.9, "tau": full(20_000, 0.1),
-              "tau_c": full(20_000, 1.0)}, "exactly"),
+            count(200, 500), count(20_000, 500),
+            # One batch element, so one thread adds all the lanes in order.
+            count(1, many),
         ]  # fmt: skip
-        print("\n## Circuits, one evaluation, values only (ms)\n\n"
-              "PTX times are device time by CUDA events. JAX times are the median from call to "
-              "`block_until_ready`, compiled, with the inputs on the device.\n\n"
-              "| circuit | layout | PTX full | PTX fast | JAX circuit | JAX hand-written | "
-              "largest difference full / fast | |\n|---|---|---:|---:|---:|---:|---:|---|")  # fmt: skip
+
+    def circuits(self) -> None:
+        print("\n## Circuits on PTX, one evaluation (ms of device time, by CUDA events)\n\n"
+              "| circuit | layout | full | fast | largest difference | |\n|---|---|---:|---:|---:|---|")
         self.report["circuits"] = []
-        for label, c, inputs, oracle in jobs:
+        for label, c, inputs, _ in self.jobs():
             if self.engine == "sim" and inputs[next(iter(inputs))].size > 100_000:
                 continue
-            row = {"circuit": label, "layout": P.default_layout(c)}
-            got = {}
+            row, got, good = {"circuit": label, "layout": P.default_layout(c)}, {}, True
             for name, case in (("full", c), ("fast", P.with_fast(c))):
                 k = self.kernel(case)
                 got[name] = k.run_batch(inputs)
-                self.must(bool(np.all(got[name].op == -1)), f"circuit: {label} {name} fails")
+                good &= bool(np.all(got[name].op == -1))
                 row[name] = k.time_ms(inputs) if self.engine == "cuda" else None
                 k.close()
-            row.update(self.jax_times(c, inputs, oracle, got["full"]))
-            good, worst = True, 0.0
-            for o in c["outputs"]:
-                a, b = (np.asarray(got[n].outputs[o["name"]][0], np.float64) for n in ("full", "fast"))
-                e = float(np.max(np.abs(a - b)))
-                worst = max(worst, e)
-                if "jax_values" in row:
-                    e = float(np.max(np.abs(a - row["jax_values"][o["name"]])))
-                    good &= e <= 2 * o["abs"]  # each side has the limit once
-            row.pop("jax_values", None)
-            row["full_vs_fast"] = worst
+            row["difference"] = max(
+                float(np.max(np.abs(got["full"].outputs[o["name"]][0].astype(np.float64)
+                                    - got["fast"].outputs[o["name"]][0])))
+                for o in c["outputs"])  # fmt: skip
             self.report["circuits"].append(row)
-            cells = [f"{row[n]:.3f}" if row.get(n) is not None else "" for n in ("full", "fast", "jax", "hand")]
-            print(f"| {label} | {row['layout']} | {' | '.join(cells)} | {worst:.1e} | "
-                  f"{self.must(good, 'circuit: ' + label + ' against JAX')} |", flush=True)
-        self.report["jax_device"] = getattr(self, "device", None)
-        print(f"\nJAX device: {self.report['jax_device']}")
+            cells = [f"{row[n]:.3f}" if row[n] is not None else "" for n in ("full", "fast")]
+            print(f"| {label} | {row['layout']} | {' | '.join(cells)} | {row['difference']:.1e} | "
+                  f"{self.must(good, 'circuit: ' + label)} |", flush=True)
 
-    def jax_times(self, c: dict, inputs: dict, oracle: str, ptx) -> dict:
+    def jax(self) -> None:
         try:
             import jax
             import jax.numpy as jnp
         except ImportError:
-            return {}
+            print("\nNo JAX in this Python environment, so no JAX times.")
+            self.report["jax"] = None
+            return
         from wam_circuit_py import real_circuit as rc
         from wam_circuit_py import relaxed_logic as rl
 
-        self.device = str(jax.devices()[0])
-        arrays = {k: jnp.asarray(v) for k, v in inputs.items()}
-        run = jax.jit(jax.vmap(lambda i: {n: v for n, (v, _) in rc.trace(c, i, jnp)[0].items()}))
         hand = {
             "gate": lambda i: rl.soft_gate(i["hf"], i["ha"], i["sf"], i["sa"], i["tau"], i["wf"],
                                            i["wa"], i["v"], presence=i["p"]),
@@ -328,28 +324,35 @@ class Check:
                                                     i["tau"][:, None]),
             "exactly": lambda i: rl.k3_quant(("exactly", 2), "p", {"p": i["x_p"]}, i["tau"],
                                              i["tau_c"], i["m"]),
-        }[oracle]  # fmt: skip
-        out = {}
-        for name, fn in (("jax", run), ("hand", jax.jit(hand))):
-            try:
-                value = jax.block_until_ready(fn(arrays))
-            except Exception as exc:  # noqa: BLE001 - a shape the old API won't take
-                print(f"(no {name} time for {oracle}: {exc!r})", file=sys.stderr)
-                continue
-            times = []
-            for _ in range(30):
-                t = time.perf_counter()
+        }  # fmt: skip
+        device = str(jax.devices()[0])
+        self.report["jax"] = {"device": device, "version": jax.__version__, "circuits": []}
+        print(f"\n## The same on JAX {jax.__version__}, {device}\n\nValues only, compiled, inputs on "
+              "the device: the median time in ms from the call to `block_until_ready`, which "
+              "includes JAX's dispatch.\n\n| circuit | `real_circuit.py` | `relaxed_logic.py` |\n"
+              "|---|---:|---:|")  # fmt: skip
+        for label, c, inputs, oracle in self.jobs():
+            arrays = {k: jnp.asarray(v) for k, v in inputs.items()}
+
+            def circuit(i, c=c):
+                return jax.vmap(lambda one: {n: v for n, (v, _) in rc.trace(c, one, jnp)[0].items()})(i)
+
+            ms = []
+            for fn in (jax.jit(circuit), jax.jit(hand[oracle])):
                 jax.block_until_ready(fn(arrays))
-                times.append(time.perf_counter() - t)
-            out[name] = 1e3 * float(np.median(times))
-            if name == "jax":
-                out["jax_values"] = {k: np.asarray(v, np.float64) for k, v in value.items()}
-        return out
+                times = []
+                for _ in range(30):
+                    t = time.perf_counter()
+                    jax.block_until_ready(fn(arrays))
+                    times.append(time.perf_counter() - t)
+                ms.append(1e3 * float(np.median(times)))
+            self.report["jax"]["circuits"].append({"circuit": label, "circuit_ms": ms[0], "hand_ms": ms[1]})
+            print(f"| {label} | {ms[0]:.3f} | {ms[1]:.3f} |", flush=True)
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawTextHelpFormatter)
-    parts = ("probe", "functions", "cost", "circuits")
+    parts = ("probe", "functions", "cost", "circuits", "jax")
     ap.add_argument("--only", nargs="*", choices=parts, default=list(parts))
     ap.add_argument("--stride", type=int, default=17, help="operands to skip; 1 takes them all")
     ap.add_argument("--jobs", type=int, default=4, help="CPU threads that check the results")
@@ -357,7 +360,7 @@ def main() -> int:
     ap.add_argument("--json", type=Path)
     ap.add_argument("--dry-run-sim", action="store_true")
     args = ap.parse_args()
-    engine = "sim" if args.dry_run_sim else "cuda"
+    engine = "sim" if args.dry_run_sim else "jax only" if args.only == ["jax"] else "cuda"
     check = Check(engine, args.target)
     if engine == "cuda":
         from wam_circuit_py.ptx_backend import _cu_check, cu, cuda_available
@@ -367,7 +370,8 @@ def main() -> int:
             return 2
         dev = _cu_check(cu.cuDeviceGet(0))
         name = _cu_check(cu.cuDeviceGetName(128, dev))
-        check.report["device"] = name.decode().strip("\0") if isinstance(name, bytes) else str(name)
+        check.report["device"] = (
+            name.decode() if isinstance(name, bytes) else str(name)).split("\0")[0].strip()
         check.report["driver"] = _cu_check(cu.cuDriverGetVersion())
         print(f"Device: {check.report['device']}, driver API {check.report['driver']}, {args.target}")
     for part in args.only:
