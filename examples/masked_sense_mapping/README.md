@@ -46,7 +46,7 @@ sense is selected, the base direction as an explicit `fallback`. `ceilings()` gi
 pairwise confidence ceiling `2 sin(φ/2)/τ`. `evaluate` reports tie-adjusted unconditional top-1
 (a tie or collision shared by k senses gives 1/k credit) beside answered accuracy and
 matched-coverage accuracy, which counts only resolved rows, is unavailable when they cannot reach
-the coverage, and gives a confidence tie at the cutoff its mean credit. Every figure is also given per word and per word sense, and `primary_words` (default `sick`, `cool` in `run.py`) get their own macro average, so the POS controls `can` and `fly` cannot carry a sense result.
+the coverage, and gives a confidence tie at the cutoff its mean credit. Every figure is also given per word and per word sense, and `primary_words` (default `sick`, `cool` in `run.py`) get their own macro average, so the POS controls `can` and `fly` cannot carry a sense result. The macro is available only when every primary word and each of its declared senses is in the evaluated rows; otherwise only a `descriptive_partial` is given. `threshold_policy` (`overall` or `primary`, recorded in the output) says whether the validation threshold is fitted on every multi-sense word or the primary words alone.
 
 Training support counts are contrastive: only rows from a word with two or more senses whose keys
 differ move a shared angle or key (a one-sense word has zero gradient). `run.py` logs positives per

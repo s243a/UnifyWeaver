@@ -408,11 +408,19 @@ class Head:
         return np.array(conf), np.array(corr, dtype=float), np.array(lp), np.array(unres, dtype=bool)
 
     def set_threshold(self, Hv, wv, sv, *, families=None, target_accuracy=0.95,
-                      min_rows=10, min_families=3):
+                      min_rows=10, min_families=3, words=None):
         """Lowest confidence threshold whose answered validation accuracy reaches
         the target with at least min_rows answered rows from min_families
         families. Validation data only. If none qualifies, threshold is None with
-        status "none_reached" and the head abstains on every multi-sense word."""
+        status "none_reached" and the head abstains on every multi-sense word.
+        words (optional): fit the threshold on validation rows of these words
+        only, e.g. the primary words, so POS controls cannot set it."""
+        if words is not None:
+            keep = [i for i, w in enumerate(wv) if w in set(words)]
+            Hv = np.asarray(Hv)[keep]
+            wv = [wv[i] for i in keep]
+            sv = [sv[i] for i in keep]
+            families = None if families is None else [families[i] for i in keep]
         conf, corr, _, unres = self.scores(Hv, wv, sv)
         fam = None
         if families is not None:
@@ -451,18 +459,30 @@ class Head:
         out["per_sense"] = {k: _summary(conf[rs == k], corr[rs == k], lp[rs == k], unres[rs == k],
                                         ans[rs == k], ()) for k in sorted(set(rs.tolist()))}
         if primary_words:
-            got = [w for w in primary_words if w in out["per_word"]]
-            missing = [w for w in primary_words if w not in out["per_word"]]
-            acc = [out["per_word"][w]["answered_accuracy"] for w in got]
-            out["primary_macro"] = {
-                "words": got, "missing": missing,
-                "top1_tie_adjusted": float(np.mean([out["per_word"][w]["top1_tie_adjusted"] for w in got]))
-                if got else None,
-                "coverage": float(np.mean([out["per_word"][w]["coverage"] for w in got])) if got else None,
-                # macro over words that answered something; None if any word answered nothing
-                "answered_accuracy": float(np.mean(acc)) if got and None not in acc else None,
-                "log_loss": float(np.mean([out["per_word"][w]["log_loss"] for w in got])) if got else None}
+            out["primary_macro"] = self._primary_macro(out, primary_words)
         return out
+
+    def _primary_macro(self, out, primary_words):
+        """Macro over primary words. Available only when every primary word and
+        every one of its declared senses is in the evaluated rows; otherwise the
+        average over what is there is kept as descriptive_partial, never as the
+        primary result."""
+        missing_words = [w for w in primary_words if w not in out["per_word"]]
+        missing_senses = [self.inv.senses[i].sid for w in primary_words if w in self.inv.by_word
+                          for i in self.inv.of(w) if self.inv.senses[i].sid not in out["per_sense"]]
+        got = [w for w in primary_words if w in out["per_word"]]
+
+        def mean(key):
+            vals = [out["per_word"][w][key] for w in got]
+            return float(np.mean(vals)) if vals and None not in vals else None
+        avg = {k: mean(k) for k in ("top1_tie_adjusted", "coverage", "answered_accuracy", "log_loss")}
+        res = {"words": list(primary_words), "missing_words": missing_words,
+               "missing_senses": missing_senses}
+        if missing_words or missing_senses:
+            res.update(available=False, descriptive_partial=dict(avg, words=got))
+        else:
+            res.update(available=True, **avg)
+        return res
 
     def support(self, words, senses):
         """Training support. positives: gold rows per sense. contrastive: rows
