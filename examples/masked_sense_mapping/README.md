@@ -250,3 +250,21 @@ with at least 16 independent groups. That holds for cool/chilly (17 groups) and 
 cool/chilly 22, both above 16. The gate needs exactly the two designated passes, each with one
 complete record per triplet.
 
+
+## Locked runner (Dec 24)
+
+`locked_run.py` runs only the preregistered experiment (proposal §5) and refuses anything else.
+
+- It recomputes `results/freeze_v2.json` and `results/ranking_freeze_v1.json` from source and refuses a payload that differs from that recomputation or from its own `locked_sha256`.
+- For each condition (sick/great primary, cool/chilly secondary; k = 0, 2, 6) it fits on that condition's training rows. It selects the checkpoint and fits the abstention threshold on exactly the 105 locked selection rows, then evaluates on the fixed 120 test rows. Before fitting it asserts the rare-positive count per stage (k in training, 0 in selection) and that the k positives come from k families.
+- Abstention, challenge, diagnostic and ranking sentences are only scored, never fitted on. `check_feature_isolation` also requires the tokenized masked-id sequences to be disjoint across parts.
+- Claim 3 scores every locked triplet two ways: on the vectors each head emits, where an abstention or a tie is not a win, and on the oracle-routed gold-sense value. It reports rank, same-candidate control and the register-matched rank subset separately. The paired bootstrap (seed 20261227, 2,000 draws) resamples scene groups once per draw for both arms and carries all of a group's triplets.
+
+Synthetic tests: `python3 -m unittest tests.test_masked_sense_locked_run -v`. The tiny-BERT export test runs where torch is installed (CI).
+
+Real run, on the PC, CPU only, after review:
+
+```
+python3 examples/masked_sense_mapping/export_features.py --locked --revision 86b5e0934494bd15c9632b12f734a8a67f723594 --out /tmp/locked_features.npz
+python3 examples/masked_sense_mapping/locked_run.py --features /tmp/locked_features.npz --out examples/masked_sense_mapping/results/locked_run_v1.json
+```

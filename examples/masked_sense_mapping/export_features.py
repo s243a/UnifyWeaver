@@ -164,10 +164,21 @@ def main(argv=None):
     ap.add_argument("--model", default="bert-base-uncased")
     ap.add_argument("--revision", default=None)
     ap.add_argument("--layer", type=int, default=-1)
+    ap.add_argument("--locked", action="store_true",
+                    help="export the locked corpus_v2 + ranking items (locked_run.feature_items)")
     a = ap.parse_args(argv)
-    inv = Hd.compat_inventory()
-    items = compat_items()
-    if a.tiny:
+    if a.locked:
+        import locked_run as L
+        fz, rk = L.load_locked()
+        inv = L.inventory()
+        items = [L.Item(t, w) for t, w in L.feature_items(fz, rk)]
+    else:
+        inv = Hd.compat_inventory()
+        items = compat_items()
+    if a.tiny and a.locked:
+        model, tok = L.tiny_bert([it.text for it in items] + inv.words(), seed=0)
+        meta = {"model": "tiny_random_bert", "revision": None, "seed": 0}
+    elif a.tiny:
         import observed_sense as O
         model, tok = O.tiny_bert(seed=0)
         meta = {"model": "tiny_random_bert", "revision": None, "seed": 0}
