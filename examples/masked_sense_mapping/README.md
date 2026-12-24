@@ -190,3 +190,18 @@ stands only if both keep distinct, contrastive, rotatable training support after
 k = 0 subsampling, and is reported untestable otherwise. The angles from attempt 1 are diagnostics,
 not a reason to choose words. `preflight.py` now records the excluded pieces and flags identical-key
 collisions (can and fly, whose senses have no anchor).
+
+**Batch 2, second pass (`review_v2_gemini.jsonl`).** Gemini again, through its chat app this time.
+Under the intersection gate, 23 of the 28 locked v2 families are kept (frosty excluded). Dropped: the
+cool, sick and sweet matched frames (one side awkward or read as both; only the wicked frame survives),
+one casual cool/chilly family ("the park got really cool after sunset" read as both) and one chilly/cold
+repair ("went inside early" from a campsite or bus stop). The cue-conflict challenge set: the six
+"cool ... shivering" and "cool af ... hot day" rows were read as temperature by both passes, the three
+"vibes were chilly ... freezing" rows as both. Jointly ambiguous v2 rows: 7 of 18, 4 of them outside the
+excluded frosty, so the gold abstention set is 12 (8 from v1, 4 from v2).
+
+Combined locked support (families kept by both passes; v1 + v2): sick ill 12, sick great 10, cool
+chilly 14, cool excellent 12, wicked evil 16, wicked great 13, sweet sugary 14, sweet great 13, chilly
+cold 9, chilly unfriendly 9, icy cold 10, icy unfriendly 9; 141 families, 423 rows. These are
+pre-split counts; the split and the k = 0/2/6 subsamples are frozen next.
+

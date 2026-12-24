@@ -179,6 +179,34 @@ class CorpusV2SecondPass(unittest.TestCase):
                 self.assertEqual(rv[r["text"]]["reading"], "both")
 
 
+class CorpusV2Batch2(unittest.TestCase):
+    """Batch 2 (v2 rows) under the same intersection gate, from its own two passes."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.r1 = {"p1": C.load_review(HERE / "review_v1.jsonl"),
+                  "p2": C.load_review(HERE / "review_v1_gemini.jsonl")}
+        cls.r2 = {"p1": C.load_review(HERE / "review_v2_claude.jsonl"),
+                  "p2": C.load_review(HERE / "review_v2_gemini.jsonl")}
+        allc = C.build_corpus_v2()
+        cls.v1 = [i for i in allc if "/v2/" not in i.family and i.role in ("primary", "cold_donor")]
+        cls.v2 = [i for i in C.v2_only(allc) if i.role in ("primary", "cold_donor")]
+
+    def test_both_passes_cover_batch2(self):
+        for rv in self.r2.values():
+            for it in self.v2:
+                self.assertIn(it.text, rv)
+
+    def test_combined_support(self):
+        _, _, t1 = C.consensus(self.v1, self.r1)
+        _, _, t2 = C.consensus(self.v2, self.r2)
+        for w in C.PRIMARY_WORDS + C.COLD_DONORS:
+            for s, _ in C.INVENTORY[w]:
+                n = t1.get((w, s), {}).get("families", 0) + t2.get((w, s), {}).get("families", 0)
+                self.assertGreaterEqual(n, 9, f"{w}/{s}")
+        self.assertNotIn("frosty", {w for w, _ in t1} | {w for w, _ in t2})
+
+
 class Preflight(unittest.TestCase):
     def test_geometry_report_on_random_rows(self):
         import numpy as np
