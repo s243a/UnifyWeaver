@@ -15,7 +15,8 @@ the `.rt` contract, a pair of spec equations, is read by the search and matched 
 rewrite check's T5 and T6).
 Stage 5's W1 (the baseline WAM's core, `.rs` only, behind `rattle_backend(wam | auto)`)
 W2 (cut, if-then-else, negation and multi-clause dispatch chains) and W3 (all answers)
-are in, and G1 widens the tail and right folds to any step of `+ - *`; see the "Stage 5"
+are in; G1 widens the tail and right folds to any step of `+ - *`, and G2 widens
+Fibonacci's shape to two calls combined by any one of `+ - *`. See the "Stage 5"
 sections.
 Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
@@ -87,9 +88,10 @@ predicate and whose Rattle hook accepts its clauses gives the code
 pattern is not enough: the tail recursion hook accepts only `test_sum/3`'s shape
 (and, since S2.1, the steps below), and the linear recursion hook only `factorial/2`'s
 (S2.2) and the right folds' (S2.3, `list_length/2` among them), and the multi-call
-linear recursion hook only Fibonacci's (S2.4), so `is_even/1` (mutual), a right fold
-with `max` for its step (linear) and a two-call shape that
-multiplies (`F1 * F2`, tree) are each recognised and refused with
+linear recursion hook only two calls combined by one of `+ - *` (S2.4 and stage 5's G2),
+so a mutual pair on `N - 2`, a right fold
+with `max` for its step (linear) and a two-call shape with another
+combine (`F1 * F2 + 1`, tree) are each recognised and refused with
 `domain_error(rattle_supported_predicate, _)`. Linear
 recursion treated as tail, fold and general recursion are not asked (deferred in the
 plan). `test_sum/3` goes through the tail recursion hook as before, and its output is
@@ -551,8 +553,9 @@ shape above is refused while the accepted ones are emitted.
 
 ## Stage 2, S2.4: two calls, Fibonacci
 
-The multi-call linear recursion hook accepts Fibonacci's shape only, under any name
-(`test_fib/2` and `test_tree_fib/2` among them):
+The multi-call linear recursion hook accepts Fibonacci's shape, under any name
+(`test_fib/2` and `test_tree_fib/2` among them). It took only that shape in S2.4; the
+other two-call shapes it takes now are in "Stage 5, G2" below:
 
 ```prolog
 test_fib(0, 0).
@@ -564,10 +567,11 @@ The multi-call detector comes before the tree detector in `rattle_pattern_order/
 its hook is given the clauses, so it checks them; the tree hook is given only a pattern
 name, so the target registers none there. The two base clauses may come in either
 order, `F2 + F1` is accepted as `add` accepts `H + Acc`, and SWI stores `N - 1` and
-`N - 2` as `N + -1` and `N + -2`, so those are the same clause. Refused: another base
-value or index (`p(0, 1)`, `p(1, 2)`, `p(1, 1.0)`), one base clause or a third, another
-guard (`N > 0`, `N >= 2`, none), another step (`N - 3`), the steps or the calls in
-another order, another combine (`F1 * F2`, `F1 + F1`, `F1 - F2`, `F1 + F2 + 1`), both
+`N - 2` as `N + -1` and `N + -2`, so those are the same clause; since G2 the two steps
+and the two calls may each come in either order too. Refused: a base value that isn't an
+integer (`p(1, 1.0)`), one base clause or a third, another
+guard (`N > 0`, `N >= 2`, none), a step past the base cases (`N - 3`), another combine
+(`F1 + F1`, `F1 + F2 + 1`), both
 calls on `N1`, an extra goal, a second recursive clause, and a call in another module.
 
 The function is a loop over two running values, not a memo (dot's review of the plan):
@@ -909,6 +913,90 @@ Claims, kept apart as elsewhere:
   `-C overflow-checks=on` and with `-O -C overflow-checks=off`.
 - **Not checked:** a Rattle build. **Experimental**, as for `test_sum/3`.
 
+## Stage 5, G2: two calls combined by one operation
+
+The multi-call linear recursion hook takes two calls on earlier numbers combined as
+`F1 op F2`, with `op` one of `+`, `-` and `*`, and reads the base cases and the
+decrements from the clauses (slice G2 of the
+[stage 5 plan](proposals/RATTLE_STAGE5_WAM_PLAN.md)):
+
+```prolog
+mul_fib(0, 1).
+mul_fib(1, 2).
+mul_fib(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, mul_fib(N1, F1), mul_fib(N2, F2), F is F1 * F2.
+```
+
+```rust
+#[partial]
+pub fn mul_fib(n: i64) -> i64
+    requires { pos 0 ≤ℤ n × n ≤ℤ pos 10 }
+    ensures { result ≡ specs.TwoCallMulLag1Lag2At0Lit1Lit2Spec n }
+{
+    let mut prev2: i64 = 1;
+    let mut prev1: i64 = 2;
+    for _ in 2..=n {
+        let next: i64 = prev1 * prev2;
+        prev2 = prev1;
+        prev1 = next;
+    }
+    if n == 0 { 1 } else { prev1 }
+}
+```
+
+- **Shape.** With decrements `A` and `B` and `K` the larger, there are exactly `K` base
+  clauses, on consecutive numbers from `L` (0 or more) to `L + K - 1`, and the guard is
+  `N > L + K - 1`: every call then lands on a base case or on an earlier step. The last
+  base case is at most 7, as the specs write each one as a pattern of `suc`s. Both calls
+  may use the same decrement (`N1 is N - 1, N2 is N - 1`: `K` is 1). The combine keeps
+  its operand order, and the steps and the calls may each come in either order, since
+  each call has one answer.
+- **Not Fibonacci's loop.** S2.4's loop starts from a value before `p(0)` that the sum
+  turns into `p(1)`; `*` and `-` may have no such value. So this one keeps the last `K`
+  values, starts from the base cases themselves, and runs from `L + K` to `n`: it
+  evaluates exactly the values for `L + K, …, n`, never the one after. A smaller `n` is a
+  base case, which the tail picks. Fibonacci's own values (0 and 1, decrements 1 and 2,
+  `+`) keep S2.4's loop, `FibSpec` and output, byte for byte.
+- **Domain.** It isn't Fibonacci's either: the generator walks the sequence and takes the
+  last `n` before a value leaves `i64` (10 above, where the 11th value is 2^89; 155 for
+  `perrin/2`). When the last `K` values come again first, no value ever leaves `i64`, and
+  the requires has no upper bound: `F1 - F2` from 0 and 1 is 0, 1, 1, 0, -1, -1 for ever.
+  One where neither happens within 1000 steps is refused. Every value the loop evaluates
+  counts, also one the Prolog doesn't need: with decrements 2 and 4 an even `n` needs
+  only even numbers, but a value for an odd one that leaves `i64` ends the domain too
+  (`skip_odd/2`: SWI gives 0 for `n = 6`, and the requires stops at 4). It is the domain
+  of the emitted loop, not the widest one the Prolog has.
+- **Specs.** `…Nat` has one equation per clause on ℕ, `…Spec` takes it to ℤ as `FibSpec`
+  does. Below `L`, where no clause applies, `…Nat` is `pos 0` only because a definition
+  must cover every ℕ; the requires keeps those out. The name spells out the operation,
+  the decrements behind its left and right operands, `L` and the base values (`Lit2`,
+  `Neg3`), so two predicates share a name only when they share the definition (rule 8).
+- **`.rs` form.** The same loop. The driver refuses an `n` outside the domain, and
+  `input(fixed)` refuses one when it is generated (`domain_error(rattle_two_call_n, N)`;
+  the default `n` is `L`). With no upper bound the driver takes any `n` from `L`. No value
+  leaves `i64` then, but the loop still runs about `n` times, so a huge `n` is impractical;
+  the 1000 steps above bound the check, not the run.
+- **Refused**, and left to the WAM with `rattle_backend(auto)`: another number of base
+  clauses, a gap between them, another guard, a decrement below 1, one step variable for
+  both calls, and any other combine (`F1 // F2`, `F1 * F1`, `F1 * F2 + 1`). A base value
+  outside `i64` is `domain_error(rattle_base, V)`.
+
+Claims, kept apart as elsewhere:
+
+- **Syntax:** both forms and the specs parse (maraca-pl).
+- **Sampled:** the search finds no counter-example for `mul_fib/2`, `perrin/2`
+  (`F(N-2) + F(N-3)` from 3, 0, 2), `sub_from_one/2` (`F(N-2) - F(N-1)` from -3 and 5 at 1
+  and 2), `period_six/2` (`F1 - F2` from 0 and 1), `doubling/2` (`F(N-1) + F(N-1)`),
+  `skip_odd/2` (`F(N-2) + F(N-4)`) and `min_base/2` (`F(N-1) - F(N-1)` from `i64::MIN`).
+  Those with an upper bound hold on every `n` of their domain, and the next one
+  panics; `period_six/2` and `min_base/2` are searched on `-20..500`, as a run takes `n`
+  steps.
+- **Rewrite matched under checker rules; not Rattle-proved:** T7 matches the contract of
+  these seven and of 48 more shapes, and none of them with one more `n` in the requires.
+- **Built and run:** the drivers match a table of the values, itself checked against SWI
+  on small `n`, on the whole domain (`0..200` where it has no end), and refuse its
+  neighbours, with `-C overflow-checks=on` and with `-O -C overflow-checks=off`.
+- **Not checked:** a Rattle build. **Experimental**, as for `test_sum/3`.
+
 ## Stage 5, W1: the baseline WAM core (`.rs` form)
 
 Plan: [proposals/RATTLE_STAGE5_WAM_PLAN.md](proposals/RATTLE_STAGE5_WAM_PLAN.md).
@@ -1019,6 +1107,7 @@ live across nested calls, shared and distinct unbound variables across outputs
 (the check renames variables in order of first appearance, so identity is
 kept), a `user:` call, a colon term as data); the
 hooks against the WAM and SWI on `factorial/2` `0..20`, `test_fib/2` `0..20`,
+`F1 * F2` on `0..10` (since G2),
 `is_even/1` `-2..20` and sampled lists for `list_length/2` and `test_sum/3`;
 each exit status in both builds; each refusal (among them `other_mod:w1_p/1`
 beside a user `w1_p/1` that answers differently, plain and inside if-then-else,

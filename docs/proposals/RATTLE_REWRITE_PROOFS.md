@@ -192,6 +192,33 @@ are equal after renaming bound variables and unfolding generated definitions.
 Anything else gives **unknown**, never **not equivalent**: a failed match is a
 gap in the theorem library, not a bug in the code.
 
+**T7 Window loop to recurrence (exists, R6).** G2's loop keeps the last `K` values
+`w1, …, wK`, oldest first, from literals `B0, …, B(K-1)`:
+`for _ in M..=n { let t: i64 = wi op wj; w1 = w2; …; wK = t; }` with `M = L + K` at most 8
+(the generator's limit too) and `op` one of `+`, `-` and `*`, then
+`if n == L { B0 } else if n == L + 1 { B1 } … else { wK }`. It gives `s n` for the sequence
+with `s (L + i) = Bi` for `i < K` and `s m = s (m - a) op s (m - b)` from `M` on, `a` and
+`b` being how far back `wi` and `wj` are: before the step for `m` the window is
+`s (m - K), …, s (m - 1)`, and the step makes it `s (m - K + 1), …, s m`. The step's one
+checked operation gives `s m`, so for `n` in the requires the loop evaluates
+`s M, …, s n`, never `s (n + 1)`. Side conditions: one `i64` parameter; that outline and
+no other statement, the names all different; the requires exactly
+`pos L ≤ℤ n × n ≤ℤ pos H` or `pos L ≤ℤ n`; and every value the admitted `n` evaluate fits
+in `i64`. The checker walks the sequence to decide the last one: up to `H`, or, with no
+`H` or one more than 1000 steps away, until a whole window comes again, after which there
+is nothing new: the window, in order, is the recurrence's whole state (one value that comes
+again is not enough). That shows no operation leaves `i64`, not that a run for a huge `n`
+ends soon. A sequence that does neither within 1000 steps is not shown. On the
+specs side, `P (pos k) = PN k`, `P (negsuc _) = pos 0`, and `PN` has one literal equation
+for each number below `M` and
+`PN (suc^M k) = PN (suc^(M-a) k) opℤ PN (suc^(M-b) k)` with `a` and `b` from 1 to `K`, so
+that the step never reads a number below `L`; the equations below `L` may hold any
+literal, as the requires keeps those `n` out. The sides match when `op`, `a`, `b`, `L` and
+the base values are the same, with the operands in the same order. Both are written
+`from_nat n (λ k. winrec op a b L [B0, …] k)`, the checker's notation. T4 stays as it is:
+its loop starts one step before the first base case, which only a sum with such a value
+has.
+
 ## 5. Deciding whether a theorem applies (proposed)
 
 PyroLogi's `maybe/2` reads a goal in three values (exists): `just(true)` when it
@@ -357,6 +384,18 @@ reference.
   `i64::MIN..999` (reported with its edge values; an `n` past the loop fuel is
   inconclusive) with three wrong ones: the case split without its negsuc case,
   one flip too many, and the pair's other base.
+- **R6 (exists, maraca-pl `prolog/rewrite_check.pl`):** T7 with G2's two-call
+  recursions ([RATTLE_TARGET.md](../RATTLE_TARGET.md), "Stage 5, G2"), both sides. As in
+  R3 the bound is computed, by walking the sequence, and as a window that comes again
+  ends the walk, a requires with no upper bound can be matched. `theorem_samples/4` checks
+  every `n` up to the bound, or up to the first repeat, with three wrong theorems (one step
+  too many, the operands exchanged, another base value in the specs). The search learnt
+  `==` and an `if` / `else` chain as the tail. Mutants: the code (each part of the outline:
+  a state that isn't `mut` or doesn't start at an `i64` literal, the range, the step, a
+  shift missing or out of order, a tail with another value, index, test or branch count,
+  names, parameters, and a requires with another or no bound) and the specs (a base value,
+  a missing or repeated equation, a step that reads below the first index, operands
+  exchanged, a binder that hides `pos`, signatures and imports).
 - **R4:** for each contract whose rewrite matched, emit the `proofs/Lib.antt` that
   names the matching lemma, as in `accumulated`, so a Rattle build has the
   proof to check.

@@ -53,7 +53,7 @@ is_even(0).
 is_even(N) :- N > 0, N1 is N - 1, is_odd(N1).
 is_odd(N) :- N > 0, N1 is N - 1, is_even(N1).
 
-% No hook takes these.
+% No hook takes these, but for w1_mul_fib/2 since G2.
 w1_append([], L, L).
 w1_append([H|T], L, [H|R]) :- w1_append(T, L, R).
 w1_mul_fib(0, 1).
@@ -809,6 +809,7 @@ partial_ok(swi(Err), PI, Q, Out) :-
 %% Hooks against the WAM, on declared feasible WAM domains (plan section 5).
 hook_case(factorial/2, [input(args)], i64, Ns) :- numlist(0, 20, Ns).
 hook_case(test_fib/2, [input(args)], i64, Ns) :- numlist(0, 20, Ns).
+hook_case(w1_mul_fib/2, [input(args)], i64, Ns) :- numlist(0, 10, Ns).
 hook_case(is_even/1, [input(args)], i64, Ns) :- numlist(-2, 20, Ns).
 hook_case(list_length/2, [input(args)], i64_list, [[], [5], [1, 2, 3], [9, 9, 9, 9, 9, 9, 9, 9]]).
 hook_case(test_sum/3, [input(args), seed(0)], i64_list, [[], [1], [3, -2, 5], [100, 200, 300, -50]]).
