@@ -367,7 +367,7 @@ program(invalid_guard, [real(x, 2), bit(g, 2), bit(h, 2)],
 % divisor or a log of 0, or an operand without a value (w, inactive). With one
 % lane each of them does. v comes from an always-active op.
 program(Name, [real(x, n), real(s), bit(g)],
-        [ v := ops([real(v, neg, [x], 1)]), w := ops([real(w, neg, [1.0], g)]) | Defs ],
+        [ v := ops([real(v, neg, [x], 1)]), w := ops([real(w, neg, [3.0], g)]) | Defs ],
         [out(v, tol(0, 0))|Outs],
         member(Xs-S-G, [ []-nan-1, []-0.0-1, []-inf-0, [1.0]-nan-1, [1.0]-0.0-1, [1.0]-2.0-0, [1.0]-2.0-1 ]),
         [x = Xs, s = S, g = G]) :-
