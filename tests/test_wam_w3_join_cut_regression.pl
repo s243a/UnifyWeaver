@@ -15,8 +15,12 @@
 %           scoped as a clause cut
 %
 % This file:
-%   1. Pins a non-vacuous SWI oracle (fixed case inventory, exactly one
-%      verdict per case, ground answers compared with ==/2)
+%   1. Pins a non-vacuous SWI oracle: direct-answer inventory PLUS every
+%      registered w3_diagnostic_query/4 wrapper (Boolean vs declared
+%      expectation). Exactly one verdict per exact (program,predicate,args)
+%      key with exact multiplicity (not sorted-set equality). Fail-closed:
+%      oracle failure or empty selected targets abort without a successful
+%      diagnostic receipt.
 %   2. Dumps shared-compiler WAM for default vs ite_use_y_level(true)
 %      (read-only; does NOT flip the shared default)
 %   3. Runs cross-target adapters on w3_diagnostic_* programs only
@@ -27,7 +31,10 @@
 %
 % Optional env:
 %   CONFORMANCE_TARGETS=javascript,rust
-%   W3_MATRIX_OUT=path.md
+%   W3_MATRIX_OUT=path.md          (baseline report; default below)
+%   W3_COMBINED_OUT=path.md        (combined-head report; separate file)
+%   W3_OVERLAY=description         (recorded in receipt; default "none")
+%   W3_ALLOW_DIRTY=1               (allow dirty tree; record working hashes)
 %
 % Boundaries: does not modify wam_target.pl, does not flip
 % ite_use_y_level defaults, does not add ct_xfail entries.
@@ -50,12 +57,13 @@
 
 :- dynamic w3_matrix_row/1.
 :- dynamic w3_oracle_verdict/2.   % Id-pass | Id-fail(Why) | Id-error(E)
+:- dynamic w3_reg_oracle_verdict/2. % key(Prog,Pred,Args)-Result
 
 %% ------------------------------------------------------------------
-%% SWI oracle — fixed inventory, one verdict each, == checks
+%% SWI oracle — direct inventory + registered wrappers, fail-closed
 %% ------------------------------------------------------------------
 
-% Fixed inventory of case IDs (independent of execution).
+% Fixed direct-answer inventory (independent reconstructions + wrappers).
 swi_oracle_inventory([
     bug1_else,
     bug1_then,
@@ -79,6 +87,7 @@ swi_oracle_inventory([
     edge_cut_else,
     edge_nest_cond,
     edge_neg_cut,
+    edge_neg_cut_caller,
     edge_dup,
     edge_dup_neg,
     edge_untaken,
@@ -93,13 +102,13 @@ swi_oracle_spec(bug1_neg_join, '\\+(X=99), else-init', [f(1)]).
 swi_oracle_spec(bug1_alias, 'else Z=1,A=Z', [f(1, 1)]).
 swi_oracle_spec(bug1_nested, 'nested join first answer B=mid', mid).
 swi_oracle_spec(bug1_live, 'else-init then call', [f(1)]).
-swi_oracle_spec(bug2_q_first, 'q(2,Y) first binding', a).
+swi_oracle_spec(bug2_q_first, 'q(2,Y) first binding (once then ==)', a).
 swi_oracle_spec(bug2_q_enum, 'q(2,Y) ordered answers', [a, c]).
 swi_oracle_spec(bug2_q_enum_neg, 'q enum wrong list must fail', false).
 swi_oracle_spec(bug2_caller_enum, 'caller+q ordered', [1-a, 1-c, 2-a, 2-c]).
 swi_oracle_spec(bug2_cond_fail_else, '((2,!,fail)->a;b)', [b]).
 swi_oracle_spec(bug2_ordinary_cut, 'ord cut/nocut', [[first], [second]]).
-swi_oracle_spec(bug2_probe_first, 'probe first binding', else_branch).
+swi_oracle_spec(bug2_probe_first, 'probe first binding (once then ==)', else_branch).
 swi_oracle_spec(bug2_probe_enum, 'probe ordered', [else_branch, next_clause]).
 swi_oracle_spec(bug2_probe_enum_neg, 'probe wrong list must fail', false).
 swi_oracle_spec(findall_ctrl, 'cut-free findall [a,b,a]', [a, b, a]).
@@ -107,7 +116,8 @@ swi_oracle_spec(findall_ctrl_neg, 'cut-free wrong list must fail', false).
 swi_oracle_spec(edge_cut_then, 'cut in then', [then_cut]).
 swi_oracle_spec(edge_cut_else, 'cut in else', [else_cut]).
 swi_oracle_spec(edge_nest_cond, 'nested cond+cut', [inner, next]).
-swi_oracle_spec(edge_neg_cut, 'negation+cut', true).
+swi_oracle_spec(edge_neg_cut, '\\+((!,fail);true) succeeds', true).
+swi_oracle_spec(edge_neg_cut_caller, 'neg-cut leaves caller CPs', [1, 2]).
 swi_oracle_spec(edge_dup, 'duplicate answers', [x, y, x]).
 swi_oracle_spec(edge_dup_neg, 'dup wrong list must fail', false).
 swi_oracle_spec(edge_untaken, 'untaken then branch', f(else_taken)).
@@ -135,8 +145,9 @@ swi_oracle_run(bug1_nested, Got) :-
          )).
 swi_oracle_run(bug1_live, Got) :-
     findall(Y, (X = 0, (X > 1 -> true ; Z = 1), W = Z, Y = f(W)), Got).
+% First-binding: once(Goal), Y == Expected — NOT once((Goal, Y==Expected)).
 swi_oracle_run(bug2_q_first, Got) :-
-    user:w3jc_q(2, Y), Y == a, Got = a.
+    once(user:w3jc_q(2, Y)), Y == a, Got = a.
 swi_oracle_run(bug2_q_enum, Got) :-
     findall(Y, user:w3jc_q(2, Y), Got).
 swi_oracle_run(bug2_q_enum_neg, Got) :-
@@ -150,7 +161,7 @@ swi_oracle_run(bug2_ordinary_cut, Got) :-
     findall(Y, user:w3jc_ord(2, Y), L2),
     Got = [L1, L2].
 swi_oracle_run(bug2_probe_first, Got) :-
-    user:w3jc_probe(Y), Y == else_branch, Got = else_branch.
+    once(user:w3jc_probe(Y)), Y == else_branch, Got = else_branch.
 swi_oracle_run(bug2_probe_enum, Got) :-
     findall(Y, user:w3jc_probe(Y), Got).
 swi_oracle_run(bug2_probe_enum_neg, Got) :-
@@ -167,6 +178,8 @@ swi_oracle_run(edge_nest_cond, Got) :-
     findall(Y, user:w3jc_nest_cond(2, Y), Got).
 swi_oracle_run(edge_neg_cut, Got) :-
     (   user:w3jc_neg_cut_ok(ok) -> Got = true ; Got = false ).
+swi_oracle_run(edge_neg_cut_caller, Got) :-
+    findall(X, (user:w3jc_pick(X), user:w3jc_neg_cut_disc), Got).
 swi_oracle_run(edge_dup, Got) :-
     findall(A, user:w3jc_dup(A), Got).
 swi_oracle_run(edge_dup_neg, Got) :-
@@ -176,29 +189,120 @@ swi_oracle_run(edge_untaken, Got) :-
 swi_oracle_run(edge_neg_var, Got) :-
     user:w3jc_neg_var(0, Y), Y == f(1), Got = Y.
 
-%% verify_swi_oracle(-Verdicts, -Ok)
-%  Enumerate the fixed inventory. Exactly one verdict per case.
-%  Compare Got == Want (identity). Failures and errors are recorded,
-%  never silently skipped.
-verify_swi_oracle(Verdicts, Ok) :-
-    retractall(w3_oracle_verdict(_, _)),
-    swi_oracle_inventory(Ids),
-    maplist(judge_oracle_case, Ids, Verdicts),
-    findall(Id, w3_oracle_verdict(Id, _), Judged),
-    sort(Ids, SIds), sort(Judged, SJudged),
-    findall(Id, (member(Id-fail(_), Verdicts) ; member(Id-error(_), Verdicts)), Bad),
-    (   SJudged == SIds, Bad == []
+%% registered_query_keys(-Keys)
+%  Exact multiset of (program, predicate, args) from w3_diagnostic_query/4
+%  in declaration order. Multiplicity is preserved (no sort/set).
+registered_query_keys(Keys) :-
+    findall(key(Prog, Pred, Args),
+            w3_diagnostic_query(Prog, Pred, Args, _Exp),
+            Keys).
+
+%% run_registered_wrapper(+PredAtom, +Args, -Bool)
+%  Call the registered wrapper predicate in SWI; Bool is true/false.
+%  PredAtom is 'Name/Arity' as registered in w3_diagnostic_query/4.
+run_registered_wrapper(PredAtom, Args, Bool) :-
+    atomic_list_concat(Parts, '/', PredAtom),
+    (   Parts = [Name, ArityAtom]
+    ->  true
+    ;   throw(error(domain_error(pred_atom, PredAtom), _))
+    ),
+    atom_number(ArityAtom, Arity),
+    length(Args, NArgs),
+    (   NArgs =:= Arity
+    ->  true
+    ;   throw(error(domain_error(arity_mismatch,
+                                 pred(PredAtom)-args(Args)), _))
+    ),
+    Goal =.. [Name|Args],
+    (   catch(call(user:Goal), _E, fail)
+    ->  Bool = true
+    ;   Bool = false
+    ).
+
+%% verify_registered_oracle(-Verdicts, -Ok)
+%  One Boolean SWI verdict per registered query; exact key multiplicity.
+verify_registered_oracle(Verdicts, Ok) :-
+    retractall(w3_reg_oracle_verdict(_, _)),
+    registered_query_keys(Keys),
+    length(Keys, NKeys),
+    findall(q(Prog, Pred, Args, Exp),
+            w3_diagnostic_query(Prog, Pred, Args, Exp),
+            Queries),
+    length(Queries, NQueries),
+    (   NKeys =:= NQueries
+    ->  true
+    ;   format('  [reg-oracle] INTERNAL: keys=~w queries=~w~n', [NKeys, NQueries])
+    ),
+    maplist(judge_registered_query, Queries, Verdicts),
+    findall(K, w3_reg_oracle_verdict(K, _), Judged),
+    % Exact multiplicity: bag equality (order-preserving lists must match).
+    (   Judged == Keys
+    ->  CoverOk = true
+    ;   CoverOk = false,
+        format('  [reg-oracle] MULTIPLICITY FAIL keys=~q judged=~q~n',
+               [Keys, Judged])
+    ),
+    findall(V, (member(V, Verdicts), V = _-R, R \= pass), Bad),
+    (   CoverOk == true, Bad == [], NQueries > 0
     ->  Ok = true
     ;   Ok = false
     ),
-    length(Ids, N), length(Judged, J),
-    (   SJudged == SIds
-    ->  format('  [swi-oracle] inventory ~w cases, ~w verdicts (exact cover)~n', [N, J])
-    ;   subtract(SIds, SJudged, Missing),
-        subtract(SJudged, SIds, Extra),
-        format('  [swi-oracle] COVER FAIL missing=~w extra=~w~n', [Missing, Extra])
+    format('  [reg-oracle] registered wrappers: ~w queries, cover=~w~n',
+           [NQueries, CoverOk]),
+    forall(member(V, Verdicts), format_reg_oracle_verdict(V)).
+
+judge_registered_query(q(Prog, Pred, Args, Want), key(Prog, Pred, Args)-Result) :-
+    Key = key(Prog, Pred, Args),
+    (   catch(run_registered_wrapper(Pred, Args, Got), E, Got = error(E))
+    ->  true
+    ;   Got = error(run_failed)
     ),
-    forall(member(V, Verdicts), format_oracle_verdict(V)).
+    (   Got = error(E2)
+    ->  Result = error(E2),
+        assertz(w3_reg_oracle_verdict(Key, error(E2)))
+    ;   Got == Want
+    ->  Result = pass,
+        assertz(w3_reg_oracle_verdict(Key, pass))
+    ;   Result = fail(got(Got)-want(Want)),
+        assertz(w3_reg_oracle_verdict(Key, fail(Got)))
+    ).
+
+format_reg_oracle_verdict(key(Prog, Pred, Args)-pass) :-
+    format('  [reg-oracle] PASS ~w ~w(~w)~n', [Prog, Pred, Args]).
+format_reg_oracle_verdict(key(Prog, Pred, Args)-fail(Why)) :-
+    format('  [reg-oracle] FAIL ~w ~w(~w) (~q)~n', [Prog, Pred, Args, Why]).
+format_reg_oracle_verdict(key(Prog, Pred, Args)-error(E)) :-
+    format('  [reg-oracle] ERROR ~w ~w(~w): ~q~n', [Prog, Pred, Args, E]).
+
+%% verify_swi_oracle(-DirectVerdicts, -RegVerdicts, -Ok)
+%  Direct inventory + registered wrappers. Fail-closed on any miss.
+verify_swi_oracle(DirectVerdicts, RegVerdicts, Ok) :-
+    retractall(w3_oracle_verdict(_, _)),
+    swi_oracle_inventory(Ids),
+    maplist(judge_oracle_case, Ids, DirectVerdicts),
+    findall(Id, w3_oracle_verdict(Id, _), Judged),
+    % Exact multiplicity (list equality), not sorted-set equality.
+    (   Judged == Ids
+    ->  DirectCover = true
+    ;   DirectCover = false,
+        format('  [swi-oracle] COVER FAIL inventory=~q judged=~q~n',
+               [Ids, Judged])
+    ),
+    findall(Id, (member(Id-fail(_), DirectVerdicts)
+                 ; member(Id-error(_), DirectVerdicts)), BadDirect),
+    (   DirectCover == true, BadDirect == []
+    ->  DirectOk = true
+    ;   DirectOk = false
+    ),
+    length(Ids, N), length(Judged, J),
+    format('  [swi-oracle] direct inventory ~w cases, ~w verdicts cover=~w~n',
+           [N, J, DirectCover]),
+    forall(member(V, DirectVerdicts), format_oracle_verdict(V)),
+    verify_registered_oracle(RegVerdicts, RegOk),
+    (   DirectOk == true, RegOk == true
+    ->  Ok = true
+    ;   Ok = false
+    ).
 
 judge_oracle_case(Id, Id-Result) :-
     swi_oracle_spec(Id, _Desc, Want),
@@ -245,6 +349,7 @@ w3_dump_subjects([
     w3jc_cut_then/2,
     w3jc_cut_else/2,
     w3jc_nest_cond/2,
+    w3jc_neg_cut_disc/0,
     w3jc_neg_var/2,
     w3jc_plain/1
 ]).
@@ -286,16 +391,37 @@ available_target(Target) :-
     ct_toolchain(Target, Exes),
     maplist(exe_on_path, Exes).
 
-selected_matrix_targets(Targets) :-
+%% selected_matrix_targets(-Available, -MissingRequested, -UnknownRequested)
+%  Available = targets that are both requested (or all) and toolchain-ready.
+%  MissingRequested = requested+registered but toolchain unavailable.
+%  UnknownRequested = requested names that are not conformance_target/1.
+%  Never silently drop a requested name.
+selected_matrix_targets(Available, MissingRequested, UnknownRequested) :-
+    findall(T, conformance_target(T), AllReg),
     (   getenv('CONFORMANCE_TARGETS', Spec), Spec \== ''
     ->  split_string(Spec, ",", " ", Parts),
-        findall(T,
-                ( available_target(T),
-                  atom_string(T, TS),
-                  memberchk(TS, Parts)
+        maplist(atom_string, ReqAtoms0, Parts),
+        % Preserve request order; drop empty tokens only.
+        exclude(=(''), ReqAtoms0, ReqAtoms),
+        findall(U,
+                ( member(U, ReqAtoms),
+                  \+ memberchk(U, AllReg)
                 ),
-                Targets)
-    ;   findall(T, available_target(T), Targets)
+                UnknownRequested),
+        findall(M,
+                ( member(M, ReqAtoms),
+                  memberchk(M, AllReg),
+                  \+ available_target(M)
+                ),
+                MissingRequested),
+        findall(A,
+                ( member(A, ReqAtoms),
+                  available_target(A)
+                ),
+                Available)
+    ;   UnknownRequested = [],
+        findall(M, (member(M, AllReg), \+ available_target(M)), MissingRequested),
+        findall(A, available_target(A), Available)
     ).
 
 run_matrix_target(Out, Target, Program) :-
@@ -434,6 +560,19 @@ git_blob_sha(Path, SHA) :-
     atom_concat('HEAD:', Path, Spec),
     git_rev_parse(['rev-parse', Spec], SHA).
 
+%% Working-tree content hash (sha1 of file bytes), for dirty-tree honesty.
+working_file_sha(Path, SHA) :-
+    (   catch(process_create(path(git), ['hash-object', Path],
+                             [stdout(pipe(S)), stderr(null), process(P)]),
+              _, fail),
+        read_string(S, _, Out), close(S),
+        process_wait(P, exit(0)),
+        split_string(Out, "\n", "\n", [Line|_]),
+        atom_string(SHA, Line)
+    ->  true
+    ;   SHA = unknown
+    ).
+
 git_rev_parse(Args, OutAtom) :-
     (   catch(process_create(path(git), Args,
                              [stdout(pipe(S)), stderr(null), process(P)]),
@@ -444,6 +583,47 @@ git_rev_parse(Args, OutAtom) :-
         atom_string(OutAtom, Line)
     ->  true
     ;   OutAtom = unknown
+    ).
+
+%% git_source_tree_dirty(-Dirty)
+%  True if tracked source relevant to this diagnostic differs from HEAD.
+git_source_tree_dirty(Dirty) :-
+    (   catch(process_create(path(git),
+                             ['status', '--porcelain', '--',
+                              'src/unifyweaver/targets/wam_target.pl',
+                              'tests/wam_conformance_fixtures.pl',
+                              'tests/test_wam_w3_join_cut_regression.pl'],
+                             [stdout(pipe(S)), stderr(null), process(P)]),
+              _, fail),
+        read_string(S, _, Out), close(S),
+        process_wait(P, exit(0))
+    ->  ( Out == "" -> Dirty = false ; Dirty = true )
+    ;   Dirty = true   % fail closed if status probe fails
+    ).
+
+%% resolve_source_receipts(-CompilerSHA, -FixtureSHA, -HarnessSHA, -Overlay, -Dirty)
+%  Refuse dirty trees unless W3_ALLOW_DIRTY=1; otherwise record working hashes.
+resolve_source_receipts(CompilerSHA, FixtureSHA, HarnessSHA, Overlay, Dirty) :-
+    git_source_tree_dirty(Dirty),
+    (   getenv('W3_OVERLAY', Overlay0), Overlay0 \== ''
+    ->  Overlay = Overlay0
+    ;   Overlay = none
+    ),
+    (   Dirty == true,
+        \+ ( getenv('W3_ALLOW_DIRTY', Allow), Allow == '1' )
+    ->  format(user_error,
+'ERROR: dirty source tree for W3 diagnostic files. Commit, stash, or set W3_ALLOW_DIRTY=1 (which records working-file hashes).~n',
+               []),
+        halt(2)
+    ;   true
+    ),
+    (   Dirty == true
+    ->  working_file_sha('src/unifyweaver/targets/wam_target.pl', CompilerSHA),
+        working_file_sha('tests/wam_conformance_fixtures.pl', FixtureSHA),
+        working_file_sha('tests/test_wam_w3_join_cut_regression.pl', HarnessSHA)
+    ;   git_blob_sha('src/unifyweaver/targets/wam_target.pl', CompilerSHA),
+        git_blob_sha('tests/wam_conformance_fixtures.pl', FixtureSHA),
+        git_blob_sha('tests/test_wam_w3_join_cut_regression.pl', HarnessSHA)
     ).
 
 report_opt_in_scope(Out) :-
@@ -473,60 +653,120 @@ report_opt_in_scope(Out) :-
 %% Top-level matrix entry
 %% ------------------------------------------------------------------
 
+%% resolve_matrix_out_path(-OutPath, -Kind)
+%  Baseline stays at W3_MATRIX_OUT (default baseline report).
+%  Combined-head runs MUST set W3_COMBINED_OUT so the baseline file is
+%  never overwritten. If both are set, W3_COMBINED_OUT wins and Kind=combined.
+resolve_matrix_out_path(OutPath, Kind) :-
+    (   getenv('W3_COMBINED_OUT', CPath), CPath \== ''
+    ->  OutPath = CPath, Kind = combined
+    ;   getenv('W3_MATRIX_OUT', Path), Path \== ''
+    ->  OutPath = Path, Kind = baseline
+    ;   OutPath = 'tests/reports/w3_join_cut_baseline_matrix.md',
+        Kind = baseline
+    ).
+
 run_w3_join_cut_matrix :-
     retractall(w3_matrix_row(_)),
     git_head(SHA),
     git_branch(Branch),
-    git_blob_sha('src/unifyweaver/targets/wam_target.pl', CompilerBlob),
-    git_blob_sha('tests/wam_conformance_fixtures.pl', FixtureBlob),
-    (   getenv('W3_MATRIX_OUT', Path), Path \== ''
-    ->  OutPath = Path
-    ;   OutPath = 'tests/reports/w3_join_cut_baseline_matrix.md'
-    ),
+    resolve_source_receipts(CompilerBlob, FixtureBlob, HarnessBlob, Overlay, Dirty),
+    resolve_matrix_out_path(OutPath, Kind),
     file_directory_name(OutPath, Dir),
     (   exists_directory(Dir) -> true ; make_directory_path(Dir) ),
     setup_call_cleanup(
         open(OutPath, write, Out),
-        write_matrix(Out, Branch, SHA, CompilerBlob, FixtureBlob),
+        write_matrix(Out, Kind, Branch, SHA, CompilerBlob, FixtureBlob,
+                     HarnessBlob, Overlay, Dirty, GateStatus),
         close(Out)),
-    format('Wrote matrix to ~w~n', [OutPath]),
-    format('Receipts: head=~w compiler_blob=~w fixture_blob=~w~n',
-           [SHA, CompilerBlob, FixtureBlob]),
-    forall(w3_matrix_row(Row), format('ROW ~q~n', [Row])).
+    format('Wrote ~w matrix to ~w~n', [Kind, OutPath]),
+    format('Receipts: head=~w compiler=~w fixture=~w harness=~w overlay=~w dirty=~w~n',
+           [SHA, CompilerBlob, FixtureBlob, HarnessBlob, Overlay, Dirty]),
+    forall(w3_matrix_row(Row), format('ROW ~q~n', [Row])),
+    (   GateStatus == ok
+    ->  true
+    ;   format(user_error,
+'ERROR: diagnostic gate failed (~w) — receipt is NOT a successful run.~n',
+               [GateStatus]),
+        halt(3)
+    ).
 
-write_matrix(Out, Branch, SHA, CompilerBlob, FixtureBlob) :-
-    format(Out, '# W3 join / nested-cut baseline matrix (hardened)~n~n', []),
-    format(Out, '- Base commit (requested): `b9217aa136ea110674034a107b7ee6bcb6242e63` (#4593)~n', []),
+write_matrix(Out, Kind, Branch, SHA, CompilerBlob, FixtureBlob,
+             HarnessBlob, Overlay, Dirty, GateStatus) :-
+    (   Kind == combined
+    ->  format(Out, '# W3 join / nested-cut COMBINED-HEAD matrix~n~n', []),
+        format(Out, '- **Note:** this file is separate from the immutable baseline report.~n', [])
+    ;   format(Out, '# W3 join / nested-cut baseline matrix (hardened)~n~n', []),
+        format(Out, '- Base commit (requested): `b9217aa136ea110674034a107b7ee6bcb6242e63` (#4593)~n', [])
+    ),
+    format(Out, '- Kind: `~w`~n', [Kind]),
     format(Out, '- Branch: `~w`~n', [Branch]),
     format(Out, '- **Fixture / harness head SHA:** `~w`~n', [SHA]),
-    format(Out, '- **Compiler blob SHA** (`wam_target.pl` at HEAD): `~w`~n', [CompilerBlob]),
-    format(Out, '- **Fixture blob SHA** (`wam_conformance_fixtures.pl` at HEAD): `~w`~n', [FixtureBlob]),
-    format(Out, '- Overlay: none (fixtures/harness only; `wam_target.pl` untouched)~n', []),
-    format(Out, '- Kind: opt-in diagnostic (no `ct_xfail`, no shared-default flip)~n', []),
+    (   Dirty == true
+    ->  format(Out, '- **Source dirty:** yes (working-file hashes below; HEAD blobs not used)~n', []),
+        format(Out, '- **Compiler working SHA** (`wam_target.pl`): `~w`~n', [CompilerBlob]),
+        format(Out, '- **Fixture working SHA** (`wam_conformance_fixtures.pl`): `~w`~n', [FixtureBlob]),
+        format(Out, '- **Harness working SHA** (`test_wam_w3_join_cut_regression.pl`): `~w`~n', [HarnessBlob])
+    ;   format(Out, '- **Source dirty:** no~n', []),
+        format(Out, '- **Compiler blob SHA** (`wam_target.pl` at HEAD): `~w`~n', [CompilerBlob]),
+        format(Out, '- **Fixture blob SHA** (`wam_conformance_fixtures.pl` at HEAD): `~w`~n', [FixtureBlob]),
+        format(Out, '- **Harness blob SHA** (`test_wam_w3_join_cut_regression.pl` at HEAD): `~w`~n', [HarnessBlob])
+    ),
+    format(Out, '- **Overlay:** `~w`~n', [Overlay]),
+    format(Out, '- Kind flags: opt-in diagnostic (no `ct_xfail`, no shared-default flip)~n', []),
+    format(Out, '- First-binding: `once(Goal), Y == Expected` (not `once((Goal, Y==Expected))`)~n', []),
     format(Out, '- findall: fresh `Actual` then `Actual == Expected` (identity); ', []),
     format(Out, 'negative controls expect false; cut-free control in `w3_findall_ctrl`~n~n', []),
     report_opt_in_scope(Out),
     format(Out, '## SWI-Prolog oracle~n~n', []),
-    verify_swi_oracle(Verdicts, OracleOk),
+    verify_swi_oracle(DirectVerdicts, RegVerdicts, OracleOk),
+    length(RegVerdicts, NReg),
     (   OracleOk == true
-    ->  format(Out, 'Oracle status: **PASS** (exact inventory cover, all ==)~n~n', [])
-    ;   format(Out, 'Oracle status: **FAIL**~n~n', [])
+    ->  format(Out, 'Oracle status: **PASS** (direct inventory + ~w registered wrappers; exact multiplicity)~n~n', [NReg])
+    ;   format(Out, 'Oracle status: **FAIL** (fail-closed — no successful diagnostic receipt)~n~n', [])
     ),
-    forall(member(Id-Result, Verdicts),
+    format(Out, '### Direct-answer inventory~n~n', []),
+    forall(member(Id-Result, DirectVerdicts),
            (   swi_oracle_spec(Id, Desc, Want),
                format(Out, '- `~w` (~w): want `~q` → ~w~n', [Id, Desc, Want, Result])
            )),
+    format(Out, '~n### Registered wrapper Boolean checks (~w)~n~n', [NReg]),
+    forall(member(key(Prog, Pred, Args)-Result, RegVerdicts),
+           format(Out, '- `~w` / `~w`(~w) → ~w~n', [Prog, Pred, Args, Result])),
     format(Out, '~n', []),
     report_toolchains(Out),
     dump_wam_modes(Out),
     format(Out, '## Per-target results~n~n', []),
-    selected_matrix_targets(Targets),
+    selected_matrix_targets(Targets, Missing, Unknown),
+    (   Unknown == []
+    ->  true
+    ;   format(Out, '### Unknown requested targets (explicit)~n~n', []),
+        forall(member(U, Unknown),
+               format(Out, '- `~w` — not a registered `conformance_target/1`~n', [U])),
+        format(Out, '~n', [])
+    ),
+    (   Missing == []
+    ->  true
+    ;   format(Out, '### Missing / unavailable requested targets (explicit)~n~n', []),
+        forall(member(M, Missing),
+               (   ct_toolchain(M, Exes)
+               ->  format(Out, '- `~w` — toolchain unavailable (`~w`)~n', [M, Exes])
+               ;   format(Out, '- `~w` — toolchain unavailable~n', [M])
+               )),
+        format(Out, '~n', [])
+    ),
     (   Targets == []
-    ->  format(Out, 'No available targets.~n', [])
-    ;   w3_diagnostic_programs(Programs),
+    ->  format(Out, '### Selected available targets~n~n', []),
+        format(Out, '**EMPTY** — fail-closed; no target matrix executed.~n~n', []),
+        TargetsGate = empty
+    ;   format(Out, '### Selected available targets~n~n', []),
+        forall(member(T, Targets), format(Out, '- `~w`~n', [T])),
+        format(Out, '~n', []),
+        w3_diagnostic_programs(Programs),
         forall(member(T, Targets),
                forall(member(P, Programs),
-                      run_matrix_target(Out, T, P)))
+                      run_matrix_target(Out, T, P))),
+        TargetsGate = ok
     ),
     format(Out, '## Failure classification legend~n~n', []),
     format(Out,
@@ -537,4 +777,14 @@ write_matrix(Out, Branch, SHA, CompilerBlob, FixtureBlob) :-
 - **timeout** — query exceeded adapter timeout
 - **runner_crash** — process died / non-contract stdout
 - **unavailable** — toolchain not on PATH
-~n", []).
+- **unknown_requested** — name in CONFORMANCE_TARGETS is not registered
+~n", []),
+    (   OracleOk == true, TargetsGate == ok
+    ->  GateStatus = ok,
+        format(Out, '## Diagnostic gate~n~n**PASS** (oracle ok, non-empty available targets)~n', [])
+    ;   OracleOk \== true
+    ->  GateStatus = oracle_failed,
+        format(Out, '## Diagnostic gate~n~n**FAIL** — oracle failed (fail-closed)~n', [])
+    ;   GateStatus = empty_targets,
+        format(Out, '## Diagnostic gate~n~n**FAIL** — empty available target list (fail-closed)~n', [])
+    ).
