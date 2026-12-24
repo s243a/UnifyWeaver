@@ -28,6 +28,12 @@ test(round_overflow, true(A-B-C == 3.4028234663852886e38-inf-neg_inf)) :-
 test(round_flush, true(A-B == 1.1754943508222875e-38-0.0)) :-
     Tiny is 2.0 ** -126, f32_round(Tiny, A),
     Sub is Tiny * 0.75, f32_round(Sub, B).
+% The tie next to the smallest normal: decided on 24 bits, before the
+% exponent limit, so 2^-126 - 2^-150 flushes.
+test(round_at_smallest_normal, true(Fs == [0.0, 0.0, T, T, T, U])) :-
+    T is 2.0 ** -126, U is T * (1 + 2.0 ** -23),
+    maplist([D, F]>>( X is (1 + D) * (1 rdiv 2 ** 126), f32_round(X, F) ),
+            [-1 rdiv 2 ** 23, -1 rdiv 2 ** 24, -1 rdiv 2 ** 26, 0, 1 rdiv 2 ** 25, 1 rdiv 2 ** 23], Fs).
 test(bits_round_trip) :-
     set_random(seed(1)),
     forall(between(1, 2000, _),
@@ -102,8 +108,9 @@ one(Fn, X, S, V) :-
 
 % Section 2.5's table, under the float32 contract.
 test(domain_table) :-
+    f32_bits(Sub, 1),
     forall(member(Fn-X-S, [ log-0.0-eval_error(0, domain), log-(-1.0)-eval_error(0, domain),
-                            log-1.0e-39-eval_error(0, domain),
+                            log-Sub-eval_error(0, domain),
                             exp-1000.0-eval_error(0, overflow), exp-(-1000.0)-ok,
                             exp-nan-eval_error(0, non_finite), abs-inf-eval_error(0, non_finite),
                             logit-1.0-eval_error(0, domain), log1p-(-1.0)-eval_error(0, domain) ]),
@@ -122,6 +129,11 @@ test(mirror) :-
              assertion(abs(S + T - 1.0) < 1.0e-15),
              real_ref(logit, [T], L), assertion(abs(L + X) < 1.0e-11) )).
 test(host_value_must_be_float32, error(domain_error(float32(x), 0.1))) :- one(exp, 0.1, _, _).
+% Just below 2^-126 but no float32: a cast would round it up, past the flush.
+test(host_subnormal_must_be_float32, error(domain_error(float32(x), _))) :-
+    X is 2.0 ** -126 * (1 - 2.0 ** -30), one(log, X, _, _).
+test(host_subnormal, true(S == eval_error(0, domain))) :-
+    X is 2.0 ** -126 - 2.0 ** -149, one(log, X, S, _).
 test(bit_input, error(domain_error(bit(g), 2))) :-
     cir_real_eval(real_circuit([bit(g)], [real(y, exp, [0], g)], [out(y, tol(0, 0))]), [g = 2], _, _).
 test(inactive_has_no_value, true(Out-S == [y = [none, 1.0]]-ok)) :-

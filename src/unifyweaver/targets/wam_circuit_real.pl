@@ -33,9 +33,12 @@
 % can differ between backends in its last bits; a circuit that works close
 % to a boundary has to guard it.)
 %
-% Subnormals are flushed. An operand or result below 2^-126 in magnitude
-% counts as 0, on every backend and in the reference. log of a subnormal is
-% therefore a domain error everywhere, and exp gives 0 below about -87.34.
+% The arithmetic is float32_ftz, not IEEE float32 with its subnormals: a
+% subnormal operand counts as 0, and so does a result below 2^-126. That is
+% decided after rounding to 24 bits with no lower limit on the exponent, so
+% 2^-126 * (1 - 2^-24) is 0 (gradual underflow would round it to 2^-126) and
+% 2^-126 * (1 - 2^-26) is 2^-126. log of a subnormal is therefore a domain
+% error everywhere, and exp gives 0 below about -87.34.
 %
 % Status: ok, or eval_error(Op, Cause) with the 0-based number of the first
 % op that failed. When lanes of one op fail differently, the cause listed
@@ -68,7 +71,7 @@
 %   logit      up to 4 (the exact-difference quotient) + 4 = 8
 %   logsumexp  16 + N, in ulps of max(1, |x|): N for a sequential sum
 % + - * / are correctly rounded and min, max, abs, neg exact, so they are
-% allowed 0. Every bound also has 2^-126 absolute, for the flush.
+% allowed 0. The other bounds also have 2^-126 absolute, for the flush.
 
 :- module(wam_circuit_real, [
     real_fn/4,                  % ?Fn, ?Arity, ?Kind, ?Tolerance
@@ -179,8 +182,8 @@ lse_ref(Xs, V) :-
 % ---------------------------------------------------------------------------
 
 %% f32_round(+Number, -F) is det.
-%  Nearest float32, ties to even; below 2^-126 is 0.0; past the largest
-%  float32 is the atom inf or neg_inf.
+%  Nearest 24-bit value, ties to even; then 0.0 if that is below 2^-126, and
+%  the atom inf or neg_inf if it is past the largest float32.
 f32_round(X, F) :-
     R is rational(X),
     (   R =:= 0
@@ -478,10 +481,11 @@ load_lane(bit, Name, B, B-1) :- !,
 load_lane(real, _, X, X-1) :- memberchk(X, [nan, inf, neg_inf]), !.
 load_lane(real, Name, X, F-1) :-
     must_be(number, X),
-    % A host value must already be a float32 (subnormals allowed), so that
-    % every backend gets the same operand.
+    % A host value must already be a float32, so that every backend gets the
+    % same operand. Below 2^-126 those are the multiples of 2^-149.
     F is float(X),
-    (   abs(F) < 2.0 ** -126 -> true
+    R is rational(X),
+    (   abs(R) < 1 rdiv 2 ** 126, Steps is R * 2 ** 149, integer(Steps) -> true
     ;   f32_round(X, G), number(G), G =:= X -> true
     ;   domain_error(float32(Name), X)
     ).
@@ -664,7 +668,7 @@ out_lane(X-1, F) :- f32_round(X, F).
 
 %% cir_real_to_json(+Circuit, -Dict) is det.
 %  Constants are written as the float32 the reference uses.
-cir_real_to_json(Circuit, _{mode: "real", inputs: Is, ops: Os, outputs: Outs}) :-
+cir_real_to_json(Circuit, _{mode: "real", arithmetic: "float32_ftz", inputs: Is, ops: Os, outputs: Outs}) :-
     circuit_types(Circuit, _),
     Circuit = real_circuit(Decls, Ops, Outs0),
     maplist(input_json, Decls, Is),

@@ -200,12 +200,20 @@ that 2.1 to 2.5 left open:
   rule 6 of 2.5 is kept. Besides the ops of 2.1 it has `+ - * /`, `min`,
   `max`, `abs`, negation, compares, a select and and/or/not on bits, because
   guards and the scaling by τ need them.
-- **Subnormals are flushed on every backend**, operands and results, and in
-  the reference. JAX on CPU already treats them as zero, `x > 0` included
+- **The arithmetic is named `float32_ftz`** in the exported circuit and in
+  every result. It is not IEEE float32 with its subnormals **[dot]**:
+  subnormal operands and results are 0 on every backend and in the
+  reference. JAX on CPU already treats them as zero, `x > 0` included
   **(measured, 0.12.2)**, while NumPy keeps them, so without a rule `log` of
   a subnormal would be an error on one and a value on the other. This
   replaces the subnormal range in rule 4 of 2.5: `exp` gives 0 below about
-  −87.34.
+  −87.34. A result flushes if it is below 2^−126 after rounding to 24 bits
+  with no lower limit on the exponent. So 2^−126 · (1 − 2^−24) is 0, though
+  gradual underflow (NumPy) would round it up to 2^−126 and x86 flushing
+  (JAX) gives 0. Products and quotients near 2^−126 are therefore decided on
+  a copy scaled by 2^64, the same way on every backend. Host inputs must be
+  float32 values, subnormals included, so no cast can round one up past the
+  flush.
 - **Every lane has a validity bit.** An inactive lane has value 0 and no
   validity, and an active op that reads it is an error (`invalid_operand`),
   not a computation on 0.
@@ -216,18 +224,23 @@ that 2.1 to 2.5 left open:
   composed circuit an operand that was itself computed can differ in its last
   bits between backends, so one that lands on a boundary can still give
   different statuses. Such a circuit has to guard the operand; nothing in the
-  tests excuses a status difference.
+  tests excuses a status difference, and the evaluator doesn't reject
+  operands for being near a boundary, which would change the function's
+  domain **[dot]**.
+- **Gradients** are those of the unflushed function (straight through the
+  flush) and are pinned next to the ends of each domain. After an
+  `eval_error` they mean nothing.
 - **`logit`** is computed as `log1p((2p − 1)/(1 − p))` for p ≥ ½ and mirrored
   below, not as `log(p/(1 − p))`, which loses accuracy near ½.
 
 Limits, in float32 ulps, were committed before any backend ran. Errors are the
-largest seen on about 1,200 to 1,600 dumped operands per op, plus 200,000 to
+largest seen on about 1,200 to 1,800 dumped operands per op, plus 200,000 to
 600,000 more for each function from `exp` to `softplus` and `logit` below;
 `logsumexp` had 60 runs of up to 1,000 members. **(measured, NumPy 2.5.3 and JAX 0.12.2 on one x86-64 cloud CPU)**
 
 | Ops | Limit | NumPy | JAX |
 |---|---|---|---|
-| `+ - * /`, `min`, `max`, `abs`, negation | 0 | 0 | 0 |
+| `+ - * /`, `min`, `max`, `abs`, negation | 0 (exact) | 0 | 0 |
 | `exp`, `expm1`, `log1p` | 4 | 2 | 2 |
 | `log`, `exp2` | 4 | 3 | 1 |
 | `log2` | 4 | 2 | 1 |
@@ -240,8 +253,8 @@ largest seen on about 1,200 to 1,600 dumped operands per op, plus 200,000 to
 NumPy picks its loops by CPU, so its errors can differ on another machine;
 the limits come from its documented bound of 4 ulp, not from this table.
 
-Not covered: derivatives, beyond a check that the guards leave them finite and
-right where a select switches (the full check is part of step 4), and any GPU.
+Not covered: derivatives beyond those pinned points (the full check is part of
+step 4), and any GPU.
 
 ## 3. The table gate (proposed default for hard gating)
 

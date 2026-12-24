@@ -16,8 +16,16 @@ value, so it works under ``jit``, ``vmap`` and ``grad``:
 * operands of inactive or failing lanes are replaced by a harmless number
   before the op runs, so no NaN reaches a wire or a gradient;
 * the first failing op latches ``(op, cause)``; later ops can't replace it;
-* subnormal operands and results are flushed to 0 by an explicit select,
-  the same on every backend. XLA's own flushing on CPU then changes nothing.
+* the arithmetic is ``float32_ftz``, not IEEE float32 with its subnormals:
+  a subnormal operand counts as 0, and a result is 0 when, rounded to 24
+  bits with no lower limit on the exponent, it is below 2^-126. Explicit
+  selects do this, so NumPy (which keeps subnormals) and XLA on CPU (which
+  flushes) agree.
+
+Gradients: an active, successful op has the derivative of its function where
+that fits in float32, except that a flushed value passes its gradient straight
+through (the derivative of the unflushed function, not of the flush). After an
+eval_error the gradient means nothing and may not be finite.
 
 The composites are computed from the primitives by the stable forms of the
 proposal's section 4, not by library versions such as ``jax.nn.sigmoid``.
@@ -31,6 +39,7 @@ from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple
 import numpy as np
 
 TINY = np.float32(2.0**-126)  # smallest normal float32
+ARITHMETIC = "float32_ftz"
 
 # Largest float32 input that does not overflow (same as real_limit/2).
 LIMITS = {
@@ -69,6 +78,7 @@ class RealResult:
     op: Optional[int]
     cause: Optional[str]
     outputs: Optional[Dict[str, Any]]  # lanes: float, 0/1 for a bit, None if inactive
+    arithmetic: str = ARITHMETIC
 
 
 # ---------------------------------------------------------------------------
@@ -83,6 +93,21 @@ def _neg_abs(xp: Any, x: Any) -> Any:
     return xp.where(x >= 0, -x, x)
 
 
+UP, DOWN = np.float32(2.0**64), np.float32(2.0**-64)
+
+
+def _settle(xp: Any, y: Any, scaled: Any) -> Any:
+    """Decide the flush of a product or quotient near 2^-126 the same way
+    everywhere. Hardware differs there: 2^-126 * (1 - 2^-24) is 2^-126 in
+    gradual underflow and 0 with x86 flushing. ``scaled`` is the result times
+    2^64, rounded once at full precision, and can't overflow where it is used
+    (the scaled operand is then below 2^3).
+    """
+    near = xp.abs(y) < np.float32(4.0) * TINY
+    right = xp.where(xp.abs(scaled) < TINY * UP, np.float32(0.0), scaled * DOWN)
+    return y + _hold(xp, xp.where(near, right - y, np.float32(0.0)))
+
+
 def _kernel(xp: Any, fn: str, a: List[Any]) -> Any:
     x = a[0]
     one = np.float32(1.0)
@@ -91,9 +116,11 @@ def _kernel(xp: Any, fn: str, a: List[Any]) -> Any:
     if fn == "sub":
         return x - a[1]
     if fn == "mul":
-        return x * a[1]
+        first = xp.abs(x) < xp.abs(a[1])
+        small, big = xp.where(first, x, a[1]), xp.where(first, a[1], x)
+        return _settle(xp, x * a[1], small * UP * big)
     if fn == "div":
-        return x / a[1]
+        return _settle(xp, x / a[1], x * UP / a[1])
     if fn == "min":
         return xp.minimum(x, a[1])
     if fn == "max":
@@ -102,6 +129,11 @@ def _kernel(xp: Any, fn: str, a: List[Any]) -> Any:
         return -x
     if fn == "abs":
         return xp.abs(x)
+    if fn == "log2" and xp is not np:
+        # jnp.log2's gradient is infinite near 2^-126, where 1/(x ln 2) still
+        # fits. Keep its value and take the gradient from log(x) / ln 2.
+        g = xp.log(x) * np.float32(1.4426950408889634)
+        return _hold(xp, xp.log2(x)) + (g - _hold(xp, g))
     if fn in ("exp", "log", "exp2", "log2", "log1p", "expm1"):
         return getattr(xp, fn)(x)
     if fn == "sigmoid":
@@ -112,12 +144,13 @@ def _kernel(xp: Any, fn: str, a: List[Any]) -> Any:
         return xp.where(x >= 0, x, np.float32(0.0)) + _kernel(xp, "log1p", [t])
     if fn == "logit":
         # The difference is taken before the division, so the result is
-        # accurate near p = 1/2, where it goes through 0.
-        two = np.float32(2.0)
-        up = x >= np.float32(0.5)
+        # accurate near p = 1/2, where it goes through 0. The gradient holds
+        # down to p = 2^-126 because JAX differentiates a quotient as
+        # (a / b) / b, never forming 1 / p^2 (pinned in the tests).
+        half, two = np.float32(0.5), np.float32(2.0)
+        up = x >= half
         num = xp.where(up, two * x - one, one - two * x)
-        den = xp.where(up, one - x, x)
-        z = _kernel(xp, "log1p", [num / den])
+        z = _kernel(xp, "log1p", [num / xp.where(up, one - x, x)])
         return xp.where(up, z, -z)
     if fn == "logaddexp":
         first = x >= a[1]
@@ -167,9 +200,19 @@ def _flush(xp: Any, x: Any) -> Any:
 
 
 def check_real_circuit(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Optional[int]]]:
-    """Validate a circuit; return each wire's (kind, size)."""
+    """Validate a circuit; return each wire's (kind, size). Every fault in the
+    JSON is a ValueError here, before anything is traced."""
+    try:
+        return _check(case)
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError(f"malformed real circuit: {exc!r}") from exc
+
+
+def _check(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Optional[int]]]:
     if case.get("mode") != "real":
         raise ValueError("not a real circuit (mode must be 'real')")
+    if case["arithmetic"] != ARITHMETIC:
+        raise ValueError(f"real circuit: arithmetic must be {ARITHMETIC!r}")
     types: Dict[str, Tuple[str, Optional[int]]] = {}
 
     def declare(name: Any, kind: str, size: Optional[int]) -> None:
@@ -203,7 +246,10 @@ def check_real_circuit(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Optional
     for w in case["inputs"]:
         if w["kind"] not in ("real", "bit"):
             raise ValueError(f"real circuit: bad input kind {w['kind']!r}")
-        declare(w["name"], w["kind"], w["size"])
+        size = w["size"]
+        if size is not None and (type(size) is not int or size < 0):
+            raise ValueError(f"real circuit: bad size {size!r} of {w['name']!r}")
+        declare(w["name"], w["kind"], size)
     made = {}
     for op in case["ops"]:
         kind, out = op["op"], op.get("out")
@@ -218,6 +264,8 @@ def check_real_circuit(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Optional
                 raise ValueError(f"real circuit: bad members or mask at {out!r}")
             if size_of(op["active"], "bit") is not None:
                 raise ValueError(f"real circuit: {out!r} needs a scalar active bit")
+            if not isinstance(op["extended"], bool):
+                raise ValueError(f"real circuit: bad extended flag at {out!r}")
             declare(out, "extended" if op["extended"] else "real", None)
         elif kind == "compare":
             if op["rel"] not in _COMPARE or len(op["args"]) != 2:
@@ -225,6 +273,8 @@ def check_real_circuit(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Optional
             sizes = [size_of(a, "real") for a in op["args"]]
             declare(out, "bit", join(sizes + [size_of(op["active"], "bit")], out))
         elif kind == "real_select":
+            if len(op["args"]) != 2:
+                raise ValueError(f"real circuit: {out!r} needs two choices")
             sizes = [size_of(a, "real") for a in op["args"]]
             bits = [size_of(op["cond"], "bit"), size_of(op["active"], "bit")]
             declare(out, "real", join(sizes + bits, out))
@@ -235,9 +285,18 @@ def check_real_circuit(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Optional
         else:
             raise ValueError(f"unsupported real circuit op: {kind!r}")
         made[out] = kind
+    seen = set()
     for o in case["outputs"]:
-        if o["name"] not in made or (types[o["name"]][0] == "bit") != ("band" in o):
-            raise ValueError(f"real circuit: bad output {o['name']!r}")
+        name = o["name"]
+        # A real result declares abs and rel, a compare's bit declares a band.
+        want = {"name", "band"} if made.get(name) == "compare" else {"name", "abs", "rel"}
+        if name not in made or made[name] == "bit_op" or name in seen or set(o) != want:
+            raise ValueError(f"real circuit: bad output {name!r}")
+        seen.add(name)
+        for key in want - {"name"}:
+            tol = o[key]
+            if type(tol) not in (int, float) or not 0 <= tol < np.inf:
+                raise ValueError(f"real circuit: bad tolerance {tol!r} of {name!r}")
     return types
 
 
@@ -400,7 +459,9 @@ def _host_inputs(case: Mapping[str, Any], raw: Mapping[str, Any]) -> Dict[str, n
             d = np.asarray(v if not isinstance(v, (list, str)) else _floats(v), dtype=np.float64)
             with np.errstate(over="ignore", under="ignore", invalid="ignore"):
                 a = d.astype(np.float32)
-            same = np.isnan(d) | (a.astype(np.float64) == d) | (np.abs(d) < TINY)
+            # Subnormals are accepted, but only the ones float32 has: a cast
+            # could otherwise round a value up to 2^-126, past the flush.
+            same = np.isnan(d) | (a.astype(np.float64) == d)
             if not np.all(same):
                 raise ValueError(f"real circuit: {w['name']!r} is not float32")
         want = () if w["size"] is None else (w["size"],)

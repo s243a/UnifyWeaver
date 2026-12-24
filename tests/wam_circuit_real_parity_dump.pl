@@ -132,8 +132,19 @@ pair(Fn, X, Y) :-
     (   between(1, 700, _), bits(1, [0, 1], 90, 160, X), bits(1, [0, 1], 90, 160, Y)
     ;   between(1, 300, _), bits(1, [0, 1], 1, 254, X), bits(1, [0, 1], 1, 254, Y)
     ;   between(1, 200, _), uniform(1, 1.0, 2.0, X), uniform(1, 1.0, 2.0, Y)
+    ;   between(1, 600, _), next_to_flush(Fn, X, Y)
     ;   uniform(20, -10.0, 10.0, X), Y = X
     ;   member(X, [0.0, 1.0, -1.0]), member(Y, [0.0, 1.0, -1.0]) ).
+
+% Results around 2^-126, where the flush is decided.
+next_to_flush(mul, X, Y) :- !,
+    random_between(2, 125, E), Lo is 126 - E, Hi is 128 - E,
+    bits(1, [0, 1], E, E, X), F1 is max(1, Lo), bits(1, [0, 1], F1, Hi, Y).
+next_to_flush(div, X, Y) :- !,
+    random_between(1, 126, E), Lo is E + 125, Hi is E + 127,
+    bits(1, [0, 1], E, E, X), bits(1, [0, 1], Lo, Hi, Y).
+next_to_flush(_, X, Y) :-
+    bits(1, [0, 1], 1, 3, X), bits(1, [0, 1], 1, 3, Y).
 
 lse_sweeps :-
     forall(member(N, [1, 2, 7, 64, 1000]),
@@ -171,12 +182,14 @@ status_line(Fn, A) :-
 edge_args(_, 1, [X]) :- edge(X).
 edge_args(Fn, 1, [X]) :- real_limit(Fn, Max), near(Max, 2, X).
 edge_args(_, 2, [X, Y]) :-
-    member(X, [0.0, 1.0, -1.0, 1.0e-39, 3.4028234663852886e38, -3.4028234663852886e38, nan, inf]),
-    member(Y, [0.0, 1.0, -1.0, 1.0e-39, 0.5, 2.0, 3.4028234663852886e38, nan, neg_inf]).
+    f32_bits(S, 0x000ae398),
+    member(X, [0.0, 1.0, -1.0, S, 3.4028234663852886e38, -3.4028234663852886e38, nan, inf]),
+    member(Y, [0.0, 1.0, -1.0, S, 0.5, 2.0, 3.4028234663852886e38, nan, neg_inf]).
 
-% Subnormals (1.0e-39, and the two neighbours of the smallest normal), the
+% Subnormals (among them the least one and the two neighbours of the smallest normal), the
 % neighbours of 0, 1 and -1, the extremes and the non-finite values.
-edge(X) :- member(X, [nan, inf, neg_inf, 0.0, 1.0e-39, -1.0e-39, 100.0, -100.0, 1000.0, -1000.0, -104.0]).
+edge(X) :- member(B, [0x000ae398, 0x800ae398, 1]), f32_bits(X, B).
+edge(X) :- member(X, [nan, inf, neg_inf, 0.0, 100.0, -100.0, 1000.0, -1000.0, -104.0]).
 edge(X) :- member(B0, [0x00800000, 0x3f800000, 0x3f000000]), member(D, [-1, 0, 1]),
            member(S, [0, 0x80000000]), B is (B0 + D) \/ S, f32_bits(X, B).
 edge(X) :- member(B, [0x7f7fffff, 0xff7fffff]), f32_bits(X, B).
@@ -227,7 +240,34 @@ program(guarded_log,
         [out(y, tol(1.0e-6, 1.0e-6))],
         true,
         [x = Xs]) :-
-    rounded([0.0, -1.0, 1.0, 2.0, 1.0e-39, -1.0e30, 1.0e30], Xs).
+    f32_bits(Sub, 0x000ae398),
+    rounded([-1.0e30, 1.0e30], Big),
+    append([0.0, -1.0, 1.0, 2.0, Sub], Big, Xs).
+% The flush rule at 2^-126 decides which branch runs. The products are
+% 2^-126 times 1 - 2^-24 (0 here, 2^-126 with gradual underflow), 1 - 2^-23,
+% 1, 1 - 2^-26 (rounds up to 1) and 1 + 2^-23.
+program(guarded_log_at_flush,
+        [real(x, 5), real(c, 5)],
+        [ y := ( x * c > 0 -> log(x * c) ; 1.0 ) ],
+        [out(y, tol(0, 1.0e-6))],
+        true,
+        [x = Xs, c = Cs]) :-
+    T is 2.0 ** -126,
+    maplist([D, X]>>( X is T * (1 + D) ), [0, 0, 0, 2.0 ** -13, 2.0 ** -23], Xs),
+    maplist([D, C]>>( C is 1.0 - D ), [2.0 ** -24, 2.0 ** -23, 0, 2.0 ** -13, 0], Cs).
+% The same product, unguarded, and a quotient: op 1 fails, or not.
+program(log_at_flush, [real(x), real(c)],
+        [ p := x * c, y := log(p) ],
+        [out(y, tol(0, 1.0e-6))],
+        member(D, [2.0 ** -24, 2.0 ** -23, 0]),
+        [x = T, c = C]) :-
+    T is 2.0 ** -126, freeze(D, C is 1.0 - D).
+program(log_of_quotient_at_flush, [real(x), real(c)],
+        [ p := x / c, y := log(p) ],
+        [out(y, tol(0, 1.0e-6))],
+        member(D, [2.0 ** -23, 0, -(2.0 ** -24)]),
+        [x = T, c = C]) :-
+    T is 2.0 ** -126, freeze(D, C is 1.0 + D).
 % log sigma(x) by -softplus(-x) keeps what log(sigmoid(x)) loses.
 program(log_sigmoid,
         [real(x, 5)],

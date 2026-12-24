@@ -97,7 +97,10 @@ def _ulp(x):
 
 
 def _limit(spec: dict, want, operands, n: int = 0):
-    """Allowed absolute error per lane."""
+    """Allowed absolute error per lane: none at all for plain arithmetic, or
+    a wrong decision at the flush would pass as an error below 2^-126."""
+    if spec["ulp"] == 0:
+        return np.zeros(np.shape(want))
     size = np.abs(want)
     if spec["scale"] == "operands":
         size = np.maximum(size, 1.0)
@@ -214,9 +217,7 @@ class TestOps(unittest.TestCase):
                         ops = [np.asarray(case["inputs"][i["name"]]) for i in circuit["inputs"]]
                     lim = _limit(spec[fn], w, ops, n)
                     err = np.abs(g - w)
-                    self.assertTrue(
-                        np.all(err <= lim), (fn, name, n, float(np.max(err / lim)))
-                    )
+                    self.assertTrue(np.all(err <= lim), (fn, name, n, float(np.max(err - lim))))
                     unit = _limit({**spec[fn], "ulp": 1, "per_member": 0}, w, ops)
                     key = (fn, name)
                     worst[key] = max(worst.get(key, 0.0), float(np.max(err / unit, initial=0)))
@@ -262,7 +263,7 @@ class TestOps(unittest.TestCase):
         }  # fmt: skip
         for fn, sets in operands.items():
             circuit = {
-                "mode": "real",
+                "mode": "real", "arithmetic": "float32_ftz",
                 "inputs": [{"name": "a", "kind": "real", "size": n}],
                 "ops": [{"op": "real", "out": "y", "fn": fn, "args": ["a"], "active": 1}],
                 "outputs": [{"name": "y", "abs": 0, "rel": 0}],
@@ -352,7 +353,7 @@ class TestStatusAndComposed(unittest.TestCase):
 
 def _unary(fn: str) -> dict:
     return {
-        "mode": "real",
+        "mode": "real", "arithmetic": "float32_ftz",
         "inputs": [{"name": "x", "kind": "real", "size": None},
                    {"name": "g", "kind": "bit", "size": None}],
         "ops": [{"op": "real", "out": "y", "fn": fn, "args": ["x"], "active": "g"}],
@@ -380,6 +381,35 @@ class TestGradients(unittest.TestCase):
             got = self.grad(_unary(fn), {"x": x, "g": True})
             self.assertAlmostEqual(float(got), want, places=5, msg=fn)
 
+    def test_near_the_ends_of_each_domain(self):
+        tiny, top = float(rc.TINY), 1 - 2.0**-24
+        emax, e2max = float(rc.LIMITS["exp"]), float(rc.LIMITS["exp2"])
+        near_minus_1 = -1 + 2.0**-24
+        for fn, x, want in [
+            ("logit", tiny, 1 / tiny), ("logit", top, 2.0**24), ("logit", 2.0**-60, 2.0**60),
+            ("log", tiny, 1 / tiny), ("log", 3e38, 1 / 3e38 if 1 / 3e38 >= tiny else 0.0),
+            ("log2", tiny, 1 / tiny / np.log(2)), ("log1p", near_minus_1, 2.0**24),
+            ("exp", emax, np.exp(emax)), ("expm1", emax, np.exp(emax)),
+            ("exp2", e2max, 2**e2max * np.log(2)), ("exp", -1000.0, 0.0),
+            ("sigmoid", -3e38, 0.0), ("sigmoid", 3e38, 0.0), ("sigmoid", -80.0, np.exp(-80.0)),
+            ("softplus", -3e38, 0.0), ("softplus", 3e38, 1.0),
+        ]:  # fmt: skip
+            x = float(np.float32(x))
+            got = float(self.grad(_unary(fn), {"x": x, "g": True}))
+            self.assertTrue(np.isfinite(got), (fn, x))
+            self.assertLessEqual(abs(got - want), 2e-6 * want + tiny, (fn, x, got, want))
+        c = _unary("div")
+        c["ops"][0]["args"] = [tiny, "x"]
+        self.assertEqual(float(self.grad(c, {"x": tiny, "g": True})), -1 / tiny)
+
+    def test_flush_passes_the_gradient_through(self):
+        got = float(self.grad(_unary("neg"), {"x": 0.0, "g": True}))
+        self.assertEqual(got, -1.0)
+        c = _unary("mul")
+        c["ops"][0]["args"] = ["x", 0.5]
+        for x in (1.0, 2.0**-125, 2.0**-126):  # the last product flushes
+            self.assertEqual(float(self.grad(c, {"x": x, "g": True})), 0.5, x)
+
     def test_logaddexp_tie(self):
         c = _unary("logaddexp")
         c["inputs"].append({"name": "z", "kind": "real", "size": None})
@@ -387,16 +417,23 @@ class TestGradients(unittest.TestCase):
         for wrt in ("x", "z"):
             got = self.grad(c, {"x": 1.5, "z": 1.5, "g": True}, wrt)
             self.assertAlmostEqual(float(got), 0.5, places=6)
+            top = float(np.finfo(np.float32).max)
+            got = self.grad(c, {"x": top, "z": -top, "g": True}, wrt)
+            self.assertEqual(float(got), 1.0 if wrt == "x" else 0.0)
 
     def test_inactive_lanes_have_zero_gradient(self):
         for fn, x in [("log", 0.0), ("log", -1.0), ("logit", 1.0), ("exp", 1e30),
-                      ("log1p", -1.0), ("log", float("nan"))]:  # fmt: skip
+                      ("log1p", -1.0), ("log", float("nan")), ("logit", 0.0),
+                      ("logit", -3e38), ("logit", 3e38), ("log", -3e38), ("log2", 0.0),
+                      ("exp", float("inf")), ("expm1", 3e38), ("exp2", 128.0),
+                      ("softplus", float("-inf"))]:  # fmt: skip
+            x = float(np.float32(x))
             got = self.grad(_unary(fn), {"x": x, "g": False})
             self.assertEqual(float(got), 0.0, (fn, x))
 
     def test_logsumexp_is_softmax(self):
         c = {
-            "mode": "real",
+            "mode": "real", "arithmetic": "float32_ftz",
             "inputs": [{"name": "x", "kind": "real", "size": 4},
                        {"name": "m", "kind": "bit", "size": 4}],
             "ops": [{"op": "logsumexp", "out": "y", "x": "x", "mask": "m",
@@ -455,11 +492,73 @@ class TestSeparation(unittest.TestCase):
         }
         for msg, circuit in bad.items():
             with self.assertRaisesRegex(ValueError, msg):
-                rc.evaluate_real_numpy(circuit, {"x": 0.0, "g": 1})
+                rc.check_real_circuit(circuit)
         with self.assertRaisesRegex(ValueError, "is not float32"):
             rc.evaluate_real_numpy(_unary("exp"), {"x": 0.1, "g": 1})
+        # Just below 2^-126 and no float32: the cast would round it up to it.
+        with self.assertRaisesRegex(ValueError, "is not float32"):
+            rc.evaluate_real_numpy(_unary("log"), {"x": TINY * (1 - 2.0**-30), "g": 1})
+        got = rc.evaluate_real_numpy(_unary("log"), {"x": TINY - 2.0**-149, "g": 1})
+        self.assertEqual((got.status, got.cause), ("eval_error", "domain"))
+        self.assertEqual(got.arithmetic, "float32_ftz")
         with self.assertRaisesRegex(ValueError, "must hold bits"):
             rc.evaluate_real_numpy(_unary("exp"), {"x": 0.0, "g": 0.5})
+
+    def test_malformed_json_is_refused_before_tracing(self):
+        good = {
+            "mode": "real",
+            "arithmetic": "float32_ftz",
+            "inputs": [{"name": "x", "kind": "real", "size": 3},
+                       {"name": "m", "kind": "bit", "size": 3}],
+            "ops": [
+                {"op": "compare", "out": "c", "rel": "gt", "args": ["x", 0.0], "active": 1},
+                {"op": "bit_op", "out": "n", "fn": "not", "args": ["c"]},
+                {"op": "real_select", "out": "s", "cond": "c", "args": ["x", 1.0], "active": 1},
+                {"op": "logsumexp", "out": "e", "x": "x", "mask": "m", "active": 1,
+                 "extended": True},
+            ],
+            "outputs": [{"name": "c", "band": 0}, {"name": "s", "abs": 0, "rel": 1e-6},
+                        {"name": "e", "abs": 0, "rel": 0}],
+        }  # fmt: skip
+        rc.check_real_circuit(good)
+        nan, inf = float("nan"), float("inf")
+        out = {"name": "s", "abs": 0, "rel": 0}
+        edits = [
+            (["arithmetic"], "float32"), (["arithmetic"], None),
+            (["inputs", 0, "size"], -1), (["inputs", 0, "size"], 3.0),
+            (["inputs", 0, "size"], True), (["inputs", 0, "size"], "3"),
+            (["inputs", 0, "kind"], "extended"), (["inputs", 0, "name"], ["x"]),
+            (["inputs", 1, "name"], "x"), (["inputs", 0], "x"),
+            (["ops", 0, "rel"], "eq"), (["ops", 0, "args"], ["x"]),
+            (["ops", 0, "args"], ["x", nan]), (["ops", 0, "args"], ["x", None]),
+            (["ops", 0, "active"], 0), (["ops", 0, "active"], True),
+            (["ops", 0, "active"], "x"), (["ops", 1, "args"], ["c", "m"]),
+            (["ops", 1, "fn"], "xor"), (["ops", 2, "args"], ["x"]),
+            (["ops", 2, "args"], ["x", 1.0, 2.0]), (["ops", 2, "cond"], "x"),
+            (["ops", 2, "out"], "c"), (["ops", 2, "out"], None),
+            (["ops", 3, "extended"], 1), (["ops", 3, "extended"], "false"),
+            (["ops", 3, "mask"], "x"), (["ops", 3, "active"], "m"),
+            (["ops", 3], {"op": "logsumexp", "out": "e"}), (["ops"], None),
+            (["outputs", 0, "band"], -1), (["outputs", 0, "band"], nan),
+            (["outputs", 0], {"name": "n", "band": 0}), (["outputs", 0], {"name": "c"}),
+            (["outputs", 1], {"name": "x", "abs": 0, "rel": 0}),
+            (["outputs", 1], {"name": "s", "band": 0}), (["outputs", 1, "rel"], inf),
+            (["outputs", 1, "abs"], "0"), (["outputs", 1, "abs"], True),
+            (["outputs", 2], out), (["outputs"], None),
+        ]  # fmt: skip
+        for path, value in edits:
+            bad = copy.deepcopy(good)
+            at = bad
+            for key in path[:-1]:
+                at = at[key]
+            at[path[-1]] = value
+            with self.assertRaises(ValueError, msg=(path, value)):
+                rc.check_real_circuit(bad)
+        for path in (["arithmetic"], ["inputs"], ["outputs"]):
+            bad = copy.deepcopy(good)
+            del bad[path[0]]
+            with self.assertRaises(ValueError, msg=path):
+                rc.check_real_circuit(bad)
 
 
 if __name__ == "__main__":
