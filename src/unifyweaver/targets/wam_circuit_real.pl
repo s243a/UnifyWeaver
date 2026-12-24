@@ -10,8 +10,9 @@
 %   real_circuit(Inputs, Ops, Outputs)
 %
 %   Inputs   real(Name) | real(Name, N) | bit(Name) | bit(Name, N)
-%            N is a number of lanes, or a name such as n for a size that the
-%            inputs fix when the circuit runs
+%            N is a number of lanes, or a name such as n (a lower-case letter,
+%            then letters a-z, digits or _) for a size that the inputs fix
+%            when the circuit runs
 %   Ops      real(Out, Fn, Args, Active)        elementwise, Fn in real_fn/4
 %            logsumexp(Out, X, Mask, Active, finite | extended(neg_inf))
 %            sum(Out, X, Mask, Active)          0 with no members
@@ -82,6 +83,7 @@
 :- module(wam_circuit_real, [
     real_fn/4,                  % ?Fn, ?Arity, ?Kind, ?Tolerance
     real_limit/2,               % ?Fn, ?Largest float32 input that does not overflow
+    member_limit/1,             % -Most lanes of a reduction
     sum_limit/2,                % +N, -Largest |member| of a sum of N
     real_ref/3,                 % +Fn, +Args, -Float64
     f32_round/2,                % +Number, -Float32 | inf | neg_inf (flushes)
@@ -136,10 +138,19 @@ real_limit(exp,   88.72283172607422).
 real_limit(expm1, 88.72283172607422).
 real_limit(exp2,  127.99999237060547).
 
+%% member_limit(-N) is det.
+%  Most lanes of a logsumexp or a sum. Counts up to here are exact in float32,
+%  and sum_limit/2 rests on it.
+member_limit(16777216).
+
 %% sum_limit(+N, -Max) is det.
-%  Every member of a sum over N lanes must be at most Max in size. N * Max is
-%  below 2^127, so no partial sum overflows, whatever the order of adding: the
-%  status is then the same on every backend. N counts masked lanes too.
+%  Every member of a sum over N lanes must be at most Max in size, for N up to
+%  member_limit/1. Max is a power of 2 and N * Max is below 2^127. In any order
+%  of adding, each partial sum of members of the largest size and one sign is
+%  k * Max with k at most 2^24, which float32 holds exactly; a sum of smaller or
+%  mixed members is no larger, since rounding keeps order. So nothing overflows
+%  and the status is the same on every backend. The rule is stricter than it
+%  must be where members cancel. N counts masked lanes too.
 sum_limit(N, Max) :- Max is 2.0 ** (126 - msb(max(N, 1))).
 
 %% real_ref(+Fn, +Args, -Value) is det.
@@ -290,9 +301,15 @@ declare_input(bit(N), T0, T) :- !, declare(N, bit, 1, T0, T).
 declare_input(bit(N, S), T0, T) :- !, lane_count(S), declare(N, bit, vec(S), T0, T).
 declare_input(D, _, _) :- domain_error(real_input, D).
 
-% A number, or a name that starts with a letter.
-lane_count(S) :- atom(S), sub_atom(S, 0, 1, _, C), char_type(C, alpha), C \== '_', !.
+% A number, or a name [a-z][a-z0-9_]*, the same in real_circuit.py.
+lane_count(S) :- atom(S), !,
+    atom_codes(S, Cs),
+    (   Cs = [C|T], between(0'a, 0'z, C), maplist(name_code, T) -> true
+    ;   domain_error(lane_count, S)
+    ).
 lane_count(S) :- must_be(nonneg, S).
+
+name_code(C) :- ( between(0'a, 0'z, C) ; between(0'0, 0'9, C) ; C =:= 0'_ ), !.
 
 declare(Name, Kind, Shape, T0, [Name-t(Kind, Shape)|T0]) :-
     must_be(atom, Name),
@@ -346,7 +363,8 @@ check_op(Op, _, _) :-
 
 check_members(Out, X, Mask, Active, T0) :-
     operand_shape(T0, real, X, S),
-    (   S = vec(_) -> true ; type_error(real_vector, X) ),
+    (   S = vec(N) -> true ; type_error(real_vector, X) ),
+    (   integer(N) -> few_members(N) ; true ),
     (   Mask == 1 -> true
     ;   operand_shape(T0, bit, Mask, S) -> true
     ;   domain_error(mask_of(X), Mask)
@@ -515,6 +533,10 @@ load_input(Inputs, Decl, Name-W) :-
     ;   load_lane(Kind, Name, V, L), W = one(L)
     ).
 
+few_members(N) :-
+    member_limit(Max),
+    ( N =< Max -> true ; resource_error(real_circuit_members) ).
+
 % Inputs that name the same size have the same number of lanes.
 same_size(Env, Decl, Seen0, Seen) :-
     (   Decl =.. [_, Name, S], atom(S)
@@ -617,7 +639,7 @@ eval_op(sum(_, X, Mask, Active), Env, one(L), Codes) :-
 % The active members' values, and the codes of the lanes that fail.
 members(Env, X, Mask, Active, Max, On, Vs, Codes) :-
     wire(Env, Active, one(AL)),
-    wire(Env, X, vec(Xs)),
+    wire(Env, X, vec(Xs)), length(Xs, N), few_members(N),
     (   Mask == 1 -> maplist([_, 1-1]>>true, Xs, Ms) ; wire(Env, Mask, vec(Ms)) ),
     active(AL, On),
     (   On == 0 -> Vs = [], Codes = []

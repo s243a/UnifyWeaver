@@ -6,11 +6,13 @@
 % circuits (step 4 of docs/proposals/WAM_CIRCUIT_EXP_LOG_PROPOSAL.md).
 %
 % The rules are written once, here, as Prolog arithmetic, and lowered with
-% cir_real_lower/3. wam_circuit_py/relaxed_logic.py holds no arithmetic of its
-% own: it runs the circuits exported from this file
+% cir_real_lower/3. wam_circuit_py/relaxed_circuits.py holds no arithmetic of
+% its own: it runs the circuits exported from this file
 % (wam_circuit_py/relaxed_rules.json, checked against a fresh export in CI).
-% What the rules mean, and their error against the exact circuits as the
-% temperature goes to 0, is described in that module.
+% relaxed_logic.py is the same logic in hand-written JAX, still the default for
+% training; the tests hold the two together. What the rules mean, and their
+% error against the exact circuits as the temperature goes to 0, is described
+% there.
 %
 %   relaxed_rule/2    one circuit per rule, for any number of members n
 %   relaxed_quant/4   one circuit for a whole quantified formula
@@ -449,7 +451,7 @@ relaxed_quant_grad_tol(Quant, Body, Kind, Cs) :-
 
 %% relaxed_rules_write(+Stream) is det.
 %  All rules as one JSON object, a rule to a line. Writes the file that
-%  relaxed_logic.py runs:
+%  relaxed_circuits.py runs:
 %    swipl -q -g "relaxed_rules_write(user_output)" -t halt \
 %      src/unifyweaver/targets/wam_circuit_relaxed.pl \
 %      > src/unifyweaver/targets/wam_circuit_py/relaxed_rules.json

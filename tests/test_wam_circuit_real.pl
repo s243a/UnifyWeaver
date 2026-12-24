@@ -74,8 +74,17 @@ test(named_sizes) :-
 test(named_sizes_differ, error(domain_error(shapes(y, _), _))) :-
     cir_real_check(real_circuit([real(x, n), real(z, k)], [real(y, add, [x, z], 1)],
                                 [out(y, tol(0, 0))])).
-test(bad_size, error(type_error(nonneg, '3'))) :-
-    cir_real_check(real_circuit([real(x, '3')], [sum(y, x, 1, 1)], [out(y, tol(0, 0))])).
+% The same names are refused in tests/test_wam_circuit_real_parity.py.
+test(bad_size_names) :-
+    forall(member(S, ['3', '_n', 'N', '', 'n-1', 'n m', 'é', 'nN']),
+           ( catch(cir_real_check(real_circuit([real(x, S)], [sum(y, x, 1, 1)], [out(y, tol(0, 0))])),
+                   error(E, _), true),
+             assertion(E == domain_error(lane_count, S)) )).
+test(size_names) :-
+    forall(member(S, [n, n_1, k2]),
+           cir_real_check(real_circuit([real(x, S)], [sum(y, x, 1, 1)], [out(y, tol(0, 0))]))).
+test(too_many_members, error(resource_error(real_circuit_members))) :-
+    cir_real_check(real_circuit([real(x, 16777217)], [sum(y, x, 1, 1)], [out(y, tol(0, 0))])).
 test(exact_op, error(domain_error(real_op, _))) :- check([affine(y, 0, [1 * x])]).
 test(output_is_an_input, error(existence_error(real_op_result, x))) :-
     cir_real_check(real_circuit([real(x)], [], [out(x, tol(0, 0))])).
@@ -159,10 +168,13 @@ test(named_size_from_inputs, true(Out-S == [y = 3.0]-ok)) :-
 test(named_size_mismatch, error(domain_error(size(n, 2), m-3))) :-
     cir_real_eval(real_circuit([real(x, n), bit(m, n)], [sum(y, x, m, 1)], [out(y, tol(0, 0))]),
                   [x = [1.0, 2.0], m = [1, 0, 1]], _, _).
-% N * sum_limit stays below 2^127, with room for the partial sums' rounding.
+% The bound's proof, at and around each power of 2 up to the member limit: the
+% limit and N times it are float32 values, and the latter is below 2^127.
 test(sum_limit) :-
-    forall(member(N, [0, 1, 2, 3, 4, 1000, 16777216]),
-           ( sum_limit(N, L), f32_round(L, F), assertion(F =:= L), assertion(max(N, 1) * L < 2 ** 127) )).
+    member_limit(Max),
+    forall(( between(0, 24, E), member(D, [-1, 0, 1]), N is 2 ** E + D, N >= 1, N =< Max ),
+           ( sum_limit(N, L), T is N * L, f32_round(L, F), f32_round(T, G),
+             assertion(F =:= L), assertion(G =:= T), assertion(T < 2 ** 127) )).
 
 :- end_tests(real_eval).
 

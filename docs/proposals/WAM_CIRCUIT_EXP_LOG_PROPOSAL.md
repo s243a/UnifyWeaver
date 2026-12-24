@@ -6,8 +6,8 @@
 **Status:** steps 1, 2 and 4 of the plan are built: the table gate
 (`src/unifyweaver/targets/wam_circuit_count_gate.pl`), the real-mode ops on
 NumPy and JAX (`src/unifyweaver/targets/wam_circuit_real.pl`, section 2.6) and
-the relaxed mode on those ops (`src/unifyweaver/targets/wam_circuit_relaxed.pl`,
-section 2.7). The PTX lowering (step 3) is still a proposal, no code.
+the relaxed rules on those ops, opt-in
+(`src/unifyweaver/targets/wam_circuit_relaxed.pl`, section 2.7). The PTX lowering (step 3) is still a proposal, no code.
 Revision 2 folds in dot's review of 37f1c58.
 **[John]** marks John's ideas, **[dot]** dot's, **(measured)** what was run
 for this note, **(inferred)** what comes from documentation or reasoning and
@@ -48,7 +48,7 @@ but the IR should still be able to express them.
 - **Row lowering** (`ptx_row_lower.pl`, S2): `+`, `-`, `*`, `min`, `max`,
   `abs`, `sign` and comparisons. Any other function is refused as
   `no_primitive(F/A)` and any non-integer constant as `not_exact(N)`.
-- **Relaxed mode** (`relaxed_logic.py`, before step 4): already uses `logsumexp` for ∃/∀
+- **Relaxed mode** (`relaxed_logic.py`): already uses `logsumexp` for ∃/∀
   at temperature τ, `sigmoid` for counting thresholds and the veto, and
   `softmax` for context mixing. It is hand-written JAX beside the IR, not
   IR ops.
@@ -258,55 +258,88 @@ the limits come from its documented bound of 4 ulp, not from this table.
 Not covered: derivatives beyond those pinned points (2.7 has the full check
 for the relaxed rules), and any GPU.
 
-### 2.7 Relaxed mode on these ops (step 4: NumPy and JAX, CPU only)
+### 2.7 The relaxed rules on these ops (step 4: NumPy and JAX, CPU only)
 
 `wam_circuit_relaxed.pl` states the relaxed rules once, as Prolog arithmetic:
 the soft connectives, ∀/∃, the counting sides, the veto, the staged gate, the
-keep mask and the context mix. Each is one real circuit. They are exported to
-`wam_circuit_py/relaxed_rules.json`, and `relaxed_logic.py` keeps its functions
-but only runs those circuits; CI compares the file with a fresh export.
-`relaxed_quant/4` also gives one circuit for a whole quantified formula, which
-is what a PTX lowering would take.
+keep mask and the context mix. Each is one real circuit, exported to
+`wam_circuit_py/relaxed_rules.json`; CI compares the file with a fresh export.
+`wam_circuit_py/relaxed_circuits.py` runs them behind the same functions as
+`relaxed_logic.py`. `relaxed_quant/4` also gives one circuit for a whole
+quantified formula, which is what a PTX lowering would take.
+
+**Opt-in for now [dot].** `relaxed_logic.py` is unchanged and stays the
+default: it is faster and takes float64. A caller opts in by importing from
+`relaxed_circuits`. Making that the default is a decision of its own, after the
+cost below.
 
 - **New in the op set:** `sum(X, Mask)`, 0 with no members, and `floor` (for
-  "more than half"). A member of a sum over N lanes may be at most
-  2^(126 − ⌊log₂ N⌋) in size, else it is an `overflow`: no partial sum can then
-  overflow, so the status doesn't depend on the order of adding. A vector's
-  size can be a name such as `n` that the inputs fix, so one circuit serves
-  every domain size.
+  "more than half"). A vector's size can be a name such as `n` that the inputs
+  fix, so one circuit serves every domain size.
+- **The sum's overflow rule.** A reduction has at most 2^24 members, and each
+  member of a sum over N lanes is at most L = 2^(126 − ⌊log₂ N⌋) in size, else
+  the op is an `overflow`. With all members at L and of one sign, every partial
+  sum is k · L with k ≤ 2^24, which float32 holds exactly, and N · L < 2^127.
+  Rounding keeps order, so smaller or mixed members give no larger partial sum.
+  Hence no order of adding overflows and the status is the same everywhere. It
+  is stricter than needed when members cancel **[dot]**.
 - **Softmax** is exp(z − logsumexp(z)) divided by its own sum. The rounding of
   the logsumexp is a common factor, so the division removes it.
 - **Presence** stays a bit wire: an input, or a compare on exact hard scores
   inside the same circuit. Where it is set the defaults are not read, so their
   gradient is exactly 0; no real value reaches an exact circuit.
-- **Errors.** `run_rule` returns the failing op and cause. The other functions
-  have no channel for them under `jit`, so they return NaN for the batch
-  elements that failed, never a 0 that reads as "false". No wire holds a NaN.
-- **Changed for callers:** results are float32 even for float64 inputs, −inf
-  logits in the context mix are now an error, and the gate's wires are 0 in the
-  padding.
+- **Status.** `run_rule` and `run_circuit` return the failing op and cause of
+  each batch element, also under `jit`, and refuse bits that aren't Boolean.
+  The drop-in functions have no room for a status, so there a failed batch
+  element is NaN, never a 0 that reads as "false", and the other elements and
+  their gradients are unchanged.
+- **Constraints of the new functions, not of `relaxed_logic`:** results are
+  float32 even for float64 inputs, −inf logits in the context mix are an error,
+  and the gate's wires are 0 in the padding.
 
-The replaced JAX is kept as a test oracle, in float64. Limits for every output
-and for every output-input derivative, the latter as polynomials in 1/τ, were
-committed before any backend ran. They are worst-case rounding bounds, so most
-are far above what is measured. On 256 random calls per size, with τ from 2^−10
-to 1 (from 1/16 for the mix) and τ_c from ¼ to 4 **(measured, JAX 0.12.2, one
-x86-64 cloud CPU)**:
+**Accuracy.** `relaxed_logic.py` in float64 is the oracle. A limit for every
+output, and one for every output-input derivative as a polynomial in 1/τ, were
+committed before any backend ran. They are worst-case rounding bounds and stay
+as they were; what was observed stands beside them **[dot]**. 256 random calls
+per size, τ from 2^−10 to 1 (from 1/16 for the mix), τ_c from ¼ to 4
+**(measured, JAX 0.12.2, one x86-64 cloud CPU)**:
 
-| | Largest value error | Largest use of any limit, values | gradients |
+| Rule | Value limit | Largest value error | Largest share of a gradient limit |
 |---|---|---|---|
-| 20 rules | 1.5e-6 (context mix) | 30% | 6% |
-| 48 whole formulas | 5.7e-7 | 2% | 1.2% |
+| soft ∧, ∨ | 3e-6 | 1.0e-7 | 3% |
+| soft max, min (up to 128 members) | 2.5e-5 | 3.7e-7 | 8% |
+| tallies L and U (16 members) | 2e-5 | 1.0e-6 | 0% |
+| at least, at most, exactly, most | 6e-6 | 1.6e-7 | 0.7% |
+| veto | 3e-6 | 8.0e-8 | 0.8% |
+| gate | 1e-6 to 5e-6 | 1.0e-7 | 5% |
+| keep mask, sums over 16 candidates included | 1e-6 to 1e-4 | 1.2e-6 | 6% |
+| context mix | 3e-5 to 5e-5 | 8.5e-7 | 3% |
+| 24 whole formulas with a connective | 2.8e-5 to 2.3e-4 | 5.4e-7 | 0.3% |
 
-- NumPy and JAX also match the Prolog reference's status, op and cause on every
-  dumped case. In CI the Jacobians cover the rules and the 24 formulas whose
-  body has a connective. The older suite, which takes the rules to the exact circuits'
-  answers as τ → 0, passes unedited.
-- **Cost.** The status checks of 2.5 are not free on a CPU: a training step
-  through the gate over 100,000 candidates took 18 ms against 2 ms for the
-  hand-written JAX, one through `exactly(5)` over 200 × 500 members 4.5 ms
-  against 1.1 ms, and compiling takes 2 to 3 s instead of 0.2 s **(measured,
-  4-core cloud CPU)**. The demos' test suites take 1.5 to 3 times as long.
+NumPy and JAX also match the Prolog reference's status, op and cause on every
+dumped case, 48 whole formulas included. The older suite, which takes the rules
+to the exact circuits' answers as τ → 0, passes on both modules.
+
+**Cost (measured, 4-core cloud CPU, JAX, value and gradient of one step).**
+
+| | `relaxed_logic` | `relaxed_circuits` |
+|---|---|---|
+| gate, 100,000 candidates: per step | 2.0 ms | 5.4 ms |
+| gate: first call, compiling | 0.14 s | 0.9 s |
+| `exactly(5)`, 200 × 500 members: per step | 1.0 ms | 2.8 ms |
+| `exactly(5)`: first call, compiling | 0.2 s | 1.8 s |
+
+The first version took 18 ms and 4.5 ms. The evaluator now leaves out checks
+whose answer the circuit already fixes, such as the validity of an op that is
+always active. On 120,000 random circuits it gives the same status, op, cause
+and values as with every check in place.
+
+**Callers of `relaxed_logic`.** Three demos use it, for `soft_gate` and
+`context_mix`: word senses, grammar fill and sense embeddings. Their test
+suites also pass with the circuits swapped in. The word-sense demo trains in
+float64, so there the swap changes its loss from the seventh digit on; its
+accuracy figures don't move. No caller in the repository uses −inf logits or
+counts past 2^24.
 
 ## 3. The table gate (proposed default for hard gating)
 
@@ -516,7 +549,8 @@ Order kept as reviewed **[dot]**, exact rational table first.
    FTZ, latency and error on the GTX 1660 SUPER. GPU, so John's PC.
 4. **Move `relaxed_logic.py` onto the IR ops** (logsumexp, sigmoid), after
    value and derivative checks, so relaxed mode becomes IR rather than
-   hand-written JAX. **Built, 2.7.** CPU only.
+   hand-written JAX. **Built as an opt-in module, 2.7.** CPU only. Switching
+   the default is open.
 
 ## Settled in review [dot]
 
@@ -536,5 +570,5 @@ Order kept as reviewed **[dot]**, exact rational table first.
    needs a native version. Open for PTX.
 2. How far should the cap grow? The precompute is under a second at
    30,000 (3.4); parity with soft verdicts was checked up to 2,000.
-3. Can the evaluator skip checks that a circuit's declared input ranges already
-   rule out? That is where the cost in 2.7 comes from.
+3. When should `relaxed_circuits` become the default (2.7)? Declared input
+   ranges could remove more checks, and a GPU may weigh them differently.

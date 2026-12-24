@@ -33,8 +33,9 @@ proposal's section 4, not by library versions such as ``jax.nn.sigmoid``.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
-from typing import Any, Callable, Dict, List, Mapping, Optional, Tuple, Union
+from typing import Any, Callable, Dict, List, Mapping, NamedTuple, Optional, Tuple, Union
 
 import numpy as np
 
@@ -49,6 +50,9 @@ LIMITS = {
 }
 
 Size = Union[int, str, None]  # lanes of a wire: a count, a named size, or scalar
+
+_SIZE_NAME = re.compile(r"[a-z][a-z0-9_]*", re.ASCII)  # as lane_count/1 in the spec
+MAX_MEMBERS = 2**24  # of a reduction: member_limit/1 in the spec
 
 OK = 0
 CAUSES = {
@@ -69,6 +73,7 @@ ARITY = {
     "sigmoid": 1, "softplus": 1, "logit": 1, "logaddexp": 2,
 }  # fmt: skip
 _ARITHMETIC = ("add", "sub", "mul", "div", "min", "max", "neg", "abs", "floor")
+_CLOSED = ("min", "max", "neg", "abs", "floor")  # finite and flushed on such operands
 _COMPARE = ("lt", "le", "gt", "ge")
 
 
@@ -175,12 +180,13 @@ def _domain_ok(xp: Any, fn: str, a: List[Any]) -> Any:
         return (x > 0) & (x < 1)
     if fn == "div":
         return a[1] != 0
-    return xp.ones(xp.shape(x), dtype=bool)
+    return True
 
 
 def sum_limit(n: int) -> np.float32:
     """Largest size of a member in a sum over n lanes (sum_limit/2 in the
-    spec): no partial sum can overflow, so the order of adding can't matter."""
+    spec): no partial sum can overflow, so the order of adding can't matter.
+    For n up to MAX_MEMBERS; ``trace`` refuses more."""
     return np.float32(2.0 ** (126 - (max(n, 1).bit_length() - 1)))
 
 
@@ -257,8 +263,8 @@ def _check(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Size]]:
         if w["kind"] not in ("real", "bit"):
             raise ValueError(f"real circuit: bad input kind {w['kind']!r}")
         size = w["size"]  # a count, or a name for one that the inputs fix
-        named = isinstance(size, str) and size.isidentifier() and size[0] != "_"
-        if not (size is None or named or (type(size) is int and size >= 0)):
+        named = isinstance(size, str) and _SIZE_NAME.fullmatch(size)
+        if not (size is None or named or (type(size) is int and 0 <= size)):
             raise ValueError(f"real circuit: bad size {size!r} of {w['name']!r}")
         declare(w["name"], w["kind"], size)
     made = {}
@@ -271,6 +277,8 @@ def _check(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Size]]:
             declare(out, "real", join(sizes + [size_of(op["active"], "bit")], out))
         elif kind in ("logsumexp", "sum"):
             n = size_of(op["x"], "real")
+            if isinstance(n, int) and n > MAX_MEMBERS:
+                raise ValueError(f"real circuit: {n} members at {out!r}, over {MAX_MEMBERS}")
             if n is None or (op["mask"] != 1 and size_of(op["mask"], "bit") != n):
                 raise ValueError(f"real circuit: bad members or mask at {out!r}")
             if size_of(op["active"], "bit") is not None:
@@ -317,160 +325,193 @@ def _check(case: Mapping[str, Any]) -> Dict[str, Tuple[str, Size]]:
 # ---------------------------------------------------------------------------
 
 
+class _Wire(NamedTuple):
+    value: Any
+    valid: Any  # a bit per lane, or True: valid unless an earlier op failed
+    clean: bool = False  # every valid lane is finite and flushed
+
+
+def _both(a: Any, b: Any) -> Any:
+    """a and b, without an op for an operand that is known to be True."""
+    if a is True or b is True:
+        return b if a is True else a
+    return a & b
+
+
+def _pick(xp: Any, cond: Any, a: Any, b: Any) -> Any:
+    return a if cond is True else xp.where(cond, a, b)
+
+
 def trace(case: Mapping[str, Any], inputs: Mapping[str, Any], xp: Any) -> Tuple[Dict, Any, Any]:
     """Evaluate with ``xp`` (numpy or jax.numpy). The circuit must be checked.
 
     Returns ``(wires, op, cause)``: each output as (value, valid) arrays, the
     number of the first failing op or -1, and its cause code (0 if none).
     After a failure the values are 0 and invalid.
+
+    Checks whose answer the circuit already fixes are left out. An op that is
+    always active gives a value on every lane or fails, and only the first
+    failure counts, so its readers needn't test validity; and what an op
+    computed is finite and flushed, so only inputs are tested for that. Status,
+    op and cause are the same as with every check in place.
     """
-    env: Dict[str, Tuple[Any, Any]] = {}
+    env: Dict[str, _Wire] = {}
     for w in case["inputs"]:
-        dtype = xp.float32 if w["kind"] == "real" else bool
-        v = xp.asarray(inputs[w["name"]], dtype=dtype)
-        env[w["name"]] = (v, xp.ones(v.shape, dtype=bool))
+        v = xp.asarray(inputs[w["name"]])
+        if w["kind"] == "real":
+            v = v.astype(xp.float32)
+        elif v.dtype != bool:  # a cast would turn 2 or NaN into a 1
+            raise TypeError(f"real circuit: {w['name']!r} must be Boolean, not {v.dtype}")
+        env[w["name"]] = _Wire(v, True)
     err_op = xp.asarray(-1, dtype=xp.int32)
     err_cause = xp.asarray(OK, dtype=xp.int32)
 
-    def real(ref: Any) -> Tuple[Any, Any]:
+    def real(ref: Any) -> _Wire:
         if isinstance(ref, str):
             return env[ref]
-        return xp.asarray(ref, dtype=xp.float32), xp.asarray(True)
+        return _Wire(xp.asarray(ref, dtype=xp.float32), True, True)
 
-    def bit(ref: Any) -> Tuple[Any, Any]:
-        if isinstance(ref, str):
-            return env[ref]
-        return xp.asarray(True), xp.asarray(True)
+    def bit(ref: Any) -> _Wire:
+        return env[ref] if isinstance(ref, str) else _Wire(True, True)
 
-    def code_of(checks: List[Tuple[Any, int]], on: Any) -> Any:
-        """Lane code: the first check that fails on an active lane."""
-        code = xp.zeros(xp.shape(on), dtype=xp.int32)
+    def tidy(w: _Wire) -> Tuple[Any, Any]:
+        """The value with 0 for a non-finite lane, and where it was finite."""
+        if w.clean:
+            return w.value, True
+        finite = xp.isfinite(w.value)
+        return _flush(xp, xp.where(finite, w.value, np.float32(0.0))), finite
+
+    def cause_of(checks: List[Tuple[Any, int]], on: Any) -> Any:
+        """The smallest cause of a check that fails on an active lane."""
+        worst: Any = np.int32(OK)
         for good, c in reversed(checks):
-            code = xp.where(good, code, np.int32(c))
-        return xp.where(on, code, np.int32(OK))
+            if good is not True:
+                bad = xp.any(~good if on is True else on & ~good)
+                worst = xp.where(bad, np.int32(c), worst)
+        return worst
 
     for i, op in enumerate(case["ops"]):
         kind = op["op"]
-        code: Any = None
-        if kind == "real":
-            fn = op["fn"]
-            on, on_ok = bit(op["active"])
-            pairs = [real(a) for a in op["args"]]
-            shape = xp.broadcast_shapes(on.shape, *(v.shape for v, _ in pairs))
-            on, on_ok = (xp.broadcast_to(b, shape) for b in (on, on_ok))
-            vals = [xp.broadcast_to(v, shape) for v, _ in pairs]
-            ok = on_ok
-            finite = xp.ones(shape, dtype=bool)
-            for (_, valid), v in zip(pairs, vals):
-                ok = ok & valid
-                finite = finite & xp.isfinite(v)
-            args = [_flush(xp, xp.where(finite, v, np.float32(0.0))) for v in vals]
-            dom = _domain_ok(xp, fn, args)
-            fits = args[0] <= LIMITS[fn] if fn in LIMITS else xp.ones(shape, dtype=bool)
-            run = on & ok & finite & dom & fits
-            safe = [xp.where(run, a, _safe_operand(fn)) for a in args]
-            y = _kernel(xp, fn, safe)
-            y_ok = xp.isfinite(y)
-            late = 4 if fn in _ARITHMETIC else 6
-            on = on | ~on_ok
-            code = code_of([(ok, 1), (finite, 2), (dom, 3), (fits, 4), (y_ok, late)], on)
-            keep = run & y_ok
-            y = xp.where(keep, _flush(xp, xp.where(keep, y, np.float32(0.0))), np.float32(0.0))
-            env[op["out"]] = (y, keep)
-        elif kind in ("logsumexp", "sum"):
-            on, on_ok = bit(op["active"])
-            x, x_ok = real(op["x"])
-            m, m_ok = bit(op["mask"])
-            m, m_ok = xp.broadcast_to(m, x.shape), xp.broadcast_to(m_ok, x.shape)
-            finite = xp.isfinite(x)
-            use = m & m_ok & x_ok & finite
-            checks = [(m_ok & x_ok, 1), (finite, 2)]
-            xs = _flush(xp, xp.where(use, x, np.float32(0.0)))
-            if kind == "sum":
-                checks.append((xp.abs(xs) <= sum_limit(x.shape[0]), 4))
-                worst = _first_code(xp, code_of(checks, m | ~m_ok))
-                code = xp.where(on_ok, xp.where(on, worst, np.int32(OK)), np.int32(1))
-                keep = on & on_ok & (code == OK)
-                # The operands of a failing sum may add up to an infinity.
-                xs = xp.where(keep, xs, np.float32(0.0))
-                env[op["out"]] = (_flush(xp, xp.sum(xs, dtype=xp.float32)), keep)
-                err_op, err_cause = _latch(xp, i, code, err_op, err_cause)
-                continue
-            lane = code_of(checks, m | ~m_ok)
-            has = xp.any(use)
-            low = np.float32(-np.inf)
-            top = xp.max(xp.where(use, xs, low), initial=low)
-            top = xp.where(has, top, np.float32(0.0))
-            top = _hold(xp, top)  # cancels, and the gradient is then a softmax
-            t = _kernel(xp, "exp", [xp.where(use, xs - top, np.float32(0.0))])
-            total = xp.sum(xp.where(use, t, np.float32(0.0)), dtype=xp.float32)
-            y = top + _kernel(xp, "log", [xp.where(has, total, np.float32(1.0))])
-            worst = _first_code(xp, lane)
-            empty = np.int32(OK if op["extended"] else 5)
-            code = xp.where(worst != OK, worst, xp.where(has, np.int32(OK), empty))
-            code = xp.where((code == OK) & ~xp.isfinite(y), np.int32(6), code)
-            code = xp.where(on_ok, xp.where(on, code, np.int32(OK)), np.int32(1))
-            keep = on & on_ok & (code == OK)
-            y = xp.where(has, _flush(xp, y), low if op["extended"] else np.float32(0.0))
-            env[op["out"]] = (xp.where(keep, y, np.float32(0.0)), keep)
-        elif kind in ("compare", "real_select"):
-            on, on_ok = bit(op["active"])
-            (a, a_ok), (b, b_ok) = (real(r) for r in op["args"])
-            if kind == "real_select":
-                c, c_ok = bit(op["cond"])
-                ok = on_ok & c_ok & xp.where(c, a_ok, b_ok)
-                y = xp.where(c, a, b)
-                finite = xp.isfinite(y)
-                y = _flush(xp, xp.where(finite, y, np.float32(0.0)))
-                zero: Any = np.float32(0.0)
-            else:
-                ok = on_ok & a_ok & b_ok
-                finite = xp.isfinite(a) & xp.isfinite(b)
-                a, b = (_flush(xp, xp.where(finite, v, np.float32(0.0))) for v in (a, b))
-                y = {
-                    "lt": lambda: a < b, "le": lambda: a <= b,
-                    "gt": lambda: a > b, "ge": lambda: a >= b,
-                }[op["rel"]]()  # fmt: skip
-                zero = False
-            on = xp.broadcast_to(on | ~on_ok, xp.broadcast_shapes(xp.shape(y), on.shape))
-            code = code_of([(ok, 1), (finite, 2)], on)
-            keep = on & (code == OK)
-            env[op["out"]] = (xp.where(keep, y, zero), keep)
-        else:  # bit_op: strong Kleene, never an error by itself
+        if kind == "bit_op":  # strong Kleene, never an error by itself
             bits = [bit(a) for a in op["args"]]
             if op["fn"] == "not":
-                (a, a_ok), = bits
-                y, y_ok = ~a, a_ok
+                (a, a_ok, _), = bits
+                y, y_ok = (xp.asarray(False) if a is True else ~a), a_ok
             else:
-                (a, a_ok), (b, b_ok) = bits
+                (a, a_ok, _), (b, b_ok, _) = bits
+                a, b = xp.asarray(a), xp.asarray(b)
                 stop = op["fn"] == "or"  # the deciding value
-                hit = (a_ok & (a == stop)) | (b_ok & (b == stop))
-                y, y_ok = (a | b) if stop else (a & b), hit | (a_ok & b_ok)
-                y = xp.where(hit, stop, y)
-            env[op["out"]] = (y & y_ok, y_ok)
+                y, y_ok = (a | b) if stop else (a & b), _both(a_ok, b_ok)
+                if y_ok is not True:
+                    hit = _both(a_ok, a == stop) | _both(b_ok, b == stop)
+                    y, y_ok = xp.where(hit, stop, y), hit | y_ok
+            env[op["out"]] = _Wire(_both(y_ok, y), y_ok)
             continue
-        err_op, err_cause = _latch(xp, i, code, err_op, err_cause)
+        on, on_ok, _ = bit(op["active"])
+        # Lanes that may fail: an active bit without a value is a failure too.
+        live = on if on_ok is True else on | ~on_ok
+        if kind == "real":
+            fn = op["fn"]
+            wires = [real(a) for a in op["args"]]
+            ok, finite, args = on_ok, True, []
+            for w in wires:
+                ok = _both(ok, w.valid)
+                a, fine = tidy(w)
+                finite = _both(finite, fine)
+                args.append(a)
+            shape = xp.broadcast_shapes(xp.shape(on), *(a.shape for a in args))
+            args = [xp.broadcast_to(a, shape) for a in args]
+            dom = _domain_ok(xp, fn, args)
+            fits = args[0] <= LIMITS[fn] if fn in LIMITS else True
+            run = _both(_both(_both(on, ok), _both(finite, dom)), fits)
+            y = _kernel(xp, fn, [_pick(xp, run, a, _safe_operand(fn)) for a in args])
+            if fn in _CLOSED:
+                y_ok: Any = True
+            else:
+                y_ok = xp.isfinite(y)
+                y = _flush(xp, xp.where(y_ok, y, np.float32(0.0)))
+            late = 4 if fn in _ARITHMETIC else 6
+            checks = [(ok, 1), (finite, 2), (dom, 3), (fits, 4), (y_ok if run is True else y_ok | ~run, late)]
+            y = _pick(xp, run, y, np.float32(0.0))
+        elif kind in ("logsumexp", "sum"):
+            w = real(op["x"])
+            m, m_ok, _ = bit(op["mask"])
+            x, finite = tidy(w)
+            if x.shape[0] > MAX_MEMBERS:
+                raise ValueError(f"real circuit: {x.shape[0]} members at op {i}, over {MAX_MEMBERS}")
+            ok = _both(m_ok, w.valid)
+            use = _both(_both(m, ok), finite)
+            lanes = m if m_ok is True else m | ~m_ok
+            checks = [(ok, 1), (finite, 2)]
+            zero = np.float32(0.0)
+            if kind == "sum":
+                checks.append((xp.abs(x) <= sum_limit(x.shape[0]), 4))
+                worst = cause_of(checks, lanes)
+                # The members of a failing sum may add up to an infinity.
+                keep = _both(use, worst == OK)
+                y = _flush(xp, xp.sum(xp.where(keep, x, zero), dtype=xp.float32))
+            else:
+                use = xp.broadcast_to(xp.asarray(use), x.shape)
+                has = xp.any(use)
+                low = np.float32(-np.inf)
+                top = xp.max(xp.where(use, x, low), initial=low)
+                # Held: it cancels, and the gradient is then a softmax.
+                top = _hold(xp, xp.where(has, top, zero))
+                t = _kernel(xp, "exp", [xp.where(use, x - top, zero)])
+                total = xp.sum(xp.where(use, t, zero), dtype=xp.float32)
+                y = top + _kernel(xp, "log", [xp.where(has, total, np.float32(1.0))])
+                empty = np.int32(OK if op["extended"] else 5)
+                late = xp.where(xp.isfinite(y), np.int32(OK), np.int32(6))
+                worst = cause_of(checks, lanes)
+                worst = xp.where(worst != OK, worst, xp.where(has, late, empty))
+                y = xp.where(has, _flush(xp, y), low if op["extended"] else zero)
+            # One scalar result, so the lanes' cause is an op's only if active.
+            if on is not True:
+                worst = xp.where(on, worst, np.int32(OK))
+                y = xp.where(on, y, zero)
+            if on_ok is not True:
+                worst = xp.where(on_ok, worst, np.int32(1))
+            err_op, err_cause = _latch(xp, i, worst, err_op, err_cause)
+            env[op["out"]] = _Wire(y, on if on_ok is True else on & on_ok, True)
+            continue
+        else:  # compare, real_select
+            a, b = (real(r) for r in op["args"])
+            if kind == "real_select":
+                c, c_ok, _ = bit(op["cond"])
+                c = xp.asarray(c)
+                ok = _both(on_ok, c_ok)
+                if not (a.valid is True and b.valid is True):
+                    ok = _both(ok, xp.where(c, a.valid, b.valid))
+                y, finite = tidy(_Wire(xp.where(c, a.value, b.value), True, a.clean and b.clean))
+                off: Any = np.float32(0.0)
+            else:
+                ok = _both(on_ok, _both(a.valid, b.valid))
+                (x, x_fine), (z, z_fine) = tidy(a), tidy(b)
+                finite = _both(x_fine, z_fine)
+                y = {
+                    "lt": lambda: x < z, "le": lambda: x <= z,
+                    "gt": lambda: x > z, "ge": lambda: x >= z,
+                }[op["rel"]]()  # fmt: skip
+                off = False
+            checks = [(ok, 1), (finite, 2)]
+            y = _pick(xp, _both(_both(on, ok), finite), y, off)
+        err_op, err_cause = _latch(xp, i, cause_of(checks, live), err_op, err_cause)
+        env[op["out"]] = _Wire(y, on if on_ok is True else on & on_ok, kind != "compare")
 
     good = err_op < 0
     outs = {}
     for o in case["outputs"]:
-        v, valid = env[o["name"]]
-        outs[o["name"]] = (xp.where(good, v, xp.zeros_like(v)), valid & good)
+        v, valid, _ = env[o["name"]]
+        v = xp.asarray(v)
+        ok = xp.broadcast_to(_both(valid, good), v.shape)
+        outs[o["name"]] = (xp.where(ok, v, xp.zeros_like(v)), ok)
     return outs, err_op, err_cause
 
 
-def _latch(xp: Any, i: int, code: Any, err_op: Any, err_cause: Any) -> Tuple[Any, Any]:
-    """Record op i's first failing lane, unless an earlier op failed."""
-    worst = _first_code(xp, code)
-    new = (err_op < 0) & (worst != OK)
-    return xp.where(new, np.int32(i), err_op), xp.where(new, worst, err_cause)
-
-
-def _first_code(xp: Any, code: Any) -> Any:
-    """Smallest nonzero lane code, or 0."""
-    big = np.int32(99)
-    m = xp.min(xp.where(code == OK, big, code), initial=big)
-    return xp.where(m == big, np.int32(OK), m)
+def _latch(xp: Any, i: int, cause: Any, err_op: Any, err_cause: Any) -> Tuple[Any, Any]:
+    """Record op i's cause, unless it has none or an earlier op failed."""
+    new = (err_op < 0) & (cause != OK)
+    return xp.where(new, np.int32(i), err_op), xp.where(new, cause, err_cause)
 
 
 def _host_inputs(case: Mapping[str, Any], raw: Mapping[str, Any]) -> Dict[str, np.ndarray]:

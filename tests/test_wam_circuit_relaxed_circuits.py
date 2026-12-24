@@ -6,18 +6,22 @@
 The rules and all their tolerances are in ``wam_circuit_relaxed.pl``; the
 dump is ``tests/wam_circuit_relaxed_parity_dump.pl``. Checks:
 
-1. ``relaxed_rules.json``, which ``relaxed_logic.py`` runs, is what the Prolog
+1. ``relaxed_rules.json``, which ``relaxed_circuits.py`` runs, is what the Prolog
    file exports now;
 2. each rule and each whole formula on NumPy and JAX has the status of the
    float64 Prolog reference on every dumped case, and its values within the
    declared tolerance;
-3. values and full Jacobians agree with the hand-written JAX the circuits
-   replaced (``wam_circuit_relaxed_reference.py``, in float64), on random
+3. values and full Jacobians agree with the hand-written JAX in
+   ``relaxed_logic.py``, run in float64, on random
    operands over each rule's declared range, every output against every
    input. That reference's own derivatives are checked by finite differences;
 4. the public functions build a formula out of single rules: they agree with
    the whole-formula circuit;
-5. a failing batch element gives NaN there and nowhere else.
+5. a failing batch element is reported, gives NaN there and changes nothing
+   elsewhere, and malformed bits are refused.
+
+``test_wam_circuit_relaxed_logic.py`` also runs on this module, with
+``WAM_RELAXED_IMPL=circuits``.
 
 Set ``WAM_REAL_REPORT=1`` to print the measured errors beside the limits.
 
@@ -50,8 +54,8 @@ try:
     import numpy as np
 
     from wam_circuit_py import real_circuit as rc
-    from wam_circuit_py import relaxed_logic as rl
-    import wam_circuit_relaxed_reference as ref
+    from wam_circuit_py import relaxed_circuits as rl
+    from wam_circuit_py import relaxed_logic as ref
 
     try:
         from jax import enable_x64
@@ -394,6 +398,60 @@ class TestErrorsAndBatches(unittest.TestCase):
         _, op, cause = rl.run_rule("soft_or", a=0.5, b=0.5, tau=jnp.asarray([0.1, 0.0]))
         self.assertEqual(int(op[0]), -1)
         self.assertEqual(rc.CAUSES[int(cause[1])], "domain")
+
+    def test_a_failure_changes_nothing_else(self):
+        rng = np.random.default_rng(4602)
+        x = rng.random((3, 5)).astype(np.float32)
+        bad = x.copy()
+        bad[1, 2] = np.inf
+
+        def run(v):
+            q = rl.k3_quant("at_least(2)", ("or", "p", ("not", "p")), {"p": v}, 0.1, 0.5)
+            m = rl.context_mix(v, v, 1 - v, 0.3)["for"]
+            # Test for failure, never skip it: here the failed row is left out.
+            y = q + m
+            return jnp.sum(jnp.where(jnp.isnan(y), 0.0, y)), y
+
+        step = jax.jit(jax.value_and_grad(run, has_aux=True))
+        (_, good_y), good_g = step(x)
+        (_, bad_y), bad_g = step(bad)
+        np.testing.assert_array_equal(np.isnan(bad_y), [False, True, False])
+        for row in (0, 2):
+            self.assertEqual(float(good_y[row]), float(bad_y[row]))
+            np.testing.assert_array_equal(good_g[row], bad_g[row])
+
+    def test_status_under_jit(self):
+        @jax.jit
+        def step(x, tau):
+            out, op, cause = rl.run_rule("soft_max", x=x, m=jnp.ones(3, bool), tau=tau, empty=0.0)
+            return out["y"], op, cause
+
+        x = jnp.asarray([[0.1, 0.2, 0.3], [0.1, np.nan, 0.3], [0.5, 0.5, 0.5]])
+        y, op, cause = step(x, jnp.asarray([0.1, 0.1, 0.0]))
+        self.assertEqual([rc.CAUSES.get(int(c)) for c in cause], [None, "non_finite", "domain"])
+        np.testing.assert_array_equal(op < 0, [True, False, False])
+        np.testing.assert_array_equal(y[1:], [0.0, 0.0])
+
+    @unittest.skipUnless(HAVE_FIXTURES, "swipl required")
+    def test_status_of_a_whole_formula(self):
+        d = next(d for d in _lines("quant") if (d["encoding"], d["quant"]) == ("k3", "most"))
+        x = jnp.asarray([[1.0, 1.0, 0.0], [1.0, np.nan, 0.0]])
+        out, op, cause = rl.run_circuit(d["circuit"], x_p=x, m=jnp.ones(3, bool), tau=0.1, tau_c=0.25)
+        self.assertEqual((int(op[0]), rc.CAUSES[int(cause[1])]), (-1, "non_finite"))
+        self.assertAlmostEqual(float(out["y"][0]), float(ref.k3_quant("most", "p", {"p": x[0]}, 0.1, 0.25)),
+                               places=5)
+
+    def test_bits_must_be_boolean_in_the_checked_api(self):
+        x = jnp.asarray([0.1, 0.9])
+        for m in ([1.0, np.nan], [1, 2], [1, 0]):
+            with self.assertRaisesRegex(TypeError, "Boolean"):
+                rl.run_rule("soft_max", x=x, m=jnp.asarray(m), tau=0.1, empty=0.0)
+            with self.assertRaisesRegex(TypeError, "Boolean"):
+                rc.trace(rl._rules()["soft_max"], {"x": x, "m": jnp.asarray(m), "tau": 0.1,
+                                                   "empty": 0.0}, jnp)
+        # The convenience functions coerce as relaxed_logic does.
+        for f in (rl.soft_max, ref.soft_max):
+            self.assertAlmostEqual(float(f(x, 0.1, mask=jnp.asarray([0, 2]))), 0.9, places=6)
 
     def test_scores_that_are_not_read_may_be_nan(self):
         nan = float("nan")

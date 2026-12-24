@@ -406,8 +406,7 @@ uses the product t-norm and the probabilistic sum. Both also lower exactly:
 with softmin and log-sum-exp at temperature τ. As τ → 0, this recovers K3 on
 inputs in {0, ½, 1}. It is the same dial as σ in A3, applied to quantifiers.
 
-Implemented for both encodings (`wam_circuit_py/relaxed_logic.py`, which runs
-the circuits of `wam_circuit_relaxed.pl` on JAX):
+Implemented in JAX (`wam_circuit_py/relaxed_logic.py`), for both encodings:
 
 - ∃ is log-mean-exp over the members (log-sum-exp less τ log N) and ∀ its
   dual, ∧ and ∨ the two-argument versions, and ¬ stays exact. These stay

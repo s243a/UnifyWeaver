@@ -1,27 +1,146 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""The hand-written JAX form of the relaxed A7 logic, kept as a test oracle.
+"""The relaxed A7 logic run as real circuits: opt-in, checked, float32.
 
-This is the arithmetic of ``wam_circuit_py/relaxed_logic.py`` as it was before
-it moved onto real circuits (main at 1864efc), unchanged. The tests run it in
-float64 and compare values and gradients with the circuits, which are
-float32. Nothing outside the tests should import it.
+The same functions as ``relaxed_logic`` (which stays the default and the fast
+one), from rules written once in Prolog (``wam_circuit_relaxed.pl``) and
+exported to ``relaxed_rules.json``. This module runs the circuits; it holds the
+API, the broadcasting and the walk over a formula, but no arithmetic. What the
+rules mean and their error against the exact circuits is in ``relaxed_logic``.
+To use it, import the functions from here instead.
+
+What differs from ``relaxed_logic``:
+
+* **Arithmetic** is ``float32_ftz`` whatever the inputs' type, also for float64
+  arrays. A domain has at most 2^24 members, so counts stay exact.
+* **Errors.** A non-finite operand (a logit of -inf included), a zero
+  temperature or a context mix over no contexts is an ``eval_error``, never a
+  value. ``run_rule`` and ``run_circuit`` are the checked API: they return the
+  failing op and its cause for each batch element, also under ``jit``, and take
+  only Boolean arrays for bits. Training should test that status. The other
+  functions have the return types of ``relaxed_logic``, so there a failed batch
+  element is NaN, and the elements around it are what they would be without it.
+  Don't reduce their results with a function that skips NaN.
+* **What is not read may hold anything:** padding, hard scores where P = 0 and
+  defaults where P = 1. The gate's wires are 0 in the padding.
+* **Coercion.** For the callers' convenience these functions, like
+  ``relaxed_logic``, turn a numeric ``mask`` into bits by "not 0" and a numeric
+  ``presence`` by "> 1/2".
+* **Cost.** Slower to compile and to run, see section 2.7 of
+  ``docs/proposals/WAM_CIRCUIT_EXP_LOG_PROPOSAL.md``.
 """
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Tuple, Union
+import functools
+import json
+import math
+from pathlib import Path
+from typing import Any, Dict, Mapping, Optional, Tuple, Union
 
-import jax
-import jax.numpy as jnp
-from jax.nn import sigmoid
-from jax.scipy.special import logsumexp
+from .real_circuit import check_real_circuit, trace
+from .relaxed_logic import (  # noqa: F401  (the rest of the shared API)
+    HAVE_JAX, K3_FALSE, K3_TRUE, K3_UNKNOWN, Array, Body, Pair, _clean, _quant_name,
+    _require_jax, body_atoms, body_connectives, decode_belnap, decode_gate, decode_k3,
+    is_counting, parse_term,
+)  # fmt: skip
 
-Array = Any
-Pair = Tuple[Array, Array]
-Body = Union[str, Tuple]
+if HAVE_JAX:
+    import jax
+    import jax.numpy as jnp
 
-K3_FALSE, K3_UNKNOWN, K3_TRUE = 0.0, 0.5, 1.0
+# ---------------------------------------------------------------------------
+# Running a rule
+# ---------------------------------------------------------------------------
+
+RULES_FILE = Path(__file__).with_name("relaxed_rules.json")
+
+
+@functools.lru_cache(maxsize=None)
+def _rules() -> Dict[str, Any]:
+    rules = json.loads(RULES_FILE.read_text(encoding="utf-8"))
+    for circuit in rules.values():
+        check_real_circuit(circuit)
+    return rules
+
+
+def _program(circuit: Mapping[str, Any]) -> Tuple[Any, Any]:
+    """The circuit for one batch element, and compiled for a flat batch.
+    Without the compiled form a call outside jit would go through the many
+    small checks one XLA call at a time."""
+    def one(arrays):
+        outs, op, cause = trace(circuit, arrays, jnp)
+        return {k: v for k, (v, _) in outs.items()}, op, cause
+
+    return one, jax.jit(jax.vmap(one))
+
+
+@functools.lru_cache(maxsize=None)
+def _rule_program(name: str) -> Tuple[Any, Any]:
+    return _program(_rules()[name])
+
+
+def run_rule(name: str, **inputs: Array) -> Tuple[Dict[str, Array], Array, Array]:
+    """Run one rule of ``relaxed_rules.json``: see ``run_circuit``."""
+    _require_jax()
+    return _run(name, _rules()[name], _rule_program(name), inputs)
+
+
+def run_circuit(circuit: Mapping[str, Any], **inputs: Array) -> Tuple[Dict[str, Array], Array, Array]:
+    """Run a real circuit over a batch: ``(outputs, op, cause)``.
+
+    For a whole formula, export ``relaxed_quant/4``'s circuit with
+    ``cir_real_to_json/2``. Call it inside ``jit``: outside, it compiles anew at
+    every call. All vector inputs of the circuit take their last
+    axis as the members; every other axis is batch, and all inputs broadcast.
+
+    ``op`` is the number of the op that failed in each batch element, or -1,
+    and ``cause`` its code (``real_circuit.CAUSES``). The outputs of a failed
+    element are 0 and mean nothing, so test ``op`` before using them. An
+    element's failure doesn't touch the others. Bits must be Boolean arrays: a
+    number is a TypeError, since 2 or NaN would otherwise become a 1.
+    """
+    _require_jax()
+    check_real_circuit(circuit)
+    return _run("circuit", circuit, _program(circuit), inputs)
+
+
+def _run(name: str, circuit: Mapping[str, Any], program: Tuple[Any, Any],
+         inputs: Mapping[str, Array]) -> Tuple[Dict[str, Array], Array, Array]:
+    members, batch, arrays = (), (), {}
+    for w in circuit["inputs"]:
+        v = jnp.asarray(inputs[w["name"]])
+        if w["kind"] == "real":
+            v = v.astype(jnp.float32)
+        elif v.dtype != bool:
+            raise TypeError(f"{name}: {w['name']!r} must be a Boolean array, not {v.dtype}")
+        if w["size"] is not None:
+            v = v if v.ndim else v[None]
+            members = jnp.broadcast_shapes(members, v.shape[-1:])
+            batch = jnp.broadcast_shapes(batch, v.shape[:-1])
+        else:
+            batch = jnp.broadcast_shapes(batch, v.shape)
+        arrays[w["name"]] = v
+    flat = {}
+    for w in circuit["inputs"]:
+        core = () if w["size"] is None else members
+        v = jnp.broadcast_to(arrays[w["name"]], batch + core)
+        flat[w["name"]] = v.reshape((math.prod(batch),) + core)
+    one, run = program
+    if 0 in batch:  # vmap refuses an empty batch
+        shapes = jax.eval_shape(one, {k: jax.ShapeDtypeStruct(v.shape[1:], v.dtype)
+                                      for k, v in flat.items()})
+        done = jax.tree_util.tree_map(lambda v: jnp.zeros((0,) + v.shape, v.dtype), shapes)
+    else:
+        done = run(flat)
+    return jax.tree_util.tree_map(lambda v: v.reshape(batch + v.shape[1:]), done)
+
+
+def _apply(name: str, **inputs: Array) -> Dict[str, Array]:
+    """``run_rule`` with NaN in every output of a failed batch element."""
+    outs, op, _ = run_rule(name, **inputs)
+    return {k: jnp.where(op[(...,) + (None,) * (v.ndim - op.ndim)] < 0, v, jnp.nan)
+            for k, v in outs.items()}
 
 
 # ---------------------------------------------------------------------------
@@ -37,42 +156,32 @@ def soft_max(x: Array, tau: Array, mask: Optional[Array] = None,
     the axis has length 0). The result lies in [min x, max x], is
     monotone in each input, and is at most τ log n below the true max.
     """
-    x = jnp.asarray(x)
-    if x.shape[-1] == 0:
-        return jnp.full(x.shape[:-1], empty, dtype=jnp.result_type(x, float))
-    if mask is None:
-        n = float(x.shape[-1])
-        return tau * (logsumexp(x / tau, axis=-1) - jnp.log(n))
-    m = jnp.broadcast_to(jnp.asarray(mask, dtype=bool), x.shape)
-    count = jnp.sum(m, axis=-1)
-    any_m = count > 0
-    # Select, don't multiply: padding may be non-finite. All-masked rows
-    # take `empty`; give them finite logits meanwhile so neither the value
-    # nor the gradient sees inf - inf.
-    # Select a finite x before dividing, so the gradient with respect to
-    # tau never sees the padding either.
-    xs = jnp.where(m, x, 0.0)
-    z = jnp.where(m, xs / tau, -jnp.inf)
-    z = jnp.where(any_m[..., None], z, 0.0)
-    out = tau * (logsumexp(z, axis=-1) - jnp.log(jnp.maximum(count, 1).astype(z.dtype)))
-    return jnp.where(any_m, out, jnp.asarray(empty, dtype=out.dtype))
+    return _apply("soft_max", x=x, m=_all(mask), tau=tau, empty=empty)["y"]
 
 
 def soft_min(x: Array, tau: Array, mask: Optional[Array] = None,
              empty: float = 1.0) -> Array:
     """The dual, -soft_max(-x): in [min x, max x], at most τ log n above min."""
-    return -soft_max(-jnp.asarray(x), tau, mask=mask, empty=-empty)
+    return _apply("soft_min", x=x, m=_all(mask), tau=tau, empty=empty)["y"]
+
+
+def _all(mask: Optional[Array]) -> Array:
+    return True if mask is None else jnp.asarray(mask, dtype=bool)
 
 
 def soft_or2(a: Array, b: Array, tau: Array) -> Array:
     """Two-argument log-mean-exp: in [min, max], at most τ log 2 below max."""
-    return tau * (jnp.logaddexp(jnp.asarray(a) / tau, jnp.asarray(b) / tau)
-                  - jnp.log(2.0))
+    return _apply("soft_or", a=a, b=b, tau=tau)["y"]
 
 
 def soft_and2(a: Array, b: Array, tau: Array) -> Array:
     """Two-argument dual: in [min, max], at most τ log 2 above min."""
-    return -soft_or2(-jnp.asarray(a), -jnp.asarray(b), tau)
+    return _apply("soft_and", a=a, b=b, tau=tau)["y"]
+
+
+def soft_not(a: Array) -> Array:
+    """K3 ¬: 1 - a. (Belnap ¬ swaps the channels.)"""
+    return _apply("soft_not", a=a)["y"]
 
 
 # ---------------------------------------------------------------------------
@@ -85,7 +194,7 @@ def k3_body(body: Body, atoms: Dict[str, Array], tau: Array) -> Array:
         return jnp.asarray(atoms[body])
     op = body[0]
     if op == "not":
-        return 1.0 - k3_body(body[1], atoms, tau)
+        return soft_not(k3_body(body[1], atoms, tau))
     if op == "implies":
         return k3_body(("or", ("not", body[1]), body[2]), atoms, tau)
     a = k3_body(body[1], atoms, tau)
@@ -144,31 +253,6 @@ def belnap_exists(f: Array, a: Array, tau: Array,
             soft_min(a, tau, mask=mask, empty=1.0))
 
 
-def k3_told(x: Array) -> Pair:
-    """Exact split of a K3 value into (told true, told false) evidence.
-
-    relu(2x - 1) and relu(1 - 2x): (1, 0), (0, 0), (0, 1) on 1, ½, 0. This
-    is the circuit's L/U split (relu(code - 1)) on the unscaled value.
-    """
-    x = jnp.asarray(x)
-    return jnp.maximum(2.0 * x - 1.0, 0.0), jnp.maximum(1.0 - 2.0 * x, 0.0)
-
-
-def _parse_quant(text: str) -> Any:
-    name, _, k = text.rstrip(")").partition("(")
-    return (name, int(k)) if k else name
-
-
-def _quant_name(quant: Union[str, Tuple]) -> Tuple[str, Optional[int]]:
-    if isinstance(quant, str):
-        q = _parse_quant(quant)
-    else:
-        q = quant
-    if isinstance(q, str):
-        return q, None
-    return q[0], int(q[1])
-
-
 def soft_count_sides(quant: Union[str, Tuple], L: Array, U: Array, D: Array,
                      tau_c: Array, tau: Optional[Array] = None) -> Pair:
     """Soft (told true, told false) of a counting quantifier from L and U.
@@ -181,58 +265,16 @@ def soft_count_sides(quant: Union[str, Tuple], L: Array, U: Array, D: Array,
       most:        at_least(D // 2 + 1)
     """
     name, k = _quant_name(quant)
+    sides = {"l": L, "u": U, "tau_c": tau_c}
     if name == "most":
-        name, k = "at_least", None
-        K = jnp.floor(jnp.asarray(D) / 2.0) + 1.0
+        out = _apply("most", d=D, **sides)
+    elif name in ("at_least", "at_most"):
+        out = _apply(name, k=k, **sides)
+    elif name == "exactly":
+        out = _apply("exactly", k=k, tau=tau_c if tau is None else tau, **sides)
     else:
-        K = jnp.asarray(float(k))
-
-    def ge(Kv):
-        return sigmoid((L - Kv + 0.5) / tau_c), sigmoid((Kv - 0.5 - U) / tau_c)
-
-    def le(Kv):
-        return sigmoid((Kv + 0.5 - U) / tau_c), sigmoid((L - Kv - 0.5) / tau_c)
-
-    if name == "at_least":
-        return ge(K)
-    if name == "at_most":
-        return le(K)
-    if name == "exactly":
-        t1, f1 = ge(K)
-        t2, f2 = le(K)
-        tt = tau_c if tau is None else tau
-        return soft_and2(t1, t2, tt), soft_or2(f1, f2, tt)
-    raise ValueError(f"unknown counting quantifier: {quant}")
-
-
-def _counts(told_t: Array, told_f: Array, mask: Optional[Array]) -> Tuple[Array, Array, Array]:
-    if mask is None:
-        D = jnp.asarray(float(told_t.shape[-1]))
-        L = jnp.sum(told_t, axis=-1)
-        U = D - jnp.sum(told_f, axis=-1)
-        return L, U, D
-    # Broadcast the Boolean mask to the members first, so D counts the
-    # same members as L and U; select rather than multiply, since padding
-    # may be non-finite.
-    m = jnp.broadcast_to(jnp.asarray(mask, dtype=bool), told_t.shape)
-    D = jnp.sum(m, axis=-1).astype(told_t.dtype)
-    L = jnp.sum(jnp.where(m, told_t, 0.0), axis=-1)
-    U = D - jnp.sum(jnp.where(m, told_f, 0.0), axis=-1)
-    return L, U, D
-
-
-def _clean(v: Array, mask: Optional[Array], shape: Optional[tuple] = None) -> Array:
-    """Zero the padding before any arithmetic, so non-finite padding can't
-    reach a value or a gradient (0 * nan is nan). The value and the mask
-    are first broadcast to a common shape (``shape`` if given), so a
-    scalar such as a shared veto still lines up with a mask of members."""
-    v = jnp.asarray(v)
-    if mask is None:
-        return v
-    m = jnp.asarray(mask, dtype=bool)
-    if shape is None:
-        shape = jnp.broadcast_shapes(v.shape, m.shape)
-    return jnp.where(jnp.broadcast_to(m, shape), jnp.broadcast_to(v, shape), 0.0)
+        raise ValueError(f"unknown counting quantifier: {quant}")
+    return out["t"], out["f"]
 
 
 def k3_quant(quant: Union[str, Tuple], body: Body, atoms: Dict[str, Array],
@@ -244,6 +286,9 @@ def k3_quant(quant: Union[str, Tuple], body: Body, atoms: Dict[str, Array],
     the K3 value in [0, 1] (true 1, unknown ½, false 0, up to the
     relaxation error).
     """
+    _require_jax()
+    if isinstance(body, str) and "(" in body:
+        body = parse_term(body)
     atoms = {k: _clean(v, mask) for k, v in atoms.items()}
     v = k3_body(body, atoms, tau)
     name, _ = _quant_name(quant)
@@ -252,17 +297,19 @@ def k3_quant(quant: Union[str, Tuple], body: Body, atoms: Dict[str, Array],
     if name == "exists":
         return k3_exists(v, tau, mask)
     tc = tau if tau_count is None else tau_count
-    told_t, told_f = k3_told(v)
-    L, U, D = _counts(told_t, told_f, mask)
-    t, f = soft_count_sides(quant, L, U, D, tc, tau)
+    n = _apply("k3_tally", x=v, m=_all(mask))
+    t, f = soft_count_sides(quant, n["l"], n["u"], n["d"], tc, tau)
     # [true] + [not false], halved onto [0, 1]; L ≤ U in K3 so t ≤ 1 - f.
-    return 0.5 * (t + (1.0 - f))
+    return _apply("k3_join", t=t, f=f)["y"]
 
 
 def belnap_quant(quant: Union[str, Tuple], body: Body, atoms: Dict[str, Pair],
                  tau: Array, tau_count: Optional[Array] = None,
                  mask: Optional[Array] = None) -> Pair:
     """Relaxed two-channel quantifier: returns (for, against)."""
+    _require_jax()
+    if isinstance(body, str) and "(" in body:
+        body = parse_term(body)
     atoms = {k: (_clean(v[0], mask), _clean(v[1], mask)) for k, v in atoms.items()}
     f, a = belnap_body(body, atoms, tau)
     name, _ = _quant_name(quant)
@@ -271,8 +318,8 @@ def belnap_quant(quant: Union[str, Tuple], body: Body, atoms: Dict[str, Pair],
     if name == "exists":
         return belnap_exists(f, a, tau, mask)
     tc = tau if tau_count is None else tau_count
-    L, U, D = _counts(f, a, mask)
-    return soft_count_sides(quant, L, U, D, tc, tau)
+    n = _apply("belnap_tally", **{"for": f, "against": a}, m=_all(mask))
+    return soft_count_sides(quant, n["l"], n["u"], n["d"], tc, tau)
 
 
 # ---------------------------------------------------------------------------
@@ -282,12 +329,12 @@ def belnap_quant(quant: Union[str, Tuple], body: Body, atoms: Dict[str, Pair],
 
 def sigmoid_veto(h: Array, theta: Array, tau: Array) -> Array:
     """Hard-ish veto for training: sigmoid((h - θ) / τ). ½ at h = θ."""
-    return sigmoid((jnp.asarray(h) - theta) / tau)
+    return _apply("sigmoid_veto", h=h, theta=theta, tau=tau)["y"]
 
 
 def hard_veto(h: Array, theta: Array) -> Array:
     """The veto with the threshold written out (inference): [h > θ]."""
-    return (jnp.asarray(h) > theta).astype(jnp.result_type(float))
+    return _apply("hard_veto", h=h, theta=theta)["y"]
 
 
 def presence(h_for: Array, h_against: Array, eps: float = 0.0) -> Array:
@@ -300,8 +347,7 @@ def presence(h_for: Array, h_against: Array, eps: float = 0.0) -> Array:
     ``soft_gate(presence=...)`` instead: no eps separates a relaxed zero
     from weak genuine evidence.
     """
-    p = (jnp.maximum(jnp.asarray(h_for), jnp.asarray(h_against)) > eps)
-    return jax.lax.stop_gradient(p.astype(jnp.result_type(h_for, float)))
+    return _apply("presence", hf=h_for, ha=h_against, eps=eps)["y"]
 
 
 def soft_gate(h_for: Array, h_against: Array, s_for: Array, s_against: Array,
@@ -323,37 +369,14 @@ def soft_gate(h_for: Array, h_against: Array, s_for: Array, s_against: Array,
     so an absent hard score can't leak into either, and the default wires
     only where P = 0, so the readout's max is exact.
     """
+    scores = dict(hf=h_for, ha=h_against, sf=s_for, sa=s_against, wf=w_for,
+                  wa=w_against, v=0.0 if veto is None else veto, tau=tau)
     if presence is None:
-        P = _presence(h_for, h_against, presence_eps)
+        g = _apply("gate_exact_hard", eps=presence_eps, **scores)
     else:
-        P = jax.lax.stop_gradient(
-            (jnp.asarray(presence) > 0.5).astype(jnp.result_type(h_for, float)))
-    on = P > 0.5
-    H_for = jnp.where(on, h_for, 0.0)
-    H_against = jnp.where(on, h_against, 0.0)
-    open_ = 1.0 - P
-    if veto is not None:
-        open_ = open_ * (1.0 - veto)
-    S_for = open_ * w_for * s_for
-    S_against = open_ * w_against * s_against
-    F = jnp.maximum(H_for, S_for)
-    A = jnp.maximum(H_against, S_against)
-    show = soft_and2(F, 1.0 - A, tau)
-    keep = 1.0 - soft_and2(A, 1.0 - F, tau)
-    return {
-        "for": F,
-        "against": A,
-        "show": show,
-        "keep": keep,
-        "hard_conflict": soft_and2(H_for, H_against, tau),
-        "soft_conflict": soft_and2(S_for, S_against, tau),
-        "s_for": S_for,
-        "s_against": S_against,
-        "p": P,
-    }
-
-
-_presence = presence
+        g = _apply("gate", p=jnp.asarray(presence) > 0.5, **scores)
+    g["p"] = g.pop("present")
+    return g
 
 
 def soft_keep_mask(h_for: Array, h_against: Array, s_for: Array, s_against: Array,
@@ -365,46 +388,20 @@ def soft_keep_mask(h_for: Array, h_against: Array, s_for: Array, s_against: Arra
 
     ``gated = keep * score`` (the circuit's reglu(Keep, Score)), and
     ``kept``, ``shown``, ``hard_conflicts``, ``soft_conflicts`` are sums
-    over unmasked candidates (padding is selected out, so it may hold any
-    value). Rank on ``keep`` first, as in exact mode.
+    over unmasked candidates (padding is never read, so it may hold any
+    value; every wire is 0 there). Rank on ``keep`` first, as in exact mode.
     """
-    if mask is not None:
-        vals = [h_for, h_against, s_for, s_against, score, mask]
-        vals += [x for x in (veto, presence, w_for, w_against) if x is not None]
-        shape = jnp.broadcast_shapes(*(jnp.shape(jnp.asarray(x)) for x in vals))
-        h_for, h_against, s_for, s_against, score = (
-            _clean(v, mask, shape) for v in (h_for, h_against, s_for, s_against, score))
-        if veto is not None:
-            veto = _clean(veto, mask, shape)
-        if presence is not None:
-            presence = _clean(presence, mask, shape)
-        w_for = _clean(w_for, mask, shape)
-        w_against = _clean(w_against, mask, shape)
-    g = soft_gate(h_for, h_against, s_for, s_against, tau, w_for, w_against,
-                  veto, presence, presence_eps)
-    if mask is None:
-        def sel(v):
-            return v
+    scores = dict(hf=h_for, ha=h_against, sf=s_for, sa=s_against, wf=w_for,
+                  wa=w_against, v=0.0 if veto is None else veto, score=score,
+                  m=_all(mask), tau=tau)
+    if presence is None:
+        g = _apply("keep_mask_exact_hard", eps=presence_eps, **scores)
     else:
-        m = jnp.broadcast_to(jnp.asarray(mask, dtype=bool), jnp.shape(g["keep"]))
-
-        def sel(v):
-            return jnp.where(m, v, 0.0)
-    keep = sel(g["keep"])
-    return {
-        "keep": keep,
-        "gated": sel(g["keep"] * score),
-        "kept": jnp.sum(keep, axis=-1),
-        "shown": jnp.sum(sel(g["show"]), axis=-1),
-        "hard_conflicts": jnp.sum(sel(g["hard_conflict"]), axis=-1),
-        "soft_conflicts": jnp.sum(sel(g["soft_conflict"]), axis=-1),
-        "gate": g,
-    }
-
-
-# ---------------------------------------------------------------------------
-# Decoding
-# ---------------------------------------------------------------------------
+        g = _apply("keep_mask", p=jnp.asarray(presence) > 0.5, **scores)
+    out = {k: g.pop(k) for k in ("gated", "kept", "shown", "hard_conflicts",
+                                 "soft_conflicts")}
+    g["p"] = g.pop("present")
+    return {"keep": g["keep"], **out, "gate": g}
 
 
 def context_mix(logits: Array, for_c: Array, against_c: Array,
@@ -422,8 +419,5 @@ def context_mix(logits: Array, for_c: Array, against_c: Array,
     inference picks a context by its margin instead (``cir_lower_context_
     pick/4`` in exact mode). Returns ``for``, ``against`` and ``pi``.
     """
-    z = jnp.asarray(logits) / tau
-    pi = jax.nn.softmax(z, axis=-1)
-    f = jnp.sum(pi * jnp.asarray(for_c), axis=-1)
-    a = jnp.sum(pi * jnp.asarray(against_c), axis=-1)
-    return {"for": f, "against": a, "pi": pi}
+    return _apply("context_mix", logits=logits, for_c=for_c, against_c=against_c,
+                  tau=tau)

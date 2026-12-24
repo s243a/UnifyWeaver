@@ -453,6 +453,23 @@ class TestGradients(unittest.TestCase):
         # Two inputs that name the same size must agree on it.
         with self.assertRaisesRegex(ValueError, "has shape"):
             rc.evaluate_real_numpy(c, {"x": x, "m": [1, 0]})
+        # The same names as in tests/test_wam_circuit_real.pl.
+        for name in ("3", "_n", "N", "", "n-1", "n m", "é", "nN"):
+            bad = copy.deepcopy(c)
+            for w in bad["inputs"]:
+                w["size"] = name
+            with self.assertRaisesRegex(ValueError, "bad size"):
+                rc.check_real_circuit(bad)
+        # More members than float32 can count, declared or only met when run.
+        big = copy.deepcopy(c)
+        for w in big["inputs"]:
+            w["size"] = rc.MAX_MEMBERS + 1
+        with self.assertRaisesRegex(ValueError, "members"):
+            rc.check_real_circuit(big)
+        shape = jax.ShapeDtypeStruct((rc.MAX_MEMBERS + 1,), np.float32)
+        bits = jax.ShapeDtypeStruct((rc.MAX_MEMBERS + 1,), bool)
+        with self.assertRaisesRegex(ValueError, "members"):
+            jax.eval_shape(lambda i: rc.trace(c, i, jnp), {"x": shape, "m": bits})
 
     def test_logsumexp_is_softmax(self):
         c = {

@@ -210,6 +210,11 @@ composed(Name, real_circuit(Ins, Ops, Outs), Cases) :-
 
 rounded(L, F) :- maplist(f32_round, L, F).
 
+bound_member(same, L, _, _, _, L, 1).
+bound_member(mixed, L, _, _, I, X, 1) :- X is L * (1 - 2 * (I mod 2)).
+bound_member(past, L, Past, N, I, X, 1) :- ( I =:= N -> X is -Past ; X = L ).
+bound_member(masked, L, Past, N, I, X, M) :- ( I =:= N -> X = Past, M = 0 ; X = L, M = 1 ).
+
 % The relaxed table gate: the half-count margin over a temperature, 0 where
 % the table holds a sentinel (no K qualifies).
 program(relaxed_table_gate,
@@ -323,6 +328,16 @@ program(member_sum, [real(x, n), bit(m, n), bit(g)],
                           [B, nan, 0.0]-[1, 1, 1]-1, [B, nan, 0.0]-[1, 1, 1]-0 ]),
         [x = Xs, m = Ms, g = G]) :-
     sum_limit(3, L), f32_bits(L, Bits), Bits1 is Bits + 1, f32_bits(A, Bits1), B is -A.
+% Around powers of 2: every member at the limit, with one sign or alternating
+% signs; one member a float32 past it; and the same member masked.
+program(sum_bound, [real(x, n), bit(m, n)],
+        [ y := ops([sum(y, x, m, 1)]) ],
+        [out(y, tol(0, 1.0e-6))],
+        ( member(N, [1, 2, 3, 4, 5, 7, 8, 9, 255, 256, 257]), sum_limit(N, L),
+          f32_bits(L, B), B1 is B + 1, f32_bits(Past, B1), numlist(1, N, Is),
+          member(Kind, [same, mixed, past, masked]),
+          maplist(bound_member(Kind, L, Past, N), Is, Xs, Ms) ),
+        [x = Xs, m = Ms]).
 % The mean of the unmasked members, guarded against an empty mask.
 program(masked_mean, [real(x, n), bit(m, n)],
         [ count := sum(( m -> 1.0 ; 0.0 )),
