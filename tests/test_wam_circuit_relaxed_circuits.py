@@ -32,6 +32,7 @@ Usage (from repo root):
 from __future__ import annotations
 
 import functools
+import json
 import os
 import shutil
 import subprocess
@@ -288,7 +289,8 @@ class TestExport(unittest.TestCase):
              str(TARGETS / "wam_circuit_relaxed.pl")],
             capture_output=True, text=True, check=True, cwd=str(REPO_ROOT),
         )  # fmt: skip
-        self.assertEqual(proc.stdout, rl.RULES_FILE.read_text(encoding="utf-8"),
+        # Parsed, because SWI-Prolog versions differ in the spaces they write.
+        self.assertEqual(json.loads(proc.stdout), json.loads(rl.RULES_FILE.read_text(encoding="utf-8")),
                          "relaxed_rules.json is stale: see relaxed_rules_write/1")
 
 
