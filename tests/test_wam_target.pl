@@ -1482,9 +1482,13 @@ test_wam_nested_cut_is_local_to_condition :-
     ).
 
 % Every cut of the source is a cut Yn whose level was taken after the
-% construct's own choice point, and none is the clause's.
+% construct's own choice point, and none is the clause's. Several runtimes
+% give a get_level directly before a try_me_else to the choice point pushed
+% there, so its level must not be cut to after that one's else label.
 nc_local(Items) :-
     \+ ( member(I, Items), nc_clause_cut(I) ),
+    \+ ( append(_, [get_level(L), try_me_else(Else)|Rest], Items),
+         append(_, [label(Else)|Gone], Rest), member(cut(L), Gone) ),
     append(_, [try_me_else(_), get_level(Y)|After], Items),
     member(cut(Y), After), !.
 

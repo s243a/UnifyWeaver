@@ -2773,8 +2773,9 @@ compile_if_then_else(CondGoal, ThenGoal, ElseGoal, V0, Vf, _HasEnv, Code) :-
     ->  compile_inner_call_goals(CondGoals, V0a, V1, CondCode)
     ;   current_cut_target(OldTarget),
         set_cut_target(CondBarrierReg),
-        compile_inner_call_goals(CondGoals, V0a, V1, CondCode),
-        set_cut_target(OldTarget)
+        compile_inner_call_goals(CondGoals, V0a, V1, CondCode0),
+        set_cut_target(OldTarget),
+        cond_level_apart(CondCode0, CondCode)
     ),
     % `(G -> fail ; true)` (inlined \+ G and forall/2): G never leaves
     % bindings, so variables first seen in it are stale afterwards.
@@ -2801,6 +2802,20 @@ compile_if_then_else(CondGoal, ThenGoal, ElseGoal, V0, Vf, _HasEnv, Code) :-
           "    get_level ~w~n    try_me_else ~w~n~w~w~n    cut ~w~n~w~n    jump ~w~n~w:~n    trust_me~n~w~n~w:",
           [BarrierReg, ElseLabel, CondGetLevel, CondCode, BarrierReg, ThenCode,
            ContLabel, ElseLabel, ElseCode, ContLabel])
+    ).
+
+%% cond_level_apart(+CondCode0, -CondCode) is det.
+%  A condition that starts with a disjunction starts with try_me_else, right
+%  after `get_level CondBarrierReg`. Python, Go, C++ and Haskell do not store
+%  a level in the register: they take a get_level directly before a
+%  try_me_else to belong to the choice point which that try_me_else pushes.
+%  Here that is the disjunction's, gone when its second arm runs, and the cut
+%  there did nothing. The goal `true` in between leaves the level with the
+%  if-then-else's own choice point.
+cond_level_apart(Code0, Code) :-
+    (   sub_string(Code0, 0, _, _, "    try_me_else ")
+    ->  string_concat("    builtin_call true/0, 0\n", Code0, Code)
+    ;   Code = Code0
     ).
 
 %% compile_ite_branch(+Branch, +V0, -Vf, -Code) is det.

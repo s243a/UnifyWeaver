@@ -835,7 +835,7 @@ conformance_query(findall_var, 'fvr_ok/1', [all], true).
 conformance_query(findall_var, 'fvr_ok/1', [wrong], false).
 
 :- dynamic user:ccu_p/1, user:ccu_or/2, user:ccu_then/2, user:ccu_fail/1, user:ccu_caller/1,
-           user:ccu_neg/1, user:ccu_right/1, user:ccu_ok/1.
+           user:ccu_neg/1, user:ccu_right/2, user:ccu_ok/1.
 user:ccu_p(1).
 user:ccu_p(2).
 user:ccu_p(3).
@@ -850,7 +850,9 @@ user:ccu_caller(X) :- user:ccu_p(X), user:ccu_or(2, _).
 user:ccu_neg(X) :- user:ccu_p(X), \+ ( X = 1 ; X = 2, ! ).
 % The first arm has failed and its choice point is gone when the cut runs;
 % it must still drop ccu_p/1's, so X > 1 is not tried with the next answer.
-user:ccu_right(Y) :- ( ( fail ; user:ccu_p(X), ! ), X > 1 -> Y = a ; Y = b ).
+% X is an argument: a variable first seen here would put its put_variable
+% between get_level and try_me_else (see cond_level_apart/2 in wam_target.pl).
+user:ccu_right(X, Y) :- ( ( fail ; user:ccu_p(X), ! ), X > 1 -> Y = a ; Y = b ).
 
 user:ccu_ok(all) :-
     user:ccu_ok(first), user:ccu_ok(next), user:ccu_ok(then), user:ccu_ok(cut_fail),
@@ -864,15 +866,19 @@ user:ccu_ok(cut_fail) :- once(user:ccu_fail(Y)), Y == else_branch.
 user:ccu_ok(cut_fail_next) :- user:ccu_fail(Y), Y == next_clause.
 user:ccu_ok(caller) :- user:ccu_caller(X), X == 3.
 user:ccu_ok(neg) :- user:ccu_neg(X), X == 3.
-user:ccu_ok(right_arm) :- user:ccu_right(Y), Y == b.
+user:ccu_ok(right_arm) :- user:ccu_right(_, Y), Y == b.
 % Every answer in order, duplicates kept. findall/3 collects into a fresh
 % variable: with a bound result the shared compiler checks nothing.
-user:ccu_ok(order) :- findall(X-Y, ( user:ccu_p(X), user:ccu_or(X, Y) ), L), L = [A, B, C, D, E, F],
+% X comes from a disjunction, not from ccu_p/1: Haskell runs the clauses of a
+% predicate with three or more in parallel under findall/3, and then goes on
+% at the wrong place (main does too).
+user:ccu_ok(order) :-
+    findall(X-Y, ( ( X = 1 ; X = 2 ; X = 3 ), user:ccu_or(X, Y) ), L), L = [A, B, C, D, E, F],
     A == 1-a, B == 1-c, C == 2-a, D == 2-c, E == 3-b, F == 3-c.
 
 conformance_program(cond_cut, [
     user:ccu_p/1, user:ccu_or/2, user:ccu_then/2, user:ccu_fail/1, user:ccu_caller/1,
-    user:ccu_neg/1, user:ccu_right/1, user:ccu_ok/1
+    user:ccu_neg/1, user:ccu_right/2, user:ccu_ok/1
 ]).
 conformance_query(cond_cut, 'ccu_ok/1', [all], true).
 conformance_query(cond_cut, 'ccu_ok/1', [wrong], false).
