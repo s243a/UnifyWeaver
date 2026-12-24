@@ -187,12 +187,21 @@ class Preflight(unittest.TestCase):
         lex = {w: rng.standard_normal(16) for w in P.words_to_check()}
         rep = P.geometry_report(lex)
         for w, rows in C.INVENTORY.items():
+            if w in C.TOKENIZER_EXCLUDED:
+                self.assertNotIn(w, rep["words"])
+                continue
             self.assertIn("phi_deg", rep["words"][w])
             for s, c in rows:
                 r = rep["senses"][f"{w}/{s}"]
                 self.assertEqual(r["status"], "no_anchor" if c not in C.CONCEPT_ANCHOR else "ok")
         for c, v in rep["concepts"].items():
             self.assertAlmostEqual(v["prereg_theta_init_deg"], v["mean_alpha_deg"] / 2, places=2)
+        self.assertEqual(sorted(w for w, v in rep["words"].items() if v["collision"]), ["can", "fly"])
+        for w in C.COLD_DONORS:
+            self.assertEqual(rep["senses"][f"{w}/unfriendly"]["status"], "no_anchor")
+            self.assertEqual(rep["senses"][f"{w}/cold"]["status"], "ok")
+            self.assertFalse(rep["words"][w]["collision"])
+        self.assertNotIn("aloof", rep["concepts"])
         del lex["awesome"]
         rep = P.geometry_report(lex)
         self.assertEqual(rep["senses"]["sick/great"]["status"], "missing_row")
@@ -208,6 +217,16 @@ class Preflight(unittest.TestCase):
         out = P.run(tok, E, {"model": "tiny-random", "revision": None, "evidence": False})
         self.assertTrue(out["all_single"])
         self.assertEqual(sorted(out["wordpieces"]), P.words_to_check())
+        self.assertEqual(sorted(out["excluded_wordpieces"]), ["frosty", "unfriendly"])
+        self.assertEqual(out["collisions"], ["can", "fly"])
+
+    def test_tokenizer_exclusions_are_out_of_every_locked_role(self):
+        for w in C.TOKENIZER_EXCLUDED:
+            self.assertEqual(C.role_of(w), "excluded")
+            self.assertNotIn(w, C.PRIMARY_WORDS + C.COLD_DONORS + C.EXPLORATORY_WORDS + C.POS_CONTROLS)
+        for c, (a, _) in C.RETIRED_ANCHORS.items():
+            self.assertNotIn(c, C.CONCEPT_ANCHOR)
+        self.assertGreaterEqual(len(C.COLD_DONORS), 2)
 
 
 if __name__ == "__main__":

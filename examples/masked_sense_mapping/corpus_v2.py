@@ -11,7 +11,8 @@ not independent samples.
 
 Roles:
   primary praise transfer: sick, cool, wicked, sweet (held-out rare sick/great)
-  second rare target:      cool/chilly, with the cold donors chilly, frosty, icy
+  second rare target:      cool/chilly, with the cold donors chilly, icy
+  excluded (tokenizer):    frosty (frost ##y); rows kept, scored nowhere
   exploratory illness:     rough, green (and sick/ill)
   POS controls:            can, fly (outside every primary macro)
 
@@ -45,10 +46,18 @@ INVENTORY = {
 }
 # Declared before any run (Dec 24). ill is a known risk: it has a slang praise
 # reading of its own; anchor quality is measured, not assumed.
-CONCEPT_ANCHOR = {"praise": "awesome", "cold_temp": "cold", "illness": "ill", "aloof": "unfriendly"}
+CONCEPT_ANCHOR = {"praise": "awesome", "cold_temp": "cold", "illness": "ill"}
+# Anchors withdrawn after the tokenizer preflight (bert-base-uncased @86b5e09,
+# Dec 24), on the single-WordPiece rule alone, before any fit. dot: no new
+# geometric choice; the aloof senses keep their ids and glosses and use the raw
+# word direction, and no aloof-transfer claim is made.
+RETIRED_ANCHORS = {"aloof": ("unfriendly", "un ##fr ##ien ##dly")}
+# Words removed from the locked experiment on the same rule. Their rows and
+# labels stay in the files; they are scored nowhere and get no replacement.
+TOKENIZER_EXCLUDED = {"frosty": "frost ##y"}
 SECONDARY_ANCHOR_CONTROLS = {"illness": "illness"}  # a different-POS control, never swapped in afterwards
 PRIMARY_WORDS = ("sick", "cool", "wicked", "sweet")
-COLD_DONORS = ("chilly", "frosty", "icy")
+COLD_DONORS = ("chilly", "icy")
 EXPLORATORY_WORDS = ("rough", "green")
 POS_CONTROLS = ("can", "fly")
 RARE_TARGETS = (("sick", "great"), ("cool", "chilly"))
@@ -463,6 +472,8 @@ def concept_of(word, sense):
 def role_of(word):
     if word in PRIMARY_WORDS:
         return "primary"
+    if word in TOKENIZER_EXCLUDED:
+        return "excluded"
     if word in COLD_DONORS:
         return "cold_donor"
     if word in EXPLORATORY_WORDS:
@@ -505,7 +516,8 @@ def build_ambiguous():
 def check(items):
     """Refuse a target that is not exactly once, or another inventory word or
     anchor in the sentence (a cue the gate should not get for free)."""
-    others = set(INVENTORY) | set(CONCEPT_ANCHOR.values()) | set(SECONDARY_ANCHOR_CONTROLS.values())
+    others = (set(INVENTORY) | set(CONCEPT_ANCHOR.values()) | set(SECONDARY_ANCHOR_CONTROLS.values())
+              | {a for a, _ in RETIRED_ANCHORS.values()})
     for it in items:
         toks = re.findall(r"[a-z]+", it.text.lower())
         if toks.count(it.word) != 1:

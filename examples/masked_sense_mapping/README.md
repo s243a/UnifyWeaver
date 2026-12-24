@@ -179,3 +179,14 @@ on one side) and is out to Gemini for the second pass.
 secondary anchor control, then alpha, plane status, halfway-key angle phi and the pairwise ceiling
 from the frozen input rows only. Run before fitting and never used to rewrite the corpus.
 
+
+**Tokenizer preflight, attempt 1 (Dec 24, John's PC).** bert-base-uncased @86b5e09 splits `frosty`
+(frost ##y) and the aloof anchor `unfriendly` (un ##fr ##ien ##dly); every other word and anchor is
+one piece. On dot's advice, on the tokenizer rule alone and before any fit: `frosty` leaves the locked
+experiment (`TOKENIZER_EXCLUDED`; rows kept, scored nowhere, no replacement), and the aloof anchor is
+withdrawn (`RETIRED_ANCHORS`): the unfriendly senses keep their ids and glosses and use the raw word
+direction, with no aloof-transfer claim. Cold donors are now chilly and icy; the cold-transfer claim
+stands only if both keep distinct, contrastive, rotatable training support after the family split and
+k = 0 subsampling, and is reported untestable otherwise. The angles from attempt 1 are diagnostics,
+not a reason to choose words. `preflight.py` now records the excluded pieces and flags identical-key
+collisions (can and fly, whose senses have no anchor).
