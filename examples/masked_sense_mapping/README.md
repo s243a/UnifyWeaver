@@ -94,3 +94,56 @@ python3 examples/masked_sense_mapping/export_features.py --model bert-base-uncas
    held-out rare sense, and an illness anchor declared before any run.
 2. Write the fresh corpus, model-reviewed against the checklist, with a separate abstention set.
 3. Lock the preregistration (proposal §3 and §4), then the pinned export and the run.
+
+## Fresh corpus, draft v1 (`corpus_v2.py`)
+
+Written Dec 24 on the inventory dot cleared: praise transfer is the primary claim (`sick`, `cool`,
+`wicked`, `sweet`; held-out rare `sick/great`), `cool/chilly` is the second rare target with the cold
+donors `chilly`, `frosty`, `icy`, illness (`rough`, `green`) is exploratory, and `can`, `fly` are POS
+controls. Anchors declared before any run: praise → `awesome`, cold_temp → `cold`, illness → `ill`
+(a known risk: it has a slang praise reading), aloof → `unfriendly`. 609 sentences in 199 families
+(template × 3 fillers; three cue-swapped pairs share a family), plus 18 sentences meant to be
+ambiguous for the abstention set. No sentence contains a second inventory word or anchor.
+
+**Blind model review (v1, `review_v1.jsonl`).** Three fresh model sessions labelled every sentence's
+reading (one of the two glosses in `REVIEW_GLOSS`, `both` or `neither`), naturalness and register,
+without the intended sense or role. Model-reviewed, not human-checked. A family is kept only if every
+sentence in its cell was read as intended and labelled natural `yes` (`support()`,
+`surviving_items()`). 24 sentences failed (22 awkward, 2 read as both), so 555 sentences remain. Every
+failing sentence was read with the intended sense or as both; none was read with the other sense.
+
+| Word | Sense | Formal (kept/written) | Casual (kept/written) | Role |
+|---|---|---|---|---|
+| sick | ill | 5/7 | 6/6 | primary |
+| sick | great | 0/0 | 10/11 | primary (rare target) |
+| cool | chilly | 9/9 | 5/6 | primary (rare target) |
+| cool | excellent | 2/2 | 8/9 | primary |
+| wicked | evil | 10/10 | 3/3 | primary |
+| wicked | great | 0/0 | 9/10 | primary |
+| sweet | sugary | 7/9 | 6/6 | primary |
+| sweet | great | 0/0 | 9/11 | primary |
+| chilly | cold | 6/6 | 1/2 | cold_donor |
+| chilly | unfriendly | 6/7 | 1/1 | cold_donor |
+| frosty | cold | 6/7 | 1/1 | cold_donor |
+| frosty | unfriendly | 7/7 | 1/1 | cold_donor |
+| icy | cold | 7/7 | 1/1 | cold_donor |
+| icy | unfriendly | 7/7 | 1/1 | cold_donor |
+| rough | coarse | 5/7 | 1/1 | exploratory |
+| rough | unwell | 3/3 | 3/5 | exploratory |
+| green | colour | 6/6 | 2/2 | exploratory |
+| green | nauseous | 4/4 | 3/4 | exploratory |
+| can | container | 5/5 | 1/1 | pos_control |
+| can | able | 5/5 | 1/1 | pos_control |
+| fly | insect | 5/5 | 1/1 | pos_control |
+| fly | travel_by_air | 5/5 | 1/1 | pos_control |
+
+Register columns are the writer's labels; the reviewers disagreed on 14 sentences. Praise is casual
+only for `sick`, `wicked` and `sweet` (formal praise is unnatural there), so register and sense are
+crossed only for `cool/excellent` and the non-praise senses. Of the 18 ambiguous sentences, the
+reviewers read only 8 as `both`; the abstention set needs rewriting before it is used. In the pair
+`sick/pair/0` the praise variant failed and the illness variant survives, so that pair can't serve as a
+crossed contrast.
+
+Not yet done: the single-WordPiece preflight on John's PC for every word and anchor, per-word key
+angles, the frozen evaluation manifest with the realized split and the k = 0/2/6 training IDs, and the
+locked preregistration. No vectors have been computed on this corpus.
