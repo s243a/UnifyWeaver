@@ -1,0 +1,117 @@
+# Substitution frames: testing word senses with the context held fixed
+
+**Proposal for UnifyWeaver · Draft, not implemented or run**
+
+**Recommendation:** Build a new corpus in which every sentence frame from the observed-sense experiment is filled with several different words: the true word, `[MASK]`, a synonym of the frame's sense, a synonym of the word's *other* sense, an opposite that still fits, and a word that makes no sense there. Compare those fills **within the same frame**, so that topic and register cancel exactly and only the word in the slot changes. Keep #4579's corpus and gates as they are; this is a separate, predeclared test.
+
+## Why
+
+The [observed-sense run (#4579, results at `c30c7e1`)](https://github.com/s243a/UnifyWeaver/blob/c30c7e1/examples/observed_word_sense/results/observed_sense_bert_base.json) found that BERT's last-layer state at the masked slot clustered every sense perfectly (token readout, masked arm `a`: macro ARI 1.00, held-out accuracy 99.4%). Three things in the same run suggest the corpus made that easy:
+
+1. **The two senses of each word come from different topics.** *sick/ill* templates mention doctors, flu and bed; *sick/great* templates mention concerts, tricks and shoes. A vector that holds only context can separate those without knowing anything about the word.
+2. **Register is unbalanced.** *sick/great* is casual only; *cool/chilly* is 36 formal to 4 casual and *cool/excellent* 8 formal to 32 casual. Within the formal register alone, the masked token arm separates *cool*'s senses with ARI **0.19**, against 1.00 for the present word and the midpoint. Most of *cool*'s perfect masked score came from formal versus casual style.
+3. **The concept comparison is thin.** Q3 compares each sense with the anchors *awesome* and *cold*, which have their own 10 templates, disjoint from the target words'. Only ten frames per anchor carry that comparison, and they differ from the targets' frames in topic too.
+
+Each template also contributes four near-duplicate sentences (one filler word changes), so the effective sample is about ten frames per sense, not forty sentences.
+
+## 1. The design: fill each frame several ways
+
+A **frame** is one existing template with one filler, such as *"the doctor said he was too ___ to travel abroad."* Each frame is filled with every role below. All fills of one frame form one **family**; families, not sentences, are the unit for splits and resampling.
+
+| Role | Fill in a *sick/ill* frame | Fill in a *sick/great* frame | Question it answers |
+|---|---|---|---|
+| True word | *sick* | *sick* | The reference vector, as in #4579 |
+| Mask | `[MASK]` | `[MASK]` | What the context alone implies |
+| Same-sense synonym | *ill* | *awesome*, *amazing* | Does a word with the frame's meaning land near the true word? |
+| Other-sense synonym | *awesome*, *amazing* | *ill* | Same frame, wrong meaning: does the vector move away? |
+| Opposite that fits | *healthy*, *fine* | *terrible*, *lame* | Fits the grammar, reverses the meaning |
+| Misfit | *purple*, *wooden* | *purple*, *wooden* | Grammatical, but makes no sense in context |
+
+For *cool*, the same-sense and other-sense synonyms swap between *cold/chilly/icy* and *awesome/amazing*, and the opposites are *warm/hot* (for *chilly*) and *terrible/lame* (for *excellent*).
+
+### How *ill* is used
+
+*ill* is the same-sense synonym in *sick/ill* frames and the other-sense synonym in *sick/great* frames:
+
+- *"she was **ill** for most of the week and missed her classes."* (same sense, natural)
+- *"the doctor said he was too **ill** to travel abroad."* (same sense, natural)
+- *"several workers were **ill** with the flu last winter."* (same sense, natural)
+- *"ugh i'm so **ill** today lol, staying in with soup."* (same sense, but *so ill* reads oddly in casual speech; acceptability label "odd")
+- *"that concert was so **ill** lol."* (other sense: the vector should move away from *sick*-as-great)
+- *"dude your new bike is **ill**!"* (other sense, with a catch, below)
+- *"she landed a **ill** kickflip at the skate park."* (excluded: wrong article, and *ill* rarely goes before a noun)
+
+**The catch:** *ill* has its own slang praise sense (*"that beat is ill"*), much like *sick*. In casual *sick/great* frames, *ill* may be read as praise, so it is not a clean other-sense synonym there. It stays in the corpus tagged `polysemous`, is reported separately, and does not feed the primary test.
+
+## 2. Word lists
+
+Every fill must be one WordPiece in the pinned tokenizer (`bert-base-uncased`, revision `86b5e0934494bd15c9632b12f734a8a67f723594`), so that "the vector for the word" is one row. Checked with that tokenizer:
+
+| Group | One WordPiece | Split (excluded) |
+|---|---|---|
+| ill: synonyms | ill, poorly | unwell, ailing, feverish, nauseous, sickly |
+| ill: opposites | healthy, well, fine, fit, better, recovered | — |
+| great: synonyms | awesome, amazing, great, incredible, fantastic, epic, lit, fire | rad, dope |
+| great: opposites | terrible, awful, lame, boring, bad, trash | mediocre |
+| chilly: synonyms | cold, chilly, freezing, brisk, icy | frosty, nippy |
+| chilly: opposites | warm, hot, mild, humid | balmy |
+| misfits | purple, wooden, square, triangular, metallic, plastic | — |
+
+The *ill* side is the weak spot: *ill* is the only clean adjective, and *poorly* is mostly an adverb. Words with another common sense (*ill*, *lit*, *fire*, *fine*, *well*, *fit*, *better*) are tagged `polysemous` and reported but kept out of the primary test. The final lists are fixed before the run.
+
+## 3. Corpus rules
+
+- **Adjectives only** in the primary roles, so the test separates meaning from part of speech. An optional extra role with a noun in the slot (*refrigerator*, *seven*) shows how much of a shift is grammar alone.
+- **Articles must agree.** Frames with *a ___ X* or *an ___ X* either take an article that matches each fill or are dropped. Mismatched articles are a cue the model can see.
+- **Predicative frames first.** Most frames put the word after *was* or *is*. Frames with the word before a noun are kept only for fills that work there.
+- **Both registers for both senses.** Add casual *ill* frames and formal *great* frames, and formal *excellent* and casual *chilly* frames for *cool*, so every word and sense has at least 8 frames in each register.
+- **Topic-neutral frames.** Add frames that fit both senses (*"honestly, the whole thing was pretty ___."*), extending #4579's eight matched frames, so some families carry no topic cue at all.
+- **Human acceptability labels.** A person marks every filled sentence `natural`, `odd` or `nonsense` before any vectors are computed. These labels, not BERT's own probabilities, decide which sentences count as fitting. Using BERT's probabilities to define fit and then testing BERT's vectors would be circular.
+
+## 4. What to measure
+
+All readouts are taken at the target slot (token readout), last layer, unit-normalised, as in #4579. The pooled readout is reported beside them.
+
+### S1. Within-frame preference (primary)
+
+In each family f, with v(f, w) the vector for fill w:
+
+$$
+\Delta_f = \cos\big(v(f,\text{true}),\, v(f,\text{same-sense})\big) - \cos\big(v(f,\text{true}),\, v(f,\text{other-sense})\big)
+$$
+
+averaged over the role's non-polysemous words. The frame is identical on both sides, so topic, register and position cancel. The prediction is Δ > 0. Reported per word, per sense and per register.
+
+### S2. Clustering by meaning group
+
+Pool every fill of one target word's frames and cluster them, k = number of meaning groups (the two senses' meanings, opposites, misfits). Score with ARI against those groups. A vector that only encoded the frame would group fills by frame, not meaning; ARI against frame identity is reported too.
+
+### S3. Displacement from the mask
+
+For each fill, `cos(v(f, mask), v(f, w))`: how far the word pulls the slot away from what the context implies. The prediction is that `natural` fills stay closer than `nonsense` ones. BERT's own fit score, the probability its pretrained prediction head gives the fill at the masked slot (`BertForMaskedLM`), is reported as a second view and compared with the human labels, never used to define them.
+
+### Opposites
+
+Opposites appear in the same contexts as the words they oppose, so context-trained models often give them high similarity. Whether *terrible* sits nearer *sick*-as-great than *amazing* does is reported as a finding, not gated.
+
+## 5. Predeclared tests (draft; lock before the run)
+
+- **Primary.** S1, token readout, present arm, on `natural` sentences only and non-polysemous words: Δ > 0 for *sick* and for *cool*, each with the 95% family-bootstrap interval above 0, **and** the trained model's Δ minus the mean of the three random-weight copies' Δ above 0 with its paired interval above 0 (the same draws for every model, as in #4579).
+- **Register check.** The primary holds within each register that has at least 8 families for both senses. If it holds overall but fails within a register, that is reported as register-driven.
+- **Secondary, reported only.** S2 ARI against meaning and against frame; S3 by acceptability label; the opposites; the polysemous words, including *ill* in casual praise frames; the noun-slot control; the masked and midpoint arms.
+- **No swaps.** If the primary fails, no other readout or arm is substituted for it.
+
+## 6. Relation to other work
+
+- **#4579** keeps its corpus, gates and results unchanged. This corpus is new and is reported separately.
+- **#4583** (masked-context sense mapping) needs a fresh, human-checked corpus split by template family, and its third claim needs sentence pairs ranked by meaning. These families can serve both: the same-sense and other-sense fills are ready-made positive and distractor pairs.
+- **#4578**'s concept map (praise anchored by *awesome*, cold temperature by *cold*) supplies the synonym groups' concepts.
+
+## 7. First slice
+
+1. Extend `examples/observed_word_sense/corpus.py` with a frame builder that takes each frame and the word lists and emits one family per frame, with the role, register and polysemy tags.
+2. Write the acceptability sheet (one row per filled sentence, no vectors) for a human pass.
+3. CPU unit tests: every fill is one WordPiece; articles agree; no family is split across train and test; the frame text is identical across a family except at the slot; no gold label or acceptability label is an input to any vector.
+4. One pinned GPU run on John's PC with the trained model and the three random-weight copies. A few hundred sentences, about a minute, as before.
+
+The deliverable is not a better ARI. It is evidence, with topic and register held fixed, on whether the slot's vector follows the word's meaning or just its frame.
