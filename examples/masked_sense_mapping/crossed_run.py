@@ -129,7 +129,8 @@ def reversal(rows, sents, families=None):
             continue
         n += 1
         ok += all(m["margin_deg"] > 0 for m in ms)
-    return {"pairs": n, "reversed": ok, "share": ok / n if n else None}
+    return {"eligible_pairs": len(by), "unavailable_pairs": len(by) - n, "pairs": n, "reversed": ok,
+            "share": ok / n if n else None}
 
 
 def family_scores(rows, sents, families, rare_sense):
