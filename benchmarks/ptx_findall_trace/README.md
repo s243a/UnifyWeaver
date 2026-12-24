@@ -1,0 +1,231 @@
+# Workload traces for bounded findall/3 row kernels
+
+Step 3 of the findall design-space doc (§7, "collect real workload
+traces"). The question: before building faster stable packing (step 4),
+does producing a list actually dominate cost on real inputs, and if not,
+what does (proof enumeration, output padding, JIT)? Plan reviewed by
+[dot] in #dot-notes before the code.
+
+## What is measured
+
+Each config pairs a `findall/3` predicate with a **count control** on the
+same facts, key mode and rows:
+
+```prolog
+kids(F, L)  :- findall(C, child(F, C), L).        nkids(F, N)  :- aggregate_all(count, child(F, _), N).
+items(F, L) :- findall(I, placed(F, I), L).       nitems(F, N) :- aggregate_all(count, placed(F, _), N).
+ups(X, L)   :- findall(A, anc(X, A), L).          nups(X, N)   :- aggregate_all(count, anc(X, _), N).
+anc(X, X).
+anc(X, A) :- parent(X, P), anc(P, A).             % :- ptx_bound(anc/2, max_depth(K))
+```
+
+The control shares the enumeration (`enum`) but skips template
+collection and uses a reduction instead of stable prefix/element packing.
+So **findall minus count is the incremental cost of producing a list**
+(extra stores, template handling, different generated code), not pure
+packing time ([dot]). Paired absolute times and deltas are reported, not
+a "fraction of runtime due to packing".
+
+Counts are kept apart ([dot]): `S_declared` (`max_answers(S)`),
+`S_classifier` (the classifier's `slots(N)` label), `slot_tables` (the
+physical table width the lowering emitted, from the loaded facts' max per
+key) and the **live** answers per sampled row (A, min/median/p90/p99/max,
+share empty, share over M).
+
+Per config, `size` (CPU) records IR ops, PTX instructions, lowering and
+emit time, table cells, and parity; `gpu` (CUDA) runs each findall/count
+pair in a **fresh subprocess** (`CUDA_CACHE_DISABLE=1`) and records:
+
+- cold phases separately: CUDA init, PTX emit, table upload, JIT, first call;
+- peak host RSS (sampled by the parent) and peak GPU memory;
+- a correctness gate before any timing: the GPU against the Python
+  reference on the first `--check-rows` rows (ordered duplicates, empty
+  lists, `incomplete` past M or past the walk bound);
+- warmed timing per batch size R: 5 warmups, 20 trials, findall/count
+  order rotated each trial, CUDA events for the op and for the row kernel
+  alone, wall clock for end to end (host rows in, results back);
+- output bytes: the dense `R·(M+3)·4` against a CSR equivalent with
+  offsets, the true answer count on complete rows and the rows over M.
+
+A config that passes the RAM cap (`--ram-cap-mb`, default 6,144) or wall
+cap (`--wall-cap-s`, default 600) is killed and recorded as
+`censored_ram`/`censored_wall` with the phase it reached (lowering vs JIT
+vs device allocation): a meaningful censored observation, not a failed
+run ([dot]). Trimmed timings are never extrapolated to the real size.
+
+The reference itself is checked against SWI (`ptx_row_oracle`) and the
+simulator on a stratified sample in `size` (widest key, keys at M and
+M + 1, an empty key, a repeated witness, a seeded uniform draw) and on
+every row of small trees in `tests/test_ptx_findall_trace.py`.
+
+## Workloads
+
+- **Public, seeded synthetic** (`--synthetic family[:nodes[:width[:seed]]]`):
+  `empty` (rows are leaves), `sparse`, `dense` (every row at S),
+  `repeated` (each child fact twice), `hub` (one hot key in the rows),
+  `powerlaw` (preferential attachment), `matched` (fan-outs drawn from a
+  binned histogram, e.g. the private tree's, via `--histogram`).
+- `--hub w` adds a copy with a hub of width w **outside** the sampled rows,
+  so the compiled S grows while the sampled answers stay the same; varying
+  M then changes packing independently ([dot]).
+- `--trim k` adds a copy keeping the first k facts per key, marked trimmed.
+- **Private** (John's PC only): `--private-edges` (TSV `child<TAB>parent`,
+  the Pearltrees folder tree, every parent link kept in order) and
+  `--private-placements` (TSV `item<TAB>folder`, bookmark placements with
+  their multiplicity and order). IDs are renumbered 1..N in first-seen
+  order in memory. `parent/2` for the walk takes each folder's first parent.
+
+**Privacy.** Private facts and rows exist only in memory and in a job file
+under `--scratch` (default `~/.cache/ptx_findall_trace`, outside the repo,
+deleted after each config). Every record written to `--out` holds counts,
+binned histograms and timings only: no names, IDs, URLs, topology or
+per-row values. Private records are not committed.
+
+## Running
+
+From the repo root (needs `swipl`; `gpu` needs PyTorch with CUDA and
+`cuda-python`, as `examples/ptx_rows/gpu_check.py`):
+
+```bash
+T=benchmarks/ptx_findall_trace/findall_trace.py
+# counts only (safe to share)
+python3 $T stats --private-edges E.tsv --private-placements P.tsv
+# CPU sizes and parity
+python3 $T size --synthetic powerlaw:6000 --trim 16 --hub 128 --preds kids,ups --out size.jsonl
+# GPU (one subprocess per findall/count pair)
+python3 $T gpu --synthetic powerlaw:6000 --preds kids --M 4,16,64,full --R 1024,16384,262144 --out gpu.jsonl
+python3 benchmarks/ptx_findall_trace/report.py size.jsonl gpu.jsonl
+```
+
+Size on CPU first, then run a small GPU matrix around the real S and M,
+not the whole product ([dot]). `--max-ops` (default 150,000) skips a
+findall kernel above that size as `not_attempted`; `--stage-budget-s`
+(default 3 h) bounds the whole GPU stage.
+
+## Decision rule (declared before the GPU run)
+
+- If the incremental list cost dominates matched warmed time, **or** the
+  findall kernel hits the JIT/RAM cap while its count control fits: try
+  stable packing (step 4) first.
+- If the count control itself hits the cap at real S: prioritize proof
+  iteration (§5E).
+- If allocation or transfer of padding is the demonstrated bottleneck (not
+  just a large byte ratio): compare a ragged representation (§5D).
+
+These may coexist. The primary paired comparison uses M large enough for
+every sampled row to finish (`M_full`); smaller M is an over-width
+experiment, reported with its completion rate, not as an equivalent
+answer.
+
+## GPU results (John's PC, GTX 1660 SUPER, c7d103b, Dec 23)
+
+Public records and their tables: [results/](results/) ([TABLES.md](results/TABLES.md)).
+Every config that finished passed the correctness gate: the first 16,384
+of the timed rows (all 1,024 in the smoke) against the reference, 0
+wrong. The private Pearltrees run (folder tree and bookmark placements)
+was reported as counts and timings only and is not committed.
+
+`powerlaw:6000`, `kids/2`, S = 175, R = 262,144 rows, kernel ms (CUDA
+events, median of 20) and cold JIT seconds. "Over M" is the timed rows
+whose answers don't fit (those rows are `incomplete`, so small M is not
+the same answer as M = 175):
+
+| M | over M | findall IR ops | kernel ms findall / count | JIT s findall / count | peak host RSS (pair child) |
+|---:|---:|---:|---|---|---:|
+| 4 | 12,535 | 2,817 | 8.6 / 12.6 | 0.84 / 0.11 | 1.0 GB |
+| 16 | 1,574 | 7,029 | 17.2 / 13.1 | 2.5 / 0.11 | 1.1 GB |
+| 64 | 130 | 23,877 | 59.8 / 12.9 | 12.9 / 0.11 | 1.6 GB |
+| 175 (every row finishes) | 0 | 62,835 | 141.1 / 13.2 | 78.3 / 0.11 | 3.1 GB |
+| 175, hub of 256 (S = 256) | 0 | 91,836 | 366.2 / 23.4 | 223.6 / 0.23 | 4.9 GB |
+
+Notes on reading these ([dot] on the results):
+
+- **First call.** The records' `first_call_s` after the JIT phase is 75.7 s
+  at M = 175 and 228.8 s with the hub. That is a second JIT, a harness
+  bug fixed after this run: the child loaded the module for the device
+  `cuda` and the op's first call loaded it again for `cuda:0`. So the
+  cold cost of one load is the JIT column, and the peak RSS, which is
+  for the whole findall/count child process and not per role, may
+  include two loaded copies. The child now records the op's kernel and
+  table cache entries after the first call and stops unless both are 1.
+  Use the corrected harness for all new before/after measurements.
+- **End to end.** At M = 175, 230 ms end to end (rows in from the host,
+  results back) against 143 ms for the resident op is about 87 ms of
+  host and transfer overhead in aggregate, not a measured copy time. The
+  4.2 MB CSR size is what a CSR layout would hold, not a measured one.
+  This does not establish padding transfer as a bottleneck.
+- **Small M.** At M = 4 the findall kernel was faster than its count
+  control (8.6 against 12.6 ms; 17.3 against 23.3 ms with the hub). 4.8%
+  of those rows are over width and the two kernels compile to different
+  code, so that is not a full-result comparison; the control is not a
+  strict lower bound at small M.
+- **Private placements.** At the width every folder needs (M = 222,
+  100,576 ops) the findall child reached its 600 s budget during its
+  first call (that is the child's wall cap, not a measured 600 s call).
+  This was observed under the old double-load harness, so it does not
+  establish that the corrected harness would reach 600 s or 4.9 GB
+  ([dot]); likewise every peak RSS here is a historical pair-process
+  peak, not the expected new one. The child runs the list before the
+  count, so that child measured no count; the count for the same facts, S and rows ran in the M = 64
+  config (a count does not depend on M): kernel 3.2 ms, JIT 0.14 s.
+- **Caps.** The RAM and wall caps supervise the GPU child only. Lowering
+  and export run in the parent, outside them, and `--stage-budget-s` is
+  checked between configs. Guard that phase before much larger private
+  runs.
+- The bounded ancestor walk (`ups/2`, S = 16) stays small: 0.63 against
+  0.21 ms at M = 16.
+
+### Against the decision rule
+
+- **Rule 1 holds.** At M = 175, with identical fact tables and no row over
+  width, the list kernel takes 141 against 13 ms (366 against 23 ms with
+  the hub), the gap grows with M at fixed S, and the JIT and host RAM
+  follow while the count control stays at 0.1-0.2 s. That is strong
+  evidence of incremental list-production cost, though not an isolated
+  packing timer. So **stable dense packing (step 4) comes first** ([dot]
+  agrees). First before/after pair: the public `powerlaw:6000` M = 175
+  stress case and the histogram-matched M = 32 case (1.999 against
+  0.471 ms).
+- **Rule 2 does not hold.** No count control came near a cap (JIT at most
+  0.23 s, kernel at most 23 ms).
+- **Rule 3 is not shown.** Ragged output and proof iteration wait until
+  the step 4 comparison.
+
+## CPU results (public synthetic, main 170d09c)
+
+See [CPU_SIZES.md](CPU_SIZES.md).
+
+## Run on John's PC (GTX 1660 SUPER)
+
+One GPU queue item, about 3 hours at most. Start after any GPU job already
+running or queued has finished, and don't overlap other GPU work.
+
+1. Check out this branch in its own worktree. Needs `swipl`, PyTorch with
+   CUDA and `cuda-python`, as `examples/ptx_rows/gpu_check.py`.
+2. Private data, kept off GitHub: write two TSVs under
+   `~/.cache/ptx_findall_trace/private/` (outside the repo, never committed):
+   `folders.tsv`, one line `child_folder<TAB>parent_folder` per parent link
+   of the Pearltrees folder hierarchy the filing/gating work uses (every
+   link, in file order); `placements.tsv`, one line `bookmark<TAB>folder`
+   per bookmark placement (repeats and order kept). Any string IDs.
+3. From the worktree root:
+
+```bash
+T=benchmarks/ptx_findall_trace/findall_trace.py; O=~/.cache/ptx_findall_trace
+P="--private-edges $O/private/folders.tsv --private-placements $O/private/placements.tsv"
+python3 $T stats $P > $O/stats.json
+python3 $T size $P --trim 16 --trim 64 --preds kids,items,ups --M 1,4,16,64,full --out $O/size_private.jsonl
+# smoke: the harness's first CUDA run; fix only harness code if it breaks
+python3 $T gpu --synthetic powerlaw:2000 --preds kids --M 4,full --R 1024 --out $O/gpu_smoke.jsonl
+python3 $T gpu --synthetic powerlaw:6000 --hub 256 --preds kids,ups --M 4,16,64,full --R 1024,16384,262144 --out $O/gpu_public.jsonl
+python3 $T gpu $P --trim 16 --trim 64 --preds kids,items,ups --M 4,16,64,full --R 1024,16384,262144 --out $O/gpu_private.jsonl
+python3 $T gpu --synthetic matched:6000 --histogram $O/stats.json --preds kids --M 4,16,64,full --R 1024,16384,262144 --out $O/gpu_matched.jsonl
+python3 benchmarks/ptx_findall_trace/report.py $O/gpu_smoke.jsonl $O/gpu_public.jsonl $O/gpu_matched.jsonl
+python3 benchmarks/ptx_findall_trace/report.py $O/size_private.jsonl $O/gpu_private.jsonl
+```
+
+4. Commit only the public records (`gpu_smoke`, `gpu_public`,
+   `gpu_matched`, and the `fanout_bins`/`placed_bins` of `stats.json`)
+   under `benchmarks/ptx_findall_trace/results/` with their tables.
+   Private size and GPU records stay on the PC; their tables (counts and
+   timings only) go in the run's report, not the repo.

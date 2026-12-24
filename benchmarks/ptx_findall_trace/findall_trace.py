@@ -1,0 +1,680 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 John William Creighton (@s243a)
+"""Workload traces for bounded findall/3 row kernels (findall design-space
+doc, section 7 step 3).
+
+Each config pairs a findall/3 predicate with a count control on the same
+facts, key mode and rows ([dot]: the control shares the enumeration and
+skips template collection and packing, so findall minus count is the extra
+cost of producing a list, not "pure packing"):
+
+    kids(F, L)  :- findall(C, child(F, C), L).        nkids(F, N)  :- aggregate_all(count, child(F, _), N).
+    items(F, L) :- findall(I, placed(F, I), L).       nitems(F, N) :- aggregate_all(count, placed(F, _), N).
+    ups(X, L)   :- findall(A, anc(X, A), L).          nups(X, N)   :- aggregate_all(count, anc(X, _), N).
+
+with ``anc/2`` the bounded parent walk at ``max_depth(K)``.
+
+Stages (run from the repo root):
+
+    # Counts only, safe to share: sizes, fan-out bins, depth.
+    python3 benchmarks/ptx_findall_trace/findall_trace.py stats --private-edges E.tsv [--private-placements P.tsv]
+
+    # CPU: lower every config, IR ops, PTX instructions, emitted slots,
+    # reference vs SWI oracle and simulator on a stratified row sample.
+    python3 benchmarks/ptx_findall_trace/findall_trace.py size --synthetic powerlaw:4096 ... --out size.jsonl
+
+    # GPU (CUDA): one fresh subprocess per config pair, RAM and wall caps.
+    python3 benchmarks/ptx_findall_trace/findall_trace.py gpu --synthetic powerlaw:4096 ... --out gpu.jsonl
+
+Private data (``--private-edges``/``--private-placements``) stays on the
+machine: facts and rows are kept in memory or in ``--scratch`` (default
+``~/.cache/ptx_findall_trace``, outside the repo) and every record written
+to ``--out`` holds counts and timings only.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import random
+import resource
+import statistics
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(REPO / "src"))
+sys.path.insert(0, str(HERE))
+
+import workloads as W  # noqa: E402
+from unifyweaver.targets.wam_circuit_py import ptx_rows as R  # noqa: E402
+
+PREDS = {
+    # name: (findall pred, count pred, table)
+    "kids": ("kids/2", "nkids/2", "child"),
+    "items": ("items/2", "nitems/2", "placed"),
+    "ups": ("ups/2", "nups/2", "parent"),
+}
+
+
+# --------------------------------------------------------------------------
+# Programs and the Python reference
+# --------------------------------------------------------------------------
+def program(pred: str, *, n: int, s: int, m: int, k: int) -> Tuple[str, str]:
+    """(program text, facts table) for a findall pred and its count control."""
+    head = f":- ptx_id_domain({n}).\n"
+    if pred == "kids":
+        return head + f"""
+:- ptx_table(child/2, [max_answers({s})]).
+:- mode(kids(+, -)).
+:- ptx_id_inputs(kids/2, [1]).
+:- ptx_list_output(kids/2, 2, max_length({m})).
+kids(F, L) :- findall(C, child(F, C), L).
+:- mode(nkids(+, -)).
+:- ptx_id_inputs(nkids/2, [1]).
+nkids(F, N) :- aggregate_all(count, child(F, _), N).
+""", "child"
+    if pred == "items":
+        return head + f"""
+:- ptx_table(placed/2, [max_answers({s})]).
+:- mode(items(+, -)).
+:- ptx_id_inputs(items/2, [1]).
+:- ptx_list_output(items/2, 2, max_length({m})).
+items(F, L) :- findall(I, placed(F, I), L).
+:- mode(nitems(+, -)).
+:- ptx_id_inputs(nitems/2, [1]).
+nitems(F, N) :- aggregate_all(count, placed(F, _), N).
+""", "placed"
+    if pred == "ups":
+        return head + f"""
+:- ptx_table(parent/2, [key([1]), ids([2])]).
+:- ptx_bound(anc/2, max_depth({k})).
+anc(X, X).
+anc(X, A) :- parent(X, P), anc(P, A).
+:- mode(ups(+, -)).
+:- ptx_id_inputs(ups/2, [1]).
+:- ptx_list_output(ups/2, 2, max_length({m})).
+ups(X, L) :- findall(A, anc(X, A), L).
+:- mode(nups(+, -)).
+:- ptx_id_inputs(nups/2, [1]).
+nups(X, N) :- aggregate_all(count, anc(X, _), N).
+""", "parent"
+    raise ValueError(pred)
+
+
+class Reference:
+    """Every row's answer from the facts, in SWI's order, for the whole batch."""
+
+    def __init__(self, w: W.Workload, pred: str, m: int, k: int) -> None:
+        self.pred, self.m, self.k = pred, m, k
+        if pred == "kids":
+            self.lists = w.children()
+        elif pred == "items":
+            self.lists = w.items()
+        else:
+            par = w.parent_of()
+            self.lists = {}
+            depth = W.depths(w)
+            for x in range(1, w.n + 1):
+                path, y = [x], x
+                while y in par and len(path) <= k + 1:
+                    y = par[y]
+                    path.append(y)
+                self.lists[x] = path if depth[x] <= k else None   # None: past the bound
+
+    def live(self, x: int) -> int:
+        """Proofs findall/3 would collect (the bounded walk's count when complete)."""
+        v = self.lists.get(x, [])
+        return len(v) if v is not None else self.k + 2
+
+    def findall(self, x: int) -> Dict[str, Any]:
+        v = self.lists.get(x, [])
+        if v is None or len(v) > self.m:
+            return {"status": "incomplete", "outputs": None, "bad": 0}
+        return {"status": "ok", "outputs": [list(v)], "bad": 0}
+
+    def count(self, x: int) -> Dict[str, Any]:
+        v = self.lists.get(x, [])
+        if v is None:
+            return {"status": "incomplete", "outputs": None, "bad": 0}
+        return {"status": "ok", "outputs": [len(v)], "bad": 0}
+
+
+def same(got: Dict[str, Any], want: Dict[str, Any]) -> bool:
+    if got["status"] != want["status"] or int(got.get("bad", 0)) != int(want.get("bad", 0)):
+        return False
+    if want["status"] == "ok" and not int(want.get("bad", 0)):
+        return R._ints(got["outputs"]) == R._ints(want["outputs"])
+    return True
+
+
+def stratified(w: W.Workload, ref: Reference, m: int, n_random: int, seed: int) -> List[int]:
+    """Rows for the SWI and simulator checks: the widest key (hub), keys at
+    M and M + 1 live answers, an empty key, a repeated-witness key, and a
+    seeded uniform draw ([dot])."""
+    rng = random.Random(seed)
+    keys = list(range(1, w.n + 1))
+    picks: List[int] = []
+
+    def first(pred):
+        for x in keys:
+            if pred(x) and x not in picks:
+                picks.append(x)
+                return
+
+    first(lambda x: ref.live(x) == max(ref.live(y) for y in keys))
+    first(lambda x: ref.live(x) == m)
+    first(lambda x: ref.live(x) == m + 1)
+    first(lambda x: ref.live(x) == 0)
+    first(lambda x: ref.lists.get(x) and len(set(ref.lists[x])) < len(ref.lists[x]))
+    pool = [x for x in w.rows if x not in picks]
+    picks += rng.sample(pool, min(n_random, len(pool)))
+    return picks
+
+
+# --------------------------------------------------------------------------
+# Workload selection
+# --------------------------------------------------------------------------
+def build_workloads(args) -> List[W.Workload]:
+    out: List[W.Workload] = []
+    for spec in args.synthetic or []:
+        parts = spec.split(":")
+        fam = parts[0]
+        nodes = int(parts[1]) if len(parts) > 1 else 4096
+        width = int(parts[2]) if len(parts) > 2 else 16
+        seed = int(parts[3]) if len(parts) > 3 else 0
+        hist = None
+        if fam == "matched":
+            hist = json.loads(Path(args.histogram).read_text())["fanout_bins"]
+        w = W.synthetic(fam, nodes=nodes, width=width, seed=seed, histogram=hist)
+        w.name = spec
+        out.append(w)
+    if args.private_edges:
+        out.append(W.load_private(args.private_edges, args.private_placements))
+    final: List[W.Workload] = []
+    for w in out:
+        final.append(w)
+        for k in args.trim or []:
+            final.append(W.trim(w, k))
+        for h in args.hub or []:
+            final.append(W.add_hub(w, h))
+    return final
+
+
+def m_values(spec: str, ref_full: int) -> List[int]:
+    out = []
+    for tok in spec.split(","):
+        out.append(ref_full if tok == "full" else int(tok))
+    return sorted(set(out))
+
+
+def configs(args, w: W.Workload) -> List[Dict[str, Any]]:
+    cfgs = []
+    depth = W.depths(w)
+    for pred in args.preds.split(","):
+        if pred == "items" and not w.placed:
+            continue
+        if pred == "ups" and (w.trimmed or w.hub):
+            continue        # trimming or a hub changes the tree, not the walk's workload
+        if pred == "ups":
+            k = args.K if args.K is not None else max(depth[x] for x in w.rows)
+            full = max(min(depth[x], k) + 1 for x in w.rows)
+            s = 1
+        else:
+            k = 0
+            table = "child" if pred == "kids" else "placed"
+            s = max(1, w.max_per_key(table))
+            groups = w.children() if pred == "kids" else w.items()
+            full = max([len(groups.get(x, [])) for x in w.rows] + [1])
+        for m in [v for v in m_values(args.M, full) if v <= full]:
+            cfgs.append({"workload": w.name, "private": w.private, "trimmed": w.trimmed,
+                         "hub": w.hub, "pred": pred, "S_declared": s, "M": m, "K": k,
+                         "M_full": full})
+    return cfgs
+
+
+def facts_for(w: W.Workload, table: str) -> str:
+    return w.facts(table)
+
+
+def cfg_key(c: Dict[str, Any]) -> str:
+    return f"{c['workload']}|t{c['trimmed']}|h{c['hub']}|{c['pred']}|M{c['M']}|K{c['K']}"
+
+
+# --------------------------------------------------------------------------
+# size (CPU)
+# --------------------------------------------------------------------------
+def ptx_instructions(ptx: str) -> int:
+    n = 0
+    for line in ptx.splitlines():
+        t = line.strip()
+        if not t or t.startswith(("//", ".", "{", "}")) or t.endswith(":"):
+            continue
+        n += 1
+    return n
+
+
+def classifier_slots(text: str, pi: str) -> Optional[int]:
+    """The classifier's slots(N) for the findall or count label of ``pi``."""
+    done = subprocess.run(["swipl", str(HERE / "classify_slots.pl")], input=f"{pi}.\n{text}",
+                          capture_output=True, text=True, cwd=str(REPO))
+    try:
+        a, b = done.stdout.split()
+        vals = json.loads(a) + json.loads(b)
+        return max(vals) if vals else None
+    except ValueError:
+        return None
+
+
+def lower_pair(w: W.Workload, c: Dict[str, Any]) -> Dict[str, Any]:
+    text, table = program(c["pred"], n=w.n, s=c["S_declared"], m=c["M"], k=c["K"])
+    facts = facts_for(w, table)
+    fpred, cpred, _ = PREDS[c["pred"]]
+    out: Dict[str, Any] = {"text": text, "facts": facts}
+    for role, p in (("findall", fpred), ("count", cpred)):
+        t0 = time.perf_counter()
+        try:
+            e = R.lower([], p, facts, program_text=text)
+        except Exception as exc:  # a refusal or a lowering failure is a result too
+            out[role] = {"error": type(exc).__name__, "reason": str(exc)[:300],
+                         "lower_s": round(time.perf_counter() - t0, 3)}
+            continue
+        lower_s = time.perf_counter() - t0
+        t0 = time.perf_counter()
+        rp = R.RowPredicate(e)
+        emit_s = time.perf_counter() - t0
+        tables = [t["name"] for t in e["case"]["decls"]["tables"]]
+        slots = sum(1 for t in tables if t.endswith("_present"))   # physical table width
+        out[role] = {"export": e, "rp": rp, "ir_ops": len(e["case"]["ops"]),
+                     "S_classifier": classifier_slots(text, p),
+                     "ptx_instr": ptx_instructions(rp.ptx), "slot_tables": slots,
+                     "table_cells": len(rp.host_tables), "lower_s": round(lower_s, 3),
+                     "emit_s": round(emit_s, 3)}
+    return out
+
+
+def size_stage(args) -> None:
+    ws = build_workloads(args)
+    sink = open(args.out, "a") if args.out else None
+    for w in ws:
+        summ = W.summary(w)
+        rec0 = {"kind": "workload", **summ}
+        emit(rec0, sink)
+        for c in configs(args, w):
+            ref = Reference(w, c["pred"], c["M"], c["K"])
+            live = [ref.live(x) for x in w.rows]
+            rec: Dict[str, Any] = {"kind": "size", **c, "live": W.live_stats(live),
+                                   "share_over_M": round(sum(1 for v in live if v > c["M"]) / len(live), 4)}
+            pair = lower_pair(w, c)
+            for role in ("findall", "count"):
+                r = pair[role]
+                rec[role] = {k: v for k, v in r.items() if k not in ("export", "rp")}
+            if "rp" in pair["findall"] and "rp" in pair["count"]:
+                rec["delta_ir_ops"] = pair["findall"]["ir_ops"] - pair["count"]["ir_ops"]
+                rec["delta_ptx_instr"] = pair["findall"]["ptx_instr"] - pair["count"]["ptx_instr"]
+                rec["parity"] = parity(w, c, ref, pair, args)
+            emit(rec, sink)
+    if sink:
+        sink.close()
+
+
+def parity(w, c, ref, pair, args) -> Dict[str, Any]:
+    rows = stratified(w, ref, c["M"], args.sample, args.seed)
+    fpred, cpred, _ = PREDS[c["pred"]]
+    res: Dict[str, Any] = {"rows": len(rows)}
+    want_f = [ref.findall(x) for x in rows]
+    want_c = [ref.count(x) for x in rows]
+    if not args.no_oracle:
+        t0 = time.perf_counter()
+        of = R.oracle([], fpred, pair["facts"], [[x] for x in rows], program_text=pair["text"])
+        oc = R.oracle([], cpred, pair["facts"], [[x] for x in rows], program_text=pair["text"])
+        res["oracle_s"] = round(time.perf_counter() - t0, 2)
+        res["ref_vs_swi"] = sum(same(g, wt) for g, wt in zip(of, want_f)) + \
+            sum(same(g, wt) for g, wt in zip(oc, want_c))
+        res["of"] = 2 * len(rows)
+    # The simulator costs about a microsecond per instruction per row.
+    budget = max(4, int(args.sim_budget / max(1, pair["findall"]["ptx_instr"])))
+    srows = rows[:budget]
+    t0 = time.perf_counter()
+    sf = pair["findall"]["rp"].run_cpu([[x] for x in srows])
+    sc = pair["count"]["rp"].run_cpu([[x] for x in srows])
+    res["sim_rows"] = len(srows)
+    res["sim_s"] = round(time.perf_counter() - t0, 2)
+    res["sim_vs_ref"] = sum(same(g, ref.findall(x)) for g, x in zip(sf, srows)) + \
+        sum(same(g, ref.count(x)) for g, x in zip(sc, srows))
+    res["sim_of"] = 2 * len(srows)
+    res["ok"] = res["sim_vs_ref"] == res["sim_of"] and res.get("ref_vs_swi", 0) == res.get("of", 0)
+    return res
+
+
+def emit(rec: Dict[str, Any], sink) -> None:
+    line = json.dumps(rec, sort_keys=True)
+    print(line, flush=True)
+    if sink:
+        sink.write(line + "\n")
+        sink.flush()
+
+
+# --------------------------------------------------------------------------
+# gpu (CUDA), parent side
+# --------------------------------------------------------------------------
+def rss_kb(pid: int) -> int:
+    """Resident set of a process and its children (kB), from /proc."""
+    total = 0
+    try:
+        out = subprocess.run(["ps", "-o", "rss=", "--ppid", str(pid)], capture_output=True, text=True)
+        total += sum(int(x) for x in out.stdout.split() if x.isdigit())
+        with open(f"/proc/{pid}/status") as fh:
+            for line in fh:
+                if line.startswith("VmRSS:"):
+                    total += int(line.split()[1])
+    except (FileNotFoundError, ProcessLookupError):
+        pass
+    return total
+
+
+def gpu_stage(args) -> None:
+    ws = build_workloads(args)
+    scratch = Path(os.path.expanduser(args.scratch))
+    scratch.mkdir(parents=True, exist_ok=True)
+    sink = open(args.out, "a") if args.out else None
+    t_stage = time.perf_counter()
+    for w in ws:
+        emit({"kind": "workload", **W.summary(w)}, sink)
+        for c in configs(args, w):
+            if time.perf_counter() - t_stage > args.stage_budget_s:
+                emit({"kind": "skipped", **c, "reason": "stage wall budget"}, sink)
+                continue
+            pair = lower_pair(w, c)
+            base = {"kind": "gpu", **c,
+                    "findall_ir_ops": pair["findall"].get("ir_ops"),
+                    "count_ir_ops": pair["count"].get("ir_ops")}
+            if "export" not in pair["findall"] or "export" not in pair["count"]:
+                emit({**base, "outcome": "lowering_refused",
+                      "findall": {k: v for k, v in pair["findall"].items() if k not in ("export", "rp")},
+                      "count": {k: v for k, v in pair["count"].items() if k not in ("export", "rp")}}, sink)
+                continue
+            roles = ["findall", "count"]
+            if pair["findall"]["ir_ops"] > args.max_ops:
+                # The count control still runs: if it alone hits a cap, that
+                # points at proof iteration rather than packing ([dot]).
+                roles = ["count"]
+                base["findall_outcome"] = f"not_attempted: IR ops over --max-ops {args.max_ops}"
+            if pair["count"]["ir_ops"] > args.max_ops:
+                emit({**base, "outcome": "not_attempted", "reason": f"IR ops over --max-ops {args.max_ops}"}, sink)
+                continue
+            ref = Reference(w, c["pred"], c["M"], c["K"])
+            job = tempfile.NamedTemporaryFile("w", suffix=".json", dir=scratch, delete=False)
+            rmax = max(args.R)
+            rows = W.sample_rows(w, rmax, args.seed)
+            json.dump({**{r: pair[r]["export"] for r in roles}, "roles": roles,
+                       "rows": rows, "R": args.R, "warmups": args.warmups, "trials": args.trials,
+                       "want_findall": [ref.findall(x) for x in rows[:args.check_rows]],
+                       "want_count": [ref.count(x) for x in rows[:args.check_rows]],
+                       "live": [ref.live(x) for x in rows], "M": c["M"],
+                       "jit_opt_level": args.jit_opt_level}, job)
+            job.close()
+            rec = run_child(job.name, args)
+            os.unlink(job.name)
+            live = [ref.live(x) for x in rows]
+            rec.update(base)
+            rec["live_sampled"] = W.live_stats(live)
+            emit(rec, sink)
+    if sink:
+        sink.close()
+
+
+def run_child(job: str, args) -> Dict[str, Any]:
+    env = dict(os.environ, CUDA_CACHE_DISABLE="1")
+    t0 = time.perf_counter()
+    errf = tempfile.TemporaryFile("w+")
+    p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "child", job],
+                         stdout=subprocess.PIPE, stderr=errf, text=True, env=env,
+                         cwd=str(REPO))
+    peak, phase, lines = 0, "start", []
+    import selectors
+    sel = selectors.DefaultSelector()
+    sel.register(p.stdout, selectors.EVENT_READ)
+    outcome = None
+    while True:
+        if p.poll() is not None:
+            lines += p.stdout.read().splitlines()
+            break
+        for _key, _ in sel.select(timeout=0.2):
+            line = p.stdout.readline()
+            if line:
+                lines.append(line.rstrip("\n"))
+        for line in lines[-3:]:
+            if line.startswith("PHASE "):
+                phase = line.split(" ", 1)[1]
+        peak = max(peak, rss_kb(p.pid))
+        if peak > args.ram_cap_mb * 1024:
+            p.kill()
+            outcome = "censored_ram"
+        elif time.perf_counter() - t0 > args.wall_cap_s:
+            p.kill()
+            outcome = "censored_wall"
+        if outcome:
+            p.wait()
+            break
+    wall = time.perf_counter() - t0
+    result: Dict[str, Any] = {}
+    for line in lines:
+        if line.startswith("RESULT "):
+            result = json.loads(line[7:])
+    for line in lines:
+        if line.startswith("PHASE "):
+            phase = line.split(" ", 1)[1]
+    errf.seek(0)
+    err = errf.read()[-1500:]
+    errf.close()
+    if outcome is None:
+        outcome = "ok" if p.returncode == 0 and result else f"child_exit_{p.returncode}"
+    out = {"outcome": outcome, "last_phase": phase, "child_wall_s": round(wall, 2),
+           "peak_host_rss_mb": round(peak / 1024, 1), **result}
+    if outcome != "ok":
+        out["stderr_tail"] = err
+    return out
+
+
+# --------------------------------------------------------------------------
+# gpu (CUDA), child side: one fresh process per config pair
+# --------------------------------------------------------------------------
+def timed(fn, cuda: bool) -> float:
+    """ms of one call: CUDA events on the GPU, the wall clock on the dry run."""
+    import torch
+    if not cuda:
+        t = time.perf_counter()
+        fn()
+        return (time.perf_counter() - t) * 1e3
+    a, b = torch.cuda.Event(enable_timing=True), torch.cuda.Event(enable_timing=True)
+    a.record()
+    fn()
+    b.record()
+    b.synchronize()
+    return a.elapsed_time(b)
+
+
+def child(job_path: str) -> None:
+    job = json.loads(Path(job_path).read_text())
+
+    def phase(name):
+        print(f"PHASE {name}", flush=True)
+
+    res: Dict[str, Any] = {"cold": {}, "warm": {}}
+    t0 = time.perf_counter()
+    phase("cuda_init")
+    import torch
+    cuda = torch.cuda.is_available()
+    # An indexed device: RowPredicateOp caches its loaded kernel by
+    # str(device), and the op's own calls see "cuda:0", so a bare "cuda"
+    # here would load (and JIT) the module a second time on the first call.
+    dev = torch.device("cuda", torch.cuda.current_device()) if cuda else torch.device("cpu")
+    sync = torch.cuda.synchronize if cuda else (lambda *a: None)
+    if cuda:
+        torch.cuda.init()
+        torch.zeros(1, device=dev)
+        sync()
+    res["cold"]["cuda_init_s"] = round(time.perf_counter() - t0, 3)
+    res["gpu"] = torch.cuda.get_device_name(dev) if cuda else "none (dry run: simulator on CPU)"
+    ops = {}
+    roles = job.get("roles", ["findall", "count"])
+    level = job.get("jit_opt_level", "auto")
+    level = None if level == "default" else (level if level == "auto" else int(level))
+    for role in roles:
+        cold: Dict[str, Any] = {}
+        phase(f"{role}:emit")
+        t = time.perf_counter()
+        op = R.RowPredicateOp(job[role], jit_opt_level=level)
+        cold["emit_s"] = round(time.perf_counter() - t, 3)
+        cold["jit_opt_level"] = op.jit_opt_level
+        phase(f"{role}:tables")
+        if cuda:
+            torch.cuda.reset_peak_memory_stats(dev)
+        t = time.perf_counter()
+        op._tables_on(dev)
+        sync()
+        cold["table_upload_s"] = round(time.perf_counter() - t, 4)
+        cold["table_bytes"] = 4 * max(1, len(op.rp.host_tables))
+        phase(f"{role}:jit")
+        t = time.perf_counter()
+        if cuda:
+            op._kernel(dev)
+        cold["jit_s"] = round(time.perf_counter() - t, 3)
+        cold["rss_after_jit_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
+        phase(f"{role}:first_call")
+        x1 = torch.tensor([[job["rows"][0]]], dtype=torch.int64, device=dev)
+        t = time.perf_counter()
+        op(x1)
+        sync()
+        cold["first_call_s"] = round(time.perf_counter() - t, 4)
+        # The preload and the first call must share one loaded kernel and one
+        # table upload ([dot]): a second entry means a second JIT was timed.
+        cold["kernel_cache_entries"] = len(op._kernels)
+        cold["table_cache_entries"] = len(op._tables)
+        if cuda and (len(op._kernels) != 1 or len(op._tables) != 1):
+            res["cold"][role] = cold
+            print("RESULT " + json.dumps(res), flush=True)
+            raise SystemExit(f"{role}: {len(op._kernels)} kernel and {len(op._tables)} "
+                             "table cache entries after the first call, expected 1 and 1")
+        res["cold"][role] = cold
+        ops[role] = op
+    # Correctness gate: the whole checked slice against the reference.
+    phase("check")
+    nchk = len(job["want_findall"])
+    xc = torch.tensor([[r] for r in job["rows"][:nchk]], dtype=torch.int64, device=dev)
+    bad_rows = {}
+    for role in roles:
+        outs, bad, st = ops[role](xc)
+        outs, bad, st = outs.cpu().tolist(), bad.cpu().tolist(), st.cpu().tolist()
+        wrong = 0
+        for o, b, s, want in zip(outs, bad, st, job[f"want_{role}"]):
+            g = {"status": R.STATUS_NAMES[int(s)], "bad": int(b),
+                 "outputs": ops[role].rp.head_values(o)}
+            wrong += 0 if same(g, want) else 1
+        bad_rows[role] = wrong
+    # complete rows: findall length == count
+    res["check"] = {"rows": nchk, "wrong": bad_rows}
+    if any(bad_rows.values()):
+        print("RESULT " + json.dumps(res), flush=True)
+        sys.exit(3)
+    # Warmed timing, paired and rotated, per batch size R.
+    phase("warm")
+    m = job["M"]
+    for r in job["R"]:
+        rows = job["rows"][:r]
+        x = torch.tensor([[v] for v in rows], dtype=torch.int64, device=dev)
+        xh = x.cpu()
+        kin = x.to(torch.float32).contiguous()
+        for role in roles:
+            for _ in range(job["warmups"]):
+                ops[role](x)
+                ops[role]._launch(kin)
+        sync()
+        samples = {f"{role}_{kind}": [] for role in roles
+                   for kind in ("op_ms", "kernel_ms", "e2e_ms")}
+        order = list(roles)
+        for trial in range(job["trials"]):
+            for role in (order if trial % 2 == 0 else order[::-1]):
+                op = ops[role]
+                samples[f"{role}_op_ms"].append(timed(lambda: op(x), cuda))
+                samples[f"{role}_kernel_ms"].append(timed(lambda: op._launch(kin), cuda))
+                sync()
+                t = time.perf_counter()
+                o, bd, st = op(xh.to(dev))
+                o.cpu(), bd.cpu(), st.cpu()
+                samples[f"{role}_e2e_ms"].append((time.perf_counter() - t) * 1e3)
+        live = job["live"][:r]
+        stats = {k: {"median": round(statistics.median(v), 4),
+                     "q1": round(statistics.quantiles(v, n=4)[0], 4) if len(v) >= 4 else None,
+                     "q3": round(statistics.quantiles(v, n=4)[2], 4) if len(v) >= 4 else None}
+                 for k, v in samples.items()}
+        stats["bytes"] = {
+            "findall_dense_out": r * 4 * (m + 3),                 # length, M elements, bad, status
+            "count_out": r * 4 * 3,
+            "csr_equivalent": 4 * (r + 1) + 4 * sum(min(v, m) for v in live if v <= m) + r * 8,
+            "A_complete": sum(v for v in live if v <= m),
+            "rows_over_M": sum(1 for v in live if v > m),
+        }
+        if len(roles) == 2:
+            stats["delta_kernel_ms"] = round(stats["findall_kernel_ms"]["median"]
+                                             - stats["count_kernel_ms"]["median"], 4)
+        res["warm"][str(r)] = stats
+    res["peak_gpu_mb"] = round(torch.cuda.max_memory_allocated(dev) / 2**20, 1) if cuda else None
+    res["launches_per_call"] = 1
+    print("RESULT " + json.dumps(res), flush=True)
+
+
+# --------------------------------------------------------------------------
+def main(argv: Optional[Sequence[str]] = None) -> None:
+    if argv is None:
+        argv = sys.argv[1:]
+    if argv[:1] == ["child"]:
+        child(argv[1])
+        return
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("stage", choices=["stats", "size", "gpu"])
+    ap.add_argument("--synthetic", action="append",
+                    help="family[:nodes[:width[:seed]]]; families: empty sparse dense repeated hub powerlaw matched")
+    ap.add_argument("--histogram", help="a stats/size workload record (JSON) for 'matched'")
+    ap.add_argument("--private-edges", help="TSV child<TAB>parent (stays on this machine)")
+    ap.add_argument("--private-placements", help="TSV item<TAB>folder (stays on this machine)")
+    ap.add_argument("--trim", type=int, action="append", help="also a copy trimmed to k per key")
+    ap.add_argument("--hub", type=int, action="append", help="also a copy with a hub of w outside the rows")
+    ap.add_argument("--preds", default="kids,ups", help="kids,items,ups")
+    ap.add_argument("--M", default="1,4,16,full", help="list widths; 'full' = enough for every sampled row")
+    ap.add_argument("--K", type=int, default=None, help="anc/2 bound (default: the deepest row)")
+    ap.add_argument("--R", type=lambda s: [int(x) for x in s.split(",")], default=[1024, 16384, 262144])
+    ap.add_argument("--sample", type=int, default=24, help="random rows in the SWI/simulator check")
+    ap.add_argument("--sim-budget", type=float, default=2e6, help="simulator instruction-rows per config")
+    ap.add_argument("--no-oracle", action="store_true")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--out")
+    ap.add_argument("--scratch", default="~/.cache/ptx_findall_trace")
+    ap.add_argument("--max-ops", type=int, default=150000, help="don't attempt a findall kernel above this")
+    ap.add_argument("--ram-cap-mb", type=int, default=6144)
+    ap.add_argument("--wall-cap-s", type=float, default=600)
+    ap.add_argument("--stage-budget-s", type=float, default=3 * 3600)
+    ap.add_argument("--check-rows", type=int, default=16384)
+    ap.add_argument("--warmups", type=int, default=5)
+    ap.add_argument("--trials", type=int, default=20)
+    ap.add_argument("--jit-opt-level", default="auto", help="auto, default or 0-4")
+    args = ap.parse_args(argv)
+    if args.stage == "stats":
+        for w in build_workloads(args):
+            print(json.dumps({"kind": "workload", **W.summary(w)}, sort_keys=True))
+    elif args.stage == "size":
+        size_stage(args)
+    else:
+        gpu_stage(args)
+
+
+if __name__ == "__main__":
+    main()

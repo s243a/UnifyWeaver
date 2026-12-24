@@ -54,6 +54,7 @@ jobs:
       - name: Run Rattle baseline WAM tests (stage 5)
         run: |
           swipl -g run_tests -t halt tests/test_rattle_wam.pl
+          swipl -g run_random_tests -t halt tests/test_rattle_wam_random.pl
 
       - name: Run ClojureScript target tests (codegen)
         run: |
@@ -322,6 +323,8 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_contexts.pl
           # A7 word senses: "normal" in three fields, and what the gate passes.
           swipl -q -g run_tests -t halt tests/test_wam_circuit_word_senses.pl
+          # Table gate: exact count thresholds, parity with dumped soft verdicts, circuit.
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_count_gate.pl
           # A7 grammar as context: parse state, soft grammar rows, register over the grammar.
           swipl -q -g run_tests -t halt tests/test_wam_circuit_grammar_register.pl
 
@@ -413,6 +416,10 @@ jobs:
           swipl -q -g main -t halt tests/wam_circuit_contexts_parity_dump.pl \
             > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/contexts.jsonl"
           python3 -m unittest tests.test_wam_circuit_contexts_parity -v
+          # Table gate on hit counts, same harness plus the PTX lowering's CPU simulator.
+          swipl -q -g main -t halt tests/wam_circuit_count_gate_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/count_gate.jsonl"
+          python3 -m unittest tests.test_wam_circuit_count_gate_parity -v
           # A7 context mixing: softmax training readout and the "normal" demo.
           python3 -m unittest tests.test_wam_circuit_context_mixing -v
           # A7 grammar as soft context: the fill-in-the-blank demo.
