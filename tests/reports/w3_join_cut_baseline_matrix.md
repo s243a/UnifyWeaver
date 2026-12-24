@@ -1,24 +1,60 @@
-# W3 join / nested-cut baseline matrix
+# W3 join / nested-cut baseline matrix (hardened)
 
 - Base commit (requested): `b9217aa136ea110674034a107b7ee6bcb6242e63` (#4593)
 - Branch: `cursor/wam-w3-join-cut-regression-1efe`
-- Head SHA: `b9217aa136ea110674034a107b7ee6bcb6242e63`
-- Kind: diagnostic regression (no `ct_xfail`, no shared-default flip)
-- Query kinds: `w3_join_bind`/`w3_cut_bind` = existence-only binding wrappers; `w3_cut_enum` = findall ordered-answer wrappers
+- **Fixture / harness head SHA:** `a372f1cdb20e541a4d782811cf6bd6b145447540`
+- **Compiler blob SHA** (`wam_target.pl` at HEAD): `712afb0d251526df5b1f7e1b29c17fd8d4f493be`
+- **Fixture blob SHA** (`wam_conformance_fixtures.pl` at HEAD): `50190bf5525a190f7f04a81f2e786ca937dbc4db`
+- Overlay: none (fixtures/harness only; `wam_target.pl` untouched)
+- Kind: opt-in diagnostic (no `ct_xfail`, no shared-default flip)
+- findall: fresh `Actual` then `Actual == Expected` (identity); negative controls expect false; cut-free control in `w3_findall_ctrl`
+
+## Default / CI vs opt-in W3 scope
+
+**Green CI alone is NOT evidence that W3 passes.**
+
+| Mode | What runs | W3 diagnostics |
+|---|---|---|
+| Default local `run_tests` on `test_wam_cross_target_conformance.pl` | `conformance_program/2` only | **not registered** — skipped |
+| CI `wam_conformance_smoke` | explicit `CONFORMANCE_PROGRAMS=member,append,...` (no `w3_*`) | **not listed** — skipped |
+| CI `wam_r_conformance` | explicit R program list (no `w3_*`) | **not listed** — skipped |
+| This diagnostic runner (`run_w3_join_cut_matrix`) | `w3_diagnostic_program/2` only | **opt-in — this is the W3 run** |
+
+
+- `conformance_program/2` count: [ack,append,arg_share,branch_eq,branch_mk,buildnest,builtins,emptylist,fib,findall_fresh,findall_functor,findall_share,member,nan_ident,nested,redo_frame,repeatvar,reverse,share_eq,sharevar,stale_arg,switch_multi,wide]
+- `w3_diagnostic_program/2` list: `[w3_join_bind,w3_cut_bind,w3_findall_ctrl,w3_cut_enum,w3_cut_edge]`
+- Overlap conformance ∩ w3: **none** (opt-in intact)
 
 ## SWI-Prolog oracle
 
-- `bug1_else`: p(0,Y) -> [f(1)] → `[f(1)]`
-- `bug1_then`: then-init p_then(2,Y) -> [f(2,2)] → `[f(2,2)]`
-- `bug1_disj`: (fail ; Z=1), Y=f(Z) -> [f(1)] → `[f(1)]`
-- `bug1_neg_join`: \+(X=99), else-init -> [f(1)] → `[f(1)]`
-- `bug1_alias`: else Z=1,A=Z -> [f(1,1)] → `[f(1,1)]`
-- `bug1_nested`: nested join X=2 first answer binds B=mid → `mid`
-- `bug1_live`: else-init then call -> [f(1)] → `[f(1)]`
-- `bug2_nested_cut`: q(2,Y) -> [a,c] → `[a,c]`
-- `bug2_caller`: caller pick then q(2,_) -> [1-a,1-c,2-a,2-c] → `[1-a,1-c,2-a,2-c]`
-- `bug2_cond_fail_else`: ((2,!,fail)->a;b) -> [b] → `[b]`
-- `bug2_ordinary_cut`: ord(1)->[first]; ord(2)->[second] → `[[first],[second]]`
+Oracle status: **PASS** (exact inventory cover, all ==)
+
+- `bug1_else` (else-init p(0,Y)): want `[f(1)]` → pass
+- `bug1_then` (then-init p_then(2,Y)): want `[f(2,2)]` → pass
+- `bug1_disj` ((fail ; Z=1), Y=f(Z)): want `[f(1)]` → pass
+- `bug1_neg_join` (\+(X=99), else-init): want `[f(1)]` → pass
+- `bug1_alias` (else Z=1,A=Z): want `[f(1,1)]` → pass
+- `bug1_nested` (nested join first answer B=mid): want `mid` → pass
+- `bug1_live` (else-init then call): want `[f(1)]` → pass
+- `bug2_q_first` (q(2,Y) first binding): want `a` → pass
+- `bug2_q_enum` (q(2,Y) ordered answers): want `[a,c]` → pass
+- `bug2_q_enum_neg` (q enum wrong list must fail): want `false` → pass
+- `bug2_caller_enum` (caller+q ordered): want `[1-a,1-c,2-a,2-c]` → pass
+- `bug2_cond_fail_else` (((2,!,fail)->a;b)): want `[b]` → pass
+- `bug2_ordinary_cut` (ord cut/nocut): want `[[first],[second]]` → pass
+- `bug2_probe_first` (probe first binding): want `else_branch` → pass
+- `bug2_probe_enum` (probe ordered): want `[else_branch,next_clause]` → pass
+- `bug2_probe_enum_neg` (probe wrong list must fail): want `false` → pass
+- `findall_ctrl` (cut-free findall [a,b,a]): want `[a,b,a]` → pass
+- `findall_ctrl_neg` (cut-free wrong list must fail): want `false` → pass
+- `edge_cut_then` (cut in then): want `[then_cut]` → pass
+- `edge_cut_else` (cut in else): want `[else_cut]` → pass
+- `edge_nest_cond` (nested cond+cut): want `[inner,next]` → pass
+- `edge_neg_cut` (negation+cut): want `true` → pass
+- `edge_dup` (duplicate answers): want `[x,y,x]` → pass
+- `edge_dup_neg` (dup wrong list must fail): want `false` → pass
+- `edge_untaken` (untaken then branch): want `f(else_taken)` → pass
+- `edge_neg_var` (var first in negation then else-init): want `f(1)` → pass
 
 ## Toolchain inventory
 
@@ -720,12 +756,426 @@ L_w3jc_ord_2_2_body:
     get_constant second, A2
     proceed```
 
+### w3jc_probe/1
+
+**default (`ite_use_y_level` off / `cut_ite`):**
+```
+w3jc_probe/1:
+    try_me_else L_w3jc_probe_1_2
+    allocate
+    get_variable Y1, A1
+    try_me_else L_ite_else_25
+    try_me_else L_ite_else_26
+    builtin_call !/0, 0
+    builtin_call fail/0, 0
+    jump L_ite_cont_26
+L_ite_else_26:
+    trust_me
+    builtin_call true/0, 0
+L_ite_cont_26:
+    cut_ite
+    put_value Y1, A1
+    put_constant then_branch, A2
+    builtin_call =/2, 2
+    jump L_ite_cont_25
+L_ite_else_25:
+    trust_me
+    put_value Y1, A1
+    put_constant else_branch, A2
+    builtin_call =/2, 2
+L_ite_cont_25:
+    deallocate
+    proceed
+L_w3jc_probe_1_2:
+    trust_me
+L_w3jc_probe_1_2_body:
+    get_constant next_clause, A1
+    proceed```
+
+**`ite_use_y_level(true)` (`get_level`/`cut Yn`):**
+```
+w3jc_probe/1:
+    try_me_else L_w3jc_probe_1_2
+    allocate
+    get_variable Y1, A1
+    get_level Y2
+    try_me_else L_ite_else_27
+    try_me_else L_ite_else_28
+    builtin_call !/0, 0
+    builtin_call fail/0, 0
+    jump L_ite_cont_28
+L_ite_else_28:
+    trust_me
+    builtin_call true/0, 0
+L_ite_cont_28:
+    cut Y2
+    put_value Y1, A1
+    put_constant then_branch, A2
+    builtin_call =/2, 2
+    jump L_ite_cont_27
+L_ite_else_27:
+    trust_me
+    put_value Y1, A1
+    put_constant else_branch, A2
+    builtin_call =/2, 2
+L_ite_cont_27:
+    deallocate
+    proceed
+L_w3jc_probe_1_2:
+    trust_me
+L_w3jc_probe_1_2_body:
+    get_constant next_clause, A1
+    proceed```
+
+### w3jc_cut_then/2
+
+**default (`ite_use_y_level` off / `cut_ite`):**
+```
+w3jc_cut_then/2:
+    try_me_else L_w3jc_cut_then_2_2
+    allocate
+    get_variable Y1, A1
+    get_variable Y2, A2
+    try_me_else L_ite_else_29
+    put_value Y1, A1
+    put_constant 1, A2
+    builtin_call =/2, 2
+    cut_ite
+    builtin_call !/0, 0
+    put_value Y2, A1
+    put_constant then_cut, A2
+    builtin_call =/2, 2
+    jump L_ite_cont_29
+L_ite_else_29:
+    trust_me
+    put_value Y2, A1
+    put_constant else_arm, A2
+    builtin_call =/2, 2
+L_ite_cont_29:
+    deallocate
+    proceed
+L_w3jc_cut_then_2_2:
+    trust_me
+L_w3jc_cut_then_2_2_body:
+    get_variable X1, A1
+    get_constant after, A2
+    proceed```
+
+**`ite_use_y_level(true)` (`get_level`/`cut Yn`):**
+```
+w3jc_cut_then/2:
+    try_me_else L_w3jc_cut_then_2_2
+    allocate
+    get_variable Y1, A1
+    get_variable Y2, A2
+    get_level Y3
+    try_me_else L_ite_else_30
+    put_value Y1, A1
+    put_constant 1, A2
+    builtin_call =/2, 2
+    cut Y3
+    builtin_call !/0, 0
+    put_value Y2, A1
+    put_constant then_cut, A2
+    builtin_call =/2, 2
+    jump L_ite_cont_30
+L_ite_else_30:
+    trust_me
+    put_value Y2, A1
+    put_constant else_arm, A2
+    builtin_call =/2, 2
+L_ite_cont_30:
+    deallocate
+    proceed
+L_w3jc_cut_then_2_2:
+    trust_me
+L_w3jc_cut_then_2_2_body:
+    get_variable X1, A1
+    get_constant after, A2
+    proceed```
+
+### w3jc_cut_else/2
+
+**default (`ite_use_y_level` off / `cut_ite`):**
+```
+w3jc_cut_else/2:
+    try_me_else L_w3jc_cut_else_2_2
+    allocate
+    get_variable Y1, A1
+    get_variable Y2, A2
+    try_me_else L_ite_else_31
+    put_value Y1, A1
+    put_constant 1, A2
+    builtin_call =/2, 2
+    cut_ite
+    put_value Y2, A1
+    put_constant then_arm, A2
+    builtin_call =/2, 2
+    jump L_ite_cont_31
+L_ite_else_31:
+    trust_me
+    builtin_call !/0, 0
+    put_value Y2, A1
+    put_constant else_cut, A2
+    builtin_call =/2, 2
+L_ite_cont_31:
+    deallocate
+    proceed
+L_w3jc_cut_else_2_2:
+    trust_me
+L_w3jc_cut_else_2_2_body:
+    get_variable X1, A1
+    get_constant after, A2
+    proceed```
+
+**`ite_use_y_level(true)` (`get_level`/`cut Yn`):**
+```
+w3jc_cut_else/2:
+    try_me_else L_w3jc_cut_else_2_2
+    allocate
+    get_variable Y1, A1
+    get_variable Y2, A2
+    get_level Y3
+    try_me_else L_ite_else_32
+    put_value Y1, A1
+    put_constant 1, A2
+    builtin_call =/2, 2
+    cut Y3
+    put_value Y2, A1
+    put_constant then_arm, A2
+    builtin_call =/2, 2
+    jump L_ite_cont_32
+L_ite_else_32:
+    trust_me
+    builtin_call !/0, 0
+    put_value Y2, A1
+    put_constant else_cut, A2
+    builtin_call =/2, 2
+L_ite_cont_32:
+    deallocate
+    proceed
+L_w3jc_cut_else_2_2:
+    trust_me
+L_w3jc_cut_else_2_2_body:
+    get_variable X1, A1
+    get_constant after, A2
+    proceed```
+
+### w3jc_nest_cond/2
+
+**default (`ite_use_y_level` off / `cut_ite`):**
+```
+w3jc_nest_cond/2:
+    try_me_else L_w3jc_nest_cond_2_2
+    allocate
+    get_variable Y1, A1
+    get_variable Y2, A2
+    try_me_else L_ite_else_33
+    try_me_else L_ite_else_34
+    put_value Y1, A1
+    put_constant 2, A2
+    builtin_call =/2, 2
+    cut_ite
+    builtin_call !/0, 0
+    jump L_ite_cont_34
+L_ite_else_34:
+    trust_me
+    put_value Y1, A1
+    put_constant 1, A2
+    builtin_call =/2, 2
+L_ite_cont_34:
+    cut_ite
+    put_value Y2, A1
+    put_constant inner, A2
+    builtin_call =/2, 2
+    jump L_ite_cont_33
+L_ite_else_33:
+    trust_me
+    put_value Y2, A1
+    put_constant outer_else, A2
+    builtin_call =/2, 2
+L_ite_cont_33:
+    deallocate
+    proceed
+L_w3jc_nest_cond_2_2:
+    trust_me
+L_w3jc_nest_cond_2_2_body:
+    get_variable X1, A1
+    get_constant next, A2
+    proceed```
+
+**`ite_use_y_level(true)` (`get_level`/`cut Yn`):**
+```
+w3jc_nest_cond/2:
+    try_me_else L_w3jc_nest_cond_2_2
+    allocate
+    get_variable Y1, A1
+    get_variable Y2, A2
+    get_level Y3
+    try_me_else L_ite_else_35
+    get_level Y4
+    try_me_else L_ite_else_36
+    put_value Y1, A1
+    put_constant 2, A2
+    builtin_call =/2, 2
+    cut Y4
+    builtin_call !/0, 0
+    jump L_ite_cont_36
+L_ite_else_36:
+    trust_me
+    put_value Y1, A1
+    put_constant 1, A2
+    builtin_call =/2, 2
+L_ite_cont_36:
+    cut Y3
+    put_value Y2, A1
+    put_constant inner, A2
+    builtin_call =/2, 2
+    jump L_ite_cont_35
+L_ite_else_35:
+    trust_me
+    put_value Y2, A1
+    put_constant outer_else, A2
+    builtin_call =/2, 2
+L_ite_cont_35:
+    deallocate
+    proceed
+L_w3jc_nest_cond_2_2:
+    trust_me
+L_w3jc_nest_cond_2_2_body:
+    get_variable X1, A1
+    get_constant next, A2
+    proceed```
+
+### w3jc_neg_var/2
+
+**default (`ite_use_y_level` off / `cut_ite`):**
+```
+w3jc_neg_var/2:
+    allocate
+    get_variable Y1, A1
+    get_variable Y2, A2
+    try_me_else L_ite_else_37
+    put_value Y1, A1
+    put_constant 2, A2
+    builtin_call =/2, 2
+    put_variable Y3, A1
+    put_constant 9, A2
+    builtin_call =/2, 2
+    builtin_call !/0, 0
+    builtin_call fail/0, 0
+    jump L_ite_cont_37
+L_ite_else_37:
+    trust_me
+    builtin_call true/0, 0
+L_ite_cont_37:
+    try_me_else L_ite_else_38
+    put_value Y1, A1
+    put_constant 1, A2
+    builtin_call >/2, 2
+    cut_ite
+    builtin_call true/0, 0
+    jump L_ite_cont_38
+L_ite_else_38:
+    trust_me
+    put_value Y3, A1
+    put_constant 1, A2
+    builtin_call =/2, 2
+L_ite_cont_38:
+    put_value Y2, A1
+    put_structure f/1, A2
+    set_value Y3
+    builtin_call =/2, 2
+    deallocate
+    proceed```
+
+**`ite_use_y_level(true)` (`get_level`/`cut Yn`):**
+```
+w3jc_neg_var/2:
+    allocate
+    get_variable Y1, A1
+    get_variable Y2, A2
+    get_level Y4
+    try_me_else L_ite_else_39
+    put_value Y1, A1
+    put_constant 2, A2
+    builtin_call =/2, 2
+    put_variable Y3, A1
+    put_constant 9, A2
+    builtin_call =/2, 2
+    cut Y4
+    builtin_call fail/0, 0
+    jump L_ite_cont_39
+L_ite_else_39:
+    trust_me
+    builtin_call true/0, 0
+L_ite_cont_39:
+    get_level Y5
+    try_me_else L_ite_else_40
+    put_value Y1, A1
+    put_constant 1, A2
+    builtin_call >/2, 2
+    cut Y5
+    builtin_call true/0, 0
+    jump L_ite_cont_40
+L_ite_else_40:
+    trust_me
+    put_value Y3, A1
+    put_constant 1, A2
+    builtin_call =/2, 2
+L_ite_cont_40:
+    put_value Y2, A1
+    put_structure f/1, A2
+    set_value Y3
+    builtin_call =/2, 2
+    deallocate
+    proceed```
+
+### w3jc_plain/1
+
+**default (`ite_use_y_level` off / `cut_ite`):**
+```
+w3jc_plain/1:
+    switch_on_constant a:default b:L_w3jc_plain_1_2_body
+    try_me_else L_w3jc_plain_1_2
+    get_constant a, A1
+    proceed
+L_w3jc_plain_1_2:
+    retry_me_else L_w3jc_plain_1_3
+L_w3jc_plain_1_2_body:
+    get_constant b, A1
+    proceed
+L_w3jc_plain_1_3:
+    trust_me
+L_w3jc_plain_1_3_body:
+    get_constant a, A1
+    proceed```
+
+**`ite_use_y_level(true)` (`get_level`/`cut Yn`):**
+```
+w3jc_plain/1:
+    switch_on_constant a:default b:L_w3jc_plain_1_2_body
+    try_me_else L_w3jc_plain_1_2
+    get_constant a, A1
+    proceed
+L_w3jc_plain_1_2:
+    retry_me_else L_w3jc_plain_1_3
+L_w3jc_plain_1_2_body:
+    get_constant b, A1
+    proceed
+L_w3jc_plain_1_3:
+    trust_me
+L_w3jc_plain_1_3_body:
+    get_constant a, A1
+    proceed```
+
 ## Per-target results
 
-### Target `python` / program `w3_join_bind` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `python` / program `w3_join_bind` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=python CONFORMANCE_PROGRAMS=w3_join_bind swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=python` program=`w3_join_bind`
 - Verdict: **incorrect_answers**
 
 | Query | Args | Expected | Actual | Class |
@@ -738,11 +1188,12 @@ L_w3jc_ord_2_2_body:
 | `w3jc_nested_ok/1` | `[ok]` | `true` | `false` | mismatch |
 | `w3jc_live_ok/1` | `[ok]` | `true` | `false` | mismatch |
 
-### Target `python` / program `w3_cut_bind` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `python` / program `w3_cut_bind` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=python CONFORMANCE_PROGRAMS=w3_cut_bind swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
-- Verdict: **pass**
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=python` program=`w3_cut_bind`
+- Verdict: **incorrect_answers**
 
 | Query | Args | Expected | Actual | Class |
 |---|---|---|---|---|
@@ -750,23 +1201,63 @@ L_w3jc_ord_2_2_body:
 | `w3jc_cond_fail_ok/1` | `[ok]` | `true` | `true` | pass |
 | `w3jc_ord_cut_ok/1` | `[ok]` | `true` | `true` | pass |
 | `w3jc_ord_nocut_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_probe_first_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_cut_then_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_cut_else_ok/1` | `[ok]` | `true` | `true` | pass |
 
-### Target `python` / program `w3_cut_enum` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `python` / program `w3_findall_ctrl` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=python CONFORMANCE_PROGRAMS=w3_cut_enum swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=python` program=`w3_findall_ctrl`
+- Verdict: **pass**
+
+| Query | Args | Expected | Actual | Class |
+|---|---|---|---|---|
+| `w3jc_findall_ctrl_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_findall_ctrl_neg/1` | `[ok]` | `false` | `false` | pass |
+
+### Target `python` / program `w3_cut_enum` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
+
+- Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=python` program=`w3_cut_enum`
 - Verdict: **incorrect_answers**
 
 | Query | Args | Expected | Actual | Class |
 |---|---|---|---|---|
 | `w3jc_q_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_q_enum_neg/1` | `[ok]` | `false` | `true` | mismatch |
 | `w3jc_caller_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
-| `w3jc_ord_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_caller_enum_neg/1` | `[ok]` | `false` | `true` | mismatch |
+| `w3jc_ord_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_ord_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_probe_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_probe_enum_neg/1` | `[ok]` | `false` | `false` | pass |
 
-### Target `javascript` / program `w3_join_bind` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `python` / program `w3_cut_edge` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=javascript CONFORMANCE_PROGRAMS=w3_join_bind swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=python` program=`w3_cut_edge`
+- Verdict: **incorrect_answers**
+
+| Query | Args | Expected | Actual | Class |
+|---|---|---|---|---|
+| `w3jc_cut_then_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_cut_else_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_nest_cond_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_neg_cut_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_dup_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_dup_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_untaken_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_neg_var_ok/1` | `[ok]` | `true` | `false` | mismatch |
+
+### Target `javascript` / program `w3_join_bind` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
+
+- Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=javascript` program=`w3_join_bind`
 - Verdict: **incorrect_answers**
 
 | Query | Args | Expected | Actual | Class |
@@ -779,11 +1270,12 @@ L_w3jc_ord_2_2_body:
 | `w3jc_nested_ok/1` | `[ok]` | `true` | `false` | mismatch |
 | `w3jc_live_ok/1` | `[ok]` | `true` | `false` | mismatch |
 
-### Target `javascript` / program `w3_cut_bind` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `javascript` / program `w3_cut_bind` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=javascript CONFORMANCE_PROGRAMS=w3_cut_bind swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
-- Verdict: **pass**
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=javascript` program=`w3_cut_bind`
+- Verdict: **incorrect_answers**
 
 | Query | Args | Expected | Actual | Class |
 |---|---|---|---|---|
@@ -791,23 +1283,63 @@ L_w3jc_ord_2_2_body:
 | `w3jc_cond_fail_ok/1` | `[ok]` | `true` | `true` | pass |
 | `w3jc_ord_cut_ok/1` | `[ok]` | `true` | `true` | pass |
 | `w3jc_ord_nocut_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_probe_first_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_cut_then_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_cut_else_ok/1` | `[ok]` | `true` | `true` | pass |
 
-### Target `javascript` / program `w3_cut_enum` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `javascript` / program `w3_findall_ctrl` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=javascript CONFORMANCE_PROGRAMS=w3_cut_enum swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=javascript` program=`w3_findall_ctrl`
 - Verdict: **pass**
 
 | Query | Args | Expected | Actual | Class |
 |---|---|---|---|---|
-| `w3jc_q_enum_ok/1` | `[ok]` | `true` | `true` | pass |
-| `w3jc_caller_enum_ok/1` | `[ok]` | `true` | `true` | pass |
-| `w3jc_ord_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_findall_ctrl_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_findall_ctrl_neg/1` | `[ok]` | `false` | `false` | pass |
 
-### Target `go` / program `w3_join_bind` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `javascript` / program `w3_cut_enum` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=go CONFORMANCE_PROGRAMS=w3_join_bind swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=javascript` program=`w3_cut_enum`
+- Verdict: **incorrect_answers**
+
+| Query | Args | Expected | Actual | Class |
+|---|---|---|---|---|
+| `w3jc_q_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_q_enum_neg/1` | `[ok]` | `false` | `true` | mismatch |
+| `w3jc_caller_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_caller_enum_neg/1` | `[ok]` | `false` | `true` | mismatch |
+| `w3jc_ord_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_ord_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_probe_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_probe_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+
+### Target `javascript` / program `w3_cut_edge` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
+
+- Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=javascript` program=`w3_cut_edge`
+- Verdict: **incorrect_answers**
+
+| Query | Args | Expected | Actual | Class |
+|---|---|---|---|---|
+| `w3jc_cut_then_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_cut_else_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_nest_cond_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_neg_cut_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_dup_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_dup_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_untaken_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_neg_var_ok/1` | `[ok]` | `true` | `false` | mismatch |
+
+### Target `go` / program `w3_join_bind` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
+
+- Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=go` program=`w3_join_bind`
 - Verdict: **incorrect_answers**
 
 | Query | Args | Expected | Actual | Class |
@@ -820,11 +1352,12 @@ L_w3jc_ord_2_2_body:
 | `w3jc_nested_ok/1` | `[ok]` | `true` | `false` | mismatch |
 | `w3jc_live_ok/1` | `[ok]` | `true` | `false` | mismatch |
 
-### Target `go` / program `w3_cut_bind` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `go` / program `w3_cut_bind` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=go CONFORMANCE_PROGRAMS=w3_cut_bind swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
-- Verdict: **pass**
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=go` program=`w3_cut_bind`
+- Verdict: **incorrect_answers**
 
 | Query | Args | Expected | Actual | Class |
 |---|---|---|---|---|
@@ -832,23 +1365,63 @@ L_w3jc_ord_2_2_body:
 | `w3jc_cond_fail_ok/1` | `[ok]` | `true` | `true` | pass |
 | `w3jc_ord_cut_ok/1` | `[ok]` | `true` | `true` | pass |
 | `w3jc_ord_nocut_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_probe_first_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_cut_then_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_cut_else_ok/1` | `[ok]` | `true` | `true` | pass |
 
-### Target `go` / program `w3_cut_enum` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `go` / program `w3_findall_ctrl` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=go CONFORMANCE_PROGRAMS=w3_cut_enum swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=go` program=`w3_findall_ctrl`
 - Verdict: **pass**
 
 | Query | Args | Expected | Actual | Class |
 |---|---|---|---|---|
-| `w3jc_q_enum_ok/1` | `[ok]` | `true` | `true` | pass |
-| `w3jc_caller_enum_ok/1` | `[ok]` | `true` | `true` | pass |
-| `w3jc_ord_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_findall_ctrl_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_findall_ctrl_neg/1` | `[ok]` | `false` | `false` | pass |
 
-### Target `rust` / program `w3_join_bind` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `go` / program `w3_cut_enum` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=rust CONFORMANCE_PROGRAMS=w3_join_bind swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=go` program=`w3_cut_enum`
+- Verdict: **incorrect_answers**
+
+| Query | Args | Expected | Actual | Class |
+|---|---|---|---|---|
+| `w3jc_q_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_q_enum_neg/1` | `[ok]` | `false` | `true` | mismatch |
+| `w3jc_caller_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_caller_enum_neg/1` | `[ok]` | `false` | `true` | mismatch |
+| `w3jc_ord_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_ord_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_probe_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_probe_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+
+### Target `go` / program `w3_cut_edge` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
+
+- Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=go` program=`w3_cut_edge`
+- Verdict: **incorrect_answers**
+
+| Query | Args | Expected | Actual | Class |
+|---|---|---|---|---|
+| `w3jc_cut_then_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_cut_else_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_nest_cond_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_neg_cut_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_dup_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_dup_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_untaken_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_neg_var_ok/1` | `[ok]` | `true` | `false` | mismatch |
+
+### Target `rust` / program `w3_join_bind` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
+
+- Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=rust` program=`w3_join_bind`
 - Verdict: **pass**
 
 | Query | Args | Expected | Actual | Class |
@@ -861,11 +1434,12 @@ L_w3jc_ord_2_2_body:
 | `w3jc_nested_ok/1` | `[ok]` | `true` | `true` | pass |
 | `w3jc_live_ok/1` | `[ok]` | `true` | `true` | pass |
 
-### Target `rust` / program `w3_cut_bind` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `rust` / program `w3_cut_bind` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=rust CONFORMANCE_PROGRAMS=w3_cut_bind swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
-- Verdict: **pass**
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=rust` program=`w3_cut_bind`
+- Verdict: **incorrect_answers**
 
 | Query | Args | Expected | Actual | Class |
 |---|---|---|---|---|
@@ -873,23 +1447,63 @@ L_w3jc_ord_2_2_body:
 | `w3jc_cond_fail_ok/1` | `[ok]` | `true` | `true` | pass |
 | `w3jc_ord_cut_ok/1` | `[ok]` | `true` | `true` | pass |
 | `w3jc_ord_nocut_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_probe_first_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_cut_then_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_cut_else_ok/1` | `[ok]` | `true` | `true` | pass |
 
-### Target `rust` / program `w3_cut_enum` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `rust` / program `w3_findall_ctrl` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=rust CONFORMANCE_PROGRAMS=w3_cut_enum swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=rust` program=`w3_findall_ctrl`
 - Verdict: **pass**
 
 | Query | Args | Expected | Actual | Class |
 |---|---|---|---|---|
-| `w3jc_q_enum_ok/1` | `[ok]` | `true` | `true` | pass |
-| `w3jc_caller_enum_ok/1` | `[ok]` | `true` | `true` | pass |
-| `w3jc_ord_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_findall_ctrl_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_findall_ctrl_neg/1` | `[ok]` | `false` | `false` | pass |
 
-### Target `c` / program `w3_join_bind` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `rust` / program `w3_cut_enum` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=c CONFORMANCE_PROGRAMS=w3_join_bind swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=rust` program=`w3_cut_enum`
+- Verdict: **incorrect_answers**
+
+| Query | Args | Expected | Actual | Class |
+|---|---|---|---|---|
+| `w3jc_q_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_q_enum_neg/1` | `[ok]` | `false` | `true` | mismatch |
+| `w3jc_caller_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_caller_enum_neg/1` | `[ok]` | `false` | `true` | mismatch |
+| `w3jc_ord_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_ord_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_probe_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_probe_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+
+### Target `rust` / program `w3_cut_edge` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
+
+- Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=rust` program=`w3_cut_edge`
+- Verdict: **incorrect_answers**
+
+| Query | Args | Expected | Actual | Class |
+|---|---|---|---|---|
+| `w3jc_cut_then_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_cut_else_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_nest_cond_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_neg_cut_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_dup_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_dup_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_untaken_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_neg_var_ok/1` | `[ok]` | `true` | `true` | pass |
+
+### Target `c` / program `w3_join_bind` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
+
+- Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=c` program=`w3_join_bind`
 - Verdict: **incorrect_answers**
 
 | Query | Args | Expected | Actual | Class |
@@ -902,10 +1516,11 @@ L_w3jc_ord_2_2_body:
 | `w3jc_nested_ok/1` | `[ok]` | `true` | `false` | mismatch |
 | `w3jc_live_ok/1` | `[ok]` | `true` | `false` | mismatch |
 
-### Target `c` / program `w3_cut_bind` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `c` / program `w3_cut_bind` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=c CONFORMANCE_PROGRAMS=w3_cut_bind swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=c` program=`w3_cut_bind`
 - Verdict: **incorrect_answers**
 
 | Query | Args | Expected | Actual | Class |
@@ -914,23 +1529,63 @@ L_w3jc_ord_2_2_body:
 | `w3jc_cond_fail_ok/1` | `[ok]` | `true` | `false` | mismatch |
 | `w3jc_ord_cut_ok/1` | `[ok]` | `true` | `true` | pass |
 | `w3jc_ord_nocut_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_probe_first_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_cut_then_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_cut_else_ok/1` | `[ok]` | `true` | `true` | pass |
 
-### Target `c` / program `w3_cut_enum` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `c` / program `w3_findall_ctrl` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=c CONFORMANCE_PROGRAMS=w3_cut_enum swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=c` program=`w3_findall_ctrl`
+- Verdict: **pass**
+
+| Query | Args | Expected | Actual | Class |
+|---|---|---|---|---|
+| `w3jc_findall_ctrl_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_findall_ctrl_neg/1` | `[ok]` | `false` | `false` | pass |
+
+### Target `c` / program `w3_cut_enum` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
+
+- Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=c` program=`w3_cut_enum`
 - Verdict: **incorrect_answers**
 
 | Query | Args | Expected | Actual | Class |
 |---|---|---|---|---|
-| `w3jc_q_enum_ok/1` | `[ok]` | `true` | `error(c_run_failed(ctw_1/0,139))` | runner_crash |
-| `w3jc_caller_enum_ok/1` | `[ok]` | `true` | `error(c_run_failed(ctw_2/0,139))` | runner_crash |
-| `w3jc_ord_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_q_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_q_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_caller_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_caller_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_ord_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_ord_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_probe_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_probe_enum_neg/1` | `[ok]` | `false` | `false` | pass |
 
-### Target `cpp` / program `w3_join_bind` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `c` / program `w3_cut_edge` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=cpp CONFORMANCE_PROGRAMS=w3_join_bind swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=c` program=`w3_cut_edge`
+- Verdict: **incorrect_answers**
+
+| Query | Args | Expected | Actual | Class |
+|---|---|---|---|---|
+| `w3jc_cut_then_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_cut_else_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_nest_cond_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_neg_cut_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_dup_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_dup_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_untaken_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_neg_var_ok/1` | `[ok]` | `true` | `false` | mismatch |
+
+### Target `cpp` / program `w3_join_bind` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
+
+- Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=cpp` program=`w3_join_bind`
 - Verdict: **incorrect_answers**
 
 | Query | Args | Expected | Actual | Class |
@@ -943,11 +1598,12 @@ L_w3jc_ord_2_2_body:
 | `w3jc_nested_ok/1` | `[ok]` | `true` | `false` | mismatch |
 | `w3jc_live_ok/1` | `[ok]` | `true` | `false` | mismatch |
 
-### Target `cpp` / program `w3_cut_bind` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `cpp` / program `w3_cut_bind` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=cpp CONFORMANCE_PROGRAMS=w3_cut_bind swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
-- Verdict: **pass**
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=cpp` program=`w3_cut_bind`
+- Verdict: **incorrect_answers**
 
 | Query | Args | Expected | Actual | Class |
 |---|---|---|---|---|
@@ -955,84 +1611,85 @@ L_w3jc_ord_2_2_body:
 | `w3jc_cond_fail_ok/1` | `[ok]` | `true` | `true` | pass |
 | `w3jc_ord_cut_ok/1` | `[ok]` | `true` | `true` | pass |
 | `w3jc_ord_nocut_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_probe_first_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_cut_then_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_cut_else_ok/1` | `[ok]` | `true` | `true` | pass |
 
-### Target `cpp` / program `w3_cut_enum` (commit b9217aa136ea110674034a107b7ee6bcb6242e63)
+### Target `cpp` / program `w3_findall_ctrl` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
 
 - Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
-- Command: `CONFORMANCE_TARGETS=cpp CONFORMANCE_PROGRAMS=w3_cut_enum swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "run_tests" -t halt`
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=cpp` program=`w3_findall_ctrl`
 - Verdict: **pass**
 
 | Query | Args | Expected | Actual | Class |
 |---|---|---|---|---|
-| `w3jc_q_enum_ok/1` | `[ok]` | `true` | `true` | pass |
-| `w3jc_caller_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_findall_ctrl_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_findall_ctrl_neg/1` | `[ok]` | `false` | `false` | pass |
+
+### Target `cpp` / program `w3_cut_enum` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
+
+- Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=cpp` program=`w3_cut_enum`
+- Verdict: **incorrect_answers**
+
+| Query | Args | Expected | Actual | Class |
+|---|---|---|---|---|
+| `w3jc_q_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_q_enum_neg/1` | `[ok]` | `false` | `true` | mismatch |
+| `w3jc_caller_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_caller_enum_neg/1` | `[ok]` | `false` | `true` | mismatch |
 | `w3jc_ord_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_ord_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_probe_enum_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_probe_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+
+### Target `cpp` / program `w3_cut_edge` (fixture head a372f1cdb20e541a4d782811cf6bd6b145447540)
+
+- Compiler mode: backend project-writer default (several force `ite_use_y_level(true)`; shared default stays off)
+- Opt-in: `w3_diagnostic_program` (not in default/CI CONFORMANCE_PROGRAMS)
+- Command: diagnostic matrix runner with `CONFORMANCE_TARGETS=cpp` program=`w3_cut_edge`
+- Verdict: **incorrect_answers**
+
+| Query | Args | Expected | Actual | Class |
+|---|---|---|---|---|
+| `w3jc_cut_then_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_cut_else_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_nest_cond_ok/1` | `[ok]` | `true` | `false` | mismatch |
+| `w3jc_neg_cut_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_dup_enum_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_dup_enum_neg/1` | `[ok]` | `false` | `false` | pass |
+| `w3jc_untaken_ok/1` | `[ok]` | `true` | `true` | pass |
+| `w3jc_neg_var_ok/1` | `[ok]` | `true` | `true` | pass |
 
 ## Failure classification legend
 
-- **pass** — actual matched expected
+- **pass** — actual matched expected (`==`)
 - **incorrect_answers** / **mismatch** — ran, wrong true/false
 - **unsupported_instruction** — build rejected an opcode
 - **build_error** / **build_failed** — compile/link failed
 - **timeout** — query exceeded adapter timeout
-- **unavailable** — toolchain not on PATH (see inventory)
-- **missing_toolchain** — adapter threw existence_error for an executable
-- **runner_crash** — process died / non-contract stdout (e.g. C segfault exit 139)
+- **runner_crash** — process died / non-contract stdout
+- **unavailable** — toolchain not on PATH
 
-## Summary table (existence vs enumeration)
 
-| Target | Mode note | w3_join_bind (Bug1 exist) | w3_cut_bind (Bug2 exist) | w3_cut_enum (Bug2 findall) | Classification |
-|---|---|---|---|---|---|
-| python | forces `ite_use_y_level(true)` | FAIL (5/7) | PASS | FAIL (3/3) | incorrect_answers |
-| javascript | forces `ite_use_y_level(true)` | FAIL (5/7) | PASS | PASS | incorrect_answers (Bug1 only) |
-| go | forces `ite_use_y_level(true)` | FAIL (5/7) | PASS | PASS | incorrect_answers (Bug1 only) |
-| rust | forces `ite_use_y_level(true)` + **R1c rewrite** | PASS | PASS | PASS | pass (target-local repair) |
-| c | shared default path (no forced y-level in writer) | FAIL (5/7) | FAIL (2/4) | CRASH/FAIL | incorrect_answers + runner_crash |
-| cpp | forces `ite_use_y_level(true)` | FAIL (5/7) | PASS | PASS | incorrect_answers (Bug1 only) |
-| scala / elixir / wat / haskell / kotlin / fsharp / r | — | — | — | — | **unavailable toolchain** |
+## Summary table (hardened fixtures)
 
-Bug1 failures share the same pattern: `else_only`, `disj`, `neg_join`, `nested`, `live` return false; `then_only` and `alias` return true.
+| Target | w3_join_bind | w3_cut_bind | w3_findall_ctrl | w3_cut_enum | w3_cut_edge | Notes |
+|---|---|---|---|---|---|---|
+| python | FAIL Bug1 | FAIL probe_first | PASS | FAIL q/caller/probe enum; neg inverted | FAIL nest_cond, neg_var | findall ctrl OK |
+| javascript | FAIL Bug1 | FAIL probe_first | PASS | FAIL q/caller/probe; neg inverted | FAIL nest_cond, neg_var | prior enum “pass” was bound-3rd-arg lie |
+| go | FAIL Bug1 | FAIL probe_first | PASS | FAIL q/caller/probe; neg inverted | FAIL nest_cond, neg_var | same as JS |
+| rust | PASS (R1c) | FAIL probe_first | PASS | FAIL q/caller/probe; neg inverted | FAIL nest_cond only | R1c fixes Bug1 only |
+| c | FAIL Bug1 | FAIL q_first, cond_fail, probe | PASS | FAIL q/caller/probe enum | FAIL nest_cond, neg_var | no segfault this run |
+| cpp | FAIL Bug1 | FAIL probe_first | PASS | FAIL q/caller/probe; neg inverted | FAIL nest_cond | neg_var PASS |
 
-### Bug1 smoking-gun WAM (`w3jc_else_only/2`, shared compiler)
+### Hardened findings
 
-Else branch allocates `Y3` with `put_variable`, but the join continuation rebuilds with `set_variable Y3` (fresh cell) instead of `set_value Y3`:
-
-```
-L_ite_else_1:
-    trust_me
-    put_variable Y3, A1
-    put_constant 1, A2
-    builtin_call =/2, 2
-L_ite_cont_1:
-    put_value Y2, A1
-    put_structure f/1, A2
-    set_variable Y3          % BUG: loses else binding
-```
-
-`ite_use_y_level(true)` only swaps `cut_ite` → `get_level`/`cut Yn`; it does **not** fix the join init.
-
-### Bug2 smoking-gun WAM (`w3jc_q/2`, `ite_use_y_level(true)`)
-
-Nested `!` stays `builtin_call !/0` (clause-scoped). Rattle's `normal_body/3` prepends a condition-local `!` so the compiler emits `get_level Y4` / `cut Y4` for the nested cut. Without that rewrite, backends that implement `!/0` against the clause `cut_barrier` may drop later clauses — C shows this; several y-level backends still pass today's enum wrappers (runtime `cut_barrier` placement differs).
-
-## `ite_use_y_level(true)` / cut-barrier audit (no defaults flipped)
-
-| Target | Forces `ite_use_y_level(true)` in writer? | Emits/handles `get_level`+`cut Yn`? | Still has `cut_ite` path? | Old ITE pattern-match? | Notes |
-|---|---|---|---|---|---|
-| javascript | yes | yes (`get_level`, `CutTo`/`cut`) | yes (legacy) | lowered folds on `cut_ite` | Bug1 exposed; Bug2 enum OK here |
-| rust | yes | yes | yes (legacy CutIte) | R1c rewrites ITE regions | **R1c** inserts `put_variable Y,Y` and rewrites `set_variable`→`set_value` inside ITE — target-local Bug1 repair |
-| go | yes | yes | yes | lowered uses `cut_ite` | Bug1 exposed |
-| python | yes | yes | yes | — | Bug1 exposed; Bug2 enum fail (findall path) |
-| cpp | yes | yes | yes | lowered uses `cut_ite` | Bug1 exposed |
-| c | no (passes Options through) | yes (literals for get_level/cut/cut_ite) | yes | — | Bug1 + Bug2 + segfault on findall enum |
-| scala | no (`[]` options) | **no get_level** | cut_ite only | scala lowered structures on `cut_ite` | unavailable here |
-| elixir | no | **no get_level** | cut_ite only | — | unavailable |
-| wat | no | **no get_level** | cut_ite only | — | unavailable |
-| haskell | yes | yes | yes | lowered heavy `cut_ite` use | unavailable |
-| kotlin | no | get_level literal present | cut_ite | lowered cut_ite | unavailable |
-| fsharp | no | **no get_level** | CutIte | lowered cut_ite | unavailable |
-| r | no | **no get_level** | yes | **yes** — rewrites `try_me_else`→`try_me_else_ite` when next marker is `cut_ite` | unavailable; strongest old-pattern matcher |
-| rattle_wam | yes + `normal_body/3` | yes (pinned opcodes) | refused if unexpected | N/A | workaround owner for both bugs |
-
-**Do not flip the shared default** until Claude's `wam_target.pl` fix lands; emitters that only understand `cut_ite` (scala/elixir/wat/fsharp/r) need a follow-up once y-level becomes default.
+1. **Bound `findall/3` third argument was a false pass.** With `findall(Y, Goal, Actual), Actual == Expected`, targets that previously “passed” `w3_cut_enum` now fail: collected list is not `[a,c]` (typically only `[a]`, so the negative control `Actual == [a]` wrongly succeeds).
+2. **`probe/1` discriminator fires everywhere tested:** first binding is not `else_branch` (ignored local cut → `then_branch`). Expected ordered answers `[else_branch, next_clause]` fail on all six targets.
+3. **Cut-free findall control passes on all six** (positive + negative) — collection + `==` post-check works when no cut is involved; the enum failures are cut/answer bugs, not harness collection alone.
+4. **First-binding stays independent of enum:** `w3jc_q_first_ok` still passes on JS/Go/Python/C++/Rust while enum fails — confirms a collection/order bug can no longer disguise cut survival... and also that first-answer-only checks are insufficient for Bug2.
+5. **Opt-in intact:** `w3_*` are only on `w3_diagnostic_program/2`; overlap with `conformance_program/2` is empty.
 

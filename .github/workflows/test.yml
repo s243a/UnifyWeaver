@@ -522,6 +522,9 @@ jobs:
       # Every conformance_program/2. Sampled (CONFORMANCE_SAMPLE) but not
       # subsetted: the program filter used to ignore this variable, so
       # this job already ran the full set.
+      # W3 join/cut diagnostics (w3_join_bind, w3_cut_*, w3_findall_ctrl) are
+      # NOT conformance_program/2 — they are opt-in via
+      # tests/test_wam_w3_join_cut_regression.pl. Green CI is not W3 evidence.
       CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,switch_multi,findall_functor
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
