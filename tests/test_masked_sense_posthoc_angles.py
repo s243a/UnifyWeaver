@@ -62,6 +62,25 @@ class PosthocAngles(unittest.TestCase):
         self.assertGreater(P.triplet_margin([q, p, d]), 0)
         self.assertIsNone(P.triplet_margin([q, None, d]))
 
+    def test_triangle_inequality_holds_on_every_row(self):
+        rep = self._run(self.v1)
+        n = 0
+        for c in rep["conditions"].values():
+            parts = [c["empirical_state"][p]["rows"] for p in ("test", "rare_validation")]
+            for a in c["arms"].values():
+                for kind in ("apriori", "empirical_query"):
+                    parts += [a["sense"][kind][p]["rows"] for p in ("test", "rare_validation")]
+            for rows in parts:
+                for r in rows:
+                    m = r["m"]
+                    if m is None:
+                        continue
+                    n += 1
+                    self.assertLessEqual(abs(m["margin_deg"]), m["separation_deg"] + 1e-6)
+                    if m["normalized_margin"] is not None:
+                        self.assertLessEqual(abs(m["normalized_margin"]), 1 + 1e-9)
+        self.assertGreater(n, 0)
+
     def test_reproduces_and_reads_out(self):
         rep = self._run(self.v1)
         self.assertTrue(rep["post_hoc"])
