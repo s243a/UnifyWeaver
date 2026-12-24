@@ -241,6 +241,12 @@ which candidate is closer in meaning to the query, without the roles. The closer
 above dot's minimum of 16 surviving rank triplets per target. Dropped: cc15 and cc24 (awkward
 distractors in both passes), sg06 and sg16 ("feel green", Gemini) and ks01 ("really cool, i'd bring a
 jacket", Gemini). Registers are recorded per pass, not gated; for sick/great most distractors were
-labelled neutral against casual queries, so register matching is reported, not claimed. Each triplet
-is its own bootstrap unit.
+labelled neutral against casual queries. Claim 3's register criterion is amended before fitting (dot):
+the broad semantic-ranking primary uses every kept rank triplet; the consensus register-matched subset
+(all three sentences, both passes) is reported separately and backs a register-controlled claim only
+with at least 16 independent groups. That holds for cool/chilly (17 groups) and not for sick/great
+(6), so sick/great makes no register-controlled claim. Triplets sharing a scene resample together
+(`SCENE_GROUPS`, assigned by hand before any vector): sick/great has 20 independent rank groups and
+cool/chilly 22, both above 16. The gate needs exactly the two designated passes, each with one
+complete record per triplet.
 

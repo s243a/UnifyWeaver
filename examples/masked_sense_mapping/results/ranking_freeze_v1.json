@@ -1,6 +1,7 @@
 {
  "all_triplets_sha256": "6c4afedda9b31be7bef5e89244f6ae729dbd6e52272c564c07071045067b7b03",
- "bootstrap_unit": "triplet id",
+ "bootstrap_unit": "scene group (SCENE_GROUPS), else the triplet",
+ "criterion_amendment": "Claim 3 originally sought register-matched distractors. Amended before fitting (dot, Dec 24): the broad semantic-ranking primary uses every natural, reviewed rank triplet; the consensus register-matched subset (all three sentences, both passes) is reported separately and supports a register-controlled claim only with at least 16 independent groups. Unmatched results are never presented as register-independent.",
  "dropped": {
   "cc15": [
    "pass1 distractor great/awkward",
@@ -21,6 +22,75 @@
   ]
  },
  "format": "masked_sense_ranking_freeze/1",
+ "groups": {
+  "cc01": "c_evening",
+  "cc02": "c_cellar",
+  "cc03": "c_lake",
+  "cc04": "cc04",
+  "cc05": "c_office",
+  "cc06": "cc06",
+  "cc07": "cc07",
+  "cc08": "c_floor",
+  "cc09": "cc09",
+  "cc10": "cc10",
+  "cc11": "c_wind",
+  "cc12": "c_room",
+  "cc13": "cc13",
+  "cc14": "cc14",
+  "cc16": "cc16",
+  "cc17": "cc17",
+  "cc18": "cc18",
+  "cc19": "c_stream",
+  "cc20": "cc20",
+  "cc21": "cc21",
+  "cc22": "cc22",
+  "cc23": "cc23",
+  "kc01": "c_lake",
+  "kc02": "c_room",
+  "kc03": "c_evening",
+  "kc04": "c_cellar",
+  "kc05": "kc05",
+  "kc06": "c_office",
+  "kc07": "c_stream",
+  "kc08": "c_wind",
+  "kc09": "c_floor",
+  "kc10": "kc10",
+  "kc11": "kc11",
+  "kc12": "kc12",
+  "ks02": "s_vehicle",
+  "ks03": "s_trick",
+  "ks04": "s_film",
+  "ks05": "s_clothes",
+  "ks06": "s_skate",
+  "ks07": "s_film",
+  "ks08": "s_skate",
+  "ks09": "s_games",
+  "ks10": "ks10",
+  "ks11": "ks11",
+  "ks12": "ks12",
+  "sg01": "s_skate",
+  "sg02": "s_recorded_music",
+  "sg03": "sg03",
+  "sg04": "sg04",
+  "sg05": "s_show",
+  "sg07": "s_clothes",
+  "sg08": "sg08",
+  "sg09": "s_live_music",
+  "sg10": "s_vehicle",
+  "sg11": "s_trick",
+  "sg12": "sg12",
+  "sg13": "s_recorded_music",
+  "sg14": "sg14",
+  "sg15": "s_games",
+  "sg17": "sg17",
+  "sg18": "sg18",
+  "sg19": "s_recorded_music",
+  "sg20": "sg20",
+  "sg21": "sg21",
+  "sg22": "sg22",
+  "sg23": "sg23",
+  "sg24": "sg24"
+ },
  "kept": [
   "cc01",
   "cc02",
@@ -91,8 +161,49 @@
   "sg24"
  ],
  "kept_sha256": "b1d145cefb614d759ced904ba2f3c60d8ff50dbd8d0fc5782e0931901a5c52e0",
- "locked_sha256": "b9f741232546987523fb2e86ae4481557ab963b89744cf20fd2b30e766464886",
+ "locked_sha256": "7b89b9c25eec24611c6ec01ecdcdc7e5b69241b9d7537f554d22d21e51c3a5ee",
  "min_surviving": 16,
+ "register_matched": [
+  "cc03",
+  "cc04",
+  "cc06",
+  "cc07",
+  "cc08",
+  "cc09",
+  "cc10",
+  "cc12",
+  "cc13",
+  "cc14",
+  "cc17",
+  "cc18",
+  "cc19",
+  "cc20",
+  "cc21",
+  "cc22",
+  "cc23",
+  "kc01",
+  "kc02",
+  "kc03",
+  "kc04",
+  "kc05",
+  "kc06",
+  "kc07",
+  "kc08",
+  "kc09",
+  "kc10",
+  "kc11",
+  "kc12",
+  "ks05",
+  "ks06",
+  "ks10",
+  "sg01",
+  "sg02",
+  "sg11",
+  "sg18",
+  "sg19",
+  "sg21",
+  "sg23"
+ ],
  "registers": {
   "cc01": {
    "pass1": {
@@ -910,14 +1021,36 @@
  "scoring": "strict correct wins over all locked triplets; ties and abstentions are not wins; report ties, answered coverage, conditional accuracy and matched-coverage curves; paired bootstrap by triplet across arms; geometry-only comparisons use these triplets with oracle routing",
  "status": {
   "cool/chilly": {
-   "control_kept": 12,
+   "control": {
+    "groups": 12,
+    "kept": 12,
+    "register_matched": 12,
+    "register_matched_groups": 12
+   },
    "primary_testable": true,
-   "rank_kept": 22
+   "rank": {
+    "groups": 22,
+    "kept": 22,
+    "register_matched": 17,
+    "register_matched_groups": 17
+   },
+   "register_controlled_claim": true
   },
   "sick/great": {
-   "control_kept": 11,
+   "control": {
+    "groups": 9,
+    "kept": 11,
+    "register_matched": 3,
+    "register_matched_groups": 3
+   },
    "primary_testable": true,
-   "rank_kept": 22
+   "rank": {
+    "groups": 20,
+    "kept": 22,
+    "register_matched": 7,
+    "register_matched_groups": 6
+   },
+   "register_controlled_claim": false
   }
  }
 }

@@ -328,11 +328,50 @@ class RankingV1(unittest.TestCase):
         good = {t.tid: ok(t) for t in T}
         bad = {t.tid: ok(t) for t in T}
         bad[T[0].tid] = dict(bad[T[0].tid], closer="tie")
-        kept, why = R.gate(T, {"a": good, "b": bad})
+        kept, why = R.gate(T, {"pass1": good, "pass2": bad})
         self.assertEqual([t.tid for t in kept], [T[1].tid])
         self.assertIn(T[0].tid, why)
         with self.assertRaises(ValueError):
-            R.gate(T, {"a": good, "b": {}})
+            R.gate(T, {"pass1": good, "pass2": {}})
+        for vacuous in ({}, {"pass1": good}, {"pass1": good, "pass2": good, "pass3": good}):
+            with self.assertRaises(ValueError):
+                R.gate(T, vacuous)
+
+    def test_load_reviews_refuses_missing_and_duplicate_ids(self):
+        import json
+        import shutil
+        import tempfile
+        from pathlib import Path
+        import ranking_v1 as R
+        d = Path(tempfile.mkdtemp(prefix="rank_rv_"))
+        try:
+            lines = (HERE / R.REVIEW_FILES["pass1"]).read_text().splitlines()
+            (d / "ok.jsonl").write_text("\n".join(lines) + "\n")
+            (d / "missing.jsonl").write_text("\n".join(lines[1:]) + "\n")
+            (d / "dup.jsonl").write_text("\n".join(lines + lines[:1]) + "\n")
+            (d / "empty.jsonl").write_text("")
+            self.assertEqual(len(R.load_reviews(d, {"pass1": "ok.jsonl", "pass2": "ok.jsonl"})["pass1"]), 72)
+            for bad in ("missing.jsonl", "dup.jsonl", "empty.jsonl"):
+                with self.assertRaises(ValueError, msg=bad):
+                    R.load_reviews(d, {"pass1": "ok.jsonl", "pass2": bad})
+            json.loads(lines[0])
+        finally:
+            shutil.rmtree(d)
+
+    def test_scene_groups_and_register_subsets_are_locked(self):
+        import ranking_v1 as R
+        out = R.freeze(HERE)
+        ids = {t.tid for t in R.build()}
+        seen = set()
+        for g, members in R.SCENE_GROUPS.items():
+            self.assertFalse(seen & set(members), g)
+            seen |= set(members)
+            self.assertTrue(set(members) <= ids, g)
+        self.assertEqual(set(out["groups"]), set(out["kept"]))
+        self.assertTrue(set(out["register_matched"]) <= set(out["kept"]))
+        for tgt, st in out["status"].items():
+            self.assertLessEqual(st["rank"]["groups"], st["rank"]["kept"])
+            self.assertEqual(st["primary_testable"], st["rank"]["groups"] >= R.MIN_SURVIVING)
 
     def test_freeze_matches_the_committed_record(self):
         import json

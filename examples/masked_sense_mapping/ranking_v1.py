@@ -349,6 +349,38 @@ def sentences(triplets=None):
             for role, s in (("query", t.query), ("positive", t.positive), ("distractor", t.distractor))]
 
 
+# Bootstrap groups (dot): triplets that share a scene or are near-paraphrases
+# of one another resample together, rank and control alike. Assigned by hand,
+# conservatively, before any contextual vector; every other triplet is its own
+# group. Sharing a sense is not by itself a shared scene.
+SCENE_GROUPS = {
+    "s_recorded_music": ("sg02", "sg13", "sg19"),
+    "s_live_music": ("sg09", "ks01"),
+    "s_skate": ("sg01", "ks06", "ks08"),
+    "s_trick": ("sg11", "ks03"),
+    "s_clothes": ("sg07", "ks05"),
+    "s_vehicle": ("sg10", "ks02"),
+    "s_show": ("sg05", "sg16"),
+    "s_film": ("ks04", "ks07"),
+    "s_games": ("sg06", "sg15", "ks09"),
+    "c_lake": ("cc03", "kc01"),
+    "c_stream": ("cc19", "kc07"),
+    "c_office": ("cc05", "kc06"),
+    "c_cellar": ("cc02", "kc04"),
+    "c_evening": ("cc01", "kc03", "cc15"),
+    "c_wind": ("cc11", "kc08"),
+    "c_floor": ("cc08", "kc09"),
+    "c_room": ("cc12", "kc02"),
+}
+
+
+def group_of(tid):
+    for g, members in SCENE_GROUPS.items():
+        if tid in members:
+            return g
+    return tid
+
+
 def gate(triplets, reviews):
     """dot's intersection gate for triplets: kept only if every review read all
     three sentences with the intended sense, as natural "yes", and judged the
@@ -356,6 +388,8 @@ def gate(triplets, reviews):
     (dot: don't force a matched register where either reading is unnatural).
     reviews: name -> {tid: {"query": label, "positive": label, "distractor": label,
     "closer": "positive" | "distractor" | "tie"}} with labels as in review_v*."""
+    if set(reviews) != set(REVIEW_FILES):
+        raise ValueError(f"need exactly the designated passes {sorted(REVIEW_FILES)}, got {sorted(reviews)}")
     kept, why = [], {}
     for t in triplets:
         bad = []
@@ -387,27 +421,48 @@ REVIEW_FILES = {"pass1": "ranking_review_claude.jsonl", "pass2": "ranking_review
 MIN_SURVIVING = 16  # dot: fewer surviving rank families for a target -> exploratory/untestable
 
 
-def load_reviews(here):
+def load_reviews(here, files=None):
+    """One complete record per triplet per designated pass, or refuse."""
+    want = {t.tid for t in build()}
     out = {}
-    for name, f in REVIEW_FILES.items():
+    for name, f in (files or REVIEW_FILES).items():
         rows = [json.loads(line) for line in (here / f).read_text().splitlines() if line.strip()]
+        ids = [r["tid"] for r in rows]
+        dup = sorted({i for i in ids if ids.count(i) > 1})
+        if dup:
+            raise ValueError(f"{name}: duplicate triplet ids {dup}")
+        if set(ids) != want:
+            raise ValueError(f"{name}: missing {sorted(want - set(ids))} extra {sorted(set(ids) - want)}")
         out[name] = {r["tid"]: r for r in rows}
     return out
+
+
+def register_matched(t, reviews):
+    """All three sentences share one binary register in every pass."""
+    return all(len({C.binary_register(r[t.tid][role]["register"])
+                    for role in ("query", "positive", "distractor")}) == 1 for r in reviews.values())
 
 
 def freeze(here):
     """Lock the Claim 3 set: the triplets both blind passes keep, with reasons
     for every drop, review hashes and a digest of the whole payload. Each
-    triplet is its own bootstrap unit (no two share a source family or text)."""
+    scene group resamples together (SCENE_GROUPS)."""
     triplets = build()
     check(triplets)
     rv = load_reviews(here)
     kept, why = gate(triplets, rv)
     status = {}
     for tgt in sorted({t.target for t in triplets}):
-        n = sum(t.kind == "rank" and t.target == tgt for t in kept)
-        status[tgt] = {"rank_kept": n, "control_kept": sum(t.kind == "control" and t.target == tgt for t in kept),
-                       "primary_testable": n >= MIN_SURVIVING}
+        row = {}
+        for kind in ("rank", "control"):
+            ks = [t for t in kept if t.kind == kind and t.target == tgt]
+            ms = [t for t in ks if register_matched(t, rv)]
+            row[kind] = {"kept": len(ks), "groups": len({group_of(t.tid) for t in ks}),
+                         "register_matched": len(ms),
+                         "register_matched_groups": len({group_of(t.tid) for t in ms})}
+        row["primary_testable"] = row["rank"]["groups"] >= MIN_SURVIVING
+        row["register_controlled_claim"] = row["rank"]["register_matched_groups"] >= MIN_SURVIVING
+        status[tgt] = row
     reg = {}
     for t in kept:
         reg[t.tid] = {name: {role: r[t.tid][role]["register"] for role in ("query", "positive", "distractor")}
@@ -424,10 +479,18 @@ def freeze(here):
         "all_triplets_sha256": digest(triplets),
         "kept_sha256": digest(kept),
         "kept": sorted(t.tid for t in kept),
+        "groups": {t.tid: group_of(t.tid) for t in sorted(kept, key=lambda t: t.tid)},
+        "register_matched": sorted(t.tid for t in kept if register_matched(t, rv)),
+        "criterion_amendment": "Claim 3 originally sought register-matched distractors. Amended before fitting "
+                               "(dot, Dec 24): the broad semantic-ranking primary uses every natural, reviewed "
+                               "rank triplet; the consensus register-matched subset (all three sentences, both "
+                               "passes) is reported separately and supports a register-controlled claim only "
+                               "with at least 16 independent groups. Unmatched results are never presented as "
+                               "register-independent.",
         "dropped": {k: v for k, v in sorted(why.items())},
         "status": status,
         "registers": reg,
-        "bootstrap_unit": "triplet id",
+        "bootstrap_unit": "scene group (SCENE_GROUPS), else the triplet",
     }
     payload["locked_sha256"] = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     return payload
