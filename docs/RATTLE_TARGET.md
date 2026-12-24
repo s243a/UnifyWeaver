@@ -14,8 +14,8 @@ and `is_odd/1` as loops that alternate between the two, returning `bool`, in bot
 the `.rt` contract, a pair of spec equations, is read by the search and matched by the
 rewrite check's T5 and T6).
 Stage 5's W1 (the baseline WAM's core, `.rs` only, behind `rattle_backend(wam | auto)`)
-and W2 (cut, if-then-else, negation and multi-clause dispatch chains) are in; see the
-last two sections.
+W2 (cut, if-then-else, negation and multi-clause dispatch chains) and W3 (all answers)
+are in; see the last three sections.
 Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
@@ -830,7 +830,8 @@ predicate with no clauses, or a detector error still reaches the caller.
 `wam_query(Inputs, Outputs)`: `Inputs` is a list of `Pos-i64` or `Pos-i64_list`,
 read from the command line in that order; `Outputs` is a list of argument
 positions; any other position gets a fresh variable. Options `rattle_wam_fuel(N)`
-(default 100,000,000 steps) and `rattle_wam_heap(N)` (default 16,000,000 cells).
+(default 100,000,000 steps), `rattle_wam_heap(N)` (default 16,000,000 cells) and,
+since W3, `rattle_wam_answers(first | all)` (default `first`).
 
 Generation (`src/unifyweaver/targets/rattle_wam.pl`):
 
@@ -885,7 +886,8 @@ decide from whatever the register holds. A choice point saves the argument
 registers (the predicate's arity) and the machine's tops; temporaries are
 volatile (never read across a clause boundary, cleared on backtracking), and
 frames stay in place while a choice point can return to them. No `unsafe`, no
-printing outside `main`. First answer only.
+printing outside `main`. It stops at the first answer unless W3's
+`rattle_wam_answers(all)` (last section) asks for them all.
 
 Driver: one argument per input. `main` prints each output on its own line as
 SWI's `print/1` writes it (`true.` when there is no output), or `false.` when the
@@ -905,7 +907,7 @@ variable across the outputs.
 Known differences from SWI: overflow stops at exit 3 where SWI uses a big
 integer; an unbound variable in an answer prints as `_<heap address>` (the tests
 compare variable names as `_`); `X is [1]`, which SWI evaluates, is an
-arithmetic error here.
+arithmetic error here (`[2] =\= [2]` too).
 
 Test: `swipl -g run_tests -t halt tests/test_rattle_wam.pl`. It checks the listing
 golden file and the pinned set; the dialect lint and the std allowlist on every
@@ -932,7 +934,7 @@ missing, failed in CI).
 ## Stage 5, W2: cut, if-then-else, negation and dispatch chains
 
 Plan: [proposals/RATTLE_STAGE5_WAM_PLAN.md](proposals/RATTLE_STAGE5_WAM_PLAN.md),
-"W2". Same use, options and driver as W1; first answer only, as in W1.
+"W2". Same use, options and driver as W1.
 
 - **The shared compiler's get_level form.** The generator now compiles with
   `ite_use_y_level(true)` (the compiler's M17 form). If-then-else, bare `->`
@@ -1014,3 +1016,84 @@ and the two cut refusals; and the runtime on hand-written programs (the
 frameless cut, and an out-of-range cut level at exit 7). The test file loads
 `library(yall)` before the target, so a lambda with an undeclared outer
 variable would fail at load.
+
+## Stage 5, W3: all answers
+
+Plan: [proposals/RATTLE_STAGE5_WAM_PLAN.md](proposals/RATTLE_STAGE5_WAM_PLAN.md),
+"W3". With `rattle_wam_answers(all)` the program prints every answer, as SWI's
+`forall(Goal, print(Bindings))` does: SWI's order, duplicates included, each
+output on its own line, one `true.` per answer when there is no output, and
+`false.` only when there is no answer at all. The default stays `first`, W1's
+behaviour, so that a query that succeeds today doesn't start to enumerate
+forever or to stop on a later error; anything else is refused
+(`domain_error(rattle_wam_answers, Which)`).
+
+- **Runtime.** `Machine::redo` backtracks into the newest choice point the last
+  answer left and runs on, as a `fail` right after the query would; `false`
+  means no answer is left. `main` loops over it.
+- **No new control flow.** The compiled program is the same for `all` and
+  `first` (one line of `main` differs, which a test checks) and W3 adds no
+  opcode. The one new transition, from a returned query back into a choice
+  point, is the backtracking that a later failing goal already caused in W1
+  and W2, so the clause-entry and frame rules hold as they were: a frame a
+  choice point can return to is never popped, and permanent registers written
+  under a choice point are trailed.
+- **Each answer is printed before the next is sought.** A stop after some
+  answers (overflow, an arithmetic error, fuel, an answer that can't be
+  printed) leaves those answers printed and exits with its own status, so a
+  list is complete only when the exit status is 0. SWI prints the same answers
+  before it raises. An answer's outputs are all rendered before any is printed.
+- **Fuel and the heap limit cover the whole run**, not one answer: a predicate
+  with endless answers prints until exit 5.
+- **Printing** keeps its cycle marks between answers instead of allocating a
+  heap-sized table for each. The marks grow to the heap's length, a step of fuel
+  per cell, so the cost is amortized: over a run, what the answers print plus one
+  pass over the largest heap.
+- **Bodies are normalised before the shared compiler** (`normal_body/3`).
+  Comparing whole answer lists on random programs showed three faults in code
+  from W2's constructs, all in the shared compiler (they are not specific to
+  Rattle, and some gave a wrong first answer too):
+  - A variable that first occurs inside a branch and is read after it, as in
+    `( X > 1 -> true ; Z = 1 ), Y = f(Z)`, lost its binding or was read unset
+    (exit 7). The generator puts `Z = Z` before the construct, which gives the
+    variable its one register before the choice.
+  - A cut inside a disjunction or a branch inside a condition or a negation,
+    as in `( ( a ; b, ! ) -> c ; d )`, cut the clause instead of the condition.
+    The generator starts such a condition with a `!`, which cuts nothing there
+    and makes the compiler keep a level for the condition.
+  - The compiler unified the variable maps of two branches, so a variable of
+    one could become a variable or a constant of the other in the code after
+    them. This one is fixed in `wam_target.pl`, for every target. The first two
+    are worked around for Rattle only; other WAM targets still have them.
+
+  `user:` qualifications, which the preflight accepts, are taken off the goals
+  first (`user:!` is a cut, however often qualified), so neither rule misses one;
+  colon terms in arguments stay. (SWI 9.0.4 already stores
+  `user:!` as `!`, so there this only guards other versions.)
+
+  `wam_target:compile_clauses_to_wam_items/5` (new, additive) compiles a given
+  clause list, so the rewritten clauses are never asserted.
+
+Test (same file): every W1, W2 and W3 fixture is run to its last answer in both
+builds and compared with SWI's whole list (a list that ends in an error is not
+accepted there), and the default is compared with SWI's first answer. W3 adds
+43 fixtures: list splits, permutations, n queens (1 to 6), duplicates with and
+without outputs, products, 2,000 answers through last calls, cuts that end a
+sequence, choice points under callers that have returned, shared and unbound
+variables (renamed per answer), graph paths, clauses with variables between keyed
+ones on A1 and A2, and the branch and cut shapes above, `user:!` among them.
+Beside them: stops after some answers, 3,000 answers beside a large list within a
+fuel limit, the rewrite's own cases, `redo` at the end and printing after a refused
+cyclic term on the runtime alone, and three all-answer queries against the Rust
+WAM's cell machine. `tests/test_wam_target.pl` pins the unified maps on the shared
+compiler alone, without the rewrite.
+
+`tests/test_rattle_wam_random.pl` (`swipl -g run_random_tests -t halt`) is the
+random comparison, bounded and seeded: 300 programs with nested control and
+variables shared between branches, every answer, checked against an interpreter
+over the clause terms and against SWI. The interpreter decides. Where SWI differs
+from it, the program is still checked and the difference is printed with SWI's
+version: SWI-Prolog 9.0.4 succeeds on `p(a)` for `p(_) :- ( D = 1 ; true ),
+q(D, D).` with the one fact `q(0, 2)`, a wrong answer after the branch that
+doesn't mention `D`. That program is a test of its own there, which reports what
+the running SWI does; other versions may differ.
