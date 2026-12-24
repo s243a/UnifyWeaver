@@ -418,14 +418,14 @@ and cause and is within the declared limits; and on 120,000 runs of random
 circuits, 48,454 of them failing, status, op, cause and validity equal the NumPy
 evaluator's in every run. Every kernel assembles with `ptxas` for `sm_75`.
 
-**On a GPU (measured, GTX 1660 SUPER, driver 591.74, commit 486c751,
-[`results/`](../../benchmarks/wam_circuit_real_ptx/results/gtx1660super_486c751/gpu_check.md)).**
-The three points marked **[dot]** above came after this run.
+**On a GPU (measured, GTX 1660 SUPER, driver 591.74, commit 0287f52,
+[`results/`](../../benchmarks/wam_circuit_real_ptx/results/gtx1660super_0287f52/gpu_check.md)).**
+An earlier run at 486c751, before the changes marked **[dot]** above, is kept
+beside it.
 
 - **Full accuracy is bit for bit.** On every 17th operand of each domain, 1.6
   billion in all, no result differs from the CPU's, nor does any in the circuits
-  of the two dumps and 1,500 runs of random ones. (This run compared zeros without
-  their sign.) Status, op and cause match the
+  of the two dumps and 1,500 runs of random ones. Status, op and cause match the
   Prolog reference everywhere.
 - **Fast keeps its limits.** `exp` comes closest, with 63 ulp at x = 84.6, 93% of
   its limit; nearly all of that is the rounding of x · log₂e, not `ex2`. `log`
@@ -436,31 +436,49 @@ The three points marked **[dot]** above came after this run.
 
 | Function | Full (ps per call) | Fast | Machine instructions, full | Fast |
 |---|---:|---:|---:|---:|
-| `exp` | 2.0 | 1.3 | 17 | 5 |
-| `exp2` | 1.4 | 1.7 | 15 | 5 |
-| `log` | 2.7 | 0.8 | 20 | 5 |
-| `log2` | 2.6 | 0.9 | 20 | 3 |
-| `sigmoid` | 6.2 | 1.2 | 140 | 9 |
-| `softplus` | 8.6 | 5.2 | 38 | 26 |
-| `expm1`, `log1p`, `logit` | 2.9, 3.9, 8.8 | | 21, 26, 155 | |
+| `exp` | 1.6 | 2.4 | 18 | 9 |
+| `exp2` | 1.2 | 3.0 | 16 | 8 |
+| `log` | 2.6 | 0.6 | 22 | 6 |
+| `log2` | 2.4 | 0.7 | 22 | 5 |
+| `sigmoid` | 5.7 | 2.2 | 141 | 11 |
+| `softplus` | 8.3 | 4.9 | 39 | 30 |
+| `expm1`, `log1p`, `logit` | 2.7, 3.9, 9.1 | | 21, 26, 157 | |
 
 The multiply, add and checks around each call take another 6 ps and are taken off.
 `sigmoid` and `logit` owe their size to the correctly rounded division, a
-subroutine on this GPU.
+subroutine on this GPU. Fast `exp` and `exp2` have fewer instructions than the full
+forms and still take longer.
 
-| Circuit, one evaluation | Full (ms) | Fast (ms) |
+Whole circuits, one evaluation, in ms of device time, status included. In each, up
+to 64 batch elements were checked against the NumPy evaluator.
+
+| Circuit | Full | Fast |
 |---|---:|---:|
 | gate, 100,000 candidates | 0.032 | 0.032 |
-| context mix, 10,000 × 32 | 0.072 | 0.070 |
-| K3 `exactly(2) p`, 200 × 500 | 0.118 | 0.104 |
-| K3 `exactly(2) p`, 20,000 × 500 | 0.320 | 0.331 |
+| context mix, 10,000 × 32 | 0.073 | 0.070 |
+| K3 `exactly(2) p`, 200 × 500 | 0.105 | 0.103 |
+| K3 `exactly(2) p`, 20,000 × 500 | 0.319 | 0.317 |
+| K3 `exactly(2) p`, 1 × 100,000 | 10.087 | 7.737 |
 
-**So full is the right default:** in whole circuits fast saves 12% at best and
-often nothing, because loading, checks and loops take the time. Fast is worth
-asking for only where a kernel is mostly `log` or `sigmoid`.
+JAX 0.6.2 on the same card, compiled, values only, in ms from the call to
+`block_until_ready`. That includes JAX's dispatch, so it is not the same quantity as
+above, and only large differences between the tables mean anything:
 
-Not measured: JAX on the same GPU, and a reduction over many lanes in one batch
-element.
+| Circuit | `real_circuit.py` | `relaxed_logic.py` |
+|---|---:|---:|
+| gate, 100,000 candidates | 0.233 | 0.207 |
+| context mix, 10,000 × 32 | 1.404 | 0.208 |
+| K3 `exactly(2) p`, 200 × 500 | 0.118 | 0.112 |
+| K3 `exactly(2) p`, 20,000 × 500 | 1.526 | 1.285 |
+| K3 `exactly(2) p`, 1 × 100,000 | 0.402 | 0.251 |
+
+- **Full is the right default.** In the four batches fast saves 4% at most, because
+  loading, checks and loops take the time. It saves 23% in the last row, which this
+  layout doesn't suit anyway. Fast is worth asking for only where a kernel is mostly
+  `log` or `sigmoid`.
+- **The kernels are for batches.** One batch element with a reduction over 100,000
+  lanes is a single thread, and JAX is about 25 times faster there, dispatch included. A reduction split
+  over threads would be a third layout; it isn't built.
 
 ## 3. The table gate (proposed default for hard gating)
 
