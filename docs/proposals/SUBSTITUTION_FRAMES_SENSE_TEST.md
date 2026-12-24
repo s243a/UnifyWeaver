@@ -73,7 +73,13 @@ Notes on the list:
 
 - **Spellings.** *feavered* and *contageous* become *fevered* and *contagious*; *rashed* is not standard English, so *rashy* (or the phrase *broke out in a rash*) stands in.
 - **Part of speech.** *coughing* and *suffering* are verb forms. They fit predicative frames (*"she was coughing for most of the week"*) but are tagged `verb_form`, since a part-of-speech change alone can move the vector.
-- **Fit to people.** *diseased* is mostly said of organs, plants or animals, and *contagious* says the illness spreads rather than that the person feels ill. Both are likely to get `odd` acceptability labels in many frames.
+- **Fit to people.** *diseased* is mostly said of organs, plants or animals, so it is likely to get `odd` labels in many frames.
+- ***contagious* is mostly said with negation or degree.** People are often called contagious, but usually in the reverse direction: *"she's no longer contagious"*, *"he isn't contagious anymore"*, *"you're less contagious by the end of the week"*. So *contagious* belongs to the illness concept, while its typical frame is about recovering. It gets its own small set of **negation and time-course frames**, filled with *contagious*, *ill*, *sick*, *infected*, *healthy* and *well*:
+  - *"by friday she was no longer ___ and went back to work."*
+  - *"the doctor said he isn't ___ anymore, so he can see visitors."*
+  - *"you're most ___ in the first few days."*
+
+  These ask whether the slot's vector follows the meaning of the whole phrase (*no longer contagious* is close to *recovering*) or only the word (*contagious* close to *ill*). Context-trained models often handle negation poorly, so the result is reported, not gated. In the ordinary positive frames, *contagious* is likely to get `odd` labels.
 - **The distress group is a second meaning, not a synonym.** *troubled*, *stressed*, *bothered* and *disturbed* describe emotional rather than physical states. In *sick/ill* frames they test whether the vector separates physical illness from a neighbouring meaning; in *sick/great* frames they are close to misfits.
 - **Split words and phrases.** The best synonym, *unwell*, is two WordPieces, and the idioms are several words. They go in a secondary readout: the mean of the slot's last-layer piece vectors, reported separately from single-piece fills, because averaged sub-word vectors differ systematically from single-piece ones. The frame's other tokens shift position by the extra pieces, which the readout records. They never feed the primary test.
 
