@@ -227,13 +227,14 @@ run_batch(Seed, Count) :-
     checked_flags(CF),
     (   build(Source, ['-A', 'warnings'|CF], Bin)
     ->  findall(P-Kind, ( member(P, Ps), compare_program(Bin, P, Kind) ), Kinds),
+        pairs_keys(Kinds, Judged),      % one verdict per program: none may drop out by failing
         findall(P, member(P-wrong, Kinds), Wrong),
         aggregate_all(count, member(_-many, Kinds), Many),
         aggregate_all(count, member(_-skipped, Kinds), Skipped),
         format('  seed ~d: ~d programs with two or more answers, ~d skipped~n', [Seed, Many, Skipped]),
         % The comparison must stay worth something: few skips, many lists.
-        (   Wrong == [], Skipped * 20 =< Count, Many * 5 >= Count
-        ->  pass(T) ; fail_test(T, wrong(Wrong)-many(Many)-skipped(Skipped)) )
+        (   Judged == Ps, Wrong == [], Skipped * 20 =< Count, Many * 5 >= Count
+        ->  pass(T) ; subtract(Ps, Judged, Missing), fail_test(T, wrong(Wrong)-no_verdict(Missing)-many(Many)-skipped(Skipped)) )
     ;   fail_test(T, rustc_failed)
     ).
 
