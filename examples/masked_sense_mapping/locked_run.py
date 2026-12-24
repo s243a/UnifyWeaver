@@ -29,6 +29,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -42,11 +43,28 @@ import freeze as Fz  # noqa: E402
 import head as Hd  # noqa: E402
 import ranking_v1 as R  # noqa: E402
 
-ARMS = ("word", "halfway", "learned", "untied_sense", "untied_concept")
+# Heads fitted per condition. "word" and "anchor" are the endpoint controls;
+# "untied_sense" is the ordinary label decoder: one learned key per sense, the
+# same fixed values. Ranking also scores two unfitted baselines (raw lexical
+# cosine of the target words, direct cosine of the masked states).
+ARMS = ("word", "anchor", "halfway", "learned", "untied_sense", "untied_concept")
+BASELINES = ("lexical_cosine", "masked_state_cosine")
 PRIMARY = ("sick/great", 2, "learned", "halfway")
 TIE = 1e-12
-BOOT = 2000
-BOOT_SEED = 20261227
+# Locked settings (proposal §5). run() takes overrides only for synthetic tests,
+# and records whether the locked values were used.
+LOCKED = {"seed": 0, "epochs": 300, "lr": 0.05, "tau": 0.1, "dk": None,
+          "threshold": {"target_accuracy": 0.95, "min_rows": 10, "min_families": 3},
+          "bootstrap": {"draws": 10000, "seed": 20261227},
+          "coverages": (0.5, 0.8),
+          "decision": "primary: learned - halfway strict-win difference, sick/great k=2, "
+                      "emitted vectors, all locked rank triplets; supported if the 95% "
+                      "paired group-bootstrap lower bound is > 0"}
+BOOT = LOCKED["bootstrap"]["draws"]
+BOOT_SEED = LOCKED["bootstrap"]["seed"]
+PINNED = {"model": "bert-base-uncased", "revision": "86b5e0934494bd15c9632b12f734a8a67f723594",
+          "layer": -1}
+ANGLE_TOL_DEG = 0.01
 
 
 class LockRefused(RuntimeError):
@@ -93,10 +111,65 @@ def check_feature_isolation(fz, rk, items, seq_keys):
         part[(r["text"], r["word"])] = "abstention"
     for r in fz["challenge"]:
         part[(r["text"], r["word"])] = "challenge"
+    rgroup = {}
+    for t in R.build():
+        if t.tid in rk["kept"]:
+            for snt in (t.query, t.positive, t.distractor):
+                rgroup.setdefault((snt.text, snt.word), set()).add(rk["groups"][t.tid])
     for it in items:
         part.setdefault(it, "ranking")
     S.check_disjoint([part[it] for it in items], [t for t, _ in items], [w for _, w in items],
                      seq_keys=seq_keys)
+    if seq_keys is not None:
+        seen = {}
+        for it, key in zip(items, seq_keys):
+            if part[it] != "ranking":
+                continue
+            g = frozenset(rgroup.get(it, ()))
+            if key in seen and seen[key] != g:
+                raise ValueError(f"tokenized ranking context {it[0]!r} repeats across scene groups")
+            seen[key] = g
+    return True
+
+
+def check_vectors(states, lex):
+    """Refuse a nonfinite or zero masked state or lexical row."""
+    for name, d in (("state", states), ("lexical row", lex)):
+        for k, v in d.items():
+            v = np.asarray(v, float)
+            if not np.all(np.isfinite(v)) or not np.linalg.norm(v) > 0:
+                raise LockRefused(f"{name} {k!r} is nonfinite or zero")
+
+
+def check_geometry(lex, preflight_path=HERE / "results" / "preflight_v2.json", tol=ANGLE_TOL_DEG):
+    """Exported lexical angles and the preregistered initial angles must match
+    the frozen preflight within rounding."""
+    import geometry as Gm
+    pre = json.loads(Path(preflight_path).read_text())
+    bad = []
+    for sid, row in pre["senses"].items():
+        if "alpha_deg" in row:
+            w = sid.split("/")[0]
+            got = math.degrees(Gm.angle(lex[w], lex[row["anchor"]]))
+            if abs(got - row["alpha_deg"]) > tol:
+                bad.append((sid, got, row["alpha_deg"]))
+    h = Hd.Head(inventory(), lex, "learned", 2)
+    for c, th in zip(h.rot_concepts, h.theta_prereg()):
+        want = pre["concepts"][c]["prereg_theta_init_deg"]
+        if abs(math.degrees(th) - want) > tol:
+            bad.append((c, math.degrees(th), want))
+    if bad:
+        raise LockRefused(f"lexical geometry differs from the frozen preflight: {bad[:3]}")
+    return True
+
+
+def check_pinned(meta):
+    """The real run accepts only the pinned model, its resolved commit and the last layer."""
+    want = {"model": PINNED["model"], "revision": PINNED["revision"],
+            "resolved_commit": PINNED["revision"], "layer": PINNED["layer"]}
+    got = {k: meta.get(k) for k in want}
+    if got != want:
+        raise LockRefused(f"features are not from the pinned model: {got}")
     return True
 
 
@@ -179,48 +252,78 @@ def _arrays(rows, states):
     return H, [r["word"] for r in rows], [r["sense"] for r in rows]
 
 
-def fit_arm(arm, st, states, lex, inv, *, seed=0, tau=0.1, epochs=300, lr=0.05, dk=None):
+def fit_arm(arm, st, states, lex, inv, cfg):
     hdim = len(next(iter(states.values())))
-    h = Hd.Head(inv, lex, arm, hdim, tau=tau, seed=seed, dk=dk if arm.startswith("untied") else None)
+    h = Hd.Head(inv, lex, arm, hdim, tau=cfg["tau"], seed=cfg["seed"],
+                dk=cfg["dk"] if arm.startswith("untied") else None)
     Htr, wtr, s_tr = _arrays(st["train"], states)
     Hsel, wsel, ssel = _arrays(st["selection"], states)
-    h.fit(Htr, wtr, s_tr, Hsel, wsel, ssel, epochs=epochs, lr=lr)
-    h.set_threshold(Hsel, wsel, ssel, families=[r["family"] for r in st["selection"]])
+    h.fit(Htr, wtr, s_tr, Hsel, wsel, ssel, epochs=cfg["epochs"], lr=cfg["lr"])
+    h.set_threshold(Hsel, wsel, ssel, families=[r["family"] for r in st["selection"]],
+                    **cfg["threshold"])
     return h
 
 
-def emitted(h, state, word):
-    p = h.predict(state, word)
-    return p["vector"]
-
-
-def oracle(h, word, sense):
-    sid = f"{word}/{sense}"
-    return h.values()[h.inv.index[sid]]
+def _cos(a, b):
+    na, nb = np.linalg.norm(a), np.linalg.norm(b)
+    if not (np.isfinite(na) and np.isfinite(nb) and na > 0 and nb > 0):
+        raise LockRefused("zero or nonfinite vector in a cosine")
+    return float(np.dot(a, b) / (na * nb))
 
 
 def outcome(q, p, d):
-    """win, tie, loss or abstain for one triplet."""
+    """win, tie, loss or abstain for one triplet (any missing vector abstains)."""
     if q is None or p is None or d is None:
         return "abstain"
-    a = float(np.dot(q, p) / (np.linalg.norm(q) * np.linalg.norm(p)))
-    b = float(np.dot(q, d) / (np.linalg.norm(q) * np.linalg.norm(d)))
+    a, b = _cos(q, p), _cos(q, d)
     if abs(a - b) <= TIE:
         return "tie"
     return "win" if a > b else "loss"
 
 
-def score_triplets(h, triplets, states, *, mode):
-    out = {}
+def _sents(t):
+    return (t.query, t.positive, t.distractor)
+
+
+def triplet_vectors(h, t, states, lex, mode):
+    """-> ([q, p, d] vectors or None each, triplet confidence or None)."""
+    if mode == "emitted":
+        ps = [h.predict(states[(s.text, s.word)], s.word) for s in _sents(t)]
+        confs = [p["confidence"] for p in ps]
+        conf = None if any(c is None for c in confs) or any(
+            p["reason"] in ("tie", "collision") for p in ps) else min(confs)
+        return [p["vector"] for p in ps], conf
+    if mode == "emitted_unthresholded":
+        # the top sense's value whenever the prediction is resolved, ignoring the
+        # head's own threshold (for matched coverage only)
+        V, vs, confs = h.values(), [], []
+        for s in _sents(t):
+            p = h.predict(states[(s.text, s.word)], s.word)
+            if p["reason"] in ("tie", "collision", "one_sense_inventory"):
+                vs.append(None)
+                confs.append(None)
+                continue
+            top = max(p["distribution"], key=p["distribution"].get)
+            vs.append(V[h.inv.index[top]])
+            confs.append(p["confidence"])
+        return vs, (None if any(c is None for c in confs) else min(confs))
+    if mode == "oracle":
+        V = h.values()
+        return [V[h.inv.index[f"{s.word}/{s.sense}"]] for s in _sents(t)], None
+    if mode == "lexical_cosine":
+        return [np.asarray(lex[s.word], float) for s in _sents(t)], None
+    if mode == "masked_state_cosine":
+        return [np.asarray(states[(s.text, s.word)], float) for s in _sents(t)], None
+    raise ValueError(mode)
+
+
+def score_triplets(h, triplets, states, lex=None, *, mode):
+    out, conf = {}, {}
     for t in triplets:
-        if mode == "emitted":
-            vs = [emitted(h, states[(s.text, s.word)], s.word) for s in (t.query, t.positive, t.distractor)]
-        elif mode == "oracle":
-            vs = [oracle(h, s.word, s.sense) for s in (t.query, t.positive, t.distractor)]
-        else:
-            raise ValueError(mode)
+        vs, c = triplet_vectors(h, t, states, lex, mode)
         out[t.tid] = outcome(*vs)
-    return out
+        conf[t.tid] = c
+    return out, conf
 
 
 def summarize(outcomes, tids):
@@ -230,6 +333,26 @@ def summarize(outcomes, tids):
     return {"n": n, **c, "strict_win_rate": c["win"] / n if n else None,
             "answered_coverage": answered / n if n else None,
             "conditional_accuracy": c["win"] / answered if answered else None}
+
+
+def matched_coverage(outcomes, conf, tids, coverage):
+    """Strict win rate over the most confident `coverage` share of triplets,
+    ranked by the minimum confidence of their three predictions. Outcomes and
+    confidences come from the unthresholded top sense (mode
+    emitted_unthresholded), so every arm is compared at the same coverage. A tie at the cutoff enters as a group: every triplet
+    with the cutoff confidence is kept, and the actual coverage is reported.
+    Unavailable when the resolved triplets cannot reach the coverage."""
+    n = len(tids)
+    el = [t for t in tids if conf.get(t) is not None]
+    need = math.ceil(coverage * n - 1e-12)
+    if n == 0 or len(el) < need:
+        return {"coverage": coverage, "available": False}
+    cs = sorted((conf[t] for t in el), reverse=True)
+    cut = cs[need - 1]
+    keep = [t for t in el if conf[t] >= cut]
+    wins = sum(outcomes[t] == "win" for t in keep)
+    return {"coverage": coverage, "available": True, "kept": len(keep),
+            "actual_coverage": len(keep) / n, "strict_win_rate": wins / len(keep)}
 
 
 def paired_bootstrap(outcomes_a, outcomes_b, tids, groups, *, draws=BOOT, seed=BOOT_SEED):
@@ -252,52 +375,141 @@ def paired_bootstrap(outcomes_a, outcomes_b, tids, groups, *, draws=BOOT, seed=B
             "groups": len(gids), "draws": draws, "seed": seed}
 
 
-def run(states, lex, *, fz=None, rk=None, arms=ARMS, ks=None, seed=0, epochs=300, lr=0.05, tau=0.1):
+def per_sense(h, rows, states):
+    """Tie-adjusted top-1 per word sense (multi-sense words), and the macro over
+    the primary-role senses."""
+    out = {}
+    for w, s in sorted({(r["word"], r["sense"]) for r in rows}):
+        rr = [r for r in rows if (r["word"], r["sense"]) == (w, s)]
+        if len(h.inv.of(w)) < 2:
+            continue
+        H, ws, ss = _arrays(rr, states)
+        _, corr, _, unres = h.scores(H, ws, ss)
+        out[f"{w}/{s}"] = {"n": len(rr), "top1_tie_adjusted": float(corr.mean()),
+                           "unresolved": int(unres.sum()),
+                           "role": sorted({r["role"] for r in rr})}
+    prim = [v["top1_tie_adjusted"] for v in out.values() if v["role"] == ["primary"]]
+    return {"senses": out, "primary_macro": float(np.mean(prim)) if prim else None}
+
+
+def predict_rows(h, rows, states):
+    out = []
+    for r in rows:
+        p = h.predict(states[(r["text"], r["word"])], r["word"])
+        out.append({"text": r["text"], "word": r["word"], "gold": r.get("sense"),
+                    "family": r.get("family"), "sense": p["sense"], "reason": p["reason"],
+                    "confidence": p["confidence"]})
+    return out
+
+
+def report_only(h, fz, st, states):
+    """Held-out sets, scored and never fitted on."""
+    rare_val = [r for r in fz["rows"] if r["part"] == "val" and r["text"] not in
+                set(fz["stages"]["selection_validation"]["texts"])]
+    diag = [r for r in fz["rows"] if r["part"] == "diagnostic"]
+    ab = predict_rows(h, fz["abstention_gold"], states)
+    reasons = {}
+    for x in ab:
+        reasons[x["reason"]] = reasons.get(x["reason"], 0) + 1
+    return {"rare_validation": predict_rows(h, rare_val, states),
+            "diagnostic": predict_rows(h, diag, states),
+            "challenge": predict_rows(h, fz["challenge"], states),
+            "abstention": {"rows": ab, "reasons": reasons, "n": len(ab),
+                           "selected": sum(x["sense"] is not None for x in ab)}}
+
+
+def _arm_record(h, cfg):
+    rec = {"threshold": h.threshold, "threshold_status": h.threshold_status,
+           "threshold_policy": dict(cfg["threshold"], fit_on="selection_validation"),
+           "best_epoch": h.best_epoch, "params": h.param_counts(), "tau": h.tau,
+           "ceilings": {w: [{k: v for k, v in r.items()} for r in rows]
+                        for w, rows in h.ceilings().items()}}
+    if h.arm == "learned":
+        th = Hd.G.THETA_MAX * np.tanh(h.params["phi"])
+        rec["theta_deg"] = {c: float(np.degrees(t)) for c, t in zip(h.rot_concepts, th)}
+        rec["theta_prereg_deg"] = {c: float(np.degrees(t)) for c, t in
+                                   zip(h.rot_concepts, h.theta_prereg())}
+    return rec
+
+
+def run(states, lex, *, fz=None, rk=None, arms=ARMS, ks=None, **overrides):
     fz, rk = (fz, rk) if fz is not None else load_locked()
+    unknown = set(overrides) - set(LOCKED)
+    if unknown:
+        raise ValueError(f"unknown settings {sorted(unknown)}")
+    cfg = {**LOCKED, **overrides}
+    locked_settings = not overrides and tuple(arms) == ARMS and ks is None
     inv = inventory()
     need = feature_items(fz, rk)
     missing = [x for x in need if x not in states]
     if missing:
         raise LockRefused(f"{len(missing)} required feature rows missing")
+    check_vectors({k: states[k] for k in need}, {w: lex[w] for w in inv.words()})
     T = {t.tid: t for t in R.build()}
     kept = [T[t] for t in rk["kept"]]
     groups = rk["groups"]
     matched = set(rk["register_matched"])
+    bs = cfg["bootstrap"]
     report = {"locked_sha256": {"freeze": fz["locked_sha256"], "ranking": rk["locked_sha256"]},
-              "seed": seed, "epochs": epochs, "lr": lr, "tau": tau, "conditions": {}}
-    for target in (t for t in (f"{w}/{s}" for w, s in C.RARE_TARGETS)):
+              "settings": {k: v for k, v in cfg.items()}, "locked_settings": locked_settings,
+              "arms": list(arms), "baselines": list(BASELINES), "conditions": {}}
+    for target in (f"{w}/{s}" for w, s in C.RARE_TARGETS):
         for k in (ks or C.RARE_K):
             st = stages(fz, target, k)
-            cond = {"counts": st["counts"], "arms": {}}
-            outs = {}
+            fam = {name: sorted({r["family"] for r in st[name]
+                                 if (r["word"], r["sense"]) == tuple(target.split("/"))})
+                   for name in ("train", "selection", "test")}
+            cond = {"counts": st["counts"], "rare_families": fam, "arms": {}, "baselines": {}}
             sets = {"rank": [t for t in kept if t.target == target and t.kind == "rank"],
                     "control": [t for t in kept if t.target == target and t.kind == "control"]}
             sets["rank_register_matched"] = [t for t in sets["rank"] if t.tid in matched]
+            allt = sets["rank"] + sets["control"]
+            outs = {}
             for arm in arms:
-                h = fit_arm(arm, st, states, lex, inv, seed=seed, tau=tau, epochs=epochs, lr=lr)
+                h = fit_arm(arm, st, states, lex, inv, cfg)
                 Hte, wte, ste = _arrays(st["test"], states)
-                cls = h.evaluate(Hte, wte, ste)
-                rows = {}
+                rec = {"classification_test": h.evaluate(Hte, wte, ste, coverages=cfg["coverages"]),
+                       "per_sense_test": per_sense(h, st["test"], states),
+                       "report_only": report_only(h, fz, st, states), **_arm_record(h, cfg),
+                       "ranking": {}}
                 for mode in ("emitted", "oracle"):
-                    o = score_triplets(h, sets["rank"] + sets["control"], states, mode=mode)
+                    o, cf = score_triplets(h, allt, states, lex, mode=mode)
                     outs[(arm, mode)] = o
-                    rows[mode] = {name: summarize(o, [t.tid for t in ts]) for name, ts in sets.items()}
-                cond["arms"][arm] = {"classification_test": cls, "ranking": rows,
-                                     "threshold": h.threshold, "threshold_status": h.threshold_status,
-                                     "best_epoch": h.best_epoch}
+                    r = {name: summarize(o, [t.tid for t in ts]) for name, ts in sets.items()}
+                    if mode == "emitted":
+                        ou, cu = score_triplets(h, allt, states, lex, mode="emitted_unthresholded")
+                        for name, ts in sets.items():
+                            r[name]["matched_coverage"] = [
+                                matched_coverage(ou, cu, [t.tid for t in ts], c) for c in cfg["coverages"]]
+                    r["triplets"] = o
+                    rec["ranking"][mode] = r
+                cond["arms"][arm] = rec
+            for b in BASELINES:
+                o, _ = score_triplets(None, allt, states, lex, mode=b)
+                outs[(b, "baseline")] = o
+                cond["baselines"][b] = {**{name: summarize(o, [t.tid for t in ts])
+                                           for name, ts in sets.items()}, "triplets": o}
             comp = {}
-            for mode in ("emitted", "oracle"):
-                if ("learned", mode) in outs and ("halfway", mode) in outs:
-                    comp[mode] = {name: paired_bootstrap(outs[("learned", mode)], outs[("halfway", mode)],
-                                                         [t.tid for t in ts], groups)
-                                  for name, ts in sets.items() if ts}
-            cond["learned_minus_halfway"] = comp
+            if ("learned", "emitted") in outs:
+                others = [(a, "emitted") for a in arms if a != "learned"] + \
+                         [(b, "baseline") for b in BASELINES]
+                for other in others:
+                    comp[other[0]] = {name: paired_bootstrap(outs[("learned", "emitted")], outs[other],
+                                                            [t.tid for t in ts], groups, **bs)
+                                      for name, ts in sets.items() if ts}
+                if ("halfway", "oracle") in outs:
+                    comp["halfway_oracle"] = {
+                        name: paired_bootstrap(outs[("learned", "oracle")], outs[("halfway", "oracle")],
+                                               [t.tid for t in ts], groups, **bs)
+                        for name, ts in sets.items() if ts}
+            cond["learned_minus"] = comp
             report["conditions"][f"{target}@k={k}"] = cond
     t, k, a, b = PRIMARY
+    res = report["conditions"].get(f"{t}@k={k}", {}).get("learned_minus", {}).get(b, {}).get("rank")
     report["primary"] = {"condition": f"{t}@k={k}", "comparison": f"{a} - {b}", "set": "rank",
-                         "mode": "emitted",
-                         "result": report["conditions"].get(f"{t}@k={k}", {}).get(
-                             "learned_minus_halfway", {}).get("emitted", {}).get("rank")}
+                         "mode": "emitted", "rule": cfg["decision"], "result": res,
+                         "supported": None if res is None else bool(res["ci95"][0] > 0),
+                         "evidence": locked_settings}
     return report
 
 
@@ -305,18 +517,21 @@ def main(argv=None):
     import export_features as X
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--features", required=True)
-    ap.add_argument("--revision", default=Fz.PINNED_REVISION)
     ap.add_argument("--out", required=True)
     a = ap.parse_args(argv)
     fz, rk = load_locked()
     items = feature_items(fz, rk)
     H, lex, meta = X.load(a.features, texts=[t for t, _ in items], words=[w for _, w in items],
-                          inv=inventory(), revision=a.revision)
+                          inv=inventory(), revision=PINNED["revision"])
+    check_pinned(meta)
     check_feature_isolation(fz, rk, items, meta["masked_seq_sha256"])
+    check_geometry(lex)
     states = {it: H[i] for i, it in enumerate(items)}
     rep = run(states, lex, fz=fz, rk=rk)
-    rep["features"] = {k: meta[k] for k in ("H_sha256", "E_sha256", "items_sha256", "revision") if k in meta}
-    Path(a.out).write_text(json.dumps(rep, indent=1, sort_keys=True) + "\n")
+    rep["features"] = {k: meta.get(k) for k in ("model", "revision", "resolved_commit", "layer",
+                                                "vocab_sha256", "torch", "transformers", "H_sha256",
+                                                "E_sha256", "items_sha256", "inventory_sha256")}
+    Path(a.out).write_text(json.dumps(rep, indent=1, sort_keys=True, allow_nan=False) + "\n")
     print(json.dumps(rep["primary"], indent=1))
     return 0
 

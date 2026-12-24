@@ -156,10 +156,88 @@ class LockedRun(unittest.TestCase):
         with self.assertRaises(ValueError):
             L.check_feature_isolation(self.fz, self.rk, items, keys)
 
+    def test_zero_or_nonfinite_vectors_are_refused(self):
+        with self.assertRaises(L.LockRefused):
+            L.outcome(np.zeros(2), np.ones(2), np.ones(2))
+        with self.assertRaises(L.LockRefused):
+            L.outcome(np.array([np.nan, 1.0]), np.ones(2), np.ones(2))
+        states, lex = synthetic_states(self.fz, self.rk)
+        k = next(iter(states))
+        states[k] = np.zeros_like(states[k])
+        with self.assertRaises(L.LockRefused):
+            L.run(states, lex, fz=self.fz, rk=self.rk, arms=("halfway",), ks=(0,), epochs=2)
+        states, lex = synthetic_states(self.fz, self.rk)
+        lex["sick"] = lex["sick"] * np.nan
+        with self.assertRaises(L.LockRefused):
+            L.run(states, lex, fz=self.fz, rk=self.rk, arms=("halfway",), ks=(0,), epochs=2)
+
+    def test_only_the_pinned_model_and_last_layer_are_accepted(self):
+        good = {"model": "bert-base-uncased", "revision": L.PINNED["revision"],
+                "resolved_commit": L.PINNED["revision"], "layer": -1}
+        self.assertTrue(L.check_pinned(good))
+        for k, v in (("model", "tiny_random_bert"), ("resolved_commit", "0" * 40),
+                     ("layer", -2), ("revision", None)):
+            with self.assertRaises(L.LockRefused):
+                L.check_pinned(dict(good, **{k: v}))
+
+    def test_lexical_geometry_must_match_the_frozen_preflight(self):
+        import math
+        import geometry as Gm
+        _, lex = synthetic_states(self.fz, self.rk)
+        with self.assertRaises(L.LockRefused):
+            L.check_geometry(lex)          # random rows are not bert-base's
+        pre = json.loads((HERE / "results" / "preflight_v2.json").read_text())
+        for sid, row in pre["senses"].items():
+            if "alpha_deg" in row:
+                row["alpha_deg"] = round(math.degrees(Gm.angle(lex[sid.split("/")[0]], lex[row["anchor"]])), 3)
+        import head as Hd
+        h = Hd.Head(L.inventory(), lex, "learned", 2)
+        for c, th in zip(h.rot_concepts, h.theta_prereg()):
+            pre["concepts"][c]["prereg_theta_init_deg"] = round(math.degrees(th), 3)
+        d = Path(tempfile.mkdtemp(prefix="pre_"))
+        self.addCleanup(shutil.rmtree, d)
+        (d / "p.json").write_text(json.dumps(pre))
+        self.assertTrue(L.check_geometry(lex, d / "p.json"))
+        lex["sick"] = lex["sick"] + 0.5 * lex["awesome"]
+        with self.assertRaises(L.LockRefused):
+            L.check_geometry(lex, d / "p.json")
+
+    def test_ranking_context_repeated_across_groups_is_refused(self):
+        items = L.feature_items(self.fz, self.rk)
+        keys = [f"k{i}" for i in range(len(items))]
+        T = {t.tid: t for t in R.build()}
+        kept = [T[t] for t in self.rk["kept"]]
+        a = next(t for t in kept)
+        b = next(t for t in kept if self.rk["groups"][t.tid] != self.rk["groups"][a.tid])
+        by = {it: i for i, it in enumerate(items)}
+        keys[by[(b.query.text, b.query.word)]] = keys[by[(a.query.text, a.query.word)]]
+        with self.assertRaises(ValueError):
+            L.check_feature_isolation(self.fz, self.rk, items, keys)
+
+    def test_matched_coverage_keeps_cutoff_ties_together(self):
+        tids = ["a", "b", "c", "d", "e"]
+        out = {"a": "win", "b": "loss", "c": "win", "d": "win", "e": "loss"}
+        conf = {"a": 0.9, "b": 0.7, "c": 0.7, "d": 0.6, "e": None}
+        m = L.matched_coverage(out, conf, tids, 0.4)      # needs 2: the 0.7 tie keeps 3
+        self.assertEqual((m["kept"], m["actual_coverage"]), (3, 0.6))
+        self.assertAlmostEqual(m["strict_win_rate"], 2 / 3)
+        self.assertFalse(L.matched_coverage(out, conf, tids, 1.0)["available"])
+
+    def test_locked_settings_are_the_only_evidence(self):
+        states, lex = synthetic_states(self.fz, self.rk)
+        rep = L.run(states, lex, fz=self.fz, rk=self.rk, arms=("halfway", "learned"), ks=(2,), epochs=2,
+                    bootstrap={"draws": 50, "seed": 1})
+        self.assertFalse(rep["locked_settings"])
+        self.assertFalse(rep["primary"]["evidence"])
+        with self.assertRaises(ValueError):
+            L.run(states, lex, fz=self.fz, rk=self.rk, arms=("halfway",), ks=(0,), learning_rate=1)
+        self.assertEqual(L.LOCKED["bootstrap"]["draws"], 10000)
+        json.dumps(rep, allow_nan=False)
+
     def test_synthetic_run_keeps_emitted_and_oracle_apart(self):
         states, lex = synthetic_states(self.fz, self.rk)
         rep = L.run(states, lex, fz=self.fz, rk=self.rk, arms=("word", "halfway", "learned"),
-                    ks=(0, 2), epochs=20)
+                    ks=(0, 2), epochs=20, bootstrap={"draws": 200, "seed": 1})
         self.assertEqual(set(rep["conditions"]), {"sick/great@k=0", "sick/great@k=2",
                                                   "cool/chilly@k=0", "cool/chilly@k=2"})
         c = rep["conditions"]["sick/great@k=2"]
@@ -167,12 +245,25 @@ class LockedRun(unittest.TestCase):
         for arm, v in c["arms"].items():
             self.assertEqual(set(v["ranking"]), {"emitted", "oracle"})
             for mode in ("emitted", "oracle"):
-                self.assertEqual(set(v["ranking"][mode]), {"rank", "control", "rank_register_matched"})
+                self.assertEqual(set(v["ranking"][mode]), {"rank", "control", "rank_register_matched", "triplets"})
                 self.assertEqual(v["ranking"][mode]["rank"]["n"], self.rk["status"]["sick/great"]["rank"]["kept"])
         # the raw word arm has one key per word: emitted abstains, oracle ties on the control set
         w = c["arms"]["word"]["ranking"]
         self.assertEqual(w["emitted"]["control"]["abstain"], w["emitted"]["control"]["n"])
         self.assertEqual(w["oracle"]["control"]["tie"], w["oracle"]["control"]["n"])
+        for mode in ("emitted", "oracle"):
+            self.assertEqual(len(c["arms"]["learned"]["ranking"][mode]["triplets"]),
+                             self.rk["status"]["sick/great"]["rank"]["kept"]
+                             + self.rk["status"]["sick/great"]["control"]["kept"])
+        self.assertEqual(set(c["baselines"]), set(L.BASELINES))
+        self.assertIn("halfway_oracle", c["learned_minus"])
+        ro = c["arms"]["learned"]["report_only"]
+        self.assertEqual(len(ro["rare_validation"]), 15)
+        self.assertEqual(ro["abstention"]["n"], len(self.fz["abstention_gold"]))
+        self.assertEqual(len(ro["challenge"]), len(self.fz["challenge"]))
+        self.assertIn("sick/great", c["arms"]["learned"]["per_sense_test"]["senses"])
+        self.assertIn("theta_deg", c["arms"]["learned"])
+        json.dumps(rep, allow_nan=False)
         p = rep["primary"]
         self.assertEqual((p["condition"], p["mode"], p["set"]), ("sick/great@k=2", "emitted", "rank"))
         self.assertIsNotNone(p["result"])
@@ -209,7 +300,8 @@ class LockedExport(unittest.TestCase):
         self.assertTrue(L.check_feature_isolation(fz, rk, items, rec["masked_seq_sha256"]))
         H, lex, meta = X.load(path, texts=[t for t, _ in items], words=[w for _, w in items], inv=inv)
         states = {it: H[i] for i, it in enumerate(items)}
-        rep = L.run(states, lex, fz=fz, rk=rk, arms=("halfway", "learned"), ks=(2,), epochs=3)
+        rep = L.run(states, lex, fz=fz, rk=rk, arms=("halfway", "learned"), ks=(2,), epochs=3,
+                    bootstrap={"draws": 50, "seed": 1})
         self.assertIn("sick/great@k=2", rep["conditions"])
 
 
