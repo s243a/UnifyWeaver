@@ -1241,7 +1241,9 @@ test_wam_nested_negation_emits_allocate :-
            user:bv_deep/2, user:bv_call/2, user:bv_alias/2, user:bv_retry/2, user:bv_once/1,
            user:bv_once_first/1, user:bv_findall/2, user:bv_bare/2, user:bv_qualified/2,
            user:bv_both/2, user:bv_both_nested/2, user:bv_else_fails/2, user:bv_local/2,
-           user:bv_agg/2, user:bv_two/3, user:bv_p/1, user:bv_k/2.
+           user:bv_agg/2, user:bv_two/3, user:bv_p/1, user:bv_k/2,
+           user:bv_noop/2, user:bv_test/2, user:bv_call_g/2, user:bv_catch/2, user:bv_arg/2, user:bv_arg_then/2,
+           user:bv_univ/3, user:bv_functor/3, user:bv_agg_arm/2, user:bv_agg_result/2, user:bv_inner_agg/2.
 user:bv_p(1).
 user:bv_p(2).
 user:bv_k(X, X).
@@ -1270,57 +1272,151 @@ user:bv_both(X, Y) :- ( X > 1 -> Z = a ; Z = b ), Y = f(Z).
 user:bv_both_nested(X, Y) :- ( X > 1 -> ( X > 2 -> Z = a ; Z = b ) ; Z = c ), Y = f(Z).
 user:bv_else_fails(X, Y) :- ( X > 1 -> Z = a ; fail ), Y = f(Z).
 user:bv_local(X, Y) :- ( X > 1 -> bv_p(Z), Z > 1 ; bv_k(W, 1), W > 0 ), Y = X.
+% Goals that mention Z without binding it, or that are compiled specially.
+user:bv_noop(X, Y) :- ( X > 1 -> bv_k(X, X), Z == Z ; Z = b ), bv_p(X), Y = Z.
+user:bv_test(X, Y) :- ( X > 1 -> var(Z) ; Z = b ), bv_p(X), Y = Z.
+user:bv_call_g(X, Y) :- ( X > 1 -> G = (Z = 1), call(G) ; Z = b ), bv_p(X), Y = Z.
+user:bv_catch(X, Y) :- ( X > 1 -> catch(bv_k(Z, 1), _, true) ; Z = b ), bv_p(X), Y = Z.
+user:bv_arg(X, Y) :- T = f(X, b), ( X > 1 -> arg(1, T, Z) ; Z = b ), bv_p(X), Y = Z.
+user:bv_arg_then(X, Y) :- T = f(X, b), ( X > 1 -> arg(1, T, Z), bv_p(Z) ; Z = b ), bv_p(X), Y = Z.
+user:bv_univ(N, X, Y) :- ( X > 1 -> Z =.. [N, X] ; Z = b ), bv_p(X), Y = Z.
+user:bv_functor(N, X, Y) :- ( X > 1 -> functor(Z, N, 2) ; Z = b ), bv_p(X), Y = Z.
+user:bv_agg_arm(X, Y) :- ( X > 1 -> findall(W, ( bv_p(W), bv_k(W, Z) ), _) ; Z = b ), bv_p(X), Y = Z.
+user:bv_agg_result(X, Y) :- ( X > 1 -> findall(W, bv_p(W), Z) ; Z = b ), bv_p(X), Y = Z.
+user:bv_inner_agg(X, L) :- findall(Z, ( ( X > 1 -> Z = a ; bv_p(Z) ), bv_p(X) ), L).
+% As clause terms: SWI compiles Z = Z and other things away when it asserts.
+bv_raw([(bv_raw(X, Y) :- ( X > 1 -> Z = Z ; Z = b ), bv_p(X), Y = Z),
+        (bv_raw(X, Y) :- ( X > 1 -> Z = Z ; true ), bv_p(X), Y = Z),
+        (bv_raw(X, Y) :- ( user:( X > 1 -> user:var(Z) ; Z = b ), bv_p(X), Y = Z )),
+        (bv_raw(X, Y) :- ( X > 1 -> user:arg(1, X, Z) ; Z = b ), bv_p(X), Y = Z),
+        (bv_raw(X, Y) :- ( X > 1 -> \+ bv_k(Z, 1) ; Z = b ), bv_p(X), Y = Z)]).
 
 bv_modes([[], [ite_use_y_level(true)]]).
 
-test_wam_branch_vars_set_on_every_path :-
-    Test = 'WAM: a branch variable has one cell on every path through a construct',
-    findall(P-Opts-Bad,
-            (   member(P, [bv_else/2, bv_then/2, bv_right/1, bv_left/1, bv_fail_then/2, bv_neg/2,
-                           bv_neg_arm/1, bv_forall/1, bv_cond_then/2, bv_nested/2, bv_deep/2,
-                           bv_call/2, bv_alias/2, bv_retry/2, bv_once/1, bv_findall/2, bv_bare/2,
-                           bv_agg/2, bv_two/3, bv_both/2, bv_both_nested/2, bv_else_fails/2, bv_local/2]),
-                bv_modes(Modes), member(Opts, Modes),
-                compile_predicate_to_wam_items(user:P, Opts, Items),
-                bv_path_fault(Items, Bad)
-            ), Faults),
-    (   Faults == []
-    ->  pass(Test)
-    ;   fail_test(Test, Faults)
+%  The code of a predicate or of a clause term, or a reason that there is
+%  none: a compile that fails or raises must not look like a clean result.
+bv_code(P, Opts, Result) :-
+    (   catch(bv_compile(P, Opts, Items), E, true)
+    ->  (   nonvar(E) -> Result = raised(E)
+        ;   Items == [] -> Result = no_code
+        ;   Result = items(Items)
+        )
+    ;   Result = compile_failed
     ).
 
-%  A fault: a path on which a Y register is read before it is written, or
-%  written as a new variable a second time (its binding is lost).
-bv_path_fault(Items, Fault) :-
-    append(_, [allocate|Body], Items),
-    bv_walk(Body, Items, [], Fault).
+bv_compile(N/A, Opts, Items) :- compile_predicate_to_wam_items(user:N/A, Opts, Items).
+bv_compile((H :- B), Opts, Items) :-
+    functor(H, N, A),
+    compile_clauses_to_wam_items(N, A, [H-B], Opts, Items).
 
-bv_walk([I|Is], All, Set, Fault) :-
+bv_shapes(Ps) :-
+    bv_raw(Raw),
+    append([bv_else/2, bv_then/2, bv_right/1, bv_left/1, bv_fail_then/2, bv_neg/2, bv_neg_arm/1,
+            bv_forall/1, bv_cond_then/2, bv_nested/2, bv_deep/2, bv_call/2, bv_alias/2, bv_retry/2,
+            bv_once/1, bv_once_first/1, bv_findall/2, bv_bare/2, bv_agg/2, bv_two/3, bv_both/2,
+            bv_both_nested/2, bv_else_fails/2, bv_local/2, bv_noop/2, bv_test/2, bv_call_g/2,
+            bv_catch/2, bv_arg/2, bv_arg_then/2, bv_univ/3, bv_functor/3, bv_agg_arm/2,
+            bv_agg_result/2, bv_inner_agg/2], Raw, Ps).
+
+test_wam_branch_vars_set_on_every_path :-
+    Test = 'WAM: a branch variable has one cell on every path through a construct',
+    bv_shapes(Ps),
+    bv_modes(Modes),
+    findall(P-Opts-Verdict,
+            ( member(P, Ps), member(Opts, Modes), bv_verdict(P, Opts, Verdict) ),
+            Verdicts),
+    length(Ps, NP), length(Modes, NM), Expected is NP * NM, length(Verdicts, Got),
+    findall(V, ( member(V, Verdicts), V \= _-_-ok(_) ), Bad),
+    (   Got =:= Expected, Bad == []
+    ->  pass(Test)
+    ;   fail_test(Test, verdicts(Got, of(Expected))-Bad)
+    ).
+
+%  One verdict per shape and mode, always: ok(Paths) with the number of
+%  complete paths walked (at least one), or what is wrong.
+bv_verdict(P, Opts, Verdict) :-
+    bv_code(P, Opts, Code),
+    (   Code \= items(_)
+    ->  Verdict = Code
+    ;   Code = items(Items),
+        (   append(_, [allocate|Body], Items)
+        ->  findall(R, bv_walk(Body, Items, [], R), Rs),
+            (   member(fault(F), Rs)
+            ->  Verdict = fault(F)
+            ;   include(==(end), Rs, Ends), length(Ends, N), N >= 1
+            ->  Verdict = ok(N)
+            ;   Verdict = no_complete_path
+            )
+        ;   Verdict = no_frame
+        )
+    ).
+
+%  The checker itself: each way to have nothing to check is a verdict.
+test_wam_branch_var_check_fails_closed :-
+    Test = 'WAM: the branch-variable check reports code that is missing or wrong',
+    Y = "Y1",
+    (   bv_verdict(bv_no_such_predicate/2, [], V1), V1 \= ok(_),
+        bv_verdict((bv_raw(_) :- '$wam_init'([_])), [], V2), V2 = raised(_),
+        bv_verdict((bv_raw(_) :- ( bv_p(1) ; '$wam_init'([_]) )), [], V3), V3 = raised(_),
+        bv_verdict(bv_p/1, [], no_frame),
+        findall(R, bv_walk([put_value(Y, "A1"), proceed], [], [], R), [fault(read_unset(_))]),
+        findall(R, bv_walk([put_variable(Y, "A1"), put_variable(Y, "A1"), proceed], [], [], R),
+                [fault(new_again(_))]),
+        findall(R, bv_walk([put_variable("X1", "A1"), call("p/1", _), put_value("X1", "A1"), proceed],
+                           [], [], R), [fault(read_unset(_))]),
+        findall(R, bv_walk([put_variable(Y, "A1"), put_value(Y, "A1"), proceed], [], [], R), [end]),
+        findall(R, bv_walk([jump("L")], [], [], R), [fault(no_label(_))])
+    ->  pass(Test)
+    ;   fail_test(Test, 'the check passed something it should report')
+    ).
+
+%  bv_walk(+Code, +All, +Set, -Result): on backtracking, one result per path:
+%  end, or fault(What). A fault is a Y or X register read before it is
+%  written (a call ends every X), or written as a new variable a second time,
+%  which loses its binding. A path that ends in fail/0 gives nothing.
+bv_walk([], _, _, fault(runs_off_the_end)).
+bv_walk([I|Is], All, Set, R) :-
     (   I = try_me_else(L)
-    ->  (   bv_walk(Is, All, Set, Fault)
-        ;   bv_goto(L, All, Rest), bv_walk(Rest, All, Set, Fault)
+    ->  (   bv_walk(Is, All, Set, R)
+        ;   bv_jump(L, All, Set, R)
         )
     ;   I = jump(L)
-    ->  bv_goto(L, All, Rest), bv_walk(Rest, All, Set, Fault)
-    ;   ( I == proceed ; I = execute(_) ; I = builtin_call(F, _), text_to_string(F, "fail/0") )
+    ->  bv_jump(L, All, Set, R)
+    ;   ( I == proceed ; I = execute(_) )
+    ->  R = end
+    ;   I = builtin_call(F, _), text_to_string(F, "fail/0")
     ->  fail
-    ;   I = end_aggregate(_)        % what its goal bound is undone; go on with the inits only
-    ->  bv_walk(Is, All, Set, Fault)
+    ;   I = call(_, _)
+    ->  exclude([Reg]>>sub_string(Reg, 0, 1, _, "X"), Set, Set1),
+        bv_walk(Is, All, Set1, R)
     ;   I =.. [Op|Args],
-        findall(Y, ( member(A, Args), ( string(A) ; atom(A) ), text_to_string(A, Y),
-                     string_concat("Y", D, Y), catch(number_string(_, D), _, fail) ), Ys0),
-        sort(Ys0, Ys),
-        (   memberchk(Op, [get_level, cut, begin_aggregate])
-        ->  bv_walk(Is, All, Set, Fault)
-        ;   Ys = [Y|_], sub_atom(Op, _, _, 0, '_variable')
-        ->  (   memberchk(Y, Set)
-            ->  Fault = new_again(I)
-            ;   bv_walk(Is, All, [Y|Set], Fault)
+        findall(Reg, ( member(A, Args), bv_register(A, Reg) ), Regs),
+        (   ( Regs == [] ; memberchk(Op, [get_level, cut, begin_aggregate]) )
+        ->  bv_walk(Is, All, Set, R)
+        ;   sub_atom(Op, _, _, 0, '_variable')
+        ->  Regs = [Reg|_],
+            (   memberchk(Reg, Set)
+            ->  R = fault(new_again(I))
+            ;   bv_walk(Is, All, [Reg|Set], R)
             )
-        ;   member(Y, Ys), \+ memberchk(Y, Set)
-        ->  Fault = read_unset(I)
-        ;   bv_walk(Is, All, Set, Fault)
+        ;   Op == put_structure_dyn
+        ->  last(Regs, Reg), bv_walk(Is, All, [Reg|Set], R)
+        ;   member(Reg, Regs), \+ memberchk(Reg, Set)
+        ->  R = fault(read_unset(I))
+        ;   bv_walk(Is, All, Set, R)
         )
+    ).
+
+bv_register(A, Reg) :-
+    ( string(A) ; atom(A) ),
+    text_to_string(A, Reg),
+    sub_string(Reg, 0, 1, _, K), memberchk(K, ["X", "Y"]),
+    sub_string(Reg, 1, _, 0, D), catch(number_string(_, D), _, fail).
+
+bv_jump(L, All, Set, R) :-
+    (   bv_goto(L, All, Rest)
+    ->  bv_walk(Rest, All, Set, R)
+    ;   R = fault(no_label(L))
     ).
 
 bv_goto(L, All, Rest) :-
@@ -1333,30 +1429,18 @@ bv_self_init(put_variable(A, B)) :- text_to_string(A, S), text_to_string(B, S).
 test_wam_branch_var_init_place :-
     Test = 'WAM: a branch variable is initialised before the choice point, and only when needed',
     (   forall(( bv_modes(Modes), member(Opts, Modes), member(P, [bv_else/2, bv_then/2, bv_right/1, bv_fail_then/2]) ),
-               (   compile_predicate_to_wam_items(user:P, Opts, Items),
+               (   bv_code(P, Opts, items(Items)),
                    nth0(I, Items, Init), bv_self_init(Init),
                    nth0(J, Items, try_me_else(_)), J > I,
                    J - I =< 2                       % a get_level at most between
                )),
         forall(( bv_modes(Modes), member(Opts, Modes),
                  member(P, [bv_both/2, bv_both_nested/2, bv_else_fails/2, bv_local/2]) ),
-               (   compile_predicate_to_wam_items(user:P, Opts, Items),
+               (   bv_code(P, Opts, items(Items)),
                    \+ ( member(Init, Items), bv_self_init(Init) )
                ))
     ->  pass(Test)
     ;   fail_test(Test, 'init missing, misplaced, or emitted where every arm sets the variable')
-    ).
-
-test_wam_sole_once_live_vars_permanent :-
-    Test = 'WAM: a variable live across a call inside a sole once/1 is permanent',
-    (   forall(( bv_modes(Modes), member(Opts, Modes) ),
-               (   compile_predicate_to_wam_items(user:bv_once_first/1, Opts, Items),
-                   append(_, [call(C, _)|After], Items), text_to_string(C, "bv_p/1"),
-                   \+ ( member(I, After), I = put_value(R, _), text_to_string(R, RS),
-                        sub_string(RS, 0, 1, _, "X") )
-               ))
-    ->  pass(Test)
-    ;   fail_test(Test, 'an X register is read after the call')
     ).
 
 :- dynamic user:nc_or/2, user:nc_and/2, user:nc_then/2, user:nc_deep/2, user:nc_fail/2, user:nc_neg/1,
@@ -1382,20 +1466,16 @@ nc_qualified([(nc_user(X, Y) :- ( ( X = 1 ; X = 2, user:! ) -> Y = a ; Y = b )),
 
 test_wam_nested_cut_is_local_to_condition :-
     Test = 'WAM: a cut nested in a condition is local to it, one in a branch is the clause\'s',
-    Opts = [ite_use_y_level(true)],
-    findall(P, ( member(P, [nc_or/2, nc_and/2, nc_then/2, nc_deep/2, nc_fail/2, nc_neg/1, nc_once/2,
-                            nc_inner_cond/2, nc_inner_neg/2]),
-                 compile_predicate_to_wam_items(user:P, Opts, Items),
-                 \+ nc_local(Items) ), Bad1),
     nc_qualified(Clauses),
-    findall(Cl, ( member(Cl, Clauses), Cl = (H :- B),
-                  compile_clauses_to_wam_items(nc_user, 2, [H-B], Opts, Items),
-                  \+ ( nc_local(Items), \+ ( member(I, Items), I = call(C, _), \+ text_to_string(C, "bv_p/1") ) )
-                ), Bad2),
-    findall(P-Os, ( member(P, [nc_branch/2, nc_disj/2, nc_plain/1]), member(Os, [Opts, []]),
-                    compile_predicate_to_wam_items(user:P, Os, Items),
-                    \+ ( member(I, Items), nc_clause_cut(I) ) ), Bad3),
-    append([Bad1, Bad2, Bad3], Bad),
+    append([nc_or/2, nc_and/2, nc_then/2, nc_deep/2, nc_fail/2, nc_neg/1, nc_once/2,
+            nc_inner_cond/2, nc_inner_neg/2], Clauses, Local),
+    findall(P, ( member(P, Local),
+                 \+ ( bv_code(P, [ite_use_y_level(true)], items(Items)), nc_local(Items),
+                      \+ ( member(call(C, _), Items), \+ text_to_string(C, "bv_p/1") ) ) ), Bad1),
+    findall(P-Opts, ( member(P, [nc_branch/2, nc_disj/2, nc_plain/1]),
+                      member(Opts, [[], [ite_use_y_level(true)]]),
+                      \+ ( bv_code(P, Opts, items(Items)), member(I, Items), nc_clause_cut(I) ) ), Bad2),
+    append(Bad1, Bad2, Bad),
     (   Bad == []
     ->  pass(Test)
     ;   fail_test(Test, Bad)
@@ -1448,7 +1528,7 @@ run_tests :-
     test_wam_branch_maps_not_unified,
     test_wam_branch_vars_set_on_every_path,
     test_wam_branch_var_init_place,
-    test_wam_sole_once_live_vars_permanent,
+    test_wam_branch_var_check_fails_closed,
     test_wam_nested_cut_is_local_to_condition,
     test_wam_xreg_not_reused_within_clause,
     test_wam_sole_negation_frame_gate,

@@ -272,6 +272,7 @@ compile_clause_body_items_native(Head-Body, Options, Items) :-
     set_clause_visited_context(Head),
     Head =.. [_|Args],
     normalize_goals(Body, Goals),
+    maplist(not_init_marker, Goals),
     empty_varmap(V0),
     (   Goals == []
     ->  compile_head_arguments_items(Args, 1, V0, _V1, HeadItems),
@@ -1396,10 +1397,22 @@ compile_single_clause_wam(Head-Body, Options, Code) :-
 %  Goals0 come back as they are when the body has no construct that needs
 %  an init.
 init_branch_vars(Head, Goals0, Goals) :-
+    maplist(not_init_marker, Goals0),
     (   member(G, Goals0), inline_construct(G)
     ->  term_variables(Head, Seen),
         init_goals(Goals0, Seen, [], Goals)
     ;   Goals = Goals0
+    ).
+
+%% not_init_marker(+Goal)
+%  '$wam_init'/1 is this pass's own: a goal of that name in the source would
+%  be taken for one of its markers, so it is refused.
+not_init_marker(Goal) :-
+    (   nonvar(Goal), Goal = '$wam_init'(_)
+    ->  throw(error(permission_error(compile, reserved_goal, '$wam_init'/1),
+                    context(wam_target:init_branch_vars/3,
+                            'reserved for the WAM compiler')))
+    ;   true
     ).
 
 %% inline_construct(+Goal) is semidet.
@@ -1434,7 +1447,8 @@ init_goals([G0|Gs0], Seen0, After, Gs) :-
         ->  Gs = [G|Gs1]
         ;   Gs = ['$wam_init'(Inits), G|Gs1]
         )
-    ;   Gs = [G0|Gs1]
+    ;   not_init_marker(G0),
+        Gs = [G0|Gs1]
     ),
     append(Vs, Seen0, Seen),
     init_goals(Gs0, Seen, After, Gs1).
@@ -1499,26 +1513,28 @@ init_cond_then(C0, T0, Seen, C, T) :-
     init_conj(T0, SeenT, [], T).
 
 %% goal_sets_var(+Goal, +Var) is semidet.
-%  After Goal, on every path that gets past it, Var's register holds
-%  Var's cell and the variable map that goes on knows it. The map is the
-%  first arm's, so that arm must set Var even when it cannot succeed; a
-%  later arm need not when it always fails.
+%  Proof that Goal, a construct in which Var is new, leaves the variable map
+%  that goes on with Var in its own Y register, and that register written on
+%  every path that gets past Goal. No proof means an init, which is always
+%  right: this predicate only saves the init where it is not needed.
+%
+%  The map is the first arm's, so that arm must set Var even when it cannot
+%  succeed; a later arm need not when it always fails.
 goal_sets_var(G, V) :-
-    (   \+ inline_construct(G)
-    ->  term_variables(G, Vs),
-        memberchk_var(V, Vs)
-    ;   G = (A ; B), \+ ( nonvar(A), A = (_ -> _) )
+    (   G = (A ; B), \+ ( nonvar(A), A = (_ -> _) )
     ->  conj_sets_var(A, V),
         arm_sets_var(B, V)
     ;   G = (CT ; E)
     ->  goal_sets_var(CT, V),
         arm_sets_var(E, V)
     ;   G = (C -> T)
-    ->  ( conj_sets_var(C, V) -> true ; conj_sets_var(T, V) )
+    ->  conj_sets_var((C, T), V)
     ;   G = once(O)
     ->  conj_sets_var(O, V)
     ;   inline_aggregate(G, T, Inner, R)
-    ->  % What the goal of an aggregate binds is undone when it ends.
+    ->  % put_variable before begin_aggregate for the result and the
+        % template's variables; end_aggregate binds the witnesses. What else
+        % the goal binds is undone when the aggregate ends.
         (   R == V
         ->  true
         ;   term_variables(T, TVs), memberchk_var(V, TVs)
@@ -1528,10 +1544,39 @@ goal_sets_var(G, V) :-
         )
     ).      % \+ G and forall/2 leave no binding: fail
 
+%  The first goal that mentions Var decides which register it gets. After a
+%  construct that is no proof, a later goal of the same conjunction is one:
+%  init_goals/4 then puts an init before that construct.
 conj_sets_var(Conj, V) :-
     scoped_conjuncts(Conj, Goals),
-    member(G, Goals),
-    goal_sets_var(G, V), !.
+    first_mention(Goals, V, G, Later),
+    (   inline_construct(G)
+    ->  (   goal_sets_var(G, V)
+        ->  true
+        ;   first_mention(Later, V, _, _)
+        )
+    ;   plain_call(G)
+    ).
+
+first_mention([G|Gs], V, First, Later) :-
+    term_variables(G, Vs),
+    (   memberchk_var(V, Vs)
+    ->  First = G, Later = Gs
+    ;   first_mention(Gs, V, First, Later)
+    ).
+
+%% plain_call(+Goal) is semidet.
+%  Goal compiles through compile_put_arguments/5: every variable in its
+%  arguments, whatever Goal does with it (Z = Z, var(Z), call((Z = 1))), is
+%  loaded with put_variable or set_variable into the Y register reserved for
+%  it. The special lowerings are not taken for proof: `arg 1, Y1, X6` leaves
+%  a new variable in a fresh X register, while another arm uses its Y.
+plain_call(G0) :-
+    unqualified_goal(G0, G),
+    callable(G),
+    G \= (\+ _),
+    \+ is_term_construction_goal(G),
+    \+ goal_has_visited_set_arg(G).
 
 arm_sets_var(Conj, V) :-
     (   scoped_conjuncts(Conj, Goals),

@@ -30,13 +30,15 @@
 %     that read an output register after their goals ran (include/3,
 %     exclude/3, partition/4, foldl/4). The generated crate must use
 %     TryMeElseArgs for the clause chains.
-%   * full_save: the shapes where the shared compiler keeps a register live
-%     across a call (forall/2, \+ and once/1 over a conjunction at the first
-%     goal; a count aggregate's A1 placeholder). The generator must keep the
-%     full save there, and the answers must match SWI. Built a second time
-%     with clause_cp_arity_save(unchecked) (arity-only without the check),
-%     every one of them must DIVERGE from SWI: the shapes are real and the
-%     check is what keeps them correct.
+%   * full_save: a program with a shape where the shared compiler keeps a
+%     register live across a call (a count aggregate's A1 placeholder). The
+%     generator must keep the full save there, and the answers must match
+%     SWI. Built a second time with clause_cp_arity_save(unchecked)
+%     (arity-only without the check), it must DIVERGE from SWI: the shape is
+%     real and the check is what keeps it correct. The group's other programs
+%     (forall/2, \+ and once/1 over a conjunction at the first goal) had such
+%     a register too, until the shared compiler gave those variables Y
+%     registers. They must now match SWI in the unchecked build as well.
 %
 %   swipl -q -g run_tests -t halt tests/test_wam_rust_r0a_clause_cps.pl
 
@@ -175,7 +177,7 @@ ra_clause(list_meta, (ra_add(X, A0, A) :- A is A0 + X)).
 
 % --- full_save group --------------------------------------------------
 
-% forall/2 at the first goal: B stays in an X register across the call.
+% forall/2 at the first goal: B, live across the call, is in a Y register.
 ra_program(full_save, forall, rb_forall(b), yes, true).
 ra_clause(forall, (rb_forall(B) :- forall(rb_q(_), rb_s(B)))).
 ra_clause(forall, rb_q(1)).
@@ -604,14 +606,19 @@ test(full_save_group_keeps_the_full_save,
     format(string(Full), 'Instruction::TryMeElsePc(~w)', [PC]),
     once(sub_string(S, _, _, _, Full)).
 
-% Arity-only WITHOUT the check breaks every full_save shape.
+% Arity-only WITHOUT the check breaks the shape that keeps an A register live.
 test(unchecked_arity_only_breaks_the_full_save_shapes,
-     [forall(ra_group_program(full_save, Name))]) :-
+     [forall(member(Name, [count0]))]) :-
     ra_ensure_built(full_save_unchecked),
     ra_lib(full_save_unchecked, S),
     once(sub_string(S, _, _, _, 'TryMeElsePcArgs(')),
     swi_all(Name, SOut, SOk),
     rust_all(full_save_unchecked, Name, ROut, ROk),
     \+ ( SOut == ROut, SOk == ROk ).
+
+% The other shapes have no register live across a call any more.
+test(unchecked_arity_only_is_right_without_live_registers,
+     [forall(member(Name, [forall, naf_conj, once_conj]))]) :-
+    once(check_all(full_save_unchecked, Name)).
 
 :- end_tests(wam_rust_r0a_clause_cps).
