@@ -71,6 +71,33 @@ def gpu_table(recs: List[Dict[str, Any]]) -> str:
     return "\n".join(rows)
 
 
+def compare_table(recs: List[Dict[str, Any]]) -> str:
+    """``--compare`` runs (step 4): one line per role, JIT level and batch."""
+    rows = ["| workload | pred | M | role | IR ops | JIT level | JIT s alone | RSS MB alone | R | kernel ms | op ms | e2e ms |",
+            "|---|---|---:|---|---:|---|---:|---:|---:|---:|---:|---:|"]
+    label = {"findall": "store", "select": "select", "count": "count",
+             "findall_all": "store, all reads", "select_all": "select, all reads"}
+    for r in recs:
+        if r.get("kind") != "gpu" or "select_ir_ops" not in r:
+            continue
+        if r["outcome"] != "ok":
+            rows.append(f"| {name(r)} | {r['pred']} | {r['M']} | {r['outcome']} "
+                        f"({r.get('last_phase', '')}) | | | | | | | | |")
+        for R, st in r.get("warm", {}).items():
+            for role, cold in r["cold"].items():
+                if not isinstance(cold, dict):
+                    continue
+                base = role.split("@")[0]
+                alone = r.get("cold_alone", {}).get(role, {})
+                level = cold.get("jit_opt_level")
+                ms = [f"{st[f'{role}_{k}']['median']:.3f}" for k in ("kernel_ms", "op_ms", "e2e_ms")]
+                rows.append(f"| {name(r)} | {r['pred']} | {r['M']} | {label[base]} | "
+                            f"{r.get(base + '_ir_ops')} | {'default' if level is None else level} | "
+                            f"{alone.get('jit_s', '-')} | {alone.get('peak_host_rss_mb', '-')} | {R} | "
+                            + " | ".join(ms) + " |")
+    return "\n".join(rows)
+
+
 def main() -> None:
     recs = load(sys.argv[1:])
     if any(r.get("kind") == "size" for r in recs):
@@ -78,6 +105,9 @@ def main() -> None:
         print()
     if any(r.get("kind") == "gpu" for r in recs):
         print(gpu_table(recs))
+    if any("select_ir_ops" in r for r in recs):
+        print()
+        print(compare_table(recs))
 
 
 if __name__ == "__main__":

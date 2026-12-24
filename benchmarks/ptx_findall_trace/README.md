@@ -191,6 +191,154 @@ Notes on reading these ([dot] on the results):
 - **Rule 3 is not shown.** Ragged output and proof iteration wait until
   the step 4 comparison.
 
+## Step 4: stable packing, store against select
+
+`findall/3` lists are now packed by one guarded store per slot
+([PTX_PREDICATE_BODIES.md §10.7](../../docs/proposals/PTX_PREDICATE_BODIES.md)),
+where the select form summed every slot into every column. `--compare`
+runs both on the same facts and rows, beside the count control: role
+`findall` is the stored form, role `select` the old one.
+
+CPU sizes (a cloud session, SWI-Prolog 9.0.4; every config's sample
+matched the reference, SWI and the simulator in both forms):
+
+| workload | pred | S | M | IR ops select / store / count | PTX instructions select / store / count |
+|---|---|---:|---:|---|---|
+| powerlaw:6000 | kids | 175 | 4 | 2,817 / 1,238 / 888 | 16,749 / 9,929 / 8,516 |
+| powerlaw:6000 | kids | 175 | 175 | 62,835 / 1,235 / 888 | 286,223 / 9,907 / 8,516 |
+| powerlaw:6000 | ups | 16 | 4 | 293 / 170 / 138 | 1,914 / 1,363 / 1,213 |
+| powerlaw:6000 | ups | 16 | 16 | 662 / 167 / 138 | 3,517 / 1,334 / 1,213 |
+| matched:6000 | kids | 32 | 4 | 529 / 237 / 173 | 3,164 / 1,921 / 1,652 |
+| matched:6000 | kids | 32 | 32 | 2,346 / 234 / 173 | 11,234 / 1,899 / 1,652 |
+
+(Before guarded reads, which add 2 PTX instructions a slot and no op.)
+
+What the GPU comparison measures ([dot]'s plan):
+
+- the first pair is `powerlaw:6000` at M = 175 and `matched:6000` at
+  M = 32, where every row finishes; M = 4 is there to catch a loss at
+  small widths, and is an over-width experiment as before;
+- each kernel at the automatic JIT level and at a fixed level 1, because
+  the automatic level changes at 2,000 IR ops and the two forms can fall
+  on different sides of it;
+- `--cold-alone`: JIT time and peak host RSS of each kernel in a process
+  of its own;
+- the resident cost includes zeroing and packing: both happen inside the
+  one row-kernel launch, which the record counts (`row_kernel_launches`).
+
+On a CUDA machine, from the repo root, with no other GPU work running
+(about 15 minutes, public synthetic data only):
+
+```bash
+T=benchmarks/ptx_findall_trace/findall_trace.py; O=~/.cache/ptx_findall_trace
+H=benchmarks/ptx_findall_trace/results/stats_bins.json
+python3 examples/ptx_rows/gpu_check.py          # 26 checks; 26 is the packing
+python3 $T gpu --synthetic powerlaw:2000 --preds kids --M 4,full --R 1024 \
+  --compare --jit-levels auto,1 --out $O/pack_smoke.jsonl
+python3 $T gpu --synthetic powerlaw:6000 --preds kids,ups --M 4,full --R 1024,16384,262144 \
+  --compare --jit-levels auto,1 --cold-alone --out $O/pack_public.jsonl
+python3 $T gpu --synthetic matched:6000 --histogram $H --preds kids --M 4,full \
+  --R 1024,16384,262144 --compare --jit-levels auto,1 --cold-alone --out $O/pack_matched.jsonl
+python3 benchmarks/ptx_findall_trace/report.py $O/pack_smoke.jsonl $O/pack_public.jsonl $O/pack_matched.jsonl
+```
+
+### First GPU run (376590c, GTX 1660 SUPER)
+
+All 26 GPU checks passed, and no row was wrong in any role, level or
+config. Full tables: [results/PACK_TABLES.md](results/PACK_TABLES.md).
+Kernel ms at R = 262,144; store and count at the automatic level, select at
+level 1 (its automatic level); JIT and RSS each in a process of its own:
+
+| workload | S | M | JIT s store / select | RSS MB store / select | store | select | count |
+|---|---:|---:|---|---|---:|---:|---:|
+| powerlaw:6000 kids | 175 | 175 | 0.45 / 85.0 | 973 / 2,965 | 38.2 | 142.7 | 12.8 |
+| powerlaw:6000 kids | 175 | 4 | 0.33 / 0.86 | 893 / 896 | 31.7 | 8.7 | 13.0 |
+| matched:6000 kids | 32 | 32 | 0.12 / 0.27 | 797 / 772 | 1.99 | 1.99 | 0.46 |
+
+Storing wins at full width and removes the JIT cost. At M = 4 over 175
+slots it is 3.6 times slower (37.1 against 12.3 ms end to end), at
+R = 16,384 level, at R = 1,024 faster. [dot]: too large a loss to accept as
+the default everywhere.
+
+### Second GPU run: guarded reads, two by two
+
+Every kernel above loads 350 table cells a row, a flag and a value per
+slot, for a mean of one answer. §10.7's guarded reads skip the value where
+the flag is 0. Whether that explains M = 4 is a hypothesis; the test is
+each packing with and without the guard at the same JIT levels, the count
+control unchanged ([dot]). `dense:6000:32` has every slot of every row in
+use, so the guard saves nothing there.
+
+`sass_loads.py` counts the loads in the machine code and how many are
+predicated, to see that the guard survives `ptxas`.
+
+```bash
+T=benchmarks/ptx_findall_trace/findall_trace.py; O=~/.cache/ptx_findall_trace
+H=benchmarks/ptx_findall_trace/results/stats_bins.json
+B="--preds kids --R 1024,16384,262144 --compare --reads both --jit-levels auto,1 --cold-alone"
+python3 examples/ptx_rows/gpu_check.py
+python3 benchmarks/ptx_findall_trace/sass_loads.py powerlaw:6000 4 $O/sass
+python3 $T gpu --synthetic powerlaw:6000 --M 4 $B --out $O/reads.jsonl
+python3 $T gpu --synthetic matched:6000 --histogram $H --M full $B --out $O/reads.jsonl
+python3 $T gpu --synthetic dense:6000:32 --M full $B --out $O/reads.jsonl
+python3 $T gpu --synthetic powerlaw:6000 --M full $B --out $O/reads.jsonl     # the long one
+python3 benchmarks/ptx_findall_trace/report.py $O/reads.jsonl
+```
+
+Results (a3ffc6b, GTX 1660 SUPER, driver 591.74, torch 2.13.0+cu130). Full
+tables: [results/READS_TABLES.md](results/READS_TABLES.md).
+
+**Correctness.** All 26 GPU checks passed. In each config the first 16,384
+rows of the batch were compared with the reference in every role and level,
+0 wrong. The 262,144-row batches are timings: their other rows were not
+compared. No run hit a time or memory cap. In the machine code of the M = 4
+kernels, 175 of 351 loads are predicated with the guard, 0 without.
+
+**Kernel ms at R = 262,144, by JIT level.** Every select
+kernel here is over 2,000 ops, so its automatic level is 1.
+
+| workload | M | level | store | store, all reads | select | select, all reads | count |
+|---|---:|---|---:|---:|---:|---:|---:|
+| powerlaw:6000 | 4 | auto | 12.08 | 31.78 | 9.41 | 8.67 | 12.42 |
+| powerlaw:6000 | 4 | 1 | 12.34 | 33.99 | 9.41 | 8.67 | 12.67 |
+| powerlaw:6000 | 175 | auto | 16.59 | 38.29 | 132.4 | 139.5 | 12.61 |
+| powerlaw:6000 | 175 | 1 | 24.95 | 45.65 | 132.4 | 139.5 | 12.37 |
+| matched:6000 | 32 | auto | 1.34 | 1.99 | 2.53 | 2.00 | 0.46 |
+| matched:6000 | 32 | 1 | 1.48 | 2.78 | 2.53 | 2.00 | 0.46 |
+| dense:6000:32 | 32 | auto | 4.10 | 3.83 | 1.68 | 1.70 | 0.12 |
+| dense:6000:32 | 32 | 1 | 4.16 | 4.20 | 1.68 | 1.70 | 0.11 |
+
+**Kernel ms by batch size**, store (guarded) against select with all reads,
+both at the automatic level:
+
+| workload | M | R = 1,024 | R = 16,384 | R = 262,144 |
+|---|---:|---|---|---|
+| powerlaw:6000 | 4 | 0.128 / 0.198 | 0.216 / 0.592 | 12.08 / 8.67 |
+| powerlaw:6000 | 175 | 0.153 / 1.224 | 0.753 / 7.793 | 16.59 / 139.5 |
+| matched:6000 | 32 | 0.073 / 0.093 | 0.163 / 0.221 | 1.34 / 2.00 |
+| dense:6000:32 | 32 | 0.066 / 0.075 | 0.296 / 0.193 | 4.10 / 1.70 |
+
+**Cold and repeated.** JIT time of each kernel in its own process, and end
+to end time (with transfers) of one warmed batch of 262,144 rows. The last
+column is the JIT time that store saves over what it loses per batch: about
+how many such batches it takes before select with all reads is ahead.
+
+| workload | M | JIT s store / select, all reads | RSS MB | end to end ms | select ahead after |
+|---|---:|---|---|---|---|
+| powerlaw:6000 | 4 | 0.43 / 0.77 | 929 / 943 | 15.0 / 11.7 | about 100 batches |
+| powerlaw:6000 | 175 | 0.53 / 81.3 | 1,080 / 3,082 | 103.3 / 228.7 | never |
+| matched:6000 | 32 | 0.12 / 0.26 | 870 / 875 | 17.8 / 18.6 | never |
+| dense:6000:32 | 32 | 0.12 / 0.26 | 790 / 804 | 21.3 / 18.6 | about 50 batches |
+
+**Reading.** Store with guarded reads is the default (accepted by [dot]).
+The guard brings store at M = 4 level with the count control and more than
+halves it at full width. Two losses against select remain, both at large
+batches: a narrow list over a wide table, and a table with every slot in
+use. For repeated large batches of either, try `list_pack(select),
+list_reads(all)`. The guard does not help select. Why dense is slower was
+not measured (§10.7 has a hypothesis), and no threshold for choosing
+automatically follows from one GPU.
+
 ## CPU results (public synthetic, main 170d09c)
 
 See [CPU_SIZES.md](CPU_SIZES.md).

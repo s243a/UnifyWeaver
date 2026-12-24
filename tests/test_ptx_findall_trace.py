@@ -9,9 +9,13 @@ empty lists, repeated witnesses, rows over M (incomplete), rows past the
 walk bound (incomplete) and the widest key.
 """
 
+import argparse
+import contextlib
+import io
 import json
 import shutil
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -20,9 +24,12 @@ sys.path.insert(0, str(REPO / "src"))
 sys.path.insert(0, str(REPO / "benchmarks" / "ptx_findall_trace"))
 
 import findall_trace as T  # noqa: E402
+import report as RP  # noqa: E402
 import workloads as W  # noqa: E402
 
 HAVE_SWIPL = shutil.which("swipl") is not None
+HAVE_TORCH = T.R.HAVE_TORCH
+CUDA = HAVE_TORCH and T.R.torch.cuda.is_available()
 
 
 class WorkloadTest(unittest.TestCase):
@@ -54,7 +61,6 @@ class WorkloadTest(unittest.TestCase):
         self.assertNotIn("[", flat)
 
     def test_private_loader_renumbers(self):
-        import tempfile
         with tempfile.TemporaryDirectory() as d:
             e = Path(d) / "e.tsv"
             p = Path(d) / "p.tsv"
@@ -110,6 +116,54 @@ class ReferenceTest(unittest.TestCase):
         w.placed = [(1, 3), (1, 3), (2, 1), (5, 2), (1, 7)]
         self.check(w, "items", 2)
         self.check(w, "items", 3)
+
+    def test_compare_size(self):
+        # Step 4: store (findall), select and the count control on one config.
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "s.jsonl"
+            with contextlib.redirect_stdout(io.StringIO()):
+                T.main(["size", "--synthetic", "powerlaw:60", "--preds", "kids", "--M", "2,full",
+                        "--compare", "--reads", "both", "--sample", "8", "--out", str(out)])
+            recs = [json.loads(line) for line in out.read_text().splitlines()]
+        recs = [r for r in recs if r["kind"] == "size"]
+        self.assertEqual(len(recs), 2)
+        for r in recs:
+            self.assertTrue(r["parity"]["ok"], r["parity"])
+            self.assertGreater(r["parity"]["select_rows"], 0)
+            self.assertLess(r["findall"]["ir_ops"], r["select"]["ir_ops"])
+            # The guard is a field of the read, not an op of its own.
+            for role in ("findall", "select"):
+                self.assertEqual(r[role]["ir_ops"], r[f"{role}_all"]["ir_ops"])
+                self.assertGreater(r["parity"][f"{role}_all_rows"], 0)
+
+    def test_role_specs(self):
+        args = argparse.Namespace(jit_levels="auto,1")
+        ops = {"findall": 1235, "count": 888, "select": 62835}
+        specs = T.role_specs(["findall", "count", "select"], ops, args)
+        # select is already at level 1 under auto: not timed twice.
+        self.assertEqual([(s["name"], s["export"], s["level"]) for s in specs],
+                         [("findall", "findall", None), ("count", "count", None),
+                          ("select", "select", 1), ("findall@1", "findall", 1),
+                          ("count@1", "count", 1)])
+
+    @unittest.skipUnless(HAVE_TORCH and not CUDA, "a dry run of the GPU stage on CPU torch")
+    def test_gpu_stage_dry_run(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "g.jsonl"
+            with contextlib.redirect_stdout(io.StringIO()):
+                T.main(["gpu", "--synthetic", "powerlaw:40", "--preds", "kids", "--M", "full",
+                        "--R", "8", "--check-rows", "8", "--warmups", "1", "--trials", "4",
+                        "--compare", "--reads", "both", "--jit-levels", "auto,1", "--cold-alone",
+                        "--scratch", d, "--out", str(out)])
+            recs = [json.loads(line) for line in out.read_text().splitlines()]
+            table = RP.compare_table(recs)
+        (r,) = [r for r in recs if r["kind"] == "gpu"]
+        self.assertEqual(r["outcome"], "ok", r)
+        names = [f"{r}{lv}" for r in T.ROLES for lv in ("", "@1")]
+        self.assertEqual(r["check"]["wrong"], {n: 0 for n in names})
+        self.assertEqual({v["outcome"] for v in r["cold_alone"].values()}, {"ok"})
+        self.assertEqual(sorted(r["cold_alone"]), sorted(names))
+        self.assertEqual(len(table.splitlines()), 2 + len(names))
 
 
 if __name__ == "__main__":

@@ -64,7 +64,8 @@
 %       findall(T, G, L) into a head output declared with
 %       `:- ptx_list_output(PI, Pos, max_length(M))`: its length and M
 %       padded elements as kernel outputs, more than M answers incomplete
-%       (note §10.4). Aggregates may sit inside a looped site (§10.5).
+%       (note §10.4), each answer stored at its position (§10.7).
+%       Aggregates may sit inside a looped site (§10.5).
 %
 % Refused here (later slices): keys that are neither
 % declared ID inputs nor ID columns, keys of more than two arguments,
@@ -125,6 +126,11 @@ fp32_exact_max(16777216).
 %  loop(in_kernel): run the pass kernel in a loop inside one row-kernel
 %  launch (note §11), its body chosen by the options above (default
 %  loop(passes(2))); loop(trips) adds the trips each row ran as an output.
+%  list_pack(store) (the default) or list_pack(select): how a findall/3
+%  list is packed into its columns (note §10.7).
+%  list_reads(guarded) (the default) or list_reads(all): whether a table
+%  scan under findall/3 reads a slot's value cells only where the slot has
+%  a fact (note §10.7).
 %  Under loop(max_ops(N)) the in-kernel loop is the default when the
 %  limit forces passes (note §11.10); loop(host_passes) keeps host passes.
 %
@@ -134,6 +140,8 @@ fp32_exact_max(16777216).
 %  outside 1..N makes the row bad(its position) ([dot] on #4528).
 ptx_row_lower(PI, Program, Facts, Options, Export) :-
     must_be(list, Options),
+    list_pack(Options, _),
+    list_reads(Options, _),
     ptx_body_shape(PI, Program, Report),
     (   Report.verdict == lowerable
     ->  true
@@ -249,6 +257,7 @@ term_text(T, S) :- format(string(S), "~q", [T]).
 %   agg     inside an aggregate (S5), agg(Alive, Slots, Errors): the wire
 %           "no error yet in this enumeration", the answers collected so
 %           far and the error pairs so far (both reversed); else none
+%           (findall/3 with stores keeps at(NextPosition) per slot, §10.7)
 %   lists   list outputs of the export (findall/3, note §10.4), reversed
 
 %   cse     assoc Kind-Op -> wire: an op already emitted with the same
@@ -504,14 +513,19 @@ top_output(Args, Env, Ok, I, Ws-St0, [Out|Ws]-St) :-
     nth1(I, Args, V),
     (   env_get(Env, V, X, _) -> true ; refuse(output_not_bound(I)) ),
     (   X = list(C, Es)
-    ->  format(atom(WL), 'out_~d_len', [I]),
-        length(Es, M),
+    ->  (   Es = stored(Pos, M)                % its stores name position Pos
+        ->  (   Pos == I -> true ; refuse(list_output_at_two_positions(Pos, I)) ),
+            Pack = store
+        ;   length(Es, M), Pack = select
+        ),
+        format(atom(WL), 'out_~d_len', [I]),
         (   M =:= 0 -> Js = [] ; numlist(1, M, Js) ),
         findall(WE, ( member(J, Js), format(atom(WE), 'out_~d_e~d', [I, J]) ), WEs),
         out_wire(Ok, WL, C, St0, S1),
-        foldl(out_wire(Ok), WEs, Es, S1, S2),
+        (   Pack == store -> S2 = S1 ; foldl(out_wire(Ok), WEs, Es, S1, S2) ),
         Out = [WL|WEs],
-        St = S2.put(lists, [_{position:I, max_length:M, length:WL, elements:WEs}|S2.lists])
+        St = S2.put(lists, [_{position:I, max_length:M, length:WL, elements:WEs,
+                              pack:Pack}|S2.lists])
     ;   format(atom(W), 'out_~d', [I]),
         out_wire(Ok, W, X, St0, St),
         Out = [W]
@@ -670,7 +684,16 @@ bind_out_chain(Results, V, Env0-St0, Env-St) :-
 % (the Ok wires are exclusive). A list output (§10.4) merges its length
 % and each element the same way.
 merge_answers(OWs, Out, St0, St) :-
-    (   OWs = [_-list(_, Es0)|_]
+    (   OWs = [_-list(_, stored(Pos, M))|_]
+    ->  % §10.7: the clause that succeeded stored last, so only the length
+        % is merged.
+        (   forall(member(_-W, OWs), W = list(_, stored(Pos, M)))
+        ->  true ; refuse(list_output_not_a_list_in_every_clause)
+        ),
+        findall(O-C, member(O-list(C, _), OWs), OCs),
+        merge_answers(OCs, C1, St0, St),
+        Out = list(C1, stored(Pos, M))
+    ;   OWs = [_-list(_, Es0)|_]
     ->  length(Es0, M),
         (   forall(member(_-W, OWs), ( W = list(_, Es), length(Es, M) ))
         ->  true ; refuse(list_output_not_a_list_in_every_clause)
@@ -2170,8 +2193,7 @@ agg_spec(S, _, _) :- refuse(no_primitive(aggregate_all(S))).
 % the classifier checked, and is not evaluated. L is the list: its length
 % (the number of proofs) and M padded elements, element j the value of
 % the j-th proof (0 past the length). A slot's position is the number of
-% proofs before it, so element j sums mask(position_i == j - 1, value_i):
-% a slot with no proof has value 0, so only one term is live. More than M
+% proofs before it; list_pack/2 says how it reaches its column. More than M
 % proofs, with no error first, make the row incomplete: M is a bound like
 % max_depth, and SWI's longer list is not computed. Only in the clauses
 % of the predicate being lowered, where L is a head output declared with
@@ -2187,15 +2209,26 @@ findall_list(T, G, L, R, Ctx, Stack, Env0, Env, Ok, [], Bs, St0, St) :-
     ),
     (   var(L), \+ env_bound(Env0, L) -> true ; refuse(findall_list_not_fresh) ),
     (   var(T) -> true ; integer(T) -> exact_const(T) ; refuse(findall_template(T)) ),
+    list_pack(Ctx.options, Pack0),
+    list_reads(Ctx.options, Reads),
+    ( M =:= 0 -> Pack = select ; Pack = Pack0 ),      % no element columns
+    (   Pack == store
+    ->  format(atom(Name), 'out_~d', [Pos]), Op = store(Name)
+    ;   Op = findall
+    ),
     Saved = St0.agg,
     S1 = St0.put(agg, agg(R, [], [])),
-    enum(G, R, Ctx, ['$agg'|Stack], Env0, k_collect(findall, T), S1, S2),
+    enum(G, R, Ctx.put(slot_reads, Reads), ['$agg'|Stack], Env0, k_collect(Op, T), S1, S2),
     S2.agg = agg(Alive, Slots0, Errs0),
-    reverse(Slots0, Slots),
     reverse(Errs0, Bs0),
     S3 = S2.put(agg, Saved),
-    list_slots(Slots, M, Count, Elems, S3, S4),
-    length(Slots, NS),
+    length(Slots0, NS),
+    (   Pack == store
+    ->  ( Slots0 = [at(Count)|_] -> true ; Count = 0 ),
+        Elems = stored(Pos, M), S4 = S3
+    ;   reverse(Slots0, Slots),
+        list_slots(Slots, M, Count, Elems, S3, S4)
+    ),
     (   NS =< M
     ->  Over = 0, S5 = S4
     ;   b_cmp(gt, Count, M, Gt, S4, S4a),
@@ -2204,6 +2237,49 @@ findall_list(T, G, L, R, Ctx, Stack, Env0, Env, Ok, [], Bs, St0, St) :-
     b_minus(Alive, Over, Ok, S5, St),
     (   Over == 0 -> Bs = Bs0 ; append(Bs0, [inc-Over], Bs) ),
     env_put(Env0, L, list(Count, Elems), none, Env).
+
+% list_pack(+Options, -Pack): store (the default) or select.
+%
+% store (note §10.7): each proof is stored at its stable position, the
+% number of proofs before it, by one list_store op emitted as the proof is
+% collected: S stores instead of the S * M masked terms of select. The
+% length wire says how many are valid, and the kernel fills the columns
+% from the length to M with 0 once the row's status is known, from 0 when
+% the row has no answer. A clause that collects a list and then fails
+% leaves its stores behind; a clause that runs after it stores later, and
+% the clause that succeeds is the last that runs, so the first `length`
+% columns are always the successful clause's ([dot]'s case: [7,8,9] then a
+% failing guard, then [0], gives length 1 and columns 0,0,0,0).
+% The lowering must keep this invariant ([dot]): the clause that succeeds
+% stores its whole prefix, position 0 to length - 1, itself, and nothing
+% stores into the list after it. Across passes or trips (§8, §11) the pass
+% that decides the row builds the whole prefix again; it never relies on
+% an earlier pass's stores.
+% select (the first form, kept as a baseline): element j sums
+% mask(position == j - 1, value) over the slots.
+list_pack(Options, Pack) :-
+    findall(P, member(list_pack(P), Options), Ps0),
+    sort(Ps0, Ps),
+    (   Ps == [] -> Pack = store
+    ;   Ps = [Pack], memberchk(Pack, [store, select]) -> true
+    ;   domain_error(list_pack, Ps)
+    ).
+
+% list_reads(+Options, -Reads): guarded (the default) or all.
+%
+% guarded (note §10.7): a slot's value cells carry `when`, the slot's
+% present flag, so the kernel does no load for a slot without a fact.
+% scan_slot_tables writes 0 in every such cell, so the wire's value is the
+% same either way. Only the flag guards the load, never the row's status
+% or the list's width: every value that exists is still read, and a late
+% error in one still wins ([dot]).
+list_reads(Options, Reads) :-
+    findall(P, member(list_reads(P), Options), Ps0),
+    sort(Ps0, Ps),
+    (   Ps == [] -> Reads = guarded
+    ;   Ps = [Reads], memberchk(Reads, [guarded, all]) -> true
+    ;   domain_error(list_reads, Ps)
+    ).
 
 list_slots(Slots, M, Count, Elems, St0, St) :-
     foldl(slot_position, Slots, Ps, 0-St0, Count-S1),
@@ -2369,13 +2445,29 @@ cont(k_collect(Op, E), Ok0, Env, St0, St) :-
     b_and(Ok0, A0, Ok, St0, S00),
     (   Op == count
     ->  V = 1, S1 = S00
-    ;   Op == findall, var(E), \+ env_bound(Env, E)
+    ;   ( Op == findall ; Op = store(_) ), var(E), \+ env_bound(Env, E)
     ->  refuse(findall_template_unbound)
+    ;   Op = store(Name)
+    ->  term_wire(Env, E, V),               % read only when the proof exists
+        store_slot(Name, Ok, V, At, S00, S1)
     ;   expr(E, Ok, Env, V0, S00, S0),      % findall: a variable or an integer
         mask(Ok, V0, V, S0, S1)
     ),
     S1.agg = agg(A, Sl, Er),
-    St = S1.put(agg, agg(A, [s(Ok, V)|Sl], Er)).
+    ( Op = store(_) -> Slot = at(At) ; Slot = s(Ok, V) ),
+    St = S1.put(agg, agg(A, [Slot|Sl], Er)).
+
+% store_slot(+List, +Ok, +V, -Next): store V at the next free position of
+% List when the proof exists; Next is the position after it. The store has
+% an effect, so it is never shared (op_wire's cse).
+store_slot(Name, Ok, V, Next, St0, St) :-
+    St0.agg = agg(_, Sl, _),
+    ( Sl = [at(P0)|_] -> true ; P0 = 0 ),
+    (   Ok == 0
+    ->  Next = P0, St = St0
+    ;   emit(_{op:list_store, list:Name, at:P0, value:V, when:Ok}, St0, S1),
+        sum([P0-1, Ok-1], 0, Next, value, S1, St)
+    ).
 
 % A table call inside an aggregate. At most one fact per key value: the
 % lookup of S1. More: one slot per fact, in fact order (SWI's order),
@@ -2406,7 +2498,8 @@ enum_table(G, PI, Rows, R, Ctx, Stack, Env0, K, St0, St) :-
         key_index(KWs, Live, N, Idx, S2, S3),
         scan_tables(PI, Key, Cols, Rows, N, M, Ctx.program, SlotTabs, S3, S4),
         id_columns(PI, Ctx, IdCols),
-        foldl(scan_slot(Args, Env0, Idx, Live, IdCols, K), SlotTabs, S4, St)
+        ( get_dict(slot_reads, Ctx, Reads) -> true ; Reads = all ),
+        foldl(scan_slot(Args, Env0, Idx, Live, IdCols, Reads, K), SlotTabs, S4, St)
     ).
 
 scan_key(G, PI, Ctx, Env0, Args, Key) :-
@@ -2432,10 +2525,11 @@ clumped_count([K|T], [N|Ns]) :-
 same_prefix(K, [K1|T], N0, N, Rest) :- K1 == K, !, N1 is N0 + 1, same_prefix(K, T, N1, N, Rest).
 same_prefix(_, Rest, N, N, Rest).
 
-scan_slot(Args, Env0, Idx, Live, IdCols, K, tab(Present, ColTabs), St0, St) :-
-    read_table(Present, Idx, Pres, St0, S1),
+scan_slot(Args, Env0, Idx, Live, IdCols, Reads, K, tab(Present, ColTabs), St0, St) :-
+    read_table(Present, Idx, 1, Pres, St0, S1),
+    ( Reads == guarded -> When = Pres ; When = 1 ),
     findall(C, member(C-_, ColTabs), Cols),
-    foldl(col_read(Args, Env0, Idx, ColTabs, IdCols), Cols, Env0-[]-S1, Env-Eqs-S2),
+    foldl(col_read(Args, Env0, Idx, When, ColTabs, IdCols), Cols, Env0-[]-S1, Env-Eqs-S2),
     S2.agg = agg(A, _, _),                 % an earlier slot's proof may have ended it
     b_and_list([Live, A, Pres|Eqs], Ok, S2, S3),
     (   Ok == 0 -> St = S3 ; cont(K, Ok, Env, S3, St) ).
@@ -2511,9 +2605,9 @@ lookup(G, PI, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St) :-
     b_and_list([R|KValid], Live, S1, S2),
     key_index(KWs, Live, N, Idx, S2, S4),
     table_for(PI, Key, Cols, Rows, N, Ctx.program, tab(Present, ColTabs), S4, S5),
-    read_table(Present, Idx, Pres, S5, S6),
+    read_table(Present, Idx, 1, Pres, S5, S6),
     id_columns(PI, Ctx, IdCols),
-    foldl(col_read(Args, Env0, Idx, ColTabs, IdCols), Cols, Env0-[]-S6, Env-Eqs-S7),
+    foldl(col_read(Args, Env0, Idx, 1, ColTabs, IdCols), Cols, Env0-[]-S6, Env-Eqs-S7),
     b_and_list([Live, Pres|Eqs], Ok, S7, S8),
     b_minus(Live, Ok, F, S8, St),
     Fs = [F].
@@ -2581,9 +2675,14 @@ index_terms([P-C|Ps], Live, Ts, B) :-
         Ts = [MW-C, Live-NC|Ts0], B = B0
     ).
 
-read_table(none, _, 1, St, St) :- !.
-read_table(T, Idx, Out, St0, St) :-
+% read_table(+Table, +Idx, +When, -Out): the cell Table[Idx]. When is 1,
+% or a 0/1 wire that says where the cell may be other than 0: the backend
+% need not load it elsewhere.
+read_table(none, _, _, 1, St, St) :- !.
+read_table(T, Idx, 1, Out, St0, St) :- !,
     op_wire(value, _{op:index_read, table:T, index:Idx}, Out, St0, St).
+read_table(T, Idx, When, Out, St0, St) :-
+    op_wire(value, _{op:index_read, table:T, index:Idx, when:When}, Out, St0, St).
 
 % The columns of a table declared to hold IDs (`ids(Ps)` in ptx_table/2).
 id_columns(PI, Ctx, Cols) :-
@@ -2592,9 +2691,9 @@ id_columns(PI, Ctx, Cols) :-
     ;   Cols = []
     ).
 
-col_read(Args, Env0, Idx, ColTabs, IdCols, C, Env-Eqs-St0, Env1-Eqs1-St) :-
+col_read(Args, Env0, Idx, When, ColTabs, IdCols, C, Env-Eqs-St0, Env1-Eqs1-St) :-
     memberchk(C-T, ColTabs),
-    read_table(T, Idx, Val, St0, St1),
+    read_table(T, Idx, When, Val, St0, St1),
     nth1(C, Args, A),
     (   var(A), \+ env_bound(Env0, A), \+ env_bound(Env, A)
     ->  ( memberchk(C, IdCols) -> Pos = valid ; Pos = none ),
@@ -2700,8 +2799,17 @@ build_case(PI, St, Case) :-
     dict_pairs(T0, _, TPairs),
     PI = Name/Ar,
     format(string(CName), "ptx_rows_~w_~w", [Name, Ar]),
+    % Lists written by list_store ops (§10.7): their element columns are
+    % kernel outputs with no wire.
+    findall(_{name:LName, length:LW, elements:LEs},
+            ( member(L, St.lists), L.pack == store, LW = L.length, LEs = L.elements,
+              format(atom(LName), 'out_~d', [L.position]) ),
+            RLists),
+    reverse(RLists, LDecls),
+    Decls0 = _{tables:TDecls, wires:WDecls},
+    ( LDecls == [] -> Decls = Decls0 ; Decls = Decls0.put(lists, LDecls) ),
     Case = _{name:CName,
-             decls:_{tables:TDecls, wires:WDecls},
+             decls:Decls,
              state0:_{tables:T0, wires:W0, status:ok},
              ops:Ops}.
 

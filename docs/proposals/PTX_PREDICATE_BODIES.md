@@ -1347,10 +1347,11 @@ liked_list(X, L) :- findall(Y, likes(X, Y, _), L).
 - **How it compiles.** The goal is enumerated as an aggregate's is
   (§10.1): one slot per proof in SWI's order, padding masked on both
   sides, the first error ending it. Each slot's position is the number of
-  proofs before it (a chain of additions of the existence wires), and
-  element `j` is the sum over slots of `mask(position == j - 1, value)`:
-  a missing slot's value is 0, so one term is live. The length is the
-  last position.
+  proofs before it (a chain of additions of the existence wires), and the
+  length is the last position. The value is stored at its position
+  (§10.7). The first form (`list_pack(select)`, kept as a baseline) sums,
+  for element `j`, `mask(position == j - 1, value)` over the slots: a
+  missing slot's value is 0, so one term is live.
 - **Too many answers.** More than `M` proofs, with no error in any of
   them, make the row `incomplete`, as a recursion past its bound does,
   and nothing is written past `M` **[dot]**: refusing at compile time
@@ -1512,6 +1513,126 @@ over-counts by one.
   bound, the reasons), `count_addend_cap`, `count_cap_mismatch_refused`
   and `count_cap_load_check` in `tests/test_ptx_row_lower.pl`, the
   over-cap `ups/2` row in `ListHandOffTest`; GPU check 24.
+
+### 10.7 Stable list packing
+
+Step 4 of the [findall design-space note](PTX_PROOF_ENUMERATION_DESIGN_SPACE.md)
+(§5B, §7). The workload traces
+([benchmarks/ptx_findall_trace](../../benchmarks/ptx_findall_trace/README.md))
+found that producing the list, not finding the proofs, is most of a wide
+list kernel. The select form of §10.4 emits about `2·S·M` ops for `S`
+slots and width `M`. The stored form emits about `2·S`, whatever `M` is.
+
+- **The op.** As each proof reaches the collector, the lowering emits
+  `list_store(list, at, value, when)`: when the proof exists, `value` goes
+  to column `at` of the row's list, `at` being the number of proofs before
+  it. The element columns are kernel outputs with no wire; the case's
+  `decls.lists` names them. The op has an effect, so it is never shared
+  with an equal one, and only a row kernel accepts it.
+- **In PTX.** A guarded store into the row's own output columns. The guard
+  is the proof's existence and `at < M`, tested on the `u32` index itself,
+  so no store leaves the list whatever else the row computes. That
+  conversion turns a negative number into 0, so a position the range
+  analysis can't prove non-negative is also tested before it **[dot]**;
+  the lowering's own counters are proved. The output layout is checked
+  too: distinct columns, each list's side by side **[dot]**. There is no
+  scratch buffer, no atomic and no second launch: a row is one thread, and
+  its slots run in SWI's order.
+- **Padding and rows with no answer.** Once the row's status is known, a
+  short loop writes 0 from the length to column `M`, or over the whole
+  list when the row is not `ok`. Every column is written once the kernel
+  ends, so the output buffer may start uninitialized, and the zeroing is
+  part of the same launch. The list columns of a row that is
+  `incomplete`, `fail`, `check_failed` or bad are 0 in the kernel's raw
+  output too.
+- **Several clauses.** A clause can store a list and then fail, and a later
+  clause succeed: **[dot]**'s case is `[7,8,9]`, a failing guard, then
+  `[0]`, which must give `ok` and raw columns `1, 0, 0, 0, 0`. The clauses
+  are a first-answer chain, so a clause runs only when every earlier one
+  has failed. The clause that succeeds is therefore the last that stores,
+  its stores cover the first `length` columns, and the zero fill covers the
+  rest. No shape needs the select form for this. The classifier refuses
+  clauses it can't prove exclusive, so the case can't be written as a
+  predicate it accepts; the tests lower it with the classifier left out
+  (`tests/ptx_row_lower_unchecked.pl`).
+- **Errors and width.** Unchanged from §10.4. Every proof is still
+  enumerated and every check still made, so an error after `M` answers is
+  `check_failed` and more than `M` answers without one is `incomplete`.
+- **Loops.** A pass (§8) or a trip of the in-kernel loop (§11) stores its
+  list again from the start, and the pass that decides the row is the last
+  one, so the same argument holds. It is an invariant of the lowering
+  **[dot]**: the pass that decides builds the whole list, and never relies
+  on an earlier pass's stores.
+- **Guarded reads.** A slot scan keeps a present flag and one table per
+  other column for each slot, and most slots of most rows are empty. The
+  scan under a `findall/3` reads a slot's value cells only where the flag is
+  set: `index_read` carries `when`, the flag's wire, and the kernel's load
+  is predicated on it. The cells of an absent slot hold 0 in the table, so
+  the wire is the same with or without the guard, and a backend without
+  predicated loads may ignore `when`. Existence still comes from the flag,
+  never from the value, so a present 0 is an answer. The guard is the flag
+  alone, not the width or the row's status: every value that exists is
+  read, and an error after `M` answers still wins **[dot]**. It holds for
+  both packings. `list_reads(all)` (`"list_reads": "all"` from Python)
+  reads every cell, as first built; other scans (`aggregate_all/3`) read
+  as before.
+- **Option.** `list_pack(store)` is the default; `list_pack(select)` keeps
+  the first form (`"list_pack": "select"` from Python). A list of maximum
+  length 0 has no column to store and lowers as before.
+
+Sizes on `powerlaw:6000`, `kids/2`, `S = 175` (CPU, this change; the count
+control is 888 ops and 8,516 PTX instructions):
+
+| M | select IR ops | store IR ops | select PTX instructions | store PTX instructions |
+|---:|---:|---:|---:|---:|
+| 4 | 2,817 | 1,238 | 17,099 | 10,279 |
+| 16 | 7,029 | 1,238 | 36,011 | 10,279 |
+| 64 | 23,877 | 1,238 | 111,659 | 10,279 |
+| 175 | 62,835 | 1,235 | 286,573 | 10,257 |
+
+(Guarded reads; with `list_reads(all)` each kernel has 350 PTX
+instructions fewer and the same ops.)
+
+On the GPU (GTX 1660 SUPER; the tables are in the
+[benchmark's README](../../benchmarks/ptx_findall_trace/README.md)), kernel
+ms at `R = 262,144`, store and count at the automatic JIT level, select at
+level 1, which is its automatic level here:
+
+| workload (`S`) | M | store | store, all reads | select | select, all reads | count |
+|---|---:|---:|---:|---:|---:|---:|
+| powerlaw:6000 (175) | 4 | 12.1 | 31.8 | 9.4 | 8.7 | 12.4 |
+| powerlaw:6000 (175) | 175 | 16.6 | 38.3 | 132.4 | 139.5 | 12.6 |
+| matched:6000 (32) | 32 | 1.34 | 1.99 | 2.53 | 2.00 | 0.46 |
+| dense:6000:32 (32) | 32 | 4.10 | 3.83 | 1.68 | 1.70 | 0.12 |
+
+- **The default is `list_pack(store)` with `list_reads(guarded)`**
+  (accepted by **[dot]** on these numbers): two thirds of the time of select
+  with all reads, its faster form, on the workload matched to real folder
+  fan-outs, an eighth of select's time at full width with 0.5 s of JIT against 76 s and 1.1 GB of host memory against
+  3.1 GB, and a kernel whose size does not grow with `M`.
+- **Where select is still faster.** A narrow list over a wide table
+  (`M = 4`, `S = 175`): store takes 39% longer than select with all reads
+  in the kernel at `R = 262,144` (15.0 against 11.7 ms end to end), but a
+  third of its time at `R = 16,384`, so the two cross between those batch
+  sizes. A table with every slot in use (`dense`): 2.4 times longer in the
+  kernel at `R = 262,144` (21.3 against 18.6 ms end to end) and 1.5 times at
+  16,384, with store ahead at 1,024. For repeated large batches of such a
+  workload, benchmark `list_pack(select), list_reads(all)` and keep it if
+  it is faster. There is no automatic choice between them: one GPU and
+  four workloads don't support a threshold **[dot]**.
+- **What this shows and what it doesn't.** With the guard the store kernel
+  at `M = 4` drops to the time of the count control, so for store the
+  reads of absent slots were the loss. The machine code has 175 of its 351
+  loads predicated with the guard and none without. The memory traffic was
+  not measured, and why dense is slower is not known. A hypothesis is that
+  stores spread between the loads write each output row in pieces, where
+  select writes it at the end.
+
+Tests: `StablePackTest` in `tests/test_ptx_rows.py` (both forms against
+SWI, raw columns with every unwritten cell a NaN, the cases above, random
+relations, looped passes, size against `M`, guarded reads with a NaN in
+every absent cell), `list_store_ops` and
+`list_pack_option` in `tests/test_ptx_row_lower.pl`; GPU check 26.
 
 ## 11. An in-kernel loop
 
