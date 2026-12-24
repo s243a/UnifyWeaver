@@ -49,6 +49,7 @@ import locked_run as L  # noqa: E402
 import ranking_v1 as R  # noqa: E402
 
 COLLIDE_TOL = 1e-6
+TRI_TOL_DEG = 1e-6
 
 
 def deg(a, b):
@@ -77,6 +78,12 @@ def sense_margin(v, word, gold, cents, inv):
     a_g = deg(v, cents[g])
     sep = deg(cents[g], cents[r])
     m = a_r - a_g
+    for x in (v, cents[g], cents[r]):
+        if len(x) != len(v):
+            raise ValueError("query and centroids are not in the same space")
+    # spherical triangle inequality: |margin| <= separation <= 180 degrees
+    if abs(m) > sep + TRI_TOL_DEG or sep > 180.0 + TRI_TOL_DEG:
+        raise ValueError(f"angle margin {m} exceeds centroid separation {sep} for {g}")
     return {"angle_gold_deg": a_g, "angle_rival_deg": a_r, "rival": r, "margin_deg": m,
             "separation_deg": sep,
             "normalized_margin": m / sep if math.radians(sep) > COLLIDE_TOL else None}
