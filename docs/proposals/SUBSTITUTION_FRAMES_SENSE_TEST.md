@@ -57,7 +57,27 @@ Every fill must be one WordPiece in the pinned tokenizer (`bert-base-uncased`, r
 | chilly: opposites | warm, hot, mild, humid | balmy |
 | misfits | purple, wooden, square, triangular, metallic, plastic | — |
 
-The *ill* side is the weak spot: *ill* is the only clean adjective, and *poorly* is mostly an adverb. Words with another common sense (*ill*, *lit*, *fire*, *fine*, *well*, *fit*, *better*) are tagged `polysemous` and reported but kept out of the primary test. The final lists are fixed before the run.
+### Near-synonyms of *ill*: a graded ladder (John's list)
+
+John suggested a wider set of "sort of" synonyms for the illness sense. They are not interchangeable with *ill*: they fall into groups at different distances from it, which turns a yes/no synonym test into a graded one. The prediction is that, within a frame, similarity to the true word's vector falls off down the table, and that the distress group sits closer to *sick/ill* than misfits do but further than the core group.
+
+| Group | One WordPiece | Split | Phrase |
+|---|---|---|---|
+| Core synonyms | ill | unwell (un+##well) | *under the weather*, *not her best* |
+| Symptoms | weak, sore, dizzy, coughing | nauseous, feverish, fevered, rashy | — |
+| Cause or spread | infected | contagious, diseased | — |
+| Suffering, general | suffering | — | — |
+| Emotional distress (a nearby, different sense) | troubled, stressed, bothered, disturbed | unsettled | — |
+
+Notes on the list:
+
+- **Spellings.** *feavered* and *contageous* become *fevered* and *contagious*; *rashed* is not standard English, so *rashy* (or the phrase *broke out in a rash*) stands in.
+- **Part of speech.** *coughing* and *suffering* are verb forms. They fit predicative frames (*"she was coughing for most of the week"*) but are tagged `verb_form`, since a part-of-speech change alone can move the vector.
+- **Fit to people.** *diseased* is mostly said of organs, plants or animals, and *contagious* says the illness spreads rather than that the person feels ill. Both are likely to get `odd` acceptability labels in many frames.
+- **The distress group is a second meaning, not a synonym.** *troubled*, *stressed*, *bothered* and *disturbed* describe emotional rather than physical states. In *sick/ill* frames they test whether the vector separates physical illness from a neighbouring meaning; in *sick/great* frames they are close to misfits.
+- **Split words and phrases.** The best synonym, *unwell*, is two WordPieces, and the idioms are several words. They go in a secondary readout: the mean of the slot's last-layer piece vectors, reported separately from single-piece fills, because averaged sub-word vectors differ systematically from single-piece ones. The frame's other tokens shift position by the extra pieces, which the readout records. They never feed the primary test.
+
+The *ill* side is still the weak spot for the primary test: *ill* is the only clean single-piece core synonym, and *poorly* is mostly an adverb. Words with another common sense (*ill*, *lit*, *fire*, *fine*, *well*, *fit*, *better*) are tagged `polysemous` and reported but kept out of the primary test. The final lists are fixed before the run.
 
 ## 3. Corpus rules
 
