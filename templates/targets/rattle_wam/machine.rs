@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// Rattle baseline WAM runtime (stage 5, slices W1 and W2).
+// Rattle baseline WAM runtime (stage 5, slices W1 to W3).
 // docs/proposals/RATTLE_STAGE5_WAM_PLAN.md. A fixed template: the generator
 // appends the program, its name tables and a driver main. Rust dialect only.
 // No unsafe, no printing: every stop is a value that main reports.
@@ -230,6 +230,11 @@ struct Machine {
     heap_limit: usize,
     atoms: Vec<&'static str>,
     functors: Vec<FunctorInfo>,
+    /// Printing's marks: the addresses on the path from the root of the term
+    /// being printed. Kept between answers (all false then) and only ever
+    /// grown to the heap's length, so an answer costs what it prints, not a
+    /// pass over the heap.
+    marks: Vec<bool>,
 }
 
 impl Machine {
@@ -257,6 +262,7 @@ impl Machine {
             heap_limit: limit,
             atoms,
             functors,
+            marks: Vec::new(),
         }
     }
 
@@ -1069,6 +1075,21 @@ impl Machine {
         self.cont = HALT;
         self.e = NONE;
         self.b0 = self.level()?;
+        self.resume(prog)
+    }
+
+    /// The next answer after one (W3): backtracks into the newest choice
+    /// point the last answer left, as a fail right after the query would, and
+    /// runs on. Ok(false) when none is left, then and on every later call.
+    fn redo(&mut self, prog: &[Instr]) -> Result<bool, Stop> {
+        if !self.backtrack()? {
+            return Ok(false);
+        }
+        self.resume(prog)
+    }
+
+    /// Runs from pc to the next answer (true) or to final failure (false).
+    fn resume(&mut self, prog: &[Instr]) -> Result<bool, Stop> {
         loop {
             if self.pc == HALT {
                 return Ok(true);
@@ -1113,14 +1134,25 @@ impl Machine {
     /// The term as SWI's print/1 writes it, for the terms this slice prints.
     /// A cyclic term or an operator term is refused (Stop::Unprintable).
     fn render(&mut self, c: Cell) -> Result<String, Stop> {
+        while self.marks.len() < self.heap.len() {
+            self.marks.push(false);
+        }
+        let shown = self.show(c);
+        if shown.is_err() {
+            // A stopped walk leaves its path marked: start afresh next time.
+            self.marks.clear();
+        }
+        shown
+    }
+
+    fn show(&mut self, c: Cell) -> Result<String, Stop> {
         let mut out = String::new();
-        let mut on_path: Vec<bool> = vec![false; self.heap.len()];
         let mut todo: Vec<Show> = vec![Show::Term(c)];
         while let Some(step) = todo.pop() {
             self.tick()?;
             match step {
                 Show::Text(t) => out.push_str(t),
-                Show::Unmark(p) => on_path[p as usize] = false,
+                Show::Unmark(p) => self.marks[p as usize] = false,
                 Show::Term(t) => match self.deref(t)? {
                     Cell::Ref(a) => {
                         out.push('_');
@@ -1129,7 +1161,7 @@ impl Machine {
                     Cell::Int(n) => out.push_str(&n.to_string()),
                     Cell::Atom(id) => out.push_str(self.atom_name(id)),
                     Cell::Lis(p) => {
-                        Machine::mark(&mut on_path, p)?;
+                        self.mark(p)?;
                         let (h, tl) = (self.at(p)?, self.at(p + 1)?);
                         todo.push(Show::Unmark(p));
                         todo.push(Show::Tail(tl));
@@ -1152,7 +1184,7 @@ impl Machine {
                             msg.push_str(&n.to_string());
                             return Err(Stop::Unprintable(msg));
                         }
-                        Machine::mark(&mut on_path, p)?;
+                        self.mark(p)?;
                         todo.push(Show::Unmark(p));
                         todo.push(Show::Text(")"));
                         let mut i = n as u32;
@@ -1171,7 +1203,7 @@ impl Machine {
                 Show::Tail(t) => match self.deref(t)? {
                     Cell::Atom(ATOM_NIL) => out.push(']'),
                     Cell::Lis(q) => {
-                        Machine::mark(&mut on_path, q)?;
+                        self.mark(q)?;
                         let (h, tl) = (self.at(q)?, self.at(q + 1)?);
                         todo.push(Show::Unmark(q));
                         todo.push(Show::Tail(tl));
@@ -1189,8 +1221,8 @@ impl Machine {
         Ok(out)
     }
 
-    fn mark(on_path: &mut Vec<bool>, p: u32) -> Result<(), Stop> {
-        match on_path.get_mut(p as usize) {
+    fn mark(&mut self, p: u32) -> Result<(), Stop> {
+        match self.marks.get_mut(p as usize) {
             Some(seen) => {
                 if *seen {
                     return Err(Stop::Unprintable(String::from("cyclic term")));

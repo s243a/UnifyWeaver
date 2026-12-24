@@ -2,16 +2,16 @@
 % SPDX-License-Identifier: MIT OR Apache-2.0
 % Copyright (c) 2026 John William Creighton (@s243a)
 %
-% rattle_wam.pl - Rattle target, stage 5 slices W1 and W2: the baseline WAM.
+% rattle_wam.pl - Rattle target, stage 5 slices W1 to W3: the baseline WAM.
 %
 % Compiles a predicate's call closure with the shared WAM compiler
-% (wam_target:compile_predicate_to_wam_items/3, with its get_level/cut
-% if-then-else, ite_use_y_level(true)), checks every instruction against the
+% (wam_target:compile_clauses_to_wam_items/5, the clauses normalised first,
+% with its get_level/cut if-then-else, ite_use_y_level(true)), checks every instruction against the
 % pinned opcode set (W1's, plus W2's cut, if-then-else, negation and
 % multi-clause dispatch), resolves registers, constants, functors and
 % labels, and emits one Rust dialect (.rs) program: the fixed runtime
 % (templates/targets/rattle_wam/machine.rs), the program as a vec!, its atom
-% and functor tables, and a driver main. No contract: the answers are checked
+% and functor tables, and a driver main that prints every answer (W3). No contract: the answers are checked
 % against SWI, not proved. See docs/proposals/RATTLE_STAGE5_WAM_PLAN.md.
 
 :- module(rattle_wam, [
@@ -27,7 +27,7 @@
 :- use_module(library(apply)).
 :- use_module(library(assoc)).
 :- use_module(library(option)).
-:- use_module(wam_target, [compile_predicate_to_wam_items/3]).
+:- use_module(wam_target, [compile_clauses_to_wam_items/5]).
 
 :- prolog_load_context(directory, Dir),
    atom_concat(Dir, '/../../../templates/targets/rattle_wam/machine.rs', F0),
@@ -223,12 +223,115 @@ wam_user_predicate(Name/Arity) :-
 %  whose barrier is the condition's own (the legacy form, \+ G as
 %  ((G, !, fail) ; true), cuts to the clause's level and drops choice points
 %  made before the negation). It changes no W1 fixture's code.
-pred_items(PI, Items) :-
+pred_items(Name/Arity, Items) :-
+    PI = Name/Arity,
+    functor(Head, Name, Arity),
+    findall(Head-Body, ( clause(user:Head, Body0), normal_body(Head, Body0, Body) ), Clauses),
     (   with_output_to(string(_),
-            compile_predicate_to_wam_items(PI, [module(user), ite_use_y_level(true)], Items))
+            compile_clauses_to_wam_items(Name, Arity, Clauses, [ite_use_y_level(true)], Items))
     ->  true
     ;   refuse(domain_error(rattle_wam_compile, PI), 'the shared WAM compiler gave no code')
     ).
+
+%% normal_body(+Head, +Body0, -Body)
+%  Rewrites a clause body, with SWI's answers unchanged, where the shared
+%  compiler would lose them:
+%  - Branch variables. A variable whose first occurrence is inside a
+%    disjunction, an if-then-else or a negation, and which occurs after it
+%    too, gets V = V before the construct:
+%        p(X, Z) :- ( X > 0 -> true ; Y = 1 ), Z = f(Y).
+%    The compiler gives Y a register per branch and goes on with the first
+%    branch's, so after the other one Y read as a new variable (the binding
+%    lost: a wrong answer) or an unset register (exit 7). V = V sets the one
+%    register before the choice, and every branch then uses it.
+%  - Nested cuts. A cut in a condition or a negation is local to it, also
+%    inside a disjunction or a branch there: ( ( a ; b, ! ) -> c ; d ). The
+%    compiler keeps a level for the condition only when it has a cut of its
+%    own at the top; without one the nested cut was the clause's. A leading !,
+%    which cuts nothing there, gives the condition that level.
+%  Bodies that need neither come back as they were.
+normal_body(Head, Body0, Body) :-
+    term_variables(Head, Seen),
+    normal_goal(Body0, Seen, [], Body).
+
+% normal_goal(+Goal, +Seen, +After, -Normal): Seen are the variables that have
+% occurred before Goal, After those that occur after it in the same scope.
+normal_goal(G0, Seen, After, G) :-
+    normal_conjuncts(G0, Gs0, []),
+    normal_goals(Gs0, Seen, After, Gs),
+    list_conjunction(Gs, G).
+
+normal_conjuncts(G) --> { var(G) }, !, [G].
+normal_conjuncts((A, B)) --> !, normal_conjuncts(A), normal_conjuncts(B).
+normal_conjuncts(M:G) --> { M == user, nonvar(G), control_goal(G, _) }, !, normal_conjuncts(G).
+normal_conjuncts(G) --> [G].
+
+normal_goals([], _, _, []).
+normal_goals([G0|Gs0], Seen0, After, Gs) :-
+    term_variables(G0, Vs),
+    (   nonvar(G0), control_goal(G0, _)
+    ->  term_variables(Gs0-After, Later),
+        exclude(var_in(Seen0), Vs, New),
+        include(var_in(Later), New, Shared),
+        append(Seen0, Shared, Seen1),
+        normal_control(G0, Seen1, G),
+        maplist(self_unify, Shared, Inits),
+        append(Inits, [G|Gs1], Gs)
+    ;   Gs = [G0|Gs1]
+    ),
+    append(Seen0, Vs, Seen),
+    normal_goals(Gs0, Seen, After, Gs1).
+
+normal_control(G0, Seen, G) :-
+    (   G0 = (C0 -> T0 ; E0)
+    ->  normal_condition(C0, Seen, T0, C),
+        append_vars(Seen, C0, SeenT),
+        normal_goal(T0, SeenT, [], T),
+        normal_goal(E0, Seen, [], E),
+        G = (C -> T ; E)
+    ;   G0 = (C0 -> T0)
+    ->  normal_condition(C0, Seen, T0, C),
+        append_vars(Seen, C0, SeenT),
+        normal_goal(T0, SeenT, [], T),
+        G = (C -> T)
+    ;   G0 = (A0 ; B0)
+    ->  normal_goal(A0, Seen, [], A),
+        normal_goal(B0, Seen, [], B),
+        G = (A ; B)
+    ;   G0 = (\+ C0),
+        normal_condition(C0, Seen, [], C),
+        G = (\+ C)
+    ).
+
+normal_condition(C0, Seen, Then, C) :-
+    term_variables(Then, After),
+    normal_goal(C0, Seen, After, C1),
+    normal_conjuncts(C1, Gs, []),
+    (   \+ ( member(G, Gs), G == ! ),
+        member(G, Gs), visible_cut(G)
+    ->  C = (!, C1)
+    ;   C = C1
+    ).
+
+% A cut in Goal that cuts the goal's own scope: in a conjunct, a disjunction
+% or a branch, not in a condition or a negation there (local to those).
+visible_cut(G) :-
+    nonvar(G),
+    (   G == !
+    ;   G = (A, B), ( visible_cut(A) ; visible_cut(B) )
+    ;   G = (_ -> T), visible_cut(T)
+    ;   G = (A ; B), ( visible_cut(A) ; visible_cut(B) )
+    ),
+    !.
+
+append_vars(Seen, T, All) :- term_variables(T, Vs), append(Seen, Vs, All).
+
+self_unify(V, (V = V)).
+
+var_in(Vars, V) :- member(W, Vars), W == V, !.
+
+list_conjunction([G], G) :- !.
+list_conjunction([G|Gs], (G, C)) :- list_conjunction(Gs, C).
 
 refuse(Formal, Msg) :-
     throw(error(Formal, context(rattle_wam:rattle_wam_program/3, Msg))).
@@ -275,6 +378,10 @@ walk_unchecked([PI|Q], Seen, Acc, Out) :-
 %                                inputs, every position an output.
 %    rattle_wam_fuel(N)          step fuel, default 100000000 (exit 5 when used up)
 %    rattle_wam_heap(N)          heap cell limit, default 16000000 (exit 5)
+%    rattle_wam_answers(Which)   all (default): every answer in SWI's order,
+%                                duplicates included, each printed before the
+%                                next is sought; first: the first one only.
+%                                Fuel covers the whole run, not one answer.
 rattle_wam_program(PI, Options, Code) :-
     (   PI = Name/Arity, atom(Name), integer(Arity), Arity >= 0
     ->  true
@@ -285,6 +392,11 @@ rattle_wam_program(PI, Options, Code) :-
     option(rattle_wam_heap(HeapLimit), Options, 16000000),
     must_be(positive_integer, Fuel),
     must_be(positive_integer, HeapLimit),
+    option(rattle_wam_answers(Which), Options, all),
+    (   Which == all -> All = true
+    ;   Which == first -> All = false
+    ;   refuse(domain_error(rattle_wam_answers, Which), 'all or first')
+    ),
     closure_items(PI, PredItems0),
     maplist(check_pred_items, PredItems0),
     maplist(promote_live_temps, PredItems0, PredItems),
@@ -298,12 +410,12 @@ rattle_wam_program(PI, Options, Code) :-
     tables_text(T, AtomsText, FunctorsText),
     atomic_list_concat(RustInstrs, ',\n        ', InstrText),
     length(RustInstrs, NInstr),
-    main_text(PI, Inputs, Outputs, Entry, NA, NX, Fuel, HeapLimit, MainText),
+    main_text(PI, Inputs, Outputs, Entry, NA, NX, Fuel, HeapLimit, All, MainText),
     rattle_wam_template_file(TF),
     setup_call_cleanup(open(TF, read, In, [encoding(utf8)]),
                       read_string(In, _, Runtime), close(In)),
     format(string(Code),
-"// Generated by UnifyWeaver Rattle Target, baseline WAM (stage 5, W1 and W2).
+"// Generated by UnifyWeaver Rattle Target, baseline WAM (stage 5, W1 to W3).
 // Rust dialect (.rs). Query: ~q. No contract: answers are checked against SWI.
 ~s
 /// The program: ~d instructions, labels resolved to program counters.
@@ -1036,7 +1148,7 @@ term_switch(RegText, Ts0, Ar, Labels, T0, T, S) :-
 %% Driver main
 %% ------------------------------------------------------------------
 
-main_text(Name/Arity, Inputs, Outputs, Entry, NA, NX, Fuel, Heap, Text) :-
+main_text(Name/Arity, Inputs, Outputs, Entry, NA, NX, Fuel, Heap, All, Text) :-
     length(Inputs, NIn),
     NArgs is NIn + 1,
     usage_text(Inputs, Usage),
@@ -1047,10 +1159,11 @@ main_text(Name/Arity, Inputs, Outputs, Entry, NA, NX, Fuel, Heap, Text) :-
     atomic_list_concat(OutIdx, ', ', OutText),
     format(string(Text),
 "/// Driver for ~q: one argument per input, ~s.
-/// Prints each output binding on its own line as SWI's print/1 writes it
-/// (true. when there is none), or false. when the query fails. Exits 2 on a
-/// bad input, 3 on overflow, 4 on an arithmetic error, 5 when fuel or the
-/// heap runs out, 6 when an answer can't be printed, 7 on a machine error.
+/// For each answer, prints each output binding on its own line as SWI's
+/// print/1 writes it (true. when there is none); false. when there is no
+/// answer. Exits 2 on a bad input, 3 on overflow, 4 on an arithmetic error,
+/// 5 when fuel or the heap runs out, 6 when an answer can't be printed, 7 on
+/// a machine error; the answers found before a stop are already printed.
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.len() != ~d {
@@ -1061,37 +1174,47 @@ fn main() {
     let mut m = Machine::new(~d, ~d, ~d, ~d, atom_texts(), functor_table());
     let mut query: Vec<Cell> = Vec::new();
 ~s    let outputs: Vec<usize> = vec![~s];
-    let found = match m.run(&prog, ~d, &query) {
-        Ok(found) => found,
-        Err(stop) => {
-            let (code, message) = stop_report(&stop);
-            eprintln!(\"{}\", message);
-            std::process::exit(code);
-        }
-    };
-    if !found {
-        println!(\"false.\");
-        return;
-    }
-    let mut lines: Vec<String> = Vec::new();
-    for &i in &outputs {
-        match m.render(query[i]) {
-            Ok(text) => lines.push(text),
+    // Every answer, or the first one only.
+    let all: bool = ~w;
+    let mut any = false;
+    let mut found = m.run(&prog, ~d, &query);
+    loop {
+        match found {
+            Ok(true) => any = true,
+            Ok(false) => break,
             Err(stop) => {
                 let (code, message) = stop_report(&stop);
                 eprintln!(\"{}\", message);
                 std::process::exit(code);
             }
         }
+        let mut lines: Vec<String> = Vec::new();
+        for &i in &outputs {
+            match m.render(query[i]) {
+                Ok(text) => lines.push(text),
+                Err(stop) => {
+                    let (code, message) = stop_report(&stop);
+                    eprintln!(\"{}\", message);
+                    std::process::exit(code);
+                }
+            }
+        }
+        if lines.is_empty() {
+            println!(\"true.\");
+        }
+        for line in &lines {
+            println!(\"{}\", line);
+        }
+        if !all {
+            break;
+        }
+        found = m.redo(&prog);
     }
-    if lines.is_empty() {
-        println!(\"true.\");
-    }
-    for line in &lines {
-        println!(\"{}\", line);
+    if !any {
+        println!(\"false.\");
     }
 }
-", [Name/Arity, Usage, NArgs, NIn, Usage, NA, NX, Fuel, Heap, ArgCode, OutText, Entry]).
+", [Name/Arity, Usage, NArgs, NIn, Usage, NA, NX, Fuel, Heap, ArgCode, OutText, All, Entry]).
 
 usage_text([], "none") :- !.
 usage_text(Inputs, Usage) :-

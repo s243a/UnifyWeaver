@@ -64,7 +64,8 @@ init_rattle_target :-
 %                                  dialect only; auto: the hooks, then the WAM when
 %                                  no hook accepts (dialect only; plain is refused
 %                                  as with patterns). The WAM takes wam_query/2,
-%                                  rattle_wam_fuel/1 and rattle_wam_heap/1
+%                                  rattle_wam_fuel/1, rattle_wam_heap/1 and
+%                                  rattle_wam_answers/1 (all, the default, or first)
 %                                  (rattle_wam_program/3).
 %    rattle_form(plain | dialect)  plain (default): idiomatic Rattle, .rt, with a
 %                                  contract; dialect: Rust dialect, .rs, with main
