@@ -191,7 +191,9 @@ nothing fail, as SWI's do.
 `findall(T, G, L)` compiles when `L` is a head output declared with
 `:- ptx_list_output(PI, Pos, max_length(M))` and used nowhere else (note
 §10.4). The list is `1 + M` kernel columns, its length and its elements
-padded with 0, and more than `M` answers make the row `incomplete`.
+padded with 0, and more than `M` answers make the row `incomplete`. Each
+answer is stored at its position as it is found, so the kernel's size does
+not grow with `M` (note §10.7; `"list_pack": "select"` is the older form).
 `RowPredicate.head_values` reads a row's columns back as a list. An
 aggregate may also sit inside a looped recursion site (note §10.5), as a
 guard or an input of the recursive call.

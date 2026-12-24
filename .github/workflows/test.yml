@@ -472,6 +472,9 @@ jobs:
           # slice 2): parity with SWI on the PTX simulator, and the PyTorch
           # op's composition on CPU tensors.
           python3 -m unittest tests/test_ptx_rows.py -v
+          # Findall workload traces: the reference against SWI, and a dry run of
+          # the packing comparison's GPU stage on CPU tensors (§10.7).
+          python3 -m unittest tests/test_ptx_findall_trace.py -v
           # The method policy's chain (§4): row kernel, then SWI.
           python3 -m unittest tests/test_ptx_method_policy.py -v
           # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.

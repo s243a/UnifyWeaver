@@ -101,6 +101,10 @@ _EXACT_MSG = (
 #   ("check", k, ok_p, src, ty)      first failing check wins; on failure
 #                                    bad = cvt.f64.<ty>(src) (ty f32/s64/None)
 #   ("latch", p)                     latch |= p  (index_read set incomplete)
+#   ("st_list", name, pos_f, src_f, p)
+#                                    if p and 0 <= pos < M: element pos of
+#                                    the row's list output ``name`` = src
+#                                    (row kernels only, note §10.7)
 #
 # For the in-kernel loop of a row kernel (note §11, ``loop_program``):
 #
@@ -187,6 +191,9 @@ class CircuitProgram:
     # docstring); used by ``loop_program`` to find unproved carried values.
     iv: Dict[str, Interval] = field(default_factory=dict)
     paranoid: bool = False
+    # List outputs written by ``list_store`` ops (note §10.7): name ->
+    # (length wire, element column names).
+    lists: Dict[str, Tuple[str, List[str]]] = field(default_factory=dict)
 
     @property
     def n_wires(self) -> int:
@@ -214,6 +221,8 @@ class _Lowerer:
             self.grids[t["name"]] = (float(t["grid"][0]), float(t["grid"][1]))
         for w in decls["wires"]:
             self.grids[w["name"]] = (float(w["grid"][0]), float(w["grid"][1]))
+        self.lists = {l["name"]: (l["length"], list(l["elements"]))
+                      for l in decls.get("lists", [])}
         self.wire_names = list(state0["wires"].keys())
         self.wire_index = {n: i for i, n in enumerate(self.wire_names)}
         self.table_names = list(state0["tables"].keys())
@@ -423,6 +432,7 @@ class _Lowerer:
             reg_types=self.reg_types,
             iv=self.iv,
             paranoid=self.paranoid,
+            lists=self.lists,
         )
 
     def op_affine(self, op: Mapping[str, Any]) -> None:
@@ -608,6 +618,23 @@ class _Lowerer:
             return
         self.emit("st_tab", self.table_offset[tname] + idx, v)
 
+    def op_list_store(self, op: Mapping[str, Any]) -> None:
+        """One answer of a list output at its stable position (note §10.7).
+
+        ``when`` is the 0/1 existence of the answer and ``at`` the number of
+        answers before it. A position past the list's width is not stored
+        (the row then ends ``incomplete``, from the length)."""
+        if op["list"] not in self.lists:
+            raise KeyError(f"list_store: no list {op['list']!r}")
+        at = self.read(op["at"])
+        self.read_check(f"list_store_at({op['list']})", at)
+        when = self.read(op["when"])
+        p = self.reg("pred")
+        self.emit("setp", "ne", "f32", p, when, 0.0)
+        v = self.read(op["value"], p)
+        self.read_check(f"list_store_value({op['list']})", v, active=p)
+        self.emit("st_list", op["list"], at, v, p)
+
     def op_boolean(self, op: Mapping[str, Any]) -> None:
         bit_p = self.bool_expr(op["expr"], None)
         bit = self.reg("f32")
@@ -725,9 +752,9 @@ def _operand(x: Any, ty: str) -> str:
     return str(int(x))
 
 
-def _emit_body(prog: CircuitProgram, *, ld_wire, st_wire, st_tab) -> List[str]:
-    """PTX for ``prog.ir``. The three callbacks give the wire and table
-    accesses, which differ between the state kernel and the row kernel."""
+def _emit_body(prog: CircuitProgram, *, ld_wire, st_wire, st_tab, st_list) -> List[str]:
+    """PTX for ``prog.ir``. The four callbacks give the wire, table and
+    list accesses, which differ between the state kernel and the row kernel."""
     lines: List[str] = []
     cmp_suffix_f = {"eq": "eq", "ne": "neu", "ge": "ge", "gt": "gt", "le": "le", "lt": "lt"}
     for ins in prog.ir:
@@ -743,6 +770,8 @@ def _emit_body(prog: CircuitProgram, *, ld_wire, st_wire, st_tab) -> List[str]:
             lines.append(f"    ld.global.f32 {dst}, [%ax+{4 * off}];")
         elif op == "st_tab":
             lines += st_tab(ins[1], ins[2])
+        elif op == "st_list":
+            lines += st_list(*ins[1:])
         elif op == "mov_f":
             lines.append(f"    mov.f32 {ins[1]}, {_f32_hex(ins[2])};")
         elif op == "mov_d":
@@ -840,6 +869,9 @@ def emit_ptx(
     check or 0xFFFFFFFF), ``bad[i]`` (f64) and ``latch[i]`` (u32: 1 when an
     ``index_read`` set ``incomplete`` this step).
     """
+    def st_list(name: str, *_: Any) -> List[str]:
+        raise ValueError(f"list_store ({name}) is only for row kernels")
+
     by_type: Dict[str, List[int]] = {}
     for r, ty in prog.reg_types.items():
         by_type.setdefault(ty, []).append(int(r[2:]))
@@ -908,6 +940,7 @@ def emit_ptx(
         ld_wire=lambda dst, k: [f"    ld.global.f32 {dst}, [%ps+{4 * k}];"],
         st_wire=lambda k, src: [f"    st.global.f32 [%ps+{4 * k}], {src};"],
         st_tab=lambda pos, src: [f"    st.global.f32 [%pt+{4 * pos}], {src};"],
+        st_list=st_list,
     )
     lines += [
         "    st.global.u32 [%pv], %viol;",
@@ -944,6 +977,11 @@ def _cvt_rzi_s64_f32(x: float) -> int:
     return max(_S64_MIN, min(_S64_MAX, t))
 
 
+def _cvt_rzi_u32_f32(x: float) -> int:
+    """``cvt.rzi.u32.f32``: truncate, NaN -> 0, saturate at the u32 range."""
+    return max(0, min((1 << 32) - 1, _cvt_rzi_s64_f32(x)))
+
+
 def _wrap_s64(v: int) -> int:
     v &= (1 << 64) - 1
     return v - (1 << 64) if v >= (1 << 63) else v
@@ -958,13 +996,15 @@ def _f32_cmp(cmp: str, a: float, b: float) -> bool:
 
 
 def simulate(
-    prog: CircuitProgram, slots: List[float], tables: List[float]
+    prog: CircuitProgram, slots: List[float], tables: List[float],
+    lists: Optional[Dict[str, List[float]]] = None,
 ) -> Tuple[List[float], List[float], int, float, bool]:
     """Run one thread of ``prog`` on the CPU with PTX semantics.
 
     ``slots`` (wire values) and ``tables`` (all tables, concatenated) are
     float32 values as Python floats; both are updated copies. Returns
-    ``(slots, tables, viol, bad, latch)``.
+    ``(slots, tables, viol, bad, latch)``. ``lists`` holds the element
+    columns of each list output, written in place by ``st_list``.
     """
     slots = list(slots)
     tables = list(tables)
@@ -993,6 +1033,13 @@ def simulate(
             reg[ins[1]] = tables[ins[2] + reg[ins[3]]]
         elif op == "st_tab":
             tables[ins[1]] = reg[ins[2]]
+        elif op == "st_list":
+            _, name, pos, src, p = ins
+            if lists is None:
+                raise ValueError(f"list_store ({name}) is only for row kernels")
+            at = _cvt_rzi_u32_f32(reg[pos])
+            if reg[p] and at < len(lists[name]):
+                lists[name][at] = reg[src]
         elif op == "mov_f":
             reg[ins[1]] = _f32(float(ins[2]))
         elif op == "mov_d":
@@ -1100,20 +1147,28 @@ def emit_row_ptx(
       is refused);
     * row ``i`` gets ``status[i]`` (u32: ``ROW_OK``, ``ROW_FAIL``,
       ``ROW_INCOMPLETE`` or ``ROW_CHECK_FAILED``), ``viol[i]`` (u32, first
-      failing check or 0xFFFFFFFF) and ``bad[i]`` (f64).
+      failing check or 0xFFFFFFFF) and ``bad[i]`` (f64);
+    * a list output packed by ``list_store`` ops (note §10.7, named in
+      ``prog.lists``) has element columns with no wire: each answer is
+      stored at its position as the body runs, and once the status is known
+      a loop writes 0 from the length to the last column, or over the whole
+      list when the row is not ``ROW_OK``. So every column is written, no
+      stale store survives, and ``out`` may start uninitialized.
 
     Signature: ``kernel(u64 in, u64 out, u64 status, u64 viol, u64 bad,
     u64 tables, u32 batch)``. Every pointer is a device pointer the caller
     owns (for example a PyTorch tensor's ``data_ptr()``).
     """
     index = {n: i for i, n in enumerate(prog.wire_names)}
-    for name in list(inputs) + list(outputs):
+    list_col = _list_columns(prog, outputs)
+    in_list = {e for _w, es in prog.lists.values() for e in es}
+    for name in list(inputs) + [n for n in outputs if n not in in_list]:
         if name not in index:
             raise KeyError(f"circuit_name: {name}")
     if any(ins[0] == "st_tab" for ins in prog.ir):
         raise ValueError("row kernels share their tables: slot_assign is not allowed")
     in_col = {index[n]: j for j, n in enumerate(inputs)}
-    out_col = {index[n]: j for j, n in enumerate(outputs)}
+    out_col = {index[n]: j for j, n in enumerate(outputs) if n not in in_list}
     init_by_k = {index[n]: float(init.get(n, 0.0)) for n in prog.wire_names}
     final: Dict[int, str] = {}
 
@@ -1131,7 +1186,16 @@ def emit_row_ptx(
     def st_tab(pos: int, src: str) -> List[str]:  # pragma: no cover - refused above
         raise ValueError("slot_assign in a row kernel")
 
-    body = _emit_body(prog, ld_wire=ld_wire, st_wire=st_wire, st_tab=st_tab)
+    def st_list(name: str, pos: str, src: str, p: str) -> List[str]:
+        m = len(prog.lists[name][1])
+        return [
+            f"    cvt.rzi.u32.f32 %lu, {pos};",
+            f"    setp.lt.and.u32 %q, %lu, {m}, {p};",
+            "    mad.wide.u32 %la, %lu, 4, %pout;",
+            f"    @%q st.global.f32 [%la+{4 * list_col[name]}], {src};",
+        ]
+
+    body = _emit_body(prog, ld_wire=ld_wire, st_wire=st_wire, st_tab=st_tab, st_list=st_list)
     by_type: Dict[str, List[int]] = {}
     for r, ty in prog.reg_types.items():
         by_type.setdefault(ty, []).append(int(r[2:]))
@@ -1164,6 +1228,7 @@ def emit_row_ptx(
         "    .reg .u64 %ax;",
         "    .reg .f64 %bad;",
         "    .reg .pred %pexit, %latch, %first, %fail, %q;",
+        *(["    .reg .u32 %lu;", "    .reg .u64 %la;"] if prog.lists else []),
         "",
         "    mov.u32 %rtid, %tid.x;",
         "    mov.u32 %rcta, %ctaid.x;",
@@ -1215,12 +1280,45 @@ def emit_row_ptx(
         "    st.global.u32 [%pst], %st;",
         "    st.global.u32 [%pv], %viol;",
         "    st.global.f64 [%pb], %bad;",
+    ]
+    for j, (name, (length, elems)) in enumerate(prog.lists.items()):
+        # Zero the columns from the length on, or all of them when the row
+        # has no answer. An ok row's length is at most len(elems).
+        lines += [
+            f"    cvt.rzi.u32.f32 %lu, {final[index[length]]};",
+            "    setp.eq.u32 %q, %st, 0;",
+            "    selp.u32 %lu, %lu, 0, %q;",
+            f"$FILL_{j}:",
+            f"    setp.ge.u32 %q, %lu, {len(elems)};",
+            f"    @%q bra $FILLED_{j};",
+            "    mad.wide.u32 %la, %lu, 4, %pout;",
+            f"    st.global.f32 [%la+{4 * list_col[name]}], {_f32_hex(0.0)};",
+            "    add.u32 %lu, %lu, 1;",
+            f"    bra $FILL_{j};",
+            f"$FILLED_{j}:",
+        ]
+    lines += [
         "$DONE:",
         "    ret;",
         "}",
         "",
     ]
     return "\n".join(lines)
+
+
+def _list_columns(prog: CircuitProgram, outputs: Sequence[str]) -> Dict[str, int]:
+    """The first output column of each ``list_store`` list. Its element
+    columns must be there, once each, in order and side by side."""
+    cols: Dict[str, int] = {}
+    outs = list(outputs)
+    for name, (length, elems) in prog.lists.items():
+        if not elems or length not in prog.wire_names or elems[0] not in outs:
+            raise KeyError(f"list output {name}: columns missing from the outputs")
+        c = outs.index(elems[0])
+        if outs[c:c + len(elems)] != elems:
+            raise ValueError(f"list output {name}: element columns are not contiguous")
+        cols[name] = c
+    return cols
 
 
 def simulate_row(
@@ -1231,11 +1329,16 @@ def simulate_row(
     init: Mapping[str, float],
     tables: Sequence[float],
 ) -> Tuple[List[float], int, int, float]:
-    """One row of ``emit_row_ptx`` on the CPU: ``(outputs, status, viol, bad)``."""
+    """One row of ``emit_row_ptx`` on the CPU: ``(outputs, status, viol, bad)``.
+
+    A list's element columns start as NaN, as the kernel's buffer may start
+    with anything: a column that nothing wrote shows."""
     slots = []
     for name in prog.wire_names:
         slots.append(_f32(float(inputs[name])) if name in inputs else _f32(float(init.get(name, 0.0))))
-    out_slots, _tables, viol, bad, latch = simulate(prog, slots, list(tables))
+    _list_columns(prog, outputs)
+    lists = {n: [math.nan] * len(es) for n, (_w, es) in prog.lists.items()}
+    out_slots, _tables, viol, bad, latch = simulate(prog, slots, list(tables), lists)
     index = {n: i for i, n in enumerate(prog.wire_names)}
     status = ROW_OK
     if out_slots[prog.incomplete_index] == 1.0 or latch:
@@ -1244,7 +1347,13 @@ def simulate_row(
         status = ROW_FAIL
     if viol != NO_VIOLATION:
         status = ROW_CHECK_FAILED
-    return [out_slots[index[n]] for n in outputs], status, viol, bad
+    elem: Dict[str, float] = {}
+    for name, (length, elems) in prog.lists.items():
+        n = _cvt_rzi_u32_f32(out_slots[index[length]]) if status == ROW_OK else 0
+        for j in range(n, len(elems)):
+            lists[name][j] = 0.0
+        elem.update(zip(elems, lists[name]))
+    return [elem[n] if n in elem else out_slots[index[n]] for n in outputs], status, viol, bad
 
 
 # --------------------------------------------------------------------------
@@ -1271,7 +1380,7 @@ def _split_edges(ir: Sequence[Ir]) -> Tuple[List[Ir], List[Ir], List[Ir]]:
 def _written(ins: Ir) -> Optional[str]:
     """The register an instruction writes, if any."""
     op = ins[0]
-    if op in ("st_wire", "st_tab", "check", "latch", "label", "bra", "reset_checks"):
+    if op in ("st_wire", "st_tab", "st_list", "check", "latch", "label", "bra", "reset_checks"):
         return None
     if op == "setp":
         return ins[3]

@@ -127,6 +127,16 @@ Checks, each printed as PASS / FAIL:
     (a sum addend past 2^24) and fan_sum_back/2 (the aggregate's running
     sum past 2^24 before a negative value) unrolled with their check_failed
     rows, match SWI and the simulator.
+26. note §10.7: stable list packing. Every list of ``PACK_CASES`` and
+    ``FINDALL_CASES`` with the answers stored at their positions
+    (``list_pack(store)``) and with the select form, against SWI and the
+    simulator; then the kernel's raw output columns, launched into a buffer
+    filled with NaN, equal the simulator's on every row the kernel decides:
+    0 in every list column past the length, and in all of them on a row
+    with no answer (more than M answers, a late error, a guard that fails
+    after the list). [dot]'s case, a clause that collects [7,8,9] and then
+    fails before one that succeeds with [0], gives 1,0,0,0,0; and a list
+    beside a resumed recursion, in host passes and in the in-kernel loop.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -1085,6 +1095,68 @@ def main() -> int:
             got = statuses((r["outputs"], r["bad"], r["status"]))
             compare(pred, got, want)
             assert "check_failed" in {g["status"] for g in got}, pred
+
+    @check("stable list packing: stores against SWI, the select form and raw columns")
+    def _26():
+        def raw(op, rows):
+            # The own kernel alone, into buffers that start as NaN.
+            rp = op.rp
+            kin = torch.tensor(rows, dtype=torch.float32, device=dev)
+            n = len(rows)
+            out = torch.full((n, len(rp.kernel_outputs)), float("nan"), device=dev)
+            status = torch.full((n,), -1, dtype=torch.int32, device=dev)
+            viol = torch.empty((n,), dtype=torch.int32, device=dev)
+            badv = torch.empty((n,), dtype=torch.float64, device=dev)
+            d = kin.device
+            op._kernel(d).launch(kin, out, status, viol, badv, op._tables_on(d), n,
+                                 torch.cuda.current_stream(d).cuda_stream)
+            torch.cuda.synchronize()
+            return out.cpu().tolist(), status.cpu().tolist()
+
+        def raw_check(label, op, rows):
+            rows = [r for r in rows if not op.rp.input_bad(r)]
+            outs, sts = raw(op, rows)
+            elems = {op.rp.kernel_outputs.index(e) for _w, es in op.rp.prog.lists.values()
+                     for e in es}
+            for row, o, st in zip(rows, outs, sts):
+                w, wst = T.raw_row(op.rp, row)
+                keep = range(len(o)) if st == R.ROW_OK else elems
+                assert st == wst and [o[i] for i in keep] == [w[i] for i in keep], \
+                    (label, row, o, st, w, wst)
+            return outs, sts
+
+        kinds = set()
+        cases = [(p, T.PACK_FACTS, T.PACK, r) for p, r in T.PACK_CASES.items()]
+        cases += [(p, T.AGG_FACTS, T.FINDALL, r) for p, r in T.FINDALL_CASES.items()]
+        for pred, facts, text, rows in cases:
+            want = R.oracle([], pred, facts, rows, program_text=text)
+            for pack in ("store", "select"):
+                op = R.RowPredicateOp(R.lower([], pred, facts, program_text=text,
+                                              options={"list_pack": pack}))
+                got = gpu_results(op, rows, dev)
+                for g in got:
+                    g["outputs"] = op.rp.head_values(g["outputs"])
+                compare(f"{pred} {pack}", got, want)
+                kinds |= {(g["status"], g["bad"] > 0) for g in got}
+                if op.rp.prog.lists:
+                    raw_check(pred, op, rows)
+        assert {("ok", False), ("ok", True), ("fail", False), ("incomplete", False),
+                ("check_failed", False)} <= kinds, kinds
+        op = R.RowPredicateOp(T.lower_unchecked("over/3", "over(+, +, -)", "store"))
+        outs, sts = raw_check("over/3", op, [[t, x] for t in (0, 1) for x in range(1, 6)])
+        assert (outs[0], sts[0]) == ([1, 0, 0, 0, 0, 0], R.ROW_OK), (outs[0], sts[0])
+        assert (outs[5], sts[5]) == ([3, 7, 8, 9, 0, 0], R.ROW_OK), (outs[5], sts[5])
+        rows = T.PACK_CASES["list_depth/3"]
+        want = R.oracle([], "list_depth/3", T.PACK_FACTS, rows, program_text=T.PACK)
+        for opts in ({"passes": 5}, {"passes": 2, "in_kernel": True}):
+            op = R.RowPredicateOp(R.lower([], "list_depth/3", T.PACK_FACTS,
+                                          program_text=T.PACK, options=opts))
+            r = op.checked(torch.tensor(rows, dtype=torch.int64, device=dev))
+            got = [{"status": R.STATUS_NAMES[int(st)], "outputs": op.rp.head_values(o),
+                    "bad": int(b)}
+                   for o, b, st in zip(r["outputs"].cpu().tolist(), r["bad"].cpu().tolist(),
+                                       r["status"].cpu().tolist())]
+            compare(f"list_depth/3 {opts}", got, want)
 
     passed = 0
     for name, fn in checks:

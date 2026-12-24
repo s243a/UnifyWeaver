@@ -27,6 +27,13 @@ Stages (run from the repo root):
     # GPU (CUDA): one fresh subprocess per config pair, RAM and wall caps.
     python3 benchmarks/ptx_findall_trace/findall_trace.py gpu --synthetic powerlaw:4096 ... --out gpu.jsonl
 
+Step 4 (stable packing, PTX_PREDICATE_BODIES.md section 10.7): ``findall``
+is lowered with ``--pack`` (``store``, the default, or ``select``).
+``--compare`` adds the other packing as the role ``select`` next to
+``findall`` (store) and ``count``; on the GPU, ``--jit-levels auto,1`` times
+each kernel at each level in the same child, and ``--cold-alone`` also loads
+each role in its own fresh process for cold JIT time and RSS ([dot]).
+
 Private data (``--private-edges``/``--private-placements``) stays on the
 machine: facts and rows are kept in memory or in ``--scratch`` (default
 ``~/.cache/ptx_findall_trace``, outside the repo) and every record written
@@ -273,15 +280,23 @@ def classifier_slots(text: str, pi: str) -> Optional[int]:
         return None
 
 
-def lower_pair(w: W.Workload, c: Dict[str, Any]) -> Dict[str, Any]:
+def lower_pair(w: W.Workload, c: Dict[str, Any], *, pack: str = "store",
+               compare: bool = False) -> Dict[str, Any]:
+    """The findall kernel and its count control, and with ``compare`` the
+    select packing as a third role (``pack`` is then ``store``)."""
     text, table = program(c["pred"], n=w.n, s=c["S_declared"], m=c["M"], k=c["K"])
     facts = facts_for(w, table)
     fpred, cpred, _ = PREDS[c["pred"]]
     out: Dict[str, Any] = {"text": text, "facts": facts}
-    for role, p in (("findall", fpred), ("count", cpred)):
+    if compare and pack != "store":
+        raise ValueError("--compare is store against select: leave --pack at store")
+    roles = [("findall", fpred, {"list_pack": pack}), ("count", cpred, {})]
+    if compare:
+        roles.append(("select", fpred, {"list_pack": "select"}))
+    for role, p, options in roles:
         t0 = time.perf_counter()
         try:
-            e = R.lower([], p, facts, program_text=text)
+            e = R.lower([], p, facts, program_text=text, options=options)
         except Exception as exc:  # a refusal or a lowering failure is a result too
             out[role] = {"error": type(exc).__name__, "reason": str(exc)[:300],
                          "lower_s": round(time.perf_counter() - t0, 3)}
@@ -312,8 +327,9 @@ def size_stage(args) -> None:
             live = [ref.live(x) for x in w.rows]
             rec: Dict[str, Any] = {"kind": "size", **c, "live": W.live_stats(live),
                                    "share_over_M": round(sum(1 for v in live if v > c["M"]) / len(live), 4)}
-            pair = lower_pair(w, c)
-            for role in ("findall", "count"):
+            pair = lower_pair(w, c, pack=args.pack, compare=args.compare)
+            rec["pack"] = args.pack
+            for role in [r for r in ("findall", "count", "select") if r in pair]:
                 r = pair[role]
                 rec[role] = {k: v for k, v in r.items() if k not in ("export", "rp")}
             if "rp" in pair["findall"] and "rp" in pair["count"]:
@@ -350,6 +366,12 @@ def parity(w, c, ref, pair, args) -> Dict[str, Any]:
     res["sim_vs_ref"] = sum(same(g, ref.findall(x)) for g, x in zip(sf, srows)) + \
         sum(same(g, ref.count(x)) for g, x in zip(sc, srows))
     res["sim_of"] = 2 * len(srows)
+    if "rp" in pair.get("select", {}):
+        n = max(4, int(args.sim_budget / max(1, pair["select"]["ptx_instr"])))
+        ss = pair["select"]["rp"].run_cpu([[x] for x in rows[:n]])
+        res["select_rows"] = len(ss)
+        res["sim_vs_ref"] += sum(same(g, ref.findall(x)) for g, x in zip(ss, rows))
+        res["sim_of"] += len(ss)
     res["ok"] = res["sim_vs_ref"] == res["sim_of"] and res.get("ref_vs_swi", 0) == res.get("of", 0)
     return res
 
@@ -392,8 +414,8 @@ def gpu_stage(args) -> None:
             if time.perf_counter() - t_stage > args.stage_budget_s:
                 emit({"kind": "skipped", **c, "reason": "stage wall budget"}, sink)
                 continue
-            pair = lower_pair(w, c)
-            base = {"kind": "gpu", **c,
+            pair = lower_pair(w, c, pack=args.pack, compare=args.compare)
+            base = {"kind": "gpu", **c, "pack": args.pack,
                     "findall_ir_ops": pair["findall"].get("ir_ops"),
                     "count_ir_ops": pair["count"].get("ir_ops")}
             if "export" not in pair["findall"] or "export" not in pair["count"]:
@@ -407,6 +429,15 @@ def gpu_stage(args) -> None:
                 # points at proof iteration rather than packing ([dot]).
                 roles = ["count"]
                 base["findall_outcome"] = f"not_attempted: IR ops over --max-ops {args.max_ops}"
+            if args.compare:
+                base["select_ir_ops"] = pair["select"].get("ir_ops")
+                if "export" not in pair["select"]:
+                    base["select_outcome"] = pair["select"].get("reason")
+                elif pair["select"]["ir_ops"] > args.max_ops:
+                    base["select_outcome"] = f"not_attempted: IR ops over --max-ops {args.max_ops}"
+                else:
+                    roles.append("select")
+            specs = role_specs(roles, {r: pair[r]["ir_ops"] for r in roles}, args)
             if pair["count"]["ir_ops"] > args.max_ops:
                 emit({**base, "outcome": "not_attempted", "reason": f"IR ops over --max-ops {args.max_ops}"}, sink)
                 continue
@@ -414,14 +445,23 @@ def gpu_stage(args) -> None:
             job = tempfile.NamedTemporaryFile("w", suffix=".json", dir=scratch, delete=False)
             rmax = max(args.R)
             rows = W.sample_rows(w, rmax, args.seed)
-            json.dump({**{r: pair[r]["export"] for r in roles}, "roles": roles,
+            json.dump({**{r: pair[r]["export"] for r in roles}, "roles": specs,
                        "rows": rows, "R": args.R, "warmups": args.warmups, "trials": args.trials,
                        "want_findall": [ref.findall(x) for x in rows[:args.check_rows]],
                        "want_count": [ref.count(x) for x in rows[:args.check_rows]],
-                       "live": [ref.live(x) for x in rows], "M": c["M"],
-                       "jit_opt_level": args.jit_opt_level}, job)
+                       "live": [ref.live(x) for x in rows], "M": c["M"]}, job)
             job.close()
             rec = run_child(job.name, args)
+            if args.cold_alone:
+                # Cold JIT time and RSS of each role in a process of its own.
+                rec["cold_alone"] = {}
+                for spec in specs:
+                    one = run_child(job.name, args, only=spec["name"])
+                    rec["cold_alone"][spec["name"]] = {
+                        "outcome": one["outcome"], "last_phase": one["last_phase"],
+                        "peak_host_rss_mb": one["peak_host_rss_mb"],
+                        "child_wall_s": one["child_wall_s"],
+                        **one.get("cold", {}).get(spec["name"], {})}
             os.unlink(job.name)
             live = [ref.live(x) for x in rows]
             rec.update(base)
@@ -431,11 +471,30 @@ def gpu_stage(args) -> None:
         sink.close()
 
 
-def run_child(job: str, args) -> Dict[str, Any]:
+def role_specs(roles: Sequence[str], ops: Dict[str, int], args) -> List[Dict[str, Any]]:
+    """One timed role per kernel and JIT level: the first level under the
+    role's own name, others as ``role@level``. A level that ``auto``
+    already resolves to for that kernel is not timed twice."""
+    out = []
+    for i, tok in enumerate(args.jit_levels.split(",")):
+        for role in roles:
+            level = None if tok == "default" else (
+                (1 if ops[role] > R.LARGE_KERNEL_OPS else None) if tok == "auto" else int(tok))
+            if any(s["export"] == role and s["level"] == level for s in out):
+                continue
+            out.append({"name": role if i == 0 else f"{role}@{tok}", "export": role,
+                        "level": level})
+    return out
+
+
+def run_child(job: str, args, only: Optional[str] = None) -> Dict[str, Any]:
+    """One child process on a job file; ``only``: the cold phases of that
+    role alone."""
     env = dict(os.environ, CUDA_CACHE_DISABLE="1")
     t0 = time.perf_counter()
     errf = tempfile.TemporaryFile("w+")
-    p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "child", job],
+    p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), "child", job]
+                         + ([only] if only else []),
                          stdout=subprocess.PIPE, stderr=errf, text=True, env=env,
                          cwd=str(REPO))
     peak, phase, lines = 0, "start", []
@@ -502,8 +561,26 @@ def timed(fn, cuda: bool) -> float:
     return a.elapsed_time(b)
 
 
-def child(job_path: str) -> None:
+def count_launches(op, dev):
+    """Count the op's own row-kernel launches from here on."""
+    kernel, n = op._kernel(dev), [0]
+    launch = kernel.launch
+
+    def counted(*a, **kw):
+        n[0] += 1
+        return launch(*a, **kw)
+
+    kernel.launch = counted
+
+    def done() -> int:
+        del kernel.launch                              # back to the class's method
+        return n[0]
+    return done
+
+
+def child(job_path: str, only: Optional[str] = None) -> None:
     job = json.loads(Path(job_path).read_text())
+    specs = {s["name"]: s for s in job["roles"] if only is None or s["name"] == only}
 
     def phase(name):
         print(f"PHASE {name}", flush=True)
@@ -525,14 +602,12 @@ def child(job_path: str) -> None:
     res["cold"]["cuda_init_s"] = round(time.perf_counter() - t0, 3)
     res["gpu"] = torch.cuda.get_device_name(dev) if cuda else "none (dry run: simulator on CPU)"
     ops = {}
-    roles = job.get("roles", ["findall", "count"])
-    level = job.get("jit_opt_level", "auto")
-    level = None if level == "default" else (level if level == "auto" else int(level))
+    roles = list(specs)
     for role in roles:
         cold: Dict[str, Any] = {}
         phase(f"{role}:emit")
         t = time.perf_counter()
-        op = R.RowPredicateOp(job[role], jit_opt_level=level)
+        op = R.RowPredicateOp(job[specs[role]["export"]], jit_opt_level=specs[role]["level"])
         cold["emit_s"] = round(time.perf_counter() - t, 3)
         cold["jit_opt_level"] = op.jit_opt_level
         phase(f"{role}:tables")
@@ -551,10 +626,14 @@ def child(job_path: str) -> None:
         cold["rss_after_jit_mb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024, 1)
         phase(f"{role}:first_call")
         x1 = torch.tensor([[job["rows"][0]]], dtype=torch.int64, device=dev)
+        launches = count_launches(op, dev) if cuda else None
         t = time.perf_counter()
         op(x1)
         sync()
         cold["first_call_s"] = round(time.perf_counter() - t, 4)
+        # Row-kernel launches of one call. The stores and the zero fill are
+        # inside that launch: packing adds no launch of its own.
+        cold["row_kernel_launches"] = launches() if launches else None
         # The preload and the first call must share one loaded kernel and one
         # table upload ([dot]): a second entry means a second JIT was timed.
         cold["kernel_cache_entries"] = len(op._kernels)
@@ -566,6 +645,9 @@ def child(job_path: str) -> None:
                              "table cache entries after the first call, expected 1 and 1")
         res["cold"][role] = cold
         ops[role] = op
+    if only is not None:
+        print("RESULT " + json.dumps(res), flush=True)
+        return
     # Correctness gate: the whole checked slice against the reference.
     phase("check")
     nchk = len(job["want_findall"])
@@ -575,7 +657,8 @@ def child(job_path: str) -> None:
         outs, bad, st = ops[role](xc)
         outs, bad, st = outs.cpu().tolist(), bad.cpu().tolist(), st.cpu().tolist()
         wrong = 0
-        for o, b, s, want in zip(outs, bad, st, job[f"want_{role}"]):
+        for o, b, s, want in zip(outs, bad, st, job["want_count" if specs[role]["export"] == "count"
+                                                       else "want_findall"]):
             g = {"status": R.STATUS_NAMES[int(s)], "bad": int(b),
                  "outputs": ops[role].rp.head_values(o)}
             wrong += 0 if same(g, want) else 1
@@ -600,8 +683,9 @@ def child(job_path: str) -> None:
         sync()
         samples = {f"{role}_{kind}": [] for role in roles
                    for kind in ("op_ms", "kernel_ms", "e2e_ms")}
-        order = list(roles)
         for trial in range(job["trials"]):
+            k = (trial // 2) % len(roles)              # rotated, each order also reversed
+            order = roles[k:] + roles[:k]
             for role in (order if trial % 2 == 0 else order[::-1]):
                 op = ops[role]
                 samples[f"{role}_op_ms"].append(timed(lambda: op(x), cuda))
@@ -623,12 +707,11 @@ def child(job_path: str) -> None:
             "A_complete": sum(v for v in live if v <= m),
             "rows_over_M": sum(1 for v in live if v > m),
         }
-        if len(roles) == 2:
+        if "findall" in roles and "count" in roles:
             stats["delta_kernel_ms"] = round(stats["findall_kernel_ms"]["median"]
                                              - stats["count_kernel_ms"]["median"], 4)
         res["warm"][str(r)] = stats
     res["peak_gpu_mb"] = round(torch.cuda.max_memory_allocated(dev) / 2**20, 1) if cuda else None
-    res["launches_per_call"] = 1
     print("RESULT " + json.dumps(res), flush=True)
 
 
@@ -637,7 +720,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     if argv is None:
         argv = sys.argv[1:]
     if argv[:1] == ["child"]:
-        child(argv[1])
+        child(*argv[1:])
         return
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("stage", choices=["stats", "size", "gpu"])
@@ -665,7 +748,13 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     ap.add_argument("--check-rows", type=int, default=16384)
     ap.add_argument("--warmups", type=int, default=5)
     ap.add_argument("--trials", type=int, default=20)
-    ap.add_argument("--jit-opt-level", default="auto", help="auto, default or 0-4")
+    ap.add_argument("--jit-levels", "--jit-opt-level", dest="jit_levels", default="auto",
+                    help="comma-separated: auto, default or 0-4; the first is the plain role's")
+    ap.add_argument("--pack", choices=["store", "select"], default="store",
+                    help="the findall role's list packing (PTX_PREDICATE_BODIES.md section 10.7)")
+    ap.add_argument("--compare", action="store_true", help="also the select packing, as role 'select'")
+    ap.add_argument("--cold-alone", action="store_true",
+                    help="also each role's cold phases in a fresh process of its own")
     args = ap.parse_args(argv)
     if args.stage == "stats":
         for w in build_workloads(args):

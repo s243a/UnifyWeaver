@@ -1347,10 +1347,11 @@ liked_list(X, L) :- findall(Y, likes(X, Y, _), L).
 - **How it compiles.** The goal is enumerated as an aggregate's is
   (§10.1): one slot per proof in SWI's order, padding masked on both
   sides, the first error ending it. Each slot's position is the number of
-  proofs before it (a chain of additions of the existence wires), and
-  element `j` is the sum over slots of `mask(position == j - 1, value)`:
-  a missing slot's value is 0, so one term is live. The length is the
-  last position.
+  proofs before it (a chain of additions of the existence wires), and the
+  length is the last position. The value is stored at its position
+  (§10.7). The first form (`list_pack(select)`, kept as a baseline) sums,
+  for element `j`, `mask(position == j - 1, value)` over the slots: a
+  missing slot's value is 0, so one term is live.
 - **Too many answers.** More than `M` proofs, with no error in any of
   them, make the row `incomplete`, as a recursion past its bound does,
   and nothing is written past `M` **[dot]**: refusing at compile time
@@ -1512,6 +1513,73 @@ over-counts by one.
   bound, the reasons), `count_addend_cap`, `count_cap_mismatch_refused`
   and `count_cap_load_check` in `tests/test_ptx_row_lower.pl`, the
   over-cap `ups/2` row in `ListHandOffTest`; GPU check 24.
+
+### 10.7 Stable list packing
+
+Step 4 of the [findall design-space note](PTX_PROOF_ENUMERATION_DESIGN_SPACE.md)
+(§5B, §7). The workload traces
+([benchmarks/ptx_findall_trace](../../benchmarks/ptx_findall_trace/README.md))
+found that producing the list, not finding the proofs, is most of a wide
+list kernel. The select form of §10.4 emits about `2·S·M` ops for `S`
+slots and width `M`. The stored form emits about `2·S`, whatever `M` is.
+
+- **The op.** As each proof reaches the collector, the lowering emits
+  `list_store(list, at, value, when)`: when the proof exists, `value` goes
+  to column `at` of the row's list, `at` being the number of proofs before
+  it. The element columns are kernel outputs with no wire; the case's
+  `decls.lists` names them. The op has an effect, so it is never shared
+  with an equal one, and only a row kernel accepts it.
+- **In PTX.** A guarded store into the row's own output columns. The guard
+  is the proof's existence and `at < M`, tested on the `u32` index itself,
+  so no store leaves the list whatever else the row computes. There is no
+  scratch buffer, no atomic and no second launch: a row is one thread, and
+  its slots run in SWI's order.
+- **Padding and rows with no answer.** Once the row's status is known, a
+  short loop writes 0 from the length to column `M`, or over the whole
+  list when the row is not `ok`. Every column is written once the kernel
+  ends, so the output buffer may start uninitialized, and the zeroing is
+  part of the same launch. The list columns of a row that is
+  `incomplete`, `fail`, `check_failed` or bad are 0 in the kernel's raw
+  output too.
+- **Several clauses.** A clause can store a list and then fail, and a later
+  clause succeed: **[dot]**'s case is `[7,8,9]`, a failing guard, then
+  `[0]`, which must give `ok` and raw columns `1, 0, 0, 0, 0`. The clauses
+  are a first-answer chain, so a clause runs only when every earlier one
+  has failed. The clause that succeeds is therefore the last that stores,
+  its stores cover the first `length` columns, and the zero fill covers the
+  rest. No shape needs the select form for this. The classifier refuses
+  clauses it can't prove exclusive, so the case can't be written as a
+  predicate it accepts; the tests lower it with the classifier left out
+  (`tests/ptx_row_lower_unchecked.pl`).
+- **Errors and width.** Unchanged from §10.4. Every proof is still
+  enumerated and every check still made, so an error after `M` answers is
+  `check_failed` and more than `M` answers without one is `incomplete`.
+- **Loops.** A pass (§8) or a trip of the in-kernel loop (§11) stores its
+  list again from the start, and the pass that decides the row is the last
+  one, so the same argument holds.
+- **Option.** `list_pack(store)` is the default; `list_pack(select)` keeps
+  the first form (`"list_pack": "select"` from Python). A list of maximum
+  length 0 has no column to store and lowers as before.
+
+Sizes on `powerlaw:6000`, `kids/2`, `S = 175` (CPU, this change; the count
+control is 888 ops and 8,516 PTX instructions):
+
+| M | select IR ops | store IR ops | select PTX instructions | store PTX instructions |
+|---:|---:|---:|---:|---:|
+| 4 | 2,817 | 1,238 | 16,749 | 9,929 |
+| 16 | 7,029 | 1,238 | 35,661 | 9,929 |
+| 64 | 23,877 | 1,238 | 111,309 | 9,929 |
+| 175 | 62,835 | 1,235 | 286,223 | 9,907 |
+
+These are sizes, not times. The GPU comparison (**[dot]**'s plan: the
+fixed trace harness, `powerlaw:6000` at `M = 175` and `matched:6000` at
+`M = 32`, the automatic JIT level beside a fixed level 1, cold load and
+RSS in a process per kernel) is in the benchmark's README once run.
+
+Tests: `StablePackTest` in `tests/test_ptx_rows.py` (both forms against
+SWI, raw columns with every unwritten cell a NaN, the cases above, random
+relations, looped passes, size against `M`), `list_store_ops` and
+`list_pack_option` in `tests/test_ptx_row_lower.pl`; GPU check 26.
 
 ## 11. An in-kernel loop
 

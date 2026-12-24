@@ -191,6 +191,55 @@ Notes on reading these ([dot] on the results):
 - **Rule 3 is not shown.** Ragged output and proof iteration wait until
   the step 4 comparison.
 
+## Step 4: stable packing, store against select
+
+`findall/3` lists are now packed by one guarded store per slot
+([PTX_PREDICATE_BODIES.md §10.7](../../docs/proposals/PTX_PREDICATE_BODIES.md)),
+where the select form summed every slot into every column. `--compare`
+runs both on the same facts and rows, beside the count control: role
+`findall` is the stored form, role `select` the old one.
+
+CPU sizes (a cloud session, SWI-Prolog 9.0.4; every config's sample
+matched the reference, SWI and the simulator in both forms):
+
+| workload | pred | S | M | IR ops select / store / count | PTX instructions select / store / count |
+|---|---|---:|---:|---|---|
+| powerlaw:6000 | kids | 175 | 4 | 2,817 / 1,238 / 888 | 16,749 / 9,929 / 8,516 |
+| powerlaw:6000 | kids | 175 | 175 | 62,835 / 1,235 / 888 | 286,223 / 9,907 / 8,516 |
+| powerlaw:6000 | ups | 16 | 4 | 293 / 170 / 138 | 1,914 / 1,363 / 1,213 |
+| powerlaw:6000 | ups | 16 | 16 | 662 / 167 / 138 | 3,517 / 1,334 / 1,213 |
+| matched:6000 | kids | 32 | 4 | 529 / 237 / 173 | 3,164 / 1,921 / 1,652 |
+| matched:6000 | kids | 32 | 32 | 2,346 / 234 / 173 | 11,234 / 1,899 / 1,652 |
+
+The GPU comparison has not run yet. What it measures ([dot]'s plan):
+
+- the first pair is `powerlaw:6000` at M = 175 and `matched:6000` at
+  M = 32, where every row finishes; M = 4 is there to catch a loss at
+  small widths, and is an over-width experiment as before;
+- each kernel at the automatic JIT level and at a fixed level 1, because
+  the automatic level changes at 2,000 IR ops and the two forms can fall
+  on different sides of it;
+- `--cold-alone`: JIT time and peak host RSS of each kernel in a process
+  of its own;
+- the resident cost includes zeroing and packing: both happen inside the
+  one row-kernel launch, which the record counts (`row_kernel_launches`).
+
+On a CUDA machine, from the repo root, with no other GPU work running
+(about 15 minutes, public synthetic data only):
+
+```bash
+T=benchmarks/ptx_findall_trace/findall_trace.py; O=~/.cache/ptx_findall_trace
+H=benchmarks/ptx_findall_trace/results/stats_bins.json
+python3 examples/ptx_rows/gpu_check.py          # 26 checks; 26 is the packing
+python3 $T gpu --synthetic powerlaw:2000 --preds kids --M 4,full --R 1024 \
+  --compare --jit-levels auto,1 --out $O/pack_smoke.jsonl
+python3 $T gpu --synthetic powerlaw:6000 --preds kids,ups --M 4,full --R 1024,16384,262144 \
+  --compare --jit-levels auto,1 --cold-alone --out $O/pack_public.jsonl
+python3 $T gpu --synthetic matched:6000 --histogram $H --preds kids --M 4,full \
+  --R 1024,16384,262144 --compare --jit-levels auto,1 --cold-alone --out $O/pack_matched.jsonl
+python3 benchmarks/ptx_findall_trace/report.py $O/pack_smoke.jsonl $O/pack_public.jsonl $O/pack_matched.jsonl
+```
+
 ## CPU results (public synthetic, main 170d09c)
 
 See [CPU_SIZES.md](CPU_SIZES.md).
