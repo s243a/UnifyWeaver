@@ -349,6 +349,97 @@ AMBIGUOUS = [
 ]
 
 
+# ---------------------------------------------------------------------------
+# Version 2 additions (Dec 24, after the second blind pass and dot's rules).
+# v1 rows and their labels stay untouched. Repairs get new family IDs and are
+# reviewed again as whole families; nothing is rescued into a v1 family.
+
+# v1 families taken out of the main corpus. They stay in the record.
+# A v2 repair that turned out to repeat a v1 template word for word; its rows
+# were reviewed in batch 2 but are not part of the corpus.
+WITHDRAWN_V2 = {
+    "the {X} tasted too {W} for most of the guests.": "repeats v1 sweet/sugary/0",
+}
+
+DROPPED_FAMILIES = {
+    "cool/chilly/12": "slang frame ('af') fights the temperature reading; dot: drop from main, "
+                      "cue conflicts go to the challenge set",
+}
+
+# (word, sense, register, template, fillers, replaces) -- replaces names the v1
+# family a repair stands in for, or None for a new independent family.
+_T_V2 = [
+    # repairs of families that failed either blind pass
+    ("chilly", "cold", C, "it got so {W} at the {X} that we went inside early lol.", ["campsite", "beach", "bus stop"], "chilly/cold/6"),
+    ("chilly", "unfriendly", F, "the committee's {X} to the proposal was distinctly {W}.", ["response", "reply", "reaction"], "chilly/unfriendly/5"),
+    ("frosty", "cold", F, "the {X} were {W} after the clear night.", ["car windows", "fields", "rooftops"], "frosty/cold/7"),
+    ("sick", "ill", F, "he stayed in bed {X} because he was {W} with a fever.", ["all week", "for three days", "over the weekend"], "sick/ill/3"),
+    ("sick", "ill", F, "staff who feel {W} are asked to stay away from the {X}.", ["office", "kitchen", "nursery"], "sick/ill/6"),
+    ("sweet", "great", C, "you got front row seats for the {X}? {W}!", ["final", "concert", "premiere"], "sweet/great/5"),
+    ("sweet", "great", C, "that {X} has {W} rims!", ["car", "truck", "motorbike"], "sweet/great/7"),
+    ("sweet", "sugary", F, "the {X} turns {W} as the sugar caramelises.", ["onion", "sauce", "glaze"], "sweet/sugary/9"),
+    ("wicked", "great", C, "your new {X} look {W}!", ["trainers", "boots", "headphones"], "wicked/great/1"),
+    ("rough", "coarse", F, "the {X} had a {W} surface that scratched the skin.", ["old table", "bark", "stone wall"], "rough/coarse/6"),
+    ("rough", "coarse", F, "the cat's tongue felt {W} against her {X}.", ["hand", "cheek", "arm"], "rough/coarse/7"),
+    ("rough", "unwell", C, "ugh i feel {W} today, this {X} is killing me.", ["cough", "hangover", "sore throat"], "rough/unwell/5"),
+    ("rough", "unwell", C, "my {X} felt {W} this morning so she stayed off school.", ["daughter", "sister", "niece"], "rough/unwell/7"),
+    ("green", "nauseous", C, "halfway through the {X} he turned {W} and asked to stop.", ["drive", "boat trip", "bus ride"], "green/nauseous/6"),
+    # new independent families where support was thin
+    ("cool", "chilly", C, "ngl it's kinda {W} out tonight, bring a {X}.", ["hoodie", "jacket", "scarf"], None),
+    ("cool", "chilly", C, "the {X} got really {W} after sunset lol.", ["beach", "desert", "park"], None),
+    ("chilly", "cold", C, "omg it's so {W} in this {X}, my teeth are chattering.", ["classroom", "tent", "flat"], None),
+    ("chilly", "cold", C, "ugh the {X} is {W} this morning, wear gloves.", ["walk to school", "bus stop", "platform"], None),
+    ("frosty", "cold", C, "the {X} was all {W} this morning, had to scrape it lol.", ["windscreen", "car roof", "side mirror"], None),
+    ("frosty", "cold", C, "it was {W} out, the {X} crunched under my boots.", ["grass", "path", "lawn"], None),
+    ("icy", "cold", C, "careful, the {X} is super {W}, i nearly slipped.", ["driveway", "path", "sidewalk"], None),
+    ("icy", "cold", C, "the {X} was {W} so we stayed in lol.", ["road", "pavement", "hill"], None),
+    ("chilly", "unfriendly", C, "she was kinda {W} with me at the {X}, no idea why.", ["party", "office", "gym"], None),
+    ("frosty", "unfriendly", C, "things got pretty {W} between them after the {X} lol.", ["breakup", "argument", "group chat drama"], None),
+    ("icy", "unfriendly", C, "he gave me an {W} stare across the {X}, so awkward.", ["room", "table", "bar"], None),
+    ("wicked", "great", C, "that {X} was {W}, we have to go again!", ["ride", "gig", "trip"], None),
+    ("wicked", "great", C, "the {X} on that track is {W}.", ["bassline", "guitar riff", "chorus"], None),
+    ("sweet", "great", C, "{W}, the {X} is on for tonight!", ["match", "party", "show"], None),
+    ("sweet", "great", C, "got the {X} for half price, {W}!", ["tickets", "jacket", "console"], None),
+    ("cool", "excellent", C, "your {X} is so {W}, where did you get it?", ["jacket", "hat", "phone case"], None),
+    ("cool", "excellent", C, "that {X} was {W}, let's watch it again.", ["film", "episode", "trailer"], None),
+    ("wicked", "evil", C, "the {X} in that show is so {W}, i hate her.", ["stepmother", "queen", "witch"], None),
+    ("wicked", "evil", C, "that's a {W} thing to do to a {X} tbh.", ["kid", "puppy", "friend"], None),
+]
+
+# True matched frames: same word, same frame and register; only the clause
+# that carries the sense changes. Each pair is one family.
+MATCHED_V2 = [
+    ("cool", C, [("chilly", "the {X} is so {W}, i need a jacket."), ("excellent", "the {X} is so {W}, i love it here.")],
+     ["cabin", "lake house", "beach"]),
+    ("sick", C, [("ill", "i was {W} at the {X}, threw up twice."), ("great", "i was {W} at the {X}, scored twice.")],
+     ["match", "game", "tournament"]),
+    ("wicked", C, [("evil", "the {X} was {W}, it ruined everyone's day."), ("great", "the {X} was {W}, it made everyone's day.")],
+     ["prank", "joke", "surprise"]),
+    ("sweet", C, [("sugary", "the {X} was {W}, like pure sugar."), ("great", "the {X} was {W}, we got it for free.")],
+     ["lemonade", "cake", "fudge"]),
+    ("frosty", F, [("cold", "the {X} was {W}, so the heating was turned up."), ("unfriendly", "the {X} was {W}, and the hosts barely spoke.")],
+     ["dining room", "morning", "evening"]),
+]
+
+# Cue-conflict challenge set (dot): competing register and temperature cues.
+# Never primary gold; reviewed independently; scored on its own.
+CHALLENGE_V2 = [
+    ("cool", "bro the {X} was {W}, i was literally shivering lol.", ["lake", "pool", "sea"]),
+    ("cool", "this {X} is {W} af, perfect for a hot day.", ["pool", "drink", "shade"]),
+    ("chilly", "the vibes at the {X} were {W} ngl, nobody talked and it was freezing.", ["party", "camp", "cabin"]),
+]
+
+# More frames meant to fit both senses, for the abstention set only.
+AMBIGUOUS_V2 = [
+    ("cool", "the {X} felt {W}.", ["morning", "room", "place"]),
+    ("sick", "honestly that {X} was {W}.", ["night", "trip", "weekend"]),
+    ("wicked", "the {X} was truly {W}.", ["twist", "ending", "grin"]),
+    ("frosty", "things were {W} at the {X}.", ["lodge", "station", "camp"]),
+    ("chilly", "the {X} felt {W} when we arrived.", ["house", "office", "party"]),
+    ("icy", "it was an {W} {X}.", ["evening", "welcome", "night"]),
+]
+
+
 @dataclass(frozen=True)
 class Item:
     word: str
@@ -487,3 +578,85 @@ def surviving_items(items, review):
         k = (it.word, it.sense, it.register, it.family)
         keep[k] = keep.get(k, True) and r["reading"] == it.sense and r["natural"] == "yes"
     return [it for it in items if keep[(it.word, it.sense, it.register, it.family)]]
+
+
+def build_corpus_v2():
+    """The main corpus after the second pass: v1 items minus DROPPED_FAMILIES,
+    plus the v2 repairs, new families and matched frames (all with v2 IDs)."""
+    items = [it for it in build_corpus() if it.family not in DROPPED_FAMILIES]
+    seen = {}
+    for word, sense, reg, tpl, fillers, _replaces in _T_V2:
+        k = (word, sense)
+        seen[k] = seen.get(k, 0) + 1
+        fam = f"{word}/{sense}/v2/{seen[k] - 1}"
+        for x in fillers:
+            items.append(Item(word, sense, concept_of(word, sense), reg, fam, tpl, x,
+                              _fill(word, tpl, x), role_of(word)))
+    for k, (word, reg, variants, fillers) in enumerate(MATCHED_V2):
+        fam = f"{word}/matched/v2/{k}"
+        for sense, tpl in variants:
+            for x in fillers:
+                items.append(Item(word, sense, concept_of(word, sense), reg, fam, tpl, x,
+                                  _fill(word, tpl, x), role_of(word)))
+    return items
+
+
+def v2_only(items):
+    return [it for it in items if "/v2/" in it.family]
+
+
+def build_challenge_v2():
+    return [{"word": w, "family": f"{w}/challenge/v2/{k}", "text": _fill(w, t, x)}
+            for k, (w, t, xs) in enumerate(CHALLENGE_V2) for x in xs]
+
+
+def build_ambiguous_v2():
+    out = [dict(r, version=1) for r in build_ambiguous()]
+    for k, (w, t, xs) in enumerate(AMBIGUOUS_V2):
+        for x in xs:
+            out.append({"word": w, "family": f"{w}/ambiguous/v2/{k}", "text": _fill(w, t, x), "version": 2})
+    return out
+
+
+def binary_register(label):
+    return "casual" if label == "casual" else "not_casual"
+
+
+def consensus(items, reviews):
+    """dot's gate for primary and donor rows: a family is kept only if every
+    independent review read every one of its sentences as intended and natural
+    "yes" (the intersection). Register is recoded from the blind labels as
+    casual vs not_casual; rows the reviews split on are "disputed" and leave the
+    within-register analysis only. -> (kept_items, register_by_text, table)."""
+    for name, rv in reviews.items():
+        missing = [it.text for it in items if it.text not in rv]
+        if missing:
+            raise ValueError(f"review {name}: {len(missing)} sentences unreviewed")
+    fam_ok, reg = {}, {}
+    for it in items:
+        ok = all(rv[it.text]["reading"] == it.sense and rv[it.text]["natural"] == "yes"
+                 for rv in reviews.values())
+        fam_ok[it.family] = fam_ok.get(it.family, True) and ok
+        labs = {binary_register(rv[it.text]["register"]) for rv in reviews.values()}
+        reg[it.text] = labs.pop() if len(labs) == 1 else "disputed"
+    kept = [it for it in items if fam_ok[it.family]]
+    table = {}
+    for it in kept:
+        c = table.setdefault((it.word, it.sense), {"families": set(), "casual": set(),
+                                                    "not_casual": set(), "disputed_rows": 0})
+        c["families"].add(it.family)
+        if reg[it.text] == "disputed":
+            c["disputed_rows"] += 1
+        else:
+            c[reg[it.text]].add(it.family)
+    table = {k: {"families": len(v["families"]), "casual_families": len(v["casual"]),
+                 "not_casual_families": len(v["not_casual"]), "disputed_rows": v["disputed_rows"]}
+             for k, v in sorted(table.items())}
+    return kept, reg, table
+
+
+def joint_ambiguous(rows, reviews):
+    """Ambiguous rows every review read as both: the small gold abstention set."""
+    return [r for r in rows if all(r["text"] in rv and rv[r["text"]]["reading"] == "both"
+                                   for rv in reviews.values())]
+

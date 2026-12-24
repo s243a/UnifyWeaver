@@ -13,6 +13,7 @@ Usage (from repo root; numpy):
 
 from __future__ import annotations
 
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -87,6 +88,126 @@ class CorpusV2(unittest.TestCase):
         a = C.manifest(C.surviving_items(self.items, self.review))["sha256"]
         b = C.manifest(C.surviving_items(C.build_corpus(), self.review))["sha256"]
         self.assertEqual(a, b)
+
+
+class CorpusV2SecondPass(unittest.TestCase):
+    """dot's rules after the second, independent blind pass (Dec 24)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.v1 = C.build_corpus()
+        cls.reviews = {"pass1": C.load_review(HERE / "review_v1.jsonl"),
+                       "pass2": C.load_review(HERE / "review_v1_gemini.jsonl")}
+        cls.locked = [it for it in cls.v1 if it.role in ("primary", "cold_donor")
+                      and it.family not in C.DROPPED_FAMILIES]
+
+    def test_v2_corpus_design(self):
+        items = C.build_corpus_v2()
+        self.assertTrue(C.check(items))
+        fams = {it.family for it in items}
+        for f in C.DROPPED_FAMILIES:
+            self.assertNotIn(f, fams)
+        v1_fams = {it.family for it in self.v1}
+        for *_, replaces in C._T_V2:
+            if replaces is not None:
+                self.assertIn(replaces, v1_fams)
+        for it in C.v2_only(items):
+            self.assertIn("/v2/", it.family)
+            self.assertNotIn(it.family, v1_fams)
+        # matched frames: one register, two senses, same fillers on each side
+        for k, (word, reg, variants, fillers) in enumerate(C.MATCHED_V2):
+            rows = [it for it in items if it.family == f"{word}/matched/v2/{k}"]
+            self.assertEqual({it.register for it in rows}, {reg})
+            self.assertEqual(len({it.sense for it in rows}), 2)
+            self.assertEqual(len(rows), 2 * len(fillers))
+        other = set(C.INVENTORY) | set(C.CONCEPT_ANCHOR.values()) | set(C.SECONDARY_ANCHOR_CONTROLS.values())
+        for r in C.build_challenge_v2() + C.build_ambiguous_v2():
+            toks = re.findall(r"[a-z']+", r["text"])
+            self.assertEqual(toks.count(r["word"]), 1, r["text"])
+            self.assertFalse([t for t in toks if t in other and t != r["word"]], r["text"])
+
+    def test_both_passes_cover_the_locked_rows(self):
+        for rv in self.reviews.values():
+            for it in self.locked:
+                self.assertIn(it.text, rv)
+
+    def test_intersection_gate_drops_whole_families(self):
+        kept, _, _ = C.consensus(self.locked, self.reviews)
+        kept_fams = {it.family for it in kept}
+        for it in self.locked:
+            ok = all(rv[it.text]["reading"] == it.sense and rv[it.text]["natural"] == "yes"
+                     for rv in self.reviews.values())
+            if not ok:
+                self.assertNotIn(it.family, kept_fams)
+        for it in kept:
+            self.assertIn(it.family, kept_fams)
+        for f in kept_fams:
+            n = sum(it.family == f for it in self.locked)
+            self.assertEqual(sum(it.family == f for it in kept), n)
+
+    def test_primary_support_under_both_passes(self):
+        _, _, table = C.consensus(self.locked, self.reviews)
+        for w in C.PRIMARY_WORDS:
+            for s, _ in C.INVENTORY[w]:
+                self.assertGreaterEqual(table[(w, s)]["families"], 8, f"{w}/{s}")
+
+    def test_register_is_binary_and_disputes_are_marked(self):
+        _, reg, _ = C.consensus(self.locked, self.reviews)
+        self.assertEqual(set(reg.values()) - {"casual", "not_casual", "disputed"}, set())
+        for it in self.locked:
+            labs = {C.binary_register(rv[it.text]["register"]) for rv in self.reviews.values()}
+            self.assertEqual(reg[it.text] == "disputed", len(labs) > 1)
+
+    def test_consensus_on_a_synthetic_review(self):
+        items = [it for it in self.locked if it.family in ("sick/ill/0", "sick/great/0")]
+        good = {it.text: {"reading": it.sense, "natural": "yes", "register": "casual"} for it in items}
+        bad = dict(good)
+        t = next(it.text for it in items if it.family == "sick/ill/0")
+        bad[t] = dict(bad[t], natural="awkward", register="formal")
+        kept, reg, _ = C.consensus(items, {"a": good, "b": bad})
+        self.assertEqual({it.family for it in kept}, {"sick/great/0"})
+        self.assertEqual(reg[t], "disputed")
+        with self.assertRaises(ValueError):
+            C.consensus(items, {"a": good, "b": {}})
+
+    def test_joint_ambiguous_gold(self):
+        rows = [r for r in C.build_ambiguous_v2() if r["version"] == 1]
+        gold = C.joint_ambiguous(rows, self.reviews)
+        self.assertEqual(len(gold), 8)
+        for r in gold:
+            for rv in self.reviews.values():
+                self.assertEqual(rv[r["text"]]["reading"], "both")
+
+
+class Preflight(unittest.TestCase):
+    def test_geometry_report_on_random_rows(self):
+        import numpy as np
+        import preflight as P
+        rng = np.random.default_rng(0)
+        lex = {w: rng.standard_normal(16) for w in P.words_to_check()}
+        rep = P.geometry_report(lex)
+        for w, rows in C.INVENTORY.items():
+            self.assertIn("phi_deg", rep["words"][w])
+            for s, c in rows:
+                r = rep["senses"][f"{w}/{s}"]
+                self.assertEqual(r["status"], "no_anchor" if c not in C.CONCEPT_ANCHOR else "ok")
+        for c, v in rep["concepts"].items():
+            self.assertAlmostEqual(v["prereg_theta_init_deg"], v["mean_alpha_deg"] / 2, places=2)
+        del lex["awesome"]
+        rep = P.geometry_report(lex)
+        self.assertEqual(rep["senses"]["sick/great"]["status"], "missing_row")
+        self.assertEqual(rep["words"]["sick"]["status"], "incomplete")
+
+    def test_tiny_tokenizer_run(self):
+        try:
+            import transformers  # noqa: F401
+        except ImportError:
+            self.skipTest("transformers not installed")
+        import preflight as P
+        tok, E = P.tiny_vocab()
+        out = P.run(tok, E, {"model": "tiny-random", "revision": None, "evidence": False})
+        self.assertTrue(out["all_single"])
+        self.assertEqual(sorted(out["wordpieces"]), P.words_to_check())
 
 
 if __name__ == "__main__":

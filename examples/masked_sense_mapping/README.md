@@ -147,3 +147,35 @@ crossed contrast.
 Not yet done: the single-WordPiece preflight on John's PC for every word and anchor, per-word key
 angles, the frozen evaluation manifest with the realized split and the k = 0/2/6 training IDs, and the
 locked preregistration. No vectors have been computed on this corpus.
+
+### Second blind pass and v2 additions (Dec 24)
+
+**Second pass (`review_v1_gemini.jsonl`).** A model from another family (Gemini, run by John) labelled
+the 441 primary and cold-donor sentences and the 18 ambiguous ones in the same blind setup (shuffled
+ids, A/B gloss letters shuffled per word). Reading agrees with pass 1 on 438/441; Gemini never read
+the other sense. It found 10 awkward sentences, most of them real errors. Families kept by both passes:
+131 of 144; every primary sense keeps at least 9. Gemini calls 205 of the 234 writer-"formal" rows
+neutral, so register is recoded from the blind labels as casual vs not_casual (`consensus()`), and
+rows the passes split on are `disputed` and leave the within-register analysis only. Neutral is never
+called formal. 8 ambiguous rows were read as both by both passes (`joint_ambiguous()`): a small gold
+abstention set, not a rate estimate.
+
+**Gate (dot):** primary and donor rows count only if every independent pass keeps the whole family
+(the intersection). All original labels stay in the files; disputed readings stay out until
+adjudicated. Model-reviewed, not human ground truth.
+
+**v2 additions (`build_corpus_v2()`).** `cool/chilly/12` ("cool af, my hands are numb") is dropped
+from the main corpus (`DROPPED_FAMILIES`). Failed v1 families get repairs under new `/v2/` family IDs
+(never rescued into the v1 family), with new independent families where support was thin (casual
+temperature and casual unfriendly for the cold donors, more praise families), five true matched frames
+(same word, frame and register; only the sense-bearing clause changes), a cue-conflict challenge set
+kept out of primary gold, and 18 more meant-ambiguous sentences. The old `MINIMAL_PAIRS` are grouped
+contrasts, not matched pairs. One planned repair repeated a v1 template and was withdrawn
+(`WITHDRAWN_V2`). Batch 2 (159 rows) is reviewed blind by a fresh Claude session
+(`review_v2_claude.jsonl`: 37 of 39 families kept; the sweet and frosty matched frames were read as both
+on one side) and is out to Gemini for the second pass.
+
+**Preflight (`preflight.py`).** Single-WordPiece check for every inventory word, anchor and the
+secondary anchor control, then alpha, plane status, halfway-key angle phi and the pairwise ceiling
+from the frozen input rows only. Run before fitting and never used to rewrite the corpus.
+
