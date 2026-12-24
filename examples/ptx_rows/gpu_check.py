@@ -138,6 +138,9 @@ Checks, each printed as PASS / FAIL:
     fails before one that succeeds with [0], gives 1,0,0,0,0. The same raw
     columns for a list beside a resumed recursion: every host pass, with
     the carried state fed back, and the in-kernel loop's one launch.
+    Both forms run with guarded value reads (``list_reads(guarded)``) and
+    with every cell read; guarded, a NaN in every cell of a slot with no
+    fact changes no column, status or first error.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -145,6 +148,7 @@ Exit 2 means no CUDA device.
 
 from __future__ import annotations
 
+import itertools
 import random
 import sys
 import traceback
@@ -1129,23 +1133,33 @@ def main() -> int:
                     assert not any(g[0][i] for i in elems), (label, kin, g)
             return steps, got
 
-        kinds = set()
+        kinds, poisoned = set(), 0
         cases = [(p, T.PACK_FACTS, T.PACK, r) for p, r in T.PACK_CASES.items()]
         cases += [(p, T.AGG_FACTS, T.FINDALL, r) for p, r in T.FINDALL_CASES.items()]
         for pred, facts, text, rows in cases:
             want = R.oracle([], pred, facts, rows, program_text=text)
-            for pack in ("store", "select"):
-                op = R.RowPredicateOp(R.lower([], pred, facts, program_text=text,
-                                              options={"list_pack": pack}))
+            for pack, reads in itertools.product(("store", "select"), ("guarded", "all")):
+                export = R.lower([], pred, facts, program_text=text,
+                                 options={"list_pack": pack, "list_reads": reads})
+                op = R.RowPredicateOp(export)
                 got = gpu_results(op, rows, dev)
                 for g in got:
                     g["outputs"] = op.rp.head_values(g["outputs"])
-                compare(f"{pred} {pack}", got, want)
+                compare(f"{pred} {pack} {reads}", got, want)
                 kinds |= {(g["status"], g["bad"] > 0) for g in got}
                 if op.rp.prog.lists:
-                    raw_check(pred, op, rows)
+                    _s, clean = raw_check(f"{pred} {reads}", op, rows)
+                    if T.guarded_loads(op.rp):
+                        # Guarded reads: a NaN in every cell of a slot with
+                        # no fact changes no column, status or first error.
+                        op = R.RowPredicateOp(export)
+                        op.rp.host_tables, n = T.poison(op.rp, export, False)
+                        poisoned += n
+                        _s, got = raw_check(f"{pred} poisoned", op, rows)
+                        assert got == clean, (pred, got, clean)
         assert {("ok", False), ("ok", True), ("fail", False), ("incomplete", False),
                 ("check_failed", False)} <= kinds, kinds
+        assert poisoned > 0
         op = R.RowPredicateOp(T.lower_unchecked("over/3", "over(+, +, -)", "store"))
         _s, got = raw_check("over/3", op, [[t, x] for t in (0, 1) for x in range(1, 6)])
         assert got[0][:2] == ([1, 0, 0, 0, 0, 0], R.ROW_OK), got[0]

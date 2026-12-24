@@ -123,7 +123,7 @@ class ReferenceTest(unittest.TestCase):
             out = Path(d) / "s.jsonl"
             with contextlib.redirect_stdout(io.StringIO()):
                 T.main(["size", "--synthetic", "powerlaw:60", "--preds", "kids", "--M", "2,full",
-                        "--compare", "--sample", "8", "--out", str(out)])
+                        "--compare", "--reads", "both", "--sample", "8", "--out", str(out)])
             recs = [json.loads(line) for line in out.read_text().splitlines()]
         recs = [r for r in recs if r["kind"] == "size"]
         self.assertEqual(len(recs), 2)
@@ -131,6 +131,10 @@ class ReferenceTest(unittest.TestCase):
             self.assertTrue(r["parity"]["ok"], r["parity"])
             self.assertGreater(r["parity"]["select_rows"], 0)
             self.assertLess(r["findall"]["ir_ops"], r["select"]["ir_ops"])
+            # The guard is a field of the read, not an op of its own.
+            for role in ("findall", "select"):
+                self.assertEqual(r[role]["ir_ops"], r[f"{role}_all"]["ir_ops"])
+                self.assertGreater(r["parity"][f"{role}_all_rows"], 0)
 
     def test_role_specs(self):
         args = argparse.Namespace(jit_levels="auto,1")
@@ -149,13 +153,13 @@ class ReferenceTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 T.main(["gpu", "--synthetic", "powerlaw:40", "--preds", "kids", "--M", "full",
                         "--R", "8", "--check-rows", "8", "--warmups", "1", "--trials", "4",
-                        "--compare", "--jit-levels", "auto,1", "--cold-alone",
+                        "--compare", "--reads", "both", "--jit-levels", "auto,1", "--cold-alone",
                         "--scratch", d, "--out", str(out)])
             recs = [json.loads(line) for line in out.read_text().splitlines()]
             table = RP.compare_table(recs)
         (r,) = [r for r in recs if r["kind"] == "gpu"]
         self.assertEqual(r["outcome"], "ok", r)
-        names = ["findall", "count", "select", "findall@1", "count@1", "select@1"]
+        names = [f"{r}{lv}" for r in T.ROLES for lv in ("", "@1")]
         self.assertEqual(r["check"]["wrong"], {n: 0 for n in names})
         self.assertEqual({v["outcome"] for v in r["cold_alone"].values()}, {"ok"})
         self.assertEqual(sorted(r["cold_alone"]), sorted(names))

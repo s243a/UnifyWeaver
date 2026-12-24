@@ -21,6 +21,8 @@
 %                                        in_kernel / trips: note §11;
 %                                        in_kernel false: §11.10;
 %                                        list_pack "store" or "select":
+%                                        §10.7;
+%                                        list_reads "guarded" or "all":
 %                                        §10.7)
 %    "rows": [[4, 5, 2], ...]}          oracle only
 %
@@ -127,7 +129,8 @@ options(In, Options) :-
     findall(bounds(off), get_dict(bounds, O, "off"), O9),
     findall(inference_limit(L), get_dict(inference_limit, O, L), O10),
     findall(list_pack(P), ( get_dict(list_pack, O, P0), atom_string(P, P0) ), O11),
-    append([O1, O2, O3, O4, O5, O6, O7, O8, O9, O10, O11], Options).
+    findall(list_reads(P), ( get_dict(list_reads, O, P0), atom_string(P, P0) ), O12),
+    append([O1, O2, O3, O4, O5, O6, O7, O8, O9, O10, O11, O12], Options).
 
 in_kernel_json(true, loop(in_kernel)) :- !.
 in_kernel_json(false, loop(host_passes)) :- !.

@@ -33,6 +33,10 @@ is lowered with ``--pack`` (``store``, the default, or ``select``).
 ``findall`` (store) and ``count``; on the GPU, ``--jit-levels auto,1`` times
 each kernel at each level in the same child, and ``--cold-alone`` also loads
 each role in its own fresh process for cold JIT time and RSS ([dot]).
+``--reads both`` with ``--compare`` times each packing with guarded value
+reads (the default, roles ``findall`` and ``select``) and with every value
+cell read (``findall_all`` and ``select_all``); the count control always
+reads as before.
 
 Private data (``--private-edges``/``--private-placements``) stays on the
 machine: facts and rows are kept in memory or in ``--scratch`` (default
@@ -55,6 +59,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
+ROLES = ("findall", "count", "select", "findall_all", "select_all")
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "src"))
@@ -281,18 +286,25 @@ def classifier_slots(text: str, pi: str) -> Optional[int]:
 
 
 def lower_pair(w: W.Workload, c: Dict[str, Any], *, pack: str = "store",
-               compare: bool = False) -> Dict[str, Any]:
+               compare: bool = False, reads: str = "guarded") -> Dict[str, Any]:
     """The findall kernel and its count control, and with ``compare`` the
-    select packing as a third role (``pack`` is then ``store``)."""
+    select packing as a third role (``pack`` is then ``store``). ``reads``
+    is ``list_reads``, or ``both``: every list role again with ``all``."""
     text, table = program(c["pred"], n=w.n, s=c["S_declared"], m=c["M"], k=c["K"])
     facts = facts_for(w, table)
     fpred, cpred, _ = PREDS[c["pred"]]
     out: Dict[str, Any] = {"text": text, "facts": facts}
     if compare and pack != "store":
         raise ValueError("--compare is store against select: leave --pack at store")
-    roles = [("findall", fpred, {"list_pack": pack}), ("count", cpred, {})]
+    if reads == "both" and not compare:
+        raise ValueError("--reads both needs --compare")
+    first = "guarded" if reads == "both" else reads
+    roles = [("findall", fpred, {"list_pack": pack, "list_reads": first}), ("count", cpred, {})]
     if compare:
-        roles.append(("select", fpred, {"list_pack": "select"}))
+        roles.append(("select", fpred, {"list_pack": "select", "list_reads": first}))
+    if reads == "both":
+        roles += [(f"{r}_all", fpred, {"list_pack": p, "list_reads": "all"})
+                  for r, p in (("findall", "store"), ("select", "select"))]
     for role, p, options in roles:
         t0 = time.perf_counter()
         try:
@@ -327,9 +339,9 @@ def size_stage(args) -> None:
             live = [ref.live(x) for x in w.rows]
             rec: Dict[str, Any] = {"kind": "size", **c, "live": W.live_stats(live),
                                    "share_over_M": round(sum(1 for v in live if v > c["M"]) / len(live), 4)}
-            pair = lower_pair(w, c, pack=args.pack, compare=args.compare)
-            rec["pack"] = args.pack
-            for role in [r for r in ("findall", "count", "select") if r in pair]:
+            pair = lower_pair(w, c, pack=args.pack, compare=args.compare, reads=args.reads)
+            rec["pack"], rec["reads"] = args.pack, args.reads
+            for role in [r for r in ROLES if r in pair]:
                 r = pair[role]
                 rec[role] = {k: v for k, v in r.items() if k not in ("export", "rp")}
             if "rp" in pair["findall"] and "rp" in pair["count"]:
@@ -366,10 +378,12 @@ def parity(w, c, ref, pair, args) -> Dict[str, Any]:
     res["sim_vs_ref"] = sum(same(g, ref.findall(x)) for g, x in zip(sf, srows)) + \
         sum(same(g, ref.count(x)) for g, x in zip(sc, srows))
     res["sim_of"] = 2 * len(srows)
-    if "rp" in pair.get("select", {}):
-        n = max(4, int(args.sim_budget / max(1, pair["select"]["ptx_instr"])))
-        ss = pair["select"]["rp"].run_cpu([[x] for x in rows[:n]])
-        res["select_rows"] = len(ss)
+    for role in ("select", "findall_all", "select_all"):
+        if "rp" not in pair.get(role, {}):
+            continue
+        n = max(4, int(args.sim_budget / max(1, pair[role]["ptx_instr"])))
+        ss = pair[role]["rp"].run_cpu([[x] for x in rows[:n]])
+        res[f"{role}_rows"] = len(ss)
         res["sim_vs_ref"] += sum(same(g, ref.findall(x)) for g, x in zip(ss, rows))
         res["sim_of"] += len(ss)
     res["ok"] = res["sim_vs_ref"] == res["sim_of"] and res.get("ref_vs_swi", 0) == res.get("of", 0)
@@ -414,8 +428,8 @@ def gpu_stage(args) -> None:
             if time.perf_counter() - t_stage > args.stage_budget_s:
                 emit({"kind": "skipped", **c, "reason": "stage wall budget"}, sink)
                 continue
-            pair = lower_pair(w, c, pack=args.pack, compare=args.compare)
-            base = {"kind": "gpu", **c, "pack": args.pack,
+            pair = lower_pair(w, c, pack=args.pack, compare=args.compare, reads=args.reads)
+            base = {"kind": "gpu", **c, "pack": args.pack, "reads": args.reads,
                     "findall_ir_ops": pair["findall"].get("ir_ops"),
                     "count_ir_ops": pair["count"].get("ir_ops")}
             if "export" not in pair["findall"] or "export" not in pair["count"]:
@@ -429,14 +443,14 @@ def gpu_stage(args) -> None:
                 # points at proof iteration rather than packing ([dot]).
                 roles = ["count"]
                 base["findall_outcome"] = f"not_attempted: IR ops over --max-ops {args.max_ops}"
-            if args.compare:
-                base["select_ir_ops"] = pair["select"].get("ir_ops")
-                if "export" not in pair["select"]:
-                    base["select_outcome"] = pair["select"].get("reason")
-                elif pair["select"]["ir_ops"] > args.max_ops:
-                    base["select_outcome"] = f"not_attempted: IR ops over --max-ops {args.max_ops}"
+            for extra in [r for r in ("select", "findall_all", "select_all") if r in pair]:
+                base[f"{extra}_ir_ops"] = pair[extra].get("ir_ops")
+                if "export" not in pair[extra]:
+                    base[f"{extra}_outcome"] = pair[extra].get("reason")
+                elif pair[extra]["ir_ops"] > args.max_ops:
+                    base[f"{extra}_outcome"] = f"not_attempted: IR ops over --max-ops {args.max_ops}"
                 else:
-                    roles.append("select")
+                    roles.append(extra)
             specs = role_specs(roles, {r: pair[r]["ir_ops"] for r in roles}, args)
             if pair["count"]["ir_ops"] > args.max_ops:
                 emit({**base, "outcome": "not_attempted", "reason": f"IR ops over --max-ops {args.max_ops}"}, sink)
@@ -753,6 +767,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     ap.add_argument("--pack", choices=["store", "select"], default="store",
                     help="the findall role's list packing (PTX_PREDICATE_BODIES.md section 10.7)")
     ap.add_argument("--compare", action="store_true", help="also the select packing, as role 'select'")
+    ap.add_argument("--reads", choices=["guarded", "all", "both"], default="guarded",
+                    help="value reads of the list roles (section 10.7); both needs --compare")
     ap.add_argument("--cold-alone", action="store_true",
                     help="also each role's cold phases in a fresh process of its own")
     args = ap.parse_args(argv)

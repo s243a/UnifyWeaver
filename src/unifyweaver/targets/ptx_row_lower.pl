@@ -128,6 +128,9 @@ fp32_exact_max(16777216).
 %  loop(passes(2))); loop(trips) adds the trips each row ran as an output.
 %  list_pack(store) (the default) or list_pack(select): how a findall/3
 %  list is packed into its columns (note §10.7).
+%  list_reads(guarded) (the default) or list_reads(all): whether a table
+%  scan under findall/3 reads a slot's value cells only where the slot has
+%  a fact (note §10.7).
 %  Under loop(max_ops(N)) the in-kernel loop is the default when the
 %  limit forces passes (note §11.10); loop(host_passes) keeps host passes.
 %
@@ -138,6 +141,7 @@ fp32_exact_max(16777216).
 ptx_row_lower(PI, Program, Facts, Options, Export) :-
     must_be(list, Options),
     list_pack(Options, _),
+    list_reads(Options, _),
     ptx_body_shape(PI, Program, Report),
     (   Report.verdict == lowerable
     ->  true
@@ -2206,6 +2210,7 @@ findall_list(T, G, L, R, Ctx, Stack, Env0, Env, Ok, [], Bs, St0, St) :-
     (   var(L), \+ env_bound(Env0, L) -> true ; refuse(findall_list_not_fresh) ),
     (   var(T) -> true ; integer(T) -> exact_const(T) ; refuse(findall_template(T)) ),
     list_pack(Ctx.options, Pack0),
+    list_reads(Ctx.options, Reads),
     ( M =:= 0 -> Pack = select ; Pack = Pack0 ),      % no element columns
     (   Pack == store
     ->  format(atom(Name), 'out_~d', [Pos]), Op = store(Name)
@@ -2213,7 +2218,7 @@ findall_list(T, G, L, R, Ctx, Stack, Env0, Env, Ok, [], Bs, St0, St) :-
     ),
     Saved = St0.agg,
     S1 = St0.put(agg, agg(R, [], [])),
-    enum(G, R, Ctx, ['$agg'|Stack], Env0, k_collect(Op, T), S1, S2),
+    enum(G, R, Ctx.put(slot_reads, Reads), ['$agg'|Stack], Env0, k_collect(Op, T), S1, S2),
     S2.agg = agg(Alive, Slots0, Errs0),
     reverse(Errs0, Bs0),
     S3 = S2.put(agg, Saved),
@@ -2258,6 +2263,22 @@ list_pack(Options, Pack) :-
     (   Ps == [] -> Pack = store
     ;   Ps = [Pack], memberchk(Pack, [store, select]) -> true
     ;   domain_error(list_pack, Ps)
+    ).
+
+% list_reads(+Options, -Reads): guarded (the default) or all.
+%
+% guarded (note §10.7): a slot's value cells carry `when`, the slot's
+% present flag, so the kernel does no load for a slot without a fact.
+% scan_slot_tables writes 0 in every such cell, so the wire's value is the
+% same either way. Only the flag guards the load, never the row's status
+% or the list's width: every value that exists is still read, and a late
+% error in one still wins ([dot]).
+list_reads(Options, Reads) :-
+    findall(P, member(list_reads(P), Options), Ps0),
+    sort(Ps0, Ps),
+    (   Ps == [] -> Reads = guarded
+    ;   Ps = [Reads], memberchk(Reads, [guarded, all]) -> true
+    ;   domain_error(list_reads, Ps)
     ).
 
 list_slots(Slots, M, Count, Elems, St0, St) :-
@@ -2477,7 +2498,8 @@ enum_table(G, PI, Rows, R, Ctx, Stack, Env0, K, St0, St) :-
         key_index(KWs, Live, N, Idx, S2, S3),
         scan_tables(PI, Key, Cols, Rows, N, M, Ctx.program, SlotTabs, S3, S4),
         id_columns(PI, Ctx, IdCols),
-        foldl(scan_slot(Args, Env0, Idx, Live, IdCols, K), SlotTabs, S4, St)
+        ( get_dict(slot_reads, Ctx, Reads) -> true ; Reads = all ),
+        foldl(scan_slot(Args, Env0, Idx, Live, IdCols, Reads, K), SlotTabs, S4, St)
     ).
 
 scan_key(G, PI, Ctx, Env0, Args, Key) :-
@@ -2503,10 +2525,11 @@ clumped_count([K|T], [N|Ns]) :-
 same_prefix(K, [K1|T], N0, N, Rest) :- K1 == K, !, N1 is N0 + 1, same_prefix(K, T, N1, N, Rest).
 same_prefix(_, Rest, N, N, Rest).
 
-scan_slot(Args, Env0, Idx, Live, IdCols, K, tab(Present, ColTabs), St0, St) :-
-    read_table(Present, Idx, Pres, St0, S1),
+scan_slot(Args, Env0, Idx, Live, IdCols, Reads, K, tab(Present, ColTabs), St0, St) :-
+    read_table(Present, Idx, 1, Pres, St0, S1),
+    ( Reads == guarded -> When = Pres ; When = 1 ),
     findall(C, member(C-_, ColTabs), Cols),
-    foldl(col_read(Args, Env0, Idx, ColTabs, IdCols), Cols, Env0-[]-S1, Env-Eqs-S2),
+    foldl(col_read(Args, Env0, Idx, When, ColTabs, IdCols), Cols, Env0-[]-S1, Env-Eqs-S2),
     S2.agg = agg(A, _, _),                 % an earlier slot's proof may have ended it
     b_and_list([Live, A, Pres|Eqs], Ok, S2, S3),
     (   Ok == 0 -> St = S3 ; cont(K, Ok, Env, S3, St) ).
@@ -2582,9 +2605,9 @@ lookup(G, PI, Rows, R, Ctx, Env0, Env, Ok, Fs, Bs, St0, St) :-
     b_and_list([R|KValid], Live, S1, S2),
     key_index(KWs, Live, N, Idx, S2, S4),
     table_for(PI, Key, Cols, Rows, N, Ctx.program, tab(Present, ColTabs), S4, S5),
-    read_table(Present, Idx, Pres, S5, S6),
+    read_table(Present, Idx, 1, Pres, S5, S6),
     id_columns(PI, Ctx, IdCols),
-    foldl(col_read(Args, Env0, Idx, ColTabs, IdCols), Cols, Env0-[]-S6, Env-Eqs-S7),
+    foldl(col_read(Args, Env0, Idx, 1, ColTabs, IdCols), Cols, Env0-[]-S6, Env-Eqs-S7),
     b_and_list([Live, Pres|Eqs], Ok, S7, S8),
     b_minus(Live, Ok, F, S8, St),
     Fs = [F].
@@ -2652,9 +2675,14 @@ index_terms([P-C|Ps], Live, Ts, B) :-
         Ts = [MW-C, Live-NC|Ts0], B = B0
     ).
 
-read_table(none, _, 1, St, St) :- !.
-read_table(T, Idx, Out, St0, St) :-
+% read_table(+Table, +Idx, +When, -Out): the cell Table[Idx]. When is 1,
+% or a 0/1 wire that says where the cell may be other than 0: the backend
+% need not load it elsewhere.
+read_table(none, _, _, 1, St, St) :- !.
+read_table(T, Idx, 1, Out, St0, St) :- !,
     op_wire(value, _{op:index_read, table:T, index:Idx}, Out, St0, St).
+read_table(T, Idx, When, Out, St0, St) :-
+    op_wire(value, _{op:index_read, table:T, index:Idx, when:When}, Out, St0, St).
 
 % The columns of a table declared to hold IDs (`ids(Ps)` in ptx_table/2).
 id_columns(PI, Ctx, Cols) :-
@@ -2663,9 +2691,9 @@ id_columns(PI, Ctx, Cols) :-
     ;   Cols = []
     ).
 
-col_read(Args, Env0, Idx, ColTabs, IdCols, C, Env-Eqs-St0, Env1-Eqs1-St) :-
+col_read(Args, Env0, Idx, When, ColTabs, IdCols, C, Env-Eqs-St0, Env1-Eqs1-St) :-
     memberchk(C-T, ColTabs),
-    read_table(T, Idx, Val, St0, St1),
+    read_table(T, Idx, When, Val, St0, St1),
     nth1(C, Args, A),
     (   var(A), \+ env_bound(Env0, A), \+ env_bound(Env, A)
     ->  ( memberchk(C, IdCols) -> Pos = valid ; Pos = none ),

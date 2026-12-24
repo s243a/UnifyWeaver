@@ -1563,6 +1563,19 @@ slots and width `M`. The stored form emits about `2·S`, whatever `M` is.
   one, so the same argument holds. It is an invariant of the lowering
   **[dot]**: the pass that decides builds the whole list, and never relies
   on an earlier pass's stores.
+- **Guarded reads.** A slot scan keeps a present flag and one table per
+  other column for each slot, and most slots of most rows are empty. The
+  scan under a `findall/3` reads a slot's value cells only where the flag is
+  set: `index_read` carries `when`, the flag's wire, and the kernel's load
+  is predicated on it. The cells of an absent slot hold 0 in the table, so
+  the wire is the same with or without the guard, and a backend without
+  predicated loads may ignore `when`. Existence still comes from the flag,
+  never from the value, so a present 0 is an answer. The guard is the flag
+  alone, not the width or the row's status: every value that exists is
+  read, and an error after `M` answers still wins **[dot]**. It holds for
+  both packings. `list_reads(all)` (`"list_reads": "all"` from Python)
+  reads every cell, as first built; other scans (`aggregate_all/3`) read
+  as before.
 - **Option.** `list_pack(store)` is the default; `list_pack(select)` keeps
   the first form (`"list_pack": "select"` from Python). A list of maximum
   length 0 has no column to store and lowers as before.
@@ -1572,19 +1585,29 @@ control is 888 ops and 8,516 PTX instructions):
 
 | M | select IR ops | store IR ops | select PTX instructions | store PTX instructions |
 |---:|---:|---:|---:|---:|
-| 4 | 2,817 | 1,238 | 16,749 | 9,929 |
-| 16 | 7,029 | 1,238 | 35,661 | 9,929 |
-| 64 | 23,877 | 1,238 | 111,309 | 9,929 |
-| 175 | 62,835 | 1,235 | 286,223 | 9,907 |
+| 4 | 2,817 | 1,238 | 17,099 | 10,279 |
+| 16 | 7,029 | 1,238 | 36,011 | 10,279 |
+| 64 | 23,877 | 1,238 | 111,659 | 10,279 |
+| 175 | 62,835 | 1,235 | 286,573 | 10,257 |
 
-These are sizes, not times. The GPU comparison (**[dot]**'s plan: the
-fixed trace harness, `powerlaw:6000` at `M = 175` and `matched:6000` at
-`M = 32`, the automatic JIT level beside a fixed level 1, cold load and
-RSS in a process per kernel) is in the benchmark's README once run.
+(Guarded reads; with `list_reads(all)` each kernel has 350 PTX
+instructions fewer and the same ops.)
+
+On the GPU (GTX 1660 SUPER, before guarded reads; the tables are in the
+benchmark's README) the stored form took 38 ms against 143 ms at `M = 175`
+and `R = 262,144`, with 0.45 s of JIT against 85 s. At `M = 4` over the
+same 175 slots it was slower, 32 ms against 9 ms. Both forms load all 350
+cells of a row whose mean number of answers is 1, and the count control,
+which needs only the 175 flags, takes 13 ms. The hypothesis is that these
+loads and their order, not the packing, set the time there; guarded reads
+are the test of it, both packings with and without them at the same JIT
+levels (**[dot]**'s 2 × 2). Until that has run, `list_pack(store)` as the
+default is provisional.
 
 Tests: `StablePackTest` in `tests/test_ptx_rows.py` (both forms against
 SWI, raw columns with every unwritten cell a NaN, the cases above, random
-relations, looped passes, size against `M`), `list_store_ops` and
+relations, looped passes, size against `M`, guarded reads with a NaN in
+every absent cell), `list_store_ops` and
 `list_pack_option` in `tests/test_ptx_row_lower.pl`; GPU check 26.
 
 ## 11. An in-kernel loop

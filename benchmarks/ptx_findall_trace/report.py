@@ -75,7 +75,8 @@ def compare_table(recs: List[Dict[str, Any]]) -> str:
     """``--compare`` runs (step 4): one line per role, JIT level and batch."""
     rows = ["| workload | pred | M | role | IR ops | JIT level | JIT s alone | RSS MB alone | R | kernel ms | op ms | e2e ms |",
             "|---|---|---:|---|---:|---|---:|---:|---:|---:|---:|---:|"]
-    label = {"findall": "store", "select": "select", "count": "count"}
+    label = {"findall": "store", "select": "select", "count": "count",
+             "findall_all": "store, all reads", "select_all": "select, all reads"}
     for r in recs:
         if r.get("kind") != "gpu" or "select_ir_ops" not in r:
             continue

@@ -49,6 +49,7 @@ GPU checks are in ``examples/ptx_rows/gpu_check.py``.
 from __future__ import annotations
 
 import json
+import math
 import random
 import re
 import shutil
@@ -1292,6 +1293,26 @@ def raw_row(rp, row):
     return raw_kernel(rp, row)[:2]
 
 
+def guarded_loads(rp):
+    return [i for i in rp.prog.ir if i[0] == "ld_tab_if"]
+
+
+def poison(rp, export, present):
+    """The kernel's resident tables with a NaN in every value cell of a
+    guarded read whose flag is 0 (``present`` False) or 1 (True): (tables,
+    how many cells)."""
+    case = export["case"]
+    reads = {o["out"]: o for o in case["ops"] if o["op"] == "index_read"}
+    pairs = {(reads[o["when"]]["table"], o["table"]) for o in reads.values() if "when" in o}
+    cells, n = list(rp.host_tables), 0
+    for flags, values in pairs:
+        at = rp.prog.table_offset[values]
+        for i, f in enumerate(case["state0"]["tables"][flags]):
+            if bool(f) == present:
+                cells[at + i], n = math.nan, n + 1
+    return cells, n
+
+
 def list_elem_columns(rp):
     return [rp.kernel_outputs.index(e) for _w, es in rp.prog.lists.values() for e in es]
 
@@ -1434,6 +1455,75 @@ class StablePackTest(unittest.TestCase):
         with self.assertRaisesRegex(R.Refused, "kernel_too_large"):
             R.lower([], "list_depth/3", PACK_FACTS, program_text=PACK,
                     options={"max_ops": 110, "list_pack": "select"})
+
+    def test_guarded_reads(self):
+        # list_reads(guarded), the default: no load of a value cell whose
+        # slot has no fact, and the same row in every column as with
+        # list_reads(all), first errors included.
+        for pack in ("store", "select"):
+            for pred, facts, text, rows in (
+                    [(p, PACK_FACTS, PACK, r) for p, r in PACK_CASES.items()]
+                    + [(p, AGG_FACTS, FINDALL, r) for p, r in FINDALL_CASES.items()]):
+                on, off = (R.RowPredicate(R.lower([], pred, facts, program_text=text,
+                                                  options=dict(o, list_pack=pack)))
+                           for o in ({}, {"list_reads": "all"}))
+                self.assertFalse(guarded_loads(off))
+                for row in rows:
+                    if not on.input_bad(row):
+                        self.assertEqual(raw_steps(on, row), raw_steps(off, row), (pred, pack, row))
+        # wit/2 has five slots, each with one value table; X = 2 has two
+        # facts, the first with value 0 (present, and read), X = 4 five, X = 5
+        # none. Every present value is read, past max_length(4) too.
+        text = PACK.replace("late_fail(X, L) :- findall(Y, wit(X, Y), L), X < 4.",
+                            "late_fail(X, L) :- findall(Y, wit(X, Y), L).").replace(
+                            "late_fail/2, 2, max_length(5)", "late_fail/2, 2, max_length(4)")
+        for pack in ("store", "select"):
+            export = R.lower([], "late_fail/2", PACK_FACTS, program_text=text,
+                             options={"list_pack": pack})
+            rp = R.RowPredicate(export)
+            loads = guarded_loads(rp)
+            self.assertEqual(len(loads), 5)
+            self.assertEqual(sum(i[0] == "ld_tab" for i in rp.prog.ir), 5)     # the flags
+            self.assertEqual([g["outputs"][0] for g in rp.run_cpu([[1], [2], [5]])],
+                             [[7, 8, 9], [0, 5], []])
+            self.assertEqual(raw_row(rp, [4])[1], R.ROW_INCOMPLETE)
+            # A NaN in every absent cell changes nothing; one in every
+            # present cell ends each row that has a fact, over the width
+            # too (paranoid: a check of every value that is read).
+            par = R.RowPredicate(export, paranoid=True)
+            clean = [raw_row(par, [x]) for x in range(1, 6)]
+            par.host_tables, n = poison(par, export, False)
+            self.assertEqual(n, 25 - 10)
+            self.assertEqual([raw_row(par, [x]) for x in range(1, 6)], clean)
+            par.host_tables, n = poison(par, export, True)
+            self.assertEqual(n, 10)
+            bad = R.ROW_CHECK_FAILED
+            self.assertEqual([raw_row(par, [x])[1] for x in range(1, 6)],
+                             [bad, bad, R.ROW_OK, bad, R.ROW_OK])
+            # In PTX each is a predicated load after a zero, and nothing else
+            # loads that cell.
+            for ins in loads:
+                self.assertIn(f"    mov.f32 {ins[1]}, 0f00000000;\n    shl.b64 %ix, {ins[3]}, 2;\n"
+                              f"    add.u64 %ax, %pt, %ix;\n    @{ins[4]} ld.global.f32 {ins[1]}, "
+                              f"[%ax+{4 * ins[2]}];\n", rp.ptx)
+        # Only a list's scan is guarded: a count beside none.
+        rp = R.RowPredicate(R.lower([], "common/3", AGG_FACTS, program_text=AGG))
+        self.assertFalse(guarded_loads(rp))
+        with self.assertRaisesRegex(R.Refused, "list_reads"):
+            R.lower([], "fonds/2", AGG_FACTS, program_text=FINDALL, options={"list_reads": "some"})
+
+    def test_guarded_cells_are_zero(self):
+        # What `when` promises: the cell is 0 wherever the flag is 0.
+        for pred in PACK_CASES:
+            case = R.lower([], pred, PACK_FACTS, program_text=PACK)["case"]
+            reads = {o["out"]: o for o in case["ops"] if o["op"] == "index_read"}
+            tables = case["state0"]["tables"]
+            hit = [(tables[reads[o["when"]]["table"]], tables[o["table"]], reads[o["when"]]["index"],
+                    o["index"]) for o in reads.values() if "when" in o]
+            self.assertTrue(hit)
+            for flags, cells, i, j in hit:
+                self.assertEqual((len(flags), i), (len(cells), j))
+                self.assertFalse([c for f, c in zip(flags, cells) if not f and c])
 
     def test_paranoid(self):
         for pred, text, facts, rows in [("three/3", PACK, PACK_FACTS, PACK_CASES["three/3"]),

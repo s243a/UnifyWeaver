@@ -211,7 +211,9 @@ matched the reference, SWI and the simulator in both forms):
 | matched:6000 | kids | 32 | 4 | 529 / 237 / 173 | 3,164 / 1,921 / 1,652 |
 | matched:6000 | kids | 32 | 32 | 2,346 / 234 / 173 | 11,234 / 1,899 / 1,652 |
 
-The GPU comparison has not run yet. What it measures ([dot]'s plan):
+(Before guarded reads, which add 2 PTX instructions a slot and no op.)
+
+What the GPU comparison measures ([dot]'s plan):
 
 - the first pair is `powerlaw:6000` at M = 175 and `matched:6000` at
   M = 32, where every row finishes; M = 4 is there to catch a loss at
@@ -238,6 +240,49 @@ python3 $T gpu --synthetic powerlaw:6000 --preds kids,ups --M 4,full --R 1024,16
 python3 $T gpu --synthetic matched:6000 --histogram $H --preds kids --M 4,full \
   --R 1024,16384,262144 --compare --jit-levels auto,1 --cold-alone --out $O/pack_matched.jsonl
 python3 benchmarks/ptx_findall_trace/report.py $O/pack_smoke.jsonl $O/pack_public.jsonl $O/pack_matched.jsonl
+```
+
+### First GPU run (376590c, GTX 1660 SUPER)
+
+All 26 GPU checks passed, and no row was wrong in any role, level or
+config. Full tables: [results/PACK_TABLES.md](results/PACK_TABLES.md).
+Kernel ms at R = 262,144; store and count at the automatic level, select at
+level 1 (its automatic level); JIT and RSS each in a process of its own:
+
+| workload | S | M | JIT s store / select | RSS MB store / select | store | select | count |
+|---|---:|---:|---|---|---:|---:|---:|
+| powerlaw:6000 kids | 175 | 175 | 0.45 / 85.0 | 973 / 2,965 | 38.2 | 142.7 | 12.8 |
+| powerlaw:6000 kids | 175 | 4 | 0.33 / 0.86 | 893 / 896 | 31.7 | 8.7 | 13.0 |
+| matched:6000 kids | 32 | 32 | 0.12 / 0.27 | 797 / 772 | 1.99 | 1.99 | 0.46 |
+
+Storing wins at full width and removes the JIT cost. At M = 4 over 175
+slots it is 3.6 times slower (37.1 against 12.3 ms end to end), at
+R = 16,384 level, at R = 1,024 faster. [dot]: too large a loss to accept as
+the default everywhere.
+
+### Second GPU run: guarded reads, two by two
+
+Every kernel above loads 350 table cells a row, a flag and a value per
+slot, for a mean of one answer. §10.7's guarded reads skip the value where
+the flag is 0. Whether that explains M = 4 is a hypothesis; the test is
+each packing with and without the guard at the same JIT levels, the count
+control unchanged ([dot]). `dense:6000:32` has every slot of every row in
+use, so the guard saves nothing there. Results: not run yet.
+
+`sass_loads.py` counts the loads in the machine code and how many are
+predicated, to see that the guard survives `ptxas`.
+
+```bash
+T=benchmarks/ptx_findall_trace/findall_trace.py; O=~/.cache/ptx_findall_trace
+H=benchmarks/ptx_findall_trace/results/stats_bins.json
+B="--preds kids --R 1024,16384,262144 --compare --reads both --jit-levels auto,1 --cold-alone"
+python3 examples/ptx_rows/gpu_check.py
+python3 benchmarks/ptx_findall_trace/sass_loads.py powerlaw:6000 4 $O/sass
+python3 $T gpu --synthetic powerlaw:6000 --M 4 $B --out $O/reads.jsonl
+python3 $T gpu --synthetic matched:6000 --histogram $H --M full $B --out $O/reads.jsonl
+python3 $T gpu --synthetic dense:6000:32 --M full $B --out $O/reads.jsonl
+python3 $T gpu --synthetic powerlaw:6000 --M full $B --out $O/reads.jsonl     # the long one
+python3 benchmarks/ptx_findall_trace/report.py $O/reads.jsonl
 ```
 
 ## CPU results (public synthetic, main 170d09c)

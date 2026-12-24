@@ -86,6 +86,9 @@ _EXACT_MSG = (
 #   ("ld_wire", dst_f, k)            dst = slots[k]
 #   ("st_wire", k, src_f)            slots[k] = src
 #   ("ld_tab", dst_f, off, idx_l)    dst = tables[off + idx]
+#   ("ld_tab_if", dst_f, off, idx_l, p)
+#                                    the same where p holds, else dst = 0
+#                                    and nothing is loaded
 #   ("st_tab", pos, src_f)           tables[pos] = src
 #   ("mov_f", dst_f, float)          ("mov_l", dst_l, int)   ("mov_p", dst_p, bool)
 #   ("cvt_l_f", dst_l, src_f)        cvt.rzi.s64.f32
@@ -554,6 +557,10 @@ class _Lowerer:
         self.bind(out, self.const_f(iv))
 
     def op_index_read(self, op: Mapping[str, Any]) -> None:
+        """``out = table[index]``. An optional ``when`` is a 0/1 wire and a
+        promise by whoever wrote the op: the cell is 0 wherever ``when`` is
+        0 (note §10.7). The value is the same with or without it, so other
+        backends may ignore it; here no load runs where it is 0."""
         out = op["out"]
         tname = op["table"]
         i = self.read(op["index"])
@@ -575,7 +582,12 @@ class _Lowerer:
             c2 = self.reg("s64")
             self.emit("min_l", c2, c1, n - 1)
             gathered = self.reg("f32")
-            self.emit("ld_tab", gathered, self.table_offset[tname], c2)
+            if op.get("when") is None:
+                self.emit("ld_tab", gathered, self.table_offset[tname], c2)
+            else:
+                when = self.reg("pred")
+                self.emit("setp", "ne", "f32", when, self.read(op["when"]), 0.0)
+                self.emit("ld_tab_if", gathered, self.table_offset[tname], c2, when)
         self.read_check(f"index_read_value({tname})", gathered, active=inb)
         fail0 = self.cur["fail"]
         val = self.reg("f32")
@@ -782,6 +794,12 @@ def _emit_body(prog: CircuitProgram, *, ld_wire, st_wire, st_tab, st_list) -> Li
             lines.append(f"    shl.b64 %ix, {idx}, 2;")
             lines.append("    add.u64 %ax, %pt, %ix;")
             lines.append(f"    ld.global.f32 {dst}, [%ax+{4 * off}];")
+        elif op == "ld_tab_if":
+            _, dst, off, idx, p = ins
+            lines.append(f"    mov.f32 {dst}, {_f32_hex(0.0)};")
+            lines.append(f"    shl.b64 %ix, {idx}, 2;")
+            lines.append("    add.u64 %ax, %pt, %ix;")
+            lines.append(f"    @{p} ld.global.f32 {dst}, [%ax+{4 * off}];")
         elif op == "st_tab":
             lines += st_tab(ins[1], ins[2])
         elif op == "st_list":
@@ -1045,6 +1063,8 @@ def simulate(
             slots[ins[1]] = reg[ins[2]]
         elif op == "ld_tab":
             reg[ins[1]] = tables[ins[2] + reg[ins[3]]]
+        elif op == "ld_tab_if":
+            reg[ins[1]] = tables[ins[2] + reg[ins[3]]] if reg[ins[4]] else 0.0
         elif op == "st_tab":
             tables[ins[1]] = reg[ins[2]]
         elif op == "st_list":
