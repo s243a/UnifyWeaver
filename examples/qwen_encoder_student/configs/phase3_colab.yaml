@@ -1,0 +1,6 @@
+# Phase 3 is not implemented (waits on #4478); this only writes not_run.
+phase: 3
+device: gpu
+output_dir: outputs
+data: {kind: synthetic, seed: 7}
+colab: {mount_drive: false}

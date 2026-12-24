@@ -1,0 +1,33 @@
+# Fixed-pooler comparison, frozen Qwen, local GPU, synthetic data only.
+# Only `pooling` varies; everything else in the contract and the student
+# run is held fixed. Centering is refit per pooler; selection is on
+# validation KL; held-out KL goes to heldout_locked.json.
+#
+# Memory: Qwen is frozen (no backward through it). encode_batch 8 x
+# max_tokens 64 = at most 512 tokens per forward pass, no checkpointing.
+phase: pooling
+device: gpu
+output_dir: outputs
+data: {kind: synthetic, seed: 7, folders: 200, roots: 4, max_depth: 5, queries: 2000}
+seeds: [7, 8, 9]
+run:
+  tau: 1.0
+  l2: 0.01
+  batch: 8
+  steps: 1000
+  report_every: 100
+  eval_at: [0, 500, 1000]
+  evaluated_step: 1000
+  optimizer: {name: sgd, lr: 0.1}
+dtype: fp16            # passed the local fp16 health check (local_fp16_check)
+subject_encoder: qwen
+poolers: [last_token, mean, position_weighted]
+encoders:
+  qwen:
+    source: {kind: checkpoint, path: Qwen/Qwen2.5-Coder-0.5B,
+             revision: 8123ea2e9354afb7ffcc6c8641d1b2f5ecf18301,
+             sha256: 6857e95a7acbbdb48871b135da052bcb5fc9d834e0d977ce861ec9983d3fe7f1,
+             tokenizer_sha256: 5df480d65865ad477bd2818c1c1068c7d0c50e56daaa03711523f2f9a4b7f978}
+    contract: {dim: 896, layer: last, final_norm: true, pooling: last_token, eos: append,
+               padding: right, normalize: center_then_l2, max_tokens: 64}
+    encode_batch: 8

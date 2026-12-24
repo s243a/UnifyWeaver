@@ -1,0 +1,24 @@
+# Fixed-pooler comparison at tiny scale on CPU: code paths only.
+phase: pooling
+device: cpu
+output_dir: outputs
+data: {kind: synthetic, seed: 7, folders: 15, roots: 2, max_depth: 3, queries: 48}
+seeds: [7, 8]
+run:
+  tau: 1.0
+  l2: 0.01
+  batch: 8
+  steps: 10
+  report_every: 5
+  eval_at: [0, 10]
+  evaluated_step: 10
+  optimizer: {name: sgd, lr: 0.1}
+dtype: fp32
+subject_encoder: qwen
+poolers: [last_token, mean, position_weighted]
+encoders:
+  qwen:
+    source: {kind: tiny_random, family: qwen2, seed: 0, hidden: 64, layers: 3, heads: 4, kv_heads: 2}
+    contract: {dim: 64, layer: last, final_norm: true, pooling: last_token, eos: append,
+               padding: right, normalize: center_then_l2, max_tokens: 64}
+    encode_batch: 8
