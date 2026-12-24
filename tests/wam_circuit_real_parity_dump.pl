@@ -288,6 +288,20 @@ program(invalid_guard, [real(x, 2), bit(g, 2), bit(h, 2)],
         [out(c, band(0)), out(y, tol(1.0e-6, 1.0e-6)), out(z, tol(1.0e-6, 1.0e-6))],
         member(G-H, [[1, 1]-[1, 1], [1, 0]-[1, 1], [1, 0]-[1, 0], [0, 0]-[0, 0]]),
         [x = [1.0, -1.0], g = G, h = H]).
+% Truth tables of the bit ops, read through what each one activates. In the
+% second case the compare has no answer in the last three lanes, and only a
+% deciding operand keeps "and" and "or" usable there.
+program(bit_tables, [real(x), real(v, 4), bit(g, 4), bit(h, 4), bit(k, 4), bit(j, 4)],
+        [ c := ops([compare(c, >, v, 0.0, g)]),
+          a := ops([bit_op(a, and, [c, h])]),
+          o := ops([bit_op(o, or, [c, k])]),
+          n := ops([bit_op(n, not, [j])]),
+          ya := ops([real(ya, exp, [x], a)]),
+          yo := ops([real(yo, exp, [x], o)]),
+          yn := ops([real(yn, exp, [x], n)]) ],
+        [out(ya, tol(1.0e-6, 1.0e-6)), out(yo, tol(1.0e-6, 1.0e-6)), out(yn, tol(1.0e-6, 1.0e-6))],
+        member(G-H-K, [[1, 1, 1, 1]-[1, 0, 1, 0]-[1, 0, 1, 0], [1, 0, 0, 0]-[1, 0, 0, 0]-[0, 1, 1, 1]]),
+        [x = 1.0, v = [1.0, 1.0, -1.0, -1.0], g = G, h = H, k = K, j = [0, 1, 0, 1]]).
 % The first failing op wins, and the first cause in the table within it.
 program(first_error, [real(x, 3)],
         [ a := ops([real(a, log, [x], 1)]),

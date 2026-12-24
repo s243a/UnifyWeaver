@@ -1200,6 +1200,14 @@ all Stage 1 bundles. Details and references:
   [WAM_CIRCUIT_EXP_LOG_PROPOSAL.md](WAM_CIRCUIT_EXP_LOG_PROPOSAL.md).
   Tests: `tests/test_wam_circuit_count_gate.pl`; NumPy, JAX and
   PTX-simulator parity: `tests/test_wam_circuit_count_gate_parity.py`.
+- **Real circuits (exp, log and functions of them).**
+  `src/unifyweaver/targets/wam_circuit_real.pl` defines a separate circuit
+  term with float32 wires for relaxed and soft computations, with an
+  `eval_error` status and error limits fixed before testing. Exact circuits
+  don't change. Design and measured errors: section 2.6 of
+  [WAM_CIRCUIT_EXP_LOG_PROPOSAL.md](WAM_CIRCUIT_EXP_LOG_PROPOSAL.md).
+  Tests: `tests/test_wam_circuit_real.pl`; NumPy and JAX parity:
+  `tests/test_wam_circuit_real_parity.py`.
 - **Number representation.** Proposed, not implemented: digit-phase codes
   with a compiler-selected number of components per digit (A14,
   [WAM_CIRCUIT_NUMBERS_PROPOSAL.md](WAM_CIRCUIT_NUMBERS_PROPOSAL.md)).

@@ -290,7 +290,10 @@ check_op(logsumexp(Out, X, Mask, Active, Range), T0, T) :- !,
     ;   operand_shape(T0, bit, Mask, S) -> true
     ;   domain_error(mask_of(X), Mask)
     ),
-    (   active_shape(Out, Active, 1, T0, 1) -> true ; domain_error(scalar_active(Out), Active) ),
+    (   Active == 1 -> true
+    ;   operand_shape(T0, bit, Active, 1) -> true
+    ;   domain_error(scalar_active(Out), Active)
+    ),
     (   Range == finite -> declare(Out, real, 1, T0, T)
     ;   Range = extended(R), R == neg_inf -> declare(Out, extended, 1, T0, T)
     ;   domain_error(logsumexp_range, Range)

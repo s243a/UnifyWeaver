@@ -1,0 +1,140 @@
+:- encoding(utf8).
+% SPDX-License-Identifier: MIT OR Apache-2.0
+% Copyright (c) 2026 John William Creighton (@s243a)
+%
+% Real circuits (wam_circuit_real): float32 rounding, the static checks, the
+% lowering of arithmetic expressions, the reference evaluator's status and
+% validity rules, and the separation from exact circuits. Backend parity is
+% in tests/test_wam_circuit_real_parity.py.
+%
+%   swipl -q -g run_tests -t halt tests/test_wam_circuit_real.pl
+
+:- use_module(library(plunit)).
+:- use_module(library(lists)).
+:- use_module(library(apply)).
+:- use_module(library(random)).
+:- use_module('../src/unifyweaver/targets/wam_circuit_real').
+:- use_module('../src/unifyweaver/targets/wam_circuit_ir').
+
+:- begin_tests(real_float32).
+
+test(round_known, true(Fs == [1.0, 0.10000000149011612, 16777216.0, 16777220.0, 0.0, 0.0, -2.5])) :-
+    % 2^24 + 1 and 2^24 + 3 are ties, and go to even.
+    maplist(f32_round, [1, 0.1, 16777217, 16777219, 0, 1.0e-39, -2.5], Fs).
+test(round_overflow, true(A-B-C == 3.4028234663852886e38-inf-neg_inf)) :-
+    % 2^128 - 2^103 is halfway between the largest float32 and 2^128.
+    Half is 2 ** 128 - 2 ** 103, Below is Half - 1, Neg is -Half,
+    f32_round(Below, A), f32_round(Half, B), f32_round(Neg, C).
+test(round_flush, true(A-B == 1.1754943508222875e-38-0.0)) :-
+    Tiny is 2.0 ** -126, f32_round(Tiny, A),
+    Sub is Tiny * 0.75, f32_round(Sub, B).
+test(bits_round_trip) :-
+    set_random(seed(1)),
+    forall(between(1, 2000, _),
+           ( random_between(0x00800000, 0x7f7fffff, M), random_member(S, [0, 0x80000000]),
+             B is M \/ S, f32_bits(F, B), f32_bits(F, B1), assertion(B1 =:= B) )).
+
+:- end_tests(real_float32).
+
+:- begin_tests(real_check).
+
+c(Ops, real_circuit([real(x), real(v, 3), real(w, 2), bit(g), bit(m, 3)], Ops, [out(y, tol(0, 0))])).
+check(Ops) :- c(Ops, C), cir_real_check(C).
+
+test(ok) :- check([real(y, exp, [v], m)]).
+test(vector_active_over_scalar) :- check([real(y, exp, [x], m)]).
+test(unknown_fn, error(domain_error(real_fn, sin))) :- check([real(y, sin, [x], 1)]).
+test(reduction_is_no_elementwise_fn, error(domain_error(real_fn, _))) :-
+    check([real(y, logsumexp, [v, m], 1)]).
+test(arity, error(domain_error(real_args(exp, 1), _))) :- check([real(y, exp, [x, x], 1)]).
+test(unknown_wire, error(existence_error(real_wire, q))) :- check([real(y, exp, [q], 1)]).
+test(kind, error(type_error(wire(real), g-bit))) :- check([real(y, exp, [g], 1)]).
+test(guard_kind, error(type_error(wire(bit), x-real))) :- check([real(y, exp, [x], x)]).
+test(sizes, error(domain_error(shapes(y, _), _))) :- check([real(y, add, [v, w], 1)]).
+test(redefined, error(permission_error(redefine, real_wire, x))) :-
+    check([real(x, exp, [x], 1), real(y, exp, [x], 1)]).
+test(scalar_members, error(type_error(real_vector, x))) :- check([logsumexp(y, x, 1, 1, finite)]).
+test(vector_active_on_reduction, error(domain_error(scalar_active(y), m))) :-
+    check([logsumexp(y, v, 1, m, finite)]).
+test(constant_overflow, error(domain_error(float32, 1.0e39))) :- check([real(y, add, [x, 1.0e39], 1)]).
+test(extended_is_output_only, error(type_error(wire(real), e-extended))) :-
+    check([logsumexp(e, v, m, 1, extended(neg_inf)), real(y, neg, [e], 1)]).
+test(no_nan_option, error(domain_error(logsumexp_range, extended(nan)))) :-
+    check([logsumexp(y, v, m, 1, extended(nan))]).
+test(exact_op, error(domain_error(real_op, _))) :- check([affine(y, 0, [1 * x])]).
+test(output_is_an_input, error(existence_error(real_op_result, x))) :-
+    cir_real_check(real_circuit([real(x)], [], [out(x, tol(0, 0))])).
+test(bit_needs_band, error(domain_error(output_tolerance(y, bit), _))) :-
+    check([compare(y, >, x, 0, 1)]).
+
+:- end_tests(real_check).
+
+:- begin_tests(real_lower).
+
+test(sigmoid_gate, true(Ops == [real(y_1, sub, [k, kmin], 1), real(y_2, add, [y_1, 0.5], 1),
+                                real(y_3, div, [y_2, tau], 1), real(y, sigmoid, [y_3], 1)])) :-
+    cir_real_lower(y, sigmoid((k - kmin + 0.5) / tau), Ops).
+test(conditional, true(Ops == [compare(y_1, >, x, 0, 1), bit_op(y_2, not, [y_1]),
+                               real(y_3, log, [x], y_1), real_select(y, y_1, y_3, 0, 1)])) :-
+    cir_real_lower(y, ( x > 0 -> log(x) ; 0 ), Ops).
+test(members_run_under_the_mask, true(Ops == [real(y_1, div, [x, t], m),
+                                              logsumexp(y, y_1, m, 1, finite)])) :-
+    cir_real_lower(y, logsumexp(x / t, m), Ops).
+test(bare_wire, true(Ops == [real(y, add, [x, 0.0], 1)])) :- cir_real_lower(y, x, Ops).
+test(no_primitive, error(no_primitive(sin/1))) :- cir_real_lower(y, sin(x), _).
+test(bad_condition, error(domain_error(real_condition, _))) :-
+    cir_real_lower(y, ( x =:= 0 -> 1 ; x ), _).
+% A nested conditional: the inner branches run only inside the outer one.
+test(nested, true(Vs == [-1.0, 0.0, 0.6931471824645996])) :-
+    cir_real_lower(y, ( x > 0 -> ( x > 1 -> log(x) ; 0 * log(x) ) ; -1 ), Ops),
+    cir_real_eval(real_circuit([real(x, 3)], Ops, [out(y, tol(0, 1.0e-6))]),
+                  [x = [0.0, 0.5, 2.0]], [y = Vs0], ok),
+    maplist([A, B]>>( B is A + 0.0 ), Vs0, Vs).
+
+:- end_tests(real_lower).
+
+:- begin_tests(real_eval).
+
+one(Fn, X, S, V) :-
+    cir_real_eval(real_circuit([real(x)], [real(y, Fn, [x], 1)], [out(y, tol(0, 0))]),
+                  [x = X], Out, S),
+    ( Out = [y = V] -> true ; V = none ).
+
+% Section 2.5's table, under the float32 contract.
+test(domain_table) :-
+    forall(member(Fn-X-S, [ log-0.0-eval_error(0, domain), log-(-1.0)-eval_error(0, domain),
+                            log-1.0e-39-eval_error(0, domain),
+                            exp-1000.0-eval_error(0, overflow), exp-(-1000.0)-ok,
+                            exp-nan-eval_error(0, non_finite), abs-inf-eval_error(0, non_finite),
+                            logit-1.0-eval_error(0, domain), log1p-(-1.0)-eval_error(0, domain) ]),
+           ( one(Fn, X, S1, _), assertion(S1 == S) )).
+test(exp_limit) :-
+    forall(real_limit(Fn, Max),
+           ( f32_bits(Max, B), B1 is B + 1, f32_bits(Above, B1),
+             one(Fn, Max, S0, V), one(Fn, Above, S1, _),
+             assertion(S0 == ok), assertion(V > 3.4e38),
+             assertion(S1 == eval_error(0, overflow)) )).
+test(underflow_flushes, true(V == 0.0)) :- one(exp, -88.0, ok, V).
+test(mirror) :-
+    % sigmoid(-x) = 1 - sigmoid(x), logit(1 - p) = -logit(p).
+    forall(member(X, [0.0, 0.5, 3.0, 10.0]),
+           ( real_ref(sigmoid, [X], S), Y is -X, real_ref(sigmoid, [Y], T),
+             assertion(abs(S + T - 1.0) < 1.0e-15),
+             real_ref(logit, [T], L), assertion(abs(L + X) < 1.0e-11) )).
+test(host_value_must_be_float32, error(domain_error(float32(x), 0.1))) :- one(exp, 0.1, _, _).
+test(bit_input, error(domain_error(bit(g), 2))) :-
+    cir_real_eval(real_circuit([bit(g)], [real(y, exp, [0], g)], [out(y, tol(0, 0))]), [g = 2], _, _).
+test(inactive_has_no_value, true(Out-S == [y = [none, 1.0]]-ok)) :-
+    cir_real_eval(real_circuit([real(x, 2), bit(g, 2)], [real(y, exp, [x], g)], [out(y, tol(0, 0))]),
+                  [x = [nan, 0.0], g = [0, 1]], Out, S).
+
+:- end_tests(real_eval).
+
+:- begin_tests(real_separation).
+
+test(exact_evaluator_refuses, error(domain_error(circuit_op, _))) :-
+    cir_default_decls(1, 1, Decls),
+    cir_init_state(Decls, S0),
+    cir_eval(Decls, [real(y, exp, [fail], 1)], S0, _).
+
+:- end_tests(real_separation).
