@@ -743,6 +743,167 @@ conformance_query(findall_functor, 'findall_functor_apart/1', [ok], true).
 conformance_query(nan_ident, 'cnan_ident/1', [ok], true).
 
 % ============================================================
+% branch_var, findall_var, cond_cut, clause_cut: what the shared compiler
+% emits for a variable first seen inside a disjunction, an if-then-else, a
+% negation (branch_var) or the goal of findall/3 (findall_var) and read after
+% it, and for a cut nested in a condition (cond_cut) or standing in a branch
+% (clause_cut). See init_branch_vars/3 and visible_cut/1 in wam_target.pl.
+%
+% Each program has exactly two queries, so the CI sample of two always
+% runs both: `all` calls every shape and needs each right answer, `wrong`
+% needs one wrong answer and must fail. A shape leaves its output unbound
+% and tests it afterwards. To find the shape that fails, query
+% bvj_ok/1 or ccu_ok/1 with its name.
+%
+% findall_var and clause_cut are programs of their own because some targets
+% get findall/3 or a plain clause cut wrong whatever the compiler emits. An
+% expected failure there must not hide the other shapes.
+% ============================================================
+:- dynamic user:bvj_p/1, user:bvj_k/2, user:bvj_else/2, user:bvj_then/2, user:bvj_right/1,
+           user:bvj_fail_then/2, user:bvj_neg/1, user:bvj_undone/1, user:bvj_other_arm/1,
+           user:bvj_cond_then/2, user:bvj_nested/2, user:bvj_deep/2, user:bvj_call/2,
+           user:bvj_alias/2, user:bvj_retry/2, user:bvj_once/1, user:bvj_both/2,
+           user:bvj_ok/1.
+user:bvj_p(1).
+user:bvj_p(2).
+user:bvj_k(X, X).
+user:bvj_else(X, Y) :- ( X > 1 -> true ; Z = 1 ), Y = f(Z).
+user:bvj_then(X, Y) :- ( X > 1 -> Z = X ; true ), Y = f(Z, Z).
+user:bvj_right(Y) :- ( fail ; Z = 1 ), Y = f(Z).
+user:bvj_fail_then(X, Y) :- ( X > 1 -> fail ; Z = 1 ), Y = f(Z).
+% The negation binds Z, and undoes it.
+user:bvj_neg(Z1) :- \+ ( user:bvj_p(Z), Z > 5 ), user:bvj_k(Z, 7), Z1 = Z.
+% So does an arm that fails.
+user:bvj_undone(Z1) :- ( user:bvj_p(Z), Z > 5 ; true ), user:bvj_k(Z, 3), Z1 = Z.
+user:bvj_other_arm(Z1) :- ( user:bvj_p(Z), Z > 5 -> true ; user:bvj_k(Z, 4) ), Z1 = Z.
+user:bvj_cond_then(X, Y) :- ( ( X = 1 ; user:bvj_p(Z) ) -> user:bvj_k(Z, Y) ; Y = none ).
+user:bvj_nested(X, R) :-
+    ( X > 1, ( X > 2 -> A = big ; B = mid ), R0 = [A, B] ; R0 = [B] ),
+    R = r(B, R0).
+user:bvj_deep(X, Y) :-
+    ( X > 1 -> ( X > 2 -> ( X > 3 -> Z = 4 ; true ) ; Z = 2 ) ; true ),
+    user:bvj_k(Z, Y).
+user:bvj_call(X, Y) :- ( X > 1 -> true ; Z = 1 ), user:bvj_k(Z, W), user:bvj_k(W, V), Y = f(Z, V).
+user:bvj_alias(X, Y) :- ( X > 1 -> A = Z ; true ), Z = 1, Y = f(Z, A).
+% Its first answer leaves Z unbound; the second comes from bvj_p/1.
+user:bvj_retry(X, Y) :- user:bvj_p(X), ( X > 1 -> Z = X ; true ), user:bvj_k(Z, Y).
+% One goal, with variables live across calls inside it.
+user:bvj_once(Y) :- once(( user:bvj_p(X), ( X > 5 -> true ; Z = X ), user:bvj_k(Z, Y) )).
+user:bvj_both(X, Y) :- ( X > 1 -> Z = a ; Z = b ), Y = f(Z).
+
+user:bvj_ok(all) :-
+    user:bvj_ok(else), user:bvj_ok(then), user:bvj_ok(unbound), user:bvj_ok(right),
+    user:bvj_ok(fail_then), user:bvj_ok(neg), user:bvj_ok(undone), user:bvj_ok(other_arm),
+    user:bvj_ok(cond_then), user:bvj_ok(nested), user:bvj_ok(deep), user:bvj_ok(call),
+    user:bvj_ok(alias), user:bvj_ok(alias_unbound), user:bvj_ok(retry), user:bvj_ok(once),
+    user:bvj_ok(both).
+user:bvj_ok(wrong) :- user:bvj_else(0, Y), Y = f(2).
+user:bvj_ok(else) :- user:bvj_else(0, Y), Y == f(1).
+user:bvj_ok(then) :- user:bvj_then(2, Y), Y == f(2, 2).
+user:bvj_ok(unbound) :- user:bvj_then(0, Y), Y = f(A, B), A = 5, B == 5.
+user:bvj_ok(right) :- user:bvj_right(Y), Y == f(1).
+user:bvj_ok(fail_then) :- user:bvj_fail_then(0, Y), Y == f(1).
+user:bvj_ok(neg) :- user:bvj_neg(Y), Y == 7.
+user:bvj_ok(undone) :- user:bvj_undone(Y), Y == 3.
+user:bvj_ok(other_arm) :- user:bvj_other_arm(Y), Y == 4.
+user:bvj_ok(cond_then) :- user:bvj_cond_then(1, Y), Y = 9, Y == 9.
+user:bvj_ok(nested) :- user:bvj_nested(2, R), R = r(B, L), B == mid, L = [A, C], C == mid, A = 6, A == 6.
+user:bvj_ok(deep) :- user:bvj_deep(2, Y), Y == 2, user:bvj_deep(3, Z), Z = 8, user:bvj_deep(4, W), W == 4.
+user:bvj_ok(call) :- user:bvj_call(0, Y), Y == f(1, 1).
+user:bvj_ok(alias) :- user:bvj_alias(2, Y), Y == f(1, 1).
+user:bvj_ok(alias_unbound) :- user:bvj_alias(0, Y), Y = f(_, A), A = 3, Y == f(1, 3).
+user:bvj_ok(retry) :- user:bvj_retry(X, Y), Y == 2, X == 2.
+user:bvj_ok(once) :- user:bvj_once(Y), Y == 1.
+user:bvj_ok(both) :- user:bvj_both(2, Y), Y == f(a), user:bvj_both(0, Z), Z == f(b).
+
+conformance_program(branch_var, [
+    user:bvj_p/1, user:bvj_k/2, user:bvj_else/2, user:bvj_then/2, user:bvj_right/1,
+    user:bvj_fail_then/2, user:bvj_neg/1, user:bvj_undone/1, user:bvj_other_arm/1,
+    user:bvj_cond_then/2, user:bvj_nested/2, user:bvj_deep/2, user:bvj_call/2,
+    user:bvj_alias/2, user:bvj_retry/2, user:bvj_once/1, user:bvj_both/2,
+    user:bvj_ok/1
+]).
+conformance_query(branch_var, 'bvj_ok/1', [all], true).
+conformance_query(branch_var, 'bvj_ok/1', [wrong], false).
+
+% What the goal of findall/3 binds is undone when it ends.
+:- dynamic user:fvr_p/1, user:fvr_k/2, user:fvr_after/1, user:fvr_ok/1.
+user:fvr_p(1).
+user:fvr_p(2).
+user:fvr_k(X, X).
+user:fvr_after(Z1) :- findall(X, ( user:fvr_p(X), user:fvr_k(X, Z) ), _), user:fvr_k(Z, 7), Z1 = Z.
+user:fvr_ok(all) :- user:fvr_after(Y), Y == 7.
+user:fvr_ok(wrong) :- user:fvr_after(Y), Y == 2.
+
+conformance_program(findall_var, [
+    user:fvr_p/1, user:fvr_k/2, user:fvr_after/1, user:fvr_ok/1
+]).
+conformance_query(findall_var, 'fvr_ok/1', [all], true).
+conformance_query(findall_var, 'fvr_ok/1', [wrong], false).
+
+:- dynamic user:ccu_p/1, user:ccu_or/2, user:ccu_then/2, user:ccu_fail/1, user:ccu_caller/1,
+           user:ccu_neg/1, user:ccu_right/2, user:ccu_ok/1.
+user:ccu_p(1).
+user:ccu_p(2).
+user:ccu_p(3).
+user:ccu_or(X, Y) :- ( ( X = 1 ; X = 2, ! ) -> Y = a ; Y = b ).
+user:ccu_or(_, c).
+user:ccu_then(X, Y) :- ( ( X > 1 -> user:ccu_p(X), ! ; X = 0 ) -> Y = a ; Y = b ).
+user:ccu_then(_, c).
+% The cut removes `true`, so the condition fails; the next clause stays.
+user:ccu_fail(Y) :- ( ( !, fail ; true ) -> Y = then_branch ; Y = else_branch ).
+user:ccu_fail(next_clause).
+user:ccu_caller(X) :- user:ccu_p(X), user:ccu_or(2, _).
+user:ccu_neg(X) :- user:ccu_p(X), \+ ( X = 1 ; X = 2, ! ).
+% The first arm has failed and its choice point is gone when the cut runs;
+% it must still drop ccu_p/1's, so X > 1 is not tried with the next answer.
+% X is an argument: a variable first seen here would put its put_variable
+% between get_level and try_me_else (see cond_level_apart/2 in wam_target.pl).
+user:ccu_right(X, Y) :- ( ( fail ; user:ccu_p(X), ! ), X > 1 -> Y = a ; Y = b ).
+
+user:ccu_ok(all) :-
+    user:ccu_ok(first), user:ccu_ok(next), user:ccu_ok(then), user:ccu_ok(cut_fail),
+    user:ccu_ok(cut_fail_next), user:ccu_ok(caller), user:ccu_ok(neg),
+    user:ccu_ok(right_arm), user:ccu_ok(order).
+user:ccu_ok(wrong) :- user:ccu_or(2, Y), Y == b.
+user:ccu_ok(first) :- once(user:ccu_or(2, Y)), Y == a.
+user:ccu_ok(next) :- user:ccu_or(2, Y), Y == c.
+user:ccu_ok(then) :- user:ccu_then(2, Y), Y == c.
+user:ccu_ok(cut_fail) :- once(user:ccu_fail(Y)), Y == else_branch.
+user:ccu_ok(cut_fail_next) :- user:ccu_fail(Y), Y == next_clause.
+user:ccu_ok(caller) :- user:ccu_caller(X), X == 3.
+user:ccu_ok(neg) :- user:ccu_neg(X), X == 3.
+user:ccu_ok(right_arm) :- user:ccu_right(_, Y), Y == b.
+% Every answer in order, duplicates kept. findall/3 collects into a fresh
+% variable: with a bound result the shared compiler checks nothing.
+% X comes from a disjunction, not from ccu_p/1: Haskell runs the clauses of a
+% predicate with three or more in parallel under findall/3, and then goes on
+% at the wrong place (main does too).
+user:ccu_ok(order) :-
+    findall(X-Y, ( ( X = 1 ; X = 2 ; X = 3 ), user:ccu_or(X, Y) ), L), L = [A, B, C, D, E, F],
+    A == 1-a, B == 1-c, C == 2-a, D == 2-c, E == 3-b, F == 3-c.
+
+conformance_program(cond_cut, [
+    user:ccu_p/1, user:ccu_or/2, user:ccu_then/2, user:ccu_fail/1, user:ccu_caller/1,
+    user:ccu_neg/1, user:ccu_right/2, user:ccu_ok/1
+]).
+conformance_query(cond_cut, 'ccu_ok/1', [all], true).
+conformance_query(cond_cut, 'ccu_ok/1', [wrong], false).
+
+% A cut in a branch, unlike one in a condition, is the clause's.
+:- dynamic user:clc_p/1, user:clc_branch/1, user:clc_ok/1.
+user:clc_p(1).
+user:clc_p(2).
+user:clc_branch(Y) :- ( user:clc_p(_) -> !, Y = a ; Y = b ).
+user:clc_branch(c).
+user:clc_ok(all) :- user:clc_branch(Y), Y == a.
+user:clc_ok(wrong) :- user:clc_branch(Y), Y == c.
+
+conformance_program(clause_cut, [user:clc_p/1, user:clc_branch/1, user:clc_ok/1]).
+conformance_query(clause_cut, 'clc_ok/1', [all], true).
+conformance_query(clause_cut, 'clc_ok/1', [wrong], false).
+
+% ============================================================
 % W3 join / nested-cut regressions (Rattle W3 / #4593)
 %
 % OPT-IN ONLY. Registered as w3_diagnostic_program/2 +
