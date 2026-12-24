@@ -221,7 +221,9 @@ rule(keep_mask_exact_hard, Ins, Defs, Outs) :-
     found(m, Found), keep_mask_defs(Found, Defs), keep_mask_outputs(Outs).
 % softmax(logits / tau), then the weighted sums of the contexts' answers. The
 % weights are divided by their sum: the rounding of the logsumexp is the same
-% factor in each of them, so it cancels.
+% factor in each of them, so it cancels. The rounding of logits / tau does not:
+% the tolerances hold for logits within relaxed_domain/3, and a large common
+% shift can lose the gaps ([16777216, 16777218] / 3 has the gap 1/2, not 2/3).
 rule(context_mix, [real(logits, n), real(for_c, n), real(against_c, n), real(tau)],
      [ z := logits / tau,
        e := exp(z - logsumexp(z)),

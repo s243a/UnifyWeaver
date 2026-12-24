@@ -381,9 +381,13 @@ def trace(case: Mapping[str, Any], inputs: Mapping[str, Any], xp: Any) -> Tuple[
         finite = xp.isfinite(w.value)
         return _flush(xp, xp.where(finite, w.value, np.float32(0.0))), finite
 
-    def cause_of(checks: List[Tuple[Any, int]], on: Any) -> Any:
-        """The smallest cause of a check that fails on an active lane."""
+    def cause_of(checks: List[Tuple[Any, int]], on: Any, shape: Tuple[int, ...]) -> Any:
+        """The smallest cause of a check that fails on an active lane. A check
+        may be a scalar for all lanes, so an op without lanes, which can't
+        fail, needs its shape said."""
         worst: Any = np.int32(OK)
+        if 0 in shape:
+            return worst
         for good, c in reversed(checks):
             if good is not True:
                 bad = xp.any(~good if on is True else on & ~good)
@@ -446,7 +450,7 @@ def trace(case: Mapping[str, Any], inputs: Mapping[str, Any], xp: Any) -> Tuple[
             zero = np.float32(0.0)
             if kind == "sum":
                 checks.append((xp.abs(x) <= sum_limit(x.shape[0]), 4))
-                worst = cause_of(checks, lanes)
+                worst = cause_of(checks, lanes, x.shape)
                 # The members of a failing sum may add up to an infinity.
                 keep = _both(use, worst == OK)
                 y = _flush(xp, xp.sum(xp.where(keep, x, zero), dtype=xp.float32))
@@ -462,7 +466,7 @@ def trace(case: Mapping[str, Any], inputs: Mapping[str, Any], xp: Any) -> Tuple[
                 y = top + _kernel(xp, "log", [xp.where(has, total, np.float32(1.0))])
                 empty = np.int32(OK if op["extended"] else 5)
                 late = xp.where(xp.isfinite(y), np.int32(OK), np.int32(6))
-                worst = cause_of(checks, lanes)
+                worst = cause_of(checks, lanes, x.shape)
                 worst = xp.where(worst != OK, worst, xp.where(has, late, empty))
                 y = xp.where(has, _flush(xp, y), low if op["extended"] else zero)
             # One scalar result, so the lanes' cause is an op's only if active.
@@ -494,8 +498,9 @@ def trace(case: Mapping[str, Any], inputs: Mapping[str, Any], xp: Any) -> Tuple[
                 }[op["rel"]]()  # fmt: skip
                 off = False
             checks = [(ok, 1), (finite, 2)]
+            shape = xp.broadcast_shapes(xp.shape(on), y.shape)
             y = _pick(xp, _both(_both(on, ok), finite), y, off)
-        err_op, err_cause = _latch(xp, i, cause_of(checks, live), err_op, err_cause)
+        err_op, err_cause = _latch(xp, i, cause_of(checks, live, shape), err_op, err_cause)
         env[op["out"]] = _Wire(y, on if on_ok is True else on & on_ok, kind != "compare")
 
     good = err_op < 0

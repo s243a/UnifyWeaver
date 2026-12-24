@@ -418,6 +418,10 @@ def context_mix(logits: Array, for_c: Array, against_c: Array,
     say whether two contexts disagreed or one had a contradiction, so
     inference picks a context by its margin instead (``cir_lower_context_
     pick/4`` in exact mode). Returns ``for``, ``against`` and ``pi``.
+
+    The accuracy limits hold for logits in [-8, 8]. The logits are divided by
+    τ first, so a large common shift loses their gaps: center them before the
+    call if they can be large.
     """
     return _apply("context_mix", logits=logits, for_c=for_c, against_c=against_c,
                   tau=tau)

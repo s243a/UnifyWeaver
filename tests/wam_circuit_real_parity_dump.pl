@@ -363,6 +363,26 @@ program(invalid_guard, [real(x, 2), bit(g, 2), bit(h, 2)],
         [out(c, band(0)), out(y, tol(1.0e-6, 1.0e-6)), out(z, tol(1.0e-6, 1.0e-6))],
         member(G-H, [[1, 1]-[1, 1], [1, 0]-[1, 1], [1, 0]-[1, 0], [0, 0]-[0, 0]]),
         [x = [1.0, -1.0], g = G, h = H]).
+% An op without lanes can't fail, whatever its scalar operands hold: a NaN, a
+% divisor or a log of 0, or an operand without a value (w, inactive). With one
+% lane each of them does. v comes from an always-active op.
+program(Name, [real(x, n), real(s), bit(g)],
+        [ v := ops([real(v, neg, [x], 1)]), w := ops([real(w, neg, [1.0], g)]) | Defs ],
+        [out(v, tol(0, 0))|Outs],
+        member(Xs-S-G, [ []-nan-1, []-0.0-1, []-inf-0, [1.0]-nan-1, [1.0]-0.0-1, [1.0]-2.0-0, [1.0]-2.0-1 ]),
+        [x = Xs, s = S, g = G]) :-
+    member(Name-Defs-Outs,
+           [ no_lanes_add-[y := ops([real(y, add, [v, s], 1)])]-[out(y, tol(0, 0))],
+             no_lanes_div-[y := ops([real(y, div, [v, s], 1)])]-[out(y, tol(0, 0))],
+             no_lanes_compare-[y := ops([compare(y, <, v, s, 1)])]-[out(y, band(0))],
+             no_lanes_select-[ c := ops([compare(c, >, v, 0.0, 1)]),
+                               y := ops([real_select(y, c, v, s, 1)]) ]-[out(y, tol(0, 0))],
+             no_lanes_invalid-[y := ops([real(y, add, [v, w], 1)])]-[out(y, tol(0, 0))],
+             no_lanes_invalid_compare-[y := ops([compare(y, <, v, w, 1)])]-[out(y, band(0))],
+             no_lanes_invalid_select-[ c := ops([compare(c, >, v, 0.0, 1)]),
+                                       y := ops([real_select(y, c, v, w, 1)]) ]-[out(y, tol(0, 0))],
+             no_lanes_reduction-[ a := ops([real(a, add, [v, s], 1)]),
+                                  y := ops([sum(y, a, 1, 1)]) ]-[out(y, tol(0, 0))] ]).
 % Truth tables of the bit ops, read through what each one activates. In the
 % second case the compare has no answer in the last three lanes, and only a
 % deciding operand keeps "and" and "or" usable there.

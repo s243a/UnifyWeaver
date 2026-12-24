@@ -150,7 +150,9 @@ member_limit(16777216).
 %  k * Max with k at most 2^24, which float32 holds exactly; a sum of smaller or
 %  mixed members is no larger, since rounding keeps order. So nothing overflows
 %  and the status is the same on every backend. The rule is stricter than it
-%  must be where members cancel. N counts masked lanes too.
+%  must be where members cancel. N counts masked lanes too. This is about the
+%  status only: the sum's value still depends on the order in its last bits, so
+%  a later guard on a sum that cancels can differ between backends.
 sum_limit(N, Max) :- Max is 2.0 ** (126 - msb(max(N, 1))).
 
 %% real_ref(+Fn, +Args, -Value) is det.

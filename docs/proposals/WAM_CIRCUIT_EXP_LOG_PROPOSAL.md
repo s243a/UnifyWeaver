@@ -281,10 +281,18 @@ cost below.
   the op is an `overflow`. With all members at L and of one sign, every partial
   sum is k · L with k ≤ 2^24, which float32 holds exactly, and N · L < 2^127.
   Rounding keeps order, so smaller or mixed members give no larger partial sum.
-  Hence no order of adding overflows and the status is the same everywhere. It
-  is stricter than needed when members cancel **[dot]**.
+  Hence no order of adding overflows and the op's status is the same
+  everywhere. It is stricter than needed when members cancel **[dot]**. The
+  value still depends on the order in its last bits, so a circuit has to guard
+  a later domain check on a sum that cancels, as 2.6 says of any computed
+  operand **[dot]**.
 - **Softmax** is exp(z − logsumexp(z)) divided by its own sum. The rounding of
-  the logsumexp is a common factor, so the division removes it.
+  the logsumexp is a common factor, so the division removes it. It can't
+  restore what dividing the logits by τ has lost: [0, 2] and
+  [16777216, 16777218] differ by a common shift, but at τ = 3 the second pair's
+  gap in float32 is ½ instead of ⅔, so its second weight is 0.622, not
+  0.661 **[dot]**. The accuracy below is claimed for logits in [−8, 8] only;
+  larger ones should be centered before the call.
 - **Presence** stays a bit wire: an input, or a compare on exact hard scores
   inside the same circuit. Where it is set the defaults are not read, so their
   gradient is exactly 0; no real value reaches an exact circuit.
@@ -331,7 +339,8 @@ to the exact circuits' answers as τ → 0, passes on both modules.
 
 The first version took 18 ms and 4.5 ms. The evaluator now leaves out checks
 whose answer the circuit already fixes, such as the validity of an op that is
-always active. On 120,000 random circuits it gives the same status, op, cause
+always active. On 120,000 random circuits, half of them on vectors without
+lanes, it gives the same status, op, cause
 and values as with every check in place.
 
 **Callers of `relaxed_logic`.** Three demos use it, for `soft_gate` and
