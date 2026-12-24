@@ -48,15 +48,30 @@
 % Both verdict bits are 0 in either case, and the reads use a safe index
 % (Valid * N), so an invalid count can't alias a valid row or trip an
 % out-of-range read. The IR has no bad status of its own (its statuses are
-% ok, fail and incomplete), so bad is an output wire the host must look
-% at; incomplete also latches the circuit's sticky incomplete wire (A4),
-% unless fail already holds.
+% ok, fail and incomplete), so bad is an output wire. A circuit status of ok
+% means that evaluation completed, not that every count was valid: the host
+% must read the status and the bad flags, and never take a malformed count
+% as evidence against. An above-cap count also latches the circuit's sticky
+% incomplete wire (A4), unless fail already holds.
+%
+% Loading. A table term is only data, and a wrong threshold inside the grid
+% would give wrong verdicts under a correct name. cir_load_count_tables/3 is
+% the trusted boundary: it rebuilds each distinct table from its policy and
+% cap and refuses one that differs. State built any other way (a JSON export
+% edited by hand, say) is not checked.
+%
+% Cost. The cap bounds N only. The integers also grow with the prior and
+% with the fractions' denominators, so a policy with huge ones is still
+% exact but can be slow to build.
 %
 % The two bits are soft evidence, for the soft inputs of the staged gate in
 % wam_circuit_gates: hard evidence still overrides them.
 % cir_lower_count_keep_mask/3 does that for a table of candidates. A
 % candidate whose counts are bad or above the cap has no soft verdict, so
-% without hard evidence it is kept, flagged, never pruned.
+% without hard evidence it is kept, flagged, never pruned. Incomplete there
+% means that some soft verdict was not computed: it is raised for any
+% above-cap row, even one that hard evidence decides, and does not
+% invalidate hard decisions or the other rows.
 
 :- module(wam_circuit_count_gate, [
     count_policy/2,             % +Options, -Policy
@@ -287,14 +302,19 @@ cir_count_table(Options, Table) :-
     cir_count_table(Options, Cap, Table).
 
 cir_count_table(Options, Cap, count_table(Policy, Cap, Kmins, Kmaxs)) :-
-    must_be(nonneg, Cap),
-    cir_count_cap(Max),
-    (   Cap =< Max -> true ; domain_error(count_table_cap_at_most(Max), Cap) ),
+    check_cap(Cap),
     count_policy(Options, Policy),
     count_thresholds(Policy, Cap, Kmins, Kmaxs).
 
+check_cap(Cap) :-
+    must_be(nonneg, Cap),
+    cir_count_cap(Max),
+    (   Cap =< Max -> true ; domain_error(count_table_cap_at_most(Max), Cap) ).
+
 %% cir_count_table_names(+Table, -KminName, -KmaxName) is det.
+%  Every use of a table goes through here, so the cap is checked here too.
 cir_count_table_names(count_table(Policy, Cap, _, _), KminName, KmaxName) :-
+    check_cap(Cap),
     count_policy_key(Policy, Key),
     format(atom(KminName), 'cgt_kmin_~w_c~d', [Key, Cap]),
     format(atom(KmaxName), 'cgt_kmax_~w_c~d', [Key, Cap]).
@@ -313,8 +333,25 @@ table_decls(Table, [ state_table(MinT, size(Size), grid(0, Size)),
     Size is Cap + 1.
 
 %% cir_load_count_tables(+Tables, +State0, -State) is det.
+%  Loads each distinct table once, after checking it against the generator.
+%  Two different payloads under one name can't both pass.
 cir_load_count_tables(Tables, S0, S) :-
-    foldl(load_table, Tables, S0, S).
+    list_to_set(Tables, Distinct),
+    maplist(check_table, Distinct),
+    foldl(load_table, Distinct, S0, S).
+
+check_table(Table) :-
+    (   Table = count_table(Policy, Cap, Kmins, Kmaxs)
+    ->  true
+    ;   type_error(count_table, Table)
+    ),
+    check_cap(Cap),
+    count_thresholds(Policy, Cap, Kmins1, Kmaxs1),
+    (   Kmins == Kmins1, Kmaxs == Kmaxs1
+    ->  true
+    ;   count_policy_key(Policy, Key),
+        domain_error(generated_count_thresholds, Key-Cap)
+    ).
 
 load_table(Table, S0, S) :-
     Table = count_table(_, _, Kmins, Kmaxs),
@@ -325,8 +362,11 @@ load_table(Table, S0, S) :-
 %% cir_count_encode(+hits(K, N), -hits(K1, N1)) is det.
 %  Counts as they go on exact wires. Integers in +-2^24 go in unchanged.
 %  Anything else can't be put on a wire, so it is replaced by counts with
-%  the same status under every cap: bad stays bad, and a valid N above
-%  2^24 stays above the cap.
+%  the same status under every cap a table can have (cir_count_cap/1, 2000):
+%  bad stays bad, as hits(-1, 0), and a valid N above 2^24 stays above the
+%  cap, as hits(0, 2^24). These stand-ins only carry the status. They are
+%  not measured counts, so the host keeps the original hits(K, N) for its
+%  own fallback.
 cir_count_encode(hits(K, N), hits(K1, N1)) :-
     cir_fp32_exact_int_max(Max),
     (   exact_count(Max, K), exact_count(Max, N)

@@ -260,10 +260,15 @@ against = valid AND boolean(le(K, Kmax_N))
   `incomplete` [dot]**, which the host may then decide. Both verdict bits
   are masked by validity, and the read uses a safe index, so an invalid
   count can't alias a valid row (PyroLogi #17).
-- As built: the IR has no `bad` status, so `bad` is an output wire the host
-  reads; above-cap counts also latch the IR's own `incomplete`. In a table
-  of candidates, a candidate with either flag gets no soft verdict, so the
-  staged gate keeps it unless hard evidence decides.
+- As built: the IR has no `bad` status, so `bad` is an output wire. A
+  circuit status of `ok` means evaluation completed, not that every count
+  was valid, so the host reads both **[dot]**. Above-cap counts also latch
+  the IR's own `incomplete`. In a table of candidates, a candidate with
+  either flag gets no soft verdict, so the staged gate keeps it unless hard
+  evidence decides.
+- The loader rebuilds each table from its policy and cap and refuses one
+  that differs, so a stale or edited table can't pass under a correct name
+  **[dot]**.
 - `cap + 1 ≤ 2^24`, and within the backend's table size and address
   limits.
 - Set claims ("in the top 10", "in the top 50") use the same table. Only
@@ -295,8 +300,10 @@ Limits:
   **[dot]**. A larger cap (8 MB in int32 at 10^6) waits until the exact
   precompute time has been measured there. **(measured, SWI 9.0.4, cloud
   CPU)** The generator as built sweeps N once instead of summing afresh for
-  each N: 0.02 s at cap 2,000, 0.14 s at 10,000 and 0.86 s at 30,000. So
-  the limit is what was tested, not the time.
+  each N: 0.02 s at cap 2,000, 0.14 s at 10,000 and 0.86 s at 30,000. The
+  cap stays at 2,000, because precompute time is not backend parity, and it
+  bounds N only: a strong prior or large denominators still make the
+  integers, and the precompute, larger **[dot]**.
 - **Integer counts only.** Weighted or fractional counts, such as soft
   membership from relaxed mode, fall outside it.
 - **Non-integer priors** (Jeffreys, Beta(½, ½)) keep monotonicity, but the

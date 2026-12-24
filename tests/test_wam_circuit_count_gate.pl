@@ -159,6 +159,66 @@ test(cap_limit, [throws(error(domain_error(count_table_cap_at_most(2000), 2001),
 :- end_tests(count_thresholds).
 
 % ---------------------------------------------------------------------------
+% The loading boundary: only what the generator builds gets in
+% ---------------------------------------------------------------------------
+
+load(Tables, S) :-
+    cir_count_verdict_decls(Tables, Decls),
+    cir_init_state(Decls, S0),
+    cir_load_count_tables(Tables, S0, S).
+
+% The default table to N = 12 with Kmin(12) one lower: in the grid, still
+% monotone and disjoint, and wrong
+forged(count_table(P, C, Kmins1, Kmaxs)) :-
+    cir_count_table([], 12, count_table(P, C, Kmins, Kmaxs)),
+    append(Init, [Last], Kmins),
+    Last1 is Last - 1,
+    append(Init, [Last1], Kmins1).
+
+:- begin_tests(count_table_loading).
+
+test(built_table_loads) :-
+    cir_count_table([], 12, T),
+    T = count_table(_, _, Kmins, Kmaxs),
+    load([T, T], S),
+    cir_count_table_names(T, A, B),
+    cir_get_table(S, A, GotA), cir_get_table(S, B, GotB),
+    assertion(GotA-GotB == Kmins-Kmaxs).
+
+test(forged_threshold, [throws(error(domain_error(generated_count_thresholds, _-12), _))]) :-
+    forged(T),
+    load([T], _).
+
+test(forged_threshold_in_runner,
+     [throws(error(domain_error(generated_count_thresholds, _-12), _))]) :-
+    forged(T),
+    cir_run_count_verdict(T, hits(11, 12), _).
+
+test(conflicting_same_key, [throws(error(domain_error(generated_count_thresholds, _-12), _))]) :-
+    cir_count_table([], 12, Good),
+    forged(Bad),
+    load([Good, Bad], _).
+
+% The payload of another policy under this policy's name
+test(swapped_policy, [throws(error(domain_error(generated_count_thresholds, _-12), _))]) :-
+    cir_count_table([], 12, count_table(P, C, _, _)),
+    cir_count_table([prior(9, 1)], 12, count_table(_, _, A, B)),
+    load([count_table(P, C, A, B)], _).
+
+test(cap_beyond_limit, [throws(error(domain_error(count_table_cap_at_most(2000), 2001), _))]) :-
+    count_policy([], P),
+    count_thresholds(P, 2001, A, B),
+    load([count_table(P, 2001, A, B)], _).
+
+test(lowering_checks_cap,
+     [throws(error(domain_error(count_table_cap_at_most(2000), 16777216), _))]) :-
+    count_policy([], P),
+    cir_lower_count_verdict(count_table(P, 16777216, [], []), counts(k, n),
+                            verdict(f, a, b, o), _).
+
+:- end_tests(count_table_loading).
+
+% ---------------------------------------------------------------------------
 % Parity with PyroLogi's soft_verdict/3 (verdicts only, no code)
 % ---------------------------------------------------------------------------
 
