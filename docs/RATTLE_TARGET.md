@@ -15,7 +15,8 @@ the `.rt` contract, a pair of spec equations, is read by the search and matched 
 rewrite check's T5 and T6).
 Stage 5's W1 (the baseline WAM's core, `.rs` only, behind `rattle_backend(wam | auto)`)
 W2 (cut, if-then-else, negation and multi-clause dispatch chains) and W3 (all answers)
-are in; see the last three sections.
+are in, and G1 widens the tail and right folds to any step of `+ - *`; see the "Stage 5"
+sections.
 Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
@@ -66,7 +67,7 @@ Two forms, chosen with `rattle_form(plain | dialect)` (default `plain`):
   operator (mixfix) resolution; Rattle hasn't built or proved them.
 - The hook accepts only this exact shape: `p([], A, A)` and
   `p([H|T], Acc, S) :- Acc1 is Acc + H, p(T, Acc1, S)` (or `H + Acc`). Anything else,
-  such as `H + H` or a base case that drops the accumulator, is refused.
+  such as `Acc // H` or a base case that drops the accumulator, is refused.
 - `dialect` emits `.rs` (Rust dialect): the same function without a contract, plus a
   `main` with fixed input (`seed(S)`, `items(L)` options). Checked with the lint, the
   allowlist, and `rustc --edition 2024 -C overflow-checks=on`, then compared with SWI.
@@ -87,7 +88,7 @@ pattern is not enough: the tail recursion hook accepts only `test_sum/3`'s shape
 (and, since S2.1, the steps below), and the linear recursion hook only `factorial/2`'s
 (S2.2) and the right folds' (S2.3, `list_length/2` among them), and the multi-call
 linear recursion hook only Fibonacci's (S2.4), so `is_even/1` (mutual), a right fold
-with the item on the right of the step (`R1 - H`, linear) and a two-call shape that
+with `max` for its step (linear) and a two-call shape that
 multiplies (`F1 * F2`, tree) are each recognised and refused with
 `domain_error(rattle_supported_predicate, _)`. Linear
 recursion treated as tail, fold and general recursion are not asked (deferred in the
@@ -216,8 +217,9 @@ The tail recursion hook accepts four steps, each only in its exact shape (base c
 | `sub` | `Acc - H` | `acc -= item` | `.rt` and `.rs` |
 | `mul` | `Acc * H` | `acc *= item` | `.rt` and `.rs` |
 
-`H - Acc`, `H * Acc`, `Acc + 2`, `Acc - 1`, `Acc * Acc`, `Acc + 1.0` and `H * H` are
-refused. SWI stores `A1 is 1 + Acc` as `A1 is Acc + 1`, so that clause is accepted as
+Any other step of `+ - *` over `Acc`, `H` and integer literals (`H - Acc`, `Acc + 2`,
+`Acc * 10 + H`) is taken since G1 ([below](#stage-5-g1-folds-with-any-arithmetic-step));
+`Acc + 1.0`, another operator and a step with no operation are refused. SWI stores `A1 is 1 + Acc` as `A1 is Acc + 1`, so that clause is accepted as
 `add_one`; the target can't tell the two apart.
 
 Plain form (`.rt`): the same function as `test_sum/3`'s, with the step's loop and
@@ -418,9 +420,9 @@ fn sub_right(items: &[i64]) -> i64 {
 A left-to-right loop would be wrong even for `+`: `[i64::MAX, 1, -1]` overflows left to
 right but not as a right fold (`-1`, `0`, `i64::MAX`). For `-`, items `[10, 3]` from base
 1 give `10 - (3 - 1) = 8`, which catches the wrong order (a left fold gives `-12`) and
-swapped operands alike. Refused: `R1 - H` and `R1 * H` (as S2.1 refuses `H - Acc` and
-`H * Acc`), `R1 + 2`, `H + H`, `H * H`, `R1 * R1`, `H - H`, a base that is a variable,
-a float or an atom, a second base clause, a base on a non-empty list, an extra goal,
+swapped operands alike. Any other step of `+ - *` over `H`, `R1` and integer literals
+is taken since G1 (below). Refused: a step with another operator or with no operation, a
+base that is a variable, a float or an atom, a second base clause, a base on a non-empty list, an extra goal,
 the combine before the call, a call on the whole list, a combine that binds `R1`, and a
 call to a same-named predicate in another module (`other:p(T, R1)`, or the whole body
 qualified, `other:(p(T, R1), R is H + R1)`).
@@ -812,6 +814,100 @@ matches SWI on `-4..40`, 1000, 1001, 100000, 100001 and `i64::MIN`, for `is_even
 clauses in another order), and refuses `2^63`, `abc`, `2.0`, the empty string and a
 missing argument; the fixed `main` matches SWI; and each near-miss shape above is refused
 while the accepted ones are emitted.
+
+## Stage 5, G1: folds with any arithmetic step
+
+The tail recursion hook (S2.1) and the right-fold hook (S2.3) take any step that is an
+expression of one or more `+`, `-` and `*` over the item, the accumulator and integer
+literals (slice G1 of the [stage 5 plan](proposals/RATTLE_STAGE5_WAM_PLAN.md)). The rest
+of each shape stays exact. Both forms are emitted, and the loop, the contract, the
+prefix-fits definition and its name, the driver's checks and the checks made at
+generation are all built from the step's operation tree:
+
+```prolog
+horner([], Acc, Acc).
+horner([H|T], Acc, S) :- Acc1 is Acc * 10 + H, horner(T, Acc1, S).
+```
+
+```rust
+#[partial]
+pub fn horner(items: &[i64], seed: i64) -> i64
+    requires { specs.PrefixFitsAddMulAccLit10Item seed items.now }
+    ensures { result ≡ foldl (λ total x. total *ℤ pos 10 +ℤ x) seed items.now }
+{
+    let mut acc: i64 = seed;
+    for &item in items {
+        acc = acc * 10 + item;
+    }
+    acc
+}
+```
+
+**Intermediate values.** With more than one operation, a step can leave `i64` on the way
+to a value that fits: from `922337203685477581`, `Acc * 10 + -8` is `i64::MAX - 5`, but
+`Acc * 10` is past `i64::MAX` and panics. So the definition bounds every value the step
+evaluates, not only the running ones (dot's note on T3), one `Fits` for each operation
+under the outermost one, in the order the code evaluates them:
+
+```
+pub PrefixFitsAddMulAccLit10Item : ℤ → List ℤ → Type 0
+PrefixFitsAddMulAccLit10Item total [] = Fits 64 total
+PrefixFitsAddMulAccLit10Item total (x ∷ rest) =
+    Fits 64 total
+    × Fits 64 (total *ℤ pos 10)
+    × PrefixFitsAddMulAccLit10Item (total *ℤ pos 10 +ℤ x) rest
+```
+
+The step's own value is the next `total`. An operation that occurs twice is listed twice:
+`Acc + H - (Acc + H)` is 0, but from `i64::MAX` with `[1]` it panics. A right fold's definition is
+`N base rest × Fits 64 I1 × … × Fits 64 E`, with `foldr L base rest` for the accumulator;
+`N base rest` is there for a step that ignores `R1` too, as the Prolog still computes it.
+The one-operation steps of S2.1 and S2.3 have no intermediate value, and their output is
+unchanged (same golden files).
+
+- **Operation tree.** The code keeps the clause's tree and operand order, with only the
+  parentheses it needs (`Acc - (H + 3)` is not `Acc - H + 3`). `acc op= E` is used when
+  the accumulator is the left operand and `E` doesn't read it; it is the same operations.
+  Two spellings are read as another: SWI stores `Acc - 1` as `Acc + -1`, so a step that is
+  exactly a variable plus a negative integer is emitted as a subtraction; and the named
+  steps keep their operand order (`H + Acc` as `Acc + H`, S2.1).
+- **Negative literals.** `-2` in the code, `(pos 0 -ℤ pos 2)` in the contract, as the
+  prelude has no negative ℤ literal. A negative base of a right fold is still refused in
+  the plain form.
+- **Names (rule 8).** The definition is named after the step's tree in prefix order:
+  `Add`, `Sub`, `Mul`, `Acc`, `Item`, `Lit2` (the literal 2), `Neg3` (-3), after
+  `PrefixFits` or `RightFits`. Each word takes a fixed number of operands, so two steps
+  never share a name, and two predicates with one step share its definition.
+- **Refused.** Another operator or function (`//`, `max`, unary minus), a float, a variable
+  that is neither the item nor the accumulator, and a step with no operation (`Acc1 is H`);
+  a literal outside `i64` (`domain_error(rattle_step_literal, I)`); and a part made of
+  literals only whose value leaves `i64` (`domain_error(rattle_step_constant, E)`), which
+  rustc would refuse.
+- **Driver and fixed main.** The list driver does the step with a checked operation for
+  each of the code's, in the same order (golden file `horner_args.rs`; `rattle_driver_main/4`
+  makes the literal checks above too), and exits with
+  status 2 when any value leaves `i64`; the fixed `main` makes the same check when it is
+  generated.
+
+Claims, kept apart as elsewhere:
+
+- **Syntax:** both forms and the specs parse (maraca-pl).
+- **Sampled:** the search finds no counter-example for `horner/3`, `sum_squares/3`
+  (`Acc + H * H`), `neg_affine/3` (`Acc * -2 - (H + 1)`), `cancel_pair/3`
+  (`Acc + H - (Acc + H)`), `poly_right/2` (`H + 10 * R1`), `sub_square_right/2`
+  (`H - R1 * R1`) and `head_square/2` (`H * H`). Without the intermediate's `Fits` it finds the
+  overflow for `horner/3` and `neg_affine/3`. It misses it for `sum_squares/3`, where only a
+  large item and a seed near `i64::MIN` together show it; the pinned input
+  `[3037000500]` from `i64::MIN` does, and the rewrite check refuses the rule.
+- **Rewrite matched under checker rules; not Rattle-proved:** T1 or T2 and T3 match the
+  contract of these seven and of 24 more step trees, in both directions. T3 matches the
+  whole definition: a missing, reordered or regrouped `Fits` doesn't apply. T1 and T2 don't
+  apply to a part made of literals only that leaves `i64`, which rustc refuses.
+- **The clause's tree:** the emitted code is read back and compared with the clause's
+  expression, since another grouping can give the same value and overflow elsewhere.
+- **Built and run:** the drivers match SWI and refuse the edge inputs, with
+  `-C overflow-checks=on` and with `-O -C overflow-checks=off`.
+- **Not checked:** a Rattle build. **Experimental**, as for `test_sum/3`.
 
 ## Stage 5, W1: the baseline WAM core (`.rs` form)
 

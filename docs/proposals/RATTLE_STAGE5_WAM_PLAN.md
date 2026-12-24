@@ -172,6 +172,7 @@ counter-example search learns it (rule 5):
 - G1: tail and right folds whose step is any expression over the item, the
   accumulator and integer literals with `+ - *`; the `foldl`/`foldr` lambda
   and the prefix-fits rule are generated from the step.
+  *(In: see [RATTLE_TARGET.md](../RATTLE_TARGET.md), "Stage 5, G1".)*
 - G2: two-call recursion whose combine is `F1 op F2` for `op` in `+ - *`,
   with the base cases and the decrements taken from the clauses.
 With the WAM in place, a refused shape still compiles in `auto`, so widening
