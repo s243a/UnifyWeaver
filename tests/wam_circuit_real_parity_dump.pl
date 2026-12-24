@@ -27,7 +27,7 @@ main :-
     set_random(seed(4569)),
     spec_line,
     forall(( real_fn(Fn, A, K, _), K \== reduction ), sweep_line(Fn, A)),
-    lse_sweeps,
+    forall(member(Fn, [logsumexp, sum]), member_sweeps(Fn)),
     forall(( real_fn(Fn, A, K, _), K \== reduction ), status_line(Fn, A)),
     forall(composed(Name, Circuit, Cases), composed_line(Name, Circuit, Cases)),
     halt.
@@ -47,6 +47,7 @@ spec_line :-
 tolerance(ulp(U), U, 0, "result").
 tolerance(ulp_operands(U + 'N'), U, 1, "operands") :- !.
 tolerance(ulp_operands(U), U, 0, "operands").
+tolerance(ulp_sum('N'), 0, 1, "members").
 
 % ---------------------------------------------------------------------------
 % Sweeps
@@ -108,6 +109,7 @@ operand(logit, P) :-
     ;   between(1, 40, K), P is 1.0 - K * 2.0 ** -24 ).
 operand(neg, X) :- real_line(X).
 operand(abs, X) :- real_line(X).
+operand(floor, X) :- real_line(X) ; uniform(200, -3.0, 3.0, X) ; member(P, [1.0, 2.0, -1.0]), near(P, 2, X).
 
 exponent(X, Lo, Hi, Max) :-
     (   uniform(1000, Lo, Hi, X) ; bits(400, [0, 1], 60, 126, X)
@@ -146,18 +148,18 @@ next_to_flush(div, X, Y) :- !,
 next_to_flush(_, X, Y) :-
     bits(1, [0, 1], 1, 3, X), bits(1, [0, 1], 1, 3, Y).
 
-lse_sweeps :-
+member_sweeps(Fn) :-
     forall(member(N, [1, 2, 7, 64, 1000]),
-           (   Circuit = real_circuit([real(x, N), bit(m, N)], [logsumexp(y, x, m, 1, finite)],
-                                      [out(y, tol(0, 0))]),
+           (   ( Fn == sum -> Op = sum(y, x, m, 1) ; Op = logsumexp(y, x, m, 1, finite) ),
+               Circuit = real_circuit([real(x, N), bit(m, N)], [Op], [out(y, tol(0, 0))]),
                findall(Case,
-                       ( between(1, 12, K), lse_input(K, N, Xs, Ms),
+                       ( between(1, 12, K), member_input(K, N, Xs, Ms),
                          case(Circuit, [x = Xs, m = Ms], Case) ),
                        Cases),
-               line(sweep, logsumexp, Circuit, Cases) )).
+               line(sweep, Fn, Circuit, Cases) )).
 
 % Masked members hold NaN: they must not reach the result.
-lse_input(K, N, Xs, Ms) :-
+member_input(K, N, Xs, Ms) :-
     random_member(Scale, [0.01, 1.0, 20.0, 1000.0]),
     Lo is -Scale, Shift is (K mod 3 - 1) * Scale,
     findall(X-M,
@@ -207,6 +209,11 @@ composed(Name, real_circuit(Ins, Ops, Outs), Cases) :-
 :- op(700, xfx, :=).
 
 rounded(L, F) :- maplist(f32_round, L, F).
+
+bound_member(same, L, _, _, _, L, 1).
+bound_member(mixed, L, _, _, I, X, 1) :- X is L * (1 - 2 * (I mod 2)).
+bound_member(past, L, Past, N, I, X, 1) :- ( I =:= N -> X is -Past ; X = L ).
+bound_member(masked, L, Past, N, I, X, M) :- ( I =:= N -> X = Past, M = 0 ; X = L, M = 1 ).
 
 % The relaxed table gate: the half-count margin over a temperature, 0 where
 % the table holds a sentinel (no K qualifies).
@@ -310,6 +317,34 @@ program(empty_inactive, [real(x, 3), bit(m, 3), bit(g)],
 program(no_members, [real(x, 0)],
         [ y := ops([logsumexp(y, x, 1, 1, extended(neg_inf))]) ],
         [out(y, tol(0, 0))], true, [x = []]).
+% A sum: 0 with no members, an error for a member that is not finite or past
+% sum_limit/2 (2^125 for three lanes), and neither from a masked member. The
+% size is the inputs' own.
+program(member_sum, [real(x, n), bit(m, n), bit(g)],
+        [ y := ops([sum(y, x, m, g)]) ],
+        [out(y, tol(0, 1.0e-6))],
+        member(Xs-Ms-G, [ []-[]-1, [nan]-[0]-1, [1.5, 2.0, nan]-[1, 1, 0]-1, [L, L, L]-[1, 1, 1]-1,
+                          [L, L, A]-[1, 1, 0]-1, [L, A, B]-[1, 1, 1]-1, [0.0, B, 0.0]-[1, 1, 1]-1,
+                          [B, nan, 0.0]-[1, 1, 1]-1, [B, nan, 0.0]-[1, 1, 1]-0 ]),
+        [x = Xs, m = Ms, g = G]) :-
+    sum_limit(3, L), f32_bits(L, Bits), Bits1 is Bits + 1, f32_bits(A, Bits1), B is -A.
+% Around powers of 2: every member at the limit, with one sign or alternating
+% signs; one member a float32 past it; and the same member masked.
+program(sum_bound, [real(x, n), bit(m, n)],
+        [ y := ops([sum(y, x, m, 1)]) ],
+        [out(y, tol(0, 1.0e-6))],
+        ( member(N, [1, 2, 3, 4, 5, 7, 8, 9, 255, 256, 257]), sum_limit(N, L),
+          f32_bits(L, B), B1 is B + 1, f32_bits(Past, B1), numlist(1, N, Is),
+          member(Kind, [same, mixed, past, masked]),
+          maplist(bound_member(Kind, L, Past, N), Is, Xs, Ms) ),
+        [x = Xs, m = Ms]).
+% The mean of the unmasked members, guarded against an empty mask.
+program(masked_mean, [real(x, n), bit(m, n)],
+        [ count := sum(( m -> 1.0 ; 0.0 )),
+          y := ( count > 0 -> sum(x, m) / count ; -1.0 ) ],
+        [out(count, tol(0, 0)), out(y, tol(1.0e-6, 1.0e-6))],
+        member(Xs-Ms, [ [1.0, nan, 2.0]-[1, 0, 1], [nan, nan]-[0, 0], [0.25]-[1], []-[] ]),
+        [x = Xs, m = Ms]).
 % Reading an inactive lane is an error, not a silent 0. A bit that decides
 % an "and" hides it; a guard that depends on it does not.
 program(inactive_read, [real(x, 2), bit(g, 2), bit(h, 2)],
@@ -328,6 +363,26 @@ program(invalid_guard, [real(x, 2), bit(g, 2), bit(h, 2)],
         [out(c, band(0)), out(y, tol(1.0e-6, 1.0e-6)), out(z, tol(1.0e-6, 1.0e-6))],
         member(G-H, [[1, 1]-[1, 1], [1, 0]-[1, 1], [1, 0]-[1, 0], [0, 0]-[0, 0]]),
         [x = [1.0, -1.0], g = G, h = H]).
+% An op without lanes can't fail, whatever its scalar operands hold: a NaN, a
+% divisor or a log of 0, or an operand without a value (w, inactive). With one
+% lane each of them does. v comes from an always-active op.
+program(Name, [real(x, n), real(s), bit(g)],
+        [ v := ops([real(v, neg, [x], 1)]), w := ops([real(w, neg, [3.0], g)]) | Defs ],
+        [out(v, tol(0, 0))|Outs],
+        member(Xs-S-G, [ []-nan-1, []-0.0-1, []-inf-0, [1.0]-nan-1, [1.0]-0.0-1, [1.0]-2.0-0, [1.0]-2.0-1 ]),
+        [x = Xs, s = S, g = G]) :-
+    member(Name-Defs-Outs,
+           [ no_lanes_add-[y := ops([real(y, add, [v, s], 1)])]-[out(y, tol(0, 0))],
+             no_lanes_div-[y := ops([real(y, div, [v, s], 1)])]-[out(y, tol(0, 0))],
+             no_lanes_compare-[y := ops([compare(y, <, v, s, 1)])]-[out(y, band(0))],
+             no_lanes_select-[ c := ops([compare(c, >, v, 0.0, 1)]),
+                               y := ops([real_select(y, c, v, s, 1)]) ]-[out(y, tol(0, 0))],
+             no_lanes_invalid-[y := ops([real(y, add, [v, w], 1)])]-[out(y, tol(0, 0))],
+             no_lanes_invalid_compare-[y := ops([compare(y, <, v, w, 1)])]-[out(y, band(0))],
+             no_lanes_invalid_select-[ c := ops([compare(c, >, v, 0.0, 1)]),
+                                       y := ops([real_select(y, c, v, w, 1)]) ]-[out(y, tol(0, 0))],
+             no_lanes_reduction-[ a := ops([real(a, add, [v, s], 1)]),
+                                  y := ops([sum(y, a, 1, 1)]) ]-[out(y, tol(0, 0))] ]).
 % Truth tables of the bit ops, read through what each one activates. In the
 % second case the compare has no answer in the last three lanes, and only a
 % deciding operand keeps "and" and "or" usable there.
