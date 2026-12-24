@@ -267,8 +267,12 @@ class Check:
             return np.full(n, v, np.float32)
 
         def count(batch, n):
+            # About six members of each set are not plainly false, so that the
+            # answer is open. They are multiples of 1/64: the sums are then exact
+            # in any order, and the limit declared for small sets holds here too.
+            x = rng.integers(1, 41, (batch, n)) / 64 * (rng.random((batch, n)) < 6 / n)
             return (f"k3 exactly(2) p, {batch:,} x {n:,}", quants["k3", "exactly(2)", "p"],
-                    {"x_p": u(batch, n), "m": rng.random((batch, n)) < 0.9, "tau": full(batch, 0.1),
+                    {"x_p": x.astype(np.float32), "m": rng.random((batch, n)) < 0.9, "tau": full(batch, 0.1),
                      "tau_c": full(batch, 1.0)}, "exactly")  # fmt: skip
 
         return [
@@ -283,27 +287,59 @@ class Check:
             count(1, many),
         ]  # fmt: skip
 
+    SAMPLE = 64  # batch elements of each circuit that NumPy evaluates too
+
+    def against_numpy(self, c: dict, inputs: dict, got) -> tuple:
+        """Compare up to SAMPLE batch elements, evenly spaced, with the NumPy
+        evaluator: status, validity, and every value. Each side may be off by an
+        output's declared limit, so two of them may differ by twice that.
+        Returns (all good, largest share of that)."""
+        from wam_circuit_py import real_circuit as rc
+
+        batch = len(got.op)
+        good, share = True, 0.0
+        for b in np.unique(np.linspace(0, batch - 1, min(batch, self.SAMPLE)).astype(int)):
+            with np.errstate(all="ignore"):
+                outs, op, cause = rc.trace(c, {k: v[b] for k, v in inputs.items()}, np)
+            good &= (int(op), int(cause)) == (int(got.op[b]), int(got.cause[b]))
+            for o in c["outputs"]:
+                want, valid = (np.asarray(v) for v in outs[o["name"]])
+                y, ok = (v[b] for v in got.outputs[o["name"]])
+                good &= bool(np.array_equal(ok, valid))
+                if "band" in o:  # a decision
+                    good &= bool(np.array_equal(y, want))
+                    continue
+                limit = 2 * (o["abs"] + o["rel"] * np.abs(want.astype(np.float64)))
+                error = np.abs(y.astype(np.float64) - want)
+                good &= bool(np.all(error <= limit))
+                share = max(share, float(np.max(error / np.maximum(limit, TINY), initial=0)))
+        return good, share
+
     def circuits(self) -> None:
         print("\n## Circuits on PTX, one evaluation (ms of device time, by CUDA events)\n\n"
-              "| circuit | layout | full | fast | largest difference | |\n|---|---|---:|---:|---:|---|")
+              f"Up to {self.SAMPLE} batch elements of each are checked against the NumPy evaluator: "
+              "status, validity, and values within twice the declared limit (once for each side). "
+              "The shares are the largest differences as a part of that.\n\n"
+              "| circuit | layout | full | fast | share, full | share, fast | |\n"
+              "|---|---|---:|---:|---:|---:|---|")  # fmt: skip
         self.report["circuits"] = []
         for label, c, inputs, _ in self.jobs():
-            if self.engine == "sim" and inputs[next(iter(inputs))].size > 100_000:
-                continue
-            row, got, good = {"circuit": label, "layout": P.default_layout(c)}, {}, True
+            v = inputs[next(iter(inputs))]
+            if self.engine == "sim" and (v.size > 100_000 or v.shape[-1] == v.size and v.ndim == 2):
+                continue  # too slow there
+            row, good = {"circuit": label, "layout": P.default_layout(c)}, True
             for name, case in (("full", c), ("fast", P.with_fast(c))):
                 k = self.kernel(case)
-                got[name] = k.run_batch(inputs)
-                good &= bool(np.all(got[name].op == -1))
+                got = k.run_batch(inputs)
+                fine, share = self.against_numpy(c, inputs, got)
+                good &= fine and bool(np.all(got.op == -1))
+                row[name + "_share"] = share
                 row[name] = k.time_ms(inputs) if self.engine == "cuda" else None
                 k.close()
-            row["difference"] = max(
-                float(np.max(np.abs(got["full"].outputs[o["name"]][0].astype(np.float64)
-                                    - got["fast"].outputs[o["name"]][0])))
-                for o in c["outputs"])  # fmt: skip
             self.report["circuits"].append(row)
             cells = [f"{row[n]:.3f}" if row[n] is not None else "" for n in ("full", "fast")]
-            print(f"| {label} | {row['layout']} | {' | '.join(cells)} | {row['difference']:.1e} | "
+            cells += [f"{100 * row[n + '_share']:.1f}%" for n in ("full", "fast")]
+            print(f"| {label} | {row['layout']} | {' | '.join(cells)} | "
                   f"{self.must(good, 'circuit: ' + label)} |", flush=True)
 
     def jax(self) -> None:
