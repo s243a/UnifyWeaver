@@ -197,6 +197,8 @@ def main(argv=None):
     import torch
     import transformers
     meta.update(layer=a.layer, torch=torch.__version__, transformers=transformers.__version__)
+    if a.locked:
+        meta.update(freeze_locked_sha256=fz["locked_sha256"], ranking_locked_sha256=rk["locked_sha256"])
     rec = export(a.out, model, tok, items, inv, meta)
     print(json.dumps({k: rec[k] for k in ("model", "revision", "n", "hidden", "lex_dim",
                                           "corpus_sha256", "H_sha256", "E_sha256")}, indent=1))
