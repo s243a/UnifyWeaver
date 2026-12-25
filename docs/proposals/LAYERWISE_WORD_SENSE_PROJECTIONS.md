@@ -1,6 +1,6 @@
 # Layer-wise word–sense projections in frozen BERT
 
-**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run and the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)); no sentence has been run through BERT for it**
+**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run, the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) and it reproduces Part A's locked run v1; no new sentence has been run through BERT for it**
 
 **Question.** BERT turns a word into a different vector at every layer. Can one fixed dictionary of word–sense vectors, built from BERT's own word embeddings, be read from *every* hidden layer through a small projection per layer? If so, at what depth can we recover which word it is, which sense it has, and both together?
 
@@ -342,16 +342,16 @@ Run on John's PC on Dec 24, on the pinned `bert-base-uncased` tokenizer and inpu
 1. **Done.** John's go-ahead for steps 2 and 3, after dot's review.
 2. **Done.** Dictionary check on the input table only: word list, *α* spread, nearest neighbours, τ. Count of split words in the corpus.
 3. **Drafted, in [#4606](https://github.com/s243a/UnifyWeaver/pull/4606).** Code and tests on synthetic data and a tiny random BERT.
-4. Replication check at layer 12.
+4. **Done, reproduced.** Replication check at layer 12, on John's PC on Dec 25 with locked run v1's own stored states. All 23,500 values of the receipt agree, to within 1.4 × 10⁻¹³ against a limit of 10⁻⁶ set beforehand ([`replication_v1.json`](https://github.com/s243a/UnifyWeaver/blob/52c1226/examples/layerwise_word_sense/results/replication_v1.json)) **[ours]**. This checks the code and adds nothing about BERT.
 5. New corpus, blind reviews, mask count (B4), then freeze and lock the rules, including δ and the sample size.
 6. One export of all 13 layers, the fits and the locked test.
 
-**Cost.** One sentence variant takes about 40 KB for 13 layers. BERT is frozen, so each distinct masked sentence is run once and stored. The model download is blocked in the cloud sessions, so steps 2, 4 and 6 need John's PC.
+**Cost.** One sentence variant takes about 40 KB for 13 layers. BERT is frozen, so each distinct masked sentence is run once and stored. The model download is blocked in the cloud sessions, so steps 2, 4 and 6 run on John's PC.
 
 **What the review settled** (dot, Dec 24): H1 stays the single primary, with layer profiles secondary. The main arm uses no sense loss where evidence is missing, and equal probability moves to its own arm. C2 trains the word where the context supports it. λ_c and θ_c are fitted once over all layers. Additive against rotation waits for words with a wider spread of *α*. The locked runs in Part A stay unchanged.
 
 **What is John's to decide**
 
-1. Whether to go on to step 4, step 5 or both.
+1. Whether to go on to step 5, the new corpus.
 2. δ: how much accuracy on intact sentences may be given up for robustness. Suggested: 0.05.
 3. The size of the new corpus that follows from it: about 170 to 380 test families at δ = 0.05, against the 141 core families in the whole Part A corpus, training included.
