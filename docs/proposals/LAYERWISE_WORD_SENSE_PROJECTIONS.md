@@ -207,7 +207,7 @@ Training on the original label when masking has removed the clue would teach gue
 1. **Mark the clues first.** Both blind reviewers mark, in every sentence, each *set* of words that is enough to settle the sense, including clues that only work together, and the phrases usable for C5. The marks are frozen with the corpus, before any state is computed.
 2. **Evidence rule for C3 to C5.** If at least one complete clue set is still visible, the gold sense is the target. If none is, the sense loss is off for that sentence.
 3. **C6 has no sense loss either.** Its share of the mixture trains word identity from the word alone.
-4. **A separate arm teaches uncertainty.** It replaces "no sense loss" with a target of equal probability for the word's senses. That is a training choice, not a fact about the sentence, so it stays out of the main arm.
+4. **A separate arm teaches uncertainty.** It gives equal probability to the word's senses, but only on inputs verified to be identical for both senses of a balanced pair (C6 in the mixture). Rows where no *marked* clue is left get no sense loss in any arm, because something may still show. It is a training choice, so it stays out of the main arm.
 5. **C2 trains the word only where the context supports it.** The reviewers list which dictionary words fit the blank naturally. The loss rewards the total probability of that set, and never insists on the original word when others fit too. Where the reviewers disagree, or almost anything fits, the word loss is off. The rule and the "almost anything fits" cutoff are fixed before any test outcome is seen. Recovering the exact original word and recovering any admissible word are two separate scores, with BERT's own masked-word prediction beside them.
 
 A missing clue mark does not prove that no evidence is left. So the reviewers also read a blind sample of the actual masked sentences, and their agreement with the rule is reported. Rows with no visible clue set are never counted as errors against the original label. **They aren't proof of missing evidence either** (measured in D4), so they don't count as abstention rows. The abstention set holds only **indistinguishable pairs**, inputs that are identical for both senses: every WordPiece at which the two sense sentences of a family differ is hidden, or all context is (C6). The shared words may still favour one sense, but nothing in the input says which sentence of the pair it is. Identity comes before any clue mark, and is checked on the encoded ids, attention mask, segments, positions and target place. Both kinds are reported apart, with the share of context they hide. They are a controlled test, not calibration on naturally unclear text.
@@ -262,7 +262,7 @@ All **[hyp]**. Nothing here is evidence yet.
 | **H4** | One shared, constructed dictionary costs little | Either free-key control is clearly better at most layers. Comparing the two controls shows how much is due to sharing |
 | **H5** | With the word loss on, the freely rotating angles move back inside the arc. In one extra arm without it, they pass the anchor as in A5 and word identity suffers | Angles stay past the anchor, or word identity is unaffected |
 | **H6** | Additive and inside-the-arc rotation perform equivalently, on words chosen for a wide spread of *α* without looking at any contextual score | Their difference leaves a preset equivalence band |
-| **H7** | On inputs that are identical for both senses (B5), intact-only training is overconfident about the sense, and the equal-probability arm is not | Both are equally calibrated |
+| **H7** | On held-out inputs that are identical for both senses (B5), the equal-probability arm is less overconfident than the mixed arm, which differs from it in nothing else. Measured by how far a pair's mean log loss exceeds log 2 | It isn't less overconfident |
 
 **Primary rule (H1).** Halfway dictionary. Average over layers 1 to 12, so that no layer is picked after the fact. For the second half, average the masks within a sentence, then C3, C4 and C5 with equal weight (or C5 one half and the pooled C3 and C4 one half, if the count in B4 shows they are the same), then families with equal weight. Both arms see the same test rows and the same fixed masks. Mixed minus intact-only, paired by family, 10,000 bootstrap draws over families. A manifest fixed before any score lists every sentence, mask, eligible family, layer, weight and δ. A family is eligible if it has an intact sentence and, in each of C3, C4 and C5, one with a clue visible. A missing, extra or repeated score stops the analysis. H1 is supported only if **both** hold:
 
@@ -444,13 +444,17 @@ A dry run of the mask code on made-up sentences of this shape (21 WordPieces, tw
 
 - **Every family is scored once, by a model that never saw it.** Four folds. With eight families, a word has 5 for training, 1 for picking the epoch and 2 for scoring in each fold. If fewer survive review, the same rule applies: a word's families are ordered by a hash of their ids and dealt in turn to four groups. Each fold scores one group, takes the first family of the next group for picking the epoch, and trains on the rest. A family never splits: its neighbour sentence and all its masks go with it.
 - **Main contrast:** halfway dictionary, mixed against intact-only, 3 optimizer seeds, scored exactly as H1 will be. 24 fits.
-- **Word count and capacity:** full and rank-64 projections with 50, 100, 200 and all available other words as training targets. Mixed training, one fold, one seed. 8 fits.
+- **Uncertainty:** the equal-probability arm (B5) in all four folds, one seed, against the mixed arm. 4 fits. Top-entry accuracy is one half there whatever a model believes, so the score is the pair's mean log loss minus log 2. C6 and "every differing WordPiece hidden" are reported apart.
+- **Word count and capacity:** full and rank-64 projections with 50, 100, 200 and all available other words as training targets. Mixed training, one fold, one seed. 8 fits, of which one is already in the main contrast.
 - **Other words** come from the same sentences: any visible single-WordPiece word can be a target. Three groups are kept apart: trained as a target; seen in training sentences but never as a target; never in a training sentence. All three are dictionary entries, so none of them measures an open vocabulary.
-- **Stopping, the same for both arms:** up to 1,000 epochs, stop after 100 without improvement on the B4 validation score. If the best epoch falls in the last 100, the limit is raised once, to 2,000, for both arms. If that isn't enough, we say so and lock nothing.
-- **One change to B4:** training masks are picked afresh each epoch from a fixed bank of 8 C3 and 8 C4 masks per sentence, not drawn without limit, which would need a new BERT state almost every time. The condition shares stay as they are. Training, epoch-picking and scoring masks are three separate banks, frozen and hashed before any state. A sentence with fewer than 8 distinct masks keeps the ones it has, and nothing is repeated to fill the bank. Shortages, and masks that appear in more than one bank, are listed.
+- **Stopping, the same for all arms:** up to 1,000 epochs, stop after 100 without improvement on the B4 validation score. If the best epoch falls in the last 100, the limit is raised once, to 2,000, for both arms. If that isn't enough, we say so and lock nothing. In code this is simply a limit of 2,000: a fit still running at 1,000 must have had its best epoch in the last 100 **[math]**.
+- **C2's word loss** is on only if both reviewers list the original word, their two lists share at least half of all words named, and the shared set has at most 8 of the 33 listed words. Fixed before any state. It is on for 157 of 216 sense sentences.
+- **One change to B4:** training masks are picked afresh each epoch from a fixed bank of 8 C3 and 8 C4 masks per sentence, not drawn without limit, which would need a new BERT state almost every time. The condition shares stay as they are. Training, epoch-picking and scoring masks are three separate banks, frozen and hashed before any state. Rows that train other words get 2 and 2, which halves the number of states. A sentence with fewer distinct masks keeps the ones it has, and nothing is repeated to fill the bank. Shortages, and masks that appear in more than one bank, are listed.
 - **Beside every score:** layer 0, the position, length and mask-pattern baseline, raw states against training centroids, and sense given the word next to joint.
 
-**Cost, roughly.** About 20,000 sentence variants and 1.5 GB of states for the run, which is deleted afterwards. The pilot took about 3 minutes per 200-epoch fit, so 32 fits take up to 8 hours of CPU at the 1,000-epoch limit, less when they stop early. Writing, reviews and counts need no BERT and run in the cloud. The tokenizer's public word list has to be copied there from John's PC once.
+**Cost.** 23,886 input variants and about 1 GB of states, which are deleted afterwards. At real size an epoch takes about 1 second, so 35 fits take about 10 hours of CPU if each needs 1,000 epochs, and up to 20 at the limit. Finished fits are kept, so the run can be interrupted.
+
+**Status (Dec 25).** The plan is pinned by digest and the runner is rehearsed on made-up states and a random tiny BERT ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606), `pool_plan.py` and `pool_run.py`). Nothing has gone through the real BERT.
 
 ## D6. From the pool to the locked test
 
@@ -483,7 +487,7 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{\delta}\right)^2$$
 4. **Done, reproduced.** Replication check at layer 12, on John's PC on Dec 25 with locked run v1's own stored states. All 23,500 values of the receipt agree, to within 1.4 × 10⁻¹³ against a limit of 10⁻⁶ set beforehand ([`replication_v1.json`](https://github.com/s243a/UnifyWeaver/blob/52c1226/examples/layerwise_word_sense/results/replication_v1.json)) **[ours]**. This checks the code and adds nothing about BERT.
 5. New sentences, in three parts:
    - **5a, done.** The pool is written, reviewed twice and frozen: 108 families, 324 sentences. No BERT.
-   - **5b.** Run the pool on John's PC, on his separate word.
+   - **5b, code ready.** Run the pool on John's PC, on his separate word.
    - **5c.** Write and review the fresh test families, then freeze and lock the rules, including δ and the sample size.
 6. One export of all 13 layers, the fits and the locked test.
 
@@ -493,6 +497,6 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{\delta}\right)^2$$
 
 **What is John's to decide**
 
-1. Whether to go on to step 5b: the pool's run on his PC. Its code comes first and is rehearsed on made-up states.
+1. Whether to go on to step 5b: the pool's run on his PC. Its code is written and rehearsed.
 2. δ: how much accuracy on intact sentences may be given up for robustness. Suggested: 0.05. Best fixed before the pool's scores exist (5b).
 3. Later, the size of the locked test that follows: about 170 to 380 fresh families at δ = 0.05 if the spread is 0.2 to 0.3.
