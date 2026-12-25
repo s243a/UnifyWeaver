@@ -19,6 +19,7 @@
     tokenize/2,             % tokenize(+Text, -Tokens)
     classify/3,             % classify(+Tokens, +ExtraWords, -Classified)
     canonical_trees/2,      % canonical_trees(+Trees, -Distinct)
+    keyed_facts/3,          % keyed_facts(+Key, +Result, -Rows)
     show_parse/1            % show_parse(+Input)
 ]).
 
@@ -184,8 +185,10 @@ canonical_trees(Trees, Distinct) :-
 % From a tree to entities, events and roles
 %
 % IDs follow positions in the sentence, never the order of discovery: x1 is
-% the leftmost noun phrase and u1 the leftmost noun or verb. e1 is the main
-% event and e2 the intended one. H names the parse (h1, h2, ...).
+% the leftmost noun phrase and u1 the leftmost adjective, noun or verb. e1 is
+% the main event and e2 the intended one. H names the parse (h1, h2, ...).
+% All of them start again in every sentence, so rows from several sentences
+% need the sentence's own key beside them: see keyed_facts/3.
 % ---------------------------------------------------------------------------
 
 tree_facts(H, Tree, Facts) :-
@@ -203,6 +206,7 @@ tree_facts(H, Tree, Facts) :-
     findall(purpose(H, e1, e2), memberchk(event(e2, _, _, _), Events), PurposeFacts),
     findall(word(I, Owner, W),
             (   member(Owner-np(_, _, noun(I, W, _)), Entities)
+            ;   member(Owner-np(_, Adjectives, _), Entities), member(adj(I, W, _), Adjectives)
             ;   member(event(Owner, verb(I, W, _), _, _), Events)
             ),
             Words),
@@ -227,7 +231,7 @@ entity_fact(H, X, NP, np(H, X, span(Start, End), head(Head), det(Word, Tag))) :-
     np_span(NP, Start, End),
     determiner_fields(Det, Word, Tag).
 entity_fact(H, X, np(_, Adjectives, _), modifier(H, X, Lemma, span(I, End))) :-
-    member(adj(I, Lemma), Adjectives),
+    member(adj(I, _, Lemma), Adjectives),
     End is I + 1.
 
 determiner_fields(none, none, unexpressed).
@@ -241,10 +245,18 @@ event_fact(H, Entities, event(E, _, _, Roles), role(H, E, Role, X)) :-
 % A noun phrase starts at its first word and ends just after its noun.
 np_span(np(Det, Adjectives, noun(Head, _, _)), Start, End) :-
     (   Det = det(Start, _, _)      -> true
-    ;   Adjectives = [adj(Start, _) | _] -> true
+    ;   Adjectives = [adj(Start, _, _) | _] -> true
     ;   Start = Head
     ),
     End is Head + 1.
+
+%% keyed_facts(+Key, +Result, -Rows) is det.
+%  Rows is a list of fact(Key, Fact), for tables that hold many sentences.
+%  Key must be different for each sentence. Join on Key and the parse name.
+keyed_facts(Key, result(_, _, _, Parses), Rows) :-
+    findall(fact(Key, Fact),
+            ( member(parse(_, _, Facts), Parses), member(Fact, Facts) ),
+            Rows).
 
 % ---------------------------------------------------------------------------
 % Splitting text into words

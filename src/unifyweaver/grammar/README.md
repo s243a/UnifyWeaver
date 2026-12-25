@@ -13,7 +13,7 @@ swipl -q -g run_tests -t halt tests/test_bounded_grammar.pl
 | `bounded_lexicon.pl` | The word table |
 | `bounded_grammar.pl` | `parse_sentence/2,3`: splits text, checks it, parses, writes the result |
 | `indexed_grammar.pl` | Translates the same rules to clauses over row numbers, for step G3 |
-| [`tests/fixtures/bounded_grammar_fixtures.pl`](../../../tests/fixtures/bounded_grammar_fixtures.pl) | 98 sentences with hand-written answers |
+| [`tests/fixtures/bounded_grammar_fixtures.pl`](../../../tests/fixtures/bounded_grammar_fixtures.pl) | 102 sentences with hand-written answers |
 
 ## What it reads
 
@@ -43,7 +43,7 @@ A noun phrase is an optional *the*, *a* or *some*, up to 2 adjectives, and a nou
 | `complete` | `none` | All |
 
 - **Only `complete` promises the full list.** Even then it means every parse of this grammar, with no left-out construction recognised.
-- **`Counts` is `counts(Interpretations, Derivations)`**, or `none` if the sentence was never parsed. In *the dog chased the sheep*, *sheep* is one or many. The output doesn't record number, so that is 1 interpretation with 2 derivations.
+- **`Counts` is `counts(Interpretations, Derivations)`**, or `none` if the sentence was never parsed. In *the dog chased the sheep*, *sheep* is one or many. The output leaves number out, so that is 1 interpretation with 2 derivations. Don't read singular or plural into it: a later rule that needs number has to record it first.
 - **Each parse is `parse(h1, Tree, Facts)`**, with facts like these for *the dog was chased by the cat*:
 
 ```prolog
@@ -57,13 +57,14 @@ unit(h1, u2, e1, span(3, 4), token, chased).
 unit(h1, u3, x2, span(6, 7), token, cat).
 ```
 
-- **IDs follow positions.** `x1` is the leftmost noun phrase, `u1` the leftmost noun or verb. `h1`, `h2` number the parses: by pattern, then verb position, then standard order of terms.
-- **`entity` and `event` hold the dictionary form** (`smoke`), and `unit` holds the word as used (`smokes`). `unit` also has a kind, always `token` for now, so a phrase like *cool cat* can be a unit of its own later.
+- **IDs follow positions.** `x1` is the leftmost noun phrase, `u1` the leftmost adjective, noun or verb. `h1`, `h2` number the parses: by pattern, then verb position, then standard order of terms.
+- **IDs start again in every sentence.** In a table of many sentences, add a key for the sentence and join on the key and `h1` together. `keyed_facts/3` does that. Without the key, the agent of one sentence is read as the agent of another.
+- **`entity`, `modifier` and `event` hold the dictionary form** (`smoke`, `gray`), and `unit` holds the word as used (`smokes`, `grey`), its span and the entity or event it belongs to. Spans match, so a `modifier` finds its `unit`. `unit` also has a kind, always `token` for now, so a phrase like *cool cat* can be a unit of its own later.
 - **No row says what a word means.** A reading belongs in a table of its own, so it can't replace the word.
 
 ## What it refuses
 
-A rule recognises each of these, so the answer is `unsupported(Name)`:
+A rule recognises each of these, so the answer is `unsupported(Name)`. If several fit, the first in this list is reported. Never use the parses returned with it as evidence for a "no".
 
 | Name | Example |
 |---|---|
@@ -93,6 +94,16 @@ The answers were written by hand before the parser, by the agent that also wrote
 | The giant cut the axes. | 2 parses | Plural of *axe* or of *axis*: two words, so two parses |
 | The cat chased the dog . dog | `unsupported(second_sentence)` | It could also be `no_parse` |
 | Empty text | `no_parse` | It could also be `malformed` |
+
+## What the tests compare
+
+Whole results, so a missing or an extra row fails.
+
+- **The 102 answers**, status and output.
+- **A brute-force parser** in the test file, which shares only the word table. It settles the parses, both counts and the exact status, refused names included, on 42,214 sentences: every one of up to 5 words over two vocabularies of seven words, and 3,000 random ones of up to 16 words.
+- **The translated grammar**, which must give the same derivations in the same order on those sentences too.
+
+The brute-force parser was written by the same agent from the same description, so it finds coding mistakes, not a wrong idea of what a sentence means.
 
 ## For step G3
 

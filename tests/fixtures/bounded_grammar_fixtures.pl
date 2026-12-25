@@ -18,10 +18,10 @@
 %   reading(motion_purpose, Verb, Roles, IntendedVerb, IntendedRoles)
 %
 % A verb is v(Position, Surface, Lemma). A noun phrase is
-% np(Start, Determiner, Adjectives, Noun), where Noun is the word itself or
-% Surface/Lemma when they differ. Positions count words from 0. The test
+% np(Start, Determiner, Adjectives, Noun). An adjective or noun is the word
+% itself, or Surface/Lemma when they differ. Positions count words from 0. The test
 % turns a reading into the parser's full output on its own, without using
-% any parser code; full_facts/2 at the end spells three of them out.
+% any parser code; full_facts/2 at the end spells four of them out.
 
 :- module(bounded_grammar_fixtures, [
     fixture/5,
@@ -33,7 +33,7 @@
 :- discontiguous fixture/5.
 
 % Raise this together with the list. A lost fixture then fails the suite.
-fixture_count(98).
+fixture_count(102).
 
 % ---------------------------------------------------------------------------
 % One verb, one object
@@ -74,6 +74,12 @@ fixture(one_and_two_adjectives, transitive, "The cool cat chased the big old dog
         reading(transitive, v(3, chased, chase),
                 [agent-np(0, the, [cool], cat), theme-np(4, the, [big, old], dog)])])).
 
+% Two spellings of one adjective. The word as written is kept.
+fixture(grey_is_gray, transitive, "The grey cat chased a gray dog.", [],
+    expect(complete, none, 1, [
+        reading(transitive, v(3, chased, chase),
+                [agent-np(0, the, [grey/gray], cat), theme-np(4, a, [gray], dog)])])).
+
 fixture(adjectives_without_determiner, transitive, "Big old dogs followed cool cats.", [],
     expect(complete, none, 1, [
         reading(transitive, v(3, followed, follow),
@@ -103,6 +109,17 @@ fixture(passive_plural, passive, "The old dogs were followed by a cool cat.", []
     expect(complete, none, 1, [
         reading(passive, v(4, followed, follow),
                 [agent-np(6, a, [cool], cat), theme-np(0, the, [old], dogs/dog)])])).
+
+% "was" and "were" go with the first noun phrase, not with the agent.
+fixture(was_with_plural_agent, passive, "The dog was chased by the cats.", [],
+    expect(complete, none, 1, [
+        reading(passive, v(3, chased, chase),
+                [agent-np(5, the, [], cats/cat), theme-np(0, the, [], dog)])])).
+
+fixture(were_with_singular_agent, passive, "The dogs were chased by the cat.", [],
+    expect(complete, none, 1, [
+        reading(passive, v(3, chased, chase),
+                [agent-np(5, the, [], cat), theme-np(0, the, [], dogs/dog)])])).
 
 fixture(passive_mass, passive, "Some milk was bought by giants.", [],
     expect(complete, none, 1, [
@@ -282,6 +299,8 @@ fixture(a_with_mass, no_parse, "The cat bought a milk.", [],
 fixture(some_with_singular, no_parse, "Some cat chased the dog.", [],
     expect(no_parse, none, 0, [])).
 fixture(was_with_plural, no_parse, "The dogs was chased by the cat.", [],
+    expect(no_parse, none, 0, [])).
+fixture(were_with_plural_agent, no_parse, "The dog were chased by the cats.", [],
     expect(no_parse, none, 0, [])).
 fixture(were_with_singular, no_parse, "The dog were chased by the cat.", [],
     expect(no_parse, none, 0, [])).
@@ -477,7 +496,7 @@ fixture(held_out_not_loaded, held_out, "The nurse wrote a letter.", [],
     expect(oov(nurse), token(1), none, [])).
 
 % ---------------------------------------------------------------------------
-% Three outputs written out in full
+% Four outputs written out in full
 % ---------------------------------------------------------------------------
 
 full_facts(buy_some_smokes, [[
@@ -495,11 +514,12 @@ full_facts(buy_some_smokes, [[
     role(h1, e2, agent, x1),
     role(h1, e2, theme, x3),
     purpose(h1, e1, e2),
-    unit(h1, u1, x1, span(2, 3), token, cat),
-    unit(h1, u2, e1, span(3, 4), token, went),
-    unit(h1, u3, x2, span(6, 7), token, store),
-    unit(h1, u4, e2, span(8, 9), token, buy),
-    unit(h1, u5, x3, span(10, 11), token, smokes)
+    unit(h1, u1, x1, span(1, 2), token, cool),
+    unit(h1, u2, x1, span(2, 3), token, cat),
+    unit(h1, u3, e1, span(3, 4), token, went),
+    unit(h1, u4, x2, span(6, 7), token, store),
+    unit(h1, u5, e2, span(8, 9), token, buy),
+    unit(h1, u6, x3, span(10, 11), token, smokes)
 ]]).
 
 full_facts(passive_of_chase, [[
@@ -515,6 +535,23 @@ full_facts(passive_of_chase, [[
     unit(h1, u3, x2, span(6, 7), token, cat)
 ]]).
 
+full_facts(grey_is_gray, [[
+    entity(h1, x1, cat),
+    np(h1, x1, span(0, 3), head(2), det(the, definite)),
+    modifier(h1, x1, gray, span(1, 2)),
+    entity(h1, x2, dog),
+    np(h1, x2, span(4, 7), head(6), det(a, indefinite_singular)),
+    modifier(h1, x2, gray, span(5, 6)),
+    event(h1, e1, chase, asserted),
+    role(h1, e1, agent, x1),
+    role(h1, e1, theme, x2),
+    unit(h1, u1, x1, span(1, 2), token, grey),
+    unit(h1, u2, x1, span(2, 3), token, cat),
+    unit(h1, u3, e1, span(3, 4), token, chased),
+    unit(h1, u4, x2, span(5, 6), token, gray),
+    unit(h1, u5, x2, span(6, 7), token, dog)
+]]).
+
 full_facts(giant_saw, [[
     entity(h1, x1, giant),
     np(h1, x1, span(0, 2), head(1), det(the, definite)),
@@ -526,7 +563,8 @@ full_facts(giant_saw, [[
     role(h1, e1, theme, x2),
     unit(h1, u1, x1, span(1, 2), token, giant),
     unit(h1, u2, e1, span(2, 3), token, saw),
-    unit(h1, u3, x2, span(4, 5), token, wood)
+    unit(h1, u3, x2, span(3, 4), token, cut),
+    unit(h1, u4, x2, span(4, 5), token, wood)
 ], [
     entity(h2, x1, saw),
     np(h2, x1, span(0, 3), head(2), det(the, definite)),
@@ -536,7 +574,8 @@ full_facts(giant_saw, [[
     event(h2, e1, cut, asserted),
     role(h2, e1, agent, x1),
     role(h2, e1, theme, x2),
-    unit(h2, u1, x1, span(2, 3), token, saw),
-    unit(h2, u2, e1, span(3, 4), token, cut),
-    unit(h2, u3, x2, span(4, 5), token, wood)
+    unit(h2, u1, x1, span(1, 2), token, giant),
+    unit(h2, u2, x1, span(2, 3), token, saw),
+    unit(h2, u3, e1, span(3, 4), token, cut),
+    unit(h2, u4, x2, span(4, 5), token, wood)
 ]]).

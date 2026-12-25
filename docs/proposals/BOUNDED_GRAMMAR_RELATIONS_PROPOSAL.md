@@ -179,10 +179,10 @@ modifier(h1, x1, cool, span(1, 2)).
 event(h1, e1, go, asserted).  role(h1, e1, agent, x1).  role(h1, e1, destination, x2).
 event(h1, e2, buy, intended). role(h1, e2, agent, x1).  role(h1, e2, theme, x3).
 purpose(h1, e1, e2).
-unit(h1, u1, x1, span(2, 3), token, cat).
+unit(h1, u1, x1, span(1, 2), token, cool).  unit(h1, u2, x1, span(2, 3), token, cat).
 ```
 
-The first column is the hypothesis, one per parse (`h1`, `h2`), and not the sentence.
+The first column is the hypothesis, one per parse (`h1`, `h2`), and not the sentence. A table of many sentences needs the sentence's own key beside it. Every adjective, noun and verb has a `unit` row with the word as written, which is where step G4 attaches its readings.
 
 - **Spans** are zero-based and half-open over normalised tokens, with a map back to the text. In "The cool cat went to the store to buy some smokes" the noun phrases are [0,3), [5,7) and [9,11), with heads 2, 6 and 10.
 - **IDs** come from spans and roles, never from the order of discovery. Each parse has its own hypothesis ID.
@@ -248,7 +248,7 @@ Following dot's guidance, the first candidate is a straight line of operations w
 - **Return two counts by default:** the number of parses, and the number of parses that state the queried event. The shape is fixed and there is no parse cap to overflow.
 - **The second count is joint.** It runs the same chart with every phrase switched off that doesn't match the query in its slot. Event type, roles, polarity and mode (asserted or intended) are fixed together, so the count is of whole events.
 - **What the probe shows of that.** It fixes the two head words and accepts only the transitive patterns, for 599 ops with both counts included, and matches SWI on 930 sentence and query pairs. In 30 pairs of a control run, only one of the two parses states the event, and the counts say so. It does not query a verb, polarity, asserted or intended mode, passive roles or word senses.
-- **Counts per phrase are not enough [math].** Suppose one parse reads (agent A, theme X) and the other (agent B, theme P). Agent A and theme P are both possible, yet no parse states A–P. This exact case must be a fixture, with both single counts at 1 and the joint count at 0. G1 has it for phrases (4.4), and G3 must return those counts for it.
+- **Counts per phrase are not enough [math].** Suppose one parse reads (agent A, theme X) and the other (agent B, theme P). Agent A and theme P are both possible, yet no parse states A–P. This exact case must be a fixture, with both single counts at 1 and the joint count at 0. G1 has it for phrases (4.4), and G3 must return those counts for the same sentence. The head-word case has not been tested.
 - **"In every parse" needs a total above 0** and a joint count equal to it.
 - **Counts are of derivations** unless the lowering proves each interpretation has one derivation. Counts for different slots may only be added when no parse can use both.
 - **Parses stay recoverable.** An exact debug path walks the chart and rebuilds every canonical parse, which must equal G1's list.

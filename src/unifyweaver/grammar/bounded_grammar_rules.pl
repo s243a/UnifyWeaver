@@ -88,7 +88,7 @@ plural_or_mass(singular, mass).
 % Single words
 % ---------------------------------------------------------------------------
 
-adjective(adj(I, Lemma)) --> word(I, _, adjective(Lemma)).
+adjective(adj(I, W, Lemma)) --> word(I, W, adjective(Lemma)).
 noun(noun(I, W, Lemma), Number, Countness) --> word(I, W, noun(Lemma, Number, Countness)).
 verb(Form, Frame, verb(I, W, Lemma)) --> word(I, W, verb(Lemma, Form, Frame)).
 function(Role) --> word(_, _, function(Role)).

@@ -63,6 +63,8 @@ lex(big,   adjective(big)).
 lex(light, adjective(light)).
 lex(giant, adjective(giant)).
 lex(cut,   adjective(cut)).
+lex(gray,  adjective(gray)).
+lex(grey,  adjective(gray)).
 
 % Nouns.
 lex(cat,    noun(cat, singular, count)).

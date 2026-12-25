@@ -7,8 +7,8 @@
 %
 % The parser is held against three things that don't share its code:
 %   - the hand-written answers in fixtures/bounded_grammar_fixtures.pl;
-%   - a brute-force parser (below) on every short sentence over seven
-%     ambiguous words, and on random longer ones;
+%   - a brute-force parser (below), which also settles the status, on every
+%     short sentence over two small vocabularies and on random longer ones;
 %   - the translated grammar over row numbers, on the same sentences.
 % Results are compared whole, so a missing or an extra row fails.
 %
@@ -65,17 +65,20 @@ np_tree(Short, np(Det, Adjectives, noun(Head, Surface, Lemma))) :-
     (   DetWord == none -> Det = none
     ;   Det = det(Start, DetWord, Tag)
     ),
-    findall(adj(I, W), member(I-W, AdjectiveWords), Adjectives).
+    findall(adj(I, W, L), member(I-W/L, AdjectiveWords), Adjectives).
 
-% np_parts(+Short, -DetWord, -Tag, -[Position-Adjective], -Head, -Surface, -Lemma)
+% np_parts(+Short, -DetWord, -Tag, -[Position-Surface/Lemma], -Head, -Surface, -Lemma)
 np_parts(np(Start, DetWord, Words, Noun), DetWord, Tag, Adjectives, Head, Surface, Lemma) :-
     memberchk(DetWord-Tag, [the-definite, a-indefinite_singular,
                             some-indefinite_quantity, none-unexpressed]),
     ( DetWord == none -> First = Start ; First is Start + 1 ),
-    findall(I-W, ( nth0(K, Words, W), I is First + K ), Adjectives),
+    findall(I-W/L, ( nth0(K, Words, Word), spelling(Word, W, L), I is First + K ), Adjectives),
     length(Words, Count),
     Head is First + Count,
-    ( Noun = Surface/Lemma -> true ; Surface = Noun, Lemma = Noun ).
+    spelling(Noun, Surface, Lemma).
+
+spelling(Word, Surface, Lemma) :-
+    ( Word = Surface/Lemma -> true ; Surface = Word, Lemma = Word ).
 
 reading_facts(H, Reading, Facts) :-
     (   Reading = reading(_, V1, Roles1)
@@ -93,7 +96,8 @@ reading_facts(H, Reading, Facts) :-
                  ) ), Part2),
     ( Events = [_, _] -> Part3 = [purpose(H, e1, e2)] ; Part3 = [] ),
     findall(I-(Owner-W),
-            (   member(NP-Owner, IDs), np_parts(NP, _, _, _, I, W, _)
+            (   member(NP-Owner, IDs), np_parts(NP, _, _, Adjectives, Head, Noun, _),
+                ( I = Head, W = Noun ; member(I-W/_, Adjectives) )
             ;   member(Owner-_-v(I, W, _)-_, Events)
             ), Words),
     keysort(Words, Sorted),
@@ -107,7 +111,7 @@ np_fact(H, X, Short, Fact) :-
     End is Head + 1,
     (   Fact = entity(H, X, Lemma)
     ;   Fact = np(H, X, span(Start, End), head(Head), det(DetWord, Tag))
-    ;   member(I-W, Adjectives), J is I + 1, Fact = modifier(H, X, W, span(I, J))
+    ;   member(I-_/L, Adjectives), J is I + 1, Fact = modifier(H, X, L, span(I, J))
     ).
 
 parse_fixture(Input, Options0, Result) :-
@@ -123,120 +127,216 @@ fixture_options([held_out], [extra_words(Rows)]) :- !, held_out_words(Rows).
 fixture_options(Options, Options).
 
 % ---------------------------------------------------------------------------
-% A brute-force parser: write each pattern out as a flat row of slots, one
-% for every choice of noun phrase shape, and lay it over the sentence.
+% A brute-force parser. It lays each pattern over the sentence slot by slot,
+% trying every shape of noun phrase, and checks agreement at the end. It also
+% has its own list of the refused constructions, so it settles every status.
+% np(R) is a noun phrase named R. be(R) must agree with the noun of R.
 % ---------------------------------------------------------------------------
 
-slots(transitive, [np(a), verb(past, transitive, v), np(p)]).
-slots(passive, [np(p), be, verb(participle, transitive, v), word(by), np(a)]).
-slots(motion, [np(a), verb(past, motion, v), word(to), np(d)]).
-slots(motion_purpose, [np(a), verb(past, motion, v), word(to), np(d),
-                       word(to), verb(base, transitive, v2), np(p)]).
+pattern(transitive, [np(a), verb(past, transitive, v), np(p)]).
+pattern(passive, [np(p), be(p), verb(participle, transitive, v), word(by), np(a)]).
+pattern(motion, [np(a), verb(past, motion, v), word(to), np(d)]).
+pattern(motion_purpose, [np(a), verb(past, motion, v), word(to), np(d) | Purpose]) :-
+    purpose_slots(Purpose).
 
-np_shape([noun]).
-np_shape([adjective, noun]).
-np_shape([adjective, adjective, noun]).
-np_shape([determiner | Shape]) :-
-    member(Shape, [[noun], [adjective, noun], [adjective, adjective, noun]]).
+purpose_slots([word(to), verb(base, transitive, v2), np(g)]).
 
-flat([], []).
-flat([np(R) | Slots], Flat) :-
-    np_shape(Shape),
-    findall(R-Part, member(Part, Shape), Parts),
-    flat(Slots, Rest),
-    append(Parts, Rest, Flat).
-flat([Slot | Slots], [Slot | Rest]) :-
-    Slot \= np(_),
-    flat(Slots, Rest).
+more_verb_slots(R, [verb(past, transitive, R), np(R)]).
+more_verb_slots(R, [verb(past, motion, R), word(to), np(R)]).
 
-:- dynamic flat_pattern/3.          % flat_pattern(Length, Pattern, Slots)
-:- forall(( slots(Pattern, Slots), flat(Slots, Flat) ),
-          ( length(Flat, Length), assertz(flat_pattern(Length, Pattern, Flat)) )).
+% In the order in which the parser reports them.
+refused(second_sentence, Slots) :-
+    pattern(_, S), append(S, [word('.'), rest], Slots).
+refused(negation, [np(a), word(did), word(not), verb(base, transitive, v), np(p)]).
+refused(coordination, Slots) :-
+    pattern(_, S),
+    (   pattern(_, S0), maplist(second_copy, S0, S2) ; S2 = [np(x)] ),
+    append(S, [word(and) | S2], Slots).
+refused(coordination, [np(x), word(and), np(y) | V]) :- more_verb_slots(q, V).
+refused(relative_clause, [np(x), word(that) | Slots]) :-
+    more_verb_slots(q, V1), more_verb_slots(r, V2), append(V1, V2, Slots).
+refused(relative_clause, Slots) :-
+    pattern(_, S), more_verb_slots(q, V), append(S, [word(that) | V], Slots).
+refused(with_phrase, Slots) :-
+    pattern(_, S), append(S, [word(with), np(x)], Slots).
+refused(with_phrase, [np(x), word(with), np(y) | V]) :- more_verb_slots(q, V).
+refused(agentless_passive, [np(p), be(p), verb(participle, transitive, v)]).
+refused(second_destination, Slots) :-
+    pattern(motion, S), append(S, [word(to), np(x)], Slots).
+refused(second_purpose, Slots) :-
+    pattern(motion_purpose, S),
+    append(S, [word(to), verb(base, transitive, v3), np(x)], Slots).
+refused(purpose_without_destination, [np(a), verb(past, motion, v) | P]) :- purpose_slots(P).
+refused(purpose_without_motion, Slots) :-
+    member(Name, [transitive, passive]), pattern(Name, S), purpose_slots(P), append(S, P, Slots).
+refused(too_many_adjectives, Slots) :-
+    pattern(_, S),
+    maplist(maybe_long, S, Slots),
+    memberchk(long_np(_), Slots).
 
-brute_force(Words, Trees) :-
-    length(Words, Length),
-    findall(Tree,
-            ( flat_pattern(Length, Pattern, Flat),
-              fill(Flat, Words, 0, Filled),
-              filled_tree(Pattern, Filled, Tree)
-            ),
-            Unsorted),
-    msort(Unsorted, Trees).
+maybe_long(np(R), long_np(R)).
+maybe_long(Slot, Slot).
 
-fill([], [], _, []).
-fill([Slot | Slots], [Word | Words], I, [Item | Items]) :-
+second_copy(np(R), np(R-2)) :- !.
+second_copy(be(R), be(R-2)) :- !.
+second_copy(verb(Form, Frame, R), verb(Form, Frame, R-2)) :- !.
+second_copy(Slot, Slot).
+
+% lay(+Slots, +Words, +Position, -Items)
+lay([], [], _, []).
+lay([rest], [_ | _], _, []) :- !.
+lay([np(R) | Slots], Words, I, Items) :-
+    !,
+    between(0, 2, Adjectives),
+    lay_np(R, Adjectives, Slots, Words, I, Items).
+lay([long_np(R) | Slots], Words, I, Items) :-
+    !,
+    between(3, 13, Adjectives),
+    lay_np(R, Adjectives, Slots, Words, I, Items).
+lay([Slot | Slots], [Word | Words], I, [Item | Items]) :-
     fill_slot(Slot, Word, I, Item),
     I1 is I + 1,
-    fill(Slots, Words, I1, Items).
+    lay(Slots, Words, I1, Items).
+
+lay_np(R, Count, Slots, Words, I, Items) :-
+    np_slots(R, Count, NP),
+    append(NP, Slots, All),
+    lay(All, Words, I, Items).
+
+np_slots(R, Count, NP) :-
+    length(Adjectives, Count),
+    maplist(=(adjective(R)), Adjectives),
+    append(Adjectives, [noun(R)], Bare),
+    member(NP, [Bare, [determiner(R) | Bare]]).
 
 fill_slot(word(W), W, _, skip).
-fill_slot(be, was, _, be(singular)).
-fill_slot(be, were, _, be(plural)).
+fill_slot(be(R), was, _, be(R, singular)).
+fill_slot(be(R), were, _, be(R, plural)).
 fill_slot(verb(Form, Frame, R), W, I, R-verb(I, W, L)) :- lex(W, verb(L, Form, Frame)).
-fill_slot(R-determiner, W, I, R-det(I, W, T)) :- lex(W, determiner(T)).
-fill_slot(R-adjective, W, I, R-adj(I, L)) :- lex(W, adjective(L)).
-fill_slot(R-noun, W, I, R-noun(I, W, L, N, C)) :- lex(W, noun(L, N, C)).
+fill_slot(determiner(R), W, I, R-det(I, W, T)) :- lex(W, determiner(T)).
+fill_slot(adjective(R), W, I, R-adj(I, W, L)) :- lex(W, adjective(L)).
+fill_slot(noun(R), W, I, R-noun(I, W, L, N, C)) :- lex(W, noun(L, N, C)).
 
-filled_tree(Pattern, Items, Tree) :-
-    memberchk(v-V, Items),
-    ( memberchk(be(Number), Items) -> true ; true ),
-    (   Pattern == motion
-    ->  gather(a, Items, _, A), gather(d, Items, _, D), Tree = motion(V, A, D)
-    ;   Pattern == motion_purpose
-    ->  gather(a, Items, _, A), gather(d, Items, _, D), gather(p, Items, _, P),
-        memberchk(v2-V2, Items),
-        Tree = motion_purpose(V, A, D, intended(V2, A, P))
-    ;   gather(a, Items, _, A), gather(p, Items, PNumber, P),
-        ( Pattern == passive -> PNumber = Number ; true ),
-        Tree =.. [Pattern, V, A, P]
+agreeing(Items) :-
+    forall(member(be(R, Number), Items), memberchk(R-noun(_, _, _, Number, _), Items)),
+    forall(member(R-noun(_, _, _, N, C), Items),
+           (   memberchk(R-det(_, Det, _), Items) -> fits(Det, N-C) ; fits(none, N-C) )).
+
+fits(the, _).
+fits(a, singular-count).
+fits(some, NC) :- memberchk(NC, [plural-count, singular-mass]).
+fits(none, NC) :- memberchk(NC, [plural-count, singular-mass]).
+
+% The slot rows, worked out once as row(Kind, Name, Least, Named, Slots). A
+% sentence needs at least Least words and all the Named ones, which rules
+% most rows out before they are laid.
+:- dynamic row/5.
+:- forall(( Kind = accepted, pattern(Name, Slots) ; Kind = refused, refused(Name, Slots) ),
+          ( length(Slots, Least),
+            findall(W, member(word(W), Slots), Named),
+            assertz(row(Kind, Name, Least, Named, Slots)) )).
+
+% lay_row(+Kind, +Words, -Name, -Items): one way to lay a row, with agreement.
+lay_row(Kind, Words, Name, Items) :-
+    length(Words, Length),
+    row(Kind, Name, Least, Named, Slots),
+    Least =< Length,
+    subset(Named, Words),
+    lay(Slots, Words, 0, Items),
+    agreeing(Items).
+
+% brute_force(+Words, -Trees, -Status): all derivations, sorted, repeats kept.
+brute_force(Words, Trees, Status) :-
+    findall(Tree,
+            ( lay_row(accepted, Words, Pattern, Items), items_tree(Pattern, Items, Tree) ),
+            Unsorted),
+    msort(Unsorted, Trees),
+    (   lay_row(refused, Words, Name, _)
+    ->  Status = unsupported(Name)
+    ;   Trees == [] -> Status = no_parse
+    ;   Status = complete
     ).
 
-gather(R, Items, Number, np(Det, Adjectives, noun(I, W, L))) :-
-    memberchk(R-noun(I, W, L, Number, Countness), Items),
-    findall(adj(K, A), member(R-adj(K, A), Items), Adjectives),
-    (   memberchk(R-det(J, DW, T), Items) -> Det = det(J, DW, T) ; Det = none ),
-    fits(Det, Number-Countness).
+items_tree(Pattern, Items, Tree) :-
+    memberchk(v-V, Items),
+    gather(a, Items, A),
+    (   Pattern == motion -> gather(d, Items, D), Tree = motion(V, A, D)
+    ;   Pattern == motion_purpose
+    ->  gather(d, Items, D), gather(g, Items, G), memberchk(v2-V2, Items),
+        Tree = motion_purpose(V, A, D, intended(V2, A, G))
+    ;   gather(p, Items, P), Tree =.. [Pattern, V, A, P]
+    ).
 
-fits(det(_, the, _), _).
-fits(det(_, a, _), singular-count).
-fits(det(_, some, _), NC) :- memberchk(NC, [plural-count, singular-mass]).
-fits(none, NC) :- memberchk(NC, [plural-count, singular-mass]).
+gather(R, Items, np(Det, Adjectives, noun(I, W, L))) :-
+    memberchk(R-noun(I, W, L, _, _), Items),
+    findall(adj(K, S, A), member(R-adj(K, S, A), Items), Adjectives),
+    (   memberchk(R-det(J, DW, T), Items) -> Det = det(J, DW, T) ; Det = none ).
 
 % ---------------------------------------------------------------------------
 % Sentences to run it on
 % ---------------------------------------------------------------------------
 
-% Every sentence of 1 to 5 words over seven words, four of them ambiguous.
-short_sentences(Sentences) :-
+% Every sentence of 1 to 5 words over a small vocabulary. The first has the
+% most ambiguous words, the second reaches the refused constructions.
+short_sentences(Vocabulary, Sentences) :-
+    vocabulary(Vocabulary, Choice),
     findall(Words,
-            ( between(1, 5, N),
-              length(Words, N),
-              maplist([W]>>member(W, [the, giant, saw, cut, wood, sheep, axes]), Words)
-            ),
+            ( between(1, 5, N), length(Words, N),
+              maplist(one_from(Choice), Words) ),
             Sentences).
 
-% Sentences made from the patterns and the whole word table. A third of them
-% have one word replaced, dropped or repeated.
-random_sentences(Count, Sentences) :-
-    set_random(seed(11)),
-    findall(P, ( slots(P, _) ), Patterns),
-    length(Sentences, Count),
-    maplist(random_sentence(Patterns), Sentences).
+one_from(Choice, Word) :- member(Word, Choice).
 
-random_sentence(Patterns, Words) :-
+vocabulary(ambiguous, [the, giant, saw, cut, wood, sheep, axes]).
+vocabulary(refused, [cats, cut, were, to, went, and, '.']).
+
+% Sentences made from the patterns (or the refused ones) and the whole word
+% table. A third of them have one word replaced, dropped or repeated.
+random_sentences(Kind, Count, Sentences) :-
+    set_random(seed(11)),
+    (   Kind == accepted
+    ->  findall(P-S, pattern(P, S), Pairs)
+    ;   findall(P-S, refused(P, S), Pairs)
+    ),
+    pairs_keys(Pairs, Keys),
+    sort(Keys, Names),
+    findall(Slots, ( member(P, Names), findall(S, member(P-S, Pairs), Slots) ), ByName),
+    length(Sentences, Count),
+    maplist(random_sentence(ByName), Sentences).
+
+random_sentence(ByName, Words) :-
     repeat,
-    random_member(Pattern, Patterns),
-    findall(Flat, flat_pattern(_, Pattern, Flat), Flats),
-    random_member(Slots, Flats),
-    maplist(random_word, Slots, Words0),
+    random_member(Choices, ByName),
+    random_member(Slots, Choices),
+    maplist(random_words, Slots, Parts),
+    append(Parts, Words0),
     ( maybe(0.33) -> disturb(Words0, Words) ; Words = Words0 ),
     length(Words, Length),
     Length =< 16,
     !.
 
+% Noun phrases agree, so that most sentences are close to valid ones.
+random_words(rest, [W]) :- !, any_word(W).
+random_words(Slot, Words) :-
+    (   Slot = np(R) -> random_between(0, 2, Count)
+    ;   Slot = long_np(R) -> random_between(3, 5, Count)
+    ),
+    !,
+    findall(NP, np_slots(R, Count, NP), NPs),
+    repeat,
+    random_member(NP, NPs),
+    maplist(random_word, NP, Words),
+    lay(NP, Words, 0, Items),
+    agreeing(Items),
+    !.
+random_words(Slot, [Word]) :- random_word(Slot, Word).
+
 random_word(Slot, Word) :-
-    findall(W, ( setof(X, C^lex(X, C), Xs), member(W, Xs), once(fill_slot(Slot, W, 0, _)) ), Ws),
+    findall(W, ( table_word(W), once(fill_slot(Slot, W, 0, _)) ), Ws),
     random_member(Word, Ws).
+
+table_word(W) :- setof(X, C^lex(X, C), Xs), member(W, Xs).
+any_word(W) :- findall(X, table_word(X), Xs), random_member(W, Xs).
 
 disturb(Words0, Words) :-
     length(Words0, Length),
@@ -245,17 +345,20 @@ disturb(Words0, Words) :-
     random_member(How, [drop, repeat, replace]),
     (   How == drop    -> Words = Rest
     ;   How == repeat  -> nth1(At, Words, Word, Words0)
-    ;   setof(X, C^lex(X, C), Xs), random_member(New, Xs), nth1(At, Words, New, Rest)
+    ;   any_word(New), nth1(At, Words, New, Rest)
     ).
 
-% Every sentence must get the brute-force trees, counts and status.
-check_against_brute_force(Sentences, Parsed) :-
-    foldl([Words, N0, N]>>( check_one(Words, Found), N is N0 + min(Found, 1) ),
-          Sentences, 0, Parsed).
+% Every sentence must get the brute-force trees, counts and exact status.
+% Statuses counts how often each one came up.
+check_against_brute_force(Sentences, Statuses) :-
+    maplist(check_one, Sentences, All),
+    msort(All, Sorted),
+    clumped(Sorted, Statuses).
 
-check_one(Words, Found) :-
+check_one(Words, Status) :-
     atomic_list_concat(Words, ' ', Text),
-    brute_force(Words, Trees),
+    ( append(Start, ['.'], Words) -> Read = Start ; Read = Words ),
+    brute_force(Read, Trees, Status),
     length(Trees, Derivations),
     sort(Trees, Distinct),
     length(Distinct, Found),
@@ -263,16 +366,11 @@ check_one(Words, Found) :-
     (   Result = result(Status, none, counts(Found, Derivations), Parses),
         findall(T, member(parse(_, T, _), Parses), Got),
         length(Got, Found),
-        sort(Got, Distinct),
-        status_fits(Status, Found)
+        sort(Got, Distinct)
     ->  true
-    ;   format(user_error, "~w: want ~q~n got ~q~n", [Text, Trees, Result]),
+    ;   format(user_error, "~w: want ~q ~q~n got ~q~n", [Text, Status, Trees, Result]),
         fail
     ).
-
-status_fits(unsupported(_), _).
-status_fits(no_parse, 0).
-status_fits(complete, Found) :- Found > 0.
 
 % The two readings of the grammar must give the same derivations in the same
 % order, and name the same unsupported constructions.
@@ -280,16 +378,17 @@ check_two_forms(Sentences) :-
     indexed_answers(Sentences, Answers),
     length(Sentences, N),
     length(Answers, N),
-    maplist([Tokens, answer(Trees, Names)]>>
-            ( findall(T, phrase(sentence(T), Tokens), WantTrees),
-              findall(U, phrase(unsupported(U), Tokens), WantNames),
-              ( Trees-Names == WantTrees-WantNames
-              ->  true
-              ;   format(user_error, "~q~n dcg ~q~n indexed ~q~n",
-                         [Tokens, WantTrees-WantNames, Trees-Names]),
-                  fail
-              ) ),
-            Sentences, Answers).
+    maplist(same_as_dcg, Sentences, Answers).
+
+same_as_dcg(Tokens, answer(Trees, Names)) :-
+    findall(T, phrase(sentence(T), Tokens), WantTrees),
+    findall(U, phrase(unsupported(U), Tokens), WantNames),
+    (   Trees-Names == WantTrees-WantNames
+    ->  true
+    ;   format(user_error, "~q~n dcg ~q~n indexed ~q~n",
+               [Tokens, WantTrees-WantNames, Trees-Names]),
+        fail
+    ).
 
 classified(Words, Tokens) :-
     atomic_list_concat(Words, ' ', Text),
@@ -373,6 +472,27 @@ test(purpose_shares_the_agent_and_is_not_asserted) :-
     findall(M, member(event(_, _, buy, M), Facts), Modes),
     assertion(Modes == [intended]).
 
+% h1, x1 and e1 start again in every sentence. Two sentences in one table
+% need a key, or the agent of one is read as the agent of the other.
+test(sentences_in_one_table_need_a_key) :-
+    parse_sentence("The cat chased the dog.", R1),
+    parse_sentence("The giant saw the axe.", R2),
+    keyed_facts(s1, R1, Rows1),
+    keyed_facts(s2, R2, Rows2),
+    append(Rows1, Rows2, Rows),
+    findall(Verb-Agent,
+            ( member(fact(K, event(H, E, Verb, _)), Rows),
+              member(fact(K, role(H, E, agent, X)), Rows),
+              member(fact(K, entity(H, X, Agent)), Rows) ),
+            WithKey),
+    assertion(WithKey == [chase-cat, see-giant]),
+    findall(Verb-Agent,
+            ( member(fact(_, event(H, E, Verb, _)), Rows),
+              member(fact(_, role(H, E, agent, X)), Rows),
+              member(fact(_, entity(H, X, Agent)), Rows) ),
+            WithoutKey),
+    assertion(memberchk(chase-giant, WithoutKey)).
+
 :- end_tests(meaning).
 
 :- begin_tests(words).
@@ -440,17 +560,25 @@ test(unbound_and_partial_input_is_malformed) :-
 
 :- begin_tests(brute_force).
 
-test(all_short_sentences) :-
-    short_sentences(Sentences),
-    length(Sentences, Count),
-    assertion(Count == 19607),
-    check_against_brute_force(Sentences, Parsed),
-    assertion(Parsed > 100).
+test(all_short_sentences, [forall(member(V-Count, [ambiguous-19607, refused-19607]))]) :-
+    short_sentences(V, Sentences),
+    length(Sentences, Length),
+    assertion(Length == Count),
+    check_against_brute_force(Sentences, Statuses),
+    assertion(memberchk(complete-_, Statuses)),
+    assertion(memberchk(no_parse-_, Statuses)).
 
 test(random_sentences) :-
-    random_sentences(1500, Sentences),
-    check_against_brute_force(Sentences, Parsed),
-    assertion(Parsed > 100).
+    random_sentences(accepted, 1500, Sentences),
+    check_against_brute_force(Sentences, Statuses),
+    memberchk(complete-N, Statuses),
+    assertion(N > 500).
+
+test(random_refused_sentences) :-
+    random_sentences(refused, 1500, Sentences),
+    check_against_brute_force(Sentences, Statuses),
+    forall(refused(Name, _),
+           ( memberchk(unsupported(Name)-N, Statuses), assertion(N > 20) )).
 
 :- end_tests(brute_force).
 
@@ -471,9 +599,11 @@ test(same_answers_on_the_fixtures) :-
     check_two_forms(Sentences).
 
 test(same_answers_on_the_other_sentences) :-
-    short_sentences(Short),
-    random_sentences(1500, Random),
-    append(Short, Random, All),
+    short_sentences(ambiguous, Short1),
+    short_sentences(refused, Short2),
+    random_sentences(accepted, 1500, Random1),
+    random_sentences(refused, 1500, Random2),
+    append([Short1, Short2, Random1, Random2], All),
     maplist(classified, All, Sentences),
     check_two_forms(Sentences).
 
