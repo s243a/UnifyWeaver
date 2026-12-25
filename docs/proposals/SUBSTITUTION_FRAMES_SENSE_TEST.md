@@ -1,162 +1,137 @@
-# Substitution frames: testing word senses with the context held fixed
+# Does the word itself carry its sense? A visible-word test for *sick* and *cool*
 
-**Proposal for UnifyWeaver · Draft, not implemented or run**
+**Proposal for UnifyWeaver · Draft. The sentence table is written and reviewed once. No sentence in it has been run through BERT.**
 
-**Recommendation:** Build a new corpus in which every sentence frame from the observed-sense experiment is filled with several different words: the true word, `[MASK]`, a synonym of the frame's sense, a synonym of the word's *other* sense, an opposite that still fits, and a word that makes no sense there. Compare those fills **within the same frame**, so that topic and register cancel exactly and only the word in the slot changes. Keep #4579's corpus and gates as they are; this is a separate, predeclared test.
+**Question.** When BERT can see the word *cool*, does the word's own vector move toward *cold* in a temperature sentence and toward *awesome* in a praise sentence, with topic and tone held the same? And does seeing the word add anything beyond what the rest of the sentence already gives away?
 
-## Why
+**Recommendation.** Compare natural sentence pairs. Keep word swaps, the first version of this proposal, as a second check. Run it as a small untrained readout in the layer-wise export ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)), with its own sentences and its own claims.
 
-The [observed-sense run (#4579, results at `c30c7e1`)](https://github.com/s243a/UnifyWeaver/blob/c30c7e1/examples/observed_word_sense/results/observed_sense_bert_base.json) found that BERT's last-layer state at the masked slot clustered every sense perfectly (token readout, masked arm `a`: macro ARI 1.00, held-out accuracy 99.4%). Three things in the same run suggest the corpus made that easy:
+## 1. What is already known, and what isn't
 
-1. **The two senses of each word come from different topics.** *sick/ill* templates mention doctors, flu and bed; *sick/great* templates mention concerts, tricks and shoes. A vector that holds only context can separate those without knowing anything about the word.
-2. **Register is unbalanced.** *sick/great* is casual only; *cool/chilly* is 36 formal to 4 casual and *cool/excellent* 8 formal to 32 casual. Within the formal register alone, the masked token arm separates *cool*'s senses with ARI **0.19**, against 1.00 for the present word and the midpoint. That suggests register or topic may be confounded with sense; it doesn't establish how much of the overall score register caused, and a within-register failure isn't by itself proof of register causation.
-3. **The concept comparison is thin.** Q3 compares each sense with the anchors *awesome* and *cold*, which have their own 10 templates, disjoint from the target words'. Only ten frames per anchor carry that comparison, and they differ from the targets' frames in topic too.
-
-Each template also contributes four near-duplicate sentences (one filler word changes), so the effective sample is about ten frames per sense, not forty sentences.
-
-## 1. The design: fill each frame several ways
-
-A **frame** is one existing template with one filler, such as *"the doctor said he was too ___ to travel abroad."* Each frame is filled with every role below. Two IDs are kept for every sentence:
-
-- the **frame ID** (template plus filler), used for exact within-frame comparisons;
-- the **family ID**, the original template. All four filler variants of a template and all their substitutions share it, and matched cross-sense templates built from one another are grouped into one family. Families, not frames or sentences, are the unit for splits and bootstrap resampling: eight templates are eight independent families, not thirty-two.
-
-| Role | Fill in a *sick/ill* frame | Fill in a *sick/great* frame | Question it answers |
-|---|---|---|---|
-| True word | *sick* | *sick* | The reference vector, as in #4579 |
-| Mask | `[MASK]` | `[MASK]` | What the context alone implies |
-| Same-sense synonym | *ill* | *awesome*, *amazing* | Does a word with the frame's meaning land near the true word? |
-| Other-sense synonym | *awesome*, *amazing* | *ill* | Same frame, wrong meaning: does the vector move away? |
-| Opposite that fits | *healthy*, *fine* | *terrible*, *lame* | Fits the grammar, reverses the meaning |
-| Misfit | *purple*, *wooden* | *purple*, *wooden* | Grammatical, but makes no sense in context |
-
-For *cool*, the same-sense and other-sense synonyms swap between *cold/chilly/icy* and *awesome/amazing*, and the opposites are *warm/hot* (for *chilly*) and *terrible/lame* (for *excellent*).
-
-### How *ill* is used
-
-*ill* is the same-sense synonym in *sick/ill* frames and the other-sense synonym in *sick/great* frames:
-
-- *"she was **ill** for most of the week and missed her classes."* (same sense, natural)
-- *"the doctor said he was too **ill** to travel abroad."* (same sense, natural)
-- *"several workers were **ill** with the flu last winter."* (same sense, natural)
-- *"ugh i'm so **ill** today lol, staying in with soup."* (same sense, but *so ill* reads oddly in casual speech; acceptability label "odd")
-- *"that concert was so **ill** lol."* (other sense: the vector should move away from *sick*-as-great)
-- *"dude your new bike is **ill**!"* (other sense, with a catch, below)
-- *"she landed a **ill** kickflip at the skate park."* (excluded: wrong article, and *ill* rarely goes before a noun)
-
-**The catch:** *ill* has its own slang praise sense (*"that beat is ill"*), much like *sick*. In casual *sick/great* frames, *ill* may be read as praise, so it is not a clean other-sense synonym there. It is tagged `polysemous` and kept out of the primary test. Where human review finds that a frame forces one reading (*"several workers were ill with the flu"*), *ill* can feed a **separately declared polysemous arm**, fixed before the run, never pooled into the primary afterwards.
-
-## 2. Word lists
-
-Every fill must be one WordPiece in the pinned tokenizer (`bert-base-uncased`, revision `86b5e0934494bd15c9632b12f734a8a67f723594`), so that "the vector for the word" is one row. Checked with that tokenizer:
-
-| Group | One WordPiece | Split (excluded) |
+| Work | What it tells us | What it leaves open |
 |---|---|---|
-| ill: synonyms | ill, poorly | unwell, ailing, feverish, nauseous, sickly |
-| ill: opposites | healthy, well, fine, fit, better, recovered | — |
-| great: synonyms | awesome, amazing, great, incredible, fantastic, epic, lit, fire | rad, dope |
-| great: opposites | terrible, awful, lame, boring, bad, trash | mediocre |
-| chilly: synonyms | cold, chilly, freezing, brisk, icy | frosty, nippy |
-| chilly: opposites | warm, hot, mild, humid | balmy |
-| misfits | purple, wooden, square, triangular, metallic, plastic | — |
+| Observed senses ([#4579](https://github.com/s243a/UnifyWeaver/blob/1558785/examples/observed_word_sense/README.md)), last layer, target token | With the word visible, the contrast toward the right anchor is +0.27 for *cool* and +0.11 for *sick*. With the word masked it is +0.12 and +0.17. Random-weight copies stay near 0. | The two senses' sentences come from different topics, and register is unbalanced. |
+| Masked-context mapping ([#4591](https://github.com/s243a/UnifyWeaver/pull/4591), [#4598](https://github.com/s243a/UnifyWeaver/pull/4598), [#4600](https://github.com/s243a/UnifyWeaver/pull/4600)) | Context alone, with topic crossed, is enough for a trained head to pick the sense. | The word is always hidden. |
+| Layer-wise projections ([#4605](https://github.com/s243a/UnifyWeaver/pull/4605), [#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) | Will read word and sense from every layer through trained projections. | Says what can be trained out of a layer, not where the raw vector already sits. |
 
-### Near-synonyms of *ill*: a graded ladder (John's list)
+So the open question is narrow: the visible word, no training, same topic and tone. In #4579 seeing the word helped *cool* and not *sick*, so the answer may differ by word.
 
-John suggested a wider set of "sort of" synonyms for the illness sense. They are not interchangeable with *ill*: they fall into groups that may sit at different distances from it, which could turn a yes/no synonym test into a graded one. The groups below are a working sort, not an assumed ranking: their order is exploratory, and the groups are only used once independent human review has confirmed them. Nothing is gated on a ladder order.
+## 2. Why swaps are no longer the main test
 
-| Group | One WordPiece | Split | Phrase |
+The first version filled one sentence with several words (true word, synonym, rival, opposite, misfit). Its rule was that the rival, a word for the *other* sense, must sound natural in the same sentence. A trial on Dec 25 tried this on 24 topics per word: 812 filled sentences, labelled blind to role by Claude reviewers, one pass, no vectors. All of it is kept in [`trial_swaps_v0.jsonl`](../../examples/visible_word_sense/trial_swaps_v0.jsonl).
+
+| Rival word | Topics that work in both sentences, best of two attempts |
+|---|---|
+| *cool* against *cold* | 8 of 24 |
+| *cool* against *chilly* | 4 of 24 |
+| *sick* against *ill*, *dizzy* or *weak* | 0 of 24 for each |
+
+The clue that makes the word mean praise is what makes the rival odd:
+
+- *"the lake trip was so **cool**, and we even saw a moose."* is natural. With ***cold*** it is odd.
+- *"our goalie was so **sick** in the final, and nobody could believe those saves."* is natural. With ***dizzy*** the saves contradict it. With ***ill*** people hear the slang praise sense again.
+
+A better synonym for *ill* would not fix this. Under the old rule *sick* is untestable, and *cool* falls well short. The old test is therefore withdrawn before any vector was computed. What follows is a new hypothesis, not a rescue of the old one.
+
+## 3. The main test
+
+### Sentences
+
+A **family** is one topic written twice around the same visible word, with the same tone:
+
+| Word | Literal | Praise |
+|---|---|---|
+| *cool* | *"the wet clay felt so **cool** in my hands, i loved it."* | *"the teapot you made out of clay is so **cool**, i love it."* |
+| *sick* | *"the flight simulator made my dad **sick**, he lasted like two minutes."* | *"the flight simulator is **sick**, my dad stayed for like two hours."* |
+
+The table is [`pairs_v1.py`](../../examples/visible_word_sense/pairs_v1.py): 28 new families per word, 112 sentences. None repeats a sentence context from the 1,764 sentences of the earlier corpora, ranking set and crossed sets.
+
+**Reference sentences** put a literal and a praise word into the same neutral frames, so that the frame cancels:
+
+| Word | Frame | Main pair | Check pair |
 |---|---|---|---|
-| Core synonyms | ill | unwell (un+##well) | *under the weather*, *not her best* |
-| Symptoms | weak, sore, dizzy, coughing | nauseous, feverish, fevered, rashy | — |
-| Cause or spread | infected | contagious, diseased | — |
-| Suffering, general | suffering | — | — |
-| Emotional distress (a nearby, different sense) | troubled, stressed, bothered, disturbed | unsettled | — |
+| *cool* | *"the water looked ___."* | *cold*, *awesome* | *chilly*, *amazing* |
+| *sick* | *"my brother felt ___ today."* | *ill*, *awesome* | *dizzy*, *amazing* |
 
-Notes on the list:
+In frames about how a person felt, *ill* reads as illness, which it doesn't in praise sentences. So its slang sense is no longer in the way. *dizzy* is a symptom, not a synonym, so the check pair is a related concept only.
 
-- **Spellings.** *feavered* and *contageous* become *fevered* and *contagious*; *rashed* is not standard English, so *rashy* (or the phrase *broke out in a rash*) stands in.
-- **Part of speech.** *coughing* and *suffering* are verb forms. They fit predicative frames (*"she was coughing for most of the week"*) but are tagged `verb_form`, since a part-of-speech change alone can move the vector.
-- **Fit to people.** *diseased* is mostly said of organs, plants or animals, so it is likely to get `odd` labels in many frames.
-- ***contagious* is often said with negation or degree.** John points out that people are often called contagious in the reverse direction: *"she's no longer contagious"*, *"he isn't contagious anymore"*, *"you're less contagious by the end of the week"*. How often that holds is a corpus question this proposal doesn't answer, so it is stated as an observation, not a frequency claim. *contagious* belongs to the illness concept, while frames like these are about recovering. It gets its own small set of **negation and time-course frames**, filled with *contagious*, *ill*, *sick*, *infected*, *healthy* and *well*:
-  - *"by friday she was no longer ___ and went back to work."*
-  - *"the doctor said he isn't ___ anymore, so he can see visitors."*
-  - *"you're most ___ in the first few days."*
+### Score
 
-  These ask whether the slot's vector follows the meaning of the whole phrase (*no longer contagious* is close to *recovering*) or only the word (*contagious* close to *ill*). They are exploratory: context-trained models often handle negation poorly, so the result is reported, not gated. In the ordinary positive frames, *contagious* is likely to get `odd` labels.
-- **The distress group is a second meaning, not a synonym.** *troubled*, *stressed*, *bothered* and *disturbed* describe emotional rather than physical states. In *sick/ill* frames they test whether the vector separates physical illness from a neighbouring meaning; in *sick/great* frames they are close to misfits.
-- **Split words and phrases.** The best synonym, *unwell*, is two WordPieces, and the idioms are several words. They go in a secondary readout: the mean of the slot's last-layer piece vectors, normalised once after averaging. It records each fill's exact span, piece count and the shift in the other tokens' positions. Its scores are reported separately and never pooled with single-piece fills, because averaged sub-word vectors differ systematically from single-piece ones. They never feed the primary test.
-
-**The illness primary may be empty.** *ill* is the only clean single-piece core synonym, but it is excluded from the primary as polysemous, and *poorly* is mostly an adverb, not an automatic substitute. Words with another common sense (*ill*, *lit*, *fire*, *fine*, *well*, *fit*, *better*) are tagged `polysemous` and kept out of the primary test. Section 5's eligibility rule decides whether *sick*'s illness side can be tested at all. The final lists are fixed before the run.
-
-## 3. Corpus rules
-
-- **Adjectives only** in the primary roles, so the test separates meaning from part of speech. An optional extra role with a noun in the slot (*refrigerator*, *seven*) shows how much of a shift is grammar alone.
-- **Article-invariant, predicative frames for the primary.** The primary uses only frames where the word follows *was*, *is* or *felt* and no article depends on it. Changing *a* to *an* changes more than the target slot, so frames with *a ___ X* or *an ___ X* go only into secondary sets, with the article matched to each fill.
-- **Both registers for both senses.** Add casual *ill* frames and formal *great* frames, and formal *excellent* and casual *chilly* frames for *cool*, so every word and sense has at least 8 frames in each register.
-- **Topic-neutral frames as a separate set.** Frames that fit both senses (*"honestly, the whole thing was pretty ___."*), extending #4579's eight matched frames, carry no topic cue. They are ambiguous by design, so they form their own set and stay out of the primary.
-- **Human labels, two of them, blind to role.** Before any vectors are computed, a person labels every filled sentence for **fit** (`natural`, `odd`, `nonsense`) and, separately, for **reading**: which meaning the slot word actually has in that sentence. The reviewer doesn't see the role the word was proposed for. These labels, not BERT's own probabilities, decide fit and sense. Using BERT's probabilities to define them and then testing BERT's vectors would be circular.
-- **Support table before vectors.** After labelling, the surviving family counts by word × sense × register (complete contrasts only, see §5) are published and reviewed before the GPU run.
-
-## 4. What to measure
-
-All readouts are taken at the target slot (token readout), last layer, unit-normalised, as in #4579. The pooled readout is reported beside them.
-
-### S1. Within-frame preference (primary)
-
-In each family f, with v(f, w) the vector for fill w:
+For one model and one layer, every state is the vector at the target token, scaled to length 1. *R*<sub>lit</sub> and *R*<sub>praise</sub> are the averages of the reference word's states over the kept frames, scaled to length 1. They are computed once and used for both sentences of every family.
 
 $$
-\Delta_f = \cos\big(v(f,\text{true}),\, v(f,\text{same-sense})\big) - \cos\big(v(f,\text{true}),\, v(f,\text{other-sense})\big)
+s(x)=x\cdot R_{\text{lit}}-x\cdot R_{\text{praise}},\qquad
+\text{shift}_f=s(x_{f,\text{literal}})-s(x_{f,\text{praise}})
 $$
 
-averaged over the role's non-polysemous words. The frame is identical on both sides, so topic, register and position cancel. The prediction is Δ > 0. Reported per word, per sense and per register.
+The prediction is shift > 0. The same word stands in both sentences, so any fixed similarity between *cool* and *cold* cancels. BERT's static input embedding scores exactly 0.
 
-**Readout: the present token.** The primary uses the present-word arm. A midpoint shares the same masked vector across every fill of a frame, which pulls all candidates toward one direction and makes changes in similarity harder to read. The midpoint, mask and pooled readouts are secondary.
+Three numbers are always shown together, averaged over families with equal weight:
 
-**Static lexical baseline.** The same Δ is computed from BERT's frozen input token embeddings, which ignore context entirely. Beating random-weight BERT alone doesn't separate contextual meaning from learned word-to-word similarity; this baseline does.
+1. **Visible shift:** the word is in the sentence.
+2. **Masked shift:** the same sentences with `[MASK]` in its place, against the same references.
+3. **Added by the word:** visible minus masked, paired by family.
 
-### S1b. Crossed contrast across two contexts (secondary)
+A visible shift alone shows that the vector moved with the sense. It doesn't show that seeing the word helped, since context alone may move it as far.
 
-Keep the true word and the two candidate words fixed, and take two same-register frames that favour different senses (for example an illness frame and a praise frame, both casual). In each frame compute
+### Decision rules (draft, to lock before any vector)
 
-$$
-C_f = \cos\big(v(f,\text{true}),\, v(f,\text{illness candidate})\big) - \cos\big(v(f,\text{true}),\, v(f,\text{praise candidate})\big)
-$$
+- **Families.** Only register-matched families that pass every review. Fewer than 16 for a word means that word is **untestable**, not failed.
+- **Layer.** Layer 12, the last, as in #4579 and #4600. Every other layer is a descriptive profile. No layer is picked after the fact, and raw sizes aren't compared across layers.
+- **Primary, for each word on its own:** the visible shift is supported if its 95% family-bootstrap interval is above 0 **and** so is its paired difference from the mean of three random-weight copies.
+- **Then, only if the primary holds:** the added-by-the-word difference is supported if its 95% interval is above 0. An interval below 0 is reported as the word pulling against context.
+- *sick* and *cool* are never pooled, and one never stands in for the other. "Both words" is claimed only if both pass.
+- Bootstrap: 10,000 draws over families, seed 20261228, the same draws for every model and arm.
+- **Reported only:** the check references, all reading-pass families, each reference word's own cosine, the layer profile and the pooled sentence readout.
+- **No swaps of outcome.** If the primary fails, nothing in the second check or the exploratory list replaces it.
 
-and report C(illness frame) − C(praise frame). Static word geometry gives exactly zero, so any nonzero value is the context changing the representation. Also reported: whether the preferred candidate actually reverses between the two frames. This still needs the reading and fit labels, since plausibility alone can drive a reversal.
+## 4. Second check: word swaps, with control words
 
-### S2. Clustering by meaning group
+Swaps ask something the pairs can't: in *the same sentence*, does the true word sit nearer to a word that shares its current sense? They stay, under four conditions:
 
-Pool every fill of one target word's frames and cluster them, k = number of meaning groups (the two senses' meanings, opposites, misfits). Score with ARI against those groups. A vector that only encoded the frame would group fills by frame, not meaning; ARI against frame identity is reported too.
+1. The true word's sentences must be natural and unambiguous. The swapped-in word may sound odd, but must still be read in its intended sense.
+2. Every swap has a **control word**: not of the sense, but matched on reading, register, part of speech and on *how much odder it gets* from the literal sentence to the praise one. Labels are blind and the tolerance is fixed beforehand. For *sick*, *dizzy* is set against feelings such as *stressed* and *bothered*. For *cool*, *cold* is set against words such as *damp* or *quiet*.
+3. The score is the literal-to-praise shift in cos(true, sense word) minus the same shift in cos(true, control word), with both raw shifts and the oddness balance beside it. A positive result means sense-related movement beyond matched words that lack the sense, and no more than that.
+4. Without enough matched controls the check is untestable. The rule isn't relaxed again.
 
-### S3. Displacement from the mask
+Its table is written only after the main families are fixed, on new text, and no word is chosen on BERT similarity.
 
-For each fill, `cos(v(f, mask), v(f, w))`: how far the word pulls the slot away from what the context implies. The prediction is that `natural` fills stay closer than `nonsense` ones. BERT's own fit score, the probability its pretrained prediction head gives the fill at the masked slot (`BertForMaskedLM`), is reported as a second view and compared with the human labels, never used to define them.
+## 5. Exploratory: John's word list
 
-### Opposites
+Reported, never gated, and only if it is cheap to add to the same export.
 
-Opposites appear in the same contexts as the words they oppose, so context-trained models often give them high similarity. Whether *terrible* sits nearer *sick*-as-great than *amazing* does is reported as a finding, not gated.
+| Group | Words | What it could show |
+|---|---|---|
+| Illness and symptoms | *ill, weak, sore, dizzy, coughing, infected*; split into pieces: *unwell, nauseous, feverish, contagious, diseased* | Whether *sick*/ill sits closer to some than to others. The order is not assumed |
+| Emotional distress | *troubled, stressed, bothered, disturbed*; split: *unsettled* | A nearby, different meaning. Also the source of control words in §4 |
+| Opposites | *healthy, warm, terrible* | Opposites share contexts, so they may come out close. That would be a finding, not a failure |
+| Misfits | *purple, wooden* | How far a word that makes no sense moves the vector |
 
-## 5. Predeclared tests (draft; lock before the run)
+Split words use the average of their pieces, scaled once, and are never pooled with single-piece words.
 
-- **Eligibility.** A frame counts for the primary only if it has a complete contrast: the true word, at least one same-sense fill and at least one rival (other-sense) fill, all labelled `natural` with the intended reading, single-piece and non-polysemous. A word and sense with too few eligible families is declared **untestable**, not failed, and is not rescued afterwards by relaxing the rule. *cool* can carry the primary on its own if *sick*'s illness side is untestable.
-- **Primary.** S1, token readout, present arm, on eligible frames: Δ > 0 for each testable word (*sick*, *cool*), each with the 95% family-bootstrap interval above 0, **and** the trained model's Δ minus the mean of the three random-weight copies' Δ above 0 with its paired interval above 0 (the same draws for every model, as in #4579). The static input-embedding baseline is reported beside it.
-- **Register check.** The primary is also computed within each register that has at least 8 eligible families for both senses. If it holds overall but fails within a register, that is reported as a possible register confound, not as proof of one.
-- **Secondary, reported only.** S1b crossed contrast; S2 ARI against meaning and against frame; S3 by fit label; the opposites; the separately declared polysemous arm; the averaged-pieces readout; the illness ladder; the negation and time-course frames; the topic-neutral set; the noun-slot control; the masked, midpoint and pooled arms.
-- **No swaps.** If the primary fails, no other readout or arm is substituted for it.
+***contagious*** is often said with negation, about the end of an illness: *"she's no longer contagious"*, *"you're less contagious by the end of the week"*. This is John's observation, not a counted frequency. It suggests a small set of frames, such as *"by friday she was no longer ___ and went back to work."*, that ask whether the vector follows the whole phrase or only the word.
 
-## 6. Relation to other work
+## 6. The labelled table
 
-- **#4579** keeps its corpus, gates and results unchanged. This corpus is new and is reported separately.
-- **#4583** (masked-context sense mapping) needs a fresh, human-checked corpus split by template family, and its third claim needs sentence pairs ranked by meaning. These families can serve both: the same-sense and other-sense fills are ready-made positive and distractor pairs. For that reuse, identical masked text with the same known word must never carry two contradictory gold labels, overlapping families stay in one split, and #4583's ranking set is locked independently. Different unmasked substitutions stay useful here even where #4583's masked gate ought to abstain.
-- **#4578**'s concept map (praise anchored by *awesome*, cold temperature by *cold*) supplies the synonym groups' concepts.
+One blind Claude pass so far, with the word visible for reading and naturalness and masked for register. A family passes if both sentences are natural and read as intended. It is register-matched if both contexts are casual or neither is.
 
-## 7. First slice
+| Word | Families | Pass | Register-matched | Kept reference frames |
+|---|---|---|---|---|
+| *cool* | 28 | 26 | 23 | 7 of 8 |
+| *sick* | 28 | 28 | 26 | 7 of 8 |
 
-1. Extend `examples/observed_word_sense/corpus.py` with a frame builder that takes each template and the word lists and emits every filled sentence with its frame ID, family ID, role, register and polysemy tags.
-2. Write the labelling sheet (one row per filled sentence, no vectors, no role shown) for the human fit and reading pass.
-3. Publish the support table (eligible families by word × sense × register) for review before any vectors.
-4. CPU unit tests: every primary fill is one WordPiece; primary frames are predicative and article-invariant; no family is split across train and test; frame text is identical across a frame's fills except at the slot; identical masked text with the same word never has two gold labels; no gold, fit or reading label is an input to any vector.
-5. One pinned GPU run on John's PC with the trained model and the three random-weight copies. A few hundred sentences, about a minute, as before.
+Labels are in [`review_pairs_v1_claude.jsonl`](../../examples/visible_word_sense/review_pairs_v1_claude.jsonl). `python3 examples/visible_word_sense/pairs_v1.py` checks the table and prints this support. Failing sentences stay in the file and are dropped by the rule, not edited.
 
-The deliverable is not a better ARI. It is evidence, with topic and register held fixed, on whether the slot's vector follows the word's meaning or just its frame.
+A second pass from a different model family is still needed. Only what both passes keep is frozen. The labels are model-reviewed, not human-checked.
+
+## 7. Order of work
+
+Each step waits for the one before it. Anything that runs BERT waits for John's word.
+
+1. **Done.** Trial, redesign, sentence table, first review.
+2. dot reviews this design and the table.
+3. Second blind review (Gemini). Freeze the table, the kept frames and the rules, with hashes.
+4. **Pilot, exploratory.** The crossed set of [#4600](https://github.com/s243a/UnifyWeaver/pull/4600) has only been scored with the word masked. Its 21 *cool* and 23 *sick* families (17 and 15 register-matched, *sick* below the threshold of 16) can test the code and the score. Their masked results helped shape this question, so they can't confirm the answer.
+5. Runner and tests on synthetic data and a tiny random BERT. The export reuses #4606's plumbing. These sentences never enter its training, selection or H1.
+6. One export on John's PC, CPU is enough: the pinned `bert-base-uncased` (`86b5e0934494bd15c9632b12f734a8a67f723594`) and three random-weight copies, a few hundred short sentences.
+7. The swap check, if the main result makes it worth asking.
