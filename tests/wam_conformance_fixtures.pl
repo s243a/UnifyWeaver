@@ -952,7 +952,9 @@ user:arl_ok(bound) :- user:arl_bound(_, Y), Y == a, \+ user:arl_bound(b, _).
 user:arl_ok(nested) :- user:arl_nested(Y), Y == h(g(a), a).
 user:arl_ok(pair) :- user:arl_pair(Y), Y == a-b.
 user:arl_ok(mid) :- user:arl_mid(2, Y), Y == 2-two.
-user:arl_ok(retry) :- user:arl_retry(X, Y), X == 2, Y == a-two.
+user:arl_ok(retry) :-
+    findall(X-Y, user:arl_retry(X, Y), L), L = [X1-Y1, X2-Y2],
+    X1 == 1, Y1 == a-one, X2 == 2, Y2 == a-two.
 
 conformance_program(arg_live, [
     user:arl_clob/8, user:arl_use/8, user:arl_k/2, user:arl_one/1, user:arl_two/1,
@@ -961,6 +963,26 @@ conformance_program(arg_live, [
 ]).
 conformance_query(arg_live, 'arl_ok/1', [all], true).
 conformance_query(arg_live, 'arl_ok/1', [wrong], false).
+
+% arg_part: arg/3 into a result that is bound in part. It must unify with the
+% argument, not compare. The answer lists here and in arg_live are taken apart
+% before ==/2: Haskell finds a findall list different from the same written one.
+:- dynamic user:arp_open/1, user:arp_alias/2, user:arp_ok/1.
+user:arp_open(Y) :- T = f(g(a)), Z = g(X), arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = X-Z.
+user:arp_alias(V, Y) :- T = f(g(V)), Z = g(X), arg(1, T, Z), user:arl_k(V, W), Y = X-W.
+user:arp_ok(open) :- user:arp_open(Y), Y == a-g(a).
+user:arp_ok(alias) :-
+    findall(V-Y, user:arp_alias(V, Y), L), L = [V1-Y1, V2-Y2],
+    V1 == 1, Y1 == 1-one, V2 == 2, Y2 == 2-two.
+user:arp_ok(wrong) :- user:arp_open(Y), Y = b-_.
+
+conformance_program(arg_part, [
+    user:arl_clob/8, user:arl_use/8, user:arl_k/2,
+    user:arp_open/1, user:arp_alias/2, user:arp_ok/1
+]).
+conformance_query(arg_part, 'arp_ok/1', [open], true).
+conformance_query(arg_part, 'arp_ok/1', [alias], true).
+conformance_query(arg_part, 'arp_ok/1', [wrong], false).
 
 % ============================================================
 % W3 join / nested-cut regressions (Rattle W3 / #4593)
