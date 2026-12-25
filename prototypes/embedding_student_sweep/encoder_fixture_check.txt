@@ -1,0 +1,7 @@
+/home/s243a/scratch/encoder-fixtures-2/e5.npz: dim 768  {'encoder': 'intfloat/e5-base-v2', 'revision': 'f52bf8ec8c7124536f0efb74aca902b2995e5bcd', 'remote_code': False, 'truncated_folders': 0, 'truncated_queries': 0}  task arrays match
+/home/s243a/scratch/encoder-fixtures-2/e5small.npz: dim 384  {'encoder': 'intfloat/e5-small-v2', 'revision': 'ffb93f3bd4047442299a41ebb6fa998a38507c52', 'remote_code': False, 'truncated_folders': 0, 'truncated_queries': 0}  task arrays match
+/home/s243a/scratch/encoder-fixtures-2/minilm.npz: dim 384  {'encoder': 'sentence-transformers/all-MiniLM-L6-v2', 'revision': 'unresolved: IncompleteSnapshotError', 'remote_code': False, 'truncated_folders': 0, 'truncated_queries': 0}  task arrays match
+/home/s243a/scratch/encoder-fixtures-2/nomic.npz: dim 768  {'encoder': 'nomic-ai/nomic-embed-text-v1.5', 'revision': 'e9b6763023c676ca8431644204f50c2b100d9aab', 'remote_code': True, 'truncated_folders': 0, 'truncated_queries': 0}  task arrays match
+/home/s243a/scratch/encoder-fixtures-2/nomic_native.npz: dim 768  {'encoder': 'nomic-ai/nomic-embed-text-v1.5', 'revision': 'e9b6763023c676ca8431644204f50c2b100d9aab', 'remote_code': False, 'truncated_folders': 0, 'truncated_queries': 0}  task arrays match
+title_vec: mean cosine 1.000000, min 1.000000
+q_vec: mean cosine 1.000000, min 1.000000

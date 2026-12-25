@@ -1,7 +1,11 @@
 # Proposal: WAM → Circuit IR (Handwired-inspired neural/symbolic target)
 
 Status: Draft / discussion (second-round addendum A1–A15 at the end)
-Implementation checklist: [docs/WAM_CIRCUIT_STATUS.md](../WAM_CIRCUIT_STATUS.md)
+
+Progress, with Mermaid charts of what is merged and what is next:
+- [WAM Circuit IR status](../WAM_CIRCUIT_STATUS.md): the implementation checklist for the Circuit IR, its backends, the PTX predicates and the three-valued quantifiers.
+- [Declarative model status](../DECLARATIVE_MODEL_STATUS.md): what a model author can declare in Prolog, what UnifyWeaver generates from it, and which connections to these kernels are tested.
+
 Inspiration: [chenglou/handwired](https://github.com/chenglou/handwired)
 
 ## Motivation
@@ -402,6 +406,32 @@ uses the product t-norm and the probabilistic sum. Both also lower exactly:
 with softmin and log-sum-exp at temperature τ. As τ → 0, this recovers K3 on
 inputs in {0, ½, 1}. It is the same dial as σ in A3, applied to quantifiers.
 
+Implemented in JAX (`wam_circuit_py/relaxed_logic.py`), for both encodings:
+
+- ∃ is log-mean-exp over the members (log-sum-exp less τ log N) and ∀ its
+  dual, ∧ and ∨ the two-argument versions, and ¬ stays exact. These stay
+  inside the input range and are monotone in each input. Over N members
+  of a body with c binary connectives on its deepest path, the result is
+  within τ (log N + c log 2) of the exact value.
+- Counting quantifiers keep the exact counts and soften only the
+  threshold: L and U come from the same split as the circuit (in K3,
+  relu(2x − 1) and relu(1 − 2x)), and L ≥ K becomes
+  σ((L − K + ½) / τ_c), so a count one step from K sits ½ / τ_c out on
+  the sigmoid (τ_c is in member units).
+- The staged gate (below) keeps P Boolean, so the defaults get exactly
+  zero gradient where hard evidence is present. When the hard scores are
+  themselves relaxed, the hard path passes its own Boolean bit, since no
+  threshold on a relaxed score separates a relaxed zero from weak genuine
+  evidence; hard scores count only where that bit is set. Default weights
+  w are learnable, and the hard-ish veto σ((h − θ) / τ) is an option.
+- Masks let one batch hold domains of different sizes.
+
+On CPU, every input of the exact circuits' parity dumps (214 ∀/∃
+circuits, 375 counting circuits, the connectives, the staged gate and the
+keep mask) decodes to the reference answer at τ = 10⁻², 10⁻³ and 10⁻⁴
+wherever the bound leaves the decision unambiguous, and stays within that
+bound of the exact output wires (`tests/test_wam_circuit_relaxed_logic.py`).
+
 **Recommended encoding: two channels (Belnap's four-valued logic).** Give
 each statement two wires, evidence *for* and evidence *against*:
 
@@ -430,12 +460,210 @@ counting is cheap:
   `Exactly` variants are similar;
 - "most" and "few" are thresholds on C / N.
 
+Implemented (K3 and two-channel): `at_least(K)`, `at_most(K)`,
+`exactly(K)` and `most` (more than half). Three-valued counting needs two
+sums, not one: L, the members told true (the *for* channel), and U, the
+members not told false (D minus the *against* channel). `at_least(K)` is
+true when L ≥ K, false when U < K, and unknown otherwise; `at_most` and
+`exactly` follow the same way. In K3, [L, U] is the completion interval
+(every way of settling the open members gives a count in it), and the
+answer matches a supervaluation over the open members. In two-channel
+form L and U are independent evidence bounds: a conflicting member counts
+on both sides, so L can exceed U and the result can be *both*.
+`at_least(D)` equals ∀ and `at_least(1)` equals ∃ in both encodings. A K
+beyond the domain is decided at compile time, so every comparison stays
+on the exact FP32 grid.
+
 **Defaults.**
 
 - `typically(C) ∧ ¬exception(x)` becomes a gate.
 - A specific fact overriding an inherited one (specificity) becomes a
   `select`.
 - Default strengths start as fixed weights that training can adjust.
+
+**Defaults as soft implications under hard ones.** A default can be read as
+a soft implication, such as "bird → flies with weight w". On its own a soft
+implication only adds evidence, so it can't retract anything: a penguin
+would end up with weighted evidence on both channels instead of "doesn't
+fly". The rule is therefore that hard knowledge decides first and the soft
+implication applies only in its complement, where the hard layer leaves
+the statement open.
+
+Hard and default evidence stay on separate wires, so downstream code can
+tell a proof from a default even when both read as 1. They are combined
+only at the readout:
+
+| Wires | Meaning |
+|---|---|
+| H_for, H_against | hard evidence: facts and hard implications |
+| P = has_hard(H_for, H_against) | Boolean: some hard evidence bears on the conclusion |
+| S_for = (1 − P) · w_for · premise_for | positive defaults, gated by P |
+| S_against = (1 − P) · w_against · premise_against | negative defaults, gated by P |
+| readout | for = max(H_for, S_for), against = max(H_against, S_against) |
+
+- A penguin: "penguins don't fly" is hard evidence, so P = 1, both soft
+  wires are 0 and the answer is false, with no conflict.
+- An ordinary bird: P = 0, so the default holds with strength w. A bird
+  already known to fly gets nothing extra.
+- No exception known is not the same as true: without the default the
+  statement stays unknown, and with it the soft *for* wire carries w, not
+  a proof.
+- P is a presence bit, not the evidence value, and it stays Boolean in the
+  relaxed mode too. A gate of 1 − H_against with H_against = 0.2 would let
+  0.8 · w through, so it would attenuate the default rather than veto it.
+- A rule-specific exception gate is separate from P. `exception(x)` blocks
+  one default without proving its conclusion false: it sets no *against*
+  wire. Negative defaults can still set S_against, and only hard negative
+  evidence sets H_against.
+
+Consequences:
+
+1. **Stratified.** The hard layer must not depend on soft conclusions, or
+   the two loop. In the circuit, the hard layer is a fixed stage that runs
+   before the soft one.
+2. **Hard conflicts stay visible.** Two hard rules that disagree still give
+   *both*; the soft layer covers only what the hard layer leaves open.
+3. **Soft against soft is kept, not hidden.** In the Nixon diamond
+   (Quakers are pacifists, Republicans are not), both defaults apply, so
+   S_for and S_against are both on. A declared priority, such as
+   specificity, can settle it; that is the `select` above. With no
+   priority, or on a tie, the result stays a soft conflict, tagged as soft
+   so it is not mistaken for a hard *both*. Priority is separate from the
+   weights, because in exact mode every weight is 1.
+4. **Exact and relaxed modes.** In exact mode the wires are 0/1 integers
+   and w = 1, so each soft wire is the gate `(1 − P) · premise`, one
+   `reglu`. A fractional w belongs to the relaxed mode used for training,
+   where w is a weight to learn, and a default is trained only on rows
+   where it can apply.
+5. **Hard-ish rules for training.** A rule can be declared nearly hard
+   when its veto should give way only in the far tail. Such a rule is a
+   separate, learned class, not a hard rule: its veto L is a second gate,
+   and defaults are gated by (1 − P) · (1 − L). P stays Boolean, so no
+   learned score can reopen a conclusion that hard evidence has decided.
+   In training, L is a steep gate on the rule's evidence h, such as
+   σ((h − θ)/τ), so gradients reach the rule. A steep sigmoid gives useful
+   gradients mostly near θ; whether only the far tail flips the rule
+   depends on what h measures and where θ is set. At inference the
+   threshold is written out, L = 1 if h > θ and 0 otherwise, since the
+   sigmoid stays at ½ at h = θ however small τ gets. It is opt-in, not the
+   default for hard rules.
+
+Comparison with probabilistic soft logic and Markov logic networks: both
+can express hard constraints, so the difference is not hard against soft.
+What is particular here is the staged default rule: any hard evidence on a
+conclusion blocks soft additions to it, a hard contradiction stays visible
+as *both*, and weights rank defaults only after that gate.
+
+**Contexts gate which hard rules apply.** In a larger system the inputs
+arrive as text, read by a tokenizer and one or more transformer layers.
+One attention layer can identify the entities a statement is about;
+several layers make a proper classifier, which can also say what kind of
+context the text is: a factual report, a story, a hypothetical, or a
+claim that may be a lie. "Penguins don't fly" is a hard rule in the
+real-world context, but a story may have a penguin that flies.
+
+The override is learned at the level of the context, not the rule. Each
+context c has its own rule tables, a microtheory in Cyc's sense, and runs
+the staged rule above on them, giving (for^c, against^c). The classifier
+gives context weights π = softmax(logits / τ). Each context keeps its own
+two channels and its weight; they are not merged into one answer.
+
+This is close to a mixture of experts, but at a lower level: the gate acts
+on individual rule rows rather than on whole networks, so it works like a
+switched activation. The selected context switches which rule rows are
+active. During training, the context weight multiplies only the completed
+readout of each context, never the evidence inside it, so a hard fact
+stays 1 within its context.
+
+- **Within a context nothing changes.** Hard rules stay hard, the presence
+  bit P stays Boolean, and no learned score reopens a hard decision. In a
+  story context the real-world rule does not apply, so the flying penguin
+  needs no override.
+- **Mix for training, pick for inference.** The weighted sum
+  Σ_c π_c · (for^c, against^c) is a differentiable readout for the
+  training loss only; it is never fed back into the logic as evidence. A
+  blend of (½, ½) could be an even split between a true and a false
+  context, or between a context with a hard contradiction and one with no
+  evidence, and the logic can't tell those apart. At inference, pick the
+  top context when its margin clears a threshold; otherwise report the
+  answer per context. The margin is set separately and calibrated on
+  held-out context labels. Temperature changes how concentrated the
+  weights are, not which context wins at fixed logits.
+- **The classifier suggests scope, not truth.** It says which context a
+  statement belongs to; it does not decide whether a claim is true.
+- **Saying isn't believing.** "X says P" is recorded as `said(X, P)` with
+  its provenance, and P goes into a reported-claim context attributed to
+  X, not into X's belief context unless there is evidence of belief. A
+  false report can be an honest mistake, as with a sincerely mistaken
+  witness. Calling it a lie needs separate evidence that X believed
+  otherwise or meant to mislead.
+- **Resolve inheritance before the hard layer.** A story usually keeps
+  ordinary physics except where it says otherwise, so a context's table is
+  its parent's with overrides, a `select` by specificity. The override
+  must be declared, putting the parent rule out of scope, before the hard
+  layer runs. Adding the child fact after inheriting the hard rule would
+  give *both*, not a clean fictional exception. *Both* stays reserved for
+  hard evidence that really conflicts within one effective context.
+- **Hard-ish rules still have a place** inside a context, for real-world
+  rules with rare exceptions; the learned veto L above is unchanged.
+- **Circuit form.** In exact mode the context is an integer id, and the
+  rule tables are stacked so that member i of context c is read with
+  `index_read(T, c·N + i)`. Every context is computed during training. At
+  inference, when the top context's margin clears the threshold, only that
+  one is needed, which is top-1 routing at the level of rules; otherwise
+  every context is run and reported. PyroLogi already has contexts and microtheories, so its
+  examples can serve as fixtures.
+
+Implemented (exact mode, `wam_circuit_contexts.pl`): a conclusion has N
+rule rows, each four bits (hard for/against, soft for/against), stacked
+for C contexts. Per context the rows are ORed on each channel (pooled
+evidence, Belnap's knowledge join) and run through the staged gate, so
+two hard rows that disagree give *both*. Three forms: every context with
+constant indices (the report, and what training reads); one context
+routed by an integer id wire, reading row i at `ctx·N + i`, where an id
+out of range is `incomplete` and its rows are read at a masked, safe id;
+and the inference pick, which takes context c when its integer score
+beats every other by at least a margin θ ≥ 1 (a tie never picks). The
+fused pick-and-route circuit still reads context 0 when nothing is
+picked and masks that answer; the runner then runs the per-context
+report. Inheritance is resolved when the tables are
+built: a child's rule replaces the parent's by id, and `off(Id)` puts a
+parent rule out of scope. The softmax training readout is not lowered
+here; it belongs to the relaxed mode.
+
+The two examples to keep side by side are the flying penguin (a story
+context, picked by the classifier) and a sincerely mistaken witness (a
+reported claim that is false but not a lie). They show that picking a
+context and judging a claim are different operations.
+
+A third example puts a trained classifier in front: word senses as
+contexts ([`examples/wam_circuit_word_senses`](../../examples/wam_circuit_word_senses/README.md)).
+"normal" is a context per field (geometry, statistics, everyday use), a
+frozen encoder of the surrounding words feeds a linear classifier trained
+only through the softmax readout (`relaxed_logic.context_mix`), and
+inference runs the exact pick and route. **What the gate passes** is a
+sense id: the rules stay exact and the sense is kept. A single Boolean
+loses which sense was meant (one Boolean per context is the id in unary),
+and an embedding passed into the logic needs a dot product and a
+threshold to become a bit, which is then derived from a classifier rather
+than stated as a rule. A chain of id lookups (field to sense, sense to
+rule rows) carries validity separately from the id: each read is guarded
+and the answer is masked by the conjunction, since an out-of-range first
+read returns 0, which is a valid id for the next.
+
+A fourth puts the grammar in the context's place: grammar as soft
+context for filling in a missing word
+([`examples/wam_circuit_grammar_register`](../../examples/wam_circuit_grammar_register/README.md)).
+The parse state left of the blank picks the rule rows the way the field
+did, the toy grammar answers `fits(State, Class)` with soft rules (the
+default layer, with a learned weight per register and row) and a hard
+false only where a word is truly forbidden, and a register (formal, or
+casual inheriting formal with four overrides) is a context over the
+grammar, picked from the words of the text, never from who wrote it. They nest: the register picks
+the grammar row, the parse state picks the word's role, and role and
+register pick its sense, one guarded read each. The register needs its
+own training signal to be picked when contexts differ in only a few
+rows: with the fill loss alone the margin picks it far less often.
 
 **Bounded vs unbounded domains.** Domains can be classified as bounded or
 unbounded and as discrete or fuzzy. In circuit terms:
@@ -731,7 +959,12 @@ quantifiers.
 - **Skolem witnesses.** How should witnesses from Cyc rule macros be
   allocated in a fixed-size heap?
 - **Microtheories.** How should Cyc microtheories be represented: as an
-  extra argument, or as separate tables?
+  extra argument, or as separate tables? Proposed in A7 (contexts gate
+  which hard rules apply): stacked tables indexed by an integer context
+  id, which is the extra argument and the separate tables at once, with
+  a learned classifier suggesting the context. Open: how many contexts,
+  how overrides are declared, and how the inference margin is
+  calibrated.
 
 ## A13. Numeric backends
 
@@ -923,7 +1156,58 @@ all Stage 1 bundles. Details and references:
   lowers ∀ and ∃ over a bounded table into balanced min/max trees, in
   both K3 and the two-channel encoding; the body (¬, ∧, ∨, →) is
   evaluated per member first. Tests: `tests/test_wam_circuit_quantifiers.pl`.
+  The same circuits match the Prolog evaluator exactly on NumPy and
+  whole-circuit `jax.jit` for every dumped input, and on JAX eager for a
+  subset (CPU): `tests/test_wam_circuit_quantifier_parity.py`.
   See [Quantifier parity with PyroLogi](#quantifier-parity-with-pyrologi).
+  Counting quantifiers (`at_least`, `at_most`, `exactly`, `most`) sum the
+  same per-member wires with balanced add trees and compare the sums with
+  boolean ops; Prolog tests in the same file, backend parity in
+  `tests/test_wam_circuit_counting_parity.py`.
+- **Gates (A7 staged defaults, three-valued gating).**
+  `src/unifyweaver/targets/wam_circuit_gates.pl` lowers the two-channel
+  Kleene and/or/not as `boolean` ops on bits, the staged hard-then-soft
+  gate of A7 (P = H_for ∨ H_against; S_for and S_against are
+  `reglu((1 − P), soft)`; readout by `or`), its show bit, the keep mask
+  that prunes only on *against only*, and hard/soft conflict flags. Over a
+  table of N candidates it writes each keep bit, gates each score with
+  `reglu(Out, Keep, Score)` and sums kept, shown and conflict counts with
+  balanced add trees; rank on the keep bit first, since a pruned score is 0.
+  Soft verdicts arrive as precomputed bits (calibration runs outside the
+  circuit). Tests, exact evaluator on CPU, including agreement with the
+  two-member A7 quantifier trees: `tests/test_wam_circuit_gates.pl`; NumPy,
+  JAX eager and whole-circuit JIT parity: `tests/test_wam_circuit_gates_parity.py`.
+  The verdict semantics are PyroLogi's; no PyroLogi code is used here.
+- **Context gating (A7, contexts gate which hard rules apply).**
+  `src/unifyweaver/targets/wam_circuit_contexts.pl` stacks each context's
+  rule rows into tables of C·N entries and lowers the per-context report
+  (OR trees over the rows, then the staged gate), the route by a context-id
+  wire (`index_read` at `ctx·N + i`, guarded so an out-of-range id is
+  `incomplete`), the margin pick over integer context scores and the
+  pick-then-route inference circuit. `cir_context_tables/2` resolves
+  inheritance (child rules replace parent rules by id; `off(Id)` removes
+  one) before the hard layer. Fixtures: the flying penguin and the
+  mistaken witness. Tests, exact evaluator on CPU:
+  `tests/test_wam_circuit_contexts.pl`; NumPy, JAX eager and whole-circuit
+  JIT parity: `tests/test_wam_circuit_contexts_parity.py`.
+- **Table gate (calibrated counts to soft verdicts).**
+  `src/unifyweaver/targets/wam_circuit_count_gate.pl` turns held-out counts
+  `hits(K, N)` into the soft for/against bits of the staged gate: two
+  integer thresholds per N, generated by exact integer arithmetic, two
+  `index_read`s and two comparisons. Malformed counts set a `bad` wire,
+  counts above the table's cap are `incomplete`, and neither gives a
+  verdict. Step 1 of
+  [WAM_CIRCUIT_EXP_LOG_PROPOSAL.md](WAM_CIRCUIT_EXP_LOG_PROPOSAL.md).
+  Tests: `tests/test_wam_circuit_count_gate.pl`; NumPy, JAX and
+  PTX-simulator parity: `tests/test_wam_circuit_count_gate_parity.py`.
+- **Real circuits (exp, log and functions of them).**
+  `src/unifyweaver/targets/wam_circuit_real.pl` defines a separate circuit
+  term with float32 wires for relaxed and soft computations, with an
+  `eval_error` status and error limits fixed before testing. Exact circuits
+  don't change. Design and measured errors: section 2.6 of
+  [WAM_CIRCUIT_EXP_LOG_PROPOSAL.md](WAM_CIRCUIT_EXP_LOG_PROPOSAL.md).
+  Tests: `tests/test_wam_circuit_real.pl`; NumPy and JAX parity:
+  `tests/test_wam_circuit_real_parity.py`.
 - **Number representation.** Proposed, not implemented: digit-phase codes
   with a compiler-selected number of components per digit (A14,
   [WAM_CIRCUIT_NUMBERS_PROPOSAL.md](WAM_CIRCUIT_NUMBERS_PROPOSAL.md)).

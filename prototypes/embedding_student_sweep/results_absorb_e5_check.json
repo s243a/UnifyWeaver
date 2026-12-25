@@ -1,0 +1,52 @@
+{
+ "args": {
+  "data": "/home/s243a/scratch/encoder-fixtures-5/e5.npz",
+  "wordnet_noun": "/home/s243a/scratch/encoder-fixtures-5/data.noun",
+  "root": "00003553",
+  "revision": "f52bf8ec8c7124536f0efb74aca902b2995e5bcd",
+  "trainable_blocks": 1,
+  "split_seed": 2,
+  "seeds": [
+   1,
+   2,
+   3
+  ],
+  "epochs": 100,
+  "heads": 64,
+  "k": 12,
+  "tau": 1.0,
+  "teacher": "hop",
+  "teacher_tau": null,
+  "match_absorption_mass": false,
+  "abs_lam": 3.0,
+  "abs_alpha": 2.0,
+  "prior": "none",
+  "prior_gamma": 0.25,
+  "lam": 1.0,
+  "threshold": 0.9,
+  "batch": 256,
+  "micro_batch": 256,
+  "eval_batch": 512,
+  "lr_scalar": 0.05,
+  "lr_table": 0.0003,
+  "lr_encoder": 1e-05,
+  "weight_decay": 0.01,
+  "select_hits": [
+   10,
+   50
+  ],
+  "device": "cuda",
+  "smoke": 0,
+  "check_only": true,
+  "out": "results_absorb_e5_check.json",
+  "save_ranks": null
+ },
+ "model": "intfloat/e5-base-v2",
+ "check": {
+  "fixture": "ids, tree arrays and text digest match",
+  "queries": 21283,
+  "text_sha256": "cfb2673a515fdb7ccd09caaa2c1d94e6e28e6b177a429d71a9ce8665aad69c9e",
+  "cache_rows_checked": 21283,
+  "cache_cosine_min": 0.9999997615814209
+ }
+}

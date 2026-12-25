@@ -51,6 +51,11 @@ jobs:
         run: |
           swipl -g run_tests -t halt tests/test_rattle_target.pl
 
+      - name: Run Rattle baseline WAM tests (stage 5)
+        run: |
+          swipl -g run_tests -t halt tests/test_rattle_wam.pl
+          swipl -g run_random_tests -t halt tests/test_rattle_wam_random.pl
+
       - name: Run ClojureScript target tests (codegen)
         run: |
           swipl -q -g "consult('tests/core/test_clojurescript_target'), (test_clojurescript_target -> halt(0) ; halt(1))" -t "halt(1)"
@@ -86,9 +91,31 @@ jobs:
         run: |
           swipl -q -g run_tests -t halt tests/test_wam_target.pl
 
+      - name: Run JavaScript WAM retry enumeration tests
+        run: |
+          node --version
+          command -v node
+          mkdir -p output
+          swipl -g run_tests -t halt tests/test_wam_javascript_retry_enum.pl
+          swipl -g "run_tests([js_wam_retry_enum:ordered_answers_after_nested_fail_and_retry,js_wam_retry_enum:mixed_dispatch_live_y_across_lowered_helper_and_retry])" -t halt tests/test_wam_javascript_retry_enum.pl
+          swipl -g run_tests -t halt tests/test_wam_javascript_static_arith.pl
+
       - name: Run PTX body-shape classifier tests
         run: |
           swipl -q -g run_tests -t halt tests/test_ptx_body_shape.pl
+
+      # Slice 2: the load checks run when facts load, and the row lowering's
+      # refusals. Kernel parity with SWI (PTX simulator) runs in the
+      # PyTorch parity job below, which has numpy and torch.
+      - name: Run PTX row lowering and load-check tests
+        run: |
+          swipl -q -g run_tests -t halt tests/test_ptx_row_lower.pl
+
+      # The method policy (PTX_PREDICATE_BODIES.md §4): declarations and
+      # plans. The method chain runs in the PyTorch parity job below.
+      - name: Run PTX method policy tests
+        run: |
+          swipl -q -g run_tests -t halt tests/test_ptx_method_policy.pl
 
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on
@@ -290,6 +317,20 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_ancestry.pl
           # A7 quantifiers: K3 / two-channel min/max trees (standalone).
           swipl -q -g run_tests -t halt tests/test_wam_circuit_quantifiers.pl
+          # A7 gates: two-channel connectives, staged hard-then-soft gate, keep mask.
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_gates.pl
+          # A7 context gating: per-context rule tables, route by id, margin pick.
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_contexts.pl
+          # A7 word senses: "normal" in three fields, and what the gate passes.
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_word_senses.pl
+          # Table gate: exact count thresholds, parity with dumped soft verdicts, circuit.
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_count_gate.pl
+          # Real circuits: exp, log and friends, status rules, reference evaluator.
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_real.pl
+          # A7 grammar as context: parse state, soft grammar rows, register over the grammar.
+          swipl -q -g run_tests -t halt tests/test_wam_circuit_grammar_register.pl
+          # Bounded grammar G1: hand-written answers, brute force, and the indexed form.
+          swipl -q -g run_tests -t halt tests/test_bounded_grammar.pl
 
   wam_circuit_backend_parity:
     name: WAM Circuit backend parity
@@ -359,6 +400,49 @@ jobs:
             exit 1
           fi
           python3 -m unittest discover -s tests -p "test_wam_circuit_jax_*.py" -v
+          # A7 quantifier trees: NumPy, JAX eager and whole-circuit JIT parity
+          # against the Prolog evaluator and the reference folds.
+          swipl -q -g main -t halt tests/wam_circuit_quantifier_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/quant.jsonl"
+          python3 -m unittest tests.test_wam_circuit_quantifier_parity -v
+          # A7 counting quantifiers (at_least/at_most/exactly/most), same harness.
+          swipl -q -g main_counting -t halt tests/wam_circuit_quantifier_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/count.jsonl"
+          python3 -m unittest tests.test_wam_circuit_counting_parity -v
+          # A7 gates: connectives, staged gate and keep mask, same harness.
+          swipl -q -g main -t halt tests/wam_circuit_gates_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/gates.jsonl"
+          python3 -m unittest tests.test_wam_circuit_gates_parity -v
+          # A7 relaxed training mode: soft quantifiers, counts and gate reach
+          # the exact answers on the three dumps above as tau -> 0.
+          python3 -m unittest tests.test_wam_circuit_relaxed_logic -v
+          WAM_RELAXED_IMPL=circuits python3 -m unittest tests.test_wam_circuit_relaxed_logic -v
+          # The same rules as real circuits: values, statuses and gradients within
+          # the limits declared in wam_circuit_relaxed.pl, and a current export.
+          swipl -q -g main -t halt tests/wam_circuit_relaxed_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/relaxed.jsonl"
+          python3 -m unittest tests.test_wam_circuit_relaxed_circuits -v
+          # A7 context gating: per-context report, route, pick and infer, same harness.
+          swipl -q -g main -t halt tests/wam_circuit_contexts_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/contexts.jsonl"
+          python3 -m unittest tests.test_wam_circuit_contexts_parity -v
+          # Table gate on hit counts, same harness plus the PTX lowering's CPU simulator.
+          swipl -q -g main -t halt tests/wam_circuit_count_gate_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/count_gate.jsonl"
+          python3 -m unittest tests.test_wam_circuit_count_gate_parity -v
+          # Real circuits on NumPy and JAX, within the declared error limits.
+          swipl -q -g main -t halt tests/wam_circuit_real_parity_dump.pl \
+            > "$WAM_CIRCUIT_FIXTURE_CACHE_DIR/real.jsonl"
+          python3 -m unittest tests.test_wam_circuit_real_parity -v
+          # The same circuits and the relaxed rules through the PTX lowering's
+          # CPU simulator. No GPU here; ptxas checks run where it is installed.
+          python3 -m unittest tests.test_wam_circuit_real_ptx -v
+          # A7 context mixing: softmax training readout and the "normal" demo.
+          python3 -m unittest tests.test_wam_circuit_context_mixing -v
+          # A7 grammar as soft context: the fill-in-the-blank demo.
+          python3 -m unittest tests.test_wam_circuit_grammar_fill -v
+          # A7 sense embeddings: a second layer over raw-word vectors, picked by the sense id.
+          python3 -m unittest tests.test_wam_circuit_sense_embeddings -v
 
   wam_circuit_torch_parity:
     # Separate job so the PyTorch suite runs beside the JAX suites instead
@@ -407,6 +491,25 @@ jobs:
           # Exact M1 + M2a + M2b/M2c parity (eager + whole-circuit device
           # pass) against Prolog, NumPy and JAX, on CPU.
           python3 tests/test_wam_circuit_torch_parity.py
+          # Row kernels compiled from clauses (PTX_PREDICATE_BODIES.md
+          # slice 2): parity with SWI on the PTX simulator, and the PyTorch
+          # op's composition on CPU tensors.
+          python3 -m unittest tests/test_ptx_rows.py -v
+          # Findall workload traces: the reference against SWI, and a dry run of
+          # the packing comparison's GPU stage on CPU tensors (§10.7).
+          python3 -m unittest tests/test_ptx_findall_trace.py -v
+          # The method policy's chain (§4): row kernel, then SWI.
+          python3 -m unittest tests/test_ptx_method_policy.py -v
+          # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
+          python3 -m unittest tests/test_ptx_tree_distance_methods.py -v
+          # Observed word sense embedding: midpoint geometry, corpus design and a
+          # tiny random-weight BERT end to end (no model download).
+          python3 -m pip install --user "transformers>=4.40"
+          python3 -m unittest tests.test_observed_word_sense -v
+          # Masked-context sense mapping: rotation geometry, the attention head's
+          # gradients and contract, splits, and a tiny-BERT feature export.
+          python3 -m unittest tests.test_masked_sense_mapping -v
+          python3 -m unittest tests.test_masked_sense_corpus_v2 -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions
@@ -446,7 +549,10 @@ jobs:
       # Every conformance_program/2. Sampled (CONFORMANCE_SAMPLE) but not
       # subsetted: the program filter used to ignore this variable, so
       # this job already ran the full set.
-      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,switch_multi,findall_functor
+      # W3 join/cut diagnostics (w3_join_bind, w3_cut_*, w3_findall_ctrl) are
+      # NOT conformance_program/2 — they are opt-in via
+      # tests/test_wam_w3_join_cut_regression.pl. Green CI is not W3 evidence.
+      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,switch_multi,findall_functor,branch_var,findall_var,cond_cut,clause_cut
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
@@ -599,7 +705,7 @@ jobs:
     timeout-minutes: 30
     env:
       CONFORMANCE_TARGETS: r,r_functions
-      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame,arg_share,stale_arg,switch_multi
+      CONFORMANCE_PROGRAMS: member,fib,ack,append,reverse,builtins,sharevar,share_eq,branch_mk,branch_eq,redo_frame,arg_share,stale_arg,switch_multi,branch_var,findall_var
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
 
     steps:

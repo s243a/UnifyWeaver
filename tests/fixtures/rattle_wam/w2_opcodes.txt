@@ -1,0 +1,52 @@
+# W2 opcode listing: for each predicate in the call closure of each W2
+# fixture (tests/test_rattle_wam.pl), the sorted set of instructions the
+# shared WAM compiler (wam_target:compile_predicate_to_wam_items/3, with
+# ite_use_y_level(true)) emits for it, labels left out. With W1's listing, the
+# union is the pinned opcode set (rattle_wam:rattle_wam_opcodes/1); the tests
+# check both. Regenerate with
+#   UW_RATTLE_WAM_REGEN=1 swipl -g test_listing_golden -t halt tests/test_rattle_wam.pl
+w2_max/3: allocate builtin_call deallocate get_value get_variable proceed put_value trust_me try_me_else
+w2_first/1: allocate builtin_call call deallocate proceed
+w1_pick/1: get_constant proceed retry_me_else switch_on_constant trust_me try_me_else
+w2_cut_fail/1: allocate builtin_call call deallocate get_variable proceed put_constant put_value
+w2_outer/2: allocate builtin_call call deallocate get_variable proceed put_constant put_value
+w2_first_of/1: allocate builtin_call call deallocate proceed
+w2_count/2: allocate builtin_call deallocate execute get_value get_variable proceed put_constant put_structure put_value put_variable set_constant set_value trust_me try_me_else
+w2_sumto/2: allocate builtin_call call deallocate get_constant get_variable proceed put_structure put_value put_variable set_constant set_value switch_on_constant_fallthrough trust_me try_me_else
+w2_kc_ge/2: allocate builtin_call call deallocate get_variable proceed put_constant put_value
+w2_kc/2: allocate builtin_call deallocate get_constant get_variable proceed put_constant put_value retry_me_else switch_on_constant trust trust_me try try_me_else
+w2_sign/2: allocate builtin_call cut deallocate get_level get_variable jump proceed put_constant put_value trust_me try_me_else
+w2_ite_nd_cond/2: allocate builtin_call call cut deallocate get_level get_variable jump proceed put_constant put_value put_variable trust_me try_me_else
+w2_ite_then_nd/2: allocate builtin_call call cut deallocate get_level get_variable jump proceed put_constant put_value trust_me try_me_else
+w2_if_then/2: allocate builtin_call cut deallocate get_level get_variable jump proceed put_constant put_value trust_me try_me_else
+w2_nested/2: allocate builtin_call cut deallocate get_level get_variable jump proceed put_constant put_value trust_me try_me_else
+w2_ite_live/2: allocate builtin_call cut deallocate get_level get_variable jump proceed put_constant put_structure put_value put_variable set_constant set_value trust_me try_me_else
+w2_cond_cut/2: allocate builtin_call call cut deallocate get_level get_variable jump proceed put_constant put_value put_variable trust_me try_me_else
+w2_then_cut/3: allocate builtin_call call cut deallocate get_level get_variable jump proceed put_constant put_value trust_me try_me_else
+w2_disj/2: allocate builtin_call deallocate get_variable jump proceed put_constant put_value trust_me try_me_else
+w2_disj_cut/2: allocate builtin_call call deallocate get_variable jump proceed put_constant put_value trust_me try_me_else
+w2_disj_cut_after/1: allocate builtin_call deallocate get_variable jump proceed put_constant put_value trust_me try_me_else
+w2_not_one/1: allocate builtin_call cut deallocate get_level get_variable jump proceed put_constant put_value trust_me try_me_else
+w2_none_above/1: allocate builtin_call call cut deallocate get_level get_variable jump proceed put_value put_variable trust_me try_me_else
+w2_neg_after_choice/1: allocate builtin_call call cut deallocate get_level get_variable jump proceed put_constant put_value trust_me try_me_else
+w2_dneg/2: allocate builtin_call cut deallocate get_level get_variable jump proceed put_constant put_value trust_me try_me_else
+w2_neg_cut/1: allocate builtin_call call cut deallocate get_level get_variable jump proceed put_value put_variable trust_me try_me_else
+w2_neg_live/2: allocate builtin_call cut deallocate get_level get_variable jump proceed put_constant put_structure put_value put_variable set_constant set_value trust_me try_me_else
+w2_neg_clobber/1: allocate builtin_call call cut deallocate get_level get_variable jump proceed put_value put_variable trust_me try_me_else
+w2_busy/1: allocate call deallocate execute get_variable put_list put_structure put_value put_variable set_constant set_value set_variable
+w2_scale/2: builtin_call get_list get_structure get_variable proceed put_structure put_value set_constant set_value set_variable unify_constant unify_variable
+w2_ite_clobber/2: allocate builtin_call call cut deallocate get_level get_variable jump proceed put_constant put_value put_variable trust_me try_me_else
+w2_color_ge/2: allocate builtin_call call deallocate get_variable proceed put_constant put_value
+w2_color/2: get_constant proceed retry retry_me_else switch_on_constant trust trust_me try try_me_else
+w2_shape_ge/3: allocate builtin_call call deallocate get_variable proceed put_value
+w2_shape/2: get_constant get_list proceed retry_me_else switch_on_term trust trust_me try try_me_else unify_constant unify_variable
+w2_tag_ge/4: allocate builtin_call call deallocate get_variable proceed put_structure put_value set_value
+w2_tag/3: builtin_call get_constant get_structure get_value get_variable proceed put_structure put_value retry_me_else set_constant set_value switch_on_structure trust trust_me try try_me_else unify_variable
+w2_tag_k/1: allocate deallocate execute get_variable put_structure put_value put_variable set_constant
+w2_tag_miss/0: allocate deallocate execute put_constant put_variable
+w2_snd_g/2: allocate deallocate execute get_variable put_constant put_structure put_value set_value
+w2_snd/3: builtin_call get_structure get_value get_variable proceed put_structure put_value set_constant set_value switch_on_structure_a2 trust_me try_me_else unify_variable
+w2_snd_f/2: allocate deallocate execute get_variable put_constant put_structure put_value set_value
+w2_mixed_list/3: allocate builtin_call call deallocate get_variable proceed put_value
+w2_mixed/2: get_constant get_list get_structure proceed retry_me_else switch_on_term trust trust_me try try_me_else unify_constant unify_variable
+w2_mixed_f/2: allocate builtin_call call deallocate get_variable proceed put_structure put_value set_constant

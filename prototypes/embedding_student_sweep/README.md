@@ -110,6 +110,662 @@ What the table shows:
 Training times are not reported for this sweep: two or three runs
 shared the four cores.
 
+## Frozen input encoders compared
+
+**With the 64-head layer, e5-base-v2 is the best frozen input, with
+nomic-embed-text-v1.5 close behind. Both clearly beat MiniLM on every
+column.** The two plain masked-language models, ModernBERT-base and
+bert-base-uncased, are far behind on rank even where their KL looks
+good.
+
+Same fixture text (`text_sha256` cfb2673a…), split, seeds, objective
+and optimizer as the k sweep; the chosen layer (64 heads, k = 12, key
+penalty on) and the frozen baseline. Only the vectors change. They are
+built by [`build_data_encoders.py`](build_data_encoders.py): mean
+pooling over the attention mask, L2 normalized, 256 tokens, with the
+prefixes each model card asks for (e5 `query:` / `passage:`, nomic
+`search_query:` / `search_document:`). ModernBERT-base and
+bert-base-uncased have no sentence training and are mean pooled as
+they are. MiniLM was rebuilt through the same script, and its rows
+reproduce the k sweep (held-out KL 2.217 baseline, 1.469 at 64/12).
+
+Mean of seeds 1–3; the range over seeds is in brackets where it is not
+zero. KL is held-out and test; top-1, hops and hit@N are on the 2,129
+test items. Raw rows: `results_encoder_<name>.json`.
+
+| Encoder (dim) | Layer | Held-out KL | Test KL | Top-1 | Hops of pick | Hit@10 | Hit@50 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| MiniLM-L6-v2 (384) | none | 2.217 | 2.239 | 0.343 | 3.53 | 0.696 | 0.834 |
+| MiniLM-L6-v2 (384) | 64, k = 12 | 1.469 (1.464–1.474) | 1.474 | 0.340 | 2.78 | 0.704 | 0.855 |
+| e5-base-v2 (768) | none | 2.023 | 2.046 | 0.356 | 3.27 | 0.708 | 0.855 |
+| **e5-base-v2 (768)** | 64, k = 12 | **1.160** (1.157–1.164) | **1.178** | **0.409** | **2.20** | **0.781** | **0.917** |
+| nomic-embed-text-v1.5 (768) | none | 2.440 | 2.453 | 0.255 | 4.19 | 0.575 | 0.742 |
+| nomic-embed-text-v1.5 (768) | 64, k = 12 | 1.172 (1.171–1.172) | 1.193 | 0.386 | 2.29 | 0.775 | 0.906 |
+| ModernBERT-base (768) | none | 3.304 | 3.312 | 0.030 | 7.47 | 0.085 | 0.150 |
+| ModernBERT-base (768) | 64, k = 12 | 1.924 (1.923–1.925) | 1.935 | 0.109 | 4.34 | 0.320 | 0.532 |
+| bert-base-uncased (768) | none | 3.152 | 3.149 | 0.062 | 5.80 | 0.171 | 0.270 |
+| bert-base-uncased (768) | 64, k = 12 | 1.390 (1.384–1.399) | 1.395 | 0.187 | 3.24 | 0.507 | 0.735 |
+
+What the table shows:
+
+- **e5 is best on every column with the layer.** Against MiniLM it
+  lowers held-out KL from 1.47 to 1.16, raises top-1 from 0.34 to
+  0.41 and hit@10 from 0.70 to 0.78, and brings the pick from 2.8 to
+  2.2 hops. Without the layer e5 is only a little ahead of MiniLM.
+- **nomic gains the most from the layer.** As a frozen baseline it is
+  worse than MiniLM (top-1 0.26), and with the layer it is within
+  about 0.02 of e5 on every column.
+- **The layer helps the two trained 768-d embedders on top-1, unlike
+  MiniLM.** MiniLM's top-1 does not move (0.343 → 0.340); e5 gains
+  0.05 and nomic 0.13.
+- **KL and rank disagree for the untrained encoders.** bert-base-uncased
+  with the layer has a lower KL than MiniLM (1.39 vs 1.47) but much
+  lower top-1 (0.19) and hit@10 (0.51). A raw MLM's mean-pooled
+  vectors let the layer learn a smooth spread over nearby folders but
+  not which folder is right. KL alone would rank BERT above MiniLM.
+- **Width is not separated from training.** MiniLM is 384-d and the
+  others 768-d. The raw 768-d models do far worse than MiniLM, so
+  width alone does not explain e5 and nomic, but a 384-d e5
+  (e5-small-v2) would separate the two.
+- **Most layer runs were still improving near epoch 100.** Best epochs
+  were 92 to 100: MiniLM 92, 99, 99; e5 99, 99, 100; nomic 95, 97,
+  100; ModernBERT 100 in all three; BERT 96, 98, 99. These are
+  fixed-budget results (100 epochs) on one split, not converged ones.
+
+**Status (dot's review, Dec 19, before the follow-up below).** Use e5
+as the lead encoder for the next experiment, not yet the default: it beats MiniLM at hit@10 by 7.2
+to 8.1 points in every seed, but nomic by only 0.3 to 0.9. Before
+changing the default: a fresh matched split with per-query ranks
+saved, pinned model and tokenizer revisions, truncation rates per
+tokenizer, and, if the e5–nomic call matters, longer training for
+those two under a stated budget and validation stopping rule, with
+shortlist recall as the main metric. nomic's vectors here are the
+layer-normed full-width variant from its model card. ModernBERT-base
+and bert-base-uncased are controls, not tuned retrieval baselines.
+e5-small-v2 would be a useful 384-d comparator, but not a width-only
+ablation.
+
+Run on the PC's CPU (JAX 0.6.2), offline from the local model cache,
+one sweep at a time; training time per layer run was about 170 s for
+MiniLM and 275–310 s for the 768-d encoders. No checkpoints were saved.
+
+### Follow-up: fresh split, 300 epochs, selection by held-out recall
+
+**On a previously unused split seed of the same corpus, e5-base-v2 is
+ahead of nomic as well as MiniLM: +2.4 points of test hit@10 over
+nomic (95% interval +1.0 to +3.7, ahead in every seed) and +9.6 over
+MiniLM.** e5-small-v2 sits between them: e5-base also beats e5-small,
+and e5-small beats MiniLM at the same 384 dimensions. e5-base and
+e5-small differ in more than width.
+
+**Decision (dot's review, Dec 19):** e5-base-v2 is the default frozen
+input for the WordNet hit@10 student experiment, with the epoch chosen
+by held-out hit@10. This is not yet a Pearltrees default or a reliable
+90% shortlist size; if the operating target is hit@50 or reliable 90%,
+choose the epoch for that target instead.
+
+The rule was set before the runs (dot's review): split seed 2 (never
+used before), 64 heads, k = 12, key penalty on, seeds 1–3, a fixed
+budget of 300 epochs, and the primary metric is test hit@10 at the
+epoch with the best held-out hit@10 (`--select-hits 10`). KL is
+reported separately, at its own best held-out epoch. Per-test-item
+ranks for every run and selection are in `ranks_encoder_fresh_<name>.npz`.
+
+**Fixture checks** ([`encoder_fixture_check.txt`](encoder_fixture_check.txt),
+[`compare_fixtures.py`](compare_fixtures.py)): folder and query ids in
+order, tree, true folders and text hash are identical in all five
+files. No text was cut at 256 tokens by any tokenizer. Revisions are
+recorded (e5-base f52bf8ec, e5-small ffb93f3b, nomic e9b67630). The
+MiniLM revision is **unresolved**: its cached snapshot is incomplete, so
+the builder recorded `unresolved: IncompleteSnapshotError`, though the
+weights loaded. nomic loaded without remote code (the architecture
+built into transformers 5.14) matches its remote-code vectors at
+cosine 1.000000 to six decimals on every vector; that is parity to six
+decimals, not a bitwise check. The native path is the recommended one.
+
+| Encoder (dim) | Test hit@1 | **Test hit@10** | Test hit@50 | Epochs chosen (hit@10) | Held-out KL (own epoch) | Test KL |
+| --- | --- | --- | --- | --- | --- | --- |
+| **e5-base-v2 (768)** | **0.428** | **0.792** (0.790–0.793) | **0.914** | 77, 62, 58 | **1.133** | **1.140** |
+| nomic-embed-text-v1.5 (768) | 0.389 | 0.768 (0.764–0.774) | 0.898 | 88, 45, 57 | 1.168 | 1.169 |
+| e5-small-v2 (384) | 0.380 | 0.750 (0.749–0.751) | 0.884 | 41, 94, 227 | 1.459 | 1.455 |
+| MiniLM-L6-v2 (384) | 0.338 | 0.696 (0.692–0.701) | 0.851 | 18, 30, 18 | 1.503 | 1.495 |
+
+Paired differences, same 2,129 test items (identical `test_items` in
+every rank file, checked by [`compare_ranks.py`](compare_ranks.py)
+after the ordered fixture checks), each encoder's ranks kept separate,
+averaged over the three seeds per item. The 95% interval comes from
+resampling items: it is the uncertainty on this split with these three
+seeds, not variation across splits.
+
+| Pair | Hit@10 | Hit@50 | Per seed (hit@10) |
+| --- | --- | --- | --- |
+| e5 − nomic | +2.4 (+1.0 to +3.7) | +1.6 (+0.6 to +2.6) | +2.5, +3.0, +1.6 |
+| e5 − e5-small | +4.2 (+2.8 to +5.6) | +2.9 (+2.0 to +4.0) | +4.3, +4.2, +4.0 |
+| e5-small − MiniLM | +5.4 (+3.8 to +7.0) | +3.3 (+2.1 to +4.5) | +5.7, +5.0, +5.5 |
+| e5 − MiniLM | +9.6 (+7.9 to +11.3) | +6.2 (+5.0 to +7.5) | +10.0, +9.2, +9.6 |
+
+What it shows:
+
+- **e5-base-v2 is the best frozen input on this fixture.** The 100-epoch
+  sweep had it 0.3 to 0.9 points ahead of nomic; with recall as the
+  selection rule on a fresh split the gap is 2.4 points and holds in
+  every seed.
+- **e5-base also beats e5-small** by 4.2 points, and e5-small beats
+  MiniLM by 5.4 at the same 384 dimensions. e5-base and e5-small differ
+  in depth and training as well as width, so this does not isolate
+  width.
+- **Recall peaks early and KL keeps improving.** The held-out hit@10
+  best comes at epoch 18 to 94 (one run 227), while held-out KL is
+  still falling at 170 to 300. MiniLM's recall peaks by epoch 30. So
+  "still improving at epoch 100" in the first sweep was true of KL,
+  not of shortlist recall: training longer for KL trades away recall,
+  and the epoch should be chosen on the metric the system uses.
+- **These are one WordNet fixture's numbers**, not a Pearltrees filing
+  result.
+
+Commands (PC, offline with `HF_HUB_OFFLINE=1`, CPU sweeps), with the
+revisions these results used:
+
+```bash
+B="python3 build_data_encoders.py --wordnet-noun data.noun --device cuda"
+$B --encoder e5      --revision f52bf8ec8c7124536f0efb74aca902b2995e5bcd --out $S/e5.npz
+$B --encoder e5small --revision ffb93f3bd4047442299a41ebb6fa998a38507c52 --out $S/e5small.npz
+$B --encoder nomic   --revision e9b6763023c676ca8431644204f50c2b100d9aab --no-remote-code --out $S/nomic.npz
+$B --encoder minilm  --out $S/minilm.npz      # revision unresolved in the local cache
+python3 compare_fixtures.py $S/*.npz          # task arrays must match before training
+for e in e5 nomic e5small minilm; do
+  python3 sweep.py --data $S/$e.npz --split-seed 2 --heads 64 --k 12 --lams 1.0 \
+      --seeds 1 2 3 --epochs 300 --select-hits 10 50 --no-baseline \
+      --out results_encoder_fresh_$e.json --save-ranks ranks_encoder_fresh_$e.npz
+done
+python3 compare_ranks.py ranks_encoder_fresh_e5.npz ranks_encoder_fresh_nomic.npz --select hit10
+```
+
+The runs above used nomic through its remote code; the native command
+is the recommended one, and its vectors matched to six decimals.
+
+### Frozen Qwen2.5-Coder-0.5B
+
+**Frozen Qwen2.5-Coder-0.5B is far behind every trained sentence
+embedder here: test hit@10 0.335 against e5-base's 0.792 (−45.6
+points, 95% interval −47.8 to −43.6), and 36 points behind MiniLM.**
+It sits with the raw masked-language models of the first sweep, which
+fits: it is a code LM with no sentence-embedding training, used frozen.
+
+Same rule as the follow-up above (split seed 2, 64 heads, k = 12,
+seeds 1–3, 300 epochs, hit@10 chosen on held-out hit@10, KL at its own
+epoch). Vectors: last hidden state after Qwen's final norm, masked
+mean pooling (#4486's synthetic pooler comparison had mean level with
+position-weighted and ahead of the last token), L2 normalized, no
+prefix or template, 896 dimensions. Fixture check:
+[`qwen_fixture_check.txt`](qwen_fixture_check.txt): task arrays match
+MiniLM's, nothing cut at 256 tokens. The build asked for revision
+8123ea2e9354afb7ffcc6c8641d1b2f5ecf18301; the recorded revision reads
+`unresolved` because the local cache snapshot is incomplete, so the
+revision is requested but unverified.
+
+Hit@1 and hit@10 are at each run's best held-out hit@10 epoch; hit@50
+is at its own best held-out hit@50 epoch; KL and hops at the best
+held-out KL epoch.
+
+| Encoder (dim) | Test hit@1 | Test hit@10 | Test hit@50 | Epochs chosen (hit@10) | Held-out KL | Test KL | Hops of pick |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| e5-base-v2 (768) | 0.428 | 0.792 | 0.913 | 77, 62, 58 | 1.133 | 1.140 | 2.25 |
+| MiniLM-L6-v2 (384) | 0.338 | 0.696 | 0.851 | 18, 30, 18 | 1.503 | 1.495 | 2.89 |
+| Qwen2.5-Coder-0.5B (896) | 0.109 | 0.335 (0.328–0.340) | 0.582 | 189, 257, 282 | 1.607 | 1.617 | 4.03 |
+
+Paired with `compare_ranks.py` at the hit@10-selected epochs (same
+2,129 test items, seeds averaged, item bootstrap): Qwen − e5 −45.6
+hit@10 and −33.6 hit@50; Qwen − nomic
+−43.3; Qwen − e5-small −41.4; Qwen − MiniLM −36.0. Every seed agrees.
+
+- **Qwen learns slowly.** Its best held-out hit@10 came at epochs 189 to
+  282 and its best KL at 291 to 298. Training beyond 300 epochs was not
+  tested.
+- **This is frozen Qwen with masked mean pooling only**, a reasonable
+  baseline and not a verdict on decoder models. Last-token pooling with
+  an end-of-text token or an instruction template are different frozen
+  setups, to be chosen on validation if revisited; Qwen with LoRA
+  (#4486's phase 5) is untested here. As a frozen input for this
+  student, e5-base stays the default (dot's review, Dec 19).
+
+### Training e5's query side (unfreezing the top blocks)
+
+**Training the top transformer block of e5-base's query tower adds
+4.5 points of test hit@10 over frozen e5 (0.840 against 0.796), and a
+second block adds 1.2 more (0.852). At the same epochs, hit@50 shows no
+detectable net change (0.914 / 0.914 / 0.914).** This follows John's
+idea (Dec 19) of unfreezing layers, run as dot's plan: hop teacher and
+KL unchanged so the gain can be traced to the encoder alone.
+
+Setup: [`unfreeze_e5.py`](unfreeze_e5.py). The query and folder towers
+start from the same e5-base-v2 snapshot
+(f52bf8ec8c7124536f0efb74aca902b2995e5bcd); folder vectors stay frozen,
+and the top N query-side blocks train with AdamW (lr 1e-5, weight decay
+0.01) next to the student's own Adam groups. Lower layers run once and
+are cached in fp16 in host RAM. N = 0 is the frozen control in the same
+PyTorch code; [`check_unfreeze_parity.py`](check_unfreeze_parity.py)
+shows its student matches `model.py` to ~1e-15 (logits, KL, penalty,
+gradients, one Adam step), and on the real data it is level with the
+JAX frozen e5 run above (+0.42 hit@10, −0.11 to +0.94). Split seed 2,
+64 heads, k = 12, seeds 1–3, 100 epochs, batch 256, GTX 1660 SUPER.
+
+Every column is at each run's best held-out hit@10 epoch (one
+checkpoint rule throughout):
+
+| Query blocks trained | Test hit@1 | Test hit@10 | Test hit@50 | Test KL | Epochs chosen | Time per seed | Peak allocated |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 0 (frozen) | 0.427 | 0.796 (0.790–0.803) | 0.914 | 1.204 | 86, 71, 78 | 0.8 min | 0.17 GiB |
+| 1 | 0.558 | 0.840 (0.838–0.842) | 0.914 | 1.020 | 34, 39, 48 | 35 min | 1.87 GiB |
+| 2 | 0.599 | 0.852 (0.851–0.853) | 0.914 | 0.854 | 97, 96, 94 | 74 min | 3.26 GiB |
+
+Peak allocated is `torch.cuda.max_memory_allocated()` per seed, reset
+after the query cache is built; it is not total VRAM use. Under other
+checkpoint rules, reported separately: at the best held-out hit@50
+epoch, test hit@50 is 0.911 / 0.917 / 0.916; at the best held-out KL
+epoch, held-out KL is 1.180 / 0.912 / 0.816 and test KL 1.185 / 0.936 /
+0.851.
+
+Paired with `compare_ranks.py --select hit10` (2,129 test items, seeds
+averaged per item, item bootstrap):
+
+| Pair | hit@10 | hit@50 |
+| --- | --- | --- |
+| 1 block − frozen | +4.45 (+3.29 to +5.59) | +0.00 (−0.83 to +0.85) |
+| 2 blocks − frozen | +5.64 (+4.23 to +7.00) | −0.06 (−1.00 to +0.94) |
+| 2 blocks − 1 block | +1.19 (+0.28 to +2.07) | −0.06 (−0.80 to +0.70) |
+
+Items entering and leaving each list, per seed (1, 2, 3), same epochs:
+
+| Pair | Top 10: enter / leave | Top 50: enter / leave |
+| --- | --- | --- |
+| 1 block vs frozen | 157, 170, 178 / 75, 79, 67 | 58, 58, 56 / 52, 59, 61 |
+| 2 blocks vs frozen | 198, 208, 212 / 90, 89, 79 | 81, 72, 71 / 78, 74, 76 |
+| 2 blocks vs 1 block | 85, 89, 78 / 59, 61, 56 | 52, 44, 43 / 55, 45, 43 |
+
+- **Every seed agrees** on both hit@10 gains (per seed +3.9 to +5.2 for
+  one block, +5.1 to +6.3 for two).
+- **The top 50 changes membership without a net gain.** About 55–80
+  items enter it and about as many leave, so the trained query side does
+  reach different folders; it just loses as many as it gains at 50.
+  This does not show where the remaining misses come from.
+- **Two blocks may not be finished.** Their best hit@10 epochs were
+  94–97 of 100, and held-out KL was still falling; one block peaked at
+  epochs 34–48. Longer two-block training is untested.
+- **Memory.** The first two-block run stalled at seed 2, epoch 66, with
+  the 6 GB card nearly full. The committed two-block results are a full
+  rerun of the unchanged script through a launcher that calls
+  `torch.cuda.empty_cache()` after each batch; the 166 epochs both runs
+  logged have identical held-out metrics. Three blocks were not tried.
+- **Fixture checks in these runs:** the run-time check compared the
+  cached query path with the fixture's vectors on the first 256 queries
+  only (cosine 1.000000), and the results copy the fixture's text
+  digest. The trainer now rebuilds every ordered folder and query ID,
+  the tree arrays and the text digest from WordNet and refuses a
+  fixture that differs, and checks the cached path on every query
+  (`--check-only` runs just these checks). The rebuilt digest is
+  cfb2673a…, the one every fixture in this README records. Re-checking
+  the e5 fixture used here needs the PC, where it was built.
+
+#### Absorption and size-prior targets (check, no training)
+
+Before swapping the teacher, [`target_check.py`](target_check.py)
+([`results_target_check.json`](results_target_check.json)) asked where
+each candidate soft target puts the true folder for the same 2,129 test
+items. The absorption readout is g(L + G)⁻¹e_s on the folder tree, edge
+conductance form^(−1) (α = 2), uniform leak λ.
+
+- **Hop and plain absorption put the true folder first for every item,**
+  at every leak tried (0.03, 0.1, 0.3, 1, 3). For absorption this follows
+  from the uniform-leak setup itself, so it says the target is usable,
+  not that a student would gain from it.
+- **Absorption is a much sharper target:** at λ = 3 (the re-ranker
+  setting) it puts 72% of its mass on the true folder on average,
+  against 14% for the hop teacher at τ = 1.
+- **The size priors only matter at soft leaks.** At λ = 3,
+  degree^0.25 never moves the true folder off the top, and
+  (1 + items)^0.25 moves it for 1 item. At λ = 0.03 / 0.1 / 0.3 the
+  degree prior puts another folder first for 472 / 278 / 80 items
+  (top-1 0.778 / 0.869 / 0.962), and the item prior for 427 / 269 / 143.
+  The winner is one hop away (median) with 2–3× the true folder's
+  degree and 1.5–3× its item count. The true folder never leaves the top 10.
+- **Not yet run:** the student trained on the absorption target (with or
+  without a prior). The unfreezing runs above all use the hop teacher.
+  dot's plan for it: frozen PyTorch control, hop against plain
+  absorption at λ = 3, the size prior as a separate arm, and a hop
+  control whose teacher temperature is fitted on training rows to match
+  absorption's mean true-folder mass (student temperature fixed); one
+  block only if frozen absorption wins on held-out hit@10.
+
+#### Absorption as the training target: plan, written before the runs
+
+dot's plan (Dec 20), on the frozen e5 student so only the teacher
+changes. Same split seed 2, 64 heads, k = 12, seeds 1–3, 100 epochs,
+student temperature 1, epoch chosen on held-out hit@10, e5 fixture
+rebuilt on the PC and checked with `unfreeze_e5.py --check-only`
+(every ordered ID, the tree arrays, the text digest, and the cached
+one-block path against every query vector). Five arms:
+
+| Arm | Teacher | Mean training mass on the true folder |
+| --- | --- | --- |
+| hop | softmax(−hops / 1), as before | 0.14 |
+| hop, matched | softmax(−hops / 0.380), temperature fitted on training rows | 0.723 |
+| absorption | λ (L + λI)⁻¹ e_s, λ = 3, α = 2 | 0.723 |
+| absorption × degree^0.25 | renormalized | 0.744 |
+| absorption × (1 + items)^0.25 | training items only, renormalized | 0.759 |
+
+Decision rule, fixed now: absorption counts as better if its paired
+test hit@10 over the matched hop arm (`compare_ranks.py --select
+hit10`) has a 95% interval above zero; the prior arms are judged the
+same way against plain absorption. Only if frozen absorption wins does
+it get a one-block run. KL is not compared across teachers.
+
+#### Absorption as the training target: results
+
+**Absorption does not beat a hop teacher of the same sharpness: test
+hit@10 +0.17 over the matched hop arm (95% −0.61 to +1.00), so by the
+rule above it gets no one-block run. Both beat the original hop teacher
+by about 6.6 points of hit@10 and 3.1 of hit@50, and the matched-hop
+control recovered nearly all of absorption's gain.**
+
+Fixture rebuilt on the PC: text digest cfb2673a…, and `--check-only`
+passed on all 21,283 queries (minimum cosine 0.9999998; the check ran
+through a launcher that calls `torch.cuda.empty_cache()` after each
+encoder pass, because without it the 6 GB card filled). The hop arm
+reruns the frozen control above: its held-out curve differs from the
+committed one by at most 0.75 points of hit@10 (GPU nondeterminism).
+
+All columns at each run's best held-out hit@10 epoch:
+
+| Arm | Teacher mass on true folder (train) | Test hit@1 | Test hit@10 | Test hit@50 | Epochs chosen |
+| --- | --- | --- | --- | --- | --- |
+| hop (τ 1) | 0.137 | 0.427 | 0.797 (0.789–0.806) | 0.914 | 86, 62, 58 |
+| hop, matched (τ 0.380) | 0.723 | 0.511 | 0.862 (0.860–0.864) | 0.945 | 48, 51, 71 |
+| absorption, λ = 3 | 0.723 | 0.493 | 0.864 (0.860–0.869) | 0.946 | 38, 37, 40 |
+| absorption × degree^0.25 | 0.744 | 0.491 | 0.868 (0.862–0.873) | 0.949 | 29, 37, 40 |
+| absorption × (1 + items)^0.25 | 0.759 | 0.492 | 0.863 (0.861–0.864) | 0.948 | 32, 42, 40 |
+
+Paired, `compare_ranks.py --select hit10`:
+
+| Pair | hit@10 | hit@50 |
+| --- | --- | --- |
+| absorption − matched hop | +0.17 (−0.61 to +1.00) | +0.03 (−0.52 to +0.55) |
+| absorption − hop | +6.70 (+5.39 to +7.86) | +3.15 (+2.29 to +4.06) |
+| matched hop − hop | +6.53 (+5.40 to +7.67) | +3.12 (+2.25 to +3.98) |
+| × degree − absorption | +0.44 (+0.00 to +0.88) | +0.31 (+0.02 to +0.61) |
+| × items − absorption | −0.11 (−0.55 to +0.31) | +0.25 (−0.02 to +0.53) |
+| × degree − matched hop | +0.61 (−0.17 to +1.44) | +0.34 (−0.22 to +0.88) |
+| matched hop (frozen) − 2 trained blocks (hop τ 1) | +0.97 (−0.38 to +2.25) | +3.16 (+2.14 to +4.16) |
+
+- **The matched-hop control recovered nearly all of the gain,** at
+  hit@10 and at hit@50, so a sharper hop teacher does about as well as
+  absorption here; this does not separate sharpness from every other
+  difference between the two teachers.
+- **The degree prior is a hint, not a pass:** its interval over plain
+  absorption starts at zero (every seed slightly positive), and it is
+  level with the matched hop arm. The item prior does nothing at hit@10.
+- **Sharper teacher and trained blocks act differently.** Frozen e5 with
+  the matched hop teacher is level with two trained blocks at hit@10
+  (+0.97, −0.38 to +2.25), 3.2 points ahead at hit@50, and well behind
+  at hit@1 (0.511 against 0.599). Whether the two add up is untested.
+- **Teacher temperature was fitted to one target mass only;** other
+  temperatures were not swept, and KL is not compared across teachers.
+
+#### One trained block with the sharper teachers
+
+**On split 2, both changes improve hit@10, and together they do best:
+one trained query block with the matched hop teacher (τ 0.380) reaches
+test hit@10 0.898, +5.73 over one block with
+the hop teacher at τ 1 and +3.57 over the frozen student with the same
+teacher. It also beats two trained blocks at τ 1 on every list size
+measured: hit@1 +4.45, hit@10 +4.54, hit@120 +2.44.** Absorption with
+one block is level at hit@10 (−0.19, −0.83 to +0.44) but 3.05 points
+behind at hit@1 (−4.18 to −1.89).
+
+dot's plan (Dec 20): fill the missing cell of frozen / one block ×
+τ 1 / τ 0.380. Same setup as the one-block run above (split seed 2,
+seeds 1–3, 100 epochs, AdamW 1e-5 on the top block), fixture rebuilt
+and checked on all 21,283 queries (minimum cosine 0.9999998). Both runs
+used a launcher that calls `torch.cuda.empty_cache()` after each
+encoder pass and optimizer step; the script was unchanged. The
+absorption run was added at John's request (Dec 20), to compare speed
+as well as ranking.
+
+All columns at each run's best held-out hit@10 epoch:
+
+| Run | Test hit@1 | Test hit@10 | Test hit@50 | Test hit@120 | Epochs chosen | First epoch within 0.5 points of best |
+| --- | --- | --- | --- | --- | --- | --- |
+| frozen, hop τ 1 | 0.427 | 0.796 | 0.914 | 0.956 | 86, 71, 78 | — |
+| 1 block, hop τ 1 | 0.558 | 0.840 | 0.914 | 0.947 | 34, 39, 48 | 30, 36, 40 |
+| 2 blocks, hop τ 1 | 0.599 | 0.852 | 0.914 | 0.946 | 97, 96, 94 | — |
+| frozen, matched hop | 0.511 | 0.862 | 0.945 | 0.971 | 48, 51, 71 | 32, 38, 25 |
+| 1 block, matched hop | 0.643 | 0.898 (0.893–0.901) | 0.953 | 0.971 | 44, 50, 37 | 30, 24, 27 |
+| 1 block, absorption | 0.613 | 0.896 (0.892–0.900) | 0.954 | 0.973 | 48, 36, 34 | 25, 22, 22 |
+
+Paired, `compare_ranks.py --select hit10` for hit@10 and hit@50; hit@1
+and hit@120 with the same item bootstrap:
+
+| Pair | hit@1 | hit@10 | hit@50 | hit@120 |
+| --- | --- | --- | --- | --- |
+| 1 block matched hop − frozen matched hop | +13.26 (+11.70 to +14.84) | +3.57 (+2.66 to +4.45) | +0.77 (+0.13 to +1.41) | +0.00 (−0.47 to +0.44) |
+| 1 block: matched hop − hop τ 1 | | +5.73 (+4.70 to +6.80) | +3.87 (+3.04 to +4.74) | |
+| 1 block matched hop − 2 blocks hop τ 1 | +4.45 (+2.80 to +5.93) | +4.54 (+3.44 to +5.65) | +3.93 (+2.99 to +4.85) | +2.44 (+1.64 to +3.21) |
+| 1 block: absorption − matched hop | −3.05 (−4.18 to −1.89) | −0.19 (−0.83 to +0.44) | +0.09 (−0.47 to +0.66) | +0.20 (−0.27 to +0.64) |
+| absorption: 1 block − frozen | | +3.21 (+2.29 to +4.09) | +0.83 (+0.23 to +1.42) | |
+
+- **The trained block buys mostly the head:** with the matched hop
+  teacher, one block adds 13 points at hit@1 and nothing at hit@120. The
+  sharper teacher buys the long list.
+- **Absorption came within 0.5 points of its own best held-out hit@10
+  at epochs 22–25, against 24–30 for matched hop.** That is not a shown
+  time-to-quality win: per-epoch cost is the same (about 23 s on this
+  card), each full 100-epoch seed took 39–42 minutes with either
+  teacher, and absorption gives up 3 points of hit@1.
+- **This is one split and one temperature.** The matched temperature
+  was fitted to one target mass; other temperatures were not swept. A
+  new default should be confirmed on a fresh split (dot).
+
+#### Confirmation on split seed 3: plan, written before the runs
+
+dot's rule (Dec 20): confirm one trained block with the sharper hop
+teacher on rows not previously used for validation or test (they may
+have been training items in earlier runs), with every setting
+fixed before any test rank is read. Split seed 3 has not been used by
+any run in this folder. Its test and held-out items are drawn with
+`--disjoint-test-from 1 2`, so none of them was in a held-out or test
+set of split 0, 1 or 2 (2,129 test, 2,128 held-out, 17,026 training
+items). Fixed: e5-base-v2 at f52bf8ec…, 64 heads, k = 12, seeds 1–3,
+100 epochs, student τ 1, the hop teacher at τ 0.380 (`--teacher-tau
+0.38`, the value fitted on split 2, not refitted), AdamW 1e-5 on the top
+query block, checkpoint by held-out hit@10. Three arms on identical
+rows: frozen with hop τ 1, frozen with hop τ 0.380, and one trained
+block with hop τ 0.380.
+
+Decision rule: the one-block result is confirmed if its paired test
+hit@10 over frozen τ 0.380 has a 95% interval above zero
+(`compare_ranks.py --select hit10`); the sharper teacher is confirmed if
+frozen τ 0.380 over frozen τ 1 does too. Paired hit@1, @50 and @120 are
+reported from the same checkpoints.
+
+#### Confirmation on split seed 3: results
+
+**Both results are confirmed on rows not previously used for
+validation or test. One
+trained block over the frozen student, both with the hop teacher at
+τ 0.380: test hit@10 +3.24 (95% +2.33 to +4.09). The sharper teacher
+over τ 1, both frozen: +7.69 (+6.50 to +8.88).** Every seed agrees, and
+both intervals clear the rule written above. On split 2 the same pairs
+gave +3.57 and +6.53.
+
+Split seed 3 with `--disjoint-test-from 1 2`: 2,129 test and 2,128
+held-out items, none of them in a held-out or test set of split 0, 1 or
+2 (checked after the run). Fixture rebuilt on the PC (digest
+cfb2673a…); the trained arm's cache check passed on all 21,283 queries
+(minimum cosine 0.9999998); the τ 0.380 teacher puts 0.723 of its
+training mass on the true folder, as on split 2. Only the trained arm
+used the memory-release launcher.
+
+All columns at each run's best held-out hit@10 epoch:
+
+| Arm | Test hit@1 | Test hit@10 | Test hit@50 | Test hit@120 | Epochs chosen |
+| --- | --- | --- | --- | --- | --- |
+| frozen, hop τ 1 | 0.402 | 0.801 (0.797–0.804) | 0.920 | 0.955 | 90, 86, 46 |
+| frozen, hop τ 0.380 | 0.496 | 0.878 (0.876–0.880) | 0.951 | 0.972 | 46, 38, 49 |
+| 1 block, hop τ 0.380 | 0.641 | 0.911 (0.909–0.912) | 0.961 | 0.977 | 35, 57, 37 |
+
+Paired (hit@10 and hit@50 from `compare_ranks.py --select hit10`;
+hit@1 and hit@120 with the same item bootstrap):
+
+| Pair | hit@1 | hit@10 | hit@50 | hit@120 |
+| --- | --- | --- | --- | --- |
+| 1 block − frozen (τ 0.380) | +14.50 (+12.96 to +16.08) | +3.24 (+2.33 to +4.09) | +1.06 (+0.55 to +1.60) | +0.49 (+0.05 to +0.96) |
+| frozen τ 0.380 − frozen τ 1 | +9.39 (+7.89 to +10.82) | +7.69 (+6.50 to +8.88) | +3.12 (+2.35 to +3.85) | +1.78 (+1.17 to +2.43) |
+| 1 block τ 0.380 − frozen τ 1 | +23.89 (+22.19 to +25.57) | +10.93 (+9.66 to +12.21) | +4.18 (+3.35 to +5.01) | +2.27 (+1.63 to +2.93) |
+
+- **The pattern from split 2 holds:** the trained block mostly lifts the
+  head (hit@1 +14.5), the sharper teacher lifts the whole list.
+- **Shortlist size for 90% recall** (smallest N whose test recall,
+  averaged over seeds, reaches 0.90; item bootstrap in brackets): one
+  block τ 0.380 needs 8 (7–11), frozen τ 0.380 15 (12–19), frozen τ 1
+  35 (30–43). The one-block arm's hit@10 of 0.911 has an item-bootstrap
+  lower bound of 0.8995, so ten slots do not certainly reach 90%. The
+  hit@10 ranges in the table above are across seeds, not intervals.
+- **Default (dot, Dec 20):** one trained e5-base query block with the
+  hop teacher at τ 0.380 and checkpoint selection by held-out hit@10
+  becomes the WordNet student's default; frozen τ 0.380 is the cheaper
+  fallback. This confirms the fixed setting, not that 0.380 is optimal
+  or that it carries over to Pearltrees.
+- **Still one temperature.** τ 0.380 was fitted on split 2 and locked
+  here; no temperature sweep was run.
+- **Split check:** [`test_split_disjoint.py`](test_split_disjoint.py)
+  checks the split's sizes, that it partitions every item, that it is
+  deterministic, that no held-out or test item was in a held-out or
+  test set of split 0, 1 or 2, that the committed ranks use it, and that
+  `split_indices` is unchanged.
+
+Commands (run from this folder; the trained arm ran through a launcher
+outside the repo that calls `torch.cuda.empty_cache()` after each
+encoder pass and optimizer step, with the script unchanged):
+
+```
+python3 build_data_encoders.py --wordnet-noun data.noun --encoder e5 \
+    --revision f52bf8ec8c7124536f0efb74aca902b2995e5bcd --device cuda --out e5.npz
+C="--data e5.npz --wordnet-noun data.noun --split-seed 3 --disjoint-test-from 1 2 \
+   --seeds 1 2 3 --epochs 100 --device cuda"
+python3 unfreeze_e5.py $C --trainable-blocks 0 \
+    --out results_split3_e5_frozen_tau1.json --save-ranks ranks_split3_e5_frozen_tau1.npz
+python3 unfreeze_e5.py $C --trainable-blocks 0 --teacher-tau 0.38 \
+    --out results_split3_e5_frozen_tau038.json --save-ranks ranks_split3_e5_frozen_tau038.npz
+python3 unfreeze_e5.py $C --trainable-blocks 1 --teacher-tau 0.38 \
+    --out results_split3_e5_b1_tau038.json --save-ranks ranks_split3_e5_b1_tau038.npz
+python3 compare_ranks.py ranks_split3_e5_b1_tau038.npz ranks_split3_e5_frozen_tau038.npz --select hit10
+python3 compare_ranks.py ranks_split3_e5_frozen_tau038.npz ranks_split3_e5_frozen_tau1.npz --select hit10
+python3 test_split_disjoint.py
+```
+
+#### Folder titles plus definitions: plan, written before the runs
+
+dot's next test (Dec 20): does richer folder text help the new default?
+Every fixture so far embeds a folder as its lemmas only ("dog, domestic
+dog, Canis familiaris"). `build_data_encoders.py --folder-text
+title_def` adds ": " and the folder's own WordNet definition, the same
+form query text already has; nothing from any other entry (no child or
+held-out text) goes in. The text digest changes to ce187fcbba33…;
+`unfreeze_e5.py --folder-text title_def` rebuilds and checks it. Median
+folder text is 13 words (66 at most). For 133 of the 21,283 items
+(0.6%), a lemma of the item appears in its true folder's definition (6
+for a random folder); that is the folder's own entry and is kept.
+
+Fixed: split seed 3 with `--disjoint-test-from 1 2` (the rows of the
+confirmation above), e5-base-v2 at f52bf8ec…, 64 heads, k = 12, seeds
+1–3, 100 epochs, hop teacher τ 0.380, checkpoint by held-out hit@10.
+New arms, both with title_def folder vectors: frozen, and one trained
+query block. The title-only arms are the confirmation's committed runs
+on the same rows.
+
+Decision rule: definitions help the default if one block with title_def
+over one block with titles has a paired test hit@10 95% interval above
+zero (`compare_ranks.py --select hit10`). The frozen pair and hit@1,
+@50, @120 are reported from the same checkpoints.
+
+#### Folder titles plus definitions: results
+
+**Definitions help the default. One trained block with title_def
+folders over one trained block with titles: test hit@10 +2.13 (95%
++1.33 to +2.88), on the same 2,129 test items, so the interval clears
+the rule written above.** Every seed agrees (+2.02, +1.97, +2.40). For
+the frozen student the hit@10 gain is +0.86 (−0.14 to +1.93), not
+shown, though its hit@50 gain is (+1.74, +1.03 to +2.47).
+
+Fixture built on the PC with `--folder-text title_def` (digest
+ce187fcbba33…, `data.noun` matching the earlier fixtures); 0 of 6,174
+folders and 0 of 21,283 queries were cut at 256 tokens. The trained
+arm's cache check passed on all 21,283 queries (minimum cosine
+0.9999998); the τ 0.380 teacher puts 0.723 of its training mass on the
+true folder, as before. Only the trained arm used the memory-release
+launcher. The test items are identical to the split 3 runs' (checked
+from the saved ranks).
+
+All columns at each run's best held-out hit@10 epoch; the title-only
+rows are the split 3 confirmation's:
+
+| Arm | Test hit@1 | Test hit@10 | Test hit@50 | Test hit@120 | Epochs chosen |
+| --- | --- | --- | --- | --- | --- |
+| frozen, titles | 0.496 | 0.878 (0.876–0.880) | 0.951 | 0.972 | 46, 38, 49 |
+| frozen, titles + definitions | 0.509 | 0.887 (0.884–0.890) | 0.968 | 0.987 | 46, 33, 58 |
+| 1 block, titles | 0.641 | 0.911 (0.909–0.912) | 0.961 | 0.977 | 35, 57, 37 |
+| 1 block, titles + definitions | 0.669 | 0.932 (0.929–0.935) | 0.973 | 0.987 | 49, 40, 34 |
+
+Paired (hit@10 and hit@50 from `compare_ranks.py --select hit10`;
+hit@1 and hit@120 with the same item bootstrap):
+
+| Pair | hit@1 | hit@10 | hit@50 | hit@120 |
+| --- | --- | --- | --- | --- |
+| 1 block: definitions − titles | +2.85 (+1.33 to +4.28) | +2.13 (+1.33 to +2.88) | +1.17 (+0.63 to +1.77) | +0.94 (+0.49 to +1.39) |
+| frozen: definitions − titles | +1.36 (−0.28 to +2.99) | +0.86 (−0.14 to +1.93) | +1.74 (+1.03 to +2.47) | +1.50 (+1.02 to +2.02) |
+| definitions: 1 block − frozen | +15.99 (+14.40 to +17.60) | +4.51 (+3.59 to +5.45) | +0.50 (+0.00 to +0.99) | −0.08 (−0.42 to +0.25) |
+
+- **The combination performed best at hit@10 on split 3.** With
+  definitions, the trained student is ahead at every list size
+  reported; the trained block still lifts the head most (hit@1 +16).
+  With definitions the trained block no longer adds anything at 120
+  folders. No interaction between the two changes was tested.
+- **Shortlist size for 90% recall** (as above, item bootstrap in
+  brackets): one block with definitions needs 5 (4–7), against 8
+  (7–11) with titles; frozen with definitions 12 (11–14), against 15.
+  Five is the point estimate. The one-block hit@10 of 0.932 has an
+  item-bootstrap lower bound of 0.922, so ten slots (not five) reach
+  90% on these items.
+- **Recipe (dot, Dec 21):** `title_def` joins the recommended trained
+  WordNet recipe: e5-base, one trained query block, hop teacher at
+  τ 0.380, checkpoint by held-out hit@10, folder text with definitions.
+  The command-line default stays `title`, so existing fixtures still
+  work, and the frozen and Pearltrees defaults do not change on this
+  evidence.
+- **Not explained by items named in their folder's definition.** 7 of
+  the 2,129 test items (76 of 21,283 in all) have one of their lemmas,
+  as a whole word or phrase, in their true folder's definition. This is
+  a stricter match than the plan's count of 133. Without those 7 the
+  one-block gain is +2.12 (+1.35 to +2.92).
+- **What this does not show:** that WordNet-style definitions exist for
+  Pearltrees folders, or which other folder text (child titles, item
+  titles) would do as well. The temperature is still the fixed 0.380.
+
+Commands (run from this folder; same launcher note as above):
+
+```
+python3 build_data_encoders.py --wordnet-noun data.noun --encoder e5 --folder-text title_def \
+    --revision f52bf8ec8c7124536f0efb74aca902b2995e5bcd --device cuda --out e5_def.npz
+C="--data e5_def.npz --folder-text title_def --wordnet-noun data.noun --split-seed 3 \
+   --disjoint-test-from 1 2 --seeds 1 2 3 --epochs 100 --device cuda --teacher-tau 0.38"
+python3 unfreeze_e5.py $C --trainable-blocks 0 \
+    --out results_defs_e5_frozen_def.json --save-ranks ranks_defs_e5_frozen_def.npz
+python3 unfreeze_e5.py $C --trainable-blocks 1 \
+    --out results_defs_e5_b1_def.json --save-ranks ranks_defs_e5_b1_def.npz
+python3 compare_ranks.py ranks_defs_e5_b1_def.npz ranks_split3_e5_b1_tau038.npz --select hit10
+python3 compare_ranks.py ranks_defs_e5_frozen_def.npz ranks_split3_e5_frozen_tau038.npz --select hit10
+```
+
 ## Recall by list size (reliability)
 
 The question here is how long a shortlist must be for the true folder

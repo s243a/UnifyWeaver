@@ -1,0 +1,3505 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: MIT OR Apache-2.0
+# Copyright (c) 2026 John William Creighton (@s243a)
+"""Slices 2 to 4 of PTX_PREDICATE_BODIES.md: row kernels compiled from clauses.
+
+Every case compiles a predicate with ``ptx_row_lower.pl``, runs the row
+kernel on the PTX-semantics simulator (``RowPredicate.run_cpu``) and
+compares every row with SWI-Prolog (``ptx_row_oracle.pl``): the answer,
+``fail``, ``bad`` (the head position of an unknown ID) or
+``check_failed`` (a value outside ±2^24).
+
+* ``near/4`` with ``tree_distance/3`` as a prior launch, on the 7-node
+  tree, a 64-deep two-leaf tree (distance 128) and a 255-node tree,
+  unknown IDs included;
+* the cases dot asked the first parity suite to pin (note §6 item 2):
+  ``\\+`` of a logical fail succeeds, ``\\+`` of a bad or of an arithmetic
+  error passes the status through; a missing key between valid IDs is
+  ``fail``, not ``bad``; a check that would fail in an untaken branch is
+  masked; the if-then-else cases (the condition succeeds, fails, ends bad
+  or with a failed check, and succeeds with a Then that fails);
+* exclusive clauses (guards, head constants), inlined callees, products,
+  ``min``/``max``/``abs``/``sign``, 2-D keys, bound value columns;
+* slice 3, bounded linear recursion unrolled to its bound: the parent
+  walk of ``examples/ptx_rows/tree_walk.pl`` (``depth_of/2`` and
+  ``walk/5``) against SWI and against the addendum's definition
+  (``tree_distance_row/3``), on the 7-node tree, a 255-node tree and the
+  depth-64 leaves, with ``incomplete`` exactly for the rows whose nodes
+  are deeper than the bound; trees that fail ``valid_tree/0`` are refused
+  when they load; dot's pin from #4528: ``\\+`` of ``incomplete`` (and an
+  if-then-else whose condition ends ``incomplete``) passes the status
+  through, and a recursion in an untaken branch is masked;
+* looped passes (note §8): the walk as passes of ``L`` levels with a
+  carried state, against SWI and a pass model, [dot]'s four-pass fixture,
+  the recursions §8.2 leaves unrolled, the op's fixed passes and its
+  checked wrapper;
+* slice 4, aggregates (note §10): ``count``, ``sum``, ``max`` and ``min``
+  over table scans, joins padded on both sides, overlapping clauses (every
+  proof counts), control inside the goal and errors in SWI's order; the
+  addendum's ``tree_distance/3`` lowered from its clauses against SWI, the
+  definition and the builder and ancestry kernels, and ``near/4`` with
+  and without its named method;
+* the PTX assembles with ``ptxas`` (when available).
+
+GPU checks are in ``examples/ptx_rows/gpu_check.py``.
+
+    python3 -m unittest tests/test_ptx_rows.py -v
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import random
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO_ROOT / "src" / "unifyweaver" / "targets"))
+
+from wam_circuit_py import ptx_codegen as C  # noqa: E402
+from wam_circuit_py import ptx_rows as R  # noqa: E402
+
+DEFINITION = REPO_ROOT / "examples" / "ptx_tree_distance" / "tree_distance_definition.pl"
+NEAR = REPO_ROOT / "examples" / "ptx_rows" / "near.pl"
+WALK = REPO_ROOT / "examples" / "ptx_rows" / "tree_walk.pl"
+M = 2 ** 24
+HAVE_SWIPL = shutil.which("swipl") is not None
+
+
+def tree_facts(parents):
+    """root/1 and parent/2 facts for parents[i] = parent of node i + 1."""
+    out = []
+    for node, p in enumerate(parents, 1):
+        out.append(f"root({node})." if p == 0 else f"parent({node}, {p}).")
+    return " ".join(out)
+
+
+DECL_TREE = [0, 1, 1, 2, 2, 3, 6]
+
+
+def two_leaves(depth):
+    """Two chains of `depth` below the root: leaves at distance 2 * depth."""
+    parents, prev = [0], 1
+    for _ in range(depth):
+        parents.append(prev)
+        prev = len(parents)
+    left, prev = prev, 1
+    for _ in range(depth):
+        parents.append(prev)
+        prev = len(parents)
+    return parents, left, prev
+
+
+def random_tree(n, seed):
+    rng = random.Random(seed)
+    return [0] + [rng.randint(max(1, i - 8), i) for i in range(1, n)]
+
+
+def check(case, program, predicate, facts, rows, program_text="", options=None):
+    """Lower, run on the simulator and compare every row with SWI."""
+    export = R.lower(program, predicate, facts, program_text=program_text, options=options)
+    rp = R.RowPredicate(export)
+    got = rp.run_cpu(rows)
+    want = R.oracle(program, predicate, facts, rows, program_text=program_text, options=options)
+    diffs = [(r, g, w) for r, g, w in zip(rows, got, want) if not R.same_result(g, w)]
+    case.assertEqual(diffs, [], f"{predicate}: {len(diffs)} of {len(rows)} rows differ")
+    return rp, got, want
+
+
+def statuses(results):
+    return {(r["status"], int(r["bad"])) for r in results}
+
+
+# Tables and predicates for the edge cases. IDs are 1..5.
+CASES = """
+:- ptx_id_domain(5).
+:- ptx_table(root/1, [key([1])]).
+:- ptx_table(label/2, [key([1])]).
+:- ptx_table(edge_weight/3, [key([1, 2])]).
+
+:- mode(not_root(+, -)).
+:- ptx_id_inputs(not_root/2, [1]).
+not_root(X, T) :- ( \\+ root(X) -> T = 1 ; T = 0 ).
+
+:- mode(not_positive_product(+, +, -)).
+not_positive_product(X, Y, T) :- ( \\+ ( Z is X * Y, Z > 0 ) -> T = 1 ; T = 0 ).
+
+:- mode(weight(+, +, -)).
+:- ptx_id_inputs(weight/3, [1, 2]).
+weight(U, V, W) :- edge_weight(U, V, W).
+
+:- mode(adjacent(+, +, -)).
+:- ptx_id_inputs(adjacent/3, [1, 2]).
+adjacent(U, V, T) :- ( edge_weight(U, V, _) -> T = 1 ; T = 0 ).
+
+:- mode(has_weight(+, +, +, -)).
+:- ptx_id_inputs(has_weight/4, [1, 2]).
+has_weight(U, V, W, T) :- ( edge_weight(U, V, W) -> T = 1 ; T = 0 ).
+
+:- mode(masked(+, +, -)).
+masked(X, Y, R) :- ( X > 0 -> R is X * Y ; R = 0 ).
+
+:- mode(cond_label(+, -)).
+:- ptx_id_inputs(cond_label/2, [1]).
+cond_label(X, T) :- ( label(X, L), L > 2 -> T = L ; T = 0 ).
+
+:- mode(cond_product(+, +, -)).
+cond_product(X, Y, T) :- ( X * Y > 0 -> T = 1 ; T = 0 ).
+
+:- mode(then_fails(+, -)).
+then_fails(X, T) :- ( X > 0 -> X > 10, T = 1 ; T = 0 ).
+
+:- mode(sgn(+, -)).
+sgn(X, S) :- X < 0, S = -1.
+sgn(X, 0) :- X =:= 0.
+sgn(X, 1) :- X > 0.
+
+:- mode(by_tag(+, +, -)).
+by_tag(0, Y, R) :- R is Y + 1.
+by_tag(1, Y, R) :- R is Y * 2.
+
+:- mode(mixed(+, +, -)).
+mixed(X, Y, Z) :- Z is max(X, Y) - min(X, Y) + abs(X - Y) * sign(Y) - 3 * X.
+
+:- mode(product3(+, +, +, -)).
+product3(X, Y, W, Z) :- Z is X * Y * W.
+
+:- mode(doubled_label(+, -)).
+:- ptx_id_inputs(doubled_label/2, [1]).
+doubled_label(X, D) :- label(X, L), twice(L, D).
+twice(A, B) :- B is 2 * A.
+
+:- mode(small(+, -)).
+small(X, T) :- ( is_small(X) -> T = 1 ; T = 0 ).
+is_small(X) :- X < 3.
+is_small(X) :- X > 100.
+
+:- mode(label_or_tag(+, +, -)).
+:- ptx_id_inputs(label_or_tag/3, [1]).
+label_or_tag(X, Tag, R) :- ( Tag =:= 0 -> label(X, R) ; R is Tag + 0 ).
+"""
+
+CASE_FACTS = ("root(1). label(1, 5). label(2, 1). label(4, 3). "
+              "edge_weight(1, 2, 5). edge_weight(2, 3, 7). edge_weight(3, 3, -2). "
+              "edge_weight(5, 1, 0).")
+IDS = {}
+ID_RANGE = [-1, 0, 1, 2, 3, 4, 5, 6, M + 1]
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class NearTest(unittest.TestCase):
+    """near/4: tree_distance/3 as a prior launch, then D =< K."""
+
+    program = [DEFINITION, NEAR]
+
+    def test_decl_tree(self):
+        ids = list(range(-1, 10))
+        rows = [[a, b, k] for a in ids for b in ids for k in (-1, 0, 1, 2, 3, 5)]
+        rows += [[1, 2, M + 1], [-M - 5, 1, 1], [1, M, 2]]
+        _rp, got, want = check(self, self.program, "near/4", tree_facts(DECL_TREE), rows)
+        self.assertEqual(statuses(want), {("ok", 0), ("ok", 1), ("ok", 2), ("check_failed", 0)})
+        # [dot] on #4528: an out-of-range ID is bad (its position), an
+        # out-of-range number is check_failed.
+        self.assertEqual([(g["status"], g["bad"]) for g in got[-3:]],
+                         [("check_failed", 0), ("ok", 1), ("ok", 2)])
+
+    def test_input_boundaries(self):
+        # Checked on the values as given: a fractional or huge ID is bad,
+        # a fractional or huge number is check_failed; IDs first.
+        rows = [[2.5, 3, 1], [3, 2.0, 1], [2, 3, 1.5], [2, 3, M + 1], [2 ** 63, 3, 1],
+                [-(2 ** 64), 3, 1], [9, 3, 2.5], [2, 3, -M]]
+        _rp, got, _ = check(self, self.program, "near/4", tree_facts(DECL_TREE), rows)
+        self.assertEqual([(g["status"], g["bad"]) for g in got],
+                         [("ok", 1), ("ok", 2), ("check_failed", 0), ("check_failed", 0),
+                          ("ok", 1), ("ok", 1), ("ok", 1), ("ok", 0)])
+
+    def test_mixed_batch_through_prior_launch(self):
+        # weighted_distance/4: tree_distance/3 first, then S is D * W.
+        rows = [[4, 5, 3], [4, 7, -2], [9, 5, 1], [4, 0, 1], [4, 7, 4000000],
+                [7, 7, M], [2, 3, M + 1], [4, 5, 0]]
+        _rp, got, _ = check(self, self.program, "weighted_distance/4",
+                            tree_facts(DECL_TREE), rows)
+        self.assertEqual([(g["status"], g["bad"], g["outputs"]) for g in got],
+                         [("ok", 0, [6]), ("ok", 0, [-10]), ("ok", 1, [0]), ("ok", 2, [0]),
+                          ("check_failed", 0, [0]), ("ok", 0, [0]),
+                          ("check_failed", 0, [0]), ("ok", 0, [0])])
+
+    def test_depth_64_leaves(self):
+        parents, left, right = two_leaves(64)
+        rows = [[left, right, 127], [left, right, 128], [right, left, 128], [left, left, 0],
+                [1, right, 64], [left, len(parents) + 1, 1]]
+        _rp, got, want = check(self, self.program, "near/4", tree_facts(parents), rows)
+        self.assertEqual([g["outputs"] for g in got[:4]], [[0], [1], [1], [1]])
+        self.assertEqual(got[5]["bad"], 2)
+
+    def test_random_tree(self):
+        parents = random_tree(255, 7)
+        rng = random.Random(11)
+        rows = [[rng.randint(-2, 258), rng.randint(-2, 258), rng.randint(-1, 20)]
+                for _ in range(400)]
+        check(self, self.program, "near/4", tree_facts(parents), rows)
+
+    def test_load_check_refuses_two_parents(self):
+        facts = tree_facts(DECL_TREE) + " parent(5, 3)."
+        with self.assertRaises(R.Refused) as cm:
+            R.lower(self.program, "near/4", facts)
+        self.assertIn("at_most_one(parent/2", str(cm.exception))
+
+    def test_load_check_refuses_root_with_parent(self):
+        facts = tree_facts(DECL_TREE) + " root(4)."
+        with self.assertRaises(R.Refused) as cm:
+            R.lower(self.program, "near/4", facts)
+        self.assertIn("disjoint_keys(root/1,parent/2)", str(cm.exception))
+
+    def test_named_op_refuses_two_roots(self):
+        # Passes the listed checks (each key once, keys disjoint), but
+        # tree_distance/3's op needs one tree: its own data check refuses.
+        facts = tree_facts(DECL_TREE) + " root(8)."
+        with self.assertRaises(R.Refused) as cm:
+            R.lower(self.program, "near/4", facts)
+        self.assertIn("named_op_data(tree_distance/3", str(cm.exception))
+
+    def test_kernel_shape(self):
+        export = R.lower(self.program, "near/4", tree_facts(DECL_TREE))
+        self.assertEqual(export["inputs"], ["in_1", "in_2", "in_3", "p1_out3", "prior_ok"])
+        self.assertEqual(export["outputs"], ["out_4", "bad"])
+        self.assertEqual([p["predicate"] for p in export["priors"]], ["tree_distance/3"])
+        self.assertEqual(export["case"]["decls"]["tables"], [])
+        self.assertIn("load_check(at_most_one(parent/2,key([1])))", export["checked"])
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class EdgeCaseTest(unittest.TestCase):
+    """dot's cases, and the other S1-S3 shapes."""
+
+    def run_case(self, predicate, rows):
+        return check(self, [], predicate, CASE_FACTS, rows, program_text=CASES, options=IDS)
+
+    def test_negation_of_fail_and_of_bad(self):
+        _rp, got, _ = self.run_case("not_root/2", [[x] for x in ID_RANGE[:-1]])
+        by_x = dict(zip(ID_RANGE, got))
+        self.assertEqual(by_x[1]["outputs"], [0])      # root(1) holds
+        self.assertEqual(by_x[2]["outputs"], [1])      # \+ of a logical fail
+        self.assertEqual(by_x[6]["bad"], 1)            # \+ of bad: passes through
+        self.assertEqual(by_x[0]["bad"], 1)
+
+    def test_negation_of_check_failed(self):
+        rows = [[4000, 4000], [5000, 5000], [-5000, 5000], [0, 9], [-1, 2]]
+        _rp, got, _ = self.run_case("not_positive_product/3", rows)
+        self.assertEqual([g["status"] for g in got],
+                         ["ok", "check_failed", "check_failed", "ok", "ok"])
+        self.assertEqual(got[0]["outputs"], [0])
+        self.assertEqual(got[4]["outputs"], [1])
+
+    def test_missing_key_is_fail_not_bad(self):
+        rows = [[u, v] for u in ID_RANGE for v in ID_RANGE]
+        _rp, got, _ = self.run_case("weight/3", rows)
+        by = {tuple(r): g for r, g in zip(rows, got)}
+        self.assertEqual(by[(1, 2)]["outputs"], [5])
+        self.assertEqual(by[(3, 3)]["outputs"], [-2])
+        self.assertEqual(by[(2, 1)]["status"], "fail")       # valid IDs, no fact
+        self.assertEqual(by[(6, 1)]["bad"], 1)
+        self.assertEqual(by[(1, 0)]["bad"], 2)
+        self.assertEqual(by[(0, 0)]["bad"], 1)               # the first key wins
+
+    def test_two_key_membership_and_bound_column(self):
+        rows = [[u, v] for u in ID_RANGE for v in ID_RANGE]
+        self.run_case("adjacent/3", rows)
+        rows3 = [[u, v, w] for u in (1, 2, 3, 5, 7) for v in (1, 2, 3) for w in (-2, 0, 5, 7)]
+        self.run_case("has_weight/4", rows3)
+
+    def test_untaken_branch_is_masked(self):
+        rows = [[-5000, 10000], [5000, 10000], [3, -4], [0, M], [1, M], [-1, M]]
+        _rp, got, _ = self.run_case("masked/3", rows)
+        self.assertEqual([g["status"] for g in got],
+                         ["ok", "check_failed", "ok", "ok", "ok", "ok"])
+        self.assertEqual(got[0]["outputs"], [0])
+        self.assertEqual(got[2]["outputs"], [-12])
+        self.assertEqual(got[4]["outputs"], [M])
+
+    def test_if_then_else_condition_statuses(self):
+        # The condition succeeds, fails (no label, or a label =< 2), or is bad.
+        _rp, got, _ = self.run_case("cond_label/2", [[x] for x in ID_RANGE])
+        by_x = dict(zip(ID_RANGE, got))
+        self.assertEqual(by_x[1]["outputs"], [5])      # Then
+        self.assertEqual(by_x[2]["outputs"], [0])      # Else (label 1 =< 2)
+        self.assertEqual(by_x[3]["outputs"], [0])      # Else (no label)
+        self.assertEqual(by_x[6]["bad"], 1)            # neither: bad
+        self.assertEqual(by_x[M + 1]["bad"], 1)        # a declared ID, out of range
+        # The condition ends with a failed check: neither branch.
+        _rp, got, _ = self.run_case("cond_product/3", [[5000, 5000], [2, 3], [-2, 3]])
+        self.assertEqual([g["status"] for g in got], ["check_failed", "ok", "ok"])
+        # The condition succeeds and Then fails: the row fails; Else never runs.
+        _rp, got, _ = self.run_case("then_fails/2", [[5], [20], [-3]])
+        self.assertEqual([g["status"] for g in got], ["fail", "ok", "ok"])
+        self.assertEqual(got[2]["outputs"], [0])
+
+    def test_exclusive_clauses(self):
+        _rp, got, _ = self.run_case("sgn/2", [[x] for x in (-M, -7, -1, 0, 1, 9, M)])
+        self.assertEqual([g["outputs"][0] for g in got], [-1, -1, -1, 0, 1, 1, 1])
+        rows = [[t, y] for t in (-1, 0, 1, 2) for y in (-3, 0, 5, M // 2, M)]
+        _rp, got, _ = self.run_case("by_tag/3", rows)
+        self.assertIn("fail", {g["status"] for g in got})
+        self.assertIn("check_failed", {g["status"] for g in got})
+
+    def test_arithmetic(self):
+        vals = [-M, -4097, -1, 0, 1, 7, 4096, M]
+        self.run_case("mixed/3", [[x, y] for x in vals for y in vals])
+        rows = [[4096, 4096, 1], [4096, 4097, 1], [-4096, 4096, 1], [4096, 4096, -1],
+                [64, 64, 4096], [64, 64, 4097], [0, M, M], [-3, -5, -7], [M, 1, 1]]
+        _rp, got, _ = self.run_case("product3/4", rows)
+        self.assertEqual([g["status"] for g in got],
+                         ["ok", "check_failed", "ok", "ok", "ok", "check_failed", "ok", "ok", "ok"])
+        self.assertEqual(got[0]["outputs"], [M])
+        self.assertEqual(got[7]["outputs"], [-105])
+
+    def test_inlined_callees(self):
+        self.run_case("doubled_label/2", [[x] for x in ID_RANGE])
+        self.run_case("small/2", [[x] for x in (-5, 2, 3, 50, 100, 101, M)])
+        rows = [[x, t] for x in ID_RANGE for t in (0, 1, -4)]
+        self.run_case("label_or_tag/3", rows)
+
+
+def walk_text(max_depth=64):
+    """tree_walk.pl with both recursions bounded by max_depth."""
+    return WALK.read_text().replace("max_depth(64)", f"max_depth({max_depth})")
+
+
+def depths(parents):
+    """depth[i] of node i + 1, for parents[i] = parent of node i + 1 (0: root)."""
+    out = []
+    for i in range(len(parents)):
+        d, p = 0, parents[i]
+        while p:
+            d, p = d + 1, parents[p - 1]
+        out.append(d)
+    return out
+
+
+def definition_rows(facts, rows):
+    """The addendum's tree_distance_row/3 in SWI, and valid_tree/0, per row:
+    {"bad": p} or {"dist": d}."""
+    pairs = ",".join(f"[{a},{b}]" for a, b in rows)
+    goal = (
+        f"consult('{DEFINITION}'), "
+        f"forall(member(F, [{facts.replace('. ', ', ').rstrip('.')}]), assertz(F)), "
+        f"( valid_tree -> writeln(valid) ; writeln(invalid) ), "
+        f"forall(member([A, B], [{pairs}]), "
+        f"( tree_distance_row(A, B, R) -> print(R), nl ; writeln(none) ))"
+    )
+    done = subprocess.run(["swipl", "-q", "-g", goal, "-t", "halt"],
+                          capture_output=True, text=True, check=True)
+    lines = done.stdout.split()
+    return lines[0] == "valid", lines[1:]
+
+
+def as_definition(result):
+    """A row result in the definition's terms: bad(P), dist(D) or the status."""
+    if result["status"] == "ok" and int(result["bad"]):
+        return f"bad({int(result['bad'])})"
+    if result["status"] == "ok":
+        return f"dist({int(result['outputs'][0])})"
+    return result["status"]
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class WalkTest(unittest.TestCase):
+    """Slice 3: the parent-walk tier of tree_distance/3, written as clauses
+    (examples/ptx_rows/tree_walk.pl) and unrolled to its declared bound."""
+
+    def against_definition(self, parents, rows, max_depth=64):
+        facts = tree_facts(parents)
+        _rp, got, _want = check(self, [], "walk_distance/3", facts, rows,
+                                program_text=walk_text(max_depth))
+        valid, want = definition_rows(facts, rows)
+        self.assertTrue(valid)
+        d = depths(parents)
+        n = len(parents)
+        for r, g, w in zip(rows, got, want):
+            deep = any(1 <= x <= n and d[x - 1] > max_depth for x in r) and \
+                all(1 <= x <= n for x in r)
+            if deep:
+                # A node deeper than the bound: the walk can't finish.
+                self.assertEqual(g["status"], "incomplete", (r, g, w))
+            else:
+                self.assertEqual(as_definition(g), w, r)
+        return got
+
+    def test_decl_tree(self):
+        ids = list(range(-1, 10))
+        got = self.against_definition(DECL_TREE, [[a, b] for a in ids for b in ids])
+        self.assertEqual({as_definition(g) for g in got} - {"bad(1)", "bad(2)"},
+                         {f"dist({k})" for k in range(6)})
+
+    def test_bound_cuts_deep_rows(self):
+        # Node 7 has depth 3: with the bound at 2, every row with node 7
+        # is incomplete, and only those.
+        ids = list(range(0, 9))
+        got = self.against_definition(DECL_TREE, [[a, b] for a in ids for b in ids],
+                                      max_depth=2)
+        self.assertIn("incomplete", {g["status"] for g in got})
+
+    def test_bound_zero(self):
+        # max_depth(0): only the root's own rows finish.
+        got = self.against_definition(DECL_TREE, [[a, b] for a in range(1, 8)
+                                                  for b in range(1, 8)], max_depth=0)
+        self.assertEqual(sum(g["status"] == "ok" for g in got), 1)
+
+    def test_random_tree(self):
+        parents = random_tree(255, 7)
+        rng = random.Random(11)
+        rows = [[rng.randint(-2, 258), rng.randint(-2, 258)] for _ in range(300)]
+        rows += [[a, b] for a in (1, 2, 128, 255) for b in (1, 77, 254, 255)]
+        self.against_definition(parents, rows)
+
+    def test_depth_64_leaves(self):
+        parents, left, right = two_leaves(64)
+        rows = [[left, right], [right, left], [left, left], [1, right], [left, 2],
+                [left, len(parents) + 1]]
+        got = self.against_definition(parents, rows)
+        self.assertEqual([as_definition(g) for g in got],
+                         ["dist(128)", "dist(128)", "dist(0)", "dist(64)", "dist(63)", "bad(2)"])
+        # One level less: the leaves no longer fit.
+        got = self.against_definition(parents, rows, max_depth=63)
+        self.assertEqual([g["status"] for g in got[:4]], ["incomplete"] * 4)
+
+    def test_invalid_trees_refused_when_loaded(self):
+        # Each fails valid_tree/0 in SWI and is refused when it loads: by
+        # the tree check, or first by parent/2's key check.
+        tree = "tree(root/1,parent/2)"
+        cases = [
+            ("root(1). root(2). parent(3, 1).", tree, "roots([1,2])"),
+            ("root(1). parent(1, 2). parent(2, 1).", tree, "root_has_parent(parent(1,2))"),
+            ("root(1). parent(2, 1). parent(3, 1). parent(3, 2).",
+             "at_most_one(parent/2,key([1]))", ""),
+            ("root(1). parent(2, 1). parent(3, 3).", tree, "own_parent(parent(3,3))"),
+            ("root(1). parent(2, 1). parent(3, 4).", tree, "not_a_node(parent(3,4))"),
+            ("root(1). parent(2, 1). parent(3, 4). parent(4, 3).", tree, "cycle([3,4])"),
+        ]
+        for facts, check_name, witness in cases:
+            valid, _ = definition_rows(facts, [])
+            self.assertFalse(valid, facts)
+            with self.assertRaises(R.Refused, msg=facts) as cm:
+                R.lower([], "walk_distance/3", facts, program_text=walk_text())
+            self.assertIn(check_name, str(cm.exception))
+            self.assertIn(witness, str(cm.exception))
+        # A valid tree whose nodes are not the rows 1..N: refused too, as
+        # the ID domain is its node count (addendum section 3.2).
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "walk_distance/3", "root(1). parent(2, 1). parent(4, 2).",
+                    program_text=walk_text())
+        self.assertIn("not_dense(4)", str(cm.exception))
+
+    def test_duplicate_root_fact_refused(self):
+        # [dot] on #4531: one root fact, so a root(1) in the program and
+        # another in the loaded facts is refused, not counted as one root.
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                    program_text=walk_text() + "\nroot(1).\n")
+        self.assertIn("roots([1,1])", str(cm.exception))
+
+    def test_kernel_shape(self):
+        export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                         program_text=walk_text(2))
+        self.assertEqual(export["ids"], 7)
+        self.assertIn("load_check(tree(root/1,parent/2))", export["checked"])
+        inc = [op for op in export["case"]["ops"] if op.get("out") == "incomplete"]
+        self.assertEqual(len(inc), 1)
+        self.assertTrue(inc[0]["terms"])          # raised by the calls past the bound
+
+
+# dot's pin on #4528: \+ of incomplete, with this first incomplete producer.
+INCOMPLETE = """
+:- ptx_id_domain(9).
+:- ptx_table(root/1, [key([1])]).
+:- ptx_table(parent/2, [key([1]), ids([2])]).
+:- ptx_bound(reaches_root/1, max_depth(3)).
+
+reaches_root(X) :- root(X).
+reaches_root(X) :- parent(X, P), reaches_root(P).
+
+:- mode(no_root_path(+, -)).
+:- ptx_id_inputs(no_root_path/2, [1]).
+no_root_path(X, T) :- ( \\+ reaches_root(X) -> T = 1 ; T = 0 ).
+
+:- mode(root_path(+, -)).
+:- ptx_id_inputs(root_path/2, [1]).
+root_path(X, T) :- ( reaches_root(X) -> T = 1 ; T = 0 ).
+
+:- mode(guarded(+, -)).
+:- ptx_id_inputs(guarded/2, [1]).
+guarded(X, T) :- ( X > 3 -> T = 0 ; reaches_root(X) -> T = 1 ; T = 2 ).
+
+:- mode(reached(+)).
+:- ptx_id_inputs(reached/1, [1]).
+reached(X) :- reaches_root(X).
+
+% [dot] on #4531: overlapping all-bound tests in both clause orders.
+:- ptx_table(mark/1, [key([1])]).
+:- ptx_bound(marked_up/1, max_depth(3)).
+:- ptx_bound(up_marked/1, max_depth(3)).
+
+marked_up(X) :- mark(X).                         % success first
+marked_up(X) :- parent(X, P), marked_up(P).
+
+up_marked(X) :- parent(X, P), up_marked(P).      % recursion first
+up_marked(X) :- mark(X).
+
+:- mode(success_first(+)).
+:- ptx_id_inputs(success_first/1, [1]).
+success_first(X) :- marked_up(X).
+
+:- mode(recursion_first(+)).
+:- ptx_id_inputs(recursion_first/1, [1]).
+recursion_first(X) :- up_marked(X).
+"""
+# A chain 1 <- 2 <- ... <- 7 (node k has depth k - 1), and node 9 whose
+# parent 8 has neither a parent nor a root fact.
+INCOMPLETE_FACTS = ("root(1). parent(2, 1). parent(3, 2). parent(4, 3). parent(5, 4). "
+                    "parent(6, 5). parent(7, 6). parent(9, 8). mark(1). mark(7).")
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class IncompleteTest(unittest.TestCase):
+    """incomplete through negation and if-then-else ([dot] on #4528)."""
+
+    xs = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
+
+    def run_case(self, predicate):
+        _rp, got, _ = check(self, [], predicate, INCOMPLETE_FACTS,
+                            [[x] for x in self.xs], program_text=INCOMPLETE)
+        return {x: (g["status"], int(g["bad"]), g["outputs"]) for x, g in zip(self.xs, got)}
+
+    def test_negation_passes_incomplete_through(self):
+        by = self.run_case("no_root_path/2")
+        self.assertEqual(by[4], ("ok", 0, [0]))            # depth 3: reaches the root
+        for x in (5, 6, 7):                                # deeper than the bound
+            self.assertEqual(by[x][0], "incomplete")       # never turned into T = 1
+        self.assertEqual(by[8], ("ok", 0, [1]))            # \+ of a logical fail
+        self.assertEqual(by[9], ("ok", 0, [1]))
+        self.assertEqual(by[0][1], 1)                      # bad passes through too
+        self.assertEqual(by[10][1], 1)
+
+    def test_condition_incomplete_takes_neither_branch(self):
+        by = self.run_case("root_path/2")
+        self.assertEqual([by[x][0] for x in (5, 6, 7)], ["incomplete"] * 3)
+        self.assertEqual(by[1], ("ok", 0, [1]))
+        self.assertEqual(by[8], ("ok", 0, [0]))
+
+    def test_untaken_branch_is_masked(self):
+        by = self.run_case("guarded/2")
+        self.assertEqual([by[x] for x in (5, 6, 7)], [("ok", 0, [0])] * 3)
+        self.assertEqual(by[3], ("ok", 0, [1]))
+
+    def test_clause_order_success_first(self):
+        # A marked node answers before its recursion; past the bound
+        # otherwise. Node k has depth k - 1; nodes 1 and 7 are marked.
+        by = self.run_case("success_first/1")
+        self.assertEqual([by[x][0] for x in range(1, 8)],
+                         ["ok", "ok", "ok", "ok", "incomplete", "incomplete", "ok"])
+
+    def test_clause_order_recursion_first(self):
+        # A live recursion past the bound is incomplete even where the later
+        # clause, mark(7), would succeed: the row contract is first answer
+        # within the bound, not SWI's unbounded search (which says yes).
+        by = self.run_case("recursion_first/1")
+        self.assertEqual([by[x][0] for x in range(1, 8)],
+                         ["ok", "ok", "ok", "ok", "incomplete", "incomplete", "incomplete"])
+        self.assertEqual(by[9][0], "fail")             # 9 -> 8: no parent, no mark
+
+    def test_test_predicate(self):
+        by = self.run_case("reached/1")
+        self.assertEqual([by[x][0] for x in self.xs],
+                         ["ok", "ok", "ok", "ok", "ok", "incomplete", "incomplete",
+                          "incomplete", "fail", "fail", "ok"])
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class IdColumnTest(unittest.TestCase):
+    """ids(Ps): a column of IDs may be a key; its values are checked."""
+
+    text = CASES + (":- ptx_table(next/2, [key([1]), ids([2])]).\n"
+                    ":- mode(hop2(+, -)).\n:- ptx_id_inputs(hop2/2, [1]).\n"
+                    "hop2(X, Y) :- next(X, Z), next(Z, Y).\n")
+
+    def test_two_hops(self):
+        facts = CASE_FACTS + " next(1, 2). next(2, 3). next(3, 3). next(5, 4)."
+        _rp, got, _ = check(self, [], "hop2/2", facts, [[x] for x in ID_RANGE],
+                            program_text=self.text, options=IDS)
+        by = dict(zip(ID_RANGE, got))
+        self.assertEqual(by[1]["outputs"], [3])
+        self.assertEqual(by[5]["status"], "fail")          # next(4, _) is missing
+        self.assertEqual(by[6]["bad"], 1)
+
+    def test_value_outside_ids_refused(self):
+        facts = CASE_FACTS + " next(1, 2). next(2, 6)."
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "hop2/2", facts, program_text=self.text, options=IDS)
+        self.assertIn("id_column_outside_ids(next/2,next(2,6),5)", str(cm.exception))
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class RefusalTest(unittest.TestCase):
+    """What this slice does not lower is refused, with the reason."""
+
+    def refused(self, predicate, text, facts=CASE_FACTS):
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], predicate, facts, program_text=CASES + text, options=IDS)
+        return str(cm.exception)
+
+    def test_key_not_an_input(self):
+        msg = self.refused("chain/2", ":- mode(chain(+, -)).\n"
+                           ":- ptx_id_inputs(chain/2, [1]).\n"
+                           "chain(X, Y) :- label(X, L), label(L, Y).\n")
+        self.assertIn("key_not_a_declared_id_input(label/2,1)", msg)
+
+    def test_key_must_be_a_declared_id(self):
+        msg = self.refused("lab/2", ":- mode(lab(+, -)).\nlab(X, Y) :- label(X, Y).\n")
+        self.assertIn("key_not_a_declared_id_input(label/2,1)", msg)
+
+    def test_id_domain_sources_must_agree(self):
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "weight/3", CASE_FACTS, program_text=CASES, options={"ids": 6})
+        self.assertIn("id_domains_disagree", str(cm.exception))
+
+    def test_no_id_domain(self):
+        text = CASES.replace(":- ptx_id_domain(5).", "")
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "weight/3", CASE_FACTS, program_text=text)
+        self.assertIn("no_id_domain", str(cm.exception))
+
+    def test_generic_tree_distance_needs_id_column(self):
+        # Without the named method, tree_distance/3 is inlined (slice 4);
+        # its walk's keys come from parent/2's second column, which must
+        # be declared to hold IDs.
+        text = (NEAR.read_text().replace(":- ptx_named(tree_distance/3).", ""))
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([DEFINITION], "near/4", tree_facts(DECL_TREE), program_text=text,
+                    options={"ids": 7})
+        self.assertIn("key_not_a_declared_id_input(root/1,1)", str(cm.exception))
+
+    def test_classifier_refusal(self):
+        msg = self.refused("overlap/2", ":- mode(overlap(+, -)).\n"
+                           "overlap(X, 1) :- X > 0.\noverlap(X, 2) :- X > 5.\n")
+        self.assertIn("classifier(refused(", msg)
+
+    def test_not_exact_fact(self):
+        msg = self.refused("weight/3", "", facts=CASE_FACTS + f" edge_weight(4, 4, {M + 1}).")
+        self.assertIn("not_exact", msg)
+
+
+# Slice 4 (note S5): aggregates over an enumeration bounded per row. IDs
+# are 1..6; likes/3 holds up to three facts per person, in this order.
+AGG = """
+:- ptx_id_domain(6).
+:- ptx_table(likes/3, [max_answers(3), ids([2])]).
+:- ptx_table(root/1, [key([1])]).
+:- ptx_table(parent/2, [key([1]), ids([2])]).
+
+:- mode(liked(+, -)).
+:- ptx_id_inputs(liked/2, [1]).
+liked(X, C) :- aggregate_all(count, likes(X, _, _), C).
+
+:- mode(total(+, -)).
+:- ptx_id_inputs(total/2, [1]).
+total(X, S) :- aggregate_all(sum(W * 2 + 1), likes(X, _, W), S).
+
+:- mode(best(+, -)).
+:- ptx_id_inputs(best/2, [1]).
+best(X, M) :- aggregate_all(max(W), likes(X, _, W), M).
+
+:- mode(worst(+, -)).
+:- ptx_id_inputs(worst/2, [1]).
+worst(X, M) :- aggregate_all(min(V), ( likes(X, _, W), V is W - 1 ), M).
+
+:- mode(likes_n(+, +, -)).
+:- ptx_id_inputs(likes_n/3, [1]).
+likes_n(X, N, T) :- ( aggregate_all(count, likes(X, _, _), N) -> T = 1 ; T = 0 ).
+
+% Both sides of the join are padded: people with fewer than three facts
+% must not match each other's missing slots ([dot], note S5).
+:- mode(common(+, +, -)).
+:- ptx_id_inputs(common/3, [1, 2]).
+common(X, Y, C) :- aggregate_all(count, ( likes(X, Z, _), likes(Y, Z, _) ), C).
+
+:- mode(mutual(+, -)).
+:- ptx_id_inputs(mutual/2, [1]).
+mutual(X, C) :- aggregate_all(count, ( likes(X, Y, _), likes(Y, X, _) ), C).
+
+% Every proof counts: two clauses that both hold count twice.
+:- mode(proofs(+, -)).
+:- ptx_id_inputs(proofs/2, [1]).
+proofs(X, C) :- aggregate_all(count, fond(X, _), C).
+fond(X, Y) :- likes(X, Y, W), W > 0.
+fond(X, Y) :- likes(X, Y, _), Y =:= X.
+
+% if-then-else, negation and a nested aggregate inside the goal.
+:- mode(control(+, -)).
+:- ptx_id_inputs(control/2, [1]).
+control(X, S) :-
+    aggregate_all(sum(V),
+                  ( likes(X, Y, W),
+                    ( W > 2 -> V = W ; \\+ root(Y) -> V = 100 ; V = -1 ) ),
+                  S).
+
+:- mode(popular(+, -)).
+:- ptx_id_inputs(popular/2, [1]).
+popular(X, C) :-
+    aggregate_all(count, ( likes(X, Y, _), aggregate_all(count, likes(Y, _, _), K), K >= 2 ), C).
+
+% Declared ID inputs are checked before anything runs, so an unknown Z
+% is bad even when no fact of X reaches Z's key.
+:- mode(reach_bad(+, +, -)).
+:- ptx_id_inputs(reach_bad/3, [1, 2]).
+reach_bad(X, Z, C) :- aggregate_all(count, ( likes(X, Y, _), likes(Z, Y, _) ), C).
+
+% A bounded walk inside the count: incomplete past the bound, before
+% any answer; bad only for rows whose walk reaches the key.
+:- ptx_bound(up/2, max_depth(2)).
+up(X, A) :- root(X), A = X.
+up(X, A) :- parent(X, P), up(P, A).
+
+:- mode(above(+, -)).
+:- ptx_id_inputs(above/2, [1]).
+above(X, C) :- aggregate_all(count, anc2(X, _), C).
+:- ptx_bound(anc2/2, max_depth(2)).
+anc2(X, X).
+anc2(X, A) :- parent(X, P), anc2(P, A).
+
+:- mode(root_then(+, +, -)).
+:- ptx_id_inputs(root_then/3, [1, 2]).
+root_then(X, Z, C) :- aggregate_all(count, ( up(X, A), likes(Z, A, _) ), C).
+
+% Running sums are checked, as SWI's are: each term is exact, but a
+% third 6,000,000 takes the sum past 2^24, which is check_failed.
+:- mode(big_total(+, -)).
+:- ptx_id_inputs(big_total/2, [1]).
+big_total(X, S) :- aggregate_all(sum(6000000), likes(X, _, _), S).
+
+% The first error in SWI's order wins: for person 4 the walk passes its
+% bound before (walk_first) or after (pairs_first) the running sum passes
+% 2^24.
+:- mode(walk_first(+, -)).
+:- ptx_id_inputs(walk_first/2, [1]).
+walk_first(X, S) :- aggregate_all(sum(9000000), wf(X), S).
+wf(X) :- up(X, _).
+wf(X) :- likes(X, _, _), likes(X, _, _).
+
+:- mode(pairs_first(+, -)).
+:- ptx_id_inputs(pairs_first/2, [1]).
+pairs_first(X, S) :- aggregate_all(sum(9000000), pf(X), S).
+pf(X) :- likes(X, _, _), likes(X, _, _).
+pf(X) :- up(X, _).
+
+% [dot] on e9bd5bd: a proof that reaches the sum after the walk has
+% passed its bound must not count, even a bare fact with no goal of its
+% own (the row is incomplete, not check_failed). And a scan's later slots
+% after an earlier slot's proof ended the aggregate.
+late(W) :- up(4, _), W = 1.
+late(9000000).
+late(8000000).
+
+:- mode(total_after(+, -)).
+total_after(_, S) :- aggregate_all(sum(W), late(W), S).
+
+:- ptx_table(bigw/2, [max_answers(2)]).
+tail(W, V) :- W > 8500000, up(4, _), V = W.
+tail(W, W) :- W < 8500000.
+
+:- mode(scan_after(+, -)).
+scan_after(_, S) :- aggregate_all(sum(V), ( bigw(1, W), tail(W, V) ), S).
+
+% [dot] on #4543: an intermediate built from constants only is still
+% checked, when it runs (in a branch: only for the rows that take it).
+w3(X) :- X = 9000000.
+w3(X) :- X = 8000000.
+w3(X) :- X = -8000000.
+
+:- mode(cancel_top(+, -)).
+cancel_top(_, S) :- aggregate_all(sum(W), w3(W), S).
+
+:- mode(cancel(+, -)).
+cancel(X, S) :- ( X > 0 -> aggregate_all(sum(W), w3(W), S) ; S = 0 ).
+
+:- mode(folded(+, -)).
+folded(X, Y) :- ( X > 0 -> Y is 9000000 + 8000000 - 8000000 ; Y = 0 ).
+
+% The result unifies: an integer constant is compared as a term.
+:- mode(two(+, -)).
+:- ptx_id_inputs(two/2, [1]).
+two(X, T) :- ( aggregate_all(count, likes(X, _, _), 2) -> T = 1 ; T = 0 ).
+"""
+# 1 likes 2, 3, 4; 2 likes 1, 2 (twice: a duplicate fact counts twice);
+# 3 likes 3; 4 likes 1, 2; 5 likes nobody. A chain 1 <- 2 <- 3 <- 4 for the
+# walks (4 is deeper than the bound 2), with 5 and 6 under the root.
+AGG_FACTS = ("likes(1, 2, 5). likes(1, 3, -2). likes(1, 4, 7). likes(2, 1, 3). "
+             "likes(2, 2, 1). likes(2, 2, 1). likes(3, 3, 1). likes(4, 1, 0). "
+             "likes(4, 2, 2). likes(6, 1, 1). bigw(1, 9000000). bigw(1, 8000000). "
+             "root(1). parent(2, 1). parent(3, 2). parent(4, 3). parent(5, 1). parent(6, 1).")
+AGG_IDS = [-1, 0, 1, 2, 3, 4, 5, 6, 7]
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class AggregateTest(unittest.TestCase):
+    """Slice 4: aggregate_all/3 inside a row, against SWI on the simulator."""
+
+    def run_pred(self, predicate, rows):
+        return check(self, [], predicate, AGG_FACTS, rows, program_text=AGG)
+
+    def outputs(self, got):
+        return [None if g["status"] != "ok" or int(g["bad"]) else int(g["outputs"][0])
+                for g in got]
+
+    def test_count_sum_max_min(self):
+        rows = [[x] for x in AGG_IDS]
+        _rp, got, _ = self.run_pred("liked/2", rows)
+        self.assertEqual(self.outputs(got), [None, None, 3, 3, 1, 2, 0, 1, None])
+        _rp, got, _ = self.run_pred("total/2", rows)
+        self.assertEqual(self.outputs(got)[2:7], [23, 13, 3, 6, 0])
+        _rp, got, _ = self.run_pred("best/2", rows)
+        self.assertEqual(self.outputs(got)[2:7], [7, 3, 1, 2, None])
+        self.assertEqual(got[6]["status"], "fail")      # max of nothing fails
+        _rp, got, _ = self.run_pred("worst/2", rows)
+        self.assertEqual(self.outputs(got)[2:7], [-3, 0, 0, -1, None])
+        self.assertEqual(statuses(got), {("ok", 1), ("ok", 0), ("fail", 0)})
+
+    def test_bound_result(self):
+        rows = [[x, n] for x in (1, 2, 5) for n in (-1, 0, 1, 2, 3, M + 1)]
+        self.run_pred("likes_n/3", rows)
+
+    def test_padding_masked_on_both_sides(self):
+        rows = [[x, y] for x in AGG_IDS for y in AGG_IDS]
+        _rp, got, _ = self.run_pred("common/3", rows)
+        by = {tuple(r): o for r, o in zip(rows, self.outputs(got))}
+        self.assertEqual(by[(5, 5)], 0)       # no facts on either side: 0, not 9
+        self.assertEqual(by[(3, 5)], 0)
+        self.assertEqual(by[(2, 2)], 5)       # 1, then 2 twice on both sides
+        self.run_pred("mutual/2", [[x] for x in AGG_IDS])
+
+    def test_every_proof_counts(self):
+        _rp, got, _ = self.run_pred("proofs/2", [[x] for x in AGG_IDS])
+        self.assertEqual(self.outputs(got)[2:7], [2, 5, 2, 1, 0])
+
+    def test_control_inside(self):
+        self.run_pred("control/2", [[x] for x in AGG_IDS])
+        self.run_pred("popular/2", [[x] for x in AGG_IDS])
+
+    def test_errors_in_swi_order(self):
+        rows = [[x, z] for x in AGG_IDS for z in AGG_IDS]
+        _rp, got, want = self.run_pred("reach_bad/3", rows)
+        by = {tuple(r): (g["status"], int(g["bad"])) for r, g in zip(rows, got)}
+        self.assertEqual(by[(5, 0)], ("ok", 2))   # checked first, as SWI's rule
+        self.assertEqual(by[(1, 0)], ("ok", 2))
+        _rp, got, _ = self.run_pred("above/2", [[x] for x in AGG_IDS])
+        self.assertEqual([g["status"] for g in got[2:8]],
+                         ["ok", "ok", "ok", "incomplete", "ok", "ok"])
+        _rp, got, _ = self.run_pred("root_then/3", rows)
+        by = {tuple(r): (g["status"], int(g["bad"])) for r, g in zip(rows, got)}
+        self.assertEqual(by[(4, 1)], ("incomplete", 0))   # past the bound
+        self.assertEqual(by[(3, 1)], ("ok", 0))
+        self.assertEqual(by[(4, 0)], ("ok", 2))           # the input check wins
+        _rp, got, _ = self.run_pred("big_total/2", [[x] for x in AGG_IDS])
+        self.assertEqual([g["status"] for g in got[2:7]],
+                         ["check_failed", "check_failed", "ok", "ok", "ok"])
+        _rp, got, _ = self.run_pred("walk_first/2", [[4]])
+        self.assertEqual(got[0]["status"], "incomplete")
+        _rp, got, _ = self.run_pred("pairs_first/2", [[4]])
+        self.assertEqual(got[0]["status"], "check_failed")
+        self.run_pred("walk_first/2", [[x] for x in AGG_IDS])
+        self.run_pred("pairs_first/2", [[x] for x in AGG_IDS])
+
+    def test_error_masks_later_proofs(self):
+        # [dot] on e9bd5bd: the walk passes its bound first, so SWI's row
+        # is incomplete; the later facts' 17,000,000 must not run.
+        for pred in ("total_after/2", "scan_after/2"):
+            _rp, got, want = self.run_pred(pred, [[1], [2]])
+            self.assertEqual([w["status"] for w in want], ["incomplete"] * 2, pred)
+            self.assertEqual([g["status"] for g in got], ["incomplete"] * 2, pred)
+
+    def test_constant_intermediates_checked(self):
+        # [dot] on #4543: 9000000 + 8000000 must not fold away unchecked.
+        rows = [[x] for x in (-3, 0, 1, 7)]
+        _rp, got, _ = self.run_pred("cancel_top/2", rows)
+        self.assertEqual({g["status"] for g in got}, {"check_failed"})
+        for pred in ("cancel/2", "folded/2"):
+            _rp, got, _ = self.run_pred(pred, rows)
+            self.assertEqual([g["status"] for g in got],
+                             ["ok", "ok", "check_failed", "check_failed"], pred)
+
+    def test_result_unifies(self):
+        # [dot] on #4543: SWI unifies the result, so 1+0 is not 1 (refused
+        # here), and an integer constant is compared.
+        _rp, got, _ = self.run_pred("two/2", [[x] for x in AGG_IDS])
+        self.assertEqual(self.outputs(got)[2:7], [0, 0, 0, 1, 0])
+        text = (":- mode(sum_term(+, -)).\n"
+                "sum_term(_, T) :- ( aggregate_all(count, true, 1+0) -> T = 1 ; T = 0 ).\n")
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "sum_term/2", AGG_FACTS, program_text=AGG + text)
+        self.assertIn("non_integer_constant(1+0)", str(cm.exception))
+        self.assertEqual(swi_direct(text, "", "sum_term(1, O)"), ["0"])
+
+    def test_bound_template_refused(self):
+        # [dot] on 83712ff: SWI seeds min's state with the template, so a
+        # template bound on entry is the answer when nothing is proved.
+        text = (":- mode(seeded(+, -)).\n"
+                "seeded(X, R) :- aggregate_all(min(X), X < 0, R).\n")
+        self.assertEqual(swi_direct(text, "", "seeded(7, O)"), ["7"])
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "seeded/2", AGG_FACTS, program_text=AGG + text)
+        self.assertIn("aggregate_template_bound(min(", str(cm.exception))
+
+    def test_oracle_matches_swi_itself(self):
+        # The row oracle against SWI's own aggregate_all/3 on the same
+        # clauses ([dot] on #4543), on every row the oracle answers.
+        for pred, rows in [("liked/2", [[x] for x in range(1, 7)]),
+                           ("total/2", [[x] for x in range(1, 7)]),
+                           ("best/2", [[x] for x in range(1, 7)]),
+                           ("worst/2", [[x] for x in range(1, 7)]),
+                           ("common/3", [[x, y] for x in range(1, 7) for y in range(1, 7)]),
+                           ("proofs/2", [[x] for x in range(1, 7)]),
+                           ("control/2", [[x] for x in range(1, 7)]),
+                           ("popular/2", [[x] for x in range(1, 7)]),
+                           ("likes_n/3", [[x, n] for x in range(1, 7) for n in range(4)]),
+                           ("two/2", [[x] for x in range(1, 7)])]:
+            want = R.oracle([], pred, AGG_FACTS, rows, program_text=AGG)
+            name, arity = pred.split("/")
+            goals = []
+            for r in rows:
+                args = [str(v) for v in r] + ["O"] * (int(arity) - len(r))
+                goals.append(f"{name}({', '.join(args)})")
+            direct = swi_direct(AGG, AGG_FACTS, *goals)
+            for r, w, d in zip(rows, want, direct):
+                expect = "fail" if w["status"] == "fail" else str(w["outputs"][0])
+                self.assertEqual(d, expect, (pred, r))
+
+    def test_kernel_slots(self):
+        export = R.lower([], "common/3", AGG_FACTS, program_text=AGG)
+        names = sorted(t["name"] for t in export["case"]["decls"]["tables"])
+        # likes(X, Z, _): up to 3 slots by X; likes(Y, Z, _) with Y and Z
+        # bound: keyed by both, 2 slots (the duplicate fact of person 2).
+        self.assertEqual(names, [f"t_likes_3_k1_2_s{j}_{c}" for j in (1, 2)
+                                 for c in ("c3", "present")]
+                         + [f"t_likes_3_k1_s{j}_{c}" for j in (1, 2, 3)
+                            for c in ("c2", "c3", "present")])
+
+    def test_refusals(self):
+        for text, why in [
+            (":- mode(bag(+, -)).\nbag(X, L) :- aggregate_all(bag(Y), likes(X, Y, _), L).\n",
+             "variable_length_output"),
+            (":- mode(tmpl(+, -)).\n:- ptx_id_inputs(tmpl/2, [1]).\n"
+             "tmpl(X, M) :- aggregate_all(min(W - 1), likes(X, _, W), M).\n",
+             "aggregate_template_not_a_variable"),
+            (":- mode(named(+, -)).\n:- ptx_id_inputs(named/2, [1]).\n"
+             ":- ptx_named(tree_distance/3).\n:- ptx_bound(anc/2, max_depth(4)).\n"
+             "named(X, C) :- aggregate_all(count, tree_distance(X, X, _), C).\n",
+             "named_call_in_aggregate"),
+        ]:
+            with self.assertRaises(R.Refused) as cm:
+                R.lower([DEFINITION], text.split("(")[1].split(",")[0] + "/2",
+                        AGG_FACTS, program_text=AGG + text)
+            self.assertIn(why, str(cm.exception))
+
+
+# findall/3 with a declared maximum length (note §10.4), on AGG's tables.
+FINDALL = AGG + r"""
+:- mode(liked_list(+, -)).
+:- ptx_id_inputs(liked_list/2, [1]).
+:- ptx_list_output(liked_list/2, 2, max_length(3)).
+liked_list(X, L) :- findall(Y, likes(X, Y, _), L).
+
+% Two clauses, each with its own findall: the list output merges.
+:- mode(tagged(+, +, -)).
+:- ptx_id_inputs(tagged/3, [2]).
+:- ptx_list_output(tagged/3, 3, max_length(3)).
+tagged(0, X, L) :- findall(Y, likes(X, Y, _), L).
+tagged(1, X, L) :- findall(W, likes(X, _, W), L).
+
+% Templates: an integer, and a variable bound before the findall.
+:- mode(ones(+, -)).
+:- ptx_id_inputs(ones/2, [1]).
+:- ptx_list_output(ones/2, 2, max_length(3)).
+ones(X, L) :- findall(1, likes(X, _, _), L).
+
+:- mode(selves(+, -)).
+:- ptx_id_inputs(selves/2, [1]).
+:- ptx_list_output(selves/2, 2, max_length(3)).
+selves(X, L) :- findall(X, likes(X, _, _), L).
+
+% Every proof is an element, in SWI's order (both clauses of fond/2).
+:- mode(fonds(+, -)).
+:- ptx_id_inputs(fonds/2, [1]).
+:- ptx_list_output(fonds/2, 2, max_length(5)).
+fonds(X, L) :- findall(Y, fond(X, Y), L).
+
+% A bounded walk inside: the ancestors in order, incomplete past the bound.
+:- mode(ups(+, -)).
+:- ptx_id_inputs(ups/2, [1]).
+:- ptx_list_output(ups/2, 2, max_length(3)).
+ups(X, L) :- findall(A, anc2(X, A), L).
+
+% An element past 2^24 is check_failed; more proofs than the maximum is
+% incomplete. An error ends findall/3 before it has counted the rest.
+:- mode(err_or_over(+, -)).
+:- ptx_id_inputs(err_or_over/2, [1]).
+:- ptx_list_output(err_or_over/2, 2, max_length(1)).
+err_or_over(X, L) :- findall(Z, ( likes(X, Y, _), Z is Y * 6000000 ), L).
+
+:- mode(none_allowed(+, -)).
+:- ptx_id_inputs(none_allowed/2, [1]).
+:- ptx_list_output(none_allowed/2, 2, max_length(0)).
+none_allowed(X, L) :- findall(Y, likes(X, Y, _), L).
+
+% A list beside a scalar output, and goals after the findall.
+:- mode(then_scale(+, -, -)).
+:- ptx_id_inputs(then_scale/3, [1]).
+:- ptx_list_output(then_scale/3, 2, max_length(2)).
+then_scale(X, L, S) :- findall(W, ( likes(X, _, W), W > 0 ), L), S is X * 9000000.
+
+:- mode(gated(+, -)).
+:- ptx_id_inputs(gated/2, [1]).
+:- ptx_list_output(gated/2, 2, max_length(3)).
+gated(X, L) :- X > 2, findall(Y, likes(X, Y, _), L).
+
+% [dot] on 9cff8d7: M bounds the list, not the enumeration. Every proof is
+% still found, so for person 1 the third element (20,000,000) is
+% check_failed although two proofs already passed M = 1, as in SWI's
+% findall/3; person 2's elements all fit, so the row is incomplete.
+:- mode(late_err(+, -)).
+:- ptx_id_inputs(late_err/2, [1]).
+:- ptx_list_output(late_err/2, 2, max_length(1)).
+late_err(X, L) :- findall(Z, ( likes(X, Y, _), Z is Y * 5000000 ), L).
+"""
+
+FINDALL_CASES = {
+    "liked_list/2": [[x] for x in AGG_IDS],
+    "tagged/3": [[t, x] for t in (0, 1, 2) for x in AGG_IDS],
+    "ones/2": [[x] for x in AGG_IDS],
+    "selves/2": [[x] for x in AGG_IDS],
+    "fonds/2": [[x] for x in AGG_IDS],
+    "ups/2": [[x] for x in AGG_IDS],
+    "err_or_over/2": [[x] for x in AGG_IDS],
+    "none_allowed/2": [[x] for x in AGG_IDS],
+    "then_scale/3": [[x] for x in AGG_IDS],
+    "gated/2": [[x] for x in AGG_IDS],
+    "late_err/2": [[x] for x in AGG_IDS],
+}
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class FindallTest(unittest.TestCase):
+    """Note §10.4: findall/3 into a head output of declared maximum length."""
+
+    def run_pred(self, predicate, rows):
+        return check(self, [], predicate, AGG_FACTS, rows, program_text=FINDALL)
+
+    def test_against_swi(self):
+        for pred, rows in FINDALL_CASES.items():
+            self.run_pred(pred, rows)
+
+    def test_lists(self):
+        _rp, got, _ = self.run_pred("liked_list/2", [[x] for x in AGG_IDS])
+        self.assertEqual([g["outputs"] for g in got[2:8]],
+                         [[[2, 3, 4]], [[1, 2, 2]], [[3]], [[1, 2]], [[]], [[1]]])
+        _rp, got, _ = self.run_pred("fonds/2", [[x] for x in range(1, 5)])
+        self.assertEqual([g["outputs"] for g in got], [[[2, 4]], [[1, 2, 2, 2, 2]], [[3, 3]], [[2]]])
+        # 1: two positive weights, then 1 * 9e6; 2: three (too many);
+        # 6: one, but 6 * 9e6 is past 2^24.
+        _rp, got, _ = self.run_pred("then_scale/3", [[1], [2], [6]])
+        self.assertEqual([(g["status"], g["outputs"]) for g in got[:1]],
+                         [("ok", [[5, 7], 9000000])])
+        self.assertEqual([g["status"] for g in got[1:]], ["incomplete", "check_failed"])
+
+    def test_statuses(self):
+        _rp, got, _ = self.run_pred("ups/2", [[x] for x in range(1, 7)])
+        self.assertEqual([g["status"] for g in got], ["ok", "ok", "ok", "incomplete", "ok", "ok"])
+        self.assertEqual(got[2]["outputs"], [[3, 2, 1]])
+        _rp, got, _ = self.run_pred("err_or_over/2", [[x] for x in range(1, 7)])
+        # 1: 2 * 6e6 is fine, 3 * 6e6 is not, before the second proof is
+        # counted; 2: 1 * 6e6, then a second proof (too many); 6: one proof.
+        self.assertEqual([g["status"] for g in got],
+                         ["check_failed", "incomplete", "check_failed", "incomplete", "ok", "ok"])
+        _rp, got, want = self.run_pred("late_err/2", [[1], [2], [3]])
+        self.assertEqual([w["status"] for w in want], ["check_failed", "incomplete", "ok"])
+        self.assertEqual([g["status"] for g in got], ["check_failed", "incomplete", "ok"])
+        _rp, got, _ = self.run_pred("none_allowed/2", [[x] for x in range(1, 7)])
+        self.assertEqual([g["status"] for g in got],
+                         ["incomplete"] * 4 + ["ok", "incomplete"])
+
+    def test_export_and_kernel_columns(self):
+        export = R.lower([], "then_scale/3", AGG_FACTS, program_text=FINDALL)
+        self.assertEqual(export["lists"], [{"position": 2, "max_length": 2, "length": "out_2_len",
+                                            "elements": ["out_2_e1", "out_2_e2"],
+                                            "pack": "store"}])
+        self.assertEqual(export["outputs"], ["out_2_len", "out_2_e1", "out_2_e2", "out_3", "bad"])
+        rp = R.RowPredicate(export)
+        self.assertEqual(rp.n_out, 4)
+        self.assertEqual(rp.head_values([2, 5, 7, 9]), [[5, 7], 9])
+
+    def test_refusals(self):
+        for text, pred, why in [
+            ("nodecl(X, L) :- findall(Y, likes(X, Y, _), L).\n", "nodecl/2",
+             "variable_length_output(findall/3)"),
+            (":- ptx_list_output(used/3, 2, max_length(3)).\n"
+             "used(X, L, N) :- findall(Y, likes(X, Y, _), L), length(L, N).\n", "used/3",
+             "findall_list_used(2)"),
+            (":- ptx_list_output(pairs/2, 2, max_length(3)).\n"
+             "pairs(X, L) :- findall(Y-W, likes(X, Y, W), L).\n", "pairs/2", "findall_template"),
+            (":- ptx_list_output(unb/2, 2, max_length(3)).\n"
+             "unb(X, L) :- findall(Z, likes(X, _, _), L).\n", "unb/2", "findall_template"),
+            (":- ptx_list_output(viacallee/2, 2, max_length(3)).\n"
+             ":- ptx_list_output(inner/2, 2, max_length(3)).\n"
+             "viacallee(X, L) :- inner(X, L).\ninner(X, L) :- findall(Y, likes(X, Y, _), L).\n",
+             "viacallee/2", "findall_not_in_top_clause"),
+            (":- ptx_list_output(inagg/2, 2, max_length(3)).\n"
+             "inagg(X, C) :- aggregate_all(count, findall(Y, likes(X, Y, _), _), C).\n",
+             "inagg/2", "findall_not_in_top_clause"),
+            (":- ptx_list_output(given/2, 2, max_length(3)).\n"
+             "given(X, L) :- findall(Y, likes(X, Y, _), L).\n", "given/2",
+             "findall_list_not_fresh"),
+            # [dot] on 9cff8d7: two maxima for one output.
+            (":- ptx_list_output(twice/2, 2, max_length(3)).\n"
+             ":- ptx_list_output(twice/2, 2, max_length(1)).\n"
+             "twice(X, L) :- findall(Y, likes(X, Y, _), L).\n", "twice/2",
+             "one_ptx_list_output_per_position"),
+        ]:
+            name, arity = pred.split("/")
+            mode = ", ".join(["+"] + ["-"] * (int(arity) - 1)) if name != "given" else "+, +"
+            head = (f":- mode({name}({mode})).\n"
+                    f":- ptx_id_inputs({pred}, [1]).\n")
+            with self.assertRaises(R.Refused, msg=pred) as cm:
+                R.lower([], pred, AGG_FACTS, program_text=AGG + head + text)
+            self.assertIn(why, str(cm.exception), pred)
+
+
+# Stable packing (note §10.7): every answer stored at its position. wit/2
+# has three witnesses at 1 and five at 4 (one repeated); nil/2 a real 0.
+PACK_FACTS = ("wit(1, 7). wit(1, 8). wit(1, 9). wit(2, 0). wit(2, 5). "
+              "wit(4, 3). wit(4, 3). wit(4, 0). wit(4, -2). wit(4, 6). "
+              "nil(1, 0). nil(2, 4). nil(4, 1). "
+              "root(1). parent(2, 1). parent(3, 2). parent(4, 3). parent(5, 4).")
+PACK = """
+:- ptx_id_domain(5).
+:- ptx_table(wit/2, [max_answers(5)]).
+:- ptx_table(nil/2, [max_answers(1)]).
+
+% The first clause collects a list and then, at T = 1, fails an ordinary
+% guard; the second is excluded by the first guards, so the row fails.
+:- mode(guarded(+, +, -)).
+:- ptx_id_inputs(guarded/3, [2]).
+:- ptx_list_output(guarded/3, 3, max_length(4)).
+guarded(T, X, L) :- T > 0, findall(Y, wit(X, Y), L), T > 1.
+guarded(T, X, L) :- T =< 0, findall(Z, nil(X, Z), L).
+
+% Three clauses; the middle one's list ends in a check failure at X = 4
+% (6 * 3000000 is past 2^24), after it has stored four answers.
+:- mode(three(+, +, -)).
+:- ptx_id_inputs(three/3, [2]).
+:- ptx_list_output(three/3, 3, max_length(4)).
+three(1, X, L) :- findall(Y, ( wit(X, Y), Y > 0 ), L).
+three(2, X, L) :- findall(Z, ( wit(X, Y), Z is Y * 3000000 ), L).
+three(3, X, L) :- findall(X, nil(X, _), L).
+
+% Two list outputs with a scalar between them.
+:- mode(two_lists(+, -, -, -)).
+:- ptx_id_inputs(two_lists/4, [1]).
+:- ptx_list_output(two_lists/4, 2, max_length(4)).
+:- ptx_list_output(two_lists/4, 4, max_length(2)).
+two_lists(X, A, S, B) :-
+    findall(Y, wit(X, Y), A), S is X * 10, findall(Z, nil(X, Z), B).
+
+% A list, then a goal that can fail.
+:- mode(late_fail(+, -)).
+:- ptx_id_inputs(late_fail/2, [1]).
+:- ptx_list_output(late_fail/2, 2, max_length(5)).
+late_fail(X, L) :- findall(Y, wit(X, Y), L), X < 4.
+
+% A list beside a recursion that can be resumed (looped passes, §8, §11).
+:- ptx_table(parent/2, [key([1]), ids([2])]).
+:- ptx_table(root/1, [key([1])]).
+:- ptx_bound(depth_of/2, max_depth(4)).
+depth_of(X, D) :- ( root(X) -> D = 0 ; parent(X, P), depth_of(P, D0), D is D0 + 1 ).
+:- mode(list_depth(+, -, -)).
+:- ptx_id_inputs(list_depth/3, [1]).
+:- ptx_list_output(list_depth/3, 2, max_length(4)).
+list_depth(X, L, D) :- findall(Y, wit(X, Y), L), depth_of(X, D).
+:- mode(depth_list(+, -, -)).
+:- ptx_id_inputs(depth_list/3, [1]).
+:- ptx_list_output(depth_list/3, 3, max_length(4)).
+depth_list(X, D, L) :- depth_of(X, D), findall(Y, wit(X, Y), L).
+"""
+
+# Clauses that overlap, which the classifier refuses: only the unchecked
+# helper lowers them. over/3 is [dot]'s case at T = 0 (the first clause
+# collects a list, then fails an ordinary guard; the second succeeds with
+# another list for the same input) and its control at T = 1.
+PACK_OVERLAP = """
+:- ptx_id_domain(5).
+:- ptx_table(wit/2, [max_answers(5)]).
+:- ptx_table(nil/2, [max_answers(1)]).
+:- mode(over(+, +, -)).
+:- ptx_id_inputs(over/3, [2]).
+:- ptx_list_output(over/3, 3, max_length(4)).
+over(T, X, L) :- findall(Y, wit(X, Y), L), T > 0.
+over(_, X, L) :- findall(Z, nil(X, Z), L).
+
+:- mode(over3(+, +, -)).
+:- ptx_id_inputs(over3/3, [2]).
+:- ptx_list_output(over3/3, 3, max_length(5)).
+over3(T, X, L) :- findall(Y, wit(X, Y), L), T > 1.
+over3(T, X, L) :- findall(Y, ( wit(X, Y), Y > 0 ), L), T > 0.
+over3(T, X, L) :- findall(Z, nil(X, Z), L), T > -1.
+"""
+# Five wit/2 slots, a list of four: X = 4 has five answers.
+PACK_NARROW = """
+:- ptx_id_domain(5).
+:- ptx_table(wit/2, [max_answers(5)]).
+:- mode(narrow(+, -)).
+:- ptx_id_inputs(narrow/2, [1]).
+:- ptx_list_output(narrow/2, 2, max_length(4)).
+narrow(X, L) :- findall(Y, wit(X, Y), L).
+"""
+NARROW_FACTS = " ".join(re.findall(r"wit\([^)]*\)\.", PACK_FACTS))
+PACK_IDS = [0, 1, 2, 3, 4, 5, 6]
+PACK_CASES = {
+    "guarded/3": [[t, x] for t in (0, 1, 2) for x in PACK_IDS],
+    "three/3": [[t, x] for t in (1, 2, 3) for x in PACK_IDS],
+    "two_lists/4": [[x] for x in PACK_IDS],
+    "late_fail/2": [[x] for x in PACK_IDS],
+    "list_depth/3": [[x] for x in PACK_IDS],
+    "depth_list/3": [[x] for x in PACK_IDS],
+}
+
+
+def lower_unchecked(pred, mode, pack):
+    """PACK_OVERLAP's export from the lowering without the classifier."""
+    req = {"program_text": PACK_OVERLAP, "facts": PACK_FACTS, "predicate": pred, "mode": mode,
+           "tables": ["wit/2", "nil/2"], "ids": 5, "list_pack": pack}
+    done = subprocess.run(["swipl", str(REPO_ROOT / "tests" / "ptx_row_lower_unchecked.pl")],
+                          input=json.dumps(req), capture_output=True, text=True)
+    if done.returncode != 0:
+        raise RuntimeError(done.stderr[-2000:])
+    return json.loads(done.stdout)
+
+
+def raw_kernel(rp, kin):
+    """One launch of the own kernel on one row of kernel inputs (head
+    inputs, then the state or ``go``): (output columns, status, viol, bad),
+    before the op zeroes or decodes anything. A column that the kernel
+    leaves unwritten is NaN."""
+    vals, st, viol, bad = C.simulate_row(
+        rp.prog, inputs=dict(zip(rp.kernel_inputs, map(float, kin))), outputs=rp.kernel_outputs,
+        init=rp.init, tables=rp.host_tables)
+    return vals, st, viol, bad
+
+
+def raw_row(rp, row):
+    """(output columns, status) of a single-pass kernel on one row."""
+    return raw_kernel(rp, row)[:2]
+
+
+def guarded_loads(rp):
+    return [i for i in rp.prog.ir if i[0] == "ld_tab_if"]
+
+
+def poison(rp, export, present):
+    """The kernel's resident tables with a NaN in every value cell of a
+    guarded read whose flag is 0 (``present`` False) or 1 (True): (tables,
+    how many cells)."""
+    case = export["case"]
+    reads = {o["out"]: o for o in case["ops"] if o["op"] == "index_read"}
+    pairs = {(reads[o["when"]]["table"], o["table"]) for o in reads.values() if "when" in o}
+    cells, n = list(rp.host_tables), 0
+    for flags, values in pairs:
+        at = rp.prog.table_offset[values]
+        for i, f in enumerate(case["state0"]["tables"][flags]):
+            if bool(f) == present:
+                cells[at + i], n = math.nan, n + 1
+    return cells, n
+
+
+LATE = 16777218.0                              # an integer past the f32 grid
+
+
+def poison_late(rp, export):
+    """The kernel's tables with LATE as the value of X = 4's fifth wit/2
+    fact alone, the first answer past a width of 4 ([dot])."""
+    assert export["case"]["state0"]["tables"]["t_wit_2_k1_s5_present"][3] == 1
+    cells = list(rp.host_tables)
+    cells[rp.prog.table_offset["t_wit_2_k1_s5_c2"] + 3] = LATE
+    return cells
+
+
+def list_elem_columns(rp):
+    return [rp.kernel_outputs.index(e) for _w, es in rp.prog.lists.values() for e in es]
+
+
+def raw_steps(rp, row, launch=raw_kernel, max_passes=6):
+    """Every launch a row needs, raw: ``[(kernel inputs, launch result)]``.
+    With host passes, each launch's state outputs are the next one's inputs,
+    and the last launch is the pass that decides the row."""
+    kin = [float(x) for x in row]
+    if rp.in_kernel:
+        kin.append(1.0)                                    # go
+        return [(kin, launch(rp, kin))]
+    if not rp.loop:
+        return [(kin, launch(rp, kin))]
+    n, ns, steps = len(rp.outputs), len(rp.state_out), []
+    state = [0.0] * ns
+    for _ in range(max_passes):
+        k = kin + state
+        r = launch(rp, k)
+        steps.append((k, r))
+        if not (r[1] == R.ROW_INCOMPLETE and r[0][-1] == 1.0):
+            break
+        state = r[0][n:n + ns]
+    return steps
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class StablePackTest(unittest.TestCase):
+    """Note §10.7: answers stored at their stable positions
+    (``list_pack(store)``), against SWI and against ``list_pack(select)``."""
+
+    def both(self, pred, facts, rows, text, options=None):
+        """Both packings against SWI, and their raw columns side by side:
+        equal on a decided ok row, list columns all 0 on any other."""
+        opts = dict(options or {})
+        store, got, _ = check(self, [], pred, facts, rows, program_text=text, options=opts)
+        select, _, _ = check(self, [], pred, facts, rows, program_text=text,
+                             options=dict(opts, list_pack="select"))
+        self.assertTrue(store.prog.lists)
+        self.assertFalse(select.prog.lists)
+        elems = list_elem_columns(store)
+        for row in rows:
+            if store.input_bad(row):
+                continue                           # decided before the kernel's result
+            # Every launch, resumed passes included, writes every column.
+            steps, base = raw_steps(store, row), raw_steps(select, row)
+            self.assertEqual(len(steps), len(base), (pred, row))
+            for (kin, (vals, st, viol, bad)), (kin2, r2) in zip(steps, base):
+                self.assertEqual(kin, kin2, (pred, row))
+                self.assertFalse([v for v in vals if v != v], (pred, row))      # no NaN
+                self.assertEqual(st, r2[1], (pred, row))
+                if st == R.ROW_OK:
+                    self.assertEqual(vals, r2[0], (pred, row))
+                else:
+                    self.assertEqual([vals[i] for i in elems], [0.0] * len(elems), (pred, row))
+                if st == R.ROW_CHECK_FAILED:       # the same first error, not only the status
+                    # (the two forms number their wires differently)
+                    msgs = [re.sub(r"\bv\d+", "v", p.prog.checks[k].render(b))
+                            for p, k, b in ((store, viol, bad), (select, r2[2], r2[3]))]
+                    self.assertEqual((msgs[0], bad), (msgs[1], r2[3]), (pred, row))
+        return store, select, got
+
+    def test_existing_cases(self):
+        for pred, rows in FINDALL_CASES.items():
+            if pred != "none_allowed/2":           # M = 0: no column to store in
+                self.both(pred, AGG_FACTS, rows, FINDALL)
+        e = R.lower([], "none_allowed/2", AGG_FACTS, program_text=FINDALL)
+        self.assertEqual(e["lists"][0]["pack"], "select")
+
+    def test_clauses_against_swi(self):
+        for pred, rows in PACK_CASES.items():
+            self.both(pred, PACK_FACTS, rows, PACK)
+
+    def test_failed_clause_leaves_nothing(self):
+        # [dot]: [7,8,9] then a failing guard, then [0] for the same input
+        # gives ok and raw columns 1,0,0,0,0, not only a decoded [0].
+        with self.assertRaisesRegex(R.Refused, "overlapping_clauses"):
+            R.lower([], "over/3", PACK_FACTS, program_text=PACK_OVERLAP)
+        rp = R.RowPredicate(lower_unchecked("over/3", "over(+, +, -)", "store"))
+        self.assertEqual(raw_row(rp, [0, 1]), ([1, 0, 0, 0, 0, 0], R.ROW_OK))
+        self.assertEqual(rp.run_cpu([[0, 1]])[0]["outputs"], [[0]])
+        # Control: the first clause wins and keeps its list.
+        self.assertEqual(raw_row(rp, [1, 1]), ([3, 7, 8, 9, 0, 0], R.ROW_OK))
+        # The second clause has no proof: the empty list, nothing left over.
+        self.assertEqual(raw_row(rp, [0, 3]), ([0, 0, 0, 0, 0, 0], R.ROW_OK))
+        # Every row of both predicates: SWI's first answer, and the raw
+        # columns of the select form.
+        for pred, ts in (("over/3", (0, 1)), ("over3/3", (-1, 0, 1, 2))):
+            rows = [[t, x] for t in ts for x in PACK_IDS]
+            mode = pred.split("/")[0] + "(+, +, -)"
+            store, select = (R.RowPredicate(lower_unchecked(pred, mode, p))
+                             for p in ("store", "select"))
+            want = R.oracle([], pred, PACK_FACTS, rows, program_text=PACK_OVERLAP)
+            for row, g, w in zip(rows, store.run_cpu(rows), want):
+                self.assertTrue(R.same_result(g, w), (pred, row, g, w))
+                if not store.input_bad(row) and w["status"] == "ok":
+                    self.assertEqual(raw_row(store, row), raw_row(select, row), (pred, row))
+
+    def test_over_width_and_late_errors(self):
+        # five answers, M = 4: incomplete, with four stores to undo; and an
+        # error after four stores, in a clause whose guard would fail.
+        store, _select, got = self.both("guarded/3", PACK_FACTS, [[1, 4], [1, 1], [2, 1]], PACK)
+        self.assertEqual([g["status"] for g in got], ["incomplete", "fail", "ok"])
+        self.assertEqual(raw_row(store, [1, 4]), ([0] * 6, R.ROW_INCOMPLETE))
+        self.assertEqual(raw_row(store, [1, 1]), ([0] * 6, R.ROW_FAIL))
+        store, _select, got = self.both("three/3", PACK_FACTS, [[1, 4], [2, 4], [3, 4], [3, 1]], PACK)
+        self.assertEqual([g["status"] for g in got], ["ok", "check_failed", "ok", "ok"])
+        self.assertEqual(got[0]["outputs"], [[3, 3, 6]])
+        vals, st, viol, bad = raw_kernel(store, [2, 4])
+        self.assertEqual((vals[1:5], st, bad), ([0, 0, 0, 0], R.ROW_CHECK_FAILED, 18000000.0))
+        self.assertIn("violated by 18000000", store.prog.checks[viol].render(bad))
+        # [dot] on 9cff8d7: an exact-mode error after M answers wins over the width.
+        _s, _, got = self.both("late_err/2", AGG_FACTS, [[1], [2], [3]], FINDALL)
+        self.assertEqual([g["status"] for g in got], ["check_failed", "incomplete", "ok"])
+
+    def test_zero_answers_and_padding(self):
+        store, _select, got = self.both("two_lists/4", PACK_FACTS, [[1], [2], [3], [5]], PACK)
+        self.assertEqual([g["outputs"] for g in got],
+                         [[[7, 8, 9], 10, [0]], [[0, 5], 20, [4]], [[], 30, []], [[], 50, []]])
+        self.assertEqual(raw_row(store, [2])[0], [2, 0, 5, 0, 0, 20, 1, 4, 0, 0])
+
+    def test_looped_passes(self):
+        rows = [[x] for x in range(1, 6)]
+        for options in ({"passes": 2}, {"passes": 5}, {"passes": 2, "in_kernel": True},
+                        {"passes": 5, "in_kernel": True, "trips": True}):
+            for pred in ("list_depth/3", "depth_list/3"):
+                store, _select, got = self.both(pred, PACK_FACTS, rows, PACK, options)
+                self.assertTrue(store.loop, options)
+                self.assertEqual([g["status"] for g in got[:3]], ["ok"] * 3, options)
+                if options == {"passes": 5}:
+                    # Resumed rows: the pass that decides stores the whole list.
+                    self.assertEqual([len(raw_steps(store, [x])) for x in (1, 2, 5)], [1, 2, 5])
+                    j = store.kernel_outputs.index(next(iter(store.prog.lists.values()))[0])
+                    self.assertEqual(raw_steps(store, [2])[-1][1][0][j:j + 5], [2, 0, 5, 0, 0])
+        # A kernel size limit counts the stores (§9): one that a pass kernel
+        # with stores fits and the select form can't reach.
+        rp, _got, _ = check(self, [], "list_depth/3", PACK_FACTS, rows, program_text=PACK,
+                            options={"max_ops": 110})
+        self.assertTrue(rp.loop)
+        with self.assertRaisesRegex(R.Refused, "kernel_too_large"):
+            R.lower([], "list_depth/3", PACK_FACTS, program_text=PACK,
+                    options={"max_ops": 110, "list_pack": "select"})
+
+    def test_guarded_reads(self):
+        # list_reads(guarded), the default: no load of a value cell whose
+        # slot has no fact, and the same row in every column as with
+        # list_reads(all), first errors included.
+        for pack in ("store", "select"):
+            for pred, facts, text, rows in (
+                    [(p, PACK_FACTS, PACK, r) for p, r in PACK_CASES.items()]
+                    + [(p, AGG_FACTS, FINDALL, r) for p, r in FINDALL_CASES.items()]):
+                on, off = (R.RowPredicate(R.lower([], pred, facts, program_text=text,
+                                                  options=dict(o, list_pack=pack)))
+                           for o in ({}, {"list_reads": "all"}))
+                self.assertFalse(guarded_loads(off))
+                for row in rows:
+                    if not on.input_bad(row):
+                        self.assertEqual(raw_steps(on, row), raw_steps(off, row), (pred, pack, row))
+        # wit/2 has five slots, each with one value table; X = 2 has two
+        # facts, the first with value 0 (present, and read), X = 4 five, X = 5
+        # none. Every present value is read, past max_length(4) too.
+        for pack in ("store", "select"):
+            export = R.lower([], "narrow/2", NARROW_FACTS, program_text=PACK_NARROW,
+                             options={"list_pack": pack})
+            rp = R.RowPredicate(export)
+            loads = guarded_loads(rp)
+            self.assertEqual(len(loads), 5)
+            self.assertEqual(sum(i[0] == "ld_tab" for i in rp.prog.ir), 5)     # the flags
+            self.assertEqual([g["outputs"][0] for g in rp.run_cpu([[1], [2], [5]])],
+                             [[7, 8, 9], [0, 5], []])
+            self.assertEqual(raw_row(rp, [4])[1], R.ROW_INCOMPLETE)
+            # A NaN in every absent cell changes nothing; one in every
+            # present cell ends each row that has a fact, over the width
+            # too (paranoid: a check of every value that is read).
+            par = R.RowPredicate(export, paranoid=True)
+            clean = [raw_row(par, [x]) for x in range(1, 6)]
+            par.host_tables, n = poison(par, export, False)
+            self.assertEqual(n, 25 - 10)
+            self.assertEqual([raw_row(par, [x]) for x in range(1, 6)], clean)
+            par.host_tables, n = poison(par, export, True)
+            self.assertEqual(n, 10)
+            bad = R.ROW_CHECK_FAILED
+            self.assertEqual([raw_row(par, [x])[1] for x in range(1, 6)],
+                             [bad, bad, R.ROW_OK, bad, R.ROW_OK])
+            # Only the value after the first four is bad ([dot]): it is read,
+            # its error wins over the width, and no list column survives.
+            par = R.RowPredicate(export, paranoid=True)
+            self.assertEqual(raw_kernel(par, [4])[1], R.ROW_INCOMPLETE)
+            par.host_tables = poison_late(par, export)
+            vals, st, viol, value = raw_kernel(par, [4])
+            self.assertEqual((st, value), (R.ROW_CHECK_FAILED, LATE))
+            self.assertRegex(par.prog.checks[viol].render(value),
+                             r"index_read_value\(t_wit_2_k1_s5_c2\).*violated by 16777218")
+            if pack == "store":
+                self.assertEqual([vals[i] for i in list_elem_columns(par)], [0] * 4)
+            self.assertEqual(par.run_cpu([[4]])[0]["status"], "check_failed")
+            # In PTX each is a predicated load after a zero, and nothing else
+            # loads that cell.
+            for ins in loads:
+                self.assertIn(f"    mov.f32 {ins[1]}, 0f00000000;\n    shl.b64 %ix, {ins[3]}, 2;\n"
+                              f"    add.u64 %ax, %pt, %ix;\n    @{ins[4]} ld.global.f32 {ins[1]}, "
+                              f"[%ax+{4 * ins[2]}];\n", rp.ptx)
+        # Only a list's scan is guarded: a count beside none.
+        rp = R.RowPredicate(R.lower([], "common/3", AGG_FACTS, program_text=AGG))
+        self.assertFalse(guarded_loads(rp))
+        with self.assertRaisesRegex(R.Refused, "list_reads"):
+            R.lower([], "fonds/2", AGG_FACTS, program_text=FINDALL, options={"list_reads": "some"})
+
+    def test_guarded_cells_are_zero(self):
+        # What `when` promises: the cell is 0 wherever the flag is 0.
+        for pred in PACK_CASES:
+            case = R.lower([], pred, PACK_FACTS, program_text=PACK)["case"]
+            reads = {o["out"]: o for o in case["ops"] if o["op"] == "index_read"}
+            tables = case["state0"]["tables"]
+            hit = [(tables[reads[o["when"]]["table"]], tables[o["table"]], reads[o["when"]]["index"],
+                    o["index"]) for o in reads.values() if "when" in o]
+            self.assertTrue(hit)
+            for flags, cells, i, j in hit:
+                self.assertEqual((len(flags), i), (len(cells), j))
+                self.assertFalse([c for f, c in zip(flags, cells) if not f and c])
+
+    def test_paranoid(self):
+        for pred, text, facts, rows in [("three/3", PACK, PACK_FACTS, PACK_CASES["three/3"]),
+                                        ("fonds/2", FINDALL, AGG_FACTS, [[x] for x in AGG_IDS])]:
+            e = R.lower([], pred, facts, program_text=text)
+            self.assertEqual(R.RowPredicate(e, paranoid=True).run_cpu(rows),
+                             R.RowPredicate(e).run_cpu(rows))
+
+    def test_random_relations(self):
+        rng = random.Random(4574)
+        for m in (1, 2, 5):
+            facts, n = [], 6
+            for x in range(1, n + 1):
+                for _ in range(rng.choice([0, 0, 1, m, m + 1, 7])):
+                    facts.append(f"r({x}, {rng.choice([0, 0, 1, -3, 4, 16777216])}).")
+            rng.shuffle(facts)
+            text = f"""
+:- ptx_id_domain({n}).
+:- ptx_table(r/2, [max_answers(9)]).
+:- mode(sel(+, +, -)).
+:- ptx_id_inputs(sel/3, [2]).
+:- ptx_list_output(sel/3, 3, max_length({m})).
+sel(T, X, L) :- T > 0, findall(Y, ( r(X, Y), Y =\\= 4 ), L).
+sel(T, X, L) :- T =< 0, findall(Y, ( r(X, Y), Y < 5 ), L).
+"""
+            self.both("sel/3", " ".join(facts), [[t, x] for t in (0, 1) for x in range(1, n + 1)],
+                      text)
+
+    def test_size_does_not_grow_with_width(self):
+        facts = " ".join(f"r({1 + k % 3}, {k})." for k in range(36))
+        ops, ptx = {}, {}
+        for m in (2, 12):
+            text = f"""
+:- ptx_id_domain(3).
+:- ptx_table(r/2, [max_answers(12)]).
+:- mode(all_r(+, -)).
+:- ptx_id_inputs(all_r/2, [1]).
+:- ptx_list_output(all_r/2, 2, max_length({m})).
+all_r(X, L) :- findall(Y, r(X, Y), L).
+"""
+            for pack in ("store", "select"):
+                e = R.lower([], "all_r/2", facts, program_text=text, options={"list_pack": pack})
+                rp = R.RowPredicate(e)
+                ops[pack, m] = len(e["case"]["ops"])
+                ptx[pack, m] = rp.ptx
+                self.assertEqual(sum(o["op"] == "list_store" for o in e["case"]["ops"]),
+                                 12 if pack == "store" else 0)
+        # M = 12 needs no over-width test (S = M), so it is smaller, not larger.
+        self.assertLessEqual(ops["store", 12], ops["store", 2])
+        self.assertGreater(ops["select", 12], ops["select", 2] + 200)
+        self.assertLess(ops["store", 12] * 3, ops["select", 12])
+        # One launch does it all: guarded stores, then one zero-fill loop.
+        body = ptx["store", 12]
+        self.assertEqual(body.count("@%q st.global.f32 [%la+"), 12)
+        self.assertEqual(body.count("$FILL_0:"), 1)
+        self.assertFalse("%la," in ptx["select", 12])
+
+    def test_option(self):
+        with self.assertRaisesRegex(R.Refused, "list_pack"):
+            R.lower([], "fonds/2", AGG_FACTS, program_text=FINDALL, options={"list_pack": "sort"})
+        rp = R.RowPredicate(R.lower([], "fonds/2", AGG_FACTS, program_text=FINDALL))
+        with self.assertRaisesRegex(ValueError, "only for row kernels"):
+            C.emit_ptx(rp.prog)
+        # The generated counters are proved non-negative: no extra test.
+        at = {i[2] for i in rp.prog.ir if i[0] == "st_list"}
+        self.assertGreater(len(at), 1)
+        self.assertFalse([i for i in rp.prog.ir if i[:3] == ("setp", "ge", "f32") and i[4] in at])
+
+
+def store_case(lists, ops, wires=("at", "v", "w")):
+    """A circuit of list_store ops written by hand, inputs ``wires``."""
+    names = ["fail", "incomplete", *wires, *[l["length"] for l in lists]]
+    return {"name": "hand", "ops": ops,
+            "decls": {"tables": [], "lists": lists,
+                      "wires": [{"name": n, "grid": [-M, M]} for n in dict.fromkeys(names)]},
+            "state0": {"tables": {}, "wires": {n: 0 for n in names}, "status": "ok"}}
+
+
+class ListStoreTest(unittest.TestCase):
+    """The list_store op's own contract (note §10.7, [dot] on #4596)."""
+
+    L = {"name": "l", "length": "n", "elements": ["e1", "e2", "e3"]}
+    COUNT = {"op": "affine", "out": "n", "bias": 3, "terms": []}
+
+    def run_store(self, at, v, w, **kw):
+        store = {"op": "list_store", "list": "l", "at": "at", "value": "v", "when": "w"}
+        prog = C.lower_circuit(store_case([self.L], [store, self.COUNT]), **kw)
+        # Length 3 and no other store: a column that was not stored stays NaN.
+        vals, st, _viol, _bad = C.simulate_row(prog, inputs={"at": at, "v": v, "w": w},
+                                               outputs=["n", "e1", "e2", "e3"], init={}, tables=[])
+        self.assertEqual((vals[0], st), (3, R.ROW_OK))
+        return [None if x != x else x for x in vals[1:]]
+
+    def test_positions(self):
+        for kw in ({}, {"assume_grids": True}, {"paranoid": True}):
+            self.assertEqual(self.run_store(0, 7, 1, **kw), [7, None, None])
+            self.assertEqual(self.run_store(2, 7, 1, **kw), [None, None, 7])
+            for at, w in ((-1, 1), (-M, 1), (3, 1), (M, 1), (0, 0), (2, 0), (-1, 0)):
+                self.assertEqual(self.run_store(at, 7, w, **kw), [None] * 3, (at, w, kw))
+
+    def test_negative_guard_comes_first(self):
+        store = {"op": "list_store", "list": "l", "at": "at", "value": "v", "when": "w"}
+        prog = C.lower_circuit(store_case([self.L], [store, self.COUNT]))
+        (st,) = [i for i in prog.ir if i[0] == "st_list"]
+        (ge,) = [i for i in prog.ir if i[:3] == ("setp", "ge", "f32") and i[5] == 0.0]
+        self.assertEqual(ge[4], st[2])                         # the position, as f32
+        ptx = C.emit_row_ptx(prog, inputs=["at", "v", "w"], outputs=["n", "e1", "e2", "e3"], init={})
+        self.assertLess(ptx.index(f"setp.ge.f32 {ge[3]}"), ptx.index("cvt.rzi.u32.f32 %lu"))
+
+    def test_layout(self):
+        def emit(lists, outputs, wires=("at", "v", "w")):
+            ops = [{"op": "affine", "out": n, "bias": 0, "terms": []}
+                   for n in dict.fromkeys(l["length"] for l in lists)]
+            prog = C.lower_circuit(store_case(lists, ops, wires))
+            for f in (lambda: C.emit_row_ptx(prog, inputs=[], outputs=outputs, init={}),
+                      lambda: C.simulate_row(prog, inputs={}, outputs=outputs, init={}, tables=[])):
+                f()
+
+        L, two = self.L, {"name": "k", "length": "m", "elements": ["f1", "f2"]}
+        emit([L, two], ["n", "e1", "e2", "e3", "v", "m", "f1", "f2"])
+        for why, exc, lists, outputs in [
+            ("no length", KeyError, [L], ["e1", "e2", "e3"]),
+            ("an element missing", KeyError, [L], ["n", "e1", "e2"]),
+            ("an element twice", ValueError, [L], ["n", "e1", "e2", "e3", "e1"]),
+            ("a wire twice", ValueError, [L], ["n", "e1", "e2", "e3", "v", "v"]),
+            ("out of order", ValueError, [L], ["n", "e2", "e1", "e3"]),
+            ("a gap", ValueError, [L], ["n", "e1", "v", "e2", "e3"]),
+            ("forged overlap", ValueError, [L, dict(two, elements=["e3", "f2"])],
+             ["n", "m", "e1", "e2", "e3", "f2"]),
+            ("the same element in one list", ValueError, [dict(L, elements=["e1", "e1"])],
+             ["n", "e1"]),
+            ("one name for two lists", ValueError, [L, dict(two, name="l")],
+             ["n", "e1", "e2", "e3", "m", "f1", "f2"]),
+            ("one length for two lists", ValueError, [L, dict(two, length="n")],
+             ["n", "e1", "e2", "e3", "f1", "f2"]),
+            ("another list's length as element", ValueError, [L, dict(two, elements=["f1", "n"])],
+             ["m", "f1", "n", "e1", "e2", "e3"]),
+            ("an element that is a wire", ValueError, [dict(L, elements=["e1", "v"])],
+             ["n", "e1", "v"]),
+        ]:
+            with self.assertRaises(exc, msg=why):
+                emit(lists, outputs)
+
+
+def swi_direct(program_text, facts, *goals):
+    """Each goal in plain SWI on the program's clauses and the facts (the
+    ptx_ and mode directives dropped): its output O, or "fail"."""
+    keep = [line for line in program_text.splitlines() if not line.startswith(":-")]
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "p.pl"
+        src.write_text("\n".join(keep) + "\n" + facts.replace(". ", ".\n") + "\n")
+        calls = ", ".join(f"\\+ \\+ ( {g} -> print(O) ; write(fail) ), nl" for g in goals)
+        done = subprocess.run(["swipl", "-q", "-g", f"consult('{src}'), {calls}", "-t", "halt"],
+                              capture_output=True, text=True, check=True)
+    return done.stdout.split()
+
+
+def generic_td_text(max_depth):
+    """Declarations that lower the addendum's tree_distance/3 from its
+    clauses: the tree check, parent/2's second column as IDs, the bound."""
+    return f"""
+:- mode(tree_distance(+, +, -)).
+:- ptx_id_inputs(tree_distance/3, [1, 2]).
+:- ptx_table(root/1, [key([1])]).
+:- ptx_table(parent/2, [key([1]), ids([2])]).
+:- ptx_disjoint(root/1, parent/2).
+:- ptx_tree(root/1, parent/2).
+:- ptx_bound(anc/2, max_depth({max_depth})).
+"""
+
+
+def named_cpu(parents, max_depth, rows, lowering):
+    """tree_distance/3 through a named method's kernel on the simulator,
+    as the definition's terms (dist(D) or bad(P))."""
+    from wam_circuit_py.ptx_codegen import simulate_row
+    from wam_circuit_py.ptx_tree_distance import build_kernel_source
+
+    src = build_kernel_source(parents, max_depth=max_depth, lowering=lowering)
+    out = []
+    for a, b in rows:
+        vals, st, _vi, _bd = simulate_row(src["prog"], inputs={"a": float(a), "b": float(b)},
+                                          outputs=("dist", "bad"), init=src["init"],
+                                          tables=src["host_tables"])
+        out.append(f"bad({int(vals[1])})" if int(vals[1]) else f"dist({int(vals[0])})")
+    return out
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class GenericTreeDistanceTest(unittest.TestCase):
+    """Slice 4 (note §5): tree_distance/3 compiled from the addendum's
+    clauses, as a parity check on the named methods (not a production
+    method). Against SWI, the definition's tree_distance_row/3 and the
+    builder and ancestry kernels on the simulator."""
+
+    def against_all(self, parents, rows, max_depth, named=True):
+        facts = tree_facts(parents)
+        _rp, got, _want = check(self, [DEFINITION], "tree_distance/3", facts, rows,
+                                program_text=generic_td_text(max_depth))
+        valid, defn = definition_rows(facts, rows)
+        self.assertTrue(valid)
+        d = depths(parents)
+        n = len(parents)
+        for r, g, w in zip(rows, got, defn):
+            if all(1 <= x <= n for x in r) and any(d[x - 1] > max_depth for x in r):
+                self.assertEqual(g["status"], "incomplete", (r, g, w))
+            else:
+                self.assertEqual(as_definition(g), w, r)
+        if named and max(d) <= max_depth:
+            mine = [as_definition(g) for g in got]
+            for lowering in ("builder", "ancestry"):
+                self.assertEqual(named_cpu(parents, max_depth, rows, lowering), mine, lowering)
+        return got
+
+    def test_decl_tree(self):
+        ids = list(range(-1, 10))
+        got = self.against_all(DECL_TREE, [[a, b] for a in ids for b in ids], 3)
+        self.assertEqual({as_definition(g) for g in got} - {"bad(1)", "bad(2)"},
+                         {f"dist({k})" for k in range(6)})
+
+    def test_bound_cuts_deep_rows(self):
+        ids = list(range(0, 9))
+        got = self.against_all(DECL_TREE, [[a, b] for a in ids for b in ids], 2)
+        self.assertIn("incomplete", {g["status"] for g in got})
+
+    def test_random_tree(self):
+        parents = random_tree(60, 7)
+        rng = random.Random(5)
+        rows = [[rng.randint(-1, 62), rng.randint(-1, 62)] for _ in range(80)]
+        self.against_all(parents, rows, max(depths(parents)))
+
+    def test_depth_16_leaves(self):
+        parents, left, right = two_leaves(16)
+        rows = [[left, right], [right, left], [left, left], [1, right], [left, 2],
+                [left, len(parents) + 1]]
+        got = self.against_all(parents, rows, 16)
+        self.assertEqual([as_definition(g) for g in got],
+                         ["dist(32)", "dist(32)", "dist(0)", "dist(16)", "dist(15)", "bad(2)"])
+
+    def test_near_without_its_named_method(self):
+        # near/4 inlines tree_distance/3 from its clauses when it has no
+        # named method: the same rows as with the prior launch.
+        text = (NEAR.read_text().replace(":- ptx_named(tree_distance/3).", "")
+                .replace(":- ptx_table(parent/2, [key([1])]).",
+                         ":- ptx_table(parent/2, [key([1]), ids([2])]).")
+                .replace("max_depth(64)", "max_depth(3)"))
+        ids = list(range(-1, 9))
+        rows = [[a, b, k] for a in ids for b in ids for k in (0, 2, 4)]
+        _rp, got, _ = check(self, [DEFINITION], "near/4", tree_facts(DECL_TREE), rows,
+                            program_text=text, options={"ids": 7})
+        export = R.lower([DEFINITION, NEAR], "near/4", tree_facts(DECL_TREE))
+        named = R.RowPredicate(export).run_cpu(rows)
+        diffs = [(r, g, w) for r, g, w in zip(rows, got, named) if not R.same_result(g, w)]
+        self.assertEqual(diffs, [])
+
+    def test_kernel_size(self):
+        # §5: the generic shared/3 compares every pair of ancestor slots.
+        sizes = {}
+        for k in (4, 8):
+            export = R.lower([DEFINITION], "tree_distance/3", tree_facts(DECL_TREE),
+                             program_text=generic_td_text(k))
+            sizes[k] = len(export["case"]["ops"])
+        self.assertGreater(sizes[8], 2.5 * sizes[4])    # about quadratic in the bound
+
+try:
+    import torch
+
+    HAVE_TORCH = True
+except ImportError:
+    HAVE_TORCH = False
+
+
+# Looped passes (note §8): the recursion as passes of L levels with a
+# carried state. Tests the walk's sites against a pass model, against SWI
+# and against slice 3's single pass, and the recursions §8.2 refuses.
+
+def ancestors(parents, x):
+    out = [x]
+    while parents[x - 1]:
+        x = parents[x - 1]
+        out.append(x)
+    return out
+
+
+WEIGHTED = """
+:- mode(weighted_walk(+, +, +, -)).
+:- ptx_id_inputs(weighted_walk/4, [1, 2]).
+weighted_walk(A, B, W, D) :- walk_distance(A, B, D0), D is D0 * W.
+"""
+
+
+def walk_passes(parents, a, b, k, levels):
+    """The pass model of note §8.5 for walk_distance(a, b, _): the sites
+    run in sequence, a site that needs m levels takes ceil(m / L) passes
+    from the pass it starts in, and a site that passes the bound stops in
+    the pass where it calls level K + 1. Returns (passes, past_bound)."""
+    d = depths(parents)
+    da, db = d[a - 1], d[b - 1]
+    anc_b = set(ancestors(parents, b))
+    lca = next(x for x in ancestors(parents, a) if x in anc_b)
+    needs = [da + 1, db + 1, max(da, db) - d[lca - 1] + 1]
+    p = 1
+    for m in needs:
+        if m - 1 > k:                      # a call at level K + 1
+            return p + -(-(k + 1) // levels) - 1, True
+        p += -(-m // levels) - 1
+    return p, False
+
+
+LOOP_PROGRAMS = """
+:- ptx_table(root/1, [key([1])]).
+:- ptx_table(parent/2, [key([1]), ids([2])]).
+:- ptx_disjoint(root/1, parent/2).
+:- ptx_tree(root/1, parent/2).
+
+:- mode(guarded(+, -)).
+:- ptx_id_inputs(guarded/2, [1]).
+:- ptx_bound(gd/2, max_depth(4)).
+guarded(X, D) :- gd(X, D).
+gd(X, D) :- ( root(X) -> D = 0 ; parent(X, P), gd(P, D0), D0 >= 0, D is D0 + 1 ).
+
+:- mode(doubled(+, -)).
+:- ptx_id_inputs(doubled/2, [1]).
+:- ptx_bound(dd/2, max_depth(4)).
+doubled(X, D) :- dd(X, D).
+dd(X, D) :- ( root(X) -> D = 1 ; parent(X, P), dd(P, D0), D is D0 * 2 ).
+
+:- mode(in_condition(+, -)).
+:- ptx_id_inputs(in_condition/2, [1]).
+:- ptx_bound(ic/2, max_depth(4)).
+in_condition(X, T) :- ic(X, T).
+ic(X, T) :- ( root(X) -> T = 1 ; parent(X, P), ( ic(P, T0) -> T = T0 ; T = 0 ) ).
+
+:- mode(big_step(+, -)).
+:- ptx_id_inputs(big_step/2, [1]).
+:- ptx_bound(bs/2, max_depth(64)).
+big_step(X, D) :- bs(X, D).
+bs(X, D) :- ( root(X) -> D = 0 ; parent(X, P), bs(P, D0), D is D0 + 300000 ).
+
+:- mode(id_sum(+, -)).
+:- ptx_id_inputs(id_sum/2, [1]).
+:- ptx_bound(is_/2, max_depth(4)).
+id_sum(X, D) :- is_(X, D).
+is_(X, D) :- ( root(X) -> D = 0 ; parent(X, P), is_(P, D0), D is D0 + X ).
+
+:- mode(steps(+, -)).
+:- ptx_id_inputs(steps/2, [1]).
+:- ptx_bound(st/2, max_depth(4)).
+steps(X, D) :- st(X, D).
+st(X, D) :- ( root(X) -> D = 0 ; parent(X, P), st(P, D0), D is D0 + 1 - 2 + 3 ).
+
+:- mode(swapped(+, -, -)).
+:- ptx_id_inputs(swapped/3, [1]).
+:- ptx_bound(sw/3, max_depth(4)).
+swapped(X, A, B) :- sw(X, A, B).
+sw(X, A, B) :- ( root(X) -> A = 1, B = 2 ; parent(X, P), sw(P, Y, Z), A = Z, B = Y ).
+
+:- mode(two_sums(+, -, -)).
+:- ptx_id_inputs(two_sums/3, [1]).
+:- ptx_bound(ts/3, max_depth(4)).
+two_sums(X, A, B) :- ts(X, A, B).
+ts(X, A, B) :- ( root(X) -> A = 1, B = 2 ; parent(X, P), ts(P, Y, Z), A is Y + 1, B = Z ).
+
+:- mode(aliased(+, -)).
+:- ptx_id_inputs(aliased/2, [1]).
+aliased(X, A) :- ts(X, A, A).
+
+:- mode(pre_bound(+, -)).
+:- ptx_id_inputs(pre_bound/2, [1]).
+:- ptx_bound(pb/2, max_depth(4)).
+pre_bound(X, D) :- pb(X, D).
+pb(X, D) :- ( root(X) -> D = 1 ; parent(X, P), D = 2, pb(P, Y), D is Y + 1 ).
+"""
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class LoopTest(unittest.TestCase):
+    """Note §8: the walk run as looped passes, checked against a pass
+    model, SWI and slice 3's single pass; [dot]'s fixtures."""
+
+    def lower(self, parents, k, passes=2, extra=None):
+        opts = {"passes": passes}
+        opts.update(extra or {})
+        return R.lower([], "walk_distance/3", tree_facts(parents),
+                       program_text=walk_text(k), options=opts)
+
+    def compare(self, parents, k, rows, passes, budgets):
+        """Each budget: rows the model says finish equal SWI; the others are
+        incomplete and resumable; a row past the bound is incomplete and not
+        resumable once it is decided."""
+        facts = tree_facts(parents)
+        rp = R.RowPredicate(self.lower(parents, k, passes))
+        levels = rp.loop["sites"][0]["levels_per_pass"]
+        want = R.oracle([], "walk_distance/3", facts, rows, program_text=walk_text(k))
+        n = len(parents)
+        for budget in budgets:
+            got = rp.run_cpu(rows, passes=budget)
+            for r, g, w in zip(rows, got, want):
+                if all(1 <= x <= n for x in r):
+                    need, past = walk_passes(parents, r[0], r[1], k, levels)
+                else:
+                    need, past = 1, False          # decided by the input check
+                if need > budget:
+                    self.assertEqual((g["status"], g["resumable"]), ("incomplete", True),
+                                     (budget, r, g))
+                else:
+                    self.assertTrue(R.same_result(g, w), (budget, r, g, w))
+                    self.assertFalse(g.get("resumable", False), (budget, r, g))
+                    self.assertEqual(g["status"] == "incomplete", past, (budget, r, g))
+                    if g.get("passes") is not None and not past:
+                        self.assertEqual(g["passes"], need, (budget, r, g))
+        return rp
+
+    def test_sites_and_kernel_size(self):
+        export = self.lower(DECL_TREE, 64)
+        sites = export["loop"]["sites"]
+        self.assertEqual([s["predicate"] for s in sites], ["depth_of/2", "depth_of/2", "walk/5"])
+        self.assertTrue(all(s["resumed"] and s["levels_per_pass"] == 33 for s in sites))
+        self.assertEqual(len(export["state_inputs"]), 18)
+        single = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=walk_text(64))
+        self.assertLess(len(export["case"]["ops"]), 0.65 * len(single["case"]["ops"]))
+        by_levels = R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                            program_text=walk_text(64), options={"levels_per_pass": 10})
+        self.assertEqual(by_levels["loop"]["sites"][0]["levels_per_pass"], 10)
+        self.assertEqual(R.RowPredicate(by_levels).passes, 2)
+
+    def test_levels_per_pass(self):
+        # ceil((K + 1) / P): one recursion finishes inside the fixed passes.
+        for k, p, want in ((64, 2, 33), (64, 3, 22), (6, 2, 4), (0, 2, 1), (7, 1, 8)):
+            export = self.lower(DECL_TREE, k, p)
+            self.assertEqual(export["loop"]["sites"][0]["levels_per_pass"], want)
+
+    def test_small_bound_against_model_and_swi(self):
+        parents = random_tree(40, 3)
+        self.assertGreater(max(depths(parents)), 6)     # rows past the bound too
+        rows = [[a, b] for a in range(0, 42, 2) for b in range(1, 41, 3)]
+        self.compare(parents, 6, rows, 2, [1, 2, 3, 4, 8])
+
+    def test_finished_rows_keep_results(self):
+        # [dot]: a row decided in one pass (ok included) keeps that result.
+        parents = random_tree(40, 5)
+        rows = [[a, b] for a in range(1, 41, 3) for b in range(1, 41, 4)]
+        rp = R.RowPredicate(self.lower(parents, 6))
+        runs = [rp.run_cpu(rows, passes=p) for p in range(1, 7)]
+        for i in range(len(rows)):
+            decided = [r[i] for r in runs if not r[i].get("resumable")]
+            first = decided[0]
+            for d in decided:
+                self.assertEqual({k: v for k, v in d.items() if k != "passes"},
+                                 {k: v for k, v in first.items() if k != "passes"})
+
+    def test_short_budget_before_the_bound(self):
+        # [dot]: a too-deep row can stop resumable before it reaches K; with
+        # more passes it is incomplete and not resumable, as in SWI.
+        parents = [0] + list(range(1, 12))             # a chain, depth 11
+        rp = R.RowPredicate(self.lower(parents, 8))    # L = 5
+        row = [[12, 1]]
+        self.assertEqual(R.oracle([], "walk_distance/3", tree_facts(parents), row,
+                                  program_text=walk_text(8))[0]["status"], "incomplete")
+        one = rp.run_cpu(row, passes=1)[0]
+        self.assertEqual((one["status"], one["resumable"]), ("incomplete", True))
+        two = rp.run_cpu(row, passes=2)[0]
+        self.assertEqual((two["status"], two["resumable"]), ("incomplete", False))
+
+    def test_bound_at_the_pass_boundary(self):
+        # A call at level K + 1 that is also the pass boundary: the bound
+        # wins. K = 3, P = 2: L = 2, and level 4 is a boundary.
+        parents = [0, 1, 2, 3, 4]                       # depth 4 at node 5
+        rp = R.RowPredicate(self.lower(parents, 3))
+        got = rp.run_cpu([[5, 5], [4, 4]], passes=6)
+        self.assertEqual((got[0]["status"], got[0]["resumable"]), ("incomplete", False))
+        self.assertEqual(got[1]["outputs"], [0])
+
+    def test_depth_64_fixture(self):
+        # [dot]: two depth-64 leaves under the root take four passes.
+        parents, left, right = two_leaves(64)
+        rp = R.RowPredicate(self.lower(parents, 64))
+        rows = [[left, right], [left, left], [left, 1], [right, 2]]
+        for p in (1, 2, 3):                 # [dot]: the bit after each pass
+            got = rp.run_cpu(rows[:1], passes=p)[0]
+            self.assertEqual((got["status"], got["resumable"]), ("incomplete", True), p)
+        four = rp.run_cpu(rows, passes=4)
+        self.assertEqual([g["outputs"] for g in four], [[128], [0], [64], [65]])
+        self.assertEqual([g["passes"] for g in four],
+                         [walk_passes(parents, a, b, 64, 33)[0] for a, b in rows])
+        self.assertEqual(four[0]["passes"], 4)
+
+    def test_random_tree_depth_64(self):
+        parents = random_tree(255, 7)
+        rng = random.Random(11)
+        rows = [[rng.randint(1, 255), rng.randint(1, 255)] for _ in range(40)]
+        rows += [[0, 3], [256, 2]]
+        self.compare(parents, 64, rows, 2, [2, 6])
+
+    def test_resumed_only_when_safe(self):
+        # §8.2: these keep slice 3's full unrolling, and still match SWI.
+        facts = tree_facts([0, 1, 2, 3, 4, 5, 6, 7])
+        rows = [[x] for x in range(0, 10)]
+        for pred, reason in (("guarded/2", "after_call"),
+                             ("doubled/2", "not_additive_after_call"),
+                             ("in_condition/2", "recursive_call_in_condition"),
+                             ("big_step/2", "total_not_bounded"),
+                             ("id_sum/2", "addend_not_constant"),
+                             ("swapped/3", "output_from_another_slot"),
+                             ("pre_bound/2", "destination_not_fresh")):
+            export = R.lower([], pred, facts, program_text=LOOP_PROGRAMS, options={"passes": 2})
+            site = export["loop"]["sites"][0]
+            self.assertFalse(site["resumed"], pred)
+            self.assertIn(reason, site["reason"], pred)
+            got = R.RowPredicate(export).run_cpu(rows)
+            want = R.oracle([], pred, facts, rows, program_text=LOOP_PROGRAMS)
+            self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)], [True] * len(rows), pred)
+        # Mixed signs whose total is bounded, and two outputs each from its
+        # own slot, are resumed (L = 1 here, so every level is a pass).
+        for pred in ("steps/2", "two_sums/3"):
+            export = R.lower([], pred, facts, program_text=LOOP_PROGRAMS,
+                             options={"levels_per_pass": 1})
+            self.assertTrue(export["loop"]["sites"][0]["resumed"], pred)
+            got = R.RowPredicate(export).run_cpu(rows, passes=8)
+            want = R.oracle([], pred, facts, rows, program_text=LOOP_PROGRAMS)
+            self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)],
+                             [True] * len(rows), pred)
+        # [dot] on 08ad5fa: one variable as two outputs is refused, looped
+        # or not (SWI fails at the root, where ts/3 gives 1 and 2).
+        for opts in ({"levels_per_pass": 1}, None):
+            with self.assertRaises(R.Refused) as cm:
+                R.lower([], "aliased/2", facts, program_text=LOOP_PROGRAMS, options=opts)
+            self.assertIn("repeated_output", str(cm.exception))
+        self.assertEqual(R.oracle([], "aliased/2", facts, [[1]],
+                                  program_text=LOOP_PROGRAMS)[0]["status"], "fail")
+        # [dot]'s bound destination, with L = 1: unrolled, so one step above
+        # the root succeeds with 2, as in SWI.
+        export = R.lower([], "pre_bound/2", facts, program_text=LOOP_PROGRAMS,
+                         options={"levels_per_pass": 1})
+        self.assertFalse(export["loop"]["sites"][0]["resumed"])
+        got = R.RowPredicate(export).run_cpu([[1], [2], [3]], passes=8)
+        self.assertEqual([(g["status"], g["outputs"]) for g in got],
+                         [("ok", [1]), ("ok", [2]), ("fail", [0])])
+        # [dot]'s swap, with L = 1: unrolled, so (2, 1) at odd depths as in SWI.
+        export = R.lower([], "swapped/3", facts, program_text=LOOP_PROGRAMS,
+                         options={"levels_per_pass": 1})
+        got = R.RowPredicate(export).run_cpu([[2], [3]], passes=8)
+        self.assertEqual([g["outputs"] for g in got], [[2, 1], [1, 2]])
+
+    def test_without_the_option_nothing_changes(self):
+        export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=walk_text(64))
+        self.assertNotIn("loop", export)
+        self.assertNotIn("state_inputs", export)
+
+
+# Aggregates inside a looped site (note §10.5).
+LOOP_AGG = LOOP_PROGRAMS + r"""
+:- ptx_table(likes/2, [max_answers(3)]).
+
+% A guard on a count before the recursive call: resumed.
+:- mode(liked_walk(+, -)).
+:- ptx_id_inputs(liked_walk/2, [1]).
+:- ptx_bound(lw/2, max_depth(6)).
+liked_walk(X, D) :- lw(X, D).
+lw(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(count, likes(X, _), C), C >= 1,
+              lw(P, D0), D is D0 + 1 ).
+
+% The recursion inside the aggregate: kept unrolled.
+:- mode(around(+, -)).
+:- ptx_id_inputs(around/2, [1]).
+:- ptx_bound(ar/2, max_depth(6)).
+around(X, D) :- ar(X, D).
+ar(X, D) :- ( root(X) -> D = 0 ; parent(X, P), aggregate_all(count, ar(P, _), D) ).
+
+% Another bounded recursion inside the aggregate: kept unrolled.
+:- mode(nested(+, -)).
+:- ptx_id_inputs(nested/2, [1]).
+:- ptx_bound(ne/2, max_depth(6)).
+:- ptx_bound(up2/2, max_depth(6)).
+nested(X, D) :- ne(X, D).
+ne(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(count, up2(X, _), C), C >= 1,
+              ne(P, D0), D is D0 + 1 ).
+up2(X, X).
+up2(X, A) :- parent(X, P), up2(P, A).
+
+% A count as the addend: its range 0..3 (likes/2's max_answers) bounds
+% the total (rule 3, §10.5), so it resumes.
+:- mode(count_addend(+, -)).
+:- ptx_id_inputs(count_addend/2, [1]).
+:- ptx_bound(ca/2, max_depth(6)).
+count_addend(X, D) :- ca(X, D).
+ca(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(count, likes(X, _), C), ca(P, D0), D is D0 + C ).
+"""
+
+LOOP_AGG_FACTS = (tree_facts(list(range(10))) + " likes(2, 1). likes(3, 1). likes(3, 2). "
+                  "likes(4, 4). likes(5, 1). likes(6, 2). likes(7, 3). likes(8, 1). "
+                  "likes(8, 2). likes(8, 3). likes(10, 1).")
+
+
+# Note §10.5 with [dot]'s pins on the plan: a count as the addend after the
+# recursive call. fans/2 holds at most three facts per node (the cap) on
+# the chain 1 <- 2 <- ... <- 10 and leaves 11 and 12 under the root: node 2
+# counts 3 at depth 1, node 4 counts 0, and with max_depth(6) nodes past 7
+# are past the bound.
+COUNT_ADDEND = LOOP_PROGRAMS + r"""
+:- ptx_table(fans/2, [max_answers(3)]).
+
+% Resumed: (6 + 1) * 3 + 0 = 21.
+:- mode(fan_addend(+, -)).
+:- ptx_id_inputs(fan_addend/2, [1]).
+:- ptx_bound(fa/2, max_depth(6)).
+fan_addend(X, D) :- fa(X, D).
+fa(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(count, fans(X, _), C), fa(P, D0), D is D0 + C ).
+
+% Each occurrence counts: C + C is 2 * 3.
+:- mode(fan_twice(+, -)).
+:- ptx_id_inputs(fan_twice/2, [1]).
+:- ptx_bound(ft/2, max_depth(6)).
+fan_twice(X, D) :- ft(X, D).
+ft(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(count, fans(X, _), C), ft(P, D0), D is D0 + C + C ).
+
+% The static boundary: 16777195 + 21 = 2^24 resumes, one more does not.
+:- mode(fan_fit(+, -)).
+:- ptx_id_inputs(fan_fit/2, [1]).
+:- ptx_bound(ff/2, max_depth(6)).
+fan_fit(X, D) :- ff(X, D).
+ff(X, D) :- ( root(X) -> D = 16777195
+            ; parent(X, P), aggregate_all(count, fans(X, _), C), ff(P, D0), D is D0 + C ).
+
+:- mode(fan_over(+, -)).
+:- ptx_id_inputs(fan_over/2, [1]).
+:- ptx_bound(fo/2, max_depth(6)).
+fan_over(X, D) :- fo(X, D).
+fo(X, D) :- ( root(X) -> D = 16777196
+            ; parent(X, P), aggregate_all(count, fans(X, _), C), fo(P, D0), D is D0 + C ).
+
+% 16777175 + 7 * 6 = 2^24 + 1: past the bound only because C + C is 2N.
+:- mode(fan_twice_over(+, -)).
+:- ptx_id_inputs(fan_twice_over/2, [1]).
+:- ptx_bound(fto/2, max_depth(6)).
+fan_twice_over(X, D) :- fto(X, D).
+fto(X, D) :- ( root(X) -> D = 16777175
+             ; parent(X, P), aggregate_all(count, fans(X, _), C), fto(P, D0), D is D0 + C + C ).
+
+% An actual overflow ([dot]): 16777214 + 3 at node 2 is check_failed on
+% every path through it; leaf 11 (count 3) fails its guard, and a path
+% past the bound is incomplete, before any sum is evaluated.
+:- mode(fan_overflow(+, -)).
+:- ptx_id_inputs(fan_overflow/2, [1]).
+:- ptx_bound(fv/2, max_depth(6)).
+fan_overflow(X, D) :- fv(X, D).
+fv(X, D) :- ( root(X) -> D = 16777214
+            ; parent(X, P), X =\= 11, aggregate_all(count, fans(X, _), C), fv(P, D0), D is D0 + C ).
+
+% A count in the condition of the then-branch holding the call: resumed.
+:- mode(fan_then(+, -)).
+:- ptx_id_inputs(fan_then/2, [1]).
+:- ptx_bound(fh/2, max_depth(6)).
+fan_then(X, D) :- fh(X, D).
+fh(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P),
+              ( aggregate_all(count, fans(X, _), C), C >= 0 -> fh(P, D0), D is D0 + C ; D = 0 ) ).
+
+% The count's condition fails and the else-branch binds C to a constant
+% past the bound ([dot]): the else-branch must not borrow the count's range.
+:- mode(fan_cond_fail(+, -)).
+:- ptx_id_inputs(fan_cond_fail/2, [1]).
+:- ptx_bound(fc/2, max_depth(6)).
+fan_cond_fail(X, D) :- fc(X, D).
+fc(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P),
+              ( aggregate_all(count, fans(X, _), C), C > 5 -> D = 0
+              ; C = 5000000, fc(P, D0), D is D0 + C ) ).
+
+% A sum(1) addend (resumed since §5A), and a count whose result is bound
+% before it (no range proof).
+:- mode(fan_sum(+, -)).
+:- ptx_id_inputs(fan_sum/2, [1]).
+:- ptx_bound(fs/2, max_depth(6)).
+fan_sum(X, D) :- fs(X, D).
+fs(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(sum(1), fans(X, _), S), fs(P, D0), D is D0 + S ).
+
+:- mode(fan_bound(+, -)).
+:- ptx_id_inputs(fan_bound/2, [1]).
+:- ptx_bound(fb/2, max_depth(6)).
+fan_bound(X, D) :- fb(X, D).
+fb(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), C = 2, aggregate_all(count, fans(X, _), C), fb(P, D0), D is D0 + C ).
+
+% Two counts with their own caps, after an unrelated one ([dot]): solo/2
+% holds one fact per node, so the caps are [1, 3]; the label walk and
+% the marking find each occurrence, not a repeated variable.
+:- ptx_table(solo/2, [max_answers(1)]).
+:- mode(fan_mixed(+, -)).
+:- ptx_id_inputs(fan_mixed/2, [1]).
+:- ptx_bound(fm/2, max_depth(6)).
+fan_mixed(X, D) :- fm(X, D).
+fm(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(count, fans(X, _), U), U >= 0,
+              aggregate_all(count, solo(X, _), C1), aggregate_all(count, fans(X, _), C2),
+              fm(P, D0), D is D0 + C1 + C2 ).
+
+% An error inside the counted goal ([dot]): W * 9000000 passes 2^24 for
+% W >= 2, so node 2 (and every path through it), node 10 (whose walk
+% would pass the bound) and leaf 12 (whose guard after the count would
+% fail) are check_failed: the aggregate's error comes first.
+:- mode(fan_error(+, -)).
+:- ptx_id_inputs(fan_error/2, [1]).
+:- ptx_bound(fe/2, max_depth(6)).
+fan_error(X, D) :- fe(X, D).
+fe(X, D) :- ( root(X) -> D = 0
+            ; parent(X, P), aggregate_all(count, ( fans(X, W), V is W * 9000000, V > 0 ), C),
+              X =\= 12, fe(P, D0), D is D0 + C ).
+"""
+
+COUNT_ADDEND_FACTS = (tree_facts(list(range(10)) + [1, 1]) + " fans(2, 1). fans(2, 2). fans(2, 3). "
+                      "fans(3, 1). fans(5, 1). fans(5, 2). fans(6, 1). fans(6, 2). "
+                      "fans(6, 3). fans(7, 1). fans(8, 1). fans(10, 3). fans(11, 1). fans(11, 2). "
+                      "fans(11, 3). fans(12, 2). solo(2, 1). solo(4, 1). solo(6, 2).")
+
+
+def _sum_site(name, pred, body, base="0", table=None):
+    """One sum/max/min addend fixture over the COUNT_ADDEND tree: a walk to
+    the root whose recursive clause runs `body` (with X, P, D0, D)."""
+    return f"""
+:- mode({name}(+, -)).
+:- ptx_id_inputs({name}/2, [1]).
+:- ptx_bound({pred}/2, max_depth(6)).
+{name}(X, D) :- {pred}(X, D).
+{pred}(X, D) :- ( root(X) -> D = {base} ; parent(X, P), {body.replace("REC", pred)} ).
+"""
+
+
+# Note §10.5, findall design-space note §5A: sum, max and min results as
+# the addend after the recursive call ([dot] on the plan).
+SUM_ADDEND = COUNT_ADDEND + r"""
+:- ptx_table(wts/2, [max_answers(2)]).
+:- ptx_table(neg/2, [max_answers(2)]).
+:- ptx_table(cancel/2, [max_answers(2)]).
+:- ptx_table(score/2, [max_answers(2)]).
+:- ptx_table(big/2, [max_answers(3)]).
+""" + "".join([
+    # Resumed: sum(W) over fans/2 (values 1..3, 3 slots): 0..9 a level.
+    _sum_site("fan_wsum", "ws", "aggregate_all(sum(W), fans(X, W), S), REC(P, D0), D is D0 + S"),
+    # Signed: wts/2 holds -5..4, 2 slots, so a level adds -10..8.
+    _sum_site("fan_ssum", "ss", "aggregate_all(sum(W), wts(X, W), S), REC(P, D0), D is D0 + S"),
+    _sum_site("fan_ssub", "sb", "aggregate_all(sum(W), wts(X, W), S), REC(P, D0), D is D0 - S"),
+    # Negative-only sums from 2^24: resumed (the abs bound refused it).
+    _sum_site("fan_nsum_top", "nt", "aggregate_all(sum(W), neg(X, W), S), REC(P, D0), D is D0 + S",
+              base="16777216"),
+    _sum_site("fan_sub_count", "sc", "aggregate_all(count, fans(X, _), C), REC(P, D0), D is D0 - C",
+              base="16777216"),
+    # Upper boundary: 16777153 + 7 * 9 = 2^24 resumes, one more does not.
+    _sum_site("fan_wsum_fit", "wf", "aggregate_all(sum(W), fans(X, W), S), REC(P, D0), D is D0 + S",
+              base="16777153"),
+    _sum_site("fan_wsum_over", "wo", "aggregate_all(sum(W), fans(X, W), S), REC(P, D0), D is D0 + S",
+              base="16777154"),
+    # Lower boundary: -16777174 + 7 * -6 = -2^24 resumes, one less does not.
+    _sum_site("fan_nsum_fit", "nf", "aggregate_all(sum(W), neg(X, W), S), REC(P, D0), D is D0 + S",
+              base="-16777174"),
+    _sum_site("fan_nsum_over", "no", "aggregate_all(sum(W), neg(X, W), S), REC(P, D0), D is D0 + S",
+              base="-16777175"),
+    # max and min: score/2 on every node of the walk but 11 (no proof: fails).
+    _sum_site("fan_max", "mx", "aggregate_all(max(V), score(X, V), M), REC(P, D0), D is D0 + M"),
+    _sum_site("fan_min", "mn", "aggregate_all(min(V), score(X, V), M), REC(P, D0), D is D0 - M"),
+    # Cancellation inside the aggregate: 5 and -5 under one key.
+    _sum_site("fan_cancel", "cn", "aggregate_all(sum(W), cancel(X, W), S), REC(P, D0), D is D0 + S"),
+    # [dot]: net 0 per level, but an intermediate leaves 2^24: not resumed.
+    _sum_site("fan_cc_top", "ct", "aggregate_all(count, fans(X, _), C), REC(P, D0), D is D0 + C - C",
+              base="16777216"),
+    _sum_site("fan_cc_bottom", "cb", "aggregate_all(count, fans(X, _), C), REC(P, D0), D is D0 - C + C",
+              base="-16777216"),
+    _sum_site("fan_two_step", "tw",
+              "aggregate_all(count, fans(X, _), C), REC(P, D0), D1 is D0 + C, D is D1 - C",
+              base="16777216"),
+    # No range proof.
+    _sum_site("fan_sum_expr", "se",
+              "aggregate_all(sum(V), ( fans(X, W), V is W * 2 ), S), REC(P, D0), D is D0 + S"),
+    _sum_site("fan_sum_tpl", "tp",
+              "aggregate_all(sum(X), fans(X, _), S), REC(P, D0), D is D0 + S"),
+    _sum_site("fan_sum_cond", "sd",
+              "( aggregate_all(sum(W), fans(X, W), S), S > 5 -> D = 0 "
+              "; S = 5000000, REC(P, D0), D is D0 + S )"),
+    # [dot]: an actual overflow of a sum addend (unrolled: 2^24 - 2 + 7 * 9
+    # is past the bound): node 2's sum 6 is check_failed when the call
+    # returns; leaf 11 fails its guard, a walk past the bound is incomplete.
+    _sum_site("fan_sum_overflow", "sv",
+              "X =\\= 11, aggregate_all(sum(W), fans(X, W), S), REC(P, D0), D is D0 + S",
+              base="16777214"),
+    # [dot]: the aggregate's running sum passes 2^24 before -20 brings it
+    # back (16777210 + 10 - 20): check_failed, not 16777200.
+    _sum_site("fan_sum_back", "sk", "aggregate_all(sum(W), big(X, W), S), REC(P, D0), D is D0 + S"),
+    # An error inside the summed goal: W * 9000000 passes 2^24 for W >= 2.
+    _sum_site("fan_sum_error", "sr",
+              "aggregate_all(sum(W), ( fans(X, W), V is W * 9000000, V > 0 ), S), X =\\= 12, "
+              "REC(P, D0), D is D0 + S"),
+])
+
+SUM_ADDEND_FACTS = (COUNT_ADDEND_FACTS
+                    + " wts(2, -5). wts(2, 4). wts(3, -1). wts(5, 3). wts(6, -5). wts(6, -4)."
+                    " wts(11, 4). wts(11, -5)."
+                    " neg(2, -3). neg(3, -1). neg(6, -2). neg(6, -3)."
+                    " cancel(2, 5). cancel(2, -5). cancel(3, 5). cancel(6, -5). cancel(6, 5)."
+                    " score(2, 7). score(2, -3). score(3, -2). score(4, 5). score(5, -6)."
+                    " score(5, 1). score(6, 0). score(7, 9). score(8, -1). score(9, 2)."
+                    " score(10, 3). score(12, 4). score(12, -4)."
+                    " big(2, 16777210). big(2, 10). big(2, -20). big(3, 4).")
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class LoopAggregateTest(unittest.TestCase):
+    """Note §10.5: an aggregate inside a looped site, against SWI."""
+
+    ROWS = [[x] for x in range(0, 12)]
+
+    def run_pred(self, pred, opts):
+        export = R.lower([], pred, LOOP_AGG_FACTS, program_text=LOOP_AGG, options=opts)
+        got = R.RowPredicate(export).run_cpu(self.ROWS, passes=10)
+        want = R.oracle([], pred, LOOP_AGG_FACTS, self.ROWS, program_text=LOOP_AGG)
+        diffs = [(r, g, w) for r, g, w in zip(self.ROWS, got, want) if not R.same_result(g, w)]
+        self.assertEqual(diffs, [], (pred, opts))
+        return export, got, want
+
+    def test_guard_resumed(self):
+        for opts in ({"levels_per_pass": 1}, {"levels_per_pass": 2}, {"passes": 2}):
+            export, got, want = self.run_pred("liked_walk/2", opts)
+            self.assertTrue(export["loop"]["sites"][0]["resumed"], opts)
+        self.assertEqual([w["status"] for w in want[1:11]],
+                         ["ok"] * 7 + ["incomplete", "fail", "fail"])
+        # Two passes at L = 1 stop a depth-3 row resumable, and it finishes later.
+        export = R.lower([], "liked_walk/2", LOOP_AGG_FACTS, program_text=LOOP_AGG,
+                         options={"levels_per_pass": 1})
+        got = R.RowPredicate(export).run_cpu([[4]], passes=2)
+        self.assertEqual((got[0]["status"], got[0]["resumable"]), ("incomplete", True))
+        self.assertEqual(R.RowPredicate(export).run_cpu([[4]], passes=4)[0]["outputs"], [3])
+        # The same site looped inside one launch (note §11).
+        for opts in ({"levels_per_pass": 1, "in_kernel": True}, {"passes": 2, "in_kernel": True}):
+            export = R.lower([], "liked_walk/2", LOOP_AGG_FACTS, program_text=LOOP_AGG,
+                             options=opts)
+            self.assertTrue(export["loop"]["sites"][0]["resumed"], opts)
+            got = R.RowPredicate(export).run_cpu(self.ROWS)
+            self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)],
+                             [True] * len(self.ROWS), opts)
+
+    def test_kept_unrolled(self):
+        for pred, reason in (("around/2", "recursive_call_under(aggregate_all/3)"),
+                             ("nested/2", "nested_recursion")):
+            export, _got, _want = self.run_pred(pred, {"passes": 2})
+            site = export["loop"]["sites"][0]
+            self.assertFalse(site["resumed"], pred)
+            self.assertIn(reason, site["reason"], pred)
+
+def run_rows(export, rows):
+    """run_cpu with enough host passes, or none for the in-kernel loop
+    (its own trip count; #4570 refuses a runtime cap there)."""
+    rp = R.RowPredicate(export)
+    if export.get("loop", {}).get("in_kernel"):
+        return rp.run_cpu(rows)
+    return rp.run_cpu(rows, passes=10)
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class CountAddendTest(unittest.TestCase):
+    """Note §10.5: an aggregate count as the addend after the recursive
+    call, against SWI and the unrolled kernel; [dot]'s pins on the plan."""
+
+    ROWS = [[x] for x in range(0, 12)]
+    LOOPS = ({"levels_per_pass": 1}, {"levels_per_pass": 2}, {"passes": 2},
+             {"levels_per_pass": 1, "in_kernel": True}, {"passes": 2, "in_kernel": True})
+
+    def lower(self, pred, opts, text=COUNT_ADDEND, facts=COUNT_ADDEND_FACTS):
+        return R.lower([], pred, facts, program_text=text, options=opts)
+
+    def check(self, pred, opts, text=COUNT_ADDEND, facts=COUNT_ADDEND_FACTS, rows=None):
+        export = self.lower(pred, opts, text, facts)
+        got = run_rows(export, rows or self.ROWS)
+        want = R.oracle([], pred, facts, rows or self.ROWS, program_text=text)
+        diffs = [(r, g, w) for r, g, w in zip(rows or self.ROWS, got, want)
+                 if not R.same_result(g, w)]
+        self.assertEqual(diffs, [], (pred, opts))
+        return export, got, want
+
+    def site(self, export):
+        sites = export["loop"]["sites"]
+        self.assertEqual(len(sites), 1)
+        return sites[0]
+
+    def test_resumed_against_swi_and_unrolled(self):
+        for pred, caps in (("fan_addend/2", [3]), ("fan_twice/2", [3, 3]),
+                           ("fan_fit/2", [3]), ("fan_then/2", [3])):
+            _e, unrolled, want = self.check(pred, {})
+            for opts in self.LOOPS:
+                with self.subTest(predicate=pred, **opts):
+                    export, got, _w = self.check(pred, opts)
+                    site = self.site(export)
+                    self.assertTrue(site["resumed"], site)
+                    self.assertEqual(site["count_caps"], caps)
+                    self.assertEqual([R.same_result(g, u) for g, u in zip(got, unrolled)],
+                                     [True] * len(self.ROWS))
+        # Rows 1-7 finish, 8-10 pass the bound; node 2 counts 3, node 4 0.
+        _e, got, want = self.check("fan_addend/2", {"passes": 2})
+        self.assertEqual([w["status"] for w in want[1:11]], ["ok"] * 7 + ["incomplete"] * 3)
+        self.assertEqual([g["outputs"] for g in got[1:8]],
+                         [[0], [3], [4], [4], [6], [9], [10]])
+        _e, got, _w = self.check("fan_fit/2", {"passes": 2})
+        self.assertEqual(got[7]["outputs"], [16777205])
+
+    def test_resumable_after_a_short_budget(self):
+        export = self.lower("fan_addend/2", {"levels_per_pass": 1})
+        rp = R.RowPredicate(export)
+        got = rp.run_cpu([[6]], passes=2)
+        self.assertEqual((got[0]["status"], got[0]["resumable"]), ("incomplete", True))
+        self.assertEqual(rp.run_cpu([[6]], passes=6)[0]["outputs"], [9])
+
+    def test_static_bound(self):
+        for pred, total in (("fan_over/2", 16777217), ("fan_twice_over/2", 16777217),
+                            ("fan_overflow/2", 16777214 + 21)):
+            with self.subTest(predicate=pred):
+                export, _got, _want = self.check(pred, {"passes": 2})
+                site = self.site(export)
+                self.assertFalse(site["resumed"])
+                self.assertEqual(site["reason"], f"total_not_bounded({total})")
+
+    def test_actual_overflow(self):
+        # Unrolled (the total is not bounded), so each evaluated sum is
+        # checked as SWI evaluates it.
+        for opts in ({}, {"passes": 2}):
+            _e, got, _w = self.check("fan_overflow/2", opts)
+            by = {r[0]: g for r, g in zip(self.ROWS, got)}
+            self.assertEqual((by[1]["status"], by[1]["outputs"]), ("ok", [16777214]))
+            self.assertEqual([by[x]["status"] for x in range(2, 8)], ["check_failed"] * 6)
+            # Past the bound the walk stops, and leaf 11 fails, before a sum.
+            self.assertEqual([by[x]["status"] for x in (8, 9, 10, 11)],
+                             ["incomplete"] * 3 + ["fail"])
+
+    def test_no_range_proof(self):
+        for pred, reason in (("fan_bound/2", "count_result_not_fresh"),
+                             ("fan_cond_fail/2", "count_not_on_path")):
+            with self.subTest(predicate=pred):
+                export, _got, _want = self.check(pred, {"passes": 2})
+                site = self.site(export)
+                self.assertFalse(site["resumed"])
+                self.assertEqual(site["reason"], reason)
+        # The else-branch's constant: unrolled, 5000000 a level, past 2^24
+        # at depth 4.
+        _e, got, _w = self.check("fan_cond_fail/2", {"passes": 2})
+        self.assertEqual([g["status"] for g in got[1:8]],
+                         ["ok"] * 4 + ["check_failed"] * 3)
+
+    def test_distinct_counts(self):
+        _e, unrolled, _w = self.check("fan_mixed/2", {})
+        for opts in self.LOOPS:
+            with self.subTest(**opts):
+                export, got, _w = self.check("fan_mixed/2", opts)
+                site = self.site(export)
+                self.assertEqual((site["resumed"], site["count_caps"]), (True, [1, 3]))
+                self.assertEqual([R.same_result(g, u) for g, u in zip(got, unrolled)],
+                                 [True] * len(self.ROWS))
+        # Node 2: solo 1 + fans 3; node 4: 1 + 0; node 6 adds 1 + 3.
+        self.assertEqual([g["outputs"] for g in unrolled[1:5]], [[0], [4], [5], [6]])
+
+    def test_error_inside_the_count(self):
+        rows = self.ROWS + [[12]]
+        _e, unrolled, want = self.check("fan_error/2", {}, rows=rows)
+        by = {r[0]: w["status"] for r, w in zip(rows, want)}
+        # Node 10's walk would pass the bound, leaf 12's guard would fail.
+        self.assertEqual([by[x] for x in (1, 2, 3, 10, 12)], ["ok"] + ["check_failed"] * 4)
+        for opts in self.LOOPS:
+            with self.subTest(**opts):
+                export, got, _w = self.check("fan_error/2", opts, rows=rows)
+                self.assertTrue(self.site(export)["resumed"])
+                self.assertEqual([R.same_result(g, u) for g, u in zip(got, unrolled)],
+                                 [True] * len(rows))
+
+    def test_load_cap(self):
+        # A fourth fact under a key whose cap is three fails the load check.
+        with self.assertRaises(R.Refused) as cm:
+            self.lower("fan_addend/2", {"passes": 2},
+                       facts=COUNT_ADDEND_FACTS + " fans(2, 4).")
+        self.assertIn("at_most_answers(3,fans/2", str(cm.exception))
+
+    def test_liked_count_addend(self):
+        # The LOOP_AGG fixture that §10.5 kept unrolled now resumes.
+        for opts in self.LOOPS:
+            export = R.lower([], "count_addend/2", LOOP_AGG_FACTS, program_text=LOOP_AGG,
+                             options=opts)
+            site = self.site(export)
+            self.assertEqual((site["resumed"], site["count_caps"]), (True, [3]), opts)
+            got = run_rows(export, self.ROWS)
+            want = R.oracle([], "count_addend/2", LOOP_AGG_FACTS, self.ROWS,
+                            program_text=LOOP_AGG)
+            self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)],
+                             [True] * len(self.ROWS), opts)
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class SumAddendTest(unittest.TestCase):
+    """Note §10.5, findall design-space note §5A: sum, max and min results
+    as the addend, with signed lower and upper bounds ([dot] on the plan)."""
+
+    ROWS = [[x] for x in range(0, 13)]
+    LOOPS = CountAddendTest.LOOPS
+    site = CountAddendTest.site
+
+    def lower(self, pred, opts, text=SUM_ADDEND, facts=SUM_ADDEND_FACTS):
+        return R.lower([], pred, facts, program_text=text, options=opts)
+
+    def check(self, pred, opts, text=SUM_ADDEND, facts=SUM_ADDEND_FACTS, rows=None):
+        rows = rows or self.ROWS
+        export = self.lower(pred, opts, text, facts)
+        got = run_rows(export, rows)
+        want = R.oracle([], pred, facts, rows, program_text=text)
+        diffs = [(r, g, w) for r, g, w in zip(rows, got, want) if not R.same_result(g, w)]
+        self.assertEqual(diffs, [], (pred, opts))
+        return export, got, want
+
+    RESUMED = (("fan_wsum/2", "sum", 3, [0, 3], [0, 9]),
+               ("fan_ssum/2", "sum", 2, [-5, 4], [-10, 8]),
+               ("fan_ssub/2", "sum", 2, [-5, 4], [-10, 8]),
+               ("fan_nsum_top/2", "sum", 2, [-3, 0], [-6, 0]),
+               ("fan_wsum_fit/2", "sum", 3, [0, 3], [0, 9]),
+               ("fan_nsum_fit/2", "sum", 2, [-3, 0], [-6, 0]),
+               ("fan_max/2", "max", None, [-6, 9], [-6, 9]),
+               ("fan_min/2", "min", None, [-6, 9], [-6, 9]),
+               ("fan_cancel/2", "sum", 2, [-5, 5], [-10, 10]),
+               ("fan_sum/2", "sum", 3, [0, 1], [0, 3]),
+               ("fan_sum_error/2", "sum", 3, [0, 3], [0, 9]))
+
+    def test_resumed_against_swi_and_unrolled_sums(self):
+        for pred, op, slots, tmpl, rng in self.RESUMED:
+            _e, unrolled, _w = self.check(pred, {})
+            for opts in self.LOOPS:
+                with self.subTest(predicate=pred, **opts):
+                    export, got, _w = self.check(pred, opts)
+                    site = self.site(export)
+                    self.assertTrue(site["resumed"], site)
+                    self.assertNotIn("count_caps", site)
+                    self.assertEqual(site["addend_ranges"],
+                                     [{"op": op, "slots": slots, "template": tmpl, "range": rng}])
+                    self.assertEqual([R.same_result(g, u) for g, u in zip(got, unrolled)],
+                                     [True] * len(self.ROWS))
+
+    def test_values(self):
+        by = lambda got: {r[0]: g for r, g in zip(self.ROWS, got)}
+        _e, got, _w = self.check("fan_ssum/2", {"passes": 2})
+        g = by(got)
+        # Node 3: -1 + (2: -5 + 4) = -2; node 6: -9 + 3 + 0 - 1 - 1 = -8.
+        self.assertEqual((g[3]["outputs"], g[6]["outputs"]), ([-2], [-8]))
+        self.assertEqual(g[11]["outputs"], [-1])            # 4 - 5, then root
+        _e, got, _w = self.check("fan_nsum_top/2", {"passes": 2})
+        self.assertEqual(by(got)[6]["outputs"], [16777216 - 9])
+        _e, got, _w = self.check("fan_sub_count/2", {"passes": 2})
+        self.assertTrue(self.site(_e)["resumed"])
+        self.assertEqual(by(got)[2]["outputs"], [16777213])
+        _e, got, _w = self.check("fan_max/2", {"passes": 2})
+        g = by(got)
+        self.assertEqual([g[x]["outputs"] for x in (2, 3, 5)], [[7], [5], [11]])
+        self.assertEqual(g[11]["status"], "fail")          # no score: max fails
+        _e, got, _w = self.check("fan_min/2", {"passes": 2})
+        self.assertEqual(by(got)[5]["outputs"], [6])       # 6 - 5 + 2 + 3
+        _e, got, _w = self.check("fan_cancel/2", {"passes": 2})
+        self.assertEqual(by(got)[6]["outputs"], [5])
+        _e, got, _w = self.check("fan_sum_error/2", {"passes": 2})
+        self.assertEqual([by(got)[x]["status"] for x in (1, 2, 3, 12)],
+                         ["ok"] + ["check_failed"] * 3)
+
+    def test_static_bounds_both_sides(self):
+        for pred, total in (("fan_wsum_over/2", 16777217), ("fan_nsum_over/2", -16777217),
+                            ("fan_cc_top/2", 16777237), ("fan_cc_bottom/2", -16777237),
+                            ("fan_two_step/2", 16777237)):
+            with self.subTest(predicate=pred):
+                export, _got, _want = self.check(pred, {"passes": 2})
+                site = self.site(export)
+                self.assertFalse(site["resumed"])
+                self.assertEqual(site["reason"], f"total_not_bounded({total})")
+
+    def test_cancellation_does_not_hide_an_overflow(self):
+        # [dot]: net 0 a level, but D0 + C (or D0 - C) leaves the grid
+        # first: check_failed wherever a count is not 0, as the oracle.
+        for pred in ("fan_cc_top/2", "fan_cc_bottom/2", "fan_two_step/2"):
+            for opts in ({}, {"passes": 2}):
+                with self.subTest(predicate=pred, **opts):
+                    _e, got, _w = self.check(pred, opts)
+                    st = {r[0]: g["status"] for r, g in zip(self.ROWS, got)}
+                    self.assertEqual(st[1], "ok")
+                    self.assertEqual([st[x] for x in (2, 3, 4, 5, 6, 7)], ["check_failed"] * 6)
+
+    def test_actual_sum_overflow(self):
+        for opts in ({}, {"passes": 2}, {"levels_per_pass": 1}):
+            with self.subTest(**opts):
+                export, got, _w = self.check("fan_sum_overflow/2", opts)
+                if opts:
+                    self.assertEqual(self.site(export)["reason"], "total_not_bounded(16777277)")
+                st = {r[0]: (g["status"], g["outputs"]) for r, g in zip(self.ROWS, got)}
+                self.assertEqual(st[1], ("ok", [16777214]))
+                self.assertEqual([st[x][0] for x in range(2, 8)], ["check_failed"] * 6)
+                self.assertEqual([st[x][0] for x in (8, 9, 10, 11)],
+                                 ["incomplete"] * 3 + ["fail"])
+                _e, got, _w = self.check("fan_sum_back/2", opts)
+                st = {r[0]: g["status"] for r, g in zip(self.ROWS, got)}
+                # Node 2's partial 16777220 is the error, on every walk
+                # through it; node 3 alone adds 4.
+                self.assertEqual([st[x] for x in (1, 2, 3)], ["ok", "check_failed", "check_failed"])
+
+    def test_no_range_proof_sums(self):
+        for pred, reason in (("fan_sum_expr/2", "addend_template_range_unknown(sum)"),
+                             ("fan_sum_tpl/2", "aggregate_template_not_fresh"),
+                             ("fan_sum_cond/2", "aggregate_not_on_path")):
+            with self.subTest(predicate=pred):
+                export, _got, _want = self.check(pred, {"passes": 2})
+                site = self.site(export)
+                self.assertFalse(site["resumed"])
+                self.assertEqual(site["reason"], reason)
+
+    def test_count_fixtures_unchanged(self):
+        # The count fixtures keep their caps and their reasons.
+        export = self.lower("fan_twice/2", {"passes": 2})
+        site = self.site(export)
+        self.assertEqual(site["count_caps"], [3, 3])
+        self.assertEqual(site["addend_ranges"],
+                         [{"op": "count", "slots": 3, "template": [1, 1], "range": [0, 3]}] * 2)
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class BudgetTest(unittest.TestCase):
+    """Note §9: a kernel size limit, max_ops, picks the fewest passes that
+    fit; checked against the fixed-pass kernels' sizes, the pass model and
+    SWI. These are host passes, so the limit is given with in_kernel false
+    (note §11.10); the in-kernel default is DefaultInKernelTest."""
+
+    def lower(self, parents, k, **opts):
+        if "max_ops" in opts:
+            opts.setdefault("in_kernel", False)
+        return R.lower([], "walk_distance/3", tree_facts(parents),
+                       program_text=walk_text(k), options=opts)
+
+    @classmethod
+    def setUpClass(cls):
+        # The kernel size of each candidate at K = 64 (the single pass is
+        # P = 1), from the fixed-pass lowering.
+        cls.sizes = {1: len(R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                                    program_text=walk_text(64))["case"]["ops"])}
+        for p in (2, 3, 4, 9, 65):
+            e = R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                        program_text=walk_text(64), options={"passes": p})
+            cls.sizes[p] = len(e["case"]["ops"])
+
+    def test_fewest_passes_that_fit(self):
+        s = self.sizes
+        for limit, want in ((s[1], 1), (s[1] - 1, 2), (s[2], 2), (s[2] - 1, 3),
+                            (s[4], 4), (s[9], 9), (s[65], 65)):
+            export = self.lower(DECL_TREE, 64, max_ops=limit)
+            b = export["budget"]
+            self.assertEqual(b["passes"], want, limit)
+            self.assertEqual(b["ops"], len(export["case"]["ops"]))
+            self.assertEqual(b["ops"], s[want], limit)
+            self.assertLessEqual(b["ops"], limit)
+            self.assertEqual(b["probe_ops"], None if want == 1 else s[65])
+            self.assertTrue(b["complete"])
+            trials = b["trials"]
+            self.assertEqual([t["result"] for t in trials],
+                             ["too_large"] * (len(trials) - 1) + ["fits"], limit)
+            self.assertEqual(trials[-1]["passes"], want)
+            for t in trials[:-1]:
+                if t["passes"] in s:
+                    self.assertGreater(s[t["passes"]], limit)
+            if want > 1:
+                self.assertEqual(export["loop"]["passes"], want)
+                self.assertEqual(R.RowPredicate(export).passes, want)
+
+    def test_candidates_skip_repeated_levels(self):
+        export = self.lower(DECL_TREE, 64, max_ops=self.sizes[65])
+        trials = export["budget"]["trials"]
+        self.assertEqual([t["passes"] for t in trials],
+                         [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 17, 22, 33, 65])
+        self.assertIsNone(trials[0]["levels"])            # the single pass
+        self.assertEqual([l["levels"] for l in trials[1]["levels"]], [33, 33])
+        self.assertEqual([l["predicate"] for l in trials[1]["levels"]], ["depth_of/2", "walk/5"])
+
+    def test_unrelated_large_bound(self):
+        # [dot] on 97ab1fe: a bound the predicate never reaches does not
+        # make candidates, and a kernel that fits is tried first.
+        text = walk_text(64) + ":- ptx_bound(unused/1, max_depth(1000000)).\n"
+        export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=text,
+                         options={"max_ops": 10 ** 6})
+        self.assertEqual([t["passes"] for t in export["budget"]["trials"]], [1])
+        self.assertIsNone(export["budget"]["probe_ops"])
+        export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=text,
+                         options={"max_ops": self.sizes[65]})
+        trials = export["budget"]["trials"]
+        self.assertEqual([t["passes"] for t in trials][-1], 65)
+        self.assertEqual(len(trials), 16)
+        self.assertTrue(all(l["predicate"] != "unused/1" for t in trials[1:] for l in t["levels"]))
+
+    def test_candidates_by_levels_vector(self):
+        # [dot] on b3dc2b5: with bounds 64 and 11, P = 11 and P = 12 give
+        # depth_of/2 the same six levels, but walk/5 two and then one, so
+        # both are candidates; a P that changes neither is skipped.
+        text = walk_text(64).replace(":- ptx_bound(walk/5, max_depth(64)).",
+                                     ":- ptx_bound(walk/5, max_depth(11)).")
+        smallest = len(R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=text,
+                               options={"passes": 65})["case"]["ops"])
+        export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=text,
+                         options={"max_ops": smallest})
+        by_p = {t["passes"]: [l["levels"] for l in t["levels"]]
+                for t in export["budget"]["trials"][1:]}     # [0] is the single pass
+        self.assertEqual(by_p[11], [6, 2])
+        self.assertEqual(by_p[12], [6, 1])
+        self.assertNotIn(14, by_p)                        # [5, 1], as P = 13
+        self.assertEqual(by_p[13], [5, 1])
+        vecs = list(by_p.values())
+        self.assertEqual(len(vecs), len({tuple(v) for v in vecs}))
+
+    def test_fits_stays_single_pass(self):
+        export = self.lower(DECL_TREE, 64, max_ops=10 ** 6)
+        self.assertNotIn("loop", export)
+        self.assertNotIn("state_inputs", export)
+        self.assertEqual(export["budget"]["passes"], 1)
+        self.assertEqual(export["budget"]["max_passes_needed"], 1)
+        rp = R.RowPredicate(export)
+        self.assertEqual((rp.passes, rp.default_max_passes), (1, 3))
+
+    def test_max_passes_needed(self):
+        # Sum over the three resumed sites of ceil((K + 1) / L), minus 2.
+        for p, want in ((2, 4), (3, 7), (4, 10)):
+            export = self.lower(DECL_TREE, 64, max_ops=self.sizes[p])
+            self.assertEqual(export["budget"]["max_passes_needed"], want, p)
+            rp = R.RowPredicate(export)
+            self.assertEqual(rp.default_max_passes, want)
+        # Fixed passes keep their default.
+        self.assertEqual(R.RowPredicate(self.lower(DECL_TREE, 64, passes=2)).default_max_passes, 3)
+
+    def test_bound_against_model_and_swi(self):
+        # K = 6 on a random tree with nodes past the bound: at each limit,
+        # no row needs more than max_passes_needed passes, and with that
+        # many every row equals SWI.
+        parents = random_tree(40, 3)
+        facts = tree_facts(parents)
+        rows = [[a, b] for a in range(0, 42, 2) for b in range(1, 41, 3)]
+        want = R.oracle([], "walk_distance/3", facts, rows, program_text=walk_text(6))
+        single = len(self.lower(parents, 6)["case"]["ops"])
+        seen = set()
+        for limit in (single, single - 1, 400, 300):
+            try:
+                export = self.lower(parents, 6, max_ops=limit)
+            except R.Refused:
+                continue
+            b = export["budget"]
+            seen.add(b["passes"])
+            rp = R.RowPredicate(export)
+            got = rp.run_cpu(rows, passes=b["max_passes_needed"])
+            self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)],
+                             [True] * len(rows), limit)
+            if b["passes"] > 1:
+                levels = export["loop"]["sites"][0]["levels_per_pass"]
+                need = max(walk_passes(parents, r[0], r[1], 6, levels)[0]
+                           for r in rows if all(1 <= x <= 40 for x in r))
+                self.assertLessEqual(need, b["max_passes_needed"], limit)
+        self.assertGreater(len(seen), 1)
+
+    def test_depth_64_fixture_meets_the_bound(self):
+        # [dot]'s fixture needs exactly max_passes_needed passes at P = 2.
+        parents, left, right = two_leaves(64)
+        export = self.lower(parents, 64, max_ops=self.sizes[2])
+        self.assertEqual(export["budget"]["passes"], 2)
+        rp = R.RowPredicate(export)
+        n = export["budget"]["max_passes_needed"]
+        self.assertEqual(n, 4)
+        self.assertTrue(rp.run_cpu([[left, right]], passes=n - 1)[0]["resumable"])
+        self.assertEqual(rp.run_cpu([[left, right]], passes=n)[0]["outputs"], [128])
+
+    def test_refusals(self):
+        with self.assertRaises(R.Refused) as cm:
+            self.lower(DECL_TREE, 64, max_ops=self.sizes[65] - 1)
+        self.assertIn("kernel_too_large", str(cm.exception))
+        self.assertIn(f"probe_ops({self.sizes[65]})", str(cm.exception))
+        with self.assertRaises(R.Refused) as cm:
+            self.lower(DECL_TREE, 64, max_ops=2000, plan_work=50)
+        self.assertIn("kernel_size_unknown", str(cm.exception))
+        for opts in ({"max_ops": 2000, "passes": 2}, {"max_ops": 2000, "levels_per_pass": 5},
+                     {"plan_work": 100}, {"max_ops": 0}):
+            with self.assertRaises(R.Refused, msg=str(opts)):
+                self.lower(DECL_TREE, 64, **opts)
+        # A site that is not resumed is unrolled in every candidate; the
+        # refusal names it.
+        facts = tree_facts([0, 1, 2, 3, 4, 5, 6, 7])
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "guarded/2", facts, program_text=LOOP_PROGRAMS, options={"max_ops": 5})
+        self.assertIn("gd/2", str(cm.exception))
+        self.assertIn("after_call", str(cm.exception))
+        export = R.lower([], "guarded/2", facts, program_text=LOOP_PROGRAMS,
+                         options={"max_ops": 10 ** 6})
+        self.assertEqual([t["passes"] for t in export["budget"]["trials"]], [1])
+
+    def test_no_bounded_recursion(self):
+        text = ":- mode(inc(+, -)).\ninc(X, Y) :- Y is X + 1.\n"
+        export = R.lower([], "inc/2", "", program_text=text, options={"max_ops": 100})
+        self.assertEqual(export["budget"]["passes"], 1)
+        self.assertIsNone(export["budget"]["probe_ops"])
+        with self.assertRaises(R.Refused) as cm:
+            R.lower([], "inc/2", "", program_text=text, options={"max_ops": 1})
+        self.assertIn("kernel_too_large", str(cm.exception))
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class DefaultInKernelTest(unittest.TestCase):
+    """Note §11.10: under max_ops, the in-kernel loop is the default when the
+    limit forces passes; in_kernel false keeps host passes. Fixed passes
+    stay host passes, and a single pass that fits stays one."""
+
+    def lower(self, parents, k, **opts):
+        return R.lower([], "walk_distance/3", tree_facts(parents),
+                       program_text=walk_text(k), options=opts)
+
+    @classmethod
+    def setUpClass(cls):
+        cls.size4 = len(R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                                program_text=walk_text(64), options={"passes": 4})["case"]["ops"])
+
+    def test_default_is_the_explicit_in_kernel_export(self):
+        for limit in (2000, self.size4):
+            default = self.lower(DECL_TREE, 64, max_ops=limit)
+            self.assertEqual(default, self.lower(DECL_TREE, 64, max_ops=limit, in_kernel=True))
+            self.assertEqual(default["loop"]["in_kernel"],
+                             {"max_trips": default["budget"]["max_passes_needed"], "trips": False})
+            self.assertEqual(R.RowPredicate(default).ptx,
+                             R.RowPredicate(self.lower(DECL_TREE, 64, max_ops=limit,
+                                                       in_kernel=True)).ptx)
+            rp = R.RowPredicate(default)
+            self.assertEqual((rp.passes, rp.default_max_passes), (1, 1))
+            self.assertEqual(rp.kernel_inputs, rp.inputs + ["go"])
+
+    def test_host_passes_differ_only_in_the_mode(self):
+        # The opt-out is today's host-pass export: the same search, the
+        # same body; only loop.in_kernel is absent, and the kernel keeps
+        # its state columns and resumable output.
+        for limit in (2000, self.size4):
+            default = self.lower(DECL_TREE, 64, max_ops=limit)
+            host = self.lower(DECL_TREE, 64, max_ops=limit, in_kernel=False)
+            self.assertNotIn("in_kernel", host["loop"])
+            stripped = dict(default, loop={k: v for k, v in default["loop"].items()
+                                           if k != "in_kernel"})
+            self.assertEqual(stripped, host)
+            rp = R.RowPredicate(host)
+            self.assertEqual(rp.passes, host["budget"]["passes"])
+            self.assertEqual(rp.default_max_passes, host["budget"]["max_passes_needed"])
+            self.assertEqual(rp.kernel_outputs[-1], "resumable")
+
+    def test_single_pass_fit_and_fixed_passes(self):
+        fit = self.lower(DECL_TREE, 64, max_ops=10 ** 6)
+        self.assertNotIn("loop", fit)
+        for opts in ({"in_kernel": True}, {"in_kernel": False}, {"trips": True},
+                     {"in_kernel": True, "trips": True}):
+            self.assertEqual(self.lower(DECL_TREE, 64, max_ops=10 ** 6, **opts), fit, opts)
+        self.assertFalse(R.RowPredicate(self.lower(DECL_TREE, 64, max_ops=10 ** 6,
+                                                   trips=True)).trips)
+        # Fixed schedules are not chosen by a limit: host passes, as before.
+        for opts in ({"passes": 2}, {"levels_per_pass": 5}):
+            self.assertNotIn("in_kernel", self.lower(DECL_TREE, 64, **opts)["loop"], opts)
+
+    def test_json_in_kernel_absent_true_false(self):
+        absent = self.lower(DECL_TREE, 64, max_ops=2000)
+        true = self.lower(DECL_TREE, 64, max_ops=2000, in_kernel=True)
+        false = self.lower(DECL_TREE, 64, max_ops=2000, in_kernel=False)
+        self.assertEqual(absent, true)
+        self.assertIn("in_kernel", absent["loop"])
+        self.assertNotIn("in_kernel", false["loop"])
+        # Anything else is an input error of the CLI, before the lowering.
+        with self.assertRaises(RuntimeError) as cm:
+            self.lower(DECL_TREE, 64, max_ops=2000, in_kernel="yes")
+        self.assertIn("in_kernel", str(cm.exception))
+
+    def test_trips_and_refusals(self):
+        e = self.lower(DECL_TREE, 64, max_ops=2000, trips=True)       # in-kernel implied
+        self.assertEqual(e["loop"]["in_kernel"]["trips"], True)
+        self.assertEqual(R.RowPredicate(e).kernel_outputs[-1], "trips")
+        for opts, why in (({"max_ops": 2000, "in_kernel": False, "trips": True},
+                           "loop_trips_without_in_kernel"),
+                          ({"max_ops": 10 ** 6, "in_kernel": False, "trips": True},
+                           "loop_trips_without_in_kernel"),
+                          ({"in_kernel": False}, "loop_host_passes_without_max_ops"),
+                          ({"passes": 2, "in_kernel": False}, "loop_host_passes_without_max_ops"),
+                          ({"trips": True}, "loop_trips_without_in_kernel")):
+            with self.assertRaises(R.Refused, msg=str(opts)) as cm:
+                self.lower(DECL_TREE, 64, **opts)
+            self.assertIn(why, str(cm.exception), opts)
+
+    def test_runtime_pass_cap_refused(self):
+        # [dot]: the trips are compiled in, so a pass count is refused, not
+        # ignored; the old short cap is the host-pass export's.
+        parents, left, right = two_leaves(64)
+        size2 = len(self.lower(parents, 64, passes=2)["case"]["ops"])
+        default = R.RowPredicate(self.lower(parents, 64, max_ops=size2))
+        with self.assertRaises(ValueError):
+            default.run_cpu([[left, right]], passes=2)
+        self.assertEqual(default.run_cpu([[left, right]])[0]["outputs"], [128])
+        host = R.RowPredicate(self.lower(parents, 64, max_ops=size2, in_kernel=False))
+        self.assertTrue(host.run_cpu([[left, right]], passes=2)[0]["resumable"])
+        self.assertEqual(host.run_cpu([[left, right]], passes=4)[0]["outputs"], [128])
+
+    def test_parity_with_host_passes_and_swi(self):
+        for parents, k, limit, rows in (
+                (random_tree(40, 5), 6, 400,
+                 [[a, b] for a in range(1, 41, 3) for b in range(0, 42, 4)]),
+                (DECL_TREE, 64, 2000, [[a, b] for a in range(0, 9) for b in range(0, 9)])):
+            facts = tree_facts(parents)
+            default = self.lower(parents, k, max_ops=limit)
+            self.assertIn("in_kernel", default["loop"], (k, limit))
+            host = R.RowPredicate(self.lower(parents, k, max_ops=limit, in_kernel=False))
+            got = R.RowPredicate(default).run_cpu(rows)
+            want = host.run_cpu(rows, passes=host.default_max_passes)
+            swi = R.oracle([], "walk_distance/3", facts, rows, program_text=walk_text(k))
+            strip = lambda d: {x: v for x, v in d.items() if x not in ("passes", "resumable")}
+            for r, g, w, o in zip(rows, got, want, swi):
+                self.assertEqual(strip(g), strip(w), (k, r))
+                self.assertTrue(R.same_result(g, o), (k, r, g, o))
+
+
+@unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")
+class TorchDefaultInKernelTest(unittest.TestCase):
+    """Note §11.10: the op of a default export is one launch, and a pass
+    count or cap given to it is refused."""
+
+    def test_op(self):
+        parents, left, right = two_leaves(64)
+        size2 = len(R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
+                            options={"passes": 2})["case"]["ops"])
+        export = R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
+                         options={"max_ops": size2})
+        op = R.RowPredicateOp(export)
+        launches = []
+        real = op._launch
+        op._launch = lambda kin: (launches.append(int(kin.shape[0])), real(kin))[1]
+        x = torch.tensor([[left, right], [left, 1], [2, 1]])
+        outs, bad, status = op(x)
+        self.assertEqual(outs.tolist(), [[128], [64], [1]])
+        self.assertEqual(launches, [3])                       # one row-kernel launch
+        self.assertEqual(op.checked(x)["outputs"].tolist(), [[128], [64], [1]])
+        self.assertEqual(launches, [3, 3])                    # checked adds none
+        # The opt-out: host passes, its fixed passes then the retries.
+        host = R.RowPredicateOp(R.lower([], "walk_distance/3", tree_facts(parents),
+                                        program_text=walk_text(64),
+                                        options={"max_ops": size2, "in_kernel": False}))
+        hl = []
+        hreal = host._launch
+        host._launch = lambda kin: (hl.append(int(kin.shape[0])), hreal(kin))[1]
+        self.assertEqual(host.checked(x)["outputs"].tolist(), [[128], [64], [1]])
+        self.assertEqual(hl, [3, 3, 2, 1])                    # 2 passes, then rows 0 and 1, then row 0
+        for kw in ({"max_passes": 2}, {"max_passes": 10}, {"passes": 1}):
+            with self.assertRaises(ValueError, msg=str(kw)):
+                op.checked(x, **kw)
+            with self.assertRaises(ValueError, msg=str(kw)):
+                op.run(x, **kw)
+
+
+
+
+def synth_case(wires, ops, tables=None):
+    """A hand-written row circuit: ``wires`` name -> (lo, hi, init)."""
+    tables = tables or {}
+    return {
+        "decls": {"wires": [{"name": n, "grid": [lo, hi]} for n, (lo, hi, _i) in wires.items()],
+                  "tables": [{"name": n, "grid": list(g)} for n, (g, _v) in tables.items()]},
+        "state0": {"wires": {n: i for n, (_lo, _hi, i) in wires.items()},
+                   "tables": {n: list(v) for n, (_g, v) in tables.items()}},
+        "ops": ops,
+    }
+
+
+def synth_prog(extra_wires, ops, tables=None, pairs=(("s_in", "s_out"),), max_trips=5):
+    """A synthetic pass kernel: always incomplete and resumable, with
+    ``extra_wires`` and ``ops`` after that; then host-pass and looped forms."""
+    wires = {"fail": (0, 1, 0), "incomplete": (0, 1, 0), "resumable": (0, 1, 0)}
+    wires.update(extra_wires)
+    ops = [{"op": "affine", "out": "incomplete", "bias": 1, "terms": []},
+           {"op": "affine", "out": "resumable", "bias": 1, "terms": []}] + ops
+    case = synth_case(wires, ops, tables)
+    host = C.latch_resumable(C.lower_circuit(case, assume_grids=True))
+    loop = C.loop_program(host, list(pairs), max_trips=max_trips, trips="trips")
+    return case, host, loop
+
+
+def run_synth(prog, case, inputs, outputs):
+    init = dict(case["state0"]["wires"])
+    tables = [float(v) for n in prog.table_names for v in case["state0"]["tables"][n]]
+    return C.simulate_row(prog, inputs=inputs, outputs=outputs, init=init, tables=tables)
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class InKernelLoopTest(unittest.TestCase):
+    """Note §11: the pass kernel looped inside one row-kernel launch, against
+    the checked wrapper (host passes), SWI and [dot]'s fixtures."""
+
+    def lower(self, parents, k, **opts):
+        return R.lower([], "walk_distance/3", tree_facts(parents),
+                       program_text=walk_text(k), options=opts)
+
+    def test_export_and_options(self):
+        export = self.lower(DECL_TREE, 64, in_kernel=True)
+        self.assertEqual(export["loop"]["passes"], 2)                 # the default body
+        self.assertEqual(export["loop"]["in_kernel"], {"max_trips": 4, "trips": False})
+        rp = R.RowPredicate(export)
+        self.assertEqual(rp.kernel_inputs, rp.inputs + ["go"])
+        self.assertEqual(rp.kernel_outputs, rp.outputs)               # no state, no resumable
+        self.assertEqual(rp.passes, 1)
+        e3 = self.lower(DECL_TREE, 64, in_kernel=True, passes=3, trips=True)
+        self.assertEqual(e3["loop"]["in_kernel"], {"max_trips": 7, "trips": True})
+        self.assertEqual(R.RowPredicate(e3).kernel_outputs[-1], "trips")
+        # With a size limit: §9.2's search unchanged, the loop on top.
+        size4 = len(self.lower(DECL_TREE, 64, passes=4)["case"]["ops"])
+        eb = self.lower(DECL_TREE, 64, in_kernel=True, max_ops=size4)
+        self.assertEqual(eb["budget"]["passes"], 4)
+        self.assertEqual(eb["loop"]["in_kernel"]["max_trips"], eb["budget"]["max_passes_needed"])
+        # A single pass that fits stays one, with no loop.
+        e1 = self.lower(DECL_TREE, 64, in_kernel=True, max_ops=10 ** 6)
+        self.assertNotIn("loop", e1)
+        with self.assertRaises(R.Refused) as cm:
+            self.lower(DECL_TREE, 64, trips=True)
+        self.assertIn("loop_trips_without_in_kernel", str(cm.exception))
+
+    def compare(self, parents, k, rows, **opts):
+        facts = tree_facts(parents)
+        export = self.lower(parents, k, in_kernel=True, trips=True, **opts)
+        body = {o: v for o, v in opts.items()} or {"passes": 2}
+        if "max_ops" in body:
+            body["in_kernel"] = False                  # host passes (note §11.10)
+        host = R.RowPredicate(self.lower(parents, k, **body))
+        t = export["loop"]["in_kernel"]["max_trips"]
+        got = R.RowPredicate(export).run_cpu(rows)
+        want = host.run_cpu(rows, passes=t)
+        swi = R.oracle([], "walk_distance/3", facts, rows, program_text=walk_text(k))
+        for r, g, w, o in zip(rows, got, want, swi):
+            self.assertFalse(w.get("resumable", False), (r, w))       # t passes suffice
+            strip = lambda d: {x: v for x, v in d.items() if x not in ("passes", "resumable")}
+            self.assertEqual(strip(g), strip(w), (opts, r))
+            self.assertEqual(g.get("passes"), w.get("passes"), (opts, r))   # trips = passes used
+            self.assertFalse(g.get("resumable", False))
+            self.assertTrue(R.same_result(g, o), (opts, r, g, o))
+        return got
+
+    def test_parity_small_bound(self):
+        parents = random_tree(40, 3)
+        rows = [[a, b] for a in range(0, 42, 2) for b in range(1, 41, 3)]
+        self.compare(parents, 6, rows)
+        got = self.compare(parents, 6, rows, levels_per_pass=1)
+        self.assertIn(19, [g.get("passes") for g in got])               # some finish on T
+
+    def test_parity_with_a_size_limit(self):
+        parents = random_tree(40, 5)
+        rows = [[a, b] for a in range(1, 41, 3) for b in range(0, 42, 4)]
+        self.compare(parents, 6, rows, max_ops=400)
+
+    def test_depth_64_fixture(self):
+        # [dot]: two depth-64 leaves under the root take 4 trips at L = 33,
+        # which is T: a row can finish on T.
+        parents, left, right = two_leaves(64)
+        export = self.lower(parents, 64, in_kernel=True, trips=True)
+        rp = R.RowPredicate(export)
+        rows = [[left, right], [left, left], [left, 1], [right, 2], [0, 1]]
+        got = rp.run_cpu(rows)
+        self.assertEqual([g["outputs"] for g in got], [[128], [0], [64], [65], [0]])
+        self.assertEqual([g.get("passes") for g in got[:4]],
+                         [walk_passes(parents, a, b, 64, 33)[0] for a, b in rows[:4]])
+        self.assertEqual(got[0]["passes"], 4)
+        self.assertEqual(got[4]["bad"], 1)
+
+    def test_capped_row_is_terminal(self):
+        # [dot]: beside a row that finishes on T, a row that still wants a
+        # trip at T ends incomplete and not resumable (no state, no resume).
+        parents, left, right = two_leaves(64)
+        export = self.lower(parents, 64, in_kernel=True, trips=True)
+        export["loop"]["in_kernel"]["max_trips"] = 3       # one short for the fixture
+        rp = R.RowPredicate(export)
+        got = rp.run_cpu([[left, right], [left, 1]])
+        self.assertEqual((got[0]["status"], got[0]["resumable"], got[0]["passes"]),
+                         ("incomplete", False, 3))
+        self.assertEqual((got[1]["outputs"], got[1]["passes"]), ([64], 3))   # needs exactly 3
+
+    def test_paranoid_same_results(self):
+        parents = random_tree(30, 2)
+        rows = [[a, b] for a in range(0, 32, 3) for b in range(1, 31, 4)]
+        export = self.lower(parents, 6, in_kernel=True, trips=True)
+        plain = R.RowPredicate(export)
+        paranoid = R.RowPredicate(export, paranoid=True)
+        self.assertGreater(len(paranoid.prog.checks), len(plain.prog.checks))
+        self.assertEqual(paranoid.run_cpu(rows), plain.run_cpu(rows))
+
+    def test_go_zero_runs_one_trip(self):
+        parents, left, right = two_leaves(64)
+        rp = R.RowPredicate(self.lower(parents, 64, in_kernel=True, trips=True))
+        inputs = {"in_1": float(left), "in_2": float(right)}
+        for go, trips in ((1.0, 4), (0.0, 1)):
+            vals, st, _v, _b = C.simulate_row(rp.prog, inputs={**inputs, "go": go},
+                                              outputs=rp.kernel_outputs, init=rp.init,
+                                              tables=rp.host_tables)
+            self.assertEqual(vals[-1], trips)
+            self.assertEqual(st, R.ROW_OK if go else R.ROW_INCOMPLETE)
+
+    def test_back_edge_checks_and_copy(self):
+        # The walk's unproved carried values are each site's phase and level
+        # (§11.3); the copy covers exactly the declared state pairs.
+        export = self.lower(DECL_TREE, 64, in_kernel=True)
+        rp = R.RowPredicate(export)
+        host = R.RowPredicate(self.lower(DECL_TREE, 64, passes=2))
+        extra = rp.prog.checks[len(host.prog.checks):]
+        self.assertEqual(sorted(c.context for c in extra),
+                         sorted(f"s{i}_{f}_in" for i in (1, 2, 3) for f in ("phase", "level")))
+        ir = rp.prog.ir
+        b = [i for i, ins in enumerate(ir) if ins[0] == "bra"]
+        self.assertEqual(len(b), 1)
+        n = len(rp.state_in)
+        copies = ir[b[0] - n - 1:b[0] - 1]
+        cont = ir[b[0]][1]
+        # Guarded on the back edge: dst = cont ? tmp : dst ([dot] on 8a9ab81).
+        self.assertTrue(all(ins[0] == "selp" and ins[4] == ins[2] and ins[5] == cont
+                            for ins in copies), copies[:2])
+        loaded = {ins[2]: ins[1] for ins in ir if ins[0] == "ld_wire"}
+        names = rp.prog.wire_names
+        self.assertEqual({ins[2] for ins in copies},
+                         {loaded[names.index(w)] for w in rp.state_in})
+        self.assertEqual((rp.ptx.count("bra $LOOP;"), rp.ptx.count("$LOOP:")), (1, 1))
+
+
+class SyntheticLoopTest(unittest.TestCase):
+    """[dot]'s synthetic fixtures for note §11 (no SWI needed)."""
+
+    WIRES = {"x": (-M, M, 0), "v": (-M, M, 0), "s_in": (0, 2, 0), "s_out": (-M, M, 0)}
+
+    def test_latched_row_is_not_resumable(self):
+        # A pass that latches (index_read out of range) with its sites
+        # suspended: host passes no longer retry it, and the loop stops.
+        ops = [{"op": "index_read", "out": "v", "table": "t", "index": "x"},
+               {"op": "affine", "out": "s_out", "bias": 0, "terms": [{"w": 1, "x": "s_in"}]}]
+        case, host, loop = synth_prog(self.WIRES, ops, {"t": ((0, 10), [5, 6, 7])})
+        for x, resumable in ((1, 1.0), (5, 0.0)):
+            vals, st, _v, _b = run_synth(host, case, {"x": x, "s_in": 0}, ["resumable"])
+            self.assertEqual((vals, st), ([resumable], R.ROW_INCOMPLETE), x)
+        vals, st, _v, _b = run_synth(loop, case, {"x": 5, "s_in": 0, "go": 1}, ["trips"])
+        self.assertEqual((vals, st), ([1.0], R.ROW_INCOMPLETE))
+        # In range it goes round until the cap, and ends incomplete there.
+        vals, st, _v, _b = run_synth(loop, case, {"x": 1, "s_in": 0, "go": 1}, ["trips"])
+        self.assertEqual((vals, st), ([5.0], R.ROW_INCOMPLETE))
+
+    def test_invalid_carried_phase(self):
+        # s_out = s_in + 1 leaves s_in's grid 0..2 on the third trip: the
+        # back-edge check fails, with its own number, and no next trip runs.
+        ops = [{"op": "affine", "out": "s_out", "bias": 1, "terms": [{"w": 1, "x": "s_in"}]}]
+        case, host, loop = synth_prog(self.WIRES, ops)
+        k = len(host.checks)
+        self.assertEqual([(c.kind, c.context) for c in loop.checks[k:]], [("grid", "s_in")])
+        vals, st, viol, bad = run_synth(loop, case, {"s_in": 0, "go": 1}, ["trips", "s_out"])
+        self.assertEqual((st, viol, bad), (R.ROW_CHECK_FAILED, k, 3.0))
+        self.assertEqual(vals, [3.0, 3.0])
+
+    def test_state_kept_on_exit(self):
+        # [dot] on 8a9ab81: an output that reads s_in gets the last trip's
+        # s_in, not the s_out the copy would have proposed after it.
+        ops = [{"op": "affine", "out": "s_out", "bias": 1, "terms": [{"w": 1, "x": "s_in"}]}]
+        wires = dict(self.WIRES, s_in=(-M, M, 0))
+        case, _host, loop = synth_prog(wires, ops, max_trips=3)
+        vals, st, _v, _b = run_synth(loop, case, {"s_in": 0, "go": 1}, ["trips", "s_in", "s_out"])
+        self.assertEqual((vals, st), ([3.0, 2.0, 3.0], R.ROW_INCOMPLETE))
+
+    def test_trip_cap_is_exact(self):
+        # [dot]: the f32 trip counter counts exactly up to 2^24.
+        ops = [{"op": "affine", "out": "s_out", "bias": 0, "terms": [{"w": 1, "x": "s_in"}]}]
+        _case, host, _loop = synth_prog(self.WIRES, ops)
+        C.loop_program(host, [("s_in", "s_out")], max_trips=M)
+        for bad in (M + 1, 0, 2.0):
+            with self.assertRaises(ValueError, msg=str(bad)):
+                C.loop_program(host, [("s_in", "s_out")], max_trips=bad)
+
+    def test_pass_local_value_does_not_persist(self):
+        # loc = loc + 1 reads loc's start value in every pass; if it carried
+        # across trips it would count them.
+        wires = dict(self.WIRES, loc=(-M, M, 0))
+        ops = [{"op": "affine", "out": "loc", "bias": 1, "terms": [{"w": 1, "x": "loc"}]},
+               {"op": "affine", "out": "s_out", "bias": 0, "terms": [{"w": 1, "x": "s_in"}]}]
+        case, _host, loop = synth_prog(wires, ops, max_trips=4)
+        vals, st, _v, _b = run_synth(loop, case, {"s_in": 0, "go": 1}, ["trips", "loc"])
+        self.assertEqual((vals, st), ([4.0, 1.0], R.ROW_INCOMPLETE))
+
+
+@unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")
+class TorchOpTest(unittest.TestCase):
+    """RowPredicateOp on CPU tensors: the same composition as run_cpu, in
+    tensor ops (the CUDA path runs these on the device)."""
+
+    def same_as_run_cpu(self, export, rows):
+        op = R.RowPredicateOp(export)
+        outs, bad, status = op(torch.tensor(rows, dtype=torch.int64))
+        got = [{"status": R.STATUS_NAMES[int(s)], "outputs": o, "bad": int(b)}
+               for o, b, s in zip(outs.tolist(), bad.tolist(), status.tolist())]
+        want = op.rp.run_cpu(rows)
+        self.assertEqual(got, want)
+        self.assertEqual(outs.dtype, torch.int32)
+
+    def test_near(self):
+        export = R.lower([DEFINITION, NEAR], "near/4", tree_facts(DECL_TREE))
+        rows = [[a, b, k] for a in (-1, 0, 1, 4, 7, 8) for b in (0, 2, 5, 9) for k in (0, 2)]
+        rows += [[1, 2, M + 1], [-M - 5, 1, 1]]
+        self.same_as_run_cpu(export, rows)
+
+    def test_edge_cases(self):
+        for pred, rows in (("weight/3", [[u, v] for u in ID_RANGE for v in ID_RANGE]),
+                           ("masked/3", [[-5000, 10000], [5000, 10000], [3, -4]]),
+                           ("cond_label/2", [[x] for x in ID_RANGE])):
+            export = R.lower([], pred, CASE_FACTS, program_text=CASES, options=IDS)
+            self.same_as_run_cpu(export, rows)
+
+    def test_walk_and_incomplete(self):
+        # Slice 3: an unrolled recursion, with incomplete rows in the batch.
+        export = R.lower([], "walk_distance/3", tree_facts(DECL_TREE),
+                         program_text=walk_text(2))
+        rows = [[a, b] for a in range(-1, 10) for b in (0, 1, 4, 7, 8)]
+        self.same_as_run_cpu(export, rows)
+        export = R.lower([], "no_root_path/2", INCOMPLETE_FACTS, program_text=INCOMPLETE)
+        self.same_as_run_cpu(export, [[x] for x in range(0, 11)])
+
+    def test_float_inputs_refused(self):
+        export = R.lower([], "weight/3", CASE_FACTS, program_text=CASES, options=IDS)
+        with self.assertRaises(TypeError):
+            R.RowPredicateOp(export)(torch.zeros((1, 2)))
+
+    def test_wide_unsigned_refused(self):
+        # A uint64 2^64 - 1 would wrap to -1 if narrowed to int64 first.
+        if not hasattr(torch, "uint64"):
+            self.skipTest("this torch has no uint64")
+        export = R.lower([], "weight/3", CASE_FACTS, program_text=CASES, options=IDS)
+        with self.assertRaises(TypeError):
+            R.RowPredicateOp(export)(torch.zeros((1, 2), dtype=torch.uint64))
+
+    def test_input_boundaries(self):
+        export = R.lower([DEFINITION, NEAR], "near/4", tree_facts(DECL_TREE))
+        self.same_as_run_cpu(export, [[2 ** 63 - 1, 3, 1], [-(2 ** 63), 3, 1], [2, 3, M + 1],
+                                      [2, 3, -M], [9, 0, 1], [3, 0, M + 9]])
+        export = R.lower([DEFINITION, NEAR], "weighted_distance/4", tree_facts(DECL_TREE))
+        self.same_as_run_cpu(export, [[4, 5, 3], [9, 5, 1], [4, 7, 4000000], [2, 3, M + 1]])
+
+
+@unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")
+class TorchStablePackTest(unittest.TestCase):
+    """Note §10.7 through the op on CPU tensors: rows with no answer have
+    zero columns, whatever their clauses stored."""
+
+    def test_op(self):
+        for pred, rows in PACK_CASES.items():
+            want = R.oracle([], pred, PACK_FACTS, rows, program_text=PACK)
+            op = R.RowPredicateOp(R.lower([], pred, PACK_FACTS, program_text=PACK))
+            outs, bad, status = op(torch.tensor(rows, dtype=torch.int64))
+            for row, o, b, s, w in zip(rows, outs.tolist(), bad.tolist(), status.tolist(), want):
+                g = {"status": R.STATUS_NAMES[s], "bad": b, "outputs": op.rp.head_values(o)}
+                self.assertTrue(R.same_result(g, w), (pred, row, g, w))
+                if g["status"] != "ok" or b:
+                    self.assertEqual(o, [0] * len(o), (pred, row))
+
+    def test_checked_loops(self):
+        # The calls GPU check 26 makes on lists beside a resumed recursion.
+        for pred in ("list_depth/3", "depth_list/3"):
+            rows = PACK_CASES[pred]
+            want = R.oracle([], pred, PACK_FACTS, rows, program_text=PACK)
+            for options, cap in (({"passes": 5}, {"max_passes": 5}),
+                                 ({"passes": 2}, {"max_passes": 3}),
+                                 ({"passes": 2, "in_kernel": True}, {}),
+                                 ({"passes": 5, "in_kernel": True, "trips": True}, {})):
+                op = R.RowPredicateOp(R.lower([], pred, PACK_FACTS, program_text=PACK,
+                                              options=options))
+                r = op.checked(torch.tensor(rows, dtype=torch.int64), **cap)
+                for row, o, b, s, w in zip(rows, r["outputs"].tolist(), r["bad"].tolist(),
+                                           r["status"].tolist(), want):
+                    g = {"status": R.STATUS_NAMES[s], "bad": b, "outputs": op.rp.head_values(o)}
+                    self.assertTrue(R.same_result(g, w), (pred, options, row, g, w))
+
+
+@unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")
+class TorchLoopTest(unittest.TestCase):
+    """The op's looped passes on CPU tensors (the simulator): the no-sync
+    call runs the fixed passes; the checked wrapper reruns only the rows
+    still resumable."""
+
+    def results(self, r):
+        return [{"status": R.STATUS_NAMES[int(s)], "outputs": o, "bad": int(b),
+                 "resumable": bool(res)}
+                for o, b, s, res in zip(r["outputs"].tolist(), r["bad"].tolist(),
+                                        r["status"].tolist(), r["resumable"].tolist())]
+
+    def cpu(self, rp, rows, passes):
+        out = []
+        for g in rp.run_cpu(rows, passes=passes):
+            g = dict(g)
+            g.pop("passes", None)
+            g.setdefault("resumable", False)
+            out.append(g)
+        return out
+
+    def test_fixed_and_checked(self):
+        parents = random_tree(30, 1)
+        export = R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(6),
+                         options={"passes": 2})
+        op = R.RowPredicateOp(export)
+        rows = [[a, b] for a in range(0, 32, 2) for b in range(1, 31, 3)]
+        x = torch.tensor(rows)
+        fixed = op.run(x)
+        self.assertEqual(self.results(fixed), self.cpu(op.rp, rows, 2))
+        resumable = int(fixed["resumable"].sum())
+        self.assertGreater(resumable, 0)
+        outs, bad, status = op(x)
+        self.assertTrue(torch.equal(outs, fixed["outputs"]) and torch.equal(status, fixed["status"]))
+        checked = op.checked(x, max_passes=3)
+        self.assertEqual(self.results(checked), self.cpu(op.rp, rows, 3))
+        self.assertEqual(op.last_retried[0], resumable)   # only those rows
+        checked = op.checked(x, max_passes=8)
+        self.assertFalse(bool(checked["resumable"].any()))
+
+    def test_only_eligible_rows_are_rerun(self):
+        # [dot] on c530cb9: an inexact weight between two resumable rows is
+        # check_failed and never gathered for a retry.
+        parents = [0] + list(range(1, 12))             # a chain, depth 11
+        text = walk_text(16) + WEIGHTED
+        export = R.lower([], "weighted_walk/4", tree_facts(parents), program_text=text,
+                         options={"levels_per_pass": 5})
+        op = R.RowPredicateOp(export)
+        rows = [[12, 1, 2], [12, 1, M + 5], [12, 1, 3]]
+        r = op.checked(torch.tensor(rows), passes=1, max_passes=6)
+        self.assertEqual(op.last_retried[0], 2)
+        got = self.results(r)
+        self.assertEqual([g["status"] for g in got], ["ok", "check_failed", "ok"])
+        self.assertEqual([g["outputs"] for g in got], [[22], [0], [33]])
+        want = R.oracle([], "weighted_walk/4", tree_facts(parents), rows, program_text=text)
+        self.assertEqual([R.same_result(g, w) for g, w in zip(got, want)], [True] * 3)
+        with self.assertRaises(ValueError):
+            op.checked(torch.tensor(rows), passes=4, max_passes=3)
+
+    def test_depth_64_fixture(self):
+        parents, left, right = two_leaves(64)
+        export = R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
+                         options={"passes": 2})
+        op = R.RowPredicateOp(export)
+        x = torch.tensor([[left, right], [left, 1], [0, 1]])
+        three = op.checked(x, max_passes=3)
+        self.assertEqual(three["status"].tolist()[0], R.ROW_INCOMPLETE)
+        self.assertEqual(three["resumable"].tolist(), [True, False, False])
+        self.assertEqual(op.last_retried, [2])            # the bad row is never rerun
+        four = op.checked(x, max_passes=4)
+        self.assertEqual(four["outputs"].tolist(), [[128], [64], [0]])
+        self.assertEqual(four["bad"].tolist(), [0, 0, 1])
+        self.assertEqual(op.last_retried, [2, 1])
+
+
+    def test_budget_checked_default(self):
+        # Note §9.3: passes chosen by a limit default the checked wrapper to
+        # max_passes_needed, so dot's fixture finishes without a cap given.
+        parents, left, right = two_leaves(64)
+        size2 = len(R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
+                            options={"passes": 2})["case"]["ops"])
+        export = R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
+                         options={"max_ops": size2, "in_kernel": False})
+        op = R.RowPredicateOp(export)
+        rows = [[left, right], [left, 1], [2, 1]]
+        x = torch.tensor(rows)
+        r = op.checked(x)
+        self.assertEqual(r["outputs"].tolist(), [[128], [64], [1]])
+        self.assertFalse(bool(r["resumable"].any()))
+        # A cap of 2 leaves exactly the rows the pass model says need more.
+        short = op.checked(x, max_passes=2)
+        need = [walk_passes(parents, a, b, 64, 33)[0] for a, b in rows]
+        self.assertEqual(need, [4, 3, 1])
+        self.assertEqual(short["resumable"].tolist(), [n > 2 for n in need])
+        with self.assertRaises(ValueError):
+            op.checked(x, max_passes=1)
+
+
+@unittest.skipUnless(HAVE_SWIPL and HAVE_TORCH, "needs swipl and torch")
+class TorchInKernelTest(unittest.TestCase):
+    """Note §11: the op's in-kernel loop on CPU tensors (the simulator): one
+    launch, the same rows as run_cpu, nothing resumable."""
+
+    def test_walk(self):
+        parents, left, right = two_leaves(64)
+        export = R.lower([], "walk_distance/3", tree_facts(parents), program_text=walk_text(64),
+                         options={"in_kernel": True, "trips": True})
+        op = R.RowPredicateOp(export)
+        rows = [[left, right], [left, 1], [0, 1], [2, 1]]
+        r = op.run(torch.tensor(rows))
+        self.assertEqual(r["outputs"].tolist(), [[128], [64], [0], [1]])
+        self.assertEqual(r["bad"].tolist(), [0, 0, 1, 0])
+        self.assertFalse(bool(r["resumable"].any()))
+        self.assertIsNone(r["state"])
+        self.assertEqual(op.last_trips.tolist()[:2], [4, 3])
+        c = op.checked(torch.tensor(rows))
+        self.assertTrue(torch.equal(c["outputs"], r["outputs"]))
+        want = op.rp.run_cpu(rows)
+        self.assertEqual([R.STATUS_NAMES[int(s)] for s in r["status"].tolist()],
+                         [w["status"] for w in want])
+
+
+@unittest.skipUnless(HAVE_SWIPL and shutil.which("ptxas"), "needs swipl and ptxas")
+class PtxasTest(unittest.TestCase):
+    def assemble(self, export, opt):
+        self.assemble_text(R.RowPredicate(export).ptx, opt)
+
+    def assemble_text(self, ptx, opt):
+        with tempfile.TemporaryDirectory() as d:
+            src = Path(d) / "k.ptx"
+            src.write_text(ptx)
+            subprocess.run(["ptxas", "-arch=sm_75", f"-O{opt}", str(src),
+                            "-o", str(Path(d) / "k.cubin")], check=True)
+
+    def test_assembles(self):
+        export = R.lower([DEFINITION, NEAR], "near/4", tree_facts(DECL_TREE))
+        for exp in (export, R.lower([], "weight/3", CASE_FACTS, program_text=CASES, options=IDS)):
+            self.assemble(exp, 3)
+
+    def test_unrolled_walk_assembles(self):
+        # The depth-64 walk (about 5,700 ops), at the JIT level RowPredicateOp
+        # uses for it: seconds at -O1, minutes at the default -O3.
+        walk = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=walk_text())
+        self.assertGreater(len(walk["case"]["ops"]), R.LARGE_KERNEL_OPS)
+        self.assemble(walk, 1)
+
+    def test_pass_kernel_assembles(self):
+        # Note §8: the depth-64 walk's pass kernel (33 levels per site).
+        walk = R.lower([], "walk_distance/3", tree_facts(DECL_TREE), program_text=walk_text(),
+                       options={"passes": 2})
+        self.assemble(walk, 1)
+
+    def test_aggregate_kernels_assemble(self):
+        # Slice 4: an aggregate, and the generic tree_distance/3 at bound 16.
+        self.assemble(R.lower([], "common/3", AGG_FACTS, program_text=AGG), 3)
+        parents, _l, _r = two_leaves(16)
+        td = R.lower([DEFINITION], "tree_distance/3", tree_facts(parents),
+                     program_text=generic_td_text(16))
+        self.assemble(td, 1)
+
+    def test_list_kernels_assemble(self):
+        # Note §10.7: guarded stores and the zero fill, also under the loop.
+        store = {"op": "list_store", "list": "l", "at": "at", "value": "v", "when": "w"}
+        prog = C.lower_circuit(store_case([ListStoreTest.L], [store, ListStoreTest.COUNT]))
+        self.assemble_text(C.emit_row_ptx(prog, inputs=["at", "v", "w"],
+                                          outputs=["n", "e1", "e2", "e3"], init={}), 3)
+        for pred in PACK_CASES:
+            self.assemble(R.lower([], pred, PACK_FACTS, program_text=PACK), 3)
+        self.assemble(R.lower([], "list_depth/3", PACK_FACTS, program_text=PACK,
+                              options={"passes": 2, "in_kernel": True}), 3)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,310 @@
+{
+ "note": "target_check.py on the WordNet tree, split seed 2 test items; one entry per uniform leak lam (3 = the re-ranker setting)",
+ "by_lam": {
+  "0.03": {
+   "split_seed": 2,
+   "test_items": 2129,
+   "distinct_true_folders": 1486,
+   "tau": 1.0,
+   "alpha": 2.0,
+   "lam": 0.03,
+   "prior_gamma": 0.25,
+   "row_sums_min": 0.9999999999999917,
+   "row_sums_max": 1.0000000000000044,
+   "targets": {
+    "hop": {
+     "top1": 1.0,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.13649495740166567,
+     "mass_on_true_median": 0.10024188501907717,
+     "rank_median": 1.0,
+     "rank_max": 1,
+     "beaten_items": 0,
+     "winner_degree_ratio_median": null,
+     "winner_items_ratio_median": null,
+     "winner_hops_median": null
+    },
+    "absorption": {
+     "top1": 1.0,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.20016203658599185,
+     "mass_on_true_median": 0.13557728360920024,
+     "rank_median": 1.0,
+     "rank_max": 1,
+     "beaten_items": 0,
+     "winner_degree_ratio_median": null,
+     "winner_items_ratio_median": null,
+     "winner_hops_median": null
+    },
+    "absorption x degree^0.25": {
+     "top1": 0.7782996712071395,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.21677031388219736,
+     "mass_on_true_median": 0.1470649543023243,
+     "rank_median": 1.0,
+     "rank_max": 4,
+     "beaten_items": 472,
+     "winner_degree_ratio_median": 3.0,
+     "winner_items_ratio_median": 1.5,
+     "winner_hops_median": 1.0
+    },
+    "absorption x (1 + items)^0.25": {
+     "top1": 0.7994363550962893,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.21953503549111542,
+     "mass_on_true_median": 0.1544316760942256,
+     "rank_median": 1.0,
+     "rank_max": 9,
+     "beaten_items": 427,
+     "winner_degree_ratio_median": 2.0,
+     "winner_items_ratio_median": 3.0,
+     "winner_hops_median": 1.0
+    }
+   }
+  },
+  "0.1": {
+   "split_seed": 2,
+   "test_items": 2129,
+   "distinct_true_folders": 1486,
+   "tau": 1.0,
+   "alpha": 2.0,
+   "lam": 0.1,
+   "prior_gamma": 0.25,
+   "row_sums_min": 0.9999999999999976,
+   "row_sums_max": 1.000000000000007,
+   "targets": {
+    "hop": {
+     "top1": 1.0,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.13649495740166567,
+     "mass_on_true_median": 0.10024188501907717,
+     "rank_median": 1.0,
+     "rank_max": 1,
+     "beaten_items": 0,
+     "winner_degree_ratio_median": null,
+     "winner_items_ratio_median": null,
+     "winner_hops_median": null
+    },
+    "absorption": {
+     "top1": 1.0,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.2985428219433256,
+     "mass_on_true_median": 0.22585881912428848,
+     "rank_median": 1.0,
+     "rank_max": 1,
+     "beaten_items": 0,
+     "winner_degree_ratio_median": null,
+     "winner_items_ratio_median": null,
+     "winner_hops_median": null
+    },
+    "absorption x degree^0.25": {
+     "top1": 0.8694222639736966,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.3217919601482657,
+     "mass_on_true_median": 0.23607315888231936,
+     "rank_median": 1.0,
+     "rank_max": 3,
+     "beaten_items": 278,
+     "winner_degree_ratio_median": 3.0,
+     "winner_items_ratio_median": 1.5,
+     "winner_hops_median": 1.0
+    },
+    "absorption x (1 + items)^0.25": {
+     "top1": 0.8736496007515265,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.3251136379460233,
+     "mass_on_true_median": 0.245723975555327,
+     "rank_median": 1.0,
+     "rank_max": 4,
+     "beaten_items": 269,
+     "winner_degree_ratio_median": 2.0,
+     "winner_items_ratio_median": 3.0,
+     "winner_hops_median": 1.0
+    }
+   }
+  },
+  "0.3": {
+   "split_seed": 2,
+   "test_items": 2129,
+   "distinct_true_folders": 1486,
+   "tau": 1.0,
+   "alpha": 2.0,
+   "lam": 0.3,
+   "prior_gamma": 0.25,
+   "row_sums_min": 0.9999999999999938,
+   "row_sums_max": 1.0000000000000016,
+   "targets": {
+    "hop": {
+     "top1": 1.0,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.13649495740166567,
+     "mass_on_true_median": 0.10024188501907717,
+     "rank_median": 1.0,
+     "rank_max": 1,
+     "beaten_items": 0,
+     "winner_degree_ratio_median": null,
+     "winner_items_ratio_median": null,
+     "winner_hops_median": null
+    },
+    "absorption": {
+     "top1": 1.0,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.4143200039341012,
+     "mass_on_true_median": 0.33715867272744704,
+     "rank_median": 1.0,
+     "rank_max": 1,
+     "beaten_items": 0,
+     "winner_degree_ratio_median": null,
+     "winner_items_ratio_median": null,
+     "winner_hops_median": null
+    },
+    "absorption x degree^0.25": {
+     "top1": 0.9624236730859559,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.4418388875268697,
+     "mass_on_true_median": 0.3511282130015455,
+     "rank_median": 1.0,
+     "rank_max": 2,
+     "beaten_items": 80,
+     "winner_degree_ratio_median": 2.0,
+     "winner_items_ratio_median": 1.5,
+     "winner_hops_median": 1.0
+    },
+    "absorption x (1 + items)^0.25": {
+     "top1": 0.9328323156411461,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.44529587775736496,
+     "mass_on_true_median": 0.36409824235335375,
+     "rank_median": 1.0,
+     "rank_max": 3,
+     "beaten_items": 143,
+     "winner_degree_ratio_median": 2.0,
+     "winner_items_ratio_median": 3.0,
+     "winner_hops_median": 1.0
+    }
+   }
+  },
+  "1": {
+   "split_seed": 2,
+   "test_items": 2129,
+   "distinct_true_folders": 1486,
+   "tau": 1.0,
+   "alpha": 2.0,
+   "lam": 1.0,
+   "prior_gamma": 0.25,
+   "row_sums_min": 0.999999999999993,
+   "row_sums_max": 1.000000000000001,
+   "targets": {
+    "hop": {
+     "top1": 1.0,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.13649495740166567,
+     "mass_on_true_median": 0.10024188501907717,
+     "rank_median": 1.0,
+     "rank_max": 1,
+     "beaten_items": 0,
+     "winner_degree_ratio_median": null,
+     "winner_items_ratio_median": null,
+     "winner_hops_median": null
+    },
+    "absorption": {
+     "top1": 1.0,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.5691377382641382,
+     "mass_on_true_median": 0.5120693322320237,
+     "rank_median": 1.0,
+     "rank_max": 1,
+     "beaten_items": 0,
+     "winner_degree_ratio_median": null,
+     "winner_items_ratio_median": null,
+     "winner_hops_median": null
+    },
+    "absorption x degree^0.25": {
+     "top1": 1.0,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.5972779246278324,
+     "mass_on_true_median": 0.5200037961222455,
+     "rank_median": 1.0,
+     "rank_max": 1,
+     "beaten_items": 0,
+     "winner_degree_ratio_median": null,
+     "winner_items_ratio_median": null,
+     "winner_hops_median": null
+    },
+    "absorption x (1 + items)^0.25": {
+     "top1": 0.986378581493659,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.6007038528479915,
+     "mass_on_true_median": 0.5350017245049851,
+     "rank_median": 1.0,
+     "rank_max": 2,
+     "beaten_items": 29,
+     "winner_degree_ratio_median": 2.0,
+     "winner_items_ratio_median": 4.0,
+     "winner_hops_median": 1.0
+    }
+   }
+  },
+  "3": {
+   "split_seed": 2,
+   "test_items": 2129,
+   "distinct_true_folders": 1486,
+   "tau": 1.0,
+   "alpha": 2.0,
+   "lam": 3.0,
+   "prior_gamma": 0.25,
+   "row_sums_min": 0.9999999999999977,
+   "row_sums_max": 1.0000000000000022,
+   "targets": {
+    "hop": {
+     "top1": 1.0,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.13649495740166567,
+     "mass_on_true_median": 0.10024188501907717,
+     "rank_median": 1.0,
+     "rank_max": 1,
+     "beaten_items": 0,
+     "winner_degree_ratio_median": null,
+     "winner_items_ratio_median": null,
+     "winner_hops_median": null
+    },
+    "absorption": {
+     "top1": 1.0,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.7224623957115239,
+     "mass_on_true_median": 0.6916391915017395,
+     "rank_median": 1.0,
+     "rank_max": 1,
+     "beaten_items": 0,
+     "winner_degree_ratio_median": null,
+     "winner_items_ratio_median": null,
+     "winner_hops_median": null
+    },
+    "absorption x degree^0.25": {
+     "top1": 1.0,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.744653963386015,
+     "mass_on_true_median": 0.7100316254618138,
+     "rank_median": 1.0,
+     "rank_max": 1,
+     "beaten_items": 0,
+     "winner_degree_ratio_median": null,
+     "winner_items_ratio_median": null,
+     "winner_hops_median": null
+    },
+    "absorption x (1 + items)^0.25": {
+     "top1": 0.9995302959135745,
+     "top10": 1.0,
+     "mass_on_true_mean": 0.7478608304409755,
+     "mass_on_true_median": 0.7124460125079044,
+     "rank_median": 1.0,
+     "rank_max": 2,
+     "beaten_items": 1,
+     "winner_degree_ratio_median": 2.0,
+     "winner_items_ratio_median": 14.0,
+     "winner_hops_median": 1.0
+    }
+   }
+  }
+ }
+}

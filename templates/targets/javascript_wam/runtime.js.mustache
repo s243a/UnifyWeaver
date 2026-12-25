@@ -161,6 +161,9 @@ Runtime.string_of = function (tab, id) {
 };
 
 Runtime.copy_table = function (t) {
+  // Register files are arrays so choice-point and Y save/restore can
+  // copy with slice. Bindings, switch cases, and other maps stay objects.
+  if (Array.isArray(t)) return t.slice();
   const out = {};
   if (!t) return out;
   const keys = Object.keys(t);
@@ -221,7 +224,8 @@ Runtime.new_state = function () {
   return {
     pc: 1,
     cp: 0,
-    regs: {},
+    regs: [],
+    yregs: [],
     stack: [],
     cps: [],
     bindings: {},
@@ -237,8 +241,17 @@ Runtime.new_state = function () {
   };
 };
 
-Runtime.get_reg = function (state, idx) { return state.regs[idx]; };
-Runtime.put_reg = function (state, idx, val) { state.regs[idx] = val; };
+// A/X live in state.regs (indices 1–16 and 101+). Y starts at 201 and
+// lives in state.yregs so Call/Allocate save and restore copy only Y.
+// Both stores are arrays: numeric WAM indices are array slots, and
+// copy_table uses slice rather than Object.keys.
+Runtime.get_reg = function (state, idx) {
+  return idx >= 201 ? state.yregs[idx] : state.regs[idx];
+};
+Runtime.put_reg = function (state, idx, val) {
+  if (idx >= 201) state.yregs[idx] = val;
+  else state.regs[idx] = val;
+};
 
 Runtime.new_var = function (state) {
   if (Runtime._prof) Runtime._prof.heapCells += 1;
@@ -478,24 +491,11 @@ function undo_trail(state, mark) {
 Runtime.undo_trail = undo_trail;
 
 function snapshot_yregs(state) {
-  const y = {};
-  const keys = Object.keys(state.regs);
-  for (let i = 0; i < keys.length; i++) {
-    const k = Number(keys[i]);
-    if (k >= 201) y[k] = state.regs[k];
-  }
-  return y;
+  return Runtime.copy_table(state.yregs);
 }
 
 function restore_yregs(state, y) {
-  const keys = Object.keys(state.regs);
-  for (let i = 0; i < keys.length; i++) {
-    const k = Number(keys[i]);
-    if (k >= 201) delete state.regs[k];
-  }
-  if (!y) return;
-  const yk = Object.keys(y);
-  for (let i = 0; i < yk.length; i++) state.regs[yk[i]] = y[yk[i]];
+  state.yregs = Runtime.copy_table(y || []);
 }
 
 function push_y_save(state) {
@@ -768,7 +768,8 @@ function invoke_lowered_execute(program, state, fn) {
 
 function snapshot_machine(state) {
   return {
-    regs: Runtime.copy_table(state.regs),
+    regs: Runtime.copy_table(state.regs || []),
+    yregs: Runtime.copy_table(state.yregs || []),
     cp: state.cp,
     trail_len: state.trail.length,
     var_counter: state.var_counter,
@@ -786,7 +787,8 @@ function snapshot_machine(state) {
 
 function restore_machine(state, snap) {
   undo_trail(state, snap.trail_len);
-  state.regs = Runtime.copy_table(snap.regs);
+  state.regs = Runtime.copy_table(snap.regs || []);
+  state.yregs = Runtime.copy_table(snap.yregs || []);
   state.cp = snap.cp;
   state.var_counter = snap.var_counter;
   state.mode = snap.mode;
@@ -1808,6 +1810,8 @@ Runtime.resolve_program = function (program) {
     } else if (inst0.op === "Trust") {
       const pc = labels[inst0.label];
       if (pc !== undefined) inst = I.TrustPc(pc);
+    } else if (inst0.op === "BuiltinCall") {
+      inst = specialize_static_arith_builtin(inst0);
     }
     resolved[i] = inst;
   }
@@ -3175,28 +3179,54 @@ Runtime.builtin_call = function (program, state, inst) {
   if (name === "\\=@=") return builtin_variant(program, state, false);
   if (name === "op") return builtin_op(program, state);
   if (name === "between") return builtin_between(program, state);
-  if (name === "is") {
-    const n = eval_arith(program, state, Runtime.get_reg(state, 2));
-    if (n === null) return false;
-    const boxed = as_arith_result(n);
-    if (boxed === null) return false;
-    return bind_or_compare(state, 1, boxed, program);
-  }
+  if (name === "is") return builtin_is2(program, state);
   const cmp = name;
   if (cmp === "=:=" || cmp === "=\\=" || cmp === ">" || cmp === "<"
       || cmp === ">=" || cmp === "=<") {
+    if (cmp === ">") return builtin_gt2(program, state);
     const a = eval_arith(program, state, Runtime.get_reg(state, 1));
     const b = eval_arith(program, state, Runtime.get_reg(state, 2));
     if (a === null || b === null) return false;
     if (cmp === "=:=") return a === b;
     if (cmp === "=\\=") return a !== b;
-    if (cmp === ">") return a > b;
     if (cmp === "<") return a < b;
     if (cmp === ">=") return a >= b;
     if (cmp === "=<") return a <= b;
   }
   return false;
 };
+
+// Existing is/2 and >/2 bodies, reused by the generic builtin_call path
+// and by load-time specialized static BuiltinCall instructions.
+function builtin_is2(program, state) {
+  const n = eval_arith(program, state, Runtime.get_reg(state, 2));
+  if (n === null) return false;
+  const boxed = as_arith_result(n);
+  if (boxed === null) return false;
+  return bind_or_compare(state, 1, boxed, program);
+}
+
+function builtin_gt2(program, state) {
+  const a = eval_arith(program, state, Runtime.get_reg(state, 1));
+  const b = eval_arith(program, state, Runtime.get_reg(state, 2));
+  if (a === null || b === null) return false;
+  return a > b;
+}
+
+// Resolve static is/2 and >/2 once. Dynamic call/1, lowered op_builtin,
+// and every other BuiltinCall keep the generic name-routing path.
+function specialize_static_arith_builtin(inst) {
+  if (!inst || inst.op !== "BuiltinCall") return inst;
+  const name = pred_name(inst.pred);
+  const arity = pred_arity(inst);
+  if (name === "is" && arity === 2) {
+    return instr("BuiltinCall", { pred: inst.pred, arity: inst.arity, arith: builtin_is2 });
+  }
+  if (name === ">" && arity === 2) {
+    return instr("BuiltinCall", { pred: inst.pred, arity: inst.arity, arith: builtin_gt2 });
+  }
+  return inst;
+}
 
 function setup_goal_regs(state, goal) {
   if (typeof goal !== "object" || goal === null) return null;
@@ -4534,7 +4564,11 @@ Runtime.step = function (program, state, inst) {
     return state.pc !== undefined && state.pc !== null;
   }
   if (op === "BuiltinCall") {
-    if (Runtime.op_builtin(program, state, inst.pred, inst.arity) !== true) return false;
+    if (typeof inst.arith === "function") {
+      if (inst.arith(program, state) !== true) return false;
+    } else if (Runtime.op_builtin(program, state, inst.pred, inst.arity) !== true) {
+      return false;
+    }
     state.pc += 1;
     return true;
   }
