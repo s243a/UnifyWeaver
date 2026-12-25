@@ -26,6 +26,9 @@ C1. Elsewhere it is on only while at least one whole clue set is visible.
 
 from __future__ import annotations
 
+import hashlib
+import json
+from collections import Counter
 from dataclasses import dataclass
 
 import numpy as np
@@ -36,7 +39,8 @@ INTACT = {"C1": 1.0}
 TARGET_ONLY = {"C2": 1.0}   # the finished experiments' input
 RATE = 0.15
 TEST_RATES = (0.15, 0.30, 0.50)
-TRAIN_STREAM, TEST_STREAM = 1, 2
+PARTIAL = ("C3", "C4", "C5")
+TRAIN_STREAM, TEST_STREAM, SELECT_STREAM = 1, 2, 3
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,23 @@ class Row:
     @property
     def text(self):
         return " ".join(self.words)
+
+
+def row_key(rid):
+    """A stable number for a row id, so that no mask depends on where the row stands."""
+    return [int(x) for x in np.frombuffer(hashlib.sha256(rid.encode()).digest()[:16], dtype=">u4")]
+
+
+def check_rows(rows, pieces):
+    """One piece list per row, distinct ids, each row well formed."""
+    if len(rows) != len(pieces):
+        raise ValueError(f"{len(rows)} rows but {len(pieces)} piece lists")
+    if len({r.rid for r in rows}) != len(rows):
+        raise ValueError("duplicate row id")
+    for r, p in zip(rows, pieces):
+        check_row(r)
+        if len(p) != len(r.words):
+            raise ValueError(f"{r.rid}: one piece count per word is needed")
 
 
 def check_row(r: Row):
@@ -147,39 +168,154 @@ def draw(mixture, rng):
     return names[int(rng.choice(len(names), p=p))]
 
 
+def verify(r: Row, pieces, m: Masked):
+    """Recompute what a mask leaves visible from its hidden pieces alone, piece by
+    piece, and refuse a record that disagrees."""
+    if m.rid != r.rid:
+        raise ValueError(f"mask of {m.rid} given for {r.rid}")
+    owner = [w for w, k in enumerate(pieces) for _ in range(k)]
+    if any(not 0 <= p < len(owner) for p in m.hidden) or list(m.hidden) != sorted(set(m.hidden)):
+        raise ValueError(f"{r.rid}: bad hidden positions")
+    whole = {w for w in range(len(pieces)) if all(p not in m.hidden for p, o in enumerate(owner) if o == w)}
+    clue = any(set(c) <= whole for c in r.clue_sets)
+    target_hidden = r.target not in whole
+    if clue != m.clue_visible:
+        raise ValueError(f"{r.rid} {m.condition}: the clue flag does not match the hidden pieces")
+    if target_hidden != (m.condition == "C2"):
+        raise ValueError(f"{r.rid} {m.condition}: only C2 may hide the target")
+    if m.sense_loss != (r.sense is not None and (m.condition == "C1" or clue)):
+        raise ValueError(f"{r.rid} {m.condition}: wrong sense switch")
+    if m.word_loss != (r.admissible is not None if m.condition == "C2" else True):
+        raise ValueError(f"{r.rid} {m.condition}: wrong word switch")
+    return m
+
+
 def epoch(rows, pieces, mixture, seed, t):
-    """One draw per sentence for epoch t. Each (seed, epoch, row) has its own
-    generator, so the schedule does not depend on order or on the other rows."""
+    """One draw per sentence for epoch t. The generator depends on the seed, the
+    epoch and the row's id, never on the order of the rows or on the other rows."""
+    check_rows(rows, pieces)
     out = []
-    for i, r in enumerate(rows):
-        rng = np.random.default_rng([TRAIN_STREAM, seed, t, i])
-        out.append(apply(r, pieces[i], draw(mixture, rng), rng))
+    for r, p in zip(rows, pieces):
+        rng = np.random.default_rng([TRAIN_STREAM, seed, t, *row_key(r.rid)])
+        out.append(verify(r, p, apply(r, p, draw(mixture, rng), rng)))
     return out
 
 
-def fixed_tests(rows, pieces, seed, n_draws=4, rates=TEST_RATES):
-    """The locked test masks, the same for every arm.
-    -> {(condition, rate or None): [(row index, Masked), ...]}"""
+@dataclass(frozen=True)
+class Test:
+    """One scored input. Its key names the row, the condition, the rate and the draw."""
+    row: Row
+    mask: Masked
+    rate: float | None
+    draw: int
+
+    @property
+    def key(self):
+        return (self.row.rid, self.mask.condition, self.rate, self.draw)
+
+
+def fixed_tests(rows, pieces, seed, n_draws=4, rates=TEST_RATES, *, stream=TEST_STREAM):
+    """The locked masks, the same for every arm. -> {(condition, rate or None): [Test]}"""
+    check_rows(rows, pieces)
     out = {}
     for c in CONDITIONS:
         random = c in ("C3", "C4")
-        for k, rate in enumerate(rates if random else (None,)):
+        for rate in (rates if random else (None,)):
             got = []
-            for i, r in enumerate(rows):
+            for r, p in zip(rows, pieces):
                 if c == "C5":
                     if not r.phrases:
                         raise ValueError(f"{r.rid}: C5 needs a marked phrase")
-                    for a, b in r.phrases:   # every marked phrase once
-                        one = Row(**{**r.__dict__, "phrases": ((a, b),)})
-                        got.append((i, apply(one, pieces[i], c, np.random.default_rng(0))))
-                else:
-                    for d in range(n_draws if random else 1):
-                        rng = np.random.default_rng([TEST_STREAM, seed, CONDITIONS.index(c), k, i, d])
-                        got.append((i, apply(r, pieces[i], c, rng, RATE if rate is None else rate)))
+                    for d, span in enumerate(r.phrases):   # every marked phrase once
+                        one = Row(**{**r.__dict__, "phrases": (span,)})
+                        got.append(Test(r, verify(r, p, apply(one, p, c, np.random.default_rng(0))), None, d))
+                    continue
+                for d in range(n_draws if random else 1):
+                    k = 0 if rate is None else int(round(1000 * rate))
+                    rng = np.random.default_rng([stream, seed, CONDITIONS.index(c), k, d, *row_key(r.rid)])
+                    m = apply(r, p, c, rng, RATE if rate is None else rate)
+                    got.append(Test(r, verify(r, p, m), rate, d))
             out[(c, rate)] = got
     return out
 
 
+def condition_weights(pool_c3_c4=False):
+    """Weights of the partial conditions. If token and whole-word masking turn out
+    to be the same corruption, they share one condition's weight."""
+    return ({"C3": 0.25, "C4": 0.25, "C5": 0.5} if pool_c3_c4 else {c: 1 / 3 for c in PARTIAL})
+
+
+def selection_blocks(rows, pieces, seed, *, n_draws=4, pool_c3_c4=False):
+    """The one validation score that picks the epoch in every training arm: half
+    intact, half partly masked with a clue still visible. -> [(weight, [Test])]"""
+    t = fixed_tests(rows, pieces, seed, n_draws, (RATE,), stream=SELECT_STREAM)
+    blocks = [(0.5, t[("C1", None)])]
+    for c, w in condition_weights(pool_c3_c4).items():
+        keep = [x for x in t[(c, None if c == "C5" else RATE)] if x.mask.clue_visible or x.row.sense is None]
+        if not keep:
+            raise ValueError(f"no validation row keeps a clue in {c}")
+        blocks.append((0.5 * w, keep))
+    return blocks
+
+
+def digest(x):
+    return hashlib.sha256(json.dumps(x, sort_keys=True).encode()).hexdigest()
+
+
+def h1_manifest(tests, *, delta, layers, n_layers, rate=RATE, pool_c3_c4=False):
+    """Everything the primary rule may score, fixed from the masks alone, before
+    any score exists. Only rows with a sense count. A family needs an intact row
+    and, in each of C3, C4 and C5, a row with a visible clue; families that lack
+    one are listed as ineligible here and never dropped later. delta: the loss on
+    intact sentences that we accept. layers: the layer positions to average (1 to
+    12 of a 13-layer export)."""
+    layers = [int(l) for l in layers]
+    if not 0 < delta < 1:
+        raise ValueError("delta must be fixed, between 0 and 1")
+    if not layers or len(set(layers)) != len(layers) or not all(0 <= l < n_layers for l in layers):
+        raise ValueError(f"bad layer list {layers}")
+    cells = {"C1": tests[("C1", None)], "C3": tests[("C3", rate)], "C4": tests[("C4", rate)],
+             "C5": tests[("C5", None)]}
+    keep = {c: [x for x in v if x.row.sense is not None and (c == "C1" or x.mask.clue_visible)]
+            for c, v in cells.items()}
+    every = {x.row.family for v in cells.values() for x in v if x.row.sense is not None}
+    fams = sorted(set.intersection(*({x.row.family for x in v} for v in keep.values())))
+    out = {"delta": delta, "layers": layers, "n_layers": n_layers, "rate": rate, "weights": condition_weights(pool_c3_c4), "families": fams,
+           "ineligible": sorted(every - set(fams)),
+           "cells": {c: sorted([list(x.key), x.row.family, list(x.mask.hidden)]
+                               for x in v if x.row.family in set(fams)) for c, v in keep.items()}}
+    out["sha256"] = digest(out)
+    return out
+
+
 def variants(masks):
-    """The distinct model inputs of any number of Masked, in first-seen order."""
+    """The distinct (row, hidden pieces) of any number of Masked, in first-seen order."""
     return list(dict.fromkeys(m.key for m in masks))
+
+
+def inventory(rows, pieces, tests, schedule=()):
+    """What the masks come to, from the tokenizer and the reviewers' marks alone.
+    Read before the corpus and the primary rule are locked: if C3 and C4 hide the
+    same pieces, they are one corruption and share one weight. Row masks are counted
+    here; export_layers.manifest counts the distinct encoded inputs."""
+    check_rows(rows, pieces)
+    out = {"rows": len(rows), "families": len({r.family for r in rows}),
+           "context_pieces": dict(sorted(Counter(sum(p) - 1 for p in pieces).items())),
+           "rows_with_a_split_context_word": sum(any(k > 1 for k in p) for p in pieces), "cells": {}}
+    for (c, rate), ts in tests.items():
+        sense = [x for x in ts if x.row.sense is not None]
+        out["cells"][c if rate is None else f"{c}@{rate}"] = {
+            "tests": len(ts), "distinct_masks": len({x.mask.key for x in ts}),
+            "hidden_pieces": dict(sorted(Counter(len(x.mask.hidden) for x in ts).items())),
+            "clue_kept": sum(x.mask.clue_visible for x in sense), "with_a_sense": len(sense),
+            "families_with_a_clue": len({x.row.family for x in sense if x.mask.clue_visible})}
+    for rate in sorted({r for _, r in tests if r is not None}):
+        # A C4 mask that a C3 draw could also have made says nothing that C3 does not.
+        c4 = tests[("C4", rate)]
+        by = {r.rid: p for r, p in zip(rows, pieces)}
+        same = sum(len(x.mask.hidden) == n_to_mask(sum(by[x.row.rid]) - 1, rate) for x in c4)
+        out["cells"][f"C4@{rate}"]["could_be_c3"] = same
+        out["cells"][f"C4@{rate}"]["could_be_c3_share"] = round(same / len(c4), 4)
+    out["distinct_row_masks"] = {"tests": len({x.mask.key for v in tests.values() for x in v}),
+                              "training": len({m.key for e in schedule for m in e})}
+    return out

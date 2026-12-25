@@ -49,6 +49,8 @@ def targets(dic, rows, masks, *, no_evidence="off"):
     if no_evidence not in ("off", "uniform"):
         raise ValueError(no_evidence)
     n, M = len(rows), len(dic)
+    if len(masks) != n:
+        raise ValueError(f"{n} rows but {len(masks)} masks")
     own, acc = np.zeros((n, M), bool), np.zeros((n, M), bool)
     Y = np.zeros((n, M))
     won, son = np.zeros(n, bool), np.zeros(n, bool)
@@ -114,6 +116,8 @@ class Lens:
         Q, qn = self.project(prm, H)
         K = self.dic.keys(prm)
         S = Q @ np.swapaxes(K, -1, -2) / self.tau             # (L, n, M)
+        if any(len(x) != n for x in (T.own, T.accept, T.sense, T.word_on, T.sense_on)):
+            raise ValueError(f"{n} states but targets for {len(T.own)} rows")
         won, son = T.word_on[None, :, None], T.sense_on[None, :, None]
         loss, dS = np.zeros(self.L), np.zeros_like(S)
         if T.word_on.any():
@@ -157,8 +161,13 @@ class Lens:
 
     def fit(self, batch, selection, *, epochs=300, lr=0.05):
         """batch(t) -> (H, Targets) for epoch t = 1..epochs: full-batch Adam, the
-        same settings and update as masked_sense_mapping/head.py. selection is one
-        fixed (H, Targets), the same for every training arm."""
+        same settings and update as masked_sense_mapping/head.py. selection is a
+        fixed list of (weight, H, Targets) blocks, the same for every training arm
+        (masking.selection_blocks). One epoch is kept for all layers, under every
+        dictionary."""
+        w = np.array([b[0] for b in selection], dtype=float)
+        if len(w) == 0 or np.any(w <= 0) or abs(w.sum() - 1) > 1e-9:
+            raise ValueError("the selection weights must be positive and add to 1")
         prm = self.params
         m = {k: np.zeros_like(v) for k, v in prm.items()}
         v2 = {k: np.zeros_like(v) for k, v in prm.items()}
@@ -172,7 +181,7 @@ class Lens:
                 m[k] = 0.9 * m[k] + 0.1 * g[k]
                 v2[k] = 0.999 * v2[k] + 0.001 * g[k] ** 2
                 prm[k] = prm[k] - lr * (m[k] / (1 - 0.9 ** t)) / (np.sqrt(v2[k] / (1 - 0.999 ** t)) + 1e-8)
-            vl, _ = self.loss_and_grads(prm, *selection, grads=False)
+            vl = sum(b[0] * self.loss_and_grads(prm, b[1], b[2], grads=False)[0] for b in selection)
             better = vl < own_best
             own_best[better], own_epoch[better] = vl[better], t
             hist.append((loss, vl))
@@ -207,6 +216,19 @@ class Lens:
         proj = sum(v.size for k, v in self.params.items() if k in ("W", "A", "B", "b"))
         return {"projections": int(proj),
                 "dictionary": int(sum(v.size for v in self.params.values()) - proj)}
+
+
+def key_exposure(dic, batches):
+    """How often each sense entry was trained toward, and how often only pushed
+    away. A free key with no positive rows still moves: every row with a word loss
+    pushes it down through the softmax, and so does every other sense of its word."""
+    pos, neg = np.zeros(len(dic), int), np.zeros(len(dic), int)
+    for T in batches:
+        p = (T.accept & T.word_on[:, None] & ~(T.sense_on[:, None] & T.own)) | ((T.sense > 0) & T.sense_on[:, None])
+        seen = T.word_on[:, None] | (T.own & T.sense_on[:, None])
+        pos += p.sum(0)
+        neg += (seen & ~p).sum(0)
+    return {dic.entries[i].eid: {"toward": int(pos[i]), "away_only": int(neg[i])} for i in dic.sense_rows}
 
 
 class Store:

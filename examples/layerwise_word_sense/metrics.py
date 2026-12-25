@@ -19,10 +19,11 @@ import numpy as np
 
 import dictionary as D
 import geometry as G
+from masking import digest
 
 FLOOR_DEG = 5.0          # below this separation a normalised margin is undefined
+BINS = tuple(range(-6, 7))  # positions around the target, for the mask pattern
 TIE_DECIMALS = 12
-PARTIAL = ("C3", "C4", "C5")
 
 
 def cosines(Q, K):
@@ -41,6 +42,8 @@ def score_rows(dic, Q, K, words, senses, tau):
     log_loss_sense         -log P(gold sense | w)
     margin_deg, separation_deg, margin_norm, gold_deg   the angles
     """
+    if not len(Q) == len(words) == len(senses):
+        raise ValueError(f"{len(Q)} queries, {len(words)} words, {len(senses)} senses")
     S = cosines(Q, K)
     n = len(S)
     names = ("word", "sense", "joint", "word_total", "word_total_raw", "sense_conf", "sense_spread",
@@ -93,29 +96,40 @@ def score_layers(model, H, words, senses):
     return {k: np.stack([r[k] for r in rows]) for k in rows[0]}
 
 
-def family_means(values, row_ids, families):
-    """values (L, n) over masked variants. Mean over a sentence's masks, then over
-    a family's sentences. -> {family: (L,)}"""
-    by_row, fam = {}, {}
-    for j, (r, f) in enumerate(zip(row_ids, families)):
-        by_row.setdefault(r, []).append(j)
-        if fam.setdefault(r, f) != f:
-            raise ValueError(f"{r} is in two families")
+def collect(tests, values):
+    """{test key: (L,)} from the scores of a list of masking.Test, refusing a
+    different count or a repeated key."""
+    values = np.asarray(values, dtype=float)
+    if values.ndim != 2 or values.shape[1] != len(tests):
+        raise ValueError(f"{len(tests)} tests but scores of shape {values.shape}")
+    out = {t.key: values[:, i] for i, t in enumerate(tests)}
+    if len(out) != len(tests):
+        raise ValueError("a test appears twice")
+    return out
+
+
+def locked_family_scores(cell, scores, *, n_layers):
+    """cell: one condition of masking.h1_manifest. scores: {test key: (L,)}. Every
+    locked key must be there once, finite, with every layer, and nothing else.
+    Mean over a sentence's masks, then over the family's sentences."""
+    want = [(tuple(k), fam) for k, fam, _ in cell]
+    if len({k for k, _ in want}) != len(want):
+        raise ValueError("the manifest lists a test twice")
+    missing, extra = {k for k, _ in want} - set(scores), set(scores) - {k for k, _ in want}
+    if missing or extra:
+        raise ValueError(f"{len(missing)} locked tests have no score, {len(extra)} scores are not locked")
+    by_row, fam_of = {}, {}
+    for k, fam in want:
+        v = np.asarray(scores[k], dtype=float)
+        if v.shape != (n_layers,) or not np.all(np.isfinite(v)):
+            raise ValueError(f"{k}: needs {n_layers} finite layer scores")
+        by_row.setdefault(k[0], []).append(v)
+        if fam_of.setdefault(k[0], fam) != fam:
+            raise ValueError(f"{k[0]} is in two families")
     acc = {}
-    for r, js in by_row.items():
-        acc.setdefault(fam[r], []).append(values[:, js].mean(1))
+    for rid, vs in by_row.items():
+        acc.setdefault(fam_of[rid], []).append(np.mean(vs, axis=0))
     return {f: np.mean(v, axis=0) for f, v in acc.items()}
-
-
-def partial_family_means(per_condition):
-    """{condition: {family: (L,)}} for C3, C4, C5 -> ({family: (L,)}, families left
-    out because a condition has no row with a visible clue). Equal weight each."""
-    if set(per_condition) != set(PARTIAL):
-        raise ValueError(f"need exactly {PARTIAL}")
-    every = set().union(*per_condition.values())
-    full = set.intersection(*(set(v) for v in per_condition.values()))
-    return ({f: np.mean([per_condition[c][f] for c in PARTIAL], axis=0) for f in sorted(full)},
-            sorted(every - full))
 
 
 def paired_bootstrap(diff, *, draws=10000, seed=0):
@@ -129,28 +143,32 @@ def paired_bootstrap(diff, *, draws=10000, seed=0):
     return diff.mean(0), lo, hi, b
 
 
-def h1_decision(mixed_c1, intact_c1, mixed_part, intact_part, *, delta, layers, expected,
-                draws=10000, seed=0):
-    """The primary rule. Each argument is {family: (L,)} of joint credit. layers:
-    the layer positions to average (1 to 12 of a 13-layer export). expected: the
-    locked families; any missing one makes the decision unavailable."""
-    if not 0 < delta < 1:
-        raise ValueError("delta must be fixed, between 0 and 1")
-    out = {"delta": delta, "families": len(expected)}
-    ok = True
-    for name, a, b, floor in (("intact", mixed_c1, intact_c1, -delta), ("partial", mixed_part, intact_part, 0.0)):
-        missing = sorted(f for f in expected if f not in a or f not in b)
-        if missing:
-            out[name] = {"available": False, "missing": missing}
-            ok = None
-            continue
-        d = np.array([np.mean(a[f][layers]) - np.mean(b[f][layers]) for f in sorted(expected)])
+def h1_decision(manifest, mixed, intact, *, draws=10000, seed=0):
+    """The primary rule. mixed and intact: {condition: {test key: (L,) joint
+    credit}} for C1, C3, C4 and C5. The manifest was fixed from the masks before
+    any score, and names every test, family, weight and layer, and delta."""
+    if digest({k: v for k, v in manifest.items() if k != "sha256"}) != manifest["sha256"]:
+        raise ValueError("the manifest was changed after it was locked")
+    if set(manifest["cells"]) != {"C1", "C3", "C4", "C5"} or abs(sum(manifest["weights"].values()) - 1) > 1e-9:
+        raise ValueError("the manifest needs C1, C3, C4 and C5, and weights that add to 1")
+    delta, layers, n_layers = manifest["delta"], manifest["layers"], manifest["n_layers"]
+    fams, per = manifest["families"], {}
+    for arm, got in (("mixed", mixed), ("intact", intact)):
+        if set(got) != set(manifest["cells"]):
+            raise ValueError(f"{arm}: conditions {sorted(got)}")
+        for c, cell in manifest["cells"].items():
+            m = locked_family_scores(cell, got[c], n_layers=n_layers)
+            if sorted(m) != fams:
+                raise ValueError(f"{arm} {c}: families differ from the locked list")
+            per[arm, c] = np.array([m[f][layers].mean() for f in fams])
+    diff = {c: per["mixed", c] - per["intact", c] for c in manifest["cells"]}
+    out = {"delta": delta, "families": len(fams), "layers": list(layers), "manifest_sha256": manifest["sha256"]}
+    for name, d, floor in (("intact", diff["C1"], -delta),
+                           ("partial", sum(w * diff[c] for c, w in manifest["weights"].items()), 0.0)):
         mean, lo, hi, _ = paired_bootstrap(d, draws=draws, seed=seed)
-        out[name] = {"available": True, "diff": float(mean), "ci95": [float(lo), float(hi)],
-                     "must_exceed": floor, "holds": bool(lo > floor)}
-        if ok is not None:
-            ok = ok and out[name]["holds"]
-    out["supported"] = ok
+        out[name] = {"diff": float(mean), "ci95": [float(lo), float(hi)], "must_exceed": floor,
+                     "holds": bool(lo > floor)}
+    out["supported"] = out["intact"]["holds"] and out["partial"]["holds"]
     return out
 
 
@@ -164,16 +182,22 @@ def simultaneous_band(diff, *, draws=10000, seed=0):
     return {"mean": mean, "low": mean - half, "high": mean + half, "critical": c}
 
 
-def simple_features(lengths, positions, hidden):
-    """What a control row can still show: sentence length, target position, mask pattern."""
-    n = np.asarray(lengths, float)
-    p = np.asarray(positions, float)
-    h = np.asarray(hidden, float)
-    return np.stack([np.ones(len(n)), n / 20, p / 20, p / n, h / n], axis=1)
+def shortcut_features(lengths, positions, hidden):
+    """What a control row can still show without any word: the sentence's length in
+    WordPieces, the target's position, how many pieces are hidden, and which
+    positions around the target are hidden or outside the sentence."""
+    if not len(lengths) == len(positions) == len(hidden):
+        raise ValueError("lengths, positions and hidden pieces must match")
+    out = []
+    for n, p, h in zip(lengths, positions, hidden):
+        h = set(h)
+        out.append([1.0, n / 20, p / 20, p / n, len(h) / n]
+                   + [float(p + o in h) for o in BINS] + [float(not 0 <= p + o < n) for o in BINS])
+    return np.array(out)
 
 
 def simple_baseline(X, words, senses, Xt, wt, st, *, ridge=0.01, steps=1000, lr=0.5):
-    """Sense given the word from priors, position, length and mask pattern alone:
+    """Sense given the word from the shortcut features alone:
     one ridge logistic regression per word on standardised features. It must be
     able to find a real shortcut, or a control row would look like a leak.
     -> tie-adjusted credit (n_test,)."""

@@ -20,7 +20,7 @@ result about BERT's layers yet.
 | `masking.py` | The six input conditions, the evidence rule, fixed schedules and test masks |
 | `lens.py` | One projection per layer, the word and sense losses, training |
 | `metrics.py` | Word, sense given the word, joint, angles; the primary rule; the simple baseline for control rows |
-| `export_layers.py` | States at the target for every layer and every distinct masked input |
+| `export_layers.py` | States at the target for every layer and every distinct encoded input, bound to the pinned model and to the inputs |
 | `synthetic.py` | A made-up world with known answers, for the tests |
 
 With one layer, only the target masked, no word loss and only the inventory's senses in the
@@ -33,7 +33,8 @@ experiments' `masked_sense_mapping/head.py`. The tests check this.
   coincide. The closest pair is *icy*/cold and *chilly*/cold, 27.3° apart.
 - **Temperature: 0.025.** At 0.1 no entry reaches 0.9 for a query sitting exactly on it. At 0.05
   nine entries fall short, the lowest at 0.69. At 0.025 the lowest is 0.96. This is the
-  smallest value on the grid.
+  smallest value on the grid. This probability is a check on the scale of the scores. It is not
+  the highest probability a query can reach.
 - **Halfway sense vectors sit next to their anchor.** For every anchored sense but *chilly*/cold
   and *icy*/cold, the nearest entry of another word is the anchor word itself, 28.9° to 38.9° away.
 - **Addition against rotation is still hard to tell apart.** One shared weight (λ = 1) and the
@@ -50,7 +51,27 @@ experiments' `masked_sense_mapping/head.py`. The tests check this.
 Naming a word that was never trained needs enough trained words to pin the projection down. In 24
 dimensions, 10 trained words give 5% on unseen words, 50 give 88% and 100 give 95%. BERT has 768 dimensions, so
 the design's 200 to 1,000 other words may be too few for the unseen-word score. The made-up world
-is random and BERT's space is not, so this is a question to settle, not a prediction.
+is random and BERT's space is not, so this is a question to settle, not a prediction. The 415 words
+here are for a pilot, which reports this curve for BERT beside a low-rank projection (`rank=`).
+
+## Rules fixed in the code
+
+- **Masks belong to the sentence.** Each mask is drawn from the seed, the epoch and the row's id.
+  Moving or adding rows changes no other mask. Every mask is checked again, piece by piece, against
+  the marked clues.
+- **One epoch for all layers.** It is picked on a score that is half intact sentences and half
+  partly masked ones with a clue still visible, the same in every training arm. Target-masked and
+  context-masked sentences are reported but never used to pick.
+- **The primary test is locked first.** A manifest lists every sentence, mask, family, layer, weight
+  and δ before any score exists. A missing, extra or repeated score stops the analysis.
+- **C3 and C4 can share one weight.** `inventory` counts, from the tokenizer and the clue marks
+  alone, how often a whole-word mask is one that single-token masking could also have made. If nearly all are,
+  `pool_c3_c4` gives the pair half the weight instead of two thirds. This is decided before locking.
+- **Exports are bound.** The model's resolved commit, vocabulary and input table must match the
+  dictionary check. At load, the inputs are rebuilt and compared, and states must be finite and
+  nonzero. One encoded input may not appear in two parts, such as training and test.
+- **Free keys move even without examples.** Every word loss pushes them away through the softmax.
+  `key_exposure` counts, per sense, the rows that pull toward it and the rows that only push.
 
 ## Running
 
@@ -61,5 +82,5 @@ python3 examples/layerwise_word_sense/dictionary_check.py --tiny --out /tmp/chec
 
 ## Next
 
-The replication check at layer 12, the new corpus with its reviews and marks, the frozen rules,
-and then one export and the locked test. None of these has started.
+The replication check at layer 12 against the full receipt of locked run v1, the new corpus with its
+reviews and marks, the mask inventory, the frozen rules, and then one export and the locked test. None of these has started.

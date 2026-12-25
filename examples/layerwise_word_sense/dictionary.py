@@ -249,9 +249,10 @@ def aliases(K):
 
 
 def sitting_probability(K, n_senses, tau, *, corrected=True):
-    """For each entry e, the joint probability of e for a query exactly on it:
-    the most the dictionary allows a query aimed at e. corrected divides each
-    word's total by its number of senses, as in training."""
+    """For each entry e, the joint probability of e for a query exactly on it. A
+    diagnostic, not a maximum: a query turned a little away from the nearest
+    rivals can score e higher. corrected divides each word's total by its number
+    of senses, as in training."""
     S = np.clip(K @ K.T, -1.0, 1.0) / tau
     if corrected:
         S = S - np.log(n_senses)[None, :]

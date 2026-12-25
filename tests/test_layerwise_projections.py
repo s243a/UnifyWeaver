@@ -15,7 +15,7 @@ Usage (from repo root; numpy; torch + transformers optional):
 
 from __future__ import annotations
 
-import math
+import json
 import sys
 import tempfile
 import unittest
@@ -124,16 +124,62 @@ class Masking(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.go("C5", r=row(phrases=()))
 
-    def test_schedule_is_fixed_by_seed_epoch_and_row(self):
+    def test_masks_depend_on_the_row_and_not_on_its_place(self):
         rows, pc = Sy.corpus(2, 0, "tr")
-        a, b = M.epoch(rows, pc, M.MIXTURE, 5, 3), M.epoch(rows, pc, M.MIXTURE, 5, 3)
-        self.assertEqual(a, b)
-        self.assertEqual(a[:7], M.epoch(rows[:7], pc[:7], M.MIXTURE, 5, 3))
+        a = M.epoch(rows, pc, M.MIXTURE, 5, 3)
+        self.assertEqual(a, M.epoch(rows, pc, M.MIXTURE, 5, 3))
         self.assertNotEqual(a, M.epoch(rows, pc, M.MIXTURE, 5, 4))
+        self.assertNotEqual(a, M.epoch(rows, pc, M.MIXTURE, 6, 3))
         self.assertEqual({m.condition for m in M.epoch(rows, pc, M.INTACT, 5, 3)}, {"C1"})
-        t = M.fixed_tests(rows, pc, 9)
-        self.assertEqual(t, M.fixed_tests(rows, pc, 9))
-        self.assertEqual({k for k in t if k[1] is not None}, {(c, r) for c in ("C3", "C4") for r in M.TEST_RATES})
+        new = M.Row(**{**rows[0].__dict__, "rid": "inserted"})
+        order = np.random.default_rng(0).permutation(len(rows))
+        for rs, ps in (([rows[i] for i in order], [pc[i] for i in order]), ([new] + rows, [pc[0]] + pc)):
+            by = {m.rid: m for m in M.epoch(rs, ps, M.MIXTURE, 5, 3)}
+            self.assertEqual([by[r.rid] for r in rows], a)
+            t, u = M.fixed_tests(rows, pc, 9), M.fixed_tests(rs, ps, 9)
+            for k in t:
+                got = {x.key: x.mask for x in u[k]}
+                self.assertEqual([got[x.key] for x in t[k]], [x.mask for x in t[k]])
+        self.assertEqual({k for k in t if k[1] is not None}, {(c, q) for c in ("C3", "C4") for q in M.TEST_RATES})
+
+    def test_mismatched_inputs_are_refused(self):
+        rows, pc = Sy.corpus(1, 0, "tr")
+        for rs, ps in ((rows, pc[:-1]), (rows + rows[:1], pc + pc[:1]), (rows, pc[:-1] + [pc[-1] + [1]])):
+            with self.assertRaises(ValueError):
+                M.epoch(rs, ps, M.MIXTURE, 0, 1)
+            with self.assertRaises(ValueError):
+                M.fixed_tests(rs, ps, 0)
+
+    def test_a_mask_record_must_match_its_hidden_pieces(self):
+        r = row(clue_sets=((7,),))
+        good = M.Masked("r", "C3", (9,), True, False, False)   # the middle piece of the clue word
+        self.assertEqual(M.verify(r, PIECES, good), good)
+        for k in (dict(clue_visible=True), dict(sense_loss=True), dict(word_loss=False), dict(rid="q"),
+                  dict(hidden=(6,)), dict(hidden=(9, 9)), dict(hidden=(40,)), dict(hidden=())):
+            with self.assertRaises(ValueError, msg=str(k)):
+                M.verify(r, PIECES, M.Masked(**{**good.__dict__, **k}))
+
+    def test_selection_is_half_intact_and_half_partly_masked(self):
+        rows, pc = Sy.corpus(2, 0, "val")
+        b = M.selection_blocks(rows, pc, 0)
+        self.assertEqual([w for w, _ in b], [0.5] + [0.5 / 3] * 3)
+        self.assertAlmostEqual(sum(w for w, _ in M.selection_blocks(rows, pc, 0, pool_c3_c4=True)), 1.0)
+        for _, ts in b[1:]:
+            self.assertTrue(all(x.mask.clue_visible for x in ts if x.row.sense))
+        test = {x.mask.key for x in M.fixed_tests(rows, pc, 0)[("C3", 0.15)]}
+        self.assertNotEqual({x.mask.key for x in b[1][1]} | {x.mask.key for x in b[2][1]}, test)
+
+    def test_inventory_shows_when_two_conditions_are_one(self):
+        rows, _ = Sy.corpus(2, 0, "x")
+        one = [[1] * len(r.words) for r in rows]
+        tests = M.fixed_tests(rows, one, 0)
+        inv = M.inventory(rows, one, tests, [M.epoch(rows, one, M.MIXTURE, 0, t) for t in range(3)])
+        self.assertEqual(inv["cells"]["C4@0.15"]["could_be_c3_share"], 1.0)
+        two = [[1] + [3] * (len(r.words) - 1) for r in rows]   # every context word in three pieces
+        inv2 = M.inventory(rows, two, M.fixed_tests(rows, two, 0))
+        self.assertLess(inv2["cells"]["C4@0.15"]["could_be_c3_share"], 1.0)
+        self.assertEqual(inv["cells"]["C6"]["clue_kept"], 0)
+        self.assertGreater(inv["distinct_row_masks"]["training"], len(rows))
 
     def test_equal_inputs_share_one_forward_pass(self):
         r = row(phrases=((6, 8),))
@@ -208,7 +254,7 @@ class SameHeadAsPartA(unittest.TestCase):
             h, m, cut = self.pair(arm)
             h.fit(self.H[:35], self.words[:35], self.names[:35], self.H[35:], self.words[35:], self.names[35:],
                   epochs=60, lr=0.05)
-            m.fit(lambda t: cut(0, 35), cut(35, 50), epochs=60, lr=0.05)
+            m.fit(lambda t: cut(0, 35), [(1.0, *cut(35, 50))], epochs=60, lr=0.05)
             self.assertEqual(h.best_epoch, m.best_epoch)
             np.testing.assert_allclose(h.params["W"], m.params["W"][0], atol=1e-8)
             np.testing.assert_allclose(h.keys(), m.keys(), atol=1e-8)
@@ -289,9 +335,28 @@ class LensTest(unittest.TestCase):
         self.assertEqual(set(np.flatnonzero(t2.accept[0])), set(dic.by_word["sick"] + dic.by_word["w1"]))
         self.assertEqual(set(np.flatnonzero(t1.accept[0])), set(dic.by_word["sick"]))
 
+    def test_key_exposure_counts_pushes_without_positives(self):
+        dic = Sy.dictionary("free_shared")
+        rows = [M.Row("a", ("sick", "x"), 0, "sick", "great", "f"), M.Row("b", ("w1", "x"), 0, "w1", None, "g")]
+        masks = [M.Masked("a", "C1", (), True, True, False), M.Masked("b", "C1", (), True, False, False)]
+        e = Ln.key_exposure(dic, [Ln.targets(dic, rows, masks)])
+        self.assertEqual(e["sick/great"], {"toward": 1, "away_only": 1})
+        self.assertEqual(e["cool/chilly"], {"toward": 0, "away_only": 2})   # never trained, still pushed
+        m = Ln.Lens(dic, 1, 9, seed=0)
+        _, g = m.loss_and_grads(m.params, np.random.default_rng(0).normal(size=(1, 2, 9)), Ln.targets(dic, rows, masks))
+        self.assertGreater(np.abs(g["R"][list(dic.sense_rows).index(dic.index["cool/chilly"])]).max(), 0)
+
     def test_refusals(self):
         dic = Sy.dictionary()
         m = Ln.Lens(dic, 2, 9)
+        H, T, rows, masks = random_batch(dic, L=2)
+        with self.assertRaises(ValueError):
+            m.loss_and_grads(m.params, H[:, :-1], T)
+        with self.assertRaises(ValueError):
+            Ln.targets(dic, rows, masks[:-1])
+        for w in ((0.5,), (0.7, 0.7), ()):
+            with self.assertRaises(ValueError):
+                m.fit(lambda t: (H, T), [(x, H, T) for x in w], epochs=1)
         with self.assertRaises(G.Refused):
             m.project({**m.params, "W": m.params["W"] * 0}, np.ones((2, 1, 9)))
         with self.assertRaises(ValueError):
@@ -348,33 +413,79 @@ class Metrics(unittest.TestCase):
         Z = np.exp(q @ dic.keys({}).T / 0.5)[0]
         self.assertEqual(s["word_total"][0], float(Z[:2].mean() > Z[2]))
 
-    def test_family_means_weigh_masks_then_sentences_then_conditions(self):
-        v = np.array([[1.0, 0.0, 0.0, 1.0]])
-        fm = Me.family_means(v, ["a", "a", "a", "b"], ["f", "f", "f", "f"])
-        self.assertAlmostEqual(fm["f"][0], (1 / 3 + 1) / 2)
-        part, left = Me.partial_family_means({"C3": {"f": np.array([1.0]), "g": np.array([1.0])},
-                                              "C4": {"f": np.array([0.0]), "g": np.array([0.0])},
-                                              "C5": {"f": np.array([0.5])}})
-        self.assertAlmostEqual(part["f"][0], 0.5)
-        self.assertEqual(left, ["g"])
-
-    def h1(self, d_c1, d_part, **k):
-        rng = np.random.default_rng(0)
-        fams = [f"f{i}" for i in range(150)]
-        base = {f: np.array([0.0, 0.7, 0.7]) for f in fams}
-        up = lambda d: {f: base[f] + np.array([9.0, d, d]) + 0.1 * rng.normal(size=3) for f in fams}  # noqa: E731
-        a = dict(delta=0.05, layers=[1, 2], expected=fams, draws=2000)
-        return Me.h1_decision(up(d_c1), base, up(d_part), base, **{**a, **k})
-
-    def test_primary_rule_needs_both_halves_and_every_family(self):
-        self.assertTrue(self.h1(0.0, 0.1)["supported"])
-        self.assertFalse(self.h1(-0.1, 0.1)["supported"])   # loses too much on intact sentences
-        self.assertFalse(self.h1(0.0, 0.0)["supported"])    # no gain on masked ones
-        r = self.h1(0.0, 0.1, expected=[f"f{i}" for i in range(151)])
-        self.assertIsNone(r["supported"])
-        self.assertEqual(r["intact"]["missing"], ["f150"])
+    def test_family_means_weigh_masks_then_sentences(self):
+        cell = [[["a", "C3", .15, d], "f", []] for d in range(3)] + [[["b", "C3", .15, 0], "f", []]]
+        got = {("a", "C3", .15, 0): [1.0], ("a", "C3", .15, 1): [0.0], ("a", "C3", .15, 2): [0.0],
+               ("b", "C3", .15, 0): [1.0]}
+        self.assertAlmostEqual(Me.locked_family_scores(cell, got, n_layers=1)["f"][0], (1 / 3 + 1) / 2)
+        less, more = dict(got), {**got, ("c", "C3", .15, 0): [1.0]}
+        less.popitem()
+        nan = {**got, ("b", "C3", .15, 0): [np.nan]}
+        for bad in (less, more, nan):
+            with self.assertRaises(ValueError):
+                Me.locked_family_scores(cell, bad, n_layers=1)
         with self.assertRaises(ValueError):
-            self.h1(0.0, 0.1, delta=0.0)
+            Me.locked_family_scores(cell, got, n_layers=2)
+        with self.assertRaises(ValueError):
+            Me.locked_family_scores(cell + cell[:1], got, n_layers=1)
+
+    def test_collect_refuses_a_wrong_count_or_a_repeat(self):
+        rows, pc = Sy.corpus(1, 0, "x")
+        ts = M.fixed_tests(rows, pc, 0)["C1", None]
+        self.assertEqual(len(Me.collect(ts, np.zeros((3, len(ts))))), len(ts))
+        for t, v in ((ts, np.zeros((3, len(ts) - 1))), (ts[:2] + ts[:1], np.zeros((3, 3))), (ts, np.zeros(len(ts)))):
+            with self.assertRaises(ValueError):
+                Me.collect(t, v)
+
+    def h1_case(self, pool=False, **k):
+        """150 families; f149 has no clue left in C5, so it is ineligible up front."""
+        rows = [row(rid=f"r{i}", family=f"f{i}", clue_sets=(((2,), (6, 7)) if i < 149 else ((6, 7),)))
+                for i in range(150)]
+        return M.h1_manifest(M.fixed_tests(rows, [PIECES] * 150, 0), pool_c3_c4=pool,
+                             **{**dict(delta=0.05, layers=[1, 2], n_layers=3), **k})
+
+    def scores(self, man, d, seed=0):
+        """Joint credit per locked key for a mixed arm that is d better per condition."""
+        rng, mixed, intact = np.random.default_rng(seed), {}, {}
+        for c, cell in man["cells"].items():
+            intact[c] = {tuple(k): np.array([0.0, 0.7, 0.7]) for k, _, _ in cell}
+            mixed[c] = {k: v + np.array([9.0, d[c], d[c]]) + 0.1 * rng.normal(size=3) for k, v in intact[c].items()}
+        return mixed, intact
+
+    def test_primary_rule_needs_both_halves(self):
+        man = self.h1_case()
+        self.assertEqual((len(man["families"]), man["ineligible"]), (149, ["f149"]))
+        run = lambda c1, p: Me.h1_decision(  # noqa: E731
+            man, *self.scores(man, {"C1": c1, "C3": p, "C4": p, "C5": p}), draws=2000)
+        self.assertTrue(run(0.0, 0.1)["supported"])
+        self.assertFalse(run(-0.1, 0.1)["supported"])   # loses too much on intact sentences
+        self.assertFalse(run(0.0, 0.0)["supported"])    # no gain on masked ones
+        for k in (dict(delta=0.0), dict(layers=[]), dict(layers=[1, 1]), dict(layers=[3])):
+            with self.assertRaises(ValueError):
+                self.h1_case(**k)
+
+    def test_primary_rule_refuses_anything_but_the_locked_tests(self):
+        man = self.h1_case()
+        a = dict(draws=100)
+        d = {"C1": 0.0, "C3": 0.1, "C4": 0.1, "C5": 0.1}
+        mixed, intact = self.scores(man, d)
+        gone = {**mixed, "C3": dict(list(mixed["C3"].items())[1:])}
+        with self.assertRaises(ValueError):
+            Me.h1_decision(man, gone, intact, **a)
+        with self.assertRaises(ValueError):
+            Me.h1_decision(man, mixed, {k: v for k, v in intact.items() if k != "C5"}, **a)
+        for change in ({"families": man["families"][:-1]}, {"weights": {"C3": 1.0, "C4": 0.0, "C5": 0.0}},
+                       {"layers": [2]}, {"delta": 0.5}):
+            with self.assertRaises(ValueError):
+                Me.h1_decision({**man, **change}, mixed, intact, **a)
+
+    def test_pooled_conditions_share_one_weight(self):
+        d = {"C1": 0.0, "C3": 0.4, "C4": 0.4, "C5": 0.0}
+        a = dict(draws=200)
+        got = [Me.h1_decision(m, *self.scores(m, d), **a)["partial"]["diff"]
+               for m in (self.h1_case(), self.h1_case(pool=True))]
+        self.assertAlmostEqual(got[0], 0.8 / 3, delta=0.02)
+        self.assertAlmostEqual(got[1], 0.2, delta=0.02)
 
     def test_simultaneous_band_is_wider_than_one_layer(self):
         d = np.random.default_rng(0).normal(size=(80, 12))
@@ -383,15 +494,22 @@ class Metrics(unittest.TestCase):
         self.assertGreater(b["critical"], 2.3)
         self.assertTrue(np.all(b["low"] < lo))
 
-    def test_simple_baseline_uses_only_what_it_is_given(self):
+    def test_simple_baseline_finds_a_shortcut_and_only_a_shortcut(self):
         rng = np.random.default_rng(0)
-        X_ = Me.simple_features(rng.integers(6, 14, 200), rng.integers(0, 6, 200), np.zeros(200))
-        s = ["great" if x[1] > 0.5 else "ill" for x in X_]   # here the sense follows sentence length
-        got = Me.simple_baseline(X_[:120], ["sick"] * 120, s[:120], X_[120:], ["sick"] * 80, s[120:])
-        self.assertGreater(got.mean(), 0.8)
-        r = rng.choice(["great", "ill"], 200).tolist()       # and here it follows nothing
-        got = Me.simple_baseline(X_[:120], ["sick"] * 120, r[:120], X_[120:], ["sick"] * 80, r[120:])
-        self.assertLess(abs(got.mean() - 0.5), 0.17)
+        n, p = rng.integers(8, 14, 300), rng.integers(0, 6, 300)
+        hid = [sorted(rng.choice([q for q in range(k) if q != t], 2, replace=False)) for k, t in zip(n, p)]
+        X_ = Me.shortcut_features(n, p, hid)
+        rules = {"length": [k > 10 for k in n], "pattern": [t + 1 in h for t, h in zip(p, hid)],
+                 "nothing": rng.random(300) < 0.5}
+        for name, y in rules.items():
+            s = ["great" if v else "ill" for v in y]
+            got = Me.simple_baseline(X_[:200], ["sick"] * 200, s[:200], X_[200:], ["sick"] * 100, s[200:]).mean()
+            if name == "nothing":
+                self.assertLess(abs(got - 0.5), 0.17)
+            else:
+                self.assertGreater(got, 0.9, name)
+        with self.assertRaises(ValueError):
+            Me.shortcut_features(n, p, hid[:-1])
 
 
 class PlantedWorld(unittest.TestCase):
@@ -406,38 +524,41 @@ class PlantedWorld(unittest.TestCase):
         va, vp = Sy.corpus(2, 2, "val")
         cls.te, cls.tep = Sy.corpus(8, 3, "test", words=("w1", "w2"))
         cls.tests = M.fixed_tests(cls.te, cls.tep, 0, n_draws=2)
-        va1 = [M.apply(r, p, "C1", None) for r, p in zip(va, vp)]
         cls.fit = {}
         for arm, mix in (("mixed", M.MIXTURE), ("intact", M.INTACT)):
             sched = [M.epoch(tr, tp, mix, 0, t) for t in range(1, 81)]
             masks = {m.key: m for e in sched for m in e}
             store = Ln.Store(list(masks), cls.world.states(tr, list(masks.values())))
             model = Ln.Lens(dic, 4, 30, tau=0.05, seed=0)
-            sel = (cls.world.states(va, va1).transpose(1, 0, 2), Ln.targets(dic, va, va1))
+            sel = [(w, cls.world.states(va, [x.mask for x in ts]).transpose(1, 0, 2),
+                    Ln.targets(dic, [x.row for x in ts], [x.mask for x in ts]))
+                   for w, ts in M.selection_blocks(va, vp, 0)]
             model.fit(lambda t: (store.get(sched[t - 1]), Ln.targets(dic, tr, sched[t - 1])), sel,
                       epochs=80, lr=0.05)
             cls.fit[arm] = model
 
-    def score(self, arm, key, keep=lambda r, m: True):
-        got = [(self.te[i], m) for i, m in self.tests[key] if keep(self.te[i], m)]
-        H = self.world.states([r for r, _ in {r.rid: (r, 0) for r, _ in got}.values()], [m for _, m in got])
-        return Me.score_layers(self.fit[arm], H.transpose(1, 0, 2), [r.word for r, _ in got],
-                               [r.sense for r, _ in got])
+    def score(self, arm, ts):
+        rows = list({x.row.rid: x.row for x in ts}.values())
+        H = self.world.states(rows, [x.mask for x in ts]).transpose(1, 0, 2)
+        return Me.score_layers(self.fit[arm], H, [x.row.word for x in ts], [x.row.sense for x in ts])
+
+    def senses(self, *key):
+        return [x for x in self.tests[key] if x.row.sense is not None]
 
     def test_word_everywhere_sense_only_above_layer_zero(self):
-        s = self.score("mixed", ("C1", None), lambda r, m: r.sense is not None)
+        s = self.score("mixed", self.senses("C1", None))
         self.assertTrue(np.all(s["word"].mean(1) > 0.9), s["word"].mean(1))
         self.assertLess(abs(s["sense"][0].mean() - 0.5), 0.12)
         self.assertGreater(s["sense"][-1].mean(), 0.95)
         np.testing.assert_allclose(s["joint"], s["word"] * s["sense"], atol=1e-12)
 
     def test_masked_context_leaves_the_word_but_no_sense(self):
-        s = self.score("mixed", ("C6", None), lambda r, m: r.sense is not None)
+        s = self.score("mixed", self.senses("C6", None))
         self.assertGreater(s["word"][-1].mean(), 0.9)
         self.assertLess(abs(s["sense"][-1].mean() - 0.5), 0.12)
 
     def test_masked_target_leaves_the_sense(self):
-        s = self.score("mixed", ("C2", None), lambda r, m: r.sense is not None)
+        s = self.score("mixed", self.senses("C2", None))
         self.assertGreater(s["sense"][-1].mean(), 0.9)
 
     def test_unseen_words_need_more_trained_words_than_dimensions(self):
@@ -456,7 +577,7 @@ class PlantedWorld(unittest.TestCase):
         for n in (10, 60):
             m = Ln.Lens(dic, 1, 30, tau=0.05, seed=0)
             train, val = make(others[:n], 6, "t")[:2], make(others[:n], 2, "v")[:2]
-            m.fit(lambda t: train, val, epochs=120, lr=0.05)
+            m.fit(lambda t: train, [(1.0, *val)], epochs=120, lr=0.05)
             for part, ws in (("seen", others[:10]), ("unseen", others[70:])):
                 H, _, rows = make(ws, 6, "e")
                 got[n, part] = Me.score_layers(m, H, [r.word for r in rows], [None] * len(rows))["word"].mean()
@@ -464,21 +585,22 @@ class PlantedWorld(unittest.TestCase):
         self.assertLess(got[10, "unseen"], 0.3)
         self.assertGreater(got[60, "unseen"], 0.8)
 
-    def test_primary_rule_runs_on_real_shapes(self):
-        fam = {}
+    def test_primary_rule_on_locked_tests(self):
+        a = dict(delta=0.05, layers=[1, 2, 3], n_layers=4)
+        man = M.h1_manifest(self.tests, **a)
+        self.assertEqual(man, M.h1_manifest(M.fixed_tests(self.te[::-1], self.tep[::-1], 0, n_draws=2), **a))
+        locked = {c: {tuple(k) for k, _, _ in v} for c, v in man["cells"].items()}
+        got = {}
         for arm in self.fit:
-            for name in ("C1", "C3", "C4", "C5"):
-                key = (name, None if name in ("C1", "C5") else 0.15)
-                keep = lambda r, m: r.sense is not None and m.clue_visible  # noqa: E731
-                got = [self.te[i] for i, m in self.tests[key] if keep(self.te[i], m)]
-                s = self.score(arm, key, keep)
-                fam[arm, name] = Me.family_means(s["joint"], [r.rid for r in got], [r.family for r in got])
-        part = {a: Me.partial_family_means({c: fam[a, c] for c in Me.PARTIAL})[0] for a in self.fit}
-        exp = sorted(part["mixed"])
-        r = Me.h1_decision(fam["mixed", "C1"], fam["intact", "C1"], part["mixed"], part["intact"],
-                           delta=0.05, layers=[1, 2, 3], expected=exp, draws=500)
+            got[arm] = {}
+            for c in locked:
+                ts = [x for x in self.tests[c, None if c in ("C1", "C5") else 0.15] if x.key in locked[c]]
+                got[arm][c] = Me.collect(ts, self.score(arm, ts)["joint"])
+        r = Me.h1_decision(man, got["mixed"], got["intact"], draws=500)
         self.assertIn(r["supported"], (True, False))
-        self.assertTrue(r["intact"]["available"] and r["partial"]["available"])
+        self.assertEqual(r["families"], len(man["families"]))
+        same = Me.h1_decision(man, got["mixed"], got["mixed"], draws=500)
+        self.assertEqual((same["partial"]["diff"], same["supported"]), (0.0, False))
 
 
 @unittest.skipUnless(HAVE_TORCH, "needs torch and transformers")
@@ -488,42 +610,86 @@ class Export(unittest.TestCase):
         import locked_run as L
         cls.rows = [M.check_row(M.Row("a", tuple("that band was so sick last night .".split()), 4, "sick", "great", "a")),
                     M.check_row(M.Row("b", tuple("he got sick on the boat .".split()), 2, "sick", "ill", "b"))]
+        cls.parts = {"a": "train", "b": "test"}
         cls.model, cls.tok = L.tiny_bert([r.text for r in cls.rows], hidden=16, layers=3)
         cls.keys = [("a", ()), ("b", ()), ("a", (4,)), ("a", (0, 1, 2, 3, 5, 6, 7)), ("b", (2,)), ("b", (0, 5))]
-        cls.H, cls.seqs = X.layer_states(cls.model, cls.tok, cls.rows, cls.keys, batch_size=2)
+        cls.man = X.manifest(cls.tok, cls.rows, cls.parts, cls.keys)
+        cls.H = X.layer_states(cls.model, cls.tok.pad_token_id, cls.man, batch_size=2)
+        cls.who = X.identity(cls.model, cls.tok, "tiny", None)
 
     def test_every_layer_at_the_target(self):
         self.assertEqual(self.H.shape, (6, 4, 16))
-        self.assertEqual(len(set(self.seqs)), 6)
+        self.assertEqual(self.man["distinct_inputs"], 6)
         ids = self.tok(self.rows[1].text, return_tensors="pt")
+        self.assertEqual(ids["input_ids"][0].tolist(), self.man["sequences"][1])
         with torch.no_grad():
             hs = self.model(**ids, output_hidden_states=True).hidden_states
         for l in range(4):
             np.testing.assert_allclose(self.H[1, l], hs[l][0, 3].numpy(), atol=1e-5)
 
     def test_batching_and_padding_do_not_matter(self):
-        H, seqs = X.layer_states(self.model, self.tok, self.rows, self.keys, batch_size=6)
-        np.testing.assert_allclose(H, self.H, atol=1e-5)
-        self.assertEqual(seqs, self.seqs)
+        np.testing.assert_allclose(X.layer_states(self.model, self.tok.pad_token_id, self.man, batch_size=6),
+                                   self.H, atol=1e-5)
 
     def test_layer_zero_sees_no_context(self):
         np.testing.assert_allclose(self.H[0, 0], self.H[3, 0], atol=1e-6)    # context masked or not
         self.assertGreater(np.abs(self.H[0, 3] - self.H[3, 3]).max(), 1e-4)
         self.assertGreater(np.abs(self.H[0, 0] - self.H[2, 0]).max(), 1e-4)  # target masked
 
-    def test_round_trip_and_refusals(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            p = Path(tmp) / "s.npz"
-            X.save(p, self.keys, self.H, self.seqs, {"model": "tiny"})
-            keys, H, meta = X.load(p, model="tiny")
-            self.assertEqual(keys, self.keys)
-            np.testing.assert_array_equal(H, self.H)
-            with self.assertRaises(ValueError):
-                X.load(p, model="bert-base-uncased")
+    def test_one_input_may_not_be_in_two_parts(self):
+        twin = M.Row("t", self.rows[0].words, 4, "sick", "great", "other family")
+        rows = self.rows + [twin]
         with self.assertRaises(ValueError):
-            X.layer_states(self.model, self.tok, self.rows, [("a", (99,))])
+            X.manifest(self.tok, rows, {**self.parts, "t": "test"}, self.keys + [("t", ())])
+        same = X.manifest(self.tok, rows, {**self.parts, "t": "train"}, self.keys + [("t", ())])
+        self.assertEqual((len(same["keys"]), same["distinct_inputs"]), (7, 6))
+        H = X.layer_states(self.model, self.tok.pad_token_id, same)
+        np.testing.assert_array_equal(H[6], H[0])
+        # Different sentences can become one input once their differences are hidden.
+        near = M.Row("n", tuple("that band was so sick last boat .".split()), 4, "sick", "great", "z")
+        with self.assertRaises(ValueError):
+            X.manifest(self.tok, [self.rows[0], near], {"a": "train", "n": "test"}, [("a", (6,)), ("n", (6,))])
+
+    def test_bad_manifests_are_refused(self):
+        for keys in ([("a", (99,))], [("a", (3, 2))], [("a", ()), ("a", ())], [("zz", ())]):
+            with self.assertRaises(ValueError, msg=str(keys)):
+                X.manifest(self.tok, self.rows, self.parts, keys)
+        with self.assertRaises(ValueError):
+            X.manifest(self.tok, self.rows, {"a": "train"}, self.keys)
         with self.assertRaises(ValueError):
             X.tokenize(self.tok, M.Row("c", ("zzz", "sick"), 1, "sick", "ill", "c"))
+
+    def test_file_is_bound_to_model_inputs_and_states(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p = Path(tmp) / "s.npz"
+            X.export(p, self.model, self.tok, "tiny", None, self.man, expect=self.who)
+            keys, H, meta = X.load(p, self.man, expect=self.who)
+            self.assertEqual(keys, self.keys)
+            np.testing.assert_allclose(H, self.H, atol=1e-5)
+            for k in X.IDENTITY:                             # any other model, commit, vocabulary or table
+                with self.assertRaises(ValueError, msg=k):
+                    X.load(p, self.man, expect={**self.who, k: "other"})
+                with self.assertRaises(ValueError, msg=k):
+                    X.export(Path(tmp) / "n.npz", self.model, self.tok, "tiny", None, self.man,
+                             expect={**self.who, k: "other"})
+            self.assertFalse((Path(tmp) / "n.npz").exists())
+            with self.assertRaises(ValueError):              # another order of the same inputs
+                X.load(p, X.manifest(self.tok, self.rows, self.parts, self.keys[::-1]), expect=self.who)
+            with self.assertRaises(ValueError):              # an edited manifest
+                X.load(p, {**self.man, "positions": [1] * 6}, expect=self.who)
+            for change in ("scale", "zero", "nan"):
+                H2 = H.copy()
+                H2[2, 1] = {"scale": H2[2, 1] * 1.01, "zero": 0.0, "nan": np.nan}[change]
+                m2 = dict(meta) if change == "scale" else dict(meta, H_sha256=X.sha(H2))
+                np.savez(p, H=H2, meta=np.array(json.dumps(m2)))
+                with self.assertRaises(ValueError, msg=change):
+                    X.load(p, self.man, expect=self.who)
+
+    def test_the_real_pin_refuses_a_tiny_model(self):
+        pin = X.pinned()
+        self.assertEqual(pin["resolved_commit"], "86b5e0934494bd15c9632b12f734a8a67f723594")
+        with self.assertRaises(ValueError):
+            X.export("/dev/null", self.model, self.tok, "bert-base-uncased", pin["revision"], self.man, expect=pin)
 
 
 if __name__ == "__main__":

@@ -7,19 +7,27 @@ key (row, hidden WordPiece positions) this saves the states at the target's
 position after the embedding layer (layer 0) and after each encoder layer.
 Hidden WordPieces are replaced by [MASK]; [CLS] and [SEP] never are.
 
-Only functions here: the runner that names a corpus, a schedule and the pinned
-model comes with the locked corpus. Tests use a tiny random-weight BERT.
+The input manifest is built from the tokenizer before the model runs, and the
+file is bound to it: at load, the encoded inputs, target positions, model
+identity and states must all match again. An input may not appear in two parts
+(train, validation, test ...), even under different row ids.
+
+Only functions here: the command that names a corpus and a schedule comes with
+the locked corpus. Tests use a tiny random-weight BERT.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from pathlib import Path
 
 import numpy as np
 
 FORMAT = "layerwise_states/1"
 DTYPE = np.float32
+CHECK = Path(__file__).resolve().parent / "results" / "dictionary_check_v1.json"
+IDENTITY = ("model", "revision", "resolved_commit", "vocab_sha256", "embedding_sha256")
 
 
 def sha(x):
@@ -44,65 +52,127 @@ def tokenize(tok, row):
     return ids, [len(p) for p in per]
 
 
-def layer_states(model, tok, rows, keys, *, batch_size=64):
-    """keys: distinct (rid, hidden positions). -> (V, L + 1, hidden) float32 and the
-    hash of each model input, in the order of keys."""
-    import torch
-    model.eval()
+def pinned():
+    """The model identity that the dictionary check ran on."""
+    r = json.loads(CHECK.read_text())
+    return {k: r[k] for k in IDENTITY}
+
+
+def identity(model, tok, name, revision):
+    """What this model and tokenizer actually are, not what was asked for."""
+    E = model.get_input_embeddings().weight.detach().float().cpu().numpy()
+    return {"model": name, "revision": revision,
+            "resolved_commit": getattr(model.config, "_commit_hash", None),
+            "vocab_sha256": sha(sorted(tok.get_vocab().items())), "embedding_sha256": sha(E)}
+
+
+def manifest(tok, rows, parts, keys):
+    """parts: {row id: part name}. keys: distinct (row id, hidden positions).
+    -> the encoded input and target position of every variant, before any model
+    runs. Refuses one encoded input in two parts."""
     by_id = {r.rid: r for r in rows}
-    if len(by_id) != len(rows) or len(set(keys)) != len(keys):
-        raise ValueError("row ids and variant keys must be distinct")
+    if len(by_id) != len(rows):
+        raise ValueError("duplicate row id")
+    if set(parts) != set(by_id):
+        raise ValueError("every row needs exactly one part")
+    keys = [(r, tuple(int(p) for p in h)) for r, h in keys]
+    if len(set(keys)) != len(keys):
+        raise ValueError("duplicate variant key")
+    if {k[0] for k in keys} - set(by_id):
+        raise ValueError("a variant names an unknown row")
     enc = {rid: tokenize(tok, by_id[rid]) for rid in {k[0] for k in keys}}
-    seqs, pos = [], []
+    seqs, pos, where = [], [], {}
     for rid, hidden in keys:
         ids, pieces = enc[rid]
-        if any(not 0 <= p < len(ids) for p in hidden) or len(set(hidden)) != len(hidden):
+        if any(not 0 <= p < len(ids) for p in hidden) or list(hidden) != sorted(set(hidden)):
             raise ValueError(f"{rid}: bad hidden positions {hidden}")
         gone = set(hidden)
         seqs.append([tok.cls_token_id] + [tok.mask_token_id if p in gone else i for p, i in enumerate(ids)]
                     + [tok.sep_token_id])
         pos.append(1 + sum(pieces[:by_id[rid].target]))
-    order = sorted(range(len(keys)), key=lambda i: len(seqs[i]))   # little padding per batch
+        where.setdefault((tuple(seqs[-1]), pos[-1]), set()).add(parts[rid])
+    shared = [v for v in where.values() if len(v) > 1]
+    if shared:
+        raise ValueError(f"{len(shared)} encoded inputs appear in more than one part, first in {sorted(shared[0])}")
+    out = {"keys": [[r, list(h)] for r, h in keys], "sequences": seqs, "positions": pos,
+           "parts": [parts[r] for r, _ in keys], "distinct_inputs": len(where)}
+    out["sha256"] = sha(out)
+    return out
+
+
+def layer_states(model, pad_id, man, *, batch_size=64):
+    """-> (V, L + 1, hidden) float32, in the order of the manifest's keys. Each
+    distinct encoded input is run once, whatever rows it came from."""
+    import torch
+    model.eval()
+    first, uniq, of = {}, [], []
+    for s, p in zip(man["sequences"], man["positions"], strict=True):
+        k = (tuple(s), p)
+        if k not in first:
+            first[k] = len(uniq)
+            uniq.append(k)
+        of.append(first[k])
+    order = sorted(range(len(uniq)), key=lambda i: len(uniq[i][0]))   # little padding per batch
     out = None
     for a in range(0, len(order), batch_size):
         part = order[a:a + batch_size]
-        width = max(len(seqs[i]) for i in part)
-        ids = torch.full((len(part), width), tok.pad_token_id, dtype=torch.long)
+        width = max(len(uniq[i][0]) for i in part)
+        ids = torch.full((len(part), width), pad_id, dtype=torch.long)
         att = torch.zeros((len(part), width), dtype=torch.long)
         for j, i in enumerate(part):
-            ids[j, :len(seqs[i])] = torch.tensor(seqs[i])
-            att[j, :len(seqs[i])] = 1
+            n = len(uniq[i][0])
+            ids[j, :n] = torch.tensor(uniq[i][0])
+            att[j, :n] = 1
         with torch.no_grad():
             hs = model(input_ids=ids, attention_mask=att, output_hidden_states=True).hidden_states
-        at = torch.tensor([pos[i] for i in part])
+        at = torch.tensor([uniq[i][1] for i in part])
         h = torch.stack([x[torch.arange(len(part)), at] for x in hs], dim=1).float().cpu().numpy()
         if out is None:
-            out = np.empty((len(keys),) + h.shape[1:], dtype=DTYPE)
+            out = np.empty((len(uniq),) + h.shape[1:], dtype=DTYPE)
         out[part] = h
-    if not np.all(np.isfinite(out)):
-        raise ValueError("a state is not finite")
-    return out, [sha(s) for s in seqs]
+    check_states(out)
+    return out[of]
 
 
-def save(path, keys, H, seqs, meta):
-    rec = dict(meta, format=FORMAT, variants=len(keys), layers=int(H.shape[1]), hidden=int(H.shape[2]),
-               keys_sha256=sha([[k[0], list(k[1])] for k in keys]), H_sha256=sha(H), sequence_sha256=seqs)
-    np.savez(path, H=H, keys=np.array(json.dumps([[k[0], list(k[1])] for k in keys])),
-             meta=np.array(json.dumps(rec)))
-    return rec
+def check_states(H):
+    if H.dtype != DTYPE or not np.all(np.isfinite(H)):
+        raise ValueError("a state is not finite float32")
+    if np.any(np.linalg.norm(H, axis=-1) == 0):
+        raise ValueError("a state is zero")
 
 
-def load(path, **expected):
-    """-> (keys, H, meta), refusing a changed array, key list or expected meta field."""
+def export(path, model, tok, name, revision, man, *, expect):
+    """expect: the pinned identity (pinned()), checked before the model runs."""
+    if sha({k: v for k, v in man.items() if k != "sha256"}) != man["sha256"]:
+        raise ValueError("the manifest was changed")
+    who = identity(model, tok, name, revision)
+    wrong = {k: (who[k], expect.get(k)) for k in IDENTITY if who[k] != expect.get(k)}
+    if wrong:
+        raise ValueError(f"not the pinned model: {wrong}")
+    H = layer_states(model, tok.pad_token_id, man)
+    meta = dict(who, format=FORMAT, manifest_sha256=man["sha256"], H_sha256=sha(H), shape=list(H.shape),
+                distinct_inputs=man["distinct_inputs"])
+    np.savez(path, H=H, meta=np.array(json.dumps(meta)))
+    return meta
+
+
+def load(path, man, *, expect):
+    """-> (keys, H, meta). man must be rebuilt by the caller from the tokenizer and
+    its own rows, so a changed sentence, mask, order or part is refused here."""
+    if sha({k: v for k, v in man.items() if k != "sha256"}) != man["sha256"]:
+        raise ValueError("the manifest was changed")
     z = np.load(path, allow_pickle=False)
-    meta, raw, H = json.loads(str(z["meta"])), json.loads(str(z["keys"])), z["H"]
+    if set(z.files) != {"H", "meta"}:
+        raise ValueError(f"unexpected arrays {sorted(z.files)}")
+    meta, H = json.loads(str(z["meta"])), z["H"]
     if meta.get("format") != FORMAT:
         raise ValueError(f"format {meta.get('format')!r}")
-    if H.dtype != DTYPE or H.shape != (meta["variants"], meta["layers"], meta["hidden"]):
-        raise ValueError("shape or dtype mismatch")
-    if sha(raw) != meta["keys_sha256"] or sha(H) != meta["H_sha256"]:
-        raise ValueError("hash mismatch")
-    for k, v in expected.items():
-        if meta.get(k) != v:
-            raise ValueError(f"{k} is {meta.get(k)!r}, expected {v!r}")
-    return [(r, tuple(h)) for r, h in raw], H, meta
+    wrong = [k for k in IDENTITY if meta.get(k) != expect.get(k)]
+    if wrong:
+        raise ValueError(f"not the pinned model: {wrong}")
+    if meta["manifest_sha256"] != man["sha256"]:
+        raise ValueError("these states belong to other inputs")
+    if list(H.shape) != meta["shape"] or len(H) != len(man["keys"]) or sha(H) != meta["H_sha256"]:
+        raise ValueError("the states were changed")
+    check_states(H)
+    return [(r, tuple(h)) for r, h in man["keys"]], H, meta
