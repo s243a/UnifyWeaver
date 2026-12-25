@@ -101,6 +101,32 @@ test(wam_option, [throws(error(domain_error(ptx_wam_option, stack(3)), _))]) :-
 test(host_option, [throws(error(domain_error(ptx_host_option, steps(3)), _))]) :-
     ptx_predicate(near/4, [methods([lowered(rows), host(swi, [steps(3)])])]).
 
+% An option the lowering does not read is refused when declared, not
+% ignored: without loop(...), max_ops(2000) gave the single pass at any
+% size.
+test(lowered_option_without_loop,
+     [throws(error(domain_error(ptx_row_option(use(loop(max_ops(2000)))), max_ops(2000)), _))]) :-
+    ptx_predicate(near/4, [methods([lowered(rows, [max_ops(2000)]), host(swi)])]).
+
+test(lowered_option_unknown, [throws(error(domain_error(ptx_row_option, max_passes(3)), _))]) :-
+    ptx_predicate(near/4, [methods([lowered(rows, [loop(passes(2)), max_passes(3)])])]).
+
+test(lowered_loop_option_unknown, [throws(error(domain_error(loop_option, max_op(9)), _))]) :-
+    ptx_predicate(near/4, [methods([lowered(rows, [loop(passes(2)), loop(max_op(9))])])]).
+
+test(walk_loop_option_unknown, [throws(error(domain_error(loop_option, max_op(9)), _))]) :-
+    ptx_predicate(tree_distance/3,
+                  [inputs([a-node, b-node]), outputs([dist-int]), tables([parent/2]),
+                   bound(max_depth(64)), methods([parent_walk([loop(max_op(9))])])]).
+
+test(lowered_options_known) :-
+    ptx_predicate(near/4, [methods([lowered(rows, [ids(7), max_depth(8), plan_work(5),
+                                                   loop(max_ops(9)), loop(in_kernel), loop(trips),
+                                                   list_pack(select), list_reads(all)])])]),
+    ptx_predicate(near/4, [methods([lowered(rows, [loop(passes(2))])])]),
+    ptx_predicate(near/4, [methods([lowered(rows, [loop(levels_per_pass(2))])])]),
+    ptx_predicate(near/4, [methods([lowered(rows, [loop(max_ops(9)), loop(host_passes)])])]).
+
 test(params_still_frozen, [throws(error(domain_error(first_slice_params(frozen), _), _))]) :-
     ptx_predicate(near/4, [params(learnable)]).
 

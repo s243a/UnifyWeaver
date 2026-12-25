@@ -360,6 +360,22 @@ test(budget_option_default_work) :-
     ptx_row_lower:budget_option([loop(max_ops(10))], budget(10, 200)),
     ptx_row_lower:budget_option([], none).
 
+% ptx_row_lower/5 refuses an option it does not read, wherever it comes
+% from, and max_depth(K) where no named callee would read it.
+test(unread_options_refused) :-
+    P = [(:- mode(inc(+, -))), (inc(X, Y) :- Y is X + 1)],
+    forall(member(O-F, [ max_ops(9)-ptx_row_option(use(loop(max_ops(9)))),
+                         passes(2)-ptx_row_option(use(loop(passes(2)))),
+                         bounds(off)-ptx_row_option,
+                         loop(max_op(9))-loop_option,
+                         max_depth(8)-ptx_max_depth_with_a_named_callee(use(ptx_bound/2)) ]),
+           ( lower_refusal(inc/2, P, [], [ids(4), O], Why),
+             ( O = loop(L) -> Culprit = L ; Culprit = O ),
+             assertion(Why == domain_error(F, Culprit)) )).
+
+test(unbound_option, [error(instantiation_error)]) :-
+    ptx_row_lower:ptx_row_option(_).
+
 % Note §11.4: in_kernel picks its body like host passes (default
 % passes(2)), and with trips it adds the trips output; trips alone is an
 % error; both leave the options budget_option/2 sees. Note §11.10: under

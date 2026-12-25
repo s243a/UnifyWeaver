@@ -116,6 +116,8 @@ read_all(S, Terms) :-
 
 options(In, Options) :-
     O = In.get(options, _{}),
+    forall(get_dict(Key, O, _),
+           (   option_key(Key) -> true ; domain_error(ptx_rows_option, Key) )),
     findall(ids(N), ( get_dict(ids, O, N0), ( N0 == null -> N = none ; N = N0 ) ), O1),
     findall(max_depth(K), get_dict(max_depth, O, K), O2),
     findall(loop(passes(P)), get_dict(passes, O, P), O3),
@@ -131,6 +133,20 @@ options(In, Options) :-
     findall(list_pack(P), ( get_dict(list_pack, O, P0), atom_string(P, P0) ), O11),
     findall(list_reads(P), ( get_dict(list_reads, O, P0), atom_string(P, P0) ), O12),
     append([O1, O2, O3, O4, O5, O6, O7, O8, O9, O10, O11, O12], Options).
+
+% Every key options/2 reads; any other is refused, never ignored.
+option_key(ids).
+option_key(max_depth).
+option_key(passes).
+option_key(levels_per_pass).
+option_key(max_ops).
+option_key(plan_work).
+option_key(in_kernel).
+option_key(trips).
+option_key(bounds).
+option_key(inference_limit).
+option_key(list_pack).
+option_key(list_reads).
 
 in_kernel_json(true, loop(in_kernel)) :- !.
 in_kernel_json(false, loop(host_passes)) :- !.

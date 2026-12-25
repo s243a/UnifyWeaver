@@ -657,7 +657,8 @@ The declared bound `K` keeps its meaning (§6 item 3): a recursive call at
 level `K + 1` that runs makes the row `incomplete`, whatever the passes.
 
 - **Option:** `ptx_row_lower(PI, Program, Facts, [loop(passes(P))], E)`,
-  and in a method list `lowered(rows, [passes(2), max_passes(3)])`.
+  and in a method list `lowered(rows, [loop(passes(2))])`. The cap on
+  passes is the checked wrapper's `max_passes`, not a lowering option.
   Without it, slice 3's full unrolling is unchanged.
 - **Levels per pass:** `L = ceil((K + 1) / P)` by default, so one
   recursion always finishes inside the fixed passes. For `K = 64` and
@@ -953,7 +954,9 @@ performance costs of passes, such as waiting for the slowest row, are in
 ### 9.1 The option
 
 - `ptx_row_lower(PI, Program, Facts, [loop(max_ops(N))], E)`, JSON
-  option `max_ops`, and in a method list `lowered(rows, [max_ops(N)])`.
+  option `max_ops`, and in a method list
+  `lowered(rows, [loop(max_ops(N))])`. An option the lowering does not
+  read, such as `max_ops(N)` without `loop(...)`, is refused.
   An op is one Circuit IR op of the final `case.ops` (a gate), after CSE,
   the count `RowPredicateOp` already uses for its JIT choice. It budgets
   the generated row kernel only, not the named prior launches, which are

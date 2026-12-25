@@ -96,6 +96,7 @@
 
 :- module(ptx_row_lower, [
     ptx_row_lower/5,           % +Name/Arity, +Program, +Facts, +Options, -Export
+    ptx_row_option/1,          % +Option (throws unless the lowering reads it)
     ptx_row_id_domain/4        % +Program, +Tables, +Options, -N
 ]).
 
@@ -140,6 +141,11 @@ fp32_exact_max(16777216).
 %  outside 1..N makes the row bad(its position) ([dot] on #4528).
 ptx_row_lower(PI, Program, Facts, Options, Export) :-
     must_be(list, Options),
+    maplist(ptx_row_option, Options),
+    (   memberchk(max_depth(K), Options), \+ memberchk((:- ptx_named(_)), Program)
+    ->  domain_error(ptx_max_depth_with_a_named_callee(use(ptx_bound/2)), max_depth(K))
+    ;   true
+    ),
     list_pack(Options, _),
     list_reads(Options, _),
     ptx_body_shape(PI, Program, Report),
@@ -171,6 +177,35 @@ ptx_row_lower(PI, Program, Facts, Options, Export) :-
     maplist(term_text, Checked, CheckedText),
     ( N == none -> NJ = null ; NJ = N ),
     Export = Export0.put(_{checked:CheckedText, ids:NJ, id_inputs:IdPos}).
+
+%% ptx_row_option(+Option)
+%  Throws unless ptx_row_lower/5 reads Option, so that a misspelled one is
+%  never ignored: max_ops(2000) without its loop(...) used to give the
+%  single pass at any size. Only the option's form is checked here; its
+%  value is checked where it is used.
+ptx_row_option(O) :- var(O), !, instantiation_error(O).
+ptx_row_option(ids(_)) :- !.
+ptx_row_option(max_depth(_)) :- !.
+ptx_row_option(plan_work(_)) :- !.
+ptx_row_option(list_pack(_)) :- !.
+ptx_row_option(list_reads(_)) :- !.
+ptx_row_option(loop(L)) :- !,
+    (   var(L) -> instantiation_error(L)
+    ;   row_loop_form(L) -> true
+    ;   domain_error(loop_option, L)
+    ).
+ptx_row_option(O) :-
+    row_loop_form(O), !,
+    domain_error(ptx_row_option(use(loop(O))), O).
+ptx_row_option(O) :-
+    domain_error(ptx_row_option, O).
+
+row_loop_form(passes(_)).
+row_loop_form(levels_per_pass(_)).
+row_loop_form(max_ops(_)).
+row_loop_form(in_kernel).
+row_loop_form(trips).
+row_loop_form(host_passes).
 
 %% ptx_row_id_domain(+Program, +Tables, +Options, -N)
 %  The ID domain 1..N, from an explicit source only, never guessed from

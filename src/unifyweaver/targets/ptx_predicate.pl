@@ -88,7 +88,7 @@
 :- use_module(library(apply)).
 :- use_module(library(http/json)).
 :- use_module(ptx_body_shape, [ptx_body_shape/3]).
-:- use_module(ptx_row_lower, [ptx_row_lower/5]).
+:- use_module(ptx_row_lower, [ptx_row_lower/5, ptx_row_option/1]).
 :- use_module(wam_circuit_target, [compile_predicate_to_circuit/3]).
 :- use_module(ptx_fact_load, [ptx_check_obligations/2]).
 
@@ -316,7 +316,9 @@ check_methods(PI, Methods) :-
 
 check_method(M) :- var(M), !, instantiation_error(M).
 check_method(lowered(rows)) :- !.
-check_method(lowered(rows, Opts)) :- !, must_be(list, Opts).
+check_method(lowered(rows, Opts)) :- !,
+    must_be(list, Opts),
+    maplist(ptx_row_option, Opts).
 check_method(wam(Opts)) :- !,
     must_be(list, Opts),
     maplist(check_wam_option, Opts).
@@ -542,7 +544,7 @@ check_named_method(M) :-
 
 check_walk_option(O) :- var(O), !, instantiation_error(O).
 check_walk_option(max_depth(K)) :- !, must_be(nonneg, K).
-check_walk_option(loop(L)) :- !, must_be(nonvar, L).
+check_walk_option(loop(L)) :- !, ptx_row_option(loop(L)).
 check_walk_option(O) :- domain_error(ptx_parent_walk_option, O).
 
 named_method_kind(named(_), named).
