@@ -554,6 +554,49 @@ test(own_length_table) :-
     R.verdict == lowerable,
     clause_labels(R, 1, [lookup(length/2, key([1])), bind(var)]).
 
+% Lists of flat terms and foldl/4 (note §10.9).
+pair_fold([ (:- mode(p(+, -))),
+            (p(X, T) :- findall(Y-D, hop(X, Y, D), L), foldl(add, L, 0, T)),
+            (add(_-D, A0, A) :- A is A0 + D),
+            hop(1, 2, 5), hop(1, 3, 4), hop(2, 3, 4) ]).
+
+test(fold_over_pairs) :-
+    pair_fold(P),
+    ptx_body_shape(p/2, P, R),
+    R.verdict == lowerable, R.determinism = det(single_clause),
+    Step = 'add/3 on (-)/2 into integers'/4,
+    clause_labels(R, 1, [findall(local, slots(2), [scan(hop/3, max(2))]),
+                         list_fold(slots(2), [call(Step, inline, det)]), bind(var)]),
+    memberchk(callee(Step, _, det, _, _), R.callees),
+    memberchk(s5, R.shapes).
+
+test(fold_step_two_proofs, [true(Why = fold_step_nondeterministic(_))]) :-
+    ptx_body_shape(p/2, [ (:- mode(p(+, -))),
+                          (p(X, T) :- findall(Y, likes(X, Y), L), foldl(keep, L, 0, T)),
+                          keep(_, A, A), (keep(Y, A, A) :- Y > 0), likes(1, 2) ], R),
+    R.verdict = refused(Why, tier(host)).
+
+% The rewritten steps: every argument spread into its fields, a variable for
+% a whole pair split where it is unified, a fact kept a rule, once per use.
+test(fold_program, [nondet]) :-
+    P0 = [ (p(X, B) :- findall(Y-D, r(X, Y, D), L), foldl(s(X), L, 0-0, B)),
+           (q(X, B) :- findall(Y-D, r(X, Y, D), L), foldl(s(1), L, 0-0, B)),
+           (s(K, E, B0, B) :- B0 = _-V0, ( V0 < K -> B = E ; B = B0 )),
+           s(_, 1-2, _, 0-0) ],
+    ptx_list_fold:ptx_fold_program(P0, P),
+    append(P0, [C1, C2], P),
+    N = 's/4 on (-)/2 into (-)/2',
+    C1 = (H1 :- (B01 = _, B02 = V0), ( V0 < K -> (B1 = E1, B2 = E2) ; (B1 = B01, B2 = B02) )),
+    H1 =.. [N, K, E1, E2, B01, B02, B1, B2],
+    C2 = (H2 :- true, true),
+    H2 =.. [N, _, 1, 2, _, _, 0, 0],
+    ptx_list_fold:ptx_fold_program(P, P2), P2 == P.
+
+test(fold_program_own_foldl) :-
+    pair_fold(P0),
+    append(P0, [foldl(_, _, A, A)], P),
+    ptx_list_fold:ptx_fold_program(P, P1), P1 == P.
+
 test(findall_in_callee, [true(Why == findall_not_in_top_clause)]) :-
     ptx_body_shape(p/2,
         [ (:- mode(p(+, -))), (:- ptx_list_output(p/2, 2, max_length(4))),

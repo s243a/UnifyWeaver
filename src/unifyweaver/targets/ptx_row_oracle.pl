@@ -175,9 +175,13 @@ solve(findall(T, G, L), findall(_, TG, TL), Pos, Ctx) :- !,
     length(Xs, N),
     (   M \== none, N > M -> throw(row_status(incomplete)) ; L = Xs ).
 solve(G, _, _, Ctx) :-
+    G \= foldl(_, _, _, _),
     list_consumer(G, Ctx), !,
     catch(once(G), error(domain_error(not_less_than_zero, _), _),
           throw(row_status(check_failed))).
+solve(foldl(S, L, A0, A), foldl(TS, _, _, _), Pos, Ctx) :-
+    list_consumer(foldl(S, L, A0, A), Ctx), !,
+    fold(L, S, TS, A0, A, Pos, Ctx).
 solve(X = Y, _, _, _) :- !, X = Y.
 solve(X == Y, _, _, _) :- !, X == Y.
 solve(X \== Y, _, _, _) :- !, X \== Y.
@@ -318,11 +322,20 @@ list_bound(TL, Ctx, M) :-
     ;   M = none
     ).
 
+% foldl/4 (note §10.9), as SWI's library defines it: the step's own clauses
+% on each element in turn, here so that they run under the row contract.
+fold([], _, _, A, A, _, _).
+fold([X|Xs], S, TS, A0, A, Pos, Ctx) :-
+    S =.. SL, append(SL, [X, A0, A1], GL), G =.. GL,
+    TS =.. TSL, append(TSL, [_, _, _], TL), T =.. TL,
+    solve(G, T, Pos, Ctx),
+    fold(Xs, S, TS, A1, A, Pos, Ctx).
+
 % The goals that read a list, run by SWI's own library, unless the program
 % has a predicate of that name.
 list_consumer(G, Ctx) :-
     functor(G, N, A),
-    memberchk(N/A, [length/2, nth0/3, nth1/3]),
+    memberchk(N/A, [length/2, nth0/3, nth1/3, foldl/4]),
     \+ memberchk((:- ptx_named(N/A)), Ctx.program),
     \+ memberchk(N/A, Ctx.tables),
     functor(H, N, A),

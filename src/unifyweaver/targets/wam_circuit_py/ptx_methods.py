@@ -114,7 +114,8 @@ class MethodChain:
         # list columns (length, elements, zero padding), so every lowered
         # method has to agree on them. The host keeps the declared maximum:
         # a longer list stays incomplete.
-        lists = [sorted((int(l["position"]), int(l["max_length"])) for l in e.get("lists", []))
+        lists = [sorted((int(l["position"]), int(l["max_length"]), l.get("functor", ""),
+                         int(l.get("fields", 0))) for l in e.get("lists", []))
                  for e in exports]
         if lists and any(l != lists[0] for l in lists[1:]):
             raise R.Refused("the lowered methods disagree on the list outputs")

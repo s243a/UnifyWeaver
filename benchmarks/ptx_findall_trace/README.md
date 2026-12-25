@@ -429,3 +429,34 @@ python3 $T gpu --synthetic matched:6000 --histogram $H --M full $B --out $O/cons
 python3 $T gpu --synthetic dense:6000:32 --M full $B --out $O/consumers.jsonl
 python3 benchmarks/ptx_findall_trace/report.py $O/consumers.jsonl
 ```
+
+### Lists of pairs and a fold
+
+`--folds` ([PTX_PREDICATE_BODIES.md §10.9](../../docs/proposals/PTX_PREDICATE_BODIES.md))
+gives each child of `kids` a made-up distance and adds four roles:
+
+```prolog
+sum_of(X, T)     :- aggregate_all(sum(D), hop(X, _, D), T).
+total_of(X, T)   :- findall(C-D, hop(X, C, D), L), foldl(add_distance, L, 0, T).
+nearest_of(X, C) :- findall(C1-D1, hop(X, C1, D1), L),
+                    ( nth0(0, L, C0-D0) -> foldl(closer, L, C0-D0, C-_) ; C = -1 ).
+pairs_of(X, L)   :- findall(C-D, hop(X, C, D), L).          % a list output
+```
+
+CPU sizes are in §10.9; every sample matched the reference, SWI and the
+simulator in every role. **Not run on a GPU yet.** The run is to answer:
+
+- are pairs and folds right on the device (check 28, and the reference check
+  of each config's first 16,384 rows);
+- what does the fold cost beside the built-in aggregate? `sum` and `total`
+  give the same answer, so they are the only like-for-like pair;
+- `nearest` and `pairs` are there for scale: they compute other things.
+
+```bash
+B="--preds kids --R 1024,16384,262144 --folds --jit-levels auto,1 --cold-alone"
+python3 examples/ptx_rows/gpu_check.py          # 28 checks; 28 is pairs and folds
+python3 $T gpu --synthetic powerlaw:6000 --M 4 $B --out $O/folds.jsonl
+python3 $T gpu --synthetic matched:6000 --histogram $H --M full $B --out $O/folds.jsonl
+python3 $T gpu --synthetic dense:6000:32 --M full $B --out $O/folds.jsonl
+python3 benchmarks/ptx_findall_trace/report.py $O/folds.jsonl
+```

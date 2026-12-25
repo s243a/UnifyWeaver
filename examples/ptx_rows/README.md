@@ -196,7 +196,22 @@ answer is stored at its position as it is found, so the kernel's size does
 not grow with `M` (note §10.7). For repeated large batches with a narrow
 list over a wide table, or with nearly every slot in use, the older form
 (`"list_pack": "select", "list_reads": "all"`) can be faster: benchmark it.
-`RowPredicate.head_values` reads a row's columns back as a list. An
+`RowPredicate.head_values` reads a row's columns back as a list.
+
+A list can also be used in the row (notes §10.8, §10.9), and then needs no
+declaration. Its elements may be flat terms, such as a neighbour with its
+distance: `length/2`, `nth0/3` and `nth1/3` read it, and `foldl/4` goes
+through it.
+
+```prolog
+nearest(X, Y, D) :-
+    findall(Y1-D1, hop(X, Y1, D1), L), nth0(0, L, Y0-D0), foldl(closer, L, Y0-D0, Y-D).
+closer(Y-D, _-D0, Y-D) :- D < D0.
+closer(_-D, Y0-D0, Y0-D0) :- D >= D0.
+```
+
+As a head output, a list of pairs is its length and a block of `M` columns for
+each field; `head_values` gives each pair as `[Y, D]`. An
 aggregate may also sit inside a looped recursion site (note §10.5), as a
 guard or an input of the recursive call.
 

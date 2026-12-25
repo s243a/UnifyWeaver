@@ -39,6 +39,8 @@ compares every row with SWI-Prolog (``ptx_row_oracle.pl``): the answer,
   addendum's ``tree_distance/3`` lowered from its clauses against SWI, the
   definition and the builder and ancestry kernels, and ``near/4`` with
   and without its named method;
+* lists that stay in the row (notes §10.8, §10.9): ``length/2``, ``nth0/3``
+  and ``nth1/3``, lists of flat terms such as ``Y-D``, and ``foldl/4``;
 * the PTX assembles with ``ptxas`` (when available).
 
 GPU checks are in ``examples/ptx_rows/gpu_check.py``.
@@ -1149,7 +1151,7 @@ class FindallTest(unittest.TestCase):
              "used(X, L, N) :- findall(Y, likes(X, Y, _), L), N = L.\n", "used/3",
              "findall_list_used(2)"),
             (":- ptx_list_output(pairs/2, 2, max_length(3)).\n"
-             "pairs(X, L) :- findall(Y-W, likes(X, Y, W), L).\n", "pairs/2", "findall_template"),
+             "pairs(X, L) :- findall(Y-(W-X), likes(X, Y, W), L).\n", "pairs/2", "findall_template"),
             (":- ptx_list_output(unb/2, 2, max_length(3)).\n"
              "unb(X, L) :- findall(Z, likes(X, _, _), L).\n", "unb/2", "findall_template"),
             (":- ptx_list_output(viacallee/2, 2, max_length(3)).\n"
@@ -2126,6 +2128,690 @@ room(D, S, R) :- nth1(D, S, R).
             self.assertIn(why, str(cm.exception), text)
 
 
+# Lists of flat terms and foldl/4 (note §10.9), on AGG's tables and one of
+# their own: hop(X, Y, D), X's neighbours in fact order, with their distance.
+PAIRS = AGG + r"""
+:- ptx_table(hop/3, [max_answers(5), ids([2])]).
+
+% A list output of pairs, read too; the order of the fields is the author's.
+:- mode(near_list(+, -)).
+:- ptx_id_inputs(near_list/2, [1]).
+:- ptx_list_output(near_list/2, 2, max_length(4)).
+near_list(X, L) :- findall(Y-D, hop(X, Y, D), L).
+:- mode(near_swapped(+, -, -, -)).
+:- ptx_id_inputs(near_swapped/4, [1]).
+:- ptx_list_output(near_swapped/4, 3, max_length(5)).
+near_swapped(X, N, L, F) :-
+    findall(D-Y, hop(X, Y, D), L), length(L, N), ( nth0(0, L, _-Y0) -> F = Y0 ; F = -9 ).
+% Three fields: a constant, one variable twice, and an unconditional answer.
+:- mode(triples(+, -)).
+:- ptx_id_inputs(triples/2, [1]).
+:- ptx_list_output(triples/2, 2, max_length(5)).
+triples(X, L) :- findall(t(D, 7, D), hop(X, _, D), L).
+:- mode(just_one(+, -)).
+:- ptx_id_inputs(just_one/2, [1]).
+:- ptx_list_output(just_one/2, 2, max_length(2)).
+just_one(X, L) :- findall(X-0, X > 0, L).
+:- mode(no_width(+, -, -)).
+:- ptx_id_inputs(no_width/3, [1]).
+:- ptx_list_output(no_width/3, 2, max_length(0)).
+no_width(X, L, N) :- findall(Y-D, hop(X, Y, D), L), length(L, N).
+% A list from each clause; one that fails after it has collected.
+:- mode(either(+, +, -)).
+:- ptx_id_inputs(either/3, [2]).
+:- ptx_list_output(either/3, 3, max_length(5)).
+either(T, X, L) :- T > 0, findall(Y-D, hop(X, Y, D), L), T > 1.
+either(T, X, L) :- T =< 0, findall(Y-W, likes(X, Y, W), L).
+% The last pair past the width is off the grid: check_failed, not incomplete.
+:- mode(late_pair(+, -)).
+:- ptx_id_inputs(late_pair/2, [1]).
+:- ptx_list_output(late_pair/2, 2, max_length(2)).
+late_pair(X, L) :- findall(Y-V, ( likes(X, Y, W), V is Y * W * 700000 ), L).
+
+% Reads: each field new, bound, a constant, or the same variable twice.
+:- mode(pair_at(+, +, -, -)).
+:- ptx_id_inputs(pair_at/4, [1]).
+pair_at(X, I, Y, D) :- findall(Y0-D0, hop(X, Y0, D0), L), nth1(I, L, Y-D).
+:- mode(pair_is(+, +, +, -)).
+:- ptx_id_inputs(pair_is/4, [1]).
+pair_is(X, I, D, T) :-
+    findall(Y0-D0, hop(X, Y0, D0), L), ( nth0(I, L, Y-D) -> T = Y ; T = -1 ).
+:- mode(zero_at(+, +, -)).
+:- ptx_id_inputs(zero_at/3, [1]).
+zero_at(X, I, Y) :- findall(Y0-D0, hop(X, Y0, D0), L), nth0(I, L, Y-0).
+:- mode(same_at(+, +, -)).
+:- ptx_id_inputs(same_at/3, [1]).
+same_at(X, I, V) :- findall(Y0-D0, hop(X, Y0, D0), L), nth0(I, L, V-V).
+:- mode(not_same(+, +, -)).
+:- ptx_id_inputs(not_same/3, [1]).
+not_same(X, I, T) :-
+    findall(Y0-D0, hop(X, Y0, D0), L), ( \+ nth0(I, L, V-V) -> T = 1 ; T = 0 ).
+% The ID field keys a lookup.
+:- mode(parent_at(+, +, -, -)).
+:- ptx_id_inputs(parent_at/4, [1]).
+parent_at(X, I, P, D) :- findall(D0-Y0, hop(X, Y0, D0), L), nth0(I, L, D-Y), parent(Y, P).
+
+% Folds. add/3 totals the second field; closer/3 keeps the nearest pair, the
+% first of those that tie.
+add(_-D, A0, A) :- A is A0 + D.
+closer(Y-D, _-D0, Y-D) :- D < D0.
+closer(_-D, Y0-D0, Y0-D0) :- D >= D0.
+nearer(Y-D, B0, B) :- B0 = _-D0, ( D < D0 -> B = Y-D ; B = B0 ).
+:- mode(total_near(+, -)).
+:- ptx_id_inputs(total_near/2, [1]).
+total_near(X, T) :- findall(Y-D, hop(X, Y, D), L), foldl(add, L, 0, T).
+:- mode(total_from(+, +, -)).
+:- ptx_id_inputs(total_from/3, [1]).
+total_from(X, S, T) :- findall(Y-D, hop(X, Y, D), L), foldl(add, L, S, T).
+:- mode(nearest(+, -, -)).
+:- ptx_id_inputs(nearest/3, [1]).
+nearest(X, Y, D) :-
+    findall(Y1-D1, hop(X, Y1, D1), L), nth0(0, L, Y0-D0), foldl(closer, L, Y0-D0, Y-D).
+:- mode(nearest2(+, -, -)).
+:- ptx_id_inputs(nearest2/3, [1]).
+nearest2(X, Y, D) :-
+    findall(Y1-D1, hop(X, Y1, D1), L), nth0(0, L, Y0-D0), foldl(nearer, L, Y0-D0, Y-D).
+% The nearest one is still an ID: its parent.
+:- mode(nearest_parent(+, -)).
+:- ptx_id_inputs(nearest_parent/2, [1]).
+nearest_parent(X, P) :-
+    findall(Y1-D1, hop(X, Y1, D1), L), nth0(0, L, Y0-D0), foldl(closer, L, Y0-D0, Y-_),
+    parent(Y, P).
+% The list is an output too, over its width for X = 1, and more than one fold.
+:- mode(all_of_it(+, -, -, -, -)).
+:- ptx_id_inputs(all_of_it/5, [1]).
+:- ptx_list_output(all_of_it/5, 3, max_length(4)).
+all_of_it(X, T, L, Lo, Hi) :-
+    findall(Y-D, hop(X, Y, D), L), foldl(add, L, 0, T), foldl(span, L, 1000-(-1000), Lo-Hi).
+span(_-D, Lo0-Hi0, Lo-Hi) :- Lo is min(Lo0, D), Hi is max(Hi0, D).
+% What the closure adds, integers as elements, and order: base-10 digits.
+:- mode(over(+, +, -)).
+:- ptx_id_inputs(over/3, [1]).
+over(X, K, N) :- findall(D, hop(X, _, D), L), foldl(count_over(K, 1), L, 0, N).
+count_over(K, One, D, N0, N) :- ( D > K -> N is N0 + One ; N = N0 ).
+:- mode(digits(+, -)).
+:- ptx_id_inputs(digits/2, [1]).
+digits(X, N) :- findall(Y, hop(X, Y, _), L), foldl(digit, L, 0, N).
+digit(Y, N0, N) :- N is N0 * 10 + Y.
+% Heads: one variable for both fields, constant fields, the element unused.
+:- mode(heads(+, -, -)).
+:- ptx_id_inputs(heads/3, [1]).
+heads(X, A, B) :-
+    findall(Y-D, hop(X, Y, D), L),
+    ( foldl(same, L, 0, A0) -> A = A0 ; A = -1 ), ( foldl(kind, L, 0, B0) -> B = B0 ; B = -1 ).
+same(Y-Y, N0, N) :- N is N0 + Y.
+kind(1-0, N0, N) :- N is N0 * 10 + 1.
+kind(6-D, N0, N) :- N is N0 * 10 + D.
+kind(3-_, 0, 7).
+:- mode(tally(+, -)).
+:- ptx_id_inputs(tally/2, [1]).
+tally(X, N) :- findall(Y-D, hop(X, Y, D), L), foldl(tick, L, 0, N).
+tick(_, N0, N) :- N is N0 + 1.
+
+% A step that fails: where a distance is K. The steps after it don't run
+% (stop_at's would leave the grid), and none brings the fold back.
+:- mode(without(+, +, -)).
+:- ptx_id_inputs(without/3, [1]).
+without(X, K, T) :- findall(Y-D, hop(X, Y, D), L), foldl(add_unless(K), L, 0, T).
+add_unless(K, _-D, A0, A) :- D =\= K, A is A0 + D.
+:- mode(stop_at(+, +, -)).
+:- ptx_id_inputs(stop_at/3, [1]).
+stop_at(X, K, T) :-
+    ( findall(Y-D, hop(X, Y, D), L), foldl(big_unless(K), L, 1, _) -> T = 1 ; T = 0 ).
+big_unless(K, _-D, A0, A) :- D =\= K, A is A0 * 4000.
+% A running sum that leaves the grid in the middle and would come back; and
+% a branch not taken that would leave it.
+:- mode(swing(+, +, -)).
+:- ptx_id_inputs(swing/3, [1]).
+swing(X, K, T) :- findall(Y-D, hop(X, Y, D), L), foldl(scaled(K), L, 0, T).
+scaled(K, _-D, A0, A) :- A is A0 + D * K.
+:- mode(careful(+, -)).
+:- ptx_id_inputs(careful/2, [1]).
+careful(X, T) :- findall(Y-D, hop(X, Y, D), L), foldl(small, L, 0, T).
+small(_-D, A0, A) :- ( D > 5 -> A = A0 ; A is A0 + D * 3000000 - D * 3000000 + D ).
+% The findall/3 ends before the fold starts: an error in the third answer
+% wins over a step that fails on the first.
+:- mode(late_answer(+, -)).
+:- ptx_id_inputs(late_answer/2, [1]).
+late_answer(X, T) :-
+    findall(Y-V, ( likes(X, Y, W), V is Y * W * 700000 ), L), foldl(never, L, 0, T).
+never(Y-_, A, A) :- Y > 9.
+
+% Steps that look things up, aggregate, recurse or fold a list of their own.
+:- mode(parents_sum(+, -)).
+:- ptx_id_inputs(parents_sum/2, [1]).
+parents_sum(X, T) :- findall(Y-D, hop(X, Y, D), L), foldl(add_parent, L, 0, T).
+add_parent(Y-_, A0, A) :- ( parent(Y, P) -> A is A0 + P ; A is A0 + 100 ).
+:- mode(climb(+, -)).
+:- ptx_id_inputs(climb/2, [1]).
+climb(X, Y) :- findall(D, hop(X, _, D), L), foldl(up_one, L, X, Y).
+up_one(_, Y0, Y) :- ( parent(Y0, P) -> Y = P ; Y = Y0 ).
+:- mode(friends_total(+, -)).
+:- ptx_id_inputs(friends_total/2, [1]).
+friends_total(X, T) :- findall(Y-D, hop(X, Y, D), L), foldl(friend, L, 0, T).
+friend(Y-D, A0, A) :-
+    findall(Z-W, likes(Y, Z, W), K), foldl(add, K, D, S),
+    aggregate_all(count, likes(Y, _, _), C), A is A0 + S * 10 + C.
+:- ptx_bound(height/2, max_depth(3)).
+height(X, H) :- ( root(X) -> H = 0 ; parent(X, P), height(P, H0), H is H0 + 1 ).
+:- mode(heights(+, -)).
+:- ptx_id_inputs(heights/2, [1]).
+heights(X, T) :- findall(Y-D, hop(X, Y, D), L), foldl(add_height, L, 0, T).
+add_height(Y-_, A0, A) :- height(Y, H), A is A0 + H.
+% The same with a bound that 3 and 4 are past: the step makes the row
+% incomplete, unless an earlier one has failed (at a distance of K).
+:- ptx_bound(low/2, max_depth(1)).
+low(X, H) :- ( root(X) -> H = 0 ; parent(X, P), low(P, H0), H is H0 + 1 ).
+:- mode(lows(+, +, -)).
+:- ptx_id_inputs(lows/3, [1]).
+lows(X, K, T) :- findall(Y-D, hop(X, Y, D), L), foldl(add_low(K), L, 0, T).
+add_low(K, Y-D, A0, A) :- D =\= K, low(Y, H), A is A0 + H.
+
+% The fold in a callee, inside other enumerations, in a branch, under \+.
+:- mode(nearer_to(+, +, -)).
+:- ptx_id_inputs(nearer_to/3, [1, 2]).
+nearer_to(X, Y, T) :- reach(X, A), reach(Y, B), ( A < B -> T = 1 ; T = 0 ).
+reach(X, T) :- findall(Y-D, hop(X, Y, D), L), foldl(add, L, 0, T).
+:- mode(most_reach(+, -)).
+:- ptx_id_inputs(most_reach/2, [1]).
+most_reach(X, M) :- aggregate_all(max(T), ( hop(X, Y, _), reach(Y, T) ), M).
+:- mode(reaches(+, -)).
+:- ptx_id_inputs(reaches/2, [1]).
+:- ptx_list_output(reaches/2, 2, max_length(5)).
+reaches(X, L) :-
+    findall(Y-T, ( hop(X, Y, _), findall(Z-D, hop(Y, Z, D), K), foldl(add_unless(4), K, 0, T) ), L).
+:- mode(none_is(+, +, -)).
+:- ptx_id_inputs(none_is/3, [1]).
+none_is(X, K, T) :-
+    findall(Y-D, hop(X, Y, D), L),
+    ( X > 1, \+ foldl(add_unless(K), L, 0, _) -> T = 0 ; T = 1 ).
+
+% The nearest neighbour is the next key of a resumed recursion.
+:- ptx_bound(chase/2, max_depth(4)).
+:- mode(chase(+, -)).
+:- ptx_id_inputs(chase/2, [1]).
+chase(X, N) :-
+    ( root(X) -> N = 0
+    ; findall(Y-W, up_or(X, Y, W), L), nth0(0, L, S-V), foldl(closer, L, S-V, Q-_),
+      chase(Q, N0), N is N0 + 1 ).
+up_or(X, X, 5) :- X > 0.
+up_or(X, P, 1) :- parent(X, P).
+
+% A step whose element is an integer and whose accumulator is a pair, and
+% accumulators of three fields and of one.
+:- mode(low_high(+, -, -)).
+:- ptx_id_inputs(low_high/3, [1]).
+low_high(X, Lo, Hi) :-
+    findall(D, hop(X, _, D), L), foldl(widen, L, 1000-(-1000), Lo-Hi).
+widen(D, Lo0-Hi0, Lo-Hi) :- Lo is min(Lo0, D), Hi is max(Hi0, D).
+:- mode(rises(+, -, -, -)).
+:- ptx_id_inputs(rises/4, [1]).
+rises(X, N, S, Last) :-
+    findall(Y-D, hop(X, Y, D), L), foldl(rise, L, s(0, 0, X), s(N, S, Last)).
+rise(Y-D, s(N0, S0, P), s(N, S, Y)) :- N is N0 + 1, ( D > P -> S is S0 + D ; S = S0 ).
+:- mode(alternate(+, -)).
+:- ptx_id_inputs(alternate/2, [1]).
+alternate(X, T) :- findall(f(D), hop(X, _, D), L), foldl(twice_less, L, f(1), f(T)).
+twice_less(f(D), f(A0), f(A)) :- ( D =:= 0 -> A = A0 ; A is A0 * 2 - D ).
+"""
+# 1: five neighbours, a tie for the nearest (3 and 5 at -2), 4 at 4. 2: a real
+# 0 in the distance, equal pairs. 3: one, itself. 4: none. 5: a distance equal
+# to the ID, falling distances. 6: large swings that cancel.
+PAIR_FACTS = AGG_FACTS + (
+    " hop(1, 2, 5). hop(1, 3, -2). hop(1, 4, 4). hop(1, 5, -2). hop(1, 6, 9)."
+    " hop(2, 1, 0). hop(2, 6, 3). hop(2, 6, 3). hop(3, 3, 3)."
+    " hop(5, 5, 5). hop(5, 2, 2). hop(5, 1, -1)."
+    " hop(6, 1, 9). hop(6, 2, 8). hop(6, 3, -8). hop(6, 4, -9).")
+_XKS = [[x, k] for x in AGG_IDS for k in (-2, 0, 1, 2, 3, 4, 5, 9)]
+PAIR_READ_CASES = {
+    "near_list/2": _XS, "near_swapped/4": _XS, "triples/2": _XS, "just_one/2": _XS,
+    "no_width/3": _XS, "either/3": [[t, x] for t in (0, 1, 2) for x in AGG_IDS],
+    "late_pair/2": _XS,
+    "pair_at/4": _XIS, "pair_is/4": [[x, i, d] for x in (1, 2, 3, 4) for i in (-1, 0, 1, 2, 5)
+                                     for d in (0, 3, 4, 5)],
+    "zero_at/3": _XIS, "same_at/3": _XIS, "not_same/3": _XIS, "parent_at/4": _XIS,
+}
+FOLD_CASES = {
+    "total_near/2": _XS, "total_from/3": [[x, s] for x in AGG_IDS for s in (0, -7, M, -M, M - 20)],
+    "nearest/3": _XS, "nearest2/3": _XS, "nearest_parent/2": _XS, "all_of_it/5": _XS,
+    "over/3": _XKS, "digits/2": _XS, "heads/3": _XS, "tally/2": _XS,
+    "without/3": _XKS, "stop_at/3": _XKS,
+    "swing/3": [[x, k] for x in AGG_IDS for k in (1, 900000, 1000000, 1800000, -1000000)],
+    "careful/2": _XS, "late_answer/2": _XS,
+    "parents_sum/2": _XS, "climb/2": _XS, "friends_total/2": _XS, "heights/2": _XS,
+    "lows/3": _XKS,
+    "nearer_to/3": [[x, y] for x in AGG_IDS for y in AGG_IDS], "most_reach/2": _XS,
+    "reaches/2": _XS, "none_is/3": _XKS, "chase/2": _XS,
+    "low_high/3": _XS, "rises/4": _XS, "alternate/2": _XS,
+}
+PAIR_CASES = {**PAIR_READ_CASES, **FOLD_CASES}
+
+
+def pair_lower(pred, options=None):
+    return R.lower([], pred, PAIR_FACTS, program_text=PAIRS, options=options)
+
+
+class PairCase(unittest.TestCase):
+    """Runs PAIRS; its subclasses hold the tests."""
+
+    def run_pred(self, predicate, rows, options=None):
+        return check(self, [], predicate, PAIR_FACTS, rows, program_text=PAIRS, options=options)
+
+    def answers(self, predicate, rows, options=None):
+        _rp, got, _ = self.run_pred(predicate, rows, options)
+        return [g["outputs"] if g["status"] == "ok" and not int(g["bad"]) else g["status"]
+                for g in got]
+
+
+# Five pairs for X = 4, one more than the width; one, of zeros, for X = 2.
+LATE_FIELD = """
+:- ptx_id_domain(5).
+:- ptx_table(wit/3, [max_answers(5)]).
+:- mode(late_field(+, -, -, -)).
+:- ptx_id_inputs(late_field/4, [1]).
+:- ptx_list_output(late_field/4, 2, max_length(4)).
+late_field(X, L, A, T) :- findall(Y-Z, wit(X, Y, Z), L), nth0(0, L, A-_), foldl(add, L, 0, T).
+add(_-D, A0, A) :- A is A0 + D.
+"""
+LATE_FIELD_FACTS = " ".join(f"wit(4, {k}, {-k})." for k in range(1, 6)) + " wit(2, 0, 0)."
+
+
+def late_field(rp, col):
+    """The kernel's tables with LATE in column ``col`` (c2 or c3) of X = 4's
+    fifth pair alone."""
+    cells = list(rp.host_tables)
+    cells[rp.prog.table_offset[f"t_wit_3_k1_s5_{col}"] + 3] = LATE
+    return cells
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class PairListTest(PairCase):
+    """Note §10.9: lists of flat terms such as Y-D, built and read."""
+
+    def test_against_swi(self):
+        for pred, rows in PAIR_READ_CASES.items():
+            self.run_pred(pred, rows)
+
+    def test_values(self):
+        ids = [[x] for x in range(1, 7)]
+        self.assertEqual(self.answers("near_list/2", ids),
+                         ["incomplete", [[[1, 0], [6, 3], [6, 3]]], [[[3, 3]]], [[]],
+                          [[[5, 5], [2, 2], [1, -1]]], [[[1, 9], [2, 8], [3, -8], [4, -9]]]])
+        self.assertEqual(self.answers("near_swapped/4", [[2], [4]]),
+                         [[3, [[0, 1], [3, 6], [3, 6]], 1], [0, [], -9]])
+        self.assertEqual(self.answers("triples/2", [[2], [5]]),
+                         [[[[0, 7, 0], [3, 7, 3], [3, 7, 3]]], [[[5, 7, 5], [2, 7, 2], [-1, 7, -1]]]])
+        self.assertEqual(self.answers("just_one/2", [[3]]), [[[[3, 0]]]])
+        self.assertEqual(self.answers("no_width/3", [[1], [4]]), ["incomplete", [[], 0]])
+        # 1: 2*5, 3*-2, then 4*7*700,000, past 2^24, over the width of 2 too.
+        # 2: three pairs, all on the grid.
+        self.assertEqual(self.answers("late_pair/2", [[1], [2], [4]]),
+                         ["check_failed", "incomplete", [[[1, 0], [2, 2800000]]]])
+        # A field that is bound is compared; one variable twice, with itself.
+        self.assertEqual(self.answers("pair_at/4", [[1, 2], [2, 1], [2, 4], [4, 1]]),
+                         [[3, -2], [1, 0], "fail", "fail"])
+        self.assertEqual(self.answers("pair_is/4", [[2, 1, 3], [2, 1, 0], [2, 0, 0], [2, 3, 3]]),
+                         [[6], [-1], [1], [-1]])
+        self.assertEqual(self.answers("zero_at/3", [[2, 0], [2, 1], [3, 0]]), [[1], "fail", "fail"])
+        self.assertEqual(self.answers("same_at/3", [[5, 0], [5, 1], [5, 2], [3, 0]]),
+                         [[5], [2], "fail", [3]])
+        self.assertEqual(self.answers("parent_at/4", [[2, 1], [2, 0], [5, 1]]), [[1, 3], "fail", [1, 2]])
+
+    def test_plain_swi(self):
+        # The author's program in plain SWI, without the oracle.
+        goals = [f"{p}({x}, O)" for p in ("near_list", "triples") for x in (2, 3, 5)]
+        plain = swi_direct(PAIRS, PAIR_FACTS, *goals)
+        shown = [",".join(("t(%d,%d,%d)" if len(e) == 3 else "%d-%d") % tuple(e) for e in o[0])
+                 for p in ("near_list/2", "triples/2") for o in self.answers(p, [[2], [3], [5]])]
+        self.assertEqual("".join(plain), "".join(f"[{s}]" for s in shown))     # 1- -1 without its space
+
+    def test_options_agree(self):
+        # Every packing and read option, and a check of every value, give the
+        # same rows; every column that is not an answer's is a stored 0.
+        for pred in ("near_list/2", "near_swapped/4", "triples/2", "either/3", "late_pair/2"):
+            rows, base = PAIR_CASES[pred], None
+            for options in ({}, {"list_pack": "select"}, {"list_reads": "all"}):
+                e = pair_lower(pred, options)
+                got = R.RowPredicate(e).run_cpu(rows)
+                base = base or got
+                self.assertEqual(got, base, (pred, options))
+                rp = R.RowPredicate(e, paranoid=True)
+                self.assertEqual(rp.run_cpu(rows), base, pred)
+                for row in rows:
+                    if rp.input_bad(row):
+                        continue
+                    vals, st = raw_row(rp, row)
+                    self.assertFalse([v for v in vals if v != v], (pred, row))
+                    if st != R.ROW_OK and rp.prog.lists:
+                        self.assertFalse([vals[i] for i in list_elem_columns(rp) if vals[i]])
+
+    def test_columns(self):
+        e = pair_lower("near_swapped/4")
+        self.assertEqual(e["lists"], [{
+            "position": 3, "max_length": 5, "length": "out_3_len", "pack": "store",
+            "functor": "-", "fields": 2,
+            "elements": [f"out_3_f{k}_e{j}" for k in (1, 2) for j in range(1, 6)]}])
+        self.assertEqual(e["outputs"], ["out_2", "out_3_len", *e["lists"][0]["elements"], "out_4", "bad"])
+        rp = R.RowPredicate(e)
+        # One field after the other, each padded with 0 from the length on.
+        self.assertEqual(raw_row(rp, [2])[0], [3, 3, 0, 3, 3, 0, 0, 1, 6, 6, 0, 0, 1, 0])
+        flat = [3, 3, 0, 3, 3, 0, 0, 1, 6, 6, 0, 0, 1]
+        values = [3, [[0, 1], [3, 6], [3, 6]], 1]
+        self.assertEqual((rp.n_out, rp.list_terms), (13, {3: ("-", 2)}))
+        self.assertEqual(rp.head_values(flat), values)
+        self.assertEqual(rp.flat_outputs(values), flat)
+        for wrong in ([1, [[0, 1, 2]], 1], [1, [4], 1], [6, [[0, 1]] * 6, 1]):
+            with self.assertRaises(ValueError):
+                rp.flat_outputs(wrong)
+        # A pair is stored by one op, both fields at one position under one guard.
+        stores = [o for o in e["case"]["ops"] if o["op"] == "list_store"]
+        self.assertEqual([len(o["values"]) for o in stores], [2] * 5)
+        self.assertEqual(rp.ptx.count("cvt.rzi.u32.f32 %lu"), 5 + 1)
+        for ins in [i for i in rp.prog.ir if i[0] == "st_list"]:
+            # Field k goes to column 2 + 5 * k of the output, D before Y.
+            self.assertIn(f"    @%q st.global.f32 [%la+8], {ins[3][0]};\n"
+                          f"    @%q st.global.f32 [%la+28], {ins[3][1]};\n", rp.ptx)
+        self.assertEqual(rp.ptx.count("@%q st.global.f32 [%la+"), 10)
+        self.assertEqual(rp.ptx.count("$FILL_0:"), 1)
+
+    def test_every_field_is_read(self):
+        # A value off the grid in either field of the last answer alone ends
+        # the row, before the width and before any read ([dot]).
+        for options in ({}, {"list_reads": "all"}, {"list_pack": "select"}):
+            e = R.lower([], "late_field/4", LATE_FIELD_FACTS, program_text=LATE_FIELD, options=options)
+            for col in ("c2", "c3"):
+                rp = R.RowPredicate(e, paranoid=True)
+                self.assertEqual(raw_row(rp, [4])[1], R.ROW_INCOMPLETE)
+                rp.host_tables = late_field(rp, col)
+                vals, st, _viol, bad = raw_kernel(rp, [4])
+                self.assertEqual((st, bad), (R.ROW_CHECK_FAILED, LATE), (options, col))
+                self.assertEqual({vals[i] for i, n in enumerate(rp.kernel_outputs) if "_f" in n}, {0})
+                self.assertEqual(raw_row(rp, [2]), ([1] + [0] * 11, R.ROW_OK))
+
+    def test_random_relations(self):
+        rng = random.Random(1226)
+        n = 5
+        for m, pack in ((2, "store"), (6, "store"), (3, "select")):
+            facts = [f"r({x}, {rng.randint(1, n)}, {rng.choice([0, 0, 1, -3, 4, M, -M])})."
+                     for x in range(1, n + 1) for _ in range(rng.choice([0, 1, m, m + 1, 7]))]
+            rng.shuffle(facts)
+            text = f"""
+:- ptx_id_domain({n}).
+:- ptx_table(r/3, [max_answers(7), ids([2])]).
+:- mode(q(+, +, -, -, -, -)).
+:- ptx_id_inputs(q/6, [1]).
+:- ptx_list_output(q/6, 3, max_length({m})).
+q(X, I, L, N, A, B) :-
+    findall(V-K, ( r(X, K, V), V =\\= 4 ), L), length(L, N),
+    ( nth1(I, L, A0-K1) -> A = A0, findall(K2-W, r(K1, K2, W), J),
+                           ( nth1(N, J, B0-_) -> B = B0 ; B = -7 )
+    ; A = -7, B = -8 ).
+"""
+            rows = [[x, i] for x in range(1, n + 1) for i in range(-1, 9)]
+            _rp, got, _ = check(self, [], "q/6", " ".join(facts), rows, program_text=text,
+                                options={"list_pack": pack})
+            self.assertIn("ok", {g["status"] for g in got})
+
+    def test_refusals(self):
+        self.refused([
+            ("p(X, N) :- findall(Y-(D-1), hop(X, Y, D), L), length(L, N).", "findall_template"),
+            ("p(X, N) :- findall([Y, D], hop(X, Y, D), L), length(L, N).", "findall_template"),
+            ("p(X, N) :- findall(t(Y, D, Z), hop(X, Y, D), L), length(L, N), Z = 1.",
+             "findall_template"),
+            ("p(X, N) :- findall(t(Y,Y,Y,Y,Y,Y,Y,Y,Y), hop(X, Y, _), L), length(L, N).",
+             "findall_template"),
+            ("p(X, 1) :- findall(Y-D, hop(X, Y, D), L), nth0(0, L, _).", "list_element_shape(nth0/3,(-)/2)"),
+            ("p(X, 1) :- findall(Y-D, hop(X, Y, D), L), nth0(0, L, _+_).", "list_element_shape(nth0/3,(-)/2)"),
+            ("p(X, 1) :- findall(Y-D, hop(X, Y, D), L), nth1(1, L, 7).", "list_element_shape(nth1/3,(-)/2)"),
+            ("p(X, 1) :- findall(Y, hop(X, Y, _), L), nth0(0, L, _-_).", "compound_term"),
+            # The distance is no key; nor is an ID mixed with one.
+            ("p(X, P) :- findall(Y-D, hop(X, Y, D), L), nth0(0, L, _-K), parent(K, P).",
+             "key_not_a_declared_id_input"),
+            ("p(X, P) :- findall(A-B, c(X, A, B), L), nth0(0, L, K-_), parent(K, P).\n"
+             "c(X, Y, D) :- hop(X, Y, D).\nc(X, D, Y) :- hop(X, Y, D).", "key_not_a_declared_id_input"),
+        ])
+
+    def test_list_outputs_of_one_shape(self):
+        two = (":- mode(p(+, +, -)).\n:- ptx_id_inputs(p/3, [2]).\n"
+               ":- ptx_list_output(p/3, 3, max_length(5)).\n"
+               "p(T, X, L) :- T > 0, findall(Y-D, hop(X, Y, D), L).\n")
+        for other in ("D", "D+D", "t(D, D, D)"):
+            for pack in ("store", "select"):
+                with self.assertRaises(R.Refused) as cm:
+                    R.lower([], "p/3", PAIR_FACTS, options={"list_pack": pack}, program_text=PAIRS
+                            + two + f"p(T, X, L) :- T =< 0, findall({other}, hop(X, _, D), L).\n")
+                self.assertIn("list_output_not_a_list_in_every_clause", str(cm.exception))
+
+    def refused(self, cases, base=PAIRS):
+        two = ":- mode(p(+, -)).\n:- ptx_id_inputs(p/2, [1]).\n"
+        for text, why in cases:
+            with self.assertRaises(R.Refused, msg=text) as cm:
+                R.lower([], "p/2", PAIR_FACTS, program_text=base + two + text + "\n")
+            self.assertIn(why, str(cm.exception), text)
+
+
+@unittest.skipUnless(HAVE_SWIPL, "needs swipl")
+class FoldTest(PairCase):
+    """Note §10.9: foldl/4 over a list the row built."""
+
+    def test_against_swi(self):
+        for pred, rows in FOLD_CASES.items():
+            self.run_pred(pred, rows)
+
+    def test_values(self):
+        ids = [[x] for x in range(1, 7)]
+        self.assertEqual(self.answers("total_near/2", ids), [[14], [6], [3], [0], [6], [0]])
+        # The first of 3 and 5, both at -2; none for 4, which has no neighbour.
+        nearest = [[3, -2], [1, 0], [3, 3], "fail", [1, -1], [4, -9]]
+        self.assertEqual(self.answers("nearest/3", ids), nearest)
+        self.assertEqual(self.answers("nearest2/3", ids), nearest)
+        self.assertEqual(self.answers("nearest_parent/2", ids), [[2], "fail", [2], "fail", "fail", [3]])
+        # No neighbours: the seed, whatever it is.
+        self.assertEqual(self.answers("total_from/3", [[4, -7], [4, M], [2, M], [2, M - 20]]),
+                         [[-7], [M], "check_failed", [M - 14]])
+        # Over its width of 4, the list is no answer and neither is a fold.
+        self.assertEqual(self.answers("all_of_it/5", [[1], [4], [5]]),
+                         ["incomplete", [0, [], 1000, -1000], [6, [[5, 5], [2, 2], [1, -1]], -1, 5]])
+        self.assertEqual(self.answers("over/3", [[1, 4], [1, -3], [2, 0]]), [[2], [5], [2]])
+        self.assertEqual(self.answers("digits/2", [[1], [2], [5]]), [[23456], [166], [521]])
+        self.assertEqual(self.answers("heads/3", ids[:5]), [[-1, -1], [-1, 133], [3, 7], [0, 0], [-1, -1]])
+        self.assertEqual(self.answers("climb/2", ids), [[1], [1], [2], [4], [1], [1]])
+
+    def test_the_first_failure_or_error_ends_it(self):
+        # X = 1's distances: 5, -2, 4, -2, 9. A step that fails at the first,
+        # the middle or the last fails the fold.
+        self.assertEqual(self.answers("without/3", [[1, 5], [1, 4], [1, 9], [1, 3], [4, 5]]),
+                         ["fail", "fail", "fail", [14], [0]])
+        # 4000^3 is past 2^24 at the third step: the failure before it wins,
+        # and one after it doesn't.
+        self.assertEqual(self.answers("stop_at/3", [[1, 5], [1, -2], [1, 4], [1, 9], [1, 3]]),
+                         [[0], [0], [0], "check_failed", "check_failed"])
+        # 9, 8, -8, -9: 17 million is past 2^24 though the total is 0.
+        self.assertEqual(self.answers("swing/3", [[6, 1], [6, 900000], [6, 1000000], [6, -1000000]]),
+                         [[0], [0], "check_failed", "check_failed"])
+        rp = R.RowPredicate(pair_lower("swing/3"))
+        self.assertEqual(raw_kernel(rp, [6, 1000000])[1::2], (R.ROW_CHECK_FAILED, 17000000.0))
+        self.assertEqual(self.answers("careful/2", [[1], [5], [2]]), [[5], [6], [6]])
+        # 3 is past the bound in the second step; a failure in the first wins.
+        self.assertEqual(self.answers("lows/3", [[1, 9], [1, 5], [1, -2], [2, 9], [6, 9], [6, -8]]),
+                         ["incomplete", "fail", "fail", [2], "fail", "fail"])
+        # The third answer's error comes before the first step's failure.
+        self.assertEqual(self.answers("late_answer/2", [[1], [2], [5]]), ["check_failed", "fail", [0]])
+
+    def test_plain_swi(self):
+        cases = [(p, args) for p, args in (("total_near", "{x}, O"), ("nearest", "{x}, A, B), O = [A-B"),
+                                           ("digits", "{x}, O"),
+                                           ("friends_total", "{x}, O"), ("climb", "{x}, O"),
+                                           ("reaches", "{x}, O"), ("chase", "{x}, O"))]
+        ids = [1, 2, 3, 5, 6]
+        for pred, args in cases:
+            arity = 3 if pred == "nearest" else 2
+            plain = swi_direct(PAIRS, PAIR_FACTS, *[f"{pred}({args.format(x=x)}" + ("]" if arity == 3 else ")")
+                                                          for x in ids])
+            mine = []
+            for o in self.answers(f"{pred}/{arity}", [[x] for x in ids]):
+                if isinstance(o, str):
+                    mine.append(o)
+                elif arity == 3 or isinstance(o[0], list):
+                    pairs = [o] if arity == 3 else o[0]
+                    mine.append("[" + ",".join(f"{a}-{b}" for a, b in pairs) + "]")
+                else:
+                    mine.append(f"{o[0]}")
+            self.assertEqual("".join(plain), "".join(mine), pred)
+
+    def test_options_agree(self):
+        for pred in ("nearest/3", "all_of_it/5", "stop_at/3", "reaches/2"):
+            rows, base = PAIR_CASES[pred], None
+            for options in ({}, {"list_pack": "select"}, {"list_reads": "all"}):
+                e = pair_lower(pred, options)
+                got = R.RowPredicate(e).run_cpu(rows)
+                base = base or got
+                self.assertEqual(got, base, (pred, options))
+                self.assertEqual(R.RowPredicate(e, paranoid=True).run_cpu(rows), base, pred)
+
+    def test_looped_passes(self):
+        for options in ({"passes": 2}, {"passes": 5}, {"passes": 2, "in_kernel": True}):
+            rp, got, _ = self.run_pred("chase/2", _XS, options)
+            self.assertTrue(rp.export["loop"]["sites"][0]["resumed"], options)
+            self.assertEqual([g["outputs"] for g in got[2:6]], [[0], [1], [2], [3]])
+        # A bounded recursion in the step is unrolled with the fold, and one
+        # around the fold isn't resumed past it.
+        self.run_pred("heights/2", _XS, {"passes": 2})
+        text = PAIRS + """
+:- ptx_bound(outer/2, max_depth(3)).
+:- mode(outer(+, -)).
+:- ptx_id_inputs(outer/2, [1]).
+outer(X, N) :-
+    ( root(X) -> N = 0
+    ; findall(Y-D, hop(X, Y, D), L), foldl(add_height, L, 0, H), H < 50,
+      parent(X, P), outer(P, N0), N is N0 + 1 ).
+"""
+        rp, _got, _ = check(self, [], "outer/2", PAIR_FACTS, _XS, program_text=text,
+                            options={"passes": 2})
+        site = rp.export["loop"]["sites"][0]
+        self.assertFalse(site["resumed"])
+        self.assertIn("nested_recursion(", site["reason"])
+
+    def test_budget(self):
+        # The fold's ops count towards a kernel size limit; there is no
+        # recursion here to split, so a limit below them refuses.
+        n = len(pair_lower("nearest/3")["case"]["ops"])
+        self.assertEqual(len(pair_lower("nearest/3", {"max_ops": n})["case"]["ops"]), n)
+        with self.assertRaisesRegex(R.Refused, "kernel_too_large"):
+            pair_lower("nearest/3", {"max_ops": n - 1})
+
+    def test_size(self):
+        # Ops grow by a fixed amount per slot and per field.
+        def ops(s, body, fields=2):
+            cols = ", ".join(f"C{k}" for k in range(1, fields + 1))
+            t = f"t({cols})"
+            text = f"""
+:- ptx_id_domain(2).
+:- ptx_table(r/{fields + 1}, [max_answers({s})]).
+:- mode(q(+, -)).
+:- ptx_id_inputs(q/2, [1]).
+q(X, T) :- findall({t}, r(X, {cols}), L), {body}.
+add1(E, A0, A) :- E = {t}, A is A0 + C1.
+keep(E, B0, B) :- E = {t}, B0 = t({cols.replace("C", "B")}), ( C1 < B1 -> B = E ; B = B0 ).
+"""
+            facts = " ".join(f"r({1 + k % 2}, {', '.join(str(k + j) for j in range(fields))})."
+                             for k in range(2 * s))
+            return len(R.lower([], "q/2", facts, program_text=text)["case"]["ops"])
+
+        def keep(s, n):
+            a, b = (", ".join(f"{v}{k}" for k in range(1, n + 1)) for v in "SR")
+            return ops(s, f"nth0(0, L, t({a})), foldl(keep, L, t({a}), t({b})), T = R1", n)
+        total = [ops(s, "foldl(add1, L, 0, T)") for s in (4, 8, 16)]
+        self.assertEqual(total[2] - total[1], 2 * (total[1] - total[0]))
+        by_slots = [keep(s, 2) for s in (4, 8, 16)]
+        self.assertEqual(by_slots[2] - by_slots[1], 2 * (by_slots[1] - by_slots[0]))
+        by_fields = [keep(8, n) for n in (1, 2, 3, 4)]
+        self.assertEqual(len({b - a for a, b in zip(by_fields[1:], by_fields[2:])}), 1)
+        self.assertLessEqual((total[1] - total[0]) / 4, 14)
+
+    def test_random_folds(self):
+        rng = random.Random(1227)
+        n = 5
+        for seed in range(3):
+            facts = [f"r({x}, {rng.randint(1, n)}, {rng.choice([0, 1, -3, 4, 4, 9, M, -M, M - 5])})."
+                     for x in range(1, n + 1) for _ in range(rng.choice([0, 1, 3, 6]))]
+            rng.shuffle(facts)
+            text = f"""
+:- ptx_id_domain({n}).
+:- ptx_table(r/3, [max_answers(6), ids([2])]).
+:- mode(q(+, +, -, -, -)).
+:- ptx_id_inputs(q/5, [1]).
+q(X, K, S, Y, D) :-
+    findall(V-Z, r(X, Z, V), L), foldl(sum_if(K), L, 0-0, S-_),
+    ( nth0(0, L, P) , foldl(best, L, P, D-Y) -> true ; Y = 0, D = 0 ).
+sum_if(K, V-_, S0-N0, S-N) :- N is N0 + 1, ( V < K -> S is S0 + V ; N < 6, S = S0 ).
+best(V-Z, V0-Z0, W-U) :- ( V > V0 -> W = V, U = Z ; V =:= V0, Z > Z0 -> W-U = V-Z ; W = V0, U = Z0 ).
+""".replace("nth0(0, L, P) , foldl(best, L, P, D-Y)", "nth0(0, L, V1-Z1), foldl(best, L, V1-Z1, D-Y)")
+            rows = [[x, k] for x in range(1, n + 1) for k in (-M, 0, 4, 5, M)]
+            check(self, [], "q/5", " ".join(facts), rows, program_text=text)
+
+    def test_the_programs_own_foldl_wins(self):
+        text = AGG + """
+:- mode(p(+, -)).
+:- ptx_id_inputs(p/2, [1]).
+p(X, T) :- foldl(X, 1, 2, T).
+foldl(A, B, C, D) :- D is A * 100 + B * 10 + C.
+"""
+        _rp, got, _ = check(self, [], "p/2", AGG_FACTS, [[1], [2]], program_text=text)
+        self.assertEqual([g["outputs"] for g in got], [[112], [212]])
+
+    def test_refusals(self):
+        lst = "findall(Y-D, hop(X, Y, D), L), "
+        PairListTest.refused(self, [
+            # The seed and the result: bound, unbound, and of one shape.
+            ("p(X, T) :- " + lst + "foldl(add, L, _, T).", "fold_seed"),
+            ("p(X, T) :- " + lst + "foldl(add, L, 0-(1-2), T).", "fold_seed"),
+            ("p(X, T) :- " + lst + "T = 3, foldl(add, L, 0, T).", "fold_result"),
+            ("p(X, 1) :- " + lst + "foldl(add, L, 0, 14).", "fold_result"),
+            ("p(X, 1) :- " + lst + "foldl(closer, L, 0-9, _).", "fold_result"),
+            ("p(X, T) :- " + lst + "foldl(closer, L, 0-9, T-T).", "fold_result"),
+            # The step: one proof for each element, two equal ones refused too.
+            ("p(X, T) :- " + lst + "foldl(two, L, 0, T).\ntwo(_, A, A).\ntwo(_, A, A).",
+             "fold_step_nondeterministic"),
+            ("p(X, T) :- " + lst + "foldl(two, L, 0, T).\ntwo(Y-Y, A, A).\ntwo(Y-D, _, D) :- Y =\\= D.",
+             "fold_step_nondeterministic"),
+            ("p(X, T) :- " + lst + "foldl(some, L, 0, T).\nsome(Y-_, _, W) :- likes(Y, _, W).",
+             "fold_step_nondeterministic"),
+            ("p(X, T) :- " + lst + "foldl(dup, L, 0, T).\ndup(Y-_, A, A) :- likes(Y, 2, 1).",
+             "fold_step_nondeterministic"),
+            ("p(X, T) :- " + lst + "foldl(p2, L, 0, T).\n"
+             "p2(Y-_, A0, A) :- p(Y, B), A is A0 + B.", "mutual_recursion"),
+            ("p(X, T) :- " + lst + "foldl(again, L, 0, T).\n"
+             "again(Y-_, A0, A) :- findall(Z-D, hop(Y, Z, D), K), foldl(again, K, A0, A).",
+             "mutual_recursion"),
+            ("p(X, T) :- " + lst + "foldl(X, L, 0, T).", "meta_call"),
+            ("p(X, T) :- " + lst + "foldl(m:add, L, 0, T).", "meta_call"),
+            ("p(X, T) :- " + lst + "foldl(plus, L, 0, T).", "unknown_predicate"),
+            ("p(X, T) :- findall(D, hop(X, _, D), L), foldl(plus, L, 0, T).", "no_primitive(plus/3)"),
+            ("p(X, T) :- " + lst + "foldl(add_unless(_), L, 0, T).", "fold_closure_unbound"),
+            # A clause of the step that no element or accumulator can match.
+            ("p(X, T) :- " + lst + "foldl(odd, L, 0, T).\nodd(_+_, A, A).", "fold_step_shape"),
+            ("p(X, T) :- " + lst + "foldl(odd, L, 0-0, T-_).\nodd(_, none, 0-0).", "fold_step_shape"),
+            ("p(X, T) :- " + lst + "foldl(odd, L, 0, T).\nodd(_, A-_, A).", "compound_term"),
+            ("p(X, T) :- " + lst + "foldl(odd, L, 0, T).\nodd(P, A, A) :- P == 1.",
+             "insufficiently_instantiated"),
+            # Lists it can't go over, and a list in more than the list's place.
+            ("p(X, T) :- foldl(add, X, 0, T).", "list_not_built_here(foldl/4)"),
+            ("p(X, T) :- X > 0, foldl(add, [], 0, T).", "list_not_built_here(foldl/4)"),
+            ("p(X, T) :- foldl(add, L, 0, T), findall(Y-D, hop(X, Y, D), L).",
+             "list_not_built_here(foldl/4)"),
+            ("p(X, T) :- " + lst + "foldl(add_unless(L), L, 0, T).", "findall_list_used(local)"),
+            # The nearest one's ID status is the seed's and every step's.
+            ("p(X, P) :- " + lst + "foldl(closer, L, 0-1000, Q-_), parent(Q, P).",
+             "key_not_a_declared_id_input"),
+            ("p(X, P) :- " + lst + "foldl(latest, L, 0, Q), parent(Q, P).\nlatest(Y-_, _, Y).",
+             "key_not_a_declared_id_input"),
+            ("p(X, P) :- " + lst + "nth0(0, L, A-B), foldl(mixed, L, A-B, Q-_), parent(Q, P).\n"
+             "mixed(Y-D, Y0-D0, Q-D) :- ( D < D0 -> Q = Y ; D0 > 5 -> Q = D ; Q = Y0 ).",
+             "key_not_a_declared_id_input"),
+        ])
+
+
 def store_case(lists, ops, wires=("at", "v", "w")):
     """A circuit of list_store ops written by hand, inputs ``wires``."""
     names = ["fail", "incomplete", *wires, *[l["length"] for l in lists]]
@@ -2156,6 +2842,30 @@ class ListStoreTest(unittest.TestCase):
             self.assertEqual(self.run_store(2, 7, 1, **kw), [None, None, 7])
             for at, w in ((-1, 1), (-M, 1), (3, 1), (M, 1), (0, 0), (2, 0), (-1, 0)):
                 self.assertEqual(self.run_store(at, 7, w, **kw), [None] * 3, (at, w, kw))
+
+    def test_fields(self):
+        # Note §10.9: an answer of two fields goes to both blocks at one
+        # position, under one guard; a wrong number of either is refused.
+        L = {"name": "l", "length": "n", "fields": 2, "elements": ["a1", "a2", "b1", "b2"]}
+        store = {"op": "list_store", "list": "l", "at": "at", "values": ["v", "w"], "when": 1}
+        count = dict(self.COUNT, bias=2)
+        prog = C.lower_circuit(store_case([L], [store, count]))
+        cols = ["n", "a1", "a2", "b1", "b2"]
+        for at, want in ((-1, [None] * 4), (0, [7, None, 9, None]), (1, [None, 7, None, 9]),
+                         (2, [None] * 4), (M, [None] * 4)):
+            vals, st, _v, _b = C.simulate_row(prog, inputs={"at": at, "v": 7, "w": 9},
+                                              outputs=cols, init={}, tables=[])
+            self.assertEqual([None if x != x else x for x in vals[1:]], want, at)
+        # The zero fill starts at the length in every block.
+        prog = C.lower_circuit(store_case([L], [store, dict(count, bias=1)]))
+        vals = C.simulate_row(prog, inputs={"at": 0, "v": 7, "w": 9}, outputs=cols, init={}, tables=[])[0]
+        self.assertEqual(vals, [1, 7, 0, 9, 0])
+        for lists, op in (([dict(L, fields=3)], store), ([dict(L, fields=0)], store),
+                          ([L], dict(store, values=["v"])), ([self.L], dict(store, values=["v", "w"]))):
+            with self.assertRaises(ValueError):
+                C.lower_circuit(store_case(lists, [op, count]))
+        with self.assertRaises(ValueError):                    # the blocks side by side too
+            C.emit_row_ptx(prog, inputs=[], outputs=["n", "a1", "a2", "at", "b1", "b2"], init={})
 
     def test_negative_guard_comes_first(self):
         store = {"op": "list_store", "list": "l", "at": "at", "value": "v", "when": "w"}
@@ -4000,6 +4710,13 @@ class PtxasTest(unittest.TestCase):
         for pred, options in (("listed/5", None), ("picked/2", None),
                               ("steps/2", {"passes": 2, "in_kernel": True})):
             self.assemble(R.lower([], pred, AGG_FACTS, program_text=LIST_READS, options=options), 3)
+
+    def test_pair_and_fold_kernels_assemble(self):
+        # Note §10.9: two columns stored per answer, folds, and a fold whose
+        # result is the next key of the in-kernel loop.
+        for pred, options in (("near_swapped/4", None), ("all_of_it/5", None), ("reaches/2", None),
+                              ("chase/2", {"passes": 2, "in_kernel": True})):
+            self.assemble(pair_lower(pred, options), 3)
 
     def test_list_kernels_assemble(self):
         # Note §10.7: guarded stores and the zero fill, also under the loop.

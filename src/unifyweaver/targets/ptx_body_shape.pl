@@ -32,11 +32,13 @@
 %                                       checked when the facts are loaded
 %   :- ptx_list_output(all/2, 2, max_length(8)).
 %                                       head output 2 of all/2 is a list
-%                                       of at most 8 integers, built by
+%                                       of at most 8 answers, built by
 %                                       one findall/3 in the predicate's
 %                                       own clauses (note S5, §10.4). A
 %                                       list that stays inside a clause
-%                                       needs no declaration (§10.8)
+%                                       needs no declaration (§10.8). An
+%                                       answer is an integer or a flat term
+%                                       such as Y-D (§10.9)
 %   :- dynamic(root/1).                 a fact table with no declared key
 %
 % Static facts in Program are a table too; their functionality is checked
@@ -83,6 +85,8 @@
 %       findall(max_length(M), slots(N), Labels)   a list output (§10.4)
 %       findall(local, slots(N), Labels)   a list the clause keeps (§10.8)
 %       list_length   list_nth(0|1)   a read of either (§10.8)
+%       list_fold(slots(N), Labels)   foldl/4 over either (§10.9): the
+%       step's labels, run once per slot
 %   S6  call(PI, inline, test|det|enum(N))   call(PI, prior_launch)
 %
 % Tested by tests/test_ptx_body_shape.pl.
@@ -98,13 +102,15 @@
 :- use_module(library(apply)).
 :- use_module(library(ordsets)).
 :- use_module(library(pairs)).
+:- use_module(ptx_list_fold).
 
 % ---------------------------------------------------------------------------
 % Entry points
 
 %% ptx_body_shape(+Name/Arity, +Program, -Report)
-ptx_body_shape(PI, Program, Report) :-
-    must_be(list, Program),
+ptx_body_shape(PI, Program0, Report) :-
+    must_be(list, Program0),
+    ptx_fold_program(Program0, Program),     % the steps of folds over flat terms (§10.9)
     build_ctx(Program, Ctx),
     (   PI = Name/Arity, atom(Name), integer(Arity)
     ->  true
@@ -656,25 +662,38 @@ goal(findall(T, G, L), Env, Counts, Cx, St0, St, [findall(Kind, slots(N), Lab)])
     findall_list(Env, L, Cx, St0, Kind),
     sub_body(G, Env, Counts, agg, St0, SG, Lab),
     finite(SG.size),
-    (   integer(T) -> true
-    ;   var(T), is_bound(T, SG) -> true
+    (   ptx_term_shape(T, Shape, Fields),
+        forall(member(X, Fields), ( integer(X) -> true ; var(X), is_bound(X, SG) ))
+    ->  true
     ;   refuse(findall_template(T))
     ),
     N = SG.slots,
     add_bound([L], St0, St1),
-    St2 = St1.put(_{slots:St1.slots * N, lists:[L|St1.lists]}),
+    St2 = St1.put(_{slots:St1.slots * N, lists:[list(L, Shape, N)|St1.lists]}),
     merge_extras(SG, St2, St).
 goal(G, env(_, _, Ctx, _), _, _, St0, St, [Label]) :-
     list_consumer(G, L, Label, Reads, Out),
     functor(G, F, A),
     \+ user_pred(Ctx, F/A), !,                % the program's own length/2 wins
-    (   var(L), var_in(L, St0.lists) -> true ; refuse(list_not_built_here(F/A)) ),
+    list_built(L, F/A, St0, Shape, _),
     maplist(list_index(F/A, St0), Reads),
-    (   var(Out)
-    ->  ( is_bound(Out, St0) -> St = St0 ; add_bound([Out], St0, St) )
-    ;   atomic(Out) -> St = St0
-    ;   refuse(compound_term(Out))
-    ).
+    (   ( Label == list_length ; Shape == scalar )
+    ->  (   atomic(Out) -> true ; var(Out) -> true ; refuse(compound_term(Out)) )
+    ;   % An element that is a flat term is read into its fields: a row has
+        % no wire for the term itself.
+        ptx_term_shape(Out, Shape, _) -> true
+    ;   refuse(list_element_shape(F/A, Shape))
+    ),
+    add_bound(Out, St0, St).
+goal(foldl(S, L, A0, A), Env, Counts, _, St0, St, [list_fold(slots(N), Labels)]) :-
+    Env = env(_, _, Ctx, _),
+    \+ user_pred(Ctx, foldl/4), !,
+    list_built(L, foldl/4, St0, Shape, N),
+    fold_step(S, Shape, A0, A, Env, Counts, St0, SS, Labels),
+    add_bound(A, St0, St1),
+    St2 = St1.put(slots, St1.slots * N * SS.slots),
+    merge_extras(SS, St2, St).
+goal('$fold_step_shape'(T), _, _, _, _, _, _) :- !, refuse(fold_step_shape(T)).
 goal(G, _, _, _, _, _, _) :-
     functor(G, F, A),
     variable_length(F/A), !,
@@ -743,7 +762,7 @@ list_reads_of(G, L, Ctx, N) :-
     inner_goals(G, Gs), !,
     foldl(add_list_reads(L, Ctx), Gs, 0, N).
 list_reads_of(G, L, Ctx, 1) :-
-    list_consumer(G, L1, _, _, _), L1 == L,
+    ( list_consumer(G, L1, _, _, _) ; G = foldl(_, L1, _, _) ), L1 == L,
     functor(G, F, A), \+ user_pred(Ctx, F/A), !.
 list_reads_of(_, _, _, 0).
 
@@ -762,6 +781,49 @@ inner_goals(aggregate_all(_, A, _), [A]).
 list_consumer(length(L, N), L, list_length, [], N).
 list_consumer(nth0(I, L, E), L, list_nth(0), [I], E).
 list_consumer(nth1(I, L, E), L, list_nth(1), [I], E).
+
+% list_built(+L, +Reader, +St, -Shape, -Slots): L is a list that a findall/3
+% before this goal, on its path, has built.
+list_built(L, Reader, St, Shape, N) :-
+    (   var(L), member(list(L1, Shape, N), St.lists), L1 == L
+    ->  true
+    ;   refuse(list_not_built_here(Reader))
+    ).
+
+% fold_step(+Step, +ElemShape, +A0, +A, ..., -StepState, -Labels): foldl/4's
+% step, classified once for a call whose element and accumulator are bound
+% and whose next accumulator is not (note §10.9).
+%   - A0 is bound, an integer or a flat term, and A an unbound result of the
+%     same shape: with A bound SWI would test it inside the last step, before
+%     goals that come later there.
+%   - The step has at most one proof for each element, not only one distinct
+%     answer: a second proof would run the rest of the list again ([dot]).
+%     So it is classified as inside an aggregate, where every proof counts.
+%   - What the closure adds to the call is bound, and the step is not a
+%     predicate this clause is part of.
+fold_step(S, ES, A0, A, Env, Counts, St0, SS, Labels) :-
+    Env = env(_, _, _, Stack),
+    (   ptx_term_shape(A0, AS, A0s), forall(member(X, A0s), bound_or_atomic(X, St0))
+    ->  true
+    ;   refuse(fold_seed(A0))
+    ),
+    (   ptx_term_shape(A, AS, As), maplist(var, As),
+        \+ ( member(X, As), is_bound(X, St0) ), distinct_vars(As)
+    ->  true
+    ;   refuse(fold_result(A))
+    ),
+    (   nonvar(S), ptx_fold_step(S, ES, AS, PI, G, args(Es, Accs, _))
+    ->  true
+    ;   refuse(meta_call(S))
+    ),
+    S =.. [_|Extra],
+    (   member(X, Extra), var(X), \+ is_bound(X, St0) -> refuse(fold_closure_unbound(S)) ; true ),
+    (   memberchk(PI, Stack) -> refuse(mutual_recursion(PI)) ; true ),
+    add_bound([Es, Accs], St0, St1),
+    sub_body(G, Env, Counts, agg, St1, SS, Labels),
+    (   SS.size == 1 -> true ; refuse(fold_step_nondeterministic(PI)) ).
+
+distinct_vars(Vs) :- term_variables(Vs, Us), length(Vs, N), length(Us, N).
 
 % An unbound index enumerates the list in SWI: not one answer.
 list_index(PI, St, I) :-
@@ -1076,6 +1138,7 @@ label_in(L, Labels) :-
     ;   L0 = negation(Sub), label_in(L, Sub)
     ;   L0 = aggregate(_, _, Sub), label_in(L, Sub)
     ;   L0 = findall(_, _, Sub), label_in(L, Sub)
+    ;   L0 = list_fold(_, Sub), label_in(L, Sub)
     ).
 
 label_shape(member(_, _), s1).
@@ -1090,6 +1153,7 @@ label_shape(aggregate(_, _, _), s5).
 label_shape(findall(_, _, _), s5).
 label_shape(list_length, s5).
 label_shape(list_nth(_), s5).
+label_shape(list_fold(_, _), s5).
 label_shape(call(_, _, _), s6).
 label_shape(call(_, prior_launch), s6).
 
@@ -1134,6 +1198,12 @@ shape_reason_tier(findall_list_used(_), host).
 shape_reason_tier(findall_template(_), host).
 shape_reason_tier(list_not_built_here(_), host).
 shape_reason_tier(list_index_unbound(_), host).
+shape_reason_tier(list_element_shape(_, _), host).
+shape_reason_tier(fold_seed(_), host).
+shape_reason_tier(fold_result(_), host).
+shape_reason_tier(fold_closure_unbound(_), host).
+shape_reason_tier(fold_step_shape(_), host).
+shape_reason_tier(fold_step_nondeterministic(_), host).
 shape_reason_tier(unbounded(_), host).
 shape_reason_tier(unbounded(_, _), host).
 shape_reason_tier(not_exact(_), array).

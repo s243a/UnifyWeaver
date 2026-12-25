@@ -201,6 +201,11 @@ class RowPredicate:
         # Such a position is 1 + M kernel output columns: the length, then
         # the elements padded with 0.
         self.lists = {int(l["position"]): int(l["max_length"]) for l in export.get("lists", [])}
+        # Elements that are flat terms, such as Y-D (note §10.9): head
+        # position -> their functor and arity. The position is then
+        # 1 + M * arity columns, a block of M for each field in turn.
+        self.list_terms = {int(l["position"]): (l["functor"], int(l["fields"]))
+                           for l in export.get("lists", []) if "fields" in l}
         self.ids = export.get("ids")                    # N, or None
         self.id_inputs = [int(p) for p in export.get("id_inputs", [])]
         self.priors = [_Prior(p, target=target, ptx_version=ptx_version) for p in export["priors"]]
@@ -243,19 +248,25 @@ class RowPredicate:
     @property
     def n_out(self) -> int:
         """The number of kernel output columns before ``bad`` (one per head
-        output; 1 + M for a list output of maximum length M)."""
+        output; 1 + M for a list output of maximum length M, 1 + M * N
+        when its elements are flat terms of N fields)."""
         return len(self.outputs) - 1
 
     def head_values(self, flat: Sequence[Any]) -> List[Any]:
         """Kernel output columns as head output values, in head order: an
-        integer each, or for a list output its first ``length`` elements."""
+        integer each, or for a list output its first ``length`` elements. An
+        element that is a flat term is the list of its fields: ``7-2`` is
+        ``[7, 2]``, its functor in ``list_terms``."""
         out: List[Any] = []
         i = 0
         for p in self.head_outputs:
             if p in self.lists:
-                n = int(flat[i])
-                out.append([int(v) for v in flat[i + 1:i + 1 + n]])
-                i += 1 + self.lists[p]
+                n, m = int(flat[i]), self.lists[p]
+                _f, nf = self.list_terms.get(p, (None, 1))
+                cols = [[int(v) for v in flat[i + 1 + k * m:i + 1 + k * m + n]]
+                        for k in range(nf)]
+                out.append([list(e) for e in zip(*cols)] if p in self.list_terms else cols[0])
+                i += 1 + m * nf
             else:
                 out.append(int(flat[i]))
                 i += 1
@@ -271,7 +282,16 @@ class RowPredicate:
                 m = self.lists[p]
                 if not isinstance(v, list) or len(v) > m:
                     raise ValueError(f"output {p}: {v!r} is not a list of at most {m}")
-                flat += [len(v)] + [int(e) for e in v] + [0] * (m - len(v))
+                if p in self.list_terms:
+                    f, nf = self.list_terms[p]
+                    if any(not isinstance(e, (list, tuple)) or len(e) != nf for e in v):
+                        raise ValueError(f"output {p}: {v!r} is not a list of {f}/{nf} terms")
+                    cols = [[e[k] for e in v] for k in range(nf)]
+                else:
+                    cols = [v]
+                flat.append(len(v))
+                for col in cols:
+                    flat += [int(e) for e in col] + [0] * (m - len(v))
             else:
                 flat.append(int(v))
         if len(flat) != self.n_out or len(values) != len(self.head_outputs):

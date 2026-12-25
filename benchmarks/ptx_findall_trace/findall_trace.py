@@ -38,6 +38,11 @@ reads (the default, roles ``findall`` and ``select``) and with every value
 cell read (``findall_all`` and ``select_all``); the count control always
 reads as before.
 
+Step 5 (section 10.9): ``--folds`` adds, on ``kids`` with a distance for each
+child, ``total`` (a list of child-distance pairs folded with ``foldl/4``) and
+its control ``sum`` (``aggregate_all(sum(D), ...)``, the same answer), then
+``nearest`` (a fold that keeps the pair) and ``pairs`` (the list as an output).
+
 Private data (``--private-edges``/``--private-placements``) stays on the
 machine: facts and rows are kept in memory or in ``--scratch`` (default
 ``~/.cache/ptx_findall_trace``, outside the repo) and every record written
@@ -59,8 +64,10 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-ROLES = ("findall", "count", "select", "findall_all", "select_all", "length", "last", "span")
 READERS = ("length", "last", "span")          # --consumers: a list read in the row (section 10.8)
+FOLDS = ("sum", "total", "nearest", "pairs")  # --folds: lists of pairs and foldl/4 (section 10.9)
+EXTRAS = ("select", "findall_all", "select_all", *READERS, *FOLDS)
+ROLES = ("findall", "count", *EXTRAS)
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "src"))
@@ -143,6 +150,37 @@ span_of(X, D) :-
 """
 
 
+def distance(x: int, c: int) -> int:
+    """A made-up distance of child ``c`` from ``x``, -500 to 500."""
+    return (7919 * c + 104729 * x) % 1001 - 500
+
+
+def folds(w: W.Workload, s: int, m: int) -> Tuple[str, str]:
+    """The ``--folds`` predicates, and their facts: hop/3 is child/2 with a
+    distance. ``sum`` and ``total`` give the same answer."""
+    text = f"""
+:- ptx_table(hop/3, [max_answers({s}), ids([2])]).
+:- mode(sum_of(+, -)).
+:- ptx_id_inputs(sum_of/2, [1]).
+sum_of(X, T) :- aggregate_all(sum(D), hop(X, _, D), T).
+:- mode(total_of(+, -)).
+:- ptx_id_inputs(total_of/2, [1]).
+total_of(X, T) :- findall(C-D, hop(X, C, D), L), foldl(add_distance, L, 0, T).
+add_distance(_-D, A0, A) :- A is A0 + D.
+:- mode(nearest_of(+, -)).
+:- ptx_id_inputs(nearest_of/2, [1]).
+nearest_of(X, C) :-
+    findall(C1-D1, hop(X, C1, D1), L),
+    ( nth0(0, L, C0-D0) -> foldl(closer, L, C0-D0, C-_) ; C = -1 ).
+closer(C-D, C0-D0, C1-D1) :- ( D < D0 -> C1 = C, D1 = D ; C1 = C0, D1 = D0 ).
+:- mode(pairs_of(+, -)).
+:- ptx_id_inputs(pairs_of/2, [1]).
+:- ptx_list_output(pairs_of/2, 2, max_length({m})).
+pairs_of(X, L) :- findall(C-D, hop(X, C, D), L).
+"""
+    return text, " ".join(f"hop({p}, {c}, {distance(p, c)})." for p, c in w.child)
+
+
 class Reference:
     """Every row's answer from the facts, in SWI's order, for the whole batch."""
 
@@ -192,10 +230,25 @@ class Reference:
             return {"status": "incomplete", "outputs": None, "bad": 0}
         return {"status": "ok", "outputs": [v[-1] - v[0] if v else -1], "bad": 0}
 
+    def fold(self, role: str, x: int) -> Dict[str, Any]:
+        """The ``--folds`` roles (``kids`` only, whose lists are complete)."""
+        pairs = [[c, distance(x, c)] for c in self.lists.get(x, [])]
+        if role == "pairs":
+            if len(pairs) > self.m:
+                return {"status": "incomplete", "outputs": None, "bad": 0}
+            out: Any = pairs
+        elif role == "nearest":
+            out = min(pairs, key=lambda e: e[1])[0] if pairs else -1     # the first that ties
+        else:
+            out = sum(d for _c, d in pairs)
+        return {"status": "ok", "outputs": [out], "bad": 0}
+
     def want(self, role: str, x: int) -> Dict[str, Any]:
         """The answer of a role; a list's length is the count, whatever M is."""
         if role in ("count", "length"):
             return self.count(x)
+        if role in FOLDS:
+            return self.fold(role, x)
         return {"last": self.last, "span": self.span}.get(role, self.findall)(x)
 
 
@@ -327,15 +380,20 @@ def classifier_slots(text: str, pi: str) -> Optional[int]:
 
 def lower_pair(w: W.Workload, c: Dict[str, Any], *, pack: str = "store",
                compare: bool = False, reads: str = "guarded",
-               consumers: bool = False) -> Dict[str, Any]:
+               consumers: bool = False, fold: bool = False) -> Dict[str, Any]:
     """The findall kernel and its count control, and with ``compare`` the
     select packing as a third role (``pack`` is then ``store``). ``reads``
     is ``list_reads``, or ``both``: every list role again with ``all``.
-    ``consumers`` adds the readers of a list the row keeps."""
+    ``consumers`` adds the readers of a list the row keeps, ``fold`` the
+    ``--folds`` roles (``kids`` only)."""
     text, table = program(c["pred"], n=w.n, s=c["S_declared"], m=c["M"], k=c["K"])
     if consumers:
         text += readers(c["pred"])
     facts = facts_for(w, table)
+    fold = fold and c["pred"] == "kids"
+    if fold:
+        more, hops = folds(w, c["S_declared"], c["M"])
+        text, facts = text + more, facts + " " + hops
     fpred, cpred, _ = PREDS[c["pred"]]
     out: Dict[str, Any] = {"text": text, "facts": facts}
     if compare and pack != "store":
@@ -351,6 +409,8 @@ def lower_pair(w: W.Workload, c: Dict[str, Any], *, pack: str = "store",
                   for r, p in (("findall", "store"), ("select", "select"))]
     if consumers:
         roles += [(r, f"{r}_of/2", {"list_reads": first}) for r in READERS]
+    if fold:
+        roles += [(r, f"{r}_of/2", {} if r == "sum" else {"list_reads": first}) for r in FOLDS]
     for role, p, options in roles:
         t0 = time.perf_counter()
         try:
@@ -386,7 +446,7 @@ def size_stage(args) -> None:
             rec: Dict[str, Any] = {"kind": "size", **c, "live": W.live_stats(live),
                                    "share_over_M": round(sum(1 for v in live if v > c["M"]) / len(live), 4)}
             pair = lower_pair(w, c, pack=args.pack, compare=args.compare, reads=args.reads,
-                              consumers=args.consumers)
+                              consumers=args.consumers, fold=args.folds)
             rec["pack"], rec["reads"] = args.pack, args.reads
             for role in [r for r in ROLES if r in pair]:
                 r = pair[role]
@@ -414,7 +474,7 @@ def parity(w, c, ref, pair, args) -> Dict[str, Any]:
         res["ref_vs_swi"] = sum(same(g, wt) for g, wt in zip(of, want_f)) + \
             sum(same(g, wt) for g, wt in zip(oc, want_c))
         res["of"] = 2 * len(rows)
-        for role in [r for r in READERS if r in pair]:
+        for role in [r for r in (*READERS, *FOLDS) if r in pair]:
             os_ = R.oracle([], f"{role}_of/2", pair["facts"], [[x] for x in rows],
                            program_text=pair["text"])
             res["ref_vs_swi"] += sum(same(g, ref.want(role, x)) for g, x in zip(os_, rows))
@@ -430,7 +490,7 @@ def parity(w, c, ref, pair, args) -> Dict[str, Any]:
     res["sim_vs_ref"] = sum(same(g, ref.findall(x)) for g, x in zip(sf, srows)) + \
         sum(same(g, ref.count(x)) for g, x in zip(sc, srows))
     res["sim_of"] = 2 * len(srows)
-    for role in ("select", "findall_all", "select_all", *READERS):
+    for role in EXTRAS:
         if "rp" not in pair.get(role, {}):
             continue
         n = max(4, int(args.sim_budget / max(1, pair[role]["ptx_instr"])))
@@ -481,7 +541,7 @@ def gpu_stage(args) -> None:
                 emit({"kind": "skipped", **c, "reason": "stage wall budget"}, sink)
                 continue
             pair = lower_pair(w, c, pack=args.pack, compare=args.compare, reads=args.reads,
-                              consumers=args.consumers)
+                              consumers=args.consumers, fold=args.folds)
             base = {"kind": "gpu", **c, "pack": args.pack, "reads": args.reads,
                     "findall_ir_ops": pair["findall"].get("ir_ops"),
                     "count_ir_ops": pair["count"].get("ir_ops")}
@@ -496,7 +556,7 @@ def gpu_stage(args) -> None:
                 # points at proof iteration rather than packing ([dot]).
                 roles = ["count"]
                 base["findall_outcome"] = f"not_attempted: IR ops over --max-ops {args.max_ops}"
-            for extra in [r for r in ("select", "findall_all", "select_all", *READERS) if r in pair]:
+            for extra in [r for r in EXTRAS if r in pair]:
                 base[f"{extra}_ir_ops"] = pair[extra].get("ir_ops")
                 if "export" not in pair[extra]:
                     base[f"{extra}_outcome"] = pair[extra].get("reason")
@@ -822,6 +882,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     ap.add_argument("--consumers", action="store_true",
                     help="also a list read in the row, as roles 'length', 'last' and "
                          "'span' (last minus first) (section 10.8)")
+    ap.add_argument("--folds", action="store_true",
+                    help="also, on kids, a list of pairs folded with foldl/4 as roles 'total' "
+                         "(control: 'sum') and 'nearest', and stored as 'pairs' (section 10.9)")
     ap.add_argument("--reads", choices=["guarded", "all", "both"], default="guarded",
                     help="value reads of the list roles (section 10.7); both needs --compare")
     ap.add_argument("--cold-alone", action="store_true",

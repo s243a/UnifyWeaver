@@ -142,6 +142,14 @@ Checks, each printed as PASS / FAIL:
     with every cell read; guarded, a NaN in every cell of a slot with no
     fact changes no column, status or first error, and one bad value past
     the width alone gives check_failed with that value.
+27. note §10.8: length/2, nth0/3 and nth1/3 on a list the row built
+    (``LIST_READ_CASES``), against SWI, with raw columns against the
+    simulator for each packing and read option.
+28. note §10.9: lists of flat terms such as Y-D and foldl/4
+    (``PAIR_CASES``), the same way: pairs stored a column block per field,
+    totals, the nearest pair, steps that fail or leave the f32 grid in the
+    middle; a fold's result as the next key of a resumed recursion; and one
+    bad field in the last pair alone.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -1279,6 +1287,47 @@ def main() -> int:
                     assert got[0][1] == R.ROW_CHECK_FAILED and got[0][3] == T.LATE, got[0]
                 else:
                     assert got[0][1] == R.ROW_OK and got[0][0][first] == 3, got[0]
+
+    @check("lists of pairs and folds over them (note §10.9)")
+    def _28():
+        kinds = set()
+        four = [{"list_pack": p, "list_reads": r}
+                for p, r in itertools.product(("store", "select"), ("guarded", "all"))]
+        for pred, rows in T.PAIR_CASES.items():
+            want = R.oracle([], pred, T.PAIR_FACTS, rows, program_text=T.PAIRS)
+            for opts in four:
+                op = R.RowPredicateOp(T.pair_lower(pred, opts))
+                got = gpu_results(op, rows, dev)
+                for g in got:
+                    g["outputs"] = op.rp.head_values(g["outputs"])
+                compare(f"{pred} {opts}", got, want)
+                raw_check(f"{pred} {opts}", op, [r for r in rows if all(map(R.exact_input, r))])
+                kinds |= {(g["status"], g["bad"] > 0) for g in got}
+        assert {("ok", False), ("ok", True), ("fail", False), ("incomplete", False),
+                ("check_failed", False)} <= kinds, kinds
+        # The nearest pair's ID as the next key of a resumed recursion.
+        rows = T.PAIR_CASES["chase/2"]
+        want = R.oracle([], "chase/2", T.PAIR_FACTS, rows, program_text=T.PAIRS)
+        for opts in ({"passes": 2}, {"passes": 5}, {"passes": 2, "in_kernel": True},
+                     {"passes": 5, "in_kernel": True}):
+            op = R.RowPredicateOp(T.pair_lower("chase/2", opts))
+            compare(f"chase/2 {opts}", gpu_results(op, rows, dev), want)
+            steps, _got = raw_check(f"chase/2 {opts}", op, rows)
+            if "in_kernel" not in opts:
+                assert len(steps) > len([r for r in rows if not op.rp.input_bad(r)]), opts
+        # Either field of the last pair alone off the grid, past the width:
+        # its error wins, and neither column block keeps a value.
+        for opts, col in itertools.product(four, ("c2", "c3")):
+            export = R.lower([], "late_field/4", T.LATE_FIELD_FACTS, program_text=T.LATE_FIELD,
+                             options=opts)
+            op = R.RowPredicateOp(export, paranoid=True)
+            _s, got = raw_check(f"late_field/4 {opts}", op, [[4], [2]])
+            assert [g[1] for g in got] == [R.ROW_INCOMPLETE, R.ROW_OK], got
+            op = R.RowPredicateOp(export, paranoid=True)
+            op.rp.host_tables = T.late_field(op.rp, col)
+            _s, got = raw_check(f"late_field/4 {opts} {col}", op, [[4], [2]])
+            assert got[0][1] == R.ROW_CHECK_FAILED and got[0][3] == T.LATE, got[0]
+            assert got[1][1] == R.ROW_OK and got[1][0][0] == 1, got[1]
 
     passed = 0
     for name, fn in checks:

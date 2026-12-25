@@ -84,11 +84,16 @@ oracle_row(PI, Program, Facts, Options, Row, Out) :-
     ptx_row_oracle(PI, Program, Facts, Options, Row, R),
     result_json(R, Out).
 
-result_json(ok(Outs), _{status:ok, outputs:Outs, bad:0}).
+result_json(ok(Outs), _{status:ok, outputs:Js, bad:0}) :- maplist(output_json, Outs, Js).
 result_json(fail, _{status:fail, outputs:[], bad:0}).
 result_json(bad(P), _{status:ok, outputs:[], bad:P}).
 result_json(check_failed, _{status:check_failed, outputs:[], bad:0}).
 result_json(incomplete, _{status:incomplete, outputs:[], bad:0}).
+
+% A list's element that is a flat term (note §10.9) is the list of its fields.
+output_json(O, J) :- ( is_list(O) -> maplist(element_json, O, J) ; J = O ).
+
+element_json(E, J) :- ( compound(E) -> compound_name_arguments(E, _, J) ; J = E ).
 
 refusal_text(E, T) :- format(string(T), "~q", [E]).
 
