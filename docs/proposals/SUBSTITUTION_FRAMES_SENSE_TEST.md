@@ -1,6 +1,6 @@
 # Does the word itself carry its sense? A visible-word test for *sick* and *cool*
 
-**Proposal for UnifyWeaver · Draft. The sentence table is written and reviewed once. No sentence in it has been run through BERT.**
+**Proposal for UnifyWeaver · Draft. The sentence table and the rules are frozen after two blind reviews. No sentence in it has been run through BERT.**
 
 **Question.** When BERT can see the word *cool*, does the word's own vector move toward *cold* in a temperature sentence and toward *awesome* in a praise sentence, with topic and tone held the same? And does seeing the word add anything beyond what the rest of the sentence already gives away?
 
@@ -46,7 +46,7 @@ A **family** is one sentence opening with two endings. Everything up to and incl
 
 The table is [`pairs_v3.py`](../../examples/visible_word_sense/pairs_v3.py): 28 new families per word, 112 sentences. None repeats a sentence context from the 1,764 sentences of the earlier corpora, ranking set and crossed sets, or from version 1.
 
-A free check comes with this design: before the first BERT layer, word and position are the same in both sentences, so the visible and the masked shift must both be exactly 0 at layer 0.
+A free check comes with this design: before the first BERT layer, word and position are the same in both sentences, so the visible and the masked shift must both be exactly 0 at layer 0. The export has to assert that, along with identical token ids up to and including the target.
 
 **Reference sentences** put a literal and a praise word into the same neutral frames, so that the frame cancels:
 
@@ -76,9 +76,11 @@ Three numbers are always shown together, averaged over families with equal weigh
 
 A visible shift alone shows that the vector moved with the sense. It doesn't show that seeing the word helped, since context alone may move it as far.
 
-### Decision rules (draft, to lock before any vector)
+### Decision rules
 
-- **Families.** Only register-matched families of `pairs_v3` that pass every designated review. Fewer than 16 for a word means that word is **untestable**, not failed. The table isn't revised again to reach 16.
+Frozen on Dec 25 with the table in [`freeze_v1.json`](../../examples/visible_word_sense/results/freeze_v1.json) (`locked_sha256` 4d562c73…), before any vector. A runner must rebuild and verify that file first.
+
+- **Families.** Only register-matched families of `pairs_v3` that pass both designated reviews, Claude and Gemini: **21 for *cool* and 27 for *sick***. Each has its own scene, so each is its own bootstrap group. Fewer than 16 for a word means that word is **untestable**, not failed. The table isn't revised again to reach 16.
 - **Layer.** Layer 12, the last, as in #4579 and #4600. Every other layer is a descriptive profile. No layer is picked after the fact, and raw sizes aren't compared across layers.
 - **Primary, for each word on its own:** the visible shift is supported if its 95% family-bootstrap interval is above 0 **and** so is its paired difference from the mean of three random-weight copies.
 - **Added by the word** is always reported, with its paired interval. It is read as a confirmed result only if the primary holds and the interval is above 0. An interval below 0 is reported as the word pulling against context.
@@ -120,12 +122,12 @@ Blind passes label reading and naturalness with the word visible, and register w
 
 | Table | Word | Families | Pass | Register-matched | Kept reference frames |
 |---|---|---|---|---|---|
-| **Version 3, the main test** | *cool* | 28 | 21 | 21 | 8 of 8 |
+| **Version 3, the main test, both reviews** | *cool* | 28 | 21 | 21 | 8 of 8 |
 | | *sick* | 28 | 27 | 27 | 8 of 8 |
-| Version 1, descriptive | *cool* | 28 | 26 | 23 | 7 of 8 |
+| Version 1, descriptive, one review | *cool* | 28 | 26 | 23 | 7 of 8 |
 | | *sick* | 28 | 28 | 26 | 7 of 8 |
 
-These are one Claude pass each. The main test needs a second pass from another model family, and only what both keep is frozen. The labels are model-reviewed, not human-checked.
+The main test was labelled by a fresh Claude session and by Gemini, each blind to the intended sense and to each other. They read the word the same way in 174 of 176 sentences, and only what both keep is frozen. Gemini alone would have kept 23 and 28. Both called every masked context casual. The labels are model-reviewed, not human-checked.
 
 **Why there are three versions.** All revisions followed labels or design review. Nothing has been scored by a model under test.
 
@@ -141,10 +143,9 @@ These are one Claude pass each. The main test needs a second pass from another m
 
 Each step waits for the one before it. Anything that runs BERT waits for John's word.
 
-1. **Done.** Trial, redesign, dot's first review of it, controlled sentence table, first blind review.
-2. dot checks the controlled table.
-3. Second blind review (Gemini). Freeze the table, the kept frames and the rules, with hashes.
-4. **Pilot, exploratory.** The crossed set of [#4600](https://github.com/s243a/UnifyWeaver/pull/4600) has only been scored with the word masked. Its 21 *cool* and 23 *sick* families (17 and 15 register-matched, *sick* below the threshold of 16) can test the code and the score. Their masked results helped shape this question, so they can't confirm the answer.
-5. Runner and tests on synthetic data and a tiny random BERT. The export reuses #4606's plumbing. These sentences never enter its training, selection or H1.
-6. One export on John's PC, CPU is enough: the pinned `bert-base-uncased` (`86b5e0934494bd15c9632b12f734a8a67f723594`) and three random-weight copies, a few hundred short sentences.
-7. The swap check, if the main result makes it worth asking.
+1. **Done.** Trial, redesign, dot's reviews, controlled sentence table, two blind reviews.
+2. **Done.** Table, kept frames and rules frozen with hashes (`python3 examples/visible_word_sense/freeze.py` verifies them).
+3. **Pilot, exploratory.** The crossed set of [#4600](https://github.com/s243a/UnifyWeaver/pull/4600) has only been scored with the word masked. Its 21 *cool* and 23 *sick* families (17 and 15 register-matched, *sick* below the threshold of 16) can test the code and the score. Their masked results helped shape this question, so they can't confirm the answer.
+4. Runner and tests on synthetic data and a tiny random BERT. The export reuses #4606's plumbing. These sentences never enter its training, selection or H1.
+5. One export on John's PC, CPU is enough: the pinned `bert-base-uncased` (`86b5e0934494bd15c9632b12f734a8a67f723594`) and three random-weight copies, a few hundred short sentences.
+6. The swap check, if the main result makes it worth asking.
