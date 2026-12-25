@@ -1,6 +1,6 @@
 # G2 test plan: does sentence structure improve a search list?
 
-**Status:** Draft, 2026-12-25, revised after dot's review and a practice run. Not locked until dot clears this version. Nothing in the test half has been retrieved or scored. This fills in section 6.4 of the [bounded grammar proposal](BOUNDED_GRAMMAR_RELATIONS_PROPOSAL.md). Scripts and trial counts are in [`prototypes/sentence_structure_test/`](../../prototypes/sentence_structure_test/README.md).
+**Status:** Locked at commit `820496389` on 2026-12-25, after dot's review and a practice run. The test sentences are retrieved and labelled by the model readers. **Nothing is scored** until John's audit is in. This fills in section 6.4 of the [bounded grammar proposal](BOUNDED_GRAMMAR_RELATIONS_PROPOSAL.md). Scripts and trial counts are in [`prototypes/sentence_structure_test/`](../../prototypes/sentence_structure_test/README.md).
 
 **Question.** Take a list of sentences ranked by an embedding. Some mention the right things and the right action but tie them together wrongly. Does knowing *who does it to whom* put more right sentences in the top 10?
 
@@ -140,12 +140,21 @@ Twelve development queries went through every step once, to find bugs. **These n
 - Gold roles beat words by 0.058 in precision@10, all of it from 3 of the 12 queries. That is too few to mean anything, and it changed nothing in the plan.
 - Half of the queries can't show any gain, because no right sentence was found for them. If the test half is like this, an inconclusive answer is likely.
 
-## 7. Order of work
+## 7. After the lock
+
+None of this used a score, and none has been computed.
+
+- **Counts.** 351 sentences pass the word check. The pool has 590 pairs, and the two judges agree on 574. Only 80 pairs, in 22 of the 40 queries, can move the main result. John's 200 hold all of them, and all 30 where the judges differ or can't tell.
+- **Scripts.** `score.py` and `audit.py` now also check the run against the frozen shortlists and John's answers against the exact list he was given. dot asked for both. The matching, ranking, picking and decision rules are unchanged.
+- **Two lines on John's page aren't in the locked codebook.** A well-known name shows its kind, and a headline counts if it names who acts and what they do. Both model readers had judged that way.
+- **G1's toy grammar reads none of the 351 sentences.** 240 are over its 16-word limit and 111 have a word it doesn't know.
+
+## 8. Order of work
 
 1. Done: John picked the audit.
 2. Done: the practice run in section 6.
-3. Commit the test word lists, the code and the hashes of its inputs. That commit is the lock.
-4. Retrieve, annotate roles (two blind Claude readers), judge, John's audit, then score once.
+3. Done: the lock, commit `820496389`.
+4. Retrieved, roles annotated and pairs judged. [`run/hashes.json`](../../prototypes/sentence_structure_test/run/hashes.json) fixes those files. Next: John's audit, then score once.
 5. Publish the outcome whatever it is.
 
 Everything runs on a CPU in the cloud. John's PC is not needed.

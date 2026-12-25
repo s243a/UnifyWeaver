@@ -1,6 +1,6 @@
 # Sentence structure test (G2)
 
-Inputs to [`G2_SENTENCE_STRUCTURE_TEST_PLAN.md`](../../docs/proposals/G2_SENTENCE_STRUCTURE_TEST_PLAN.md). **The test half has not been retrieved or scored.**
+Inputs to [`G2_SENTENCE_STRUCTURE_TEST_PLAN.md`](../../docs/proposals/G2_SENTENCE_STRUCTURE_TEST_PLAN.md). **The test half is retrieved and labelled, but not scored.**
 
 | File | What it is |
 |---|---|
@@ -16,6 +16,7 @@ Inputs to [`G2_SENTENCE_STRUCTURE_TEST_PLAN.md`](../../docs/proposals/G2_SENTENC
 | `packets.py` | Blind packets for the role readers and the judges |
 | `ROLE_CODEBOOK.md`, `JUDGE_CODEBOOK.md` | What those readers are told |
 | `audit.py`, `score.py` | The pairs a person checks, and the decision |
+| `run/hashes.json` | Hashes of the frozen shortlists, roles, rankings, model labels and audit list |
 | `test_arms.py` | Tests of the rule and the statistics |
 
 ```bash
