@@ -1229,6 +1229,32 @@ def main() -> int:
                                            r["status"].cpu().tolist())]
                 compare(f"{pred} {opts}", res, want)
 
+    @check("lists read in the row: length, nth0, nth1 (note §10.8)")
+    def _27():
+        # Every predicate of the CPU suite against SWI and the simulator, with
+        # each list option.
+        kinds = set()
+        for pred, rows in T.LIST_READ_CASES.items():
+            want = R.oracle([], pred, T.AGG_FACTS, rows, program_text=T.LIST_READS)
+            for opts in ({}, {"list_reads": "all"}, {"list_pack": "select"}):
+                op = R.RowPredicateOp(R.lower([], pred, T.AGG_FACTS,
+                                              program_text=T.LIST_READS, options=opts))
+                got = gpu_results(op, rows, dev)
+                for g in got:
+                    g["outputs"] = op.rp.head_values(g["outputs"])
+                compare(f"{pred} {opts}", got, want)
+                compare(f"{pred} {opts} GPU vs simulator", got, op.rp.run_cpu(rows))
+                kinds |= {(g["status"], g["bad"] > 0) for g in got}
+        assert {("ok", False), ("ok", True), ("fail", False), ("incomplete", False),
+                ("check_failed", False)} <= kinds, kinds
+        # An element as the next key of a resumed recursion.
+        rows = T.LIST_READ_CASES["steps/2"]
+        want = R.oracle([], "steps/2", T.AGG_FACTS, rows, program_text=T.LIST_READS)
+        for opts in ({"passes": 2}, {"passes": 2, "in_kernel": True}):
+            op = R.RowPredicateOp(R.lower([], "steps/2", T.AGG_FACTS,
+                                          program_text=T.LIST_READS, options=opts))
+            compare(f"steps/2 {opts}", gpu_results(op, rows, dev), want)
+
     passed = 0
     for name, fn in checks:
         try:

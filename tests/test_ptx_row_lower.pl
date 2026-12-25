@@ -552,6 +552,31 @@ test(list_store_ops) :-
     D.name == out_2, D.length == out_2_len, D.elements == [out_2_e1, out_2_e2],
     \+ ( member(W, E.case.decls.wires), W.name == out_2_e1 ).
 
+% Note section 10.8: a read folds over the slots. The index is compared
+% with each slot's position, never computed with; the stores stay as they
+% are, and a list that stays in the clause has none.
+test(list_read_ops) :-
+    Rows = [r(1, 5), r(1, 0), r(1, 5), r(2, 7)],
+    Head = [(:- ptx_id_domain(2)), (:- ptx_table(r/2, [max_answers(3)])),
+            (:- mode(rn(+, +, -))), (:- ptx_id_inputs(rn/3, [1]))],
+    append(Head, [(rn(X, I, Y) :- findall(Z, r(X, Z), L), nth1(I, L, Y))], P),
+    ptx_row_lower(rn/3, P, Rows, [], E),
+    \+ ( member(Op, E.case.ops), Op.op == list_store ),
+    \+ get_dict(lists, E.case.decls, _),
+    E.lists == [],
+    findall(Op, ( member(Op, E.case.ops), sub_term(T, Op), T == in_2 ), Uses),
+    length(Uses, 3),
+    forall(member(Op, Uses), ( Op.op == boolean, Op.expr.op == and )).
+
+% length/2 at a constant negative length: an op past the exact range.
+test(list_negative_length) :-
+    P = [(:- ptx_id_domain(2)), (:- ptx_table(r/2, [max_answers(3)])),
+         (:- mode(rn(+, -))), (:- ptx_id_inputs(rn/2, [1])),
+         (rn(X, 1) :- findall(Z, r(X, Z), L), length(L, -1))],
+    ptx_row_lower(rn/2, P, [r(1, 5), r(1, 0)], [], E),
+    member(Op, E.case.ops), Op.op == affine, Op.bias == 0,
+    [T1, T2] = Op.terms, T1.w == -16777216, T2.w == -1, T1.x == T2.x, !.
+
 test(list_pack_option) :-
     list_program(P), list_facts(F),
     ptx_row_lower(rs/2, P, F, [list_pack(select)], E),

@@ -498,12 +498,61 @@ test(findall_list_output) :-
     clause_labels(R, 1, [findall(max_length(4), slots(2), [scan(likes/2, max(2))]), bind(var)]),
     memberchk(s5, R.shapes).
 
-test(findall_list_read_after, [true(Why == findall_list_used(2))]) :-
+test(findall_list_used_as_a_value, [true(Why == findall_list_used(2))]) :-
+    ptx_body_shape(p/3,
+        [ (:- mode(p(+, -, -))), (:- ptx_list_output(p/3, 2, max_length(4))),
+          (p(X, L, N) :- findall(Y, likes(X, Y), L), N = L),
+          likes(1, 2) ], R),
+    R.verdict = refused(Why, tier(host)).
+
+% Lists read in the row (note §10.8): a list output, and one that stays in
+% its clause, which needs no declaration.
+test(list_output_read) :-
     ptx_body_shape(p/3,
         [ (:- mode(p(+, -, -))), (:- ptx_list_output(p/3, 2, max_length(4))),
           (p(X, L, N) :- findall(Y, likes(X, Y), L), length(L, N)),
+          likes(1, 2), likes(1, 3) ], R),
+    R.verdict == lowerable,
+    clause_labels(R, 1, [findall(max_length(4), slots(2), [scan(likes/2, max(2))]), list_length,
+                         bind(var), bind(var)]).
+
+test(local_list_read) :-
+    ptx_body_shape(p/3,
+        [ (:- mode(p(+, +, -))),
+          (p(X, I, Y) :- findall(Z, likes(X, Z), L), ( nth1(I, L, Y0) -> Y = Y0 ; nth0(0, L, Y) )),
+          likes(1, 2), likes(1, 3) ], R),
+    R.verdict == lowerable, R.determinism = det(single_clause),
+    clause_labels(R, 1, [findall(local, slots(2), [scan(likes/2, max(2))]),
+                         if_then_else([list_nth(1)], [bind(var)], [list_nth(0)]), bind(var)]),
+    memberchk(s5, R.shapes).
+
+% In a callee and in an aggregate's goal, where a list output can't be.
+test(local_list_in_callee) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))), (p(X, C) :- aggregate_all(count, ( likes(X, Y), q(Y, N), N > 1 ), C)),
+          (q(X, N) :- findall(Y, likes(X, Y), L), length(L, N)),
+          likes(1, 2), likes(1, 3), likes(2, 3) ], R),
+    R.verdict == lowerable.
+
+test(list_index_unbound, [true(Why == list_index_unbound(nth1/3))]) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))), (p(X, I) :- findall(Y, likes(X, Y), L), nth1(I, L, _)),
           likes(1, 2) ], R),
     R.verdict = refused(Why, tier(host)).
+
+test(list_read_before_it_is_built, [true(Why == list_not_built_here(length/2))]) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))), (p(X, N) :- length(L, N), findall(Y, likes(X, Y), L)),
+          likes(1, 2) ], R),
+    R.verdict = refused(Why, tier(host)).
+
+% The program's own length/2, a table here, is that table.
+test(own_length_table) :-
+    ptx_body_shape(p/2,
+        [ (:- mode(p(+, -))), (:- ptx_table(length/2, [key([1])])),
+          (p(Road, Km) :- length(Road, Km)) ], R),
+    R.verdict == lowerable,
+    clause_labels(R, 1, [lookup(length/2, key([1])), bind(var)]).
 
 test(findall_in_callee, [true(Why == findall_not_in_top_clause)]) :-
     ptx_body_shape(p/2,

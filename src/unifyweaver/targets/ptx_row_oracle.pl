@@ -14,7 +14,8 @@
 %                  an integer in 1..N; Pos is the first such head
 %                  position. Checked before anything runs ([dot] on #4528).
 %   check_failed   another input, or the value of an arithmetic expression
-%                  node, is not an integer within +-2^24 (exact mode)
+%                  node, is not an integer within +-2^24 (exact mode), or
+%                  length/2 was given a negative length, which SWI raises on
 %   incomplete     a findall/3 found more answers than its list output's
 %                  declared maximum length (note §10.4), or
 %                  a recursion with a declared bound
@@ -172,7 +173,11 @@ solve(findall(T, G, L), findall(_, TG, TL), Pos, Ctx) :- !,
     Ctx2 = Ctx.put(agg, true),
     findall(T, solve(G, TG, Pos, Ctx2), Xs),
     length(Xs, N),
-    (   N > M -> throw(row_status(incomplete)) ; L = Xs ).
+    (   M \== none, N > M -> throw(row_status(incomplete)) ; L = Xs ).
+solve(G, _, _, Ctx) :-
+    list_consumer(G, Ctx), !,
+    catch(once(G), error(domain_error(not_less_than_zero, _), _),
+          throw(row_status(check_failed))).
 solve(X = Y, _, _, _) :- !, X = Y.
 solve(X == Y, _, _, _) :- !, X == Y.
 solve(X \== Y, _, _, _) :- !, X \== Y.
@@ -301,13 +306,27 @@ agg_final(min(_), F, F) :- F \== none.
 % findall/3 with a list output (note §10.4): every proof of G, as SWI's
 % findall/3; an error inside G ends the row. More proofs than the
 % declared maximum length of the head output that receives the list make
-% the row incomplete, as a recursion past its bound does.
+% the row incomplete, as a recursion past its bound does. A list that is
+% not in the clause's head stays in the clause and has no maximum (none,
+% note §10.8).
 list_bound(TL, Ctx, M) :-
-    (   get_dict(head, Ctx, PI-TH), arg(Pos, TH, X), X == TL,
-        member((:- ptx_list_output(PI, Pos, max_length(M))), Ctx.program)
-    ->  true
-    ;   throw(error(domain_error(declared_list_output, TL), ptx_row_oracle))
+    (   get_dict(head, Ctx, PI-TH), arg(Pos, TH, X), X == TL
+    ->  (   member((:- ptx_list_output(PI, Pos, max_length(M))), Ctx.program)
+        ->  true
+        ;   throw(error(domain_error(declared_list_output, TL), ptx_row_oracle))
+        )
+    ;   M = none
     ).
+
+% The goals that read a list, run by SWI's own library, unless the program
+% has a predicate of that name.
+list_consumer(G, Ctx) :-
+    functor(G, N, A),
+    memberchk(N/A, [length/2, nth0/3, nth1/3]),
+    \+ memberchk((:- ptx_named(N/A)), Ctx.program),
+    \+ memberchk(N/A, Ctx.tables),
+    functor(H, N, A),
+    \+ ( member(C, Ctx.program), ( C = H ; C = (H :- _) ) ).
 
 % Head variables of the callee's template that stand for a caller head
 % input keep its position. (No findall: it would copy the variables.)

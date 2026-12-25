@@ -71,14 +71,20 @@ def gpu_table(recs: List[Dict[str, Any]]) -> str:
     return "\n".join(rows)
 
 
+def compared(r: Dict[str, Any]) -> bool:
+    """A ``--compare`` or ``--consumers`` record: more roles than the pair."""
+    return "select_ir_ops" in r or "length_ir_ops" in r
+
+
 def compare_table(recs: List[Dict[str, Any]]) -> str:
     """``--compare`` runs (step 4): one line per role, JIT level and batch."""
     rows = ["| workload | pred | M | role | IR ops | JIT level | JIT s alone | RSS MB alone | R | kernel ms | op ms | e2e ms |",
             "|---|---|---:|---|---:|---|---:|---:|---:|---:|---:|---:|"]
     label = {"findall": "store", "select": "select", "count": "count",
-             "findall_all": "store, all reads", "select_all": "select, all reads"}
+             "findall_all": "store, all reads", "select_all": "select, all reads",
+             "length": "length read", "last": "last item read"}
     for r in recs:
-        if r.get("kind") != "gpu" or "select_ir_ops" not in r:
+        if r.get("kind") != "gpu" or not compared(r):
             continue
         if r["outcome"] != "ok":
             rows.append(f"| {name(r)} | {r['pred']} | {r['M']} | {r['outcome']} "
@@ -105,7 +111,7 @@ def main() -> None:
         print()
     if any(r.get("kind") == "gpu" for r in recs):
         print(gpu_table(recs))
-    if any("select_ir_ops" in r for r in recs):
+    if any(map(compared, recs)):
         print()
         print(compare_table(recs))
 
