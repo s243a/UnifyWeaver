@@ -71,7 +71,9 @@ def identity(model, tok, name, revision):
 def manifest(tok, rows, parts, keys):
     """parts: {row id: part name}. keys: distinct (row id, hidden positions).
     -> the encoded input and target position of every variant, before any model
-    runs. Refuses one encoded sentence in two parts, whatever its target word."""
+    runs. Refuses one encoded sentence in two parts, whatever its target word. The
+    one exception is an input with no context left (C6): any two sentences of one
+    length give the same one, so these are counted instead."""
     by_id = {r.rid: r for r in rows}
     if len(by_id) != len(rows):
         raise ValueError("duplicate row id")
@@ -83,7 +85,7 @@ def manifest(tok, rows, parts, keys):
     if {k[0] for k in keys} - set(by_id):
         raise ValueError("a variant names an unknown row")
     enc = {rid: tokenize(tok, by_id[rid]) for rid in {k[0] for k in keys}}
-    seqs, pos, where = [], [], {}   # where: encoded sentence -> its parts
+    seqs, pos, where, bare = [], [], {}, {}   # encoded sentence -> its parts
     for rid, hidden in keys:
         ids, pieces = enc[rid]
         if any(not 0 <= p < len(ids) for p in hidden) or list(hidden) != sorted(set(hidden)):
@@ -92,12 +94,14 @@ def manifest(tok, rows, parts, keys):
         seqs.append([tok.cls_token_id] + [tok.mask_token_id if p in gone else i for p, i in enumerate(ids)]
                     + [tok.sep_token_id])
         pos.append(1 + sum(pieces[:by_id[rid].target]))
-        where.setdefault(tuple(seqs[-1]), set()).add(parts[rid])
+        free = len(hidden) == len(ids) - 1 and pos[-1] - 1 not in gone
+        (bare if free else where).setdefault(tuple(seqs[-1]), set()).add(parts[rid])
     shared = [v for v in where.values() if len(v) > 1]
     if shared:
         raise ValueError(f"{len(shared)} encoded sentences appear in more than one part, first in {sorted(shared[0])}")
     out = {"keys": [[r, list(h)] for r, h in keys], "sequences": seqs, "positions": pos,
-           "parts": [parts[r] for r, _ in keys], "distinct_inputs": len({(tuple(s), p) for s, p in zip(seqs, pos)})}
+           "parts": [parts[r] for r, _ in keys], "distinct_inputs": len({(tuple(s), p) for s, p in zip(seqs, pos)}),
+           "context_free_in_several_parts": sum(len(v) > 1 for v in bare.values())}
     out["sha256"] = sha(out)
     return out
 

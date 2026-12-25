@@ -23,6 +23,7 @@ BERT's other layers yet.
 | `metrics.py` | Word, sense given the word, joint, angles; the primary rule; the simple baseline for control rows |
 | `export_layers.py` | States at the target for every layer and every distinct encoded input, bound to the pinned model and to the inputs |
 | `replicate_v1.py` | Step 4: the new code on locked run v1's own features, compared with its whole receipt |
+| `layer_pilot.py` | A development pilot: all 13 layers on the finished sentences, not evidence for any hypothesis |
 | `synthetic.py` | A made-up world with known answers, for the tests |
 
 With one layer, only the target masked, no word loss and only the inventory's senses in the
@@ -72,6 +73,9 @@ here are for a pilot, which reports this curve for BERT beside a low-rank projec
 - **Exports are bound.** The model's resolved commit, vocabulary and input table must match the
   dictionary check. At load, the inputs are rebuilt and compared, and states must be finite,
   nonzero and of the expected shape. One encoded sentence may not appear in two parts, such as training and test.
+  Inputs with no context left (C6) are the exception: they repeat across sentences by nature, and are counted.
+- **Phrase masks count once.** Two marked phrases that hide the same pieces are one mask. The
+  inventory counts these repeats, and the phrases that surround the target.
 - **Free keys move even without examples.** Every word loss pushes them away through the softmax.
   `key_exposure` counts, per sense, the rows with a term that pulls toward it and the rows with
   only terms that push. It does not measure the gradient's sign.
@@ -93,6 +97,20 @@ difference was 4 × 10⁻¹³. The features must have the hashes in the receipt.
 machine, gives the receipt exactly. The finished decision is unchanged: learned − halfway is
 +0.045 [0.00, 0.15], not supported. This shows that the new code computes the same thing at the last
 layer with the target masked. It says nothing new about BERT.
+
+## Development pilot (`layer_pilot.py`)
+
+A first look at all 13 layers with the finished sentences: whole (C1), target hidden (C2) and all
+context hidden (C6). C3 to C5 need clue marks that these sentences don't have. **It can't count for
+H1 or any other hypothesis**, and nothing in it may change δ, the layer weights or the locked rule.
+
+Fixed before any state was computed: Part A's train, validation and test parts, with the crossed
+sentences as a second test set; the 435 entries plus every other single-WordPiece word of the
+finished sentences, one in five of them never trained on; τ = 0.025; 200 epochs; one epoch for all
+layers, picked on whole validation sentences; and four arms: halfway on whole sentences only, halfway
+on the mixture (the shares of C1, C2 and C6 scaled up to 100%), free rotation on the mixture, and
+halfway with a rank-64 projection. Beside them stand each layer's raw state against training centroids, and a
+baseline that sees only position, length and mask.
 
 ## Running
 

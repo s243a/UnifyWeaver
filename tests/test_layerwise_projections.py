@@ -31,6 +31,7 @@ sys.path.insert(0, str(ROOT / "examples" / "masked_sense_mapping"))
 import dictionary as D  # noqa: E402
 import export_layers as X  # noqa: E402
 import geometry as G  # noqa: E402
+import layer_pilot as Lp  # noqa: E402
 import head as Hd  # noqa: E402
 import lens as Ln  # noqa: E402
 import masking as M  # noqa: E402
@@ -169,6 +170,19 @@ class Masking(unittest.TestCase):
             self.assertTrue(all(x.mask.clue_visible for x in ts if x.row.sense))
         test = {x.mask.key for x in M.fixed_tests(rows, pc, 0)[("C3", 0.15)]}
         self.assertNotEqual({x.mask.key for x in b[1][1]} | {x.mask.key for x in b[2][1]}, test)
+
+    def test_two_phrase_marks_with_one_mask_count_once(self):
+        r = row(phrases=((3, 5), (2, 4), (6, 8), (6, 8)))      # the third and fourth hide the same pieces
+        same = row(rid="s", phrases=((4, 6), (4, 6)))
+        self.assertEqual(len(M.phrase_masks(r, PIECES)), 3)
+        t = M.fixed_tests([r, same], [PIECES] * 2, 0)
+        got = [x.mask.hidden for x in t["C5", None]]
+        self.assertEqual((len(got), len(set(got))), (4, 4))
+        self.assertEqual(len({x.key for x in t["C5", None]}), 4)
+        c5 = M.inventory([r, same], [PIECES] * 2, t)["cells"]["C5"]
+        self.assertEqual((c5["phrase_marks"], c5["marks_that_repeat_a_mask"]), (6, 2))
+        self.assertEqual(c5["phrases_around_the_target"],
+                         sum(a <= x.target < b for x in (r, same) for a, b in x.phrases))
 
     def test_inventory_shows_when_two_conditions_are_one(self):
         rows, _ = Sy.corpus(2, 0, "x")
@@ -335,6 +349,17 @@ class LensTest(unittest.TestCase):
         t1 = Ln.targets(dic, [r], [M.Masked("a", "C1", (), True, True, True)])
         self.assertEqual(set(np.flatnonzero(t2.accept[0])), set(dic.by_word["sick"] + dic.by_word["w1"]))
         self.assertEqual(set(np.flatnonzero(t1.accept[0])), set(dic.by_word["sick"]))
+
+    def test_single_precision_gives_the_same_loss_and_gradients(self):
+        for kind in ("halfway", "rotation_free", "free_per_layer"):
+            dic = Sy.dictionary(kind)
+            H, T, _, _ = random_batch(dic)
+            a, b = Ln.Lens(dic, 3, 9), Ln.Lens(dic, 3, 9, dtype=np.float32)
+            (la, ga), (lb, gb) = a.loss_and_grads(a.params, H, T), b.loss_and_grads(b.params, H, T)
+            np.testing.assert_allclose(la, lb, rtol=1e-4)
+            for k in ga:
+                self.assertEqual(gb[k].dtype, np.float32)
+                np.testing.assert_allclose(ga[k], gb[k], atol=1e-3 * max(1e-3, np.abs(ga[k]).max()))
 
     def test_key_exposure_counts_pushes_without_positives(self):
         dic = Sy.dictionary("free_shared")
@@ -610,6 +635,58 @@ class PlantedWorld(unittest.TestCase):
         self.assertEqual((same["partial"]["diff"], same["supported"]), (0.0, False))
 
 
+@unittest.skipUnless(HAVE_TORCH, "needs torch and transformers")
+class LayerPilot(unittest.TestCase):
+    """layer_pilot.py on a tiny random BERT: the whole path, two short fits."""
+    @classmethod
+    def setUpClass(cls):
+        texts = [s[1] for s in Lp.sentences()] + sorted(Lp.W.OTHER_WORDS) + sorted(Lp.DC.all_words())
+        cls.model, cls.tok = Lp.L.tiny_bert(texts, hidden=16, layers=1)
+        cls.rows, cls.parts, cls.plain = Lp.build_rows(cls.tok)
+        pieces = [X.tokenize(cls.tok, r)[1] for r in cls.rows]
+        cls.inputs = Lp.every_input(cls.rows, pieces)
+        cls.man = X.manifest(cls.tok, cls.rows, cls.parts, M.variants([m for v in cls.inputs.values() for m in v]))
+        cls.store = Lp.Store(cls.man, X.layer_states(cls.model, cls.tok.pad_token_id, cls.man, batch_size=256))
+
+    def test_rows_keep_to_the_fixed_rules(self):
+        by = {}
+        for r in self.rows:
+            by.setdefault(self.parts[r.rid], []).append(r)
+        self.assertEqual({p: sum(r.sense is not None for r in v) for p, v in by.items()},
+                         {"train": 297, "val": 108, "test": 108, "crossed": 192})
+        self.assertTrue(all(r.sense is not None for r in by["crossed"]))
+        for p in ("train", "val"):
+            words = Counter(r.word for r in by[p] if r.sense is None and "/" in r.rid[3:])
+            self.assertFalse([w for w in words if Lp.held_out(w)])
+            self.assertLessEqual(max(words.values()), Lp.CAP)
+        self.assertGreater(len({r.word for r in by["test"]} - {r.word for r in by["train"]}), 50)
+        hidden = {m.rid for m in self.inputs["C2"]}
+        self.assertEqual(hidden, {r.rid for r in self.rows if r.sense is not None})
+
+    def test_whole_run(self):
+        E = self.model.get_input_embeddings().weight.detach().numpy()
+        arms = {k: v for k, v in Lp.ARMS.items() if k in ("halfway/intact", "halfway/mixed")}
+        out = Lp.run(self.tok, E, self.store, self.rows, self.parts, self.plain, arms=arms, epochs=2, draws=50,
+                     log=lambda s: None)
+        json.dumps(out, allow_nan=False)
+        self.assertEqual(set(out["arms"]), set(arms))
+        for rec in out["arms"].values():
+            c = rec["cells"]["crossed_v4/C1/sense words"]
+            self.assertEqual((c["rows"], c["joint"]["families"], len(c["joint"]["mean"])), (192, 48, 2))
+            for w, s, j in zip(c["word"]["mean"], c["sense"]["mean"], c["joint"]["mean"]):
+                self.assertLessEqual(j, min(w, s) + 1e-9)
+        self.assertIn("corpus_v2/C2/sense words/sense", out["mixed_minus_intact"])
+        self.assertEqual(len(out["controls"]), 6)
+
+    def test_raw_centroids_find_a_planted_sense(self):
+        rng = np.random.default_rng(0)
+        c = {"a": rng.normal(size=(2, 8)), "b": rng.normal(size=(2, 8))}
+        s = ["a", "b"] * 20
+        H = np.stack([c[x] for x in s], axis=1) + 0.1 * rng.normal(size=(2, 40, 8))
+        got = Lp.raw_centroids(H[:, :30], ["w"] * 30, s[:30], H[:, 30:], ["w"] * 10, s[30:])
+        self.assertEqual(got.mean(), 1.0)
+
+
 class Replication(unittest.TestCase):
     """replicate_v1.py on small made-up states: short fits, one support size."""
     @classmethod
@@ -736,6 +813,15 @@ class Export(unittest.TestCase):
         near = M.Row("n", tuple("that band was so sick last boat .".split()), 4, "sick", "great", "z")
         with self.assertRaises(ValueError):
             X.manifest(self.tok, [self.rows[0], near], {"a": "train", "n": "test"}, [("a", (6,)), ("n", (6,))])
+
+    def test_inputs_with_no_context_may_repeat_across_parts(self):
+        other = M.Row("o", tuple("that boat was so sick last boat .".split()), 4, "sick", "ill", "o")
+        rows, parts = [self.rows[0], other], {"a": "train", "o": "test"}
+        bare = X.manifest(self.tok, rows, parts, [(r, (0, 1, 2, 3, 5, 6, 7)) for r in "ao"])
+        self.assertEqual((bare["distinct_inputs"], bare["context_free_in_several_parts"]), (1, 1))
+        for hidden in ((0, 1, 2, 3, 5, 6), (0, 1, 2, 3, 4, 5, 6)):     # the full stop is left, target seen or not
+            with self.assertRaises(ValueError):
+                X.manifest(self.tok, rows, parts, [(r, hidden) for r in "ao"])
 
     def test_bad_manifests_are_refused(self):
         for keys in ([("a", (99,))], [("a", (3, 2))], [("a", ()), ("a", ())], [("zz", ())]):

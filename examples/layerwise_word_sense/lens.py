@@ -76,11 +76,11 @@ def _lse(Z, mask=None):
 
 
 class Lens:
-    def __init__(self, dic: D.Dictionary, n_layers, hdim, *, tau=0.1, seed=0, rank=None):
+    def __init__(self, dic: D.Dictionary, n_layers, hdim, *, tau=0.1, seed=0, rank=None, dtype=np.float64):
         if not (tau > 0 and math.isfinite(tau)):
             raise G.Refused("temperature must be positive and finite")
         self.dic, self.L, self.hdim, self.tau, self.rank = dic, n_layers, hdim, tau, rank
-        self.D = dic.U.shape[1]
+        self.D, self.dtype = dic.U.shape[1], dtype
         rng = np.random.default_rng(seed)
         if rank is None:
             prm = {"W": rng.normal(size=(n_layers, self.D, hdim)) / math.sqrt(hdim)}
@@ -91,12 +91,12 @@ class Lens:
                    "B": rng.normal(size=(n_layers, rank, hdim)) / math.sqrt(hdim)}
         prm["b"] = np.zeros((n_layers, self.D))
         prm.update(dic.init(n_layers))
-        self.params = prm
-        self.log_n = np.log(dic.n_senses)
+        self.params = {k: v.astype(dtype) for k, v in prm.items()}
+        self.log_n = np.log(dic.n_senses).astype(dtype)
 
     def project(self, prm, H):
         """H (L, n, hdim) -> unit queries (L, n, D) and their lengths."""
-        H = np.asarray(H, dtype=np.float64)
+        H = np.asarray(H, dtype=self.dtype)
         if H.ndim != 3 or H.shape[0] != self.L or H.shape[2] != self.hdim:
             raise ValueError(f"states of shape {H.shape}, expected ({self.L}, n, {self.hdim})")
         if self.rank is None:
@@ -111,14 +111,14 @@ class Lens:
 
     def loss_and_grads(self, prm, H, T: Targets, *, grads=True):
         """-> (loss per layer (L,), gradients of their sum)."""
-        H = np.asarray(H, dtype=np.float64)
+        H = np.asarray(H, dtype=self.dtype)
         n = H.shape[1]
         Q, qn = self.project(prm, H)
-        K = self.dic.keys(prm)
+        K = self.dic.keys(prm).astype(self.dtype, copy=False)
         S = Q @ np.swapaxes(K, -1, -2) / self.tau             # (L, n, M)
         if any(len(x) != n for x in (T.own, T.accept, T.sense, T.word_on, T.sense_on)):
             raise ValueError(f"{n} states but targets for {len(T.own)} rows")
-        won, son = T.word_on[None, :, None], T.sense_on[None, :, None]
+        won = T.word_on[None, :, None]
         loss, dS = np.zeros(self.L), np.zeros_like(S)
         if T.word_on.any():
             Z = S - self.log_n
@@ -130,12 +130,13 @@ class Lens:
                 pg = np.where(T.accept[None], np.exp(Z - good), 0.0)
                 dS += np.where(won, p - pg, 0.0) / n
         if T.sense_on.any():
-            own = _lse(S, T.own[None])
-            logp = np.where(T.own[None], S - own, 0.0)
-            loss += np.sum(np.where(son, -T.sense[None] * logp, 0.0), axis=(1, 2)) / n
+            on = np.flatnonzero(T.sense_on)
+            So, mine, Y = S[:, on], T.own[None, on], T.sense[None, on].astype(self.dtype)
+            logp = np.where(mine, So - _lse(So, mine), 0.0)
+            loss += np.sum(-Y * logp, axis=(1, 2)) / n
             if grads:
-                p = np.where(T.own[None], np.exp(logp), 0.0)
-                dS += np.where(son, p - T.sense[None], 0.0) / n
+                p = np.where(mine, np.exp(logp), 0.0)
+                dS[:, on] += (p - Y) / n
         if not np.all(np.isfinite(loss)):
             raise G.Refused("loss is not finite")
         if not grads:
@@ -153,7 +154,7 @@ class Lens:
             HB = H @ prm["B"].transpose(0, 2, 1)
             g["A"] = dR.transpose(0, 2, 1) @ HB
             g["B"] = (dR @ prm["A"]).transpose(0, 2, 1) @ H
-        g.update(self.dic.back(prm, K, dK))
+        g.update({k: v.astype(self.dtype, copy=False) for k, v in self.dic.back(prm, K, dK).items()})
         for v in g.values():
             if not np.all(np.isfinite(v)):
                 raise G.Refused("a gradient is not finite")

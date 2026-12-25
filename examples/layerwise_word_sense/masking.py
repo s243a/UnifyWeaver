@@ -119,6 +119,14 @@ class Masked:
         return (self.rid, self.hidden)
 
 
+def phrase_masks(r: Row, pieces):
+    """The distinct sets of WordPieces that hiding a marked phrase can give, in
+    order. Two marks that hide the same pieces are one mask and count once."""
+    start = np.concatenate([[0], np.cumsum(pieces)])
+    tpos = int(start[r.target])
+    return sorted({tuple(p for p in range(int(start[a]), int(start[b])) if p != tpos) for a, b in r.phrases})
+
+
 def apply(r: Row, pieces, condition, rng, rate=RATE):
     """pieces: number of WordPieces of each word. The target must be one piece."""
     if len(pieces) != len(r.words) or min(pieces) < 1:
@@ -146,8 +154,8 @@ def apply(r: Row, pieces, condition, rng, rate=RATE):
     elif condition == "C5":
         if not r.phrases:
             raise ValueError(f"{r.rid}: C5 needs a marked phrase")
-        a, b = r.phrases[int(rng.integers(len(r.phrases)))]
-        hid = [p for p in range(int(start[a]), int(start[b])) if p != tpos]
+        kinds = phrase_masks(r, pieces)
+        hid = kinds[int(rng.integers(len(kinds)))]
     elif condition == "C6":
         hid = context
     else:
@@ -226,9 +234,12 @@ def fixed_tests(rows, pieces, seed, n_draws=4, rates=TEST_RATES, *, stream=TEST_
                 if c == "C5":
                     if not r.phrases:
                         raise ValueError(f"{r.rid}: C5 needs a marked phrase")
-                    for d, span in enumerate(r.phrases):   # every marked phrase once
+                    spans = {}
+                    for span in r.phrases:   # every distinct mask once
                         one = Row(**{**r.__dict__, "phrases": (span,)})
-                        got.append(Test(r, verify(r, p, apply(one, p, c, np.random.default_rng(0))), None, d))
+                        spans.setdefault(phrase_masks(one, p)[0], one)
+                    for d, k in enumerate(sorted(spans)):
+                        got.append(Test(r, verify(r, p, apply(spans[k], p, c, np.random.default_rng(0))), None, d))
                     continue
                 for d in range(n_draws if random else 1):
                     k = 0 if rate is None else int(round(1000 * rate))
@@ -316,6 +327,13 @@ def inventory(rows, pieces, tests, schedule=()):
         same = sum(len(x.mask.hidden) == n_to_mask(sum(by[x.row.rid]) - 1, rate) for x in c4)
         out["cells"][f"C4@{rate}"]["could_be_c3"] = same
         out["cells"][f"C4@{rate}"]["could_be_c3_share"] = round(same / len(c4), 4)
+    if ("C5", None) in tests:
+        around = [any(a <= r.target < b for a, b in r.phrases) for r in rows]
+        out["cells"]["C5"].update(
+            phrase_marks=sum(len(r.phrases) for r in rows),
+            marks_that_repeat_a_mask=sum(len(r.phrases) - len(phrase_masks(r, p)) for r, p in zip(rows, pieces)),
+            phrases_around_the_target=sum(a <= r.target < b for r in rows for a, b in r.phrases),
+            rows_with_a_phrase_around_the_target=sum(around))
     out["distinct_row_masks"] = {"tests": len({x.mask.key for v in tests.values() for x in v}),
                               "training": len({m.key for e in schedule for m in e})}
     return out
