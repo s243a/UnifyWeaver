@@ -221,7 +221,7 @@ The code is written and rehearsed. **No sentence of the pool has been run throug
 table, the dictionary's vectors, the plan, the code (the exporter and the shared geometry too) and the library versions. It is written once and never over.
 The states carry its digest, and every shard and restart must find the same facts. δ can't be changed after that.
 
-**What stops the run:** any fact that differs from the receipt; states made under another receipt; a changed sentence, label, mask, fold or rule; a
+**What stops the run:** a weight of the encoder or the masked-word head that was not in the checkpoint; any fact that differs from the receipt; states made under another receipt; a changed sentence, label, mask, fold or rule; a
 dictionary entry below 0.9 at temperature 0.025; a pair that should be one input and isn't; layer 0 differing for one token at one position; sense given the word not exactly one half where
 the inputs are the same; a missing, repeated or non-finite score. Equal inputs and
 layer 0 are checked in the states themselves, also when a file is reused. The report gives the largest layer-0 difference before equal cases are given one state.
@@ -257,6 +257,7 @@ python3 examples/layerwise_word_sense/dev_review.py gate     # who passes, from 
 python3 examples/layerwise_word_sense/pool_plan.py           # is the plan the pinned one?
 # the real run, only on John's word: first the receipt with his delta, then the run
 #   pool_run.py --start --delta D --receipt R.json --states S.npz
+#   pool_run.py --receipt R.json --states S.npz --work DIR --export-only     # once, before any --shard i/n
 #   pool_run.py --receipt R.json --states S.npz --work DIR --out examples/layerwise_word_sense/results/dev_run_v1.json
 python3 examples/layerwise_word_sense/pool_run.py --made-up --limit 60 --work /tmp/w --out /tmp/r.json   # rehearsal, about 10 minutes
 python3 examples/layerwise_word_sense/dictionary_check.py --tiny --out /tmp/check.json   # smoke test

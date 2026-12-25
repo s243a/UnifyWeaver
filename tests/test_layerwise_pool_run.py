@@ -388,6 +388,8 @@ class Tiny(unittest.TestCase):
                 go("--start", "--delta", "0.03", "--receipt", f("r"), "--states", f("s.npz"))
                 self.assertFalse(Path(f("s.npz")).exists())
                 run = ("--receipt", f("r"), "--states", f("s.npz"), "--work", f("w"), "--export-only")
+                with self.assertRaisesRegex(ValueError, "export-only once"):
+                    go(*run[:-1], "--shard", "0/2")
                 go(*run)
                 go(*run)
                 with np.load(f("s.npz")) as z:
@@ -407,6 +409,17 @@ class Tiny(unittest.TestCase):
                 Pr.main(["--tiny", "--start", "--delta", "0.04", "--receipt", f("r")])
                 with self.assertRaisesRegex(ValueError, "another receipt"):
                     go(*run)
+
+    def test_a_weight_that_was_not_in_the_checkpoint_is_refused(self):
+        model, _ = Pr.tiny(None)
+        with tempfile.TemporaryDirectory() as d:
+            model.save_pretrained(f"{d}/whole")
+            again = Pr.from_checkpoint(f"{d}/whole")
+            for k, v in model.state_dict().items():
+                self.assertTrue(torch.equal(v, again.state_dict()[k]), k)
+            model.base_model.save_pretrained(f"{d}/no_head")
+            with self.assertRaisesRegex(ValueError, "not in the checkpoint.*cls"):
+                Pr.from_checkpoint(f"{d}/no_head")
 
     def test_berts_own_head_is_read_from_the_stored_states(self):
         model, tok = Pr.tiny(None)

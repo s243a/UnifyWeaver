@@ -542,6 +542,20 @@ def tiny(plan, hidden=32, layers=2):
                                       max_position_embeddings=64)).eval(), tok
 
 
+def from_checkpoint(name, revision=None):
+    """BERT with its masked-word head, refused if any weight of either was not in the
+    checkpoint: a freshly drawn head would pass for BERT's own prediction."""
+    from transformers import AutoModelForMaskedLM
+    model, info = AutoModelForMaskedLM.from_pretrained(name, revision=revision, output_loading_info=True)
+    all_ = {**dict(model.named_parameters(remove_duplicate=False)), **dict(model.named_buffers(remove_duplicate=False))}
+    missing = set(info["missing_keys"])
+    there = {all_[k].data_ptr() for k in all_ if k not in missing}
+    new = sorted(k for k in missing if k not in all_ or all_[k].data_ptr() not in there)     # a tied copy is not new
+    if new or info["mismatched_keys"]:
+        raise ValueError(f"weights that are not in the checkpoint: {(new + sorted(map(str, info['mismatched_keys'])))[:4]}")
+    return model.eval()
+
+
 # --- the receipt --------------------------------------------------------------------
 
 
@@ -635,10 +649,10 @@ def main(argv=None):
             model, tok = tiny(None)
             who = X.identity(model.base_model, tok, "tiny_random_bert", None)
         else:
-            from transformers import AutoModelForMaskedLM, AutoTokenizer
+            from transformers import AutoTokenizer
             pin = X.pinned()
             tok = AutoTokenizer.from_pretrained(pin["model"], revision=pin["revision"])
-            model = AutoModelForMaskedLM.from_pretrained(pin["model"], revision=pin["revision"]).eval()
+            model = from_checkpoint(pin["model"], pin["revision"])
             who = X.identity(model.base_model, tok, pin["model"], pin["revision"])     # as loaded, on every call
             wrong = [k for k in X.IDENTITY if who[k] != pin[k]]
             if wrong:
@@ -664,6 +678,8 @@ def main(argv=None):
         came = {}
     elif a.states:
         if not Path(a.states).exists():
+            if a.shard:
+                raise ValueError("no states yet: run --export-only once before the shards")
             X.export(a.states, model.base_model, tok, who["model"], who["revision"], man, expect=who, locked=man["sha256"],
                      note={"receipt_sha256": receipt})
         _, H, came = X.load(a.states, man, expect=who, locked=man["sha256"])
