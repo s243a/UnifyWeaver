@@ -6,13 +6,19 @@ if (!$Swipl) { $Swipl = (Get-Command swipl.exe -CommandType Application).Source 
 $bin = Join-Path $PSScriptRoot '..\..\bin'
 $root = Join-Path ([IO.Path]::GetTempPath()) ("uw test ! (1) " + [guid]::NewGuid())
 $saved = @{}
-foreach ($name in 'UNIFYWEAVER_ROOT','SWIPL_CMD','UW_RESOLVED_SWIPL','UW_SWIPL_SOURCE','UW_TEST_EXIT') {
+foreach ($name in 'UNIFYWEAVER_ROOT','SWIPL_CMD','UW_RESOLVED_SWIPL','UW_SWIPL_SOURCE','UW_TEST_EXIT',
+    'PATH','ProgramFiles','ProgramFiles(x86)','LOCALAPPDATA') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
 }
+# Every check is logged and the run goes on, so one log shows all failures.
+$script:failures = 0
+function Assert-Uw([bool]$Ok, [string]$Context) {
+    if (!$Ok) { $script:failures++ }
+    Write-Output "$(if ($Ok) { 'ok  ' } else { 'FAIL' }) $Context"
+}
 function Assert-UwExit([int]$Expected, [string]$Context) {
-    if ($global:LASTEXITCODE -ne $Expected) {
-        throw "$Context expected $Expected, got $global:LASTEXITCODE"
-    }
+    $got = $global:LASTEXITCODE
+    Assert-Uw ($got -eq $Expected) "$Context (exit $got, expected $Expected)"
 }
 try {
     $cli = New-Item -ItemType Directory -Path "$root\src\unifyweaver\cli" -Force
@@ -56,13 +62,26 @@ main :- getenv('UW_TEST_EXIT', A), atom_number(A, N), halt(N).
     & "$bin\uw.cmd" doctor
     Assert-UwExit 1 'CMD missing package root'
     $env:UNIFYWEAVER_ROOT = $root
+    # No SWI anywhere the launchers look.
+    $env:SWIPL_CMD = $null
+    $env:PATH = "$env:SystemRoot\System32"
+    foreach ($name in 'ProgramFiles','ProgramFiles(x86)','LOCALAPPDATA') {
+        [Environment]::SetEnvironmentVariable($name, $root)
+    }
+    & "$bin\uw.ps1" doctor
+    Assert-UwExit 2 'PowerShell without SWI'
+    & "$bin\uw.cmd" doctor
+    Assert-UwExit 2 'CMD without SWI'
+    foreach ($name in 'PATH','ProgramFiles','ProgramFiles(x86)','LOCALAPPDATA') {
+        [Environment]::SetEnvironmentVariable($name, $saved[$name])
+    }
     $env:SWIPL_CMD = "$root\noop.ps1"
     Set-Content $env:SWIPL_CMD 'Set-Content "$env:UNIFYWEAVER_ROOT\ran" "unexpected"'
     foreach ($stale in $null,0,7) {
         $global:LASTEXITCODE = $stale
         & "$bin\uw.ps1" doctor
         Assert-UwExit 2 "PowerShell stale=$stale"
-        if (Test-Path "$root\ran") { throw 'Executed a non-native SWIPL_CMD' }
+        Assert-Uw (!(Test-Path "$root\ran")) 'Non-native SWIPL_CMD not executed'
     }
     $env:SWIPL_CMD = $root
     & "$bin\uw.cmd" doctor
@@ -95,12 +114,12 @@ main :- getenv('UW_TEST_EXIT', A), atom_number(A, N), halt(N).
         foreach ($uw in $packages | ForEach-Object { "$_\uw.ps1"; "$_\uw.cmd" }) {
             & $uw compile --target bash --output 'out 1' returns.pl parent/2
             Assert-UwExit 0 "$uw compile"
-            if (!(Test-Path 'out 1\parent.sh')) { throw "$uw wrote no output" }
-            Remove-Item 'out 1' -Recurse
+            Assert-Uw (Test-Path 'out 1\parent.sh') "$uw wrote output"
+            Remove-Item 'out 1' -Recurse -ErrorAction SilentlyContinue
             foreach ($file in 'halts.pl','broken.pl') {
                 & $uw compile --target bash --output bad $file parent/2
                 Assert-UwExit 1 "$uw $file"
-                if (Test-Path bad) { throw "$uw $file wrote output" }
+                Assert-Uw (!(Test-Path bad)) "$uw $file wrote no output"
             }
         }
         $running = 1..2 | ForEach-Object {
@@ -110,10 +129,11 @@ main :- getenv('UW_TEST_EXIT', A), atom_number(A, N), halt(N).
         }
         foreach ($child in $running) {
             $child.WaitForExit()
-            if ($child.ExitCode -ne 0) { throw "Concurrent compile exited $($child.ExitCode)" }
+            Assert-Uw ($child.ExitCode -eq 0) "Concurrent compile (exit $($child.ExitCode))"
         }
-        if (!(Test-Path both1\parent.sh) -or !(Test-Path both2\parent.sh)) { throw 'Concurrent output missing' }
+        Assert-Uw ((Test-Path both1\parent.sh) -and (Test-Path both2\parent.sh)) 'Concurrent output'
     } finally { Pop-Location }
+    if ($script:failures) { throw "$script:failures launcher checks failed" }
     Write-Output "PASS Windows launcher regression checks, archive tested: $([bool]$Archive) (PowerShell $($PSVersionTable.PSVersion), $(& $Swipl --version))"
 } finally {
     foreach ($name in $saved.Keys) {
