@@ -1,4 +1,4 @@
-# Layer-wise word–sense projections (steps 2 to 4)
+# Layer-wise word–sense projections (steps 2 to 4, and a pilot)
 
 Code for [the layer-wise projection design](https://github.com/s243a/UnifyWeaver/pull/4605)
 (`docs/proposals/LAYERWISE_WORD_SENSE_PROJECTIONS.md`, draft #4605): read which word, which
@@ -7,9 +7,9 @@ shared dictionary.
 
 **Status.** Step 2, the dictionary check, has run on the pinned `bert-base-uncased` input
 table. Step 3, the code, is tested on made-up data and a tiny random BERT. Step 4, the repeat of
-locked run v1 on its stored last-layer states, **reproduced the whole receipt**. No new sentence has
-been run through BERT for this experiment. There is no corpus, no locked rule and no result about
-BERT's other layers yet.
+locked run v1 on its stored last-layer states, **reproduced the whole receipt**. A development
+pilot has read all 13 layers on the finished sentences. No new sentence has been run through BERT for
+this experiment. There is no new corpus and no locked rule, so nothing here tests a hypothesis yet.
 
 ## Files
 
@@ -24,6 +24,7 @@ BERT's other layers yet.
 | `export_layers.py` | States at the target for every layer and every distinct encoded input, bound to the pinned model and to the inputs |
 | `replicate_v1.py` | Step 4: the new code on locked run v1's own features, compared with its whole receipt |
 | `layer_pilot.py` | A development pilot: all 13 layers on the finished sentences, not evidence for any hypothesis |
+| `plot_pilot.py` | The pilot's figure |
 | `synthetic.py` | A made-up world with known answers, for the tests |
 
 With one layer, only the target masked, no word loss and only the inventory's senses in the
@@ -111,6 +112,45 @@ layers, picked on whole validation sentences; and four arms: halfway on whole se
 on the mixture (the shares of C1, C2 and C6 scaled up to 100%), free rotation on the mixture, and
 halfway with a rank-64 projection. Beside them stand each layer's raw state against training centroids, and a
 baseline that sees only position, length and mask.
+
+### What it showed (Dec 25, `results/layer_pilot_v1.json`)
+
+![Sense accuracy and unseen-word naming by layer](results/layer_pilot_v1.png)
+
+Shares are means over families, at layers 0 / 1 / 6 / 9 / 12. "Crossed" is the second test set, which no arm
+trained on. The arm is halfway on the mixture unless named.
+
+| | 0 | 1 | 6 | 9 | 12 |
+|---|---|---|---|---|---|
+| Sense, crossed, whole sentence | 0.52 | 0.75 | 0.95 | 0.95 | 0.92 |
+| Sense, crossed, target hidden | 0.60 | 0.80 | 0.93 | 0.96 | 0.93 |
+| The same, trained on whole sentences only | 0.56 | 0.71 | 0.80 | 0.77 | 0.73 |
+| The same, raw state and no projection | 0.70 | 0.80 | 0.83 | 0.95 | 0.97 |
+| Sense, crossed, all context hidden | 0.52 | 0.53 | 0.46 | 0.51 | 0.43 |
+| Naming a trained word (not a sense word), whole sentence | 1.00 | 1.00 | 0.97 | 0.86 | 0.89 |
+| Naming a word never trained on, whole sentence | 0.09 | 0.12 | 0.10 | 0.06 | 0.11 |
+| The same, rank 64 | 0.48 | 0.39 | 0.13 | 0.07 | 0.06 |
+
+- **The export is right.** At the last layer with the target hidden, 513 states match Part A's
+  features file to within 1.4 × 10⁻⁶.
+- **Sense appears early and levels off.** It is at chance at layer 0 on whole sentences, and near its
+  best from about layer 6. The last layer is slightly below that.
+- **The eight words with declared senses are always named when visible**, at every layer. So joint accuracy equals sense
+  accuracy here, and the joint score says nothing extra until the test holds harder words.
+- **Training with masks helps when the target is hidden** (0.73 to 0.93 at layer 12) and changes
+  little on whole sentences. This is C2 training helping C2, not H1.
+- **The projection adds little for sense in the upper layers.** From layer 9 on, raw states against
+  training centroids do about as well. In the middle layers the projection is ahead.
+- **Words never trained on are mostly not named.** Fewer parameters help at the lowest layers only. 471
+  training words are too few for a full projection.
+- **The shared rotation angles stayed 17° to 35° short of the anchors.** In Part A they went past them.
+  Here the word loss was on and the anchors were possible answers, but temperature, inputs and data
+  differ too, so the cause isn't settled.
+
+**Cautions.** Every arm's best epoch was the last one allowed, 200, so the fits had not finished. One seed.
+The old sentences also carry a cue without words: with all context hidden, raw-state centroids still
+reach 0.58 to 0.73 on the crossed set, from position and length alone. The new corpus has to balance
+both within each word. The spread of the differences here must not size H1, because these scores sit near 1.
 
 ## Running
 
