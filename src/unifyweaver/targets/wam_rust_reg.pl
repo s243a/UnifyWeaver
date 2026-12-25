@@ -32,8 +32,8 @@
     rust_reg_literal/2,     % +RegName, -RustExpr
     rust_reg_code/2,        % +RegName, -U16 (the Reg encoding)
     rust_wam_fit_registers/3,   % +PI, +WamCode0, -WamCode
-    rust_wam_max_x/2,       % +WamCode, -MaxX
-    rust_cells_max_x/1      % -MaxX
+    rust_check_arity/1,     % +PI
+    rust_wam_max_x/2        % +WamCode, -MaxX
 ]).
 
 :- use_module(library(lists)).
@@ -146,9 +146,6 @@ rust_usize_parse(Cs0, N) :-
 % and the generated crate's PROGRAM_MAX_X (rust_wam_max_x/2) sends a program
 % that only fits the `Value` machine there, also with UW_WAM_CELLS set.
 
-%% rust_cells_max_x(-N): the highest X register of the heap-cell machine.
-rust_cells_max_x(100).
-
 rust_value_max_x(500).
 rust_max_a(200).
 
@@ -164,8 +161,30 @@ rust_wam_fit_registers(PI, WamCode0, WamCode) :-
     rust_wam_clauses(Lines, Clauses),
     forall(member(Clause, Clauses), rust_wam_check_clause(PI, Clause)).
 
+%% rust_check_arity(+PI) is det.
+%  Refuse a predicate with more arguments than there are argument registers,
+%  whatever it is compiled to (its Rust wrapper sets A1..A<arity>).
+rust_check_arity(PI) :-
+    ( PI = _:_/Arity -> true ; PI = _/Arity ),
+    rust_max_a(LimA),
+    (   Arity =< LimA -> true ; rust_too_many_args(PI, Arity, LimA) ).
+
+rust_too_many_args(PI, N, LimA) :-
+    format(string(Msg),
+           '~w: a clause has a goal or head with ~w arguments; the Rust WAM has room for ~w. Pass some of them in one compound term',
+           [PI, N, LimA]),
+    rust_register_error(PI, Msg).
+
+%  The arguments of the head and of every goal count, also those no
+%  instruction names (an argument passed on in place, an unused one).
 rust_wam_check_clause(PI, Lines) :-
-    rust_wam_clause_regs(Lines, As, Xs0, Ts),
+    rust_check_arity(PI),
+    PI = _/Arity,
+    rust_wam_clause_regs(Lines, As0, Xs0, Ts),
+    findall(N, ( member(L, Lines), rust_wam_goal_arity(L, N) ), Ns),
+    max_list([Arity|Ns], MaxN),
+    ( MaxN > 0 -> numlist(1, MaxN, Implicit) ; Implicit = [] ),
+    append(As0, Implicit, As),
     rust_wam_scratch_xs(Ts, Ks),
     append(Xs0, Ks, Xs),
     max_list([0|As], MaxA),
@@ -178,10 +197,7 @@ rust_wam_check_clause(PI, Lines) :-
                [PI, MaxX, LimX]),
         rust_register_error(PI, Msg)
     ;   MaxA > LimA
-    ->  format(string(Msg),
-               '~w: a clause has a goal or head with ~w arguments; the Rust WAM has room for ~w. Pass some of them in one compound term',
-               [PI, MaxA, LimA]),
-        rust_register_error(PI, Msg)
+    ->  rust_too_many_args(PI, MaxA, LimA)
     ;   MaxA > 100,
         member(A, As), A > 100,
         X is A - 100,
@@ -283,13 +299,30 @@ rust_wam_clause_regs(Lines, As, Xs, Ts) :-
     findall(N, member(x(N), Rs), Xs0), sort(Xs0, Xs),
     findall(N, member(t(N), Rs), Ts0), sort(Ts0, Ts).
 
+%% rust_wam_goal_arity(+Line, -N) is semidet: Line calls a predicate or a
+%  builtin with N arguments.
+rust_wam_goal_arity(Line, N) :-
+    rust_wam_line_tokens(Line, [Op|Args]),
+    (   memberchk(Op, ["call", "builtin_call", "call_foreign"])
+    ->  last(Args, NS)
+    ;   Op == "execute",
+        last(Args, P),
+        split_string(P, "/", "", Parts),
+        last(Parts, NS)
+    ),
+    catch(number_string(N, NS), _, fail),
+    integer(N).
+
+rust_wam_line_tokens(Line, Toks) :-
+    wam_tokenize_line(Line, Toks0),
+    maplist(rust_wam_strip_comma, Toks0, Toks1),
+    exclude(==(""), Toks1, Toks).
+
 %% rust_wam_line_regs(+Line, -Regs): its A/X/_XT operands, in order. An atom
 %  constant can read like a register, so the operands that hold constants,
 %  functors, predicate names and labels are left out.
 rust_wam_line_regs(Line, Regs) :-
-    wam_tokenize_line(Line, Toks0),
-    maplist(rust_wam_strip_comma, Toks0, Toks1),
-    exclude(==(""), Toks1, Toks),
+    rust_wam_line_tokens(Line, Toks),
     (   Toks = [Op|Args0],
         rust_wam_reg_operands(Op, Args0, Args)
     ->  findall(R, ( member(A, Args), rust_wam_reg(A, R) ), Regs)

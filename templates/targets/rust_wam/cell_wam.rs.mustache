@@ -250,7 +250,11 @@ pub const fn program_fits(max_x: usize) -> bool {
 
 /// Whether a top-level run executes on cells: `UW_WAM_CELLS` is set and the
 /// program's registers fit. A program with a clause too large for the cell
-/// machine runs on the `Value` machine instead, and says so once.
+/// machine runs on the `Value` machine instead, and says so once. The two
+/// differ in one capability: findall/4, forall/2, bagof/3 and setof/3 called
+/// as goals (D158) exist on cells only. On the `Value` machine they raise
+/// existence_error, so the fallback gives an error there, never another
+/// answer.
 pub fn delegate_top_level() -> bool {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *ON.get_or_init(|| {
@@ -258,7 +262,7 @@ pub fn delegate_top_level() -> bool {
         let fits = program_fits(crate::PROGRAM_MAX_X);
         if asked && !fits {
             eprintln!(
-                "wam_rust: this program has a clause that uses register X{}; the heap-cell machine has X1..X{}, so the program runs on the Value machine",
+                "wam_rust: this program has a clause that uses register X{}; the heap-cell machine has X1..X{}, so the program runs on the Value machine (no findall/4, forall/2, bagof/3 or setof/3 through call/N there: existence_error)",
                 crate::PROGRAM_MAX_X, CELLS_MAX_X
             );
         }
@@ -1242,6 +1246,16 @@ impl CellWam {
         RegSave::Dirty
     }
 
+    /// The save of a clause choice point that keeps A1..A<arity> only (R0a).
+    fn clause_save_args(&self, arity: usize) -> RegSave {
+        check_arg_count(arity);
+        if self.clause_cp_full_save {
+            RegSave::Dirty
+        } else {
+            RegSave::Args(arity as u8)
+        }
+    }
+
     fn try_clause(&mut self, alt: usize, save: RegSave) {
         let g = self.m.push_cp(alt as u32, CpKind::Clause, save);
         self.m.set_pending_b0(Some((g, self.m.pc + 1)));
@@ -1932,7 +1946,7 @@ impl CellWam {
             }
             I::TryMeElseArgs(label, arity) => match self.labels.get(label) {
                 Some(&alt) => {
-                    let save = if self.clause_cp_full_save { RegSave::Dirty } else { RegSave::Args(*arity as u8) };
+                    let save = self.clause_save_args(*arity);
                     self.try_clause(alt, save);
                     self.m.pc = pc + 1;
                     true
@@ -1940,7 +1954,7 @@ impl CellWam {
                 None => false,
             },
             I::TryMeElsePcArgs(alt, arity) => {
-                let save = if self.clause_cp_full_save { RegSave::Dirty } else { RegSave::Args(*arity as u8) };
+                let save = self.clause_save_args(*arity);
                 self.try_clause(*alt, save);
                 self.m.pc = pc + 1;
                 true
@@ -3150,6 +3164,7 @@ impl CellWam {
     /// predicate through a nested run (halt sentinel cp = 0), then the
     /// dynamic database.
     fn call_goal_key(&mut self, name: &str, arity: usize, args: &[Cell]) -> bool {
+        check_arg_count(args.len());
         for (i, &a) in args.iter().enumerate() {
             if i >= NREGS {
                 reg_overflow(i);
@@ -4010,9 +4025,7 @@ impl CellWam {
                 true
             }
             (name, _) => {
-                if n as usize > NREGS {
-                    reg_overflow(n as usize - 1);
-                }
+                check_arg_count(n as usize);
                 for i in 0..n {
                     let a = self.m.arg(s, i);
                     self.m.set_reg(i as usize, a);

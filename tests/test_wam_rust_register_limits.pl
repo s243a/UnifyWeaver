@@ -23,6 +23,7 @@
 :- use_module(library(plunit)).
 :- use_module(library(lists)).
 :- use_module(library(apply)).
+:- use_module(library(aggregate)).
 :- use_module(library(filesex), [make_directory_path/1,
                                  delete_directory_and_contents/1]).
 :- use_module(library(process)).
@@ -80,6 +81,20 @@ rl_program(over, neg_120, [(neg_120(R) :- findall(T, (member(X, [1, 2]), \+ \+ n
     template(120, X, T),
     nested(120, L).
 
+% findall/4, forall/2, bagof/3 and setof/3 called as goals exist on cells only
+% (D158). After the fallback they must raise existence_error.
+rl_program(Crate, Name, [(H :- catch(( G, R = V ), error(E, _), R = E))]) :-
+    rl_meta(Crate, Name, G, V),
+    H =.. [Name, R].
+
+rl_meta(Crate, Name, G, V) :-
+    member(Crate, [fits, over]),
+    member(Base-G-V, [meta_findall4-call(findall, X, member(X, [a, b]), L, [c])-L,
+                      meta_forall-call(forall, member(X, [1, 2]), X > 0)-yes,
+                      meta_bagof-call(bagof, X, member(X, [b, a]), L)-L,
+                      meta_setof-call(setof, X, member(X, [b, a, b]), L)-L]),
+    format(atom(Name), '~w_~w', [Base, Crate]).
+
 %% rl_shape(+N, -Name, -Clauses): the shapes a large term comes in.
 rl_shape(N, Name, [(H :- T = L)]) :-
     nested(N, L), atom_concat(body_, N, Name), H =.. [Name, T].
@@ -134,23 +149,33 @@ swi_output(Name, Out) :-
     with_output_to(string(Raw), call(user:D)),
     normalize_output(Raw, Out).
 
-%  The two sides print spaces and variable names differently.
+%  The two sides print spaces and variable names differently. Variables are
+%  numbered by first occurrence, so the output keeps which ones are the same.
 normalize_output(Raw, Out) :-
     string_chars(Raw, Cs0),
-    normalize_chars(Cs0, Cs),
-    string_chars(Out, Cs).
+    normalize_chars(Cs0, [], Parts),
+    atomic_list_concat(Parts, S),
+    atom_string(S, Out).
 
-normalize_chars([], []).
-normalize_chars(['_'|Cs0], ['_'|Cs]) :- !,
-    skip_alnum(Cs0, Cs1),
-    normalize_chars(Cs1, Cs).
-normalize_chars([C|Cs0], Cs) :- memberchk(C, [' ', '\t', '\r']), !,
-    normalize_chars(Cs0, Cs).
-normalize_chars([C|Cs0], [C|Cs]) :-
-    normalize_chars(Cs0, Cs).
+normalize_chars([], _, []).
+normalize_chars(['_'|Cs0], Seen0, [V|Ps]) :-
+    csym_run(Cs0, Name, Cs1), Name \== [], !,
+    (   nth1(I, Seen0, Name0), Name0 == Name
+    ->  Seen = Seen0
+    ;   append(Seen0, [Name], Seen), length(Seen, I)
+    ),
+    format(atom(V), '_V~w', [I]),
+    normalize_chars(Cs1, Seen, Ps).
+normalize_chars([C|Cs0], Seen, Ps) :- memberchk(C, [' ', '\t', '\r']), !,
+    normalize_chars(Cs0, Seen, Ps).
+normalize_chars([C|Cs0], Seen, [Word|Ps]) :- csym_run([C|Cs0], Run, Cs1), Run \== [], !,
+    atomic_list_concat(Run, Word),
+    normalize_chars(Cs1, Seen, Ps).
+normalize_chars([C|Cs0], Seen, [C|Ps]) :-
+    normalize_chars(Cs0, Seen, Ps).
 
-skip_alnum([C|Cs0], Cs) :- char_type(C, csym), !, skip_alnum(Cs0, Cs).
-skip_alnum(Cs, Cs).
+csym_run([C|Cs0], [C|Run], Cs) :- char_type(C, csym), !, csym_run(Cs0, Run, Cs).
+csym_run(Cs, [], Cs).
 
 % ---------------------------------------------------------------------
 % Rust builds
@@ -208,44 +233,58 @@ use rlprobe::state::WamState;
 use rlprobe::{setup_foreign_predicates, shared_wam_program};
 
 fn main() {
-    let key = std::env::args().nth(1).expect(\"usage: rl_probe <pred/arity>\");
+    // Every key is run in turn, so one process has several top-level runs.
+    let keys: Vec<String> = std::env::args().skip(1).collect();
     let (code, labels) = shared_wam_program();
     let mut vm = WamState::new(code, labels);
     setup_foreign_predicates(&mut vm);
-    let target = *vm.labels.get(&key).expect(\"label\");
-    vm.reset_query();
-    vm.cp = 0;
-    vm.pc = target;
-    let ok = vm.run();
-    eprintln!(\"run={}\", ok);
+    for key in keys {
+        let target = *vm.labels.get(&key).expect(\"label\");
+        vm.reset_query();
+        vm.cp = 0;
+        vm.pc = target;
+        let ok = vm.run();
+        eprintln!(\"run={}\", ok);
+    }
 }
 ").
 
-rl_run(Crate, Mode, Machine, Name, Out, Err) :-
+%% rl_run(+Crate, +Mode, +Machine, +Names, -Out, -Err, -Status)
+rl_run(Crate, Mode, Machine, Names, Out, Err, Status) :-
     rl_dir(Crate, Mode, Dir),
     format(atom(Bin), '~w/target/debug/rl_probe', [Dir]),
-    rl_driver_name(Name, D),
-    format(atom(Key), '~w/0', [D]),
+    findall(Key, ( member(Name, Names), rl_driver_name(Name, D),
+                   format(atom(Key), '~w/0', [D]) ), Keys),
     ( Machine == cells -> Env = ['UW_WAM_CELLS'='1'] ; Env = [] ),
-    process_create(path(timeout), ['120', Bin, Key],
+    process_create(path(timeout), ['120', Bin|Keys],
                    [stdin(null), stdout(pipe(O)), stderr(pipe(E)),
                     process(Pid), environment(Env)]),
     read_string(O, _, S1), read_string(E, _, Err),
     close(O), close(E),
-    process_wait(Pid, _),
+    process_wait(Pid, Status),
     normalize_output(S1, Out).
+
+%% note_count(+Err, -N): how often stderr says that the program falls back.
+note_count(Err, N) :-
+    aggregate_all(count, sub_string(Err, _, _, _, "runs on the Value machine"), N).
 
 check_program(Crate, Mode, Machine, Name) :-
     rl_ensure_built(Crate, Mode),
-    swi_output(Name, Want),
-    rl_run(Crate, Mode, Machine, Name, Out, Err),
-    ( sub_string(Err, _, _, _, "runs on the Value machine") -> Note = true ; Note = false ),
-    ( Crate-Machine == over-cells -> WantNote = true ; WantNote = false ),
-    (   Out == Want, sub_string(Err, _, _, _, "run=true"), Note == WantNote
+    (   rl_meta(Crate, Name, G, _),
+        \+ Crate-Machine == fits-cells
+    ->  G =.. [call, F|Args], length(Args, N),
+        format(string(Want), "existence_error(procedure,/(~w,~w))\n", [F, N])
+    ;   swi_output(Name, Want)
+    ),
+    rl_run(Crate, Mode, Machine, [Name], Out, Err, Status),
+    note_count(Err, Notes),
+    ( Crate-Machine == over-cells -> WantNotes = 1 ; WantNotes = 0 ),
+    (   Status == exit(0), Out == Want, sub_string(Err, _, _, _, "run=true"),
+        Notes == WantNotes
     ->  true
     ;   format(user_error,
-               'REGISTER LIMIT DIVERGENCE [~w ~w ~w] ~w~n  swi : ~q~n  rust: ~q~n  stderr: ~q~n',
-               [Crate, Mode, Machine, Name, Want, Out, Err]),
+               'REGISTER LIMIT DIVERGENCE [~w ~w ~w] ~w (~w)~n  swi : ~q~n  rust: ~q~n  stderr: ~q~n',
+               [Crate, Mode, Machine, Name, Status, Want, Out, Err]),
         fail
     ).
 
@@ -300,6 +339,20 @@ test(args_100, true) :-
 test(args_101_shared_slot, throws(error(representation_error(wam_rust_registers), _))) :-
     length(Vs, 101), last(Vs, Last), Vs = [R|_], H =.. [rl_a|Vs],
     fit((H :- R = Last), _, _).
+% Arguments that no instruction names count too: r/201 is called with the
+% arguments its caller got.
+test(args_201_passed_on, throws(error(representation_error(wam_rust_registers), _))) :-
+    length(Vs, 201), H =.. [rl_a|Vs], G =.. [rl_r|Vs], fit((H :- G), _, _).
+test(goal_arity_counts, [forall(member(Line, ["    execute rl_r/201", "    call rl_r/201, 201",
+                                              "    builtin_call call/201, 201",
+                                              "    call_foreign rl_r, 201"])),
+                         throws(error(representation_error(wam_rust_registers), _))]) :-
+    string_concat("rl_t/0:\n    allocate\n", Line, Wam),
+    rust_wam_fit_registers(rl_t/0, Wam, _).
+test(goal_arity_shares_slot, throws(error(representation_error(wam_rust_registers), _))) :-
+    rust_wam_fit_registers(rl_t/0, "rl_t/0:\n    put_variable X1, A1\n    execute rl_r/101", _).
+test(head_arity_counts, throws(error(representation_error(wam_rust_registers), _))) :-
+    rust_wam_fit_registers(rl_t/201, "rl_t/201:\n    proceed", _).
 test(args_200_constants, true) :-
     wide(200, Is), H =.. [rl_a|Is], fit(H, _, _).
 test(args_201, throws(error(representation_error(wam_rust_registers), _))) :-
@@ -333,6 +386,14 @@ test(project_refused, throws(error(representation_error(wam_rust_registers), _))
                            [module_name('rlrefused'), wam_fallback(true)],
                            'output/rust_wam_register_limits_refused').
 
+% A fact table has no WAM code, but its wrapper sets A1..A<arity>.
+test(fact_table_refused, throws(error(representation_error(wam_rust_registers), _))) :-
+    wide(201, Is), H =.. [rl_wide_fact|Is],
+    functor(G, rl_wide_fact, 201), retractall(user:G), assertz(user:H),
+    write_wam_rust_project([user:rl_wide_fact/201],
+                           [module_name('rlrefused'), wam_fallback(true), t9_min_rows(1)],
+                           'output/rust_wam_register_limits_refused').
+
 set_variable(Wam, V) :-
     split_string(Wam, "\n", " ", Ls),
     member(L, Ls),
@@ -347,6 +408,26 @@ test(program_max_x,
                                       fits-functions-100, over-functions-500])),
       true(X == Want)]) :-
     crate_max_x(Crate, Mode, X).
+
+% PROGRAM_MAX_X covers every register operand in the generated crate.
+test(no_operand_above_max,
+     [forall(( member(Crate, [fits, over]), member(Mode, [interpreter, functions]) )),
+      true(Max =:= X)]) :-
+    crate_max_x(Crate, Mode, X),
+    rl_dir(Crate, Mode, Dir),
+    atom_concat(Dir, '/src/lib.rs', Path),
+    read_file_to_string(Path, S, []),
+    atomic_list_concat([_|Parts], 'Reg::x(', S),
+    aggregate_all(max(N), ( member(P, Parts), once(sub_atom(P, B, _, _, ')')),
+                            sub_atom(P, 0, B, _, D), atom_number(D, N) ), Max).
+
+% Several top-level runs in one process: one note.
+test(one_note_per_process, [forall(member(Mode, [interpreter, functions])),
+                            true(Status-N-Runs == exit(0)-1-4)]) :-
+    rl_ensure_built(over, Mode),
+    rl_run(over, Mode, cells, [body_50, x500, body_50, tmpl_45], _, Err, Status),
+    note_count(Err, N),
+    aggregate_all(count, sub_string(Err, _, _, _, "run=true"), Runs).
 
 test(answers_match_swi,
      [forall(( member(Mode, [interpreter, functions]), member(Crate, [fits, over]),

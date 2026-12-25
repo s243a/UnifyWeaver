@@ -2142,3 +2142,25 @@ fn only_programs_that_fit_run_on_cells() {
     assert!(!program_fits(101));
     assert!(!program_fits(500));
 }
+
+/// A clause choice point and a goal built at run time take at most 200
+/// arguments; the check comes before the copy.
+#[test]
+fn argument_counts_are_checked_at_run_time() {
+    let stops = |f: &dyn Fn(&mut CellWam)| {
+        let mut cw = via_register(Reg::x(1));
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| f(&mut cw))).is_err()
+    };
+    let goal = |n: usize| {
+        move |cw: &mut CellWam| {
+            let args = vec![cw.m.new_var_named(VarName::parse("V")); n];
+            cw.call_goal_key("foo", n, &args);
+        }
+    };
+    assert!(!stops(&goal(200)));
+    assert!(stops(&goal(201)));
+    assert!(!stops(&|cw: &mut CellWam| assert_eq!(cw.clause_save_args(200), RegSave::Args(200))));
+    assert!(stops(&|cw: &mut CellWam| {
+        cw.clause_save_args(201);
+    }));
+}

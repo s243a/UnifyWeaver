@@ -44,6 +44,7 @@
 :- use_module('../targets/wam_rust_reg', [
     rust_reg_literal/2,
     rust_wam_fit_registers/3,
+    rust_check_arity/1,
     rust_wam_max_x/2
 ]).
 :- use_module('../targets/wam_rust_lowered_emitter', [
@@ -7335,6 +7336,7 @@ compile_execute_meta_builtin_to_rust(Code) :-
 
                         let pred_key = format!("{}", functor);
                         let arity = args.len();
+                        check_arg_count(arity);
                         for (i, arg) in args.iter().enumerate() {
                             self.set_reg(&format!("A{}", i + 1), arg.clone());
                         }
@@ -7939,6 +7941,7 @@ left conjunct; conjunction reported as failed (first-solution meta-call)");
     }
 
     fn call_goal_key(&mut self, key: &str, arity: usize, args: &[Value]) -> bool {
+        check_arg_count(args.len());
         for (i, arg) in args.iter().enumerate() {
             self.set_reg(&format!("A{}", i + 1), arg.clone());
         }
@@ -12159,6 +12162,8 @@ classify_predicates([PredIndicator|Rest], Options, [Entry|RestEntries]) :-
     (   PredIndicator = Module:Pred/Arity -> true
     ;   PredIndicator = Pred/Arity, Module = user
     ),
+    % D160: whatever the predicate compiles to.
+    rust_check_arity(Pred/Arity),
     % Warn (once, here) if this is a large ground-fact predicate we will NOT
     % inline because it exceeds the cap — it falls through to T4 below, but the
     % right fix is an external fact source.
