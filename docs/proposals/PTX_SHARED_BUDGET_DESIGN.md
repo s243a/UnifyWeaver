@@ -1,7 +1,7 @@
 # One size budget across several GPU predicates
 
 **Status:** design, Dec 25 2026, with dot's review of the first draft
-(fa660b8) folded in and marked **[dot]**. Nothing here is built. The
+folded in and marked **[dot]**. Nothing here is built. The
 CPU probe behind the numbers is
 [`benchmarks/ptx_shared_budget/cpu_probe.py`](../../benchmarks/ptx_shared_budget/cpu_probe.py).
 
@@ -26,7 +26,8 @@ Each claim is marked:
    distance should launch it once. That removes work instead of moving it.
 3. **Then give a group of predicates one cap on total ops, as a limit on code
    size.** Code size, and the first-call compile that goes with it, does add
-   up across kernels. Every member keeps its single pass while the total fits.
+   up across kernels. Every member keeps its single pass, where its own
+   limit allows one, while the total fits.
    When it doesn't, loop the members that lose the least by it.
 4. **No optimizer is needed.** Each member has a few forms to choose from, so
    trying every combination is cheap for a group of a few predicates. Without
@@ -173,6 +174,11 @@ of what looping costs each one, in this order:
    **[dot]**, so the export labels it `estimated`, apart from the ops, which
    are exact.
 
+The two are never mixed **[dot]**: milliseconds and `rows × ops` can't be
+added. Measured times are used only if every form being compared has one, for
+the same workload shape and scaled by the calls expected. If any is missing,
+the whole comparison uses the placeholder and is labelled `estimated`.
+
 I compared rules on 1,500 made-up groups per column, two forms per member,
 against trying every combination. The figure is extra loss under the
 placeholder, as a share of looping everything **[measured, CPU, synthetic]**:
@@ -222,8 +228,11 @@ own and should land first.
 
 ### What the planner does
 
-1. **Lower every member alone.** If the total is within `max_ops`, stop: every
-   member keeps its single pass **[John]**.
+1. **Lower every member alone**, in the form it would have outside the group:
+   its fixed schedule if it declares one, otherwise its single pass, or the
+   body that fits its own ceiling. If the total is within `max_ops`, stop, so
+   one pass stays wherever it is allowed **[John]**. The group never overrides
+   a member's own limit **[dot]**.
 2. **Otherwise list each member's other forms [dot]:** the body under its own
    ceiling if it declares one, the body under `loop(max_ops(1000))`, and its
    smallest legal body (`levels_per_pass(1)`). Drop repeats, and any form that
@@ -233,14 +242,15 @@ own and should land first.
    then to declared order.
 4. **Allow the smallest bodies only if nothing fits.** The placeholder rates
    every loop of a member the same, so it would always pick the smallest, and
-   I found no GPU timing of one: the walk's takes up to 193 trips.
+   I found no GPU timing of one: the walk's takes up to 193 trips. Once a member's smallest
+   body has a measured time, it joins step 3 like any other form **[dot]**.
 5. **Refuse, saying what was tried:** `group_too_large(max_ops(N),
    smallest_offered(S))` is the smallest total among the forms offered, not a
    proof that no smaller program exists **[dot]**. A group with more than
    100,000 combinations is refused before the search.
 
-A member with a fixed schedule (`passes(P)`, `levels_per_pass(L)`) keeps it,
-and its ops count.
+A member with a fixed schedule (`passes(P)`, `levels_per_pass(L)`) has only
+that form.
 
 **The total counts every compiled kernel, once each [dot].** That includes the
 prior launches a member needs, and theirs. §9.1's limit leaves priors out
@@ -297,8 +307,9 @@ The order is dot's, and I agree with it.
    and with different rows; a prior that fails late; a missing and an invalid
    row; and tables changed between calls. Then a parity check on the GPU.
 3. **The cap:** the planner and the export. CPU tests: the choice against
-   every combination; a group that fits is all single passes; a prior's ops
-   counted once; each refusal; each member's answers unchanged.
+   every combination; a group that fits leaves every member as it was alone; a
+   member's own ceiling kept; no mixing of measured and estimated loss; a
+   prior's ops counted once; each refusal; each member's answers unchanged.
 
 ## 8. The GPU check on overlapping
 
