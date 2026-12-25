@@ -2,13 +2,17 @@
 % SPDX-License-Identifier: MIT OR Apache-2.0
 % Copyright (c) 2026 John William Creighton (@s243a)
 %
-% Pairs of sentences with hand-given answers: does one settle the other?
-% Voice, swapped roles, negation, reported speech, days and pronouns.
+% Pairs of sentences with answers: does one settle the other? Voice, swapped
+% roles, negation, reported speech, days and pronouns.
 %
 % bounded_grammar_fixtures.pl says what single sentences mean. This file says
-% how two sentences compare. All of it is made up, so doing well here shows
-% that a mechanism works, not that it helps on real text. Nothing has been
-% scored on it.
+% how two sentences compare. All of it is made up. One Claude session wrote
+% the sentences and the answers, and others read them blind; see
+% role_voice_pairs_readings.tsv and role_voice_pairs_disputes.md. No person
+% has checked it yet. Nothing has been scored on it.
+%
+% It can show that a mechanism works, not that it helps on real text. Six
+% scenes repeat the same nine pairs, so those are not 54 separate samples.
 %
 %   pair(Id, Group, Given, Sentence1, Sentence2, Forward, Backward)
 %
@@ -23,20 +27,25 @@
 %   1. The same words name the same people, animals and things in both
 %      sentences ("the dog" is one dog), unless Given says otherwise. A name
 %      and a description, such as "Sam" and "the nurse", may be two people.
-%   2. Without a day, both sentences are about the same occasion. If only one
-%      names a day, the other could be about any day. Chasing on Monday is
-%      still chasing, so "chased on Monday" settles "chased".
+%   2. Without a day, both sentences are about one occasion, the same in both.
+%      If just one of them names a day, "chased" only says that it happened at
+%      some time, so "chased on Monday" settles it. "Did not chase" is about
+%      one unnamed occasion, so it says nothing about Monday. "Never" covers
+%      every day.
 %   3. More than one thing can happen on an occasion. The dog and the cat can
 %      each chase the other, so swapped roles are `open`, not `no`, unless
 %      both can't be true.
 %   4. Judge what the sentence claims, not what is likely or hinted at. What
-%      Alice said may be false.
+%      Alice said may be false. What she knew, or did not know, is taken as
+%      fact: that is how this file reads "know", not a law of logic.
+%   5. "Did not chase because ..." has two readings: no chase, for that reason,
+%      or a chase, but for another reason.
 %
 % Two scores follow from the answers and should be reported apart: the same
 % claim (yes and yes) and a conflict (no and no).
 %
 % Given is `none` or given(Text, Rename). Text is for the reader. Rename
-% changes who is meant in sentence 2, as [dog-other_dog].
+% changes who is meant in sentence 2, as [dog-other_dog], or is [].
 %
 %   means(Sentence, Readings)
 %
@@ -44,9 +53,6 @@
 % sentence with two readings. ev(Verb, Polarity, Roles) uses the parser's role
 % names, so `theme` is what the Notion note calls the patient. A role can hold
 % an event: what Alice said is not claimed by the sentence itself.
-%
-% role_voice_pairs_readings.tsv holds the answers of readers who saw only the
-% sentences and the rules above. They were Claude sessions, not people.
 
 :- module(role_voice_pairs, [
     pair/7,
@@ -57,17 +63,18 @@
 ]).
 
 % Raise this together with the list. A lost pair then fails the suite.
-pair_count(117).
+pair_count(127).
 
-% Verbs where swapping the two roles says the same thing, and verbs where both
-% orders can't be true together. For any other verb, nothing follows.
+% For the checks on this file only. Swapping the two roles says the same thing:
 swap_means_same(meet).
 swap_means_same(married_to).
 swap_means_same(shake_hands).
 
-swap_cannot_hold(beat).             % one final
+% Both orders can't be true together, under what the pair is given. In general
+% they can: two finals, or two arrivals.
+swap_cannot_hold(beat).             % given one final
+swap_cannot_hold(arrive_before).    % given one arrival each
 swap_cannot_hold(older).
-swap_cannot_hold(arrive_before).
 
 % ---------------------------------------------------------------------------
 % The pairs
@@ -204,13 +211,16 @@ pair(meet_negated_swap, swap_control, none,
     "The nurse met the baker.", "The baker did not meet the nurse.", no, no).
 pair(married_negated_swap, swap_control, none,
     "The singer is married to the painter.", "The painter is not married to the singer.", no, no).
-pair(beat_swap, swap_control, none,
+pair(beat_swap, swap_control,
+    given("There was one final.", []),
     "The nurse beat the baker in the final.", "The baker beat the nurse in the final.", no, no).
-pair(beat_swap_passive, swap_control, none,
+pair(beat_swap_passive, swap_control,
+    given("There was one final.", []),
     "The nurse beat the baker in the final.", "The nurse was beaten by the baker in the final.", no, no).
 pair(older_swap, swap_control, none,
     "The singer is older than the painter.", "The painter is older than the singer.", no, no).
-pair(arrive_before_swap, swap_control, none,
+pair(arrive_before_swap, swap_control,
+    given("The guard and the farmer each arrived once.", []),
     "The guard arrived before the farmer.", "The farmer arrived before the guard.", no, no).
 pair(older_negated_swap, swap_control, none,
     "The singer is older than the painter.", "The painter is not older than the singer.", yes, open).
@@ -264,6 +274,10 @@ pair(chase_because_first_did, negation_scope, none,
     "Because the guard shouted, the dog did not chase the cat.", "The dog chased the cat.", no, no).
 pair(chase_because_first_did_not, negation_scope, none,
     "Because the guard shouted, the dog did not chase the cat.", "The dog did not chase the cat.", yes, open).
+pair(chase_but_not_because_did, negation_scope, none,
+    "The dog chased the cat, but not because the guard shouted.", "The dog chased the cat.", yes, open).
+pair(chase_but_not_because_did_not, negation_scope, none,
+    "The dog chased the cat, but not because the guard shouted.", "The dog did not chase the cat.", no, no).
 pair(help_not_because_did, negation_scope, none,
     "The nurse did not help the baker because the guard shouted.", "The nurse helped the baker.", depends, depends).
 pair(help_not_because_did_not, negation_scope, none,
@@ -272,6 +286,10 @@ pair(help_because_first_did, negation_scope, none,
     "Because the guard shouted, the nurse did not help the baker.", "The nurse helped the baker.", no, no).
 pair(help_because_first_did_not, negation_scope, none,
     "Because the guard shouted, the nurse did not help the baker.", "The nurse did not help the baker.", yes, open).
+pair(help_but_not_because_did, negation_scope, none,
+    "The nurse helped the baker, but not because the guard shouted.", "The nurse helped the baker.", yes, open).
+pair(help_but_not_because_did_not, negation_scope, none,
+    "The nurse helped the baker, but not because the guard shouted.", "The nurse did not help the baker.", no, no).
 
 % Days
 pair(chase_same_day_negated, time, none,
@@ -294,6 +312,18 @@ pair(help_same_day_voice, time, none,
     "The nurse helped the baker on Monday.", "On Monday, the baker was helped by the nurse.", yes, yes).
 pair(help_day_left_out, time, none,
     "The nurse helped the baker.", "The nurse helped the baker on Monday.", open, yes).
+pair(undated_not_and_monday, time, none,
+    "The dog did not chase the cat.", "The dog chased the cat on Monday.", open, open).
+pair(undated_not_and_not_monday, time, none,
+    "The dog did not chase the cat.", "The dog did not chase the cat on Monday.", open, open).
+pair(not_monday_and_undated, time, none,
+    "The dog did not chase the cat on Monday.", "The dog chased the cat.", open, open).
+pair(never_and_monday, time, none,
+    "The dog never chased the cat.", "The dog chased the cat on Monday.", no, no).
+pair(never_and_not_monday, time, none,
+    "The dog never chased the cat.", "The dog did not chase the cat on Monday.", yes, open).
+pair(never_and_undated_not, time, none,
+    "The dog did not chase the cat.", "The dog never chased the cat.", open, yes).
 pair(before_and_after, time, none,
     "The dog chased the cat before the rain started.", "The rain started after the dog chased the cat.", yes, yes).
 
@@ -550,6 +580,9 @@ means("Because the guard shouted, the dog did not chase the cat.",
     [ev(because, positive, [cause-ev(shout, positive, [agent-guard]), result-ev(chase, negative, [agent-dog, theme-cat])]),
      ev(shout, positive, [agent-guard]),
      ev(chase, negative, [agent-dog, theme-cat])]).
+means("The dog chased the cat, but not because the guard shouted.",
+    [ev(because, negative, [cause-ev(shout, positive, [agent-guard]), result-ev(chase, positive, [agent-dog, theme-cat])]),
+     ev(chase, positive, [agent-dog, theme-cat])]).
 means("The nurse did not help the baker because the guard shouted.",
     either([ev(because, positive, [cause-ev(shout, positive, [agent-guard]), result-ev(help, negative, [agent-nurse, theme-baker])]),
      ev(shout, positive, [agent-guard]),
@@ -560,6 +593,9 @@ means("Because the guard shouted, the nurse did not help the baker.",
     [ev(because, positive, [cause-ev(shout, positive, [agent-guard]), result-ev(help, negative, [agent-nurse, theme-baker])]),
      ev(shout, positive, [agent-guard]),
      ev(help, negative, [agent-nurse, theme-baker])]).
+means("The nurse helped the baker, but not because the guard shouted.",
+    [ev(because, negative, [cause-ev(shout, positive, [agent-guard]), result-ev(help, positive, [agent-nurse, theme-baker])]),
+     ev(help, positive, [agent-nurse, theme-baker])]).
 
 % Days
 means("The dog chased the cat on Monday.",
@@ -582,6 +618,8 @@ means("The nurse helped the baker on Tuesday.",
     [ev(help, positive, [agent-nurse, theme-baker, time-tuesday])]).
 means("On Monday, the baker was helped by the nurse.",
     [ev(help, positive, [agent-nurse, theme-baker, time-monday])]).
+means("The dog never chased the cat.",
+    [ev(chase, negative, [agent-dog, theme-cat, time-ever])]).
 means("The dog chased the cat before the rain started.",
     [ev(before, positive, [first-ev(chase, positive, [agent-dog, theme-cat]), second-ev(start, positive, [theme-rain])]),
      ev(chase, positive, [agent-dog, theme-cat]),

@@ -17,6 +17,7 @@
 :- use_module(library(plunit)).
 :- use_module(library(lists)).
 :- use_module(library(apply)).
+:- use_module(library(readutil)).
 :- use_module(fixtures/role_voice_pairs).
 :- use_module('../src/unifyweaver/grammar/bounded_grammar').
 
@@ -49,16 +50,27 @@ settle(A, B, Answer) :-
     ).
 
 conflict(A, B) :-
-    member(E, B), opposite(E, Not), member(C, A), follows(C, Not).
-
-opposite(ev(V, positive, R), ev(V, negative, R)).
-opposite(ev(V, negative, R), ev(V, positive, R)).
+    member(C, A), member(E, B), rules_out(C, E).
 
 % "The dog chased the cat" gives "the cat was chased", and "the cat was not
-% chased" gives "the dog did not chase the cat".
+% chased" gives "the dog did not chase the cat". A chase on Monday is a chase,
+% but no chase on one occasion says nothing about another.
 follows(ev(V, positive, R1), ev(V, positive, R2)) :- swapped_or_not(V, R1, R), subset(R2, R), !.
-follows(ev(V, negative, R1), ev(V, negative, R2)) :- swapped_or_not(V, R1, R), subset(R, R2), !.
-follows(ev(V, positive, R1), ev(V, negative, R2)) :- swap_cannot_hold(V), swap(R1, R), subset(R, R2), !.
+follows(ev(V, negative, R1), ev(V, negative, R2)) :- swapped_or_not(V, R1, R), covers(R, R2), !.
+follows(ev(V, positive, R1), ev(V, negative, R2)) :- swap_cannot_hold(V), swap(R1, R), covers(R, R2), !.
+
+% Saying no to R rules out Event.
+rules_out(ev(V, negative, R1), ev(V, positive, R2)) :- swapped_or_not(V, R1, R), covers(R, R2), !.
+rules_out(ev(V, positive, R1), ev(V, positive, R2)) :- swap_cannot_hold(V), swap(R1, R), covers(R, R2), !.
+
+% Everything in the first list is in the second, at the same time.
+covers(R1, R2) :-
+    when_and_rest(R1, T1, Rest1), when_and_rest(R2, T2, Rest2),
+    ( T1 == T2 -> true ; T1 == ever ),
+    subset(Rest1, Rest2).
+
+when_and_rest(R, T, Rest) :-
+    ( select(time-T0, R, Rest0) -> T = T0, Rest = Rest0 ; T = unnamed, Rest = R ).
 
 swapped_or_not(_, R, R).
 swapped_or_not(V, R0, R) :- swap_means_same(V), swap(R0, R).
@@ -126,13 +138,42 @@ words(S, Words) :-
     maplist(string_lower, Parts, Lower),
     msort(Lower, Words).
 
-% Where the parser reads a sentence in full, it must find the same roles.
+% Every reading has events in it, with nothing left unbound.
+test(readings_are_filled_in) :-
+    forall(means(S, M),
+           ( readings(S, [], Rs), assertion(ground(M)), assertion(\+ member([], Rs)),
+             assertion(forall(( member(R, Rs), member(E, R) ), E = ev(_, _, [_ | _]))) )).
+
+% The parser reads exactly these in full, so one that stops being read, or
+% starts to have other parses, fails here.
 test(parser_agrees) :-
-    findall(S, ( means(S, M),
-                 parse_sentence(S, result(complete, _, _, [parse(_, _, Facts)])),
-                 parsed_events(Facts, Got), assertion(same_events(Got, M)) ), Read),
-    length(Read, N),
-    assertion(N >= 15).
+    findall(S, ( means(S, _), parse_sentence(S, result(complete, _, _, _)) ), Read0),
+    msort(Read0, Read),
+    findall(S, parser_reads(S), Pinned0),
+    msort(Pinned0, Pinned),
+    assertion(Read == Pinned),
+    forall(( member(S, Read), once(means(S, M)) ),
+           ( parse_sentence(S, result(complete, none, counts(N, _), Parses)),
+             assertion(N == 1),
+             assertion(Parses \== []),
+             forall(member(parse(_, _, Facts), Parses),
+                    ( parsed_events(Facts, Got), assertion(same_events(Got, M)) )) )).
+
+parser_reads("The dog chased the cat.").
+parser_reads("The cat was chased by the dog.").
+parser_reads("The cat chased the dog.").
+parser_reads("The dog was chased by the cat.").
+parser_reads("The giant followed the sheep.").
+parser_reads("The sheep was followed by the giant.").
+parser_reads("The sheep followed the giant.").
+parser_reads("The giant was followed by the sheep.").
+parser_reads("The cat saw the giant.").
+parser_reads("The giant was seen by the cat.").
+parser_reads("The giant saw the cat.").
+parser_reads("The cat was seen by the giant.").
+parser_reads("The giant went to the store to buy milk.").
+parser_reads("The giant bought milk.").
+parser_reads("The giant went to the store.").
 
 % The purpose of a trip is a second event to the parser, so it is left out here.
 same_events(Got, Want) :-
@@ -147,5 +188,24 @@ plain_event(ev(V, P, R0), ev(V, P, R)) :-
 test(parser_refuses_negation) :-
     parse_sentence("The dog did not chase the cat.", result(Status, _, _, _)),
     assertion(Status == unsupported(negation)).
+
+% One row of blind readings per pair, in the same order, with this file's
+% answer and at least one reader, and no reader who disagrees.
+test(readings_match_the_pairs) :-
+    source_file(role_voice_pairs:pair_count(_), File),
+    file_directory_name(File, Dir),
+    atom_concat(Dir, '/role_voice_pairs_readings.tsv', Path),
+    read_file_to_string(Path, Text, []),
+    split_string(Text, "\n", "\r", [_Header | Lines0]),
+    exclude(==(""), Lines0, Lines),
+    findall(Id-Answer, ( member(L, Lines), split_string(L, "\t", "", [Id, Answer | _]) ), Rows),
+    findall(Id-Answer, ( pair(Id0, _, _, _, _, F, K), atom_string(Id0, Id),
+                         format(string(Answer), "~w/~w", [F, K]) ), Pairs),
+    assertion(Rows == Pairs),
+    forall(member(L, Lines),
+           ( split_string(L, "\t", "", [_, Answer | Cells]),
+             exclude(==(""), Cells, Read),
+             assertion(length(Cells, 5)),
+             assertion(sort(Read, [Answer])) )).
 
 :- end_tests(role_voice_pairs).
