@@ -20,8 +20,10 @@ Two members share a prior launch only when all of these are the same
 
 The match is made once, from a copy of the plan. What it rests on is kept in
 tuples and read-only mappings, and every call checks that these are still
-the matched ones (by identity, so the check costs no table comparison). No
-tensor is hashed or compared, so a call reads nothing back. Within a call every column has the same length
+the matched ones (by identity, so the check costs no table comparison). This
+guards the match; it does not detect every internal change. The lowered
+programs the simulator runs and the uploaded tables must not be written in
+place. No tensor is hashed or compared, so a call reads nothing back. Within a call every column has the same length
 and device, and one column is one list of rows: nothing is broadcast.
 
 Only the prior's raw outputs and status are shared, and only within one
@@ -295,8 +297,11 @@ class MethodGroupOp:
 
     def preload(self, device: Any) -> None:
         """Compile every kernel and upload every table for ``device`` now
-        rather than in the first call."""
+        rather than in the first call. ``"cuda"`` is the current device."""
         dev = R.torch.device(device)
+        if dev.type == "cuda" and dev.index is None:
+            # What is kept is found by a tensor's device, which has its index.
+            dev = R.torch.device("cuda", R.torch.cuda.current_device())
         for goal in self.group.members:
             op = self.ops[goal].op
             for k, pr in enumerate(op.rp.priors):

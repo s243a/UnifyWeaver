@@ -517,6 +517,26 @@ class GroupTest(unittest.TestCase):
         self.assertEqual(list(ops[0].rp.priors[0].torch_op()._tables), ["cpu"])
 
     @unittest.skipUnless(R.HAVE_TORCH, "needs torch")
+    def test_preload_names_the_device_index(self):
+        # A tensor's device is cuda:0, never cuda, and the caches go by it.
+        g, _ = group("near(a, b, k, _)")
+        op = G.MethodGroupOp(g)
+        o = op.ops[g.members[0]].op
+        prior = o.rp.priors[0].torch_op()
+        seen = []
+        with mock.patch.object(torch.cuda, "current_device", lambda: 1), \
+                mock.patch.multiple(o, _bad_map=lambda k, pr, d: seen.append(str(d)),
+                                    _tables_on=lambda d: seen.append(str(d)),
+                                    _kernel=lambda d: seen.append(str(d))), \
+                mock.patch.multiple(prior, tables_on=lambda d: seen.append(str(d)),
+                                    _kernel=lambda d: seen.append(str(d))):
+            op.preload("cuda")
+            self.assertEqual(seen, ["cuda:1"] * 5)
+            seen.clear()
+            op.preload("cuda:0")
+            self.assertEqual(seen, ["cuda:0"] * 5)
+
+    @unittest.skipUnless(R.HAVE_TORCH, "needs torch")
     def test_column_errors(self):
         g, cols = group("near(a, b, k, _)", "weighted_distance(a, b, w, _)")
         op, t = G.MethodGroupOp(g), tensors(cols)

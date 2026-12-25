@@ -16,17 +16,22 @@ Checks, each printed as PASS / FAIL, on ``near(a, b, k, _)``,
 prior launch is on b and c), with bad IDs and values past exact mode:
 
 1. after ``preload``, a call matches the simulator row for row and each
-   member's op alone, with 2 prior launches in place of 4;
+   member's op alone, with 2 prior launches in place of 4, and compiles and
+   uploads nothing more;
 2. a warmed call runs with no host sync;
 3. the same on a non-default stream with other work queued on it first;
 4. ``checked`` with a member whose own recursion passes its bound: its rows
    go to SWI, the others stay, all from one prior launch;
 5. two streams with work queued first each run the group on inputs of their
-   own; then the group, its tables and its inputs are dropped and their memory
-   is allocated and overwritten on a third stream before either has run. The
-   results still match. The same with ``record_stream`` left out is printed
-   as a control: it shows whether the check can see an early free, and is not
-   a pass or a fail.
+   own; then the group, its tables and its inputs are dropped, and as much
+   memory is allocated and overwritten on a third stream while both still
+   wait. The tables' memory is not reused before they ran, and the results
+   still match.
+
+``--control`` runs only check 5's steps with ``record_stream`` left out, in a
+process of its own since it reads freed memory on purpose. It tells whether
+the check can see an early free: the memory was reused while both streams
+waited, or the control is inconclusive. It is not a pass or a fail.
 
 Then, not a check: the warmed time of the group against the members one
 after another at 20,000 and 262,144 rows (CUDA events, median of 7 rounds in
@@ -91,14 +96,19 @@ def matches(name, got, want) -> bool:
 def check1(g, op, cols) -> bool:
     t = columns(cols)
     op.preload(DEV)
+    before = kept(op)
     log = []
     with TG.counted(TD.TreeDistanceOp, "forward_rows", log):
         got = TG.as_lists(op(t))
+    after = kept(op)
+    loaded = after.keys() == before.keys() and all(after[k] is before[k] for k in after)
+    if not loaded:
+        print(f"  loaded after preload: {sorted(after.keys() - before.keys())}")
     alone = {goal: PM.MethodChainOp(g.chains[goal])(stacked(g, goal, t)) for goal in g.members}
     if len(log) != 2:
         print(f"  {len(log)} prior launches, not 2")
     return (matches("simulator", got, simulated(g, cols))
-            and matches("alone", got, TG.as_lists(alone)) and len(log) == 2)
+            and matches("alone", got, TG.as_lists(alone)) and len(log) == 2 and loaded)
 
 
 def check2(g, op, cols) -> bool:
@@ -145,20 +155,34 @@ def check4() -> bool:
     return ok and any(w["method"] == "host(swi)" for w in want[g.members[0]])
 
 
+def kept(op):
+    """The op's kernels and uploaded tensors, by cache and key."""
+    out = {}
+    for goal, o in op.ops.items():
+        caches = {"tables": o.op._tables, "kernels": o.op._kernels, "maps": o.op._maps}
+        for k, pr in enumerate(o.op.rp.priors):
+            caches[f"prior {k} tables"] = pr.torch_op()._tables
+            caches[f"prior {k} kernels"] = pr.torch_op()._kernels
+        out.update({(goal, c, key): v for c, d in caches.items() for key, v in d.items()})
+    return out
+
+
 def dropped_early(cols, want):
     """Two streams' results when everything the launches read is freed while
-    they wait: whether each equals ``want``, and whether they did wait."""
+    they wait: whether each equals ``want``, whether both streams still
+    waited after the overwriting, and whether it took the tables' memory."""
     g, _ = TG.group(*GOALS)
     op = G.MethodGroupOp(g)
     op.preload(DEV)                                  # tables on the default stream
-    results, waited = [], []
     streams = [torch.cuda.Stream(), torch.cuda.Stream()]
-    inputs = []
+    inputs, results = [], []
     for s in streams:
         with torch.cuda.stream(s):
             inputs.append(columns(cols))
             op(inputs[-1])                           # warm
     torch.cuda.synchronize()
+    spans = [(v.data_ptr(), v.data_ptr() + v.nbytes) for (_g, cache, _k), v in kept(op).items()
+             if "kernels" not in cache]
     for s, t in zip(streams, inputs):
         with torch.cuda.stream(s):
             torch.cuda._sleep(600_000_000)           # about 0.3 s or more
@@ -168,22 +192,30 @@ def dropped_early(cols, want):
     gc.collect()
     churn = [torch.full((n,), 9.0, device=DEV) for n in [128] * 4000 + [1024] * 200]
     torch.cuda.current_stream().synchronize()        # the overwriting is done
-    waited = [not s.query() for s in streams]
+    waited = all([not s.query() for s in streams])
+    reused = any(c.data_ptr() < hi and lo < c.data_ptr() + c.nbytes
+                 for c in churn for lo, hi in spans)
     torch.cuda.synchronize()
-    del churn
-    return [TG.as_lists(r) == want for r in results], waited
+    return [TG.as_lists(r) == want for r in results], waited, reused
 
 
 def check5(g, cols) -> bool:
-    want = simulated(g, cols)
-    ok, waited = dropped_early(cols, want)
-    if not all(waited):
-        print(f"  the launches did not wait for the overwriting: {waited}")
+    ok, waited, reused = dropped_early(cols, simulated(g, cols))
+    if not all(ok) or not waited or reused:
+        print(f"  results equal {ok}, both streams still waiting {waited}, "
+              f"table memory reused while they waited {reused}")
+    return all(ok) and waited and not reused
+
+
+def control(g, cols) -> int:
     with mock.patch.object(TD, "on_current_stream", lambda t: t):
-        control, control_waited = dropped_early(cols, want)
-    seen = "sees" if all(control_waited) and not all(control) else "does NOT see"
-    print(f"  control, without record_stream: the check {seen} an early free")
-    return all(ok) and all(waited)
+        ok, waited, reused = dropped_early(cols, simulated(g, cols))
+    print(f"  results equal {ok}, both streams still waiting {waited}, "
+          f"table memory reused while they waited {reused}")
+    print("PTX_GROUP_CONTROL " + (
+        "INCONCLUSIVE" if not (waited and reused) else
+        "WRONG RESULTS SEEN" if not all(ok) else "REUSE SEEN, RESULTS UNCHANGED"))
+    return 0
 
 
 def timing(g, op, cols) -> None:
@@ -221,10 +253,15 @@ def timing(g, op, cols) -> None:
 
 
 def main() -> int:
+    if CPU and "--control" in sys.argv[1:]:
+        print("--control needs the GPU")
+        return 2
     if not CPU and not torch.cuda.is_available():
         print("no CUDA device")
         return 2
     g, cols = TG.group(*GOALS)
+    if "--control" in sys.argv[1:]:
+        return control(g, cols)
     op = G.MethodGroupOp(g)
     checks = [("shared launch, parity", lambda: check1(g, op, cols))]
     if not CPU:

@@ -2053,7 +2053,9 @@ of these are the same **[dot]**:
 The match is made once, from a copy of the plan. No tensor is hashed or
 compared, so a call still reads nothing back. What the match rests on is
 kept in tuples and read-only mappings, and every call checks that none of it
-was replaced since, on the simulator too; a changed group is refused. The
+was replaced since, on the simulator too; a changed group is refused. That
+guards the match, not every internal change: the lowered programs that the
+simulator runs, and the uploaded tables, must not be written in place. The
 prior's op is built for the member's own target and PTX version and must be
 the planned kernel. `[near(a, b, k, _),
 weighted_distance(b, a, w, _)]` makes two launches: the distance is the
