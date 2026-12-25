@@ -70,7 +70,10 @@ main :- getenv('UW_TEST_EXIT', A), atom_number(A, N), halt(N).
     }
     & "$bin\uw.ps1" doctor
     Assert-UwExit 2 'PowerShell without SWI'
-    & "$bin\uw.cmd" doctor
+    # Windows gives every new cmd.exe the real ProgramFiles again, so run a copy
+    # of uw.cmd that looks in folders that don't exist.
+    Set-Content "$root\noswi.cmd" (Get-Content -Raw "$bin\uw.cmd").Replace('\swipl\bin\', '\no-swipl\bin\')
+    & "$root\noswi.cmd" doctor
     Assert-UwExit 2 'CMD without SWI'
     foreach ($name in 'PATH','ProgramFiles','ProgramFiles(x86)','LOCALAPPDATA') {
         [Environment]::SetEnvironmentVariable($name, $saved[$name])
