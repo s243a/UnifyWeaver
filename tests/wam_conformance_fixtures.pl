@@ -1030,6 +1030,10 @@ conformance_query(goal_cut, 'clg_ok/1', [wrong], false).
 % any other goal: an X register does not outlive the call (goal_var_reg/5 in
 % wam_target.pl). tests/test_wam_target.pl checks the compiled code.
 %
+% No shape builds T while A2 still holds an unbound head variable that T does
+% not contain: F# binds that variable to T, an older fault with or without
+% arg/3 (addToBuilder in fsharp_wam_bindings.pl, "KNOWN OPEN BUG").
+%
 % arl_clob/8 writes many registers. As above, `all` needs every shape right
 % and `wrong` one wrong answer; query arl_ok/1 with a shape's name to find the
 % one that fails.
@@ -1047,18 +1051,18 @@ user:arl_two(Y) :-
     T = f(a, b), arg(2, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8),
     user:arl_clob(Z, Z, 3, 4, 5, 6, 7, 8), Y = g(Z, T).
 % The argument is a variable: Z is that same variable, before and after.
-user:arl_alias(V, Y) :-
+user:arl_alias(Y, V) :-
     T = f(V, b), arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8),
     Z == V, V = c, Y = Z.
 % The output is bound already: arg/3 compares.
-user:arl_bound(Z, Y) :- T = f(a, b), Z = a, arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = Z.
-user:arl_bound(Z, Y) :- T = f(a, b), Z = b, arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = Z.
+user:arl_bound(Z, Y) :- Z = a, T = f(a, b), arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = Z.
+user:arl_bound(Z, Y) :- Z = b, T = f(a, b), arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = Z.
 user:arl_nested(Y) :-
     T = f(g(a), b), arg(1, T, U), arg(1, U, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = h(U, Z).
 user:arl_pair(Y) :-
     T = f(a, b), arg(1, T, P), arg(2, T, Q), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = P-Q.
 % arg/3 after a call, and another call after it.
-user:arl_mid(X, Y) :- T = f(X, b), user:arl_k(X, _), arg(1, T, Z), user:arl_k(Z, W), Y = Z-W.
+user:arl_mid(Y, X) :- T = f(X, b), user:arl_k(X, _), arg(1, T, Z), user:arl_k(Z, W), Y = Z-W.
 % The later call has a second answer.
 user:arl_retry(X, Y) :- T = f(a, b), arg(1, T, Z), user:arl_k(X, W), Y = Z-W.
 
@@ -1068,11 +1072,11 @@ user:arl_ok(all) :-
 user:arl_ok(wrong) :- user:arl_one(Y), Y = b.
 user:arl_ok(one) :- user:arl_one(Y), Y == a.
 user:arl_ok(two) :- user:arl_two(Y), Y == g(b, f(a, b)).
-user:arl_ok(alias) :- user:arl_alias(V, Y), Y == c, V == c.
+user:arl_ok(alias) :- user:arl_alias(Y, V), Y == c, V == c.
 user:arl_ok(bound) :- user:arl_bound(_, Y), Y == a, \+ user:arl_bound(b, _).
 user:arl_ok(nested) :- user:arl_nested(Y), Y == h(g(a), a).
 user:arl_ok(pair) :- user:arl_pair(Y), Y == a-b.
-user:arl_ok(mid) :- user:arl_mid(2, Y), Y == 2-two.
+user:arl_ok(mid) :- user:arl_mid(Y, 2), Y == 2-two.
 user:arl_ok(retry) :-
     findall(X-Y, user:arl_retry(X, Y), L), L = [X1-Y1, X2-Y2],
     X1 == 1, Y1 == a-one, X2 == 2, Y2 == a-two.

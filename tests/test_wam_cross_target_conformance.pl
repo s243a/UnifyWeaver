@@ -415,7 +415,8 @@ ct_xfail(haskell, nan_ident).
 %     delegated to step via emit_one_fs(builtin_call). No remaining
 %     fsharp / fsharp_functions ct_xfail or ct_skip.
 %   - arg_part: F#'s Arg step compares a bound result with the argument
-%     instead of unifying them. By reading; run_wam_fsharp_tests.pl runs it.
+%     instead of unifying them (measured 2026-12-25, dotnet 8.0.134).
+%     run_wam_fsharp_tests.pl runs it.
 ct_xfail(fsharp, arg_part).
 ct_xfail(fsharp_functions, arg_part).
 
