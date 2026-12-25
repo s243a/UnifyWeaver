@@ -110,8 +110,9 @@
 %% ptx_body_shape(+Name/Arity, +Program, -Report)
 ptx_body_shape(PI, Program0, Report) :-
     must_be(list, Program0),
-    ptx_fold_program(Program0, Program),     % the steps of folds over flat terms (§10.9)
-    build_ctx(Program, Ctx),
+    ptx_fold_program(Program0, Program, Taken),   % the steps of folds over flat terms (§10.9)
+    build_ctx(Program, Ctx0),
+    Ctx = Ctx0.put(fold_names_taken, Taken),
     (   PI = Name/Arity, atom(Name), integer(Arity)
     ->  true
     ;   type_error(predicate_indicator, PI)
@@ -802,7 +803,7 @@ list_built(L, Reader, St, Shape, N) :-
 %   - What the closure adds to the call is bound, and the step is not a
 %     predicate this clause is part of.
 fold_step(S, ES, A0, A, Env, Counts, St0, SS, Labels) :-
-    Env = env(_, _, _, Stack),
+    Env = env(_, _, Ctx, Stack),
     (   ptx_term_shape(A0, AS, A0s), forall(member(X, A0s), bound_or_atomic(X, St0))
     ->  true
     ;   refuse(fold_seed(A0))
@@ -816,6 +817,8 @@ fold_step(S, ES, A0, A, Env, Counts, St0, SS, Labels) :-
     ->  true
     ;   refuse(meta_call(S))
     ),
+    PI = New/_,
+    (   memberchk(New, Ctx.fold_names_taken) -> refuse(fold_step_name_taken(New)) ; true ),
     S =.. [_|Extra],
     (   member(X, Extra), var(X), \+ is_bound(X, St0) -> refuse(fold_closure_unbound(S)) ; true ),
     (   memberchk(PI, Stack) -> refuse(mutual_recursion(PI)) ; true ),
@@ -1203,6 +1206,7 @@ shape_reason_tier(fold_seed(_), host).
 shape_reason_tier(fold_result(_), host).
 shape_reason_tier(fold_closure_unbound(_), host).
 shape_reason_tier(fold_step_shape(_), host).
+shape_reason_tier(fold_step_name_taken(_), host).
 shape_reason_tier(fold_step_nondeterministic(_), host).
 shape_reason_tier(unbounded(_), host).
 shape_reason_tier(unbounded(_, _), host).

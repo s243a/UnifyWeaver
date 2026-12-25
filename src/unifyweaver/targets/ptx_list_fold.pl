@@ -25,11 +25,15 @@
 %
 %   'closer/3 on (-)/2 into (-)/2'(Y, D, _, D0, Y, D) :- D < D0.
 %
-% ptx_fold_program/2 adds those clauses to the program. The oracle
+% ptx_fold_program/3 adds those clauses to the program. The new name is
+% reserved: a program that uses it already, as it may quoted, has its fold
+% refused, so a call can't reach the author's clauses by accident ([dot] on
+% #4623). So the program given is the author's, never one already rewritten.
+% The oracle
 % (ptx_row_oracle.pl) doesn't use this file: it calls the author's clauses.
 
 :- module(ptx_list_fold, [
-    ptx_fold_program/2,        % +Program, -Program with the rewritten steps
+    ptx_fold_program/3,        % +Program, -Program with the rewritten steps, -Taken
     ptx_term_shape/3,          % +Term, -Shape, -Fields
     ptx_max_fields/1,          % -N
     ptx_fold_step/6            % +Step, +ElemShape, +AccShape, -PI, -Goal, -Args
@@ -87,18 +91,25 @@ step_name(PI, ES, AS, Name) :-
 shape_text(scalar, integers).
 shape_text(F/N, T) :- format(atom(T), '~q', [F/N]).
 
-%% ptx_fold_program(+Program0, -Program)
+%% ptx_fold_program(+Program0, -Program, -Taken)
 %  Program0 and, for every foldl/4 in it over a list of flat terms or into a
-%  flat accumulator, the step's clauses for those shapes. Applied twice it
-%  adds nothing. A program with its own foldl/4 is left as it is.
-ptx_fold_program(P0, P) :-
+%  flat accumulator, the step's clauses for those shapes. Taken holds the
+%  names of rewritten steps that Program0 itself uses, anywhere and at any
+%  arity: a fold that needs one is to be refused. A program with its own
+%  foldl/4 is left as it is.
+ptx_fold_program(P0, P, Taken) :-
     (   defines(P0, foldl/4)
-    ->  P = P0
+    ->  P = P0, Taken = []
     ;   findall(U, ( member(C, P0), clause_use(C, U) ), Us0),
         sort(Us0, Us),
-        add_steps(Us, P0, [], Added),
+        add_steps(Us, P0, [], Names, [], Added),
+        include(names_in(P0), Names, Taken),
         (   Added == [] -> P = P0 ; append(P0, Added, P) )
     ).
+
+names_in(P0, Name) :-
+    member(C, P0), sub_term(T, C), nonvar(T),
+    ( T == Name ; compound(T), compound_name_arity(T, Name, _) ), !.
 
 defines(P, N/A) :-
     functor(H, N, A),
@@ -108,12 +119,11 @@ defines(P, N/A) :-
     ;   member((:- dynamic(Ds)), P), sub_term(X, Ds), X == N/A
     ), !.
 
-add_steps([], _, Added, Added).
-add_steps([use(Name/A, ES, AS)|Us], P0, Added0, Added) :-
+add_steps([], _, Names, Names, Added, Added).
+add_steps([use(Name/A, ES, AS)|Us], P0, Names0, Names, Added0, Added) :-
     step_name(Name/A, ES, AS, New),
-    (   ( member(C0, P0) ; member(C0, Added0) ),
-        clause_head(C0, H0), functor(H0, New, _)
-    ->  add_steps(Us, P0, Added0, Added)
+    (   memberchk(New, Names0)
+    ->  add_steps(Us, P0, Names0, Names, Added0, Added)
     ;   functor(H, Name, A),
         findall(C, ( member(C1, P0), clause_head(C1, H1), subsumes_term(H, H1),
                      step_clause(C1, New, A, ES, AS, C) ), Cs),
@@ -121,7 +131,7 @@ add_steps([use(Name/A, ES, AS)|Us], P0, Added0, Added) :-
         % A step may fold too, over lists of its own.
         findall(U, ( member(C, Cs), clause_use(C, U) ), Us1),
         append(Us, Us1, Us2),
-        add_steps(Us2, P0, Added1, Added)
+        add_steps(Us2, P0, [New|Names0], Names, Added1, Added)
     ).
 
 clause_head(C, H) :-
@@ -147,7 +157,9 @@ clause_use(C, use(Name/A, ES, AS)) :-
 % in the body too, and a unification of two such terms becomes one of each
 % field. An argument of another shape can't match any element: the clause is
 % kept as a goal that the classifier refuses, not dropped ([dot]: an
-% unsupported shape is a refusal).
+% unsupported shape is a refusal). So is one where a variable stands both for
+% a pair and for a field, an integer or an argument of the closure: looked at
+% after all three are spread, since the last can bind the first's.
 step_clause(C0, New, A, ES, AS, C) :-
     copy_term(C0, C1),
     ( C1 = (H :- B) -> true ; H = C1, B = true ),
@@ -156,13 +168,15 @@ step_clause(C0, New, A, ES, AS, C) :-
     length(Extra, K),
     append(Extra, [E, A0, A1], Args),
     foldl(spread, [E-ES, A0-AS, A1-AS], Fs, []-[], _-Bad),
-    append([Extra|Fs], NewArgs),
-    H2 =.. [New|NewArgs],
-    (   Bad = [T|_]
-    ->  B2 = '$fold_step_shape'(T)
-    ;   split_unify(B, B1),
+    append([Extra|Fs], NewArgs0),
+    (   ( Bad = [T|_] ; member(T, NewArgs0), compound(T) )
+    ->  same_length(NewArgs0, NewArgs),
+        B2 = '$fold_step_shape'(T)
+    ;   NewArgs = NewArgs0,
+        split_unify(B, B1),
         ( B1 == true -> B2 = (true, true) ; B2 = B1 )     % a rule, never a fact table
     ),
+    H2 =.. [New|NewArgs],
     C = (H2 :- B2).
 
 spread(T-Shape, Fields, X-Bad0, X-Bad) :-

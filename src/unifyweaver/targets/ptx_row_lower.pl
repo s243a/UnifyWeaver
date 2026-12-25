@@ -149,12 +149,12 @@ fp32_exact_max(16777216).
 %  outside 1..N makes the row bad(its position) ([dot] on #4528).
 ptx_row_lower(PI, Program0, Facts, Options, Export) :-
     ptx_row_source(Options),
-    ptx_fold_program(Program0, Program),       % the steps of folds over flat terms (§10.9)
-    ptx_body_shape(PI, Program, Report),
+    ptx_body_shape(PI, Program0, Report),
     (   Report.verdict == lowerable
     ->  true
     ;   refuse(classifier(Report.verdict))
     ),
+    ptx_fold_program(Program0, Program, _),    % the steps of folds over flat terms (§10.9)
     % Only a named prior launch reads max_depth(K); it is no bound for a
     % recursion that is lowered from its clauses.
     (   memberchk(max_depth(K), Options),
@@ -163,7 +163,7 @@ ptx_row_lower(PI, Program0, Facts, Options, Export) :-
     ;   true
     ),
     ptx_load_facts(Report, Program, Facts, Loaded0),
-    named_obligations(Report, Program, NamedObls),
+    named_obligations(Report, Program0, NamedObls),
     findall(load_check(tree(RP, PP)), member((:- ptx_tree(RP, PP)), Program), TreeObls),
     append(NamedObls, TreeObls, ExtraObls),
     ptx_check_obligations(ExtraObls, Loaded0.tables),
@@ -2573,13 +2573,15 @@ fold_slot(Step, ES, AS, Ctx, Stack, Env0, e(O, Vs, Ps, _),
 
 bind_field(X, W-P, Env0, Env) :- env_put(Env0, X, W, P, Env).
 
-% The step's value where it ran, else the accumulator as it was.
+% The step's value where it ran, else the accumulator as it was. The ID
+% status is merged even where the step always runs: a seed that is no ID stays
+% in it ([dot] on #4623).
 next_acc(Go, Env, X, W0-P0, W-P, St0, St) :-
     (   env_get(Env, X, W1, P1) -> true ; refuse(output_not_bound(X)) ),
     (   W1 == W0 -> W = W0, St = St0
     ;   select(Go, W1, W0, W, St0, St)
     ),
-    ( Go == 1 -> P = P1 ; pos_merge(P0, P1, P) ).
+    pos_merge(P0, P1, P).
 
 % list_pack(+Options, -Pack): store (the default) or select.
 %

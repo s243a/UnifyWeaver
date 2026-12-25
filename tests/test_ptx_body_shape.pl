@@ -583,19 +583,21 @@ test(fold_program, [nondet]) :-
            (q(X, B) :- findall(Y-D, r(X, Y, D), L), foldl(s(1), L, 0-0, B)),
            (s(K, E, B0, B) :- B0 = _-V0, ( V0 < K -> B = E ; B = B0 )),
            s(_, 1-2, _, 0-0) ],
-    ptx_list_fold:ptx_fold_program(P0, P),
+    ptx_list_fold:ptx_fold_program(P0, P, Taken),
+    Taken == [],
     append(P0, [C1, C2], P),
     N = 's/4 on (-)/2 into (-)/2',
     C1 = (H1 :- (B01 = _, B02 = V0), ( V0 < K -> (B1 = E1, B2 = E2) ; (B1 = B01, B2 = B02) )),
     H1 =.. [N, K, E1, E2, B01, B02, B1, B2],
     C2 = (H2 :- true, true),
     H2 =.. [N, _, 1, 2, _, _, 0, 0],
-    ptx_list_fold:ptx_fold_program(P, P2), P2 == P.
+    % The program given has to be the author's: these names are reserved.
+    ptx_list_fold:ptx_fold_program(P, _, Taken2), Taken2 == [N].
 
 test(fold_program_own_foldl) :-
     pair_fold(P0),
     append(P0, [foldl(_, _, A, A)], P),
-    ptx_list_fold:ptx_fold_program(P, P1), P1 == P.
+    ptx_list_fold:ptx_fold_program(P, P1, Taken), P1 == P, Taken == [].
 
 test(findall_in_callee, [true(Why == findall_not_in_top_clause)]) :-
     ptx_body_shape(p/2,

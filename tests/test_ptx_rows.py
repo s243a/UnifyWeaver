@@ -2353,6 +2353,43 @@ rise(Y-D, s(N0, S0, P), s(N, S, Y)) :- N is N0 + 1, ( D > P -> S is S0 + D ; S =
 :- ptx_id_inputs(alternate/2, [1]).
 alternate(X, T) :- findall(f(D), hop(X, _, D), L), foldl(twice_less, L, f(1), f(T)).
 twice_less(f(D), f(A0), f(A)) :- ( D =:= 0 -> A = A0 ; A is A0 * 2 - D ).
+
+% One variable in two of the step's arguments ([dot] on #4623): it compares.
+% Between a pair, the accumulator and the result; in a pair; between a pair
+% and the closure; between a field and the accumulator's; for whole pairs.
+:- mode(one_key(+, -)).
+:- ptx_id_inputs(one_key/2, [1]).
+one_key(X, T) :- findall(Y-D, ( hop(X, Y, D), Y > 1 ), L), nth0(0, L, K-_), foldl(same_key, L, K-0, _-T).
+same_key(Y-D, Y-A0, Y-A) :- A is A0 + D.
+:- mode(all_loops(+, -)).
+:- ptx_id_inputs(all_loops/2, [1]).
+all_loops(X, T) :- findall(Y-D, hop(X, Y, D), L), foldl(loop_step, L, 0, T).
+loop_step(Y-Y, A0, A) :- A is A0 + Y.
+:- mode(all_at(+, +, -)).
+:- ptx_id_inputs(all_at/3, [1]).
+all_at(X, K, T) :- findall(Y-D, hop(X, Y, D), L), foldl(at_key(K), L, 0, T).
+at_key(K, K-D, A0, A) :- A is A0 + D.
+:- mode(linked(+, +, -, -)).
+:- ptx_id_inputs(linked/4, [1]).
+linked(X, S, Y, D) :- findall(Y1-D1, ( hop(X, Y1, D1), Y1 > 1 ), L), foldl(link, L, 0-S, Y-D).
+link(Y-D, A-D, Y-D1) :- D1 is D + A * 0.
+:- mode(all_same(+, -, -)).
+:- ptx_id_inputs(all_same/3, [1]).
+all_same(X, Y, D) :- findall(Y1-D1, ( hop(X, Y1, D1), Y1 > 1 ), L), nth0(0, L, A-B), foldl(identical, L, A-B, Y-D).
+identical(E, E, E).
+% No pair may be stored at all.
+:- mode(no_pairs(+, -)).
+:- ptx_id_inputs(no_pairs/2, [1]).
+:- ptx_list_output(no_pairs/2, 2, max_length(0)).
+no_pairs(X, L) :- findall(Y-D, hop(X, Y, D), L).
+:- mode(no_scaled_pairs(+, -)).
+:- ptx_id_inputs(no_scaled_pairs/2, [1]).
+:- ptx_list_output(no_scaled_pairs/2, 2, max_length(0)).
+no_scaled_pairs(X, L) :- findall(Y-Z, ( hop(X, Y, _), Z is Y * 4000000 ), L).
+:- mode(no_scaled(+, -)).
+:- ptx_id_inputs(no_scaled/2, [1]).
+:- ptx_list_output(no_scaled/2, 2, max_length(0)).
+no_scaled(X, L) :- findall(Z, ( hop(X, Y, _), Z is Y * 4000000 ), L).
 """
 # 1: five neighbours, a tie for the nearest (3 and 5 at -2), 4 at 4. 2: a real
 # 0 in the distance, equal pairs. 3: one, itself. 4: none. 5: a distance equal
@@ -2383,8 +2420,12 @@ FOLD_CASES = {
     "nearer_to/3": [[x, y] for x in AGG_IDS for y in AGG_IDS], "most_reach/2": _XS,
     "reaches/2": _XS, "none_is/3": _XKS, "chase/2": _XS,
     "low_high/3": _XS, "rises/4": _XS, "alternate/2": _XS,
+    "one_key/2": _XS, "all_loops/2": _XS, "all_at/3": _XKS, "linked/4": _XKS, "all_same/3": _XS,
 }
 PAIR_CASES = {**PAIR_READ_CASES, **FOLD_CASES}
+
+
+WIDTH_ZERO = ("no_pairs/2", "no_scaled_pairs/2", "no_scaled/2")
 
 
 def pair_lower(pred, options=None):
@@ -2581,6 +2622,21 @@ q(X, I, L, N, A, B) :-
                     R.lower([], "p/3", PAIR_FACTS, options={"list_pack": pack}, program_text=PAIRS
                             + two + f"p(T, X, L) :- T =< 0, findall({other}, hop(X, _, D), L).\n")
                 self.assertIn("list_output_not_a_list_in_every_clause", str(cm.exception))
+
+    def test_width_zero(self):
+        # [dot] on #4623: with M = 0 no kernel has a column to store in or to
+        # fill, whichever packing is asked for. No answers give the empty
+        # list, any answer an incomplete row, and an answer's error wins.
+        ids = [[x] for x in range(1, 7)]
+        for pred in WIDTH_ZERO:
+            for pack in ("store", "select"):
+                rp, got, _ = self.run_pred(pred, ids, {"list_pack": pack})
+                self.assertEqual(rp.outputs, ["out_2_len", "bad"])
+                self.assertNotIn("FILL", rp.ptx)
+                self.assertEqual(got[3]["outputs"], [[]])
+                self.assertEqual({g["status"] for g in got[:3] + got[4:]},
+                                 {"incomplete"} if pred == "no_pairs/2"
+                                 else {"incomplete", "check_failed"}, pred)
 
     def refused(self, cases, base=PAIRS):
         two = ":- mode(p(+, -)).\n:- ptx_id_inputs(p/2, [1]).\n"
@@ -2792,7 +2848,33 @@ foldl(A, B, C, D) :- D is A * 100 + B * 10 + C.
             # A clause of the step that no element or accumulator can match.
             ("p(X, T) :- " + lst + "foldl(odd, L, 0, T).\nodd(_+_, A, A).", "fold_step_shape"),
             ("p(X, T) :- " + lst + "foldl(odd, L, 0-0, T-_).\nodd(_, none, 0-0).", "fold_step_shape"),
-            ("p(X, T) :- " + lst + "foldl(odd, L, 0, T).\nodd(_, A-_, A).", "compound_term"),
+            ("p(X, T) :- " + lst + "foldl(odd, L, 0, T).\nodd(_, A-_, A).", "fold_step_shape"),
+            # One variable for a pair and for an integer, whichever argument
+            # comes first ([dot] on #4623).
+            *[("p(X, T) :- " + lst + f"foldl({odd}.", "fold_step_shape") for odd in (
+                "odd, L, 0, T).\nodd(E, E, E)", "odd, L, 0, T).\nodd(E, _, E)",
+                "odd, L, 0-0, T-_).\nodd(E, E-_, 1-1)", "odd, L, 0-0, T-_).\nodd(Y-_, _, Y)",
+                "odd, L, 0-0, T-_).\nodd(Y-_, Y, 1-1)", "odd(X), L, 0, T).\nodd(K, K, A, A)",
+                "odd(X), L, 0-0, T-_).\nodd(K, _, K, K)")],
+            # The rewritten step's name is reserved, at any arity and also
+            # where it is only called ([dot] on #4623).
+            ("p(X, T) :- " + lst + "foldl(add, L, 0, T).\n'add/3 on (-)/2 into integers'(_, _, _, 7).",
+             "fold_step_name_taken"),
+            ("p(X, T) :- " + lst + "foldl(add, L, 0, T).\n'add/3 on (-)/2 into integers'(7).",
+             "fold_step_name_taken"),
+            ("p(X, T) :- " + lst + "foldl(add, L, 0, A), 'add/3 on (-)/2 into integers'(1, 2, A, T).",
+             "fold_step_name_taken"),
+            # Two proofs below the step, also inside an aggregate, and guards
+            # that overlap.
+            *[(start + "\n" + two, "fold_step_nondeterministic") for two in (
+                "s(Y-_, A, A) :- twice(Y).\ntwice(Y) :- parent(Y, _).\ntwice(Y) :- parent(Y, _).",
+                "s(Y-_, A, A) :- Y > 1.\ns(Y-_, A, A) :- Y > 2.")
+              for start in ("p(X, T) :- " + lst + "foldl(s, L, 0, T).",
+                            "p(X, T) :- aggregate_all(count, ( hop(X, Z, _), "
+                            "findall(Y-D, hop(Z, Y, D), L), foldl(s, L, 0, _) ), T).")],
+            # The step always runs here, and the seed's 0 is still no ID.
+            ("p(X, P) :- findall(X-1, true, L), foldl(latest, L, 0, Q), parent(Q, P).\nlatest(Y-_, _, Y).",
+             "key_not_a_declared_id_input"),
             ("p(X, T) :- " + lst + "foldl(odd, L, 0, T).\nodd(P, A, A) :- P == 1.",
              "insufficiently_instantiated"),
             # Lists it can't go over, and a list in more than the list's place.
@@ -4668,6 +4750,11 @@ class TorchInKernelTest(unittest.TestCase):
 
 @unittest.skipUnless(HAVE_SWIPL and shutil.which("ptxas"), "needs swipl and ptxas")
 class PtxasTest(unittest.TestCase):
+    def test_width_zero_assembles(self):
+        for pred in WIDTH_ZERO:
+            for pack in ("store", "select"):
+                self.assemble(pair_lower(pred, {"list_pack": pack}), 3)
+
     def assemble(self, export, opt):
         self.assemble_text(R.RowPredicate(export).ptx, opt)
 

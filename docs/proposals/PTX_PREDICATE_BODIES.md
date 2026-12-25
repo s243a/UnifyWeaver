@@ -1826,7 +1826,8 @@ each field, never one for the pair.
   `functor` and `fields`; `RowPredicate.head_values` gives each pair as the
   list of its fields, `[Y, D]`. When several clauses build the output, their
   templates must have one shape. More than `M` answers make the row
-  `incomplete` before anything reads or folds the list, as in §10.4.
+  `incomplete` before anything reads or folds the list, as in §10.4. With
+  `max_length(0)` there is only the length, whichever packing is asked for.
 - *Reading.* `nth0(I, L, Y-D)` and `nth1/3` take a pattern of the template's
   functor and arity, and unify it field by field: a new variable takes the
   field's value and its ID status, and a bound one, an integer, or a variable
@@ -1856,7 +1857,7 @@ of integers or of flat terms.
 - *ID status,* per field, is the merge over the seed and every step
   **[dot]**. A nearest neighbour seeded from the list's own first pair can key
   the next lookup or a recursive call. One seeded with 0 can't, even if every
-  step replaces it.
+  step replaces it, and even where a step always runs.
 - *The step* is an atom or a closure whose extra arguments are bound
   (`foldl(count_over(K), L, 0, N)`). It may look up tables, aggregate, call
   other rules, or build and fold a list of its own. It must have at most one
@@ -1870,8 +1871,12 @@ of integers or of flat terms.
   predicate of six arguments, and classifier and lowering see only that one.
   In a body, a variable that stands for a whole pair may be unified with a
   pair (`B = Y-D`) or with another such variable; any other use is refused. So
-  is a clause whose argument no element can match (`fold_step_shape`). The
-  oracle does not use the rewriting: it calls the author's clauses.
+  is a clause whose argument no element can match (`fold_step_shape`), or
+  where one variable stands for a pair and for an integer. A variable used
+  twice in the head is compared, as in SWI. The new predicate is named
+  `'closer/3 on (-)/2 into (-)/2'`, and that name is reserved: a program that
+  uses it itself is refused (`fold_step_name_taken`) **[dot]**. The oracle
+  does not use the rewriting: it calls the author's clauses.
 - *Where.* Wherever a list can be read: a callee, an aggregate's goal, a
   branch, under `\+`, before the recursive call of a resumed site. A bounded
   recursion inside the step is unrolled, and one there keeps the site around
@@ -1902,7 +1907,7 @@ list as an output, beside the integer `list` of §10.7:
 **Not measured yet:** the GPU. Check 28 and the benchmark's `--folds` roles
 are written and have only run against the simulator.
 
-Tests: `PairListTest` and `FoldTest` in `tests/test_ptx_rows.py` (41
+Tests: `PairListTest` and `FoldTest` in `tests/test_ptx_rows.py` (49
 predicates against SWI through the oracle, and a sample against plain SWI on
 the author's text; every list option; raw columns; a bad value in either field
 of the last pair; the order of failures and errors; looped passes; random
