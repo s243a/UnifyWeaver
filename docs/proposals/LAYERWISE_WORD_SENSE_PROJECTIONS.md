@@ -358,6 +358,8 @@ What it saw **[ours, exploratory]**, on crossed sentences that no arm trained on
 
 # Development pool (step 5a, planned)
 
+*Reviewed by dot on Dec 25: cleared for writing and blind review, not yet for a BERT run.*
+
 A small set of new sentences with clue marks. It is the first place where C3 to C5 can run. **It is for development only:** it sizes H1 and tests the writing rules. It can't support any hypothesis, and none of its sentences may enter the locked test.
 
 ## D1. What it may and may not settle
@@ -380,9 +382,9 @@ Sixteen words with two senses each: the eight we have and eight more. All are si
 | Cold temperature, *cold* | *cool*, *chilly*, *icy* | *bitter*/taste, *crisp*/crunchy, *raw*/uncooked | 56.3° to 69.8° |
 | Illness, *ill* | *sick*, *green*, *rough* | *faint*/dim, *funny*/amusing | 60.3° to 77.8° |
 
-The new words' second senses have no anchor, so they keep the plain word direction, like *sweet*/sugary (A2). The dictionary check and its τ rule are rerun on the longer list before any sentence goes through BERT.
+The new words' second senses have no anchor, so they keep the plain word direction, like *sweet*/sugary (A2). **Each anchored sense must really mean what its anchor means.** Before the word list is fixed, both reviewers judge it from two plain example phrases, such as a *bitter* wind for *cold* or a *funny* stomach for *ill*. A word that fails is dropped, or replaced from the same candidate list. The dictionary check and its τ rule are rerun on the longer list before any sentence goes through BERT.
 
-**Confusable words are real targets, not only wrong answers.** Each family also has one sentence whose target is a neighbour: the concept's anchor in half the families, and in the other half the closest dictionary word that reads naturally there (for *cool*: *chilly*, *icy*).
+**Confusable words are real targets, not only wrong answers.** Each family also has one sentence whose target is a neighbour: the concept's anchor in half the families, and in the other half the closest dictionary word that reads naturally there (for *cool*: *chilly*, *icy*). These rows are reported on their own and have **no weight in H1**, which scores only the sense sentences.
 
 ## D3. Families
 
@@ -398,35 +400,36 @@ One family is one word in one scene: **two sense sentences and one neighbour sen
 
 1. **Same WordPiece length, and the target at the same WordPiece position**, in all three sentences.
 2. **The C5 phrase covers the same positions** in both sense sentences. If no natural pair allows it, the family is flagged and counted.
-3. **At least two clue sets that share no word**, one of them outside the C5 phrase.
-4. **18 to 26 WordPieces**, so that 15% hides three or four, and **at least two context words that split**.
+3. **At least two clue sets that share no word**, one of them outside the C5 phrase. Both must read naturally: a weak second clue is never forced in, the scene is replaced instead.
+4. **18 to 26 WordPieces**, so that 15% hides three or four, and **at least two context words that split**. This serves the C3 and C4 comparison and isn't typical of everyday English.
 5. Same scene and same register for both senses. The target appears once.
-6. No sentence or scene from Part A, its crossed sets, or the frozen visible-word test ([#4588](https://github.com/s243a/UnifyWeaver/pull/4588)).
+6. A scene is used for one word only. If one repeats anyway, all its families go into the same fold.
+7. No sentence or scene from Part A, its crossed sets, or the frozen visible-word test ([#4588](https://github.com/s243a/UnifyWeaver/pull/4588)).
 
-**Rule 1 makes two controls exact** **[math]**. With all context hidden (C6), both sense sentences become the same input. At layer 0, both have the same state at the target in every condition, because only that token, its position and the segment enter. So on C6 at every layer, and on C1 and C2 at layer 0, the sense score is exactly one half within each family, by construction. Any other value is a bug, and the run stops. In the old sentences these controls were only near chance, or above it (0.58 to 0.73 for raw states on C6).
+**Rule 1 makes two controls exact** **[math]**. With all context hidden (C6), the two sense sentences become the same input. At layer 0, both have the same state at the target for every mask, because only that token, its position and the segment enter. So on C6 at every layer, and on C1 and C2 at layer 0, sense given the word, with ties shared, is exactly one half within each family, by construction. Before any fit, the run checks that these encoded inputs and layer 0 states are identical, and stops if not. The check covers the two sense sentences only, not the neighbour sentence, and not joint accuracy or coverage. In the old sentences these controls were only near chance, or above it (0.58 to 0.73 for raw states on C6).
 
 C3 masks hide the same positions in both sense sentences. C4 can't promise that, because words split differently. So the baseline that sees only position, length and mask pattern is still reported for every condition.
 
 ## D4. Reviews and counts, before any state
 
 1. **Reading.** Two reviewers from different model families, blind to the intended sense: which sense, is it natural, which register, which words fit the blank (C2).
-2. **Clue test.** Each reviewer sees the target and one clue set, with every other word hidden, and must pick the sense. Then the sentence with all clue sets hidden, where the right answer is "can't tell". A clue set counts only if both reviewers pass it. A sentence whose sense can still be read with all its sets hidden has an unmarked clue and is marked again.
+2. **Clue test.** Each reviewer sees the target and one clue set, with every other word hidden, and must pick the sense. Then the sentence with all clue sets hidden, where the right answer is "can't tell". A clue set counts only if both reviewers pass it. A sentence whose sense can still be read with all its sets hidden has an unmarked clue and is marked again. Two clue sets make a first workable design. They don't prove that a sentence is hard, or that nothing is left once they are hidden, so the blind reading of actual masked sentences (B5) stays.
 3. **Two rounds of repair at most.** A family that still fails is dropped. We go on only with at least 96 families, and at least 4 for every word that stays. Otherwise the plan comes back to John.
 4. **Mask count** from the tokenizer and marks alone:
    - at least 90% of families keep a visible clue in each of C3, C4 and C5;
-   - **C3 and C4 stay separate only if at least half of the C3 masks leave a word partly hidden,** which C4 never does. Otherwise they are pooled, with the weights B7 already gives;
+   - **C3 and C4 stay separate only if at least half of the C3 masks leave a word partly hidden,** which C4 never does. Otherwise they are pooled, with the weights B7 already gives. The share is also listed by word and by family;
    - masks are weighted by distinct hidden pieces. Clue-destroying masks are counted and kept out of H1. C5 spans that contain the target are counted apart from those that don't.
 
 A dry run of the mask code on made-up sentences of this shape (21 WordPieces, two separate clue sets, 4 draws) **[ours]** shows that the rules can be met: a clue survives about 97% of the 15% masks, 85% at 30% and 63% at 50%, and all 300 made-up families are eligible. One split word gives 27% of C3 masks that cut a word (two pieces) or 42% (three pieces). Two split words give 49% to 69%. That is why rule 4 asks for two.
 
 ## D5. The run
 
-- **Every family is scored once, by a model that never saw it.** Four folds. In each, every word has 5 families for training, 1 for picking the epoch and 2 for scoring.
+- **Every family is scored once, by a model that never saw it.** Four folds. With eight families, a word has 5 for training, 1 for picking the epoch and 2 for scoring in each fold. If fewer survive review, the same rule applies: a word's families are ordered by a hash of their ids and dealt in turn to four groups. Each fold scores one group, takes the first family of the next group for picking the epoch, and trains on the rest. A family never splits: its neighbour sentence and all its masks go with it.
 - **Main contrast:** halfway dictionary, mixed against intact-only, 3 optimizer seeds, scored exactly as H1 will be. 24 fits.
 - **Word count and capacity:** full and rank-64 projections with 50, 100, 200 and all available other words as training targets. Mixed training, one fold, one seed. 8 fits.
 - **Other words** come from the same sentences: any visible single-WordPiece word can be a target. Three groups are kept apart: trained as a target; seen in training sentences but never as a target; never in a training sentence. All three are dictionary entries, so none of them measures an open vocabulary.
 - **Stopping, the same for both arms:** up to 1,000 epochs, stop after 100 without improvement on the B4 validation score. If the best epoch falls in the last 100, the limit is raised once, to 2,000, for both arms. If that isn't enough, we say so and lock nothing.
-- **One change to B4:** training masks are picked afresh each epoch from a fixed bank of 8 C3 and 8 C4 masks per sentence, not drawn without limit. Unlimited draws would need a new BERT state almost every time.
+- **One change to B4:** training masks are picked afresh each epoch from a fixed bank of 8 C3 and 8 C4 masks per sentence, not drawn without limit, which would need a new BERT state almost every time. The condition shares stay as they are. Training, epoch-picking and scoring masks are three separate banks, frozen and hashed before any state. A sentence with fewer than 8 distinct masks keeps the ones it has, and nothing is repeated to fill the bank. Shortages, and masks that appear in more than one bank, are listed.
 - **Beside every score:** layer 0, the position, length and mask-pattern baseline, raw states against training centroids, and sense given the word next to joint.
 
 **Cost, roughly.** About 20,000 sentence variants and 1.5 GB of states for the run, which is deleted afterwards. The pilot took about 3 minutes per 200-epoch fit, so 32 fits take up to 8 hours of CPU at the 1,000-epoch limit, less when they stop early. Writing, reviews and counts need no BERT and run in the cloud. The tokenizer's public word list has to be copied there from John's PC once.
@@ -438,8 +441,8 @@ For each half of H1, take the mixed minus intact-only difference per family, ave
 $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{\delta}\right)^2$$
 
 - $\mathrm{SD}_{\text{up}}$ is the upper end of a one-sided 80% interval from a bootstrap over families, and never below 0.1. With 128 families of roughly normal differences, that adds about 6% to the SD, and 7% with 96.
-- The larger *n* of the two halves counts, plus the share of families that turned out ineligible. At δ = 0.05, an SD of 0.1, 0.2 or 0.3 gives 43, 169 or 379 families.
-- The spread between folds and seeds is reported, because H1's bootstrap treats the trained projections as fixed.
+- The larger *n* of the two halves counts, divided by the share of families that turned out eligible and rounded up. At δ = 0.05, an SD of 0.1, 0.2 or 0.3 gives 43, 169 or 379 families.
+- The spread between folds and seeds is reported, because H1's bootstrap treats the trained projections as fixed. Folds share training sentences and seeds share everything but the start, so *n* is a planning estimate and not a guaranteed power.
 - The mean differences are printed and marked as development. They don't enter the formula.
 
 **If both arms sit at the ceiling** (joint accuracy of at least 0.98 on C3 to C5, averaged over layers 1 to 12), the second half of H1 has nothing left to gain. That comes back to John before a larger corpus is written. The threshold stays as it is.
