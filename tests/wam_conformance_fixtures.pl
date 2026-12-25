@@ -970,6 +970,7 @@ conformance_query(arg_live, 'arl_ok/1', [wrong], false).
 :- dynamic user:arp_open/1, user:arp_alias/2, user:arp_ok/1.
 user:arp_open(Y) :- T = f(g(a)), Z = g(X), arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = X-Z.
 user:arp_alias(V, Y) :- T = f(g(V)), Z = g(X), arg(1, T, Z), user:arl_k(V, W), Y = X-W.
+user:arp_ok(all) :- user:arp_ok(open), user:arp_ok(alias).
 user:arp_ok(open) :- user:arp_open(Y), Y == a-g(a).
 user:arp_ok(alias) :-
     findall(V-Y, user:arp_alias(V, Y), L), L = [V1-Y1, V2-Y2],
@@ -980,8 +981,7 @@ conformance_program(arg_part, [
     user:arl_clob/8, user:arl_use/8, user:arl_k/2,
     user:arp_open/1, user:arp_alias/2, user:arp_ok/1
 ]).
-conformance_query(arg_part, 'arp_ok/1', [open], true).
-conformance_query(arg_part, 'arp_ok/1', [alias], true).
+conformance_query(arg_part, 'arp_ok/1', [all], true).
 conformance_query(arg_part, 'arp_ok/1', [wrong], false).
 
 % ============================================================
