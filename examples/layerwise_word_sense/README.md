@@ -1,4 +1,4 @@
-# Layer-wise word–sense projections (steps 2 and 3)
+# Layer-wise word–sense projections (steps 2 to 4)
 
 Code for [the layer-wise projection design](https://github.com/s243a/UnifyWeaver/pull/4605)
 (`docs/proposals/LAYERWISE_WORD_SENSE_PROJECTIONS.md`, draft #4605): read which word, which
@@ -6,9 +6,10 @@ sense, and both together from every BERT layer, through one projection per layer
 shared dictionary.
 
 **Status.** Step 2, the dictionary check, has run on the pinned `bert-base-uncased` input
-table. Step 3, the code, has run only on made-up data and a tiny random BERT. **No sentence has
-been run through real BERT for this experiment.** There is no corpus, no locked rule and no
-result about BERT's layers yet.
+table. Step 3, the code, is tested on made-up data and a tiny random BERT. Step 4, the repeat of
+locked run v1 on its stored last-layer states, **reproduced the whole receipt**. No new sentence has
+been run through BERT for this experiment. There is no corpus, no locked rule and no result about
+BERT's other layers yet.
 
 ## Files
 
@@ -87,6 +88,12 @@ numbers and outcomes must be equal, and other numbers may differ by at most 10�
 made-up states before the real ones were read: there, all 23,512 values agreed and the largest
 difference was 4 × 10⁻¹³. The features must have the hashes in the receipt. If anything differs, we stop.
 
+**Result (Dec 25, `results/replication_v1.json`): reproduced.** On the original features file, all
+23,500 values agree and the largest difference is 1.4 × 10⁻¹³. The old code, run again on the same
+machine, gives the receipt exactly. The finished decision is unchanged: learned − halfway is
++0.045 [0.00, 0.15], not supported. This shows that the new code computes the same thing at the last
+layer with the target masked. It says nothing new about BERT.
+
 ## Running
 
 ```bash
@@ -97,5 +104,4 @@ python3 examples/layerwise_word_sense/replicate_v1.py --rehearse --out /tmp/rehe
 
 ## Next
 
-The replication check at layer 12 against the full receipt of locked run v1, the new corpus with its
-reviews and marks, the mask inventory, the frozen rules, and then one export and the locked test. None of these has started.
+The new corpus with its reviews and marks, the mask inventory, the frozen rules, and then one export and the locked test. None of these has started.
