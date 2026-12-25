@@ -146,8 +146,70 @@ Locked at `examples/masked_sense_mapping/results/freeze_v2.json` (`locked_sha256
 
 **Controls in this run.** Fitted heads: raw word direction and anchor endpoint (§1 C), halfway, learned, the ordinary label decoder (one learned key per sense with the same fixed values, `untied_sense`) and the shared concept key (`untied_concept`). Unfitted ranking baselines: raw lexical cosine of the three target words and direct cosine of the three masked states. Every comparison is learned minus that arm on the same triplets and the same bootstrap draws; only learned − halfway is the decision. The remaining §3 controls (a label decoder with its own learned values, the fractional angle, and smaller untied keys) are deferred to later runs, so this run makes no broader anchored-bridge claim than learned versus these.
 
+## 6. Version 2 plan: crossed contexts (draft, not yet locked)
+
+**Why.** Locked run v1 (`results/locked_run_v1.json`, #4598) did not support the primary: learned beat halfway on one of 22 sick/great rank triplets, 95% CI [0.00, 0.15]. Both tests sat at a ceiling. Every fitted head got sick/great right on every test row even at k = 0, and on the rank set the head-free masked-state cosine won 21 of 22, as did halfway. The post-hoc angle readout (`results/posthoc_angles_v1.json`, not preregistered) found learned's large emitted and oracle margin gains (+25° to +41°) track the wider separation its learned angle gives the senses (praise 32° → 71°). On the continuous query the difference was within noise (sick/great +3.1° [−1.5, 8.4]), and normalised by that separation halfway came out slightly ahead (0.77 vs 0.64 on test rows). V1 and its post-hoc readout stay as they are. Version 2 is a new preregistration.
+
+**What changes.** Training, validation, selection, thresholds and the arms stay exactly as locked in §5, fitted on the frozen corpus_v2 splits. Only the evaluation sets and the primary metric are new.
+
+1. **Crossed sense pairs (sense detection).** Each family is two natural sentences with the same target word, the same topic and the same register, where one disambiguating cue reverses the sense ("the waves were sick, best surf all year" against "the waves made me sick, I spent the trip at the rail"). Word identity, topic and register cannot separate the two senses, so only the cue can.
+2. **Crossed ranking quads (value geometry).** Query q and positive p use the same word in the same sense with different topics. Distractor d uses the same word in the other sense with q's topic and register. Lexical cosine ties by construction (one word), and topic pulls the masked-state cosine toward d, so a win needs the sense.
+3. **Mirror families** with the query in the common sense (sick/ill, cool/excellent) as a control, reported apart.
+
+**Primary (sense-detection geometry).** For every row of a crossed pair: the continuous query q = unit(Wh+b), its normalised margin (angle(q, c_rival) − angle(q, c_gold)) / angle(c_gold, c_rival) against the a priori sense values, compared within the query's own space. Primary contrast: sick/great at k = 2, learned − halfway mean normalised margin over rare-target rows, paired by family, scene-group bootstrap (10,000 draws). Supported only if the 95% lower bound is above 0. A centroid separation below a predeclared floor (to be set before data, e.g. 5°) is reported as a collision and excluded, never divided through. Raw degrees, separation, top-1, coverage and the empirical (training-only) centroid readouts are reported beside it. cool/chilly, k = 0 and k = 6 are separate.
+
+**Secondary (value geometry).** The paired angular triplet margin angle(q, d) − angle(q, p) on crossed quads, learned − halfway, with oracle and predicted (unthresholded) routing apart, strict wins and coverage beside it.
+
+**Sizes and review.** Target at least 24 crossed families per rare sense (sick/great, cool/chilly), with at least 16 surviving both blind passes, the same for mirror families, and 24 crossed quads per rare sense. Two blind reviews from different model families (Claude, then Gemini) with the intersection gate used for corpus_v2. Every crossed sentence must be new text: no corpus_v2 or ranking_v1 sentence, no template reuse, no shared masked context.
+
+**No mining.** The sets are written to the design above, not selected on any model's scores. A small separate development pool may be scored only to check that the pipeline runs and the design is not trivially solved. Test families are written and frozen before anything is scored on them, and no test family is chosen, edited or dropped on model output.
+
+**Crossed set frozen (Dec 24).** `crossed_v4.py` (48 2×2 families, 192 sentences) after three register revisions (v1–v3 kept with their blind reviews as an audit; revisions stopped at v4 per dot because masked-context register labels flipped between fresh passes on unchanged text). Frozen at `results/crossed_freeze_v4.json` (`crossed_freeze.py`). Two blind passes from different model families: fresh Claude subagents, and Gemini 4 Neon (full sentences in the Gemini app, masked contexts in Perplexity). Gate per family: every one of the four sentences is read as intended and natural by both passes, and both passes see one binary context register (casual vs not_casual, target masked) across all four cells and agree on it. Families where the passes each see one register but disagree are a disputed sensitivity set. Result: sick 23 reading-pass families, 15 register-matched; cool 21 reading-pass, 17 register-matched; none disputed. With fewer than 16 matched families, the register-controlled sick test is untestable for v4. The register-controlled cool test is testable. All reading-pass results without register matching are reported descriptively. No model score was used to write, revise or select any family.
+
+**Locked v2 decisions (dot, Dec 24).** The sick/great register-controlled primary is *untestable*, not failed: no confirmatory decision is made for sick in v2. The sick/great k = 2 learned − halfway normalised-margin estimate and its paired interval are reported descriptively on the 23 reading-pass families, with the 15 register-matched families shown separately. cool/chilly k = 2 stays the predeclared secondary, on its 17 register-matched families, with the same metric and interval. It can give register-controlled evidence, but it is not promoted to the primary. Other k values, the mirrors, and the crossed-quad value geometry (a routing-invariance challenge: identical word and sense give identical hard-emitted values) are descriptive.
+
 ### Related work
 
 - [#4578: A priori sense embeddings](https://github.com/s243a/UnifyWeaver/pull/4578)
 - [#4579: Observed word-sense embeddings](https://github.com/s243a/UnifyWeaver/pull/4579)
 
+
+## 7. Version 2 result: crossed run v1 (Dec 24)
+
+**Locked conclusion.** The sick/great register-controlled primary is **untestable**: only 15 families were matched, and the rule needed 16. The cool/chilly secondary (k = 2, 17 matched families, normalised continuous-query margin against a priori values) is **not supported**. Its estimated effect runs opposite to the prediction: learned − halfway = **−0.159**, 95% family-bootstrap CI [−0.188, −0.127], 17 of 17 families, none missing. No result below replaces this decision, and nothing was retuned.
+
+**Receipt.**
+- Run: `results/crossed_run_v1.json`, at runner commit `8666ce1`, CI 16/16 green, result commit `65ba161`. CPU on John's PC, `evidence: true`.
+- Model: `bert-base-uncased` at `86b5e0934494bd15c9632b12f734a8a67f723594`, last layer, vocab sha `a240c9ab…`, E sha `d2f060e9…`, used by both exports.
+- v1 export: H `394d54fc…`, items `32392d16…`, locked freeze `8eaf1a6d…`, ranking `7b89b9c2…`. Every v1 arm refit reproduced the v1 receipt.
+- Crossed export: H `7dfdbd28…`, items `75fd69e1…`, crossed freeze `ad1d5184…`. No crossed context repeats a v1 context.
+- Bootstrap: over families, 10,000 draws, seed 20261227.
+
+**Two geometries.** The normalised margin is a *relative* angular score: margin ÷ the angle between the two sense centroids. It is not a measure of absolute closeness to the gold sense. Results are reported separately against the a priori values and against unit-mean training queries. The training-query centroids are unavailable at k = 0, which has no rare training rows.
+
+Matched set, k = 2, halfway → learned:
+
+| | rare raw margin | rare normalised | common normalised | separation | same-family reversal |
+|---|---|---|---|---|---|
+| cool, a priori | 19.7° → 27.3° | 0.50 → 0.34 | 0.61 → 0.54 | 39.1° → 79.1° | 30/34 → 29/34 |
+| cool, training queries | 69.8° → 60.1° | 0.53 → 0.58 | 0.51 → 0.51 | 130.7° → 104.3° | 29/34 → 29/34 |
+| sick, a priori | 26.0° → 43.5° | 0.66 → 0.59 | 0.68 → 0.72 | 39.6° → 74.2° | 30/30 → 30/30 |
+| sick, training queries | 90.3° → 101.1° | 0.67 → 0.77 | 0.52 → 0.52 | 134.4° → 130.5° | 30/30 → 28/30 |
+
+Learned − halfway on the normalised margin, matched sets (training-query comparisons are descriptive):
+
+| | k = 0 | k = 2 | k = 6 |
+|---|---|---|---|
+| cool, a priori | −0.240 [−0.272, −0.206] | **−0.159 [−0.188, −0.127]** | −0.146 [−0.176, −0.114] |
+| cool, training queries | unavailable | +0.041 [0.026, 0.061] | +0.008 [−0.010, 0.027] |
+| sick, a priori (descriptive) | −0.104 [−0.129, −0.075] | −0.070 [−0.093, −0.042] | −0.015 [−0.039, 0.015] |
+| sick, training queries | unavailable | +0.102 [0.083, 0.126] | +0.091 [0.069, 0.118] |
+
+The reading-pass sets (21 cool and 23 sick families) give the same signs.
+
+**Reading.**
+- Against the a priori values, learned's raw margin rises while its normalised margin falls, because its denominator roughly doubles. That is consistent with a separation effect. It does not prove that the wider separation alone caused the change.
+- Against training-derived centroids, learned queries separate the clusters slightly better at k = 2. This is a complementary geometry, not a replacement decision.
+- Top-1 on the rare rows is the same for both arms: cool 0.88, sick 1.00.
+
+**Baseline.** The head-free raw masked state against its own training centroids gives normalised rare margins of 0.09 (cool) and 0.22 (sick), with reversal 26/34 and 29/30. On cool quads (main direction, matched families), the strict win rate is 0.82 for learned, 0.76 for halfway and 0.41 for the raw masked state. On this set the fitted heads capture sense beyond topic. This is encouraging, but it is not a general transfer claim.
