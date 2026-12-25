@@ -31,11 +31,13 @@ the dump-based tests skip when neither swipl nor a fixture cache is there.
 
 Usage (from repo root):
   python3 -m unittest tests.test_wam_circuit_relaxed_logic -v
+  WAM_RELAXED_IMPL=circuits python3 -m unittest tests.test_wam_circuit_relaxed_logic -v
 """
 
 from __future__ import annotations
 
 import math
+import os
 import shutil
 import sys
 import unittest
@@ -56,7 +58,11 @@ try:
     import jax
     import jax.numpy as jnp
 
-    from wam_circuit_py import relaxed_logic as rl
+    # The rules as real circuits have the same functions and pass the same tests.
+    if os.environ.get("WAM_RELAXED_IMPL", "jax") == "circuits":
+        from wam_circuit_py import relaxed_circuits as rl
+    else:
+        from wam_circuit_py import relaxed_logic as rl
 
     HAVE_JAX = True
 except ImportError:  # pragma: no cover

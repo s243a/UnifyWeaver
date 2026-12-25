@@ -127,6 +127,21 @@ Checks, each printed as PASS / FAIL:
     (a sum addend past 2^24) and fan_sum_back/2 (the aggregate's running
     sum past 2^24 before a negative value) unrolled with their check_failed
     rows, match SWI and the simulator.
+26. note §10.7: stable list packing. Every list of ``PACK_CASES`` and
+    ``FINDALL_CASES`` with the answers stored at their positions
+    (``list_pack(store)``) and with the select form, against SWI and the
+    simulator; then the kernel's raw output columns, launched into a buffer
+    filled with NaN, its status and its first error equal the simulator's:
+    0 in every list column past the length, and in all of them on a row
+    with no answer (more than M answers, a late error, a guard that fails
+    after the list). [dot]'s case, a clause that collects [7,8,9] and then
+    fails before one that succeeds with [0], gives 1,0,0,0,0. The same raw
+    columns for a list beside a resumed recursion: every host pass, with
+    the carried state fed back, and the in-kernel loop's one launch.
+    Both forms run with guarded value reads (``list_reads(guarded)``) and
+    with every cell read; guarded, a NaN in every cell of a slot with no
+    fact changes no column, status or first error, and one bad value past
+    the width alone gives check_failed with that value.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -134,6 +149,7 @@ Exit 2 means no CUDA device.
 
 from __future__ import annotations
 
+import itertools
 import random
 import sys
 import traceback
@@ -1085,6 +1101,133 @@ def main() -> int:
             got = statuses((r["outputs"], r["bad"], r["status"]))
             compare(pred, got, want)
             assert "check_failed" in {g["status"] for g in got}, pred
+
+    @check("stable list packing: stores against SWI, the select form and raw columns")
+    def _26():
+        def launch(op, kins):
+            # The own kernel alone, into buffers that start as NaN:
+            # [(columns, status, viol, bad)] per row, all read back.
+            rp = op.rp
+            kin = torch.tensor(kins, dtype=torch.float32, device=dev)
+            n = len(kins)
+            out = torch.full((n, len(rp.kernel_outputs)), float("nan"), device=dev)
+            status = torch.full((n,), -1, dtype=torch.int32, device=dev)
+            viol = torch.empty((n,), dtype=torch.int32, device=dev)
+            badv = torch.empty((n,), dtype=torch.float64, device=dev)
+            d = kin.device
+            op._kernel(d).launch(kin, out, status, viol, badv, op._tables_on(d), n,
+                                 torch.cuda.current_stream(d).cuda_stream)
+            torch.cuda.synchronize()
+            return list(zip(out.cpu().tolist(), status.cpu().tolist(),
+                            [v & 0xFFFFFFFF for v in viol.cpu().tolist()], badv.cpu().tolist()))
+
+        def raw_check(label, op, rows):
+            # Every launch the rows need, resumed passes included: every
+            # column, status and first error equal to the simulator's.
+            rp = op.rp
+            steps = [s for r in rows if not rp.input_bad(r) for s in T.raw_steps(rp, r)]
+            got = launch(op, [k for k, _r in steps])
+            elems = T.list_elem_columns(rp)
+            for (kin, want), g in zip(steps, got):
+                assert g == tuple(want), (label, kin, g, want)
+                if g[1] != R.ROW_OK:
+                    assert not any(g[0][i] for i in elems), (label, kin, g)
+            return steps, got
+
+        kinds, poisoned = set(), 0
+        cases = [(p, T.PACK_FACTS, T.PACK, r) for p, r in T.PACK_CASES.items()]
+        cases += [(p, T.AGG_FACTS, T.FINDALL, r) for p, r in T.FINDALL_CASES.items()]
+        for pred, facts, text, rows in cases:
+            want = R.oracle([], pred, facts, rows, program_text=text)
+            for pack, reads in itertools.product(("store", "select"), ("guarded", "all")):
+                export = R.lower([], pred, facts, program_text=text,
+                                 options={"list_pack": pack, "list_reads": reads})
+                op = R.RowPredicateOp(export)
+                got = gpu_results(op, rows, dev)
+                for g in got:
+                    g["outputs"] = op.rp.head_values(g["outputs"])
+                compare(f"{pred} {pack} {reads}", got, want)
+                kinds |= {(g["status"], g["bad"] > 0) for g in got}
+                if op.rp.prog.lists:
+                    _s, clean = raw_check(f"{pred} {reads}", op, rows)
+                    if T.guarded_loads(op.rp):
+                        # Guarded reads: a NaN in every cell of a slot with
+                        # no fact changes no column, status or first error.
+                        op = R.RowPredicateOp(export)
+                        op.rp.host_tables, n = T.poison(op.rp, export, False)
+                        poisoned += n
+                        _s, got = raw_check(f"{pred} poisoned", op, rows)
+                        assert got == clean, (pred, got, clean)
+        assert {("ok", False), ("ok", True), ("fail", False), ("incomplete", False),
+                ("check_failed", False)} <= kinds, kinds
+        assert poisoned > 0
+        # [dot]: only the value past the width is bad, a finite one off the
+        # f32 grid. It is read, and its error wins over the width.
+        for pack, reads in itertools.product(("store", "select"), ("guarded", "all")):
+            export = R.lower([], "narrow/2", T.NARROW_FACTS, program_text=T.PACK_NARROW,
+                             options={"list_pack": pack, "list_reads": reads})
+            for late, status, bad in ((False, R.ROW_INCOMPLETE, None),
+                                      (True, R.ROW_CHECK_FAILED, T.LATE)):
+                op = R.RowPredicateOp(export, paranoid=True)
+                if late:
+                    op.rp.host_tables = T.poison_late(op.rp, export)
+                _s, got = raw_check(f"narrow/2 {pack} {reads} late={late}", op, [[4], [2]])
+                assert got[0][1] == status and bad in (None, got[0][3]), (pack, reads, got[0])
+                assert got[1][1] == R.ROW_OK, got[1]
+                outs, _bad, st = op(torch.tensor([[4]], dtype=torch.int64, device=dev))
+                assert st.tolist() == [status] and not outs.any(), (pack, reads, outs, st)
+        op = R.RowPredicateOp(T.lower_unchecked("over/3", "over(+, +, -)", "store"))
+        _s, got = raw_check("over/3", op, [[t, x] for t in (0, 1) for x in range(1, 6)])
+        assert got[0][:2] == ([1, 0, 0, 0, 0, 0], R.ROW_OK), got[0]
+        assert got[5][:2] == ([3, 7, 8, 9, 0, 0], R.ROW_OK), got[5]
+        # The op alone, written by hand: positions -1, 0, M - 1, M and an
+        # inactive store. The length is 3 whatever was stored, so a column
+        # with no store must still hold the buffer's NaN.
+        from wam_circuit_py.ptx_tree_distance import _CudaRowKernel
+        cols = ["n", "e1", "e2", "e3"]
+        store = {"op": "list_store", "list": "l", "at": "at", "value": "v", "when": "w"}
+        prog = T.C.lower_circuit(T.store_case([T.ListStoreTest.L], [store, T.ListStoreTest.COUNT]))
+        ker = _CudaRowKernel(T.C.emit_row_ptx(prog, inputs=["at", "v", "w"], outputs=cols, init={},
+                                              kernel_name="hand"), dev, kernel_name="hand")
+        kins = [[at, 7, w] for at in (-M, -1, 0, 1, 2, 3, M) for w in (0, 1)]
+        kin = torch.tensor(kins, dtype=torch.float32, device=dev)
+        out = torch.full((len(kins), 4), float("nan"), device=dev)
+        st = torch.full((len(kins),), -1, dtype=torch.int32, device=dev)
+        ker.launch(kin, out, st, torch.empty_like(st),
+                   torch.empty((len(kins),), dtype=torch.float64, device=dev),
+                   torch.zeros(1, device=dev), len(kins),
+                   torch.cuda.current_stream(kin.device).cuda_stream)
+        torch.cuda.synchronize()
+        for (at, v, w), g in zip(kins, out.cpu().tolist()):
+            hit = [3] + [v if w and at == j else None for j in range(3)]
+            assert [None if x != x else x for x in g] == hit, (at, w, g)
+        # A late error keeps its first violation's value, with no list left.
+        op = R.RowPredicateOp(R.lower([], "three/3", T.PACK_FACTS, program_text=T.PACK))
+        _s, got = raw_check("three/3", op, [[2, 4]])
+        assert got[0][1] == R.ROW_CHECK_FAILED and got[0][3] == 18000000.0, got[0]
+        assert got[0][0][1:5] == [0, 0, 0, 0], got[0]
+        # Beside a resumed recursion: the raw columns of every host pass, the
+        # carried state fed back, and of the in-kernel loop's one launch.
+        for pred in ("list_depth/3", "depth_list/3"):
+            rows = T.PACK_CASES[pred]
+            want = R.oracle([], pred, T.PACK_FACTS, rows, program_text=T.PACK)
+            for opts in ({"passes": 5}, {"passes": 2, "in_kernel": True},
+                         {"passes": 5, "in_kernel": True, "trips": True}):
+                op = R.RowPredicateOp(R.lower([], pred, T.PACK_FACTS,
+                                              program_text=T.PACK, options=opts))
+                steps, got = raw_check(f"{pred} {opts}", op, rows)
+                if "in_kernel" not in opts:
+                    assert len(steps) > len([r for r in rows if not op.rp.input_bad(r)]), opts
+                if opts.get("trips"):
+                    assert max(g[0][-1] for g in got) > 1, got       # some row went round
+                # The checked wrapper's default cap (3) is below 5 fixed passes.
+                cap = {} if "in_kernel" in opts else {"max_passes": opts["passes"]}
+                r = op.checked(torch.tensor(rows, dtype=torch.int64, device=dev), **cap)
+                res = [{"status": R.STATUS_NAMES[int(st)], "outputs": op.rp.head_values(o),
+                        "bad": int(b)}
+                       for o, b, st in zip(r["outputs"].cpu().tolist(), r["bad"].cpu().tolist(),
+                                           r["status"].cpu().tolist())]
+                compare(f"{pred} {opts}", res, want)
 
     passed = 0
     for name, fn in checks:

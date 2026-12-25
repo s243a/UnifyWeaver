@@ -159,6 +159,11 @@ into permanent registers.)*
 
 **W3 All answers.** Backtrack after each answer and print them all as SWI's
 `forall(Goal, print(Bindings))` does, duplicates included.
+*(In: see [RATTLE_TARGET.md](../RATTLE_TARGET.md), "Stage 5, W3". No new opcode
+or control-flow shape. `rattle_wam_answers(all)` asks for them; the default
+stays the first answer. Comparing whole answer lists also turned up three faults of the
+shared compiler on variables and cuts inside branches, fixed or worked around
+there.)*
 
 **G Hook generalisation (separate PRs, after W1).** The question behind this stage
 is why hooks take Fibonacci rather than two-call recursion. Each hook can
@@ -167,8 +172,10 @@ counter-example search learns it (rule 5):
 - G1: tail and right folds whose step is any expression over the item, the
   accumulator and integer literals with `+ - *`; the `foldl`/`foldr` lambda
   and the prefix-fits rule are generated from the step.
+  *(In: see [RATTLE_TARGET.md](../RATTLE_TARGET.md), "Stage 5, G1".)*
 - G2: two-call recursion whose combine is `F1 op F2` for `op` in `+ - *`,
   with the base cases and the decrements taken from the clauses.
+  *(In: see [RATTLE_TARGET.md](../RATTLE_TARGET.md), "Stage 5, G2".)*
 With the WAM in place, a refused shape still compiles in `auto`, so widening
 a hook becomes speed and a contract, not coverage. Each widened hook keeps
 the exact operation tree, evaluation order and intermediate-overflow

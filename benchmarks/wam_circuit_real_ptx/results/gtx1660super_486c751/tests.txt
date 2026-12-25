@@ -1,0 +1,37 @@
+test_benchmark_limits_are_the_spec (tests.test_wam_circuit_real_ptx.TestAgainstReference) ... ok
+test_fast_forms_of_every_op (tests.test_wam_circuit_real_ptx.TestAgainstReference)
+Each dumped circuit with all that can be fast marked fast: the ... ok
+test_kernels_assemble (tests.test_wam_circuit_real_ptx.TestAgainstReference) ... ok
+test_reference_backends_run_fast_ops (tests.test_wam_circuit_real_ptx.TestAgainstReference) ... ok
+test_status_and_values (tests.test_wam_circuit_real_ptx.TestAgainstReference) ... ok
+test_flush_of_products_and_quotients (tests.test_wam_circuit_real_ptx.TestArithmetic)
+The bits of the NumPy evaluator's kernels, over all magnitudes and ... ok
+test_fma_rounds_once (tests.test_wam_circuit_real_ptx.TestArithmetic) ... ok
+test_functions_over_their_domains (tests.test_wam_circuit_real_ptx.TestArithmetic)
+Full: the limit and, on a GPU, the simulator's bits. Fast: the wider ... ok
+test_against_the_numpy_evaluator (tests.test_wam_circuit_real_ptx.TestRandomCircuits)
+Computed operands differ in their last bits between the two, so a ... ok
+test_elements_of_a_batch_are_apart (tests.test_wam_circuit_real_ptx.TestRandomCircuits) ... ok
+test_refusals (tests.test_wam_circuit_real_ptx.TestRandomCircuits) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 113.926s
+
+OK
+REAL_PTX cuda exp       full  25.0% of the limit, 1.0 ulp at np.float32(-4.5535607)
+REAL_PTX cuda exp       fast  91.7% of the limit, 54.0 ulp at np.float32(45.74207)
+REAL_PTX cuda expm1     full  25.0% of the limit, 1.0 ulp at np.float32(65.714676)
+REAL_PTX cuda exp2      full  25.0% of the limit, 1.0 ulp at np.float32(49.93777)
+REAL_PTX cuda exp2      fast  50.0% of the limit, 2.0 ulp at np.float32(-21.027575)
+REAL_PTX cuda log       full  25.0% of the limit, 1.0 ulp at np.float32(0.36903346)
+REAL_PTX cuda log       fast  75.0% of the limit, 3.0 ulp at np.float32(0.47639665)
+REAL_PTX cuda log2      full  50.0% of the limit, 2.0 ulp at np.float32(1.4111278)
+REAL_PTX cuda log2      fast  50.0% of the limit, 2.0 ulp at np.float32(0.35907412)
+REAL_PTX cuda log1p     full  25.0% of the limit, 1.0 ulp at np.float32(2.2771836e+35)
+REAL_PTX cuda sigmoid   full  16.7% of the limit, 2.0 ulp at np.float32(-4.143188)
+REAL_PTX cuda sigmoid   fast  43.9% of the limit, 52.0 ulp at np.float32(-44.375854)
+REAL_PTX cuda softplus  full   6.2% of the limit, 1.0 ulp at np.float32(0.0007289148)
+REAL_PTX cuda softplus  fast  43.3% of the limit, 53.0 ulp at np.float32(-44.364204)
+REAL_PTX cuda logit     full  12.5% of the limit, 1.0 ulp at np.float32(0.17346448)
+REAL_PTX_RANDOM 1500 runs, 608 failing alike, 0 at a boundary
+wall 124.60 s maxrss 951400 KB

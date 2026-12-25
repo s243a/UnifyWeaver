@@ -599,6 +599,31 @@ ct_xfail(scala, findall_functor).
 ct_skip(elixir, findall_functor).
 ct_skip(wat, findall_functor).
 
+% cond_cut needs a cut barrier of its own for a condition. These targets
+% compile in the legacy cut_ite mode (no ite_use_y_level(true)), where every
+% `!` is the clause's cut and cut_ite drops one choice point: a cut inside a
+% condition, at its top level or nested, cannot be kept local. The targets
+% with get_level/cut Yn must pass.
+ct_xfail(c, cond_cut).
+ct_xfail(scala, cond_cut).
+ct_xfail(elixir, cond_cut).
+ct_xfail(wat, cond_cut).
+% wat: findall/3 with a goal that calls a user predicate has no answers to
+% return, also `findall(X, p(X), L), L == [1, 2]` on its own (measured
+% 2026-12-24, before and after init_branch_vars/3).
+ct_xfail(wat, findall_var).
+% elixir: fvr_ok(all) is false, also before init_branch_vars/3. branch_var
+% passes, so the fault is in findall/3.
+ct_xfail(elixir, findall_var).
+% elixir, haskell, scala: a plain `!` in a branch leaves the clause's other
+% clauses to be tried, so clc_ok(wrong) succeeds. The shared compiler emits
+% the same code for clause_cut as before init_branch_vars/3, so the fault is
+% each runtime's. Measured on main for elixir and haskell, in CI for scala
+% (2026-12-24). cond_cut still has to pass on haskell.
+ct_xfail(elixir, clause_cut).
+ct_xfail(haskell, clause_cut).
+ct_xfail(scala, clause_cut).
+
 % ============================================================
 % Toolchain probes
 % ============================================================

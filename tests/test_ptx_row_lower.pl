@@ -532,6 +532,36 @@ test(agg_op_mismatch_refused) :-
           error(ptx_row_refused(Why), _), R = Why),
     R == agg_range_mismatch(planned(max), lowered(sum)).
 
+% Note section 10.7: one list_store per slot, at the number of proofs before it;
+% the element columns are outputs with no wire. The select form has none.
+list_program([(:- ptx_id_domain(2)), (:- ptx_table(r/2, [max_answers(3)])),
+              (:- mode(rs(+, -))), (:- ptx_id_inputs(rs/2, [1])),
+              (:- ptx_list_output(rs/2, 2, max_length(2))),
+              (rs(X, L) :- findall(Y, r(X, Y), L))]).
+list_facts([r(1, 5), r(1, 0), r(1, 5), r(2, 7)]).
+
+test(list_store_ops) :-
+    list_program(P), list_facts(F),
+    ptx_row_lower(rs/2, P, F, [], E),
+    findall(At-V, ( member(Op, E.case.ops), Op.op == list_store,
+                    Op.list == out_2, At = Op.at, V = Op.value ), Stores),
+    length(Stores, 3),
+    Stores = [0-_|_],
+    E.outputs == [out_2_len, out_2_e1, out_2_e2, bad],
+    [D] = E.case.decls.lists,
+    D.name == out_2, D.length == out_2_len, D.elements == [out_2_e1, out_2_e2],
+    \+ ( member(W, E.case.decls.wires), W.name == out_2_e1 ).
+
+test(list_pack_option) :-
+    list_program(P), list_facts(F),
+    ptx_row_lower(rs/2, P, F, [list_pack(select)], E),
+    \+ ( member(Op, E.case.ops), Op.op == list_store ),
+    \+ get_dict(lists, E.case.decls, _),
+    E.outputs == [out_2_len, out_2_e1, out_2_e2, bad],
+    catch(( ptx_row_lower(rs/2, P, F, [list_pack(sorted)], _), R = none ),
+          error(R, _), true),
+    R == domain_error(list_pack, [sorted]).
+
 :- end_tests(ptx_row_lower).
 
 % The tree check of `:- ptx_tree(root/1, parent/2)` (slice 3): the
