@@ -1,0 +1,65 @@
+# Layer-wise word–sense projections (steps 2 and 3)
+
+Code for [the layer-wise projection design](https://github.com/s243a/UnifyWeaver/pull/4605)
+(`docs/proposals/LAYERWISE_WORD_SENSE_PROJECTIONS.md`, draft #4605): read which word, which
+sense, and both together from every BERT layer, through one projection per layer into one
+shared dictionary.
+
+**Status.** Step 2, the dictionary check, has run on the pinned `bert-base-uncased` input
+table. Step 3, the code, has run only on made-up data and a tiny random BERT. **No sentence has
+been run through real BERT for this experiment.** There is no corpus, no locked rule and no
+result about BERT's layers yet.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `words.py` | The dictionary's other words, and candidate words per concept, written by hand before any vector was looked at |
+| `dictionary.py` | Entries, the eight constructions with their gradients, the temperature rule |
+| `dictionary_check.py` | Step 2: tokenizer and input table only |
+| `masking.py` | The six input conditions, the evidence rule, fixed schedules and test masks |
+| `lens.py` | One projection per layer, the word and sense losses, training |
+| `metrics.py` | Word, sense given the word, joint, angles; the primary rule; the simple baseline for control rows |
+| `export_layers.py` | States at the target for every layer and every distinct masked input |
+| `synthetic.py` | A made-up world with known answers, for the tests |
+
+With one layer, only the target masked, no word loss and only the inventory's senses in the
+dictionary, `lens.py` gives the same loss, gradients and training run as the finished
+experiments' `masked_sense_mapping/head.py`. The tests check this.
+
+## Dictionary check (Dec 24, `results/dictionary_check_v1.json`)
+
+- **Entries:** 435 for 427 words. All 415 other words are one WordPiece. No two halfway entries
+  coincide. The closest pair is *icy*/cold and *chilly*/cold, 27.3° apart.
+- **Temperature: 0.025.** At 0.1 no entry reaches 0.9 for a query sitting exactly on it. At 0.05
+  nine entries fall short, the lowest at 0.69. At 0.025 the lowest is 0.96. This is the
+  smallest value on the grid.
+- **Halfway sense vectors sit next to their anchor.** For every anchored sense but *chilly*/cold
+  and *icy*/cold, the nearest entry of another word is the anchor word itself, 28.9° to 38.9° away.
+- **Addition against rotation is still hard to tell apart.** One shared weight (λ = 1) and the
+  best single angle differ by at most 2.4° for praise, 0.6° for cold temperature and 4.4° for
+  illness with the present words. With all candidates it is 4.7°, 4.2° and 4.8°. The senses of one
+  word are 28° to 40° apart.
+- **Token and whole-word masking are nearly the same on the finished corpora.** 325 of 9,918
+  context words (3.3%) split into several WordPieces, in 279 of 927 sentences. The most common are
+  *lol*, *ugh*, *omg* and *ngl*. Fifteen percent of the context is one WordPiece in 273 sentences,
+  two in 619 and three in 35.
+
+## A warning from the made-up world
+
+Naming a word that was never trained needs enough trained words to pin the projection down. In 24
+dimensions, 10 trained words give 5% on unseen words, 50 give 88% and 100 give 95%. BERT has 768 dimensions, so
+the design's 200 to 1,000 other words may be too few for the unseen-word score. The made-up world
+is random and BERT's space is not, so this is a question to settle, not a prediction.
+
+## Running
+
+```bash
+python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_projections -v
+python3 examples/layerwise_word_sense/dictionary_check.py --tiny --out /tmp/check.json   # smoke test
+```
+
+## Next
+
+The replication check at layer 12, the new corpus with its reviews and marks, the frozen rules,
+and then one export and the locked test. None of these has started.
