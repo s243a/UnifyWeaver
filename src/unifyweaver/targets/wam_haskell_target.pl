@@ -2964,11 +2964,12 @@ step !_ctx s (BuiltinCall "arg/3" _) =
 
 -- Specialized arg lowering: Arg N tReg aReg
 -- Compile-time N (positive integer), runtime T from tReg, output to
--- aReg. Skips the put_constant/put_value/builtin_call dispatch chain
+-- aReg, either of which can be a Y register (in the environment frame).
+-- Skips the put_constant/put_value/builtin_call dispatch chain
 -- that the generic arg/3 builtin requires. Emitted by the WAM compiler
 -- when binding-state analysis proves T is bound and N is a literal int.
 step !_ctx s (Arg n tReg aReg) | n >= 1 =
-  let mT = derefVar (wsBindings s) <$> IM.lookup tReg (wsRegs s)
+  let mT = getReg tReg s
   in case mT of
     Just tVal ->
       let mElem = case tVal of
@@ -2979,15 +2980,13 @@ step !_ctx s (Arg n tReg aReg) | n >= 1 =
       in case mElem of
         Nothing -> Nothing
         Just elem ->
-          let mA = derefVar (wsBindings s) <$> IM.lookup aReg (wsRegs s)
+          let mA = getReg aReg s
           in case mA of
             Nothing ->
-              Just (s { wsPC = wsPC s + 1
-                      , wsRegs = IM.insert aReg elem (wsRegs s)
-                      })
+              Just ((putReg aReg elem s) { wsPC = wsPC s + 1 })
             Just (Unbound vid) ->
-              Just (s { wsPC = wsPC s + 1
-                      , wsRegs = IM.insert aReg elem (wsRegs s)
+              Just ((putReg aReg elem s)
+                      { wsPC = wsPC s + 1
                       , wsBindings = IM.insert vid elem (wsBindings s)
                       , wsTrail = TrailEntry vid (IM.lookup vid (wsBindings s)) : wsTrail s
                       , wsTrailLen = wsTrailLen s + 1
@@ -3629,29 +3628,30 @@ stepST !ctx regs !pw (BuiltinCall "length/2" _) = do
 
 -- Arg n tReg aReg: extract Nth argument from compound
 stepST _ regs !pw (Arg n tReg aReg) | n >= 1 = do
-  vT <- readArray regs tReg
-  let !tVal = derefVar (pwBindings pw) vT
-      mElem = case tVal of
-        Str _ args | n <= length args -> Just (args !! (n - 1))
-        VList (x : _) | n == 1 -> Just x
-        VList (_ : xs) | n == 2 -> Just (VList xs)
+  mT <- getRegST regs tReg pw
+  let mElem = case mT of
+        Just (Str _ args) | n <= length args -> Just (args !! (n - 1))
+        Just (VList (x : _)) | n == 1 -> Just x
+        Just (VList (_ : xs)) | n == 2 -> Just (VList xs)
         _ -> Nothing
   case mElem of
     Nothing -> return Nothing
     Just el -> do
-      vA <- readArray regs aReg
-      let !aVal = derefVar (pwBindings pw) vA
-      case aVal of
-        Unbound vid -> do
-          writeArray regs aReg el
-          return $ Just pw { pwPC = pwPC pw + 1
+      mA <- getRegST regs aReg pw
+      case mA of
+        Nothing -> do
+          pw1 <- putRegST regs aReg el pw
+          return $ Just pw1 { pwPC = pwPC pw + 1 }
+        Just (Unbound vid) -> do
+          pw1 <- putRegST regs aReg el pw
+          return $ Just pw1 { pwPC = pwPC pw + 1
                            , pwBindings = IM.insert vid el (pwBindings pw)
                            , pwTrail = TrailEntry vid (IM.lookup vid (pwBindings pw)) : pwTrail pw
                            , pwTrailLen = pwTrailLen pw + 1
                            }
         -- Bound (or partly bound) result: unify through the pure
         -- state, as UnifyValue does, instead of comparing with ==.
-        _ -> do
+        Just aVal -> do
           regMap <- freezeRegsToIntMap regs
           let ws = pureToWamState pw regMap
           case unifyTerms aVal el ws of

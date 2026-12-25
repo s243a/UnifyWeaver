@@ -1443,6 +1443,55 @@ test_wam_branch_var_init_place :-
     ;   fail_test(Test, 'init missing, misplaced, or emitted where every arm sets the variable')
     ).
 
+%% arg/3 has an instruction of its own. A variable first seen there and read
+%% after a later call needs a Y register: an X register does not outlive the
+%% call.
+:- dynamic user:mode/1.
+user:mode(al_arg_mode(+, -)).
+user:al_arg(X, Y) :- T = f(X, b), arg(1, T, Z), bv_p(X), Y = Z.
+user:al_two(X, Y) :- T = f(X, b), arg(1, T, P), arg(2, T, Q), bv_p(X), bv_p(P), Y = P-Q.
+user:al_nested(X, Y) :- T = f(g(X), b), arg(1, T, U), arg(1, U, Z), bv_p(X), Y = h(U, Z).
+user:al_first(X, Y) :- T = f(X, b), arg(1, T, Z), bv_p(Z), bv_k(Z, Y).
+user:al_last(X, Z) :- bv_p(X), T = f(X, b), arg(1, T, Z).
+user:al_arg_mode(T, Y) :- arg(1, T, Z), bv_p(Z), bv_k(Z, Y).
+
+test_wam_arg_value_kept_over_call :-
+    Test = 'WAM: a value from arg/3 is kept over a later call',
+    findall(P-Opts-Bad,
+            ( member(P, [al_arg/2, al_two/2, al_nested/2, al_first/2, al_last/2, al_arg_mode/2]),
+              bv_modes(Modes), member(Opts, Modes),
+              bv_code(P, Opts, Code), al_fault(Code, Bad) ),
+            Faults),
+    (   Faults == []
+    ->  pass(Test)
+    ;   fail_test(Test, Faults)
+    ).
+
+%  What is wrong with the code of a clause without branches: it has no arg
+%  instruction, or it uses an X register that was last set before a call.
+al_fault(items(Items), no_arg) :-
+    \+ member(arg(_, _, _), Items).
+al_fault(items(Items), stale(X, I)) :-
+    append(_, [call(_, _)|Rest], Items),
+    append(Before, [I|_], Rest),
+    \+ member(call(_, _), Before),
+    al_uses(I, X),
+    \+ ( member(W, Before), al_sets(W, X) ).
+al_fault(Code, Code) :- Code \= items(_).
+
+al_uses(I, X) :- al_x_arg(I, _, X), \+ al_sets(I, X).
+
+al_sets(I, X) :-
+    al_x_arg(I, N, X),
+    functor(I, Op, _),
+    memberchk(Op-N, [put_variable-1, get_variable-1, set_variable-1, unify_variable-1,
+                     put_structure-2, put_list-1]).
+
+al_x_arg(I, N, X) :-
+    compound(I), arg(N, I, A), ( atom(A) ; string(A) ),
+    text_to_string(A, X), sub_string(X, 0, 1, _, "X"),
+    sub_string(X, 1, _, 0, D), catch(number_string(_, D), _, fail).
+
 :- dynamic user:nc_or/2, user:nc_and/2, user:nc_then/2, user:nc_deep/2, user:nc_fail/2, user:nc_neg/1,
            user:nc_once/2, user:nc_user/2, user:nc_branch/2, user:nc_disj/2, user:nc_inner_cond/2,
            user:nc_inner_neg/2, user:nc_plain/1.
@@ -1530,6 +1579,7 @@ run_tests :-
     test_wam_swap_skips_intervening_write,
     test_wam_branch_var_value_is_path_local,
     test_wam_branch_maps_not_unified,
+    test_wam_arg_value_kept_over_call,
     test_wam_branch_vars_set_on_every_path,
     test_wam_branch_var_init_place,
     test_wam_branch_var_check_fails_closed,

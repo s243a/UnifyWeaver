@@ -904,6 +904,65 @@ conformance_query(clause_cut, 'clc_ok/1', [all], true).
 conformance_query(clause_cut, 'clc_ok/1', [wrong], false).
 
 % ============================================================
+% arg_live: a variable first seen in arg/3, which has an instruction of its
+% own, and read after a later call. It must get the clause's Y register, as in
+% any other goal: an X register does not outlive the call (goal_var_reg/5 in
+% wam_target.pl). tests/test_wam_target.pl checks the compiled code.
+%
+% arl_clob/8 writes many registers. As above, `all` needs every shape right
+% and `wrong` one wrong answer; query arl_ok/1 with a shape's name to find the
+% one that fails.
+% ============================================================
+:- dynamic user:arl_clob/8, user:arl_use/8, user:arl_k/2, user:arl_one/1, user:arl_two/1,
+           user:arl_alias/2, user:arl_bound/2, user:arl_nested/1, user:arl_pair/1,
+           user:arl_mid/2, user:arl_retry/2, user:arl_ok/1.
+user:arl_clob(A, B, C, D, E, F, G, H) :- user:arl_use(H, G, F, E, D, C, B, A), user:arl_use(A, B, C, D, E, F, G, H).
+user:arl_use(_, _, _, _, _, _, _, _).
+user:arl_k(1, one).
+user:arl_k(2, two).
+user:arl_one(Y) :- T = f(a, b), arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = Z.
+% Read again after a second call.
+user:arl_two(Y) :-
+    T = f(a, b), arg(2, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8),
+    user:arl_clob(Z, Z, 3, 4, 5, 6, 7, 8), Y = g(Z, T).
+% The argument is a variable: Z is that same variable, before and after.
+user:arl_alias(V, Y) :-
+    T = f(V, b), arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8),
+    Z == V, V = c, Y = Z.
+% The output is bound already: arg/3 compares.
+user:arl_bound(Z, Y) :- T = f(a, b), Z = a, arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = Z.
+user:arl_bound(Z, Y) :- T = f(a, b), Z = b, arg(1, T, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = Z.
+user:arl_nested(Y) :-
+    T = f(g(a), b), arg(1, T, U), arg(1, U, Z), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = h(U, Z).
+user:arl_pair(Y) :-
+    T = f(a, b), arg(1, T, P), arg(2, T, Q), user:arl_clob(1, 2, 3, 4, 5, 6, 7, 8), Y = P-Q.
+% arg/3 after a call, and another call after it.
+user:arl_mid(X, Y) :- T = f(X, b), user:arl_k(X, _), arg(1, T, Z), user:arl_k(Z, W), Y = Z-W.
+% The later call has a second answer.
+user:arl_retry(X, Y) :- T = f(a, b), arg(1, T, Z), user:arl_k(X, W), Y = Z-W.
+
+user:arl_ok(all) :-
+    user:arl_ok(one), user:arl_ok(two), user:arl_ok(alias), user:arl_ok(bound),
+    user:arl_ok(nested), user:arl_ok(pair), user:arl_ok(mid), user:arl_ok(retry).
+user:arl_ok(wrong) :- user:arl_one(Y), Y = b.
+user:arl_ok(one) :- user:arl_one(Y), Y == a.
+user:arl_ok(two) :- user:arl_two(Y), Y == g(b, f(a, b)).
+user:arl_ok(alias) :- user:arl_alias(V, Y), Y == c, V == c.
+user:arl_ok(bound) :- user:arl_bound(_, Y), Y == a, \+ user:arl_bound(b, _).
+user:arl_ok(nested) :- user:arl_nested(Y), Y == h(g(a), a).
+user:arl_ok(pair) :- user:arl_pair(Y), Y == a-b.
+user:arl_ok(mid) :- user:arl_mid(2, Y), Y == 2-two.
+user:arl_ok(retry) :- user:arl_retry(X, Y), X == 2, Y == a-two.
+
+conformance_program(arg_live, [
+    user:arl_clob/8, user:arl_use/8, user:arl_k/2, user:arl_one/1, user:arl_two/1,
+    user:arl_alias/2, user:arl_bound/2, user:arl_nested/1, user:arl_pair/1,
+    user:arl_mid/2, user:arl_retry/2, user:arl_ok/1
+]).
+conformance_query(arg_live, 'arl_ok/1', [all], true).
+conformance_query(arg_live, 'arl_ok/1', [wrong], false).
+
+% ============================================================
 % W3 join / nested-cut regressions (Rattle W3 / #4593)
 %
 % OPT-IN ONLY. Registered as w3_diagnostic_program/2 +
