@@ -366,6 +366,8 @@ Run it on the CPU before any GPU or BERT work, with hand-labelled structure and 
 
 The [Princeton gloss corpus](https://wordnetcode.princeton.edu/glosstag.shtml) has about 340,000 hand-made sense tags on the definitions, which would give real sense labels for the third set **[lit]**. The natural set still has to be found or built, and finding it is part of G2.
 
+**Draft plan:** [`G2_SENTENCE_STRUCTURE_TEST_PLAN.md`](G2_SENTENCE_STRUCTURE_TEST_PLAN.md) picks the natural set, single sentences from 40 RELEVER queries whose relation could run either way. It also replaces hit@10 with precision@10, because those queries have many right answers.
+
 **Primary measure:** paired change in hit@10 on the natural set against *readings, words unordered*, resampled by query family. Also report hit@1, coverage, wrong deletions and cost per query.
 
 **Decision rule, locked before any score is seen.** Fix δ, the smallest gain worth having, and a sample size that could detect it. I suggest δ = 2 points. Then read the 95% interval of the primary measure:
