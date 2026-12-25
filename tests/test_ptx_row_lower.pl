@@ -568,6 +568,15 @@ test(list_read_ops) :-
     length(Uses, 3),
     forall(member(Op, Uses), ( Op.op == boolean, Op.expr.op == and )).
 
+% [dot] on #4612: a list's positions and length are at most its slots, so
+% they are exact up to 2^24 slots; one more is refused, never rounded.
+test(list_positions_exact) :-
+    ptx_row_lower:list_positions_exact(0),
+    ptx_row_lower:list_positions_exact(16777216),
+    catch(( ptx_row_lower:list_positions_exact(16777217), W = none ),
+          error(ptx_row_refused(W), _), true),
+    W == list_positions_past_exact_range(16777217).
+
 % length/2 at a constant negative length: an op past the exact range.
 test(list_negative_length) :-
     P = [(:- ptx_id_domain(2)), (:- ptx_table(r/2, [max_answers(3)])),

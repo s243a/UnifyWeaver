@@ -82,7 +82,8 @@ def compare_table(recs: List[Dict[str, Any]]) -> str:
             "|---|---|---:|---|---:|---|---:|---:|---:|---:|---:|---:|"]
     label = {"findall": "store", "select": "select", "count": "count",
              "findall_all": "store, all reads", "select_all": "select, all reads",
-             "length": "length read", "last": "last item read"}
+             "length": "length read", "last": "last item read",
+             "span": "two items read"}
     for r in recs:
         if r.get("kind") != "gpu" or not compared(r):
             continue

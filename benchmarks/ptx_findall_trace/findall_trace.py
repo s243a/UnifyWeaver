@@ -59,8 +59,8 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
-ROLES = ("findall", "count", "select", "findall_all", "select_all", "length", "last")
-READERS = ("length", "last")          # --consumers: a list read in the row (section 10.8)
+ROLES = ("findall", "count", "select", "findall_all", "select_all", "length", "last", "span")
+READERS = ("length", "last", "span")          # --consumers: a list read in the row (section 10.8)
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "src"))
@@ -124,8 +124,9 @@ nups(X, N) :- aggregate_all(count, anc(X, _), N).
 
 def readers(pred: str) -> str:
     """The list consumers of ``--consumers`` on ``pred``'s own goal: the
-    length of the list, and its last element (an index known only in the
-    row), -1 when the list is empty. Neither list is a kernel output."""
+    length of the list, its last element (an index known only in the row)
+    and two reads of one list, last minus first; -1 when the list is empty.
+    None of the lists is a kernel output."""
     goal = {"kids": "child(X, V)", "items": "placed(X, V)", "ups": "anc(X, V)"}[pred]
     return f"""
 :- mode(length_of(+, -)).
@@ -134,6 +135,11 @@ length_of(X, N) :- findall(V, {goal}, L), length(L, N).
 :- mode(last_of(+, -)).
 :- ptx_id_inputs(last_of/2, [1]).
 last_of(X, E) :- findall(V, {goal}, L), length(L, N), ( nth1(N, L, E0) -> E = E0 ; E = -1 ).
+:- mode(span_of(+, -)).
+:- ptx_id_inputs(span_of/2, [1]).
+span_of(X, D) :-
+    findall(V, {goal}, L), length(L, N),
+    ( nth0(0, L, A), nth1(N, L, E) -> D is E - A ; D = -1 ).
 """
 
 
@@ -180,11 +186,17 @@ class Reference:
             return {"status": "incomplete", "outputs": None, "bad": 0}
         return {"status": "ok", "outputs": [v[-1] if v else -1], "bad": 0}
 
+    def span(self, x: int) -> Dict[str, Any]:
+        v = self.lists.get(x, [])
+        if v is None:
+            return {"status": "incomplete", "outputs": None, "bad": 0}
+        return {"status": "ok", "outputs": [v[-1] - v[0] if v else -1], "bad": 0}
+
     def want(self, role: str, x: int) -> Dict[str, Any]:
         """The answer of a role; a list's length is the count, whatever M is."""
         if role in ("count", "length"):
             return self.count(x)
-        return self.last(x) if role == "last" else self.findall(x)
+        return {"last": self.last, "span": self.span}.get(role, self.findall)(x)
 
 
 def same(got: Dict[str, Any], want: Dict[str, Any]) -> bool:
@@ -319,7 +331,7 @@ def lower_pair(w: W.Workload, c: Dict[str, Any], *, pack: str = "store",
     """The findall kernel and its count control, and with ``compare`` the
     select packing as a third role (``pack`` is then ``store``). ``reads``
     is ``list_reads``, or ``both``: every list role again with ``all``.
-    ``consumers`` adds the two readers of a list the row keeps."""
+    ``consumers`` adds the readers of a list the row keeps."""
     text, table = program(c["pred"], n=w.n, s=c["S_declared"], m=c["M"], k=c["K"])
     if consumers:
         text += readers(c["pred"])
@@ -808,8 +820,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
                     help="the findall role's list packing (PTX_PREDICATE_BODIES.md section 10.7)")
     ap.add_argument("--compare", action="store_true", help="also the select packing, as role 'select'")
     ap.add_argument("--consumers", action="store_true",
-                    help="also a list's length and its last item read in the row, as roles "
-                         "'length' and 'last' (section 10.8)")
+                    help="also a list read in the row, as roles 'length', 'last' and "
+                         "'span' (last minus first) (section 10.8)")
     ap.add_argument("--reads", choices=["guarded", "all", "both"], default="guarded",
                     help="value reads of the list roles (section 10.7); both needs --compare")
     ap.add_argument("--cold-alone", action="store_true",

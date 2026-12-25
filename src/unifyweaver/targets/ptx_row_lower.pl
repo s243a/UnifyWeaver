@@ -2237,9 +2237,21 @@ findall_slots(Op, T, G, R, Ctx, Stack, Env0, Alive, Slots, Bs, St0, St) :-
     S1 = St0.put(agg, agg(R, [], [])),
     enum(G, R, Ctx.put(slot_reads, Reads), ['$agg'|Stack], Env0, k_collect(Op, T), S1, S2),
     S2.agg = agg(Alive, Slots0, Errs0),
+    length(Slots0, NS),
+    list_positions_exact(NS),
     reverse(Slots0, Slots),
     reverse(Errs0, Bs),
     St = S2.put(agg, Saved).
+
+% list_positions_exact(+NS): every number the lowering derives from a list's
+% slots is a count of some of them, so 0..NS: the answers before a slot
+% (nth0's positions, list_store's), those up to it (nth1's) and the length.
+% They are exact f32 integers, and comparing one with an index is exact,
+% when NS =< 2^24; past it the list is refused, never rounded ([dot] on
+% #4612). (The kernel checks each running sum as well.)
+list_positions_exact(NS) :-
+    fp32_exact_max(M),
+    ( NS =< M -> true ; refuse(list_positions_past_exact_range(NS)) ).
 
 findall_out(Pos, M, T, G, L, R, Ctx, Stack, Env0, Env, Ok, [], Bs, St0, St) :-
     list_pack(Ctx.options, Pack0),
@@ -2319,7 +2331,11 @@ list_slots_of(L, PI, Env, Count, Slots) :-
     ).
 
 % negative_length(+N, +R): the row is check_failed where the goal runs
-% with N < 0, by an op that leaves the exact range there (exact_fold/5).
+% with N < 0: SWI's domain error, not a failure. A row circuit has one way
+% to raise, an op whose value leaves the exact range (exact_fold/5), so
+% this one's value is the sentinel -2^24 - 1. It is what the row's failed
+% check reports; it is not N ([dot] on #4612). R is 0 after an earlier
+% failure or error, and then the op's value is 0 and raises nothing.
 negative_length(N, R, St0, St) :-
     b_cmp(lt, N, 0, Neg, St0, S1),
     b_and(R, Neg, Bad, S1, S2),

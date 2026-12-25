@@ -1737,6 +1737,47 @@ ups_len(X, I, N, A) :- findall(B, anc2(X, B), L), length(L, N), nth0(I, L, A).
 untaken(X, N, T) :-
     findall(V, likes(X, _, V), L), ( N >= 0 -> ( length(L, N) -> T = 1 ; T = 0 ) ; T = 7 ).
 
+% [dot] on #4612: a negative length after a failure, after a list over its
+% maximum, after an overflow, and reached or not inside an aggregate's goal.
+:- mode(neg_after_fail(+, -)).
+:- ptx_id_inputs(neg_after_fail/2, [1]).
+neg_after_fail(X, 1) :- findall(V, likes(X, _, V), L), nth0(1, L, _), length(L, -1).
+:- mode(neg_after_cap(+, +, -)).
+:- ptx_id_inputs(neg_after_cap/3, [1]).
+:- ptx_list_output(neg_after_cap/3, 3, max_length(2)).
+neg_after_cap(X, N, L) :- findall(V, likes(X, _, V), L), length(L, N).
+:- mode(neg_after_overflow(+, +, -)).
+:- ptx_id_inputs(neg_after_overflow/3, [1]).
+neg_after_overflow(X, N, 1) :-
+    findall(V, ( likes(X, Y, _), V is Y * 5000000 ), L), length(L, N).
+:- mode(neg_nested(+, -)).
+:- ptx_id_inputs(neg_nested/2, [1]).
+neg_nested(X, C) :-
+    aggregate_all(count, ( likes(X, Y, W), findall(Z, likes(Y, Z, _), L),
+                           ( W > 1 -> length(L, -1) ; length(L, N), N > 0 ) ), C).
+
+% Two lists at once, and a list of each level of a recursion that is read
+% after the inner levels have built and read theirs.
+:- mode(two_reads(+, +, -, -)).
+:- ptx_id_inputs(two_reads/4, [1]).
+two_reads(X, I, A, B) :-
+    findall(Y, likes(X, Y, _), Ys), findall(W, likes(X, _, W), Ws),
+    ( nth1(I, Ys, A0) -> A = A0 ; A = -9 ), ( nth1(I, Ws, B0) -> B = B0 ; B = -9 ).
+:- ptx_bound(trail/2, max_depth(4)).
+:- mode(trail(+, -)).
+:- ptx_id_inputs(trail/2, [1]).
+trail(X, S) :-
+    findall(W, likes(X, _, W), L),
+    ( root(X) -> S0 = 0 ; parent(X, P), trail(P, S0) ),
+    length(L, N), ( nth1(N, L, V) -> S is S0 * 10 + V ; S is S0 * 10 + 9 ).
+
+% A key that is one of an ID column's values or a declared head input.
+:- mode(mixed_key(+, +, +, -)).
+:- ptx_id_inputs(mixed_key/4, [1, 2]).
+mixed_key(X, Y, I, P) :- findall(V, candidate(X, Y, V), L), nth0(I, L, K), parent(K, P).
+candidate(X, _, V) :- likes(X, V, _).
+candidate(_, Y, Y).
+
 % Control: a clause each, a branch, an integer template, no answers at all.
 :- mode(tagged_item(+, +, -)).
 :- ptx_id_inputs(tagged_item/3, [2]).
@@ -1778,8 +1819,25 @@ LIST_READ_CASES = {
     "busier/3": [[x, y] for x in AGG_IDS for y in AGG_IDS], "well_liked/2": _XS, "picked/2": _XS,
     "best_first/2": _XS, "unread/2": _XS, "scaled_item/3": _XIS, "ups_len/4": _XIS, "untaken/3": _XIS,
     "tagged_item/3": [[t, x] for t in (0, 1, 2) for x in AGG_IDS], "in_branch/2": _XS,
+    "neg_after_fail/2": _XS, "neg_after_cap/3": _XIS, "neg_after_overflow/3": _XIS,
+    "neg_nested/2": _XS, "two_reads/4": _XIS, "trail/2": _XS,
+    "mixed_key/4": [[x, y, i] for x in AGG_IDS for y in AGG_IDS for i in (-1, 0, 1, 2, 3)],
     "nothing/3": _XS, "steps/2": _XS, "sum_len/2": _XS,
 }
+
+NEGATIVE_LENGTH = -M - 1          # the value a negative length's failed check reports: not N
+
+# Reads of wit/2's lists (PACK_FACTS): X = 4 has five answers, X = 2 starts
+# with a real 0.
+WIT_READS = PACK_NARROW + """
+:- mode(wit_ends(+, -, -)).
+:- ptx_id_inputs(wit_ends/3, [1]).
+wit_ends(X, A, N) :- findall(Y, wit(X, Y), L), nth0(0, L, A), length(L, N).
+:- mode(wit_out(+, -, -)).
+:- ptx_id_inputs(wit_out/3, [1]).
+:- ptx_list_output(wit_out/3, 2, max_length(5)).
+wit_out(X, L, A) :- findall(Y, wit(X, Y), L), nth0(0, L, A).
+"""
 
 
 @unittest.skipUnless(HAVE_SWIPL, "needs swipl")
@@ -1869,6 +1927,61 @@ last_like(X, N, D) :-
         self.assertEqual(self.answers("not_len/3", [[2, -1]]), [[0]])       # it did not run
         self.assertEqual(self.answers("len_neg/2", [[2], [4]]), [[0], "check_failed"])
         self.assertEqual(self.answers("untaken/3", [[4, -1], [4, 2]]), [[7], [1]])
+
+    def test_negative_length_is_an_error(self):
+        # [dot] on #4612: SWI's domain error. The check that reports it holds
+        # a sentinel, not the length asked for.
+        def raw(pred, row):
+            rp = R.RowPredicate(R.lower([], pred, AGG_FACTS, program_text=LIST_READS))
+            _vals, st, viol, bad = raw_kernel(rp, row)
+            return st, bad, rp.prog.checks[viol].render(bad) if st == R.ROW_CHECK_FAILED else ""
+        for n in (-1, -2, -5, -M):
+            st, bad, text = raw("len_is/3", [4, n])
+            self.assertEqual((st, bad), (R.ROW_CHECK_FAILED, NEGATIVE_LENGTH), n)
+            self.assertIn(f"violated by {NEGATIVE_LENGTH}", text)
+        # What came first decides: a failure, a list over its maximum, and an
+        # overflow in the findall/3 keep their own status and value.
+        self.assertEqual(self.answers("neg_after_fail/2", [[3], [5], [4]]),
+                         ["fail", "fail", "check_failed"])
+        self.assertEqual(self.answers("neg_after_cap/3", [[1, -1], [1, 3], [4, -1], [4, 2]]),
+                         ["incomplete", "incomplete", "check_failed", [[0, 2]]])
+        self.assertEqual(raw("neg_after_cap/3", [1, -1])[0], R.ROW_INCOMPLETE)
+        self.assertEqual(raw("neg_after_overflow/3", [1, -1])[:2], (R.ROW_CHECK_FAILED, 20000000.0))
+        self.assertEqual(raw("neg_after_overflow/3", [2, -1])[:2],
+                         (R.ROW_CHECK_FAILED, NEGATIVE_LENGTH))
+        # Reached in some proof of an aggregate, or in none.
+        self.assertEqual(self.answers("neg_nested/2", [[2], [4], [3], [5], [6]]),
+                         ["check_failed", "check_failed", [1], [0], [1]])
+
+    def test_lists_are_kept_apart(self):
+        self.assertEqual(self.answers("two_reads/4", [[1, 1], [1, 3], [4, 2], [4, 3]]),
+                         [[2, 5], [4, 7], [2, 2], [-9, -9]])
+        # Each level reads its own list after the levels below it: the last
+        # weights of 1, 2, 3, 4 are 7, 1, 1, 2; 5 has none (9).
+        self.assertEqual(self.answers("trail/2", [[1], [2], [3], [4], [5]]),
+                         [[7], [71], [711], [7112], [79]])
+
+    def test_an_element_as_a_key_is_checked(self):
+        # Candidates of X = 3, Y: [3, Y]. An unknown Y is bad(2) whatever I is.
+        _rp, got, _ = self.run_pred("mixed_key/4", [[3, 4, 0], [3, 4, 1], [3, 1, 1], [3, 9, 0]])
+        self.assertEqual([(g["status"], int(g["bad"])) for g in got],
+                         [("ok", 0), ("ok", 0), ("fail", 0), ("ok", 2)])
+        self.assertEqual([g["outputs"][0] for g in got[:2]], [2, 3])
+
+    def test_every_value_is_read(self):
+        # The last answer alone is off the grid: no read of the first item
+        # hides it, guarded or not (paranoid: a check of every value read).
+        for pred in ("wit_ends/3", "wit_out/3"):
+            for options in ({}, {"list_reads": "all"}, {"list_pack": "select"}):
+                e = R.lower([], pred, NARROW_FACTS, program_text=WIT_READS, options=options)
+                rp = R.RowPredicate(e, paranoid=True)
+                self.assertEqual([rp.run_cpu([[x]])[0]["outputs"][-1 if pred == "wit_out/3" else 0]
+                                  for x in (1, 2, 4)], [7, 0, 3])
+                rp.host_tables = poison_late(rp, e)
+                vals, st, _viol, bad = raw_kernel(rp, [4])
+                self.assertEqual((st, bad), (R.ROW_CHECK_FAILED, LATE), (pred, options))
+                self.assertFalse([v for v in vals if v != v])
+                self.assertEqual(raw_kernel(rp, [2])[1], R.ROW_OK)
 
     def test_a_length_costs_what_the_count_costs(self):
         # findall + length lowers to the reads and the sum of
@@ -1989,6 +2102,21 @@ room(D, S, R) :- nth1(D, S, R).
              "variable_length_output(findall/3)"),
             ("p(X, N) :- inner(X, L), length(L, N).\ninner(X, L) :- findall(Y, likes(X, Y, _), L).",
              "findall_not_in_top_clause"),
+            # The list's variable is bound only on the path that built it.
+            ("p(X, N) :- aggregate_all(count, ( likes(X, Y, _), findall(Z, likes(Y, Z, _), L) ), C), "
+             "length(L, N0), N is N0 + C.", "list_not_built_here(length/2)"),
+            ("p(X, N) :- \\+ ( findall(Y, likes(X, Y, _), L), fail ), length(L, N).",
+             "list_not_built_here(length/2)"),
+            ("p(X, N) :- ( findall(Y, likes(X, Y, _), L), X > 9 -> N = 0 ; length(L, N) ).",
+             "list_not_built_here(length/2)"),
+            # One candidate with no ID behind it is enough: a value column, a
+            # constant, or a computed number ([dot] on #4612).
+            ("p(X, P) :- findall(V, c(X, V), L), nth0(0, L, K), parent(K, P).\n"
+             "c(X, V) :- likes(X, V, _).\nc(X, V) :- likes(X, _, V).", "key_not_a_declared_id_input"),
+            ("p(X, P) :- findall(V, c(X, V), L), nth0(0, L, K), parent(K, P).\n"
+             "c(X, V) :- likes(X, V, _).\nc(_, 2).", "key_not_a_declared_id_input"),
+            ("p(X, P) :- findall(V, c(X, V), L), nth0(0, L, K), parent(K, P).\n"
+             "c(X, V) :- likes(X, V, _).\nc(X, V) :- V is X + 1.", "key_not_a_declared_id_input"),
             # An element with no ID column behind it is no key.
             ("p(X, C) :- findall(W, likes(X, _, W), L), nth0(0, L, K), parent(K, C).",
              "key_not_a_declared_id_input"),

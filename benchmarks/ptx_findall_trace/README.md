@@ -382,25 +382,27 @@ python3 benchmarks/ptx_findall_trace/report.py $O/size_private.jsonl $O/gpu_priv
 
 `length/2`, `nth0/3` and `nth1/3` now read a list inside the row that
 built it ([PTX_PREDICATE_BODIES.md §10.8](../../docs/proposals/PTX_PREDICATE_BODIES.md)).
-`--consumers` adds two roles on each config's own goal, neither with a list
+`--consumers` adds three roles on each config's own goal, none with a list
 output:
 
 ```prolog
 length_of(X, N) :- findall(V, child(X, V), L), length(L, N).
 last_of(X, E)   :- findall(V, child(X, V), L), length(L, N), ( nth1(N, L, E0) -> E = E0 ; E = -1 ).
+span_of(X, D)   :- findall(V, child(X, V), L), length(L, N), ( nth0(0, L, A), nth1(N, L, E) -> D is E - A ; D = -1 ).
 ```
 
 CPU sizes are in §10.8; every config's sample matched the reference, SWI and
-the simulator in both roles. **No GPU run has been made.** It would answer:
+the simulator in every role. **No GPU run has been made.** It would answer:
 
 - are the reads right on the device (check 27, and the reference check of
   each config's first 16,384 rows);
-- does `length` run level with the count control, which has the same reads
-  and sum;
-- what does one indexed read, a fold over all `S` slots, add to the count,
-  and is that less than storing the list (role `findall`)? `dense:6000:32`
-  matters most here: stores were slow there for a reason not yet known, and
-  the fold has none.
+- does `length` run level with the count control? Those two compute the same
+  answer, so they are the only like-for-like pair;
+- what do one indexed read (`last`) and two (`span`), each a fold over all
+  `S` slots, cost beside the count? The stored list (role `findall`) is
+  there for scale. These compute different things, so their times are the
+  cost of a workload, not a speedup ([dot]). `dense:6000:32` has every slot
+  in use.
 
 On a CUDA machine, from the repo root, with no other GPU work running
 (public synthetic data only):

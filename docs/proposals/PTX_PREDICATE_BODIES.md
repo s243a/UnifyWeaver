@@ -1661,10 +1661,14 @@ last_like(X, N, D) :-
   `nth0/3` or `nth1/3` later in the same clause. No directive is new. A list
   that is not in the head needs none at all; one that is a head output keeps
   its `ptx_list_output/3` and can be read as well.
-- **A list that stays in the clause has no maximum.** `M` is the width of an
-  output's columns, and this list has no columns. What bounds the work is
-  the classifier's slot count `S`, as for `aggregate_all/3`, so every answer
-  is there to be read and nothing can be cut off. It may also be where a list
+- **A list that stays in the clause has no declared maximum.** `M` is the
+  width of an output's columns, and this list has no columns. It is not
+  unbounded **[dot]**: the classifier's slot count `S` bounds it, as for
+  `aggregate_all/3`, and the kernel's size limit counts its ops. But every
+  answer is there to be read and nothing is cut off. A position or a length
+  counts slots, so it is an exact f32 integer up to 2^24 of them; a list
+  with more is refused (`list_positions_past_exact_range`) rather than
+  letting a rounded count look like an index **[dot]**. It may also be where a list
   output may not: in a callee, in the goal of an aggregate or of another
   `findall/3`, and in a looped site's clauses.
 - **How a read compiles.** As a fold over the answers' slots (§10.1), inside
@@ -1688,6 +1692,8 @@ last_like(X, N, D) :-
   - a list output with more than `M` answers makes the row `incomplete`
     before any read: `length(L, N)` never gives `M`, `nth0(0, L, E)` never
     gives the first element, and `\+ nth0(0, L, _)` never holds;
+  - nothing after such a list runs either, so an error later in the clause
+    doesn't replace `incomplete`;
   - an error in the goal (`check_failed`, a recursion past its bound, an
     unknown ID) ends the row the same way, whichever item is asked for;
   - a read that doesn't run, in an untaken branch or after a failed goal,
@@ -1695,12 +1701,17 @@ last_like(X, N, D) :-
 - **Edges, as SWI-Prolog 9 has them.** An index past the end, 0 for `nth1`,
   or a negative one fails. The index is only compared, never computed with,
   so ±2^24 is an ordinary index. An element or a length that is already
-  bound is tested. `length(L, N)` with `N` negative raises an error in SWI,
-  so the row is `check_failed`, and an else-branch or `\+` can't turn that
-  into an answer.
+  bound is tested. `length(L, N)` with `N` negative raises a domain error in
+  SWI, so the row is `check_failed`, not `fail`, and an else-branch or `\+`
+  can't turn it into an answer. The failed check of such a row reports the
+  value -16,777,217, one past the exact range: a sentinel that means "a
+  negative length", not the `N` that was given **[dot]**. After an earlier
+  failure or error the goal doesn't run, and the first status stands.
 - **An element keeps its column's ID status.** One read from a column
   declared `ids(Ps)` may key the next lookup or recursive call, as the
-  column's own variable may; anything else as a key is refused, as before.
+  column's own variable may. Every answer the read could return must have
+  that status **[dot]**: if one clause of the goal gives an ID and another a
+  weight, a constant or a computed number, the element is refused as a key.
 - **Refused:** an unbound index (`list_index_unbound`: SWI enumerates the
   list); reading a list that no earlier `findall/3` on the path built
   (`list_not_built_here`), which includes a list bound in only one branch;
@@ -1716,14 +1727,14 @@ last_like(X, N, D) :-
   `aggregate_all(count, G, N)` there.
 
 Sizes (CPU, `findall_trace.py size --consumers`; `length` is
-`findall/3` + `length/2`, `last` adds an indexed read at the length, and
-`list` is the list output at `M` for comparison):
+`findall/3` + `length/2`, `last` adds an indexed read at the length, `span`
+a second one, and `list` is the list output at `M` for scale):
 
-| workload | `S` | `M` | IR ops count / length / last / list | PTX instructions count / length / last / list |
+| workload | `S` | `M` | IR ops count / length / last / span / list | PTX instructions count / length / last / span / list |
 |---|---:|---:|---|---|
-| powerlaw:6000 `kids/2` | 175 | 4 | 888 / 887 / 1,419 / 1,238 | 8,516 / 8,853 / 11,526 / 10,279 |
-| matched:6000 `kids/2` | 32 | 32 | 173 / 172 / 275 / 234 | 1,652 / 1,703 / 2,231 / 1,963 |
-| powerlaw:6000 `ups/2` | 16 | 4 | 138 / 137 / 192 / 170 | 1,213 / 1,200 / 1,620 / 1,363 |
+| powerlaw:6000 `kids/2` | 175 | 4 | 888 / 887 / 1,419 / 1,776 / 1,238 | 8,516 / 8,853 / 11,526 / 13,672 / 10,279 |
+| matched:6000 `kids/2` | 32 | 32 | 173 / 172 / 275 / 346 / 234 | 1,652 / 1,703 / 2,231 / 2,661 / 1,963 |
+| powerlaw:6000 `ups/2` | 16 | 4 | 138 / 137 / 192 / 228 / 170 | 1,213 / 1,200 / 1,620 / 1,966 / 1,363 |
 
 (The `length` kernels have one op fewer than the count and more
 instructions because they guard the reads of the slots' values.) The ops
@@ -1733,12 +1744,13 @@ count towards `loop(max_ops(N))` like any others.
 the count, and what the fold costs against storing the list
 ([benchmark README](../../benchmarks/ptx_findall_trace/README.md), "Step 5").
 
-Tests: `ListReadTest` in `tests/test_ptx_rows.py` (29 predicates against
-SWI, at indexes from -2^24 to past 2^24; capped lists; errors; every list
-option; looped passes; random relations; refusals), classifier cases in
-`tests/test_ptx_body_shape.pl`, `list_read_ops` and `list_negative_length`
-in `tests/test_ptx_row_lower.pl`, the host hand-off in
-`tests/test_ptx_method_policy.py`; GPU check 27 (not yet run).
+Tests: `ListReadTest` in `tests/test_ptx_rows.py` (36 predicates against
+SWI, at indexes from -2^24 to past 2^24; capped lists; the order of errors;
+a list per call and per level of a recursion; every list option; looped
+passes; random relations; refusals), classifier cases in
+`tests/test_ptx_body_shape.pl`, `list_read_ops`, `list_positions_exact` and
+`list_negative_length` in `tests/test_ptx_row_lower.pl`, the host hand-off
+in `tests/test_ptx_method_policy.py`; GPU check 27 (not yet run).
 
 ## 11. An in-kernel loop
 

@@ -148,7 +148,7 @@ class ReferenceTest(unittest.TestCase):
         self.assertEqual([r["pred"] for r in recs], ["kids", "ups"])
         for r in recs:
             self.assertTrue(r["parity"]["ok"], r["parity"])
-            self.assertEqual(r["parity"]["of"], 4 * r["parity"]["rows"])
+            self.assertEqual(r["parity"]["of"], 5 * r["parity"]["rows"])
             self.assertLessEqual(r["length"]["ir_ops"], r["count"]["ir_ops"])
             self.assertEqual(r["last"]["S_classifier"], r["count"]["S_classifier"])
 
