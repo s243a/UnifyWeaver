@@ -117,6 +117,12 @@ jobs:
         run: |
           swipl -q -g run_tests -t halt tests/test_ptx_method_policy.pl
 
+      # Predicates called together (PTX_PREDICATE_BODIES.md §12):
+      # declarations and plans. The shared launches run in the parity job.
+      - name: Run PTX group tests
+        run: |
+          swipl -q -g run_tests -t halt tests/test_ptx_group.pl
+
       # Every goal below is invoked explicitly as -g: a swipl load-time
       # initialization error does NOT set the exit status, so relying on
       # the mirror's load-time check alone would let a stale mirror pass
@@ -500,6 +506,9 @@ jobs:
           python3 -m unittest tests/test_ptx_findall_trace.py -v
           # The method policy's chain (§4): row kernel, then SWI.
           python3 -m unittest tests/test_ptx_method_policy.py -v
+          # A group's shared prior launches (§12), and its GPU check on CPU tensors.
+          python3 -m unittest tests/test_ptx_group.py -v
+          python3 examples/ptx_rows/gpu_check_group.py --cpu
           # tree_distance/3 on the method list (§4): named kernel, parent walk, SWI.
           python3 -m unittest tests/test_ptx_tree_distance_methods.py -v
           # Observed word sense embedding: midpoint geometry, corpus design and a

@@ -2007,3 +2007,86 @@ before code.
   finishing the rows past the bound, and with the opt-out). The §9 tests
   of host passes (`BudgetTest`, `test_budget_checked_default`) and GPU
   checks 15 and 16 now give `in_kernel: false`.
+
+## 12. Predicates called together
+
+**[John]** (Dec 24): do more than one thing at once in the GPU, within its
+space. The design is
+[PTX_SHARED_BUDGET_DESIGN.md](PTX_SHARED_BUDGET_DESIGN.md) (#4611): separate
+kernels take turns on the card, so what a group can save first is repeated
+work. This is its step 2, one launch of a prior that several predicates
+need. A limit on the group's size comes later, if a group needs one.
+**Exists**, with CPU parity; not yet run on a GPU.
+
+### 12.1 The declaration
+
+```prolog
+:- ptx_group(ancestry,
+       [near(a, b, k, _), weighted_distance(a, b, w, _)],
+       []).
+```
+
+- **An input is a column name.** The same atom in two members is the same
+  column, row by row, so this group is called on `a`, `b`, `k` and `w`.
+- **An output is a variable of its own.** Giving one to another member, or
+  the same one twice, is refused: the group does not unify.
+- **The predicates don't change.** Each member keeps its clauses, its
+  `ptx_predicate/2` declaration and its method list.
+- **Refused:** any group option, so that a size limit written here can't be
+  ignored; a column that two members declare with different types
+  (`inputs([a-node, ...])`); `tree_distance/3` as a member, since it is the
+  launch the members share; and a group with a member whose own plan is
+  refused.
+
+### 12.2 What is shared
+
+Both members above start with `tree_distance(A, B, D)`, a named kernel of
+its own (S6). Alone, each launches it. The group launches it once when all
+of these are the same **[dot]**:
+
+- the compiled kernel (its PTX text and initial values);
+- its tables' contents, frozen when the group is built;
+- for each argument, the column and the ID domain it is checked against.
+  The op replaces an ID outside the domain before the launch, so another
+  domain is another launch.
+
+The match is made once, from the plan. No tensor is hashed or compared, so a
+call still reads nothing back. If the plan changes after the match, the op
+is refused rather than built on a stale one. `[near(a, b, k, _),
+weighted_distance(b, a, w, _)]` makes two launches: the distance is the
+same, but the position of a bad ID is not.
+
+Launches that differ only in their columns still use one compiled kernel and
+one copy of its tables.
+
+### 12.3 What is not shared
+
+- **Each member composes its own row:** its input checks, its first failure
+  in its own order, its own positions for a bad ID, its own kernel, outputs
+  and status. Only the prior's raw outputs and status are reused, and a
+  member never writes to them.
+- **Each member has its own host tier.** Rows that one leaves `incomplete`
+  go to SWI for that member only.
+- **Nothing is kept between calls.**
+- **A recursion written as clauses**, such as the parent walk, is part of
+  each member's own kernel, so two members that call it still do it twice.
+
+### 12.4 What exists
+
+- `ptx_group.pl`: `ptx_group/3` and `ptx_group_plan/5`;
+  `swipl scripts/ptx_rows.pl group` writes the plan as JSON.
+- `wam_circuit_py/ptx_group.py`: `MethodGroup` matches the launches
+  (`launches` lists them, with the members that read each) and runs on the
+  simulator. `MethodGroupOp(columns)` is each member's no-sync op, all on
+  the caller's stream, `checked` adds the host tiers, and `preload(device)`
+  compiles every kernel and uploads every table ahead of the first call.
+- Tests: `tests/test_ptx_group.pl` and `tests/test_ptx_group.py`. Every
+  member's results in the group equal the ones it gives alone, on the
+  simulator and on CPU tensors, with the launches counted: equal and
+  different columns, a prior that fails on some rows after or before a
+  member's own inputs do, two priors in either order, another table or ID
+  domain, a plan changed after the match, host fallback for one member, and
+  inputs changed between calls.
+- `examples/ptx_rows/gpu_check_group.py`: the GPU parity, no-sync and stream
+  checks, and a warmed timing against the members one by one. **Not yet
+  run.**

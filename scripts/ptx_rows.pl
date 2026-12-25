@@ -9,6 +9,7 @@
 %   swipl scripts/ptx_rows.pl lower  < in.json > export.json
 %   swipl scripts/ptx_rows.pl oracle < in.json > results.json
 %   swipl scripts/ptx_rows.pl plan   < in.json > plan.json
+%   swipl scripts/ptx_rows.pl group  < in.json > group.json
 %
 % in.json:
 %   {"program": ["file.pl", ...],      clauses and directives, read as terms
@@ -32,6 +33,9 @@
 % plan writes ptx_predicate_plan/5's plan (the method policy, note
 % section 4), or {"refused": "<reason>"} when no GPU method is available.
 %
+% group writes ptx_group_plan/5's plan for the group named by "group"
+% (instead of "predicate"), or {"refused": "<reason>"} (note section 12).
+%
 % lower writes the export dict, or {"refused": "<reason>"} when the
 % classifier, a load check or the lowering refuses. oracle writes
 % {"results": [{"status": "ok", "outputs": [...], "bad": 0}, ...]} with
@@ -45,9 +49,22 @@
 :- use_module('../src/unifyweaver/targets/ptx_row_oracle').
 :- use_module('../src/unifyweaver/targets/ptx_fact_load').
 :- use_module('../src/unifyweaver/targets/ptx_predicate').
+:- use_module('../src/unifyweaver/targets/ptx_group').
 
 :- initialization(main, main).
 
+main([group]) :- !,
+    json_read_dict(user_input, In),
+    program(In, Program),
+    text_terms(In.get(facts, ""), Facts),
+    atom_string(Name, In.group),
+    options(In, Options0),
+    exclude(oracle_only_option, Options0, Options),
+    catch(ptx_group_plan(Name, Program, Facts, Options, Out),
+          error(E, _),
+          ( refusal_text(E, T), Out = _{refused:T} )),
+    json_write_dict(user_output, Out, [width(0)]),
+    nl.
 main([Cmd]) :-
     json_read_dict(user_input, In),
     program(In, Program),
