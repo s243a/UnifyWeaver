@@ -115,24 +115,52 @@ but arithmetic.
 
 **T2 Reversed loop to right fold.** The same, over `xs.iter().rev()`, with
 `a = E(x, a)`, becomes `foldr (λ x a. E) s xs`, `E`'s operations still checked. Same
-side conditions. For S2.3; in R2 (exists), `E` is one checked operation with the item on
-the left (`a = x op a`), or `a += 1` with the loop variable `_`.
+side conditions. For S2.3; in R2 (exists), `E` was one checked operation with the item on
+the left (`a = x op a`), or `a += 1` with the loop variable `_`; since G1 it is
+any step T3 covers.
 
 **T3 i64 arithmetic to ℤ.** A checked fold over i64 never panics and equals
 the same fold over ℤ when every value it evaluates fits in i64. In R1 the step
 is one checked `+`, `-` or `*`, so "every value" is the running value after
 each step, seed included. A wider rule must cover every intermediate result in
 a step, not only the accumulator: `(MAX + 1) - 1` ends in range over ℤ but has
-already panicked in i64. **[dot]**
+already panicked in i64. **[dot]** The wider rule exists since G1: the step is
+one or more `+`, `-` and `*` over the accumulator, the item and i64 literals, and
+the definition has a `Fits` for each operation under the outermost one, in
+evaluation order, beside the running values:
+`N t (x ∷ r) = Fits 64 t × Fits 64 I1 × … × Fits 64 Ik × N E r`, and for a right
+fold `N b (x ∷ r) = N b r × Fits 64 I1 × … × Fits 64 Ik × Fits 64 E` with
+`foldr L b r` for the accumulator. A literal `-n` is `pos 0 -ℤ pos n`.
 Side condition: the `requires` is the resolved `Fits` definition for this fold.
 The checker reads the definition from the generated `specs/Lib.antt` and
 matches its body, the seed, the step's operation and the traversal order; a
 helper is not trusted because of its name. R1 adds no general checker for
 implications between AnTT terms. **[dot]**
 
-**T4 Two-variable loop to recurrence.** The Fibonacci loop of S2.4 equals the
-two Prolog equations for `n` in its domain. Side conditions: the loop shape,
-`0 ≤ n ≤ 92`, and that the loop stops before computing the next value.
+**T4 Two-variable loop to recurrence (exists, R3).** The Fibonacci loop of S2.4
+equals the Prolog equations for `n` in its domain. The loop
+`let mut p: i64 = P0; let mut c: i64 = C0; for _ in 1..=n { let t: i64 = p + c; p = c; c = t; } c`
+(or `c + p`), with `P0` and `C0` literals, gives `s n` for the sequence
+`s 0 = C0`, `s 1 = P0 + C0`, `s (k + 2) = s (k + 1) + s k`: the first step takes
+`(p, c)` from `(P0, C0)` to `(s 0, s 1)`, and after that a step takes
+`(s (k - 1), s k)` to `(s k, s (k + 1))`, so no `s (-1)` is needed (dot's review
+of #4557). The step's one checked `+` at step `k` evaluates `s k`, so for `n`
+from 0 to `H` the loop evaluates `s 1, …, s n` and never `s (n + 1)`. Side
+conditions: the function takes one `i64` parameter; the outline above, the
+step's `let` named like no other name; both states `let mut` with literal
+starts; the range from the literal 1 to `n`, its variable `_`; the body exactly
+that step; the tail `c`; the requires exactly `pos 0 ≤ℤ n × n ≤ℤ pos H`, with
+`H` at most 1000, the search's loop fuel, so that the checker walks and samples
+a small range only (dot's review of a24725f); and `s 1, …, s H` all fit in
+`i64` (H at most 92 from `(1, 0)`). Only the additions the loop runs are
+bounded: at `H = 0`, `P0 + C0` may be outside `i64`. On the specs side,
+if the ensures is `result ≡ specs.P n`, `P (pos k) = PN k`,
+`P (negsuc _) = pos 0`, and `PN zero = pos B0`, `PN (suc zero) = pos B1`,
+`PN (suc (suc k)) = PN (suc k) +ℤ PN k` (either operand order), with the names
+from `Prim.Native.Nat` and `RattleIntegers.Integer`, `P : ℤ → ℤ`, `PN : ℕ → ℤ`,
+then under the requires `specs.P n` is `s n` for the sequence from `B0` and
+`B1`. The two sides match when the sequences' first two values agree. Both
+are written `on_nat n (λ k. linrec S0 S1 k)`, the checker's notation.
 
 **T5 Flip loop to a case split (exists, R5).** S2.5's plain body
 `let mut s: bool = B; for _ in 1..=n { s = !s; } 0 <= n && s`, with `B` a literal
@@ -163,6 +191,33 @@ After rewriting, both sides are AnTT-like terms. They are equivalent when they
 are equal after renaming bound variables and unfolding generated definitions.
 Anything else gives **unknown**, never **not equivalent**: a failed match is a
 gap in the theorem library, not a bug in the code.
+
+**T7 Window loop to recurrence (exists, R6).** G2's loop keeps the last `K` values
+`w1, …, wK`, oldest first, from literals `B0, …, B(K-1)`:
+`for _ in M..=n { let t: i64 = wi op wj; w1 = w2; …; wK = t; }` with `M = L + K` at most 8
+(the generator's limit too) and `op` one of `+`, `-` and `*`, then
+`if n == L { B0 } else if n == L + 1 { B1 } … else { wK }`. It gives `s n` for the sequence
+with `s (L + i) = Bi` for `i < K` and `s m = s (m - a) op s (m - b)` from `M` on, `a` and
+`b` being how far back `wi` and `wj` are: before the step for `m` the window is
+`s (m - K), …, s (m - 1)`, and the step makes it `s (m - K + 1), …, s m`. The step's one
+checked operation gives `s m`, so for `n` in the requires the loop evaluates
+`s M, …, s n`, never `s (n + 1)`. Side conditions: one `i64` parameter; that outline and
+no other statement, the names all different; the requires exactly
+`pos L ≤ℤ n × n ≤ℤ pos H` or `pos L ≤ℤ n`; and every value the admitted `n` evaluate fits
+in `i64`. The checker walks the sequence to decide the last one: up to `H`, or, with no
+`H` or one more than 1000 steps away, until a whole window comes again, after which there
+is nothing new: the window, in order, is the recurrence's whole state (one value that comes
+again is not enough). That shows no operation leaves `i64`, not that a run for a huge `n`
+ends soon. A sequence that does neither within 1000 steps is not shown. On the
+specs side, `P (pos k) = PN k`, `P (negsuc _) = pos 0`, and `PN` has one literal equation
+for each number below `M` and
+`PN (suc^M k) = PN (suc^(M-a) k) opℤ PN (suc^(M-b) k)` with `a` and `b` from 1 to `K`, so
+that the step never reads a number below `L`; the equations below `L` may hold any
+literal, as the requires keeps those `n` out. The sides match when `op`, `a`, `b`, `L` and
+the base values are the same, with the operands in the same order. Both are written
+`from_nat n (λ k. winrec op a b L [B0, …] k)`, the checker's notation. T4 stays as it is:
+its loop starts one step before the first base case, which only a sum with such a value
+has.
 
 ## 5. Deciding whether a theorem applies (proposed)
 
@@ -242,7 +297,8 @@ the checker needs and a CI job that tests it.
 - **Side conditions that need arithmetic reasoning (a separate decision).**
   T4 (R3) needs `0 ≤ n ≤ 92` and that the loop stops before the next value; a
   wider T3 must bound every intermediate result of a step with more than one
-  operation; and R1 has no checker for implications between AnTT terms (§4,
+  operation (G1 does this by listing them in the definition, not by reasoning about
+  them); and R1 has no checker for implications between AnTT terms (§4,
   T3), so a requires written differently from the generated definition is
   "not shown" today. An implication check has to show `requires ∧ ¬condition`
   is unsatisfiable, with signed overflow checked at every evaluated
@@ -253,7 +309,9 @@ the checker needs and a CI job that tests it.
   (`semantic_equivalence.pl`'s optional import falls back to a stub), so it is
   not counted on. Whether to add an arithmetic solver at all is its own
   decision. For T4, start with the bounded recurrence and its stop condition,
-  not a general i64 encoder. An unsupported or timed-out check stays "not
+  not a general i64 encoder. (R3 does that: the checker computes
+  `s 1, …, s H` from the literal seeds and the requires' literal bound, so
+  T4 needs no solver; a requires written another way is "not shown".) An unsupported or timed-out check stays "not
   shown".
 - **Shared semantics with the circuit IR (A7).** This calls for parity
   fixtures first, not necessarily a dependency: `maybe/2` throws on a
@@ -291,7 +349,26 @@ reference.
   import. Mutants as in R1, plus a body that walks from left to right (T1's loop, whose
   left rule doesn't match), a rule that folds with another step or swaps its operands, an
   ensures with another base or the bare base `1`, and a parameter named `foldr`.
-- **R3:** T4 with S2.4 (Fibonacci).
+- **G1 (exists, maraca-pl `prolog/rewrite_check.pl`):** T1, T2 and T3 for a step of
+  more than one operation ([RATTLE_TARGET.md](../RATTLE_TARGET.md), "Stage 5, G1"). T3's
+  side condition is structural, like R1's: the definition must list the step's own
+  intermediate values, so no bound is computed and no solver is needed. Mutants: an
+  intermediate value that is missing, out of order or with its literal's sign dropped, a
+  step grouped another way in the code, the rule or the ensures, a step that reads the
+  seed or has no operation, a `foldr` in the rule with another step or start, a binder
+  that hides `Fits`, and a missing operator import (`◌-ℤ◌` for a negative literal too).
+- **R3 (exists, maraca-pl `prolog/rewrite_check.pl`):** T4 with S2.4 (Fibonacci),
+  both sides. The bound is computed from the loop's seeds and the requires' upper
+  bound, not from a general i64 encoder (§7.1). `theorem_samples/4` checks every `n` the
+  requires allows (93 inputs), with mutants of both sides (`t4_off_by_one`,
+  `t4_specs_other_base`). The search learnt nested `suc` patterns and reuses a
+  definition's values. Mutants: the code (another seed, a state that isn't `mut`, a loop
+  from 0 or binding its index, the assignments in another order, `prev + prev`, a tail of
+  `prev`, a step `let` named like `n`, a second parameter, a requires that admits 93 or
+  has no lower bound or none at all) and the specs (another base, a step that adds one
+  term twice, a fourth equation, a binder that hides `pos`, a negative `n` that gives
+  `pos 1`, an ensures that names `FibNat` or no definition, another or a missing
+  signature, a missing or foreign `+ℤ` import).
 - **R5 (exists, maraca-pl `prolog/rewrite_check.pl`):** T5 and T6 for S2.5's
   plain form (`is_even/1`, `is_odd/1`, one file, one function at a time by
   `function(Name)`). It covers every `n`, where the counter-example search samples
@@ -307,6 +384,18 @@ reference.
   `i64::MIN..999` (reported with its edge values; an `n` past the loop fuel is
   inconclusive) with three wrong ones: the case split without its negsuc case,
   one flip too many, and the pair's other base.
+- **R6 (exists, maraca-pl `prolog/rewrite_check.pl`):** T7 with G2's two-call
+  recursions ([RATTLE_TARGET.md](../RATTLE_TARGET.md), "Stage 5, G2"), both sides. As in
+  R3 the bound is computed, by walking the sequence, and as a window that comes again
+  ends the walk, a requires with no upper bound can be matched. `theorem_samples/4` checks
+  every `n` up to the bound, or up to the first repeat, with three wrong theorems (one step
+  too many, the operands exchanged, another base value in the specs). The search learnt
+  `==` and an `if` / `else` chain as the tail. Mutants: the code (each part of the outline:
+  a state that isn't `mut` or doesn't start at an `i64` literal, the range, the step, a
+  shift missing or out of order, a tail with another value, index, test or branch count,
+  names, parameters, and a requires with another or no bound) and the specs (a base value,
+  a missing or repeated equation, a step that reads below the first index, operands
+  exchanged, a binder that hides `pos`, signatures and imports).
 - **R4:** for each contract whose rewrite matched, emit the `proofs/Lib.antt` that
   names the matching lemma, as in `accumulated`, so a Rattle build has the
   proof to check.

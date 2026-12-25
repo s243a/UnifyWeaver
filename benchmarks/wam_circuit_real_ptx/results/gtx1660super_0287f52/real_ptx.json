@@ -1,0 +1,394 @@
+{
+ "engine": "cuda",
+ "target": "sm_75",
+ "failures": [],
+ "device": "NVIDIA GeForce GTX 1660 SUPER",
+ "driver": 13010,
+ "probe": [
+  {
+   "case": "add.ftz of a subnormal and 0",
+   "result": 0.0,
+   "needed": 0.0
+  },
+  {
+   "case": "add.ftz with a subnormal sum",
+   "result": 0.0,
+   "needed": 0.0
+  },
+  {
+   "case": "mul.rn, 2^-126 * (1 - 2^-24)",
+   "result": 1.1754943508222875e-38,
+   "needed": 1.1754943508222875e-38
+  },
+  {
+   "case": "mul.rn.ftz, the same",
+   "result": 0.0,
+   "needed": null
+  },
+  {
+   "case": "div.rn, 2^-126 / (1 + 2^-23)",
+   "result": 1.1754942106924411e-38,
+   "needed": null
+  },
+  {
+   "case": "ex2 of 0",
+   "result": 1.0,
+   "needed": null
+  },
+  {
+   "case": "ex2 of a subnormal",
+   "result": 1.0,
+   "needed": null
+  },
+  {
+   "case": "ex2 of 1",
+   "result": 2.0,
+   "needed": null
+  },
+  {
+   "case": "ex2 of -126",
+   "result": 1.1754943508222875e-38,
+   "needed": null
+  },
+  {
+   "case": "ex2 of -126.5 (subnormal)",
+   "result": 0.0,
+   "needed": 0.0
+  },
+  {
+   "case": "ex2 of -inf",
+   "result": 0.0,
+   "needed": 0.0
+  },
+  {
+   "case": "ex2 of 128",
+   "result": Infinity,
+   "needed": Infinity
+  },
+  {
+   "case": "lg2 of 1",
+   "result": 0.0,
+   "needed": null
+  },
+  {
+   "case": "lg2 of 2^-126",
+   "result": -125.99999237060547,
+   "needed": null
+  },
+  {
+   "case": "lg2 of 2",
+   "result": 1.0,
+   "needed": null
+  },
+  {
+   "case": "rcp of 1",
+   "result": 1.0,
+   "needed": null
+  },
+  {
+   "case": "rcp of 2",
+   "result": 0.5,
+   "needed": null
+  }
+ ],
+ "functions": [
+  {
+   "n": 190661364,
+   "ulp": 1.0,
+   "at": 5.960464477539063e-08,
+   "share": 0.25,
+   "share_at": 5.960464477539063e-08,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "exp",
+   "accuracy": "full"
+  },
+  {
+   "n": 190661364,
+   "ulp": 63.0,
+   "at": 84.56182861328125,
+   "share": 0.9303035468942578,
+   "share_at": 45.0379753112793,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "exp",
+   "accuracy": "fast"
+  },
+  {
+   "n": 190661364,
+   "ulp": 1.0,
+   "at": 2.4777175440249266e-06,
+   "share": 0.25,
+   "share_at": 2.4777175440249266e-06,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "expm1",
+   "accuracy": "full"
+  },
+  {
+   "n": 190964196,
+   "ulp": 1.0,
+   "at": 8.341134162037633e-06,
+   "share": 0.25,
+   "share_at": 8.341134162037633e-06,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "exp2",
+   "accuracy": "full"
+  },
+  {
+   "n": 190964196,
+   "ulp": 2.0,
+   "at": -0.004898072220385075,
+   "share": 0.5,
+   "share_at": -0.004898072220385075,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "exp2",
+   "accuracy": "fast"
+  },
+  {
+   "n": 125335673,
+   "ulp": 1.0,
+   "at": 1.1755134084814023e-38,
+   "share": 0.25,
+   "share_at": 1.1755134084814023e-38,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "log",
+   "accuracy": "full"
+  },
+  {
+   "n": 125335673,
+   "ulp": 1308525.0,
+   "at": 1.0000005960464478,
+   "share": 0.75,
+   "share_at": 0.13673348724842072,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "log",
+   "accuracy": "fast"
+  },
+  {
+   "n": 125335673,
+   "ulp": 2.0,
+   "at": 0.7071403861045837,
+   "share": 0.5,
+   "share_at": 0.7071403861045837,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "log2",
+   "accuracy": "full"
+  },
+  {
+   "n": 125335673,
+   "ulp": 1887803.0,
+   "at": 1.0000005960464478,
+   "share": 0.5,
+   "share_at": 0.06320428103208542,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "log2",
+   "accuracy": "fast"
+  },
+  {
+   "n": 187510063,
+   "ulp": 1.0,
+   "at": 4.422012352733873e-06,
+   "share": 0.25,
+   "share_at": 4.422012352733873e-06,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "log1p",
+   "accuracy": "full"
+  },
+  {
+   "n": 250671347,
+   "ulp": 2.0,
+   "at": -1.0988885164260864,
+   "share": 0.16666666666666666,
+   "share_at": -1.0988885164260864,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "sigmoid",
+   "accuracy": "full"
+  },
+  {
+   "n": 250671347,
+   "ulp": 58.984375,
+   "at": -66.54277801513672,
+   "share": 0.44730483296984735,
+   "share_at": -44.3697624206543,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "sigmoid",
+   "accuracy": "fast"
+  },
+  {
+   "n": 250671347,
+   "ulp": 2.0,
+   "at": 0.31059274077415466,
+   "share": 0.125,
+   "share_at": 0.31059274077415466,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "softplus",
+   "accuracy": "full"
+  },
+  {
+   "n": 250671347,
+   "ulp": 58.984375,
+   "at": -66.54277801513672,
+   "share": 0.4326974619550333,
+   "share_at": -44.3697624206543,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "softplus",
+   "accuracy": "fast"
+  },
+  {
+   "n": 62174389,
+   "ulp": 1.0,
+   "at": 1.1755491415922426e-38,
+   "share": 0.125,
+   "share_at": 1.1755491415922426e-38,
+   "subnormal": 0,
+   "differ": 0,
+   "failed": 0,
+   "fn": "logit",
+   "accuracy": "full"
+  }
+ ],
+ "cost_ps": {
+  "around": 6.174040123596569,
+  "exp": {
+   "full": 1.6364573696137086,
+   "fast": 2.406716248515295,
+   "instructions": [
+    18,
+    9
+   ]
+  },
+  "expm1": {
+   "full": 2.727937697954985,
+   "fast": null,
+   "instructions": [
+    21,
+    null
+   ]
+  },
+  "exp2": {
+   "full": 1.2207742372538632,
+   "fast": 2.9720780503339483,
+   "instructions": [
+    16,
+    8
+   ]
+  },
+  "log": {
+   "full": 2.588868142083811,
+   "fast": 0.6206988700796501,
+   "instructions": [
+    22,
+    6
+   ]
+  },
+  "log2": {
+   "full": 2.3968453888301156,
+   "fast": 0.6588457779344026,
+   "instructions": [
+    22,
+    5
+   ]
+  },
+  "log1p": {
+   "full": 3.8982868488801614,
+   "fast": null,
+   "instructions": [
+    26,
+    null
+   ]
+  },
+  "sigmoid": {
+   "full": 5.651425993846715,
+   "fast": 2.163934453847105,
+   "instructions": [
+    141,
+    11
+   ]
+  },
+  "softplus": {
+   "full": 8.296155584730514,
+   "fast": 4.879402837332236,
+   "instructions": [
+    39,
+    30
+   ]
+  },
+  "logit": {
+   "full": 9.103083442596471,
+   "fast": null,
+   "instructions": [
+    157,
+    null
+   ]
+  }
+ },
+ "circuits": [
+  {
+   "circuit": "gate, 100,000 candidates",
+   "layout": "lane",
+   "full_share": 0.002980232238769531,
+   "full": 0.03236640095710754,
+   "fast_share": 0.005960464477539062,
+   "fast": 0.03246879875659943
+  },
+  {
+   "circuit": "context mix, 10,000 x 32",
+   "layout": "row",
+   "full_share": 0.002384185791015625,
+   "full": 0.07265440225601197,
+   "fast_share": 0.0017881393432617188,
+   "fast": 0.0699679970741272
+  },
+  {
+   "circuit": "k3 exactly(2) p, 200 x 500",
+   "layout": "row",
+   "full_share": 0.0009934107462565105,
+   "full": 0.10458719730377197,
+   "fast_share": 0.0009934107462565105,
+   "fast": 0.10311360359191894
+  },
+  {
+   "circuit": "k3 exactly(2) p, 20,000 x 500",
+   "layout": "row",
+   "full_share": 0.0014901161193847656,
+   "full": 0.3189824104309082,
+   "fast_share": 0.0014901161193847656,
+   "fast": 0.3173504114151001
+  },
+  {
+   "circuit": "k3 exactly(2) p, 1 x 100,000",
+   "layout": "row",
+   "full_share": 0.0,
+   "full": 10.087448120117188,
+   "fast_share": 0.0,
+   "fast": 7.736524963378907
+  }
+ ],
+ "jax": null
+}

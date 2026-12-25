@@ -7,14 +7,17 @@ Status: Stage 1 done (`test_sum/3`); stage 2 is planned in
 S2.2 (`factorial/2` as a loop in both forms: the driver's domain `0..20`, and the
 `.rt` contract the counter-example search reads), S2.3 (`list_length/2` and the right
 folds, walked from right to left, in both forms, with the `.rt` contract that the search
-reads and the rewrite check's T2 matches), S2.4's `.rs` form (`test_fib/2` as a
-loop over two running values, with the driver's domain `0..92`) and S2.5 (`is_even/1`
+reads and the rewrite check's T2 matches), S2.4 (`test_fib/2` as a loop over two
+running values, in both forms: the driver's domain `0..92`, and the `.rt` contract that
+the search reads and the rewrite check's T4 matches) and S2.5 (`is_even/1`
 and `is_odd/1` as loops that alternate between the two, returning `bool`, in both forms:
 the `.rt` contract, a pair of spec equations, is read by the search and matched by the
 rewrite check's T5 and T6).
 Stage 5's W1 (the baseline WAM's core, `.rs` only, behind `rattle_backend(wam | auto)`)
-and W2 (cut, if-then-else, negation and multi-clause dispatch chains) are in; see the
-last two sections.
+W2 (cut, if-then-else, negation and multi-clause dispatch chains) and W3 (all answers)
+are in; G1 widens the tail and right folds to any step of `+ - *`, and G2 widens
+Fibonacci's shape to two calls combined by any one of `+ - *`. See the "Stage 5"
+sections.
 Pinned against
 anthropics/rattle commit `3237c1496bb7` (Dec 17, 2026).
 Rattle is an unmaintained research preview (x86-64 Linux only).
@@ -65,7 +68,7 @@ Two forms, chosen with `rattle_form(plain | dialect)` (default `plain`):
   operator (mixfix) resolution; Rattle hasn't built or proved them.
 - The hook accepts only this exact shape: `p([], A, A)` and
   `p([H|T], Acc, S) :- Acc1 is Acc + H, p(T, Acc1, S)` (or `H + Acc`). Anything else,
-  such as `H + H` or a base case that drops the accumulator, is refused.
+  such as `Acc // H` or a base case that drops the accumulator, is refused.
 - `dialect` emits `.rs` (Rust dialect): the same function without a contract, plus a
   `main` with fixed input (`seed(S)`, `items(L)` options). Checked with the lint, the
   allowlist, and `rustc --edition 2024 -C overflow-checks=on`, then compared with SWI.
@@ -85,9 +88,10 @@ predicate and whose Rattle hook accepts its clauses gives the code
 pattern is not enough: the tail recursion hook accepts only `test_sum/3`'s shape
 (and, since S2.1, the steps below), and the linear recursion hook only `factorial/2`'s
 (S2.2) and the right folds' (S2.3, `list_length/2` among them), and the multi-call
-linear recursion hook only Fibonacci's (S2.4), so `is_even/1` (mutual), a right fold
-with the item on the right of the step (`R1 - H`, linear) and a two-call shape that
-multiplies (`F1 * F2`, tree) are each recognised and refused with
+linear recursion hook only two calls combined by one of `+ - *` (S2.4 and stage 5's G2),
+so a mutual pair on `N - 2`, a right fold
+with `max` for its step (linear) and a two-call shape with another
+combine (`F1 * F2 + 1`, tree) are each recognised and refused with
 `domain_error(rattle_supported_predicate, _)`. Linear
 recursion treated as tail, fold and general recursion are not asked (deferred in the
 plan). `test_sum/3` goes through the tail recursion hook as before, and its output is
@@ -215,8 +219,9 @@ The tail recursion hook accepts four steps, each only in its exact shape (base c
 | `sub` | `Acc - H` | `acc -= item` | `.rt` and `.rs` |
 | `mul` | `Acc * H` | `acc *= item` | `.rt` and `.rs` |
 
-`H - Acc`, `H * Acc`, `Acc + 2`, `Acc - 1`, `Acc * Acc`, `Acc + 1.0` and `H * H` are
-refused. SWI stores `A1 is 1 + Acc` as `A1 is Acc + 1`, so that clause is accepted as
+Any other step of `+ - *` over `Acc`, `H` and integer literals (`H - Acc`, `Acc + 2`,
+`Acc * 10 + H`) is taken since G1 ([below](#stage-5-g1-folds-with-any-arithmetic-step));
+`Acc + 1.0`, another operator and a step with no operation are refused. SWI stores `A1 is 1 + Acc` as `A1 is Acc + 1`, so that clause is accepted as
 `add_one`; the target can't tell the two apart.
 
 Plain form (`.rt`): the same function as `test_sum/3`'s, with the step's loop and
@@ -417,9 +422,9 @@ fn sub_right(items: &[i64]) -> i64 {
 A left-to-right loop would be wrong even for `+`: `[i64::MAX, 1, -1]` overflows left to
 right but not as a right fold (`-1`, `0`, `i64::MAX`). For `-`, items `[10, 3]` from base
 1 give `10 - (3 - 1) = 8`, which catches the wrong order (a left fold gives `-12`) and
-swapped operands alike. Refused: `R1 - H` and `R1 * H` (as S2.1 refuses `H - Acc` and
-`H * Acc`), `R1 + 2`, `H + H`, `H * H`, `R1 * R1`, `H - H`, a base that is a variable,
-a float or an atom, a second base clause, a base on a non-empty list, an extra goal,
+swapped operands alike. Any other step of `+ - *` over `H`, `R1` and integer literals
+is taken since G1 (below). Refused: a step with another operator or with no operation, a
+base that is a variable, a float or an atom, a second base clause, a base on a non-empty list, an extra goal,
 the combine before the call, a call on the whole list, a combine that binds `R1`, and a
 call to a same-named predicate in another module (`other:p(T, R1)`, or the whole body
 qualified, `other:(p(T, R1), R is H + R1)`).
@@ -546,10 +551,11 @@ argument), including a `list_length`-shaped fold from base `i64::MAX`, which acc
 only `[]`; the fixed `main` matches SWI on three lists per step; and each near-miss
 shape above is refused while the accepted ones are emitted.
 
-## Stage 2, S2.4: two calls, Fibonacci (`.rs` form)
+## Stage 2, S2.4: two calls, Fibonacci
 
-The multi-call linear recursion hook accepts Fibonacci's shape only, under any name
-(`test_fib/2` and `test_tree_fib/2` among them):
+The multi-call linear recursion hook accepts Fibonacci's shape, under any name
+(`test_fib/2` and `test_tree_fib/2` among them). It took only that shape in S2.4; the
+other two-call shapes it takes now are in "Stage 5, G2" below:
 
 ```prolog
 test_fib(0, 0).
@@ -561,10 +567,11 @@ The multi-call detector comes before the tree detector in `rattle_pattern_order/
 its hook is given the clauses, so it checks them; the tree hook is given only a pattern
 name, so the target registers none there. The two base clauses may come in either
 order, `F2 + F1` is accepted as `add` accepts `H + Acc`, and SWI stores `N - 1` and
-`N - 2` as `N + -1` and `N + -2`, so those are the same clause. Refused: another base
-value or index (`p(0, 1)`, `p(1, 2)`, `p(1, 1.0)`), one base clause or a third, another
-guard (`N > 0`, `N >= 2`, none), another step (`N - 3`), the steps or the calls in
-another order, another combine (`F1 * F2`, `F1 + F1`, `F1 - F2`, `F1 + F2 + 1`), both
+`N - 2` as `N + -1` and `N + -2`, so those are the same clause; since G2 the two steps
+and the two calls may each come in either order too. Refused: a base value that isn't an
+integer (`p(1, 1.0)`), one base clause or a third, another
+guard (`N > 0`, `N >= 2`, none), a step past the base cases (`N - 3`), another combine
+(`F1 + F1`, `F1 + F2 + 1`), both
 calls on `N1`, an extra goal, a second recursive clause, and a call in another module.
 
 The function is a loop over two running values, not a memo (dot's review of the plan):
@@ -593,12 +600,66 @@ fails), so `main` never calls it there: `input(args)` is the stage 2 driver with
 value for `n(N)` (default 0) and refuses an `N` outside `0..92` when it is generated,
 with `domain_error(rattle_fib_n, N)`.
 
-The plain `.rt` form (contract `result ≡ TestFibSpec n`, defined by the Prolog
-equations) waits until the counter-example search and the rewrite check's T4 (slice R3
-of [RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md)) can read it (stage 2
-plan, rule 3), so in the plain form Fibonacci is refused, and `rattle_specs/2` refuses it.
+The plain `.rt` form (the default) is the library function with its contract, no `main`
+(golden files `tests/fixtures/rattle/test_fib.rt` and `test_fib_specs.antt`):
 
-Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
+```
+#[partial]
+pub fn test_fib(n: i64) -> i64
+    requires { pos 0 ≤ℤ n × n ≤ℤ pos 92 }
+    ensures { result ≡ specs.FibSpec n }
+{
+    let mut prev: i64 = 1;
+    let mut curr: i64 = 0;
+    for _ in 1..=n {
+        let next: i64 = prev + curr;
+        prev = curr;
+        curr = next;
+    }
+    curr
+}
+```
+
+The requires is the domain (stage 2 plan, rule 7): the loop then evaluates `Fib 1, …,
+Fib n`, each of which fits in an `i64` (rule 6). The range is `1..=n`, which runs as many
+times as the `.rs` form's `0..n` and is the form the counter-example search and the rewrite
+check read; the step's `let` has its type for the same reason. `rattle_specs/2` gives the
+crate's `specs/Lib.antt`, which defines `FibNat`, the Prolog's three clauses on ℕ, and
+`FibSpec`, which takes it to ℤ:
+
+```
+pub FibNat : ℕ → ℤ
+FibNat zero = pos 0
+FibNat (suc zero) = pos 1
+FibNat (suc (suc k)) = FibNat (suc k) +ℤ FibNat k
+```
+
+The base clauses are the `zero` and `(suc zero)` patterns, and the guard `N > 1` with
+`N - 1` and `N - 2` is the `(suc (suc k))` pattern, so the recursion is structural; the
+step is written `F1 + F2` whichever order the source adds in. `FibSpec (negsuc _)` is
+`pos 0` only because a definition must cover every ℤ; the requires keeps a negative `n`
+out. The names follow the shape, as `FactorialSpec` does (the stage 2 plan named it
+`TestFibSpec`), so `test_tree_fib/2` gets the same specs file. **Experimental**, as for the
+other plain forms: maraca-pl checks the syntax of both files; Rattle hasn't built or
+proved them.
+
+The counter-example search reads the contract: its specs patterns may nest under `suc`
+since this slice, and it reuses a definition's values, so `FibSpec 92` needs 93
+definition steps rather than about 10^19. The domain has 93 inputs, and the tests check
+every one against the Prolog source (`test_fib/2` itself up to 20, the iterative Fibonacci
+above that). The rewrite check's T4 (slice R3 of
+[RATTLE_REWRITE_PROOFS.md](proposals/RATTLE_REWRITE_PROOFS.md)) turns the loop into the
+value of the recurrence `s 0 = 0, s 1 = 1, s (k + 2) = s (k + 1) + s k` under the
+requires, and `FibSpec` into the same, and `theorem_samples/4` checks T4 on every `n` in
+`0..92`. Its result is "rewrite matched under checker rules; not Rattle-proved".
+
+Checks: the `.rt` form and its specs match their golden files and parse (maraca-pl), and
+the `.rt` form passes the lint and allowlist; the search finds no counter-example and
+holds on every `n` in `0..92`, refuses 93 (a panic) and -1 (the requires is stronger than
+the code needs there), and finds each mutant (a requires that admits 93 or has no lower
+bound, a spec with another base or step, a body with another seed or step, a source that
+differs at one `n`); the rewrite check matches, and claims nothing for a loop from 0.
+The `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
 the driver with `-C overflow-checks=on` (which would panic if the loop computed
 `Fib 93` for `n = 92`) and with `-O -C overflow-checks=off`, and it matches SWI for
 every `n` in `0..92` and refuses `93`, `-1`, `i64::MAX`, `abc`, `2.0` and a missing
@@ -744,13 +805,197 @@ What the checks claim for the plain form:
 - **Not checked:** a Rattle build. Rattle may also want the loop's termination shown or
   `mutual` written as `abbrev mutual` for the proof; that is for R4.
 
-Checks: the `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
+Checks: the `.rt` form and its specs match their golden files and parse (maraca-pl), and
+the `.rt` form passes the lint and allowlist; the search finds no counter-example and
+holds on every `n` in `0..92`, refuses 93 (a panic) and -1 (the requires is stronger than
+the code needs there), and finds each mutant (a requires that admits 93 or has no lower
+bound, a spec with another base or step, a body with another seed or step, a source that
+differs at one `n`); the rewrite check matches, and claims nothing for a loop from 0.
+The `.rs` forms pass the lint and allowlist and parse (maraca-pl); rustc builds
 the driver with `-C overflow-checks=on` and with `-O -C overflow-checks=off`, and it
 matches SWI on `-4..40`, 1000, 1001, 100000, 100001 and `i64::MIN`, for `is_even` and
 `is_odd` and for two other pairs the hook accepts (other facts and guards, and the
 clauses in another order), and refuses `2^63`, `abc`, `2.0`, the empty string and a
 missing argument; the fixed `main` matches SWI; and each near-miss shape above is refused
 while the accepted ones are emitted.
+
+## Stage 5, G1: folds with any arithmetic step
+
+The tail recursion hook (S2.1) and the right-fold hook (S2.3) take any step that is an
+expression of one or more `+`, `-` and `*` over the item, the accumulator and integer
+literals (slice G1 of the [stage 5 plan](proposals/RATTLE_STAGE5_WAM_PLAN.md)). The rest
+of each shape stays exact. Both forms are emitted, and the loop, the contract, the
+prefix-fits definition and its name, the driver's checks and the checks made at
+generation are all built from the step's operation tree:
+
+```prolog
+horner([], Acc, Acc).
+horner([H|T], Acc, S) :- Acc1 is Acc * 10 + H, horner(T, Acc1, S).
+```
+
+```rust
+#[partial]
+pub fn horner(items: &[i64], seed: i64) -> i64
+    requires { specs.PrefixFitsAddMulAccLit10Item seed items.now }
+    ensures { result ≡ foldl (λ total x. total *ℤ pos 10 +ℤ x) seed items.now }
+{
+    let mut acc: i64 = seed;
+    for &item in items {
+        acc = acc * 10 + item;
+    }
+    acc
+}
+```
+
+**Intermediate values.** With more than one operation, a step can leave `i64` on the way
+to a value that fits: from `922337203685477581`, `Acc * 10 + -8` is `i64::MAX - 5`, but
+`Acc * 10` is past `i64::MAX` and panics. So the definition bounds every value the step
+evaluates, not only the running ones (dot's note on T3), one `Fits` for each operation
+under the outermost one, in the order the code evaluates them:
+
+```
+pub PrefixFitsAddMulAccLit10Item : ℤ → List ℤ → Type 0
+PrefixFitsAddMulAccLit10Item total [] = Fits 64 total
+PrefixFitsAddMulAccLit10Item total (x ∷ rest) =
+    Fits 64 total
+    × Fits 64 (total *ℤ pos 10)
+    × PrefixFitsAddMulAccLit10Item (total *ℤ pos 10 +ℤ x) rest
+```
+
+The step's own value is the next `total`. An operation that occurs twice is listed twice:
+`Acc + H - (Acc + H)` is 0, but from `i64::MAX` with `[1]` it panics. A right fold's definition is
+`N base rest × Fits 64 I1 × … × Fits 64 E`, with `foldr L base rest` for the accumulator;
+`N base rest` is there for a step that ignores `R1` too, as the Prolog still computes it.
+The one-operation steps of S2.1 and S2.3 have no intermediate value, and their output is
+unchanged (same golden files).
+
+- **Operation tree.** The code keeps the clause's tree and operand order, with only the
+  parentheses it needs (`Acc - (H + 3)` is not `Acc - H + 3`). `acc op= E` is used when
+  the accumulator is the left operand and `E` doesn't read it; it is the same operations.
+  Two spellings are read as another: SWI stores `Acc - 1` as `Acc + -1`, so a step that is
+  exactly a variable plus a negative integer is emitted as a subtraction; and the named
+  steps keep their operand order (`H + Acc` as `Acc + H`, S2.1).
+- **Negative literals.** `-2` in the code, `(pos 0 -ℤ pos 2)` in the contract, as the
+  prelude has no negative ℤ literal. A negative base of a right fold is still refused in
+  the plain form.
+- **Names (rule 8).** The definition is named after the step's tree in prefix order:
+  `Add`, `Sub`, `Mul`, `Acc`, `Item`, `Lit2` (the literal 2), `Neg3` (-3), after
+  `PrefixFits` or `RightFits`. Each word takes a fixed number of operands, so two steps
+  never share a name, and two predicates with one step share its definition.
+- **Refused.** Another operator or function (`//`, `max`, unary minus), a float, a variable
+  that is neither the item nor the accumulator, and a step with no operation (`Acc1 is H`);
+  a literal outside `i64` (`domain_error(rattle_step_literal, I)`); and a part made of
+  literals only whose value leaves `i64` (`domain_error(rattle_step_constant, E)`), which
+  rustc would refuse.
+- **Driver and fixed main.** The list driver does the step with a checked operation for
+  each of the code's, in the same order (golden file `horner_args.rs`; `rattle_driver_main/4`
+  makes the literal checks above too), and exits with
+  status 2 when any value leaves `i64`; the fixed `main` makes the same check when it is
+  generated.
+
+Claims, kept apart as elsewhere:
+
+- **Syntax:** both forms and the specs parse (maraca-pl).
+- **Sampled:** the search finds no counter-example for `horner/3`, `sum_squares/3`
+  (`Acc + H * H`), `neg_affine/3` (`Acc * -2 - (H + 1)`), `cancel_pair/3`
+  (`Acc + H - (Acc + H)`), `poly_right/2` (`H + 10 * R1`), `sub_square_right/2`
+  (`H - R1 * R1`) and `head_square/2` (`H * H`). Without the intermediate's `Fits` it finds the
+  overflow for `horner/3` and `neg_affine/3`. It misses it for `sum_squares/3`, where only a
+  large item and a seed near `i64::MIN` together show it; the pinned input
+  `[3037000500]` from `i64::MIN` does, and the rewrite check refuses the rule.
+- **Rewrite matched under checker rules; not Rattle-proved:** T1 or T2 and T3 match the
+  contract of these seven and of 24 more step trees, in both directions. T3 matches the
+  whole definition: a missing, reordered or regrouped `Fits` doesn't apply. T1 and T2 don't
+  apply to a part made of literals only that leaves `i64`, which rustc refuses.
+- **The clause's tree:** the emitted code is read back and compared with the clause's
+  expression, since another grouping can give the same value and overflow elsewhere.
+- **Built and run:** the drivers match SWI and refuse the edge inputs, with
+  `-C overflow-checks=on` and with `-O -C overflow-checks=off`.
+- **Not checked:** a Rattle build. **Experimental**, as for `test_sum/3`.
+
+## Stage 5, G2: two calls combined by one operation
+
+The multi-call linear recursion hook takes two calls on earlier numbers combined as
+`F1 op F2`, with `op` one of `+`, `-` and `*`, and reads the base cases and the
+decrements from the clauses (slice G2 of the
+[stage 5 plan](proposals/RATTLE_STAGE5_WAM_PLAN.md)):
+
+```prolog
+mul_fib(0, 1).
+mul_fib(1, 2).
+mul_fib(N, F) :- N > 1, N1 is N - 1, N2 is N - 2, mul_fib(N1, F1), mul_fib(N2, F2), F is F1 * F2.
+```
+
+```rust
+#[partial]
+pub fn mul_fib(n: i64) -> i64
+    requires { pos 0 ≤ℤ n × n ≤ℤ pos 10 }
+    ensures { result ≡ specs.TwoCallMulLag1Lag2At0Lit1Lit2Spec n }
+{
+    let mut prev2: i64 = 1;
+    let mut prev1: i64 = 2;
+    for _ in 2..=n {
+        let next: i64 = prev1 * prev2;
+        prev2 = prev1;
+        prev1 = next;
+    }
+    if n == 0 { 1 } else { prev1 }
+}
+```
+
+- **Shape.** With decrements `A` and `B` and `K` the larger, there are exactly `K` base
+  clauses, on consecutive numbers from `L` (0 or more) to `L + K - 1`, and the guard is
+  `N > L + K - 1`: every call then lands on a base case or on an earlier step. The last
+  base case is at most 7, as the specs write each one as a pattern of `suc`s. Both calls
+  may use the same decrement (`N1 is N - 1, N2 is N - 1`: `K` is 1). The combine keeps
+  its operand order, and the steps and the calls may each come in either order, since
+  each call has one answer.
+- **Not Fibonacci's loop.** S2.4's loop starts from a value before `p(0)` that the sum
+  turns into `p(1)`; `*` and `-` may have no such value. So this one keeps the last `K`
+  values, starts from the base cases themselves, and runs from `L + K` to `n`: it
+  evaluates exactly the values for `L + K, …, n`, never the one after. A smaller `n` is a
+  base case, which the tail picks. Fibonacci's own values (0 and 1, decrements 1 and 2,
+  `+`) keep S2.4's loop, `FibSpec` and output, byte for byte.
+- **Domain.** It isn't Fibonacci's either: the generator walks the sequence and takes the
+  last `n` before a value leaves `i64` (10 above, where the 11th value is 2^89; 155 for
+  `perrin/2`). When the last `K` values come again first, no value ever leaves `i64`, and
+  the requires has no upper bound: `F1 - F2` from 0 and 1 is 0, 1, 1, 0, -1, -1 for ever.
+  One where neither happens within 1000 steps is refused. Every value the loop evaluates
+  counts, also one the Prolog doesn't need: with decrements 2 and 4 an even `n` needs
+  only even numbers, but a value for an odd one that leaves `i64` ends the domain too
+  (`skip_odd/2`: SWI gives 0 for `n = 6`, and the requires stops at 4). It is the domain
+  of the emitted loop, not the widest one the Prolog has.
+- **Specs.** `…Nat` has one equation per clause on ℕ, `…Spec` takes it to ℤ as `FibSpec`
+  does. Below `L`, where no clause applies, `…Nat` is `pos 0` only because a definition
+  must cover every ℕ; the requires keeps those out. The name spells out the operation,
+  the decrements behind its left and right operands, `L` and the base values (`Lit2`,
+  `Neg3`), so two predicates share a name only when they share the definition (rule 8).
+- **`.rs` form.** The same loop. The driver refuses an `n` outside the domain, and
+  `input(fixed)` refuses one when it is generated (`domain_error(rattle_two_call_n, N)`;
+  the default `n` is `L`). With no upper bound the driver takes any `n` from `L`. No value
+  leaves `i64` then, but the loop still runs about `n` times, so a huge `n` is impractical;
+  the 1000 steps above bound the check, not the run.
+- **Refused**, and left to the WAM with `rattle_backend(auto)`: another number of base
+  clauses, a gap between them, another guard, a decrement below 1, one step variable for
+  both calls, and any other combine (`F1 // F2`, `F1 * F1`, `F1 * F2 + 1`). A base value
+  outside `i64` is `domain_error(rattle_base, V)`.
+
+Claims, kept apart as elsewhere:
+
+- **Syntax:** both forms and the specs parse (maraca-pl).
+- **Sampled:** the search finds no counter-example for `mul_fib/2`, `perrin/2`
+  (`F(N-2) + F(N-3)` from 3, 0, 2), `sub_from_one/2` (`F(N-2) - F(N-1)` from -3 and 5 at 1
+  and 2), `period_six/2` (`F1 - F2` from 0 and 1), `doubling/2` (`F(N-1) + F(N-1)`),
+  `skip_odd/2` (`F(N-2) + F(N-4)`) and `min_base/2` (`F(N-1) - F(N-1)` from `i64::MIN`).
+  Those with an upper bound hold on every `n` of their domain, and the next one
+  panics; `period_six/2` and `min_base/2` are searched on `-20..500`, as a run takes `n`
+  steps.
+- **Rewrite matched under checker rules; not Rattle-proved:** T7 matches the contract of
+  these seven and of 48 more shapes, and none of them with one more `n` in the requires.
+- **Built and run:** the drivers match a table of the values, itself checked against SWI
+  on small `n`, on the whole domain (`0..200` where it has no end), and refuse its
+  neighbours, with `-C overflow-checks=on` and with `-O -C overflow-checks=off`.
+- **Not checked:** a Rattle build. **Experimental**, as for `test_sum/3`.
 
 ## Stage 5, W1: the baseline WAM core (`.rs` form)
 
@@ -769,7 +1014,8 @@ predicate with no clauses, or a detector error still reaches the caller.
 `wam_query(Inputs, Outputs)`: `Inputs` is a list of `Pos-i64` or `Pos-i64_list`,
 read from the command line in that order; `Outputs` is a list of argument
 positions; any other position gets a fresh variable. Options `rattle_wam_fuel(N)`
-(default 100,000,000 steps) and `rattle_wam_heap(N)` (default 16,000,000 cells).
+(default 100,000,000 steps), `rattle_wam_heap(N)` (default 16,000,000 cells) and,
+since W3, `rattle_wam_answers(first | all)` (default `first`).
 
 Generation (`src/unifyweaver/targets/rattle_wam.pl`):
 
@@ -824,7 +1070,8 @@ decide from whatever the register holds. A choice point saves the argument
 registers (the predicate's arity) and the machine's tops; temporaries are
 volatile (never read across a clause boundary, cleared on backtracking), and
 frames stay in place while a choice point can return to them. No `unsafe`, no
-printing outside `main`. First answer only.
+printing outside `main`. It stops at the first answer unless W3's
+`rattle_wam_answers(all)` (last section) asks for them all.
 
 Driver: one argument per input. `main` prints each output on its own line as
 SWI's `print/1` writes it (`true.` when there is no output), or `false.` when the
@@ -844,7 +1091,7 @@ variable across the outputs.
 Known differences from SWI: overflow stops at exit 3 where SWI uses a big
 integer; an unbound variable in an answer prints as `_<heap address>` (the tests
 compare variable names as `_`); `X is [1]`, which SWI evaluates, is an
-arithmetic error here.
+arithmetic error here (`[2] =\= [2]` too).
 
 Test: `swipl -g run_tests -t halt tests/test_rattle_wam.pl`. It checks the listing
 golden file and the pinned set; the dialect lint and the std allowlist on every
@@ -860,6 +1107,7 @@ live across nested calls, shared and distinct unbound variables across outputs
 (the check renames variables in order of first appearance, so identity is
 kept), a `user:` call, a colon term as data); the
 hooks against the WAM and SWI on `factorial/2` `0..20`, `test_fib/2` `0..20`,
+`F1 * F2` on `0..10` (since G2),
 `is_even/1` `-2..20` and sampled lists for `list_length/2` and `test_sum/3`;
 each exit status in both builds; each refusal (among them `other_mod:w1_p/1`
 beside a user `w1_p/1` that answers differently, plain and inside if-then-else,
@@ -871,7 +1119,7 @@ missing, failed in CI).
 ## Stage 5, W2: cut, if-then-else, negation and dispatch chains
 
 Plan: [proposals/RATTLE_STAGE5_WAM_PLAN.md](proposals/RATTLE_STAGE5_WAM_PLAN.md),
-"W2". Same use, options and driver as W1; first answer only, as in W1.
+"W2". Same use, options and driver as W1.
 
 - **The shared compiler's get_level form.** The generator now compiles with
   `ite_use_y_level(true)` (the compiler's M17 form). If-then-else, bare `->`
@@ -953,3 +1201,88 @@ and the two cut refusals; and the runtime on hand-written programs (the
 frameless cut, and an out-of-range cut level at exit 7). The test file loads
 `library(yall)` before the target, so a lambda with an undeclared outer
 variable would fail at load.
+
+## Stage 5, W3: all answers
+
+Plan: [proposals/RATTLE_STAGE5_WAM_PLAN.md](proposals/RATTLE_STAGE5_WAM_PLAN.md),
+"W3". With `rattle_wam_answers(all)` the program prints every answer, as SWI's
+`forall(Goal, print(Bindings))` does: SWI's order, duplicates included, each
+output on its own line, one `true.` per answer when there is no output, and
+`false.` only when there is no answer at all. The default stays `first`, W1's
+behaviour, so that a query that succeeds today doesn't start to enumerate
+forever or to stop on a later error; anything else is refused
+(`domain_error(rattle_wam_answers, Which)`).
+
+- **Runtime.** `Machine::redo` backtracks into the newest choice point the last
+  answer left and runs on, as a `fail` right after the query would; `false`
+  means no answer is left. `main` loops over it.
+- **No new control flow.** The compiled program is the same for `all` and
+  `first` (one line of `main` differs, which a test checks) and W3 adds no
+  opcode. The one new transition, from a returned query back into a choice
+  point, is the backtracking that a later failing goal already caused in W1
+  and W2, so the clause-entry and frame rules hold as they were: a frame a
+  choice point can return to is never popped, and permanent registers written
+  under a choice point are trailed.
+- **Each answer is printed before the next is sought.** A stop after some
+  answers (overflow, an arithmetic error, fuel, an answer that can't be
+  printed) leaves those answers printed and exits with its own status, so a
+  list is complete only when the exit status is 0. SWI prints the same answers
+  before it raises. An answer's outputs are all rendered before any is printed.
+- **Fuel and the heap limit cover the whole run**, not one answer: a predicate
+  with endless answers prints until exit 5.
+- **Printing** keeps its cycle marks between answers instead of allocating a
+  heap-sized table for each. The marks grow to the heap's length, a step of fuel
+  per cell, so the cost is amortized: over a run, what the answers print plus one
+  pass over the largest heap.
+- **Bodies are normalised before the shared compiler** (`normal_body/3`).
+  Comparing whole answer lists on random programs showed three faults in code
+  from W2's constructs, all in the shared compiler (they are not specific to
+  Rattle, and some gave a wrong first answer too):
+  - A variable that first occurs inside a branch and is read after it, as in
+    `( X > 1 -> true ; Z = 1 ), Y = f(Z)`, lost its binding or was read unset
+    (exit 7). The generator puts `Z = Z` before the construct, which gives the
+    variable its one register before the choice.
+  - A cut inside a disjunction or a branch inside a condition or a negation,
+    as in `( ( a ; b, ! ) -> c ; d )`, cut the clause instead of the condition.
+    The generator starts such a condition with a `!`, which cuts nothing there
+    and makes the compiler keep a level for the condition.
+  - The compiler unified the variable maps of two branches, so a variable of
+    one could become a variable or a constant of the other in the code after
+    them.
+
+  All three are now fixed in `wam_target.pl`, for every target. The rewrite
+  stays for now. The shared fix initialises a variable with
+  `put_variable Yn, Yn`, which this target's translator does not accept yet;
+  after the rewrite the compiler finds nothing left to initialise.
+
+  `user:` qualifications, which the preflight accepts, are taken off the goals
+  first (`user:!` is a cut, however often qualified), so neither rule misses one;
+  colon terms in arguments stay. (SWI 9.0.4 already stores
+  `user:!` as `!`, so there this only guards other versions.)
+
+  `wam_target:compile_clauses_to_wam_items/5` (new, additive) compiles a given
+  clause list, so the rewritten clauses are never asserted.
+
+Test (same file): every W1, W2 and W3 fixture is run to its last answer in both
+builds and compared with SWI's whole list (a list that ends in an error is not
+accepted there), and the default is compared with SWI's first answer. W3 adds
+43 fixtures: list splits, permutations, n queens (1 to 6), duplicates with and
+without outputs, products, 2,000 answers through last calls, cuts that end a
+sequence, choice points under callers that have returned, shared and unbound
+variables (renamed per answer), graph paths, clauses with variables between keyed
+ones on A1 and A2, and the branch and cut shapes above, `user:!` among them.
+Beside them: stops after some answers, 3,000 answers beside a large list within a
+fuel limit, the rewrite's own cases, `redo` at the end and printing after a refused
+cyclic term on the runtime alone, and three all-answer queries against the Rust
+WAM's cell machine. `tests/test_wam_target.pl` pins the unified maps on the shared
+compiler alone, without the rewrite.
+
+`tests/test_rattle_wam_random.pl` (`swipl -g run_random_tests -t halt`) is the
+random comparison, bounded and seeded: 300 programs with nested control and
+variables shared between branches, every answer, checked against an interpreter
+over the clause terms and against SWI. The interpreter decides. Where SWI differs
+from it, the program is still checked and the difference is printed with SWI's
+version: SWI-Prolog 9.0.4 succeeds on `p(a)` for `p(_) :- ( D = 1 ; true ),
+q(D, D).` with the one fact `q(0, 2)`, a wrong answer after the branch that
+doesn't mention `D`. That program is a test of its own there, which reports what
+the running SWI does; other versions may differ.

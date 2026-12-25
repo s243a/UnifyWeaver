@@ -1,0 +1,627 @@
+{"natural": "yes", "note": "reception could be a cold event or unfriendly welcome", "reading": "both", "register": "formal", "set": "amb", "text": "the reception at the embassy was chilly.", "word": "chilly"}
+{"natural": "yes", "note": "reception could be a cold event or unfriendly welcome", "reading": "both", "register": "formal", "set": "amb", "text": "the reception at the hall was chilly.", "word": "chilly"}
+{"natural": "yes", "note": "'reception' could be a room or a welcome", "reading": "both", "register": "formal", "set": "amb", "text": "the reception at the lodge was chilly.", "word": "chilly"}
+{"natural": "yes", "note": "could be temperature or 'fine'; no disambiguating cue", "reading": "both", "register": "casual", "set": "amb", "text": "the evening was cool, i guess.", "word": "cool"}
+{"natural": "yes", "note": "'i guess' suggests lukewarm approval", "reading": "excellent", "register": "casual", "set": "amb", "text": "the place was cool, i guess.", "word": "cool"}
+{"natural": "yes", "note": "room could be cold or nice", "reading": "both", "register": "casual", "set": "amb", "text": "the room was cool, i guess.", "word": "cool"}
+{"natural": "awkward", "note": "no cue: weather or atmosphere", "reading": "both", "register": "formal", "set": "amb", "text": "it was an icy start at the match.", "word": "icy"}
+{"natural": "yes", "note": "'meeting' suggests atmosphere; weather possible", "reading": "unfriendly", "register": "formal", "set": "amb", "text": "it was an icy start at the meeting.", "word": "icy"}
+{"natural": "awkward", "note": "no cue: weather or atmosphere", "reading": "both", "register": "formal", "set": "amb", "text": "it was an icy start at the office.", "word": "icy"}
+{"natural": "yes", "note": "no other context; slang praise default", "reading": "great", "register": "casual", "set": "amb", "text": "honestly the whole day was pretty sick.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "amb", "text": "honestly the whole trip was pretty sick.", "word": "sick"}
+{"natural": "yes", "note": "no other context; slang praise default", "reading": "great", "register": "casual", "set": "amb", "text": "honestly the whole weekend was pretty sick.", "word": "sick"}
+{"natural": "yes", "note": "\"sweet of the host\" means kind, neither option", "reading": "neither", "register": "formal", "set": "amb", "text": "everyone agreed it was sweet of the host.", "word": "sweet"}
+{"natural": "yes", "note": "'sweet of' means kind, not sugary or slang great", "reading": "neither", "register": "formal", "set": "amb", "text": "everyone agreed it was sweet of the neighbours.", "word": "sweet"}
+{"natural": "yes", "note": "'sweet of' means kind, not excellent or sugary", "reading": "neither", "register": "formal", "set": "amb", "text": "everyone agreed it was sweet of the staff.", "word": "sweet"}
+{"natural": "yes", "note": "no cue: morally bad film or slang praise", "reading": "both", "register": "formal", "set": "amb", "text": "people said the film was wicked.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "amb", "text": "people said the headmaster was wicked.", "word": "wicked"}
+{"natural": "yes", "note": "default reading evil; slang praise possible", "reading": "evil", "register": "formal", "set": "amb", "text": "people said the new owner was wicked.", "word": "wicked"}
+{"natural": "yes", "note": "'can of cola'", "reading": "container", "register": "casual", "set": "main", "text": "grab me a can of cola from the fridge.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "container", "register": "formal", "set": "main", "text": "grab me a can of lemonade from the fridge.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "container", "register": "casual", "set": "main", "text": "grab me a can of soda from the fridge.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "container", "register": "formal", "set": "main", "text": "he kicked an empty can along the alley.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "container", "register": "formal", "set": "main", "text": "he kicked an empty can along the platform.", "word": "can"}
+{"natural": "yes", "note": "'kicked an empty can'", "reading": "container", "register": "formal", "set": "main", "text": "he kicked an empty can along the street.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "able", "register": "casual", "set": "main", "text": "my cousin can speak three languages lol.", "word": "can"}
+{"natural": "yes", "note": "modal verb before 'speak'", "reading": "able", "register": "casual", "set": "main", "text": "my neighbour can speak three languages lol.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "able", "register": "casual", "set": "main", "text": "my roommate can speak three languages lol.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "able", "register": "formal", "set": "main", "text": "only the committee can approve the request.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "able", "register": "formal", "set": "main", "text": "only the director can approve the request.", "word": "can"}
+{"natural": "yes", "note": "modal verb before 'approve'", "reading": "able", "register": "formal", "set": "main", "text": "only the manager can approve the request.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "container", "register": "formal", "set": "main", "text": "recycle the can after you rinse out the paint.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "container", "register": "formal", "set": "main", "text": "recycle the can after you rinse out the sauce.", "word": "can"}
+{"natural": "yes", "note": "'recycle the can'", "reading": "container", "register": "formal", "set": "main", "text": "recycle the can after you rinse out the syrup.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "container", "register": "formal", "set": "main", "text": "she opened a can of beans for lunch.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "container", "register": "formal", "set": "main", "text": "she opened a can of soup for lunch.", "word": "can"}
+{"natural": "yes", "note": "'can of tuna'", "reading": "container", "register": "formal", "set": "main", "text": "she opened a can of tuna for lunch.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "able", "register": "formal", "set": "main", "text": "the ant can lift twice its own weight.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "able", "register": "formal", "set": "main", "text": "the boat can hold up to fifty people.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "container", "register": "formal", "set": "main", "text": "the can of oil had rusted at the edges.", "word": "can"}
+{"natural": "yes", "note": "'can of paint', 'rusted'", "reading": "container", "register": "formal", "set": "main", "text": "the can of paint had rusted at the edges.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "container", "register": "formal", "set": "main", "text": "the can of polish had rusted at the edges.", "word": "can"}
+{"natural": "yes", "note": "modal verb before 'lift'", "reading": "able", "register": "formal", "set": "main", "text": "the crane can lift twice its own weight.", "word": "can"}
+{"natural": "yes", "note": "modal verb before 'run'", "reading": "able", "register": "formal", "set": "main", "text": "the drone can run for hours without charging.", "word": "can"}
+{"natural": "yes", "note": "modal verb before 'hold'", "reading": "able", "register": "formal", "set": "main", "text": "the hall can hold up to fifty people.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "able", "register": "formal", "set": "main", "text": "the laptop can run for hours without charging.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "able", "register": "formal", "set": "main", "text": "the lift can hold up to fifty people.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "able", "register": "formal", "set": "main", "text": "the machine can lift twice its own weight.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "able", "register": "formal", "set": "main", "text": "the radio can run for hours without charging.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "container", "register": "formal", "set": "main", "text": "there was one can of corn left in the cupboard.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "container", "register": "formal", "set": "main", "text": "there was one can of peaches left in the cupboard.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "container", "register": "formal", "set": "main", "text": "there was one can of tomatoes left in the cupboard.", "word": "can"}
+{"natural": "yes", "note": "modal verb before 'buy'", "reading": "able", "register": "formal", "set": "main", "text": "visitors can buy tickets at the front desk.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "able", "register": "formal", "set": "main", "text": "visitors can buy tickets at the gate.", "word": "can"}
+{"natural": "yes", "note": "", "reading": "able", "register": "formal", "set": "main", "text": "visitors can buy tickets at the kiosk.", "word": "can"}
+{"natural": "yes", "note": "'draught under the door'", "reading": "cold", "register": "formal", "set": "main", "text": "a chilly draught came under the door.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "a chilly draught came under the floorboards.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "a chilly draught came under the window frame.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "after the argument the atmosphere grew chilly between them.", "word": "chilly"}
+{"natural": "yes", "note": "'mood' signals manner", "reading": "unfriendly", "register": "formal", "set": "main", "text": "after the argument the mood grew chilly between them.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "after the argument the silence grew chilly between them.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "bring a jumper, because the cabin gets chilly at night.", "word": "chilly"}
+{"natural": "yes", "note": "'bring a jumper', 'at night'", "reading": "cold", "register": "formal", "set": "main", "text": "bring a jumper, because the coast gets chilly at night.", "word": "chilly"}
+{"natural": "yes", "note": "'bring a jumper'", "reading": "cold", "register": "formal", "set": "main", "text": "bring a jumper, because the desert gets chilly at night.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "her reply to the apology was polite but chilly.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "her reply to the invitation was polite but chilly.", "word": "chilly"}
+{"natural": "yes", "note": "'reply' signals manner", "reading": "unfriendly", "register": "formal", "set": "main", "text": "her reply to the request was polite but chilly.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "casual", "set": "main", "text": "his cousins were so chilly to me at dinner, idk why.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "casual", "set": "main", "text": "his friends were so chilly to me at dinner, idk why.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "casual", "set": "main", "text": "his parents were so chilly to me at dinner, idk why.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "it turned chilly once the sun went behind the clouds.", "word": "chilly"}
+{"natural": "yes", "note": "'sun went behind the hills'", "reading": "cold", "register": "formal", "set": "main", "text": "it turned chilly once the sun went behind the hills.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "it turned chilly once the sun went behind the trees.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "casual", "set": "main", "text": "it's so chilly in this car, shut the window pls.", "word": "chilly"}
+{"natural": "yes", "note": "'shut the window'", "reading": "cold", "register": "casual", "set": "main", "text": "it's so chilly in this office, shut the window pls.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "casual", "set": "main", "text": "it's so chilly in this room, shut the window pls.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "relations between the two countries remained chilly for years.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "relations between the two families remained chilly for years.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "relations between the two firms remained chilly for years.", "word": "chilly"}
+{"natural": "yes", "note": "'went in early'", "reading": "cold", "register": "casual", "set": "main", "text": "the beach was chilly so we went in early lol.", "word": "chilly"}
+{"natural": "awkward", "note": "a bonfire is hot; chilly is odd here", "reading": "cold", "register": "casual", "set": "main", "text": "the bonfire was chilly so we went in early lol.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the church was chilly before the heating came on.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the classroom was chilly before the heating came on.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the committee gave the newcomers a chilly reception.", "word": "chilly"}
+{"natural": "yes", "note": "'critic's assessment'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the critic's assessment of the novel was distinctly chilly.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the critic's review of the novel was distinctly chilly.", "word": "chilly"}
+{"natural": "awkward", "note": "'verdict of' should be 'verdict on'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the critic's verdict of the novel was distinctly chilly.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the developers received a chilly welcome from the locals.", "word": "chilly"}
+{"natural": "yes", "note": "'evenings', 'spring'", "reading": "cold", "register": "formal", "set": "main", "text": "the evenings remained chilly well into the spring.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the hall was chilly before the heating came on.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the inspectors received a chilly welcome from the locals.", "word": "chilly"}
+{"natural": "yes", "note": "'meeting with the director'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the meeting with the director was chilly and short.", "word": "chilly"}
+{"natural": "yes", "note": "'meeting with the inspector'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the meeting with the inspector was chilly and short.", "word": "chilly"}
+{"natural": "yes", "note": "'meeting with the landlord'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the meeting with the landlord was chilly and short.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the morning was chilly and damp along the canal.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the morning was chilly and damp along the shore.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the morning was chilly and damp along the towpath.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the mornings remained chilly well into the spring.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the neighbours gave the newcomers a chilly reception.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the nights remained chilly well into the spring.", "word": "chilly"}
+{"natural": "yes", "note": "'went in early' signals cold weather", "reading": "cold", "register": "casual", "set": "main", "text": "the picnic was chilly so we went in early lol.", "word": "chilly"}
+{"natural": "yes", "note": "'reception'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the staff gave the newcomers a chilly reception.", "word": "chilly"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the tourists received a chilly welcome from the locals.", "word": "chilly"}
+{"natural": "yes", "note": "'wind'", "reading": "chilly", "register": "formal", "set": "main", "text": "a cool wind came off the mountains before the rain.", "word": "cool"}
+{"natural": "yes", "note": "'wind'", "reading": "chilly", "register": "formal", "set": "main", "text": "a cool wind came off the river before the rain.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "formal", "set": "main", "text": "a cool wind came off the sea before the rain.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "formal", "set": "main", "text": "by evening the air over the harbour had turned cool.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "formal", "set": "main", "text": "by evening the air over the lake had turned cool.", "word": "cool"}
+{"natural": "yes", "note": "'air over the valley'", "reading": "chilly", "register": "formal", "set": "main", "text": "by evening the air over the valley had turned cool.", "word": "cool"}
+{"natural": "awkward", "note": "'cool af' reads as praise; 'hands are numb' forces cold", "reading": "chilly", "register": "casual", "set": "main", "text": "dude the lake is cool af, my hands are numb.", "word": "cool"}
+{"natural": "awkward", "note": "'cool af' reads as praise; 'hands are numb' forces cold", "reading": "chilly", "register": "casual", "set": "main", "text": "dude the pool is cool af, my hands are numb.", "word": "cool"}
+{"natural": "awkward", "note": "\"numb\" signals cold, but \"cool af\" reads as slang", "reading": "chilly", "register": "casual", "set": "main", "text": "dude the river is cool af, my hands are numb.", "word": "cool"}
+{"natural": "yes", "note": "'come try it'", "reading": "excellent", "register": "casual", "set": "main", "text": "dude, the claw machine at the arcade is cool, come try it.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "dude, the racing game at the arcade is cool, come try it.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "dude, the vr booth at the arcade is cool, come try it.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "it was cool to meet the author after the show.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "it was cool to meet the band after the show.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "it was cool to meet the cast after the show.", "word": "cool"}
+{"natural": "yes", "note": "'grab your coat'", "reading": "chilly", "register": "casual", "set": "main", "text": "it's kinda cool out tonight, grab your coat.", "word": "cool"}
+{"natural": "yes", "note": "'grab your hoodie'", "reading": "chilly", "register": "casual", "set": "main", "text": "it's kinda cool out tonight, grab your hoodie.", "word": "cool"}
+{"natural": "yes", "note": "'grab your scarf'", "reading": "chilly", "register": "casual", "set": "main", "text": "it's kinda cool out tonight, grab your scarf.", "word": "cool"}
+{"natural": "yes", "note": "\"too cool for shorts\" marks temperature", "reading": "chilly", "register": "casual", "set": "main", "text": "it's way too cool for shorts at the beach rn.", "word": "cool"}
+{"natural": "yes", "note": "\"too cool for shorts\" marks temperature", "reading": "chilly", "register": "casual", "set": "main", "text": "it's way too cool for shorts at the pier rn.", "word": "cool"}
+{"natural": "yes", "note": "\"too cool for shorts\" marks temperature", "reading": "chilly", "register": "casual", "set": "main", "text": "it's way too cool for shorts at the skatepark rn.", "word": "cool"}
+{"natural": "yes", "note": "'cool, dry place' storage phrase", "reading": "chilly", "register": "formal", "set": "main", "text": "keep the flour in a cool, dry place away from sunlight.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "formal", "set": "main", "text": "keep the medicine in a cool, dry place away from sunlight.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "formal", "set": "main", "text": "keep the seeds in a cool, dry place away from sunlight.", "word": "cool"}
+{"natural": "yes", "note": "'cool enough to touch'", "reading": "chilly", "register": "formal", "set": "main", "text": "let the cake rest until it is cool enough to touch.", "word": "cool"}
+{"natural": "yes", "note": "'cool enough to touch'", "reading": "chilly", "register": "formal", "set": "main", "text": "let the kettle rest until it is cool enough to touch.", "word": "cool"}
+{"natural": "yes", "note": "'cool enough to touch'", "reading": "chilly", "register": "formal", "set": "main", "text": "let the pan rest until it is cool enough to touch.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "casual", "set": "main", "text": "lol the campsite got cool fast once the sun went down.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "casual", "set": "main", "text": "lol the patio got cool fast once the sun went down.", "word": "cool"}
+{"natural": "yes", "note": "'once the sun went down'", "reading": "chilly", "register": "casual", "set": "main", "text": "lol the rooftop got cool fast once the sun went down.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "my brother got a cool drone for his birthday.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "my brother got a cool skateboard for his birthday.", "word": "cool"}
+{"natural": "yes", "note": "'telescope' as gift", "reading": "excellent", "register": "casual", "set": "main", "text": "my brother got a cool telescope for his birthday.", "word": "cool"}
+{"natural": "yes", "note": "\"bring a jacket\" marks temperature", "reading": "chilly", "register": "casual", "set": "main", "text": "ngl it's pretty cool in the garden today, bring a jacket.", "word": "cool"}
+{"natural": "yes", "note": "'bring a jacket'", "reading": "chilly", "register": "casual", "set": "main", "text": "ngl it's pretty cool in the park today, bring a jacket.", "word": "cool"}
+{"natural": "yes", "note": "'bring a jacket'", "reading": "chilly", "register": "casual", "set": "main", "text": "ngl it's pretty cool in the stadium today, bring a jacket.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "omg the ending of that book was cool.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "omg the ending of that episode was cool.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "omg the ending of that movie was cool.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "that card trick you did was cool haha.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "that coin trick you did was cool haha.", "word": "cool"}
+{"natural": "yes", "note": "'drawing' praised", "reading": "excellent", "register": "casual", "set": "main", "text": "that drawing you showed me was so cool!", "word": "cool"}
+{"natural": "yes", "note": "'magic trick' praised", "reading": "excellent", "register": "casual", "set": "main", "text": "that magic trick you showed me was so cool!", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "that video you showed me was so cool!", "word": "cool"}
+{"natural": "yes", "note": "'yo-yo trick'", "reading": "excellent", "register": "casual", "set": "main", "text": "that yo-yo trick you did was cool haha.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "casual", "set": "main", "text": "the basement was nice and cool after the heatwave lol.", "word": "cool"}
+{"natural": "yes", "note": "'to the touch'", "reading": "chilly", "register": "formal", "set": "main", "text": "the benches were cool to the touch in the early morning.", "word": "cool"}
+{"natural": "yes", "note": "'breeze', 'hot walk'", "reading": "chilly", "register": "formal", "set": "main", "text": "the breeze felt cool against her skin after the hot walk.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "casual", "set": "main", "text": "the breeze was nice and cool after the heatwave lol.", "word": "cool"}
+{"natural": "yes", "note": "'middle of summer'", "reading": "chilly", "register": "formal", "set": "main", "text": "the cave stays cool even in the middle of summer.", "word": "cool"}
+{"natural": "yes", "note": "'middle of summer'", "reading": "chilly", "register": "formal", "set": "main", "text": "the cellar stays cool even in the middle of summer.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "formal", "set": "main", "text": "the children thought the science fair was very cool.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "formal", "set": "main", "text": "the children thought the science lesson was very cool.", "word": "cool"}
+{"natural": "yes", "note": "'science show' praised", "reading": "excellent", "register": "formal", "set": "main", "text": "the children thought the science show was very cool.", "word": "cool"}
+{"natural": "yes", "note": "\"evening by the lake\" temperature vs \"best night ever\" praise", "reading": "both", "register": "formal", "set": "main", "text": "the evening by the lake was cool, best night ever.", "word": "cool"}
+{"natural": "yes", "note": "'wore coats'", "reading": "chilly", "register": "formal", "set": "main", "text": "the evening by the lake was cool, so we wore coats.", "word": "cool"}
+{"natural": "yes", "note": "'best night ever' points to praise", "reading": "excellent", "register": "casual", "set": "main", "text": "the evening by the river was cool, best night ever.", "word": "cool"}
+{"natural": "yes", "note": "'wore coats'", "reading": "chilly", "register": "formal", "set": "main", "text": "the evening by the river was cool, so we wore coats.", "word": "cool"}
+{"natural": "yes", "note": "'best night ever' points to praise", "reading": "excellent", "register": "casual", "set": "main", "text": "the evening by the sea was cool, best night ever.", "word": "cool"}
+{"natural": "yes", "note": "'wore coats'", "reading": "chilly", "register": "formal", "set": "main", "text": "the evening by the sea was cool, so we wore coats.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "formal", "set": "main", "text": "the forecast says tomorrow will be cool and cloudy in the hills.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "formal", "set": "main", "text": "the forecast says tomorrow will be cool and cloudy in the morning.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "formal", "set": "main", "text": "the forecast says tomorrow will be cool and cloudy in the north.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "the museum had a cool display about robots.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "the museum had a cool exhibit about robots.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "the museum had a cool workshop about robots.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "casual", "set": "main", "text": "the pool was nice and cool after the heatwave lol.", "word": "cool"}
+{"natural": "yes", "note": "'to the touch' signals temperature", "reading": "chilly", "register": "formal", "set": "main", "text": "the railings were cool to the touch in the early morning.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "formal", "set": "main", "text": "the shade felt cool against her skin after the hot walk.", "word": "cool"}
+{"natural": "yes", "note": "'middle of summer'", "reading": "chilly", "register": "formal", "set": "main", "text": "the stone church stays cool even in the middle of summer.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "formal", "set": "main", "text": "the students found the visiting astronaut genuinely cool and inspiring.", "word": "cool"}
+{"natural": "yes", "note": "'inspiring'", "reading": "excellent", "register": "formal", "set": "main", "text": "the students found the visiting inventor genuinely cool and inspiring.", "word": "cool"}
+{"natural": "yes", "note": "'inspiring'", "reading": "excellent", "register": "formal", "set": "main", "text": "the students found the visiting pilot genuinely cool and inspiring.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "formal", "set": "main", "text": "the tiles were cool to the touch in the early morning.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "chilly", "register": "formal", "set": "main", "text": "the water felt cool against her skin after the hot walk.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "excellent", "register": "casual", "set": "main", "text": "your new haircut is really cool, i love it.", "word": "cool"}
+{"natural": "yes", "note": "'i love it'", "reading": "excellent", "register": "casual", "set": "main", "text": "your new sticker is really cool, i love it.", "word": "cool"}
+{"natural": "yes", "note": "'i love it'", "reading": "excellent", "register": "casual", "set": "main", "text": "your new tattoo is really cool, i love it.", "word": "cool"}
+{"natural": "yes", "note": "", "reading": "insect", "register": "formal", "set": "main", "text": "a fly landed on the jam.", "word": "fly"}
+{"natural": "yes", "note": "'landed on the table'", "reading": "insect", "register": "formal", "set": "main", "text": "a fly landed on the table.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "insect", "register": "formal", "set": "main", "text": "a fly landed on the window.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "insect", "register": "formal", "set": "main", "text": "a single fly crawled across the ceiling.", "word": "fly"}
+{"natural": "yes", "note": "'crawled'", "reading": "insect", "register": "formal", "set": "main", "text": "a single fly crawled across the page.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "insect", "register": "formal", "set": "main", "text": "a single fly crawled across the plate.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "travel_by_air", "register": "casual", "set": "main", "text": "i'd rather fly than take the bus lol.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "travel_by_air", "register": "casual", "set": "main", "text": "i'd rather fly than take the ferry lol.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "travel_by_air", "register": "casual", "set": "main", "text": "i'd rather fly than take the train lol.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "it is cheaper to fly in the off-season.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "it is cheaper to fly in the spring.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "it is cheaper to fly in the winter.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "insect", "register": "formal", "set": "main", "text": "the cow flicked its tail at a fly near the fence.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "insect", "register": "formal", "set": "main", "text": "the cow flicked its tail at a fly near the gate.", "word": "fly"}
+{"natural": "yes", "note": "'cow flicked its tail'", "reading": "insect", "register": "formal", "set": "main", "text": "the cow flicked its tail at a fly near the trough.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "the delegates fly out of geneva tomorrow.", "word": "fly"}
+{"natural": "yes", "note": "'out of lima'", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "the delegates fly out of lima tomorrow.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "the delegates fly out of nairobi tomorrow.", "word": "fly"}
+{"natural": "yes", "note": "transitive: transport by air", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "the doctors will fly the child to the city hospital.", "word": "fly"}
+{"natural": "yes", "note": "transitive: transport by air, close to B", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "the doctors will fly the donor organ to the city hospital.", "word": "fly"}
+{"natural": "yes", "note": "transitive: transport by air rather than travel oneself", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "the doctors will fly the patient to the city hospital.", "word": "fly"}
+{"natural": "yes", "note": "'buzzing'", "reading": "insect", "register": "formal", "set": "main", "text": "the fly kept buzzing around the fruit bowl.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "insect", "register": "formal", "set": "main", "text": "the fly kept buzzing around the kitchen.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "insect", "register": "formal", "set": "main", "text": "the fly kept buzzing around the lamp.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "insect", "register": "formal", "set": "main", "text": "the spider caught a fly in the corner.", "word": "fly"}
+{"natural": "yes", "note": "'spider caught' signals insect", "reading": "insect", "register": "formal", "set": "main", "text": "the spider caught a fly in the doorway.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "insect", "register": "formal", "set": "main", "text": "the spider caught a fly in the garden.", "word": "fly"}
+{"natural": "yes", "note": "'home after the conference'", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "the team will fly home after the conference.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "the team will fly home after the final.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "the team will fly home after the tournament.", "word": "fly"}
+{"natural": "yes", "note": "'in my coffee'", "reading": "insect", "register": "casual", "set": "main", "text": "there's a fly in my coffee ugh.", "word": "fly"}
+{"natural": "yes", "note": "'in my drink'", "reading": "insect", "register": "casual", "set": "main", "text": "there's a fly in my drink ugh.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "insect", "register": "casual", "set": "main", "text": "there's a fly in my soup ugh.", "word": "fly"}
+{"natural": "yes", "note": "'to boston'", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "we will fly to boston on friday.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "we will fly to madrid on friday.", "word": "fly"}
+{"natural": "yes", "note": "", "reading": "travel_by_air", "register": "formal", "set": "main", "text": "we will fly to tokyo on friday.", "word": "fly"}
+{"natural": "yes", "note": "'ice on the path'", "reading": "cold", "register": "formal", "set": "main", "text": "a frosty morning left ice on the path.", "word": "frosty"}
+{"natural": "yes", "note": "'ice on the pond'", "reading": "cold", "register": "formal", "set": "main", "text": "a frosty morning left ice on the pond.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "a frosty morning left ice on the windscreen.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "her tone with the agent was frosty after the delay.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "her tone with the builder was frosty after the delay.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "her tone with the courier was frosty after the delay.", "word": "frosty"}
+{"natural": "yes", "note": "'car was all white'", "reading": "cold", "register": "casual", "set": "main", "text": "it was super frosty out, the car was all white lol.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "casual", "set": "main", "text": "it was super frosty out, the grass was all white lol.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "casual", "set": "main", "text": "it was super frosty out, the pavement was all white lol.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "casual", "set": "main", "text": "my boss was kinda frosty with me today, did i do something?", "word": "frosty"}
+{"natural": "yes", "note": "'did i do something?'", "reading": "unfriendly", "register": "casual", "set": "main", "text": "my roommate was kinda frosty with me today, did i do something?", "word": "frosty"}
+{"natural": "yes", "note": "'did i do something?'", "reading": "unfriendly", "register": "casual", "set": "main", "text": "my teacher was kinda frosty with me today, did i do something?", "word": "frosty"}
+{"natural": "yes", "note": "'talks between the ministers'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "talks between the ministers ended on a frosty note.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "talks between the rivals ended on a frosty note.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "talks between the unions ended on a frosty note.", "word": "frosty"}
+{"natural": "yes", "note": "'greeting'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the ambassador offered only a frosty greeting.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the audience met the proposal with a frosty silence.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the board met the proposal with a frosty silence.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the branches glittered on that frosty winter morning.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the clerk gave him a frosty look and turned away.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the exchange between the two leaders remained frosty.", "word": "frosty"}
+{"natural": "yes", "note": "'glittered', 'winter morning'", "reading": "cold", "register": "formal", "set": "main", "text": "the fences glittered on that frosty winter morning.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the fields were frosty when we set out at dawn.", "word": "frosty"}
+{"natural": "awkward", "note": "'glass of the car' is odd phrasing", "reading": "cold", "register": "formal", "set": "main", "text": "the glass of the car was frosty after the clear night.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the glass of the greenhouse was frosty after the clear night.", "word": "frosty"}
+{"natural": "yes", "note": "'window', 'clear night'", "reading": "cold", "register": "formal", "set": "main", "text": "the glass of the window was frosty after the clear night.", "word": "frosty"}
+{"natural": "yes", "note": "'handshake between leaders'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the handshake between the two leaders remained frosty.", "word": "frosty"}
+{"natural": "yes", "note": "'at dawn'", "reading": "cold", "register": "formal", "set": "main", "text": "the hedges were frosty when we set out at dawn.", "word": "frosty"}
+{"natural": "yes", "note": "'greeting'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the host offered only a frosty greeting.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the lawn looked white and frosty in the moonlight.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the meadow looked white and frosty in the moonlight.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the neighbour offered only a frosty greeting.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the nights in the mountains were clear and frosty.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the nights in the north were clear and frosty.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the nights in the valley were clear and frosty.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the old friends had been frosty ever since the dispute.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the old neighbours had been frosty ever since the dispute.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the old partners had been frosty ever since the dispute.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the panel met the proposal with a frosty silence.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the receptionist gave him a frosty look and turned away.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the relationship between the two leaders remained frosty.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the roads were frosty when we set out at dawn.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the rooftops glittered on that frosty winter morning.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the rooftops looked white and frosty in the moonlight.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the waiter gave him a frosty look and turned away.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "they walked across the frosty common towards the farm.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "they walked across the frosty field towards the farm.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "they walked across the frosty pasture towards the farm.", "word": "frosty"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "after the rain the fields turned bright green.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "after the rain the hills turned bright green.", "word": "green"}
+{"natural": "yes", "note": "'lawn'", "reading": "colour", "register": "formal", "set": "main", "text": "after the rain the lawn turned bright green.", "word": "green"}
+{"natural": "yes", "note": "'ferry hit the swell'", "reading": "nauseous", "register": "formal", "set": "main", "text": "half the class turned green when the ferry hit the swell.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "nauseous", "register": "formal", "set": "main", "text": "half the passengers turned green when the ferry hit the swell.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "nauseous", "register": "formal", "set": "main", "text": "half the tour group turned green when the ferry hit the swell.", "word": "green"}
+{"natural": "yes", "note": "'after the boat ride'", "reading": "nauseous", "register": "formal", "set": "main", "text": "he looked green after the boat ride and had to sit down.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "nauseous", "register": "formal", "set": "main", "text": "he looked green after the roller coaster and had to sit down.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "nauseous", "register": "formal", "set": "main", "text": "he looked green after the spinning ride and had to sit down.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "casual", "set": "main", "text": "his beard is green now lol, he dyed it.", "word": "green"}
+{"natural": "yes", "note": "'dyed it'", "reading": "colour", "register": "casual", "set": "main", "text": "his fringe is green now lol, he dyed it.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "casual", "set": "main", "text": "his hair is green now lol, he dyed it.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "i bought a green hat for the party.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "i bought a green scarf for the party.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "i bought a green shirt for the party.", "word": "green"}
+{"natural": "yes", "note": "\"on the bus\" suggests motion sickness", "reading": "nauseous", "register": "casual", "set": "main", "text": "i went totally green on the bus lol, never again.", "word": "green"}
+{"natural": "yes", "note": "'teacups' ride, 'never again'", "reading": "nauseous", "register": "casual", "set": "main", "text": "i went totally green on the teacups lol, never again.", "word": "green"}
+{"natural": "yes", "note": "'waltzer' ride, 'never again'", "reading": "nauseous", "register": "casual", "set": "main", "text": "i went totally green on the waltzer lol, never again.", "word": "green"}
+{"natural": "yes", "note": "'halfway through the drive'", "reading": "nauseous", "register": "casual", "set": "main", "text": "my brother turned green halfway through the drive.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "nauseous", "register": "formal", "set": "main", "text": "my cousin turned green halfway through the drive.", "word": "green"}
+{"natural": "awkward", "note": "a dog turning green is odd", "reading": "nauseous", "register": "casual", "set": "main", "text": "my dog turned green halfway through the drive.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "nauseous", "register": "formal", "set": "main", "text": "she felt green as the boat pitched in the storm.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "nauseous", "register": "formal", "set": "main", "text": "she felt green as the plane pitched in the storm.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "nauseous", "register": "formal", "set": "main", "text": "she felt green as the ship pitched in the storm.", "word": "green"}
+{"natural": "yes", "note": "'dress'", "reading": "colour", "register": "formal", "set": "main", "text": "she wore a green dress to the dance.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "she wore a green dress to the gala.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "she wore a green dress to the wedding.", "word": "green"}
+{"natural": "yes", "note": "'asked to stop the car'", "reading": "nauseous", "register": "formal", "set": "main", "text": "the child looked green and asked to stop the car.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "the doors were painted green to match the hedge.", "word": "green"}
+{"natural": "yes", "note": "'asked to stop the car'", "reading": "nauseous", "register": "formal", "set": "main", "text": "the guest looked green and asked to stop the car.", "word": "green"}
+{"natural": "yes", "note": "'leaves'", "reading": "colour", "register": "formal", "set": "main", "text": "the hedge had green leaves even in winter.", "word": "green"}
+{"natural": "yes", "note": "'sight of the blood'", "reading": "nauseous", "register": "formal", "set": "main", "text": "the intern went green at the sight of the blood.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "the lamp glowed green in the dark.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "nauseous", "register": "formal", "set": "main", "text": "the passenger looked green and asked to stop the car.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "the railings were painted green to match the hedge.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "the screen glowed green in the dark.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "the shrub had green leaves even in winter.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "the shutters were painted green to match the hedge.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "the sign glowed green in the dark.", "word": "green"}
+{"natural": "yes", "note": "'sight of the blood'", "reading": "nauseous", "register": "formal", "set": "main", "text": "the student went green at the sight of the blood.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "the tree had green leaves even in winter.", "word": "green"}
+{"natural": "yes", "note": "'sight of the blood'", "reading": "nauseous", "register": "formal", "set": "main", "text": "the visitor went green at the sight of the blood.", "word": "green"}
+{"natural": "yes", "note": "", "reading": "colour", "register": "formal", "set": "main", "text": "the walls of the kitchen were a pale green.", "word": "green"}
+{"natural": "yes", "note": "'walls', 'pale'", "reading": "colour", "register": "formal", "set": "main", "text": "the walls of the nursery were a pale green.", "word": "green"}
+{"natural": "yes", "note": "'walls', 'pale'", "reading": "colour", "register": "formal", "set": "main", "text": "the walls of the study were a pale green.", "word": "green"}
+{"natural": "yes", "note": "\"car ride\" suggests motion sickness", "reading": "nauseous", "register": "formal", "set": "main", "text": "you look a bit green, was it the car ride?", "word": "green"}
+{"natural": "yes", "note": "'was it the curry?'", "reading": "nauseous", "register": "casual", "set": "main", "text": "you look a bit green, was it the curry?", "word": "green"}
+{"natural": "yes", "note": "'the oysters'", "reading": "nauseous", "register": "casual", "set": "main", "text": "you look a bit green, was it the oysters?", "word": "green"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "an icy wind blew across the harbour.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "an icy wind blew across the moor.", "word": "icy"}
+{"natural": "yes", "note": "'wind'", "reading": "cold", "register": "formal", "set": "main", "text": "an icy wind blew across the plain.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "drivers were warned that the bridges would be icy overnight.", "word": "icy"}
+{"natural": "yes", "note": "'drivers were warned', 'overnight'", "reading": "cold", "register": "formal", "set": "main", "text": "drivers were warned that the junctions would be icy overnight.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "drivers were warned that the roads would be icy overnight.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "her hands were icy after the walk along the beach.", "word": "icy"}
+{"natural": "yes", "note": "'hands' after walk", "reading": "cold", "register": "formal", "set": "main", "text": "her hands were icy after the walk along the pier.", "word": "icy"}
+{"natural": "yes", "note": "'hands' after walk", "reading": "cold", "register": "formal", "set": "main", "text": "her hands were icy after the walk along the ridge.", "word": "icy"}
+{"natural": "yes", "note": "'voice'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "her voice grew icy when the question came up.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "her voice grew icy when the rumour came up.", "word": "icy"}
+{"natural": "yes", "note": "'voice' signals manner", "reading": "unfriendly", "register": "formal", "set": "main", "text": "her voice grew icy when the subject came up.", "word": "icy"}
+{"natural": "yes", "note": "'cashier', 'refund'", "reading": "unfriendly", "register": "casual", "set": "main", "text": "the cashier was so icy when we asked for a refund.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the chairman gave the latecomer an icy welcome.", "word": "icy"}
+{"natural": "yes", "note": "'stare'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the clerk replied with an icy stare.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the climbers faced icy conditions near the glacier.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the climbers faced icy conditions near the pass.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the climbers faced icy conditions near the summit.", "word": "icy"}
+{"natural": "yes", "note": "'reply'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the company sent an icy reply to the complaint.", "word": "icy"}
+{"natural": "yes", "note": "'reply'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the council sent an icy reply to the complaint.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the deck was icy and hard to stand on.", "word": "icy"}
+{"natural": "yes", "note": "'nearly slipped'", "reading": "cold", "register": "casual", "set": "main", "text": "the driveway was so icy i nearly slipped lol.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the guard replied with an icy stare.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the headmaster replied with an icy stare.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the host gave the latecomer an icy welcome.", "word": "icy"}
+{"natural": "yes", "note": "'reply'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the landlord sent an icy reply to the complaint.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the manager treated the reporters with icy politeness.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "casual", "set": "main", "text": "the manager was so icy when we asked for a refund.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the meeting fell into an icy silence after the remark.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the minister treated the reporters with icy politeness.", "word": "icy"}
+{"natural": "yes", "note": "'nearly slipped'", "reading": "cold", "register": "casual", "set": "main", "text": "the parking lot was so icy i nearly slipped lol.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the path turned icy after the overnight freeze.", "word": "icy"}
+{"natural": "yes", "note": "'overnight freeze'", "reading": "cold", "register": "formal", "set": "main", "text": "the puddles turned icy after the overnight freeze.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the ramp was icy and hard to stand on.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "casual", "set": "main", "text": "the receptionist was so icy when we asked for a refund.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the room fell into an icy silence after the remark.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "casual", "set": "main", "text": "the sidewalk was so icy i nearly slipped lol.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the slope was icy and hard to stand on.", "word": "icy"}
+{"natural": "yes", "note": "'politeness'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the spokesman treated the reporters with icy politeness.", "word": "icy"}
+{"natural": "yes", "note": "'overnight freeze'", "reading": "cold", "register": "formal", "set": "main", "text": "the steps turned icy after the overnight freeze.", "word": "icy"}
+{"natural": "yes", "note": "'silence after the remark'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the table fell into an icy silence after the remark.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "the teacher gave the latecomer an icy welcome.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the water in the fjord was icy even in june.", "word": "icy"}
+{"natural": "yes", "note": "'water in the lake'", "reading": "cold", "register": "formal", "set": "main", "text": "the water in the lake was icy even in june.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "cold", "register": "formal", "set": "main", "text": "the water in the stream was icy even in june.", "word": "icy"}
+{"natural": "yes", "note": "'distance between the brothers'", "reading": "unfriendly", "register": "formal", "set": "main", "text": "there was an icy distance between the brothers.", "word": "icy"}
+{"natural": "yes", "note": "'distance between colleagues' is relational", "reading": "unfriendly", "register": "formal", "set": "main", "text": "there was an icy distance between the colleagues.", "word": "icy"}
+{"natural": "yes", "note": "", "reading": "unfriendly", "register": "formal", "set": "main", "text": "there was an icy distance between the rivals.", "word": "icy"}
+{"natural": "yes", "note": "'see a doctor' signals illness", "reading": "unwell", "register": "casual", "set": "main", "text": "been feeling pretty rough since the flight, might see a doctor.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "unwell", "register": "formal", "set": "main", "text": "been feeling pretty rough since the trip, might see a doctor.", "word": "rough"}
+{"natural": "yes", "note": "'see a doctor'", "reading": "unwell", "register": "casual", "set": "main", "text": "been feeling pretty rough since the weekend, might see a doctor.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "unwell", "register": "formal", "set": "main", "text": "he looked rough and pale when he came back from the clinic.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "unwell", "register": "formal", "set": "main", "text": "he looked rough and pale when he came back from the doctor.", "word": "rough"}
+{"natural": "yes", "note": "'pale', 'hospital'", "reading": "unwell", "register": "formal", "set": "main", "text": "he looked rough and pale when he came back from the hospital.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "his hands were rough from years of work on the building sites.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "his hands were rough from years of work on the docks.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "his hands were rough from years of work on the farm.", "word": "rough"}
+{"natural": "yes", "note": "'coming down with a bug'", "reading": "unwell", "register": "casual", "set": "main", "text": "i feel rough today, think i'm coming down with a bug.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "unwell", "register": "casual", "set": "main", "text": "i feel rough today, think i'm coming down with something.", "word": "rough"}
+{"natural": "yes", "note": "'coming down with the flu'", "reading": "unwell", "register": "casual", "set": "main", "text": "i feel rough today, think i'm coming down with the flu.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "unwell", "register": "formal", "set": "main", "text": "my daughter felt rough so she stayed off school.", "word": "rough"}
+{"natural": "yes", "note": "'stayed off school'", "reading": "unwell", "register": "casual", "set": "main", "text": "my niece felt rough so she stayed off school.", "word": "rough"}
+{"natural": "awkward", "note": "\"son\" then \"she\": pronoun mismatch", "reading": "unwell", "register": "formal", "set": "main", "text": "my son felt rough so she stayed off school.", "word": "rough"}
+{"natural": "yes", "note": "'sand the frame'", "reading": "coarse", "register": "formal", "set": "main", "text": "sand the frame until it is no longer rough.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "sand the shelf until it is no longer rough.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "sand the table until it is no longer rough.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "unwell", "register": "formal", "set": "main", "text": "she felt rough all morning and missed the lecture.", "word": "rough"}
+{"natural": "yes", "note": "'missed the meeting'", "reading": "unwell", "register": "formal", "set": "main", "text": "she felt rough all morning and missed the meeting.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "unwell", "register": "formal", "set": "main", "text": "she felt rough all morning and missed the service.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "the bark felt rough under her fingers.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "unwell", "register": "formal", "set": "main", "text": "the boy said he still felt rough after the fever broke.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "the cat's tongue felt rough on the cheek.", "word": "rough"}
+{"natural": "awkward", "note": "'on the finger' is odd phrasing", "reading": "coarse", "register": "formal", "set": "main", "text": "the cat's tongue felt rough on the finger.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "the cat's tongue felt rough on the hand.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "the fabric felt rough under her fingers.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "the fence was rough and covered in splinters.", "word": "rough"}
+{"natural": "yes", "note": "'splinters'", "reading": "coarse", "register": "formal", "set": "main", "text": "the handle was rough and covered in splinters.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "the path became rough and stony near the cliffs.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "the path became rough and stony near the quarry.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "the path became rough and stony near the ridge.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "unwell", "register": "formal", "set": "main", "text": "the patient said he still felt rough after the fever broke.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "the plank was rough and covered in splinters.", "word": "rough"}
+{"natural": "awkward", "note": "rough surface catching light is odd", "reading": "coarse", "register": "formal", "set": "main", "text": "the pot had a rough surface that caught the light.", "word": "rough"}
+{"natural": "yes", "note": "'after the fever broke' signals illness", "reading": "unwell", "register": "formal", "set": "main", "text": "the runner said he still felt rough after the fever broke.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "the sculpture had a rough surface that caught the light.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "the stone felt rough under her fingers.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "formal", "set": "main", "text": "the wall had a rough surface that caught the light.", "word": "rough"}
+{"natural": "yes", "note": "'scratches'", "reading": "coarse", "register": "casual", "set": "main", "text": "this blanket is so rough it scratches lol.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "casual", "set": "main", "text": "this sweater is so rough it scratches lol.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "coarse", "register": "casual", "set": "main", "text": "this towel is so rough it scratches lol.", "word": "rough"}
+{"natural": "awkward", "note": "'feel rough' more usual than 'i'm rough'", "reading": "unwell", "register": "casual", "set": "main", "text": "ugh i'm so rough with this chest infection.", "word": "rough"}
+{"natural": "awkward", "note": "'so rough with' less idiomatic than 'feel rough'", "reading": "unwell", "register": "casual", "set": "main", "text": "ugh i'm so rough with this sore throat.", "word": "rough"}
+{"natural": "awkward", "note": "'feel rough' more usual than 'i'm rough'", "reading": "unwell", "register": "casual", "set": "main", "text": "ugh i'm so rough with this stomach bug.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "unwell", "register": "casual", "set": "main", "text": "you look rough, mate, maybe go home and lie down.", "word": "rough"}
+{"natural": "yes", "note": "", "reading": "unwell", "register": "casual", "set": "main", "text": "you look rough, mate, maybe go home and rest.", "word": "rough"}
+{"natural": "yes", "note": "'go home and sleep'", "reading": "unwell", "register": "casual", "set": "main", "text": "you look rough, mate, maybe go home and sleep.", "word": "rough"}
+{"natural": "awkward", "note": "staying away from a clinic when ill is odd", "reading": "ill", "register": "formal", "set": "main", "text": "anyone who feels sick should stay away from the clinic.", "word": "sick"}
+{"natural": "yes", "note": "'stay away' signals illness", "reading": "ill", "register": "formal", "set": "main", "text": "anyone who feels sick should stay away from the kitchen.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "formal", "set": "main", "text": "anyone who feels sick should stay away from the nursery.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "casual", "set": "main", "text": "bro i was so sick after that flight, couldn't even get up.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "casual", "set": "main", "text": "bro i was so sick after that kebab, couldn't even get up.", "word": "sick"}
+{"natural": "yes", "note": "\"couldn't even get up\" marks illness", "reading": "ill", "register": "casual", "set": "main", "text": "bro i was so sick after that night out, couldn't even get up.", "word": "sick"}
+{"natural": "yes", "note": "'best one yet'", "reading": "great", "register": "casual", "set": "main", "text": "bro the match last night was sick, best one yet.", "word": "sick"}
+{"natural": "yes", "note": "'best one yet'", "reading": "great", "register": "casual", "set": "main", "text": "bro the party last night was sick, best one yet.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "bro the set last night was sick, best one yet.", "word": "sick"}
+{"natural": "yes", "note": "'jump you landed'", "reading": "great", "register": "casual", "set": "main", "text": "dude that jump you landed was sick!", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "dude that kickflip you landed was sick!", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "dude that trick you landed was sick!", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "casual", "set": "main", "text": "felt so sick after the boat trip i had to lie down.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "casual", "set": "main", "text": "felt so sick after the flight i had to lie down.", "word": "sick"}
+{"natural": "yes", "note": "'had to lie down'", "reading": "ill", "register": "casual", "set": "main", "text": "felt so sick after the long drive i had to lie down.", "word": "sick"}
+{"natural": "yes", "note": "\"flu\" marks illness", "reading": "ill", "register": "formal", "set": "main", "text": "half of the choir felt sick after the flu went around.", "word": "sick"}
+{"natural": "yes", "note": "\"flu\" marks illness", "reading": "ill", "register": "formal", "set": "main", "text": "half of the class felt sick after the flu went around.", "word": "sick"}
+{"natural": "yes", "note": "\"flu\" marks illness", "reading": "ill", "register": "formal", "set": "main", "text": "half of the office felt sick after the flu went around.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "formal", "set": "main", "text": "he stayed in bed because he was sick with a fever again.", "word": "sick"}
+{"natural": "yes", "note": "\"fever\" marks illness", "reading": "ill", "register": "formal", "set": "main", "text": "he stayed in bed because he was sick with a fever all week.", "word": "sick"}
+{"natural": "awkward", "note": "\"was sick ... since monday\" needs \"had been\"", "reading": "ill", "register": "formal", "set": "main", "text": "he stayed in bed because he was sick with a fever since monday.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "his landing on the halfpipe was sick haha.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "his run on the halfpipe was sick haha.", "word": "sick"}
+{"natural": "yes", "note": "'spin on the halfpipe'", "reading": "great", "register": "casual", "set": "main", "text": "his spin on the halfpipe was sick haha.", "word": "sick"}
+{"natural": "yes", "note": "'staying home with her'", "reading": "ill", "register": "casual", "set": "main", "text": "my daughter is sick again so i'm staying home with her.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "casual", "set": "main", "text": "my kid is sick again so i'm staying home with her.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "casual", "set": "main", "text": "my little sister is sick again so i'm staying home with her.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "ngl the graphics in that demo are sick.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "ngl the graphics in that game are sick.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "ngl the graphics in that trailer are sick.", "word": "sick"}
+{"natural": "awkward", "note": "trailing fragment 'crowd and everything'", "reading": "great", "register": "casual", "set": "main", "text": "omg that show was so sick today, crowd and everything.", "word": "sick"}
+{"natural": "awkward", "note": "clipped tail \"crowd and lights\"", "reading": "great", "register": "casual", "set": "main", "text": "omg that show was so sick today, crowd and lights.", "word": "sick"}
+{"natural": "awkward", "note": "clipped tail \"crowd and music\"", "reading": "great", "register": "casual", "set": "main", "text": "omg that show was so sick today, crowd and music.", "word": "sick"}
+{"natural": "yes", "note": "'view' praised", "reading": "great", "register": "casual", "set": "main", "text": "omg the view from the ferris wheel was sick!", "word": "sick"}
+{"natural": "yes", "note": "'view' praised", "reading": "great", "register": "casual", "set": "main", "text": "omg the view from the rooftop was sick!", "word": "sick"}
+{"natural": "yes", "note": "'view from the summit' praised", "reading": "great", "register": "casual", "set": "main", "text": "omg the view from the summit was sick!", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "formal", "set": "main", "text": "she was sick on the morning of the exam and could not attend.", "word": "sick"}
+{"natural": "yes", "note": "'could not attend'", "reading": "ill", "register": "formal", "set": "main", "text": "she was sick on the morning of the interview and could not attend.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "formal", "set": "main", "text": "she was sick on the morning of the wedding and could not attend.", "word": "sick"}
+{"natural": "yes", "note": "'head hurts'", "reading": "ill", "register": "casual", "set": "main", "text": "staying in tonight, i'm sick and my head hurts.", "word": "sick"}
+{"natural": "yes", "note": "'stomach hurts'", "reading": "ill", "register": "casual", "set": "main", "text": "staying in tonight, i'm sick and my stomach hurts.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "casual", "set": "main", "text": "staying in tonight, i'm sick and my throat hurts.", "word": "sick"}
+{"natural": "yes", "note": "'goal' praised", "reading": "great", "register": "casual", "set": "main", "text": "that goal in the derby was sick, did you see it?", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "that goal in the final was sick, did you see it?", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "that goal in the second half was sick, did you see it?", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the beat on this mixtape is sick, i keep replaying it.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the beat on this remix is sick, i keep replaying it.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the beat on this track is sick, i keep replaying it.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the drop at the club was so sick, crowd went wild.", "word": "sick"}
+{"natural": "yes", "note": "'crowd went wild'", "reading": "great", "register": "casual", "set": "main", "text": "the drop at the concert was so sick, crowd went wild.", "word": "sick"}
+{"natural": "yes", "note": "'crowd went wild'", "reading": "great", "register": "casual", "set": "main", "text": "the drop at the rave was so sick, crowd went wild.", "word": "sick"}
+{"natural": "yes", "note": "'guitar solo' praised", "reading": "great", "register": "casual", "set": "main", "text": "the guitar solo at the festival was sick lol.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the guitar solo at the gig was sick lol.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the guitar solo at the show was sick lol.", "word": "sick"}
+{"natural": "yes", "note": "'nurse', 'pale'", "reading": "ill", "register": "formal", "set": "main", "text": "the nurse noticed that the boy looked sick and pale.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "formal", "set": "main", "text": "the nurse noticed that the old man looked sick and pale.", "word": "sick"}
+{"natural": "yes", "note": "'nurse', 'pale' signal illness", "reading": "ill", "register": "formal", "set": "main", "text": "the nurse noticed that the visitor looked sick and pale.", "word": "sick"}
+{"natural": "yes", "note": "'patient'", "reading": "ill", "register": "formal", "set": "main", "text": "the patient in room four was too sick to answer questions.", "word": "sick"}
+{"natural": "yes", "note": "'patient'", "reading": "ill", "register": "formal", "set": "main", "text": "the patient in the end bed was too sick to answer questions.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "formal", "set": "main", "text": "the patient in ward six was too sick to answer questions.", "word": "sick"}
+{"natural": "yes", "note": "'vet'", "reading": "ill", "register": "formal", "set": "main", "text": "the vet said the cat had been sick for several days.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "formal", "set": "main", "text": "the vet said the dog had been sick for several days.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "formal", "set": "main", "text": "the vet said the horse had been sick for several days.", "word": "sick"}
+{"natural": "yes", "note": "'fever and a cough'", "reading": "ill", "register": "casual", "set": "main", "text": "ugh i'm so sick today, fever and a cough.", "word": "sick"}
+{"natural": "yes", "note": "'fever and a headache'", "reading": "ill", "register": "casual", "set": "main", "text": "ugh i'm so sick today, fever and a headache.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "casual", "set": "main", "text": "ugh i'm so sick today, fever and chills.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "casual", "set": "main", "text": "ugh i've been sick in bed with a fever all day.", "word": "sick"}
+{"natural": "yes", "note": "'in bed with a fever'", "reading": "ill", "register": "casual", "set": "main", "text": "ugh i've been sick in bed with a fever all week.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "ill", "register": "casual", "set": "main", "text": "ugh i've been sick in bed with a fever all weekend.", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "your new bike is honestly sick, where'd you get it?", "word": "sick"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "your new board is honestly sick, where'd you get it?", "word": "sick"}
+{"natural": "yes", "note": "'where'd you get it?'", "reading": "great", "register": "casual", "set": "main", "text": "your new jacket is honestly sick, where'd you get it?", "word": "sick"}
+{"natural": "yes", "note": "'way better than last year'", "reading": "great", "register": "casual", "set": "main", "text": "dude the apartment we got is sweet, way better than last year.", "word": "sweet"}
+{"natural": "yes", "note": "'way better than last year'", "reading": "great", "register": "casual", "set": "main", "text": "dude the booth we got is sweet, way better than last year.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "dude the campsite we got is sweet, way better than last year.", "word": "sweet"}
+{"natural": "yes", "note": "'free drinks' reaction", "reading": "great", "register": "casual", "set": "main", "text": "free drinks tonight? sweet!", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "free pizza tonight? sweet!", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "free tickets tonight? sweet!", "word": "sweet"}
+{"natural": "yes", "note": "\"so sweet it hurts\" refers to sugar", "reading": "sugary", "register": "casual", "set": "main", "text": "lol the hot chocolate at that cafe is so sweet it hurts.", "word": "sweet"}
+{"natural": "yes", "note": "'latte', 'it hurts'", "reading": "sugary", "register": "casual", "set": "main", "text": "lol the latte at that cafe is so sweet it hurts.", "word": "sweet"}
+{"natural": "yes", "note": "'syrup', 'it hurts'", "reading": "sugary", "register": "casual", "set": "main", "text": "lol the pancake syrup at that cafe is so sweet it hurts.", "word": "sweet"}
+{"natural": "yes", "note": "'paint job' praised", "reading": "great", "register": "casual", "set": "main", "text": "omg the paint job on that car is sweet.", "word": "sweet"}
+{"natural": "awkward", "note": "'rims ... is' agreement error", "reading": "great", "register": "casual", "set": "main", "text": "omg the rims on that car is sweet.", "word": "sweet"}
+{"natural": "yes", "note": "car part praised", "reading": "great", "register": "casual", "set": "main", "text": "omg the spoiler on that car is sweet.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "ripe dates are naturally sweet and need no sugar.", "word": "sweet"}
+{"natural": "yes", "note": "'need no sugar'", "reading": "sugary", "register": "formal", "set": "main", "text": "ripe figs are naturally sweet and need no sugar.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "ripe mangoes are naturally sweet and need no sugar.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "she found the cake far too sweet to finish.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "she found the cocktail far too sweet to finish.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "she found the lemonade far too sweet to finish.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "that jump you just did was sweet dude.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "that last-minute basket was sweet, we won!", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "that last-minute catch was sweet, we won!", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "that last-minute goal was sweet, we won!", "word": "sweet"}
+{"natural": "yes", "note": "'move you just did'", "reading": "great", "register": "casual", "set": "main", "text": "that move you just did was sweet dude.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "that trick you just did was sweet dude.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the apples from the orchard were sweet and juicy.", "word": "sweet"}
+{"natural": "yes", "note": "'way too sweet' brownies", "reading": "sugary", "register": "casual", "set": "main", "text": "the brownies came out way too sweet again lol.", "word": "sweet"}
+{"natural": "awkward", "note": "butter doesn't really caramelise sweet", "reading": "sugary", "register": "formal", "set": "main", "text": "the butter turned sweet as it caramelised in the pan.", "word": "sweet"}
+{"natural": "yes", "note": "'candy floss'", "reading": "sugary", "register": "casual", "set": "main", "text": "the candy floss at the fair was super sweet and sticky.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the chef said the custard should be sweet but not heavy.", "word": "sweet"}
+{"natural": "yes", "note": "'dessert'", "reading": "sugary", "register": "formal", "set": "main", "text": "the chef said the dessert should be sweet but not heavy.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the chef said the syrup should be sweet but not heavy.", "word": "sweet"}
+{"natural": "yes", "note": "'we won tickets'", "reading": "great", "register": "casual", "set": "main", "text": "the contest was sweet, we won tickets!", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "casual", "set": "main", "text": "the cookies came out way too sweet again lol.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the draw was sweet, we won tickets!", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "casual", "set": "main", "text": "the fudge at the fair was super sweet and sticky.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the icing tasted too sweet for most of the guests.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "casual", "set": "main", "text": "the muffins came out way too sweet again lol.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the new logo looks sweet, nice work.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the new poster looks sweet, nice work.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the new website looks sweet, nice work.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the onion turned sweet as it caramelised in the pan.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the peaches from the orchard were sweet and juicy.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the pears from the orchard were sweet and juicy.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the punch tasted too sweet for most of the guests.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the raffle was sweet, we won tickets!", "word": "sweet"}
+{"natural": "awkward", "note": "'sticky' bread is a bit odd", "reading": "sugary", "register": "formal", "set": "main", "text": "the recipe makes the bread slightly sweet and sticky.", "word": "sweet"}
+{"natural": "yes", "note": "'glaze', 'recipe'", "reading": "sugary", "register": "formal", "set": "main", "text": "the recipe makes the glaze slightly sweet and sticky.", "word": "sweet"}
+{"natural": "yes", "note": "'recipe', 'rice'", "reading": "sugary", "register": "formal", "set": "main", "text": "the recipe makes the rice slightly sweet and sticky.", "word": "sweet"}
+{"natural": "yes", "note": "'let's go again'", "reading": "great", "register": "casual", "set": "main", "text": "the ride on the new coaster was sweet, let's go again.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the ride on the new water slide was sweet, let's go again.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the ride on the new zipline was sweet, let's go again.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the sauce tasted too sweet for most of the guests.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the sauce turned sweet as it caramelised in the pan.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the sauce was sweet, almost like candy.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the tea was sweet, almost like candy.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the toffee at the fair was super sweet and sticky.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the wine was sweet rather than dry, which suited the cheese.", "word": "sweet"}
+{"natural": "yes", "note": "'rather than dry'", "reading": "sugary", "register": "formal", "set": "main", "text": "the wine was sweet rather than dry, which suited the dessert.", "word": "sweet"}
+{"natural": "yes", "note": "'rather than dry'", "reading": "sugary", "register": "formal", "set": "main", "text": "the wine was sweet rather than dry, which suited the fruit.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "formal", "set": "main", "text": "the wine was sweet, almost like candy.", "word": "sweet"}
+{"natural": "yes", "note": "'cherries'", "reading": "sugary", "register": "casual", "set": "main", "text": "these cherries are super sweet, want one?", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "casual", "set": "main", "text": "these grapes are super sweet, want one?", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "sugary", "register": "casual", "set": "main", "text": "these strawberries are super sweet, want one?", "word": "sweet"}
+{"natural": "yes", "note": "'teeth hurt'", "reading": "sugary", "register": "casual", "set": "main", "text": "this cereal is way too sweet lol, my teeth hurt.", "word": "sweet"}
+{"natural": "yes", "note": "'frosting', 'teeth hurt'", "reading": "sugary", "register": "casual", "set": "main", "text": "this frosting is way too sweet lol, my teeth hurt.", "word": "sweet"}
+{"natural": "yes", "note": "'my teeth hurt'", "reading": "sugary", "register": "casual", "set": "main", "text": "this milkshake is way too sweet lol, my teeth hurt.", "word": "sweet"}
+{"natural": "yes", "note": "'extra sugar'", "reading": "sugary", "register": "casual", "set": "main", "text": "ugh this coffee is too sweet, did you add extra sugar?", "word": "sweet"}
+{"natural": "yes", "note": "'extra sugar'", "reading": "sugary", "register": "casual", "set": "main", "text": "ugh this smoothie is too sweet, did you add extra sugar?", "word": "sweet"}
+{"natural": "yes", "note": "\"extra sugar\" marks taste", "reading": "sugary", "register": "casual", "set": "main", "text": "ugh this tea is too sweet, did you add extra sugar?", "word": "sweet"}
+{"natural": "yes", "note": "'front-row seats'", "reading": "great", "register": "casual", "set": "main", "text": "we scored front-row seats at the concert, so sweet.", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "we scored front-row seats at the game, so sweet.", "word": "sweet"}
+{"natural": "yes", "note": "'front-row seats'", "reading": "great", "register": "casual", "set": "main", "text": "we scored front-row seats at the show, so sweet.", "word": "sweet"}
+{"natural": "yes", "note": "'congrats'", "reading": "great", "register": "casual", "set": "main", "text": "you got the internship? sweet, congrats!", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "you got the job? sweet, congrats!", "word": "sweet"}
+{"natural": "yes", "note": "'congrats'", "reading": "great", "register": "casual", "set": "main", "text": "you got the scholarship? sweet, congrats!", "word": "sweet"}
+{"natural": "yes", "note": "'how'd you do that?'", "reading": "great", "register": "casual", "set": "main", "text": "your edit came out sweet, how'd you do that?", "word": "sweet"}
+{"natural": "yes", "note": "\"mix\" could be music (praise) or food (sugary)", "reading": "both", "register": "casual", "set": "main", "text": "your mix came out sweet, how'd you do that?", "word": "sweet"}
+{"natural": "yes", "note": "'how'd you do that?'", "reading": "great", "register": "casual", "set": "main", "text": "your render came out sweet, how'd you do that?", "word": "sweet"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "he had a wicked plan to ruin the family business.", "word": "wicked"}
+{"natural": "yes", "note": "'plan to ruin'", "reading": "evil", "register": "formal", "set": "main", "text": "he had a wicked plan to ruin the festival.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "he had a wicked plan to ruin the harvest.", "word": "wicked"}
+{"natural": "yes", "note": "'comeback' praised", "reading": "great", "register": "casual", "set": "main", "text": "honestly the comeback he pulled off was wicked.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "honestly the header he pulled off was wicked.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "honestly the save he pulled off was wicked.", "word": "wicked"}
+{"natural": "yes", "note": "'cruel' signals evil", "reading": "evil", "register": "formal", "set": "main", "text": "in the story, the queen was wicked and cruel to everyone.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "in the story, the sorcerer was wicked and cruel to everyone.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "in the story, the stepmother was wicked and cruel to everyone.", "word": "wicked"}
+{"natural": "yes", "note": "'lie to the children'", "reading": "evil", "register": "formal", "set": "main", "text": "it was a wicked thing to lie to the children like that.", "word": "wicked"}
+{"natural": "yes", "note": "'lie to the court'", "reading": "evil", "register": "formal", "set": "main", "text": "it was a wicked thing to lie to the court like that.", "word": "wicked"}
+{"natural": "yes", "note": "'lie to the widow' signals moral wrong", "reading": "evil", "register": "formal", "set": "main", "text": "it was a wicked thing to lie to the widow like that.", "word": "wicked"}
+{"natural": "yes", "note": "'lend it to me'", "reading": "great", "register": "casual", "set": "main", "text": "ngl that album is wicked, lend it to me?", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "ngl that game is wicked, lend it to me?", "word": "wicked"}
+{"natural": "yes", "note": "'lend it to me'", "reading": "great", "register": "casual", "set": "main", "text": "ngl that jacket is wicked, lend it to me?", "word": "wicked"}
+{"natural": "yes", "note": "\"poisoned everyone\" marks evil", "reading": "evil", "register": "casual", "set": "main", "text": "ngl the king in that movie was wicked, he poisoned everyone.", "word": "wicked"}
+{"natural": "yes", "note": "\"poisoned everyone\" marks evil", "reading": "evil", "register": "casual", "set": "main", "text": "ngl the sorcerer in that movie was wicked, he poisoned everyone.", "word": "wicked"}
+{"natural": "yes", "note": "\"poisoned everyone\" marks evil", "reading": "evil", "register": "casual", "set": "main", "text": "ngl the uncle in that movie was wicked, he poisoned everyone.", "word": "wicked"}
+{"natural": "yes", "note": "'lied to everyone'", "reading": "evil", "register": "casual", "set": "main", "text": "omg the aunt in chapter ten is so wicked, she lied to everyone.", "word": "wicked"}
+{"natural": "yes", "note": "'she lied to everyone'", "reading": "evil", "register": "casual", "set": "main", "text": "omg the governess in chapter ten is so wicked, she lied to everyone.", "word": "wicked"}
+{"natural": "yes", "note": "'she lied to everyone'", "reading": "evil", "register": "casual", "set": "main", "text": "omg the witch in chapter ten is so wicked, she lied to everyone.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "that festival was wicked, mate, best one all year.", "word": "wicked"}
+{"natural": "yes", "note": "'best one all year'", "reading": "great", "register": "casual", "set": "main", "text": "that gig was wicked, mate, best one all year.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "that match was wicked, mate, best one all year.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the bassline on that track is wicked haha.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "the bishop called the scheme wicked and dishonest.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the chorus on that track is wicked haha.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "the council called the scheme wicked and dishonest.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the drop on that track is wicked haha.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "the fairy tale ends when the wicked giant is finally defeated.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "the fairy tale ends when the wicked king is finally defeated.", "word": "wicked"}
+{"natural": "yes", "note": "'troll ... defeated'", "reading": "evil", "register": "formal", "set": "main", "text": "the fairy tale ends when the wicked troll is finally defeated.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the fireworks over the castle were wicked.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the fireworks over the pier were wicked.", "word": "wicked"}
+{"natural": "yes", "note": "'fireworks' praised", "reading": "great", "register": "casual", "set": "main", "text": "the fireworks over the river were wicked.", "word": "wicked"}
+{"natural": "yes", "note": "'dishonest'", "reading": "evil", "register": "formal", "set": "main", "text": "the judge called the scheme wicked and dishonest.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the jumps at the skate park were wicked today.", "word": "wicked"}
+{"natural": "yes", "note": "'tyrant'", "reading": "evil", "register": "formal", "set": "main", "text": "the old ballad described the tyrant as truly wicked.", "word": "wicked"}
+{"natural": "yes", "note": "'tyrant'", "reading": "evil", "register": "formal", "set": "main", "text": "the old chronicle described the tyrant as truly wicked.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "the old legend described the tyrant as truly wicked.", "word": "wicked"}
+{"natural": "yes", "note": "'schemes'", "reading": "evil", "register": "formal", "set": "main", "text": "the play's wicked advisor schemes against the young prince.", "word": "wicked"}
+{"natural": "yes", "note": "'schemes against'", "reading": "evil", "register": "formal", "set": "main", "text": "the play's wicked duke schemes against the young prince.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "the play's wicked uncle schemes against the young prince.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "the prisoner admitted his wicked acts before the jury.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "the prisoner admitted his wicked acts before the priest.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "the prisoner admitted his wicked acts before the tribunal.", "word": "wicked"}
+{"natural": "yes", "note": "\"i hate her\" marks evil", "reading": "evil", "register": "casual", "set": "main", "text": "the queen in that show is so wicked lol, i hate her.", "word": "wicked"}
+{"natural": "yes", "note": "'skate park' ramps praised", "reading": "great", "register": "casual", "set": "main", "text": "the ramps at the skate park were wicked today.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "the sermon warned that wicked deeds would be judged.", "word": "wicked"}
+{"natural": "yes", "note": "'sermon', 'punished'", "reading": "evil", "register": "formal", "set": "main", "text": "the sermon warned that wicked deeds would be punished.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "the sermon warned that wicked deeds would be remembered.", "word": "wicked"}
+{"natural": "yes", "note": "'i hate her'", "reading": "evil", "register": "casual", "set": "main", "text": "the stepmom in that show is so wicked lol, i hate her.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "the tricks at the skate park were wicked today.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "evil", "register": "formal", "set": "main", "text": "the villagers feared the wicked baron who lived in the tower.", "word": "wicked"}
+{"natural": "yes", "note": "'wicked witch', 'feared'", "reading": "evil", "register": "formal", "set": "main", "text": "the villagers feared the wicked witch who lived in the tower.", "word": "wicked"}
+{"natural": "yes", "note": "'feared'", "reading": "evil", "register": "formal", "set": "main", "text": "the villagers feared the wicked wizard who lived in the tower.", "word": "wicked"}
+{"natural": "yes", "note": "'i hate her'", "reading": "evil", "register": "casual", "set": "main", "text": "the villain in that show is so wicked lol, i hate her.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "this arcade is wicked, we should come back next week.", "word": "wicked"}
+{"natural": "yes", "note": "'come back next week'", "reading": "great", "register": "casual", "set": "main", "text": "this cafe is wicked, we should come back next week.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "this water park is wicked, we should come back next week.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "we had a wicked time at the concert last night.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "we had a wicked time at the fair last night.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "we had a wicked time at the party last night.", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "you got tickets to the final? that's wicked!", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "you got tickets to the premiere? that's wicked!", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "you got tickets to the show? that's wicked!", "word": "wicked"}
+{"natural": "yes", "note": "'new bike looks'", "reading": "great", "register": "casual", "set": "main", "text": "your new bike looks wicked!", "word": "wicked"}
+{"natural": "yes", "note": "", "reading": "great", "register": "casual", "set": "main", "text": "your new phone case looks wicked!", "word": "wicked"}
+{"natural": "awkward", "note": "agreement error: 'trainers looks'", "reading": "great", "register": "casual", "set": "main", "text": "your new trainers looks wicked!", "word": "wicked"}

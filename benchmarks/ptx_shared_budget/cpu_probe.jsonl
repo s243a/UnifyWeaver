@@ -1,0 +1,62 @@
+{"probe": "kernels", "kernel": "walk, single pass", "ops": 5740, "max_trips": null, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 2680, "rows_at_once": 5632, "ptxas_s": 8.83, "cubin_kb": 749}
+{"probe": "kernels", "kernel": "walk, loop, max_ops(2000)", "ops": 1793, "max_trips": 10, "opt": 3, "max_regs": null, "regs": 255, "spill_bytes": 772, "rows_at_once": 5632, "ptxas_s": 1.72, "cubin_kb": 246}
+{"probe": "kernels", "kernel": "walk, loop, max_ops(2000)", "ops": 1793, "max_trips": 10, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 1168, "rows_at_once": 5632, "ptxas_s": 1.96, "cubin_kb": 231}
+{"probe": "kernels", "kernel": "walk, loop, max_ops(1000)", "ops": 920, "max_trips": 25, "opt": 3, "max_regs": null, "regs": 255, "spill_bytes": 72, "rows_at_once": 5632, "ptxas_s": 0.74, "cubin_kb": 133}
+{"probe": "kernels", "kernel": "walk, loop, max_ops(1000)", "ops": 920, "max_trips": 25, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 488, "rows_at_once": 5632, "ptxas_s": 1.09, "cubin_kb": 118}
+{"probe": "kernels", "kernel": "walk, loop, 4 levels", "ops": 532, "max_trips": 49, "opt": 3, "max_regs": null, "regs": 189, "spill_bytes": 0, "rows_at_once": 5632, "ptxas_s": 0.22, "cubin_kb": 75}
+{"probe": "kernels", "kernel": "walk, loop, 4 levels", "ops": 532, "max_trips": 49, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 104, "rows_at_once": 5632, "ptxas_s": 0.29, "cubin_kb": 67}
+{"probe": "kernels", "kernel": "walk, loop, 2 levels", "ops": 338, "max_trips": 97, "opt": 3, "max_regs": null, "regs": 135, "spill_bytes": 0, "rows_at_once": 8448, "ptxas_s": 0.11, "cubin_kb": 46}
+{"probe": "kernels", "kernel": "walk, loop, 2 levels", "ops": 338, "max_trips": 97, "opt": 1, "max_regs": null, "regs": 204, "spill_bytes": 0, "rows_at_once": 5632, "ptxas_s": 0.14, "cubin_kb": 43}
+{"probe": "kernels", "kernel": "walk, loop, 1 level", "ops": 241, "max_trips": 193, "opt": 3, "max_regs": null, "regs": 106, "spill_bytes": 0, "rows_at_once": 11264, "ptxas_s": 0.07, "cubin_kb": 32}
+{"probe": "kernels", "kernel": "walk, loop, 1 level", "ops": 241, "max_trips": 193, "opt": 1, "max_regs": null, "regs": 166, "spill_bytes": 0, "rows_at_once": 8448, "ptxas_s": 0.1, "cubin_kb": 31}
+{"probe": "kernels", "kernel": "near/4 after its tree_distance launch", "ops": 11, "max_trips": null, "opt": 3, "max_regs": null, "regs": 24, "spill_bytes": 0, "rows_at_once": 22528, "ptxas_s": 0.01, "cubin_kb": 3}
+{"probe": "kernels", "kernel": "near/4 after its tree_distance launch", "ops": 11, "max_trips": null, "opt": 1, "max_regs": null, "regs": 20, "spill_bytes": 0, "rows_at_once": 22528, "ptxas_s": 0.02, "cubin_kb": 3}
+{"probe": "kernels", "kernel": "findall, 32 slots, list of 32", "ops": 234, "max_trips": null, "opt": 3, "max_regs": null, "regs": 28, "spill_bytes": 0, "rows_at_once": 22528, "ptxas_s": 0.04, "cubin_kb": 15}
+{"probe": "kernels", "kernel": "findall, 32 slots, list of 32", "ops": 234, "max_trips": null, "opt": 1, "max_regs": null, "regs": 24, "spill_bytes": 0, "rows_at_once": 22528, "ptxas_s": 0.05, "cubin_kb": 22}
+{"probe": "kernels", "kernel": "findall, 175 slots, list of 175", "ops": 1235, "max_trips": null, "opt": 3, "max_regs": null, "regs": 28, "spill_bytes": 0, "rows_at_once": 22528, "ptxas_s": 0.38, "cubin_kb": 77}
+{"probe": "kernels", "kernel": "findall, 175 slots, list of 175", "ops": 1235, "max_trips": null, "opt": 1, "max_regs": null, "regs": 30, "spill_bytes": 0, "rows_at_once": 22528, "ptxas_s": 0.37, "cubin_kb": 106}
+{"probe": "kernels", "kernel": "tree_distance/3, near/4's prior launch", "ops": 344, "max_trips": null, "opt": 3, "max_regs": null, "regs": 113, "spill_bytes": 0, "rows_at_once": 11264, "ptxas_s": 0.14, "cubin_kb": 59}
+{"probe": "kernels", "kernel": "tree_distance/3, near/4's prior launch", "ops": 344, "max_trips": null, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 1220, "rows_at_once": 5632, "ptxas_s": 0.17, "cubin_kb": 56}
+{"probe": "kernels", "kernel": "walk, loop, max_ops(1000)", "ops": 920, "max_trips": 25, "opt": 3, "max_regs": 128, "regs": 128, "spill_bytes": 776, "rows_at_once": 11264, "ptxas_s": 0.89, "cubin_kb": 151}
+{"probe": "kernels", "kernel": "walk, loop, max_ops(1000)", "ops": 920, "max_trips": 25, "opt": 3, "max_regs": 64, "regs": 64, "spill_bytes": 1864, "rows_at_once": 22528, "ptxas_s": 0.87, "cubin_kb": 164}
+{"probe": "merge", "kernel": "walk_distance/3, single pass", "ops": 5740, "max_trips": null, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 2680, "rows_at_once": 5632, "ptxas_s": 6.74, "cubin_kb": 749}
+{"probe": "merge", "kernel": "walk_distance/3, max_ops(1000)", "ops": 920, "max_trips": 25, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 488, "rows_at_once": 5632, "ptxas_s": 0.77, "cubin_kb": 118}
+{"probe": "merge", "kernel": "walk_distance/3, 8 levels", "ops": 920, "max_trips": 25, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 488, "rows_at_once": 5632, "ptxas_s": 0.75, "cubin_kb": 118}
+{"probe": "merge", "kernel": "near_w/4, single pass", "ops": 5746, "max_trips": null, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 2692, "rows_at_once": 5632, "ptxas_s": 8.43, "cubin_kb": 749}
+{"probe": "merge", "kernel": "near_w/4, max_ops(1000)", "ops": 926, "max_trips": 25, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 492, "rows_at_once": 5632, "ptxas_s": 1.77, "cubin_kb": 119}
+{"probe": "merge", "kernel": "near_w/4, 8 levels", "ops": 926, "max_trips": 25, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 492, "rows_at_once": 5632, "ptxas_s": 0.68, "cubin_kb": 119}
+{"probe": "merge", "kernel": "called_twice/5, single pass", "ops": 11480, "max_trips": null, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 5424, "rows_at_once": 5632, "ptxas_s": 20.05, "cubin_kb": 1536}
+{"probe": "merge", "kernel": "called_twice/5, max_ops(1000)", "ops": 869, "max_trips": 127, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 652, "rows_at_once": 5632, "ptxas_s": 1.83, "cubin_kb": 115}
+{"probe": "merge", "kernel": "called_twice/5, 8 levels", "ops": 1839, "max_trips": 49, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 1384, "rows_at_once": 5632, "ptxas_s": 3.24, "cubin_kb": 252}
+{"probe": "merge", "kernel": "called_once/5, single pass", "ops": 5748, "max_trips": null, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 2700, "rows_at_once": 5632, "ptxas_s": 7.37, "cubin_kb": 760}
+{"probe": "merge", "kernel": "called_once/5, max_ops(1000)", "ops": 928, "max_trips": 25, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 492, "rows_at_once": 5632, "ptxas_s": 1.27, "cubin_kb": 119}
+{"probe": "merge", "kernel": "called_once/5, 8 levels", "ops": 928, "max_trips": 25, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 492, "rows_at_once": 5632, "ptxas_s": 0.78, "cubin_kb": 119}
+{"probe": "merge", "kernel": "unrelated/6, single pass", "ops": 11479, "max_trips": null, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 5336, "rows_at_once": 5632, "ptxas_s": 18.56, "cubin_kb": 1533}
+{"probe": "merge", "kernel": "unrelated/6, max_ops(1000)", "ops": 867, "max_trips": 127, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 668, "rows_at_once": 5632, "ptxas_s": 0.89, "cubin_kb": 116}
+{"probe": "merge", "kernel": "unrelated/6, 8 levels", "ops": 1837, "max_trips": 49, "opt": 1, "max_regs": null, "regs": 255, "spill_bytes": 1368, "rows_at_once": 5632, "ptxas_s": 2.1, "cubin_kb": 254}
+{"probe": "split", "rows": "same rows", "members": 2, "rule": "least loss per op freed", "as_good_as_best_pct": 87, "mean_extra_loss_pct": 4.3, "no_answer_pct": 0}
+{"probe": "split", "rows": "same rows", "members": 2, "rule": "largest first", "as_good_as_best_pct": 73, "mean_extra_loss_pct": 9.1, "no_answer_pct": 0}
+{"probe": "split", "rows": "same rows", "members": 2, "rule": "equal shares", "as_good_as_best_pct": 61, "mean_extra_loss_pct": 15.8, "no_answer_pct": 2}
+{"probe": "split", "rows": "same rows", "members": 3, "rule": "least loss per op freed", "as_good_as_best_pct": 76, "mean_extra_loss_pct": 5.1, "no_answer_pct": 0}
+{"probe": "split", "rows": "same rows", "members": 3, "rule": "largest first", "as_good_as_best_pct": 54, "mean_extra_loss_pct": 11.6, "no_answer_pct": 0}
+{"probe": "split", "rows": "same rows", "members": 3, "rule": "equal shares", "as_good_as_best_pct": 35, "mean_extra_loss_pct": 25.2, "no_answer_pct": 3}
+{"probe": "split", "rows": "same rows", "members": 5, "rule": "least loss per op freed", "as_good_as_best_pct": 55, "mean_extra_loss_pct": 5.3, "no_answer_pct": 0}
+{"probe": "split", "rows": "same rows", "members": 5, "rule": "largest first", "as_good_as_best_pct": 26, "mean_extra_loss_pct": 13.2, "no_answer_pct": 0}
+{"probe": "split", "rows": "same rows", "members": 5, "rule": "equal shares", "as_good_as_best_pct": 11, "mean_extra_loss_pct": 34.1, "no_answer_pct": 4}
+{"probe": "split", "rows": "same rows", "members": 8, "rule": "least loss per op freed", "as_good_as_best_pct": 36, "mean_extra_loss_pct": 4.0, "no_answer_pct": 0}
+{"probe": "split", "rows": "same rows", "members": 8, "rule": "largest first", "as_good_as_best_pct": 9, "mean_extra_loss_pct": 11.0, "no_answer_pct": 0}
+{"probe": "split", "rows": "same rows", "members": 8, "rule": "equal shares", "as_good_as_best_pct": 3, "mean_extra_loss_pct": 36.4, "no_answer_pct": 3}
+{"probe": "split", "rows": "rows vary 1000-fold", "members": 2, "rule": "least loss per op freed", "as_good_as_best_pct": 97, "mean_extra_loss_pct": 0.7, "no_answer_pct": 0}
+{"probe": "split", "rows": "rows vary 1000-fold", "members": 2, "rule": "largest first", "as_good_as_best_pct": 85, "mean_extra_loss_pct": 10.7, "no_answer_pct": 0}
+{"probe": "split", "rows": "rows vary 1000-fold", "members": 2, "rule": "equal shares", "as_good_as_best_pct": 68, "mean_extra_loss_pct": 19.1, "no_answer_pct": 3}
+{"probe": "split", "rows": "rows vary 1000-fold", "members": 3, "rule": "least loss per op freed", "as_good_as_best_pct": 95, "mean_extra_loss_pct": 1.0, "no_answer_pct": 0}
+{"probe": "split", "rows": "rows vary 1000-fold", "members": 3, "rule": "largest first", "as_good_as_best_pct": 66, "mean_extra_loss_pct": 19.3, "no_answer_pct": 0}
+{"probe": "split", "rows": "rows vary 1000-fold", "members": 3, "rule": "equal shares", "as_good_as_best_pct": 38, "mean_extra_loss_pct": 34.0, "no_answer_pct": 2}
+{"probe": "split", "rows": "rows vary 1000-fold", "members": 5, "rule": "least loss per op freed", "as_good_as_best_pct": 89, "mean_extra_loss_pct": 0.9, "no_answer_pct": 0}
+{"probe": "split", "rows": "rows vary 1000-fold", "members": 5, "rule": "largest first", "as_good_as_best_pct": 44, "mean_extra_loss_pct": 23.2, "no_answer_pct": 0}
+{"probe": "split", "rows": "rows vary 1000-fold", "members": 5, "rule": "equal shares", "as_good_as_best_pct": 14, "mean_extra_loss_pct": 43.9, "no_answer_pct": 4}
+{"probe": "split", "rows": "rows vary 1000-fold", "members": 8, "rule": "least loss per op freed", "as_good_as_best_pct": 83, "mean_extra_loss_pct": 0.9, "no_answer_pct": 0}
+{"probe": "split", "rows": "rows vary 1000-fold", "members": 8, "rule": "largest first", "as_good_as_best_pct": 23, "mean_extra_loss_pct": 24.9, "no_answer_pct": 0}
+{"probe": "split", "rows": "rows vary 1000-fold", "members": 8, "rule": "equal shares", "as_good_as_best_pct": 4, "mean_extra_loss_pct": 53.6, "no_answer_pct": 3}
+{"probe": "facts", "change": "other tree, same node count", "same_ptx": true}
+{"probe": "facts", "change": "more nodes", "same_ptx": false}

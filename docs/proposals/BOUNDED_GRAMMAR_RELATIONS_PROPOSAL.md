@@ -1,0 +1,489 @@
+# Bounded grammar as a shared relation: a small parser, one GPU pass, and a filter beyond cosine
+
+**Status:** Draft, 2026-12-25, revised after dot's review. Step G1 is built in [`src/unifyweaver/grammar`](../../src/unifyweaver/grammar/README.md), and section 4 describes it as built. Nothing else in section 9 is implemented. The numbers come from small CPU probes in [`prototypes/bounded_grammar_probe/`](../../prototypes/bounded_grammar_probe/README.md); no kernel was timed on a GPU and no BERT model was run.
+
+**Starts from:** the Notion proposal *Bounded Prolog grammar: CPU parser, GPU lowering and sense constraints* and its companion *Sense-aware grammar*, by John and dot. Section 10 lists where this document departs from them and why.
+
+**Goal.** Build a small Prolog grammar, run it exactly on the CPU and in one GPU pass, then use sentence structure and word senses to improve a list that embeddings produced. BERT and Prolog both run on modest hardware, so the whole design should fit one 6 GB card, or no card at all.
+
+**Main ideas**
+
+1. **A parser is one case of a bounded relation.** Give each token a row number and a grammar rule becomes fact lookups. Today's row compiler already accepts a toy grammar written that way.
+2. **Compute each phrase once.** Asked only for the number of parses, the toy kernel takes 465 operations with shared phrases and 55,034 without, both in one launch.
+3. **Only a complete set of interpretations may say "yes" or "no".** A gap in the grammar, the dictionary or the sense list must read as unknown, and unknown keeps the candidate.
+4. **Start as a re-ranking bonus, not a delete.** On public WordNet text, a bonus from senses and the folder tree raised top-10 hits from 64.0% to 71.1%. Deleting on the same evidence lowered them to 61.5%.
+5. **Test that grammar itself helps.** In that probe an unordered word list did as well as the head noun at top 10. The grammar has to earn its place against that control.
+
+**How to read the claims**
+
+| Tag | Meaning |
+|---|---|
+| **[probe]** | Measured for this document on CPU, script and output committed |
+| **[repo]** | Already on `main`, with its own receipt |
+| **[lit]** | From a cited source, not re-tested here |
+| **[math]** | Follows from the definitions |
+| **[proposed]** | Design to build |
+| **[conjecture]** | My expectation, with no evidence yet |
+
+---
+
+## 1. Why sentence structure
+
+An embedding says what a text is about. It is weaker on who did what to whom.
+
+| Sentence | What structure adds | What stays open |
+|---|---|---|
+| The cat chased the dog. | Agent and theme | Nothing |
+| The dog was chased by the cat. | Same roles, different word order | Nothing |
+| The cool cat went to the store. | Modifier, destination | Is *cat* an animal or a person? Is *cool* a temperature or praise? |
+| The cool cat went to the store to buy some smokes. | Purpose, with the same agent | Does the purchase favour the slang reading? |
+
+Recent work supports a separate structure stage. Training single-vector encoders to notice swapped roles and negation cost them general retrieval quality, and the authors keep cosine for recall with a separate verifier behind it [(Ralev et al., 2026)](https://iclr.cc/virtual/2026/10016058) **[lit]**. Most retrieval models did no better than random at ranking by negation, and single-vector models were among the worst [(NevIR)](https://arxiv.org/abs/2305.07614) **[lit]**.
+
+Two limits hold throughout. A purpose is not an event that happened: *went to buy* does not say *bought*. And a store visit does not rule out an animal; it only makes one reading more likely.
+
+## 2. What the probes found
+
+### 2.1 Kernel size for one toy grammar
+
+The three patterns are transitive, motion with a destination, and motion with a purpose. The five-pattern grammar adds *np verb np with np* under two attachments, so some sentences truly have two parses. Every variant ran the same 104 frozen sentences per grammar on the PTX simulator and matched SWI-Prolog's `phrase/2`; any mismatch stops the script **[probe]**.
+
+**Same question for all: how many parses?**
+
+| Way to run it | Circuit IR ops, 3 patterns | 5 patterns |
+|---|---|---|
+| **A. Clauses as written**, unrolled by today's row compiler, one kernel | 22,638 | 55,034 |
+| **B. Noun phrases first**, then sentences, today's compiler, two kernels | 361 + 2,716 | 361 + 5,716 |
+| **C. Shared chart**, straight-line, IR built by hand, one kernel | 395 | 465 |
+
+**Other outputs, which are not like for like:**
+
+| Way | Returns | 3 patterns | 5 patterns |
+|---|---|---|---|
+| A | Every parse, up to 4 | 23,214 | 56,474 |
+| B | Every parse, up to 4 | 361 + 2,806 | 361 + 5,914 |
+| C | Number of parses, and number that state one queried event | 466 | 599 |
+| C | Number of parses, and per phrase and slot how many use it | 594 | 781 |
+| **D. Token table read by an in-kernel loop**, today's compiler | Accept or reject | 76 per trip | 76 per trip |
+
+What this shows:
+
+- **The grammar needs no new kind of kernel.** A, B and D use merged features ([#4528](https://github.com/s243a/UnifyWeaver/pull/4528), [#4551](https://github.com/s243a/UnifyWeaver/pull/4551), [#4562](https://github.com/s243a/UnifyWeaver/pull/4562)) with no compiler change.
+- **The problem is repeated work.** Way A copies the rest of the sentence into every noun-phrase alternative: 6 × 6 × 6 copies for three phrases.
+- **Size matters in practice.** A 53,255-op kernel from the same compiler needed more than 6 GB of host memory in the driver's JIT and was stopped ([§10.2](PTX_PREDICATE_BODIES.md)) **[repo]**. Way A with five patterns is larger.
+- **D has the smallest code, and the grammar is data.** Its 32-state table changes with the grammar while the kernel doesn't. It can't yet say which phrase fills which role.
+
+What it does not show: GPU time, JIT time, registers or memory for any of these kernels. In B the first kernel's answers went back through the host as facts, so it is not a demonstration of two GPU launches. C shows what a shared lowering could reach, since no compiler emits it yet.
+
+### 2.2 A structure filter also fits one row
+
+A row predicate asks whether document *D* states *type(agent, theme)*, with up to 4 events per document and 3 readings per word. It answers *yes*, *no* or *unknown*. Today's compiler lowers it to 485 ops, and all 320 rows match its SWI oracle **[probe]**. So the filter and the parser can share one compiler path. The facts are random, and its `covered(D)` is a given bit: the probe doesn't show that any real text or sense list is covered.
+
+### 2.3 Senses and structure against cosine, on public text
+
+**Task.** The WordNet filing task already in [`embedding_student_sweep`](../../prototypes/embedding_student_sweep/README.md): file a noun into its parent among 6,174 folders, from its definition. The ranker here is TF-IDF cosine, top 50.
+
+**Rule.** Take the head noun of the definition, look up all its WordNet senses, and call a folder compatible when a sense is that folder, an ancestor of it or a descendant of it.
+
+I chose the string rules and the bonus on one half of the items, then ran the other half (10,642 items) **[probe]**. A rerun after review changed only the statistics, not the rules.
+
+| Arm | Hit@1 | Hit@10 | Right folder deleted, of the 8,502 shortlisted | Mean list |
+|---|---|---|---|---|
+| Cosine only | 30.1 | 64.0 | – | 50 |
+| Delete what no sense allows | 34.8 | 61.5 | 16.5% | 15.5 |
+| Same, but give no verdict when nothing survives | 37.0 | 66.0 | 9.4% | 19.6 |
+| Same as row 2, using only the most frequent sense | 27.8 | 47.6 | 34.2% | 13.8 |
+| **Bonus of 0.2 instead of deleting** | **37.5** | **71.1** | 0 | 50 |
+| Control: bonus from *any* noun in the definition | 34.9 | 71.2 | 0 | 50 |
+| Control: bonus from another item's head noun | 28.6 | 63.4 | 0 | 50 |
+
+- **Logic over senses does add to cosine here:** +7.1 points at top 10 (95% interval 6.3 to 7.9) and +7.4 at top 1 (6.6 to 8.3).
+- **Picking one sense too early is the worst choice.** Keeping every reading avoids it, at the price of a few more table rows.
+- **Wrong "no" answers cost more than they save.** Many came from my string rules naming the wrong head, such as *member* in "a member of the Siouan people".
+- **The grammar's own share is small here.** Head noun against any noun: −0.1 at top 10 (−0.7 to 0.5), +2.6 at top 1 (1.9 to 3.3). Most of the gain is the sense list plus the tree.
+
+Limits: TF-IDF is a weak ranker, so a neural encoder may leave less to gain. WordNet definitions name their parent class by design, and the senses and the folders come from the same resource. Definitions have no agent and theme to swap, so this tests a head noun, not sentence roles. Intervals resample whole folders.
+
+## 3. The general problem
+
+Every task below has the same shape: a few candidates per slot, exact rules that link the slots, and a bound on everything.
+
+| Task | Slots | Candidates per slot | Exact rules | Bound |
+|---|---|---|---|---|
+| Parsing | Token positions | Word classes | Grammar rules, adjacency | Tokens, phrase length |
+| Structure filter | Event roles | Entities and readings | Same event, same role | Events per text |
+| Filing a bookmark | Folder, topic word | Senses of the topic word | Folder tree | Senses, tree depth |
+| Checking generated clauses ([auto-search-grammar](https://github.com/s243a/auto-search-grammar)) | Goals in a body | Allowed predicates | Modes and types | Goals per clause |
+
+**One lowering, starting narrow [proposed].** Compile the program as a *chart*: one cell per goal and argument value, each computed once. The rules stay the same while the number type in the cells changes. This is semiring parsing [(Goodman, 1999)](https://aclanthology.org/J99-4004/), and treating a parser as deduction over shared items goes back to [Shieber, Schabes and Pereira](https://arxiv.org/abs/cmp-lg/9404008) **[lit]**.
+
+**What it accepts at first:** the bounded, non-recursive rules of the grammar, with positive goals only. General bounded Prolog is not automatically such a chart. Cuts, negation, repeated variables and joins between distant slots each change what a cell means, so each is refused until it has its own rule. The cell and edge format should be general from the start; the accepted programs should not.
+
+| What a cell holds | Combine with | Gives | Circuit |
+|---|---|---|---|
+| 0 or 1 | and, or | Is there an answer? | Exact **[repo ops]** |
+| Whole number | ×, + | How many derivations? Do all of them agree? | Exact **[repo ops]** |
+| Log score | +, `logsumexp` or `max` | Which answer is best supported? | Real **[repo ops, #4599]** |
+
+That is where neural and Prolog logic meet on the device:
+
+```mermaid
+flowchart LR
+    BERT["Frozen BERT<br/>once per text"] --> CAND["Readings per word<br/>IDs + scores"]
+    LEX["Lexicon + grammar<br/>Prolog facts and rules"] --> CHART
+    CAND --> CHART["Exact chart<br/>which cells exist, how many parses"]
+    CHART -->|presence bits| REAL["Real-valued chart<br/>scores existing cells only"]
+    CAND -->|scores| REAL
+    CHART --> GATE["Verdict per candidate<br/>for / against / unknown"]
+    REAL --> RANK["Re-ranked list"]
+    GATE --> RANK
+    COS["Cosine shortlist"] --> RANK
+```
+
+The exact chart decides what exists. The real-valued one scores only those cells. No score ever turns into an exact bit, which is already the rule for [real circuits](WAM_CIRCUIT_EXP_LOG_PROPOSAL.md).
+
+**Limits of the idea.** A chart shares work only when a cell depends on few values. If a rule links three open readings at once, the cell count grows with their product. Such rules should link slots in pairs, through the event **[math]**. Text with no bound on nesting is out of scope.
+
+GPU engines for this family exist: [Lobster](https://arxiv.org/abs/2503.21937) compiles neurosymbolic Datalog to GPUs, and a [GPU constituency parser](https://aclanthology.org/D13-1195/) compiled its grammar rules into kernel code in 2013 **[lit]**. The aim here is narrower: small bounded programs, exact status per row, checked against SWI-Prolog.
+
+## 4. Step G1: the CPU reference parser
+
+This keeps the Notion P1 contract and adds the passive. **Built** in [`src/unifyweaver/grammar`](../../src/unifyweaver/grammar/README.md), which lists every status detail and refused construction.
+
+### 4.1 Grammar
+
+SWI-Prolog DCG over an explicit lexical table. The table lists surface form, lemma, word class, number, count or mass, and verb frame. It never assigns a sense.
+
+```prolog
+sentence(transitive(V, A, P))        --> np(A), verb(trans, V), np(P).
+sentence(passive(V, A, P))           --> np(P), [was], participle(V), [by], np(A).
+sentence(motion(V, A, D))            --> np(A), verb(motion, V), [to], np(D).
+sentence(motion_purpose(V, A, D, G)) --> np(A), verb(motion, V), [to], np(D), purpose(A, G).
+purpose(A, intended(V, A, P))        --> [to], verb(base, V), np(P).
+```
+
+This is the outline. The code also carries number, so that *were* goes with a plural.
+
+**Why add the passive.** Without it, the first noun phrase is always the agent, so a word-order rule could replace the parser and no test would notice.
+
+- A noun phrase is an optional determiner, up to 2 adjectives and a noun.
+- The two uses of *to* stay distinct: destination, and infinitive of purpose.
+- The buyer is the traveller in this construction only. Don't extend that to other infinitives.
+- The whole input must be consumed. In the first version of my probe the grammar accepted "the cat chased the dog . dog", so this needs its own fixture.
+
+### 4.2 Output
+
+```prolog
+entity(h1, x1, cat).        np(h1, x1, span(0, 3), head(2), det(the, definite)).
+modifier(h1, x1, cool, span(1, 2)).
+event(h1, e1, go, asserted).  role(h1, e1, agent, x1).  role(h1, e1, destination, x2).
+event(h1, e2, buy, intended). role(h1, e2, agent, x1).  role(h1, e2, theme, x3).
+purpose(h1, e1, e2).
+unit(h1, u1, x1, span(1, 2), token, cool).  unit(h1, u2, x1, span(2, 3), token, cat).
+```
+
+The first column is the hypothesis, one per parse (`h1`, `h2`), and not the sentence. A table of many sentences needs the sentence's own key beside it. Every adjective, noun and verb has a `unit` row with the word as written, which is where step G4 attaches its readings.
+
+- **Spans** are zero-based and half-open over normalised tokens, with a map back to the text. In "The cool cat went to the store to buy some smokes" the noun phrases are [0,3), [5,7) and [9,11), with heads 2, 6 and 10.
+- **IDs** come from spans and roles, never from the order of discovery. Each parse has its own hypothesis ID.
+- **Determiners** keep their surface form and a tag: *the* definite, *a* indefinite singular count, *some* indefinite unspecified quantity, none unexpressed. *some smokes* must not become an unmarked noun. A bare singular count noun is rejected.
+- **Lexical units** have their own span and kind, so a later *cool cat* idiom can cover [1,3) without erasing the adjective and noun. An absent head is marked absent, never index 0.
+- **Words and concepts stay in separate columns.** A sense label then can't overwrite which word was used. That matters because the fitted sense vector for *sick*/great landed almost on *awesome* (draft [#4605](https://github.com/s243a/UnifyWeaver/pull/4605), A5).
+
+### 4.3 Bounds and status
+
+Starting limits, chosen for engineering reasons: 16 tokens after punctuation handling, 2 adjectives per noun phrase, 1 destination, 1 purpose, 4 classes per word.
+
+Statuses in order; the first that applies wins:
+
+| Order | Status | Meaning | May say "no" to a match? |
+|---|---|---|---|
+| 1 | `malformed` | Wrong type, broken shape, invalid span or record | No |
+| 2 | `incomplete(length)` | Over the token limit; the words are not inspected | No |
+| 3 | `invalid_candidate` | A bad lexical record inside the limit | No |
+| 4 | `oov(Token)` | A word is not in the table | No |
+| 5 | `incomplete(cap)` | A word class or a parse was really dropped; an exactly full list is fine | No |
+| 6 | `unsupported(Name)` | A rule recognises a construction that this grammar leaves out | No |
+| 7 | `no_parse` | Fully evaluated, zero parses in *this* grammar | No |
+| 8 | `complete` | At least one parse, and all of them found | Only if the readings are complete too (6.1) |
+
+- Inside one status, report the first offending token in order.
+- **`unsupported` wins even when there are parses.** "The cat went to cut wood" parses with *cut wood* as a place, while the likelier reading, a purpose, is outside the grammar. Calling that `complete` would let it say "no" wrongly. The parses that were found are still returned.
+- A third adjective is over a limit of the grammar, not a dropped word class or parse, so it is `unsupported(too_many_adjectives)`.
+- Nothing is parsed from a sentence with a dropped word class.
+- `no_parse` is about the toy grammar, not about English, and it is never evidence against a query.
+- The status covers parsing only. Whether the word meanings are covered is a separate bit.
+- `unsupported` needs a rule that recognises the construction. Without one, report `no_parse`.
+
+The last column is new, and section 6 depends on it.
+
+### 4.4 Fixtures and exit gate
+
+Freeze a hand-reviewed set before any lowering work:
+
+- Each pattern with varied words; 0, 1 and 2 adjectives; every determiner; number and count errors.
+- Active and passive pairs with the same roles, and pairs with roles swapped.
+- Words with several classes and sentences with two real parses.
+- Prefix followed by junk, missing arguments, empty input, an unknown word after a valid prefix.
+- Both sides of every limit, and two faults at once: over-length plus unknown word, invalid record plus unknown word, full output plus late bad data.
+- Held-out word families, not just new fillers.
+- The split case of 5.1. "The giant saw cut wood" has it for whole phrases: *the giant saw* is a possible agent and *cut wood* a possible theme, but never in one parse. For head words alone it can't happen in these four patterns, because only the first head of a transitive sentence can vary.
+
+G1 returns every complete canonical parse, in a canonical order. It reports two numbers and never mixes them: distinct interpretations, and derivations (ways to build them).
+
+**Gate:** every tree, role, span and status matches the reviewed answers. No BERT, no GPU, and no claim about general English.
+
+### 4.5 One grammar, two readings
+
+The grammar text must be written once. A terminal `[W]` means "the next list element" for SWI's `phrase/2`, and "`tok(I, W)`, `next(I, J)`" for the row compiler. The probe generated both forms from one table. G1 translates the DCG clauses themselves and refuses any rule it can't translate. Both forms give the same derivations in the same order on every sentence in the tests, in SWI-Prolog. The translated clauses still build trees, so the row compiler doesn't take them yet.
+
+## 5. Step G3: one forward pass
+
+### 5.1 The shared chart
+
+Following dot's guidance, the first candidate is a straight line of operations with every shared phrase computed once, in one launch (way C) **[proposed]**.
+
+- **The compiler runs the chart at compile time.** It walks the positions 0..16 and emits one cell per rule prefix and position. Impossible cells are never emitted.
+- **Sentence patterns share prefixes.** Transitive and *with* sentences share their first three parts, so two more patterns cost 70 ops in the probe.
+- **Return two counts by default:** the number of parses, and the number of parses that state the queried event. The shape is fixed and there is no parse cap to overflow.
+- **The second count is joint.** It runs the same chart with every phrase switched off that doesn't match the query in its slot. Event type, roles, polarity and mode (asserted or intended) are fixed together, so the count is of whole events.
+- **What the probe shows of that.** It fixes the two head words and accepts only the transitive patterns, for 599 ops with both counts included, and matches SWI on 930 sentence and query pairs. In 30 pairs of a control run, only one of the two parses states the event, and the counts say so. It does not query a verb, polarity, asserted or intended mode, passive roles or word senses.
+- **Counts per phrase are not enough [math].** Suppose one parse reads (agent A, theme X) and the other (agent B, theme P). Agent A and theme P are both possible, yet no parse states A–P. This exact case must be a fixture, with both single counts at 1 and the joint count at 0. G1 has it for phrases (4.4), and G3 must return those counts for the same sentence. The head-word case has not been tested.
+- **"In every parse" needs a total above 0** and a joint count equal to it.
+- **Counts are of derivations** unless the lowering proves each interpretation has one derivation. Counts for different slots may only be added when no parse can use both.
+- **Parses stay recoverable.** An exact debug path walks the chart and rebuilds every canonical parse, which must equal G1's list.
+
+Counts are exact below 2^24. The compiler must derive a bound for each grammar, covering every intermediate cell and not only the totals, and refuse a grammar it can't bound.
+
+### 5.2 The alternatives, measured on the same rows
+
+dot's [GPU execution tradeoffs](https://github.com/s243a/UnifyWeaver/pull/4607) (draft) explains today's loop and packing policy. This plan adds no new policy to it.
+
+| Variant | Choose it when |
+|---|---|
+| **C. Shared straight-line chart** | Default candidate |
+| **D. In-kernel loop over a token table** | Code size or JIT time dominates, or the grammar changes often. A backward loop is needed for roles |
+| **B. Two or three launches** | One kernel is too large. Count the real hand-off, on the device or through the host |
+| **A. Clauses as written** | Parity check only |
+
+Compare variants only when they answer the same question on the same complete rows. On a GTX 1660 SUPER, record for each:
+
+- Circuit IR ops, PTX instructions, registers per thread, spill bytes and binary size;
+- the cold first call and JIT time at the default level and level 1, and peak host memory;
+- peak device memory, occupancy where the tools report it, and kernel time from device events;
+- warm end-to-end time, with transfers and any host hand-off shown apart.
+
+Vary batch size (1, 1,024, 16,384, 262,144), length limit (8, 16), patterns (3, 5, about 20) and ambiguity (none, dense). Report kernels that were stopped as stopped. No host loop may step through grammar rules.
+
+**Choosing, fixed before the run.** State the workload first: batch size and how many calls one compile must serve. Then take the lowest total time, cold compile included. Within 10%, take the smaller kernel. As a first engineering target, a cold compile should stay under 5 seconds and 2 GB of host memory. That target fits this card and this project; it is not a general dispatch rule.
+
+### 5.3 Gate
+
+CPU reference, simulator and GPU agree on every supported row: both counts, the rebuilt parses, status and zeroed padding. Include invalid IDs, reused buffers and dense ambiguity. Distinct statuses need a reason column, because today's row status has only `ok`, `fail`, `incomplete`, `check_failed` and `bad`.
+
+### 5.4 Is a GPU needed for parsing?
+
+Not for speed at this size. SWI-Prolog parsed about 100,000 short sentences per second on one 2.1 GHz cloud core with the five-pattern grammar (a one-off timing of three sentences, not in the committed scripts). The GPU version is worth building for other reasons:
+
+- it is the smallest honest test of the shared lowering in section 3;
+- word classes and readings may already be on the device, next to the embeddings;
+- the filter in section 6 runs once per query and candidate pair, which is a much larger batch.
+
+## 6. Steps G2 and G4: from structure to a better list
+
+### 6.1 Three answers per candidate
+
+Let *Z(d)* be every interpretation of text *d*: each parse combined with each reading of its words. Call it **closed** when it is not empty, every sentence has status `complete`, and every word that matters has its full declared reading list.
+
+| Verdict | Condition | Effect |
+|---|---|---|
+| **For** | *Z(d)* is closed, and every interpretation states the query | Raise |
+| **Against** | *Z(d)* is closed, and no interpretation states it | Lower; delete only after 6.3 |
+| **Unknown** | Anything else, including an empty *Z(d)* | Leave to cosine |
+
+- **Both verdicts need a closed set.** A missing parse could break "every" as easily as "no". The only exception is a separate proof that holds whatever was left out.
+- **A top-k cut of readings is never closed.** "None of the top 3 senses match" is weak evidence, not a contradiction.
+- **Closed means closed over our dictionary.** Words have uses that no dictionary lists, so even a closed "against" can be wrong. That is why deleting has to be earned.
+- **"Against" means "this text does not state it".** It does not mean the claim is false. *The dog chased the cat* doesn't contradict *the cat chased the dog*.
+- **Purpose, negation and quotation are part of the match.** *Went to buy* does not state *bought*.
+
+Fixtures for this step: an empty *Z*, an incomplete parse, a missing reading list, an invalid record, and an error that appears only after a match was found. None may give "for" or "against".
+
+The merged [keep mask](WAM_CIRCUIT_IR_PROPOSAL.md) already works this way: only against-only evidence prunes, and unknown stays ([#4536](https://github.com/s243a/UnifyWeaver/pull/4536)) **[repo]**.
+
+### 6.2 Where word senses come in
+
+```prolog
+reading(Occurrence, Concept, Score, Source).   % candidates, never one winner
+readings_complete(Occurrence).                 % the full declared list is present
+```
+
+- Begin with hand-labelled readings, so a failure points at the logic and not at BERT.
+- Then swap in the masked-context head from draft [#4600](https://github.com/s243a/UnifyWeaver/pull/4600), using the fixed halfway construction. On its crossed test, learned rotation did not beat halfway: −0.159 on the relative margin for *cool*, 95% interval −0.188 to −0.127.
+- The layer-wise work ([#4605](https://github.com/s243a/UnifyWeaver/pull/4605), [#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) can replace the source later. This plan doesn't wait for it.
+- That head reads a masked target, so it is a compatibility check. The natural baseline is BERT reading the intact sentence, which #4600 did not test.
+- Align WordPieces to words explicitly.
+
+Role preferences are helpful but weak on their own. Resnik's 1997 study raised verb–object sense choice from 28.5% to 44.3% and concluded that such preferences need other evidence beside them [(W97-0209)](https://aclanthology.org/W97-0209/) **[lit]**.
+
+### 6.3 When deleting is allowed
+
+Take only queries whose right answer is in the cosine shortlist of length *K*. Let ε be the share of those whose right answer the filter deletes. Then over all queries **[math]**
+
+$$
+\text{hit@}k\ \text{after deleting}\ \le\ (1-\varepsilon)\cdot \text{hit@}K ,
+$$
+
+so deleting can help only if ε is below $1-\text{hit@}k/\text{hit@}K$.
+
+| List | hit@10 | hit@50 | ε must stay below | Measured ε |
+|---|---|---|---|---|
+| WordNet probe, TF-IDF | 64.0 | 79.9 | 19.9% | 16.5%, and hit@10 still fell |
+| Bookmark filing, tuned e5-base ([receipt](../../prototypes/gating_topk_coverage/README.md)) **[repo]** | 64.9 | 84.3 | 23.0% | not measured |
+
+So the limit is necessary and not sufficient: what survives must also be short enough. **Rule [proposed]:** use the verdict as a bonus first. Allow deletion for a class of verdicts only when held-out counts put its error rate under a limit set beforehand. The exact count gate ([#4594](https://github.com/s243a/UnifyWeaver/pull/4594)) can make that decision. If deleting leaves an empty list, return the original list.
+
+### 6.4 The test that matters (G2)
+
+Run it on the CPU before any GPU or BERT work, with hand-labelled structure and readings.
+
+| Arm | Question it answers |
+|---|---|
+| Cosine alone, same list length | Baseline |
+| Cosine + word overlap, and + word order | Could something simpler do it? |
+| Cosine + readings, words unordered | How much is senses alone? |
+| **Cosine + readings + structure** | The proposal |
+| Same with roles shuffled | Does the structure carry the gain? |
+| Small cross-encoder re-ranker | Would an ordinary cheap model do as well? |
+
+**Three sets, with different jobs.**
+
+| Set | Job |
+|---|---|
+| Made-up sentences with swapped roles, passives and swapped senses | Shows that the mechanism works. A win is expected, so it proves little |
+| **Natural sentences and queries**, chosen independently, where roles, direction or scope change what is relevant | **The decision.** Same shortlist and same controls in every arm |
+| WordNet definitions with e5 vectors | Guides the filing task only |
+
+The [Princeton gloss corpus](https://wordnetcode.princeton.edu/glosstag.shtml) has about 340,000 hand-made sense tags on the definitions, which would give real sense labels for the third set **[lit]**. The natural set still has to be found or built, and finding it is part of G2.
+
+**Primary measure:** paired change in hit@10 on the natural set against *readings, words unordered*, resampled by query family. Also report hit@1, coverage, wrong deletions and cost per query.
+
+**Decision rule, locked before any score is seen.** Fix δ, the smallest gain worth having, and a sample size that could detect it. I suggest δ = 2 points. Then read the 95% interval of the primary measure:
+
+- **Upper end below δ:** no useful gain. Stop expanding the grammar for retrieval, keep the sense and tree filter, and publish the result.
+- **Lower end above 0 and estimate at least δ:** useful gain. Go on to G4.
+- **Anything else:** inconclusive, and reported as that. It is not evidence of no benefit, and it calls for more data or a decision by John.
+
+The shared chart is worth building on its own merits in all three cases.
+
+**Bookmark titles come later.** They are mostly noun phrases, so they need a title grammar built from the noun-phrase rules, not these sentence patterns **[conjecture]**.
+
+### 6.5 Open text without growing the grammar
+
+Adding rules until the toy grammar reads real English is the wrong direction. Keep the role tables as the interface and let another producer fill them, such as an off-the-shelf dependency parser on the CPU. Its output is a guess, so it is never `complete` and can only earn a bonus **[proposed]**.
+
+### 6.6 Learning later (G6)
+
+Because all interpretations are enumerated, a model can train on "this text is the right answer" with no parse labels:
+
+$$
+\text{loss}=-\log\frac{\sum_{z\ \text{that state the query}}e^{\,\text{score}(z)}}{\sum_{\text{all } z}e^{\,\text{score}(z)}} .
+$$
+
+Both sums are the real-valued chart with `logsumexp`, which already has gradients in JAX. The PTX path has none, so training stays in JAX **[conjecture that it helps]**. BERT scores are not calibrated probabilities, and several scores from one sentence are not independent evidence.
+
+## 7. The budget
+
+Do the costly work once per text, store small integers, and keep the per-query work cheap.
+
+| Work | How often | Where |
+|---|---|---|
+| Embedding and BERT readings | Once per text | CPU or the 6 GB card, offline |
+| Parsing | Once per text | CPU, or one GPU pass |
+| Cosine shortlist | Per query | GPU or CPU |
+| Verdicts for 50 candidates | Per query | 50 rows of integer lookups |
+
+**Storage [math].** A 768-number float32 vector takes 3,072 bytes. Four events with four integer fields and eight words with three readings take at least 160 bytes as int32, about 5%. For a million texts that is 0.16 GB beside 3.1 GB of vectors. It is a lower bound: scores, masks, spans and indexes come on top.
+
+Current tables also limit scale: integers must stay within 2^24, and all ID columns share one domain, so a table keyed by two IDs grows with the square of the largest one. In the probe the 32 × 11 automaton table became N × N. **Separate domains per column** would fix that **[proposed, small compiler change]**.
+
+## 8. What the compiler would gain
+
+| Addition | Used by | Size |
+|---|---|---|
+| Shared chart for bounded, non-recursive, positive rules, with bit and count cells | Parser first, then the filter | Main piece of work |
+| ID domains per column | Token table, readings | Small |
+| Reason column beside the row status | Parser statuses, findall width | Small, already wanted in [the enumeration note](PTX_PROOF_ENUMERATION_DESIGN_SPACE.md) |
+| Real-valued chart masked by the exact one | Re-ranking, training | After G4 |
+| One launch's output as the next launch's table, on the device | Way B, longer pipelines | Only if way C proves too large |
+
+The first item is tabling done at compile time over a bounded domain. It complements the [mode-directed tabling proposal](MODE_DIRECTED_TABLING_PROPOSAL.md), which covers recursion at run time.
+
+## 9. Steps and gates
+
+```mermaid
+flowchart LR
+    G1["G1 Reference parser<br/>CPU, SWI"] --> G2["G2 Does structure<br/>improve a list?<br/>CPU, hand labels"]
+    G1 --> G3["G3 Shared chart<br/>one GPU pass"]
+    G2 --> G4["G4 BERT readings<br/>and parser output"]
+    G3 --> G5["G5 Filter on the device<br/>beside the embeddings"]
+    G4 --> G5 --> G6["G6 Learned scores<br/>JAX"]
+```
+
+| Step | Delivers | Gate |
+|---|---|---|
+| **G1** (built) | DCG, lexical table, reviewed fixtures, statuses, translation to indexed clauses | Exact match on all fixtures |
+| **G2** | Natural test set, and the filter test with hand labels | The three-way rule in 6.4 |
+| **G3** | Shared chart lowering and the four-way comparison | Exact parity, then the rule in 5.2 |
+| **G4** | BERT readings, then parser output, in place of hand labels | Loss against G2 reported source by source |
+| **G5** | Verdicts and re-ranking next to the vectors | Same list as the CPU path, with timings |
+| **G6** | Learned compatibility | Beats G5 on held-out word families |
+
+G2 and G3 don't depend on each other. **The first implementation PR should be G1 only.** Suggested files: `src/unifyweaver/grammar/bounded_grammar.pl`, `tests/test_bounded_grammar.pl` and a fixtures file.
+
+## 10. Departures from the Notion proposal
+
+| Notion | Here | Why |
+|---|---|---|
+| Three active patterns | Adds the passive | Otherwise word order alone gives the roles |
+| P2: a restricted grammar-to-relation pass | A shared chart that starts with the grammar and keeps a general cell format | The row compiler already takes the grammar; what it lacks is sharing (2.1) |
+| Return up to M parse records | G3 returns the parse count and a joint count for the queried event; an exact debug path rebuilds the parses. G1 still lists them all | Fixed size, no cap, and it answers the filter's question directly |
+| GPU parity before senses | The CPU filter test runs beside GPU work | It is the cheapest way to learn whether this helps retrieval |
+| Exact constraints, then ranking | Bonus first; deletion must be earned | Deleting lowered hit@10 in the WordNet probe |
+| Missing readings must not be pruned as false | The same for "for" and "against", enforced by a closed set | So a sense cut-off can't pose as a proof either way |
+| Compare against BERT alone | Also unordered readings, word order and a small cross-encoder | Unordered nouns matched the head noun at top 10 |
+
+Kept: CPU reference first, exact spans and determiners, separate parsing and sense steps, held-out word families, honest status, and no claim of general English parsing.
+
+## 11. Open questions
+
+**For John**
+
+1. **Which list should decide G2?** It needs natural text where who did what to whom changes the right answer. News or encyclopedia sentences are my suggestion, because they are public. Your bookmark titles are mostly noun phrases, so they fit later.
+2. **Is the passive acceptable as a fourth pattern in G1?** I suggest yes, and G1 is built with it.
+3. **Should G2 and G3 run side by side, or one first?** If one, I suggest G2, because it decides how much grammar is worth building.
+
+**Technical**
+
+4. How large may a chart get before two launches win?
+5. For roles in way D, is a backward loop enough, or are counts needed at each position?
+6. What error limit should allow deletion, and per which class of verdict?
+7. How should readings that depend on each other, such as *cool* and *cat* as one idiom, enter the chart? As one lexical unit covering both words is the first idea.
+
+## 12. References
+
+**In this repository:** [WAM Circuit status](../WAM_CIRCUIT_STATUS.md) · [Declarative model status](../DECLARATIVE_MODEL_STATUS.md) · [Predicate bodies on the GPU](PTX_PREDICATE_BODIES.md) · [Collecting answers on the GPU](PTX_PROOF_ENUMERATION_DESIGN_SPACE.md) · [Exp/log circuits](WAM_CIRCUIT_EXP_LOG_PROPOSAL.md) · [Masked-context sense mapping](MASKED_CONTEXT_SENSE_MAPPING.md) · [Grammar as soft context](../../examples/wam_circuit_grammar_register/README.md)
+
+**Checked for this document:**
+
+- Biberstein, Li, Devietti, Naik. [Lobster: a GPU-accelerated framework for neurosymbolic programming](https://arxiv.org/abs/2503.21937).
+- Canny, Hall, Klein, 2013. [A multi-teraflop constituency parser using GPUs](https://aclanthology.org/D13-1195/).
+- Goodman, 1999. [Semiring parsing](https://aclanthology.org/J99-4004/).
+- [Princeton WordNet Gloss Corpus](https://wordnetcode.princeton.edu/glosstag.shtml).
+- Ralev et al., 2026. [Training for compositional sensitivity reduces dense retrieval generalization](https://iclr.cc/virtual/2026/10016058).
+- Resnik, 1997. [Selectional preference and sense disambiguation](https://aclanthology.org/W97-0209/).
+- Shieber, Schabes, Pereira, 1994. [Principles and implementation of deductive parsing](https://arxiv.org/abs/cmp-lg/9404008).
+- Weller, Lawrie, Van Durme, 2023. [NevIR: negation in neural information retrieval](https://arxiv.org/abs/2305.07614).
+- Zhang, Baldridge, He, 2019. [PAWS: paraphrase adversaries from word scrambling](https://arxiv.org/abs/1904.01130), a possible later test set.
+
+**Carried over from the Notion page, not re-read:** Pereira and Warren 1980 (definite clause grammars), PropBank, Universal Dependencies v2, Poelman et al. 2022, XPLAINSIM.

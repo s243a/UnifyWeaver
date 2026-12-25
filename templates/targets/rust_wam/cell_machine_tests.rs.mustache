@@ -1279,3 +1279,118 @@ fn trail_all_scope_keeps_heap_and_trails_everything() {
     m.close(s);
     assert_eq!(m.trail_all, 0);
 }
+
+/// `cmp_int_float` (for `compare_exact`): an integer against a float by
+/// exact value, the integer never rounded to `f64`.
+#[test]
+fn cmp_int_float_is_exact() {
+    use std::cmp::Ordering::*;
+    let two53 = 9_007_199_254_740_992i64;
+    assert_eq!(cmp_int_float(two53, two53 as f64), Equal);
+    assert_eq!(cmp_int_float(two53 + 1, two53 as f64), Greater);
+    assert_eq!(cmp_int_float(-two53 - 1, -(two53 as f64)), Less);
+    assert_eq!(cmp_int_float(1, 1.5), Less);
+    assert_eq!(cmp_int_float(2, 1.5), Greater);
+    assert_eq!(cmp_int_float(-1, -1.5), Greater);
+    assert_eq!(cmp_int_float(-2, -1.5), Less);
+    assert_eq!(cmp_int_float(1, 1.0), Equal);
+    assert_eq!(cmp_int_float(i64::MAX, 9_223_372_036_854_775_808.0), Less);
+    assert_eq!(cmp_int_float(i64::MIN, -9_223_372_036_854_775_808.0), Equal);
+    assert_eq!(cmp_int_float(i64::MIN, -1.0e19), Greater);
+    assert_eq!(cmp_int_float(0, f64::INFINITY), Less);
+    assert_eq!(cmp_int_float(0, f64::NEG_INFINITY), Greater);
+}
+
+/// `compare_exact` is a total order on numbers, as SWI-Prolog's standard
+/// order: NaN before every other number (also -inf), all NaNs equal; -0.0
+/// before 0.0; an integer against a float exactly, the float first on a tie.
+/// `compare_std` keeps today's order (NaN and -0.0 compare Equal there).
+#[test]
+fn compare_exact_orders_nan_signed_zero_and_infinities() {
+    use std::cmp::Ordering::*;
+    let mut m = CellMachine::new();
+    let nan = m.mk_float(f64::NAN);
+    let nan2 = m.mk_float(-f64::NAN);
+    let ninf = m.mk_float(f64::NEG_INFINITY);
+    let pinf = m.mk_float(f64::INFINITY);
+    let nz = m.mk_float(-0.0);
+    let pz = m.mk_float(0.0);
+    let half = m.mk_float(0.5);
+    let one_f = m.mk_float(1.0);
+    let big_f = m.mk_float(9_007_199_254_740_992.0);
+    let zero = m.mk_int(0);
+    let one = m.mk_int(1);
+    let neg5 = m.mk_int(-5);
+    let big = m.mk_int(9_007_199_254_740_993);
+    // SWI-Prolog 9.x: msort([1.0, nan, -inf, 0.0, -0.0, 1, inf, nan, -5]) =
+    // [nan, nan, -inf, -5, -0.0, 0.0, 1.0, 1, inf]
+    let want = [nan, nan2, ninf, neg5, nz, pz, zero, half, one_f, one, big_f, big, pinf];
+    for (i, &a) in want.iter().enumerate() {
+        for (j, &b) in want.iter().enumerate() {
+            let expected = if i < 2 && j < 2 { Equal } else { i.cmp(&j) };
+            assert_eq!(m.compare_exact(a, b), expected, "compare_exact({}, {})", i, j);
+        }
+    }
+    // compare_std is unchanged: NaN Equal to a float, -0.0 Equal to 0.0
+    assert_eq!(m.compare_std(nan, one_f), Equal);
+    assert_eq!(m.compare_std(nz, pz), Equal);
+}
+
+/// `compare_exact` orders a list among the compounds of arity 2 by its
+/// functor name `"[|]"`, whatever its elements, as SWI-Prolog does.
+/// `compare_std` keeps today's Equal for a proper list.
+#[test]
+fn compare_exact_orders_lists_among_compounds() {
+    use std::cmp::Ordering::*;
+    let mut m = CellMachine::new();
+    let f = |n: &str, a: u32| FunctorId::new(intern_atom(n), a);
+    let (one, two) = (m.mk_int(1), m.mk_int(2));
+    let s1 = m.mk_str(f("z", 1), &[one]);
+    let caps = m.mk_str(f("Z", 2), &[two, two]);
+    let l1 = m.mk_list(&[one], nil());
+    let l12 = m.mk_list(&[one, two], nil());
+    let l2 = m.mk_list(&[two], nil());
+    let part = m.mk_cons(one, two);
+    let nest = m.mk_list(&[l1], nil());
+    let nest_h = m.mk_list(&[caps], nil());
+    let h = m.mk_str(f("h", 2), &[one, one]);
+    let h2 = m.mk_str(f("h", 2), &[two, one]);
+    let s3 = m.mk_str(f("a", 3), &[one, one, one]);
+    // SWI-Prolog: msort of these gives this order
+    let want = [s1, caps, part, l1, l12, l2, nest_h, nest, h, h2, s3];
+    for (i, &a) in want.iter().enumerate() {
+        for (j, &b) in want.iter().enumerate() {
+            assert_eq!(m.compare_exact(a, b), i.cmp(&j), "compare_exact({}, {})", i, j);
+        }
+    }
+    // compare_std is unchanged: a proper list Equal to any arity-2 compound
+    assert_eq!(m.compare_std(l1, h), Equal);
+    assert_eq!(m.compare_std(caps, l2), Equal);
+    // no constructor makes a STR of a cons functor (mk_str gives a LIS) ...
+    let cons = m.mk_str(f("[|]", 2), &[one, nil()]);
+    assert_eq!((cons.tag(), m.compare_exact(cons, l1)), (Tag::Lis, Equal));
+    // ... and one built by hand is compared by its arguments
+    let a = m.alloc_fun(f("[|]", 2));
+    m.heap[a as usize + 1] = one;
+    m.heap[a as usize + 2] = l2;
+    let raw = Cell::mk_str_at(a);
+    assert_eq!((m.compare_exact(raw, l12), m.compare_exact(l12, raw)), (Equal, Equal));
+    assert_eq!((m.compare_exact(raw, l1), m.compare_exact(l1, raw)), (Greater, Less));
+    assert_eq!((m.compare_exact(raw, l2), m.compare_exact(l2, raw)), (Less, Greater));
+}
+
+/// `compare_exact` puts `[]` before every other atom, as SWI-Prolog does;
+/// `compare_std` keeps its text order.
+#[test]
+fn compare_exact_orders_empty_list_before_atoms() {
+    use std::cmp::Ordering::*;
+    let mut m = CellMachine::new();
+    let t = m.mk_bool(true);
+    let want = [m.mk_int(9), nil(), atom(""), atom("!"), atom("Z"), atom("a"), t];
+    for (i, &a) in want.iter().enumerate() {
+        for (j, &b) in want.iter().enumerate() {
+            assert_eq!(m.compare_exact(a, b), i.cmp(&j), "compare_exact({}, {})", i, j);
+        }
+    }
+    assert_eq!(m.compare_std(nil(), atom("Z")), Greater);
+}
