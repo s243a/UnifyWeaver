@@ -173,3 +173,43 @@ Locked at `examples/masked_sense_mapping/results/freeze_v2.json` (`locked_sha256
 - [#4578: A priori sense embeddings](https://github.com/s243a/UnifyWeaver/pull/4578)
 - [#4579: Observed word-sense embeddings](https://github.com/s243a/UnifyWeaver/pull/4579)
 
+
+## 7. Version 2 result: crossed run v1 (Dec 24)
+
+**Locked conclusion.** The sick/great register-controlled primary is **untestable**: only 15 families were matched, and the rule needed 16. The cool/chilly secondary (k = 2, 17 matched families, normalised continuous-query margin against a priori values) is **not supported**. Its estimated effect runs opposite to the prediction: learned − halfway = **−0.159**, 95% family-bootstrap CI [−0.188, −0.127], 17 of 17 families, none missing. No result below replaces this decision, and nothing was retuned.
+
+**Receipt.**
+- Run: `results/crossed_run_v1.json`, at runner commit `8666ce1`, CI 16/16 green, result commit `65ba161`. CPU on John's PC, `evidence: true`.
+- Model: `bert-base-uncased` at `86b5e0934494bd15c9632b12f734a8a67f723594`, last layer, vocab sha `a240c9ab…`, E sha `d2f060e9…`, used by both exports.
+- v1 export: H `394d54fc…`, items `32392d16…`, locked freeze `8eaf1a6d…`, ranking `7b89b9c2…`. Every v1 arm refit reproduced the v1 receipt.
+- Crossed export: H `7dfdbd28…`, items `75fd69e1…`, crossed freeze `ad1d5184…`. No crossed context repeats a v1 context.
+- Bootstrap: over families, 10,000 draws, seed 20261227.
+
+**Two geometries.** The normalised margin is a *relative* angular score: margin ÷ the angle between the two sense centroids. It is not a measure of absolute closeness to the gold sense. Results are reported separately against the a priori values and against unit-mean training queries. The training-query centroids are unavailable at k = 0, which has no rare training rows.
+
+Matched set, k = 2, halfway → learned:
+
+| | rare raw margin | rare normalised | common normalised | separation | same-family reversal |
+|---|---|---|---|---|---|
+| cool, a priori | 19.7° → 27.3° | 0.50 → 0.34 | 0.61 → 0.54 | 39.1° → 79.1° | 30/34 → 29/34 |
+| cool, training queries | 69.8° → 60.1° | 0.53 → 0.58 | 0.51 → 0.51 | 130.7° → 104.3° | 29/34 → 29/34 |
+| sick, a priori | 26.0° → 43.5° | 0.66 → 0.59 | 0.68 → 0.72 | 39.6° → 74.2° | 30/30 → 30/30 |
+| sick, training queries | 90.3° → 101.1° | 0.67 → 0.77 | 0.52 → 0.52 | 134.4° → 130.5° | 30/30 → 28/30 |
+
+Learned − halfway on the normalised margin, matched sets (training-query comparisons are descriptive):
+
+| | k = 0 | k = 2 | k = 6 |
+|---|---|---|---|
+| cool, a priori | −0.240 [−0.272, −0.206] | **−0.159 [−0.188, −0.127]** | −0.146 [−0.176, −0.114] |
+| cool, training queries | unavailable | +0.041 [0.026, 0.061] | +0.008 [−0.010, 0.027] |
+| sick, a priori (descriptive) | −0.104 [−0.129, −0.075] | −0.070 [−0.093, −0.042] | −0.015 [−0.039, 0.015] |
+| sick, training queries | unavailable | +0.102 [0.083, 0.126] | +0.091 [0.069, 0.118] |
+
+The reading-pass sets (21 cool and 23 sick families) give the same signs.
+
+**Reading.**
+- Against the a priori values, learned's raw margin rises while its normalised margin falls, because its denominator roughly doubles. That is consistent with a separation effect. It does not prove that the wider separation alone caused the change.
+- Against training-derived centroids, learned queries separate the clusters slightly better at k = 2. This is a complementary geometry, not a replacement decision.
+- Top-1 on the rare rows is the same for both arms: cool 0.88, sick 1.00.
+
+**Baseline.** The head-free raw masked state against its own training centroids gives normalised rare margins of 0.09 (cool) and 0.22 (sick), with reversal 26/34 and 29/30. On cool quads (main direction, matched families), the strict win rate is 0.82 for learned, 0.76 for halfway and 0.41 for the raw masked state. On this set the fitted heads capture sense beyond topic. This is encouraging, but it is not a general transfer claim.
