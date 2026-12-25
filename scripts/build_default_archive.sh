@@ -33,9 +33,10 @@ fi
 
 # git archive fails on an entry the commit lacks. OUT is replaced on success only.
 mkdir -p "$(dirname -- "$OUT")"
-TMP="$OUT.tmp.$$"
+TMP="$(mktemp -- "$OUT.XXXXXX")"
 trap 'rm -f -- "$TMP"' EXIT
 git -C "$ROOT" archive --format=tar.gz --prefix=unifyweaver/ "$COMMIT" -- "${ENTRIES[@]}" > "$TMP"
+chmod =rw "$TMP" # mktemp makes it private; use the umask like any other file
 mv -f -- "$TMP" "$OUT"
 
 echo "Wrote $OUT from commit $COMMIT"

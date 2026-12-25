@@ -1,5 +1,6 @@
 # Run with powershell.exe and pwsh from the checkout. Requires native SWI.
-param([string]$Swipl = $env:SWIPL_CMD)
+# -Archive also tests a tar.gz made by scripts/build_default_archive.sh, unpacked.
+param([string]$Swipl = $env:SWIPL_CMD, [string]$Archive)
 $ErrorActionPreference = 'Stop'
 if (!$Swipl) { $Swipl = (Get-Command swipl.exe -CommandType Application).Source }
 $bin = Join-Path $PSScriptRoot '..\..\bin'
@@ -73,8 +74,17 @@ main :- getenv('UW_TEST_EXIT', A), atom_number(A, N), halt(N).
         & "$bin\uw.cmd" doctor
         Assert-UwExit 2 'CMD locked executable'
     } finally { $lock.Dispose() }
-    # The real package, compiling from a project folder through both launchers.
-    $env:UNIFYWEAVER_ROOT = (Resolve-Path (Join-Path $bin '..')).Path
+    # Real compiles from a project folder through both launchers, which find
+    # their own package root.
+    $env:UNIFYWEAVER_ROOT = $null
+    $packages = @($bin)
+    if ($Archive) {
+        $Archive = (Resolve-Path -LiteralPath $Archive).Path
+        $unpacked = New-Item -ItemType Directory -Path "$root\unpacked" -Force
+        & "$env:SystemRoot\System32\tar.exe" -xzf $Archive -C $unpacked
+        Assert-UwExit 0 'Unpack archive'
+        $packages += "$unpacked\unifyweaver\bin"
+    }
     $env:SWIPL_CMD = $Swipl
     $proj = New-Item -ItemType Directory -Path "$root\project" -Force
     Set-Content "$proj\returns.pl" "parent(a, b).`n:- initialization(true)."
@@ -82,12 +92,13 @@ main :- getenv('UW_TEST_EXIT', A), atom_number(A, N), halt(N).
     Set-Content "$proj\broken.pl" "parent(a, b).`nparent(b c)."
     Push-Location $proj
     try {
-        foreach ($uw in 'uw.ps1','uw.cmd') {
-            & "$bin\$uw" compile --target bash --output "out $uw" returns.pl parent/2
+        foreach ($uw in $packages | ForEach-Object { "$_\uw.ps1"; "$_\uw.cmd" }) {
+            & $uw compile --target bash --output 'out 1' returns.pl parent/2
             Assert-UwExit 0 "$uw compile"
-            if (!(Test-Path "out $uw\parent.sh")) { throw "$uw wrote no output" }
+            if (!(Test-Path 'out 1\parent.sh')) { throw "$uw wrote no output" }
+            Remove-Item 'out 1' -Recurse
             foreach ($file in 'halts.pl','broken.pl') {
-                & "$bin\$uw" compile --target bash --output bad $file parent/2
+                & $uw compile --target bash --output bad $file parent/2
                 Assert-UwExit 1 "$uw $file"
                 if (Test-Path bad) { throw "$uw $file wrote output" }
             }
@@ -103,7 +114,7 @@ main :- getenv('UW_TEST_EXIT', A), atom_number(A, N), halt(N).
         }
         if (!(Test-Path both1\parent.sh) -or !(Test-Path both2\parent.sh)) { throw 'Concurrent output missing' }
     } finally { Pop-Location }
-    Write-Output "PASS Windows launcher regression checks (PowerShell $($PSVersionTable.PSVersion), $(& $Swipl --version))"
+    Write-Output "PASS Windows launcher regression checks, archive tested: $([bool]$Archive) (PowerShell $($PSVersionTable.PSVersion), $(& $Swipl --version))"
 } finally {
     foreach ($name in $saved.Keys) {
         [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process')

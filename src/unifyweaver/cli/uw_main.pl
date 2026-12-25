@@ -25,6 +25,7 @@
 :- dynamic user:unifyweaver_root/1.
 :- dynamic user:uw_cli_template_dirs/1.
 :- dynamic user:uw_cli_project_dir/1.
+:- dynamic uw_receipt/1.
 
 :- initialization(uw_main, main).
 
@@ -271,6 +272,12 @@ uw_unique_preserve([H|T], [H|Rest]) :-
 uw_dispatch([]) :-
     uw_usage,
     halt(1).
+% Internal: uw_compile_checked/1 starts itself again this way.
+uw_dispatch(['--internal-child', Receipt|Argv]) :-
+    !,
+    assertz(uw_receipt(Receipt)),
+    set_prolog_flag(argv, Argv),
+    uw_dispatch(Argv).
 uw_dispatch([Cmd|Rest]) :-
     uw_cmd_atom(Cmd, Command),
     uw_dispatch_cmd(Command, Rest).
@@ -430,7 +437,7 @@ uw_compile(Args) :-
                [PredAtom]),
         halt(1)
     ),
-    (   getenv('UW_COMPILE_RECEIPT', Receipt), Receipt \== ''
+    (   uw_receipt(Receipt)
     ->  uw_compile_child(Receipt, File, Pred/Arity, OutputDir)
     ;   uw_compile_checked(File)
     ).
@@ -440,24 +447,33 @@ uw_compile(Args) :-
 %  :- initialization(main)). So load and compile in a child process that writes
 %  a receipt as its last step: exit 0 without a receipt is a failure.
 uw_compile_checked(File) :-
-    tmp_file_stream(text, Receipt, Stream),
-    close(Stream),
-    current_prolog_flag(executable, Swipl),
-    current_prolog_flag(argv, Argv),
-    user:unifyweaver_root(Root),
-    atomic_list_concat([Root, '/src/unifyweaver/cli/uw_main.pl'], Entry),
-    process_create(Swipl, ['-q', '-s', Entry, '--'|Argv],
-                   [environment(['UW_COMPILE_RECEIPT'=Receipt]), process(Pid)]),
-    process_wait(Pid, Status),
-    (   Status == exit(0),
-        read_file_to_string(Receipt, "done", [])
+    setup_call_cleanup(
+        ( tmp_file_stream(text, Receipt, Stream), close(Stream) ),
+        (   uw_run_child(Receipt, Status),
+            Status == exit(0),
+            read_file_to_string(Receipt, "done", [])
+        ->  Finished = true
+        ;   Finished = false
+        ),
+        catch(delete_file(Receipt), _, true)
+    ),
+    (   Finished == true
     ->  halt(0)
     ;   format(user_error, 'error: compile did not finish: ~w~n', [File]),
         halt(1)
     ).
 
+uw_run_child(Receipt, Status) :-
+    current_prolog_flag(executable, Swipl),
+    current_prolog_flag(argv, Argv),
+    user:unifyweaver_root(Root),
+    atomic_list_concat([Root, '/src/unifyweaver/cli/uw_main.pl'], Entry),
+    process_create(Swipl,
+                   ['-q', '-s', Entry, '--', '--internal-child', Receipt|Argv],
+                   [process(Pid)]),
+    process_wait(Pid, Status).
+
 uw_compile_child(Receipt, File, Pred/Arity, OutputDir) :-
-    unsetenv('UW_COMPILE_RECEIPT'),
     catch(
         (   uw_consult_input(File),
             use_module(unifyweaver(core/compiler_driver)),

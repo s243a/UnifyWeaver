@@ -145,11 +145,14 @@ if (
 
   # A manifest entry the commit lacks is an error and leaves the old archive alone.
   cp "$DIRTY" "$WORKDIR/before.tar.gz"
+  git -C "$REPO" checkout -q -- packaging/default_archive.manifest || exit 1
   echo 'no_such_entry' >> "$REPO/packaging/default_archive.manifest"
   git -C "$REPO" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false \
     commit -q -m 'bad manifest' packaging/default_archive.manifest || exit 1
   ! "$REPO/scripts/build_default_archive.sh" "$DIRTY" > "$SMOKE_OUT" 2> "$SMOKE_ERR" || exit 1
+  must_grep "$SMOKE_ERR" -q 'no_such_entry'
   cmp "$DIRTY" "$WORKDIR/before.tar.gz" || exit 1
+  [[ "$(ls "$WORKDIR"/dirty.tar.gz*)" == "$DIRTY" ]] || exit 1
 ); then
   report PASS "archive built from the commit; bad manifest leaves the old archive"
 else
@@ -519,6 +522,13 @@ if (
     must_grep "$SMOKE_ERR" -q 'compile did not finish'
     [[ "$(ls out_keep)" == parent.sh && "$(cat out_keep/parent.sh)" == keep ]] || exit 1
   done
+  # A stray variable must not switch the parent's check off.
+  expect_exit 1 env UW_COMPILE_RECEIPT="$WORKDIR/stray" "$UW" \
+    compile --target bash --output out_keep init_halt0.pl parent/2 || exit 1
+  mkdir -p "$WORKDIR/receipts"
+  expect_exit 0 env TMP="$WORKDIR/receipts" TEMP="$WORKDIR/receipts" "$UW" \
+    compile --target bash --output out_receipt init_returns.pl parent/2 || exit 1
+  [[ -z "$(ls "$WORKDIR/receipts")" ]] || exit 1
   expect_exit 0 "$UW" compile --target bash --output out_init init_returns.pl parent/2 || exit 1
   test -s out_init/parent.sh || exit 1
 ); then
