@@ -258,11 +258,20 @@ wam_elixir_case(put_value,
 wam_elixir_case(put_structure,
 '      {:put_structure, fn_name, arity, ai} ->
         addr = state.heap_len
+        new_ref = {:ref, addr}
         new_heap = Map.put(state.heap, addr, {:str, fn_name})
+        # Fill a set_variable write-hole only. A plain unbound heap
+        # ref left by put_value must not be bound to this term.
+        state = case get_reg_raw(state, ai) do
+          {:write_hole, link_addr} ->
+            state
+            |> trail_binding({:heap_ref, link_addr})
+            |> Map.put(:heap, Map.put(new_heap, link_addr, new_ref))
+          _ -> %{state | heap: new_heap}
+        end
         state
         |> trail_binding(ai)
-        |> Map.put(:regs, Map.put(state.regs, ai, {:ref, addr}))
-        |> Map.put(:heap, new_heap)
+        |> put_reg(ai, new_ref)
         |> Map.put(:heap_len, addr + 1)
         |> Map.put(:stack, [{:write_ctx, arity} | state.stack])
         |> Map.put(:pc, state.pc + 1)').
@@ -270,11 +279,18 @@ wam_elixir_case(put_structure,
 wam_elixir_case(put_list,
 '      {:put_list, ai} ->
         addr = state.heap_len
+        new_ref = {:ref, addr}
         new_heap = Map.put(state.heap, addr, {:str, "./2"})
+        state = case get_reg_raw(state, ai) do
+          {:write_hole, link_addr} ->
+            state
+            |> trail_binding({:heap_ref, link_addr})
+            |> Map.put(:heap, Map.put(new_heap, link_addr, new_ref))
+          _ -> %{state | heap: new_heap}
+        end
         state
         |> trail_binding(ai)
-        |> Map.put(:regs, Map.put(state.regs, ai, {:ref, addr}))
-        |> Map.put(:heap, new_heap)
+        |> put_reg(ai, new_ref)
         |> Map.put(:heap_len, addr + 1)
         |> Map.put(:stack, [{:write_ctx, 2} | state.stack])
         |> Map.put(:pc, state.pc + 1)').
@@ -284,22 +300,27 @@ wam_elixir_case(set_variable,
         addr = state.heap_len
         fresh = {:unbound, {:heap_ref, addr}}
         new_heap = Map.put(state.heap, addr, fresh)
+        # Tag the register, not the heap cell. put_structure / put_list
+        # fill {:write_hole, _}; get_reg follows it.
         state
-        |> put_reg(xn, fresh)
+        |> put_reg(xn, {:write_hole, addr})
         |> Map.put(:heap, new_heap)
         |> Map.put(:heap_len, addr + 1)
+        |> Map.put(:stack, consume_put_write_ctx(state.stack))
         |> Map.put(:pc, state.pc + 1)').
 
 wam_elixir_case(set_value,
 '      {:set_value, xn} ->
         val = get_reg(state, xn)
         addr = state.heap_len
-        %{state | heap: Map.put(state.heap, addr, val), heap_len: addr + 1, pc: state.pc + 1}').
+        %{state | heap: Map.put(state.heap, addr, val), heap_len: addr + 1,
+                  stack: consume_put_write_ctx(state.stack), pc: state.pc + 1}').
 
 wam_elixir_case(set_constant,
 '      {:set_constant, c} ->
         addr = state.heap_len
-        %{state | heap: Map.put(state.heap, addr, c), heap_len: addr + 1, pc: state.pc + 1}').
+        %{state | heap: Map.put(state.heap, addr, c), heap_len: addr + 1,
+                  stack: consume_put_write_ctx(state.stack), pc: state.pc + 1}').
 
 % --- Unification Instructions ---
 
@@ -468,6 +489,28 @@ wam_elixir_case(switch_on_constant,
 wam_elixir_case(builtin_call,
 '      {:builtin_call, op, arity} ->
         execute_builtin(state, op, arity)').
+
+wam_elixir_case(arg,
+'      {:arg, n, src, dst} ->
+        term = deref_var(state, get_reg(state, src))
+        case term do
+          {:ref, addr} when is_integer(n) and n >= 1 ->
+            case Map.get(state.heap, addr) do
+              {:str, fn_name} ->
+                arity = parse_functor_arity(fn_name)
+                if n <= arity do
+                  arg_val = deref_var(state, Map.get(state.heap, addr + n))
+                  case unify(state, get_reg(state, dst), arg_val) do
+                    {:ok, s} -> %{s | pc: s.pc + 1}
+                    :fail -> :fail
+                  end
+                else
+                  :fail
+                end
+              _ -> :fail
+            end
+          _ -> :fail
+        end').
 
 % ============================================================================
 % PHASE 3: Helper functions → Elixir def bodies
@@ -727,9 +770,13 @@ compile_utility_helpers_to_elixir(Code) :-
     target
   end
 
+  # Arity is the trailing "/<digits>". The name may itself contain "/",
+  # so the division functor is stored as "//2" (name "/", arity 2).
+  # Splitting on the first "/" and requiring exactly two fields parses
+  # that as arity 0 and makes arg/3 fail for every index.
   def parse_functor_arity(fn_name) do
     case String.split(fn_name, "/") do
-      [_, arity_str] -> String.to_integer(arity_str)
+      parts when length(parts) >= 2 -> String.to_integer(List.last(parts))
       _ -> 0
     end
   end
@@ -1020,6 +1067,19 @@ compile_utility_helpers_to_elixir(Code) :-
       _ -> :fail
     end
   end
+
+  # put_structure / put_list push {:write_ctx, arity}. The compiler fills
+  # those argument slots with set_variable / set_value / set_constant, which
+  # already write the next heap cell. Retire the context here. Leaving it
+  # on the stack makes deallocate treat the tuple as an environment frame
+  # (KeyError on :cp) after any body that builds a compound.
+  defp consume_put_write_ctx([{:write_ctx, n} | rest]) when is_integer(n) and n > 1 do
+    [{:write_ctx, n - 1} | rest]
+  end
+  defp consume_put_write_ctx([{:write_ctx, n} | rest]) when is_integer(n) and n <= 1 do
+    rest
+  end
+  defp consume_put_write_ctx(stack), do: stack
 
   defp step_switch_on_constant(state, entries) do
     val = get_reg(state, 1)
@@ -5600,6 +5660,12 @@ wam_line_to_elixir_instr(["jump", L], LabelsList, Instr) :-
     ;   format(string(Instr), '{:jump, "~w"}', [R])
     ).
 wam_line_to_elixir_instr(["deallocate"], _, ':deallocate').
+wam_line_to_elixir_instr(["arg", N, T, D], _, Instr) :-
+    clean_comma(N, CN), clean_comma(T, CT), clean_comma(D, CD),
+    number_string(NI, CN),
+    integer(NI), NI >= 1,
+    reg_id(CT, TId), reg_id(CD, DId),
+    format(string(Instr), '{:arg, ~w, ~w, ~w}', [NI, TId, DId]).
 wam_line_to_elixir_instr(["builtin_call", Op, Ar], _, Instr) :-
     clean_comma(Op, COp), clean_comma(Ar, CAr),
     (   sub_atom(COp, 0, 1, _, '\\') % Handle \+ / 1

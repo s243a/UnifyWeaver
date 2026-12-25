@@ -1809,6 +1809,8 @@ instr_from_parts(["end_aggregate", ValReg], end_aggregate(ValReg)).
 % state (the else branch never reached its continuation).
 instr_from_parts(["cut_ite"], cut_ite).
 instr_from_parts(["jump", L], jump(L)).
+instr_from_parts(["arg", N, T, D], arg(N, T, D)) :-
+    arg_literal_index(N, _).
 instr_from_parts(Parts, raw(Combined)) :-
     atomic_list_concat(Parts, ' ', Combined).
 
@@ -2233,6 +2235,36 @@ wam_elixir_lower_instr(end_aggregate(ValueReg), _PC, _Labels, _FuncName, _Suffix
 '    state = WamRuntime.aggregate_collect(state, ~w)
     throw({:fail, state})', [ValReg]).
 
+% arg N, Src, Dest — the shared compiler's literal arg/3. Unify Dest
+% with argument N of Src. A fresh Dest is a put_variable, so a value
+% left in that register by an earlier call is not the term unified.
+% Src and Dest may be Y registers; get_reg reads the frame that is
+% still live (deallocate stays after this instruction).
+wam_elixir_lower_instr(arg(N0, TName, DName), _PC, _Labels, _FuncName, _Suffix, Code) :-
+    arg_literal_index(N0, N),
+    reg_id(TName, TId),
+    reg_id(DName, DId),
+    format(string(Code),
+'    term = WamRuntime.deref_var(state, WamRuntime.get_reg(state, ~w))
+    state = case term do
+      {:ref, addr} ->
+        case Map.get(state.heap, addr) do
+          {:str, fn_name} ->
+            arity = WamRuntime.parse_functor_arity(fn_name)
+            if ~w >= 1 and ~w <= arity do
+              arg_val = WamRuntime.deref_var(state, Map.get(state.heap, addr + ~w))
+              case WamRuntime.unify(state, WamRuntime.get_reg(state, ~w), arg_val) do
+                {:ok, s} -> s
+                :fail -> throw({:fail, state})
+              end
+            else
+              throw({:fail, state})
+            end
+          _ -> throw({:fail, state})
+        end
+      _ -> throw({:fail, state})
+    end', [TId, N, N, N, DId]).
+
 %% Untranslated WAM is a build error, not a runtime `raise "TODO: …"`.
 %% `raw(Combined)` is the space-joined token list from instr_from_parts/2.
 %% The first token is the opcode. The harness accepts
@@ -2250,6 +2282,14 @@ elixir_raw_instruction_tokens(Combined, Parts) :-
     ),
     split_string(Text, " ", " ", Parts),
     Parts \== [].
+
+arg_literal_index(N, N) :- integer(N), N >= 1, !.
+arg_literal_index(N0, N) :-
+    (   atom(N0) -> atom_string(N0, S)
+    ;   string(N0) -> S = N0
+    ),
+    number_string(N, S),
+    integer(N), N >= 1.
 
 %% witness_str_to_reg_ids(+WitnessStr, -RegIdList)
 %  Converts the WAM witness string (e.g. "'Y2;Y3'") to an Elixir list
