@@ -1,6 +1,6 @@
 # Layer-wise word–sense projections in frozen BERT
 
-**Theory and experimental design for UnifyWeaver · Draft for review · Part A is finished work; nothing in Part B is implemented or run**
+**Theory and experimental design for UnifyWeaver · Reviewed by dot, awaiting John's decision · Part A is finished work; nothing in Part B is implemented or run**
 
 **Question.** BERT turns a word into a different vector at every layer. Can one fixed dictionary of word–sense vectors, built from BERT's own word embeddings, be read from *every* hidden layer through a small projection per layer? If so, at what depth can we recover which word it is, which sense it has, and both together?
 
@@ -91,9 +91,9 @@ This comes from comparing two committed files, [`preflight_v2.json`](https://git
 | Cold temperature | 68.8° | *icy* 58.5°, *cool* 57.7°, *chilly* 56.3° | 10.4° to 12.6° past *cold* |
 | Illness | 77.8° | *green* 77.8°, *rough* 71.9°, *sick* 60.3° | 0.0° to 17.5° past *ill* |
 
-The fitted *sick*/great vector is therefore almost the word *awesome*. It has kept very little of *sick*. The same happens in the *cool*/chilly run at 2 examples: all three angles are past every anchor. At 6 examples for *sick*/great, the angles stop just short of the anchor for *sick* (praise) and *green* (illness).
+The fitted *sick*/great vector is therefore almost the word *awesome*, and close to 70° away from *sick*. The same happens in the *cool*/chilly run at 2 examples: all three angles are past every anchor. At 6 examples for *sick*/great, the angles stop just short of the anchor for *sick* (praise) and *green* (illness).
 
-**This cost was invisible in our experiments.** The head was told the word and scored only that word's senses, so the training loss never penalised a sense vector for losing the word **[math]**. A test that also asks "which word?" would. This is the strongest reason to measure word identity next.
+**Our experiments could not see whether this has a cost.** The head was told the word and scored only that word's senses, so there was no direct penalty for confusing one word with another **[math]**. That does not prove that word identity is lost. It is the strongest reason to test it next, with the anchor words among the possible answers.
 
 ## A6. Limits of Part A
 
@@ -125,8 +125,10 @@ flowchart LR
 One table of unit vectors in the space of BERT's input embeddings, identical for every layer:
 
 - **Sense entries** $t_{w,s}$ for each declared word and sense, built as in A2 or B3.
-- **The anchor words** (*awesome*, *cold*, *ill*) as entries of their own. Without them, the collapse in A5 would still go unnoticed.
+- **The anchor words** (*awesome*, *cold*, *ill*) as entries of their own, with training sentences. Without them, a sense vector that has become its anchor would still go unnoticed.
 - **Other words**, one entry each (their plain direction), so that naming the word is a real test. Proposed size: 200 to 1,000 single-WordPiece words, fixed before any state is computed.
+
+A representative subset of the other words needs sentences of its own, some for training and some words held out completely. Words that only ever serve as wrong answers would not test word recovery in general.
 
 **Why share it?** With one fixed dictionary, the angle between two senses is the same at every layer. A change in $\tilde m$ from layer to layer must then come from the query and not from the ruler **[math]**. That removes, across layers, the very confound that made learned and halfway hard to compare in A4. It returns whenever two *different* dictionaries are compared, so those comparisons always show raw margin and separation side by side.
 
@@ -143,9 +145,9 @@ $$P_\ell(w,s\mid h)=P_\ell(w\mid h)\;P_\ell(s\mid h,w),\qquad P_\ell(w\mid h)=\s
 The second factor is **exactly the head from Part A**. The finished experiments trained and tested only that factor, at ℓ = 12, with the target masked. The proposal adds the word factor, the other layers and the other inputs.
 
 - **Same dimension is not the same space.** Both sides have 768 numbers, but that does not align them. The projection has to learn the alignment.
-- **Words with more senses get a head start** in $P(w\mid h)$, because more terms are summed. We report top-1 on single entries as the main word score (B6), which has no such sum.
-- **Temperature.** At τ = 0.1, a query sitting exactly on a halfway sense vector for *sick* gets only 0.91 even against its one sibling sense. With 1,000 other words 70° away it drops to 0.40. So τ needs to be smaller for the joint score. Proposed rule, using the dictionary alone: the largest τ in {0.1, 0.05, 0.025} at which a query sitting exactly on any entry gives it at least 0.9. The replication arm (B7) keeps 0.1.
-- **Bare words are not neutral.** The plain direction *u* is closer to whichever sense has the nearer anchor: for *sick*, 30.2° to ill and 35.2° to great. So "no evidence" does not happen by itself, and the training has to teach it (B5).
+- **Words with more senses get a head start** in $P(w\mid h)$, because more terms are summed. Fixed in advance: training divides each word's total by its number of senses, $|S(w)|$. The sense factor does not change. Results are also given without the correction. The main word score (B6) uses the top single entry, which has no such sum.
+- **Temperature.** At τ = 0.1, a query sitting exactly on a halfway sense vector for *sick* gets only 0.91 even against its one sibling sense. With 1,000 other words 70° away it drops to 0.40. So τ needs to be smaller for the joint score. Proposed rule, using the dictionary alone: the largest τ in {0.1, 0.05, 0.025} at which a query sitting exactly on any entry of the halfway dictionary gives it at least 0.9. That τ is then frozen for every arm and never tuned on test results. If no value qualifies, for example because two entries nearly coincide, we list the entries and bring them back for review instead of quietly changing the dictionary. The replication arm (B7) keeps 0.1.
+- **Bare words are not neutral.** The plain direction *u* is closer to whichever sense has the nearer anchor: for *sick*, 30.2° to ill and 35.2° to great. So a query that carries only the word still leans toward one sense (B5).
 
 ## B3. Normalised addition and rotation
 
@@ -156,7 +158,7 @@ $$\theta(\lambda,\alpha)=\operatorname{atan2}(\lambda\sin\alpha,\;1+\lambda\cos\
 1. **At λ = 1 they are the same vector.** $\mathrm{unit}(u+v)$ is the halfway rotation for every *α* (unless *u* and *v* are opposite). This needs unit vectors: adding raw embeddings gives λ = ‖E[anchor]‖ / ‖E[word]‖ instead.
 2. **For one word there is no difference inside the arc.** Any *θ* between 0 and *α* has a matching λ. The two can only be told apart by **sharing** one number across words with different *α*.
 3. **Sharing λ is not sharing θ.** With λ = 1, the angle is 30.3° for *wicked* and 35.2° for *sick*. With a shared *θ*, both get the same angle.
-4. **Addition cannot pass the anchor.** With λ ≥ 0 the vector approaches *v* but never goes beyond it. Rotation can. Every anchored angle in the A5 table is at or past its anchor, so the additive form cannot reproduce that fit.
+4. **Addition cannot pass the anchor.** With λ ≥ 0 the vector approaches *v* but never goes beyond it. Rotation can. Every anchored angle in the A5 table is at or past its anchor, so the additive form cannot reproduce that fit. This is why the table below has two rotation arms.
 
 **How visible would the difference be?** At λ = 1, the best single *θ* per concept misses the additive angles by at most 2.5° for praise, 0.6° for cold temperature and 4.4° for illness **[math]**. That is small next to a 39° gap between senses. With the present words the two forms are almost the same construction, unless the fit wants to leave the arc. A fair comparison needs concept words with a wide spread of *α*, picked from the input table alone before any state is seen.
 
@@ -164,12 +166,16 @@ $$\theta(\lambda,\alpha)=\operatorname{atan2}(\lambda\sin\alpha,\;1+\lambda\cos\
 |---|---|---|
 | **Halfway** (main) | none | Fixed; λ = 1 and θ = α/2 at once |
 | **Additive** | λ_c ≥ 0, starts at 1 | Construction comparison |
-| **Rotation** | θ_c, starts at half the mean *α* | Construction comparison |
+| **Rotation, inside the arc** | θ_c between 0 and the smallest *α* among the concept's words, starts at half the mean *α* | Construction comparison, like for like with additive |
+| **Rotation, free** | θ_c within ±90°, same start | Can pass the anchor, as in Part A |
 | **Word only** | none | Control: words but no senses |
 | **Anchor** | none | Control: senses but few words |
-| **Free keys** | a free vector per sense entry *and layer*; other words stay fixed | Reference: what each layer can give without a shared, structured dictionary |
+| **Free keys, shared** | a free vector per sense entry, one table for all layers | Control: drops the construction, keeps the sharing |
+| **Free keys, per layer** | a free vector per sense entry *and layer* | Control: drops both |
 
-λ_c and θ_c are fitted **once, jointly over all layers**, with equal weight per layer. Fitting them per layer would give 13 dictionaries. We report each layer's gradient on them, to show whether a few layers dominate.
+In both free-key controls the other words stay fixed. Free keys add parameters, so their size is reported beside every comparison.
+
+λ_c, θ_c and the shared free keys are fitted **once, jointly over all layers**, with equal weight per layer. Fitting them per layer would give 13 dictionaries. We report each layer's gradient on them, to show whether a few layers dominate.
 
 ## B4. Six input conditions
 
@@ -178,11 +184,11 @@ Drawn afresh for each sentence in each epoch, from a locked seed:
 | | Input | Share | Hidden | Word loss | Sense loss |
 |---|---|---|---|---|---|
 | C1 | Whole sentence intact | 50% | nothing | on | on |
-| C2 | Target masked, context intact | 15% | the target | off | on, given the word |
+| C2 | Target masked, context intact | 15% | the target | admissible-word rule | on, given the word |
 | C3 | Random single tokens masked | 10% | about 15% of context WordPieces | on | evidence rule |
 | C4 | Random whole words masked | 10% | every piece of chosen words, about 15% of context WordPieces | on | evidence rule |
 | C5 | Random phrase or idiom masked | 10% | one marked phrase, so the length varies | on | evidence rule |
-| C6 | Target intact, all context masked | 5% | every context token | on | no-evidence target |
+| C6 | Target intact, all context masked | 5% | every context token | on | off |
 
 The target stays visible in C3 to C6. If it is part of the idiom, only the rest of the idiom is masked. These shares are a starting proposal, not known to be optimal.
 
@@ -194,14 +200,15 @@ The target stays visible in C3 to C6. If it is part of the idiom, only the rest 
 
 Training on the original label when masking has removed the clue would teach guessing.
 
-1. **Mark the clues first.** Both blind reviewers mark, in every sentence, each span that is enough on its own to settle the sense, and the phrases usable for C5. The marks are frozen with the corpus, before any state is computed.
-2. **Evidence rule for C3 to C5.** If at least one sufficient clue is still visible, the gold sense is the target. If none is, use the no-evidence target.
-3. **No-evidence target:** equal probability for the word's senses. The word loss stays on, because the word is visible. As a sensitivity check, one arm simply switches the sense loss off.
-4. **C2 has no word loss.** The word is hidden, so its identity isn't in the input. Its rank is reported beside that of BERT's own masked-word prediction.
+1. **Mark the clues first.** Both blind reviewers mark, in every sentence, each *set* of words that is enough to settle the sense, including clues that only work together, and the phrases usable for C5. The marks are frozen with the corpus, before any state is computed.
+2. **Evidence rule for C3 to C5.** If at least one complete clue set is still visible, the gold sense is the target. If none is, the sense loss is off for that sentence.
+3. **C6 has no sense loss either.** Its share of the mixture trains word identity from the word alone.
+4. **A separate arm teaches uncertainty.** It replaces "no sense loss" with a target of equal probability for the word's senses. That is a training choice, not a fact about the sentence, so it stays out of the main arm.
+5. **C2 trains the word only where the context supports it.** The reviewers list which dictionary words fit the blank naturally. The loss rewards the total probability of that set, and never insists on the original word when others fit too. Where the reviewers disagree, or almost anything fits, the word loss is off. BERT's own masked-word prediction is reported beside it.
 
-"Every sufficient clue is gone" is a human-style judgement, not proof that no evidence is left. Those rows are therefore scored separately and never counted as errors against the original label.
+A missing clue mark does not prove that no evidence is left. So the reviewers also read a blind sample of the actual masked sentences, and their agreement with the rule is reported. Rows with no visible clue set are scored separately, on a held-out abstention set, and never counted as errors against the original label.
 
-The loss per sentence is word cross-entropy plus sense cross-entropy, each switched as above. With both on, this equals the joint cross-entropy of B2 **[math]**.
+The loss per sentence is word cross-entropy plus sense cross-entropy, each switched as above. With both on and before the sense-count correction, this equals the joint cross-entropy of B2 **[math]**.
 
 ## B6. Four kinds of score, never merged
 
@@ -212,11 +219,12 @@ The loss per sentence is word cross-entropy plus sense cross-entropy, each switc
 | **Joint** | The top entry in the whole dictionary is exactly the right word and sense | Do we get both at once? |
 | **Angles** | Raw margin *m*, separation, $\tilde m$, and the plain angle to the gold entry | Where does the query sit? |
 
-With these definitions, **joint is right exactly when word and sense are both right**, ties aside **[math]**: if the top entry has the right word, it is also the best of that word's senses. So joint can never exceed either score, and comparing it with their product shows whether word errors and sense errors fall on the same sentences.
+With these definitions, **joint is right exactly when word and sense are both right** **[math]**: if the top entry has the right word, it is also the best of that word's senses. So joint can never exceed either score, and comparing it with their product shows whether word errors and sense errors fall on the same sentences. This holds for the *top entry*, with one tie rule everywhere. It does not hold for the word with the largest total $P(w\mid h)$, which can be a different word, so that score is reported separately.
 
 Reported beside them:
 
 - Word identity separately for **words seen in training and words never seen**. A large projection can memorise a few target words; it can't do that for unseen ones.
+- Results averaged so that each sense counts equally, and word accuracy limited to words the dictionary contains.
 - Log loss, calibration, and accuracy at matched coverage.
 - For no-evidence rows: the spread of the sense probabilities and how often the head abstains.
 - Angles against the dictionary and against training-only centroids in **separate** tables. Rules from the earlier runs stay: at least 5° between senses, $|m|$ never above the separation, and missing values shown as missing.
@@ -229,11 +237,13 @@ Each trained projection is tested on all six conditions separately, with test ma
 | Test input | Word | Sense given word |
 |---|---|---|
 | C1 intact | available | available; **the main comparison** |
-| C2 target masked | only guessable from context | available from context; links to Part A |
+| C2 target masked | only as far as the context narrows it | available from context; links to Part A |
 | C3–C5, clue visible | available | available, with less context |
 | C3–C5, clue gone | available | uncertain is the right answer |
-| C6 context masked | available | **negative control:** chance level. Anything better points to a leak, for example from position or sentence length |
-| Layer 0, any | available if visible | **negative control:** no context has been mixed in, only position |
+| C6 context masked | available | **control:** no context words, so only priors, position, length and mask pattern |
+| Layer 0, any | available if visible | **control:** no context has been mixed in, only priors and position |
+
+Beating chance in a control row is not automatically a leak. Each is compared with a simple baseline that sees only the sense frequencies, target position, sentence length and mask pattern.
 
 ## B7. Hypotheses and decision rules
 
@@ -242,28 +252,28 @@ All **[hyp]**. Nothing here is evidence yet.
 | | Prediction | It fails if |
 |---|---|---|
 | **H1, primary** | Mixed training improves joint accuracy on partly masked sentences (C3–C5, clue visible, 15%) without a meaningful loss on intact ones | Either half fails (rule below) |
-| **H2** | Sense given the word is at chance at layer 0 and improves with depth. The last layer is not the best | Layer 0 beats chance, or the last layer is best |
+| **H2** | Sense given the word is no better than the simple baseline at layer 0 and improves with depth. The last layer is not the best | Layer 0 beats the baseline, or the last layer is best |
 | **H3** | Word identity on intact input is high from layer 0 and stays usable throughout | It falls sharply in some layers |
-| **H4** | One shared dictionary costs little against free keys at each layer | Free keys are clearly better at most layers |
-| **H5** | With the word loss on, the fitted angles move back inside the arc. In one extra arm without it, they pass the anchor as in A5 and word identity suffers | Angles stay past the anchor, or word identity is unaffected |
-| **H6** | Additive and rotation dictionaries perform equivalently once the fit is inside the arc | Their difference leaves a preset equivalence band |
-| **H7** | On C6, intact-only training is overconfident about the sense and mixed training is not | Both are equally calibrated |
+| **H4** | One shared, constructed dictionary costs little | Either free-key control is clearly better at most layers. Comparing the two controls shows how much is due to sharing |
+| **H5** | With the word loss on, the freely rotating angles move back inside the arc. In one extra arm without it, they pass the anchor as in A5 and word identity suffers | Angles stay past the anchor, or word identity is unaffected |
+| **H6** | Additive and inside-the-arc rotation perform equivalently, on words chosen for a wide spread of *α* without looking at any contextual score | Their difference leaves a preset equivalence band |
+| **H7** | On rows with no visible clue, intact-only training is overconfident about the sense, and the equal-probability arm is not | Both are equally calibrated |
 
-**Primary rule (H1).** Halfway dictionary. Average each score over layers 1 to 12, so that no layer is picked after the fact. Mixed minus intact-only, paired by sentence family, 10,000 bootstrap draws over families. H1 is supported only if **both** hold:
+**Primary rule (H1).** Halfway dictionary. Average over layers 1 to 12, so that no layer is picked after the fact. For the second half, average the masks within a sentence, then C3, C4 and C5 with equal weight, then families with equal weight. Both arms see the same test rows and the same fixed masks. Mixed minus intact-only, paired by family, 10,000 bootstrap draws over families. H1 is supported only if **both** hold:
 
 1. On C1, the lower 95% bound for joint accuracy is above −δ.
 2. On C3–C5 with a clue visible, the lower 95% bound for joint accuracy is above 0.
 
-Per-layer curves are descriptive and get simultaneous bands, since 12 layers give 12 chances to be lucky. H2 to H7 are secondary and cannot rescue H1.
+Joint accuracy can hit its ceiling when the target is visible, so sense given the word is always printed beside it. Per-layer curves are descriptive and get simultaneous bands, since 12 layers give 12 chances to be lucky. H2 to H7 are secondary and cannot rescue H1.
 
-**This needs more sentences than we have.** Rough number of independent test families for the first half (80% power, no true difference), by the spread of the per-family difference:
+**This needs more sentences than we have.** Rough number of independent test families, giving each half 90% power so that both together keep at least 80%. For the first half, δ is the loss we accept and the true difference is taken as zero. For the second, read δ as the true gain we want to detect.
 
-| Spread (SD) | δ = 0.03 | δ = 0.05 | δ = 0.10 |
+| Spread of the per-family difference (SD) | δ = 0.03 | δ = 0.05 | δ = 0.10 |
 |---|---|---|---|
-| 0.2 | 349 | 126 | 32 |
-| 0.3 | 785 | 283 | 71 |
+| 0.2 | 467 | 169 | 43 |
+| 0.3 | 1,051 | 379 | 95 |
 
-Our crossed set has 21 and 23 usable families, and its scores have already been seen. H1 needs a fresh locked test set. δ is set from development data, before that set is scored.
+Our crossed set has 21 and 23 usable families, and its scores have already been seen. H1 needs a fresh locked test set. **δ is a judgement about how much accuracy on ordinary sentences is worth giving up**, and is fixed before any score is seen. Development data only sets the sample size.
 
 **Replication check.** At layer 12, with C2 only, the Part A inventory, τ = 0.1 and the Part A splits, the new code must reproduce locked run v1's receipt. If it doesn't, stop.
 
@@ -277,7 +287,7 @@ Would the average contextual state of a sense be a better direction than a singl
 - centroids from training sentences only. With two examples such a centroid is very noisy, and with none it doesn't exist, whereas an anchor is always available;
 - one declared source layer, so that the dictionary stays common to all layers.
 
-It would then be a seventh dictionary in the B3 table, reported as exploratory.
+It would then be one more dictionary in the B3 table, reported as exploratory.
 
 ---
 
@@ -291,7 +301,7 @@ It would then be a seventh dictionary in the B3 table, reported as exploratory.
 
 What these papers already tell us **[lit]**:
 
-- **The last layer is probably the wrong place to look.** LMMS Reloaded finds that the last layer is never the best one, for disambiguation or for sense matching. For `bert-base-uncased` the second-to-last was best for disambiguation (F1 73.0 against 71.9) and the eighth from the end for matching. All of Part A used the last layer.
+- **The last layer is probably the wrong place to look.** In the models and two tasks that LMMS Reloaded tested, disambiguation and sense matching, the last layer was never the best one. For `bert-base-uncased` the second-to-last was best for disambiguation (F1 73.0 against 71.9) and the eighth from the end for matching. All of Part A used the last layer.
 - **Trained readouts can learn things the model doesn't use.** Tuned Lens avoids labels partly for this reason. We train on labels, so our claims are about what can be *recovered* from a layer.
 
 Closest other work:
@@ -314,7 +324,7 @@ Closest other work:
 
 **Order of work.** Each step waits for the one before it, and none has started.
 
-1. Review of this document, then John's go-ahead.
+1. John's decision on this document. dot's review is folded in.
 2. Dictionary check on the input table only: word list, *α* spread, nearest neighbours, τ. Count of split words in the corpus.
 3. Code and tests on synthetic data and a tiny random BERT.
 4. Replication check at layer 12.
@@ -323,11 +333,10 @@ Closest other work:
 
 **Cost.** One sentence variant takes about 40 KB for 13 layers. BERT is frozen, so each distinct masked sentence is run once and stored. The model download is blocked in the cloud sessions, so steps 2, 4 and 6 need John's PC.
 
-**Questions for review**
+**What the review settled** (dot, Dec 24): H1 stays the single primary, with layer profiles secondary. The main arm uses no sense loss where evidence is missing, and equal probability moves to its own arm. C2 trains the word where the context supports it. λ_c and θ_c are fitted once over all layers. Additive against rotation waits for words with a wider spread of *α*. The locked runs in Part A stay unchanged.
 
-1. Is H1, averaged over layers 1 to 12, the right single primary? Or should the primary be about the sense readout by depth (H2)?
-2. Equal probability as the no-evidence target, or no sense loss at all?
-3. Should C2 keep the word loss off?
-4. Is one joint fit of λ_c and θ_c over all layers the right meaning of a "common" dictionary?
-5. Are 200 to 1,000 other words enough for word identity, and where should their sentences come from?
-6. Given B3, is additive against rotation worth running with the present words, or only after widening the spread of *α*?
+**What is John's to decide**
+
+1. Whether to start, and with which step.
+2. δ: how much accuracy on intact sentences may be given up for robustness. Suggested: 0.05.
+3. The size of the new corpus that follows from it: about 170 to 380 test families at δ = 0.05, against the 141 core families in the whole Part A corpus, training included.
