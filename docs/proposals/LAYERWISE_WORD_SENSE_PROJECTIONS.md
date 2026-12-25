@@ -1,6 +1,6 @@
 # Layer-wise word–sense projections in frozen BERT
 
-**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run, the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) and it reproduces Part A's locked run v1; no new sentence has been run through BERT for it**
+**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run, the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) and it reproduces Part A's locked run v1; a development pilot has read all 13 layers on the old sentences; no new sentence has been run through BERT for it**
 
 **Question.** BERT turns a word into a different vector at every layer. Can one fixed dictionary of word–sense vectors, built from BERT's own word embeddings, be read from *every* hidden layer through a small projection per layer? If so, at what depth can we recover which word it is, which sense it has, and both together?
 
@@ -328,6 +328,29 @@ Run on John's PC on Dec 24, on the pinned `bert-base-uncased` tokenizer and inpu
 - **τ = 0.025**, the smallest value on the grid. The worst entry gets 0.96. At 0.05 nine entries fall below 0.9, and at 0.1 all do.
 - **Addition against rotation stays hard to separate.** With every candidate word added, the best shared angle still misses the λ = 1 angles by at most 4.7° for praise, 4.2° for cold temperature and 4.8° for illness. H6 stays secondary, and wider words are still needed.
 - **C3 and C4 are nearly the same** on the finished corpora (B4).
+
+---
+
+# Development pilot (done, not evidence)
+
+Run on John's PC on Dec 25 with sentences already used in Part A, so **it can't support or reject any hypothesis here**. Inputs were C1, C2 and C6, because the old sentences have no clue marks. Setup, table and cautions: [README](https://github.com/s243a/UnifyWeaver/blob/44093e9/examples/layerwise_word_sense/README.md#development-pilot-layer_pilotpy).
+
+![Sense accuracy and unseen-word naming by layer](https://raw.githubusercontent.com/s243a/UnifyWeaver/44093e9/examples/layerwise_word_sense/results/layer_pilot_v1.png)
+
+What it saw **[ours, exploratory]**, on crossed sentences that no arm trained on:
+
+- Sense given the word is at chance at layer 0 on whole sentences, 0.75 at layer 1, 0.95 from layer 6 to 9 and 0.92 at layer 12.
+- The words with declared senses are always named when visible, so joint accuracy equals sense accuracy there.
+- Words never trained on are named 5% to 15% of the time with a full projection. With rank 64 it is 48% at layer 0 and 6% at layer 12.
+- The free rotation angles stayed 17° to 35° short of the anchors, where Part A's went past them.
+
+**What it changes in the plan, none of it a rule or a threshold:**
+
+1. **Balance position and length within each word.** With all context hidden, raw states still pick the right sense 58% to 73% of the time. The old sentences carry a cue that needs no words.
+2. **Make word identity hard enough to matter.** H1's joint score needs more words with senses, their anchors among the test words, and near neighbours. Otherwise it only repeats the sense score.
+3. **Train more words, and keep the low-rank arm.**
+4. **Allow more epochs.** Every arm was still improving at its last epoch, 200.
+5. **Size H1 from a separate development pool with clue marks,** not from this pilot, whose scores sit near 1.
 
 ---
 
