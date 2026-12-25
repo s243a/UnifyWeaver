@@ -191,9 +191,23 @@
     ]
    },
    "other_words": {
-    "scored_and_trained": 152,
-    "scored_never_seen": 230,
-    "scored_only_seen": 40,
+    "held_out_but_in_a_c2_set": 2,
+    "scored_by_exposure": {
+     "intact": {
+      "neighbour target": 0,
+      "never seen": 230,
+      "only in a C2 set": 0,
+      "seen, never a target": 40,
+      "trained": 152
+     },
+     "mixed": {
+      "neighbour target": 0,
+      "never seen": 230,
+      "only in a C2 set": 0,
+      "seen, never a target": 40,
+      "trained": 152
+     }
+    },
     "scoring_rows": 507,
     "trained": 580,
     "training_rows": 725
@@ -318,9 +332,23 @@
     ]
    },
    "other_words": {
-    "scored_and_trained": 135,
-    "scored_never_seen": 240,
-    "scored_only_seen": 42,
+    "held_out_but_in_a_c2_set": 2,
+    "scored_by_exposure": {
+     "intact": {
+      "neighbour target": 0,
+      "never seen": 240,
+      "only in a C2 set": 0,
+      "seen, never a target": 42,
+      "trained": 135
+     },
+     "mixed": {
+      "neighbour target": 0,
+      "never seen": 239,
+      "only in a C2 set": 1,
+      "seen, never a target": 42,
+      "trained": 135
+     }
+    },
     "scoring_rows": 499,
     "trained": 574,
     "training_rows": 722
@@ -445,9 +473,23 @@
     ]
    },
    "other_words": {
-    "scored_and_trained": 122,
-    "scored_never_seen": 210,
-    "scored_only_seen": 37,
+    "held_out_but_in_a_c2_set": 2,
+    "scored_by_exposure": {
+     "intact": {
+      "neighbour target": 0,
+      "never seen": 210,
+      "only in a C2 set": 0,
+      "seen, never a target": 37,
+      "trained": 122
+     },
+     "mixed": {
+      "neighbour target": 0,
+      "never seen": 210,
+      "only in a C2 set": 0,
+      "seen, never a target": 37,
+      "trained": 122
+     }
+    },
     "scoring_rows": 441,
     "trained": 575,
     "training_rows": 717
@@ -572,9 +614,23 @@
     ]
    },
    "other_words": {
-    "scored_and_trained": 125,
-    "scored_never_seen": 166,
-    "scored_only_seen": 36,
+    "held_out_but_in_a_c2_set": 2,
+    "scored_by_exposure": {
+     "intact": {
+      "neighbour target": 1,
+      "never seen": 166,
+      "only in a C2 set": 0,
+      "seen, never a target": 35,
+      "trained": 125
+     },
+     "mixed": {
+      "neighbour target": 1,
+      "never seen": 166,
+      "only in a C2 set": 0,
+      "seen, never a target": 35,
+      "trained": 125
+     }
+    },
     "scoring_rows": 390,
     "trained": 632,
     "training_rows": 783

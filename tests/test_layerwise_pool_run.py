@@ -4,6 +4,7 @@
 
 import json
 import math
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -119,6 +120,17 @@ class Plan(unittest.TestCase):
         self.assertEqual({m.rid: m for m in a}, {m.rid: m for m in b})
         self.assertNotEqual(a, M.bank_epoch(rows, self.plan.banks, M.MIXTURE, 1, 7))
 
+    def test_every_way_to_a_positive_word_loss_counts_as_exposure(self):
+        mixed, intact = (Pl.exposure(self.plan, Pl.Fit(a, 0, 0)) for a in ("mixed", "intact"))
+        self.assertFalse(intact["only in a C2 set"])
+        self.assertTrue(any(Pl.held_out(w) for w in mixed["only in a C2 set"]))      # held out, and still taught
+        rows, able = Pl.training(self.plan, Pl.Fit("mixed", 0, 0))
+        taught = {w for r in rows for w in (r.word, *(r.admissible or ()))} - set(P.SENSES)
+        for w in self.plan.others:
+            c = Pl.word_class(w, mixed)
+            self.assertEqual(c in Pl.CLASSES[:3], w in taught, w)
+            self.assertEqual(c == "trained", w in able)
+
     def test_a_small_bank_is_not_filled_by_repeats(self):
         r = M.Row("s", ("a", "b", "c", "d"), 0, "a", None, "s", (), ((1, 3),))
         self.assertEqual(len(M.bank(r, [1] * 4, 0, 8)["C3"]), 3)
@@ -164,6 +176,7 @@ class Sizing(unittest.TestCase):
     def test_the_formula_and_its_floor(self):
         flat = Pr.sizing(np.tile([0.0, 0.001], 60), 0.05)
         self.assertEqual((flat["sd_used"], flat["families_needed"]), (0.1, 42))
+        self.assertEqual(Pr.sizing(np.tile([0.0, 0.001], 60), 0.1)["families_needed"], 11)
         wide = Pr.sizing(np.random.default_rng(0).normal(0.3, 0.2, 108), 0.05)
         self.assertGreater(wide["sd_upper_80"], wide["sd"])
         self.assertEqual(wide["families_needed"], math.ceil((3.24 * max(wide["sd_upper_80"], 0.1) / 0.05) ** 2))
@@ -210,6 +223,56 @@ class Run(unittest.TestCase):
         self.assertEqual(self.out["sizing"]["halves"]["partial"].keys(), self.out["sizing"]["halves"]["intact"].keys())
         self.assertTrue(self.out["whole_sentences_by_word"]["cool"]["very_few"])
         self.assertFalse(self.out["sizing"]["usable"] and self.out["stopping"]["not_settled"])
+
+    def test_delta_moves_the_whole_sentence_half_only(self):
+        other = Pr.report(self.data, self.got, delta=0.02, draws=50)["sizing"]["halves"]
+        here = self.out["sizing"]["halves"]
+        self.assertEqual(other["partial"], here["partial"])
+        self.assertEqual((here["partial"]["effect"], other["intact"]["effect"]), (Pr.GAIN, 0.02))
+        self.assertGreater(other["intact"]["families_needed"], here["intact"]["families_needed"])
+
+    def test_the_hidden_target_has_two_scores_and_says_over_how_many(self):
+        h = self.out["hidden_target"]
+        on = [r for r in self.plan.sense if r.admissible]
+        self.assertEqual((h["sentences"], h["sentences_with_a_set"]), (len(self.plan.sense), len(on)))
+        for a in Pl.ARMS:
+            self.assertEqual(h[a]["any_admissible_word"]["families"], len({r.family for r in on}))
+            for x, y in zip(h[a]["any_admissible_word"]["mean"], h[a]["original_word_where_a_set"]["mean"]):
+                self.assertGreaterEqual(x, y)
+        f = Pl.fits()[0].name
+        bad = {**self.got[f][1], "sense|C2|None|admissible": np.zeros_like(self.got[f][1]["sense|C2|None|admissible"])}
+        with self.assertRaisesRegex(ValueError, "not planned"):
+            Pr.hidden_target(self.data, dict(self.got, **{f: (self.got[f][0], bad)}), 10)
+
+    def test_a_word_that_fits_is_no_mistake(self):
+        words = self.data.dic.words
+        model = mock.Mock(dic=self.data.dic, L=1, queries=lambda H: self.data.dic.halfway[[H]], keys=lambda: self.data.dic.halfway)
+        i = self.data.dic.by_word["warm"][0]
+        got = Me.set_credit(model, [i, i, i], [("cool", "warm"), ("cool",), None])
+        self.assertIn("warm", words)
+        np.testing.assert_array_equal(got[0], [1, 0, np.nan])
+
+    def test_drawn_and_used_shares_are_kept_per_class_of_row(self):
+        s = self.out["conditions_drawn_and_used"]
+        self.assertEqual({k: set(v["drawn"]) - {"rows"} for k, v in s["intact"].items()}, dict.fromkeys(("sense", "neighbour", "other"), {"C1"}))
+        for kind, v in s["mixed"].items():
+            self.assertAlmostEqual(v["drawn"]["C1"], 0.5, delta=0.05)
+            self.assertAlmostEqual(v["drawn"]["C2"], 0.15, delta=0.05)
+        self.assertNotIn("C2", s["mixed"]["other"]["used"])
+        self.assertGreater(s["mixed"]["other"]["used"]["C1"], s["mixed"]["other"]["drawn"]["C1"])
+        self.assertNotIn("even_odds", s["mixed"]["sense"])
+        self.assertEqual(s["uniform"]["sense"]["even_odds"]["C6"], 1.0)
+
+    def test_states_are_checked_themselves_not_only_their_hash(self):
+        H = self.data.store.H
+        H = H if H.shape[0] == len(self.man["keys"]) else H.transpose(1, 0, 2)
+        self.assertEqual(X.check_same(self.man, H)["distinct_inputs"], self.man["distinct_inputs"])
+        at = {(r, tuple(h)): i for i, (r, h) in enumerate(self.man["keys"])}
+        for l, what in ((2, "two different states"), (0, "two different states|layer 0")):
+            bad = H.copy()
+            bad[at[self.plan.pairs["C6"][5][1]], l, 0] += 1e-6 + abs(bad[at[self.plan.pairs["C6"][5][1]], l, 0]) * 1e-6
+            with self.assertRaisesRegex(ValueError, what):
+                X.check_same(self.man, bad)
 
     def test_controls_know_nothing_where_the_inputs_are_the_same(self):
         self.assertEqual(self.out["controls"]["C6"]["position_length_and_mask"], 0.5)
@@ -258,11 +321,42 @@ class Run(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, "temperature rule"):
             Pr.gate_tau(Pr.build_dictionary(self.plan, lambda w: 5 + np.random.default_rng(int(Pl.order(w)[:8], 16)).normal(size=8)))
 
-    def test_the_real_run_needs_delta_and_states(self):
-        for args in (["--work", "w", "--out", "o"], ["--work", "w", "--out", "o", "--delta", "0.05"],
-                     ["--work", "w", "--out", "o", "--delta", "0.05", "--states", "s", "--limit", "5"]):
-            with self.assertRaises(SystemExit), mock.patch("sys.stderr"):
-                Pr.main(args)
+    def test_the_real_run_needs_a_receipt_and_states_and_takes_delta_only_at_the_start(self):
+        with tempfile.TemporaryDirectory() as d:
+            here = Path(d) / "there"
+            here.write_text("x")
+            no = str(Path(d) / "none")
+            for args in (["--work", "w", "--out", "o"], ["--work", "w", "--out", "o", "--receipt", no],
+                         ["--work", "w", "--out", "o", "--receipt", no, "--states", "s"],
+                         ["--work", "w", "--out", "o", "--receipt", str(here), "--states", "s", "--limit", "5"],
+                         ["--work", "w", "--out", "o", "--receipt", str(here), "--states", "s", "--delta", "0.05"],
+                         ["--start", "--receipt", no, "--states", "s"],
+                         ["--start", "--delta", "0.05", "--receipt", str(here), "--states", "s"],
+                         ["--start", "--delta", "0.05", "--receipt", no, "--states", str(here)]):
+                with self.assertRaises(SystemExit) as e, mock.patch("sys.stderr"):
+                    Pr.main(args)
+                self.assertEqual(e.exception.code, 2, args)
+
+    def test_a_receipt_is_written_once_and_every_fact_must_stay(self):
+        now = Pr.facts(0.05, {"model": "m"}, self.man, self.data.dic, {"limit": 4})
+        with tempfile.TemporaryDirectory() as d:
+            at = Path(d) / "r.json"
+            Pr.write_receipt(at, now)
+            self.assertEqual(Pr.check_receipt(at, now), Pl.sha(now))
+            with self.assertRaises(FileExistsError):
+                Pr.write_receipt(at, dict(now, delta=0.1))
+            self.assertEqual([p.name for p in Path(d).iterdir()], ["r.json"])
+            for k, v in (("delta", 0.1), ("model", {"model": "n"}), ("libraries", {}), ("dictionary", {}), ("new", 1)):
+                with self.assertRaisesRegex(ValueError, f"other: {k}"):
+                    Pr.check_receipt(at, {**now, k: v})
+
+    def test_the_receipt_names_every_module_of_ours_that_the_run_loads(self):
+        code = "import sys, json; sys.path.insert(0, sys.argv[1]); import pool_run as r; r.Pl.locked(); " \
+               "print(json.dumps([m.__file__ for m in list(sys.modules.values()) if getattr(m, '__file__', None)]))"
+        here = ROOT / "examples" / "layerwise_word_sense"
+        files = json.loads(subprocess.run([sys.executable, "-c", code, str(here)], capture_output=True, text=True, check=True).stdout)
+        ours = {Path(f).resolve() for f in files if (ROOT / "examples") in Path(f).resolve().parents}
+        self.assertLessEqual(ours, {(here / n).resolve() for n in Pr.CODE})
 
 
 @unittest.skipUnless(TORCH, "needs torch and transformers")
@@ -275,7 +369,9 @@ class Tiny(unittest.TestCase):
         fam = plan.families[0]
         keep = [i for i, p in enumerate(man["parts"]) if p == fam.fid]
         small = {k: [man[k][i] for i in keep] for k in ("sequences", "positions")}
-        H = X.layer_states(model, tok.pad_token_id, small)
+        info = {}
+        H = X.layer_states(model.base_model, tok.pad_token_id, small, info=info)
+        self.assertLess(info["layer0_max_relative_deviation"], 1e-5)
         at = {(r, tuple(h)): i for i, (r, h) in enumerate(man["keys"])}
         where = {i: n for n, i in enumerate(keep)}
         a, b = next(p for p in plan.pairs["differing"] if p[0][0].startswith(fam.fid + "/"))
@@ -283,6 +379,56 @@ class Tiny(unittest.TestCase):
         r1, r2 = fam.rows
         np.testing.assert_array_equal(H[where[at[r1.rid, ()]], 0], H[where[at[r2.rid, ()]], 0])
         self.assertGreater(np.abs(H[where[at[r1.rid, ()]], -1] - H[where[at[r2.rid, ()]], -1]).max(), 0)
+
+    def test_a_run_goes_from_receipt_to_states_and_refuses_another_start(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = lambda n: str(Path(d) / n)  # noqa: E731
+            go = lambda *a: Pr.main(["--tiny", *a])  # noqa: E731
+            with mock.patch("builtins.print"):
+                go("--start", "--delta", "0.03", "--receipt", f("r"), "--states", f("s.npz"))
+                self.assertFalse(Path(f("s.npz")).exists())
+                run = ("--receipt", f("r"), "--states", f("s.npz"), "--work", f("w"), "--export-only")
+                go(*run)
+                go(*run)
+                with np.load(f("s.npz")) as z:
+                    meta = json.loads(str(z["meta"]))
+                self.assertEqual(meta["receipt_sha256"], Pl.sha(json.loads(Path(f("r")).read_text())))
+                self.assertIn("layer0_max_relative_deviation", meta)
+                old = Pr.tiny
+
+                def other(plan):                       # another model behind the same saved states
+                    m, tok = old(plan)
+                    with torch.no_grad():
+                        m.get_input_embeddings().weight[2000, 0] += 1
+                    return m, tok
+                with mock.patch.object(Pr, "tiny", other), self.assertRaisesRegex(ValueError, "not the run that was started.*model"):
+                    go(*run)
+                Path(f("r")).unlink()
+                Pr.main(["--tiny", "--start", "--delta", "0.04", "--receipt", f("r")])
+                with self.assertRaisesRegex(ValueError, "another receipt"):
+                    go(*run)
+
+    def test_berts_own_head_is_read_from_the_stored_states(self):
+        model, tok = Pr.tiny(None)
+        plan, man = Pl.locked(tok)
+        ts = plan.score["sense"]["C2", None]
+        at = {(r, tuple(h)): i for i, (r, h) in enumerate(man["keys"])}
+        rows = [at[x.mask.key] for x in ts]
+        small = {k: [man[k][i] for i in rows] for k in ("sequences", "positions")}
+        E = model.get_input_embeddings().weight.detach().numpy()
+        dic = Pr.build_dictionary(plan, lambda w: E[tok.convert_tokens_to_ids(w)])
+        H = X.layer_states(model.base_model, tok.pad_token_id, small)
+        store = mock.Mock(get=lambda ms: H.transpose(1, 0, 2))
+        first, any_ = Pr.bert_mlm(mock.Mock(plan=plan, dic=dic, store=store), model, tok.convert_tokens_to_ids)
+        ids = [tok.convert_tokens_to_ids(w) for w in dic.words]
+        for i in (0, 7, 100):
+            with torch.no_grad():
+                z = model(input_ids=torch.tensor([small["sequences"][i]])).logits[0, small["positions"][i], ids].numpy()
+            best = dic.words[int(z.argmax())]
+            self.assertEqual(first[i], float(best == ts[i].row.word))
+            if ts[i].row.admissible:
+                self.assertEqual(any_[i], float(best in ts[i].row.admissible))
+        self.assertEqual(np.isnan(any_).tolist(), [x.row.admissible is None for x in ts])
 
     def test_layer_0_that_depends_on_the_context_is_refused(self):
         H = np.ones((2, 2, 3), np.float32)

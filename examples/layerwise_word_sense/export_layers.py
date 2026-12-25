@@ -116,9 +116,11 @@ def manifest(tok, rows, parts, keys, *, identical=()):
     return out
 
 
-def layer_states(model, pad_id, man, *, batch_size=64):
+def layer_states(model, pad_id, man, *, batch_size=64, info=None):
     """-> (V, L + 1, hidden) float32, in the order of the manifest's keys. Each
-    distinct encoded input is run once, whatever rows it came from."""
+    distinct encoded input is run once, whatever rows it came from. info: a dict
+    that gets the largest layer-0 deviation as the model gave it, before equal cases
+    are given one state."""
     import torch
     model.eval()
     first, uniq, of = {}, [], []
@@ -149,8 +151,25 @@ def layer_states(model, pad_id, man, *, batch_size=64):
             out = np.empty((len(uniq),) + h.shape[1:], dtype=DTYPE)
         out[part] = h
     check_states(out)
-    one_layer0(uniq, out)
+    worst = one_layer0(uniq, out)
+    if info is not None:
+        info["layer0_max_relative_deviation"] = worst
     return out[of]
+
+
+def check_same(man, H):
+    """Exact equality in the states themselves, for a file that was made earlier: one
+    state per distinct input at every layer, and one layer-0 state per token and
+    position. A file's own hash says only that it did not change since."""
+    if len(H) != len(man["sequences"]):
+        raise ValueError("another number of states than inputs")
+    whole, first = {}, {}
+    for i, (s, p) in enumerate(zip(man["sequences"], man["positions"], strict=True)):
+        if not np.array_equal(H[i], H[whole.setdefault((tuple(s), p), i)]):
+            raise ValueError("one input has two different states")
+        if not np.array_equal(H[i, 0], H[first.setdefault((s[p], p), i), 0]):
+            raise ValueError("layer 0 differs for the same token at the same position")
+    return {"inputs": len(H), "distinct_inputs": len(whole), "layer0_states": len(first)}
 
 
 def one_layer0(uniq, H, tol=1e-5):
@@ -182,18 +201,19 @@ def check_states(H):
         raise ValueError("a state is zero")
 
 
-def export(path, model, tok, name, revision, man, *, expect, locked):
+def export(path, model, tok, name, revision, man, *, expect, locked, note=None):
     """expect: the pinned identity (pinned()), checked before the model runs.
-    locked: see check_manifest."""
+    locked: see check_manifest. note: more to write down with the states."""
     check_manifest(man, locked)
     who = identity(model, tok, name, revision)
     wrong = {k: (who[k], expect.get(k)) for k in IDENTITY if who[k] != expect.get(k)}
     if wrong:
         raise ValueError(f"not the pinned model: {wrong}")
-    H = layer_states(model, tok.pad_token_id, man)
+    info = {}
+    H = layer_states(model, tok.pad_token_id, man, info=info)
     if H.shape != (len(man["keys"]), who["layers"], who["hidden"]):
         raise ValueError(f"states of shape {H.shape}")
-    meta = dict(who, format=FORMAT, manifest_sha256=man["sha256"], H_sha256=sha(H), shape=list(H.shape),
+    meta = dict(note or {}, **info, **who, format=FORMAT, manifest_sha256=man["sha256"], H_sha256=sha(H), shape=list(H.shape),
                 distinct_inputs=man["distinct_inputs"])
     np.savez(path, H=H, meta=np.array(json.dumps(meta)))
     return meta

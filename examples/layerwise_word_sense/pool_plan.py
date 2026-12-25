@@ -45,7 +45,7 @@ import words as W  # noqa: E402
 FREEZE = HERE / "results" / "dev_pool_freeze_v1.json"
 PLAN = HERE / "results" / "dev_run_plan_v1.json"
 FREEZE_SHA = "11eda11e065f8e7965b2255f22100ab64506354accced8b3df1ee5bd122942aa"
-PLAN_SHA = "060f4bfa8edcf88c750999ac2d23a3f54a94ebd5f6005bf285c787f690660392"
+PLAN_SHA = "9dab93e0bbcc0a5372811ae0731884603a06b301a308dcece1d691b5d3f38d7b"
 
 FOLDS, SEEDS, MASK_SEED = 4, (0, 1, 2), 0
 BANK, OTHER_BANK, DRAWS, CAP = 8, 2, 4, 2
@@ -197,6 +197,25 @@ def plain_use(by_word, role, limit=None):
     return train, score, {w for _, w, _ in able[:limit]}
 
 
+CLASSES = ("trained", "neighbour target", "only in a C2 set", "seen, never a target", "never seen")
+
+
+def exposure(plan, fit):
+    """Every way in which a word gets a positive word loss in this fit: as another
+    word that is trained, as a neighbour sentence's target, or inside the admissible
+    set of a hidden target. Being held out covers the first way only."""
+    rows, able = training(plan, fit)
+    c2 = ARMS[fit.arm][0].get("C2", 0) > 0
+    return {"trained": able, "neighbour target": {r.word for r in rows if r.sense is None and "@" not in r.rid},
+            "only in a C2 set": {w for r in rows if c2 and r.admissible for w in r.admissible} - set(P.SENSES),
+            "seen, never a target": seen(plan.families, plan.role[fit.fold])}
+
+
+def word_class(w, exp):
+    """The first of CLASSES that applies."""
+    return next((c for c in CLASSES[:-1] if w in exp[c]), CLASSES[-1])
+
+
 def seen(families, role):
     return {w for f in families if role[f.fid] == "train" for r in (*f.rows, f.neighbour) for w in r.words}
 
@@ -330,13 +349,13 @@ def describe(plan, man):
     for k in range(FOLDS):
         role = plan.role[k]
         tr, sc, able = plain_use(plain_rows(plan.families), role)
-        there = seen(plan.families, role)
-        words = {r.word for r in sc}
+        exp = {a: exposure(plan, Fit(a, k, SEEDS[0])) for a in ("intact", "mixed")}
+        words = sorted({r.word for r in sc})
+        kinds = {a: Counter(word_class(w, e) for w in words) for a, e in exp.items()}
         fold.append({"families": {n: sorted(f for f, x in role.items() if x == n) for n in ("score", "pick", "train")},
                      "other_words": {"trained": len(able), "training_rows": len(tr), "scoring_rows": len(sc),
-                                     "scored_and_trained": len(words & able),
-                                     "scored_only_seen": len((words - able) & there),
-                                     "scored_never_seen": len(words - able - there)},
+                                     "scored_by_exposure": {a: {c: n[c] for c in CLASSES} for a, n in kinds.items()},
+                                     "held_out_but_in_a_c2_set": sum(held_out(w) for w in exp["mixed"]["only in a C2 set"])},
                      "trained_sha256": sha(sorted(able))})
     curve = {str(n or "all"): len(training(plan, Fit("mixed", 0, SEEDS[0], n))[1]) for n in CURVE}
     return {

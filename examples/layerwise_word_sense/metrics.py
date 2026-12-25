@@ -96,6 +96,23 @@ def score_layers(model, H, words, senses):
     return {k: np.stack([r[k] for r in rows]) for k in rows[0]}
 
 
+def set_credit(model, H, sets):
+    """(L, n): the share of the top entries that belong to any word of the row's set,
+    nan where a row has no set (None). For a hidden target, where another word that
+    fits is not a mistake."""
+    Q, K = model.queries(H), model.keys()
+    out = np.full((model.L, len(sets)), np.nan)
+    good = [None if s is None else np.isin(np.arange(len(model.dic)), [i for w in s for i in model.dic.by_word[w]])
+            for s in sets]
+    for l in range(model.L):
+        S = cosines(Q[l], K if K.ndim == 2 else K[l])
+        top = S == S.max(1, keepdims=True)
+        for i, g in enumerate(good):
+            if g is not None:
+                out[l, i] = (top[i] & g).sum() / top[i].sum()
+    return out
+
+
 def collect(tests, values):
     """{test key: (L,)} from the scores of a list of masking.Test, refusing a
     different count or a repeated key."""

@@ -279,14 +279,18 @@ def bank(r, pieces, seed, size=8, *, by_family=False, tries=400):
     return out
 
 
-def bank_epoch(rows, banks, mixture, seed, t):
+def bank_epoch(rows, banks, mixture, seed, t, drawn=None):
     """One mask per sentence for epoch t: the condition by the mixture, then one mask
     of that condition's bank, all equally likely. Keyed by row id, like epoch(). A
-    row whose bank lacks the condition sits this epoch out."""
+    row whose bank lacks the condition sits this epoch out. drawn: a list that gets
+    every (row, condition) drawn, also of the rows that sit out."""
     out = []
     for r in rows:
         rng = np.random.default_rng([TRAIN_STREAM, seed, t, *row_key(r.rid)])
-        have = banks[r.rid].get(draw(mixture, rng))
+        c = draw(mixture, rng)
+        if drawn is not None:
+            drawn.append((r, c))
+        have = banks[r.rid].get(c)
         if have:
             out.append(have[int(rng.integers(len(have)))])
     return out

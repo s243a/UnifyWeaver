@@ -217,15 +217,32 @@ The code is written and rehearsed. **No sentence of the pool has been run throug
   words named, and the shared set has at most 8 of the 33 words. That holds for 157 of 216 sense sentences.
 - **Inputs:** 23,886 variants, about 1 GB of states. The real tokenizer must give the pinned inputs.
 
-**What stops the run:** a changed sentence, label, mask, fold or rule; another model, tokenizer or input table; a dictionary entry below 0.9 at
-temperature 0.025; a pair that should be one input and isn't; layer 0 differing for one token at one position; sense given the word not exactly one half where
-the inputs are the same; a missing, repeated or non-finite score.
+**One receipt, before any state.** `--start --delta D` writes down John's accepted loss on whole sentences, the model as it was loaded, its input
+table, the dictionary's vectors, the plan, the code (the exporter and the shared geometry too) and the library versions. It is written once and never over.
+The states carry its digest, and every shard and restart must find the same facts. δ can't be changed after that.
+
+**What stops the run:** any fact that differs from the receipt; states made under another receipt; a changed sentence, label, mask, fold or rule; a
+dictionary entry below 0.9 at temperature 0.025; a pair that should be one input and isn't; layer 0 differing for one token at one position; sense given the word not exactly one half where
+the inputs are the same; a missing, repeated or non-finite score. Equal inputs and
+layer 0 are checked in the states themselves, also when a file is reused. The report gives the largest layer-0 difference before equal cases are given one state.
 
 **Stopping rule:** 100 epochs without improvement, 2,000 at most. This is the planned rule of 1,000, raised once to 2,000 for both arms, because a fit still
 running at 1,000 always had its best epoch in the last 100. If a fit still hasn't settled at 2,000, the report says that the sample size isn't usable.
 
 **Uncertainty arm:** even odds are taught only on inputs that are identical for both senses. Rows with no *marked* clue get no sense
 loss in any arm. It is compared with the mixed arm, by how far a pair's mean log loss exceeds log 2.
+
+**What a word was exposed to.** One other word in five is held out, but a held-out word can still get a positive word loss, as a neighbour sentence's target or
+inside the admissible set of a hidden target. The report therefore sorts scored words into five groups: trained, neighbour target, only in a C2 set, seen but
+never a target, never seen. In each fold, two held-out words are in a C2 set. Over the four folds, one scored word is a neighbour target and one is only in a C2 set.
+
+**The mixture that is really used** differs by kind of sentence, because other words have no C2. The report gives drawn and used shares for each kind.
+
+**Hidden target (C2), two scores:** the original word on top, over all 216 sentences, and any admissible word on top, over the 157 with an accepted set, where a
+word that fits is no mistake. BERT's own masked-word head stands beside them, on the same stored states and over the same dictionary words.
+
+**Sample size:** the whole-sentence half uses δ and assumes no true loss. The partly masked half uses an *assumed* true gain of 0.05, whatever δ is.
+Folds share training sentences, so the result is a planning estimate and promises no power.
 
 **Rehearsals.** On made-up states with known answers, all 35 fits and the report ran. Sense is exactly one half at layer 0 and on identical pairs, and rises
 with the strength built into the made-up layers. The full run also went through the real exporter with a random tiny BERT. Neither says anything about BERT.
@@ -238,6 +255,9 @@ python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_project
 python3 examples/layerwise_word_sense/dev_pool.py            # rules and mask count
 python3 examples/layerwise_word_sense/dev_review.py gate     # who passes, from the saved answers
 python3 examples/layerwise_word_sense/pool_plan.py           # is the plan the pinned one?
+# the real run, only on John's word: first the receipt with his delta, then the run
+#   pool_run.py --start --delta D --receipt R.json --states S.npz
+#   pool_run.py --receipt R.json --states S.npz --work DIR --out examples/layerwise_word_sense/results/dev_run_v1.json
 python3 examples/layerwise_word_sense/pool_run.py --made-up --limit 60 --work /tmp/w --out /tmp/r.json   # rehearsal, about 10 minutes
 python3 examples/layerwise_word_sense/dictionary_check.py --tiny --out /tmp/check.json   # smoke test
 python3 examples/layerwise_word_sense/replicate_v1.py --rehearse --out /tmp/rehearsal.json   # made-up states, about 10 minutes

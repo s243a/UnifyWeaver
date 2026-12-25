@@ -7,8 +7,12 @@ experiment and tests its rules. It is NOT evidence for or against H1 or any othe
 hypothesis, and its mean differences may not change a threshold or a rule. What is
 trained, picked and scored is fixed by pool_plan.py, whose digest is pinned there.
 
+  start     John's delta, the model as loaded, its input table, the dictionary, the
+            plan, the code and the library versions go into one receipt, before any
+            state exists. Every later call must find the very same facts
   export    all layers, for every planned input, from the pinned model. Inputs that
-            must be one input are checked as encoded, layer 0 over all inputs
+            must be one input are checked as encoded, and again in the states, also
+            when a file is reused. The states carry the receipt's digest
   gate      the temperature rule on the full dictionary: every entry reaches 0.9 at
             0.025, or the run stops
   fits      one file per fit in the work folder. A finished fit is not run again
@@ -17,7 +21,9 @@ trained, picked and scored is fixed by pool_plan.py, whose digest is pinned ther
 
     python3 examples/layerwise_word_sense/pool_run.py --made-up --work /tmp/w --out /tmp/r.json
     python3 examples/layerwise_word_sense/pool_run.py --tiny --work /tmp/w --out /tmp/r.json
-    python3 examples/layerwise_word_sense/pool_run.py --delta 0.05 --states S.npz --work DIR \\
+    # the real run: once with --start and John's delta, then without
+    python3 examples/layerwise_word_sense/pool_run.py --start --delta D --receipt R.json --states S.npz
+    python3 examples/layerwise_word_sense/pool_run.py --receipt R.json --states S.npz --work DIR \\
         --out examples/layerwise_word_sense/results/dev_run_v1.json
 """
 
@@ -27,8 +33,12 @@ import argparse
 import hashlib
 import json
 import math
+import os
+import platform
 import sys
 import time
+from collections import Counter
+from importlib import metadata
 from pathlib import Path
 
 import numpy as np
@@ -47,7 +57,11 @@ import pool_plan as Pl  # noqa: E402
 KEEP = ("word", "sense", "joint", "log_loss_sense", "margin_norm", "sense_conf")
 CEILING, FLOOR_SD, FEW = 0.98, 0.1, 5
 POWER_Z = 1.96 + 1.28
-CODE = ("pool_run.py", "pool_plan.py", "lens.py", "dictionary.py", "metrics.py", "masking.py", "dev_pool.py", "dev_review.py")
+# The true gain on partly masked sentences that the sample size assumes. An assumption
+# for planning, not a measured effect, and not John's delta.
+GAIN = 0.05
+CODE = ("pool_run.py", "pool_plan.py", "export_layers.py", "lens.py", "dictionary.py", "metrics.py", "masking.py",
+        "words.py", "dev_pool.py", "dev_review.py", "../masked_sense_mapping/geometry.py")
 
 
 def build_dictionary(plan, vector):
@@ -66,6 +80,10 @@ def gate_tau(dic):
     if out["below_0.9"]:
         raise SystemExit(f"the temperature rule fails on this dictionary: {out}")
     return out
+
+
+def kind_of(r):
+    return "sense" if r.sense is not None else "other" if "@" in r.rid else "neighbour"
 
 
 class Data:
@@ -91,34 +109,51 @@ def fit(data, f):
     if away:
         raise ValueError(f"{f.name}: training rows from other roles: {sorted(away)[:3]}")
     whole = data.block([plan.banks[r.rid]["C1"][0] for r in rows]) if mixture is M.INTACT else None
-    count = {c: 0 for c in M.CONDITIONS}
+    count, c2_words = Counter(), set()      # (row class, condition, what) -> rows, over all epochs
+    row = plan.row
 
     def batch(t):
         if whole is not None:
             return whole
-        ms = M.bank_epoch(rows, plan.banks, mixture, f.seed, t)
+        drawn = []
+        ms = M.bank_epoch(rows, plan.banks, mixture, f.seed, t, drawn)
+        count.update((kind_of(r), c, "drawn") for r, c in drawn)
         flat = data.verified & {m.key for m in ms} if teach_doubt else ()
         ms = [m for m in ms if m.word_loss or m.sense_loss]
         for m in ms:
-            count[m.condition] += 1
+            at = kind_of(row[m.rid]), m.condition
+            count.update((*at, k) for k, on in (("used", True), ("word_loss", m.word_loss), ("sense_loss", m.sense_loss),
+                                                ("even_odds", m.key in flat)) if on)
+            if m.condition == "C2" and m.word_loss:
+                c2_words.update(row[m.rid].admissible)
         return data.block(ms, flat)
     H = data.store.H
     model = Ln.Lens(data.dic, H.shape[1], H.shape[2], tau=Pl.TAU, seed=f.seed,
                     rank=data.rank if f.rank else None, dtype=np.float32)
     pick = [(w, *data.block([x.mask for x in ts])) for w, ts in plan.pick[f.fold]]
     hist = model.fit(batch, pick, epochs=data.limit, lr=data.lr, patience=data.patience)
+    if whole is not None:
+        for r in rows:
+            for k in ("drawn", "used", "word_loss") + (("sense_loss",) if r.sense is not None else ()):
+                count[kind_of(r), "C1", k] += model.last_epoch
+    used = {}
+    for (kind, c, k), n in sorted(count.items()):
+        used.setdefault(kind, {}).setdefault(c, {})[k] = n
     rec = {"best_epoch": model.best_epoch, "last_epoch": model.last_epoch,
            "each_layers_own_best_epoch": model.layer_best_epoch,
            "settled": model.last_epoch - model.best_epoch >= data.patience,
            "picking_loss": np.round(hist[model.best_epoch - 1][1], 5).tolist(),
            "training_rows": len(rows), "other_words_trained": len(able), "params": model.param_counts(),
-           "rows_used_per_condition": count if whole is None else {"C1": len(rows) * model.last_epoch}}
+           "rows_by_class_and_condition": used, "words_in_used_c2_sets": sorted(c2_words)}
     arrays = {}
     for (kind, c, q), ts in Pl.scoring(plan, f.fold).items():
         rs = [x.row for x in ts]
         S = Me.score_layers(model, data.store.get([x.mask for x in ts]), [r.word for r in rs], [r.sense for r in rs])
         for k in KEEP if kind == "sense" else ("word",):
             arrays[f"{kind}|{c}|{q}|{k}"] = S[k]
+        if (kind, c) == ("sense", "C2"):
+            arrays[f"{kind}|{c}|{q}|admissible"] = Me.set_credit(model, data.store.get([x.mask for x in ts]),
+                                                                 [r.admissible for r in rs])
     rec["seconds"] = round(time.time() - t0, 1)
     return rec, arrays
 
@@ -163,7 +198,11 @@ def merge(plan, got, arm, seed, kind, c, q, k):
         out.update(one)
     if set(out) != {x.key for x in plan.score[kind][c, q]}:
         raise ValueError("a planned test has no score")
-    if k != "margin_norm" and not all(np.all(np.isfinite(v)) for v in out.values()):
+    if k == "admissible":            # a score exactly where the set passed the rule
+        on = {x.key: x.row.admissible is not None for x in plan.score[kind][c, q]}
+        if any(not np.all(np.isfinite(v) == on[t]) for t, v in out.items()):
+            raise ValueError(f"{arm} {kind} {c} {k}: a score is missing or was not planned")
+    elif k != "margin_norm" and not all(np.all(np.isfinite(v)) for v in out.values()):
         raise ValueError(f"{arm} {kind} {c} {k}: a score is not finite")
     return out
 
@@ -211,14 +250,15 @@ def h1_differences(plan, got, seed):
     return {"intact": d["C1"], "partial": sum(w[c] * d[c] for c in w)}, mean
 
 
-def sizing(diff, delta, eligible=1.0, draws=10000):
-    """D6. diff: one value per family, seeds averaged. The mean is not used."""
+def sizing(diff, effect, eligible=1.0, draws=10000):
+    """D6. diff: one value per family, seeds averaged. Its mean is not used. effect:
+    delta for the intact half (assuming no true loss), GAIN for the partial half."""
     diff = np.asarray(diff, float)
     pick = np.random.default_rng(0).integers(len(diff), size=(draws, len(diff)))
     up = float(np.percentile(diff[pick].std(1, ddof=1), 80))
     sd = max(up, FLOOR_SD)
-    n = (POWER_Z * sd / delta) ** 2
-    return {"sd": round(float(diff.std(ddof=1)), 5), "sd_upper_80": round(up, 5), "sd_used": round(sd, 5),
+    n = (POWER_Z * sd / effect) ** 2
+    return {"effect": effect, "sd": round(float(diff.std(ddof=1)), 5), "sd_upper_80": round(up, 5), "sd_used": round(sd, 5),
             "families_needed": math.ceil(math.ceil(n - 1e-9) / eligible - 1e-9)}
 
 
@@ -294,7 +334,67 @@ def controls(data):
     return out
 
 
-def report(data, got, *, delta, draws=2000):
+def shares(got, arm):
+    """What the arm's fits drew and what they used, per class of row, as shares."""
+    n = Counter()
+    for f in Pl.fits():
+        if f.arm == arm and not f.words and not f.rank:
+            for kind, cells in got[f.name][0]["rows_by_class_and_condition"].items():
+                for c, x in cells.items():
+                    n.update({(kind, c, k): v for k, v in x.items()})
+    out = {}
+    for kind in ("sense", "neighbour", "other"):
+        for k in ("drawn", "used", "word_loss", "sense_loss", "even_odds"):
+            tot = sum(n[kind, c, k] for c in M.CONDITIONS)
+            if tot:
+                out.setdefault(kind, {})[k] = {"rows": tot, **{c: round(n[kind, c, k] / tot, 4)
+                                                               for c in M.CONDITIONS if n[kind, c, k]}}
+    return out
+
+
+def hidden_target(data, got, draws, mlm=None):
+    """C2, two separate scores: the original word on top, and any admissible word on
+    top. The second only where the set passed the rule, so a word that fits is no
+    mistake there. mlm: BERT's own two credits on the same sentences and words."""
+    plan = data.plan
+    ts = plan.score["sense"]["C2", None]
+    on = lambda x: x.row.admissible is not None  # noqa: E731
+    size = [len(x.row.admissible) for x in ts if on(x)]
+    out = {"sentences": len(ts), "sentences_with_a_set": len(size), "families_with_a_set": len({x.row.family for x in ts if on(x)}),
+           "mean_words_in_a_set": round(float(np.mean(size)), 3)}
+    for arm, seeds in (("intact", Pl.SEEDS), ("mixed", Pl.SEEDS), ("uniform", Pl.SEEDS[:1])):
+        def credit(k, only):
+            return boot(np.mean([by_family(plan, merge(plan, got, arm, s, "sense", "C2", None, k), ts, only)[1]
+                                 for s in seeds], 0), draws)
+        out[arm] = {"original_word": credit("word", lambda x: True), "original_word_where_a_set": credit("word", on),
+                    "any_admissible_word": credit("admissible", on)}
+    if mlm is None:
+        out["bert_mlm"] = "not computed: these states are not BERT's"
+    else:
+        a, b = (Me.collect(ts, v[None]) for v in mlm)
+        out["bert_mlm"] = {"among": "the words of the dictionary", "original_word": boot(by_family(plan, a, ts)[1], draws),
+                           "original_word_where_a_set": boot(by_family(plan, a, ts, on)[1], draws),
+                           "any_admissible_word": boot(by_family(plan, b, ts, on)[1], draws)}
+    return out
+
+
+def bert_mlm(data, model, ids):
+    """BERT's own masked-word head on the last layer's stored C2 states, over the
+    dictionary's words. -> original-word credit, admissible credit (nan: no set)."""
+    import torch
+    ts = data.plan.score["sense"]["C2", None]
+    words = data.dic.words
+    with torch.no_grad():
+        z = model.cls(torch.from_numpy(np.array(data.store.get([x.mask for x in ts])[-1])))
+    z = z.float().cpu().numpy()[:, [ids(w) for w in words]]
+    top = z == z.max(1, keepdims=True)
+    first = np.array([top[i, words.index(x.row.word)] / top[i].sum() for i, x in enumerate(ts)], float)
+    any_ = np.array([np.nan if x.row.admissible is None else top[i, [words.index(w) for w in x.row.admissible]].sum() / top[i].sum()
+                     for i, x in enumerate(ts)], float)
+    return first, any_
+
+
+def report(data, got, *, delta, draws=2000, mlm=None):
     plan = data.plan
     names = [f.name for f in Pl.fits()]
     if set(got) != set(names):
@@ -309,7 +409,7 @@ def report(data, got, *, delta, draws=2000):
     size = {}
     for half in ("intact", "partial"):
         d = np.mean([x[half] for x in diffs], 0)
-        size[half] = dict(sizing(d, delta), sd_of_each_seed=[round(float(x[half].std(ddof=1)), 5) for x in diffs],
+        size[half] = dict(sizing(d, delta if half == "intact" else GAIN), sd_of_each_seed=[round(float(x[half].std(ddof=1)), 5) for x in diffs],
                           development_mean_not_used=round(float(d.mean()), 5),
                           mean_of_each_seed=[round(float(x[half].mean()), 5) for x in diffs],
                           mean_of_each_fold=[round(float(np.mean([v for v, f in zip(d, Pl.h1_cells(plan)["families"])
@@ -317,7 +417,10 @@ def report(data, got, *, delta, draws=2000):
                                              for k in range(Pl.FOLDS)])
     joint = {a: {c: round(float(np.mean([m[a][c] for m in means])), 5) for c in ("C1", "partial")}
              for a in ("mixed", "intact")}
-    out["sizing"] = {"delta": delta, "halves": size, "joint_accuracy": joint,
+    out["sizing"] = {"delta": delta, "assumed_true_gain": GAIN,
+                     "what": "a planning estimate. It assumes no true loss on whole sentences and the stated true gain on "
+                             "partly masked ones. The folds share training sentences, so it promises no power",
+                     "halves": size, "joint_accuracy": joint,
                      "families_needed": max(v["families_needed"] for v in size.values()),
                      "ceiling": all(joint[a]["partial"] >= CEILING for a in joint),
                      "usable": not late and not all(joint[a]["partial"] >= CEILING for a in joint)}
@@ -366,15 +469,16 @@ def report(data, got, *, delta, draws=2000):
     for f in Pl.fits():
         if f.arm == "uniform" or (f.seed != s0):
             continue
-        role = plan.role[f.fold]
-        _, able = Pl.training(plan, f)
-        there = Pl.seen(plan.families, role)
+        exp = Pl.exposure(plan, f)
         ts = Pl.scoring(plan, f.fold)["plain", "C1", None]
         S = got[f.name][1]["plain|C1|None|word"]
-        g = ["trained" if x.row.word in able else "seen, never trained" if x.row.word in there else "never seen" for x in ts]
+        g = [Pl.word_class(x.row.word, exp) for x in ts]
         others[f.name] = {k: {"rows": g.count(k), "words": len({x.row.word for x, y in zip(ts, g) if y == k}),
-                              "word": np.round(S[:, [y == k for y in g]].mean(1), 4).tolist()} for k in sorted(set(g))}
+                              "word": np.round(S[:, [y == k for y in g]].mean(1), 4).tolist()} for k in Pl.CLASSES if k in g}
+        others[f.name]["held out, but in a C2 set"] = sorted(w for w in exp["only in a C2 set"] if Pl.held_out(w))
     out["other_words"] = others
+    out["conditions_drawn_and_used"] = {a: shares(got, a) for a in Pl.ARMS}
+    out["hidden_target"] = hidden_target(data, got, draws, mlm)
     out["controls"] = controls(data)
     return out
 
@@ -385,7 +489,8 @@ def report(data, got, *, delta, draws=2000):
 def made_up(plan, man, dim=40, hdim=56, n_layers=4, noise=0.35):
     """States with known answers, a function of the encoded input alone: the target's
     word if visible, its sense as far as the evidence goes (none at layer 0), noise.
-    They say nothing about BERT."""
+    A neighbour sentence with its target hidden is the same input as the sense sentence
+    beside it, so it gets that state. They say nothing about BERT."""
     rng = np.random.default_rng(5)
     shared = rng.normal(size=dim)
     vec = {}
@@ -403,7 +508,13 @@ def made_up(plan, man, dim=40, hdim=56, n_layers=4, noise=0.35):
     ms.update({x.mask.key: x.mask for bl in plan.pick.values() for _, ts in bl for x in ts})
     ms.update({x.mask.key: x.mask for cells in plan.score.values() for ts in cells.values() for x in ts})
     H = np.empty((len(man["keys"]), n_layers, hdim), dtype=np.float32)
-    for i, ((rid, hid), seq, pos) in enumerate(zip(man["keys"], man["sequences"], man["positions"])):
+    done = {}
+    for i in sorted(range(len(H)), key=lambda i: row[man["keys"][i][0]].sense is None):       # sense sentences first
+        (rid, hid), seq, pos = man["keys"][i], man["sequences"][i], man["positions"][i]
+        j = done.setdefault((tuple(seq), pos), i)
+        if j != i:
+            H[i] = H[j]
+            continue
         r, m = row[rid], ms[rid, tuple(hid)]
         word = dic.U[dic.by_word[r.word][0]] * (seq[pos] != 103)
         sense = np.zeros(dim)
@@ -421,38 +532,100 @@ def made_up(plan, man, dim=40, hdim=56, n_layers=4, noise=0.35):
 def tiny(plan, hidden=32, layers=2):
     """A random BERT with the real word list, through the real exporter."""
     import torch
-    from transformers import BertConfig, BertModel, BertTokenizerFast
+    from transformers import BertConfig, BertForMaskedLM, BertTokenizerFast
     tok = BertTokenizerFast(vocab_file=str(P.VOCAB), do_lower_case=True)
     if len(tok) != len(P.vocabulary()):
         tok = BertTokenizerFast(vocab=dict(P.vocabulary()), do_lower_case=True)
     torch.manual_seed(0)
-    return BertModel(BertConfig(vocab_size=len(P.vocabulary()), hidden_size=hidden, num_hidden_layers=layers,
-                                num_attention_heads=2, intermediate_size=2 * hidden,
-                                max_position_embeddings=64)).eval(), tok
+    return BertForMaskedLM(BertConfig(vocab_size=len(P.vocabulary()), hidden_size=hidden, num_hidden_layers=layers,
+                                      num_attention_heads=2, intermediate_size=2 * hidden,
+                                      max_position_embeddings=64)).eval(), tok
+
+
+# --- the receipt --------------------------------------------------------------------
+
+
+def libraries():
+    """What does the arithmetic. No machine or user name."""
+    blas = np.show_config(mode="dicts").get("Build Dependencies", {}).get("blas", {})
+    out = {"python": platform.python_version(), "machine": platform.machine(), "system": platform.system(),
+           "blas": f"{blas.get('name')} {blas.get('version')}"}
+    for n in ("numpy", "torch", "transformers", "tokenizers"):
+        try:
+            out[n] = metadata.version(n)
+        except metadata.PackageNotFoundError:
+            out[n] = None
+    return out
+
+
+def facts(delta, who, man, dic, settings, gate=None, head=None):
+    """Everything that a number of this run depends on, apart from the states."""
+    return json.loads(json.dumps({
+        "format": "layerwise_dev_receipt/1", "delta": delta, "assumed_true_gain": GAIN, "model": who, "mlm_head_sha256": head,
+        "freeze_sha256": Pl.FREEZE_SHA, "plan_sha256": Pl.PLAN_SHA, "manifest_sha256": man["sha256"],
+        "dictionary": {"entries": [e.eid for e in dic.entries], "vectors_sha256": X.sha(dic.U), "halfway_sha256": X.sha(dic.halfway),
+                       "temperature_rule": gate},
+        "settings": settings, "code_sha256": {n: hashlib.sha256((HERE / n).read_bytes()).hexdigest() for n in CODE},
+        "libraries": libraries()}))
+
+
+def write_receipt(path, now):
+    """Once. A receipt that is there is never written over."""
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.part")
+    tmp.write_text(json.dumps(now, indent=1, sort_keys=True, allow_nan=False) + "\n")
+    try:
+        os.link(tmp, path)
+    finally:
+        tmp.unlink()
+
+
+def check_receipt(path, now):
+    """-> the receipt's digest, refused unless every fact is still the same."""
+    was = json.loads(Path(path).read_text())
+    wrong = sorted(k for k in {*was, *now} if was.get(k) != now.get(k))
+    if wrong:
+        raise ValueError(f"not the run that was started, other: {', '.join(wrong)}")
+    return Pl.sha(was)
 
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--made-up", action="store_true", help="rehearse on made-up states with known answers")
     ap.add_argument("--tiny", action="store_true", help="rehearse with a random tiny BERT")
+    ap.add_argument("--start", action="store_true", help="write the receipt and stop. No states may exist yet")
+    ap.add_argument("--delta", type=float, help="with --start only: John's accepted loss on whole sentences")
+    ap.add_argument("--receipt", help="the receipt that --start wrote; a rehearsal keeps its own in the work folder")
     ap.add_argument("--states", help="where the exported states are kept; reused if already there")
-    ap.add_argument("--work", required=True, help="one file per finished fit")
-    ap.add_argument("--delta", type=float, help="the accepted loss on intact sentences, fixed before the run")
+    ap.add_argument("--work", help="one file per finished fit")
     ap.add_argument("--limit", type=int, help="fewer epochs, in a rehearsal only")
     ap.add_argument("--export-only", action="store_true")
     ap.add_argument("--shard", help="i/n: run every n-th fit from the i-th (0-based) and stop, without a report")
-    ap.add_argument("--out", required=True)
+    ap.add_argument("--out")
     a = ap.parse_args(argv)
     play = a.made_up or a.tiny
     if a.made_up and a.tiny:
         ap.error("one rehearsal at a time")
-    if not play and (a.delta is None or not a.states or a.limit):
-        ap.error("the real run needs --delta and --states, and no --limit")
-    say = lambda s: print(s, flush=True)  # noqa: E731
-    delta = 0.05 if a.delta is None else a.delta
-    if not 0 < delta < 1:
+    if a.start != (a.delta is not None):
+        ap.error("delta is fixed once, with --start, and read from the receipt after that")
+    if a.delta is not None and not 0 < a.delta < 1:
         ap.error("delta must be between 0 and 1")
+    if not play and (not a.receipt or not a.states or a.limit):
+        ap.error("the real run needs --receipt and --states, and no --limit")
+    if not a.start and not (a.work and (a.out or a.shard or a.export_only)):
+        ap.error("needs --work and --out")
+    say = lambda s: print(s, flush=True)  # noqa: E731
+    at = Path(a.receipt or Path(a.work or ".") / "receipt.json")
+    if a.start and (at.exists() or (a.states and Path(a.states).exists())):
+        ap.error("the receipt comes first, once: a receipt or states are already there")
+    if not a.start and not play and not at.exists():
+        ap.error("no receipt: start the run with --start and John's delta")
 
+    settings = {"limit": Pl.LIMIT, "patience": Pl.PATIENCE, "lr": Pl.LR, "tau": Pl.TAU, "rank": Pl.RANK}
+    if play:
+        settings.update(limit=a.limit or 60, patience=15, rank=8)
+    gate = head = model = None
     if a.made_up:
         plan, man = Pl.locked()
         H, dic = made_up(plan, man)
@@ -460,38 +633,61 @@ def main(argv=None):
     else:
         if a.tiny:
             model, tok = tiny(None)
-            who = X.identity(model, tok, "tiny_random_bert", None)
+            who = X.identity(model.base_model, tok, "tiny_random_bert", None)
         else:
-            from transformers import AutoModel, AutoTokenizer
-            who = X.pinned()
-            tok = AutoTokenizer.from_pretrained(who["model"], revision=who["revision"])
-            model = AutoModel.from_pretrained(who["model"], revision=who["revision"])
+            from transformers import AutoModelForMaskedLM, AutoTokenizer
+            pin = X.pinned()
+            tok = AutoTokenizer.from_pretrained(pin["model"], revision=pin["revision"])
+            model = AutoModelForMaskedLM.from_pretrained(pin["model"], revision=pin["revision"]).eval()
+            who = X.identity(model.base_model, tok, pin["model"], pin["revision"])     # as loaded, on every call
+            wrong = [k for k in X.IDENTITY if who[k] != pin[k]]
+            if wrong:
+                raise ValueError(f"not the pinned model: {wrong}")
         plan, man = Pl.locked(tok)
         E = model.get_input_embeddings().weight.detach().float().cpu().numpy()
         dic = build_dictionary(plan, lambda w: E[tok.convert_tokens_to_ids(w)])
         gate = None if a.tiny else gate_tau(dic)
-        if a.states and not Path(a.states).exists():
-            X.export(a.states, model, tok, who["model"], who["revision"], man, expect=who, locked=man["sha256"])
-        H = X.load(a.states, man, expect=who, locked=man["sha256"])[1] if a.states else \
-            X.layer_states(model, tok.pad_token_id, man)
-        say(f"{len(man['keys'])} inputs, {man['distinct_inputs']} distinct, states {H.shape}")
-        if a.export_only:
-            return 0
-    small = {"limit": a.limit or 60, "patience": 15, "rank": 8} if play else {}
-    data = Data(plan, man, H, dic, **small)
-    code = {n: hashlib.sha256((HERE / n).read_bytes()).hexdigest() for n in CODE}
-    stamp = Pl.sha([Pl.PLAN_SHA, man["sha256"], X.sha(H), code, [data.lr, data.limit, data.patience, data.rank]])
+        head = Pl.sha({k: X.sha(v.detach().float().cpu().numpy()) for k, v in sorted(model.cls.state_dict().items())})
+    delta = a.delta if a.start else json.loads(at.read_text())["delta"] if at.exists() else 0.05
+    now = facts(delta, who, man, dic, settings, gate, head)
+    if a.start or (play and not at.exists()):
+        try:
+            write_receipt(at, now)
+        except FileExistsError:
+            if a.start:
+                raise
+    receipt = check_receipt(at, now)
+    if a.start:
+        say(f"receipt {receipt}, delta {delta}")
+        return 0
+    if a.made_up:
+        came = {}
+    elif a.states:
+        if not Path(a.states).exists():
+            X.export(a.states, model.base_model, tok, who["model"], who["revision"], man, expect=who, locked=man["sha256"],
+                     note={"receipt_sha256": receipt})
+        _, H, came = X.load(a.states, man, expect=who, locked=man["sha256"])
+        if came.get("receipt_sha256") != receipt:
+            raise ValueError("these states were exported under another receipt")
+    else:
+        came = {}
+        H = X.layer_states(model.base_model, tok.pad_token_id, man, info=came)
+    same = X.check_same(man, H)
+    say(f"{len(man['keys'])} inputs, {man['distinct_inputs']} distinct, states {H.shape}")
+    if a.export_only:
+        return 0
+    data = Data(plan, man, H, dic, lr=settings["lr"], limit=settings["limit"], patience=settings["patience"], rank=settings["rank"])
+    stamp = Pl.sha([receipt, X.sha(H)])
     if a.shard:
         i, n = map(int, a.shard.split("/"))
         run_fits(data, a.work, stamp, fits=Pl.fits()[i::n], log=say)
         return 0
     got = run_fits(data, a.work, stamp, log=say)
     out = {"format": "layerwise_dev_run/1", "development_only": True, "evidence": False, "rehearsal": play,
-           "model": who, "plan_sha256": Pl.PLAN_SHA, "manifest_sha256": man["sha256"], "H_sha256": X.sha(H), "code_sha256": code,
-           "settings": {"limit": data.limit, "patience": data.patience, "lr": data.lr, "tau": Pl.TAU, "rank": data.rank}}
-    if not play:
-        out["dictionary"] = gate
-    out.update(report(data, got, delta=delta, draws=200 if play else 2000))
+           "receipt": now, "receipt_sha256": receipt, "H_sha256": X.sha(H),
+           "states": dict(same, layer0_max_relative_deviation=came.get("layer0_max_relative_deviation"))}
+    mlm = None if model is None else bert_mlm(data, model, tok.convert_tokens_to_ids)
+    out.update(report(data, got, delta=delta, draws=200 if play else 2000, mlm=mlm))
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     Path(a.out).write_text(json.dumps(out, indent=1, sort_keys=True, allow_nan=False) + "\n")
     say(json.dumps(out["sizing"], indent=1))
