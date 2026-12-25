@@ -9,11 +9,14 @@
     goal_hooks_order_go_awk/0,
     goal_hooks_order_awk_go/0,
     goal_compat_helper_hooks/0,
-    goal_missing_helper_go/0,
+    goal_missing_peer_helper_typr/0,
     goal_omitted_go_llvm_bash/0,
     goal_baseline_order_bash_go/0,
     goal_baseline_order_go_bash/0,
-    goal_load_all_invoke_hooks/0
+    goal_load_all_invoke_hooks/0,
+    goal_shared_helper_poison_then_bash/0,
+    goal_omit_does_not_poison/0,
+    goal_silent_use_module_fail/0
 ]).
 
 :- use_module(library(plunit)).
@@ -165,20 +168,97 @@ goal_load_all_invoke_hooks :-
     halt(0).
 
 %% Missing transitive HELPER (go_runtime/custom_go) in a staged tree.
-goal_missing_helper_go :-
+%% Missing HELPER of a PEER dependency (r's type_declarations via typr→r),
+%% not a direct go_runtime helper.
+goal_missing_peer_helper_typr :-
     consult('tests/core/lazy_target_fixtures'),
     use_module('src/unifyweaver/core/target_registry',
-               [ensure_target_available/1, with_target_modules_dir/2]),
+               [ensure_target_available/1, with_target_modules_dir/2,
+                verified_target_module/1]),
     lazy_target_fixtures:stage_unifyweaver_tree(
-        ['go_runtime/custom_go.pl'], [], Stage),
+        ['type_declarations.pl'], [], Stage),
     atomic_list_concat([Stage, '/targets'], TD),
     setup_call_cleanup(
         true,
         with_target_modules_dir(TD, (
-            catch_error(ensure_target_available(go), E),
-            assertion(E = error(target_unavailable(go), _))
+            catch_error(ensure_target_available(typr), E),
+            assertion(E = error(target_unavailable(typr), _)),
+            % Omission must not poison: an unrelated intact target still loads.
+            ensure_target_available(awk),
+            assertion(verified_target_module(awk_target))
         )),
         lazy_target_fixtures:cleanup_stage(Stage)
+    ),
+    halt(0).
+
+%% (a)+(b) Shared helper partially loads via lua; python then rejected
+%% (process poison); bash still compiles.
+goal_shared_helper_poison_then_bash :-
+    consult('tests/core/lazy_target_fixtures'),
+    use_module('src/unifyweaver/core/compiler_driver'),
+    use_module('src/unifyweaver/core/target_registry',
+               [ensure_target_available/1, with_target_modules_dir/2]),
+    setup_person,
+    BrokenHelper = ':- module(common_generator, [dummy_export/0]).\ndummy_export.\n:- fail.\n',
+    lazy_target_fixtures:stage_unifyweaver_tree(
+        [], [break('common_generator.pl', BrokenHelper)], Stage),
+    atomic_list_concat([Stage, '/targets'], TD),
+    setup_call_cleanup(
+        true,
+        with_target_modules_dir(TD, (
+            catch_error(ensure_target_available(lua), ELua),
+            assertion(ELua = error(target_load_failed(lua, _), _)),
+            catch_error(ensure_target_available(python), EPy),
+            assertion(EPy = error(target_load_failed(python, process_poisoned(_)), _)),
+            once(recursive_compiler:compile_recursive(person/1, [target(bash)], Bash)),
+            lazy_target_fixtures:code_matches_baseline(bash, Bash)
+        )),
+        lazy_target_fixtures:cleanup_stage(Stage)
+    ),
+    halt(0).
+
+%% (c) Missing-file omission does not poison.
+goal_omit_does_not_poison :-
+    consult('tests/core/lazy_target_fixtures'),
+    use_module('src/unifyweaver/core/target_registry',
+               [ensure_target_available/1, with_target_modules_dir/2,
+                verified_target_module/1]),
+    lazy_target_fixtures:stage_unifyweaver_tree(['go_target.pl'], [], Stage),
+    atomic_list_concat([Stage, '/targets'], TD),
+    setup_call_cleanup(
+        true,
+        with_target_modules_dir(TD, (
+            catch_error(ensure_target_available(go), EGo),
+            assertion(EGo = error(target_unavailable(go), _)),
+            ensure_target_available(awk),
+            assertion(verified_target_module(awk_target)),
+            \+ target_registry:target_load_process_poison(_)
+        )),
+        lazy_target_fixtures:cleanup_stage(Stage)
+    ),
+    halt(0).
+
+%% (e) Failed use_module with no captured diagnostic is rejected (+ poisons).
+goal_silent_use_module_fail :-
+    consult('tests/core/lazy_target_fixtures'),
+    use_module('src/unifyweaver/core/target_registry',
+               [ensure_target_available/1, with_target_modules_dir/2,
+                verified_target_module/1,
+                test_only_force_silent_use_module_failure/0]),
+    lazy_target_fixtures:stage_unifyweaver_tree([], [], Stage),
+    atomic_list_concat([Stage, '/targets'], TD),
+    setup_call_cleanup(
+        assertz(target_registry:test_only_force_silent_use_module_failure),
+        with_target_modules_dir(TD, (
+            catch_error(ensure_target_available(go), E1),
+            assertion(E1 = error(target_load_failed(go, use_module_failed_without_diagnostic), _)),
+            \+ verified_target_module(go_target),
+            catch_error(ensure_target_available(awk), E2),
+            assertion(E2 = error(target_load_failed(awk, process_poisoned(_)), _))
+        )),
+        (   retractall(target_registry:test_only_force_silent_use_module_failure),
+            lazy_target_fixtures:cleanup_stage(Stage)
+        )
     ),
     halt(0).
 

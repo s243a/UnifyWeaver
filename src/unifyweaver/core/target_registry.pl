@@ -42,6 +42,7 @@
     with_target_modules_dir/2,  % TEST-ONLY: with_target_modules_dir(+Dir, :Goal)
     verified_target_module/1,   % verified_target_module(?Module) — current source identity
     failed_target_module/1,     % failed_target_module(?Module) — fail-closed record
+    test_only_force_silent_use_module_failure/0, % TEST-ONLY dynamic flag
 
     % Capability queries
     target_has_capability/2,    % target_has_capability(Target, Capability)
@@ -320,12 +321,33 @@ target_module(wam_circuit, wam_circuit_target).
 
 %% Directory of this file, recorded at load time, so target modules can be
 %% found next to it in ../targets/.
+%%
+%% Process / installation assumptions (lazy target loading):
+%%   - The on-disk target installation is immutable for the lifetime of a
+%%     process. Do not hot-patch target files and expect recovery in-process.
+%%   - An already-loaded external module (e.g. brought in by a prior consult
+%%     or another library) is NOT certified as a fresh clean load from the
+%%     registry path; verification requires a clean use_module of that path
+%%     with matching module_property(file(_)) identity.
+%%   - After ANY failed load of an *installed* target (errors, failed
+%%     directive/warnings, or use_module failing with no diagnostic), the
+%%     process is *poisoned*: further non-Bash target loads raise
+%%     target_load_failed(T, process_poisoned(FirstFailure)). Start a fresh
+%%     process. Bash compilation is unaffected. Preflight omissions
+%%     (missing peer/helper → target_unavailable) do NOT poison.
+%%   - Dynamic/computed load paths remain documented exceptions
+%%     (target_load_deps:target_module_dynamic_load_exceptions/1); they are
+%%     not fully enumerated by the static audit.
 :- dynamic registry_source_dir/1.
 :- dynamic target_modules_dir_override/1.
 % verified_target_source(Module, AbsPath, Mtime) — success cache keyed by identity
 :- dynamic verified_target_source/3.
 % failed_target_source(Module, AbsPath, Reason) — fail-closed; never auto-clears
 :- dynamic failed_target_source/3.
+% target_load_process_poison(FirstFailure) — process-wide fail-closed gate
+:- dynamic target_load_process_poison/1.
+% TEST-ONLY: when asserted, skip use_module and treat load as silent failure.
+:- dynamic test_only_force_silent_use_module_failure/0.
 % Thread-local load diagnostics (no cross-thread races on the issue list).
 :- thread_local captured_load_issue/1.
 
@@ -445,11 +467,12 @@ specific_hook_clause(Mod:Name/Arity, Target) :-
 
 %% ensure_target_available(+Target)
 %  Load the Prolog module for Target on demand. Succeeds for bash without
-%  loading a target module. Missing files → target_unavailable(Target).
-%  Broken installs → target_load_failed(Target, Reason). Fail-closed on
-%  previously failed source identities.
+%  loading a target module. Missing files → target_unavailable(Target)
+%  (does NOT poison the process). Broken installs → target_load_failed and
+%  poison further non-Bash loads in this process.
 ensure_target_available(bash) :- !.
 ensure_target_available(Target) :-
+    reject_if_process_poisoned(Target),
     (   target_module(Target, Module)
     ->  ensure_target_module_available(Target, Module)
     ;   report_target_unavailable(Target)
@@ -461,20 +484,23 @@ ensure_target_module_available(Target, Module) :-
                ensure_target_module_available_locked(Target, Module)).
 
 ensure_target_module_available_locked(Target, Module) :-
+    reject_if_process_poisoned(Target),
     module_expected_base(Module, Base),
     absolute_file_name(Base, AbsPath,
                        [file_type(prolog), access(read), file_errors(fail)]),
     !,
     time_file(AbsPath, Mtime),
     (   failed_target_source(Module, AbsPath, Reason)
-    ->  report_target_load_failed(Target, [previously_failed(Reason)])
+    ->  % Prior installed-target failure: keep fail-closed + poison if needed.
+        poison_target_load_process(target_load_failed(Target, previously_failed(Reason))),
+        report_target_load_failed(Target, previously_failed(Reason))
     ;   verified_target_source(Module, AbsPath, Mtime)
     ->  true
     ;   ensure_closure_sources_and_helpers(Target, Module),
         load_closure_verified(Target, Module)
     ).
 ensure_target_module_available_locked(Target, Module) :-
-    % Missing root file (or unreadable).
+    % Missing root file (or unreadable) — preflight omission; do NOT poison.
     record_failed_missing(Module),
     report_target_unavailable(Target).
 
@@ -492,6 +518,7 @@ module_source_identity(Module, AbsPath, Mtime) :-
 
 %% ensure_closure_sources_and_helpers(+Target, +Module)
 %  Peer *_target.pl files and nested helpers for EVERY closure member.
+%  Missing files are preflight omissions → target_unavailable (no poison).
 ensure_closure_sources_and_helpers(Target, Module) :-
     target_module_closure_set(Module, Deps),
     target_modules_directory(Dir),
@@ -543,12 +570,15 @@ topological_target_modules_(Remaining, Acc, Order) :-
     reverse(Order0, Order).
 
 load_one_module_verified(Target, Module) :-
+    reject_if_process_poisoned(Target),
     module_expected_base(Module, Base),
     (   absolute_file_name(Base, AbsPath,
                            [file_type(prolog), access(read), file_errors(fail)])
     ->  time_file(AbsPath, Mtime),
         (   failed_target_source(Module, AbsPath, Reason)
-        ->  report_target_load_failed(Target, [previously_failed(Reason)])
+        ->  poison_target_load_process(
+                target_load_failed(Target, previously_failed(Reason))),
+            report_target_load_failed(Target, previously_failed(Reason))
         ;   verified_target_source(Module, AbsPath, Mtime)
         ->  true
         ;   load_target_module_verified(Target, Module, Base, AbsPath, Mtime)
@@ -563,40 +593,53 @@ load_target_module_verified(Target, Module, Base, AbsPath, Mtime) :-
                     capture_target_load_message(Term, Kind, Lines),
                     fail), HookRef),
         (   retractall(captured_load_issue(_)),
-            (   catch(use_module(Base, []), Error,
+            (   test_only_force_silent_use_module_failure
+            ->  LoadOk = false
+            ;   catch(use_module(Base, []), Error,
                       (   assertz(captured_load_issue(exception(Error))),
                           fail
                       ))
-            ->  true
-            ;   true
+            ->  LoadOk = true
+            ;   LoadOk = false
             ),
             findall(I, captured_load_issue(I), Issues),
-            (   Issues = []
-            ->  (   target_module_appears_sound(Module)
-                ->  retractall(verified_target_source(Module, AbsPath, _)),
-                    assertz(verified_target_source(Module, AbsPath, Mtime))
-                ;   Reason = [unsound_after_load],
-                    record_failed_source(Module, AbsPath, Reason),
-                    report_target_load_failed(Target, Reason)
-                )
-            ;   (   member(exception(error(existence_error(source_sink, _), _)), Issues)
-                ;   member(missing_source(_), Issues)
-                )
-            ->  record_failed_source(Module, AbsPath, Issues),
-                report_target_unavailable(Target)
-            ;   record_failed_source(Module, AbsPath, Issues),
-                report_target_load_failed(Target, Issues)
-            )
+            decide_verified_load(Target, Module, AbsPath, Mtime, LoadOk, Issues)
         ),
         erase(HookRef)
     ).
 
-%% target_module_appears_sound(+Module)
-%  After a clean load, require the module exists with a file and — when the
-%  module is advertised for compile_to_target — has compile_predicate/3, or
-%  otherwise at least one public predicate.
-target_module_appears_sound(Module) :-
-    module_property(Module, file(_)),
+%% decide_verified_load(+Target, +Module, +AbsPath, +Mtime, +LoadOk, +Issues)
+decide_verified_load(Target, Module, AbsPath, Mtime, true, []) :-
+    !,
+    (   target_module_appears_sound(Module, AbsPath)
+    ->  retractall(verified_target_source(Module, AbsPath, _)),
+        assertz(verified_target_source(Module, AbsPath, Mtime))
+    ;   fail_installed_target_load(Target, Module, AbsPath, unsound_after_load)
+    ).
+decide_verified_load(Target, Module, AbsPath, _Mtime, false, []) :-
+    !,
+    % use_module failed with no captured diagnostic — still a failure.
+    fail_installed_target_load(Target, Module, AbsPath,
+                               use_module_failed_without_diagnostic).
+decide_verified_load(Target, Module, AbsPath, _Mtime, _LoadOk, Issues) :-
+    (   (   member(exception(error(existence_error(source_sink, _), _)), Issues)
+        ;   member(missing_source(_), Issues)
+        )
+    ->  % Treat as omission/unavailable; do NOT poison.
+        record_failed_source(Module, AbsPath, Issues),
+        report_target_unavailable(Target)
+    ;   fail_installed_target_load(Target, Module, AbsPath, Issues)
+    ).
+
+%% target_module_appears_sound(+Module, +AbsPath)
+%  After a clean load, require the module's loaded file identity matches the
+%  path we just asked to load (rejects already-loaded externals from another
+%  path) and that it exports a usable entry point or non-empty export list.
+target_module_appears_sound(Module, AbsPath) :-
+    module_property(Module, file(Loaded)),
+    absolute_file_name(Loaded, LoadedAbs, [access(read), file_errors(fail)]),
+    absolute_file_name(AbsPath, WantAbs, [access(read), file_errors(fail)]),
+    LoadedAbs == WantAbs,
     (   current_predicate(Module:compile_predicate/3)
     ;   current_predicate(Module:compile_predicate_to_go/3)
     ;   current_predicate(Module:compile_predicate_to_rust/3)
@@ -605,18 +648,40 @@ target_module_appears_sound(Module) :-
         Exports \= []
     ).
 
+%% fail_installed_target_load(+Target, +Module, +AbsPath, +Reason)
+%  Record failure, poison the process, then throw target_load_failed.
+fail_installed_target_load(Target, Module, AbsPath, Reason) :-
+    record_failed_source(Module, AbsPath, Reason),
+    poison_target_load_process(target_load_failed(Target, Reason)),
+    report_target_load_failed(Target, Reason).
+
+%% poison_target_load_process(+FirstFailure)
+poison_target_load_process(FirstFailure) :-
+    (   target_load_process_poison(_)
+    ->  true
+    ;   assertz(target_load_process_poison(FirstFailure))
+    ).
+
+%% reject_if_process_poisoned(+Target)
+reject_if_process_poisoned(Target) :-
+    target_load_process_poison(FirstFailure),
+    !,
+    report_target_load_failed(Target, process_poisoned(FirstFailure)).
+reject_if_process_poisoned(_).
+
 record_failed_source(Module, AbsPath, Reason) :-
     retractall(verified_target_source(Module, AbsPath, _)),
     retractall(failed_target_source(Module, AbsPath, _)),
     assertz(failed_target_source(Module, AbsPath, Reason)).
 
 record_failed_missing(Module) :-
+    % Preflight omission bookkeeping only — does NOT poison the process.
     module_expected_base(Module, Base),
     (   absolute_file_name(Base, AbsPath,
                            [file_type(prolog), access(none), file_errors(fail)])
-    ->  record_failed_source(Module, AbsPath, [missing_file])
+    ->  record_failed_source(Module, AbsPath, missing_file)
     ;   atomic_list_concat([Base, '.pl'], Guess),
-        record_failed_source(Module, Guess, [missing_file])
+        record_failed_source(Module, Guess, missing_file)
     ).
 
 capture_target_load_message(error(existence_error(source_sink, Path), _), error, _) :-

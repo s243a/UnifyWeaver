@@ -112,9 +112,21 @@ test(broken_go_fail_directive_twice_same_process, []) :-
 test(broken_target_then_retry_fresh, []) :-
     run_fresh(retry_go_fresh, goal_retry_go_fresh).
 
-% Missing transitive HELPER → target_unavailable(go).
-test(missing_transitive_helper_go, []) :-
-    run_fresh(missing_helper, goal_missing_helper_go).
+% Missing HELPER of a peer dependency (typr→r's type_declarations); no poison.
+test(missing_peer_helper_typr, []) :-
+    run_fresh(missing_peer_helper, goal_missing_peer_helper_typr).
+
+% Shared helper fails via lua → python process_poisoned; bash still works.
+test(shared_helper_poison_then_bash, []) :-
+    run_fresh(shared_helper_poison, goal_shared_helper_poison_then_bash).
+
+% Missing-file omission does not poison; another target still loads.
+test(omit_does_not_poison, []) :-
+    run_fresh(omit_no_poison, goal_omit_does_not_poison).
+
+% Silent use_module failure (no diagnostic) rejected + poisons process.
+test(silent_use_module_fail, []) :-
+    run_fresh(silent_use_module, goal_silent_use_module_fail).
 
 % Extension: compile_expression through specific custom hook; registered
 % targets still require verified load.
