@@ -5,13 +5,20 @@
 
 Hand-built Circuit IR, not output of the row lowerer. Every noun phrase is
 computed once per span and every sentence prefix once per end position, so
-the kernel holds numbers of parses instead of one branch per parse. With
-``marg`` it also outputs, for each noun-phrase slot and span, how many
-complete parses use it. Every row is compared with SWI-Prolog's phrase/2.
+the kernel holds numbers of parses instead of one branch per parse. Modes:
+
+count      the number of parses
+marginals  also, per noun-phrase slot and span, how many parses use it
+event      also, the number of parses in which one transitive event has the
+           two queried head words as its first and second noun phrase: the
+           same chart with every other phrase switched off in those slots
+
+Every row is compared with SWI-Prolog's phrase/2.
 """
 import random
 from toy_grammar import *
 G16=16777216
+EVENT={1000,4000,5000}      # the patterns whose slots 1 and 2 are agent and theme
 class B:
     def __init__(s): s.ops=[];s.w=[];s.memo={}
     def new(s,g): n=f"w{len(s.w)}"; s.w.append((n,g)); return n
@@ -31,8 +38,8 @@ class B:
         if not xs: return None
         if len(xs)==1: return xs[0]
         xs=tuple(sorted(xs)); return s.emit(('+',)+xs,[0,G16],dict(op='affine',bias=0,terms=[dict(x=x,w=1) for x in xs]))
-def build(T,L,marg):
-    b=B(); b.w=[]; base='in_1'
+def build(T,L,mode,event=EVENT):
+    marg=mode=='marginals'; b=B(); b.w=[]; base='in_1'
     pos=[b.shift(base,k-1) for k in range(L+2)]           # 0-based token rows
     def cat(c,k):
         if k>L+1: return None
@@ -74,6 +81,25 @@ def build(T,L,marg):
     tot=[F.get((q,j)) for q in end for j in range(L+2) for _ in end[q]]
     total=b.emit(('T',),[0,G16],dict(op='affine',bias=0,terms=[dict(x=x,w=1) for x in tot if x]))
     outs=[total]
+    if mode=='event':     # joint count: agent and theme fixed in the same parse
+        depth={0:0}
+        for q in range(len(trie)):
+            for x,r in trie[q].items(): depth[r]=depth[q]+(x=='np')
+        good={q for q in end if any(t in event for t in end[q])}
+        J={(0,0):'one'}; jin={}; by={}
+        for e in edges: by.setdefault((e[0],e[1]),[]).append(e)
+        for i in range(L+2):
+            for q in range(len(trie)):
+                if (q,i)!=(0,0): J[q,i]=b.add([it if J[p,h]=='one' else b.mul(J[p,h],it,False) for p,h,it in jin.get((q,i),[])])
+                if J.get((q,i)) is None: continue
+                for (_,_,x,r,j,it) in by.get((q,i),[]):
+                    if x=='np' and depth[r]<=2:
+                        w=b.read('t_tok',pos[j-1],[0,99])
+                        m=b.emit(('=',w,depth[r]),[0,1],dict(op='boolean',expr=dict(op='eq',args=[w,f'in_{1+depth[r]}'])))
+                        it=b.mul(m,it,False)
+                    jin.setdefault((r,j),[]).append((q,i,it))
+        js=[J.get((q,j)) for q in good for j in range(L+2) for t in end[q] if t in event]
+        outs.append(b.emit(('J',),[0,G16],dict(op='affine',bias=0,terms=[dict(x=x,w=1) for x in js if x])))
     if marg:   # for each noun-phrase slot and span: the number of parses that use it
         Bk={}
         for q in end:
@@ -116,34 +142,44 @@ def reach_prune(b,outs):
             elif o['op']=='reglu': need|={o['gate'],o['val']}
             else: need|=set(o['expr']['args'])
     return keep[::-1]
-def go(tag,T,marg,L=16,n=200,seed=11):
-    r=random.Random(seed)
-    ss=["the cool cat went to the store to buy some smokes .".split(),"the cat chased the dog . dog".split(),"the cat saw the dog with the light .".split()]+[s for s in (gen(r,T) for _ in range(n)) if len(s)<=L]
-    b,outs,keys=build(T,L,marg); ops=reach_prune(b,outs)
+def go(tag,T,mode,event=EVENT,L=MAX_TOKENS):
+    ss=corpus(T); b,outs,keys=build(T,L,mode,event); ops=reach_prune(b,outs)
     tok=[];st=[]
     for s in ss: st.append(len(tok)+1); tok+=[VOC[w] for w in s]+[99]
     tok+=[0]*(L+6)
     V=100; tabs={'t_tok':tok}
     for c in CAT: tabs['t_'+c]=[int(any(VOC[w]==v for w in CAT[c])) for v in range(V)]
     tabs['t_eos']=[int(v==99) for v in range(V)]
-    # zero-op statuses: the row lowerer's names
-    w=[dict(name=n,grid=[0,1]) for n in('fail','incomplete')]+[dict(name='in_1',grid=[-G16,G16])]+[dict(name=n,grid=g) for n,g in b.w]+[dict(name='bad',grid=[0,1])]
+    ins=['in_1']+(['in_2','in_3'] if mode=='event' else [])
+    w=[dict(name=n,grid=[0,1]) for n in('fail','incomplete')]+[dict(name=n,grid=[-G16,G16]) for n in ins]+[dict(name=n,grid=g) for n,g in b.w]+[dict(name='bad',grid=[0,1])]
     ops=ops+[dict(op='affine',out=x,bias=0,terms=[]) for x in('fail','bad','incomplete')]
     grid={t:([0,V-1] if t=='t_tok' else [0,1]) for t in tabs}
-    used={o['out'] for o in ops}|{'in_1'}; w=[x for x in w if x['name'] in used]
+    used={o['out'] for o in ops}|set(ins); w=[x for x in w if x['name'] in used]
     case=dict(name=tag,ops=ops,decls=dict(wires=w,tables=[dict(name=t,size=len(v),grid=grid[t]) for t,v in tabs.items()]),state0=dict(status='ok',tables=tabs,wires={x['name']:0 for x in w}))
-    ex=dict(case=case,inputs=['in_1'],outputs=outs+['bad'],head_inputs=[1],head_outputs=list(range(2,2+len(outs))),priors=[],ids=len(tok),id_inputs=[1],lists=[],mode=['+']+['-']*len(outs),predicate='chart',checked=[])
-    rp=R.RowPredicate(ex); ref=reference(ss,T); g=rp.run_cpu([[x] for x in st]); ok=0
-    body={t:x for t,x in T}
-    for o,codes,s in zip(g,ref,ss):
-        want={}
-        for c in codes:
-            t=c//1000*1000; ds=str(c)[-body[t].count('np'):]; p=0;k=0
-            for x in body[t]:
-                if x=='np':
-                    ln=len(NPB[int(ds[k])]); k+=1; want[k,p,p+ln]=want.get((k,p,p+ln),0)+1; p+=ln
-                else: p+=1
-        got={k:v for k,v in zip(keys,o['outputs'][1:]) if v}
-        good=o['status']=='ok' and o['outputs'][0]==len(codes) and (not marg or got==want); ok+=good
-        if not good and ok>-3: print(s,o['status'],o['outputs'][0],codes,got,want); ok-=100
-    return tag,'marginals' if marg else 'count','L',L,'ops',len(ops),'outputs',len(outs),'agree',ok,'/',len(ss),'ambiguous',sum(len(c)>1 for c in ref)
+    k=len(ins); hi=list(range(1,k+1))
+    ex=dict(case=case,inputs=ins,outputs=outs+['bad'],head_inputs=hi,head_outputs=list(range(k+1,k+1+len(outs))),priors=[],ids=len(tok),id_inputs=[1],lists=[],mode=['+']*k+['-']*len(outs),predicate='chart',checked=[])
+    ref=reference(ss,T); body={t:x for t,x in T}
+    def phrases(c,s):     # (slot, start, end) of each noun phrase of a parse code
+        t=c//1000*1000; ds=str(c)[-body[t].count('np'):]; p=0; n=0; out=[]
+        for x in body[t]:
+            if x=='np': ln=len(NPB[int(ds[n])]); n+=1; out.append((n,p,p+ln)); p+=ln
+            else: p+=1
+        return t,out
+    rows=[[x] for x in st]; rs=ss; want=[]
+    if mode=='event':     # every pair of nouns of the sentence as the query
+        rows=[];rs=[]
+        for s,x,codes in zip(ss,st,ref):
+            for a in sorted(set(s)&set(CAT['noun'])):
+                for t in sorted(set(s)&set(CAT['noun'])):
+                    rows.append([x,VOC[a],VOC[t]]); rs.append(s+['?',a,t])
+                    heads=[(p,[s[j-1] for _,_,j in ph]) for p,ph in (phrases(c,s) for c in codes)]
+                    want.append(('ok',[len(codes),sum(p in event and h[:2]==[a,t] for p,h in heads)]))
+    else:
+        for s,codes in zip(ss,ref):
+            m={}
+            for c in codes:
+                for key in phrases(c,s)[1]: m[key]=m.get(key,0)+1
+            want.append(('ok',[len(codes)]+[m.pop(key,0) for key in keys])); assert not (keys and m)
+    got=[(g['status'],g['outputs']) for g in R.RowPredicate(ex).run_cpu(rows)]
+    n=check(tag,rs,got,want); extra=('event stated by every parse, some, none',[sum(f(w[1]) for w in want) for f in (lambda v:v[0]>0 and v[1]==v[0],lambda v:0<v[1]<v[0],lambda v:v[1]==0)]) if mode=='event' else ()
+    return (tag,'chart',mode,{'ops':len(ops),'outputs':len(outs)},'rows',n)+extra

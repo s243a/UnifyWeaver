@@ -47,4 +47,5 @@ for x in range(1,20):
 rows=[[d,v,a,t] for d in range(1,11) for v in(1,2) for a in range(1,5) for t in range(1,5) ]
 F='\n'.join(f); ex=R.lower([],'verdict/5',F,program_text=P); rp=R.RowPredicate(ex)
 g=rp.run_cpu(rows); w=R.oracle([],'verdict/5',F,rows,program_text=P)
-print(len(rows),sum(R.same_result(a,b) for a,b in zip(g,w)),'ops',len(ex['case']['ops']),Counter(x['outputs'][0] for x in g))
+if not len(rows)==len(g)==len(w) or not all(R.same_result(a,b) for a,b in zip(g,w)): raise SystemExit('mismatch with the SWI oracle')
+print('rows',len(rows),'ops',len(ex['case']['ops']),'verdicts',dict(Counter(x['outputs'][0] for x in g)))

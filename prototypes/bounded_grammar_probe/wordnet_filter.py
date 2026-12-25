@@ -109,10 +109,14 @@ for row,i in enumerate(which):
         q=np.where(keep==gold)[0]; q=int(q[0]) if len(q) else 999
         for k in (1,5,10): c[f'hit{k}']+=q<k
         c['hit50']+=q<999; c['listlen']+=len(keep)
-        W10.setdefault(name,[]).append((q<1,q<10))
+        W10.setdefault(name,[]).append((q<1,q<10,q<999))
+G=np.unique([syn[items[i]][2][0] for i in which],return_inverse=True)[1]; NG=G.max()+1; PICK=np.random.default_rng(1).integers(0,NG,(2000,NG))
+def boot(v):          # 95% interval, resampling whole folders
+    a=np.bincount(G,v,NG); m=np.bincount(G,minlength=NG); return np.round(100*np.percentile(a[PICK].sum(1)/m[PICK].sum(1),[2.5,97.5]),1).tolist()
+SHORT=np.array(W10['cosine only'],bool)[:,2]; print('items',n,'folders',NG,'right folder in the cosine top 50',int(SHORT.sum()))
 for a,c in res.items():
-    d=np.array(W10[a],float)-np.array(W10['cosine only'],float); b=np.random.default_rng(1).integers(0,n,(1000,n)) if n<=11000 else None
-    ci=[np.round(100*np.percentile(d[b,j].mean(1),[2.5,97.5]),1).tolist() for j in(0,1)]
-    print(sys.argv[1],a,{'n':n,'decided%':round(100*c['decided']/n,1),'eps%':round(100*c['gold_pruned']/max(1,c['decided']),1),'rho%':round(100*c['wrong_pruned']/max(1,c['wrong']),1),'list':round(c['listlen']/n,1),**{k:round(100*c[k]/n,1) for k in('hit1','hit5','hit10','hit50')},'d1':ci[0],'d10':ci[1]})
-p=np.array(W10['head +0.2'],float)-np.array(W10['any noun +0.2'],float); print('head - any noun', (100*p.mean(0)).round(1), [np.round(100*np.percentile(p[b,j].mean(1),[2.5,97.5]),1).tolist() for j in(0,1)]) if 'head +0.2' in W10 else 0
+    d=np.array(W10[a],float)-np.array(W10['cosine only'],float); lost=int((SHORT&~np.array(W10[a],bool)[:,2]).sum())
+    ci=[boot(d[:,j]) for j in(0,1)]
+    print(sys.argv[1],a,{'n':n,'decided%':round(100*c['decided']/n,1),'rejected% of decided':round(100*c['gold_pruned']/max(1,c['decided']),1),'eps% of shortlisted':round(100*lost/int(SHORT.sum()),1),'rho%':round(100*c['wrong_pruned']/max(1,c['wrong']),1),'list':round(c['listlen']/n,1),**{k:round(100*c[k]/n,1) for k in('hit1','hit5','hit10','hit50')},'d1':ci[0],'d10':ci[1]})
+p=np.array(W10['head +0.2'],float)-np.array(W10['any noun +0.2'],float); print('head - any noun', (100*p.mean(0)).round(1)[:2], [boot(p[:,j]) for j in(0,1)]) if 'head +0.2' in W10 else 0
 if sys.argv[1]=='dev': [print(e) for e in ex]

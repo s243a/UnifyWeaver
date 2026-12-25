@@ -6,10 +6,12 @@
 T3 is the proposal's three sentence patterns. T5 adds "np tv np with np" with
 two attachments, so some sentences have two parses. Neither is the reference
 parser of the proposal's step G1: there are no spans, roles or diagnostics.
+Every probe here uses the rows of ``corpus(T)``, and stops on any mismatch.
 
 ``run(name, T, "direct")`` lowers the clauses as written, one launch.
 ``run(name, T, "staged")`` lowers np/3 for every token first, hands its
 answers over as facts on the host, then lowers the sentence clauses.
+With ``count`` they return the number of parses instead of the list of parses.
 Both compare every row with SWI-Prolog's phrase/2 on the word lists.
 """
 import json, random, subprocess, sys, tempfile, time
@@ -42,6 +44,10 @@ Q=""":- mode(parses(+, -)).
 :- ptx_list_output(parses/2, 2, max_length(4)).
 parses(I, L) :- findall(T, s(I, T), L).
 """
+QC=""":- mode(nparses(+, -)).
+:- ptx_id_inputs(nparses/2, [1]).
+nparses(I, C) :- aggregate_all(count, s(I, _), C).
+"""
 ST1=""":- mode(nps(+, -)).
 :- ptx_id_inputs(nps/2, [1]).
 :- ptx_list_output(nps/2, 2, max_length(6)).
@@ -67,7 +73,11 @@ def reference(ss,T):
     d+="main :- "+', '.join("findall(T,phrase(sentence(T),[%s]),L%d),writeln(L%d)"%(','.join(f"'{w}'" for w in s),k,k) for k,s in enumerate(ss))+", halt.\n:- initialization(main).\n"
     with tempfile.TemporaryDirectory() as tmp:
         f=Path(tmp)/'ref.pl'; f.write_text(d)
-        return [json.loads(l) for l in subprocess.run(['swipl','-q',str(f)],capture_output=True,text=True,timeout=100).stdout.splitlines()]
+        p=subprocess.run(['swipl','-q',str(f)],capture_output=True,text=True,timeout=100)
+    if p.returncode or p.stderr: raise RuntimeError(f'swipl failed ({p.returncode}): {p.stderr[:500]}')
+    out=[json.loads(l) for l in p.stdout.splitlines()]
+    if len(out)!=len(ss): raise RuntimeError(f'swipl answered {len(out)} of {len(ss)} rows')
+    return out
 def gen(r,T):
     np=lambda:([r.choice(CAT['det'])] if r.random()<.6 else [])+[r.choice(CAT['adj']) for _ in range(r.choice([0,0,1,2]))]+[r.choice(CAT['noun'])]
     s=[]
@@ -76,28 +86,34 @@ def gen(r,T):
     if r.random()<.35:
         k=r.randrange(len(s)); s=s[:k]+[r.choice(WORDS)]+s[k+r.randrange(2):]
     return s
-def run(name,T,mode,n=120,seed=7):
-    r=random.Random(seed)
-    ss=["the cool cat went to the store to buy some smokes .".split(),"the cat chased the dog . dog".split(),"dog dog".split(),"the cat saw the dog with the light .".split()]+[gen(r,T) for _ in range(n)]
-    N,F,st=facts(ss); ref=reference(ss,T); H=HDR.format(N=N)
-    S=''.join(clause('s',b,None,base) for base,b in T)
-    t=time.time(); info={}
+FIXED=["the cool cat went to the store to buy some smokes .","the cat chased the dog . dog","dog dog","the cat saw the dog with the light ."]
+MAX_TOKENS=16
+def corpus(T,n=100,seed=11):
+    """The one frozen row set of a grammar, shared by every way to run it."""
+    r=random.Random(seed); ss=[x.split() for x in FIXED]
+    while len(ss)<len(FIXED)+n:
+        s=gen(r,T)
+        if len(s)<=MAX_TOKENS: ss.append(s)
+    return ss
+def check(name,ss,got,want):
+    """Stop unless there is one result per row and every one is equal."""
+    if not len(ss)==len(got)==len(want): raise AssertionError(f'{name}: {len(got)} results and {len(want)} answers for {len(ss)} rows')
+    for s,g,w in zip(ss,got,want):
+        if g!=w: raise AssertionError(f'{name}: {" ".join(s)}: got {g}, want {w}')
+    return len(ss)
+def run(name,T,mode,count=False):
+    ss=corpus(T); N,F,st=facts(ss); ref=reference(ss,T); H=HDR.format(N=N)
+    S=''.join(clause('s',b,None,base) for base,b in T); pred,q=('nparses/2',QC) if count else ('parses/2',Q)
     if mode=='direct':
-        ex=R.lower([],'parses/2',F,program_text=H+LEX+NPC+S+Q); rp=R.RowPredicate(ex); info['ops']=len(ex['case']['ops'])
+        ex=R.lower([],pred,F,program_text=H+LEX+NPC+S+q); info={'ops':len(ex['case']['ops'])}
     else:
-        e1=R.lower([],'nps/2',F,program_text=H+LEX+NPC+ST1); r1=R.RowPredicate(e1)
+        e1=R.lower([],'nps/2',F,program_text=H+LEX+NPC+ST1)
         toks=[int(x.split('tok(')[1].split(',')[0]) for x in F.splitlines() if x.startswith('tok(')]
-        o1=r1.run_cpu([[i] for i in toks]); assert all(o['status']=='ok' for o in o1)
-        nf=[];A=0
-        for i,o in zip(toks,o1):
-            A=max(A,len(o['outputs'][0])); nf+=[f"np({i},{i+len(NPB[s])},{s})." for s in o['outputs'][0]]
-        info.update(stage1_ops=len(e1['case']['ops']),np_facts=len(nf),max_np_per_start=A)
+        o1=R.RowPredicate(e1).run_cpu([[i] for i in toks]); assert len(o1)==len(toks) and all(o['status']=='ok' for o in o1)
+        nf=[f"np({i},{i+len(NPB[s])},{s})." for i,o in zip(toks,o1) for s in o['outputs'][0]]; A=max(len(o['outputs'][0]) for o in o1)
         H2=H+f":- ptx_table(np/3, [max_answers({A}), ids([2])]).\n"
-        ex=R.lower([],'parses/2',F+'\n'+'\n'.join(nf),program_text=H2+LEX+S+Q); rp=R.RowPredicate(ex); info['stage2_ops']=len(ex['case']['ops'])
-    info['lower_s']=round(time.time()-t,1)
-    got=rp.run_cpu([[i] for i in st]); ok=0
-    for g,w,s in zip(got,ref,ss):
-        good=g['status']=='ok' and g['outputs'][0]==w; ok+=good
-        if not good: print(name,s,g,w)
-    hist={k:sum(len(x)==k for x in ref) for k in {len(x) for x in ref}}
-    return name,mode,dict(info,rows=len(ss),agree=ok,parses_per_row=hist)
+        ex=R.lower([],pred,F+'\n'+'\n'.join(nf),program_text=H2+LEX+S+q)
+        info={'ops':(len(e1['case']['ops']),len(ex['case']['ops'])),'max_np_per_start':A}
+    got=[(g['status'],g['outputs'][0]) for g in R.RowPredicate(ex).run_cpu([[i] for i in st])]
+    n=check(name,ss,got,[('ok',len(w) if count else w) for w in ref])
+    return name,mode,'count' if count else 'list',info,'rows',n,'parses per row',{k:sum(len(x)==k for x in ref) for k in sorted({len(x) for x in ref})}

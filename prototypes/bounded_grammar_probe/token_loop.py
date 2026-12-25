@@ -60,8 +60,8 @@ scan(I, S) :- cls(I, C), delta(S, C, S1), next(I, J), scan(J, S1).
 :- ptx_id_inputs(accepts/3, [1, 2]).
 accepts(I, S0, R) :- scan(I, S0), R = 1.
 """
-def go(tag,T,opts,n=60):
-    r=random.Random(3); ss=["the cool cat went to the store to buy some smokes .".split(),"the cat chased the dog . dog".split(),"the cat saw the dog with the light .".split()]+[gen(r,T) for _ in range(n)]
+def go(tag,T,opts):
+    ss=corpus(T)
     d,a,cw,raw=dfa(T); fs=[];st=[];i=1
     for s in ss:
         st.append(i)
@@ -70,6 +70,6 @@ def go(tag,T,opts,n=60):
     N=max(i,len(a)); D=max(len(s) for s in ss)
     fs+=[f"delta({s},{c},{t})." for (s,c),t in d.items()]+[f"accept({s})." for s,v in a.items() if v]
     ex=R.lower([],'accepts/3','\n'.join(fs),program_text=P.format(N=N,D=D),**opts); rp=R.RowPredicate(ex)
-    ref=reference(ss,T); g=rp.run_cpu([[x,1] for x in st])
-    ok=sum(x['status']==('ok' if y else 'fail') for x,y in zip(g,ref))
-    return tag,opts,'N',N,'states',len(a),'of',raw,'classes',len(set(cw.values())),'maxlen',D,'ops',len(ex['case']['ops']),'max_trips',((ex.get('loop') or {}).get('in_kernel') or {}).get('max_trips'),'agree',ok,'/',len(ss),'accepted',sum(map(bool,ref))
+    got=[(x['status'],x['outputs'][0]) for x in rp.run_cpu([[x,1] for x in st])]
+    n=check(tag,ss,got,[('ok',1) if y else ('fail',0) for y in reference(ss,T)])
+    return tag,'token table',"loop" if opts else "unrolled",{'ops per trip' if opts else 'ops':len(ex['case']['ops']),'max_trips':((ex.get('loop') or {}).get('in_kernel') or {}).get('max_trips')},'rows',n,'states',len(a),'classes',len(set(cw.values()))
