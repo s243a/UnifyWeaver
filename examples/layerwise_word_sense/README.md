@@ -1,0 +1,270 @@
+# Layer-wise word–sense projections (steps 2 to 4, and a pilot)
+
+Code for [the layer-wise projection design](https://github.com/s243a/UnifyWeaver/pull/4605)
+(`docs/proposals/LAYERWISE_WORD_SENSE_PROJECTIONS.md`, draft #4605): read which word, which
+sense, and both together from every BERT layer, through one projection per layer into one
+shared dictionary.
+
+**Status.** Step 2, the dictionary check, has run on the pinned `bert-base-uncased` input
+table. Step 3, the code, is tested on made-up data and a tiny random BERT. Step 4, the repeat of
+locked run v1 on its stored last-layer states, **reproduced the whole receipt**. A development
+pilot has read all 13 layers on the finished sentences. No new sentence has been run through BERT for
+this experiment. A development pool of new sentences is written and frozen after two blind
+reviews. There is no locked rule, so nothing here tests a hypothesis yet.
+
+## Files
+
+| File | What it does |
+|---|---|
+| `words.py` | The dictionary's other words, and candidate words per concept, written by hand before any vector was looked at |
+| `dictionary.py` | Entries, the eight constructions with their gradients, the temperature rule |
+| `dictionary_check.py` | Step 2: tokenizer and input table only |
+| `masking.py` | The six input conditions, the evidence rule, fixed schedules and test masks |
+| `lens.py` | One projection per layer, the word and sense losses, training |
+| `metrics.py` | Word, sense given the word, joint, angles; the primary rule; the simple baseline for control rows |
+| `export_layers.py` | States at the target for every layer and every distinct encoded input, bound to the pinned model and to the inputs |
+| `replicate_v1.py` | Step 4: the new code on locked run v1's own features, compared with its whole receipt |
+| `layer_pilot.py` | A development pilot: all 13 layers on the finished sentences, not evidence for any hypothesis |
+| `plot_pilot.py` | The pilot's figure |
+| `dev_pool.py`, `dev_pool_v1.txt` | Step 5a: 384 new sentences in 128 families, every writing rule checked, masks counted |
+| `dev_review.py`, `dev_review_v1_*` | The blind reading sheets, the answers and the gate |
+| `pool_plan.py`, `results/dev_run_plan_v1.json` | Step 5b, everything fixed before a state exists: folds, masks, words, fits, inputs, pinned by two digests |
+| `pool_run.py` | Step 5b, the run: export, fits that can be resumed, the report and the sample size |
+| `synthetic.py` | A made-up world with known answers, for the tests |
+
+With one layer, only the target masked, no word loss and only the inventory's senses in the
+dictionary, `lens.py` gives the same loss, gradients and training run as the finished
+experiments' `masked_sense_mapping/head.py`. The tests check this.
+
+## Dictionary check (Dec 24, `results/dictionary_check_v1.json`)
+
+- **Entries:** 435 for 427 words. All 415 other words are one WordPiece. No two halfway entries
+  coincide. The closest pair is *icy*/cold and *chilly*/cold, 27.3° apart.
+- **Temperature: 0.025.** At 0.1 no entry reaches 0.9 for a query sitting exactly on it. At 0.05
+  nine entries fall short, the lowest at 0.69. At 0.025 the lowest is 0.96. This is the
+  smallest value on the grid. This probability is a check on the scale of the scores. It is not
+  the highest probability a query can reach.
+- **Halfway sense vectors sit next to their anchor.** For every anchored sense but *chilly*/cold
+  and *icy*/cold, the nearest entry of another word is the anchor word itself, 28.9° to 38.9° away.
+- **Addition against rotation is still hard to tell apart.** One shared weight (λ = 1) and the
+  best single angle differ by at most 2.4° for praise, 0.6° for cold temperature and 4.4° for
+  illness with the present words. With all candidates it is 4.7°, 4.2° and 4.8°. The senses of one
+  word are 28° to 40° apart.
+- **Token and whole-word masking are nearly the same on the finished corpora.** 325 of 9,918
+  context words (3.3%) split into several WordPieces, in 279 of 927 sentences. The most common are
+  *lol*, *ugh*, *omg* and *ngl*. Fifteen percent of the context is one WordPiece in 273 sentences,
+  two in 619 and three in 35.
+
+## A warning from the made-up world
+
+Naming a word that was never trained needs enough trained words to pin the projection down. In 24
+dimensions, 10 trained words give 5% on unseen words, 50 give 88% and 100 give 95%. BERT has 768 dimensions, so
+the design's 200 to 1,000 other words may be too few for the unseen-word score. The made-up world
+is random and BERT's space is not, so this is a question to settle, not a prediction. The 415 words
+here are for a pilot, which reports this curve for BERT beside a low-rank projection (`rank=`).
+
+## Rules fixed in the code
+
+- **Masks belong to the sentence.** Each mask is drawn from the seed, the epoch and the row's id.
+  Moving or adding rows changes no other mask. Every mask is checked again, piece by piece, against
+  the marked clues.
+- **One epoch for all layers.** It is picked on a score that is half intact sentences and half
+  partly masked ones with a clue still visible, the same in every training arm. Target-masked and
+  context-masked sentences are reported but never used to pick.
+- **The primary test is locked first.** A manifest lists every sentence, mask, family, layer, weight
+  and δ before any score exists. Its digest is kept apart from it and asked for again at scoring. A missing, extra or repeated score stops the analysis.
+- **C3 and C4 can share one weight.** `inventory` counts, from the tokenizer and the clue marks
+  alone, how often a whole-word mask is one that single-token masking could also have made. If nearly all are,
+  `pool_c3_c4` gives the pair half the weight instead of two thirds. This is decided before locking.
+- **Exports are bound.** The model's resolved commit, vocabulary and input table must match the
+  dictionary check. At load, the inputs are rebuilt and compared, and states must be finite,
+  nonzero and of the expected shape. One encoded sentence may not appear in two parts, such as training and test.
+  Inputs with no context left (C6) are the exception: they repeat across sentences by nature, and are counted.
+- **Phrase masks count once.** Two marked phrases that hide the same pieces are one mask. The
+  inventory counts these repeats, and the phrases that surround the target.
+- **Free keys move even without examples.** Every word loss pushes them away through the softmax.
+  `key_exposure` counts, per sense, the rows with a term that pulls toward it and the rows with
+  only terms that push. It does not measure the gradient's sign.
+
+## Repeating locked run v1 (`replicate_v1.py`)
+
+Before any new experiment, the new code must give the finished result again. All 36 fits of locked
+run v1 are repeated on its own stored states, with the same split, seed, τ = 0.1, optimizer, epoch
+rule and threshold rule. The projection, the dictionary, the loss and the training are the new
+code's. The old threshold and scoring rules stay, because they belong to the receipt.
+
+The whole receipt is compared: every epoch, threshold, angle, prediction and triplet. Names, whole
+numbers and outcomes must be equal, and other numbers may differ by at most 10⁻⁶. That limit was set on
+made-up states before the real ones were read: there, all 23,512 values agreed and the largest
+difference was 4 × 10⁻¹³. The features must have the hashes in the receipt. If anything differs, we stop.
+
+**Result (Dec 25, `results/replication_v1.json`): reproduced.** On the original features file, all
+23,500 values agree and the largest difference is 1.4 × 10⁻¹³. The old code, run again on the same
+machine, gives the receipt exactly. The finished decision is unchanged: learned − halfway is
++0.045 [0.00, 0.15], not supported. This shows that the new code computes the same thing at the last
+layer with the target masked. It says nothing new about BERT.
+
+## Development pilot (`layer_pilot.py`)
+
+A first look at all 13 layers with the finished sentences: whole (C1), target hidden (C2) and all
+context hidden (C6). C3 to C5 need clue marks that these sentences don't have. **It can't count for
+H1 or any other hypothesis**, and nothing in it may change δ, the layer weights or the locked rule.
+
+Fixed before any state was computed: Part A's train, validation and test parts, with the crossed
+sentences as a second test set; the 435 entries plus every other single-WordPiece word of the
+finished sentences, one in five of them never trained on; τ = 0.025; 200 epochs; one epoch for all
+layers, picked on whole validation sentences; and four arms: halfway on whole sentences only, halfway
+on the mixture (the shares of C1, C2 and C6 scaled up to 100%), free rotation on the mixture, and
+halfway with a rank-64 projection. Beside them stand each layer's raw state against training centroids, and a
+baseline that sees only position, length and mask.
+
+### What it showed (Dec 25, `results/layer_pilot_v1.json`)
+
+![Sense accuracy and unseen-word naming by layer](results/layer_pilot_v1.png)
+
+Shares are means over families, at layers 0 / 1 / 6 / 9 / 12. "Crossed" is the second test set, which no arm
+trained on. The arm is halfway on the mixture unless named.
+
+| | 0 | 1 | 6 | 9 | 12 |
+|---|---|---|---|---|---|
+| Sense, crossed, whole sentence | 0.52 | 0.75 | 0.95 | 0.95 | 0.92 |
+| Sense, crossed, target hidden | 0.60 | 0.80 | 0.93 | 0.96 | 0.93 |
+| The same, trained on whole sentences only | 0.56 | 0.71 | 0.80 | 0.77 | 0.73 |
+| The same, raw state and no projection | 0.70 | 0.80 | 0.83 | 0.95 | 0.97 |
+| Sense, crossed, all context hidden | 0.52 | 0.53 | 0.46 | 0.51 | 0.43 |
+| Naming a trained word (not a sense word), whole sentence | 1.00 | 1.00 | 0.97 | 0.86 | 0.89 |
+| Naming a word never trained on, whole sentence | 0.09 | 0.12 | 0.10 | 0.06 | 0.11 |
+| The same, rank 64 | 0.48 | 0.39 | 0.13 | 0.07 | 0.06 |
+
+- **The export is right.** At the last layer with the target hidden, 513 states match Part A's
+  features file to within 1.4 × 10⁻⁶.
+- **Sense appears early and levels off.** It is at chance at layer 0 on whole sentences, and near its
+  best from about layer 6. The last layer is slightly below that.
+- **The eight words with declared senses are always named when visible**, at every layer. So joint accuracy equals sense
+  accuracy here, and the joint score says nothing extra until the test holds harder words.
+- **Training with masks helps when the target is hidden** (0.73 to 0.93 at layer 12) and changes
+  little on whole sentences. This is C2 training helping C2, not H1.
+- **The projection adds little for sense in the upper layers.** From layer 9 on, raw states against
+  training centroids do about as well. In the middle layers the projection is ahead.
+- **Words never trained on are mostly not named.** Fewer parameters help at the lowest layers only. 471
+  training words are too few for a full projection.
+- **The shared rotation angles stayed 17° to 35° short of the anchors.** In Part A they went past them.
+  Here the word loss was on and the anchors were possible answers, but temperature, inputs and data
+  differ too, so the cause isn't settled.
+
+**Cautions.** Every arm's best epoch was the last one allowed, 200, so the fits had not finished. One seed.
+The old sentences also carry a cue without words: with all context hidden, raw-state centroids still
+reach 0.58 to 0.73 on the crossed set, from position and length alone. The new corpus has to balance
+both within each word. The spread of the differences here must not size H1, because these scores sit near 1.
+
+## Development pool (`dev_pool.py`, step 5a)
+
+128 families, 8 for each of 16 words: two sense sentences and one neighbour sentence, with the same
+number of WordPieces and the target at the same place. **For development only.** No sentence may enter
+the locked test, and none has been run through BERT.
+
+**First blind review (Claude, several separate readers, after two repair rounds):**
+
+- **122 of 128 families pass**, 7 or 8 for every word. The other 6 stay in the file and are dropped by
+  the gate: two sentences that read oddly, two weak clue sets, two families whose senses differ in register.
+- All 256 sense sentences are read with the intended sense.
+- The 8 new words mean roughly what their anchors mean: *bitter*, *crisp* and *raw* as cold, *neat*,
+  *solid* and *brilliant* as awesome, *faint* and *funny* as ill. No other-sense phrase was read that way.
+- **Actual masked sentences:** 96 of 96 were read correctly where a marked clue was left, and 22 of 24
+  where none was. So the marks say when a clue is certainly there. They don't say when it's gone.
+- One reader reported that its start-up context mentioned the project, without labels. The readers are one
+  model family, so a second family reviewed everything again. A family is kept only if both pass it.
+
+**Mask count (`results/dev_pool_count_v1.json`), tokenizer and marks only:**
+
+- All 128 families keep a clue in C3, C4 and C5 at 15%.
+- At 15%, 55% of C3 masks leave a word partly hidden, above the 50% limit set beforehand, so **C3 and C4 stay separate**.
+- With all context hidden, the two sense sentences of every family are the same input. So are they at layer 0.
+- **No random mask makes a pair indistinguishable.** Of 6,144 C3 and C4 masks, 1,329 hide every marked clue, but
+  each still shows a WordPiece that differs between the two senses. `evidence()` calls these *unknown*.
+- **Indistinguishable inputs are made on purpose** (`designed_pairs()`): hide every WordPiece at which the two
+  sense sentences differ, 58% of the context at the median (32% to 84%), or hide all context. The ids, attention mask,
+  segments, positions and target place must then be equal, or the script stops. The shared words may still
+  favour one sense (35 families, for the reader), so this is a controlled test and says nothing about naturally unclear text.
+
+**Second blind review (Gemini) and freeze (`results/dev_pool_freeze_v1.json`):**
+
+- **108 of 128 families pass both reviews**, 4 to 8 for every word. The limits set beforehand were 96 and 4.
+  *cool* is left with exactly 4. All 16 words stay, and both reviewers agree on the 8 new ones.
+- Gemini read all 256 sense sentences with the intended sense. The two agree on 600 of 638 clue items and,
+  for casual or not, on 239 of 256 sentences.
+- Twenty families are dropped. Six fail Claude's review and two of those fail Gemini's too. Register is the most common
+  reason: one sense sentence reads casual and the other doesn't. No sentence was changed after this review.
+- Masked sentences: 95 of 96 right with a marked clue left and 23 of 24 without. The other two were "cannot tell".
+- **On the 108 families:** all keep a clue in C3, C4 and C5 at 15%, and 55% of C3 masks cut a word, so C3 and C4 stay separate.
+- Gemini reported one fresh session per file and no scripts, and gave no version number.
+
+`dev_review.py freeze claude gemini` rebuilds this from the saved answers. It needs both reviews and records a hash of the test masks.
+
+## Development run (`pool_run.py`, step 5b, not run yet)
+
+The code is written and rehearsed. **No sentence of the pool has been run through BERT**, and the real run needs its own go-ahead.
+
+**What is fixed in `pool_plan.py`**, built from the frozen pool, the two reviews and the word list alone:
+
+- **Folds:** four, over whole families. A word with 8 families gives 5 to train, 1 to pick the epoch and 2 to score. *cool*, with 4, gives 2, 1 and 1.
+- **Fits:** 35. The main contrast is 24 (intact against mixed, 4 folds, 3 seeds). Four more teach even odds on identical pairs.
+  Seven show what 50, 100, 200 or all other words, and rank 64, change.
+- **Masks:** three separate sets. Training draws from 8 C3 and 8 C4 masks per sentence, and 2 and 2 for the rows that train other words.
+  No row is short. 13 of 1,506 picking masks and 38 of 2,592 scoring masks also occur in their own sentence's training set, which is harmless,
+  because one fold never trains on a family it picks with or scores.
+- **C2 word loss** is on for a sentence only if both reviewers list the original word, their lists share at least half of all
+  words named, and the shared set has at most 8 of the 33 words. That holds for 157 of 216 sense sentences.
+- **Inputs:** 23,886 variants, about 1 GB of states. The real tokenizer must give the pinned inputs.
+
+**One receipt, before any state.** `--start --delta D` writes down John's accepted loss on whole sentences, the model as it was loaded, its input
+table, the dictionary's vectors, the plan, the code (the exporter and the shared geometry too) and the library versions. It is written once and never over.
+The states carry its digest, and every shard and restart must find the same facts. δ can't be changed after that.
+
+**What stops the run:** a weight of the encoder or the masked-word head that was not in the checkpoint; any fact that differs from the receipt; states made under another receipt; a changed sentence, label, mask, fold or rule; a
+dictionary entry below 0.9 at temperature 0.025; a pair that should be one input and isn't; layer 0 differing for one token at one position; sense given the word not exactly one half where
+the inputs are the same; a missing, repeated or non-finite score. Equal inputs and
+layer 0 are checked in the states themselves, also when a file is reused. The report gives the largest layer-0 difference before equal cases are given one state.
+
+**Stopping rule:** 100 epochs without improvement, 2,000 at most. This is the planned rule of 1,000, raised once to 2,000 for both arms, because a fit still
+running at 1,000 always had its best epoch in the last 100. If a fit still hasn't settled at 2,000, the report says that the sample size isn't usable.
+
+**Uncertainty arm:** even odds are taught only on inputs that are identical for both senses. Rows with no *marked* clue get no sense
+loss in any arm. It is compared with the mixed arm, by how far a pair's mean log loss exceeds log 2.
+
+**What a word was exposed to.** One other word in five is held out, but a held-out word can still get a positive word loss, as a neighbour sentence's target or
+inside the admissible set of a hidden target. The report therefore sorts scored words into five groups: trained, neighbour target, only in a C2 set, seen but
+never a target, never seen. In each fold, two held-out words are in a C2 set. Over the four folds, one scored word is a neighbour target and one is only in a C2 set.
+
+**The mixture that is really used** differs by kind of sentence, because other words have no C2. The report gives drawn and used shares for each kind.
+
+**Hidden target (C2), two scores:** the original word on top, over all 216 sentences, and any admissible word on top, over the 157 with an accepted set, where a
+word that fits is no mistake. BERT's own masked-word head stands beside them, on the same stored states and over the same dictionary words.
+
+**Sample size:** the whole-sentence half uses δ and assumes no true loss. The partly masked half uses an *assumed* true gain of 0.05, whatever δ is.
+Folds share training sentences, so the result is a planning estimate and promises no power.
+
+**Rehearsals.** On made-up states with known answers, all 35 fits and the report ran. Sense is exactly one half at layer 0 and on identical pairs, and rises
+with the strength built into the made-up layers. The full run also went through the real exporter with a random tiny BERT. Neither says anything about BERT.
+At real size (13 × 768) one epoch takes about 1 second here, so 35 fits take about 10 hours at 1,000 epochs each. Finished fits are kept, so the run can be interrupted.
+
+## Running
+
+```bash
+python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_projections tests.test_layerwise_dev_pool tests.test_layerwise_pool_run -v
+python3 examples/layerwise_word_sense/dev_pool.py            # rules and mask count
+python3 examples/layerwise_word_sense/dev_review.py gate     # who passes, from the saved answers
+python3 examples/layerwise_word_sense/pool_plan.py           # is the plan the pinned one?
+# the real run, only on John's word: first the receipt with his delta, then the run
+#   pool_run.py --start --delta D --receipt R.json --states S.npz
+#   pool_run.py --receipt R.json --states S.npz --work DIR --export-only     # once, before any --shard i/n
+#   pool_run.py --receipt R.json --states S.npz --work DIR --out examples/layerwise_word_sense/results/dev_run_v1.json
+python3 examples/layerwise_word_sense/pool_run.py --made-up --limit 60 --work /tmp/w --out /tmp/r.json   # rehearsal, about 10 minutes
+python3 examples/layerwise_word_sense/dictionary_check.py --tiny --out /tmp/check.json   # smoke test
+python3 examples/layerwise_word_sense/replicate_v1.py --rehearse --out /tmp/rehearsal.json   # made-up states, about 10 minutes
+```
+
+## Next
+
+The development run on the frozen pool, then fresh test families, frozen rules, one export and
+the locked test. Each waits for its own go-ahead.
