@@ -17,6 +17,7 @@
 
 :- use_module(library(lists)).
 :- use_module(library(debug)).
+:- use_module('../target_registry', [ensure_target_for_hooks/1]).
 :- use_module('pattern_matchers').
 
 %% compile_multicall_pattern/6 is multifile - targets register their own clauses.
@@ -120,6 +121,7 @@ compile_multicall_linear_recursion(Pred/Arity, Options, Code) :-
     ;   Target = bash
     ),
     debug(recursion_compile, 'Target: ~w', [Target]),
+    ensure_target_for_hooks(Target),
 
     % Generate code - delegate to multifile
     (   compile_multicall_pattern(Target, PredStr, BaseClauses, RecClauses, MemoEnabled, Code) ->

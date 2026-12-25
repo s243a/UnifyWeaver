@@ -35,8 +35,12 @@
     target_module/2,            % target_module(Target, Module)
     compile_to_target/4,        % compile_to_target(Target, Pred/Arity, Options, Code)
     ensure_target_available/1,  % ensure_target_available(+Target)
+    ensure_target_for_hooks/1,  % ensure_target_for_hooks(+Target) — extension-aware
     ensure_target_module_available/2, % ensure_target_module_available(+Target, +Module)
     load_all_compiler_targets/0, % compatibility: eagerly load former recursive_compiler imports
+    target_modules_directory/1, % +Dir used to resolve ../targets
+    with_target_modules_dir/2,  % with_target_modules_dir(+Dir, :Goal) test helper
+    verified_target_module/1,   % verified_target_module(?Module)
 
     % Capability queries
     target_has_capability/2,    % target_has_capability(Target, Capability)
@@ -44,6 +48,14 @@
 ]).
 
 :- use_module(library(lists)).
+:- use_module(target_load_deps, [
+    target_module_depends/2,
+    target_module_nested_depends/2,
+    compiler_target_modules/1,
+    target_module_closure/2,
+    target_module_closure_set/2
+]).
+:- meta_predicate with_target_modules_dir(+, 0).
 
 %% ============================================
 %% Dynamic storage for targets
@@ -264,7 +276,8 @@ target_module(wam_c, wam_c_target).
 target_module(wam_cpp, wam_cpp_target).
 target_module(csharp, csharp_target).
 target_module(csharp_native, csharp_native_target).
-target_module(csharp_query, csharp_query_target).
+% csharp_query_target is a plan-API shim (no compile_predicate/3); do not
+% register it for compile_to_target/4. Use target(csharp) / csharp_target.
 target_module(fsharp, fsharp_target).
 target_module(powershell, powershell_target).
 target_module(java, java_target).
@@ -306,39 +319,89 @@ target_module(wam_circuit, wam_circuit_target).
 %% Directory of this file, recorded at load time, so target modules can be
 %% found next to it in ../targets/.
 :- dynamic registry_source_dir/1.
+:- dynamic target_modules_dir_override/1.
+:- dynamic verified_target_module/1.
+:- dynamic captured_load_issue/1.
+
 :- prolog_load_context(directory, Dir),
    retractall(registry_source_dir(_)),
    assertz(registry_source_dir(Dir)).
 
-%% ensure_target_module_loaded(+Module)
-%  Load a target module from src/unifyweaver/targets/ if it is not loaded
-%  yet, so compile_to_target/4 works without the caller importing the
-%  target first. Modules already loaded from a file, or that have no source
-%  file there, are left alone (the call below then behaves as before).
-%  module_property(_, file(_)) is used rather than current_module/1,
-%  because a module-qualified goal elsewhere can create an empty module of
-%  that name without loading anything. The module is loaded with an empty
-%  import list: compile_to_target/4 always calls Module:compile_predicate/3,
-%  and several targets export compile_predicate/3, so importing them into
-%  this module would collide.
-%
-%  Prefer ensure_target_available/1 when a missing module must be reported
-%  as target_unavailable rather than silently skipped.
-ensure_target_module_loaded(Module) :-
-    (   module_property(Module, file(_))
-    ->  true
-    ;   registry_source_dir(Dir),
-        atomic_list_concat([Dir, '/../targets/', Module], Base),
-        exists_source(Base)
-    ->  use_module(Base, [])
-    ;   true
+%% target_modules_directory(-Dir)
+%  Directory containing *_target.pl modules.
+target_modules_directory(Dir) :-
+    target_modules_dir_override(Dir), !.
+target_modules_directory(Dir) :-
+    registry_source_dir(CoreDir),
+    atomic_list_concat([CoreDir, '/../targets'], Dir).
+
+%% with_target_modules_dir(+Dir, :Goal)
+%  Test helper: resolve target modules from Dir for the duration of Goal.
+with_target_modules_dir(Dir, Goal) :-
+    setup_call_cleanup(
+        (   retractall(target_modules_dir_override(_)),
+            assertz(target_modules_dir_override(Dir)),
+            % Prior verified loads may point at the real tree; clear so
+            % omitted/broken fixtures are re-checked against Dir.
+            retractall(verified_target_module(_))
+        ),
+        Goal,
+        retractall(target_modules_dir_override(_))
     ).
+
+%% ensure_target_module_loaded(+Module)
+%  Soft load for callers that tolerate a missing module (legacy). Prefer
+%  ensure_target_available/1 or ensure_target_module_available/2.
+ensure_target_module_loaded(Module) :-
+    (   verified_target_module(Module)
+    ->  true
+    ;   module_to_target_name(Module, Target),
+        catch(ensure_target_module_available(Target, Module), _, true)
+    ).
+
+%% ============================================
+%% Extension contract (hooks without registry)
+%% ============================================
+%
+% An unregistered target name (no target_module/2 fact) is still usable
+% through compile_expression/6 and the advanced multifile pattern hooks when
+% matching hook clauses are already loaded (e.g. a custom extension that
+% asserted clause_body_analysis:render_guard_condition(my_ext, ...) or
+% tail_recursion:compile_tail_pattern(my_ext, ...)).
+%
+% ensure_target_for_hooks/1 implements that contract:
+%   1. bash — always ok (no module load)
+%   2. hooks already registered for Target — ok without registry
+%   3. otherwise ensure_target_available/1 (registry + verified load)
+
+%% ensure_target_for_hooks(+Target)
+ensure_target_for_hooks(bash) :- !.
+ensure_target_for_hooks(Target) :-
+    target_hooks_already_registered(Target), !.
+ensure_target_for_hooks(Target) :-
+    ensure_target_available(Target).
+
+%% target_hooks_already_registered(+Target)
+%  True when at least one known multifile hook clause exists for Target.
+target_hooks_already_registered(Target) :-
+    (   clause(clause_body_analysis:render_guard_condition(Target, _, _, _), _)
+    ;   clause(clause_body_analysis:render_output_goal(Target, _, _, _, _, _), _)
+    ;   clause(clause_body_analysis:render_branch_value(Target, _, _, _), _)
+    ;   clause(clause_body_analysis:render_ite_block(Target, _, _, _, _, _, _), _)
+    ;   clause(tail_recursion:compile_tail_pattern(Target, _, _, _, _, _, _, _, _), _)
+    ;   clause(linear_recursion:compile_linear_pattern(Target, _, _, _, _, _, _, _), _)
+    ;   clause(tree_recursion:compile_tree_pattern(Target, _, _, _, _, _), _)
+    ;   clause(mutual_recursion:compile_mutual_pattern(Target, _, _, _, _), _)
+    ;   clause(multicall_linear_recursion:compile_multicall_pattern(Target, _, _, _, _, _), _)
+    ;   clause(direct_multi_call_recursion:compile_direct_multicall_pattern(Target, _, _, _, _), _)
+    ;   clause(advanced_recursive_compiler:compile_general_recursive_pattern(Target, _, _, _, _, _), _)
+    ),
+    !.
 
 %% ensure_target_available(+Target)
 %  Load the Prolog module for Target on demand. Succeeds for bash without
-%  loading a target module (bash uses stream_compiler / advanced paths).
-%  When the module file or a transitive dependency is missing, prints a
-%  clear message and throws error(target_unavailable(Target), _).
+%  loading a target module. Missing files → target_unavailable(Target).
+%  Broken installs → target_load_failed(Target, Reason).
 ensure_target_available(bash) :- !.
 ensure_target_available(Target) :-
     (   target_module(Target, Module)
@@ -347,67 +410,121 @@ ensure_target_available(Target) :-
     ).
 
 %% ensure_target_module_available(+Target, +Module)
-%  Load Module from ../targets/ if needed. Target is the user-facing name
-%  used in error messages (may differ from Module, e.g. csharp vs csharp_target).
-%
-%  SWI-Prolog only *warns* when a directive use_module/1,2 inside a target
-%  file fails (missing peer target); loading continues. So we preflight
-%  known target->target dependencies (target_module_depends/2) before
-%  use_module/2, instead of making those peer imports lazy inside each
-%  *_target.pl file.
+%  Verified load of Module. Only caches success after a clean load with no
+%  captured ERROR messages / failed directives. module_property(file(_))
+%  alone is not enough (SWI may leave a partially loaded module).
 ensure_target_module_available(Target, Module) :-
-    (   module_property(Module, file(_))
+    (   verified_target_module(Module)
     ->  true
     ;   ensure_target_module_sources_present(Target, Module),
-        registry_source_dir(Dir),
-        atomic_list_concat([Dir, '/../targets/', Module], Base),
-        catch(
-            use_module(Base, []),
-            Error,
-            (   is_missing_target_source_error(Error)
-            ->  report_target_unavailable(Target)
-            ;   throw(Error)
-            )
+        ensure_nested_helpers_present(Target, Module),
+        target_modules_directory(Dir),
+        atomic_list_concat([Dir, '/', Module], Base),
+        (   exists_source(Base)
+        ->  load_target_module_verified(Target, Module, Base)
+        ;   report_target_unavailable(Target)
         )
     ).
 
 %% ensure_target_module_sources_present(+Target, +Module)
-%  Fail with target_unavailable if Module or any known transitive target
-%  dependency module file is missing from ../targets/.
 ensure_target_module_sources_present(Target, Module) :-
-    findall(Dep, target_module_closure(Module, Dep), Deps0),
-    sort([Module|Deps0], Deps),
-    registry_source_dir(Dir),
+    target_module_closure_set(Module, Deps),
+    target_modules_directory(Dir),
     (   member(Dep, Deps),
-        atomic_list_concat([Dir, '/../targets/', Dep], Base),
+        atomic_list_concat([Dir, '/', Dep], Base),
         \+ exists_source(Base)
     ->  report_target_unavailable(Target)
     ;   true
     ).
 
-%% target_module_depends(?Module, ?DepModules)
-%  Peer target modules that Module loads at the top level. Kept here so
-%  omitted filtered archives get a clear target_unavailable error even
-%  when SWI would only warn on a failed directive use_module.
-target_module_depends(csharp_query_target, [csharp_target]).
-target_module_depends(csharp_target, [csharp_native_target]).
-target_module_depends(clojurescript_target, [clojure_target]).
-target_module_depends(typr_target, [r_target]).
-target_module_depends(wat_target, [llvm_target]).
-target_module_depends(rust_target, [wam_target, wam_rust_target]).
-target_module_depends(vanilla_js_target, [typescript_target]).
-
-%% target_module_closure(+Module, -Dep)
-%  Transitive closure of target_module_depends/2 (excluding Module itself).
-target_module_closure(Module, Dep) :-
-    target_module_depends(Module, Deps),
-    member(D0, Deps),
-    (   Dep = D0
-    ;   target_module_closure(D0, Dep)
+%% ensure_nested_helpers_present(+Target, +Module)
+ensure_nested_helpers_present(Target, Module) :-
+    target_modules_directory(Dir),
+    (   target_module_nested_depends(Module, RelPaths)
+    ->  true
+    ;   RelPaths = []
+    ),
+    (   member(Rel, RelPaths),
+        atomic_list_concat([Dir, '/', Rel], Path),
+        atom_concat(Path, '.pl', PathPl),
+        \+ (exists_source(Path) ; exists_file(Path) ; exists_file(PathPl))
+    ->  report_target_unavailable(Target)
+    ;   true
     ).
 
+%% load_target_module_verified(+Target, +Module, +Base)
+load_target_module_verified(Target, Module, Base) :-
+    setup_call_cleanup(
+        asserta((user:message_hook(Term, Kind, Lines) :-
+                    capture_target_load_message(Term, Kind, Lines),
+                    fail), HookRef),
+        (   retractall(captured_load_issue(_)),
+            (   catch(use_module(Base, []), Error,
+                      (   assertz(captured_load_issue(exception(Error))),
+                          fail
+                      ))
+            ->  true
+            ;   findall(I, captured_load_issue(I), Issues0),
+                (   Issues0 = []
+                ->  report_target_load_failed(Target, [load_failed])
+                ;   (   member(exception(error(existence_error(source_sink, _), _)), Issues0)
+                    ->  report_target_unavailable(Target)
+                    ;   report_target_load_failed(Target, Issues0)
+                    )
+                )
+            ),
+            findall(I, captured_load_issue(I), Issues),
+            (   Issues = []
+            ->  mark_loaded_closure_verified(Module)
+            ;   (   member(exception(error(existence_error(source_sink, _), _)), Issues)
+                ;   member(missing_source(_), Issues)
+                )
+            ->  report_target_unavailable(Target)
+            ;   report_target_load_failed(Target, Issues)
+            )
+        ),
+        erase(HookRef)
+    ).
+
+%% mark_loaded_closure_verified(+Module)
+%  Cache Module and any peer deps that now have a source file as verified.
+mark_loaded_closure_verified(Module) :-
+    target_module_closure_set(Module, Deps),
+    forall(
+        member(D, Deps),
+        (   module_property(D, file(_)),
+            \+ verified_target_module(D)
+        ->  assertz(verified_target_module(D))
+        ;   true
+        )
+    ).
+
+capture_target_load_message(error(existence_error(source_sink, Path), _), error, _) :-
+    !,
+    assertz(captured_load_issue(missing_source(Path))).
+capture_target_load_message(error(syntax_error(Desc), Context), error, _) :-
+    !,
+    assertz(captured_load_issue(syntax_error(Desc, Context))).
+capture_target_load_message(error(Formal, Context), error, _) :-
+    !,
+    assertz(captured_load_issue(error(Formal, Context))).
+capture_target_load_message(_Term, warning, Lines) :-
+    message_lines_indicate_directive_failed(Lines),
+    !,
+    assertz(captured_load_issue(directive_failed)).
+capture_target_load_message(_, _, _) :-
+    fail.
+
+message_lines_indicate_directive_failed(Lines) :-
+    flatten_message_lines(Lines, Text),
+    (   sub_atom(Text, _, _, _, 'directive) failed')
+    ;   sub_atom(Text, _, _, _, 'Failed to load')
+    ).
+
+flatten_message_lines(Lines, Atom) :-
+    with_output_to(atom(Atom), write_term(Lines, [max_depth(20)])).
+
 %% report_target_unavailable(+Target)
-%  Print a clear unavailable message and throw target_unavailable/1.
 report_target_unavailable(Target) :-
     format(user_error,
            'Error: target ~w is not available in this installation~n',
@@ -416,71 +533,49 @@ report_target_unavailable(Target) :-
                 context(target_registry:ensure_target_available/1,
                         'target is not available in this installation'))).
 
-%% is_missing_target_source_error(+Error)
-%  True for existence_error(source_sink, _) from a missing target file or
-%  a missing transitive dependency loaded via use_module/1,2.
-is_missing_target_source_error(error(existence_error(source_sink, _), _)).
+%% report_target_load_failed(+Target, +Reason)
+report_target_load_failed(Target, Reason) :-
+    format(user_error,
+           'Error: target ~w failed to load cleanly: ~w~n',
+           [Target, Reason]),
+    throw(error(target_load_failed(Target, Reason),
+                context(target_registry:ensure_target_available/1,
+                        'target module load failed'))).
 
 %% load_all_compiler_targets
 %  Compatibility helper: eagerly load every target module that
-%  recursive_compiler historically imported at load time. Call this when
-%  code relied on that side effect (e.g. multifile compile_expression hooks
-%  registered by target modules) without going through compile_recursive/3.
+%  recursive_compiler historically imported. Does NOT swallow errors —
+%  missing modules throw target_unavailable; broken modules throw
+%  target_load_failed.
 load_all_compiler_targets :-
     compiler_target_modules(Modules),
-    maplist(load_compiler_target_module_best_effort, Modules).
+    maplist(load_compiler_target_module_strict, Modules).
 
-%% compiler_target_modules(-Modules)
-%  Modules formerly eagerly imported by recursive_compiler.pl.
-compiler_target_modules([
-    awk_target,
-    csharp_query_target,
-    csharp_native_target,
-    go_target,
-    rust_target,
-    java_target,
-    kotlin_target,
-    scala_target,
-    clojure_target,
-    clojurescript_target,
-    jython_target,
-    elixir_target,
-    typr_target,
-    r_target,
-    c_target,
-    haskell_target,
-    fsharp_target,
-    lua_target,
-    cpp_target,
-    ruby_target,
-    perl_target,
-    typescript_target,
-    python_target,
-    wat_target,
-    jamaica_target,
-    krakatau_target,
-    llvm_target,
-    vbnet_target,
-    ilasm_target
-]).
-
-load_compiler_target_module_best_effort(Module) :-
-    (   module_property(Module, file(_))
+load_compiler_target_module_strict(Module) :-
+    (   verified_target_module(Module)
     ->  true
-    ;   registry_source_dir(Dir),
-        atomic_list_concat([Dir, '/../targets/', Module], Base),
-        exists_source(Base)
-    ->  catch(use_module(Base, []), _, true)
-    ;   true
+    ;   module_to_target_name(Module, Target),
+        ensure_target_module_available(Target, Module)
     ).
 
+%% module_to_target_name(+Module, -Target)
+%  go_target → go; csharp_native_target → csharp_native; etc.
+module_to_target_name(Module, Target) :-
+    atom_concat(Target, '_target', Module), !.
+module_to_target_name(Module, Module).
+
 %% compile_to_target(+Target, +Pred/Arity, +Options, -Code)
-%  Unified dispatch to target modules.
-%
+%  Unified dispatch to target modules that export compile_predicate/3.
 compile_to_target(Target, PredArity, Options, Code) :-
     (   target_module(Target, Module)
     ->  ensure_target_module_available(Target, Module),
-        Module:compile_predicate(PredArity, Options, Code)
+        (   current_predicate(Module:compile_predicate/3)
+        ->  Module:compile_predicate(PredArity, Options, Code)
+        ;   format(user_error,
+                   'Error: target ~w module ~w has no compile_predicate/3 entry point~n',
+                   [Target, Module]),
+            fail
+        )
     ;   format('Error: No module registered for target ~w~n', [Target]),
         fail
     ).
