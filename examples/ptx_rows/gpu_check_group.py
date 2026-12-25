@@ -11,7 +11,7 @@ Run on a CUDA machine from the repo root:
 ``--cpu`` runs the same script on CPU tensors (the simulator), without the
 sync check, the streams or the timing: it checks the script, not the GPU.
 
-Checks, each printed as PASS / FAIL, on ``near(a, b, k, _)``,
+Checks, each printed as PASS / FAIL (5 may be INCONCLUSIVE), on ``near(a, b, k, _)``,
 ``weighted_distance(a, b, w, _)`` and ``via(a, b, c, _)`` (whose second
 prior launch is on b and c), with bad IDs and values past exact mode:
 
@@ -24,8 +24,8 @@ prior launch is on b and c), with bad IDs and values past exact mode:
    go to SWI, the others stay, all from one prior launch;
 5. two streams with work queued first each run the group on inputs of their
    own; then the group, its tables and its inputs are dropped, and memory of
-   the same sizes is allocated on the default stream while both still wait,
-   and overwritten. None of it is the tables' memory, and the results still
+   the same sizes is allocated on the default stream while neither has made
+   its first launch, and overwritten. None of it is the tables' memory, and the results still
    match. Whether the overwriting could overtake the two streams is printed
    and not required: the card may run them one after another.
 
@@ -176,14 +176,20 @@ def dropped_early(cols, want):
     g, _ = TG.group(*GOALS)
     op = G.MethodGroupOp(g)
     op.preload(DEV)                                  # tables on the default stream
+    # Addresses and sizes only: a reference would keep the tensors.
+    spans = sorted({(v.data_ptr(), v.nbytes) for (_g, cache, _k), v in kept(op).items()
+                    if "kernels" not in cache})
     streams = [torch.cuda.Stream(), torch.cuda.Stream()]
-    inputs, results, seen = [], [], {}
+    inputs, results, sleeps, seen = [], [], [], {}
 
     def waiting(when):
-        seen[when] = [not s.query() for s in streams]
+        # Behind each stream's sleep and before its first launch: while this
+        # event is pending, no launch has read a table.
+        seen[when] = [not e.query() for e in sleeps]
 
     def allocate():
-        return [torch.empty((n,), device=DEV) for n in [128] * 2000 + [1024] * 100]
+        return [torch.empty((n,), dtype=torch.uint8, device=DEV)
+                for _ in range(200) for n in sorted({n for _a, n in spans})]
 
     for s in streams:
         with torch.cuda.stream(s):
@@ -192,11 +198,10 @@ def dropped_early(cols, want):
     churn = allocate()                               # so that the next one finds free memory
     del churn
     torch.cuda.synchronize()
-    spans = [(v.data_ptr(), v.data_ptr() + v.nbytes) for (_g, cache, _k), v in kept(op).items()
-             if "kernels" not in cache]
     for s, t in zip(streams, inputs):
         with torch.cuda.stream(s):
             torch.cuda._sleep(600_000_000)           # about 0.3 s or more
+            sleeps.append(s.record_event())
             results.append(op(t))
     waiting("queued")
     del op, g, t
@@ -204,10 +209,11 @@ def dropped_early(cols, want):
     gc.collect()
     waiting("dropped")
     churn = allocate()
-    reused = any(c.data_ptr() < hi and lo < c.data_ptr() + c.nbytes
-                 for c in churn for lo, hi in spans)
+    reused = any(c.data_ptr() < a + n and a < c.data_ptr() + c.nbytes
+                 for c in churn for a, n in spans)
     waiting("allocated")
-    torch._foreach_add_([c.zero_() for c in churn], 9.0)
+    for c in churn:
+        c.fill_(0x7f)
     waiting("overwriting queued")
     torch.cuda.current_stream().synchronize()
     waiting("overwritten")
@@ -218,9 +224,11 @@ def dropped_early(cols, want):
     return all(ok), all(seen["allocated"]), reused
 
 
-def check5(g, cols) -> bool:
+def check5(g, cols):
+    """None when a launch may have read its tables before the look: then the
+    check says nothing about an early free."""
     ok, waited, reused = dropped_early(cols, simulated(g, cols))
-    return ok and waited and not reused
+    return False if not ok else None if not waited else not reused
 
 
 def control(g, cols) -> int:
@@ -288,11 +296,12 @@ def main() -> int:
     for i, (name, f) in enumerate(checks, 1):
         ok = f()
         passed.append(ok)
-        print(f"{'PASS' if ok else 'FAIL'} {i} {name}", flush=True)
+        print(f"{'INCONCLUSIVE' if ok is None else 'PASS' if ok else 'FAIL'} {i} {name}",
+              flush=True)
     if not CPU and all(passed[:4]):
         timing(g, op, cols)
-    print(f"PTX_GROUP_{'CPU' if CPU else 'GPU'} {'PASS' if all(passed) else 'FAIL'} "
-          f"{sum(passed)}/{len(checks)}")
+    verdict = "FAIL" if False in passed else "INCONCLUSIVE" if None in passed else "PASS"
+    print(f"PTX_GROUP_{'CPU' if CPU else 'GPU'} {verdict} {passed.count(True)}/{len(checks)}")
     return 0 if all(passed) else 1
 
 
