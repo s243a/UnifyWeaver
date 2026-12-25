@@ -390,8 +390,11 @@ list **[dot]**: it runs in the parity tests only (§5).
   takes the program's `:- ptx_predicate(PI, Opts)` (or one made with
   `ptx_predicate/2`, or the default) and marks each method `available` or
   `skipped` with its reason, in the declared order:
-  - `lowered(rows)` and `lowered(rows, Opts)` run `ptx_row_lower/5` (the
-    method's own options first, so `loop(...)` can be set per method).
+  - `lowered(rows)` and `lowered(rows, Opts)` run `ptx_row_lower/5`. Where
+    `Opts` and the plan's options make the same setting, such as the loop
+    schedule, `Opts` holds. Each list is checked by itself first: an option
+    the lowering does not read, a value it does not take, or one setting
+    given two values is an error **[dot]**.
     Skipped when the classifier refuses, when a load check fails, and for
     a predicate with a named method, where it is a parity check only
     **[dot]**.
@@ -657,7 +660,8 @@ The declared bound `K` keeps its meaning (§6 item 3): a recursive call at
 level `K + 1` that runs makes the row `incomplete`, whatever the passes.
 
 - **Option:** `ptx_row_lower(PI, Program, Facts, [loop(passes(P))], E)`,
-  and in a method list `lowered(rows, [passes(2), max_passes(3)])`.
+  and in a method list `lowered(rows, [loop(passes(2))])`. The cap on
+  passes is the checked wrapper's `max_passes`, not a lowering option.
   Without it, slice 3's full unrolling is unchanged.
 - **Levels per pass:** `L = ceil((K + 1) / P)` by default, so one
   recursion always finishes inside the fixed passes. For `K = 64` and
@@ -953,7 +957,9 @@ performance costs of passes, such as waiting for the slowest row, are in
 ### 9.1 The option
 
 - `ptx_row_lower(PI, Program, Facts, [loop(max_ops(N))], E)`, JSON
-  option `max_ops`, and in a method list `lowered(rows, [max_ops(N)])`.
+  option `max_ops`, and in a method list
+  `lowered(rows, [loop(max_ops(N))])`. An option the lowering does not
+  read, such as `max_ops(N)` without `loop(...)`, is refused.
   An op is one Circuit IR op of the final `case.ops` (a gate), after CSE,
   the count `RowPredicateOp` already uses for its JIT choice. It budgets
   the generated row kernel only, not the named prior launches, which are
