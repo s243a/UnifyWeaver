@@ -158,7 +158,7 @@ write_bench_project(Shape, Mode, Work, ProjectDir) :-
            assertz(clause_body_analysis:order_independent(Pred))),
     findall(P/A-WamCode, (
         member(M:P/A, Predicates),
-        wam_target:compile_predicate_to_wam(M:P/A, [], WamCode)
+        wam_target:compile_predicate_to_wam(M:P/A, [ite_use_y_level(true)], WamCode)
     ), PredWamPairs),
     base_options([
         module_name('tier2_bench'),

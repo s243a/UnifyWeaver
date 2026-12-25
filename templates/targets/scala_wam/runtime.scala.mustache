@@ -209,6 +209,11 @@ case class BuiltinCall(pred: String, arity: Int)        extends Instruction
 case class CallForeign(pred: String, arity: Int)        extends Instruction
 // If-then-else soft cut
 case object CutIte                                      extends Instruction
+// Soft cut with a barrier of its own: GetLevel notes the choice-point depth
+// before an if-then-else or a negation, Cut truncates back to it. The depth
+// is kept on the construct's own choice point (ChoicePoint.levels).
+case class GetLevel(reg: Int)                           extends Instruction
+case class Cut(reg: Int)                                extends Instruction
 // Aggregation (findall/3 et al.). BeginAggregate pushes a marker CP
 // that captures the template register on every body success and is
 // finalized — building the bag list and unifying with the bag register —
@@ -536,7 +541,10 @@ case object Failed    extends WamStatus
 final case class BuildFrame(targetReg: Int, functorId: Int, sArity: Int,
                             args: List[WamTerm], bindThrough: Boolean = false)
 final case class TrailEntry(varId: Int, oldValue: Option[WamTerm])
-final case class EnvFrame(savedRegs: Array[WamTerm]) // Y-register save/restore
+// Y-register save/restore. `cutB` is the clause's cut barrier: the number of
+// choice points there were when its predicate was CALLED, before the
+// predicate pushed one for its own next clause. `!` truncates to it.
+final case class EnvFrame(savedRegs: Array[WamTerm], cutB: Int = 0)
 
 final case class ChoicePoint(
   pc:        Int,
@@ -546,7 +554,11 @@ final case class ChoicePoint(
   trailLen:  Int,
   cutBar:    Int,
   nextVarId: Int,
-  kind:      CPKind
+  kind:      CPKind,
+  // get_level registers -> choice-point depth, for `cut Yn`. Kept here and
+  // not in the Y register, because the compiler also emits get_level in
+  // clauses without an `allocate`, where Yn is the caller's.
+  levels:    Map[Int, Int] = Map.empty
 )
 
 sealed trait CPKind
@@ -583,6 +595,8 @@ final class WamState(
   val bindings:  mutable.Map[Int, WamTerm],
   var pc:        Int,
   var nextVarId: Int,
+  // Choice-point depth at the latest call or execute. `allocate` copies it
+  // into the frame, and backtracking to a clause restores it.
   var cutBar:    Int,
   var status:    WamStatus,
   // Standard WAM read/write mode for the unify_* family. Set by
@@ -591,6 +605,8 @@ final class WamState(
   // held an unbound Ref (a BuildFrame is pushed and the unify_*
   // instructions append into it). Defaults to read.
   var unifyMode: Boolean = true,
+  // A get_level waiting for the try_me_else that follows it, as (reg, depth).
+  var pendingLevel: Option[(Int, Int)] = None,
   // Saved argument queues of ENCLOSING terms, innermost first. The WAM
   // compiler emits a nested term interleaved with the enclosing term's
   // arguments:
@@ -815,9 +831,57 @@ object WamRuntime {
       trailLen  = s.trail.length,
       cutBar    = s.cutBar,
       nextVarId = s.nextVarId,
-      kind      = WamCP
+      kind      = WamCP,
+      levels    = if (s.pendingLevel.isEmpty) Map.empty else s.pendingLevel.toMap
     )
+    s.pendingLevel = None
     s.choicePoints += cp
+  }
+
+  /** Drop every choice point above depth `n`. */
+  private def truncateCPs(s: WamState, n: Int): Unit = {
+    val len = s.choicePoints.length
+    if (len > n) s.choicePoints.remove(n, len - n)
+  }
+
+  /** `!`: back to the barrier in the clause's frame. The compiler gives every
+   *  clause with a cut a frame, so the top frame is the clause's own. An
+   *  aggregate marker above the barrier means that the cut is written inside
+   *  a findall/3 goal of this clause. It is local to that goal, and the marker
+   *  has to stay for the aggregate to finish. */
+  def cutToClause(s: WamState): Unit = {
+    val bar = s.envStack match {
+      case frame :: _ => frame.cutB
+      case Nil        => s.cutBar
+    }
+    var n = s.choicePoints.length
+    while (n > bar && !s.choicePoints(n - 1).kind.isInstanceOf[AggregateCP]) n -= 1
+    truncateCPs(s, n)
+  }
+
+  /** `get_level Yn`. Directly before a try_me_else, the level belongs to the
+   *  choice point that instruction pushes. Elsewhere (after the try_me_else,
+   *  for a cut inside a condition) it belongs to the top one. */
+  def getLevel(s: WamState, reg: Int, next: Instruction): Unit = next match {
+    case _: TryMeElse | _: TryMeElsePc =>
+      s.pendingLevel = Some((reg, s.choicePoints.length))
+    case _ =>
+      if (s.choicePoints.nonEmpty) {
+        val i  = s.choicePoints.length - 1
+        val cp = s.choicePoints(i)
+        s.choicePoints(i) = cp.copy(levels = cp.levels + (reg -> s.choicePoints.length))
+      }
+  }
+
+  /** `cut Yn`: back to the level that the nearest get_level Yn noted. The
+   *  construct's own choice point is still there when it commits, and every
+   *  construct that a goal of the condition ran has dropped its own by then,
+   *  so the nearest one is this construct's, also in a recursion. */
+  def cutToLevel(s: WamState, reg: Int): Unit = {
+    var i = s.choicePoints.length - 1
+    while (i >= 0 && !s.choicePoints(i).levels.contains(reg)) i -= 1
+    if (i < 0) throw new IllegalStateException(s"cut Y${reg - 200}: no get_level before it")
+    truncateCPs(s, s.choicePoints(i).levels(reg))
   }
 
   /** Remove and return the top CP (last element). */
@@ -845,6 +909,7 @@ object WamRuntime {
       s.unifyQueue = Nil
       s.unifyStack = Nil
       s.buildStack = Nil
+      s.pendingLevel = None
       s.pc         = cp.pc
       s.status     = Running
       cp.kind match {
@@ -1147,9 +1212,11 @@ object WamRuntime {
 
       case CallPc(target, _) =>
         s.callStack = (s.pc + 1) :: s.callStack
+        s.cutBar = s.choicePoints.length
         s.pc = target
 
       case ExecutePc(target) =>
+        s.cutBar = s.choicePoints.length
         s.pc = target
 
       case JumpPc(target) =>
@@ -1161,6 +1228,7 @@ object WamRuntime {
         } else program.dispatch.get(s"$pred/$arity") match {
           case Some(pc) =>
             s.callStack = (s.pc + 1) :: s.callStack
+            s.cutBar = s.choicePoints.length
             s.pc = pc
           case None =>
             backtrack(s)
@@ -1170,7 +1238,9 @@ object WamRuntime {
         if (interceptedExecuteBuiltin(s, program, pred, arity, withReturn = false)) {
           // dispatched
         } else program.dispatch.get(s"$pred/$arity") match {
-          case Some(pc) => s.pc = pc
+          case Some(pc) =>
+            s.cutBar = s.choicePoints.length
+            s.pc = pc
           case None     => backtrack(s)
         }
 
@@ -1183,12 +1253,11 @@ object WamRuntime {
       // --- Environment ---
 
       case Allocate =>
-        val frame = EnvFrame(new Array[WamTerm](100)) // Y1-Y99
+        val frame = EnvFrame(new Array[WamTerm](100), s.cutBar) // Y1-Y99
         // Copy current Y-reg values into frame
         for (i <- 201 until 300 if s.regs(i) != null)
           frame.savedRegs(i - 200) = s.regs(i)
         s.envStack = frame :: s.envStack
-        s.cutBar = s.choicePoints.length
         s.pc += 1
 
       case Deallocate =>
@@ -1464,10 +1533,7 @@ object WamRuntime {
         case "fail/0" =>
           backtrack(s)
         case "!/0" =>
-          // Trim back to cutBar (drop CPs above the cut frontier).
-          // ArrayBuffer.remove(idx, count) removes a contiguous range.
-          val len = s.choicePoints.length
-          if (len > s.cutBar) s.choicePoints.remove(s.cutBar, len - s.cutBar)
+          cutToClause(s)
           s.pc += 1
 
         // Arithmetic: A1 is target (assignment) or left operand (comparison),
@@ -1646,6 +1712,14 @@ object WamRuntime {
       case CutIte =>
         if (s.choicePoints.nonEmpty)
           s.choicePoints.remove(s.choicePoints.length - 1)
+        s.pc += 1
+
+      case GetLevel(reg) =>
+        getLevel(s, reg, program.instructions(s.pc + 1))
+        s.pc += 1
+
+      case Cut(reg) =>
+        cutToLevel(s, reg)
         s.pc += 1
 
       // --- Aggregation (findall/3) ---
@@ -1899,6 +1973,7 @@ object WamRuntime {
           case Some(startPc) =>
             allArgs.zipWithIndex.foreach { case (v, i) => s.regs(i + 1) = v }
             if (withReturn) s.callStack = resumePc :: s.callStack
+            s.cutBar = s.choicePoints.length
             s.pc = startPc
         }
     }
@@ -2766,13 +2841,12 @@ object WamRuntime {
   def loPutList(s: WamState, reg: Int, consId: Int): Unit =
     s.buildStack = BuildFrame(reg, consId, 2, Nil) :: s.buildStack
 
-  /** allocate: push an environment frame, set the cut barrier. */
+  /** allocate: push an environment frame with the clause's cut barrier. */
   def loAllocate(s: WamState): Unit = {
-    val frame = EnvFrame(new Array[WamTerm](100))
+    val frame = EnvFrame(new Array[WamTerm](100), s.cutBar)
     var i = 201
     while (i < 300) { if (s.regs(i) != null) frame.savedRegs(i - 200) = s.regs(i); i += 1 }
     s.envStack = frame :: s.envStack
-    s.cutBar = s.choicePoints.length
   }
 
   /** deallocate: pop the top environment frame. */
@@ -2794,8 +2868,7 @@ object WamRuntime {
       case "true/0" => true
       case "fail/0" => false
       case "!/0" =>
-        val len = s.choicePoints.length
-        if (len > s.cutBar) s.choicePoints.remove(s.cutBar, len - s.cutBar)
+        cutToClause(s)
         true
       case "is/2" =>
         evalArith(s, program, s.regs(2)) match {
@@ -2829,6 +2902,7 @@ object WamRuntime {
       case Some(pc) =>
         val savedCS = s.callStack
         s.callStack = Nil
+        s.cutBar = s.choicePoints.length
         s.pc = pc
         s.status = Running
         val ok = run(s, program)
@@ -2844,6 +2918,7 @@ object WamRuntime {
     program.dispatch.get(s"$name/$arity") match {
       case None => false
       case Some(pc) =>
+        s.cutBar = s.choicePoints.length
         s.pc = pc
         s.status = Running
         run(s, program)

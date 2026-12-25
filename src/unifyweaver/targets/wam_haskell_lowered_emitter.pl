@@ -78,6 +78,7 @@ wam_haskell_lowerable(_PI, WamCode, _Reason) :-
     %     logic (they use FFI via CallForeign, lowering would be dead code).
     clause1_instrs(PCInstrs, C1),
     forall(member(I, C1), supported(I)),
+    \+ cut_needs_choice_points(PCInstrs),
     % Verify clause 1 actually folds via the shared structurer. Negation
     % (!/0 commit) and nested ITEs now structure and lower; a genuinely
     % ill-formed control block fails here and falls back to the interpreter
@@ -86,6 +87,15 @@ wam_haskell_lowerable(_PI, WamCode, _Reason) :-
     parse_wam_text(WamCode, _, LabelMap),
     struct_stream(C1PC, LabelMap, Stream),
     structure_ite(Stream, _).
+
+%% cut_needs_choice_points(+PCInstrs) is semidet.
+%  The predicate has a clause cut and more than one clause, or a disjunction
+%  or if-then-else next to it. A lowered function goes on to the next clause
+%  or arm whenever one gives Nothing, also after its cut, and the structurer
+%  takes a cut in an arm for a commit. The interpreter runs these.
+cut_needs_choice_points(PCInstrs) :-
+    memberchk(pc(_, builtin_call("!/0", _)), PCInstrs),
+    memberchk(pc(_, try_me_else(_)), PCInstrs).
 
 %% clause1_pc(+PCInstrs, -Clause1PCs)
 %  Like clause1_instrs/2 but keeps pc(PC,Instr) form, matching exactly the
@@ -833,7 +843,7 @@ emit_one(fail, _, _SV, _SVout, I, _FP) :-
 % ---- Allocate — always succeeds, use let ----
 emit_one(allocate, _, SV, SVout, I, _FP) :-
     fresh_sv(SV, SVout),
-    format("~wlet ~w = ~w { wsStack = EnvFrame (wsCP ~w) IM.empty : wsStack ~w, wsCutBar = wsCPsLen ~w }~n",
+    format("~wlet ~w = ~w { wsStack = EnvFrame (wsCP ~w) IM.empty (wsCutBar ~w) : wsStack ~w }~n",
            [I, SVout, SV, SV, SV, SV]).
 
 % ---- Deallocate — inline pop of env frame ----
@@ -842,7 +852,7 @@ emit_one(allocate, _, SV, SVout, I, _FP) :-
 emit_one(deallocate, _PC, SV, SVout, I, _FP) :-
     fresh_sv(SV, SVout),
     format("~wlet ~w = case wsStack ~w of~n", [I, SVout, SV]),
-    format("~w           (EnvFrame oldCP _ : rest) -> ~w { wsStack = rest, wsCP = oldCP }~n",
+    format("~w           (EnvFrame oldCP _ _ : rest) -> ~w { wsStack = rest, wsCP = oldCP }~n",
            [I, SV]),
     format("~w           _ -> error \"Deallocate: empty WsStack\"~n", [I]).
 
@@ -1047,12 +1057,10 @@ emit_one(call_foreign(PredStr, NStr), PC, SV, SVout, I, _FP) :-
            [I, SVout, SV, PC, EscPred, N]).
 
 % ---- BuiltinCall !/0 (cut) — inline always-succeed ----
-% Drop CPs above WsCutBar. Common enough to warrant bypassing step.
+% Drop the CPs above the clause's barrier. Common enough to bypass step.
 emit_one(builtin_call("!/0", _NStr), _PC, SV, SVout, I, _FP) :- !,
     fresh_sv(SV, SVout),
-    format("~wlet drop_~w = max 0 (wsCPsLen ~w - wsCutBar ~w)~n", [I, SVout, SV, SV]),
-    format("~w    ~w = ~w { wsCPs = drop drop_~w (wsCPs ~w), wsCPsLen = wsCutBar ~w }~n",
-           [I, SVout, SV, SVout, SV, SV]).
+    format("~wlet ~w = cutToClause ~w~n", [I, SVout, SV]).
 
 % ---- BuiltinCall (general) — delegate to step ----
 emit_one(builtin_call(OpStr, NStr), PC, SV, SVout, I, _FP) :-

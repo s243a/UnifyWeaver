@@ -556,7 +556,7 @@ jobs:
       # W3 join/cut diagnostics (w3_join_bind, w3_cut_*, w3_findall_ctrl) are
       # NOT conformance_program/2 — they are opt-in via
       # tests/test_wam_w3_join_cut_regression.pl. Green CI is not W3 evidence.
-      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,switch_multi,findall_functor,branch_var,findall_var,cond_cut,clause_cut
+      CONFORMANCE_PROGRAMS: member,append,reverse,fib,ack,builtins,wide,nested,buildnest,repeatvar,emptylist,sharevar,share_eq,branch_mk,branch_eq,redo_frame,nan_ident,findall_share,findall_fresh,arg_share,stale_arg,switch_multi,findall_functor,branch_var,findall_var,cond_cut,cond_cut_all,clause_cut,cut_caller,goal_cut
       CONFORMANCE_SAMPLE: 2
       CONFORMANCE_SEED: ${{ github.run_number }}
       UW_SMOKE_TMPDIR: /tmp/unifyweaver-smoke
@@ -676,6 +676,14 @@ jobs:
       - name: Run sampled WAM conformance
         run: |
           swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "seed_sampler,run_tests" -t halt
+
+      - name: Run WAM clause-cut answers
+        if: matrix.target == 'haskell' || matrix.target == 'elixir' || matrix.target == 'scala'
+        env:
+          CUT_ANSWERS_TARGETS: ${{ matrix.target }}
+        run: |
+          swipl -q -g run_tests -t halt tests/test_wam_clause_cut_scope.pl
+          swipl -q -g run_tests -t halt tests/test_wam_clause_cut_answers.pl
 
       - name: Run Rust WAM first-argument dispatch regressions
         if: matrix.target == 'rust'

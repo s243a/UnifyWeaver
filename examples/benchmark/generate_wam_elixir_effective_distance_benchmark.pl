@@ -75,8 +75,8 @@ generate_wam_elixir_benchmark_scoped(OutputDir) :-
     % Convert predicate indicators to Pred/Arity-WamCode pairs
     findall(P/A-WamCode, (
         member(P/A, Predicates),
-        (   wam_target:compile_predicate_to_wam(P/A, [], WamCode) -> true
-        ;   wam_target:compile_predicate_to_wam(user:P/A, [], WamCode) -> true
+        (   wam_target:compile_predicate_to_wam(P/A, [ite_use_y_level(true)], WamCode) -> true
+        ;   wam_target:compile_predicate_to_wam(user:P/A, [ite_use_y_level(true)], WamCode) -> true
         ;   format(user_error, '[WARN] Could not compile ~w/~w, skipping~n', [P, A]), fail
         )
     ), PredWamPairs),
