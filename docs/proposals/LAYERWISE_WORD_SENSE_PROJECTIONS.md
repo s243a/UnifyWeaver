@@ -210,7 +210,7 @@ Training on the original label when masking has removed the clue would teach gue
 4. **A separate arm teaches uncertainty.** It replaces "no sense loss" with a target of equal probability for the word's senses. That is a training choice, not a fact about the sentence, so it stays out of the main arm.
 5. **C2 trains the word only where the context supports it.** The reviewers list which dictionary words fit the blank naturally. The loss rewards the total probability of that set, and never insists on the original word when others fit too. Where the reviewers disagree, or almost anything fits, the word loss is off. The rule and the "almost anything fits" cutoff are fixed before any test outcome is seen. Recovering the exact original word and recovering any admissible word are two separate scores, with BERT's own masked-word prediction beside them.
 
-A missing clue mark does not prove that no evidence is left. So the reviewers also read a blind sample of the actual masked sentences, and their agreement with the rule is reported. Rows with no visible clue set are never counted as errors against the original label. **They aren't proof of missing evidence either** (measured in D4), so they don't count as abstention rows. The abstention set holds only inputs that are *identical* for both senses: every WordPiece at which the two sense sentences of a family differ is hidden, or all context is (C6).
+A missing clue mark does not prove that no evidence is left. So the reviewers also read a blind sample of the actual masked sentences, and their agreement with the rule is reported. Rows with no visible clue set are never counted as errors against the original label. **They aren't proof of missing evidence either** (measured in D4), so they don't count as abstention rows. The abstention set holds only **indistinguishable pairs**, inputs that are identical for both senses: every WordPiece at which the two sense sentences of a family differ is hidden, or all context is (C6). The shared words may still favour one sense, but nothing in the input says which sentence of the pair it is. Identity comes before any clue mark, and is checked on the encoded ids, attention mask, segments, positions and target place. Both kinds are reported apart, with the share of context they hide. They are a controlled test, not calibration on naturally unclear text.
 
 The loss per sentence is word cross-entropy plus sense cross-entropy, each switched as above. With both on and before the sense-count correction, this equals the joint cross-entropy of B2 **[math]**.
 
@@ -359,7 +359,7 @@ What it saw **[ours, exploratory]**, on crossed sentences that no arm trained on
 
 # Development pool (step 5a, one review to go)
 
-*Plan reviewed by dot on Dec 25: cleared for writing and blind review, not yet for a BERT run. The sentences are written and Claude's review is done (D4). The second review is still to come.*
+*Plan reviewed by dot on Dec 25: cleared for writing and blind review, not yet for a BERT run. The sentences are written, Claude's review is done, and dot agrees with the two changes it led to (D4). The second review is still to come.*
 
 A small set of new sentences with clue marks. It is the first place where C3 to C5 can run. **It is for development only:** it sizes H1 and tests the writing rules. It can't support any hypothesis, and none of its sentences may enter the locked test.
 
@@ -421,7 +421,7 @@ C3 masks hide the same positions in both sense sentences. C4 can't promise that,
    - **C3 and C4 stay separate only if at least half of the C3 masks leave a word partly hidden,** which C4 never does. Otherwise they are pooled, with the weights B7 already gives. The share is also listed by word and by family;
    - masks are weighted by distinct hidden pieces. Clue-destroying masks are counted and kept out of H1. C5 spans that contain the target are counted apart from those that don't.
 
-**Result of the first review and the count** (Dec 25, [README](https://github.com/s243a/UnifyWeaver/blob/d126944f5/examples/layerwise_word_sense/README.md#development-pool-dev_poolpy-step-5a), [count](https://github.com/s243a/UnifyWeaver/blob/d126944f5/examples/layerwise_word_sense/results/dev_pool_count_v1.json)). All **[ours]**, no BERT:
+**Result of the first review and the count** (Dec 25, [README](https://github.com/s243a/UnifyWeaver/blob/edae0b957/examples/layerwise_word_sense/README.md#development-pool-dev_poolpy-step-5a), [count](https://github.com/s243a/UnifyWeaver/blob/edae0b957/examples/layerwise_word_sense/results/dev_pool_count_v1.json)). All **[ours]**, no BERT:
 
 | Check | Limit | Found |
 |---|---|---|
@@ -432,10 +432,10 @@ C3 masks hide the same positions in both sense sentences. C4 can't promise that,
 | Actual masked sentences read with the intended sense, a marked clue left | reported | 96 of 96 |
 | The same, no marked clue left | reported | 22 of 24, and two "can't tell" |
 
-- **No random mask is free of evidence.** 1,329 of 6,144 C3 and C4 masks hide every marked clue, yet each still shows a WordPiece that differs between the senses. The abstention rows for H7 therefore have to be made on purpose (B5).
-- **In 32 families the shared words alone lean one way** for the reader. Both senses get the same input there, so the best possible score is still one half.
+- **No random mask is free of evidence.** 1,329 of 6,144 C3 and C4 masks hide every marked clue, yet each still shows a WordPiece that differs between the senses. The abstention rows for H7 therefore have to be made on purpose (B5). Hiding every differing WordPiece takes 58% of the context at the median, from 32% to 84%.
+- **In 35 families the shared words alone lean one way** for the reader. Both senses get the same input there, so the best possible score is still one half.
 - **Two rounds of repair are used up.** Six families are dropped by the rule and stay in the file.
-- The first review came from several separate readers of one model family. One of them reported project notes in its start-up context, without labels. A family is kept only if the second reviewer, from another model family, passes it too.
+- The first review came from several separate readers of one model family. One of them reported project notes in its start-up context, without labels. A family is kept only if the second reviewer, from another model family, passes it too. That review is complete, not a sample, because its labels decide what is trained and scored. Then every count here is redone on the families that pass both, with a hash of the test masks. If the limits fail, we stop.
 
 A dry run of the mask code on made-up sentences of this shape (21 WordPieces, two separate clue sets, 4 draws) **[ours]** shows that the rules can be met: a clue survives about 97% of the 15% masks, 85% at 30% and 63% at 50%, and all 300 made-up families are eligible. One split word gives 27% of C3 masks that cut a word (two pieces) or 42% (three pieces). Two split words give 49% to 69%. That is why rule 4 asks for two.
 
