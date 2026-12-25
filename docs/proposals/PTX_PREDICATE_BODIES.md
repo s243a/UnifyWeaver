@@ -390,8 +390,11 @@ list **[dot]**: it runs in the parity tests only (§5).
   takes the program's `:- ptx_predicate(PI, Opts)` (or one made with
   `ptx_predicate/2`, or the default) and marks each method `available` or
   `skipped` with its reason, in the declared order:
-  - `lowered(rows)` and `lowered(rows, Opts)` run `ptx_row_lower/5` (the
-    method's own options first, so `loop(...)` can be set per method).
+  - `lowered(rows)` and `lowered(rows, Opts)` run `ptx_row_lower/5`. Where
+    `Opts` and the plan's options make the same setting, such as the loop
+    schedule, `Opts` holds. Each list is checked by itself first: an option
+    the lowering does not read, a value it does not take, or two schedules
+    in one list is an error **[dot]**.
     Skipped when the classifier refuses, when a load check fails, and for
     a predicate with a named method, where it is a parity check only
     **[dot]**.

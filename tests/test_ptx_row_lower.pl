@@ -360,21 +360,75 @@ test(budget_option_default_work) :-
     ptx_row_lower:budget_option([loop(max_ops(10))], budget(10, 200)),
     ptx_row_lower:budget_option([], none).
 
-% ptx_row_lower/5 refuses an option it does not read, wherever it comes
-% from, and max_depth(K) where no named callee would read it.
-test(unread_options_refused) :-
-    P = [(:- mode(inc(+, -))), (inc(X, Y) :- Y is X + 1)],
-    forall(member(O-F, [ max_ops(9)-ptx_row_option(use(loop(max_ops(9)))),
-                         passes(2)-ptx_row_option(use(loop(passes(2)))),
-                         bounds(off)-ptx_row_option,
-                         loop(max_op(9))-loop_option,
-                         max_depth(8)-ptx_max_depth_with_a_named_callee(use(ptx_bound/2)) ]),
-           ( lower_refusal(inc/2, P, [], [ids(4), O], Why),
-             ( O = loop(L) -> Culprit = L ; Culprit = O ),
-             assertion(Why == domain_error(F, Culprit)) )).
+% ptx_row_lower/5 refuses an option it does not read, a value it does not
+% take, and a second schedule in the same list ([dot] on #4613).
+source_error(Options, E) :-
+    catch(( ptx_row_lower:ptx_row_source(Options), E = none ), error(E, _), true).
 
-test(unbound_option, [error(instantiation_error)]) :-
-    ptx_row_lower:ptx_row_option(_).
+test(row_source_refusals) :-
+    forall(member(Os-E, [ [max_ops(9)]-domain_error(ptx_row_option(use(loop(max_ops(9)))), max_ops(9)),
+                          [trips]-domain_error(ptx_row_option(use(loop(trips))), trips),
+                          [bounds(off)]-domain_error(ptx_row_option, bounds(off)),
+                          [loop(passes(2)), loop(max_op(9))]-domain_error(loop_option, max_op(9)),
+                          [loop(passes(0))]-domain_error(loop_option, passes(0)),
+                          [loop(max_ops(x))]-domain_error(max_ops, x),
+                          [plan_work(0)]-domain_error(plan_work, 0),
+                          [max_depth(-1)]-type_error(nonneg, -1),
+                          [max_depth(a)]-type_error(nonneg, a),
+                          [list_reads(some)]-domain_error(list_reads, [some]),
+                          [_]-instantiation_error,
+                          [loop(_)]-instantiation_error ]),
+           ( source_error(Os, Got), assertion(Got == E) )).
+
+test(row_source_one_schedule) :-
+    forall(member(A-B, [ passes(2)-levels_per_pass(3), max_ops(9)-passes(2),
+                         levels_per_pass(3)-max_ops(9), passes(2)-passes(3) ]),
+           ( source_error([loop(A), loop(B)], Got),
+             assertion(Got = domain_error(one_loop_schedule, [_, _])) )),
+    source_error([ids(4), max_depth(0), plan_work(5), loop(max_ops(9)), loop(in_kernel),
+                  loop(trips), list_pack(select), list_reads(all)], none),
+    source_error([loop(max_ops(9)), loop(host_passes)], none),
+    source_error([loop(levels_per_pass(3)), loop(in_kernel)], none).
+
+test(row_options_own_setting_holds) :-
+    forall(member(Own-Plan-Want,
+                  [ [loop(passes(2))]-[loop(max_ops(9)), plan_work(5), loop(host_passes)]
+                        -[loop(passes(2))],
+                    [loop(max_ops(9))]-[loop(passes(2))]-[loop(max_ops(9))],
+                    [loop(max_ops(9))]-[loop(max_ops(7)), plan_work(5), loop(host_passes)]
+                        -[loop(max_ops(9)), loop(host_passes)],
+                    [loop(max_ops(9))]-[plan_work(5), loop(trips)]
+                        -[loop(max_ops(9)), plan_work(5), loop(trips)],
+                    [loop(in_kernel)]-[loop(levels_per_pass(3))]
+                        -[loop(in_kernel), loop(levels_per_pass(3))],
+                    [list_pack(store), max_depth(3)]-[list_pack(select), max_depth(9), ids(4)]
+                        -[list_pack(store), max_depth(3), ids(4)],
+                    []-[loop(passes(2)), ids(4)]-[loop(passes(2)), ids(4)] ]),
+           ( ptx_row_lower:ptx_row_options(Own, Plan, Got), assertion(Got == Want) )).
+
+test(row_options_shadowed_value_still_checked, [error(domain_error(max_ops, 0))]) :-
+    ptx_row_lower:ptx_row_options([loop(passes(2))], [loop(max_ops(0))], _).
+
+% max_depth(K) is the bound of the named tree_distance/3 launch, and only
+% for a predicate that makes one: a named declaration it never calls does
+% not count, and its own recursion's bound is ptx_bound/2.
+test(max_depth_needs_a_prior_launch) :-
+    Rec = [(:- mode(up(+, -))), (:- ptx_id_inputs(up/2, [1])),
+           (:- ptx_table(par/2, [key([1]), ids([2])])),
+           (:- ptx_table(root/1, [key([1])])), (:- ptx_bound(up/2, max_depth(3))),
+           (up(X, D) :- ( root(X) -> D = 0 ; par(X, Y), up(Y, D0), D is D0 + 1 ))],
+    F = [root(1), par(2, 1), par(3, 2)],
+    E = domain_error(ptx_max_depth_of_a_prior_launch(use(ptx_bound/2)), max_depth(8)),
+    lower_refusal(up/2, Rec, F, [ids(3)], lowered),
+    lower_refusal(up/2, Rec, F, [ids(3), max_depth(8)], W1),
+    assertion(W1 == E),
+    lower_refusal(up/2, [(:- ptx_named(other/3))|Rec], F, [ids(3), max_depth(8)], W2),
+    assertion(W2 == E),
+    near_program(P),
+    decl_tree(T),
+    ptx_row_lower(near/4, P, T, [max_depth(8)], X),
+    X.priors = [Prior],
+    assertion(Prior.data.max_depth == 8).
 
 % Note §11.4: in_kernel picks its body like host passes (default
 % passes(2)), and with trips it adds the trips output; trips alone is an

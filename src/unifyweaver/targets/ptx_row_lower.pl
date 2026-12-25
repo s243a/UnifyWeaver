@@ -96,7 +96,8 @@
 
 :- module(ptx_row_lower, [
     ptx_row_lower/5,           % +Name/Arity, +Program, +Facts, +Options, -Export
-    ptx_row_option/1,          % +Option (throws unless the lowering reads it)
+    ptx_row_source/1,          % +Options (throws unless they are one valid list)
+    ptx_row_options/3,         % +Own, +Plan, -Options
     ptx_row_id_domain/4        % +Program, +Tables, +Options, -N
 ]).
 
@@ -140,18 +141,18 @@ fp32_exact_max(16777216).
 %  callee. The host op checks them before anything runs: the first one
 %  outside 1..N makes the row bad(its position) ([dot] on #4528).
 ptx_row_lower(PI, Program, Facts, Options, Export) :-
-    must_be(list, Options),
-    maplist(ptx_row_option, Options),
-    (   memberchk(max_depth(K), Options), \+ memberchk((:- ptx_named(_)), Program)
-    ->  domain_error(ptx_max_depth_with_a_named_callee(use(ptx_bound/2)), max_depth(K))
-    ;   true
-    ),
-    list_pack(Options, _),
-    list_reads(Options, _),
+    ptx_row_source(Options),
     ptx_body_shape(PI, Program, Report),
     (   Report.verdict == lowerable
     ->  true
     ;   refuse(classifier(Report.verdict))
+    ),
+    % Only a named prior launch reads max_depth(K); it is no bound for a
+    % recursion that is lowered from its clauses.
+    (   memberchk(max_depth(K), Options),
+        \+ memberchk(callee(_, _, named, prior_launch, _), Report.callees)
+    ->  domain_error(ptx_max_depth_of_a_prior_launch(use(ptx_bound/2)), max_depth(K))
+    ;   true
     ),
     ptx_load_facts(Report, Program, Facts, Loaded0),
     named_obligations(Report, Program, NamedObls),
@@ -178,34 +179,79 @@ ptx_row_lower(PI, Program, Facts, Options, Export) :-
     ( N == none -> NJ = null ; NJ = N ),
     Export = Export0.put(_{checked:CheckedText, ids:NJ, id_inputs:IdPos}).
 
-%% ptx_row_option(+Option)
-%  Throws unless ptx_row_lower/5 reads Option, so that a misspelled one is
-%  never ignored: max_ops(2000) without its loop(...) used to give the
-%  single pass at any size. Only the option's form is checked here; its
-%  value is checked where it is used.
-ptx_row_option(O) :- var(O), !, instantiation_error(O).
-ptx_row_option(ids(_)) :- !.
-ptx_row_option(max_depth(_)) :- !.
-ptx_row_option(plan_work(_)) :- !.
-ptx_row_option(list_pack(_)) :- !.
-ptx_row_option(list_reads(_)) :- !.
-ptx_row_option(loop(L)) :- !,
-    (   var(L) -> instantiation_error(L)
-    ;   row_loop_form(L) -> true
-    ;   domain_error(loop_option, L)
+%% ptx_row_source(+Options)
+%  One list of options, as someone wrote it: every option is one that
+%  ptx_row_lower/5 reads, with a value it accepts, and at most one of them
+%  picks the schedule (passes(P), levels_per_pass(L) or max_ops(N)). So a
+%  misspelled option is never ignored: max_ops(2000) without its loop(...)
+%  used to give the single pass at any size.
+ptx_row_source(Options) :-
+    must_be(list, Options),
+    maplist(row_option, Options),
+    findall(L, ( member(loop(L), Options), row_schedule(L) ), Ls0),
+    sort(Ls0, Ls),
+    (   Ls = [_, _|_] -> domain_error(one_loop_schedule, Ls) ; true ).
+
+%% ptx_row_options(+Own, +Plan, -Options)
+%  A method's own options and the plan's, two sources each valid by itself
+%  ([dot] on #4613). Where both make the same setting, the method's own
+%  holds, in either direction: a fixed schedule over a limit, or a limit
+%  over a fixed schedule. What only served the plan's schedule goes with
+%  it: its plan_work(W), and host_passes under a fixed schedule, which is
+%  host passes already. The other mode flags are not schedules and stay.
+%  ids(N) from both must agree (ptx_row_id_domain/4).
+ptx_row_options(Own, Plan, Options) :-
+    ptx_row_source(Own),
+    ptx_row_source(Plan),
+    exclude(shadowed(Own, Plan), Plan, Rest),
+    append(Own, Rest, Options).
+
+shadowed(Own, _, O) :-
+    row_setting(O, S), member(O1, Own), row_setting(O1, S), !.
+shadowed(Own, Plan, O) :-
+    memberchk(loop(max_ops(_)), Plan),
+    member(loop(L), Own), row_schedule(L), !,
+    (   O = plan_work(_) -> true
+    ;   O == loop(host_passes), L \= max_ops(_)
     ).
-ptx_row_option(O) :-
-    row_loop_form(O), !,
+
+row_setting(loop(L), schedule) :- row_schedule(L).
+row_setting(max_depth(_), max_depth).
+row_setting(plan_work(_), plan_work).
+row_setting(list_pack(_), list_pack).
+row_setting(list_reads(_), list_reads).
+
+row_schedule(passes(_)).
+row_schedule(levels_per_pass(_)).
+row_schedule(max_ops(_)).
+
+row_mode(in_kernel).
+row_mode(trips).
+row_mode(host_passes).
+
+% row_option(+O): throws unless O is an option with a value it takes. The
+% ID domain's own check says more about a bad ids(N).
+row_option(O) :- var(O), !, instantiation_error(O).
+row_option(ids(_)) :- !.
+row_option(max_depth(K)) :- !, must_be(nonneg, K).
+row_option(plan_work(W)) :- !, at_least_one(W, plan_work, W).
+row_option(list_pack(P)) :- !, list_pack([list_pack(P)], _).
+row_option(list_reads(R)) :- !, list_reads([list_reads(R)], _).
+row_option(loop(L)) :- !, row_loop(L).
+row_option(O) :-
+    ( row_schedule(O) ; row_mode(O) ), !,
     domain_error(ptx_row_option(use(loop(O))), O).
-ptx_row_option(O) :-
+row_option(O) :-
     domain_error(ptx_row_option, O).
 
-row_loop_form(passes(_)).
-row_loop_form(levels_per_pass(_)).
-row_loop_form(max_ops(_)).
-row_loop_form(in_kernel).
-row_loop_form(trips).
-row_loop_form(host_passes).
+row_loop(L) :- var(L), !, instantiation_error(L).
+row_loop(L) :- row_mode(L), !.
+row_loop(max_ops(N)) :- !, at_least_one(N, max_ops, N).
+row_loop(L) :- row_schedule(L), !, arg(1, L, N), at_least_one(N, loop_option, L).
+row_loop(L) :- domain_error(loop_option, L).
+
+at_least_one(N, Domain, Culprit) :-
+    (   integer(N), N >= 1 -> true ; domain_error(Domain, Culprit) ).
 
 %% ptx_row_id_domain(+Program, +Tables, +Options, -N)
 %  The ID domain 1..N, from an explicit source only, never guessed from
