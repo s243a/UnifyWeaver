@@ -1,6 +1,6 @@
 # Layer-wise word–sense projections in frozen BERT
 
-**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run, the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) and it reproduces Part A's locked run v1; a development pilot has read all 13 layers on the old sentences; a small development pool of new sentences is planned, not written; no new sentence has been run through BERT for it**
+**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run, the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) and it reproduces Part A's locked run v1; a development pilot has read all 13 layers on the old sentences; a development pool of 384 new sentences is written and has passed the first of two blind reviews; no new sentence has been run through BERT for it**
 
 **Question.** BERT turns a word into a different vector at every layer. Can one fixed dictionary of word–sense vectors, built from BERT's own word embeddings, be read from *every* hidden layer through a small projection per layer? If so, at what depth can we recover which word it is, which sense it has, and both together?
 
@@ -210,7 +210,7 @@ Training on the original label when masking has removed the clue would teach gue
 4. **A separate arm teaches uncertainty.** It replaces "no sense loss" with a target of equal probability for the word's senses. That is a training choice, not a fact about the sentence, so it stays out of the main arm.
 5. **C2 trains the word only where the context supports it.** The reviewers list which dictionary words fit the blank naturally. The loss rewards the total probability of that set, and never insists on the original word when others fit too. Where the reviewers disagree, or almost anything fits, the word loss is off. The rule and the "almost anything fits" cutoff are fixed before any test outcome is seen. Recovering the exact original word and recovering any admissible word are two separate scores, with BERT's own masked-word prediction beside them.
 
-A missing clue mark does not prove that no evidence is left. So the reviewers also read a blind sample of the actual masked sentences, and their agreement with the rule is reported. Rows with no visible clue set are scored separately, on a held-out abstention set, and never counted as errors against the original label.
+A missing clue mark does not prove that no evidence is left. So the reviewers also read a blind sample of the actual masked sentences, and their agreement with the rule is reported. Rows with no visible clue set are never counted as errors against the original label. **They aren't proof of missing evidence either** (measured in D4), so they don't count as abstention rows. The abstention set holds only inputs that are *identical* for both senses: every WordPiece at which the two sense sentences of a family differ is hidden, or all context is (C6).
 
 The loss per sentence is word cross-entropy plus sense cross-entropy, each switched as above. With both on and before the sense-count correction, this equals the joint cross-entropy of B2 **[math]**.
 
@@ -243,7 +243,8 @@ Each trained projection is tested on all six conditions separately, with test ma
 | C1 intact | available | available; **the main comparison** |
 | C2 target masked | only as far as the context narrows it | available from context; links to Part A |
 | C3–C5, clue visible | available | available, with less context |
-| C3–C5, clue gone | available | uncertain is the right answer |
+| C3–C5, no marked clue left | available | unknown: something may still show. Reported apart, never scored as an error |
+| Every differing WordPiece hidden | available | uncertain is the right answer, by construction |
 | C6 context masked | available | **control:** no context words, so only priors, position, length and mask pattern |
 | Layer 0, any | available if visible | **control:** no context has been mixed in, only priors and position |
 
@@ -261,7 +262,7 @@ All **[hyp]**. Nothing here is evidence yet.
 | **H4** | One shared, constructed dictionary costs little | Either free-key control is clearly better at most layers. Comparing the two controls shows how much is due to sharing |
 | **H5** | With the word loss on, the freely rotating angles move back inside the arc. In one extra arm without it, they pass the anchor as in A5 and word identity suffers | Angles stay past the anchor, or word identity is unaffected |
 | **H6** | Additive and inside-the-arc rotation perform equivalently, on words chosen for a wide spread of *α* without looking at any contextual score | Their difference leaves a preset equivalence band |
-| **H7** | On rows with no visible clue, intact-only training is overconfident about the sense, and the equal-probability arm is not | Both are equally calibrated |
+| **H7** | On inputs that are identical for both senses (B5), intact-only training is overconfident about the sense, and the equal-probability arm is not | Both are equally calibrated |
 
 **Primary rule (H1).** Halfway dictionary. Average over layers 1 to 12, so that no layer is picked after the fact. For the second half, average the masks within a sentence, then C3, C4 and C5 with equal weight (or C5 one half and the pooled C3 and C4 one half, if the count in B4 shows they are the same), then families with equal weight. Both arms see the same test rows and the same fixed masks. Mixed minus intact-only, paired by family, 10,000 bootstrap draws over families. A manifest fixed before any score lists every sentence, mask, eligible family, layer, weight and δ. A family is eligible if it has an intact sentence and, in each of C3, C4 and C5, one with a clue visible. A missing, extra or repeated score stops the analysis. H1 is supported only if **both** hold:
 
@@ -356,9 +357,9 @@ What it saw **[ours, exploratory]**, on crossed sentences that no arm trained on
 
 ---
 
-# Development pool (step 5a, planned)
+# Development pool (step 5a, one review to go)
 
-*Reviewed by dot on Dec 25: cleared for writing and blind review, not yet for a BERT run.*
+*Plan reviewed by dot on Dec 25: cleared for writing and blind review, not yet for a BERT run. The sentences are written and Claude's review is done (D4). The second review is still to come.*
 
 A small set of new sentences with clue marks. It is the first place where C3 to C5 can run. **It is for development only:** it sizes H1 and tests the writing rules. It can't support any hypothesis, and none of its sentences may enter the locked test.
 
@@ -402,23 +403,39 @@ One family is one word in one scene: **two sense sentences and one neighbour sen
 2. **The C5 phrase covers the same positions** in both sense sentences. If no natural pair allows it, the family is flagged and counted.
 3. **At least two clue sets that share no word**, one of them outside the C5 phrase. Both must read naturally: a weak second clue is never forced in, the scene is replaced instead.
 4. **18 to 26 WordPieces**, so that 15% hides three or four, and **at least two context words that split**. This serves the C3 and C4 comparison and isn't typical of everyday English.
-5. Same scene and same register for both senses. The target appears once.
+5. Same scene and same register for both senses. The target appears once. Register is judged with the target hidden, because the word itself gives it away.
 6. A scene is used for one word only. If one repeats anyway, all its families go into the same fold.
 7. No sentence or scene from Part A, its crossed sets, or the frozen visible-word test ([#4588](https://github.com/s243a/UnifyWeaver/pull/4588)).
 
-**Rule 1 makes two controls exact** **[math]**. With all context hidden (C6), the two sense sentences become the same input. At layer 0, both have the same state at the target for every mask, because only that token, its position and the segment enter. So on C6 at every layer, and on C1 and C2 at layer 0, sense given the word, with ties shared, is exactly one half within each family, by construction. Before any fit, the run checks that these encoded inputs and layer 0 states are identical, and stops if not. The check covers the two sense sentences only, not the neighbour sentence, and not joint accuracy or coverage. In the old sentences these controls were only near chance, or above it (0.58 to 0.73 for raw states on C6).
+**Rule 1 makes two controls exact** **[math]**. With all context hidden (C6), the two sense sentences become the same input. At layer 0, both have the same state at the target for every mask, because only that token, its position and the segment enter. So on C6 at every layer, and on C1 and C2 at layer 0, sense given the word, with ties shared, is exactly one half within each family, by construction. Before any fit, the run checks that these encoded inputs and layer 0 states are identical, and stops if not. The check covers the two sense sentences only, not the neighbour sentence, and not joint accuracy or coverage. Within a family, C3 test masks come from one random stream, so they are the same for both senses. In the old sentences these controls were only near chance, or above it (0.58 to 0.73 for raw states on C6).
 
 C3 masks hide the same positions in both sense sentences. C4 can't promise that, because words split differently. So the baseline that sees only position, length and mask pattern is still reported for every condition.
 
 ## D4. Reviews and counts, before any state
 
 1. **Reading.** Two reviewers from different model families, blind to the intended sense: which sense, is it natural, which register, which words fit the blank (C2).
-2. **Clue test.** Each reviewer sees the target and one clue set, with every other word hidden, and must pick the sense. Then the sentence with all clue sets hidden, where the right answer is "can't tell". A clue set counts only if both reviewers pass it. A sentence whose sense can still be read with all its sets hidden has an unmarked clue and is marked again. Two clue sets make a first workable design. They don't prove that a sentence is hard, or that nothing is left once they are hidden, so the blind reading of actual masked sentences (B5) stays.
+2. **Clue test.** Each reviewer sees the target and one clue set, with every other word hidden, and must pick the sense. A clue set counts only if both reviewers pass it. **Changed after the first round:** the plan also asked that a sentence with all its marked clues hidden be unreadable. That failed for 249 of 256 sentences, because natural sentences carry the sense in many places. So a mark now promises only that a set is *enough*. Instead of that test, each reviewer sees the words that both sense sentences share, which is one input for both senses. A reading there is a leaning of the scene. It is reported and fails nothing. The blind reading of actual masked sentences (B5) stays.
 3. **Two rounds of repair at most.** A family that still fails is dropped. We go on only with at least 96 families, and at least 4 for every word that stays. Otherwise the plan comes back to John.
 4. **Mask count** from the tokenizer and marks alone:
    - at least 90% of families keep a visible clue in each of C3, C4 and C5;
    - **C3 and C4 stay separate only if at least half of the C3 masks leave a word partly hidden,** which C4 never does. Otherwise they are pooled, with the weights B7 already gives. The share is also listed by word and by family;
    - masks are weighted by distinct hidden pieces. Clue-destroying masks are counted and kept out of H1. C5 spans that contain the target are counted apart from those that don't.
+
+**Result of the first review and the count** (Dec 25, [README](https://github.com/s243a/UnifyWeaver/blob/d126944f5/examples/layerwise_word_sense/README.md#development-pool-dev_poolpy-step-5a), [count](https://github.com/s243a/UnifyWeaver/blob/d126944f5/examples/layerwise_word_sense/results/dev_pool_count_v1.json)). All **[ours]**, no BERT:
+
+| Check | Limit | Found |
+|---|---|---|
+| Families that pass Claude's review | at least 96, and 4 per word | 122 of 128, 7 or 8 per word, after two repair rounds |
+| New words that mean roughly what their anchor means | all that stay | 8 of 8 |
+| Families that keep a clue in each of C3, C4 and C5 at 15% | 90% | 100% |
+| C3 masks at 15% that leave a word partly hidden | 50% | 55%, so **C3 and C4 stay separate** |
+| Actual masked sentences read with the intended sense, a marked clue left | reported | 96 of 96 |
+| The same, no marked clue left | reported | 22 of 24, and two "can't tell" |
+
+- **No random mask is free of evidence.** 1,329 of 6,144 C3 and C4 masks hide every marked clue, yet each still shows a WordPiece that differs between the senses. The abstention rows for H7 therefore have to be made on purpose (B5).
+- **In 32 families the shared words alone lean one way** for the reader. Both senses get the same input there, so the best possible score is still one half.
+- **Two rounds of repair are used up.** Six families are dropped by the rule and stay in the file.
+- The first review came from several separate readers of one model family. One of them reported project notes in its start-up context, without labels. A family is kept only if the second reviewer, from another model family, passes it too.
 
 A dry run of the mask code on made-up sentences of this shape (21 WordPieces, two separate clue sets, 4 draws) **[ours]** shows that the rules can be met: a clue survives about 97% of the 15% masks, 85% at 30% and 63% at 50%, and all 300 made-up families are eligible. One split word gives 27% of C3 masks that cut a word (two pieces) or 42% (three pieces). Two split words give 49% to 69%. That is why rule 4 asks for two.
 
@@ -464,7 +481,7 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{\delta}\right)^2$$
 3. **Drafted, in [#4606](https://github.com/s243a/UnifyWeaver/pull/4606).** Code and tests on synthetic data and a tiny random BERT.
 4. **Done, reproduced.** Replication check at layer 12, on John's PC on Dec 25 with locked run v1's own stored states. All 23,500 values of the receipt agree, to within 1.4 × 10⁻¹³ against a limit of 10⁻⁶ set beforehand ([`replication_v1.json`](https://github.com/s243a/UnifyWeaver/blob/52c1226/examples/layerwise_word_sense/results/replication_v1.json)) **[ours]**. This checks the code and adds nothing about BERT.
 5. New sentences, in three parts:
-   - **5a, planned above.** Write and review the development pool and count its masks. No BERT.
+   - **5a, half done.** The pool is written, passed Claude's review and its masks are counted. The second review, by another model family, is next. No BERT.
    - **5b.** Run the pool on John's PC, on his separate word.
    - **5c.** Write and review the fresh test families, then freeze and lock the rules, including δ and the sample size.
 6. One export of all 13 layers, the fits and the locked test.
@@ -475,6 +492,6 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{\delta}\right)^2$$
 
 **What is John's to decide**
 
-1. Whether to go on to step 5a: writing and reviewing the pool. It runs nothing through BERT.
+1. **Decided Dec 25:** the pool is written. The second blind review needs a reader from another model family.
 2. δ: how much accuracy on intact sentences may be given up for robustness. Suggested: 0.05. Best fixed before the pool's scores exist (5b).
 3. Later, the size of the locked test that follows: about 170 to 380 fresh families at δ = 0.05 if the spread is 0.2 to 0.3.
