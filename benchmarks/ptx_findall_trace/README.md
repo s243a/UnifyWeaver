@@ -392,7 +392,7 @@ span_of(X, D)   :- findall(V, child(X, V), L), length(L, N), ( nth0(0, L, A), nt
 ```
 
 CPU sizes are in §10.8; every config's sample matched the reference, SWI and
-the simulator in every role. **No GPU run has been made.** It would answer:
+the simulator in every role. The GPU run was to answer:
 
 - are the reads right on the device (check 27, and the reference check of
   each config's first 16,384 rows);
@@ -404,8 +404,20 @@ the simulator in every role. **No GPU run has been made.** It would answer:
   cost of a workload, not a speedup ([dot]). `dense:6000:32` has every slot
   in use.
 
-On a CUDA machine, from the repo root, with no other GPU work running
-(public synthetic data only):
+**GPU run (550e307, GTX 1660 SUPER, driver 591.74, Dec 25):** the reads are
+right (27 of 27 checks; 0 wrong of 16,384 rows in every role of all three
+workloads, at both JIT levels). `length` runs within 5% of the count, except
+on `dense` at the default JIT (0.149 against 0.121 ms). On 32 slots `last`
+and `span` take at most 0.16 ms more than the count for 262,144 rows, a
+difference between kernels with different answers, not a cost per read
+([dot]). On `powerlaw` (175 slots) `last` is faster than the count in the
+largest batch (4.5 against 12.9 ms) and slower at 16,384 rows; that is
+unexplained, and nothing is chosen from it. Numbers and the follow-up:
+[§10.8](../../docs/proposals/PTX_PREDICATE_BODIES.md); tables:
+[CONSUMERS_TABLES.md](results/CONSUMERS_TABLES.md) and `consumers.jsonl`.
+
+To repeat it on a CUDA machine, from the repo root, with no other GPU work
+running (public synthetic data only):
 
 ```bash
 T=benchmarks/ptx_findall_trace/findall_trace.py; O=~/.cache/ptx_findall_trace

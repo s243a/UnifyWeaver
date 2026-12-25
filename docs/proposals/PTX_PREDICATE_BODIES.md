@@ -30,7 +30,7 @@ site (§10.5). **Exists.**
 
 **Lists read in the row (Dec 25):** `length/2`, `nth0/3` and `nth1/3` on a
 list that a `findall/3` in the same clause built, a head output or not
-(§10.8). **Exists** on the CPU simulator; not yet run on a GPU.
+(§10.8). **Exists**, on the CPU simulator and a GPU (check 27).
 
 **Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
 of passes, and weighs a loop inside the kernel **[John]**. The limit
@@ -1740,9 +1740,35 @@ a second one, and `list` is the list output at `M` for scale):
 instructions because they guard the reads of the slots' values.) The ops
 count towards `loop(max_ops(N))` like any others.
 
-**Not measured:** GPU time. The first run should show `length` level with
-the count, and what the fold costs against storing the list
-([benchmark README](../../benchmarks/ptx_findall_trace/README.md), "Step 5").
+**On the GPU** (550e307, GTX 1660 SUPER, Dec 25): all 27 GPU checks pass,
+and the first 16,384 rows of each workload match the reference in every
+role at both JIT levels. Median kernel ms of 20 trials at 262,144 rows,
+default JIT / JIT level 1:
+
+| workload | `S` | count | `length` | `last` | `span` | list stored |
+|---|---:|---:|---:|---:|---:|---:|
+| matched:6000 | 32 | 0.459 / 0.459 | 0.465 / 0.452 | 0.469 / 0.468 | 0.470 / 0.465 | 1.337 / 1.485 |
+| dense:6000:32 | 32 | 0.121 / 0.117 | 0.149 / 0.117 | 0.277 / 0.192 | 0.213 / 0.236 | 4.098 / 4.179 |
+| powerlaw:6000 | 175 | 12.935 / 12.597 | 13.530 / 13.139 | 4.476 / 4.977 | 15.435 / 10.079 | 12.242 / 12.370 |
+
+- `length` and the count compute the same answer, and run within 5% of each
+  other, except on `dense` at the default JIT (23%, 0.03 ms).
+- On 32 slots `last` and `span` take at most 0.16 ms more than the count
+  for 262,144 rows. That is the observed difference in kernel time, not an
+  isolated cost of a read: the kernels return different answers **[dot]**.
+- **Unexplained:** on 175 slots `last` does more work than the count and
+  takes a third of its time in the largest batch, though it is slower at
+  16,384 rows (0.361 against 0.233 ms). The trials rotate and reverse the
+  roles and the quartiles don't overlap, which makes a simple order effect
+  less likely; it doesn't rule one out or show a cause, and it is one
+  process and one compile of each kernel **[dot]**. No method or option is
+  chosen from it. A follow-up would repeat it in separate processes on the
+  same inputs, compare the whole 262,144-row batch with the reference (the
+  check covers the first 16,384), and read the compiled kernels' registers,
+  spills and memory traffic.
+
+Batches of 1,024 and 16,384, and end-to-end times:
+[results](../../benchmarks/ptx_findall_trace/results/CONSUMERS_TABLES.md).
 
 Tests: `ListReadTest` in `tests/test_ptx_rows.py` (36 predicates against
 SWI, at indexes from -2^24 to past 2^24; capped lists; the order of errors;
@@ -1750,7 +1776,7 @@ a list per call and per level of a recursion; every list option; looped
 passes; random relations; refusals), classifier cases in
 `tests/test_ptx_body_shape.pl`, `list_read_ops`, `list_positions_exact` and
 `list_negative_length` in `tests/test_ptx_row_lower.pl`, the host hand-off
-in `tests/test_ptx_method_policy.py`; GPU check 27 (not yet run).
+in `tests/test_ptx_method_policy.py`; GPU check 27.
 
 ## 11. An in-kernel loop
 
