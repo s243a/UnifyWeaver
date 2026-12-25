@@ -173,7 +173,7 @@ $$\theta(\lambda,\alpha)=\operatorname{atan2}(\lambda\sin\alpha,\;1+\lambda\cos\
 | **Free keys, shared** | a free vector per sense entry, one table for all layers | Control: drops the construction, keeps the sharing |
 | **Free keys, per layer** | a free vector per sense entry *and layer* | Control: drops both |
 
-In both free-key controls the other words stay fixed. Free keys add parameters, so their size is reported beside every comparison.
+In both free-key controls the other words stay fixed. Free keys add parameters, so their size is reported beside every comparison. A word left out of training has no fitted sense keys at all, so its result is listed separately and not read as a limit of the projection.
 
 λ_c, θ_c and the shared free keys are fitted **once, jointly over all layers**, with equal weight per layer. Fitting them per layer would give 13 dictionaries. We report each layer's gradient on them, to show whether a few layers dominate.
 
@@ -184,7 +184,7 @@ Drawn afresh for each sentence in each epoch, from a locked seed:
 | | Input | Share | Hidden | Word loss | Sense loss |
 |---|---|---|---|---|---|
 | C1 | Whole sentence intact | 50% | nothing | on | on |
-| C2 | Target masked, context intact | 15% | the target | admissible-word rule | on, given the word |
+| C2 | Target masked, context intact | 15% | the target | admissible-word rule | on, given the word, if the context supports its sense |
 | C3 | Random single tokens masked | 10% | about 15% of context WordPieces | on | evidence rule |
 | C4 | Random whole words masked | 10% | every piece of chosen words, about 15% of context WordPieces | on | evidence rule |
 | C5 | Random phrase or idiom masked | 10% | one marked phrase, so the length varies | on | evidence rule |
@@ -204,7 +204,7 @@ Training on the original label when masking has removed the clue would teach gue
 2. **Evidence rule for C3 to C5.** If at least one complete clue set is still visible, the gold sense is the target. If none is, the sense loss is off for that sentence.
 3. **C6 has no sense loss either.** Its share of the mixture trains word identity from the word alone.
 4. **A separate arm teaches uncertainty.** It replaces "no sense loss" with a target of equal probability for the word's senses. That is a training choice, not a fact about the sentence, so it stays out of the main arm.
-5. **C2 trains the word only where the context supports it.** The reviewers list which dictionary words fit the blank naturally. The loss rewards the total probability of that set, and never insists on the original word when others fit too. Where the reviewers disagree, or almost anything fits, the word loss is off. BERT's own masked-word prediction is reported beside it.
+5. **C2 trains the word only where the context supports it.** The reviewers list which dictionary words fit the blank naturally. The loss rewards the total probability of that set, and never insists on the original word when others fit too. Where the reviewers disagree, or almost anything fits, the word loss is off. The rule and the "almost anything fits" cutoff are fixed before any test outcome is seen. Recovering the exact original word and recovering any admissible word are two separate scores, with BERT's own masked-word prediction beside them.
 
 A missing clue mark does not prove that no evidence is left. So the reviewers also read a blind sample of the actual masked sentences, and their agreement with the rule is reported. Rows with no visible clue set are scored separately, on a held-out abstention set, and never counted as errors against the original label.
 
@@ -266,7 +266,7 @@ All **[hyp]**. Nothing here is evidence yet.
 
 Joint accuracy can hit its ceiling when the target is visible, so sense given the word is always printed beside it. Per-layer curves are descriptive and get simultaneous bands, since 12 layers give 12 chances to be lucky. H2 to H7 are secondary and cannot rescue H1.
 
-**This needs more sentences than we have.** Rough number of independent test families, giving each half 90% power so that both together keep at least 80%. For the first half, δ is the loss we accept and the true difference is taken as zero. For the second, read δ as the true gain we want to detect.
+**This needs more sentences than we have.** Rough number of independent test families, giving each half 90% power so that both together keep at least 80%. For the first half, δ is the loss we accept and the true difference is taken as zero. For the second, read δ as the smallest gain that would matter, also fixed in advance.
 
 | Spread of the per-family difference (SD) | δ = 0.03 | δ = 0.05 | δ = 0.10 |
 |---|---|---|---|
