@@ -1,0 +1,483 @@
+{
+ "digest": "285f5ef0d14c0a983ff4211ac123962595ca78f6eccc629efa0068199e43eb78",
+ "format": "crossed_freeze_v1",
+ "locked_sha256": "ad1d51840d8cb4f5c74a50d85e710c291a4a70ace12fb7fd9423b623bf902153",
+ "min_families": 16,
+ "register": {
+  "cool/w01": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w02": {
+   "claude": [
+    "casual",
+    "not_casual"
+   ],
+   "gemini": [
+    "casual",
+    "not_casual"
+   ]
+  },
+  "cool/w03": {
+   "claude": [
+    "casual",
+    "not_casual"
+   ],
+   "gemini": [
+    "casual",
+    "not_casual"
+   ]
+  },
+  "cool/w04": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w05": {
+   "claude": [
+    "casual",
+    "not_casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w06": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w07": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w08": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w09": {
+   "claude": [
+    "casual",
+    "not_casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w10": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w11": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w12": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w13": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual",
+    "not_casual"
+   ]
+  },
+  "cool/w14": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w15": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w16": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w17": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w18": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w19": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w20": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w21": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w22": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w23": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "cool/w24": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w01": {
+   "claude": [
+    "casual",
+    "not_casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w02": {
+   "claude": [
+    "casual",
+    "not_casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w03": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w04": {
+   "claude": [
+    "casual",
+    "not_casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w05": {
+   "claude": [
+    "casual",
+    "not_casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w06": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w07": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w08": {
+   "claude": [
+    "casual",
+    "not_casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w09": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w10": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w11": {
+   "claude": [
+    "casual",
+    "not_casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w12": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w13": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w14": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w15": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w16": {
+   "claude": [
+    "casual",
+    "not_casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w17": {
+   "claude": [
+    "casual",
+    "not_casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w18": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w19": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w20": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w21": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w22": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w23": {
+   "claude": [
+    "casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  },
+  "sick/w24": {
+   "claude": [
+    "casual",
+    "not_casual"
+   ],
+   "gemini": [
+    "casual"
+   ]
+  }
+ },
+ "review_sha256": {
+  "crossed_context_v4_claude.jsonl": "c1faae77288b34a7a5ddfcaebd0a958c50035af61a70bbc13eb113aa0c06e91f",
+  "crossed_context_v4_gemini.jsonl": "24b50376f6d5d04bda40c8c41136af283deb5a779bca8287adefe91bf810f0be",
+  "crossed_review_v4_claude.jsonl": "569434dc0c3bf3cf11a8eb8b34e8aae8141d21191425351c44022513d8193ae7",
+  "crossed_review_v4_gemini.jsonl": "51281de107e7a27d634466ee826ff76a1769f9e7ce81a2250136652b9666a08a"
+ },
+ "set": "crossed_v4",
+ "status": {
+  "cool/w01": "matched",
+  "cool/w02": "unmatched",
+  "cool/w03": "reading_fail",
+  "cool/w04": "matched",
+  "cool/w05": "unmatched",
+  "cool/w06": "matched",
+  "cool/w07": "matched",
+  "cool/w08": "matched",
+  "cool/w09": "unmatched",
+  "cool/w10": "matched",
+  "cool/w11": "matched",
+  "cool/w12": "matched",
+  "cool/w13": "unmatched",
+  "cool/w14": "matched",
+  "cool/w15": "matched",
+  "cool/w16": "matched",
+  "cool/w17": "reading_fail",
+  "cool/w18": "matched",
+  "cool/w19": "reading_fail",
+  "cool/w20": "matched",
+  "cool/w21": "matched",
+  "cool/w22": "matched",
+  "cool/w23": "matched",
+  "cool/w24": "matched",
+  "sick/w01": "unmatched",
+  "sick/w02": "unmatched",
+  "sick/w03": "matched",
+  "sick/w04": "unmatched",
+  "sick/w05": "unmatched",
+  "sick/w06": "matched",
+  "sick/w07": "matched",
+  "sick/w08": "unmatched",
+  "sick/w09": "matched",
+  "sick/w10": "matched",
+  "sick/w11": "reading_fail",
+  "sick/w12": "matched",
+  "sick/w13": "matched",
+  "sick/w14": "matched",
+  "sick/w15": "matched",
+  "sick/w16": "unmatched",
+  "sick/w17": "unmatched",
+  "sick/w18": "matched",
+  "sick/w19": "matched",
+  "sick/w20": "matched",
+  "sick/w21": "matched",
+  "sick/w22": "matched",
+  "sick/w23": "matched",
+  "sick/w24": "unmatched"
+ },
+ "targets": {
+  "cool": {
+   "disputed": 0,
+   "matched": 17,
+   "reading_fail": 3,
+   "reading_pass": 21,
+   "register_controlled": "testable",
+   "unmatched": 4
+  },
+  "sick": {
+   "disputed": 0,
+   "matched": 15,
+   "reading_fail": 1,
+   "reading_pass": 23,
+   "register_controlled": "untestable",
+   "unmatched": 8
+  }
+ }
+}

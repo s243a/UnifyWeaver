@@ -250,3 +250,51 @@ with at least 16 independent groups. That holds for cool/chilly (17 groups) and 
 cool/chilly 22, both above 16. The gate needs exactly the two designated passes, each with one
 complete record per triplet.
 
+
+## Locked runner (Dec 24)
+
+`locked_run.py` runs only the preregistered experiment (proposal §5) and refuses anything else.
+
+- It recomputes `results/freeze_v2.json` and `results/ranking_freeze_v1.json` from source and refuses a payload that differs from that recomputation or from its own `locked_sha256`.
+- For each condition (sick/great primary, cool/chilly secondary; k = 0, 2, 6) it fits on that condition's training rows. It selects the checkpoint and fits the abstention threshold on exactly the 105 locked selection rows, then evaluates on the fixed 120 test rows. Before fitting it asserts the rare-positive count per stage (k in training, 0 in selection) and that the k positives come from k families.
+- Abstention, challenge, diagnostic and ranking sentences are only scored, never fitted on. `check_feature_isolation` also requires the tokenized masked-id sequences to be disjoint across parts.
+- Claim 3 scores every locked triplet two ways: on the vectors each head emits, where an abstention or a tie is not a win, and on the oracle-routed gold-sense value. It reports rank, same-candidate control and the register-matched rank subset separately. The paired bootstrap (seed 20261227, 2,000 draws) resamples scene groups once per draw for both arms and carries all of a group's triplets.
+
+After dot's first review (Dec 24) the runner also: accepts only the pinned model, resolved commit and last layer, and checks lexical and initial angles against the frozen preflight; refuses zero or nonfinite vectors and writes JSON with `allow_nan=False`; refuses a tokenized ranking context repeated across scene groups; scores the rare-validation, abstention, challenge and diagnostic rows as report-only; reports per-sense test scores and the primary-only macro, threshold policy, stage families, parameters, ceilings, angles and selected epoch; adds matched triplet coverage; keeps every triplet's outcome; fits the anchor endpoint and scores lexical and masked-state cosine baselines; and uses the locked settings in proposal §5 (10,000 bootstrap draws).
+
+Synthetic tests: `python3 -m unittest tests.test_masked_sense_locked_run -v`. The tiny-BERT export test runs where torch is installed (CI).
+
+Real run, on the PC, CPU only, after review:
+
+```
+python3 examples/masked_sense_mapping/export_features.py --locked --revision 86b5e0934494bd15c9632b12f734a8a67f723594 --out /tmp/locked_features.npz
+python3 examples/masked_sense_mapping/locked_run.py --features /tmp/locked_features.npz --out examples/masked_sense_mapping/results/locked_run_v1.json
+```
+
+## Post-hoc angle readout on locked run v1 (Dec 24, not preregistered)
+
+Locked run v1 (`results/locked_run_v1.json`) did not support the primary: learned beat halfway on one of 22 sick/great rank triplets, 95% CI [0.00, 0.15]. Every arm and the masked-state baseline sit near the ceiling. Following John's idea, as dot refined it, `posthoc_angles.py` adds graded angle readouts. They never change the v1 result or its decision, and nothing is tuned on them.
+
+- It refits each head with the locked settings and refuses unless the refit reproduces the v1 receipt: selected epoch, threshold and every emitted triplet outcome.
+- **Sense rows:** angle from the continuous query q = unit(Wh+b) to the gold centroid, the signed margin over the nearest rival, the centroid separation and margin / separation. Three centroids are reported apart: a priori sense values, the unit mean query of that stage's training rows, and, independent of any head, the unit mean training masked state. An empirical centroid with no training rows (the rare target at k = 0) is unavailable.
+- **Triplets:** margin angle(q, d) − angle(q, p) in degrees, on continuous queries, unthresholded top-sense values, oracle values and the two baselines. Learned − halfway mean margin is bootstrapped by scene group with shared draws.
+
+```
+python3 examples/masked_sense_mapping/posthoc_angles.py --features /tmp/masked_sense_locked_features.npz --out examples/masked_sense_mapping/results/posthoc_angles_v1.json
+```
+
+## Version 2: crossed contexts (Dec 24)
+
+The frozen sets are `crossed_v4.py` (48 2×2 families) and `results/crossed_freeze_v4.json`. The plan and the locked decisions are in proposal §6. `crossed_run.py` refits every head exactly as in v1, and refuses unless each refit reproduces the v1 receipt. It then scores the crossed sentences:
+
+- normalised continuous-query margins against a priori values (tied arms), actual keys (untied arms) and training-only empirical centroids;
+- top-1, coverage, and pair reversal;
+- learned − halfway paired by family, with a 5° separation floor;
+- quad triplet margins on queries, unthresholded and oracle values, and two head-free baselines.
+
+Only the CLI path, after the pinned-model and isolation checks, sets `evidence`.
+
+```
+python3 examples/masked_sense_mapping/export_features.py --crossed --revision 86b5e0934494bd15c9632b12f734a8a67f723594 --out /tmp/masked_sense_crossed_features.npz
+python3 examples/masked_sense_mapping/crossed_run.py --features /tmp/masked_sense_locked_features.npz --crossed-features /tmp/masked_sense_crossed_features.npz --out examples/masked_sense_mapping/results/crossed_run_v1.json
+```
