@@ -44,6 +44,10 @@ jobs:
         run: |
           swipl -g "asserta(user:file_search_path(library, 'src/unifyweaver/core')), use_module('src/unifyweaver/core/recursive_compiler'), test_recursive_compiler, halt."
 
+      - name: Run lazy target loading regression tests
+        run: |
+          swipl -q -g "consult('tests/core/test_lazy_target_loading'), (test_lazy_target_loading -> halt(0) ; halt(1))" -t "halt(1)"
+
       - name: Fetch maraca-pl (Rattle syntax checker)
         run: git submodule update --init --depth 1 tests/rattle_check/maraca-pl
 

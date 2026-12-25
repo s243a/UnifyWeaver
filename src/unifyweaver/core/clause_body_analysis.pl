@@ -91,6 +91,11 @@
 :- dynamic order_independent/1.
 :- dynamic parallel_safe/1.
 
+% Lazy-load target modules so multifile rendering hooks are registered when
+% compile_expression/6 is used without going through recursive_compiler dispatch
+% (and without requiring the former eager imports in recursive_compiler).
+:- use_module(target_registry, [ensure_target_available/1]).
+
 %% Multifile hooks for target-specific rendering
 :- multifile render_output_goal/6.      % +Target, +Goal, +VarMap, -Line, -VarName, -VarMapOut
 :- multifile render_guard_condition/4.  % +Target, +Goal, +VarMap, -CondStr
@@ -812,6 +817,7 @@ compile_multi_clause([Head-Body|Rest], VarMap, Strategy, [Branch|RestBranches]) 
 %  The recursive entry point. Classifies a single goal and dispatches
 %  to target-specific rendering via multifile hooks.
 compile_expression(Target, Goal, VarMap, Code, OutputVars, VarMapOut) :-
+    ensure_target_available(Target),
     %% Strip module qualification
     (Goal = _Module:InnerGoal -> G = InnerGoal ; G = Goal),
     compile_expression_(Target, G, VarMap, Code, OutputVars, VarMapOut).

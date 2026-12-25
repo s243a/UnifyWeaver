@@ -34,7 +34,10 @@
     % Target module linking
     target_module/2,            % target_module(Target, Module)
     compile_to_target/4,        % compile_to_target(Target, Pred/Arity, Options, Code)
-    
+    ensure_target_available/1,  % ensure_target_available(+Target)
+    ensure_target_module_available/2, % ensure_target_module_available(+Target, +Module)
+    load_all_compiler_targets/0, % compatibility: eagerly load former recursive_compiler imports
+
     % Capability queries
     target_has_capability/2,    % target_has_capability(Target, Capability)
     targets_with_capability/2   % targets_with_capability(Capability, Targets)
@@ -261,6 +264,7 @@ target_module(wam_c, wam_c_target).
 target_module(wam_cpp, wam_cpp_target).
 target_module(csharp, csharp_target).
 target_module(csharp_native, csharp_native_target).
+target_module(csharp_query, csharp_query_target).
 target_module(fsharp, fsharp_target).
 target_module(powershell, powershell_target).
 target_module(java, java_target).
@@ -294,6 +298,9 @@ target_module(wam_fsharp, wam_fsharp_target).
 target_module(llvm, llvm_target).
 target_module(wat, wat_target).
 target_module(sql, sql_target).
+target_module(cpp, cpp_target).
+target_module(vbnet, vbnet_target).
+target_module(ilasm, ilasm_target).
 target_module(wam_circuit, wam_circuit_target).
 
 %% Directory of this file, recorded at load time, so target modules can be
@@ -314,6 +321,9 @@ target_module(wam_circuit, wam_circuit_target).
 %  import list: compile_to_target/4 always calls Module:compile_predicate/3,
 %  and several targets export compile_predicate/3, so importing them into
 %  this module would collide.
+%
+%  Prefer ensure_target_available/1 when a missing module must be reported
+%  as target_unavailable rather than silently skipped.
 ensure_target_module_loaded(Module) :-
     (   module_property(Module, file(_))
     ->  true
@@ -324,12 +334,152 @@ ensure_target_module_loaded(Module) :-
     ;   true
     ).
 
+%% ensure_target_available(+Target)
+%  Load the Prolog module for Target on demand. Succeeds for bash without
+%  loading a target module (bash uses stream_compiler / advanced paths).
+%  When the module file or a transitive dependency is missing, prints a
+%  clear message and throws error(target_unavailable(Target), _).
+ensure_target_available(bash) :- !.
+ensure_target_available(Target) :-
+    (   target_module(Target, Module)
+    ->  ensure_target_module_available(Target, Module)
+    ;   report_target_unavailable(Target)
+    ).
+
+%% ensure_target_module_available(+Target, +Module)
+%  Load Module from ../targets/ if needed. Target is the user-facing name
+%  used in error messages (may differ from Module, e.g. csharp vs csharp_target).
+%
+%  SWI-Prolog only *warns* when a directive use_module/1,2 inside a target
+%  file fails (missing peer target); loading continues. So we preflight
+%  known target->target dependencies (target_module_depends/2) before
+%  use_module/2, instead of making those peer imports lazy inside each
+%  *_target.pl file.
+ensure_target_module_available(Target, Module) :-
+    (   module_property(Module, file(_))
+    ->  true
+    ;   ensure_target_module_sources_present(Target, Module),
+        registry_source_dir(Dir),
+        atomic_list_concat([Dir, '/../targets/', Module], Base),
+        catch(
+            use_module(Base, []),
+            Error,
+            (   is_missing_target_source_error(Error)
+            ->  report_target_unavailable(Target)
+            ;   throw(Error)
+            )
+        )
+    ).
+
+%% ensure_target_module_sources_present(+Target, +Module)
+%  Fail with target_unavailable if Module or any known transitive target
+%  dependency module file is missing from ../targets/.
+ensure_target_module_sources_present(Target, Module) :-
+    findall(Dep, target_module_closure(Module, Dep), Deps0),
+    sort([Module|Deps0], Deps),
+    registry_source_dir(Dir),
+    (   member(Dep, Deps),
+        atomic_list_concat([Dir, '/../targets/', Dep], Base),
+        \+ exists_source(Base)
+    ->  report_target_unavailable(Target)
+    ;   true
+    ).
+
+%% target_module_depends(?Module, ?DepModules)
+%  Peer target modules that Module loads at the top level. Kept here so
+%  omitted filtered archives get a clear target_unavailable error even
+%  when SWI would only warn on a failed directive use_module.
+target_module_depends(csharp_query_target, [csharp_target]).
+target_module_depends(csharp_target, [csharp_native_target]).
+target_module_depends(clojurescript_target, [clojure_target]).
+target_module_depends(typr_target, [r_target]).
+target_module_depends(wat_target, [llvm_target]).
+target_module_depends(rust_target, [wam_target, wam_rust_target]).
+target_module_depends(vanilla_js_target, [typescript_target]).
+
+%% target_module_closure(+Module, -Dep)
+%  Transitive closure of target_module_depends/2 (excluding Module itself).
+target_module_closure(Module, Dep) :-
+    target_module_depends(Module, Deps),
+    member(D0, Deps),
+    (   Dep = D0
+    ;   target_module_closure(D0, Dep)
+    ).
+
+%% report_target_unavailable(+Target)
+%  Print a clear unavailable message and throw target_unavailable/1.
+report_target_unavailable(Target) :-
+    format(user_error,
+           'Error: target ~w is not available in this installation~n',
+           [Target]),
+    throw(error(target_unavailable(Target),
+                context(target_registry:ensure_target_available/1,
+                        'target is not available in this installation'))).
+
+%% is_missing_target_source_error(+Error)
+%  True for existence_error(source_sink, _) from a missing target file or
+%  a missing transitive dependency loaded via use_module/1,2.
+is_missing_target_source_error(error(existence_error(source_sink, _), _)).
+
+%% load_all_compiler_targets
+%  Compatibility helper: eagerly load every target module that
+%  recursive_compiler historically imported at load time. Call this when
+%  code relied on that side effect (e.g. multifile compile_expression hooks
+%  registered by target modules) without going through compile_recursive/3.
+load_all_compiler_targets :-
+    compiler_target_modules(Modules),
+    maplist(load_compiler_target_module_best_effort, Modules).
+
+%% compiler_target_modules(-Modules)
+%  Modules formerly eagerly imported by recursive_compiler.pl.
+compiler_target_modules([
+    awk_target,
+    csharp_query_target,
+    csharp_native_target,
+    go_target,
+    rust_target,
+    java_target,
+    kotlin_target,
+    scala_target,
+    clojure_target,
+    clojurescript_target,
+    jython_target,
+    elixir_target,
+    typr_target,
+    r_target,
+    c_target,
+    haskell_target,
+    fsharp_target,
+    lua_target,
+    cpp_target,
+    ruby_target,
+    perl_target,
+    typescript_target,
+    python_target,
+    wat_target,
+    jamaica_target,
+    krakatau_target,
+    llvm_target,
+    vbnet_target,
+    ilasm_target
+]).
+
+load_compiler_target_module_best_effort(Module) :-
+    (   module_property(Module, file(_))
+    ->  true
+    ;   registry_source_dir(Dir),
+        atomic_list_concat([Dir, '/../targets/', Module], Base),
+        exists_source(Base)
+    ->  catch(use_module(Base, []), _, true)
+    ;   true
+    ).
+
 %% compile_to_target(+Target, +Pred/Arity, +Options, -Code)
 %  Unified dispatch to target modules.
 %
 compile_to_target(Target, PredArity, Options, Code) :-
     (   target_module(Target, Module)
-    ->  ensure_target_module_loaded(Module),
+    ->  ensure_target_module_available(Target, Module),
         Module:compile_predicate(PredArity, Options, Code)
     ;   format('Error: No module registered for target ~w~n', [Target]),
         fail
