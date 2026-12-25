@@ -41,7 +41,11 @@
     wam_classify_constant_token/2,
     wam_tokenize_line/2
 ]).
-:- use_module('../targets/wam_rust_reg', [rust_reg_literal/2]).
+:- use_module('../targets/wam_rust_reg', [
+    rust_reg_literal/2,
+    rust_wam_fit_registers/3,
+    rust_wam_max_x/2
+]).
 :- use_module('../targets/wam_rust_lowered_emitter', [
     wam_rust_lowerable/3,
     lower_predicate_to_rust/4,
@@ -8906,7 +8910,8 @@ foreign_wrapper_setup(Pred/Arity, WamCode, Options, InstrSetup, Setup, RunExpr) 
         rust_foreign_setup_code(SetupOps, Setup),
         format(string(RunExpr),
             'vm.execute_foreign_predicate("~w", ~w)', [EntryPred, EntryArity])
-    ;   wam_code_to_rust_instructions(WamCode, Pred/Arity, Options, InstrLiterals, LabelLiterals),
+    ;   rust_wam_fit_registers(Pred/Arity, WamCode, FitCode),
+        wam_code_to_rust_instructions(FitCode, Pred/Arity, Options, InstrLiterals, LabelLiterals),
         format(string(InstrSetup),
 '    let code: Vec<Instruction> = vec![
 ~w
@@ -10596,11 +10601,28 @@ pub fn shared_wam_program() -> (Vec<Instruction>, HashMap<String, usize>) {
     % D147: crate-level program_predicate_known/1 and the `unknown` policy
     % referenced by the runtime's unresolved-goal handler.
     rust_unknown_procedure_fn(Predicates, Classified, Options, UnknownCode),
+    % D160: the highest X register, for the machine switch (cell_wam.rs).
+    rust_program_max_x_const(Classified, MaxXCode),
     % (LoweredDispatchCode was built before the shared table, above.)
     rust_label_not_builtin_fn(Predicates, NotBuiltinCode),
-    format(string(Code), "~w\n\n~w\n\n~w\n\n~w\n\n~w",
+    format(string(Code), "~w\n\n~w\n\n~w\n\n~w\n\n~w\n\n~w",
            [Body1, DispatchCode, LoweredDispatchCode, NotBuiltinCode,
-            UnknownCode]).
+            UnknownCode, MaxXCode]).
+
+%% rust_program_max_x_const(+Classified, -Code)
+%  D160: emit `PROGRAM_MAX_X`, the highest X register of the program's WAM
+%  code (shared table and lowered functions).
+rust_program_max_x_const(Classified, Code) :-
+    findall(X, ( member(C, Classified),
+                 rust_r0a_classified_wam(C, _, _, WamCode, _),
+                 rust_wam_max_x(WamCode, X) ), Xs),
+    max_list([0|Xs], MaxX),
+    format(string(Code),
+'/// D160: the highest X register the compiled program uses. A program that
+/// needs more than the heap-cell machine has runs on the `Value` machine
+/// (state::cell_wam::delegate_top_level).
+#[allow(dead_code)]
+pub const PROGRAM_MAX_X: usize = ~w;', [MaxX]).
 
 %% rust_unknown_procedure_fn(+Predicates, +Classified, +Options, -Code)
 %  D147: emit
@@ -12239,7 +12261,9 @@ classify_predicates([PredIndicator|Rest], Options, [Entry|RestEntries]) :-
         % seen inside an if-then-else/disjunction and read after it (Rust
         % only; the shared compiler is unchanged). Feeds both the shared
         % instruction table and the lowered emitter.
-        rust_ite_init_permanent_vars(WamCode0, WamCode),
+        rust_ite_init_permanent_vars(WamCode0, WamCode1),
+        % D160: refuse a predicate whose registers fit neither machine.
+        rust_wam_fit_registers(Pred/Arity, WamCode1, WamCode),
         (   option(foreign_lowering(ForeignSpec), Options),
             rust_foreign_spec(Pred/Arity, ForeignSpec, _, _)
         ->  % Foreign-lowered: compile individually (not shared WAM)

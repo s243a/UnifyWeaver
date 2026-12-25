@@ -2092,3 +2092,53 @@ fn forall_and_bagof_stopped_by_the_step_limit_publish_nothing() {
         assert!(limited > 0 && complete > 0, "{}: limited {} complete {}", clause, limited, complete);
     }
 }
+
+// ---------------------------------------------------------------------------
+// D160: the end of the register file.
+// ---------------------------------------------------------------------------
+
+/// A program of one clause, `t(R) :- R = f(x)`, that builds the compound in
+/// register `r` first.
+fn via_register(r: Reg) -> CellWam {
+    let code = vec![
+        Instruction::PutConstant(Value::Atom("x".into()), r),
+        Instruction::PutStructure(Functor::new("f/1"), Reg::a(2)),
+        Instruction::SetValue(r),
+        Instruction::BuiltinCall("=/2".to_string(), 2),
+        Instruction::Proceed,
+    ];
+    let mut labels = HashMap::new();
+    labels.insert("t/1".to_string(), 1);
+    CellWam::new(WamState::new(code, labels))
+}
+
+#[test]
+fn the_last_x_register_holds_its_value() {
+    assert_eq!(Reg::x(CELLS_MAX_X as u16).flat(), NREGS - 1);
+    let mut cw = via_register(Reg::x(CELLS_MAX_X as u16));
+    let out = cw.call_with_out("t/1", &[], OUT).expect("label").expect("answer");
+    assert_eq!(out.to_string(), "f(x)");
+}
+
+#[test]
+#[should_panic(expected = "register slot 200 is past the 200 A/X slots")]
+fn a_write_past_the_last_x_register_stops_the_run() {
+    let mut cw = via_register(Reg::x(CELLS_MAX_X as u16 + 1));
+    cw.call_with_out("t/1", &[], OUT);
+}
+
+#[test]
+#[should_panic(expected = "is past the 200 A/X slots")]
+fn a_goal_with_more_than_200_arguments_stops_the_run() {
+    let mut cw = via_register(Reg::x(1));
+    let args: Vec<Value> = (0..201).map(Value::Integer).collect();
+    cw.call_with_out("t/1", &args, OUT);
+}
+
+#[test]
+fn only_programs_that_fit_run_on_cells() {
+    assert!(program_fits(0));
+    assert!(program_fits(100));
+    assert!(!program_fits(101));
+    assert!(!program_fits(500));
+}

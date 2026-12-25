@@ -725,7 +725,12 @@ pub const MAX_REGS: usize = 600;
 /// D121: the A/X register window, `regs[0..AX_REGS]` (A* = 0..99, X* =
 /// 100..199). This is the slice a choice point saves (`save_regs`) and
 /// backtracking resets (`restore_regs`). Y registers live in env frames.
-pub const AX_REGS: usize = 200;
+///
+/// D160: a program with a clause that uses X101 or above (`PROGRAM_MAX_X`)
+/// gets the whole register file as its window (X* = 100..599). With 200 slots
+/// a choice point did not save X101 and up, and code run between the choice
+/// point and the retry could leave its own values there.
+pub const AX_REGS: usize = if crate::PROGRAM_MAX_X > 100 { MAX_REGS } else { 200 };
 const AX_WORDS: usize = (AX_REGS + 63) / 64;
 
 /// D121: dirty mask over the A/X register window.
