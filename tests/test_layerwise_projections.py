@@ -448,15 +448,15 @@ class Metrics(unittest.TestCase):
         """Joint credit per locked key for a mixed arm that is d better per condition."""
         rng, mixed, intact = np.random.default_rng(seed), {}, {}
         for c, cell in man["cells"].items():
-            intact[c] = {tuple(k): np.array([0.0, 0.7, 0.7]) for k, _, _ in cell}
-            mixed[c] = {k: v + np.array([9.0, d[c], d[c]]) + 0.1 * rng.normal(size=3) for k, v in intact[c].items()}
+            intact[c] = {tuple(k): np.array([0.0, 0.4, 0.4]) for k, _, _ in cell}
+            mixed[c] = {k: np.clip(v + np.array([1.0, d[c], d[c]]) + 0.05 * rng.normal(size=3), 0, 1) for k, v in intact[c].items()}
         return mixed, intact
 
     def test_primary_rule_needs_both_halves(self):
         man = self.h1_case()
         self.assertEqual((len(man["families"]), man["ineligible"]), (149, ["f149"]))
         run = lambda c1, p: Me.h1_decision(  # noqa: E731
-            man, *self.scores(man, {"C1": c1, "C3": p, "C4": p, "C5": p}), draws=2000)
+            man, *self.scores(man, {"C1": c1, "C3": p, "C4": p, "C5": p}), locked=man["sha256"], draws=2000)
         self.assertTrue(run(0.0, 0.1)["supported"])
         self.assertFalse(run(-0.1, 0.1)["supported"])   # loses too much on intact sentences
         self.assertFalse(run(0.0, 0.0)["supported"])    # no gain on masked ones
@@ -466,7 +466,7 @@ class Metrics(unittest.TestCase):
 
     def test_primary_rule_refuses_anything_but_the_locked_tests(self):
         man = self.h1_case()
-        a = dict(draws=100)
+        a = dict(locked=man["sha256"], draws=100)
         d = {"C1": 0.0, "C3": 0.1, "C4": 0.1, "C5": 0.1}
         mixed, intact = self.scores(man, d)
         gone = {**mixed, "C3": dict(list(mixed["C3"].items())[1:])}
@@ -478,11 +478,17 @@ class Metrics(unittest.TestCase):
                        {"layers": [2]}, {"delta": 0.5}):
             with self.assertRaises(ValueError):
                 Me.h1_decision({**man, **change}, mixed, intact, **a)
+        other = self.h1_case(layers=[2])             # agrees with its own digest, but was not locked
+        with self.assertRaises(ValueError):
+            Me.h1_decision(other, mixed, intact, **a)
+        k = next(iter(mixed["C1"]))
+        for v in (np.nan, -0.1, 1.1):
+            with self.assertRaises(ValueError):
+                Me.h1_decision(man, {**mixed, "C1": {**mixed["C1"], k: np.array([v, 0.5, 0.5])}}, intact, **a)
 
     def test_pooled_conditions_share_one_weight(self):
         d = {"C1": 0.0, "C3": 0.4, "C4": 0.4, "C5": 0.0}
-        a = dict(draws=200)
-        got = [Me.h1_decision(m, *self.scores(m, d), **a)["partial"]["diff"]
+        got = [Me.h1_decision(m, *self.scores(m, d), locked=m["sha256"], draws=200)["partial"]["diff"]
                for m in (self.h1_case(), self.h1_case(pool=True))]
         self.assertAlmostEqual(got[0], 0.8 / 3, delta=0.02)
         self.assertAlmostEqual(got[1], 0.2, delta=0.02)
@@ -596,10 +602,10 @@ class PlantedWorld(unittest.TestCase):
             for c in locked:
                 ts = [x for x in self.tests[c, None if c in ("C1", "C5") else 0.15] if x.key in locked[c]]
                 got[arm][c] = Me.collect(ts, self.score(arm, ts)["joint"])
-        r = Me.h1_decision(man, got["mixed"], got["intact"], draws=500)
+        r = Me.h1_decision(man, got["mixed"], got["intact"], locked=man["sha256"], draws=500)
         self.assertIn(r["supported"], (True, False))
         self.assertEqual(r["families"], len(man["families"]))
-        same = Me.h1_decision(man, got["mixed"], got["mixed"], draws=500)
+        same = Me.h1_decision(man, got["mixed"], got["mixed"], locked=man["sha256"], draws=500)
         self.assertEqual((same["partial"]["diff"], same["supported"]), (0.0, False))
 
 
@@ -645,6 +651,12 @@ class Export(unittest.TestCase):
         self.assertEqual((len(same["keys"]), same["distinct_inputs"]), (7, 6))
         H = X.layer_states(self.model, self.tok.pad_token_id, same)
         np.testing.assert_array_equal(H[6], H[0])
+        # The same sentence about another of its words is still the same sentence.
+        about = M.Row("o", self.rows[0].words, 1, "band", None, "z")
+        with self.assertRaises(ValueError):
+            X.manifest(self.tok, [self.rows[0], about], {"a": "train", "o": "test"}, [("a", ()), ("o", ())])
+        both = X.manifest(self.tok, [self.rows[0], about], {"a": "train", "o": "train"}, [("a", ()), ("o", ())])
+        self.assertEqual(both["distinct_inputs"], 2)
         # Different sentences can become one input once their differences are hidden.
         near = M.Row("n", tuple("that band was so sick last boat .".split()), 4, "sick", "great", "z")
         with self.assertRaises(ValueError):
@@ -662,34 +674,40 @@ class Export(unittest.TestCase):
     def test_file_is_bound_to_model_inputs_and_states(self):
         with tempfile.TemporaryDirectory() as tmp:
             p = Path(tmp) / "s.npz"
-            X.export(p, self.model, self.tok, "tiny", None, self.man, expect=self.who)
-            keys, H, meta = X.load(p, self.man, expect=self.who)
+            lock = dict(locked=self.man["sha256"])
+            X.export(p, self.model, self.tok, "tiny", None, self.man, expect=self.who, **lock)
+            keys, H, meta = X.load(p, self.man, expect=self.who, **lock)
             self.assertEqual(keys, self.keys)
             np.testing.assert_allclose(H, self.H, atol=1e-5)
             for k in X.IDENTITY:                             # any other model, commit, vocabulary or table
                 with self.assertRaises(ValueError, msg=k):
-                    X.load(p, self.man, expect={**self.who, k: "other"})
+                    X.load(p, self.man, expect={**self.who, k: "other"}, **lock)
                 with self.assertRaises(ValueError, msg=k):
                     X.export(Path(tmp) / "n.npz", self.model, self.tok, "tiny", None, self.man,
-                             expect={**self.who, k: "other"})
+                             expect={**self.who, k: "other"}, **lock)
             self.assertFalse((Path(tmp) / "n.npz").exists())
             with self.assertRaises(ValueError):              # another order of the same inputs
-                X.load(p, X.manifest(self.tok, self.rows, self.parts, self.keys[::-1]), expect=self.who)
+                X.load(p, X.manifest(self.tok, self.rows, self.parts, self.keys[::-1]), expect=self.who, **lock)
+            other = X.manifest(self.tok, self.rows, self.parts, self.keys[::-1])
+            with self.assertRaises(ValueError):              # locked, but not the one that was exported
+                X.load(p, other, expect=self.who, locked=other["sha256"])
             with self.assertRaises(ValueError):              # an edited manifest
-                X.load(p, {**self.man, "positions": [1] * 6}, expect=self.who)
+                X.load(p, {**self.man, "positions": [1] * 6}, expect=self.who, **lock)
             for change in ("scale", "zero", "nan"):
                 H2 = H.copy()
                 H2[2, 1] = {"scale": H2[2, 1] * 1.01, "zero": 0.0, "nan": np.nan}[change]
                 m2 = dict(meta) if change == "scale" else dict(meta, H_sha256=X.sha(H2))
                 np.savez(p, H=H2, meta=np.array(json.dumps(m2)))
                 with self.assertRaises(ValueError, msg=change):
-                    X.load(p, self.man, expect=self.who)
+                    X.load(p, self.man, expect=self.who, **lock)
 
     def test_the_real_pin_refuses_a_tiny_model(self):
         pin = X.pinned()
+        self.assertEqual((pin["layers"], pin["hidden"]), (13, 768))
         self.assertEqual(pin["resolved_commit"], "86b5e0934494bd15c9632b12f734a8a67f723594")
         with self.assertRaises(ValueError):
-            X.export("/dev/null", self.model, self.tok, "bert-base-uncased", pin["revision"], self.man, expect=pin)
+            X.export("/dev/null", self.model, self.tok, "bert-base-uncased", pin["revision"], self.man, expect=pin,
+                     locked=self.man["sha256"])
 
 
 if __name__ == "__main__":

@@ -110,7 +110,7 @@ def collect(tests, values):
 
 def locked_family_scores(cell, scores, *, n_layers):
     """cell: one condition of masking.h1_manifest. scores: {test key: (L,)}. Every
-    locked key must be there once, finite, with every layer, and nothing else.
+    locked key must be there once, from 0 to 1, with every layer, and nothing else.
     Mean over a sentence's masks, then over the family's sentences."""
     want = [(tuple(k), fam) for k, fam, _ in cell]
     if len({k for k, _ in want}) != len(want):
@@ -121,8 +121,8 @@ def locked_family_scores(cell, scores, *, n_layers):
     by_row, fam_of = {}, {}
     for k, fam in want:
         v = np.asarray(scores[k], dtype=float)
-        if v.shape != (n_layers,) or not np.all(np.isfinite(v)):
-            raise ValueError(f"{k}: needs {n_layers} finite layer scores")
+        if v.shape != (n_layers,) or not np.all((v >= 0) & (v <= 1)):   # also refuses NaN
+            raise ValueError(f"{k}: needs {n_layers} layer scores between 0 and 1")
         by_row.setdefault(k[0], []).append(v)
         if fam_of.setdefault(k[0], fam) != fam:
             raise ValueError(f"{k[0]} is in two families")
@@ -143,12 +143,13 @@ def paired_bootstrap(diff, *, draws=10000, seed=0):
     return diff.mean(0), lo, hi, b
 
 
-def h1_decision(manifest, mixed, intact, *, draws=10000, seed=0):
+def h1_decision(manifest, mixed, intact, *, locked, draws=10000, seed=0):
     """The primary rule. mixed and intact: {condition: {test key: (L,) joint
     credit}} for C1, C3, C4 and C5. The manifest was fixed from the masks before
-    any score, and names every test, family, weight and layer, and delta."""
-    if digest({k: v for k, v in manifest.items() if k != "sha256"}) != manifest["sha256"]:
-        raise ValueError("the manifest was changed after it was locked")
+    any score, and names every test, family, weight and layer, and delta. locked: its
+    digest, written down outside the manifest when it was locked."""
+    if not manifest["sha256"] == locked == digest({k: v for k, v in manifest.items() if k != "sha256"}):
+        raise ValueError("this is not the locked manifest")
     if set(manifest["cells"]) != {"C1", "C3", "C4", "C5"} or abs(sum(manifest["weights"].values()) - 1) > 1e-9:
         raise ValueError("the manifest needs C1, C3, C4 and C5, and weights that add to 1")
     delta, layers, n_layers = manifest["delta"], manifest["layers"], manifest["n_layers"]

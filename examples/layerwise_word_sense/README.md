@@ -63,15 +63,16 @@ here are for a pilot, which reports this curve for BERT beside a low-rank projec
   partly masked ones with a clue still visible, the same in every training arm. Target-masked and
   context-masked sentences are reported but never used to pick.
 - **The primary test is locked first.** A manifest lists every sentence, mask, family, layer, weight
-  and δ before any score exists. A missing, extra or repeated score stops the analysis.
+  and δ before any score exists. Its digest is kept apart from it and asked for again at scoring. A missing, extra or repeated score stops the analysis.
 - **C3 and C4 can share one weight.** `inventory` counts, from the tokenizer and the clue marks
   alone, how often a whole-word mask is one that single-token masking could also have made. If nearly all are,
   `pool_c3_c4` gives the pair half the weight instead of two thirds. This is decided before locking.
 - **Exports are bound.** The model's resolved commit, vocabulary and input table must match the
-  dictionary check. At load, the inputs are rebuilt and compared, and states must be finite and
-  nonzero. One encoded input may not appear in two parts, such as training and test.
+  dictionary check. At load, the inputs are rebuilt and compared, and states must be finite,
+  nonzero and of the expected shape. One encoded sentence may not appear in two parts, such as training and test.
 - **Free keys move even without examples.** Every word loss pushes them away through the softmax.
-  `key_exposure` counts, per sense, the rows that pull toward it and the rows that only push.
+  `key_exposure` counts, per sense, the rows with a term that pulls toward it and the rows with
+  only terms that push. It does not measure the gradient's sign.
 
 ## Running
 

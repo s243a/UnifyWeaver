@@ -219,8 +219,9 @@ class Lens:
 
 
 def key_exposure(dic, batches):
-    """How often each sense entry was trained toward, and how often only pushed
-    away. A free key with no positive rows still moves: every row with a word loss
+    """How many rows give each sense entry a positive term, and how many only a
+    negative one. These count which loss terms apply, not the sign of the measured
+    gradient. A free key with no positive rows still moves: every row with a word loss
     pushes it down through the softmax, and so does every other sense of its word."""
     pos, neg = np.zeros(len(dic), int), np.zeros(len(dic), int)
     for T in batches:

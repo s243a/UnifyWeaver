@@ -27,7 +27,8 @@ import numpy as np
 FORMAT = "layerwise_states/1"
 DTYPE = np.float32
 CHECK = Path(__file__).resolve().parent / "results" / "dictionary_check_v1.json"
-IDENTITY = ("model", "revision", "resolved_commit", "vocab_sha256", "embedding_sha256")
+CHECKED = ("model", "revision", "resolved_commit", "vocab_sha256", "embedding_sha256")
+IDENTITY = CHECKED + ("layers", "hidden")
 
 
 def sha(x):
@@ -53,9 +54,9 @@ def tokenize(tok, row):
 
 
 def pinned():
-    """The model identity that the dictionary check ran on."""
+    """The model that the dictionary check ran on: 13 states of 768 numbers."""
     r = json.loads(CHECK.read_text())
-    return {k: r[k] for k in IDENTITY}
+    return dict({k: r[k] for k in CHECKED}, layers=13, hidden=768)
 
 
 def identity(model, tok, name, revision):
@@ -63,13 +64,14 @@ def identity(model, tok, name, revision):
     E = model.get_input_embeddings().weight.detach().float().cpu().numpy()
     return {"model": name, "revision": revision,
             "resolved_commit": getattr(model.config, "_commit_hash", None),
-            "vocab_sha256": sha(sorted(tok.get_vocab().items())), "embedding_sha256": sha(E)}
+            "vocab_sha256": sha(sorted(tok.get_vocab().items())), "embedding_sha256": sha(E),
+            "layers": model.config.num_hidden_layers + 1, "hidden": model.config.hidden_size}
 
 
 def manifest(tok, rows, parts, keys):
     """parts: {row id: part name}. keys: distinct (row id, hidden positions).
     -> the encoded input and target position of every variant, before any model
-    runs. Refuses one encoded input in two parts."""
+    runs. Refuses one encoded sentence in two parts, whatever its target word."""
     by_id = {r.rid: r for r in rows}
     if len(by_id) != len(rows):
         raise ValueError("duplicate row id")
@@ -81,7 +83,7 @@ def manifest(tok, rows, parts, keys):
     if {k[0] for k in keys} - set(by_id):
         raise ValueError("a variant names an unknown row")
     enc = {rid: tokenize(tok, by_id[rid]) for rid in {k[0] for k in keys}}
-    seqs, pos, where = [], [], {}
+    seqs, pos, where = [], [], {}   # where: encoded sentence -> its parts
     for rid, hidden in keys:
         ids, pieces = enc[rid]
         if any(not 0 <= p < len(ids) for p in hidden) or list(hidden) != sorted(set(hidden)):
@@ -90,12 +92,12 @@ def manifest(tok, rows, parts, keys):
         seqs.append([tok.cls_token_id] + [tok.mask_token_id if p in gone else i for p, i in enumerate(ids)]
                     + [tok.sep_token_id])
         pos.append(1 + sum(pieces[:by_id[rid].target]))
-        where.setdefault((tuple(seqs[-1]), pos[-1]), set()).add(parts[rid])
+        where.setdefault(tuple(seqs[-1]), set()).add(parts[rid])
     shared = [v for v in where.values() if len(v) > 1]
     if shared:
-        raise ValueError(f"{len(shared)} encoded inputs appear in more than one part, first in {sorted(shared[0])}")
+        raise ValueError(f"{len(shared)} encoded sentences appear in more than one part, first in {sorted(shared[0])}")
     out = {"keys": [[r, list(h)] for r, h in keys], "sequences": seqs, "positions": pos,
-           "parts": [parts[r] for r, _ in keys], "distinct_inputs": len(where)}
+           "parts": [parts[r] for r, _ in keys], "distinct_inputs": len({(tuple(s), p) for s, p in zip(seqs, pos)})}
     out["sha256"] = sha(out)
     return out
 
@@ -134,6 +136,13 @@ def layer_states(model, pad_id, man, *, batch_size=64):
     return out[of]
 
 
+def check_manifest(man, locked):
+    """locked: the digest written down when the manifest was locked, kept outside the
+    manifest. A manifest that only agrees with its own digest proves nothing."""
+    if not man["sha256"] == locked == sha({k: v for k, v in man.items() if k != "sha256"}):
+        raise ValueError("this is not the locked manifest")
+
+
 def check_states(H):
     if H.dtype != DTYPE or not np.all(np.isfinite(H)):
         raise ValueError("a state is not finite float32")
@@ -141,26 +150,27 @@ def check_states(H):
         raise ValueError("a state is zero")
 
 
-def export(path, model, tok, name, revision, man, *, expect):
-    """expect: the pinned identity (pinned()), checked before the model runs."""
-    if sha({k: v for k, v in man.items() if k != "sha256"}) != man["sha256"]:
-        raise ValueError("the manifest was changed")
+def export(path, model, tok, name, revision, man, *, expect, locked):
+    """expect: the pinned identity (pinned()), checked before the model runs.
+    locked: see check_manifest."""
+    check_manifest(man, locked)
     who = identity(model, tok, name, revision)
     wrong = {k: (who[k], expect.get(k)) for k in IDENTITY if who[k] != expect.get(k)}
     if wrong:
         raise ValueError(f"not the pinned model: {wrong}")
     H = layer_states(model, tok.pad_token_id, man)
+    if H.shape != (len(man["keys"]), who["layers"], who["hidden"]):
+        raise ValueError(f"states of shape {H.shape}")
     meta = dict(who, format=FORMAT, manifest_sha256=man["sha256"], H_sha256=sha(H), shape=list(H.shape),
                 distinct_inputs=man["distinct_inputs"])
     np.savez(path, H=H, meta=np.array(json.dumps(meta)))
     return meta
 
 
-def load(path, man, *, expect):
+def load(path, man, *, expect, locked):
     """-> (keys, H, meta). man must be rebuilt by the caller from the tokenizer and
     its own rows, so a changed sentence, mask, order or part is refused here."""
-    if sha({k: v for k, v in man.items() if k != "sha256"}) != man["sha256"]:
-        raise ValueError("the manifest was changed")
+    check_manifest(man, locked)
     z = np.load(path, allow_pickle=False)
     if set(z.files) != {"H", "meta"}:
         raise ValueError(f"unexpected arrays {sorted(z.files)}")
@@ -172,7 +182,7 @@ def load(path, man, *, expect):
         raise ValueError(f"not the pinned model: {wrong}")
     if meta["manifest_sha256"] != man["sha256"]:
         raise ValueError("these states belong to other inputs")
-    if list(H.shape) != meta["shape"] or len(H) != len(man["keys"]) or sha(H) != meta["H_sha256"]:
+    if list(H.shape) != [len(man["keys"]), expect["layers"], expect["hidden"]] or sha(H) != meta["H_sha256"]:
         raise ValueError("the states were changed")
     check_states(H)
     return [(r, tuple(h)) for r, h in man["keys"]], H, meta
