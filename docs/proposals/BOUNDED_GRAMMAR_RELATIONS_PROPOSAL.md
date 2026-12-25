@@ -197,14 +197,15 @@ Statuses in order; the first that applies wins:
 | 2 | `incomplete(length)` | Over the token limit; the words are not inspected | No |
 | 3 | `invalid_candidate` | A bad lexical record inside the limit | No |
 | 4 | `oov(Token)` | A word is not in the table | No |
-| 5 | `incomplete(cap)` | A parse was really dropped; an exactly full output is fine | No |
-| 6 | `no_parse` | Fully evaluated, zero parses in *this* grammar | No |
-| 7 | `complete` | At least one parse, and all of them found | Only if the readings are complete too (6.1) |
+| 5 | `incomplete(cap)` | A word class or a parse was really dropped; an exactly full list is fine | No |
+| 6 | `unsupported(Name)` | A rule recognises a construction that this grammar leaves out | No |
+| 7 | `no_parse` | Fully evaluated, zero parses in *this* grammar | No |
+| 8 | `complete` | At least one parse, and all of them found | Only if the readings are complete too (6.1) |
 
 - Inside one status, report the first offending token in order.
 - `no_parse` is about the toy grammar, not about English, and it is never evidence against a query.
 - The status covers parsing only. Whether the word meanings are covered is a separate bit.
-- `unsupported` is used only when a rule recognises the construction. Otherwise report `no_parse`.
+- `unsupported` needs a rule that recognises the construction. Without one, report `no_parse`.
 
 The last column is new, and section 6 depends on it.
 
@@ -236,13 +237,14 @@ Following dot's guidance, the first candidate is a straight line of operations w
 - **The compiler runs the chart at compile time.** It walks the positions 0..16 and emits one cell per rule prefix and position. Impossible cells are never emitted.
 - **Sentence patterns share prefixes.** Transitive and *with* sentences share their first three parts, so two more patterns cost 70 ops in the probe.
 - **Return two counts by default:** the number of parses, and the number of parses that state the queried event. The shape is fixed and there is no parse cap to overflow.
-- **The second count is joint.** It runs the same chart with every phrase switched off that doesn't match the query in its slot. Event type, roles, polarity and mode (asserted or intended) are fixed together, so the count is of whole events. The probe did this for 599 ops, both counts included, and matched SWI on 930 sentence and query pairs.
+- **The second count is joint.** It runs the same chart with every phrase switched off that doesn't match the query in its slot. Event type, roles, polarity and mode (asserted or intended) are fixed together, so the count is of whole events.
+- **What the probe shows of that.** It fixes the two head words and accepts only the transitive patterns, for 599 ops with both counts included, and matches SWI on 930 sentence and query pairs. In 30 pairs of a control run, only one of the two parses states the event, and the counts say so. It does not query a verb, polarity, asserted or intended mode, passive roles or word senses.
 - **Counts per phrase are not enough [math].** Suppose one parse reads (agent A, theme X) and the other (agent B, theme P). Agent A and theme P are both possible, yet no parse states A–P. This exact case must be a fixture, with both single counts at 1 and the joint count at 0.
 - **"In every parse" needs a total above 0** and a joint count equal to it.
 - **Counts are of derivations** unless the lowering proves each interpretation has one derivation. Counts for different slots may only be added when no parse can use both.
 - **Parses stay recoverable.** An exact debug path walks the chart and rebuilds every canonical parse, which must equal G1's list.
 
-Counts are exact below 2^24. The compiler must derive a bound for each grammar and refuse one it can't bound.
+Counts are exact below 2^24. The compiler must derive a bound for each grammar, covering every intermediate cell and not only the totals, and refuse a grammar it can't bound.
 
 ### 5.2 The alternatives, measured on the same rows
 
@@ -355,13 +357,13 @@ Run it on the CPU before any GPU or BERT work, with hand-labelled structure and 
 
 The [Princeton gloss corpus](https://wordnetcode.princeton.edu/glosstag.shtml) has about 340,000 hand-made sense tags on the definitions, which would give real sense labels for the third set **[lit]**. The natural set still has to be found or built, and finding it is part of G2.
 
-**Primary measure:** paired change in hit@10 on the natural set against *readings, words unordered*, resampled by query family. Fix the smallest gain worth having, and the sample size that could detect it, before any score is seen. Also report hit@1, coverage, wrong deletions and cost per query.
+**Primary measure:** paired change in hit@10 on the natural set against *readings, words unordered*, resampled by query family. Also report hit@1, coverage, wrong deletions and cost per query.
 
-**Stop rule.** Three outcomes:
+**Decision rule, locked before any score is seen.** Fix δ, the smallest gain worth having, and a sample size that could detect it. I suggest δ = 2 points. Then read the 95% interval of the primary measure:
 
-- **The interval excludes a useful gain:** stop expanding the grammar for retrieval, keep the sense and tree filter, and publish the result.
-- **It shows a useful gain:** go on to G4.
-- **It is inconclusive:** say so. That is not evidence of no benefit; it calls for more data or a decision by John.
+- **Upper end below δ:** no useful gain. Stop expanding the grammar for retrieval, keep the sense and tree filter, and publish the result.
+- **Lower end above 0 and estimate at least δ:** useful gain. Go on to G4.
+- **Anything else:** inconclusive, and reported as that. It is not evidence of no benefit, and it calls for more data or a decision by John.
 
 The shared chart is worth building on its own merits in all three cases.
 
