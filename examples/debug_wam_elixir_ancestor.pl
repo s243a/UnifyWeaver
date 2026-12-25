@@ -60,8 +60,8 @@ main :-
 
     findall(P/A-WamCode, (
         member(P/A, Predicates),
-        (   wam_target:compile_predicate_to_wam(P/A, [], WamCode) -> true
-        ;   wam_target:compile_predicate_to_wam(user:P/A, [], WamCode) -> true
+        (   wam_target:compile_predicate_to_wam(P/A, [ite_use_y_level(true)], WamCode) -> true
+        ;   wam_target:compile_predicate_to_wam(user:P/A, [ite_use_y_level(true)], WamCode) -> true
         ;   format(user_error, '[FAIL] could not compile ~w/~w~n', [P, A]), fail
         )
     ), PredWamPairs),

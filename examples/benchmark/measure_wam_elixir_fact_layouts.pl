@@ -42,7 +42,7 @@ main :-
     load_files(FactsPath, [silent(true)]),
     % Introspection pass: run the classification once to surface
     % clause count and groundness before measuring.
-    wam_target:compile_predicate_to_wam(user:Pred/Arity, [], IntroWam),
+    wam_target:compile_predicate_to_wam(user:Pred/Arity, [ite_use_y_level(true)], IntroWam),
     atom_string(IntroWam, IntroWamStr),
     split_string(IntroWamStr, "\n", "", IntroLines),
     wam_elixir_lowered_emitter:split_into_segments(IntroLines, 1, IntroSegs),
@@ -100,7 +100,7 @@ scale_label(FactsPath, Label) :-
 measure_one(Scale, Pred, Arity, Layout) :-
     options_for_layout(Layout, Opts),
     statistics(walltime, [T0|_]),
-    catch(wam_target:compile_predicate_to_wam(user:Pred/Arity, [], WamCode),
+    catch(wam_target:compile_predicate_to_wam(user:Pred/Arity, [ite_use_y_level(true)], WamCode),
           _, (WamCode = "", fail)),
     lower_predicate_to_elixir(Pred/Arity, WamCode,
                               [module_name('MeasureModule') | Opts],

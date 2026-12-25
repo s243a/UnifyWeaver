@@ -873,11 +873,15 @@ object WamRuntime {
       }
   }
 
-  /** `cut Yn`: back to the level that the nearest get_level Yn noted. */
+  /** `cut Yn`: back to the level that the nearest get_level Yn noted. The
+   *  construct's own choice point is still there when it commits, and every
+   *  construct that a goal of the condition ran has dropped its own by then,
+   *  so the nearest one is this construct's, also in a recursion. */
   def cutToLevel(s: WamState, reg: Int): Unit = {
     var i = s.choicePoints.length - 1
     while (i >= 0 && !s.choicePoints(i).levels.contains(reg)) i -= 1
-    if (i >= 0) truncateCPs(s, s.choicePoints(i).levels(reg))
+    if (i < 0) throw new IllegalStateException(s"cut Y${reg - 200}: no get_level before it")
+    truncateCPs(s, s.choicePoints(i).levels(reg))
   }
 
   /** Remove and return the top CP (last element). */

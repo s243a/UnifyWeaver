@@ -36,9 +36,9 @@
 :- use_module(library(option)).
 :- use_module(library(pairs), [group_pairs_by_key/2]).
 :- use_module('wam_elixir_utils', [reg_id/2, is_label_part/1, camel_case/2, parse_arity/2,
-                                   elixir_scope_cuts/3]).
+                                   elixir_scope_cuts/4]).
 :- use_module('../targets/wam_text_parser', [wam_classify_constant_token/2]).
-:- use_module('../core/purity_certificate', [analyze_predicate_purity/2, cut_prunes_clauses/1]).
+:- use_module('../core/purity_certificate', [analyze_predicate_purity/2, clauses_keep_order/2]).
 :- use_module('../core/predicate_preprocessing',
               [declared_preprocess_metadata/4]).
 
@@ -58,7 +58,7 @@
 %  so an extraction failure (e.g., a compound head arg we can\'t yet
 %  represent inline) silently falls back instead of erroring.
 lower_predicate_to_elixir(Pred/Arity, WamCode, Options, Code) :-
-    elixir_scope_cuts(WamCode, Options, WamStr),
+    elixir_scope_cuts(Pred/Arity, WamCode, Options, WamStr),
     split_string(WamStr, "\n", "", Lines),
     collect_labels(Lines, 1, Labels),
     split_into_segments(Lines, 1, Segments0),
@@ -599,7 +599,7 @@ format_fact_shape_comment(fact_shape_info(N, FactOnly, FirstArg, Layout), Commen
 %  defers to the Tier-3 sequential fallback when this fails. Also fails when
 %  a cut in one clause can stop a later one: the clauses must run in order.
 tier2_purity_eligible(Pred, Arity, Cert) :-
-    \+ cut_prunes_clauses(Pred/Arity),
+    \+ clauses_keep_order('WAM-Elixir', Pred/Arity),
     analyze_predicate_purity(Pred/Arity, Cert),
     Cert = purity_cert(pure, _Proof, Confidence, _Reasons),
     Confidence >= 0.85.
@@ -1966,7 +1966,7 @@ wam_elixir_lower_instr(cut_ite, _PC, _Labels, _FuncName, _Suffix, Code) :-
     end'.
 
 % cut_to_guard L / cut_above_guard L — the commit of a construct whose
-% try_me_else has the label L (see elixir_scope_cuts/3). The label names the
+% try_me_else has the label L (see elixir_scope_cuts/4). The label names the
 % choice point, so ones that the condition left above it go too.
 wam_elixir_lower_instr(cut_to_guard(L), _PC, _Labels, _FuncName, _Suffix, Code) :-
     format(string(Code), '    state = WamRuntime.cut_to_guard(state, {__MODULE__, "~w"}, false)', [L]).

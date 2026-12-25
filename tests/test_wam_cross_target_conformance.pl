@@ -622,8 +622,10 @@ ct_xfail(wat, findall_var).
 % elixir: fvr_ok(all) is false, also before init_branch_vars/3. branch_var
 % passes, so the fault is in findall/3.
 ct_xfail(elixir, findall_var).
-% The same fault gives cond_cut_all an answer that is neither true nor false,
-% cut or no cut in the goal. A crash is not a wrong answer, so it is a skip.
+% elixir: cond_cut_all ends in a state that is neither true nor false, cut or
+% no cut: where a nested disjunction or if-then-else ends at the same point as
+% the one around it, the generated code stops. A crash is not a wrong answer,
+% so it is a skip. test_wam_clause_cut_answers.pl asks the same question.
 ct_skip(elixir, cond_cut_all).
 
 % ============================================================

@@ -675,6 +675,14 @@ jobs:
         run: |
           swipl -q -f init.pl -s tests/test_wam_cross_target_conformance.pl -g "seed_sampler,run_tests" -t halt
 
+      - name: Run WAM clause-cut answers
+        if: matrix.target == 'haskell' || matrix.target == 'elixir' || matrix.target == 'scala'
+        env:
+          CUT_ANSWERS_TARGETS: ${{ matrix.target }}
+        run: |
+          swipl -q -g run_tests -t halt tests/test_wam_clause_cut_scope.pl
+          swipl -q -g run_tests -t halt tests/test_wam_clause_cut_answers.pl
+
       - name: Run Rust WAM first-argument dispatch regressions
         if: matrix.target == 'rust'
         run: |

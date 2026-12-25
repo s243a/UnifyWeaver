@@ -972,7 +972,8 @@ user:clr_callee(c).
 
 user:clr_ok(all) :-
     user:clr_first(2, Y1), Y1 == a, user:clr_first(0, Y2), Y2 == c,
-    user:clr_caller(X3, Y3), X3 == 2, Y3 == 1, user:clr_callee(Y4), Y4 == 2.
+    user:clr_caller(X3, Y3), X3 == 2, Y3 == 1, user:clr_callee(Y4), Y4 == 2,
+    user:clr_tail(Y5), Y5 == 1.
 user:clr_ok(wrong) :- user:clr_first(2, Y), Y == c.
 user:clr_ok(wrong) :- user:clr_caller(_, Y), Y \== 1.
 user:clr_ok(wrong) :- user:clr_tail(Y), Y \== 1.

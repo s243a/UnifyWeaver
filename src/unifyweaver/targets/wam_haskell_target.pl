@@ -63,7 +63,7 @@
               kernel_register_layout/2, kernel_native_call/2, kernel_template_file/2]).
 :- use_module('../core/template_system', [render_template/3]).
 :- use_module('../core/purity_certificate',
-             [analyze_predicate_purity/2, cut_prunes_clauses/1]).
+             [analyze_predicate_purity/2, clauses_keep_order/2]).
 :- use_module('../core/statistics',
              [select_cache_mode/2]).
 :- use_module('../core/cost_model',
@@ -6862,7 +6862,7 @@ cost_function_haskell_constructor(semantic_similarity, Params, Expr) :- !,
 maybe_parallelize_instrs(PredIndicator, Options, InstrExprs0, InstrExprs) :-
     (   option(intra_query_parallel(false), Options)
     ->  InstrExprs = InstrExprs0
-    ;   cut_prunes_clauses(PredIndicator)
+    ;   clauses_keep_order('WAM-Haskell', PredIndicator)
     ->  InstrExprs = InstrExprs0        % a later clause must wait for the cut
     ;   purity_certificate:analyze_predicate_purity(
             PredIndicator,

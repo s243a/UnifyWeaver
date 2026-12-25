@@ -10,13 +10,13 @@
     is_label_part/1, % +String
     camel_case/2,   % +String, -CamelString
     parse_arity/2,  % +Functor, -Arity
-    elixir_scope_cuts/3  % +WamText, +Options, -Text
+    elixir_scope_cuts/4  % +Pred/Arity, +WamText, +Options, -Text
 ]).
 
 :- use_module(library(lists)).
 :- use_module(library(option)).
 
-%% elixir_scope_cuts(+WamText, +Options, -Text) is det.
+%% elixir_scope_cuts(+Pred/Arity, +WamText, +Options, -Text) is det.
 %  Name the choice point that each if-then-else, negation and once/1 commits
 %  to: the one its own try_me_else pushed. The commit becomes
 %      cut_to_guard L         drop that choice point and all newer ones
@@ -24,15 +24,17 @@
 %  where L is the label of that try_me_else. Every other `!` stays
 %  `builtin_call !/0`, the cut of the clause.
 %
-%  Callers compile the WAM text, in either mode of the shared compiler:
+%  Callers compile the WAM text, in either mode of the shared compiler.
+%  Compile with ite_use_y_level(true), and pass it in Options as well:
 %    - ite_use_y_level(true): the commit is `cut Yn`, tied to its try_me_else
 %      by `get_level Yn` (removed here).
 %    - legacy: the commit is `cut_ite`, and `\+ G` comes as
 %      ((G, !, fail) ; true) with the clause's cut, which would also drop the
-%      clause's other choice points and its next clauses. A clause that
-%      spells that pattern out gets the same local cut, unless Options has
-%      ite_use_y_level(true).
-elixir_scope_cuts(WamText, Options, Text) :-
+%      clause's other choice points and its next clauses. Here it is a
+%      negation, with a local cut. The text of a clause that spells the
+%      pattern out is the same, so that is an error when the clauses are
+%      there to see it in, and a warning when there are none.
+elixir_scope_cuts(PredArity, WamText, Options, Text) :-
     split_string(WamText, "\n", "", Lines),
     maplist([Line, l(Tokens, Line)]>>elixir_line_tokens(Line, Tokens), Lines, Toks),
     (   ( option(ite_use_y_level(true), Options)
@@ -41,7 +43,12 @@ elixir_scope_cuts(WamText, Options, Text) :-
     ->  Mode = y_level
     ;   Mode = legacy
     ),
-    scope_cut_lines(Toks, Mode, [], [], OutLines),
+    scope_cut_lines(Toks, Mode, [], [], OutLines0),
+    (   selectchk(legacy_negation, OutLines0, _)
+    ->  check_legacy_negation(PredArity),
+        exclude(==(legacy_negation), OutLines0, OutLines)
+    ;   OutLines = OutLines0
+    ),
     atomic_list_concat(OutLines, '\n', Text0),
     atom_string(Text0, Text).
 
@@ -65,7 +72,8 @@ scope_cut_lines([l(["cut", Yn], _)|Rest], Mode, Open, Levels, [Line|Out]) :- !,
 scope_cut_lines([l(["cut_ite"], _)|Rest], Mode, [L|Open], Levels, [Line|Out]) :- !,
     format(string(Line), "    cut_to_guard ~w", [L]),
     scope_cut_lines(Rest, Mode, [L|Open], Levels, Out).
-scope_cut_lines([l(["builtin_call", "!/0"|_], _)|Rest], legacy, [L|Open], Levels, [Line|Out]) :-
+scope_cut_lines([l(["builtin_call", "!/0"|_], _)|Rest], legacy, [L|Open], Levels,
+                [legacy_negation, Line|Out]) :-
     legacy_negation_tail(Rest, L),
     !,
     format(string(Line), "    cut_to_guard ~w", [L]),
@@ -81,6 +89,36 @@ scope_cut_lines([l(Tokens, Line)|Rest], Mode, Open, Levels, [Line|Out]) :-
 
 next_instr([l([], _)|Rest], Tokens) :- !, next_instr(Rest, Tokens).
 next_instr([l(Tokens, _)|_], Tokens).
+
+%% check_legacy_negation(+Pred/Arity)
+%  The legacy text of this predicate has a cut that is a negation's or the
+%  clause's. Look in its clauses which one it is.
+check_legacy_negation(Pred/Arity) :-
+    functor(Head, Pred, Arity),
+    findall(Body, ( current_module(M),
+                    current_predicate(M:Pred/Arity),
+                    \+ predicate_property(M:Head, imported_from(_)),
+                    catch(clause(M:Head, Body), _, fail) ), Bodies),
+    (   Bodies == []
+    ->  format(user_error,
+               '[WAM-Elixir] ~w/~w: reading (G, !, fail ; true) as \\+ G. If the clause spells it out, \c
+compile it with ite_use_y_level(true).~n', [Pred, Arity])
+    ;   member(Body, Bodies), spells_out_negation(Body)
+    ->  throw(error(wam_elixir_ambiguous_cut(Pred/Arity),
+                    context(elixir_scope_cuts/4,
+                            'compile this predicate with ite_use_y_level(true)')))
+    ;   true
+    ).
+
+spells_out_negation(Goal) :- var(Goal), !, fail.
+spells_out_negation((A ; True)) :- True == true, conjuncts(A, Gs), append(_, [C, F], Gs),
+    C == !, F == fail, !.
+spells_out_negation(Goal) :-
+    compound(Goal), arg(_, Goal, Arg), spells_out_negation(Arg), !.
+
+conjuncts(G, [G]) :- var(G), !.
+conjuncts((A, B), Gs) :- !, conjuncts(A, As), conjuncts(B, Bs), append(As, Bs, Gs).
+conjuncts(G, [G]).
 
 %% legacy_negation_tail(+LinesAfterCut, +ElseLabel) is semidet.
 %  fail ; jump Cont ; Else: trust_me ; true ; Cont:

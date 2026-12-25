@@ -1,0 +1,382 @@
+:- encoding(utf8).
+% SPDX-License-Identifier: MIT OR Apache-2.0
+%
+% Every answer of a predicate with cuts, in order and with duplicates, on the
+% Haskell, Elixir and Scala WAM targets, compared with SWI-Prolog.
+%
+% The conformance suite asks true/false questions, so it cannot see an answer
+% that comes twice or in the wrong place. Here a driver per target calls the
+% predicate, prints the answer, backtracks and goes on until it fails. No
+% findall/3 is involved, except in the predicates that test it.
+%
+% call(!) and call((G, !)) are not here: none of the three supports them, also
+% before the cut barrier was fixed.
+%
+% Usage (from the repo root; a target without its toolchain is an error):
+%   CUT_ANSWERS_TARGETS=haskell,elixir,scala \
+%     swipl -q -g run_tests -t halt tests/test_wam_clause_cut_answers.pl
+% Without CUT_ANSWERS_TARGETS every target whose toolchain is there runs.
+
+:- use_module(library(plunit)).
+:- use_module(library(process)).
+:- use_module(library(filesex)).
+:- use_module(library(readutil)).
+:- use_module('../src/unifyweaver/targets/wam_target', [compile_predicate_to_wam/3]).
+:- use_module('../src/unifyweaver/targets/wam_elixir_target', [write_wam_elixir_project/3]).
+:- use_module('../src/unifyweaver/targets/wam_haskell_target', [write_wam_haskell_project/3]).
+:- use_module('../src/unifyweaver/targets/wam_scala_target', [write_wam_scala_project/3]).
+
+:- discontiguous user:ca_shape/1.
+
+% --- the predicates ------------------------------------------------------
+% ca_shape(Name): Name/2 is queried with both arguments unbound.
+
+user:ca_p(1).
+user:ca_p(2).
+user:ca_p(3).
+user:ca_q(1, a).
+user:ca_q(2, b).
+user:ca_q(3, c).
+user:ca_goal(Y) :- user:ca_p(Y), !.
+user:ca_goal(9).
+
+% The caller's alternatives stay when the callee cuts, also in a tail call.
+user:ca_shape(ca_caller).
+user:ca_caller(X, Y) :- user:ca_p(X), user:ca_goal(Y).
+user:ca_shape(ca_tail).
+user:ca_tail(X, Y) :- user:ca_q(_, X), user:ca_tail2(Y).
+user:ca_tail2(Y) :- user:ca_goal(Y).
+user:ca_shape(ca_after).
+user:ca_after(X, Y) :- user:ca_goal(X), user:ca_p(Y).
+
+% Cut in a middle clause, in a branch, in a disjunction, then fail.
+user:ca_shape(ca_middle).
+user:ca_middle(0, z).
+user:ca_middle(X, Y) :- user:ca_q(X, Y), X > 1, !.
+user:ca_middle(9, never).
+user:ca_shape(ca_branch).
+user:ca_branch(X, Y) :- user:ca_p(X), user:ca_branch1(X, Y).
+user:ca_branch1(X, Y) :- ( X > 1 -> !, Y = then ; Y = else ).
+user:ca_branch1(_, next).
+user:ca_shape(ca_arm).
+user:ca_arm(X, Y) :- user:ca_p(X), user:ca_arm1(X, Y).
+user:ca_arm1(X, Y) :- ( X > 2, !, Y = left ; Y = right ).
+user:ca_arm1(_, next).
+user:ca_shape(ca_fail).
+user:ca_fail(X, Y) :- user:ca_p(X), user:ca_fail1(X, Y).
+user:ca_fail1(X, Y) :- user:ca_p(Y), Y >= X, !, Y > 1.
+user:ca_fail1(_, next).
+user:ca_shape(ca_two).
+user:ca_two(X, Y) :- user:ca_p(X), !, user:ca_p(Y), !.
+user:ca_two(9, 9).
+
+% A local commit: one answer each, and nothing else is lost.
+user:ca_shape(ca_once).
+user:ca_once(X, Y) :- user:ca_p(X), once(user:ca_q(_, Y)).
+user:ca_shape(ca_ite).
+user:ca_ite(X, Y) :- user:ca_p(X), ( user:ca_p(Z), Z > X -> Y = Z ; Y = none ).
+user:ca_ite(9, next).
+user:ca_shape(ca_neg).
+user:ca_neg(X, Y) :- user:ca_q(X, Y), \+ X = 2.
+user:ca_neg(9, next).
+% The question of the conformance program cond_cut_all, which Elixir skips.
+user:ca_shape(ca_cond_cut).
+user:ca_cond_cut(X, Y) :- user:ca_p(X), user:ca_cond1(X, Y).
+user:ca_cond1(X, Y) :- ( ( X = 1 ; X = 2, ! ) -> Y = a ; Y = b ).
+user:ca_cond1(_, next).
+user:ca_shape(ca_cond_cut_fail).
+user:ca_cond_cut_fail(X, Y) :- user:ca_p(X), ( ( user:ca_p(Z), Z > 1, !, Z > X ; Z = 7 ) -> Y = Z ; Y = else ).
+user:ca_cond_cut_fail(9, next).
+user:ca_shape(ca_nested).
+user:ca_nested(X, Y) :- user:ca_p(X), ( ( X > 1 -> user:ca_p(Z), Z > 1, ! ; fail ) -> Y = Z ; Y = none ).
+user:ca_nested(9, next).
+
+% The two source forms that the legacy text cannot tell apart: a negation, and
+% the same pattern spelled out, whose cut is the clause's.
+user:ca_shape(ca_genuine).
+user:ca_genuine(X, Y) :- user:ca_p(X), user:ca_genuine1(X, Y).
+user:ca_genuine1(X, first) :- \+ X > 1.
+user:ca_genuine1(_, next).
+user:ca_shape(ca_spelled).
+user:ca_spelled(X, Y) :- user:ca_p(X), user:ca_spelled1(X, Y).
+user:ca_spelled1(X, first) :- ( X > 1, !, fail ; true ).
+user:ca_spelled1(_, next).
+
+% The same registers in caller and callee: a recursion through a condition, a
+% callee that leaves alternatives there, with and without a frame of its own.
+user:ca_shape(ca_rec).
+user:ca_rec(X, Y) :- user:ca_p(X), user:ca_down(X, Y).
+user:ca_down(N, Y) :- ( N > 0, M is N - 1, user:ca_down(M, Z) -> Y = Z ; Y = N ).
+user:ca_down(_, next).
+user:ca_shape(ca_leaves).
+user:ca_leaves(X, Y) :- user:ca_p(X), ( user:ca_open(X, Z) -> Y = Z ; Y = none ), user:ca_p(_).
+user:ca_open(X, Y) :- ( X > 1 -> user:ca_q(_, Y) ; user:ca_p(Y) ).
+user:ca_open(_, open).
+user:ca_shape(ca_frameless).
+user:ca_frameless(X, Y) :- user:ca_p(X), user:ca_flat(X, Y).
+user:ca_flat(X, Y) :- ( X > 1 -> Y = big ; Y = small ).
+user:ca_flat(X, Y) :- ( X = 1 -> Y = one ; Y = other ).
+user:ca_flat(_, last).
+
+% Three clauses, pure, with a cut before the last: Haskell and Elixir fork the
+% clauses of such a predicate under findall/3 unless the cut forbids it.
+% ca_forced/1 is also declared order independent, which changes nothing.
+:- dynamic clause_body_analysis:order_independent/1.
+clause_body_analysis:order_independent(user:ca_forced/2).
+user:ca_shape(ca_fork).
+user:ca_fork(2, L) :- findall(Y, user:ca_forkable(2, Y), L).
+user:ca_shape(ca_fork_all).
+user:ca_fork_all(1, L) :- findall(Y, user:ca_forkable(1, Y), L).
+user:ca_forkable(_, a).
+user:ca_forkable(X, b) :- X > 1, !.
+user:ca_forkable(_, c).
+user:ca_shape(ca_declared).
+user:ca_declared(2, L) :- findall(Y, user:ca_forced(2, Y), L).
+user:ca_forced(_, a).
+user:ca_forced(X, b) :- X > 1, !.
+user:ca_forced(_, c).
+
+shapes(Names) :- findall(N, user:ca_shape(N), Names).
+
+helpers([ca_p/1, ca_q/2, ca_goal/1, ca_tail2/1, ca_branch1/2, ca_arm1/2, ca_fail1/2,
+         ca_cond1/2, ca_genuine1/2, ca_spelled1/2, ca_down/2, ca_open/2, ca_flat/2,
+         ca_forkable/2, ca_forced/2]).
+
+predicates(Preds) :-
+    shapes(Names),
+    findall(N/2, member(N, Names), Shapes),
+    helpers(Helpers),
+    append(Shapes, Helpers, Preds).
+
+% --- what SWI-Prolog answers ----------------------------------------------
+
+expected(Name, Lines) :-
+    Goal =.. [Name, X, Y],
+    findall(Line, ( call(user:Goal), answer_line(X, Y, Line) ), Lines).
+
+answer_line(X, Y, Line) :-
+    term_text(X, XT), term_text(Y, YT),
+    format(string(Line), "~w ~w", [XT, YT]).
+
+term_text(T, Text) :- is_list(T), !,
+    maplist(term_text, T, Ts), atomic_list_concat(Ts, ',', In), format(atom(Text), '[~w]', [In]).
+term_text(T, Text) :- compound(T), !,
+    T =.. [F|As], maplist(term_text, As, Ts), atomic_list_concat(Ts, ',', In),
+    format(atom(Text), '~w(~w)', [F, In]).
+term_text(T, T).
+
+% --- the targets -----------------------------------------------------------
+
+target_exe(haskell, cabal).
+target_exe(elixir, elixir).
+target_exe(scala, scalac).
+
+active(Target) :-
+    (   getenv('CUT_ANSWERS_TARGETS', V), V \== ''
+    ->  split_string(V, ",", " ", Names),
+        atom_string(Target, Name), memberchk(Name, Names)
+    ;   target_exe(Target, Exe),
+        catch(absolute_file_name(path(Exe), _, [access(execute), file_errors(fail)]), _, fail)
+    ).
+
+% answers(+Target, +Dir, -Text): lines "== name", one line per answer.
+answers(elixir, Dir, Text) :-
+    predicates(Preds),
+    findall(P-W, ( member(P, Preds),
+                   compile_predicate_to_wam(user:P, [ite_use_y_level(true)], W) ), Pairs),
+    write_wam_elixir_project(Pairs, [module_name('cut_answers'), emit_mode(lowered),
+                                     source_module(user), ite_use_y_level(true)], Dir),
+    driver_file(Dir, 'answers.exs', elixir),
+    shapes(Names),
+    run(elixir, ['answers.exs'|Names], Dir, Text).
+answers(haskell, Dir, Text) :-
+    predicates(Preds),
+    findall(user:P, member(P, Preds), Qual),
+    write_wam_haskell_project(Qual, [no_kernels(true), module_name('uw-hs-cut'),
+                                     use_hashmap(false)], Dir),
+    driver_file(Dir, 'src/Main.hs', haskell),
+    run(cabal, ['build', '-v0'], Dir, _),
+    shapes(Names),
+    run(cabal, ['run', '-v0', 'uw-hs-cut', '--'|Names], Dir, Text).
+answers(scala, Dir, Text) :-
+    predicates(Preds),
+    findall(user:P, member(P, Preds), Qual),
+    write_wam_scala_project(Qual, [package('generated.cut_answers'),
+                                   runtime_package('generated.cut_answers'),
+                                   module_name('cut-answers')], Dir),
+    directory_file_path(Dir, classes, Classes), make_directory_path(Classes),
+    driver_file(Dir, 'src/CutAnswers.scala', scala),
+    directory_file_path(Dir, src, Src),
+    findall(F, ( directory_member(Src, R, [extensions([scala]), recursive(true)]),
+                 directory_file_path(Src, R, F) ), Sources),
+    run(scalac, ['-d', Classes|Sources], Dir, _),
+    shapes(Names),
+    run(scala, ['-cp', Classes, 'generated.cut_answers.CutAnswers'|Names], Dir, Text).
+
+driver_file(Dir, Rel, Target) :-
+    directory_file_path(Dir, Rel, Path),
+    driver(Target, Text),
+    setup_call_cleanup(open(Path, write, S, [encoding(utf8)]), write(S, Text), close(S)).
+
+run(Exe, Args, Dir, Out) :-
+    directory_file_path(Dir, 'answers.err', ErrFile),
+    setup_call_cleanup(open(ErrFile, write, Err),
+        ( process_create(path(Exe), Args, [cwd(Dir), stdout(pipe(O)), stderr(stream(Err)),
+                                           process(Pid)]),
+          read_string(O, _, Out), close(O), process_wait(Pid, Status) ),
+        close(Err)),
+    (   Status == exit(0) -> true
+    ;   read_file_to_string(ErrFile, ErrText, []),
+        throw(error(cut_answers_run_failed(Exe, Status, ErrText), _))
+    ).
+
+driver(elixir, '
+Code.require_file("lib/wam_runtime.ex", __DIR__)
+Code.require_file("lib/wam_dispatcher.ex", __DIR__)
+for f <- File.ls!(Path.join(__DIR__, "lib")), String.ends_with?(f, ".ex"),
+    f not in ["wam_runtime.ex", "wam_dispatcher.ex"],
+    do: Code.require_file("lib/" <> f, __DIR__)
+
+defmodule Answers do
+  def text(s, v) do
+    case WamRuntime.deref_var(s, v) do
+      l when is_list(l) -> "[" <> Enum.map_join(l, ",", &text(s, &1)) <> "]"
+      {:unbound, _} -> "_"
+      {:ref, addr} -> struct_text(s, addr)
+      other -> to_string(other)
+    end
+  end
+
+  defp struct_text(s, addr) do
+    {:str, name} = Map.get(s.heap, addr)
+    [f, n] = String.split(name, "/")
+    args = for i <- 1..String.to_integer(n), do: text(s, Map.get(s.heap, addr + i))
+    if f in [".", "[|]"], do: cons(args), else: f <> "(" <> Enum.join(args, ",") <> ")"
+  end
+
+  defp cons([h, "[]"]), do: "[" <> h <> "]"
+  defp cons([h, "[" <> t]), do: "[" <> h <> "," <> t
+
+  def all({:ok, s}, left) when left > 0 do
+    IO.puts(text(s, s.regs[1]) <> " " <> text(s, s.regs[2]))
+    all(WamRuntime.next_solution(s), left - 1)
+  end
+  def all(:fail, _), do: :ok
+  def all(other, _), do: IO.puts("odd end: " <> String.slice(inspect(other), 0, 60))
+end
+
+for name <- System.argv() do
+  IO.puts("== " <> name)
+  mod = Module.concat(["CutAnswers", Macro.camelize(name)])
+  Answers.all(mod.run([{:unbound, make_ref()}, {:unbound, make_ref()}]), 50)
+end
+').
+driver(haskell, '
+module Main where
+import qualified Data.Map.Strict as Map
+import qualified Data.IntMap.Strict as IM
+import Data.Array (listArray)
+import Data.List (intercalate)
+import System.Environment (getArgs)
+import WamTypes
+import WamRuntime
+import Predicates
+import Lowered (loweredPredicates)
+
+text :: IM.IntMap Value -> Value -> String
+text b v = case derefVar b v of
+  Atom i     -> name i
+  Integer n  -> show n
+  VList vs   -> "[" ++ intercalate "," (map (text b) vs) ++ "]"
+  Str f [h, t] | name f `elem` ["[|]", ".", "[|]/2", "./2"] -> cons (text b h) (text b t)
+  Str f as   -> takeWhile (/= (toEnum 47)) (name f) ++ "(" ++ intercalate "," (map (text b) as) ++ ")"
+  Unbound _  -> "_"
+  other      -> show other
+  where name i = IM.findWithDefault ("?" ++ show i) i (itReverse compileTimeAtomTable)
+        cons h "[]"      = "[" ++ h ++ "]"
+        cons h (_ : t)   = "[" ++ h ++ "," ++ t
+        cons h []        = h
+
+main :: IO ()
+main = getArgs >>= mapM_ one
+  where
+    ctx = WamContext
+      { wcCode = listArray (1, length allCode) allCode, wcLabels = allLabels
+      , wcForeignFacts = Map.empty, wcForeignConfig = Map.empty
+      , wcLoweredPredicates = loweredPredicates, wcInternTable = compileTimeAtomTable
+      , wcFfiFacts = Map.empty, wcFfiWeightedFacts = Map.empty
+      , wcInlineFacts = Map.empty, wcFactSources = Map.empty, wcEdgeLookups = Map.empty }
+    one key = do
+      putStrLn ("== " ++ key)
+      let start = emptyState { wsPC = allLabels Map.! (key ++ "/2"), wsCP = 0
+                             , wsVarCounter = 1000
+                             , wsRegs = IM.fromList [(1, Unbound 998), (2, Unbound 999)] }
+      go (50 :: Int) (run ctx start)
+    go n (Just s) | n > 0 = do
+      putStrLn (text (wsBindings s) (Unbound 998) ++ " " ++ text (wsBindings s) (Unbound 999))
+      go (n - 1) (backtrack s >>= run ctx)
+    go _ _ = return ()
+').
+driver(scala, '
+package generated.cut_answers
+import WamRuntime._
+object CutAnswers {
+  private val names = GeneratedProgram.sharedProgram.internTable
+  def text(t: WamTerm): String = t match {
+    case Atom(i)    => names.stringOf(i)
+    case IntTerm(n) => n.toString
+    case Struct(f, 2, a) if names.stringOf(f).startsWith("[|]") =>
+      val (h, r) = (text(a(0)), text(a(1)))
+      if (r == "[]") s"[$h]" else s"[$h,${r.drop(1)}"
+    case Struct(f, _, a) =>
+      names.stringOf(f).takeWhile(_ != (47: Char)) + a.map(text).mkString("(", ",", ")")
+    case other      => "_"
+  }
+  def main(args: Array[String]): Unit = args.foreach { key =>
+    println("== " + key)
+    val program = GeneratedProgram.sharedProgram
+    val s = newState(program.dispatch(key + "/2"), Array.empty[WamTerm])
+    val (x, y) = (freshVar(s), freshVar(s))
+    s.regs(1) = x
+    s.regs(2) = y
+    var live = run(s, program)
+    var left = 50
+    while (live && left > 0) {
+      println(text(deepDeref(s, x)) + " " + text(deepDeref(s, y)))
+      left -= 1
+      backtrack(s)
+      live = s.status != Failed && run(s, program)
+    }
+  }
+}
+').
+
+sections(Text, Sections) :-
+    split_string(Text, "\n", "\r ", Lines0),
+    exclude(==(""), Lines0, Lines),
+    sections_(Lines, Sections).
+
+sections_([], []).
+sections_([L|Ls], [Name-Answers|Rest]) :-
+    string_concat("== ", N, L), atom_string(Name, N),
+    append(Answers, Tail, Ls), ( Tail = [] ; Tail = [H|_], string_concat("== ", _, H) ), !,
+    sections_(Tail, Rest).
+
+check(Target) :-
+    tmp_file(cut_answers, Dir), make_directory_path(Dir),
+    setup_call_cleanup(true, answers(Target, Dir, Text), delete_directory_and_contents(Dir)),
+    sections(Text, Sections),
+    shapes(Names),
+    findall(differs(Name, expected(E), got(G)),
+            ( member(Name, Names), expected(Name, E),
+              ( memberchk(Name-G, Sections) -> true ; G = nothing ), G \== E ),
+            Bad),
+    (   Bad == [] -> true
+    ;   throw(error(cut_answers(Target, Bad), _))
+    ).
+
+:- begin_tests(wam_clause_cut_answers).
+test(haskell, [condition(active(haskell))]) :- once(check(haskell)).
+test(elixir,  [condition(active(elixir))])  :- once(check(elixir)).
+test(scala,   [condition(active(scala))])   :- once(check(scala)).
+:- end_tests(wam_clause_cut_answers).

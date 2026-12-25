@@ -11,14 +11,14 @@
 :- use_module(library(plunit)).
 :- use_module('../src/unifyweaver/core/purity_certificate', [cut_prunes_clauses/1]).
 :- use_module('../src/unifyweaver/targets/wam_target', [compile_predicate_to_wam/3]).
-:- use_module('../src/unifyweaver/targets/wam_elixir_utils', [elixir_scope_cuts/3]).
-:- use_module('../src/unifyweaver/targets/wam_elixir_lowered_emitter', [tier2_purity_eligible/3]).
+:- use_module('../src/unifyweaver/targets/wam_elixir_utils', [elixir_scope_cuts/4]).
+:- use_module('../src/unifyweaver/targets/wam_elixir_lowered_emitter', [tier2_purity_eligible/3, lower_predicate_to_elixir/4]).
 :- use_module('../src/unifyweaver/targets/wam_haskell_lowered_emitter', [wam_haskell_lowerable/3]).
 :- use_module('../src/unifyweaver/targets/wam_scala_lowered_emitter', [wam_scala_lowerable/3]).
 
 :- dynamic user:ccs_first/2, user:ccs_branch/2, user:ccs_last/2, user:ccs_local/1,
            user:ccs_plain/1, user:ccs_neg/1, user:ccs_ite/2, user:ccs_condcut/2,
-           user:ccs_spelled/1, user:ccs_ifcut/2.
+           user:ccs_spelled/1, user:ccs_ifcut/2, user:ccs_forced/2.
 user:ccs_first(X, a) :- X > 1, !.
 user:ccs_first(_, b).
 user:ccs_branch(X, Y) :- ( X > 1 -> !, Y = a ; Y = b ).
@@ -30,6 +30,10 @@ user:ccs_local(X) :- ( X > 1, ! -> true ; true ).
 user:ccs_local(5).
 user:ccs_plain(a).
 user:ccs_plain(b).
+:- dynamic user:ccs_plain3/1.
+user:ccs_plain3(a).
+user:ccs_plain3(b).
+user:ccs_plain3(X) :- X = c.
 user:ccs_neg(X) :- \+ X > 1.
 user:ccs_neg(7).
 user:ccs_ite(X, Y) :- ( X > 1 -> Y = a ; Y = b ).
@@ -38,13 +42,19 @@ user:ccs_spelled(X) :- ( X > 1, !, fail ; true ).
 user:ccs_spelled(7).
 user:ccs_ifcut(X, Y) :- ( X > 1 -> !, Y = a ; Y = b ).
 
+user:ccs_forced(_, a).
+user:ccs_forced(X, b) :- X > 1, !.
+user:ccs_forced(_, c).
+:- dynamic clause_body_analysis:order_independent/1.
+clause_body_analysis:order_independent(user:ccs_forced/2).
+
 wam(PI, Opts, Text) :-
     compile_predicate_to_wam(user:PI, Opts, Text0),
     format(string(Text), "~w", [Text0]).
 
 scoped(PI, Opts, Text) :-
     wam(PI, Opts, Text0),
-    elixir_scope_cuts(Text0, Opts, Text).
+    elixir_scope_cuts(PI, Text0, Opts, Text).
 
 count(Text, Sub, N) :-
     findall(x, sub_string(Text, _, _, _, Sub), Xs),
@@ -61,6 +71,14 @@ test(prunes_nothing, [forall(member(PI, [ccs_last/2, ccs_local/1, ccs_plain/1, c
     \+ cut_prunes_clauses(PI).
 test(tier2_refuses_pruning_cut) :-
     \+ tier2_purity_eligible(ccs_first, 2, _).
+test(declaration_does_not_override_a_cut) :-
+    \+ tier2_purity_eligible(ccs_forced, 2, _),
+    wam(ccs_forced/2, [ite_use_y_level(true)], Text),
+    lower_predicate_to_elixir(ccs_forced/2, Text, [module_name('M'), ite_use_y_level(true)], Code),
+    assertion(count(Code, "in_forkable_aggregate_frame?", 0)),
+    wam(ccs_plain3/1, [ite_use_y_level(true)], Text3),
+    lower_predicate_to_elixir(ccs_plain3/1, Text3, [module_name('M'), ite_use_y_level(true)], Code3),
+    assertion(count(Code3, "in_forkable_aggregate_frame?", 1)).
 test(tier2_keeps_plain_clauses) :-
     once(tier2_purity_eligible(ccs_plain, 1, _)).
 
@@ -87,6 +105,8 @@ test(spelled_out_negation_is_a_clause_cut) :-
     scoped(ccs_spelled/1, [ite_use_y_level(true)], Text),
     assertion(count(Text, "!/0", 1)),
     assertion(count(Text, "cut_to_guard", 0)).
+test(spelled_out_negation_in_legacy_text, throws(error(wam_elixir_ambiguous_cut(ccs_spelled/1), _))) :-
+    scoped(ccs_spelled/1, [], _).
 test(commit_names_its_own_guard) :-
     scoped(ccs_neg/1, [ite_use_y_level(true)], Text),
     split_string(Text, "\n", " ", Lines),

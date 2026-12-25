@@ -48,6 +48,7 @@
     is_certified_impure/2,            % +PredIndicator, -Reasons
     purity_confidence/2,              % +PredIndicator, -Confidence
     cut_prunes_clauses/1,             % +PredIndicator
+    clauses_keep_order/2,             % +TargetName, +PredIndicator
 
     % Multi-producer resolution
     merge_certificates/2,             % +CertList, -Merged
@@ -130,6 +131,19 @@ has_clause_cut((A, B)) :- ( has_clause_cut(A) -> true ; has_clause_cut(B) ).
 has_clause_cut((A ; B)) :- ( has_clause_cut(A) -> true ; has_clause_cut(B) ).
 has_clause_cut((_ -> Then)) :- has_clause_cut(Then).
 has_clause_cut((_ *-> Then)) :- has_clause_cut(Then).
+
+%% clauses_keep_order(+TargetName, +PredIndicator) is semidet.
+%  cut_prunes_clauses/1 for a target that is about to run the clauses in
+%  parallel. When the user declared the predicate parallel, says that the
+%  cut wins.
+clauses_keep_order(TargetName, PredIndicator) :-
+    cut_prunes_clauses(PredIndicator),
+    (   analyze_predicate_purity(PredIndicator, purity_cert(pure, declared, _, _))
+    ->  format(user_error,
+               '[~w] ~w is declared parallel, but a cut in one clause can stop a later one: \c
+its clauses run in order.~n', [TargetName, PredIndicator])
+    ;   true
+    ).
 
 %% register_purity_producer(+ProducerSpec, +Priority)
 %  Register a producer. Idempotent — re-registering with the same

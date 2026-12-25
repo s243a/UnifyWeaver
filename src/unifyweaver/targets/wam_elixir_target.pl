@@ -55,7 +55,7 @@
                 wam_recognise_instruction/2,
                 wam_text_to_items/2
               ]).
-:- use_module('../targets/wam_elixir_utils', [camel_case/2, elixir_scope_cuts/3]).
+:- use_module('../targets/wam_elixir_utils', [camel_case/2, elixir_scope_cuts/4]).
 :- use_module('../core/recursive_kernel_detection',
               [detect_recursive_kernel/4, kernel_config/2]).
 :- use_module('wam_elixir_lowered_emitter', [lower_predicate_to_elixir/4]).
@@ -409,7 +409,7 @@ wam_elixir_case(cut_ite,
         end').
 
 % The commit of the construct whose try_me_else has this target (see
-% elixir_scope_cuts/3).
+% elixir_scope_cuts/4).
 wam_elixir_case(cut_to_guard,
 '      {:cut_to_guard, target, keep} ->
         target = if is_integer(target), do: target, else: resolve_label(state, target)
@@ -551,7 +551,7 @@ compile_backtrack_to_elixir(Code) :-
   """
   def cut_to_guard(state, guard, keep) do
     case find_guard(state.choice_points, guard) do
-      nil -> state
+      nil -> raise "cut: the choice point of #{inspect(guard)} is gone before its commit"
       [_ | rest] when not keep -> %{state | choice_points: rest}
       cps -> %{state | choice_points: cps}
     end
@@ -6898,7 +6898,7 @@ do_write_wam_elixir_project(Predicates, Options, ProjectDir,
                     ->  lower_predicate_to_elixir(Pred/Arity,
                             ChainWamCode, Options, PredCode)
                     ;   % lower_predicate_to_elixir/4 does this itself
-                        elixir_scope_cuts(ChainWamCode, Options, RewrittenWamCode),
+                        elixir_scope_cuts(Pred/Arity, ChainWamCode, Options, RewrittenWamCode),
                         elixir_interpreter_wam_code(RewrittenWamCode, IrMode,
                             InterpreterWamCode),
                         compile_wam_predicate_to_elixir(Pred/Arity,
