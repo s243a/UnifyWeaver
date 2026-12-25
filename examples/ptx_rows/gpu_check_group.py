@@ -20,7 +20,13 @@ prior launch is on b and c), with bad IDs and values past exact mode:
 2. a warmed call runs with no host sync;
 3. the same on a non-default stream with other work queued on it first;
 4. ``checked`` with a member whose own recursion passes its bound: its rows
-   go to SWI, the others stay, all from one prior launch.
+   go to SWI, the others stay, all from one prior launch;
+5. two streams with work queued first each run the group on inputs of their
+   own; then the group, its tables and its inputs are dropped and their memory
+   is allocated and overwritten on a third stream before either has run. The
+   results still match. The same with ``record_stream`` left out is printed
+   as a control: it shows whether the check can see an early free, and is not
+   a pass or a fail.
 
 Then, not a check: the warmed time of the group against the members one
 after another at 20,000 and 262,144 rows (CUDA events, median of 7 rounds in
@@ -29,10 +35,12 @@ alternating order, after 2 s of untimed work to raise the clocks).
 
 from __future__ import annotations
 
+import gc
 import statistics
 import sys
 import time
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO_ROOT / "src" / "unifyweaver" / "targets"))
@@ -137,6 +145,47 @@ def check4() -> bool:
     return ok and any(w["method"] == "host(swi)" for w in want[g.members[0]])
 
 
+def dropped_early(cols, want):
+    """Two streams' results when everything the launches read is freed while
+    they wait: whether each equals ``want``, and whether they did wait."""
+    g, _ = TG.group(*GOALS)
+    op = G.MethodGroupOp(g)
+    op.preload(DEV)                                  # tables on the default stream
+    results, waited = [], []
+    streams = [torch.cuda.Stream(), torch.cuda.Stream()]
+    inputs = []
+    for s in streams:
+        with torch.cuda.stream(s):
+            inputs.append(columns(cols))
+            op(inputs[-1])                           # warm
+    torch.cuda.synchronize()
+    for s, t in zip(streams, inputs):
+        with torch.cuda.stream(s):
+            torch.cuda._sleep(600_000_000)           # about 0.3 s or more
+            results.append(op(t))
+    del op, g, t
+    inputs.clear()
+    gc.collect()
+    churn = [torch.full((n,), 9.0, device=DEV) for n in [128] * 4000 + [1024] * 200]
+    torch.cuda.current_stream().synchronize()        # the overwriting is done
+    waited = [not s.query() for s in streams]
+    torch.cuda.synchronize()
+    del churn
+    return [TG.as_lists(r) == want for r in results], waited
+
+
+def check5(g, cols) -> bool:
+    want = simulated(g, cols)
+    ok, waited = dropped_early(cols, want)
+    if not all(waited):
+        print(f"  the launches did not wait for the overwriting: {waited}")
+    with mock.patch.object(TD, "on_current_stream", lambda t: t):
+        control, control_waited = dropped_early(cols, want)
+    seen = "sees" if all(control_waited) and not all(control) else "does NOT see"
+    print(f"  control, without record_stream: the check {seen} an early free")
+    return all(ok) and all(waited)
+
+
 def timing(g, op, cols) -> None:
     alone = {goal: PM.MethodChainOp(g.chains[goal]) for goal in g.members}
 
@@ -182,6 +231,8 @@ def main() -> int:
         checks += [("no sync", lambda: check2(g, op, cols)),
                    ("non-default stream", lambda: check3(g, op, cols))]
     checks.append(("host tier", check4))
+    if not CPU:
+        checks.append(("dropped while pending", lambda: check5(g, cols)))
     passed = 0
     for i, (name, f) in enumerate(checks, 1):
         ok = f()

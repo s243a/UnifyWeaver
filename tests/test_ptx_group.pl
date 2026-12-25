@@ -99,6 +99,23 @@ test(member_plan_refused,
      [throws(error(ptx_group_member_refused("near(a,b,k,_)", domain_error(ptx_method, rows)), _))]) :-
     plan([near(a, b, k, _)], [(:- ptx_predicate(near/4, [methods([rows])]))], _).
 
+% A group's match covers one lowered method's priors ([dot] on #4616), and
+% every declaration holds one lowered(rows, ...), with the host last.
+test(two_lowered_methods,
+     [throws(error(ptx_group_member_refused("near(a,b,k,_)",
+                                            domain_error(ptx_methods_each_once, _)), _))]) :-
+    plan([near(a, b, k, _)],
+         [(:- ptx_predicate(near/4, [methods([lowered(rows), lowered(rows, [ids(4)]), host(swi)])]))],
+         _).
+
+test(host_only_last, [throws(error(ptx_group_member_refused(_, domain_error(ptx_method_host_last, _)), _))]) :-
+    plan([near(a, b, k, _)],
+         [(:- ptx_predicate(near/4, [methods([host(swi), lowered(rows)])]))], _).
+
+test(member_without_inputs,
+     [throws(error(domain_error(ptx_group_member_with_inputs, "one(_)"), _))]) :-
+    plan([one(_)], [(:- mode(one(-))), one(1)], _).
+
 test(named_builder_is_no_member,
      [throws(error(domain_error(ptx_group_member_not_the_named_builder, _), _))]) :-
     plan([near(a, b, k, _), tree_distance(a, b, _)], _).

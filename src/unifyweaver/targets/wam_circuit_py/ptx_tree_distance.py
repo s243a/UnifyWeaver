@@ -413,6 +413,20 @@ def build_kernel_source(
             "host_tables": host, "table_layout": layout}
 
 
+def on_current_stream(t: "torch.Tensor") -> "torch.Tensor":
+    """``t``, a tensor kept from call to call, for use on the current stream.
+
+    Its upload is done by now on every stream: a copy from pageable host
+    memory with ``non_blocking=False`` returns after the transfer. But a
+    launch through the driver is unknown to PyTorch's allocator, which would
+    reuse the memory of a freed ``t`` as soon as the stream it was made on
+    allows. After ``record_stream`` it also waits for the work that this
+    stream holds when ``t`` is freed. It is not a sync."""
+    if t.device.type == "cuda":
+        t.record_stream(torch.cuda.current_stream(t.device))
+    return t
+
+
 class _CudaRowKernel:
     """The row kernel loaded in PyTorch's primary context on one device."""
 
@@ -512,7 +526,7 @@ class TreeDistanceOp:
         if key not in self._tables:
             self._tables[key] = torch.tensor(self._host_tables or [0.0],
                                              dtype=torch.float32, device=device)
-        return self._tables[key]
+        return on_current_stream(self._tables[key])
 
     def _kernel(self, device: "torch.device") -> _CudaRowKernel:
         key = str(device)

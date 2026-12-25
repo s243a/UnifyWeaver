@@ -18,8 +18,10 @@ Two members share a prior launch only when all of these are the same
 * for each argument, the group column and the ID domain it is checked
   against (the op replaces an ID outside the domain before the launch).
 
-The match is made once, from the plan. No tensor is hashed or compared, so
-a call reads nothing back. Within a call every column has the same length
+The match is made once, from a copy of the plan. What it rests on is kept in
+tuples and read-only mappings, and every call checks that these are still
+the matched ones (by identity, so the check costs no table comparison). No
+tensor is hashed or compared, so a call reads nothing back. Within a call every column has the same length
 and device, and one column is one list of rows: nothing is broadcast.
 
 Only the prior's raw outputs and status are shared, and only within one
@@ -36,10 +38,12 @@ in member order, a prior just before the first member that needs it.
 
 from __future__ import annotations
 
+import copy
+from types import MappingProxyType
 from typing import Any, Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from . import ptx_rows as R
-from .ptx_methods import MethodChain, MethodChainOp
+from .ptx_methods import HOST, LOWERED, MethodChain, MethodChainOp
 
 
 def plan(program: Sequence[str], group: str, facts: str, *, program_text: str = "",
@@ -60,6 +64,38 @@ def _kernel_key(pr: "R._Prior") -> Tuple[Any, ...]:
             tuple(sorted(src["init"].items())))
 
 
+def _freeze(rp: "R.RowPredicate") -> None:
+    """Put what a match and its launches read from ``rp`` in tuples and
+    read-only mappings."""
+    for name in ("head_inputs", "id_inputs", "priors", "host_tables"):
+        setattr(rp, name, tuple(getattr(rp, name)))
+    rp.init = MappingProxyType(dict(rp.init))
+    for pr in rp.priors:
+        pr.in_positions = tuple(pr.in_positions)
+        pr.out_wires = tuple(pr.out_wires)
+        pr.parents = tuple(pr.parents)
+        pr.bad_map = MappingProxyType(dict(pr.bad_map))
+        pr.src = MappingProxyType(dict(
+            pr.src, host_tables=tuple(pr.src["host_tables"]),
+            init=MappingProxyType(dict(pr.src["init"]))))
+
+
+def _content(rp: "R.RowPredicate") -> Tuple[Any, ...]:
+    """What a frozen ``rp`` launches, and on which inputs."""
+    return (rp.head_inputs, rp.id_inputs, rp.ids, rp.ptx, rp.init, rp.host_tables,
+            tuple((pr.in_positions, pr.out_wires, pr.bad_map, pr.target, pr.ptx_version,
+                   pr.src["ptx"], pr.src["init"], pr.src["host_tables"]) for pr in rp.priors))
+
+
+def _objects(rp: "R.RowPredicate") -> Tuple[Any, ...]:
+    """``_content``, and the objects themselves. Comparing two of these is
+    quick while nothing changed: a tuple takes an identical item as equal."""
+    return (rp, rp.prog, rp.priors, tuple(pr.src["prog"] for pr in rp.priors), _content(rp))
+
+
+CHANGED = "changed after the group matched its launches; build it again"
+
+
 class MethodGroup:
     """A group's members, each with its method chain, and the launches they
     share."""
@@ -67,42 +103,71 @@ class MethodGroup:
     def __init__(self, plan: Mapping[str, Any], *, program: Sequence[str], facts: str,
                  program_text: str = "", options: Optional[Mapping[str, Any]] = None) -> None:
         """``program``, ``facts``, ``program_text`` and ``options`` are the
-        snapshot the plan was made from (``MethodChain``)."""
+        snapshot the plan was made from (``MethodChain``).
+
+        A member has one available lowered method, with at most the host
+        after it: the match covers that method's priors only."""
+        plan = copy.deepcopy(plan)
         self.name = plan["group"]
-        self.columns: List[str] = list(plan["columns"])
-        self.members: List[str] = [m["goal"] for m in plan["members"]]
-        self.inputs: Dict[str, List[str]] = {m["goal"]: list(m["columns"])
-                                             for m in plan["members"]}
-        self.chains: Dict[str, MethodChain] = {
+        self.columns: Tuple[str, ...] = tuple(plan["columns"])
+        self.members: Tuple[str, ...] = tuple(m["goal"] for m in plan["members"])
+        self.inputs: Mapping[str, Tuple[str, ...]] = MappingProxyType(
+            {m["goal"]: tuple(m["columns"]) for m in plan["members"]})
+        self.chains: Mapping[str, MethodChain] = MappingProxyType({
             m["goal"]: MethodChain(m["plan"], program=program, facts=facts,
                                    program_text=program_text, options=options)
-            for m in plan["members"]}
-        self.predicates: Dict[str, R.RowPredicate] = {
+            for m in plan["members"]})
+        for goal, chain in self.chains.items():
+            chain.available = tuple(MappingProxyType(m) for m in chain.available)
+            chain.row_predicates = MappingProxyType(chain.row_predicates)
+            if not self.inputs[goal]:
+                raise R.Refused(f"{goal} has no inputs, so no rows")
+            kinds = [m["kind"] for m in chain.available]
+            if kinds not in ([LOWERED], [LOWERED, HOST]):
+                raise R.Refused(f"{goal}: a group member has one lowered method, then at most "
+                                f"the host, not {[m['method'] for m in chain.available]}")
+        self.predicates: Mapping[str, R.RowPredicate] = MappingProxyType({
             goal: chain.row_predicates[chain.device["method"]]
-            for goal, chain in self.chains.items()}
-        # Every prior launch, in the order it is made: its predicate, its
-        # columns, and the (member, prior index) pairs that read it.
-        self.launches: List[Dict[str, Any]] = []
-        self._launch_of: Dict[Tuple[str, int], int] = {}
-        self._kernel_keys: Dict[Tuple[str, int], Tuple[Any, ...]] = {}
+            for goal, chain in self.chains.items()})
+        launches: List[Dict[str, Any]] = []
+        launch_of: Dict[Tuple[str, int], int] = {}
         kernels: Dict[Tuple[Any, ...], int] = {}
         keys: Dict[Tuple[Any, ...], int] = {}
         for goal in self.members:
             rp = self.predicates[goal]
+            _freeze(rp)
             by_pos = dict(zip(rp.head_inputs, self.inputs[goal]))
             for k, pr in enumerate(rp.priors):
-                # A table that could change in place would leave this match stale.
-                pr.src["host_tables"] = tuple(pr.src["host_tables"])
-                self._kernel_keys[goal, k] = _kernel_key(pr)
-                kernel = kernels.setdefault(self._kernel_keys[goal, k], len(kernels))
+                kernel = kernels.setdefault(_kernel_key(pr), len(kernels))
                 args = tuple((by_pos[p], rp.ids if p in rp.id_inputs else None)
                              for p in pr.in_positions)
-                n = keys.setdefault((kernel, args), len(self.launches))
-                if n == len(self.launches):
-                    self.launches.append({"predicate": pr.spec["predicate"], "kernel": kernel,
-                                          "columns": [c for c, _ids in args], "members": []})
-                self.launches[n]["members"].append((goal, k))
-                self._launch_of[goal, k] = n
+                n = keys.setdefault((kernel, args), len(launches))
+                if n == len(launches):
+                    launches.append({"predicate": pr.spec["predicate"], "kernel": kernel,
+                                     "columns": [c for c, _ids in args], "members": []})
+                launches[n]["members"].append((goal, k))
+                launch_of[goal, k] = n
+        self._launches = tuple(launches)
+        self._launch_of: Mapping[Tuple[str, int], int] = MappingProxyType(launch_of)
+        self._matched = self._state()
+
+    @property
+    def launches(self) -> List[Dict[str, Any]]:
+        """Every prior launch, in the order it is made: its predicate and
+        kernel number, its columns, and the (member, prior index) pairs that
+        read it. A copy."""
+        return copy.deepcopy(list(self._launches))
+
+    def _state(self) -> Tuple[Any, ...]:
+        return (self.columns, self.members, self.inputs, self.chains, self.predicates,
+                self._launch_of,
+                tuple((chain.available, chain.row_predicates) for chain in self.chains.values()),
+                tuple(_objects(rp) for rp in self.predicates.values()))
+
+    def check_match(self) -> None:
+        """Raise if anything the launches were matched on has changed."""
+        if self._state() != self._matched:
+            raise ValueError(f"group {self.name} {CHANGED}")
 
     def _shared(self, goal: str, results: Dict[Any, Any]) -> Callable[..., Any]:
         """``MethodChain.run_cpu``'s ``prior`` for one member and one call."""
@@ -115,6 +180,7 @@ class MethodGroup:
 
     def run_cpu(self, columns: Mapping[str, Sequence[int]]) -> Dict[str, List[Dict[str, Any]]]:
         """Each member's results per row (``MethodChain.run_cpu``)."""
+        self.check_match()
         self.check_columns(columns)
         if len({len(columns[c]) for c in self.columns}) > 1:
             raise ValueError("the group's columns differ in length: "
@@ -127,7 +193,7 @@ class MethodGroup:
 
     def check_columns(self, columns: Mapping[str, Any]) -> None:
         if set(columns) != set(self.columns):
-            raise ValueError(f"group {self.name} takes the columns {self.columns}, "
+            raise ValueError(f"group {self.name} takes the columns {list(self.columns)}, "
                              f"not {sorted(columns)}")
 
 
@@ -137,9 +203,10 @@ class MethodGroupOp:
     def __init__(self, group: MethodGroup, **op_kwargs: Any) -> None:
         if not R.HAVE_TORCH:
             raise RuntimeError("MethodGroupOp needs torch")
+        group.check_match()
         self.group = group
-        self.ops: Dict[str, MethodChainOp] = {
-            goal: MethodChainOp(group.chains[goal], **op_kwargs) for goal in group.members}
+        self.ops: Mapping[str, MethodChainOp] = MappingProxyType({
+            goal: MethodChainOp(group.chains[goal], **op_kwargs) for goal in group.members})
         # One op per distinct prior kernel, so it is compiled and its tables
         # are uploaded once, also where its launches are on other columns.
         priors: Dict[int, Any] = {}
@@ -147,21 +214,45 @@ class MethodGroupOp:
         tables: Dict[Any, Dict[str, Any]] = {}
         for goal in group.members:
             op = self.ops[goal].op
+            _freeze(op.rp)
+            # The op lowers the member's export again.
+            if _content(op.rp) != _content(group.predicates[goal]):
+                raise ValueError(f"{goal}: the plan's data {CHANGED}")
             for k, pr in enumerate(op.rp.priors):
-                if _kernel_key(pr) != group._kernel_keys[goal, k]:
-                    raise ValueError(f"{goal}: the plan's {pr.spec['predicate']} data changed "
-                                     "after the group matched its launches; build it again")
-                kernel = group.launches[group._launch_of[goal, k]]["kernel"]
+                kernel = group._launches[group._launch_of[goal, k]]["kernel"]
                 if kernel not in priors:
-                    priors[kernel] = pr.torch_op()
+                    t = priors[kernel] = pr.torch_op()
+                    t._host_tables = tuple(t._host_tables)
+                    t.init = MappingProxyType(dict(t.init))
+                    # The match is on the planned kernel: launch that one.
+                    if (t.ptx, t.init, t._host_tables) != (
+                            pr.src["ptx"], pr.src["init"], pr.src["host_tables"]):
+                        raise RuntimeError(f"{goal}: the {pr.spec['predicate']} op's kernel is "
+                                           "not the planned one")
                 pr._torch_op = priors[kernel]
             # The same for the members' own kernels.
             op._kernels = kernels.setdefault((op.rp.ptx, op.jit_opt_level), op._kernels)
-            op._tables = tables.setdefault(tuple(op.rp.host_tables), op._tables)
+            op._tables = tables.setdefault(op.rp.host_tables, op._tables)
+        self._matched = self._state()
+
+    def _state(self) -> Tuple[Any, ...]:
+        return (self.group, self.ops, tuple(
+            (o, o.op, o.op._kernels, _objects(o.op.rp), tuple(
+                (t, t.ptx, t.prog, t.init, t._host_tables)
+                for t in (pr.torch_op() for pr in o.op.rp.priors)))
+            for o in self.ops.values()))
+
+    def check_match(self) -> None:
+        """``MethodGroup.check_match``, and the ops' own data. The uploaded
+        tables are not read back."""
+        self.group.check_match()
+        if self._state() != self._matched:
+            raise ValueError(f"group {self.group.name}'s op {CHANGED}")
 
     def _inputs(self, columns: Mapping[str, "R.torch.Tensor"]) -> Dict[str, "R.torch.Tensor"]:
         torch = R.torch
         g = self.group
+        self.check_match()
         g.check_columns(columns)
         first = columns[g.columns[0]]
         for c in g.columns:

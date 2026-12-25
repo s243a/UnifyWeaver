@@ -12,8 +12,10 @@ alone, on the PTX simulator and on CPU tensors, and counts the launches:
 * each member keeps its own order of failures and its own positions for bad
   IDs, with a prior that fails on some rows (made to fail here, since a
   valid tree never does);
-* other tables or another ID domain are never shared, and a plan changed
-  after the match is refused;
+* other tables or another ID domain are never shared;
+* a member with two lowered methods, or the host first, is refused, and so
+  is every call after anything the match rests on has changed;
+* a table kept from call to call is recorded on the stream that uses it;
 * rows the device leaves incomplete go to each member's own host tier;
 * nothing is kept from one call to the next.
 
@@ -311,19 +313,145 @@ class GroupTest(unittest.TestCase):
         self.check(g, c, 2)
         self.assertEqual([l["kernel"] for l in g.launches], [0, 0])
 
+    def test_callers_plan_is_copied(self):
+        plans = []
+        g, cols = group("near(a, b, k, _)", "weighted_distance(a, b, w, _)", edit=plans.append)
+        want = g.run_cpu(cols)
+        for m in plans[0]["members"]:
+            m["columns"].reverse()
+            m["plan"]["methods"][0]["export"]["priors"][0]["data"]["parents"][:] = [0] * 7
+        self.assertEqual(g.run_cpu(cols), want)
+        if R.HAVE_TORCH:
+            G.MethodGroupOp(g)(tensors(cols))
+
     @unittest.skipUnless(R.HAVE_TORCH, "needs torch")
-    def test_plan_changed_after_the_match(self):
+    def test_export_changed_before_the_op(self):
         g, _ = group("near(a, b, k, _)", "weighted_distance(a, b, w, _)")
         export = g.chains[g.members[1]].device["export"]
         export["priors"][0]["data"]["parents"][-1] = 1
         with self.assertRaisesRegex(ValueError, "changed"):
             G.MethodGroupOp(g)
 
-    def test_tables_frozen(self):
+    # What the match rests on, each changed by assignment.
+    @staticmethod
+    def rp_changes(rp):
+        pr = rp.priors[0]
+        return [(rp, "ids", 4), (rp, "id_inputs", (1,)), (rp, "head_inputs", (2, 1, 3)),
+                (rp, "priors", ()), (rp, "ptx", rp.ptx + " "), (rp, "init", {}),
+                (rp, "host_tables", (1.0,)), (pr, "in_positions", (2, 1)),
+                (pr, "bad_map", {1: 2, 2: 1}), (pr, "out_wires", ("x",)),
+                (pr, "src", dict(pr.src, ptx="")),
+                (pr, "src", dict(pr.src, host_tables=pr.src["host_tables"][:-1] + (9.0,)))]
+
+    def test_changed_after_the_match(self):
+        g, cols = group("near(a, b, k, _)", "weighted_distance(a, b, w, _)")
+        first, second = g.members
+        op = G.MethodGroupOp(g) if R.HAVE_TORCH else None
+        calls = [lambda: g.run_cpu(cols)]
+        if op:
+            t = tensors(cols)
+            calls += [lambda: op(t), lambda: op.checked(t), lambda: G.MethodGroupOp(g)]
+        rp, chain = g.predicates[second], g.chains[second]
+        changes = [(g, "inputs", {first: ("a", "b", "k"), second: ("b", "a", "w")}),
+                   (g, "columns", ("b", "a", "k", "w")), (g, "members", (second, first)),
+                   (g, "predicates", {first: rp, second: rp}), (g, "chains", {}),
+                   (g, "_launch_of", {(first, 0): 0, (second, 0): 1}),
+                   (chain, "available", chain.available[:1]),
+                   (chain, "row_predicates", {})] + self.rp_changes(rp)
+        for owner, name, value in changes:
+            with self.subTest(name), mock.patch.object(owner, name, value):
+                for call in calls:
+                    with self.assertRaisesRegex(ValueError, "changed after"):
+                        call()
+        if op:                                  # the op's own copy of the member
+            o = op.ops[second].op
+            prior = o.rp.priors[0].torch_op()
+            for owner, name, value in self.rp_changes(o.rp) + [
+                    (op, "ops", {}), (prior, "ptx", ""), (prior, "_host_tables", (0.0,)),
+                    (o.rp.priors[0], "_torch_op", copy.copy(prior))]:
+                with self.subTest("op " + name), mock.patch.object(owner, name, value):
+                    for call in calls[1:3]:
+                        with self.assertRaisesRegex(ValueError, "changed after"):
+                            call()
+        for call in calls:                      # and all is well again
+            call()
+
+    def test_no_change_in_place(self):
         g, _ = group("near(a, b, k, _)")
-        pr = g.predicates["near(a,b,k,_)"].priors[0]
-        with self.assertRaises(TypeError):
-            pr.src["host_tables"][0] = 5.0
+        [m] = g.members
+        rp = g.predicates[m]
+        pr = rp.priors[0]
+        for f in (lambda: pr.src["host_tables"].__setitem__(0, 5.0),
+                  lambda: pr.src.__setitem__("ptx", ""), lambda: pr.bad_map.__setitem__(1, 2),
+                  lambda: pr.in_positions.reverse(), lambda: rp.id_inputs.pop(),
+                  lambda: rp.head_inputs.reverse(), lambda: g.inputs[m].reverse(),
+                  lambda: g.inputs.__setitem__(m, ("b", "a", "k")), lambda: g.columns.reverse(),
+                  lambda: g.chains[m].available.clear(),
+                  lambda: g.chains[m].available[0].__setitem__("kind", "host")):
+            with self.assertRaises((TypeError, AttributeError)):
+                f()
+
+    def test_one_lowered_method(self):
+        # ptx_predicate/2 refuses such a declaration (test_ptx_group.pl);
+        # here the plan is edited.
+        def two(p):
+            ms = p["members"][0]["plan"]["methods"]
+            ms.insert(1, dict(ms[0], method="lowered(rows,[ids(9)])"))
+
+        def host_first(p):
+            p["members"][0]["plan"]["methods"].reverse()
+
+        def no_inputs(p):
+            p["members"][0]["columns"] = []
+        for edit, why in ((two, "one lowered method"), (host_first, "one lowered method"),
+                          (no_inputs, "no inputs")):
+            with self.assertRaisesRegex(R.Refused, why):
+                group("near(a, b, k, _)", "weighted_distance(a, b, w, _)", edit=edit)
+
+    @unittest.skipUnless(R.HAVE_TORCH, "needs torch")
+    def test_target_reaches_the_prior(self):
+        text = MORE + "".join(f":- ptx_predicate({p}, [target(sm_90)]).\n"
+                       for p in ("near/4", "weighted_distance/4"))
+        g, cols = group("near(a, b, k, _)", "weighted_distance(a, b, w, _)", text=text)
+        op = G.MethodGroupOp(g)
+        prior = op.ops[g.members[0]].op.rp.priors[0]
+        self.assertIn(".target sm_90", prior.torch_op().ptx)
+        self.assertEqual(prior.torch_op().ptx, prior.src["ptx"])
+        # Members built for different targets don't share.
+        text = MORE + ":- ptx_predicate(near/4, [target(sm_90)]).\n"
+        g, cols = group("near(a, b, k, _)", "weighted_distance(a, b, w, _)", text=text)
+        self.check(g, cols, 2)
+
+    # -- memory kept from call to call ----------------------------------------
+    @unittest.skipUnless(R.HAVE_TORCH, "needs torch")
+    def test_kept_tensors_recorded_on_the_using_stream(self):
+        # No CUDA here: the driver calls and the kept tensors are stand-ins.
+        # gpu_check_group.py frees them for real, with the work pending.
+        g, _ = group("near(a, b, k, _)", "weighted_distance(a, b, w, _)")
+        op = G.MethodGroupOp(g).ops[g.members[0]].op
+        prior = op.rp.priors[0].torch_op()
+        dev = mock.Mock(type="cuda")
+        seen = []
+
+        def kept(name):
+            t = mock.Mock(device=dev)
+            t.record_stream.side_effect = lambda s: seen.append((name, s))
+            return t
+        kernel = mock.Mock()
+        kernel.launch.side_effect = lambda *a, **k: seen.append(("launch", a[-1]))
+        x = mock.Mock(device=dev, shape=(3, 4))
+        with mock.patch.object(TD, "torch") as td, mock.patch.object(R, "torch") as rows:
+            s = td.cuda.current_stream.return_value
+            rows.cuda.current_stream.return_value = s
+            for o, name in ((prior, "prior tables"), (op, "own tables")):
+                o._tables[str(dev)] = kept(name)
+                o._kernels[str(dev)] = kernel
+            op._maps[f"0:{dev}"] = kept("bad map")
+            prior.forward_rows(x)
+            op._launch(x)
+            op._bad_map(0, op.rp.priors[0], dev)
+        self.assertEqual(seen, [("prior tables", s), ("launch", s.cuda_stream),
+                                ("own tables", s), ("launch", s.cuda_stream), ("bad map", s)])
 
     # -- the host tier --------------------------------------------------------
     def test_host_fallback(self):

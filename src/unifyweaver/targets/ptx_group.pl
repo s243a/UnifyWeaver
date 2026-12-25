@@ -113,6 +113,7 @@ plan_member(Program, Facts, Options, G, _{goal:Label, columns:Columns, plan:Plan
     findall(P-M-A, ( nth1(P, Mode, M), nth1(P, Args, A) ), Cells),
     maplist(check_cell(Label), Cells),
     findall(A, member(_-(+)-A, Cells), Columns),
+    (   Columns == [] -> domain_error(ptx_group_member_with_inputs, Label) ; true ),
     catch(ptx_predicate_plan(PI, Program, Facts, Options, Plan),
           error(Why, _),
           refuse(Label, Why)),

@@ -2035,8 +2035,8 @@ need. A limit on the group's size comes later, if a group needs one.
 - **Refused:** any group option, so that a size limit written here can't be
   ignored; a column that two members declare with different types
   (`inputs([a-node, ...])`); `tree_distance/3` as a member, since it is the
-  launch the members share; and a group with a member whose own plan is
-  refused.
+  launch the members share; a member with no inputs, which has no rows; and a
+  group with a member whose own plan is refused.
 
 ### 12.2 What is shared
 
@@ -2050,14 +2050,22 @@ of these are the same **[dot]**:
   The op replaces an ID outside the domain before the launch, so another
   domain is another launch.
 
-The match is made once, from the plan. No tensor is hashed or compared, so a
-call still reads nothing back. If the plan changes after the match, the op
-is refused rather than built on a stale one. `[near(a, b, k, _),
+The match is made once, from a copy of the plan. No tensor is hashed or
+compared, so a call still reads nothing back. What the match rests on is
+kept in tuples and read-only mappings, and every call checks that none of it
+was replaced since, on the simulator too; a changed group is refused. The
+prior's op is built for the member's own target and PTX version and must be
+the planned kernel. `[near(a, b, k, _),
 weighted_distance(b, a, w, _)]` makes two launches: the distance is the
 same, but the position of a bad ID is not.
 
 Launches that differ only in their columns still use one compiled kernel and
 one copy of its tables.
+
+The match covers the priors of one lowered method per member. A method list
+holds at most one, with the host last, so this only refuses a plan edited by
+hand. Lists with several lowered methods would need a match for each
+**[dot]**.
 
 ### 12.3 What is not shared
 
@@ -2068,6 +2076,11 @@ one copy of its tables.
 - **Each member has its own host tier.** Rows that one leaves `incomplete`
   go to SWI for that member only.
 - **Nothing is kept between calls.**
+- **Streams are the caller's.** Everything in a call runs on the current
+  stream. Tables are kept from call to call and may be used on another
+  stream than the one they were made on, so each use records the stream
+  (`record_stream`): freed early, their memory waits for that work. This
+  holds for the single-predicate ops as well.
 - **A recursion written as clauses**, such as the parent walk, is part of
   each member's own kernel, so two members that call it still do it twice.
 
@@ -2085,8 +2098,9 @@ one copy of its tables.
   simulator and on CPU tensors, with the launches counted: equal and
   different columns, a prior that fails on some rows after or before a
   member's own inputs do, two priors in either order, another table or ID
-  domain, a plan changed after the match, host fallback for one member, and
-  inputs changed between calls.
+  domain, each thing the match rests on changed after it, host fallback for
+  one member, and inputs changed between calls.
 - `examples/ptx_rows/gpu_check_group.py`: the GPU parity, no-sync and stream
-  checks, and a warmed timing against the members one by one. **Not yet
+  checks, one that drops the group while two streams still have its work
+  queued, and a warmed timing against the members one by one. **Not yet
   run.**

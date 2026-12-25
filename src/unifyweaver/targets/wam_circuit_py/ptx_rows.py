@@ -165,6 +165,7 @@ class _Prior:
         self.max_depth = int(data["max_depth"])
         self.src = build_kernel_source(self.parents, max_depth=self.max_depth,
                                        target=target, ptx_version=ptx_version)
+        self.target, self.ptx_version = target, ptx_version
         self._torch_op = None
 
     def run_cpu(self, row: Sequence[int], head_inputs: Sequence[int]) -> Tuple[List[float], int, int]:
@@ -180,7 +181,8 @@ class _Prior:
         if self._torch_op is None:
             from .ptx_tree_distance import TreeDistanceOp
 
-            self._torch_op = TreeDistanceOp(self.parents, max_depth=self.max_depth)
+            self._torch_op = TreeDistanceOp(self.parents, max_depth=self.max_depth,
+                                            target=self.target, ptx_version=self.ptx_version)
         return self._torch_op
 
 
@@ -471,13 +473,17 @@ class RowPredicateOp:
         return self._kernels[key]
 
     def _tables_on(self, device):
+        from .ptx_tree_distance import on_current_stream
+
         key = str(device)
         if key not in self._tables:
             self._tables[key] = torch.tensor(self.rp.host_tables or [0.0],
                                              dtype=torch.float32, device=device)
-        return self._tables[key]
+        return on_current_stream(self._tables[key])
 
     def _bad_map(self, k: int, pr: _Prior, device):
+        from .ptx_tree_distance import on_current_stream
+
         key = f"{k}:{device}"
         if key not in self._maps:
             size = max([0] + list(pr.bad_map)) + 1
@@ -485,7 +491,7 @@ class RowPredicateOp:
             for j, p in pr.bad_map.items():
                 m[j] = p
             self._maps[key] = torch.tensor(m, dtype=torch.int32, device=device)
-        return self._maps[key]
+        return on_current_stream(self._maps[key])
 
     @property
     def passes(self) -> int:
