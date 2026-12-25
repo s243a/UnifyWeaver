@@ -3,7 +3,7 @@ param([string]$Swipl = $env:SWIPL_CMD)
 $ErrorActionPreference = 'Stop'
 if (!$Swipl) { $Swipl = (Get-Command swipl.exe -CommandType Application).Source }
 $bin = Join-Path $PSScriptRoot '..\..\bin'
-$root = Join-Path ([IO.Path]::GetTempPath()) ("uw test ! " + [guid]::NewGuid())
+$root = Join-Path ([IO.Path]::GetTempPath()) ("uw test ! (1) " + [guid]::NewGuid())
 $saved = @{}
 foreach ($name in 'UNIFYWEAVER_ROOT','SWIPL_CMD','UW_RESOLVED_SWIPL','UW_SWIPL_SOURCE','UW_TEST_EXIT') {
     $saved[$name] = [Environment]::GetEnvironmentVariable($name)
@@ -18,6 +18,8 @@ try {
     Set-Content "$root\init.pl" '% fixture'
     Set-Content "$cli\uw_main.pl" @'
 :- initialization(main, main).
+main :- getenv('UW_TEST_EXIT', argc), !,
+    current_prolog_flag(argv, Argv), length(Argv, N), halt(N).
 main :- getenv('UW_TEST_EXIT', A), atom_number(A, N), halt(N).
 '@
     $env:UNIFYWEAVER_ROOT = $root
@@ -36,6 +38,23 @@ main :- getenv('UW_TEST_EXIT', A), atom_number(A, N), halt(N).
         & "$bin\uw.cmd" doctor
         Assert-UwExit $code 'CMD child exit'
     }
+    # doctor, an empty argument and x: three arguments, two when 5.1 drops one.
+    $env:UW_TEST_EXIT = 'argc'
+    Set-Content "$root\args.cmd" "@call `"$bin\uw.cmd`" doctor `"`" x`r`n@exit /b %ERRORLEVEL%"
+    & "$root\args.cmd"
+    Assert-UwExit 3 'CMD empty argument'
+    & "$bin\uw.ps1" doctor '' x
+    $count = if ($PSVersionTable.PSVersion -ge [version]'7.3') { 3 } else { 2 }
+    Assert-UwExit $count 'PowerShell empty argument'
+    # Error paths echo these parenthesized paths from inside ( ) blocks.
+    $env:SWIPL_CMD = "$root\missing.exe"
+    & "$bin\uw.cmd" doctor
+    Assert-UwExit 2 'CMD missing SWIPL_CMD'
+    $env:SWIPL_CMD = $Swipl
+    $env:UNIFYWEAVER_ROOT = "$root\nowhere"
+    & "$bin\uw.cmd" doctor
+    Assert-UwExit 1 'CMD missing package root'
+    $env:UNIFYWEAVER_ROOT = $root
     $env:SWIPL_CMD = "$root\noop.ps1"
     Set-Content $env:SWIPL_CMD 'Set-Content "$env:UNIFYWEAVER_ROOT\ran" "unexpected"'
     foreach ($stale in $null,0,7) {
@@ -54,7 +73,37 @@ main :- getenv('UW_TEST_EXIT', A), atom_number(A, N), halt(N).
         & "$bin\uw.cmd" doctor
         Assert-UwExit 2 'CMD locked executable'
     } finally { $lock.Dispose() }
-    Write-Output 'PASS Windows launcher regression checks'
+    # The real package, compiling from a project folder through both launchers.
+    $env:UNIFYWEAVER_ROOT = (Resolve-Path (Join-Path $bin '..')).Path
+    $env:SWIPL_CMD = $Swipl
+    $proj = New-Item -ItemType Directory -Path "$root\project" -Force
+    Set-Content "$proj\returns.pl" "parent(a, b).`n:- initialization(true)."
+    Set-Content "$proj\halts.pl" "parent(a, b).`n:- initialization(main).`nmain :- halt(0)."
+    Set-Content "$proj\broken.pl" "parent(a, b).`nparent(b c)."
+    Push-Location $proj
+    try {
+        foreach ($uw in 'uw.ps1','uw.cmd') {
+            & "$bin\$uw" compile --target bash --output "out $uw" returns.pl parent/2
+            Assert-UwExit 0 "$uw compile"
+            if (!(Test-Path "out $uw\parent.sh")) { throw "$uw wrote no output" }
+            foreach ($file in 'halts.pl','broken.pl') {
+                & "$bin\$uw" compile --target bash --output bad $file parent/2
+                Assert-UwExit 1 "$uw $file"
+                if (Test-Path bad) { throw "$uw $file wrote output" }
+            }
+        }
+        $running = 1..2 | ForEach-Object {
+            $child = Start-Process "$bin\uw.cmd" "compile --target bash --output both$_ returns.pl parent/2" -PassThru -NoNewWindow
+            [void]$child.Handle # keeps ExitCode readable after exit
+            $child
+        }
+        foreach ($child in $running) {
+            $child.WaitForExit()
+            if ($child.ExitCode -ne 0) { throw "Concurrent compile exited $($child.ExitCode)" }
+        }
+        if (!(Test-Path both1\parent.sh) -or !(Test-Path both2\parent.sh)) { throw 'Concurrent output missing' }
+    } finally { Pop-Location }
+    Write-Output "PASS Windows launcher regression checks (PowerShell $($PSVersionTable.PSVersion), $(& $Swipl --version))"
 } finally {
     foreach ($name in $saved.Keys) {
         [Environment]::SetEnvironmentVariable($name, $saved[$name], 'Process')

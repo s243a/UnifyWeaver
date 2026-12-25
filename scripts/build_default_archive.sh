@@ -3,69 +3,42 @@
 # Copyright (c) 2025 John William Creighton (@s243a)
 #
 # Build the default relocatable archive from packaging/default_archive.manifest.
-# Does not publish or upload anything.
+# Needs a git checkout. Does not publish or upload anything.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd -- "$SCRIPT_DIR/.." && pwd)"
-MANIFEST="$ROOT/packaging/default_archive.manifest"
+MANIFEST="packaging/default_archive.manifest"
 OUT="${1:-$ROOT/output/unifyweaver-default.tar.gz}"
 
-if [[ ! -f "$MANIFEST" ]]; then
-  echo "error: manifest not found: $MANIFEST" >&2
-  exit 1
-fi
+# Everything, the manifest included, comes from one commit. Ignored, untracked
+# or edited files in the working tree can never end up in a release.
+COMMIT="$(git -C "$ROOT" rev-parse --verify 'HEAD^{commit}')"
 
 mapfile -t ENTRIES < <(
-  awk '
+  git -C "$ROOT" show "$COMMIT:$MANIFEST" | awk '
     /^[[:space:]]*#/ { next }
     /^[[:space:]]*$/ { next }
     { gsub(/\r/, ""); sub(/\/$/, ""); print }
-  ' "$MANIFEST"
+  '
 )
-
 if [[ ${#ENTRIES[@]} -eq 0 ]]; then
-  echo "error: manifest has no entries: $MANIFEST" >&2
+  echo "error: no manifest entries in $COMMIT:$MANIFEST" >&2
   exit 1
 fi
 
-for entry in "${ENTRIES[@]}"; do
-  if [[ ! -e "$ROOT/$entry" ]]; then
-    echo "error: manifest entry missing in tree: $entry" >&2
-    exit 1
-  fi
-done
+if ! git -C "$ROOT" diff --quiet "$COMMIT" -- "${ENTRIES[@]}"; then
+  echo "note: uncommitted changes are not included in the archive" >&2
+fi
 
+# git archive fails on an entry the commit lacks. OUT is replaced on success only.
 mkdir -p "$(dirname -- "$OUT")"
-TMP="$(mktemp -d)"
-cleanup() { rm -rf "$TMP"; }
-trap cleanup EXIT
+TMP="$OUT.tmp.$$"
+trap 'rm -f -- "$TMP"' EXIT
+git -C "$ROOT" archive --format=tar.gz --prefix=unifyweaver/ "$COMMIT" -- "${ENTRIES[@]}" > "$TMP"
+mv -f -- "$TMP" "$OUT"
 
-STAGE="$TMP/unifyweaver"
-mkdir -p "$STAGE"
-
-for entry in "${ENTRIES[@]}"; do
-  parent="$(dirname -- "$entry")"
-  if [[ "$parent" != "." ]]; then
-    mkdir -p "$STAGE/$parent"
-  fi
-  if [[ -d "$ROOT/$entry" ]]; then
-    mkdir -p "$STAGE/$entry"
-    # Prefer rsync when available; fall back to cp -a.
-    if command -v rsync >/dev/null 2>&1; then
-      rsync -a "$ROOT/$entry/" "$STAGE/$entry/"
-    else
-      cp -a "$ROOT/$entry/." "$STAGE/$entry/"
-    fi
-  else
-    cp -a "$ROOT/$entry" "$STAGE/$entry"
-  fi
-done
-
-chmod +x "$STAGE/bin/uw" 2>/dev/null || true
-
-tar -C "$TMP" -czf "$OUT" unifyweaver
-echo "Wrote $OUT"
+echo "Wrote $OUT from commit $COMMIT"
 COUNT="$(tar -tzf "$OUT" | wc -l)"
 echo "Archive contains $COUNT entries (showing first 20):"
 tar -tzf "$OUT" | sed -n '1,20p' || true

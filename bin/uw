@@ -45,8 +45,8 @@ fi
 # Do not source .unifyweaver.conf. No downloads or installs.
 SWIPL_SOURCE=""
 if [[ -n "${SWIPL_CMD:-}" ]]; then
-  if [[ ! -e "$SWIPL_CMD" ]]; then
-    uw_die_swipl "SWIPL_CMD is set but not found: $SWIPL_CMD"
+  if [[ ! -f "$SWIPL_CMD" ]]; then
+    uw_die_swipl "SWIPL_CMD is set but is not an existing file: $SWIPL_CMD"
   fi
   if [[ ! -x "$SWIPL_CMD" ]]; then
     uw_die_swipl "SWIPL_CMD is set but not executable: $SWIPL_CMD"

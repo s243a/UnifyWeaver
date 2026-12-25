@@ -91,6 +91,9 @@ make_unreadable() {
     if id -u nobody >/dev/null 2>&1; then
       chown nobody "$path" 2>/dev/null || chown nobody:nogroup "$path"
       chmod 000 "$path"
+      # mktemp -d is 0700: let nobody reach the package and write its output.
+      chmod 755 "$WORKDIR"
+      chmod -R a+rwX "$PROJ" "$CACHE"
       UNREADABLE_RUN_AS=nobody
     else
       echo "error: running as root but no 'nobody' user to make files unreadable" >&2
@@ -120,6 +123,39 @@ run_as_unreadable_user() {
 
 echo "== Building archive =="
 "$BUILD" "$ARCHIVE"
+
+echo "== Archive comes from the commit, not the working tree =="
+if (
+  REPO="$WORKDIR/repo copy"
+  DIRTY="$WORKDIR/dirty.tar.gz"
+  git clone -q "$ROOT" "$REPO" || exit 1
+  echo untracked > "$REPO/src/untracked.txt"
+  echo ignored > "$REPO/templates/ignored.log"
+  git -C "$REPO" check-ignore -q templates/ignored.log || exit 1
+  echo '% EDITED' >> "$REPO/init.pl"
+  echo 'src/untracked.txt' >> "$REPO/packaging/default_archive.manifest"
+  "$REPO/scripts/build_default_archive.sh" "$DIRTY" > "$SMOKE_OUT" 2> "$SMOKE_ERR" || exit 1
+  must_grep "$SMOKE_OUT" -q "from commit $(git -C "$REPO" rev-parse HEAD)"
+  tar -tzf "$DIRTY" > "$WORKDIR/dirty-list.txt" || exit 1
+  must_not_grep "$WORKDIR/dirty-list.txt" -E 'untracked\.txt|ignored\.log'
+  tar -xzOf "$DIRTY" unifyweaver/init.pl > "$WORKDIR/dirty-init.pl" || exit 1
+  must_not_grep "$WORKDIR/dirty-init.pl" 'EDITED'
+  tar -tvzf "$DIRTY" unifyweaver/bin/uw > "$WORKDIR/uw-mode.txt" || exit 1
+  must_grep "$WORKDIR/uw-mode.txt" -q '^-rwxr.xr.x'
+
+  # A manifest entry the commit lacks is an error and leaves the old archive alone.
+  cp "$DIRTY" "$WORKDIR/before.tar.gz"
+  echo 'no_such_entry' >> "$REPO/packaging/default_archive.manifest"
+  git -C "$REPO" -c user.name=smoke -c user.email=smoke@localhost -c commit.gpgsign=false \
+    commit -q -m 'bad manifest' packaging/default_archive.manifest || exit 1
+  ! "$REPO/scripts/build_default_archive.sh" "$DIRTY" > "$SMOKE_OUT" 2> "$SMOKE_ERR" || exit 1
+  cmp "$DIRTY" "$WORKDIR/before.tar.gz" || exit 1
+); then
+  report PASS "archive built from the commit; bad manifest leaves the old archive"
+else
+  report FAIL "archive source"
+fi
+rm -rf "$WORKDIR/repo copy"
 
 echo "== Unpacking outside checkout =="
 tar -xzf "$ARCHIVE" -C "$DIST_PARENT"
@@ -468,6 +504,29 @@ else
   report FAIL "invalid input error handling"
 fi
 
+echo "== Success means the compile step finished =="
+if (
+  cd "$PROJ"
+  printf 'parent(alice, bob).\nparent(bob carol).\n' > bad_clause.pl
+  printf ':- ensure_loaded(bad_clause).\nchild(X, Y) :- parent(Y, X).\n' > bad_include.pl
+  printf 'parent(alice, bob).\n:- initialization(true).\n' > init_returns.pl
+  printf 'parent(alice, bob).\n:- initialization(main).\nmain :- halt(0).\n' > init_halt0.pl
+  printf 'parent(alice, bob).\n:- halt(3).\n' > halt3.pl
+  mkdir -p out_keep
+  echo keep > out_keep/parent.sh
+  for input in bad_clause bad_include init_halt0 halt3; do
+    expect_exit 1 "$UW" compile --target bash --output out_keep "$input.pl" parent/2 || exit 1
+    must_grep "$SMOKE_ERR" -q 'compile did not finish'
+    [[ "$(ls out_keep)" == parent.sh && "$(cat out_keep/parent.sh)" == keep ]] || exit 1
+  done
+  expect_exit 0 "$UW" compile --target bash --output out_init init_returns.pl parent/2 || exit 1
+  test -s out_init/parent.sh || exit 1
+); then
+  report PASS "load errors and early halt fail and leave the output directory alone"
+else
+  report FAIL "compile reported success without finishing"
+fi
+
 echo "== Non-zero exits: missing SWI =="
 if (
   cd "$PROJ"
@@ -491,6 +550,8 @@ if (
   cd "$PROJ"
   expect_exit 2 env SWIPL_CMD="/no/such/swipl-binary" "$UW" doctor || exit 1
   must_grep "$SMOKE_ERR" -qi 'SWIPL_CMD'
+  expect_exit 2 env SWIPL_CMD="$PROJ" "$UW" doctor || exit 1
+  must_grep "$SMOKE_ERR" -q 'not an existing file'
 ); then
   report PASS "invalid SWIPL_CMD returns exit 2 (no silent fallback)"
 else

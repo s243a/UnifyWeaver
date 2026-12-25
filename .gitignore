@@ -230,6 +230,7 @@ examples/plawk/bin/*
 !/bin/uw
 !/bin/uw.cmd
 !/bin/uw.ps1
+!/bin/WINDOWS.md
 
 # Build outputs and generated databases that were committed by mistake
 # (the Go example creates pearltrees.bolt on ingest; go build / cargo outputs)

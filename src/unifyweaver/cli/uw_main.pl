@@ -17,6 +17,9 @@
 %                                 treated as an implicit project directory)
 % CLI options override the corresponding environment variables.
 
+:- use_module(library(process)).
+:- use_module(library(readutil)).
+
 :- dynamic user:file_search_path/2.
 :- dynamic user:library_directory/1.
 :- dynamic user:unifyweaver_root/1.
@@ -427,17 +430,59 @@ uw_compile(Args) :-
                [PredAtom]),
         halt(1)
     ),
+    (   getenv('UW_COMPILE_RECEIPT', Receipt), Receipt \== ''
+    ->  uw_compile_child(Receipt, File, Pred/Arity, OutputDir)
+    ;   uw_compile_checked(File)
+    ).
+
+%% uw_compile_checked(+File)
+%  Loading File runs its directives, and one of them may halt (for example
+%  :- initialization(main)). So load and compile in a child process that writes
+%  a receipt as its last step: exit 0 without a receipt is a failure.
+uw_compile_checked(File) :-
+    tmp_file_stream(text, Receipt, Stream),
+    close(Stream),
+    current_prolog_flag(executable, Swipl),
+    current_prolog_flag(argv, Argv),
+    user:unifyweaver_root(Root),
+    atomic_list_concat([Root, '/src/unifyweaver/cli/uw_main.pl'], Entry),
+    process_create(Swipl, ['-q', '-s', Entry, '--'|Argv],
+                   [environment(['UW_COMPILE_RECEIPT'=Receipt]), process(Pid)]),
+    process_wait(Pid, Status),
+    (   Status == exit(0),
+        read_file_to_string(Receipt, "done", [])
+    ->  halt(0)
+    ;   format(user_error, 'error: compile did not finish: ~w~n', [File]),
+        halt(1)
+    ).
+
+uw_compile_child(Receipt, File, Pred/Arity, OutputDir) :-
+    unsetenv('UW_COMPILE_RECEIPT'),
     catch(
-        (   consult(File),
+        (   uw_consult_input(File),
             use_module(unifyweaver(core/compiler_driver)),
-            compiler_driver:compile(Pred/Arity, [output_dir(OutputDir)], Scripts),
-            format('Compiled ~w/~w -> ~w~n', [Pred, Arity, Scripts]),
-            halt(0)
+            compiler_driver:compile(Pred/Arity, [output_dir(OutputDir)], Scripts)
         ),
         Error,
         (   print_message(error, Error),
             halt(1)
         )
+    ),
+    format('Compiled ~w/~w -> ~w~n', [Pred, Arity, Scripts]),
+    setup_call_cleanup(open(Receipt, write, Out), write(Out, done), close(Out)),
+    halt(0).
+
+%% uw_consult_input(+File)
+%  consult/1 prints syntax errors and carries on without the bad clauses.
+%  Compiling what is left would report success on wrong output, so stop.
+uw_consult_input(File) :-
+    statistics(errors, Before),
+    consult(File),
+    statistics(errors, After),
+    (   After =:= Before
+    ->  true
+    ;   format(user_error, 'error: input file has load errors, nothing compiled: ~w~n', [File]),
+        halt(1)
     ).
 
 uw_parse_compile_args(Args, Target, OutputDir, File, Pred) :-

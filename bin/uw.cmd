@@ -8,6 +8,7 @@ REM Optional native-Windows shim for packaged UnifyWeaver.
 REM Uses inbox Windows PowerShell for Process.Start and exact child exit codes.
 REM Does NOT source .unifyweaver.conf. Invalid SWIPL_CMD is an error (no silent fallback).
 REM Delayed expansion is OFF so literal ! in paths/arguments survives.
+REM Paths echoed inside ( ) blocks stay quoted: a bare ")" would end the block.
 
 set "SCRIPT_DIR=%~dp0"
 if "%SCRIPT_DIR:~-1%"=="\" set "SCRIPT_DIR=%SCRIPT_DIR:~0,-1%"
@@ -22,18 +23,18 @@ set "UNIFYWEAVER_ROOT=%ROOT%"
 set "ENTRY=%ROOT%\src\unifyweaver\cli\uw_main.pl"
 
 if not exist "%ENTRY%" (
-  echo error: CLI entry not found at %ENTRY% 1>&2
+  echo error: CLI entry not found at "%ENTRY%" 1>&2
   exit /b 1
 )
 if not exist "%ROOT%\init.pl" (
-  echo error: init.pl missing under package root: %ROOT% 1>&2
+  echo error: init.pl missing under package root: "%ROOT%" 1>&2
   exit /b 1
 )
 
 set "SWIPL_SOURCE="
 if defined SWIPL_CMD (
   if not exist "%SWIPL_CMD%" (
-    echo error: SWIPL_CMD is set but not found: %SWIPL_CMD% 1>&2
+    echo error: SWIPL_CMD is set but not found: "%SWIPL_CMD%" 1>&2
     exit /b 2
   )
   set "SWIPL=%SWIPL_CMD%"
