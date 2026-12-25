@@ -377,14 +377,24 @@ test(row_source_refusals) :-
                           [max_depth(a)]-type_error(nonneg, a),
                           [list_reads(some)]-domain_error(list_reads, [some]),
                           [_]-instantiation_error,
+                          [ids(_)]-instantiation_error,
+                          [loop(passes(_))]-instantiation_error,
                           [loop(_)]-instantiation_error ]),
            ( source_error(Os, Got), assertion(Got == E) )).
 
-test(row_source_one_schedule) :-
-    forall(member(A-B, [ passes(2)-levels_per_pass(3), max_ops(9)-passes(2),
-                         levels_per_pass(3)-max_ops(9), passes(2)-passes(3) ]),
-           ( source_error([loop(A), loop(B)], Got),
-             assertion(Got = domain_error(one_loop_schedule, [_, _])) )),
+test(row_source_one_value_per_setting) :-
+    forall(member(S-A-B, [ schedule-loop(passes(2))-loop(levels_per_pass(3)),
+                           schedule-loop(max_ops(9))-loop(passes(2)),
+                           schedule-loop(levels_per_pass(3))-loop(max_ops(9)),
+                           schedule-loop(passes(2))-loop(passes(3)),
+                           max_depth-max_depth(3)-max_depth(9),
+                           plan_work-plan_work(5)-plan_work(6),
+                           list_pack-list_pack(store)-list_pack(select),
+                           list_reads-list_reads(all)-list_reads(guarded) ]),
+           ( source_error([A, ids(4), B], Got),
+             assertion(Got = domain_error(one_ptx_row_option(S), [_, _])),
+             source_error([A, ids(4), A], Same),
+             assertion(Same == none) )),
     source_error([ids(4), max_depth(0), plan_work(5), loop(max_ops(9)), loop(in_kernel),
                   loop(trips), list_pack(select), list_reads(all)], none),
     source_error([loop(max_ops(9)), loop(host_passes)], none),
@@ -408,6 +418,10 @@ test(row_options_own_setting_holds) :-
 
 test(row_options_shadowed_value_still_checked, [error(domain_error(max_ops, 0))]) :-
     ptx_row_lower:ptx_row_options([loop(passes(2))], [loop(max_ops(0))], _).
+
+test(row_options_shadowed_pair_still_checked,
+     [error(domain_error(one_ptx_row_option(list_pack), _))]) :-
+    ptx_row_lower:ptx_row_options([list_pack(store)], [list_pack(store), list_pack(select)], _).
 
 % max_depth(K) is the bound of the named tree_distance/3 launch, and only
 % for a predicate that makes one: a named declaration it never calls does

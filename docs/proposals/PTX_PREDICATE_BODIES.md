@@ -393,8 +393,8 @@ list **[dot]**: it runs in the parity tests only (§5).
   - `lowered(rows)` and `lowered(rows, Opts)` run `ptx_row_lower/5`. Where
     `Opts` and the plan's options make the same setting, such as the loop
     schedule, `Opts` holds. Each list is checked by itself first: an option
-    the lowering does not read, a value it does not take, or two schedules
-    in one list is an error **[dot]**.
+    the lowering does not read, a value it does not take, or one setting
+    given two values is an error **[dot]**.
     Skipped when the classifier refuses, when a load check fails, and for
     a predicate with a named method, where it is a parity check only
     **[dot]**.

@@ -119,7 +119,7 @@ test(walk_loop_option_unknown, [throws(error(domain_error(loop_option, max_op(9)
                   [inputs([a-node, b-node]), outputs([dist-int]), tables([parent/2]),
                    bound(max_depth(64)), methods([parent_walk([loop(max_op(9))])])]).
 
-test(lowered_two_schedules, [throws(error(domain_error(one_loop_schedule, _), _))]) :-
+test(lowered_two_schedules, [throws(error(domain_error(one_ptx_row_option(schedule), _), _))]) :-
     ptx_predicate(near/4, [methods([lowered(rows, [loop(passes(2)), loop(max_ops(9))])])]).
 
 test(lowered_options_known) :-
@@ -164,7 +164,7 @@ test(own_limit_over_the_plans_fixed_schedule) :-
 test(plan_options_checked_though_shadowed, [throws(error(domain_error(max_ops, 0), _))]) :-
     walk_export([loop(passes(3))], [loop(max_ops(0))], _).
 
-test(plan_options_two_schedules, [throws(error(domain_error(one_loop_schedule, _), _))]) :-
+test(plan_options_two_schedules, [throws(error(domain_error(one_ptx_row_option(schedule), _), _))]) :-
     walk_export([], [loop(passes(3)), loop(levels_per_pass(8))], _).
 
 test(default_plan) :-

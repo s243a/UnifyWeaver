@@ -181,16 +181,20 @@ ptx_row_lower(PI, Program, Facts, Options, Export) :-
 
 %% ptx_row_source(+Options)
 %  One list of options, as someone wrote it: every option is one that
-%  ptx_row_lower/5 reads, with a value it accepts, and at most one of them
-%  picks the schedule (passes(P), levels_per_pass(L) or max_ops(N)). So a
-%  misspelled option is never ignored: max_ops(2000) without its loop(...)
-%  used to give the single pass at any size.
+%  ptx_row_lower/5 reads, with a value it accepts, and no setting is made
+%  twice with different values (the schedule is one setting: passes(P),
+%  levels_per_pass(L) or max_ops(N)). So no option is ever ignored:
+%  max_ops(2000) without its loop(...) used to give the single pass at any
+%  size. ids(N) twice is ptx_row_id_domain/4's to refuse.
 ptx_row_source(Options) :-
     must_be(list, Options),
     maplist(row_option, Options),
-    findall(L, ( member(loop(L), Options), row_schedule(L) ), Ls0),
-    sort(Ls0, Ls),
-    (   Ls = [_, _|_] -> domain_error(one_loop_schedule, Ls) ; true ).
+    findall(S-O, ( member(O, Options), row_setting(O, S) ), SOs0),
+    sort(SOs0, SOs),
+    (   append(_, [S1-O1, S1-O2|_], SOs)
+    ->  domain_error(one_ptx_row_option(S1), [O1, O2])
+    ;   true
+    ).
 
 %% ptx_row_options(+Own, +Plan, -Options)
 %  A method's own options and the plan's, two sources each valid by itself
@@ -231,7 +235,7 @@ row_mode(host_passes).
 
 % row_option(+O): throws unless O is an option with a value it takes. The
 % ID domain's own check says more about a bad ids(N).
-row_option(O) :- var(O), !, instantiation_error(O).
+row_option(O) :- \+ ground(O), !, instantiation_error(O).
 row_option(ids(_)) :- !.
 row_option(max_depth(K)) :- !, must_be(nonneg, K).
 row_option(plan_work(W)) :- !, at_least_one(W, plan_work, W).
@@ -244,7 +248,6 @@ row_option(O) :-
 row_option(O) :-
     domain_error(ptx_row_option, O).
 
-row_loop(L) :- var(L), !, instantiation_error(L).
 row_loop(L) :- row_mode(L), !.
 row_loop(max_ops(N)) :- !, at_least_one(N, max_ops, N).
 row_loop(L) :- row_schedule(L), !, arg(1, L, N), at_least_one(N, loop_option, L).
