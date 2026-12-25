@@ -332,6 +332,42 @@ r6_clause(bagof_nan_zero_witness,
                findall(L, bagof(V, member(K-V, [N-1, 0.0-2, (-0.0)-3, N-4]), L), Ls),
                write(Ls), nl)).
 r6_expect(bagof_nan_zero_witness, value_differs('', error(existence_error(procedure, bagof/3)))).
+% a proper list against another compound of arity 2: ordered by functor name
+% ('[|]'), never equal, so setof/3 keeps both and bagof/3 does not split the
+% [a] group around h(b,1) (sort/2 keeps today's order, where they are equal)
+r6_clause(meta_setof_list_compound,
+          (r6_meta_setof_list_compound :-
+               G = setof(X, member(X, [h(b,1), [a], h(a,2), 'Z'(a,1), [a,b], z(a,1), [a]]), L),
+               call(G),
+               write(L), nl)).
+r6_expect(meta_setof_list_compound, value_differs('', error(existence_error(procedure, setof/3)))).
+r6_clause(bagof_list_compound_witness,
+          (r6_bagof_list_compound_witness :-
+               findall(L, bagof(V, member(K-V, [[b]-1, h(b,1)-2, [a]-3, [b]-4, h(b,1)-5]), L), Ls),
+               write(Ls), nl)).
+r6_expect(bagof_list_compound_witness, value_differs('', error(existence_error(procedure, bagof/3)))).
+% the same list built by a clause body, =.., functor/3, copy_term/2 and a
+% bound tail is one answer; nested and partial lists keep their place
+r6_clause(meta_setof_list_built,
+          (r6_meta_setof_list_built :-
+               A =.. ['[|]', a, [b]],
+               functor(F, '[|]', 2), F =.. [_, a, [b]],
+               copy_term([a,b], C), D = [a|T], T = [b],
+               G = setof(X, member(X, [h(a,[b]), A, F, C, D, [[a]], [h(a,1)], [a|b], [[a],b], h([a],[])]), L),
+               call(G),
+               findall(Y, ( member(Z, L), ( Z == [a|b] -> Y = partial ; Y = Z ) ), Ys),
+               write(Ys), nl)).
+r6_expect(meta_setof_list_built, value_differs('', error(existence_error(procedure, setof/3)))).
+% [] comes before every other atom, also those with an earlier text, in
+% setof/3 and in bagof/3's group order
+r6_clause(setof_bagof_empty_list_order,
+          (r6_setof_bagof_empty_list_order :-
+               G = setof(X, member(X, [a, 'Z', [], '!', 3, [a]]), L),
+               call(G), write(L), nl,
+               findall(K-Vs, bagof(V, member(K-V, ['Z'-1, []-2, a-3, 'Z'-4, []-5]), Vs), KVs),
+               findall(Vs1, member(_-Vs1, KVs), Ls),
+               write(Ls), nl)).
+r6_expect(setof_bagof_empty_list_order, value_differs('', error(existence_error(procedure, setof/3)))).
 % bagof with a free witness whose keys hold fresh variables, in proof order
 % f(_,a), f(_,b), f(_,a): the two f(_,a) keys are variants, so they are one
 % group (a: [1,3]; b: [2]), as SWI-Prolog's bind_bagof_keys makes them; the
