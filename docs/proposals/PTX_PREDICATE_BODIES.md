@@ -2016,7 +2016,7 @@ space. The design is
 kernels take turns on the card, so what a group can save first is repeated
 work. This is its step 2, one launch of a prior that several predicates
 need. A limit on the group's size comes later, if a group needs one.
-**Exists**, with CPU parity and a first GPU run (§12.4).
+**Exists**, with parity on the simulator and on the GPU (§12.4).
 
 ### 12.1 The declaration
 
@@ -2104,8 +2104,19 @@ hand. Lists with several lowered methods would need a match for each
   one member, and inputs changed between calls.
 - `examples/ptx_rows/gpu_check_group.py`: the GPU parity, no-sync and stream
   checks, one that drops the group while two streams still have its work
-  queued, and a warmed timing against the members one by one. On the GTX
-  1660 SUPER under WSL2 (e4691a2, Dec 25) parity, no sync, the second stream
-  and the host tier passed. The last check was inconclusive: its results
-  were right, but the streams no longer waited when it looked for reuse. It
-  now looks at what the allocator hands out, and is **not yet rerun**.
+  queued, and a warmed timing against the members one by one. **Measured**
+  on the GTX 1660 SUPER under WSL2 (6b976d1, Dec 25): 5 of 5 pass. With
+  `record_stream` left out (`--control`), the tables' memory was handed out
+  again while both streams still waited, so the check can see an early free.
+  The overwriting ran only after both, so no wrong result was seen from one.
+
+The same run timed the group against its members one by one, on a tree of 7
+nodes, with 2 prior launches in place of 4 (median of 7, range):
+
+| Rows | Group | Members one by one |
+|---|---|---|
+| 20,000 | 3.78 ms (3.68 to 3.97) | 3.98 ms (3.87 to 4.20) |
+| 262,144 | 4.78 ms (4.75 to 4.99) | 5.92 ms (5.85 to 6.07) |
+
+One group, one small tree: the saving is the launches left out, so it grows
+with the prior's share of the work.
