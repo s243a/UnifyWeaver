@@ -28,6 +28,10 @@ on the named methods (§5), kept out of the production method list.
 with a maximum length (§10.4), and aggregates inside a looped recursion
 site (§10.5). **Exists.**
 
+**Lists read in the row (Dec 25):** `length/2`, `nth0/3` and `nth1/3` on a
+list that a `findall/3` in the same clause built, a head output or not
+(§10.8). **Exists**, on the CPU simulator and a GPU (check 27).
+
 **Kernel size limit (Dec 20):** §9 lets a limit on ops choose the number
 of passes, and weighs a loop inside the kernel **[John]**. The limit
 **exists** (§9.6), with dot's review folded in; GPU checks 15 and 16
@@ -286,7 +290,9 @@ shared(A, B, C) :- aggregate_all(count, (anc(A, X), anc(B, X)), C).
 - `findall/3`, `bagof/3` with list outputs: only with a declared maximum
   length, as a padded output plus a count column. Otherwise refused (the
   proposal's §9 lists variable-length outputs as open). **Exists** for
-  `findall/3` into a head output (§10.4); `bagof/3`, `setof/3` and
+  `findall/3` into a head output (§10.4). A list that only the clause
+  itself reads, with `length/2`, `nth0/3` or `nth1/3`, needs no maximum
+  (§10.8). `bagof/3`, `setof/3` and
   `aggregate_all(bag | set, ...)` stay refused.
 
 ### S6. Calls to other lowerable predicates
@@ -1345,8 +1351,10 @@ liked_list(X, L) :- findall(Y, likes(X, Y, _), L).
 - **Where.** In a clause of the predicate being lowered, never a
   callee's, with the list a head output declared by
   `:- ptx_list_output(PI, Pos, max_length(M))`. The list may occur only
-  in the head and in the `findall/3`: kernel outputs are fixed columns,
-  and nothing in a row can read a list. The template is a variable that
+  in the head, in the `findall/3` and as the list argument of a goal that
+  reads it (§10.8): a row has no value for a list, so it can't be unified,
+  compared or passed on. A `findall/3` list that is not in the head stays
+  in the clause (§10.8). The template is a variable that
   the goal or an earlier goal binds, or an integer (compound templates
   such as `Y-W` are refused). Anything else stays
   `variable_length_output(findall/3)`, the classifier's refusal.
@@ -1639,6 +1647,142 @@ SWI, raw columns with every unwritten cell a NaN, the cases above, random
 relations, looped passes, size against `M`, guarded reads with a NaN in
 every absent cell), `list_store_ops` and
 `list_pack_option` in `tests/test_ptx_row_lower.pl`; GPU check 26.
+
+### 10.8 Reading a list in the row
+
+Step 5 of the [findall design-space note](PTX_PROOF_ENUMERATION_DESIGN_SPACE.md)
+(§5C, §7), its first part: a read-only length and an indexed read.
+
+```prolog
+:- mode(last_like(+, -, -)).
+:- ptx_id_inputs(last_like/3, [1]).
+last_like(X, N, D) :-
+    findall(Y, likes(X, Y, _), L),
+    length(L, N),
+    nth1(N, L, Y),                % the last answer; fails when there is none
+    depth(Y, D).                  % likes/3's column 2 holds IDs, so Y is a key
+```
+
+- **What an author writes.** Plain Prolog: `findall/3`, then `length/2`,
+  `nth0/3` or `nth1/3` later in the same clause. No directive is new. A list
+  that is not in the head needs none at all; one that is a head output keeps
+  its `ptx_list_output/3` and can be read as well.
+- **A list that stays in the clause has no declared maximum.** `M` is the
+  width of an output's columns, and this list has no columns. It is not
+  unbounded **[dot]**: the classifier's slot count `S` bounds it, as for
+  `aggregate_all/3`, and the kernel's size limit counts its ops. But every
+  answer is there to be read and nothing is cut off. A position or a length
+  counts slots, so it is an exact f32 integer up to 2^24 of them; a list
+  with more is refused (`list_positions_past_exact_range`) rather than
+  letting a rounded count look like an index **[dot]**. It may also be where a list
+  output may not: in a callee, in the goal of an aggregate or of another
+  `findall/3`, and in a looped site's clauses.
+- **How a read compiles.** As a fold over the answers' slots (§10.1), inside
+  the circuit. `length` is the sum of the existence wires. `nth0` and `nth1`
+  test, for each slot, "exists, and its position is the index", and sum the
+  values under those tests, of which at most one holds: two ops a slot, and
+  one for the running position, which a stored list and a second read share.
+- **Why not load the stored columns back.** The stores of §10.7 are in the
+  same kernel, and a thread does see its own earlier stores. But a list that
+  stays in the clause has no columns, a load would have to be ordered after
+  the stores in a circuit whose other ops are pure and shared, and the
+  columns hold only the first `M` answers. The slots have the same values in
+  registers. A load would be one op where the fold is about `2·S`, so it is
+  the thing to try if several indexed reads of one wide list show up in a
+  real workload.
+- **`findall/3` then `length/2` is the count.** It lowers to the same table
+  reads and one sum as `aggregate_all(count, G, N)`, with no value stored
+  (§5A of the note). Write whichever reads better.
+- **Statuses.** The reads run after the `findall/3`, under its success wire,
+  so they add no way to hide an unfinished list:
+  - a list output with more than `M` answers makes the row `incomplete`
+    before any read: `length(L, N)` never gives `M`, `nth0(0, L, E)` never
+    gives the first element, and `\+ nth0(0, L, _)` never holds;
+  - nothing after such a list runs either, so an error later in the clause
+    doesn't replace `incomplete`;
+  - an error in the goal (`check_failed`, a recursion past its bound, an
+    unknown ID) ends the row the same way, whichever item is asked for;
+  - a read that doesn't run, in an untaken branch or after a failed goal,
+    raises nothing.
+- **Edges, as SWI-Prolog 9 has them.** An index past the end, 0 for `nth1`,
+  or a negative one fails. The index is only compared, never computed with,
+  so ±2^24 is an ordinary index. An element or a length that is already
+  bound is tested. `length(L, N)` with `N` negative raises a domain error in
+  SWI, so the row is `check_failed`, not `fail`, and an else-branch or `\+`
+  can't turn it into an answer. The failed check of such a row reports the
+  value -16,777,217, one past the exact range: a sentinel that means "a
+  negative length", not the `N` that was given **[dot]**. After an earlier
+  failure or error the goal doesn't run, and the first status stands.
+- **An element keeps its column's ID status.** One read from a column
+  declared `ids(Ps)` may key the next lookup or recursive call, as the
+  column's own variable may. Every answer the read could return must have
+  that status **[dot]**: if one clause of the goal gives an ID and another a
+  weight, a constant or a computed number, the element is refused as a key.
+- **Refused:** an unbound index (`list_index_unbound`: SWI enumerates the
+  list); reading a list that no earlier `findall/3` on the path built
+  (`list_not_built_here`), which includes a list bound in only one branch;
+  any other use of the list, such as passing it to a predicate, `L = []` or
+  a second `findall/3` into it (`findall_list_used`). `member/2`, a template
+  with several fields and a fold over the elements are the rest of step 5.
+- **The program's own predicates win.** A program with its own `length/2`,
+  `nth0/3` or `nth1/3`, a fact table say, means that one.
+- **In a recursion.** A list may be built and read before the recursive call
+  of a resumed site (§8), and an element may be the call's next key. A length
+  as the *addend* after the call unrolls (`addend_not_constant`): only an
+  aggregate's result has a proved range (§10.5), so write
+  `aggregate_all(count, G, N)` there.
+
+Sizes (CPU, `findall_trace.py size --consumers`; `length` is
+`findall/3` + `length/2`, `last` adds an indexed read at the length, `span`
+a second one, and `list` is the list output at `M` for scale):
+
+| workload | `S` | `M` | IR ops count / length / last / span / list | PTX instructions count / length / last / span / list |
+|---|---:|---:|---|---|
+| powerlaw:6000 `kids/2` | 175 | 4 | 888 / 887 / 1,419 / 1,776 / 1,238 | 8,516 / 8,853 / 11,526 / 13,672 / 10,279 |
+| matched:6000 `kids/2` | 32 | 32 | 173 / 172 / 275 / 346 / 234 | 1,652 / 1,703 / 2,231 / 2,661 / 1,963 |
+| powerlaw:6000 `ups/2` | 16 | 4 | 138 / 137 / 192 / 228 / 170 | 1,213 / 1,200 / 1,620 / 1,966 / 1,363 |
+
+(The `length` kernels have one op fewer than the count and more
+instructions because they guard the reads of the slots' values.) The ops
+count towards `loop(max_ops(N))` like any others.
+
+**On the GPU** (550e307, GTX 1660 SUPER, Dec 25): all 27 GPU checks pass,
+and the first 16,384 rows of each workload match the reference in every
+role at both JIT levels. Median kernel ms of 20 trials at 262,144 rows,
+default JIT / JIT level 1:
+
+| workload | `S` | count | `length` | `last` | `span` | list stored |
+|---|---:|---:|---:|---:|---:|---:|
+| matched:6000 | 32 | 0.459 / 0.459 | 0.465 / 0.452 | 0.469 / 0.468 | 0.470 / 0.465 | 1.337 / 1.485 |
+| dense:6000:32 | 32 | 0.121 / 0.117 | 0.149 / 0.117 | 0.277 / 0.192 | 0.213 / 0.236 | 4.098 / 4.179 |
+| powerlaw:6000 | 175 | 12.935 / 12.597 | 13.530 / 13.139 | 4.476 / 4.977 | 15.435 / 10.079 | 12.242 / 12.370 |
+
+- `length` and the count compute the same answer, and run within 5% of each
+  other, except on `dense` at the default JIT (23%, 0.03 ms).
+- On 32 slots `last` and `span` take at most 0.16 ms more than the count
+  for 262,144 rows. That is the observed difference in kernel time, not an
+  isolated cost of a read: the kernels return different answers **[dot]**.
+- **Unexplained:** on 175 slots `last` does more work than the count and
+  takes a third of its time in the largest batch, though it is slower at
+  16,384 rows (0.361 against 0.233 ms). The trials rotate and reverse the
+  roles and the quartiles don't overlap, which makes a simple order effect
+  less likely; it doesn't rule one out or show a cause, and it is one
+  process and one compile of each kernel **[dot]**. No method or option is
+  chosen from it. A follow-up would repeat it in separate processes on the
+  same inputs, compare the whole 262,144-row batch with the reference (the
+  check covers the first 16,384), and read the compiled kernels' registers,
+  spills and memory traffic.
+
+Batches of 1,024 and 16,384, and end-to-end times:
+[results](../../benchmarks/ptx_findall_trace/results/CONSUMERS_TABLES.md).
+
+Tests: `ListReadTest` in `tests/test_ptx_rows.py` (36 predicates against
+SWI, at indexes from -2^24 to past 2^24; capped lists; the order of errors;
+a list per call and per level of a recursion; every list option; looped
+passes; random relations; refusals), classifier cases in
+`tests/test_ptx_body_shape.pl`, `list_read_ops`, `list_positions_exact` and
+`list_negative_length` in `tests/test_ptx_row_lower.pl`, the host hand-off
+in `tests/test_ptx_method_policy.py`; GPU check 27.
 
 ## 11. An in-kernel loop
 

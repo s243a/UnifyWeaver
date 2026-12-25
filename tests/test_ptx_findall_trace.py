@@ -136,6 +136,22 @@ class ReferenceTest(unittest.TestCase):
                 self.assertEqual(r[role]["ir_ops"], r[f"{role}_all"]["ir_ops"])
                 self.assertGreater(r["parity"][f"{role}_all_rows"], 0)
 
+    def test_consumers_size(self):
+        # Step 5: a list's length and its last item, read in the row.
+        with tempfile.TemporaryDirectory() as d:
+            out = Path(d) / "s.jsonl"
+            with contextlib.redirect_stdout(io.StringIO()):
+                T.main(["size", "--synthetic", "powerlaw:60", "--preds", "kids,ups", "--M", "1",
+                        "--consumers", "--sample", "8", "--out", str(out)])
+            recs = [json.loads(line) for line in out.read_text().splitlines()]
+        recs = [r for r in recs if r["kind"] == "size"]
+        self.assertEqual([r["pred"] for r in recs], ["kids", "ups"])
+        for r in recs:
+            self.assertTrue(r["parity"]["ok"], r["parity"])
+            self.assertEqual(r["parity"]["of"], 5 * r["parity"]["rows"])
+            self.assertLessEqual(r["length"]["ir_ops"], r["count"]["ir_ops"])
+            self.assertEqual(r["last"]["S_classifier"], r["count"]["S_classifier"])
+
     def test_role_specs(self):
         args = argparse.Namespace(jit_levels="auto,1")
         ops = {"findall": 1235, "count": 888, "select": 62835}
@@ -153,7 +169,8 @@ class ReferenceTest(unittest.TestCase):
             with contextlib.redirect_stdout(io.StringIO()):
                 T.main(["gpu", "--synthetic", "powerlaw:40", "--preds", "kids", "--M", "full",
                         "--R", "8", "--check-rows", "8", "--warmups", "1", "--trials", "4",
-                        "--compare", "--reads", "both", "--jit-levels", "auto,1", "--cold-alone",
+                        "--compare", "--reads", "both", "--consumers", "--jit-levels", "auto,1",
+                        "--cold-alone",
                         "--scratch", d, "--out", str(out)])
             recs = [json.loads(line) for line in out.read_text().splitlines()]
             table = RP.compare_table(recs)

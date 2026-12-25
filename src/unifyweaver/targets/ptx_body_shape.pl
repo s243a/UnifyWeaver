@@ -34,7 +34,9 @@
 %                                       head output 2 of all/2 is a list
 %                                       of at most 8 integers, built by
 %                                       one findall/3 in the predicate's
-%                                       own clauses (note S5, §10.4)
+%                                       own clauses (note S5, §10.4). A
+%                                       list that stays inside a clause
+%                                       needs no declaration (§10.8)
 %   :- dynamic(root/1).                 a fact table with no declared key
 %
 % Static facts in Program are a table too; their functionality is checked
@@ -79,6 +81,8 @@
 %   S5  aggregate(Op, slots(N), Labels)   N = per-row slots of the generic
 %       unrolling (the product of the enumeration and test sizes inside)
 %       findall(max_length(M), slots(N), Labels)   a list output (§10.4)
+%       findall(local, slots(N), Labels)   a list the clause keeps (§10.8)
+%       list_length   list_nth(0|1)   a read of either (§10.8)
 %   S6  call(PI, inline, test|det|enum(N))   call(PI, prior_launch)
 %
 % Tested by tests/test_ptx_body_shape.pl.
@@ -539,7 +543,7 @@ classify_clause(Env, Cx, I, H-B, cr(I, Result, Extras)) :-
     Env = env(_, Mode, _, _),
     var_counts(H-B, Counts),
     St0 = st{bound:[], size:1, slots:1, rec:0, fanout:none, why:none,
-             obls:[], hints:[], callees:[], head:H},
+             obls:[], hints:[], callees:[], head:H, body:B, lists:[]},
     catch(( head_in(H, Mode, St0, St1, HLabels, OutArgs),
             body(B, Env, Counts, Cx, St1, St2, BLabels),
             outputs_bound(OutArgs, St2, OLabels),
@@ -648,8 +652,8 @@ goal(aggregate_all(Spec, G, R), Env, Counts, _, St0, St, [aggregate(Op, slots(N)
     ),
     St2 = St1.put(slots, St1.slots * N),
     merge_extras(SG, St2, St).
-goal(findall(T, G, L), Env, Counts, Cx, St0, St, [findall(max_length(M), slots(N), Lab)]) :- !,
-    findall_list(Env, L, Counts, Cx, St0, M),
+goal(findall(T, G, L), Env, Counts, Cx, St0, St, [findall(Kind, slots(N), Lab)]) :- !,
+    findall_list(Env, L, Cx, St0, Kind),
     sub_body(G, Env, Counts, agg, St0, SG, Lab),
     finite(SG.size),
     (   integer(T) -> true
@@ -658,8 +662,19 @@ goal(findall(T, G, L), Env, Counts, Cx, St0, St, [findall(max_length(M), slots(N
     ),
     N = SG.slots,
     add_bound([L], St0, St1),
-    St2 = St1.put(slots, St1.slots * N),
+    St2 = St1.put(_{slots:St1.slots * N, lists:[L|St1.lists]}),
     merge_extras(SG, St2, St).
+goal(G, env(_, _, Ctx, _), _, _, St0, St, [Label]) :-
+    list_consumer(G, L, Label, Reads, Out),
+    functor(G, F, A),
+    \+ user_pred(Ctx, F/A), !,                % the program's own length/2 wins
+    (   var(L), var_in(L, St0.lists) -> true ; refuse(list_not_built_here(F/A)) ),
+    maplist(list_index(F/A, St0), Reads),
+    (   var(Out)
+    ->  ( is_bound(Out, St0) -> St = St0 ; add_bound([Out], St0, St) )
+    ;   atomic(Out) -> St = St0
+    ;   refuse(compound_term(Out))
+    ).
 goal(G, _, _, _, _, _, _) :-
     functor(G, F, A),
     variable_length(F/A), !,
@@ -689,21 +704,71 @@ user_pred(Ctx, PI) :-
     ;   PI = N/A, functor(H, N, A), memberchk(H-_, Ctx.clauses)
     ), !.
 
-% findall(T, G, L) with a list output (note §10.4): L is an output of the
-% predicate being classified (its own clause, not a callee's), declared
-% with `:- ptx_list_output(PI, Pos, max_length(M))`, and occurs nowhere
-% else in the clause, so the list is only handed out, never read. A list
-% row has no other place to go: kernel outputs are fixed columns, here a
-% count and M padded elements. Anything else stays refused as a
-% variable-length output.
-findall_list(env(PI, _, Ctx, Stack), L, Counts, Cx, St, M) :-
+% findall(T, G, L). Kind is max_length(M) for a list output (note §10.4):
+% L is an output of the predicate being classified (its own clause, not a
+% callee's), declared with `:- ptx_list_output(PI, Pos, max_length(M))`.
+% Kind is local for a list that stays inside the clause (§10.8): L is not
+% in the head, and it needs no declaration and no maximum, because it is
+% never stored: its readers fold over the answers' slots, which the
+% classifier has bounded. That may be in a callee or an enumeration too.
+%
+% Either way L is bound by this findall/3 alone, and besides it (and the
+% head) only a list consumer may mention it, as its list argument: a row
+% has no term for a list, so it can't be unified, passed on or compared.
+findall_list(env(PI, _, Ctx, Stack), L, Cx, St, Kind) :-
     (   var(L), \+ is_bound(L, St) -> true ; refuse(findall_list_not_fresh) ),
-    (   Cx == det, Stack = [PI] -> true ; refuse(findall_not_in_top_clause) ),
-    (   arg(Pos, St.head, X), X == L, memberchk(list_output(PI, Pos, M0), Ctx.lists)
-    ->  M = M0
-    ;   refuse(variable_length_output(findall/3))
+    (   arg(Pos, St.head, X), X == L
+    ->  (   Cx == det, Stack = [PI] -> true ; refuse(findall_not_in_top_clause) ),
+        (   memberchk(list_output(PI, Pos, M), Ctx.lists)
+        ->  Kind = max_length(M)
+        ;   refuse(variable_length_output(findall/3))
+        ),
+        InHead = 1, Where = Pos
+    ;   Kind = local, InHead = 0, Where = local
     ),
-    (   member(V-2, Counts), V == L -> true ; refuse(findall_list_used(Pos)) ).
+    term_occurrences(St.head-St.body, Vs),
+    count_eq(Vs, L, All),
+    list_reads_of(St.body, L, Ctx, Reads),
+    (   All =:= InHead + 1 + Reads -> true ; refuse(findall_list_used(Where)) ).
+
+count_eq(Vs, V, N) :- include(==(V), Vs, Es), length(Es, N).
+
+% list_reads_of(+Body, +L, +Ctx, -N): the goals of Body, at any depth, that
+% are list consumers with L as their list argument. The control
+% constructs and the goals inside \+, once/1, findall/3 and
+% aggregate_all/3 are searched, nothing else: a consumer-shaped term
+% elsewhere is data.
+list_reads_of(G, _, _, 0) :- var(G), !.
+list_reads_of(G, L, Ctx, N) :-
+    inner_goals(G, Gs), !,
+    foldl(add_list_reads(L, Ctx), Gs, 0, N).
+list_reads_of(G, L, Ctx, 1) :-
+    list_consumer(G, L1, _, _, _), L1 == L,
+    functor(G, F, A), \+ user_pred(Ctx, F/A), !.
+list_reads_of(_, _, _, 0).
+
+% (No lambda: yall copies the clause's variables, and L is found by identity.)
+add_list_reads(L, Ctx, G, N0, N) :- list_reads_of(G, L, Ctx, K), N is N0 + K.
+
+inner_goals((A, B), [A, B]).
+inner_goals((A ; B), [A, B]).
+inner_goals((A -> B), [A, B]).
+inner_goals(\+ A, [A]).
+inner_goals(once(A), [A]).
+inner_goals(findall(_, A, _), [A]).
+inner_goals(aggregate_all(_, A, _), [A]).
+
+% list_consumer(+Goal, -List, -Label, -Indexes, -Out) (note §10.8).
+list_consumer(length(L, N), L, list_length, [], N).
+list_consumer(nth0(I, L, E), L, list_nth(0), [I], E).
+list_consumer(nth1(I, L, E), L, list_nth(1), [I], E).
+
+% An unbound index enumerates the list in SWI: not one answer.
+list_index(PI, St, I) :-
+    (   var(I) -> ( is_bound(I, St) -> true ; refuse(list_index_unbound(PI)) )
+    ;   atomic(I) -> true
+    ;   refuse(compound_term(I))
+    ).
 
 variable_length(findall/3).
 variable_length(findall/4).
@@ -1023,6 +1088,8 @@ label_shape(negation(_), s3).
 label_shape(recursive_call(_), s4).
 label_shape(aggregate(_, _, _), s5).
 label_shape(findall(_, _, _), s5).
+label_shape(list_length, s5).
+label_shape(list_nth(_), s5).
 label_shape(call(_, _, _), s6).
 label_shape(call(_, prior_launch), s6).
 
@@ -1065,6 +1132,8 @@ shape_reason_tier(findall_list_not_fresh, host).
 shape_reason_tier(findall_not_in_top_clause, host).
 shape_reason_tier(findall_list_used(_), host).
 shape_reason_tier(findall_template(_), host).
+shape_reason_tier(list_not_built_here(_), host).
+shape_reason_tier(list_index_unbound(_), host).
 shape_reason_tier(unbounded(_), host).
 shape_reason_tier(unbounded(_, _), host).
 shape_reason_tier(not_exact(_), array).
