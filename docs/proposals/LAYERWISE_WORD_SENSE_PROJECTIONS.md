@@ -1,6 +1,6 @@
 # Layer-wise word–sense projections in frozen BERT
 
-**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run, the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) and it reproduces Part A's locked run v1; a development pilot has read all 13 layers on the old sentences; no new sentence has been run through BERT for it**
+**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run, the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) and it reproduces Part A's locked run v1; a development pilot has read all 13 layers on the old sentences; a small development pool of new sentences is planned, not written; no new sentence has been run through BERT for it**
 
 **Question.** BERT turns a word into a different vector at every layer. Can one fixed dictionary of word–sense vectors, built from BERT's own word embeddings, be read from *every* hidden layer through a small projection per layer? If so, at what depth can we recover which word it is, which sense it has, and both together?
 
@@ -342,15 +342,109 @@ What it saw **[ours, exploratory]**, on crossed sentences that no arm trained on
 - Sense given the word is at chance at layer 0 on whole sentences, 0.75 at layer 1, 0.95 from layer 6 to 9 and 0.92 at layer 12.
 - The words with declared senses are always named when visible, so joint accuracy equals sense accuracy there.
 - Words never trained on are named 5% to 15% of the time with a full projection. With rank 64 it is 48% at layer 0 and 6% at layer 12.
-- The free rotation angles stayed 17° to 35° short of the anchors, where Part A's went past them.
+- The free rotation angles stayed 17° to 35° short of the anchors, where Part A's went past them. Temperature and inputs changed too, so the cause is open.
+- With the target hidden, raw states against training centroids reach 0.97 at layer 12, above the 0.93 of the trained projection. So the pilot shows that training on matching masks helps the *readout* (0.73 to 0.93). It does not show the projection beating BERT's own states.
+- Every test word was already an entry in the dictionary. "Never trained on" here means never used as a training target, not an open vocabulary.
 
 **What it changes in the plan, none of it a rule or a threshold:**
 
 1. **Balance position and length within each word.** With all context hidden, raw states still pick the right sense 58% to 73% of the time. The old sentences carry a cue that needs no words.
 2. **Make word identity hard enough to matter.** H1's joint score needs more words with senses, their anchors among the test words, and near neighbours. Otherwise it only repeats the sense score.
 3. **Train more words, and keep the low-rank arm.**
-4. **Allow more epochs.** Every arm was still improving at its last epoch, 200.
+4. **Allow more epochs.** Every arm's best epoch was the last one allowed, 200, so convergence is not established.
 5. **Size H1 from a separate development pool with clue marks,** not from this pilot, whose scores sit near 1.
+
+---
+
+# Development pool (step 5a, planned)
+
+A small set of new sentences with clue marks. It is the first place where C3 to C5 can run. **It is for development only:** it sizes H1 and tests the writing rules. It can't support any hypothesis, and none of its sentences may enter the locked test.
+
+## D1. What it may and may not settle
+
+| May settle | May not change |
+|---|---|
+| How many test families H1 needs | H1 itself, δ, the layer weights, the averaging rule |
+| Whether C3 and C4 are pooled (rule in D4) | The 50/15/10/10/10/5 mixture |
+| The epoch limit, one rule for both arms | Which arm is primary (halfway) |
+| How many other words to train, and whether rank 64 stays as a secondary arm | H2 to H7 and their failure rules |
+| Which words and writing rules survive review | |
+
+## D2. Words
+
+Sixteen words with two senses each: the eight we have and eight more. All are single WordPieces and already in the dictionary check's candidate list. The angles are to the concept's anchor, from that check **[ours]**.
+
+| Concept, anchor | Have | Add | Range of *α* |
+|---|---|---|---|
+| Praise, *awesome* | *sick*, *cool*, *wicked*, *sweet* | *neat*/tidy, *solid*/firm, *brilliant*/bright | 57.8° to 70.4° |
+| Cold temperature, *cold* | *cool*, *chilly*, *icy* | *bitter*/taste, *crisp*/crunchy, *raw*/uncooked | 56.3° to 69.8° |
+| Illness, *ill* | *sick*, *green*, *rough* | *faint*/dim, *funny*/amusing | 60.3° to 77.8° |
+
+The new words' second senses have no anchor, so they keep the plain word direction, like *sweet*/sugary (A2). The dictionary check and its τ rule are rerun on the longer list before any sentence goes through BERT.
+
+**Confusable words are real targets, not only wrong answers.** Each family also has one sentence whose target is a neighbour: the concept's anchor in half the families, and in the other half the closest dictionary word that reads naturally there (for *cool*: *chilly*, *icy*).
+
+## D3. Families
+
+One family is one word in one scene: **two sense sentences and one neighbour sentence.** Eight families per word gives **128 families and 384 sentences**. An illustration, matched by word here; WordPieces would be checked by the tokenizer:
+
+| Row | Sentence | Clue sets | Phrase for C5 |
+|---|---|---|---|
+| *cool*/excellent | we loved the visit because the jellyfish room was so **cool** that the kids begged to go back twice. | {loved}, {begged, back} | begged to go back twice |
+| *cool*/chilly | we shivered all visit because the jellyfish room was so **cool** that the kids kept their coats zipped up. | {shivered}, {coats, zipped} | kept their coats zipped up |
+| neighbour | we shivered all visit because the jellyfish room was so **cold** that the kids kept their coats zipped up. | the same | the same |
+
+**Rules for every family**, checked by a script before any review:
+
+1. **Same WordPiece length, and the target at the same WordPiece position**, in all three sentences.
+2. **The C5 phrase covers the same positions** in both sense sentences. If no natural pair allows it, the family is flagged and counted.
+3. **At least two clue sets that share no word**, one of them outside the C5 phrase.
+4. **18 to 26 WordPieces**, so that 15% hides three or four, and **at least two context words that split**.
+5. Same scene and same register for both senses. The target appears once.
+6. No sentence or scene from Part A, its crossed sets, or the frozen visible-word test ([#4588](https://github.com/s243a/UnifyWeaver/pull/4588)).
+
+**Rule 1 makes two controls exact** **[math]**. With all context hidden (C6), both sense sentences become the same input. At layer 0, both have the same state at the target in every condition, because only that token, its position and the segment enter. So on C6 at every layer, and on C1 and C2 at layer 0, the sense score is exactly one half within each family, by construction. Any other value is a bug, and the run stops. In the old sentences these controls were only near chance, or above it (0.58 to 0.73 for raw states on C6).
+
+C3 masks hide the same positions in both sense sentences. C4 can't promise that, because words split differently. So the baseline that sees only position, length and mask pattern is still reported for every condition.
+
+## D4. Reviews and counts, before any state
+
+1. **Reading.** Two reviewers from different model families, blind to the intended sense: which sense, is it natural, which register, which words fit the blank (C2).
+2. **Clue test.** Each reviewer sees the target and one clue set, with every other word hidden, and must pick the sense. Then the sentence with all clue sets hidden, where the right answer is "can't tell". A clue set counts only if both reviewers pass it. A sentence whose sense can still be read with all its sets hidden has an unmarked clue and is marked again.
+3. **Two rounds of repair at most.** A family that still fails is dropped. We go on only with at least 96 families, and at least 4 for every word that stays. Otherwise the plan comes back to John.
+4. **Mask count** from the tokenizer and marks alone:
+   - at least 90% of families keep a visible clue in each of C3, C4 and C5;
+   - **C3 and C4 stay separate only if at least half of the C3 masks leave a word partly hidden,** which C4 never does. Otherwise they are pooled, with the weights B7 already gives;
+   - masks are weighted by distinct hidden pieces. Clue-destroying masks are counted and kept out of H1. C5 spans that contain the target are counted apart from those that don't.
+
+A dry run of the mask code on made-up sentences of this shape (21 WordPieces, two separate clue sets, 4 draws) **[ours]** shows that the rules can be met: a clue survives about 97% of the 15% masks, 85% at 30% and 63% at 50%, and all 300 made-up families are eligible. One split word gives 27% of C3 masks that cut a word (two pieces) or 42% (three pieces). Two split words give 49% to 69%. That is why rule 4 asks for two.
+
+## D5. The run
+
+- **Every family is scored once, by a model that never saw it.** Four folds. In each, every word has 5 families for training, 1 for picking the epoch and 2 for scoring.
+- **Main contrast:** halfway dictionary, mixed against intact-only, 3 optimizer seeds, scored exactly as H1 will be. 24 fits.
+- **Word count and capacity:** full and rank-64 projections with 50, 100, 200 and all available other words as training targets. Mixed training, one fold, one seed. 8 fits.
+- **Other words** come from the same sentences: any visible single-WordPiece word can be a target. Three groups are kept apart: trained as a target; seen in training sentences but never as a target; never in a training sentence. All three are dictionary entries, so none of them measures an open vocabulary.
+- **Stopping, the same for both arms:** up to 1,000 epochs, stop after 100 without improvement on the B4 validation score. If the best epoch falls in the last 100, the limit is raised once, to 2,000, for both arms. If that isn't enough, we say so and lock nothing.
+- **One change to B4:** training masks are picked afresh each epoch from a fixed bank of 8 C3 and 8 C4 masks per sentence, not drawn without limit. Unlimited draws would need a new BERT state almost every time.
+- **Beside every score:** layer 0, the position, length and mask-pattern baseline, raw states against training centroids, and sense given the word next to joint.
+
+**Cost, roughly.** About 20,000 sentence variants and 1.5 GB of states for the run, which is deleted afterwards. The pilot took about 3 minutes per 200-epoch fit, so 32 fits take up to 8 hours of CPU at the 1,000-epoch limit, less when they stop early. Writing, reviews and counts need no BERT and run in the cloud. The tokenizer's public word list has to be copied there from John's PC once.
+
+## D6. From the pool to the locked test
+
+For each half of H1, take the mixed minus intact-only difference per family, averaged over seeds first, and its standard deviation (SD) over families. Then
+
+$$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{\delta}\right)^2$$
+
+- $\mathrm{SD}_{\text{up}}$ is the upper end of a one-sided 80% interval from a bootstrap over families, and never below 0.1. With 128 families of roughly normal differences, that adds about 6% to the SD, and 7% with 96.
+- The larger *n* of the two halves counts, plus the share of families that turned out ineligible. At δ = 0.05, an SD of 0.1, 0.2 or 0.3 gives 43, 169 or 379 families.
+- The spread between folds and seeds is reported, because H1's bootstrap treats the trained projections as fixed.
+- The mean differences are printed and marked as development. They don't enter the formula.
+
+**If both arms sit at the ceiling** (joint accuracy of at least 0.98 on C3 to C5, averaged over layers 1 to 12), the second half of H1 has nothing left to gain. That comes back to John before a larger corpus is written. The threshold stays as it is.
+
+**Nothing is wasted.** After the pool has done its job, its families can be training and validation data for the locked run. Only the test families must be new.
 
 ---
 
@@ -366,7 +460,10 @@ What it saw **[ours, exploratory]**, on crossed sentences that no arm trained on
 2. **Done.** Dictionary check on the input table only: word list, *α* spread, nearest neighbours, τ. Count of split words in the corpus.
 3. **Drafted, in [#4606](https://github.com/s243a/UnifyWeaver/pull/4606).** Code and tests on synthetic data and a tiny random BERT.
 4. **Done, reproduced.** Replication check at layer 12, on John's PC on Dec 25 with locked run v1's own stored states. All 23,500 values of the receipt agree, to within 1.4 × 10⁻¹³ against a limit of 10⁻⁶ set beforehand ([`replication_v1.json`](https://github.com/s243a/UnifyWeaver/blob/52c1226/examples/layerwise_word_sense/results/replication_v1.json)) **[ours]**. This checks the code and adds nothing about BERT.
-5. New corpus, blind reviews, mask count (B4), then freeze and lock the rules, including δ and the sample size.
+5. New sentences, in three parts:
+   - **5a, planned above.** Write and review the development pool and count its masks. No BERT.
+   - **5b.** Run the pool on John's PC, on his separate word.
+   - **5c.** Write and review the fresh test families, then freeze and lock the rules, including δ and the sample size.
 6. One export of all 13 layers, the fits and the locked test.
 
 **Cost.** One sentence variant takes about 40 KB for 13 layers. BERT is frozen, so each distinct masked sentence is run once and stored. The model download is blocked in the cloud sessions, so steps 2, 4 and 6 run on John's PC.
@@ -375,6 +472,6 @@ What it saw **[ours, exploratory]**, on crossed sentences that no arm trained on
 
 **What is John's to decide**
 
-1. Whether to go on to step 5, the new corpus.
-2. δ: how much accuracy on intact sentences may be given up for robustness. Suggested: 0.05.
-3. The size of the new corpus that follows from it: about 170 to 380 test families at δ = 0.05, against the 141 core families in the whole Part A corpus, training included.
+1. Whether to go on to step 5a: writing and reviewing the pool. It runs nothing through BERT.
+2. δ: how much accuracy on intact sentences may be given up for robustness. Suggested: 0.05. Best fixed before the pool's scores exist (5b).
+3. Later, the size of the locked test that follows: about 170 to 380 fresh families at δ = 0.05 if the spread is 0.2 to 0.3.
