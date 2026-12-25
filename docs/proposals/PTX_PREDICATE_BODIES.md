@@ -2016,7 +2016,7 @@ space. The design is
 kernels take turns on the card, so what a group can save first is repeated
 work. This is its step 2, one launch of a prior that several predicates
 need. A limit on the group's size comes later, if a group needs one.
-**Exists**, with CPU parity; not yet run on a GPU.
+**Exists**, with CPU parity and a first GPU run (§12.4).
 
 ### 12.1 The declaration
 
@@ -2104,5 +2104,8 @@ hand. Lists with several lowered methods would need a match for each
   one member, and inputs changed between calls.
 - `examples/ptx_rows/gpu_check_group.py`: the GPU parity, no-sync and stream
   checks, one that drops the group while two streams still have its work
-  queued, and a warmed timing against the members one by one. **Not yet
-  run.**
+  queued, and a warmed timing against the members one by one. On the GTX
+  1660 SUPER under WSL2 (e4691a2, Dec 25) parity, no sync, the second stream
+  and the host tier passed. The last check was inconclusive: its results
+  were right, but the streams no longer waited when it looked for reuse. It
+  now looks at what the allocator hands out, and is **not yet rerun**.

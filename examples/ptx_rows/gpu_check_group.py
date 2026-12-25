@@ -23,17 +23,18 @@ prior launch is on b and c), with bad IDs and values past exact mode:
 4. ``checked`` with a member whose own recursion passes its bound: its rows
    go to SWI, the others stay, all from one prior launch;
 5. two streams with work queued first each run the group on inputs of their
-   own; then the group, its tables and its inputs are dropped, and as much
-   memory is allocated and overwritten on a third stream while both still
-   wait. The tables' memory is not reused before they ran, and the results
-   still match.
+   own; then the group, its tables and its inputs are dropped, and memory of
+   the same sizes is allocated on the default stream while both still wait,
+   and overwritten. None of it is the tables' memory, and the results still
+   match. Whether the overwriting could overtake the two streams is printed
+   and not required: the card may run them one after another.
 
 ``--control`` runs only check 5's steps with ``record_stream`` left out, in a
 process of its own since it reads freed memory on purpose. It tells whether
 the check can see an early free: the memory was reused while both streams
 waited, or the control is inconclusive. It is not a pass or a fail.
 
-Then, not a check: the warmed time of the group against the members one
+Then, if 1 to 4 passed, and not a check itself: the warmed time of the group against the members one
 after another at 20,000 and 262,144 rows (CUDA events, median of 7 rounds in
 alternating order, after 2 s of untimed work to raise the clocks).
 """
@@ -169,17 +170,27 @@ def kept(op):
 
 def dropped_early(cols, want):
     """Two streams' results when everything the launches read is freed while
-    they wait: whether each equals ``want``, whether both streams still
-    waited after the overwriting, and whether it took the tables' memory."""
+    they wait. Allocating is host work, so the tables' memory can be seen to
+    be handed out again, or not, while both streams still wait, even if the
+    card runs streams one after another."""
     g, _ = TG.group(*GOALS)
     op = G.MethodGroupOp(g)
     op.preload(DEV)                                  # tables on the default stream
     streams = [torch.cuda.Stream(), torch.cuda.Stream()]
-    inputs, results = [], []
+    inputs, results, seen = [], [], {}
+
+    def waiting(when):
+        seen[when] = [not s.query() for s in streams]
+
+    def allocate():
+        return [torch.empty((n,), device=DEV) for n in [128] * 2000 + [1024] * 100]
+
     for s in streams:
         with torch.cuda.stream(s):
             inputs.append(columns(cols))
             op(inputs[-1])                           # warm
+    churn = allocate()                               # so that the next one finds free memory
+    del churn
     torch.cuda.synchronize()
     spans = [(v.data_ptr(), v.data_ptr() + v.nbytes) for (_g, cache, _k), v in kept(op).items()
              if "kernels" not in cache]
@@ -187,34 +198,37 @@ def dropped_early(cols, want):
         with torch.cuda.stream(s):
             torch.cuda._sleep(600_000_000)           # about 0.3 s or more
             results.append(op(t))
+    waiting("queued")
     del op, g, t
     inputs.clear()
     gc.collect()
-    churn = [torch.full((n,), 9.0, device=DEV) for n in [128] * 4000 + [1024] * 200]
-    torch.cuda.current_stream().synchronize()        # the overwriting is done
-    waited = all([not s.query() for s in streams])
+    waiting("dropped")
+    churn = allocate()
     reused = any(c.data_ptr() < hi and lo < c.data_ptr() + c.nbytes
                  for c in churn for lo, hi in spans)
+    waiting("allocated")
+    torch._foreach_add_([c.zero_() for c in churn], 9.0)
+    waiting("overwriting queued")
+    torch.cuda.current_stream().synchronize()
+    waiting("overwritten")
     torch.cuda.synchronize()
-    return [TG.as_lists(r) == want for r in results], waited, reused
+    ok = [TG.as_lists(r) == want for r in results]
+    print(f"  results equal {ok}; table memory handed out again {reused}; streams waiting "
+          + ", ".join(f"{k} {v}" for k, v in seen.items()))
+    return all(ok), all(seen["allocated"]), reused
 
 
 def check5(g, cols) -> bool:
     ok, waited, reused = dropped_early(cols, simulated(g, cols))
-    if not all(ok) or not waited or reused:
-        print(f"  results equal {ok}, both streams still waiting {waited}, "
-              f"table memory reused while they waited {reused}")
-    return all(ok) and waited and not reused
+    return ok and waited and not reused
 
 
 def control(g, cols) -> int:
     with mock.patch.object(TD, "on_current_stream", lambda t: t):
         ok, waited, reused = dropped_early(cols, simulated(g, cols))
-    print(f"  results equal {ok}, both streams still waiting {waited}, "
-          f"table memory reused while they waited {reused}")
     print("PTX_GROUP_CONTROL " + (
         "INCONCLUSIVE" if not (waited and reused) else
-        "WRONG RESULTS SEEN" if not all(ok) else "REUSE SEEN, RESULTS UNCHANGED"))
+        "EARLY REUSE AND WRONG RESULTS SEEN" if not ok else "EARLY REUSE SEEN, RESULTS UNCHANGED"))
     return 0
 
 
@@ -270,16 +284,16 @@ def main() -> int:
     checks.append(("host tier", check4))
     if not CPU:
         checks.append(("dropped while pending", lambda: check5(g, cols)))
-    passed = 0
+    passed = []
     for i, (name, f) in enumerate(checks, 1):
         ok = f()
-        passed += ok
+        passed.append(ok)
         print(f"{'PASS' if ok else 'FAIL'} {i} {name}", flush=True)
-    if not CPU and passed == len(checks):
+    if not CPU and all(passed[:4]):
         timing(g, op, cols)
-    print(f"PTX_GROUP_{'CPU' if CPU else 'GPU'} {'PASS' if passed == len(checks) else 'FAIL'} "
-          f"{passed}/{len(checks)}")
-    return 0 if passed == len(checks) else 1
+    print(f"PTX_GROUP_{'CPU' if CPU else 'GPU'} {'PASS' if all(passed) else 'FAIL'} "
+          f"{sum(passed)}/{len(checks)}")
+    return 0 if all(passed) else 1
 
 
 if __name__ == "__main__":
