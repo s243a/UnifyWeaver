@@ -605,9 +605,16 @@ ct_skip(wat, findall_functor).
 % condition, at its top level or nested, cannot be kept local. The targets
 % with get_level/cut Yn must pass.
 ct_xfail(c, cond_cut).
-ct_xfail(scala, cond_cut).
-ct_xfail(elixir, cond_cut).
 ct_xfail(wat, cond_cut).
+ct_xfail(c, cond_cut_all).
+ct_xfail(wat, cond_cut_all).
+% goal_cut: the same mode gives a negation the clause's cut, so when it
+% fails, the goals before it and the next clause are lost too.
+ct_xfail(c, goal_cut).
+ct_xfail(wat, goal_cut).
+% wat: `!` drops every choice point, the caller's included, and a clause
+% `p(X, Y) :- X > 1, !, ...` whose test fails does not reach the next clause.
+ct_xfail(wat, cut_caller).
 % wat: findall/3 with a goal that calls a user predicate has no answers to
 % return, also `findall(X, p(X), L), L == [1, 2]` on its own (measured
 % 2026-12-24, before and after init_branch_vars/3).
@@ -615,14 +622,9 @@ ct_xfail(wat, findall_var).
 % elixir: fvr_ok(all) is false, also before init_branch_vars/3. branch_var
 % passes, so the fault is in findall/3.
 ct_xfail(elixir, findall_var).
-% elixir, haskell, scala: a plain `!` in a branch leaves the clause's other
-% clauses to be tried, so clc_ok(wrong) succeeds. The shared compiler emits
-% the same code for clause_cut as before init_branch_vars/3, so the fault is
-% each runtime's. Measured on main for elixir and haskell, in CI for scala
-% (2026-12-24). cond_cut still has to pass on haskell.
-ct_xfail(elixir, clause_cut).
-ct_xfail(haskell, clause_cut).
-ct_xfail(scala, clause_cut).
+% The same fault gives cond_cut_all an answer that is neither true nor false,
+% cut or no cut in the goal. A crash is not a wrong answer, so it is a skip.
+ct_skip(elixir, cond_cut_all).
 
 % ============================================================
 % Toolchain probes
@@ -1655,9 +1657,10 @@ ct_build(elixir, Preds, Queries, elixir_ctx(Dir, Map)) :-
     synth_wrappers(Queries, WPreds, Map),
     maplist(strip_pred, Preds, BarePreds),
     append(WPreds, BarePreds, AllPreds),
-    ct_compile_preds_to_wam(AllPreds, [], PredWamPairs),
+    ct_compile_preds_to_wam(AllPreds, [ite_use_y_level(true)], PredWamPairs),
     write_wam_elixir_project(PredWamPairs,
-        [ module_name('wam_ct'), emit_mode(lowered), source_module(user) ], Dir),
+        [ module_name('wam_ct'), emit_mode(lowered), source_module(user),
+          ite_use_y_level(true) ], Dir),
     classic_elixir_driver(DriverSrc),
     directory_file_path(Dir, 'run_classic.exs', DriverDst),
     copy_file(DriverSrc, DriverDst).

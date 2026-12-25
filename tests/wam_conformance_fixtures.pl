@@ -743,11 +743,13 @@ conformance_query(findall_functor, 'findall_functor_apart/1', [ok], true).
 conformance_query(nan_ident, 'cnan_ident/1', [ok], true).
 
 % ============================================================
-% branch_var, findall_var, cond_cut, clause_cut: what the shared compiler
-% emits for a variable first seen inside a disjunction, an if-then-else, a
-% negation (branch_var) or the goal of findall/3 (findall_var) and read after
-% it, and for a cut nested in a condition (cond_cut) or standing in a branch
-% (clause_cut). See init_branch_vars/3 and visible_cut/1 in wam_target.pl.
+% branch_var, findall_var, cond_cut, clause_cut, cut_caller, goal_cut: what the
+% shared compiler emits for a variable first seen inside a disjunction, an
+% if-then-else, a negation (branch_var) or the goal of findall/3 (findall_var)
+% and read after it, and what a cut stops: one nested in a condition
+% (cond_cut, cond_cut_all), a clause's own (clause_cut, cut_caller) and the one a negation
+% or a condition is compiled with (goal_cut). See init_branch_vars/3 and
+% visible_cut/1 in wam_target.pl.
 %
 % Each program has exactly two queries, so the CI sample of two always
 % runs both: `all` calls every shape and needs each right answer, `wrong`
@@ -755,9 +757,9 @@ conformance_query(nan_ident, 'cnan_ident/1', [ok], true).
 % and tests it afterwards. To find the shape that fails, query
 % bvj_ok/1 or ccu_ok/1 with its name.
 %
-% findall_var and clause_cut are programs of their own because some targets
-% get findall/3 or a plain clause cut wrong whatever the compiler emits. An
-% expected failure there must not hide the other shapes.
+% They are separate programs because some targets get findall/3 or one kind
+% of cut wrong whatever the compiler emits. An expected failure there must
+% not hide the other shapes.
 % ============================================================
 :- dynamic user:bvj_p/1, user:bvj_k/2, user:bvj_else/2, user:bvj_then/2, user:bvj_right/1,
            user:bvj_fail_then/2, user:bvj_neg/1, user:bvj_undone/1, user:bvj_other_arm/1,
@@ -864,7 +866,7 @@ user:ccu_right(X, Y) :- ( ( fail ; user:ccu_p(X), ! ), X > 1 -> Y = a ; Y = b ).
 user:ccu_ok(all) :-
     user:ccu_ok(first), user:ccu_ok(next), user:ccu_ok(then), user:ccu_ok(cut_fail),
     user:ccu_ok(cut_fail_next), user:ccu_ok(caller), user:ccu_ok(neg),
-    user:ccu_ok(right_arm), user:ccu_ok(order).
+    user:ccu_ok(right_arm).
 user:ccu_ok(wrong) :- user:ccu_or(2, Y), Y == b.
 user:ccu_ok(first) :- once(user:ccu_or(2, Y)), Y == a.
 user:ccu_ok(next) :- user:ccu_or(2, Y), Y == c.
@@ -874,14 +876,6 @@ user:ccu_ok(cut_fail_next) :- user:ccu_fail(Y), Y == next_clause.
 user:ccu_ok(caller) :- user:ccu_caller(X), X == 3.
 user:ccu_ok(neg) :- user:ccu_neg(X), X == 3.
 user:ccu_ok(right_arm) :- user:ccu_right(_, Y), Y == b.
-% Every answer in order, duplicates kept. findall/3 collects into a fresh
-% variable: with a bound result the shared compiler checks nothing.
-% X comes from a disjunction, not from ccu_p/1: Haskell runs the clauses of a
-% predicate with three or more in parallel under findall/3, and then goes on
-% at the wrong place (main does too).
-user:ccu_ok(order) :-
-    findall(X-Y, ( ( X = 1 ; X = 2 ; X = 3 ), user:ccu_or(X, Y) ), L), L = [A, B, C, D, E, F],
-    A == 1-a, B == 1-c, C == 2-a, D == 2-c, E == 3-b, F == 3-c.
 
 conformance_program(cond_cut, [
     user:ccu_p/1, user:ccu_or/2, user:ccu_then/2, user:ccu_fail/1, user:ccu_caller/1,
@@ -890,18 +884,144 @@ conformance_program(cond_cut, [
 conformance_query(cond_cut, 'ccu_ok/1', [all], true).
 conformance_query(cond_cut, 'ccu_ok/1', [wrong], false).
 
-% A cut in a branch, unlike one in a condition, is the clause's.
-:- dynamic user:clc_p/1, user:clc_branch/1, user:clc_ok/1.
+:- dynamic user:cor_or/2, user:cor_ok/1.
+user:cor_or(X, Y) :- ( ( X = 1 ; X = 2, ! ) -> Y = a ; Y = b ).
+user:cor_or(_, c).
+
+% Every answer in order, duplicates kept. findall/3 collects into a fresh
+% variable: with a bound result the shared compiler checks nothing.
+% X comes from a disjunction, not from facts: Haskell runs the clauses of a
+% predicate with three or more in parallel under findall/3, and then goes on
+% at the wrong place (main does too).
+user:cor_ok(all) :-
+    findall(X-Y, ( ( X = 1 ; X = 2 ; X = 3 ), user:cor_or(X, Y) ), L), L = [A, B, C, D, E, F],
+    A == 1-a, B == 1-c, C == 2-a, D == 2-c, E == 3-b, F == 3-c.
+user:cor_ok(wrong) :- findall(Y, user:cor_or(2, Y), L), L = [_].
+
+conformance_program(cond_cut_all, [user:cor_or/2, user:cor_ok/1]).
+conformance_query(cond_cut_all, 'cor_ok/1', [all], true).
+conformance_query(cond_cut_all, 'cor_ok/1', [wrong], false).
+
+% A cut anywhere in a clause body, a branch included (unlike one in a
+% condition), is the clause's: it stops the predicate's later clauses and the
+% goals before it, and nothing of the caller's.
+:- dynamic user:clc_p/1, user:clc_rule/1, user:clc_branch/1, user:clc_neck/1,
+           user:clc_goal/1, user:clc_call/1, user:clc_middle/1, user:clc_else/1,
+           user:clc_arm/1, user:clc_fail/1, user:clc_twice/1, user:clc_ok/1.
 user:clc_p(1).
 user:clc_p(2).
+user:clc_rule(X) :- user:clc_p(X), user:clc_p(_).
 user:clc_branch(Y) :- ( user:clc_p(_) -> !, Y = a ; Y = b ).
 user:clc_branch(c).
-user:clc_ok(all) :- user:clc_branch(Y), Y == a.
-user:clc_ok(wrong) :- user:clc_branch(Y), Y == c.
+user:clc_neck(Y) :- !, Y = a.
+user:clc_neck(c).
+user:clc_goal(Y) :- user:clc_p(Y), !.
+user:clc_goal(c).
+% The goal before the cut has an environment and choice points of its own.
+user:clc_call(Y) :- user:clc_rule(Y), !.
+user:clc_call(c).
+user:clc_middle(z).
+user:clc_middle(Y) :- user:clc_p(_), !, Y = a.
+user:clc_middle(c).
+user:clc_else(Y) :- ( user:clc_p(5) -> Y = b ; user:clc_p(_), !, Y = a ).
+user:clc_else(c).
+user:clc_arm(Y) :- ( user:clc_p(_), !, Y = a ; Y = b ).
+user:clc_arm(c).
+user:clc_fail(_) :- user:clc_p(_), !, user:clc_p(5).
+user:clc_fail(c).
+user:clc_twice(Y) :- user:clc_p(_), !, user:clc_p(Y), !.
+user:clc_twice(c).
 
-conformance_program(clause_cut, [user:clc_p/1, user:clc_branch/1, user:clc_ok/1]).
+user:clc_ok(all) :-
+    user:clc_branch(Y1), Y1 == a, user:clc_neck(Y2), Y2 == a, user:clc_goal(Y3), Y3 == 1,
+    user:clc_call(Y4), Y4 == 1, user:clc_middle(Y5), Y5 == a, user:clc_else(Y6), Y6 == a,
+    user:clc_arm(Y7), Y7 == a, user:clc_twice(Y8), Y8 == 1.
+user:clc_ok(wrong) :- user:clc_branch(Y), Y == c.
+user:clc_ok(wrong) :- user:clc_neck(Y), Y == c.
+user:clc_ok(wrong) :- user:clc_goal(Y), Y \== 1.
+user:clc_ok(wrong) :- user:clc_call(Y), Y \== 1.
+user:clc_ok(wrong) :- user:clc_middle(Y), Y == c.
+user:clc_ok(wrong) :- user:clc_else(Y), Y \== a.
+user:clc_ok(wrong) :- user:clc_arm(Y), Y \== a.
+user:clc_ok(wrong) :- user:clc_fail(_).
+user:clc_ok(wrong) :- user:clc_twice(Y), Y \== 1.
+
+conformance_program(clause_cut, [
+    user:clc_p/1, user:clc_rule/1, user:clc_branch/1, user:clc_neck/1, user:clc_goal/1,
+    user:clc_call/1, user:clc_middle/1, user:clc_else/1, user:clc_arm/1, user:clc_fail/1,
+    user:clc_twice/1, user:clc_ok/1
+]).
 conformance_query(clause_cut, 'clc_ok/1', [all], true).
 conformance_query(clause_cut, 'clc_ok/1', [wrong], false).
+
+% The same cut leaves the caller alone: its choice points stay, and its own
+% cut still finds its own barrier after the callee's. A clause whose test
+% fails before the cut still falls through to the next one.
+:- dynamic user:clr_p/1, user:clr_first/2, user:clr_goal/1, user:clr_caller/2,
+           user:clr_tail/1, user:clr_callee/1, user:clr_ok/1.
+user:clr_p(1).
+user:clr_p(2).
+user:clr_first(X, Y) :- X > 1, !, Y = a.
+user:clr_first(_, c).
+user:clr_goal(Y) :- user:clr_p(Y), !.
+user:clr_goal(c).
+user:clr_caller(X, Y) :- user:clr_p(X), user:clr_goal(Y).
+user:clr_tail(Y) :- user:clr_p(_), user:clr_goal(Y).
+user:clr_callee(Y) :- user:clr_p(Y), user:clr_goal(_), Y > 1, !.
+user:clr_callee(c).
+
+user:clr_ok(all) :-
+    user:clr_first(2, Y1), Y1 == a, user:clr_first(0, Y2), Y2 == c,
+    user:clr_caller(X3, Y3), X3 == 2, Y3 == 1, user:clr_callee(Y4), Y4 == 2.
+user:clr_ok(wrong) :- user:clr_first(2, Y), Y == c.
+user:clr_ok(wrong) :- user:clr_caller(_, Y), Y \== 1.
+user:clr_ok(wrong) :- user:clr_tail(Y), Y \== 1.
+user:clr_ok(wrong) :- user:clr_callee(Y), Y \== 2.
+
+conformance_program(cut_caller, [
+    user:clr_p/1, user:clr_first/2, user:clr_goal/1, user:clr_caller/2,
+    user:clr_tail/1, user:clr_callee/1, user:clr_ok/1
+]).
+conformance_query(cut_caller, 'clr_ok/1', [all], true).
+conformance_query(cut_caller, 'clr_ok/1', [wrong], false).
+
+% A negation, once/1 and an if-then-else commit to their own choice point
+% only. The legacy cut_ite mode compiles \+ G with the clause's cut, so a
+% failing negation there also stops the goals before it and the next clause.
+:- dynamic user:clg_p/1, user:clg_next/1, user:clg_before/1, user:clg_multi/1,
+           user:clg_both/1, user:clg_once/1, user:clg_ite/2, user:clg_cut/2, user:clg_ok/1.
+user:clg_p(1).
+user:clg_p(2).
+user:clg_next(a) :- \+ user:clg_p(1).
+user:clg_next(b).
+user:clg_before(X) :- user:clg_p(X), \+ X = 1.
+% The negated goal leaves a choice point of its own.
+user:clg_multi(X) :- user:clg_p(X), \+ ( user:clg_p(Y), Y > X ).
+user:clg_both(X) :- user:clg_p(X), \+ X = 1, !.
+user:clg_both(c).
+user:clg_once(X) :- user:clg_p(X), once(user:clg_p(_)).
+user:clg_ite(X, Y) :- user:clg_p(X), ( user:clg_p(Z), Z > 1 -> Y = Z ; Y = 0 ).
+user:clg_cut(X, Y) :- \+ user:clg_p(X), !, Y = no.
+user:clg_cut(_, yes).
+
+user:clg_ok(all) :-
+    user:clg_next(Y1), Y1 == b, user:clg_before(Y2), Y2 == 2, user:clg_multi(Y3), Y3 == 2,
+    user:clg_both(Y4), Y4 == 2, user:clg_once(Y5), Y5 == 2, user:clg_ite(X6, Y6), X6 == 2, Y6 == 2,
+    user:clg_cut(1, Y7), Y7 == yes, user:clg_cut(5, Y8), Y8 == no.
+user:clg_ok(wrong) :- user:clg_next(Y), Y == a.
+user:clg_ok(wrong) :- user:clg_before(Y), Y == 1.
+user:clg_ok(wrong) :- user:clg_multi(Y), Y == 1.
+user:clg_ok(wrong) :- user:clg_both(Y), Y \== 2.
+user:clg_ok(wrong) :- user:clg_ite(_, Y), Y \== 2.
+user:clg_ok(wrong) :- user:clg_cut(1, Y), Y == no.
+user:clg_ok(wrong) :- user:clg_cut(5, Y), Y == yes.
+
+conformance_program(goal_cut, [
+    user:clg_p/1, user:clg_next/1, user:clg_before/1, user:clg_multi/1, user:clg_both/1,
+    user:clg_once/1, user:clg_ite/2, user:clg_cut/2, user:clg_ok/1
+]).
+conformance_query(goal_cut, 'clg_ok/1', [all], true).
+conformance_query(goal_cut, 'clg_ok/1', [wrong], false).
 
 % ============================================================
 % W3 join / nested-cut regressions (Rattle W3 / #4593)

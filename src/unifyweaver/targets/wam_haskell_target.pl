@@ -63,7 +63,7 @@
               kernel_register_layout/2, kernel_native_call/2, kernel_template_file/2]).
 :- use_module('../core/template_system', [render_template/3]).
 :- use_module('../core/purity_certificate',
-             [analyze_predicate_purity/2]).
+             [analyze_predicate_purity/2, cut_prunes_clauses/1]).
 :- use_module('../core/statistics',
              [select_cache_mode/2]).
 :- use_module('../core/cost_model',
@@ -1103,10 +1103,11 @@ is_wam_instruction_line(Line) :-
 %     , wsCP        :: !Int                    -- continuation pointer
 %     , wsCPs       :: ![ChoicePoint]          -- choice point stack
 %     , wsBindings  :: !(Map String Value)     -- variable bindings
-%     , wsCutBar    :: !Int                    -- cut barrier
+%     , wsCutBar    :: !Int                    -- CP depth at the latest call
 %     }
 %
-%   data EnvFrame = EnvFrame !Int !(Map String Value)  -- saved CP + Y-regs
+%   data EnvFrame = EnvFrame !Int !(Map String Value) !Int
+%                                       -- saved CP + Y-regs + cut barrier
 %
 %   data TrailEntry = TrailEntry !String !(Maybe Value)
 %
@@ -1189,15 +1190,14 @@ wam_to_haskell(proceed, Code) :-
      else Just (s { wsPC = ret, wsCP = 0 })'.
 
 wam_to_haskell(allocate, Code) :-
-    Code = '  let frame = EnvFrame (wsCP s) Map.empty
+    Code = '  let frame = EnvFrame (wsCP s) Map.empty (wsCutBar s)
   in Just (s { wsPC = wsPC s + 1
              , wsStack = frame : wsStack s
-             , wsCutBar = length (wsCPs s)
              })'.
 
 wam_to_haskell(deallocate, Code) :-
     Code = '  case wsStack s of
-    (EnvFrame oldCP _ : rest) -> Just (s { wsPC = wsPC s + 1
+    (EnvFrame oldCP _ _ : rest) -> Just (s { wsPC = wsPC s + 1
                                          , wsStack = rest
                                          , wsCP = oldCP
                                          })
@@ -1236,9 +1236,7 @@ wam_to_haskell(retry_me_else(Label), Code) :-
     [] -> Nothing', [Label]).
 
 wam_to_haskell(builtin_call('!/0', 0), Code) :-
-    Code = '  Just (s { wsPC = wsPC s + 1
-             , wsCPs = take (wsCutBar s) (wsCPs s)
-             })'.
+    Code = '  Just (cutToClause s) { wsPC = wsPC s + 1 }'.
 
 wam_to_haskell(builtin_call('is/2', 2), Code) :-
     Code = '  let expr = derefVar (wsBindings s) $ fromMaybe (Integer 0) (Map.lookup "A2" (wsRegs s))
@@ -1297,7 +1295,32 @@ wam_to_haskell(builtin_call('\\+/1', 1), Code) :-
 % ============================================================================
 
 backtrack_haskell(Code) :-
-    Code = '-- | Restore state from the top choice point.
+    Code = '-- | The barrier that `!` cuts to: the one in the top frame. The compiler gives
+-- every clause with a cut a frame, so that frame is the clause''s own.
+clauseBarrier :: Int -> [EnvFrame] -> Int
+clauseBarrier _   (EnvFrame _ _ cb : _) = cb
+clauseBarrier dflt []                   = dflt
+
+-- | Drop the newest choice points until `bar` are left. An aggregate frame
+-- above the barrier means that the cut is written inside a findall/3 goal of
+-- this clause. It is local to that goal, and the frame has to stay for the
+-- aggregate to finish.
+dropToBarrier :: (a -> Bool) -> Int -> Int -> [a] -> (Int, [a])
+dropToBarrier isAgg bar = go
+  where
+    go !n cps@(cp : rest) | n > bar && not (isAgg cp) = go (n - 1) rest
+                          | otherwise                 = (n, cps)
+    go _ [] = (0, [])
+
+-- | `!`: drop the choice points made since the clause''s predicate was called,
+-- its own next clauses included.
+cutToClause :: WamState -> WamState
+cutToClause s =
+  let (n, cps) = dropToBarrier (isJust . cpAggFrame)
+                   (clauseBarrier (wsCutBar s) (wsStack s)) (wsCPsLen s) (wsCPs s)
+  in s { wsCPs = cps, wsCPsLen = n }
+
+-- | Restore state from the top choice point.
 -- Dispatches: aggregate frame -> finalize, builtin -> resumeBuiltin, normal -> restore.
 backtrack :: WamState -> Maybe WamState
 backtrack s = case wsCPs s of
@@ -1350,7 +1373,8 @@ resumeBuiltin (FactRetry vid (vId:vs) retPC) cp rest s =
             , wsTrailLen = cpTrailLen cp
             , wsHeap = take (cpHeapLen cp) (wsHeap s)
             , wsHeapLen = cpHeapLen cp
-            , wsBindings = newBindings, wsCutBar = cpCutBar cp, wsCPs = newCPs }
+            , wsBindings = newBindings, wsCutBar = cpCutBar cp, wsCPs = newCPs
+            , wsCPsLen = if null vs then wsCPsLen s - 1 else wsCPsLen s }
 resumeBuiltin (HopsRetry _ [] _) _ rest s =
   backtrack (s { wsCPs = rest, wsCPsLen = wsCPsLen s - 1 })
 resumeBuiltin (HopsRetry vid (h:hs) retPC) cp rest s =
@@ -1366,7 +1390,8 @@ resumeBuiltin (HopsRetry vid (h:hs) retPC) cp rest s =
             , wsTrailLen = cpTrailLen cp
             , wsHeap = take (cpHeapLen cp) (wsHeap s)
             , wsHeapLen = cpHeapLen cp
-            , wsBindings = newBindings, wsCutBar = cpCutBar cp, wsCPs = newCPs }
+            , wsBindings = newBindings, wsCutBar = cpCutBar cp, wsCPs = newCPs
+            , wsCPsLen = if null hs then wsCPsLen s - 1 else wsCPsLen s }
 
 -- Multi-output retry revalidates tuples against the saved call state.
 -- Generated call sites pre-filter too, so mismatches never become latent
@@ -1427,7 +1452,8 @@ resumeBuiltin (FactStream var1 var2 ((a1,a2):rows) retPC) cp rest s =
             , wsTrailLen = cpTrailLen cp
             , wsHeap = take (cpHeapLen cp) (wsHeap s)
             , wsHeapLen = cpHeapLen cp
-            , wsBindings = newBindings, wsCutBar = cpCutBar cp, wsCPs = newCPs }
+            , wsBindings = newBindings, wsCutBar = cpCutBar cp, wsCPs = newCPs
+            , wsCPsLen = if null rows then wsCPsLen s - 1 else wsCPsLen s }
 
 -- | Check a foreign result tuple against the output cells present at the
 -- call site. Bound cells must match. Unbound cells accept a value, while
@@ -1469,10 +1495,10 @@ updateNearestAggFrame rpc (cp:rest) = case cpAggFrame cp of
   Nothing -> cp : updateNearestAggFrame rpc rest
 
 finalizeAggregate :: Int -> WamState -> Maybe WamState
-finalizeAggregate returnPC s = go (wsCPs s)
+finalizeAggregate returnPC s = go (wsCPsLen s) (wsCPs s)
   where
-    go [] = Nothing
-    go (cp : rest) = case cpAggFrame cp of
+    go _ [] = Nothing
+    go n (cp : rest) = case cpAggFrame cp of
       Just (AggFrame typ _valReg resReg _ _) ->
         let accum = reverse (wsAggAccum s)
             result = applyAggregation typ accum
@@ -1503,13 +1529,13 @@ finalizeAggregate returnPC s = go (wsCPs s)
                   , wsHeapLen = cpHeapLen cp
                   , wsCP = cpCP cp
                   , wsCPs = rest
-                  , wsCPsLen = wsCPsLen s - 1
+                  , wsCPsLen = n - 1
                   , wsAggAccum = []
                   }
-      Nothing -> go rest  -- skip non-aggregate CPs
+      Nothing -> go (n - 1) rest  -- skip non-aggregate CPs
     putRegStack rid val [] = []
-    putRegStack rid val (EnvFrame ecp yregs : rest) =
-      EnvFrame ecp (IM.insert rid val yregs) : rest
+    putRegStack rid val (EnvFrame ecp yregs cb : rest) =
+      EnvFrame ecp (IM.insert rid val yregs) cb : rest
     putRegStack rid val (x : rest) = x : putRegStack rid val rest
 
 -- ============================================================================
@@ -2197,7 +2223,7 @@ step !ctx s (UnifyConstant c) =
 -- Fast path: call has been pre-resolved to a target PC at load time.
 -- No string lookup, no foreign/indexed dispatch — just a jump.
 step !ctx s (CallResolved pc _arity) =
-  Just (s { wsPC = pc, wsCP = wsPC s + 1 })
+  Just (s { wsPC = pc, wsCP = wsPC s + 1, wsCutBar = wsCPsLen s })
 
 -- Foreign call: compile-time resolved. executeForeign is the sole dispatch
 -- path — Nothing means no solutions (backtrack), never fallthrough.
@@ -2220,13 +2246,13 @@ step !ctx s (Call pred arity) | isIsoMetaBuiltin pred =
 -- are handled by CallForeign (resolved at compile time), so executeForeign
 -- is NOT checked here — no ambiguity between "unhandled" and "no solutions".
 step !ctx s (Call pred _arity) =
-  let sc = s { wsCP = wsPC s + 1 }
+  let sc = s { wsCP = wsPC s + 1, wsCutBar = wsCPsLen s }
   in case Map.lookup pred (wcLoweredPredicates ctx) of
     Just fn -> fn ctx sc
     Nothing -> case callIndexedFact2 ctx pred sc of
       Just sr -> Just sr
       Nothing -> case Map.lookup pred (wcLabels ctx) of
-        Just pc -> Just (s { wsPC = pc, wsCP = wsPC s + 1 })
+        Just pc -> Just (sc { wsPC = pc })
         Nothing -> Nothing
 
 -- Jump: unconditional jump to a label (used in if-then-else compilation)
@@ -2239,7 +2265,7 @@ step !ctx s (Jump label) =
 step !ctx s (JumpPc pc) = Just (s { wsPC = pc })
 
 -- ExecutePc: pre-resolved tail call (direct PC jump, no wsCP change)
-step !ctx s (ExecutePc pc) = Just (s { wsPC = pc })
+step !ctx s (ExecutePc pc) = Just (s { wsPC = pc, wsCutBar = wsCPsLen s })
 
 -- Execute ISO meta-builtin: tail-call dispatch through BuiltinCall, then
 -- convert the PC+1 advance to wsCP for proper tail-call return semantics.
@@ -2250,8 +2276,9 @@ step !ctx s (Execute pred) | isIsoMetaBuiltin pred =
     Nothing -> Nothing
 
 -- Execute: tail call, like Call but without setting wsCP
-step !ctx s (Execute pred) =
-  case Map.lookup pred (wcLoweredPredicates ctx) of
+step !ctx s0 (Execute pred) =
+  let s = s0 { wsCutBar = wsCPsLen s0 }
+  in case Map.lookup pred (wcLoweredPredicates ctx) of
     Just fn -> fn ctx s
     Nothing -> case callIndexedFact2 ctx pred s of
       Just sr -> Just sr
@@ -2264,16 +2291,17 @@ step !ctx s Proceed =
   in if ret == 0 then Just (s { wsPC = 0 })
      else Just (s { wsPC = ret, wsCP = 0 })
 
+-- The frame keeps the clause''s cut barrier: wsCutBar as the call left it,
+-- before the predicate''s own try_me_else pushed the next clause.
 step !ctx s Allocate =
-  let frame = EnvFrame (wsCP s) IM.empty
+  let frame = EnvFrame (wsCP s) IM.empty (wsCutBar s)
   in Just (s { wsPC = wsPC s + 1
              , wsStack = frame : wsStack s
-             , wsCutBar = wsCPsLen s
              })
 
 step !ctx s Deallocate =
   case wsStack s of
-    (EnvFrame oldCP _ : rest) -> Just (s { wsPC = wsPC s + 1, wsStack = rest, wsCP = oldCP })
+    (EnvFrame oldCP _ _ : rest) -> Just (s { wsPC = wsPC s + 1, wsStack = rest, wsCP = oldCP })
     _ -> Nothing
 
 step !ctx s (TryMeElse label) =
@@ -2385,8 +2413,7 @@ step !ctx s (SwitchOnConstantPc table) =
     _ -> Just (s { wsPC = wsPC s + 1 })
 
 step !ctx s (BuiltinCall "!/0" _) =
-  -- Cut: truncate wsCPs to the barrier depth saved at clause Allocate.
-  Just (s { wsPC = wsPC s + 1, wsCPs = take (wsCutBar s) (wsCPs s), wsCPsLen = wsCutBar s })
+  let s1 = cutToClause s in Just (s1 { wsPC = wsPC s + 1 })
 
 -- true/0 always succeeds; fail/0 always fails. The WAM compiler emits these
 -- for if-then-else and negation bodies (negation of G compiles to
@@ -2399,7 +2426,7 @@ step !ctx s (BuiltinCall "fail/0" _) =
 
 -- CutIte: soft cut for if-then-else — pops exactly the top choice point
 -- (the one pushed by try_me_else for the Else branch). Unlike !/0 which
--- truncates to wsCutBar (clause-level), this only removes the immediately
+-- truncates to the clause''s barrier, this only removes the immediately
 -- enclosing if-then-else CP, preserving aggregate frames and outer CPs.
 step !ctx s CutIte =
   case wsCPs s of
@@ -2752,7 +2779,7 @@ step !ctx s (BuiltinCall "catch/3" _) =
                 in case Map.lookup goalKey (wcLabels ctx) of
                   Just pc ->
                     let child = s { wsPC = pc, wsRegs = IM.empty, wsCP = 0
-                                  , wsCutBar = 0 }
+                                  , wsCutBar = wsCPsLen s }
                     in run ctx child
                   Nothing -> step ctx (s { wsPC = 0 }) (BuiltinCall goalKey 0)
               Str fnId args ->
@@ -2761,7 +2788,7 @@ step !ctx s (BuiltinCall "catch/3" _) =
                     goalKey = lookupAtom tbl fnId ++ "/" ++ show arity
                     childRegs = IM.fromList (zip [1..] dArgs)
                     child = s { wsPC = 0, wsRegs = childRegs, wsCP = 0
-                              , wsCutBar = 0 }
+                              , wsCutBar = wsCPsLen s }
                 in case Map.lookup goalKey (wcLabels ctx) of
                   Just pc -> run ctx (child { wsPC = pc })
                   Nothing -> step ctx child (BuiltinCall goalKey arity)
@@ -2778,7 +2805,7 @@ step !ctx s (BuiltinCall "catch/3" _) =
           Atom aid ->
             let goalKey = lookupAtom tbl aid ++ "/0"
             in case Map.lookup goalKey (wcLabels ctx) of
-              Just pc -> run ctx (unified { wsPC = pc, wsCP = 0, wsCutBar = 0 })
+              Just pc -> run ctx (unified { wsPC = pc, wsCP = 0, wsCutBar = wsCPsLen unified })
               Nothing -> Nothing
           Str fnId args ->
             let arity = length args
@@ -2786,7 +2813,7 @@ step !ctx s (BuiltinCall "catch/3" _) =
                 goalKey = lookupAtom tbl fnId ++ "/" ++ show arity
                 childRegs = IM.fromList (zip [1..] dArgs)
             in case Map.lookup goalKey (wcLabels ctx) of
-              Just pc -> run ctx (unified { wsPC = pc, wsRegs = childRegs, wsCP = 0, wsCutBar = 0 })
+              Just pc -> run ctx (unified { wsPC = pc, wsRegs = childRegs, wsCP = 0, wsCutBar = wsCPsLen unified })
               Nothing -> Nothing
           _ -> Nothing
       tryUnify a b st = case (derefVar (wsBindings st) a, derefVar (wsBindings st) b) of
@@ -3299,13 +3326,13 @@ stepST _ _ !pw (PutList ai) =
                         , pwBuilder = BuildList ai [] }
 
 stepST _ _ !pw (CallResolved pc _arity) =
-  return $ Just pw { pwPC = pc, pwCP = pwPC pw + 1 }
+  return $ Just pw { pwPC = pc, pwCP = pwPC pw + 1, pwCutBar = pwCPsLen pw }
 
 stepST _ _ !pw (JumpPc pc) =
   return $ Just pw { pwPC = pc }
 
 stepST _ _ !pw (ExecutePc pc) =
-  return $ Just pw { pwPC = pc }
+  return $ Just pw { pwPC = pc, pwCutBar = pwCPsLen pw }
 
 stepST _ _ !pw Proceed =
   let ret = pwCP pw
@@ -3313,14 +3340,13 @@ stepST _ _ !pw Proceed =
      else return $ Just pw { pwPC = ret, pwCP = 0 }
 
 stepST _ _ !pw Allocate =
-  let frame = EnvFrame (pwCP pw) IM.empty
+  let frame = EnvFrame (pwCP pw) IM.empty (pwCutBar pw)
   in return $ Just pw { pwPC = pwPC pw + 1
-                       , pwStack = frame : pwStack pw
-                       , pwCutBar = pwCPsLen pw }
+                       , pwStack = frame : pwStack pw }
 
 stepST _ _ !pw Deallocate =
   case pwStack pw of
-    (EnvFrame oldCP _ : rest) ->
+    (EnvFrame oldCP _ _ : rest) ->
       return $ Just pw { pwPC = pwPC pw + 1, pwStack = rest, pwCP = oldCP }
     _ -> return Nothing
 
@@ -3381,11 +3407,11 @@ stepST _ regs !pw (SwitchOnConstantPc table) = do
       Nothing -> return $ Just pw { pwPC = pwPC pw + 1 }
     _ -> return $ Just pw { pwPC = pwPC pw + 1 }
 
--- Cut: truncate choice point stack
+-- Cut: see cutToClause.
 stepST _ _ !pw (BuiltinCall "!/0" _) =
-  return $ Just pw { pwPC = pwPC pw + 1
-                   , pwCPs = take (pwCutBar pw) (pwCPs pw)
-                   , pwCPsLen = pwCutBar pw }
+  let (n, cps) = dropToBarrier (isJust . mcpAggFrame)
+                   (clauseBarrier (pwCutBar pw) (pwStack pw)) (pwCPsLen pw) (pwCPs pw)
+  in return $ Just pw { pwPC = pwPC pw + 1, pwCPs = cps, pwCPsLen = n }
 
 -- CutIte: soft cut for if-then-else
 stepST _ _ !pw CutIte =
@@ -3554,7 +3580,7 @@ stepST _ regs !pw (SetConstant c) = do
 
 -- Call/Execute dispatch (string-based, not pre-resolved)
 stepST !ctx regs !pw (Call pred _arity) = do
-  let sc = pw { pwCP = pwPC pw + 1 }
+  let sc = pw { pwCP = pwPC pw + 1, pwCutBar = pwCPsLen pw }
   case Map.lookup pred (wcLoweredPredicates ctx) of
     Just fn -> do
       regMap <- freezeRegsToIntMap regs
@@ -3575,7 +3601,8 @@ stepST !ctx regs !pw (Call pred _arity) = do
           Just pc -> return $ Just sc { pwPC = pc }
           Nothing -> return Nothing
 
-stepST !ctx regs !pw (Execute pred) = do
+stepST !ctx regs !pw0 (Execute pred) = do
+  let pw = pw0 { pwCutBar = pwCPsLen pw0 }
   case Map.lookup pred (wcLoweredPredicates ctx) of
     Just fn -> do
       regMap <- freezeRegsToIntMap regs
@@ -3988,8 +4015,9 @@ backtrackST regs pw = case pwCPs pw of
 -- executeForeign is NOT checked here.
 {-# NOINLINE dispatchCall #-}
 dispatchCall :: WamContext -> String -> WamState -> Maybe WamState
-dispatchCall !ctx pred !sc =
-  case Map.lookup pred (wcLoweredPredicates ctx) of
+dispatchCall !ctx pred !sc0 =
+  let sc = sc0 { wsCutBar = wsCPsLen sc0 }
+  in case Map.lookup pred (wcLoweredPredicates ctx) of
     Just fn -> fn ctx sc
     Nothing -> case callIndexedFact2 ctx pred sc of
       Just sr -> Just sr
@@ -5343,7 +5371,7 @@ import qualified Data.IntSet as IS
 import Data.Array (Array, listArray, (!), bounds)
 import qualified Data.Set as Set
 import Data.List (isPrefixOf, foldl'', nub)
-import Data.Maybe (fromMaybe, isNothing)
+import Data.Maybe (fromMaybe, isJust, isNothing)
 -- Phase 4.2: intra-query parallelism. parMap/rdeepseq spark the
 -- alternative clauses of a forkable ParTryMeElse choice point; the
 -- WamState NFData instance lives in WamTypes.
@@ -5491,7 +5519,7 @@ getReg rid s
   | otherwise = derefVar (wsBindings s) <$> IM.lookup rid (wsRegs s)
   where
     findYReg _ [] = Nothing
-    findYReg r (EnvFrame _ yregs : _) = derefVar (wsBindings s) <$> IM.lookup r yregs
+    findYReg r (EnvFrame _ yregs _ : _) = derefVar (wsBindings s) <$> IM.lookup r yregs
     findYReg r (_ : rest) = findYReg r rest
 
 -- | Set register value. Y-registers go to the topmost env frame.
@@ -5502,8 +5530,8 @@ putReg rid val s
   | otherwise = s { wsRegs = IM.insert rid val (wsRegs s) }
   where
     updateTopEnv _ _ [] = []
-    updateTopEnv r v (EnvFrame cp yregs : rest) =
-      EnvFrame cp (IM.insert r v yregs) : rest
+    updateTopEnv r v (EnvFrame cp yregs cb : rest) =
+      EnvFrame cp (IM.insert r v yregs) cb : rest
     updateTopEnv r v (x : rest) = x : updateTopEnv r v rest
 
 -- | Dereference a heap reference.
@@ -5742,7 +5770,7 @@ getRegST regs rid pw
       return $ Just (derefVar (pwBindings pw) v)
   where
     findYRegPure _ [] = Nothing
-    findYRegPure r (EnvFrame _ yregs : _) =
+    findYRegPure r (EnvFrame _ yregs _ : _) =
       derefVar (pwBindings pw) <$> IM.lookup r yregs
     findYRegPure r (_ : rest) = findYRegPure r rest
 
@@ -5754,8 +5782,8 @@ putRegST regs rid val pw
   | otherwise = do writeArray regs rid val; return pw
   where
     updateTopEnvPure _ _ [] = []
-    updateTopEnvPure r v (EnvFrame cp yregs : rest) =
-      EnvFrame cp (IM.insert r v yregs) : rest
+    updateTopEnvPure r v (EnvFrame cp yregs cb : rest) =
+      EnvFrame cp (IM.insert r v yregs) cb : rest
     updateTopEnvPure r v (x : rest) = x : updateTopEnvPure r v rest
 
 -- | Freeze registers into an immutable snapshot for choice points.
@@ -5904,7 +5932,9 @@ atomUnknown = 15
 data WamException = WamException !Value deriving (Show)
 instance Exception WamException
 
-data EnvFrame = EnvFrame {-# UNPACK #-} !Int !(IM.IntMap Value)
+-- | Return address, Y registers, and the clause''s cut barrier: the number
+-- of choice points there were when its predicate was called.
+data EnvFrame = EnvFrame {-# UNPACK #-} !Int !(IM.IntMap Value) {-# UNPACK #-} !Int
               deriving (Show)
 
 data TrailEntry = TrailEntry {-# UNPACK #-} !Int !(Maybe Value)
@@ -6832,6 +6862,8 @@ cost_function_haskell_constructor(semantic_similarity, Params, Expr) :- !,
 maybe_parallelize_instrs(PredIndicator, Options, InstrExprs0, InstrExprs) :-
     (   option(intra_query_parallel(false), Options)
     ->  InstrExprs = InstrExprs0
+    ;   cut_prunes_clauses(PredIndicator)
+    ->  InstrExprs = InstrExprs0        % a later clause must wait for the cut
     ;   purity_certificate:analyze_predicate_purity(
             PredIndicator,
             purity_cert(pure, _, Conf, _)),

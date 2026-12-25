@@ -35,9 +35,10 @@
 :- use_module(library(lists)).
 :- use_module(library(option)).
 :- use_module(library(pairs), [group_pairs_by_key/2]).
-:- use_module('wam_elixir_utils', [reg_id/2, is_label_part/1, camel_case/2, parse_arity/2]).
+:- use_module('wam_elixir_utils', [reg_id/2, is_label_part/1, camel_case/2, parse_arity/2,
+                                   elixir_scope_cuts/3]).
 :- use_module('../targets/wam_text_parser', [wam_classify_constant_token/2]).
-:- use_module('../core/purity_certificate', [analyze_predicate_purity/2]).
+:- use_module('../core/purity_certificate', [analyze_predicate_purity/2, cut_prunes_clauses/1]).
 :- use_module('../core/predicate_preprocessing',
               [declared_preprocess_metadata/4]).
 
@@ -57,7 +58,7 @@
 %  so an extraction failure (e.g., a compound head arg we can\'t yet
 %  represent inline) silently falls back instead of erroring.
 lower_predicate_to_elixir(Pred/Arity, WamCode, Options, Code) :-
-    atom_string(WamCode, WamStr),
+    elixir_scope_cuts(WamCode, Options, WamStr),
     split_string(WamStr, "\n", "", Lines),
     collect_labels(Lines, 1, Labels),
     split_into_segments(Lines, 1, Segments0),
@@ -148,7 +149,9 @@ render_compiled_module(CamelMod, CamelPred, PredIndicator, PredStr, ShapeComment
   # defeats tail-call optimisation. Carrying state in the throw lets each
   # enclosing catch backtrack on the most-current state (with CPs pushed
   # during body execution intact), not the pre-try snapshot.
-  def run(%WamRuntime.WamState{} = state), do: ~w(state)
+  # It notes the choice points at entry: `!` cuts back to them, which also
+  # drops the choice point for the next clause of this predicate.
+  def run(%WamRuntime.WamState{} = state), do: ~w(%{state | cut_point: state.choice_points})
 
   def run(args) when is_list(args) do
     state = %WamRuntime.WamState{code: {}, labels: %{}, pc: 1}
@@ -593,8 +596,10 @@ format_fact_shape_comment(fact_shape_info(N, FactOnly, FirstArg, Layout), Commen
 %  Succeeds iff `Pred/Arity` has a purity certificate with verdict
 %  `pure` and confidence ≥ 0.85. Binds `Cert` for downstream logging
 %  / debug. Fails silently for any other verdict — Tier-2 emission
-%  defers to the Tier-3 sequential fallback when this fails.
+%  defers to the Tier-3 sequential fallback when this fails. Also fails when
+%  a cut in one clause can stop a later one: the clauses must run in order.
 tier2_purity_eligible(Pred, Arity, Cert) :-
+    \+ cut_prunes_clauses(Pred/Arity),
     analyze_predicate_purity(Pred/Arity, Cert),
     Cert = purity_cert(pure, _Proof, Confidence, _Reasons),
     Confidence >= 0.85.
@@ -1269,6 +1274,15 @@ wrap_pfx_body("", Body, Body) :- !.
 wrap_pfx_body(PfxCode, Body, Combined) :-
     atomic_list_concat([PfxCode, '\n', Body], Combined).
 
+%% guard_field(+Label, -Field)
+%  The name that cut_to_guard finds a construct's choice point by. The choice
+%  point of a clause has none.
+guard_field(L, Field) :-
+    (   sub_atom(L, 0, _, _, 'L_ite_else_')
+    ->  format(string(Field), 'guard: {__MODULE__, "~w"}, ', [L])
+    ;   Field = ""
+    ).
+
 wrap_segment(FuncName, _HeadType, PfxCode, BodyCode0, "_branch", Code) :-
     !,
     wrap_pfx_body(PfxCode, BodyCode0, BodyCode),
@@ -1290,9 +1304,10 @@ wrap_segment(FuncName, _HeadType, PfxCode, BodyCode0, "_branch", Code) :-
 wrap_segment(FuncName, try_me_else(L), "", BodyCode, Suffix, Code) :-
     !,
     segment_func_name(L, Suffix, FallbackFunc),
+    guard_field(L, Guard),
     format(string(Code),
 '  defp ~w(state) do
-    cp = %{pc: &~w/1, regs: state.regs, y_regs: state.y_regs,
+    cp = %{pc: &~w/1, ~wregs: state.regs, y_regs: state.y_regs,
            heap: state.heap, heap_len: state.heap_len,
            cp: state.cp, trail: state.trail, trail_len: state.trail_len, stack: state.stack}
     state = %{state | choice_points: [cp | state.choice_points]}
@@ -1305,7 +1320,7 @@ wrap_segment(FuncName, try_me_else(L), "", BodyCode, Suffix, Code) :-
           other -> other
         end
     end
-  end', [FuncName, FallbackFunc, BodyCode]).
+  end', [FuncName, FallbackFunc, Guard, BodyCode]).
 % if-then-else prefix: run the shared head setup INSIDE the try and take
 % the cp snapshot after it, so the else branch (which restores to the
 % snapshot on backtrack) sees the permanent registers, and any failing
@@ -1313,11 +1328,12 @@ wrap_segment(FuncName, try_me_else(L), "", BodyCode, Suffix, Code) :-
 % points rather than escaping the function.
 wrap_segment(FuncName, try_me_else(L), PfxCode, BodyCode, Suffix, Code) :-
     segment_func_name(L, Suffix, FallbackFunc),
+    guard_field(L, Guard),
     format(string(Code),
 '  defp ~w(state) do
     try do
 ~w
-    cp = %{pc: &~w/1, regs: state.regs, y_regs: state.y_regs,
+    cp = %{pc: &~w/1, ~wregs: state.regs, y_regs: state.y_regs,
            heap: state.heap, heap_len: state.heap_len,
            cp: state.cp, trail: state.trail, trail_len: state.trail_len, stack: state.stack}
     state = %{state | choice_points: [cp | state.choice_points]}
@@ -1329,7 +1345,7 @@ wrap_segment(FuncName, try_me_else(L), PfxCode, BodyCode, Suffix, Code) :-
           other -> other
         end
     end
-  end', [FuncName, PfxCode, FallbackFunc, BodyCode]).
+  end', [FuncName, PfxCode, FallbackFunc, Guard, BodyCode]).
 
 wrap_segment(FuncName, retry_me_else(L), "", BodyCode, Suffix, Code) :-
     !,
@@ -1808,6 +1824,8 @@ instr_from_parts(["end_aggregate", ValReg], end_aggregate(ValReg)).
 % \+ G or once/1 crashed (cut_ite) or returned a malformed mid-execution
 % state (the else branch never reached its continuation).
 instr_from_parts(["cut_ite"], cut_ite).
+instr_from_parts(["cut_to_guard", L], cut_to_guard(L)).
+instr_from_parts(["cut_above_guard", L], cut_above_guard(L)).
 instr_from_parts(["jump", L], jump(L)).
 instr_from_parts(Parts, raw(Combined)) :-
     atomic_list_concat(Parts, ' ', Combined).
@@ -1947,6 +1965,14 @@ wam_elixir_lower_instr(cut_ite, _PC, _Labels, _FuncName, _Suffix, Code) :-
       [] -> state
     end'.
 
+% cut_to_guard L / cut_above_guard L — the commit of a construct whose
+% try_me_else has the label L (see elixir_scope_cuts/3). The label names the
+% choice point, so ones that the condition left above it go too.
+wam_elixir_lower_instr(cut_to_guard(L), _PC, _Labels, _FuncName, _Suffix, Code) :-
+    format(string(Code), '    state = WamRuntime.cut_to_guard(state, {__MODULE__, "~w"}, false)', [L]).
+wam_elixir_lower_instr(cut_above_guard(L), _PC, _Labels, _FuncName, _Suffix, Code) :-
+    format(string(Code), '    state = WamRuntime.cut_to_guard(state, {__MODULE__, "~w"}, true)', [L]).
+
 % jump L — unconditional transfer to label L's segment. Ends a then-branch
 % (jump to the continuation) and is also injected as the else branch's
 % fall-through (see maybe_add_fallthrough/4). Tail-calls the segment
@@ -1965,11 +1991,12 @@ wam_elixir_lower_instr(jump(L), _PC, _Labels, _FuncName, Suffix, Code) :-
 % unreachable and the inner condition's failure escapes the predicate.
 wam_elixir_lower_instr(try_me_else(L), _PC, _Labels, _FuncName, Suffix, Code) :-
     segment_func_name(L, Suffix, ElseFunc),
+    guard_field(L, Guard),
     format(string(Code),
-'    cp = %{pc: &~w/1, regs: state.regs, y_regs: state.y_regs,
+'    cp = %{pc: &~w/1, ~wregs: state.regs, y_regs: state.y_regs,
            heap: state.heap, heap_len: state.heap_len,
            cp: state.cp, trail: state.trail, trail_len: state.trail_len, stack: state.stack}
-    state = %{state | choice_points: [cp | state.choice_points]}', [ElseFunc]).
+    state = %{state | choice_points: [cp | state.choice_points]}', [ElseFunc, Guard]).
 
 wam_elixir_lower_instr(retry_me_else(_L), _PC, _Labels, _FuncName, _Suffix, Code) :-
     Code = '    :ok # Handled by wrap_segment'.
@@ -1979,21 +2006,19 @@ wam_elixir_lower_instr(trust_me, _PC, _Labels, _FuncName, _Suffix, Code) :-
 
 wam_elixir_lower_instr(allocate, _PC, _Labels, _FuncName, _Suffix, Code) :-
     Code = '    # Save caller Y-regs so the callee can freely overwrite
-    # slots 201-299 without corrupting the outer frame. Also snapshot
-    # the current choice_points as the new cut barrier so `!` inside
-    # this predicate truncates only CPs pushed during its own body,
-    # not the caller CPs. Env popped by deallocate restores both.
+    # slots 201-299 without corrupting the outer frame. The env also
+    # keeps the clause cut barrier: the choice points there were when
+    # this predicate was entered, so `!` drops its next clauses but
+    # not the caller CPs.
     # Y-regs live in their own state field so swap is O(1).
     new_env = %{cp: state.cp, y_regs_saved: state.y_regs, cut_point: state.cut_point}
-    state = %{state | stack: [new_env | state.stack], y_regs: %{},
-                      cut_point: state.choice_points}'.
+    state = %{state | stack: [new_env | state.stack], y_regs: %{}}'.
 
 wam_elixir_lower_instr(deallocate, _PC, _Labels, _FuncName, _Suffix, Code) :-
     Code = '    state = case state.stack do
       [env | rest] ->
         %{state | cp: env.cp, stack: rest,
-                  y_regs: Map.get(env, :y_regs_saved, %{}),
-                  cut_point: Map.get(env, :cut_point, state.cut_point)}
+                  y_regs: Map.get(env, :y_regs_saved, %{})}
       _ -> state
     end'.
 

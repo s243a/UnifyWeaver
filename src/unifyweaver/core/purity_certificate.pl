@@ -47,6 +47,7 @@
     is_certified_pure/1,              % +PredIndicator
     is_certified_impure/2,            % +PredIndicator, -Reasons
     purity_confidence/2,              % +PredIndicator, -Confidence
+    cut_prunes_clauses/1,             % +PredIndicator
 
     % Multi-producer resolution
     merge_certificates/2,             % +CertList, -Merged
@@ -101,6 +102,34 @@ purity_cert_shape.
 %   Priority — integer; higher = checked first
 %   Analyzer — pred:(+Subject, +SubjectKind, -Cert)
 %     SubjectKind = goal | clause | predicate
+
+%% cut_prunes_clauses(+PredIndicator) is semidet.
+%  A clause before the last one has a cut of its own. Such a predicate can be
+%  pure, but its clauses are not independent: whether a later clause may answer
+%  depends on whether the cut ran. Targets that run the clauses of a pure
+%  predicate in parallel have to run this one in order. A cut in the last
+%  clause has no later clause to stop.
+cut_prunes_clauses(PredIndicator) :-
+    (   PredIndicator = Module:Pred/Arity
+    ->  true
+    ;   PredIndicator = Pred/Arity, Module = user
+    ),
+    functor(Head, Pred, Arity),
+    findall(Body, catch(clause(Module:Head, Body), _, fail), Bodies),
+    append(Earlier, [_Last], Bodies),
+    member(Body, Earlier),
+    has_clause_cut(Body),
+    !.
+
+% A cut whose scope is the clause: a conjunct, or in an arm of a disjunction
+% or an if-then-else. In a condition, \+, findall/3 and the like it is local.
+has_clause_cut(Goal) :- var(Goal), !, fail.
+has_clause_cut(!).
+has_clause_cut(_:Goal) :- has_clause_cut(Goal).
+has_clause_cut((A, B)) :- ( has_clause_cut(A) -> true ; has_clause_cut(B) ).
+has_clause_cut((A ; B)) :- ( has_clause_cut(A) -> true ; has_clause_cut(B) ).
+has_clause_cut((_ -> Then)) :- has_clause_cut(Then).
+has_clause_cut((_ *-> Then)) :- has_clause_cut(Then).
 
 %% register_purity_producer(+ProducerSpec, +Priority)
 %  Register a producer. Idempotent — re-registering with the same

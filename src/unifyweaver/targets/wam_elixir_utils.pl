@@ -9,8 +9,87 @@
     clean_comma/2,  % +String, -CleanString
     is_label_part/1, % +String
     camel_case/2,   % +String, -CamelString
-    parse_arity/2   % +Functor, -Arity
+    parse_arity/2,  % +Functor, -Arity
+    elixir_scope_cuts/3  % +WamText, +Options, -Text
 ]).
+
+:- use_module(library(lists)).
+:- use_module(library(option)).
+
+%% elixir_scope_cuts(+WamText, +Options, -Text) is det.
+%  Name the choice point that each if-then-else, negation and once/1 commits
+%  to: the one its own try_me_else pushed. The commit becomes
+%      cut_to_guard L         drop that choice point and all newer ones
+%      cut_above_guard L      drop the newer ones only (a cut in a condition)
+%  where L is the label of that try_me_else. Every other `!` stays
+%  `builtin_call !/0`, the cut of the clause.
+%
+%  Callers compile the WAM text, in either mode of the shared compiler:
+%    - ite_use_y_level(true): the commit is `cut Yn`, tied to its try_me_else
+%      by `get_level Yn` (removed here).
+%    - legacy: the commit is `cut_ite`, and `\+ G` comes as
+%      ((G, !, fail) ; true) with the clause's cut, which would also drop the
+%      clause's other choice points and its next clauses. A clause that
+%      spells that pattern out gets the same local cut, unless Options has
+%      ite_use_y_level(true).
+elixir_scope_cuts(WamText, Options, Text) :-
+    split_string(WamText, "\n", "", Lines),
+    maplist([Line, l(Tokens, Line)]>>elixir_line_tokens(Line, Tokens), Lines, Toks),
+    (   ( option(ite_use_y_level(true), Options)
+        ; member(l(["get_level"|_], _), Toks)
+        )
+    ->  Mode = y_level
+    ;   Mode = legacy
+    ),
+    scope_cut_lines(Toks, Mode, [], [], OutLines),
+    atomic_list_concat(OutLines, '\n', Text0),
+    atom_string(Text0, Text).
+
+elixir_line_tokens(Line, Tokens) :-
+    split_string(Line, " \t,", " \t,", Tokens0),
+    exclude(==(""), Tokens0, Tokens).
+
+% Open: the labels of the try_me_else/retry_me_else whose alternative has not
+% started yet, innermost first. Levels: Yn-cut_to_guard(L) or the like.
+scope_cut_lines([], _, _, _, []).
+scope_cut_lines([l(["get_level", Yn], _)|Rest], Mode, Open, Levels, Out) :- !,
+    (   next_instr(Rest, ["try_me_else", L])
+    ->  Cut = "cut_to_guard"-L
+    ;   Open = [L|_], Cut = "cut_above_guard"-L
+    ),
+    scope_cut_lines(Rest, Mode, Open, [Yn-Cut|Levels], Out).
+scope_cut_lines([l(["cut", Yn], _)|Rest], Mode, Open, Levels, [Line|Out]) :- !,
+    memberchk(Yn-(Op-L), Levels),
+    format(string(Line), "    ~w ~w", [Op, L]),
+    scope_cut_lines(Rest, Mode, Open, Levels, Out).
+scope_cut_lines([l(["cut_ite"], _)|Rest], Mode, [L|Open], Levels, [Line|Out]) :- !,
+    format(string(Line), "    cut_to_guard ~w", [L]),
+    scope_cut_lines(Rest, Mode, [L|Open], Levels, Out).
+scope_cut_lines([l(["builtin_call", "!/0"|_], _)|Rest], legacy, [L|Open], Levels, [Line|Out]) :-
+    legacy_negation_tail(Rest, L),
+    !,
+    format(string(Line), "    cut_to_guard ~w", [L]),
+    scope_cut_lines(Rest, legacy, [L|Open], Levels, Out).
+scope_cut_lines([l(Tokens, Line)|Rest], Mode, Open, Levels, [Line|Out]) :-
+    (   ( Tokens = ["try_me_else", L] ; Tokens = ["retry_me_else", L] )
+    ->  Open1 = [L|Open]
+    ;   Tokens = [Label], string_concat(L, ":", Label), selectchk(L, Open, Open1)
+    ->  true
+    ;   Open1 = Open
+    ),
+    scope_cut_lines(Rest, Mode, Open1, Levels, Out).
+
+next_instr([l([], _)|Rest], Tokens) :- !, next_instr(Rest, Tokens).
+next_instr([l(Tokens, _)|_], Tokens).
+
+%% legacy_negation_tail(+LinesAfterCut, +ElseLabel) is semidet.
+%  fail ; jump Cont ; Else: trust_me ; true ; Cont:
+legacy_negation_tail(Rest, Else) :-
+    exclude([l([], _)]>>true, Rest, Lines),
+    string_concat(Else, ":", ElseTok),
+    Lines = [l(["builtin_call", "fail/0"|_], _), l(["jump", Cont], _), l([ElseTok], _),
+             l(["trust_me"], _), l(["builtin_call", "true/0"|_], _), l([ContTok], _)|_],
+    string_concat(Cont, ":", ContTok).
 
 %% is_label_part(+String)
 % True if the string is a WAM label (ends in ':' and is not a comment).
