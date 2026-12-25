@@ -125,17 +125,17 @@ against SWI-Prolog:
   identity). A meta-called setof over `[h(b,1), [a], h(a,2)]` therefore
   dropped `[a]`, and bagof split a group whose keys mixed lists with such
   compounds. `compare_exact` now orders a list as the compound
-  `'[|]'(Head, Tail)`, as SWI-Prolog does; `compare_std` is unchanged. No
+  `'[|]'(Head, Tail)`, as SWI-Prolog does; `compare_std` was unchanged here. No
   constructor makes a structure cell with a cons functor (`mk_str`,
   put/get_structure and the bridge import all give a list cell); if one
   appeared, its arguments would be compared. Lib test
-  `compare_exact_orders_lists_among_compounds`; harness
+  `compare_orders_lists_among_compounds`; harness
   `meta_setof_list_compound` and `bagof_list_compound_witness`, both failing
   without the change, and `meta_setof_list_built` (the same list built by a
   clause body, `=..`, `functor/3`, `copy_term/2` and a bound tail).
-  **sort/2, msort/2 and compare/3 still have the older behaviour on both
-  machines** (`sort([[a], h(a,2)], L)` drops an element): a gap for its own
-  fix.
+  sort/2, msort/2 and compare/3 had the same fault on both machines
+  (`sort([[a], h(a,2)], L)` dropped an element); D159 fixes them
+  (`docs/reports/wam_rust_list_standard_order.md`).
 * **`[]` among atoms.** `compare_exact` puts `[]` before every other atom, as
   SWI-Prolog does; by text it came after `'Z'`, which bagof's group order
   shows. Lib test `compare_exact_orders_empty_list_before_atoms`; harness
