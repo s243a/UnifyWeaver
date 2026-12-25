@@ -9,7 +9,7 @@ shared dictionary.
 table. Step 3, the code, is tested on made-up data and a tiny random BERT. Step 4, the repeat of
 locked run v1 on its stored last-layer states, **reproduced the whole receipt**. A development
 pilot has read all 13 layers on the finished sentences. No new sentence has been run through BERT for
-this experiment. A development pool of new sentences is written and has passed one of its two blind
+this experiment. A development pool of new sentences is written and frozen after two blind
 reviews. There is no locked rule, so nothing here tests a hypothesis yet.
 
 ## Files
@@ -171,7 +171,7 @@ the locked test, and none has been run through BERT.
 - **Actual masked sentences:** 96 of 96 were read correctly where a marked clue was left, and 22 of 24
   where none was. So the marks say when a clue is certainly there. They don't say when it's gone.
 - One reader reported that its start-up context mentioned the project, without labels. The readers are one
-  model family, so a second review by another family is still needed. A family is kept only if both pass it.
+  model family, so a second family reviewed everything again. A family is kept only if both pass it.
 
 **Mask count (`results/dev_pool_count_v1.json`), tokenizer and marks only:**
 
@@ -185,8 +185,19 @@ the locked test, and none has been run through BERT.
   segments, positions and target place must then be equal, or the script stops. The shared words may still
   favour one sense (35 families, for the reader), so this is a controlled test and says nothing about naturally unclear text.
 
-`dev_review.py freeze claude gemini` will decide what stays. It needs both reviews, redoes every count on the
-families that pass both, and records a hash of the test masks.
+**Second blind review (Gemini) and freeze (`results/dev_pool_freeze_v1.json`):**
+
+- **108 of 128 families pass both reviews**, 4 to 8 for every word. The limits set beforehand were 96 and 4.
+  *cool* is left with exactly 4. All 16 words stay, and both reviewers agree on the 8 new ones.
+- Gemini read all 256 sense sentences with the intended sense. The two agree on 600 of 638 clue items and,
+  for casual or not, on 239 of 256 sentences.
+- Twenty families are dropped. Six fail Claude's review and two of those fail Gemini's too. Register is the most common
+  reason: one sense sentence reads casual and the other doesn't. No sentence was changed after this review.
+- Masked sentences: 95 of 96 right with a marked clue left and 23 of 24 without. The other two were "cannot tell".
+- **On the 108 families:** all keep a clue in C3, C4 and C5 at 15%, and 55% of C3 masks cut a word, so C3 and C4 stay separate.
+- Gemini reported one fresh session per file and no scripts, and gave no version number.
+
+`dev_review.py freeze claude gemini` rebuilds this from the saved answers. It needs both reviews and records a hash of the test masks.
 
 ## Running
 
@@ -200,5 +211,5 @@ python3 examples/layerwise_word_sense/replicate_v1.py --rehearse --out /tmp/rehe
 
 ## Next
 
-The second blind review of the pool, then a development run on it, then fresh test families, frozen rules, one export and
+A development run on the frozen pool, then fresh test families, frozen rules, one export and
 the locked test. Each waits for its own go-ahead.

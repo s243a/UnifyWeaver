@@ -172,6 +172,13 @@ class Reviews(unittest.TestCase):
         res = R.judge(self.fams, self.rv)
         self.assertEqual(sum(not v for v in res.values()), 122)
 
+    def test_the_committed_freeze_is_what_the_two_reviews_give(self):
+        z = R.freeze(["claude", "gemini"], self.fams)
+        kept = json.loads((R.HERE / "results" / "dev_pool_freeze_v1.json").read_text())
+        self.assertEqual(json.loads(json.dumps(z)), kept)
+        self.assertEqual((len(z["families"]), min(z["words"].values()), z["go_on"]), (108, 4, True))
+        self.assertEqual(z["masks"]["eligible_families"], 108)
+
     def test_readers_never_see_a_sense_or_a_mark(self):
         for kind, xs in R.items(self.fams).items():
             for _, x in xs:
