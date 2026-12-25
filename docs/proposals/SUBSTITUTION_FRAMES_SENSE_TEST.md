@@ -1,0 +1,151 @@
+# Does the word itself carry its sense? A visible-word test for *sick* and *cool*
+
+**Proposal for UnifyWeaver · Draft. The sentence table and the rules are frozen after two blind reviews. No sentence in it has been run through BERT.**
+
+**Question.** When BERT can see the word *cool*, does the word's own vector move toward *cold* in a temperature sentence and toward *awesome* in a praise sentence, with topic and tone held the same? And does seeing the word add anything beyond what the rest of the sentence already gives away?
+
+**Recommendation.** Compare natural sentence pairs. Keep word swaps, the first version of this proposal, as a second check. Run it as a small untrained readout in the layer-wise export ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)), with its own sentences and its own claims.
+
+## 1. What is already known, and what isn't
+
+| Work | What it tells us | What it leaves open |
+|---|---|---|
+| Observed senses ([#4579](https://github.com/s243a/UnifyWeaver/blob/1558785/examples/observed_word_sense/README.md)), last layer, target token | With the word visible, the contrast toward the right anchor is +0.27 for *cool* and +0.11 for *sick*. With the word masked it is +0.12 and +0.17. Random-weight copies stay near 0. | The two senses' sentences come from different topics, and register is unbalanced. |
+| Masked-context mapping ([#4591](https://github.com/s243a/UnifyWeaver/pull/4591), [#4598](https://github.com/s243a/UnifyWeaver/pull/4598), [#4600](https://github.com/s243a/UnifyWeaver/pull/4600)) | Context alone, with topic crossed, is enough for a trained head to pick the sense. | The word is always hidden. |
+| Layer-wise projections ([#4605](https://github.com/s243a/UnifyWeaver/pull/4605), [#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) | Will read word and sense from every layer through trained projections. | Says what can be trained out of a layer, not where the raw vector already sits. |
+
+So the open question is narrow: the visible word, no training, same topic and tone. In #4579 seeing the word helped *cool* and not *sick*, so the answer may differ by word.
+
+## 2. Why swaps are no longer the main test
+
+The first version filled one sentence with several words (true word, synonym, rival, opposite, misfit). Its rule was that the rival, a word for the *other* sense, must sound natural in the same sentence. A trial on Dec 25 tried this on 24 topics per word: 812 filled sentences, labelled blind to role by Claude reviewers, one pass, no vectors. All of it is kept in [`trial_swaps_v0.jsonl`](../../examples/visible_word_sense/trial_swaps_v0.jsonl).
+
+| Rival word | Topics that work in both sentences, best of two attempts |
+|---|---|
+| *cool* against *cold* | 8 of 24 |
+| *cool* against *chilly* | 4 of 24 |
+| *sick* against *ill*, *dizzy* or *weak* | 0 of 24 for each |
+
+The clue that makes the word mean praise is what makes the rival odd:
+
+- *"the lake trip was so **cool**, and we even saw a moose."* is natural. With ***cold*** it is odd.
+- *"our goalie was so **sick** in the final, and nobody could believe those saves."* is natural. With ***dizzy*** the saves contradict it. With ***ill*** people hear the slang praise sense again.
+
+A better synonym for *ill* would not fix this. Under the old rule *sick* is untestable, and *cool* falls well short. The old test is therefore withdrawn before any vector was computed. What follows is a new hypothesis, not a rescue of the old one.
+
+## 3. The main test
+
+### Sentences
+
+A **family** is one sentence opening with two endings. Everything up to and including the word is identical: same subject, same verb, same position, same casual opener. Only the ending differs, and only the ending settles the sense.
+
+| Word | Shared opening | Literal ending | Praise ending |
+|---|---|---|---|
+| *cool* | *"ngl, the cave was so **cool**,"* | *"it felt great after that hot walk."* | *"the walls were full of crystals."* |
+| *sick* | *"omg, the dj was so **sick** on friday,"* | *"they sent her home early."* | *"nobody left the dance floor."* |
+
+The table is [`pairs_v3.py`](../../examples/visible_word_sense/pairs_v3.py): 28 new families per word, 112 sentences. None repeats a sentence context from the 1,764 sentences of the earlier corpora, ranking set and crossed sets, or from version 1.
+
+A free check comes with this design: before the first BERT layer, word and position are the same in both sentences, so the visible and the masked shift must both be exactly 0 at layer 0. The export has to assert that, along with identical token ids up to and including the target.
+
+**Reference sentences** put a literal and a praise word into the same neutral frames, so that the frame cancels:
+
+| Word | Frame | Main pair | Check pair |
+|---|---|---|---|
+| *cool* | *"the water looked ___."* | *cold*, *awesome* | *chilly*, *amazing* |
+| *sick* | *"my brother felt ___ today."* | *ill*, *awesome* | *dizzy*, *amazing* |
+
+In frames about how a person felt, *ill* reads as illness, which it doesn't in praise sentences. So its slang sense is no longer in the way. *dizzy* is a symptom, not a synonym, so the check pair is a related concept only.
+
+### Score
+
+For one model and one layer, every state is the vector at the target token, scaled to length 1. *R*<sub>lit</sub> and *R*<sub>praise</sub> are the averages of the reference word's states over the kept frames, scaled to length 1. They are computed within each model and layer, once, and used for both sentences of every family and for the masked arm.
+
+$$
+s(x)=x\cdot R_{\text{lit}}-x\cdot R_{\text{praise}},\qquad
+\text{shift}_f=s(x_{f,\text{literal}})-s(x_{f,\text{praise}})
+$$
+
+The prediction is shift > 0. The same word stands in both sentences, so any fixed similarity between *cool* and *cold* cancels.
+
+Three numbers are always shown together, averaged over families with equal weight:
+
+1. **Visible shift:** the word is in the sentence.
+2. **Masked shift:** the same sentences with `[MASK]` in its place, against the same references.
+3. **Added by the word:** visible minus masked, paired by family.
+
+A visible shift alone shows that the vector moved with the sense. It doesn't show that seeing the word helped, since context alone may move it as far.
+
+### Decision rules
+
+Frozen on Dec 25 with the table in [`freeze_v1.json`](../../examples/visible_word_sense/results/freeze_v1.json) (`locked_sha256` 4d562c73…), before any vector. A runner must rebuild and verify that file first.
+
+- **Families.** Only register-matched families of `pairs_v3` that pass both designated reviews, Claude and Gemini: **21 for *cool* and 27 for *sick***. Each has its own scene, so each is its own bootstrap group. Fewer than 16 for a word means that word is **untestable**, not failed. The table isn't revised again to reach 16.
+- **Layer.** Layer 12, the last, as in #4579 and #4600. Every other layer is a descriptive profile. No layer is picked after the fact, and raw sizes aren't compared across layers.
+- **Primary, for each word on its own:** the visible shift is supported if its 95% family-bootstrap interval is above 0 **and** so is its paired difference from the mean of three random-weight copies.
+- **Added by the word** is always reported, with its paired interval. It is read as a confirmed result only if the primary holds and the interval is above 0. An interval below 0 is reported as the word pulling against context.
+- **Random-weight copies:** three, seeds 0, 1 and 2 as in #4579, with the same architecture and tokenizer. Each uses its own references.
+- *sick* and *cool* are never pooled, and one never stands in for the other. "Both words" is claimed only if both pass.
+- Bootstrap: 10,000 draws over families, seed 20261228, the same draws for every model and arm.
+- **Reported only:** the check references, version 1's broad pairs (§6), each reference word's own cosine, the layer profile and the pooled sentence readout.
+- **No swaps of outcome.** If the primary fails, nothing in the second check or the exploratory list replaces it.
+
+## 4. Second check: word swaps, with control words
+
+Swaps ask something the pairs can't: in *the same sentence*, does the true word sit nearer to a word that shares its current sense? They stay, under four conditions:
+
+1. The true word's sentences must be natural and unambiguous. The swapped-in word may sound odd, but must still be read in its intended sense.
+2. Every swap has a **control word**: not of the sense, but matched on reading, register, part of speech and on *how much odder it gets* from the literal sentence to the praise one. Labels are blind and the tolerance is fixed beforehand. For *sick*, *dizzy* is set against feelings such as *stressed* and *bothered*. For *cool*, *cold* is set against words such as *damp* or *quiet*.
+3. The score is the literal-to-praise shift in cos(true, sense word) minus the same shift in cos(true, control word), with both raw shifts and the oddness balance beside it. A positive result means sense-related movement beyond matched words that lack the sense, and no more than that.
+4. Without enough matched controls the check is untestable. The rule isn't relaxed again.
+
+Its table is written only after the main families are fixed, on new text, and no word is chosen on BERT similarity.
+
+## 5. Exploratory: John's word list
+
+Reported, never gated, and only if it is cheap to add to the same export.
+
+| Group | Words | What it could show |
+|---|---|---|
+| Illness and symptoms | *ill, weak, sore, dizzy, coughing, infected*; split into pieces: *unwell, nauseous, feverish, contagious, diseased* | Whether *sick*/ill sits closer to some than to others. The order is not assumed |
+| Emotional distress | *troubled, stressed, bothered, disturbed*; split: *unsettled* | A nearby, different meaning. Also the source of control words in §4 |
+| Opposites | *healthy, warm, terrible* | Opposites share contexts, so they may come out close. That would be a finding, not a failure |
+| Misfits | *purple, wooden* | How far a word that makes no sense moves the vector |
+
+Split words use the average of their pieces, scaled once, and are never pooled with single-piece words.
+
+***contagious*** is often said with negation, about the end of an illness: *"she's no longer contagious"*, *"you're less contagious by the end of the week"*. This is John's observation, not a counted frequency. It suggests a small set of frames, such as *"by friday she was no longer ___ and went back to work."*, that ask whether the vector follows the whole phrase or only the word.
+
+## 6. The labelled table
+
+Blind passes label reading and naturalness with the word visible, and register with the word masked. A family passes if both sentences are natural and read as intended. It is register-matched if both contexts are casual or neither is. A reference frame is kept only if its main and its check sentences all pass.
+
+| Table | Word | Families | Pass | Register-matched | Kept reference frames |
+|---|---|---|---|---|---|
+| **Version 3, the main test, both reviews** | *cool* | 28 | 21 | 21 | 8 of 8 |
+| | *sick* | 28 | 27 | 27 | 8 of 8 |
+| Version 1, descriptive, one review | *cool* | 28 | 26 | 23 | 7 of 8 |
+| | *sick* | 28 | 28 | 26 | 7 of 8 |
+
+The main test was labelled by a fresh Claude session and by Gemini, each blind to the intended sense and to each other. They read the word the same way in 174 of 176 sentences, and only what both keep is frozen. Gemini alone would have kept 23 and 28. Both called every masked context casual. The labels are model-reviewed, not human-checked.
+
+**Why there are three versions.** All revisions followed labels or design review. Nothing has been scored by a model under test.
+
+- **Version 1** ([`pairs_v1.py`](../../examples/visible_word_sense/pairs_v1.py)) had natural sentences with different constructions: *"i **got** sick"*, about a person, against *"the track **is** sick"*, about a thing. dot pointed out that grammar alone could separate those. It stays as an audit and a broad, descriptive set. It can't support the controlled claim.
+- **Version 2** ([its labels and text](../../examples/visible_word_sense/review_pairs_v2_claude.jsonl)) had shared openings. Its literal *cool* endings, such as *"we had to go find a heater"*, called for *cold*, so only 9 *cool* families were usable.
+- **Version 3** uses milder endings and one shared casual opener per family. It is the last revision.
+
+`python3 examples/visible_word_sense/pairs_v3.py` checks the table and prints its support. The reader ([`review.py`](../../examples/visible_word_sense/review.py)) refuses missing, repeated, extra or altered rows and unknown labels. Failing sentences stay in the file and are dropped by the rule, not edited.
+
+**A limit that remains.** The literal *cool* endings mostly mention heat or a break from it, and the literal *sick* endings mostly describe symptoms or leaving early. That is what settles the sense, but it also means that context words alone can move the vector. The masked arm is there to show how much.
+
+## 7. Order of work
+
+Each step waits for the one before it. Anything that runs BERT waits for John's word.
+
+1. **Done.** Trial, redesign, dot's reviews, controlled sentence table, two blind reviews.
+2. **Done.** Table, kept frames and rules frozen with hashes (`python3 examples/visible_word_sense/freeze.py` verifies them).
+3. **Pilot, exploratory.** The crossed set of [#4600](https://github.com/s243a/UnifyWeaver/pull/4600) has only been scored with the word masked. Its 21 *cool* and 23 *sick* families (17 and 15 register-matched, *sick* below the threshold of 16) can test the code and the score. Their masked results helped shape this question, so they can't confirm the answer.
+4. Runner and tests on synthetic data and a tiny random BERT. The export reuses #4606's plumbing. These sentences never enter its training, selection or H1.
+5. One export on John's PC, CPU is enough: the pinned `bert-base-uncased` (`86b5e0934494bd15c9632b12f734a8a67f723594`) and three random-weight copies, a few hundred short sentences.
+6. The swap check, if the main result makes it worth asking.
