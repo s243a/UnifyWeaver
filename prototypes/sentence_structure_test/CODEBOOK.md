@@ -7,3 +7,5 @@ G  Right relation but no named thing on the open side ("many firms export to Ger
 W  The action or the anchor is missing, or only loosely related.
 A  Truly arguable. Use sparingly.
 Extra mark sec: your honest guess of the seconds a careful person needs for the item (5, 10, 20, 40).
+
+Used for the trial only. The test itself does not let the title fill in a missing subject; see section 2 of the plan.
