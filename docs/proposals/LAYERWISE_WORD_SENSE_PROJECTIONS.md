@@ -1,6 +1,6 @@
 # Layer-wise word–sense projections in frozen BERT
 
-**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run, the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) and it reproduces Part A's locked run v1; a development pilot has read all 13 layers on the old sentences; a development pool of 384 new sentences is written and has passed the first of two blind reviews; no new sentence has been run through BERT for it**
+**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run, the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)) and it reproduces Part A's locked run v1; a development pilot has read all 13 layers on the old sentences; a development pool of 384 new sentences is written, and 108 of its 128 families passed two blind reviews; no new sentence has been run through BERT for it**
 
 **Question.** BERT turns a word into a different vector at every layer. Can one fixed dictionary of word–sense vectors, built from BERT's own word embeddings, be read from *every* hidden layer through a small projection per layer? If so, at what depth can we recover which word it is, which sense it has, and both together?
 
@@ -357,9 +357,9 @@ What it saw **[ours, exploratory]**, on crossed sentences that no arm trained on
 
 ---
 
-# Development pool (step 5a, one review to go)
+# Development pool (step 5a, done)
 
-*Plan reviewed by dot on Dec 25: cleared for writing and blind review, not yet for a BERT run. The sentences are written, Claude's review is done, and dot agrees with the two changes it led to (D4). The second review is still to come.*
+*Plan reviewed by dot on Dec 25: cleared for writing and blind review, not yet for a BERT run. The sentences are written, reviewed blind by Claude and Gemini, and frozen. dot agrees with the two changes the first review led to (D4).*
 
 A small set of new sentences with clue marks. It is the first place where C3 to C5 can run. **It is for development only:** it sizes H1 and tests the writing rules. It can't support any hypothesis, and none of its sentences may enter the locked test.
 
@@ -421,21 +421,22 @@ C3 masks hide the same positions in both sense sentences. C4 can't promise that,
    - **C3 and C4 stay separate only if at least half of the C3 masks leave a word partly hidden,** which C4 never does. Otherwise they are pooled, with the weights B7 already gives. The share is also listed by word and by family;
    - masks are weighted by distinct hidden pieces. Clue-destroying masks are counted and kept out of H1. C5 spans that contain the target are counted apart from those that don't.
 
-**Result of the first review and the count** (Dec 25, [README](https://github.com/s243a/UnifyWeaver/blob/edae0b957/examples/layerwise_word_sense/README.md#development-pool-dev_poolpy-step-5a), [count](https://github.com/s243a/UnifyWeaver/blob/edae0b957/examples/layerwise_word_sense/results/dev_pool_count_v1.json)). All **[ours]**, no BERT:
+**Result of both reviews and the count** (Dec 25, [README](https://github.com/s243a/UnifyWeaver/blob/dc7de5aef/examples/layerwise_word_sense/README.md#development-pool-dev_poolpy-step-5a), [count](https://github.com/s243a/UnifyWeaver/blob/dc7de5aef/examples/layerwise_word_sense/results/dev_pool_count_v1.json)). All **[ours]**, no BERT:
 
-| Check | Limit | Found |
-|---|---|---|
-| Families that pass Claude's review | at least 96, and 4 per word | 122 of 128, 7 or 8 per word, after two repair rounds |
-| New words that mean roughly what their anchor means | all that stay | 8 of 8 |
-| Families that keep a clue in each of C3, C4 and C5 at 15% | 90% | 100% |
-| C3 masks at 15% that leave a word partly hidden | 50% | 55%, so **C3 and C4 stay separate** |
-| Actual masked sentences read with the intended sense, a marked clue left | reported | 96 of 96 |
-| The same, no marked clue left | reported | 22 of 24, and two "can't tell" |
+| Check | Limit | Claude | Gemini | Both |
+|---|---|---|---|---|
+| Families that pass | at least 96 | 122 of 128, after two repair rounds | 112 of 128 | **108** |
+| Fewest families for a word | 4 | 7 | 4 | **4** (*cool*) |
+| New words that mean roughly what their anchor means | all that stay | 8 of 8 | 8 of 8 | 8 of 8 |
+| Actual masked sentences read as intended, a marked clue left | reported | 96 of 96 | 95 of 96 | |
+| The same, no marked clue left | reported | 22 of 24 | 23 of 24 | |
 
-- **No random mask is free of evidence.** 1,329 of 6,144 C3 and C4 masks hide every marked clue, yet each still shows a WordPiece that differs between the senses. The abstention rows for H7 therefore have to be made on purpose (B5). Hiding every differing WordPiece takes 58% of the context at the median, from 32% to 84%.
-- **In 35 families the shared words alone lean one way** for the reader. Both senses get the same input there, so the best possible score is still one half.
-- **Two rounds of repair are used up.** Six families are dropped by the rule and stay in the file.
-- The first review came from several separate readers of one model family. One of them reported project notes in its start-up context, without labels. A family is kept only if the second reviewer, from another model family, passes it too. That review is complete, not a sample, because its labels decide what is trained and scored. Then every count here is redone on the families that pass both, with a hash of the test masks. If the limits fail, we stop.
+On the 108 families that both reviews keep: every one keeps a clue in each of C3, C4 and C5 at 15% (limit 90%), and 55% of the 15% C3 masks leave a word partly hidden (limit 50%), so **C3 and C4 stay separate**. The result, with a hash of the test masks, is [frozen](https://github.com/s243a/UnifyWeaver/blob/dc7de5aef/examples/layerwise_word_sense/results/dev_pool_freeze_v1.json).
+
+- **No random mask makes a pair indistinguishable.** Over all 128 families, 1,329 of 6,144 C3 and C4 masks hide every marked clue, yet each still shows a WordPiece that differs between the senses. The abstention rows for H7 therefore have to be made on purpose (B5). Hiding every differing WordPiece takes 58% of the context at the median, from 32% to 84%.
+- **In 35 families the shared words alone lean one way** for Claude, and in 64 for Gemini. Both senses get the same input there, so the best possible score is still one half.
+- **No sentence was changed after the second review.** The 20 dropped families stay in the file. The most common reason is register: one sense sentence reads casual and the other doesn't. In three kept families the two reviewers put the pair on different sides of casual, each for both sentences.
+- The first review came from several separate readers of one model family. One of them reported project notes in its start-up context, without labels. Gemini reviewed everything, not a sample, because the labels decide what is trained and scored. It reported a fresh session for each file and no scripts, and gave no version number. The readers agree on all 256 intended senses and on 600 of 638 clue items.
 
 A dry run of the mask code on made-up sentences of this shape (21 WordPieces, two separate clue sets, 4 draws) **[ours]** shows that the rules can be met: a clue survives about 97% of the 15% masks, 85% at 30% and 63% at 50%, and all 300 made-up families are eligible. One split word gives 27% of C3 masks that cut a word (two pieces) or 42% (three pieces). Two split words give 49% to 69%. That is why rule 4 asks for two.
 
@@ -481,7 +482,7 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{\delta}\right)^2$$
 3. **Drafted, in [#4606](https://github.com/s243a/UnifyWeaver/pull/4606).** Code and tests on synthetic data and a tiny random BERT.
 4. **Done, reproduced.** Replication check at layer 12, on John's PC on Dec 25 with locked run v1's own stored states. All 23,500 values of the receipt agree, to within 1.4 × 10⁻¹³ against a limit of 10⁻⁶ set beforehand ([`replication_v1.json`](https://github.com/s243a/UnifyWeaver/blob/52c1226/examples/layerwise_word_sense/results/replication_v1.json)) **[ours]**. This checks the code and adds nothing about BERT.
 5. New sentences, in three parts:
-   - **5a, half done.** The pool is written, passed Claude's review and its masks are counted. The second review, by another model family, is next. No BERT.
+   - **5a, done.** The pool is written, reviewed twice and frozen: 108 families, 324 sentences. No BERT.
    - **5b.** Run the pool on John's PC, on his separate word.
    - **5c.** Write and review the fresh test families, then freeze and lock the rules, including δ and the sample size.
 6. One export of all 13 layers, the fits and the locked test.
@@ -492,6 +493,6 @@ $$n=\left(\frac{(1.96+1.28)\,\mathrm{SD}_{\text{up}}}{\delta}\right)^2$$
 
 **What is John's to decide**
 
-1. **Decided Dec 25:** the pool is written. The second blind review needs a reader from another model family.
+1. Whether to go on to step 5b: the pool's run on his PC. Its code comes first and is rehearsed on made-up states.
 2. δ: how much accuracy on intact sentences may be given up for robustness. Suggested: 0.05. Best fixed before the pool's scores exist (5b).
 3. Later, the size of the locked test that follows: about 170 to 380 fresh families at δ = 0.05 if the spread is 0.2 to 0.3.
