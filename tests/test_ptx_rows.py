@@ -2835,9 +2835,12 @@ class BudgetTest(unittest.TestCase):
             self.lower(DECL_TREE, 64, max_ops=2000, plan_work=50)
         self.assertIn("kernel_size_unknown", str(cm.exception))
         for opts in ({"max_ops": 2000, "passes": 2}, {"max_ops": 2000, "levels_per_pass": 5},
-                     {"plan_work": 100}, {"max_ops": 0}):
+                     {"passes": 2, "levels_per_pass": 33}, {"plan_work": 100}, {"max_ops": 0}):
             with self.assertRaises(R.Refused, msg=str(opts)):
                 self.lower(DECL_TREE, 64, **opts)
+        # A key the command line does not read is an error, not ignored.
+        with self.assertRaisesRegex(RuntimeError, "ptx_rows_option.*max_op"):
+            self.lower(DECL_TREE, 64, max_op=2000)
         # A site that is not resumed is unrolled in every candidate; the
         # refusal names it.
         facts = tree_facts([0, 1, 2, 3, 4, 5, 6, 7])

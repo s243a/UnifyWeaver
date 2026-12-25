@@ -88,7 +88,7 @@
 :- use_module(library(apply)).
 :- use_module(library(http/json)).
 :- use_module(ptx_body_shape, [ptx_body_shape/3]).
-:- use_module(ptx_row_lower, [ptx_row_lower/5]).
+:- use_module(ptx_row_lower, [ptx_row_lower/5, ptx_row_source/1, ptx_row_options/3]).
 :- use_module(wam_circuit_target, [compile_predicate_to_circuit/3]).
 :- use_module(ptx_fact_load, [ptx_check_obligations/2]).
 
@@ -316,7 +316,8 @@ check_methods(PI, Methods) :-
 
 check_method(M) :- var(M), !, instantiation_error(M).
 check_method(lowered(rows)) :- !.
-check_method(lowered(rows, Opts)) :- !, must_be(list, Opts).
+check_method(lowered(rows, Opts)) :- !,
+    ptx_row_source(Opts).
 check_method(wam(Opts)) :- !,
     must_be(list, Opts),
     maplist(check_wam_option, Opts).
@@ -362,8 +363,8 @@ check_host_option(O) :- domain_error(ptx_host_option, O).
 %  directives, read as terms) and the loaded Facts. The declaration is
 %  the program's `:- ptx_predicate(PI, Opts)`, else one made with
 %  ptx_predicate/2, else the default method list. Options are the row
-%  lowering's (ids(N), loop(...), ...); a lowered(rows, Opts) method puts
-%  its own first.
+%  lowering's (ids(N), loop(...), ...); where a lowered(rows, Opts) method
+%  makes the same setting, its own holds (ptx_row_options/3).
 %
 %  Plan: _{predicate, target, methods}, methods in the declared order,
 %  each _{method, kind, status} with status "available" or "skipped"
@@ -374,7 +375,7 @@ ptx_predicate_plan(PI, Program, Facts, Options, Plan) :-
     check_pi(PI),
     must_be(list, Program),
     must_be(list, Facts),
-    must_be(list, Options),
+    ptx_row_source(Options),
     (   named_builder(PI)
     ->  named_plan(PI, Program, Facts, Options, Plan)
     ;   generic_plan(PI, Program, Facts, Options, Plan)
@@ -438,7 +439,7 @@ plan_method(PI, Program, Facts, Options, Report, M, Entry) :-
 % production tier (note section 4, [dot]).
 plan_method_(lowered, M, PI, Program, Facts, Options, Report, Result) :-
     (   M = lowered(rows, Own) -> true ; Own = [] ),
-    append(Own, Options, LOpts),
+    ptx_row_options(Own, Options, LOpts),
     (   Report.role == parity_check
     ->  Result = skipped(parity_check_only(named_method))
     ;   Report.verdict \== lowerable
@@ -532,7 +533,8 @@ check_named_method(named(L)) :- !,
     ).
 check_named_method(parent_walk(Opts)) :- !,
     must_be(list, Opts),
-    maplist(check_walk_option, Opts).
+    maplist(check_walk_option, Opts),
+    ptx_row_source(Opts).
 check_named_method(host(swi)) :- !.
 check_named_method(host(swi, Opts)) :- !,
     must_be(list, Opts),
@@ -542,7 +544,7 @@ check_named_method(M) :-
 
 check_walk_option(O) :- var(O), !, instantiation_error(O).
 check_walk_option(max_depth(K)) :- !, must_be(nonneg, K).
-check_walk_option(loop(L)) :- !, must_be(nonvar, L).
+check_walk_option(loop(_)) :- !.           % checked by ptx_row_source/1
 check_walk_option(O) :- domain_error(ptx_parent_walk_option, O).
 
 named_method_kind(named(_), named).
@@ -734,7 +736,7 @@ named_method_(parent_walk, parent_walk(Opts), Ctx, NamedBefore, Result) :-
         ->  Own = Own0
         ;   walk_default_loop(Own)
         ),
-        append(Own, Rest, LOpts),
+        ptx_row_options(Own, Rest, LOpts),
         maplist(set_walk_bound(KW), Ctx.walk_terms, Program),
         catch(( ptx_row_lower(walk_distance/3, Program, Ctx.walk_facts, LOpts, Export)
               -> Result = available(_{export:Export, max_depth:KW})

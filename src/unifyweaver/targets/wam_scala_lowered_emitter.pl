@@ -145,7 +145,7 @@ strip_arity_suffix_scala(Pred, Name) :-
     ).
 
 % =====================================================================
-% If-then-else structuring (cut_ite / negation / once)
+% If-then-else structuring (cut Yn / negation / once)
 % =====================================================================
 %
 %  The compiler lowers (C -> T ; E), \+G and once/1 to a deterministic
@@ -153,14 +153,14 @@ strip_arity_suffix_scala(Pred, Name) :-
 %
 %      try_me_else L_else
 %      <cond>                 % C
-%      cut_ite | !/0          % commit point (-> uses cut_ite, \+ uses !/0)
+%      cut Yn                 % commit point (get_level Yn precedes the try)
 %      <then>                 % T
 %      jump L_cont
 %    L_else: trust_me
 %      <else>                 % E
 %    L_cont: <continuation>
 %
-%  The base parser strips labels and drops cut_ite, which loses this
+%  The base parser strips labels and drops the commit, which loses this
 %  structure. parse_wam_text_labeled_scala keeps both so we can fold each
 %  block into an ite(Cond,Then,Else) term and emit native Scala if/else.
 %  Sound by construction: the condition runs in its own boolean helper
@@ -188,6 +188,12 @@ parse_lines_labeled_scala([Line|Rest], Instrs) :-
     ;   Parts == ["cut_ite"]
     ->  Instrs = [cut_ite|More],
         parse_lines_labeled_scala(Rest, More)
+    ;   Parts = ["cut", Yn]
+    ->  Instrs = [cut(Yn)|More],
+        parse_lines_labeled_scala(Rest, More)
+    ;   Parts = ["get_level", Yn]
+    ->  Instrs = [get_level(Yn)|More],
+        parse_lines_labeled_scala(Rest, More)
     ;   instr_from_parts_scala(Parts, Instr)
     ->  Instrs = [Instr|More],
         parse_lines_labeled_scala(Rest, More)
@@ -213,13 +219,18 @@ structured_supported_one_scala(I) :- scala_supported(I).
 has_ite_block_scala(Instrs) :- member(try_me_else(_), Instrs).
 
 %% structured_clause1_scala(+WamCode, -StructuredClause1) is semidet.
-%  Re-parse keeping labels/cut_ite, take clause 1, fold ITE blocks. Only
+%  Re-parse keeping labels and commits, take clause 1, fold ITE blocks. Only
 %  attempted for single-clause predicates (MultiClause=false) so an inner
 %  ITE try_me_else is never confused with a predicate-level clause chain.
 structured_clause1_scala(WamCode, Structured) :-
     parse_wam_text_labeled_scala(WamCode, LInstrs),
     \+ ( LInstrs = [try_me_else(_)|_] ),   % not predicate-level multi-clause
-    take_to_proceed_scala(LInstrs, C1L),
+    take_to_proceed_scala(LInstrs, C1L0),
+    % get_level right after try_me_else: the condition has a cut of its own,
+    % which structure_ite/2 would take for the commit. Leave that to the
+    % interpreter.
+    \+ append(_, [try_me_else(_), get_level(_)|_], C1L0),
+    exclude([get_level(_)]>>true, C1L0, C1L),
     structure_ite(C1L, Structured),
     \+ member(try_me_else(_), Structured),  % every block consumed
     \+ member(trust_me, Structured),
@@ -318,12 +329,14 @@ scala_collect_clause([I|Rest], [I|More], After) :-
 %  deterministic-prefix body (no inner choice point, ends in a terminal). Such
 %  a predicate lowers as T4 (multi_clause_n): all clauses inline, tried in
 %  order with a trail/register restore between attempts, so the interpreter is
-%  never entered for the predicate.
+%  never entered for the predicate. A clause with a cut is left out: T4 goes
+%  on to the next clause whenever one returns false, also after its cut.
 scala_all_clauses_lowerable(Instrs) :-
     scala_split_clauses(Instrs, Clauses),
     Clauses = [_, _ | _],
     forall(member(Cl, Clauses),
            ( \+ member(try_me_else(_), Cl),   % no inner ITE block
+             \+ member(builtin_call("!/0", _), Cl),
              forall(member(I, Cl), scala_supported(I)),
              last(Cl, Last), scala_clause_terminal(Last) )).
 

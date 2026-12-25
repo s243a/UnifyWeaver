@@ -101,6 +101,35 @@ test(wam_option, [throws(error(domain_error(ptx_wam_option, stack(3)), _))]) :-
 test(host_option, [throws(error(domain_error(ptx_host_option, steps(3)), _))]) :-
     ptx_predicate(near/4, [methods([lowered(rows), host(swi, [steps(3)])])]).
 
+% An option the lowering does not read is refused when declared, not
+% ignored: without loop(...), max_ops(2000) gave the single pass at any
+% size.
+test(lowered_option_without_loop,
+     [throws(error(domain_error(ptx_row_option(use(loop(max_ops(2000)))), max_ops(2000)), _))]) :-
+    ptx_predicate(near/4, [methods([lowered(rows, [max_ops(2000)]), host(swi)])]).
+
+test(lowered_option_unknown, [throws(error(domain_error(ptx_row_option, max_passes(3)), _))]) :-
+    ptx_predicate(near/4, [methods([lowered(rows, [loop(passes(2)), max_passes(3)])])]).
+
+test(lowered_loop_option_unknown, [throws(error(domain_error(loop_option, max_op(9)), _))]) :-
+    ptx_predicate(near/4, [methods([lowered(rows, [loop(passes(2)), loop(max_op(9))])])]).
+
+test(walk_loop_option_unknown, [throws(error(domain_error(loop_option, max_op(9)), _))]) :-
+    ptx_predicate(tree_distance/3,
+                  [inputs([a-node, b-node]), outputs([dist-int]), tables([parent/2]),
+                   bound(max_depth(64)), methods([parent_walk([loop(max_op(9))])])]).
+
+test(lowered_two_schedules, [throws(error(domain_error(one_ptx_row_option(schedule), _), _))]) :-
+    ptx_predicate(near/4, [methods([lowered(rows, [loop(passes(2)), loop(max_ops(9))])])]).
+
+test(lowered_options_known) :-
+    ptx_predicate(near/4, [methods([lowered(rows, [ids(7), max_depth(8), plan_work(5),
+                                                   loop(max_ops(9)), loop(in_kernel), loop(trips),
+                                                   list_pack(select), list_reads(all)])])]),
+    ptx_predicate(near/4, [methods([lowered(rows, [loop(passes(2))])])]),
+    ptx_predicate(near/4, [methods([lowered(rows, [loop(levels_per_pass(2))])])]),
+    ptx_predicate(near/4, [methods([lowered(rows, [loop(max_ops(9)), loop(host_passes)])])]).
+
 test(params_still_frozen, [throws(error(domain_error(first_slice_params(frozen), _), _))]) :-
     ptx_predicate(near/4, [params(learnable)]).
 
@@ -112,6 +141,31 @@ test(generic_export_points_to_the_plan,
 :- end_tests(ptx_predicate_declaration).
 
 :- begin_tests(ptx_predicate_plan).
+
+% The method's own schedule holds over the plan's, both ways round; each
+% list is checked by itself first ([dot] on #4613).
+walk_export(Own, Options, Export) :-
+    read_file('examples/ptx_rows/tree_walk.pl', P0),
+    append(P0, [(:- ptx_predicate(walk_distance/3, [methods([lowered(rows, Own)])]))], P),
+    ptx_predicate_plan(walk_distance/3, P, [root(1), parent(2, 1), parent(3, 2)], Options, Plan),
+    Plan.methods = [M],
+    Export = M.export.
+
+test(own_fixed_schedule_over_the_plans_limit) :-
+    walk_export([loop(passes(3))], [loop(max_ops(1000)), plan_work(20000)], E),
+    assertion(\+ get_dict(budget, E, _)),
+    assertion(E.loop.passes == 3).
+
+test(own_limit_over_the_plans_fixed_schedule) :-
+    walk_export([loop(max_ops(1000))], [loop(passes(3))], E),
+    assertion(E.budget.max_ops == 1000),
+    assertion(E.budget.ops =< 1000).
+
+test(plan_options_checked_though_shadowed, [throws(error(domain_error(max_ops, 0), _))]) :-
+    walk_export([loop(passes(3))], [loop(max_ops(0))], _).
+
+test(plan_options_two_schedules, [throws(error(domain_error(one_ptx_row_option(schedule), _), _))]) :-
+    walk_export([], [loop(passes(3)), loop(levels_per_pass(8))], _).
 
 test(default_plan) :-
     plan_with([], Plan),
