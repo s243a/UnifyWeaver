@@ -3226,5 +3226,3 @@ awk_if_chain_lines([branch(Cond, ClauseCode)|Rest], PredSpec, IsFirst, [Line|Res
     ;   format(string(Line), '    else if (~w) return ~w', [Cond, ClauseCode])
     ),
     awk_if_chain_lines(Rest, PredSpec, false, RestLines).
-
-:- use_module('lazy_undeclared_helper').

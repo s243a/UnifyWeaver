@@ -21,6 +21,7 @@
 ]).
 
 :- use_module(library(plunit)).
+:- use_module(library(filesex)).
 
 setup_person :-
     retractall(user:person(_)),

@@ -43,16 +43,24 @@ stage_unifyweaver_tree(OmitRelPaths, BreakSpecs, StageRoot) :-
     forall(member(break(Rel, Src), BreakSpecs),
            write_staged_break(StageRoot, Rel, Src)).
 
+copy_uw_subdir(UW, StageRoot, targets) :-
+    !,
+    atomic_list_concat([UW, '/targets'], Src),
+    atomic_list_concat([StageRoot, '/targets'], Dest),
+    % Full copy of targets only: tests may mutate/omit files here without
+    % touching the live checkout (never hardlink).
+    process_create(path(cp), ['-a', Src, Dest], [process(PID)]),
+    process_wait(PID, exit(0)).
 copy_uw_subdir(UW, StageRoot, Sub) :-
+    % core/bindings/sources: symlink to the live tree so relative
+    % ../core imports from staged targets resolve to the already-loaded
+    % modules (same absolute path) instead of attempting a redefine.
     atomic_list_concat([UW, '/', Sub], Src),
     atomic_list_concat([StageRoot, '/', Sub], Dest),
     (   exists_directory(Src)
-    ->  (   catch((process_create(path(cp), ['-al', Src, Dest], [process(PID)]),
-                   process_wait(PID, exit(0))), _, fail)
-        ->  true
-        ;   process_create(path(cp), ['-a', Src, Dest], [process(PID2)]),
-            process_wait(PID2, exit(0))
-        )
+    ->  absolute_file_name(Src, AbsSrc, [file_type(directory)]),
+        process_create(path(ln), ['-s', AbsSrc, Dest], [process(PID)]),
+        process_wait(PID, exit(0))
     ;   true
     ).
 
