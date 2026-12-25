@@ -85,6 +85,35 @@ bb_clause(sort4, (sort4([K1, K2]) :- sort(1, @<, [f(b, 1), f(a, 2), f(b, 3)], S1
 bb_program(to_set, sort, to_set(S), S, true).
 bb_clause(to_set, (to_set(S) :- list_to_set([a, b, a, c, b], S))).
 
+% A list among other compounds of arity 2: ordered by functor name ('[|]'),
+% never equal to them, so sort/2 keeps every element.
+bb_program(order_lists, compare, order_lists(L), L, true).
+bb_clause(order_lists, (order_lists(L) :-
+    T = [X|_],
+    findall(O, (member(p(A, B), [p([a], h(a, 2)), p(h(a, 2), [a]), p([a], 'Z'(a, 2)), p('Z'(a, 2), [a]), p([a, b], h(a, 2)),
+                                 p([a], f(a)), p([a], f(a, b, c)), p(T, h(a, 2)), p([a|b], h(a, 2)), p([a|b], [a]), p([[a]], [h(a, 2)]),
+                                 p(k([a], 1), k(h(a, 2), 0)), p([], h(a, 2)), p([], [a]), p([a], [a])]),
+                compare(O, A, B)), L),
+    var(X))).
+bb_program(order_lists_ops, compare, order_lists_ops(L), L, true).
+bb_clause(order_lists_ops, (order_lists_ops(L) :-
+    findall(N, (member(q(N, A, B), [q(1, [a], h(a, 2)), q(2, h(a, 2), [a]), q(3, [a], 'Z'(a, 2)), q(4, [a], [a])]), A @< B), L1),
+    findall(N, (member(q(N, A, B), [q(1, [a], h(a, 2)), q(2, h(a, 2), [a]), q(3, [a], 'Z'(a, 2)), q(4, [a], [a])]), A @>= B), L2),
+    L = [L1, L2])).
+bb_program(sorts_lists, sort, sorts_lists(L), L, true).
+bb_clause(sorts_lists, (sorts_lists([S, M, D, R]) :-
+    Ts = [h(b, 1), [a], h(a, 2), 'Z'(a, 1), [a, b], z(a, 1), [a], f(x), t(1, 2, 3), [[a]], [h(a, 1)]],
+    sort(Ts, S), msort(Ts, M), sort(0, @>=, Ts, D), predsort(compare, S, R))).
+bb_program(sort_two, sort, sort_two(L), L, true).
+bb_clause(sort_two, (sort_two([A, B, N]) :- sort([[a], h(a, 2)], A), sort([h(a, 2), [a]], B), length(A, N))).
+bb_program(keyed_lists, sort, keyed_lists(L), L, true).
+bb_clause(keyed_lists, (keyed_lists([V, K, U]) :-
+    keysort([h(a, 2)-1, [b]-2, h(a, 2)-3, [a]-4, [b]-5, 'Z'(a, 2)-6], S), pairs_values(S, V),
+    sort(1, @<, [r(h(a, 2), 1), r([b], 2), r(h(a, 2), 3), r([a], 4)], S1), findall(X, member(r(_, X), S1), K),
+    list_to_set([[a], h(a, 2), [a]], U))).
+bb_program(setof_lists, sort, setof_lists(L), L, true).
+bb_clause(setof_lists, (setof_lists(L) :- setof(X, member(X, [h(b, 1), [a], h(a, 2), [a]]), L))).
+
 % List builtins.
 bb_program(apps, append, apps(L), L, true).
 bb_clause(apps, (apps([A, B, C]) :- append([a], [b, c], A), append(B, [c], [a, b, c]), append([a], C, [a, b]))).

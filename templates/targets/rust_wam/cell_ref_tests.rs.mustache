@@ -558,7 +558,9 @@ fn quirk_cases_match_today() {
     let mut w = quirk_world();
     let l = w.import(&Value::list(vec![a("a")]));
     let fbc = w.import(&s("f", vec![a("b"), a("c")]));
-    assert_eq!(w.cm.compare_std(l, fbc), Ordering::Equal, "[a] vs f(b,c) is Equal");
+    assert_eq!(w.cm.compare_std(l, fbc), Ordering::Less, "[a] vs f(b,c) is Less");
+    let zbc = w.import(&s("Z", vec![a("b"), a("c")]));
+    assert_eq!(w.cm.compare_std(l, zbc), Ordering::Greater, "[a] vs Z(b,c) is Greater");
     assert!(!w.cm.identical(l, fbc));
     let p = w.import(&s("[|]", vec![a("a"), Value::unbound("T")]));
     assert_eq!(w.cm.compare_std(p, fbc), Ordering::Less, "[a|T] vs f(b,c) is Less");
@@ -589,17 +591,25 @@ fn float_unify_epsilon_and_identity() {
 
 #[test]
 fn msort_keeps_equal_elements_stable() {
-    // [a] and f(b,c) compare Equal: msort keeps both in input order, sort/2
-    // keeps the first, ==/2 says they differ.
+    // 2^53 and 2^53 + 1 compare Equal: msort keeps both in input order, sort/2
+    // keeps the first, ==/2 says they differ. [a] and f(b,c) are ordered by
+    // functor name, so neither is dropped.
     let mut w = quirk_world();
-    let vals = vec![s("f", vec![a("b"), a("c")]), Value::list(vec![a("a")]), a("x")];
+    let big = 1i64 << 53;
+    let vals = vec![
+        s("f", vec![a("b"), a("c")]),
+        Value::Integer(big + 1),
+        Value::list(vec![a("a")]),
+        Value::Integer(big),
+        a("x"),
+    ];
     let cells: Vec<Cell> = vals.iter().map(|v| w.import(v)).collect();
     let mut v = cells.clone();
     v.sort_by(|p, q| w.cm.compare_std(*p, *q));
     let out: Vec<String> = v.iter().map(|&c| w.cm.to_value(c).to_string()).collect();
-    assert_eq!(out, vec!["x", "f(b, c)", "[a]"]);
+    assert_eq!(out, vec!["9007199254740993", "9007199254740992", "x", "[a]", "f(b, c)"]);
     v.dedup_by(|p, q| w.cm.compare_std(*p, *q) == Ordering::Equal);
-    assert_eq!(v.len(), 2);
+    assert_eq!(v.len(), 4);
 }
 
 // ===========================================================================

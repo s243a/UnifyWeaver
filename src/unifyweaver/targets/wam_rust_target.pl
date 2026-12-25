@@ -5856,8 +5856,9 @@ compile_execute_ext_builtin_to_rust(Code) :-
     /// Standard order of terms (pragmatic subset shared with sort/2,
     /// msort/2, compare/3 and the @-comparison family). Numbers compare
     /// by value with Float preceding an equal Integer; atoms textually;
-    /// lists cons-wise (a strict prefix precedes its extension); other
-    /// compounds by arity, then functor name, then args left to right.
+    /// compounds by arity, then functor name, then args left to right, a
+    /// list being the compound `[|](Head, Tail)` (so a strict prefix
+    /// precedes its extension).
     /// Unbound variables order by internal name — stable within a query.
     pub fn term_compare(&self, a: &Value, b: &Value) -> std::cmp::Ordering {
         use std::cmp::Ordering;
@@ -5933,9 +5934,11 @@ compile_execute_ext_builtin_to_rust(Code) :-
                         o => o,
                     }
                 }
-                // List vs Str non-cons compound: lists are ./2, lowest arity 2
-                (Value::List(_), Value::Str(_, args)) => 2usize.cmp(&args.len()),
-                (Value::Str(_, args), Value::List(_)) => args.len().cmp(&2usize),
+                // A list against a non-cons compound: the list is `[|]/2`
+                (Value::List(_), Value::Str(f, args)) => 2usize.cmp(&args.len())
+                    .then_with(|| "[|]".cmp(Self::display_functor_name(f, args.len()).as_str())),
+                (Value::Str(f, args), Value::List(_)) => args.len().cmp(&2usize)
+                    .then_with(|| Self::display_functor_name(f, args.len()).as_str().cmp("[|]")),
                 _ => Ordering::Equal,
             },
         }
@@ -6038,9 +6041,11 @@ compile_execute_ext_builtin_to_rust(Code) :-
                         o => o,
                     }
                 }
-                // List vs Str non-cons compound: lists are ./2, lowest arity 2
-                (Value::List(_), Value::Str(_, args)) => 2usize.cmp(&args.len()),
-                (Value::Str(_, args), Value::List(_)) => args.len().cmp(&2usize),
+                // A list against a non-cons compound: the list is `[|]/2`
+                (Value::List(_), Value::Str(f, args)) => 2usize.cmp(&args.len())
+                    .then_with(|| "[|]".cmp(Self::functor_of_sym(f, args.len()))),
+                (Value::Str(f, args), Value::List(_)) => args.len().cmp(&2usize)
+                    .then_with(|| Self::functor_of_sym(f, args.len()).cmp("[|]")),
                 _ => Ordering::Equal,
             },
         }
