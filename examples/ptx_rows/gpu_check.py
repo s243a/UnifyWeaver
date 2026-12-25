@@ -148,8 +148,8 @@ Checks, each printed as PASS / FAIL:
 28. note §10.9: lists of flat terms such as Y-D and foldl/4
     (``PAIR_CASES``), the same way: pairs stored a column block per field,
     totals, the nearest pair, steps that fail or leave the f32 grid in the
-    middle; a fold's result as the next key of a resumed recursion; and one
-    bad field in the last pair alone.
+    middle; a fold's result as the next key of a resumed recursion; one bad
+    field in the last pair alone; and lists of width 0.
 
 Prints ``PTX_ROWS_GPU PASS n/n`` (exit 0) or ``... FAIL`` (exit 1).
 Exit 2 means no CUDA device.
@@ -1328,6 +1328,21 @@ def main() -> int:
             _s, got = raw_check(f"late_field/4 {opts} {col}", op, [[4], [2]])
             assert got[0][1] == R.ROW_CHECK_FAILED and got[0][3] == T.LATE, got[0]
             assert got[1][1] == R.ROW_OK and got[1][0][0] == 1, got[1]
+        # Width 0, integers and pairs ([dot] on #4623): only a length. X = 4
+        # has no answers; any answer is incomplete, and an answer's error wins
+        # over that, also where only a later one has it (X = 2).
+        rows = [[x] for x in range(1, 7)]
+        for pred, opts in itertools.product(T.WIDTH_ZERO, four):
+            op = R.RowPredicateOp(T.pair_lower(pred, opts))
+            want = R.oracle([], pred, T.PAIR_FACTS, rows, program_text=T.PAIRS)
+            got = gpu_results(op, rows, dev)
+            for g in got:
+                g["outputs"] = op.rp.head_values(g["outputs"])
+            compare(f"{pred} {opts}", got, want)
+            _s, raw = raw_check(f"{pred} {opts}", op, rows)
+            assert raw[3][1] == R.ROW_OK and raw[3][0][0] == 0, raw[3]
+            two = R.ROW_INCOMPLETE if pred == "no_pairs/2" else R.ROW_CHECK_FAILED
+            assert [raw[2][1], raw[1][1]] == [R.ROW_INCOMPLETE, two], raw
 
     passed = 0
     for name, fn in checks:
