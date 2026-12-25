@@ -2,7 +2,8 @@
 # Copyright (c) 2025 John William Creighton (@s243a)
 #
 # Optional PowerShell shim for packaged UnifyWeaver.
-# Untested on native Windows in the PR that introduced it unless noted otherwise.
+# Windows PowerShell 5.1 drops empty native arguments. Use uw.cmd or modern
+# PowerShell 7 with standard native argument passing when empty strings matter.
 # Intended for Windows PowerShell 5.1 and PowerShell 7+ without extra modules.
 # Does NOT source .unifyweaver.conf. Does NOT load init.pl.
 # Invalid SWIPL_CMD is an error (exit 2) with no silent fallback.
@@ -57,7 +58,7 @@ if (-not [string]::IsNullOrEmpty($env:SWIPL_CMD)) {
     $SwiplSource = 'SWIPL_CMD'
 } else {
     # Application only — ignore PowerShell aliases/functions named swipl.
-    $cmd = Get-Command swipl -CommandType Application -ErrorAction SilentlyContinue |
+    $cmd = Get-Command swipl.exe -CommandType Application -ErrorAction SilentlyContinue |
         Select-Object -First 1
     if ($null -ne $cmd) {
         $Swipl = $cmd.Source
@@ -103,16 +104,26 @@ if ([string]::IsNullOrEmpty($Swipl)) {
 $env:UW_RESOLVED_SWIPL = $Swipl
 $env:UW_SWIPL_SOURCE = $SwiplSource
 
-# Pass caller args through unchanged (spaces and literal ! preserved).
+# Only a native executable can supply the process status. A .ps1 leaf, for
+# example, can return without ever updating the caller's LASTEXITCODE.
+if ([IO.Path]::GetExtension($Swipl) -ne '.exe') {
+    Write-UwError "Failed to launch SWI-Prolog at $Swipl (expected a native .exe)"
+    exit 2
+}
+
+# Native exit codes are data, even if the caller treats them as exceptions.
+# This preference assignment is local to the script.
+$PSNativeCommandUseErrorActionPreference = $false
 # Fixed quiet entry; never loads init.pl.
 $swiplArgs = @('-q', '-s', $Entry, '--') + $args
 try {
+    $global:LASTEXITCODE = $null
     & $Swipl @swiplArgs
-    if ($null -eq $LASTEXITCODE) {
+    if ($null -eq $global:LASTEXITCODE) {
         Write-UwError "Failed to launch SWI-Prolog at $Swipl"
         exit 2
     }
-    exit $LASTEXITCODE
+    exit $global:LASTEXITCODE
 } catch {
     Write-UwError "Failed to launch SWI-Prolog at $Swipl`: $($_.Exception.Message)"
     exit 2

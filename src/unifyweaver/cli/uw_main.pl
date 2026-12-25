@@ -17,11 +17,15 @@
 %                                 treated as an implicit project directory)
 % CLI options override the corresponding environment variables.
 
+:- use_module(library(process)).
+:- use_module(library(readutil)).
+
 :- dynamic user:file_search_path/2.
 :- dynamic user:library_directory/1.
 :- dynamic user:unifyweaver_root/1.
 :- dynamic user:uw_cli_template_dirs/1.
 :- dynamic user:uw_cli_project_dir/1.
+:- dynamic uw_receipt/1.
 
 :- initialization(uw_main, main).
 
@@ -268,6 +272,12 @@ uw_unique_preserve([H|T], [H|Rest]) :-
 uw_dispatch([]) :-
     uw_usage,
     halt(1).
+% Internal: uw_compile_checked/1 starts itself again this way.
+uw_dispatch(['--internal-child', Receipt|Argv]) :-
+    !,
+    assertz(uw_receipt(Receipt)),
+    set_prolog_flag(argv, Argv),
+    uw_dispatch(Argv).
 uw_dispatch([Cmd|Rest]) :-
     uw_cmd_atom(Cmd, Command),
     uw_dispatch_cmd(Command, Rest).
@@ -427,17 +437,68 @@ uw_compile(Args) :-
                [PredAtom]),
         halt(1)
     ),
+    (   uw_receipt(Receipt)
+    ->  uw_compile_child(Receipt, File, Pred/Arity, OutputDir)
+    ;   uw_compile_checked(File)
+    ).
+
+%% uw_compile_checked(+File)
+%  Loading File runs its directives, and one of them may halt (for example
+%  :- initialization(main)). So load and compile in a child process that writes
+%  a receipt as its last step: exit 0 without a receipt is a failure.
+uw_compile_checked(File) :-
+    setup_call_cleanup(
+        ( tmp_file_stream(text, Receipt, Stream), close(Stream) ),
+        (   uw_run_child(Receipt, Status),
+            Status == exit(0),
+            read_file_to_string(Receipt, "done", [])
+        ->  Finished = true
+        ;   Finished = false
+        ),
+        catch(delete_file(Receipt), _, true)
+    ),
+    (   Finished == true
+    ->  halt(0)
+    ;   format(user_error, 'error: compile did not finish: ~w~n', [File]),
+        halt(1)
+    ).
+
+uw_run_child(Receipt, Status) :-
+    current_prolog_flag(executable, Swipl),
+    current_prolog_flag(argv, Argv),
+    user:unifyweaver_root(Root),
+    atomic_list_concat([Root, '/src/unifyweaver/cli/uw_main.pl'], Entry),
+    process_create(Swipl,
+                   ['-q', '-s', Entry, '--', '--internal-child', Receipt|Argv],
+                   [process(Pid)]),
+    process_wait(Pid, Status).
+
+uw_compile_child(Receipt, File, Pred/Arity, OutputDir) :-
     catch(
-        (   consult(File),
+        (   uw_consult_input(File),
             use_module(unifyweaver(core/compiler_driver)),
-            compiler_driver:compile(Pred/Arity, [output_dir(OutputDir)], Scripts),
-            format('Compiled ~w/~w -> ~w~n', [Pred, Arity, Scripts]),
-            halt(0)
+            compiler_driver:compile(Pred/Arity, [output_dir(OutputDir)], Scripts)
         ),
         Error,
         (   print_message(error, Error),
             halt(1)
         )
+    ),
+    format('Compiled ~w/~w -> ~w~n', [Pred, Arity, Scripts]),
+    setup_call_cleanup(open(Receipt, write, Out), write(Out, done), close(Out)),
+    halt(0).
+
+%% uw_consult_input(+File)
+%  consult/1 prints syntax errors and carries on without the bad clauses.
+%  Compiling what is left would report success on wrong output, so stop.
+uw_consult_input(File) :-
+    statistics(errors, Before),
+    consult(File),
+    statistics(errors, After),
+    (   After =:= Before
+    ->  true
+    ;   format(user_error, 'error: input file has load errors, nothing compiled: ~w~n', [File]),
+        halt(1)
     ).
 
 uw_parse_compile_args(Args, Target, OutputDir, File, Pred) :-
