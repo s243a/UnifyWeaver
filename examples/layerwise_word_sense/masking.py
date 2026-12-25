@@ -40,7 +40,7 @@ TARGET_ONLY = {"C2": 1.0}   # the finished experiments' input
 RATE = 0.15
 TEST_RATES = (0.15, 0.30, 0.50)
 PARTIAL = ("C3", "C4", "C5")
-TRAIN_STREAM, TEST_STREAM, SELECT_STREAM = 1, 2, 3
+TRAIN_STREAM, TEST_STREAM, SELECT_STREAM, BANK_STREAM = 1, 2, 3, 4
 
 
 @dataclass(frozen=True)
@@ -255,16 +255,53 @@ def fixed_tests(rows, pieces, seed, n_draws=4, rates=TEST_RATES, *, stream=TEST_
     return out
 
 
+def bank(r, pieces, seed, size=8, *, by_family=False, tries=400):
+    """The fixed training masks of one row: {condition: [Masked]}, all distinct. C3
+    and C4 hold up to size masks at the training rate; a row that has fewer keeps
+    what it has, and nothing is repeated to fill the bank."""
+    out = {c: [verify(r, pieces, apply(r, pieces, c, np.random.default_rng(0)))] for c in ("C1", "C2", "C6")}
+    if r.phrases:
+        out["C5"] = []
+        for a, b in r.phrases:
+            m = verify(r, pieces, apply(Row(**{**r.__dict__, "phrases": ((a, b),)}), pieces, "C5", np.random.default_rng(0)))
+            if m not in out["C5"]:
+                out["C5"].append(m)
+    for c in ("C3", "C4"):
+        got = {}
+        for k in range(tries):
+            if len(got) == size:
+                break
+            rng = np.random.default_rng([BANK_STREAM, seed, CONDITIONS.index(c), k,
+                                         *row_key(r.family if by_family else r.rid)])
+            m = verify(r, pieces, apply(r, pieces, c, rng))
+            got.setdefault(m.hidden, m)
+        out[c] = list(got.values())
+    return out
+
+
+def bank_epoch(rows, banks, mixture, seed, t):
+    """One mask per sentence for epoch t: the condition by the mixture, then one mask
+    of that condition's bank, all equally likely. Keyed by row id, like epoch(). A
+    row whose bank lacks the condition sits this epoch out."""
+    out = []
+    for r in rows:
+        rng = np.random.default_rng([TRAIN_STREAM, seed, t, *row_key(r.rid)])
+        have = banks[r.rid].get(draw(mixture, rng))
+        if have:
+            out.append(have[int(rng.integers(len(have)))])
+    return out
+
+
 def condition_weights(pool_c3_c4=False):
     """Weights of the partial conditions. If token and whole-word masking turn out
     to be the same corruption, they share one condition's weight."""
     return ({"C3": 0.25, "C4": 0.25, "C5": 0.5} if pool_c3_c4 else {c: 1 / 3 for c in PARTIAL})
 
 
-def selection_blocks(rows, pieces, seed, *, n_draws=4, pool_c3_c4=False):
+def selection_blocks(rows, pieces, seed, *, n_draws=4, pool_c3_c4=False, by_family=False):
     """The one validation score that picks the epoch in every training arm: half
     intact, half partly masked with a clue still visible. -> [(weight, [Test])]"""
-    t = fixed_tests(rows, pieces, seed, n_draws, (RATE,), stream=SELECT_STREAM)
+    t = fixed_tests(rows, pieces, seed, n_draws, (RATE,), stream=SELECT_STREAM, by_family=by_family)
     blocks = [(0.5, t[("C1", None)])]
     for c, w in condition_weights(pool_c3_c4).items():
         keep = [x for x in t[(c, None if c == "C5" else RATE)] if x.mask.clue_visible or x.row.sense is None]

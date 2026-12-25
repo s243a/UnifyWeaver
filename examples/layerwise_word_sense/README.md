@@ -28,6 +28,8 @@ reviews. There is no locked rule, so nothing here tests a hypothesis yet.
 | `plot_pilot.py` | The pilot's figure |
 | `dev_pool.py`, `dev_pool_v1.txt` | Step 5a: 384 new sentences in 128 families, every writing rule checked, masks counted |
 | `dev_review.py`, `dev_review_v1_*` | The blind reading sheets, the answers and the gate |
+| `pool_plan.py`, `results/dev_run_plan_v1.json` | Step 5b, everything fixed before a state exists: folds, masks, words, fits, inputs, pinned by two digests |
+| `pool_run.py` | Step 5b, the run: export, fits that can be resumed, the report and the sample size |
 | `synthetic.py` | A made-up world with known answers, for the tests |
 
 With one layer, only the target masked, no word loss and only the inventory's senses in the
@@ -199,17 +201,49 @@ the locked test, and none has been run through BERT.
 
 `dev_review.py freeze claude gemini` rebuilds this from the saved answers. It needs both reviews and records a hash of the test masks.
 
+## Development run (`pool_run.py`, step 5b, not run yet)
+
+The code is written and rehearsed. **No sentence of the pool has been run through BERT**, and the real run needs its own go-ahead.
+
+**What is fixed in `pool_plan.py`**, built from the frozen pool, the two reviews and the word list alone:
+
+- **Folds:** four, over whole families. A word with 8 families gives 5 to train, 1 to pick the epoch and 2 to score. *cool*, with 4, gives 2, 1 and 1.
+- **Fits:** 35. The main contrast is 24 (intact against mixed, 4 folds, 3 seeds). Four more teach even odds on identical pairs.
+  Seven show what 50, 100, 200 or all other words, and rank 64, change.
+- **Masks:** three separate sets. Training draws from 8 C3 and 8 C4 masks per sentence, and 2 and 2 for the rows that train other words.
+  No row is short. 13 of 1,506 picking masks and 38 of 2,592 scoring masks also occur in their own sentence's training set, which is harmless,
+  because one fold never trains on a family it picks with or scores.
+- **C2 word loss** is on for a sentence only if both reviewers list the original word, their lists share at least half of all
+  words named, and the shared set has at most 8 of the 33 words. That holds for 157 of 216 sense sentences.
+- **Inputs:** 23,886 variants, about 1 GB of states. The real tokenizer must give the pinned inputs.
+
+**What stops the run:** a changed sentence, label, mask, fold or rule; another model, tokenizer or input table; a dictionary entry below 0.9 at
+temperature 0.025; a pair that should be one input and isn't; layer 0 differing for one token at one position; sense given the word not exactly one half where
+the inputs are the same; a missing, repeated or non-finite score.
+
+**Stopping rule:** 100 epochs without improvement, 2,000 at most. This is the planned rule of 1,000, raised once to 2,000 for both arms, because a fit still
+running at 1,000 always had its best epoch in the last 100. If a fit still hasn't settled at 2,000, the report says that the sample size isn't usable.
+
+**Uncertainty arm:** even odds are taught only on inputs that are identical for both senses. Rows with no *marked* clue get no sense
+loss in any arm. It is compared with the mixed arm, by how far a pair's mean log loss exceeds log 2.
+
+**Rehearsals.** On made-up states with known answers, all 35 fits and the report ran. Sense is exactly one half at layer 0 and on identical pairs, and rises
+with the strength built into the made-up layers. The full run also went through the real exporter with a random tiny BERT. Neither says anything about BERT.
+At real size (13 × 768) one epoch takes about 1 second here, so 35 fits take about 10 hours at 1,000 epochs each. Finished fits are kept, so the run can be interrupted.
+
 ## Running
 
 ```bash
-python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_projections tests.test_layerwise_dev_pool -v
+python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_projections tests.test_layerwise_dev_pool tests.test_layerwise_pool_run -v
 python3 examples/layerwise_word_sense/dev_pool.py            # rules and mask count
 python3 examples/layerwise_word_sense/dev_review.py gate     # who passes, from the saved answers
+python3 examples/layerwise_word_sense/pool_plan.py           # is the plan the pinned one?
+python3 examples/layerwise_word_sense/pool_run.py --made-up --limit 60 --work /tmp/w --out /tmp/r.json   # rehearsal, about 10 minutes
 python3 examples/layerwise_word_sense/dictionary_check.py --tiny --out /tmp/check.json   # smoke test
 python3 examples/layerwise_word_sense/replicate_v1.py --rehearse --out /tmp/rehearsal.json   # made-up states, about 10 minutes
 ```
 
 ## Next
 
-A development run on the frozen pool, then fresh test families, frozen rules, one export and
+The development run on the frozen pool, then fresh test families, frozen rules, one export and
 the locked test. Each waits for its own go-ahead.

@@ -68,12 +68,15 @@ def identity(model, tok, name, revision):
             "layers": model.config.num_hidden_layers + 1, "hidden": model.config.hidden_size}
 
 
-def manifest(tok, rows, parts, keys):
+def manifest(tok, rows, parts, keys, *, identical=()):
     """parts: {row id: part name}. keys: distinct (row id, hidden positions).
     -> the encoded input and target position of every variant, before any model
     runs. Refuses one encoded sentence in two parts, whatever its target word. The
     one exception is an input with no context left (C6): any two sentences of one
-    length give the same one, so these are counted instead."""
+    length give the same one, so these are counted instead.
+
+    identical: pairs of keys that must be one input, down to the target's position.
+    The attention mask, segments and position ids follow from the length alone."""
     by_id = {r.rid: r for r in rows}
     if len(by_id) != len(rows):
         raise ValueError("duplicate row id")
@@ -99,9 +102,16 @@ def manifest(tok, rows, parts, keys):
     shared = [v for v in where.values() if len(v) > 1]
     if shared:
         raise ValueError(f"{len(shared)} encoded sentences appear in more than one part, first in {sorted(shared[0])}")
+    at = {k: i for i, k in enumerate(keys)}
+    for a, b in identical:
+        i, j = at[a], at[b]
+        if (seqs[i], pos[i]) != (seqs[j], pos[j]):
+            raise ValueError(f"{a[0]} and {b[0]} should be one input and are not")
     out = {"keys": [[r, list(h)] for r, h in keys], "sequences": seqs, "positions": pos,
            "parts": [parts[r] for r, _ in keys], "distinct_inputs": len({(tuple(s), p) for s, p in zip(seqs, pos)}),
            "context_free_in_several_parts": sum(len(v) > 1 for v in bare.values())}
+    if identical:
+        out["identical_pairs"] = len(identical)
     out["sha256"] = sha(out)
     return out
 
@@ -130,14 +140,32 @@ def layer_states(model, pad_id, man, *, batch_size=64):
             ids[j, :n] = torch.tensor(uniq[i][0])
             att[j, :n] = 1
         with torch.no_grad():
-            hs = model(input_ids=ids, attention_mask=att, output_hidden_states=True).hidden_states
+            hs = model(input_ids=ids, attention_mask=att, token_type_ids=torch.zeros_like(ids),
+                       position_ids=torch.arange(width).expand(len(part), width),
+                       output_hidden_states=True).hidden_states
         at = torch.tensor([uniq[i][1] for i in part])
         h = torch.stack([x[torch.arange(len(part)), at] for x in hs], dim=1).float().cpu().numpy()
         if out is None:
             out = np.empty((len(uniq),) + h.shape[1:], dtype=DTYPE)
         out[part] = h
     check_states(out)
+    one_layer0(uniq, out)
     return out[of]
+
+
+def one_layer0(uniq, H, tol=1e-5):
+    """At layer 0 a state depends on its own token, position and segment only. Check
+    that over all inputs, then give equal cases the very same numbers, so that
+    rounding in a batch can't break a tie. -> the largest relative difference."""
+    first, worst = {}, 0.0
+    for i, (s, p) in enumerate(uniq):
+        j = first.setdefault((s[p], p), i)
+        d = float(np.abs(H[i, 0] - H[j, 0]).max() / np.abs(H[j, 0]).max())
+        worst = max(worst, d)
+        if d > tol:
+            raise ValueError("layer 0 differs for the same token at the same position")
+        H[i, 0] = H[j, 0]
+    return worst
 
 
 def check_manifest(man, locked):

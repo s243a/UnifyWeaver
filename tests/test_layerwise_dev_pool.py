@@ -223,8 +223,9 @@ class Reviews(unittest.TestCase):
             self.assertEqual(R.views(f)[None].split().count(R.BLANK), len(P.differing(f)), f.fid)
 
     def test_freeze_needs_two_reviewers_and_recounts_what_is_kept(self):
-        with self.assertRaisesRegex(ValueError, "two reviewers"):
-            R.freeze(["claude", "claude"])
+        for names in (["claude", "claude"], ["claude"], ["claude", "someone"]):
+            with self.assertRaisesRegex(ValueError, "two reviewers"):
+                R.freeze(names)
         ok = {w: {"holds": True} for w in R.PHRASES}
         second = copy.deepcopy(self.rv)
         for f in [f for f in self.fams if f.word == "raw"][:5]:      # leaves raw with three
@@ -233,7 +234,7 @@ class Reviews(unittest.TestCase):
         with mock.patch.object(R, "load_reviews", lambda n, f: self.rv if n == "claude" else second), \
                 mock.patch.object(R, "check_words", lambda n: ok if n == "claude" else bad_word), \
                 mock.patch.object(R, "score_masked", lambda n, f: {}):
-            z = R.freeze(["claude", "second"])
+            z = R.freeze(["claude", "gemini"])
         self.assertEqual((z["words_off_by_meaning"], z["words_with_too_few_families"]), (["funny"], ["raw"]))
         self.assertEqual(len(z["families"]), 122 - 8 - 8)
         self.assertEqual(z["masks"]["families"], len(z["families"]))

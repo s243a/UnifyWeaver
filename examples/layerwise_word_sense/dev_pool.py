@@ -306,6 +306,10 @@ def designed_pairs(families):
     return out
 
 
+def mask_digest(tests):
+    return M.digest([[list(x.key), list(x.mask.hidden)] for _, t in sorted(tests.items(), key=str) for x in t])
+
+
 def mask_count(families=None, seed=0, n_draws=4):
     """What the masks come to on the sense sentences, from the tokenizer and the
     marks alone (design doc D4). No state, no score."""
@@ -348,8 +352,7 @@ def mask_count(families=None, seed=0, n_draws=4):
         share = sorted(h / n for h, n in x)
         out["designed_pairs"][kind] = {"families": len(x), "share_of_context_hidden": {
             "lowest": round(share[0], 3), "median": round(share[len(share) // 2], 3), "highest": round(share[-1], 3)}}
-    out["test_masks_sha256"] = M.digest([[list(x.key), list(x.mask.hidden)] for _, t in sorted(
-        tests.items(), key=str) for x in t])
+    out["test_masks_sha256"] = mask_digest(tests)
     out["eligible_families"] = len(h1["families"])
     out["ineligible_families"] = h1["ineligible"]
     out["c3_and_c4_stay_separate"] = out["cells"][f"C3@{M.RATE}"]["cuts_a_word"] >= 0.5

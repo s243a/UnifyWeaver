@@ -4,6 +4,20 @@
   "gemini"
  ],
  "pool_sha256": "ded4505f2e612ee67e3a9ad15aab6f0a6b89f6f2e75930eb2942188443ede8b6",
+ "files_sha256": {
+  "dev_pool_v1.txt": "ee4b9c73fda36b4db073aa77c5b70cd9c989b8505099dc94e59d0415d5b2e196",
+  "bert_base_uncased_vocab.txt": "07eced375cec144d27c900241f3e339478dec958f92fddbc551f295c992038a3",
+  "dev_review_v1_reading_claude.jsonl": "794a68a013caef4bb76f4099ecfc2fc4515a42100f09ef3d59394c90d08284e2",
+  "dev_review_v1_clue_claude.jsonl": "b1df9f7c6bb92c48198b5b4686f944beea6c705c81fc26a89e8dc6b834b0cfa4",
+  "dev_review_v1_blank_claude.jsonl": "6ea9d8601fca1b26609e77a343a0f3aa893a7eb71dba799e500527452949a69b",
+  "dev_review_v1_words_claude.jsonl": "e656f4974ba40b4b8e80f3ece5ed5ca7ae53b4e3981322b47eb7ead0df49acc4",
+  "dev_review_v1_masked_claude.jsonl": "d700752aa4980857ebc85f205c59c7dbedcc573d4047beb10a7942fcfde65783",
+  "dev_review_v1_reading_gemini.jsonl": "abea77a37d3aaddbd55354bf232e9ec309499ba7f4b6ee6e1f33cbbb033d8e31",
+  "dev_review_v1_clue_gemini.jsonl": "bdd792e51d7b75e454ccb7202e2ff07804f3da79963080945dd7d063ccc46734",
+  "dev_review_v1_blank_gemini.jsonl": "4e5474bc7623101972c13c27dab271379b10058483249619fb90d6085ba00597",
+  "dev_review_v1_words_gemini.jsonl": "632487dbbfbac2cbe7892af531778da92a72df0d16d048cafa74991bc5453a4f",
+  "dev_review_v1_masked_gemini.jsonl": "46370fc1268b2b3f37bd1b00929e421d2f298030f9394d44cd5e0d2d59cf79d0"
+ },
  "families": [
   "cool/lighthouse",
   "cool/bowlingalley",

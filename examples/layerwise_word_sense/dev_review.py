@@ -77,8 +77,10 @@ PHRASES = {
     "funny": ("my stomach feels funny", "a funny joke"),
 }
 MIN_KEPT, MIN_FAMILIES, MIN_ELIGIBLE = 96, 4, 0.9     # fixed in the design (D4) before any review
+REVIEWERS = ("claude", "gemini")
 SAMPLE = 24      # masked sentences per group
 SHEETS = {"reading": 2, "clue": 2, "blank": 1}
+KINDS = (*SHEETS, "words", "masked")
 
 
 def item_id(kind, text):
@@ -299,8 +301,8 @@ def freeze(names, families=None):
     A family needs every reviewer; a word needs every reviewer's meaning check, if it
     is new, and MIN_FAMILIES families. All counts are redone on what is kept."""
     fams = P.load() if families is None else families
-    if len(set(names)) < 2:
-        raise ValueError("two reviewers are needed")
+    if sorted(names) != list(REVIEWERS):
+        raise ValueError(f"two reviewers are needed, exactly {' and '.join(REVIEWERS)}")
     fails = {n: judge(fams, load_reviews(n, fams)) for n in names}
     words = {n: check_words(n) for n in names}
     off = sorted(w for w in PHRASES if not all(words[n][w]["holds"] for n in names))
@@ -310,7 +312,9 @@ def freeze(names, families=None):
     keep = [f for f in keep if f.word not in few]
     masks = P.mask_count(keep)
     share = masks["eligible_families"] / len(keep) if keep else 0
+    files = [P.POOL, P.VOCAB] + [HERE / f"dev_review_v1_{k}_{n}.jsonl" for n in sorted(names) for k in KINDS]
     return {"reviewers": sorted(names), "pool_sha256": P.digest(fams),
+            "files_sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in files},
             "families": [f.fid for f in keep], "words": dict(Counter(f.word for f in keep)),
             "dropped": {f.fid: {n: fails[n][f.fid] for n in names if fails[n][f.fid]}
                         for f in fams if any(fails[n][f.fid] for n in names)},

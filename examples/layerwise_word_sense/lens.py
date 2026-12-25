@@ -43,11 +43,12 @@ class Targets:
     sense_on: np.ndarray   # (n,) bool
 
 
-def targets(dic, rows, masks, *, no_evidence="off"):
-    """no_evidence: "off" (main arm: no sense loss without a visible clue set) or
-    "uniform" (separate arm: equal probability for the word's senses)."""
-    if no_evidence not in ("off", "uniform"):
-        raise ValueError(no_evidence)
+def targets(dic, rows, masks, *, uniform=()):
+    """Without a visible clue set there is no sense loss. uniform (a separate arm):
+    the keys of inputs verified to be the same for both senses of a balanced pair;
+    only these get equal probability for the word's senses. An input whose clues are
+    merely unmarked is never flattened: something may still show."""
+    uniform = frozenset(uniform)
     n, M = len(rows), len(dic)
     if len(masks) != n:
         raise ValueError(f"{n} rows but {len(masks)} masks")
@@ -63,7 +64,9 @@ def targets(dic, rows, masks, *, no_evidence="off"):
             acc[i, dic.by_word[w]] = True
         if m.sense_loss:
             Y[i, dic.index[f"{r.word}/{r.sense}"]] = 1.0
-        elif no_evidence == "uniform" and r.sense is not None:
+        if m.key in uniform:
+            if m.sense_loss or r.sense is None:
+                raise ValueError(f"{r.rid}: a verified pair cannot also have a sense label in use")
             Y[i, dic.by_word[r.word]] = 1.0 / len(dic.by_word[r.word])
             son[i] = True
     return Targets(own, acc, Y, won, son)
@@ -160,12 +163,12 @@ class Lens:
                 raise G.Refused("a gradient is not finite")
         return loss, g
 
-    def fit(self, batch, selection, *, epochs=300, lr=0.05):
+    def fit(self, batch, selection, *, epochs=300, lr=0.05, patience=None):
         """batch(t) -> (H, Targets) for epoch t = 1..epochs: full-batch Adam, the
         same settings and update as masked_sense_mapping/head.py. selection is a
         fixed list of (weight, H, Targets) blocks, the same for every training arm
         (masking.selection_blocks). One epoch is kept for all layers, under every
-        dictionary."""
+        dictionary. patience: stop after this many epochs without a new best."""
         w = np.array([b[0] for b in selection], dtype=float)
         if len(w) == 0 or np.any(w <= 0) or abs(w.sum() - 1) > 1e-9:
             raise ValueError("the selection weights must be positive and add to 1")
@@ -188,7 +191,11 @@ class Lens:
             hist.append((loss, vl))
             if float(vl.mean()) < best[0]:
                 best = (float(vl.mean()), {k: v.copy() for k, v in prm.items()}, t)
-        self.params, self.best_epoch = best[1], best[2]
+            elif patience is not None and t - best[2] >= patience:
+                break
+        if best[1] is None:
+            raise G.Refused("no epoch had a finite selection loss")
+        self.params, self.best_epoch, self.last_epoch = best[1], best[2], t
         self.layer_best_epoch = own_epoch.tolist()   # a diagnostic, never used to select
         return hist
 

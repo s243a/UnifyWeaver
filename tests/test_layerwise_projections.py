@@ -335,7 +335,7 @@ class LensTest(unittest.TestCase):
         dic = Sy.dictionary()
         r = [M.Row("a", ("sick", "x"), 0, "sick", "great", "f")]
         k = [M.Masked("a", "C6", (1,), True, False, False)]
-        off, uni = Ln.targets(dic, r, k), Ln.targets(dic, r, k, no_evidence="uniform")
+        off, uni = Ln.targets(dic, r, k), Ln.targets(dic, r, k, uniform={k[0].key})
         self.assertFalse(off.sense_on[0])
         self.assertTrue(uni.sense_on[0])
         np.testing.assert_allclose(uni.sense[0, dic.by_word["sick"]], [0.5, 0.5])
