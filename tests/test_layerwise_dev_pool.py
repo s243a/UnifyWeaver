@@ -12,6 +12,7 @@ import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "examples" / "layerwise_word_sense"))
@@ -123,17 +124,35 @@ class Masks(unittest.TestCase):
         self.assertEqual(key(a), key(b))
         self.assertNotEqual(key(a), key(M.fixed_tests(self.rows, self.ps, 0, 2, by_family=True)))
 
-    def test_evidence_is_exact_only_when_every_difference_is_hidden(self):
+    def test_evidence_is_judged_on_the_input_first(self):
         f = self.fams[0]
-        for r, keep in zip(f.rows, P.shared(f)):
+        gone = P.differing(f)
+        for r in f.rows:
             p = P.pieces(r)
-            at = [w for w, k in enumerate(p) for _ in range(k)]
-            hidden = tuple(i for i, w in enumerate(at) if w not in keep)
-            m = M.Masked(r.rid, "C3", hidden, True, False, False)
-            self.assertEqual(P.evidence(f, r, m), "none")
-            self.assertEqual(P.evidence(f, r, replace(m, hidden=hidden[1:])), "unknown")
+            m = M.Masked(r.rid, "C3", gone, True, False, False)
+            self.assertEqual(P.evidence(f, r, m), "indistinguishable")
+            # Identical inputs hold no answer, whatever a mark claims.
+            self.assertEqual(P.evidence(f, r, replace(m, clue_visible=True)), "indistinguishable")
+            self.assertEqual(P.evidence(f, r, replace(m, hidden=gone[1:])), "unknown")
             self.assertEqual(P.evidence(f, r, M.apply(r, p, "C1", None)), "clue")
-            self.assertEqual(P.evidence(f, r, M.apply(r, p, "C6", None)), "none")
+            self.assertEqual(P.evidence(f, r, M.apply(r, p, "C6", None)), "indistinguishable")
+
+    def test_designed_pairs_encode_to_one_input(self):
+        got = P.designed_pairs(self.fams)
+        self.assertEqual(len(got), 2 * len(self.fams))
+        v = P.vocabulary()
+        for (fid, _), (hidden, x) in got.items():
+            word = fid.split("/")[0]
+            self.assertEqual(x["input_ids"][x["target"]], v[word])
+            self.assertEqual(x["input_ids"].count(v["[MASK]"]), len(hidden))
+            self.assertEqual({len(x[k]) for k in ("attention_mask", "token_type_ids", "position_ids")},
+                             {len(x["input_ids"])})
+        f = self.fams[0]
+        a, b = f.rows
+        moved = replace(b, words=(*b.words, "today"))
+        for other in (moved, replace(b, words=("the", *b.words[:-1]), target=b.target + 1)):
+            with self.assertRaisesRegex(ValueError, "not the same"):
+                P.designed_pairs([P.Family(f.fid, f.word, (a, other), f.neighbour)])
 
     def test_count(self):
         c = P.mask_count(self.fams)
@@ -191,6 +210,28 @@ class Reviews(unittest.TestCase):
         for _, _, row, x in R.masked_sample(self.fams)[:20]:
             self.assertEqual(R.show_masked(row, set()).lower(), " ".join(row.words))
             self.assertIn(row.word.upper(), x["text"].split())
+
+    def test_the_shared_view_is_one_text_for_both_senses(self):
+        for f in self.fams:
+            self.assertEqual(R.views(f)[None].split().count(R.BLANK), len(P.differing(f)), f.fid)
+
+    def test_freeze_needs_two_reviewers_and_recounts_what_is_kept(self):
+        with self.assertRaisesRegex(ValueError, "two reviewers"):
+            R.freeze(["claude", "claude"])
+        ok = {w: {"holds": True} for w in R.PHRASES}
+        second = copy.deepcopy(self.rv)
+        for f in [f for f in self.fams if f.word == "raw"][:5]:      # leaves raw with three
+            second["reading"][R.item_id("reading", R.show(f.rows[0]))]["natural"] = "no"
+        bad_word = {**ok, "funny": {"holds": False}}
+        with mock.patch.object(R, "load_reviews", lambda n, f: self.rv if n == "claude" else second), \
+                mock.patch.object(R, "check_words", lambda n: ok if n == "claude" else bad_word), \
+                mock.patch.object(R, "score_masked", lambda n, f: {}):
+            z = R.freeze(["claude", "second"])
+        self.assertEqual((z["words_off_by_meaning"], z["words_with_too_few_families"]), (["funny"], ["raw"]))
+        self.assertEqual(len(z["families"]), 122 - 8 - 8)
+        self.assertEqual(z["masks"]["families"], len(z["families"]))
+        self.assertEqual(z["go_on"], len(z["families"]) >= R.MIN_KEPT)
+        self.assertNotEqual(z["masks"]["test_masks_sha256"], P.mask_count(self.fams)["test_masks_sha256"])
 
     def test_a_pass_must_cover_the_items_exactly(self):
         want = {x["id"]: x for _, x in R.items(self.fams[:1])["clue"]}

@@ -23,7 +23,8 @@ saw, so an edited sentence needs a new answer. The gate refuses missing, repeate
 or extra items, and unknown labels.
 
     python3 examples/layerwise_word_sense/dev_review.py sheets OUTDIR
-    python3 examples/layerwise_word_sense/dev_review.py gate
+    python3 examples/layerwise_word_sense/dev_review.py gate [reviewer]
+    python3 examples/layerwise_word_sense/dev_review.py freeze claude gemini
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -74,6 +76,7 @@ PHRASES = {
     "faint": ("he felt faint and sat down", "a faint sound upstairs"),
     "funny": ("my stomach feels funny", "a funny joke"),
 }
+MIN_KEPT, MIN_FAMILIES, MIN_ELIGIBLE = 96, 4, 0.9     # fixed in the design (D4) before any review
 SAMPLE = 24      # masked sentences per group
 SHEETS = {"reading": 2, "clue": 2, "blank": 1}
 
@@ -97,8 +100,14 @@ def views(f):
     """What the clue pass shows: {(sense, 0 or 1): text}, and {None: text} for the
     shared words, which look the same for both senses."""
     out = {(r.sense, k): show(r, set(c)) for r in f.rows for k, c in enumerate(r.clue_sets)}
-    both = {show(r, keep) for r, keep in zip(f.rows, P.shared(f))}
-    out[None] = min(both)
+    # One blank per WordPiece here: a blank per word would show how many words are
+    # hidden, which can differ between the two sentences.
+    hidden = set(P.differing(f))
+    both = {show_masked(r, hidden).replace("[?][?]", "[?] [?]").replace("[?][?]", "[?] [?]").replace("[?]", BLANK)
+            for r in f.rows}
+    if len(both) != 1:
+        raise ValueError(f"{f.fid}: the shared words look different in the two sentences")
+    out[None] = both.pop()
     return out
 
 
@@ -285,6 +294,31 @@ def judge(families, reviews):
     return out
 
 
+def freeze(names, families=None):
+    """What both blind reviews leave, and the counts that decide whether to go on.
+    A family needs every reviewer; a word needs every reviewer's meaning check, if it
+    is new, and MIN_FAMILIES families. All counts are redone on what is kept."""
+    fams = P.load() if families is None else families
+    if len(set(names)) < 2:
+        raise ValueError("two reviewers are needed")
+    fails = {n: judge(fams, load_reviews(n, fams)) for n in names}
+    words = {n: check_words(n) for n in names}
+    off = sorted(w for w in PHRASES if not all(words[n][w]["holds"] for n in names))
+    keep = [f for f in fams if f.word not in off and not any(fails[n][f.fid] for n in names)]
+    count = Counter(f.word for f in keep)
+    few = sorted(w for w in P.SENSES if w not in off and count[w] < MIN_FAMILIES)
+    keep = [f for f in keep if f.word not in few]
+    masks = P.mask_count(keep)
+    share = masks["eligible_families"] / len(keep) if keep else 0
+    return {"reviewers": sorted(names), "pool_sha256": P.digest(fams),
+            "families": [f.fid for f in keep], "words": dict(Counter(f.word for f in keep)),
+            "dropped": {f.fid: {n: fails[n][f.fid] for n in names if fails[n][f.fid]}
+                        for f in fams if any(fails[n][f.fid] for n in names)},
+            "words_off_by_meaning": off, "words_with_too_few_families": few,
+            "masks": masks, "masked_sample": {n: score_masked(n, fams) for n in names},
+            "go_on": len(keep) >= MIN_KEPT and share >= MIN_ELIGIBLE}
+
+
 if __name__ == "__main__":
     if sys.argv[1:2] == ["sheets"] and len(sys.argv) == 3:
         write_sheets(sys.argv[2])
@@ -296,5 +330,7 @@ if __name__ == "__main__":
                               "fail": {k: v for k, v in res.items() if v},
                               "words": {w: v["holds"] for w, v in check_words(name).items()},
                               "masked_sample": score_masked(name, fams)}, indent=1))
+    elif sys.argv[1:2] == ["freeze"]:
+        print(json.dumps(freeze(sys.argv[2:]), indent=1))
     else:
         raise SystemExit(__doc__)

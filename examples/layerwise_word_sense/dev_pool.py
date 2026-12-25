@@ -251,22 +251,59 @@ def digest(families):
                                       for f in families for r in (*f.rows, f.neighbour)]).encode()).hexdigest()
 
 
-EVIDENCE = ("clue", "unknown", "none")
+EVIDENCE = ("clue", "unknown", "indistinguishable")
+
+
+def ids(r, vocab=None):
+    vocab = vocabulary() if vocab is None else vocab
+    return [vocab[t] for w in r.words for t in wordpiece(w, vocab)]
+
+
+def differing(f):
+    """The WordPiece positions at which the two sense sentences differ."""
+    return tuple(i for i, (x, y) in enumerate(zip(*(ids(r) for r in f.rows))) if x != y)
 
 
 def evidence(f, r, mask):
     """What a masked sense sentence still holds.
 
-    clue      a marked clue set is whole
-    none      every WordPiece at which the two sense sentences differ is hidden, so
-              the other sense gives the same input: no evidence, exactly
-    unknown   anything between. The marks promise that a set is enough, not that
-              nothing is left without it
+    indistinguishable   every WordPiece at which the two sense sentences differ is
+                        hidden, so both give the same input. The shared words may
+                        still favour one sense, but nothing says which sentence of
+                        the pair this is. It comes first: a mark cannot overrule it
+    clue                a marked clue set is whole
+    unknown             anything between. The marks promise that a set is enough, not
+                        that nothing is left without it
     """
-    if mask.clue_visible:
-        return "clue"
-    a, b = ([t for w in x.words for t in wordpiece(w, vocabulary())] for x in f.rows)
-    return "none" if all(i in mask.hidden for i, (x, y) in enumerate(zip(a, b)) if x != y) else "unknown"
+    if set(differing(f)) <= set(mask.hidden):
+        return "indistinguishable"
+    return "clue" if mask.clue_visible else "unknown"
+
+
+def encoded(r, hidden):
+    """Everything BERT is given for one sentence, and where the target is read."""
+    v = vocabulary()
+    x = [v["[CLS]"], *(v["[MASK]"] if i in hidden else t for i, t in enumerate(ids(r))), v["[SEP]"]]
+    return {"input_ids": x, "attention_mask": [1] * len(x), "token_type_ids": [0] * len(x),
+            "position_ids": list(range(len(x))), "target": 1 + sum(pieces(r)[:r.target])}
+
+
+def designed_pairs(families):
+    """The abstention inputs, made on purpose: per family, hide every differing
+    WordPiece (`differing`) or all context (`context`). Both sense sentences must
+    then encode to the same input, or this stops. {(family, kind): (hidden, input)}
+
+    A controlled test on balanced pairs, not a sample of naturally unclear text."""
+    out = {}
+    for f in families:
+        n = sum(pieces(f.rows[0]))
+        t = sum(pieces(f.rows[0])[:f.rows[0].target])
+        for kind, hidden in (("differing", differing(f)), ("context", tuple(i for i in range(n) if i != t))):
+            a, b = (encoded(r, set(hidden)) for r in f.rows)
+            if a != b or t in hidden or not hidden:
+                raise ValueError(f"{f.fid} {kind}: the two inputs are not the same")
+            out[f.fid, kind] = (hidden, a)
+    return out
 
 
 def mask_count(families=None, seed=0, n_draws=4):
@@ -305,6 +342,14 @@ def mask_count(families=None, seed=0, n_draws=4):
             e = [evidence(by[x.row.family], x.row, x.mask) for x in ts]
             out["cells"][c if rate is None else f"{c}@{rate}"]["evidence"] = {k: e.count(k) for k in EVIDENCE}
     h1 = M.h1_manifest(tests, delta=0.05, layers=range(1, 13), n_layers=13)
+    out["designed_pairs"] = {}
+    for kind in ("differing", "context"):
+        x = [(len(h), len(e["input_ids"]) - 3) for (_, k), (h, e) in designed_pairs(fams).items() if k == kind]
+        share = sorted(h / n for h, n in x)
+        out["designed_pairs"][kind] = {"families": len(x), "share_of_context_hidden": {
+            "lowest": round(share[0], 3), "median": round(share[len(share) // 2], 3), "highest": round(share[-1], 3)}}
+    out["test_masks_sha256"] = M.digest([[list(x.key), list(x.mask.hidden)] for _, t in sorted(
+        tests.items(), key=str) for x in t])
     out["eligible_families"] = len(h1["families"])
     out["ineligible_families"] = h1["ineligible"]
     out["c3_and_c4_stay_separate"] = out["cells"][f"C3@{M.RATE}"]["cuts_a_word"] >= 0.5

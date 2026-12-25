@@ -178,9 +178,15 @@ the locked test, and none has been run through BERT.
 - All 128 families keep a clue in C3, C4 and C5 at 15%.
 - At 15%, 55% of C3 masks leave a word partly hidden, above the 50% limit set beforehand, so **C3 and C4 stay separate**.
 - With all context hidden, the two sense sentences of every family are the same input. So are they at layer 0.
-- **No random mask is free of evidence.** Of 6,144 C3 and C4 masks, 1,329 hide every marked clue, but each
-  still shows a WordPiece that differs between the two senses. `evidence()` calls these *unknown*. *None* is kept
-  for inputs that are identical for both senses, which have to be made on purpose (`shared()`).
+- **No random mask makes a pair indistinguishable.** Of 6,144 C3 and C4 masks, 1,329 hide every marked clue, but
+  each still shows a WordPiece that differs between the two senses. `evidence()` calls these *unknown*.
+- **Indistinguishable inputs are made on purpose** (`designed_pairs()`): hide every WordPiece at which the two
+  sense sentences differ, 58% of the context at the median (32% to 84%), or hide all context. The ids, attention mask,
+  segments, positions and target place must then be equal, or the script stops. The shared words may still
+  favour one sense (35 families, for the reader), so this is a controlled test and says nothing about naturally unclear text.
+
+`dev_review.py freeze claude gemini` will decide what stays. It needs both reviews, redoes every count on the
+families that pass both, and records a hash of the test masks.
 
 ## Running
 
