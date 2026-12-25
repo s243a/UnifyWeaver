@@ -37,14 +37,16 @@ A better synonym for *ill* would not fix this. Under the old rule *sick* is unte
 
 ### Sentences
 
-A **family** is one topic written twice around the same visible word, with the same tone:
+A **family** is one sentence opening with two endings. Everything up to and including the word is identical: same subject, same verb, same position, same casual opener. Only the ending differs, and only the ending settles the sense.
 
-| Word | Literal | Praise |
-|---|---|---|
-| *cool* | *"the wet clay felt so **cool** in my hands, i loved it."* | *"the teapot you made out of clay is so **cool**, i love it."* |
-| *sick* | *"the flight simulator made my dad **sick**, he lasted like two minutes."* | *"the flight simulator is **sick**, my dad stayed for like two hours."* |
+| Word | Shared opening | Literal ending | Praise ending |
+|---|---|---|---|
+| *cool* | *"ngl, the cave was so **cool**,"* | *"it felt great after that hot walk."* | *"the walls were full of crystals."* |
+| *sick* | *"omg, the dj was so **sick** on friday,"* | *"they sent her home early."* | *"nobody left the dance floor."* |
 
-The table is [`pairs_v1.py`](../../examples/visible_word_sense/pairs_v1.py): 28 new families per word, 112 sentences. None repeats a sentence context from the 1,764 sentences of the earlier corpora, ranking set and crossed sets.
+The table is [`pairs_v3.py`](../../examples/visible_word_sense/pairs_v3.py): 28 new families per word, 112 sentences. None repeats a sentence context from the 1,764 sentences of the earlier corpora, ranking set and crossed sets, or from version 1.
+
+A free check comes with this design: before the first BERT layer, word and position are the same in both sentences, so the visible and the masked shift must both be exactly 0 at layer 0.
 
 **Reference sentences** put a literal and a praise word into the same neutral frames, so that the frame cancels:
 
@@ -57,14 +59,14 @@ In frames about how a person felt, *ill* reads as illness, which it doesn't in p
 
 ### Score
 
-For one model and one layer, every state is the vector at the target token, scaled to length 1. *R*<sub>lit</sub> and *R*<sub>praise</sub> are the averages of the reference word's states over the kept frames, scaled to length 1. They are computed once and used for both sentences of every family.
+For one model and one layer, every state is the vector at the target token, scaled to length 1. *R*<sub>lit</sub> and *R*<sub>praise</sub> are the averages of the reference word's states over the kept frames, scaled to length 1. They are computed within each model and layer, once, and used for both sentences of every family and for the masked arm.
 
 $$
 s(x)=x\cdot R_{\text{lit}}-x\cdot R_{\text{praise}},\qquad
 \text{shift}_f=s(x_{f,\text{literal}})-s(x_{f,\text{praise}})
 $$
 
-The prediction is shift > 0. The same word stands in both sentences, so any fixed similarity between *cool* and *cold* cancels. BERT's static input embedding scores exactly 0.
+The prediction is shift > 0. The same word stands in both sentences, so any fixed similarity between *cool* and *cold* cancels.
 
 Three numbers are always shown together, averaged over families with equal weight:
 
@@ -76,13 +78,14 @@ A visible shift alone shows that the vector moved with the sense. It doesn't sho
 
 ### Decision rules (draft, to lock before any vector)
 
-- **Families.** Only register-matched families that pass every review. Fewer than 16 for a word means that word is **untestable**, not failed.
+- **Families.** Only register-matched families of `pairs_v3` that pass every designated review. Fewer than 16 for a word means that word is **untestable**, not failed. The table isn't revised again to reach 16.
 - **Layer.** Layer 12, the last, as in #4579 and #4600. Every other layer is a descriptive profile. No layer is picked after the fact, and raw sizes aren't compared across layers.
 - **Primary, for each word on its own:** the visible shift is supported if its 95% family-bootstrap interval is above 0 **and** so is its paired difference from the mean of three random-weight copies.
-- **Then, only if the primary holds:** the added-by-the-word difference is supported if its 95% interval is above 0. An interval below 0 is reported as the word pulling against context.
+- **Added by the word** is always reported, with its paired interval. It is read as a confirmed result only if the primary holds and the interval is above 0. An interval below 0 is reported as the word pulling against context.
+- **Random-weight copies:** three, seeds 0, 1 and 2 as in #4579, with the same architecture and tokenizer. Each uses its own references.
 - *sick* and *cool* are never pooled, and one never stands in for the other. "Both words" is claimed only if both pass.
 - Bootstrap: 10,000 draws over families, seed 20261228, the same draws for every model and arm.
-- **Reported only:** the check references, all reading-pass families, each reference word's own cosine, the layer profile and the pooled sentence readout.
+- **Reported only:** the check references, version 1's broad pairs (§6), each reference word's own cosine, the layer profile and the pooled sentence readout.
 - **No swaps of outcome.** If the primary fails, nothing in the second check or the exploratory list replaces it.
 
 ## 4. Second check: word swaps, with control words
@@ -113,23 +116,33 @@ Split words use the average of their pieces, scaled once, and are never pooled w
 
 ## 6. The labelled table
 
-One blind Claude pass so far, with the word visible for reading and naturalness and masked for register. A family passes if both sentences are natural and read as intended. It is register-matched if both contexts are casual or neither is.
+Blind passes label reading and naturalness with the word visible, and register with the word masked. A family passes if both sentences are natural and read as intended. It is register-matched if both contexts are casual or neither is. A reference frame is kept only if its main and its check sentences all pass.
 
-| Word | Families | Pass | Register-matched | Kept reference frames |
-|---|---|---|---|---|
-| *cool* | 28 | 26 | 23 | 7 of 8 |
-| *sick* | 28 | 28 | 26 | 7 of 8 |
+| Table | Word | Families | Pass | Register-matched | Kept reference frames |
+|---|---|---|---|---|---|
+| **Version 3, the main test** | *cool* | 28 | 21 | 21 | 8 of 8 |
+| | *sick* | 28 | 27 | 27 | 8 of 8 |
+| Version 1, descriptive | *cool* | 28 | 26 | 23 | 7 of 8 |
+| | *sick* | 28 | 28 | 26 | 7 of 8 |
 
-Labels are in [`review_pairs_v1_claude.jsonl`](../../examples/visible_word_sense/review_pairs_v1_claude.jsonl). `python3 examples/visible_word_sense/pairs_v1.py` checks the table and prints this support. Failing sentences stay in the file and are dropped by the rule, not edited.
+These are one Claude pass each. The main test needs a second pass from another model family, and only what both keep is frozen. The labels are model-reviewed, not human-checked.
 
-A second pass from a different model family is still needed. Only what both passes keep is frozen. The labels are model-reviewed, not human-checked.
+**Why there are three versions.** All revisions followed labels or design review. Nothing has been scored by a model under test.
+
+- **Version 1** ([`pairs_v1.py`](../../examples/visible_word_sense/pairs_v1.py)) had natural sentences with different constructions: *"i **got** sick"*, about a person, against *"the track **is** sick"*, about a thing. dot pointed out that grammar alone could separate those. It stays as an audit and a broad, descriptive set. It can't support the controlled claim.
+- **Version 2** ([its labels and text](../../examples/visible_word_sense/review_pairs_v2_claude.jsonl)) had shared openings. Its literal *cool* endings, such as *"we had to go find a heater"*, called for *cold*, so only 9 *cool* families were usable.
+- **Version 3** uses milder endings and one shared casual opener per family. It is the last revision.
+
+`python3 examples/visible_word_sense/pairs_v3.py` checks the table and prints its support. The reader ([`review.py`](../../examples/visible_word_sense/review.py)) refuses missing, repeated, extra or altered rows and unknown labels. Failing sentences stay in the file and are dropped by the rule, not edited.
+
+**A limit that remains.** The literal *cool* endings mostly mention heat or a break from it, and the literal *sick* endings mostly describe symptoms or leaving early. That is what settles the sense, but it also means that context words alone can move the vector. The masked arm is there to show how much.
 
 ## 7. Order of work
 
 Each step waits for the one before it. Anything that runs BERT waits for John's word.
 
-1. **Done.** Trial, redesign, sentence table, first review.
-2. dot reviews this design and the table.
+1. **Done.** Trial, redesign, dot's first review of it, controlled sentence table, first blind review.
+2. dot checks the controlled table.
 3. Second blind review (Gemini). Freeze the table, the kept frames and the rules, with hashes.
 4. **Pilot, exploratory.** The crossed set of [#4600](https://github.com/s243a/UnifyWeaver/pull/4600) has only been scored with the word masked. Its 21 *cool* and 23 *sick* families (17 and 15 register-matched, *sick* below the threshold of 16) can test the code and the score. Their masked results helped shape this question, so they can't confirm the answer.
 5. Runner and tests on synthetic data and a tiny random BERT. The export reuses #4606's plumbing. These sentences never enter its training, selection or H1.

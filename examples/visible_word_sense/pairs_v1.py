@@ -1,6 +1,10 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 # Copyright (c) 2026 John William Creighton (@s243a)
-"""Natural sentence pairs for the visible-word sense test (draft, unscored).
+"""Natural sentence pairs, version 1: kept as an audit and a descriptive set.
+
+The two sides differ in construction as well as sense (dot, Dec 25): the
+illness side is mostly a person who "got" or "felt" sick, the praise side a
+thing that "is" sick. pairs_v2.py holds the controlled set.
 
 docs/proposals/SUBSTITUTION_FRAMES_SENSE_TEST.md. A family is one topic
 written twice around the same visible word: once in its literal sense, once
@@ -16,9 +20,11 @@ from __future__ import annotations
 import hashlib
 import json
 import re
-from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+import review
+
+# Reviews this table has had. Version 1 is an audit and descriptive set.
+PASSES = {"claude": "review_pairs_v1_claude.jsonl"}
 
 # word -> (literal sense, praise sense)
 SENSES = {"sick": ("ill", "great"), "cool": ("chilly", "excellent")}
@@ -163,17 +169,17 @@ def pairs():
     for word, tops in TOPICS.items():
         for topic, lit, praise in tops:
             for side, sense, text in zip(("literal", "praise"), SENSES[word], (lit, praise)):
-                out.append(dict(family=f"{word}/{topic}", word=word, side=side, sense=sense, text=text))
+                out.append(dict(id=f"{word}/{topic}/{side}", family=f"{word}/{topic}", word=word, side=side, sense=sense, text=text))
     return out
 
 
-def references():
+def references(ref_frames=None):
     out = []
-    for word, frames in REF_FRAMES.items():
+    for word, frames in (ref_frames or REF_FRAMES).items():
         for k, frame in enumerate(frames):
             for role, (lit, praise) in zip(("main", "check"), REFERENCES[word]):
                 for side, w in (("literal", lit), ("praise", praise)):
-                    out.append(dict(target=word, frame=k, role=role, side=side, word=w,
+                    out.append(dict(id=f"ref/{word}/{k}/{w}", target=word, frame=k, role=role, side=side, word=w,
                                     text=frame.replace("{W}", w)))
     return out
 
@@ -182,9 +188,9 @@ def masked(text, word):
     return re.sub(rf"\b{re.escape(word)}\b", "[MASK]", text)
 
 
-def check(earlier=()):
+def check(earlier=(), rows=None):
     """Refuse a table that breaks the design. earlier: [(text, word)]."""
-    rows = pairs()
+    rows = pairs() if rows is None else rows
     old = {masked(t, w) for t, w in earlier}
     others = {w for ps in REFERENCES.values() for p in ps for w in p} | set(TOPICS)
     seen = set()
@@ -199,7 +205,8 @@ def check(earlier=()):
         if ctx in seen or ctx in old:
             raise ValueError(f"repeated context: {r['text']!r}")
         seen.add(ctx)
-    return {"families": {w: len(t) for w, t in TOPICS.items()}, "sentences": len(rows),
+    fams = {(r["word"], r["family"]) for r in rows}
+    return {"families": {w: sum(x == w for x, _ in fams) for w in TOPICS}, "sentences": len(rows),
             "references": len(references())}
 
 
@@ -208,35 +215,5 @@ def digest():
     return hashlib.sha256(blob.encode()).hexdigest()
 
 
-def support(paths=("review_pairs_v1_claude.jsonl",)):
-    """What survives every review: a family needs both sentences read as
-    intended and natural; matched families also need one context register
-    (casual or not), judged with the word masked, that every review agrees on.
-    A reference frame needs all four of its sentences to pass."""
-    reviews = []
-    for p in paths:
-        rows = [json.loads(line) for line in (HERE / p).read_text().splitlines()]
-        reviews.append({(r["text"], r["word"]): r for r in rows})
-
-    def passed(r):
-        k = (r["text"], r["word"])
-        return all(v[k]["reading"] == "as_intended" and v[k]["natural"] == "yes" for v in reviews)
-
-    fams, frames, out = {}, {}, {}
-    for r in pairs():
-        fams.setdefault(r["family"], []).append(r)
-    for r in references():
-        frames.setdefault((r["target"], r["frame"]), []).append(r)
-    for word in TOPICS:
-        good = [f for f, rs in fams.items() if rs[0]["word"] == word and all(map(passed, rs))]
-        matched = [f for f in good if len({v[(r["text"], word)]["context_register"] == "casual"
-                                           for v in reviews for r in fams[f]}) == 1]
-        out[word] = {"families": len(TOPICS[word]), "pass": len(good), "register_matched": len(matched),
-                     "dropped": sorted(f for f, rs in fams.items() if rs[0]["word"] == word and f not in good),
-                     "unmatched": sorted(set(good) - set(matched)),
-                     "reference_frames": [k for (w, k), rs in frames.items() if w == word and all(map(passed, rs))]}
-    return out
-
-
 if __name__ == "__main__":
-    print(json.dumps({**check(), "sha256": digest(), "support": support()}, indent=1))
+    print(json.dumps({**check(), "sha256": digest(), "support": review.support(pairs(), references(), PASSES)}, indent=1))

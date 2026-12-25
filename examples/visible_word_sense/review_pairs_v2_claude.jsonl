@@ -1,0 +1,176 @@
+{"id": "cool/v2/treehouse/praise", "text": "the treehouse is so cool, it's got a rope bridge.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/sick/7/ill", "text": "the coach felt ill after lunch.", "word": "ill", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/6/chilly", "text": "the night was chilly.", "word": "chilly", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/6/amazing", "text": "the night was amazing.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/barn/praise", "text": "the barn was so cool, they'd hung a big swing from the rafters.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/cool/1/awesome", "text": "the morning was awesome.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/sick/6/amazing", "text": "we all felt amazing that night.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/hotel/literal", "text": "our hotel room was so cool, we had to go find a heater.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "needing a heater calls for cold"}
+{"id": "sick/v2/singer/literal", "text": "the singer was so sick on that tour, she lost ten shows to the flu.", "word": "sick", "reading": "as_intended", "natural": "awkward", "context_register": "neutral", "note": "\"lost ten shows\" is odd, missed expected"}
+{"id": "sick/v2/rapper/praise", "text": "the rapper was so sick at the festival, the crowd knew every line.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/chef/literal", "text": "the chef was so sick on opening night, he went home before dessert.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/gymnast/praise", "text": "the gymnast was so sick at the meet, her coach cried at that landing.", "word": "sick", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "\"that landing\" has nothing to refer to"}
+{"id": "cool/v2/tent/praise", "text": "the tent was so cool, the whole roof was see-through.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "cool/v2/island/praise", "text": "the island was so cool, wild horses walked right past us.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/sick/1/dizzy", "text": "she felt dizzy this morning.", "word": "dizzy", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/sick/4/ill", "text": "my mom felt ill on monday.", "word": "ill", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/bmx/praise", "text": "the bmx rider was so sick at the finals, he did a double backflip.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/market/literal", "text": "the night market was so cool, we bought hot soup just to warm up.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "soup to warm up calls for cold, sounds like praise at first"}
+{"id": "ref/sick/5/awesome", "text": "they both felt awesome after work.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/1/cold", "text": "the morning was cold.", "word": "cold", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/forest/praise", "text": "the forest was so cool, the mushrooms glowed in the dark.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/cool/2/amazing", "text": "the pool looked amazing.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/library/literal", "text": "the library is so cool, half the kids study in their jackets.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "cool/v2/cellar/literal", "text": "the cellar is so cool, the butter never melts down there.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/theater/praise", "text": "the theater was so cool, the ceiling had fake stars all over it.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/cool/3/cold", "text": "it was cold at the park.", "word": "cold", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/aquarium/literal", "text": "the aquarium was so cool, my little sister wanted her mittens.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "neutral", "note": "mittens call for cold"}
+{"id": "ref/sick/4/awesome", "text": "my mom felt awesome on monday.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/4/awesome", "text": "the water looked awesome.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/bus/literal", "text": "the bus was so cool, the heater must've been broken.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "broken heater calls for cold"}
+{"id": "ref/sick/4/amazing", "text": "my mom felt amazing on monday.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/boatride/praise", "text": "the boat ride was so cool, everybody got to steer.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "cool/v2/cave/praise", "text": "the cave was so cool, the walls were full of crystals.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/acrobat/literal", "text": "the acrobat was so sick in the show tonight, she needed help getting off the stage.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/sick/7/awesome", "text": "the coach felt awesome after lunch.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/7/chilly", "text": "we thought the room was chilly.", "word": "chilly", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/pool/literal", "text": "the pool was so cool, it took me ages to get in.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "cold expected for water that is hard to get into"}
+{"id": "ref/sick/1/amazing", "text": "she felt amazing this morning.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/beatboxer/literal", "text": "the beatboxer was so sick at lunch, the nurse came to get him.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/cool/4/cold", "text": "the water looked cold.", "word": "cold", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/skatepark/praise", "text": "my brother was so sick at the skate park, he landed every trick.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/striker/praise", "text": "our striker was so sick on tuesday, he scored from the halfway line.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/sick/2/dizzy", "text": "i felt dizzy all day.", "word": "dizzy", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/garage/praise", "text": "his garage is so cool, he's got a whole wall of old guitars.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/dj/praise", "text": "the dj was so sick on friday, nobody left the dance floor.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/forest/literal", "text": "the forest was so cool, we could've used a campfire.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "wanting a campfire calls for cold"}
+{"id": "cool/v2/office/literal", "text": "her office is so cool, she keeps a blanket at her desk.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/goalie/praise", "text": "our goalie was so sick in the final, she stopped every single shot.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "cool/v2/restaurant/praise", "text": "the restaurant was so cool, a toy train brought our food.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/guitarist/praise", "text": "the guitarist was so sick on saturday, he played the solo behind his back.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/barn/literal", "text": "the barn was so cool, the horses had their blankets on.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/bmx/literal", "text": "the bmx rider was so sick at the finals, he got carried off with a fever.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/pointguard/praise", "text": "our point guard was so sick tonight, he scored forty points.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/sick/5/amazing", "text": "they both felt amazing after work.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/karaoke/literal", "text": "my roommate was so sick at karaoke, she barely made it to a chair.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/cool/4/amazing", "text": "the water looked amazing.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/drummer/literal", "text": "the drummer was so sick last night, he couldn't finish the set.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "cool/v2/castle/literal", "text": "the castle was so cool, we were glad we brought scarves.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "neutral", "note": "scarves call for cold, sounds like praise at first"}
+{"id": "cool/v2/boatride/literal", "text": "the boat ride was so cool, everybody was hiding under a blanket.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "a ride being cool in temperature is odd; cold expected"}
+{"id": "ref/sick/6/ill", "text": "we all felt ill that night.", "word": "ill", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/sick/1/awesome", "text": "she felt awesome this morning.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/1/amazing", "text": "the morning was amazing.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/market/praise", "text": "the night market was so cool, we saw a guy breathe fire.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/pitcher/praise", "text": "our pitcher was so sick on sunday, he struck out everyone.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/pitcher/literal", "text": "our pitcher was so sick on sunday, he had a fever the whole game.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/cool/0/cold", "text": "the hall was cold.", "word": "cold", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/stunt/literal", "text": "the stunt driver was so sick today, they had to cancel his jump.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/wrestler/praise", "text": "the wrestler was so sick in round two, he pinned a guy twice his size.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/sick/3/amazing", "text": "he said he felt amazing.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/violinist/praise", "text": "the violinist was so sick tonight, his hands were just a blur.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "cool/v2/theater/literal", "text": "the theater was so cool, i kept my coat on the whole time.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/bowling/praise", "text": "my uncle was so sick at bowling, he got nine strikes in a row.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/sick/3/awesome", "text": "he said he felt awesome.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/6/cold", "text": "the night was cold.", "word": "cold", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/lake/literal", "text": "the lake was so cool, we only stayed in for a minute.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "cold expected if they left the water after a minute"}
+{"id": "sick/v2/skatepark/literal", "text": "my brother was so sick at the skate park, we took him straight home.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/cave/literal", "text": "the cave was so cool, we had to put our jackets back on.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/stunt/praise", "text": "the stunt driver was so sick today, he jumped over six buses.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/dance/literal", "text": "her dance partner was so sick at the contest, he had to lie down backstage.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/attic/literal", "text": "the attic is so cool, you need a blanket up there.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "needing a blanket calls for cold"}
+{"id": "ref/sick/1/ill", "text": "she felt ill this morning.", "word": "ill", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/acrobat/praise", "text": "the acrobat was so sick in the show tonight, she did four flips in a row.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/museum/literal", "text": "the museum was so cool, we had to buy hoodies at the gift shop.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/magician/praise", "text": "the magician was so sick at my party, he made a whole bike disappear.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "cool/v2/library/praise", "text": "the library is so cool, it's got a robot that finds your books.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "cool/v2/pool/praise", "text": "the pool was so cool, it had a secret tunnel.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/cool/7/cold", "text": "we thought the room was cold.", "word": "cold", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/rooftop/praise", "text": "the rooftop was so cool, they'd built a mini golf course up there.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/wrestler/literal", "text": "the wrestler was so sick in round two, he couldn't keep any water down.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "cool/v2/car/literal", "text": "his car was so cool, we kept our hats on till the heat kicked in.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "hats and heat call for cold, cool car sounds like praise"}
+{"id": "ref/cool/5/cold", "text": "it felt cold out there.", "word": "cold", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/dj/literal", "text": "the dj was so sick on friday, they sent her home early.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/cool/2/chilly", "text": "the pool looked chilly.", "word": "chilly", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/sick/2/ill", "text": "i felt ill all day.", "word": "ill", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/island/literal", "text": "the island was so cool, nobody wore shorts all week.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/sick/5/ill", "text": "they both felt ill after work.", "word": "ill", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/surf/praise", "text": "my cousin was so sick at the surf contest, she got a perfect ten.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "cool/v2/train/literal", "text": "the train was so cool, we asked them to turn the air down.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "cold expected when asking for less air conditioning"}
+{"id": "cool/v2/observatory/literal", "text": "the observatory was so cool, we should've worn thicker socks.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "thicker socks call for cold, sounds like praise at first"}
+{"id": "ref/sick/2/amazing", "text": "i felt amazing all day.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/office/praise", "text": "her office is so cool, there's a slide down to the lunch room.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/violinist/literal", "text": "the violinist was so sick tonight, his hands were shaking from the fever.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/cool/2/cold", "text": "the pool looked cold.", "word": "cold", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/magician/literal", "text": "the magician was so sick at my party, he kept running to the bathroom.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/skater/praise", "text": "the skater was so sick at the rink, she spun so fast you couldn't see her face.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/goalie/literal", "text": "our goalie was so sick in the final, she had to sit down between plays.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/cool/7/amazing", "text": "we thought the room was amazing.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/5/amazing", "text": "it felt amazing out there.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/singer/praise", "text": "the singer was so sick on that tour, she sold out every show.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/pointguard/literal", "text": "our point guard was so sick tonight, he threw up at halftime.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "cool/v2/castle/praise", "text": "the castle was so cool, there was a trapdoor in every room.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/treehouse/literal", "text": "the treehouse is so cool, i kept my sweater on up there.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "cool/v2/attic/praise", "text": "the attic is so cool, it's full of old spy gear.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/quarterback/praise", "text": "our quarterback was so sick in that game, he threw five touchdowns.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/karaoke/praise", "text": "my roommate was so sick at karaoke, she hit every high note.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/lake/praise", "text": "the lake was so cool, you could see right to the bottom.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/pianist/literal", "text": "the pianist was so sick at the recital, she had to stop and get some air.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/chef/praise", "text": "the chef was so sick on opening night, he made ten dishes with one pan.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/sick/6/dizzy", "text": "we all felt dizzy that night.", "word": "dizzy", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/4/chilly", "text": "the water looked chilly.", "word": "chilly", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/7/awesome", "text": "we thought the room was awesome.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/3/chilly", "text": "it was chilly at the park.", "word": "chilly", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/garage/literal", "text": "his garage is so cool, i wear two pairs of socks in there.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "two pairs of socks call for cold"}
+{"id": "sick/v2/gymnast/literal", "text": "the gymnast was so sick at the meet, her coach drove her to a doctor.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/sick/5/dizzy", "text": "they both felt dizzy after work.", "word": "dizzy", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/basement/literal", "text": "the basement is so cool, we sleep down there in july.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/skater/literal", "text": "the skater was so sick at the rink, she left halfway through, all pale.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/dance/praise", "text": "her dance partner was so sick at the contest, the judges stood up and clapped.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/car/praise", "text": "his car was so cool, the doors opened straight up.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/pianist/praise", "text": "the pianist was so sick at the recital, she played the whole thing from memory.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/sick/2/awesome", "text": "i felt awesome all day.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/bus/praise", "text": "the bus was so cool, the seats lit up.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/rapper/literal", "text": "the rapper was so sick at the festival, they had to call a medic.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/cool/3/amazing", "text": "it was amazing at the park.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/climbing/literal", "text": "my sister was so sick at the climbing gym, she had to lie down on the mats.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/juggler/praise", "text": "the juggler was so sick at the fair, he had nine balls in the air.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/restaurant/literal", "text": "the restaurant was so cool, mom asked to move away from the vent.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "cold expected when moving away from a vent"}
+{"id": "sick/v2/surf/literal", "text": "my cousin was so sick at the surf contest, a lifeguard had to look after her.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/cellar/praise", "text": "the cellar is so cool, there's a hidden door behind the shelves.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/sick/0/amazing", "text": "my brother felt amazing today.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/0/chilly", "text": "the hall was chilly.", "word": "chilly", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/train/praise", "text": "the train was so cool, it had a slide between the decks.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/cool/0/awesome", "text": "the hall was awesome.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/5/awesome", "text": "it felt awesome out there.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/bowling/literal", "text": "my uncle was so sick at bowling, he spent the night in the bathroom.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/cool/0/amazing", "text": "the hall was amazing.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/climbing/praise", "text": "my sister was so sick at the climbing gym, she got up the wall with one hand.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/sick/3/dizzy", "text": "he said he felt dizzy.", "word": "dizzy", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/tent/literal", "text": "the tent was so cool, we zipped our sleeping bags all the way up.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/sick/0/awesome", "text": "my brother felt awesome today.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/6/awesome", "text": "the night was awesome.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/guitarist/literal", "text": "the guitarist was so sick on saturday, he played with a bucket next to him.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "sick/v2/striker/literal", "text": "our striker was so sick on tuesday, he had the flu the whole match.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/juggler/literal", "text": "the juggler was so sick at the fair, he had stomach cramps all day.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/arcade/literal", "text": "the arcade was so cool, the air conditioning was on full blast.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/cool/1/chilly", "text": "the morning was chilly.", "word": "chilly", "reading": "as_intended", "natural": "yes"}
+{"id": "sick/v2/quarterback/literal", "text": "our quarterback was so sick in that game, he asked to be taken out.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/sick/3/ill", "text": "he said he felt ill.", "word": "ill", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/hotel/praise", "text": "our hotel room was so cool, it had a bed shaped like a ship.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "cool/v2/basement/praise", "text": "the basement is so cool, he turned it into a mini arcade.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/sick/0/dizzy", "text": "my brother felt dizzy today.", "word": "dizzy", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/observatory/praise", "text": "the observatory was so cool, we saw the rings of saturn.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/cool/3/awesome", "text": "it was awesome at the park.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/cool/5/chilly", "text": "it felt chilly out there.", "word": "chilly", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/museum/praise", "text": "the museum was so cool, they had a real t rex.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "cool/v2/aquarium/praise", "text": "the aquarium was so cool, my little sister got to feed a stingray.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "ref/sick/0/ill", "text": "my brother felt ill today.", "word": "ill", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/sick/4/dizzy", "text": "my mom felt dizzy on monday.", "word": "dizzy", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/rooftop/literal", "text": "the rooftop was so cool, the wind went right through my shirt.", "word": "cool", "reading": "as_intended", "natural": "awkward", "context_register": "casual", "note": "wind through a shirt calls for cold"}
+{"id": "ref/cool/2/awesome", "text": "the pool looked awesome.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/sick/7/amazing", "text": "the coach felt amazing after lunch.", "word": "amazing", "reading": "as_intended", "natural": "yes"}
+{"id": "cool/v2/arcade/praise", "text": "the arcade was so cool, every single game was free.", "word": "cool", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/beatboxer/praise", "text": "the beatboxer was so sick at lunch, he sounded like a whole band.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "casual"}
+{"id": "sick/v2/drummer/praise", "text": "the drummer was so sick last night, he got three encores.", "word": "sick", "reading": "as_intended", "natural": "yes", "context_register": "neutral"}
+{"id": "ref/sick/6/awesome", "text": "we all felt awesome that night.", "word": "awesome", "reading": "as_intended", "natural": "yes"}
+{"id": "ref/sick/7/dizzy", "text": "the coach felt dizzy after lunch.", "word": "dizzy", "reading": "as_intended", "natural": "yes"}
