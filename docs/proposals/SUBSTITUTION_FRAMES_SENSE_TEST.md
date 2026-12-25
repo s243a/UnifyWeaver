@@ -83,7 +83,7 @@ Frozen on Dec 25 with the table in [`freeze_v1.json`](../../examples/visible_wor
 - **Families.** Only register-matched families of `pairs_v3` that pass both designated reviews, Claude and Gemini: **21 for *cool* and 27 for *sick***. Each has its own scene, so each is its own bootstrap group. Fewer than 16 for a word means that word is **untestable**, not failed. The table isn't revised again to reach 16.
 - **Layer.** Layer 12, the last, as in #4579 and #4600. Every other layer is a descriptive profile. No layer is picked after the fact, and raw sizes aren't compared across layers.
 - **Primary, for each word on its own:** the visible shift is supported if its 95% family-bootstrap interval is above 0 **and** so is its paired difference from the mean of three random-weight copies.
-- **Added by the word** is always reported, with its paired interval. It is read as a confirmed result only if the primary holds and the interval is above 0. An interval below 0 is reported as the word pulling against context.
+- **Added by the word** is always reported, with its paired interval. It is read as a confirmed result only if the primary holds and the interval is above 0. An interval below 0 is reported as the word pulling against context. If the primary fails, either direction is descriptive.
 - **Random-weight copies:** three, seeds 0, 1 and 2 as in #4579, with the same architecture and tokenizer. Each uses its own references.
 - *sick* and *cool* are never pooled, and one never stands in for the other. "Both words" is claimed only if both pass.
 - Bootstrap: 10,000 draws over families, seed 20261228, the same draws for every model and arm.
@@ -147,7 +147,7 @@ Each step waits for the one before it. Anything that runs BERT waits for John's 
 2. **Done.** Table, kept frames and rules frozen with hashes (`python3 examples/visible_word_sense/freeze.py` verifies them).
 3. **Runner and tests**, on made-up states and tiny random BERTs: [`sense_run.py`](../../examples/visible_word_sense/sense_run.py) and [`sense_score.py`](../../examples/visible_word_sense/sense_score.py). No BERT run.
 4. **Pilot, exploratory.** The crossed set of [#4600](https://github.com/s243a/UnifyWeaver/pull/4600) has only been scored with the word masked. Its 21 *cool* and 23 *sick* families (17 and 15 register-matched, *sick* below the threshold of 16) can test the code and the score. Their masked results helped shape this question, so they can't confirm the answer. The pilot has its own unreviewed reference frames, so no frozen sentence, frames included, meets BERT before the lock.
-5. **Lock.** `sense_run.py lock` writes down the code, the encoded frozen sentences and the four models that the pilot used. The frozen export refuses to start without it, or if any of them has changed.
+5. **Lock.** `sense_run.py lock` scores the pilot again, then writes down the code and data files, the encoded frozen sentences with their grouping, the pilot's states and report, and the four models. Its digest is published before the frozen run. The frozen export and its scoring need that digest, and refuse if any of it has changed. A code change means a new pilot.
 6. **Frozen run.** One export on John's PC, CPU is enough: the pinned `bert-base-uncased` (`86b5e0934494bd15c9632b12f734a8a67f723594`) and three random-weight copies, 452 short inputs each. These sentences never enter #4606's training, selection or H1.
 7. The swap check, if the main result makes it worth asking.
 
@@ -155,11 +155,11 @@ Each step waits for the one before it. Anything that runs BERT waits for John's 
 R=examples/visible_word_sense/sense_run.py
 python3 $R export --study pilot  --out DIR_P
 python3 $R score  --study pilot  --states DIR_P --out pilot.json
-python3 $R lock   --states DIR_P
-python3 $R export --study frozen --out DIR_F
-python3 $R score  --study frozen --states DIR_F --out frozen.json
+python3 $R lock   --states DIR_P --report pilot.json   # commit it and publish the digest
+python3 $R export --study frozen --lock-sha DIGEST --out DIR_F
+python3 $R score  --study frozen --lock-sha DIGEST --states DIR_F --out frozen.json
 ```
 
 `--tiny` on either export rehearses it with tiny random models. A rehearsal and the pilot report numbers and no decision.
 
-**Read a pass with its size.** The rule asks only whether the interval is above 0. A random network treats related endings alike, so its shift is tiny but can be steady. With a tiny random BERT standing in for the trained one (60 seeds, 2 or 4 layers, 2,000 draws), the rule passed by chance in 5% to 12% of cases per word, with shifts near 0.0001. The rule is frozen and stays as it is. The report gives each random copy's own mean shift beside the trained one, and a pass of that size would not be worth much.
+**Read a pass with its size.** The rule asks only whether the interval is above 0. A random network treats related endings alike, so its shift is tiny but can be steady. With a tiny random BERT standing in for the trained one (60 seeds, 2 or 4 layers, 2,000 draws), the rule passed by chance in 5% to 12% of cases per word, with shifts near 0.0001. That is a warning about the rule, not a false-positive rate for BERT. The rule is frozen and has no minimum size. The report gives the signed shift and its interval, in cosine units, for the trained model and for each random copy.

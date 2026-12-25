@@ -118,7 +118,9 @@ class Score(unittest.TestCase):
             for low in (0.0, -0.1):
                 got = S.decide({**base, k: interval(low, 0.2)}, 20, 0, 16)
                 self.assertEqual(got["status"], "not supported")
-                self.assertIn("not confirmatory", got["added_by_word"])
+                self.assertEqual(got["added_by_word"], "above 0, descriptive because the primary failed")
+        got = S.decide({**base, "visible": interval(-0.1, 0.2), "added_by_word": interval(-0.2, -0.1)}, 20, 0, 16)
+        self.assertEqual(got["added_by_word"], "below 0, descriptive because the primary failed")
 
     def test_draws_are_shared_and_paired(self):
         W = S.weights(20, 50, 3)
@@ -189,6 +191,9 @@ class EndToEnd(unittest.TestCase):
             R.export(k, d, tiny=True)
         cls.study, cls.man, cls.models, cls.metas = R.load_states(cls.dir["frozen"], "frozen")
         cls.index = R.check_manifest(cls.study, cls.man)
+        cls.report = Path(cls.tmp.name) / "pilot.json"
+        cls.report.write_text(json.dumps(R.score("pilot", cls.dir["pilot"])))
+        cls.rehearsal_lock = R.make_lock(cls.dir["pilot"], cls.report, rehearsal=True)
 
     @classmethod
     def tearDownClass(cls):
@@ -220,8 +225,6 @@ class EndToEnd(unittest.TestCase):
             self.assertNotIn("both_words", rep)
             self.assertFalse(any("decision" in w for w in rep["words"].values()))
             json.dumps(rep, allow_nan=False)
-        with self.assertRaisesRegex(ValueError, "rehearsal"):
-            R.make_lock(self.dir["pilot"])
 
     def test_layer_0_shift_is_exactly_0_in_both_arms(self):
         for word in self.study["words"].values():
@@ -235,7 +238,7 @@ class EndToEnd(unittest.TestCase):
                     self.assertTrue(np.any(got[:, -1] != 0))
 
     def test_states_match_one_sentence_at_a_time(self):
-        model, tok, _ = R.load_model("trained", [r["text"] for r in self.study["rows"]])
+        model, tok, _ = R.load_model("trained", R.tiny_texts())
         for n in (0, 1, len(self.man["inputs"]) - 1):
             x = self.man["inputs"][n]
             text = x["text"]
@@ -310,30 +313,92 @@ class EndToEnd(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "isn't empty"):
             R.export("pilot", self.dir["pilot"], tiny=True)
 
-    def test_lock_binds_code_inputs_and_models(self):
-        whos = {n: m["identity"] for n, m in self.metas.items()}
-        body = {"code_sha256": R.code_sha(), "freeze_locked_sha256": R.FREEZE_SHA,
-                "frozen_manifest_sha256": self.man["sha256"], "models": whos}
+    def lock(self, **change):
+        """A rehearsal lock, sealed again after the change. -> (published digest, path)"""
+        body = {k: v for k, v in copy.deepcopy(self.rehearsal_lock).items() if k != "locked_sha256"} | change
         path = Path(tempfile.mkdtemp(dir=self.tmp.name)) / "lock.json"
+        path.write_text(json.dumps({**body, "locked_sha256": R.sha(body)}))
+        return R.sha(body), path
 
-        def read(**change):
-            b = {**body, **change}
-            path.write_text(json.dumps({**b, "locked_sha256": R.sha(b)}))
-            return R.read_lock(path)
+    def test_lock_needs_a_scored_pilot(self):
+        t = Path(tempfile.mkdtemp(dir=self.tmp.name))
+        with self.assertRaisesRegex(ValueError, "hasn't been scored"):
+            R.make_lock(self.dir["pilot"], t / "none.json", rehearsal=True)
+        rep = json.loads(self.report.read_text())
+        rep["words"]["cool"]["sets"]["main"]["layers"]["visible"]["mean"][-1] += 1e-6
+        (t / "changed.json").write_text(json.dumps(rep))
+        with self.assertRaisesRegex(ValueError, "isn't the score"):
+            R.make_lock(self.dir["pilot"], t / "changed.json", rehearsal=True)
+        with self.assertRaisesRegex(ValueError, "rehearsal"):
+            R.make_lock(self.dir["pilot"], self.report)
+        with mock.patch.object(R, "code_sha", return_value={}), self.assertRaisesRegex(ValueError, "pilot again"):
+            R.make_lock(self.dir["pilot"], self.report, rehearsal=True)
 
-        R.check_lock(read(), self.man, whos)
+    def test_lock_binds_the_pilot(self):
+        got = self.rehearsal_lock["pilot"]
+        self.assertEqual(set(got["states_sha256"]), set(R.MODELS))
+        self.assertEqual(got["report_sha256"], R.sha(json.loads(self.report.read_text())))
+
+    def test_lock_must_be_the_published_one(self):
+        digest, path = self.lock()
+        R.read_lock(digest, path, rehearsal=True)
+        for published in (None, "0" * 64):
+            with self.assertRaisesRegex(ValueError, "published"):
+                R.read_lock(published, path, rehearsal=True)
+        with self.assertRaisesRegex(ValueError, "rehearsal"):
+            R.read_lock(digest, path)
         for change in ({"code_sha256": {}}, {"freeze_locked_sha256": "0" * 64}):
+            with self.assertRaisesRegex(ValueError, "changed after the lock"):
+                R.read_lock(*self.lock(**change), rehearsal=True)
+
+    def test_scoring_needs_the_locked_export(self):
+        lock = self.rehearsal_lock
+        metas = copy.deepcopy(self.metas)
+        for m in metas.values():
+            m["lock_sha256"] = lock["locked_sha256"]
+        R.check_exported(lock, self.man, metas)
+        for change in (lambda m: m.update(lock_sha256=None), lambda m: m.update(code_sha256={}),
+                       lambda m: m["identity"].update(weights_sha256="0" * 64),
+                       lambda m: m["identity"]["versions"].update(numpy="0")):
+            other = copy.deepcopy(metas)
+            change(other["random_2"])
             with self.assertRaises(ValueError):
-                read(**change)
-        path.write_text(json.dumps({**body, "locked_sha256": "0" * 64}))
-        with self.assertRaises(ValueError):
-            R.read_lock(path)
-        with self.assertRaises(ValueError):
-            R.check_lock(read(frozen_manifest_sha256="0" * 64), self.man, whos)
-        other = copy.deepcopy(whos)
-        other["random_2"]["weights_sha256"] = "0" * 64
-        with self.assertRaises(ValueError):
-            R.check_lock(read(), self.man, other)
+                R.check_exported(lock, self.man, other)
+
+    def test_another_grouping_of_the_same_rows_is_refused(self):
+        real = R.frozen_study
+
+        def regrouped():        # same rows, two literal endings trade families
+            st = real()
+            fams = st["words"]["cool"]["sets"]["broad_v1"]
+            a, b = list(fams)[:2]
+            (la, pa), (lb, pb) = fams[a][0], fams[b][0]
+            fams[a], fams[b] = [(lb, pa)], [(la, pb)]
+            return st
+
+        def swapped_role():
+            st = real()
+            refs = st["words"]["sick"]["references"]
+            refs["main"], refs["check"] = refs["check"], refs["main"]
+            return st
+
+        for study in (regrouped(), swapped_role()):
+            self.assertEqual(study["rows"], self.study["rows"])
+            with self.assertRaisesRegex(ValueError, "grouping"):
+                R.check_manifest(study, self.man)
+            man = {k: v for k, v in self.man.items() if k != "sha256"} | {"structure_sha256": R.structure_sha(study)}
+            man["sha256"] = R.sha(man)
+            R.check_manifest(study, man)        # consistent with itself, but not with the lock
+            with self.assertRaisesRegex(ValueError, "grouping"):
+                R.check_lock(self.rehearsal_lock, man, {})
+
+    def test_studies_that_share_an_encoded_input_are_refused(self):
+        a = json.loads((self.dir["pilot"] / "manifest.json").read_text())
+        b = json.loads((self.dir["pilot"] / "frozen_manifest.json").read_text())
+        R.check_overlap(a, b)
+        b["inputs"][3]["ids"] = a["inputs"][7]["ids"]       # other text, same encoding
+        with self.assertRaisesRegex(ValueError, "share"):
+            R.check_overlap(a, b)
 
 
 if __name__ == "__main__":

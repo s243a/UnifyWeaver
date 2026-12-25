@@ -7,6 +7,8 @@ states that sense_run.py exported. A state array is (row, layer, dimension).
 
     s(x)  = x.R_literal - x.R_praise      x and both R at length 1
     shift = s(literal) - s(praise)        per family, predicted > 0
+
+Shifts are differences of cosines, reported signed.
 """
 
 from __future__ import annotations
@@ -88,12 +90,13 @@ def decide(c, n, layer, min_groups):
         return {"status": "untestable", "added_by_word": "not read"}
     ok = c["visible"]["low"][layer] > 0 and c["visible_minus_random"]["low"][layer] > 0
     added = c["added_by_word"]
-    if added["high"][layer] < 0:
-        word = "pulls against context"
-    elif added["low"][layer] > 0:
-        word = "confirmed" if ok else "above 0, not confirmatory because the primary failed"
-    else:
+    side = "above 0" if added["low"][layer] > 0 else "below 0" if added["high"][layer] < 0 else None
+    if side is None:
         word = "not separated from 0"
+    elif not ok:
+        word = f"{side}, descriptive because the primary failed"
+    else:
+        word = "confirmed" if side == "above 0" else "pulls against context"
     return {"status": "supported" if ok else "not supported", "added_by_word": word}
 
 
@@ -122,7 +125,9 @@ def score(study, models, index, *, layer, draws, seed, min_groups, decision):
             W = weights(len(fams), draws, seed)
             S = run(fams, "token", "main")
             one = {"families": len(fams), "layers": contrasts(S, W),
-                   "by_model": {m: {a: S[m][a].mean(0).tolist() for a in ARMS} for m in sorted(S)},
+                   "by_model": {m: {"visible": interval(x["visible"], W), "masked": interval(x["masked"], W),
+                                    "added_by_word": interval(x["visible"] - x["masked"], W)}
+                                for m, x in sorted(S.items())},
                    "by_family": {f: {a: float(S["trained"][a][i, layer]) for a in ARMS}
                                  for i, f in enumerate(fams)},
                    "check_references": contrasts(run(fams, "token", "check"), W),

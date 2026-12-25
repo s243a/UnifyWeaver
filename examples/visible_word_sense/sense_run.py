@@ -7,9 +7,10 @@ docs/proposals/SUBSTITUTION_FRAMES_SENSE_TEST.md §3 and §7. In this order:
     R=examples/visible_word_sense/sense_run.py
     python3 $R export --study pilot  --out DIR_P         four models, CPU is enough
     python3 $R score  --study pilot  --states DIR_P --out pilot.json
-    python3 $R lock   --states DIR_P                     writes results/runner_lock_v1.json once
-    python3 $R export --study frozen --out DIR_F         refuses without a matching lock
-    python3 $R score  --study frozen --states DIR_F --out frozen.json
+    python3 $R lock   --states DIR_P --report pilot.json writes results/runner_lock_v1.json once
+    (commit the lock and publish its digest)
+    python3 $R export --study frozen --lock-sha DIGEST --out DIR_F
+    python3 $R score  --study frozen --lock-sha DIGEST --states DIR_F --out frozen.json
 
 Two studies, kept in separate folders with separate manifests:
 
@@ -52,7 +53,12 @@ MODELS = ("trained",) + tuple(f"random_{s}" for s in SEEDS)
 ARCH = ("hidden_size", "num_hidden_layers", "num_attention_heads", "intermediate_size", "vocab_size",
         "hidden_act", "max_position_embeddings", "type_vocab_size", "layer_norm_eps")
 LOCK = HERE / "results" / "runner_lock_v1.json"
-LOCKED_FILES = ("sense_run.py", "sense_score.py")
+# All code and data that decide what is run, how it is grouped and how it is scored.
+LOCKED_FILES = tuple(HERE / f for f in (
+    "sense_run.py", "sense_score.py", "freeze.py", "pairs_v1.py", "pairs_v3.py", "review.py",
+    "review_pairs_v1_claude.jsonl", "review_pairs_v3_claude.jsonl", "review_pairs_v3_gemini.jsonl",
+    "results/freeze_v1.json")) + tuple(CROSSED / f for f in (
+        "crossed_v1.py", "crossed_v2.py", "crossed_v3.py", "crossed_v4.py", "results/crossed_freeze_v4.json"))
 FORMAT = "visible_word_states/1"
 
 PILOT_FRAMES = {
@@ -167,6 +173,12 @@ def _row(r, ref=False):
 STUDIES = {"pilot": pilot_study, "frozen": frozen_study}
 
 
+def structure_sha(study):
+    """Families, scenes, pair sides, reference roles and rules, in their order. The
+    encoded rows alone don't say which rows are paired or which reference is used."""
+    return hashlib.sha256(json.dumps([study["words"], study["controlled"], study["rules"]]).encode()).hexdigest()
+
+
 # ---------------------------------------------------------------------------
 # Manifest: every encoded input, fixed before a model runs
 # ---------------------------------------------------------------------------
@@ -194,6 +206,7 @@ def build_manifest(tok, study):
             ids[at[0]] = special["mask"]
         inputs.append({"id": r["id"], "arm": arm, "word": r["word"], "text": r["text"], "ids": ids, "pos": at[0]})
     man = {"format": FORMAT, "study": study["name"], "source_sha256": study["source_sha256"],
+           "structure_sha256": structure_sha(study),
            "special": special, "word_ids": word_ids, "inputs": inputs}
     man["sha256"] = sha(man)
     check_manifest(study, man)
@@ -205,8 +218,9 @@ def check_manifest(study, man):
     missing, extra, repeated, reordered or altered rows. -> {(row id, arm): position}"""
     if man["sha256"] != sha({k: v for k, v in man.items() if k != "sha256"}) or man["format"] != FORMAT:
         raise ValueError("the manifest was altered")
-    if (man["study"], man["source_sha256"]) != (study["name"], study["source_sha256"]):
-        raise ValueError("the manifest belongs to another study")
+    if (man["study"], man["source_sha256"], man["structure_sha256"]) != (
+            study["name"], study["source_sha256"], structure_sha(study)):
+        raise ValueError("the manifest belongs to another study or another grouping")
     want = [(r["id"], a, r["word"], r["text"]) for r, a in expected_keys(study)]
     if [(x["id"], x["arm"], x["word"], x["text"]) for x in man["inputs"]] != want or len({w[:2] for w in want}) != len(want):
         raise ValueError("the manifest's rows are not the study's rows")
@@ -235,6 +249,12 @@ def check_manifest(study, man):
             if p != q or x[:p + 1] != y[:q + 1] or x == y:
                 raise ValueError(f"{a}: the sentences don't share everything up to the target")
     return {(x["id"], x["arm"]): n for n, x in enumerate(man["inputs"])}
+
+
+def check_overlap(a, b):
+    """No encoded input, visible or masked, may be in both studies."""
+    if a["special"] != b["special"] or {tuple(x["ids"]) for x in a["inputs"]} & {tuple(x["ids"]) for x in b["inputs"]}:
+        raise ValueError("the pilot and the frozen test share an encoded sentence")
 
 
 def controlled_pairs(study):
@@ -292,6 +312,11 @@ def vocab_sha(tok):
     return sha(sorted(tok.get_vocab().items()))
 
 
+def tiny_texts():
+    """Both studies, so that a tiny tokenizer can encode either."""
+    return [r["text"] for f in STUDIES.values() for r in f()["rows"]]
+
+
 def tiny_bert(texts, seed, hidden=32, layers=2):
     """Tiny random BERT whose vocabulary covers the texts. Tests and rehearsals only."""
     import os
@@ -317,6 +342,7 @@ def tiny_bert(texts, seed, hidden=32, layers=2):
 def load_model(name, tiny_texts=None):
     """-> (model, tokenizer, its identity). Random copies as in #4579: the pinned
     config, weights drawn after torch.manual_seed(seed)."""
+    import tokenizers
     import torch
     import transformers
     seed = None if name == "trained" else int(name.split("_")[1])
@@ -346,7 +372,7 @@ def load_model(name, tiny_texts=None):
                             arch={k: getattr(model.config, k) for k in ARCH},
                             attention=getattr(model.config, "_attn_implementation", None),
                             layers=model.config.num_hidden_layers + 1, hidden=model.config.hidden_size,
-                            torch=torch.__version__, transformers=transformers.__version__)
+                            versions={m.__name__: m.__version__ for m in (np, tokenizers, torch, transformers)})
 
 
 def check_models(whos, tiny):
@@ -357,7 +383,7 @@ def check_models(whos, tiny):
     if [whos[n]["seed"] for n in MODELS] != [None, *SEEDS]:
         raise ValueError("wrong seeds")
     shared = ("model", "revision", "resolved_commit", "vocab_sha256", "arch", "attention", "layers", "hidden",
-              "torch", "transformers")
+              "versions")
     if any(w[k] != whos["trained"][k] for w in whos.values() for k in shared):
         raise ValueError("the models differ in more than their weights")
     if len({w["weights_sha256"] for w in whos.values()}) != len(MODELS):
@@ -374,53 +400,75 @@ def check_models(whos, tiny):
 # ---------------------------------------------------------------------------
 
 def code_sha():
-    return {f: hashlib.sha256((HERE / f).read_bytes()).hexdigest() for f in LOCKED_FILES}
+    return {str(f.relative_to(HERE.parent)): hashlib.sha256(f.read_bytes()).hexdigest() for f in LOCKED_FILES}
 
 
-def make_lock(pilot_dir):
-    study, man, _, metas = load_states(pilot_dir, "pilot")
-    if metas["trained"]["tiny"]:
+def make_lock(pilot_dir, report, rehearsal=False):
+    """report: the pilot's scored report. It is scored again here and must match."""
+    _, man, _, metas = load_states(pilot_dir, "pilot")
+    if metas["trained"]["tiny"] and not rehearsal:
         raise ValueError("a rehearsal can't lock the runner")
     if metas["trained"]["code_sha256"] != code_sha():
         raise ValueError("the runner changed after the pilot: export the pilot again")
+    if not Path(report).exists():
+        raise ValueError("the pilot hasn't been scored")
+    rep = json.loads(Path(report).read_text())
+    if rep != json.loads(json.dumps(score("pilot", pilot_dir))):
+        raise ValueError("the report isn't the score of these pilot states")
+    study = frozen_study()
     frozen = json.loads((Path(pilot_dir) / "frozen_manifest.json").read_text())
-    check_manifest(frozen_study(), frozen)
-    body = {"format": "visible_word_runner_lock/1", "code_sha256": code_sha(), "freeze_locked_sha256": FREEZE_SHA,
-            "frozen_manifest_sha256": frozen["sha256"], "pilot_manifest_sha256": man["sha256"],
+    check_manifest(study, frozen)
+    check_overlap(man, frozen)
+    body = {"format": "visible_word_runner_lock/1", "rehearsal": metas["trained"]["tiny"],
+            "code_sha256": code_sha(), "freeze_locked_sha256": FREEZE_SHA,
+            "frozen_manifest_sha256": frozen["sha256"], "frozen_structure_sha256": structure_sha(study),
+            "pilot": {"manifest_sha256": man["sha256"], "report_sha256": sha(rep),
+                      "states_sha256": {n: m["arrays_sha256"] for n, m in metas.items()}},
             "models": {n: m["identity"] for n, m in metas.items()}}
     return {**body, "locked_sha256": sha(body)}
 
 
-def read_lock(path=None):
+def read_lock(published, path=None, rehearsal=False):
+    """published: the lock's digest as written down outside the file."""
     path = LOCK if path is None else path
     if not path.exists():
         raise ValueError("the runner isn't locked: the frozen sentences wait for the pilot and the lock")
     lock = json.loads(path.read_text())
-    if lock["locked_sha256"] != sha({k: v for k, v in lock.items() if k != "locked_sha256"}):
-        raise ValueError("the lock was altered")
+    if not published == lock["locked_sha256"] == sha({k: v for k, v in lock.items() if k != "locked_sha256"}):
+        raise ValueError("this is not the published lock")
+    if lock["rehearsal"] != rehearsal:
+        raise ValueError("this lock comes from a rehearsal")
     if lock["code_sha256"] != code_sha() or lock["freeze_locked_sha256"] != FREEZE_SHA:
         raise ValueError("the runner or the table changed after the lock")
     return lock
 
 
 def check_lock(lock, man, whos):
-    if man["sha256"] != lock["frozen_manifest_sha256"]:
-        raise ValueError("the encoded sentences aren't the locked ones")
+    if (man["sha256"], man["structure_sha256"]) != (lock["frozen_manifest_sha256"], lock["frozen_structure_sha256"]):
+        raise ValueError("the encoded sentences or their grouping aren't the locked ones")
     if any(who != lock["models"][n] for n, who in whos.items()):
         raise ValueError("a model isn't the one the pilot used")
+
+
+def check_exported(lock, man, metas):
+    """What scoring needs: these states came from the locked code, inputs and models."""
+    check_lock(lock, man, {n: m["identity"] for n, m in metas.items()})
+    if any(m["lock_sha256"] != lock["locked_sha256"] or m["code_sha256"] != lock["code_sha256"]
+           for m in metas.values()):
+        raise ValueError("these states weren't exported under this lock")
 
 
 # ---------------------------------------------------------------------------
 # Commands
 # ---------------------------------------------------------------------------
 
-def export(name, out, tiny=False):
+def export(name, out, tiny=False, lock_sha=None):
     out = Path(out)
     if out.exists() and any(out.iterdir()):
         raise ValueError(f"{out} isn't empty: every export gets its own folder")
     study = STUDIES[name]()
-    lock = read_lock() if name == "frozen" and not tiny else None
-    texts = [r["text"] for r in study["rows"]] if tiny else None
+    lock = read_lock(lock_sha) if name == "frozen" and not tiny else None
+    texts = tiny_texts() if tiny else None
     whos, man = {}, None
     for n in MODELS:
         model, tok, who = load_model(n, texts)
@@ -428,9 +476,10 @@ def export(name, out, tiny=False):
             man = build_manifest(tok, study)
             out.mkdir(parents=True, exist_ok=True)
             (out / "manifest.json").write_text(json.dumps(man, sort_keys=True) + "\n")
-            if name == "pilot" and not tiny:     # encoded only, no model reads it
-                (out / "frozen_manifest.json").write_text(
-                    json.dumps(build_manifest(tok, frozen_study()), sort_keys=True) + "\n")
+            if name == "pilot":     # encoded only, no model reads it
+                frozen = build_manifest(tok, frozen_study())
+                check_overlap(man, frozen)
+                (out / "frozen_manifest.json").write_text(json.dumps(frozen, sort_keys=True) + "\n")
         if not tiny and any(who[k] != v for k, v in PINNED.items()):
             raise ValueError("not the pinned model")
         if lock:
@@ -473,14 +522,11 @@ def load_states(folder, name):
     return study, man, models, metas
 
 
-def score(name, folder):
+def score(name, folder, lock_sha=None):
     study, man, models, metas = load_states(folder, name)
     tiny = metas["trained"]["tiny"]
     if name == "frozen" and not tiny:
-        lock = read_lock()
-        check_lock(lock, man, {n: m["identity"] for n, m in metas.items()})
-        if metas["trained"]["lock_sha256"] != lock["locked_sha256"]:
-            raise ValueError("these states weren't exported under this lock")
+        check_exported(read_lock(lock_sha), man, metas)
     kind = "rehearsal" if tiny else "confirmatory" if name == "frozen" else "exploratory"
     b, layer = study["rules"]["bootstrap"], metas["trained"]["identity"]["layers"] - 1
     index = {(x["id"], x["arm"]): n for n, x in enumerate(man["inputs"])}
@@ -514,25 +560,28 @@ def main(argv=None):
     p.add_argument("--study", choices=STUDIES, required=True)
     p.add_argument("--out", required=True)
     p.add_argument("--tiny", action="store_true", help="tiny random models, a rehearsal")
+    p.add_argument("--lock-sha", help="the published lock digest, for the frozen study")
     p = sub.add_parser("score")
     p.add_argument("--study", choices=STUDIES, required=True)
     p.add_argument("--states", required=True)
     p.add_argument("--out", required=True)
+    p.add_argument("--lock-sha", help="the published lock digest, for the frozen study")
     p = sub.add_parser("lock")
     p.add_argument("--states", required=True, help="the pilot's folder")
+    p.add_argument("--report", required=True, help="the pilot's scored report")
     a = ap.parse_args(argv)
     if a.cmd == "export":
-        print(json.dumps(export(a.study, a.out, a.tiny), indent=1))
+        print(json.dumps(export(a.study, a.out, a.tiny, a.lock_sha), indent=1))
     elif a.cmd == "score":
         if Path(a.out).exists():
             raise SystemExit(f"{a.out} exists")
-        rep = score(a.study, a.states)
+        rep = score(a.study, a.states, a.lock_sha)
         Path(a.out).write_text(json.dumps(rep, indent=1, sort_keys=True, allow_nan=False) + "\n")
         print(json.dumps(summary(rep), indent=1))
     else:
         if LOCK.exists():
             raise SystemExit("already locked")
-        lock = make_lock(a.states)
+        lock = make_lock(a.states, a.report)
         LOCK.write_text(json.dumps(lock, indent=1, sort_keys=True) + "\n")
         print(lock["locked_sha256"])
 
