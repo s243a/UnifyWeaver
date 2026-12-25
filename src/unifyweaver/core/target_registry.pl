@@ -39,8 +39,9 @@
     ensure_target_module_available/2, % ensure_target_module_available(+Target, +Module)
     load_all_compiler_targets/0, % compatibility: eagerly load former recursive_compiler imports
     target_modules_directory/1, % +Dir used to resolve ../targets
-    with_target_modules_dir/2,  % with_target_modules_dir(+Dir, :Goal) test helper
-    verified_target_module/1,   % verified_target_module(?Module)
+    with_target_modules_dir/2,  % TEST-ONLY: with_target_modules_dir(+Dir, :Goal)
+    verified_target_module/1,   % verified_target_module(?Module) — current source identity
+    failed_target_module/1,     % failed_target_module(?Module) — fail-closed record
 
     % Capability queries
     target_has_capability/2,    % target_has_capability(Target, Capability)
@@ -48,6 +49,7 @@
 ]).
 
 :- use_module(library(lists)).
+:- use_module(library(thread)).
 :- use_module(target_load_deps, [
     target_module_depends/2,
     target_module_nested_depends/2,
@@ -320,12 +322,34 @@ target_module(wam_circuit, wam_circuit_target).
 %% found next to it in ../targets/.
 :- dynamic registry_source_dir/1.
 :- dynamic target_modules_dir_override/1.
-:- dynamic verified_target_module/1.
-:- dynamic captured_load_issue/1.
+% verified_target_source(Module, AbsPath, Mtime) — success cache keyed by identity
+:- dynamic verified_target_source/3.
+% failed_target_source(Module, AbsPath, Reason) — fail-closed; never auto-clears
+:- dynamic failed_target_source/3.
+% Thread-local load diagnostics (no cross-thread races on the issue list).
+:- thread_local captured_load_issue/1.
 
 :- prolog_load_context(directory, Dir),
    retractall(registry_source_dir(_)),
    assertz(registry_source_dir(Dir)).
+
+%% Public views over the identity-keyed caches.
+verified_target_module(Module) :-
+    nonvar(Module),
+    !,
+    module_source_identity(Module, Path, Mtime),
+    verified_target_source(Module, Path, Mtime).
+verified_target_module(Module) :-
+    verified_target_source(Module, Path, Mtime),
+    module_source_identity(Module, Path, Mtime).
+
+failed_target_module(Module) :-
+    nonvar(Module),
+    !,
+    module_source_identity(Module, Path, _),
+    failed_target_source(Module, Path, _).
+failed_target_module(Module) :-
+    failed_target_source(Module, _, _).
 
 %% target_modules_directory(-Dir)
 %  Directory containing *_target.pl modules.
@@ -336,14 +360,14 @@ target_modules_directory(Dir) :-
     atomic_list_concat([CoreDir, '/../targets'], Dir).
 
 %% with_target_modules_dir(+Dir, :Goal)
-%  Test helper: resolve target modules from Dir for the duration of Goal.
+%  TEST-ONLY helper. Directory overrides must not be used to silently reuse a
+%  verified cache from another tree: the success cache is keyed by absolute
+%  path + mtime. Prefer a fresh process when loading from a staged tree so
+%  relative ../core imports cannot resolve into the live checkout.
 with_target_modules_dir(Dir, Goal) :-
     setup_call_cleanup(
         (   retractall(target_modules_dir_override(_)),
-            assertz(target_modules_dir_override(Dir)),
-            % Prior verified loads may point at the real tree; clear so
-            % omitted/broken fixtures are re-checked against Dir.
-            retractall(verified_target_module(_))
+            assertz(target_modules_dir_override(Dir))
         ),
         Goal,
         retractall(target_modules_dir_override(_))
@@ -363,45 +387,67 @@ ensure_target_module_loaded(Module) :-
 %% Extension contract (hooks without registry)
 %% ============================================
 %
-% An unregistered target name (no target_module/2 fact) is still usable
-% through compile_expression/6 and the advanced multifile pattern hooks when
-% matching hook clauses are already loaded (e.g. a custom extension that
-% asserted clause_body_analysis:render_guard_condition(my_ext, ...) or
-% tail_recursion:compile_tail_pattern(my_ext, ...)).
+% Registered targets (target_module/2) ALWAYS go through the verified loader.
+% A broken registered target that managed to install one multifile clause must
+% NOT bypass verification.
 %
-% ensure_target_for_hooks/1 implements that contract:
-%   1. bash — always ok (no module load)
-%   2. hooks already registered for Target — ok without registry
-%   3. otherwise ensure_target_available/1 (registry + verified load)
+% An *unregistered* target name is usable through compile_expression/6 and the
+% advanced multifile pattern hooks only when a *specific* custom hook clause
+% exists whose first argument is ground and identical to that target atom
+% (not a variable/generic head that would unify with any name).
+%
+% ensure_target_for_hooks/1:
+%   1. bash — always ok
+%   2. registered target → ensure_target_available/1 (verified load)
+%   3. unregistered + specific applicable custom hook → ok
+%   4. otherwise → target_unavailable
 
 %% ensure_target_for_hooks(+Target)
 ensure_target_for_hooks(bash) :- !.
 ensure_target_for_hooks(Target) :-
-    target_hooks_already_registered(Target), !.
-ensure_target_for_hooks(Target) :-
+    target_module(Target, _),
+    !,
     ensure_target_available(Target).
+ensure_target_for_hooks(Target) :-
+    specific_custom_extension_hook(Target),
+    !.
+ensure_target_for_hooks(Target) :-
+    report_target_unavailable(Target).
 
-%% target_hooks_already_registered(+Target)
-%  True when at least one known multifile hook clause exists for Target.
-target_hooks_already_registered(Target) :-
-    (   clause(clause_body_analysis:render_guard_condition(Target, _, _, _), _)
-    ;   clause(clause_body_analysis:render_output_goal(Target, _, _, _, _, _), _)
-    ;   clause(clause_body_analysis:render_branch_value(Target, _, _, _), _)
-    ;   clause(clause_body_analysis:render_ite_block(Target, _, _, _, _, _, _), _)
-    ;   clause(tail_recursion:compile_tail_pattern(Target, _, _, _, _, _, _, _, _), _)
-    ;   clause(linear_recursion:compile_linear_pattern(Target, _, _, _, _, _, _, _), _)
-    ;   clause(tree_recursion:compile_tree_pattern(Target, _, _, _, _, _), _)
-    ;   clause(mutual_recursion:compile_mutual_pattern(Target, _, _, _, _), _)
-    ;   clause(multicall_linear_recursion:compile_multicall_pattern(Target, _, _, _, _, _), _)
-    ;   clause(direct_multi_call_recursion:compile_direct_multicall_pattern(Target, _, _, _, _), _)
-    ;   clause(advanced_recursive_compiler:compile_general_recursive_pattern(Target, _, _, _, _, _), _)
+%% specific_custom_extension_hook(+Target)
+%  True iff a known multifile hook has a clause whose Target argument is
+%  ground and == Target (rejects variable/generic heads).
+specific_custom_extension_hook(Target) :-
+    atom(Target),
+    (   specific_hook_clause(clause_body_analysis:render_guard_condition/4, Target)
+    ;   specific_hook_clause(clause_body_analysis:render_output_goal/6, Target)
+    ;   specific_hook_clause(clause_body_analysis:render_branch_value/4, Target)
+    ;   specific_hook_clause(clause_body_analysis:render_ite_block/7, Target)
+    ;   specific_hook_clause(tail_recursion:compile_tail_pattern/9, Target)
+    ;   specific_hook_clause(linear_recursion:compile_linear_pattern/8, Target)
+    ;   specific_hook_clause(tree_recursion:compile_tree_pattern/6, Target)
+    ;   specific_hook_clause(mutual_recursion:compile_mutual_pattern/5, Target)
+    ;   specific_hook_clause(multicall_linear_recursion:compile_multicall_pattern/6, Target)
+    ;   specific_hook_clause(direct_multi_call_recursion:compile_direct_multicall_pattern/5, Target)
+    ;   specific_hook_clause(advanced_recursive_compiler:compile_general_recursive_pattern/6, Target)
     ),
     !.
+
+%% specific_hook_clause(+Module:Name/Arity, +Target)
+specific_hook_clause(Mod:Name/Arity, Target) :-
+    current_predicate(Mod:Name/Arity),
+    functor(Head, Name, Arity),
+    arg(1, Head, Target),
+    clause(Mod:Head, _Body, Ref),
+    clause(Mod:HeadExact, _, Ref),
+    arg(1, HeadExact, T0),
+    T0 == Target.
 
 %% ensure_target_available(+Target)
 %  Load the Prolog module for Target on demand. Succeeds for bash without
 %  loading a target module. Missing files → target_unavailable(Target).
-%  Broken installs → target_load_failed(Target, Reason).
+%  Broken installs → target_load_failed(Target, Reason). Fail-closed on
+%  previously failed source identities.
 ensure_target_available(bash) :- !.
 ensure_target_available(Target) :-
     (   target_module(Target, Module)
@@ -410,24 +456,43 @@ ensure_target_available(Target) :-
     ).
 
 %% ensure_target_module_available(+Target, +Module)
-%  Verified load of Module. Only caches success after a clean load with no
-%  captured ERROR messages / failed directives. module_property(file(_))
-%  alone is not enough (SWI may leave a partially loaded module).
 ensure_target_module_available(Target, Module) :-
-    (   verified_target_module(Module)
-    ->  true
-    ;   ensure_target_module_sources_present(Target, Module),
-        ensure_nested_helpers_present(Target, Module),
-        target_modules_directory(Dir),
-        atomic_list_concat([Dir, '/', Module], Base),
-        (   exists_source(Base)
-        ->  load_target_module_verified(Target, Module, Base)
-        ;   report_target_unavailable(Target)
-        )
-    ).
+    with_mutex(unifyweaver_target_load,
+               ensure_target_module_available_locked(Target, Module)).
 
-%% ensure_target_module_sources_present(+Target, +Module)
-ensure_target_module_sources_present(Target, Module) :-
+ensure_target_module_available_locked(Target, Module) :-
+    module_expected_base(Module, Base),
+    absolute_file_name(Base, AbsPath,
+                       [file_type(prolog), access(read), file_errors(fail)]),
+    !,
+    time_file(AbsPath, Mtime),
+    (   failed_target_source(Module, AbsPath, Reason)
+    ->  report_target_load_failed(Target, [previously_failed(Reason)])
+    ;   verified_target_source(Module, AbsPath, Mtime)
+    ->  true
+    ;   ensure_closure_sources_and_helpers(Target, Module),
+        load_closure_verified(Target, Module)
+    ).
+ensure_target_module_available_locked(Target, Module) :-
+    % Missing root file (or unreadable).
+    record_failed_missing(Module),
+    report_target_unavailable(Target).
+
+%% module_expected_base(+Module, -BaseNoExt)
+module_expected_base(Module, Base) :-
+    target_modules_directory(Dir),
+    atomic_list_concat([Dir, '/', Module], Base).
+
+%% module_source_identity(+Module, -AbsPath, -Mtime)
+module_source_identity(Module, AbsPath, Mtime) :-
+    module_expected_base(Module, Base),
+    absolute_file_name(Base, AbsPath,
+                       [file_type(prolog), access(read), file_errors(fail)]),
+    time_file(AbsPath, Mtime).
+
+%% ensure_closure_sources_and_helpers(+Target, +Module)
+%  Peer *_target.pl files and nested helpers for EVERY closure member.
+ensure_closure_sources_and_helpers(Target, Module) :-
     target_module_closure_set(Module, Deps),
     target_modules_directory(Dir),
     (   member(Dep, Deps),
@@ -435,25 +500,64 @@ ensure_target_module_sources_present(Target, Module) :-
         \+ exists_source(Base)
     ->  report_target_unavailable(Target)
     ;   true
-    ).
-
-%% ensure_nested_helpers_present(+Target, +Module)
-ensure_nested_helpers_present(Target, Module) :-
-    target_modules_directory(Dir),
-    (   target_module_nested_depends(Module, RelPaths)
-    ->  true
-    ;   RelPaths = []
     ),
-    (   member(Rel, RelPaths),
-        atomic_list_concat([Dir, '/', Rel], Path),
-        atom_concat(Path, '.pl', PathPl),
-        \+ (exists_source(Path) ; exists_file(Path) ; exists_file(PathPl))
+    (   member(Dep, Deps),
+        nested_helper_missing(Dep, Dir)
     ->  report_target_unavailable(Target)
     ;   true
     ).
 
-%% load_target_module_verified(+Target, +Module, +Base)
-load_target_module_verified(Target, Module, Base) :-
+nested_helper_missing(Module, Dir) :-
+    target_module_nested_depends(Module, RelPaths),
+    member(Rel, RelPaths),
+    atomic_list_concat([Dir, '/', Rel], Path),
+    atom_concat(Path, '.pl', PathPl),
+    \+ (exists_source(Path) ; exists_file(Path) ; exists_file(PathPl)).
+
+%% load_closure_verified(+Target, +RootModule)
+%  Load peer deps before Root in dependency order; each module is verified
+%  individually. Never certify a module from module_property(file(_)) alone.
+load_closure_verified(Target, RootModule) :-
+    target_module_closure_set(RootModule, All),
+    topological_target_modules(All, Order),
+    maplist(load_one_module_verified(Target), Order).
+
+%% topological_target_modules(+Modules, -Order)
+%  Kahn-style order: a module appears after every peer it depends on.
+topological_target_modules(Modules, Order) :-
+    sort(Modules, Ms),
+    topological_target_modules_(Ms, [], Order).
+
+topological_target_modules_([], Acc, Order) :-
+    reverse(Acc, Order).
+topological_target_modules_(Remaining, Acc, Order) :-
+    select(M, Remaining, Rest),
+    \+ (target_module_depends(M, Deps),
+        member(D, Deps),
+        memberchk(D, Remaining)),
+    !,
+    topological_target_modules_(Rest, [M|Acc], Order).
+topological_target_modules_(Remaining, Acc, Order) :-
+    % Cycle or missing edge declaration: fall back to Remaining ++ Acc order.
+    append(Acc, Remaining, Order0),
+    reverse(Order0, Order).
+
+load_one_module_verified(Target, Module) :-
+    module_expected_base(Module, Base),
+    (   absolute_file_name(Base, AbsPath,
+                           [file_type(prolog), access(read), file_errors(fail)])
+    ->  time_file(AbsPath, Mtime),
+        (   failed_target_source(Module, AbsPath, Reason)
+        ->  report_target_load_failed(Target, [previously_failed(Reason)])
+        ;   verified_target_source(Module, AbsPath, Mtime)
+        ->  true
+        ;   load_target_module_verified(Target, Module, Base, AbsPath, Mtime)
+        )
+    ;   report_target_unavailable(Target)
+    ).
+
+%% load_target_module_verified(+Target, +Module, +Base, +AbsPath, +Mtime)
+load_target_module_verified(Target, Module, Base, AbsPath, Mtime) :-
     setup_call_cleanup(
         asserta((user:message_hook(Term, Kind, Lines) :-
                     capture_target_load_message(Term, Kind, Lines),
@@ -464,39 +568,55 @@ load_target_module_verified(Target, Module, Base) :-
                           fail
                       ))
             ->  true
-            ;   findall(I, captured_load_issue(I), Issues0),
-                (   Issues0 = []
-                ->  report_target_load_failed(Target, [load_failed])
-                ;   (   member(exception(error(existence_error(source_sink, _), _)), Issues0)
-                    ->  report_target_unavailable(Target)
-                    ;   report_target_load_failed(Target, Issues0)
-                    )
-                )
+            ;   true
             ),
             findall(I, captured_load_issue(I), Issues),
             (   Issues = []
-            ->  mark_loaded_closure_verified(Module)
+            ->  (   target_module_appears_sound(Module)
+                ->  retractall(verified_target_source(Module, AbsPath, _)),
+                    assertz(verified_target_source(Module, AbsPath, Mtime))
+                ;   Reason = [unsound_after_load],
+                    record_failed_source(Module, AbsPath, Reason),
+                    report_target_load_failed(Target, Reason)
+                )
             ;   (   member(exception(error(existence_error(source_sink, _), _)), Issues)
                 ;   member(missing_source(_), Issues)
                 )
-            ->  report_target_unavailable(Target)
-            ;   report_target_load_failed(Target, Issues)
+            ->  record_failed_source(Module, AbsPath, Issues),
+                report_target_unavailable(Target)
+            ;   record_failed_source(Module, AbsPath, Issues),
+                report_target_load_failed(Target, Issues)
             )
         ),
         erase(HookRef)
     ).
 
-%% mark_loaded_closure_verified(+Module)
-%  Cache Module and any peer deps that now have a source file as verified.
-mark_loaded_closure_verified(Module) :-
-    target_module_closure_set(Module, Deps),
-    forall(
-        member(D, Deps),
-        (   module_property(D, file(_)),
-            \+ verified_target_module(D)
-        ->  assertz(verified_target_module(D))
-        ;   true
-        )
+%% target_module_appears_sound(+Module)
+%  After a clean load, require the module exists with a file and — when the
+%  module is advertised for compile_to_target — has compile_predicate/3, or
+%  otherwise at least one public predicate.
+target_module_appears_sound(Module) :-
+    module_property(Module, file(_)),
+    (   current_predicate(Module:compile_predicate/3)
+    ;   current_predicate(Module:compile_predicate_to_go/3)
+    ;   current_predicate(Module:compile_predicate_to_rust/3)
+    ;   current_predicate(Module:compile_predicate_to_typr/3)
+    ;   module_property(Module, exports(Exports)),
+        Exports \= []
+    ).
+
+record_failed_source(Module, AbsPath, Reason) :-
+    retractall(verified_target_source(Module, AbsPath, _)),
+    retractall(failed_target_source(Module, AbsPath, _)),
+    assertz(failed_target_source(Module, AbsPath, Reason)).
+
+record_failed_missing(Module) :-
+    module_expected_base(Module, Base),
+    (   absolute_file_name(Base, AbsPath,
+                           [file_type(prolog), access(none), file_errors(fail)])
+    ->  record_failed_source(Module, AbsPath, [missing_file])
+    ;   atomic_list_concat([Base, '.pl'], Guess),
+        record_failed_source(Module, Guess, [missing_file])
     ).
 
 capture_target_load_message(error(existence_error(source_sink, Path), _), error, _) :-
@@ -508,10 +628,15 @@ capture_target_load_message(error(syntax_error(Desc), Context), error, _) :-
 capture_target_load_message(error(Formal, Context), error, _) :-
     !,
     assertz(captured_load_issue(error(Formal, Context))).
+capture_target_load_message(_Term, error, Lines) :-
+    !,
+    flatten_message_lines(Lines, Text),
+    assertz(captured_load_issue(error_message(Text))).
 capture_target_load_message(_Term, warning, Lines) :-
     message_lines_indicate_directive_failed(Lines),
     !,
-    assertz(captured_load_issue(directive_failed)).
+    flatten_message_lines(Lines, Text),
+    assertz(captured_load_issue(directive_failed_warning(Text))).
 capture_target_load_message(_, _, _) :-
     fail.
 
@@ -519,10 +644,14 @@ message_lines_indicate_directive_failed(Lines) :-
     flatten_message_lines(Lines, Text),
     (   sub_atom(Text, _, _, _, 'directive) failed')
     ;   sub_atom(Text, _, _, _, 'Failed to load')
+    ;   sub_atom(Text, _, _, _, 'directive failed')
+    ;   (   sub_atom(Text, _, _, _, 'failed'),
+            sub_atom(Text, _, _, _, 'directive')
+        )
     ).
 
 flatten_message_lines(Lines, Atom) :-
-    with_output_to(atom(Atom), write_term(Lines, [max_depth(20)])).
+    with_output_to(atom(Atom), write_term(Lines, [max_depth(40)])).
 
 %% report_target_unavailable(+Target)
 report_target_unavailable(Target) :-

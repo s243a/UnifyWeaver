@@ -2,7 +2,7 @@
 % SPDX-License-Identifier: MIT OR Apache-2.0
 % Copyright (c) 2025 John William Creighton (@s243a)
 %
-% Regression tests for lazy target module loading (Dot review round 1).
+% Regression tests for lazy target module loading (Dot review rounds 1–2).
 %
 % Run from repo root:
 %   swipl -q -g "consult('tests/core/test_lazy_target_loading'),
@@ -25,13 +25,30 @@ setup_person_fact :-
 cleanup_person_fact :-
     retractall(user:person(_)).
 
-catch_error(Goal, Error) :-
-    catch(Goal, Error, true),
-    nonvar(Error).
+run_fresh(Label, GoalPred) :-
+    format(atom(G),
+           'consult(\'tests/core/lazy_target_subprocess_goals\'), lazy_target_subprocess_goals:~w',
+           [GoalPred]),
+    process_create(path(swipl),
+        ['-q', '-g', G, '-t', 'halt(1)'],
+        [process(PID), stdout(pipe(Out)), stderr(pipe(Err))]),
+    read_stream_to_codes(Out, OutCodes),
+    read_stream_to_codes(Err, ErrCodes),
+    close(Out),
+    close(Err),
+    process_wait(PID, Status),
+    (   Status == exit(0)
+    ->  true
+    ;   atom_codes(OA, OutCodes),
+        atom_codes(EA, ErrCodes),
+        format(user_error, 'FRESH FAIL ~w status=~w~nstdout=~w~nstderr=~w~n',
+               [Label, Status, OA, EA]),
+        fail
+    ).
 
 :- begin_tests(lazy_target_loading).
 
-% (a) compiler_driver + bash must not load other targets from disk.
+% compiler_driver + bash must not load other targets; output matches main baseline.
 test(bash_does_not_load_other_targets, [
     setup(setup_person_fact),
     cleanup(cleanup_person_fact)
@@ -45,11 +62,11 @@ test(bash_does_not_load_other_targets, [
     \+ module_loaded_from_file(wat_target),
     \+ module_loaded_from_file(llvm_target),
     once(recursive_compiler:compile_recursive(person/1, [target(bash)], BashCode)),
-    code_matches_expected(bash, BashCode),
+    code_matches_baseline(bash, BashCode),
     \+ module_loaded_from_file(go_target),
     \+ target_registry:verified_target_module(go_target).
 
-% (b) go / csharp / wat on demand with meaningful output.
+% On-demand loads with pinned baselines from main @ 646fef85.
 test(go_loads_on_demand, [
     setup(setup_person_fact),
     cleanup(cleanup_person_fact)
@@ -57,7 +74,7 @@ test(go_loads_on_demand, [
     use_module('src/unifyweaver/core/compiler_driver'),
     once(recursive_compiler:compile_recursive(person/1, [target(go)], GoCode)),
     target_registry:verified_target_module(go_target),
-    code_matches_expected(go, GoCode).
+    code_matches_baseline(go, GoCode).
 
 test(csharp_chain_loads_on_demand, [
     setup(setup_person_fact),
@@ -67,7 +84,7 @@ test(csharp_chain_loads_on_demand, [
     once(recursive_compiler:compile_recursive(person/1, [target(csharp)], CsCode)),
     target_registry:verified_target_module(csharp_target),
     target_registry:verified_target_module(csharp_native_target),
-    code_matches_expected(csharp, CsCode).
+    code_matches_baseline(csharp, CsCode).
 
 test(wat_chain_loads_llvm, [
     setup(setup_person_fact),
@@ -77,118 +94,54 @@ test(wat_chain_loads_llvm, [
     once(recursive_compiler:compile_recursive(person/1, [target(wat)], WatCode)),
     target_registry:verified_target_module(wat_target),
     target_registry:verified_target_module(llvm_target),
-    code_matches_expected(wat, WatCode).
+    code_matches_baseline(wat, WatCode).
 
-% (c) ONE process: omitted go + omitted llvm via temp tree; bash still works.
-test(one_process_omitted_go_and_llvm_then_bash, [
-    setup(setup_person_fact),
-    cleanup(cleanup_person_fact)
-]) :-
-    use_module('src/unifyweaver/core/compiler_driver'),
-    with_omitted_targets(['go_target.pl', 'llvm_target.pl'],
-        (   catch_error(
-                recursive_compiler:compile_recursive(person/1, [target(go)], _),
-                EGo),
-            EGo = error(target_unavailable(go), _),
-            catch_error(
-                recursive_compiler:compile_recursive(person/1, [target(wat)], _),
-                EWat),
-            EWat = error(target_unavailable(wat), _),
-            once(recursive_compiler:compile_recursive(person/1, [target(bash)], BashCode)),
-            code_matches_expected(bash, BashCode),
-            \+ target_registry:verified_target_module(go_target),
-            \+ target_registry:verified_target_module(wat_target),
-            \+ target_registry:verified_target_module(llvm_target)
-        )).
+% Fresh process, staged layout: omit go+llvm → unavailable; bash baseline ok.
+test(one_process_omitted_go_and_llvm_then_bash, []) :-
+    run_fresh(omitted_go_llvm_bash, goal_omitted_go_llvm_bash).
 
-% Broken target → target_load_failed in a fresh process (no prior go load);
-% retry with a good tree in a second fresh process succeeds.
-test(broken_target_then_retry, []) :-
-    process_create(path(swipl),
-        ['-q', '-g',
-         'consult(\'tests/core/lazy_target_subprocess_goals\'), lazy_target_subprocess_goals:goal_broken_go',
-         '-t', 'halt(1)'],
-        [process(P1), stdout(null), stderr(pipe(E1))]),
-    process_wait(P1, S1),
-    close(E1),
-    assertion(S1 == exit(0)),
-    process_create(path(swipl),
-        ['-q', '-g',
-         'consult(\'tests/core/lazy_target_subprocess_goals\'), lazy_target_subprocess_goals:goal_retry_go',
-         '-t', 'halt(1)'],
-        [process(P2), stdout(null), stderr(pipe(E2))]),
-    process_wait(P2, S2),
-    close(E2),
-    assertion(S2 == exit(0)).
+% Same-process double reject: syntax error (exports present).
+test(broken_go_syntax_twice_same_process, []) :-
+    run_fresh(broken_syntax_twice, goal_broken_go_syntax_twice).
 
-% Extension contract: unregistered target with registered hooks still works.
-test(extension_hooks_without_registry, []) :-
-    process_create(path(swipl),
-        ['-q', '-g',
-         'consult(\'tests/core/lazy_target_subprocess_goals\'), lazy_target_subprocess_goals:goal_extension_hooks',
-         '-t', 'halt(1)'],
-        [process(PID), stdout(null), stderr(pipe(Err))]),
-    process_wait(PID, Status),
-    close(Err),
-    assertion(Status == exit(0)).
+% Same-process double reject: :- fail. directive (warning path on SWI 9.0.4).
+test(broken_go_fail_directive_twice_same_process, []) :-
+    run_fresh(broken_fail_twice, goal_broken_go_fail_directive_twice).
 
-% load_all_compiler_targets makes hooks callable (not just modules present).
-test(load_all_compiler_targets_hooks_callable, []) :-
-    use_module('src/unifyweaver/core/target_registry'),
-    target_registry:load_all_compiler_targets,
-    assertion(target_registry:verified_target_module(go_target)),
-    assertion(target_registry:verified_target_module(awk_target)),
-    % Require at least one render or advanced hook clause per target.
-    assertion((
-        clause(clause_body_analysis:render_guard_condition(go, _, _, _), _)
-    ;   clause(clause_body_analysis:render_output_goal(go, _, _, _, _, _), _)
-    ;   clause(linear_recursion:compile_linear_pattern(go, _, _, _, _, _, _, _), _)
-    ;   clause(tail_recursion:compile_tail_pattern(go, _, _, _, _, _, _, _, _), _)
-    )),
-    assertion((
-        clause(clause_body_analysis:render_guard_condition(awk, _, _, _), _)
-    ;   clause(clause_body_analysis:render_output_goal(awk, _, _, _, _, _), _)
-    )).
+% Fresh intact process retry after a prior broken-tree process.
+test(broken_target_then_retry_fresh, []) :-
+    run_fresh(retry_go_fresh, goal_retry_go_fresh).
 
-% Hook precedence: different first-load orders keep target-specific hooks.
+% Missing transitive HELPER → target_unavailable(go).
+test(missing_transitive_helper_go, []) :-
+    run_fresh(missing_helper, goal_missing_helper_go).
+
+% Extension: compile_expression through specific custom hook; registered
+% targets still require verified load.
+test(extension_hooks_compile_expression, []) :-
+    run_fresh(extension_compile, goal_extension_compile_expression).
+
+% load_all then actually invoke hooks; check distinctive go vs awk output.
+test(load_all_compiler_targets_invoke_hooks, []) :-
+    run_fresh(load_all_hooks, goal_load_all_invoke_hooks).
+
+% Hook precedence across first-load orders (selected output, not clause/2).
 test(hook_precedence_load_orders, []) :-
-    process_create(path(swipl),
-        ['-q', '-g',
-         'consult(\'tests/core/lazy_target_subprocess_goals\'), lazy_target_subprocess_goals:goal_hooks_order_go_awk',
-         '-t', 'halt(1)'],
-        [process(P1), stdout(null), stderr(pipe(E1))]),
-    process_wait(P1, S1),
-    close(E1),
-    assertion(S1 == exit(0)),
-    process_create(path(swipl),
-        ['-q', '-g',
-         'consult(\'tests/core/lazy_target_subprocess_goals\'), lazy_target_subprocess_goals:goal_hooks_order_awk_go',
-         '-t', 'halt(1)'],
-        [process(P2), stdout(null), stderr(pipe(E2))]),
-    process_wait(P2, S2),
-    close(E2),
-    assertion(S2 == exit(0)).
+    run_fresh(hooks_go_awk, goal_hooks_order_go_awk),
+    run_fresh(hooks_awk_go, goal_hooks_order_awk_go).
+
+% Normalized baselines in both first-load orders.
+test(baselines_both_load_orders, []) :-
+    run_fresh(baseline_bash_go, goal_baseline_order_bash_go),
+    run_fresh(baseline_go_bash, goal_baseline_order_go_bash).
 
 % csharp_query is not advertised for compile_to_target/4.
 test(csharp_query_not_compile_to_target, []) :-
     use_module('src/unifyweaver/core/target_registry'),
     \+ target_registry:target_module(csharp_query, _).
 
-% Full-install with compatibility helper (fresh process).
+% Compatibility helper + hook exercise + baselines.
 test(full_install_load_order_compat_helper, []) :-
-    process_create(path(swipl),
-        ['-q', '-g',
-         'consult(\'tests/core/lazy_target_subprocess_goals\'), lazy_target_subprocess_goals:goal_compat_helper',
-         '-t', 'halt(1)'],
-        [process(PID), stdout(null), stderr(pipe(Err))]),
-    read_stream_to_codes(Err, Codes),
-    close(Err),
-    process_wait(PID, Status),
-    (   Status == exit(0)
-    ->  true
-    ;   atom_codes(A, Codes),
-        format(user_error, 'compat helper process failed: ~w~n~w~n', [Status, A]),
-        fail
-    ).
+    run_fresh(compat_helper, goal_compat_helper_hooks).
 
 :- end_tests(lazy_target_loading).

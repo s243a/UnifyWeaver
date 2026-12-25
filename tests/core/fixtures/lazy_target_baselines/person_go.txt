@@ -1,0 +1,17 @@
+package main
+
+import (
+	"fmt"
+	"sync"
+)
+
+func main() {
+
+	facts := map[string]bool{
+		"alice": true,
+	}
+
+	for key := range facts {
+		fmt.Println(key)
+	}
+}
