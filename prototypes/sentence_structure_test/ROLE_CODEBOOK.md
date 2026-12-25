@@ -13,7 +13,7 @@ One JSON object per marked word, one per line:
 | `to` | Who or where it goes to, or who it is for: sold **to**, supplied **to**, trained **for**, shipped **into** |
 | `from` | Where or whom it comes from |
 | `place` | Where the action happens: sold **in**, held **at** |
-| `status` | `fact` (happens or happened), `planned` (planned, proposed, agreed but not done, possible), `negated` (did not, stopped, was banned), `unclear` |
+| `status` | `fact` (it happens or happened, even if it has ended or was cut back), `planned` (planned, proposed, agreed but not done, possible), `negated` (it did not happen), `unclear` |
 
 - Copy the words of the sentence. Keep a phrase whole when it says who or where: "the port of Hamburg in Germany", "German carmakers".
 - Leave a slot `""` when the sentence doesn't say it.
@@ -28,6 +28,6 @@ Settled after the practice run:
 - **"Support for X", "funding of X":** X is `acted`.
 - **Trade partners:** "export partners: Italy" gives `to`, "import partners" gives `from`.
 - **Unexplained "the country", "the mine", "the project"** are `"?"`, like *the company*.
-- **Status:** a purpose, an ability or a plan is `planned`. Doubt about a past event is `unclear`. Halted or restricted is `negated`. Merely reduced is `fact`. Bare titles and headings are `unclear`, and lists of facts are `fact`.
+- **Status:** a purpose, an ability or a plan is `planned`. Doubt about a past event is `unclear`. Something that did happen is `fact`, also when it was later halted, restricted or reduced. `negated` is only for what did not happen. Bare titles and headings are `unclear`, and lists of facts are `fact`.
 - **A route** ("via Berbera") goes in `place`.
 - **Shorten a long list** only by dropping percentages and asides. Keep every name.

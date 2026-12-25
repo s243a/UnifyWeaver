@@ -7,11 +7,35 @@ A query's words (words_*.json) are written from its sentence alone:
 The open side is what the query asks to have named, such as the exporting country.
 An action seen from the other side, such as import for export, has its own row.
 """
+import json
+import os
 import random
 import re
 
 SLOTS = ('doer', 'acted', 'to', 'from', 'place')
 FOR, UNKNOWN, AGAINST = 'for', 'unknown', 'against'
+
+
+def load_words(path):
+    """The queries of one half. Fails unless they are exactly the eligible queries they should be."""
+    words = json.load(open(path), object_pairs_hook=unique)
+    here = os.path.dirname(os.path.abspath(path))
+    rows = json.load(open(f'{here}/eligible_queries.json'))
+    half = os.path.basename(path)[len('words_'):-len('.json')]
+    allowed = {str(r['event_id']) for r in rows if r['half'] == half}
+    assert set(words) == allowed if half == 'test' else set(words) <= allowed, path
+    for event, w in words.items():
+        assert set(w) == {'anchor', 'thing', 'actions'} and w['actions'], event
+        for pattern, *slots in w['actions']:
+            re.compile(pattern)
+            assert len(slots) == 3 and all(set(s) <= set(SLOTS) for s in slots), (event, slots)
+            assert slots[0] and slots[2] and bool(slots[1]) == bool(w['thing']), (event, slots)
+    return words
+
+
+def unique(pairs):
+    assert len({k for k, _ in pairs}) == len(pairs), 'a key is repeated'
+    return dict(pairs)
 
 
 def find(pattern, text):
@@ -45,13 +69,15 @@ def fits(slots, pattern, role):
         return None
     if any(settled(role[s]) for s in slots):
         return False
-    # The expected place is empty. It is a clear mismatch only if the word fills another one.
-    elsewhere = any(settled(role[s]) and find(pattern, role[s]) for s in SLOTS if s not in slots)
-    return False if elsewhere else None
+    return None  # "India exports tea" does not say where to
 
 
 def verdict(words, text, roles):
-    """Compare one set of roles per occurrence with the query."""
+    """Compare one set of roles per occurrence with the query.
+
+    An occurrence is a mismatch only when every check is settled and at least one fails.
+    This matches roles, words and status. It does not check the kind of thing on the open side.
+    """
     outcomes = []
     for (_, _, anchor, thing, opened), role in zip(occurrences(words, text), roles, strict=True):
         checks = [fits(anchor, words['anchor'], role)]
@@ -59,8 +85,7 @@ def verdict(words, text, roles):
             checks.append(fits(thing, words['thing'], role))
         checks.append(any(settled(role[s]) for s in opened) or None)
         checks.append({'fact': True, 'planned': False, 'negated': False}.get(role['status']))
-        outcomes.append(FOR if all(c is True for c in checks)
-                        else AGAINST if any(c is False for c in checks) else UNKNOWN)
+        outcomes.append(UNKNOWN if None in checks else FOR if all(checks) else AGAINST)
     if FOR in outcomes:
         return FOR
     return AGAINST if outcomes and all(o == AGAINST for o in outcomes) else UNKNOWN

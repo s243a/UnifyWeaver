@@ -16,6 +16,39 @@ T_975 = {1: 12.706, 2: 4.303, 3: 3.182, 4: 2.776, 5: 2.571, 6: 2.447, 7: 2.365, 
          11: 2.201, 12: 2.179, 13: 2.160, 14: 2.145}
 
 
+POLICIES = (("can't tell = not right", {'yes'}), ("can't tell = right", {'yes', 'unsure'}))
+
+
+def read_labels(path, count, partial=False):
+    """{pair: answer}. Fails on a repeated, unknown, missing or misspelt row."""
+    out = {}
+    for line in filter(str.strip, open(path)):
+        r = json.loads(line)
+        assert r['n'] in range(count) and r['n'] not in out, (path, r)
+        assert r['right'] in ('yes', 'no', 'unsure'), (path, r)
+        out[r['n']] = r['right']
+    assert partial or len(out) == count, f'{path}: {count - len(out)} pairs have no label'
+    return out
+
+
+def load_run(run):
+    """The rankings and the pool, checked against each other."""
+    order = json.load(open(f'{run}/rankings.json'))
+    key = [tuple(k) for k in json.load(open(f'{run}/judge_key.json'))]
+    assert len(set(key)) == len(key), 'a pair is in the pool twice'
+    for e, arms in order.items():
+        assert len({frozenset(ids) for ids in arms.values()}) == 1, f'{e}: arms rank different sets'
+        assert all(len(set(ids)) == len(ids) for ids in arms.values()), f'{e}: repeated sentence'
+    assert set(key) == {(e, s) for e in order for ids in order[e].values() for s in ids[:10]}
+    return order, key
+
+
+def families(path):
+    rows = json.load(open(path))
+    assert len({q['event_id'] for q in rows}) == len(rows)
+    return {str(q['event_id']): q['action'] for q in rows}
+
+
 def decide(low, high, estimate):
     if high < DELTA:
         return 'no useful gain'
@@ -64,17 +97,11 @@ def main():
     p.add_argument('labels')
     p.add_argument('--query-out')
     a = p.parse_args()
-    family = {str(q['event_id']): q['action'] for q in json.load(open(a.eligible))}
-    order = json.load(open(f'{a.run}/rankings.json'))
-    key = [tuple(k) for k in json.load(open(f'{a.run}/judge_key.json'))]
-    label = {}
-    for line in open(a.labels):
-        r = json.loads(line)
-        assert r['right'] in ('yes', 'no', 'unsure') and key[r['n']] not in label, r
-        label[key[r['n']]] = r['right']
-    assert set(label) == set(key), f'{len(set(key) - set(label))} pairs have no label'
+    family = families(a.eligible)
+    order, key = load_run(a.run)
+    label = {key[n]: right for n, right in read_labels(a.labels, len(key)).items()}
     arms = list(next(iter(order.values())))
-    for name, counts in (("can't tell = not right", {'yes'}), ("can't tell = right", {'yes', 'unsure'})):
+    for name, counts in POLICIES:
         right = {k for k, v in label.items() if v in counts}
         per = precision(order, right, arms)
         print(f'== {name}: {len(order)} queries, {len(right)} right of {len(key)} pairs')

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 """Rank single sentences for each query by cosine and keep the top 50.
 
-    python3 retrieve.py RELEVER_DIR MODEL_DIR OUT_DIR EVENT_ID [EVENT_ID ...]
+    python3 retrieve.py RELEVER_DIR MODEL_DIR OUT_DIR WORDS.json [EVENT_ID ...]
 
 MODEL_DIR holds all-MiniLM-L6-v2 as model.onnx and tokenizer.json. Reads which paragraphs
 RELEVER judged for a query. Writes OUT_DIR/EVENT_ID.json, about a minute each on 4 cores.
-Never reads whether a paragraph was judged right.
+Never reads whether a paragraph was judged right. Stops if any input differs from inputs.json,
+a judged paragraph is missing, or a cosine is not a number.
 """
 import glob
 import gzip
@@ -18,11 +19,14 @@ from concurrent.futures import ProcessPoolExecutor
 import numpy as np
 import spacy
 
-DEPTH, SHORTEST, LONGEST = 50, 8, 70
+import arms
+import manifest
+
+DEPTH, (SHORTEST, LONGEST) = manifest.SETTINGS['depth'], manifest.SETTINGS['words_per_sentence']
 
 
 def judged(root, event):
-    return {json.loads(line)['id'] for f in glob.glob(f'{root}/data/labels/{event:04d}/*')
+    return {json.loads(line)['id'] for f in manifest.label_files(root, event)
             for line in open(f)}
 
 
@@ -49,7 +53,7 @@ class Encoder:
         import onnxruntime
         from tokenizers import Tokenizer
         self.tokenizer = Tokenizer.from_file(f'{folder}/tokenizer.json')
-        self.tokenizer.enable_truncation(256)
+        self.tokenizer.enable_truncation(manifest.SETTINGS['max_tokens'])
         self.tokenizer.enable_padding()
         options = onnxruntime.SessionOptions()
         options.intra_op_num_threads = os.cpu_count()
@@ -71,8 +75,15 @@ class Encoder:
         return out
 
 
-def main(root, model, target, events):
-    queries = {q['event_id']: q['sentence']
+def main(root, model, target, words, *events):
+    expected = json.load(open(f'{manifest.HERE}/inputs.json'))
+    actual = manifest.build(root, model)
+    assert actual == expected, ('the inputs are not the locked ones',
+                                {k: actual[k] for k in actual if actual[k] != expected.get(k)})
+    known = arms.load_words(words)
+    events = list(events) or sorted(known, key=int)
+    assert set(events) <= set(known) and len(set(events)) == len(events), events
+    queries = {str(q['event_id']): q['sentence']
                for q in json.load(open(f'{root}/data/queries/queries.json'))}
     need = {e: judged(root, e) for e in events}
     every = set().union(*need.values())
@@ -81,18 +92,21 @@ def main(root, model, target, events):
         jobs = [(p, every) for p in sorted(glob.glob(f'{root}/data/corpus/*.gz'))]
         for part in pool.map(scan, jobs):
             paragraphs.update(part)
+    assert every <= set(paragraphs), f'{len(every - set(paragraphs))} judged paragraphs are missing'
     encode = Encoder(model)
     os.makedirs(target, exist_ok=True)
     for event in events:
         first = {}
         for pid in sorted(need[event]):
-            for sid, text in paragraphs.get(pid, []):
+            for sid, text in paragraphs[pid]:
                 if text not in first or sid < first[text]:
                     first[text] = sid
         rows = sorted((sid, text) for text, sid in first.items())
         began = time.time()
         # Rounded so that the same sentence order comes out on another CPU.
-        cosine = np.round(encode([t for _, t in rows]) @ encode([queries[event]])[0], 5)
+        cosine = np.round(encode([t for _, t in rows]) @ encode([queries[event]])[0],
+                          manifest.SETTINGS['cosine_decimals'])
+        assert np.isfinite(cosine).all() and np.abs(cosine).max() <= 1.0001, event
         top = sorted(range(len(rows)), key=lambda i: (-cosine[i], rows[i][0]))[:DEPTH]
         result = {'query': queries[event], 'sentences': len(rows),
                   'seconds': round(time.time() - began, 1),
@@ -103,4 +117,4 @@ def main(root, model, target, events):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1], sys.argv[2], sys.argv[3], [int(a) for a in sys.argv[4:]])
+    main(*sys.argv[1:])

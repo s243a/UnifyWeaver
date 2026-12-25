@@ -10,6 +10,7 @@ Inputs to [`G2_SENTENCE_STRUCTURE_TEST_PLAN.md`](../../docs/proposals/G2_SENTENC
 | `trial_codes.csv` | Two blind readers' codes for 148 sentences from 15 development queries, with no text |
 | `summarize_trial.py`, `trial_summary.txt` | The counts quoted in the plan |
 | `words_development.json`, `words_test.json` | Words and expected roles per query, written from the query sentence alone |
+| `manifest.py`, `inputs.json` | Settings, versions and hashes every run is checked against |
 | `retrieve.py` | Top 50 sentences per query by cosine |
 | `arms.py`, `parse_roles.py` | The matching rule and arms, and roles from spaCy |
 | `packets.py` | Blind packets for the role readers and the judges |
@@ -26,10 +27,10 @@ python3 summarize_trial.py
 The test itself, in order (`RUN` is any folder):
 
 ```bash
-pip install onnxruntime==1.32.0 tokenizers==0.23.3 && python3 -m spacy download en_core_web_md   # 3.8.0
+pip install numpy==2.5.5 onnxruntime==1.32.0 tokenizers==0.23.3 && python3 -m spacy download en_core_web_md   # 3.8.0
 curl -O https://chroma-onnx-models.s3.amazonaws.com/all-MiniLM-L6-v2/onnx.tar.gz
 # SHA-256 913d7300ceae3b2dbc2c50d1de4baacab4be7b9380491c27fab7418616a16ec3
-python3 retrieve.py RELEVER_DIR onnx RUN/cand $(jq -r keys[] words_test.json)     # 1 min a query on 4 cores
+python3 retrieve.py RELEVER_DIR onnx RUN/cand words_test.json                     # 1 min a query on 4 cores
 python3 packets.py roles words_test.json RUN/cand RUN                             # two readers fill roles_A, roles_B
 python3 packets.py judge words_test.json RUN/cand RUN/roles_A.jsonl RUN/roles_B.jsonl RUN
 python3 audit.py pick RUN RUN/judge_A.jsonl RUN/judge_B.jsonl > RUN/audit_items.json

@@ -55,7 +55,9 @@ So a words-only filter lets through about as many wrong structures as right answ
 
 **One sentence is all anyone gets.** The encoder, every arm and every judge see the same sentence and no title. If the sentence needs the title or an earlier sentence to say who acts, its roles are *unknown* and it does not count as right.
 
-**Frozen before retrieval:** ties in cosine go to the lower sentence id. A list shorter than 10 still divides by 10. A sentence the judge can't decide counts as not right, and the result is repeated with it counted as right. Sentences that appear for both development and test queries are listed.
+**Frozen before retrieval:** ties in cosine go to the lower sentence id. A list shorter than 10 still divides by 10. A sentence the judge can't decide counts as not right, and the result is repeated with it counted as right. Sentences that appear for both development and test queries are listed. Cosines are rounded to 5 decimals before ranking, so that another CPU gives the same order.
+
+**Locked inputs.** [`inputs.json`](../../prototypes/sentence_structure_test/inputs.json) holds the settings, package versions and hashes of the model, tokenizer, RELEVER files and word lists. The run stops if one differs, or if a query, paragraph, role or label is missing or repeated.
 
 ## 3. The arms
 
@@ -71,7 +73,8 @@ An arm sorts by tier first and by cosine inside a tier, so there is no weight to
 | Shuffled roles | Gold roles with the two sides swapped at random | Does the structure carry the gain? |
 
 - **Unknown falls back to words.** A sentence the parser can't read is never dropped, and no query is left out.
-- **Only a clear mismatch is *against*.** Every occurrence of the action must have its roles filled in and undisputed, and none may state the query. Anything missing or disputed is *unknown*.
+- **Only a clear mismatch is *against*.** In every occurrence of the action, each role the query needs must be filled in, and at least one must not fit. Anything missing, unclear or disputed is *unknown*. "India exports tea to Kenya" is against *exports to India*; "India exports tea" is unknown.
+- **What the gold arm checks.** Roles, words and status, not the kind of thing: it can't tell a development fund from a climate fund. It is not a perfect reader.
 - **Promotion and demotion are also shown apart:** once with only *for* moving sentences, once with both. This is descriptive.
 - **No cross-encoder arm.** An earlier draft had one. Its files are on the same blocked host, so whether an ordinary cheap re-ranker does as well stays open.
 - **The G1 grammar is reported apart.** Its toy word list reads few of these sentences, if any. That is a coverage number, not an arm.
@@ -91,10 +94,11 @@ If a labeller marks "this sentence states the query", that already is the right 
 **John chose the audit on 2026-12-25,** before any test sentence was retrieved. The result may be called *model-labelled with a human audit*, not *checked by a person*.
 
 1. Two Claude readers judge every pair in the pool, blind to arm and rank and to each other.
-2. John judges about 200 pairs without seeing the readers' answers, in one shuffled list: **every pair where they differ**, then **pairs in the top 10 of only one of the two main arms**, since only those can move the result, then at least 40 others. If the second group doesn't fit, it is drawn at random, one query at a time.
+2. John judges about 200 pairs without seeing the readers' answers, in one shuffled list: **every pair where they differ**, then **every pair in the top 10 of only one of the two main arms**, then others at random up to 200. Pairs in both top 10s cancel, so if he judges all of the second group, no model label is left in the main result. The other scores still rest on the models. If the first two groups pass 230, the second is drawn at random, spread over the readers' *yes* and *no* and over the two arms.
 3. John's answer replaces the readers' wherever he gave one.
-4. The report gives his error rate for the readers, for *yes* and *no* apart, and the 95% interval.
-5. **Could label errors change the decision?** In the pairs he didn't see, flip labels at random at the rates he found, 1,000 times, and score again. The report says how often the decision changes. It also says how many of the pairs that can move the result he saw.
+4. Where he can't tell, the pair is scored both ways, like the readers' own.
+5. The report says how often he differs from the readers, with the counts seen and eligible, for *yes* and *no* and for the two groups apart.
+6. **If some moving pairs stay unseen,** the report gives the result with all their labels as bad and as good as possible. It also flips them at random at the rates seen on moving pairs, 1,000 times. That is an assumption, not an error bar. One label moves the result by 0.0025.
 
 ## 5. The measure and the decision
 
@@ -114,7 +118,7 @@ With only 15 families that interval is rough. Two checks go beside it: the estim
 
 **What 40 queries can settle.** If the gain varies between queries with a standard deviation near 0.2, the half-width is about 1.96 × 0.2 / √40 = 0.06. That spread is a guess, and families make it wider. Only a large gain would be settled. New queries written for the purpose would not fix this, because they are not independent. They could be a separate diagnostic.
 
-**Also reported:** precision@10 for every arm, lower and upper bounds for recall and for the best possible top 10 (only the pooled sentences are judged, so neither is exact), coverage of the parser and of G1, queries with no right sentence, changes that hurt, and CPU time per query.
+**Also reported:** precision@10 for every arm, lower and upper bounds for recall and for the best possible top 10, within the frozen 50 only. Those come from the paragraphs RELEVER judged, so this is not recall over Wikipedia. Also: coverage of the parser and of G1, queries with no right sentence, changes that hurt, and CPU time per query.
 
 ## 6. Practice run
 
@@ -123,12 +127,14 @@ Twelve development queries went through every step once, to find bugs. **These n
 | | Count |
 |---|---|
 | Sentences in the top 50 that pass the word check | 152 of 600 |
-| Two role readers lead to the same verdict | 143 of 152 |
-| Two judges give the same answer | 199 of 204 |
-| Pairs in the pool, of which right | 206, 27 |
-| Pairs that can move the main result | 68 |
+| Two role readers lead to the same verdict | 144 of 152 |
+| Two judges give the same answer, before the last rule change | 199 of 204 |
+| Pairs in the pool, of which right | 201, 27 |
+| Pairs that can move the main result | 44 |
 | Queries with no right sentence in the pool | 6 of 12 |
 
+- At this rate the test has about 150 pairs that can move the result, so they and the readers' differences should fit in John's 200.
+- Changed after dot's review: a missing role no longer counts as a mismatch, and the audit covers every pair that can move the result.
 - Changed after looking: *import* no longer matches *important*. "Imported into Germany" now counts for Germany. The larger spaCy model replaced the small one, on single made-up sentences, though both agree with the readers about equally often on these 152.
 - When the rule said *for* and the judges said no, the roles were right but the **kind of thing** was wrong: a development fund for a climate fund, or merchants for a cooperative. Word senses, not structure, would have to catch those.
 - Gold roles beat words by 0.058 in precision@10, all of it from 3 of the 12 queries. That is too few to mean anything, and it changed nothing in the plan.

@@ -13,17 +13,27 @@ import random
 import sys
 
 import arms
+import manifest
 
-SEED = 20261225
+SEED = manifest.SETTINGS['seed']
 PARSER = 'en_core_web_md'  # better than the small one on development sentences
 ARMS = ('encoder', 'words', 'word_order', 'gold', 'gold_promote', 'gold_demote', 'parsed',
         'shuffled')
 
 
 def load(words_path, folder):
-    words = json.load(open(words_path))
-    return words, {e: json.load(open(f'{folder}/{e}.json')) for e in words
-                   if os.path.exists(f'{folder}/{e}.json')}
+    """Every query of the test half must be there. Development may hold some of its queries."""
+    words = arms.load_words(words_path)
+    names = {f[:-len('.json')] for f in os.listdir(folder)}
+    assert names <= set(words), names - set(words)
+    assert names == set(words) or 'words_test' not in words_path, set(words) - names
+    found = {e: json.load(open(f'{folder}/{e}.json')) for e in words if e in names}
+    for e, f in found.items():
+        ids, cosine = [r['id'] for r in f['top']], [r['cosine'] for r in f['top']]
+        assert len(set(ids)) == len(ids) == min(manifest.SETTINGS['depth'], f['sentences']), e
+        assert sorted(zip([-c for c in cosine], ids)) == list(zip([-c for c in cosine], ids)), e
+        assert all(-1.0001 <= c <= 1.0001 for c in cosine), e
+    return words, found
 
 
 def role_items(words, found):
@@ -48,7 +58,8 @@ def read_roles(path, words, items):
         if line.strip():
             r = json.loads(line)
             assert (r['n'], r['k']) not in rows, (path, r['n'], r['k'])
-            assert set(arms.SLOTS) <= set(r), r
+            assert set(r) == {'n', 'k', 'status', *arms.SLOTS}, r
+            assert all(isinstance(r[s], str) for s in arms.SLOTS), r
             assert r['status'] in ('fact', 'planned', 'negated', 'unclear'), r
             rows[r['n'], r['k']] = r
     out = {}
