@@ -1,0 +1,43 @@
+# kernel_sizes.py (CPU, PTX simulator)
+3 patterns direct {'ops': 23214, 'lower_s': 6.3, 'rows': 124, 'agree': 124, 'parses_per_row': {0: 48, 1: 76}}
+5 patterns direct {'ops': 56474, 'lower_s': 16.4, 'rows': 124, 'agree': 124, 'parses_per_row': {0: 36, 1: 57, 2: 31}}
+3 patterns staged {'stage1_ops': 361, 'np_facts': 999, 'max_np_per_start': 3, 'stage2_ops': 2806, 'lower_s': 4.2, 'rows': 124, 'agree': 124, 'parses_per_row': {0: 48, 1: 76}}
+5 patterns staged {'stage1_ops': 361, 'np_facts': 1153, 'max_np_per_start': 3, 'stage2_ops': 5914, 'lower_s': 5.3, 'rows': 124, 'agree': 124, 'parses_per_row': {0: 36, 1: 57, 2: 31}}
+3 patterns count L 16 ops 395 outputs 1 agree 203 / 203 ambiguous 0
+5 patterns count L 16 ops 465 outputs 1 agree 202 / 202 ambiguous 63
+3 patterns marginals L 16 ops 594 outputs 52 agree 203 / 203 ambiguous 0
+5 patterns marginals L 16 ops 781 outputs 60 agree 202 / 202 ambiguous 63
+3 patterns {'options': {'levels_per_pass': 1, 'in_kernel': True}} N 617 states 25 of 1115 classes 11 maxlen 16 ops 76 max_trips 17 agree 63 / 63 accepted 46
+5 patterns {'options': {'levels_per_pass': 1, 'in_kernel': True}} N 653 states 32 of 1907 classes 11 maxlen 16 ops 76 max_trips 17 agree 63 / 63 accepted 41
+5 patterns {} N 653 states 32 of 1907 classes 11 maxlen 16 ops 542 max_trips None agree 63 / 63 accepted 41
+
+# structure_verdict.py
+320 320 ops 485 Counter({2: 235, 0: 77, 1: 8})
+
+# wordnet_filter.py report 11000 0.2
+report cosine only {'n': 10642, 'decided%': 85.6, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 30.1, 'hit5': 54.3, 'hit10': 64.0, 'hit50': 79.9, 'd1': [0.0, 0.0], 'd10': [0.0, 0.0]}
+report prune, all readings {'n': 10642, 'decided%': 85.6, 'eps%': 21.3, 'rho%': 81.7, 'list': 15.5, 'hit1': 34.8, 'hit5': 56.1, 'hit10': 61.5, 'hit50': 66.7, 'd1': [4.0, 5.5], 'd10': [-3.3, -1.7]}
+report prune, all readings, abstain if none left {'n': 10642, 'decided%': 77.4, 'eps%': 13.4, 'rho%': 79.8, 'list': 19.6, 'hit1': 37.0, 'hit5': 60.0, 'hit10': 66.0, 'hit50': 72.4, 'd1': [6.3, 7.7], 'd10': [1.2, 2.6]}
+report prune, most frequent reading {'n': 10642, 'decided%': 85.6, 'eps%': 39.8, 'rho%': 85.3, 'list': 13.8, 'hit1': 27.8, 'hit5': 43.7, 'hit10': 47.6, 'hit50': 52.6, 'd1': [-3.1, -1.4], 'd10': [-17.3, -15.4]}
+report head +0.2 {'n': 10642, 'decided%': 85.6, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 37.5, 'hit5': 63.5, 'hit10': 71.1, 'hit50': 79.9, 'd1': [6.9, 8.0], 'd10': [6.6, 7.6]}
+report any noun +0.2 {'n': 10642, 'decided%': 85.6, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 34.9, 'hit5': 62.1, 'hit10': 71.2, 'hit50': 79.9, 'd1': [4.3, 5.4], 'd10': [6.7, 7.8]}
+report shuffled head +0.2 {'n': 10642, 'decided%': 85.6, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 28.6, 'hit5': 52.9, 'hit10': 63.4, 'hit50': 79.9, 'd1': [-1.8, -1.2], 'd10': [-0.8, -0.4]}
+head - any noun [ 2.6 -0.1] [[2.1, 3.1], [-0.6, 0.3]]
+# wordnet_filter.py dev 4000
+dev cosine only {'n': 4000, 'decided%': 85.1, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 28.9, 'hit5': 54.0, 'hit10': 64.6, 'hit50': 80.2, 'd1': [0.0, 0.0], 'd10': [0.0, 0.0]}
+dev prune, all readings {'n': 4000, 'decided%': 85.1, 'eps%': 20.6, 'rho%': 82.1, 'list': 15.5, 'hit1': 34.4, 'hit5': 56.3, 'hit10': 62.1, 'hit50': 67.5, 'd1': [4.1, 6.6], 'd10': [-3.8, -1.2]}
+dev prune, all readings, abstain if none left {'n': 4000, 'decided%': 77.3, 'eps%': 13.4, 'rho%': 80.3, 'list': 19.4, 'hit1': 36.5, 'hit5': 59.9, 'hit10': 66.6, 'hit50': 72.8, 'd1': [6.4, 8.6], 'd10': [0.9, 3.2]}
+dev prune, most frequent reading {'n': 4000, 'decided%': 85.1, 'eps%': 38.7, 'rho%': 85.6, 'list': 13.9, 'hit1': 27.4, 'hit5': 44.4, 'hit10': 49.0, 'hit50': 53.9, 'd1': [-2.9, -0.1], 'd10': [-17.2, -14.0]}
+dev head +0.05 {'n': 4000, 'decided%': 85.1, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 32.3, 'hit5': 59.0, 'hit10': 69.4, 'hit50': 80.2, 'd1': [2.8, 4.0], 'd10': [4.1, 5.5]}
+dev head +0.1 {'n': 4000, 'decided%': 85.1, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 34.9, 'hit5': 61.8, 'hit10': 71.6, 'hit50': 80.2, 'd1': [5.1, 6.8], 'd10': [6.2, 7.8]}
+dev head +0.2 {'n': 4000, 'decided%': 85.1, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 37.1, 'hit5': 63.4, 'hit10': 71.7, 'hit50': 80.2, 'd1': [7.2, 9.1], 'd10': [6.2, 8.0]}
+dev head +0.3 {'n': 4000, 'decided%': 85.1, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 37.1, 'hit5': 63.2, 'hit10': 71.6, 'hit50': 80.2, 'd1': [7.1, 9.3], 'd10': [6.1, 7.9]}
+dev any noun +0.05 {'n': 4000, 'decided%': 85.1, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 31.5, 'hit5': 59.1, 'hit10': 69.5, 'hit50': 80.2, 'd1': [2.0, 3.1], 'd10': [4.2, 5.6]}
+dev any noun +0.1 {'n': 4000, 'decided%': 85.1, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 33.1, 'hit5': 61.4, 'hit10': 71.4, 'hit50': 80.2, 'd1': [3.4, 4.9], 'd10': [6.0, 7.7]}
+dev any noun +0.2 {'n': 4000, 'decided%': 85.1, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 34.2, 'hit5': 62.5, 'hit10': 71.7, 'hit50': 80.2, 'd1': [4.4, 6.2], 'd10': [6.2, 8.1]}
+dev any noun +0.3 {'n': 4000, 'decided%': 85.1, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 33.9, 'hit5': 62.0, 'hit10': 71.5, 'hit50': 80.2, 'd1': [4.0, 5.9], 'd10': [6.1, 7.9]}
+dev shuffled head +0.05 {'n': 4000, 'decided%': 85.1, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 28.9, 'hit5': 54.0, 'hit10': 64.5, 'hit50': 80.2, 'd1': [-0.1, 0.1], 'd10': [-0.2, 0.2]}
+dev shuffled head +0.1 {'n': 4000, 'decided%': 85.1, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 28.7, 'hit5': 53.7, 'hit10': 64.3, 'hit50': 80.2, 'd1': [-0.5, -0.0], 'd10': [-0.5, 0.0]}
+dev shuffled head +0.2 {'n': 4000, 'decided%': 85.1, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 27.7, 'hit5': 52.6, 'hit10': 64.0, 'hit50': 80.2, 'd1': [-1.6, -0.9], 'd10': [-0.9, -0.3]}
+dev shuffled head +0.3 {'n': 4000, 'decided%': 85.1, 'eps%': 0.0, 'rho%': 0.0, 'list': 50.0, 'hit1': 26.7, 'hit5': 52.1, 'hit10': 63.8, 'hit50': 80.2, 'd1': [-2.8, -1.7], 'd10': [-1.1, -0.4]}
+head - any noun [ 2.9 -0. ] [[2.1, 3.7], [-0.7, 0.6]]
