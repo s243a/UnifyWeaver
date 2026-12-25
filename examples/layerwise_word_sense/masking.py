@@ -222,8 +222,12 @@ class Test:
         return (self.row.rid, self.mask.condition, self.rate, self.draw)
 
 
-def fixed_tests(rows, pieces, seed, n_draws=4, rates=TEST_RATES, *, stream=TEST_STREAM):
-    """The locked masks, the same for every arm. -> {(condition, rate or None): [Test]}"""
+def fixed_tests(rows, pieces, seed, n_draws=4, rates=TEST_RATES, *, stream=TEST_STREAM, by_family=False):
+    """The locked masks, the same for every arm. -> {(condition, rate or None): [Test]}
+
+    by_family: one random stream per family instead of per row. In a family matched
+    for length and target position, C3 then hides the same WordPieces in every
+    sentence, so the hidden positions say nothing about the sense."""
     check_rows(rows, pieces)
     out = {}
     for c in CONDITIONS:
@@ -243,7 +247,8 @@ def fixed_tests(rows, pieces, seed, n_draws=4, rates=TEST_RATES, *, stream=TEST_
                     continue
                 for d in range(n_draws if random else 1):
                     k = 0 if rate is None else int(round(1000 * rate))
-                    rng = np.random.default_rng([stream, seed, CONDITIONS.index(c), k, d, *row_key(r.rid)])
+                    rng = np.random.default_rng([stream, seed, CONDITIONS.index(c), k, d,
+                                                 *row_key(r.family if by_family else r.rid)])
                     m = apply(r, p, c, rng, RATE if rate is None else rate)
                     got.append(Test(r, verify(r, p, m), rate, d))
             out[(c, rate)] = got

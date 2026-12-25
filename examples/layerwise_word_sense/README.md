@@ -9,7 +9,8 @@ shared dictionary.
 table. Step 3, the code, is tested on made-up data and a tiny random BERT. Step 4, the repeat of
 locked run v1 on its stored last-layer states, **reproduced the whole receipt**. A development
 pilot has read all 13 layers on the finished sentences. No new sentence has been run through BERT for
-this experiment. There is no new corpus and no locked rule, so nothing here tests a hypothesis yet.
+this experiment. A development pool of new sentences is written and has passed one of its two blind
+reviews. There is no locked rule, so nothing here tests a hypothesis yet.
 
 ## Files
 
@@ -25,6 +26,8 @@ this experiment. There is no new corpus and no locked rule, so nothing here test
 | `replicate_v1.py` | Step 4: the new code on locked run v1's own features, compared with its whole receipt |
 | `layer_pilot.py` | A development pilot: all 13 layers on the finished sentences, not evidence for any hypothesis |
 | `plot_pilot.py` | The pilot's figure |
+| `dev_pool.py`, `dev_pool_v1.txt` | Step 5a: 384 new sentences in 128 families, every writing rule checked, masks counted |
+| `dev_review.py`, `dev_review_v1_*` | The blind reading sheets, the answers and the gate |
 | `synthetic.py` | A made-up world with known answers, for the tests |
 
 With one layer, only the target masked, no word loss and only the inventory's senses in the
@@ -152,14 +155,44 @@ The old sentences also carry a cue without words: with all context hidden, raw-s
 reach 0.58 to 0.73 on the crossed set, from position and length alone. The new corpus has to balance
 both within each word. The spread of the differences here must not size H1, because these scores sit near 1.
 
+## Development pool (`dev_pool.py`, step 5a)
+
+128 families, 8 for each of 16 words: two sense sentences and one neighbour sentence, with the same
+number of WordPieces and the target at the same place. **For development only.** No sentence may enter
+the locked test, and none has been run through BERT.
+
+**First blind review (Claude, several separate readers, after two repair rounds):**
+
+- **122 of 128 families pass**, 7 or 8 for every word. The other 6 stay in the file and are dropped by
+  the gate: two sentences that read oddly, two weak clue sets, two families whose senses differ in register.
+- All 256 sense sentences are read with the intended sense.
+- The 8 new words mean roughly what their anchors mean: *bitter*, *crisp* and *raw* as cold, *neat*,
+  *solid* and *brilliant* as awesome, *faint* and *funny* as ill. No other-sense phrase was read that way.
+- **Actual masked sentences:** 96 of 96 were read correctly where a marked clue was left, and 22 of 24
+  where none was. So the marks say when a clue is certainly there. They don't say when it's gone.
+- One reader reported that its start-up context mentioned the project, without labels. The readers are one
+  model family, so a second review by another family is still needed. A family is kept only if both pass it.
+
+**Mask count (`results/dev_pool_count_v1.json`), tokenizer and marks only:**
+
+- All 128 families keep a clue in C3, C4 and C5 at 15%.
+- At 15%, 55% of C3 masks leave a word partly hidden, above the 50% limit set beforehand, so **C3 and C4 stay separate**.
+- With all context hidden, the two sense sentences of every family are the same input. So are they at layer 0.
+- **No random mask is free of evidence.** Of 6,144 C3 and C4 masks, 1,329 hide every marked clue, but each
+  still shows a WordPiece that differs between the two senses. `evidence()` calls these *unknown*. *None* is kept
+  for inputs that are identical for both senses, which have to be made on purpose (`shared()`).
+
 ## Running
 
 ```bash
-python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_projections -v
+python3 -m unittest tests.test_layerwise_dictionary tests.test_layerwise_projections tests.test_layerwise_dev_pool -v
+python3 examples/layerwise_word_sense/dev_pool.py            # rules and mask count
+python3 examples/layerwise_word_sense/dev_review.py gate     # who passes, from the saved answers
 python3 examples/layerwise_word_sense/dictionary_check.py --tiny --out /tmp/check.json   # smoke test
 python3 examples/layerwise_word_sense/replicate_v1.py --rehearse --out /tmp/rehearsal.json   # made-up states, about 10 minutes
 ```
 
 ## Next
 
-The new corpus with its reviews and marks, the mask inventory, the frozen rules, and then one export and the locked test. None of these has started.
+The second blind review of the pool, then a development run on it, then fresh test families, frozen rules, one export and
+the locked test. Each waits for its own go-ahead.

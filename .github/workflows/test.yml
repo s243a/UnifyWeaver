@@ -518,6 +518,7 @@ jobs:
           # masking conditions, per-layer projections, and a tiny-BERT export.
           python3 -m unittest tests.test_layerwise_dictionary -v
           python3 -m unittest tests.test_layerwise_projections -v
+          python3 -m unittest tests.test_layerwise_dev_pool -v
 
   wam_c_fact_table:
     name: WAM C fact-table regressions
