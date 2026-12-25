@@ -14,6 +14,7 @@ swipl -q -g run_tests -t halt tests/test_bounded_grammar.pl
 | `bounded_grammar.pl` | `parse_sentence/2,3`: splits text, checks it, parses, writes the result |
 | `indexed_grammar.pl` | Translates the same rules to clauses over row numbers, for step G3 |
 | [`tests/fixtures/bounded_grammar_fixtures.pl`](../../../tests/fixtures/bounded_grammar_fixtures.pl) | 102 sentences with hand-written answers |
+| [`tests/fixtures/role_voice_pairs.pl`](../../../tests/fixtures/role_voice_pairs.pl) | 127 made-up sentence pairs with answers, for a later comparison step. The parser doesn't use them |
 
 ## What it reads
 
