@@ -1,6 +1,6 @@
 # Layer-wise word–sense projections in frozen BERT
 
-**Theory and experimental design for UnifyWeaver · Reviewed by dot, awaiting John's decision · Part A is finished work; nothing in Part B is implemented or run**
+**Theory and experimental design for UnifyWeaver · Reviewed by dot · Part A is finished work · Part B: the dictionary check has run and the code is drafted ([#4606](https://github.com/s243a/UnifyWeaver/pull/4606)); no sentence has been run through BERT for it**
 
 **Question.** BERT turns a word into a different vector at every layer. Can one fixed dictionary of word–sense vectors, built from BERT's own word embeddings, be read from *every* hidden layer through a small projection per layer? If so, at what depth can we recover which word it is, which sense it has, and both together?
 
@@ -146,7 +146,7 @@ The second factor is **exactly the head from Part A**. The finished experiments 
 
 - **Same dimension is not the same space.** Both sides have 768 numbers, but that does not align them. The projection has to learn the alignment.
 - **Words with more senses get a head start** in $P(w\mid h)$, because more terms are summed. Fixed in advance: training divides each word's total by its number of senses, $|S(w)|$. The sense factor does not change. Results are also given without the correction. The main word score (B6) uses the top single entry, which has no such sum.
-- **Temperature.** At τ = 0.1, a query sitting exactly on a halfway sense vector for *sick* gets only 0.91 even against its one sibling sense. With 1,000 other words 70° away it drops to 0.40. So τ needs to be smaller for the joint score. Proposed rule, using the dictionary alone: the largest τ in {0.1, 0.05, 0.025} at which a query sitting exactly on any entry of the halfway dictionary gives it at least 0.9. That τ is then frozen for every arm and never tuned on test results. If no value qualifies, for example because two entries nearly coincide, we list the entries and bring them back for review instead of quietly changing the dictionary. The replication arm (B7) keeps 0.1.
+- **Temperature.** At τ = 0.1, a query sitting exactly on a halfway sense vector for *sick* gets only 0.91 even against its one sibling sense. With 1,000 other words 70° away it drops to 0.40. So τ needs to be smaller for the joint score. Proposed rule, using the dictionary alone: the largest τ in {0.1, 0.05, 0.025} at which a query sitting exactly on any entry of the halfway dictionary gives it at least 0.9. That τ is then frozen for every arm and never tuned on test results. If no value qualifies, for example because two entries nearly coincide, we list the entries and bring them back for review instead of quietly changing the dictionary. The replication arm (B7) keeps 0.1. **The check gave τ = 0.025** (see *Dictionary check*). The 0.9 is a diagnostic of scale, not the highest probability a query can reach.
 - **Bare words are not neutral.** The plain direction *u* is closer to whichever sense has the nearer anchor: for *sick*, 30.2° to ill and 35.2° to great. So a query that carries only the word still leans toward one sense (B5).
 
 ## B3. Normalised addition and rotation
@@ -173,9 +173,9 @@ $$\theta(\lambda,\alpha)=\operatorname{atan2}(\lambda\sin\alpha,\;1+\lambda\cos\
 | **Free keys, shared** | a free vector per sense entry, one table for all layers | Control: drops the construction, keeps the sharing |
 | **Free keys, per layer** | a free vector per sense entry *and layer* | Control: drops both |
 
-In both free-key controls the other words stay fixed. Free keys add parameters, so their size is reported beside every comparison. A word left out of training has no fitted sense keys at all, so its result is listed separately and not read as a limit of the projection.
+In both free-key controls the other words stay fixed. Free keys add parameters, so their size is reported beside every comparison. A word left out of training has no fitted sense keys at all, so its result is listed separately and not read as a limit of the projection. Such a key still moves: every word loss pushes it away through the softmax **[math]**. The number of rows that pull toward each key, and that only push it, is reported.
 
-λ_c, θ_c and the shared free keys are fitted **once, jointly over all layers**, with equal weight per layer. Fitting them per layer would give 13 dictionaries. We report each layer's gradient on them, to show whether a few layers dominate.
+λ_c, θ_c and the shared free keys are fitted **once, jointly over all layers**, with equal weight per layer. Fitting them per layer would give 13 dictionaries. For the same reason one training epoch is kept for all layers, under every dictionary. Each layer's own best epoch is only a diagnostic. We report each layer's gradient on them, to show whether a few layers dominate.
 
 ## B4. Six input conditions
 
@@ -194,7 +194,11 @@ The target stays visible in C3 to C6. If it is part of the idiom, only the rest 
 
 **The control is 100% C1**, with the same splits, sentence order, starting weights, number of epochs, batches and stopping rule. Both arms see each sentence once per epoch.
 
-**What the current sentences can't support yet.** Our corpus has short sentences: a median of 11 tokens, counting punctuation (simple split, not BERT's tokenizer). Fifteen percent of the context is then one or two tokens. C3 and C4 also differ only where a context word splits into several WordPieces, which everyday words rarely do. So before writing the new corpus, we would count split words, and either add longer sentences with less common words or report C3 and C4 as one condition.
+**Picking the epoch.** Both arms use the same validation score: half the loss on intact sentences (C1), half on partly masked ones with a clue still visible (C3 to C5, equal weights). C2 and C6 are reported and never used to pick.
+
+**Masks belong to the sentence.** Each is drawn from the locked seed, the epoch and the sentence's id, so adding or reordering sentences changes no other mask.
+
+**What the current sentences can't support yet.** Our corpus has short sentences: a median of 11 tokens, counting punctuation (simple split, not BERT's tokenizer). Fifteen percent of the context is then one or two tokens. C3 and C4 also differ only where a context word splits into several WordPieces, which everyday words rarely do. The check confirms it: 3.3% of context words split, and 15% is one token in 273 of 927 sentences, two in 619 and three in 35 **[ours]**. So the new corpus needs longer sentences and less common words. Before anything is locked, a count from the tokenizer and the clue marks alone shows how many distinct masks each condition gives. If C3 and C4 turn out to be the same, they are pooled in the evaluation.
 
 ## B5. Don't demand an answer the input doesn't contain
 
@@ -259,7 +263,7 @@ All **[hyp]**. Nothing here is evidence yet.
 | **H6** | Additive and inside-the-arc rotation perform equivalently, on words chosen for a wide spread of *α* without looking at any contextual score | Their difference leaves a preset equivalence band |
 | **H7** | On rows with no visible clue, intact-only training is overconfident about the sense, and the equal-probability arm is not | Both are equally calibrated |
 
-**Primary rule (H1).** Halfway dictionary. Average over layers 1 to 12, so that no layer is picked after the fact. For the second half, average the masks within a sentence, then C3, C4 and C5 with equal weight, then families with equal weight. Both arms see the same test rows and the same fixed masks. Mixed minus intact-only, paired by family, 10,000 bootstrap draws over families. H1 is supported only if **both** hold:
+**Primary rule (H1).** Halfway dictionary. Average over layers 1 to 12, so that no layer is picked after the fact. For the second half, average the masks within a sentence, then C3, C4 and C5 with equal weight (or C5 one half and the pooled C3 and C4 one half, if the count in B4 shows they are the same), then families with equal weight. Both arms see the same test rows and the same fixed masks. Mixed minus intact-only, paired by family, 10,000 bootstrap draws over families. A manifest fixed before any score lists every sentence, mask, eligible family, layer, weight and δ. A family is eligible if it has an intact sentence and, in each of C3, C4 and C5, one with a clue visible. A missing, extra or repeated score stops the analysis. H1 is supported only if **both** hold:
 
 1. On C1, the lower 95% bound for joint accuracy is above −δ.
 2. On C3–C5 with a clue visible, the lower 95% bound for joint accuracy is above 0.
@@ -275,9 +279,9 @@ Joint accuracy can hit its ceiling when the target is visible, so sense given th
 
 Our crossed set has 21 and 23 usable families, and its scores have already been seen. H1 needs a fresh locked test set. **δ is a judgement about how much accuracy on ordinary sentences is worth giving up**, and is fixed before any score is seen. Development data only sets the sample size.
 
-**Replication check.** At layer 12, with C2 only, the Part A inventory, τ = 0.1 and the Part A splits, the new code must reproduce locked run v1's receipt. If it doesn't, stop.
+**Replication check.** At layer 12, with C2 only, the Part A inventory, τ = 0.1 and the Part A splits, the new code must reproduce locked run v1's full receipt. If it doesn't, stop. The synthetic tests, which match the old head's loss, gradients and a 60-epoch fit, do not replace this.
 
-**Other controls.** Raw per-layer states against training centroids, with no projection. BERT's own word-prediction head applied to each layer. A low-rank projection, to see how much capacity matters. Several optimizer seeds, averaged within a family and never counted as extra data.
+**Other controls.** Raw per-layer states against training centroids, with no projection. BERT's own word-prediction head applied to each layer. A low-rank projection of a rank declared beforehand, to see how much capacity matters and whether it names unseen words better. A learning curve for unseen words against the number of training words. In a made-up 24-dimensional world, 10 training words gave 5% on unseen words, 50 gave 88% and 100 gave 95%, so the present 415 other words are a pilot size, not a settled one. Several optimizer seeds, averaged within a family and never counted as extra data.
 
 ## B8. Kept for later: rotating toward real usage
 
@@ -316,19 +320,30 @@ Closest other work:
 
 ---
 
-# Before anything runs
+# Dictionary check (step 2, done)
+
+Run on John's PC on Dec 24, on the pinned `bert-base-uncased` tokenizer and input table only. Receipt: [`dictionary_check_v1.json`](https://github.com/s243a/UnifyWeaver/blob/1c5c7c4/examples/layerwise_word_sense/results/dictionary_check_v1.json) in draft [#4606](https://github.com/s243a/UnifyWeaver/pull/4606). All **[ours]**.
+
+- **Entries:** 435 for 427 words: 16 senses, 3 anchors, and plain directions for the rest. None coincide. The closest halfway pair is *icy*/cold and *chilly*/cold, 27.3° apart.
+- **τ = 0.025**, the smallest value on the grid. The worst entry gets 0.96. At 0.05 nine entries fall below 0.9, and at 0.1 all do.
+- **Addition against rotation stays hard to separate.** With every candidate word added, the best shared angle still misses the λ = 1 angles by at most 4.7° for praise, 4.2° for cold temperature and 4.8° for illness. H6 stays secondary, and wider words are still needed.
+- **C3 and C4 are nearly the same** on the finished corpora (B4).
+
+---
+
+# Before real sentences run
 
 **BERT and heavy masking.** BERT was pre-trained with 15% of positions selected, and 80% of those replaced by `[MASK]` ([Devlin et al.](https://arxiv.org/abs/1810.04805)) **[lit]**. C6 and the 50% tests are far outside that, so poor results there may reflect unfamiliar input rather than missing information.
 
 **Data.** Made-up or public text only. New families must not repeat any Part A sentence. The two blind reviews from different model families stay, with clue and phrase marks added.
 
-**Order of work.** Each step waits for the one before it, and none has started.
+**Order of work.** Each step waits for the one before it, and for John's word.
 
-1. John's decision on this document. dot's review is folded in.
-2. Dictionary check on the input table only: word list, *α* spread, nearest neighbours, τ. Count of split words in the corpus.
-3. Code and tests on synthetic data and a tiny random BERT.
+1. **Done.** John's go-ahead for steps 2 and 3, after dot's review.
+2. **Done.** Dictionary check on the input table only: word list, *α* spread, nearest neighbours, τ. Count of split words in the corpus.
+3. **Drafted, in [#4606](https://github.com/s243a/UnifyWeaver/pull/4606).** Code and tests on synthetic data and a tiny random BERT.
 4. Replication check at layer 12.
-5. New corpus, blind reviews, then freeze and lock the rules, including δ and the sample size.
+5. New corpus, blind reviews, mask count (B4), then freeze and lock the rules, including δ and the sample size.
 6. One export of all 13 layers, the fits and the locked test.
 
 **Cost.** One sentence variant takes about 40 KB for 13 layers. BERT is frozen, so each distinct masked sentence is run once and stored. The model download is blocked in the cloud sessions, so steps 2, 4 and 6 need John's PC.
@@ -337,6 +352,6 @@ Closest other work:
 
 **What is John's to decide**
 
-1. Whether to start, and with which step.
+1. Whether to go on to step 4, step 5 or both.
 2. δ: how much accuracy on intact sentences may be given up for robustness. Suggested: 0.05.
 3. The size of the new corpus that follows from it: about 170 to 380 test families at δ = 0.05, against the 141 core families in the whole Part A corpus, training included.
