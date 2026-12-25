@@ -32,8 +32,9 @@
 %      ((G, !, fail) ; true) with the clause's cut, which would also drop the
 %      clause's other choice points and its next clauses. Here it is a
 %      negation, with a local cut. The text of a clause that spells the
-%      pattern out is the same, so that is an error when the clauses are
-%      there to see it in, and a warning when there are none.
+%      pattern out is the same, so that is an error, and so is a predicate
+%      whose clauses are not there to look in, unless Options has
+%      legacy_negation(true): the text comes from \+ only.
 elixir_scope_cuts(PredArity, WamText, Options, Text) :-
     split_string(WamText, "\n", "", Lines),
     maplist([Line, l(Tokens, Line)]>>elixir_line_tokens(Line, Tokens), Lines, Toks),
@@ -45,7 +46,7 @@ elixir_scope_cuts(PredArity, WamText, Options, Text) :-
     ),
     scope_cut_lines(Toks, Mode, [], [], OutLines0),
     (   selectchk(legacy_negation, OutLines0, _)
-    ->  check_legacy_negation(PredArity),
+    ->  ( option(legacy_negation(true), Options) -> true ; check_legacy_negation(PredArity) ),
         exclude(==(legacy_negation), OutLines0, OutLines)
     ;   OutLines = OutLines0
     ),
@@ -99,14 +100,11 @@ check_legacy_negation(Pred/Arity) :-
                     current_predicate(M:Pred/Arity),
                     \+ predicate_property(M:Head, imported_from(_)),
                     catch(clause(M:Head, Body), _, fail) ), Bodies),
-    (   Bodies == []
-    ->  format(user_error,
-               '[WAM-Elixir] ~w/~w: reading (G, !, fail ; true) as \\+ G. If the clause spells it out, \c
-compile it with ite_use_y_level(true).~n', [Pred, Arity])
-    ;   member(Body, Bodies), spells_out_negation(Body)
+    (   ( Bodies == [] ; member(Body, Bodies), spells_out_negation(Body) )
     ->  throw(error(wam_elixir_ambiguous_cut(Pred/Arity),
                     context(elixir_scope_cuts/4,
-                            'compile this predicate with ite_use_y_level(true)')))
+                            'compile this predicate with ite_use_y_level(true), or pass \c
+legacy_negation(true) if its (G, !, fail ; true) comes from a negation')))
     ;   true
     ).
 

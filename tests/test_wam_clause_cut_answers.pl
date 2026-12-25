@@ -9,8 +9,9 @@
 % predicate, prints the answer, backtracks and goes on until it fails. No
 % findall/3 is involved, except in the predicates that test it.
 %
-% call(!) and call((G, !)) are not here: none of the three supports them, also
-% before the cut barrier was fixed.
+% call(!) and call((G, !)) are not here. They give wrong answers on all three,
+% also on main before the cut barrier was fixed (measured 2026-12-25): a gap of
+% the meta-call, not of the barrier.
 %
 % Usage (from the repo root; a target without its toolchain is an error):
 %   CUT_ANSWERS_TARGETS=haskell,elixir,scala \
@@ -356,6 +357,7 @@ sections(Text, Sections) :-
     exclude(==(""), Lines0, Lines),
     sections_(Lines, Sections).
 
+% Fails when the output does not start with a header.
 sections_([], []).
 sections_([L|Ls], [Name-Answers|Rest]) :-
     string_concat("== ", N, L), atom_string(Name, N),
@@ -365,11 +367,17 @@ sections_([L|Ls], [Name-Answers|Rest]) :-
 check(Target) :-
     tmp_file(cut_answers, Dir), make_directory_path(Dir),
     setup_call_cleanup(true, answers(Target, Dir, Text), delete_directory_and_contents(Dir)),
-    sections(Text, Sections),
+    (   sections(Text, Sections) -> true
+    ;   throw(error(cut_answers_output(Target, Text), _))
+    ),
     shapes(Names),
+    % One section for each predicate, in order: no more, no fewer, none twice.
+    pairs_keys(Sections, Got),
+    (   Got == Names -> true
+    ;   throw(error(cut_answers_sections(Target, expected(Names), got(Got)), _))
+    ),
     findall(differs(Name, expected(E), got(G)),
-            ( member(Name, Names), expected(Name, E),
-              ( memberchk(Name-G, Sections) -> true ; G = nothing ), G \== E ),
+            ( member(Name-G, Sections), expected(Name, E), G \== E ),
             Bad),
     (   Bad == [] -> true
     ;   throw(error(cut_answers(Target, Bad), _))

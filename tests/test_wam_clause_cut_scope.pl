@@ -74,10 +74,10 @@ test(tier2_refuses_pruning_cut) :-
 test(declaration_does_not_override_a_cut) :-
     \+ tier2_purity_eligible(ccs_forced, 2, _),
     wam(ccs_forced/2, [ite_use_y_level(true)], Text),
-    lower_predicate_to_elixir(ccs_forced/2, Text, [module_name('M'), ite_use_y_level(true)], Code),
+    once(lower_predicate_to_elixir(ccs_forced/2, Text, [module_name('M'), ite_use_y_level(true)], Code)),
     assertion(count(Code, "in_forkable_aggregate_frame?", 0)),
     wam(ccs_plain3/1, [ite_use_y_level(true)], Text3),
-    lower_predicate_to_elixir(ccs_plain3/1, Text3, [module_name('M'), ite_use_y_level(true)], Code3),
+    once(lower_predicate_to_elixir(ccs_plain3/1, Text3, [module_name('M'), ite_use_y_level(true)], Code3)),
     assertion(count(Code3, "in_forkable_aggregate_frame?", 1)).
 test(tier2_keeps_plain_clauses) :-
     once(tier2_purity_eligible(ccs_plain, 1, _)).
@@ -107,6 +107,13 @@ test(spelled_out_negation_is_a_clause_cut) :-
     assertion(count(Text, "cut_to_guard", 0)).
 test(spelled_out_negation_in_legacy_text, throws(error(wam_elixir_ambiguous_cut(ccs_spelled/1), _))) :-
     scoped(ccs_spelled/1, [], _).
+test(legacy_negation_without_clauses, throws(error(wam_elixir_ambiguous_cut(ccs_unseen/1), _))) :-
+    wam(ccs_neg/1, [], Text),
+    elixir_scope_cuts(ccs_unseen/1, Text, [], _).
+test(legacy_negation_declared) :-
+    wam(ccs_neg/1, [], Text0),
+    elixir_scope_cuts(ccs_unseen/1, Text0, [legacy_negation(true)], Text),
+    assertion(count(Text, "cut_to_guard", 1)).
 test(commit_names_its_own_guard) :-
     scoped(ccs_neg/1, [ite_use_y_level(true)], Text),
     split_string(Text, "\n", " ", Lines),
