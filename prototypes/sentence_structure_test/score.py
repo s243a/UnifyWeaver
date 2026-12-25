@@ -8,6 +8,7 @@ LABELS has {"n": pair, "right": "yes" | "no" | "unsure"} for each pair in RUN_DI
 import argparse
 import collections
 import json
+import os
 
 import numpy as np
 
@@ -32,12 +33,19 @@ def read_labels(path, count, partial=False):
 
 
 def load_run(run):
-    """The rankings and the pool, checked against each other."""
+    """The rankings and the pool, checked against the frozen shortlists in RUN_DIR/cand."""
     order = json.load(open(f'{run}/rankings.json'))
     key = [tuple(k) for k in json.load(open(f'{run}/judge_key.json'))]
     assert len(set(key)) == len(key), 'a pair is in the pool twice'
+    here = os.path.dirname(os.path.abspath(__file__))
+    half = {str(q['event_id']): q['half'] for q in json.load(open(f'{here}/eligible_queries.json'))}
+    halves = {half[e] for e in order}
+    assert halves == {'development'} or set(order) == {e for e in half if half[e] == 'test'}, \
+        'a test run must hold all 40 test queries and nothing else'
+    assert {f'{e}.json' for e in order} == set(os.listdir(f'{run}/cand'))
     for e, arms in order.items():
-        assert len({frozenset(ids) for ids in arms.values()}) == 1, f'{e}: arms rank different sets'
+        frozen = {r['id'] for r in json.load(open(f'{run}/cand/{e}.json'))['top']}
+        assert all(set(ids) == frozen for ids in arms.values()), f'{e}: not the frozen shortlist'
         assert all(len(set(ids)) == len(ids) for ids in arms.values()), f'{e}: repeated sentence'
     assert set(key) == {(e, s) for e in order for ids in order[e].values() for s in ids[:10]}
     return order, key

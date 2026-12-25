@@ -76,6 +76,10 @@ def write_run(folder, order, a, b, person=None):
     key = sorted({(e, s) for e in order for ids in order[e].values() for s in ids[:10]})
     (folder / 'rankings.json').write_text(json.dumps(order))
     (folder / 'judge_key.json').write_text(json.dumps(key))
+    (folder / 'cand').mkdir()
+    for e in order:
+        (folder / 'cand' / f'{e}.json').write_text(
+            json.dumps({'top': [{'id': s} for s in order[e]['words']]}))
     for name, rows in (('a', a), ('b', b), ('p', person or {})):
         (folder / name).write_text(''.join(
             json.dumps({'n': n, 'right': r}) + '\n' for n, r in rows.items()))
@@ -84,7 +88,7 @@ def write_run(folder, order, a, b, person=None):
 
 def test_audit_takes_every_moved_pair_when_they_fit(tmp_path):
     ids = [f's{i:02}' for i in range(20)]
-    order = {'1': {'gold': ids[5:] + ids[:5], 'words': ids}}
+    order = {'5': {'gold': ids[5:] + ids[:5], 'words': ids}}
     a = {n: 'no' for n in range(15)}
     write_run(tmp_path, order, a, {**a, 7: 'yes'})
     items = audit.pick(tmp_path, tmp_path / 'a', tmp_path / 'b')
@@ -105,3 +109,28 @@ def test_word_files_match_the_eligible_queries():
     here = os.path.dirname(os.path.abspath(__file__))
     assert len(arms.load_words(f'{here}/words_test.json')) == 40
     arms.load_words(f'{here}/words_development.json')
+
+
+def test_a_run_on_other_queries_or_shortlists_stops(tmp_path):
+    ids = [f's{i:02}' for i in range(20)]
+    a = {n: 'no' for n in range(10)}
+    write_run(tmp_path, {'3': {'gold': ids, 'words': ids}}, a, a)
+    with pytest.raises(AssertionError, match='all 40'):
+        score.load_run(tmp_path)
+    other = tmp_path / 'other'
+    other.mkdir()
+    write_run(other, {'5': {'gold': ids[:-1] + ['new'], 'words': ids}}, a, a)
+    with pytest.raises(AssertionError, match='frozen'):
+        score.load_run(other)
+
+
+def test_the_person_must_answer_the_audit_list_exactly(tmp_path):
+    ids = [f's{i:02}' for i in range(20)]
+    a = {n: 'no' for n in range(10)}
+    write_run(tmp_path, {'5': {'gold': ids, 'words': ids}}, a, a, {0: 'yes', 1: 'no'})
+    (tmp_path / 'audit_items.json').write_text('[0, 1, 2]')
+    with pytest.raises(AssertionError, match='audit list'):
+        audit.combine(tmp_path, tmp_path / 'a', tmp_path / 'b', tmp_path / 'p')
+    (tmp_path / 'audit_items.json').write_text('[0, 1]')
+    labels = audit.combine(tmp_path, tmp_path / 'a', tmp_path / 'b', tmp_path / 'p')
+    assert labels[0] == 'yes' and labels[2] == 'no'

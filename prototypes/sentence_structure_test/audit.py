@@ -65,7 +65,9 @@ def pick(run, a, b):
 def combine(run, a, b, person):
     _, key, first, split, _ = load(run, a, b)
     human = score.read_labels(person, len(key), partial=True)
-    assert split <= set(human), 'the person has not judged every pair the readers differ on'
+    items = json.load(open(f'{run}/audit_items.json'))
+    assert split <= set(items) and len(set(items)) == len(items)
+    assert set(human) == set(items), f'{len(set(items) ^ set(human))} pairs differ from the audit list'
     return {n: human.get(n, first[n]) for n in range(len(key))}
 
 
@@ -79,9 +81,8 @@ def stress(eligible, run, a, b, person):
     for name, group in (('moved', set(side)), ('other', set(range(len(key))) - set(side))):
         for said in ('yes', 'no'):
             seen = [n for n in sorted(human) if n in group - split and first[n] == said]
-            print(f"  {name}, readers' {said}: the person differs on "
-                  f'{sum(human[n] != said for n in seen)} of {len(seen)} seen, '
-                  f'{sum(first[n] == said for n in group - split)} in all')
+            print(f"  {name}, readers' {said}: the person says {dict(collections.Counter(human[n] for n in seen))}"
+                  f' on {len(seen)} seen of {sum(first[n] == said for n in group - split)}')
 
     def decision(label, counts, draws=score.DRAWS):
         gain = collections.Counter()
@@ -103,7 +104,11 @@ def stress(eligible, run, a, b, person):
         for n in set(side) - split:
             w, t = rates.setdefault((first[n], side[n]), [0, 0])
             if n in human:
-                rates[first[n], side[n]] = [w + (human[n] != first[n]), t + 1]
+                # "Can't tell" is an error only under the policy that scores it the other way.
+                rates[first[n], side[n]] = [w + ((human[n] in counts) != (first[n] in counts)), t + 1]
+        for stratum, (_, t) in sorted(rates.items()):
+            if not t:
+                print(f'  no {stratum} pair was judged: its flip rate below is only the prior')
         rng, seen = np.random.default_rng(SEED), collections.Counter()
         for _ in range(RUNS):
             rate = {s: rng.beta(w + .5, t - w + .5) for s, (w, t) in sorted(rates.items())}
