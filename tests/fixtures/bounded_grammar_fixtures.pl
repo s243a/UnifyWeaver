@@ -179,7 +179,7 @@ fixture(saw_as_noun, ambiguous_words, "The saw cut the wood.", [],
         reading(transitive, v(2, cut, cut),
                 [agent-np(0, the, [], saw), theme-np(3, the, [], wood)])])).
 
-% Two real parses: a giant saw some cut wood, or a huge saw cut some wood.
+% Two real parses: a giant looked at cut wood, or a huge saw sliced wood.
 % "the giant saw" and "cut wood" are each possible, but never together.
 fixture(giant_saw, two_parses, "The giant saw cut wood.", [],
     expect(complete, none, 2, [

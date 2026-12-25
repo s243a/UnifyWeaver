@@ -1,6 +1,6 @@
 # Bounded grammar as a shared relation: a small parser, one GPU pass, and a filter beyond cosine
 
-**Status:** Draft, 2026-12-25, revised after dot's review. Nothing in section 9 is implemented. The numbers come from small CPU probes in [`prototypes/bounded_grammar_probe/`](../../prototypes/bounded_grammar_probe/README.md); no kernel was timed on a GPU and no BERT model was run.
+**Status:** Draft, 2026-12-25, revised after dot's review. Step G1 is built in [`src/unifyweaver/grammar`](../../src/unifyweaver/grammar/README.md), and section 4 describes it as built. Nothing else in section 9 is implemented. The numbers come from small CPU probes in [`prototypes/bounded_grammar_probe/`](../../prototypes/bounded_grammar_probe/README.md); no kernel was timed on a GPU and no BERT model was run.
 
 **Starts from:** the Notion proposal *Bounded Prolog grammar: CPU parser, GPU lowering and sense constraints* and its companion *Sense-aware grammar*, by John and dot. Section 10 lists where this document departs from them and why.
 
@@ -148,7 +148,7 @@ GPU engines for this family exist: [Lobster](https://arxiv.org/abs/2503.21937) c
 
 ## 4. Step G1: the CPU reference parser
 
-This keeps the Notion P1 contract and adds the passive.
+This keeps the Notion P1 contract and adds the passive. **Built** in [`src/unifyweaver/grammar`](../../src/unifyweaver/grammar/README.md), which lists every status detail and refused construction.
 
 ### 4.1 Grammar
 
@@ -162,6 +162,8 @@ sentence(motion_purpose(V, A, D, G)) --> np(A), verb(motion, V), [to], np(D), pu
 purpose(A, intended(V, A, P))        --> [to], verb(base, V), np(P).
 ```
 
+This is the outline. The code also carries number, so that *were* goes with a plural.
+
 **Why add the passive.** Without it, the first noun phrase is always the agent, so a word-order rule could replace the parser and no test would notice.
 
 - A noun phrase is an optional determiner, up to 2 adjectives and a noun.
@@ -172,12 +174,15 @@ purpose(A, intended(V, A, P))        --> [to], verb(base, V), np(P).
 ### 4.2 Output
 
 ```prolog
-entity(s1, x1, cat).        np(s1, x1, span(0, 3), head(2), det(the, definite)).
-modifier(s1, x1, cool, span(1, 2)).
-event(s1, e1, go, asserted).  role(s1, e1, agent, x1).  role(s1, e1, destination, x2).
-event(s1, e2, buy, intended). role(s1, e2, agent, x1).  role(s1, e2, theme, x3).
-purpose(s1, e1, e2).
+entity(h1, x1, cat).        np(h1, x1, span(0, 3), head(2), det(the, definite)).
+modifier(h1, x1, cool, span(1, 2)).
+event(h1, e1, go, asserted).  role(h1, e1, agent, x1).  role(h1, e1, destination, x2).
+event(h1, e2, buy, intended). role(h1, e2, agent, x1).  role(h1, e2, theme, x3).
+purpose(h1, e1, e2).
+unit(h1, u1, x1, span(2, 3), token, cat).
 ```
+
+The first column is the hypothesis, one per parse (`h1`, `h2`), and not the sentence.
 
 - **Spans** are zero-based and half-open over normalised tokens, with a map back to the text. In "The cool cat went to the store to buy some smokes" the noun phrases are [0,3), [5,7) and [9,11), with heads 2, 6 and 10.
 - **IDs** come from spans and roles, never from the order of discovery. Each parse has its own hypothesis ID.
@@ -203,6 +208,9 @@ Statuses in order; the first that applies wins:
 | 8 | `complete` | At least one parse, and all of them found | Only if the readings are complete too (6.1) |
 
 - Inside one status, report the first offending token in order.
+- **`unsupported` wins even when there are parses.** "The cat went to cut wood" parses with *cut wood* as a place, while the likelier reading, a purpose, is outside the grammar. Calling that `complete` would let it say "no" wrongly. The parses that were found are still returned.
+- A third adjective is over a limit of the grammar, not a dropped word class or parse, so it is `unsupported(too_many_adjectives)`.
+- Nothing is parsed from a sentence with a dropped word class.
 - `no_parse` is about the toy grammar, not about English, and it is never evidence against a query.
 - The status covers parsing only. Whether the word meanings are covered is a separate bit.
 - `unsupported` needs a rule that recognises the construction. Without one, report `no_parse`.
@@ -219,6 +227,7 @@ Freeze a hand-reviewed set before any lowering work:
 - Prefix followed by junk, missing arguments, empty input, an unknown word after a valid prefix.
 - Both sides of every limit, and two faults at once: over-length plus unknown word, invalid record plus unknown word, full output plus late bad data.
 - Held-out word families, not just new fillers.
+- The split case of 5.1. "The giant saw cut wood" has it for whole phrases: *the giant saw* is a possible agent and *cut wood* a possible theme, but never in one parse. For head words alone it can't happen in these four patterns, because only the first head of a transitive sentence can vary.
 
 G1 returns every complete canonical parse, in a canonical order. It reports two numbers and never mixes them: distinct interpretations, and derivations (ways to build them).
 
@@ -226,7 +235,7 @@ G1 returns every complete canonical parse, in a canonical order. It reports two 
 
 ### 4.5 One grammar, two readings
 
-The grammar text must be written once. A terminal `[W]` means "the next list element" for SWI's `phrase/2`, and "`tok(I, W)`, `next(I, J)`" for the row compiler. The probe generated both forms from one table. G1 should do it by translating the DCG clauses themselves **[proposed]**.
+The grammar text must be written once. A terminal `[W]` means "the next list element" for SWI's `phrase/2`, and "`tok(I, W)`, `next(I, J)`" for the row compiler. The probe generated both forms from one table. G1 translates the DCG clauses themselves and refuses any rule it can't translate. Both forms give the same derivations in the same order on every sentence in the tests, in SWI-Prolog. The translated clauses still build trees, so the row compiler doesn't take them yet.
 
 ## 5. Step G3: one forward pass
 
@@ -239,7 +248,7 @@ Following dot's guidance, the first candidate is a straight line of operations w
 - **Return two counts by default:** the number of parses, and the number of parses that state the queried event. The shape is fixed and there is no parse cap to overflow.
 - **The second count is joint.** It runs the same chart with every phrase switched off that doesn't match the query in its slot. Event type, roles, polarity and mode (asserted or intended) are fixed together, so the count is of whole events.
 - **What the probe shows of that.** It fixes the two head words and accepts only the transitive patterns, for 599 ops with both counts included, and matches SWI on 930 sentence and query pairs. In 30 pairs of a control run, only one of the two parses states the event, and the counts say so. It does not query a verb, polarity, asserted or intended mode, passive roles or word senses.
-- **Counts per phrase are not enough [math].** Suppose one parse reads (agent A, theme X) and the other (agent B, theme P). Agent A and theme P are both possible, yet no parse states A–P. This exact case must be a fixture, with both single counts at 1 and the joint count at 0.
+- **Counts per phrase are not enough [math].** Suppose one parse reads (agent A, theme X) and the other (agent B, theme P). Agent A and theme P are both possible, yet no parse states A–P. This exact case must be a fixture, with both single counts at 1 and the joint count at 0. G1 has it for phrases (4.4), and G3 must return those counts for it.
 - **"In every parse" needs a total above 0** and a joint count equal to it.
 - **Counts are of derivations** unless the lowering proves each interpretation has one derivation. Counts for different slots may only be added when no parse can use both.
 - **Parses stay recoverable.** An exact debug path walks the chart and rebuilds every canonical parse, which must equal G1's list.
@@ -423,7 +432,7 @@ flowchart LR
 
 | Step | Delivers | Gate |
 |---|---|---|
-| **G1** | DCG, lexical table, reviewed fixtures, statuses, translation to indexed clauses | Exact match on all fixtures |
+| **G1** (built) | DCG, lexical table, reviewed fixtures, statuses, translation to indexed clauses | Exact match on all fixtures |
 | **G2** | Natural test set, and the filter test with hand labels | The three-way rule in 6.4 |
 | **G3** | Shared chart lowering and the four-way comparison | Exact parity, then the rule in 5.2 |
 | **G4** | BERT readings, then parser output, in place of hand labels | Loss against G2 reported source by source |
@@ -451,7 +460,7 @@ Kept: CPU reference first, exact spans and determiners, separate parsing and sen
 **For John**
 
 1. **Which list should decide G2?** It needs natural text where who did what to whom changes the right answer. News or encyclopedia sentences are my suggestion, because they are public. Your bookmark titles are mostly noun phrases, so they fit later.
-2. **Is the passive acceptable as a fourth pattern in G1?** I suggest yes.
+2. **Is the passive acceptable as a fourth pattern in G1?** I suggest yes, and G1 is built with it.
 3. **Should G2 and G3 run side by side, or one first?** If one, I suggest G2, because it decides how much grammar is worth building.
 
 **Technical**

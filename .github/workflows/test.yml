@@ -329,6 +329,8 @@ jobs:
           swipl -q -g run_tests -t halt tests/test_wam_circuit_real.pl
           # A7 grammar as context: parse state, soft grammar rows, register over the grammar.
           swipl -q -g run_tests -t halt tests/test_wam_circuit_grammar_register.pl
+          # Bounded grammar G1: hand-written answers, brute force, and the indexed form.
+          swipl -q -g run_tests -t halt tests/test_bounded_grammar.pl
 
   wam_circuit_backend_parity:
     name: WAM Circuit backend parity
