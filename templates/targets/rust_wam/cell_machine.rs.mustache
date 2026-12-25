@@ -2037,6 +2037,37 @@ impl CellMachine {
         }
     }
 
+    /// Is `d` a NaN float?
+    #[inline]
+    fn is_nan(&self, d: Cell) -> bool {
+        d.tag() == Tag::Box && matches!(self.box_val(d), Boxed::Float(f) if f.is_nan())
+    }
+
+    /// A float's value (`None` for an integer, a NaN or a bool;
+    /// `compare_exact` orders a NaN before it reads this).
+    #[inline]
+    fn num_float(&self, d: Cell) -> Option<f64> {
+        match d.tag() {
+            Tag::Int => None,
+            _ => match self.box_val(d) {
+                Boxed::Float(f) if !f.is_nan() => Some(f),
+                _ => None,
+            },
+        }
+    }
+
+    /// An integer's exact value (`None` for a float or a bool).
+    #[inline]
+    fn num_i64(&self, d: Cell) -> Option<i64> {
+        match d.tag() {
+            Tag::Int => Some(d.int_val()),
+            _ => match self.box_val(d) {
+                Boxed::BigInt(n) => Some(n),
+                _ => None,
+            },
+        }
+    }
+
     #[inline]
     fn num_f64(&self, d: Cell) -> (f64, bool) {
         match d.tag() {
@@ -2061,6 +2092,17 @@ impl CellMachine {
         }
     }
 
+    /// Two atoms (or bools) by text; with `EXACT`, `[]` before every other
+    /// atom, as in SWI-Prolog (where it is not the atom `'[]'`; this runtime
+    /// has one atom for both).
+    #[inline]
+    fn cmp_atoms<const EXACT: bool>(&self, a: Cell, b: Cell) -> Ordering {
+        if EXACT && (a == nil()) != (b == nil()) {
+            return if a == nil() { Ordering::Less } else { Ordering::Greater };
+        }
+        self.atomic_name(a).cmp(self.atomic_name(b))
+    }
+
     /// Whether the list at `d` (a `LIS`) ends in `[]`.
     fn is_proper_list(&self, mut d: Cell) -> bool {
         loop {
@@ -2072,6 +2114,21 @@ impl CellMachine {
     }
 
     pub fn compare_std(&self, a: Cell, b: Cell) -> Ordering {
+        self.compare_order::<false>(a, b)
+    }
+
+    /// SWI-Prolog's standard order, for the cell-only builtins that follow
+    /// SWI-Prolog (setof/3, bagof/3). It differs from `compare_std` in the
+    /// numbers (exact integers, NaN, signed zero), in `[]` (before every
+    /// other atom) and in a proper list against another compound of arity 2,
+    /// which `compare_std` calls Equal.
+    /// `compare_std` keeps today's order, which sort/2, msort/2 and the rest
+    /// reproduce.
+    pub fn compare_exact(&self, a: Cell, b: Cell) -> Ordering {
+        self.compare_order::<true>(a, b)
+    }
+
+    fn compare_order<const EXACT: bool>(&self, a: Cell, b: Cell) -> Ordering {
         // R4: pending pairs on an inline stack first (a sort compares
         // shallow terms; no allocation per comparison).
         let mut stack = PairStack::new();
@@ -2098,10 +2155,10 @@ impl CellMachine {
                             y = self.read(q + 1);
                             continue;
                         }
-                        self.compare_step(dx, dy, &mut stack)
+                        self.compare_step::<EXACT>(dx, dy, &mut stack)
                     }
-                    (Tag::Atom, Tag::Atom) => atom_text(dx.atom_id()).cmp(atom_text(dy.atom_id())),
-                    _ => self.compare_step(dx, dy, &mut stack),
+                    (Tag::Atom, Tag::Atom) => self.cmp_atoms::<EXACT>(dx, dy),
+                    _ => self.compare_step::<EXACT>(dx, dy, &mut stack),
                 }
             };
             if o != Ordering::Equal {
@@ -2119,7 +2176,7 @@ impl CellMachine {
 
     /// Compare one pair; push pending sub-pairs (in reverse) when the outcome
     /// depends on them.
-    fn compare_step(&self, a: Cell, b: Cell, stack: &mut PairStack) -> Ordering {
+    fn compare_step<const EXACT: bool>(&self, a: Cell, b: Cell, stack: &mut PairStack) -> Ordering {
         let da = self.deref(a);
         let db = self.deref(b);
         if da == db {
@@ -2130,8 +2187,11 @@ impl CellMachine {
         // R4: same-tag fast paths (G0's v2); the same answers as the class
         // rules below.
         match (da.tag(), db.tag()) {
-            (Tag::Atom, Tag::Atom) => return atom_text(da.atom_id()).cmp(atom_text(db.atom_id())),
+            (Tag::Atom, Tag::Atom) => return self.cmp_atoms::<EXACT>(da, db),
             (Tag::Int, Tag::Int) => {
+                if EXACT {
+                    return da.int_val().cmp(&db.int_val());
+                }
                 // As f64 (2^53 and 2^53 + 1 compare Equal, as today).
                 return (da.int_val() as f64).partial_cmp(&(db.int_val() as f64)).unwrap_or(Ordering::Equal);
             }
@@ -2159,6 +2219,47 @@ impl CellMachine {
                 na.as_str().cmp(nb.as_str())
             }
             1 => {
+                if EXACT {
+                    // SWI-Prolog's standard order of numbers (9.1.4 on):
+                    // by exact value, an integer against a float without
+                    // rounding the integer; on a tie the float first. A NaN
+                    // is before every other number (also -inf), all NaNs
+                    // equal; -0.0 is before 0.0. A total order, so setof/3
+                    // and bagof/3 neither merge nor drop answers.
+                    match (self.is_nan(da), self.is_nan(db)) {
+                        (true, true) => return Ordering::Equal,
+                        (true, false) => return Ordering::Less,
+                        (false, true) => return Ordering::Greater,
+                        (false, false) => {}
+                    }
+                    if let (Some(x), Some(y)) = (self.num_float(da), self.num_float(db)) {
+                        return match x.partial_cmp(&y).unwrap_or(Ordering::Equal) {
+                            // only 0.0 and -0.0 compare equal as distinct floats
+                            Ordering::Equal => y.is_sign_negative().cmp(&x.is_sign_negative()),
+                            o => o,
+                        };
+                    }
+                    match (self.num_i64(da), self.num_i64(db)) {
+                        (Some(x), Some(y)) => return x.cmp(&y),
+                        (Some(x), None) => {
+                            if let Some(f) = self.num_float(db) {
+                                return match cmp_int_float(x, f) {
+                                    Ordering::Equal => Ordering::Greater,
+                                    o => o,
+                                };
+                            }
+                        }
+                        (None, Some(y)) => {
+                            if let Some(f) = self.num_float(da) {
+                                return match cmp_int_float(y, f).reverse() {
+                                    Ordering::Equal => Ordering::Less,
+                                    o => o,
+                                };
+                            }
+                        }
+                        _ => {}
+                    }
+                }
                 let (fa, ia) = self.num_f64(da);
                 let (fb, ib) = self.num_f64(db);
                 match fa.partial_cmp(&fb).unwrap_or(Ordering::Equal) {
@@ -2166,7 +2267,7 @@ impl CellMachine {
                     o => o,
                 }
             }
-            2 => self.atomic_name(da).cmp(self.atomic_name(db)),
+            2 => self.cmp_atoms::<EXACT>(da, db),
             _ => match (da.tag(), db.tag()) {
                 (Tag::Lis, Tag::Lis) => {
                     let (p, q) = (da.addr(), db.addr());
@@ -2197,6 +2298,30 @@ impl CellMachine {
                     }
                     Ordering::Equal
                 }
+                (Tag::Lis, Tag::Str) | (Tag::Str, Tag::Lis) if EXACT => {
+                    // A list is the compound '[|]'(Head, Tail), as in
+                    // SWI-Prolog: arity, then name, then the arguments.
+                    // Equal here (`list_vs_str`) would let setof/3 drop an
+                    // answer and bagof/3 split a group. A STR is never a cons
+                    // (`mk_str`); if one were, its arguments would decide.
+                    let view = |d: Cell| {
+                        if d.tag() == Tag::Lis {
+                            return (2, "[|]", d.addr());
+                        }
+                        let f = self.raw(d.addr()).fun_id();
+                        let n = f.arity();
+                        let name = f.name_text();
+                        let name = if n == 2 && is_cons_functor(name) { "[|]" } else { functor_of(name, n as usize) };
+                        (n, name, d.addr() + 1)
+                    };
+                    let ((na, fa, pa), (nb, fb, pb)) = (view(da), view(db));
+                    let o = na.cmp(&nb).then_with(|| fa.cmp(fb));
+                    if o == Ordering::Equal {
+                        stack.push((self.read(pa + 1), self.read(pb + 1)));
+                        stack.push((self.read(pa), self.read(pb)));
+                    }
+                    o
+                }
                 (Tag::Lis, Tag::Str) => self.list_vs_str(da, db),
                 (Tag::Str, Tag::Lis) => self.list_vs_str(db, da).reverse(),
                 _ => Ordering::Equal,
@@ -2207,7 +2332,8 @@ impl CellMachine {
     /// `LIS` vs a non-cons `STR` (§7.2): arity n != 2 compares 2 with n; arity
     /// 2 is Equal for a proper list (today a `Value::List`) and compares
     /// `"[|]"` with the functor name for a partial list (today a rebuilt
-    /// `"[|]/2"` structure).
+    /// `"[|]/2"` structure). `compare_exact` orders this pair in
+    /// `compare_step`.
     fn list_vs_str(&self, lis: Cell, s: Cell) -> Ordering {
         let f = self.raw(s.addr()).fun_id();
         let n = f.arity();
@@ -2506,3 +2632,30 @@ const _: fn() = || {
     fn assert_send<T: Send>() {}
     assert_send::<CellMachine>();
 };
+
+/// An integer against a (non-NaN) float, exactly: the integer is not
+/// rounded to `f64` (2^53 + 1 is above the float 2^53). For
+/// `CellMachine::compare_exact`.
+fn cmp_int_float(i: i64, f: f64) -> std::cmp::Ordering {
+    use std::cmp::Ordering;
+    // 2^63 and -2^63 are exact floats; every i64 lies in [-2^63, 2^63).
+    if f >= 9_223_372_036_854_775_808.0 {
+        return Ordering::Less;
+    }
+    if f < -9_223_372_036_854_775_808.0 {
+        return Ordering::Greater;
+    }
+    let t = f.trunc();
+    match i.cmp(&(t as i64)) {
+        Ordering::Equal => {
+            if f > t {
+                Ordering::Less
+            } else if f < t {
+                Ordering::Greater
+            } else {
+                Ordering::Equal
+            }
+        }
+        o => o,
+    }
+}

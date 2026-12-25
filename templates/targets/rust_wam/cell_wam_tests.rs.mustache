@@ -2056,3 +2056,39 @@ fn an_aggregate_called_as_a_goal_stopped_by_the_step_limit_publishes_nothing() {
         assert!(limited > 0 && complete > 0, "{}: limited {} complete {}", clause, limited, complete);
     }
 }
+
+/// forall/2 and bagof/3 called as goals (cells only) at every step limit:
+/// the query fails or gives the whole answer. forall is a first-solution
+/// solve of `(Cond, \+ Action)`: a limit before Cond is exhausted must not
+/// read as "no counterexample".
+#[test]
+fn forall_and_bagof_stopped_by_the_step_limit_publish_nothing() {
+    let x = || ub("X");
+    let six = || ints(&[1, 2, 3, 4, 5, 6]);
+    let cases: Vec<(Value, &str)> = vec![
+        (
+            rule(
+                st("r", vec![ub("L")]),
+                conj(st("forall", vec![mem(x(), six()), st(">", vec![x(), Value::Integer(0)])]), st("=", vec![ub("L"), at("yes")])),
+            ),
+            "yes",
+        ),
+        (rule(st("r", vec![ub("L")]), st("bagof", vec![x(), mem(x(), six()), ub("L")])), "[1, 2, 3, 4, 5, 6]"),
+        (rule(st("r", vec![ub("L")]), st("setof", vec![x(), mem(x(), ints(&[3, 1, 2, 1])), ub("L")])), "[1, 2, 3]"),
+    ];
+    for (clause, want) in cases {
+        let (mut limited, mut complete) = (0, 0);
+        for limit in 1..=200u64 {
+            let mut cw = CellWam::new(dyn_program(&[clause.clone()]));
+            cw.step_limit = limit;
+            match cw.call_with_out("main/1", &[], "R").expect("label") {
+                None => limited += 1,
+                Some(_) => {
+                    assert_eq!(cw.out_value().to_string(), want, "{} at limit {}", clause, limit);
+                    complete += 1;
+                }
+            }
+        }
+        assert!(limited > 0 && complete > 0, "{}: limited {} complete {}", clause, limited, complete);
+    }
+}
