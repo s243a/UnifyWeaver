@@ -16,7 +16,8 @@
     goal_load_all_invoke_hooks/0,
     goal_shared_helper_poison_then_bash/0,
     goal_omit_does_not_poison/0,
-    goal_silent_use_module_fail/0
+    goal_silent_use_module_fail/0,
+    goal_undeclared_helper_missing_at_load/0
 ]).
 
 :- use_module(library(plunit)).
@@ -233,6 +234,37 @@ goal_omit_does_not_poison :-
             ensure_target_available(awk),
             assertion(verified_target_module(awk_target)),
             \+ target_registry:target_load_process_poison(_)
+        )),
+        lazy_target_fixtures:cleanup_stage(Stage)
+    ),
+    halt(0).
+
+%% Undeclared helper missing at load time (bypasses preflight) → poison;
+%% Bash still matches baseline.
+goal_undeclared_helper_missing_at_load :-
+    consult('tests/core/lazy_target_fixtures'),
+    use_module('src/unifyweaver/core/compiler_driver'),
+    use_module('src/unifyweaver/core/target_registry',
+               [ensure_target_available/1, with_target_modules_dir/2]),
+    setup_person,
+    lazy_target_fixtures:stage_unifyweaver_tree([], [], Stage),
+    atomic_list_concat([Stage, '/targets'], TD),
+    atomic_list_concat([TD, '/awk_target.pl'], AwkPath),
+    setup_call_cleanup(
+        open(AwkPath, append, AS),
+        write(AS, '\n:- use_module(\'lazy_undeclared_helper\').\n'),
+        close(AS)
+    ),
+    % Helper file intentionally absent — not in target_module_nested_depends.
+    setup_call_cleanup(
+        true,
+        with_target_modules_dir(TD, (
+            catch_error(ensure_target_available(awk), EAwk),
+            assertion(EAwk = error(target_load_failed(awk, missing_dependency(_)), _)),
+            catch_error(ensure_target_available(python), EPy),
+            assertion(EPy = error(target_load_failed(python, process_poisoned(_)), _)),
+            once(recursive_compiler:compile_recursive(person/1, [target(bash)], Bash)),
+            lazy_target_fixtures:code_matches_baseline(bash, Bash)
         )),
         lazy_target_fixtures:cleanup_stage(Stage)
     ),

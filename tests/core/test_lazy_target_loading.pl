@@ -128,6 +128,10 @@ test(omit_does_not_poison, []) :-
 test(silent_use_module_fail, []) :-
     run_fresh(silent_use_module, goal_silent_use_module_fail).
 
+% Undeclared helper missing during load → missing_dependency + poison; bash ok.
+test(undeclared_helper_missing_at_load, []) :-
+    run_fresh(undeclared_helper_load, goal_undeclared_helper_missing_at_load).
+
 % Extension: compile_expression through specific custom hook; registered
 % targets still require verified load.
 test(extension_hooks_compile_expression, []) :-

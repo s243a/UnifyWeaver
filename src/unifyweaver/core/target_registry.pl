@@ -330,11 +330,16 @@ target_module(wam_circuit, wam_circuit_target).
 %%     registry path; verification requires a clean use_module of that path
 %%     with matching module_property(file(_)) identity.
 %%   - After ANY failed load of an *installed* target (errors, failed
-%%     directive/warnings, or use_module failing with no diagnostic), the
+%%     directive/warnings, use_module failing with no diagnostic, or a
+%%     missing dependency discovered *during* load — including undeclared/
+%%     nested/dynamic use_module paths not covered by preflight), the
 %%     process is *poisoned*: further non-Bash target loads raise
 %%     target_load_failed(T, process_poisoned(FirstFailure)). Start a fresh
-%%     process. Bash compilation is unaffected. Preflight omissions
-%%     (missing peer/helper → target_unavailable) do NOT poison.
+%%     process. Bash compilation is unaffected.
+%%   - Only a missing file caught by PREFLIGHT (before any use_module starts)
+%%     stays a non-poisoning target_unavailable. During-load
+%%     existence_error/source_sink / missing_source diagnostics are
+%%     target_load_failed(T, missing_dependency(File)) and DO poison.
 %%   - Dynamic/computed load paths remain documented exceptions
 %%     (target_load_deps:target_module_dynamic_load_exceptions/1); they are
 %%     not fully enumerated by the static audit.
@@ -622,14 +627,19 @@ decide_verified_load(Target, Module, AbsPath, _Mtime, false, []) :-
     fail_installed_target_load(Target, Module, AbsPath,
                                use_module_failed_without_diagnostic).
 decide_verified_load(Target, Module, AbsPath, _Mtime, _LoadOk, Issues) :-
-    (   (   member(exception(error(existence_error(source_sink, _), _)), Issues)
-        ;   member(missing_source(_), Issues)
-        )
-    ->  % Treat as omission/unavailable; do NOT poison.
-        record_failed_source(Module, AbsPath, Issues),
-        report_target_unavailable(Target)
+    (   during_load_missing_dependency(Issues, File)
+    ->  % Discovered mid-load (undeclared/dynamic/nested path, or file
+        % removed between preflight and use_module). Fail closed + poison.
+        fail_installed_target_load(Target, Module, AbsPath,
+                                   missing_dependency(File))
     ;   fail_installed_target_load(Target, Module, AbsPath, Issues)
     ).
+
+%% during_load_missing_dependency(+Issues, -File)
+during_load_missing_dependency(Issues, File) :-
+    member(missing_source(File), Issues), !.
+during_load_missing_dependency(Issues, File) :-
+    member(exception(error(existence_error(source_sink, File), _)), Issues), !.
 
 %% target_module_appears_sound(+Module, +AbsPath)
 %  After a clean load, require the module's loaded file identity matches the
